@@ -173,6 +173,16 @@ private:
     std::uint32_t m_floorWindowHeight{0};
     bool m_scalePinned{false};
     float m_pinnedFraction{0.0f};   // the share of the start size a request pinned the picture at; 0 where the overlay pinned it
+    // E50: the share of the start size a Capped request put the ceiling at; 0 for none. m_resolutionConfig stays the game's
+    // own (uncapped), so the overlay's Auto preset still means the game's configuration; the ceiling is worked out from this
+    // whenever a controller is configured under it (DynamicResolution::ForRequest), a new window height included.
+    float m_cappedFraction{0.0f};
+    // E50: the scene the game last noted (RenderScaleControl::NoteScene), kept so that a controller built anew (a pick of
+    // Automatic) takes it up again. Empty until a game notes one.
+    std::string m_sceneKey;
+    std::uint32_t m_sceneLines{0};
+    // The app came back from the background since the controller last observed a frame (a borrowed window only).
+    bool m_resumeForController{false};
 
     // The readout and log of how the frames run (PerfOverlay.hpp); null unless the manifest asks. The ticks the last
     // iteration ran, because the loop reads the previous iteration's profiler zones at the top of the next.
@@ -257,6 +267,8 @@ private:
 
     // writeScreenshot and writeUiScreenshot, each file that reached the disk.
     long long m_capturesWritten{0};
+    // writeScreenshot has said that its picture holds no screen overlay (the overlay was drawn on the window).
+    bool m_screenshotOverlayNoted{false};
     uint64_t m_replayExpectedHash{0};
     uint64_t m_replayActualHash{0};
 

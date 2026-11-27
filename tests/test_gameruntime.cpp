@@ -22,7 +22,12 @@
 #include "core/WindowControl.hpp"
 #include "platform/ExecutablePath.hpp"
 
+#include <algorithm>
 #include <chrono>
+#include <cmath>
+#include <cstdint>
+#include <cstdio>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <functional>
@@ -1476,6 +1481,1330 @@ static void testTheRenderScaleControlLatchesTheLastRequestAndDropsOneWithNothing
     CHECK(control.Mode() == RenderScaleMode::Automatic);
 }
 
+// ---- E50: a lower tier under a quality floor, and a memory per scene (opt-in) ----------------------------------------------
+//
+// The stand-in devices below are hand estimates of real ones (no tablet was measured at these costs). Every bound that is an
+// estimate is a named constant beside its test, and each such test prints one "E50 rest:" line (the case, its tier, the
+// scale, the frame rate and the resizes it came to rest at), so that the bounds can be set from a run with a margin of at
+// least 0.03. A tier assertion is never loosened.
+
+constexpr float kE50SteadyFps = 28.2f;   // "a steady 30": a window median at 94% of it
+
+// A sequence that is the same on every compiler (std::uniform_real_distribution is not): uniform in [-1, 1].
+struct E50Lcg {
+    std::uint32_t state;
+    double Next() {
+        state = state * 1664525u + 1013904223u;
+        return static_cast<double>(state >> 8) / 8388607.5 - 1.0;
+    }
+};
+
+// A GPU and a CPU: the frame is the longer of the CPU's work and the GPU's (a fixed part plus a part that follows the pixel
+// count), the CPU waits for the rest, both with +-5% jitter; a display-paced loop (FIFO) rounds the frame up to whole
+// sixtieths. Milliseconds. `thermal` swings the GPU's cost by that share over `thermalPeriodSeconds`.
+struct E50Device {
+    double megapixels{1.0};
+    double gpuFixedMs{2.0};
+    double msPerMegapixel{100.0};
+    double cpuMs{10.0};
+    bool fifo{false};
+    double thermal{0.0};
+    double thermalPeriodSeconds{60.0};
+};
+
+struct E50Frame {
+    float frameSeconds;
+    float waitSeconds;
+};
+
+static E50Frame e50Frame(const E50Device& device, float scale, double t, E50Lcg& rng) {
+    const double heat = 1.0 + device.thermal * std::sin(6.283185307179586 * t / device.thermalPeriodSeconds);
+    const double pixels = static_cast<double>(scale) * static_cast<double>(scale);
+    const double gpu = (device.gpuFixedMs + device.msPerMegapixel * device.megapixels * pixels) * heat * (1.0 + 0.05 * rng.Next());
+    const double cpu = device.cpuMs * (1.0 + 0.05 * rng.Next());
+    double frame = std::max(cpu, gpu);
+    if (device.fifo) frame = std::ceil(frame * 0.06 - 1e-9) / 0.06;
+    return {static_cast<float>(frame / 1000.0), static_cast<float>(std::max(0.0, frame - cpu) / 1000.0)};
+}
+
+// One stretch of a scene: 5 simulated minutes by default, the last 4 of them the rest.
+struct E50Drive {
+    double seconds{300.0};
+    double restFrom{60.0};
+    double slowSeconds{0.0};          // first, frames at 8-15 fps whatever the size (a launch's compiles, a load's first draws)
+    float loadFrameSeconds{0.0f};     // first of all, one frame this long
+    double hitchEverySeconds{0.0};    // a 150 ms frame this often (it takes no draw from the sequence)
+    int hitchFrames{1};               // ... or a burst of this many in a row
+    float hitchWaitSeconds{0.0f};     // each with this wait for the GPU
+};
+
+// (Built field by field: a brace list that names only some fields is a warning on some compilers.)
+static E50Device e50Device(double megapixels, double gpuFixedMs, double msPerMegapixel, double cpuMs) {
+    E50Device device;
+    device.megapixels = megapixels;
+    device.gpuFixedMs = gpuFixedMs;
+    device.msPerMegapixel = msPerMegapixel;
+    device.cpuMs = cpuMs;
+    return device;
+}
+
+static E50Drive e50Stretch(double seconds, double restFrom) {
+    E50Drive drive;
+    drive.seconds = seconds;
+    drive.restFrom = restFrom;
+    return drive;
+}
+
+struct E50Run {
+    double seconds{0.0};
+    int resizes{0};
+    int restResizes{0};
+    int tierChanges{0};
+    int downs{0};
+    int probes{0};
+    int probeFailures{0};
+    double firstSteadyWindowSeconds{-1.0};
+    double secondsBelowStart{0.0};    // below 0.99 of the scale the stretch started at
+    float maxScale{0.0f};             // the largest scale the controller held at any frame, the start included
+    std::vector<double> resizeTimes;
+    std::vector<double> probeTimes;
+    std::vector<double> failTimes;
+    std::vector<double> holdsAtFailure;
+    std::vector<float> restFrames;
+
+    float RestFps() const {
+        if (restFrames.empty()) return 0.0f;
+        std::vector<float> sorted = restFrames;
+        std::sort(sorted.begin(), sorted.end());
+        return 1.0f / sorted[sorted.size() / 2];
+    }
+    int ResizesWithin(double limit) const {
+        return static_cast<int>(std::count_if(resizeTimes.begin(), resizeTimes.end(), [limit](double t) { return t <= limit; }));
+    }
+};
+
+static E50Run e50Drive(DynamicResolution& controller, const E50Device& device, const E50Drive& drive, E50Lcg& rng) {
+    E50Run run;
+    const float start = controller.Scale();
+    run.maxScale = start;
+    std::uint64_t windows = controller.WindowsEnded();
+    double nextHitch = drive.hitchEverySeconds > 0.0 ? drive.hitchEverySeconds : 1e300;
+    int hitchesLeft = 0;
+    bool first = true;
+    double t = 0.0;
+    while (t < drive.seconds) {
+        E50Frame frame{};
+        if (t >= nextHitch) {
+            hitchesLeft = drive.hitchFrames;
+            nextHitch += drive.hitchEverySeconds;
+        }
+        if (first && drive.loadFrameSeconds > 0.0f) {
+            frame = {drive.loadFrameSeconds, -1.0f};
+        } else if (hitchesLeft > 0) {
+            frame = {0.150f, drive.hitchWaitSeconds};
+            --hitchesLeft;
+        } else if (t < drive.slowSeconds) {
+            frame = {static_cast<float>(1.0 / (11.5 + 3.5 * rng.Next())), 0.0f};
+        } else {
+            frame = e50Frame(device, controller.Scale(), t, rng);
+        }
+        first = false;
+        if (controller.Scale() < 0.99f * start) run.secondsBelowStart += frame.frameSeconds;
+        t += frame.frameSeconds;
+        const bool resting = t >= drive.restFrom;
+        if (resting) run.restFrames.push_back(frame.frameSeconds);
+        if (controller.ObserveFrame(frame.frameSeconds, frame.waitSeconds)) {
+            ++run.resizes;
+            run.resizeTimes.push_back(t);
+            if (resting) ++run.restResizes;
+        }
+        run.maxScale = std::max(run.maxScale, controller.Scale());
+        switch (controller.TakeTierChange()) {
+        case DynamicResolution::TierChange::Down:
+            ++run.tierChanges;
+            ++run.downs;
+            break;
+        case DynamicResolution::TierChange::Probe:
+            ++run.tierChanges;
+            ++run.probes;
+            run.probeTimes.push_back(t);
+            break;
+        case DynamicResolution::TierChange::ProbeFailed:
+            ++run.tierChanges;
+            ++run.probeFailures;
+            run.failTimes.push_back(t);
+            run.holdsAtFailure.push_back(controller.TierHoldSeconds());
+            break;
+        case DynamicResolution::TierChange::None:
+            break;
+        }
+        if (controller.WindowsEnded() != windows) {
+            windows = controller.WindowsEnded();
+            if (run.firstSteadyWindowSeconds < 0.0 && controller.WindowMedianMilliseconds() > 0.0f &&
+                1000.0f / controller.WindowMedianMilliseconds() >= kE50SteadyFps) {
+                run.firstSteadyWindowSeconds = t;
+            }
+        }
+    }
+    run.seconds = t;
+    return run;
+}
+
+static void e50PrintRest(const std::string& name, const DynamicResolution& controller, const E50Run& run) {
+    std::printf("E50 rest: %s: tier %.0f, scale %.2f, %.1f fps, %d resizes (%d at rest), %d tier changes (%d probes), "
+                "first window at %.1f fps or more after %.1f s\n",
+                name.c_str(), static_cast<double>(controller.TierFps()), static_cast<double>(controller.Scale()),
+                static_cast<double>(run.RestFps()), run.resizes, run.restResizes, run.tierChanges, run.probes,
+                static_cast<double>(kE50SteadyFps), run.firstSteadyWindowSeconds);
+}
+
+// The configuration a phone game declares (E47's refinements, as Penumbra sets them), with the tiers (30 fps below 540 lines)
+// or without; and the same worked out for a window `windowHeight` lines high.
+static DynamicResolutionConfig e50Declared(float startScale, bool tiers = true) {
+    DynamicResolutionConfig declared;
+    declared.enabled = true;
+    declared.startScale = startScale;
+    declared.relaxedRise = true;
+    declared.minTargetHeight = 360;
+    declared.emergencyBelowFps = 30.0f;
+    if (tiers) {
+        declared.lowTierFps = 30.0f;
+        declared.qualityTargetHeight = 540;
+    }
+    return declared;
+}
+
+static DynamicResolutionConfig e50Config(float startScale, std::uint32_t windowHeight, bool tiers = true) {
+    return DynamicResolution::ForWindow(e50Declared(startScale, tiers), windowHeight);
+}
+
+static bool e50InTier(const DynamicResolution& controller, float fps) {
+    return std::fabs(controller.TierFps() - fps) < 0.5f;
+}
+
+static bool e50SameBits(float a, float b) {
+    return std::memcmp(&a, &b, sizeof(float)) == 0;
+}
+
+static bool e50SameState(const DynamicResolution& a, const DynamicResolution& b) {
+    return e50SameBits(a.Scale(), b.Scale()) && e50SameBits(a.LastMedianMilliseconds(), b.LastMedianMilliseconds()) &&
+           e50SameBits(a.WindowMedianMilliseconds(), b.WindowMedianMilliseconds()) &&
+           a.LastChangeWasARise() == b.LastChangeWasARise() && a.WindowMissedTheTarget() == b.WindowMissedTheTarget() &&
+           a.AtTheFloor() == b.AtTheFloor() && a.LastChangeWasARevert() == b.LastChangeWasARevert() &&
+           a.LoopPaced() == b.LoopPaced();
+}
+
+// 1. Off is E47: with no tiers in force (none asked, or one Mended drops) and no scene noted, ObserveFrame is Observe, return
+// for return and getter for getter, through pauses, nonsense frames, unknown waits, paced loops, the emergency floor, a live
+// Reconfigure and a pin. And none of E50's fields is ever in the manifest's text.
+static void testE50WithNoTiersAndNoSceneIsE47FrameForFrame() {
+    E50Lcg rng{20501u};
+    int tracesThatDiffered = 0;
+    int tierSignals = 0;
+    for (int trace = 0; trace < 1000; ++trace) {
+        DynamicResolutionConfig declared;
+        declared.enabled = rng.Next() > -0.9;
+        declared.startScale = static_cast<float>(0.65 + 0.35 * rng.Next());
+        declared.relaxedRise = rng.Next() > 0.0;
+        declared.minTargetHeight = rng.Next() > 0.0 ? 360u : 0u;
+        declared.emergencyBelowFps = rng.Next() > 0.0 ? 30.0f : 0.0f;
+        declared.lowTierFps = rng.Next() > 0.0 ? 50.0f : 0.0f;   // over 58 / 1.5: mended to no tiers
+        declared.qualityTargetHeight = rng.Next() > 0.0 ? 540u : 0u;
+        declared.qualityMaxShare = static_cast<float>(0.5 + 0.5 * rng.Next());
+        const DynamicResolutionConfig config = DynamicResolution::ForWindow(declared, rng.Next() > 0.0 ? 720u : 1600u);
+        DynamicResolution e47(config);
+        DynamicResolution e50(config);
+        const bool paced = rng.Next() > 0.6;
+        e47.SetLoopPaced(paced);
+        e50.SetLoopPaced(paced);
+        const double pixelSeconds = 0.002 + 0.1 * (rng.Next() + 1.0);
+        const double fixedSeconds = 0.01 * (rng.Next() + 1.0);
+        bool same = e50SameState(e47, e50);
+        for (int i = 0; i < 400 && same; ++i) {
+            if (i == 200 && trace % 5 == 0) {
+                const DynamicResolutionConfig again = trace % 10 == 0 ? DynamicResolution::Pinned(config, 0.6f) : config;
+                e47.Reconfigure(again);
+                e50.Reconfigure(again);
+            }
+            const double kind = rng.Next();
+            float frame = 0.0f;
+            if (kind > 0.97) {
+                frame = 2.0f;
+            } else if (kind > 0.95) {
+                frame = 0.0f;
+            } else if (kind > 0.93) {
+                frame = -0.01f;
+            } else if (kind > 0.90) {
+                frame = 0.3f;
+            } else {
+                const double scale = static_cast<double>(e47.Scale());
+                frame = static_cast<float>((fixedSeconds + pixelSeconds * scale * scale) * (1.0 + 0.05 * rng.Next()));
+            }
+            const float wait = rng.Next() > 0.0 ? -1.0f : 0.5f * frame;
+            const bool a = e47.Observe(frame);
+            const bool b = e50.ObserveFrame(frame, wait);
+            same = a == b && e50SameState(e47, e50);
+            if (e50.TakeTierChange() != DynamicResolution::TierChange::None || e50.Tiered() || e50.TierFps() > 0.0f) ++tierSignals;
+        }
+        if (!same) ++tracesThatDiffered;
+    }
+    CHECK_EQ(tracesThatDiffered, 0);
+    CHECK_EQ(tierSignals, 0);
+
+    const DynamicResolutionConfig defaults;
+    CHECK_MSG(defaults.lowTierFps <= 0.0f && defaults.qualityTargetHeight == 0u && defaults.windowHeight == 0u,
+              "no tiers unless a game asks");
+    CHECK(!DynamicResolution(defaults).Tiered());
+    GameManifest asking;
+    asking.isGame = true;
+    asking.dynamicResolution.enabled = true;
+    asking.dynamicResolution.lowTierFps = 30.0f;
+    asking.dynamicResolution.qualityTargetHeight = 540;
+    asking.dynamicResolution.qualityMaxShare = 0.6f;
+    asking.dynamicResolution.windowHeight = 800;
+    GameManifest quiet;
+    quiet.isGame = true;
+    CHECK_MSG(GameRuntime::Serialize(asking) == GameRuntime::Serialize(quiet), "the manifest's text carries none of E50's fields");
+}
+
+// 10. The quality floor for each window and scene (lines of art 0 = unknown, 439 a phone level at 175%, 614 a tablet level at
+// 125%, 768 a menu), from the formula: 540 lines or the scene's own if fewer, at most 75% of the window, never under the
+// 360-line floor. And the mending of the new fields.
+static void testE50TheQualityFloorForEachWindowAndScene() {
+    DynamicResolutionConfig declared;
+    declared.enabled = true;
+    declared.minTargetHeight = 360;
+    declared.emergencyBelowFps = 30.0f;
+    declared.lowTierFps = 30.0f;
+    declared.qualityTargetHeight = 540;
+    struct Row {
+        std::uint32_t height;
+        float q[4];
+    };
+    const std::uint32_t lines[4] = {0u, 439u, 614u, 768u};
+    const Row rows[] = {
+        {720u, {0.75f, 0.62f, 0.75f, 0.75f}},    // 1600x720: 540 lines is exactly 75%; 446 lines for 439
+        {800u, {0.68f, 0.55f, 0.68f, 0.68f}},    // 1340x800 (the tablet): 544 lines
+        {1080u, {0.50f, 0.41f, 0.50f, 0.50f}},
+        {1344u, {0.41f, 0.33f, 0.41f, 0.41f}},   // 2992x1344
+        {1600u, {0.34f, 0.30f, 0.34f, 0.34f}},   // 2560x1600 (the Pad 5): 439 lines is under the 0.30 floor
+    };
+    for (const Row& row : rows) {
+        const DynamicResolutionConfig forWindow = DynamicResolution::ForWindow(declared, row.height);
+        CHECK_EQ(forWindow.windowHeight, row.height);
+        for (int i = 0; i < 4; ++i) {
+            CHECK_MSG(std::fabs(DynamicResolution::QualityScaleFor(forWindow, lines[i]) - row.q[i]) < 1e-4f,
+                      "Q for " + std::to_string(row.height) + " lines and a scene of " + std::to_string(lines[i]) + " was " +
+                          std::to_string(DynamicResolution::QualityScaleFor(forWindow, lines[i])));
+        }
+    }
+    // No tiers, or no height: the floor as it is.
+    DynamicResolutionConfig untiered = declared;
+    untiered.lowTierFps = 0.0f;
+    CHECK_NEAR(DynamicResolution::QualityScaleFor(DynamicResolution::ForWindow(untiered, 800), 768), 0.45f);
+    CHECK_NEAR(DynamicResolution::QualityScaleFor(declared, 768), declared.minScale);
+    // A share under the lines' own asks for less.
+    DynamicResolutionConfig shared = declared;
+    shared.qualityMaxShare = 0.6f;
+    CHECK_NEAR(DynamicResolution::QualityScaleFor(DynamicResolution::ForWindow(shared, 720), 768), 0.6f);
+
+    // Mended: a lower tier in [10, target / 1.5], a share in [0.05, 1].
+    const auto lowTier = [&](float target, float low) {
+        DynamicResolutionConfig config = declared;
+        config.targetFps = target;
+        config.lowTierFps = low;
+        return DynamicResolution::Mended(config).lowTierFps;
+    };
+    CHECK_NEAR(lowTier(58.0f, 30.0f), 30.0f);
+    CHECK_NEAR(lowTier(58.0f, 10.0f), 10.0f);
+    CHECK_NEAR(lowTier(58.0f, 38.6f), 38.6f);
+    CHECK_NEAR(lowTier(58.0f, 39.0f), 0.0f);
+    CHECK_NEAR(lowTier(58.0f, 9.9f), 0.0f);
+    CHECK_NEAR(lowTier(30.0f, 30.0f), 0.0f);
+    CHECK_NEAR(lowTier(58.0f, -5.0f), 0.0f);
+    DynamicResolutionConfig share = declared;
+    share.qualityMaxShare = 2.0f;
+    CHECK_NEAR(DynamicResolution::Mended(share).qualityMaxShare, 1.0f);
+    share.qualityMaxShare = 0.0f;
+    CHECK_NEAR(DynamicResolution::Mended(share).qualityMaxShare, 0.05f);
+}
+
+// 11. The scene note is latched as a request is: the last before the frame wins, taking it clears it, and with no controller
+// to take it it is dropped.
+static void testE50TheSceneNoteIsLatchedLikeARequest() {
+    RenderScaleControl control;
+    std::string key;
+    std::uint32_t lines = 7;
+    CHECK(!control.TakeScene(&key, &lines));
+    control.Publish(true, 1.0f);
+    control.NoteScene("menu", 768);
+    control.NoteScene("level1", 439);
+    CHECK(control.TakeScene(&key, &lines));
+    CHECK(key == "level1");
+    CHECK_EQ(lines, 439u);
+    CHECK_MSG(!control.TakeScene(&key, &lines), "taking it cleared it");
+    control.NoteScene("level2", 0);
+    control.Publish(false, 1.0f);
+    CHECK_MSG(!control.TakeScene(&key, &lines), "no controller: the note is dropped, not kept for later");
+    control.Publish(true, 1.0f);
+    control.NoteScene("level3", 614);
+    RenderScaleRequest request;
+    CHECK_MSG(!control.TakeRequest(&request), "a note is not a request");
+    CHECK(control.TakeScene(nullptr, nullptr));
+}
+
+// 11, the ceiling. RequestCapped is latched as RequestFixed is: the last request before the frame wins (a ceiling over a
+// pin, and a pin over a ceiling), the share is clamped the same way, and with no controller to take it it is dropped.
+static void testE50ARequestForACeilingIsLatchedAndClampedAsAFixedOneIs() {
+    RenderScaleControl control;
+    RenderScaleRequest request;
+    control.RequestCapped(0.5f);
+    control.Publish(false, 1.0f);
+    CHECK_MSG(!control.TakeRequest(&request), "no controller: the ceiling is dropped, not kept for later");
+
+    control.Publish(true, 1.0f);
+    control.RequestFixed(1.0f);
+    control.RequestCapped(0.7f);
+    CHECK_MSG(control.Mode() == RenderScaleMode::Capped, "the last request wins, and reads back as asked");
+    CHECK_NEAR(control.FixedFraction(), 0.7f);
+    CHECK(control.TakeRequest(&request));
+    CHECK(request.mode == RenderScaleMode::Capped);
+    CHECK_NEAR(request.fraction, 0.7f);
+    CHECK_MSG(!control.TakeRequest(&request), "taking it cleared it");
+
+    control.RequestCapped(0.5f);
+    control.RequestFixed(0.5f);
+    CHECK(control.TakeRequest(&request));
+    CHECK_MSG(request.mode == RenderScaleMode::Fixed, "a pin after a ceiling wins the same way");
+
+    control.RequestCapped(2.0f);   // above the start size: the start size
+    CHECK(control.TakeRequest(&request));
+    CHECK(request.mode == RenderScaleMode::Capped);
+    CHECK_NEAR(request.fraction, 1.0f);
+    control.RequestCapped(-3.0f);  // nonsense: the smallest picture the controller allows, never zero
+    CHECK(control.TakeRequest(&request));
+    CHECK_NEAR(request.fraction, 0.1f);
+    control.RequestCapped(std::nanf(""));
+    CHECK(control.TakeRequest(&request));
+    CHECK_NEAR(request.fraction, 0.1f);
+
+    // Asked, then the controller went away before the frame took it: dropped as well. And a ceiling is no scene note.
+    control.RequestCapped(0.5f);
+    control.Publish(false, 1.0f);
+    CHECK(!control.TakeRequest(&request));
+    control.Publish(true, 1.0f);
+    control.RequestCapped(0.5f);
+    CHECK(!control.TakeScene(nullptr, nullptr));
+}
+
+// ---- 12. Balanced and Fast as ceilings (RenderScaleMode::Capped) ----
+
+// The windows of the quality floor's table, each started at the scale the game's 2.2 MP budget allows (SupersonicApp's
+// arithmetic): 1.0, 1.0, 0.92 and 0.73.
+struct E50Window {
+    const char* name;
+    std::uint32_t width;
+    std::uint32_t height;
+};
+constexpr E50Window kE50Windows[] = {
+    {"1600x720", 1600u, 720u},
+    {"1340x800", 1340u, 800u},
+    {"2400x1080", 2400u, 1080u},
+    {"2560x1600", 2560u, 1600u},
+};
+
+// A controller's scales are two decimals, so one under a ceiling that is not (0.73 x 0.5 = 0.365) starts at the ceiling
+// rounded (0.37), as a pin of that size is held at it: half a hundredth, and a hair for float (0.365 + 0.005 is 0.37 only
+// to the last bit).
+constexpr float kE50CeilingSlack = 0.0051f;
+
+// The game's declaration for a window, with the start its pixel budget allows.
+static DynamicResolutionConfig e50DeclaredFor(const E50Window& window) {
+    constexpr std::uint32_t kStartMaxPixels = 2200000;
+    DynamicResolutionConfig declared = e50Declared(1.0f);
+    const double windowPixels = static_cast<double>(window.width) * static_cast<double>(window.height);
+    if (windowPixels > kStartMaxPixels) {
+        declared.startScale = std::min(declared.startScale, static_cast<float>(std::sqrt(kStartMaxPixels / windowPixels)));
+    }
+    return declared;
+}
+
+// A ceiling as the tests expect it: what was asked, no higher than the window's quality floor `q` where the switch
+// DynamicResolution::kCeilingAtMostTheQualityFloor is on (`underQ`), inside [the window's floor, 1].
+static float e50Ceiling(float asked, float windowFloor, float q, bool underQ) {
+    const float ceiling = underQ ? std::min(asked, q) : asked;
+    return std::min(std::max(ceiling, windowFloor), 1.0f);
+}
+
+// Every field of a configuration, the floats bit for bit (a field added to DynamicResolutionConfig belongs here too).
+static bool e50SameConfig(const DynamicResolutionConfig& a, const DynamicResolutionConfig& b) {
+    return a.enabled == b.enabled && e50SameBits(a.startScale, b.startScale) && a.startMaxPixels == b.startMaxPixels &&
+           e50SameBits(a.minScale, b.minScale) && e50SameBits(a.maxScale, b.maxScale) &&
+           e50SameBits(a.targetFps, b.targetFps) && e50SameBits(a.headroomFps, b.headroomFps) &&
+           e50SameBits(a.windowSeconds, b.windowSeconds) && e50SameBits(a.upAfterSeconds, b.upAfterSeconds) &&
+           a.relaxedRise == b.relaxedRise && e50SameBits(a.riseMargin, b.riseMargin) &&
+           a.minTargetHeight == b.minTargetHeight && e50SameBits(a.emergencyBelowFps, b.emergencyBelowFps) &&
+           e50SameBits(a.emergencyScale, b.emergencyScale) && e50SameBits(a.lowTierFps, b.lowTierFps) &&
+           a.qualityTargetHeight == b.qualityTargetHeight && e50SameBits(a.qualityMaxShare, b.qualityMaxShare) &&
+           a.windowHeight == b.windowHeight;
+}
+
+// Whether a pick asks for what the controller already is (DynamicResolution::RequestIsApplied, asked before anything is
+// changed: a new configuration forgets what the controller learned). Every request a picture row makes against every state
+// the engine can be in, and one it is never left in. The rules for a game that never asks for a ceiling are E47's: a pin is
+// applied when held at its share, Automatic whenever nothing is held (an overlay's measurement size included: Automatic then
+// acts).
+static void testE50WhetherAPickIsAlreadyAppliedInEveryState() {
+    struct Request {
+        const char* name;
+        RenderScaleMode mode;
+        float fraction;
+    };
+    const Request requests[] = {
+        {"Automatic", RenderScaleMode::Automatic, 1.0f},   // RequestAutomatic's fraction
+        {"Sharp (held at 1)", RenderScaleMode::Fixed, 1.0f},
+        {"held at 0.5", RenderScaleMode::Fixed, 0.5f},
+        {"Balanced (capped at 0.7)", RenderScaleMode::Capped, 0.7f},
+        {"Fast (capped at 0.5)", RenderScaleMode::Capped, 0.5f},
+    };
+    struct State {
+        const char* name;
+        bool pinned;
+        float pinnedFraction;
+        float cappedFraction;
+        bool applied[5];   // for each of `requests`, in order
+    };
+    const State states[] = {
+        {"the game's own controller (or the overlay's Auto)", false, 0.0f, 0.0f, {true, false, false, false, false}},
+        {"held at an overlay's measurement size", true, 0.0f, 0.0f, {false, false, false, false, false}},
+        {"held at Sharp", true, 1.0f, 0.0f, {false, true, false, false, false}},
+        {"held at 0.5", true, 0.5f, 0.0f, {false, false, true, false, false}},
+        {"capped at Balanced", false, 0.0f, 0.7f, {false, false, false, true, false}},
+        {"capped at Fast", false, 0.0f, 0.5f, {false, false, false, false, true}},
+        {"capped at the whole start size (no lower tier: not Automatic)", false, 0.0f, 1.0f, {false, false, false, false, false}},
+        {"held at Sharp with a ceiling left over (never so)", true, 1.0f, 0.5f, {false, true, false, false, false}},
+    };
+    for (const State& state : states) {
+        for (std::size_t i = 0; i < std::size(requests); ++i) {
+            const bool applied = DynamicResolution::RequestIsApplied(requests[i].mode, requests[i].fraction, state.pinned,
+                                                                     state.pinnedFraction, state.cappedFraction);
+            CHECK_MSG(applied == state.applied[i], std::string(requests[i].name) + " asked when " + state.name + ": " +
+                                                       (applied ? "applied" : "not applied"));
+        }
+    }
+}
+
+// The configuration each pick gives the controller, for the four windows: Automatic is the window's own, field for field;
+// Fixed is the pin E47 made inline, bit for bit; Capped is the window's own with its start and its ceiling at max(floor,
+// start x f), every floor, the emergency floor, the relaxed rise and the target kept, and no lower tier. A ceiling under the
+// floor is the floor, and still falls to the emergency floor where the frames ask; so is one under 1.25 x the floor where
+// there is an emergency floor (DynamicResolution::kCeilingNearTheFloor), and only there.
+static void testE50EachPickIsAConfigurationForItsWindow() {
+    struct Expected {
+        float start;
+        float floor;
+        float q;
+        float balanced;
+        float fast;
+        float fastFloor;   // the floor Fast's configuration runs on, on a loop the display paces (unpaced: the window's)
+    };
+    const Expected expected[] = {
+        {1.0f, 0.5f, 0.75f, 0.7f, 0.5f, 0.5f},          // 1600x720: Fast's ceiling is the 360-line floor itself
+        {1.0f, 0.45f, 0.68f, 0.7f, 0.5f, 0.5f},         // 1340x800: Balanced's above Q; Fast's under 0.5625, the floor
+        {0.92f, 0.34f, 0.5f, 0.644f, 0.46f, 0.34f},     // 2400x1080: Balanced's above Q; Fast's over 0.425
+        {0.73f, 0.3f, 0.34f, 0.511f, 0.365f, 0.3f},     // 2560x1600: both above Q; no emergency floor, so Fast's floor stays
+    };
+    const bool underQ = DynamicResolution::kCeilingAtMostTheQualityFloor;
+    for (std::size_t w = 0; w < std::size(kE50Windows); ++w) {
+        const E50Window& window = kE50Windows[w];
+        const Expected& want = expected[w];
+        const std::string name = window.name;
+        const DynamicResolutionConfig declared = e50DeclaredFor(window);
+        const DynamicResolutionConfig forWindow = DynamicResolution::ForWindow(declared, window.height);
+        const float start = DynamicResolution(forWindow).Scale();
+        CHECK_MSG(std::fabs(start - want.start) < 1e-4f, name + ": started at " + std::to_string(start));
+        CHECK_MSG(std::fabs(forWindow.minScale - want.floor) < 1e-4f, name + ": floor " + std::to_string(forWindow.minScale));
+
+        CHECK_MSG(e50SameConfig(DynamicResolution::ForRequest(declared, window.height, start, RenderScaleMode::Automatic, 1.0f),
+                                forWindow),
+                  name + ": Automatic is the window's own configuration");
+        for (const float fraction : {1.0f, 0.7f, 0.5f, 0.1f}) {
+            // SupersonicApp's pin before ForRequest, operand for operand (its m_resolutionConfig is ForWindow's).
+            const DynamicResolutionConfig e47 =
+                DynamicResolution::Pinned(forWindow, std::min(1.0f, std::max(forWindow.minScale, start * fraction)));
+            CHECK_MSG(e50SameConfig(DynamicResolution::ForRequest(declared, window.height, start, RenderScaleMode::Fixed, fraction),
+                                    e47),
+                      name + ": Fixed " + std::to_string(fraction) + " is E47's pin, bit for bit");
+        }
+        const float asked[] = {want.balanced, want.fast, 0.0f};   // 0: a tenth of the start, under every floor
+        const float floors[] = {want.floor, want.fastFloor, want.floor};
+        const float fractions[] = {0.7f, 0.5f, 0.1f};
+        for (std::size_t i = 0; i < std::size(fractions); ++i) {
+            const DynamicResolutionConfig capped =
+                DynamicResolution::ForRequest(declared, window.height, start, RenderScaleMode::Capped, fractions[i], true);
+            const float ceiling = e50Ceiling(asked[i], want.floor, want.q, underQ);
+            const std::string what = name + ": capped at " + std::to_string(fractions[i]);
+            CHECK_MSG(std::fabs(capped.maxScale - ceiling) < 1e-4f && std::fabs(capped.startScale - ceiling) < 1e-4f,
+                      what + " has its ceiling at " + std::to_string(capped.maxScale) + ", expected " + std::to_string(ceiling));
+            DynamicResolutionConfig kept = forWindow;
+            kept.startScale = kept.maxScale = capped.maxScale;
+            if (std::fabs(floors[i] - forWindow.minScale) > 1e-4f) kept.minScale = capped.maxScale;   // the ceiling is the floor
+            kept.lowTierFps = 0.0f;
+            CHECK_MSG(e50SameConfig(capped, kept) && std::fabs(capped.minScale - floors[i]) < 1e-4f,
+                      what + ": floor " + std::to_string(capped.minScale) + "; everything else is the window's own, but the lower tier");
+            const DynamicResolution controller(capped);
+            CHECK_MSG(!controller.Tiered() && controller.Scale() <= ceiling + kE50CeilingSlack,
+                      what + ": no tiers, and it starts at the ceiling (" + std::to_string(controller.Scale()) + ")");
+        }
+    }
+
+    // Capped itself: a ceiling above the window is the window; one under the floor is the floor, and the emergency floor is
+    // still under it: a slow GPU takes the picture there, where a pin of the same size would hold it.
+    const DynamicResolutionConfig forPhone = DynamicResolution::ForWindow(e50Declared(1.0f), 720);   // floor 0.5, emergency 0.3
+    CHECK_NEAR(DynamicResolution::Capped(forPhone, 2.0f).maxScale, 1.0f);
+    const DynamicResolutionConfig atTheFloor = DynamicResolution::Capped(forPhone, 0.1f);
+    CHECK_MSG(std::fabs(atTheFloor.maxScale - 0.5f) < 1e-4f && std::fabs(atTheFloor.emergencyScale - 0.3f) < 1e-4f,
+              "a ceiling under the floor is the floor, with the emergency floor kept");
+    DynamicResolution slow(atTheFloor);
+    driveAStandInGpu(slow, 0.4, 4000);
+    CHECK_NEAR(slow.Scale(), 0.3f);
+    // Near the floor: under 1.25 x the 360-line floor (0.45 on 800 lines: 0.5625) the ceiling is the floor, with the
+    // emergency floor and its trigger kept; at or over it the floor is the window's. With no emergency floor (1600 lines,
+    // whose 360-line floor is under the declared 0.3) the floor stays, the one way down.
+    const DynamicResolutionConfig forTablet = DynamicResolution::ForWindow(e50Declared(1.0f), 800);
+    const DynamicResolutionConfig nearTheFloor = DynamicResolution::Capped(forTablet, 0.56f, true);
+    CHECK_MSG(std::fabs(nearTheFloor.minScale - 0.56f) < 1e-4f && std::fabs(nearTheFloor.maxScale - 0.56f) < 1e-4f &&
+                  std::fabs(nearTheFloor.emergencyScale - 0.3f) < 1e-4f &&
+                  std::fabs(nearTheFloor.emergencyBelowFps - 30.0f) < 1e-4f,
+              "a ceiling of 0.56 over a 0.45 floor is the floor, the emergency floor under it: floor " +
+                  std::to_string(nearTheFloor.minScale));
+    CHECK_MSG(std::fabs(DynamicResolution::Capped(forTablet, 0.57f, true).minScale - 0.45f) < 1e-4f,
+              "a ceiling of 0.57 over a 0.45 floor keeps the floor");
+    CHECK_MSG(std::fabs(DynamicResolution::Capped(forTablet, 0.56f, false).minScale - 0.45f) < 1e-4f,
+              "unpaced, a ceiling near the floor keeps the floor: the step to it is judged on what it bought");
+    const DynamicResolutionConfig forPad = DynamicResolution::ForWindow(e50Declared(0.73f), 1600);
+    CHECK_MSG(forPad.emergencyScale == 0.0f &&
+                  std::fabs(DynamicResolution::Capped(forPad, 0.365f, true).minScale - 0.3f) < 1e-4f,
+              "with no emergency floor a ceiling near the floor keeps the floor");
+}
+
+// A ceiling at its floor (1340x800's Fast: 0.5 over the 0.45 floor, made the floor) still falls to the emergency floor, so
+// it is not a size held: a scene left remembers its size and holds, a scene entered settles, a first visit starts where the
+// last scene was and rises, and a scene seen before is restored. A heavy menu at 288 ms/MP falls to the emergency floor; a
+// light level after it rises back to the ceiling; the menu again is where it was left, settling.
+static void testE50ACeilingAtItsFloorRemembersEachScene() {
+    const E50Window& tablet = kE50Windows[1];   // 1340x800
+    const DynamicResolutionConfig declared = e50DeclaredFor(tablet);
+    const float start = DynamicResolution(DynamicResolution::ForWindow(declared, tablet.height)).Scale();
+    const DynamicResolutionConfig config =
+        DynamicResolution::ForRequest(declared, tablet.height, start, RenderScaleMode::Capped, 0.5f, true);
+    CHECK_MSG(std::fabs(config.minScale - 0.5f) < 1e-4f && std::fabs(config.maxScale - 0.5f) < 1e-4f &&
+                  std::fabs(config.emergencyScale - 0.3f) < 1e-4f,
+              "Fast on 1340x800 is a ceiling at its floor with the emergency floor under it");
+    DynamicResolution controller(config);
+    E50Lcg rng{1301u};
+    controller.EnterScene("menu", 768);
+    e50Drive(controller, e50Device(1.072, 2.0, 288.0, 10.0), e50Stretch(60.0, 0.0), rng);
+    const float menuScale = controller.Scale();
+    CHECK_MSG(menuScale < 0.45f - 0.001f, "the heavy menu falls under the pixel floor: " + std::to_string(menuScale));
+
+    controller.EnterScene("level", 614);
+    CHECK_MSG(controller.SceneSettling() && !controller.LastSceneRemembered(),
+              "a first visit settles and is not a scene seen before");
+    CHECK_MSG(std::fabs(controller.Scale() - menuScale) < 1e-4f,
+              "a first visit starts where the menu was: " + std::to_string(controller.Scale()));
+    e50Drive(controller, e50Device(1.072, 2.0, 10.0, 5.0), e50Stretch(60.0, 0.0), rng);
+    CHECK_MSG(std::fabs(controller.Scale() - 0.5f) < 1e-4f, "the light level rose to the ceiling: " + std::to_string(controller.Scale()));
+
+    const bool moved = controller.EnterScene("menu", 768);
+    CHECK_MSG(moved && controller.LastSceneRemembered() && controller.SceneSettling(),
+              "the menu again is remembered, settles, and moves the picture");
+    CHECK_MSG(std::fabs(controller.Scale() - menuScale) < 1e-4f,
+              "the menu's own size restored: " + std::to_string(controller.Scale()) + " against " + std::to_string(menuScale));
+}
+
+// The point of a ceiling: on the slow tablet's heaviest menu a pin at Fast's size is held there at 12-13 fps, where the
+// ceiling falls through the 360-line floor to the emergency floor (as the game's own controller does) and keeps 30 or more;
+// and on a fast GPU afterwards it rises back to its ceiling and no further.
+static void testE50ACeilingFallsWhereAPinIsHeldAndRisesNoHigherThanItself() {
+    const E50Window& tablet = kE50Windows[1];   // 1340x800
+    const DynamicResolutionConfig declared = e50DeclaredFor(tablet);
+    const float start = DynamicResolution(DynamicResolution::ForWindow(declared, tablet.height)).Scale();
+    DynamicResolution pin(DynamicResolution::ForRequest(declared, tablet.height, start, RenderScaleMode::Fixed, 0.5f));
+    DynamicResolution ceiling(DynamicResolution::ForRequest(declared, tablet.height, start, RenderScaleMode::Capped, 0.5f));
+    pin.EnterScene("menu", 768);
+    ceiling.EnterScene("menu", 768);
+    const E50Device heavy = e50Device(1.072, 2.0, 288.0, 10.0);
+    E50Lcg pinRng{1201u};
+    E50Lcg ceilingRng{1201u};
+    const E50Run pinRun = e50Drive(pin, heavy, E50Drive{}, pinRng);
+    const E50Run ceilingRun = e50Drive(ceiling, heavy, E50Drive{}, ceilingRng);
+    e50PrintRest("case 12, GE8320 menu 288 ms/MP held at Fast's size", pin, pinRun);
+    e50PrintRest("case 12, GE8320 menu 288 ms/MP capped at Fast's size", ceiling, ceilingRun);
+    CHECK_EQ(pinRun.resizes, 0);
+    CHECK_NEAR(pin.Scale(), 0.5f);
+    CHECK_MSG(ceiling.Scale() < 0.45f - 0.001f, "under the 360-line floor: the emergency floor is the ceiling's too");
+    CHECK_MSG(ceilingRun.RestFps() > 1.5f * pinRun.RestFps() && ceilingRun.RestFps() >= kE50SteadyFps,
+              "far faster than the pin: " + std::to_string(ceilingRun.RestFps()) + " fps against " +
+                  std::to_string(pinRun.RestFps()));
+    CHECK(ceilingRun.maxScale <= 0.5f + kE50CeilingSlack);
+
+    const E50Run fastRun = e50Drive(ceiling, e50Device(1.072, 2.0, 10.0, 5.0), E50Drive{}, ceilingRng);
+    CHECK_MSG(std::fabs(ceiling.Scale() - 0.5f) < 1e-4f, "back at its ceiling: " + std::to_string(ceiling.Scale()));
+    CHECK(fastRun.maxScale <= 0.5f + kE50CeilingSlack);
+}
+
+// Never slower. The four picks against the same stand-in devices for 180 simulated seconds each (the last two minutes the
+// rest): a GPU with a part that ignores the picture's size of {0, 9, 20} ms and a part that follows the pixel count of {10,
+// 40, 120, 480} ms per megapixel (of the window's pixels), a CPU of kGridCpuMs, on the four windows, unpaced and paced
+// (FIFO). The picks: the game's own two-tier policy (Automatic), Balanced and Fast (ceilings of 0.7 and 0.5 of the start
+// size) and Sharp (the start size, held). No ceiling is ever exceeded (to the two decimals of kE50CeilingSlack), Balanced's
+// and Fast's median frame rates at rest are each at least kNeverSlowerShare of Automatic's, and the pin never resizes.
+// Nothing makes the second hold by construction where the policy's quality floor Q is under a ceiling (Balanced on
+// 1340x800, 2400x1080 and 2560x1600; Fast on 2560x1600, 0.365 over 0.34): both aim at the target under Q, and a ceiling's
+// small step down can be taken back where the policy's larger one is kept (DynamicResolution::kCeilingAtMostTheQualityFloor
+// is the switch for that). A ceiling just above the 360-line floor is that floor (DynamicResolution::kCeilingNearTheFloor),
+// so its fall to the emergency floor does not wait on a step to the pixel floor that a paced loop can take back. A failing
+// cell prints one "E50 grid:" line; the summary names the tightest cell of each pick.
+constexpr double kGridCpuMs = 5.0;
+constexpr double kGridSeconds = 180.0;
+constexpr double kGridRestFrom = 60.0;
+constexpr float kNeverSlowerShare = 0.94f;
+
+static void testE50ACeilingIsNeverSlowerThanAutomaticAndNeverExceeded() {
+    const double fixedCosts[] = {0.0, 9.0, 20.0};
+    const double pixelCosts[] = {10.0, 40.0, 120.0, 480.0};
+    const char* const picks[] = {"Automatic", "Balanced", "Fast", "Sharp"};
+    const bool underQ = DynamicResolution::kCeilingAtMostTheQualityFloor;
+    int cells = 0;
+    int overACeiling = 0;
+    int balancedSlower = 0;
+    int fastSlower = 0;
+    int pinResized = 0;
+    float tightestBalanced = 1e9f;
+    float tightestFast = 1e9f;
+    std::string tightestBalancedCell;
+    std::string tightestFastCell;
+    std::uint32_t seed = 12000u;
+    for (const E50Window& window : kE50Windows) {
+        const DynamicResolutionConfig declared = e50DeclaredFor(window);
+        const DynamicResolutionConfig forWindow = DynamicResolution::ForWindow(declared, window.height);
+        const float start = DynamicResolution(forWindow).Scale();
+        const float q = DynamicResolution::QualityScaleFor(forWindow, 0);
+        const float ceilings[4] = {1.0f, e50Ceiling(start * 0.7f, forWindow.minScale, q, underQ),
+                                   e50Ceiling(start * 0.5f, forWindow.minScale, q, underQ), start};
+        const double megapixels = static_cast<double>(window.width) * static_cast<double>(window.height) / 1e6;
+        for (const bool paced : {false, true}) {
+            // A ceiling near its floor is made the floor on a paced loop only (DynamicResolution::Capped).
+            const DynamicResolutionConfig configs[4] = {
+                DynamicResolution::ForRequest(declared, window.height, start, RenderScaleMode::Automatic, 1.0f),
+                DynamicResolution::ForRequest(declared, window.height, start, RenderScaleMode::Capped, 0.7f, paced),
+                DynamicResolution::ForRequest(declared, window.height, start, RenderScaleMode::Capped, 0.5f, paced),
+                DynamicResolution::ForRequest(declared, window.height, start, RenderScaleMode::Fixed, 1.0f),
+            };
+            for (const double fixedMs : fixedCosts) {
+                for (const double pixelMs : pixelCosts) {
+                    ++cells;
+                    ++seed;
+                    E50Device device = e50Device(megapixels, fixedMs, pixelMs, kGridCpuMs);
+                    device.fifo = paced;
+                    E50Run runs[4];
+                    float scales[4] = {};
+                    float autoTier = 0.0f;
+                    for (int i = 0; i < 4; ++i) {
+                        DynamicResolution controller(configs[i]);
+                        controller.SetLoopPaced(paced);
+                        controller.EnterScene("grid", 768);   // a game that notes scenes notes one for every new controller
+                        E50Lcg rng{seed};                     // the same jitter for the four
+                        runs[i] = e50Drive(controller, device, e50Stretch(kGridSeconds, kGridRestFrom), rng);
+                        scales[i] = controller.Scale();
+                        if (i == 0) autoTier = controller.TierFps();
+                    }
+                    const bool over = runs[1].maxScale > ceilings[1] + kE50CeilingSlack ||
+                                      runs[2].maxScale > ceilings[2] + kE50CeilingSlack;
+                    const float autoFps = runs[0].RestFps();
+                    const float balancedRatio = autoFps > 0.0f ? runs[1].RestFps() / autoFps : 0.0f;
+                    const float fastRatio = autoFps > 0.0f ? runs[2].RestFps() / autoFps : 0.0f;
+                    const bool balancedSlow = !(balancedRatio >= kNeverSlowerShare);
+                    const bool fastSlow = !(fastRatio >= kNeverSlowerShare);
+                    const bool resized = runs[3].resizes != 0;
+                    char cell[96];
+                    std::snprintf(cell, sizeof(cell), "%s %s, GPU %.0f ms + %.0f ms/MP", window.name,
+                                  paced ? "paced" : "unpaced", fixedMs, pixelMs);
+                    if (balancedRatio < tightestBalanced) {
+                        tightestBalanced = balancedRatio;
+                        tightestBalancedCell = cell;
+                    }
+                    if (fastRatio < tightestFast) {
+                        tightestFast = fastRatio;
+                        tightestFastCell = cell;
+                    }
+                    overACeiling += over ? 1 : 0;
+                    balancedSlower += balancedSlow ? 1 : 0;
+                    fastSlower += fastSlow ? 1 : 0;
+                    pinResized += resized ? 1 : 0;
+                    if (over || balancedSlow || fastSlow || resized) {
+                        std::string line = std::string("E50 grid: ") + cell + ":";
+                        for (int i = 0; i < 4; ++i) {
+                            char part[160];
+                            std::snprintf(part, sizeof(part), " %s%s at %.2f (most %.3f, ceiling %.3f), %.1f fps, %d resizes;",
+                                          picks[i], i == 0 ? (autoTier > 40.0f ? " in the upper tier" : " in the lower tier") : "",
+                                          static_cast<double>(scales[i]), static_cast<double>(runs[i].maxScale),
+                                          static_cast<double>(ceilings[i]), static_cast<double>(runs[i].RestFps()),
+                                          runs[i].resizes);
+                            line += part;
+                        }
+                        char verdict[200];
+                        std::snprintf(verdict, sizeof(verdict),
+                                      " Balanced at %.3f and Fast at %.3f of Automatic's frame rate%s%s%s%s",
+                                      static_cast<double>(balancedRatio), static_cast<double>(fastRatio),
+                                      over ? ", a ceiling exceeded" : "", balancedSlow ? ", Balanced slower" : "",
+                                      fastSlow ? ", Fast slower" : "", resized ? ", the pin resized" : "");
+                        line += verdict;
+                        std::printf("%s\n", line.c_str());
+                    }
+                }
+            }
+        }
+    }
+    std::printf("E50 grid: %d cells; %d with a ceiling exceeded, %d with Balanced and %d with Fast under %.2f of Automatic's "
+                "frame rate, %d with the pin resized; the tightest: Balanced at %.3f of Automatic's (%s), Fast at %.3f (%s)\n",
+                cells, overACeiling, balancedSlower, fastSlower, static_cast<double>(kNeverSlowerShare), pinResized,
+                static_cast<double>(tightestBalanced), tightestBalancedCell.c_str(), static_cast<double>(tightestFast),
+                tightestFastCell.c_str());
+    CHECK_EQ(cells, 96);
+    CHECK_EQ(overACeiling, 0);
+    CHECK_EQ(balancedSlower, 0);
+    CHECK_EQ(fastSlower, 0);
+    CHECK_EQ(pinResized, 0);
+}
+
+// 2. The Galaxy Tab A7 Lite (PowerVR GE8320, 1340x800, 1.072 MP): its menu cannot keep 58 fps at the quality floor (0.68), so
+// it goes to the lower tier and keeps 30 there, at a size above the emergency floor where it can; its levels (a third of the
+// menu's cost) keep 30 at a far sharper size than the menu's.
+constexpr float kGe8320MenuScaleLow = 0.30f;
+constexpr float kGe8320MenuScaleHigh = 0.45f;          // exclusive: under the 360-line floor, as the menu needs
+constexpr int kGe8320MenuRestResizes = 1;
+constexpr double kGe8320FirstSteadyWindowSeconds = 12.0;   // E47 took about 6-7 s, by the same hand walk
+constexpr float kGe8320LevelScaleLight = 0.58f;        // levels at 54 ms/MP
+constexpr float kGe8320LevelScaleHeavy = 0.45f;        // levels at 96 ms/MP
+
+static void testE50ASlowTabletKeepsThirtyAtTheLargestSizeThatHoldsIt() {
+    E50Lcg rng{2u};
+    for (const double cpuMs : {10.0, 26.0}) {
+        for (const double menuCost : {162.0, 288.0}) {
+            DynamicResolution controller(e50Config(1.0f, 800));
+            controller.EnterScene("menu", 768);
+            const E50Device menu = e50Device(1.072, 2.0, menuCost, cpuMs);
+            const E50Run menuRun = e50Drive(controller, menu, E50Drive{}, rng);
+            const std::string name = "case 2, GE8320 menu " + std::to_string(static_cast<int>(menuCost)) + " ms/MP, CPU " +
+                                     std::to_string(static_cast<int>(cpuMs)) + " ms";
+            e50PrintRest(name, controller, menuRun);
+            CHECK_MSG(e50InTier(controller, 30.0f), name + ": the lower tier");
+            CHECK_MSG(controller.Scale() >= kGe8320MenuScaleLow - 0.001f && controller.Scale() < kGe8320MenuScaleHigh, name + ": its size");
+            CHECK_MSG(menuRun.RestFps() >= kE50SteadyFps, name + ": a steady 30");
+            CHECK_MSG(menuRun.restResizes <= kGe8320MenuRestResizes, name + ": at rest");
+            CHECK_MSG(menuRun.firstSteadyWindowSeconds > 0.0 && menuRun.firstSteadyWindowSeconds <= kGe8320FirstSteadyWindowSeconds,
+                      name + ": the first steady window");
+
+            E50Device level = menu;
+            level.msPerMegapixel = menuCost / 3.0;
+            controller.EnterScene("level", 614);
+            const E50Run levelRun = e50Drive(controller, level, E50Drive{}, rng);
+            const std::string levelName = "case 2, GE8320 level " + std::to_string(static_cast<int>(level.msPerMegapixel)) +
+                                          " ms/MP, CPU " + std::to_string(static_cast<int>(cpuMs)) + " ms";
+            e50PrintRest(levelName, controller, levelRun);
+            CHECK_MSG(e50InTier(controller, 30.0f), levelName + ": the lower tier");
+            CHECK_MSG(levelRun.RestFps() >= kE50SteadyFps, levelName + ": a steady 30");
+            // With 26 ms of CPU the frame is the CPU's under about 0.65 (0.48 for the heavy level), so a rise sized as if the
+            // frame were the GPU's is a step of about 0.01 from the menu's 0.31 and never taken: the lower tier's least rise
+            // (kLowTierMinRiseStep) is what brings these up.
+            const float sharp = menuCost < 200.0 ? kGe8320LevelScaleLight : kGe8320LevelScaleHeavy;
+            CHECK_MSG(controller.Scale() >= sharp, levelName + ": sharper than the menu");
+        }
+    }
+}
+
+// 3. A Galaxy A05-like phone (1600x720, 1.152 MP): the menu (82 ms/MP) cannot hold 58 at its quality floor (0.75) and keeps 30
+// above the 360-line floor; a level (24 ms/MP, 439 lines of art) holds 58 at its own floor (0.62) and goes back up to it.
+constexpr float kA05MenuScaleLow = 0.50f;
+constexpr float kA05LevelScaleLow = 0.62f;
+constexpr float kA05LevelFpsLow = 54.5f;
+
+static void testE50APhoneKeepsThirtyInItsMenuAndSixtyInItsLevels() {
+    E50Lcg rng{3u};
+    DynamicResolution controller(e50Config(1.0f, 720));
+    controller.EnterScene("menu", 768);
+    const E50Run menuRun = e50Drive(controller, e50Device(1.152, 2.0, 82.0, 10.0), E50Drive{}, rng);
+    e50PrintRest("case 3, A05 menu", controller, menuRun);
+    CHECK_MSG(e50InTier(controller, 30.0f), "the menu keeps 30");
+    CHECK(controller.Scale() >= kA05MenuScaleLow - 0.001f);
+    CHECK(menuRun.RestFps() >= kE50SteadyFps);
+
+    controller.EnterScene("level", 439);
+    const E50Run levelRun = e50Drive(controller, e50Device(1.152, 2.0, 24.0, 10.0), E50Drive{}, rng);
+    e50PrintRest("case 3, A05 level", controller, levelRun);
+    CHECK_MSG(e50InTier(controller, 58.0f), "the level is back in the upper tier");
+    CHECK(controller.Scale() >= kA05LevelScaleLow - 0.001f);
+    CHECK(levelRun.RestFps() >= kA05LevelFpsLow);
+}
+
+// 4. A Xiaomi Pad 5-like tablet (2560x1600, 4.1 MP, starting at 0.73): it holds 58 above its quality floor (0.34), so it never
+// leaves the upper tier, not even for the three windows at 8-15 fps it shows at launch and at each scene.
+constexpr float kPad5RestLow = 0.35f;
+constexpr float kPad5RestHigh = 0.43f;
+
+static void testE50AFastTabletStaysInTheUpperTierThroughItsSlowStarts() {
+    E50Lcg rng{4u};
+    DynamicResolution controller(e50Config(0.73f, 1600));
+    controller.EnterScene("menu", 768);
+    const E50Device menu = e50Device(4.1, 5.8, 17.0, 5.0);
+    E50Drive slowStart;
+    slowStart.slowSeconds = 3.6;
+    const E50Run menuRun = e50Drive(controller, menu, slowStart, rng);
+    e50PrintRest("case 4, Pad 5 menu", controller, menuRun);
+    CHECK_EQ(menuRun.tierChanges, 0);
+    CHECK(e50InTier(controller, 58.0f));
+    CHECK_MSG(controller.Scale() >= kPad5RestLow && controller.Scale() <= kPad5RestHigh, "where E41 left it: 0.39 measured");
+
+    E50Device level = menu;
+    level.msPerMegapixel = 6.0;
+    controller.EnterScene("level", 614);
+    const E50Run levelRun = e50Drive(controller, level, slowStart, rng);
+    e50PrintRest("case 4, Pad 5 level", controller, levelRun);
+    CHECK_EQ(levelRun.tierChanges, 0);
+    CHECK(e50InTier(controller, 58.0f));
+
+    controller.EnterScene("menu", 768);
+    CHECK(controller.LastSceneRemembered());
+    const E50Run backRun = e50Drive(controller, menu, slowStart, rng);
+    CHECK_EQ(backRun.tierChanges, 0);
+}
+
+// 5. A CPU-bound phone: a smaller picture buys nothing. At 22 ms it holds 30 at full size in the lower tier and never probes (the
+// frame's work is the CPU's, so no prediction says 58 would hold); at 40 ms (under 30 everywhere) it keeps its picture.
+constexpr double kCpuBound40ShareAtStart = 0.90;
+// (By the hand walk exactly 12: two steps to Q taken back in the upper tier, the second with the tier down, then a step and
+// its revert in the lower tier at its start and after holds of 30, 60 and 120 s; the 240 s hold outlasts the run.)
+constexpr int kCpuBound40MaxResizes = 12;
+
+static void testE50ACpuBoundPhoneKeepsItsPictureAndNeverProbes() {
+    E50Lcg rng{5u};
+    DynamicResolution c22(e50Config(1.0f, 800));
+    c22.EnterScene("menu", 768);
+    const E50Run run22 = e50Drive(c22, e50Device(1.072, 2.0, 10.0, 22.0), E50Drive{}, rng);
+    e50PrintRest("case 5, CPU 22 ms", c22, run22);
+    CHECK(e50InTier(c22, 30.0f));
+    CHECK(c22.Scale() >= 0.99f);
+    CHECK_EQ(run22.probes, 0);
+
+    DynamicResolution c40(e50Config(1.0f, 800));
+    c40.EnterScene("menu", 768);
+    const E50Run run40 = e50Drive(c40, e50Device(1.072, 2.0, 10.0, 40.0), E50Drive{}, rng);
+    e50PrintRest("case 5, CPU 40 ms", c40, run40);
+    CHECK(run40.secondsBelowStart <= (1.0 - kCpuBound40ShareAtStart) * run40.seconds);
+    CHECK(run40.resizes <= kCpuBound40MaxResizes);
+    CHECK_EQ(run40.probes, 0);
+}
+
+// 6. A loop the display paces (FIFO): a GPU at 20 ms at the quality floor runs at 30 there, goes to the lower tier and stays (a
+// paced window cannot show room, and no wait is trusted for a prediction); a fast one never changes tier; and a heavy menu's
+// size under its quality floor does not become a light level's for the session.
+static void testE50APacedLoopChangesTierOnlyWhenItMust() {
+    E50Lcg rng{6u};
+    DynamicResolution slow(e50Config(1.0f, 800));
+    slow.SetLoopPaced(true);
+    slow.EnterScene("menu", 768);
+    E50Device slowGpu = e50Device(1.072, 2.0, 36.3, 8.0);
+    slowGpu.fifo = true;
+    const E50Run slowRun = e50Drive(slow, slowGpu, E50Drive{}, rng);
+    e50PrintRest("case 6, FIFO 20 ms at Q", slow, slowRun);
+    CHECK(e50InTier(slow, 30.0f));
+    CHECK_EQ(slowRun.downs, 1);
+    CHECK_EQ(slowRun.tierChanges, 1);
+
+    DynamicResolution fast(e50Config(1.0f, 800));
+    fast.SetLoopPaced(true);
+    fast.EnterScene("menu", 768);
+    E50Device fastGpu = e50Device(1.072, 2.0, 5.0, 5.0);
+    fastGpu.fifo = true;
+    const E50Run fastRun = e50Drive(fast, fastGpu, E50Drive{}, rng);
+    CHECK_EQ(fastRun.tierChanges, 0);
+    CHECK_EQ(fastRun.resizes, 0);
+    CHECK(e50InTier(fast, 58.0f));
+
+    // A heavy menu (the GE8320's, at rest in the lower tier at about 0.36, under its quality floor) and then a light level:
+    // the level's first visit does not inherit a size it could never leave on a paced loop. It starts at its quality floor,
+    // sees 60 there and probes back to the upper tier.
+    DynamicResolution heavyFirst(e50Config(1.0f, 800));
+    heavyFirst.SetLoopPaced(true);
+    heavyFirst.EnterScene("menu", 768);
+    E50Device heavyMenu = e50Device(1.072, 2.0, 162.0, 10.0);
+    heavyMenu.fifo = true;
+    const E50Run heavyRun = e50Drive(heavyFirst, heavyMenu, E50Drive{}, rng);
+    e50PrintRest("case 6, FIFO heavy menu", heavyFirst, heavyRun);
+    CHECK_MSG(e50InTier(heavyFirst, 30.0f) && heavyFirst.Scale() < heavyFirst.QualityScale() - 0.001f,
+              "the menu rests in the lower tier under its quality floor");
+    E50Device lightLevel = e50Device(1.072, 2.0, 10.0, 5.0);
+    lightLevel.fifo = true;
+    heavyFirst.EnterScene("level", 768);
+    const E50Run lightRun = e50Drive(heavyFirst, lightLevel, E50Drive{}, rng);
+    e50PrintRest("case 6, FIFO light level after it", heavyFirst, lightRun);
+    CHECK_MSG(e50InTier(heavyFirst, 58.0f), "the light level holds 58 at its quality floor, and is there");
+    CHECK(heavyFirst.Scale() >= heavyFirst.QualityScale() - 0.001f);
+}
+
+// 7. A GPU whose prediction misleads (a large fixed part: the lower tier at full size predicts 58 at the quality floor, which
+// then runs at 46-53) with its cost swinging 8% over a minute: each probe fails, the next waits 60 s, and after the second
+// failure that scene is not probed again. (The plan's "60, 120 and 240 s" assumed no cap on failures: two is the cap.)
+constexpr double kTierHoldSlackSeconds = 10.0;
+
+static void testE50AFailedProbeIsHeldOffAndTheSecondEndsTheProbing() {
+    E50Lcg rng{7u};
+    DynamicResolution controller(e50Config(1.0f, 800));
+    controller.EnterScene("level", 768);
+    E50Device misleading = e50Device(1.072, 15.0, 11.19, 5.0);
+    misleading.thermal = 0.08;
+    E50Drive quarterHour;
+    quarterHour.seconds = 900.0;
+    quarterHour.restFrom = 900.0;
+    const E50Run run = e50Drive(controller, misleading, quarterHour, rng);
+    e50PrintRest("case 7, thermal, failed probes", controller, run);
+    CHECK_MSG(run.tierChanges <= 1 + 2 * DynamicResolution::kMaxProbeFailures, "a down and two probes that failed, at most");
+    CHECK_EQ(run.probes, 2);
+    CHECK_EQ(run.probeFailures, 2);
+    CHECK_EQ(controller.ProbeFailures(), 2);
+    CHECK(e50InTier(controller, 30.0f));
+    if (run.failTimes.size() == 2 && run.probeTimes.size() == 2 && run.holdsAtFailure.size() == 2) {
+        CHECK_NEAR(static_cast<float>(run.holdsAtFailure[0]), 60.0f);
+        CHECK_NEAR(static_cast<float>(run.holdsAtFailure[1]), 120.0f);
+        const double gap = run.probeTimes[1] - run.failTimes[0];
+        CHECK_MSG(gap >= DynamicResolution::kFirstTierHoldSeconds - 1.0 &&
+                      gap <= DynamicResolution::kFirstTierHoldSeconds + DynamicResolution::kTierUpAfterSeconds + kTierHoldSlackSeconds,
+                  "the second probe came " + std::to_string(gap) + " s after the first failed");
+    }
+}
+
+// 8. Each scene keeps its own tier and size: a level after a heavy menu is not held at the menu's size, the menu comes back at
+// its own at once with nothing to fall through, a scene's other count of lines moves only its quality floor, a window of
+// another height forgets every scene, and a pinned picture never moves.
+static void testE50EachSceneKeepsItsOwnTierAndSize() {
+    E50Lcg rng{8u};
+    const E50Device menu = e50Device(1.152, 2.0, 82.0, 10.0);
+    const E50Device level = e50Device(1.152, 2.0, 24.0, 10.0);
+    DynamicResolution controller(e50Config(1.0f, 720));
+    controller.EnterScene("menu", 768);
+    E50Drive twoMinutes;
+    twoMinutes.seconds = 120.0;
+    e50Drive(controller, menu, twoMinutes, rng);
+    const float menuScale = controller.Scale();
+    const float menuTier = controller.TierFps();
+    controller.EnterScene("level", 439);
+    CHECK_MSG(!controller.LastSceneRemembered(), "a first visit");
+    e50Drive(controller, level, twoMinutes, rng);
+    const float levelScale = controller.Scale();
+    CHECK_MSG(levelScale > menuScale + 0.03f, "the level is not held at the heavy menu's size");
+
+    const bool moved = controller.EnterScene("menu", 768);
+    CHECK(controller.LastSceneRemembered());
+    CHECK_NEAR(controller.Scale(), menuScale);
+    CHECK_NEAR(controller.TierFps(), menuTier);
+    CHECK(moved);
+    E50Drive minute;
+    minute.seconds = 60.0;
+    minute.restFrom = 0.0;
+    const E50Run back = e50Drive(controller, menu, minute, rng);
+    CHECK_MSG(back.resizes == 0 && back.tierChanges == 0, "back at the menu's own size and tier: nothing to fall through");
+
+    // Another count of lines in the same scene: the quality floor moves, and nothing else (a level zoomed out to 768 lines asks
+    // for 540 of them, 0.75 of this window; the upper tier lifts its picture to it).
+    controller.EnterScene("level", 439);
+    CHECK(controller.LastSceneRemembered());
+    CHECK(e50InTier(controller, 58.0f));
+    CHECK_NEAR(controller.QualityScale(), 0.62f);
+    // (The re-entry's settle first: frames that it counts and does not measure.)
+    for (int i = 0; i < 1000 && controller.SceneSettling(); ++i) controller.ObserveFrame(0.016f, 0.0f);
+    const double holdBeforeLines = controller.TierHoldSeconds();
+    const int failuresBeforeLines = controller.ProbeFailures();
+    const std::uint64_t windowsBeforeLines = controller.WindowsEnded();
+    controller.EnterScene("level", 768);
+    CHECK_NEAR(controller.QualityScale(), 0.75f);
+    CHECK(e50InTier(controller, 58.0f));
+    CHECK_MSG(controller.TierHoldSeconds() == holdBeforeLines && controller.ProbeFailures() == failuresBeforeLines &&
+                  controller.WindowsEnded() == windowsBeforeLines && !controller.SceneSettling(),
+              "the same scene's other lines are no visit: no hold, failure or window touched, no settle");
+    CHECK(controller.Scale() >= 0.75f - 0.001f);
+
+    // A window of another height: every scene is forgotten, and the floor is the new window's.
+    controller.Reconfigure(e50Config(1.0f, 1080));
+    CHECK_NEAR(controller.QualityScale(), 0.5f);
+    controller.EnterScene("menu", 768);
+    CHECK_MSG(!controller.LastSceneRemembered(), "forgotten with the old window");
+
+    // A pinned picture: no tiers, no memory, no move.
+    DynamicResolution pinned(DynamicResolution::Pinned(e50Config(1.0f, 720), 0.6f));
+    CHECK(!pinned.Tiered());
+    pinned.EnterScene("menu", 768);
+    CHECK(!pinned.EnterScene("level", 439));
+    const E50Run held = e50Drive(pinned, menu, minute, rng);
+    CHECK(!pinned.EnterScene("menu", 768));
+    CHECK_EQ(held.resizes, 0);
+    CHECK_NEAR(pinned.Scale(), 0.6f);
+}
+
+// 9. The floors: the upper tier's is the quality floor (AtTheFloor there means "at Q"); the lower tier's first fall stops at the
+// 360-line floor before the emergency one (as E47's does); a pin has no tiers; and after a switch down the controller is still
+// tiered and a probe can fire.
+static void testE50TheUpperTiersFloorIsTheQualityFloor() {
+    E50Lcg rng{9u};
+    DynamicResolution controller(e50Config(1.0f, 800));
+    controller.EnterScene("menu", 768);
+    const E50Device heavy = e50Device(1.072, 2.0, 288.0, 10.0);
+    E50Drive threeSeconds;
+    threeSeconds.seconds = 3.0;
+    e50Drive(controller, heavy, threeSeconds, rng);
+    CHECK(e50InTier(controller, 58.0f));
+    CHECK_NEAR(controller.Scale(), controller.QualityScale());
+    CHECK_MSG(controller.AtTheFloor(), "at Q is at the floor of the upper tier");
+
+    bool down = false;
+    float firstFall = 0.0f;
+    double t = 0.0;
+    for (int i = 0; i < 20000 && firstFall <= 0.0f; ++i) {
+        const E50Frame frame = e50Frame(heavy, controller.Scale(), t, rng);
+        t += frame.frameSeconds;
+        const bool changed = controller.ObserveFrame(frame.frameSeconds, frame.waitSeconds);
+        const DynamicResolution::TierChange change = controller.TakeTierChange();
+        if (changed && down && change == DynamicResolution::TierChange::None) firstFall = controller.Scale();
+        if (change == DynamicResolution::TierChange::Down) down = true;
+    }
+    CHECK(down);
+    CHECK_NEAR(firstFall, 0.45f);
+    CHECK_MSG(!controller.AtTheFloor(), "the 360-line floor is not the floor the picture cannot go below");
+    CHECK_NEAR(DynamicResolution::Pinned(e50Config(1.0f, 800), 0.7f).lowTierFps, 0.0f);
+
+    CHECK_MSG(controller.Tiered(), "still tiered after a switch down");
+    controller.EnterScene("light", 768);
+    E50Drive minute;
+    minute.seconds = 60.0;
+    const E50Run light = e50Drive(controller, e50Device(1.072, 2.0, 10.0, 5.0), minute, rng);
+    CHECK_MSG(light.probes >= 1 && e50InTier(controller, 58.0f), "and a light scene probes back up");
+}
+
+// 13. Prefer 60: the A05's level, entered from its menu in the lower tier, is back in the upper tier at its quality floor or
+// above within seconds, in at most two resizes, and reaches its rest soon after. A CPU-bound copy of the same run never
+// probes (its frame's work is the CPU's).
+constexpr double kPrefer60WithinSeconds = 10.5;     // the prediction's probe at about 9.5 s (the direct one's about 12)
+constexpr int kPrefer60MaxResizes = 2;
+constexpr double kFirstVisitRestSeconds = 15.0;
+
+static void testE50ALevelThatCanHoldSixtyGoesBackUpSoon() {
+    for (const double cpuMs : {10.0, 22.0}) {
+        E50Lcg rng{13u};
+        DynamicResolution controller(e50Config(1.0f, 720));
+        controller.EnterScene("menu", 768);
+        E50Drive twoMinutes;
+        twoMinutes.seconds = 120.0;
+        e50Drive(controller, e50Device(1.152, 2.0, 82.0, cpuMs), twoMinutes, rng);
+        CHECK(e50InTier(controller, 30.0f));
+        controller.EnterScene("level", 439);
+        const E50Run run = e50Drive(controller, e50Device(1.152, 2.0, 24.0, cpuMs), E50Drive{}, rng);
+        e50PrintRest("case 13, A05 level after its menu, CPU " + std::to_string(static_cast<int>(cpuMs)) + " ms", controller, run);
+        if (cpuMs < 20.0) {
+            CHECK_MSG(!run.probeTimes.empty() && run.probeTimes.front() <= kPrefer60WithinSeconds, "a probe within seconds");
+            // The prediction's probe, not the direct one's fallback: with the prediction holding, every window keeps the
+            // lower tier from rising, so the first resize in the level is the probe; without it, a quicker first-visit rise
+            // to the quality floor would come first (at about 3.5 s) and the direct probe at about 12 s.
+            CHECK_MSG(!run.resizeTimes.empty() && !run.probeTimes.empty() && run.resizeTimes.front() == run.probeTimes.front(),
+                      "the first resize in the level is the probe");
+            CHECK_EQ(run.probes, 1);
+            CHECK(e50InTier(controller, 58.0f));
+            CHECK(controller.Scale() >= controller.QualityScale() - 0.001f);
+            CHECK(run.ResizesWithin(kPrefer60WithinSeconds) <= kPrefer60MaxResizes);
+            CHECK_MSG(!run.resizeTimes.empty() && run.resizeTimes.back() <= kFirstVisitRestSeconds, "case 8: at rest within 15 s");
+        } else {
+            CHECK_EQ(run.probes, 0);
+            CHECK(e50InTier(controller, 30.0f));
+        }
+    }
+}
+
+// A burst of hitches (five 150 ms frames every 20 s in the middle of a scene) moves neither the size nor the tier: every
+// decision is a window's median, not its mean. The same run without the hitches is the control.
+static void testE50AHitchMovesNeitherTheSizeNorTheTier() {
+    struct Case {
+        const char* name;
+        std::uint32_t height;
+        E50Device first;
+        std::uint32_t firstLines;
+        E50Device second;
+        std::uint32_t secondLines;
+    };
+    const Case cases[] = {
+        {"GE8320 menu (lower tier)", 800u, e50Device(1.072, 2.0, 162.0, 10.0), 768u, e50Device(1.072, 2.0, 162.0, 10.0), 768u},
+        {"A05 level (upper tier)", 720u, e50Device(1.152, 2.0, 82.0, 10.0), 768u, e50Device(1.152, 2.0, 24.0, 10.0), 439u},
+    };
+    for (const Case& c : cases) {
+        DynamicResolution withHitches(e50Config(1.0f, c.height));
+        DynamicResolution without(e50Config(1.0f, c.height));
+        E50Lcg rngA{14u};
+        E50Lcg rngB{14u};
+        E50Drive minute;
+        minute.seconds = 60.0;
+        for (DynamicResolution* controller : {&withHitches, &without}) {
+            E50Lcg& rng = controller == &withHitches ? rngA : rngB;
+            controller->EnterScene("first", c.firstLines);
+            e50Drive(*controller, c.first, minute, rng);
+            controller->EnterScene("second", c.secondLines);
+            e50Drive(*controller, c.second, minute, rng);
+        }
+        // Five frames of 150 ms in a row, each almost all of it a wait for the GPU: however a burst falls across two windows,
+        // one of them holds three or more, which would put a window's mean (and a mean of its waits) across a line in both
+        // cases (the GE8320's 32 fps to about 23, under 28.2; the A05's 69 to about 46, under 54.5). The median does not move.
+        E50Drive hitches;
+        hitches.seconds = 120.0;
+        hitches.restFrom = 0.0;
+        hitches.hitchEverySeconds = 20.0;
+        hitches.hitchFrames = 5;
+        hitches.hitchWaitSeconds = 0.14f;
+        E50Drive plain = hitches;
+        plain.hitchEverySeconds = 0.0;
+        const E50Run hit = e50Drive(withHitches, c.second, hitches, rngA);
+        const E50Run calm = e50Drive(without, c.second, plain, rngB);
+        e50PrintRest(std::string("hitches, ") + c.name, withHitches, hit);
+        CHECK_MSG(calm.resizes == 0 && calm.tierChanges == 0, std::string(c.name) + ": at rest without the hitches");
+        CHECK_MSG(hit.resizes == 0 && hit.tierChanges == 0, std::string(c.name) + ": and with them");
+    }
+}
+
+// A failed probe's hold belongs to its scene for the session: re-entering the scene five times (another between each) neither
+// re-arms the probe nor runs the hold down while the other scene is current; and after the second failure the scene is never
+// probed again, reloads included.
+static void testE50AFailedProbesHoldSurvivesTheScenesReloads() {
+    E50Lcg rng{15u};
+    DynamicResolution controller(e50Config(1.0f, 800));
+    controller.EnterScene("level", 768);
+    const E50Device level = e50Device(1.072, 15.0, 11.19, 5.0);   // case 7's GPU without the heat: every probe fails
+    const E50Device menu = e50Device(1.072, 2.0, 162.0, 10.0);    // the GE8320 menu: the lower tier, nothing to probe
+    const E50Drive second = e50Stretch(1.0, 1.0);
+    for (int i = 0; i < 400 && controller.ProbeFailures() == 0; ++i) e50Drive(controller, level, second, rng);
+    CHECK_EQ(controller.ProbeFailures(), 1);
+    CHECK(controller.TierHoldSeconds() > 55.0);
+
+    // The menu's first visit is long enough for windows to end there (its 30-frame settle alone takes about 5 s at the
+    // level's size), so its own tier rules run while the level's hold waits; later visits start at the menu's own smaller
+    // size, where windows end within seconds.
+    int probesDuringVisits = 0;
+    int heldThroughTheMenu = 0;
+    int menuStartedEmpty = 0;
+    int menuVisitsWithWindows = 0;
+    const E50Drive firstMenuVisit = e50Stretch(20.0, 20.0);
+    const E50Drive menuVisit = e50Stretch(5.0, 5.0);
+    const E50Drive levelVisit = e50Stretch(12.0, 12.0);   // without the hold, a probe would come at about 9.5 s of each
+    for (int visit = 0; visit < 5; ++visit) {
+        const double holdBefore = controller.TierHoldSeconds();
+        controller.EnterScene("menu", 768);
+        // The menu's own holds, not the level's: a hold kept for the controller, not per scene, would show 60 s and a failure.
+        if (controller.TierHoldSeconds() == 0.0 && controller.ProbeFailures() == 0) ++menuStartedEmpty;
+        const std::uint64_t windowsBefore = controller.WindowsEnded();
+        e50Drive(controller, menu, visit == 0 ? firstMenuVisit : menuVisit, rng);
+        if (controller.WindowsEnded() > windowsBefore) ++menuVisitsWithWindows;
+        controller.EnterScene("level", 768);
+        if (controller.LastSceneRemembered() && controller.ProbeFailures() == 1 && e50InTier(controller, 30.0f) &&
+            std::fabs(controller.TierHoldSeconds() - holdBefore) < 1e-9) {
+            ++heldThroughTheMenu;
+        }
+        probesDuringVisits += e50Drive(controller, level, levelVisit, rng).probes;
+    }
+    CHECK_EQ(menuStartedEmpty, 5);
+    CHECK_MSG(menuVisitsWithWindows >= 1, "the menu's own windows ran while the level's hold waited");
+    CHECK_EQ(heldThroughTheMenu, 5);
+    CHECK_EQ(probesDuringVisits, 0);
+
+    for (int i = 0; i < 400 && controller.ProbeFailures() < 2; ++i) e50Drive(controller, level, second, rng);
+    CHECK_EQ(controller.ProbeFailures(), 2);
+    E50Drive fiveMinutes;
+    CHECK_EQ(e50Drive(controller, level, fiveMinutes, rng).probes, 0);
+    controller.EnterScene("menu", 768);
+    CHECK_MSG(controller.TierHoldSeconds() == 0.0 && controller.ProbeFailures() == 0, "the menu's own holds again");
+    e50Drive(controller, menu, menuVisit, rng);
+    controller.EnterScene("level", 768);
+    CHECK_EQ(controller.ProbeFailures(), 2);
+    E50Drive twoMinutes;
+    twoMinutes.seconds = 120.0;
+    CHECK_EQ(e50Drive(controller, level, twoMinutes, rng).probes, 0);
+}
+
+// The load frame (taken with the scene's note, the frame after the tick that loaded it) is not the scene's speed: it counts as
+// one frame and a tenth of a second towards a settle of 30 frames AND a second, and the first window after the settle is a
+// whole window of the scene's own frames.
+static void testE50ALoadFrameIsNotTheScenesSpeedAndTheSettleOutlastsIt() {
+    DynamicResolution controller(e50Config(1.0f, 720));
+    controller.EnterScene("menu", 768);
+    CHECK_MSG(!controller.SceneSettling(), "the first scene is adopted with no settle");
+    controller.EnterScene("level", 439);
+    CHECK(controller.SceneSettling());
+    const std::uint64_t windows = controller.WindowsEnded();
+    CHECK(!controller.ObserveFrame(0.6f, -1.0f));
+    int quick = 0;
+    while (controller.SceneSettling() && quick < 1000) {
+        controller.ObserveFrame(0.016f, 0.0f);
+        ++quick;
+    }
+    CHECK_EQ(quick, 57);   // (1.0 - 0.1) / 0.016 = 56.25
+    CHECK(controller.WindowsEnded() == windows);
+    int frames = 0;
+    while (controller.WindowsEnded() == windows && frames < 1000) {
+        controller.ObserveFrame(0.016f, 0.0f);
+        ++frames;
+    }
+    CHECK_MSG(frames >= 75, "a whole window: " + std::to_string(frames) + " frames");
+    CHECK_NEAR(controller.WindowMedianMilliseconds(), 16.0f);
+
+    // Slow frames: 30 of them, whatever a second says.
+    controller.EnterScene("menu", 768);
+    CHECK(!controller.ObserveFrame(0.6f, -1.0f));
+    int slow = 0;
+    while (controller.SceneSettling() && slow < 1000) {
+        controller.ObserveFrame(0.1f, 0.0f);
+        ++slow;
+    }
+    CHECK_EQ(slow, 29);
+}
+
+// A resume settles the controller as a scene's entry does and grants the same grace, with no tier change and nothing forgotten.
+// (That the engine feeds a tiered controller no frame while the window has no focus is SupersonicApp's, not testable here.)
+static void testE50AResumeSettlesAndForgetsNothing() {
+    E50Lcg rng{16u};
+    DynamicResolution controller(e50Config(1.0f, 720));
+    controller.EnterScene("menu", 768);
+    E50Drive minute;
+    minute.seconds = 60.0;
+    e50Drive(controller, e50Device(1.152, 2.0, 82.0, 10.0), minute, rng);
+    controller.EnterScene("level", 439);
+    e50Drive(controller, e50Device(1.152, 2.0, 24.0, 10.0), minute, rng);
+    const float scale = controller.Scale();
+    const float tier = controller.TierFps();
+    controller.NoteResume();
+    CHECK(controller.SceneSettling());
+    CHECK_NEAR(static_cast<float>(controller.TierGraceSeconds()), static_cast<float>(DynamicResolution::kTierGraceSeconds));
+    CHECK_NEAR(controller.Scale(), scale);
+    CHECK_NEAR(controller.TierFps(), tier);
+    CHECK(controller.TakeTierChange() == DynamicResolution::TierChange::None);
+    int quick = 0;
+    while (controller.SceneSettling() && quick < 1000) {
+        controller.ObserveFrame(0.016f, 0.0f);
+        ++quick;
+    }
+    CHECK_EQ(quick, 63);   // 1.0 / 0.016 = 62.5
+    controller.EnterScene("menu", 768);
+    CHECK_MSG(controller.LastSceneRemembered() && e50InTier(controller, 30.0f), "nothing forgotten");
+
+    DynamicResolution e47(e50Config(1.0f, 720, false));
+    e47.NoteResume();
+    CHECK_MSG(!e47.SceneSettling(), "E47's controller has no such settle");
+}
+
 // Frames at a steady `milliseconds`, each with the given wait and game parts, until `seconds` have passed.
 static void feedFrames(FramePerfWindow& window, double seconds, float milliseconds, float waitMs, float gameMs) {
     FramePerfSample sample;
@@ -1699,6 +3028,44 @@ static void testTheVulkanMinimumIsOneTwoByDefaultAndClampedIntoOneToTwo() {
     two.minimumVulkanMinor = 2;
     CHECK_MSG(GameRuntime::Serialize(one) == GameRuntime::Serialize(two), "the manifest's text must not carry it");
     CHECK_MSG(GameRuntime::Parse(GameRuntime::Serialize(one)).minimumVulkanMinor == 2u, "nor read it back");
+}
+
+// WHERE THE SCREEN OVERLAY IS DRAWN (ScreenOverlay::Placement): into the picture by default, as it always was, and never
+// in the manifest's text. And the perf log's size line names the window path only on a frame that took it.
+static void testTheOverlayPlacementIsThePictureByDefaultAndNeverInTheManifestsText() {
+    const GameManifest plain;
+    CHECK_MSG(plain.screenOverlayPlacement == ScreenOverlay::Placement::Picture, "a game that never heard of it is unchanged");
+    GameManifest asking;
+    asking.isGame = true;
+    asking.screenOverlayPlacement = ScreenOverlay::Placement::WindowWhenScaled;
+    GameManifest quiet;
+    quiet.isGame = true;
+    CHECK_MSG(GameRuntime::Serialize(asking) == GameRuntime::Serialize(quiet), "the manifest's text carries no placement");
+    CHECK_MSG(GameRuntime::Parse(GameRuntime::Serialize(asking)).screenOverlayPlacement == ScreenOverlay::Placement::Picture,
+              "nor reads one back");
+    asking.screenOverlayPlacement = ScreenOverlay::Placement::Window;
+    CHECK_MSG(GameRuntime::Serialize(asking) == GameRuntime::Serialize(quiet), "whichever it is");
+
+    PerfOverlay::Environment environment;
+    environment.presentMode = "Mailbox";
+    environment.windowWidth = 1340;
+    environment.windowHeight = 800;
+    environment.sceneWidth = 402;
+    environment.sceneHeight = 240;
+    environment.scale = 0.3f;
+    PerfOverlay::Settings settings;
+    settings.logSeconds = 1.0f;
+    PerfOverlay overlay(settings);
+    FramePerfSample sample;
+    sample.frameSeconds = 0.020f;
+    for (double t = 0.0; t < 1.5; t += sample.frameSeconds) overlay.Observe(sample, environment);
+    const std::string before = overlay.BuildReport(environment);
+    CHECK_MSG(before.find("Perf: ") != std::string::npos && before.find("hud window") == std::string::npos,
+              "the size line as it always was while the overlay is in the picture");
+    environment.overlayAtWindow = true;
+    for (double t = 0.0; t < 1.5; t += sample.frameSeconds) overlay.Observe(sample, environment);
+    CHECK_MSG(overlay.BuildReport(environment).find("Mailbox, hud window") != std::string::npos,
+              "and it ends with the window path once the overlay is drawn there");
 }
 
 static std::string ReadWhole(const std::filesystem::path& path) {
@@ -2039,6 +3406,28 @@ static void runTests() {
     testAPinnedSizeHoldsWhateverTheGpuDoes();
     testTheDeclaredConfigIsWorkedOutForEachWindowHeight();
     testTheRenderScaleControlLatchesTheLastRequestAndDropsOneWithNothingToAsk();
+    testE50WithNoTiersAndNoSceneIsE47FrameForFrame();
+    testE50TheQualityFloorForEachWindowAndScene();
+    testE50TheSceneNoteIsLatchedLikeARequest();
+    testE50ARequestForACeilingIsLatchedAndClampedAsAFixedOneIs();
+    testE50WhetherAPickIsAlreadyAppliedInEveryState();
+    testE50EachPickIsAConfigurationForItsWindow();
+    testE50ACeilingFallsWhereAPinIsHeldAndRisesNoHigherThanItself();
+    testE50ACeilingAtItsFloorRemembersEachScene();
+    testE50ACeilingIsNeverSlowerThanAutomaticAndNeverExceeded();
+    testE50ASlowTabletKeepsThirtyAtTheLargestSizeThatHoldsIt();
+    testE50APhoneKeepsThirtyInItsMenuAndSixtyInItsLevels();
+    testE50AFastTabletStaysInTheUpperTierThroughItsSlowStarts();
+    testE50ACpuBoundPhoneKeepsItsPictureAndNeverProbes();
+    testE50APacedLoopChangesTierOnlyWhenItMust();
+    testE50AFailedProbeIsHeldOffAndTheSecondEndsTheProbing();
+    testE50EachSceneKeepsItsOwnTierAndSize();
+    testE50TheUpperTiersFloorIsTheQualityFloor();
+    testE50ALevelThatCanHoldSixtyGoesBackUpSoon();
+    testE50AHitchMovesNeitherTheSizeNorTheTier();
+    testE50AFailedProbesHoldSurvivesTheScenesReloads();
+    testE50ALoadFrameIsNotTheScenesSpeedAndTheSettleOutlastsIt();
+    testE50AResumeSettlesAndForgetsNothing();
     testFramePerfSummarisesAWindowOfFrames();
     testPerfVerdictSaysWhereTheFrameWaited();
     testThePerfOverlayKeepsAReportOfEachSizeMeasured();
@@ -2047,6 +3436,7 @@ static void runTests() {
     testTheSceneSampleCapIsOffByDefaultAndClampedToOneTwoOrFour();
     testTheShadowMapResolutionIsOffByDefaultClampedAndNeverInTheManifestText();
     testTheVulkanMinimumIsOneTwoByDefaultAndClampedIntoOneToTwo();
+    testTheOverlayPlacementIsThePictureByDefaultAndNeverInTheManifestsText();
     testTheFileLogCarriesElapsedTimeOnlyWhenAsked();
     testHidingTheCursorIsTheSameRequestInputArbitrates();
     testTheModesAMenuListsAreTheTrueColourOnesOnceEach();
@@ -2059,4 +3449,4 @@ static void runTests() {
     testTheEnginesOwnBuildNamesNoRoot();
 }
 
-TEST_MAIN("test_gameruntime", 62)
+TEST_MAIN("test_gameruntime", 404)

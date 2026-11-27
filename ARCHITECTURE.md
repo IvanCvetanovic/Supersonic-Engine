@@ -819,8 +819,45 @@ written is a display value. Order of `Add` is order of drawing; there is no
 depth. `--screenshot` reads that same image, so a capture shows the overlay; the
 swapchain's ImGui pass, which the screenshot does not read, would not have.
 
+A game whose picture is scaled can ask for the overlay at the window's own
+resolution instead (`GameManifest::screenOverlayPlacement`): the editor places a
+draw callback after the picture's image (`renderer/WindowOverlay.hpp`), and the
+same quads, with the same shaders and blend, are recorded inside the swapchain
+pass, so text and edges are not stretched with the picture. Then `--screenshot`
+holds no overlay, and `--screenshot-ui`, which reads the window, holds it.
+
 A game emits the overlay from `OnUpdate`, once a frame: a list emitted on the
 tick would be empty on a frame with no tick and doubled on one with two.
+
+The picture's own size can follow the GPU's speed (`core/DynamicResolution`, opt-in
+in the manifest's `dynamicResolution`): the median frame of each 1.2 s window
+against a target, the scene target resized when the scale changes. Two further
+opt-ins (E50) are off unless a game sets them. `lowTierFps` gives the controller
+two tiers: the upper one is the controller as before with its floor raised to a
+quality floor (`qualityTargetHeight` lines of picture), and where the target
+cannot be held there, the lower one keeps `lowTierFps` (30) at the largest size
+that holds it, probing back up when the frames say the upper tier would hold (seen
+directly, or predicted from the time the CPU waited for the GPU, which the
+profiler's `FrameWait` zone gives). A failed probe holds the next off for a minute,
+doubling, and two end the probing of that scene. `RenderScaleControl::NoteScene`
+names the game's scene by a key: each scene keeps its own tier, size and holds for
+the session (`DynamicResolution::EnterScene`), and the frames after a scene's entry
+or a resume (30 frames and a second at least) are not measured. A game that sets
+neither gets the controller frame for frame as it was.
+
+A player's pick (`RenderScaleControl`) reaches the controller as a configuration,
+`DynamicResolution::ForRequest`: Automatic is the game's own, Fixed a size held
+(`Pinned`: no floor to fall to, no rise), and Capped (E50) the game's own under a
+ceiling (`Capped`: it starts at the ceiling and never goes above it, with every
+floor and the fall kept and no lower tier; a ceiling under 1.25 x the pixel floor,
+with an emergency floor under it, is that floor too, since a step that small down
+to the pixel floor can be taken back on a paced loop and leave the emergency floor
+out of reach). A pin chosen to buy frames was held at
+its size on a GPU too slow for it, slower than the controller it replaced; a
+ceiling only takes the larger sizes away. The engine builds a new controller for
+a ceiling, as for Automatic, and works the ceiling out again when the window's
+height changes. `RequestIsApplied` decides whether a pick changes anything at all,
+since a new configuration forgets what the controller learned.
 
 **What the scene's numbers mean: `RenderSettings::encoding`.** Everything above
 is `LinearHdr`, the default. A scene can say otherwise, and it is a scene
