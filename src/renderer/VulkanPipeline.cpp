@@ -1,5 +1,7 @@
 #include "renderer/VulkanPipeline.hpp"
 #include "renderer/SceneLimits.hpp"
+
+#include <vector>
 #include "core/Components.hpp"
 #include "core/Log.hpp"
 
@@ -96,7 +98,7 @@ VulkanPipeline::VulkanPipeline(vk::Device device, vk::RenderPass renderPass,
               << static_cast<uint32_t>(options.samples) << "x samples)..." << std::endl;
     const auto started = std::chrono::steady_clock::now();
     try {
-        createDescriptorSetLayout();
+        createDescriptorSetLayout(options.compactSceneSet);
 
         const auto vertShaderCode = readFile(vertPath);
         const auto fragShaderCode = readFile(fragPath);
@@ -307,7 +309,7 @@ void VulkanPipeline::destroy() noexcept {
     }
 }
 
-void VulkanPipeline::createDescriptorSetLayout() {
+void VulkanPipeline::createDescriptorSetLayout(bool compact) {
     // ---- Set 0: per-frame scene data ----
     // binding 0: UBO with camera, lights and the cascade transforms.
     // binding 1: the cascaded shadow map array, sampled by the fragment stage.
@@ -441,12 +443,12 @@ void VulkanPipeline::createDescriptorSetLayout() {
     shadow2DBinding.descriptorCount = 1;
     shadow2DBinding.stageFlags = vk::ShaderStageFlagBits::eFragment;
 
-    const std::array<vk::DescriptorSetLayoutBinding, 14> sceneBindings = {
-        uboBinding, shadowBinding, paletteBinding, pointShadowBinding, spotShadowBinding,
-        clusterBindings[0], clusterBindings[1], clusterBindings[2],
-        environmentBindings[0], environmentBindings[1], uvTransformBinding,
-        instanceBinding, light2DBinding, shadow2DBinding
-    };
+    std::vector<vk::DescriptorSetLayoutBinding> sceneBindings = {
+        uboBinding, shadowBinding, paletteBinding, pointShadowBinding, spotShadowBinding};
+    // The compact set leaves the clustered lights out (renderer/SceneLimits.hpp).
+    if (!compact) sceneBindings.insert(sceneBindings.end(), clusterBindings.begin(), clusterBindings.end());
+    sceneBindings.insert(sceneBindings.end(), {environmentBindings[0], environmentBindings[1], uvTransformBinding,
+                                               instanceBinding, light2DBinding, shadow2DBinding});
 
     // VulkanRenderer's pool is sized from kStorageBuffersPerSceneSet; a set that
     // declares more than the pool budgets fails only on drivers that enforce it.
@@ -457,12 +459,15 @@ void VulkanPipeline::createDescriptorSetLayout() {
         storageBuffers += binding.descriptorCount;
         if (binding.stageFlags & vk::ShaderStageFlagBits::eFragment) fragmentStorageBuffers += binding.descriptorCount;
     }
-    // The device gate turns a Vulkan 1.0 GPU away on this count (renderer/SceneLimits.hpp).
-    if (fragmentStorageBuffers != kSceneFragmentStorageBuffers) {
+    // The device chooses a scene set on this count (renderer/SceneLimits.hpp).
+    const uint32_t fragmentExpected = compact ? kCompactFragmentStorageBuffers : kSceneFragmentStorageBuffers;
+    if (fragmentStorageBuffers != fragmentExpected) {
         throw std::logic_error("VulkanPipeline: the scene set gives the fragment stage " + std::to_string(fragmentStorageBuffers) +
-                               " storage buffers but kSceneFragmentStorageBuffers is " + std::to_string(kSceneFragmentStorageBuffers));
+                               " storage buffers but SceneLimits.hpp says " + std::to_string(fragmentExpected));
     }
-    if (storageBuffers != kStorageBuffersPerSceneSet) {
+    // The pool is budgeted for the full set; the compact one declares three fewer.
+    const uint32_t declared = compact ? kStorageBuffersPerSceneSet - static_cast<uint32_t>(clusterBindings.size()) : kStorageBuffersPerSceneSet;
+    if (storageBuffers != declared) {
         throw std::logic_error("VulkanPipeline: the scene set declares " + std::to_string(storageBuffers) +
                                " storage buffers but kStorageBuffersPerSceneSet is " +
                                std::to_string(kStorageBuffersPerSceneSet));

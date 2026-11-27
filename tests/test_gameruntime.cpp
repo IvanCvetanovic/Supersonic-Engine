@@ -1730,6 +1730,52 @@ static void testTheSceneLimitsAreNamedWhenShort() {
     CHECK(Supersonic::SceneLimitShortfall(6, 64) == "allows 6 storage buffers in a shader stage, the game needs 7");
     CHECK(Supersonic::SceneLimitShortfall(4, 4) == "allows 4 storage buffers in a shader stage, the game needs 7");
     CHECK(Supersonic::SceneLimitShortfall(7, 7) == "allows 7 fragment output resources, the game needs 8");
+    // The compact set asks 4 and 5.
+    CHECK_EQ(Supersonic::kCompactFragmentStorageBuffers, 4u);
+    CHECK_EQ(Supersonic::kCompactFragmentOutputResources, 5u);
+    CHECK(Supersonic::SceneLimitShortfall(4, 5, true).empty());
+    CHECK(Supersonic::SceneLimitShortfall(3, 64, true) == "allows 3 storage buffers in a shader stage, the game needs 4");
+    CHECK(Supersonic::SceneLimitShortfall(4, 4, true) == "allows 4 fragment output resources, the game needs 5");
+}
+
+static void testTheSceneSetAGpuGets() {
+    using Supersonic::ChooseSceneSet;
+    using Supersonic::SceneSet;
+    // Arguments: storage buffers, combined outputs, compact allowed, below 1.1, compact asked.
+    // A GPU that covers the full set gets it, whatever the game allows and whatever its version.
+    for (const bool allowed : {false, true}) {
+        for (const bool old : {false, true}) {
+            CHECK(ChooseSceneSet(35, 64, allowed, old, false).set == SceneSet::Full);
+            CHECK(ChooseSceneSet(7, 8, allowed, old, false).set == SceneSet::Full);
+        }
+    }
+    // Short of it (an old Mali or Adreno: 4 and 12 or 72): the compact set where the game allows, on any version.
+    for (const bool old : {false, true}) {
+        CHECK(ChooseSceneSet(4, 12, true, old, false).set == SceneSet::Compact);
+        CHECK(ChooseSceneSet(6, 8, true, old, false).set == SceneSet::Compact);
+    }
+    // Where the game does not allow it: a 1.0 GPU is refused with the full set's reason, a newer one keeps the full set, as before.
+    const auto refused = ChooseSceneSet(4, 12, false, true, false);
+    CHECK(refused.set == SceneSet::Refused);
+    CHECK(refused.shortfall == "allows 4 storage buffers in a shader stage, the game needs 7");
+    const auto kept = ChooseSceneSet(4, 12, false, false, false);
+    CHECK(kept.set == SceneSet::Full);
+    CHECK_MSG(!kept.shortfall.empty(), "and says why it is short");
+    // Short of the compact set too: refused below 1.1 with the compact set's reason, kept as before from 1.1.
+    const auto tiny = ChooseSceneSet(4, 4, true, true, false);
+    CHECK(tiny.set == SceneSet::Refused);
+    CHECK(tiny.shortfall == "allows 4 fragment output resources, the game needs 5");
+    CHECK(ChooseSceneSet(4, 4, true, false, false).set == SceneSet::Full);
+    // Asked on a GPU that needs none: the compact set where it covers it.
+    CHECK(ChooseSceneSet(35, 64, false, false, true).set == SceneSet::Compact);
+    CHECK(ChooseSceneSet(3, 64, true, false, true).set == SceneSet::Full);
+
+    const GameManifest plain;
+    CHECK_MSG(!plain.compactSceneForOldGpus, "off unless a game says every draw of its is unlit");
+    GameManifest one;
+    one.isGame = true;
+    one.compactSceneForOldGpus = true;
+    CHECK_MSG(!GameRuntime::Parse(GameRuntime::Serialize(one)).compactSceneForOldGpus, "never in the manifest's text");
 }
 
 static std::string ReadWhole(const std::filesystem::path& path) {
@@ -2080,6 +2126,7 @@ static void runTests() {
     testTheVulkanMinimumIsOneTwoByDefaultAndClampedIntoZeroToTwo();
     testTheInstanceAsksForOneZeroOnlyOfASystemThatSpeaksNothingElse();
     testTheSceneLimitsAreNamedWhenShort();
+    testTheSceneSetAGpuGets();
     testTheFileLogCarriesElapsedTimeOnlyWhenAsked();
     testHidingTheCursorIsTheSameRequestInputArbitrates();
     testTheModesAMenuListsAreTheTrueColourOnesOnceEach();

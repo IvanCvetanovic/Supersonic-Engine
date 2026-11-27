@@ -396,6 +396,10 @@ struct VulkanPipelineOptions {
     // which the driver then compiles without the rest. A lit mesh drawn through it would come out unlit. Last, so that no positional
     // initialiser of this struct written before it existed changes meaning.
     bool spritesOnly{false};
+
+    // Build the compact scene set (renderer/SceneLimits.hpp): without the clustered-light bindings 5 to 7. Every pipeline
+    // that binds the scene set must be built the same way, or their layouts are not compatible.
+    bool compactSceneSet{false};
 };
 
 // The colour attachment's blend state the options above ask for.
@@ -500,7 +504,7 @@ public:
     static constexpr uint32_t kGlossBinding = 4;
 
 private:
-    void createDescriptorSetLayout();
+    void createDescriptorSetLayout(bool compact);
     vk::ShaderModule createShaderModule(const std::vector<char>& code);
     static std::vector<char> readFile(const std::string& filename);
 

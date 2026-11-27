@@ -274,7 +274,9 @@ for. A game changes the mode itself, while it runs, through `WindowControl`
 nothing newer does (Android 8). It is for testing that path on a newer machine:
 with the validation layers on, every call is then held to 1.0. The GPU still
 reports its own version; to make it report 1.0 as well, the Vulkan SDK's profiles
-layer (`VK_LAYER_KHRONOS_profiles`) can simulate it.
+layer (`VK_LAYER_KHRONOS_profiles`) can simulate it. `--compact-scene` draws
+with the compact scene set of a GPU that allows few storage buffers, on any GPU
+(`renderer/SceneLimits.hpp`): no lit surface and no sky, a sprite as before.
 
 `--hidden` is for a capture on a desk somebody is using. Nothing in it shows,
 focuses or resizes the window: the manifest's `Fullscreen` key and its fitted

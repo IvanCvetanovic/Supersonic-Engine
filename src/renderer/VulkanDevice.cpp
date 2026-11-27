@@ -13,9 +13,9 @@ namespace Supersonic {
 // The same value, spelled two ways: the allocator is given VK_MAKE_API_VERSION(0, 1, minor, 0).
 static_assert(VK_MAKE_API_VERSION(0, 1, 2, 0) == VK_API_VERSION_1_2, "the allocator's 1.2 is the engine's");
 
-VulkanDevice::VulkanDevice(vk::Instance instance, Window& window, uint32_t minimumMinor, uint32_t instanceApiVersion)
-    : m_requiredApiVersion(VK_MAKE_API_VERSION(0, 1, minimumMinor > 2u ? 2u : minimumMinor, 0)),
-      m_instanceApiVersion(instanceApiVersion),
+VulkanDevice::VulkanDevice(vk::Instance instance, Window& window, const VulkanDeviceOptions& options)
+    : m_options(options),
+      m_requiredApiVersion(VK_MAKE_API_VERSION(0, 1, options.minimumMinor > 2u ? 2u : options.minimumMinor, 0)),
       m_instance(instance) {
     if (!m_instance) {
         throw std::runtime_error("Cannot create VulkanDevice with null Vulkan Instance!");
@@ -150,6 +150,14 @@ void VulkanDevice::pickPhysicalDevice() {
     m_queueFamilyIndices = findQueueFamilies(m_physicalDevice);
 
     auto properties = m_physicalDevice.getProperties();
+    const SceneSetChoice choice = chooseSceneSet(properties);
+    m_compactSceneSet = choice.set == SceneSet::Compact;
+    if (m_compactSceneSet) {
+        SUPERSONIC_LOG_INFO("VulkanDevice") << "The compact scene set (unlit draws only, no sky): " << choice.shortfall << "." << std::endl;
+    } else if (!choice.shortfall.empty()) {
+        SUPERSONIC_LOG_WARN("VulkanDevice") << properties.deviceName << " " << choice.shortfall
+                                            << "; it is used anyway, as before." << std::endl;
+    }
     SUPERSONIC_LOG_INFO("VulkanDevice") << "Selected Physical GPU: " << properties.deviceName
               << " (Type: " << (foundDiscreteGPU ? "Discrete GPU" : "Integrated/Other GPU") << ")"
               << std::endl;
@@ -206,19 +214,14 @@ bool VulkanDevice::isDeviceSuitable(vk::PhysicalDevice device) {
     }
 
     // The scene layout asks for more storage buffers than Vulkan guarantees
-    // (renderer/SceneLimits.hpp). A GPU below Vulkan 1.1, newly taken, is turned
-    // away with the reason rather than left to fail inside the driver; a 1.1 or
-    // newer one was always taken whatever it said, and still is.
-    const std::string shortfall = SceneLimitShortfall(properties.limits.maxPerStageDescriptorStorageBuffers,
-                                                      properties.limits.maxFragmentCombinedOutputResources);
-    if (!shortfall.empty()) {
-        if (properties.apiVersion < VK_API_VERSION_1_1) {
-            SUPERSONIC_LOG_INFO("VulkanDevice") << "Skipping " << properties.deviceName << ": " << shortfall << "." << std::endl;
-            rejectDevice(properties.deviceName, shortfall);
-            return false;
-        }
-        SUPERSONIC_LOG_WARN("VulkanDevice") << properties.deviceName << " " << shortfall
-                                            << "; it is used anyway, as before." << std::endl;
+    // (renderer/SceneLimits.hpp): such a GPU gets the compact set where it may,
+    // and one below Vulkan 1.1 that can take neither is turned away with the
+    // reason rather than left to fail inside the driver.
+    const SceneSetChoice choice = chooseSceneSet(properties);
+    if (choice.set == SceneSet::Refused) {
+        SUPERSONIC_LOG_INFO("VulkanDevice") << "Skipping " << properties.deviceName << ": " << choice.shortfall << "." << std::endl;
+        rejectDevice(properties.deviceName, choice.shortfall);
+        return false;
     }
 
     const bool suitable = indices.isComplete() && extensionsSupported && swapChainAdequate;
@@ -229,6 +232,11 @@ bool VulkanDevice::isDeviceSuitable(vk::PhysicalDevice device) {
                                             : "offers no surface format or present mode for the window");
     }
     return suitable;
+}
+
+SceneSetChoice VulkanDevice::chooseSceneSet(const vk::PhysicalDeviceProperties& properties) const {
+    return ChooseSceneSet(properties.limits.maxPerStageDescriptorStorageBuffers, properties.limits.maxFragmentCombinedOutputResources,
+                          m_options.compactSceneAllowed, properties.apiVersion < VK_API_VERSION_1_1, m_options.compactSceneAsked);
 }
 
 void VulkanDevice::rejectDevice(const char* name, const std::string& reason) {
@@ -380,7 +388,7 @@ void VulkanDevice::initVMA() {
     // and 1.0 behind a 1.0 instance.
     const vk::PhysicalDeviceProperties reported = m_physicalDevice.getProperties();
     const uint32_t allocatorMinor = GameRuntime::AllocatorVulkanMinor(VK_API_VERSION_MINOR(reported.apiVersion),
-                                                                      VK_API_VERSION_MINOR(m_instanceApiVersion));
+                                                                      VK_API_VERSION_MINOR(m_options.instanceApiVersion));
     allocatorCreateInfo.vulkanApiVersion = VK_MAKE_API_VERSION(0, 1, allocatorMinor, 0);
     // The version the GPU really reports, which "Selected Physical GPU" does not say, and what the
     // allocator is told: the first thing a log from a phone with a 1.1 driver must show.

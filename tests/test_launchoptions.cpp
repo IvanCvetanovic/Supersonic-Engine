@@ -472,6 +472,12 @@ static void testTheVulkanOneZeroFlagIsRead() {
     CHECK_MSG(asked.ok, asked.error);
     CHECK(asked.vulkanOneZero);
     CHECK_EQ(asked.maxFrames, 60); // it takes no value, so the flag after it is still a flag
+    CHECK_MSG(!asked.compactScene, "the two testing flags are apart");
+
+    const auto compact = parse({"--compact-scene", "--frames", "5"});
+    CHECK_MSG(compact.ok, compact.error);
+    CHECK(compact.compactScene && !compact.vulkanOneZero);
+    CHECK_EQ(compact.maxFrames, 5);
 }
 
 // --- --screenshot-ui: the frame as the window shows it -----------------------

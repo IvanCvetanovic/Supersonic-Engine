@@ -100,6 +100,14 @@ struct GameManifest {
     // a game's main; not read from or written to game.manifest's text.
     bool spritesOnlyScenePipelines{false};
 
+    // The game's every scene draw is unlit, so a GPU that allows too few storage
+    // buffers for the full scene set may be given the compact one: no clustered
+    // lights, no sky, the sprite path drawn exactly as before
+    // (renderer/SceneLimits.hpp). Sprites-only pipelines allow it too. False, the
+    // default: such a GPU below Vulkan 1.1 is refused with the reason. Set by a
+    // game's main; not read from or written to game.manifest's text.
+    bool compactSceneForOldGpus{false};
+
     // The scene target's size chosen by how fast the GPU draws it (DynamicResolution.hpp). Off, the
     // default, is the engine as it was. Never in effect for a capture or a fixed-step run, whose
     // pictures must reproduce. Set by a game's main; not read from or written to game.manifest's text.

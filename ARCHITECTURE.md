@@ -28,8 +28,10 @@ than left as an aspiration the code quietly contradicts.
 - **API**: Vulkan 1.2 via `vulkan/vulkan.hpp`. Nothing in the renderer or its
   shaders uses more than 1.0 core: a game may take older drivers
   (`GameManifest::minimumVulkanMinor`), a system whose loader speaks only 1.0 is
-  asked for a 1.0 instance, and a GPU below 1.1 must allow the scene layout's
-  storage buffers (`renderer/SceneLimits.hpp`).
+  asked for a 1.0 instance. A GPU short of the scene layout's storage buffers
+  gets a compact layout (no clustered lights, no sky; the fragment shader built
+  without the lit surface) where the game says every draw is unlit, and one
+  below 1.1 that can take neither is refused (`renderer/SceneLimits.hpp`).
 - **Memory**: all GPU allocation goes through VMA. There are no raw
   `vkAllocateMemory` calls.
 - **Windowing**: GLFW with `GLFW_NO_API`.
