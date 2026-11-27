@@ -1,6 +1,7 @@
 // VMA_IMPLEMENTATION lives in VmaImplementation.cpp so its warnings can be
 // suppressed without suppressing warnings here.
 #include "renderer/VulkanContext.hpp"
+#include "core/GameRuntime.hpp"
 #include "core/Log.hpp"
 
 #include <stdexcept>
@@ -99,8 +100,8 @@ static void DestroyDebugUtilsMessengerEXT(
     }
 }
 
-VulkanContext::VulkanContext(const std::vector<const char*>& windowExtensions) {
-    createInstance(windowExtensions);
+VulkanContext::VulkanContext(const std::vector<const char*>& windowExtensions, bool assumeOneZero) {
+    createInstance(windowExtensions, assumeOneZero);
     setupDebugMessenger();
 }
 
@@ -177,7 +178,7 @@ std::vector<const char*> VulkanContext::getRequiredExtensions(const std::vector<
     return extensions;
 }
 
-void VulkanContext::createInstance(const std::vector<const char*>& windowExtensions) {
+void VulkanContext::createInstance(const std::vector<const char*>& windowExtensions, bool assumeOneZero) {
     if (m_enableValidationLayers && !checkValidationLayerSupport()) {
         // This used to be a bare one-line warning that scrolled past in the
         // startup log while ARCHITECTURE.md claimed validation was enabled on
@@ -205,7 +206,24 @@ void VulkanContext::createInstance(const std::vector<const char*>& windowExtensi
     appInfo.applicationVersion = VK_MAKE_VERSION(1, 0, 0);
     appInfo.pEngineName = "Supersonic";
     appInfo.engineVersion = VK_MAKE_VERSION(1, 0, 0);
-    appInfo.apiVersion = VK_API_VERSION_1_2;
+    // What the system's loader speaks. A 1.0 loader has no vkEnumerateInstanceVersion,
+    // so it is looked up and never linked against (Android 8's libvulkan does not
+    // export it), and it refuses an instance that asks for anything above 1.0
+    // (VK_ERROR_INCOMPATIBLE_DRIVER); GameRuntime::InstanceVulkanMinor picks.
+    uint32_t loaderVersion = VK_API_VERSION_1_0;
+    const auto enumerateVersion = reinterpret_cast<PFN_vkEnumerateInstanceVersion>(
+        vkGetInstanceProcAddr(VK_NULL_HANDLE, "vkEnumerateInstanceVersion"));
+    if (enumerateVersion != nullptr && enumerateVersion(&loaderVersion) != VK_SUCCESS) {
+        loaderVersion = VK_API_VERSION_1_0;
+    }
+    if (assumeOneZero) loaderVersion = VK_API_VERSION_1_0;
+    m_apiVersion = VK_MAKE_API_VERSION(
+        0, 1, GameRuntime::InstanceVulkanMinor(VK_API_VERSION_MAJOR(loaderVersion), VK_API_VERSION_MINOR(loaderVersion)), 0);
+    appInfo.apiVersion = m_apiVersion;
+    SUPERSONIC_LOG_INFO("VulkanContext") << "The system's Vulkan loader speaks " << VK_API_VERSION_MAJOR(loaderVersion) << "."
+                                         << VK_API_VERSION_MINOR(loaderVersion) << (assumeOneZero ? " (as asked by --vulkan-1-0)" : "")
+                                         << "; the instance asks for " << VK_API_VERSION_MAJOR(m_apiVersion) << "."
+                                         << VK_API_VERSION_MINOR(m_apiVersion) << "." << std::endl;
 
     VkInstanceCreateInfo createInfo{};
     createInfo.sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO;

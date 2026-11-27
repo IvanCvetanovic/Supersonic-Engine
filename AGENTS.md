@@ -270,6 +270,12 @@ for. A game changes the mode itself, while it runs, through `WindowControl`
 ./build/Debug/SupersonicEngine.exe --hidden --frames 300 --fixed-step     --window 1920x1080 --screenshot shot.png
 ```
 
+`--vulkan-1-0` asks Vulkan for a 1.0 instance, as a system whose loader speaks
+nothing newer does (Android 8). It is for testing that path on a newer machine:
+with the validation layers on, every call is then held to 1.0. The GPU still
+reports its own version; to make it report 1.0 as well, the Vulkan SDK's profiles
+layer (`VK_LAYER_KHRONOS_profiles`) can simulate it.
+
 `--hidden` is for a capture on a desk somebody is using. Nothing in it shows,
 focuses or resizes the window: the manifest's `Fullscreen` key and its fitted
 window are skipped, every `WindowControl` request a game makes is dropped (a

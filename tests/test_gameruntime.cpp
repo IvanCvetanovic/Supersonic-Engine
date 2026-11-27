@@ -20,6 +20,7 @@
 #include "core/Input.hpp"
 #include "core/Log.hpp"
 #include "core/WindowControl.hpp"
+#include "renderer/SceneLimits.hpp"
 #include "platform/ExecutablePath.hpp"
 
 #include <chrono>
@@ -1666,12 +1667,11 @@ static void testThePerfAndWatcherFieldsAreOffByDefaultAndNeverInTheManifestText(
     CHECK_MSG(!reparsed.perfOverlay && reparsed.perfLogSeconds == 0.0f && reparsed.assetWatching, "nor reads them back");
 }
 
-static void testTheVulkanMinimumIsOneTwoByDefaultAndClampedIntoOneToTwo() {
+static void testTheVulkanMinimumIsOneTwoByDefaultAndClampedIntoZeroToTwo() {
     // Off the shelf the engine takes a Vulkan 1.2 GPU and nothing less: a game
     // that never heard of the setting behaves as it always did. A game that says
-    // 1 gets 1.1 GPUs too, and a number outside 1 to 2 is clamped rather than
-    // trusted (1.0 lacks the core functions the allocator binds; nothing asks
-    // for 1.3). Never in the manifest's text.
+    // 1 gets 1.1 GPUs too and 0 any Vulkan GPU, and a number above 2 is clamped
+    // rather than trusted (nothing asks for 1.3). Never in the manifest's text.
     const GameManifest plain;
     CHECK_EQ(plain.minimumVulkanMinor, 2u);
     CHECK_EQ(GameRuntime::ResolveVulkanMinor(plain), 2u);
@@ -1679,26 +1679,57 @@ static void testTheVulkanMinimumIsOneTwoByDefaultAndClampedIntoOneToTwo() {
     wants11.minimumVulkanMinor = 1;
     CHECK_EQ(GameRuntime::ResolveVulkanMinor(wants11), 1u);
     wants11.minimumVulkanMinor = 0;
-    CHECK_EQ(GameRuntime::ResolveVulkanMinor(wants11), 1u);
+    CHECK_EQ(GameRuntime::ResolveVulkanMinor(wants11), 0u);
     wants11.minimumVulkanMinor = 3;
     CHECK_EQ(GameRuntime::ResolveVulkanMinor(wants11), 2u);
     wants11.minimumVulkanMinor = 4000000000u;
     CHECK_EQ(GameRuntime::ResolveVulkanMinor(wants11), 2u);
 
-    // The allocator is told the device's own minor, capped at 2: a 1.2 or newer device gets what it always
-    // got, a 1.1 device its own.
-    CHECK_EQ(GameRuntime::AllocatorVulkanMinor(1), 1u);
-    CHECK_EQ(GameRuntime::AllocatorVulkanMinor(2), 2u);
-    CHECK_EQ(GameRuntime::AllocatorVulkanMinor(3), 2u);
-    CHECK_EQ(GameRuntime::AllocatorVulkanMinor(4), 2u);
-
     GameManifest one;
     one.isGame = true;
-    one.minimumVulkanMinor = 1;
+    one.minimumVulkanMinor = 0;
     GameManifest two = one;
     two.minimumVulkanMinor = 2;
     CHECK_MSG(GameRuntime::Serialize(one) == GameRuntime::Serialize(two), "the manifest's text must not carry it");
     CHECK_MSG(GameRuntime::Parse(GameRuntime::Serialize(one)).minimumVulkanMinor == 2u, "nor read it back");
+}
+
+static void testTheInstanceAsksForOneZeroOnlyOfASystemThatSpeaksNothingElse() {
+    // A Vulkan 1.0 loader (Android 8's) refuses an instance asking for anything
+    // above 1.0; every later one accepts any version, and is asked for 1.2 as
+    // the engine always asked.
+    CHECK_EQ(GameRuntime::InstanceVulkanMinor(1, 0), 0u);
+    CHECK_EQ(GameRuntime::InstanceVulkanMinor(1, 1), 2u);
+    CHECK_EQ(GameRuntime::InstanceVulkanMinor(1, 2), 2u);
+    CHECK_EQ(GameRuntime::InstanceVulkanMinor(1, 3), 2u);
+    CHECK_EQ(GameRuntime::InstanceVulkanMinor(1, 4), 2u);
+    CHECK_EQ(GameRuntime::InstanceVulkanMinor(2, 0), 2u);
+
+    // The allocator is told the lower of what the GPU reports and what the
+    // instance was asked for, capped at 2: a 1.2 or newer GPU behind a 1.2
+    // instance gets what it always got; behind a 1.0 instance nothing above 1.0
+    // may be used, whatever the GPU says.
+    CHECK_EQ(GameRuntime::AllocatorVulkanMinor(0, 2), 0u);
+    CHECK_EQ(GameRuntime::AllocatorVulkanMinor(1, 2), 1u);
+    CHECK_EQ(GameRuntime::AllocatorVulkanMinor(2, 2), 2u);
+    CHECK_EQ(GameRuntime::AllocatorVulkanMinor(3, 2), 2u);
+    CHECK_EQ(GameRuntime::AllocatorVulkanMinor(4, 2), 2u);
+    CHECK_EQ(GameRuntime::AllocatorVulkanMinor(1, 0), 0u);
+    CHECK_EQ(GameRuntime::AllocatorVulkanMinor(3, 0), 0u);
+    CHECK_EQ(GameRuntime::AllocatorVulkanMinor(0, 0), 0u);
+}
+
+static void testTheSceneLimitsAreNamedWhenShort() {
+    // The scene layout asks the fragment stage for 7 storage buffers and 8
+    // combined output resources; Vulkan guarantees 4 of each. Exactly enough
+    // passes, one short is said in words that name the limit.
+    CHECK_EQ(Supersonic::kSceneFragmentStorageBuffers, 7u);
+    CHECK_EQ(Supersonic::kSceneFragmentOutputResources, 8u);
+    CHECK_MSG(Supersonic::SceneLimitShortfall(7, 8).empty(), "exactly enough");
+    CHECK_MSG(Supersonic::SceneLimitShortfall(35, 64).empty(), "more than enough");
+    CHECK(Supersonic::SceneLimitShortfall(6, 64) == "allows 6 storage buffers in a shader stage, the game needs 7");
+    CHECK(Supersonic::SceneLimitShortfall(4, 4) == "allows 4 storage buffers in a shader stage, the game needs 7");
+    CHECK(Supersonic::SceneLimitShortfall(7, 7) == "allows 7 fragment output resources, the game needs 8");
 }
 
 static std::string ReadWhole(const std::filesystem::path& path) {
@@ -2046,7 +2077,9 @@ static void runTests() {
     testThePerfAndWatcherFieldsAreOffByDefaultAndNeverInTheManifestText();
     testTheSceneSampleCapIsOffByDefaultAndClampedToOneTwoOrFour();
     testTheShadowMapResolutionIsOffByDefaultClampedAndNeverInTheManifestText();
-    testTheVulkanMinimumIsOneTwoByDefaultAndClampedIntoOneToTwo();
+    testTheVulkanMinimumIsOneTwoByDefaultAndClampedIntoZeroToTwo();
+    testTheInstanceAsksForOneZeroOnlyOfASystemThatSpeaksNothingElse();
+    testTheSceneLimitsAreNamedWhenShort();
     testTheFileLogCarriesElapsedTimeOnlyWhenAsked();
     testHidingTheCursorIsTheSameRequestInputArbitrates();
     testTheModesAMenuListsAreTheTrueColourOnesOnceEach();

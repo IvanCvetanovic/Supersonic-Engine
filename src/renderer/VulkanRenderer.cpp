@@ -1335,6 +1335,8 @@ void VulkanRenderer::initImGui() {
 #endif
 
     ImGui_ImplVulkan_InitInfo initInfo{};
+    // The instance's version (the backend would assume the headers', which are newer).
+    initInfo.ApiVersion = m_deviceRef.GetInstanceApiVersion();
     initInfo.Instance = static_cast<VkInstance>(m_deviceRef.GetInstance());
     initInfo.PhysicalDevice = static_cast<VkPhysicalDevice>(m_deviceRef.GetPhysicalDevice());
     initInfo.Device = static_cast<VkDevice>(m_deviceRef.GetDevice());

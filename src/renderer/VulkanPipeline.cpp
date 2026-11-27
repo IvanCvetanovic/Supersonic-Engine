@@ -1,4 +1,5 @@
 #include "renderer/VulkanPipeline.hpp"
+#include "renderer/SceneLimits.hpp"
 #include "core/Components.hpp"
 #include "core/Log.hpp"
 
@@ -450,8 +451,16 @@ void VulkanPipeline::createDescriptorSetLayout() {
     // VulkanRenderer's pool is sized from kStorageBuffersPerSceneSet; a set that
     // declares more than the pool budgets fails only on drivers that enforce it.
     uint32_t storageBuffers = 0;
+    uint32_t fragmentStorageBuffers = 0;
     for (const vk::DescriptorSetLayoutBinding& binding : sceneBindings) {
-        if (binding.descriptorType == vk::DescriptorType::eStorageBuffer) storageBuffers += binding.descriptorCount;
+        if (binding.descriptorType != vk::DescriptorType::eStorageBuffer) continue;
+        storageBuffers += binding.descriptorCount;
+        if (binding.stageFlags & vk::ShaderStageFlagBits::eFragment) fragmentStorageBuffers += binding.descriptorCount;
+    }
+    // The device gate turns a Vulkan 1.0 GPU away on this count (renderer/SceneLimits.hpp).
+    if (fragmentStorageBuffers != kSceneFragmentStorageBuffers) {
+        throw std::logic_error("VulkanPipeline: the scene set gives the fragment stage " + std::to_string(fragmentStorageBuffers) +
+                               " storage buffers but kSceneFragmentStorageBuffers is " + std::to_string(kSceneFragmentStorageBuffers));
     }
     if (storageBuffers != kStorageBuffersPerSceneSet) {
         throw std::logic_error("VulkanPipeline: the scene set declares " + std::to_string(storageBuffers) +

@@ -279,11 +279,12 @@ SupersonicApp::SupersonicApp(const LaunchOptions& options, const GameManifest* m
     pumpStartupEvents();
 
     auto requiredExtensions = m_window->GetRequiredExtensions();
-    m_vulkanContext = std::make_unique<VulkanContext>(requiredExtensions);
+    m_vulkanContext = std::make_unique<VulkanContext>(requiredExtensions, m_options.vulkanOneZero);
     pumpStartupEvents();
 
     m_vulkanDevice = std::make_unique<VulkanDevice>(m_vulkanContext->GetInstance(), *m_window,
-                                                    GameRuntime::ResolveVulkanMinor(m_manifest));
+                                                    GameRuntime::ResolveVulkanMinor(m_manifest),
+                                                    m_vulkanContext->GetApiVersion());
     pumpStartupEvents();
     settleWindowForSwapchain();
     // Readable only for --screenshot-ui, the one thing that copies out of it.

@@ -31,23 +31,27 @@ struct SwapChainSupportDetails {
 
 class VulkanDevice {
 public:
-    // The instance requests this version, and it is what a physical device must
-    // report unless the game asks for less (the constructor's minimumMinor): a
-    // device below the version in force is rejected during selection rather than
-    // failing later inside VMA's statically bound 1.1 entry points. VMA is given
-    // the selected device's own version, capped at this.
+    // The version the instance asks for where the system offers it, and what a
+    // physical device must report unless the game asks for less (the
+    // constructor's minimumMinor). VMA is given the lower of the selected
+    // device's version and the instance's, capped at this.
     static constexpr uint32_t kRequiredApiVersion = VK_API_VERSION_1_2;
 
     // `minimumMinor` is the lowest Vulkan 1.x minor version a GPU may report
     // (GameManifest::minimumVulkanMinor, through GameRuntime::ResolveVulkanMinor):
-    // 2, the default, is kRequiredApiVersion; 1 also takes a Vulkan 1.1 GPU.
-    VulkanDevice(vk::Instance instance, Window& window, uint32_t minimumMinor = 2);
+    // 2, the default, is kRequiredApiVersion; 1 also takes a Vulkan 1.1 GPU and 0
+    // any. `instanceApiVersion` is what the instance was created for
+    // (VulkanContext::GetApiVersion).
+    VulkanDevice(vk::Instance instance, Window& window, uint32_t minimumMinor = 2,
+                 uint32_t instanceApiVersion = kRequiredApiVersion);
     ~VulkanDevice();
 
     VulkanDevice(const VulkanDevice&) = delete;
     VulkanDevice& operator=(const VulkanDevice&) = delete;
 
     vk::Instance GetInstance() const { return m_instance; }
+    // The version the instance was created for.
+    uint32_t GetInstanceApiVersion() const { return m_instanceApiVersion; }
     vk::SurfaceKHR GetSurface() const { return m_surface; }
     vk::PhysicalDevice GetPhysicalDevice() const { return m_physicalDevice; }
 
@@ -143,9 +147,10 @@ private:
     QueueFamilyIndices findQueueFamilies(vk::PhysicalDevice device) const;
     SwapChainSupportDetails querySwapChainSupport(vk::PhysicalDevice device) const;
 
-    // What a GPU must report (kRequiredApiVersion, or 1.1 when the game asked),
-    // and the reasons GPUs were passed over.
+    // What a GPU must report (kRequiredApiVersion, or less when the game asked),
+    // what the instance was created for, and the reasons GPUs were passed over.
     uint32_t m_requiredApiVersion{kRequiredApiVersion};
+    uint32_t m_instanceApiVersion{kRequiredApiVersion};
     std::string m_rejections;
 
     vk::Instance m_instance{nullptr};

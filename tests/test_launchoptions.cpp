@@ -461,6 +461,19 @@ static void testFullscreenAndWindowedTogetherAreRefused() {
 }
 
 
+// --- --vulkan-1-0: a run as on a system that speaks only Vulkan 1.0 ------------
+
+static void testTheVulkanOneZeroFlagIsRead() {
+    const auto plain = parse({"--frames", "60"});
+    CHECK(plain.ok);
+    CHECK_MSG(!plain.vulkanOneZero, "off unless asked: every ordinary run asks for what it always asked");
+
+    const auto asked = parse({"--vulkan-1-0", "--frames", "60"});
+    CHECK_MSG(asked.ok, asked.error);
+    CHECK(asked.vulkanOneZero);
+    CHECK_EQ(asked.maxFrames, 60); // it takes no value, so the flag after it is still a flag
+}
+
 // --- --screenshot-ui: the frame as the window shows it -----------------------
 //
 // The readback itself needs a swapchain. What is pinned here is when it is
@@ -710,6 +723,7 @@ static void runTests() {
     testNeitherModeFlagLeavesItToTheManifest();
     testTheModeFlagsAreRead();
     testFullscreenAndWindowedTogetherAreRefused();
+    testTheVulkanOneZeroFlagIsRead();
 
     testHiddenIsOffUnlessAskedFor();
     testHiddenComposesWithACaptureRun();

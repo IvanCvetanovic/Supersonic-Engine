@@ -25,7 +25,11 @@ than left as an aspiration the code quietly contradicts.
 
 ### 2. Vulkan Rendering
 
-- **API**: Vulkan 1.2 via `vulkan/vulkan.hpp`.
+- **API**: Vulkan 1.2 via `vulkan/vulkan.hpp`. Nothing in the renderer or its
+  shaders uses more than 1.0 core: a game may take older drivers
+  (`GameManifest::minimumVulkanMinor`), a system whose loader speaks only 1.0 is
+  asked for a 1.0 instance, and a GPU below 1.1 must allow the scene layout's
+  storage buffers (`renderer/SceneLimits.hpp`).
 - **Memory**: all GPU allocation goes through VMA. There are no raw
   `vkAllocateMemory` calls.
 - **Windowing**: GLFW with `GLFW_NO_API`.

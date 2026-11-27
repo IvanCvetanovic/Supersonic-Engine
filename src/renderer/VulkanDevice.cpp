@@ -1,6 +1,7 @@
 #include "renderer/VulkanDevice.hpp"
 #include "core/GameRuntime.hpp"
 #include "core/Log.hpp"
+#include "renderer/SceneLimits.hpp"
 
 #include <iostream>
 #include <set>
@@ -12,8 +13,9 @@ namespace Supersonic {
 // The same value, spelled two ways: the allocator is given VK_MAKE_API_VERSION(0, 1, minor, 0).
 static_assert(VK_MAKE_API_VERSION(0, 1, 2, 0) == VK_API_VERSION_1_2, "the allocator's 1.2 is the engine's");
 
-VulkanDevice::VulkanDevice(vk::Instance instance, Window& window, uint32_t minimumMinor)
-    : m_requiredApiVersion(VK_MAKE_API_VERSION(0, 1, minimumMinor < 1u ? 1u : minimumMinor > 2u ? 2u : minimumMinor, 0)),
+VulkanDevice::VulkanDevice(vk::Instance instance, Window& window, uint32_t minimumMinor, uint32_t instanceApiVersion)
+    : m_requiredApiVersion(VK_MAKE_API_VERSION(0, 1, minimumMinor > 2u ? 2u : minimumMinor, 0)),
+      m_instanceApiVersion(instanceApiVersion),
       m_instance(instance) {
     if (!m_instance) {
         throw std::runtime_error("Cannot create VulkanDevice with null Vulkan Instance!");
@@ -172,12 +174,10 @@ void VulkanDevice::pickPhysicalDevice() {
 }
 
 bool VulkanDevice::isDeviceSuitable(vk::PhysicalDevice device) {
-    // VMA statically binds the 1.1 core entry points (asserting they are
-    // non-null), so a Vulkan 1.0 device would satisfy vkCreateInstance and then
-    // fail inside VMA: the device's own apiVersion has to be checked. The
-    // version in force is 1.2 unless the game said 1.1 would do
-    // (GameManifest::minimumVulkanMinor): the engine uses nothing newer than 1.1
-    // core, and the stock Android 11 and 12 drivers of most phones report 1.1.
+    // The version in force is 1.2 unless the game said less would do
+    // (GameManifest::minimumVulkanMinor): the engine uses nothing above 1.0
+    // core, the stock Android 11 and 12 drivers of most phones report 1.1, and
+    // older phones 1.0.
     const vk::PhysicalDeviceProperties properties = device.getProperties();
     if (properties.apiVersion < m_requiredApiVersion) {
         SUPERSONIC_LOG_INFO("VulkanDevice") << "Skipping " << properties.deviceName
@@ -203,6 +203,22 @@ bool VulkanDevice::isDeviceSuitable(vk::PhysicalDevice device) {
     if (extensionsSupported) {
         SwapChainSupportDetails swapChainSupport = querySwapChainSupport(device);
         swapChainAdequate = !swapChainSupport.formats.empty() && !swapChainSupport.presentModes.empty();
+    }
+
+    // The scene layout asks for more storage buffers than Vulkan guarantees
+    // (renderer/SceneLimits.hpp). A GPU below Vulkan 1.1, newly taken, is turned
+    // away with the reason rather than left to fail inside the driver; a 1.1 or
+    // newer one was always taken whatever it said, and still is.
+    const std::string shortfall = SceneLimitShortfall(properties.limits.maxPerStageDescriptorStorageBuffers,
+                                                      properties.limits.maxFragmentCombinedOutputResources);
+    if (!shortfall.empty()) {
+        if (properties.apiVersion < VK_API_VERSION_1_1) {
+            SUPERSONIC_LOG_INFO("VulkanDevice") << "Skipping " << properties.deviceName << ": " << shortfall << "." << std::endl;
+            rejectDevice(properties.deviceName, shortfall);
+            return false;
+        }
+        SUPERSONIC_LOG_WARN("VulkanDevice") << properties.deviceName << " " << shortfall
+                                            << "; it is used anyway, as before." << std::endl;
     }
 
     const bool suitable = indices.isComplete() && extensionsSupported && swapChainAdequate;
@@ -358,13 +374,13 @@ void VulkanDevice::createLogicalDevice() {
 
 void VulkanDevice::initVMA() {
     VmaAllocatorCreateInfo allocatorCreateInfo{};
-    // Guaranteed safe: isDeviceSuitable rejected anything below the version in
-    // force, so the allocator is given the version the selected device really
-    // has, as far as the one it was written for: 1.2 on a device that reports it
-    // (as ever), 1.1 on one that reports only that (its 1.1 core entry points
-    // are all the allocator binds).
+    // The allocator calls the core functions of the version it is told, so it
+    // is told no more than the selected device reports and the instance asked
+    // for: 1.2 on a device that has it (as ever), 1.1 or 1.0 on an older one,
+    // and 1.0 behind a 1.0 instance.
     const vk::PhysicalDeviceProperties reported = m_physicalDevice.getProperties();
-    const uint32_t allocatorMinor = GameRuntime::AllocatorVulkanMinor(VK_API_VERSION_MINOR(reported.apiVersion));
+    const uint32_t allocatorMinor = GameRuntime::AllocatorVulkanMinor(VK_API_VERSION_MINOR(reported.apiVersion),
+                                                                      VK_API_VERSION_MINOR(m_instanceApiVersion));
     allocatorCreateInfo.vulkanApiVersion = VK_MAKE_API_VERSION(0, 1, allocatorMinor, 0);
     // The version the GPU really reports, which "Selected Physical GPU" does not say, and what the
     // allocator is told: the first thing a log from a phone with a 1.1 driver must show.

@@ -29,13 +29,19 @@ namespace Supersonic {
 
 class VulkanContext {
 public:
-    explicit VulkanContext(const std::vector<const char*>& windowExtensions);
+    // `assumeOneZero` asks for a Vulkan 1.0 instance whatever the system offers
+    // (LaunchOptions::vulkanOneZero).
+    explicit VulkanContext(const std::vector<const char*>& windowExtensions, bool assumeOneZero = false);
     ~VulkanContext();
 
     VulkanContext(const VulkanContext&) = delete;
     VulkanContext& operator=(const VulkanContext&) = delete;
 
     vk::Instance GetInstance() const { return m_instance; }
+
+    // The version the instance was asked for (VkApplicationInfo::apiVersion):
+    // 1.2, or 1.0 on a system whose loader speaks nothing newer.
+    uint32_t GetApiVersion() const { return m_apiVersion; }
 
     // How many ERROR-severity validation messages have been reported, process
     // wide. The messenger callback is invoked by the driver on whichever thread
@@ -54,12 +60,13 @@ public:
     // assigned, so every caller would have received VK_NULL_HANDLE.
 
 private:
-    void createInstance(const std::vector<const char*>& windowExtensions);
+    void createInstance(const std::vector<const char*>& windowExtensions, bool assumeOneZero);
     void setupDebugMessenger();
     bool checkValidationLayerSupport();
     std::vector<const char*> getRequiredExtensions(const std::vector<const char*>& windowExtensions);
 
     vk::Instance m_instance{nullptr};
+    uint32_t m_apiVersion{VK_API_VERSION_1_2};
     VkDebugUtilsMessengerEXT m_debugMessenger{VK_NULL_HANDLE};
 
     const std::vector<const char*> m_validationLayers = {
