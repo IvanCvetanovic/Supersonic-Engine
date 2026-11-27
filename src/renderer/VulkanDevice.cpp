@@ -1,6 +1,7 @@
 #include "renderer/VulkanDevice.hpp"
 #include "core/GameRuntime.hpp"
 #include "core/Log.hpp"
+#include "renderer/DeviceChoice.hpp"
 #include "renderer/SceneLimits.hpp"
 
 #include <iostream>
@@ -13,8 +14,9 @@ namespace Supersonic {
 // The same value, spelled two ways: the allocator is given VK_MAKE_API_VERSION(0, 1, minor, 0).
 static_assert(VK_MAKE_API_VERSION(0, 1, 2, 0) == VK_API_VERSION_1_2, "the allocator's 1.2 is the engine's");
 
-VulkanDevice::VulkanDevice(vk::Instance instance, Window& window, const VulkanDeviceOptions& options)
+VulkanDevice::VulkanDevice(vk::Instance instance, uint32_t instanceApiVersion, Window& window, const VulkanDeviceOptions& options)
     : m_options(options),
+      m_instanceApiVersion(instanceApiVersion),
       m_requiredApiVersion(VK_MAKE_API_VERSION(0, 1, options.minimumMinor > 2u ? 2u : options.minimumMinor, 0)),
       m_instance(instance) {
     if (!m_instance) {
@@ -113,6 +115,7 @@ void VulkanDevice::pickPhysicalDevice() {
 
     vk::PhysicalDevice selectedGPU = nullptr;
     bool foundDiscreteGPU = false;
+    std::vector<DeviceCandidate> candidates;
 
     // Before any of them is asked anything else: the first line a log from a phone must hold about its
     // graphics, and the last one if the driver dies in the questions that follow.
@@ -125,17 +128,19 @@ void VulkanDevice::pickPhysicalDevice() {
                   << std::endl;
     }
 
+    // Chosen in renderer/DeviceChoice.hpp: 1.2 or newer first, then discrete.
     for (const auto& device : devices) {
-        if (isDeviceSuitable(device)) {
-            auto properties = device.getProperties();
-            if (properties.deviceType == vk::PhysicalDeviceType::eDiscreteGpu) {
-                selectedGPU = device;
-                foundDiscreteGPU = true;
-                break;
-            } else if (!selectedGPU) {
-                selectedGPU = device;
-            }
-        }
+        DeviceCandidate candidate;
+        candidate.suitable = isDeviceSuitable(device);
+        const vk::PhysicalDeviceProperties properties = device.getProperties();
+        candidate.discrete = properties.deviceType == vk::PhysicalDeviceType::eDiscreteGpu;
+        candidate.meetsDefaultVersion = properties.apiVersion >= kRequiredApiVersion;
+        candidates.push_back(candidate);
+    }
+    const int chosen = ChooseDevice(candidates);
+    if (chosen >= 0) {
+        selectedGPU = devices[static_cast<size_t>(chosen)];
+        foundDiscreteGPU = candidates[static_cast<size_t>(chosen)].discrete;
     }
 
     if (!selectedGPU) {
@@ -156,7 +161,7 @@ void VulkanDevice::pickPhysicalDevice() {
         SUPERSONIC_LOG_INFO("VulkanDevice") << "The compact scene set (unlit draws only, no sky): " << choice.shortfall << "." << std::endl;
     } else if (!choice.shortfall.empty()) {
         SUPERSONIC_LOG_WARN("VulkanDevice") << properties.deviceName << " " << choice.shortfall
-                                            << "; it is used anyway, as before." << std::endl;
+                                            << "; it is used anyway, with the full scene set." << std::endl;
     }
     SUPERSONIC_LOG_INFO("VulkanDevice") << "Selected Physical GPU: " << properties.deviceName
               << " (Type: " << (foundDiscreteGPU ? "Discrete GPU" : "Integrated/Other GPU") << ")"
@@ -388,7 +393,7 @@ void VulkanDevice::initVMA() {
     // and 1.0 behind a 1.0 instance.
     const vk::PhysicalDeviceProperties reported = m_physicalDevice.getProperties();
     const uint32_t allocatorMinor = GameRuntime::AllocatorVulkanMinor(VK_API_VERSION_MINOR(reported.apiVersion),
-                                                                      VK_API_VERSION_MINOR(m_options.instanceApiVersion));
+                                                                      VK_API_VERSION_MINOR(m_instanceApiVersion));
     allocatorCreateInfo.vulkanApiVersion = VK_MAKE_API_VERSION(0, 1, allocatorMinor, 0);
     // The version the GPU really reports, which "Selected Physical GPU" does not say, and what the
     // allocator is told: the first thing a log from a phone with a 1.1 driver must show.

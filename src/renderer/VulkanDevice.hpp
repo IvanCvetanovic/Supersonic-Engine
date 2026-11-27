@@ -30,8 +30,6 @@ struct VulkanDeviceOptions {
     // The lowest Vulkan 1.x minor a GPU may report (GameRuntime::ResolveVulkanMinor):
     // 2, the default, is Vulkan 1.2; 1 also takes 1.1 and 0 any.
     uint32_t minimumMinor{2};
-    // What the instance was created for (VulkanContext::GetApiVersion).
-    uint32_t instanceApiVersion{VK_API_VERSION_1_2};
     // A GPU short of the full scene set may take the compact one.
     bool compactSceneAllowed{false};
     // --compact-scene: take the compact set where the GPU covers it.
@@ -52,7 +50,8 @@ public:
     // device's version and the instance's, capped at this.
     static constexpr uint32_t kRequiredApiVersion = VK_API_VERSION_1_2;
 
-    VulkanDevice(vk::Instance instance, Window& window, const VulkanDeviceOptions& options = {});
+    // `instanceApiVersion` is what the instance was created for (VulkanContext::GetApiVersion).
+    VulkanDevice(vk::Instance instance, uint32_t instanceApiVersion, Window& window, const VulkanDeviceOptions& options = {});
     ~VulkanDevice();
 
     VulkanDevice(const VulkanDevice&) = delete;
@@ -60,7 +59,7 @@ public:
 
     vk::Instance GetInstance() const { return m_instance; }
     // The version the instance was created for.
-    uint32_t GetInstanceApiVersion() const { return m_options.instanceApiVersion; }
+    uint32_t GetInstanceApiVersion() const { return m_instanceApiVersion; }
     // The scene pipelines are to be built with the compact set (renderer/SceneLimits.hpp).
     bool UsesCompactSceneSet() const { return m_compactSceneSet; }
     vk::SurfaceKHR GetSurface() const { return m_surface; }
@@ -163,6 +162,7 @@ private:
     // the game asked), the scene set of the GPU taken, and the reasons GPUs were
     // passed over.
     VulkanDeviceOptions m_options{};
+    uint32_t m_instanceApiVersion{kRequiredApiVersion};
     uint32_t m_requiredApiVersion{kRequiredApiVersion};
     bool m_compactSceneSet{false};
     std::string m_rejections;

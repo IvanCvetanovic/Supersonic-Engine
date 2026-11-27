@@ -443,12 +443,20 @@ void VulkanPipeline::createDescriptorSetLayout(bool compact) {
     shadow2DBinding.descriptorCount = 1;
     shadow2DBinding.stageFlags = vk::ShaderStageFlagBits::eFragment;
 
-    std::vector<vk::DescriptorSetLayoutBinding> sceneBindings = {
-        uboBinding, shadowBinding, paletteBinding, pointShadowBinding, spotShadowBinding};
+    std::vector<vk::DescriptorSetLayoutBinding> sceneBindings;
+    sceneBindings.reserve(14);
+    for (const vk::DescriptorSetLayoutBinding& binding :
+         {uboBinding, shadowBinding, paletteBinding, pointShadowBinding, spotShadowBinding}) {
+        sceneBindings.push_back(binding);
+    }
     // The compact set leaves the clustered lights out (renderer/SceneLimits.hpp).
-    if (!compact) sceneBindings.insert(sceneBindings.end(), clusterBindings.begin(), clusterBindings.end());
-    sceneBindings.insert(sceneBindings.end(), {environmentBindings[0], environmentBindings[1], uvTransformBinding,
-                                               instanceBinding, light2DBinding, shadow2DBinding});
+    if (!compact) {
+        for (const vk::DescriptorSetLayoutBinding& binding : clusterBindings) sceneBindings.push_back(binding);
+    }
+    for (const vk::DescriptorSetLayoutBinding& binding :
+         {environmentBindings[0], environmentBindings[1], uvTransformBinding, instanceBinding, light2DBinding, shadow2DBinding}) {
+        sceneBindings.push_back(binding);
+    }
 
     // VulkanRenderer's pool is sized from kStorageBuffersPerSceneSet; a set that
     // declares more than the pool budgets fails only on drivers that enforce it.

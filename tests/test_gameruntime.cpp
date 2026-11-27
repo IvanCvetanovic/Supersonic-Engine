@@ -20,6 +20,7 @@
 #include "core/Input.hpp"
 #include "core/Log.hpp"
 #include "core/WindowControl.hpp"
+#include "renderer/DeviceChoice.hpp"
 #include "renderer/SceneLimits.hpp"
 #include "platform/ExecutablePath.hpp"
 
@@ -1738,6 +1739,22 @@ static void testTheSceneLimitsAreNamedWhenShort() {
     CHECK(Supersonic::SceneLimitShortfall(4, 4, true) == "allows 4 fragment output resources, the game needs 5");
 }
 
+static void testTheGpuChosenAmongSeveral() {
+    using Supersonic::ChooseDevice;
+    using Supersonic::DeviceCandidate;
+    // {suitable, discrete, reports 1.2 or newer}
+    CHECK_EQ(ChooseDevice({}), -1);
+    CHECK_EQ(ChooseDevice({{false, true, true}}), -1);
+    // As the engine always chose among 1.2 GPUs: the first discrete one, else the first.
+    CHECK_EQ(ChooseDevice({{true, false, true}, {true, true, true}, {true, true, true}}), 1);
+    CHECK_EQ(ChooseDevice({{true, false, true}, {true, false, true}}), 0);
+    // A game that takes older GPUs keeps a laptop's 1.2 integrated GPU over an old discrete one...
+    CHECK_EQ(ChooseDevice({{true, true, false}, {true, false, true}}), 1);
+    // ...and uses an old one where nothing newer is suitable, discrete first.
+    CHECK_EQ(ChooseDevice({{true, false, false}, {true, true, false}}), 1);
+    CHECK_EQ(ChooseDevice({{false, true, true}, {true, false, false}}), 1);
+}
+
 static void testTheSceneSetAGpuGets() {
     using Supersonic::ChooseSceneSet;
     using Supersonic::SceneSet;
@@ -2126,6 +2143,7 @@ static void runTests() {
     testTheVulkanMinimumIsOneTwoByDefaultAndClampedIntoZeroToTwo();
     testTheInstanceAsksForOneZeroOnlyOfASystemThatSpeaksNothingElse();
     testTheSceneLimitsAreNamedWhenShort();
+    testTheGpuChosenAmongSeveral();
     testTheSceneSetAGpuGets();
     testTheFileLogCarriesElapsedTimeOnlyWhenAsked();
     testHidingTheCursorIsTheSameRequestInputArbitrates();

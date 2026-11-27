@@ -26,7 +26,8 @@ than left as an aspiration the code quietly contradicts.
 ### 2. Vulkan Rendering
 
 - **API**: Vulkan 1.2 via `vulkan/vulkan.hpp`. Nothing in the renderer or its
-  shaders uses more than 1.0 core: a game may take older drivers
+  shaders uses more than 1.0 core (on Apple one image view chains a 1.1 struct,
+  `VulkanImage.cpp`; MoltenVK offers 1.1 and newer): a game may take older drivers
   (`GameManifest::minimumVulkanMinor`), a system whose loader speaks only 1.0 is
   asked for a 1.0 instance. A GPU short of the scene layout's storage buffers
   gets a compact layout (no clustered lights, no sky; the fragment shader built
