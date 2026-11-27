@@ -1742,7 +1742,7 @@ static void testTheSceneLimitsAreNamedWhenShort() {
 static void testTheGpuChosenAmongSeveral() {
     using Supersonic::ChooseDevice;
     using Supersonic::DeviceCandidate;
-    // {suitable, discrete, reports 1.2 or newer}
+    // {suitable, discrete, reports 1.2 or newer, software}
     CHECK_EQ(ChooseDevice({}), -1);
     CHECK_EQ(ChooseDevice({{false, true, true}}), -1);
     // As the engine always chose among 1.2 GPUs: the first discrete one, else the first.
@@ -1753,6 +1753,9 @@ static void testTheGpuChosenAmongSeveral() {
     // ...and uses an old one where nothing newer is suitable, discrete first.
     CHECK_EQ(ChooseDevice({{true, false, false}, {true, true, false}}), 1);
     CHECK_EQ(ChooseDevice({{false, true, true}, {true, false, false}}), 1);
+    // A software rasteriser comes after any real GPU, however new; alone, it is taken.
+    CHECK_EQ(ChooseDevice({{true, false, true, true}, {true, false, false, false}}), 1);
+    CHECK_EQ(ChooseDevice({{true, false, true, true}}), 0);
 }
 
 static void testTheSceneSetAGpuGets() {

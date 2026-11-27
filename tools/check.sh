@@ -180,11 +180,12 @@ check_shaders() {
     # The names come from SHADER_JOBS in CMakeLists.txt, the list the build itself
     # uses, so this cannot fall behind the build the way compile_shaders.bat did.
     local declared declared_sources on_disk job src out
-    declared=$(grep -oE '"[a-z_]+\.(vert|frag)=[a-z_]+\.spv"' CMakeLists.txt | tr -d '"')
+    # A job is "source=output", or "source=output=-DNAME" for a variant of a source.
+    declared=$(grep -oE '"[a-z_]+\.(vert|frag)=[a-z_]+\.spv(=-D[A-Z0-9_]+)?"' CMakeLists.txt | tr -d '"')
     test -n "$declared" \
         || { echo "no shader jobs found in CMakeLists.txt - has SHADER_JOBS moved?"; return 1; }
 
-    declared_sources=$(grep -oE '"[a-z_]+\.(vert|frag)=' CMakeLists.txt | tr -d '"=' | sort)
+    declared_sources=$(echo "$declared" | cut -d= -f1 | sort -u)
     on_disk=$(cd assets/shaders && ls ./*.vert ./*.frag | sed 's|^\./||' | sort)
     if [ "$declared_sources" != "$on_disk" ]; then
         echo "assets/shaders and CMakeLists.txt disagree about which shaders exist:"
@@ -209,11 +210,9 @@ check_shaders() {
     # shellcheck disable=SC2064  # expand $tmp now: it is gone by the time the trap fires
     trap "rm -rf '$tmp'" RETURN
 
-    while IFS= read -r job; do
-        src="${job%%=*}"
-        out="${job##*=}"
-        echo "Compiling $src"
-        glslc "assets/shaders/$src" -o "$tmp/$out"
+    while IFS='=' read -r src out define; do
+        echo "Compiling $src -> $out${define:+ ($define)}"
+        glslc ${define:+"$define"} "assets/shaders/$src" -o "$tmp/$out"
 
         if ! cmp -s "$tmp/$out" "assets/shaders/$out"; then
             fail_msg "assets/shaders/$out" "committed SPIR-V does not match $src"

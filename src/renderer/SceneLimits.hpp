@@ -53,7 +53,7 @@ struct SceneSetChoice {
 };
 
 // Which scene layout a GPU gets. `compactAllowed`: the game's every draw is unlit
-// (GameManifest::compactSceneForOldGpus, or the sprites-only pipelines).
+// and it draws no sky (GameManifest::compactSceneForOldGpus).
 // `belowVulkan11`: the GPU reports 1.0. `compactAsked`: --compact-scene, for
 // testing the compact set on a GPU that needs none.
 //

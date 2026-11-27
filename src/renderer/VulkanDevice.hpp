@@ -30,7 +30,7 @@ struct VulkanDeviceOptions {
     // The lowest Vulkan 1.x minor a GPU may report (GameRuntime::ResolveVulkanMinor):
     // 2, the default, is Vulkan 1.2; 1 also takes 1.1 and 0 any.
     uint32_t minimumMinor{2};
-    // A GPU short of the full scene set may take the compact one.
+    // A GPU short of the full scene set may take the compact one (GameManifest::compactSceneForOldGpus).
     bool compactSceneAllowed{false};
     // --compact-scene: take the compact set where the GPU covers it.
     bool compactSceneAsked{false};

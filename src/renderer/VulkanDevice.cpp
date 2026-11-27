@@ -128,13 +128,14 @@ void VulkanDevice::pickPhysicalDevice() {
                   << std::endl;
     }
 
-    // Chosen in renderer/DeviceChoice.hpp: 1.2 or newer first, then discrete.
+    // Chosen in renderer/DeviceChoice.hpp: hardware first, then 1.2 or newer, then discrete.
     for (const auto& device : devices) {
         DeviceCandidate candidate;
         candidate.suitable = isDeviceSuitable(device);
         const vk::PhysicalDeviceProperties properties = device.getProperties();
         candidate.discrete = properties.deviceType == vk::PhysicalDeviceType::eDiscreteGpu;
         candidate.meetsDefaultVersion = properties.apiVersion >= kRequiredApiVersion;
+        candidate.software = properties.deviceType == vk::PhysicalDeviceType::eCpu;
         candidates.push_back(candidate);
     }
     const int chosen = ChooseDevice(candidates);

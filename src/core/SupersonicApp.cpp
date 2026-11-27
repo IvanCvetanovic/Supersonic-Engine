@@ -284,7 +284,7 @@ SupersonicApp::SupersonicApp(const LaunchOptions& options, const GameManifest* m
 
     VulkanDeviceOptions deviceOptions;
     deviceOptions.minimumMinor = GameRuntime::ResolveVulkanMinor(m_manifest);
-    deviceOptions.compactSceneAllowed = m_manifest.compactSceneForOldGpus || m_manifest.spritesOnlyScenePipelines;
+    deviceOptions.compactSceneAllowed = m_manifest.compactSceneForOldGpus;
     deviceOptions.compactSceneAsked = m_options.compactScene;
     m_vulkanDevice = std::make_unique<VulkanDevice>(m_vulkanContext->GetInstance(), m_vulkanContext->GetApiVersion(), *m_window,
                                                     deviceOptions);
