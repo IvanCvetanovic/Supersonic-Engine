@@ -2898,6 +2898,30 @@ static void testTheGpuTimeIsInThePerfLineOnlyWhenItWasRead() {
     CHECK_MSG(readout.back().find("gpu 8.0") != std::string::npos && readout.back().find("not the frame") != std::string::npos,
               "the fourth line is the gpu time, labelled as not the frame's: " + readout.back());
     for (const std::string& text : readout) CHECK_MSG(text.size() <= 56, "and fits the corner of a phone: " + text);
+
+    // The same at the times a real frame has: 8 ms above is a light scene, and the line is longest at two and three digits, so a
+    // limit that only the light case meets is no limit (the first wording was 56 characters at 8.0 ms and 58 at 16.7). From a
+    // hundred milliseconds the figures are whole, which keeps even a bad frame inside the corner.
+    const auto readoutFor = [](float total, float scene, float shadow, float post) {
+        FramePerfWindow window;
+        FramePerfSample frame;
+        frame.frameSeconds = 0.020f;
+        frame.ticks = 1;
+        frame.gpuValid = true;
+        frame.gpuMs = total;
+        frame.gpuSceneMs = scene;
+        frame.gpuShadowMs = shadow;
+        frame.gpuPostMs = post;
+        for (int i = 0; i < 20; ++i) window.Add(frame);
+        return FormatPerfReadout(window.Take()).back();
+    };
+    const std::string ordinary = readoutFor(24.9f, 18.7f, 4.2f, 2.0f);
+    CHECK_MSG(ordinary == "gpu 24.9 (scene 18.7 shadow 4.2 post 2.0) not the frame", ordinary);
+    const std::string bad = readoutFor(123.4f, 100.2f, 12.3f, 11.0f);
+    CHECK_MSG(bad == "gpu 123 (scene 100 shadow 12.3 post 11.0) not the frame", bad);
+    for (const std::string& text : {ordinary, bad, readoutFor(99.96f, 99.96f, 99.96f, 99.96f), readoutFor(999.0f, 999.0f, 999.0f, 999.0f)}) {
+        CHECK_MSG(text.size() <= 56, "a gpu line fits the corner of a phone at ordinary and at bad frame times: " + std::to_string(text.size()) + " " + text);
+    }
 }
 
 static void testPerfVerdictSaysWhereTheFrameWaited() {

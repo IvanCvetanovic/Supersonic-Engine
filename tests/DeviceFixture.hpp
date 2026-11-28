@@ -49,11 +49,15 @@
 //                                  that code written for a 1.0 loader runs against one.
 //   SUPERSONIC_TEST_COMPACT_SCENE  the device chooses the compact scene set, as
 //                                  `--compact-scene` does.
+//   SUPERSONIC_TEST_DEBUG_LABELS   the instance asks for VK_EXT_debug_utils, as
+//                                  `--debug-labels` does, with no validation layers
+//                                  to want it (tools/check.sh device runs it).
 //
-// The last two change what the fixture builds, and a setting that did not take effect
+// The last three change what the fixture builds, and a setting that did not take effect
 // would leave a suite green while testing the default: StartDeviceSuite ends the run
-// with a failure when the instance is not 1.0 after the first was set, or the device
-// did not choose the compact set after the second (SettingsProblem).
+// with a failure when the instance is not 1.0 after the first was set, the device
+// did not choose the compact set after the second, or the instance has no debug utils
+// after the third (SettingsProblem).
 
 #include "TestHarness.hpp"
 #include "platform/Window.hpp"

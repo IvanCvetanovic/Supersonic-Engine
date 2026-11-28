@@ -99,10 +99,13 @@ Changed:    Two instruments for the renderer, each OFF unless a game or a flag a
             Overlay, UI and the Total), read two frames late with no wait, published as `const GpuTimings*` in the context beside
             the `RenderSystem::Stats` pointer (`valid` is false on a frame whose read did not come back, the first two frames, and
             every frame when the timers are off or the device cannot stamp), printed as a `[Gpu]` block after `[Sim]` in a
-            `--frames` run that asked, shown in the editor's statistics panel, as a fourth line of the perf readout ("gpu 8.2 ms
-            ... not the frame") and as `, gpu 8.2 (scene 6.1, shadow 1.2, post 0.9)` in the perf log line after `ticks` and BEFORE
-            the caller's suffix, only when frames had a read. It is not fed to `DynamicResolution`. With the timers off, no query
-            pool is created and the perf log line is byte for byte what it was (`test_gameruntime` pins both). CAPTURE LABELS: every
+            `--frames` run that asked, shown in the editor's statistics panel, as a fourth line of the perf readout ("gpu 8.2 (scene
+            6.1 shadow 1.2 post 0.9) not the frame": no unit, and whole milliseconds from a hundred up, so that it fits the 56
+            characters of the three above it at the times a real frame has) and as `, gpu 8.2 (scene 6.1, shadow 1.2, post 0.9)` in
+            the perf log line after `ticks` and BEFORE the caller's suffix, only when frames had a read (that segment is about 45
+            characters, so a log viewer that cuts a line at 170 loses that much more of the suffix: the price of asking). It is
+            not fed to `DynamicResolution`. With the timers off, no query pool is created and the perf log line is byte for byte
+            what it was (`test_gameruntime` pins both). CAPTURE LABELS: every
             pass of `DrawFrame` is bracketed with a `VK_EXT_debug_utils` label (`Shadow cascade i`, `Shadow point slot s face f`,
             `Shadow spot slot s`, `Scene`, `World shapes`, `Bloom and composite`, `Screen overlay`, `ImGui`) for RenderDoc, Nsight
             and AGI. The instance asks for the extension only when `GameManifest::debugLabels` or `--debug-labels` asks (or the
@@ -118,24 +121,27 @@ Affects:    Penumbra (clone d4725ea) and Magic Portals (clone a010145). Neither 
             both: 0 files), neither names `VulkanDeviceOptions`, `FramePerfSample`, `FramePerfSummary`, `FormatPerfLine`,
             `FormatPerfReadout`, a query pool or a debug-utils symbol (0 files), and neither constructs a `VulkanContext`
             (each `game/main.cpp` reads only `ValidationLayersActive` and `ValidationErrorCount`, at Penumbra `:972`, `:1007`
-            and Magic Portals `:1336`) or calls a `VulkanRenderer` method (Penumbra's three hits are comments). Both set
+            and Magic Portals `:1336`, `:1392`) or calls a `VulkanRenderer` method (Penumbra's two hits, `game/render/TextureCache.cpp:429`
+            and `FontAtlas.cpp:593`, are comments; Magic Portals has none). Both set
             `manifest.perfOverlay` and `perfLogSeconds` from their own flags (Penumbra `game/main.cpp:800-801`, Magic Portals
             `game/sim/EngineTuning.cpp:302-305`); with `gpuTimers` unset, the perf line each prints, and the line Magic Portals
             quotes at `docs/android.md:373`, are unchanged. Neither game's shipped Android or iOS build requests
             `VK_EXT_debug_utils` after this change unless it sets `debugLabels`.
 To do:      Nothing. To read the GPU time in a game: `manifest.gpuTimers = true;` (where the game sets `perfOverlay`), then
-            `const GpuTimings* gpu = registry.ctx().find<const GpuTimings*>()` and use it only where `(*gpu)->valid`. For labels
+            `const GpuTimings* const* slot = registry.ctx().find<const GpuTimings*>();` and use it only where
+            `slot != nullptr && (*slot)->valid` (the context holds the POINTER, as it does for `RenderSystem::Stats`, so `find`
+            gives a pointer to it: Magic Portals' `game/MagicPortalsLayer.cpp:11542` reads the Stats pointer the same way). For labels
             in a capture or perf-diagnostic build: `manifest.debugLabels = true;`. If a game does set `gpuTimers`, the sample line
             in `docs/android.md` of Magic Portals gains the `, gpu ...` segment and should be updated.
 Fallout:    None for either game with the options off: no picture, hash or log line moves. Engine suites that moved: `test_gpupass`
-            (two new cases), `test_device` (one), `test_gameruntime` (two), `test_launchoptions` (one), `test_speed` (the ring
-            and the tick conversion).
+            (three new cases: the timers, the labels, and the nesting of the label regions), `test_device` (one), `test_gameruntime`
+            (two), `test_launchoptions` (one), `test_speed` (the ring and the tick conversion).
 Migrator:   none
 Switch:     Leave `gpuTimers` and `debugLabels` false, which is the default.
 Verified:   Cloud (GCC 13.3, Release, WERROR, lavapipe under Xvfb): every target builds with no warning; each new test failed or
             did not compile before the change (`test_gpupass` and `test_device` had no `GpuTimersActive`, `SetDebugLabels` or
-            `DebugLabels`; the perf-line test had no GPU fields; the flag test had no `gpuTimers`). `test_gpupass` (446 checks) and
-            `test_device` (75) pass plain and with `SUPERSONIC_TEST_DEBUG_LABELS=1`: the timers read the frame two before, the
+            `DebugLabels`; the perf-line test had no GPU fields; the flag test had no `gpuTimers`). `test_gpupass` (446 checks plain, 447
+            with the variable) and `test_device` (75) pass plain and with `SUPERSONIC_TEST_DEBUG_LABELS=1`: the timers read the frame two before, the
             zones finite and not negative with the total the sum of the five, the frame numbers consecutive; a labelled frame draws
             the same pixels; every label region is closed when it should be (counted through the label functions, because the
             validation layers do not call an unclosed region an error: a mutant that closes the scene's region late fails the

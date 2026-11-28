@@ -21,7 +21,7 @@
 #   tools/check.sh tidy           clang-tidy over the engine's own sources
 #   tools/check.sh replay         record a run, replay it, corrupt a checkpoint
 #   tools/check.sh frames         render a scene twice: the same picture, and a later frame differs
-#   tools/check.sh device         the suites that need a Vulkan device (ctest -L device)
+#   tools/check.sh device         the suites that need a Vulkan device (ctest -L device), and again with the capture labels asked for
 #   tools/check.sh validation     the same suites and a rendered scene with the validation layers ON and
 #                                 PROVEN loaded (and synchronization validation proven on), and controls that
 #                                 must fail
@@ -477,6 +477,13 @@ check_device() {
     # SUPERSONIC_REQUIRE_DEVICE in tests/test_device.cpp.
     SUPERSONIC_REQUIRE_DEVICE=1 \
         ${runner[@]+"${runner[@]}"} ctest --test-dir "$BUILD_ROOT/release" -L device --no-tests=error --output-on-failure
+    # And again with the instance asking for VK_EXT_debug_utils as `--debug-labels` does. This tree is Release, where the layers
+    # are off (AUTO is Debug only), which makes it the one place the capture labels run WITHOUT validation having asked for the
+    # extension: the configuration a RenderDoc capture is made in. The fixture fails the run if the setting did not take effect
+    # (tests/DeviceFixture.hpp), so this cannot pass by testing the default.
+    echo "-- ctest -L device with SUPERSONIC_TEST_DEBUG_LABELS=1"
+    SUPERSONIC_TEST_DEBUG_LABELS=1 SUPERSONIC_REQUIRE_DEVICE=1 \
+        ${runner[@]+"${runner[@]}"} ctest --test-dir "$BUILD_ROOT/release" -L device --no-tests=error --output-on-failure
 }
 
 # The executables ctest -L device runs, one target each (a suite is named for its target).
@@ -593,9 +600,10 @@ check_validation() {
     echo "-- tools/verify-frames.sh --require-validation, with VK_LAYER_VALIDATE_SYNC=1"
     VK_LAYER_VALIDATE_SYNC=1 bash tools/verify-frames.sh --require-validation --exe "$tree/SupersonicEngine"
 
-    # The GPU pass timers and the capture labels (S28), on, under the layers: every label region must nest (an unbalanced
-    # begin and end is a validation ERROR), a timestamp pool is reset before it is written and is read only after its frame's
-    # fence, and the run must say the layers were on. It is also asked for a [Gpu] block of all six zones: the timers are on,
+    # The GPU pass timers and the capture labels (S28), on, under the layers: no label end may come without its begin (the
+    # layers call that an ERROR; they do NOT call a region left open one, so that every region nests is counted by test_gpupass,
+    # not here), a timestamp pool is reset before it is written and is read only after its frame's fence, and the run must
+    # say the layers were on. It is also asked for a [Gpu] block of all six zones: the timers are on,
     # so a block that says it read nothing is the plumbing broken, not a quiet scene. Twice, the second with synchronization
     # validation (the stamps sit between passes and depend on nothing a pass writes, which is what that checks).
     local gpu_setting gpu_out zone

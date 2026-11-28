@@ -8,8 +8,9 @@ namespace Supersonic {
 
 // NAMES FOR A CAPTURE TOOL. RenderDoc, Nsight and AGI show a frame as a flat list of passes and draws unless the application
 // brackets them with VK_EXT_debug_utils labels; with them, "Shadow cascade 2", "Scene", "Bloom and composite", "ImGui" are the
-// tree a person opens. A label changes no pixel and no result; only a capture tool reads it, and under the validation layers an
-// unbalanced begin and end is an error, which makes every frame a check that the labels nest.
+// tree a person opens. A label changes no pixel and no result; only a capture tool reads it. The validation layers are NOT what
+// proves that the regions nest: they flag an end with no begin, and do not call a region left open an error (a region may span
+// command buffers), so test_gpupass counts the begins and ends the renderer records and the depth each region begins at.
 //
 // OFF BY DEFAULT, and the reason is the phone: asking for an instance extension is the one thing here that reaches the shipped
 // Android and iOS builds' instance creation, where an older loader or a driver may mishandle the label calls, and no planned run
@@ -43,6 +44,9 @@ public:
 
         Scope(const Scope&) = delete;
         Scope& operator=(const Scope&) = delete;
+
+        // Whether a region was begun, and so will be ended: false over null functions or a null command buffer.
+        bool IsOpen() const { return m_open; }
 
     private:
         Functions m_functions;

@@ -19,6 +19,11 @@ std::string Num(double value, int decimals) {
     return buffer;
 }
 
+// A GPU time for the readout: one decimal, and none from a hundred milliseconds (99.95 rounds to 100.0), where a decimal is noise.
+std::string GpuNum(double ms) {
+    return Num(ms, ms >= 99.95 ? 0 : 1);
+}
+
 float Part(const FramePerfSummary& summary, PerfPart part) {
     return summary.meanPartMs[static_cast<std::size_t>(part)];
 }
@@ -121,9 +126,12 @@ std::vector<std::string> FormatPerfReadout(const FramePerfSummary& summary) {
                     Num(summary.ticksPerFrame, 1));
     // The GPU's own clock, on its own line and said not to be the frame: it overlaps the CPU's parts above, and read two
     // frames late. Only when frames had one, so the readout of a game without timers is the three lines it was.
+    // No unit and whole milliseconds from a hundred up: the line's words fix its length, and at the times of a real frame (16 to
+    // 25 ms, or a bad one of 120) it must still be inside the 56 characters of the others (the first wording, with " ms" and a
+    // decimal throughout, was 58 at 16.7 ms and 62 at 123.4). The figures are the ones the lines above give in milliseconds.
     if (summary.gpuFrames > 0) {
-        lines.push_back("gpu " + Num(summary.gpuMs, 1) + " ms (scene " + Num(summary.gpuSceneMs, 1) + " shadow " +
-                        Num(summary.gpuShadowMs, 1) + " post " + Num(summary.gpuPostMs, 1) + ") not the frame");
+        lines.push_back("gpu " + GpuNum(summary.gpuMs) + " (scene " + GpuNum(summary.gpuSceneMs) + " shadow " +
+                        GpuNum(summary.gpuShadowMs) + " post " + GpuNum(summary.gpuPostMs) + ") not the frame");
     }
     return lines;
 }

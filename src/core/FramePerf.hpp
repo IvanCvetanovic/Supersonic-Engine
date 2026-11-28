@@ -92,10 +92,14 @@ private:
 // 33), wait 41.2 game 12.0 ...". `suffix` is the caller's own state (scale, sizes, present mode), appended after a comma.
 // Short enough to survive a viewer that cuts a log line at 170 characters. When frames had a GPU read, ", gpu 8.2 (scene 6.1,
 // shadow 1.2, post 0.9)" comes after the ticks and BEFORE the suffix; a run without GPU timers prints exactly what it always did.
+// That segment is about 45 characters, ahead of the suffix, so a viewer that cuts at 170 loses that much more of the suffix (a
+// suffix like "scale 0.50 800x360 of 1600x720, 4x, Mailbox" was already past 170): the price of asking for the timers, and the
+// reason a game that sets gpuTimers puts what it must not lose at the front of its suffix.
 std::string FormatPerfLine(const FramePerfSummary& summary, const std::string& suffix);
 
 // The same numbers as the lines of an on-screen readout (three lines, none longer than 56 characters; a fourth, the GPU's
-// time marked as not the frame's, only when frames had a GPU read).
+// time marked as not the frame's, only when frames had a GPU read, and held to the same 56 at the times of a real frame:
+// no unit, and whole milliseconds from a hundred up).
 std::vector<std::string> FormatPerfReadout(const FramePerfSummary& summary);
 
 // A one-line verdict from the split, for a reader who does not want the numbers: where the frame's time went.

@@ -427,7 +427,8 @@ SupersonicApp::SupersonicApp(const LaunchOptions& options, const GameManifest* m
 
     m_renderer->SetSpritesOnlyScenePipelines(m_manifest.spritesOnlyScenePipelines);
     // Labels wherever the instance has the extension (the validation layers want it as well, so a validated run labels every
-    // pass and the layers check that the labels nest); the timers only when asked, and only on a device that can stamp.
+    // pass; that the regions nest is counted by test_gpupass, not by the layers); the timers only when asked, and only on a
+    // device that can stamp.
     m_renderer->SetDebugLabels(m_vulkanContext->HasDebugUtils());
     m_gpuTimersAsked = m_manifest.gpuTimers || m_options.gpuTimers;
     if (m_gpuTimersAsked) m_renderer->SetGpuTimers(true);

@@ -318,7 +318,8 @@ that says it read nothing. On lavapipe the numbers are a software rasteriser's t
 `--debug-labels` (or `GameManifest::debugLabels`) names every pass with a `VK_EXT_debug_utils` label for RenderDoc, Nsight
 and AGI, and asks the instance for the extension only if the loader offers it; it is off by default because the extension
 reaches a shipped phone's instance creation, and it is on whenever the validation layers are (they want the extension), so a
-validated run labels every pass and the layers check that the labels nest. Neither changes a pixel.
+validated run labels every pass. The layers flag an end with no begin and do not call a region left open an error, so that the
+regions nest is counted by `test_gpupass`, not by a validated run. Neither changes a pixel.
 
 `--hidden` is for a capture on a desk somebody is using. Nothing in it shows,
 focuses or resizes the window: the manifest's `Fullscreen` key and its fitted
@@ -389,7 +390,7 @@ tools/check.sh                # docs, shaders, build + every suite
 tools/check.sh asan           # ASan + UBSan + LSan over every suite
 tools/check.sh --help         # all of them: tsan, tidy, options, all
 tools/check.sh frames         # a scene rendered twice: the same picture, and a later frame differs; and a start that cannot succeed exits with its error (tools/verify-failed-start.sh)
-tools/check.sh device         # the suites that need a Vulkan device (ctest -L device)
+tools/check.sh device         # the suites that need a Vulkan device (ctest -L device), and again with the capture labels asked for
 tools/check.sh validation     # the same, and a rendered scene, with the validation layers PROVEN on
 tools/check.sh fixtures       # the nine fixture scenes and the two reference scenes, twice each, against this GPU's md5s
 tools/check.sh speed          # the four speed scenes: [Counts] and [Sim] held exactly to tools/speed/counts.json; ms only warned about
@@ -441,7 +442,10 @@ suites labelled `device`) with `-DSUPERSONIC_ENABLE_VALIDATION=ON` and runs, und
    `--vulkan-1-0` makes it), `SUPERSONIC_TEST_COMPACT_SCENE=1` (the device
    chooses the compact scene set, as `--compact-scene` does) and
    `VK_LAYER_VALIDATE_SYNC=1` (synchronization validation: hazards between passes,
-   which the plain layers do not see). Each setting is
+   which the plain layers do not see; and `SUPERSONIC_TEST_DEBUG_LABELS=1`, which asks the
+   instance for `VK_EXT_debug_utils` as `--debug-labels` does, is for a tree WITHOUT the
+   layers, since under them the extension is on anyway: `tools/check.sh device` runs it).
+   Each setting is
    asserted to have taken effect, and `SUPERSONIC_REQUIRE_VALIDATION` makes a suite
    FAIL unless the layers loaded (`tests/DeviceFixture.hpp`). Every device suite
    answers to all four variables, and prints `validation: active, N error(s)
@@ -453,9 +457,10 @@ suites labelled `device`) with `-DSUPERSONIC_ENABLE_VALIDATION=ON` and runs, und
    prints only when the layers loaded. `--engine-arg` is repeatable and passes one
    argument to every engine run. And once more, plain and with synchronization
    validation, the engine itself with `--gpu-timers --debug-labels` (S28): it must print
-   the clean-exit line, which means every capture label nested and every timestamp
-   query was reset before it was written, and a `[Gpu]` block with a row for each of
-   the six zones.
+   the clean-exit line, which means the layers loaded, no capture label ended without
+   a begin and every timestamp query was reset before it was written (that every label
+   region nests is not something the layers check: `test_gpupass` counts it), and a
+   `[Gpu]` block with a row for each of the six zones.
 3. **The controls**, which are the point: the same `test_device` from the `AUTO`
    Release tree with `SUPERSONIC_REQUIRE_VALIDATION=1` must FAIL saying the layers
    did not load, and `verify-frames.sh --require-validation` against that tree's

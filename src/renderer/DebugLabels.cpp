@@ -14,8 +14,8 @@ DebugLabels::Functions DebugLabels::Load(vk::Instance instance, bool extensionEn
     functions.insert = reinterpret_cast<PFN_vkCmdInsertDebugUtilsLabelEXT>(find("vkCmdInsertDebugUtilsLabelEXT"));
     functions.setObjectName = reinterpret_cast<PFN_vkSetDebugUtilsObjectNameEXT>(find("vkSetDebugUtilsObjectNameEXT"));
 
-    // One missing end of a pair is worse than none: a begin that is never closed is a validation error and a leaked region in
-    // a capture. So an instance that gave only one of them gets neither.
+    // One missing end of a pair is worse than none: a begin that is never closed is a leaked region in a capture, and an end
+    // with no begin is a validation error. So an instance that gave only one of them gets neither.
     if (!functions.CanBracket()) {
         functions.begin = nullptr;
         functions.end = nullptr;

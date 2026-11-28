@@ -1976,8 +1976,9 @@ void VulkanRenderer::DrawFrame(entt::registry& registry,
         if (m_gpuTimer) m_gpuTimer->WriteStamp(cmd, m_currentFrame, which);
     };
     if (m_gpuTimer) m_gpuTimer->BeginFrame(cmd, m_currentFrame);
-    // A region name for a capture tool, built only when labels are on (no allocation otherwise).
-    char labelName[64];
+    // A region name for a capture tool, formatted only when labels are on: with them off (the default) a frame formats nothing,
+    // and DebugLabels::Scope never reads the name.
+    char labelName[64] = "";
 
     // Eighteen depth passes: four cascades, six faces for each point-light
     // slot, and one for each spot slot. Every one of them walks the registry
@@ -2010,7 +2011,7 @@ void VulkanRenderer::DrawFrame(entt::registry& registry,
         shadowPassInfo.clearValueCount = 1;
         shadowPassInfo.pClearValues = &shadowClear;
 
-        std::snprintf(labelName, sizeof(labelName), "Shadow cascade %u", cascade);
+        if (m_labels.CanBracket()) std::snprintf(labelName, sizeof(labelName), "Shadow cascade %u", cascade);
         DebugLabels::Scope cascadeLabel(m_labels, cmd, labelName);
         cmd.beginRenderPass(shadowPassInfo, vk::SubpassContents::eInline);
 
@@ -2080,7 +2081,7 @@ void VulkanRenderer::DrawFrame(entt::registry& registry,
             facePass.clearValueCount = 1;
             facePass.pClearValues = &faceClear;
 
-            std::snprintf(labelName, sizeof(labelName), "Shadow point slot %u face %u", slot, face);
+            if (m_labels.CanBracket()) std::snprintf(labelName, sizeof(labelName), "Shadow point slot %u face %u", slot, face);
             DebugLabels::Scope faceLabel(m_labels, cmd, labelName);
             cmd.beginRenderPass(facePass, vk::SubpassContents::eInline);
 
@@ -2140,7 +2141,7 @@ void VulkanRenderer::DrawFrame(entt::registry& registry,
         spotPass.clearValueCount = 1;
         spotPass.pClearValues = &spotClear;
 
-        std::snprintf(labelName, sizeof(labelName), "Shadow spot slot %u", slot);
+        if (m_labels.CanBracket()) std::snprintf(labelName, sizeof(labelName), "Shadow spot slot %u", slot);
         DebugLabels::Scope spotLabel(m_labels, cmd, labelName);
         cmd.beginRenderPass(spotPass, vk::SubpassContents::eInline);
 

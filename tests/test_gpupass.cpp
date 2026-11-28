@@ -922,8 +922,9 @@ void testGpuTimersAreOffUntilAskedAndReadTwoFramesLate(FrameHarness& h) {
 
 void testDebugLabelsChangeNoPixelAndNeedTheExtension(DeviceFixture& f, FrameHarness& h) {
     // Labels are for a capture tool: every pass in a frame is bracketed with a name, and a frame that carries them is the
-    // frame without them, pixel for pixel. Under the validation layers an unbalanced begin and end, or a label recorded
-    // where one may not be, is a validation ERROR that the suite's closing check counts. Where the instance has no
+    // frame without them, pixel for pixel. Under the validation layers an end with no begin, or a label recorded where one
+    // may not be, is a validation ERROR that the suite's closing check counts (a region left open is not one: the next case
+    // counts that). Where the instance has no
     // VK_EXT_debug_utils the request is refused rather than calling a function that is not there.
     h.ResetScene();
     entt::registry& registry = h.Registry();

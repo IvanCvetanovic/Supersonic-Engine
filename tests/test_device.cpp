@@ -555,10 +555,10 @@ static void testDebugUtilsIsRequestedOnlyWhenAskedAndOffered(DeviceFixture& f) {
     CHECK_MSG(without.begin == nullptr && without.end == nullptr && without.insert == nullptr && without.setObjectName == nullptr,
               "a loader that is told the extension is off is not asked for its functions");
 
-    // A scope over null functions does nothing, and over a command buffer that is not recording it cannot be tried: the
-    // renderer's frames under the validation layers are the test of balance (test_gpupass).
+    // A scope over null functions opens nothing (and over a command buffer that is not recording it cannot be tried: that every
+    // region the renderer records is closed, and in order, is counted by test_gpupass).
     DebugLabels::Scope nothing(DebugLabels::Functions{}, vk::CommandBuffer{}, "never recorded");
-    CHECK_MSG(true, "a scope over no functions is harmless");
+    CHECK_MSG(!nothing.IsOpen(), "a scope over no functions does nothing, and so has nothing to close");
 }
 
 int main() {

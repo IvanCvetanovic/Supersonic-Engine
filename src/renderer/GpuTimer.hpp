@@ -19,6 +19,13 @@ namespace Supersonic {
 // screen overlay and after the ImGui pass, which gives the five zones of GpuZone and the total. Pass level, never draw level: a
 // driver that reorders or merges passes (a tiler) can book a pass's time against its neighbour.
 //
+// THE ACQUIRE WAIT (UNVERIFIED on a real GPU). The frame's submit waits for the swapchain image at COLOR_ATTACHMENT_OUTPUT
+// (VulkanRenderer::DrawFrame, waitStages), and every stamp is BOTTOM_OF_PIPE, a stage the specification orders after it, so a
+// stamp should not be written before the image is available and the wait should not be inside a zone. Whether a driver keeps to
+// that, under a present mode that blocks (Fifo: Mailbox is chosen where it is offered, VulkanSwapchain.cpp), is for a real GPU to
+// show: lavapipe signals the semaphore at once, so no cloud number can. If a zone's time follows the display's refresh and not
+// the work, this is the first suspect, and the stage of the Begin stamp the first thing to change (the handoff for S28, L5).
+//
 // WHEN A READ IS SAFE. Frame N records into slot N % slots, and when the slot comes round again its pool holds frame N - slots,
 // whose in-flight fence DrawFrame has just waited on, so the results are ready with no wait: vkGetQueryPoolResults, 64-bit, no
 // WAIT flag. GpuTimerRing (core/GpuTimings.hpp) is the bookkeeping that makes that true through DrawFrame's early returns: a slot
