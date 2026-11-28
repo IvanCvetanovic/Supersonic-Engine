@@ -12,6 +12,7 @@
 
 #include "TestHarness.hpp"
 #include "DeviceFixture.hpp"
+#include "GpuHarness.hpp"
 
 #include "core/MeshData.hpp"
 #include "core/ModelLoader.hpp"
@@ -38,6 +39,7 @@
 
 using namespace Supersonic;
 using Supersonic::test::DeviceFixture;
+using Supersonic::test::ReadImage;
 namespace fs = std::filesystem;
 
 namespace {
@@ -59,66 +61,12 @@ vk::DescriptorSetLayout makeMaterialLayout(vk::Device device) {
     return device.createDescriptorSetLayout(info);
 }
 
-// Reads one mip level of an image that is in ShaderReadOnlyOptimal back to the host.
+// Reads one mip level of an RGBA8 image that is in ShaderReadOnlyOptimal back to the host: GpuHarness.hpp's
+// reader, which this suite's own private copy became (and which leaves the image in the layout it found it in).
 std::vector<uint8_t> readBack(DeviceFixture& f, vk::Image image, uint32_t width, uint32_t height,
                               uint32_t level) {
-    const uint32_t w = std::max(1u, width >> level);
-    const uint32_t h = std::max(1u, height >> level);
-    const vk::DeviceSize bytes = static_cast<vk::DeviceSize>(w) * h * 4;
-
-    VulkanBuffer host(f.device->GetAllocator(), bytes, vk::BufferUsageFlagBits::eTransferDst,
-                      VMA_MEMORY_USAGE_GPU_TO_CPU, VMA_ALLOCATION_CREATE_MAPPED_BIT);
-
-    vk::Device device = f.device->GetDevice();
-    vk::CommandBufferAllocateInfo allocate{};
-    allocate.commandPool = f.pool;
-    allocate.level = vk::CommandBufferLevel::ePrimary;
-    allocate.commandBufferCount = 1;
-    vk::CommandBuffer cmd = device.allocateCommandBuffers(allocate)[0];
-
-    cmd.begin(vk::CommandBufferBeginInfo{vk::CommandBufferUsageFlagBits::eOneTimeSubmit});
-
-    vk::ImageMemoryBarrier toSource{};
-    toSource.oldLayout = vk::ImageLayout::eShaderReadOnlyOptimal;
-    toSource.newLayout = vk::ImageLayout::eTransferSrcOptimal;
-    toSource.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-    toSource.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-    toSource.image = image;
-    toSource.subresourceRange = {vk::ImageAspectFlagBits::eColor, level, 1, 0, 1};
-    toSource.srcAccessMask = vk::AccessFlagBits::eShaderRead;
-    toSource.dstAccessMask = vk::AccessFlagBits::eTransferRead;
-    cmd.pipelineBarrier(vk::PipelineStageFlagBits::eAllCommands, vk::PipelineStageFlagBits::eTransfer,
-                        {}, {}, {}, toSource);
-
-    vk::BufferImageCopy region{};
-    region.imageSubresource = {vk::ImageAspectFlagBits::eColor, level, 0, 1};
-    region.imageExtent = vk::Extent3D{w, h, 1};
-    cmd.copyImageToBuffer(image, vk::ImageLayout::eTransferSrcOptimal, host.GetBuffer(), region);
-
-    vk::BufferMemoryBarrier toHost{};
-    toHost.srcAccessMask = vk::AccessFlagBits::eTransferWrite;
-    toHost.dstAccessMask = vk::AccessFlagBits::eHostRead;
-    toHost.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-    toHost.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-    toHost.buffer = host.GetBuffer();
-    toHost.size = VK_WHOLE_SIZE;
-    cmd.pipelineBarrier(vk::PipelineStageFlagBits::eTransfer, vk::PipelineStageFlagBits::eHost,
-                        {}, {}, toHost, {});
-    cmd.end();
-
-    vk::SubmitInfo submit{};
-    submit.commandBufferCount = 1;
-    submit.pCommandBuffers = &cmd;
-    f.device->GetGraphicsQueue().submit(submit);
-    f.device->GetGraphicsQueue().waitIdle();
-    device.freeCommandBuffers(f.pool, cmd);
-
-    // Memory the GPU wrote and the host reads: invalidated where it is not coherent.
-    vmaInvalidateAllocation(f.device->GetAllocator(), host.GetAllocation(), 0, VK_WHOLE_SIZE);
-
-    std::vector<uint8_t> out(static_cast<size_t>(bytes));
-    std::memcpy(out.data(), host.GetMappedData(), out.size());
-    return out;
+    return ReadImage(f, image, vk::Format::eR8G8B8A8Unorm, width, height, vk::ImageLayout::eShaderReadOnlyOptimal,
+                     vk::ImageAspectFlagBits::eColor, level);
 }
 
 } // namespace
@@ -516,65 +464,62 @@ static void testTheOverlayPipelineFollowsTheSceneSetTheDeviceChose(DeviceFixture
     f.device->GetDevice().destroyRenderPass(pass);
 }
 
-namespace {
+// The settings a run can ask for (SUPERSONIC_TEST_VULKAN_1_0, SUPERSONIC_TEST_COMPACT_SCENE: DeviceFixture.hpp) are
+// each checked to have taken effect before the suite starts, and ended the run if not. That check is only worth
+// something if it CAN say no, so here it is asked the other way round: pretend the setting was asked for, and the
+// answer must be "it did not" exactly when this run did not set it up - and "fine" when it did.
+static void testTheSettingsCheckCanTellASettingThatDidNotTakeEffect(DeviceFixture& f) {
+    const bool oneZero = f.context->GetApiVersion() == VK_API_VERSION_1_0;
+    const bool compact = f.device->UsesCompactSceneSet();
+    const bool wasOneZero = f.askedVulkanOneZero;
+    const bool wasCompact = f.askedCompactScene;
 
-// SUPERSONIC_REQUIRE_DEVICE set to anything but "" or "0". getenv is what MSVC calls
-// unsafe (C4996, an error under /WX), and the engine reads the Windows environment
-// wide for the same reason (see ExecutablePath.cpp), so the Windows branch asks the CRT
-// for a copy.
-bool deviceIsRequired() {
-#ifdef _WIN32
-    char* value = nullptr;
-    size_t length = 0;
-    const bool set = _dupenv_s(&value, &length, "SUPERSONIC_REQUIRE_DEVICE") == 0 && value != nullptr &&
-                     value[0] != '\0' && std::strcmp(value, "0") != 0;
-    std::free(value);
-    return set;
-#else
-    const char* value = std::getenv("SUPERSONIC_REQUIRE_DEVICE");
-    return value != nullptr && value[0] != '\0' && std::strcmp(value, "0") != 0;
-#endif
+    f.askedVulkanOneZero = true;
+    f.askedCompactScene = wasCompact;
+    const std::string oneZeroProblem = f.SettingsProblem();
+    CHECK_MSG(oneZeroProblem.empty() == oneZero,
+              "asking for a 1.0 instance is a problem exactly when the instance is not 1.0: " + oneZeroProblem);
+    CHECK_MSG(oneZero || oneZeroProblem.find("SUPERSONIC_TEST_VULKAN_1_0") != std::string::npos,
+              "and the problem names the setting: " + oneZeroProblem);
+
+    f.askedVulkanOneZero = wasOneZero;
+    f.askedCompactScene = true;
+    const std::string compactProblem = f.SettingsProblem();
+    CHECK_MSG(compactProblem.empty() == compact,
+              "asking for the compact set is a problem exactly when the device did not choose it: " + compactProblem);
+    CHECK_MSG(compact || compactProblem.find("SUPERSONIC_TEST_COMPACT_SCENE") != std::string::npos,
+              "and the problem names the setting: " + compactProblem);
+
+    f.askedVulkanOneZero = wasOneZero;
+    f.askedCompactScene = wasCompact;
+    CHECK_MSG(f.SettingsProblem().empty(), "and this run's own settings took effect, or it would have ended");
 }
 
-} // namespace
+// The control for the synchronization-validation legs of `tools/check.sh validation` (SUPERSONIC_TEST_SYNC_HAZARD,
+// the one switch this suite reads that the others do not). Those legs set VK_LAYER_VALIDATE_SYNC=1 and read "0 errors"
+// off a run, which means something only if the layer honours the switch: a newer layer that renamed it would report
+// nothing and the leg would pass exactly as the plain one does. So this mode does NOTHING ELSE than make one hazard on
+// purpose (GpuHarness.hpp, ProvokeSynchronizationHazard) and require the layer to have reported it. The step runs it
+// twice: with the switch on, where it must pass, and with it off, where it must FAIL saying the hazard was not
+// reported (which also shows that what it reports is the synchronization validation and nothing else).
+int runTheSynchronizationHazardControl(DeviceFixture& f) {
+    const unsigned before = VulkanContext::ValidationErrorCount();
+    Supersonic::test::ProvokeSynchronizationHazard(f);
+    const unsigned reported = VulkanContext::ValidationErrorCount() - before;
+    std::printf("synchronization hazard control: %u validation error(s) reported for one deliberate hazard\n", reported);
+    CHECK_MSG(reported > 0,
+              "synchronization validation did not report a deliberate write-after-write hazard: VK_LAYER_VALIDATE_SYNC "
+              "is not set, or the validation layer in use does not honour it, so a run that sets it checks nothing");
+    return ::test::summary("test_device (synchronization hazard control)", 1);
+}
 
 int main() {
-    std::string whyNot;
-    bool machineHasNone = false;
-    const std::unique_ptr<DeviceFixture> fixture = DeviceFixture::Create(whyNot, machineHasNone);
-    if (!fixture) {
-        // A device is there and the engine failed to use it: a failure, whatever the
-        // environment says. The message avoids the word ctest matches below, or it
-        // would be reported Skipped anyway.
-        if (!machineHasNone) {
-            std::printf("FAILED: test_device could not set up a device the machine offers: %s\n",
-                        whyNot.c_str());
-            std::fflush(stdout);
-            std::_Exit(1);
-        }
+    // The device, or the end of the process with the right verdict (a skip, a failure, a setting that did not
+    // take effect, validation required and not loaded): tests/DeviceFixture.hpp, StartDeviceSuite.
+    const std::unique_ptr<DeviceFixture> fixture = Supersonic::test::StartDeviceSuite("test_device");
 
-        // A machine that is MEANT to have a device says so (SUPERSONIC_REQUIRE_DEVICE,
-        // set by `tools/check.sh device` and by CI's lavapipe job), and for it a missing
-        // device is a failure too: the machine's setup is what broke (the ICD path, a
-        // package that did not install), and green by skipping would hide it.
-        if (deviceIsRequired()) {
-            std::printf("FAILED: test_device was required to run (SUPERSONIC_REQUIRE_DEVICE is set) "
-                        "and could not get a Vulkan device and a window: %s\n", whyNot.c_str());
-            std::fflush(stdout);
-            std::_Exit(1);
-        }
-
-        // The text ctest matches (SKIP_REGULAR_EXPRESSION) and the code it also
-        // honours (SKIP_RETURN_CODE): either marks this Skipped, never green by default.
-        std::printf("SKIPPED: test_device needs a Vulkan device and somewhere to open a window (%s)\n",
-                    whyNot.c_str());
-        std::fflush(stdout);
-        // _Exit, not return: nothing ran, and under LeakSanitizer a return runs the leak
-        // check over what a FAILED window creation left behind inside libX11 (GLFW's
-        // _glfwConnectX11 leaks 12 KB when there is no display), which turned this
-        // Skipped into a failure in `tools/check.sh asan` on any machine without a screen.
-        std::_Exit(77);
-    }
+    // The control mode runs instead of the suite, because its whole point is an error the suite must never report.
+    if (Supersonic::test::EnvironmentFlag("SUPERSONIC_TEST_SYNC_HAZARD")) return runTheSynchronizationHazardControl(*fixture);
 
     testAnUploadedImageReadsBackWhatWasUploaded(*fixture);
     testAMipChainEndsInTheAverageOfWhatItWasBuiltFrom(*fixture);
@@ -585,14 +530,14 @@ int main() {
     testThePipelineCacheWritesAFileAndReadsItBack(*fixture);
     testADeferredDestroyWaitsForTheFrameItWasQueuedOn(*fixture);
     testTheOverlayPipelineFollowsTheSceneSetTheDeviceChose(*fixture);
+    testTheSettingsCheckCanTellASettingThatDidNotTakeEffect(*fixture);
 
     // Everything above ran under whatever validation layers the build asked for
     // (SUPERSONIC_ENABLE_VALIDATION), whose callback only COUNTS errors - it is the
     // engine's main that turns the count into an exit code. This suite has no main of
-    // the engine's, so it asks. Zero in a build with no layers, trivially.
-    CHECK_MSG(VulkanContext::ValidationErrorCount() == 0,
-              "the validation layers reported " + std::to_string(VulkanContext::ValidationErrorCount()) +
-                  " error(s) during the suite");
+    // the engine's, so it asks. Zero in a build with no layers, trivially, and the line
+    // it prints says so (and SUPERSONIC_REQUIRE_VALIDATION refuses such a build outright).
+    Supersonic::test::CheckValidationSilent();
 
     return ::test::summary("test_device", 50);
 }

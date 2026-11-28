@@ -166,6 +166,9 @@ private:
     vk::Framebuffer m_brightFramebuffer{nullptr};
     vk::Framebuffer m_blurFramebuffer{nullptr};
     vk::Framebuffer m_outputFramebuffer{nullptr};
+    // The same image again, made for the overlay's own pass: its dependencies differ from the composite's (see
+    // makeSamplablePass), so the composite's framebuffer is not compatible with it.
+    vk::Framebuffer m_overlayFramebuffer{nullptr};
 
     vk::Sampler m_sampler{nullptr};        // for the intermediate images
     vk::Sampler m_outputSampler{nullptr};

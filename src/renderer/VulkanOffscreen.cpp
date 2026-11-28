@@ -84,6 +84,13 @@ bool VulkanOffscreen::ApplyPendingResize() {
     m_height = m_pendingHeight;
 
     // Safe here: called from the top of the frame, before any recording begins.
+    rebuildTarget();
+
+    SUPERSONIC_LOG_INFO("VulkanOffscreen") << "Resized Offscreen Viewport Target (" << m_width << "x" << m_height << ")." << std::endl;
+    return true;
+}
+
+void VulkanOffscreen::rebuildTarget() {
     { Profiler::DrainScope drain; m_deviceRef.GetDevice().waitIdle(); }
     cleanup();
 
@@ -91,9 +98,29 @@ bool VulkanOffscreen::ApplyPendingResize() {
     createFramebuffer();
     createSamplerAndTextureID();
     createBloom();
+}
 
-    SUPERSONIC_LOG_INFO("VulkanOffscreen") << "Resized Offscreen Viewport Target (" << m_width << "x" << m_height << ")." << std::endl;
-    return true;
+void VulkanOffscreen::SetSceneReadable(bool readable) {
+    if (readable == m_sceneReadable) return;
+    m_sceneReadable = readable;
+    // The images are made with their usage, and the constructor made them: this is a change that needs new ones.
+    // Nothing exists to rebuild before the first resize has built a target, and it is built by the constructor.
+    if (m_bloom) {
+        rebuildTarget();
+        SUPERSONIC_LOG_INFO("VulkanOffscreen") << "Scene image " << (readable ? "readable" : "not readable")
+                                               << " (rebuilt at " << m_width << "x" << m_height << ")." << std::endl;
+    }
+}
+
+vk::Image VulkanOffscreen::GetSceneImage() const {
+    if (m_resolveImage) return m_resolveImage->GetImage();
+    // Multisampled with no resolve cannot happen; single-sample, the colour image is the scene image.
+    return m_colorImage && m_samples == vk::SampleCountFlagBits::e1 ? m_colorImage->GetImage() : vk::Image{};
+}
+
+vk::ImageUsageFlags VulkanOffscreen::GetSceneImageUsage() const {
+    if (m_resolveImage) return m_resolveImage->GetUsage();
+    return m_colorImage && m_samples == vk::SampleCountFlagBits::e1 ? m_colorImage->GetUsage() : vk::ImageUsageFlags{};
 }
 
 void VulkanOffscreen::createRenderPass() {
@@ -231,13 +258,19 @@ void VulkanOffscreen::createResources() {
     // and depth, since neither outlives the pass - but it requires lazily
     // allocated memory that VMA is not being asked for here, so plain
     // attachment usage it is.
+    //
+    // SetSceneReadable adds eTransferSrc to the HDR scene image, at BOTH of the places it is made: here, when it is
+    // the single-sample colour image, and below, when it is the resolve target. The multisampled colour image is
+    // never the scene image and is left alone (a multisampled image cannot be copied from at all).
+    const vk::ImageUsageFlags readable =
+        m_sceneReadable ? vk::ImageUsageFlags(vk::ImageUsageFlagBits::eTransferSrc) : vk::ImageUsageFlags{};
     m_colorImage = std::make_unique<VulkanImage>(
         m_deviceRef,
         m_width,
         m_height,
         kColorFormat,
         multisampled ? vk::ImageUsageFlags(vk::ImageUsageFlagBits::eColorAttachment)
-                     : (vk::ImageUsageFlagBits::eColorAttachment | vk::ImageUsageFlagBits::eSampled),
+                     : (vk::ImageUsageFlagBits::eColorAttachment | vk::ImageUsageFlagBits::eSampled | readable),
         vk::ImageAspectFlagBits::eColor,
         1,
         m_samples
@@ -261,7 +294,7 @@ void VulkanOffscreen::createResources() {
             m_width,
             m_height,
             kColorFormat,
-            vk::ImageUsageFlagBits::eColorAttachment | vk::ImageUsageFlagBits::eSampled,
+            vk::ImageUsageFlagBits::eColorAttachment | vk::ImageUsageFlagBits::eSampled | readable,
             vk::ImageAspectFlagBits::eColor
         );
     }

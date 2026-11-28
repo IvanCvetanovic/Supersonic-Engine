@@ -3495,6 +3495,63 @@ error messages with it.
 Install the Vulkan SDK, or set `VK_LAYER_PATH` to a directory containing
 `VkLayer_khronos_validation.json`.
 
+**"Validation clean" is a claim about a tree, not about a run.** A Release tree
+leaves the layers to `AUTO`, which is Debug only, so a clean `tools/check.sh frames`
+or `device` run proves nothing about validation: the exit code is the same with the
+layers off. `tools/check.sh validation` builds a tree with them on and proves they
+loaded (`[Engine] Clean exit with validation active.`, and
+`SUPERSONIC_REQUIRE_VALIDATION=1` making a device suite fail without them), then
+runs two controls that must fail (the same checks against a tree with the layers
+off). Its synchronization-validation legs set `VK_LAYER_VALIDATE_SYNC=1`, which a
+layer that did not honour it would let pass as the plain legs do, so a third control
+makes one hazard on purpose (`test_device` with `SUPERSONIC_TEST_SYNC_HAZARD=1`: two
+writes to one buffer range with nothing ordering them): the layer must report it
+with the switch on, and the same run without the switch must fail for not
+reporting it. Every "validation clean" in a card or an entry means that tree.
+
+### Testing the GPU passes
+
+The renderer's own passes are tested in two tiers, both in `tests/`, both built on
+`DeviceFixture` (a hidden window, an instance, a device and a command pool) and both
+reachable from a game's suites through `Supersonic::TestHarness`.
+
+- **`GpuHarness.hpp`, one pass at a time.** `ReadImage` copies one subresource of
+  an image back as raw bytes and leaves it in the layout it found it in; `ToRgba8`,
+  `ToR8`, `ToDepth32` and `ToFloat16x4` decode them; `OneShot` records, submits and
+  waits; `DiffImages`, `CountIf` and `RegionMean` compare and measure (a NaN, or a
+  difference involving an infinity, is an infinite difference to `DiffImages`, which no
+  tolerance excuses). A test that
+  drives a pass of its own (`test_gpupass` builds a depth-only pass from the shadow
+  shaders and reads a D32 image) uses this alone.
+- **`FrameHarness.hpp`, a whole scene.** The swapchain on the fixture's window, a
+  `VulkanRenderer` (with a pipeline-cache file of its own, never the working
+  directory's `cache/`), a `VulkanOffscreen` target and a registry the test fills;
+  `Render` runs what a picture depends on in the app's frame (the scene's look
+  pushed to the composite, world transforms, resource sync, `DrawFrame` with no
+  ImGui draw data) and `Composited()` and `SceneHdr()` read the result back. The
+  HDR scene image is only readable when asked
+  (`VulkanOffscreen::SetSceneReadable`), so the images phones draw into keep the
+  usage they always had. Share one between the cases that can (`ResetScene` empties
+  the registry and puts back the context entries the renderer reads): about
+  twenty-five pipelines are compiled when it is built. A case that needs another
+  (a different sample count, a target that is not readable) builds its own once the
+  first is gone, and the harness removes its pipeline-cache file after its renderer
+  has been destroyed, since the renderer saves it on the way out.
+
+**The rule: a picture is held against a CPU oracle with a stated tolerance, never
+against a recorded value.** An analytic depth, the CPU twin of a shader
+(`Light2D::Contribution`, `SpecularContribution`, `ShadowKeep`), a blend worked out
+by hand: each is arithmetic that is the same on every machine. A golden recorded on
+one GPU is a fact about that GPU, since two drivers disagree about the last bit of a
+filtered sample, and the day it fails nobody can say whether the engine or the
+driver moved. The same suite therefore runs on lavapipe and on every laptop, and a
+failure on one is a finding about that GPU or a real bug, with the deviation
+printed. Each check also has a way to fail built in: it requires its oracle to
+expect something visible (a light's add, a shadow's darkening, a value above white)
+before it compares, so a blank picture cannot pass. `tools/verify-frames.sh`
+remains the only check that compares pictures, and only two runs of one binary on
+one machine.
+
 ---
 
 ## Known departures from the manifesto

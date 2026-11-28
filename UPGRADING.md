@@ -83,12 +83,14 @@ say so in a line; what it does not get is the work of an entry, a migrator or a
 
 ## Unreleased
 
-The ledger starts here. Anything earlier than the two entries below is in `git log` and in
-[docs/planning/](docs/planning/README.md). The two entries are the two engine lines joining, and each is
+The ledger starts here. Anything earlier than the oldest entry below is in `git log` and in
+[docs/planning/](docs/planning/README.md). The two oldest entries (`The friction line joins main` and
+`The improvements branch joins the friction line`) are the two engine lines joining, and each is
 written for the game that was on the other line: a game on `main` (Penumbra) reads the first, a game on
 `friction-fixed-tangent` (Magic Portals) reads the second. Their headings are the commit ranges they
 cover, not the merge commit, because a commit cannot name its own hash; the follow-up commit that records
-the pin move and the verification moves them under that hash (rule 5).
+the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
+cards landing on the joined engine, newest group first.
 
 ### Stable entity ids (X2), in one place: what a game does and what moves    9b379ed 5f9e593 8ff00a7 846aa4b 6cd1920, fix pass 8986650 f8394cf 9de203e 5c2a088    28 November 2026
 Level:      Data, Compile, Behaviour (the five entries below, one per commit, amended by the fix pass, and this summary)
@@ -384,6 +386,113 @@ Verified:   Cloud (GCC 13.3, Release, WERROR): the new `test_entityids` and the 
             Assign returning the value unindexed, `AssignAll`'s first pass, the removal when no id is left, the writer's
             range check and its repeat check taken out one at a time, the writer's log line, the once-only flag) fails
             the suite. Games' suites: not run.
+
+### GPU-pass tests: a pixel suite, seven small additive engine additions, and a synchronization fix in the screen overlay's pass    ea99421 0bc54da and the fix pass after them    28 November 2026
+Level:      Compile (additive), Behaviour (a validation message; no picture)
+Changed:    Nothing a game draws, hashes, loads or links changes: no picture, no hash, no file format, no shader blob, and
+            `stb_image_write`'s one implementation stays in `src/renderer/ScreenCapture.cpp`. One fix, found by the new
+            suite: the screen overlay's render pass loads the image the composite has just written and named no
+            dependency covering that read, so under synchronization validation (`VK_LAYER_VALIDATE_SYNC=1`) every frame
+            that drew an overlay quad reported `SYNC-HAZARD-READ-AFTER-WRITE` at `vkCmdBeginRenderPass`. The pass now
+            names it (source: the composite's attachment write; destination: the attachment read), and has a
+            framebuffer of its own, because render pass dependencies are part of compatibility and the composite's
+            framebuffer is no longer compatible with it. Nothing drawn moves: the overlay blends the same pixels
+            (`test_gpupass` holds it to the display-space blend within 1/255 before and after). A new suite, `test_gpupass`
+            (device-labelled), reads pixels the engine's own passes produced and holds them against CPU oracles; its two
+            headers, `tests/GpuHarness.hpp` (image readers and diff helpers) and `tests/FrameHarness.hpp` (a whole scene
+            through the real renderer), are reachable from a game's suites through `Supersonic::TestHarness`. Seven
+            engine additions (six new functions and one new parameter), none called by anything in the engine except the
+            code that implements them: (1) `ScreenCapture::ReadRgba(device, pool, image, w, h, out, error)` (what
+            `WritePng` does before it forces the alpha and writes the file; `WritePng` calls it and writes the same bytes
+            as before); (2 to 5) `VulkanOffscreen::SetSceneReadable(bool)`, `GetSceneImage()`, `GetSceneImageUsage()` and
+            `SceneReadable()` (they add `eTransferSrc` to the HDR scene image, at both places it is made; off by default,
+            and nothing in the engine turns it on, so a phone's image keeps exactly the usage it has today; a change of
+            the setting rebuilds the target); (6) `VulkanImage::GetUsage()`; and (7) a sixth parameter of the
+            `VulkanRenderer` constructor, `pipelineCachePath`, defaulted to `"cache/pipeline_cache.bin"`, the path that
+            was hardwired. In the two test headers, where a suite of a game would notice: `DiffImages` treats a NaN
+            (never equal to anything, itself included) and any difference involving an infinity as an infinite difference
+            that no tolerance excuses (a float image of nothing but NaN used to diff as identical to zeros);
+            `FrameHarness` says where its pipeline-cache file is
+            (`CachePath()`) and removes it after its renderer has been destroyed (the renderer saves it as it goes, so it
+            used to be left in the temp directory by every harness), and `ResetScene` puts back `EnvironmentSettings` as
+            well as the other context entries the renderer reads.
+Affects:    Penumbra (pin 1a05128; searched at its clone's HEAD, d4725ea): no use of `ScreenCapture`, `VulkanOffscreen`,
+            `VulkanImage`, `stbi_write_png`, `STB_IMAGE_WRITE_IMPLEMENTATION`, `ReadRgba`, `SetSceneReadable`,
+            `GetSceneImage`, `DeviceFixture`, `GpuHarness` or `FrameHarness` in `game/` or `tests/`; its only
+            `VulkanRenderer` hits are two comments, `game/render/TextureCache.cpp:429` and `game/render/FontAtlas.cpp:593`,
+            which name `VulkanRenderer.cpp`, and it constructs none. Its lit 2D path and its HUD overlay are what the
+            new suite checks against their CPU twins, which is a reason to adopt the harness later and no work now.
+            Magic Portals (pin 1fc77be; searched at its clone's HEAD, a010145): no use of `VulkanRenderer`, `VulkanImage`,
+            `ReadRgba`, `SetSceneReadable`, `GetSceneImage`, `DeviceFixture`, `GpuHarness` or `FrameHarness` in `game/` or
+            `tests/`; its `VulkanOffscreen` and `ScreenCapture` hits are two data files, `game/data/sky.json:43` and
+            `game/data/edge_cover.json:51`, and two comments, `game/sim/PictureBake.cpp:55` and `game/sim/FontBake.cpp:48`.
+            ONE COUPLING, and it is unchanged: its code and tests call `stbi_write_png` and `stbi_write_png_to_func`
+            (`game/sim/PictureBake.cpp:209`, `game/sim/FontBake.cpp:407`, `game/MagicPortalsLayer.cpp:853` and `:2621`,
+            `tests/test_mp_layer.cpp:28388` and `:31317`), whose only definition is the engine's
+            `STB_IMAGE_WRITE_IMPLEMENTATION`; `ScreenCapture.cpp` is a file this change edits, and the define is still on
+            its fifth line and `stbi_write_png` and `stbi_write_png_to_func` are still defined in its object file (`nm`).
+            Its `WritePng` hits are its own `ArtWritePng` helper, not `ScreenCapture::WritePng`.
+To do:      Nothing. A game that wants a pixel suite builds against `Supersonic::TestHarness`, links `SupersonicCore`, and
+            includes `GpuHarness.hpp` and `FrameHarness.hpp`. When bumping the pin, Magic Portals should confirm it still
+            links (its `stbi_write_png` calls resolve against `ScreenCapture.cpp`).
+Fallout:    None expected. Pictures, hashes and formats are unchanged; the one default that matters, `SetSceneReadable`, is
+            off. A game that builds a `VulkanRenderer` itself (neither does) keeps today's cache path. Both games draw
+            the screen overlay: Penumbra's HUD, in 18 files of `game/` and `tests/` that name `ScreenOverlay`
+            (`game/PenumbraLayer.{cpp,hpp}`, `game/main.cpp`, `game/render/{CameraRig,Splash,TextureCache,HudRenderer}.{cpp,hpp}`,
+            `game/render/{FontAtlas,TextureDecode,View}.hpp`, and `tests/test_pn_render_{english,hud,pause,touch}.cpp`); and
+            Magic Portals, in 11 (`game/MagicPortalsLayer.{cpp,hpp}`, `game/sim/Splash.{cpp,hpp}`,
+            `tests/test_mp_{desktop,langlayer,layer,picker,splashflow,startflow}.cpp`, and the data file
+            `game/data/ui.json`). So a run of either under synchronization validation that reported the hazard stops
+            reporting it; that is the only difference, and a validation run that still reports one at the overlay's pass
+            is a finding.
+Migrator:   none
+Switch:     none needed
+Verified:   Cloud (GCC 13.3, lavapipe under Xvfb, validation layer 1.3.275): `test_gpupass` did not compile before the
+            change (the engine additions it calls were missing) and passes after it. All 68 ctest entries pass in the default
+            setting; the two suites that read the other switches, `test_device` and `test_gpupass`, also pass with
+            `SUPERSONIC_TEST_VULKAN_1_0=1` (an instance made for Vulkan 1.0) and with `SUPERSONIC_TEST_COMPACT_SCENE=1`
+            (no other suite reads either). In the validation-ON tree it reports 0 validation errors, and under
+            `VK_LAYER_VALIDATE_SYNC=1` it reported 2 `SYNC-HAZARD-READ-AFTER-WRITE` (one per overlay frame) before the
+            overlay pass's dependency and 0 after. Games' suites: not run, and neither game uses what changed. Not run:
+            Magic Portals' `test_mp_layer` link against this commit, which only its laptop can do.
+
+### A validation-ON check step, and the device-suite fixture reads its settings in one place    45d08f3, extended by ea99421 and the fix pass after it    28 November 2026
+Level:      Build
+Changed:    Nothing a game draws, hashes, loads or links changes. `tools/check.sh validation` is a new step: it builds
+            a second Release tree with `-DSUPERSONIC_ENABLE_VALIDATION=ON`, runs the device suites in it four ways (the
+            plain device, an instance made for Vulkan 1.0, the compact scene set, and synchronization validation,
+            `VK_LAYER_VALIDATE_SYNC=1`) and a rendered scene three ways (plain, `--compact-scene`, synchronization
+            validation), and requires the validation layers to have LOADED, with three controls that must hold: the same
+            suites in a tree without the layers must fail, `verify-frames.sh --require-validation` against an engine
+            without them must fail, and for the synchronization legs, whose switch a newer layer could stop honouring
+            without any leg noticing, one deliberate hazard (`test_device` with `SUPERSONIC_TEST_SYNC_HAZARD=1`, which
+            runs nothing else) that the layer must report with the switch on, in its own `SYNC-HAZARD` words, and that
+            the same run must fail to report with the switch off. `tools/verify-frames.sh` gains `--require-validation`
+            and a repeatable `--engine-arg`. `tests/DeviceFixture.hpp`, which `Supersonic::TestHarness` exposes to a
+            game's suites, gains `EnvironmentFlag`, `CheckValidationRequirement`, `CheckValidationSilent` and
+            `StartDeviceSuite` (the skip, failure and requirement logic every device suite's `main` shared by copy),
+            reads `SUPERSONIC_TEST_VULKAN_1_0` and `SUPERSONIC_TEST_COMPACT_SCENE` and asserts they took effect, and a
+            suite built on it fails under `SUPERSONIC_REQUIRE_VALIDATION=1` unless the layers loaded. A new header,
+            `tests/GpuHarness.hpp`, reads images back for a test (`test_device` now uses it instead of a private copy)
+            and holds `ProvokeSynchronizationHazard`, the deliberate hazard, which no suite calls in a normal run.
+Affects:    Penumbra (pin 1a05128) and Magic Portals (pin 1fc77be): not used. Searched `game/`, `tests/` and the
+            docs of both clones (HEADs d4725ea and a010145) for `DeviceFixture`, `REQUIRE_DEVICE`,
+            `REQUIRE_VALIDATION`, `VALIDATE_SYNC`, `StartDeviceSuite`, `SUPERSONIC_TEST_`, `verify-frames` and
+            `tools/check.sh`: nothing, except one planning note of Magic Portals that names `tools/check.sh` in
+            passing. Neither game has a suite that opens a device (their picture checks are executable runs with
+            `--screenshot`).
+To do:      Nothing. A game that adds a device suite of its own can use `StartDeviceSuite("name")` as its first line
+            and `CheckValidationSilent()` as its last check, and gets the same four environment switches.
+Fallout:    None. `DeviceFixture::Create` has the signature it had.
+Migrator:   none
+Switch:     none needed
+Verified:   Cloud (GCC 13.3, lavapipe under Xvfb, Mesa 25.2.8, validation layer 1.3.275): `tools/check.sh validation` passes,
+            with its three controls holding; `SUPERSONIC_REQUIRE_VALIDATION=1 test_device` exited 0 in the Release
+            tree before the first commit and exits 1 saying the layers did not load after it. The synchronization
+            control: with `VK_LAYER_VALIDATE_SYNC=1` the layer reported one `SYNC-HAZARD-WRITE-AFTER-WRITE` for the
+            deliberate hazard, and without it nothing was reported and the run failed; the step reports `CONTROL
+            BROKEN` when the switch is misnamed (a layer that ignores it) and when the negative leg is left with the
+            switch on (both tried). Games' suites: not run, and none of them uses what changed.
 
 ### A start that fails after the job system came up exits instead of hanging    the commit after the merge of the two lines    28 November 2026
 Level:      Behaviour

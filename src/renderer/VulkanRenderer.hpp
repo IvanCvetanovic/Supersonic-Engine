@@ -71,8 +71,14 @@ public:
 
     // `shadowResolution` 0 is the shadow maps at their default sizes (cascades 2048, point and spot 1024); another number sets
     // all three to it.
+    //
+    // `pipelineCachePath` is where the pipeline cache is read from and saved to. The default is relative to the working
+    // directory, which is where the editor and every game keep it (cache/ is ignored by git). A process that is not a game,
+    // and whose working directory is the repository's (a test), names a file of its own, so that it neither reads a cache a
+    // developer's editor wrote for another device nor overwrites it.
     VulkanRenderer(VulkanDevice& device, VulkanSwapchain& swapchain, Window& window,
-                   UiStyleCallback styleUi = {}, uint32_t shadowResolution = 0);
+                   UiStyleCallback styleUi = {}, uint32_t shadowResolution = 0,
+                   std::string pipelineCachePath = "cache/pipeline_cache.bin");
     ~VulkanRenderer();
 
     VulkanRenderer(const VulkanRenderer&) = delete;
@@ -386,6 +392,7 @@ private:
     // means the scene is within the cap and the next overflow should report.
     mutable size_t m_lightCapReportedFor{0};
     std::unique_ptr<PipelineCache> m_pipelineCache;
+    std::string m_pipelineCachePath;
     std::function<void()> m_startupPump;
     bool m_spritesOnlyScene{false};
     void pumpStartup() const { if (m_startupPump) m_startupPump(); }

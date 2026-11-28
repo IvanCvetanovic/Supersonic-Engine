@@ -34,15 +34,15 @@
 namespace Supersonic {
 
 VulkanRenderer::VulkanRenderer(VulkanDevice& device, VulkanSwapchain& swapchain, Window& window,
-                               UiStyleCallback styleUi, uint32_t shadowResolution)
+                               UiStyleCallback styleUi, uint32_t shadowResolution, std::string pipelineCachePath)
     : m_styleUi(std::move(styleUi)), m_deviceRef(device), m_swapchainRef(swapchain),
-      m_windowRef(window) {
+      m_windowRef(window), m_pipelineCachePath(std::move(pipelineCachePath)) {
 
     // The first thing, so that every pipeline built from here on can use it: the scene target (made by the editor layer
     // before the scene pipelines exist) hands this cache to its bloom chain, which until now got a null one and compiled
     // three pipelines from SPIR-V at every launch and at every resize of the target; ImGui's pipeline did the same at
     // every launch. A cache can only make creation faster (a stale one is discarded by its header check).
-    m_pipelineCache = std::make_unique<PipelineCache>(m_deviceRef, "cache/pipeline_cache.bin");
+    m_pipelineCache = std::make_unique<PipelineCache>(m_deviceRef, m_pipelineCachePath);
 
     createRenderPass();
     createFramebuffers();
@@ -441,7 +441,7 @@ void VulkanRenderer::createGraphicsPipeline() {
     // swapchain recreation - which rebuilds every pipeline - costs a lookup
     // rather than three shader compiles.
     if (!m_pipelineCache) {
-        m_pipelineCache = std::make_unique<PipelineCache>(m_deviceRef, "cache/pipeline_cache.bin");
+        m_pipelineCache = std::make_unique<PipelineCache>(m_deviceRef, m_pipelineCachePath);
     }
 
     // The compact scene set of a GPU that allows few storage buffers (renderer/SceneLimits.hpp): every pipeline that

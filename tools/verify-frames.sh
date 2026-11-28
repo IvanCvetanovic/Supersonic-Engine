@@ -25,6 +25,21 @@
 #   tools/verify-frames.sh
 #   tools/verify-frames.sh --config Release --scene assets/scenes/MainScene.scene
 #   tools/verify-frames.sh --exe build-check/release/SupersonicEngine --frames 60
+#   tools/verify-frames.sh --engine-arg --compact-scene       # a flag the engine takes, every run
+#   tools/verify-frames.sh --require-validation --exe build-check/validation/SupersonicEngine
+#
+# --engine-arg is repeatable and passes ONE argument to every engine run, after the
+# script's own (`--engine-arg --window --engine-arg 640x360` is two). It is how a leg of
+# the check runs the engine with a flag the script does not know, such as --compact-scene,
+# without the script growing a switch for each.
+#
+# --require-validation makes the run fail unless every engine run printed
+# "[Engine] Clean exit with validation active.", the line src/main.cpp prints only when
+# the validation layers loaded (VulkanContext::ValidationLayersActive). Without it a
+# "validation clean" claim is vacuous in a build whose layers are off (a Release tree
+# leaves them to AUTO, which is Debug only): the run is clean because nothing was
+# looking. tools/check.sh validation runs this against a tree built with the layers on,
+# and against one built without them, where it must fail.
 #
 # Exit status is the verdict. Not a pixel-for-pixel check against a committed image,
 # and not a check across machines: see above.
@@ -36,11 +51,14 @@ SCENE="assets/scenes/AllPasses.scene"
 FRAMES=40
 WINDOW="1280x720"
 EXE=""
+ENGINE_ARGS=()
+REQUIRE_VALIDATION=0
 
 usage() {
     cat <<'USAGE'
 usage: tools/verify-frames.sh [--config <Debug|Release>] [--scene <path>] [--frames <n>]
                               [--window <WxH>] [--exe <engine binary>]
+                              [--engine-arg <argument>]... [--require-validation]
 USAGE
 }
 
@@ -51,6 +69,8 @@ while [ "$#" -gt 0 ]; do
         --frames) FRAMES="${2:?--frames needs a count}"; shift 2 ;;
         --window) WINDOW="${2:?--window needs WxH}"; shift 2 ;;
         --exe)    EXE="${2:?--exe needs a path}"; shift 2 ;;
+        --engine-arg) ENGINE_ARGS+=("${2:?--engine-arg needs an argument}"); shift 2 ;;
+        --require-validation) REQUIRE_VALIDATION=1; shift ;;
         -h|--help) usage; exit 0 ;;
         *) echo "unknown argument: $1" >&2; usage >&2; exit 2 ;;
     esac
@@ -86,6 +106,10 @@ WORK="$(mktemp -d "${TMPDIR:-/tmp}/supersonic-verify-frames.XXXXXX")"
 # shellcheck disable=SC2064  # expand now: the value is fixed for the run
 trap "rm -rf '$WORK'" EXIT
 
+# The line the engine prints on a clean exit when the validation layers loaded
+# (src/main.cpp, only when VulkanContext::ValidationLayersActive()).
+VALIDATION_LINE="[Engine] Clean exit with validation active."
+
 # One run: picture to $2, output to $3. The exit code is read explicitly (a loader
 # warning on stderr is not a failure of the engine's), and ${RUNNER[@]+...} because
 # an empty array under `set -u` is an unbound variable in bash before 4.4.
@@ -93,12 +117,23 @@ render() {
     local frames="$1" picture="$2" log="$3" code=0
     set +e
     ${RUNNER[@]+"${RUNNER[@]}"} "$EXE" --hidden --frames "$frames" --fixed-step \
-        --window "$WINDOW" --scene "$SCENE" --screenshot "$picture" > "$log" 2>&1
+        --window "$WINDOW" --scene "$SCENE" --screenshot "$picture" \
+        ${ENGINE_ARGS[@]+"${ENGINE_ARGS[@]}"} > "$log" 2>&1
     code=$?
     set -e
     if [ "$code" -ne 0 ] || [ ! -s "$picture" ]; then
         cat "$log"
         echo "The engine failed (exit $code) rendering $SCENE for $frames frames." >&2
+        exit 1
+    fi
+    # A clean run is not a validated one: the exit code is the same with the layers
+    # off. Asked for, the line that says they were on has to be in this run's output.
+    if [ "$REQUIRE_VALIDATION" -eq 1 ] && ! grep -qF "$VALIDATION_LINE" "$log"; then
+        cat "$log"
+        echo "--require-validation: the engine exited cleanly rendering $SCENE for $frames frames" >&2
+        echo "but did not print \"$VALIDATION_LINE\"." >&2
+        echo "Its validation layers were not loaded (a build with SUPERSONIC_ENABLE_VALIDATION off, or" >&2
+        echo "VK_LAYER_KHRONOS_validation not installed), so 'validation clean' would mean nothing here." >&2
         exit 1
     fi
 }

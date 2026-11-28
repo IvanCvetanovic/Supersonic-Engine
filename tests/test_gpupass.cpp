@@ -1,0 +1,1224 @@
+// What the engine's own passes put in an image, read back and held against something
+// worked out on the CPU.
+//
+// Until this suite nothing in the repository looked at a pixel the engine produced:
+// test_device reads back an UPLOADED texture, and test_screenoverlay and test_materials
+// read the shaders' TEXT. A pass could draw nothing, or the wrong thing, and every
+// suite stayed green; tools/verify-frames.sh proves only that a scene renders the same
+// twice. This is the first place a wrong picture can fail a test.
+//
+// THE RULE, and the reason for the shape of every check below: a picture is compared
+// with an ORACLE - an analytic depth, the CPU twin of a shader (core/Light2D.hpp), a
+// blend worked out by hand - within a tolerance this file states, and NEVER with a
+// recorded value. Two GPUs disagree about the last bit of a filtered sample, so a golden
+// recorded on one is a fact about that GPU, and the day it fails nobody can say whether
+// the engine or the driver moved. A check that fails here is a difference from
+// arithmetic, and it says by how much and where.
+//
+// Two tiers (tests/GpuHarness.hpp, tests/FrameHarness.hpp): the depth check drives ONE
+// pass of its own on the device and reads the image back; the others render a registry
+// through the real renderer and read the composited picture.
+//
+// Every oracle check has a way to fail built into it. A comparison that passes on a
+// picture that is simply blank proves nothing, so each states what its oracle expects
+// the pass to ADD (a light's contribution, a shadow's darkening, an HDR value above
+// white) and requires that to be visible, before it compares: the arithmetic is held to
+// the picture, and the picture is held to showing something.
+//
+// Working directory: the repository root, as for test_materials - shaders resolve
+// against it. Skipped (exit 77) where there is no Vulkan device; SUPERSONIC_REQUIRE_DEVICE
+// makes that a failure, SUPERSONIC_REQUIRE_VALIDATION makes a run without the validation
+// layers one (tests/DeviceFixture.hpp).
+
+#include "TestHarness.hpp"
+#include "DeviceFixture.hpp"
+#include "FrameHarness.hpp"
+#include "GpuHarness.hpp"
+
+#include "core/Components.hpp"
+#include "core/EnvironmentSettings.hpp"
+#include "core/Light2D.hpp"
+#include "core/ModelLoader.hpp"
+#include "core/RenderSettings.hpp"
+#include "core/ScreenOverlay.hpp"
+#include "renderer/MeshRegistry.hpp"
+#include "renderer/ScreenCapture.hpp"
+#include "renderer/VulkanBuffer.hpp"
+#include "renderer/VulkanImage.hpp"
+#include "renderer/VulkanPipeline.hpp"
+#include "renderer/VulkanRenderer.hpp"
+#include "renderer/VulkanSwapchain.hpp"
+
+#include <stb_image.h>
+
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <cstdio>
+#include <exception>
+#include <filesystem>
+#include <functional>
+#include <limits>
+#include <memory>
+#include <string>
+#include <vector>
+
+using namespace Supersonic;
+using namespace Supersonic::test;
+namespace fs = std::filesystem;
+
+namespace {
+
+// ---- The scene every renderer check draws -----------------------------------------
+
+// The scene target is square and small, and the camera orthographic: sixteen pixels to a
+// world unit, so a sprite three units wide is 48 pixels and a pixel centre's world position is
+// plain arithmetic (worldAt).
+constexpr uint32_t kSize = 64;
+constexpr float kOrthoHeight = 4.0f;
+
+CameraComponent sceneCamera() {
+    CameraComponent camera;
+    camera.projection = CameraComponent::Projection::Orthographic;
+    camera.orthoHeight = kOrthoHeight;
+    camera.aspect = 1.0f;
+    camera.nearPlane = 0.1f;
+    camera.farPlane = 100.0f;
+    camera.position = glm::vec3(0.0f, 0.0f, 10.0f);
+    camera.front = glm::vec3(0.0f, 0.0f, -1.0f);
+    camera.up = glm::vec3(0.0f, 1.0f, 0.0f);
+    camera.right = glm::vec3(1.0f, 0.0f, 0.0f);
+    return camera;
+}
+
+// The world xy under the centre of pixel (px, py), row 0 on top: +y world is up the picture.
+glm::vec2 worldAt(uint32_t px, uint32_t py) {
+    const float u = (static_cast<float>(px) + 0.5f) / static_cast<float>(kSize);
+    const float v = (static_cast<float>(py) + 0.5f) / static_cast<float>(kSize);
+    return glm::vec2((u - 0.5f) * kOrthoHeight, (0.5f - v) * kOrthoHeight);
+}
+
+// A file of this process's own in the temp directory, which the caller removes.
+fs::path scratchFile(const std::string& stem, const std::string& extension) {
+    return fs::temp_directory_path() /
+           ("supersonic-gpupass-" + stem + "-" +
+            std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + extension);
+}
+
+// A scene whose numbers are display values (RenderSettings::SceneEncoding): nothing de-encodes
+// a colour and the composite only clamps, so what a shader writes is what is read back, and a
+// flat background is its authored colour. No sky.
+void displayEncodedScene(entt::registry& registry, const glm::vec3& background) {
+    RenderSettings settings;
+    settings.encoding = RenderSettings::SceneEncoding::DisplayEncoded;
+    settings.background = RenderSettings::Background::Color;
+    settings.backgroundColor[0] = background.x;
+    settings.backgroundColor[1] = background.y;
+    settings.backgroundColor[2] = background.z;
+    registry.ctx().insert_or_assign<RenderSettings>(RenderSettings(settings));
+}
+
+// The same flat background in a linear scene: the HDR chain, with no sky behind the quads.
+void linearScene(entt::registry& registry) {
+    RenderSettings settings;
+    settings.background = RenderSettings::Background::Color;
+    settings.backgroundColor[0] = 0.0f;
+    settings.backgroundColor[1] = 0.0f;
+    settings.backgroundColor[2] = 0.0f;
+    registry.ctx().insert_or_assign<RenderSettings>(RenderSettings(settings));
+}
+
+// A quad, `size` world units across, centred on `centre`, drawn with `material`.
+entt::entity addQuad(entt::registry& registry, const glm::vec2& centre, const glm::vec2& size,
+                     const MaterialComponent& material) {
+    const entt::entity entity = registry.create();
+    TransformComponent& transform = registry.emplace<TransformComponent>(entity);
+    transform.position = glm::vec3(centre.x, centre.y, 0.0f);
+    transform.scale = glm::vec3(size.x, size.y, 1.0f);
+    registry.emplace<MeshComponent>(entity, "Quad", "", 0u, 0u);
+    registry.emplace<MaterialComponent>(entity, material);
+    registry.emplace<RenderableComponent>(entity);
+    return entity;
+}
+
+// An unlit quad of one flat colour, which may exceed 1.0: the unlit exit does not clamp it.
+MaterialComponent flatColor(const glm::vec3& color) {
+    MaterialComponent material;
+    material.unlit = true;
+    material.albedoColor = glm::vec4(color, 1.0f);
+    return material;
+}
+
+// The 2D sprite a light reaches (MaterialComponent::Sprite2DLight).
+struct LitSprite {
+    glm::vec3 tint{1.0f};
+    glm::vec3 ambient{1.0f};
+    uint8_t mask{1};
+    float height{0.0f};
+    // The normal map's one texel, as the bytes the file holds (a flat map is 128, 128, 255).
+    std::array<uint8_t, 3> normalTexel{128, 128, 255};
+    float specularStrength{0.0f};
+    float specularPower{50.0f};
+    bool shadows{false};
+};
+
+// A 1x1 PNG of `texel`: the smallest normal map, which every fragment samples at exactly that value
+// whatever the filter and the wrap.
+fs::path writeNormalMap(const std::array<uint8_t, 3>& texel) {
+    const fs::path path = scratchFile("normal", ".png");
+    const uint8_t rgba[4] = {texel[0], texel[1], texel[2], 255};
+    std::string error;
+    if (!ScreenCapture::WriteRgbaPng(rgba, 1, 1, path.string(), error)) {
+        throw std::runtime_error("could not write " + path.string() + ": " + error);
+    }
+    return path;
+}
+
+MaterialComponent spriteMaterial(const LitSprite& sprite, const fs::path& normalMap) {
+    MaterialComponent material;
+    material.unlit = true;
+    material.albedoColor = glm::vec4(sprite.tint, 1.0f);
+    if (sprite.normalTexel != std::array<uint8_t, 3>{128, 128, 255}) material.normalTexturePath = normalMap.string();
+    MaterialComponent::Sprite2DLight& light = material.sprite2D;
+    light.enabled = true;
+    light.ambient = sprite.ambient;
+    light.lightMask = sprite.mask;
+    light.height = sprite.height;
+    light.specularStrength = sprite.specularStrength;
+    light.specularPower = sprite.specularPower;
+    light.lightShadows = sprite.shadows;
+    return material;
+}
+
+entt::entity addLight(entt::registry& registry, const glm::vec2& at, const Light2DComponent& light) {
+    const entt::entity entity = registry.create();
+    TransformComponent& transform = registry.emplace<TransformComponent>(entity);
+    transform.position = glm::vec3(at.x, at.y, 0.0f);
+    registry.emplace<Light2DComponent>(entity, light);
+    return entity;
+}
+
+// What the shader should have written for `sprite` at world position `world`, in display values
+// 0..1: the base (texel x tint x ambient, clamped), plus each light's clamped add - the CPU twin's
+// Contribution, or SpecularContribution with a highlight - times what of that light survives its
+// shadow strips when the sprite takes them. The gather is the renderer's own (GatherLights2D and
+// GatherShadows2D), so what the twin is shown is what the shader is.
+struct Oracle {
+    std::vector<GpuLight2D> lights;
+    std::vector<glm::uvec2> ranges;
+    std::vector<GpuShadow2D> strips;
+    const Light2DShadowMask* mask{nullptr};
+
+    explicit Oracle(entt::registry& registry) {
+        std::vector<entt::entity> entities;
+        Light2D::GatherLights2D(registry, lights, kMaxLights2D, nullptr, &entities);
+        Light2D::GatherShadows2D(registry, entities, ranges, strips, kMaxShadows2D);
+        mask = registry.ctx().find<Light2DShadowMask>();
+    }
+
+    glm::vec3 Base(const LitSprite& sprite) const { return glm::clamp(sprite.tint * sprite.ambient, 0.0f, 1.0f); }
+
+    // The sum of the lights' adds alone, before the base and the final clamp.
+    glm::vec3 Lit(const LitSprite& sprite, const glm::mat4& model, const glm::vec2& world) const {
+        const glm::vec3 encoded = glm::vec3(sprite.normalTexel[0], sprite.normalTexel[1], sprite.normalTexel[2]) / 255.0f;
+        const glm::vec3 normal = Light2D::WorldNormal(encoded, false, model);
+        const glm::vec3 surface(world.x, world.y, sprite.height);
+        Light2D::Highlight highlight;
+        highlight.gloss = glm::vec3(1.0f) * sprite.specularStrength;   // the default gloss map is white, the albedo's alpha 1
+        highlight.power = sprite.specularPower;
+        highlight.eyeMirrorY = 0.0f;                                    // no Light2DEye in the registry: the header's zeros
+        highlight.eyeHeight = 0.0f;
+
+        glm::vec3 lit(0.0f);
+        for (size_t i = 0; i < lights.size(); ++i) {
+            glm::vec3 add = sprite.specularStrength > 0.0f
+                                ? Light2D::SpecularContribution(lights[i], sprite.mask, surface, normal, sprite.tint, highlight)
+                                : Light2D::Contribution(lights[i], sprite.mask, surface, normal, sprite.tint);
+            // The shader takes the strips only with the sprite's switch and a frame that has any.
+            if (sprite.shadows && !strips.empty()) {
+                add *= Light2D::ShadowKeep(strips, ranges[i], mask != nullptr ? mask->alpha.data() : nullptr,
+                                           mask != nullptr ? mask->width : 0u, mask != nullptr ? mask->height : 0u,
+                                           world);
+            }
+            lit += add;
+        }
+        return lit;
+    }
+
+    glm::vec3 Expected(const LitSprite& sprite, const glm::mat4& model, const glm::vec2& world) const {
+        return glm::clamp(Base(sprite) + Lit(sprite, model, world), 0.0f, 1.0f);
+    }
+};
+
+// The nine pixels every lit-sprite check samples: a three by three grid well inside a sprite three
+// units wide centred on the origin (its pixels run 8 to 56).
+const std::array<glm::uvec2, 9> kNinePoints = {{{14, 14}, {32, 14}, {50, 14}, {14, 32}, {32, 32},
+                                                {50, 32}, {14, 50}, {32, 50}, {50, 50}}};
+
+// Whether a byte is within `tolerance` counts of the value an oracle gives in 0..1.
+bool nearByte(uint8_t actual, float expected, float tolerance) {
+    return std::fabs(static_cast<float>(actual) - expected * 255.0f) <= tolerance;
+}
+
+std::string describePixel(const Image8& image, uint32_t x, uint32_t y) {
+    return "(" + std::to_string(image.At(x, y, 0)) + "," + std::to_string(image.At(x, y, 1)) + "," +
+           std::to_string(image.At(x, y, 2)) + ")";
+}
+
+std::string describeColor(const glm::vec3& c) {
+    return "(" + std::to_string(c.x * 255.0f) + "," + std::to_string(c.y * 255.0f) + "," + std::to_string(c.z * 255.0f) + ")";
+}
+
+// The largest difference, in 8-bit counts, between the picture and the oracle over the nine points and three
+// channels. Printed by every comparison so that a person comparing two GPUs sees how much margin a pass had against
+// its tolerance, and used to show that a wrong oracle is seen.
+float worstDeviation(const Image8& picture, const Oracle& oracle, const LitSprite& sprite, const glm::mat4& model) {
+    float worst = 0.0f;
+    for (const glm::uvec2& point : kNinePoints) {
+        const glm::vec3 expected = oracle.Expected(sprite, model, worldAt(point.x, point.y));
+        for (uint32_t c = 0; c < 3; ++c) {
+            worst = std::max(worst, std::fabs(static_cast<float>(picture.At(point.x, point.y, c)) -
+                                              expected[static_cast<int>(c)] * 255.0f));
+        }
+    }
+    return worst;
+}
+
+// Compares the nine points of a rendered picture with the oracle. Returns how many of the nine had a
+// visible light term (the oracle's lit part above `visible` counts), for the caller to require.
+int compareNinePoints(const char* what, const Image8& picture, const Oracle& oracle, const LitSprite& sprite,
+                      const glm::mat4& model, float tolerance, float visible = 8.0f / 255.0f) {
+    std::printf("  %s: worst deviation from the CPU twin %.2f/255 over nine points (tolerance %.1f)\n", what,
+                worstDeviation(picture, oracle, sprite, model), tolerance);
+    int withLight = 0;
+    for (const glm::uvec2& point : kNinePoints) {
+        const glm::vec2 world = worldAt(point.x, point.y);
+        const glm::vec3 expected = oracle.Expected(sprite, model, world);
+        const glm::vec3 lit = oracle.Lit(sprite, model, world);
+        if (std::max({lit.x, lit.y, lit.z}) > visible) ++withLight;
+        for (uint32_t c = 0; c < 3; ++c) {
+            CHECK_MSG(nearByte(picture.At(point.x, point.y, c), expected[static_cast<int>(c)], tolerance),
+                      std::string(what) + ": pixel (" + std::to_string(point.x) + "," + std::to_string(point.y) +
+                          ") channel " + std::to_string(c) + " is " + describePixel(picture, point.x, point.y) +
+                          ", the CPU twin gives " + describeColor(expected) + " (world " +
+                          std::to_string(world.x) + "," + std::to_string(world.y) + ")");
+        }
+    }
+    return withLight;
+}
+
+glm::mat4 modelOf(entt::registry& registry, entt::entity entity) {
+    return registry.get<TransformComponent>(entity).getModelMatrix();
+}
+
+// ---- The helpers themselves (CPU, and a clear) --------------------------------------
+
+void testTheImageDiffCanSeeADifference() {
+    // A harness that cannot report a difference passes everything, so the diff is checked first,
+    // against images built here: equal, one byte apart, a larger step, a step within the tolerance,
+    // and a shape that does not match.
+    Image8 a{8, 6, 4, std::vector<uint8_t>(8 * 6 * 4, 100)};
+    Image8 b = a;
+
+    const ImageDiff same = DiffImages(a, b);
+    CHECK_MSG(same.Identical() && same.differing == 0 && same.maxDelta == 0.0, "equal images differ nowhere");
+
+    b.data[(static_cast<size_t>(4) * 8 + 5) * 4 + 2] += 1;   // pixel (5, 4), blue, one byte
+    const ImageDiff one = DiffImages(a, b);
+    CHECK_EQ(one.differing, uint64_t{1});
+    CHECK_MSG(one.x0 == 5 && one.y0 == 4 && one.x1 == 5 && one.y1 == 4,
+              "a one-byte change is one pixel, and its box is that pixel: " + one.Describe());
+    CHECK_NEAR(static_cast<float>(one.maxDelta), 1.0f);
+
+    b.data[(static_cast<size_t>(1) * 8 + 2) * 4 + 0] += 37;  // pixel (2, 1), red, a larger step
+    const ImageDiff two = DiffImages(a, b);
+    CHECK_EQ(two.differing, uint64_t{2});
+    CHECK_NEAR(static_cast<float>(two.maxDelta), 37.0f);
+    CHECK_MSG(two.x0 == 2 && two.y0 == 1 && two.x1 == 5 && two.y1 == 4, "the box holds both: " + two.Describe());
+
+    const ImageDiff tolerant = DiffImages(a, b, 1.0);
+    CHECK_MSG(tolerant.differing == 1 && tolerant.x0 == 2 && tolerant.y0 == 1,
+              "within a tolerance of one the single byte is ignored and the step is not: " + tolerant.Describe());
+
+    Image8 other{8, 7, 4, std::vector<uint8_t>(8 * 7 * 4, 100)};
+    CHECK_MSG(!DiffImages(a, other).sameShape, "images of different sizes do not compare");
+
+    // CountIf and RegionMean, on the same picture.
+    CHECK_EQ(CountIf(a, [&](uint32_t x, uint32_t) { return x < 3; }), uint64_t{3 * 6});
+    CHECK_NEAR(static_cast<float>(RegionMean(b, 5, 4, 6, 5, 2)), 101.0f);
+    CHECK_NEAR(static_cast<float>(RegionMean(a, 0, 0, 8, 6, 0)), 100.0f);
+}
+
+void testTheImageDiffSeesNotANumberAndInfinity() {
+    // NaN is how an HDR pass classically goes wrong (a divide of zero by zero in a tone map or a blur's
+    // weights), and a float image is a supported instantiation of the diff. With plain arithmetic a NaN
+    // delta fails every comparison, so it is neither "larger than the tolerance" nor larger than the running
+    // maximum: an image of nothing but NaN diffed as identical to zeros. A NaN is never equal to anything,
+    // itself included; an infinity equals only the same infinity; and a difference that is not a number or
+    // not finite is an INFINITE difference, whatever the tolerance.
+    constexpr float kNan = std::numeric_limits<float>::quiet_NaN();
+    constexpr float kInf = std::numeric_limits<float>::infinity();
+    const ImageF zeros{4, 3, 4, std::vector<float>(4 * 3 * 4, 0.0f)};
+    const auto pixelIndex = [](uint32_t x, uint32_t y, uint32_t c) { return (static_cast<size_t>(y) * 4 + x) * 4 + c; };
+
+    ImageF oneNan = zeros;
+    oneNan.data[pixelIndex(3, 2, 2)] = kNan;
+    const ImageDiff single = DiffImages(zeros, oneNan);
+    CHECK_MSG(!single.Identical() && single.differing == 1 && single.x0 == 3 && single.y0 == 2 && single.x1 == 3 &&
+                  single.y1 == 2,
+              "one NaN channel is one differing pixel, and its box is that pixel: " + single.Describe());
+    CHECK_MSG(std::isinf(single.maxDelta), "and the largest difference is infinite, not NaN and not zero: " +
+                                               std::to_string(single.maxDelta));
+    CHECK_MSG(DiffImages(zeros, oneNan, 1.0e30).differing == 1, "no tolerance excuses a NaN");
+    CHECK_MSG(DiffImages(oneNan, zeros).differing == 1, "and it does not matter which side holds it");
+
+    ImageF allNan = zeros;
+    std::fill(allNan.data.begin(), allNan.data.end(), kNan);
+    const ImageDiff everything = DiffImages(zeros, allNan);
+    CHECK_MSG(everything.differing == zeros.PixelCount() && !everything.Identical(),
+              "an image of nothing but NaN is not the image of zeros: " + everything.Describe());
+    CHECK_MSG(DiffImages(allNan, allNan).differing == zeros.PixelCount(),
+              "a NaN is not equal to itself either, so a NaN picture cannot pass by being compared with a copy of "
+              "itself");
+
+    // The route a NaN really takes into a float image: a half the GPU wrote.
+    std::vector<uint8_t> halves(4 * 3 * 4 * 2, 0);
+    halves[(pixelIndex(1, 1, 0)) * 2 + 1] = 0x7E;   // the half 0x7E00, a quiet NaN
+    const ImageDiff decoded = DiffImages(zeros, ToFloat16x4(halves, 4, 3));
+    CHECK_MSG(decoded.differing == 1 && decoded.x0 == 1 && decoded.y0 == 1,
+              "a half-float NaN decoded by the HDR reader is seen: " + decoded.Describe());
+
+    ImageF oneInf = zeros;
+    oneInf.data[pixelIndex(0, 0, 0)] = kInf;
+    CHECK_MSG(DiffImages(zeros, oneInf).differing == 1 && std::isinf(DiffImages(zeros, oneInf).maxDelta),
+              "an infinity against a finite value is a difference");
+    CHECK_MSG(DiffImages(oneInf, oneInf).Identical(), "the same infinity in the same place is not");
+    ImageF negativeInf = zeros;
+    negativeInf.data[pixelIndex(0, 0, 0)] = -kInf;
+    CHECK_MSG(DiffImages(oneInf, negativeInf).differing == 1, "and opposite infinities are");
+    CHECK_MSG(DiffImages(zeros, oneInf, 1.0e30).differing == 1, "no finite tolerance excuses an infinity");
+
+    // The finite behaviour is as it was.
+    ImageF nearly = zeros;
+    nearly.data[pixelIndex(2, 1, 1)] = 0.25f;
+    CHECK_MSG(DiffImages(zeros, nearly, 0.5).Identical() && DiffImages(zeros, nearly).differing == 1,
+              "a finite step is still judged against the tolerance");
+}
+
+void testHalfFloatsDecodeExactly() {
+    // The HDR reader has no other check than this: a half is sign, five exponent bits and ten of
+    // mantissa, and the values the engine writes (1, 3, an emissive 3.0, a halved 0.5) are
+    // representable exactly.
+    CHECK_NEAR(HalfToFloat(0x3C00), 1.0f);
+    CHECK_NEAR(HalfToFloat(0x4200), 3.0f);
+    CHECK_NEAR(HalfToFloat(0x3800), 0.5f);
+    CHECK_NEAR(HalfToFloat(0xC000), -2.0f);
+    CHECK_NEAR(HalfToFloat(0x0000), 0.0f);
+    CHECK_NEAR(HalfToFloat(0x0001), 5.9604645e-8f);             // the smallest subnormal, 2^-24
+    CHECK_NEAR(HalfToFloat(0x7BFF), 65504.0f);                  // the largest finite half
+    CHECK_MSG(std::isinf(HalfToFloat(0x7C00)), "an exponent of all ones with no mantissa is infinity");
+    CHECK_MSG(std::isnan(HalfToFloat(0x7E00)), "and with a mantissa is not a number");
+}
+
+void testAnR8ImageReadsBackWhatWasCleared(DeviceFixture& f) {
+    // No engine pass writes an R8 image yet (the signed-distance and mask passes that will do), so the
+    // reader is checked against a clear, which is exact in UNORM: 0.2 is 51, 0.6 is 153, 1.0 is 255.
+    // Two values, so a reader that returned one constant would fail one of them.
+    constexpr uint32_t kW = 8;
+    constexpr uint32_t kH = 4;
+    // eSampled as well, though nothing samples it: VulkanImage always makes a view, and a view of an image whose
+    // usage is the transfer pair alone is invalid (VUID-VkImageViewCreateInfo-image-04441) - which only the
+    // validation layers say, and which the Release tree, with them off, passed over.
+    VulkanImage image(*f.device, kW, kH, vk::Format::eR8Unorm,
+                      vk::ImageUsageFlagBits::eSampled | vk::ImageUsageFlagBits::eTransferDst |
+                          vk::ImageUsageFlagBits::eTransferSrc,
+                      vk::ImageAspectFlagBits::eColor);
+
+    const auto clearTo = [&](float value, vk::ImageLayout from) {
+        OneShot(f, [&](vk::CommandBuffer cmd) {
+            vk::ImageMemoryBarrier toClear{};
+            toClear.oldLayout = from;
+            toClear.newLayout = vk::ImageLayout::eTransferDstOptimal;
+            toClear.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+            toClear.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+            toClear.image = image.GetImage();
+            toClear.subresourceRange = {vk::ImageAspectFlagBits::eColor, 0, 1, 0, 1};
+            toClear.srcAccessMask = vk::AccessFlags{};
+            toClear.dstAccessMask = vk::AccessFlagBits::eTransferWrite;
+            cmd.pipelineBarrier(vk::PipelineStageFlagBits::eAllCommands, vk::PipelineStageFlagBits::eTransfer, {}, {}, {},
+                                toClear);
+            const vk::ClearColorValue color{std::array<float, 4>{value, 0.0f, 0.0f, 0.0f}};
+            const vk::ImageSubresourceRange range{vk::ImageAspectFlagBits::eColor, 0, 1, 0, 1};
+            cmd.clearColorImage(image.GetImage(), vk::ImageLayout::eTransferDstOptimal, color, range);
+        });
+    };
+
+    clearTo(0.2f, vk::ImageLayout::eUndefined);
+    {
+        const Image8 read = ToR8(ReadImage(f, image.GetImage(), vk::Format::eR8Unorm, kW, kH,
+                                           vk::ImageLayout::eTransferDstOptimal), kW, kH);
+        CHECK_EQ(read.PixelCount(), size_t{kW * kH});
+        CHECK_EQ(CountIf(read, [&](uint32_t x, uint32_t y) { return read.At(x, y) == 51; }), uint64_t{kW * kH});
+    }
+    // The read left it where it found it, so it can be cleared again from there.
+    clearTo(0.6f, vk::ImageLayout::eTransferDstOptimal);
+    {
+        const Image8 read = ToR8(ReadImage(f, image.GetImage(), vk::Format::eR8Unorm, kW, kH,
+                                           vk::ImageLayout::eTransferDstOptimal), kW, kH);
+        CHECK_EQ(CountIf(read, [&](uint32_t x, uint32_t y) { return read.At(x, y) == 153; }), uint64_t{kW * kH});
+    }
+}
+
+// ---- A depth pass of the test's own ------------------------------------------------
+
+void testDepthReadsBackTheAnalyticDepth(DeviceFixture& f) {
+    // A depth-only draw through the engine's own shadow shaders and push block, into a D32 image of
+    // the test's, read back and compared with the depth worked out by hand. Perspective, zero-to-one,
+    // for a point Z in front of the eye:   depth = far (Z - near) / ((far - near) Z).
+    constexpr uint32_t kDepthSize = 64;
+    const vk::PhysicalDevice physical = f.device->GetPhysicalDevice();
+    const vk::FormatFeatureFlags needed =
+        vk::FormatFeatureFlagBits::eDepthStencilAttachment | vk::FormatFeatureFlagBits::eTransferSrc;
+    const bool supported =
+        (physical.getFormatProperties(vk::Format::eD32Sfloat).optimalTilingFeatures & needed) == needed;
+    CHECK_MSG(supported, "D32Sfloat is usable as a depth attachment and a copy source on this device");
+    if (!supported) return;
+
+    vk::Device device = f.device->GetDevice();
+    VulkanImage depth(*f.device, kDepthSize, kDepthSize, vk::Format::eD32Sfloat,
+                      vk::ImageUsageFlagBits::eDepthStencilAttachment | vk::ImageUsageFlagBits::eTransferSrc,
+                      vk::ImageAspectFlagBits::eDepth);
+
+    vk::AttachmentDescription attachment{};
+    attachment.format = vk::Format::eD32Sfloat;
+    attachment.samples = vk::SampleCountFlagBits::e1;
+    attachment.loadOp = vk::AttachmentLoadOp::eClear;
+    attachment.storeOp = vk::AttachmentStoreOp::eStore;
+    attachment.stencilLoadOp = vk::AttachmentLoadOp::eDontCare;
+    attachment.stencilStoreOp = vk::AttachmentStoreOp::eDontCare;
+    attachment.initialLayout = vk::ImageLayout::eUndefined;
+    attachment.finalLayout = vk::ImageLayout::eDepthStencilAttachmentOptimal;
+    vk::AttachmentReference reference{0, vk::ImageLayout::eDepthStencilAttachmentOptimal};
+    vk::SubpassDescription subpass{};
+    subpass.pipelineBindPoint = vk::PipelineBindPoint::eGraphics;
+    subpass.pDepthStencilAttachment = &reference;
+    vk::RenderPassCreateInfo passInfo{};
+    passInfo.attachmentCount = 1;
+    passInfo.pAttachments = &attachment;
+    passInfo.subpassCount = 1;
+    passInfo.pSubpasses = &subpass;
+    const vk::RenderPass pass = device.createRenderPass(passInfo);
+
+    const vk::ImageView view = depth.GetImageView();
+    vk::FramebufferCreateInfo framebufferInfo{};
+    framebufferInfo.renderPass = pass;
+    framebufferInfo.attachmentCount = 1;
+    framebufferInfo.pAttachments = &view;
+    framebufferInfo.width = kDepthSize;
+    framebufferInfo.height = kDepthSize;
+    framebufferInfo.layers = 1;
+    const vk::Framebuffer framebuffer = device.createFramebuffer(framebufferInfo);
+
+    // The shadow pass's pipeline, as the renderer builds it (VulkanRenderer.cpp) but without the depth
+    // bias, so the value written is the geometry's and not the geometry's plus an offset.
+    VulkanPipeline::Options options{};
+    options.compactSceneSet = f.device->UsesCompactSceneSet();
+    options.colorAttachmentCount = 0;
+    options.depthBias = false;
+    options.cullMode = vk::CullModeFlagBits::eNone;
+    options.pushConstantSize = static_cast<uint32_t>(sizeof(ShadowPushConstantData));
+    options.pushConstantStages = vk::ShaderStageFlagBits::eVertex | vk::ShaderStageFlagBits::eFragment;
+    VulkanPipeline pipeline(device, pass, "assets/shaders/shadow_vert.spv", "assets/shaders/shadow_frag.spv", options);
+
+    // shadow.vert names the joint palette (scene set, binding 2) whether or not a draw skins, and a
+    // descriptor a shader names has to be valid: one set from the pipeline's own layout, with that one
+    // binding written. The rest are not statically used, so they are not.
+    std::vector<vk::DescriptorPoolSize> sizes = {{vk::DescriptorType::eUniformBuffer, 8},
+                                                  {vk::DescriptorType::eCombinedImageSampler, 32},
+                                                  {vk::DescriptorType::eStorageBuffer, 16}};
+    vk::DescriptorPoolCreateInfo poolInfo{};
+    poolInfo.maxSets = 1;
+    poolInfo.poolSizeCount = static_cast<uint32_t>(sizes.size());
+    poolInfo.pPoolSizes = sizes.data();
+    const vk::DescriptorPool descriptorPool = device.createDescriptorPool(poolInfo);
+    const vk::DescriptorSetLayout setLayout = pipeline.GetSceneSetLayout();
+    vk::DescriptorSetAllocateInfo allocate{};
+    allocate.descriptorPool = descriptorPool;
+    allocate.descriptorSetCount = 1;
+    allocate.pSetLayouts = &setLayout;
+    const vk::DescriptorSet set = device.allocateDescriptorSets(allocate)[0];
+    VulkanBuffer palette(f.device->GetAllocator(), 256, vk::BufferUsageFlagBits::eStorageBuffer, VMA_MEMORY_USAGE_CPU_TO_GPU);
+    const std::vector<uint8_t> zeros(256, 0);
+    palette.UploadData(zeros.data(), zeros.size());
+    const vk::DescriptorBufferInfo bufferInfo{palette.GetBuffer(), 0, VK_WHOLE_SIZE};
+    vk::WriteDescriptorSet write{};
+    write.dstSet = set;
+    write.dstBinding = 2;
+    write.descriptorCount = 1;
+    write.descriptorType = vk::DescriptorType::eStorageBuffer;
+    write.pBufferInfo = &bufferInfo;
+    device.updateDescriptorSets(write, {});
+
+    // Two quads facing the eye, a small one near and a large one behind it, both centred on the axis.
+    MeshRegistry meshes(*f.device, f.pool);
+    MeshData quad;
+    CHECK(ModelLoader::GenerateQuad(1.0f, 1.0f, quad));
+    const uint32_t quadId = meshes.Upload("gpupass:depth-quad", quad);
+    const GpuMesh* mesh = meshes.Get(quadId);
+    CHECK_MSG(mesh != nullptr && mesh->vertexBuffer != nullptr && mesh->indexBuffer != nullptr, "the quad uploads");
+    if (mesh == nullptr) { device.waitIdle(); return; }
+
+    CameraComponent eye;
+    eye.projection = CameraComponent::Projection::Perspective;
+    eye.fov = 90.0f;
+    eye.aspect = 1.0f;
+    eye.nearPlane = 0.1f;
+    eye.farPlane = 10.0f;
+    eye.position = glm::vec3(0.0f);
+    eye.front = glm::vec3(0.0f, 0.0f, -1.0f);
+    eye.up = glm::vec3(0.0f, 1.0f, 0.0f);
+    const glm::mat4 viewProj = eye.getProjectionMatrix() * eye.getViewMatrix();
+
+    struct Draw { float distance; float size; };
+    const Draw nearQuad{2.0f, 1.0f};   // covers ndc +-0.25: pixels 24..40
+    const Draw farQuad{4.0f, 4.0f};    // covers ndc +-0.50: pixels 16..48
+
+    const auto analytic = [&](float z) {
+        return static_cast<double>(eye.farPlane) * (z - eye.nearPlane) /
+               (static_cast<double>(eye.farPlane - eye.nearPlane) * z);
+    };
+
+    const auto render = [&](const std::vector<Draw>& draws) {
+        OneShot(f, [&](vk::CommandBuffer cmd) {
+            vk::ClearValue clear = vk::ClearDepthStencilValue{1.0f, 0};
+            vk::RenderPassBeginInfo begin{};
+            begin.renderPass = pass;
+            begin.framebuffer = framebuffer;
+            begin.renderArea = vk::Rect2D{{0, 0}, {kDepthSize, kDepthSize}};
+            begin.clearValueCount = 1;
+            begin.pClearValues = &clear;
+            cmd.beginRenderPass(begin, vk::SubpassContents::eInline);
+            cmd.bindPipeline(vk::PipelineBindPoint::eGraphics, pipeline.GetPipeline());
+            const vk::Viewport viewport{0.0f, 0.0f, static_cast<float>(kDepthSize), static_cast<float>(kDepthSize), 0.0f, 1.0f};
+            const vk::Rect2D scissor{{0, 0}, {kDepthSize, kDepthSize}};
+            cmd.setViewport(0, viewport);
+            cmd.setScissor(0, scissor);
+            cmd.bindDescriptorSets(vk::PipelineBindPoint::eGraphics, pipeline.GetLayout(), 0, set, {});
+            const vk::DeviceSize offset = 0;
+            const vk::Buffer vertexBuffer = mesh->vertexBuffer->GetBuffer();
+            cmd.bindVertexBuffers(0, vertexBuffer, offset);
+            cmd.bindIndexBuffer(mesh->indexBuffer->GetBuffer(), 0, vk::IndexType::eUint32);
+            for (const Draw& draw : draws) {
+                ShadowPushConstantData push{};
+                push.viewProjModel = viewProj *
+                                     glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, 0.0f, -draw.distance)) *
+                                     glm::scale(glm::mat4(1.0f), glm::vec3(draw.size, draw.size, 1.0f));
+                cmd.pushConstants(pipeline.GetLayout(), vk::ShaderStageFlagBits::eVertex | vk::ShaderStageFlagBits::eFragment,
+                                  0, static_cast<uint32_t>(sizeof(ShadowPushConstantData)), &push);
+                cmd.drawIndexed(mesh->indexCount, 1, 0, 0, 0);
+            }
+            cmd.endRenderPass();
+        });
+        return ToDepth32(ReadImage(f, depth.GetImage(), vk::Format::eD32Sfloat, kDepthSize, kDepthSize,
+                                   vk::ImageLayout::eDepthStencilAttachmentOptimal, vk::ImageAspectFlagBits::eDepth),
+                         kDepthSize, kDepthSize);
+    };
+
+    constexpr float kTolerance = 1.0e-5f;
+    // The near quad drawn first and the far one behind it: the far one must not overwrite it. Then the
+    // other way round: the nearer depth wins whichever order they come in.
+    const std::vector<std::vector<Draw>> orders = {{nearQuad, farQuad}, {farQuad, nearQuad}};
+    for (size_t order = 0; order < orders.size(); ++order) {
+        const ImageF image = render(orders[order]);
+        const std::string which = order == 0 ? "near drawn first" : "far drawn first";
+        CHECK_NEAR(image.At(32, 32), static_cast<float>(analytic(nearQuad.distance)));   // under both: the nearer
+        CHECK_MSG(std::fabs(image.At(32, 32) - analytic(nearQuad.distance)) <= kTolerance,
+                  which + ": the centre holds the near quad's depth " + std::to_string(analytic(nearQuad.distance)) +
+                      ", read " + std::to_string(image.At(32, 32)));
+        CHECK_MSG(std::fabs(image.At(20, 32) - analytic(farQuad.distance)) <= kTolerance,
+                  which + ": left of the near quad only the far one covers, " +
+                      std::to_string(analytic(farQuad.distance)) + ", read " + std::to_string(image.At(20, 32)));
+        CHECK_MSG(std::fabs(image.At(44, 32) - analytic(farQuad.distance)) <= kTolerance,
+                  which + ": and to the right of it, read " + std::to_string(image.At(44, 32)));
+        CHECK_MSG(image.At(4, 4) == 1.0f, which + ": outside both is the clear value, read " + std::to_string(image.At(4, 4)));
+        // The oracle must tell the two depths apart, or the order checks above are the same check.
+        CHECK_MSG(analytic(farQuad.distance) - analytic(nearQuad.distance) > 0.01, "the two depths differ visibly");
+    }
+
+    device.waitIdle();
+    device.destroyDescriptorPool(descriptorPool);
+    device.destroyFramebuffer(framebuffer);
+    device.destroyRenderPass(pass);
+}
+
+// ---- Through the renderer ---------------------------------------------------------
+
+void testResetSceneRestoresTheContextTheRendererReads(FrameHarness& h) {
+    // One harness serves a whole suite, so what a case leaves in the registry's context is what the next one
+    // starts from: a look, an environment or a runtime-only 2D light entry that a later case did not set would
+    // be drawn with anyway, and the failure would be in a picture that has no reason to be wrong. Each entry the
+    // renderer and the systems it runs read with ctx().find<>() (RenderSettings and EnvironmentSettings in
+    // VulkanRenderer::DrawFrame, the three Light2D entries in Light2D.cpp) is set here, and must be absent after.
+    entt::registry& registry = h.Registry();
+    registry.ctx().insert_or_assign<RenderSettings>(RenderSettings{});
+    registry.ctx().insert_or_assign<EnvironmentSettings>(EnvironmentSettings{"assets/not-an-environment.hdr", 3.0f});
+    registry.ctx().insert_or_assign<Light2DShadowMask>(Light2DShadowMask{1, 1, {1.0f}});
+    registry.ctx().insert_or_assign<Light2DEye>(Light2DEye{1.0f, 2.0f});
+    registry.ctx().insert_or_assign<Light2DAlphaTest>(Light2DAlphaTest{2.0f});
+    const entt::entity leftover = registry.create();
+    CHECK_MSG(registry.valid(leftover), "a case left an entity behind");
+
+    h.ResetScene();
+
+    CHECK_MSG(registry.ctx().find<RenderSettings>() == nullptr, "RenderSettings is gone after a reset");
+    CHECK_MSG(registry.ctx().find<EnvironmentSettings>() == nullptr,
+              "EnvironmentSettings is gone after a reset (the renderer reads it every frame: a case's HDRI would "
+              "light the next case)");
+    CHECK_MSG(registry.ctx().find<Light2DShadowMask>() == nullptr, "Light2DShadowMask is gone after a reset");
+    CHECK_MSG(registry.ctx().find<Light2DEye>() == nullptr, "Light2DEye is gone after a reset");
+    CHECK_MSG(registry.ctx().find<Light2DAlphaTest>() == nullptr, "Light2DAlphaTest is gone after a reset");
+    CHECK_MSG(!registry.valid(leftover) && registry.storage<entt::entity>().free_list() == 0,
+              "no entity survives a reset");
+
+    // What the harness publishes for the renderer is back, since a reset must leave a scene that can be drawn.
+    const auto* shapes = registry.ctx().find<WorldShapes*>();
+    const auto* overlay = registry.ctx().find<ScreenOverlay*>();
+    CHECK_MSG(shapes != nullptr && *shapes == &h.Shapes() && overlay != nullptr && *overlay == &h.Overlay(),
+              "the harness's own shape and overlay lists are published again");
+    CHECK_MSG(registry.ctx().find<MeshRegistry*>() != nullptr && registry.ctx().find<TextureRegistry*>() != nullptr &&
+                  registry.ctx().find<UIImageStore*>() != nullptr,
+              "and so are the renderer's registries");
+}
+
+bool fileExists(const fs::path& path) {
+    std::error_code ec;
+    return fs::exists(path, ec);
+}
+
+void testTheHarnessLeavesNoPipelineCacheFileBehind(DeviceFixture& f) {
+    // The renderer saves its pipeline cache when it is destroyed, to the path the harness gave it, and the
+    // harness is the one that made that path up. Every harness left a file in the temp directory for as long
+    // as the machine was left alone, because the cleanup ran in the harness's destructor BODY, before the
+    // renderer (a member) was destroyed and wrote the file again.
+    //
+    // First the control: the renderer on its own does leave a file, or "no file is left" below would pass
+    // on a renderer that had stopped saving.
+    const fs::path control = scratchFile("cache-control", ".cache");
+    {
+        VulkanSwapchain swapchain(*f.device, *f.window);
+        VulkanRenderer renderer(*f.device, swapchain, *f.window, VulkanRenderer::UiStyleCallback{}, 64, control.string());
+    }
+    CHECK_MSG(fileExists(control), "a renderer on its own saves its pipeline cache when it is destroyed (the control)");
+    std::error_code ec;
+    fs::remove(control, ec);
+
+    // A harness that was built, drawn with and destroyed.
+    std::string path;
+    {
+        FrameHarness h(f, kSize, kSize);
+        path = h.CachePath();
+        h.Render(sceneCamera());
+    }
+    CHECK_MSG(!path.empty() && !fileExists(path) && !fileExists(path + ".tmp"),
+              "no pipeline cache file is left in the temp directory by a harness: " + path);
+
+    // A harness whose construction FAILS part-way is covered by the same rule (a constructor that throws destroys
+    // the members already made, in the same order), and was checked once by hand (a harness built where the shaders
+    // cannot be found, which left a file before). It is not a standing case: an engine constructor that throws leaks
+    // the Vulkan objects it had already made, which the sanitizer run reports, and that is not this test's to hold.
+}
+
+void testTheScenePictureIsTheRightWayUp(FrameHarness& h) {
+    // The first thing a renderer harness has to establish, or every later check is about a mirror
+    // image: a quad in the upper right of the world is in the upper right of the picture, with the
+    // lower left left as the background. DisplayEncoded, so the colour is exactly the authored one.
+    h.ResetScene();
+    entt::registry& registry = h.Registry();
+    displayEncodedScene(registry, glm::vec3(0.0f));
+    addQuad(registry, glm::vec2(1.0f, 1.0f), glm::vec2(1.0f, 1.0f), flatColor(glm::vec3(1.0f, 0.0f, 0.0f)));
+    h.Render(sceneCamera());
+    const Image8 picture = h.Composited();
+    CHECK_EQ(picture.width, kSize);
+    CHECK_EQ(picture.height, kSize);
+
+    // World (1, 1) is pixel (48, 16).
+    CHECK_MSG(picture.At(48, 16, 0) == 255 && picture.At(48, 16, 1) == 0 && picture.At(48, 16, 2) == 0,
+              "the quad is red in the upper right: " + describePixel(picture, 48, 16));
+    CHECK_MSG(picture.At(16, 48, 0) == 0 && picture.At(16, 16, 0) == 0 && picture.At(48, 48, 0) == 0,
+              "and nowhere else: " + describePixel(picture, 16, 48) + describePixel(picture, 16, 16) +
+                  describePixel(picture, 48, 48));
+    // Its edges, a one-pixel tolerance for the rasteriser: sixteen pixels a unit makes it 16 wide.
+    CHECK_NEAR(static_cast<float>(CountIf(picture, [&](uint32_t x, uint32_t y) { return picture.At(x, y, 0) > 128; })),
+               16.0f * 16.0f);
+}
+
+void testAnHdrValueAboveWhiteReachesTheSceneTarget(DeviceFixture& f, vk::SampleCountFlagBits samples) {
+    // A surface of radiance 3.0 leaves a channel of at least 2.9 in the scene target, which is RGBA16F:
+    // a range above 1.0 survives to the image bloom and the tone map read. The first check that can see
+    // it - an 8-bit picture is the tone map's output, and says only that something bright was there.
+    const std::string label = samples == vk::SampleCountFlagBits::e1 ? "1x" : "4x";
+    FrameHarness h(f, kSize, kSize, samples, /*sceneReadable*/ false);
+    if (samples != vk::SampleCountFlagBits::e1) {
+        CHECK_MSG(h.Offscreen().GetSampleCount() == samples,
+                  label + ": the device offers this sample count (lavapipe and every desktop GPU have 4x)");
+    }
+
+    // THE DEFAULT IS NOT READABLE, at either creation site of the image: the one the single-sample target
+    // draws into and the one a multisampled target resolves into. A phone's image keeps exactly today's usage.
+    const vk::ImageUsageFlags before = h.Offscreen().GetSceneImageUsage();
+    CHECK_MSG(!(before & vk::ImageUsageFlagBits::eTransferSrc),
+              label + ": a scene image made without SetSceneReadable has no transfer-src usage");
+    CHECK_MSG(static_cast<bool>(before & vk::ImageUsageFlagBits::eSampled),
+              label + ": and is still sampled, which is what bloom reads it for");
+    h.Offscreen().SetSceneReadable(true);
+    const vk::ImageUsageFlags after = h.Offscreen().GetSceneImageUsage();
+    CHECK_MSG(static_cast<bool>(after & vk::ImageUsageFlagBits::eTransferSrc),
+              label + ": SetSceneReadable(true) adds it");
+    CHECK_MSG(static_cast<bool>(after & vk::ImageUsageFlagBits::eSampled), label + ": and keeps the rest");
+    h.Offscreen().SetSceneReadable(false);
+    CHECK_MSG(!(h.Offscreen().GetSceneImageUsage() & vk::ImageUsageFlagBits::eTransferSrc),
+              label + ": and (false) takes it away again");
+    h.Offscreen().SetSceneReadable(true);
+
+    entt::registry& registry = h.Registry();
+    linearScene(registry);
+    // 1.0 on the left (white), 3.0 on the right: the pair shows the tone map's compression too.
+    addQuad(registry, glm::vec2(-1.0f, 0.0f), glm::vec2(1.5f, 1.5f), flatColor(glm::vec3(1.0f)));
+    addQuad(registry, glm::vec2(1.0f, 0.0f), glm::vec2(1.5f, 1.5f), flatColor(glm::vec3(3.0f)));
+    h.Render(sceneCamera());
+
+    const ImageF scene = h.SceneHdr();
+    const uint32_t y = kSize / 2;
+    const uint32_t leftX = 16;    // world -1
+    const uint32_t rightX = 48;   // world +1
+    std::printf("  hdr %s: the 3.0 surface reads (%g, %g, %g) in the scene target, the 1.0 one (%g, %g, %g)\n", label.c_str(),
+                scene.At(rightX, y, 0), scene.At(rightX, y, 1), scene.At(rightX, y, 2), scene.At(leftX, y, 0),
+                scene.At(leftX, y, 1), scene.At(leftX, y, 2));
+    for (uint32_t c = 0; c < 3; ++c) {
+        CHECK_MSG(scene.At(rightX, y, c) >= 2.9f,
+                  label + ": the 3.0 surface reads " + std::to_string(scene.At(rightX, y, c)) + " in channel " +
+                      std::to_string(c) + " of the scene target, at least 2.9");
+        CHECK_MSG(scene.At(rightX, y, c) <= 3.1f, label + ": and not more than it was drawn at");
+        CHECK_MSG(std::fabs(scene.At(leftX, y, c) - 1.0f) <= 0.01f,
+                  label + ": the white one beside it reads 1.0, read " + std::to_string(scene.At(leftX, y, c)));
+    }
+
+    // And the composite is not clipped to one value in a way that hides the difference: 3.0 and 1.0 are
+    // different pictures after the tone map, though not by anything like a factor of three.
+    const Image8 picture = h.Composited();
+    CHECK_MSG(picture.At(rightX, y, 1) > picture.At(leftX, y, 1) &&
+                  picture.At(rightX, y, 1) - picture.At(leftX, y, 1) >= 8,
+              label + ": the composite tells the two apart: " + describePixel(picture, leftX, y) + " against " +
+                  describePixel(picture, rightX, y));
+
+    // A lit surface that EMITS 3.0 reaches the same range through the physically based path, which the compact
+    // set (no lit surface) does not have.
+    if (!f.device->UsesCompactSceneSet()) {
+        h.ResetScene();
+        linearScene(registry);
+        MaterialComponent emitter;
+        emitter.albedoColor = glm::vec4(0.0f, 0.0f, 0.0f, 1.0f);
+        emitter.emissiveColor = glm::vec3(1.0f);
+        emitter.emissiveStrength = 3.0f;
+        addQuad(registry, glm::vec2(0.0f), glm::vec2(2.0f, 2.0f), emitter);
+        h.Render(sceneCamera());
+        const ImageF lit = h.SceneHdr();
+        CHECK_MSG(lit.At(32, 32, 0) >= 2.9f && lit.At(32, 32, 1) >= 2.9f && lit.At(32, 32, 2) >= 2.9f,
+                  label + ": an emissive surface of strength 3.0 reads " + std::to_string(lit.At(32, 32, 0)) + "," +
+                      std::to_string(lit.At(32, 32, 1)) + "," + std::to_string(lit.At(32, 32, 2)) +
+                      " in the scene target");
+    }
+}
+
+void testTheScreenOverlayBlendsInDisplayValues(FrameHarness& h) {
+    // White at alpha 0.47 over a flat background lands at  bg x (1 - 0.47) + 1 x 0.47  in display values,
+    // whatever the background is: the property ARCHITECTURE.md describes, which test_screenoverlay can only
+    // check by reading the shader's text. Over mid grey and over near black, so that a blend that depended
+    // on the picture behind it (a linear blend, a tone map over it) could not satisfy both. The left
+    // half of the picture has no quad and is read as the background itself.
+    constexpr float kAlpha = 0.47f;
+    for (const float background : {0.5f, 0.04f}) {
+        h.ResetScene();
+        displayEncodedScene(h.Registry(), glm::vec3(background));
+        ScreenOverlay::Quad quad;
+        quad.min = glm::vec2(0.5f, 0.0f);
+        quad.max = glm::vec2(1.0f, 1.0f);
+        quad.color = glm::vec4(1.0f, 1.0f, 1.0f, kAlpha);
+        h.Overlay().Add(quad);
+        h.Render(sceneCamera());
+        const Image8 picture = h.Composited();
+
+        // Within one count of the authored colour, not exactly it: 0.5 is 127.5 counts, a tie, and which way a GPU
+        // rounds a tie when it converts a float to an 8-bit UNORM value is the driver's choice (lavapipe gives 128;
+        // one that rounds down gives 127). The one-count tolerance is this file's rule for a comparison with an
+        // oracle (see the header), and nothing below depends on which it was: the blend is held to the background
+        // as READ.
+        const int expectedBackground = static_cast<int>(std::lround(background * 255.0f));
+        for (uint32_t c = 0; c < 3; ++c) {
+            CHECK_MSG(std::abs(static_cast<int>(picture.At(8, 32, c)) - expectedBackground) <= 1,
+                      "the half with no quad is the background, " + std::to_string(expectedBackground) +
+                          " give or take one, read " + std::to_string(picture.At(8, 32, c)));
+            const float expected = static_cast<float>(picture.At(8, 32, c)) * (1.0f - kAlpha) + 255.0f * kAlpha;
+            CHECK_MSG(std::fabs(static_cast<float>(picture.At(56, 32, c)) - expected) <= 1.0f,
+                      "over a background of " + std::to_string(background) + " channel " + std::to_string(c) +
+                          " is " + std::to_string(picture.At(56, 32, c)) + ", the display-space blend is " +
+                          std::to_string(expected));
+        }
+        // The blend moved the pixel, or the check would pass on an overlay that did not draw.
+        CHECK_MSG(std::abs(static_cast<int>(picture.At(56, 32, 0)) - static_cast<int>(picture.At(8, 32, 0))) >= 20,
+                  "the overlay changed the picture under it");
+    }
+}
+
+void testTheLight2dShaderAgreesWithItsCpuTwin(FrameHarness& h) {
+    // A sprite lit by one Light2DComponent in a display-encoded scene, nine pixels against the CPU twin
+    // (Light2D::Contribution): the arithmetic the shader runs and the suites could only read.
+    const fs::path tilted = writeNormalMap({200, 140, 180});
+
+    Light2DComponent lamp;
+    lamp.color = glm::vec3(1.0f, 0.8f, 0.6f);
+    lamp.intensity = 1.5f;
+    lamp.range = 3.0f;
+    lamp.height = 0.8f;
+    lamp.layers = 1;
+
+    struct Case { const char* what; LitSprite sprite; float range; };
+    LitSprite flat;
+    flat.tint = glm::vec3(0.9f, 0.6f, 0.3f);
+    flat.ambient = glm::vec3(0.4f);
+    LitSprite slanted = flat;
+    slanted.normalTexel = {200, 140, 180};
+    LitSprite glossy = slanted;
+    glossy.specularStrength = 0.7f;
+    glossy.specularPower = 8.0f;
+    LitSprite unreached = flat;
+    unreached.mask = 2;    // the lamp's layers share no bit with this
+    LitSprite unlit = flat;
+    unlit.mask = 0;        // no layer at all: the shader neither samples the normal map nor walks the lights
+
+    const Case cases[] = {
+        {"a flat normal map", flat, 3.0f},
+        {"a tilted normal map", slanted, 3.0f},
+        {"a highlight", glossy, 3.0f},
+        {"a short range, so some points are beyond it", flat, 1.2f},
+        {"a mask the lamp does not share", unreached, 3.0f},
+        {"a light mask of zero", unlit, 3.0f},
+    };
+
+    for (const Case& test : cases) {
+        h.ResetScene();
+        entt::registry& registry = h.Registry();
+        displayEncodedScene(registry, glm::vec3(0.0f));
+        const entt::entity sprite = addQuad(registry, glm::vec2(0.0f), glm::vec2(3.0f, 3.0f), spriteMaterial(test.sprite, tilted));
+        Light2DComponent light = lamp;
+        light.range = test.range;
+        addLight(registry, glm::vec2(0.5f, 0.3f), light);
+        h.Render(sceneCamera());
+        const Image8 picture = h.Composited();
+
+        const Oracle oracle(registry);
+        const glm::mat4 model = modelOf(registry, sprite);
+        const int withLight = compareNinePoints(test.what, picture, oracle, test.sprite, model, 2.0f);
+
+        // THE CONTROL: the same picture against an oracle whose lamp is 30% dimmer must NOT match, or a
+        // tolerance of 2/255 would be too loose to see a lamp that was simply wrong.
+        if (test.sprite.mask == lamp.layers && withLight >= 5) {
+            Oracle dimmer = oracle;
+            for (GpuLight2D& gpu : dimmer.lights) gpu.color *= 0.7f;
+            const float seen = worstDeviation(picture, dimmer, test.sprite, model);
+            CHECK_MSG(seen > 4.0f, std::string(test.what) + ": an oracle with the lamp 30% dimmer is seen: it deviates by " +
+                                       std::to_string(seen) + "/255, against a tolerance of 2");
+        }
+
+        const std::string name = test.what;
+        if (test.sprite.mask != lamp.layers) {
+            CHECK_MSG(withLight == 0, name + ": the twin gives the lamp nothing on a sprite it does not reach");
+        } else if (test.range < 2.0f) {
+            // Some of the nine are past the range and add exactly nothing, and the rest are lit.
+            int beyond = 0;
+            for (const glm::uvec2& point : kNinePoints) {
+                const glm::vec2 world = worldAt(point.x, point.y);
+                const glm::vec3 lit = oracle.Lit(test.sprite, model, world);
+                if (lit == glm::vec3(0.0f)) {
+                    ++beyond;
+                    CHECK_MSG(nearByte(picture.At(point.x, point.y, 0), oracle.Base(test.sprite).x, 1.0f),
+                              name + ": a point past the range is the unlit base, read " + describePixel(picture, point.x, point.y));
+                }
+            }
+            CHECK_MSG(beyond >= 3 && withLight >= 1,
+                      name + ": the range splits the nine, " + std::to_string(beyond) + " beyond it and " +
+                          std::to_string(withLight) + " visibly lit");
+        } else {
+            CHECK_MSG(withLight >= 5, name + ": the lamp visibly lights at least five of the nine points, " +
+                                          std::to_string(withLight));
+        }
+    }
+
+    // A highlight is more than the diffuse term alone, or the check on it would be the check above.
+    {
+        h.ResetScene();
+        entt::registry& registry = h.Registry();
+        displayEncodedScene(registry, glm::vec3(0.0f));
+        const entt::entity sprite = addQuad(registry, glm::vec2(0.0f), glm::vec2(3.0f, 3.0f), spriteMaterial(glossy, tilted));
+        addLight(registry, glm::vec2(0.5f, 0.3f), lamp);
+        const Oracle oracle(registry);
+        LitSprite matte = glossy;
+        matte.specularStrength = 0.0f;
+        float biggest = 0.0f;
+        for (const glm::uvec2& point : kNinePoints) {
+            const glm::vec2 world = worldAt(point.x, point.y);
+            const glm::vec3 shiny = oracle.Lit(glossy, modelOf(registry, sprite), world);
+            const glm::vec3 dull = oracle.Lit(matte, modelOf(registry, sprite), world);
+            biggest = std::max(biggest, std::max({shiny.x - dull.x, shiny.y - dull.y, shiny.z - dull.z}));
+        }
+        CHECK_MSG(biggest > 8.0f / 255.0f, "the highlight adds more than the diffuse term at some point (the largest is " +
+                                               std::to_string(biggest * 255.0f) + "/255)");
+    }
+    std::error_code ec;
+    fs::remove(tilted, ec);
+}
+
+void testLight2dShadowStripsAgreeWithShadowKeep(FrameHarness& h) {
+    // The coverage a scene file cannot author: Light2DShadowsComponent and Light2DShadowMask are runtime-only, so
+    // a code-built registry gives a light one strip and the frame a mask. The pixel inside the strip is the
+    // base plus the light's add scaled by Light2D::ShadowKeep; outside it the add is whole; and a sprite that
+    // has not asked for shadows ignores the strip.
+    Light2DComponent lamp;
+    lamp.color = glm::vec3(1.0f);
+    lamp.intensity = 1.6f;
+    lamp.range = 4.0f;
+    lamp.height = 0.8f;
+
+    // A strip over the right half of the sprite, x from 0.3 to 1.4 and y from -1.4 to 1.4: the corners in
+    // kShadowStripUv's order, so u runs along x and v along y.
+    const float x0 = 0.3f, x1 = 1.4f, y0 = -1.4f, y1 = 1.4f;
+    Light2DShadowsComponent shadows;
+    Light2DShadowsComponent::Strip strip;
+    strip.corners[0] = glm::vec2(x0, y0);
+    strip.corners[1] = glm::vec2(x0, y1);
+    strip.corners[2] = glm::vec2((x0 + x1) * 0.5f, y0);
+    strip.corners[3] = glm::vec2(x1, y1);
+    strip.corners[4] = glm::vec2(x1, y0);
+    strip.opacity = 0.8f;
+    shadows.strips.push_back(strip);
+
+    // A mask of eight by two texels that is clear on the left of the strip's u and solid on the right.
+    Light2DShadowMask mask;
+    mask.width = 8;
+    mask.height = 2;
+    mask.alpha = {0.0f, 0.0f, 0.25f, 0.5f, 0.75f, 1.0f, 1.0f, 1.0f,
+                  0.0f, 0.0f, 0.25f, 0.5f, 0.75f, 1.0f, 1.0f, 1.0f};
+
+    LitSprite shadowed;
+    shadowed.tint = glm::vec3(0.8f, 0.7f, 0.6f);
+    shadowed.ambient = glm::vec3(0.3f);
+    shadowed.shadows = true;
+    LitSprite ignoring = shadowed;
+    ignoring.shadows = false;
+
+    const fs::path unused = scratchFile("unused", ".png");   // a flat map: never written, never read
+    for (const LitSprite& test : {shadowed, ignoring}) {
+        h.ResetScene();
+        entt::registry& registry = h.Registry();
+        displayEncodedScene(registry, glm::vec3(0.0f));
+        const entt::entity sprite = addQuad(registry, glm::vec2(0.0f), glm::vec2(3.0f, 3.0f), spriteMaterial(test, unused));
+        const entt::entity light = addLight(registry, glm::vec2(-0.4f, 0.2f), lamp);
+        registry.emplace<Light2DShadowsComponent>(light, shadows);
+        registry.ctx().insert_or_assign<Light2DShadowMask>(Light2DShadowMask(mask));
+        h.Render(sceneCamera());
+        const Image8 picture = h.Composited();
+        const Oracle oracle(registry);
+        const glm::mat4 model = modelOf(registry, sprite);
+
+        const std::string name = test.shadows ? "a sprite that takes shadows" : "a sprite that does not";
+        compareNinePoints(name.c_str(), picture, oracle, test, model, 2.0f);
+
+        // Which of the nine the strip reaches, by the twin itself, and how much it takes away there.
+        int inside = 0;
+        int outside = 0;
+        for (const glm::uvec2& point : kNinePoints) {
+            const glm::vec2 world = worldAt(point.x, point.y);
+            const float keep = Light2D::ShadowKeep(oracle.strips, oracle.ranges[0], mask.alpha.data(), mask.width,
+                                                   mask.height, world);
+            const bool covered = world.x >= x0 && world.x <= x1;
+            if (covered && keep <= 0.9f) ++inside;
+            if (!covered) {
+                ++outside;
+                CHECK_MSG(keep == 1.0f, "a point outside the strip keeps all of the light, " + std::to_string(keep));
+            }
+        }
+        CHECK_MSG(inside >= 2, name + ": the strip visibly darkens at least two of the nine (" + std::to_string(inside) + ")");
+        CHECK_MSG(outside >= 3, name + ": and at least three are outside it (" + std::to_string(outside) + ")");
+
+        // Inside the strip, the pixel is the base plus the add times the keep; the same pixel with the shadows
+        // switched off in the oracle is brighter, and the GPU matches the one the sprite asked for.
+        const glm::uvec2 probe(44, 32);   // world (1.0, 0): inside the strip
+        const glm::vec2 world = worldAt(probe.x, probe.y);
+        const glm::vec3 whole = glm::clamp(oracle.Base(shadowed) + oracle.Lit(ignoring, model, world), 0.0f, 1.0f);
+        const glm::vec3 kept = glm::clamp(oracle.Base(shadowed) + oracle.Lit(shadowed, model, world), 0.0f, 1.0f);
+        CHECK_MSG(kept.x < whole.x - 8.0f / 255.0f, "the oracle's shadowed value is darker than the unshadowed one at the probe");
+        const glm::vec3 wanted = test.shadows ? kept : whole;
+        const glm::vec3 refused = test.shadows ? whole : kept;
+        CHECK_MSG(nearByte(picture.At(probe.x, probe.y, 0), wanted.x, 2.0f),
+                  name + ": the probe pixel is " + describePixel(picture, probe.x, probe.y) + ", wanted " + describeColor(wanted));
+        CHECK_MSG(!nearByte(picture.At(probe.x, probe.y, 0), refused.x, 2.0f),
+                  name + ": and is not the other answer, " + describeColor(refused));
+    }
+
+    // The next case must not inherit the mask: it is a context entry, which a registry clear leaves.
+    h.ResetScene();
+    CHECK_MSG(h.Registry().ctx().find<Light2DShadowMask>() == nullptr, "a reset scene has no shadow mask left over");
+}
+
+void testWritePngAndReadRgbaAgree(FrameHarness& h, DeviceFixture& f) {
+    // ScreenCapture::WritePng is ReadRgba plus a forced alpha and a PNG encode, and splitting it must not
+    // have changed its file: the PNG decodes to the very bytes ReadRgba returns, with alpha 255.
+    h.ResetScene();
+    displayEncodedScene(h.Registry(), glm::vec3(0.1f, 0.2f, 0.3f));
+    addQuad(h.Registry(), glm::vec2(0.5f, -0.5f), glm::vec2(1.7f, 1.1f), flatColor(glm::vec3(0.9f, 0.4f, 0.2f)));
+    h.Render(sceneCamera());
+
+    const vk::Image presented = h.Offscreen().GetPresentedImage();
+    std::vector<uint8_t> rgba;
+    std::string error;
+    CHECK_MSG(ScreenCapture::ReadRgba(*f.device, f.pool, presented, kSize, kSize, rgba, error), "ReadRgba reads: " + error);
+    CHECK_EQ(rgba.size(), static_cast<size_t>(kSize) * kSize * 4);
+
+    const fs::path png = scratchFile("capture", ".png");
+    CHECK_MSG(ScreenCapture::WritePng(*f.device, f.pool, presented, kSize, kSize, png.string(), error),
+              "WritePng writes: " + error);
+    int width = 0;
+    int height = 0;
+    int channels = 0;
+    unsigned char* decoded = stbi_load(png.string().c_str(), &width, &height, &channels, 4);
+    CHECK_MSG(decoded != nullptr, "and the file decodes");
+    if (decoded != nullptr) {
+        CHECK_MSG(width == static_cast<int>(kSize) && height == static_cast<int>(kSize), "at the picture's size");
+        std::vector<uint8_t> forced = rgba;
+        for (size_t i = 3; i < forced.size(); i += 4) forced[i] = 255;
+        CHECK_MSG(std::memcmp(decoded, forced.data(), forced.size()) == 0,
+                  "the PNG is ReadRgba's bytes with alpha forced to 255, byte for byte");
+        // The picture is not all one value, so the equality is not a comparison of blanks.
+        const Image8 picture = ToRgba8(rgba, kSize, kSize);
+        CHECK_MSG(CountIf(picture, [&](uint32_t x, uint32_t y) { return picture.At(x, y, 0) > 150; }) > 100,
+                  "and the picture has the quad in it");
+        stbi_image_free(decoded);
+    }
+    std::error_code ec;
+    fs::remove(png, ec);
+
+    // ReadRgba does not touch the alpha: the composite's own is read as it is.
+    const Image8 raw = ToRgba8(rgba, kSize, kSize);
+    CHECK_MSG(raw.At(0, 0, 3) == 255, "the composite writes an opaque alpha, which ReadRgba leaves as it found it");
+}
+
+void testReadRgbaLeavesAlphaAndWritePngForcesIt(DeviceFixture& f) {
+    // The composite writes an opaque alpha, so a picture of it cannot tell a reader that keeps the alpha from one that
+    // forces it. An image of the test's own, cleared to a half-transparent colour, can: ReadRgba returns the device's
+    // bytes untouched (alpha about 128), and WritePng's file is the same colour at alpha 255.
+    constexpr uint32_t kW = 8;
+    constexpr uint32_t kH = 8;
+    VulkanImage image(*f.device, kW, kH, vk::Format::eR8G8B8A8Unorm,
+                      vk::ImageUsageFlagBits::eSampled | vk::ImageUsageFlagBits::eTransferDst |
+                          vk::ImageUsageFlagBits::eTransferSrc,
+                      vk::ImageAspectFlagBits::eColor);
+    OneShot(f, [&](vk::CommandBuffer cmd) {
+        const vk::ImageSubresourceRange range{vk::ImageAspectFlagBits::eColor, 0, 1, 0, 1};
+        vk::ImageMemoryBarrier barrier{};
+        barrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        barrier.image = image.GetImage();
+        barrier.subresourceRange = range;
+        barrier.oldLayout = vk::ImageLayout::eUndefined;
+        barrier.newLayout = vk::ImageLayout::eTransferDstOptimal;
+        barrier.dstAccessMask = vk::AccessFlagBits::eTransferWrite;
+        cmd.pipelineBarrier(vk::PipelineStageFlagBits::eAllCommands, vk::PipelineStageFlagBits::eTransfer, {}, {}, {}, barrier);
+        cmd.clearColorImage(image.GetImage(), vk::ImageLayout::eTransferDstOptimal,
+                            vk::ClearColorValue{std::array<float, 4>{0.2f, 0.4f, 0.6f, 0.5f}}, range);
+        // Where the composite leaves its output, which is where both readers expect an image to be.
+        barrier.oldLayout = vk::ImageLayout::eTransferDstOptimal;
+        barrier.newLayout = vk::ImageLayout::eShaderReadOnlyOptimal;
+        barrier.srcAccessMask = vk::AccessFlagBits::eTransferWrite;
+        barrier.dstAccessMask = vk::AccessFlagBits::eShaderRead;
+        cmd.pipelineBarrier(vk::PipelineStageFlagBits::eTransfer, vk::PipelineStageFlagBits::eFragmentShader, {}, {}, {}, barrier);
+    });
+
+    std::vector<uint8_t> rgba;
+    std::string error;
+    CHECK_MSG(ScreenCapture::ReadRgba(*f.device, f.pool, image.GetImage(), kW, kH, rgba, error), "ReadRgba reads: " + error);
+    CHECK_EQ(rgba.size(), static_cast<size_t>(kW) * kH * 4);
+    if (rgba.size() == static_cast<size_t>(kW) * kH * 4) {
+        CHECK_MSG(rgba[0] == 51 && rgba[1] == 102 && rgba[2] == 153, "the colour is the one cleared to: " +
+                                                                         std::to_string(rgba[0]) + "," + std::to_string(rgba[1]) + "," + std::to_string(rgba[2]));
+        CHECK_MSG(rgba[3] == 127 || rgba[3] == 128, "and its alpha is left as the device holds it, about half: " + std::to_string(rgba[3]));
+    }
+
+    const fs::path png = scratchFile("alpha", ".png");
+    CHECK_MSG(ScreenCapture::WritePng(*f.device, f.pool, image.GetImage(), kW, kH, png.string(), error), "WritePng writes: " + error);
+    int width = 0;
+    int height = 0;
+    int channels = 0;
+    unsigned char* decoded = stbi_load(png.string().c_str(), &width, &height, &channels, 4);
+    CHECK_MSG(decoded != nullptr, "and the file decodes");
+    if (decoded != nullptr) {
+        CHECK_MSG(decoded[0] == 51 && decoded[1] == 102 && decoded[2] == 153 && decoded[3] == 255,
+                  "the file holds that colour at alpha 255: " + std::to_string(decoded[0]) + "," + std::to_string(decoded[1]) + "," +
+                      std::to_string(decoded[2]) + "," + std::to_string(decoded[3]));
+        stbi_image_free(decoded);
+    }
+    std::error_code ec;
+    fs::remove(png, ec);
+
+    // A failure is a refusal, not a throw, and leaves `out` alone.
+    std::vector<uint8_t> untouched = {1, 2, 3};
+    CHECK_MSG(!ScreenCapture::ReadRgba(*f.device, f.pool, vk::Image{}, kW, kH, untouched, error) && untouched.size() == 3,
+              "no image is refused with a reason and leaves the output alone: " + error);
+    CHECK_MSG(!ScreenCapture::ReadRgba(*f.device, f.pool, image.GetImage(), 0, kH, untouched, error) && untouched.size() == 3,
+              "and so is a size of zero: " + error);
+}
+
+// Runs one case, turning an exception (a Vulkan error, a harness that could not read what it was asked to)
+// into a failure that names the case rather than an aborted suite.
+void guarded(const char* name, const std::function<void()>& body) {
+    try {
+        body();
+    } catch (const std::exception& error) {
+        CHECK_MSG(false, std::string(name) + " threw: " + error.what());
+    }
+}
+
+} // namespace
+
+int main() {
+    const std::unique_ptr<DeviceFixture> fixture = StartDeviceSuite("test_gpupass");
+    DeviceFixture& f = *fixture;
+
+    guarded("the image diff", [] { testTheImageDiffCanSeeADifference(); });
+    guarded("the image diff and NaN", [] { testTheImageDiffSeesNotANumberAndInfinity(); });
+    guarded("half floats", [] { testHalfFloatsDecodeExactly(); });
+    guarded("R8", [&] { testAnR8ImageReadsBackWhatWasCleared(f); });
+    guarded("depth", [&] { testDepthReadsBackTheAnalyticDepth(f); });
+    guarded("readrgba", [&] { testReadRgbaLeavesAlphaAndWritePngForcesIt(f); });
+    guarded("the cache file", [&] { testTheHarnessLeavesNoPipelineCacheFileBehind(f); });
+
+    // One renderer for the pictures that need only one sample, built once: about twenty-five pipelines are
+    // compiled from SPIR-V when it is, seconds on a software device. It goes out of scope before the next is
+    // built, which is itself checked - a second renderer after the first is torn down, in one process, with ImGui's
+    // global context made and destroyed in between.
+    guarded("pictures at 1x", [&] {
+        {
+            FrameHarness h(f, kSize, kSize, vk::SampleCountFlagBits::e1);
+            guarded("reset", [&] { testResetSceneRestoresTheContextTheRendererReads(h); });
+            guarded("orientation", [&] { testTheScenePictureIsTheRightWayUp(h); });
+            guarded("overlay", [&] { testTheScreenOverlayBlendsInDisplayValues(h); });
+            guarded("light2d", [&] { testTheLight2dShaderAgreesWithItsCpuTwin(h); });
+            guarded("shadow strips", [&] { testLight2dShadowStripsAgreeWithShadowKeep(h); });
+            guarded("png", [&] { testWritePngAndReadRgbaAgree(h, f); });
+        }
+        guarded("hdr 1x", [&] { testAnHdrValueAboveWhiteReachesTheSceneTarget(f, vk::SampleCountFlagBits::e1); });
+        guarded("hdr 4x", [&] { testAnHdrValueAboveWhiteReachesTheSceneTarget(f, vk::SampleCountFlagBits::e4); });
+    });
+
+    CheckValidationSilent();
+    return ::test::summary("test_gpupass", 250);
+}
