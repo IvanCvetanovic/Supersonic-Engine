@@ -92,6 +92,49 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### Script ABI 14.3: the random block, and a replay seed probe through the real app (S8, step 7)    HASH_S8_2    28 November 2026
+Level:      Compile (additive: the script ABI's minor goes from 2 to 3 and the context gains a pointer; `ScriptEngine::Blocks::rng`, `ScriptEngine::RandomBinding`, and
+            `MakeBlocks` takes an optional second argument), Behaviour (the sample plugin has a new script, and `tools/check.sh replay` pins and runs it), Build (`assets/scenes/RandomWalk.scene`,
+            `tools/verify-seed-probe.sh`, a seed probe in the test-only host `tests/replay_stall_host.cpp`)
+Changed:    The script plugin ABI is 14.3. `SupersonicScriptContext` gains `rng`, a `SupersonicScriptRandom` block of FOUR draws and the opaque (5 pointers; the context goes from 136 to
+            144 bytes on a 64-bit build): `unit(opaque, stream, perEntity)`, `range(opaque, stream, perEntity, lo, hi)`, `intRange(..., lo, hi)` and `chance(..., probability)`, each over a NAMED stream
+            of the engine's `RandomService` (the member is `rng` and not `random`, which would shadow `random()` in a plugin that includes `<stdlib.h>`). `perEntity == 0` draws the one stream of that
+            name, shared by everybody that names it; `perEntity != 0` draws the stream of THE ENTITY BEING UPDATED, which the ENGINE keys by that entity's stable id, so a script never passes a salt and
+            never sees a handle and cannot make the mistake that would key a stream by something a scene load changes (`ctx->entityId` is a token, id plus scene generation, and a salt taken from it would
+            make a script's numbers depend on how many scenes the process had loaded: `test_scriptabi` loads a scene once in one registry and three times in another and requires the same numbers, and
+            mutating the salt to the token or to nothing fails it). The semantics are the stream's (see the entry below): `unit` in [0, 1) on the 2^-24 grid, `range` closed and either way round (and nothing
+            drawn when `lo == hi`), `intRange` inclusive and unbiased over the whole of `int`, `chance` exactly one draw whatever the probability. The `opaque` of this block is NOT the registry: it is a
+            small binding the engine builds per scripted entity beside the other blocks (`ScriptEngine::RandomBinding`, on the stack for the call), and a block made by `MakeBlocks(registry)` with none
+            answers 0 to every draw and invents no service. Every draw moves a stream and every stream is in the state hash from its first draw, so a script that draws in another order than in the recording
+            changes the hash at the next checkpoint instead of silently diverging. A plugin built against 14.0, 14.1 or 14.2 loads in an engine of 14.3 (it reads a prefix of the context); one built against 14.3
+            is refused by an older engine, naming both versions. The table of minors in `ScriptPluginApi.h` is renumbered as the plan's contract says: the physics and world appends (S1, S3, X1, S2) are
+            14.4, S5 and S6's world appends 14.5, the audio block 14.6, the input and UI appends 14.7, the globals and save requests 14.8. The sample plugin gains `RandomWalkScript` (six walkers, each
+            drawing three numbers a tick from its OWN stream, so a walker's place in its stream is its tick count) and `assets/scenes/RandomWalk.scene`, which `tools/check.sh replay` records, replays and
+            corrupts through the real app and the real plugin, pinned to `f465c7a6937e3500 90f318ef7d4b0dbe 9aeeb8985b0e3984 aaa6b04ec8e48823` at ticks 0, 60, 120 and 180 (GCC 13.3, Linux x64; checkpoint 0 is
+            before any draw). Last, the app's two seed lines (the recorder's capture on the first tick and the replayer's pin before any layer attaches) are run for real by `tools/verify-seed-probe.sh`
+            through the test-only host (`SUPERSONIC_SEED_PROBE=1`: a layer that claims a seed from the steady clock in `OnAttach`, places an entity by the number it is given back, and draws one number a
+            tick): the recording carries a version 3 file with the seed line, the replay's layer asks for other entropy and is given the recorded seed back and reproduces 130 of 130 ticks, and the two controls
+            (the same file with its seed line removed, and with another seed) fail at tick 0. `tools/check.sh replay` runs it; removing the capture, or the pin, fails it (both mutated and shown).
+Affects:    Penumbra (pin 1a05128) and Magic Portals (pin 1fc77be): no use of the plugin ABI (searched `SupersonicScript`, `SUPERSONIC_SCRIPT`, `ScriptPluginApi`, `ScriptRegistry`, `ScriptComponent`,
+            `HotReload`, `GameScripts` in `game/`, `tests/`, `CMakeLists.txt`, `cmake/` and `tools/` of both clones, HEADs d4725ea and a010145: none), so nothing to rebuild, and neither draws from the engine's
+            random service (see the entry below). The block's name does not collide with anything either game defines (`SupersonicScriptRandom`, `rng`: 0 files).
+To do:      A game that ships a script plugin rebuilds it against 14.3 only if it wants the random block (a 14.0 to 14.2 plugin keeps loading). A plugin author who wants a number the simulation depends on takes
+            it from `ctx->rng` and from nowhere else (`rand()`, `std::mt19937` behind a standard distribution, a clock and an address differ between machines and a replay cannot supply them), draws
+            per-entity numbers with `perEntity = 1`, and reserves the shared stream for draws that are interchangeable (a shared stream follows the order the scripts run in, which is the order their components
+            were added in and differs between a live world and one restored from a file). Add `rng` to what the context reads (14.3) and check `host->apiMinor` before using it in a plugin that must load in an
+            older engine.
+Fallout:    None for either game. `test_scripts` (the minor pin 2 to 3 and the new block's size pin) and `test_scriptabi` (a row for 14.3 in the table of blocks, the new block's frozen offsets, the context's
+            offset and size, the gate's two new cases) move, as every minor moves them; no engine hash, replay, golden or picture moves: `MainScene` still records `4b4f6070b2b09b25 d6a63d7ced40b341
+            a2a03d74d31e2069 146038be260a03e0`, `kCanonical` is 9336017844395371136, `TimeStutter` and `SignalDemo` record what they recorded.
+Migrator:   none
+Switch:     Do not call the block; a plugin that never reads `ctx->rng` is unchanged.
+Verified:   cloud only, GCC 13.3, Release with `-Werror`, `GameScripts` included (built with `-Werror=conversion`): `test_scripts` 87 checks (79 before), `test_scriptabi` 491 (437), `test_determinism` 239,
+            `test_hotreload` 50, `test_events` 246, `test_lookup` 151, `test_timecontrol` 1011; the real app and the real plugin: `tools/verify-replay.sh` on `RandomWalk` (180 of 180, corrupted checkpoint caught
+            at tick 180, two recordings of the same run byte for byte equal) and `tools/verify-seed-probe.sh` (reproduces 130 of 130; both controls fail at tick 0). Failing first: `test_scripts` and
+            `test_scriptabi` did not compile before (no `SupersonicScriptRandom`, `ctx->rng` or `RandomBinding`). Mutations, each caught: `perEntity` ignored (8 more checks of `test_scriptabi` fail than
+            its baseline, 1 of `test_scripts`, 20 of `test_determinism`), the salt taken from the token (the same), the seed capture removed from the recorder and the pin removed from the replayer (the probe
+            fails at step 1 and step 2). Run `test_scriptabi` from the repository root: it reads the header. Not run: MSVC, a second CPU, the PowerShell twin of `verify-replay` on `RandomWalk`, both games' suites.
+
 ### Engine particle emitters throw the same fountain on every run, every Play, every frame rate and every standard library (S8, step 6)    HASH_S8_1    28 November 2026
 Level:      Behaviour (every engine emitter's particles are different ones from before, so a picture that shows one moves), Compile (additive: `ParticleEmitterComponent::spawnCount`,
             `ParticleSystem::InitialVelocity`)

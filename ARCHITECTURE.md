@@ -1168,10 +1168,10 @@ compiled to nothing, while this file said they made a change impossible to forge
 `test_scriptabi` reads the header and fails if any preprocessor conditional in it names the
 version or the minor (in whatever spelling), or if a pin stands inside a conditional other
 than the include guard; it is held against a dozen spellings of the mistake, so the guard
-is known to be able to fail. 14.1 and 14.2 have landed (the lookup and events blocks, and the
-time block, below); the minors that are planned after them, by owning card, are the table in the
-header's history comment (S8's random block next, then 14.3 S1, S3, X1 and S2 through 14.7 S19 and
-S20, each renumbered as the one before it lands).
+is known to be able to fail. 14.1, 14.2 and 14.3 have landed (the lookup and events blocks, the
+time block and the random block, below); the minors that are planned after them, by owning card, are
+the table in the header's history comment (14.4 S1, S3, X1 and S2 through 14.8 S19 and S20, each
+renumbered as the one before it lands).
 
 **An entity is a 64-bit token.** `SupersonicEntity` is the entity's stable id
 (`core/EntityIds.hpp`) in bits 0-52 and the scene's generation in bits 53-62; 0 is
@@ -1215,6 +1215,20 @@ drawing frames, which a replay does not carry. So there is no `setPaused`, no in
 getter and no unscaled time on the ABI; those are a layer's, in C++ (8c). And because scripts are
 not run while the world is held, a script cannot count held ticks down or release anything: it asks
 for N and the engine counts. A menu that must run under a pause or a hold is a layer.
+
+**Random numbers (14.3).** The context's last block, `rng`, is four draws over a named stream of the
+engine's `RandomService` (8c): `unit`, `range`, `intRange` and `chance`, each taking the stream's name and a
+`perEntity` flag. Shared (`perEntity` 0) is one sequence for everybody that names it, and the order scripts run in
+is the order their components were added in, which differs between a live world and one restored from a file, so a
+shared stream is for draws that are interchangeable. `perEntity` != 0 is the stream of the entity being updated,
+and the ENGINE keys it from that entity's stable id: a script never passes a salt and never sees a handle, because
+a salt taken from the context's token (an id plus the scene's generation) or from the handle would make a script's
+numbers a function of how many scenes the process had loaded. The block's `opaque` is not the registry but a small
+binding the engine builds per scripted entity (`ScriptEngine::RandomBinding`: the world and the entity, on the
+stack for the call). Every draw moves a stream and every stream is in the state hash from its first draw, so a
+script that draws in another order than in the recording changes the hash at the next checkpoint. The sample
+plugin's `RandomWalkScript` and `assets/scenes/RandomWalk.scene` are the demonstration, run through the real app by
+`tools/check.sh replay`.
 
 **Scope.** Each ABI function says when it acts: *tick* (reads or writes simulation
 state, on the fixed tick), *queued* (recorded now, applied at the tick boundary),

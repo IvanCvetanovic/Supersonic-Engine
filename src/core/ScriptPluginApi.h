@@ -74,6 +74,14 @@
 
 /* Version history. A plugin built against a different MAJOR is refused; a plugin
  * built against a higher MINOR than the engine is refused.
+ *  14.3 - the random block (S8), appended to the context after the time block: four draws from a NAMED
+ *       stream - unit, range, intRange, chance - each taking the stream's name and a perEntity flag. A
+ *       shared stream (perEntity 0) is one sequence for everybody that names it; perEntity != 0 is the
+ *       stream of the entity being updated, which the ENGINE keys by that entity's identity (its stable
+ *       id), so a script never passes a salt and never sees a handle. The generator and every conversion
+ *       are the engine's own integer arithmetic, the same numbers on every machine and library, and every
+ *       stream is in the engine's state hash from its first draw. Nothing that 14.2 declares moved or
+ *       changed meaning: a plugin built against 14.2 loads in an engine of 14.3.
  *  14.2 - the time block (S7), appended to the context after the events block: three REQUESTS on the
  *       game's pacing dial, each of which expires by itself - set the time scale (held to 1/16 to 16, never
  *       0), request a hit-stop (real seconds, the longer wins), request a counted world hold (ticks the engine
@@ -120,9 +128,9 @@
  */
 
 /* THE MINORS THAT FOLLOW 14.0, by owning card: the plan's contract for who appends what, and
- * in what order. 14.1 has landed (it is filed in the history above); the rest have not. The rules
- * every one obeys are the ones at the top of this file: entity-valued parameters are
- * SupersonicEntity, no existing slot changes signature or meaning, members are only appended. The
+ * in what order. 14.1, 14.2 and 14.3 have landed (they are filed in the history above); the rest
+ * have not. The rules every one obeys are the ones at the top of this file: entity-valued parameters
+ * are SupersonicEntity, no existing slot changes signature or meaning, members are only appended. The
  * final number of a minor is assigned when its card merges; the function names, signatures and
  * units belong to the card that appends them, and are filed in the history above when it does. A
  * card appends WITHOUT bumping the major.
@@ -131,31 +139,32 @@
  *                       SCENE_LOADED 2.
  *  14.2 [S7]  LANDED    the time block: setTimeScale, requestHitStop, requestWorldHold. The plan filed
  *                       S7's and S8's blocks as one minor ("14.2 [S7, S8], one block each"); S7 landed
- *                       first and took 14.2, so S8's random block (named streams, with a per-entity
- *                       flag) takes the next number when its card merges, and every row below moves
- *                       down by one as each lands.
- *  14.3 [S1, S3, X1, S2] physics and world appends. S1: new slots raycastEx, isGroundedEx and
+ *                       first and took 14.2, so S8's block took the next number.
+ *  14.3 [S8]  LANDED    the random block: unit, range, intRange and chance over a named stream, shared or
+ *                       the calling entity's own. Every row below moved down by one when it landed, as each
+ *                       does when the one before it lands.
+ *  14.4 [S1, S3, X1, S2] physics and world appends. S1: new slots raycastEx, isGroundedEx and
  *                       contactAtEx, a layer lookup and ignoreCollision (raycast, isGrounded and
  *                       contactAt stay as they are). S3 and X1: multi-hit, overlap and shape-cast
  *                       slots. S2: the character block. Corrects README.md's sphere-overlap claim
  *                       when it lands.
- *  14.4 [S5, S6]        world appends: spawnPrefabEx returning an X2-reserved SupersonicEntity,
+ *  14.5 [S5, S6]        world appends: spawnPrefabEx returning an X2-reserved SupersonicEntity,
  *                       setActive, isActive and setParent (queued); lookup appends parentOf and
  *                       childrenOf.
- *  14.5 [S10, S11]      the audio block, owned by S11 (handles come from the AudioLedger, never a
+ *  14.6 [S10, S11]      the audio block, owned by S11 (handles come from the AudioLedger, never a
  *                       device voice id; wasFinished is a one-tick edge), and the AUDIO_FINISHED
  *                       event kind.
- *  14.6 [S12, S13, S14] input appends (padConnected; rumble and vibrate, outputs that return
+ *  14.7 [S12, S13, S14] input appends (padConnected; rumble and vibrate, outputs that return
  *                       nothing) and ui appends (value widgets, setImage); no hasFocus or
  *                       isFocused, because focus is live state that is not recorded;
  *                       UI_VALUE_CHANGED event kind.
- *  14.7 [S19, S20]      the globals block, a last-load-failed flag, and queued save and load
+ *  14.8 [S19, S20]      the globals block, a last-load-failed flag, and queued save and load
  *                       requests.
  * Later still, as further minors and in no wave of the plan yet: S16 camera shake and follow;
  * S18 animation events (event kinds), sockets and tween; S27 emitter control; S22a debug draw;
  * S9 window and fullscreen; S24 path queries. */
 #define SUPERSONIC_SCRIPT_API_VERSION 14
-#define SUPERSONIC_SCRIPT_API_MINOR 2
+#define SUPERSONIC_SCRIPT_API_MINOR 3
 
 /* An entity, as a script holds one: 64 bits, and OPAQUE. Bits 0-52 are the entity's
  * stable id (core/EntityIds.hpp), bits 53-62 are which scene it belongs to, and bit 63
@@ -675,6 +684,58 @@ typedef struct SupersonicScriptTime {
     void  (*requestWorldHold)(void* opaque, int ticks);
 } SupersonicScriptTime;
 
+/* Random numbers, appended in 14.3: FOUR DRAWS from a NAMED stream, and nothing else.
+ *
+ * The streams are the engine's (core/RandomService.hpp), and a script that wants a number that the simulation
+ * will depend on takes it from here and from nowhere else: rand(), std::mt19937 behind a standard
+ * distribution, a clock and an address are all different on two machines, and a replay cannot supply them.
+ * The generator is integer arithmetic and every conversion is exact, so a stream, an entity and a draw number
+ * give the same value on every compiler, library and CPU.
+ *
+ * Named, not indexed, as a parameter and an input action are: the first draw from a name makes the stream, from
+ * the run's seed, so a new stream needs no ABI change. The name is copied; a null name is the empty name.
+ *
+ * SHARED OR THE ENTITY'S OWN. perEntity == 0 draws from the ONE stream of that name. The order scripts run
+ * in is the order their components were added in, which differs between a live world and one restored from a
+ * file, so what a script gets from a shared stream depends on how many scripts drew before it: use one where
+ * every draw is interchangeable (a wind for the whole level, rolled by one script). perEntity != 0 draws from
+ * the stream of THE ENTITY BEING UPDATED, the one named by ctx->entityId, and the ENGINE derives its key from
+ * that entity's identity (its stable id, never the handle, which carries a version that every scene load
+ * changes): each entity's sequence is its own whatever other scripts draw and in whatever order they run. A
+ * script never passes a salt and never sees a handle, so it cannot make the mistake that would reintroduce the
+ * bug the state hash had to fix. The same name with and without perEntity are two different streams.
+ *
+ * IN THE HASH. A stream moves with every draw and is in the engine's state hash from its first, so a script that
+ * draws in a different order than in the recording changes the hash at the next checkpoint instead of silently
+ * diverging, and a replay that draws a number fewer or more is caught the same way. Streams restart from the
+ * run's seed at every scene load.
+ *
+ * Unlike the other blocks the `opaque` is NOT the registry: it points at a small binding the engine builds for
+ * the entity being updated, valid for the call only (this block is built per entity beside the others), so a
+ * plugin passes it back and keeps nothing.
+ *
+ *   unit      a float in [0, 1), a multiple of 2^-24: never 1.0.
+ *   range     a float between lo and hi, the bounds in either order, CLOSED (the result is within [lo, hi] and
+ *             may be either end: use unit for half-open); draws nothing and returns lo when lo == hi; the
+ *             span hi - lo must be finite (past FLT_MAX the answer is whatever IEEE gives, the same everywhere
+ *             and not a number to use).
+ *   intRange  an integer in [lo, hi] INCLUSIVE, unbiased, over the whole of int, the bounds in either order;
+ *             draws nothing and returns lo when lo == hi.
+ *   chance    1 with probability p, else 0: ALWAYS exactly one draw whatever p is, so a stream's position
+ *             never depends on a probability the script computed. p <= 0 is never 1, p >= 1 always is, a NaN
+ *             is 0.
+ *
+ * Scope: tick. The numbers are a function of the run's seed and of everything drawn before: call them from
+ * the update, never from anywhere that is not the fixed tick. Not thread safe, which a script never needs to
+ * know: it is called on the tick's own thread. */
+typedef struct SupersonicScriptRandom {
+    void* opaque;
+    float (*unit)(void* opaque, const char* stream, int perEntity);
+    float (*range)(void* opaque, const char* stream, int perEntity, float lo, float hi);
+    int   (*intRange)(void* opaque, const char* stream, int perEntity, int lo, int hi);
+    int   (*chance)(void* opaque, const char* stream, int perEntity, float probability);
+} SupersonicScriptRandom;
+
 /* Per-entity state handed to a script each tick. The engine copies values in
  * before the call and copies them back out afterwards - after the LAST script of the
  * pass, from 14. */
@@ -712,6 +773,8 @@ typedef struct SupersonicScriptContext {
     const SupersonicScriptLookup* lookup;   /* appended in 14.1 */
     const SupersonicScriptEvents* events;   /* appended in 14.1 */
     const SupersonicScriptTime* timeControl;   /* appended in 14.2 */
+    /* Named "rng" and not "random", which would shadow random() from <stdlib.h> in a plugin that includes it. */
+    const SupersonicScriptRandom* rng;   /* appended in 14.3 */
 } SupersonicScriptContext;
 
 typedef void (*SupersonicScriptUpdateFn)(SupersonicScriptContext* context);
@@ -825,6 +888,8 @@ SUPERSONIC_ABI_ASSERT(sizeof(SupersonicScriptEvents) == 5 * sizeof(void*),
     "SupersonicScriptEvents changed; bump SUPERSONIC_SCRIPT_API_VERSION, or the minor for an append");
 SUPERSONIC_ABI_ASSERT(sizeof(SupersonicScriptTime) == 4 * sizeof(void*),
     "SupersonicScriptTime changed; bump SUPERSONIC_SCRIPT_API_VERSION, or the minor for an append");
+SUPERSONIC_ABI_ASSERT(sizeof(SupersonicScriptRandom) == 5 * sizeof(void*),
+    "SupersonicScriptRandom changed; bump SUPERSONIC_SCRIPT_API_VERSION, or the minor for an append");
 SUPERSONIC_ABI_ASSERT(sizeof(SupersonicScriptHost) == 4 * sizeof(void*),
     "SupersonicScriptHost changed; bump SUPERSONIC_SCRIPT_API_VERSION, or the minor for an append");
 
@@ -854,6 +919,9 @@ SUPERSONIC_ABI_ASSERT(offsetof(SupersonicEvent, kind) == 0 && offsetof(Supersoni
 /* 14.2, frozen: the last member of the block the minor added. */
 SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptTime, requestWorldHold) == 3 * sizeof(void*), "14.2 time layout changed");
 
+/* 14.3, frozen: the last member of the block the minor added. */
+SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptRandom, chance) == 4 * sizeof(void*), "14.3 random layout changed");
+
 /* The context is pinned member by member, not just by total size: reordering
  * two float[3] fields leaves sizeof unchanged and swaps rotation with scale.
  * Offsets, not sizes, up to the first pointer: they are the same on every ABI. */
@@ -874,11 +942,12 @@ SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptContext, log)       == 56 + 6 * s
 SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptContext, lookup)    == 56 + 7 * sizeof(void*), "14.1 context layout changed");
 SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptContext, events)    == 56 + 8 * sizeof(void*), "14.1 context layout changed");
 SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptContext, timeControl) == 56 + 9 * sizeof(void*), "14.2 context layout changed");
+SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptContext, rng)       == 56 + 10 * sizeof(void*), "14.3 context layout changed");
 /* The total is the end of the last pointer, rounded up to the struct's own alignment (8 where
  * a 64-bit integer is 8-aligned, which is every ABI this builds for but some 32-bit ones). */
 SUPERSONIC_ABI_ASSERT(
     sizeof(SupersonicScriptContext) ==
-        SUPERSONIC_ABI_ROUNDUP(56 + 10 * sizeof(void*), SUPERSONIC_ABI_ALIGNOF(SupersonicScriptContext)),
+        SUPERSONIC_ABI_ROUNDUP(56 + 11 * sizeof(void*), SUPERSONIC_ABI_ALIGNOF(SupersonicScriptContext)),
     "SupersonicScriptContext changed; bump SUPERSONIC_SCRIPT_API_VERSION, or the minor for an append");
 
 #ifdef __cplusplus

@@ -24,6 +24,8 @@
 #include "core/PhysicsSystem.hpp"
 #include "core/PhysicsSettings.hpp"
 #include "core/RandomService.hpp"
+#include "core/ScriptEngine.hpp"
+#include "core/ScriptRegistry.hpp"
 #include "core/Components.hpp"
 #include "core/EntityIds.hpp"
 #include "core/SceneSerializer.hpp"
@@ -1232,6 +1234,134 @@ static void testTheRandomTermAndTheHoldTermFoldIndependently() {
     CHECK_MSG(withContributor != randomOnly, "a contributor registered beside the service still moves the hash");
 }
 
+// ---- The physics-free random soak (S8) -------------------------------------------------------------------
+//
+// kCanonical pins the PHYSICS leg of the cross-platform proof, and it has moved three times with the solver. This
+// pins the RANDOM leg on its own: a registry of scripted entities that have a Transform and a ScriptComponent and NO
+// rigid body, collider or PhysicsSettings (so StateHash folds nothing physical and no solver change can move these
+// constants), driven for 1200 ticks through ScriptEngine::Update with a test-ticked SimulationClock, by scripts that
+// draw from a shared stream and from each entity's own streams THROUGH THE REAL ABI and write what they drew into
+// their position and their script state. The hash at every 60th tick is pinned: twenty constants. A mismatch on a
+// new platform is therefore the generator, the conversions, the script path or the hash itself, and nothing else.
+//
+// THE TRUST MODEL IS kCANONICAL'S. The constants were generated once, on GCC 13.3 against glibc 2.39 (x64 Linux), and
+// they prove nothing about another platform until that platform agrees: Clang 18 (libstdc++, x64 Linux) agreed on
+// 28 November; MSVC on both laptops, arm64, macOS, libc++ and Android have not been run
+// (docs/planning/2026-11-28-measured-determinism-legs.md). A disagreement is a finding about that platform, never a
+// number to write down.
+
+namespace {
+
+// What a game's scripts do with random numbers: roll against a shared stream every entity reads (a gust of wind) and
+// against the entity's own (a wobble, a die, a coin), and write the results into where the entity is and what it keeps.
+void soakDrifter(SupersonicScriptContext* ctx) {
+    const SupersonicScriptRandom* rng = ctx->rng;
+    const SupersonicScriptData* data = ctx->data;
+    const SupersonicEntity self = ctx->entityId;
+    const float gust = rng->range(rng->opaque, "gust", 0, -0.02f, 0.02f);
+    const float wobble = rng->unit(rng->opaque, "wobble", 1);
+    const int die = rng->intRange(rng->opaque, "die", 1, 1, 6);
+    const int coin = rng->chance(rng->opaque, "coin", 1, 0.3f);
+    ctx->position[0] += gust + (wobble - 0.5f) * 0.01f;
+    ctx->position[1] += static_cast<float>(die) * 0.001f;
+    if (coin != 0) ctx->position[2] -= 0.0025f;
+    data->setState(data->opaque, self, "rolls", data->getState(data->opaque, self, "rolls", 0.0f) + static_cast<float>(die));
+}
+
+// An entity whose number of draws a tick DEPENDS ON WHAT IT DREW, as game logic's is: it always flips a coin and, only on
+// heads, picks a direction from its own stream and a distance from a shared one. So the shared stream is read in an order
+// that follows the registry's view order and the entities' luck, which is exactly what makes a shared stream order-sensitive.
+void soakSparse(SupersonicScriptContext* ctx) {
+    const SupersonicScriptRandom* rng = ctx->rng;
+    const SupersonicScriptData* data = ctx->data;
+    const SupersonicEntity self = ctx->entityId;
+    if (rng->chance(rng->opaque, "act", 1, 0.25f) != 0) {
+        const int direction = rng->intRange(rng->opaque, "direction", 1, 0, 3);
+        const float distance = rng->range(rng->opaque, "distance", 0, 0.01f, 0.05f);
+        const float signed_ = (direction & 2) != 0 ? -distance : distance;
+        if ((direction & 1) != 0) ctx->position[2] += signed_;
+        else ctx->position[0] += signed_;
+        data->setState(data->opaque, self, "acted", data->getState(data->opaque, self, "acted", 0.0f) + 1.0f);
+    }
+}
+
+// The pinned hashes, after 60, 120, ... 1200 ticks.
+constexpr uint64_t kSoakHashes[20] = {
+    14306669722493830201ull,
+    11689513446433451489ull,
+    7358457729531710462ull,
+    4189128303666642225ull,
+    10778220389539627094ull,
+    8661035394572065919ull,
+    13939579472455885953ull,
+    15845993029740464702ull,
+    11262650627275081825ull,
+    4976712603914027256ull,
+    13889955590711478830ull,
+    17219318500430645952ull,
+    5346539071678157809ull,
+    12387910465559104879ull,
+    11558974558806622325ull,
+    10431465222677064794ull,
+    16104342610068793562ull,
+    13559784828241624547ull,
+    536667815177108087ull,
+    11863519442777030884ull
+};
+
+constexpr int kSoakTicks = 1200;
+constexpr int kSoakEvery = 60;
+
+// One run of the soak: the hash after every 60th tick. `rootSeed` is the service's, 0 by default.
+std::vector<uint64_t> runTheSoak(uint64_t rootSeed) {
+    ScriptRegistry::Get().Register("SoakDrifter", soakDrifter, ScriptRegistry::Origin::Plugin);
+    ScriptRegistry::Get().Register("SoakSparse", soakSparse, ScriptRegistry::Origin::Plugin);
+
+    entt::registry registry;
+    for (int i = 0; i < 12; ++i) {
+        const entt::entity entity = registry.create();
+        registry.emplace<TransformComponent>(entity, glm::vec3(static_cast<float>(i) * 0.5f, 0.0f, static_cast<float>(i % 4)));
+        registry.emplace<ScriptComponent>(entity).scriptName = (i % 3 == 2) ? "SoakSparse" : "SoakDrifter";
+    }
+    auto& clock = registry.ctx().emplace<SimulationClock>();
+    clock.fixedDelta = 1.0f / 60.0f;
+    if (rootSeed != 0) RandomService::Get(registry).Reseed(rootSeed);
+
+    std::vector<uint64_t> hashes;
+    for (int tick = 1; tick <= kSoakTicks; ++tick) {
+        ++clock.tick;
+        ScriptEngine::Update(registry, clock.fixedDelta);
+        ScriptEngine::ApplyPendingCommands(registry);
+        if (tick % kSoakEvery == 0) hashes.push_back(StateHash::Compute(registry));
+    }
+
+    // Physics-free by construction: nothing here for a solver change to move.
+    CHECK_MSG(registry.ctx().find<PhysicsSettings>() == nullptr, "the soak has no PhysicsSettings in its context");
+    CHECK_MSG(registry.view<RigidBodyComponent>().empty() && registry.view<BoxColliderComponent>().empty(),
+              "and no rigid body or collider");
+    ScriptRegistry::Get().UnregisterPluginScripts();
+    return hashes;
+}
+
+} // namespace
+
+static void testThePhysicsFreeRandomSoakMatchesThePinnedConstants() {
+    const std::vector<uint64_t> hashes = runTheSoak(0);
+    CHECK_EQ(static_cast<int>(hashes.size()), 20);
+    if (hashes.size() != 20) return;
+
+    for (size_t i = 0; i < 20; ++i) {
+        CHECK_MSG(hashes[i] == kSoakHashes[i],
+                  "after " + std::to_string((i + 1) * kSoakEvery) + " ticks the soak hashed to " + std::to_string(hashes[i]) +
+                      " and this build expects " + std::to_string(kSoakHashes[i]));
+    }
+
+    // The soak is not a constant in disguise: it moves, it reproduces, and it is the seed's.
+    CHECK_MSG(hashes[0] != hashes[19] && hashes[9] != hashes[10], "the hash moves from checkpoint to checkpoint");
+    CHECK_MSG(runTheSoak(0) == hashes, "and a second run in the same process agrees with the first, to every checkpoint");
+    CHECK_MSG(runTheSoak(1)[0] != hashes[0], "and another root seed is another run from the first checkpoint");
+}
+
 static void testLoadingASceneStartsItsClockAtZero() {
     // The context survives registry.clear(), so a scene load used to inherit
     // the tick counter of everything the process had already simulated. It read
@@ -2139,6 +2269,7 @@ static void runTests() {
     testAServiceWithNoStreamHashesAsNoServiceAtAll();
     testTheOrderStreamsWereCreatedInIsNotState();
     testTheRandomTermAndTheHoldTermFoldIndependently();
+    testThePhysicsFreeRandomSoakMatchesThePinnedConstants();
     testLoadingASceneStartsItsClockAtZero();
     testASceneWithNoAuthoredRateDoesNotInheritTheLastOnes();
     testAnEntityWithNoPlaceInTheWorldIsStillState();

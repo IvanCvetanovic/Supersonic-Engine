@@ -39,6 +39,18 @@
 //                                  Run: --hidden --frames 200 --fixed-step --scene assets/scenes/MainScene.scene. MainScene
 //                                  has boxes landing on a floor, so edges exist on some ticks.
 //
+//   SUPERSONIC_SEED_PROBE=1        THE RUN SEED, THROUGH THE REAL APP (a different check): a layer that does what a game
+//                                  wanting a different run each time does. In OnAttach it claims a seed from ENTROPY (the
+//                                  steady clock's nanoseconds) with RandomService::ClaimRunSeed, USES THE NUMBER IT IS GIVEN
+//                                  BACK to place an entity (so hashed state at checkpoint 0 depends on which seed is in force),
+//                                  and from OnFixedUpdate draws one number a tick from a shared stream (so the stream, and with
+//                                  it the root seed, is in the hash from the first tick on). It prints `[SeedProbe] claimed
+//                                  <entropy>, in force <seed>`. The app's two lines that carry the seed - the recorder's capture
+//                                  on the first tick and the replayer's pin before any layer attaches - are wiring no suite can
+//                                  construct; tools/verify-seed-probe.sh records a run, replays it (the layer asks for other
+//                                  entropy and must be given the recorded seed back), and runs the controls that must FAIL: the
+//                                  same file with its seed line removed, and with another seed in it.
+//
 // It returns what the engine's own main() does for a replay: non-zero when it diverged, and
 // non-zero when it stalled (LaunchOptions::ReplayFailure, the call main() makes).
 
@@ -48,10 +60,13 @@
 #include "core/EventQueue.hpp"
 #include "core/Input.hpp"
 #include "core/LaunchOptions.hpp"
+#include "core/RandomService.hpp"
 #include "core/SimulationClock.hpp"
 #include "core/SupersonicApp.hpp"
 #include "core/TimeControl.hpp"
 
+#include <chrono>
+#include <cstdint>
 #include <cstdlib>
 #include <exception>
 #include <iostream>
@@ -191,6 +206,28 @@ private:
     std::size_t m_firstHeldEdges{0};
 };
 
+// WHAT A GAME THAT WANTS A DIFFERENT RUN EACH TIME DOES (SUPERSONIC_SEED_PROBE): claims a seed from entropy in OnAttach and
+// uses what it is given back. The entity it places carries that number in its position, so the state hash at checkpoint 0 -
+// taken before any tick has drawn - already depends on which seed is in force, and a pin that arrived after OnAttach would
+// leave the replay with the entropy's seed and diverge there.
+class SeedProbeLayer final : public Supersonic::EngineLayer {
+public:
+    const char* Name() const override { return "SeedProbe"; }
+
+    void OnAttach(entt::registry& registry) override {
+        const auto entropy = static_cast<uint64_t>(std::chrono::steady_clock::now().time_since_epoch().count());
+        const uint64_t inForce = Supersonic::RandomService::Get(registry).ClaimRunSeed(entropy);
+        std::cout << "[SeedProbe] claimed " << entropy << ", in force " << inForce << std::endl;
+        const entt::entity marker = registry.create();
+        registry.emplace<Supersonic::TransformComponent>(marker).position.x = static_cast<float>(inForce & 0xFFFFu);
+    }
+
+    // One draw a tick from a shared stream: the stream is in the state hash from the first tick.
+    void OnFixedUpdate(entt::registry& registry, float) override {
+        Supersonic::RandomService::Get(registry).Stream("probe").NextU64();
+    }
+};
+
 // The value of an environment variable, or empty. getenv is what MSVC calls unsafe (C4996, an error under /WX), so the
 // Windows branch asks the CRT for a copy, as tests/DeviceFixture.hpp does for its switches.
 std::string envText(const char* name) {
@@ -226,6 +263,7 @@ int main(int argc, char** argv) {
     try {
         Supersonic::SupersonicApp app(options);
         app.PushLayer(std::make_unique<PauseFromUpdateLayer>(stallAt, resumeOnKey));
+        if (envText("SUPERSONIC_SEED_PROBE") == "1") app.PushLayer(std::make_unique<SeedProbeLayer>());
         HoldProbeLayer* probe = nullptr;
         if (probing) {
             auto owned = std::make_unique<HoldProbeLayer>(probeAt);

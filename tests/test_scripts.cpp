@@ -6,6 +6,7 @@
 #include "TestHarness.hpp"
 #include <cstdio>
 #include "core/Components.hpp"
+#include "core/EntityIds.hpp"
 #include <sstream>
 #include "core/Json.hpp"
 #include "core/ComponentCodec.hpp"
@@ -15,10 +16,13 @@
 #include "core/ScriptEngine.hpp"
 #include "core/SceneManager.hpp"
 #include "core/TimeControl.hpp"
+#include "core/RandomService.hpp"
+#include "core/StateHash.hpp"
 
 #include <algorithm>
 #include <limits>
 #include <string>
+#include <vector>
 
 using namespace Supersonic;
 
@@ -199,7 +203,7 @@ static void testApiVersionIsPinned() {
     // went onto the tick (the mouse delta and a text field's submit). From here the version is a
     // major and a minor: appends are minors, and test_scriptabi holds the pins for each.
     CHECK_EQ(SUPERSONIC_SCRIPT_API_VERSION, 14);
-    CHECK_EQ(SUPERSONIC_SCRIPT_API_MINOR, 2);   // 14.2: S7's time block, after S6's lookup and events (14.1)
+    CHECK_EQ(SUPERSONIC_SCRIPT_API_MINOR, 3);   // 14.3: S8's random block, after S7's time block (14.2) and S6's lookup and events (14.1)
 
     // The world block grew, so its size is pinned here too. This is the struct
     // most likely to be widened next, and a plugin whose copy is shorter than
@@ -210,6 +214,9 @@ static void testApiVersionIsPinned() {
 
     // The time block (14.2): three requests and the opaque, nothing a script could read pacing state from.
     CHECK_EQ(sizeof(SupersonicScriptTime), 4 * sizeof(void*));
+
+    // The random block (14.3): four draws and the opaque, and no slot that takes a salt or a handle.
+    CHECK_EQ(sizeof(SupersonicScriptRandom), 5 * sizeof(void*));
 
     // And the input and UI blocks, for the same reason and now for the same
     // history.
@@ -474,6 +481,71 @@ static void testAScriptSetsTheTimeScaleAndRequestsAHitStopAndAHold() {
 
 // Without a SceneManager published - a test, or any registry nobody is driving
 // a frame loop over - asking for a scene must do nothing rather than crash.
+// What a script that draws numbers saw, and drew from where: the draws a script makes through the block's four calls.
+std::vector<float> g_jitterSeen;
+std::vector<float> g_windSeen;
+int g_dieSeen = 0;
+void randomDrawer(SupersonicScriptContext* ctx) {
+    const SupersonicScriptRandom* rng = ctx->rng;
+    g_jitterSeen.push_back(rng->unit(rng->opaque, "jitter", 1));
+    g_windSeen.push_back(rng->range(rng->opaque, "wind", 0, -1.0f, 1.0f));
+    g_dieSeen = rng->intRange(rng->opaque, "die", 1, 1, 6);
+    ctx->position[0] += rng->unit(rng->opaque, "jitter", 1);
+}
+
+static void testAScriptDrawsThroughTheAbiAndTheHashSeesIt() {
+    ScriptRegistry::Get().Register("RandomDrawer", randomDrawer, ScriptRegistry::Origin::Plugin);
+    g_jitterSeen.clear();
+    g_windSeen.clear();
+
+    entt::registry registry;
+    const entt::entity entity = registry.create();
+    registry.emplace<TransformComponent>(entity);
+    registry.emplace<ScriptComponent>(entity).scriptName = "RandomDrawer";
+
+    const uint64_t quiet = StateHash::Compute(registry);
+    ScriptEngine::Update(registry, 1.0f / 60.0f);
+    ScriptEngine::Update(registry, 1.0f / 60.0f);
+
+    // The script was handed an id (it holds a token), and the engine keyed its own stream by it.
+    const uint64_t salt = RandomService::EntitySalt(registry, entity);
+    CHECK_MSG(EntityIds::Of(registry, entity) != EntityIds::kNone && salt == EntityIds::Of(registry, entity),
+              "the scripted entity has an id and its salt is the id");
+
+    // The sequence a script got from ctx->rng is the sequence the engine's service gives that stream: the same
+    // draws, in the same order, from the same seed. Per call of the script: jitter (own), wind (shared), the die
+    // (own), then jitter again for the position - so two draws of "jitter" a tick.
+    RandomService reference;
+    bool match = g_jitterSeen.size() == 2 && g_windSeen.size() == 2;
+    for (int tick = 0; match && tick < 2; ++tick) {
+        match = g_jitterSeen[static_cast<size_t>(tick)] == reference.Stream("jitter", salt).Unit() &&
+                g_windSeen[static_cast<size_t>(tick)] == reference.Stream("wind").Range(-1.0f, 1.0f);
+        reference.Stream("die", salt).IntRange(1, 6);
+        reference.Stream("jitter", salt).Unit();   // the second jitter draw of the tick, for the position
+    }
+    CHECK_MSG(match, "a script gets, from ctx->rng, what the engine's stream gives: per entity with the flag, shared without");
+    CHECK_MSG(g_dieSeen >= 1 && g_dieSeen <= 6, "an integer range stays in range through the ABI");
+
+    // Every draw moved a stream, and the streams are in the hash: reset them and the same world hashes differently.
+    CHECK_MSG(RandomService::Get(registry).StreamCount() == 3, "the shared wind and the entity's own jitter and die");
+    const uint64_t drawn = StateHash::Compute(registry);
+    RandomService::Get(registry).ResetStreams();
+    CHECK_MSG(StateHash::Compute(registry) != drawn, "the hash sees the streams a script drew from");
+    CHECK_MSG(drawn != quiet, "and a world that has run a drawing script is not the world before it");
+
+    // The world is reproducible: the same script over the same world draws the same numbers and hashes the same.
+    g_jitterSeen.clear();
+    entt::registry again;
+    const entt::entity second = again.create();
+    again.emplace<TransformComponent>(second);
+    again.emplace<ScriptComponent>(second).scriptName = "RandomDrawer";
+    ScriptEngine::Update(again, 1.0f / 60.0f);
+    ScriptEngine::Update(again, 1.0f / 60.0f);
+    CHECK_MSG(StateHash::Compute(again) == drawn, "a second registry running the same script hashes to the same state");
+
+    ScriptRegistry::Get().UnregisterPluginScripts();
+}
+
 static void testLoadSceneWithoutAManagerIsHarmless() {
     // Registered as a Plugin so UnregisterPluginScripts can take it back out
     // again - there is deliberately no way to unregister a built-in.
@@ -504,6 +576,7 @@ static void runTests() {
     testNamesAreSorted();
     testApiVersionIsPinned();
     testAScriptSetsTheTimeScaleAndRequestsAHitStopAndAHold();
+    testAScriptDrawsThroughTheAbiAndTheHashSeesIt();
     testAScriptCanAskForAnotherScene();
     testLoadSceneWithoutAManagerIsHarmless();
 }

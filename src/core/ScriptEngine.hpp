@@ -39,8 +39,22 @@ public:
         SupersonicScriptLookup lookup;   // 14.1
         SupersonicScriptEvents events;   // 14.1
         SupersonicScriptTime timeControl;   // 14.2
+        SupersonicScriptRandom rng;   // 14.3
     };
-    static Blocks MakeBlocks(entt::registry& registry);
+
+    // What the random block draws through (ScriptPluginApi.h, SupersonicScriptRandom): the world and the entity
+    // being updated, so "this entity's own stream" is something the ENGINE derives and a script never names. The
+    // block's `opaque` points at one of these, which lives on the caller's stack for the call it is built for -
+    // Update makes one per scripted entity, beside the blocks. The salt is computed at the draw, from the
+    // entity's identity (RandomService::EntitySalt: its stable id, its slot when it has none, never its handle).
+    struct RandomBinding {
+        entt::registry* registry{nullptr};
+        entt::entity entity{entt::null};
+    };
+
+    // `random` is the binding the rng block draws through. Omitted, the block is still wired, and answers 0 for every
+    // draw (there is no world to draw in): the other blocks carry only the registry and need nothing of the kind.
+    static Blocks MakeBlocks(entt::registry& registry, RandomBinding* random = nullptr);
 
     // The entity token a script holds (ScriptPluginApi.h, SupersonicEntity): the entity's
     // stable id in bits 0-52 and the scene's generation in bits 53-62. 0 is none.

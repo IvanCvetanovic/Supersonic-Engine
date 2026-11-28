@@ -623,12 +623,21 @@ check_replay() {
         --expect-checkpoints 0:4b4f6070b2b09b25,60:d6a63d7ced40b341,120:a2a03d74d31e2069,180:146038be260a03e0
     bash tools/verify-replay.sh --exe "$BUILD_ROOT/release/SupersonicEngine" --scene assets/scenes/TimeStutter.scene \
         --expect-checkpoints 0:6b1ecbde79b924fa,60:2b227727a80e7ed2,105:ca98dbe68e95102f
+    #   RandomWalk, 180 frames: six scripted walkers that draw random numbers through the plugin ABI every tick (S8). The
+    #   random streams are in the hash from the first draw, so checkpoint 0 (before any draw) is the only one that does not
+    #   depend on the generator, the conversions or the per-entity keying.
+    bash tools/verify-replay.sh --exe "$BUILD_ROOT/release/SupersonicEngine" --scene assets/scenes/RandomWalk.scene \
+        --expect-checkpoints 0:f465c7a6937e3500,60:90f318ef7d4b0dbe,120:9aeeb8985b0e3984,180:aaa6b04ec8e48823
     # A replay that a per-frame pause stopped must fail, not end as "reproduced X of N" (S7).
     bash tools/verify-replay-stall.sh --exe "$BUILD_ROOT/release/SupersonicEngine" \
         --host "$BUILD_ROOT/release/tests/replay_stall_host"
     # And what the real app hands a layer under a world hold: no event, no repeated contact edge (the two app lines no
     # suite can construct; each fails the probe when mutated).
     bash tools/verify-hold-probe.sh --host "$BUILD_ROOT/release/tests/replay_stall_host"
+    # And the run seed through the real app: a recording keeps the seed a game claimed, a replay pins it before the layer
+    # attaches, and a replay without it or with another fails at tick 0 (S8: the capture and the pin are two lines no suite
+    # can construct, and each fails the probe when removed).
+    bash tools/verify-seed-probe.sh --host "$BUILD_ROOT/release/tests/replay_stall_host"
 }
 
 # ---------------------------------------------------------------------------

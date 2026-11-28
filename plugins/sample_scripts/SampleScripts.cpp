@@ -441,6 +441,54 @@ void timeStutterScript(SupersonicScriptContext* ctx) {
     data->setState(data->opaque, self, "ticks", ticks + 1.0f);
 }
 
+// Wanders its own entity at random, from a stream that is ITS OWN: perEntity = 1 draws the stream of the entity being
+// updated, which the engine keys by that entity's identity, so each walker's path is its own whatever the others draw and in
+// whatever order the scripts run (a shared stream would hand each walker the numbers the walkers before it left). It draws
+// exactly three numbers a tick, rested or not, so a walker's place in its stream is its tick count and not its luck, and it
+// keeps where it started and how many ticks it has walked in the engine's per-entity state, which a replay hashes.
+// assets/scenes/RandomWalk.scene is this script over six walkers; tools/verify-replay.sh on it records, replays and corrupts
+// a run whose every tick draws, which is the claim being shown: the numbers belong to the run, are the same on every machine,
+// and are in the state hash from their first draw, so a replay that draws in another order or a number fewer diverges.
+//
+// Parameters (authored in the Inspector, read with data->param): `step` (the most it moves on an axis in a tick, 0.05), `rest`
+// (the chance it stands still for a tick, 0.1) and `leash` (how far from where it started it may go before it is put back, 2).
+void randomWalkScript(SupersonicScriptContext* ctx) {
+    if (!ctx->rng || !ctx->data) return;
+    const SupersonicScriptRandom* rng = ctx->rng;
+    const SupersonicScriptData* data = ctx->data;
+    const SupersonicEntity self = ctx->entityId;
+
+    if (data->getState(data->opaque, self, "started", 0.0f) < 0.5f) {
+        data->setState(data->opaque, self, "started", 1.0f);
+        data->setState(data->opaque, self, "homeX", ctx->position[0]);
+        data->setState(data->opaque, self, "homeZ", ctx->position[2]);
+    }
+    const float homeX = data->getState(data->opaque, self, "homeX", 0.0f);
+    const float homeZ = data->getState(data->opaque, self, "homeZ", 0.0f);
+    const float step = data->param(data->opaque, self, "step", 0.05f);
+    const float rest = data->param(data->opaque, self, "rest", 0.1f);
+    const float leash = data->param(data->opaque, self, "leash", 2.0f);
+
+    // Three draws, always: a chance (always one draw, whatever the probability) and the two axes of the step.
+    const int resting = rng->chance(rng->opaque, "walk", 1, rest);
+    const float dx = rng->range(rng->opaque, "walk", 1, -step, step);
+    const float dz = rng->range(rng->opaque, "walk", 1, -step, step);
+    if (resting == 0) {
+        ctx->position[0] += dx;
+        ctx->position[2] += dz;
+    }
+
+    // Put back on the leash, so a long run stays where the camera is.
+    const float offX = ctx->position[0] - homeX;
+    const float offZ = ctx->position[2] - homeZ;
+    if (offX > leash) ctx->position[0] = homeX + leash;
+    if (offX < -leash) ctx->position[0] = homeX - leash;
+    if (offZ > leash) ctx->position[2] = homeZ + leash;
+    if (offZ < -leash) ctx->position[2] = homeZ - leash;
+
+    data->setState(data->opaque, self, "ticks", data->getState(data->opaque, self, "ticks", 0.0f) + 1.0f);
+}
+
 } // namespace
 
 // SupersonicScriptPluginVersion and SupersonicScriptPluginMinor, from this file's own header.
@@ -467,6 +515,7 @@ SUPERSONIC_SCRIPT_EXPORT void SupersonicScriptPluginRegister(SupersonicScriptHos
     host->registerScript(host->opaque, "EventEmitScript", &eventEmitScript);
     host->registerScript(host->opaque, "EventListenScript", &eventListenScript);
     host->registerScript(host->opaque, "TimeStutterScript", &timeStutterScript);
+    host->registerScript(host->opaque, "RandomWalkScript", &randomWalkScript);
 }
 
 } // extern "C"

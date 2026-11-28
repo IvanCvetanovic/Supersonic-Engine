@@ -8,6 +8,7 @@
 #include "core/ContactTracker.hpp"
 #include "core/SceneManager.hpp"
 #include "core/Log.hpp"
+#include "core/RandomService.hpp"
 
 #include <algorithm>
 #include "core/Input.hpp"
@@ -870,6 +871,40 @@ void scriptRequestWorldHold(void* opaque, int ticks) {
     TimeControl::Get(*registry).RequestWorldHold(static_cast<uint32_t>(ticks));
 }
 
+// ---- The random block, appended in 14.3 ---------------------------------------------------------
+//
+// Four draws from a named stream. The `opaque` is a RandomBinding (the world and the entity being updated), and
+// the stream of "the entity's own" is keyed here, by the engine, from that entity's identity: a script passes a
+// flag and never a salt or a handle. A binding with no world (MakeBlocks was given none) answers every draw
+// with 0: there is nothing to draw in, and a draw must not invent a service in some other world.
+
+RandomStream* rngStreamFor(void* opaque, const char* name, int perEntity) {
+    const auto* binding = static_cast<const ScriptEngine::RandomBinding*>(opaque);
+    if (binding == nullptr || binding->registry == nullptr) return nullptr;
+    const uint64_t salt = perEntity != 0 ? RandomService::EntitySalt(*binding->registry, binding->entity) : 0u;
+    return &RandomService::Get(*binding->registry).Stream(name != nullptr ? std::string_view(name) : std::string_view(), salt);
+}
+
+float scriptRngUnit(void* opaque, const char* stream, int perEntity) {
+    RandomStream* s = rngStreamFor(opaque, stream, perEntity);
+    return s != nullptr ? s->Unit() : 0.0f;
+}
+
+float scriptRngRange(void* opaque, const char* stream, int perEntity, float lo, float hi) {
+    RandomStream* s = rngStreamFor(opaque, stream, perEntity);
+    return s != nullptr ? s->Range(lo, hi) : lo;
+}
+
+int scriptRngIntRange(void* opaque, const char* stream, int perEntity, int lo, int hi) {
+    RandomStream* s = rngStreamFor(opaque, stream, perEntity);
+    return s != nullptr ? s->IntRange(lo, hi) : lo;
+}
+
+int scriptRngChance(void* opaque, const char* stream, int perEntity, float probability) {
+    RandomStream* s = rngStreamFor(opaque, stream, perEntity);
+    return (s != nullptr && s->Chance(probability)) ? 1 : 0;
+}
+
 } // namespace
 
 extern "C" void builtinRotator(SupersonicScriptContext* ctx) {
@@ -909,7 +944,7 @@ void ScriptEngine::RegisterBuiltInScripts() {
     registry.Register("PulseScript", &builtinPulse, ScriptRegistry::Origin::BuiltIn);
 }
 
-ScriptEngine::Blocks ScriptEngine::MakeBlocks(entt::registry& registry) {
+ScriptEngine::Blocks ScriptEngine::MakeBlocks(entt::registry& registry, RandomBinding* random) {
     // Positional, as it always was, and every member written: the header's order is the order
     // here. A member the header gains and this does not is a missing initialiser (-Wextra on
     // GCC and Clang, an error under SUPERSONIC_WERROR) and a silent nullptr on MSVC, which
@@ -937,6 +972,7 @@ ScriptEngine::Blocks ScriptEngine::MakeBlocks(entt::registry& registry) {
         SupersonicScriptEvents{&registry, scriptEventNameId, scriptEventEmit, scriptEventCount,
                                scriptEventAt},
         SupersonicScriptTime{&registry, scriptSetTimeScale, scriptRequestHitStop, scriptRequestWorldHold},
+        SupersonicScriptRandom{random, scriptRngUnit, scriptRngRange, scriptRngIntRange, scriptRngChance},
     };
 }
 
@@ -1100,7 +1136,9 @@ void ScriptEngine::Update(entt::registry& registry, float deltaTime) {
         // Rebuilt per entity because they carry the registry pointer; the function pointers
         // themselves are constant. (They could be built once for the pass - they hold nothing
         // that changes - and that is a measurement for the speed suite, not a requirement.)
-        const Blocks blocks = MakeBlocks(registry);
+        // The random block's binding: this world and this entity, on the stack for the call.
+        RandomBinding randomBinding{&registry, entity};
+        const Blocks blocks = MakeBlocks(registry, &randomBinding);
         ctx.input = &blocks.input;
         ctx.physics = &blocks.physics;
         ctx.animation = &blocks.animation;
@@ -1111,6 +1149,7 @@ void ScriptEngine::Update(entt::registry& registry, float deltaTime) {
         ctx.lookup = &blocks.lookup;
         ctx.events = &blocks.events;
         ctx.timeControl = &blocks.timeControl;
+        ctx.rng = &blocks.rng;
         // A transform-less entity is handed an identity one, so a script that
         // only touches the UI does not have to care.
         if (transform) {
