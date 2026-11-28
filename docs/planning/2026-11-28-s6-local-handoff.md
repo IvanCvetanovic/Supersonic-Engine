@@ -20,7 +20,7 @@ commits:
 
 | Commit | What |
 |---|---|
-| `@@S6-COMMIT@@` | the whole change: `GroupsComponent` (codec, hash, Inspector, undo), `EntityLookup`, `EventQueue` and its two calls in `SupersonicApp`'s tick, the script ABI **14.1** (`lookup` and `events` blocks, queued group changes, `ENTITY_DESTROYED`), the sample plugin's `EventEmitScript` and `EventListenScript`, `assets/scenes/SignalDemo.scene`, `test_lookup` and `test_events` (new), cases in `test_scriptabi`, `test_scripts`, `test_serialize`, `test_undo` and `test_determinism`, and the documents with the ledger entries |
+| `95c34cf` | the whole change: `GroupsComponent` (codec, hash, Inspector, undo), `EntityLookup`, `EventQueue` and its two calls in `SupersonicApp`'s tick, the script ABI **14.1** (`lookup` and `events` blocks, queued group changes, `ENTITY_DESTROYED`), the sample plugin's `EventEmitScript` and `EventListenScript`, `assets/scenes/SignalDemo.scene`, `test_lookup` and `test_events` (new), cases in `test_scriptabi`, `test_scripts`, `test_serialize`, `test_undo` and `test_determinism`, and the documents with the ledger entries |
 | the closing commit | the commit hash in the ledger headings, the card's as-built note, the tracker row, this file |
 
 Nothing has been pushed, no tag exists, no game has moved its pin, and no pull request is open. Like the
