@@ -16,6 +16,7 @@
 #include "core/MeshData.hpp"
 #include "core/ModelLoader.hpp"
 #include "core/Profiler.hpp"
+#include "renderer/BloomPass.hpp"
 #include "renderer/MeshRegistry.hpp"
 #include "renderer/PipelineCache.hpp"
 #include "renderer/TextureRegistry.hpp"
@@ -488,6 +489,33 @@ static void testADeferredDestroyWaitsForTheFrameItWasQueuedOn(DeviceFixture& f) 
     CHECK_MSG(ran == 3, "a flush runs what is still queued");
 }
 
+// The screen overlay's two pipelines (the picture's and the window's) are built from ScreenOverlayPipelineOptions with the
+// scene-set choice the DEVICE made, and the renderer throws when any pipeline disagrees with it. Here the overlay pipeline
+// is built both ways on this device: each answers the choice it was asked, and each layout builds (VulkanPipeline.cpp
+// throws when a layout disagrees with renderer/SceneLimits.hpp's constants). Nothing in a pipeline's layout depends on the
+// GPU, so this runs the same on every device; whether a GPU that allows only four storage buffers REFUSES the full set's
+// layout is the one thing it cannot say, and only such a device (a phone) can.
+static void testTheOverlayPipelineFollowsTheSceneSetTheDeviceChose(DeviceFixture& f) {
+    const bool chose = f.device->UsesCompactSceneSet();
+    const vk::RenderPass pass = BloomPass::MakeOverlayRenderPass(f.device->GetDevice());
+    for (const bool asked : {chose, !chose}) {
+        const std::string which = asked ? "the compact set" : "the full set";
+        std::unique_ptr<VulkanPipeline> pipeline;
+        try {
+            pipeline = std::make_unique<VulkanPipeline>(
+                f.device->GetDevice(), pass, "assets/shaders/screen_overlay_vert.spv",
+                "assets/shaders/screen_overlay_frag.spv", ScreenOverlayPipelineOptions(vk::PipelineCache{}, asked));
+        } catch (const std::exception& error) {
+            CHECK_MSG(false, "the overlay pipeline built with " + which + " threw: " + error.what());
+            continue;
+        }
+        CHECK_MSG(pipeline->UsesCompactSceneSet() == asked, "the pipeline answers the choice it was asked: " + which);
+        CHECK_MSG(static_cast<bool>(pipeline->GetPipeline()) && static_cast<bool>(pipeline->GetLayout()),
+                  "and was built with " + which);
+    }
+    f.device->GetDevice().destroyRenderPass(pass);
+}
+
 namespace {
 
 // SUPERSONIC_REQUIRE_DEVICE set to anything but "" or "0". getenv is what MSVC calls
@@ -556,6 +584,7 @@ int main() {
     testAHostVisibleMeshIsWrittenWithoutWaitingOnTheQueue(*fixture);
     testThePipelineCacheWritesAFileAndReadsItBack(*fixture);
     testADeferredDestroyWaitsForTheFrameItWasQueuedOn(*fixture);
+    testTheOverlayPipelineFollowsTheSceneSetTheDeviceChose(*fixture);
 
     // Everything above ran under whatever validation layers the build asked for
     // (SUPERSONIC_ENABLE_VALIDATION), whose callback only COUNTS errors - it is the
@@ -565,5 +594,5 @@ int main() {
               "the validation layers reported " + std::to_string(VulkanContext::ValidationErrorCount()) +
                   " error(s) during the suite");
 
-    return ::test::summary("test_device", 46);
+    return ::test::summary("test_device", 50);
 }

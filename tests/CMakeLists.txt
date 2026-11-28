@@ -143,7 +143,9 @@ set_tests_properties(
 # there is one: `xvfb-run -a ctest -R test_device` on a Linux machine with mesa-vulkan-drivers, plain ctest on a desktop.
 # The label lets `ctest -L device` pick it out, and `ctest -LE device` leave it.
 add_engine_test(test_device)
+# WORKING_DIRECTORY: the overlay pipeline test reads assets/shaders/screen_overlay_*.spv, which resolve against it.
 set_tests_properties(test_device PROPERTIES
+    WORKING_DIRECTORY "${SUPERSONIC_SRC}"
     SKIP_RETURN_CODE 77
     SKIP_REGULAR_EXPRESSION "SKIPPED: test_device needs a Vulkan device"
     LABELS device)

@@ -709,6 +709,11 @@ vec4 shadeSprite2D(vec2 uv, vec4 albedoTex) {
 // default) is the shader as it was.
 layout(constant_id = 0) const bool SPRITES_ONLY = false;
 
+// SCENE_SPRITES_COMPACT (frag_compact.spv, CMakeLists.txt): the same shader with the lit surface left out of the
+// text, so that it reads none of the clustered-light buffers (bindings 5 to 7) and builds against the compact scene
+// set of a GPU that allows few storage buffers (src/renderer/SceneLimits.hpp). A specialisation constant cannot do
+// that: a binding the code names counts as used whatever the constant says.
+
 void main() {
     // Every map on this material samples through the same transform. See
     // transformedUV above for why it is computed once rather than three times.
@@ -753,7 +758,11 @@ void main() {
     // not clamped here, so a value above 1.0 comes out above 1.0 and blooms.
     // That is not an oversight - it is Godot's `modulate` past white, which is
     // how this game flashes a unit that has been hit.
+#ifdef SCENE_SPRITES_COMPACT
+    {
+#else
     if (SPRITES_ONLY || (instances[fragInstance].flags & FLAG_UNLIT) != 0) {
+#endif
         // A 2D sprite gives the record's unused fields a meaning of their own,
         // so it leaves here rather than share the plain exit below.
         if ((instances[fragInstance].flags & FLAG_SPRITE2D) != 0) {
@@ -767,6 +776,7 @@ void main() {
         return;
     }
 
+#ifndef SCENE_SPRITES_COMPACT
     // The map MULTIPLIES the material's constants rather than replacing them.
     //
     // Replacing would make the two ways of authoring a surface exclusive: a
@@ -1038,4 +1048,5 @@ void main() {
     // For a premultiplied blend (MaterialComponent::BlendMode::Premultiplied).
     // Unset, which is every material that never chose it, this is not reached.
     if ((instances[fragInstance].flags & FLAG_PREMULTIPLIED) != 0) outColor.rgb *= outColor.a;
+#endif
 }

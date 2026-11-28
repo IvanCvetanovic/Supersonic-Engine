@@ -411,7 +411,7 @@ void testTheWindowPipelineBlendsAsImGuiDoes() {
         return known == constants.end() ? -1 : known->second;
     };
 
-    const VulkanPipelineOptions options = ScreenOverlayPipelineOptions(nullptr);
+    const VulkanPipelineOptions options = ScreenOverlayPipelineOptions(nullptr, false);
     const vk::PipelineColorBlendAttachmentState blend = ColorBlendFor(options);
     CHECK_MSG(imguiValue("blendEnable") == static_cast<int>(blend.blendEnable), "both blend");
     CHECK_MSG(imguiValue("srcColorBlendFactor") == static_cast<int>(blend.srcColorBlendFactor), "colour from the source's alpha");
@@ -429,6 +429,17 @@ void testTheWindowPipelineBlendsAsImGuiDoes() {
                   options.pushConstantSize == sizeof(ScreenOverlayPushConstants) &&
                   options.blendEquation == BlendEquation::Mix,
               "blended (Mix), no depth, no vertices, one sample, the quad's push block");
+
+    // And the scene-set choice rides in the options, with no default: a pipeline's layout includes set 0's, so an overlay
+    // built with the other choice than the scene pipelines asks the fragment stage for more storage buffers than the
+    // compact set exists to stay under, and nothing on a GPU that allows many would ever say so.
+    const VulkanPipelineOptions compact = ScreenOverlayPipelineOptions(nullptr, true);
+    CHECK_MSG(compact.compactSceneSet && !options.compactSceneSet, "the flag asked is the flag carried, both ways");
+    CHECK_MSG(compact.blendEnable == options.blendEnable && compact.depthWrite == options.depthWrite &&
+                  compact.cullMode == options.cullMode && compact.useVertexInput == options.useVertexInput &&
+                  compact.samples == options.samples && compact.pushConstantSize == options.pushConstantSize &&
+                  compact.blendEquation == options.blendEquation,
+              "and nothing else differs between the two");
 }
 
 } // namespace

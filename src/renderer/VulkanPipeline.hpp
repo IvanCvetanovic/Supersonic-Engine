@@ -396,6 +396,10 @@ struct VulkanPipelineOptions {
     // which the driver then compiles without the rest. A lit mesh drawn through it would come out unlit. Last, so that no positional
     // initialiser of this struct written before it existed changes meaning.
     bool spritesOnly{false};
+
+    // Build the compact scene set (renderer/SceneLimits.hpp): without the clustered-light bindings 5 to 7. Every pipeline
+    // that binds the scene set must be built the same way, or their layouts are not compatible.
+    bool compactSceneSet{false};
 };
 
 // The colour attachment's blend state the options above ask for.
@@ -408,7 +412,12 @@ vk::PipelineColorBlendAttachmentState ColorBlendFor(const VulkanPipelineOptions&
 // The screen overlay's pipeline (core/ScreenOverlay.hpp): no vertex input, blended (Mix), no depth, one sample. One
 // function for both of its pipelines - the one that draws into the picture and the one that draws on the window - so
 // they cannot drift apart, and out here so a suite can read its blend without a device.
-VulkanPipelineOptions ScreenOverlayPipelineOptions(vk::PipelineCache cache);
+//
+// compactSceneSet has no default on purpose: the pipeline's layout includes the scene set's layout (a pipeline that
+// binds nothing from set 0 is still built with it), so an overlay built with the other choice than the scene
+// pipelines is a layout asking more storage buffers than the compact set exists to stay under, and the one thing
+// that stops a caller forgetting is a compile error.
+VulkanPipelineOptions ScreenOverlayPipelineOptions(vk::PipelineCache cache, bool compactSceneSet);
 
 class VulkanPipeline {
 public:
@@ -424,6 +433,10 @@ public:
 
     vk::Pipeline GetPipeline() const { return m_graphicsPipeline; }
     vk::PipelineLayout GetLayout() const { return m_pipelineLayout; }
+
+    // Whether this pipeline was built with the compact scene set (renderer/SceneLimits.hpp): the choice it was ASKED,
+    // so the renderer can check every pipeline against the device's choice (VulkanRenderer::requireDeviceSceneSet).
+    bool UsesCompactSceneSet() const { return m_compactSceneSet; }
 
     // Set 0: per-frame scene data (UBO). Set 1: per-material texture.
     // Splitting these is what allows each entity to carry its own texture
@@ -505,13 +518,14 @@ public:
     static constexpr uint32_t kGlossBinding = 4;
 
 private:
-    void createDescriptorSetLayout();
+    void createDescriptorSetLayout(bool compact);
     vk::ShaderModule createShaderModule(const std::vector<char>& code);
     static std::vector<char> readFile(const std::string& filename);
 
     void destroy() noexcept;
 
     vk::Device m_device{nullptr};
+    bool m_compactSceneSet{false};
     vk::DescriptorSetLayout m_sceneSetLayout{nullptr};
     vk::DescriptorSetLayout m_materialSetLayout{nullptr};
     vk::PipelineLayout m_pipelineLayout{nullptr};

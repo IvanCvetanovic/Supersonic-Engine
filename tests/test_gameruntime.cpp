@@ -20,6 +20,8 @@
 #include "core/Input.hpp"
 #include "core/Log.hpp"
 #include "core/WindowControl.hpp"
+#include "renderer/DeviceChoice.hpp"
+#include "renderer/SceneLimits.hpp"
 #include "platform/ExecutablePath.hpp"
 
 #include <algorithm>
@@ -2995,12 +2997,11 @@ static void testThePerfAndWatcherFieldsAreOffByDefaultAndNeverInTheManifestText(
     CHECK_MSG(!reparsed.perfOverlay && reparsed.perfLogSeconds == 0.0f && reparsed.assetWatching, "nor reads them back");
 }
 
-static void testTheVulkanMinimumIsOneTwoByDefaultAndClampedIntoOneToTwo() {
+static void testTheVulkanMinimumIsOneTwoByDefaultAndClampedIntoZeroToTwo() {
     // Off the shelf the engine takes a Vulkan 1.2 GPU and nothing less: a game
     // that never heard of the setting behaves as it always did. A game that says
-    // 1 gets 1.1 GPUs too, and a number outside 1 to 2 is clamped rather than
-    // trusted (1.0 lacks the core functions the allocator binds; nothing asks
-    // for 1.3). Never in the manifest's text.
+    // 1 gets 1.1 GPUs too and 0 any Vulkan GPU, and a number above 2 is clamped
+    // rather than trusted (nothing asks for 1.3). Never in the manifest's text.
     const GameManifest plain;
     CHECK_EQ(plain.minimumVulkanMinor, 2u);
     CHECK_EQ(GameRuntime::ResolveVulkanMinor(plain), 2u);
@@ -3008,22 +3009,15 @@ static void testTheVulkanMinimumIsOneTwoByDefaultAndClampedIntoOneToTwo() {
     wants11.minimumVulkanMinor = 1;
     CHECK_EQ(GameRuntime::ResolveVulkanMinor(wants11), 1u);
     wants11.minimumVulkanMinor = 0;
-    CHECK_EQ(GameRuntime::ResolveVulkanMinor(wants11), 1u);
+    CHECK_EQ(GameRuntime::ResolveVulkanMinor(wants11), 0u);
     wants11.minimumVulkanMinor = 3;
     CHECK_EQ(GameRuntime::ResolveVulkanMinor(wants11), 2u);
     wants11.minimumVulkanMinor = 4000000000u;
     CHECK_EQ(GameRuntime::ResolveVulkanMinor(wants11), 2u);
 
-    // The allocator is told the device's own minor, capped at 2: a 1.2 or newer device gets what it always
-    // got, a 1.1 device its own.
-    CHECK_EQ(GameRuntime::AllocatorVulkanMinor(1), 1u);
-    CHECK_EQ(GameRuntime::AllocatorVulkanMinor(2), 2u);
-    CHECK_EQ(GameRuntime::AllocatorVulkanMinor(3), 2u);
-    CHECK_EQ(GameRuntime::AllocatorVulkanMinor(4), 2u);
-
     GameManifest one;
     one.isGame = true;
-    one.minimumVulkanMinor = 1;
+    one.minimumVulkanMinor = 0;
     GameManifest two = one;
     two.minimumVulkanMinor = 2;
     CHECK_MSG(GameRuntime::Serialize(one) == GameRuntime::Serialize(two), "the manifest's text must not carry it");
@@ -3066,6 +3060,109 @@ static void testTheOverlayPlacementIsThePictureByDefaultAndNeverInTheManifestsTe
     for (double t = 0.0; t < 1.5; t += sample.frameSeconds) overlay.Observe(sample, environment);
     CHECK_MSG(overlay.BuildReport(environment).find("Mailbox, hud window") != std::string::npos,
               "and it ends with the window path once the overlay is drawn there");
+}
+
+static void testTheInstanceAsksForOneZeroOnlyOfASystemThatSpeaksNothingElse() {
+    // A Vulkan 1.0 loader (Android 8's) refuses an instance asking for anything
+    // above 1.0; every later one accepts any version, and is asked for 1.2 as
+    // the engine always asked.
+    CHECK_EQ(GameRuntime::InstanceVulkanMinor(1, 0), 0u);
+    CHECK_EQ(GameRuntime::InstanceVulkanMinor(1, 1), 2u);
+    CHECK_EQ(GameRuntime::InstanceVulkanMinor(1, 2), 2u);
+    CHECK_EQ(GameRuntime::InstanceVulkanMinor(1, 3), 2u);
+    CHECK_EQ(GameRuntime::InstanceVulkanMinor(1, 4), 2u);
+    CHECK_EQ(GameRuntime::InstanceVulkanMinor(2, 0), 2u);
+
+    // The allocator is told the lower of what the GPU reports and what the
+    // instance was asked for, capped at 2: a 1.2 or newer GPU behind a 1.2
+    // instance gets what it always got; behind a 1.0 instance nothing above 1.0
+    // may be used, whatever the GPU says.
+    CHECK_EQ(GameRuntime::AllocatorVulkanMinor(0, 2), 0u);
+    CHECK_EQ(GameRuntime::AllocatorVulkanMinor(1, 2), 1u);
+    CHECK_EQ(GameRuntime::AllocatorVulkanMinor(2, 2), 2u);
+    CHECK_EQ(GameRuntime::AllocatorVulkanMinor(3, 2), 2u);
+    CHECK_EQ(GameRuntime::AllocatorVulkanMinor(4, 2), 2u);
+    CHECK_EQ(GameRuntime::AllocatorVulkanMinor(1, 0), 0u);
+    CHECK_EQ(GameRuntime::AllocatorVulkanMinor(3, 0), 0u);
+    CHECK_EQ(GameRuntime::AllocatorVulkanMinor(0, 0), 0u);
+}
+
+static void testTheSceneLimitsAreNamedWhenShort() {
+    // The scene layout asks the fragment stage for 7 storage buffers and 8
+    // combined output resources; Vulkan guarantees 4 of each. Exactly enough
+    // passes, one short is said in words that name the limit.
+    CHECK_EQ(Supersonic::kSceneFragmentStorageBuffers, 7u);
+    CHECK_EQ(Supersonic::kSceneFragmentOutputResources, 8u);
+    CHECK_MSG(Supersonic::SceneLimitShortfall(7, 8).empty(), "exactly enough");
+    CHECK_MSG(Supersonic::SceneLimitShortfall(35, 64).empty(), "more than enough");
+    CHECK(Supersonic::SceneLimitShortfall(6, 64) == "allows 6 storage buffers in a shader stage, the game needs 7");
+    CHECK(Supersonic::SceneLimitShortfall(4, 4) == "allows 4 storage buffers in a shader stage, the game needs 7");
+    CHECK(Supersonic::SceneLimitShortfall(7, 7) == "allows 7 fragment output resources, the game needs 8");
+    // The compact set asks 4 and 5.
+    CHECK_EQ(Supersonic::kCompactFragmentStorageBuffers, 4u);
+    CHECK_EQ(Supersonic::kCompactFragmentOutputResources, 5u);
+    CHECK(Supersonic::SceneLimitShortfall(4, 5, true).empty());
+    CHECK(Supersonic::SceneLimitShortfall(3, 64, true) == "allows 3 storage buffers in a shader stage, the game needs 4");
+    CHECK(Supersonic::SceneLimitShortfall(4, 4, true) == "allows 4 fragment output resources, the game needs 5");
+}
+
+static void testTheGpuChosenAmongSeveral() {
+    using Supersonic::ChooseDevice;
+    using Supersonic::DeviceCandidate;
+    // {suitable, discrete, reports 1.2 or newer, software}
+    CHECK_EQ(ChooseDevice({}), -1);
+    CHECK_EQ(ChooseDevice({{false, true, true}}), -1);
+    // As the engine always chose among 1.2 GPUs: the first discrete one, else the first.
+    CHECK_EQ(ChooseDevice({{true, false, true}, {true, true, true}, {true, true, true}}), 1);
+    CHECK_EQ(ChooseDevice({{true, false, true}, {true, false, true}}), 0);
+    // A game that takes older GPUs keeps a laptop's 1.2 integrated GPU over an old discrete one...
+    CHECK_EQ(ChooseDevice({{true, true, false}, {true, false, true}}), 1);
+    // ...and uses an old one where nothing newer is suitable, discrete first.
+    CHECK_EQ(ChooseDevice({{true, false, false}, {true, true, false}}), 1);
+    CHECK_EQ(ChooseDevice({{false, true, true}, {true, false, false}}), 1);
+    // A software rasteriser comes after any real GPU, however new; alone, it is taken.
+    CHECK_EQ(ChooseDevice({{true, false, true, true}, {true, false, false, false}}), 1);
+    CHECK_EQ(ChooseDevice({{true, false, true, true}}), 0);
+}
+
+static void testTheSceneSetAGpuGets() {
+    using Supersonic::ChooseSceneSet;
+    using Supersonic::SceneSet;
+    // Arguments: storage buffers, combined outputs, compact allowed, below 1.1, compact asked.
+    // A GPU that covers the full set gets it, whatever the game allows and whatever its version.
+    for (const bool allowed : {false, true}) {
+        for (const bool old : {false, true}) {
+            CHECK(ChooseSceneSet(35, 64, allowed, old, false).set == SceneSet::Full);
+            CHECK(ChooseSceneSet(7, 8, allowed, old, false).set == SceneSet::Full);
+        }
+    }
+    // Short of it (an old Mali or Adreno: 4 and 12 or 72): the compact set where the game allows, on any version.
+    for (const bool old : {false, true}) {
+        CHECK(ChooseSceneSet(4, 12, true, old, false).set == SceneSet::Compact);
+        CHECK(ChooseSceneSet(6, 8, true, old, false).set == SceneSet::Compact);
+    }
+    // Where the game does not allow it: a 1.0 GPU is refused with the full set's reason, a newer one keeps the full set, as before.
+    const auto refused = ChooseSceneSet(4, 12, false, true, false);
+    CHECK(refused.set == SceneSet::Refused);
+    CHECK(refused.shortfall == "allows 4 storage buffers in a shader stage, the game needs 7");
+    const auto kept = ChooseSceneSet(4, 12, false, false, false);
+    CHECK(kept.set == SceneSet::Full);
+    CHECK_MSG(!kept.shortfall.empty(), "and says why it is short");
+    // Short of the compact set too: refused below 1.1 with the compact set's reason, kept as before from 1.1.
+    const auto tiny = ChooseSceneSet(4, 4, true, true, false);
+    CHECK(tiny.set == SceneSet::Refused);
+    CHECK(tiny.shortfall == "allows 4 fragment output resources, the game needs 5");
+    CHECK(ChooseSceneSet(4, 4, true, false, false).set == SceneSet::Full);
+    // Asked on a GPU that needs none: the compact set where it covers it.
+    CHECK(ChooseSceneSet(35, 64, false, false, true).set == SceneSet::Compact);
+    CHECK(ChooseSceneSet(3, 64, true, false, true).set == SceneSet::Full);
+
+    const GameManifest plain;
+    CHECK_MSG(!plain.compactSceneForOldGpus, "off unless a game says every draw of its is unlit");
+    GameManifest one;
+    one.isGame = true;
+    one.compactSceneForOldGpus = true;
+    CHECK_MSG(!GameRuntime::Parse(GameRuntime::Serialize(one)).compactSceneForOldGpus, "never in the manifest's text");
 }
 
 static std::string ReadWhole(const std::filesystem::path& path) {
@@ -3435,7 +3532,11 @@ static void runTests() {
     testThePerfAndWatcherFieldsAreOffByDefaultAndNeverInTheManifestText();
     testTheSceneSampleCapIsOffByDefaultAndClampedToOneTwoOrFour();
     testTheShadowMapResolutionIsOffByDefaultClampedAndNeverInTheManifestText();
-    testTheVulkanMinimumIsOneTwoByDefaultAndClampedIntoOneToTwo();
+    testTheVulkanMinimumIsOneTwoByDefaultAndClampedIntoZeroToTwo();
+    testTheInstanceAsksForOneZeroOnlyOfASystemThatSpeaksNothingElse();
+    testTheSceneLimitsAreNamedWhenShort();
+    testTheGpuChosenAmongSeveral();
+    testTheSceneSetAGpuGets();
     testTheOverlayPlacementIsThePictureByDefaultAndNeverInTheManifestsText();
     testTheFileLogCarriesElapsedTimeOnlyWhenAsked();
     testHidingTheCursorIsTheSameRequestInputArbitrates();

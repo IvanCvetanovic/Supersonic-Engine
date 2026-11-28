@@ -741,6 +741,8 @@ set(SHADER_DIR "${CMAKE_CURRENT_SOURCE_DIR}/assets/shaders")
 set(SHADER_JOBS
     "shader.vert=vert.spv"
     "shader.frag=frag.spv"
+    # The scene fragment shader without the lit surface, for the compact scene set (src/renderer/SceneLimits.hpp).
+    "shader.frag=frag_compact.spv=-DSCENE_SPRITES_COMPACT"
     "world_shape.vert=world_shape_vert.spv"
     "world_shape.frag=world_shape_frag.spv"
     "grid.vert=grid_vert.spv"
@@ -771,13 +773,18 @@ if (GLSL_COMPILER)
         string(REPLACE "=" ";" _pair "${job}")
         list(GET _pair 0 _src)
         list(GET _pair 1 _out)
+        set(_defines "")
+        list(LENGTH _pair _fields)
+        if (_fields GREATER 2)
+            list(GET _pair 2 _defines)
+        endif()
         set(_srcPath "${SHADER_DIR}/${_src}")
         set(_outPath "${SHADER_DIR}/${_out}")
 
         if (_glslName STREQUAL "glslc")
-            set(_cmd "${GLSL_COMPILER}" "${_srcPath}" -o "${_outPath}")
+            set(_cmd "${GLSL_COMPILER}" ${_defines} "${_srcPath}" -o "${_outPath}")
         else()
-            set(_cmd "${GLSL_COMPILER}" -V "${_srcPath}" -o "${_outPath}")
+            set(_cmd "${GLSL_COMPILER}" -V ${_defines} "${_srcPath}" -o "${_outPath}")
         endif()
 
         add_custom_command(

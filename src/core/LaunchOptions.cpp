@@ -87,6 +87,10 @@ const char* LaunchOptions::Usage() {
            "  --windowed      open in a window, even if the manifest says fullscreen\n"
            "  --hidden        never show the window or take focus, and read no live\n"
            "                  mouse or pad; captures run as usual. Pair it with --frames\n"
+           "  --vulkan-1-0    ask Vulkan for 1.0 only, as a system that speaks nothing\n"
+           "                  newer would (for testing that path)\n"
+           "  --compact-scene draw with the compact scene set of a GPU that allows few\n"
+           "                  storage buffers (for testing it: no lit surface, no sky)\n"
            "  --import-assets give every asset under assets/ a stable identity,\n"
            "                  writing a .meta beside each, then exit\n"
            "  --help          print this message\n";
@@ -176,6 +180,10 @@ LaunchOptions LaunchOptions::Parse(int argc, const char* const* argv) {
             options.windowed = true;
         } else if (arg == "--hidden") {
             options.hidden = true;
+        } else if (arg == "--vulkan-1-0") {
+            options.vulkanOneZero = true;
+        } else if (arg == "--compact-scene") {
+            options.compactScene = true;
         } else if (arg == "--import-assets") {
             options.importAssets = true;
         } else if (arg == "--screenshot") {

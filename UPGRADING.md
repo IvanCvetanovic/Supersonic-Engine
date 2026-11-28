@@ -83,6 +83,124 @@ say so in a line; what it does not get is the work of an entry, a migrator or a
 
 ## Unreleased
 
-Nothing is recorded yet. The ledger starts with the first change made under the
-policy above; anything earlier is in `git log` and in
-[docs/planning/](docs/planning/README.md).
+The ledger starts here. Anything earlier than the two entries below is in `git log` and in
+[docs/planning/](docs/planning/README.md). The two entries are the two engine lines joining, and each is
+written for the game that was on the other line: a game on `main` (Penumbra) reads the first, a game on
+`friction-fixed-tangent` (Magic Portals) reads the second. Their headings are the commit ranges they
+cover, not the merge commit, because a commit cannot name its own hash; the follow-up commit that records
+the pin move and the verification moves them under that hash (rule 5).
+
+### The friction line joins main    a2f4873..1fc77be (1700e93 e709342 6167229 21e14b6 6048936 5d3fa31 1fc77be)    20 and 27 November 2026
+Level:      Behaviour, Compile, Build
+Changed:    Physics, every scene with rigid bodies, no switch: contact friction acts along two tangent axes
+            fixed for the step with signed accumulators, so a box at rest stays at rest at every friction
+            (before, at a combined friction of 0.4 to 0.6 it was walked sideways at 5.7 to 8.8 units a second,
+            awake); a resting body no longer holds a neighbour awake, so stacks sleep (a new runtime field,
+            `RigidBodyComponent::stirringAtStepStart`, not saved and not hashed); a bounce happens at the touch
+            and not across a gap, and an approach slower than max(0.1, 2 x |g| x dt) metres a second is not a
+            bounce. `StateHash` values for scenes with bodies in contact move (`kCanonical` in
+            `tests/test_determinism.cpp` went from 6794834318059694172 to 9336017844395371136), and so does the
+            picture of any scene whose bodies touch (the engine's `MainScene` at 120 frames).
+            Vulkan: `minimumVulkanMinor` may be 0; the instance asks for 1.0 only of a loader that speaks nothing
+            newer (before, 1.2 always, a failed start there); the GPU is chosen hardware before software, then
+            1.2 or newer, then discrete (before, the first discrete one, else the first), so a machine with
+            several GPUs can run on a different one; the ImGui backend is told the instance's version; an
+            opt-in compact scene set for GPUs that allow few storage buffers
+            (`GameManifest::compactSceneForOldGpus`, default false, and `--compact-scene`, `--vulkan-1-0`);
+            both screen-overlay pipelines are built with the device's scene-set choice; a new blob,
+            `assets/shaders/frag_compact.spv`; `SHADER_JOBS` accepts a third `=-DNAME` field.
+            Compile: `GameRuntime::AllocatorVulkanMinor` takes two arguments, `VulkanDevice`'s constructor takes
+            the instance's version, `ScreenOverlayPipelineOptions` takes a required second parameter.
+Affects:    Penumbra (pin 1a05128): physics, no use found: `game/`, `tests/` and `CMakeLists.txt` were searched
+            for `PhysicsSystem`, `RigidBodyComponent`, `PhysicsMaterial`, `PhysicsSettings`, the collider
+            components, `ConvexHull`, `JointComponent`, `stableContactOrder`, `sortedContactExits`, `isSleeping`,
+            `ContactTracker`, `Raycast`, `OverlapSphere`, `IsGrounded`, `StateHash` and `InputRecording`
+            (nothing; its own Eth layer does the game's collision). Vulkan: `game/main.cpp:759` sets
+            `minimumVulkanMinor` to 1 (mobile) or 2, which resolves the same either way; it uses no
+            `VulkanDevice`, `VulkanPipeline`, `ScreenOverlayPipelineOptions`, `AllocatorVulkanMinor` or
+            `SceneLimits`. The window overlay is used today: `game/main.cpp:822-824` sets
+            `Placement::WindowWhenScaled` in a mobile build and `--hud-res picture|scaled|window` selects it on a
+            desktop, and its pipeline is built through the function this change touches. Penumbra does not opt
+            into the compact set (`compactSceneForOldGpus` is false), so the new flag is false for it and its
+            overlay is built as before. A player with several GPUs may now run on a different one. Packaging:
+            `tools/make_release.py`, `tools/apple/make_app.sh` and `tools/build_linux.sh` copy every `.spv`, so
+            a download gains `frag_compact.spv` (30,508 bytes). Magic Portals (pin 1fc77be): already on this
+            line.
+To do:      Penumbra: `git -C engine fetch`, check out the merge commit, `git add engine` in a commit of its own;
+            rebuild; run `build/tests/test_pn_all.exe` once. No source edit. Optional and separate: set
+            `minimumVulkanMinor` 0 and `compactSceneForOldGpus` true as Magic Portals does
+            (`game/main.cpp:1240-1243`), after a run on an old phone.
+Fallout:    Engine: the pins of `test_determinism` and the tests of `test_physics` are the friction branch's,
+            already re-recorded; no further engine golden is expected to move if the checks hold, and `MainScene`
+            at 120 frames differs from its 1a05128 picture by design (two bodies land and bounce there) and
+            equals 1fc77be's. Penumbra: none expected; `test_pn_all` verdicts and check counts equal at both
+            pins (`test_pn_render_hud` was red on the owner's PC before any engine change; a different count
+            after the move is a finding, the same count is not); on a machine with several GPUs a changed GPU
+            choice changes pictures and is not a finding. Magic Portals: none expected.
+Migrator:   none
+Switch:     Physics has none: pin at or before 1a05128 for the old solver. The compact set, the 1.0 floor and
+            the two command-line flags are opt-in. Device order and the instance version have no switch.
+Verified:   not run (this entry is written before the merge is verified; the follow-up commit fills it in).
+
+### The improvements branch joins the friction line    a2f4873..1a05128 (37 commits)    4 to 17 November 2026
+Level:      Behaviour, Build
+Changed:    Simulation: bit for bit for finite input by the commits' own claims, and measured so on `main` alone
+            (the 11 November local run: 91 of 91 Magic Portals suites identical). The one default that can
+            change a result: a joint whose effective-mass determinant was under the old absolute floor now
+            solves instead of doing nothing, which is the 3x3 case (a body over about 464 kg hung from the
+            world, `Joints.cpp:20-27,141-151`) and the 2x2 angular case (a determinant under 1e-8, so a body
+            turning with an inertia above roughly 1e4 kg m2, `Joints.cpp:154-163`; derived from the constants,
+            not run).
+            Opt-in, default off: `PhysicsSettings::stableContactOrder` and `sortedContactExits` (scene keys
+            `StableContactOrder` and `SortedContactExits`, written only when on),
+            `StateHash::RegisterExtendedCoverage`, `ScreenOverlay::Placement`, `MeshResidency::HostVisible`,
+            `RenderScaleControl::RequestCapped` and `NoteScene`, `DynamicResolution` tiers and scene memory.
+            The dynamic-resolution controller itself was rewritten and is claimed to behave byte for byte as
+            before for a game that sets none of the new fields.
+            On paths that already failed: JSON accepts a UTF-8 BOM and reads numbers in the C locale; Play,
+            Stop and undo snapshots are written at nine digits (scene files keep six); a prefab or material
+            from a newer build is refused; the material writer and the component writers hold the
+            finite-number guard and the classic locale.
+            Build and tests: `SUPERSONIC_PRECOMPILE_HEADERS` is ON (PRIVATE to `SupersonicCore`, so the first
+            build after the pin move recompiles the engine), `SUPERSONIC_BUILD_BENCHMARKS` is OFF, `LICENSE` is
+            the MIT text (it was MIT No Attribution, until 15 November), `THIRD_PARTY_LICENSES.md` lists a
+            tinygltf patch, and a suite that uses the engine's `TEST_MAIN` calls `test::noModalDialogs()`
+            (MSVC: a CRT assertion ends the process with exit code 3, no dialog). A suite with its own `main`
+            or its own copy of the macro gets nothing from this.
+Affects:    Magic Portals (pin 1fc77be): `PhysicsSettings` is default-constructed and only gravity is set
+            (`game/sim/Game.cpp:230-240`, `game/spike/main.cpp:175-177`), so the two new fields stay off;
+            `ConvexHullCache` is used directly with an unchanged `Get('', path)`
+            (`tests/test_mp_geometry.cpp:75,97`, `tests/test_mp_levels.cpp:421`); hinge and loose-body masses
+            are density times area with densities at most 1.0 (`game/data/materials.json`,
+            `LevelBuilder.cpp:62`, `MassOf` :346; a seesaw is about 3 kg), far below both thresholds of the
+            joint change; `Json` gains BOM and locale tolerance only; `tools/package/test_vulkan_wiring.py`,
+            `tools/ci/test_notice.py` and `NOTICE.md` read the engine tree. Dynamic resolution: Magic Portals'
+            phone profile turns it on and sets `relaxed_rise`, `min_target_height` and `emergency_below_fps`
+            (`game/main.cpp:1228-1236`, `game/data/engine.json:115-141`), which is the controller `main`
+            rewrote; the claim that nothing changes rests on the commit messages and the stand-in-device tests
+            in `test_gameruntime`, not on any run with a phone. `TEST_MAIN`: Magic Portals does not use the
+            engine's; its suites use its own `MP_TEST_MAIN`, a hand copy (`tests/MpSuite.hpp:49-54`), and
+            `noModalDialogs` is called nowhere in `game/` or `tests/`, so for it the pin move changes nothing
+            and a CRT assertion in `test_mp` still opens a dialog under MSVC Debug. Penumbra (pin 1a05128):
+            already on this line; it uses `RenderScaleControl::NoteScene` (`PenumbraLayer.cpp:1271`) and
+            `MeshResidency::HostVisible` (`render/ShadowRenderer.cpp:280`), which exist only here. Three of its
+            17 suites use `TEST_MAIN` through `supersonic_add_test` (`test_pn_render_input`,
+            `test_pn_render_pause`, `test_pn_render_touch`) and gain `noModalDialogs`.
+            Data: none; neither game uses `SceneSerializer`, `PrefabSerializer`, `MaterialLibrary`,
+            `SceneManager`, `AssetVersion`, `ScriptPluginApi` or `HotReload`.
+To do:      Magic Portals: move the pin and rebuild (the configure re-runs by itself,
+            `game/CMakeLists.txt:134-141`); no source edit; run the Python suites in `tools/ci` and
+            `tools/package`, because they read the engine tree. Optional, the game's own decision and a
+            separate commit: call `::test::noModalDialogs()` at the top of `main` in `tests/test_mp.cpp` so a
+            CRT assertion ends a suite with exit code 3 instead of a dialog. Later, and also the game's own
+            decision: turning `stableContactOrder` on re-records every baseline that holds a large hull
+            manifold, so it is not part of this move.
+Fallout:    Magic Portals: none expected; the routes, `test_mp_timebase` (132 of 138 loose bodies asleep at
+            tick 420), the gold routes, `classic_hud.json`, `menu_screens.json` and the f420 sweep stay as
+            they are, and if any moves it is bisected and reported, never re-recorded. Dynamic resolution: no
+            desktop capture can show a change (the engine builds no controller for a capture, a `--fixed-step`
+            run, a replay or a recording), so the phone profile's behaviour needs a phone run.
+Migrator:   none
+Switch:     Every new feature is opt-in or off. Precompiled headers: `-DSUPERSONIC_PRECOMPILE_HEADERS=OFF`.
+            The hardening fixes have no switch.
+Verified:   not run (this entry is written before the merge is verified; the follow-up commit fills it in).

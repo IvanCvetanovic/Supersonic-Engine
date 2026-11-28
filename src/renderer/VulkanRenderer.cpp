@@ -444,17 +444,24 @@ void VulkanRenderer::createGraphicsPipeline() {
         m_pipelineCache = std::make_unique<PipelineCache>(m_deviceRef, "cache/pipeline_cache.bin");
     }
 
+    // The compact scene set of a GPU that allows few storage buffers (renderer/SceneLimits.hpp): every pipeline that
+    // binds the scene set is built with it, the scene pipelines from the shader without the lit surface, and no sky.
+    const bool compact = m_deviceRef.UsesCompactSceneSet();
+    const char* const sceneFragment = compact ? "assets/shaders/frag_compact.spv" : "assets/shaders/frag.spv";
+
     VulkanPipeline::Options sceneOptions{};
     sceneOptions.cache = m_pipelineCache->Get();
     sceneOptions.samples = m_offscreenSamples;
-    sceneOptions.spritesOnly = m_spritesOnlyScene;
+    sceneOptions.spritesOnly = m_spritesOnlyScene || compact;
+    sceneOptions.compactSceneSet = compact;
 
     m_pipeline = std::make_unique<VulkanPipeline>(
         m_deviceRef.GetDevice(),
         m_offscreenRenderPass,
         "assets/shaders/vert.spv",
-        "assets/shaders/frag.spv",
+        sceneFragment,
         sceneOptions);
+    requireDeviceSceneSet(*m_pipeline, "scene");
     pumpStartup();
 
     // The same shaders, blended, for anything a material marks transparent.
@@ -474,8 +481,9 @@ void VulkanRenderer::createGraphicsPipeline() {
         m_deviceRef.GetDevice(),
         m_offscreenRenderPass,
         "assets/shaders/vert.spv",
-        "assets/shaders/frag.spv",
+        sceneFragment,
         blendOptions);
+    requireDeviceSceneSet(*m_transparentPipeline, "transparent");
     pumpStartup();
 
     // The blended pipeline once more, adding instead of mixing. Everything else
@@ -487,8 +495,9 @@ void VulkanRenderer::createGraphicsPipeline() {
         m_deviceRef.GetDevice(),
         m_offscreenRenderPass,
         "assets/shaders/vert.spv",
-        "assets/shaders/frag.spv",
+        sceneFragment,
         additiveOptions);
+    requireDeviceSceneSet(*m_additivePipeline, "additive");
     pumpStartup();
 
     // And once more for a colour the shader has already multiplied by its
@@ -502,8 +511,9 @@ void VulkanRenderer::createGraphicsPipeline() {
         m_deviceRef.GetDevice(),
         m_offscreenRenderPass,
         "assets/shaders/vert.spv",
-        "assets/shaders/frag.spv",
+        sceneFragment,
         premultipliedOptions);
+    requireDeviceSceneSet(*m_premultipliedPipeline, "premultiplied");
     pumpStartup();
 
     // Sky. No vertex input - the triangle comes from gl_VertexIndex - and no
@@ -518,13 +528,18 @@ void VulkanRenderer::createGraphicsPipeline() {
     skyOptions.depthWrite = false;
     skyOptions.cullMode = vk::CullModeFlagBits::eNone;
 
-    m_skyPipeline = std::make_unique<VulkanPipeline>(
-        m_deviceRef.GetDevice(),
-        m_offscreenRenderPass,
-        "assets/shaders/sky_vert.spv",
-        "assets/shaders/sky_frag.spv",
-        skyOptions);
-    pumpStartup();
+    // None under the compact set: sky.frag reads the first light, a binding that set leaves out.
+    m_skyPipeline.reset();
+    if (!compact) {
+        m_skyPipeline = std::make_unique<VulkanPipeline>(
+            m_deviceRef.GetDevice(),
+            m_offscreenRenderPass,
+            "assets/shaders/sky_vert.spv",
+            "assets/shaders/sky_frag.spv",
+            skyOptions);
+        requireDeviceSceneSet(*m_skyPipeline, "sky");
+        pumpStartup();
+    }
 
     // Infinite ground grid: a full-screen triangle pair with no vertex input,
     // alpha blended, writing depth so scene geometry occludes it.
@@ -535,6 +550,7 @@ void VulkanRenderer::createGraphicsPipeline() {
     gridOptions.useVertexInput = false;
     gridOptions.cache = m_pipelineCache->Get();
     gridOptions.samples = m_offscreenSamples;
+    gridOptions.compactSceneSet = compact;
 
     m_gridPipeline = std::make_unique<VulkanPipeline>(
         m_deviceRef.GetDevice(),
@@ -542,11 +558,13 @@ void VulkanRenderer::createGraphicsPipeline() {
         "assets/shaders/grid_vert.spv",
         "assets/shaders/grid_frag.spv",
         gridOptions);
+    requireDeviceSceneSet(*m_gridPipeline, "grid");
     pumpStartup();
 
     // Depth-only pass from the light. No colour attachment, and depth bias to
     // stop surfaces shadowing themselves.
     VulkanPipeline::Options shadowOptions{};
+    shadowOptions.compactSceneSet = compact;
     shadowOptions.colorAttachmentCount = 0;
     shadowOptions.depthBias = true;
     // Front-face culling during the depth pass pushes acne to back faces, which
@@ -580,6 +598,7 @@ void VulkanRenderer::createGraphicsPipeline() {
         "assets/shaders/shadow_vert.spv",
         "assets/shaders/shadow_frag.spv",
         shadowOptions);
+    requireDeviceSceneSet(*m_shadowPipeline, "shadow");
     pumpStartup();
 
     // The same pass for surfaces that are mostly holes, differing in the two
@@ -605,6 +624,7 @@ void VulkanRenderer::createGraphicsPipeline() {
         "assets/shaders/shadow_vert.spv",
         "assets/shaders/shadow_cutout_frag.spv",
         cutoutOptions);
+    requireDeviceSceneSet(*m_shadowCutoutPipeline, "shadow cutout");
     pumpStartup();
 
     // Persist whatever the driver just compiled, so the next launch starts warm.
@@ -633,6 +653,7 @@ void VulkanRenderer::createGraphicsPipeline() {
         };
 
         VulkanPipeline::Options shapeOptions{};
+        shapeOptions.compactSceneSet = compact;
         shapeOptions.blendEnable = true;
         shapeOptions.depthWrite = false;
         shapeOptions.cullMode = vk::CullModeFlagBits::eNone;
@@ -650,6 +671,7 @@ void VulkanRenderer::createGraphicsPipeline() {
             "assets/shaders/world_shape_vert.spv",
             "assets/shaders/world_shape_frag.spv",
             shapeOptions);
+        requireDeviceSceneSet(*m_worldShapePipeline, "world shape");
         pumpStartup();
     }
 
@@ -666,6 +688,7 @@ void VulkanRenderer::createGraphicsPipeline() {
             "assets/shaders/screen_overlay_vert.spv",
             "assets/shaders/screen_overlay_frag.spv",
             screenOverlayOptions());
+        requireDeviceSceneSet(*m_screenOverlayPipeline, "screen overlay");
         pumpStartup();
     }
 
@@ -676,7 +699,15 @@ void VulkanRenderer::createGraphicsPipeline() {
 }
 
 VulkanPipeline::Options VulkanRenderer::screenOverlayOptions() const {
-    return ScreenOverlayPipelineOptions(m_pipelineCache ? m_pipelineCache->Get() : vk::PipelineCache{});
+    return ScreenOverlayPipelineOptions(m_pipelineCache ? m_pipelineCache->Get() : vk::PipelineCache{},
+                                        m_deviceRef.UsesCompactSceneSet());
+}
+
+void VulkanRenderer::requireDeviceSceneSet(const VulkanPipeline& pipeline, const char* name) const {
+    if (pipeline.UsesCompactSceneSet() == m_deviceRef.UsesCompactSceneSet()) return;
+    throw std::logic_error(std::string("VulkanRenderer: the ") + name + " pipeline was built with the " +
+                           (pipeline.UsesCompactSceneSet() ? "compact" : "full") + " scene set and the device chose the " +
+                           (m_deviceRef.UsesCompactSceneSet() ? "compact" : "full") + " one");
 }
 
 void VulkanRenderer::SetScreenOverlayPlacement(ScreenOverlay::Placement placement) {
@@ -725,6 +756,9 @@ void VulkanRenderer::buildWindowOverlay() {
         destroyWindowOverlay();
         return;
     }
+    // Outside the try above, on purpose: its catch logs and falls back to the picture, which would turn a pipeline built
+    // with the wrong scene set into one quiet line in the log.
+    requireDeviceSceneSet(*m_windowOverlayPipeline, "window overlay");
     pumpStartup();
     if (m_pipelineCache) m_pipelineCache->Save();
     SUPERSONIC_LOG_INFO("VulkanRenderer") << "Screen overlay: can be drawn on the window (" << vk::to_string(format)
@@ -1191,7 +1225,13 @@ void VulkanRenderer::createDescriptorSets() {
         writes[13].descriptorCount = 1;
         writes[13].pBufferInfo = &shadow2DInfo;
 
-        m_deviceRef.GetDevice().updateDescriptorSets(writes, nullptr);
+        // The compact set has no clustered-light bindings to write.
+        std::vector<vk::WriteDescriptorSet> declared;
+        for (const vk::WriteDescriptorSet& write : writes) {
+            if (m_deviceRef.UsesCompactSceneSet() && write.dstBinding >= 5 && write.dstBinding <= 7) continue;
+            declared.push_back(write);
+        }
+        m_deviceRef.GetDevice().updateDescriptorSets(declared, nullptr);
     }
 
     SUPERSONIC_LOG_INFO("VulkanRenderer") << "Allocated and updated " << m_descriptorSets.size() << " scene DescriptorSets." << std::endl;
@@ -1447,6 +1487,8 @@ void VulkanRenderer::initImGui() {
 #endif
 
     ImGui_ImplVulkan_InitInfo initInfo{};
+    // The instance's version (the backend would assume the headers', which are newer).
+    initInfo.ApiVersion = m_deviceRef.GetInstanceApiVersion();
     initInfo.Instance = static_cast<VkInstance>(m_deviceRef.GetInstance());
     initInfo.PhysicalDevice = static_cast<VkPhysicalDevice>(m_deviceRef.GetPhysicalDevice());
     initInfo.Device = static_cast<VkDevice>(m_deviceRef.GetDevice());

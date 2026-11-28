@@ -81,12 +81,14 @@ struct GameManifest {
 
     // The lowest Vulkan 1.x minor version a GPU must report to be used: 2, the
     // default, is Vulkan 1.2 as the engine has always required; 1 accepts a GPU
-    // that reports Vulkan 1.1. The engine's own renderer and shaders use nothing
-    // newer than Vulkan 1.1 core (and its allocator needs only that), and the
-    // stock drivers of most phones on Android 11 and 12 report 1.1: with the
-    // default they have no GPU the engine will take, and the start ends before
-    // its first frame. Anything else is clamped into 1 to 2 (ResolveVulkanMinor).
-    // Set by a game's main; not read from or written to game.manifest's text.
+    // that reports Vulkan 1.1, and 0 any Vulkan GPU. The engine's own renderer
+    // and shaders use nothing above Vulkan 1.0 core (SPIR-V 1.0), and the stock
+    // drivers of most phones on Android 11 and 12 report 1.1, older ones 1.0:
+    // with the default they have no GPU the engine will take, and the start ends
+    // before its first frame. A GPU below 1.1 must also allow the scene layout's
+    // storage buffers (renderer/SceneLimits.hpp). Anything above 2 is clamped
+    // (ResolveVulkanMinor). Set by a game's main; not read from or written to
+    // game.manifest's text.
     uint32_t minimumVulkanMinor{2};
 
     // Every draw this game puts through the scene pipelines is UNLIT - a 2D sprite, or a plain unlit quad such as a particle,
@@ -98,6 +100,14 @@ struct GameManifest {
     // tilemap, a skinned model or an engine particle emitter through them must not set it, for it would come out unlit. Set by
     // a game's main; not read from or written to game.manifest's text.
     bool spritesOnlyScenePipelines{false};
+
+    // The game's every scene draw is unlit and it draws no sky, so a GPU that
+    // allows too few storage buffers for the full scene set may be given the
+    // compact one: no clustered lights, no sky, the sprite path drawn exactly as
+    // before (renderer/SceneLimits.hpp). False, the default: such a GPU below
+    // Vulkan 1.1 is refused with the reason. Set by a game's main; not read from
+    // or written to game.manifest's text.
+    bool compactSceneForOldGpus{false};
 
     // The scene target's size chosen by how fast the GPU draws it (DynamicResolution.hpp). Off, the
     // default, is the engine as it was. Never in effect for a capture or a fixed-step run, whose
@@ -234,9 +244,14 @@ struct StartWindow {
 StartWindow ResolveStartWindow(const GameManifest& manifest, const LaunchOptions& options);
 
 // The Vulkan 1.x minor version SupersonicApp hands the device selection:
-// GameManifest::minimumVulkanMinor clamped into 1 to 2 (Vulkan 1.0 lacks the
-// core functions the allocator binds; nothing in the engine asks for 1.3).
+// GameManifest::minimumVulkanMinor, at most 2 (nothing in the engine asks for 1.3).
 uint32_t ResolveVulkanMinor(const GameManifest& manifest);
+
+// The Vulkan 1.x minor version the instance asks for, from the version the
+// system's loader reports (1.0 where it cannot be asked): 0 on a 1.0 loader,
+// which refuses anything above 1.0 (Android 8's does), and 2 on every later
+// one, which accepts any.
+uint32_t InstanceVulkanMinor(uint32_t loaderMajor, uint32_t loaderMinor);
 
 // The sample count SupersonicApp caps the scene target at: GameManifest::sceneSamples 0 is 4 (as the engine always took),
 // 1 and 2 are themselves, 3 is 2, and anything above 4 is 4.
@@ -247,10 +262,11 @@ uint32_t ResolveSceneSamples(const GameManifest& manifest);
 uint32_t ResolveShadowMapResolution(const GameManifest& manifest);
 
 // The Vulkan 1.x minor version the memory allocator (VMA) is told it may use on a
-// device that reports `deviceMinor`: the device's own, capped at 2, the version
-// the allocator was written and tested for. A 1.2 or newer device gets 2, as it
-// always did; a 1.1 device gets 1, whose core entry points are all VMA binds.
-uint32_t AllocatorVulkanMinor(uint32_t deviceMinor);
+// device that reports `deviceMinor` under an instance that asked for
+// `instanceMinor`: the lower of the two, capped at 2, the version the allocator
+// was written and tested for. A 1.2 or newer device gets 2, as it always did;
+// behind a 1.0 instance nothing above 1.0 may be called, so it gets 0.
+uint32_t AllocatorVulkanMinor(uint32_t deviceMinor, uint32_t instanceMinor);
 
 } // namespace GameRuntime
 

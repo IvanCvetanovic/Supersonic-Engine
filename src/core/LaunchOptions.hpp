@@ -114,6 +114,16 @@ struct LaunchOptions {
     // created at, so the capture's size depends on the command line alone.
     bool hidden = false;
 
+    // --vulkan-1-0: ask for a Vulkan 1.0 instance, as on a system whose loader
+    // speaks only 1.0 (Android 8). For testing that path on a newer machine:
+    // with the validation layers on, every call is then held to 1.0.
+    bool vulkanOneZero = false;
+
+    // --compact-scene: build the compact scene set (renderer/SceneLimits.hpp)
+    // even on a GPU that covers the full one. For testing it; a lit surface or a
+    // sky is then not drawn.
+    bool compactScene = false;
+
     // Write every tick's input to this file, and a state hash every so often.
     //
     // Empty means record nothing, which is every ordinary run. A recording is

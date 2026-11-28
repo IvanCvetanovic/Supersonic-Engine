@@ -375,21 +375,27 @@ void checkTrail(const char* scene, const Trail& actual, const Trail& recorded) {
     }
 }
 
-// Recorded on the engine at 5781518, the commit before integrateAfterSolve.
+// Recorded on the engine at 5781518, the commit before integrateAfterSolve, and RE-recorded when the friction solve was given axes that are fixed
+// for a contact's step and a signed accumulator each (PhysicsSystem, the velocity solve): the plane world's first 34 ticks are as they were, the mixed
+// world's boxes are in contact from its first tick and none of its checkpoints is.
+// Re-recorded once more when a body in contact stopped holding its neighbour awake (the wake rule reads a neighbour's velocity from the START of the
+// step, not with the step's own gravity in it): the mixed world's stacks now sleep, and its checkpoints from tick 34 on moved; the plane world's did not.
+// Re-recorded again when restitution was applied at the contact and not at a gap (a pair closing inside the step is left alone for the step that closes it): every scene whose bodies bounce moved.
+// Re-recorded again with the rest speed of the bounce tied to gravity (an approach slower than twice what gravity adds in a step is not a bounce): the scenes whose bodies bounce moved.
 constexpr Trail kRecordedMixedWorld = {{
-    0xff21947b7b88ebecull, // tick 1
-    0x3e1307db1c0e39a7ull, // tick 2
-    0x807750ae67e4a915ull, // tick 3
-    0x38a4762c2801e23bull, // tick 5
-    0x8fcb7faea7087c8aull, // tick 8
-    0xa7fe9991dd9e66abull, // tick 13
-    0x0470988b887e3244ull, // tick 21
-    0x3b9bffd40f088ac4ull, // tick 34
-    0x2bf5a740b25698f3ull, // tick 55
-    0x60fec68f3b1eb408ull, // tick 89
-    0x89597ae8fac55e9dull, // tick 144
-    0xee5a1f7ea2f884efull, // tick 233
-    0x889e68198934e316ull, // tick 377
+    0x6639a751603c3c0bull, // tick 1
+    0xf8caa43318cd9829ull, // tick 2
+    0x9fd49068da4b9ae0ull, // tick 3
+    0x4e58ce94e50475e3ull, // tick 5
+    0x7f6bb982783926e6ull, // tick 8
+    0x70e409f360fa51deull, // tick 13
+    0xe259220a8690a7eeull, // tick 21
+    0x37944497f4820818ull, // tick 34
+    0xdb8a524f5433f94dull, // tick 55
+    0xdcbdd3404b95bedeull, // tick 89
+    0x493d4718feee54f1ull, // tick 144
+    0xbaf7e3d6e3c76ffaull, // tick 233
+    0x8b3871801fce8913ull, // tick 377
 }};
 constexpr Trail kRecordedPlaneWorld = {{
     0xff6a8bc1da27ac5bull, // tick 1
@@ -400,11 +406,11 @@ constexpr Trail kRecordedPlaneWorld = {{
     0x8cab6aeb7b8f581aull, // tick 13
     0x13e511022cac31adull, // tick 21
     0x5fc3b1c7fbc9f185ull, // tick 34
-    0xbb818f5b7e39cd66ull, // tick 55
-    0x4989425f109b9ffbull, // tick 89
-    0x00ff53b4fcd39830ull, // tick 144
-    0x95ec90e6d8f7f7c1ull, // tick 233
-    0xe3516252140896f1ull, // tick 377
+    0x1ccf0187b45a1d46ull, // tick 55
+    0xdbe93c72f6f4016aull, // tick 89
+    0x471937bc047f913bull, // tick 144
+    0xd420c4ad58fb483aull, // tick 233
+    0x1b7f3c7dc12a1ee8ull, // tick 377
 }};
 
 } // namespace
@@ -463,7 +469,9 @@ static void testTheCanonicalSceneHashesToTheSameNumberOnEveryBuild() {
     // (docs/planning/2026-09-10-cross-platform-determinism.md).
     //
     // Verified on 10 September on MSVC 14.50 against the UCRT and GCC 13.3
-    // against glibc 2.39, both x64 Release. A platform that disagrees now is a
+    // against glibc 2.39, both x64 Release, at the value that stood then. The value
+    // below is the one after the friction rewrite below, measured on GCC 13.3 against
+    // glibc 2.39 (28 November) and not yet on MSVC. A platform that disagrees is a
     // finding about that platform, not a second number to write down.
     //
     // Moved once more the same day, and deliberately, from 881310125714727098.
@@ -473,7 +481,13 @@ static void testTheCanonicalSceneHashesToTheSameNumberOnEveryBuild() {
     // move is that and nothing else: putting back the old arithmetic for an
     // overlapping edge contact's depth - the one other number the fix touched -
     // leaves this value exactly where it is.
-    constexpr uint64_t kCanonical = 6794834318059694172ull;
+    //
+    // And once more, deliberately, from 6794834318059694172, when friction's two tangent axes were fixed for the step (the solver had derived
+    // the axis again on every pass from the contact's sliding direction, with one unsigned accumulator, and walked a box at rest sideways at a
+    // combined friction of 0.4 to 0.6). The scene's boxes land on a floor and rest there, which is what the change touches.
+    // Re-recorded again when restitution was applied at the contact and not at a gap (a pair closing inside the step is left alone for the step that closes it): every scene whose bodies bounce moved.
+    // Re-recorded again with the rest speed of the bounce tied to gravity (an approach slower than twice what gravity adds in a step is not a bounce): the scenes whose bodies bounce moved.
+    constexpr uint64_t kCanonical = 9336017844395371136ull;
 
     const uint64_t actual = runFor(240);
     CHECK_MSG(actual == kCanonical,

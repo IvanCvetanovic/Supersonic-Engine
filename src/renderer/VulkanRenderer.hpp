@@ -312,8 +312,15 @@ private:
     vk::RenderPass m_screenOverlayRenderPass{nullptr};
     std::unique_ptr<VulkanPipeline> m_screenOverlayPipeline;
 
-    // Both overlay pipelines are built from these (ScreenOverlayPipelineOptions with the renderer's cache).
+    // Both overlay pipelines are built from these (ScreenOverlayPipelineOptions with the renderer's cache and the
+    // device's scene-set choice).
     VulkanPipeline::Options screenOverlayOptions() const;
+
+    // Throws std::logic_error naming the pipeline when it was built with another scene-set choice than the device made
+    // (the full set or the compact one, renderer/SceneLimits.hpp). Called after every pipeline the renderer builds: a
+    // layout built the wrong way is invisible on a GPU that allows many storage buffers and fails only on the GPU the
+    // compact set exists for, which is where nobody is looking.
+    void requireDeviceSceneSet(const VulkanPipeline& pipeline, const char* name) const;
 
     // The overlay's material sets, one per quad, resolved before any pass opens: a texture's first use reads its file
     // and uploads it, which belongs outside a render pass. A member, reused, so the window path can record from them

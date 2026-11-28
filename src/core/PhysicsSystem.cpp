@@ -29,6 +29,19 @@ namespace {
 constexpr float kRestitution = 0.3f;
 constexpr float kRestVelocity = 0.1f;
 
+// How far a BOUNCING body (a pair with a restitution) may go into what it meets in the one step that carries it there (0.15 m, 7.5 pixels at 50 a metre). A pair that is apart
+// but closing inside this step is a speculative contact, and its restitution used to be applied at once, turning the body round up to a whole
+// step's travel BEFORE it touched (a stone of restitution 0.15 dropped 100 pixels turned round 5 pixels over the floor): Box2D has no contact
+// until the shapes meet and bounces at the touch. Now such a pair is left alone for the step that closes it, the next step finds a real
+// overlap and bounces from the velocity the body arrived with, and the positional correction takes the burial out. Deeper than this the
+// old rule stands, because a body that fast could go through what it meets.
+constexpr float kBounceBurial = 0.15f;
+
+// Slower than this along a contact's surface and the contact is taken to be at rest, so
+// its first friction axis is chosen from the normal alone and not from a direction that
+// is noise (the step's friction axes: PhysicsSystem's velocity solve).
+constexpr float kSlideAxisSpeed = 1e-3f;
+
 // Positional correction. Bodies are allowed to interpenetrate by kSlop before
 // anything is pushed apart, and only kCorrection of the remaining overlap is
 // removed per step: correcting to exactly zero makes resting stacks vibrate,
@@ -632,13 +645,15 @@ void PhysicsSystem::Update(entt::registry& registry, float deltaTime,
         // returns early when there are fewer than two colliders, and a lone body
         // resting on the floor is exactly the case that must still be able to
         // sleep.
-        if (rigidBody.allowSleep) {
-            const bool still =
-                glm::dot(rigidBody.velocity, rigidBody.velocity) <
-                    kSleepLinearVelocity * kSleepLinearVelocity &&
-                glm::dot(rigidBody.angularVelocity, rigidBody.angularVelocity) <
-                    kSleepAngularVelocity * kSleepAngularVelocity;
+        const bool still =
+            glm::dot(rigidBody.velocity, rigidBody.velocity) <
+                kSleepLinearVelocity * kSleepLinearVelocity &&
+            glm::dot(rigidBody.angularVelocity, rigidBody.angularVelocity) <
+                kSleepAngularVelocity * kSleepAngularVelocity;
+        // What a neighbour's contact is told about this body (the wake rule below), judged here, before gravity is added.
+        rigidBody.stirringAtStepStart = !still;
 
+        if (rigidBody.allowSleep) {
             if (!still) {
                 rigidBody.sleepTimer = 0.0f;
             } else {
@@ -1144,7 +1159,26 @@ void PhysicsSystem::Update(entt::registry& registry, float deltaTime,
         // the contact can only ever push. Without the accumulator, N iterations
         // apply N full impulses and everything launches.
         float normalImpulse{0.0f};
-        float tangentImpulse{0.0f};
+
+        // Friction acts along TWO tangent axes that are FIXED when the constraint is
+        // built, each with its own SIGNED accumulator clamped to +-(friction x the
+        // accumulated normal impulse) - Box2D's solver, whose tangent is
+        // cross(normal, 1) for the contact's life. Deriving the axis again on every
+        // pass from the contact's current sliding direction, with one unsigned
+        // accumulator, was the engine's friction until this was written: after a pass
+        // overshot (a box at rest is overshot by the point solved before it) the
+        // sliding direction reversed, so the new axis was the opposite one and the
+        // accumulator, already at its clamp, had nothing left to undo it with. A box
+        // lying on a floor at a combined friction of 0.4 to 0.6 was walked sideways
+        // for ever at 5.7 to 8.8 units a second, awake; at 0.1 to 0.3 it slid a few
+        // units and stopped, and at 0.6 and over it held, which is why a game that
+        // wanted a barrel to slide had to give every body a friction of 1.
+        glm::vec3 tangent1{1.0f, 0.0f, 0.0f};
+        glm::vec3 tangent2{0.0f, 0.0f, 1.0f};
+        float tangentMass1{0.0f};
+        float tangentMass2{0.0f};
+        float tangentImpulse1{0.0f};
+        float tangentImpulse2{0.0f};
 
         float friction{0.0f};
     };
@@ -1200,12 +1234,12 @@ void PhysicsSystem::Update(entt::registry& registry, float deltaTime,
 
             // An awake but equally still neighbour must NOT count, or two crates
             // settling side by side hold each other awake forever, which is the
-            // usual way a sleep implementation ends up never sleeping.
-            const bool moving =
-                glm::dot(otherRigid->velocity, otherRigid->velocity) >=
-                    kSleepLinearVelocity * kSleepLinearVelocity ||
-                glm::dot(otherRigid->angularVelocity, otherRigid->angularVelocity) >=
-                    kSleepAngularVelocity * kSleepAngularVelocity;
+            // usual way a sleep implementation ends up never sleeping. "Still" is
+            // what the neighbour's velocity was when the step began: by now its
+            // gravity for this step is in the live velocity (0.16 m/s at 60 Hz, over
+            // the 0.05 threshold), and judged on that every awake body that rests on
+            // anything is moving, which is exactly the stack that never slept.
+            const bool moving = otherRigid->stirringAtStepStart;
             if (!moving) return;
         }
 
@@ -1743,10 +1777,26 @@ void PhysicsSystem::Update(entt::registry& registry, float deltaTime,
                 + glm::cross(spinB, constraint.armB);
             const float alongNormal = glm::dot(velocityB - velocityA, constraint.normal);
 
-            // Bounce dies out near rest, or a settling box jitters forever.
-            const float restitution = (std::abs(alongNormal) < kRestVelocity)
+            // Bounce dies out near rest, or a settling box jitters forever. "Near rest" is an approach slower than what gravity alone adds in a
+            // step, twice over (Box2D's own threshold is a fixed 1 m/s, which is the same idea for its 1/60 s step): a body lying on a floor is
+            // pulled into it by g * dt every step, 0.16 m/s at 9.81 and 60 Hz and 1.3 m/s where a game carries a stronger gravity, and a
+            // fixed 0.1 m/s let that look like an impact, so every resting body with a restitution bounced in place for ever.
+            const float restThreshold = std::max(kRestVelocity, 2.0f * glm::length(settings.gravity) * deltaTime);
+            const float restitution = (std::abs(alongNormal) < restThreshold)
                                     ? 0.0f
                                     : combineRestitution(bounceA, bounceB);
+
+            // A bounce is for a CONTACT, not for a gap: a pair that is apart and
+            // will meet inside this step is let through, and bounces next step.
+            // Not for a body that is moved AFTER the solve (integrateAfterSolve): it moves by the velocity the solve leaves it, so what the solve does
+            // not take out of its approach it buries itself with.
+            // (Under the world ground plane the flag is ignored, as the integrate loop ignores it.)
+            if (speculative && restitution > 0.0f && alongNormal < 0.0f && !(rigidA && rigidA->integrateAfterSolve && !settings.hasGroundPlane) &&
+                !(rigidB && rigidB->integrateAfterSolve && !settings.hasGroundPlane)) {
+                const float gap = -penetration;
+                const float travel = -alongNormal * deltaTime;
+                if (travel >= gap && travel - gap <= kBounceBurial) continue;
+            }
 
             // The bounce says how fast the body should be leaving; the
             // allowance says it may still approach fast enough to close the
@@ -1754,6 +1804,34 @@ void PhysicsSystem::Update(entt::registry& registry, float deltaTime,
             // is a bounce and the allowance only decides anything when there is
             // not.
             constraint.targetVelocity = std::max(-restitution * alongNormal, -allowedApproach);
+
+            // The friction axes, fixed for this step. The first is the direction the
+            // contact is SLIDING in as the step begins, so that a sliding body is
+            // slowed along the line it slides on and not by two component clamps at an
+            // angle to it; with no slide to speak of (a body at rest) it is any
+            // direction at right angles to the normal, chosen by the normal alone so
+            // every point of a face agrees on it. The second is at right angles to
+            // both.
+            const glm::vec3 sliding = (velocityB - velocityA) - constraint.normal * alongNormal;
+            const float slidingSpeed = glm::length(sliding);
+            if (slidingSpeed > kSlideAxisSpeed) {
+                constraint.tangent1 = sliding / slidingSpeed;
+            } else {
+                const glm::vec3 helper = std::abs(constraint.normal.x) < 0.57f ? glm::vec3(1.0f, 0.0f, 0.0f)
+                                                                               : glm::vec3(0.0f, 1.0f, 0.0f);
+                constraint.tangent1 = glm::normalize(glm::cross(constraint.normal, helper));
+            }
+            constraint.tangent2 = glm::normalize(glm::cross(constraint.normal, constraint.tangent1));
+            for (int axis = 0; axis < 2; ++axis) {
+                const glm::vec3& tangent = axis == 0 ? constraint.tangent1 : constraint.tangent2;
+                const glm::vec3 tangentialA =
+                    glm::cross(a.inverseInertia * glm::cross(constraint.armA, tangent), constraint.armA);
+                const glm::vec3 tangentialB =
+                    glm::cross(b.inverseInertia * glm::cross(constraint.armB, tangent), constraint.armB);
+                const float tangentMass = linearInverseMass(a, tangent) + linearInverseMass(b, tangent) +
+                                          glm::dot(tangentialA + tangentialB, tangent);
+                (axis == 0 ? constraint.tangentMass1 : constraint.tangentMass2) = tangentMass;
+            }
 
             constraints.push_back(constraint);
         }
@@ -2205,48 +2283,42 @@ void PhysicsSystem::Update(entt::registry& registry, float deltaTime,
 
             // ---- Friction ----
             //
-            // Recomputed after the normal impulse and at the contact, spin
-            // included: friction acts on the SURFACE speed, which is zero for a
-            // ball rolling without slipping and is the entire reason a ball
-            // rolls rather than slides.
-            const glm::vec3 postSpinA = surfaceA ? rigidA->angularVelocity : glm::vec3(0.0f);
-            const glm::vec3 postSpinB = surfaceB ? rigidB->angularVelocity : glm::vec3(0.0f);
-            const glm::vec3 postRelative =
-                ((surfaceB ? rigidB->velocity : glm::vec3(0.0f)) + glm::cross(postSpinB, constraint.armB)) -
-                ((surfaceA ? rigidA->velocity : glm::vec3(0.0f)) + glm::cross(postSpinA, constraint.armA));
-
-            glm::vec3 tangent = postRelative - constraint.normal * glm::dot(postRelative, constraint.normal);
-            const float tangentLength = glm::length(tangent);
-            if (tangentLength < 1e-5f) continue;
-            tangent /= tangentLength;
-
-            const glm::vec3 tangentialA =
-                glm::cross(bodyA.inverseInertia * glm::cross(constraint.armA, tangent), constraint.armA);
-            const glm::vec3 tangentialB =
-                glm::cross(bodyB.inverseInertia * glm::cross(constraint.armB, tangent), constraint.armB);
-            const float tangentMass = linearInverseMass(bodyA, tangent) + linearInverseMass(bodyB, tangent)
-                                    + glm::dot(tangentialA + tangentialB, tangent);
-            if (tangentMass <= 1e-9f) continue;
-
-            float frictionLambda = -glm::dot(postRelative, tangent) / tangentMass;
-
-            // Clamped against the ACCUMULATED normal impulse, so friction can
-            // slow sliding but never reverse it, and never exceeds what the
-            // contact is actually being pressed together with.
+            // Along the two axes fixed when the constraint was built, each solved
+            // against the contact's velocity AS IT IS NOW - after the normal impulse
+            // and after the other axis - spin included: friction acts on the SURFACE
+            // speed, which is zero for a ball rolling without slipping and is the
+            // entire reason a ball rolls rather than slides. Each axis accumulates a
+            // SIGNED impulse clamped to what the contact is actually being pressed
+            // together with, so friction can slow sliding and, when a pass has
+            // overshot, take back what it overshot by - which an accumulator along an
+            // axis that turns round with the slide cannot.
             const float maxFriction = constraint.friction * constraint.normalImpulse;
-            const float previousTangent = constraint.tangentImpulse;
-            constraint.tangentImpulse =
-                std::clamp(previousTangent + frictionLambda, -maxFriction, maxFriction);
-            frictionLambda = constraint.tangentImpulse - previousTangent;
+            for (int axis = 0; axis < 2; ++axis) {
+                const glm::vec3& tangent = axis == 0 ? constraint.tangent1 : constraint.tangent2;
+                const float tangentMass = axis == 0 ? constraint.tangentMass1 : constraint.tangentMass2;
+                if (tangentMass <= 1e-9f) continue;
 
-            const glm::vec3 frictionImpulse = tangent * frictionLambda;
-            if (movableA) {
-                rigidA->velocity -= frictionImpulse * bodyA.inverseMass * bodyA.linearFactor;
-                rigidA->angularVelocity -= bodyA.inverseInertia * glm::cross(constraint.armA, frictionImpulse);
-            }
-            if (movableB) {
-                rigidB->velocity += frictionImpulse * bodyB.inverseMass * bodyB.linearFactor;
-                rigidB->angularVelocity += bodyB.inverseInertia * glm::cross(constraint.armB, frictionImpulse);
+                const glm::vec3 postSpinA = surfaceA ? rigidA->angularVelocity : glm::vec3(0.0f);
+                const glm::vec3 postSpinB = surfaceB ? rigidB->angularVelocity : glm::vec3(0.0f);
+                const glm::vec3 postRelative =
+                    ((surfaceB ? rigidB->velocity : glm::vec3(0.0f)) + glm::cross(postSpinB, constraint.armB)) -
+                    ((surfaceA ? rigidA->velocity : glm::vec3(0.0f)) + glm::cross(postSpinA, constraint.armA));
+
+                float frictionLambda = -glm::dot(postRelative, tangent) / tangentMass;
+                float& accumulated = axis == 0 ? constraint.tangentImpulse1 : constraint.tangentImpulse2;
+                const float previousTangent = accumulated;
+                accumulated = std::clamp(previousTangent + frictionLambda, -maxFriction, maxFriction);
+                frictionLambda = accumulated - previousTangent;
+
+                const glm::vec3 frictionImpulse = tangent * frictionLambda;
+                if (movableA) {
+                    rigidA->velocity -= frictionImpulse * bodyA.inverseMass * bodyA.linearFactor;
+                    rigidA->angularVelocity -= bodyA.inverseInertia * glm::cross(constraint.armA, frictionImpulse);
+                }
+                if (movableB) {
+                    rigidB->velocity += frictionImpulse * bodyB.inverseMass * bodyB.linearFactor;
+                    rigidB->angularVelocity += bodyB.inverseInertia * glm::cross(constraint.armB, frictionImpulse);
+                }
             }
         }
 

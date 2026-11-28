@@ -85,6 +85,7 @@ public:
         // surface, vkCreateDevice, the allocator) is not.
         try {
             fixture->device = std::make_unique<VulkanDevice>(fixture->context->GetInstance(),
+                                                             fixture->context->GetApiVersion(),
                                                              *fixture->window);
         } catch (const std::exception& error) {
             why = error.what();

@@ -114,7 +114,11 @@ void ResolveWindowSize(const GameManifest& manifest, uint32_t optionWidth,
 }
 
 uint32_t ResolveVulkanMinor(const GameManifest& manifest) {
-    return manifest.minimumVulkanMinor < 1u ? 1u : manifest.minimumVulkanMinor > 2u ? 2u : manifest.minimumVulkanMinor;
+    return manifest.minimumVulkanMinor > 2u ? 2u : manifest.minimumVulkanMinor;
+}
+
+uint32_t InstanceVulkanMinor(uint32_t loaderMajor, uint32_t loaderMinor) {
+    return loaderMajor == 1u && loaderMinor == 0u ? 0u : 2u;
 }
 
 uint32_t ResolveShadowMapResolution(const GameManifest& manifest) {
@@ -129,8 +133,9 @@ uint32_t ResolveSceneSamples(const GameManifest& manifest) {
     return asked == 3u ? 2u : asked;
 }
 
-uint32_t AllocatorVulkanMinor(uint32_t deviceMinor) {
-    return deviceMinor > 2u ? 2u : deviceMinor;
+uint32_t AllocatorVulkanMinor(uint32_t deviceMinor, uint32_t instanceMinor) {
+    const uint32_t both = deviceMinor < instanceMinor ? deviceMinor : instanceMinor;
+    return both > 2u ? 2u : both;
 }
 
 bool ResolveFullscreen(const GameManifest& manifest, bool optionFullscreen, bool optionWindowed) {

@@ -170,12 +170,12 @@ jobs:
           # - so the step looked for assets/shaders/n.spv and failed every run
           # on both platforms for weeks, long after the build itself was fine.
           # A list that cannot be mistyped cannot rot.
-          declared=$(grep -oE '"[a-z_]+\.(vert|frag)=[a-z_]+\.spv"' CMakeLists.txt | tr -d '"')
+          declared=$(grep -oE '"[a-z_]+\.(vert|frag)=[a-z_]+\.spv(=-D[A-Z0-9_]+)?"' CMakeLists.txt | tr -d '"')
           test -n "$declared" \
             || { echo "no shader jobs found in CMakeLists.txt - has SHADER_JOBS moved?"; exit 1; }
 
           while IFS= read -r job; do
-            out="${job##*=}"
+            out=$(echo "$job" | cut -d= -f2)
             test -f "assets/shaders/$out" || { echo "missing assets/shaders/$out"; exit 1; }
           done <<< "$declared"
 

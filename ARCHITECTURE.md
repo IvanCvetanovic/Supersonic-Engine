@@ -25,7 +25,19 @@ than left as an aspiration the code quietly contradicts.
 
 ### 2. Vulkan Rendering
 
-- **API**: Vulkan 1.2 via `vulkan/vulkan.hpp`.
+- **API**: Vulkan 1.2 via `vulkan/vulkan.hpp`. Nothing in the renderer or its
+  shaders uses more than 1.0 core (on Apple one image view chains a 1.1 struct,
+  `VulkanImage.cpp`; MoltenVK offers 1.1 and newer): a game may take older drivers
+  (`GameManifest::minimumVulkanMinor`), a system whose loader speaks only 1.0 is
+  asked for a 1.0 instance. A GPU short of the scene layout's storage buffers
+  gets a compact layout (no clustered lights, no sky; the fragment shader built
+  without the lit surface) where the game says every draw is unlit, and one
+  below 1.1 that can take neither is refused (`renderer/SceneLimits.hpp`). Every
+  pipeline's layout includes the scene set's, so all of them, the screen overlay's
+  two among them (`ScreenOverlayPipelineOptions` takes the choice with no default),
+  are built with the device's choice, and `VulkanRenderer` throws naming the
+  pipeline when one is not: a layout built the other way is invisible on a GPU that
+  allows many storage buffers, and the GPU that would show it is a phone.
 - **Memory**: all GPU allocation goes through VMA. There are no raw
   `vkAllocateMemory` calls.
 - **Windowing**: GLFW with `GLFW_NO_API`.
@@ -1693,13 +1705,25 @@ the world, so the box in the middle of a stack is pushed out of the box below it
 and straight into the box above, every step, and the stack sinks and shivers
 rather than settling.
 
-**Coulomb friction**, in the same pass, after the normal impulse. The tangent is
-recomputed from the relative velocity *after* that impulse and at the contact,
-spin included — friction acts on the surface speed, which is zero for a ball
-rolling without slipping and is the entire reason a ball rolls instead of
-sliding. The tangential impulse is clamped against the **accumulated** normal
-impulse, so it can slow sliding but never reverse it and never exceeds what the
-contact is actually being pressed together with.
+**Coulomb friction**, in the same pass, after the normal impulse, along **two
+tangent axes that are fixed for the contact's step** - the first is the way the
+contact is sliding when the step begins (any direction at right angles to the
+normal, chosen from the normal alone, when it is not sliding), the second is at
+right angles to both - each with its own **signed** accumulator. The velocity
+each axis is solved against is read *after* the normal impulse and at the
+contact, spin included — friction acts on the surface speed, which is zero for a
+ball rolling without slipping and is the entire reason a ball rolls instead of
+sliding. Each accumulator is clamped to plus or minus friction times the
+**accumulated** normal impulse, so friction never exceeds what the contact is
+actually being pressed together with, and - because the axis does not turn round
+when a pass overshoots - a later pass can take back what an earlier one
+overshot by. (Until this was written the axis was derived again on every pass
+from the sliding direction and the accumulator was one unsigned number: after an
+overshoot the new axis was the opposite one, the accumulator was already at its
+clamp, and friction could not undo it. A box lying on a floor at a combined
+friction of 0.4 to 0.6 was walked sideways for ever at several units a second,
+awake; the engine's `test_physics` has the box at rest at every friction a game
+uses, and a slide that stops where mu says.)
 
 Both impulses are applied linearly and angularly, at the arm from each body's
 centre. That arm is the whole of the difference between a body that slides and
@@ -2782,9 +2806,11 @@ itself perfectly and passes all of them — reproducibility that holds within a
 binary and not between two, which is the same failure one level up. So
 `test_determinism` pins the hash of four seconds of the fixture scene as a
 constant, and **it is one number across C runtimes**: MSVC 14.50 on the UCRT
-and GCC 13.3 on glibc 2.39 both give `6794834318059694172` (`881310125714727098`
+and GCC 13.3 on glibc 2.39 both gave `6794834318059694172` (`881310125714727098`
 before the face-bias fix in the SAT details, which changed how the scene's boxes
-come in to land).
+come in to land). The friction rewrite then moved it three times, to
+`9336017844395371136`, which has been measured on GCC 13.3 on glibc 2.39 only
+(when the two engine lines were joined, 28 November); MSVC has not yet run it.
 
 It used to be one number per runtime. The Windows toolchains all linked the
 UCRT and agreed with each other, while GCC and clang on glibc gave
