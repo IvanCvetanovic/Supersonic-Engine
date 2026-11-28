@@ -194,6 +194,20 @@ static void testAnIdIsNeverReusedAndARecycledHandleDoesNotAnswerToIt() {
     CHECK_MSG(EntityIds::Find(registry, 6) == fresh, "the new id finds the new entity");
     CHECK_MSG(EntityIds::Of(registry, old) == EntityIds::kNone,
               "and the stale handle answers to nothing, not to the new entity's id");
+
+    // The lookup's own entry for a destroyed entity's id is gone, which Find cannot show: it
+    // re-validates the handle, so a stale entry answers null all the same. AssignExact trusts
+    // the map, so it is what shows whether the eraser ran. A destroyed id is free to be
+    // handed back (the way an undo of a deletion restores an entity under its own id); an id
+    // a live entity holds is not.
+    const entt::entity restored = registry.create();
+    CHECK_MSG(EntityIds::AssignExact(registry, restored, 5),
+              "destroying an entity frees its id in the lookup, so the same id can be given again");
+    CHECK_MSG(EntityIds::Find(registry, 5) == restored, "and finds the entity that now holds it");
+    const entt::entity rival = registry.create();
+    CHECK_MSG(!EntityIds::AssignExact(registry, rival, 5), "while an id a live entity holds stays taken");
+    CHECK_MSG(!EntityIds::AssignExact(registry, rival, 6), "(the recycled slot's id too)");
+    CHECK_EQ(EntityIds::NextToAllocate(registry), EntityIds::Id{7});
 }
 
 static void testClearEmptiesTheLookupAndTheLoaderResetsTheCounter() {
@@ -204,9 +218,19 @@ static void testClearEmptiesTheLookupAndTheLoaderResetsTheCounter() {
 
     registry.clear();
     for (EntityIds::Id id = 1; id <= 3; ++id) {
-        CHECK_MSG(EntityIds::Find(registry, id) == entt::null,
-                  "clear() destroys every entity, and the lookup is told (EnTT fires on_destroy for each)");
+        CHECK_MSG(EntityIds::Find(registry, id) == entt::null, "clear() leaves no entity to find");
     }
+    // Find re-validates the handle, so it answers null whether or not the lookup was told. What
+    // shows that EnTT fired on_destroy for every element of the clear is the map itself: each of
+    // the three ids is free to be given again, to a fresh entity, which a stale entry would
+    // refuse. That is what pins the EnTT behaviour against an upgrade.
+    for (EntityIds::Id id = 1; id <= 3; ++id) {
+        const entt::entity again = registry.create();
+        CHECK_MSG(EntityIds::AssignExact(registry, again, id),
+                  "clear() destroys every entity, and the lookup is told (EnTT fires on_destroy for each)");
+        CHECK_MSG(EntityIds::Find(registry, id) == again, "and the id finds the entity that now holds it");
+    }
+    registry.clear();
     CHECK_MSG(EntityIds::InUse(registry), "a clear leaves the registry in use");
     CHECK_EQ(EntityIds::NextToAllocate(registry), EntityIds::Id{4});   // ids are never reused, clear or not
 

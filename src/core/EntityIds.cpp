@@ -29,8 +29,10 @@ using detail::AllocatorState;
 
 // Fired by EnTT just before the component is removed, so the value is still readable. It
 // covers registry.destroy() and registry.clear() alike: the mixin publishes the destruction
-// signal for every element when a pool is cleared (verified against the vendored EnTT, and
-// pinned by test_entityids against an upgrade).
+// signal for every element when a pool is cleared (read in the vendored EnTT). What pins it
+// against an upgrade is test_entityids, through AssignExact: a destroyed or cleared id must
+// be free to be given again, which a map entry the eraser missed would refuse. Find cannot
+// show it, because Find re-validates the handle and answers null for a stale entry anyway.
 void onIdDestroyed(entt::registry& registry, entt::entity entity) {
     auto* state = registry.ctx().find<AllocatorState>();
     if (state == nullptr) return;
