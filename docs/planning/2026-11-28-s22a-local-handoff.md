@@ -14,12 +14,12 @@ instead of repeating it. Read the Rules of the E0 handoff once.
 The work is the "One laptop", "Both laptops" and "Eyes" legs of the verification of card
 [S22a](2026-11-27-plan/cards/S22a.md) in the [detailed plan](2026-11-27-detailed-plan.md), and the tracker row for S22a
 stays "in review" until this document's Outcome is in. The branch is `lane/b`, which carries X2, F8, F13, S4 and S28
-beneath it. **The code to verify is `@@FIX@@`** (the S22a commits are `882c994` the primitives, the overlay list and the
+beneath it. **The code to verify is `281ff70`** (the S22a commits are `882c994` the primitives, the overlay list and the
 shape pipelines, `db70cbd` the emitter, the flag, the app and editor wiring and the validation probes, the documents after
-it, and `@@FIX@@`, the review fix pass: the held contacts fed on every tick, a hull or a heightfield refused whole at the ceiling,
+it, and `281ff70`, the review fix pass: the held contacts fed on every tick, a hull or a heightfield refused whole at the ceiling,
 `DrawFrame` clearing the shapes of a frame it does not draw, and the stronger solver-agreement cases, which are what the
-counts below are of). Wherever this document says `@@FIX@@` it means that code; if the branch has moved on, check
-out `@@FIX@@` itself. Nothing has been pushed to `main`, no tag exists, no game has moved its pin.
+counts below are of). Wherever this document says `281ff70` it means that code; if the branch has moved on, check
+out `281ff70` itself. Nothing has been pushed to `main`, no tag exists, no game has moved its pin.
 
 **What is NOT in this card, on purpose:** the script plugin ABI's debug block (`SupersonicScriptDebug`, the tick layer the app
 would own and append to the frame, `setDepthTested`). The plan lists it under "later still, in no wave" and the ABI header's
@@ -91,7 +91,7 @@ Xvfb, validation layer 1.3.275, two jobs on a shared 4-CPU box:
   `test_launchoptions` 265 checks, 0 failures. (At `db70cbd` they were 978, 277 and `test_gpupass` 454 with the layers: the fix
   pass added cases to the first three and four checks to `test_gpupass`, one case that resizes the hidden window and calls the real
   `DrawFrame`.)
-- **`tools/check.sh validation` exits 0** at `@@FIX@@` (run end to end on the working tree that became it; at `db70cbd` the `AllPasses` leg
+- **`tools/check.sh validation` exits 0** at `281ff70` (run end to end on the working tree that became it; at `db70cbd` the `AllPasses` leg
   was added after the run and was run on its own), with its controls holding, including the new ones: the engine with
   `--debug-draw all` on `MainScene`, plain and with synchronization validation, printed the clean-exit line and a `[DebugDraw]`
   block with 108 collider lines, wrote the same picture twice and a DIFFERENT one from the run without the flag; the 30 Hz scene
