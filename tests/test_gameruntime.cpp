@@ -2849,6 +2849,57 @@ static void testFramePerfSummarisesAWindowOfFrames() {
     for (const std::string& text : readout) CHECK_MSG(text.size() <= 56, "a readout line fits the corner of a phone");
 }
 
+static void testTheGpuTimeIsInThePerfLineOnlyWhenItWasRead() {
+    // The perf line a tester sends (docs/android.md of a game quotes one) is byte for byte what it was when no GPU time
+    // was read, and carries ", gpu <total> (scene .., shadow .., post ..)" after the ticks and before the caller's own suffix
+    // when frames had one. The readout gains a line only then, and says it is not the frame time.
+    FramePerfWindow plain;
+    feedFrames(plain, 1.0, 20.0f, 2.0f, 5.0f);
+    const FramePerfSummary without = plain.Take();
+    const std::string suffix = "scale 0.50 800x360 of 1600x720, 4x, Mailbox";
+    CHECK_MSG(FormatPerfLine(without, suffix) ==
+                  "Perf: " + std::string("50.0") + " fps, frame 20.0 ms (p95 20, max 20, 0/" + std::to_string(without.frames) +
+                  " over 33), wait 2.0 game 5.0 scene 0.0 prep 0.0 shadow 0.0 sync 0.0 drain 0.0/0, ticks 1.00, " + suffix,
+              FormatPerfLine(without, suffix));
+    CHECK_EQ(without.gpuFrames, 0);
+    CHECK_EQ(FormatPerfReadout(without).size(), 3u);
+
+    FramePerfWindow timed;
+    FramePerfSample sample;
+    sample.frameSeconds = 0.020f;
+    sample.partMs[static_cast<std::size_t>(PerfPart::Wait)] = 2.0f;
+    sample.partMs[static_cast<std::size_t>(PerfPart::Game)] = 5.0f;
+    sample.ticks = 1;
+    for (int i = 0; i < 50; ++i) {
+        // Only every other frame had a read come back (two frames late, or a slot an early return skipped): the means are
+        // over the frames that did, and a frame that did not counts for the CPU parts and for nothing here.
+        sample.gpuValid = (i % 2 == 0);
+        sample.gpuMs = sample.gpuValid ? 8.0f : 999.0f;
+        sample.gpuShadowMs = 1.0f;
+        sample.gpuSceneMs = 6.0f;
+        sample.gpuPostMs = 0.5f;
+        timed.Add(sample);
+    }
+    const FramePerfSummary with = timed.Take();
+    CHECK_EQ(with.gpuFrames, 25);
+    CHECK_NEAR(with.gpuMs, 8.0f);
+    const std::string line = FormatPerfLine(with, suffix);
+    CHECK_MSG(line.find(", ticks 1.00, gpu 8.0 (scene 6.0, shadow 1.0, post 0.5), " + suffix) != std::string::npos,
+              "the gpu segment sits after the ticks and before the caller's suffix: " + line);
+    // And with the segment taken out it is the line the same numbers gave before the segment existed.
+    FramePerfSummary stripped = with;
+    stripped.gpuFrames = 0;
+    std::string segmentless = line;
+    const size_t at = segmentless.find(", gpu ");
+    segmentless.erase(at, segmentless.find(", " + suffix) - at);
+    CHECK_MSG(segmentless == FormatPerfLine(stripped, suffix), segmentless);
+    const std::vector<std::string> readout = FormatPerfReadout(with);
+    CHECK_EQ(readout.size(), 4u);
+    CHECK_MSG(readout.back().find("gpu 8.0") != std::string::npos && readout.back().find("not the frame") != std::string::npos,
+              "the fourth line is the gpu time, labelled as not the frame's: " + readout.back());
+    for (const std::string& text : readout) CHECK_MSG(text.size() <= 56, "and fits the corner of a phone: " + text);
+}
+
 static void testPerfVerdictSaysWhereTheFrameWaited() {
     const auto verdictOf = [](float waitMs, float gameMs, float drainMs) {
         FramePerfWindow window;
@@ -2980,6 +3031,23 @@ static void testTheShadowMapResolutionIsOffByDefaultClampedAndNeverInTheManifest
     quiet.isGame = true;
     CHECK_MSG(GameRuntime::Serialize(asking) == GameRuntime::Serialize(quiet), "the manifest's text carries no shadow resolution");
     CHECK_EQ(GameRuntime::Parse(GameRuntime::Serialize(asking)).shadowMapResolution, 0u);
+}
+
+static void testTheGpuTimerAndLabelFieldsAreOffByDefaultAndNeverInTheManifestText() {
+    // GameManifest::gpuTimers and debugLabels, appended last: a game that never heard of them gets neither a query pool nor a
+    // new instance extension (the second reaches a shipped phone build's instance creation, which is why it is opt-in), and the
+    // manifest's text, which a packaged game carries, is the same text with them set.
+    GameManifest plain;
+    CHECK_MSG(!plain.gpuTimers && !plain.debugLabels, "off by default");
+    GameManifest asking;
+    asking.isGame = true;
+    asking.gpuTimers = true;
+    asking.debugLabels = true;
+    GameManifest quiet;
+    quiet.isGame = true;
+    CHECK_MSG(GameRuntime::Serialize(asking) == GameRuntime::Serialize(quiet), "the manifest's text carries neither");
+    const GameManifest parsed = GameRuntime::Parse(GameRuntime::Serialize(asking));
+    CHECK_MSG(!parsed.gpuTimers && !parsed.debugLabels, "and a parsed manifest has neither");
 }
 
 static void testThePerfAndWatcherFieldsAreOffByDefaultAndNeverInTheManifestText() {
@@ -3526,10 +3594,12 @@ static void runTests() {
     testE50ALoadFrameIsNotTheScenesSpeedAndTheSettleOutlastsIt();
     testE50AResumeSettlesAndForgetsNothing();
     testFramePerfSummarisesAWindowOfFrames();
+    testTheGpuTimeIsInThePerfLineOnlyWhenItWasRead();
     testPerfVerdictSaysWhereTheFrameWaited();
     testThePerfOverlayKeepsAReportOfEachSizeMeasured();
     testTheProfilerCountsAndTimesQueueDrains();
     testThePerfAndWatcherFieldsAreOffByDefaultAndNeverInTheManifestText();
+    testTheGpuTimerAndLabelFieldsAreOffByDefaultAndNeverInTheManifestText();
     testTheSceneSampleCapIsOffByDefaultAndClampedToOneTwoOrFour();
     testTheShadowMapResolutionIsOffByDefaultClampedAndNeverInTheManifestText();
     testTheVulkanMinimumIsOneTwoByDefaultAndClampedIntoZeroToTwo();

@@ -200,6 +200,8 @@ private:
     // iteration ran, because the loop reads the previous iteration's profiler zones at the top of the next.
     std::unique_ptr<PerfOverlay> m_perf;
     int m_perfTicks{0};
+    // GameManifest::gpuTimers or --gpu-timers was set (whether the device could honour it is the renderer's to say).
+    bool m_gpuTimersAsked{false};
     // The SimCounts of the last frame that stepped physics, for the editor's statistics panel (a frame with no tick would
     // otherwise blank its rows).
     SimCounts m_lastSteppedSimCounts{};

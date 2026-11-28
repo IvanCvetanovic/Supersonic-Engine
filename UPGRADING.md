@@ -92,6 +92,61 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### GPU pass timers and capture labels, both opt-in: `GameManifest::gpuTimers` and `debugLabels`, `--gpu-timers` and `--debug-labels`, a `[Gpu]` block, a `, gpu` segment in the perf line    S28 commit 3 (hash in the ledger commit)    28 November 2026
+Level:      Behaviour (additive: nothing changes unless asked), Compile (additive: new members, new headers, one defaulted constructor parameter)
+Changed:    Two instruments for the renderer, each OFF unless a game or a flag asks. GPU PASS TIMERS: a timestamp written between
+            the passes of every frame into one query pool per frame in flight (six stamps: the five zones Shadow, Scene, Post,
+            Overlay, UI and the Total), read two frames late with no wait, published as `const GpuTimings*` in the context beside
+            the `RenderSystem::Stats` pointer (`valid` is false on a frame whose read did not come back, the first two frames, and
+            every frame when the timers are off or the device cannot stamp), printed as a `[Gpu]` block after `[Sim]` in a
+            `--frames` run that asked, shown in the editor's statistics panel, as a fourth line of the perf readout ("gpu 8.2 ms
+            ... not the frame") and as `, gpu 8.2 (scene 6.1, shadow 1.2, post 0.9)` in the perf log line after `ticks` and BEFORE
+            the caller's suffix, only when frames had a read. It is not fed to `DynamicResolution`. With the timers off, no query
+            pool is created and the perf log line is byte for byte what it was (`test_gameruntime` pins both). CAPTURE LABELS: every
+            pass of `DrawFrame` is bracketed with a `VK_EXT_debug_utils` label (`Shadow cascade i`, `Shadow point slot s face f`,
+            `Shadow spot slot s`, `Scene`, `World shapes`, `Bloom and composite`, `Screen overlay`, `ImGui`) for RenderDoc, Nsight
+            and AGI. The instance asks for the extension only when `GameManifest::debugLabels` or `--debug-labels` asks (or the
+            validation layers want it, as they always did) AND the loader offers it; the functions are looked up with
+            `vkGetInstanceProcAddr` and null-checked. This is the one change here that reaches an instance creation a phone
+            build makes, which is why the default is OFF; a labelled frame draws the same pixels as an unlabelled one
+            (`test_gpupass`). Compile: `VulkanContext`'s constructor takes a last `bool requestDebugUtils = false` and has
+            `HasDebugUtils()`; `VulkanDeviceOptions::instanceHasDebugUtils`; `VulkanRenderer::SetGpuTimers`, `GpuTimersActive`,
+            `GetGpuTimings`, `SetDebugLabels`; `FramePerfSample` and `FramePerfSummary` gain GPU fields (appended last);
+            `GameManifest` gains the two bools (appended last, not in the manifest text); `LaunchOptions` gains the two flags.
+Affects:    Penumbra (clone d4725ea) and Magic Portals (clone a010145). Neither has a flag or a manifest line named
+            `--gpu-timers`, `--debug-labels`, `gpuTimers` or `debugLabels` (searched `game/`, `tests/` and `CMakeLists.txt` of
+            both: 0 files), neither names `VulkanDeviceOptions`, `FramePerfSample`, `FramePerfSummary`, `FormatPerfLine`,
+            `FormatPerfReadout`, a query pool or a debug-utils symbol (0 files), and neither constructs a `VulkanContext`
+            (each `game/main.cpp` reads only `ValidationLayersActive` and `ValidationErrorCount`, at Penumbra `:972`, `:1007`
+            and Magic Portals `:1336`) or calls a `VulkanRenderer` method (Penumbra's three hits are comments). Both set
+            `manifest.perfOverlay` and `perfLogSeconds` from their own flags (Penumbra `game/main.cpp:800-801`, Magic Portals
+            `game/sim/EngineTuning.cpp:302-305`); with `gpuTimers` unset, the perf line each prints, and the line Magic Portals
+            quotes at `docs/android.md:373`, are unchanged. Neither game's shipped Android or iOS build requests
+            `VK_EXT_debug_utils` after this change unless it sets `debugLabels`.
+To do:      Nothing. To read the GPU time in a game: `manifest.gpuTimers = true;` (where the game sets `perfOverlay`), then
+            `const GpuTimings* gpu = registry.ctx().find<const GpuTimings*>()` and use it only where `(*gpu)->valid`. For labels
+            in a capture or perf-diagnostic build: `manifest.debugLabels = true;`. If a game does set `gpuTimers`, the sample line
+            in `docs/android.md` of Magic Portals gains the `, gpu ...` segment and should be updated.
+Fallout:    None for either game with the options off: no picture, hash or log line moves. Engine suites that moved: `test_gpupass`
+            (two new cases), `test_device` (one), `test_gameruntime` (two), `test_launchoptions` (one), `test_speed` (the ring
+            and the tick conversion).
+Migrator:   none
+Switch:     Leave `gpuTimers` and `debugLabels` false, which is the default.
+Verified:   Cloud (GCC 13.3, Release, WERROR, lavapipe under Xvfb): every target builds with no warning; each new test failed or
+            did not compile before the change (`test_gpupass` and `test_device` had no `GpuTimersActive`, `SetDebugLabels` or
+            `DebugLabels`; the perf-line test had no GPU fields; the flag test had no `gpuTimers`). `test_gpupass` (446 checks) and
+            `test_device` (75) pass plain and with `SUPERSONIC_TEST_DEBUG_LABELS=1`: the timers read the frame two before, the
+            zones finite and not negative with the total the sum of the five, the frame numbers consecutive; a labelled frame draws
+            the same pixels; every label region is closed when it should be (counted through the label functions, because the
+            validation layers do not call an unclosed region an error: a mutant that closes the scene's region late fails the
+            case, `0 1 1` where `0 0 0` is expected). In the validation tree (the layers proven loaded) both device suites
+            report 0 errors, plain and with `VK_LAYER_VALIDATE_SYNC=1`, and the engine with `--gpu-timers --debug-labels` exits 0
+            printing `[Engine] Clean exit with validation active.` and a six-row `[Gpu]` block over 28 of 30 frames, plain and with
+            synchronization validation. Pictures: `tools/fixtures.py check` with the flags off matches F13's recorded md5 for all
+            eleven pictures on this device, and `tools/fixtures.py diff` of the engine against itself with `--gpu-timers
+            --debug-labels` is identical for all eleven. Values on lavapipe are a software rasteriser's time and mean nothing about
+            a GPU. Not run: a real GPU, a RenderDoc or Nsight capture (the labels' purpose), a phone, MSVC, the games' suites.
+
 ### The speed suite: four fixed scenes counted exactly, `speed_bench`, `tools/speed.py` and `tools/check.sh speed`    S28 commit 2 (hash in the ledger commit)    28 November 2026
 Level:      Build (additive: one benchmark target, one Python tool, one check step), Compile (additive: three headers under `tests/`)
 Changed:    A smoke alarm for performance, in which counts are asserted and milliseconds are recorded. `tests/SpeedScenes.hpp`

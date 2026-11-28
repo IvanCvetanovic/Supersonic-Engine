@@ -11,6 +11,8 @@
 #include <entt/entt.hpp>
 
 #include "renderer/VulkanDevice.hpp"
+#include "renderer/DebugLabels.hpp"
+#include "renderer/GpuTimer.hpp"
 #include "renderer/VulkanSwapchain.hpp"
 #include "renderer/VulkanPipeline.hpp"
 #include "renderer/UIImageStore.hpp"
@@ -120,6 +122,27 @@ public:
 
     // Last frame's culling counters, for the editor's statistics panel.
     const RenderSystem::Stats& GetRenderStats() const { return m_renderStats; }
+
+    // ---- GPU pass timers (renderer/GpuTimer.hpp) ----
+    //
+    // Off until asked (GameManifest::gpuTimers, --gpu-timers): then no query pool exists. Asked for on a device that cannot
+    // stamp, they stay off and GpuTimersUnavailableReason says why. The timings of the frame the last DrawFrame read (the frame
+    // two before it), or invalid; the pointer is stable for the renderer's life, which is what the app publishes in the context.
+    void SetGpuTimers(bool enabled);
+    bool GpuTimersActive() const { return m_gpuTimer != nullptr && m_gpuTimer->Active(); }
+    const std::string& GpuTimersUnavailableReason() const;
+    const GpuTimings& GetGpuTimings() const { return m_gpuTimings; }
+
+    // ---- Capture labels (renderer/DebugLabels.hpp) ----
+    //
+    // Names for RenderDoc, Nsight and AGI around every pass. Honoured only where the instance has VK_EXT_debug_utils
+    // (VulkanDeviceOptions::instanceHasDebugUtils): without it, true is refused and DebugLabelsActive stays false.
+    void SetDebugLabels(bool enabled);
+    bool DebugLabelsActive() const { return m_labels.CanBracket(); }
+    // For a test: record the labels through these functions instead of the instance's (a test counts the begins and the ends and
+    // keeps the names, which the validation layers do not check: an unclosed label region is not an error to them, since a
+    // region may span command buffers). Not subject to the instance having the extension.
+    void UseDebugLabelFunctions(const DebugLabels::Functions& functions) { m_labels = functions; }
 
     // Whether to draw the parts of the scene pass that exist for an editor and
     // for nothing else - today the infinite ground grid.
@@ -271,6 +294,14 @@ private:
     VulkanDevice& m_deviceRef;
     VulkanSwapchain& m_swapchainRef;
     Window& m_windowRef;
+
+    // GPU pass timers: null until SetGpuTimers(true), which is what "no query pool exists" means. The timings are what the last
+    // DrawFrame read, reset at the top of every DrawFrame so a frame that returns early does not show the one before it.
+    std::unique_ptr<GpuTimer> m_gpuTimer;
+    GpuTimings m_gpuTimings;
+    std::string m_gpuTimerUnavailable;
+    // Capture labels: the label functions, all null while they are off.
+    DebugLabels::Functions m_labels;
 
     // Swapchain Render Pass (ImGui UI Only)
     vk::RenderPass m_renderPass{nullptr};

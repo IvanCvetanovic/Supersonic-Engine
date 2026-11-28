@@ -91,6 +91,10 @@ const char* LaunchOptions::Usage() {
            "                  newer would (for testing that path)\n"
            "  --compact-scene draw with the compact scene set of a GPU that allows few\n"
            "                  storage buffers (for testing it: no lit surface, no sky)\n"
+           "  --gpu-timers    time every pass on the GPU with timestamp queries and print a\n"
+           "                  [Gpu] block (a --frames run), and show it in the perf readout\n"
+           "  --debug-labels  name every pass for RenderDoc, Nsight and AGI (asks the instance\n"
+           "                  for VK_EXT_debug_utils if the loader offers it)\n"
            "  --import-assets give every asset under assets/ a stable identity,\n"
            "                  writing a .meta beside each, then exit\n"
            "  --help          print this message\n";
@@ -184,6 +188,10 @@ LaunchOptions LaunchOptions::Parse(int argc, const char* const* argv) {
             options.vulkanOneZero = true;
         } else if (arg == "--compact-scene") {
             options.compactScene = true;
+        } else if (arg == "--gpu-timers") {
+            options.gpuTimers = true;
+        } else if (arg == "--debug-labels") {
+            options.debugLabels = true;
         } else if (arg == "--import-assets") {
             options.importAssets = true;
         } else if (arg == "--screenshot") {

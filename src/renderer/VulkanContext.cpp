@@ -100,8 +100,8 @@ static void DestroyDebugUtilsMessengerEXT(
     }
 }
 
-VulkanContext::VulkanContext(const std::vector<const char*>& windowExtensions, bool assumeOneZero) {
-    createInstance(windowExtensions, assumeOneZero);
+VulkanContext::VulkanContext(const std::vector<const char*>& windowExtensions, bool assumeOneZero, bool requestDebugUtils) {
+    createInstance(windowExtensions, assumeOneZero, requestDebugUtils);
     setupDebugMessenger();
 }
 
@@ -139,11 +139,45 @@ bool VulkanContext::checkValidationLayerSupport() {
     return true;
 }
 
-std::vector<const char*> VulkanContext::getRequiredExtensions(const std::vector<const char*>& windowExtensions) {
+// The instance extensions the loader offers. Shared by the one ask that is conditional on it everywhere (the capture labels) and
+// by the Apple portability pair.
+static const std::vector<VkExtensionProperties>& instanceExtensionsOffered() {
+    static const std::vector<VkExtensionProperties> available = [] {
+        uint32_t availableCount = 0;
+        vkEnumerateInstanceExtensionProperties(nullptr, &availableCount, nullptr);
+        std::vector<VkExtensionProperties> found(availableCount);
+        vkEnumerateInstanceExtensionProperties(nullptr, &availableCount, found.data());
+        found.resize(availableCount);
+        return found;
+    }();
+    return available;
+}
+
+static bool instanceExtensionOffered(const char* name) {
+    for (const VkExtensionProperties& extension : instanceExtensionsOffered()) {
+        if (std::strcmp(extension.extensionName, name) == 0) return true;
+    }
+    return false;
+}
+
+std::vector<const char*> VulkanContext::getRequiredExtensions(const std::vector<const char*>& windowExtensions,
+                                                              bool requestDebugUtils) {
     std::vector<const char*> extensions = windowExtensions;
 
     if (m_enableValidationLayers) {
         extensions.push_back(VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
+        m_debugUtilsEnabled = true;
+    } else if (requestDebugUtils) {
+        // Asked for, and only if the loader offers it: an extension the instance does not have fails vkCreateInstance outright,
+        // and the label request is a convenience that must never be the reason a start fails.
+        if (instanceExtensionOffered(VK_EXT_DEBUG_UTILS_EXTENSION_NAME)) {
+            extensions.push_back(VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
+            m_debugUtilsEnabled = true;
+        } else {
+            SUPERSONIC_LOG_INFO("VulkanContext") << "Capture labels were asked for and the loader does not offer "
+                                                 << VK_EXT_DEBUG_UTILS_EXTENSION_NAME << "; the frame is drawn without them."
+                                                 << std::endl;
+        }
     }
 
 #if defined(__APPLE__)
@@ -156,21 +190,10 @@ std::vector<const char*> VulkanContext::getRequiredExtensions(const std::vector<
     // linked directly (iOS, and a macOS build that names
     // SUPERSONIC_MOLTENVK_LIBRARY) answers for itself, and an extension the
     // instance does not have fails vkCreateInstance outright.
-    uint32_t availableCount = 0;
-    vkEnumerateInstanceExtensionProperties(nullptr, &availableCount, nullptr);
-    std::vector<VkExtensionProperties> available(availableCount);
-    vkEnumerateInstanceExtensionProperties(nullptr, &availableCount, available.data());
-    available.resize(availableCount);
-    const auto offered = [&available](const char* name) {
-        for (const VkExtensionProperties& extension : available) {
-            if (std::strcmp(extension.extensionName, name) == 0) return true;
-        }
-        return false;
-    };
-    if (offered(VK_KHR_PORTABILITY_ENUMERATION_EXTENSION_NAME)) {
+    if (instanceExtensionOffered(VK_KHR_PORTABILITY_ENUMERATION_EXTENSION_NAME)) {
         extensions.push_back(VK_KHR_PORTABILITY_ENUMERATION_EXTENSION_NAME);
     }
-    if (offered(VK_KHR_GET_PHYSICAL_DEVICE_PROPERTIES_2_EXTENSION_NAME)) {
+    if (instanceExtensionOffered(VK_KHR_GET_PHYSICAL_DEVICE_PROPERTIES_2_EXTENSION_NAME)) {
         extensions.push_back(VK_KHR_GET_PHYSICAL_DEVICE_PROPERTIES_2_EXTENSION_NAME);
     }
 #endif
@@ -178,7 +201,7 @@ std::vector<const char*> VulkanContext::getRequiredExtensions(const std::vector<
     return extensions;
 }
 
-void VulkanContext::createInstance(const std::vector<const char*>& windowExtensions, bool assumeOneZero) {
+void VulkanContext::createInstance(const std::vector<const char*>& windowExtensions, bool assumeOneZero, bool requestDebugUtils) {
     if (m_enableValidationLayers && !checkValidationLayerSupport()) {
         // This used to be a bare one-line warning that scrolled past in the
         // startup log while ARCHITECTURE.md claimed validation was enabled on
@@ -229,7 +252,7 @@ void VulkanContext::createInstance(const std::vector<const char*>& windowExtensi
     createInfo.sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO;
     createInfo.pApplicationInfo = &appInfo;
 
-    auto requiredExtensions = getRequiredExtensions(windowExtensions);
+    auto requiredExtensions = getRequiredExtensions(windowExtensions, requestDebugUtils);
 #if defined(__APPLE__)
     // The bit goes with the extension (getRequiredExtensions asks for it only
     // where offered): set without it, the create info is invalid.

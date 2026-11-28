@@ -135,6 +135,8 @@ public:
     // SUPERSONIC_TEST_COMPACT_SCENE), read once by Create.
     bool askedVulkanOneZero{false};
     bool askedCompactScene{false};
+    // SUPERSONIC_TEST_DEBUG_LABELS: the instance asks for VK_EXT_debug_utils as `--debug-labels` does, without validation.
+    bool askedDebugLabels{false};
 
     std::unique_ptr<Window> window;
     std::unique_ptr<VulkanContext> context;
@@ -149,6 +151,7 @@ public:
         machine = false;
         fixture->askedVulkanOneZero = EnvironmentFlag("SUPERSONIC_TEST_VULKAN_1_0");
         fixture->askedCompactScene = EnvironmentFlag("SUPERSONIC_TEST_COMPACT_SCENE");
+        fixture->askedDebugLabels = EnvironmentFlag("SUPERSONIC_TEST_DEBUG_LABELS");
 
         // Stage 1: a window. Hidden, and small: it exists only to give the device a
         // surface to pick a queue family against. No display, or a platform that
@@ -165,7 +168,8 @@ public:
         // extension the engine asks for, a layer it cannot enable) is the engine.
         try {
             fixture->context = std::make_unique<VulkanContext>(fixture->window->GetRequiredExtensions(),
-                                                               fixture->askedVulkanOneZero);
+                                                               fixture->askedVulkanOneZero,
+                                                               fixture->askedDebugLabels);
         } catch (const std::exception& error) {
             why = error.what();
             const std::string text = why;
@@ -182,6 +186,7 @@ public:
         try {
             VulkanDeviceOptions options;
             options.compactSceneAsked = fixture->askedCompactScene;
+            options.instanceHasDebugUtils = fixture->context->HasDebugUtils();
             fixture->device = std::make_unique<VulkanDevice>(fixture->context->GetInstance(),
                                                              fixture->context->GetApiVersion(),
                                                              *fixture->window, options);
@@ -215,6 +220,10 @@ public:
                    std::to_string(VK_API_VERSION_MAJOR(context->GetApiVersion())) + "." +
                    std::to_string(VK_API_VERSION_MINOR(context->GetApiVersion())) + ", not 1.0";
         }
+        if (askedDebugLabels && !context->HasDebugUtils()) {
+            return "SUPERSONIC_TEST_DEBUG_LABELS is set and the instance has no VK_EXT_debug_utils: the loader does not "
+                   "offer it, or the request was not made";
+        }
         if (askedCompactScene && !device->UsesCompactSceneSet()) {
             return "SUPERSONIC_TEST_COMPACT_SCENE is set and the device did not choose the compact scene set "
                    "(a GPU short of the compact set's four storage buffers is refused, not given the full one)";
@@ -227,6 +236,7 @@ public:
         return std::string("instance Vulkan ") + std::to_string(VK_API_VERSION_MAJOR(context->GetApiVersion())) + "." +
                std::to_string(VK_API_VERSION_MINOR(context->GetApiVersion())) +
                (askedVulkanOneZero ? " (asked: 1.0)" : "") +
+               (context->HasDebugUtils() ? (askedDebugLabels ? ", debug utils (asked)" : ", debug utils") : ", no debug utils") +
                (device->UsesCompactSceneSet() ? ", compact scene set" : ", full scene set") +
                (askedCompactScene ? " (asked)" : "") +
                (VulkanContext::ValidationLayersActive() ? ", validation layers active" : ", no validation layers");

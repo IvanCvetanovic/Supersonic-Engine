@@ -124,6 +124,16 @@ struct LaunchOptions {
     // sky is then not drawn.
     bool compactScene = false;
 
+    // --gpu-timers: write a timestamp between the passes of every frame and report the GPU time of each pass (a [Gpu] block at
+    // the end of a --frames run, the perf readout and the perf log line, the editor's statistics panel). The same as setting
+    // GameManifest::gpuTimers. Off, no query pool exists.
+    bool gpuTimers = false;
+
+    // --debug-labels: name every pass for a capture tool (RenderDoc, Nsight, AGI) with VK_EXT_debug_utils labels, asking the
+    // instance for the extension if the loader offers it. The same as GameManifest::debugLabels. Off, the instance asks for
+    // nothing the validation layers do not.
+    bool debugLabels = false;
+
     // Write every tick's input to this file, and a state hash every so often.
     //
     // Empty means record nothing, which is every ordinary run. A recording is

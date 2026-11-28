@@ -593,6 +593,31 @@ check_validation() {
     echo "-- tools/verify-frames.sh --require-validation, with VK_LAYER_VALIDATE_SYNC=1"
     VK_LAYER_VALIDATE_SYNC=1 bash tools/verify-frames.sh --require-validation --exe "$tree/SupersonicEngine"
 
+    # The GPU pass timers and the capture labels (S28), on, under the layers: every label region must nest (an unbalanced
+    # begin and end is a validation ERROR), a timestamp pool is reset before it is written and is read only after its frame's
+    # fence, and the run must say the layers were on. It is also asked for a [Gpu] block of all six zones: the timers are on,
+    # so a block that says it read nothing is the plumbing broken, not a quiet scene. Twice, the second with synchronization
+    # validation (the stamps sit between passes and depend on nothing a pass writes, which is what that checks).
+    local gpu_setting gpu_out zone
+    for gpu_setting in "" VK_LAYER_VALIDATE_SYNC=1; do
+        echo "-- the engine with --gpu-timers --debug-labels under the layers${gpu_setting:+, with $gpu_setting}"
+        gpu_out=$(env ${gpu_setting:+"$gpu_setting"} ${runner[@]+"${runner[@]}"} "$tree/SupersonicEngine" \
+            --hidden --frames 30 --fixed-step --window 640x360 --scene assets/scenes/MainScene.scene \
+            --gpu-timers --debug-labels 2>&1) || { echo "$gpu_out" | tail -30; fail_msg tools/check.sh "validation: the engine with GPU timers and labels exited non-zero"; return 1; }
+        if ! grep -qF "[Engine] Clean exit with validation active." <<< "$gpu_out"; then
+            echo "$gpu_out" | tail -20
+            fail_msg tools/check.sh "validation: the run with GPU timers and labels did not print the clean-exit line (layers off, or an error)"
+            return 1
+        fi
+        for zone in Shadow Scene Post Overlay UI Total; do
+            if ! grep -qE "^  ${zone}: [0-9.e+-]+ ms \(worst [0-9.e+-]+ on frame [0-9]+\)" <<< "$gpu_out"; then
+                echo "$gpu_out" | grep -A8 '^\[Gpu\]' || echo "(no [Gpu] block)"
+                fail_msg tools/check.sh "validation: the [Gpu] block has no row for ${zone}"
+                return 1
+            fi
+        done
+    done
+
     # 4. The controls. Everything above passes on a tree whose layers are off if the
     # requirement is not read, so the same things are run against such a tree and must
     # FAIL, and say why. The Release tree is the one `build` makes (validation AUTO, which

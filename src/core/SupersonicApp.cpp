@@ -283,13 +283,17 @@ SupersonicApp::SupersonicApp(const LaunchOptions& options, const GameManifest* m
     pumpStartupEvents();
 
     auto requiredExtensions = m_window->GetRequiredExtensions();
-    m_vulkanContext = std::make_unique<VulkanContext>(requiredExtensions, m_options.vulkanOneZero);
+    // Capture labels need VK_EXT_debug_utils on the instance, which is requested only when a game or a flag asks for it (or the
+    // validation layers want it): see GameManifest::debugLabels for why it is not the default.
+    m_vulkanContext = std::make_unique<VulkanContext>(requiredExtensions, m_options.vulkanOneZero,
+                                                      m_manifest.debugLabels || m_options.debugLabels);
     pumpStartupEvents();
 
     VulkanDeviceOptions deviceOptions;
     deviceOptions.minimumMinor = GameRuntime::ResolveVulkanMinor(m_manifest);
     deviceOptions.compactSceneAllowed = m_manifest.compactSceneForOldGpus;
     deviceOptions.compactSceneAsked = m_options.compactScene;
+    deviceOptions.instanceHasDebugUtils = m_vulkanContext->HasDebugUtils();
     m_vulkanDevice = std::make_unique<VulkanDevice>(m_vulkanContext->GetInstance(), m_vulkanContext->GetApiVersion(), *m_window,
                                                     deviceOptions);
     pumpStartupEvents();
@@ -422,6 +426,11 @@ SupersonicApp::SupersonicApp(const LaunchOptions& options, const GameManifest* m
     m_editorLayer->GetOffscreen().SetPipelineCache(m_renderer->GetPipelineCache());
 
     m_renderer->SetSpritesOnlyScenePipelines(m_manifest.spritesOnlyScenePipelines);
+    // Labels wherever the instance has the extension (the validation layers want it as well, so a validated run labels every
+    // pass and the layers check that the labels nest); the timers only when asked, and only on a device that can stamp.
+    m_renderer->SetDebugLabels(m_vulkanContext->HasDebugUtils());
+    m_gpuTimersAsked = m_manifest.gpuTimers || m_options.gpuTimers;
+    if (m_gpuTimersAsked) m_renderer->SetGpuTimers(true);
     m_renderer->SetOffscreenRenderPass(m_editorLayer->GetOffscreen().GetRenderPass(),
                                        m_editorLayer->GetOffscreen().GetSampleCount());
     // The screen overlay on the window, for a game that asked (GameManifest::screenOverlayPlacement): its pipeline is
@@ -602,6 +611,10 @@ SupersonicApp::SupersonicApp(const LaunchOptions& options, const GameManifest* m
     // it. A pointer into a member the renderer owns, which outlives any scene
     // load that clears the registry.
     m_registry.ctx().insert_or_assign<const RenderSystem::Stats*>(&m_renderer->GetRenderStats());
+    // And the GPU's own times, beside it: valid only on a frame whose timestamp read came back (GameManifest::gpuTimers), so a
+    // game checks `valid` before it uses a number, and a game that never asked sees one that is never valid. A pointer into a
+    // member the renderer owns, like the Stats.
+    m_registry.ctx().insert_or_assign<const GpuTimings*>(&m_renderer->GetGpuTimings());
 
     // What the simulation's systems did, in quantities (core/SimCounts.hpp). Put in only where somebody reads it: a --frames
     // run prints it as the [Sim] block, and the editor's statistics panel shows its physics rows. A shipped game that asked for
@@ -1323,6 +1336,13 @@ void SupersonicApp::Run() {
         simSamples.reserve(static_cast<size_t>(m_options.maxFrames));
     }
 
+    // And what the GPU timers read, when they were asked for: one entry per frame, valid or not (the [Gpu] block takes the valid
+    // ones, and says so when there are none).
+    std::vector<GpuTimings> gpuSamples;
+    if (m_options.maxFrames > 0 && m_gpuTimersAsked) {
+        gpuSamples.reserve(static_cast<size_t>(m_options.maxFrames));
+    }
+
     // Or until a game asks. Both leave by the same path, so there is exactly
     // one shutdown rather than one for the window and another for the game.
     while (!m_window->ShouldClose() && !Application::QuitRequested()) {
@@ -1337,6 +1357,7 @@ void SupersonicApp::Run() {
             zoneSamples.push_back(sample);
             statsSamples.push_back(m_renderer->GetRenderStats());
             if (const auto* sim = m_registry.ctx().find<SimCounts>()) simSamples.push_back(*sim);
+            if (m_gpuTimersAsked) gpuSamples.push_back(m_renderer->GetGpuTimings());
         }
         // Whether or not anyone is sampling: the frame that just finished is over, and the next one counts from zero.
         if (auto* sim = m_registry.ctx().find<SimCounts>()) sim->Reset();
@@ -1392,7 +1413,14 @@ void SupersonicApp::Run() {
 
             // What the simulation did, directly after [Counts] and unindented at its header, so a script that ends the
             // [Counts] block at the next line that is not indented (tools/verify-frames.sh) is not affected by it.
-            std::cout << RunReport::FormatSimBlock(simSamples) << std::flush;
+            std::cout << RunReport::FormatSimBlock(simSamples);
+
+            // Only when the timers were asked for, so a run that did not ask prints what it always did. Values are the GPU's
+            // own clock (on lavapipe, a software rasteriser's: the plumbing, never a number worth keeping).
+            if (m_gpuTimersAsked) {
+                std::cout << RunReport::FormatGpuBlock(gpuSamples, m_renderer->GpuTimersUnavailableReason());
+            }
+            std::cout << std::flush;
             break;
         }
         // The frame that just ended, for the perf log and readout: the zones are zeroed by BeginFrame just below and the
@@ -1413,6 +1441,15 @@ void SupersonicApp::Run() {
             parts[static_cast<std::size_t>(PerfPart::Drain)] = ms(ProfileZone::QueueDrain);
             perfSample.drains = Profiler::QueueDrains();
             perfSample.ticks = m_perfTicks;
+            // The GPU time the last DrawFrame read (a frame two behind), when the timers are on and a read came back.
+            const GpuTimings& gpu = m_renderer->GetGpuTimings();
+            if (gpu.valid) {
+                perfSample.gpuValid = true;
+                perfSample.gpuMs = gpu.ms[static_cast<std::size_t>(GpuZone::Total)];
+                perfSample.gpuShadowMs = gpu.ms[static_cast<std::size_t>(GpuZone::Shadow)];
+                perfSample.gpuSceneMs = gpu.ms[static_cast<std::size_t>(GpuZone::Scene)];
+                perfSample.gpuPostMs = gpu.ms[static_cast<std::size_t>(GpuZone::Post)];
+            }
         }
         m_perfTicks = 0;
         // E50: the time the iteration that just ended waited for the GPU (the fences and the acquire), for the controller's
@@ -2138,6 +2175,7 @@ void SupersonicApp::Run() {
         // The FRAME's, not the tick's: a count that showed only the last tick
         // would flicker on any frame that ran more than one.
         m_editorLayer->SetContacts(m_frameContacts);
+        m_editorLayer->SetGpuTimings(m_gpuTimersAsked ? &m_renderer->GetGpuTimings() : nullptr);
         if (const auto* sim = m_registry.ctx().find<SimCounts>()) {
             if (sim->physicsSteps > 0) m_lastSteppedSimCounts = *sim;
             m_editorLayer->SetSimCounts(&m_lastSteppedSimCounts);

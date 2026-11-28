@@ -34,6 +34,9 @@ struct VulkanDeviceOptions {
     bool compactSceneAllowed{false};
     // --compact-scene: take the compact set where the GPU covers it.
     bool compactSceneAsked{false};
+    // The instance was created with VK_EXT_debug_utils (VulkanContext::HasDebugUtils), which the renderer's capture labels need
+    // and cannot find out for itself. Not an ask of the selection: the device is where the instance's capabilities are handed on.
+    bool instanceHasDebugUtils{false};
 };
 
 struct SwapChainSupportDetails {
@@ -60,6 +63,8 @@ public:
     vk::Instance GetInstance() const { return m_instance; }
     // The version the instance was created for.
     uint32_t GetInstanceApiVersion() const { return m_instanceApiVersion; }
+    // The instance has VK_EXT_debug_utils (VulkanDeviceOptions::instanceHasDebugUtils).
+    bool InstanceHasDebugUtils() const { return m_options.instanceHasDebugUtils; }
     // The scene pipelines are to be built with the compact set (renderer/SceneLimits.hpp).
     bool UsesCompactSceneSet() const { return m_compactSceneSet; }
     vk::SurfaceKHR GetSurface() const { return m_surface; }
@@ -117,6 +122,18 @@ public:
     vk::Queue GetGraphicsQueue() const { return m_graphicsQueue; }
     vk::Queue GetPresentQueue() const { return m_presentQueue; }
     QueueFamilyIndices GetQueueFamilyIndices() const { return m_queueFamilyIndices; }
+
+    // Whether the graphics queue can write timestamps, and what they are worth (renderer/GpuTimer.hpp). `validBits` is the
+    // queue family's timestampValidBits, `periodNs` the device's timestampPeriod. Unsupported when the family has no valid bits
+    // or the device does not give timestamps on every graphics and compute queue (timestampComputeAndGraphics); `reason` says
+    // which, in words for one log line.
+    struct TimestampSupport {
+        bool supported{false};
+        uint32_t validBits{0};
+        float periodNs{0.0f};
+        std::string reason;
+    };
+    TimestampSupport GetTimestampSupport() const;
     VmaAllocator GetAllocator() const { return m_allocator; }
 
     SwapChainSupportDetails QuerySwapChainSupport() const { return querySwapChainSupport(m_physicalDevice); }

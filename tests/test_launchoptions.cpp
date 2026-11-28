@@ -480,6 +480,31 @@ static void testTheVulkanOneZeroFlagIsRead() {
     CHECK_EQ(compact.maxFrames, 5);
 }
 
+static void testTheTwoPerformanceFlagsAreOffUnlessAsked() {
+    // --gpu-timers (timestamp queries between the passes) and --debug-labels (names for a capture tool). Neither takes a value,
+    // both are off in every ordinary run, and they are independent of each other and of the testing flags.
+    const auto plain = parse({"--frames", "60"});
+    CHECK(plain.ok);
+    CHECK_MSG(!plain.gpuTimers && !plain.debugLabels, "off unless asked: no query pool, no instance extension");
+
+    const auto timers = parse({"--gpu-timers", "--frames", "30"});
+    CHECK_MSG(timers.ok, timers.error);
+    CHECK(timers.gpuTimers && !timers.debugLabels);
+    CHECK_EQ(timers.maxFrames, 30);   // it takes no value
+
+    const auto labels = parse({"--debug-labels", "--frames", "30"});
+    CHECK_MSG(labels.ok, labels.error);
+    CHECK(labels.debugLabels && !labels.gpuTimers);
+    CHECK_EQ(labels.maxFrames, 30);
+
+    const auto both = parse({"--hidden", "--frames", "30", "--fixed-step", "--gpu-timers", "--debug-labels"});
+    CHECK_MSG(both.ok, both.error);
+    CHECK(both.gpuTimers && both.debugLabels && both.hidden);
+    CHECK_MSG(std::string(LaunchOptions::Usage()).find("--gpu-timers") != std::string::npos &&
+                  std::string(LaunchOptions::Usage()).find("--debug-labels") != std::string::npos,
+              "and the usage text names them");
+}
+
 // --- --screenshot-ui: the frame as the window shows it -----------------------
 //
 // The readback itself needs a swapchain. What is pinned here is when it is
@@ -730,6 +755,7 @@ static void runTests() {
     testTheModeFlagsAreRead();
     testFullscreenAndWindowedTogetherAreRefused();
     testTheVulkanOneZeroFlagIsRead();
+    testTheTwoPerformanceFlagsAreOffUnlessAsked();
 
     testHiddenIsOffUnlessAskedFor();
     testHiddenComposesWithACaptureRun();

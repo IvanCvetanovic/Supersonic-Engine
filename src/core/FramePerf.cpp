@@ -50,7 +50,15 @@ FramePerfSummary FramePerfWindow::Take() {
         std::vector<float> times;
         times.reserve(m_samples.size());
         double ticks = 0.0;
+        double gpu = 0.0, gpuShadow = 0.0, gpuScene = 0.0, gpuPost = 0.0;
         for (const FramePerfSample& sample : m_samples) {
+            if (sample.gpuValid) {
+                ++summary.gpuFrames;
+                gpu += sample.gpuMs;
+                gpuShadow += sample.gpuShadowMs;
+                gpuScene += sample.gpuSceneMs;
+                gpuPost += sample.gpuPostMs;
+            }
             times.push_back(sample.frameSeconds);
             if (sample.frameSeconds > kOver33Seconds) ++summary.over33;
             if (sample.frameSeconds > kOver100Seconds) ++summary.over100;
@@ -69,6 +77,13 @@ FramePerfSummary FramePerfWindow::Take() {
         summary.fps = summary.seconds > 0.0 ? static_cast<float>(static_cast<double>(n) / summary.seconds) : 0.0f;
         summary.ticksPerFrame = static_cast<float>(ticks / static_cast<double>(n));
         for (float& ms : summary.meanPartMs) ms /= static_cast<float>(n);
+        if (summary.gpuFrames > 0) {
+            const double frames = static_cast<double>(summary.gpuFrames);
+            summary.gpuMs = static_cast<float>(gpu / frames);
+            summary.gpuShadowMs = static_cast<float>(gpuShadow / frames);
+            summary.gpuSceneMs = static_cast<float>(gpuScene / frames);
+            summary.gpuPostMs = static_cast<float>(gpuPost / frames);
+        }
     }
     m_samples.clear();
     m_seconds = 0.0;
@@ -84,6 +99,12 @@ std::string FormatPerfLine(const FramePerfSummary& summary, const std::string& s
                        Num(Part(summary, PerfPart::Shadow), 1) + " sync " + Num(Part(summary, PerfPart::Sync), 1) +
                        " drain " + Num(Part(summary, PerfPart::Drain), 1) + "/" + std::to_string(summary.drains) +
                        ", ticks " + Num(summary.ticksPerFrame, 2);
+    // Only when frames had a read. BEFORE the caller's suffix, so a game's own state stays last as it always was, and a run
+    // without timers prints the line it printed before this existed.
+    if (summary.gpuFrames > 0) {
+        line += ", gpu " + Num(summary.gpuMs, 1) + " (scene " + Num(summary.gpuSceneMs, 1) + ", shadow " +
+                Num(summary.gpuShadowMs, 1) + ", post " + Num(summary.gpuPostMs, 1) + ")";
+    }
     if (!suffix.empty()) line += ", " + suffix;
     return line;
 }
@@ -98,6 +119,12 @@ std::vector<std::string> FormatPerfReadout(const FramePerfSummary& summary) {
     lines.push_back("shadow " + Num(Part(summary, PerfPart::Shadow), 1) + "  sync " + Num(Part(summary, PerfPart::Sync), 1) +
                     "  drain " + Num(Part(summary, PerfPart::Drain), 1) + " (n " + std::to_string(summary.drains) + ")  ticks " +
                     Num(summary.ticksPerFrame, 1));
+    // The GPU's own clock, on its own line and said not to be the frame: it overlaps the CPU's parts above, and read two
+    // frames late. Only when frames had one, so the readout of a game without timers is the three lines it was.
+    if (summary.gpuFrames > 0) {
+        lines.push_back("gpu " + Num(summary.gpuMs, 1) + " ms (scene " + Num(summary.gpuSceneMs, 1) + " shadow " +
+                        Num(summary.gpuShadowMs, 1) + " post " + Num(summary.gpuPostMs, 1) + ") not the frame");
+    }
     return lines;
 }
 

@@ -260,6 +260,33 @@ bool VulkanDevice::checkDeviceExtensionSupport(vk::PhysicalDevice device) {
     return requiredExtensions.empty();
 }
 
+VulkanDevice::TimestampSupport VulkanDevice::GetTimestampSupport() const {
+    TimestampSupport support;
+    if (!m_queueFamilyIndices.graphicsFamily.has_value()) {
+        support.reason = "the device has no graphics queue family";
+        return support;
+    }
+    const std::vector<vk::QueueFamilyProperties> families = m_physicalDevice.getQueueFamilyProperties();
+    const uint32_t family = m_queueFamilyIndices.graphicsFamily.value();
+    if (family >= families.size()) {
+        support.reason = "the graphics queue family is out of range";
+        return support;
+    }
+    const vk::PhysicalDeviceLimits limits = m_physicalDevice.getProperties().limits;
+    support.validBits = families[family].timestampValidBits;
+    support.periodNs = limits.timestampPeriod;
+    if (support.validBits == 0) {
+        support.reason = "the graphics queue family has no valid timestamp bits";
+    } else if (limits.timestampComputeAndGraphics == VK_FALSE) {
+        support.reason = "the device does not give timestamps on every graphics and compute queue";
+    } else if (!(support.periodNs > 0.0f)) {
+        support.reason = "the device reports a timestamp period of zero";
+    } else {
+        support.supported = true;
+    }
+    return support;
+}
+
 QueueFamilyIndices VulkanDevice::findQueueFamilies(vk::PhysicalDevice device) const {
     QueueFamilyIndices indices;
 

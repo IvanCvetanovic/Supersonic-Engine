@@ -3589,6 +3589,53 @@ declines to claim:
   feature out of its scene and requires the claim to go false, and `tools/fixtures.py
   selftest` renders every fixture with its feature flipped and requires the picture to change.
 
+### Measuring a frame: counts, GPU timers and capture labels
+
+`Profiler` (the CPU zones) was the engine's only instrument, and a millisecond that moved said nothing about whether the
+work or the machine had. Three more instruments sit beside it, all off or inert by default for a shipped game, and a
+`--frames` run prints them at its end through the pure functions of `core/RunReport.hpp` (one header per block, each a
+median and a worst per row, a row left out when it was zero all run, a header at the start of a line so a parser ends a
+block at the next line that is not indented).
+
+- **`SimCounts`** (`core/SimCounts.hpp`) is a plain struct in the registry's context that the physics step, the transform
+  pass, animation, particles and scripts fill when it is there, at the point each number becomes known. GAUGES are
+  assigned by each call (colliders and how many are static, kinematic, awake or asleep, joints, emitters, particles
+  live) and FLOWS are added to (steps, broad-phase pairs, contact points, trigger overlaps, matrices composed, animators
+  advanced, poses evaluated, scripts run), because the transform pass runs twice a frame and physics once per substep: a
+  count that assigned would depend on which call was last, and a gauge that added would triple. `Reset()` is the frame
+  boundary, called where `SupersonicApp::Run` takes the finished frame's sample. `SupersonicApp` puts one in the context
+  for a `--frames` run and for the editor only; nothing reads it back (not `StateHash`, not a recording), and 120
+  physics steps leave the same bits with it present or absent (`test_speed`).
+- **GPU pass timers** (`renderer/GpuTimer.hpp`, opt-in: `GameManifest::gpuTimers` or `--gpu-timers`). One query pool per
+  frame in flight, six stamps between the passes (after the command buffer begins, after the last depth pass, after the
+  scene pass, after the bloom-and-composite chain, after the screen overlay, after the ImGui pass: never inside a render
+  pass, which costs a tile flush on a tiler), five zones and a total (`GpuZone`). A frame reads the pool its slot holds,
+  which is the frame two before it (the in-flight fence it just waited on is that frame's), with no wait.
+  `GpuTimerRing` (`core/GpuTimings.hpp`) is the bookkeeping that keeps that honest through `DrawFrame`'s early returns: a
+  slot whose recording was abandoned is never marked written, and a slot is consumed when read, so nothing is read twice or
+  from a pool nobody wrote. Results land in `GpuTimings` (published as `const GpuTimings*` beside the Stats pointer, shown
+  in the editor's statistics panel, the perf readout's fourth line, and appended before the suffix of the perf log line,
+  only when valid), converted with `TicksToMs` (masked to the queue family's valid bits, so a wrapped counter gives the
+  small difference). Pass level, not draw level: a driver that reorders or merges passes can book a pass's time against
+  its neighbour. It is not fed to `DynamicResolution`, which would make a picture depend on the GPU's clock.
+- **Capture labels** (`renderer/DebugLabels.hpp`, opt-in: `GameManifest::debugLabels` or `--debug-labels`, and always on
+  where the validation layers are, which want the extension anyway). `VK_EXT_debug_utils` is requested for the instance
+  only when asked and only if the loader offers it, because it is the one change here that reaches a shipped phone's
+  instance creation; the functions are looked up with `vkGetInstanceProcAddr` and null-checked, and `DebugLabels::Scope` over
+  nothing does nothing. The passes carry names (`Shadow cascade i`, `Shadow point slot s face f`, `Shadow spot slot s`,
+  `Scene` with `World shapes`, `Bloom and composite`, `Screen overlay`, `ImGui`); the sky, opaque and blended regions inside
+  the scene pass need a hook in `RenderSystem::Render` and are left for a second pass, and object names stay with the
+  roadmap's F1.
+
+**The speed suite** is the smoke alarm built from the first of them: `tests/SpeedScenes.hpp` builds four scenes from a fixed
+seed (10,000 cubes, 1,000 bodies in stacks on a floor slab, 300 animated characters, a 2D level of 2,048 lit sprites with 48
+lights and, in process only, 64 shadow strips: a `.scene` cannot carry them, because `Light2DShadowsComponent` is runtime
+only); `test_speed` holds the `SimCounts` of each, exactly, to `tools/speed/counts.json`, and an allocation ceiling per
+system keyed by toolchain, in an optimised build without a sanitizer; `tools/speed.py` runs the engine as a packaged game on
+the same scenes (written by `speed_bench`), holds `[Counts]` and `[Sim]` exactly, and records milliseconds per machine,
+warning and never failing. Counts are asserted because a count is a property of the engine's work and the same on every
+machine; milliseconds are recorded because a threshold on one is flaky and gets deleted. `tools/check.sh speed` runs it.
+
 ---
 
 ## Known departures from the manifesto

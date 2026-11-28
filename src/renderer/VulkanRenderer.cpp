@@ -25,6 +25,7 @@
 #include "renderer/WindowOverlay.hpp"
 
 #include <array>
+#include <cstdio>
 #include <cstring>
 #include <iostream>
 #include <optional>
@@ -124,6 +125,9 @@ VulkanRenderer::~VulkanRenderer() {
             << "waitIdle failed during shutdown (" << error.what() << "); tearing down anyway.";
     }
     m_deviceRef.FlushDeferredDestroys();
+
+    // The device is idle, so no frame is still writing a timestamp pool.
+    m_gpuTimer.reset();
 
     ImGui_ImplVulkan_Shutdown();
 #if SUPERSONIC_WINDOW_GLFW
@@ -1554,6 +1558,9 @@ void VulkanRenderer::DrawFrame(entt::registry& registry,
     // on to a later one.
     const bool captureSwapchain = std::exchange(m_captureArmed, false);
 
+    // Also before any early return, for the same reason: this frame has read nothing yet.
+    m_gpuTimings = GpuTimings{};
+
     const glm::mat4 viewMatrix = camera.getViewMatrix();
     const glm::mat4 projMatrix = camera.getProjectionMatrix();
     const glm::vec3 cameraPosition = camera.position;
@@ -1622,6 +1629,10 @@ void VulkanRenderer::DrawFrame(entt::registry& registry,
     }
     m_imagesInFlight[imageIndex] = m_inFlightFences[m_currentFrame];
     waitZone.Stop();
+
+    // The frame two before this one is finished (the fence this slot waits on is its), so what it stamped into this slot's pool
+    // can be read without waiting. A slot nothing was submitted into reads as invalid (GpuTimerRing).
+    if (m_gpuTimer) m_gpuTimings = m_gpuTimer->Read(m_currentFrame);
 
     // Everything that has to be decided before a command can be recorded:
     // lights gathered, cascades fitted, palettes uploaded, uniforms written.
@@ -1959,6 +1970,15 @@ void VulkanRenderer::DrawFrame(entt::registry& registry,
     cmd.begin(beginInfo);
     prepareZone.Stop();
 
+    // The six stamps of this frame's timer, between its passes and never inside one (renderer/GpuTimer.hpp). Nothing when the
+    // timers are off.
+    const auto stamp = [&](GpuTimer::Stamp which) {
+        if (m_gpuTimer) m_gpuTimer->WriteStamp(cmd, m_currentFrame, which);
+    };
+    if (m_gpuTimer) m_gpuTimer->BeginFrame(cmd, m_currentFrame);
+    // A region name for a capture tool, built only when labels are on (no allocation otherwise).
+    char labelName[64];
+
     // Eighteen depth passes: four cascades, six faces for each point-light
     // slot, and one for each spot slot. Every one of them walks the registry
     // again, which is what this zone prices.
@@ -1990,6 +2010,8 @@ void VulkanRenderer::DrawFrame(entt::registry& registry,
         shadowPassInfo.clearValueCount = 1;
         shadowPassInfo.pClearValues = &shadowClear;
 
+        std::snprintf(labelName, sizeof(labelName), "Shadow cascade %u", cascade);
+        DebugLabels::Scope cascadeLabel(m_labels, cmd, labelName);
         cmd.beginRenderPass(shadowPassInfo, vk::SubpassContents::eInline);
 
         const float shadowDim = static_cast<float>(m_shadowMap->GetResolution());
@@ -2058,6 +2080,8 @@ void VulkanRenderer::DrawFrame(entt::registry& registry,
             facePass.clearValueCount = 1;
             facePass.pClearValues = &faceClear;
 
+            std::snprintf(labelName, sizeof(labelName), "Shadow point slot %u face %u", slot, face);
+            DebugLabels::Scope faceLabel(m_labels, cmd, labelName);
             cmd.beginRenderPass(facePass, vk::SubpassContents::eInline);
 
             const float faceDim = static_cast<float>(m_pointShadowMap->GetResolution());
@@ -2116,6 +2140,8 @@ void VulkanRenderer::DrawFrame(entt::registry& registry,
         spotPass.clearValueCount = 1;
         spotPass.pClearValues = &spotClear;
 
+        std::snprintf(labelName, sizeof(labelName), "Shadow spot slot %u", slot);
+        DebugLabels::Scope spotLabel(m_labels, cmd, labelName);
         cmd.beginRenderPass(spotPass, vk::SubpassContents::eInline);
 
         const float spotDim = static_cast<float>(m_spotShadowMap->GetResolution());
@@ -2139,6 +2165,7 @@ void VulkanRenderer::DrawFrame(entt::registry& registry,
     }
 
     shadowZone.Stop();
+    stamp(GpuTimer::ShadowDone);
 
     // The scene pass and everything after it: bloom, composite, the editor's
     // UI, and the submit and present that close the frame.
@@ -2182,6 +2209,10 @@ void VulkanRenderer::DrawFrame(entt::registry& registry,
     offscreenPassInfo.clearValueCount = static_cast<uint32_t>(offscreenClearValues.size());
     offscreenPassInfo.pClearValues = offscreenClearValues.data();
 
+    // "Scene" brackets the pass and ends with it; the sky, opaque and blended sub-regions need a hook inside RenderSystem::Render
+    // and are left for a second pass.
+    std::optional<DebugLabels::Scope> sceneLabel;
+    sceneLabel.emplace(m_labels, cmd, "Scene");
     cmd.beginRenderPass(offscreenPassInfo, vk::SubpassContents::eInline);
 
     const vk::Viewport offscreenViewport{
@@ -2236,6 +2267,7 @@ void VulkanRenderer::DrawFrame(entt::registry& registry,
     if (auto** shapeSlot = registry.ctx().find<WorldShapes*>()) {
         WorldShapes* shapes = *shapeSlot;
         if (shapes != nullptr && !shapes->Empty()) {
+            DebugLabels::Scope shapesLabel(m_labels, cmd, "World shapes");
             const size_t count = shapes->Vertices().size();
 
             // Made on the first frame that draws a shape, not at start-up.
@@ -2284,11 +2316,18 @@ void VulkanRenderer::DrawFrame(entt::registry& registry,
     }
 
     cmd.endRenderPass();
+    sceneLabel.reset();
+    stamp(GpuTimer::SceneDone);
 
     // Bloom and the tone map, on the same command buffer and after the scene
     // pass has ended. The scene image is linear and floating point until this
     // runs; the chain's output is what the editor actually displays.
-    offscreen.RecordPostProcess(cmd);
+    {
+        // The chain is bloom (BloomPass::Record) and the composite that follows it, so the region says both.
+        DebugLabels::Scope postLabel(m_labels, cmd, "Bloom and composite");
+        offscreen.RecordPostProcess(cmd);
+    }
+    stamp(GpuTimer::PostDone);
 
     // The screen overlay, over the composited image and in display values
     // (core/ScreenOverlay.hpp). Consumed and CLEARED after the swapchain pass
@@ -2328,11 +2367,13 @@ void VulkanRenderer::DrawFrame(entt::registry& registry,
                 glm::uvec2(pixels(drawData->DisplaySize.x, drawData->FramebufferScale.x, area.width),
                            pixels(drawData->DisplaySize.y, drawData->FramebufferScale.y, area.height));
         } else {
+            DebugLabels::Scope overlayLabel(m_labels, cmd, "Screen overlay");
             offscreen.RecordOverlay(cmd, [&](vk::CommandBuffer pass) {
                 recordOverlayQuads(pass, *m_screenOverlayPipeline, *overlay);
             });
         }
     }
+    stamp(GpuTimer::OverlayDone);
 
     // ---------------------------------------------------------------------
     // PASS 2: Swapchain (ImGui)
@@ -2347,6 +2388,8 @@ void VulkanRenderer::DrawFrame(entt::registry& registry,
     swapchainPassInfo.clearValueCount = 1;
     swapchainPassInfo.pClearValues = &swapchainClearColor;
 
+    std::optional<DebugLabels::Scope> imguiLabel;
+    imguiLabel.emplace(m_labels, cmd, "ImGui");
     cmd.beginRenderPass(swapchainPassInfo, vk::SubpassContents::eInline);
 
     const vk::Viewport swapchainViewport{
@@ -2367,6 +2410,8 @@ void VulkanRenderer::DrawFrame(entt::registry& registry,
     }
 
     cmd.endRenderPass();
+    imguiLabel.reset();
+    stamp(GpuTimer::UiDone);
 
     // Drawn by now on either path - or never, where the callback did not run (a
     // picture shown nowhere on the framebuffer) - and cleared on every path, so
@@ -2397,6 +2442,8 @@ void VulkanRenderer::DrawFrame(entt::registry& registry,
     if (submitRes != vk::Result::eSuccess) {
         throw std::runtime_error("Failed to submit command buffer to Vulkan graphics queue!");
     }
+    // Only now is what this frame stamped worth reading: the commands that write the slot's pool were handed to the queue.
+    if (m_gpuTimer) m_gpuTimer->Submitted(m_currentFrame, m_absoluteFrame);
 
     const vk::SwapchainKHR swapChains[] = { m_swapchainRef.GetSwapChain() };
 
@@ -2426,6 +2473,35 @@ void VulkanRenderer::DrawFrame(entt::registry& registry,
     }
 
     m_currentFrame = (m_currentFrame + 1) % MAX_FRAMES_IN_FLIGHT;
+}
+
+void VulkanRenderer::SetGpuTimers(bool enabled) {
+    if (enabled == (m_gpuTimer != nullptr)) return;
+    if (!enabled) {
+        // A pool a frame in flight is still writing is not destroyed.
+        m_deviceRef.GetDevice().waitIdle();
+        m_gpuTimer.reset();
+        m_gpuTimings = GpuTimings{};
+        return;
+    }
+    m_gpuTimer = std::make_unique<GpuTimer>(m_deviceRef, MAX_FRAMES_IN_FLIGHT);
+    // Unsupported is no timer at all: nothing is held, nothing is stamped, and the reason is kept for whoever asks.
+    if (!m_gpuTimer->Active()) {
+        m_gpuTimerUnavailable = m_gpuTimer->Reason();
+        m_gpuTimer.reset();
+    } else {
+        m_gpuTimerUnavailable.clear();
+    }
+}
+
+const std::string& VulkanRenderer::GpuTimersUnavailableReason() const { return m_gpuTimerUnavailable; }
+
+void VulkanRenderer::SetDebugLabels(bool enabled) {
+    // The functions are looked up only on an instance that has the extension (DebugLabels::Load): asked for without it, the
+    // answer is no, not a call through a pointer that is not there.
+    m_labels = enabled && m_deviceRef.InstanceHasDebugUtils()
+                   ? DebugLabels::Load(m_deviceRef.GetInstance(), true)
+                   : DebugLabels::Functions{};
 }
 
 void VulkanRenderer::resolveOverlaySets(const ScreenOverlay& overlay) {

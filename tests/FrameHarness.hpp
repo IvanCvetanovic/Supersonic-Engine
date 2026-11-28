@@ -99,6 +99,9 @@ public:
         m_offscreen->SetPipelineCache(m_renderer->GetPipelineCache());
         if (sceneReadable) m_offscreen->SetSceneReadable(true);
         m_renderer->SetOffscreenRenderPass(m_offscreen->GetRenderPass(), m_offscreen->GetSampleCount());
+        // As the app does: labels wherever the instance has VK_EXT_debug_utils (the validation layers want it, so every device
+        // suite in the validation tree records them and the layers check that they nest).
+        m_renderer->SetDebugLabels(fixture.context->HasDebugUtils());
 
         publishContext();
     }

@@ -302,6 +302,24 @@ layer (`VK_LAYER_KHRONOS_profiles`) can simulate it. `--compact-scene` draws
 with the compact scene set of a GPU that allows few storage buffers, on any GPU
 (`renderer/SceneLimits.hpp`): no lit surface and no sky, a sprite as before.
 
+```bash
+# Where the GPU's time went, per pass, and names for a capture tool. Both are off unless asked.
+./build/Debug/SupersonicEngine.exe --hidden --frames 120 --fixed-step --gpu-timers --debug-labels \
+    --scene assets/scenes/MainScene.scene
+```
+
+`--gpu-timers` (or `GameManifest::gpuTimers`) writes a timestamp between the passes of every frame and prints a `[Gpu]`
+block at the end of a `--frames` run: one row per pass (Shadow, Scene, Post, Overlay, UI, and the Total) as "median ms
+(worst ms on frame N)", over the frames whose read came back (a read is of the frame two before it, so a run of 120
+frames has 118). The perf readout gets a fourth line, the perf log line a `, gpu 8.2 (scene 6.1, shadow 1.2, post 0.9)`
+segment before its suffix, and the editor's statistics panel a GPU section, each only when a read came back and each
+marked as not the frame's time. A device whose graphics queue cannot stamp says so in one log line and prints a `[Gpu]` block
+that says it read nothing. On lavapipe the numbers are a software rasteriser's time: the plumbing is checked, nothing else.
+`--debug-labels` (or `GameManifest::debugLabels`) names every pass with a `VK_EXT_debug_utils` label for RenderDoc, Nsight
+and AGI, and asks the instance for the extension only if the loader offers it; it is off by default because the extension
+reaches a shipped phone's instance creation, and it is on whenever the validation layers are (they want the extension), so a
+validated run labels every pass and the layers check that the labels nest. Neither changes a pixel.
+
 `--hidden` is for a capture on a desk somebody is using. Nothing in it shows,
 focuses or resizes the window: the manifest's `Fullscreen` key and its fitted
 window are skipped, every `WindowControl` request a game makes is dropped (a
@@ -433,7 +451,11 @@ suites labelled `device`) with `-DSUPERSONIC_ENABLE_VALIDATION=ON` and runs, und
    validation: it fails unless every run
    printed `[Engine] Clean exit with validation active.`, the line `src/main.cpp`
    prints only when the layers loaded. `--engine-arg` is repeatable and passes one
-   argument to every engine run.
+   argument to every engine run. And once more, plain and with synchronization
+   validation, the engine itself with `--gpu-timers --debug-labels` (S28): it must print
+   the clean-exit line, which means every capture label nested and every timestamp
+   query was reset before it was written, and a `[Gpu]` block with a row for each of
+   the six zones.
 3. **The controls**, which are the point: the same `test_device` from the `AUTO`
    Release tree with `SUPERSONIC_REQUIRE_VALIDATION=1` must FAIL saying the layers
    did not load, and `verify-frames.sh --require-validation` against that tree's

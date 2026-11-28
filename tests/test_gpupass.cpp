@@ -41,6 +41,7 @@
 #include "core/ModelLoader.hpp"
 #include "core/RenderSettings.hpp"
 #include "core/ScreenOverlay.hpp"
+#include "renderer/DebugLabels.hpp"
 #include "renderer/MeshRegistry.hpp"
 #include "renderer/ScreenCapture.hpp"
 #include "renderer/VulkanBuffer.hpp"
@@ -752,6 +753,205 @@ void testTheScenePictureIsTheRightWayUp(FrameHarness& h) {
                16.0f * 16.0f);
 }
 
+// What a test records through the label functions: every begin and end, in order, with the depth each reached.
+struct LabelLog {
+    std::vector<std::string> begun;
+    std::vector<int> depthAtBegin;   // how many regions were open when each began
+    int depth{0};
+    int deepest{0};
+    int ends{0};
+    int unmatchedEnds{0};
+};
+LabelLog g_labelLog;
+PFN_vkCmdBeginDebugUtilsLabelEXT g_realBegin = nullptr;
+PFN_vkCmdEndDebugUtilsLabelEXT g_realEnd = nullptr;
+
+VKAPI_ATTR void VKAPI_CALL countingBegin(VkCommandBuffer commandBuffer, const VkDebugUtilsLabelEXT* label) {
+    g_labelLog.begun.push_back(label->pLabelName != nullptr ? label->pLabelName : "");
+    g_labelLog.depthAtBegin.push_back(g_labelLog.depth);
+    g_labelLog.deepest = std::max(g_labelLog.deepest, ++g_labelLog.depth);
+    if (g_realBegin != nullptr) g_realBegin(commandBuffer, label);
+}
+VKAPI_ATTR void VKAPI_CALL countingEnd(VkCommandBuffer commandBuffer) {
+    ++g_labelLog.ends;
+    if (g_labelLog.depth == 0) ++g_labelLog.unmatchedEnds;
+    else --g_labelLog.depth;
+    if (g_realEnd != nullptr) g_realEnd(commandBuffer);
+}
+
+size_t labelIndex(const std::string& name) {
+    for (size_t i = 0; i < g_labelLog.begun.size(); ++i) {
+        if (g_labelLog.begun[i] == name) return i;
+    }
+    return std::string::npos;
+}
+
+void testEveryLabelRegionOfAFrameIsClosedAndNamed(DeviceFixture& f, FrameHarness& h) {
+    // The validation layers do not call an unclosed label region an error (a region may span command buffers), so the nesting
+    // is checked here, by counting what the renderer records. Through the real functions where the instance has them, and
+    // through counters alone where it does not, so the check runs on every build. A scene with a casting sun and a drawn
+    // quad has cascades, the scene pass, the post-process chain and the ImGui pass; the point and spot passes are labelled by
+    // the same construct and are not in this scene.
+    h.ResetScene();
+    entt::registry& registry = h.Registry();
+    displayEncodedScene(registry, glm::vec3(0.0f));
+    addQuad(registry, glm::vec2(1.0f, 1.0f), glm::vec2(1.0f, 1.0f), flatColor(glm::vec3(1.0f, 0.0f, 0.0f)));
+    // A lit cube that casts, under a casting sun: the cascades have something to draw.
+    const auto cube = registry.create();
+    registry.emplace<TransformComponent>(cube);
+    registry.emplace<MeshComponent>(cube).primitiveType = "Cube";
+    registry.emplace<MaterialComponent>(cube);
+    registry.emplace<RenderableComponent>(cube).castsShadow = true;
+    const auto sun = registry.create();
+    registry.emplace<TransformComponent>(sun);
+    registry.emplace<LightComponent>(sun).castsShadow = true;
+    VulkanRenderer& renderer = h.Renderer();
+
+    const DebugLabels::Functions real = DebugLabels::Load(f.context->GetInstance(), f.context->HasDebugUtils());
+    g_realBegin = real.begin;
+    g_realEnd = real.end;
+    DebugLabels::Functions counting;
+    counting.begin = &countingBegin;
+    counting.end = &countingEnd;
+    renderer.UseDebugLabelFunctions(counting);
+    g_labelLog = LabelLog{};
+
+    // A world shape each frame (the renderer consumes and clears them), which is drawn inside the scene pass under its own label.
+    for (int frame = 0; frame < 3; ++frame) {
+        h.Shapes().AddLine(glm::vec3(-1.0f, -1.0f, 0.0f), glm::vec3(1.0f, 1.0f, 0.0f), glm::vec4(1.0f));
+        h.Render(sceneCamera(), 1);
+    }
+
+    CHECK_MSG(!g_labelLog.begun.empty(), "a frame with labels on records some");
+    CHECK_EQ(static_cast<int>(g_labelLog.begun.size()), g_labelLog.ends);
+    CHECK_MSG(g_labelLog.depth == 0, "every region is closed: " + std::to_string(g_labelLog.depth) + " still open");
+    CHECK_MSG(g_labelLog.unmatchedEnds == 0, "no end without its begin");
+    CHECK_MSG(g_labelLog.deepest >= 2 && labelIndex("World shapes") != std::string::npos,
+              "regions nest (the world shapes inside the scene): deepest " + std::to_string(g_labelLog.deepest));
+
+    // Closed WHEN THEY SHOULD BE, not only closed by the end: the scene's region must be over before the post-process chain's
+    // begins (a region closed late, or after the command buffer ended, would still balance the counts).
+    const auto depthWhenBegun = [&](const std::string& name) {
+        const size_t at = labelIndex(name);
+        return at == std::string::npos ? -1 : g_labelLog.depthAtBegin[at];
+    };
+    CHECK_MSG(depthWhenBegun("Scene") == 0 && depthWhenBegun("Bloom and composite") == 0 && depthWhenBegun("ImGui") == 0,
+              "the scene, the post-process chain and the ImGui pass are each recorded with no region open: " +
+                  std::to_string(depthWhenBegun("Scene")) + " " + std::to_string(depthWhenBegun("Bloom and composite")) + " " +
+                  std::to_string(depthWhenBegun("ImGui")));
+    CHECK_MSG(depthWhenBegun("World shapes") == 1, "and the world shapes inside the scene's region");
+
+    // The passes a person opening a capture looks for, in the order they are recorded.
+    const size_t scene = labelIndex("Scene");
+    const size_t post = labelIndex("Bloom and composite");
+    const size_t imgui = labelIndex("ImGui");
+    CHECK_MSG(scene != std::string::npos && post != std::string::npos && imgui != std::string::npos,
+              "Scene, Bloom and composite and ImGui are all named");
+    CHECK_MSG(scene < post && post < imgui, "and recorded in that order");
+    // A cascade whose depth pass is cached (nothing changed in its frustum) is not recorded and not labelled, so which cascades
+    // appear is the cache's business; that some do, and before the scene, is the claim.
+    std::string recorded;
+    size_t firstCascade = std::string::npos;
+    for (size_t i = 0; i < g_labelLog.begun.size(); ++i) {
+        recorded += "[" + g_labelLog.begun[i] + "]";
+        if (firstCascade == std::string::npos && g_labelLog.begun[i].rfind("Shadow cascade ", 0) == 0) firstCascade = i;
+    }
+    CHECK_MSG(firstCascade != std::string::npos && firstCascade < scene,
+              "a casting sun has a cascade named, before the scene; recorded: " + recorded);
+
+    // Back to the instance's own, and off.
+    renderer.SetDebugLabels(false);
+    g_realBegin = nullptr;
+    g_realEnd = nullptr;
+}
+
+void testGpuTimersAreOffUntilAskedAndReadTwoFramesLate(FrameHarness& h) {
+    // The renderer's timestamp queries, through the real DrawFrame. Off by default: no timer, no query pool, no timings. Asked
+    // for, each frame stamps six points between its passes into its slot's pool, and the read at the top of a frame is of the
+    // frame two before it (the in-flight fence just waited on is that frame's), so the first two frames read nothing.
+    // The values are software time on lavapipe and say nothing about a GPU; what is checked is the plumbing: finite, not
+    // negative, the total the sum of its parts, the frame numbers consecutive and two behind.
+    h.ResetScene();
+    entt::registry& registry = h.Registry();
+    displayEncodedScene(registry, glm::vec3(0.0f));
+    addQuad(registry, glm::vec2(1.0f, 1.0f), glm::vec2(1.0f, 1.0f), flatColor(glm::vec3(1.0f, 0.0f, 0.0f)));
+    VulkanRenderer& renderer = h.Renderer();
+
+    CHECK_MSG(!renderer.GpuTimersActive(), "no timer exists until it is asked for");
+    h.Render(sceneCamera(), 3);
+    CHECK_MSG(!renderer.GetGpuTimings().valid, "and with none a frame carries no timing");
+
+    renderer.SetGpuTimers(true);
+    if (!renderer.GpuTimersActive()) {
+        std::printf("test_gpupass: GPU timers NOT CHECKED on this device: %s\n", renderer.GpuTimersUnavailableReason().c_str());
+        CHECK_MSG(!renderer.GpuTimersUnavailableReason().empty(), "a device that cannot time says why");
+        return;
+    }
+    CHECK_MSG(renderer.GpuTimersUnavailableReason().empty(), "an active timer has nothing to excuse");
+
+    std::vector<GpuTimings> read;
+    for (int i = 0; i < 7; ++i) {
+        h.Render(sceneCamera(), 1);
+        read.push_back(renderer.GetGpuTimings());
+    }
+    CHECK_MSG(!read[0].valid && !read[1].valid, "the first two frames after asking read nothing: nothing was stamped two frames ago");
+    for (size_t i = 2; i < read.size(); ++i) {
+        const GpuTimings& timings = read[i];
+        CHECK_MSG(timings.valid, "frame " + std::to_string(i) + " read the frame two before it");
+        if (!timings.valid) continue;
+        float sum = 0.0f;
+        for (size_t zone = 0; zone + 1 < kGpuZoneCount; ++zone) {
+            CHECK_MSG(std::isfinite(timings.ms[zone]) && timings.ms[zone] >= 0.0f,
+                      std::string(GpuZoneName(static_cast<GpuZone>(zone))) + " is a finite time that is not negative");
+            sum += timings.ms[zone];
+        }
+        const float total = timings.ms[static_cast<size_t>(GpuZone::Total)];
+        CHECK_MSG(total > 0.0f && std::fabs(total - sum) <= 1.0e-3f + 1.0e-3f * total,
+                  "the total is the sum of the five zones: " + std::to_string(total) + " against " + std::to_string(sum));
+        if (i > 2) CHECK_EQ(timings.frame, read[i - 1].frame + 1);
+    }
+    CHECK_MSG(read.back().frame + 2 == renderer.m_absoluteFrame,
+              "a read is of the frame two before: " + std::to_string(read.back().frame) + " when frame " +
+                  std::to_string(renderer.m_absoluteFrame) + " was drawn");
+
+    renderer.SetGpuTimers(false);
+    CHECK_MSG(!renderer.GpuTimersActive(), "turned off again, the pools are gone");
+    h.Render(sceneCamera(), 1);
+    CHECK_MSG(!renderer.GetGpuTimings().valid, "and nothing is read");
+}
+
+void testDebugLabelsChangeNoPixelAndNeedTheExtension(DeviceFixture& f, FrameHarness& h) {
+    // Labels are for a capture tool: every pass in a frame is bracketed with a name, and a frame that carries them is the
+    // frame without them, pixel for pixel. Under the validation layers an unbalanced begin and end, or a label recorded
+    // where one may not be, is a validation ERROR that the suite's closing check counts. Where the instance has no
+    // VK_EXT_debug_utils the request is refused rather than calling a function that is not there.
+    h.ResetScene();
+    entt::registry& registry = h.Registry();
+    displayEncodedScene(registry, glm::vec3(0.0f));
+    addQuad(registry, glm::vec2(1.0f, 1.0f), glm::vec2(1.0f, 1.0f), flatColor(glm::vec3(1.0f, 0.0f, 0.0f)));
+    VulkanRenderer& renderer = h.Renderer();
+
+    renderer.SetDebugLabels(false);
+    CHECK_MSG(!renderer.DebugLabelsActive(), "labels are off when they are turned off");
+    h.Render(sceneCamera());
+    const Image8 plain = h.Composited();
+
+    renderer.SetDebugLabels(true);
+    if (!f.context->HasDebugUtils()) {
+        CHECK_MSG(!renderer.DebugLabelsActive(), "an instance without VK_EXT_debug_utils cannot label, and says no");
+        std::printf("test_gpupass: debug labels NOT CHECKED here: this instance has no VK_EXT_debug_utils (a build with the "
+                    "validation layers on has it, and SUPERSONIC_TEST_DEBUG_LABELS=1 asks for it)\n");
+        return;
+    }
+    CHECK_MSG(renderer.DebugLabelsActive(), "with the extension on the instance the labels are on");
+    h.Render(sceneCamera(), 2);
+    const Image8 labelled = h.Composited();
+    const ImageDiff diff = DiffImages(plain, labelled);
+    CHECK_MSG(diff.differing == 0, "a frame with labels is the frame without them: " + std::to_string(diff.differing) +
+                                       " pixel(s) differ");
+    renderer.SetDebugLabels(false);
+}
+
 void testAnHdrValueAboveWhiteReachesTheSceneTarget(DeviceFixture& f, vk::SampleCountFlagBits samples) {
     // A surface of radiance 3.0 leaves a channel of at least 2.9 in the scene target, which is RGBA16F:
     // a range above 1.0 survives to the image bloom and the tone map read. The first check that can see
@@ -1214,6 +1414,9 @@ int main() {
             guarded("light2d", [&] { testTheLight2dShaderAgreesWithItsCpuTwin(h); });
             guarded("shadow strips", [&] { testLight2dShadowStripsAgreeWithShadowKeep(h); });
             guarded("png", [&] { testWritePngAndReadRgbaAgree(h, f); });
+            guarded("gpu timers", [&] { testGpuTimersAreOffUntilAskedAndReadTwoFramesLate(h); });
+            guarded("debug labels", [&] { testDebugLabelsChangeNoPixelAndNeedTheExtension(f, h); });
+            guarded("label nesting", [&] { testEveryLabelRegionOfAFrameIsClosedAndNamed(f, h); });
         }
         guarded("hdr 1x", [&] { testAnHdrValueAboveWhiteReachesTheSceneTarget(f, vk::SampleCountFlagBits::e1); });
         guarded("hdr 4x", [&] { testAnHdrValueAboveWhiteReachesTheSceneTarget(f, vk::SampleCountFlagBits::e4); });

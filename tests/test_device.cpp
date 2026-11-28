@@ -18,6 +18,7 @@
 #include "core/ModelLoader.hpp"
 #include "core/Profiler.hpp"
 #include "renderer/BloomPass.hpp"
+#include "renderer/DebugLabels.hpp"
 #include "renderer/MeshRegistry.hpp"
 #include "renderer/PipelineCache.hpp"
 #include "renderer/TextureRegistry.hpp"
@@ -513,6 +514,53 @@ int runTheSynchronizationHazardControl(DeviceFixture& f) {
     return ::test::summary("test_device (synchronization hazard control)", 1);
 }
 
+// VK_EXT_debug_utils is the one instance extension S28's capture labels add, and it reaches a phone's instance creation, where an
+// older loader or a driver may mishandle the label calls. So it is requested only when asked (the constructor's last
+// parameter: `--debug-labels`, GameManifest::debugLabels) or when the validation layers want it, and only if the loader
+// offers it. And the functions are looked up, never linked, and every one is null where the extension is not on the instance.
+static bool loaderOffersDebugUtils() {
+    uint32_t count = 0;
+    vkEnumerateInstanceExtensionProperties(nullptr, &count, nullptr);
+    std::vector<VkExtensionProperties> extensions(count);
+    vkEnumerateInstanceExtensionProperties(nullptr, &count, extensions.data());
+    extensions.resize(count);
+    for (const VkExtensionProperties& extension : extensions) {
+        if (std::strcmp(extension.extensionName, VK_EXT_DEBUG_UTILS_EXTENSION_NAME) == 0) return true;
+    }
+    return false;
+}
+
+static void testDebugUtilsIsRequestedOnlyWhenAskedAndOffered(DeviceFixture& f) {
+    const bool offered = loaderOffersDebugUtils();
+    const bool underValidation = SUPERSONIC_ENABLE_VALIDATION != 0;
+
+    // Asked for: on when the loader offers it. Not asked: on only under validation, which has always requested it.
+    VulkanContext asked(f.window->GetRequiredExtensions(), false, true);
+    CHECK_MSG(asked.HasDebugUtils() == offered, "a request is met when the loader offers the extension, and only then");
+    VulkanContext plain(f.window->GetRequiredExtensions(), false, false);
+    CHECK_MSG(plain.HasDebugUtils() == (underValidation && offered) || plain.HasDebugUtils() == underValidation,
+              "without the request the extension is on only because the validation layers want it");
+    if (!underValidation) CHECK_MSG(!plain.HasDebugUtils(), "so a build without validation, asked for nothing, requests nothing");
+
+    // The functions: all four non-null where the instance has the extension, all null where it does not.
+    const DebugLabels::Functions with = DebugLabels::Load(asked.GetInstance(), asked.HasDebugUtils());
+    if (asked.HasDebugUtils()) {
+        CHECK_MSG(with.begin != nullptr && with.end != nullptr && with.insert != nullptr && with.setObjectName != nullptr,
+                  "every label function is found on an instance that has the extension");
+    } else {
+        CHECK_MSG(with.begin == nullptr && with.end == nullptr && with.insert == nullptr && with.setObjectName == nullptr,
+                  "and none is returned for an instance that has not");
+    }
+    const DebugLabels::Functions without = DebugLabels::Load(plain.GetInstance(), false);
+    CHECK_MSG(without.begin == nullptr && without.end == nullptr && without.insert == nullptr && without.setObjectName == nullptr,
+              "a loader that is told the extension is off is not asked for its functions");
+
+    // A scope over null functions does nothing, and over a command buffer that is not recording it cannot be tried: the
+    // renderer's frames under the validation layers are the test of balance (test_gpupass).
+    DebugLabels::Scope nothing(DebugLabels::Functions{}, vk::CommandBuffer{}, "never recorded");
+    CHECK_MSG(true, "a scope over no functions is harmless");
+}
+
 int main() {
     // The device, or the end of the process with the right verdict (a skip, a failure, a setting that did not
     // take effect, validation required and not loaded): tests/DeviceFixture.hpp, StartDeviceSuite.
@@ -531,6 +579,7 @@ int main() {
     testADeferredDestroyWaitsForTheFrameItWasQueuedOn(*fixture);
     testTheOverlayPipelineFollowsTheSceneSetTheDeviceChose(*fixture);
     testTheSettingsCheckCanTellASettingThatDidNotTakeEffect(*fixture);
+    testDebugUtilsIsRequestedOnlyWhenAskedAndOffered(*fixture);
 
     // Everything above ran under whatever validation layers the build asked for
     // (SUPERSONIC_ENABLE_VALIDATION), whose callback only COUNTS errors - it is the

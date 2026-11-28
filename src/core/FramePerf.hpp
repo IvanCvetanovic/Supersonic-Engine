@@ -36,6 +36,16 @@ struct FramePerfSample {
     std::array<float, kPerfPartCount> partMs{};
     int ticks{0};    // simulation ticks the iteration ran
     int drains{0};   // idle waits it made
+
+    // What the GPU's own timestamps said about a frame, when a read came back (renderer/GpuTimer.hpp, GameManifest::gpuTimers).
+    // The read is of a frame two before the one this sample is of, so these are the GPU time of SOME recent frame and not of
+    // this one, and a sample whose read did not come back has gpuValid false and these zero. Appended last, so no positional
+    // initialiser written before they existed changes meaning.
+    bool gpuValid{false};
+    float gpuMs{0.0f};          // first stamp to last
+    float gpuShadowMs{0.0f};
+    float gpuSceneMs{0.0f};
+    float gpuPostMs{0.0f};
 };
 
 struct FramePerfSummary {
@@ -50,6 +60,14 @@ struct FramePerfSummary {
     float ticksPerFrame{0.0f};
     int drains{0};
     std::array<float, kPerfPartCount> meanPartMs{};
+
+    // The GPU time, as a mean over the frames that had a read (gpuFrames of the frames above); zero and gpuFrames 0 when
+    // none did, which is every run without GameManifest::gpuTimers. NOT part of the frame's time and not a share of it.
+    int gpuFrames{0};
+    float gpuMs{0.0f};
+    float gpuShadowMs{0.0f};
+    float gpuSceneMs{0.0f};
+    float gpuPostMs{0.0f};
 };
 
 // Frames gathered until a window of time is full. Take() summarises them and starts the next window.
@@ -72,10 +90,12 @@ private:
 
 // One log line for a summary, in the style of the engine's others: "Perf: 17.2 fps, frame 58.1 ms (p95 80, max 130, 40 over
 // 33), wait 41.2 game 12.0 ...". `suffix` is the caller's own state (scale, sizes, present mode), appended after a comma.
-// Short enough to survive a viewer that cuts a log line at 170 characters.
+// Short enough to survive a viewer that cuts a log line at 170 characters. When frames had a GPU read, ", gpu 8.2 (scene 6.1,
+// shadow 1.2, post 0.9)" comes after the ticks and BEFORE the suffix; a run without GPU timers prints exactly what it always did.
 std::string FormatPerfLine(const FramePerfSummary& summary, const std::string& suffix);
 
-// The same numbers as the lines of an on-screen readout (three lines, none longer than 56 characters).
+// The same numbers as the lines of an on-screen readout (three lines, none longer than 56 characters; a fourth, the GPU's
+// time marked as not the frame's, only when frames had a GPU read).
 std::vector<std::string> FormatPerfReadout(const FramePerfSummary& summary);
 
 // A one-line verdict from the split, for a reader who does not want the numbers: where the frame's time went.

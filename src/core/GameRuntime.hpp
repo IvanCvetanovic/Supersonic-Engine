@@ -150,6 +150,20 @@ struct GameManifest {
     // up blurs every letter of it. Set by a game's main; not read from or written to game.manifest's text.
     ScreenOverlay::Placement screenOverlayPlacement{ScreenOverlay::Placement::Picture};
 
+    // GPU pass timers: a timestamp written between the passes of every frame, read two frames late (renderer/GpuTimer.hpp), shown
+    // as a gpu figure in the perf readout and, appended before the suffix, in the perf log line, and published as a
+    // `const GpuTimings*` in the registry's context. Off, the default, no query pool exists and the perf line is byte for byte
+    // what it was. Not fed to DynamicResolution. The same as `--gpu-timers`. Set by a game's main; not read from or written to
+    // game.manifest's text.
+    bool gpuTimers{false};
+
+    // Capture labels: every pass of a frame is named with a VK_EXT_debug_utils label for RenderDoc, Nsight and AGI, and the
+    // instance asks for the extension if the loader offers it. Off, the default, because the extension reaches the instance of a
+    // shipped phone build, where an older loader or a driver may mishandle the label calls and no planned run covers a phone: a
+    // game's capture or perf-diagnostic build sets it. (The validation layers want the extension too, and labels are then on
+    // whatever this says.) The same as `--debug-labels`. Set by a game's main; not read from or written to game.manifest's text.
+    bool debugLabels{false};
+
     // What the engine opens at when nothing asks for anything, which is the
     // literal that used to be the only answer.
     static constexpr uint32_t kDefaultWidth = 1280;
