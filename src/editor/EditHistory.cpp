@@ -5,6 +5,34 @@
 
 namespace Supersonic {
 
+namespace {
+
+// The snapshot text with the header's NextEntityId line taken out, for comparing and for
+// nothing else. The counter has to be IN the snapshot - undo and Stop put it back with the
+// scene - but a change that moves only the counter (an entity created and destroyed between
+// two checks, which the editor's 8-frame window makes easy) is not an edit anyone can see, and
+// recording it would be a step whose undo does nothing and a redo stack emptied for no reason.
+//
+// The line is found by its two-space indent, which only the header's key has: entities and
+// components are written deeper, and a string cannot hold a raw newline.
+std::string withoutCounterLine(const std::string& text) {
+    static const std::string kKey = "\n  \"NextEntityId\": ";
+    const size_t at = text.find(kKey);
+    if (at == std::string::npos) return text;
+    const size_t end = text.find('\n', at + 1);
+    std::string kept = text;
+    kept.erase(at + 1, end == std::string::npos ? std::string::npos : end - at);
+    return kept;
+}
+
+// Whether two snapshots are the same scene: equal text, or equal but for the counter. Equal text
+// is the common answer and is checked first, so the copy below is paid only when something differs.
+bool sameScene(const std::string& a, const std::string& b) {
+    return a == b || withoutCounterLine(a) == withoutCounterLine(b);
+}
+
+} // namespace
+
 EditHistory::Snapshot EditHistory::capture(entt::registry& registry) {
     // THE SAFETY NET for stable ids (core/EntityIds.hpp), so the next editor feature that
     // creates an entity with a bare create() cannot recreate the gap. In an in-use registry
@@ -50,6 +78,13 @@ bool EditHistory::CommitIfChanged(entt::registry& registry) {
 
     Snapshot latest = capture(registry);
     if (latest.text == m_current.text) return false;
+    if (sameScene(latest.text, m_current.text)) {
+        // Only the counter moved. No step, no redo emptied; but the present takes the new
+        // counter, so the next real step records it and an undo of that step does not put the
+        // counter behind an id that was handed out and destroyed in between.
+        m_current = std::move(latest);
+        return false;
+    }
 
     m_undo.push_back(std::move(m_current));
     if (m_undo.size() > kMaxDepth) m_undo.pop_front();

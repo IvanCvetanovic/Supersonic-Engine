@@ -29,6 +29,10 @@ public:
     // pushes the previous state onto the undo stack. Returns true if a step was
     // recorded. Call after a mutation, when the edit has settled - not
     // mid-drag, or every frame of a gizmo drag becomes its own step.
+    //
+    // A difference that is only the scene's entity-id counter (an entity created and
+    // destroyed since the last check) is not a change: no step, the redo stack stays.
+    // The present still takes the new counter.
     bool CommitIfChanged(entt::registry& registry);
 
     bool Undo(entt::registry& registry);

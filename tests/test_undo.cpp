@@ -393,6 +393,48 @@ static void testAnIdLessEntityInAnInUseRegistryRecordsNoPhantomStep() {
               "a snapshot of an in-use registry written, loaded and written again is the same text");
 }
 
+static void testACounterOnlyChangeIsNotAStep() {
+    // The snapshot text carries NextEntityId, and it has to: undo and Stop put the counter back
+    // with the scene. But a change that moves ONLY the counter - an entity created and destroyed
+    // between two checks, which the editor's 8-frame window makes easy - is no edit anyone can
+    // see, and recording it would be a step whose undo does nothing and a redo stack emptied for
+    // no reason. The comparison leaves that one line out; the snapshot keeps it.
+    entt::registry registry;
+    EntityIds::Attach(registry);
+    const auto keep = addEntity(registry, "Keep");
+    EntityIds::AssignIfInUse(registry, keep);
+    EditHistory history;
+    history.Reset(registry);
+    CHECK_EQ(EntityIds::NextToAllocate(registry), EntityIds::Id{2});
+
+    const auto transient = addEntity(registry, "Transient");
+    CHECK_EQ(EntityIds::AssignIfInUse(registry, transient), EntityIds::Id{2});
+    registry.destroy(transient);
+    CHECK_EQ(EntityIds::NextToAllocate(registry), EntityIds::Id{3});
+    CHECK_MSG(!history.CommitIfChanged(registry), "created and destroyed between two checks is not a step");
+    CHECK_MSG(!history.CanUndo() && history.UndoDepth() == 0, "and there is nothing to undo");
+
+    // A real edit after it, and then an undo of that edit: the counter the history holds for the
+    // present is the one the registry had (3), not the one the last real step had (2), so the id
+    // the transient used is not handed out again by an undo.
+    const auto real = addEntity(registry, "Real");
+    CHECK_EQ(EntityIds::AssignIfInUse(registry, real), EntityIds::Id{3});
+    CHECK(history.CommitIfChanged(registry));
+    CHECK(history.Undo(registry));
+    CHECK_MSG(EntityIds::NextToAllocate(registry) == 3,
+              "the present carried the counter it had: an undo does not put it behind the transient's id");
+    CHECK_MSG(history.CanRedo(), "and the undo left a redo");
+
+    // With that redo waiting, another counter-only change must not empty it.
+    const auto again = addEntity(registry, "Again");
+    EntityIds::AssignIfInUse(registry, again);
+    registry.destroy(again);
+    CHECK_MSG(!history.CommitIfChanged(registry), "a counter-only change with a redo waiting records nothing");
+    CHECK_MSG(history.CanRedo(), "and does not empty the redo stack");
+    CHECK(history.Redo(registry));
+    CHECK_MSG(byTag(registry, "Real") != entt::null, "the redo still brings the real edit back");
+}
+
 static void testUndoRestoresADeletedEntityWithItsId() {
     entt::registry registry;
     EntityIds::Attach(registry);
@@ -534,6 +576,7 @@ static void runTests() {
     testUndoWalksBackSeveralStepsThroughFrameCommits();
     testSnapshotTextIsStableAcrossARoundTrip();
     testAnIdLessEntityInAnInUseRegistryRecordsNoPhantomStep();
+    testACounterOnlyChangeIsNotAStep();
     testUndoRestoresADeletedEntityWithItsId();
     testEmitterSettingsSurviveAnUndo();
     testEmitterEditIsItselfUndoable();

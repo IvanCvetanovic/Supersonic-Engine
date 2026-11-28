@@ -198,7 +198,11 @@ Changed:    `SupersonicApp` calls `EntityIds::Attach` on its registry, so the ed
             `PlayMode::Play` number any entity that has none before they snapshot, so an entity a future editor feature
             makes with a bare `create()` cannot make Stop or Undo look like an edit nobody made. A registry that mixes
             id-bearing and id-less entities hashes the id-less ones by index: the engine does not mint for a game's own
-            `registry.create()`.
+            `registry.create()`. History: the snapshot text carries `NextEntityId` (undo and Stop put the counter back
+            with the scene), but `EditHistory::CommitIfChanged` leaves that one line out of its comparison, so a change
+            that moves only the counter (an entity created and destroyed between two checks, which the editor's 8-frame
+            window makes easy) is not recorded as an undo step and does not empty the redo stack; the history's present
+            still takes the new counter, so a later undo does not put it behind an id that was handed out and destroyed.
 Affects:    Penumbra (pin 1a05128) and Magic Portals (pin 1fc77be): both build a `SupersonicApp` (`game/main.cpp` of each),
             so the allocator is attached in their registry, but both clear `manifest.startupScene` (`game/main.cpp:750`
             and `:1252`) and load no scene, `StateHash` and `InputRecording` are named in no file of either, and both
@@ -220,9 +224,11 @@ Verified:   Cloud (GCC 13.3, lavapipe under Xvfb, Release): `test_undo` (141 che
             two missing ids) and `test_hierarchy` one (a live registry and the one loaded from its snapshot hashed
             differently at the start of Play). Removing the `AssignAll` call from `EditHistory::capture` makes
             `test_undo` fail, and removing it from `PlayMode::Play` makes `test_hierarchy` fail. The checkpoint values
-            above are two real recordings, one by the engine at the commit before X2 and one by this commit. The editor's
-            Create menu, Duplicate, Undo, Redo, Play and Stop were not driven by a person (no one looked); the
-            Inspector's `ID` line was not looked at. Games' suites: not run.
+            above are two real recordings, one by the engine at the commit before X2 and one by this commit. The
+            counter-only rule came in a later fix pass: `test_undo` (155 checks) failed 6 of them before it and passes
+            after, and comparing the whole text again, or not taking the new counter into the present, each fails it.
+            The editor's Create menu, Duplicate, Undo, Redo, Play and Stop were not driven by a person (no one looked);
+            the Inspector's `ID` line was not looked at. Games' suites: not run.
 
 ### A described component can hold a reference to another entity (`EntityRef`)    8ff00a7    28 November 2026
 Level:      Data, Compile
