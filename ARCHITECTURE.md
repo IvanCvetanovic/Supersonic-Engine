@@ -1162,9 +1162,9 @@ cannot report a number other than the one it was built with.
 **The layout pins are unconditional.** `ScriptPluginApi.h` ends in `static_assert`s
 on every block's size and, for each minor, the offset of the last member that minor
 added (frozen) - so editing a struct without bumping the version stops the plugin
-building, which is the only moment anyone is in a position to notice. For ten
-versions they were wrapped in a conditional on the version being 10 and compiled to
-nothing from 11 on, while this file said they made a change impossible to forget.
+building, which is the only moment anyone is in a position to notice. For three
+versions (11, 12 and 13) they were wrapped in a conditional on the version being 10 and
+compiled to nothing, while this file said they made a change impossible to forget.
 `test_scriptabi` reads the header and fails if a conditional on the version returns.
 
 **An entity is a 64-bit token.** `SupersonicEntity` is the entity's stable id
@@ -3680,7 +3680,7 @@ Listed rather than hidden.
   Widening it is an append (a minor of the current major) or, for anything that is not
   an append, a major bump, and the layout pins in `ScriptPluginApi.h` are what make
   either impossible to forget - since version 14, when they became unconditional. For
-  ten versions this paragraph said so while the pins compiled to nothing.
+  versions 11 to 13 this paragraph said so while the pins compiled to nothing.
 
 ## Platform support
 

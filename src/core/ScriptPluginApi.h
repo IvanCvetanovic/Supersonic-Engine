@@ -510,11 +510,11 @@ typedef void (*SupersonicScriptPluginRegisterFn)(SupersonicScriptHost* host);
  * without bumping the version and the plugin stops building, which is the only
  * moment anyone is in a position to notice.
  *
- * THEY ARE UNCONDITIONAL, and for ten versions they were not: they sat inside a
- * preprocessor conditional on the version being exactly 10 and compiled to
- * nothing from 11 on, while the comment above them and ARCHITECTURE.md said they
- * made a change impossible to forget. tests/test_scriptabi.cpp reads this file
- * and fails if a conditional on the version comes back.
+ * THEY ARE UNCONDITIONAL, and for three versions (11, 12 and 13) they were not:
+ * they sat inside a preprocessor conditional on the version being exactly 10 and
+ * compiled to nothing from 11 on, while the comment above them and ARCHITECTURE.md
+ * said they made a change impossible to forget. tests/test_scriptabi.cpp reads
+ * this file and fails if a conditional on the version comes back.
  *
  * Two kinds of pin. For each minor, the offset of the LAST member that minor added is
  * frozen: it never changes, whatever is appended after it. And the current size of each

@@ -240,6 +240,28 @@ void mouseLookScript(SupersonicScriptContext* ctx) {
     ctx->rotation[0] = pitch < -limit ? -limit : (pitch > limit ? limit : pitch);
 }
 
+// Turns by the mouse's movement on the tick, and nothing else: no pointer lock, no clamp.
+//
+// The replayable cousin of MouseLookScript, for the one place that script cannot run: a hidden or
+// replayed run has no locked pointer (a hidden run reads no live devices at all), so the lock check
+// that keeps MouseLookScript from turning the camera while somebody drags a window makes it do nothing
+// there. This one takes whatever movement the tick was handed - live, or the number a recording holds
+// for that tick - and so is what a replay of a recorded mouse can drive, and what docs/planning/
+// 2026-11-28-s4-local-handoff.md uses to compare the hash it produces across machines. Not for a game:
+// with a free pointer it turns with every window drag.
+//
+// Per tick and not scaled by deltaTime, as the header says of mouseDelta from 14: the movement
+// arrives once, however many ticks the frame ran.
+void mouseTurnScript(SupersonicScriptContext* ctx) {
+    if (!ctx->input) return;
+
+    float delta[2] = {0.0f, 0.0f};
+    ctx->input->mouseDelta(ctx->input->opaque, delta);
+
+    ctx->rotation[1] -= delta[0] * 0.01f;
+    ctx->position[0] += delta[1] * 0.01f;
+}
+
 // Reads a name out of a text field and greets whoever typed it.
 //
 // The UI was one-way in both directions and this is the second one closing: a
@@ -293,6 +315,7 @@ SUPERSONIC_SCRIPT_EXPORT void SupersonicScriptPluginRegister(SupersonicScriptHos
     host->registerScript(host->opaque, "ClickCounterScript", &ClickCounterScript);
     host->registerScript(host->opaque, "PatrolScript", &patrolScript);
     host->registerScript(host->opaque, "MouseLookScript", &mouseLookScript);
+    host->registerScript(host->opaque, "MouseTurnScript", &mouseTurnScript);
     host->registerScript(host->opaque, "NameEntryScript", &nameEntryScript);
 }
 

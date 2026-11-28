@@ -92,7 +92,60 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
-### A layer is told when its scene was replaced: `EngineLayer::OnSceneChanged` and `LayerStack::SyncScene`    this commit    28 November 2026
+### The script ABI 14.0, the tick-scope fixes and the layer seam (S4), in one place: what a game does and what moves    2a5d051 49ca60a 5ea68af and the commit that adds this entry    28 November 2026
+Level:      Compile, Behaviour, Data, Build (the three entries below, one per commit, and this summary)
+Changed:    The script plugin ABI takes its one major bump, to 14, with a minor beside it, and two input channels that scripts read inside a
+            tick stop being per-frame. What follows from it, one entry each: `Input::TickMouseDelta` and a latched text-field Enter, which a
+            recording now stores per tick (2a5d051); the ABI itself - every plugin rebuilt, a plugin of 13 refused naming both versions, a
+            required `SupersonicScriptPluginMinor`, entities as 64-bit `SupersonicEntity` tokens, pins that are no longer compiled out,
+            `getPosition`, `getWorldPosition`, `setPosition` and a log block, a script's own transform written back after the last script of
+            the pass, and `GameScripts` built with narrowing as an error (49ca60a); and `EngineLayer::OnSceneChanged`, driven by
+            `LayerStack::SyncScene` from the registry's scene generation (5ea68af). Values that move: none that an engine hash holds.
+            `MainScene` records `4b4f6070b2b09b25 d6a63d7ced40b341 a2a03d74d31e2069 146038be260a03e0` before and after, X2's four, and
+            `test_determinism`'s `kCanonical` 9336017844395371136, both recorded trails and the id-seeded 912080616527429447 are untouched. What
+            moves is `test_scripts`' pins (version 14; the world block 9 to 13 pointers; `entityId` at 48 where it was at 44), the `mouse` value a
+            recording holds for a tick whose frame ran other than one tick, and the hash of a scripted world in a registry that was not in
+            use, which a script's handoff now puts in use. Three conditions that the shorthand "an entity is a token" hides. A token is not a
+            promise across a scene change: it carries the scene's generation, so one made before a load, an undo or a Stop names nothing
+            afterwards, and the id inside it follows X2's rule (reissued after a load puts the counter back), so a script that must recognise an
+            entity across scenes keeps its own record. Handing an entity to a script gives it an id: the script's own, a raycast hit and a
+            contact partner, in the order the engine hands them out, and that is deterministic in a run and its replay. And `setVelocity` and
+            `addForce` are still immediate and order-dependent, now named as such in the header: a scripted world that uses them cannot claim a
+            saved game equals the live one, whatever the ids (the card's open question, left for S2).
+Affects:    Penumbra (pin 1a05128) and Magic Portals (pin 1fc77be): neither uses the plugin ABI, the replay, a text field, `TickMouseDelta` or
+            `OnSceneChanged`; both build a `SupersonicApp` and override only `Name`, `OnAttach`, `OnDetach`, `OnFixedUpdate` and `OnUpdate`
+            of `EngineLayer`. Magic Portals calls `Input::BeginTickInput()` from three test files (the entries give the lines), which behaves
+            as before for everything they read. Terms and files are in the three entries; the clones were read as they stand (HEADs d4725ea
+            and a010145), and their pins are the engine commits above.
+To do:      Build both against the new engine and run each game's own suite once (see Verified), expecting no change.
+Fallout:    None expected for either game. Engine suites that moved on purpose: `test_scripts` (the pins above), `test_input`, `test_uiinput`,
+            `test_replay`, `test_layerstack` and `test_hotreload` (new cases), `test_entityids` (one case drives its spawn through the ABI
+            block instead of from a scripted driver entity, because the driver now gets an id: no assertion changed), and the new
+            `test_scriptabi`. That must not move: `test_determinism`'s pins.
+Migrator:   none; a plugin is rebuilt, not converted. The loader still reads every recording and scene it read.
+Switch:     none for the ABI (the minor lets an older plugin of 14 keep loading); `MouseDelta()` stays for per-frame use.
+Verified:   Cloud (GCC 13.3, Release, WERROR, lavapipe under Xvfb), at the tip: every target builds with no warning (a second `ninja` finds
+            no work) and `GameScripts` builds under `-Werror=conversion`; all 70 ctest entries pass with `SUPERSONIC_REQUIRE_DEVICE=1`
+            (`test_device` ran, 69 checks); `tools/check.sh docs` passes with 69 suites; `tools/verify-replay.sh` on `MainScene` reproduces
+            180 of 180 and catches a corrupted checkpoint at tick 180 (checkpoints as above); `tools/verify-frames.sh` on `AllPasses` renders
+            the same picture twice and a different one 20 frames later; last lines `test_scriptabi` 196 checks, `test_hotreload` 40,
+            `test_scripts` 58, `test_layerstack` 47, `test_input` 178, `test_uiinput` 95, `test_replay` 329, `test_entityids` 277,
+            `test_determinism` 186. The fourteen suites S4 and X2 touch (the nine of X2's list, `test_scriptabi`, `test_scripts`,
+            `test_hotreload`, `test_layerstack`, `test_input`) pass under ASan, UBSan and LSan, built at 5ea68af (RelWithDebInfo,
+            `-D_GLIBCXX_ASSERTIONS`; the other suites are not built in that tree; later commits change comments, documents and the sample
+            plugin); with both validity checks of `TokenOf` and `EntityIds::Assign` removed, the contact-exit case fails four checks there
+            (with only `TokenOf`'s removed it passes: X2's `Assign` refuses a dead handle itself, which the card did not know). Mutations
+            of the gate, a world initialiser, the write-back, the frame cache, the position order, `Push`, the callback, and the frame's
+            mouse delta and submit each fail the case that pins them (the numbers are in the three entries). A real plugin through the real app:
+            `GameScripts.so`'s `MouseTurnScript` on an entity added to a copy of `MainScene`, and a recording whose tick 30 carries a
+            hand-added `mouse 41200000,40a00000`, replays "180 of 180" three times; with the movement changed to 11 pixels or deleted it
+            diverges at tick 60 (`got 1818272511593732414` and `9319146353072875260`). No committed `.spv` changed. Not run: MSVC (the plugin
+            target's `/we4244 /we4267`, the pins on a 32-bit ABI), the Windows hot-reload loop with a real DLL and a stale one, the
+            validation-layer tree (S4 draws nothing), a mouse recorded live (no pointer to move under Xvfb) and mouse look by eye at two
+            refresh rates, a second CPU, Clang, the games' suites, and the editor driven by a person. The local agent's list, with each command
+            and the value to expect, is [docs/planning/2026-11-28-s4-local-handoff.md](docs/planning/2026-11-28-s4-local-handoff.md).
+
+### A layer is told when its scene was replaced: `EngineLayer::OnSceneChanged` and `LayerStack::SyncScene`    5ea68af    28 November 2026
 Level:      Compile (additive), Behaviour
 Changed:    A scene load, an editor undo or redo, Stop after Play and a New scene all clear the registry and refill it from a file, so
             every entity handle a layer kept names nothing afterwards or, because EnTT recycles slots, something else; the app told the
@@ -125,7 +178,7 @@ Verified:   Cloud (GCC 13.3, Release, WERROR): `test_layerstack` (47 checks) pas
             it owns has no test of its own: it is exercised only by running the app, and the closing S4 entry says what ran. Not run: the editor driven
             by a person (a layer told after undo, after Stop); the games' suites.
 
-### The script plugin ABI is 14.0: 64-bit entity tokens, a required minor, unconditional pins, and position access that no longer depends on script order    this commit    28 November 2026
+### The script plugin ABI is 14.0: 64-bit entity tokens, a required minor, unconditional pins, and position access that no longer depends on script order    49ca60a    28 November 2026
 Level:      Compile, Behaviour, Build
 Changed:    The one major bump of the script plugin ABI (13 to 14) that the plan's cards wait on, and from it a version of two
             numbers: a plugin of ABI 14 and any older MINOR keeps loading when later cards append functions. Every plugin must be
@@ -205,7 +258,7 @@ Verified:   Cloud (GCC 13.3, Release, WERROR, lavapipe under Xvfb): every target
             14.0`, and a refused rebuild leaves the running plugin loaded. Not run: MSVC (the `/we4244 /we4267` pair, the header's pins
             on a 32-bit ABI), the Windows hot-reload loop with a real DLL, the games' suites.
 
-### The pointer's movement and a text field's Enter belong to the tick: `Input::TickMouseDelta` and a latched submit    this commit    28 November 2026
+### The pointer's movement and a text field's Enter belong to the tick: `Input::TickMouseDelta` and a latched submit    2a5d051    28 November 2026
 Level:      Behaviour, Data, Compile (additive)
 Changed:    Two input channels that a script reads inside a tick were still computed once per FRAME, the defect that script ABI
             versions 11, 12 and 13 each fixed for one channel. The pointer's movement: `Input::MouseDelta()` is the difference of
