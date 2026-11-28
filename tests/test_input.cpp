@@ -327,6 +327,9 @@ static void testTheCursorShapeIsTheEnginesOnlyWhileTheModeIsNotNormal() {
     CHECK_MSG(Input::CursorShapeIsEngineOwned(), "a Hidden pointer is the engine's");
     Input::SetCursorMode(CursorMode::Locked);
     CHECK_MSG(Input::CursorShapeIsEngineOwned(), "and a Locked one");
+    Input::SetCursorMode(CursorMode::Confined);
+    CHECK_MSG(Input::CursorShapeIsEngineOwned(), "and a Confined one: ImGui would otherwise write Normal over it and release the fence");
+    Input::SetCursorMode(CursorMode::Locked);
 
     // Vetoed down to Normal by the host or by the window's focus: the request survives, the shape is ImGui's again.
     Input::SuppressCursorCapture(true);
@@ -339,7 +342,7 @@ static void testTheCursorShapeIsTheEnginesOnlyWhileTheModeIsNotNormal() {
     Input::SetWindowFocused(true);
 
     // It reads the same effective mode ApplyCursorMode applies, so the two cannot disagree in one iteration.
-    for (const CursorMode mode : {CursorMode::Normal, CursorMode::Hidden, CursorMode::Locked}) {
+    for (const CursorMode mode : {CursorMode::Normal, CursorMode::Hidden, CursorMode::Locked, CursorMode::Confined}) {
         Input::SetCursorMode(mode);
         for (const bool suppressed : {false, true}) {
             for (const bool focused : {false, true}) {
@@ -350,6 +353,74 @@ static void testTheCursorShapeIsTheEnginesOnlyWhileTheModeIsNotNormal() {
             }
         }
     }
+    reset();
+}
+
+static void testAConfinedPointerIsRequestedVetoedAndRebasedLikeTheOthers() {
+    // CursorMode::Confined (S9): the pointer stays VISIBLE and is fenced inside the window (GLFW's CURSOR_CAPTURED). Everything the
+    // engine arbitrates for the other two it arbitrates for this one: a request, vetoed by the host and by the window's focus
+    // with the request kept; and the mode change is rebased so it cannot be a jump in the delta. What it adds is NOTHING virtual:
+    // the pointer keeps its real window coordinates, so MousePosition is the raw position and no new rebase cause exists.
+    reset();
+    Input::SetCursorMode(CursorMode::Confined);
+    CHECK_MSG(Input::EffectiveCursorMode() == CursorMode::Confined, "asked for, focused and not vetoed: confined");
+    CHECK_MSG(Input::RequestedCursorMode() == CursorMode::Confined, "and asked for is what it is");
+
+    Input::SuppressCursorCapture(true);
+    CHECK_MSG(Input::EffectiveCursorMode() == CursorMode::Normal && Input::RequestedCursorMode() == CursorMode::Confined,
+              "the host's veto gives a normal pointer and keeps the request");
+    Input::SuppressCursorCapture(false);
+    CHECK_MSG(Input::EffectiveCursorMode() == CursorMode::Confined, "and restores it");
+    Input::SetWindowFocused(false);
+    CHECK_MSG(Input::EffectiveCursorMode() == CursorMode::Normal && Input::RequestedCursorMode() == CursorMode::Confined,
+              "an unfocused window gives the pointer back, whatever GLFW does by itself on blur");
+    Input::SetWindowFocused(true);
+    CHECK_MSG(Input::EffectiveCursorMode() == CursorMode::Confined, "and coming back restores the request");
+
+    // The position is the raw one: no virtual space under a visible pointer.
+    reset();
+    RawInputState state{};
+    state.mousePosition = glm::vec2(100.0f, 50.0f);
+    frame(state);
+    Input::SetCursorMode(CursorMode::Confined);
+    state.mousePosition = glm::vec2(130.0f, 70.0f);
+    frame(state);
+    CHECK_MSG(Input::MousePosition() == glm::vec2(130.0f, 70.0f), "MousePosition is the window position as reported");
+    // The frame the mode changes reports no delta (the baseline moves, as for a lock), and the next is continuous.
+    CHECK_MSG(Input::MouseDelta() == glm::vec2(0.0f), "the frame a Confined request takes hold has zero delta");
+    state.mousePosition = glm::vec2(135.0f, 72.0f);
+    frame(state);
+    CHECK_MSG(Input::MouseDelta() == glm::vec2(5.0f, 2.0f), "and the next frame is continuous: " + std::to_string(Input::MouseDelta().x));
+
+    // Locked to Confined is a mode change as well.
+    reset();
+    Input::SetCursorMode(CursorMode::Locked);
+    state.mousePosition = glm::vec2(400.0f, 300.0f);
+    frame(state);
+    state.mousePosition = glm::vec2(10.0f, 10.0f);   // a locked pointer's virtual coordinates are unrelated to a visible one's
+    Input::SetCursorMode(CursorMode::Confined);
+    frame(state);
+    CHECK_MSG(Input::MouseDelta() == glm::vec2(0.0f), "Locked to Confined reports zero delta too");
+    state.mousePosition = glm::vec2(12.0f, 13.0f);
+    frame(state);
+    CHECK_MSG(Input::MouseDelta() == glm::vec2(2.0f, 3.0f), "and is continuous after");
+
+    // CONTACT 0, the mouse as a finger: made from the held left button while confined, NOT made while the HOST holds the pointer,
+    // and still made while only the WINDOW is unfocused (Input::SynthesiseMouseContact gates on the host veto alone).
+    reset();
+    Input::SetCursorMode(CursorMode::Confined);
+    RawInputState held{};
+    held.mousePosition = glm::vec2(20.0f, 30.0f);
+    held.mouseButtons[MouseButton::Left] = true;
+    Input::SynthesiseMouseContact(held);
+    CHECK_MSG(held.contactCount == 1 && held.contacts[0].position == glm::vec2(20.0f, 30.0f), "a held left button is contact 0 while confined");
+    Input::SuppressCursorCapture(true);
+    Input::SynthesiseMouseContact(held);
+    CHECK_MSG(held.contactCount == 0, "and is not while the host owns the pointer");
+    Input::SuppressCursorCapture(false);
+    Input::SetWindowFocused(false);
+    Input::SynthesiseMouseContact(held);
+    CHECK_MSG(held.contactCount == 1, "but is while only the window is unfocused: the host's veto alone gates it");
     reset();
 }
 
@@ -1220,6 +1291,7 @@ static void runTests() {
 
     testTheCursorModeIsARequestUntilSomethingVetoesIt();
     testTheCursorShapeIsTheEnginesOnlyWhileTheModeIsNotNormal();
+    testAConfinedPointerIsRequestedVetoedAndRebasedLikeTheOthers();
     testLosingTheWindowIsAlwaysAWayOut();
     testCapturingTheMouseDoesNotSnapTheView();
     testReleasingTheMouseDoesNotSnapEither();

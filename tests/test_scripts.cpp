@@ -13,6 +13,7 @@
 
 #include <cstddef>
 #include "core/ScriptRegistry.hpp"
+#include "core/Input.hpp"
 #include "core/ScriptEngine.hpp"
 #include "core/SceneManager.hpp"
 #include "core/TimeControl.hpp"
@@ -46,6 +47,15 @@ void pluginB(SupersonicScriptContext*) { ++g_pluginCalls; }
 // Asks the engine to change level, the way a trigger volume or a menu button
 // would. The path is a local on purpose: the ABI promises it is copied, not
 // retained, and a script handing over a stack string is the normal case.
+// The cursor a test script asks for, and what it reads back (S9: 14.4's constant).
+int g_cursorAsked = SUPERSONIC_CURSOR_NORMAL;
+int g_cursorRead = -1;
+void cursorAsker(SupersonicScriptContext* ctx) {
+    const SupersonicScriptInput* input = ctx->input;
+    input->setCursorMode(input->opaque, g_cursorAsked);
+    g_cursorRead = input->cursorMode(input->opaque);
+}
+
 void sceneSwitcher(SupersonicScriptContext* ctx) {
     char path[] = "assets/scenes/Level2.scene";
     if (ctx->world && ctx->world->loadScene) {
@@ -203,7 +213,7 @@ static void testApiVersionIsPinned() {
     // went onto the tick (the mouse delta and a text field's submit). From here the version is a
     // major and a minor: appends are minors, and test_scriptabi holds the pins for each.
     CHECK_EQ(SUPERSONIC_SCRIPT_API_VERSION, 14);
-    CHECK_EQ(SUPERSONIC_SCRIPT_API_MINOR, 3);   // 14.3: S8's random block, after S7's time block (14.2) and S6's lookup and events (14.1)
+    CHECK_EQ(SUPERSONIC_SCRIPT_API_MINOR, 4);   // 14.4: S9's cursor constant, after S8's random block (14.3), S7's time block (14.2) and S6's lookup and events (14.1)
 
     // The world block grew, so its size is pinned here too. This is the struct
     // most likely to be widened next, and a plugin whose copy is shorter than
@@ -249,6 +259,7 @@ static void testApiVersionIsPinned() {
     CHECK_EQ(SUPERSONIC_CURSOR_NORMAL, 0);
     CHECK_EQ(SUPERSONIC_CURSOR_HIDDEN, 1);
     CHECK_EQ(SUPERSONIC_CURSOR_LOCKED, 2);
+    CHECK_EQ(SUPERSONIC_CURSOR_CONFINED, 3);   // 14.4 (S9): the visible, fenced pointer
 
     SupersonicScriptPhysics physics{};
     CHECK_MSG(physics.raycast == nullptr && physics.isGrounded == nullptr,
@@ -565,6 +576,57 @@ static void testLoadSceneWithoutAManagerIsHarmless() {
     ScriptRegistry::Get().UnregisterPluginScripts();
 }
 
+// 14.4 (S9): a script may ask for the Confined pointer, the visible one fenced inside the window. The constant is 3, the engine
+// maps it to CursorMode::Confined, and the answer a script reads back (cursorMode) is the EFFECTIVE mode as for the others: 3
+// while it is in force, and 0 while the host or the window's focus vetoes it, with the request kept for when it is lifted. A
+// number the engine does not know is ignored, as it always was, which is what keeps a plugin built against a newer header from
+// turning into a different mode.
+static void testAScriptCanAskForTheConfinedPointer() {
+    ScriptRegistry::Get().Register("CursorAsker", cursorAsker, ScriptRegistry::Origin::Plugin);
+
+    entt::registry registry;
+    const auto entity = registry.create();
+    registry.emplace<TransformComponent>(entity);
+    auto& script = registry.emplace<ScriptComponent>(entity);
+    script.scriptName = "CursorAsker";
+    script.isEnabled = true;
+
+    Input::SetCursorMode(CursorMode::Normal);
+    Input::SuppressCursorCapture(false);
+    Input::SetWindowFocused(true);
+
+    g_cursorAsked = SUPERSONIC_CURSOR_CONFINED;
+    ScriptEngine::Update(registry, 1.0f / 60.0f);
+    CHECK_MSG(Input::RequestedCursorMode() == CursorMode::Confined, "a script's request for 3 is the Confined pointer");
+    CHECK_MSG(g_cursorRead == SUPERSONIC_CURSOR_CONFINED, "and with the window focused and no veto it reads back 3: " + std::to_string(g_cursorRead));
+
+    // The host holds the pointer (the editor between plays): the request stays, the answer is Normal.
+    Input::SuppressCursorCapture(true);
+    ScriptEngine::Update(registry, 1.0f / 60.0f);
+    CHECK_MSG(Input::RequestedCursorMode() == CursorMode::Confined && g_cursorRead == SUPERSONIC_CURSOR_NORMAL,
+              "under the host's veto a script reads 0 and the request is kept: " + std::to_string(g_cursorRead));
+    Input::SuppressCursorCapture(false);
+    Input::SetWindowFocused(false);
+    ScriptEngine::Update(registry, 1.0f / 60.0f);
+    CHECK_MSG(g_cursorRead == SUPERSONIC_CURSOR_NORMAL, "and so does a window without focus");
+    Input::SetWindowFocused(true);
+
+    // Each of the others still maps as it did, and a number nobody knows changes nothing.
+    for (const int mode : {SUPERSONIC_CURSOR_HIDDEN, SUPERSONIC_CURSOR_LOCKED, SUPERSONIC_CURSOR_NORMAL}) {
+        g_cursorAsked = mode;
+        ScriptEngine::Update(registry, 1.0f / 60.0f);
+        CHECK_MSG(g_cursorRead == mode, "mode " + std::to_string(mode) + " reads back as itself: " + std::to_string(g_cursorRead));
+    }
+    g_cursorAsked = SUPERSONIC_CURSOR_CONFINED;
+    ScriptEngine::Update(registry, 1.0f / 60.0f);
+    g_cursorAsked = 4;
+    ScriptEngine::Update(registry, 1.0f / 60.0f);
+    CHECK_MSG(Input::RequestedCursorMode() == CursorMode::Confined, "an unknown number is ignored and leaves the pointer as it was");
+
+    Input::SetCursorMode(CursorMode::Normal);
+    ScriptRegistry::Get().UnregisterPluginScripts();
+}
+
 static void runTests() {
     testParametersAreAuthoredPerEntityAndStateSurvives();
     testParametersRoundTripAndStateDoesNot();
@@ -578,6 +640,7 @@ static void runTests() {
     testAScriptSetsTheTimeScaleAndRequestsAHitStopAndAHold();
     testAScriptDrawsThroughTheAbiAndTheHashSeesIt();
     testAScriptCanAskForAnotherScene();
+    testAScriptCanAskForTheConfinedPointer();
     testLoadSceneWithoutAManagerIsHarmless();
 }
 

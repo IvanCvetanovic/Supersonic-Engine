@@ -82,6 +82,7 @@ void scriptSetCursorMode(void*, int mode) {
         case SUPERSONIC_CURSOR_NORMAL: Input::SetCursorMode(CursorMode::Normal); break;
         case SUPERSONIC_CURSOR_HIDDEN: Input::SetCursorMode(CursorMode::Hidden); break;
         case SUPERSONIC_CURSOR_LOCKED: Input::SetCursorMode(CursorMode::Locked); break;
+        case SUPERSONIC_CURSOR_CONFINED: Input::SetCursorMode(CursorMode::Confined); break;   // 14.4 (S9)
         default: break;
     }
 }
@@ -92,6 +93,7 @@ int scriptCursorMode(void*) {
     switch (Input::EffectiveCursorMode()) {
         case CursorMode::Hidden: return SUPERSONIC_CURSOR_HIDDEN;
         case CursorMode::Locked: return SUPERSONIC_CURSOR_LOCKED;
+        case CursorMode::Confined: return SUPERSONIC_CURSOR_CONFINED;   // 14.4 (S9)
         case CursorMode::Normal: break;
     }
     return SUPERSONIC_CURSOR_NORMAL;

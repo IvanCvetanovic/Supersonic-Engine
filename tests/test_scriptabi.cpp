@@ -244,6 +244,7 @@ constexpr SlotCounts kSlotsByMinor[] = {
     /* 14.1 */ {8, 3, 3, 8, 4, 13, 2, 8, 5, 0, 0},   // S6: the lookup and events blocks, after the log block
     /* 14.2 */ {8, 3, 3, 8, 4, 13, 2, 8, 5, 4, 0},   // S7: the time block, after the events block
     /* 14.3 */ {8, 3, 3, 8, 4, 13, 2, 8, 5, 4, 5},   // S8: the random block, after the time block
+    /* 14.4 */ {8, 3, 3, 8, 4, 13, 2, 8, 5, 4, 5},   // S9: no block grew: the cursor mode answer 3 (SUPERSONIC_CURSOR_CONFINED)
 };
 
 std::string readFile(const char* path) {
@@ -307,7 +308,7 @@ std::vector<std::string> pinGuardProblems(std::string text) {
 
 static void testThePinsAreUnconditionalAndHoldForEveryMinor() {
     CHECK_EQ(SUPERSONIC_SCRIPT_API_VERSION, 14);
-    CHECK_EQ(SUPERSONIC_SCRIPT_API_MINOR, 3);
+    CHECK_EQ(SUPERSONIC_SCRIPT_API_MINOR, 4);
 
     constexpr size_t kPointer = sizeof(void*);
     constexpr size_t kRows = sizeof(kSlotsByMinor) / sizeof(kSlotsByMinor[0]);
@@ -475,7 +476,7 @@ static void testTheGuardAgainstConditionalPinsCatchesEverySpellingOfOne() {
     // A conditional on the version that does not wrap a pin is still refused: it may wrap whatever
     // the pins depend on.
     std::string elsewhere = header;
-    const size_t marker = elsewhere.find("#define SUPERSONIC_SCRIPT_API_MINOR 3");
+    const size_t marker = elsewhere.find("#define SUPERSONIC_SCRIPT_API_MINOR 4");
     CHECK(marker != std::string::npos);
     elsewhere.insert(marker, "#elif SUPERSONIC_SCRIPT_API_VERSION == 10\n#endif\n");
     CHECK(!pinGuardProblems(elsewhere).empty());
@@ -523,7 +524,16 @@ static void testThePluginGate() {
                   needsRandom.message.find("14.2") != std::string::npos,
               "a 14.3 plugin is refused by a 14.2 engine, naming both: " + needsRandom.message);
 
-    // A newer minor may call a slot this engine does not have.
+    // And S9's: 14.4 added no slot, only the value 3 that a cursor-mode call may now carry and answer, so a plugin of 14.3 loads in
+    // an engine of 14.4 and one of 14.4 is refused by an engine that is still 14.3 (it could ask for a mode that engine ignores).
+    CHECK_MSG(gate(14, 3, true, 14, 4).accepted, "a 14.3 plugin loads in a 14.4 engine");
+    const V needsConfined = gate(14, 4, true, 14, 3);
+    CHECK_MSG(!needsConfined.accepted && needsConfined.message.find("14.4") != std::string::npos &&
+                  needsConfined.message.find("14.3") != std::string::npos,
+              "a 14.4 plugin is refused by a 14.3 engine, naming both: " + needsConfined.message);
+
+    // A newer minor may call a slot this engine does not have. (The default engine of `gate` is the made-up 14.3 above, not the
+    // header's, so this case does not move with the header.)
     const V newer = gate(14, 4, true);
     CHECK(!newer.accepted);
     CHECK_MSG(newer.message.find("14.4") != std::string::npos && newer.message.find("14.3") != std::string::npos,

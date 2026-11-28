@@ -92,6 +92,35 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### `CursorMode::Confined`, the visible pointer fenced in the window; `SUPERSONIC_CURSOR_CONFINED` and script ABI 14.4; `--cursor-mode`    S9, this commit    28 November 2026
+Level:      Compile (a new enumerator: a game that `switch`es over `CursorMode` without a default now has a missed case, an error under `-Werror=switch`; additive otherwise), Behaviour (none by default), Build (none).
+            The script plugin ABI is 14.4: a minor, no struct and no slot changed.
+Changed:    S9, the cursor half. `CursorMode` gains `Confined` after `Locked` (every existing value keeps its number): the pointer stays visible and cannot leave the window's client area (GLFW's
+            `GLFW_CURSOR_CAPTURED`), with its real window coordinates, so `MousePosition` and the mouse's contact need no change and there is no virtual space. The engine's two vetoes apply to it as to the others (the
+            host's hold, the window's focus), the request is kept under a veto and restored, and entering or leaving it costs one frame of zero delta like any change of the effective mode. `SetCursorVisible(false)` leaves
+            it alone, as it leaves a lock alone. `--cursor-mode <normal|hidden|locked|confined>` is the cursor request a run STARTS with, an initial request and not a pin (the sample `MouseLookScript` re-asks
+            Locked every frame and replaces it); the name is not `--cursor` because Penumbra's own developer flag is. For a script: `SUPERSONIC_CURSOR_CONFINED` is 3, `setCursorMode(opaque, 3)` asks for it and `cursorMode`
+            answers 3 while it is really in force (and 0 while it is held back, with the request kept). That is a change in what an existing call may ANSWER, which the header's own rule files under a bump; the
+            plan's table gave S9 no minor, so it took the next free one, 14.4, and every row below moved down by one (S1, S3, X1 and S2's physics and world appends are now 14.5, S5 and S6's world appends 14.6, the audio block
+            14.7, the input and UI appends 14.8, the globals and save requests 14.9). A plugin built against 14.3 or earlier never asks for 3 and sees it only if something other than itself (a C++ layer, `--cursor-mode`) put
+            the pointer there: the header says to treat any answer other than 0 as "not free" and nothing else. The strict reading of the header's major rule (a changed answer is a major) would refuse every plugin; this
+            is a deliberate reading, and an open question for the owner in the card. A plugin built against 14.4 is refused by an engine of 14.3, naming both versions; one built against 14.3 loads in 14.4.
+Affects:    Penumbra (clone d4725ea, engine pin 1a05128) and Magic Portals (clone a010145, pin 1fc77be). Neither switches over `CursorMode`, uses the plugin ABI, or reads the script header (searched `game/` and `tests/` of both for
+            `CursorMode`, `SetCursorMode`, `RequestedCursorMode`, `EffectiveCursorMode`, `ScriptPluginApi`, `SUPERSONIC_CURSOR`, `SUPERSONIC_SCRIPT`: Penumbra's `game/PenumbraLayer.cpp:1385` calls `SetCursorVisible`, which does
+            not name the enum; nothing else). Both forward flags to `LaunchOptions::Parse`, so `--cursor-mode` is accepted in both; Penumbra's own `--cursor x,y` (`game/main.cpp:481`) is matched by exact
+            string and is not affected. The hot-reload sample plugin built from this tree is 14.4 and is refused by an older engine.
+To do:      Nothing. A game that wants an edge-scroll pointer asks `Input::SetCursorMode(CursorMode::Confined)` (found through `WindowControl` or `Input`) while its scene is live, and reads the effective mode
+            to know whether it has it. A game that switches over `CursorMode` adds the case. A plugin that wants it rebuilds against 14.4 and calls `setCursorMode(opaque, SUPERSONIC_CURSOR_CONFINED)`.
+Fallout:    None for any suite: no hash, replay, picture or tick moves (the mode is a request read by the polling layer, and no cursor field is in a recording). Engine suites that moved: `test_input` (a Confined pointer is
+            requested, vetoed and rebased like the others, and its contact), `test_gameruntime` (hiding it), `test_launchoptions` (the flag), `test_scripts` (the constant, the minor, a script asks for it and reads 3
+            and 0), `test_scriptabi` (the table's new row and the gate for 14.3 and 14.4). `test_hotreload`'s own pin is computed from the header and moved with it.
+Migrator:   none
+Switch:     none needed: nothing asks for Confined unless a game, a script or the flag does.
+Verified:   Cloud (GCC 13.3, Release, WERROR, lavapipe under Xvfb): `test_input` 215, `test_launchoptions` 349, `test_scripts` 96, `test_scriptabi` 494, `test_gameruntime` 4025, `test_hotreload` 50 and `test_camera` 56 checks pass;
+            each new case did not compile before (`CursorMode::Confined`, `SUPERSONIC_CURSOR_CONFINED`, `cursorModeGiven` did not exist). A packaged game under Xvfb, whose window IS focused there, started with
+            `--cursor-mode confined` logged `Cursor confined (asked for confined)` and, over 600 frames, found the mode changed behind its back 0 times; the same run without the previous commit's shape claim found it
+            changed 598 times, for Hidden and for Confined alike, which is the ImGui finding measured at GLFW's stored value on X11. Not run: Windows, where GLFW's capture is a clip rectangle and is what a person sees
+            (the f1 steps in `docs/planning/2026-11-28-s9-local-handoff.md`), Wayland, macOS, MSVC, a laptop, both games' suites, the plugin DLL on any platform.
 ### The engine owns the pointer's shape whenever its mode is not Normal: ImGui no longer writes the cursor mode over a Hidden pointer    S9, this commit    28 November 2026
 Level:      Behaviour (on desktop, a Hidden pointer starts to hide: see Affects; nothing else moves).
 Changed:    S9 step 7, commit two of two. ImGui's GLFW backend, run from `NewImGuiFrame` every iteration, wrote `GLFW_CURSOR_NORMAL` over any cursor mode but `GLFW_CURSOR_DISABLED` (a locked pointer), which is why a

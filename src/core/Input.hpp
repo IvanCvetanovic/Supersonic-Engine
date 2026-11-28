@@ -195,10 +195,10 @@ struct Contact {
 // What the pointer is doing, in the terms a game means them.
 //
 // Deliberately NOT GLFW's names, which are a trap in both directions: GLFW's
-// `CURSOR_DISABLED` is what everyone else calls locked, and its
-// `CURSOR_CAPTURED` only confines a still-VISIBLE pointer to the window. Mapping
-// one onto the other lives in InputPolling, which is the only file allowed to
-// know how GLFW spells anything.
+// `CURSOR_DISABLED` is what everyone else calls locked, `CURSOR_HIDDEN` is
+// hidden, and its `CURSOR_CAPTURED` confines a still-VISIBLE pointer to the
+// window, which is what Confined means here. Mapping one onto the other lives in
+// InputPolling, which is the only file allowed to know how GLFW spells anything.
 enum class CursorMode {
     // Visible, and free to leave the window. What an editor wants.
     Normal,
@@ -213,6 +213,17 @@ enum class CursorMode {
     // through a turn that would otherwise have run out of desk. This is the one
     // a mouse-look game wants, and the reason this enum exists.
     Locked,
+
+    // Visible and fenced: the pointer cannot leave the window's client area, and
+    // keeps its real window coordinates, so MousePosition means exactly what it
+    // does in Normal and nothing is virtual (no new reason to rebase a delta).
+    // For a strategy or builder game that scrolls the view at the screen edge and
+    // must not lose the pointer to a second monitor, or to the title bar. GLFW's
+    // CURSOR_CAPTURED. It gives the pointer back on its own when the window loses
+    // focus and takes it again on a click back (on Win32), and the engine's own
+    // vetoes (the host, the window's focus) apply as they do to the others.
+    // Appended after Locked, so every value that existed keeps its number.
+    Confined,
 };
 
 class Input {

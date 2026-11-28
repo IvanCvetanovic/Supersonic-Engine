@@ -7,6 +7,7 @@
 // argv, so the flag-with-no-value cases are pinned first.
 
 #include "TestHarness.hpp"
+#include "core/Input.hpp"
 #include "core/LaunchOptions.hpp"
 
 #include <cmath>
@@ -623,6 +624,34 @@ static void testThePresentAndLimitFlagsParseAndRefuseWhatTheyShould() {
               "existing flags parse as before: " + old.error);
 }
 
+static void testTheCursorModeFlagNamesTheStartingRequest() {
+    // --cursor-mode <normal|hidden|locked|confined> (S9): the cursor mode the run STARTS asking for, one INFO line in the app and
+    // taking hold only while the window is focused and the host does not hold the pointer. Not --cursor, which Penumbra's own
+    // developer flag already is. It is an initial request and not a pin: any later call by a game or a script wins.
+    const auto plain = parse({"--frames", "10"});
+    CHECK_MSG(plain.ok && !plain.cursorModeGiven, "not given unless asked");
+
+    for (const auto& [word, mode] : {std::pair<const char*, CursorMode>{"normal", CursorMode::Normal},
+                                     {"hidden", CursorMode::Hidden},
+                                     {"locked", CursorMode::Locked},
+                                     {"confined", CursorMode::Confined}}) {
+        const auto o = parse({"--cursor-mode", word});
+        CHECK_MSG(o.ok && o.cursorModeGiven && o.cursorMode == mode, std::string("--cursor-mode ") + word + ": " + o.error);
+    }
+    const auto combined = parse({"--scene", "a.scene", "--cursor-mode", "confined", "--frames", "5"});
+    CHECK_MSG(combined.ok && combined.cursorMode == CursorMode::Confined && combined.maxFrames == 5, combined.error);
+
+    for (const char* bad : {"free", "Confined", "", "capture", "disabled", "3"}) {
+        const auto o = parse({"--cursor-mode", bad});
+        CHECK_MSG(!o.ok, std::string("--cursor-mode '") + bad + "' is refused");
+        CHECK_MSG(o.error.find("--cursor-mode") != std::string::npos, "and the message names the flag: " + o.error);
+    }
+    CHECK_MSG(!parse({"--cursor-mode"}).ok, "a bare flag is refused, not read past argv");
+    const std::string usage = LaunchOptions::Usage();
+    CHECK_MSG(usage.find("--cursor-mode") != std::string::npos, "Usage() names it");
+    CHECK_MSG(!parse({"--cursor", "5,5"}).ok, "and it did not make --cursor a flag (that is a game's own)");
+}
+
 static void testScreenshotUiPathIsRead() {
     const auto o = parse({"--frames", "30", "--screenshot-ui", "shots/ui.png"});
     CHECK_MSG(o.ok, o.error);
@@ -888,6 +917,7 @@ static void runTests() {
     testTheTwoPerformanceFlagsAreOffUnlessAsked();
     testTheDebugDrawFlagNamesWhatToDraw();
     testThePresentAndLimitFlagsParseAndRefuseWhatTheyShould();
+    testTheCursorModeFlagNamesTheStartingRequest();
 
     testHiddenIsOffUnlessAskedFor();
     testHiddenComposesWithACaptureRun();

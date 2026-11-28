@@ -2,6 +2,7 @@
 #include <cstdlib>
 #include "core/GameRuntime.hpp"
 #include "core/FramePacer.hpp"
+#include "core/Input.hpp"
 #include "core/LaunchOptions.hpp"
 
 #include <cstdlib>
@@ -116,6 +117,9 @@ const char* LaunchOptions::Usage() {
            "                  second word, switch to it once mid-run (needs --frames of 6 or more)\n"
            "  --max-fps <n>   limit the frame rate to n, 15 to 1000 (0 = none); it is the one\n"
            "                  limit that holds under --fixed-step\n"
+           "  --cursor-mode <m>  start by asking for the pointer to be normal, hidden, locked or\n"
+           "                  confined (visible, fenced in the window); a request, not a pin: it holds\n"
+           "                  while the window is focused and a game or script has not asked for another\n"
            "  --import-assets give every asset under assets/ a stable identity,\n"
            "                  writing a .meta beside each, then exit\n"
            "  --help          print this message\n";
@@ -278,6 +282,23 @@ LaunchOptions LaunchOptions::Parse(int argc, const char* const* argv) {
             }
             options.maxFpsGiven = true;
             options.maxFps = static_cast<uint32_t>(parsed);
+        } else if (arg == "--cursor-mode") {
+            std::string raw;
+            if (!value(raw)) return fail("--cursor-mode needs a mode: normal, hidden, locked or confined");
+
+            // The usage's own words, in lower case: "Confined" and "free" are refused by name rather than read as something.
+            if (raw == "normal") {
+                options.cursorMode = CursorMode::Normal;
+            } else if (raw == "hidden") {
+                options.cursorMode = CursorMode::Hidden;
+            } else if (raw == "locked") {
+                options.cursorMode = CursorMode::Locked;
+            } else if (raw == "confined") {
+                options.cursorMode = CursorMode::Confined;
+            } else {
+                return fail("--cursor-mode wants normal, hidden, locked or confined, got '" + raw + "'");
+            }
+            options.cursorModeGiven = true;
         } else if (arg == "--import-assets") {
             options.importAssets = true;
         } else if (arg == "--screenshot") {

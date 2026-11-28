@@ -74,6 +74,13 @@
 
 /* Version history. A plugin built against a different MAJOR is refused; a plugin
  * built against a higher MINOR than the engine is refused.
+ *  14.4 - the Confined cursor (S9): SUPERSONIC_CURSOR_CONFINED, 3, a value cursorMode may now answer and setCursorMode
+ *       accept, for a visible pointer fenced inside the window (a strategy game's edge scroll that must not lose the
+ *       pointer to the title bar or a second monitor). No struct and no slot changed: only the numbers a mode call may
+ *       carry. A plugin built before 14.4 never asks for 3, and sees 3 only if something other than itself (a C++ layer,
+ *       --cursor-mode) put the pointer there: it is a visible pointer, so treat any answer other than NORMAL as "not
+ *       free" and nothing else. A plugin built against 14.4 is refused by an engine of 14.3, which would ignore its 3.
+ *       Nothing that 14.3 declares moved: a plugin built against 14.3 loads in an engine of 14.4.
  *  14.3 - the random block (S8), appended to the context after the time block: four draws from a NAMED
  *       stream - unit, range, intRange, chance - each taking the stream's name and a perEntity flag. A
  *       shared stream (perEntity 0) is one sequence for everybody that names it; perEntity != 0 is the
@@ -128,7 +135,7 @@
  */
 
 /* THE MINORS THAT FOLLOW 14.0, by owning card: the plan's contract for who appends what, and
- * in what order. 14.1, 14.2 and 14.3 have landed (they are filed in the history above); the rest
+ * in what order. 14.1, 14.2, 14.3 and 14.4 have landed (they are filed in the history above); the rest
  * have not. The rules every one obeys are the ones at the top of this file: entity-valued parameters
  * are SupersonicEntity, no existing slot changes signature or meaning, members are only appended. The
  * final number of a minor is assigned when its card merges; the function names, signatures and
@@ -143,28 +150,31 @@
  *  14.3 [S8]  LANDED    the random block: unit, range, intRange and chance over a named stream, shared or
  *                       the calling entity's own. Every row below moved down by one when it landed, as each
  *                       does when the one before it lands.
- *  14.4 [S1, S3, X1, S2] physics and world appends. S1: new slots raycastEx, isGroundedEx and
+ *  14.4 [S9]  LANDED    the Confined cursor: SUPERSONIC_CURSOR_CONFINED, 3. The table assigned S9 no minor; its constant
+ *                       changes what an existing call may answer, so it took the next free one, and every row below
+ *                       moved down by one, as each does when the one before it lands.
+ *  14.5 [S1, S3, X1, S2] physics and world appends. S1: new slots raycastEx, isGroundedEx and
  *                       contactAtEx, a layer lookup and ignoreCollision (raycast, isGrounded and
  *                       contactAt stay as they are). S3 and X1: multi-hit, overlap and shape-cast
  *                       slots. S2: the character block. Corrects README.md's sphere-overlap claim
  *                       when it lands.
- *  14.5 [S5, S6]        world appends: spawnPrefabEx returning an X2-reserved SupersonicEntity,
+ *  14.6 [S5, S6]        world appends: spawnPrefabEx returning an X2-reserved SupersonicEntity,
  *                       setActive, isActive and setParent (queued); lookup appends parentOf and
  *                       childrenOf.
- *  14.6 [S10, S11]      the audio block, owned by S11 (handles come from the AudioLedger, never a
+ *  14.7 [S10, S11]      the audio block, owned by S11 (handles come from the AudioLedger, never a
  *                       device voice id; wasFinished is a one-tick edge), and the AUDIO_FINISHED
  *                       event kind.
- *  14.7 [S12, S13, S14] input appends (padConnected; rumble and vibrate, outputs that return
+ *  14.8 [S12, S13, S14] input appends (padConnected; rumble and vibrate, outputs that return
  *                       nothing) and ui appends (value widgets, setImage); no hasFocus or
  *                       isFocused, because focus is live state that is not recorded;
  *                       UI_VALUE_CHANGED event kind.
- *  14.8 [S19, S20]      the globals block, a last-load-failed flag, and queued save and load
+ *  14.9 [S19, S20]      the globals block, a last-load-failed flag, and queued save and load
  *                       requests.
  * Later still, as further minors and in no wave of the plan yet: S16 camera shake and follow;
  * S18 animation events (event kinds), sockets and tween; S27 emitter control; S22a debug draw;
  * S9 window and fullscreen; S24 path queries. */
 #define SUPERSONIC_SCRIPT_API_VERSION 14
-#define SUPERSONIC_SCRIPT_API_MINOR 3
+#define SUPERSONIC_SCRIPT_API_MINOR 4
 
 /* An entity, as a script holds one: 64 bits, and OPAQUE. Bits 0-52 are the entity's
  * stable id (core/EntityIds.hpp), bits 53-62 are which scene it belongs to, and bit 63
@@ -198,6 +208,11 @@ typedef uint64_t SupersonicEntity;
 #define SUPERSONIC_CURSOR_NORMAL 0
 #define SUPERSONIC_CURSOR_HIDDEN 1
 #define SUPERSONIC_CURSOR_LOCKED 2
+/* 14.4 (S9). The pointer stays VISIBLE and cannot leave the window's client area: the mode of a game that scrolls at the
+ * screen edge. It keeps its real window coordinates. The engine's two vetoes (the host, the window's focus) apply to it as
+ * to the others, so cursorMode answers 3 only while it is really in force, and 0 while it is held back with the request
+ * kept. setCursorMode(3) in an engine older than 14.4 is ignored, like any number it does not know. */
+#define SUPERSONIC_CURSOR_CONFINED 3
 
 /* Log levels for SupersonicScriptLog::message. An unknown level is logged as the nearest
  * one rather than dropped: below the first is TRACE and above the last is ERROR. */

@@ -4017,6 +4017,20 @@ static void testTheRealSleepNeverReturnsEarlyAndTheRealLimiterHoldsItsRate() {
     std::printf("recorded, not asserted: 40 frames at 100 Hz took %.3f s on this machine; %s\n", end - firstCall, limiter.Summary().c_str());
 }
 
+static void testHidingAConfinedPointerLeavesItAlone() {
+    // Hiding the cursor is the same request Input arbitrates (SetCursorVisible). A pointer that is fenced in the window and
+    // visible is Confined; GLFW cannot hide a captured pointer, and a game hiding its pointer must not end the fence, as it must
+    // not end a lock. Both directions, exactly as for Locked above.
+    StandInWindow window;
+    Input::SetCursorMode(CursorMode::Confined);
+    window.SetCursorVisible(false);
+    CHECK_MSG(Input::RequestedCursorMode() == CursorMode::Confined, "hiding leaves a fence alone");
+    window.SetCursorVisible(true);
+    CHECK_MSG(Input::RequestedCursorMode() == CursorMode::Confined, "and so does showing");
+    CHECK_MSG(!window.Pending().Any() && !window.PendingPresent().Any(), "the pointer is not a window request");
+    Input::SetCursorMode(CursorMode::Normal);
+}
+
 static void testALimitedLoopIsNotMistakenForASlowOneByTheResolutionController() {
     // A player's 30 fps cap makes every iteration 33 ms long, almost all of it the limiter's sleep. rawDelta (the iteration that
     // ended) includes that sleep, and DynamicResolution reads a 33 ms frame as a GPU that cannot hold 58: it would shrink the
@@ -4176,6 +4190,7 @@ static void runTests() {
     testTheLimiterNeverUndershootsAndSpinsWhenSleepingCannotBeTrusted();
     testTheRealSleepNeverReturnsEarlyAndTheRealLimiterHoldsItsRate();
     testALimitedLoopIsNotMistakenForASlowOneByTheResolutionController();
+    testHidingAConfinedPointerLeavesItAlone();
     testTheModesAMenuListsAreTheTrueColourOnesOnceEach();
     testAWindowGoesFullscreenOnTheMonitorHoldingMostOfIt();
 

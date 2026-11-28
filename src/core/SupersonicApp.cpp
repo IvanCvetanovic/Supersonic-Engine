@@ -1365,6 +1365,19 @@ void SupersonicApp::Run() {
 #endif
     reportPresentChange();
 
+    // --cursor-mode: the request the run starts with, through the call a game makes. It holds only while the window is focused and
+    // the host does not hold the pointer (a hidden or unfocused window never has it, and says nothing more), and any later request
+    // by a game, a layer or a script wins over it: it is a start, not a pin.
+    if (m_options.cursorModeGiven) {
+        Input::SetCursorMode(m_options.cursorMode);
+        SUPERSONIC_LOG_INFO("SupersonicApp")
+            << "--cursor-mode: the run starts by asking for a "
+            << (m_options.cursorMode == CursorMode::Normal ? "normal" : m_options.cursorMode == CursorMode::Hidden ? "hidden"
+                                                                    : m_options.cursorMode == CursorMode::Locked ? "locked" : "confined")
+            << " pointer. It takes hold only while the window is focused and the host (the editor between plays) does not hold the "
+               "pointer, and a later request by the game or a script replaces it." << std::endl;
+    }
+
     // --frames renders a fixed count and exits. The check is at the top of the
     // loop rather than the bottom so --frames 0 keeps meaning "run until the
     // window closes" without a special case, and --frames 1 renders exactly

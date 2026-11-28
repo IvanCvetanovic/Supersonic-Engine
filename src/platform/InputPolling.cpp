@@ -32,13 +32,16 @@ int g_cursorModeOverrides = 0;
 
 // The game's word for the mode, translated into GLFW's. This is the only place
 // that knows the two vocabularies disagree: GLFW_CURSOR_DISABLED is what
-// CursorMode::Locked means, while GLFW's own CURSOR_CAPTURED - which sounds
-// like it - only fences a visible pointer inside the window and is not what
-// anything here wants.
+// CursorMode::Locked means (invisible, held, unbounded virtual coordinates), and
+// GLFW_CURSOR_CAPTURED is what CursorMode::Confined means - a VISIBLE pointer
+// fenced inside the window's client area, which keeps its real coordinates. An
+// earlier version of this comment said CAPTURED "is not what anything here
+// wants"; the strategy-game cursor of S9 is exactly that, so it is mapped.
 int glfwCursorFor(CursorMode mode) {
     switch (mode) {
         case CursorMode::Hidden: return GLFW_CURSOR_HIDDEN;
         case CursorMode::Locked: return GLFW_CURSOR_DISABLED;
+        case CursorMode::Confined: return GLFW_CURSOR_CAPTURED;
         case CursorMode::Normal: break;
     }
     return GLFW_CURSOR_NORMAL;
@@ -49,6 +52,7 @@ const char* cursorModeName(int glfwMode) {
     switch (glfwMode) {
         case GLFW_CURSOR_HIDDEN:   return "hidden";
         case GLFW_CURSOR_DISABLED: return "locked";
+        case GLFW_CURSOR_CAPTURED: return "confined";
         default:                   return "free";
     }
 }

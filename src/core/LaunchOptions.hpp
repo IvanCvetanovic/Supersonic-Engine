@@ -12,6 +12,10 @@
 
 namespace Supersonic {
 
+// Defined in core/Input.hpp. An enum class has a fixed underlying type, so naming it here is a complete type and this header
+// does not have to include Input.hpp (and with it every consumer of LaunchOptions).
+enum class CursorMode;
+
 // What the engine was asked to do on the command line.
 //
 // main() took no arguments at all, which meant the engine could only be run by
@@ -160,6 +164,14 @@ struct LaunchOptions {
     // not: an explicit 0 turns a game's own limit off for the run. The ONLY limit that counts under --fixed-step.
     bool maxFpsGiven = false;
     uint32_t maxFps = 0;
+
+    // --cursor-mode <normal|hidden|locked|confined>: the cursor mode the run STARTS asking for (Input::SetCursorMode). An initial
+    // request and not a pin: it takes hold only while the window is focused and the host does not hold the pointer (the same two
+    // vetoes as any request), and a game's or a script's later request wins over it - the sample MouseLookScript re-asks Locked
+    // every frame and would override it. Named --cursor-mode and not --cursor because Penumbra's own developer flag --cursor x,y
+    // already exists. Not given, nothing is asked: today's behaviour.
+    bool cursorModeGiven = false;
+    CursorMode cursorMode{};
 
     // Write every tick's input to this file, and a state hash every so often.
     //
