@@ -2798,6 +2798,22 @@ every following tick — undoing, in the file, the latch that exists to give a
 keypress to exactly one tick. Most ticks repeat the one before, so holding a key
 for three seconds is two lines rather than a hundred and eighty.
 
+**A click is recorded as a key, and the key is the button's stable id.** A click
+used to name its button by EnTT index. An index is a slot and slots are reused, so a
+process that had churned entities before it loaded the scene put the button at a
+different index than a fresh one did, and the same recording clicked another
+button there. The key is the button's id (§3b) when it has one, and otherwise
+2^62 plus its index, so the two cannot collide (ids are at most 2^53 - 1); the
+latter keeps the old caveat, that nothing may have churned before the load. The
+file's version follows its content: the writer emits the lowest version that can
+say what it holds, so a session recorded against a registry with no ids is still
+version 2, byte for byte as before, and an id key makes it version 3. A version 3
+file's click entries are keys; a version 1 or 2 file's are plain indices, which
+the reader reads as the index keys they were. A key that is neither an id nor a
+flagged index is a corrupt file and refused, as is a version above 3. The same
+grammar is where every later key of the format lands, and the number is the
+newest the reader knows.
+
 **Floats are written as their bits.** Nothing here writes a decimal float that
 reads back bit-identical — `ComponentCodec` uses the iostream default of six
 significant digits — so a decimal axis value would not be the value the tick

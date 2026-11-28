@@ -19,6 +19,8 @@
 
 #include "core/InputRecording.hpp"
 #include "core/Components.hpp"
+#include "core/EntityIds.hpp"
+#include "core/SceneSerializer.hpp"
 #include "core/StateHash.hpp"
 #include "core/UIInput.hpp"
 #include "core/Input.hpp"
@@ -30,6 +32,7 @@
 #include <filesystem>
 #include <fstream>
 #include <exception>
+#include <initializer_list>
 #include <string>
 #include <vector>
 
@@ -534,7 +537,10 @@ static void testAHandWrittenFileParses() {
 
     CHECK_MSG(parsed.ticks[2].down.empty(), "released by tick 2");
     CHECK_MSG(parsed.ticks[2].released.size() == 1, "and the release is reported once");
-    CHECK_MSG(parsed.ticks[2].clicked.size() == 1 && parsed.ticks[2].clicked[0] == 4u,
+    // A version 1 click is an index, and an index is now carried as a KEY: 2^62 plus the
+    // index, which is what tells it from a stable id (the same button, a different spelling).
+    CHECK_MSG(parsed.ticks[2].clicked.size() == 1 &&
+                  parsed.ticks[2].clicked[0] == ((uint64_t{1} << 62) | 4u),
               "and the button was clicked");
 }
 
@@ -1200,6 +1206,173 @@ static void testACaptureCarriesTheWheel() {
     resetDevices();
 }
 
+// --- click keys and format 3 (X2) --------------------------------------------
+//
+// A recorded click names its button. It used to name it by EnTT index, which is a slot, and
+// slots are reused: a process that had churned before it loaded a scene put the button at a
+// different index than a fresh one, so the same recording clicked a different button. A
+// click is now keyed by the button's stable id, or - for a button that has none - by 2^62 plus
+// its index. The file gets a new version only when its content needs one.
+
+namespace {
+
+constexpr uint64_t kIndexFlag = uint64_t{1} << 62;
+
+void setClicks(Input::TickInput& tick, std::initializer_list<uint64_t> keys) {
+    tick.clicked.assign(keys.begin(), keys.end());
+}
+
+std::vector<uint64_t> clicksOf(const Input::TickInput& tick) {
+    return std::vector<uint64_t>(tick.clicked.begin(), tick.clicked.end());
+}
+
+// A scene of three buttons, as text a registry can load.
+std::string threeButtons() {
+    entt::registry authoring;
+    for (const char* name : {"First", "Second", "Third"}) {
+        const auto e = authoring.create();
+        authoring.emplace<TagComponent>(e, name);
+        authoring.emplace<UIButtonComponent>(e);
+    }
+    return SceneSerializer::SerializeToString(authoring);
+}
+
+entt::entity byTag(entt::registry& registry, const std::string& tag) {
+    for (auto e : registry.view<TagComponent>()) {
+        if (registry.get<TagComponent>(e).tag == tag) return e;
+    }
+    return entt::null;
+}
+
+bool clickedThisTick(entt::registry& registry, const std::string& tag) {
+    const auto e = byTag(registry, tag);
+    return e != entt::null && registry.get<UIButtonComponent>(e).clickedThisTick;
+}
+
+} // namespace
+
+static void testAClickRecordedInAChurnedRegistryReplaysOnTheSameButtonInAFreshOne() {
+    // THE DEFECT, end to end. Registry A churned before it loaded the scene (three entities
+    // made, the first destroyed), so EnTT puts the scene's first button in a recycled slot;
+    // registry B is a fresh process and puts it at index 0. A click recorded in A and replayed in
+    // B named a slot, and B's slot held another button.
+    const std::string scene = threeButtons();
+
+    entt::registry a;
+    EntityIds::Attach(a);
+    std::vector<entt::entity> dummies;
+    for (int i = 0; i < 3; ++i) dummies.push_back(a.create());
+    a.destroy(dummies[0]);
+    CHECK(SceneSerializer::DeserializeFromString(a, scene).ok);
+
+    entt::registry b;
+    EntityIds::Attach(b);
+    CHECK(SceneSerializer::DeserializeFromString(b, scene).ok);
+
+    CHECK_MSG(entt::to_entity(byTag(a, "First")) != entt::to_entity(byTag(b, "First")),
+              "the churn put the first button in a different slot (the shape of the defect)");
+    CHECK_EQ(EntityIds::Of(a, byTag(a, "First")), EntityIds::Of(b, byTag(b, "First")));
+
+    // The player clicks "First" in A, and the tick captures it.
+    a.get<UIButtonComponent>(byTag(a, "First")).clickedThisTick = true;
+    const auto clicks = UIInput::ClicksThisTick(a);
+    CHECK_EQ(clicks.size(), size_t{1});
+
+    InputRecording recording = emptyRun(1);
+    recording.ticks[0].clicked = clicks;
+    const InputRecording parsed = roundTrip(recording);
+
+    // Replayed in B.
+    UIInput::BeginReplayedTickClicks(b, parsed.ticks[0].clicked);
+    CHECK_MSG(clickedThisTick(b, "First"), "the click lands on the button it was recorded on");
+    CHECK_MSG(!clickedThisTick(b, "Second") && !clickedThisTick(b, "Third"),
+              "and on no other: B's slot with the recorded index holds a different button");
+}
+
+static void testReplayFormat3AndAVersion2FileStillLoads() {
+    // A key is a stable id, or 2^62 plus an index for a button that has none. The writer says
+    // version 3 only when a key needs it (an id), so a recording made against a registry with
+    // no ids is still version 2, byte for byte as before.
+    InputRecording withIds = emptyRun(3);
+    setClicks(withIds.ticks[1], {7, kIndexFlag | 3});
+    const std::string textThree = InputRecording::Write(withIds);
+    CHECK_MSG(textThree.rfind("SUPERSONICREPLAY 3\n", 0) == 0, "an id key makes the file version 3");
+    CHECK_MSG(textThree.find(" click 7,4611686018427387907\n") != std::string::npos,
+              "and the keys are written whole, the index key with its flag");
+    const InputRecording backThree = roundTrip(withIds);
+    CHECK_MSG(backThree.ticks.size() == 3 && clicksOf(backThree.ticks[1]) == clicksOf(withIds.ticks[1]),
+              "an id key and an index key come back exactly");
+
+    InputRecording indexOnly = emptyRun(3);
+    setClicks(indexOnly.ticks[2], {kIndexFlag | 12, kIndexFlag | 3});
+    const std::string textTwo = InputRecording::Write(indexOnly);
+    CHECK_MSG(textTwo.rfind("SUPERSONICREPLAY 2\n", 0) == 0,
+              "a recording whose clicks are all index keys is still version 2");
+    CHECK_MSG(textTwo.find(" click 3,12\n") != std::string::npos,
+              "with the plain indices a version 2 file always held, sorted");
+    const InputRecording backTwo = roundTrip(indexOnly);
+    CHECK_MSG(backTwo.ticks.size() == 3 && backTwo.ticks[2].clicked.size() == 2 &&
+                  clicksOf(backTwo.ticks[2])[0] == (kIndexFlag | 3) &&
+                  clicksOf(backTwo.ticks[2])[1] == (kIndexFlag | 12),
+              "and reads back as index keys");
+
+    // A version 2 file somebody made before this build existed, with the buttons it names.
+    const std::string old =
+        "SUPERSONICREPLAY 2\n"
+        "scene a.scene\n"
+        "step 3c888889\n"
+        "ticks 2\n"
+        "t 1 click 0,3\n"
+        "end 2\n";
+    const InputRecording parsedOld = InputRecording::Parse(old, "v2.replay");
+    CHECK_MSG(parsedOld.ok, "a version 2 file still loads: " + parsedOld.error);
+    if (parsedOld.ok && parsedOld.ticks.size() == 2) {
+        CHECK_MSG(clicksOf(parsedOld.ticks[1]) == std::vector<uint64_t>({kIndexFlag | 0, kIndexFlag | 3}),
+                  "its entries are index keys");
+
+        // Replayed into a registry that is not in use, they select the buttons at those indices.
+        entt::registry registry;
+        std::vector<entt::entity> buttons;
+        for (int i = 0; i < 5; ++i) {
+            buttons.push_back(registry.create());
+            registry.emplace<UIButtonComponent>(buttons.back());
+        }
+        UIInput::BeginReplayedTickClicks(registry, parsedOld.ticks[1].clicked);
+        bool right = true;
+        for (size_t i = 0; i < buttons.size(); ++i) {
+            const bool wanted = i == 0 || i == 3;
+            right = right && registry.get<UIButtonComponent>(buttons[i]).clickedThisTick == wanted;
+        }
+        CHECK_MSG(right, "and the buttons at indices 0 and 3 are the ones clicked");
+    }
+
+    // Version 1 likewise, and a version from the future is refused with the usual message.
+    const InputRecording parsedOne = InputRecording::Parse(
+        "SUPERSONICREPLAY 1\nticks 1\nt 0 click 5\nend 1\n", "v1.replay");
+    CHECK_MSG(parsedOne.ok && clicksOf(parsedOne.ticks[0]) == std::vector<uint64_t>({kIndexFlag | 5}),
+              "a version 1 click is an index key too");
+    const InputRecording future = InputRecording::Parse("SUPERSONICREPLAY 4\nticks 0\nend 0\n", "v4.replay");
+    CHECK_MSG(!future.ok && future.error.find("reads versions 1 to 3") != std::string::npos, future.error);
+
+    // A version 3 file read by hand: keys as written.
+    const InputRecording parsedThree = InputRecording::Parse(
+        "SUPERSONICREPLAY 3\nticks 1\nt 0 click 7,4611686018427387907\nend 1\n", "v3.replay");
+    CHECK_MSG(parsedThree.ok && clicksOf(parsedThree.ticks[0]) == std::vector<uint64_t>({7, kIndexFlag | 3}),
+              "a version 3 file's entries are keys as they stand");
+
+    // And a key that is neither an id nor a flagged index is a corrupt file, not a click on nothing:
+    // zero, 2^53, an index past 32 bits under the flag, and anything with bit 63 set. (The flag alone,
+    // 2^62, is the index key of button 0 and is fine; so is any number from 1 to 2^53 - 1, an id.)
+    for (const char* bad : {"0", "9007199254740992", "4611686022722355200", "9223372036854775808", "18446744073709551615"}) {
+        const InputRecording refused = InputRecording::Parse(
+            std::string("SUPERSONICREPLAY 3\nticks 1\nt 0 click ") + bad + "\nend 1\n", "bad.replay");
+        CHECK_MSG(!refused.ok, std::string("a version 3 click of ") + bad + " is not a key");
+    }
+    const InputRecording tooBig = InputRecording::Parse(
+        "SUPERSONICREPLAY 2\nticks 1\nt 0 click 4294967296\nend 1\n", "bad2.replay");
+    CHECK_MSG(!tooBig.ok, "a version 2 click past a 32-bit index is not an index");
+}
+
 static void testAVersionOneRecordingStillReads() {
     // Version 2 only ADDED the wheel, so a version 1 file is a version 2 file
     // that never turned it. Refusing one would throw away every recording made
@@ -1260,6 +1433,8 @@ static void runTests() {
     testAReplayedTickAnswersTheWheel();
     testACaptureCarriesTheWheel();
     testAVersionOneRecordingStillReads();
+    testAClickRecordedInAChurnedRegistryReplaysOnTheSameButtonInAFreshOne();
+    testReplayFormat3AndAVersion2FileStillLoads();
     testAnEmptyRunSurvivesTheRoundTrip();
     testEveryTickComesBackExactlyAsItWentIn();
     testALevelCarriesAndAnEdgeDoesNot();

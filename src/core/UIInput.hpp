@@ -83,25 +83,39 @@ void DiscardPendingClicks(entt::registry& registry);
 //
 // The clicks half of Input::TickInput, which lives here rather than there
 // because a click belongs to an entity and Input does not know what one is.
-// Ids travel as plain uint32_t for the same reason key codes are plain ints in
-// that file: the value passes through, and no header describing it has to.
+// A click travels as a plain uint64_t KEY for the reason key codes are plain ints
+// in that file: the value passes through, and no header describing it has to.
+//
+// A BUTTON'S KEY is its stable id (core/EntityIds.hpp) when it has one, and otherwise
+// kIndexKeyFlag plus its EnTT index. The id is what makes a recording survive the
+// process it was made in: an index is a slot, slots are reused, and a process that had
+// churned before it loaded the scene puts a button where a fresh one does not, so a
+// recorded index named some other button in the replaying process. The flag cannot
+// collide with an id (ids are at most 2^53 - 1), and a button with no id keeps the old
+// caveat: its key is only right if no entity churn preceded the scene load.
 
-// The ids BeginTickClicks just handed this tick, for a recording to keep.
+// Bit 62, set on the key of a button that has no id.
+inline constexpr uint64_t kIndexKeyFlag = uint64_t{1} << 62;
+
+// The button's key: its id, or kIndexKeyFlag | index.
+uint64_t ClickKeyOf(const entt::registry& registry, entt::entity entity);
+
+// The keys BeginTickClicks just handed this tick, sorted, for a recording to keep.
 // Call after BeginTickClicks and before anything reads a click.
-std::vector<uint32_t> ClicksThisTick(const entt::registry& registry);
+std::vector<uint64_t> ClicksThisTick(const entt::registry& registry);
 
 // Install a recorded tick's clicks in place of the live ones.
 //
 // The replacement for BeginTickClicks, not a supplement to it: it assigns every
-// button's clickedThisTick, so an id absent from the recording reads as not
+// button's clickedThisTick, so a key absent from the recording reads as not
 // clicked rather than as whatever the live pointer happened to be doing. A
 // replay that let a real click through would be a replay of something else.
 //
-// An id naming an entity that no longer exists, or one that is not a button, is
+// A key naming an entity that no longer exists, or one that is not a button, is
 // ignored. That is a scene the recording does not match, which checkpoint
 // hashing is what actually reports - failing here would only say it later and
 // less clearly.
-void BeginReplayedTickClicks(entt::registry& registry, const std::vector<uint32_t>& clicked);
+void BeginReplayedTickClicks(entt::registry& registry, const std::vector<uint64_t>& clicked);
 
 // Whether any field currently holds focus.
 //

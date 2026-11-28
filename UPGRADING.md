@@ -90,6 +90,55 @@ written for the game that was on the other line: a game on `main` (Penumbra) rea
 cover, not the merge commit, because a commit cannot name its own hash; the follow-up commit that records
 the pin move and the verification moves them under that hash (rule 5).
 
+### A recorded UI click is keyed by the button's stable id: replay format 3 and `TickInput::clicked` is 64-bit    X2 commit 5 (hash filled in by the follow-up)    28 November 2026
+Level:      Data, Compile, Behaviour
+Changed:    A click in a recording named its button by EnTT index, which is a slot, and slots are reused: a process that
+            had churned entities before it loaded the scene put the button at a different index than a fresh one did, and
+            the same recording then clicked another button. A click is now recorded as a 64-bit key: the button's stable
+            id when it has one, else 2^62 plus its index (an id is at most 2^53 - 1, so they cannot collide). The replay
+            file grammar becomes one union version 3 and the writer emits the lowest version that can express what it
+            holds: a recording whose clicks are all index keys (a registry with no ids, no clicks at all) is still
+            version 2, byte for byte as before, and a click with an id key makes it version 3. The reader accepts 1 to 3
+            and refuses 4. A version 3 file's click entries are keys; a version 1 or 2 file's are plain indices and are
+            read as index keys, which is what they were. A click entry that is neither an id (1 to 2^53 - 1) nor a flagged
+            32-bit index in a version 3 file, or a click above a 32-bit index in a version 1 or 2 file, is now a corrupt
+            file and is refused (it was cut to 32 bits and accepted).
+            Compile: `Input::TickInput::clicked` is `std::vector<uint64_t>` (was `uint32_t`); `UIInput::ClicksThisTick`
+            returns `std::vector<uint64_t>`; `UIInput::BeginReplayedTickClicks` takes `const std::vector<uint64_t>&`; new
+            `UIInput::ClickKeyOf` and `UIInput::kIndexKeyFlag`.
+            Behaviour: a replay of a session recorded in this app (the commit above puts the app's registry in use) is a
+            version 3 file as soon as a numbered button is clicked, so it cannot be read by a build before this one.
+Affects:    Penumbra (pin 1a05128): no use found. `InputRecording`, `TickInput`, `ClicksThisTick`,
+            `BeginReplayedTickClicks` and `UIInput::` are named in no file of `game/`, `tests/` or `CMakeLists.txt`.
+            Magic Portals (pin 1fc77be): `InputRecording`, `ClicksThisTick`, `BeginReplayedTickClicks` and `UIInput::` are
+            named in no file; `Input::TickInput` is declared in 10 test files (`tests/test_mp_splashflow.cpp`,
+            `test_mp_restart.cpp`, `test_mp_langlayer.cpp`, `test_mp_desktop.cpp`, `test_mp_pictures.cpp`,
+            `test_mp_contact_order.cpp`, `test_mp_startflow.cpp`, `test_mp_picker.cpp`, `test_mp_layer.cpp`,
+            `test_mp_routes.cpp`) and none of them names its `clicked` member (the one hit for the word is a comment,
+            `test_mp_layer.cpp:33415`), and none brace-initialises a `TickInput` positionally (searched for a braced
+            initialiser after a `TickInput` name: none), so those files should compile unchanged. Its `--replay` option
+            (`engine.replayPath`, `game/RunKind.hpp:43`) is the engine's launch flag, and the game reads no
+            recording itself.
+To do:      Nothing for either game beyond building; Magic Portals' 10 files are the ones to watch at the first build. A
+            game that keeps recordings: a version 2 file still reads; re-record any made in the app, since their hashes
+            moved in the entry below this one.
+Fallout:    Engine: `test_replay` (the version-1 hand-written file's click is now the index key 2^62 + 4 where it read 4;
+            two new cases: a click recorded in a churned registry replays on the same button in a fresh one, and the
+            format 3 boundaries), `test_uiinput` (two new cases). Neither game's suites are expected to move.
+Migrator:   The reader: a version 1 or 2 recording is read as it always was. There is no tool to rewrite one as 3.
+Switch:     A recording of a registry with no ids is written as version 2 exactly as before, which is the only switch.
+Verified:   Cloud (GCC 13.3, Release, WERROR): `test_replay` and `test_uiinput` pass; before the change 12 checks of
+            `test_replay` and 1 of `test_uiinput` failed (the churn case named another button in the fresh registry, the
+            writer said version 2, the reader refused version 3). `tools/verify-replay.sh` on `MainScene` (GCC 13.3,
+            lavapipe under Xvfb, Release): records 180 ticks, replays them ("Replay reproduced 180 of 180 recorded
+            tick(s) across 4 checkpoint(s)") and catches a corrupted checkpoint at tick 180. The id-keyed click path was
+            crossed by hand on a copy of `MainScene` with a button and `ClickCounterScript` added: the recording (version 2,
+            no clicks) was turned into version 3 with `t 30 click 19` (the button's id, file order); replayed with
+            `--screenshot-ui`, the button reads "CLICKED 1" with the id key and "CLICK ME" with no click and with the
+            button's index key `2^62 + 18` (an id-bearing button is not matched by its index, on purpose), all three
+            "Replay reproduced 180 of 180" (a click changes no hashed state), and a corrupted checkpoint in the click
+            replay is caught at tick 120. Games' suites: not run.
+
 ### The app puts its registry in use: every scene it loads gets entity ids, and the editor numbers what it creates    X2 commit 4 (hash filled in by the follow-up)    28 November 2026
 Level:      Behaviour, Data
 Changed:    `SupersonicApp` calls `EntityIds::Attach` on its registry, so the editor and every packaged game run in an

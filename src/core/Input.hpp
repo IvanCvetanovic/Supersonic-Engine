@@ -403,7 +403,8 @@ public:
         glm::vec2 viewportSize{0.0f};
         bool pointerOverGame{false};
 
-        // UI buttons this tick was handed, as plain entity ids.
+        // UI buttons this tick was handed, as 64-bit KEYS: a button's stable id, or
+        // 2^62 plus its index for a button that has none (UIInput::ClickKeyOf).
         //
         // Plain integers rather than an EnTT type, for the reason the key codes
         // at the top of this file are plain ints whose values mirror GLFW's:
@@ -415,7 +416,11 @@ public:
         // Here at all because a script reads clicks from inside the tick, so
         // they are part of what a tick was handed and a recording that left
         // them out would not reproduce a menu.
-        std::vector<uint32_t> clicked;
+        //
+        // Keys rather than indices because an index is a slot and slots are
+        // reused: it named a different button in a process that had churned
+        // before it loaded the scene. 64 bits because an id is.
+        std::vector<uint64_t> clicked;
 
         bool operator==(const TickInput& other) const;
         bool operator!=(const TickInput& other) const { return !(*this == other); }

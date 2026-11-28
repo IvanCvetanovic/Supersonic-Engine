@@ -3,6 +3,7 @@
 #include <algorithm>
 
 #include "core/Components.hpp"
+#include "core/EntityIds.hpp"
 
 namespace Supersonic {
 
@@ -293,10 +294,17 @@ void BeginTickClicks(entt::registry& registry) {
     }
 }
 
-std::vector<uint32_t> ClicksThisTick(const entt::registry& registry) {
-    std::vector<uint32_t> clicked;
+uint64_t ClickKeyOf(const entt::registry& registry, entt::entity entity) {
+    // The id when there is one. In a registry that is not in use, or for an entity a game
+    // made by hand, there is none and the key is the index with its flag.
+    if (const uint64_t id = EntityIds::Of(registry, entity); id != EntityIds::kNone) return id;
+    return kIndexKeyFlag | static_cast<uint64_t>(entt::to_entity(entity));
+}
+
+std::vector<uint64_t> ClicksThisTick(const entt::registry& registry) {
+    std::vector<uint64_t> clicked;
     for (auto [entity, button] : registry.view<const UIButtonComponent>().each()) {
-        if (button.clickedThisTick) clicked.push_back(static_cast<uint32_t>(entt::to_entity(entity)));
+        if (button.clickedThisTick) clicked.push_back(ClickKeyOf(registry, entity));
     }
 
     // Sorted, because EnTT's iteration order comes from how components were
@@ -305,20 +313,22 @@ std::vector<uint32_t> ClicksThisTick(const entt::registry& registry) {
     // recordings would call that a difference. The same argument StateHash
     // makes about being order-independent, made here by fixing the order.
     //
-    // By INDEX, not by handle: the index is what survives a reload, and it is
-    // what the hash is seeded on for the same reason.
+    // By KEY, not by handle: the handle carries a recycle count that is
+    // bookkeeping, and the key is what survives a reload - the id where the
+    // button has one, which does not depend on the slot it landed in, and the
+    // index where it has not, which does (see the header).
     std::sort(clicked.begin(), clicked.end());
     return clicked;
 }
 
-void BeginReplayedTickClicks(entt::registry& registry, const std::vector<uint32_t>& clicked) {
+void BeginReplayedTickClicks(entt::registry& registry, const std::vector<uint64_t>& clicked) {
     // Every button assigned, not only the ones in the list. Leaving the rest
     // alone would let a live click through beside the recorded ones, so the
-    // replay would be of something that never happened.
+    // replay would be of something else.
     for (auto [entity, button] : registry.view<UIButtonComponent>().each()) {
-        const auto index = static_cast<uint32_t>(entt::to_entity(entity));
+        const uint64_t key = ClickKeyOf(registry, entity);
         button.clickedThisTick =
-            std::find(clicked.begin(), clicked.end(), index) != clicked.end();
+            std::find(clicked.begin(), clicked.end(), key) != clicked.end();
 
         // The pending latch is emptied too. A replayed tick must not leave a
         // real click queued for the tick after it.

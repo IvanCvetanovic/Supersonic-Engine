@@ -1,5 +1,8 @@
 #include "core/InputRecording.hpp"
 
+#include "core/EntityIds.hpp"
+#include "core/UIInput.hpp"
+
 #include <limits>
 #include <algorithm>
 #include <cstring>
@@ -17,9 +20,40 @@ namespace {
 // the parser.
 constexpr const char* kMagic = "SUPERSONICREPLAY";
 // 2 added the wheel (`scroll`). A version 1 file is a version 2 file that never
-// turned it, so both are read; anything newer is refused.
-constexpr int kFormatVersion = 2;
+// turned it, so both are read.
+//
+// 3 is one UNION grammar: its content is what a file of an earlier version could not
+// say. A click entry of a version 3 file is a KEY (an entity's stable id, or 2^62 plus
+// the index of a button that has none - UIInput::ClickKeyOf); in a version 1 or 2 file it
+// is a raw index, which the reader turns into the same key an index-keyed button has.
+//
+// THE WRITER EMITS THE LOWEST VERSION THAT CAN EXPRESS WHAT IT IS WRITING. A recording
+// with nothing in it that needs 3 is version 2, byte for byte as it always was, so a
+// session recorded against a registry with no ids neither changes its file nor loses its
+// older readers. What needs 3 today: a click key that is an id. Every later key a version
+// 3 grammar gains joins this list, and the number is the newest the reader knows.
+// Anything newer than that is refused.
+constexpr int kNewestVersion = 3;
+constexpr int kBaseVersion = 2;
 constexpr int kOldestReadableVersion = 1;
+
+// Whether a click key is the index of a button with no id, which a version 2 file can
+// carry as the plain index.
+bool isIndexKey(uint64_t key) {
+    return (key & UIInput::kIndexKeyFlag) != 0 &&
+           (key & ~UIInput::kIndexKeyFlag) <= std::numeric_limits<uint32_t>::max();
+}
+
+// The version a recording's content needs.
+int versionNeededBy(const InputRecording& recording) {
+    int needed = kBaseVersion;
+    for (const Input::TickInput& tick : recording.ticks) {
+        for (const uint64_t key : tick.clicked) {
+            if (!isIndexKey(key)) needed = std::max(needed, 3);
+        }
+    }
+    return needed;
+}
 
 // The most ticks a file may declare: about nineteen hours at sixty a second, and
 // about a gigabyte of TickInput once materialised. The count in the header is the
@@ -239,7 +273,8 @@ std::string InputRecording::Write(const InputRecording& recording) {
     std::unordered_map<std::string, uint64_t> axisIndex;
     for (size_t i = 0; i < axisNames.size(); ++i) axisIndex[axisNames[i]] = i;
 
-    out << kMagic << ' ' << kFormatVersion << '\n';
+    const int version = versionNeededBy(recording);
+    out << kMagic << ' ' << version << '\n';
     if (!recording.scenePath.empty()) out << "scene " << recording.scenePath << '\n';
     out << "step " << hex(bitsOf(recording.fixedDelta), 8) << '\n';
     out << "ticks " << recording.ticks.size() << '\n';
@@ -308,6 +343,11 @@ std::string InputRecording::Write(const InputRecording& recording) {
         if (!tick.clicked.empty()) {
             std::vector<uint64_t> clicked(tick.clicked.begin(), tick.clicked.end());
             std::sort(clicked.begin(), clicked.end());
+            // A version 2 file holds a button's plain index, and versionNeededBy has
+            // already chosen 2 only when every key here is an index key.
+            if (version < 3) {
+                for (uint64_t& key : clicked) key &= ~UIInput::kIndexKeyFlag;
+            }
             line << " click " << joinList(clicked);
         }
 
@@ -431,6 +471,9 @@ InputRecording InputRecording::Parse(const std::string& text, const std::string&
     size_t lineNumber = 0;
 
     bool sawMagic = false;
+    // The version the file says, kept for the whole parse: what a click entry means depends
+    // on it, and it is read on the first line while the entries are on later ones.
+    int fileVersion = 0;
     bool sawEnd = false;
     bool startedTicks = false;
     uint64_t declaredTicks = 0;
@@ -489,12 +532,13 @@ InputRecording InputRecording::Parse(const std::string& text, const std::string&
             }
             int version = 0;
             if (!(line >> version)) return fail(lineNumber, "the magic line carries no version");
-            if (version < kOldestReadableVersion || version > kFormatVersion) {
+            if (version < kOldestReadableVersion || version > kNewestVersion) {
                 return fail(lineNumber, "this is a version " + std::to_string(version) +
                                             " replay and this build reads versions " +
                                             std::to_string(kOldestReadableVersion) + " to " +
-                                            std::to_string(kFormatVersion));
+                                            std::to_string(kNewestVersion));
             }
+            fileVersion = version;
             sawMagic = true;
             continue;
         }
@@ -581,7 +625,23 @@ InputRecording InputRecording::Parse(const std::string& text, const std::string&
                     else entry.released = std::move(list);
                 } else if (segment == "click") {
                     if (!splitList(value, entry.clicked)) {
-                        return fail(lineNumber, "'" + value + "' is not a list of entity ids");
+                        return fail(lineNumber, "'" + value + "' is not a list of click keys");
+                    }
+                    // Every entry becomes a KEY, strictly: a corrupt entry read as a click
+                    // on some other button would put the divergence far from the line.
+                    for (uint64_t& entryValue : entry.clicked) {
+                        if (fileVersion < 3) {
+                            // A raw index, as every file before this one wrote it.
+                            if (entryValue > std::numeric_limits<uint32_t>::max()) {
+                                return fail(lineNumber, "'" + std::to_string(entryValue) +
+                                                            "' is not a button index");
+                            }
+                            entryValue |= UIInput::kIndexKeyFlag;
+                        } else if (!isIndexKey(entryValue) &&
+                                   (entryValue == 0 || entryValue > EntityIds::kMax)) {
+                            return fail(lineNumber, "'" + std::to_string(entryValue) +
+                                                        "' is neither an entity id nor a button index key");
+                        }
                     }
                 } else if (segment == "mouse") {
                     const size_t comma = value.find(',');
@@ -820,10 +880,7 @@ InputRecording InputRecording::Parse(const std::string& text, const std::string&
         if (line) {
             tick.pressed = namesOf(line->pressed, actionNames);
             tick.released = namesOf(line->released, actionNames);
-            tick.clicked.reserve(line->clicked.size());
-            for (const uint64_t id : line->clicked) {
-                tick.clicked.push_back(static_cast<uint32_t>(id));
-            }
+            tick.clicked = line->clicked;
             tick.mouseDelta = line->mouse;
             tick.scroll = line->scroll;
             tick.contacts = line->contacts;

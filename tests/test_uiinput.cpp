@@ -13,10 +13,12 @@
 
 #include "TestHarness.hpp"
 #include "core/Components.hpp"
+#include "core/EntityIds.hpp"
 #include "core/UIInput.hpp"
 #include "core/UISystem.hpp"
 
 #include <string>
+#include <vector>
 
 using namespace Supersonic;
 
@@ -960,7 +962,61 @@ static void testAPanelWithoutFillStillCoversOnlyItself() {
               "above is about the stretch rather than about the layer");
 }
 
+static void testAButtonWithNoIdKeysItsClickByIndexAsBefore() {
+    // In a registry that is not in use no button has an id, so a click is keyed by the button's
+    // index with a flag in bit 62 that tells it from an id. The list is sorted, because EnTT's
+    // iteration order comes from how components were added and two recordings of one session
+    // must be byte for byte the same; and replaying it picks the same buttons out.
+    constexpr uint64_t kFlag = uint64_t{1} << 62;
+    entt::registry registry;
+    std::vector<entt::entity> buttons;
+    for (int i = 0; i < 4; ++i) {
+        buttons.push_back(registry.create());
+        registry.emplace<UIButtonComponent>(buttons.back());
+    }
+    registry.get<UIButtonComponent>(buttons[3]).clickedThisTick = true;
+    registry.get<UIButtonComponent>(buttons[1]).clickedThisTick = true;
+
+    const auto clicks = UIInput::ClicksThisTick(registry);
+    const std::vector<uint64_t> keys(clicks.begin(), clicks.end());
+    CHECK_MSG(keys == std::vector<uint64_t>({kFlag | 1, kFlag | 3}),
+              "the keys are the flagged indices of the buttons clicked, sorted");
+
+    entt::registry other;
+    std::vector<entt::entity> twins;
+    for (int i = 0; i < 4; ++i) {
+        twins.push_back(other.create());
+        other.emplace<UIButtonComponent>(twins.back());
+    }
+    other.get<UIButtonComponent>(twins[0]).clickedThisTick = true;   // a live click the replay must replace
+    UIInput::BeginReplayedTickClicks(other, clicks);
+    CHECK(!other.get<UIButtonComponent>(twins[0]).clickedThisTick);
+    CHECK(other.get<UIButtonComponent>(twins[1]).clickedThisTick);
+    CHECK(!other.get<UIButtonComponent>(twins[2]).clickedThisTick);
+    CHECK(other.get<UIButtonComponent>(twins[3]).clickedThisTick);
+}
+
+static void testClickKeyOfIsTheStableIdOrTheFlaggedIndex() {
+    constexpr uint64_t kFlag = uint64_t{1} << 62;
+    entt::registry registry;
+    const auto plain = registry.create();
+    const auto numbered = registry.create();
+    registry.emplace<UIButtonComponent>(plain);
+    registry.emplace<UIButtonComponent>(numbered);
+    CHECK_EQ(UIInput::ClickKeyOf(registry, plain), kFlag | static_cast<uint64_t>(entt::to_entity(plain)));
+    CHECK_MSG(UIInput::ClickKeyOf(registry, numbered) == (kFlag | static_cast<uint64_t>(entt::to_entity(numbered))),
+              "a registry that is not in use keys every button by index");
+
+    EntityIds::Assign(registry, numbered);
+    CHECK_EQ(UIInput::ClickKeyOf(registry, numbered), EntityIds::Id{1});
+    CHECK_MSG(UIInput::ClickKeyOf(registry, plain) == (kFlag | static_cast<uint64_t>(entt::to_entity(plain))),
+              "a button with no id keeps the index key even in a registry that is in use");
+    CHECK_MSG(UIInput::ClickKeyOf(registry, numbered) < kFlag, "an id can never collide with the flag");
+}
+
 static void runTests() {
+    testAButtonWithNoIdKeysItsClickByIndexAsBefore();
+    testClickKeyOfIsTheStableIdOrTheFlaggedIndex();
     testAFullBleedBackdropIsHitTestedWhereItIsDrawn();
     testAPanelWithoutFillStillCoversOnlyItself();
     testAMenuOnARaisedLayerIsClickableThroughItsOwnBackdrop();
