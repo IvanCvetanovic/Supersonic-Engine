@@ -162,6 +162,18 @@ void drawHull(WorldShapes& shapes, const ConvexDecomposition& hull, const glm::m
     // Every piece's edges between its vertices carried through the world matrix. The solver's hull origin works out to the
     // world origin (its body centre is the world origin plus the basis times the bounds' middle, and it subtracts the same
     // thing again), so a vertex is world * (v, 1).
+    //
+    // WHOLE OR NOT AT ALL: the buffer drops a shape whole, but a hull is many AddLine calls and each knows only its own two
+    // vertices, so the room for all of its lines is asked for first. A hull cut off part-way is a picture of a collider that
+    // is not there.
+    size_t lines = 0;
+    for (const ConvexHull& piece : hull.pieces()) {
+        for (const ConvexHull::Edge& edge : piece.edges()) {
+            if (edge.a < piece.vertices().size() && edge.b < piece.vertices().size()) ++lines;
+        }
+    }
+    if (lines == 0 || !shapes.ReserveLines(lines)) return;
+
     for (const ConvexHull& piece : hull.pieces()) {
         const std::vector<glm::vec3>& vertices = piece.vertices();
         for (const ConvexHull::Edge& edge : piece.edges()) {
@@ -196,6 +208,9 @@ void drawHeightfield(WorldShapes& shapes, const Heightfield& field, const glm::m
         return columns * (rows - 1) + rows * (columns - 1);
     };
     while (linesFor(stride) > kHeightfieldLineBudget && stride < std::max(width, depth)) stride *= 2;
+
+    // Whole or not at all, as a hull is: the room for the net's every line first.
+    if (!shapes.ReserveLines(static_cast<size_t>(linesFor(stride)))) return;
 
     const std::vector<uint32_t> columns = netIndices(width, stride);
     const std::vector<uint32_t> rows = netIndices(depth, stride);
@@ -376,17 +391,15 @@ bool HingeFrameOf(const entt::registry& registry, entt::entity joint, HingeFrame
     const bool toWorld = authored->connectedBody == entt::null;
     if (!toWorld) basisB = glm::mat3(*worldOf(registry, authored->connectedBody));
 
-    // The solver's own derivation, line for line (PhysicsSystem.cpp, where each joint's constraint is filled): the axis
-    // through this end's basis (up if it has no length), the other end's axis, and a reference direction perpendicular to
-    // each, taken from each end's LOCAL axis so that it turns with its own body.
+    // The solver's own derivation (PhysicsSystem.cpp, where each joint's constraint is filled), of the parts the angle is
+    // read from: the axis through this end's basis (up if it has no length), and a reference direction perpendicular to each
+    // end's LOCAL axis, taken through that end's own basis so that it turns with its own body. The solver also derives the
+    // other end's axis; Joints::HingeAngle measures about this end's alone, so it is not here (a line that nothing drawn reads
+    // is a line no test can hold to the solver).
     Joints::Constraint constraint;
     const glm::vec3 axis = basisA * authored->axis;
     const float axisLength = glm::length(axis);
     constraint.axisA = axisLength > 1e-6f ? axis / axisLength : glm::vec3(0.0f, 1.0f, 0.0f);
-
-    const glm::vec3 other = toWorld ? authored->connectedAxis : basisB * authored->connectedAxis;
-    const float otherLength = glm::length(other);
-    constraint.axisB = otherLength > 1e-6f ? other / otherLength : constraint.axisA;
 
     constraint.referenceA = glm::normalize(basisA * Joints::PerpendicularTo(authored->axis));
     const glm::vec3 localReferenceB = Joints::PerpendicularTo(authored->connectedAxis);

@@ -2076,10 +2076,11 @@ void SupersonicApp::Run() {
                                        m_contacts.begin(), m_contacts.end());
 
                 // The debug view's own copy of THIS tick's contacts, which is the last tick's for every frame until the next
-                // one (a frame with no tick has an empty frame list). Only while the contacts view is on: off, it costs nothing.
-                if (const auto* debugView = m_registry.ctx().find<DebugDrawSettings>(); debugView != nullptr && debugView->contacts) {
-                    m_debugContacts.OnTick(m_contacts);
-                }
+                // one (a frame with no tick has an empty frame list). EVERY tick, whatever the view's switch says: gated on it,
+                // a list fed while it was on was drawn stale after the switch went off and on again, and a switch turned on
+                // while paused drew an old list for the whole pause instead of the frozen last tick. The cost is one copy of
+                // a vector per tick (test_debugdraw reads this statement's place in the source).
+                m_debugContacts.OnTick(m_contacts);
 
                 // SCRIPTS RUN ON THE TICK, which is the whole point of the
                 // exercise. They used to run once per frame on the frame delta,

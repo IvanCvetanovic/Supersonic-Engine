@@ -1546,11 +1546,20 @@ void VulkanRenderer::DrawFrame(entt::registry& registry,
     const glm::mat4 projMatrix = camera.getProjectionMatrix();
     const glm::vec3 cameraPosition = camera.position;
 
+    // The world shapes are for THIS frame: the renderer consumes and clears them in the frame it draws (core/WorldShapes.hpp), so
+    // that an emitter never cleans up. A frame that returns below, before that pass, was not drawn and drops them here. Left
+    // in, they were still there when the next frame appended its own: every line drawn twice (twice the alpha), and for a
+    // view that fills the shared ceiling, the next frame's emission refused whole.
+    const auto dropWorldShapes = [&registry] {
+        if (auto** slot = registry.ctx().find<WorldShapes*>(); slot != nullptr && *slot != nullptr) (*slot)->Clear();
+    };
+
     // The resize flag is checked BEFORE acquiring. Checking it after a
     // successful acquire abandoned the frame with the acquire semaphore left
     // signalled, and the same semaphore was then reused next frame.
     if (m_windowRef.IsResized()) {
         RecreateSwapchain();
+        dropWorldShapes();
         return;
     }
 
@@ -1588,13 +1597,17 @@ void VulkanRenderer::DrawFrame(entt::registry& registry,
 
     if (acquireResult == VK_ERROR_OUT_OF_DATE_KHR) {
         RecreateSwapchain();
+        dropWorldShapes();
         return;
     }
 #if !SUPERSONIC_WINDOW_GLFW
     // The window went between the last poll and this acquire. The platform's
     // command saying so is already queued; the next poll releases the surface
     // and waits for a new one, so this frame is simply not drawn.
-    if (acquireResult == VK_ERROR_SURFACE_LOST_KHR) return;
+    if (acquireResult == VK_ERROR_SURFACE_LOST_KHR) {
+        dropWorldShapes();
+        return;
+    }
 #endif
     if (acquireResult != VK_SUCCESS && acquireResult != VK_SUBOPTIMAL_KHR) {
         throw std::runtime_error("Failed to acquire Vulkan swapchain image!");

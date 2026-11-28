@@ -94,8 +94,9 @@ cards landing on the joined engine, newest group first.
 
 ### The physics debug view: `--debug-draw`, `DebugDraw`, an overlay list and six primitives in `WorldShapes`, an offset `UploadData`, and two small corrections    882c994, db70cbd    28 November 2026
 Level:      Compile (additive: new headers, new members, one trailing field, one new function, one overload, one new launch flag), Behaviour (one new stdout
-            block under the flag only; two small corrections: `WorldShapes::Clear()` now also zeroes `DroppedVertices()`, and the editor's `Contacts: N` no
-            longer keeps the last Play frame's number after Stop). With the flag off nothing a game draws, prints or hashes changes.
+            block under the flag only; three small corrections: `WorldShapes::Clear()` now also zeroes `DroppedVertices()`, the editor's `Contacts: N` no
+            longer keeps the last Play frame's number after Stop, and a frame the renderer does not draw now clears the world shapes emitted for it). With the flag
+            off nothing a game draws, prints or hashes changes.
 Changed:    S22a: the physics world, made visible, opt-in. `--debug-draw colliders,joints,contacts|all` (a comma list; repeated, the lists add up; an empty or unknown
             word is refused with the flag's name), a `DebugDrawSettings` object in the registry's context (the editor's View > Debug Draw menu is bound to it), and
             `core/DebugDraw.hpp`: `DebugDraw::Emit` writes into the `WorldShapes` the app already publishes, once a frame after the frame's second transform pass and just
@@ -117,7 +118,18 @@ Changed:    S22a: the physics world, made visible, opt-in. `--debug-draw collide
             them), and `VulkanBuffer::UploadData(data, size, offset)` writes and flushes a range inside the buffer and refuses (throws, writes nothing) one that is not,
             including a size that would wrap `offset + size`. THE CORRECTIONS: `DroppedVertices()` is documented as "since the last Clear" and `Clear()` never reset it, so
             one overflowing frame reported the loss for the rest of the run; and `m_frameContacts` was never cleared in edit mode, so after Stop the editor kept the last
-            Play frame's contact count (now cleared once Stop has taken effect, so it reads the old number for one more frame). Not built: the script plugin ABI's debug block
+            Play frame's contact count (now cleared once Stop has taken effect, so it reads the old number for one more frame). A third, found by review: `DrawFrame` consumes
+            and clears the world shapes in the frame it draws, and returned early, before that, on a resized window, an out-of-date swapchain and a lost surface, leaving
+            the shapes for the next frame to append its own on top of (the same lines drawn twice, and a view that fills the ceiling had the next emission refused); those
+            three paths now clear them, so a shape is drawn in the frame it was emitted for or not at all. REVIEW FIX PASS to the view itself: the held contacts are
+            replaced on every tick whatever the contacts switch says (gated on it, a switch turned off and on drew the old list, and one turned on while paused drew an old
+            list for the whole pause); a hull or a heightfield that does not fit under the ceiling is refused whole and counted (`WorldShapes::ReserveLines(lines)`, new:
+            whether that many more lines fit, counting them as dropped when not), where it used to be cut off part-way; and the emitter's copy of a hinge's other-end axis,
+            which `Joints::HingeAngle` never reads, is gone. TWO LIMITS, recorded rather than fixed: the ground plane (`PhysicsSettings::hasGroundPlane`) is a collider with
+            no entity and no contact, so it is not drawn and a body resting on it has no arrow; and a heightfield under a NON-UNIFORM scale is outlined as the solver's narrow
+            phase has it (one scale, the largest column's) while the solver's broad phase box for it is built from the per-axis matrix, so the solver collides with it only out
+            to the smaller box along an axis whose scale is not the largest (measured, 17 x 17 field, scale (1, 2, 3): contacts in x from -8.5 to 7.5 where the outline spans
+            -25.5 to 22.5). That is the solver's, it moves what collides and so the hashes, and it is left for the card that next touches the heightfield. Not built: the script plugin ABI's debug block
             (shapes drawn from a script into a tick layer the app owns); it waits for the ABI minor that carries it, which the header lists under "later still, in no wave".
 Affects:    Penumbra (clone d4725ea, engine pin 1a05128) and Magic Portals (clone a010145, engine pin 1fc77be). Neither uses anything this changes: searched each clone,
             outside `engine/`, in `game/`, `tests/`, `tools/` and `CMakeLists.txt` for `WorldShapes`, `WorldShapePass`, `NavSystem`, `DroppedVertices`, `VulkanPipelineOptions`,
@@ -129,6 +141,9 @@ Affects:    Penumbra (clone d4725ea, engine pin 1a05128) and Magic Portals (clon
             `OverlapSphere` and `Raycast` questions, so `--debug-draw colliders,joints` shows the shapes its seesaws, crates and sensors run on. PENUMBRA has no solver bodies at all
             (its collision is its own emulation: `RigidBodyComponent` and `BoxColliderComponent` match no file), so the collider, joint and contact views draw nothing for it; the
             new primitives and the overlay list are there if it wants to draw its own boxes. With the flag off no picture, `StateHash`, replay or stdout line of either moves.
+            For the fix pass, searched the same places for `ReserveLines`, `DebugContactMemory`, `HeightfieldCollider`, `hasGroundPlane`, `groundPlaneY` and `DrawFrame`: 0 files
+            for the first five in either game, and `DrawFrame` in one comment (Penumbra `game/PenumbraLayer.cpp:1308`) and one log pattern (Magic Portals
+            `tools/ci/android_smoke.py:83`), neither of which calls it; neither game has a heightfield or a ground plane, so neither limit above reaches it.
             Neither game's pictures move either way for the pipelines: the depth-tested pipeline is built from the options the inline block set, field for field
             (`test_debugdraw`).
 To do:      Nothing. To use it: `--debug-draw colliders,joints,contacts` (or `all`), or set fields of `registry.ctx().get<Supersonic::DebugDrawSettings>()` from a layer
@@ -138,8 +153,9 @@ To do:      Nothing. To use it: `--debug-draw colliders,joints,contacts` (or `al
             enables only the features the engine asks for, and wide lines are not among them).
 Fallout:    None expected, with the flag off: no draw call, pixel, `StateHash` value, replay or stdout line changes (checked by `tools/fixtures.py diff` of the engine before this change
             against the engine after it on all eleven fixtures, and the pictures of `AllPasses` and `MainScene`, which are two of the eleven). Engine suites that moved: `test_worldshapes`
-            (nine new cases, one of which, `testClearAlsoResetsTheDropCount`, fails on the old code), `test_debugdraw` (new: 72 suites), `test_gpupass` (one new case: a line behind a quad),
-            `test_device` (one: the offset upload), `test_launchoptions` (one: the flag). Neither game reads `WorldShapes::DroppedVertices` or the editor's contact count.
+            (ten new cases, one of which, `testClearAlsoResetsTheDropCount`, fails on the old code, and one, `ReserveLines`, did not compile before the fix pass), `test_debugdraw` (new: 72 suites;
+            343 checks after the fix pass, from 277), `test_gpupass` (two new cases: a line behind a quad, and, from the fix pass, a frame that is not drawn dropping its shapes), `test_device`
+            (one: the offset upload), `test_launchoptions` (one: the flag). Neither game reads `WorldShapes::DroppedVertices` or the editor's contact count.
 Migrator:   none
 Switch:     Do not pass the flag and leave `DebugDrawSettings` at its defaults (all off): that is the old behaviour. `WorldShapePass::DepthTested` is the default of every `Add*`.
 Verified:   Cloud (GCC 13.3, Release, WERROR, lavapipe under Xvfb, JOBS=2): every target builds with no warning, and all 73 ctest entries (72 suites and
@@ -149,8 +165,9 @@ Verified:   Cloud (GCC 13.3, Release, WERROR, lavapipe under Xvfb, JOBS=2): ever
             `test_worldshapes` 978, `test_debugdraw` 277, `test_launchoptions` 265, `test_gpupass` 453 against 446 (454 with the layers loaded,
             452 under the compact scene set), `test_device` 87 against 75 (86 with the layers loaded). Mutation-checked: the emitter placing a box without its `center`
             or the scale of its columns, a sphere from the first column, a capsule radius from one lateral scale, a capsule axis fixed to world Y, a hull without the
-            world matrix, a heightfield with a per-axis scale, two colliders both drawn, a hinge arc from the wrong end, a flipped spoke, an unscaled joint anchor, a
-            backwards arrow, an unreported drop, an ignored line budget, a held list that appends or never clears each fail the suite that pins them; an overlay
+            world matrix, a heightfield with a per-axis scale, two colliders both drawn, a hinge arc from the wrong end, a flipped spoke, a joint anchor not through the basis,
+            a backwards arrow, an unreported drop, an ignored line budget, a held list that appends or never clears each fail the suite that pins them (this list first read "an
+            unscaled joint anchor", which a review ran and found NOT caught: no case had a scaled joint body; see the fix pass below); an overlay
             pipeline that keeps the depth test fails the pixel case ("0 green pixels in the band") and the parity case; an overlay built without the device's scene-set
             choice fails the source guard and, under `SUPERSONIC_TEST_COMPACT_SCENE=1`, the renderer's own check inside `test_gpupass` ("the world shape overlay pipeline
             was built with the full scene set and the device chose the compact one"); a view that draws from the frame's contact list rather than the held one shows
@@ -167,6 +184,24 @@ Verified:   Cloud (GCC 13.3, Release, WERROR, lavapipe under Xvfb, JOBS=2): ever
             `test_physics`, `test_joints`, `test_speed` and `test_gameruntime` pass under ASan and UBSan with nothing reported, and `test_device` and `test_gpupass` report
             only Mesa's 112 bytes in 2 allocations that the unmodified base commit shows too. No committed `.spv` changed. Not run: a real GPU, MSVC, a phone, the games'
             suites, anything with eyes (the palette and the look of the picture), the script ABI block (not built).
+            REVIEW FIX PASS (same cloud, same flags, 28 November 2026). Failing first: `test_gpupass` with a hidden window resized and the real `DrawFrame` left "2 depth-tested
+            and 2 overlay vertices left"; `test_debugdraw` left a hull with room for all but one of its lines drawn as 11 of 12 and counted 2 dropped vertices against 24, a
+            heightfield 143 of 144 lines and 2 against 288, and its read of `SupersonicApp.cpp` found the held-list feed inside an `if`; `test_worldshapes`' `ReserveLines` case did not
+            compile against the previous header. The solver-agreement cases that pass on correct code were shown to FAIL against mutants of the emitter: a heightfield drawn at scale 1
+            (10 checks, among them "a probe just outside the drawn edge touches the field"), at the entity's Y scale for its heights (the crest probe: "a probe 0.01 outside the drawn
+            surface touches the collider"), about a shifted origin, with unnormalised axes; a sphere's bounds collapsed to its centre, a capsule's shifted or without its radius, a hull's
+            or a heightfield's without the world placement, a fallback point of (0, 0, 0), a box's bounds missing an axis; a connected anchor without its basis or through a normalised
+            one, this end's anchor not through the basis or through a normalised one (**the "unscaled joint anchor"**), the other body's reference taken from this body's basis;
+            a hull or a heightfield drawn without asking for its room. Every one failed `test_debugdraw`, the suite with the case. Counts: `test_debugdraw` 343 (from 277),
+            `test_worldshapes` 988 (from 978), `test_gpupass` 457 without the layers and 458 with them (456 under the compact scene set), `test_device` 86 with them, 0 validation
+            errors in all four settings (plain, Vulkan 1.0, compact, `VK_LAYER_VALIDATE_SYNC=1`). All 73 ctest entries pass under `xvfb-run -a` with `SUPERSONIC_REQUIRE_DEVICE=1`
+            (Release, `-Werror`, no warning); `tools/check.sh docs` passes; `tools/check.sh validation` exits 0 END TO END on the working tree that became this commit, `AllPasses` leg
+            and controls included (the first record said the step exited 0 at `db70cbd` with that leg in it; the leg was added after that run and run on its own). The replay round
+            trip reproduces 180 of 180 ticks with the checkpoints `4b4f6070b2b09b25 d6a63d7ced40b341 a2a03d74d31e2069 146038be260a03e0` unmoved and catches the corrupted checkpoint
+            at tick 180; a recording made with `--debug-draw all` is byte-identical to one made without it and replays 180 of 180 with the view on and off. A hull-heavy scene (320
+            cube hulls falling on a floor, 3,852 collider lines, 1,525 contact lines a frame) exits 0 with `[Engine] Clean exit with validation active.` under synchronization
+            validation and writes the same picture twice. `AllPasses` and `MainScene` both print `Collider lines: 108`. Under ASan, UBSan and LSan (RelWithDebInfo, `-D_GLIBCXX_ASSERTIONS`) `test_debugdraw`, `test_worldshapes`, `test_determinism`, `test_physics`, `test_joints` and `test_launchoptions` report nothing, and `test_device` (87 checks) and `test_gpupass` (457, the resized-window case run) report only Mesa's 112 bytes in 2 allocations that the unmodified base commit shows too. No committed `.spv` changed (`git status --
+            assets/shaders` empty after every build). Not run: the editor's menu and statistics row (nothing reaches them: the handoff's new step S8b), MSVC, a real GPU.
 
 ### GPU pass timers and capture labels, both opt-in: `GameManifest::gpuTimers` and `debugLabels`, `--gpu-timers` and `--debug-labels`, a `[Gpu]` block, a `, gpu` segment in the perf line    d62d6bc    28 November 2026
 Level:      Behaviour (additive: nothing changes unless asked), Compile (additive: new members, new headers, one defaulted constructor parameter)

@@ -185,6 +185,38 @@ void testAShapeThatDoesNotFitIsRefusedWholeRatherThanTruncated() {
     CHECK_MSG(shapes.DroppedVertices() >= 24, "and reports the whole shape as dropped");
 }
 
+void testReserveLinesAsksForAWholeShapesRoomAndCountsARefusal() {
+    // For a shape drawn as many AddLine calls (a collider's hull, a heightfield's net), each of which checks only its own two
+    // vertices: ReserveLines(n) says whether n MORE lines fit under the ceiling, both lists together, and when they do not counts
+    // them as dropped (two vertices a line) and adds nothing. It holds nothing: it is a question with a side effect on the count
+    // alone, so asking and then drawing is the caller's whole-or-nothing.
+    WorldShapes shapes;
+    CHECK_MSG(shapes.ReserveLines(10) && shapes.Empty() && shapes.DroppedVertices() == 0, "room in an empty buffer: yes, and nothing is added or counted");
+
+    // Leave room for exactly five lines, the depth-tested list holding most of the rest and the overlay list some of it: both count.
+    while (shapes.Vertices().size() + shapes.OverlayVertices().size() + 16 <= WorldShapes::kMaxVertices) {
+        shapes.AddLine(glm::vec3(0.0f), glm::vec3(1.0f), glm::vec4(1.0f));
+    }
+    for (int i = 0; i < 2; ++i) shapes.AddLine(glm::vec3(0.0f), glm::vec3(1.0f), glm::vec4(1.0f), WorldShapePass::Overlay);
+    CHECK_EQ(static_cast<int>(WorldShapes::kMaxVertices - (shapes.Vertices().size() + shapes.OverlayVertices().size())), 10);
+    const size_t before = shapes.Vertices().size() + shapes.OverlayVertices().size();
+
+    CHECK_MSG(shapes.ReserveLines(5) && shapes.DroppedVertices() == 0, "exactly the room that is left fits, and counts nothing");
+    CHECK_MSG(shapes.ReserveLines(0), "no lines fit anywhere");
+    CHECK_MSG(!shapes.ReserveLines(6), "one line more than the room does not fit");
+    CHECK_EQ(static_cast<int>(shapes.DroppedVertices()), 12);
+    CHECK_MSG(!shapes.ReserveLines(100) && shapes.DroppedVertices() == 12 + 200, "and every refusal adds the whole of what was asked for");
+    CHECK_MSG(shapes.Vertices().size() + shapes.OverlayVertices().size() == before, "nothing was ever added by asking");
+
+    // The room that was promised is there for the lines themselves.
+    for (int i = 0; i < 5; ++i) shapes.AddLine(glm::vec3(0.0f), glm::vec3(1.0f), glm::vec4(1.0f));
+    CHECK_MSG(shapes.Vertices().size() + shapes.OverlayVertices().size() == WorldShapes::kMaxVertices && shapes.DroppedVertices() == 212,
+              "five lines then fill the buffer to its ceiling with nothing further dropped");
+
+    shapes.Clear();
+    CHECK_MSG(shapes.ReserveLines(5) && shapes.DroppedVertices() == 0, "Clear gives the room back and the count with it");
+}
+
 void testClearAlsoResetsTheDropCount() {
     // DroppedVertices() is documented as "since the last Clear", and Clear() cleared the vertices only: a frame that
     // overflowed once reported the loss for the rest of the run, so an overlay that was whole again still said it was
@@ -571,6 +603,7 @@ static void runTests() {
     testThePaintIsCarriedPerVertex();
     testPastTheCeilingShapesAreDroppedRatherThanGrowingForever();
     testAShapeThatDoesNotFitIsRefusedWholeRatherThanTruncated();
+    testReserveLinesAsksForAWholeShapesRoomAndCountsARefusal();
     testClearAlsoResetsTheDropCount();
     testASphereIsThreeGreatCirclesOnThreeOrthogonalPlanes();
     testACapsuleHasRingsAtItsEndsSidesAlongItsAxisAndCaps();

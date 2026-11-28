@@ -35,6 +35,17 @@ namespace Supersonic {
 //
 // Where a line is drawn is where the frame SHOWS the body (the interpolated pose, through WorldTransformComponent), which
 // between two ticks of a display faster than the tick is not the pose the solver last used.
+//
+// WHAT IT DOES NOT SHOW, known and measured rather than assumed:
+//  * THE GROUND PLANE. PhysicsSettings::hasGroundPlane / groundPlaneY is a collider with no entity, and the solver resolves a body
+//    against it directly rather than through a Contact, so it has no outline here and a body resting on it has no contact arrow
+//    either. A body that rests on nothing drawn and has no contact is resting on the plane.
+//  * A HEIGHTFIELD UNDER A NON-UNIFORM SCALE, along an axis whose scale is not the largest. The outline is the field the solver's
+//    narrow phase has (ONE scale, the largest column's, in all three directions). The solver's broad phase box for a heightfield is
+//    built from the per-axis world matrix instead, so a body beyond that box is never tested: under scale (1, 2, 3) the solver
+//    collides in x only from -8.5 to 7.5 where the outline spans -25.5 to 22.5 (measured with a 17 x 17 field and a probe sphere).
+//    The outline is right for a uniform scale and along the largest axis; the rest is the solver's inconsistency, not the
+//    drawing's, and is left for the card that touches that rule. test_debugdraw holds the sideways extent where the two agree.
 
 // What to draw, and how. The three switches are --debug-draw and the editor's View menu; the rest are knobs.
 struct DebugDrawSettings {

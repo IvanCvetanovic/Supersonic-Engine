@@ -2503,7 +2503,11 @@ overlay is not needed for the games' blended art; `test_gpupass` holds both case
 `WorldShapePipelineOptions`, with the scene-set choice the device made, because both bind the same scene descriptor set and a
 pipeline's layout includes it: an overlay built without the compact scene set on a device that chose it would be a layout the
 renderer refuses. The two lists share the one `kMaxVertices` ceiling, so the one buffer holds both (the overlay after the
-depth-tested list, `VulkanBuffer::UploadData` with an offset), and a shape is dropped whole.
+depth-tested list, `VulkanBuffer::UploadData` with an offset), and a shape is dropped whole: the primitives reserve all of their
+vertices before writing one, and a hull or a heightfield, which are many `AddLine` calls, ask first for the room for all of
+their lines (`WorldShapes::ReserveLines`) and are refused whole, and counted, when it is not there. The shapes are for the frame
+they were emitted for: a `DrawFrame` that returns before drawing (the window was resized, the swapchain was out of date, the
+surface was lost) clears them too, where it used to leave them for the next frame to append its own on top of.
 
 **The picture is held to the solver, not to the component.** The emitter repeats the solver's placement rules (which collider an
 entity collides as when it carries several; which columns of the world matrix are axes; the collider's `center` going through the
@@ -2511,15 +2515,33 @@ whole matrix; a sphere taking the LONGEST scale; a capsule's radius from the lar
 column; a hull at the world origin; a heightfield with ONE uniform scale and the normalised columns as axes) rather than sharing a
 function with the solver, because sharing means editing the solver's hot gather and a bit change there is not worth a debug aid.
 The price is that a later change to those rules makes the picture lie, and the guard is `test_debugdraw`, which asks the solver
-itself: a probe 0.01 outside each drawn face touches nothing in one real `PhysicsSystem::Update`, and one 0.01 inside does, for a
-rotated, scaled, parented, offset box, a sphere, two capsules, a hull and a heightfield. Colliders are drawn where the frame SHOWS
-the body (the interpolated pose, through `WorldTransformComponent`, after the frame's second transform pass), which between two
-ticks of a display faster than the tick is not the pose the solver last used.
+itself: a probe 0.01 outside a drawn surface touches nothing in one real `PhysicsSystem::Update`, and one 0.01 inside does. For a
+rotated, scaled, parented, offset box that is each of its six faces; for a sphere six points; for two capsules both caps and a
+side; for a hull its six extreme vertices; for a heightfield the plane, the four edges (under a uniform scale, and the largest
+axis under a non-uniform one) and the height above a drawn vertex of a field with hills, which is what fails when the drawing's
+scale is not the solver's. Joints are held the same way where the solver can say so (the two anchors of a hinge between two
+bodies coincide after the solver has settled it, with each body rotated and scaled differently), and a contact's point against the
+bounds worked out from each kind of collider. Colliders are drawn where the frame SHOWS the body (the interpolated pose, through
+`WorldTransformComponent`, after the frame's second transform pass), which between two ticks of a display faster than the tick is
+not the pose the solver last used.
+
+**What it does not show.** Two things, both measured. (1) THE GROUND PLANE: `PhysicsSettings::hasGroundPlane` is a collider with
+no entity, resolved against a body's bounds directly and not through a `Contact`, so it has no outline and a body resting on it
+has no arrow: a body that rests on nothing drawn and has no contact is resting on the plane. (2) A HEIGHTFIELD UNDER A NON-UNIFORM
+SCALE, along an axis whose scale is not the largest. The outline is the field the solver's narrow phase has (one scale, the
+largest column's, in every direction, so that the local space stays a heightfield), but the solver's broad phase box for it is
+built from the per-axis world matrix, so a body beyond that box is never tested: under scale (1, 2, 3) a 17 x 17 field is
+collided with in x only from -8.5 to 7.5 where the outline spans -25.5 to 22.5, and in z, the largest axis, over the whole
+outline. The outline is exact for a uniform scale and along the largest axis; the rest is an inconsistency in the solver, found
+here because a probe asked it, and left for the card that next touches the heightfield rule (it moves what collides, so it moves
+hashes).
 
 **Contacts: the held list.** The app's per-frame contact list is cleared at the top of every simulating frame and refilled once per
 tick, so on a frame that runs no tick it is empty, and a view drawn from it blinks. The view keeps its own copy
-(`DebugContactMemory`): REPLACED at the end of every tick (so it holds that whole tick's contacts, earlier physics substeps
-included), kept while paused, cleared when the editor stops and when a scene load succeeds. The held list names entities a script
+(`DebugContactMemory`): REPLACED at the end of every tick whatever the contacts switch says (one vector copy a tick; fed only
+while the switch was on, it was drawn stale after the switch went off and on again, and a switch turned on while paused drew
+an old list instead of the frozen last tick), so it holds that whole tick's contacts, earlier physics substeps included, kept
+while paused, cleared when the editor stops and when a scene load succeeds. The held list names entities a script
 or the editor may have destroyed since the tick, so a contact whose partner is gone, or whose handle was recycled, draws nothing
 and the others still do. `PhysicsSystem::Contact` has no point yet (the solver has one at the moment it pushes the contact), so a
 contact is drawn at the centre of the intersection of the two colliders' world bounding boxes, behind one function

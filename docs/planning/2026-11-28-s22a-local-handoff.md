@@ -14,10 +14,12 @@ instead of repeating it. Read the Rules of the E0 handoff once.
 The work is the "One laptop", "Both laptops" and "Eyes" legs of the verification of card
 [S22a](2026-11-27-plan/cards/S22a.md) in the [detailed plan](2026-11-27-detailed-plan.md), and the tracker row for S22a
 stays "in review" until this document's Outcome is in. The branch is `lane/b`, which carries X2, F8, F13, S4 and S28
-beneath it. **The code to verify is `db70cbd`** (the S22a commits are `882c994` the primitives, the overlay list and the
-shape pipelines, `db70cbd` the emitter, the flag, the app and editor wiring and the validation probes, and the documents
-after it, which change no code). Wherever this document says `db70cbd` it means that code; if the branch has moved on, check
-out `db70cbd` itself. Nothing has been pushed to `main`, no tag exists, no game has moved its pin.
+beneath it. **The code to verify is `@@FIX@@`** (the S22a commits are `882c994` the primitives, the overlay list and the
+shape pipelines, `db70cbd` the emitter, the flag, the app and editor wiring and the validation probes, the documents after
+it, and `@@FIX@@`, the review fix pass: the held contacts fed on every tick, a hull or a heightfield refused whole at the ceiling,
+`DrawFrame` clearing the shapes of a frame it does not draw, and the stronger solver-agreement cases, which are what the
+counts below are of). Wherever this document says `@@FIX@@` it means that code; if the branch has moved on, check
+out `@@FIX@@` itself. Nothing has been pushed to `main`, no tag exists, no game has moved its pin.
 
 **What is NOT in this card, on purpose:** the script plugin ABI's debug block (`SupersonicScriptDebug`, the tick layer the app
 would own and append to the frame, `setDepthTested`). The plan lists it under "later still, in no wave" and the ABI header's
@@ -80,24 +82,31 @@ Xvfb, validation layer 1.3.275, two jobs on a shared 4-CPU box:
 
   | Setting | `test_device` | `test_gpupass` |
   |---|---|---|
-  | default (instance 1.2, full scene set) | 86 checks, 0 failures | 454 checks, 0 failures |
-  | `SUPERSONIC_TEST_VULKAN_1_0=1` | 86, 0 | 454, 0 |
-  | `SUPERSONIC_TEST_COMPACT_SCENE=1` | 86, 0 | 452, 0 (no lit surface in the compact set: two fewer) |
-  | `VK_LAYER_VALIDATE_SYNC=1` | 86, 0 | 454, 0 |
+  | default (instance 1.2, full scene set) | 86 checks, 0 failures | 458 checks, 0 failures |
+  | `SUPERSONIC_TEST_VULKAN_1_0=1` | 86, 0 | 458, 0 |
+  | `SUPERSONIC_TEST_COMPACT_SCENE=1` | 86, 0 | 456, 0 (no lit surface in the compact set: two fewer) |
+  | `VK_LAYER_VALIDATE_SYNC=1` | 86, 0 | 458, 0 |
 
-  Without the layers (the Release tree) the same suites are 87 and 453. `test_worldshapes` 978, `test_debugdraw` 277 and
-  `test_launchoptions` 265 checks, 0 failures.
-- **`tools/check.sh validation` exits 0** at `db70cbd`, with its controls holding, including the new ones: the engine with
+  Without the layers (the Release tree) the same suites are 87 and 457. `test_worldshapes` 988, `test_debugdraw` 343 and
+  `test_launchoptions` 265 checks, 0 failures. (At `db70cbd` they were 978, 277 and `test_gpupass` 454 with the layers: the fix
+  pass added cases to the first three and four checks to `test_gpupass`, one case that resizes the hidden window and calls the real
+  `DrawFrame`.)
+- **`tools/check.sh validation` exits 0** at `@@FIX@@` (run end to end on the working tree that became it; at `db70cbd` the `AllPasses` leg
+  was added after the run and was run on its own), with its controls holding, including the new ones: the engine with
   `--debug-draw all` on `MainScene`, plain and with synchronization validation, printed the clean-exit line and a `[DebugDraw]`
   block with 108 collider lines, wrote the same picture twice and a DIFFERENT one from the run without the flag; the 30 Hz scene
   drew contact lines on 119 of 120 frames. The `verify-frames.sh --require-validation --engine-arg --debug-draw --engine-arg all`
   leg on `AllPasses` passes. A hull-heavy scene made for the occasion (240 hull colliders and a floor: 2892 collider lines,
   1160 contact lines a frame) runs clean under the layers with synchronization validation and writes the same picture with and
   without it.
-- **The solver-agreement cases and their mutants.** Eighteen mutants of the emitter were each caught by the suite that pins them (the
-  box without its `center`, a sphere from the first column, a capsule radius from one lateral scale, a hull without the world matrix,
-  a heightfield with a per-axis scale, a joint anchor not through the basis, a held list that appends, and eleven more: see the
-  ledger). One mutant is equivalent and uncaught on purpose: dropping `registry.valid()` from `ContactPoint`, because in EnTT 3.13
+- **The solver-agreement cases and their mutants.** Eighteen mutants of the emitter were each caught by the suite that pins them at
+  `db70cbd` (the box without its `center`, a sphere from the first column, a capsule radius from one lateral scale, a hull without the
+  world matrix, a heightfield with a per-axis scale, a joint anchor not through the basis, a held list that appends, and eleven more:
+  see the ledger); a review then found that the list had claimed "an unscaled joint anchor" and that mutant was NOT caught, and that a
+  heightfield drawn at the wrong SCALE passed too (the only probe was a flat field over the vertex nearest the origin). The fix pass
+  closes both, and adds the connected end of a hinge between two bodies, a contact point for every kind of collider, a hull or
+  heightfield cut off at the ceiling and the app's held-list wiring; each is shown to fail against the mutant it is for (the ledger
+  lists them). One mutant is equivalent and uncaught on purpose: dropping `registry.valid()` from `ContactPoint`, because in EnTT 3.13
   `try_get` on a destroyed or recycled handle already answers null. A view that draws from the frame's contact list instead of the
   held one gets 60 of 120 on the 30 Hz scene where 118 are required, so that probe can fail. An overlay pipeline built without the
   device's scene-set choice fails the source guard in `test_debugdraw` and, under `SUPERSONIC_TEST_COMPACT_SCENE=1`, the renderer's own
@@ -125,8 +134,8 @@ and both games' suites against this engine.
 | What | Expected | Why |
 |---|---|---|
 | MSVC `/W4 /WX` build, Debug and Release, of `src/core/DebugDraw.cpp`, `src/core/WorldShapes.cpp`, the three renderer files and the four suites | zero warnings | GCC `-Wall -Wextra -Werror` is clean; MSVC has not seen them |
-| `test_worldshapes`, `test_debugdraw`, `test_launchoptions`, Release and Debug | exit 0; `978`, `277` and `265` checks, 0 failures | pure arithmetic and the solver; the same on every platform if the claim holds |
-| `test_device`, `test_gpupass` on each GPU, default settings | exit 0; `test_device` 86 and `test_gpupass` 454 checks with the layers loaded (87 and 453 without them) | the overlay case adds 7 checks to `test_gpupass`, the offset upload 12 to `test_device` |
+| `test_worldshapes`, `test_debugdraw`, `test_launchoptions`, Release and Debug | exit 0; `988`, `343` and `265` checks, 0 failures | pure arithmetic and the solver; the same on every platform if the claim holds |
+| `test_device`, `test_gpupass` on each GPU, default settings | exit 0; `test_device` 86 and `test_gpupass` 458 checks with the layers loaded (87 and 457 without them) | the overlay case adds 7 checks to `test_gpupass`, the frame-that-is-not-drawn case 4, the offset upload 12 to `test_device` |
 | The same with `SUPERSONIC_TEST_COMPACT_SCENE=1` and with `SUPERSONIC_TEST_VULKAN_1_0=1` | exit 0, as above (`test_gpupass` two checks fewer under the compact set, as for F8) | both shape pipelines are built with the device's scene-set choice |
 | Validation layers on (Debug tree), `VK_LAYER_VALIDATE_SYNC=1`, `--debug-draw all` on `MainScene` and `AllPasses`, plain and `--compact-scene` | exit 0, `[Engine] Clean exit with validation active.`, 0 validation errors | the second pipeline, the two-list upload and the offset bind are GPU work |
 | `--debug-draw all` twice, same machine | the same PNG byte for byte; a different PNG from the run without the flag | repeatable, and the flag changes the picture |
@@ -160,7 +169,7 @@ the two `device` suites running (not Skipped) on a machine with a GPU. Then the 
 foreach ($t in "test_worldshapes","test_debugdraw","test_launchoptions") { & "C:\path\to\build-msvc\tests\Release\$t.exe" | Select-Object -Last 1 }
 ```
 
-**Expect:** `test_worldshapes: 978 checks, 0 failures`, `test_debugdraw: 277 checks, 0 failures`, `test_launchoptions: 265 checks, 0 failures`. **A different count** is reported with the case that failed. **If a `test_debugdraw` case about a
+**Expect:** `test_worldshapes: 988 checks, 0 failures`, `test_debugdraw: 343 checks, 0 failures`, `test_launchoptions: 265 checks, 0 failures`. **A different count** is reported with the case that failed. **If a `test_debugdraw` case about a
 solver (a box, a sphere, a capsule, a hull or a heightfield) fails on MSVC and passes on the cloud, stop and report it before
 anything else**: it is the first measurement of whether the emitter's copy of the solver's rules holds across compilers.
 
@@ -179,10 +188,13 @@ ctest --test-dir C:\path\to\build-msvc -C Debug -L device --output-on-failure
 Remove-Item Env:SUPERSONIC_TEST_COMPACT_SCENE
 ```
 
-**Expect:** every run exit 0, each suite printing `validation: active, 0 error(s) reported`, `test_device` 86 and `test_gpupass` 454 checks with the layers loaded (87 and 453 without them) (two checks fewer in
-`test_gpupass` under the compact set). The new `test_gpupass` case is the first thing that draws a line with the depth test off on
+**Expect:** every run exit 0, each suite printing `validation: active, 0 error(s) reported`, `test_device` 86 and `test_gpupass` 458 checks with the layers loaded (87 and 457 without them) (two checks fewer in
+`test_gpupass` under the compact set). The overlay case is the first thing that draws a line with the depth test off on
 a real GPU: **if it fails, the message says how many green pixels the band held** (at least 24 where an overlay line crosses an
-opaque quad, none where a depth-tested one does). Report the count and the GPU.
+opaque quad, none where a depth-tested one does). Report the count and the GPU. The other new case resizes the suite's hidden window
+and calls the real `DrawFrame`: **if the line `test_gpupass: the not-drawn-frame case NOT CHECKED here` is printed, the window
+system raised no resize for a hidden window** (the count is then three lower); say so, and which. If it is checked and fails, the
+message names how many shape vertices a frame that was not drawn left behind.
 
 ### S4: the engine with the view on, under the layers, on each laptop
 
@@ -197,7 +209,7 @@ foreach ($scene in "assets/scenes/MainScene.scene","assets/scenes/AllPasses.scen
 ```
 
 **Expect:** each `exit 0`, each log ending `[Engine] Clean exit with validation active.` with a `[DebugDraw]` block whose
-`Collider lines` row is not zero (MainScene 108, AllPasses a number of its own) and no `ERROR` validation line. The `--compact-scene`
+`Collider lines` row is not zero (**MainScene 108 and AllPasses 108**, both measured on the cloud: the two scenes carry the same four colliders) and no `ERROR` validation line. The `--compact-scene`
 run is **the one device check the card asks for beyond the others**: the overlay pipeline built with the compact scene set, on a
 GPU, with the layers watching. **Then the same command a second time** and `fc.exe /b` on the two PNGs: **identical**; and the run
 without `--debug-draw`: **different**.
@@ -243,15 +255,50 @@ Magic Portals builds convex-hull colliders from prism files and hinge joints. Wi
 (it forwards unknown flags to `LaunchOptions::Parse`), on one level with a seesaw, crates and a hull floor:
 
 ```powershell
-& C:\path\to\mp\build\MagicPortals.exe <the game's own flags for a level> --hidden --frames 120 --fixed-step --window 1920x1080 --debug-draw colliders,joints --screenshot C:\ddraw\mp.png
+& C:\path\to\mp\build\MagicPortals.exe --level <the id of a level with a seesaw and crates> --hidden --frames 120 --fixed-step --window 1920x1080 --debug-draw colliders,joints --screenshot C:\ddraw\mp.png
 ```
 
-**Expect:** exit 0, a `[DebugDraw]` block with a large collider count (about 970 hull colliders from 13 distinct polygons), and with
-the layers on 0 validation errors. **Then look at the picture, at the desktop size and at a phone-sized window (`--window 900x405`)**
+(`--level <id>` is the game's own flag, `game/main.cpp:740`; the engine's flags are forwarded as they are.)
+
+**Expect:** exit 0; a `[DebugDraw]` block whose `Collider lines` median is **at least 8,730** (about 970 hull colliders, and a convex hull has at
+least nine edges: a triangular prism's; the hull-heavy scene made on the cloud, 240 cube hulls and a floor, drew 2,892 lines, about 12 a hull) and well
+under the buffer's ceiling of 131,072 lines, so **no `Dropped vertices` row** (a row that is there means the view hit the ceiling and
+dropped whole colliders: report the number); and with the layers on 0 validation errors.
+**Fallback** if the game does not build against this engine yet: the same numbers from the engine alone, on any scene with a few
+hundred `ConvexHullCollider` entities (`"ConvexHullCollider": {"Primitive": "Cube", ...}`, the format of `tests/smoke/debugdraw_30hz.scene`'s
+`BoxCollider` beside it): `Collider lines` is 12 a cube hull and 12 a box collider, the cloud's 320-cube scene printed 3,852, and there is
+no `Dropped vertices` row. Report which you ran. **Then look at the picture, at the desktop size and at a phone-sized window (`--window 900x405`)**
 and answer, each yes or no: are the colour classes readable over the art (under `DisplayEncoded` the same numbers come out brighter
 than under `LinearHdr`); is a 1-pixel line visible at 1080p; does a contact arrow sit where the touch is (with `contacts` on, in a
 level being played); do the hinge limit arcs look right (the arc is drawn from the other end's reference, so a door hinged to the
 world shows its own angle). Nobody but the owner marks an eyes item verified.
+
+### S8b: the editor wiring (eyes, on each laptop)
+
+Nothing in the suites reaches the editor's menu or its statistics panel (`SupersonicApp::Run` and `EditorLayer::BuildUI` need a
+window). With the editor, from the repository root, a Release build:
+
+```powershell
+& C:\path\to\build-msvc\Release\SupersonicEngine.exe --scene assets/scenes/MainScene.scene
+```
+
+Look, in this order, and answer each yes or no. The scene opens in edit mode, so there are colliders and no contacts yet.
+1. **View > Debug Draw** lists Colliders, Joints, Contacts (last tick) and, below a separator, Through geometry (checked). Nothing is drawn.
+2. Tick **Colliders**: outlines appear on the four collider entities, through the meshes. In the *Engine Statistics* panel a row
+   `108 debug lines, 0 dropped` appears (it is one frame behind the menu; it is absent while every item is off). Untick it: the outlines
+   and the row go.
+3. Untick **Through geometry** with Colliders on: the outlines are hidden where a mesh is in front of them.
+4. Press **Play** with **Contacts** on: contact arrows appear where bodies touch and the panel's `Contacts: N` is not 0. Press **Pause**
+   (the simulation stops): the arrows stay (the frozen last tick) and do not flicker. Untick Contacts while paused, tick it again: **the
+   same arrows come back, not an older set** (the held list is fed every tick, whatever the switch says).
+5. Press **Stop**: the arrows are gone at once or within a frame, and `Contacts: 0` follows within a frame (it reads the old number for
+   one more frame, as the ledger says).
+6. Drag the window's edge while Colliders is on, a few times: the outlines never look doubled or brighter for a frame (a frame that is not
+   drawn used to leave its shapes for the next one).
+
+**Expect:** yes to all six. Nobody but the owner marks an eyes item verified. **Fallback** if the editor cannot be started where you are
+(no display): none of this can be checked headless (the menu and the panel row are drawn by `EditorLayer::BuildUI`); write "not run: no
+display" in the Outcome, and run S4, which draws the same lines without the editor.
 
 ### S9: the games' suites
 

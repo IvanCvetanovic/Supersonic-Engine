@@ -52,6 +52,10 @@
 
 #include <stb_image.h>
 
+#if SUPERSONIC_WINDOW_GLFW
+#include <GLFW/glfw3.h>
+#endif
+
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -1139,6 +1143,53 @@ void testAnOverlayLineShowsThroughGeometryAndADepthTestedLineDoesNot(FrameHarnes
               "the blended quad is there, half red over the background: " + describePixel(behindBlended, 32, 22));
 }
 
+void testAFrameThatIsNotDrawnDropsTheShapesEmittedForIt(DeviceFixture& f, FrameHarness& h) {
+    // DrawFrame consumes and clears the world shapes in the frame it DRAWS. A frame that is not drawn - the window was resized
+    // (the swapchain is recreated and the frame returns), the swapchain was out of date at acquire, the surface was lost - left
+    // before that point with the shapes still in the buffer, so the next frame appended its own on top: the same lines drawn
+    // twice, and for a view that fills the shared ceiling (the physics debug view of a big scene), the next emission refused
+    // whole. Nothing emitted every frame had exercised it before. The shapes are for the frame they were emitted for.
+#if SUPERSONIC_WINDOW_GLFW
+    h.ResetScene();
+    displayEncodedScene(h.Registry(), glm::vec3(0.0f));
+    const glm::vec4 green(0.0f, 1.0f, 0.0f, 1.0f);
+    h.Render(sceneCamera());
+    h.Shapes().AddLine(glm::vec3(-1.0f, 0.0f, 0.0f), glm::vec3(1.0f, 0.0f, 0.0f), green);
+    h.Render(sceneCamera());
+    CHECK_MSG(h.Shapes().Empty(), "a frame that is drawn consumes the shapes emitted for it");
+
+    // The window's size changes: the callback raises the flag, and the next DrawFrame recreates the swapchain and returns.
+    GLFWwindow* native = f.window->GetNativeWindow();
+    int width = 0;
+    int height = 0;
+    glfwGetWindowSize(native, &width, &height);
+    glfwSetWindowSize(native, width + 16, height + 16);
+    f.window->PollEvents();
+    // A window system delivers the resize as an event some time after the request (an X server does, to a window that is not
+    // mapped); wait for it, a little at a time, rather than assume it is here.
+    for (int attempt = 0; attempt < 20 && !f.window->IsResized(); ++attempt) glfwWaitEventsTimeout(0.1);
+    if (!f.window->IsResized()) {
+        std::printf("test_gpupass: the not-drawn-frame case NOT CHECKED here: this window system raised no resize for a hidden window\n");
+        return;
+    }
+    h.Shapes().AddLine(glm::vec3(-1.0f, 0.0f, 0.0f), glm::vec3(1.0f, 0.0f, 0.0f), green);
+    h.Shapes().AddLine(glm::vec3(-1.0f, 0.5f, 0.0f), glm::vec3(1.0f, 0.5f, 0.0f), green, WorldShapePass::Overlay);
+    h.Render(sceneCamera());
+    CHECK_MSG(!f.window->IsResized(), "the frame did take the early return: the swapchain was recreated and the flag taken");
+    CHECK_MSG(h.Shapes().Empty() && h.Shapes().DroppedVertices() == 0,
+              "a frame that was not drawn does not keep the shapes emitted for it: " + std::to_string(h.Shapes().Vertices().size()) +
+                  " depth-tested and " + std::to_string(h.Shapes().OverlayVertices().size()) + " overlay vertices left");
+
+    // And the next frame draws only its own.
+    h.Shapes().AddLine(glm::vec3(-1.0f, 0.0f, 0.0f), glm::vec3(1.0f, 0.0f, 0.0f), green);
+    h.Render(sceneCamera());
+    CHECK_MSG(h.Shapes().Empty(), "the frame after it draws and consumes its own");
+#else
+    (void)f;
+    (void)h;
+#endif
+}
+
 void testTheLight2dShaderAgreesWithItsCpuTwin(FrameHarness& h) {
     // A sprite lit by one Light2DComponent in a display-encoded scene, nine pixels against the CPU twin
     // (Light2D::Contribution): the arithmetic the shader runs and the suites could only read.
@@ -1487,6 +1538,7 @@ int main() {
             guarded("gpu timers", [&] { testGpuTimersAreOffUntilAskedAndReadTwoFramesLate(h); });
             guarded("debug labels", [&] { testDebugLabelsChangeNoPixelAndNeedTheExtension(f, h); });
             guarded("label nesting", [&] { testEveryLabelRegionOfAFrameIsClosedAndNamed(f, h); });
+            guarded("not drawn", [&] { testAFrameThatIsNotDrawnDropsTheShapesEmittedForIt(f, h); });
         }
         guarded("hdr 1x", [&] { testAnHdrValueAboveWhiteReachesTheSceneTarget(f, vk::SampleCountFlagBits::e1); });
         guarded("hdr 4x", [&] { testAnHdrValueAboveWhiteReachesTheSceneTarget(f, vk::SampleCountFlagBits::e4); });

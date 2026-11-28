@@ -129,6 +129,13 @@ public:
     void AddCross(const glm::vec3& center, float half, const glm::vec4& color,
                   WorldShapePass pass = WorldShapePass::DepthTested);
 
+    // For a shape the caller draws as many AddLine calls (a hull, a heightfield): whether `lines` more lines fit under the ceiling,
+    // both lists together. When they do not, they are counted in DroppedVertices() (two vertices a line) and false comes back,
+    // and the caller draws none of it, which keeps the buffer's promise that a shape is whole or absent: the calls themselves
+    // each check only their own two vertices, so a collider drawn line by line into a nearly full buffer was cut off part-way.
+    // Holds nothing: the AddLine calls that follow each check the room again.
+    bool ReserveLines(size_t lines) { return Reserve(lines * 2); }
+
     // The whole of `other`'s two lists after this one's, each list on its own and ALL OR NOTHING against the shared
     // ceiling: a bare vertex list no longer knows where one shape ends, so a list that does not fit is refused whole and
     // its vertex count added to DroppedVertices(). What `other` had already dropped is added too, so a buffer built from
@@ -137,7 +144,10 @@ public:
 
     // Cleared by the renderer once it has consumed them, at the same point in
     // the frame every time. A caller that clears its own would race with
-    // whatever else is drawing.
+    // whatever else is drawing. A frame the renderer does NOT draw (the window
+    // was resized, the swapchain was out of date, the surface was lost) clears
+    // them too: they were emitted for that frame, and a second copy appended
+    // by the next one would be drawn twice and could fill the ceiling.
     //
     // Both lists, and the drop count: DroppedVertices() is documented as "since the last Clear", and used to survive it.
     void Clear() {

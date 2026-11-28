@@ -8,9 +8,14 @@
 // the solver collides with" means, and it is the only check that keeps a later change to either side from making the picture
 // lie.
 //
-// What is not here is the pixels (test_gpupass draws a line behind a sprite through the real renderer) and the app's frame loop
-// (SupersonicApp::Run reaches no suite; the held list it feeds is a class of its own, tested here, and the 30 Hz smoke run
-// of tools/check.sh validation covers the wiring).
+// What is not here is the pixels (test_gpupass draws a line behind a sprite through the real renderer, and a frame that is not
+// drawn through the real DrawFrame) and the app's frame loop (SupersonicApp::Run reaches no suite; the held list it feeds is a
+// class of its own, tested here, the place of the one statement that feeds it is read as text, and the 30 Hz smoke run of
+// tools/check.sh validation covers the wiring).
+//
+// WHAT A PROBE CAN AND CANNOT SAY about a heightfield (see testAHeightfieldIsHeldToTheSolverInExtentAndInHeight): the solver's
+// broad phase box for one is built from the per-axis world matrix and its narrow phase uses ONE scale, so under a non-uniform
+// scale the sideways extent is probed only where the two agree.
 
 #include "TestHarness.hpp"
 #include "renderer/VulkanPipeline.hpp"
@@ -476,37 +481,137 @@ void testAHeightfieldIsDrawnWithOneUniformScale() {
     CHECK_MSG(std::fabs(glm::dot(surfaceAtOrigin - glm::vec3(world[3]), axes[1]) - height * fieldScale) < 1e-3f, "by that much, and no more");
 }
 
-void testAFlatHeightfieldProbeLandsOnTheDrawnSurface() {
-    // The solver agrees with the drawing about where a heightfield is: a flat field (no heights, so no slope for a probe to
-    // catch on) under the same rotation and non-uniform scale, a probe on its up axis 0.01 above a drawn vertex and 0.01 below.
-    entt::registry registry;
-    freeSpace(registry);
-    const entt::entity entity = addTransformed(registry, glm::vec3(5.0f, -1.0f, 2.0f), glm::vec3(0.2f, 0.4f, 0.0f), glm::vec3(1.0f, 2.0f, 3.0f));
-    HeightfieldColliderComponent& collider = registry.emplace<HeightfieldColliderComponent>(entity);
-    collider.width = 17;
-    collider.depth = 17;
-    collider.heightScale = 0.0f;
-    TransformSystem::UpdateWorldTransforms(registry);
-
-    WorldShapes shapes;
-    DebugDraw::Emit(registry, shapes, collidersOnly(), nullptr);
-    const std::vector<glm::vec3> drawn = pointsOf(shapes);
-    CHECK_MSG(!drawn.empty(), "a flat field is drawn");
-    if (drawn.empty()) return;
-
-    const glm::mat4 world = registry.get<WorldTransformComponent>(entity).matrix;
-    const glm::vec3 up = glm::normalize(glm::vec3(world[1]));
-    // A drawn vertex near the middle, away from the field's edge.
-    glm::vec3 chosen = drawn.front();
-    float best = std::numeric_limits<float>::max();
-    for (const glm::vec3& p : drawn) {
-        const float away = glm::length(p - glm::vec3(world[3]));
-        if (away < best) {
-            best = away;
-            chosen = p;
+void testAHeightfieldIsHeldToTheSolverInExtentAndInHeight() {
+    // The guard for the heightfield's ONE-uniform-scale rule, which the other heightfield case holds only to its own copy of the
+    // formula. Under rotation (0.2, 0.4, 0):
+    //  * a FLAT field, whose surface is the same plane at any scale, is held by its EDGES: a probe 0.01 inside the middle of an
+    //    edge touches and one just outside (a radius and 0.01 away) does not. A drawing at the wrong scale, about the wrong
+    //    origin or along the wrong axes has its edge somewhere the solver's is not, and one of the two probes is wrong.
+    //  * a field with HILLS is held by its HEIGHT under scale (1, 2, 3): a probe 0.01 above the highest drawn vertex that is clear
+    //    of the edge and on gentle ground touches nothing and one 0.01 into it does. Heights drawn at the wrong scale, or at the
+    //    entity's Y scale (2) rather than the largest column's (3), put that vertex below where the solver's surface is.
+    // WHAT IS NOT HELD HERE, and why: the SIDEWAYS extent under a non-uniform scale, along an axis whose scale is not the largest.
+    // The solver's narrow phase is one scale (the field the drawing shows), but its broad phase box for a heightfield is built
+    // from the per-axis world matrix, so a body beyond that box is never tested: under (1, 2, 3) the solver collides in x only out
+    // to 1 x the field's half size (measured: contacts from -8.5 to 7.5 where the one-scale field spans -25.5 to 22.5). A probe
+    // there would be asking the solver about a broad phase, so the sideways edges are probed under a UNIFORM scale, and under
+    // (1, 2, 3) only along z, the axis that is the largest.
+    const glm::vec3 position(5.0f, -1.0f, 2.0f);
+    const glm::vec3 rotation(0.2f, 0.4f, 0.0f);
+    const auto columnsOf = [](const glm::mat4& world) {
+        glm::mat3 axes;
+        for (int i = 0; i < 3; ++i) axes[i] = glm::normalize(glm::vec3(world[i]));
+        return axes;
+    };
+    const auto farthestAlong = [](const std::vector<glm::vec3>& points, const glm::vec3& direction) {
+        glm::vec3 farthest = points.front();
+        for (const glm::vec3& p : points) {
+            if (glm::dot(p, direction) > glm::dot(farthest, direction)) farthest = p;
         }
+        return farthest;
+    };
+
+    // The edges of a flat field under `scale`: the plane in the middle, and each of `edges` (0 and 1 are the field's x edges, 2 and 3
+    // its z edges).
+    const auto holdAFlatFieldsEdges = [&](const glm::vec3& scale, const std::vector<int>& edges, const std::string& name) {
+        entt::registry registry;
+        freeSpace(registry);
+        const entt::entity entity = addTransformed(registry, position, rotation, scale);
+        HeightfieldColliderComponent& collider = registry.emplace<HeightfieldColliderComponent>(entity);
+        collider.width = 17;
+        collider.depth = 17;
+        collider.heightScale = 0.0f;
+        TransformSystem::UpdateWorldTransforms(registry);
+
+        WorldShapes shapes;
+        DebugDraw::Emit(registry, shapes, collidersOnly(), nullptr);
+        const std::vector<glm::vec3> drawn = pointsOf(shapes);
+        CHECK_MSG(!drawn.empty(), name + ": a flat field is drawn");
+        if (drawn.empty()) return;
+
+        const glm::mat3 axes = columnsOf(registry.get<WorldTransformComponent>(entity).matrix);
+        const glm::vec3 up = axes[1];
+        // The net's vertices are symmetric about its middle vertex, which is the mean, and on the surface (it is flat).
+        const glm::vec3 middle = meanOf(drawn);
+
+        // The plane, in the middle of the field: 0.01 above it nothing touches and 0.01 into it the probe does.
+        holdSurfacePointToTheSolver(registry, entity, middle, up, name + ", its plane");
+
+        const float skim = kProbeRadius - 0.01f;   // a centre this far above the plane touches it, wherever it is over the field
+        const glm::vec3 directions[4] = {axes[0], -axes[0], axes[2], -axes[2]};
+        for (const int which : edges) {
+            const glm::vec3 outward = directions[which];
+            // The middle of that edge, not a corner: a probe exactly on a corner is on the boundary of the cell range, and which
+            // side of it rounding puts the probe on is not what is being asked.
+            const glm::vec3 edge = middle + outward * glm::dot(farthestAlong(drawn, outward) - middle, outward);
+            const std::string label = name + ", the edge towards " + (which < 2 ? "x" : "z") + (which % 2 == 0 ? "+" : "-");
+            const int inside = probeContacts(registry, entity, edge - outward * 0.01f + up * skim);
+            const int outside = probeContacts(registry, entity, edge + outward * (kProbeRadius + 0.01f) + up * skim);
+            CHECK_MSG(inside >= 1, label + ": a probe 0.01 inside the drawn edge does not touch the field");
+            CHECK_MSG(outside == 0, label + ": a probe just outside the drawn edge touches the field (" + std::to_string(outside) +
+                                        " contacts): the solver's field is wider than the drawing");
+        }
+    };
+    holdAFlatFieldsEdges(glm::vec3(3.0f), {0, 1, 2, 3}, "flat heightfield, uniform scale 3");
+    holdAFlatFieldsEdges(glm::vec3(1.0f, 2.0f, 3.0f), {2, 3}, "flat heightfield, scale (1, 2, 3)");
+
+    {   // the height of a field with hills
+        entt::registry registry;
+        freeSpace(registry);
+        const entt::entity entity = addTransformed(registry, position, rotation, glm::vec3(1.0f, 2.0f, 3.0f));
+        HeightfieldColliderComponent& collider = registry.emplace<HeightfieldColliderComponent>(entity);
+        collider.width = 17;
+        collider.depth = 17;   // heightScale 0.6, the default
+        TransformSystem::UpdateWorldTransforms(registry);
+
+        DebugDrawSettings settings = collidersOnly();
+        settings.heightfieldStride = 1;   // every vertex is drawn
+        WorldShapes shapes;
+        DebugDraw::Emit(registry, shapes, settings, nullptr);
+
+        const Heightfield* field = HeightfieldCache::For(registry).Get(collider);
+        CHECK_MSG(field != nullptr && field->valid(), "the field builds");
+        if (field == nullptr) return;
+
+        // The highest vertex two cells or more from every edge. Not a vertex on the edge (a probe over the boundary is not a
+        // question about heights), and the steepest rise from it to a neighbour is checked to be gentle, so that a probe a
+        // radius and 0.01 above it cannot reach a rising slope beside it.
+        uint32_t crestX = 2;
+        uint32_t crestZ = 2;
+        for (uint32_t z = 2; z + 2 < field->depth(); ++z) {
+            for (uint32_t x = 2; x + 2 < field->width(); ++x) {
+                if (field->VertexAt(x, z).y > field->VertexAt(crestX, crestZ).y) {
+                    crestX = x;
+                    crestZ = z;
+                }
+            }
+        }
+        const glm::vec3 crestLocal = field->VertexAt(crestX, crestZ);
+        float steepest = 0.0f;
+        for (int dz = -1; dz <= 1; ++dz) {
+            for (int dx = -1; dx <= 1; ++dx) {
+                if (dx == 0 && dz == 0) continue;
+                const glm::vec3 beside = field->VertexAt(crestX + dx, crestZ + dz);
+                steepest = std::max(steepest, (beside.y - crestLocal.y) / glm::length(glm::vec2(beside.x - crestLocal.x, beside.z - crestLocal.z)));
+            }
+        }
+        CHECK_MSG(crestLocal.y > 0.3f, "the crest is well above the field's origin plane, so a wrong scale puts it far off: " +
+                                           std::to_string(crestLocal.y));
+        CHECK_MSG(steepest < 0.4f, "and the ground beside it never rises more than 0.4 (22 degrees) from it: " + std::to_string(steepest));
+
+        // The DRAWN vertex nearest to where that vertex belongs under the card's placement; it has to be there for the probe to be
+        // about the drawing at all.
+        const glm::mat4 world = registry.get<WorldTransformComponent>(entity).matrix;
+        const glm::mat3 axes = columnsOf(world);
+        const glm::vec3 expected = glm::vec3(world[3]) + axes * (crestLocal * 3.0f);
+        const std::vector<glm::vec3> drawn = pointsOf(shapes);
+        glm::vec3 nearest = drawn.front();
+        for (const glm::vec3& p : drawn) {
+            if (glm::length(p - expected) < glm::length(nearest - expected)) nearest = p;
+        }
+        CHECK_MSG(glm::length(nearest - expected) < 1e-3f, "a vertex is drawn where the crest belongs: " + std::to_string(glm::length(nearest - expected)) + " off");
+        holdSurfacePointToTheSolver(registry, entity, nearest, axes[1], "heightfield, above its drawn crest");
     }
-    holdSurfacePointToTheSolver(registry, entity, chosen, up, "heightfield");
 }
 
 void testOnlyTheColliderThatCollidesIsDrawn() {
@@ -601,6 +706,41 @@ void testTheClassColoursAndThePass() {
 
 // ---- Joints ----
 
+// What a hinge's drawing says, read back from the lines alone: the angles, measured from the frame's referenceB and right-handed about its
+// axis, of the arc's two ends (points in the plane of the hinge at the arc's radius from the anchor) and of the spoke (a point at the
+// spoke's length).
+struct HingeReading {
+    float lowest{100.0f};
+    float highest{-100.0f};
+    int spokes{0};
+    float spokeAngle{0.0f};
+};
+
+HingeReading readHingeBack(const WorldShapes& shapes, const DebugDraw::HingeFrame& frame) {
+    const glm::vec3 anchor = frame.anchor;
+    const auto angleOf = [&](const glm::vec3& p) {
+        const glm::vec3 v = p - anchor;
+        return std::atan2(glm::dot(glm::cross(frame.referenceB, v), frame.axis), glm::dot(frame.referenceB, v));
+    };
+    HingeReading reading;
+    for (const Line& line : linesOf(shapes)) {
+        for (const glm::vec3 end : {line.first, line.second}) {
+            const glm::vec3 offset = end - anchor;
+            if (std::fabs(glm::dot(offset, frame.axis)) > 1e-4f) continue;   // not in the plane of the hinge
+            const float distance = glm::length(offset);
+            if (std::fabs(distance - DebugDraw::kHingeArcRadius) < 1e-3f) {
+                reading.lowest = std::min(reading.lowest, angleOf(end));
+                reading.highest = std::max(reading.highest, angleOf(end));
+            } else if (std::fabs(distance - DebugDraw::kHingeSpokeLength) < 1e-3f) {
+                ++reading.spokes;
+                reading.spokeAngle = angleOf(end);
+            }
+        }
+    }
+    return reading;
+}
+
+
 void testJointAnchorsAreWhereTheSolverHoldsThem() {
     // A settled Point joint: the two anchors the picture draws are the two points the solver pulls together, so after 120
     // steps they coincide. And a hinge between two bodies. And a joint anchored to the world draws its far end at the world
@@ -692,34 +832,97 @@ void testAHingeIsDrawnWithItsAxisItsLimitsAndWhereItIsNow() {
     const DebugDrawStats stats = DebugDraw::Emit(registry, shapes, settings, nullptr);
     CHECK_MSG(stats.jointLines > 0 && stats.colliderLines == 0 && stats.contactLines == 0, "joint lines only");
 
-    // Read the arc and the spoke back from the lines: points in the plane of the hinge, at the arc's radius and the spoke's.
-    const glm::vec3 anchor = frame.anchor;
-    const auto angleOf = [&](const glm::vec3& p) {
-        const glm::vec3 v = p - anchor;
-        return std::atan2(glm::dot(glm::cross(frame.referenceB, v), frame.axis), glm::dot(frame.referenceB, v));
-    };
-    float lowest = 100.0f;
-    float highest = -100.0f;
-    int spokes = 0;
-    float spokeAngle = 0.0f;
-    for (const Line& line : linesOf(shapes)) {
-        for (const glm::vec3 end : {line.first, line.second}) {
-            const glm::vec3 offset = end - anchor;
-            if (std::fabs(glm::dot(offset, frame.axis)) > 1e-4f) continue;   // not in the plane of the hinge
-            const float distance = glm::length(offset);
-            if (std::fabs(distance - DebugDraw::kHingeArcRadius) < 1e-3f) {
-                lowest = std::min(lowest, angleOf(end));
-                highest = std::max(highest, angleOf(end));
-            } else if (std::fabs(distance - DebugDraw::kHingeSpokeLength) < 1e-3f) {
-                ++spokes;
-                spokeAngle = angleOf(end);
-            }
-        }
-    }
+    const HingeReading drawn = readHingeBack(shapes, frame);
+    const float lowest = drawn.lowest;
+    const float highest = drawn.highest;
+    const int spokes = drawn.spokes;
+    const float spokeAngle = drawn.spokeAngle;
     CHECK_MSG(std::fabs(lowest + 0.5f) < 2e-3f, "the arc starts at minAngle: " + std::to_string(lowest));
     CHECK_MSG(std::fabs(highest - 1.2f) < 2e-3f, "and ends at maxAngle: " + std::to_string(highest));
     CHECK_EQ(spokes, 1);
     CHECK_MSG(std::fabs(spokeAngle - 0.7f) < 2e-3f, "the spoke is at the hinge's angle, 0.7: " + std::to_string(spokeAngle));
+}
+
+void testABodyToBodyHingeIsDrawnWhereTheSolverHoldsIt() {
+    // The connected END of a hinge between two bodies: the anchor through the other body's whole basis (rotation and scale), and
+    // the other body's reference direction turning with the other body. Magic Portals builds every hinge this way (a door and
+    // its frame), and the world-anchored case above has no connected body at all. The frame is rotated 0.6 about Y and scaled
+    // (1.5, 2, 0.8); the door is rotated 1.0 about Y and scaled (2, 1, 1), so the two scales and the two turns are all different.
+    const auto build = [](entt::registry& registry, entt::entity& door, entt::entity& frame) {
+        freeSpace(registry);
+        frame = addTransformed(registry, glm::vec3(1.2f, 0.5f, -0.3f), glm::vec3(0.0f, 0.6f, 0.0f), glm::vec3(1.5f, 2.0f, 0.8f));
+        door = addTransformed(registry, glm::vec3(2.0f, 0.5f, 0.6f), glm::vec3(0.0f, 1.0f, 0.0f), glm::vec3(2.0f, 1.0f, 1.0f));
+        registry.emplace<RigidBodyComponent>(door).mass = 1.0f;
+        registry.emplace<BoxColliderComponent>(door).size = glm::vec3(1.0f, 2.0f, 0.1f);
+        JointComponent& hinge = registry.emplace<JointComponent>(door);
+        hinge.type = JointComponent::Type::Hinge;
+        hinge.connectedBody = frame;
+        hinge.anchor = glm::vec3(-0.5f, 0.0f, 0.0f);
+        hinge.connectedAnchor = glm::vec3(0.5f, 0.0f, 0.2f);
+        hinge.axis = glm::vec3(0.0f, 1.0f, 0.0f);
+        hinge.connectedAxis = glm::vec3(0.0f, 1.0f, 0.0f);
+        hinge.useLimit = true;
+        hinge.minAngle = -0.5f;
+        hinge.maxAngle = 1.2f;
+        TransformSystem::UpdateWorldTransforms(registry);
+    };
+
+    {   // the angle, the arc and the spoke, before anything moves: worked by hand
+        entt::registry registry;
+        entt::entity door = entt::null;
+        entt::entity frameBody = entt::null;
+        build(registry, door, frameBody);
+
+        DebugDraw::HingeFrame frame;
+        CHECK_MSG(DebugDraw::HingeFrameOf(registry, door, frame), "a hinge between two bodies has a frame");
+        CHECK_MSG(near3(frame.axis, glm::vec3(0.0f, 1.0f, 0.0f), 1e-5f), "the axis is up");
+        // The door's reference is (0, 0, -1) turned 1.0 about Y, the frame's the same turned 0.6: whatever the scales.
+        CHECK_MSG(near3(frame.referenceA, glm::vec3(-std::sin(1.0f), 0.0f, -std::cos(1.0f)), 1e-4f), "the door's reference turns with the door");
+        CHECK_MSG(near3(frame.referenceB, glm::vec3(-std::sin(0.6f), 0.0f, -std::cos(0.6f)), 1e-4f),
+                  "and the frame's with the FRAME: (0, 0, -1) turned 0.6, not 1.0. Drawn (" + std::to_string(frame.referenceB.x) + ", " +
+                      std::to_string(frame.referenceB.y) + ", " + std::to_string(frame.referenceB.z) + ")");
+        CHECK_MSG(std::fabs(frame.angle - 0.4f) < 1e-4f, "the hinge reads the door relative to the frame: 1.0 - 0.6 = 0.4: " + std::to_string(frame.angle));
+
+        DebugDrawSettings settings;
+        settings.joints = true;
+        WorldShapes shapes;
+        DebugDraw::Emit(registry, shapes, settings, nullptr);
+        const HingeReading drawn = readHingeBack(shapes, frame);
+        CHECK_MSG(std::fabs(drawn.lowest + 0.5f) < 2e-3f, "the arc starts at minAngle, measured from the frame's reference: " + std::to_string(drawn.lowest));
+        CHECK_MSG(std::fabs(drawn.highest - 1.2f) < 2e-3f, "and ends at maxAngle: " + std::to_string(drawn.highest));
+        CHECK_EQ(drawn.spokes, 1);
+        CHECK_MSG(std::fabs(drawn.spokeAngle - 0.4f) < 2e-3f, "the spoke is at 0.4: " + std::to_string(drawn.spokeAngle));
+    }
+    {   // the two anchors, where the solver brings them: the connected one through the frame's scaled and turned basis
+        entt::registry registry;
+        entt::entity door = entt::null;
+        entt::entity frameBody = entt::null;
+        build(registry, door, frameBody);
+
+        glm::vec3 a(0.0f);
+        glm::vec3 b(0.0f);
+        bool hasB = false;
+        CHECK_MSG(DebugDraw::JointAnchors(registry, door, a, b, hasB) && hasB, "the joint has two ends");
+        // By hand: the frame's origin plus (0.5, 0, 0.2) scaled by (1.5, 2, 0.8) and turned 0.6 about Y.
+        const glm::vec3 scaled(0.75f, 0.0f, 0.16f);
+        const glm::vec3 turned(scaled.x * std::cos(0.6f) + scaled.z * std::sin(0.6f), 0.0f, -scaled.x * std::sin(0.6f) + scaled.z * std::cos(0.6f));
+        CHECK_MSG(near3(b, glm::vec3(1.2f, 0.5f, -0.3f) + turned, 1e-4f),
+                  "the connected end is the frame's origin plus its anchor through the frame's whole basis: (" + std::to_string(b.x) + ", " +
+                      std::to_string(b.y) + ", " + std::to_string(b.z) + ")");
+        // And the door's end: (-0.5, 0, 0) scaled by 2 in x and turned 1.0.
+        CHECK_MSG(near3(a, glm::vec3(2.0f, 0.5f, 0.6f) + glm::vec3(-1.0f * std::cos(1.0f), 0.0f, 1.0f * std::sin(1.0f)), 1e-4f),
+                  "the door's end is through the door's scaled and turned basis: (" + std::to_string(a.x) + ", " + std::to_string(a.y) + ", " +
+                      std::to_string(a.z) + ")");
+
+        for (int i = 0; i < 180; ++i) {
+            PhysicsSystem::Update(registry, 1.0f / 60.0f);
+            TransformSystem::UpdateWorldTransforms(registry);
+        }
+        DebugDraw::JointAnchors(registry, door, a, b, hasB);
+        CHECK_MSG(glm::length(a - b) < 1e-2f, "after 180 steps the solver has brought the drawn anchors together, within 1e-2: " +
+                                                 std::to_string(glm::length(a - b)));
+        CHECK_MSG(glm::length(b - (glm::vec3(1.2f, 0.5f, -0.3f) + turned)) < 1e-4f, "the frame is static, so its end is where it was");
+    }
 }
 
 void testAJointIsColouredByItsStateAndATornJointStillDraws() {
@@ -815,13 +1018,15 @@ void testAContactIsAnArrowFromInsideTheOverlapAlongTheNormal() {
     glm::vec3 point(0.0f);
     CHECK_MSG(DebugDraw::ContactPoint(registry, contact, point), "a contact between two live colliders has a point");
 
-    // Where the two bounding boxes overlap (the box A is pushed out of B by the step, so read where they are now).
+    // Where the two bounding boxes overlap (the box A is pushed out of B by the step, so read where they are now): the point is the
+    // CENTRE of that overlap, on all three axes.
     const glm::vec3 aPosition = registry.get<TransformComponent>(a).position;
-    const float low = 0.8f - 0.5f;
-    const float high = aPosition.x + 0.5f;
-    CHECK_MSG(point.x >= low - 1e-4f && point.x <= high + 1e-4f && std::fabs(point.y - aPosition.y * 0.5f) <= 0.5f + 1e-4f,
-              "the point is inside the overlap of the two boxes' bounds: x " + std::to_string(point.x) + " in [" + std::to_string(low) + ", " +
-                  std::to_string(high) + "]");
+    const glm::vec3 overlapLow = glm::max(aPosition - glm::vec3(0.5f), glm::vec3(0.8f - 0.5f, -0.5f, -0.5f));
+    const glm::vec3 overlapHigh = glm::min(aPosition + glm::vec3(0.5f), glm::vec3(0.8f + 0.5f, 0.5f, 0.5f));
+    CHECK_MSG(overlapLow.x <= overlapHigh.x && overlapLow.y <= overlapHigh.y && overlapLow.z <= overlapHigh.z, "the two boxes' bounds overlap");
+    CHECK_MSG(near3(point, (overlapLow + overlapHigh) * 0.5f, 1e-4f),
+              "the point is the centre of the overlap of the two boxes' bounds, on every axis: (" + std::to_string(point.x) + ", " +
+                  std::to_string(point.y) + ", " + std::to_string(point.z) + ")");
 
     WorldShapes shapes;
     DebugDrawSettings settings;
@@ -849,6 +1054,163 @@ void testAContactIsAnArrowFromInsideTheOverlapAlongTheNormal() {
     CHECK_EQ(static_cast<int>(DebugDraw::Emit(registry, none, settings, &empty).contactLines), 0);
     CHECK_EQ(static_cast<int>(DebugDraw::Emit(registry, none, settings, nullptr).contactLines), 0);
     CHECK_MSG(none.Empty(), "and nothing was added");
+}
+
+// The contact the step reported between two entities.
+bool contactBetween(const std::vector<PhysicsSystem::Contact>& contacts, entt::entity a, entt::entity b, PhysicsSystem::Contact& out) {
+    for (const PhysicsSystem::Contact& contact : contacts) {
+        if ((contact.a == a && contact.b == b) || (contact.a == b && contact.b == a)) {
+            out = contact;
+            return true;
+        }
+    }
+    return false;
+}
+
+void testAContactIsDrawnFromTheCentreOfTheOverlapForEveryKindOfCollider() {
+    // ContactPoint is the centre of the intersection of the two colliders' world bounding boxes, and every kind of collider has a
+    // bounding box of its own to get wrong: a sphere's, a capsule's (its two ends and a radius), a hull's (the corners of its
+    // local box through the world matrix) and a heightfield's (its local box placed by the field's own rule). Each case is a
+    // dynamic body sunk 0.05 into a static one, one real step, and the expected point is worked out here from the geometry and
+    // the entities' world matrices after the step.
+    const glm::vec3 floorLow(-5.0f, -0.5f, -5.0f);
+    const glm::vec3 floorHigh(5.0f, 0.5f, 5.0f);   // a box 10 x 1 x 10 at the origin: its top is y = 0.5
+    const auto centreOfOverlap = [](const glm::vec3& lowA, const glm::vec3& highA, const glm::vec3& lowB, const glm::vec3& highB) {
+        return (glm::max(lowA, lowB) + glm::min(highA, highB)) * 0.5f;
+    };
+    // One step in free space, the world matrices brought up to date as the app does before it draws, then the point.
+    const auto pointOf = [&](entt::registry& registry, entt::entity body, entt::entity other, glm::vec3& point, const std::string& what) {
+        std::vector<PhysicsSystem::Contact> contacts;
+        PhysicsSystem::Update(registry, 1.0f / 60.0f, &contacts);
+        TransformSystem::UpdateWorldTransforms(registry);
+        PhysicsSystem::Contact contact;
+        CHECK_MSG(contactBetween(contacts, body, other, contact), what + ": the step reports the pair");
+        if (!contactBetween(contacts, body, other, contact)) return false;
+        CHECK_MSG(DebugDraw::ContactPoint(registry, contact, point), what + ": the contact has a point");
+        return true;
+    };
+    const auto addFloor = [&](entt::registry& registry) {
+        const entt::entity floor = addTransformed(registry, glm::vec3(0.0f));
+        registry.emplace<BoxColliderComponent>(floor).size = glm::vec3(10.0f, 1.0f, 10.0f);
+        return floor;
+    };
+
+    {   // a ball on a floor: the touching patch is under the ball, not at the middle of the floor
+        entt::registry registry;
+        freeSpace(registry);
+        const entt::entity floor = addFloor(registry);
+        const entt::entity ball = addTransformed(registry, glm::vec3(0.3f, 0.5f + 0.5f - 0.05f, -0.2f));
+        registry.emplace<RigidBodyComponent>(ball).mass = 1.0f;
+        registry.emplace<SphereColliderComponent>(ball).radius = 0.5f;
+        TransformSystem::UpdateWorldTransforms(registry);
+        glm::vec3 point(0.0f);
+        if (pointOf(registry, ball, floor, point, "a ball on a floor")) {
+            const glm::vec3 centre = registry.get<TransformComponent>(ball).position;
+            const glm::vec3 expected = centreOfOverlap(centre - glm::vec3(0.5f), centre + glm::vec3(0.5f), floorLow, floorHigh);
+            CHECK_MSG(near3(point, expected, 1e-3f), "a ball on a floor: the centre of the overlap, under the ball (" + std::to_string(point.x) +
+                                                       ", " + std::to_string(point.y) + ", " + std::to_string(point.z) + ")");
+            CHECK_MSG(std::fabs(point.x - centre.x) < 1e-3f && std::fabs(point.z - centre.z) < 1e-3f && point.y > centre.y - 0.5f - 1e-3f &&
+                          point.y < 0.5f + 1e-3f,
+                      "and that is the touching patch: under the ball's middle, between its bottom and the floor's top");
+        }
+    }
+    {   // a capsule stood on a floor, scaled in y and with an offset centre
+        entt::registry registry;
+        freeSpace(registry);
+        const entt::entity floor = addFloor(registry);
+        const entt::entity capsule = addTransformed(registry, glm::vec3(-1.0f, 1.5f, 0.7f), glm::vec3(0.0f), glm::vec3(1.0f, 1.5f, 1.0f));
+        registry.emplace<RigidBodyComponent>(capsule).mass = 1.0f;
+        CapsuleColliderComponent& collider = registry.emplace<CapsuleColliderComponent>(capsule);
+        collider.radius = 0.3f;
+        collider.height = 1.6f;                       // 2.4 tall under the y scale: half 1.2, a straight section of 0.9 either side
+        collider.center = glm::vec3(0.1f, 0.1f, 0.0f);   // 0.1 across and 0.15 up once scaled
+        TransformSystem::UpdateWorldTransforms(registry);
+        glm::vec3 point(0.0f);
+        if (pointOf(registry, capsule, floor, point, "a capsule on a floor")) {
+            const glm::vec3 position = registry.get<TransformComponent>(capsule).position;
+            const glm::vec3 centre = position + glm::vec3(0.1f, 0.15f, 0.0f);
+            const glm::vec3 half(0.3f, 1.2f, 0.3f);
+            CHECK_MSG(near3(point, centreOfOverlap(centre - half, centre + half, floorLow, floorHigh), 1e-3f),
+                      "a capsule on a floor: the centre of the overlap of its box and the floor's (" + std::to_string(point.x) + ", " +
+                          std::to_string(point.y) + ", " + std::to_string(point.z) + ")");
+        }
+    }
+    {   // a rotated, scaled hull with a corner sunk into the floor
+        entt::registry registry;
+        freeSpace(registry);
+        const entt::entity floor = addFloor(registry);
+        const entt::entity hull = addTransformed(registry, glm::vec3(1.0f, 3.0f, -1.0f), glm::vec3(0.3f, 0.4f, 0.2f), glm::vec3(1.2f, 0.8f, 1.5f));
+        registry.emplace<RigidBodyComponent>(hull).mass = 1.0f;
+        ConvexHullColliderComponent& collider = registry.emplace<ConvexHullColliderComponent>(hull);
+        collider.sourcePrimitive = "Cube";
+        TransformSystem::UpdateWorldTransforms(registry);
+        const ConvexDecomposition* decomposition = ConvexHullCache::For(registry).Get(registry, hull, collider);
+        CHECK_MSG(decomposition != nullptr && near3(decomposition->boundsMin(), glm::vec3(-0.5f), 1e-4f) &&
+                      near3(decomposition->boundsMax(), glm::vec3(0.5f), 1e-4f),
+                  "the Cube hull is the unit cube about the origin (the corners below are worked out from that)");
+        // The eight corners through the world matrix, and the entity lowered until the lowest is 0.05 into the floor.
+        const auto cornersOf = [&] {
+            std::vector<glm::vec3> corners;
+            const glm::mat4 world = registry.get<WorldTransformComponent>(hull).matrix;
+            for (int corner = 0; corner < 8; ++corner) {
+                corners.push_back(glm::vec3(world * glm::vec4((corner & 1) ? 0.5f : -0.5f, (corner & 2) ? 0.5f : -0.5f, (corner & 4) ? 0.5f : -0.5f, 1.0f)));
+            }
+            return corners;
+        };
+        float lowest = 1e9f;
+        for (const glm::vec3& corner : cornersOf()) lowest = std::min(lowest, corner.y);
+        registry.get<TransformComponent>(hull).position.y += (0.5f - 0.05f) - lowest;
+        TransformSystem::UpdateWorldTransforms(registry);
+        glm::vec3 point(0.0f);
+        if (pointOf(registry, hull, floor, point, "a hull on a floor")) {
+            glm::vec3 low(1e9f);
+            glm::vec3 high(-1e9f);
+            for (const glm::vec3& corner : cornersOf()) {
+                low = glm::min(low, corner);
+                high = glm::max(high, corner);
+            }
+            CHECK_MSG(near3(point, centreOfOverlap(low, high, floorLow, floorHigh), 1e-3f),
+                      "a hull on a floor: the centre of the overlap of its corners' box and the floor's (" + std::to_string(point.x) + ", " +
+                          std::to_string(point.y) + ", " + std::to_string(point.z) + ")");
+        }
+    }
+    {   // a ball on a heightfield, scaled and moved: the field's box is its local box placed by the field's own rule
+        entt::registry registry;
+        freeSpace(registry);
+        const entt::entity field = addTransformed(registry, glm::vec3(3.0f, 1.0f, -2.0f), glm::vec3(0.0f), glm::vec3(2.0f));
+        HeightfieldColliderComponent& collider = registry.emplace<HeightfieldColliderComponent>(field);
+        collider.width = 9;
+        collider.depth = 9;
+        collider.heightScale = 0.0f;   // flat: the surface is the plane y = 1, from x -6 to 10 and z -11 to 5
+        const entt::entity ball = addTransformed(registry, glm::vec3(3.1f, 1.0f + 0.5f - 0.05f, -2.1f));
+        registry.emplace<RigidBodyComponent>(ball).mass = 1.0f;
+        registry.emplace<SphereColliderComponent>(ball).radius = 0.5f;
+        TransformSystem::UpdateWorldTransforms(registry);
+        glm::vec3 point(0.0f);
+        if (pointOf(registry, ball, field, point, "a ball on a heightfield")) {
+            const glm::vec3 centre = registry.get<TransformComponent>(ball).position;
+            // Four thick, scaled by the one scale of 2: the field's box reaches 8 below the plane.
+            const glm::vec3 expected = centreOfOverlap(centre - glm::vec3(0.5f), centre + glm::vec3(0.5f), glm::vec3(-6.0f, 1.0f - 8.0f, -11.0f),
+                                                       glm::vec3(10.0f, 1.0f, 5.0f));
+            CHECK_MSG(near3(point, expected, 1e-3f), "a ball on a heightfield: the centre of the overlap, under the ball (" + std::to_string(point.x) +
+                                                       ", " + std::to_string(point.y) + ", " + std::to_string(point.z) + ")");
+        }
+    }
+    {   // two colliders whose boxes do not meet (a speculative pair, a hull's loose bounds): the point between them
+        entt::registry registry;
+        const entt::entity a = addTransformed(registry, glm::vec3(0.0f));
+        registry.emplace<BoxColliderComponent>(a);
+        const entt::entity b = addTransformed(registry, glm::vec3(3.0f, 1.0f, -2.0f), glm::vec3(0.0f), glm::vec3(2.0f));
+        registry.emplace<BoxColliderComponent>(b);
+        TransformSystem::UpdateWorldTransforms(registry);
+        PhysicsSystem::Contact apart;
+        apart.a = a;
+        apart.b = b;
+        glm::vec3 point(0.0f);
+        CHECK_MSG(DebugDraw::ContactPoint(registry, apart, point), "a pair whose boxes do not meet still has a point");
+        CHECK_MSG(near3(point, glm::vec3(1.5f, 0.5f, -1.0f), 1e-5f), "halfway between the two centres: (" + std::to_string(point.x) + ", " +
+                                                                        std::to_string(point.y) + ", " + std::to_string(point.z) + ")");
+    }
 }
 
 void testATriggerContactUsesTheTriggerColour() {
@@ -974,6 +1336,23 @@ void testTheHeldListIsTheLastTicksAndIsClearedWhereTheWorldIsGone() {
     CHECK_EQ(static_cast<int>(DebugDraw::Emit(registry, shapes, settings, &memory.Held()).contactLines), 0);
 }
 
+void testTheAppFeedsTheHeldListOnEveryTickWhateverTheSwitchSays() {
+    // The wiring that SupersonicApp::Run has and no suite reaches (it needs a window and a device), read as text, as the renderer's
+    // pipeline construction is: the held list is replaced at the end of EVERY tick, straight after the tick's contacts are folded
+    // into the frame's, and not only while the contacts switch is on. Gated on the switch, a list fed while it was on went on
+    // being drawn, stale, when it was switched off and on again (ghost arrows at positions worked out from the bodies' CURRENT
+    // bounds), and a switch turned on while the simulation was paused drew that old list - or nothing - for the whole pause
+    // instead of the frozen last tick a paused simulation is meant to show. Off, the cost is one copy of a vector per tick.
+    const std::string source = readFile("src/core/SupersonicApp.cpp");
+    CHECK_MSG(!source.empty(), "src/core/SupersonicApp.cpp is read (the suite runs from the repository root)");
+    const std::regex feeds(R"(m_frameContacts\.insert\([^;]*\);\s*(//[^\n]*\s*)*m_debugContacts\.OnTick\(m_contacts\);)");
+    CHECK_MSG(std::regex_search(source, feeds),
+              "m_debugContacts.OnTick(m_contacts) follows the fold into m_frameContacts directly, with no condition between: every tick feeds it");
+    size_t calls = 0;
+    for (size_t at = source.find("m_debugContacts.OnTick("); at != std::string::npos; at = source.find("m_debugContacts.OnTick(", at + 1)) ++calls;
+    CHECK_EQ(static_cast<int>(calls), 1);
+}
+
 void testASceneAtThirtyHertzReportsAContactOnEveryTick() {
     // The premise of the 30 Hz smoke in tools/check.sh validation: tests/smoke/debugdraw_30hz.scene, stepped as the app steps
     // it (two physics substeps of 1/60 to a 1/30 tick, the tick's contacts the substeps' together), has a contact on EVERY
@@ -1078,6 +1457,62 @@ void testAHeightfieldStaysUnderItsLineBudgetAndTheBufferKeepsWholeShapes() {
               "the ceiling held, and the overlay holds whole boxes");
 }
 
+void testAHullAndAHeightfieldAreKeptWholeOrDroppedWholeAtTheCeiling() {
+    // A hull and a heightfield are a hundred lines or a few thousand, each one AddLine call, and the buffer only knows about lines:
+    // a collider that does not fit used to be cut off part-way (the first lines that did, a wireframe with the rest missing),
+    // counted in the dropped total but drawn as if it were the collider. The emitter now asks for the room for ALL of a
+    // collider's lines first, and when there is not enough the whole of it is refused and counted.
+    entt::registry registry;
+    const entt::entity hull = addTransformed(registry, glm::vec3(0.0f));
+    registry.emplace<ConvexHullColliderComponent>(hull).sourcePrimitive = "Cube";
+    const entt::entity field = addTransformed(registry, glm::vec3(20.0f, 0.0f, 0.0f));
+    HeightfieldColliderComponent& terrain = registry.emplace<HeightfieldColliderComponent>(field);
+    terrain.width = 33;
+    terrain.depth = 33;
+    TransformSystem::UpdateWorldTransforms(registry);
+
+    // `room` lines left under the ceiling, in the depth-tested list.
+    const auto crowdedTo = [](size_t room) {
+        WorldShapes crowded;
+        while (crowded.Vertices().size() + 2 * room + 2 <= WorldShapes::kMaxVertices) {
+            crowded.AddLine(glm::vec3(0.0f), glm::vec3(1.0f), glm::vec4(1.0f));
+        }
+        return crowded;
+    };
+    for (const entt::entity collider : {hull, field}) {
+        const std::string what = collider == hull ? "a hull" : "a heightfield";
+        // What it takes: the same scene with only this collider's entity drawn, into an empty buffer.
+        entt::registry alone;
+        const entt::entity copy = addTransformed(alone, registry.get<TransformComponent>(collider).position);
+        if (collider == hull) {
+            alone.emplace<ConvexHullColliderComponent>(copy).sourcePrimitive = "Cube";
+        } else {
+            alone.emplace<HeightfieldColliderComponent>(copy) = registry.get<HeightfieldColliderComponent>(collider);
+        }
+        TransformSystem::UpdateWorldTransforms(alone);
+        WorldShapes empty;
+        const size_t lines = DebugDraw::Emit(alone, empty, collidersOnly(), nullptr).colliderLines;
+        CHECK_MSG(lines >= 12, what + " is drawn in " + std::to_string(lines) + " lines");
+
+        // Room for all but one of its lines: drawn whole or not at all, and the refusal is counted as its whole vertices.
+        WorldShapes tight = crowdedTo(lines - 1);
+        const size_t before = tight.Vertices().size();
+        const DebugDrawStats refused = DebugDraw::Emit(alone, tight, collidersOnly(), nullptr);
+        CHECK_MSG(refused.colliderLines == 0 && tight.OverlayVertices().empty() && tight.Vertices().size() == before,
+                  what + " with room for all but one line draws none of itself: " + std::to_string(refused.colliderLines) + " lines, " +
+                      std::to_string(tight.OverlayVertices().size()) + " overlay vertices");
+        CHECK_MSG(refused.droppedVertices == 2 * lines, what + " is counted as the whole of what was refused: " +
+                                                            std::to_string(refused.droppedVertices) + " against " + std::to_string(2 * lines));
+
+        // Room for exactly all of it: drawn, nothing refused.
+        WorldShapes exact = crowdedTo(lines);
+        const DebugDrawStats fits = DebugDraw::Emit(alone, exact, collidersOnly(), nullptr);
+        CHECK_MSG(fits.colliderLines == lines && fits.droppedVertices == 0 && exact.OverlayVertices().size() == 2 * lines,
+                  what + " with room for exactly its lines is drawn whole and nothing is counted: " + std::to_string(fits.colliderLines) + " lines, " +
+                      std::to_string(fits.droppedVertices) + " dropped");
+    }
+}
+
 void testDrawingNeverMovesTheSimulation() {
     // 120 steps of a scene with the emitter running after every step give the SAME state hash and the same bits as the run
     // without it. It only reads the registry; this is the test that says so for the solver, the caches and the hash.
@@ -1140,6 +1575,36 @@ void testDrawingNeverMovesTheSimulation() {
     CHECK_MSG(hashWith != 0 && bitsWith != 1469598103934665603ull, "and the scene was a real one that moved");
 }
 
+void testTheGroundPlaneHasNoEntityAndIsNotDrawn() {
+    // PhysicsSettings::hasGroundPlane is a solver collider with no entity (and no Contact: the plane is resolved against a body's
+    // bounds directly), so the view has nothing to draw it from. A KNOWN LIMIT written in DebugDraw.hpp, ARCHITECTURE section 7n
+    // and the ledger; this pins that those words are still true, so drawing the plane is a decision that edits them and this.
+    entt::registry registry;
+    PhysicsSettings settings;
+    settings.hasGroundPlane = true;
+    settings.groundPlaneY = 0.0f;
+    registry.ctx().insert_or_assign<PhysicsSettings>(std::move(settings));
+    const entt::entity ball = addTransformed(registry, glm::vec3(0.0f, 0.5f, 0.0f));
+    registry.emplace<RigidBodyComponent>(ball).mass = 1.0f;
+    registry.emplace<SphereColliderComponent>(ball).radius = 0.5f;
+    TransformSystem::UpdateWorldTransforms(registry);
+
+    std::vector<PhysicsSystem::Contact> contacts;
+    PhysicsSystem::Update(registry, 1.0f / 60.0f, &contacts);
+    CHECK_MSG(contacts.empty(), "a ball resting on the ground plane reports no contact: the plane is not a body");
+
+    DebugDrawSettings all;
+    all.colliders = all.joints = all.contacts = true;
+    WorldShapes shapes;
+    TransformSystem::UpdateWorldTransforms(registry);
+    const DebugDrawStats stats = DebugDraw::Emit(registry, shapes, all, &contacts);
+    CHECK_MSG(stats.colliderLines > 0 && stats.contactLines == 0, "the ball is outlined and nothing is drawn for the plane or a contact with it: " +
+                                                                         std::to_string(stats.colliderLines) + " collider lines");
+    const std::vector<glm::vec3> drawn = pointsOf(shapes);
+    CHECK_MSG(std::all_of(drawn.begin(), drawn.end(), [](const glm::vec3& p) { return std::fabs(p.x) <= 0.51f && std::fabs(p.z) <= 0.51f; }),
+              "every line is within the ball: nothing is drawn out to the plane's extent");
+}
+
 void testAnEntityWithoutAWorldMatrixIsSkippedAndNothingIsWritten() {
     // Edit mode before the first transform pass, a scene mid-load: no WorldTransformComponent, so no collider to place. Skipped
     // without a throw, and the emitter adds nothing to the registry.
@@ -1198,21 +1663,26 @@ static void runTests() {
     testASphereIsDrawnAtTheLargestScaleAndACapsuleAtItsOwnAxis();
     testAHullIsDrawnWhereTheSolverCollidesWithIt();
     testAHeightfieldIsDrawnWithOneUniformScale();
-    testAFlatHeightfieldProbeLandsOnTheDrawnSurface();
+    testAHeightfieldIsHeldToTheSolverInExtentAndInHeight();
     testOnlyTheColliderThatCollidesIsDrawn();
     testTheClassColoursAndThePass();
     testJointAnchorsAreWhereTheSolverHoldsThem();
     testAHingeIsDrawnWithItsAxisItsLimitsAndWhereItIsNow();
+    testABodyToBodyHingeIsDrawnWhereTheSolverHoldsIt();
     testAJointIsColouredByItsStateAndATornJointStillDraws();
     testADistanceJointIsColouredByItsStrain();
     testAContactIsAnArrowFromInsideTheOverlapAlongTheNormal();
+    testAContactIsDrawnFromTheCentreOfTheOverlapForEveryKindOfCollider();
     testATriggerContactUsesTheTriggerColour();
     testAContactWhosePartnerIsGoneDrawsNothingAndThrowsNothing();
     testTheHeldListIsTheLastTicksAndIsClearedWhereTheWorldIsGone();
+    testTheAppFeedsTheHeldListOnEveryTickWhateverTheSwitchSays();
     testASceneAtThirtyHertzReportsAContactOnEveryTick();
     testOffDrawsNothingAndOnDrawsExactlyWhatItReports();
     testAHeightfieldStaysUnderItsLineBudgetAndTheBufferKeepsWholeShapes();
+    testAHullAndAHeightfieldAreKeptWholeOrDroppedWholeAtTheCeiling();
     testDrawingNeverMovesTheSimulation();
+    testTheGroundPlaneHasNoEntityAndIsNotDrawn();
     testAnEntityWithoutAWorldMatrixIsSkippedAndNothingIsWritten();
     testTheDebugDrawBlockPrintsMedianWorstAndTheFramesWithContacts();
 }
