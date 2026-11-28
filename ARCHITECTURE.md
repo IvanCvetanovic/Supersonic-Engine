@@ -1400,6 +1400,9 @@ It runs only while playing — or for one frame when the editor single-steps —
 not at all while the time-travel debugger is rewinding, since rewinding restores
 recorded positions and velocities that the solver would immediately argue with.
 
+What it collides with can be looked at: `--debug-draw` and the editor's View menu draw
+every collider's shape, joint anchors and limits and the last tick's contacts (7n).
+
 ### 7a. The fixed step
 
 `SupersonicApp::Run` accumulates the frame delta and drains it in whole steps:
@@ -2478,6 +2481,55 @@ Listed rather than hidden, in the same spirit as the rest of this document.
   the answer rather than speeding it up. The job system is spent where the work
   is genuinely independent — terrain generation, tangent bases, particle
   integration.
+
+### 7n. Seeing the physics world: the debug view
+
+Nothing showed what the solver was colliding with. A crate that would not fall, a hinge that would not swing and a trigger that
+never fired were all "the physics is wrong", and the shape, and where it was, had to be inferred from motion. `core/DebugDraw`
+draws it, into the world-space shape buffer (`core/WorldShapes.hpp`) once a frame, just before the renderer consumes it.
+
+**Opt-in, and nowhere the simulation can see.** `--debug-draw colliders,joints,contacts|all`, a `DebugDrawSettings` object in the
+registry's context (the editor's View > Debug Draw menu is bound to it), and nothing else: it is not a component, not a
+`RenderSettings` field (written into scenes: a scene must not be able to ship with debug lines on) and not a `PhysicsSettings`
+field (read by `StateHash`: the hash must not see a view option). The context survives a scene load. The emitter only READS the
+registry, draws no random number and reads no clock, and 120 steps with it running after every one leave the same state hash and
+the same bits as without it (`test_debugdraw`). Off, nothing is drawn, nothing is printed and no list is copied.
+
+**Two lists, one pipeline family.** `WorldShapes` keeps a depth-tested list (what it always was) and an OVERLAY list, drawn after
+it by a second pipeline with the depth test off. A collider outline is wanted exactly where geometry hides it, inside an opaque
+mesh or tile or at the depth of the surface it is the shape of, so the view draws into the overlay by default
+(`DebugDrawSettings::throughGeometry`). A blended 2D quad writes no depth, so a depth-tested line is not hidden by one and the
+overlay is not needed for the games' blended art; `test_gpupass` holds both cases. Both pipelines come from ONE function,
+`WorldShapePipelineOptions`, with the scene-set choice the device made, because both bind the same scene descriptor set and a
+pipeline's layout includes it: an overlay built without the compact scene set on a device that chose it would be a layout the
+renderer refuses. The two lists share the one `kMaxVertices` ceiling, so the one buffer holds both (the overlay after the
+depth-tested list, `VulkanBuffer::UploadData` with an offset), and a shape is dropped whole.
+
+**The picture is held to the solver, not to the component.** The emitter repeats the solver's placement rules (which collider an
+entity collides as when it carries several; which columns of the world matrix are axes; the collider's `center` going through the
+whole matrix; a sphere taking the LONGEST scale; a capsule's radius from the larger lateral scale and its length along the rotated Y
+column; a hull at the world origin; a heightfield with ONE uniform scale and the normalised columns as axes) rather than sharing a
+function with the solver, because sharing means editing the solver's hot gather and a bit change there is not worth a debug aid.
+The price is that a later change to those rules makes the picture lie, and the guard is `test_debugdraw`, which asks the solver
+itself: a probe 0.01 outside each drawn face touches nothing in one real `PhysicsSystem::Update`, and one 0.01 inside does, for a
+rotated, scaled, parented, offset box, a sphere, two capsules, a hull and a heightfield. Colliders are drawn where the frame SHOWS
+the body (the interpolated pose, through `WorldTransformComponent`, after the frame's second transform pass), which between two
+ticks of a display faster than the tick is not the pose the solver last used.
+
+**Contacts: the held list.** The app's per-frame contact list is cleared at the top of every simulating frame and refilled once per
+tick, so on a frame that runs no tick it is empty, and a view drawn from it blinks. The view keeps its own copy
+(`DebugContactMemory`): REPLACED at the end of every tick (so it holds that whole tick's contacts, earlier physics substeps
+included), kept while paused, cleared when the editor stops and when a scene load succeeds. The held list names entities a script
+or the editor may have destroyed since the tick, so a contact whose partner is gone, or whose handle was recycled, draws nothing
+and the others still do. `PhysicsSystem::Contact` has no point yet (the solver has one at the moment it pushes the contact), so a
+contact is drawn at the centre of the intersection of the two colliders' world bounding boxes, behind one function
+(`DebugDraw::ContactPoint`) that the exact point replaces in one place; it is right for a ball on a floor and approximate on a tilted
+surface. `tests/smoke/debugdraw_30hz.scene` (a 30 Hz scene with a trigger overlap on every tick, drawn at 60 frames a second)
+and `tools/check.sh validation` hold that the app draws contact lines on the frames between ticks.
+
+Two defects found on the way: `WorldShapes::Clear()` never reset `DroppedVertices()`, and the editor's `Contacts: N` kept the last
+Play frame's number after Stop. The script plugin ABI's debug block (shapes drawn from a script, into a tick layer the app owns and
+appends to the frame) is designed and not built: it waits for the ABI minor that carries it.
 
 ### 8. Concurrency
 

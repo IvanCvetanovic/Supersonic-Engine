@@ -321,6 +321,23 @@ reaches a shipped phone's instance creation, and it is on whenever the validatio
 validated run labels every pass. The layers flag an end with no begin and do not call a region left open an error, so that the
 regions nest is counted by `test_gpupass`, not by a validated run. Neither changes a pixel.
 
+```bash
+# The physics world, drawn over the picture: every collider's shape, joint anchors and hinge limits, the last tick's contacts.
+./build/Debug/SupersonicEngine.exe --hidden --frames 120 --fixed-step --scene assets/scenes/MainScene.scene \
+    --debug-draw colliders,joints,contacts --screenshot shot.png
+```
+
+`--debug-draw <list>` takes `colliders`, `joints` and `contacts` in a comma list, or `all` (repeated, the lists add up; an empty or unknown
+word is refused with the flag's name). Each is a switch of `DebugDrawSettings` (`core/DebugDraw.hpp`), which lives in the registry's context
+and is bound to the editor's View > Debug Draw menu: a view option, in no scene and in no hash. Colliders are drawn by what the solver collides
+as (the colour is the class: level geometry, awake, asleep, kinematic, trigger, joint, contact; the owner chooses the palette) and by default
+THROUGH geometry, in a list drawn with the depth test off, so an outline shows inside the opaque mesh it belongs to; a contact is an arrow
+along its normal from about the middle of where the two colliders' bounds overlap (approximate until the solver reports the point). A
+`--frames` run with any switch on prints a `[DebugDraw]` block after the others, rows for the classes that were on ("Collider lines: median
+(worst N)") and, with contacts, `Frames with contact lines: N of M`; with none on, nothing is printed and nothing is drawn. `tests/smoke/debugdraw_30hz.scene`
+(a tick every other frame at 60 frames a second, a trigger overlap on every tick) is the run that shows the contact view does not blink on the frames
+between ticks, and `tools/check.sh validation` requires N of at least M minus 2 on it.
+
 `--hidden` is for a capture on a desk somebody is using. Nothing in it shows,
 focuses or resizes the window: the manifest's `Fullscreen` key and its fitted
 window are skipped, every `WindowControl` request a game makes is dropped (a
@@ -460,7 +477,12 @@ suites labelled `device`) with `-DSUPERSONIC_ENABLE_VALIDATION=ON` and runs, und
    the clean-exit line, which means the layers loaded, no capture label ended without
    a begin and every timestamp query was reset before it was written (that every label
    region nests is not something the layers check: `test_gpupass` counts it), and a
-   `[Gpu]` block with a row for each of the six zones.
+   `[Gpu]` block with a row for each of the six zones. And the physics debug view (S22a), plain and with
+   synchronization validation: `MainScene` with `--debug-draw all` must print the clean-exit line and a
+   `[DebugDraw]` block with collider lines, the two pictures must be byte for byte equal, and **the control**,
+   the same scene without the flag, must write a DIFFERENT picture (a flag that drew nothing would pass the
+   rest); then `tests/smoke/debugdraw_30hz.scene` with `--debug-draw contacts` must show contact lines on at
+   least 118 of 120 frames.
 3. **The controls**, which are the point: the same `test_device` from the `AUTO`
    Release tree with `SUPERSONIC_REQUIRE_VALIDATION=1` must FAIL saying the layers
    did not load, and `verify-frames.sh --require-validation` against that tree's

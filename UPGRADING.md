@@ -92,48 +92,81 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
-### The physics debug view, part one: WorldShapes gets six primitives and an overlay list, `Clear()` resets the drop count, and the shape pipelines come from one function    (this change)    28 November 2026
-Level:      Compile (additive: new members, one trailing field, one new function, one overload), Behaviour (one correction: `WorldShapes::Clear()` now also zeroes `DroppedVertices()`)
-Changed:    The first slice of S22a, a view of what the solver collides with. `WorldShapes` (the immediate-mode world-space line buffer) gains
-            `AddSphere`, `AddCapsule`, `AddOrientedBox`, `AddArc`, `AddArrow` and `AddCross`, and a second list. Every `Add*` takes a last
-            parameter `WorldShapePass pass = WorldShapePass::DepthTested`; `WorldShapePass::Overlay` puts the shape in an OVERLAY list that the
-            renderer draws after the depth-tested one with the depth test off (same two shader blobs, same blend, a second pipeline), for a
-            line that has to show where geometry would hide it (an outline inside the opaque mesh it belongs to, or at the depth of the surface it
-            is the shape of). `Vertices()` is still the depth-tested list, so every reader of it is unchanged; `OverlayVertices()` is new;
-            `Empty()` and `LineCount()` cover both; both lists share the ONE ceiling `kMaxVertices` (the renderer's one vertex buffer is
-            sized for it and holds the depth-tested list from byte 0 and the overlay list after it), and a shape is still dropped whole.
-            `WorldShapes::Append(other)` adds another buffer's two lists, each all or nothing against the ceiling. THE CORRECTION: `DroppedVertices()`
-            is documented as "since the last Clear" and `Clear()` never reset it, so a frame that overflowed once reported the loss for the rest
-            of the run; it is zero after `Clear()` now. In the renderer, `VulkanPipelineOptions` gains a trailing `bool depthTest{true}` (every
-            pipeline there is keeps testing depth; only the overlay list's turns it off), `WorldShapePipelineOptions(depthTest, compactSceneSet,
-            samples, cache)` builds the options of BOTH shape pipelines (the inline block in `VulkanRenderer.cpp` is gone, so the two cannot differ
-            in anything but the depth test, and the compact scene set the device chose reaches both), and `VulkanBuffer::UploadData(data, size,
-            offset)` is an overload that writes and flushes a range inside the buffer and refuses (throws, writes nothing) one that is not,
-            including a size that would wrap `offset + size`; `UploadData(data, size)` is unchanged. No shader, no `.spv`, nothing in the state
-            hash or a replay. Nothing is drawn differently until a caller asks for the overlay list: the renderer draws an empty overlay list
-            as nothing.
-Affects:    Penumbra (clone d4725ea, engine pin 1a05128) and Magic Portals (clone a010145, engine pin 1fc77be): not used. Searched each clone,
-            outside `engine/`, in `game/`, `tests/`, `tools/` and `CMakeLists.txt` for `WorldShapes`, `WorldShapePass`, `NavSystem`,
-            `DroppedVertices`, `VulkanPipelineOptions`, `VulkanPipeline::Options`, `UploadData`, `world_shape`, `DebugDraw` and `ScriptPluginApi`:
-            0 files each, so neither draws a world shape, reads the drop count, builds a pipeline or uploads to a `VulkanBuffer`. (Magic Portals'
-            `game/spike/main.cpp` names `PhysicsSystem::Contact`, which this change does not touch.) Neither game's pictures move: the depth-tested
-            pipeline is built from the options the inline block used to set, field for field (`test_debugdraw` holds it), and no game fills the
-            overlay list.
-To do:      Nothing. To draw a world shape that must show through geometry, pass `WorldShapePass::Overlay` as the last argument; a call written
-            without it means what it meant. A game that read `Vertices()` to learn whether anything was queued should read `Empty()` (it covers
-            both lists). A game that named `VulkanPipelineOptions` positionally keeps compiling: the new field is last.
-Fallout:    None expected. No engine hash, replay or picture moves. Engine suites that moved: `test_worldshapes` (nine new cases, one of which,
-            `testClearAlsoResetsTheDropCount`, fails on the old code), `test_debugdraw` (new, 72 suites), `test_gpupass` (one new case: a line
-            behind a quad), `test_device` (one: the offset upload).
+### The physics debug view: `--debug-draw`, `DebugDraw`, an overlay list and six primitives in `WorldShapes`, an offset `UploadData`, and two small corrections    (this change)    28 November 2026
+Level:      Compile (additive: new headers, new members, one trailing field, one new function, one overload, one new launch flag), Behaviour (one new stdout
+            block under the flag only; two small corrections: `WorldShapes::Clear()` now also zeroes `DroppedVertices()`, and the editor's `Contacts: N` no
+            longer keeps the last Play frame's number after Stop). With the flag off nothing a game draws, prints or hashes changes.
+Changed:    S22a: the physics world, made visible, opt-in. `--debug-draw colliders,joints,contacts|all` (a comma list; repeated, the lists add up; an empty or unknown
+            word is refused with the flag's name), a `DebugDrawSettings` object in the registry's context (the editor's View > Debug Draw menu is bound to it), and
+            `core/DebugDraw.hpp`: `DebugDraw::Emit` writes into the `WorldShapes` the app already publishes, once a frame after the frame's second transform pass and just
+            before the renderer consumes it. Colliders are drawn as the solver collides with them (the solver's own precedence when an entity carries several, its axes,
+            its offsets, a sphere's longest scale, a capsule's rotated axis, a hull at the world origin, a heightfield with ONE uniform scale), coloured by class (level
+            geometry, awake, asleep, kinematic, trigger; the palette is a first one for the owner to choose); joints show both anchors (the far end at `connectedAnchor`
+            for a joint to the world), a Distance joint's rod coloured by strain, a hinge's axis, limit arc and its current angle (`Joints::HingeAngle`), a broken joint red
+            and a disabled one dim; and the last tick's contacts are arrows along their normals (the point is the middle of where the two colliders' bounds overlap until
+            the solver reports one: approximate on a tilted surface). They are in the OVERLAY list by default (`DebugDrawSettings::throughGeometry`), so an outline
+            shows inside an opaque mesh. Nothing is a component, a scene field, a `PhysicsSettings` field or part of the state hash or a replay, and 120 steps with the
+            emitter running after each leave the same hash and the same bits as without it. A `--frames` run with a switch on prints a `[DebugDraw]` block after the
+            others (median and worst lines per class that was on, and with contacts `Frames with contact lines: N of M`); with none on it prints nothing.
+            WorldShapes: `AddSphere`, `AddCapsule`, `AddOrientedBox`, `AddArc`, `AddArrow`, `AddCross`; every `Add*` takes a last parameter `WorldShapePass pass =
+            WorldShapePass::DepthTested`, and `Overlay` puts the shape in a second list the renderer draws after the depth-tested one with the depth test off (same two
+            shader blobs, same blend, a second pipeline); `OverlayVertices()` is new, `Vertices()` is still the depth-tested list, `Empty()` and `LineCount()` cover both,
+            both share the ONE ceiling `kMaxVertices` (a shape is still dropped whole), and `Append(other)` adds another buffer's lists, each all or nothing. In the
+            renderer: `VulkanPipelineOptions` gains a trailing `bool depthTest{true}`, `WorldShapePipelineOptions(depthTest, compactSceneSet, samples, cache)` builds the
+            options of BOTH shape pipelines (the inline block in `VulkanRenderer.cpp` is gone, so the compact scene set the device chose cannot be dropped from one of
+            them), and `VulkanBuffer::UploadData(data, size, offset)` writes and flushes a range inside the buffer and refuses (throws, writes nothing) one that is not,
+            including a size that would wrap `offset + size`. THE CORRECTIONS: `DroppedVertices()` is documented as "since the last Clear" and `Clear()` never reset it, so
+            one overflowing frame reported the loss for the rest of the run; and `m_frameContacts` was never cleared in edit mode, so after Stop the editor kept the last
+            Play frame's contact count (now cleared once Stop has taken effect, so it reads the old number for one more frame). Not built: the script plugin ABI's debug block
+            (shapes drawn from a script into a tick layer the app owns); it waits for the ABI minor that carries it, which the header lists under "later still, in no wave".
+Affects:    Penumbra (clone d4725ea, engine pin 1a05128) and Magic Portals (clone a010145, engine pin 1fc77be). Neither uses anything this changes: searched each clone,
+            outside `engine/`, in `game/`, `tests/`, `tools/` and `CMakeLists.txt` for `WorldShapes`, `WorldShapePass`, `NavSystem`, `DroppedVertices`, `VulkanPipelineOptions`,
+            `VulkanPipeline::Options`, `UploadData`, `world_shape`, `DebugDraw`, `debug-draw` and `ScriptPluginApi`: 0 files each. Neither has a launch flag, a manifest key or a
+            stdout parser by those names (`[Counts]`, `[Sim]` and `[DebugDraw]` are not read by either: 0 files). Both forward the arguments they do not know to
+            `LaunchOptions::Parse` (Penumbra `game/main.cpp:675-677`, Magic Portals `game/main.cpp:820`), so the flag reaches the engine in both with no change to either, and both
+            print `LaunchOptions::Usage()` for `--help` (one more line). MAGIC PORTALS is the game that benefits: it builds hull colliders from prism files
+            (`game/sim/Prism.hpp`, `ConvexHullCache`), hinge joints (`game/sim/Hinge.cpp:246-260`, `JointComponent`), steps them with `PhysicsSystem::Update` and asks
+            `OverlapSphere` and `Raycast` questions, so `--debug-draw colliders,joints` shows the shapes its seesaws, crates and sensors run on. PENUMBRA has no solver bodies at all
+            (its collision is its own emulation: `RigidBodyComponent` and `BoxColliderComponent` match no file), so the collider, joint and contact views draw nothing for it; the
+            new primitives and the overlay list are there if it wants to draw its own boxes. With the flag off no picture, `StateHash`, replay or stdout line of either moves.
+            Neither game's pictures move either way for the pipelines: the depth-tested pipeline is built from the options the inline block set, field for field
+            (`test_debugdraw`).
+To do:      Nothing. To use it: `--debug-draw colliders,joints,contacts` (or `all`), or set fields of `registry.ctx().get<Supersonic::DebugDrawSettings>()` from a layer
+            (a game that hides its own dev flags behind a build switch, as Magic Portals does, can filter this one the same way). To draw a world shape of a game's own that must
+            show through geometry, pass `WorldShapePass::Overlay` as the last argument. A game that read `WorldShapes::Vertices()` to learn whether anything was queued should read
+            `Empty()`, which covers both lists. A game that named `VulkanPipelineOptions` positionally keeps compiling: the new field is last. Lines are one pixel wide (the device
+            enables only the features the engine asks for, and wide lines are not among them).
+Fallout:    None expected, with the flag off: no draw call, pixel, `StateHash` value, replay or stdout line changes (checked by `tools/fixtures.py diff` of the engine before this change
+            against the engine after it on all eleven fixtures, and the pictures of `AllPasses` and `MainScene`, which are two of the eleven). Engine suites that moved: `test_worldshapes`
+            (nine new cases, one of which, `testClearAlsoResetsTheDropCount`, fails on the old code), `test_debugdraw` (new: 72 suites), `test_gpupass` (one new case: a line behind a quad),
+            `test_device` (one: the offset upload), `test_launchoptions` (one: the flag). Neither game reads `WorldShapes::DroppedVertices` or the editor's contact count.
 Migrator:   none
-Switch:     Do not pass `WorldShapePass::Overlay`; the default is the old behaviour.
-Verified:   Cloud (GCC 13.3, Release, WERROR, lavapipe under Xvfb): every target builds with no warning; each new case failed or did not compile
-            before the change (`test_worldshapes` had no `AddSphere`, and the drop count read 262144 after `Clear()`; `test_debugdraw`, `test_gpupass`
-            and `test_device` did not compile against the base commit's `src/`); the four suites pass (`test_worldshapes` 977 checks, `test_debugdraw`
-            70, `test_gpupass` 453 against 446, `test_device` 87 against 75) and each was shown to fail under a mutation: an overlay pipeline that
-            keeps the depth test fails the pixel case ("0 green pixels in the band" where at least 24 are expected) and the parity case, a shared
-            ceiling that ignores the overlay list, a capsule side one radius short and an arc one step short fail `test_worldshapes`. Not run: a
-            real GPU, MSVC, a phone, the games' suites.
+Switch:     Do not pass the flag and leave `DebugDrawSettings` at its defaults (all off): that is the old behaviour. `WorldShapePass::DepthTested` is the default of every `Add*`.
+Verified:   Cloud (GCC 13.3, Release, WERROR, lavapipe under Xvfb, JOBS=2): every target builds with no warning, and all 73 ctest entries (72 suites and
+            `test_reporttext`) pass with `SUPERSONIC_REQUIRE_DEVICE=1`. Each new case failed or did not compile before the change: `test_worldshapes` read 262144
+            dropped vertices after `Clear()` and had none of the primitives, `test_debugdraw` had no `WorldShapePipelineOptions`, `depthTest` or `core/DebugDraw.hpp`,
+            `test_gpupass` and `test_device` did not compile against the base commit's `src/`, `test_launchoptions` had no `debugDrawColliders`. Check counts:
+            `test_worldshapes` 978, `test_debugdraw` 277, `test_launchoptions` 265, `test_gpupass` 453 against 446 (454 with the layers loaded,
+            452 under the compact scene set), `test_device` 87 against 75 (86 with the layers loaded). Mutation-checked: the emitter placing a box without its `center`
+            or the scale of its columns, a sphere from the first column, a capsule radius from one lateral scale, a capsule axis fixed to world Y, a hull without the
+            world matrix, a heightfield with a per-axis scale, two colliders both drawn, a hinge arc from the wrong end, a flipped spoke, an unscaled joint anchor, a
+            backwards arrow, an unreported drop, an ignored line budget, a held list that appends or never clears each fail the suite that pins them; an overlay
+            pipeline that keeps the depth test fails the pixel case ("0 green pixels in the band") and the parity case; an overlay built without the device's scene-set
+            choice fails the source guard and, under `SUPERSONIC_TEST_COMPACT_SCENE=1`, the renderer's own check inside `test_gpupass` ("the world shape overlay pipeline
+            was built with the full scene set and the device chose the compact one"); a view that draws from the frame's contact list rather than the held one shows
+            contact lines on 60 of 120 frames of the 30 Hz scene where at least 118 are required. `tools/check.sh validation` exits 0: both device suites with the layers
+            loaded in every setting (0 errors, plain, `VK_LAYER_VALIDATE_SYNC=1`, Vulkan 1.0, compact), the engine with `--debug-draw all` on `MainScene` plain and with
+            synchronization validation (the clean-exit line, 108 collider lines, the same picture twice and a different one from the run without the flag) and the 30 Hz
+            scene (119 of 120 frames with contact lines), and the controls held; `verify-frames.sh --require-validation --engine-arg --debug-draw --engine-arg all` on
+            `AllPasses` passes; a hull-heavy scene (240 hull colliders and a floor, 2892 lines, 1160 contact lines a frame) runs clean under the layers with
+            synchronization validation. Pictures with the flag off: `tools/fixtures.py diff` of the engine before this change (`7e72729`) against the engine after it
+            reports `11 of 11 fixtures identical`. Determinism: the replay round trip on `MainScene` reproduces 180 of 180 ticks with checkpoints
+            `4b4f6070b2b09b25 d6a63d7ced40b341 a2a03d74d31e2069 146038be260a03e0` (unmoved) and catches a corrupted checkpoint at tick 180; a recording made with
+            `--debug-draw all` replays 180 of 180 with the flag and without it; `test_determinism` holds its pins unedited (186 checks); `physics_bench` checksums
+            `d4249878ec95c880 cbcced82187a528c 1742f35dae6322aa` equal before and after. `test_worldshapes`, `test_debugdraw`, `test_launchoptions`, `test_determinism`,
+            `test_physics`, `test_joints`, `test_speed` and `test_gameruntime` pass under ASan and UBSan with nothing reported, and `test_device` and `test_gpupass` report
+            only Mesa's 112 bytes in 2 allocations that the unmodified base commit shows too. No committed `.spv` changed. Not run: a real GPU, MSVC, a phone, the games'
+            suites, anything with eyes (the palette and the look of the picture), the script ABI block (not built).
 
 ### GPU pass timers and capture labels, both opt-in: `GameManifest::gpuTimers` and `debugLabels`, `--gpu-timers` and `--debug-labels`, a `[Gpu]` block, a `, gpu` segment in the perf line    d62d6bc    28 November 2026
 Level:      Behaviour (additive: nothing changes unless asked), Compile (additive: new members, new headers, one defaulted constructor parameter)

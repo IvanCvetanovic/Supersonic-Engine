@@ -23,8 +23,9 @@
 #   tools/check.sh frames         render a scene twice: the same picture, and a later frame differs
 #   tools/check.sh device         the suites that need a Vulkan device (ctest -L device), and again with the capture labels asked for
 #   tools/check.sh validation     the same suites and a rendered scene with the validation layers ON and
-#                                 PROVEN loaded (and synchronization validation proven on), and controls that
-#                                 must fail
+#                                 PROVEN loaded (and synchronization validation proven on), the physics debug view
+#                                 (--debug-draw all on MainScene, a control that its picture differs from the run without
+#                                 the flag, and the 30 Hz zero-tick scene) and controls that must fail
 #   tools/check.sh fixtures       the fixture scenes (tests/fixtures/) rendered twice each, in the validation tree
 #                                 with the layers PROVEN loaded, against this device's recorded md5s
 #                                 (tools/fixtures.py): no baseline for the device is NOT CHECKED, never a pass
@@ -599,6 +600,11 @@ check_validation() {
     bash tools/verify-frames.sh --require-validation --engine-arg --compact-scene --exe "$tree/SupersonicEngine"
     echo "-- tools/verify-frames.sh --require-validation, with VK_LAYER_VALIDATE_SYNC=1"
     VK_LAYER_VALIDATE_SYNC=1 bash tools/verify-frames.sh --require-validation --exe "$tree/SupersonicEngine"
+    # AllPasses with the physics debug view on (S22a): two runs write the same picture and the same counts, a later frame is a
+    # different picture, and every run says the layers were on. Its colliders are drawn, so this is the repeatability of a frame that
+    # has the overlay list in it; the engine runs further down prove that the flag changes the picture.
+    echo "-- tools/verify-frames.sh --require-validation --engine-arg --debug-draw --engine-arg all"
+    bash tools/verify-frames.sh --require-validation --engine-arg --debug-draw --engine-arg all --exe "$tree/SupersonicEngine"
 
     # The GPU pass timers and the capture labels (S28), on, under the layers: no label end may come without its begin (the
     # layers call that an ERROR; they do NOT call a region left open one, so that every region nests is counted by test_gpupass,
@@ -625,6 +631,67 @@ check_validation() {
             fi
         done
     done
+
+    # The physics debug view (S22a), on, under the layers: its second shape pipeline (the depth test off, from the same options
+    # function) and the two-list vertex upload are GPU work, so the layers watch them, plain and with synchronization validation.
+    # MainScene has bodies, so there is something to draw. Each run must say the layers were on, print a [DebugDraw] block whose
+    # collider rows are not zero (a view that drew nothing is not a view), and the two runs must write the same picture. The CONTROL
+    # is the same scene without the flag, whose picture must DIFFER: a flag that changed nothing would pass everything else.
+    local dd_dir dd_setting dd_out dd_suffix dd_collider
+    dd_dir=$(mktemp -d "${TMPDIR:-/tmp}/supersonic-debugdraw.XXXXXX")
+    for dd_setting in "" VK_LAYER_VALIDATE_SYNC=1; do
+        dd_suffix="${dd_setting:+sync}"; dd_suffix="${dd_suffix:-plain}"
+        echo "-- the engine with --debug-draw all under the layers${dd_setting:+, with $dd_setting}"
+        dd_out=$(env ${dd_setting:+"$dd_setting"} ${runner[@]+"${runner[@]}"} "$tree/SupersonicEngine" \
+            --hidden --frames 60 --fixed-step --window 640x360 --scene assets/scenes/MainScene.scene \
+            --debug-draw all --screenshot "$dd_dir/on_${dd_suffix}.png" 2>&1) || { echo "$dd_out" | tail -30; fail_msg tools/check.sh "validation: the engine with --debug-draw all exited non-zero"; rm -rf "$dd_dir"; return 1; }
+        if ! grep -qF "[Engine] Clean exit with validation active." <<< "$dd_out"; then
+            echo "$dd_out" | tail -20
+            fail_msg tools/check.sh "validation: the run with --debug-draw all did not print the clean-exit line (layers off, or an error)"
+            rm -rf "$dd_dir"; return 1
+        fi
+        dd_collider=$(sed -n 's/^  Collider lines: \([0-9][0-9]*\) (worst .*/\1/p' <<< "$dd_out")
+        if [ -z "$dd_collider" ] || [ "$dd_collider" -le 0 ]; then
+            echo "$dd_out" | grep -A6 '^\[DebugDraw\]' || echo "(no [DebugDraw] block)"
+            fail_msg tools/check.sh "validation: --debug-draw all drew no collider lines on MainScene"
+            rm -rf "$dd_dir"; return 1
+        fi
+    done
+    if ! cmp -s "$dd_dir/on_plain.png" "$dd_dir/on_sync.png"; then
+        fail_msg tools/check.sh "validation: --debug-draw all wrote two different pictures (plain and with synchronization validation)"
+        rm -rf "$dd_dir"; return 1
+    fi
+    ${runner[@]+"${runner[@]}"} "$tree/SupersonicEngine" --hidden --frames 60 --fixed-step --window 640x360 \
+        --scene assets/scenes/MainScene.scene --screenshot "$dd_dir/off.png" > /dev/null 2>&1 \
+        || { fail_msg tools/check.sh "validation: the control run without --debug-draw exited non-zero"; rm -rf "$dd_dir"; return 1; }
+    if cmp -s "$dd_dir/on_plain.png" "$dd_dir/off.png"; then
+        fail_msg tools/check.sh "validation: CONTROL BROKEN: the picture with --debug-draw all is the picture without it, so the flag drew nothing and the runs above prove nothing"
+        rm -rf "$dd_dir"; return 1
+    fi
+    echo "     the same picture twice, a different one from the run without the flag"
+
+    # A frame that runs no tick has an empty contact list, so a contact view drawn from it would blink. The 30 Hz scene
+    # (tests/smoke/debugdraw_30hz.scene: a tick every other frame at 60 frames a second, a trigger overlap on every tick) must
+    # show contact lines on nearly every frame: all of them but the first, when no tick has run yet. test_debugdraw checks that
+    # the scene has a contact on every tick; this checks that the app draws them on the frames between.
+    local smoke_out smoke_with smoke_of
+    echo "-- the 30 Hz scene with --debug-draw contacts: contact lines on the frames that run no tick"
+    smoke_out=$(${runner[@]+"${runner[@]}"} "$tree/SupersonicEngine" --hidden --frames 120 --fixed-step --window 640x360 \
+        --scene tests/smoke/debugdraw_30hz.scene --debug-draw contacts 2>&1) \
+        || { echo "$smoke_out" | tail -30; fail_msg tools/check.sh "validation: the 30 Hz debug-draw run exited non-zero"; rm -rf "$dd_dir"; return 1; }
+    rm -rf "$dd_dir"
+    if ! grep -qF "[Engine] Clean exit with validation active." <<< "$smoke_out"; then
+        fail_msg tools/check.sh "validation: the 30 Hz run did not print the clean-exit line"
+        return 1
+    fi
+    smoke_with=$(sed -n 's/^  Frames with contact lines: \([0-9][0-9]*\) of \([0-9][0-9]*\)$/\1/p' <<< "$smoke_out")
+    smoke_of=$(sed -n 's/^  Frames with contact lines: \([0-9][0-9]*\) of \([0-9][0-9]*\)$/\2/p' <<< "$smoke_out")
+    if [ -z "$smoke_with" ] || [ "$smoke_of" != "120" ] || [ "$smoke_with" -lt $((smoke_of - 2)) ]; then
+        echo "$smoke_out" | grep -A6 '^\[DebugDraw\]' || echo "(no [DebugDraw] block)"
+        fail_msg tools/check.sh "validation: the 30 Hz scene drew contact lines on ${smoke_with:-?} of ${smoke_of:-?} frames, wanted at least 118 of 120: the contact view blinks on a frame with no tick"
+        return 1
+    fi
+    echo "     contact lines on ${smoke_with} of ${smoke_of} frames"
 
     # 4. The controls. Everything above passes on a tree whose layers are off if the
     # requirement is not read, so the same things are run against such a tree and must

@@ -134,6 +134,15 @@ struct LaunchOptions {
     // nothing the validation layers do not.
     bool debugLabels = false;
 
+    // --debug-draw <colliders,joints,contacts|all>: draw the physics world over the picture (core/DebugDraw.hpp): the shape every
+    // collider collides as, joint anchors and hinge limits, and the last tick's contacts. A comma list of those three words, or
+    // `all`; given more than once the lists add up. Each is a switch of DebugDrawSettings, which the app puts in the registry's
+    // context from these and which the editor's View menu can change. A --frames run with any on prints a [DebugDraw] block.
+    // Off, nothing is drawn, nothing is printed and no cost is paid.
+    bool debugDrawColliders = false;
+    bool debugDrawJoints = false;
+    bool debugDrawContacts = false;
+
     // Write every tick's input to this file, and a state hash every so often.
     //
     // Empty means record nothing, which is every ordinary run. A recording is

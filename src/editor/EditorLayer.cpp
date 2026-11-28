@@ -1,4 +1,5 @@
 #include "editor/EditorLayer.hpp"
+#include "core/DebugDraw.hpp"
 #include "core/EntityIds.hpp"
 #include "core/AssetDatabase.hpp"
 #include "core/AssetRepointer.hpp"
@@ -597,6 +598,18 @@ void EditorLayer::BuildUI(entt::registry& registry, Window& window) {
                                   "Flying forward is not offered because under a "
                                   "parallel projection it changes nothing you can see.");
             }
+            // What the physics debug view draws (core/DebugDraw.hpp), bound to the registry's context object: a view option,
+            // never part of the scene. Also --debug-draw.
+            if (auto* debugDraw = registry.ctx().find<DebugDrawSettings>()) {
+                if (ImGui::BeginMenu("Debug Draw")) {
+                    ImGui::MenuItem("Colliders", nullptr, &debugDraw->colliders);
+                    ImGui::MenuItem("Joints", nullptr, &debugDraw->joints);
+                    ImGui::MenuItem("Contacts (last tick)", nullptr, &debugDraw->contacts);
+                    ImGui::Separator();
+                    ImGui::MenuItem("Through geometry", nullptr, &debugDraw->throughGeometry);
+                    ImGui::EndMenu();
+                }
+            }
             ImGui::EndMenu();
         }
         if (ImGui::BeginMenu("Layout Presets")) {
@@ -1128,6 +1141,13 @@ void EditorLayer::BuildUI(entt::registry& registry, Window& window) {
                     m_simCounts->sleepingBodies);
         ImGui::Text("Pairs: %u  Contact points: %u  Joints: %u", m_simCounts->broadphasePairs,
                     m_simCounts->contactPoints, m_simCounts->joints);
+    }
+    // What the debug view drew on the PREVIOUS frame: the renderer clears the shapes once it has used them, and this panel is
+    // built before the view is emitted.
+    if (const auto* debugView = registry.ctx().find<DebugDrawSettings>(); debugView != nullptr && debugView->Any()) {
+        if (const auto* drawn = registry.ctx().find<DebugDrawStats>()) {
+            ImGui::Text("%u debug lines, %u dropped", drawn->TotalLines(), drawn->droppedVertices);
+        }
     }
 
     ImGui::Separator();

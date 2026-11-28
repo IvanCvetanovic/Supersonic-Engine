@@ -596,6 +596,17 @@ SupersonicApp::SupersonicApp(const LaunchOptions& options, const GameManifest* m
     // frame. Published as a pointer into a member the app owns, because an
     // immediate buffer must survive a scene load that clears the registry.
     m_registry.ctx().insert_or_assign<WorldShapes*>(&m_worldShapes);
+    // The physics debug view (core/DebugDraw.hpp): what to draw, from the launch flags, and what the last emission drew. In the
+    // context and not in a scene, a RenderSettings or a PhysicsSettings: a scene must not be able to ship with debug lines on,
+    // and the state hash must not see a view option. The context survives a scene load.
+    {
+        DebugDrawSettings debugView;
+        debugView.colliders = m_options.debugDrawColliders;
+        debugView.joints = m_options.debugDrawJoints;
+        debugView.contacts = m_options.debugDrawContacts;
+        m_registry.ctx().insert_or_assign<DebugDrawSettings>(std::move(debugView));
+        m_registry.ctx().insert_or_assign<DebugDrawStats>(DebugDrawStats{});
+    }
     // And the screen overlay: a HUD drawn over the finished image in display
     // values, consumed and cleared by the renderer the same way.
     m_registry.ctx().insert_or_assign<ScreenOverlay*>(&m_screenOverlay);
@@ -822,6 +833,8 @@ void SupersonicApp::applyPendingSceneLoad() {
         // saw them. Said here so the next reader of the tracker does not have
         // to work out that the stale events were invisible by luck.
         m_contactTracker.Clear();
+        // And the contacts the debug view holds: they name entities of the level just left.
+        m_debugContacts.Clear();
     } else {
         // A failed load leaves the previous scene open - Deserialize parses
         // before it touches the registry - so this is a report, not a crash.
@@ -1344,6 +1357,9 @@ void SupersonicApp::Run() {
         gpuSamples.reserve(static_cast<size_t>(m_options.maxFrames));
     }
 
+    // And what the physics debug view drew each frame, when any of it is on (the [DebugDraw] block).
+    std::vector<DebugDrawStats> debugDrawSamples;
+
     // Or until a game asks. Both leave by the same path, so there is exactly
     // one shutdown rather than one for the window and another for the game.
     while (!m_window->ShouldClose() && !Application::QuitRequested()) {
@@ -1359,6 +1375,7 @@ void SupersonicApp::Run() {
             statsSamples.push_back(m_renderer->GetRenderStats());
             if (const auto* sim = m_registry.ctx().find<SimCounts>()) simSamples.push_back(*sim);
             if (m_gpuTimersAsked) gpuSamples.push_back(m_renderer->GetGpuTimings());
+            if (const auto* drawn = m_registry.ctx().find<DebugDrawStats>()) debugDrawSamples.push_back(*drawn);
         }
         // Whether or not anyone is sampling: the frame that just finished is over, and the next one counts from zero.
         if (auto* sim = m_registry.ctx().find<SimCounts>()) sim->Reset();
@@ -1420,6 +1437,10 @@ void SupersonicApp::Run() {
             // own clock (on lavapipe, a software rasteriser's: the plumbing, never a number worth keeping).
             if (m_gpuTimersAsked) {
                 std::cout << RunReport::FormatGpuBlock(gpuSamples, m_renderer->GpuTimersUnavailableReason());
+            }
+            // Last, and only when a switch of the debug view is on: a run that did not ask prints what it always did.
+            if (const auto* debugView = m_registry.ctx().find<DebugDrawSettings>()) {
+                std::cout << DebugDraw::FormatDebugDrawBlock(debugDrawSamples, *debugView);
             }
             std::cout << std::flush;
             break;
@@ -2054,6 +2075,12 @@ void SupersonicApp::Run() {
                 m_frameContacts.insert(m_frameContacts.end(),
                                        m_contacts.begin(), m_contacts.end());
 
+                // The debug view's own copy of THIS tick's contacts, which is the last tick's for every frame until the next
+                // one (a frame with no tick has an empty frame list). Only while the contacts view is on: off, it costs nothing.
+                if (const auto* debugView = m_registry.ctx().find<DebugDrawSettings>(); debugView != nullptr && debugView->contacts) {
+                    m_debugContacts.OnTick(m_contacts);
+                }
+
                 // SCRIPTS RUN ON THE TICK, which is the whole point of the
                 // exercise. They used to run once per frame on the frame delta,
                 // so a script's motion was a function of how fast the display
@@ -2215,6 +2242,10 @@ void SupersonicApp::Run() {
         // touching when Stop was pressed.
         if (m_playMode.IsEditing()) {
             m_contactTracker.Clear();
+            // The frame's contacts were never cleared in edit mode, so after Stop the editor's "Contacts: N" kept the last Play
+            // frame's number, and the debug view would have drawn ghosts of a world that is gone.
+            m_frameContacts.clear();
+            m_debugContacts.Clear();
         }
 
         // Clicks nothing is going to consume, dropped DOWN HERE rather than
@@ -2375,6 +2406,19 @@ void SupersonicApp::Run() {
         // is drawn; the top of the next iteration writes it.
         if (m_options.ReadsBackSwapchain(frame) && m_renderer->CanCaptureSwapchain()) {
             m_renderer->CaptureSwapchainThisFrame();
+        }
+
+        // The physics debug view, into the world-space shapes the renderer consumes next: after the second transform pass, so
+        // it draws where the frame shows each body, and only when a switch is on. It reads the registry and never writes a
+        // component; what it drew is kept for the editor's statistics panel (the renderer clears the shapes) and the
+        // [DebugDraw] block.
+        if (auto* debugView = m_registry.ctx().find<DebugDrawSettings>()) {
+            if (debugView->Any()) {
+                m_registry.ctx().insert_or_assign<DebugDrawStats>(
+                    DebugDraw::Emit(m_registry, m_worldShapes, *debugView, &m_debugContacts.Held()));
+            } else if (auto* drawn = m_registry.ctx().find<DebugDrawStats>(); drawn != nullptr && drawn->TotalLines() + drawn->droppedVertices > 0) {
+                *drawn = DebugDrawStats{};
+            }
         }
 
         // Timed from inside, in four parts. One zone around this call said

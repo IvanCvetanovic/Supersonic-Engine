@@ -95,6 +95,8 @@ const char* LaunchOptions::Usage() {
            "                  [Gpu] block (a --frames run), and show it in the perf readout\n"
            "  --debug-labels  name every pass for RenderDoc, Nsight and AGI (asks the instance\n"
            "                  for VK_EXT_debug_utils if the loader offers it)\n"
+           "  --debug-draw <list>  draw the physics world: a comma list of colliders, joints and\n"
+           "                  contacts, or all (a --frames run also prints a [DebugDraw] block)\n"
            "  --import-assets give every asset under assets/ a stable identity,\n"
            "                  writing a .meta beside each, then exit\n"
            "  --help          print this message\n";
@@ -192,6 +194,31 @@ LaunchOptions LaunchOptions::Parse(int argc, const char* const* argv) {
             options.gpuTimers = true;
         } else if (arg == "--debug-labels") {
             options.debugLabels = true;
+        } else if (arg == "--debug-draw") {
+            std::string raw;
+            if (!value(raw)) return fail("--debug-draw needs a list: colliders, joints and contacts, comma separated, or all");
+
+            // Each word is one of the four, exactly as the usage spells it. An empty word (a doubled or trailing comma, or no
+            // value at all) is a typo, and a view that quietly drew less than was asked is the failure this is here to refuse.
+            std::size_t start = 0;
+            while (true) {
+                const std::size_t comma = raw.find(',', start);
+                const std::string word = raw.substr(start, comma == std::string::npos ? std::string::npos : comma - start);
+                if (word == "colliders") {
+                    options.debugDrawColliders = true;
+                } else if (word == "joints") {
+                    options.debugDrawJoints = true;
+                } else if (word == "contacts") {
+                    options.debugDrawContacts = true;
+                } else if (word == "all") {
+                    options.debugDrawColliders = options.debugDrawJoints = options.debugDrawContacts = true;
+                } else {
+                    return fail("--debug-draw wants colliders, joints and contacts, comma separated, or all; got '" +
+                                (word.empty() ? raw : word) + "'");
+                }
+                if (comma == std::string::npos) break;
+                start = comma + 1;
+            }
         } else if (arg == "--import-assets") {
             options.importAssets = true;
         } else if (arg == "--screenshot") {

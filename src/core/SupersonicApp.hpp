@@ -9,6 +9,7 @@
 #include "core/DynamicResolution.hpp"
 #include "core/PerfOverlay.hpp"
 #include "core/RenderScaleControl.hpp"
+#include "core/DebugDraw.hpp"
 #include "core/WorldShapes.hpp"
 #include "core/ScreenOverlay.hpp"
 
@@ -230,6 +231,11 @@ private:
     // registry: the registry is CLEARED by a scene load, and a buffer a game
     // layer holds a pointer to must not be one of the things that goes.
     WorldShapes m_worldShapes;
+
+    // The last tick's contacts, kept for the physics debug view (core/DebugDraw.hpp): a frame that runs no tick has an empty
+    // m_frameContacts, and a view drawn from it would blink. Replaced at the end of every tick (only while the contacts view
+    // is on), cleared when the editor stops and when a scene load succeeds.
+    DebugContactMemory m_debugContacts;
 
     // The screen overlay, owned here for the same reason: a game's HUD is
     // emitted from a layer, into a buffer that must survive a scene load.

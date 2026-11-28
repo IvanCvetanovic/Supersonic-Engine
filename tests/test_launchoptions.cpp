@@ -505,6 +505,51 @@ static void testTheTwoPerformanceFlagsAreOffUnlessAsked() {
               "and the usage text names them");
 }
 
+static void testTheDebugDrawFlagNamesWhatToDraw() {
+    // --debug-draw <colliders,joints,contacts|all>: the physics debug view (core/DebugDraw.hpp). Off in every ordinary run; three
+    // switches, named in a comma list; and a list nobody can read is refused with the flag's name rather than drawn as "nothing".
+    const auto plain = parse({"--frames", "60"});
+    CHECK(plain.ok);
+    CHECK_MSG(!plain.debugDrawColliders && !plain.debugDrawJoints && !plain.debugDrawContacts, "off unless asked");
+
+    const auto two = parse({"--debug-draw", "colliders,joints", "--frames", "30"});
+    CHECK_MSG(two.ok, two.error);
+    CHECK(two.debugDrawColliders && two.debugDrawJoints && !two.debugDrawContacts);
+    CHECK_EQ(two.maxFrames, 30);   // it took ONE value and no more
+
+    const auto all = parse({"--debug-draw", "all"});
+    CHECK_MSG(all.ok, all.error);
+    CHECK(all.debugDrawColliders && all.debugDrawJoints && all.debugDrawContacts);
+
+    const auto contacts = parse({"--debug-draw", "contacts"});
+    CHECK_MSG(contacts.ok, contacts.error);
+    CHECK(!contacts.debugDrawColliders && !contacts.debugDrawJoints && contacts.debugDrawContacts);
+
+    const auto reordered = parse({"--debug-draw", "contacts,colliders"});
+    CHECK_MSG(reordered.ok && reordered.debugDrawColliders && reordered.debugDrawContacts && !reordered.debugDrawJoints,
+              "the order of the words does not matter");
+
+    const auto twice = parse({"--debug-draw", "colliders", "--debug-draw", "joints"});
+    CHECK_MSG(twice.ok && twice.debugDrawColliders && twice.debugDrawJoints && !twice.debugDrawContacts, "given twice, the lists add up");
+
+    // Refused, each with a message that names the flag: a missing value, an empty one, an empty word, an unknown word.
+    const auto refuses = [](std::initializer_list<const char*> args, const std::string& mentions) {
+        const auto o = parse(args);
+        CHECK_MSG(!o.ok, "refused: " + (args.size() > 1 ? std::string(*(args.begin() + 1)) : std::string("(no value)")));
+        CHECK_MSG(o.error.find("--debug-draw") != std::string::npos, "the message names the flag: " + o.error);
+        if (!mentions.empty()) CHECK_MSG(o.error.find(mentions) != std::string::npos, "and the word at fault: " + o.error);
+    };
+    refuses({"--debug-draw"}, "");
+    refuses({"--debug-draw", ""}, "");
+    refuses({"--debug-draw", "colliders,,joints"}, "");
+    refuses({"--debug-draw", "colliders,"}, "");
+    refuses({"--debug-draw", "hulls"}, "hulls");
+    refuses({"--debug-draw", "colliders,planes"}, "planes");
+    refuses({"--debug-draw", "Colliders"}, "Colliders");   // spelled as the usage spells it
+
+    CHECK_MSG(std::string(LaunchOptions::Usage()).find("--debug-draw") != std::string::npos, "and the usage text names it");
+}
+
 // --- --screenshot-ui: the frame as the window shows it -----------------------
 //
 // The readback itself needs a swapchain. What is pinned here is when it is
@@ -756,6 +801,7 @@ static void runTests() {
     testFullscreenAndWindowedTogetherAreRefused();
     testTheVulkanOneZeroFlagIsRead();
     testTheTwoPerformanceFlagsAreOffUnlessAsked();
+    testTheDebugDrawFlagNamesWhatToDraw();
 
     testHiddenIsOffUnlessAskedFor();
     testHiddenComposesWithACaptureRun();

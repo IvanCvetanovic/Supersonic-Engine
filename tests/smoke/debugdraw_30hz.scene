@@ -1,0 +1,91 @@
+{
+  "Version": 3,
+  "Scene": "debugdraw_30hz",
+  "Simulation": {"TickRate": 30},
+  "Physics": {"Gravity": [0, 0, 0], "GroundPlane": false, "GroundPlaneY": 0},
+  "Environment": {"Hdri": "", "Intensity": 1},
+  "Rendering": {
+    "BloomThreshold": 1,
+    "BloomSoftKnee": 0.5,
+    "BloomIntensity": 0.0,
+    "Exposure": 1,
+    "FogDensity": 0,
+    "FogColor": [0.55, 0.6, 0.68]
+  },
+  "Entities": [
+    {
+      "Tag": "Main Camera",
+      "Transform": {"Position": [0, 1.5, 7.0], "Rotation": [0, 0, 0], "Scale": [1, 1, 1]},
+      "Camera": {
+        "FOV": 50,
+        "NearPlane": 0.1,
+        "FarPlane": 100,
+        "Position": [0, 1.5, 7.0],
+        "Yaw": -90,
+        "Pitch": -8,
+        "IsPrimary": true,
+        "FlyControls": false
+      },
+      "HasRenderable": false
+    },
+    {
+      "Tag": "Sun",
+      "Transform": {"Position": [0, 0, 0], "Rotation": [0, 0, 0], "Scale": [1, 1, 1]},
+      "Light": {
+        "Type": 0,
+        "Direction": [0.4, 0.8, 0.5],
+        "Color": [1, 0.97, 0.9],
+        "Ambient": [0.1, 0.11, 0.14],
+        "AmbientGround": [0.06, 0.05, 0.05],
+        "Intensity": 1.6,
+        "Range": 25,
+        "InnerAngle": 0.35,
+        "OuterAngle": 0.52,
+        "CastsShadow": false
+      },
+      "HasRenderable": false
+    },
+    {
+      "Tag": "Trigger Volume",
+      "Transform": {"Position": [0, 1, 0], "Rotation": [0, 0, 0], "Scale": [1, 1, 1]},
+      "BoxCollider": { "Size": [24, 2, 2], "Center": [0, 0, 0], "IsTrigger": true, "Layer": 1, "CollidesWith": 4294967295 },
+      "HasRenderable": false
+    },
+    {
+      "Tag": "Drifter",
+      "Transform": {"Position": [-2, 1, 0], "Rotation": [0, 0, 0], "Scale": [1, 1, 1]},
+      "Mesh": {"Primitive": "Cube", "Path": ""},
+      "Material": {
+        "Albedo": [0.85, 0.55, 0.2, 1],
+        "AlbedoTexture": "",
+        "NormalTexture": "",
+        "OrmTexture": "",
+        "OcclusionStrength": 1,
+        "Roughness": 0.6,
+        "Metallic": 0.0,
+        "AO": 1,
+        "Emissive": [0, 0, 0],
+        "EmissiveStrength": 0,
+        "Transparent": false,
+        "AlphaCutoff": 0,
+        "Asset": ""
+      },
+      "RigidBody": {
+        "Velocity": [0.5, 0, 0],
+        "Mass": 1,
+        "UseGravity": false,
+        "Restitution": 0.0,
+        "Friction": 0.4,
+        "LinearDamping": 0,
+        "AngularVelocity": [0, 0, 0],
+        "AngularDamping": 0.0,
+        "FreezeRotation": true,
+        "AllowSleep": false,
+        "IsKinematic": false
+      },
+      "BoxCollider": { "Size": [1, 1, 1], "Center": [0, 0, 0], "IsTrigger": false, "Layer": 1, "CollidesWith": 4294967295 },
+      "Renderable": { "Visible": true, "CastsShadow": false },
+      "HasRenderable": true
+    }
+  ]
+}
