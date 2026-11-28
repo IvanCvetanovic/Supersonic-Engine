@@ -178,12 +178,22 @@ static void testApiVersionIsPinned() {
     // and read inside the tick - so a frame running no tick dropped the click
     // and a frame running three did the button's action three times. One press
     // of Buy, three purchases, on whichever machine was a frame behind.
-    CHECK_EQ(SUPERSONIC_SCRIPT_API_VERSION, 13);
+    //
+    // Version 14 is the one major bump the plan allows for the whole script surface: every entity
+    // parameter and result became a 64-bit SupersonicEntity (a stable id plus the scene's
+    // generation), which changes the width of the slot - so the context's entityId moved from
+    // offset 44 to 48, with reserved0 naming the four bytes between - and two more input channels
+    // went onto the tick (the mouse delta and a text field's submit). From here the version is a
+    // major and a minor: appends are minors, and test_scriptabi holds the pins for each.
+    CHECK_EQ(SUPERSONIC_SCRIPT_API_VERSION, 14);
+    CHECK_EQ(SUPERSONIC_SCRIPT_API_MINOR, 0);
 
     // The world block grew, so its size is pinned here too. This is the struct
     // most likely to be widened next, and a plugin whose copy is shorter than
     // the engine's is the exact failure the version gate exists to prevent.
-    CHECK_EQ(sizeof(SupersonicScriptWorld), 9 * sizeof(void*));
+    // Nine slots through 13; 14.0 appended entityValid, getPosition, getWorldPosition and
+    // setPosition.
+    CHECK_EQ(sizeof(SupersonicScriptWorld), 13 * sizeof(void*));
 
     // And the input and UI blocks, for the same reason and now for the same
     // history.
@@ -195,8 +205,10 @@ static void testApiVersionIsPinned() {
     // shifts means a plugin built against the old header reads the wrong field.
     CHECK_EQ(offsetof(SupersonicScriptContext, deltaTime), size_t{0});
     CHECK_EQ(offsetof(SupersonicScriptContext, position), sizeof(float) * 2);
-    CHECK_EQ(offsetof(SupersonicScriptContext, entityId), sizeof(float) * 11);
-    CHECK_MSG(offsetof(SupersonicScriptContext, input) >= sizeof(float) * 11 + sizeof(unsigned int),
+    CHECK_EQ(offsetof(SupersonicScriptContext, reserved0), sizeof(float) * 11);   // where entityId was
+    CHECK_EQ(offsetof(SupersonicScriptContext, entityId), sizeof(float) * 12);    // and where it is
+    CHECK_MSG(offsetof(SupersonicScriptContext, input) >=
+                  sizeof(float) * 12 + sizeof(SupersonicEntity),
               "the input pointer must follow entityId, not displace it");
 
     // The accessors are function pointers into the ENGINE, so a plugin reload

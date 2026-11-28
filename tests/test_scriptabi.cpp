@@ -1,0 +1,1303 @@
+// The script plugin ABI (core/ScriptPluginApi.h) as a contract rather than as a header.
+//
+// Version 13 was reached by three revisions that each changed what a call answers and no
+// struct, and the pins that were written to stop the other kind of change - a struct that
+// moved while the version integer did not - were wrapped in `#if SUPERSONIC_SCRIPT_API_VERSION
+// == 10`, so they compiled to nothing from version 11 on and said they held. Nothing here
+// loads a plugin (test_hotreload does that, with real libraries): it holds the parts of the
+// contract an engine build can get wrong by itself.
+//
+//  - the BLOCKS the engine hands a script have every slot wired. They are built with
+//    positional initialisers, so a member added to the header and forgotten in the engine is
+//    a missing initialiser: a warning under GCC and Clang -Wextra, nothing at all under MSVC
+//    /W4, where it is a null pointer a plugin calls.
+//  - the PINS are unconditional and hold for every minor.
+//  - the GATE: which plugins load, which are refused, and what the refusal says.
+//  - the ENTITY TOKEN a script holds: 64 bits, a stable id plus the scene's generation, zero
+//    for nothing, and no way to name an entity of a scene that has been replaced.
+//  - the order-independence of what a script can read and write of another entity's position.
+
+#include "TestHarness.hpp"
+
+#include "core/Components.hpp"
+#include "core/ContactTracker.hpp"
+#include "core/EntityIds.hpp"
+#include "core/HotReloadEngine.hpp"
+#include "core/Input.hpp"
+#include "core/Log.hpp"
+#include "core/PhysicsSystem.hpp"
+#include "core/SceneSerializer.hpp"
+#include "core/ScriptEngine.hpp"
+#include "core/ScriptPluginApi.h"
+#include "core/ScriptRegistry.hpp"
+#include "core/UIInput.hpp"
+
+#include <glm/gtc/matrix_transform.hpp>
+
+#include <algorithm>
+#include <chrono>
+#include <cstdint>
+#include <cstring>
+#include <fstream>
+#include <optional>
+#include <sstream>
+#include <string>
+#include <vector>
+
+using namespace Supersonic;
+
+// What a plugin writes at file scope instead of two hand-written exports: the version and
+// the minor, both from the header the plugin was compiled against. Compiled here so the
+// macro itself is under test (the sample plugin and the real test libraries use it too).
+SUPERSONIC_SCRIPT_PLUGIN_EXPORTS
+
+namespace {
+
+uint32_t bitsOf(float value) {
+    uint32_t bits = 0;
+    std::memcpy(&bits, &value, sizeof(bits));
+    return bits;
+}
+
+bool sameBits(const float (&a)[3], const glm::vec3& b) {
+    return bitsOf(a[0]) == bitsOf(b.x) && bitsOf(a[1]) == bitsOf(b.y) && bitsOf(a[2]) == bitsOf(b.z);
+}
+
+entt::entity addScripted(entt::registry& registry, const char* script, const glm::vec3& position) {
+    const entt::entity entity = registry.create();
+    registry.emplace<TransformComponent>(entity).position = position;
+    registry.emplace<ScriptComponent>(entity).scriptName = script;
+    return entity;
+}
+
+// One simulation tick as the app runs it: the script pass, then what the scripts queued.
+void tick(entt::registry& registry) {
+    ScriptEngine::Update(registry, 1.0f / 60.0f);
+    ScriptEngine::ApplyPendingCommands(registry);
+}
+
+// The values a probe script saw, reset by each case.
+struct Seen {
+    SupersonicEntity entityId{0};
+    unsigned int reserved0{0xFFFFFFFFu};
+    bool everyBlockPresent{false};
+    float local[3]{9, 9, 9};
+    float world[3]{9, 9, 9};
+    float self[3]{9, 9, 9};
+    float working[3]{9, 9, 9};
+    int targetValid{-1};
+    int rayHit{-1};
+    float rayDistance{-1.0f};
+    int grounded{-1};
+};
+Seen g_seen;
+SupersonicEntity g_target = 0;
+float g_move[3] = {0, 0, 0};
+
+void probeScript(SupersonicScriptContext* ctx) {
+    g_seen.entityId = ctx->entityId;
+    g_seen.reserved0 = ctx->reserved0;
+    g_seen.everyBlockPresent = ctx->input && ctx->physics && ctx->animation && ctx->ui && ctx->data &&
+                               ctx->world && ctx->log;
+}
+
+void moverScript(SupersonicScriptContext* ctx) { ctx->position[0] += 10.0f; }
+
+// Moves ITSELF first, then reads itself back through the ABI: ctx->position is the working copy
+// (it has moved) and getPosition(self) is where the entity stood when the pass began (it has not).
+// A reader that never moved could not tell the two apart.
+void readerScript(SupersonicScriptContext* ctx) {
+    const SupersonicScriptWorld* world = ctx->world;
+    ctx->position[0] += 5.0f;
+    g_seen.targetValid = world->entityValid(world->opaque, g_target);
+    world->getPosition(world->opaque, g_target, g_seen.local);
+    world->getWorldPosition(world->opaque, g_target, g_seen.world);
+    world->getPosition(world->opaque, ctx->entityId, g_seen.self);
+    for (int i = 0; i < 3; ++i) g_seen.working[i] = ctx->position[i];
+}
+
+// A collider that walks away: what a later script's ray and grounding query see of it depends on
+// whether this script's result is in the registry yet.
+void colliderMoverScript(SupersonicScriptContext* ctx) { ctx->position[0] += 10.0f; }
+
+// Asks the world about the collider as it stood at the start of the pass: a ray down the z axis at
+// x = 0, and whether a point 1 above the origin is grounded.
+void rayReaderScript(SupersonicScriptContext* ctx) {
+    const SupersonicScriptPhysics* physics = ctx->physics;
+    const float origin[3] = {0.0f, 0.0f, 5.0f};
+    const float direction[3] = {0.0f, 0.0f, -1.0f};
+    float distance = -1.0f;
+    g_seen.rayHit = physics->raycast(physics->opaque, origin, direction, 100.0f, 0, nullptr, nullptr, &distance, nullptr);
+    g_seen.rayDistance = distance;
+    const float above[3] = {0.0f, 1.0f, 0.0f};
+    g_seen.grounded = physics->isGrounded(physics->opaque, above, 1.0f, 0);
+}
+
+void setterScript(SupersonicScriptContext* ctx) {
+    ctx->world->setPosition(ctx->world->opaque, g_target, g_move);
+}
+
+float g_moveTwo[3] = {0, 0, 0};
+void secondSetterScript(SupersonicScriptContext* ctx) {
+    ctx->world->setPosition(ctx->world->opaque, g_target, g_moveTwo);
+}
+
+void selfOverrideScript(SupersonicScriptContext* ctx) {
+    ctx->position[0] = 5.0f;
+    ctx->world->setPosition(ctx->world->opaque, ctx->entityId, g_move);
+}
+
+void destroyerScript(SupersonicScriptContext* ctx) {
+    ctx->world->destroyEntity(ctx->world->opaque, g_target);
+}
+
+void loggerScript(SupersonicScriptContext* ctx) {
+    ctx->log->message(ctx->log->opaque, SUPERSONIC_SCRIPT_LOG_WARNING, "a plugin said this");
+}
+
+void registerProbes() {
+    auto& scripts = ScriptRegistry::Get();
+    scripts.Register("AbiProbe", &probeScript, ScriptRegistry::Origin::Plugin);
+    scripts.Register("AbiMover", &moverScript, ScriptRegistry::Origin::Plugin);
+    scripts.Register("AbiColliderMover", &colliderMoverScript, ScriptRegistry::Origin::Plugin);
+    scripts.Register("AbiRayReader", &rayReaderScript, ScriptRegistry::Origin::Plugin);
+    scripts.Register("AbiReader", &readerScript, ScriptRegistry::Origin::Plugin);
+    scripts.Register("AbiSetter", &setterScript, ScriptRegistry::Origin::Plugin);
+    scripts.Register("AbiSecondSetter", &secondSetterScript, ScriptRegistry::Origin::Plugin);
+    scripts.Register("AbiSelfOverride", &selfOverrideScript, ScriptRegistry::Origin::Plugin);
+    scripts.Register("AbiDestroyer", &destroyerScript, ScriptRegistry::Origin::Plugin);
+    scripts.Register("AbiLogger", &loggerScript, ScriptRegistry::Origin::Plugin);
+}
+
+void forgetProbes() { ScriptRegistry::Get().UnregisterPluginScripts(); }
+
+// Every pointer-sized slot of a block, as the pointer it holds. A block is only pointers - the
+// header's pins already assume it - so a slot is a pointer, and the first is `opaque`.
+template <typename Block>
+void checkEverySlotIsWired(const char* name, const Block& block, const void* expectedOpaque) {
+    static_assert(sizeof(Block) % sizeof(void*) == 0, "a block is only pointers");
+    constexpr size_t kSlots = sizeof(Block) / sizeof(void*);
+    unsigned char raw[sizeof(Block)];
+    std::memcpy(raw, &block, sizeof(Block));
+    for (size_t slot = 0; slot < kSlots; ++slot) {
+        const void* value = nullptr;
+        std::memcpy(&value, raw + slot * sizeof(void*), sizeof(void*));
+        if (slot == 0) {
+            CHECK_MSG(value == expectedOpaque, std::string(name) + ": opaque is not what it should be");
+        } else {
+            CHECK_MSG(value != nullptr, std::string(name) + ": slot " + std::to_string(slot) +
+                                            " is null - a member the header declares and the engine did not fill");
+        }
+    }
+}
+
+} // namespace
+
+// --- the blocks --------------------------------------------------------------
+
+static void testEverySlotOfEveryBlockTheEngineBuildsIsWired() {
+    entt::registry registry;
+    const ScriptEngine::Blocks blocks = ScriptEngine::MakeBlocks(registry);
+
+    // `opaque` is the registry for the blocks that read it, and nothing for input and the log,
+    // which have no state to reach.
+    checkEverySlotIsWired("input", blocks.input, nullptr);
+    checkEverySlotIsWired("physics", blocks.physics, &registry);
+    checkEverySlotIsWired("animation", blocks.animation, &registry);
+    checkEverySlotIsWired("ui", blocks.ui, &registry);
+    checkEverySlotIsWired("data", blocks.data, &registry);
+    checkEverySlotIsWired("world", blocks.world, &registry);
+    checkEverySlotIsWired("log", blocks.log, nullptr);
+
+    // And the same blocks are what a script is handed.
+    registerProbes();
+    entt::registry world;
+    addScripted(world, "AbiProbe", glm::vec3(0.0f));
+    g_seen = Seen{};
+    ScriptEngine::Update(world, 1.0f / 60.0f);
+    CHECK_MSG(g_seen.everyBlockPresent, "a script is handed all seven blocks, none of them null");
+    forgetProbes();
+}
+
+// --- the pins ----------------------------------------------------------------
+
+namespace {
+
+// How many pointer-sized slots each block has as of one minor. A minor that lands adds its row,
+// and a row may only ever be wider than the one before: blocks are append-only inside a major.
+struct SlotCounts { size_t input, physics, animation, ui, data, world, log; };
+constexpr SlotCounts kSlotsByMinor[] = {
+    /* 14.0 */ {8, 3, 3, 8, 4, 13, 2},
+};
+
+std::string readFile(const char* path) {
+    std::ifstream in(path, std::ios::binary);
+    std::ostringstream text;
+    text << in.rdbuf();
+    return text.str();
+}
+
+// What is wrong with the way the header's pins are guarded, one line of prose per problem; empty
+// when nothing is. At version 13 they sat inside `#if SUPERSONIC_SCRIPT_API_VERSION == 10` and
+// compiled to nothing, and a guard that matched only that spelling would let the next one in as
+// `#if (SUPERSONIC_SCRIPT_API_VERSION == 10)`, `>= 11`, `!= 14`, an `#elif`, a `defined(...) && ...`,
+// an `#if 0` or a switch of somebody's own. So the rule is about where a pin may stand, not about
+// how a bad condition is written:
+//  - no preprocessor conditional anywhere in the header names the version or the minor (the
+//    include guard and the platform and language switches do not); and
+//  - every SUPERSONIC_ABI_ASSERT is outside every conditional but the include guard, the one that
+//    wraps the whole file.
+// Comments are removed first, so prose that mentions a conditional is not one.
+std::vector<std::string> pinGuardProblems(std::string text) {
+    std::vector<std::string> problems;
+    for (size_t open = text.find("/*"); open != std::string::npos; open = text.find("/*", open)) {
+        const size_t close = text.find("*/", open + 2);
+        const size_t end = close == std::string::npos ? text.size() : close + 2;
+        // Newlines kept, so a problem is reported on the line it is on.
+        for (size_t at = open; at < end; ++at) if (text[at] != '\n') text[at] = ' ';
+        open = end;
+    }
+
+    std::vector<std::string> open;   // the conditions of the conditionals enclosing this line
+    std::istringstream lines(text);
+    std::string line;
+    int number = 0;
+    while (std::getline(lines, line)) {
+        ++number;
+        const size_t first = line.find_first_not_of(" \t");
+        if (first == std::string::npos) continue;
+        const std::string at = "line " + std::to_string(number) + ": ";
+        if (line[first] == '#') {
+            size_t word = line.find_first_not_of(" \t", first + 1);
+            const std::string directive = word == std::string::npos ? "" : line.substr(word, line.find_first_of(" \t(", word) - word);
+            const std::string rest = word == std::string::npos ? "" : line.substr(word + directive.size());
+            const bool conditional = directive == "if" || directive == "ifdef" || directive == "ifndef" || directive == "elif";
+            if (conditional && rest.find("SUPERSONIC_SCRIPT_API_VERSION") != std::string::npos) {
+                problems.push_back(at + "a conditional on the version: " + line);
+            }
+            if (conditional && rest.find("SUPERSONIC_SCRIPT_API_MINOR") != std::string::npos) {
+                problems.push_back(at + "a conditional on the minor: " + line);
+            }
+            if (directive == "if" || directive == "ifdef" || directive == "ifndef") open.push_back(rest);
+            if (directive == "endif" && !open.empty()) open.pop_back();
+        } else if (line.find("SUPERSONIC_ABI_ASSERT(", first) == first) {
+            if (open.size() != 1) problems.push_back(at + "a pin inside " + std::to_string(open.size()) + " conditionals (only the include guard may enclose one)");
+        }
+    }
+    return problems;
+}
+
+} // namespace
+
+static void testThePinsAreUnconditionalAndHoldForEveryMinor() {
+    CHECK_EQ(SUPERSONIC_SCRIPT_API_VERSION, 14);
+    CHECK_EQ(SUPERSONIC_SCRIPT_API_MINOR, 0);
+
+    constexpr size_t kPointer = sizeof(void*);
+    constexpr size_t kRows = sizeof(kSlotsByMinor) / sizeof(kSlotsByMinor[0]);
+    CHECK_MSG(static_cast<size_t>(SUPERSONIC_SCRIPT_API_MINOR) < kRows,
+              "every minor needs its row in this table, and its pins in the header");
+    if (static_cast<size_t>(SUPERSONIC_SCRIPT_API_MINOR) >= kRows) return;
+
+    // Append-only: no block is narrower at a later minor than at an earlier one.
+    for (size_t minor = 1; minor < kRows; ++minor) {
+        const SlotCounts& before = kSlotsByMinor[minor - 1];
+        const SlotCounts& after = kSlotsByMinor[minor];
+        CHECK_MSG(before.input <= after.input && before.physics <= after.physics &&
+                      before.animation <= after.animation && before.ui <= after.ui &&
+                      before.data <= after.data && before.world <= after.world && before.log <= after.log,
+                  "a block shrank between minor " + std::to_string(minor - 1) + " and " + std::to_string(minor));
+    }
+
+    // The sizes as of the minor the header says it is.
+    const SlotCounts& now = kSlotsByMinor[SUPERSONIC_SCRIPT_API_MINOR];
+    CHECK_EQ(sizeof(SupersonicScriptInput), now.input * kPointer);
+    CHECK_EQ(sizeof(SupersonicScriptPhysics), now.physics * kPointer);
+    CHECK_EQ(sizeof(SupersonicScriptAnimation), now.animation * kPointer);
+    CHECK_EQ(sizeof(SupersonicScriptUI), now.ui * kPointer);
+    CHECK_EQ(sizeof(SupersonicScriptData), now.data * kPointer);
+    CHECK_EQ(sizeof(SupersonicScriptWorld), now.world * kPointer);
+    CHECK_EQ(sizeof(SupersonicScriptLog), now.log * kPointer);
+
+    // 14.0's last member of each block, frozen: these offsets never move, whatever is appended.
+    CHECK_EQ(offsetof(SupersonicScriptInput, cursorMode), size_t{7} * kPointer);
+    CHECK_EQ(offsetof(SupersonicScriptPhysics, isGrounded), size_t{2} * kPointer);
+    CHECK_EQ(offsetof(SupersonicScriptAnimation, isPlaying), size_t{2} * kPointer);
+    CHECK_EQ(offsetof(SupersonicScriptUI, wasSubmitted), size_t{7} * kPointer);
+    CHECK_EQ(offsetof(SupersonicScriptData, setState), size_t{3} * kPointer);
+    CHECK_EQ(offsetof(SupersonicScriptWorld, loadScene), size_t{8} * kPointer);
+    CHECK_EQ(offsetof(SupersonicScriptWorld, entityValid), size_t{9} * kPointer);
+    CHECK_EQ(offsetof(SupersonicScriptWorld, getPosition), size_t{10} * kPointer);
+    CHECK_EQ(offsetof(SupersonicScriptWorld, getWorldPosition), size_t{11} * kPointer);
+    CHECK_EQ(offsetof(SupersonicScriptWorld, setPosition), size_t{12} * kPointer);
+    CHECK_EQ(offsetof(SupersonicScriptLog, message), size_t{1} * kPointer);
+
+    // The host: the minor is appended after the 13 layout's last member, which is the pointer.
+    CHECK_EQ(offsetof(SupersonicScriptHost, apiMinor), size_t{3} * kPointer);
+    CHECK_EQ(sizeof(SupersonicScriptHost), size_t{4} * kPointer);
+
+    // The context. entityId is 64 bits and sits at 48 on every ABI: reserved0 is the explicit
+    // 4 bytes of what was padding on 64-bit builds and nothing on 32-bit ones, so a 32-bit ARM
+    // plugin and a 64-bit engine agree.
+    CHECK_EQ(offsetof(SupersonicScriptContext, deltaTime), size_t{0});
+    CHECK_EQ(offsetof(SupersonicScriptContext, elapsed), size_t{4});
+    CHECK_EQ(offsetof(SupersonicScriptContext, position), size_t{8});
+    CHECK_EQ(offsetof(SupersonicScriptContext, rotation), size_t{20});
+    CHECK_EQ(offsetof(SupersonicScriptContext, scale), size_t{32});
+    CHECK_EQ(offsetof(SupersonicScriptContext, reserved0), size_t{44});
+    CHECK_EQ(offsetof(SupersonicScriptContext, entityId), size_t{48});
+    CHECK_EQ(offsetof(SupersonicScriptContext, input), size_t{56});
+    CHECK_EQ(offsetof(SupersonicScriptContext, physics), size_t{56} + 1 * kPointer);
+    CHECK_EQ(offsetof(SupersonicScriptContext, animation), size_t{56} + 2 * kPointer);
+    CHECK_EQ(offsetof(SupersonicScriptContext, ui), size_t{56} + 3 * kPointer);
+    CHECK_EQ(offsetof(SupersonicScriptContext, data), size_t{56} + 4 * kPointer);
+    CHECK_EQ(offsetof(SupersonicScriptContext, world), size_t{56} + 5 * kPointer);
+    CHECK_EQ(offsetof(SupersonicScriptContext, log), size_t{56} + 6 * kPointer);
+    CHECK_EQ(sizeof(SupersonicEntity), size_t{8});
+
+    // The pins in the header are real. At version 13 they sat inside `#if SUPERSONIC_SCRIPT_API_VERSION
+    // == 10` and compiled to nothing, so a struct could change with the integer unchanged and the
+    // plugin would still build. Read from the repository root (this suite's working directory).
+    const std::string header = readFile("src/core/ScriptPluginApi.h");
+    CHECK_MSG(!header.empty(), "src/core/ScriptPluginApi.h was not found from the working directory");
+    for (const std::string& problem : pinGuardProblems(header)) {
+        CHECK_MSG(false, "the pins must be unconditional, which is what disabled every one of them at 13: " + problem);
+    }
+    size_t asserts = 0;
+    for (size_t at = header.find("\nSUPERSONIC_ABI_ASSERT("); at != std::string::npos;
+         at = header.find("\nSUPERSONIC_ABI_ASSERT(", at + 1)) {
+        ++asserts;
+    }
+    CHECK_MSG(asserts >= 30, "the header carries its pins: found " + std::to_string(asserts));
+}
+
+static void testTheGuardAgainstConditionalPinsCatchesEverySpellingOfOne() {
+    // The guard is only worth having if it can fail, and the one it replaced matched a single
+    // spelling. Each of these is the real header with its pins wrapped the way a careless edit
+    // would; every one must be refused, and the header as it stands must not be.
+    const std::string header = readFile("src/core/ScriptPluginApi.h");
+    CHECK(!header.empty());
+    CHECK_MSG(pinGuardProblems(header).empty(), "the real header is clean");
+
+    const std::string first = "/* The token is 64 bits on every ABI";
+    const std::string last = "#ifdef __cplusplus\n}\n#endif\n\n#endif /* SUPERSONIC_SCRIPT_PLUGIN_API_H */";
+    const size_t firstAt = header.find(first);
+    const size_t lastAt = header.rfind(last);
+    CHECK_MSG(firstAt != std::string::npos && lastAt != std::string::npos && firstAt < lastAt,
+              "the markers this case wraps the pins between are still in the header");
+    if (firstAt == std::string::npos || lastAt == std::string::npos || firstAt >= lastAt) return;
+    const auto wrapped = [&](const std::string& directive) {
+        return header.substr(0, firstAt) + directive + "\n" + header.substr(firstAt, lastAt - firstAt) +
+               "#endif\n" + header.substr(lastAt);
+    };
+
+    for (const char* directive : {
+             "#if SUPERSONIC_SCRIPT_API_VERSION == 10",          // the one that bit
+             "#if (SUPERSONIC_SCRIPT_API_VERSION == 10)",
+             "#  if   SUPERSONIC_SCRIPT_API_VERSION==10",
+             "#if SUPERSONIC_SCRIPT_API_VERSION >= 11",
+             "#if SUPERSONIC_SCRIPT_API_VERSION != 14",
+             "#if defined(SUPERSONIC_SCRIPT_API_VERSION) && SUPERSONIC_SCRIPT_API_VERSION == 10",
+             "#if SUPERSONIC_SCRIPT_API_MINOR >= 1",
+             "#if 0",
+             "#ifdef SUPERSONIC_NO_ABI_PINS",
+             "#ifndef SUPERSONIC_ABI_PINS",
+             "#ifdef __cplusplus"}) {
+        CHECK_MSG(!pinGuardProblems(wrapped(directive)).empty(),
+                  std::string("the pins wrapped in `") + directive + "` are refused");
+    }
+
+    // A conditional on the version that does not wrap a pin is still refused: it may wrap whatever
+    // the pins depend on.
+    std::string elsewhere = header;
+    const size_t marker = elsewhere.find("#define SUPERSONIC_SCRIPT_API_MINOR 0");
+    CHECK(marker != std::string::npos);
+    elsewhere.insert(marker, "#elif SUPERSONIC_SCRIPT_API_VERSION == 10\n#endif\n");
+    CHECK(!pinGuardProblems(elsewhere).empty());
+
+    // And prose is not a conditional: the same text inside a comment, or after a comment opener, is fine.
+    std::string commented = header;
+    commented.insert(commented.find(first), "/* #if SUPERSONIC_SCRIPT_API_VERSION == 10 */\n");
+    CHECK_MSG(pinGuardProblems(commented).empty(), "a conditional named in a comment is not one");
+}
+
+// --- the gate ----------------------------------------------------------------
+
+static void testThePluginGate() {
+    using V = HotReloadEngine::PluginVerdict;
+    const auto gate = [](std::optional<int> major, std::optional<int> minor, bool hasRegister,
+                         int engineMajor = 14, int engineMinor = 3) {
+        return HotReloadEngine::CheckPlugin(major, minor, hasRegister, engineMajor, engineMinor);
+    };
+
+    // Equal, and older minors, are accepted: every block is a PREFIX of the engine's.
+    CHECK(gate(14, 3, true).accepted);
+    CHECK(gate(14, 0, true).accepted);
+    CHECK(gate(14, 2, true).accepted);
+
+    // A newer minor may call a slot this engine does not have.
+    const V newer = gate(14, 4, true);
+    CHECK(!newer.accepted);
+    CHECK_MSG(newer.message.find("14.4") != std::string::npos && newer.message.find("14.3") != std::string::npos,
+              "the refusal names both: " + newer.message);
+
+    // Another major, either way: refused, and says both numbers (the case this exists for: the
+    // sample plugin of an older checkout).
+    const V older = gate(13, std::nullopt, true);
+    CHECK(!older.accepted);
+    CHECK_MSG(older.message.find("13") != std::string::npos && older.message.find("14") != std::string::npos,
+              "a version 13 plugin is refused by an engine of version 14, naming both: " + older.message);
+    CHECK_MSG(older.message.find("SupersonicScriptPluginMinor") == std::string::npos,
+              "and not for the symbol it could never have had: " + older.message);
+    const V future = gate(15, 0, true);
+    CHECK(!future.accepted);
+    CHECK_MSG(future.message.find("15") != std::string::npos && future.message.find("14") != std::string::npos,
+              "a plugin from a later major is refused too, naming both: " + future.message);
+
+    // A major-14 plugin with no minor export is refused, not read as minor 0: that is the
+    // silent failure the mechanism exists to prevent.
+    const V noMinor = gate(14, std::nullopt, true);
+    CHECK(!noMinor.accepted);
+    CHECK_MSG(noMinor.message.find("SupersonicScriptPluginMinor") != std::string::npos,
+              "the refusal names the missing symbol: " + noMinor.message);
+
+    // A missing version or register symbol, whatever else is there.
+    const V noVersion = gate(std::nullopt, 0, true);
+    CHECK(!noVersion.accepted);
+    CHECK_MSG(noVersion.message.find("SupersonicScriptPluginVersion") != std::string::npos, noVersion.message);
+    const V noRegister = gate(14, 0, false);
+    CHECK(!noRegister.accepted);
+    CHECK_MSG(noRegister.message.find("SupersonicScriptPluginRegister") != std::string::npos, noRegister.message);
+    CHECK(!gate(std::nullopt, std::nullopt, false).accepted);
+
+    // Every symbol that is missing is named, in one message: a plugin that lacks several was most
+    // likely not built from the header at all, and telling it one at a time is a rebuild per symbol.
+    // The minor counts as missing wherever the plugin is, or may be, of the major that requires it.
+    const auto names = [](const V& verdict, const char* symbol) {
+        return verdict.message.find(symbol) != std::string::npos;
+    };
+    const V none = gate(std::nullopt, std::nullopt, false);
+    CHECK_MSG(names(none, "SupersonicScriptPluginVersion") && names(none, "SupersonicScriptPluginMinor") &&
+                  names(none, "SupersonicScriptPluginRegister"),
+              "with nothing exported all three are named: " + none.message);
+    const V minorAndRegister = gate(14, std::nullopt, false);
+    CHECK(!minorAndRegister.accepted);
+    CHECK_MSG(names(minorAndRegister, "SupersonicScriptPluginMinor") &&
+                  names(minorAndRegister, "SupersonicScriptPluginRegister"),
+              "a plugin of this major with neither the minor nor the register is told about both, not the "
+              "second after it has rebuilt for the first: " + minorAndRegister.message);
+    CHECK_MSG(!names(minorAndRegister, "SupersonicScriptPluginVersion"), "and not about the one it has");
+    const V oldNoRegister = gate(13, std::nullopt, false);
+    CHECK(!oldNoRegister.accepted);
+    CHECK_MSG(names(oldNoRegister, "SupersonicScriptPluginRegister") &&
+                  !names(oldNoRegister, "SupersonicScriptPluginMinor"),
+              "a plugin of another major never had a minor to be missing: " + oldNoRegister.message);
+
+    // A minor that cannot be one.
+    CHECK(!gate(14, -1, true).accepted);
+
+    // Defaults: the engine's own numbers.
+    CHECK(HotReloadEngine::CheckPlugin(SUPERSONIC_SCRIPT_API_VERSION, SUPERSONIC_SCRIPT_API_MINOR, true).accepted);
+    CHECK(!HotReloadEngine::CheckPlugin(SUPERSONIC_SCRIPT_API_VERSION - 1, std::nullopt, true).accepted);
+    CHECK(!HotReloadEngine::CheckPlugin(SUPERSONIC_SCRIPT_API_VERSION, SUPERSONIC_SCRIPT_API_MINOR + 1, true).accepted);
+
+    // The macro a plugin uses to export both numbers reports the header it was compiled with.
+    CHECK_EQ(SupersonicScriptPluginVersion(), SUPERSONIC_SCRIPT_API_VERSION);
+    CHECK_EQ(SupersonicScriptPluginMinor(), SUPERSONIC_SCRIPT_API_MINOR);
+}
+
+// --- the entity token --------------------------------------------------------
+
+namespace {
+
+entt::entity addBox(entt::registry& registry, const glm::vec3& position) {
+    const entt::entity entity = registry.create();
+    registry.emplace<TransformComponent>(entity).position = position;
+    registry.emplace<BoxColliderComponent>(entity);
+    return entity;
+}
+
+} // namespace
+
+static void testATokenNamesAnEntityAndAStaleOneIsRefused() {
+    // Two boxes on the z axis, made with a bare create(): neither has an id, and the registry
+    // is not in use.
+    entt::registry registry;
+    const entt::entity near = addBox(registry, glm::vec3(0.0f, 0.0f, 0.0f));
+    const entt::entity far = addBox(registry, glm::vec3(0.0f, 0.0f, -5.0f));
+    CHECK(!EntityIds::InUse(registry));
+
+    const ScriptEngine::Blocks blocks = ScriptEngine::MakeBlocks(registry);
+    const SupersonicScriptPhysics& physics = blocks.physics;
+
+    // A ray from in front hits the near box first and hands the script its token: an id minted
+    // at the handoff, in the order of the hits.
+    const float fromFront[3] = {0.0f, 0.0f, 10.0f};
+    const float fromBetween[3] = {0.0f, 0.0f, -2.0f};
+    const float down[3] = {0.0f, 0.0f, -1.0f};
+    SupersonicEntity hitNear = 0;
+    SupersonicEntity hitFar = 0;
+    CHECK(physics.raycast(physics.opaque, fromFront, down, 100.0f, 0, nullptr, nullptr, nullptr, &hitNear));
+    CHECK(physics.raycast(physics.opaque, fromBetween, down, 100.0f, 0, nullptr, nullptr, nullptr, &hitFar));
+    CHECK_MSG(EntityIds::InUse(registry), "handing an entity to a script put the registry in use");
+    CHECK_EQ(EntityIds::Of(registry, near), EntityIds::Id{1});
+    CHECK_EQ(EntityIds::Of(registry, far), EntityIds::Id{2});
+
+    // Layout: bits 0-52 the id, 53-62 the scene generation (never 0), bit 63 zero.
+    CHECK_EQ(hitNear & EntityIds::kMax, EntityIds::Id{1});
+    CHECK_EQ(hitFar & EntityIds::kMax, EntityIds::Id{2});
+    const uint64_t generationField = hitNear >> 53;
+    CHECK_MSG(generationField >= 1 && generationField <= 1023, "the generation field is never 0 and fits 10 bits");
+    CHECK_MSG((hitNear >> 63) == 0, "bit 63 is zero");
+    CHECK_MSG(hitNear >> 53 == hitFar >> 53, "one scene, one generation");
+    CHECK(ScriptEngine::EntityOf(registry, hitNear) == near);
+    CHECK(ScriptEngine::EntityOf(registry, hitFar) == far);
+    CHECK_MSG(ScriptEngine::TokenOf(registry, near) == hitNear, "asking again gives the same token");
+
+    // 0 as the ignore means none; a token that names the near box makes the ray go through it.
+    SupersonicEntity through = 0;
+    CHECK(physics.raycast(physics.opaque, fromFront, down, 100.0f, hitNear, nullptr, nullptr, nullptr, &through));
+    CHECK_MSG(through == hitFar, "ignoring the near box's token reaches the far one");
+    // The old "none" of version 13 is not a token and does not make the call fail: it ignores nothing.
+    SupersonicEntity withOldNone = 0;
+    CHECK(physics.raycast(physics.opaque, fromFront, down, 100.0f, 0xFFFFFFFFull, nullptr, nullptr, nullptr, &withOldNone));
+    CHECK_MSG(withOldNone == hitNear, "0xFFFFFFFF is no entity: nothing is ignored");
+
+    // A destroyed entity's token does not name whatever takes its slot.
+    registry.destroy(near);
+    const entt::entity recycled = addBox(registry, glm::vec3(0.0f, 0.0f, 3.0f));
+    CHECK_MSG(entt::to_entity(recycled) == entt::to_entity(near), "the slot was reused (the premise of this check)");
+    const SupersonicEntity recycledToken = ScriptEngine::TokenOf(registry, recycled);
+    CHECK_MSG(recycledToken != hitNear, "the new tenant has its own token");
+    CHECK_MSG(ScriptEngine::EntityOf(registry, hitNear) == entt::null, "and the old token names nothing");
+    CHECK(ScriptEngine::EntityOf(registry, recycledToken) == recycled);
+
+    // Nothing, and what is not a token.
+    CHECK(ScriptEngine::EntityOf(registry, 0) == entt::null);
+    CHECK(ScriptEngine::EntityOf(registry, uint64_t{1} << 63) == entt::null);
+    CHECK_EQ(ScriptEngine::TokenOf(registry, entt::null), SupersonicEntity{0});
+    CHECK_EQ(ScriptEngine::TokenOf(registry, near), SupersonicEntity{0});   // the destroyed handle
+}
+
+static void testATokenFromBeforeASceneReplacementResolvesToNothing() {
+    entt::registry registry;
+    const char* scene = R"({"Version": 3, "Entities": [{"Tag": "P", "Id": 5}]})";
+    CHECK(SceneSerializer::DeserializeFromString(registry, scene).ok);
+    const entt::entity before = EntityIds::Find(registry, 5);
+    CHECK(before != entt::null);
+    const SupersonicEntity held = ScriptEngine::TokenOf(registry, before);
+    CHECK(ScriptEngine::EntityOf(registry, held) == before);
+
+    // Undo, Stop and a scene change all replace the registry's contents: the entities are new
+    // and the id is the same.
+    CHECK(SceneSerializer::DeserializeFromString(registry, scene).ok);
+    const entt::entity after = EntityIds::Find(registry, 5);
+    CHECK_MSG(after != entt::null, "an entity with the same id exists in the new scene");
+    CHECK_MSG(ScriptEngine::EntityOf(registry, held) == entt::null,
+              "and the token from the scene that was replaced does not name it");
+    const SupersonicEntity fresh = ScriptEngine::TokenOf(registry, after);
+    CHECK_MSG(fresh != held && (fresh & EntityIds::kMax) == (held & EntityIds::kMax),
+              "the same id under another generation is another token");
+    CHECK(ScriptEngine::EntityOf(registry, fresh) == after);
+}
+
+static void testAContactExitNamingADestroyedPartnerGivesNoneAndMintsNothing() {
+    // Two touching bodies; a script queues the destroy of one; the tick after, the tracker
+    // reports an Exit whose other entity is the handle that no longer exists (it rebuilds
+    // them from a packed pair key). tokenOf has to refuse the dead handle BEFORE it reaches
+    // the id allocator: Assign on an invalid entity emplaces into a pool, which is undefined
+    // behaviour in a release build where ENTT_ASSERT is off.
+    registerProbes();
+    entt::registry registry;
+    ContactTracker tracker;
+    registry.ctx().insert_or_assign<ContactTracker*>(&tracker);
+
+    const entt::entity a = addScripted(registry, "AbiDestroyer", glm::vec3(0.0f));
+    const entt::entity b = registry.create();
+    registry.emplace<TransformComponent>(b);
+    const SupersonicEntity tokenA = ScriptEngine::TokenOf(registry, a);
+    g_target = ScriptEngine::TokenOf(registry, b);
+
+    PhysicsSystem::Contact touching;
+    touching.a = a;
+    touching.b = b;
+    tracker.Update({touching});
+
+    const ScriptEngine::Blocks blocks = ScriptEngine::MakeBlocks(registry);
+    SupersonicEntity other = 0;
+    int phase = -1;
+    CHECK(blocks.world.contactAt(blocks.world.opaque, tokenA, 0, &other, nullptr, &phase, nullptr));
+    CHECK_MSG(other == g_target && phase == 0, "while both are alive the partner has its token (Enter)");
+
+    tick(registry);   // the destroyer queues b's destruction and it is applied
+    CHECK_MSG(!registry.valid(b), "the partner is gone");
+    tracker.Update({});   // the next tick: an Exit naming the dead handle
+
+    const size_t idsBefore = registry.view<IdComponent>().size();
+    const EntityIds::Id nextBefore = EntityIds::NextToAllocate(registry);
+    other = 12345;
+    CHECK(blocks.world.contactAt(blocks.world.opaque, tokenA, 0, &other, nullptr, &phase, nullptr));
+    CHECK_MSG(phase == 2, "it is the Exit");
+    CHECK_MSG(other == 0, "a script cannot name a destroyed partner: it reads 0");
+    CHECK_MSG(registry.view<IdComponent>().size() == idsBefore, "no id was minted for the dead handle");
+    CHECK_MSG(EntityIds::NextToAllocate(registry) == nextBefore, "and the counter did not move");
+    forgetProbes();
+}
+
+// --- positions ---------------------------------------------------------------
+
+static void testWorldPositionComposesFromLocalsAndNotFromTheFrameCache() {
+    registerProbes();
+    entt::registry registry;
+    const entt::entity parent = registry.create();
+    auto& parentTransform = registry.emplace<TransformComponent>(parent);
+    parentTransform.position = glm::vec3(1.0f, 2.0f, 3.0f);
+    parentTransform.rotation = glm::vec3(0.3f, 0.5f, 0.7f);
+    parentTransform.scale = glm::vec3(2.0f, 1.0f, 1.5f);
+
+    const entt::entity child = registry.create();
+    auto& childTransform = registry.emplace<TransformComponent>(child);
+    childTransform.position = glm::vec3(0.5f, -1.0f, 2.0f);
+    childTransform.rotation = glm::vec3(0.1f, 0.2f, 0.3f);
+    childTransform.scale = glm::vec3(1.0f, 2.0f, 1.0f);
+    registry.emplace<HierarchyComponent>(child).parent = parent;
+
+    const entt::entity grandchild = registry.create();
+    auto& grandTransform = registry.emplace<TransformComponent>(grandchild);
+    grandTransform.position = glm::vec3(-2.0f, 0.25f, 1.0f);
+    grandTransform.rotation = glm::vec3(-0.4f, 0.9f, 0.0f);
+    registry.emplace<HierarchyComponent>(grandchild).parent = child;
+
+    // The once-per-frame cache, deliberately stale: a read that used it would answer 100.
+    for (const entt::entity entity : {parent, child, grandchild}) {
+        auto& cache = registry.emplace<WorldTransformComponent>(entity);
+        cache.matrix = glm::translate(glm::mat4(1.0f), glm::vec3(100.0f));
+    }
+
+    const ScriptEngine::Blocks blocks = ScriptEngine::MakeBlocks(registry);
+    const SupersonicEntity childToken = ScriptEngine::TokenOf(registry, child);
+    const SupersonicEntity grandToken = ScriptEngine::TokenOf(registry, grandchild);
+
+    // The expected value, written out: the local matrices multiplied from the topmost ancestor down.
+    const glm::mat4 expectedChild = parentTransform.getModelMatrix() * childTransform.getModelMatrix();
+    const glm::mat4 expectedGrand = expectedChild * grandTransform.getModelMatrix();
+
+    float out[3] = {9, 9, 9};
+    CHECK(blocks.world.getWorldPosition(blocks.world.opaque, childToken, out));
+    CHECK_MSG(sameBits(out, glm::vec3(expectedChild[3])), "the child's world position, bit for bit, from the locals");
+    CHECK(blocks.world.getWorldPosition(blocks.world.opaque, grandToken, out));
+    CHECK_MSG(sameBits(out, glm::vec3(expectedGrand[3])), "and the grandchild's");
+    CHECK_MSG(out[0] < 50.0f, "not the cache's 100");
+
+    CHECK(blocks.world.getPosition(blocks.world.opaque, childToken, out));
+    CHECK_MSG(sameBits(out, childTransform.position), "getPosition is the LOCAL position");
+
+    // A parent cycle terminates, with the answer the transform pass gives it (it stops when it
+    // comes back to a node already in the chain).
+    registry.emplace<HierarchyComponent>(parent).parent = child;   // parent -> child -> parent
+    CHECK(blocks.world.getWorldPosition(blocks.world.opaque, childToken, out));
+    const glm::mat4 expectedCycle = parentTransform.getModelMatrix() * childTransform.getModelMatrix();
+    CHECK_MSG(sameBits(out, glm::vec3(expectedCycle[3])),
+              "a cycle in the hierarchy is answered, as the transform pass answers it, and not looped on");
+
+    // A dead or absent entity is answered with zeros and a 0, never garbage.
+    CHECK(!blocks.world.getWorldPosition(blocks.world.opaque, 0, out));
+    CHECK_MSG(out[0] == 0.0f && out[1] == 0.0f && out[2] == 0.0f, "and zeros");
+    CHECK(!blocks.world.getPosition(blocks.world.opaque, SupersonicEntity{0x7FFFFFFFull}, out));
+    CHECK(!blocks.world.entityValid(blocks.world.opaque, 0));
+    CHECK(blocks.world.entityValid(blocks.world.opaque, childToken));
+    forgetProbes();
+}
+
+// A hierarchy of `count` entities, each at local (1, 0, 0) and each the child of the one made before
+// it, so the last is `count` deep and its world x is `count` (translations only, so the sum is exact
+// in a float and does not depend on the order the matrices are multiplied in). `ring` closes the
+// chain into a cycle by making the FIRST entity the child of the last.
+std::vector<entt::entity> aChainOfUnitSteps(entt::registry& registry, size_t count, bool ring) {
+    std::vector<entt::entity> chain;
+    chain.reserve(count);
+    for (size_t i = 0; i < count; ++i) {
+        const entt::entity entity = registry.create();
+        registry.emplace<TransformComponent>(entity).position = glm::vec3(1.0f, 0.0f, 0.0f);
+        if (i > 0) registry.emplace<HierarchyComponent>(entity).parent = chain.back();
+        chain.push_back(entity);
+    }
+    if (ring && count > 0) registry.emplace<HierarchyComponent>(chain.front()).parent = chain.back();
+    return chain;
+}
+
+float worldXOf(entt::registry& registry, entt::entity entity) {
+    const ScriptEngine::Blocks blocks = ScriptEngine::MakeBlocks(registry);
+    float out[3] = {-1.0f, -1.0f, -1.0f};
+    CHECK(blocks.world.getWorldPosition(blocks.world.opaque, ScriptEngine::TokenOf(registry, entity), out));
+    return out[0];
+}
+
+// Seconds for one getWorldPosition at the bottom of a chain of `count`, the best of three.
+double secondsForTheDeepestOf(size_t count, bool ring) {
+    entt::registry registry;
+    const std::vector<entt::entity> chain = aChainOfUnitSteps(registry, count, ring);
+    const ScriptEngine::Blocks blocks = ScriptEngine::MakeBlocks(registry);
+    const SupersonicEntity token = ScriptEngine::TokenOf(registry, chain.back());
+    double best = 1e9;
+    for (int attempt = 0; attempt < 3; ++attempt) {
+        float out[3];
+        const auto start = std::chrono::steady_clock::now();
+        blocks.world.getWorldPosition(blocks.world.opaque, token, out);
+        best = std::min(best, std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count());
+    }
+    return best;
+}
+
+static void testWorldPositionCostsTheDepthOfTheHierarchyAndNotItsSquare() {
+    // The header says the cost is the depth of the hierarchy. The guard against a cycle rescanned the
+    // whole chain for every ancestor, which made it the SQUARE of the depth, and getWorldPosition
+    // memoises nothing: a scene with one deep parent chain and a script that asks about its bottom
+    // each tick stalled the tick (64000 deep: about 0.9 s a call). Wall-clock times are noise on a
+    // loaded machine, so this does not ask how long a call takes but how the time GROWS: four times
+    // the depth is about four times the cost when linear and about sixteen when quadratic, and the
+    // line is drawn between them. Best of three, at sizes large enough to measure.
+    for (const bool ring : {false, true}) {
+        const double small = secondsForTheDeepestOf(8000, ring);
+        const double large = secondsForTheDeepestOf(32000, ring);
+        const double growth = large / std::max(small, 1e-7);
+        CHECK_MSG(growth < 9.0,
+                  std::string("four times the depth (") + (ring ? "a ring" : "a chain") + ") costs " +
+                      std::to_string(growth) + " times as much: that is the square of the depth, not the depth (" +
+                      std::to_string(small * 1e3) + " ms -> " + std::to_string(large * 1e3) + " ms)");
+    }
+}
+
+static void testWorldPositionOfADeepOrCyclicHierarchyIsExactAtTheEdgesOfTheGuard() {
+    // The depths on either side of where a guard that changes strategy would change it, and rings
+    // and tails-into-rings of the same sizes: the answer is the number of nodes the walk climbs, and
+    // for a cycle that is the number of DISTINCT nodes (it stops when the next parent is one it has
+    // already passed), whichever way the guard finds out.
+    for (const size_t depth : {size_t{1}, size_t{2}, size_t{3}, size_t{31}, size_t{32}, size_t{33}, size_t{34},
+                               size_t{63}, size_t{64}, size_t{65}, size_t{66}, size_t{129}, size_t{1000}}) {
+        entt::registry registry;
+        const std::vector<entt::entity> chain = aChainOfUnitSteps(registry, depth, false);
+        CHECK_MSG(worldXOf(registry, chain.back()) == static_cast<float>(depth),
+                  "a chain " + std::to_string(depth) + " deep climbs every one of them");
+        CHECK_MSG(worldXOf(registry, chain.front()) == 1.0f, "and its top is its own local position");
+
+        entt::registry looped;
+        const std::vector<entt::entity> ring = aChainOfUnitSteps(looped, depth, true);
+        CHECK_MSG(worldXOf(looped, ring.back()) == static_cast<float>(depth),
+                  "a ring of " + std::to_string(depth) + " stops after each of its nodes once, and terminates");
+    }
+
+    // A tail that runs into a ring: the walk takes the tail and then the ring once round.
+    for (const size_t tail : {size_t{0}, size_t{1}, size_t{70}}) {
+        for (const size_t ringSize : {size_t{2}, size_t{3}, size_t{70}}) {
+            entt::registry registry;
+            const std::vector<entt::entity> ring = aChainOfUnitSteps(registry, ringSize, true);
+            entt::entity below = ring.front();
+            for (size_t i = 0; i < tail; ++i) {
+                const entt::entity entity = registry.create();
+                registry.emplace<TransformComponent>(entity).position = glm::vec3(1.0f, 0.0f, 0.0f);
+                registry.emplace<HierarchyComponent>(entity).parent = below;
+                below = entity;
+            }
+            // `below` is the bottom of the tail (or the ring's first node, with no tail): it climbs
+            // `tail` nodes, then the ring from its first node up round to the last, whose parent is
+            // already passed.
+            CHECK_MSG(worldXOf(registry, below) == static_cast<float>(tail + ringSize),
+                      "a tail of " + std::to_string(tail) + " into a ring of " + std::to_string(ringSize));
+        }
+    }
+}
+
+static void testScriptsSeeThePassStartWorldWhateverTheirOrder() {
+    registerProbes();
+
+    for (int order = 0; order < 2; ++order) {
+        // Pool order is the order components were added, and it is what the pass iterates, so
+        // adding A then B and B then A runs the two scripts in opposite orders.
+        entt::registry registry;
+        entt::entity mover = entt::null;
+        entt::entity reader = entt::null;
+        if (order == 0) {
+            mover = addScripted(registry, "AbiMover", glm::vec3(1.0f, 2.0f, 3.0f));
+            reader = addScripted(registry, "AbiReader", glm::vec3(0.0f));
+        } else {
+            reader = addScripted(registry, "AbiReader", glm::vec3(0.0f));
+            mover = addScripted(registry, "AbiMover", glm::vec3(1.0f, 2.0f, 3.0f));
+        }
+        g_target = ScriptEngine::TokenOf(registry, mover);
+        g_seen = Seen{};
+
+        ScriptEngine::Update(registry, 1.0f / 60.0f);
+
+        const std::string which = order == 0 ? " (mover first in the pool)" : " (reader first in the pool)";
+        CHECK_MSG(g_seen.targetValid == 1, "the reader finds the mover" + which);
+        CHECK_MSG(g_seen.local[0] == 1.0f && g_seen.local[1] == 2.0f && g_seen.local[2] == 3.0f,
+                  "the mover's LOCAL position is what it was when the pass began, whichever ran first" + which);
+        CHECK_MSG(g_seen.world[0] == 1.0f && g_seen.world[1] == 2.0f && g_seen.world[2] == 3.0f,
+                  "and so is its world position" + which);
+
+        // The reader moved ITSELF (ctx->position is the working copy, 5) and then read itself back
+        // through the ABI, which answers with where it stood when the pass began (0): the same
+        // meaning for the caller as for everyone else.
+        CHECK_MSG(g_seen.working[0] == 5.0f, "the reader's own ctx->position is the working copy, already moved" + which);
+        CHECK_MSG(g_seen.self[0] == 0.0f, "while its own getPosition is the pass start" + which);
+
+        // After the pass the registry holds BOTH scripts' writes.
+        CHECK_MSG(registry.get<TransformComponent>(mover).position.x == 11.0f,
+                  "and after the pass the registry holds the mover's write" + which);
+        CHECK_MSG(registry.get<TransformComponent>(reader).position.x == 5.0f,
+                  "and the reader's own" + which);
+
+        // The next tick sees what this one produced.
+        g_seen = Seen{};
+        ScriptEngine::Update(registry, 1.0f / 60.0f);
+        CHECK_MSG(g_seen.local[0] == 11.0f, "the following pass starts from it" + which);
+        CHECK_MSG(g_seen.self[0] == 5.0f, "including the reader's own" + which);
+    }
+    forgetProbes();
+}
+
+static void testARayAndAGroundingQueryInThePassSeeAColliderWhereThePassFoundIt() {
+    // The half of "a script sees the pass-start world" that is about the engine's own queries and
+    // not the ABI's position reads: PhysicsSystem::Raycast and IsGrounded read the registry's
+    // transforms, so they answer from the world as it stood when the pass began only because
+    // nobody has written a result back yet. A box at the origin walks to x = 10 in one script; a
+    // ray down the z axis at x = 0 and a grounding query over the origin, in another, must still
+    // find it there in either pool order - and must find it gone in the next pass.
+    registerProbes();
+
+    for (int order = 0; order < 2; ++order) {
+        entt::registry registry;
+        const auto addMover = [&]() {
+            const entt::entity box = addScripted(registry, "AbiColliderMover", glm::vec3(0.0f));
+            registry.emplace<BoxColliderComponent>(box);
+            return box;
+        };
+        entt::entity box = entt::null;
+        if (order == 0) {
+            box = addMover();
+            addScripted(registry, "AbiRayReader", glm::vec3(0.0f, 0.0f, 5.0f));
+        } else {
+            addScripted(registry, "AbiRayReader", glm::vec3(0.0f, 0.0f, 5.0f));
+            box = addMover();
+        }
+        const std::string which = order == 0 ? " (mover first in the pool)" : " (reader first in the pool)";
+
+        g_seen = Seen{};
+        ScriptEngine::Update(registry, 1.0f / 60.0f);
+        CHECK_MSG(g_seen.rayHit == 1 && g_seen.rayDistance == 4.5f,
+                  "the ray finds the box where the pass found it, 4.5 away" + which);
+        CHECK_MSG(g_seen.grounded == 1, "and so does the grounding query" + which);
+        CHECK_MSG(registry.get<TransformComponent>(box).position.x == 10.0f, "while the box has moved after it" + which);
+
+        g_seen = Seen{};
+        ScriptEngine::Update(registry, 1.0f / 60.0f);
+        CHECK_MSG(g_seen.rayHit == 0 && g_seen.grounded == 0,
+                  "the next pass starts from the moved box and the ray misses it" + which);
+    }
+    forgetProbes();
+}
+
+static void testSetPositionIsQueuedAndConflictsResolveTheSameInEveryOrder() {
+    registerProbes();
+
+    for (int order = 0; order < 2; ++order) {
+        entt::registry registry;
+        const entt::entity target = registry.create();
+        registry.emplace<TransformComponent>(target).position = glm::vec3(7.0f);
+        entt::entity low = entt::null;
+        entt::entity high = entt::null;
+        if (order == 0) {
+            low = addScripted(registry, "AbiSetter", glm::vec3(0.0f));
+            high = addScripted(registry, "AbiSecondSetter", glm::vec3(0.0f));
+        } else {
+            high = addScripted(registry, "AbiSecondSetter", glm::vec3(0.0f));
+            low = addScripted(registry, "AbiSetter", glm::vec3(0.0f));
+        }
+        (void)low;
+        (void)high;
+        g_target = ScriptEngine::TokenOf(registry, target);
+
+        // Two scripts disagree about one entity. The bit pattern of -1.0f is greater than that
+        // of 2.0f (the sign bit), which is the rule and is stated, not numeric: the greatest
+        // pattern is applied last and wins.
+        g_move[0] = 2.0f;  g_move[1] = 20.0f; g_move[2] = 200.0f;
+        g_moveTwo[0] = -1.0f; g_moveTwo[1] = -10.0f; g_moveTwo[2] = -100.0f;
+
+        ScriptEngine::Update(registry, 1.0f / 60.0f);
+
+        // Queued, not immediate: nothing has moved yet, and the queue says so.
+        CHECK_MSG(registry.get<TransformComponent>(target).position.x == 7.0f,
+                  "setPosition is applied at the tick boundary, not during the pass");
+        const auto* queue = registry.ctx().find<ScriptEngine::PendingCommands>();
+        CHECK_MSG(queue != nullptr && !queue->Empty() && queue->positionOps.size() == 2,
+                  "a tick whose only change is setPosition has work to apply: Empty() must say so");
+
+        ScriptEngine::ApplyPendingCommands(registry);
+        const glm::vec3 position = registry.get<TransformComponent>(target).position;
+        CHECK_MSG(position.x == -1.0f && position.y == -10.0f && position.z == -100.0f,
+                  "the greatest bit pattern is applied last and wins, in either pool order: " +
+                      std::to_string(position.x));
+        CHECK_MSG(registry.ctx().find<ScriptEngine::PendingCommands>()->Empty(), "and the queue is emptied");
+    }
+
+    // setPosition aimed at an entity that no longer exists is skipped, whether it was dead when
+    // asked (the token names nothing) or died between the ask and the boundary.
+    {
+        entt::registry registry;
+        const entt::entity target = registry.create();
+        registry.emplace<TransformComponent>(target);
+        const entt::entity setter = addScripted(registry, "AbiSetter", glm::vec3(0.0f));
+        g_target = ScriptEngine::TokenOf(registry, target);
+        g_move[0] = 4.0f; g_move[1] = 4.0f; g_move[2] = 4.0f;
+
+        ScriptEngine::Update(registry, 1.0f / 60.0f);   // queued
+        registry.destroy(target);                        // dies before the boundary
+        ScriptEngine::ApplyPendingCommands(registry);    // must not touch the dead handle
+        CHECK_MSG(registry.valid(setter), "the other entity is untouched");
+
+        ScriptEngine::Update(registry, 1.0f / 60.0f);   // the token is stale now: nothing is queued
+        const auto* queue = registry.ctx().find<ScriptEngine::PendingCommands>();
+        CHECK_MSG(queue == nullptr || queue->positionOps.empty(), "a token that names nothing queues nothing");
+    }
+
+    // A script's own setPosition overrides what it wrote to ctx->position in the same tick.
+    {
+        entt::registry registry;
+        const entt::entity self = addScripted(registry, "AbiSelfOverride", glm::vec3(0.0f));
+        g_move[0] = 9.0f; g_move[1] = 0.0f; g_move[2] = 0.0f;
+        ScriptEngine::Update(registry, 1.0f / 60.0f);
+        CHECK_MSG(registry.get<TransformComponent>(self).position.x == 5.0f, "the pass wrote its own result");
+        ScriptEngine::ApplyPendingCommands(registry);
+        CHECK_MSG(registry.get<TransformComponent>(self).position.x == 9.0f,
+                  "and the queued setPosition of the same tick is applied after it");
+    }
+    forgetProbes();
+}
+
+// --- the slots whose MEANING the bump changed, through the ABI ------------------------
+//
+// input->mouseDelta and ui->wasSubmitted were rescoped from the frame to the tick by the 13 -> 14
+// bump, and the suites that pin the latches (test_input, test_uiinput, test_replay) test the
+// accessors the slots call, not the slots: a slot that read the frame's value again, which is
+// exactly what the bump removed, passed all three. These call the slots MakeBlocks hands a script,
+// at a moment when the frame's value and the tick's differ.
+
+static RawInputState pointerAtPosition(float x, float y) {
+    RawInputState state{};
+    state.mousePosition = glm::vec2(x, y);
+    return state;
+}
+
+static void testMouseDeltaThroughTheAbiIsTheTicksAndNotTheFrames() {
+    Input::ClearBindings();
+    Input::SetCursorMode(CursorMode::Normal);
+    Input::SuppressCursorCapture(false);
+    Input::SetWindowFocused(true);
+    Input::SetTextCaptureActive(false);
+    Input::Update(RawInputState{});
+    Input::Update(RawInputState{});
+
+    entt::registry registry;
+    const ScriptEngine::Blocks blocks = ScriptEngine::MakeBlocks(registry);
+    const auto delta = [&]() {
+        float out[2] = {-99.0f, -99.0f};
+        blocks.input.mouseDelta(blocks.input.opaque, out);
+        return glm::vec2(out[0], out[1]);
+    };
+
+    Input::Update(pointerAtPosition(100.0f, 100.0f));
+    Input::BeginTickInput();
+    Input::BeginTickInput();   // whatever the baseline frame left behind is gone
+
+    // Two frames move the pointer and no tick runs between them: the first tick after them is
+    // handed all of it, which the frame's delta (the last frame's alone) could not do.
+    Input::Update(pointerAtPosition(110.0f, 100.0f));
+    Input::Update(pointerAtPosition(130.0f, 90.0f));
+    Input::BeginTickInput();
+    CHECK_MSG(delta() == glm::vec2(30.0f, -10.0f), "the tick is handed every pixel since the last tick");
+    CHECK_MSG(Input::MouseDelta() == glm::vec2(20.0f, -10.0f),
+              "while the frame's own delta is only the last frame's (the premise of this case)");
+
+    // A frame that runs three ticks: the movement belongs to one of them. The frame's delta is
+    // still 10 on the second and the third, which is what a slot reading it would hand them.
+    Input::Update(pointerAtPosition(140.0f, 90.0f));
+    Input::BeginTickInput();
+    CHECK_MSG(delta() == glm::vec2(10.0f, 0.0f), "the first tick of a frame gets the frame's movement");
+    Input::BeginTickInput();
+    CHECK_MSG(Input::MouseDelta() == glm::vec2(10.0f, 0.0f), "(the frame's delta has not moved)");
+    CHECK_MSG(delta() == glm::vec2(0.0f), "and the second tick of the same frame gets none of it");
+    Input::BeginTickInput();
+    CHECK_MSG(delta() == glm::vec2(0.0f), "nor the third");
+
+    // A replayed tick reads what the recording holds, not the devices.
+    Input::TickInput recorded;
+    recorded.mouseDelta = glm::vec2(-4.0f, 9.0f);
+    Input::Update(pointerAtPosition(900.0f, 900.0f));
+    Input::BeginReplayedTick(recorded);
+    CHECK_MSG(delta() == glm::vec2(-4.0f, 9.0f), "a replayed tick reads the recorded movement");
+    Input::EndReplayedTick();
+    Input::DiscardPendingTickInput();
+
+    // Null is not a crash.
+    blocks.input.mouseDelta(blocks.input.opaque, nullptr);
+}
+
+static void testWasSubmittedThroughTheAbiIsTheTicksAndNotTheFrames() {
+    entt::registry registry;
+    const entt::entity field = registry.create();
+    registry.emplace<UITextFieldComponent>(field);
+    const SupersonicEntity token = ScriptEngine::TokenOf(registry, field);
+    const ScriptEngine::Blocks blocks = ScriptEngine::MakeBlocks(registry);
+    const auto submitted = [&]() { return blocks.ui.wasSubmitted(blocks.ui.opaque, token); };
+    auto& state = registry.get<UITextFieldComponent>(field);
+
+    // The frame saw an Enter that no tick has taken yet: the frame's flag is up and the tick's is not.
+    state.submitted = true;
+    state.submitPending = true;
+    CHECK_MSG(submitted() == 0, "an Enter the frame saw and no tick has taken is not this tick's");
+
+    // The first tick after it hears it; the frame's flag is still up for the second, which must not.
+    UIInput::BeginTickClicks(registry);
+    CHECK_MSG(submitted() == 1, "the tick that takes the Enter is told");
+    UIInput::BeginTickClicks(registry);
+    CHECK_MSG(state.submitted, "(the frame's flag is still up: the premise of this case)");
+    CHECK_MSG(submitted() == 0, "the next tick of the same frame is not, whatever the frame's flag says");
+
+    // A replayed tick hears none, and leaves none queued, whatever was typed live.
+    state.submitPending = true;
+    UIInput::BeginReplayedTickClicks(registry, {});
+    CHECK_MSG(submitted() == 0, "a replayed tick reports no submit");
+    UIInput::BeginTickClicks(registry);
+    CHECK_MSG(submitted() == 0, "and the live Enter was not left for the tick after it");
+
+    // An entity that is not a field, and a token that names nothing, answer 0.
+    CHECK_EQ(blocks.ui.wasSubmitted(blocks.ui.opaque, 0), 0);
+    const entt::entity plain = registry.create();
+    CHECK_EQ(blocks.ui.wasSubmitted(blocks.ui.opaque, ScriptEngine::TokenOf(registry, plain)), 0);
+}
+
+// --- every slot that takes an entity converts its token ------------------------------
+//
+// Seven of the slots were pinned by a case of their own (raycast's ignore, contactAt's partner,
+// destroyEntity, entityValid, getPosition, getWorldPosition, setPosition) and the other eleven
+// were pinned by the compiler for the TYPE alone: a slot that dropped EntityOf for a null, or cast
+// the token to a handle, built and passed every suite. So each one is called here with the token
+// of an entity that has what it needs, and must do its work; and with 0 and with the token of an
+// entity that has since been destroyed, and must do nothing - and not for want of anything else:
+// the same call with the live token is what the first half runs.
+
+static void testEveryEntityTakingSlotResolvesItsTokenAndRefusesOneThatNamesNothing() {
+    entt::registry registry;
+    // Two entities that are not the target, so the target's handle is index 2 and its id is 1: a
+    // slot that took the token (or its low half) for a handle would reach one of these or nothing.
+    (void)registry.create();
+    (void)registry.create();
+
+    const entt::entity thing = registry.create();
+    registry.emplace<TransformComponent>(thing).position = glm::vec3(0.0f);
+    registry.emplace<BoxColliderComponent>(thing);
+    registry.emplace<AnimatorComponent>(thing).clipName = "idle";
+    auto& body = registry.emplace<RigidBodyComponent>(thing);
+    body.mass = 2.0f;
+    body.velocity = glm::vec3(1.0f, 2.0f, 3.0f);
+    auto& script = registry.emplace<ScriptComponent>(thing);
+    script.parameters.emplace_back("tuning", 3.0f);
+    script.state.emplace_back("count", 7.0f);
+    registry.emplace<UIButtonComponent>(thing).label = "Play";
+    auto& button = registry.get<UIButtonComponent>(thing);
+    button.clickedThisTick = true;
+    button.hovered = true;
+    auto& field = registry.emplace<UITextFieldComponent>(thing);
+    field.text = "abc";
+    field.submittedThisTick = true;
+    registry.emplace<UIPanelComponent>(thing).fill = 1.0f;
+    registry.emplace<UITextComponent>(thing).text = "Score";
+
+    const entt::entity partner = registry.create();
+    registry.emplace<TransformComponent>(partner);
+    ContactTracker tracker;
+    registry.ctx().insert_or_assign<ContactTracker*>(&tracker);
+    PhysicsSystem::Contact touching;
+    touching.a = thing;
+    touching.b = partner;
+    tracker.Update({touching});
+
+    const entt::entity doomed = registry.create();
+    registry.emplace<TransformComponent>(doomed);
+    registry.emplace<AnimatorComponent>(doomed).clipName = "idle";
+    registry.emplace<RigidBodyComponent>(doomed).velocity = glm::vec3(1.0f, 2.0f, 3.0f);
+    registry.emplace<UIButtonComponent>(doomed).clickedThisTick = true;
+    registry.get<UIButtonComponent>(doomed).hovered = true;
+    registry.emplace<ScriptComponent>(doomed).parameters.emplace_back("tuning", 3.0f);
+
+    const SupersonicEntity live = ScriptEngine::TokenOf(registry, thing);
+    const SupersonicEntity stale = ScriptEngine::TokenOf(registry, doomed);
+    CHECK_MSG(live != 0 && stale != 0 && (live & EntityIds::kMax) == 1, "the premise: the target's id is 1 and its index 2");
+    CHECK(entt::to_entity(thing) == 2);
+    registry.destroy(doomed);
+    CHECK_MSG(ScriptEngine::EntityOf(registry, stale) == entt::null, "and the stale token names nothing");
+
+    const ScriptEngine::Blocks blocks = ScriptEngine::MakeBlocks(registry);
+    float out[3] = {0, 0, 0};
+
+    // ---- physics.isGrounded: the ignore -------------------------------------------------
+    // (raycast's ignore has its own case above.) The only collider is `thing`, directly below.
+    const float above[3] = {0.0f, 1.0f, 0.0f};
+    CHECK_MSG(blocks.physics.isGrounded(blocks.physics.opaque, above, 1.0f, 0) == 1, "the premise: standing on the box");
+    CHECK_MSG(blocks.physics.isGrounded(blocks.physics.opaque, above, 1.0f, live) == 0, "ignoring its token, there is nothing underfoot");
+    CHECK_MSG(blocks.physics.isGrounded(blocks.physics.opaque, above, 1.0f, stale) == 1, "a stale token ignores nothing");
+
+    // ---- animation ----------------------------------------------------------------------
+    CHECK_EQ(blocks.animation.isPlaying(blocks.animation.opaque, live, "idle"), 1);
+    CHECK_EQ(blocks.animation.isPlaying(blocks.animation.opaque, stale, "idle"), 0);
+    CHECK_EQ(blocks.animation.isPlaying(blocks.animation.opaque, 0, "idle"), 0);
+    blocks.animation.play(blocks.animation.opaque, stale, "run");
+    blocks.animation.play(blocks.animation.opaque, 0, "run");
+    CHECK_MSG(registry.get<AnimatorComponent>(thing).clipName == "idle", "play on nothing changes nothing");
+    blocks.animation.play(blocks.animation.opaque, live, "run");
+    CHECK_MSG(registry.get<AnimatorComponent>(thing).clipName == "run", "play on the live token plays");
+    CHECK_EQ(blocks.animation.isPlaying(blocks.animation.opaque, live, "run"), 1);
+
+    // ---- ui: all seven ------------------------------------------------------------------
+    CHECK_EQ(blocks.ui.wasClicked(blocks.ui.opaque, live), 1);
+    CHECK_EQ(blocks.ui.wasClicked(blocks.ui.opaque, stale), 0);
+    CHECK_EQ(blocks.ui.wasClicked(blocks.ui.opaque, 0), 0);
+    CHECK_EQ(blocks.ui.isHovered(blocks.ui.opaque, live), 1);
+    CHECK_EQ(blocks.ui.isHovered(blocks.ui.opaque, stale), 0);
+    CHECK_EQ(blocks.ui.wasSubmitted(blocks.ui.opaque, live), 1);
+    CHECK_EQ(blocks.ui.wasSubmitted(blocks.ui.opaque, 0), 0);
+
+    char text[16] = "xx";
+    CHECK_EQ(blocks.ui.getText(blocks.ui.opaque, live, text, sizeof(text)), 3);
+    CHECK_MSG(std::string(text) == "abc", "getText reads the field of the live token");
+    CHECK_EQ(blocks.ui.getText(blocks.ui.opaque, stale, text, sizeof(text)), 0);
+    CHECK_EQ(blocks.ui.getText(blocks.ui.opaque, 0, text, sizeof(text)), 0);
+
+    blocks.ui.setText(blocks.ui.opaque, stale, "gone");
+    blocks.ui.setText(blocks.ui.opaque, 0, "gone");
+    blocks.ui.setVisible(blocks.ui.opaque, stale, 0);
+    blocks.ui.setFill(blocks.ui.opaque, stale, 0.25f);
+    CHECK_MSG(registry.get<UIButtonComponent>(thing).label == "Play" && registry.get<UITextComponent>(thing).text == "Score" &&
+                  registry.get<UITextFieldComponent>(thing).text == "abc",
+              "setText on nothing changes nothing");
+    CHECK_MSG(registry.get<UIButtonComponent>(thing).visible && registry.get<UIPanelComponent>(thing).visible &&
+                  registry.get<UIPanelComponent>(thing).fill == 1.0f,
+              "nor does setVisible or setFill");
+    blocks.ui.setText(blocks.ui.opaque, live, "Go");
+    blocks.ui.setVisible(blocks.ui.opaque, live, 0);
+    blocks.ui.setFill(blocks.ui.opaque, live, 0.25f);
+    CHECK_MSG(registry.get<UIButtonComponent>(thing).label == "Go" && registry.get<UITextComponent>(thing).text == "Go" &&
+                  registry.get<UITextFieldComponent>(thing).text == "Go",
+              "setText on the live token reaches every element that carries text");
+    CHECK_MSG(!registry.get<UIButtonComponent>(thing).visible && !registry.get<UIPanelComponent>(thing).visible,
+              "setVisible reaches it");
+    CHECK_MSG(registry.get<UIPanelComponent>(thing).fill == 0.25f, "and setFill");
+
+    // ---- data ---------------------------------------------------------------------------
+    CHECK_EQ(blocks.data.param(blocks.data.opaque, live, "tuning", -1.0f), 3.0f);
+    CHECK_EQ(blocks.data.param(blocks.data.opaque, stale, "tuning", -1.0f), -1.0f);
+    CHECK_EQ(blocks.data.param(blocks.data.opaque, 0, "tuning", -1.0f), -1.0f);
+    CHECK_EQ(blocks.data.getState(blocks.data.opaque, live, "count", -1.0f), 7.0f);
+    CHECK_EQ(blocks.data.getState(blocks.data.opaque, stale, "count", -1.0f), -1.0f);
+    blocks.data.setState(blocks.data.opaque, stale, "count", 99.0f);
+    blocks.data.setState(blocks.data.opaque, 0, "count", 99.0f);
+    CHECK_EQ(blocks.data.getState(blocks.data.opaque, live, "count", -1.0f), 7.0f);
+    blocks.data.setState(blocks.data.opaque, live, "count", 8.0f);
+    CHECK_EQ(blocks.data.getState(blocks.data.opaque, live, "count", -1.0f), 8.0f);
+
+    // ---- world: contactCount, and velocity ------------------------------------------------
+    CHECK_EQ(blocks.world.contactCount(blocks.world.opaque, live), 1);
+    CHECK_EQ(blocks.world.contactCount(blocks.world.opaque, stale), 0);
+    CHECK_EQ(blocks.world.contactCount(blocks.world.opaque, 0), 0);
+
+    blocks.world.getVelocity(blocks.world.opaque, live, out);
+    CHECK_MSG(out[0] == 1.0f && out[1] == 2.0f && out[2] == 3.0f, "getVelocity reads the body of the live token");
+    blocks.world.getVelocity(blocks.world.opaque, stale, out);
+    CHECK_MSG(out[0] == 0.0f && out[1] == 0.0f && out[2] == 0.0f, "and answers zeros for one that names nothing");
+
+    const float push[3] = {4.0f, 0.0f, 0.0f};
+    blocks.world.setVelocity(blocks.world.opaque, stale, push);
+    blocks.world.setVelocity(blocks.world.opaque, 0, push);
+    blocks.world.addForce(blocks.world.opaque, stale, push);
+    blocks.world.addForce(blocks.world.opaque, 0, push);
+    CHECK_MSG(registry.get<RigidBodyComponent>(thing).velocity == glm::vec3(1.0f, 2.0f, 3.0f),
+              "setVelocity and addForce on nothing change nothing");
+    blocks.world.addForce(blocks.world.opaque, live, push);
+    CHECK_MSG(registry.get<RigidBodyComponent>(thing).velocity == glm::vec3(3.0f, 2.0f, 3.0f),
+              "addForce on the live token is an impulse over the mass (4 / 2)");
+    blocks.world.setVelocity(blocks.world.opaque, live, push);
+    CHECK_MSG(registry.get<RigidBodyComponent>(thing).velocity == glm::vec3(4.0f, 0.0f, 0.0f), "and setVelocity sets it");
+}
+
+// --- the rest of the 14.0 surface ----------------------------------------------
+
+static void testTheContextCarriesTheTokenAndTheLogReachesTheEnginesLog() {
+    registerProbes();
+    entt::registry registry;
+    const entt::entity scripted = addScripted(registry, "AbiProbe", glm::vec3(0.0f));
+    const entt::entity other = addScripted(registry, "AbiProbe", glm::vec3(0.0f));
+    CHECK(!EntityIds::InUse(registry));
+
+    g_seen = Seen{};
+    ScriptEngine::Update(registry, 1.0f / 60.0f);
+    CHECK_MSG(EntityIds::InUse(registry), "handing a script its own entity gave it an id");
+    CHECK_MSG(EntityIds::Of(registry, scripted) != EntityIds::kNone && EntityIds::Of(registry, other) != EntityIds::kNone &&
+                  EntityIds::Of(registry, scripted) != EntityIds::Of(registry, other),
+              "every scripted entity has its own id");
+    CHECK_MSG(g_seen.entityId == ScriptEngine::TokenOf(registry, scripted) ||
+                  g_seen.entityId == ScriptEngine::TokenOf(registry, other),
+              "ctx->entityId is the entity's token");
+    CHECK_MSG(g_seen.entityId > 0xFFFFFFFFull, "a token is wider than the 32 bits it used to be");
+    CHECK_EQ(g_seen.reserved0, 0u);
+    forgetProbes();
+
+    // The log block: routed to the engine's log, with its level, under one category.
+    registerProbes();
+    entt::registry logged;
+    addScripted(logged, "AbiLogger", glm::vec3(0.0f));
+    Log::Clear();
+    ScriptEngine::Update(logged, 1.0f / 60.0f);
+    bool found = false;
+    for (const Log::Entry& entry : Log::Snapshot()) {
+        if (entry.message == "a plugin said this") {
+            found = true;
+            CHECK_MSG(entry.level == Log::Level::Warning, "at the level the plugin asked for");
+            CHECK_MSG(entry.category == "Script", "under the Script category: " + entry.category);
+        }
+    }
+    CHECK_MSG(found, "a plugin's message reaches the engine's log");
+
+    // And an out-of-range level is still logged rather than lost.
+    const ScriptEngine::Blocks blocks = ScriptEngine::MakeBlocks(logged);
+    blocks.log.message(blocks.log.opaque, 99, "a level from a newer header");
+    blocks.log.message(blocks.log.opaque, 1, nullptr);   // null text is ignored, not a crash
+    bool foundHigh = false;
+    for (const Log::Entry& entry : Log::Snapshot()) {
+        if (entry.message == "a level from a newer header") foundHigh = true;
+    }
+    CHECK_MSG(foundHigh, "an unknown level is logged, not dropped");
+    forgetProbes();
+}
+
+static void runTests() {
+    testEverySlotOfEveryBlockTheEngineBuildsIsWired();
+    testThePinsAreUnconditionalAndHoldForEveryMinor();
+    testTheGuardAgainstConditionalPinsCatchesEverySpellingOfOne();
+    testThePluginGate();
+    testATokenNamesAnEntityAndAStaleOneIsRefused();
+    testATokenFromBeforeASceneReplacementResolvesToNothing();
+    testAContactExitNamingADestroyedPartnerGivesNoneAndMintsNothing();
+    testWorldPositionComposesFromLocalsAndNotFromTheFrameCache();
+    testWorldPositionCostsTheDepthOfTheHierarchyAndNotItsSquare();
+    testWorldPositionOfADeepOrCyclicHierarchyIsExactAtTheEdgesOfTheGuard();
+    testScriptsSeeThePassStartWorldWhateverTheirOrder();
+    testARayAndAGroundingQueryInThePassSeeAColliderWhereThePassFoundIt();
+    testSetPositionIsQueuedAndConflictsResolveTheSameInEveryOrder();
+    testMouseDeltaThroughTheAbiIsTheTicksAndNotTheFrames();
+    testWasSubmittedThroughTheAbiIsTheTicksAndNotTheFrames();
+    testEveryEntityTakingSlotResolvesItsTokenAndRefusesOneThatNamesNothing();
+    testTheContextCarriesTheTokenAndTheLogReachesTheEnginesLog();
+}
+
+TEST_MAIN("test_scriptabi", 150)

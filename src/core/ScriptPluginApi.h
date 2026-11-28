@@ -10,21 +10,81 @@
  * whose layout or vtable lives in the plugin would dangle the moment the DLL is
  * freed. Scripts read and write a flat context and return.
  *
- * Bump SUPERSONIC_SCRIPT_API_VERSION on any change to the structs below, AND on
- * any change to what a function behind them answers. The second half was learnt
- * rather than designed: versions 11, 12 and 13 all left every struct
+ * THE VERSION IS TWO NUMBERS, MAJOR AND MINOR (from 14), and the rules for each
+ * are these.
+ *
+ * MAJOR, SUPERSONIC_SCRIPT_API_VERSION. Bump it on any change to a struct below
+ * that is not an append (a reorder, a removed member, a changed type or width),
+ * AND on any change to what an existing function answers. The second half was
+ * learnt rather than designed: versions 11, 12 and 13 all left every struct
  * byte-identical and changed what a call means, which is the one kind of change
  * a plugin cannot detect for itself - and all three were the same underlying
- * move, of one more input channel from the frame onto the tick.
- * The engine refuses to load a plugin whose version does not
- * match, which turns a stale build into a clear log line instead of undefined
- * behaviour.
+ * move, of one more input channel from the frame onto the tick. The engine
+ * refuses to load a plugin whose major differs from its own, which turns a stale
+ * build into a clear log line instead of undefined behaviour. A major bump
+ * invalidates every plugin built outside the tree, so it is rare and it is
+ * recorded in UPGRADING.md.
+ *
+ * MINOR, SUPERSONIC_SCRIPT_API_MINOR. Everything that is only an addition. Inside
+ * a major:
+ *   - a member is only ever appended to the END of a block, and a new block only
+ *     after the last pointer of the context;
+ *   - no slot ever changes signature or meaning (a meaning change is a new
+ *     major);
+ *   - every append bumps the minor and extends the pins at the foot of this
+ *     file.
+ * Every block is therefore a PREFIX of the engine's, which is what lets the
+ * engine load a plugin built against an older minor: it reads only the slots it
+ * knows, and they are where it left them. The engine refuses a plugin built
+ * against a HIGHER minor than its own, which may call a slot that is not there.
+ * A plugin may look at host->apiMinor to learn which slots the engine has.
+ *
+ * A plugin exports THREE symbols from 14 on, and all three are required: a
+ * missing one is a refusal that names it, never a guess. SUPERSONIC_SCRIPT_PLUGIN_EXPORTS
+ * (below) defines the first two from the header the plugin was compiled against, so
+ * a plugin cannot report a number other than the one it was built with.
+ *
+ * SCOPE. Each function says when it acts, in this vocabulary:
+ *   tick      - reads or writes simulation state, on the fixed tick, and answers the
+ *               same on every machine: what it reads is in a recorded tick, so a replay
+ *               supplies it;
+ *   queued    - recorded now and applied at the tick boundary, so nothing a script
+ *               does changes what a later script reads in the same pass;
+ *   frame     - presentation, or the live machine: output (the log, text, visibility)
+ *               and reads of state that is NOT in a recorded tick (a pointer's hover,
+ *               typed text, the window's cursor mode). Never use one to decide anything
+ *               in the simulation;
+ *   immediate - acts at once on state the simulation also writes. These are the
+ *               exceptions, are named in the text, and make the outcome depend on the
+ *               order scripts and the solver ran in: setVelocity and addForce.
+ *
+ * What 14 does and does not promise about the frame. No INPUT CHANNEL is a frame's value
+ * read as if it were the tick's any more: the mistake behind versions 11, 12 and 13 (the
+ * edges, the release, the click) and the two that 14 closes (mouseDelta, wasSubmitted) are
+ * all tick. It does NOT hide the frame from a script that calls a frame function inside
+ * its update, and three reads can be called there: ui->isHovered, ui->getText and
+ * input->cursorMode. Each is marked frame where it is declared, answers from the last
+ * frame or from the live device, and is not reproduced by a replay or a hidden run - so a
+ * script that lets one of them decide what the simulation does cannot be replayed.
  */
 
 /* offsetof, for the layout pins at the bottom of this file. */
 #include <stddef.h>
+#include <stdint.h>
 
-/* Version history. A plugin built against a different number is refused.
+/* Version history. A plugin built against a different MAJOR is refused; a plugin
+ * built against a higher MINOR than the engine is refused.
+ *  14.0 - the first minor of 14. Every entity parameter and result is a 64-bit
+ *       SupersonicEntity token (a stable id plus the scene's generation; 0 means
+ *       none; a destroyed entity reads as 0), and the context's entityId is one,
+ *       at offset 48 (reserved0 holds 44). Three meanings changed with it:
+ *       input->mouseDelta is the movement since the previous TICK, not this
+ *       frame; ui->wasSubmitted is the tick's submit; and a script's own
+ *       position, rotation and scale are written back after the LAST script of the
+ *       pass, so no script can read a transform another script has already
+ *       changed this tick. New: world entityValid, getPosition, getWorldPosition
+ *       and setPosition (queued), a log block, SupersonicScriptPluginMinor and
+ *       host->apiMinor, and the unconditional layout pins below.
  *  13 - ui->wasClicked answers about the tick, as the keyboard edges already
  *       did. No struct changed. A click was computed once per frame and read
  *       inside the tick, so a frame running no tick dropped it and a frame
@@ -44,7 +104,64 @@
  *   6 - added SupersonicScriptData: authored parameters and per-entity state.
  *   5 - added the UI block.
  */
-#define SUPERSONIC_SCRIPT_API_VERSION 13
+
+/* THE MINORS THAT FOLLOW 14.0, by owning card: the plan's contract for who appends what, and
+ * in what order. None of these has landed. The rules every one obeys are the ones at the top of
+ * this file: entity-valued parameters are SupersonicEntity, no existing slot changes signature
+ * or meaning, members are only appended. The final number of a minor is assigned when its card
+ * merges; the function names, signatures and units belong to the card that appends them, and are
+ * filed in the history above when it does. A card appends WITHOUT bumping the major.
+ *
+ *  14.1 [S6]            lookup and events blocks. Event kinds USER 0, ENTITY_DESTROYED 1,
+ *                       SCENE_LOADED 2.
+ *  14.2 [S7, S8]        one block each, after 14.1: S7's time block (requests only; nothing that
+ *                       could strand a replay) and S8's random block (named streams, with a
+ *                       per-entity flag).
+ *  14.3 [S1, S3, X1, S2] physics and world appends. S1: new slots raycastEx, isGroundedEx and
+ *                       contactAtEx, a layer lookup and ignoreCollision (raycast, isGrounded and
+ *                       contactAt stay as they are). S3 and X1: multi-hit, overlap and shape-cast
+ *                       slots. S2: the character block. Corrects README.md's sphere-overlap claim
+ *                       when it lands.
+ *  14.4 [S5, S6]        world appends: spawnPrefabEx returning an X2-reserved SupersonicEntity,
+ *                       setActive, isActive and setParent (queued); lookup appends parentOf and
+ *                       childrenOf.
+ *  14.5 [S10, S11]      the audio block, owned by S11 (handles come from the AudioLedger, never a
+ *                       device voice id; wasFinished is a one-tick edge), and the AUDIO_FINISHED
+ *                       event kind.
+ *  14.6 [S12, S13, S14] input appends (padConnected; rumble and vibrate, outputs that return
+ *                       nothing) and ui appends (value widgets, setImage); no hasFocus or
+ *                       isFocused, because focus is live state that is not recorded;
+ *                       UI_VALUE_CHANGED event kind.
+ *  14.7 [S19, S20]      the globals block, a last-load-failed flag, and queued save and load
+ *                       requests.
+ * Later still, as further minors and in no wave of the plan yet: S16 camera shake and follow;
+ * S18 animation events (event kinds), sockets and tween; S27 emitter control; S22a debug draw;
+ * S9 window and fullscreen; S24 path queries. */
+#define SUPERSONIC_SCRIPT_API_VERSION 14
+#define SUPERSONIC_SCRIPT_API_MINOR 0
+
+/* An entity, as a script holds one: 64 bits, and OPAQUE. Bits 0-52 are the entity's
+ * stable id (core/EntityIds.hpp), bits 53-62 are which scene it belongs to, and bit 63
+ * is zero. 0 means no entity. A script compares tokens for equality, and only within
+ * one scene: a token made in a scene that has since been replaced (a load, an undo, a
+ * stop) names nothing, so a script does not keep one across the scene-loaded event.
+ *
+ * Every function below that takes one answers "no such entity" for a token that
+ * names nothing - a destroyed entity, a token of an old scene, a number a script made
+ * up - exactly as it answers for 0. A destroyed contact partner reads as 0.
+ *
+ * The scene field is 1 + generation % 1023, so a token is recognised as old for 1022
+ * scene replacements after it was made and then, on exactly the 1023rd, can name the
+ * entity of the same id in the scene that has come round (every undo, redo, Stop and
+ * load is one replacement, so a long editor session gets there). Accepted, as EnTT's
+ * 4096 handle versions are: it takes a token held across a thousand scenes, which is
+ * the thing not to do. Hold one for the tick, or at most for the scene.
+ *
+ * It replaces the unsigned int of versions 5 to 13, which was the EnTT handle and could
+ * not tell a destroyed entity from the one that took its slot. The old "none" of
+ * 0xFFFFFFFF is gone: it is not a token and names nothing. */
+typedef uint64_t SupersonicEntity;
+#define SUPERSONIC_ENTITY_NONE ((SupersonicEntity)0)
 
 /* Cursor modes, matching Supersonic::CursorMode. Plain ints because everything
  * across this boundary is POD, and named here so a plugin does not have to
@@ -56,10 +173,23 @@
 #define SUPERSONIC_CURSOR_HIDDEN 1
 #define SUPERSONIC_CURSOR_LOCKED 2
 
+/* Log levels for SupersonicScriptLog::message. An unknown level is logged as the nearest
+ * one rather than dropped: below the first is TRACE and above the last is ERROR. */
+#define SUPERSONIC_SCRIPT_LOG_TRACE   0
+#define SUPERSONIC_SCRIPT_LOG_INFO    1
+#define SUPERSONIC_SCRIPT_LOG_WARNING 2
+#define SUPERSONIC_SCRIPT_LOG_ERROR   3
+
 #if defined(_WIN32)
 #  define SUPERSONIC_SCRIPT_EXPORT __declspec(dllexport)
 #else
 #  define SUPERSONIC_SCRIPT_EXPORT __attribute__((visibility("default")))
+#endif
+
+#ifdef __cplusplus
+#  define SUPERSONIC_SCRIPT_EXTERN_C extern "C"
+#else
+#  define SUPERSONIC_SCRIPT_EXTERN_C
 #endif
 
 #ifdef __cplusplus
@@ -72,7 +202,14 @@ extern "C" {
  * The pointers are ENGINE functions, so unloading the plugin cannot dangle
  * them - the direction that matters here, since the plugin is the thing that
  * gets swapped. Names are passed as plain const char*, which keeps the
- * boundary POD and means adding an action needs no ABI change at all. */
+ * boundary POD and means adding an action needs no ABI change at all.
+ *
+ * Scope: tick for isDown, wasPressed, wasReleased, axis and mouseDelta: the tick's
+ * snapshot of the devices, which is what a recording stores and a replay supplies. The
+ * edges (wasPressed, wasReleased) are handed to one tick; so is mouseDelta from 14.
+ * Scope: frame for setCursorMode and cursorMode, which act on and ask about the window
+ * and the editor's viewport: live, not recorded, and absent from a hidden or replayed run
+ * (see their own notes). */
 typedef struct SupersonicScriptInput {
     void* opaque;
     int   (*isDown)(void* opaque, const char* action);
@@ -80,7 +217,12 @@ typedef struct SupersonicScriptInput {
     int   (*wasReleased)(void* opaque, const char* action);
     float (*axis)(void* opaque, const char* axis);
 
-    /* How far the mouse moved this frame, in pixels, y growing downward.
+    /* How far the mouse moved since the PREVIOUS TICK, in pixels, y growing downward:
+     * every pixel since the last tick asked, handed whole to one tick and zero to the
+     * ticks after it in the same frame. Before 14 this was the frame's movement, which a
+     * frame running three ticks handed to all three and a frame running none handed to
+     * nobody, so a look turned by an amount that depended on the refresh rate. A replayed
+     * tick reads the recorded value.
      *
      * Not an axis: an axis is bipolar and clamped to -1..1, which is right for
      * a stick and wrong for a mouse, where the magnitude IS the movement and
@@ -99,7 +241,13 @@ typedef struct SupersonicScriptInput {
      * sets it once rather than fighting to hold it.
      *
      * cursorMode reports what is actually in force, which is what a script
-     * should test before treating mouseDelta as a look. */
+     * should test before treating mouseDelta as a look.
+     *
+     * Both are scope FRAME. cursorMode reads the live window and viewport focus, which a
+     * recording does not hold: a script that moves the simulation only while it answers
+     * LOCKED (the sample's MouseLookScript) does nothing in a hidden or replayed run, and
+     * a replay of it is a replay of no motion. Gate on mouseDelta alone, or on a parameter
+     * of the script, if what it does must reproduce. */
     void  (*setCursorMode)(void* opaque, int mode);
     int   (*cursorMode)(void* opaque);
 } SupersonicScriptInput;
@@ -108,21 +256,26 @@ typedef struct SupersonicScriptInput {
  * standing on anything.
  *
  * Same shape as the input block and for the same reason: engine-owned function
- * pointers, POD arguments, no ownership crossing. Entity ids travel as the same
- * unsigned int the context already uses, so a hit can be compared against
- * context->entityId directly.
+ * pointers, POD arguments, no ownership crossing. Entities travel as
+ * SupersonicEntity, the same token the context carries, so a hit can be compared
+ * against context->entityId directly.
  *
  * raycast returns 1 on a hit and fills the out parameters; every out pointer
- * may be null if the caller does not want that field. */
+ * may be null if the caller does not want that field. An entity handed back in
+ * outEntity that had no id is given one at that moment (core/EntityIds.hpp): a
+ * query can number an entity, in the order the hits come, which is deterministic.
+ * An ignore of 0, or of a token that names nothing, ignores nothing.
+ *
+ * Scope: tick. */
 typedef struct SupersonicScriptPhysics {
     void* opaque;
     int (*raycast)(void* opaque,
                    const float origin[3], const float direction[3], float maxDistance,
-                   unsigned int ignoreEntity,
+                   SupersonicEntity ignoreEntity,
                    float outPoint[3], float outNormal[3], float* outDistance,
-                   unsigned int* outEntity);
+                   SupersonicEntity* outEntity);
     int (*isGrounded)(void* opaque, const float position[3], float distance,
-                      unsigned int ignoreEntity);
+                      SupersonicEntity ignoreEntity);
 } SupersonicScriptPhysics;
 
 /* Animation control.
@@ -138,29 +291,36 @@ typedef struct SupersonicScriptPhysics {
  *
  * play does nothing for an entity with no animator, and requesting the clip
  * that is already playing is ignored rather than restarting it - otherwise a
- * script calling play every frame would hold the animation on frame zero. */
+ * script calling play every frame would hold the animation on frame zero.
+ *
+ * Scope: tick (a presentation request, applied at once). */
 typedef struct SupersonicScriptAnimation {
     void* opaque;
-    void (*play)(void* opaque, unsigned int entity, const char* clipName);
-    int (*isPlaying)(void* opaque, unsigned int entity, const char* clipName);
+    void (*play)(void* opaque, SupersonicEntity entity, const char* clipName);
+    int (*isPlaying)(void* opaque, SupersonicEntity entity, const char* clipName);
 } SupersonicScriptAnimation;
 
 /* The user interface.
  *
  * A button could be pressed and nothing in the game could find out, and a score
  * could be drawn but never counted: the UI was one-way. Entities are named by
- * the same unsigned int the rest of this header uses, so a script can hold the
+ * the same SupersonicEntity the rest of this header uses, so a script can hold the
  * id of its menu button the way it holds any other.
  *
  * setText copies the string immediately; the pointer is not retained, so a
- * script may pass a stack buffer it is about to overwrite. */
+ * script may pass a stack buffer it is about to overwrite.
+ *
+ * Scope: tick for wasClicked and wasSubmitted. Scope: frame for the rest: setText,
+ * setVisible and setFill change what is drawn and nothing the simulation reads, and
+ * isHovered and getText READ what the last frame saw (the pointer's hover, what was typed),
+ * which is not in a recorded tick and is not reproduced by a replay - presentation only. */
 typedef struct SupersonicScriptUI {
     void* opaque;
-    int (*wasClicked)(void* opaque, unsigned int entity);
-    int (*isHovered)(void* opaque, unsigned int entity);
-    void (*setText)(void* opaque, unsigned int entity, const char* text);
-    void (*setVisible)(void* opaque, unsigned int entity, int visible);
-    void (*setFill)(void* opaque, unsigned int entity, float fill);
+    int (*wasClicked)(void* opaque, SupersonicEntity entity);
+    int (*isHovered)(void* opaque, SupersonicEntity entity);
+    void (*setText)(void* opaque, SupersonicEntity entity, const char* text);
+    void (*setVisible)(void* opaque, SupersonicEntity entity, int visible);
+    void (*setFill)(void* opaque, SupersonicEntity entity, float fill);
 
     /* Reads what somebody typed into a text field, into a buffer the CALLER
      * owns - nothing engine-side may be pointed at across this boundary, and a
@@ -172,16 +332,21 @@ typedef struct SupersonicScriptUI {
      * plugin bytes that are not valid UTF-8, and the plugin has no way to know.
      *
      * Returns the number of bytes written, not counting the terminator. */
-    int (*getText)(void* opaque, unsigned int entity, char* out, int capacity);
+    int (*getText)(void* opaque, SupersonicEntity entity, char* out, int capacity);
 
-    /* Enter was pressed in that field this frame. True for exactly one frame,
-     * like wasClicked.
+    /* Enter was pressed in that field since the previous TICK, and is true for
+     * exactly one tick, like wasClicked. Before 14 it was true for one FRAME, so a
+     * frame running no tick lost the Enter and a frame running three answered the
+     * name box three times.
+     *
+     * Not recorded: typed text is not part of a recorded tick, so a REPLAYED tick
+     * reports 0 whatever the live keyboard did.
      *
      * Its own entry rather than riding wasClicked, even though both mean "the
      * player is done with this element": a plugin author reading the header has
      * no way to guess that a field reports a submit as a click, and saying what
      * it does is the header's whole job. */
-    int (*wasSubmitted)(void* opaque, unsigned int entity);
+    int (*wasSubmitted)(void* opaque, SupersonicEntity entity);
 } SupersonicScriptUI;
 
 /* Authored parameters, and scratch that survives a reload.
@@ -198,12 +363,13 @@ typedef struct SupersonicScriptUI {
  * param() reads what the inspector authored and is read-only - a script that
  * could write its own configuration would fight the person editing it.
  * getState/setState are the script's own scratch, and are not serialised.
- */
+ *
+ * Scope: tick (setState acts at once, on the script's own entity's scratch). */
 typedef struct SupersonicScriptData {
     void* opaque;
-    float (*param)(void* opaque, unsigned int entity, const char* name, float fallback);
-    float (*getState)(void* opaque, unsigned int entity, const char* name, float fallback);
-    void  (*setState)(void* opaque, unsigned int entity, const char* name, float value);
+    float (*param)(void* opaque, SupersonicEntity entity, const char* name, float fallback);
+    float (*getState)(void* opaque, SupersonicEntity entity, const char* name, float fallback);
+    void  (*setState)(void* opaque, SupersonicEntity entity, const char* name, float value);
 } SupersonicScriptData;
 
 /* The world: what touched me, what I want to exist, and how I am moving.
@@ -220,35 +386,44 @@ typedef struct SupersonicScriptData {
  *
  * phase is 0 enter, 1 stay, 2 exit. Exit reports a zero normal, because the
  * bodies are apart and any direction would be invented. The normal always
- * points AWAY from the entity asking.
+ * points AWAY from the entity asking. outOther is 0 when the partner no longer
+ * exists, which an Exit can be about. Scope: tick (contactCount, contactAt).
  *
- * SPAWN AND DESTROY are queued, not immediate. Both mutate the registry, and a
- * script runs inside a view over that registry - creating an entity there
- * invalidates the iteration the caller is in the middle of. They take effect at
- * the frame boundary, so spawn() returns no id: the entity does not exist yet.
+ * SPAWN, DESTROY, LOADSCENE AND SETPOSITION are queued, not immediate (scope: queued). All three mutate the
+ * registry, and a script runs inside a view over that registry - creating an entity
+ * there invalidates the iteration the caller is in the middle of. They take effect at
+ * the tick boundary, so spawn() returns no id: the entity does not exist yet.
  *
- * VELOCITY is read and written directly, because the solver reads it at the
- * start of the next step and nothing is iterating it. Note this is the one part
- * of this block that a deterministic fixed-tick simulation should NOT use: a
- * script pushing a body the sim also owns makes the outcome depend on the order
- * the two ran in.
- */
+ * VELOCITY is read and written directly (scope: IMMEDIATE), because the solver reads it
+ * at the start of the next step and nothing is iterating it. Note this is the one part
+ * of this block that a deterministic fixed-tick simulation should NOT use: a script
+ * pushing a body the sim also owns makes the outcome depend on the order the two ran in,
+ * and a script that uses it voids save-and-restore equivalence for its scene.
+ *
+ * POSITIONS (14.0). Every script's own position, rotation and scale are written back
+ * AFTER THE LAST SCRIPT of the pass, not after each, so everything a script reads during
+ * the pass - getPosition and getWorldPosition here, and what raycast and isGrounded see -
+ * is the world as it stood when the pass began, whatever order the scripts ran in (which
+ * is pool order and depends on how components were added). getPosition and
+ * getWorldPosition are scope tick; setPosition is queued.
+ *
+ * ENTITIES. Every entity parameter is a SupersonicEntity; see its typedef. */
 typedef struct SupersonicScriptWorld {
     void* opaque;
 
-    int  (*contactCount)(void* opaque, unsigned int entity);
-    int  (*contactAt)(void* opaque, unsigned int entity, int index,
-                      unsigned int* outOther, float outNormal[3],
+    int  (*contactCount)(void* opaque, SupersonicEntity entity);
+    int  (*contactAt)(void* opaque, SupersonicEntity entity, int index,
+                      SupersonicEntity* outOther, float outNormal[3],
                       int* outPhase, int* outIsTrigger);
 
     void (*spawnPrefab)(void* opaque, const char* prefabPath, const float position[3]);
-    void (*destroyEntity)(void* opaque, unsigned int entity);
+    void (*destroyEntity)(void* opaque, SupersonicEntity entity);
 
-    void (*getVelocity)(void* opaque, unsigned int entity, float outVelocity[3]);
-    void (*setVelocity)(void* opaque, unsigned int entity, const float velocity[3]);
-    void (*addForce)(void* opaque, unsigned int entity, const float force[3]);
+    void (*getVelocity)(void* opaque, SupersonicEntity entity, float outVelocity[3]);
+    void (*setVelocity)(void* opaque, SupersonicEntity entity, const float velocity[3]);
+    void (*addForce)(void* opaque, SupersonicEntity entity, const float force[3]);
 
-    /* Queue a scene load. Takes effect at the same frame boundary spawn and
+    /* Queue a scene load (scope: queued). Takes effect at the same frame boundary spawn and
      * destroy do, and for a stronger version of the same reason: a load clears
      * and refills the registry, and a script runs inside a view over it.
      *
@@ -259,10 +434,58 @@ typedef struct SupersonicScriptWorld {
      * say yet: the file is not opened until the boundary. A load that fails
      * leaves the current scene open and says so in the log. */
     void (*loadScene)(void* opaque, const char* scenePath);
+
+    /* --- appended in 14.0 ------------------------------------------------ */
+
+    /* 1 if the token names a live entity of this scene, 0 for 0, a destroyed entity and a
+     * token of a scene that has been replaced. Scope: tick. */
+    int  (*entityValid)(void* opaque, SupersonicEntity entity);
+
+    /* The entity's LOCAL position (relative to its parent; world space for an entity with
+     * none), AS IT STOOD WHEN THE SCRIPT PASS BEGAN: the same answer to every script in the
+     * pass, whatever order they run in. For the caller itself ctx->position is the working
+     * copy and this is where it started. Returns 1 and fills out; for an entity that does
+     * not exist or has no transform, returns 0 and fills zeros.
+     *
+     * Scope: tick. */
+    int  (*getPosition)(void* opaque, SupersonicEntity entity, float out[3]);
+
+    /* The entity's WORLD position, composed from the local transforms of the entity and
+     * its ancestors as they stood when the pass began (the same walk and the same matrices
+     * the transform pass uses, with its guard against a parent cycle). It is NOT read from
+     * the once-per-frame world matrix the renderer uses, which is a step old by the time a
+     * tick runs. Cost is the depth of the hierarchy: fine for a script, not for a loop over
+     * thousands of entities. Same return and zero-fill as getPosition.
+     *
+     * Scope: tick. */
+    int  (*getWorldPosition)(void* opaque, SupersonicEntity entity, float out[3]);
+
+    /* Set an entity's LOCAL position. QUEUED: applied at the tick boundary, after every
+     * script's own write-back (so it overrides a script writing its own ctx->position in the
+     * same tick) and after spawns, before destroys. An entity that is gone by then is
+     * skipped. Writes to one entity from several scripts are applied in a canonical order -
+     * by the target's id, then by the bit patterns of the position - so the result is the
+     * same whatever order the scripts ran in: the greatest pattern is applied last and wins.
+     * Do not issue conflicting writes; this only makes them reproducible.
+     *
+     * Scope: queued. */
+    void (*setPosition)(void* opaque, SupersonicEntity entity, const float position[3]);
 } SupersonicScriptWorld;
 
-/* Per-entity state handed to a script each frame. The engine copies values in
- * before the call and copies them back out afterwards. */
+/* The engine's log, so a plugin stops using printf and a console or a log file sees what
+ * it says. The text is copied; the pointer is not retained. A null text is ignored.
+ *
+ * Scope: frame (output only): log output is not simulation state and nothing reads it
+ * back, so a message may be written from any tick, and a replay writes it again.
+ * Appended in 14.0. */
+typedef struct SupersonicScriptLog {
+    void* opaque;
+    void (*message)(void* opaque, int level, const char* text);
+} SupersonicScriptLog;
+
+/* Per-entity state handed to a script each tick. The engine copies values in
+ * before the call and copies them back out afterwards - after the LAST script of the
+ * pass, from 14. */
 typedef struct SupersonicScriptContext {
     /* THE FIXED TICK, not the frame. Scripts run inside the simulation loop
      * as of API 11, so this is the authored tick length and is the same number
@@ -278,7 +501,13 @@ typedef struct SupersonicScriptContext {
     float position[3];    /* in/out                                        */
     float rotation[3];    /* in/out, radians, Euler XYZ                    */
     float scale[3];       /* in/out                                        */
-    unsigned int entityId; /* opaque; stable for the lifetime of the entity */
+
+    /* Explicit padding, 4 bytes at offset 44. entityId is 64 bits and is at 48 on every
+     * ABI; before it was 32 bits at 44 and the next member started at 48. Naming the gap
+     * is what makes a 32-bit ARM plugin and a 64-bit engine agree where it is. Zero. */
+    unsigned int reserved0;
+
+    SupersonicEntity entityId; /* this script's own entity: a token, see its typedef */
 
     /* Never null. Valid only for the duration of the call. */
     const SupersonicScriptInput* input;
@@ -287,6 +516,7 @@ typedef struct SupersonicScriptContext {
     const SupersonicScriptUI* ui;
     const SupersonicScriptData* data;
     const SupersonicScriptWorld* world;
+    const SupersonicScriptLog* log;   /* appended in 14.0 */
 } SupersonicScriptContext;
 
 typedef void (*SupersonicScriptUpdateFn)(SupersonicScriptContext* context);
@@ -296,14 +526,34 @@ typedef struct SupersonicScriptHost {
     int apiVersion;
     void* opaque;
     void (*registerScript)(void* opaque, const char* name, SupersonicScriptUpdateFn update);
+
+    /* The engine's minor: how many slots of each block it has. The plugin may not use a slot
+     * past the minor it was built against, and the engine will not load one built against a
+     * higher minor than its own, so this is for a plugin that wants to ask. Appended in 14.0. */
+    int apiMinor;
 } SupersonicScriptHost;
 
-/* Every plugin must export exactly these two symbols. */
+/* Every plugin must export exactly these three symbols (the first two from 14: version 13
+ * and before exported two). The version is the MAJOR. */
 typedef int  (*SupersonicScriptPluginVersionFn)(void);
+typedef int  (*SupersonicScriptPluginMinorFn)(void);
 typedef void (*SupersonicScriptPluginRegisterFn)(SupersonicScriptHost* host);
 
 #define SUPERSONIC_SCRIPT_PLUGIN_VERSION_SYMBOL  "SupersonicScriptPluginVersion"
+#define SUPERSONIC_SCRIPT_PLUGIN_MINOR_SYMBOL    "SupersonicScriptPluginMinor"
 #define SUPERSONIC_SCRIPT_PLUGIN_REGISTER_SYMBOL "SupersonicScriptPluginRegister"
+
+/* Defines the version and minor exports, from the header the plugin is compiled against, so a
+ * plugin cannot report a number other than the one it was built with. Write it once at file
+ * scope in the plugin; the register function is the plugin's own. A plugin that writes the
+ * exports by hand and forgets the minor is refused with a message that names it. */
+#define SUPERSONIC_SCRIPT_PLUGIN_EXPORTS \
+    SUPERSONIC_SCRIPT_EXTERN_C SUPERSONIC_SCRIPT_EXPORT int SupersonicScriptPluginVersion(void) { \
+        return SUPERSONIC_SCRIPT_API_VERSION; \
+    } \
+    SUPERSONIC_SCRIPT_EXTERN_C SUPERSONIC_SCRIPT_EXPORT int SupersonicScriptPluginMinor(void) { \
+        return SUPERSONIC_SCRIPT_API_MINOR; \
+    }
 
 /* ------------------------------------------------------------------------
  * Layout pins.
@@ -325,6 +575,20 @@ typedef void (*SupersonicScriptPluginRegisterFn)(SupersonicScriptHost* host);
  * without bumping the version and the plugin stops building, which is the only
  * moment anyone is in a position to notice.
  *
+ * THEY ARE UNCONDITIONAL, and for three versions (11, 12 and 13) they were not:
+ * they sat inside a preprocessor conditional on the version being exactly 10 and
+ * compiled to nothing from 11 on, while the comment above them and ARCHITECTURE.md
+ * said they made a change impossible to forget. tests/test_scriptabi.cpp reads
+ * this file and fails if ANY preprocessor conditional in it names the version or the
+ * minor (whatever the spelling: ==, >=, defined(), #elif), or if a pin stands inside
+ * a conditional other than the include guard. It is held against a dozen spellings of
+ * the mistake, so the guard itself is known to be able to fail.
+ *
+ * Two kinds of pin. For each minor, the offset of the LAST member that minor added is
+ * frozen: it never changes, whatever is appended after it. And the current size of each
+ * block is pinned: it moves, by one slot, with every append, and the same change adds the
+ * minor's frozen pin. Adding a slot therefore means editing this block, which is the point.
+ *
  * The sizes are expressed in sizeof(void*) rather than absolute bytes so a
  * 32-bit target is not held to 64-bit numbers. They do assume a function
  * pointer is the same width as a data pointer, which is true everywhere this
@@ -333,42 +597,73 @@ typedef void (*SupersonicScriptPluginRegisterFn)(SupersonicScriptHost* host);
  */
 #ifdef __cplusplus
 #  define SUPERSONIC_ABI_ASSERT(cond, msg) static_assert(cond, msg)
+#  define SUPERSONIC_ABI_ALIGNOF(type) alignof(type)
 #else
 #  define SUPERSONIC_ABI_ASSERT(cond, msg) _Static_assert(cond, msg)
+#  define SUPERSONIC_ABI_ALIGNOF(type) _Alignof(type)
 #endif
 
-#if SUPERSONIC_SCRIPT_API_VERSION == 10
+/* x rounded up to a multiple of a (a power of two). */
+#define SUPERSONIC_ABI_ROUNDUP(x, a) (((x) + (a) - 1) / (a) * (a))
 
+/* The token is 64 bits on every ABI, which is what makes a 32-bit plugin and a 64-bit engine agree. */
+SUPERSONIC_ABI_ASSERT(sizeof(SupersonicEntity) == 8, "SupersonicEntity is 64 bits");
+
+/* The blocks as of the current minor: their size, in pointers. */
 SUPERSONIC_ABI_ASSERT(sizeof(SupersonicScriptInput) == 8 * sizeof(void*),
-    "SupersonicScriptInput changed; bump SUPERSONIC_SCRIPT_API_VERSION");
+    "SupersonicScriptInput changed; bump SUPERSONIC_SCRIPT_API_VERSION, or the minor for an append");
 SUPERSONIC_ABI_ASSERT(sizeof(SupersonicScriptPhysics) == 3 * sizeof(void*),
-    "SupersonicScriptPhysics changed; bump SUPERSONIC_SCRIPT_API_VERSION");
+    "SupersonicScriptPhysics changed; bump SUPERSONIC_SCRIPT_API_VERSION, or the minor for an append");
 SUPERSONIC_ABI_ASSERT(sizeof(SupersonicScriptAnimation) == 3 * sizeof(void*),
-    "SupersonicScriptAnimation changed; bump SUPERSONIC_SCRIPT_API_VERSION");
+    "SupersonicScriptAnimation changed; bump SUPERSONIC_SCRIPT_API_VERSION, or the minor for an append");
 SUPERSONIC_ABI_ASSERT(sizeof(SupersonicScriptUI) == 8 * sizeof(void*),
-    "SupersonicScriptUI changed; bump SUPERSONIC_SCRIPT_API_VERSION");
+    "SupersonicScriptUI changed; bump SUPERSONIC_SCRIPT_API_VERSION, or the minor for an append");
 SUPERSONIC_ABI_ASSERT(sizeof(SupersonicScriptData) == 4 * sizeof(void*),
-    "SupersonicScriptData changed; bump SUPERSONIC_SCRIPT_API_VERSION");
-SUPERSONIC_ABI_ASSERT(sizeof(SupersonicScriptWorld) == 9 * sizeof(void*),
-    "SupersonicScriptWorld changed; bump SUPERSONIC_SCRIPT_API_VERSION");
-SUPERSONIC_ABI_ASSERT(sizeof(SupersonicScriptHost) == 3 * sizeof(void*),
-    "SupersonicScriptHost changed; bump SUPERSONIC_SCRIPT_API_VERSION");
+    "SupersonicScriptData changed; bump SUPERSONIC_SCRIPT_API_VERSION, or the minor for an append");
+SUPERSONIC_ABI_ASSERT(sizeof(SupersonicScriptWorld) == 13 * sizeof(void*),
+    "SupersonicScriptWorld changed; bump SUPERSONIC_SCRIPT_API_VERSION, or the minor for an append");
+SUPERSONIC_ABI_ASSERT(sizeof(SupersonicScriptLog) == 2 * sizeof(void*),
+    "SupersonicScriptLog changed; bump SUPERSONIC_SCRIPT_API_VERSION, or the minor for an append");
+SUPERSONIC_ABI_ASSERT(sizeof(SupersonicScriptHost) == 4 * sizeof(void*),
+    "SupersonicScriptHost changed; bump SUPERSONIC_SCRIPT_API_VERSION, or the minor for an append");
+
+/* 14.0, frozen: the last member each block had when the minor was cut. */
+SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptInput, cursorMode) == 7 * sizeof(void*), "14.0 input layout changed");
+SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptPhysics, isGrounded) == 2 * sizeof(void*), "14.0 physics layout changed");
+SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptAnimation, isPlaying) == 2 * sizeof(void*), "14.0 animation layout changed");
+SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptUI, wasSubmitted) == 7 * sizeof(void*), "14.0 ui layout changed");
+SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptData, setState) == 3 * sizeof(void*), "14.0 data layout changed");
+SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptWorld, loadScene) == 8 * sizeof(void*), "the 13 world layout changed");
+SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptWorld, entityValid) == 9 * sizeof(void*), "14.0 world layout changed");
+SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptWorld, getPosition) == 10 * sizeof(void*), "14.0 world layout changed");
+SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptWorld, getWorldPosition) == 11 * sizeof(void*), "14.0 world layout changed");
+SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptWorld, setPosition) == 12 * sizeof(void*), "14.0 world layout changed");
+SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptLog, message) == 1 * sizeof(void*), "14.0 log layout changed");
+SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptHost, apiMinor) == 3 * sizeof(void*), "14.0 host layout changed");
 
 /* The context is pinned member by member, not just by total size: reordering
- * two float[3] fields leaves sizeof unchanged and swaps rotation with scale. */
+ * two float[3] fields leaves sizeof unchanged and swaps rotation with scale.
+ * Offsets, not sizes, up to the first pointer: they are the same on every ABI. */
 SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptContext, deltaTime) == 0,  "context layout changed");
 SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptContext, elapsed)   == 4,  "context layout changed");
 SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptContext, position)  == 8,  "context layout changed");
 SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptContext, rotation)  == 20, "context layout changed");
 SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptContext, scale)     == 32, "context layout changed");
-SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptContext, entityId)  == 44, "context layout changed");
-SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptContext, input) == 48,
-    "context layout changed; bump SUPERSONIC_SCRIPT_API_VERSION");
+SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptContext, reserved0) == 44, "context layout changed");
+SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptContext, entityId)  == 48, "context layout changed");
+SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptContext, input)     == 56, "context layout changed");
+SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptContext, physics)   == 56 + 1 * sizeof(void*), "context layout changed");
+SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptContext, animation) == 56 + 2 * sizeof(void*), "context layout changed");
+SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptContext, ui)        == 56 + 3 * sizeof(void*), "context layout changed");
+SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptContext, data)      == 56 + 4 * sizeof(void*), "context layout changed");
+SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptContext, world)     == 56 + 5 * sizeof(void*), "context layout changed");
+SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptContext, log)       == 56 + 6 * sizeof(void*), "14.0 context layout changed");
+/* The total is the end of the last pointer, rounded up to the struct's own alignment (8 where
+ * a 64-bit integer is 8-aligned, which is every ABI this builds for but some 32-bit ones). */
 SUPERSONIC_ABI_ASSERT(
-    sizeof(SupersonicScriptContext) == 48 + 6 * sizeof(void*),
-    "SupersonicScriptContext changed; bump SUPERSONIC_SCRIPT_API_VERSION");
-
-#endif /* SUPERSONIC_SCRIPT_API_VERSION == 10 */
+    sizeof(SupersonicScriptContext) ==
+        SUPERSONIC_ABI_ROUNDUP(56 + 7 * sizeof(void*), SUPERSONIC_ABI_ALIGNOF(SupersonicScriptContext)),
+    "SupersonicScriptContext changed; bump SUPERSONIC_SCRIPT_API_VERSION, or the minor for an append");
 
 #ifdef __cplusplus
 }

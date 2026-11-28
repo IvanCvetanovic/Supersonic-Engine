@@ -1919,6 +1919,14 @@ void SupersonicApp::Run() {
             Input::DiscardPendingTickInput();
         }
 
+        // Tell every layer whose scene was replaced since it last looked (EngineLayer::OnSceneChanged).
+        // ONE call covers a game's loadScene, a New scene, an editor undo and redo and Stop after Play,
+        // because every successful load bumps the registry's SceneGeneration and LayerStack compares it
+        // with what each layer was last told: no call site that replaces a scene has to remember to
+        // announce it. Here, between the frame's last replacement (the editor's panels and the frame-scope
+        // scene load both run after the tick loop) and the first tick that could read a stale handle.
+        m_layers.SyncScene(m_registry);
+
         if (m_playMode.ShouldSimulate() || stepping) {
         if (!TimeTravelDebugger::IsRewinding()) {
             // THE GAME TICK IS THE OUTER LOOP and physics substeps inside it.

@@ -1206,6 +1206,87 @@ static void testACaptureCarriesTheWheel() {
     resetDevices();
 }
 
+// --- the mouse movement a tick was handed (S4) --------------------------------
+//
+// A recorded tick used to carry Input::MouseDelta(), which is the FRAME's movement: the same
+// number on every tick of a frame that ran three, and none at all on a frame that ran none, so
+// a recording of a look script was not what the player did. It now carries the tick's own
+// share, latched like the wheel.
+
+namespace {
+
+// What a look script does with its tick: turns by the movement THIS TICK was handed.
+void lookTick(entt::registry& registry, entt::entity entity) {
+    registry.get<TransformComponent>(entity).rotation.y -= Input::TickMouseDelta().x * 0.01f;
+}
+
+} // namespace
+
+static void testARecordedTickCarriesTheTicksOwnMouseDelta() {
+    resetDevices();
+
+    // Six frames of a pointer moving 5 pixels right each, and how many ticks each ran: none,
+    // three, one, none, two, one. The movement of a frame that ran no tick belongs to the
+    // next tick that runs, and a frame that ran three hands it to the first of them only.
+    const int ticksInFrame[] = {0, 3, 1, 0, 2, 1};
+    constexpr int kFrames = 6;
+    constexpr float kPixelsPerFrame = 5.0f;
+
+    entt::registry liveWorld;
+    const entt::entity liveEntity = liveWorld.create();
+    liveWorld.emplace<TransformComponent>(liveEntity);
+
+    InputRecording recording = emptyRun(0);
+    for (int frameIndex = 0; frameIndex < kFrames; ++frameIndex) {
+        RawInputState state{};
+        state.mousePosition = glm::vec2(kPixelsPerFrame * static_cast<float>(frameIndex + 1), 0.0f);
+        Input::Update(state);
+        for (int tick = 0; tick < ticksInFrame[frameIndex]; ++tick) {
+            Input::BeginTickInput();
+            recording.ticks.push_back(Input::CaptureTickInput());
+            lookTick(liveWorld, liveEntity);
+        }
+    }
+    CHECK_EQ(recording.ticks.size(), size_t{7});
+
+    // Each tick's own share, in order: frames 0 and 1's movement (the tick that follows a
+    // frame with no tick gets both), then the two ticks of that frame that moved nothing, then
+    // frame 2's, then frames 3 and 4's, then the second tick of frame 4, then frame 5's.
+    const float expected[] = {10.0f, 0.0f, 0.0f, 5.0f, 10.0f, 0.0f, 5.0f};
+    float total = 0.0f;
+    for (size_t i = 0; i < recording.ticks.size(); ++i) {
+        CHECK_MSG(recording.ticks[i].mouseDelta.x == expected[i],
+                  "tick " + std::to_string(i) + " stored " +
+                      std::to_string(recording.ticks[i].mouseDelta.x));
+        total += recording.ticks[i].mouseDelta.x;
+    }
+    CHECK_MSG(total == kPixelsPerFrame * static_cast<float>(kFrames),
+              "every pixel the pointer moved is in the recording once: " + std::to_string(total));
+
+    // Through the file and back, into a fresh world: the same ticks, the same state.
+    const uint64_t liveHash = StateHash::Compute(liveWorld);
+    const auto replayed = [](const InputRecording& source) {
+        entt::registry world;
+        const entt::entity entity = world.create();
+        world.emplace<TransformComponent>(entity);
+        for (const Input::TickInput& tick : source.ticks) {
+            Input::BeginReplayedTick(tick);
+            lookTick(world, entity);
+            Input::EndReplayedTick();
+        }
+        return StateHash::Compute(world);
+    };
+    const InputRecording parsed = roundTrip(recording);
+    CHECK_MSG(replayed(parsed) == liveHash, "replaying the file reproduces the live run");
+
+    // And the delta is what drives it: one tick's movement changed in the file is another run.
+    InputRecording nudged = recording;
+    nudged.ticks[3].mouseDelta.x += 1.0f;
+    CHECK_MSG(replayed(roundTrip(nudged)) != liveHash,
+              "a delta changed in the file changes what the look script does");
+    resetDevices();
+}
+
 // --- click keys and format 3 (X2) --------------------------------------------
 //
 // A recorded click names its button. It used to name it by EnTT index, which is a slot, and
@@ -1427,6 +1508,7 @@ static void testACountTooBigForTheParserIsNotSilentlyWrapped() {
 }
 
 static void runTests() {
+    testARecordedTickCarriesTheTicksOwnMouseDelta();
     testATickCountIsNotAnAllocationRequest();
     testACountTooBigForTheParserIsNotSilentlyWrapped();
     testTheWheelIsWrittenAsAnEdgeAndReadBackBitForBit();

@@ -1014,7 +1014,89 @@ static void testClickKeyOfIsTheStableIdOrTheFlaggedIndex() {
     CHECK_MSG(UIInput::ClickKeyOf(registry, numbered) < kFlag, "an id can never collide with the flag");
 }
 
+// --- a submit belongs to one tick, not to one frame -----------------------
+//
+// `submitted` is true for one FRAME, and a script reads it inside a TICK: the same defect
+// ui->wasClicked had until version 13, left in the one place nobody had looked. A frame
+// that runs no tick lost the Enter, and a frame that runs three answered the name box three
+// times - three greetings, three scene changes, for one keystroke.
+
+namespace {
+
+// A focused field, and the pointer parked on it so it stays focused.
+entt::entity aFocusedField(entt::registry& registry) {
+    const auto field = addField(registry, UIAnchor::TopLeft, glm::vec2(40.0f, 40.0f));
+    pressAt(registry, glm::vec2(100.0f, 60.0f));
+    return field;
+}
+
+// One frame in which Enter was pressed.
+void enterFrame(entt::registry& registry) {
+    UICanvas::UIKeyboard enter = noKeyboard();
+    enter.submit = true;
+    UIInput::Update(registry, screen(), pointerAt(glm::vec2(100.0f, 60.0f), true, true), enter, kNoStacks);
+}
+
+// A frame in which nothing is typed.
+void quietFrame(entt::registry& registry) {
+    UIInput::Update(registry, screen(), pointerAt(glm::vec2(100.0f, 60.0f), true, true),
+                    noKeyboard(), kNoStacks);
+}
+
+bool tickSawSubmit(entt::registry& registry, entt::entity field) {
+    UIInput::BeginTickClicks(registry);
+    return registry.get<UITextFieldComponent>(field).submittedThisTick;
+}
+
+} // namespace
+
+static void testASubmitIsHandedToOneTick() {
+    entt::registry registry;
+    const auto field = aFocusedField(registry);
+
+    // Enter in a frame that runs no tick, then frames that run none either: the submit waits.
+    enterFrame(registry);
+    CHECK_MSG(registry.get<UITextFieldComponent>(field).submitted, "the frame's flag is as it was");
+    quietFrame(registry);
+    quietFrame(registry);
+    CHECK_MSG(!registry.get<UITextFieldComponent>(field).submitted, "and has gone");
+
+    // A frame that runs three ticks reports it to one of them.
+    CHECK_MSG(tickSawSubmit(registry, field), "the first tick after it sees the submit");
+    CHECK_MSG(!tickSawSubmit(registry, field), "the second does not");
+    CHECK_MSG(!tickSawSubmit(registry, field), "nor the third");
+
+    // Nothing was typed since, so nothing is reported.
+    quietFrame(registry);
+    CHECK_MSG(!tickSawSubmit(registry, field), "a tick never sees a submit nobody made");
+
+    // And a second Enter is a second submit.
+    enterFrame(registry);
+    CHECK_MSG(tickSawSubmit(registry, field), "the next Enter is heard");
+}
+
+static void testASubmitNoTickIsComingForIsDroppedAndAReplayedTickHearsNone() {
+    entt::registry registry;
+    const auto field = aFocusedField(registry);
+
+    // The editor, a pause menu: nothing ticks, so the Enter must not arrive with Play.
+    enterFrame(registry);
+    UIInput::DiscardPendingClicks(registry);
+    CHECK_MSG(!tickSawSubmit(registry, field), "an Enter pressed while nothing ticked is dropped");
+
+    // A replayed tick: typed text is not part of a recording, so a submit cannot be replayed,
+    // and a live one must not leak into a run that is meant to be of something else.
+    enterFrame(registry);
+    UIInput::BeginReplayedTickClicks(registry, {});
+    CHECK_MSG(!registry.get<UITextFieldComponent>(field).submittedThisTick,
+              "a replayed tick reports no submit");
+    CHECK_MSG(!tickSawSubmit(registry, field),
+              "and does not leave the live one queued for the tick after it");
+}
+
 static void runTests() {
+    testASubmitIsHandedToOneTick();
+    testASubmitNoTickIsComingForIsDroppedAndAReplayedTickHearsNone();
     testAButtonWithNoIdKeysItsClickByIndexAsBefore();
     testClickKeyOfIsTheStableIdOrTheFlaggedIndex();
     testAFullBleedBackdropIsHitTestedWhereItIsDrawn();

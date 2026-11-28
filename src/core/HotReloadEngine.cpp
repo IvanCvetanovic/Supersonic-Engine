@@ -119,6 +119,15 @@ void HotReloadEngine::WatchPlugin(const std::string& pluginPath) {
         // meet this same write time as news and try it a second time.
         m_lastWriteTime = fs::last_write_time(m_pluginPath, ec);
         m_haveWriteTime = !ec;
+
+        // And SAID, here, because Poll never will: it reports a failure only for a file it saw
+        // change, and it has just been told that this write time is not news. This is the path
+        // of every game started beside a plugin built against another major - the case the
+        // version bump exists for - and in a packaged game there is no Statistics panel to show
+        // the status, so without this line a stale GameScripts means missing scripts and
+        // silence. A RETRYABLE failure at launch needs nothing here: it leaves no write time
+        // behind, so Poll treats the file as new and reports it itself, once.
+        SUPERSONIC_LOG_ERROR("HotReload") << m_status << std::endl;
     }
 }
 
@@ -212,6 +221,7 @@ bool HotReloadEngine::ReloadNow() {
 
     SupersonicScriptHost host{};
     host.apiVersion = SUPERSONIC_SCRIPT_API_VERSION;
+    host.apiMinor = SUPERSONIC_SCRIPT_API_MINOR;
     host.opaque = this;
     host.registerScript = &registerScriptThunk;
     registerFn(&host);
@@ -273,25 +283,24 @@ bool HotReloadEngine::openPlugin(uint32_t serial, void*& outHandle,
 
     auto versionFn = reinterpret_cast<SupersonicScriptPluginVersionFn>(
         findSymbol(handle, SUPERSONIC_SCRIPT_PLUGIN_VERSION_SYMBOL));
+    auto minorFn = reinterpret_cast<SupersonicScriptPluginMinorFn>(
+        findSymbol(handle, SUPERSONIC_SCRIPT_PLUGIN_MINOR_SYMBOL));
     auto registerFn = reinterpret_cast<SupersonicScriptPluginRegisterFn>(
         findSymbol(handle, SUPERSONIC_SCRIPT_PLUGIN_REGISTER_SYMBOL));
 
-    if (!versionFn || !registerFn) {
-        m_status = std::string("plugin is missing ") + SUPERSONIC_SCRIPT_PLUGIN_VERSION_SYMBOL +
-                   " / " + SUPERSONIC_SCRIPT_PLUGIN_REGISTER_SYMBOL;
-        closeLibrary(handle);
-        discard();
-        m_failureIsPermanent = true;
-        return false;
-    }
+    // What the plugin said, and nothing the gate has to guess at. Each export is called only
+    // if it exists; CheckPlugin decides what a missing one means.
+    std::optional<int> pluginMajor;
+    std::optional<int> pluginMinor;
+    if (versionFn) pluginMajor = versionFn();
+    if (minorFn) pluginMinor = minorFn();
 
-    const int pluginVersion = versionFn();
-    if (pluginVersion != SUPERSONIC_SCRIPT_API_VERSION) {
-        // A stale plugin built against a different context layout would
-        // otherwise scribble over the wrong fields.
-        m_status = "plugin API version " + std::to_string(pluginVersion) +
-                   " does not match engine version " + std::to_string(SUPERSONIC_SCRIPT_API_VERSION) +
-                   "; rebuild the plugin";
+    const PluginVerdict verdict = CheckPlugin(pluginMajor, pluginMinor, registerFn != nullptr);
+    if (!verdict.accepted) {
+        // A stale plugin built against a different context layout would otherwise scribble
+        // over the wrong fields. The file is the problem, not getting at it, so this is not
+        // retried until the file changes.
+        m_status = verdict.message;
         closeLibrary(handle);
         discard();
         m_failureIsPermanent = true;
@@ -302,6 +311,67 @@ bool HotReloadEngine::openPlugin(uint32_t serial, void*& outHandle,
     outRegister = registerFn;
     outShadow = shadow;
     return true;
+}
+
+HotReloadEngine::PluginVerdict HotReloadEngine::CheckPlugin(std::optional<int> major,
+                                                            std::optional<int> minor,
+                                                            bool hasRegister,
+                                                            int engineMajor, int engineMinor) {
+    const auto refuse = [](std::string message) {
+        PluginVerdict verdict;
+        verdict.accepted = false;
+        verdict.message = std::move(message);
+        return verdict;
+    };
+    const std::string engineVersion = std::to_string(engineMajor) + "." + std::to_string(engineMinor);
+
+    // 1. Without these it is not a plugin. Every missing one is named, because a plugin that
+    // lacks the version is one this engine cannot judge, and one that lacks several was most
+    // likely not built from the header at all. The minor counts as missing wherever the plugin
+    // is, or may be, of the major that requires it: with no version to say otherwise, and for a
+    // plugin of this major. Not for one whose version names an older major, which never had a
+    // minor to export and is told its version is stale in step 2 instead.
+    if (!major || !hasRegister) {
+        std::string missing;
+        const auto add = [&missing](const char* symbol) {
+            if (!missing.empty()) missing += ", ";
+            missing += symbol;
+        };
+        if (!major) add(SUPERSONIC_SCRIPT_PLUGIN_VERSION_SYMBOL);
+        if (!minor && (!major || *major == engineMajor)) add(SUPERSONIC_SCRIPT_PLUGIN_MINOR_SYMBOL);
+        if (!hasRegister) add(SUPERSONIC_SCRIPT_PLUGIN_REGISTER_SYMBOL);
+        return refuse("plugin is missing " + missing + "; it must export the three entry points the header names");
+    }
+
+    // 2. A different major is a different layout.
+    if (*major != engineMajor) {
+        return refuse("plugin API version " + std::to_string(*major) +
+                      " does not match engine version " + std::to_string(engineMajor) +
+                      "; rebuild the plugin against this engine's header");
+    }
+
+    // 3. From 14 the minor is required, so that a plugin that forgot the export fails loudly
+    // here instead of being taken for one that knows no more than 14.0.
+    if (!minor) {
+        return refuse(std::string("plugin is missing ") + SUPERSONIC_SCRIPT_PLUGIN_MINOR_SYMBOL +
+                      ", which every plugin of API " + std::to_string(engineMajor) +
+                      " must export; define it with SUPERSONIC_SCRIPT_PLUGIN_EXPORTS and rebuild");
+    }
+    if (*minor < 0) {
+        return refuse("plugin API minor " + std::to_string(*minor) + " is not a minor version; rebuild the plugin");
+    }
+
+    // 4. Built against a header with slots this engine does not have.
+    if (*minor > engineMinor) {
+        return refuse("plugin API " + std::to_string(*major) + "." + std::to_string(*minor) +
+                      " is newer than the engine's " + engineVersion +
+                      ": it may call a slot this engine does not have; rebuild the plugin against"
+                      " this engine's header, or update the engine");
+    }
+
+    PluginVerdict accepted;
+    accepted.accepted = true;
+    return accepted;
 }
 
 void HotReloadEngine::unload() {

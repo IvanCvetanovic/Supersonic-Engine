@@ -3,6 +3,7 @@
 #include <chrono>
 #include <cstdint>
 #include <filesystem>
+#include <optional>
 #include <string>
 
 #include "core/ScriptPluginApi.h"
@@ -43,6 +44,37 @@ public:
     // Forces a reload attempt regardless of timestamps. Returns false when the
     // attempt failed; a locked file is retryable and Poll will try again.
     bool ReloadNow();
+
+    // Whether a plugin may be loaded, from what its exports said, and if not why: the whole
+    // of the version gate as a pure function, so a suite can hold it to every case without
+    // loading a library (and without a freshly linked DLL for Smart App Control to block).
+    // Each argument is what the plugin answered, or nullopt if it exports no such symbol.
+    //
+    // In this order, because the first thing wrong is the thing to say:
+    //  1. a plugin missing the version or the register symbol is refused, naming EVERY symbol
+    //     that is missing - the symbols are what makes it a plugin at all. The minor is named
+    //     too wherever the plugin is, or may be, of the engine's major (no version to say
+    //     otherwise, or the same major), so a plugin that lacks the minor and the register is
+    //     told about both at once; a plugin whose version names another major is not told
+    //     about a minor it could not have had;
+    //  2. a different MAJOR is refused, naming both numbers. This is before the minor is
+    //     looked at, so a plugin of an older major (which never had a minor export) is told
+    //     its version is stale and not that a symbol it could not have had is missing;
+    //  3. a plugin of this major with NO minor export is refused naming the symbol: reading it
+    //     as 0 would accept a plugin built against minor N that merely forgot the export, which
+    //     would then call slots past the blocks an older engine built;
+    //  4. a plugin built against a HIGHER minor than the engine's is refused, naming both: it
+    //     may call a slot the engine lacks;
+    //  5. otherwise accepted. A LOWER or equal minor loads, because every block is a prefix of
+    //     the engine's (ScriptPluginApi.h, the rules at its top).
+    struct PluginVerdict {
+        bool accepted{false};
+        std::string message;   // why it was refused; empty when accepted
+    };
+    static PluginVerdict CheckPlugin(std::optional<int> major, std::optional<int> minor,
+                                     bool hasRegister,
+                                     int engineMajor = SUPERSONIC_SCRIPT_API_VERSION,
+                                     int engineMinor = SUPERSONIC_SCRIPT_API_MINOR);
 
 private:
     // Opens and validates a candidate module WITHOUT disturbing the one already

@@ -219,6 +219,10 @@ void updateTextFields(entt::registry& registry, const UIRect& gameRect, float sc
         field.caret = state.caret;
         field.submitted = state.submitted;
 
+        // Held for whichever tick asks next, like a button's click: set here, cleared only by
+        // BeginTickClicks, so it survives the frames between one tick and the next.
+        if (state.submitted) field.submitPending = true;
+
         // Escape abandons the field rather than the name: the text stands, and
         // the keyboard goes back to the game. Clearing it instead would make a
         // mistyped key an unrecoverable one.
@@ -292,6 +296,12 @@ void BeginTickClicks(entt::registry& registry) {
         button.clickedThisTick = button.clickPending;
         button.clickPending = false;
     }
+
+    // A field's Enter is the same kind of thing as a button's click and gets the same latch.
+    for (auto [entity, field] : registry.view<UITextFieldComponent>().each()) {
+        field.submittedThisTick = field.submitPending;
+        field.submitPending = false;
+    }
 }
 
 uint64_t ClickKeyOf(const entt::registry& registry, entt::entity entity) {
@@ -334,6 +344,15 @@ void BeginReplayedTickClicks(entt::registry& registry, const std::vector<uint64_
         // real click queued for the tick after it.
         button.clickPending = false;
     }
+
+    // A submit is not in the recording: typed text is not part of a tick's input (TickInput
+    // has no text), so what the person watching the replay types would otherwise decide
+    // whether a script heard Enter. A replayed tick hears none, and leaves none queued. Making
+    // a submit replayable means recording what was typed, which is the UI work's problem.
+    for (auto [entity, field] : registry.view<UITextFieldComponent>().each()) {
+        field.submittedThisTick = false;
+        field.submitPending = false;
+    }
 }
 
 void DiscardPendingClicks(entt::registry& registry) {
@@ -345,6 +364,10 @@ void DiscardPendingClicks(entt::registry& registry) {
     // already begun and may still be being read.
     for (auto [entity, button] : registry.view<UIButtonComponent>().each()) {
         button.clickPending = false;
+    }
+    // And an Enter pressed in the same stretch, for the same reason.
+    for (auto [entity, field] : registry.view<UITextFieldComponent>().each()) {
+        field.submitPending = false;
     }
 }
 

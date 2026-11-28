@@ -1,6 +1,7 @@
 #pragma once
 
 #include "core/EngineLayer.hpp"
+#include "core/EntityIds.hpp"
 
 #include <entt/entt.hpp>
 
@@ -33,10 +34,15 @@ public:
     // Attaches immediately, so a layer can build its world before the frame it
     // was pushed on runs. Null is ignored rather than stored: a stack holding a
     // null entry crashes on the next tick, a long way from the push that did it.
+    //
+    // The scene the layer has been told about is the one it was pushed into, taken AFTER
+    // OnAttach: a layer builds its world for the scene that is open and is not then told that
+    // scene has "changed". A scene replaced by OnAttach itself (a layer that loads one) is
+    // therefore the layer's own doing and is not announced to it either.
     void Push(std::unique_ptr<EngineLayer> layer, entt::registry& registry) {
         if (!layer) return;
         layer->OnAttach(registry);
-        m_layers.push_back(std::move(layer));
+        m_layers.push_back(Slot{std::move(layer), SceneOf(registry)});
     }
 
     // Detaches in REVERSE order, which is the only order that is safe when
@@ -44,9 +50,32 @@ public:
     // on the ones before it, so it has to come apart first.
     void Clear(entt::registry* registry = nullptr) {
         for (auto it = m_layers.rbegin(); it != m_layers.rend(); ++it) {
-            if (*it && registry) (*it)->OnDetach(*registry);
+            if (it->layer && registry) it->layer->OnDetach(*registry);
         }
         m_layers.clear();
+    }
+
+    // Tell every layer whose scene is no longer the registry's that it was replaced
+    // (EngineLayer::OnSceneChanged), once per layer however many replacements there were, in
+    // push order.
+    //
+    // THE CHECK LIVES HERE and not in SupersonicApp, which a suite cannot construct: a
+    // mechanism only the app owned would be one no test could reach, and the one-line call is
+    // all the app has to get right. "The scene" is SceneGeneration, which every successful
+    // load bumps - the editor's file load, a script's loadScene, undo, redo, Stop - so one
+    // check covers all of them with no wiring at the call sites that cause them.
+    //
+    // Indexed, like FixedUpdate, so a layer pushed from inside a callback is handled (it was
+    // pushed into the current scene and is not told about it), and the stored scene is taken
+    // BEFORE the callback runs, so a callback that replaces the scene again is announced on the
+    // next sync and not lost. Nothing is held across the call: it can reallocate the vector.
+    void SyncScene(entt::registry& registry) {
+        for (std::size_t i = 0; i < m_layers.size(); ++i) {
+            const uint64_t current = SceneOf(registry);
+            if (!m_layers[i].layer || m_layers[i].toldScene == current) continue;
+            m_layers[i].toldScene = current;
+            m_layers[i].layer->OnSceneChanged(registry);
+        }
     }
 
     void FixedUpdate(entt::registry& registry, float fixedDelta) {
@@ -59,13 +88,13 @@ public:
         // Push and then ticked at the end of this same pass rather than being
         // skipped until the next frame.
         for (std::size_t i = 0; i < m_layers.size(); ++i) {
-            if (m_layers[i]) m_layers[i]->OnFixedUpdate(registry, fixedDelta);
+            if (m_layers[i].layer) m_layers[i].layer->OnFixedUpdate(registry, fixedDelta);
         }
     }
 
     void Update(entt::registry& registry, float deltaTime) {
         for (std::size_t i = 0; i < m_layers.size(); ++i) {
-            if (m_layers[i]) m_layers[i]->OnUpdate(registry, deltaTime);
+            if (m_layers[i].layer) m_layers[i].layer->OnUpdate(registry, deltaTime);
         }
     }
 
@@ -75,11 +104,22 @@ public:
     // By index, in run order. For the editor's benefit - a stack you cannot
     // see is one you cannot debug.
     const EngineLayer* At(std::size_t index) const {
-        return index < m_layers.size() ? m_layers[index].get() : nullptr;
+        return index < m_layers.size() ? m_layers[index].layer.get() : nullptr;
     }
 
 private:
-    std::vector<std::unique_ptr<EngineLayer>> m_layers;
+    // Which scene the registry holds, as SceneGeneration counts them; 0 before any load.
+    static uint64_t SceneOf(const entt::registry& registry) {
+        const auto* generation = registry.ctx().find<const SceneGeneration>();
+        return generation ? generation->value : 0;
+    }
+
+    struct Slot {
+        std::unique_ptr<EngineLayer> layer;
+        // The scene this layer was last told about, or was pushed into.
+        uint64_t toldScene{0};
+    };
+    std::vector<Slot> m_layers;
 };
 
 } // namespace Supersonic

@@ -98,6 +98,10 @@ add_engine_test(test_materials)
 add_engine_test(test_physics)
 add_engine_test(test_audio)
 add_engine_test(test_scripts)
+# The script plugin ABI as a contract: every slot of every block wired, the layout pins and the
+# version gate unconditional, the 64-bit entity token, and what a script can read and write of another
+# entity's position. Reads src/core/ScriptPluginApi.h, so it runs from the repository root.
+add_engine_test(test_scriptabi)
 add_engine_test(test_hierarchy)
 add_engine_test(test_gltf)
 add_engine_test(test_blending)
@@ -113,6 +117,31 @@ set_target_properties(test_hotreload_stub PROPERTIES PREFIX "" OUTPUT_NAME "hotr
 target_compile_definitions(test_hotreload PRIVATE
     SUPERSONIC_TEST_STUB_LIBRARY="$<TARGET_FILE:test_hotreload_stub>")
 add_dependencies(test_hotreload test_hotreload_stub)
+# Real script plugins for test_hotreload, one library per case, all built from one source that
+# includes nothing but the ABI header (hotreload_plugin.cpp says what each kind is). GOOD fits this
+# engine; OLD is a plugin of the last major (it exports version 13 and no minor); NO_MINOR forgot
+# the minor export; NEWER was built against a minor this engine does not have. A path each, as a
+# compile definition of the suite, the way the stub's is.
+foreach(_kind GOOD:0 OLD:1 NO_MINOR:2 NEWER:3)
+    string(REPLACE ":" ";" _parts "${_kind}")
+    list(GET _parts 0 _name)
+    list(GET _parts 1 _id)
+    string(TOLOWER "${_name}" _lower)
+    set(_target test_hotreload_plugin_${_lower})
+    add_library(${_target} SHARED hotreload_plugin.cpp)
+    set_target_properties(${_target} PROPERTIES PREFIX "" OUTPUT_NAME "hotreload_plugin_${_lower}"
+                                                CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON)
+    target_include_directories(${_target} PRIVATE ${SUPERSONIC_SRC}/src)
+    target_compile_definitions(${_target} PRIVATE SUPERSONIC_TEST_PLUGIN_KIND=${_id})
+    if (MSVC)
+        target_compile_options(${_target} PRIVATE /W4)
+    else()
+        target_compile_options(${_target} PRIVATE -Wall -Wextra)
+    endif()
+    target_compile_definitions(test_hotreload PRIVATE
+        SUPERSONIC_TEST_PLUGIN_${_name}="$<TARGET_FILE:${_target}>")
+    add_dependencies(test_hotreload ${_target})
+endforeach()
 add_engine_test(test_log)
 add_engine_test(test_platform)
 # What the simulation did, counted (core/SimCounts.hpp), the pure report text of a --frames run (core/RunReport.hpp) and the
@@ -131,6 +160,7 @@ set_tests_properties(
     test_audio      # the shipped ambient clip
     test_convexhull # assets/models/monument.gltf, for the hull cache
     test_physics    # assets/scenes/MainScene.scene, to prove it has a floor
+    test_scriptabi  # src/core/ScriptPluginApi.h, to prove its pins are not conditional
     test_packaging  # copies assets/, and now checks the .meta files come too
     test_materials  # reads assets/shaders/shader.frag, to check the UV slot
                     # packing agrees with the shader that unpacks it, and

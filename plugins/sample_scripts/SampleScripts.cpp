@@ -9,11 +9,23 @@
  * Only the flat C ABI in core/ScriptPluginApi.h crosses the boundary. Do not
  * hold engine pointers or allocate anything the engine will free: this module
  * gets unloaded underneath its own function pointers on every reload.
+ *
+ * Writing a plugin against ABI 14:
+ *  - Export the version and the minor with SUPERSONIC_SCRIPT_PLUGIN_EXPORTS, below, and not by
+ *    hand: it reports the header this file was compiled against, so the number cannot be wrong.
+ *    A plugin with no minor export is refused.
+ *  - An entity is a SupersonicEntity, 64 bits, and opaque: compare it, hold it for the tick or
+ *    the scene, never do arithmetic on it. 0 is none. It was an unsigned int until 14, and
+ *    nothing about a narrowing to one is an error to the compiler by default, which is why this
+ *    target builds with -Wconversion (see plugins/CMakeLists.txt) and why you should too.
+ *  - Mouse movement is per TICK now: read it, apply it, do not scale it by deltaTime.
  */
 
 #include "core/ScriptPluginApi.h"
 
+#include <cstdint>
 #include <cstdio>
+#include <type_traits>
 #include <unordered_map>
 
 #include <cmath>
@@ -35,7 +47,10 @@ void orbitScript(SupersonicScriptContext* ctx) {
 // Bobs up and down with a per-entity phase offset, so several entities using
 // this script do not move in lockstep.
 void bobScript(SupersonicScriptContext* ctx) {
-    const float phase = static_cast<float>(ctx->entityId % 16u) / 16.0f * kTau;
+    // entityId is a token (the entity's stable id with the scene's generation above it), so its
+    // low bits still differ from one entity to the next. Before 14 this took the EnTT handle's
+    // index, which starts at 0; ids start at 1, so every entity's phase moved by one step.
+    const float phase = static_cast<float>(static_cast<unsigned int>(ctx->entityId % 16u)) / 16.0f * kTau;
     ctx->position[1] += std::cos(ctx->elapsed * 2.2f + phase) * 1.2f * ctx->deltaTime;
 }
 
@@ -137,7 +152,13 @@ void animatedPlayerScript(SupersonicScriptContext* ctx) {
 //
 // Plugin-local means the count resets when the plugin is hot-reloaded. For a
 // sample that is fine, and it shows a plugin may keep state of its own.
-std::unordered_map<unsigned int, int> g_clickCounts;
+//
+// Keyed by the token itself. It was keyed by an unsigned int, which would take the 64-bit entityId
+// and silently drop its upper half - and its generation with it - without a word from the compiler;
+// the assert is what stops that coming back.
+std::unordered_map<SupersonicEntity, int> g_clickCounts;
+static_assert(std::is_same_v<decltype(g_clickCounts)::key_type, SupersonicEntity>,
+              "per-entity state is keyed by the whole 64-bit token");
 
 void ClickCounterScript(SupersonicScriptContext* ctx) {
     if (!ctx->ui) return;
@@ -219,6 +240,28 @@ void mouseLookScript(SupersonicScriptContext* ctx) {
     ctx->rotation[0] = pitch < -limit ? -limit : (pitch > limit ? limit : pitch);
 }
 
+// Turns by the mouse's movement on the tick, and nothing else: no pointer lock, no clamp.
+//
+// The replayable cousin of MouseLookScript, for the one place that script cannot run: a hidden or
+// replayed run has no locked pointer (a hidden run reads no live devices at all), so the lock check
+// that keeps MouseLookScript from turning the camera while somebody drags a window makes it do nothing
+// there. This one takes whatever movement the tick was handed - live, or the number a recording holds
+// for that tick - and so is what a replay of a recorded mouse can drive, and what docs/planning/
+// 2026-11-28-s4-local-handoff.md uses to compare the hash it produces across machines. Not for a game:
+// with a free pointer it turns with every window drag.
+//
+// Per tick and not scaled by deltaTime, as the header says of mouseDelta from 14: the movement
+// arrives once, however many ticks the frame ran.
+void mouseTurnScript(SupersonicScriptContext* ctx) {
+    if (!ctx->input) return;
+
+    float delta[2] = {0.0f, 0.0f};
+    ctx->input->mouseDelta(ctx->input->opaque, delta);
+
+    ctx->rotation[1] -= delta[0] * 0.01f;
+    ctx->position[0] += delta[1] * 0.01f;
+}
+
 // Reads a name out of a text field and greets whoever typed it.
 //
 // The UI was one-way in both directions and this is the second one closing: a
@@ -253,11 +296,10 @@ void nameEntryScript(SupersonicScriptContext* ctx) {
 
 } // namespace
 
-extern "C" {
+// SupersonicScriptPluginVersion and SupersonicScriptPluginMinor, from this file's own header.
+SUPERSONIC_SCRIPT_PLUGIN_EXPORTS
 
-SUPERSONIC_SCRIPT_EXPORT int SupersonicScriptPluginVersion(void) {
-    return SUPERSONIC_SCRIPT_API_VERSION;
-}
+extern "C" {
 
 SUPERSONIC_SCRIPT_EXPORT void SupersonicScriptPluginRegister(SupersonicScriptHost* host) {
     if (!host || host->apiVersion != SUPERSONIC_SCRIPT_API_VERSION || !host->registerScript) {
@@ -273,6 +315,7 @@ SUPERSONIC_SCRIPT_EXPORT void SupersonicScriptPluginRegister(SupersonicScriptHos
     host->registerScript(host->opaque, "ClickCounterScript", &ClickCounterScript);
     host->registerScript(host->opaque, "PatrolScript", &patrolScript);
     host->registerScript(host->opaque, "MouseLookScript", &mouseLookScript);
+    host->registerScript(host->opaque, "MouseTurnScript", &mouseTurnScript);
     host->registerScript(host->opaque, "NameEntryScript", &nameEntryScript);
 }
 

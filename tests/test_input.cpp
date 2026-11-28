@@ -987,6 +987,106 @@ static void testAWheelTurnedWhileNothingTicksIsDropped() {
     CHECK_NEAR(Input::TickScroll(), -1.0f);
 }
 
+// The mouse's movement on the tick, latched like the wheel beside it. MouseDelta() is the
+// FRAME's difference of two pointer positions - right for the editor camera, which reads it
+// once a frame - and wrong on the tick in the same two ways: a frame that runs no tick
+// throws its movement away, and a frame that runs three hands the same movement to all
+// three, so a look script on a 144 Hz display turned at a fraction of its speed and on a
+// 30 fps one turned twice as far per pixel. Three ticks of one frame must share ONE frame's
+// movement, once; two frames before one tick must hand that tick both.
+
+static RawInputState pointerAtPosition(float x, float y) {
+    RawInputState state{};
+    state.mousePosition = glm::vec2(x, y);
+    return state;
+}
+
+static void testTheMouseDeltaIsHandedToOneTickLikeTheWheel() {
+    reset();
+    frame(pointerAtPosition(100.0f, 100.0f));
+    Input::BeginTickInput();
+    Input::BeginTickInput();   // whatever the baseline frame left behind is gone
+
+    // Two frames move the pointer and no tick runs between them.
+    frame(pointerAtPosition(110.0f, 100.0f));
+    frame(pointerAtPosition(130.0f, 90.0f));
+    frame(pointerAtPosition(130.0f, 90.0f));   // and a still frame after them
+
+    Input::BeginTickInput();
+    CHECK_NEAR(Input::TickMouseDelta().x, 30.0f);    // every pixel since the last tick
+    CHECK_NEAR(Input::TickMouseDelta().y, -10.0f);
+    CHECK_MSG(Input::MouseDelta() == glm::vec2(0.0f),
+              "the frame's delta is the still frame's, which is what the editor camera reads");
+
+    Input::BeginTickInput();
+    CHECK_MSG(Input::TickMouseDelta() == glm::vec2(0.0f), "and only one tick gets them");
+    Input::BeginTickInput();
+    CHECK_MSG(Input::TickMouseDelta() == glm::vec2(0.0f), "not the third either");
+}
+
+static void testOneFramesMovementIsNotRepeatedByEveryTickOfTheFrame() {
+    reset();
+    frame(pointerAtPosition(0.0f, 0.0f));
+    Input::BeginTickInput();
+
+    frame(pointerAtPosition(12.0f, 0.0f));
+
+    // A frame that runs three ticks. MouseDelta() would say 12 three times; the movement
+    // happened once.
+    float total = 0.0f;
+    for (int tick = 0; tick < 3; ++tick) {
+        Input::BeginTickInput();
+        total += Input::TickMouseDelta().x;
+        CHECK_NEAR(Input::MouseDelta().x, 12.0f);
+    }
+    CHECK_NEAR(total, 12.0f);
+}
+
+static void testMouseMovementNothingTicksForIsDropped() {
+    // The editor, a menu, a paused game: nothing is coming for the movement, and the first
+    // tick after Play must not turn the camera by what the pointer did a minute ago.
+    reset();
+    frame(pointerAtPosition(0.0f, 0.0f));
+    Input::BeginTickInput();
+
+    frame(pointerAtPosition(500.0f, 20.0f));
+    Input::DiscardPendingTickInput();
+    Input::BeginTickInput();
+    CHECK_MSG(Input::TickMouseDelta() == glm::vec2(0.0f), "movement made while nothing ticked is gone");
+
+    frame(pointerAtPosition(505.0f, 20.0f));
+    Input::BeginTickInput();
+    CHECK_NEAR(Input::TickMouseDelta().x, 5.0f);   // and the latch still works afterwards
+}
+
+static void testTheTickMouseDeltaFollowsAReplayedTickAndIsWhatARecordingKeeps() {
+    reset();
+    frame(pointerAtPosition(0.0f, 0.0f));
+    Input::BeginTickInput();
+
+    // A live tick that is handed 7 pixels: the capture stores THIS TICK'S movement. Before,
+    // it stored the frame's, which is the number the second tick of a two-tick frame would
+    // have stored again.
+    frame(pointerAtPosition(7.0f, -3.0f));
+    Input::BeginTickInput();
+    const Input::TickInput first = Input::CaptureTickInput();
+    CHECK_NEAR(first.mouseDelta.x, 7.0f);
+    Input::BeginTickInput();   // the second tick of the same frame: the frame's 7 is spent
+    const Input::TickInput second = Input::CaptureTickInput();
+    CHECK_MSG(second.mouseDelta == glm::vec2(0.0f), "the recording stores each tick's own movement");
+
+    // Replayed: the recorded value stands in for the devices, and nothing live leaks in.
+    Input::TickInput recorded;
+    recorded.mouseDelta = glm::vec2(-4.0f, 9.0f);
+    frame(pointerAtPosition(900.0f, 900.0f));
+    Input::BeginReplayedTick(recorded);
+    CHECK_NEAR(Input::TickMouseDelta().x, -4.0f);
+    CHECK_NEAR(Input::TickMouseDelta().y, 9.0f);
+    Input::EndReplayedTick();
+    CHECK_MSG(Input::TickMouseDelta() != glm::vec2(-4.0f, 9.0f),
+              "a replayed tick does not leave its value standing afterwards");
+}
+
 // --- A hidden run reads no live devices ------------------------------------
 //
 // GLFW answers the cursor position from the OS pointer and XInput answers the
@@ -1053,6 +1153,10 @@ static void testAHiddenRunIgnoresThePointerAndThePadItIsHanded() {
 static void runTests() {
     testTheWheelIsHandedToOneTickLikeAPress();
     testAWheelTurnedWhileNothingTicksIsDropped();
+    testTheMouseDeltaIsHandedToOneTickLikeTheWheel();
+    testOneFramesMovementIsNotRepeatedByEveryTickOfTheFrame();
+    testMouseMovementNothingTicksForIsDropped();
+    testTheTickMouseDeltaFollowsAReplayedTickAndIsWhatARecordingKeeps();
     testEdgesNobodyIsComingForAreDropped();
     testDiscardingLeavesTheRunningTicksOwnEdgesAlone();
     testAPressSurvivesUntilATickConsumesIt();

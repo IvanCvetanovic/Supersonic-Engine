@@ -47,6 +47,12 @@ std::unordered_set<std::string> g_tickRelease;
 float g_pendingScroll = 0.0f;
 float g_tickScroll = 0.0f;
 
+// And the pointer's movement, which is a per-frame difference of two positions and so
+// needs the same latch: summed over every frame since the last tick into the pending
+// value, handed whole to the next tick.
+glm::vec2 g_pendingMouseDelta{0.0f};
+glm::vec2 g_tickMouseDelta{0.0f};
+
 // A recorded tick, standing in for the devices while it runs.
 //
 // Separate storage rather than writing over g_actionCurrent and g_tickPress,
@@ -208,6 +214,8 @@ void Input::ClearBindings() {
     g_tickRelease.clear();
     g_pendingScroll = 0.0f;
     g_tickScroll = 0.0f;
+    g_pendingMouseDelta = glm::vec2(0.0f);
+    g_tickMouseDelta = glm::vec2(0.0f);
     g_hasPrevious = false;
     // One temporary, copied, rather than a second `RawInputState{}`. GCC 13.3 -
     // Ubuntu 24.04's compiler, and so what CI's ubuntu-latest runner has - dies
@@ -432,6 +440,11 @@ void Input::Update(const RawInputState& devices) {
     // notches of every frame since the last tick belong to the next one.
     g_pendingScroll += state.scroll;
 
+    // The pointer's movement the same way, taken from the delta computed above: after the
+    // cursor-mode rebase, so the teleport of capturing or releasing the pointer is not
+    // latched as a look, and zero under a hidden run, which reads no live devices.
+    g_pendingMouseDelta += g_mouseDelta;
+
     // Nothing special happens when the keyboard changes hands, and that is the
     // decision rather than the omission.
     //
@@ -463,6 +476,8 @@ void Input::BeginTickInput() {
     g_pendingRelease.clear();
     g_tickScroll = g_pendingScroll;
     g_pendingScroll = 0.0f;
+    g_tickMouseDelta = g_pendingMouseDelta;
+    g_pendingMouseDelta = glm::vec2(0.0f);
 }
 
 void Input::DiscardPendingTickInput() {
@@ -472,6 +487,7 @@ void Input::DiscardPendingTickInput() {
     g_pendingPress.clear();
     g_pendingRelease.clear();
     g_pendingScroll = 0.0f;
+    g_pendingMouseDelta = glm::vec2(0.0f);
 }
 
 bool Input::TickWasPressed(const std::string& action) {
@@ -489,6 +505,8 @@ bool Input::TickWasReleased(const std::string& action) {
 }
 
 float Input::TickScroll() { return g_replayingTick ? g_replayScroll : g_tickScroll; }
+
+glm::vec2 Input::TickMouseDelta() { return g_replayingTick ? g_replayMouseDelta : g_tickMouseDelta; }
 
 bool Input::WasPressed(const std::string& action) {
     const auto current = g_actionCurrent.find(action);
@@ -605,7 +623,10 @@ Input::TickInput Input::CaptureTickInput() {
         captured.axes.emplace_back(axis, GetAxis(axis));
     }
 
-    captured.mouseDelta = MouseDelta();
+    // The tick's own movement, not the frame's: a frame that ran three ticks would
+    // otherwise store its one movement three times, and a frame that ran none would
+    // store it nowhere.
+    captured.mouseDelta = TickMouseDelta();
     captured.mousePosition = MousePosition();
     captured.scroll = TickScroll();
 

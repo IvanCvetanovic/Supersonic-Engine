@@ -1137,6 +1137,85 @@ crosses into a module that gets unloaded while the process keeps running.
 stays unlocked, debounces the write because linkers emit output in several
 passes, and unregisters the plugin's scripts *before* freeing the module.
 
+**The version is a major and a minor.** The *major* (`SUPERSONIC_SCRIPT_API_VERSION`,
+14) changes when a struct changes other than by an append, and when what a call
+answers changes: versions 11, 12 and 13 left every struct byte-identical and
+moved one more input channel from the frame onto the tick, which is the one kind
+of change a plugin cannot detect for itself. The *minor*
+(`SUPERSONIC_SCRIPT_API_MINOR`, 0) is every addition. Inside a major, a member is
+only appended to the end of a block (a new block only after the context's last
+pointer), no slot changes signature or meaning, and every append bumps the minor
+and extends the pins, so every block is a *prefix* of the engine's. That is what
+lets the engine load a plugin built against an older minor and what makes it
+refuse one built against a newer: that one may call a slot that is not there. The
+engine refuses a plugin of another major and says both numbers
+(`HotReloadEngine::CheckPlugin`, a pure function the suites hold to every case).
+
+A plugin exports three symbols and all are required: `SupersonicScriptPluginVersion`,
+`SupersonicScriptPluginMinor` and `SupersonicScriptPluginRegister`. A missing minor
+is a refusal that names it and not a minor of 0: a plugin built against minor N that
+forgot the export would otherwise be accepted by an engine at a lower minor and call
+slots past the blocks it was given. The header's `SUPERSONIC_SCRIPT_PLUGIN_EXPORTS`
+defines the first two from the header the plugin was compiled against, so a plugin
+cannot report a number other than the one it was built with.
+
+**The layout pins are unconditional.** `ScriptPluginApi.h` ends in `static_assert`s
+on every block's size and, for each minor, the offset of the last member that minor
+added (frozen) - so editing a struct without bumping the version stops the plugin
+building, which is the only moment anyone is in a position to notice. For three
+versions (11, 12 and 13) they were wrapped in a conditional on the version being 10 and
+compiled to nothing, while this file said they made a change impossible to forget.
+`test_scriptabi` reads the header and fails if any preprocessor conditional in it names the
+version or the minor (in whatever spelling), or if a pin stands inside a conditional other
+than the include guard; it is held against a dozen spellings of the mistake, so the guard
+is known to be able to fail. The minors that are planned after 14.0, by owning card, are
+the table in the header's history comment (14.1 S6 through 14.7 S19 and S20).
+
+**An entity is a 64-bit token.** `SupersonicEntity` is the entity's stable id
+(`core/EntityIds.hpp`) in bits 0-52 and the scene's generation in bits 53-62; 0 is
+none. A script compares tokens and holds them for the tick or the scene, and a token
+of a scene that has since been replaced (a load, an undo, a stop) names nothing even
+where an entity with the same id exists. A destroyed entity reads as 0, which is how
+a contact Exit that names a destroyed partner is reported. Handing an entity that has
+no id to a script gives it one, at that moment, in the order the engine hands
+entities out - the order of hits, contacts and scripts - and an `EntityIds::Assign`
+on a registry that was not in use puts it in use. Tokens carry the generation, which
+differs between a session with an undo history and a fresh process, so they never
+enter the state hash, an event queue or a recording: those keep raw ids. The scene
+field is `1 + generation % 1023`, so a token is recognised as old for 1022 replacements
+and the 1023rd can let a very old one name the entity of the same id again (an editor
+session gets there: every undo, redo and Stop is a replacement); hold a token for the
+tick or the scene, never across scenes.
+
+**Scope.** Each ABI function says when it acts: *tick* (reads or writes simulation
+state, on the fixed tick), *queued* (recorded now, applied at the tick boundary),
+*frame* (presentation, or the live machine: output, and reads of state that is not in
+a recorded tick), *immediate* (acts at once on state the simulation also writes -
+`setVelocity` and `addForce`, the named exceptions, which make the outcome depend on
+the order scripts and the solver ran in). No input channel is a frame's value read
+as the tick's from 14, which is the mistake behind versions 11, 12 and 13 and the
+two this version closes. The frame is not hidden from a script, though: `ui->isHovered`,
+`ui->getText` and `input->cursorMode` can be called inside a tick, are marked frame,
+and are not reproduced by a replay or a hidden run, so a script that lets one decide
+what the simulation does cannot be replayed (the sample's `MouseLookScript`, which
+gates on `cursorMode`, does nothing in such a run, which is why `MouseTurnScript`
+exists).
+
+**What a script sees of another entity.** Every script's own position, rotation and
+scale are written back to the registry after the *last* script of the pass, not after
+each. Written back one at a time, what a script read of another entity depended on
+whether that entity's script ran first - and the order is pool order, which depends
+on how components were added, so a world restored from a file could resolve a tick
+differently from the live one it was saved from. Held and written together, every
+script, and every raycast a script makes, sees the world as it stood when the pass
+began. `getPosition` is the local position as of then; `getWorldPosition` composes
+the locals of the entity and its ancestors with `TransformComponent::getModelMatrix`
+(built with `DetMath::sincos`), the same walk and cycle guard as the transform pass,
+and never the once-per-frame world-matrix cache; `setPosition` is queued and applied
+at the tick boundary after the write-backs, in the order of the target's id and then
+the bit patterns of the position, so two scripts that disagree about one entity
+resolve identically in every run.
+
 ### 6b. Who owns the pointer
 
 `Input` is deliberately GLFW-free: it takes one `RawInputState` snapshot per
@@ -1196,6 +1275,22 @@ and `cursorMode`. The delta is not an axis — an axis is bipolar and clamped to
 movement and there is no maximum. `cursorMode` reports the effective mode, so a
 script tests whether it actually has the pointer before treating motion as a
 look.
+
+**The script's delta is the tick's, not the frame's.** `Input::MouseDelta()` is the
+difference of two pointer positions, once a frame, which is right for the editor
+camera and wrong on the tick in the two ways the edges and the wheel already were
+(`Input::TickScroll`): a frame that runs no tick threw its movement away, and a frame
+that runs three handed the same movement to all three. At a 60 Hz tick on a 144 Hz
+display most frames run no tick, so a look script lost most of its motion, and on a
+30 fps display each delta was applied twice. `Input::TickMouseDelta()` latches it the
+way the wheel is latched: summed into a pending value every frame, handed whole to the
+next tick by `BeginTickInput`, dropped by `DiscardPendingTickInput` when nothing is
+ticking, and the recorded value while a recorded tick is replayed. `CaptureTickInput`
+stores it, so a recording holds each tick's own movement. `MouseDelta()` itself is
+unchanged, and so is `CameraSystem`. A text field's Enter gets the same treatment as a
+button's click (`UITextFieldComponent::submitPending`, `submittedThisTick`, handed over
+by `UIInput::BeginTickClicks`), and a replayed tick hears none: typed text is not part
+of a recording, so a submit cannot be replayed.
 
 `WindowControl::SetCursorVisible` (§8b) is not a way round any of this. It is
 `SetCursorMode` spelled for an options screen — false turns Normal into Hidden,
@@ -2545,6 +2640,28 @@ iterator**, because a layer may push another from inside its own tick and that
 reallocates the vector being walked; with an iterator the test for it hangs
 rather than fails, a dangling iterator being what it is.
 
+**Being told the scene was replaced.** A scene load, an editor undo or redo, Stop
+after Play and a New scene all clear the registry and refill it from a file, so every
+entity handle a layer kept now names nothing - or, EnTT recycling slots, something
+else - and a layer was told nothing: only the editor was. `EngineLayer::OnSceneChanged`
+is the notice, and `LayerStack::SyncScene` drives it from the registry's
+`SceneGeneration` (every successful load bumps it): each layer stores the generation it
+was last told, `SyncScene` calls the callback for every layer whose stored one differs,
+once however many replacements there were, in push order and by index (so a layer pushed
+from inside the callback is walked and handled), and `Push` records the current one
+*after* `OnAttach`, so a layer is not told about the scene it was built for. The check
+lives in `LayerStack` and not in `SupersonicApp` because no suite can construct the app;
+the app owns the one call, once per frame before the tick loop, and that one call covers a
+game's `loadScene`, a New scene, undo and Stop with no wiring at the sites that cause them.
+No pre-physics hook exists (`OnPreFixedUpdate`): nothing needs one yet.
+
+What a layer can read from the registry's context, besides the registry itself, is listed
+on `EngineLayer`: `ContactTracker*`, `SceneManager*`, `WindowControl*`,
+`RenderScaleControl*`, `WorldShapes*`, `ScreenOverlay*`, `UIImageStore*`, `MeshRegistry*`,
+`TextureRegistry*` and a read-only `const RenderSystem::Stats*`, each published by
+`SupersonicApp` next to the comment that says why. The real registry is handed out and not
+a wrapper, deliberately (below).
+
 `SupersonicApp::Registry()` hands out the real registry. Deliberately: an ECS
 whose registry is private is an ECS only its author can use, and every
 alternative — a wrapper re-exporting a chosen subset, a message queue, a
@@ -3667,8 +3784,10 @@ Listed rather than hidden.
   parameters and per-entity state, contacts, spawn and destroy, velocity and
   force, and `loadScene` — but every one of those is a fixed function-pointer
   block, so a script still cannot name a component the ABI did not anticipate.
-  Widening it is an ABI bump, and the layout pins in `ScriptPluginApi.h` are
-  what make that impossible to forget.
+  Widening it is an append (a minor of the current major) or, for anything that is not
+  an append, a major bump, and the layout pins in `ScriptPluginApi.h` are what make
+  either impossible to forget - since version 14, when they became unconditional. For
+  versions 11 to 13 this paragraph said so while the pins compiled to nothing.
 
 ## Platform support
 
