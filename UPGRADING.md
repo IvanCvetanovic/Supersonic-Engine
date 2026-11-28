@@ -92,7 +92,45 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
-### Script ABI 14.3: the random block, and a replay seed probe through the real app (S8, step 7)    HASH_S8_2    28 November 2026
+### Random numbers, the run seed and the particles (S8), in one place: what a game does and what moves    280bb4f, 03fe194    28 November 2026
+Level:      Compile (additive), Behaviour (the two engine scenes with an emitter render another fountain; a registry whose service has a stream hashes differently from one without),
+            Data (an optional `seed` line in a replay file, version 3), Build (one test executable, one generator script, one scene, two probes)
+Changed:    The engine has random numbers that are the same on every machine, and what follows from them, one entry each: `RandomService` (named, optionally salted streams on one
+            integer generator; in the state hash once one is drawn from; restarted by a scene load; a claimed run seed that travels with a recording), the engine's particles drawing a
+            stateless keyed sequence instead of a process-static `std::mt19937`, and script ABI 14.3 (`ctx->rng`). The property all of it serves: what the simulation draws is a function of the
+            run's seed, the stream's name and salt and the draw's number, and of nothing else - not the platform, the standard library, the frame rate, the order a refactor creates things in
+            or how many scenes the process has loaded - so a run reproduces itself and a replay can carry the seed that made it. At the defaults nothing moves: `MainScene` records
+            `4b4f6070b2b09b25 d6a63d7ced40b341 a2a03d74d31e2069 146038be260a03e0` before and after, `kCanonical` is 9336017844395371136, both recorded trails and the id-seeded
+            912080616527429447 are untouched, and no scene or recording changes a byte. What moves: `test_scripts`' pin of the minor (2 to 3) and `test_scriptabi`'s table of blocks (a row for
+            14.3), and the emitter pixels of `MainScene` and `AllPasses`. Conditions the shorthand hides. A SCENE LOAD DROPS EVERY STREAM (and keeps the root seed and the claim): a game that wants
+            a stream to continue across a level change keeps the numbers it needs itself, or saves the service (`ToBytes`, `FromBytes`: for a save-game or a rollback, S20 and S26), and
+            Stop then Play draws what the first Play drew, which is the point. A SHARED STREAM FOLLOWS THE ORDER ITS CALLERS RUN IN, which is the registry's view order and a property of how components
+            were added and removed: use a per-entity stream (`Stream(name, RandomService::EntitySalt(registry, entity))`, or `perEntity = 1` from a script) for anything that belongs to one entity,
+            and a shared one only where every draw is interchangeable. THE PER-ENTITY SALT IS THE ENTITY'S STABLE ID, its slot when it has none, never its handle: number an entity
+            (`EntityIds::AssignIfInUse`) before its first draw if its stream must survive an undo or a Stop after a run that churned entities (a scripted entity is numbered when it is handed to its
+            script, so scripts need do nothing). `ClaimRunSeed` is for `OnAttach`, once, before anything draws, and the game uses the number it is GIVEN BACK (a pinned replay seed, a second claim or an
+            existing stream make it a logged no-op); `Reseed` is for a game that reseeds from simulation state, because the recording keeps only the seed claimed before the first tick. Draws belong to the
+            tick and to its thread: never from a `JobSystem` job. The hash folds a service from its first stream on, not before, so a game that makes a service and never draws is unchanged, and
+            one that starts drawing changes its own hash from the first draw. A recording of a run that claimed a seed is version 3; one that did not is the version 2 file it always was. The
+            engine's own particles never create a service, so they cannot move a hash, and they read the root seed if a game made one.
+Affects:    Penumbra (pin 1a05128) and Magic Portals (pin 1fc77be): none. Neither uses the random service, the engine's emitters or its particle system, the replay or the plugin ABI (the searches
+            are in the three entries below, HEADs d4725ea and a010145), neither defines a name this adds, and neither's picture moves. Both keep their own generators (Penumbra's
+            `Penumbra::Eth::Random`, whose sequence is part of its goldens; Magic Portals' `std::mt19937` behind `std::uniform_real_distribution`, which is library-defined, so its sparkles
+            differ between its five platforms today: moving it onto `RandomService` would move every sparkle and the md5 picture baselines, so it is not recommended).
+To do:      Nothing for either game; build both against the new engine and run each game's own suite once (see Verified). To adopt later: a stream per entity for anything random that belongs to
+            one, `ClaimRunSeed` in `OnAttach` for a different run each time, `perEntity = 1` from a script. A game that stores a screenshot of a scene with an engine emitter re-records it.
+Fallout:    None expected for either game: no hash, replay, golden, picture or route moves. Engine suites that gain cases: the new `test_random` (464 checks), `test_particles`, `test_determinism`
+            (the guard, the fold's independence from the world hold's, and the physics-free soak), `test_replay` (the `seed` line, the versions, a run that carries its seed), `test_scripts` and
+            `test_scriptabi` (the 14.3 pins and the block), with `test_serialize`, `test_undo`, `test_hierarchy`, `test_hotreload` and `test_gameruntime` run unedited. That must not move:
+            `test_determinism`'s pins (`kCanonical`, the trails, 912080616527429447).
+Migrator:   none
+Switch:     Do not ask for a stream, and nothing above is reached: a registry without one hashes as it always did. For the particles there is no switch (the old sequence was a defect).
+Verified:   see the three entries below, which carry the detail: all 74 ctest entries on GCC 13.3 and on Clang 18.1.3 (libstdc++, glibc 2.39), `tools/check.sh docs`, the replay of `MainScene`,
+            `TimeStutter`, `SignalDemo` and `RandomWalk` pinned to their checkpoints on both compilers' engines, `tools/verify-seed-probe.sh`, `tools/verify-hold-probe.sh`, ASan, UBSan and LSan over the
+            21 suites S8 touches or builds on (RelWithDebInfo, the existing `build-check/asan`; `tools/check.sh asan` itself was not run), and eight mutations (the state-hash term disabled, a handle-salted stream, `Below` without its rejection loop, `Chance` with `<=`, the per-entity flag ignored, the ABI salt taken from the token, the recorder's seed capture removed, the replayer's pin removed), each failing the case that pins it. Not run: MSVC, a second CPU, libc++, arm64, macOS, Android, the PowerShell twin of the seed probe, both games' suites (the
+            handoff, [2026-11-28-s8-local-handoff.md](docs/planning/2026-11-28-s8-local-handoff.md), and the legs record, [2026-11-28-measured-determinism-legs.md](docs/planning/2026-11-28-measured-determinism-legs.md)).
+
+### Script ABI 14.3: the random block, and a replay seed probe through the real app (S8, step 7)    03fe194    28 November 2026
 Level:      Compile (additive: the script ABI's minor goes from 2 to 3 and the context gains a pointer; `ScriptEngine::Blocks::rng`, `ScriptEngine::RandomBinding`, and
             `MakeBlocks` takes an optional second argument), Behaviour (the sample plugin has a new script, and `tools/check.sh replay` pins and runs it), Build (`assets/scenes/RandomWalk.scene`,
             `tools/verify-seed-probe.sh`, a seed probe in the test-only host `tests/replay_stall_host.cpp`)
@@ -135,7 +173,7 @@ Verified:   cloud only, GCC 13.3, Release with `-Werror`, `GameScripts` included
             its baseline, 1 of `test_scripts`, 20 of `test_determinism`), the salt taken from the token (the same), the seed capture removed from the recorder and the pin removed from the replayer (the probe
             fails at step 1 and step 2). Run `test_scriptabi` from the repository root: it reads the header. Not run: MSVC, a second CPU, the PowerShell twin of `verify-replay` on `RandomWalk`, both games' suites.
 
-### Engine particle emitters throw the same fountain on every run, every Play, every frame rate and every standard library (S8, step 6)    HASH_S8_1    28 November 2026
+### Engine particle emitters throw the same fountain on every run, every Play, every frame rate and every standard library (S8, step 6)    280bb4f    28 November 2026
 Level:      Behaviour (every engine emitter's particles are different ones from before, so a picture that shows one moves), Compile (additive: `ParticleEmitterComponent::spawnCount`,
             `ParticleSystem::InitialVelocity`)
 Changed:    The particle system drew from a function-static `std::mt19937{12345}` behind a `std::uniform_real_distribution<float>`, three draws per spawned particle, shared by every emitter
@@ -161,13 +199,13 @@ Fallout:    None for either game. Engine: `tools/check.sh frames` compares a sce
             `MainScene` still records `4b4f6070b2b09b25 d6a63d7ced40b341 a2a03d74d31e2069 146038be260a03e0`).
 Migrator:   none
 Switch:     None for the sequence: the old one was a defect (it depended on everything the process had done before). A game that wants its own particles keeps its own generator and nothing here touches it.
-Verified:   cloud only, GCC 13.3, Release with `-Werror`, with the entry above: `test_particles` 40 checks (8 before). Failing first: the two cases that need only the old API failed on the old code
+Verified:   cloud only, GCC 13.3, Release with `-Werror`, with the entry above: `test_particles` 40 checks (5 before). Failing first: the two cases that need only the old API failed on the old code
             (the second run threw other particles than the first, and an emitter's particles changed when a second emitter joined the scene) and the rest did not compile (`InitialVelocity`,
             `spawnCount`). The eight pinned velocities are bit patterns computed by `tools/random_ref.py`, not by the engine. The "before" picture is the same engine linked against the old
             `ParticleSystem.cpp` (the old object first, the new library behind it); the pixel counts above are from that pair. Not run: MSVC, libc++, both laptops' pictures (the draw is CPU-side, so
             they should agree; the look is the check that it is still a fountain, and the handoff asks a person to look).
 
-### RandomService: portable seeded streams, in the state hash once one is drawn from, restarted by a scene load, and a seed that travels with a recording (S8, steps 1 to 5)    HASH_S8_1    28 November 2026
+### RandomService: portable seeded streams, in the state hash once one is drawn from, restarted by a scene load, and a seed that travels with a recording (S8, steps 1 to 5)    280bb4f    28 November 2026
 Level:      Compile (additive: `RandomService`, `RandomStream`, `InputRecording::hasSeed`, `seed`, `CaptureRunSeed` and `PinRunSeed`), Behaviour (a registry whose
             context holds a `RandomService` that has a stream hashes differently from one that does not, and a scene load now drops a service's streams), Data (an
             optional `seed` line in a replay file, which makes the file version 3), Build (one test executable, `test_random`; `tools/random_ref.py`; `tools/check.sh docs`

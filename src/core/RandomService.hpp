@@ -4,6 +4,7 @@
 
 #include <entt/entt.hpp>
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <iterator>

@@ -1422,10 +1422,14 @@ HUSK's nineteen animated models. What is left is here.
   it held on MSVC 14.50 against the UCRT and on GCC 13.3 against glibc 2.39
   (before that `881310125714727098`, until the narrowphase's face-bias fix
   changed how the scene's boxes come in to land). The friction rewrite moved
-  it three more times, and the value above has been measured on GCC 13.3
-  against glibc 2.39 only, when the two engine lines were joined (28 November);
-  MSVC has not yet run it. The test's comment says how each move was checked
-  to be only that.
+  it three more times, and the value above has been measured on GCC 13.3 and
+  on Clang 18.1.3 (libstdc++), both against glibc 2.39 (28 November); MSVC has
+  not yet run it. The test's comment says how each move was checked to be only
+  that. The random numbers have legs of their own: `test_random` and
+  `test_particles` pin tables that `tools/random_ref.py` generates in Python,
+  and a physics-free soak in `test_determinism` pins twenty hashes of scripted
+  entities drawing through the plugin ABI, so no solver change can move them
+  (generated on GCC, agreeing on Clang, not yet run on MSVC).
 
   Until 10 September the two runtimes gave different numbers. The whole
   difference was libm: an `atan2f` one ulp apart on tick 29, found by logging
@@ -1436,7 +1440,9 @@ HUSK's nineteen animated models. What is left is here.
 
   Two limits remain:
   - ARM64 was measured at the previous value only (CI run 43101171042, which
-    cannot be dispatched again), and macOS and Android have not been run.
+    cannot be dispatched again), and macOS, libc++ and Android have not been
+    run. [The legs, each with who measured it and against which value, are
+    a table](docs/planning/2026-11-28-measured-determinism-legs.md).
   - A game's own code that calls `std::sin` inside its tick gets its C
     runtime's last bit. The engine's own path does not.
 

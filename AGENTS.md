@@ -7,10 +7,13 @@ Exact commands for building, testing and running **Supersonic Engine**.
 - **Compiler**: C++20 (MSVC 2022, GCC 11+, Clang 13+). What has actually been
   built: MSVC on CI's `windows-latest`, GCC 13.3 (every suite builds and passes,
   Release, measured on 1 October 2026) and Clang 18.1.3 (every target builds with
-  `SUPERSONIC_WERROR=ON` and all 73 ctest entries pass in Release, with the same
-  replay checkpoints as GCC's, measured on 28 November 2026; before that it was
-  "compiles; not run", and S7's pacer wall clock did not compile under it until
-  then). GCC 11
+  `SUPERSONIC_WERROR=ON` and all 74 ctest entries pass in Release, with the same
+  replay checkpoints as GCC's, `kCanonical` and the random generator's golden
+  tables and soak constants included, measured on 28 November 2026 and
+  re-measured at S8; before that it was "compiles; not run", and S7's pacer wall
+  clock did not compile under it until then). libc++, arm64, macOS and Android
+  have not run the determinism suites: the table of legs is
+  [docs/planning/2026-11-28-measured-determinism-legs.md](docs/planning/2026-11-28-measured-determinism-legs.md). GCC 11
   and Clang 13 are the stated floor, and no leg or local run has tested them.
 - **CMake**: 3.20+.
 - **A JDK** (optional; 9 or newer for `javac --release`, measured on 17 only): only for
@@ -522,6 +525,28 @@ supplies its own and reproduces. Recorded here (GCC 13.3, Linux x64) the checkpo
 `6b1ecbde79b924fa 2b227727a80e7ed2 ca98dbe68e95102f`; they are the values to compare on another machine and CPU,
 and `tools/check.sh replay` fails when this machine's differ.
 The hold is state, so the checkpoints at 60 and 105 differ from a run that never held, correctly.
+
+The random service has a scene of its own, `assets/scenes/RandomWalk.scene`: six walkers (the sample plugin's
+`RandomWalkScript`) that each draw three numbers a tick from their OWN stream through the script ABI's `rng` block.
+
+```bash
+tools/verify-replay.sh --scene assets/scenes/RandomWalk.scene
+```
+
+The random streams are in the state hash from the first draw, so checkpoint 0 (before any draw) is the only one that
+does not depend on the generator, the conversions and the per-entity keying; recorded here (GCC 13.3, Linux x64) the
+checkpoints at ticks 0, 60, 120 and 180 are `f465c7a6937e3500 90f318ef7d4b0dbe 9aeeb8985b0e3984 aaa6b04ec8e48823`, and
+`tools/check.sh replay` fails when this machine's differ.
+
+A game that wants a different run each time claims a seed once, in `OnAttach` (`RandomService::Get(registry).ClaimRunSeed(entropy)`),
+and `--record` then writes it as a `seed <16 hex digits>` line (the file is version 3; a recording that claimed none is the version 2
+file it always was) which `--replay` pins before any layer attaches, so the game's claim from entropy gets the recorded seed back.
+Those are two lines of `SupersonicApp` that no suite can construct, so `tools/verify-seed-probe.sh` runs them through the real app
+with a layer in `tests/replay_stall_host.cpp` (`SUPERSONIC_SEED_PROBE=1`) that claims a seed from the clock, places an entity by the
+number it is given back and draws one number a tick: it records, replays (the layer asks for other entropy and must be given the
+recorded seed), and runs the two controls that must FAIL, at tick 0 - the same file with its seed line removed, and with another
+seed in it. A seed changed after tick 0 is not recorded: a game that reseeds mid-run does it from simulation state
+(`RandomService::Reseed`), which a replay reproduces.
 
 ### With validation layers, if the SDK is not installed system-wide
 

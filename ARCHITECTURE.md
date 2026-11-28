@@ -3082,6 +3082,65 @@ that mixes the two hashes its id-less entities by index, so for those the defect
 remains: the engine mints ids for the entities it creates in an in-use registry
 and not for a game's own `registry.create()`.
 
+**Random numbers (`RandomService`).** The engine's only generator used to be the particle system's
+`std::mt19937{12345}` behind a `std::uniform_real_distribution<float>`: a function-static shared by every emitter
+and never reseeded (so a second Play continued from the first), outside the hash, and library-defined in everything
+above the raw 32-bit words - the distributions are not specified to the bit, so libstdc++, libc++ and the MSVC STL may
+each turn one state into a different float. Nothing a simulation drew from it could have been replayed, on one machine
+or two. `core/RandomService.hpp` replaces it with one primitive, SplitMix64: a 64-bit state moved by one odd constant,
+and a finaliser of two xor-shift-multiplies and a last xor-shift. Integer arithmetic only, so the bits are the same on
+every compiler, library and CPU, and the same finaliser applied to `key + counter * gamma` is the stateless draw
+(`Hash(key, counter)`) used where a count of draws would depend on the frame rate. The conversions are the engine's own
+and exact: `Unit()` is `(u32 >> 8) * 2^-24`, a multiple of 2^-24 in [0, 1) and never 1.0f; `UnitDouble()` is the same on 53
+bits; `Range(a, b)` is `lo + Unit() * (hi - lo)`, closed (the sum can round up to `hi` for a wide span, so it is clamped
+there) and drawing nothing when the bounds are equal; `IntRange` is inclusive and unbiased over the whole of `int` (Lemire's
+multiply-shift with his rejection threshold, and the span of 2^32 is one word to one value); `Chance` always draws exactly
+one value; `Shuffle` is Fisher-Yates over those. `tools/random_ref.py` is a transcription in Python (arbitrary-precision
+integers masked to 64 bits, floats rounded to float32 after every operation) that generates the golden tables `test_random`
+and `test_particles` pin; it asserts the generator's published vectors before it prints a row, and `tools/check.sh docs`
+fails if a table in a test differs from what it prints now.
+
+**A stream is named, and optionally salted.** `RandomService::Get(registry)` is a service in the registry's context
+(the engine never creates one itself). A stream is made on first use at `Mix64(rootSeed ^ key)`, the key coming from
+FNV-1a of the name and the salt, so it is a function of (root seed, name, salt) and not of when it was first asked for. The
+salt separates one entity's stream from another's of the same name, which is what per-entity randomness needs: draws from
+a SHARED stream follow the registry's view order, a property of how components were added and removed and not of the world,
+so a refactor of spawn order changes every draw from one. `EntitySalt` is the entity's stable id (3b) when it has one and
+2^62 + slot + 1 when it has none. NEVER the handle: a handle packs a slot and a version, and `registry.clear()` bumps every
+version, so a handle-salted stream would be a function of how many scenes the process had loaded, the bug `StateHash`'s own
+seeding had. The slot is not safe either, and that is now a measurement and not a reading of EnTT: `test_random` loads a
+scene, destroys an entity and creates another, loads the scene again (what Stop does) and pins that EnTT 3.13.2 hands the
+slots back in another order, while the ids come back as the file wrote them. A per-entity stream keyed by id therefore
+survives a Stop after a run that destroyed and created entities, an undo and a save; a game that needs that numbers its
+entities first (`EntityIds::AssignIfInUse`; a scripted entity is numbered the moment it is handed to its script).
+
+**In the hash once drawn from, and restarted by a scene load.** `StateHash::Compute` folds the root seed, the stream count
+and the SUM of one mixed (key, state) per stream (so the order streams were created in is not state), after the world hold
+and the pending events and before the game's contributors, and only when a stream exists. A registry with no service, or one
+nobody has drawn from, hashes as it always did: `kCanonical`, every recording and every game's baseline did not move. The
+claimed and pinned flags stay out, because they say how the seed arrived and not what a tick will draw. The fold order every
+later card follows is: entity walk, id counter, `PhysicsSettings`, the world hold, the pending events, the random streams,
+the game's contributors; each term is guarded by "only when non-zero" and independent of the others. A scene load drops every
+stream and keeps the root seed, in the place it gives the clock a fresh start, so Stop then Play, a level change and a
+replay's second launch draw what the first did; Play snapshots the scene text and needs no snapshot of the service
+(`ToBytes` and `FromBytes` exist for a save-game or a rollback, sorted by key). Draws belong to the tick, single-threaded by
+contract: a `JobSystem` job that drew from a named stream would make the result depend on thread timing.
+
+**The run seed.** The root seed is 0 until something sets it: determinism is the default. A game that wants a different run
+each time calls `ClaimRunSeed(entropy)` once, in `OnAttach`, and uses the number it is GIVEN BACK; it takes effect only while no
+stream exists and nothing has claimed or pinned a seed, and otherwise changes nothing, says so once and returns the seed in
+force (a game that keeps its own copy of what it asked for will use a seed the engine is not). `Reseed` sets the root and drops the
+streams at any time, for a game that reseeds from simulation state. A recording carries a claimed seed (8e) and a replay pins it
+before any layer attaches. No `--seed` flag and no scene key: a flag is a decision for the games, whose launch options this is, and
+a seed is a property of a run and not of a level.
+
+**Engine particles do not draw from a stream.** They run per frame, on the frame's delta, after the tick loop, so how many have
+spawned by a given tick depends on the frame rate: a hashed stream drawn from there would make the state hash a function of how
+many frames were drawn. So the k-th particle an emitter spawns is born with a velocity that is a stateless function of (the root
+seed, the emitter's `EntitySalt`, k) - three hashes, in the order x, y, z, which the old code left to the compiler (they were the
+arguments of one constructor call) - and the emitter counts spawns in a runtime-only `spawnCount` that a scene load restarts. The
+seed is read from the service if a game made one and never created. Particles stay cosmetic and out of the hash.
+
 ### 8e. Replay
 
 Determinism on its own is a property nobody can spend. §8c can prove one scene
@@ -3130,7 +3189,20 @@ say what it holds, so a session recorded against a registry with no ids is still
 version 2, byte for byte as before, and an id key makes it version 3. A version 3
 file's click entries are keys; a version 1 or 2 file's are plain indices, which
 the reader reads as the index keys they were. A key that is neither an id nor a
-flagged index is a corrupt file and refused, as is a version above 3. The same
+flagged index is a corrupt file and refused, as is a version above 3.
+
+**The run seed travels with the recording.** A game that wants a different run each time takes its seed from entropy
+(`RandomService::ClaimRunSeed`, 8c), and a replay has no entropy: the file is the only place the numbers the run drew can
+be asked for again. A recording of a run that claimed a seed carries one `seed <16 hex digits>` line, straight after the step
+line, which is a version 3 key; a recording that never claimed one is the version 2 file it always was, byte for byte. `Parse`
+gates the keyword on the version the FILE declares (a `seed` line in a version 1 or 2 file is refused with its line number, as is
+a second one, a token that is not sixteen hex digits, and one after the first tick). The recorder takes the seed on the first
+tick, after every layer's `OnAttach` and before anything has drawn, so a seed changed later is not recorded - a game that
+reseeds mid-run does it from simulation state, which a replay reproduces. The replayer pins it in `SupersonicApp`'s constructor,
+before any layer is pushed, so the game's own claim yields to it and is handed the recorded seed back. Both are two lines of
+the app that no suite can construct (`InputRecording::CaptureRunSeed` and `PinRunSeed` are what the suites call);
+`tools/verify-seed-probe.sh` runs them through the real app with a layer that claims a seed from the clock, and removing either
+fails it. The same
 grammar is where every later key of the format lands, and the number is the
 newest the reader knows.
 
@@ -3181,8 +3253,11 @@ constant, and **it is one number across C runtimes**: MSVC 14.50 on the UCRT
 and GCC 13.3 on glibc 2.39 both gave `6794834318059694172` (`881310125714727098`
 before the face-bias fix in the SAT details, which changed how the scene's boxes
 come in to land). The friction rewrite then moved it three times, to
-`9336017844395371136`, which has been measured on GCC 13.3 on glibc 2.39 only
-(when the two engine lines were joined, 28 November); MSVC has not yet run it.
+`9336017844395371136`, which has been measured on GCC 13.3 and on Clang 18.1.3 (libstdc++), both
+on glibc 2.39 (28 November); MSVC has not yet run it. The random generator is pinned by its own legs:
+golden tables generated in Python (`tools/random_ref.py`) and a physics-free soak of twenty hashes that no
+solver change can move; both agree on GCC and on Clang, and neither has run on MSVC, arm64, macOS, libc++ or
+Android (the table of legs is `docs/planning/2026-11-28-measured-determinism-legs.md`).
 
 It used to be one number per runtime. The Windows toolchains all linked the
 UCRT and agreed with each other, while GCC and clang on glibc gave

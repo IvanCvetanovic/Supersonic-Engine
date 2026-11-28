@@ -479,8 +479,9 @@ static void testTheCanonicalSceneHashesToTheSameNumberOnEveryBuild() {
     //
     // Verified on 10 September on MSVC 14.50 against the UCRT and GCC 13.3
     // against glibc 2.39, both x64 Release, at the value that stood then. The value
-    // below is the one after the friction rewrite below, measured on GCC 13.3 against
-    // glibc 2.39 (28 November) and not yet on MSVC. A platform that disagrees is a
+    // below is the one after the friction rewrite below, measured on GCC 13.3 and on
+    // Clang 18.1.3 (libstdc++), both against glibc 2.39 (28 November, the second at S8:
+    // docs/planning/2026-11-28-measured-determinism-legs.md) and not yet on MSVC. A platform that disagrees is a
     // finding about that platform, not a second number to write down.
     //
     // Moved once more the same day, and deliberately, from 881310125714727098.

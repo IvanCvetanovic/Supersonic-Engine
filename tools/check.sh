@@ -19,9 +19,10 @@
 #   tools/check.sh asan           ASan + UBSan + LSan build, every suite
 #   tools/check.sh tsan           ThreadSanitizer build, the suites that use threads
 #   tools/check.sh tidy           clang-tidy over the engine's own sources
-#   tools/check.sh replay         record a run, replay it, corrupt a checkpoint (MainScene and TimeStutter, each pinned to
-#                                 its known checkpoints); a replay a pause stopped must fail; and what a layer is
-#                                 delivered under a world hold (no event, no repeated contact edge)
+#   tools/check.sh replay         record a run, replay it, corrupt a checkpoint (MainScene, TimeStutter and RandomWalk, each
+#                                 pinned to its known checkpoints); a replay a pause stopped must fail; what a layer is
+#                                 delivered under a world hold (no event, no repeated contact edge); and the run seed
+#                                 through the real app (recorded, pinned by the replay, and the two controls that must fail)
 #   tools/check.sh frames         render a scene twice: the same picture, and a later frame differs
 #   tools/check.sh device         the suites that need a Vulkan device (ctest -L device)
 #   tools/check.sh validation     the same suites and a rendered scene with the validation layers ON and
