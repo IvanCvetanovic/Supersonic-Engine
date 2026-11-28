@@ -13,7 +13,7 @@
   "os": "Linux-6.18.44-fc-v880-x86_64-with-glibc2.39",
   "compiler": "/usr/bin/c++ (GNU 13.3.0)",
   "build": "Release",
-  "engine": "38a259586262+dirty",
+  "engine": "483790cd1d60",
   "python": "3.13.18",
   "allocations": {
     "linux-gcc13-libstdcxx": {
@@ -170,58 +170,96 @@
       "cpuMs": {
         "zones": {
           "Physics": {
-            "median": 0.010728,
-            "worst": 0.03349,
-            "worstFrame": 63
+            "median": 0.010239,
+            "worst": 0.034632,
+            "worstFrame": 100
+          },
+          "Audio": {
+            "median": 0.001509,
+            "worst": 0.054961,
+            "worstFrame": 80
           },
           "Transform": {
-            "median": 0.80924,
-            "worst": 2.46134,
-            "worstFrame": 186
+            "median": 0.784977,
+            "worst": 1.55079,
+            "worstFrame": 205
           },
           "Editor UI": {
-            "median": 0.016458,
-            "worst": 0.06995,
-            "worstFrame": 183
+            "median": 0.015971,
+            "worst": 0.056054,
+            "worstFrame": 119
           },
           "Resource Sync": {
-            "median": 0.697258,
-            "worst": 1.98195,
-            "worstFrame": 185
+            "median": 0.679115,
+            "worst": 1.53623,
+            "worstFrame": 137
           },
           "Pose Evaluation": {
-            "median": 0.126413,
-            "worst": 0.763161,
-            "worstFrame": 188
+            "median": 0.108914,
+            "worst": 0.53847,
+            "worstFrame": 205
           },
           "Frame Wait": {
-            "median": 0.01554,
-            "worst": 0.064847,
-            "worstFrame": 108
+            "median": 0.014658,
+            "worst": 0.054535,
+            "worstFrame": 149
           },
           "Frame Prepare": {
-            "median": 1.52834,
-            "worst": 13.652,
+            "median": 1.46319,
+            "worst": 13.0704,
             "worstFrame": 1
           },
           "Shadow Record": {
-            "median": 1.05319,
-            "worst": 1.95368,
-            "worstFrame": 189
+            "median": 1.03215,
+            "worst": 7.54771,
+            "worstFrame": 149
           },
           "Scene Record": {
-            "median": 143.917,
-            "worst": 458.366,
+            "median": 110.008,
+            "worst": 362.156,
             "worstFrame": 1
           },
           "Queue Drain": {
             "median": 0.0,
-            "worst": 3.35306,
+            "worst": 3.24649,
             "worstFrame": 1
           }
         }
       },
-      "gpuMs": null
+      "gpuMs": {
+        "zones": {
+          "Shadow": {
+            "median": 0.054091,
+            "worst": 167.203,
+            "worstFrame": 1
+          },
+          "Scene": {
+            "median": 87.3416,
+            "worst": 175.843,
+            "worstFrame": 57
+          },
+          "Post": {
+            "median": 17.0453,
+            "worst": 43.8142,
+            "worstFrame": 58
+          },
+          "Overlay": {
+            "median": 0.151158,
+            "worst": 3.55718,
+            "worstFrame": 64
+          },
+          "UI": {
+            "median": 3.58708,
+            "worst": 14.1971,
+            "worstFrame": 60
+          },
+          "Total": {
+            "median": 108.471,
+            "worst": 357.666,
+            "worstFrame": 1
+          }
+        }
+      }
     },
     "bodies_1k": {
       "frames": 300,
@@ -353,68 +391,96 @@
       "cpuMs": {
         "zones": {
           "Physics": {
-            "median": 4.48939,
-            "worst": 11.3086,
-            "worstFrame": 102
-          },
-          "Scripts": {
-            "median": 0.002067,
-            "worst": 0.06053,
-            "worstFrame": 26
+            "median": 4.61026,
+            "worst": 8.55496,
+            "worstFrame": 231
           },
           "Transform": {
-            "median": 0.152036,
-            "worst": 0.547035,
-            "worstFrame": 187
+            "median": 0.153669,
+            "worst": 1.56128,
+            "worstFrame": 49
           },
           "Editor UI": {
-            "median": 0.02097,
-            "worst": 0.06798,
-            "worstFrame": 45
+            "median": 0.024606,
+            "worst": 0.087253,
+            "worstFrame": 294
           },
           "ImGui Render": {
-            "median": 0.005032,
-            "worst": 0.043,
-            "worstFrame": 13
+            "median": 0.005479,
+            "worst": 0.173017,
+            "worstFrame": 215
           },
           "Resource Sync": {
-            "median": 0.051779,
-            "worst": 0.752478,
-            "worstFrame": 1
+            "median": 0.054457,
+            "worst": 1.40727,
+            "worstFrame": 166
           },
           "Pose Evaluation": {
-            "median": 0.009307,
-            "worst": 0.050127,
-            "worstFrame": 98
+            "median": 0.009804,
+            "worst": 0.059735,
+            "worstFrame": 175
           },
           "Frame Wait": {
-            "median": 0.013788,
-            "worst": 0.051601,
-            "worstFrame": 188
+            "median": 0.015656,
+            "worst": 0.061809,
+            "worstFrame": 235
           },
           "Frame Prepare": {
-            "median": 0.618114,
-            "worst": 11.4563,
+            "median": 0.712752,
+            "worst": 13.6934,
             "worstFrame": 1
           },
           "Shadow Record": {
-            "median": 0.702305,
-            "worst": 1.82347,
-            "worstFrame": 115
+            "median": 0.778335,
+            "worst": 2.00616,
+            "worstFrame": 166
           },
           "Scene Record": {
-            "median": 221.259,
-            "worst": 430.558,
+            "median": 171.078,
+            "worst": 388.426,
             "worstFrame": 1
           },
           "Queue Drain": {
             "median": 0.0,
-            "worst": 3.94082,
+            "worst": 4.6612,
             "worstFrame": 1
           }
         }
       },
-      "gpuMs": null
+      "gpuMs": {
+        "zones": {
+          "Shadow": {
+            "median": 40.415,
+            "worst": 192.997,
+            "worstFrame": 1
+          },
+          "Scene": {
+            "median": 108.655,
+            "worst": 151.768,
+            "worstFrame": 1
+          },
+          "Post": {
+            "median": 16.5952,
+            "worst": 29.2934,
+            "worstFrame": 1
+          },
+          "Overlay": {
+            "median": 0.169759,
+            "worst": 1.27086,
+            "worstFrame": 223
+          },
+          "UI": {
+            "median": 3.44111,
+            "worst": 12.8796,
+            "worstFrame": 1
+          },
+          "Total": {
+            "median": 170.818,
+            "worst": 387.182,
+            "worstFrame": 1
+          }
+        }
+      }
     },
     "characters_300": {
       "frames": 300,
@@ -546,63 +612,96 @@
       "cpuMs": {
         "zones": {
           "Physics": {
-            "median": 0.009997,
-            "worst": 0.047958,
-            "worstFrame": 1
+            "median": 0.010249,
+            "worst": 0.052986,
+            "worstFrame": 44
           },
           "Animation": {
-            "median": 0.020945,
-            "worst": 0.075465,
-            "worstFrame": 218
+            "median": 0.022375,
+            "worst": 0.157809,
+            "worstFrame": 189
           },
           "Transform": {
-            "median": 0.027677,
-            "worst": 0.392558,
-            "worstFrame": 181
+            "median": 0.032093,
+            "worst": 0.137684,
+            "worstFrame": 189
           },
           "Editor UI": {
-            "median": 0.012142,
-            "worst": 0.05787,
-            "worstFrame": 79
+            "median": 0.013318,
+            "worst": 0.072784,
+            "worstFrame": 59
           },
           "Resource Sync": {
-            "median": 0.023841,
-            "worst": 0.559305,
+            "median": 0.024611,
+            "worst": 0.812599,
             "worstFrame": 1
           },
           "Pose Evaluation": {
-            "median": 0.087277,
-            "worst": 0.308547,
-            "worstFrame": 1
+            "median": 0.094992,
+            "worst": 1.30923,
+            "worstFrame": 258
           },
           "Frame Wait": {
-            "median": 0.011513,
-            "worst": 0.059172,
-            "worstFrame": 3
+            "median": 0.012548,
+            "worst": 0.076549,
+            "worstFrame": 288
           },
           "Frame Prepare": {
-            "median": 0.26306,
-            "worst": 13.7887,
+            "median": 0.299758,
+            "worst": 15.6766,
             "worstFrame": 1
           },
           "Shadow Record": {
-            "median": 0.153077,
-            "worst": 0.880114,
-            "worstFrame": 214
+            "median": 0.167423,
+            "worst": 0.951732,
+            "worstFrame": 173
           },
           "Scene Record": {
-            "median": 121.61,
-            "worst": 301.961,
+            "median": 117.629,
+            "worst": 269.824,
             "worstFrame": 1
           },
           "Queue Drain": {
             "median": 0.0,
-            "worst": 3.58566,
+            "worst": 3.78166,
             "worstFrame": 1
           }
         }
       },
-      "gpuMs": null
+      "gpuMs": {
+        "zones": {
+          "Shadow": {
+            "median": 22.8226,
+            "worst": 138.563,
+            "worstFrame": 1
+          },
+          "Scene": {
+            "median": 60.0973,
+            "worst": 109.897,
+            "worstFrame": 45
+          },
+          "Post": {
+            "median": 28.742,
+            "worst": 41.3677,
+            "worstFrame": 43
+          },
+          "Overlay": {
+            "median": 0.120158,
+            "worst": 1.82532,
+            "worstFrame": 254
+          },
+          "UI": {
+            "median": 5.54015,
+            "worst": 13.3053,
+            "worstFrame": 1
+          },
+          "Total": {
+            "median": 117.762,
+            "worst": 268.708,
+            "worstFrame": 1
+          }
+        }
+      }
     },
     "lit2d": {
       "frames": 300,
@@ -734,58 +833,91 @@
       "cpuMs": {
         "zones": {
           "Physics": {
-            "median": 0.010487,
-            "worst": 0.039909,
-            "worstFrame": 72
+            "median": 0.010266,
+            "worst": 0.035017,
+            "worstFrame": 294
           },
           "Transform": {
-            "median": 0.176555,
-            "worst": 0.705013,
-            "worstFrame": 80
+            "median": 0.181218,
+            "worst": 1.97669,
+            "worstFrame": 196
           },
           "Editor UI": {
-            "median": 0.012794,
-            "worst": 0.69863,
-            "worstFrame": 297
+            "median": 0.0134,
+            "worst": 0.06469,
+            "worstFrame": 252
           },
           "Resource Sync": {
-            "median": 0.119314,
-            "worst": 0.673591,
-            "worstFrame": 172
+            "median": 0.11816,
+            "worst": 0.519999,
+            "worstFrame": 1
           },
           "Pose Evaluation": {
-            "median": 0.018277,
-            "worst": 0.085502,
-            "worstFrame": 206
+            "median": 0.019678,
+            "worst": 0.686036,
+            "worstFrame": 251
           },
           "Frame Wait": {
-            "median": 0.013461,
-            "worst": 0.052705,
-            "worstFrame": 187
+            "median": 0.013971,
+            "worst": 0.059493,
+            "worstFrame": 221
           },
           "Frame Prepare": {
-            "median": 0.196269,
-            "worst": 11.1698,
-            "worstFrame": 1
+            "median": 0.248049,
+            "worst": 14.3238,
+            "worstFrame": 264
           },
           "Shadow Record": {
-            "median": 0.00136,
-            "worst": 0.078653,
-            "worstFrame": 1
+            "median": 0.00127,
+            "worst": 0.349409,
+            "worstFrame": 121
           },
           "Scene Record": {
-            "median": 82.6675,
-            "worst": 344.326,
+            "median": 140.458,
+            "worst": 317.145,
             "worstFrame": 1
           },
           "Queue Drain": {
             "median": 0.0,
-            "worst": 3.56424,
+            "worst": 4.40766,
             "worstFrame": 1
           }
         }
       },
-      "gpuMs": null
+      "gpuMs": {
+        "zones": {
+          "Shadow": {
+            "median": 0.046179,
+            "worst": 142.463,
+            "worstFrame": 1
+          },
+          "Scene": {
+            "median": 102.63,
+            "worst": 147.045,
+            "worstFrame": 177
+          },
+          "Post": {
+            "median": 27.169,
+            "worst": 57.2986,
+            "worstFrame": 137
+          },
+          "Overlay": {
+            "median": 0.13417,
+            "worst": 6.89612,
+            "worstFrame": 193
+          },
+          "UI": {
+            "median": 4.97981,
+            "worst": 18.0955,
+            "worstFrame": 34
+          },
+          "Total": {
+            "median": 138.558,
+            "worst": 315.339,
+            "worstFrame": 1
+          }
+        }
+      }
     }
   }
 }

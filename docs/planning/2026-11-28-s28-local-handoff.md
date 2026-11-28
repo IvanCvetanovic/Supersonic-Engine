@@ -15,7 +15,7 @@ The work is the "One laptop", "Both laptops" and "Eyes" legs of the verification
 stays "in review" until this document's Outcome is in. The branch is `lane/b`, which carries X2, F8 and F13
 beneath it. The code to verify is **`d62d6bc`** (the S28 commits are `38a2595` `SimCounts` and the report text,
 `745c71b` the speed suite, `speed_bench`, `tools/speed.py` and the `speed` step, and `d62d6bc` the GPU timers and
-the capture labels; the commit after `d62d6bc` changes documents and re-records the cloud's baseline, and no
+the capture labels; the two commits after `d62d6bc` change documents and re-record the cloud's baseline, and no
 code). Wherever this document says `d62d6bc` it means that code. Nothing has been pushed to `main`, no tag exists, no
 game has moved its pin.
 

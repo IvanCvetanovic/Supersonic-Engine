@@ -92,7 +92,7 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
-### GPU pass timers and capture labels, both opt-in: `GameManifest::gpuTimers` and `debugLabels`, `--gpu-timers` and `--debug-labels`, a `[Gpu]` block, a `, gpu` segment in the perf line    S28 commit 3 (hash in the ledger commit)    28 November 2026
+### GPU pass timers and capture labels, both opt-in: `GameManifest::gpuTimers` and `debugLabels`, `--gpu-timers` and `--debug-labels`, a `[Gpu]` block, a `, gpu` segment in the perf line    d62d6bc    28 November 2026
 Level:      Behaviour (additive: nothing changes unless asked), Compile (additive: new members, new headers, one defaulted constructor parameter)
 Changed:    Two instruments for the renderer, each OFF unless a game or a flag asks. GPU PASS TIMERS: a timestamp written between
             the passes of every frame into one query pool per frame in flight (six stamps: the five zones Shadow, Scene, Post,
@@ -145,9 +145,13 @@ Verified:   Cloud (GCC 13.3, Release, WERROR, lavapipe under Xvfb): every target
             synchronization validation. Pictures: `tools/fixtures.py check` with the flags off matches F13's recorded md5 for all
             eleven pictures on this device, and `tools/fixtures.py diff` of the engine against itself with `--gpu-timers
             --debug-labels` is identical for all eleven. Values on lavapipe are a software rasteriser's time and mean nothing about
-            a GPU. Not run: a real GPU, a RenderDoc or Nsight capture (the labels' purpose), a phone, MSVC, the games' suites.
+            a GPU. At the tip of S28 (the documents after this commit change no code): the replay round trip on `MainScene` reproduces
+            180 of 180 ticks and catches a corrupted checkpoint at tick 180; `test_determinism` (186 checks) holds its pins
+            unedited; the eleven suites S28 touched pass under ASan and UBSan (`test_device` and `test_gpupass` report only Mesa's
+            112 bytes in 2 indirect allocations, which the unmodified base commit shows too). Not run: a real GPU, a RenderDoc or
+            Nsight capture (the labels' purpose), a phone, MSVC, the games' suites.
 
-### The speed suite: four fixed scenes counted exactly, `speed_bench`, `tools/speed.py` and `tools/check.sh speed`    S28 commit 2 (hash in the ledger commit)    28 November 2026
+### The speed suite: four fixed scenes counted exactly, `speed_bench`, `tools/speed.py` and `tools/check.sh speed`    745c71b    28 November 2026
 Level:      Build (additive: one benchmark target, one Python tool, one check step), Compile (additive: three headers under `tests/`)
 Changed:    A smoke alarm for performance, in which counts are asserted and milliseconds are recorded. `tests/SpeedScenes.hpp`
             builds four scenes from a fixed seed (10,000 cubes; 1,000 physics bodies standing in 250 stacks of four on a floor
@@ -186,11 +190,13 @@ Verified:   Cloud (GCC 13.3, Release, WERROR, lavapipe under Xvfb): `test_speed`
             and the counts file and the allocation ceiling each fail when one number is moved by one (checked by hand against a
             copy of the file); `tools/speed.py selftest` (108 checks) and eleven mutants of the tool, each caught, the one control
             not; `tools/speed.py check` on the four scenes at 300 frames reproduces the `engine` section exactly in a second,
-            independent run (3 minutes 5 seconds). `bodies_1k` is a floor SLAB and not the card's ground plane: the plane has no
+            independent run (3 minutes 5 seconds), and so does `tools/check.sh speed` in the tree of its own that it builds (no
+            suites, no script plugin: its selftest with the real-engine leg, then the check), and a fourth run at the tip against
+            the re-recorded baseline. `bodies_1k` is a floor SLAB and not the card's ground plane: the plane has no
             friction, a box on it slides for ever and none of 24 bodies fell asleep in 600 frames. Not run: MSVC (the Debug leg skips
             the two heavy scenes with a printed reason), a real GPU, the laptops' baselines, the games' suites.
 
-### Performance counts: `SimCounts` in the context, a `[Sim]` block and a `Dropped draws` row in every `--frames` run, and the run's report as pure functions    S28 commit 1 (hash in the ledger commit)    28 November 2026
+### Performance counts: `SimCounts` in the context, a `[Sim]` block and a `Dropped draws` row in every `--frames` run, and the run's report as pure functions    38a2595    28 November 2026
 Level:      Behaviour (additive: the stdout of a `--frames` run), Compile (additive: new headers and symbols)
 Changed:    The simulation's systems now say what they did, in quantities, when somebody asked. `SimCounts`
             (`core/SimCounts.hpp`) is a plain struct in the registry's context; `PhysicsSystem::Update`,
