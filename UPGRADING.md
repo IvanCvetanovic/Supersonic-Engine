@@ -92,7 +92,7 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
-### Names, groups, lookup and signals for scripts (S6), in one place: what a game does and what moves    95c34cf    28 November 2026
+### Names, groups, lookup and signals for scripts (S6), in one place: what a game does and what moves    95c34cf, fix pass 0c351aa    28 November 2026
 Level:      Compile (additive), Data (additive), Behaviour, Build (the three entries below, and this summary)
 Changed:    An entity can be found by name or by group, put in a group, and a part of a game can signal another, from native code and
             from a script. What follows from it, one entry each: `GroupsComponent`, `EntityLookup` and the scene key `Groups`; the
@@ -176,7 +176,7 @@ Verified:   Cloud (GCC 13.3, Release, WERROR, lavapipe under Xvfb), at the tip: 
             issues no Vulkan call), `tools/verify-replay.ps1`'s new check (no `pwsh` here). The local agent's list, with each command and the value to expect, is
             [docs/planning/2026-11-28-s6-local-handoff.md](docs/planning/2026-11-28-s6-local-handoff.md).
 
-### The script ABI 14.1: the `lookup` and `events` blocks    95c34cf    28 November 2026
+### The script ABI 14.1: the `lookup` and `events` blocks    95c34cf, fix pass 0c351aa    28 November 2026
 Level:      Compile (additive), Build
 Changed:    The first minor appended after 14.0, and the one the plan's table assigns to S6. Two blocks are appended to the script context
             after `log`, so a plugin built against 14.0 reads a prefix of it and keeps loading in an engine of 14.1 (a plugin built
@@ -211,7 +211,7 @@ Verified:   Cloud (GCC 13.3, Release, WERROR): `test_scriptabi` (425 checks) and
             `test_events` call every slot through `ScriptEngine::MakeBlocks`, and `GameScripts` loaded by the real engine runs the emitter and listener
             through the real app (see the summary above). The pins also hold at 4-byte pointers (GCC `-m32`, C and C++, with a failing control; see the summary). Not run: MSVC, a Windows DLL swap.
 
-### The event queue: `EventQueue`, delivered one tick later in a total order, and the two calls in the tick    95c34cf    28 November 2026
+### The event queue: `EventQueue`, delivered one tick later in a total order, and the two calls in the tick    95c34cf, fix pass 0c351aa    28 November 2026
 Level:      Compile (additive), Behaviour
 Changed:    New `EventQueue` (`src/core/EventQueue.hpp`), a per-registry queue in the context for one part of a game to signal another.
             `Emit(registry, event)` queues; `Current(registry)` is what this tick was delivered; the rules are the header's three. An event
@@ -258,7 +258,7 @@ Verified:   Cloud (GCC 13.3, Release, WERROR, lavapipe under Xvfb): `test_events
             order or a delivery one tick late (`test_events` does). No suite can construct `SupersonicApp`. The destroyed events' id order:
             `testDestroyedEventsPastTheBoundAreTheLowestIdsWhateverTheQueueOrder` failed 2 checks before and passes. Not run: MSVC, a second CPU, both games.
 
-### Groups and lookup by name: `GroupsComponent`, `EntityLookup` and the scene key `Groups`    95c34cf    28 November 2026
+### Groups and lookup by name: `GroupsComponent`, `EntityLookup` and the scene key `Groups`    95c34cf, fix pass 0c351aa    28 November 2026
 Level:      Data (additive), Compile (additive), Behaviour
 Changed:    New `GroupsComponent {std::vector<std::string> names}`: group names, kept sorted ascending by byte, unique and non-empty by every
             mutator (`add`, `remove`, `normalise`), the last remove taking the component away so that "no groups" has one spelling. New optional
