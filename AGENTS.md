@@ -469,7 +469,7 @@ python3 tools/fixtures.py selftest --exe build-check/validation/SupersonicEngine
   as a size change rather than as a render difference.
 
 `tests/test_fixturescenes.cpp` is the CPU half and runs in every `ctest`: it holds each fixture to what its `covers`
-tags claim. The step is in `all` and not in the default set (it launches the engine about fifty times).
+tags claim. The step is in `all` and not in the default set: it launches the engine about fifty times, and measured on lavapipe (layers on, two jobs, the tree built) the selftest and the check together take about four minutes.
 
 ### Checking the determinism claim before a push
 

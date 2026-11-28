@@ -567,9 +567,10 @@ def cmd_record(args):
                     "engineCommit": engine_commit(), "build": build_description(exe),
                     "validation": validated, "fixtures": ordered}
         os.makedirs(args.baseline_dir, exist_ok=True)
+        text = json.dumps(document, indent=2)
+        text = re.sub(r"\[\s+(\d+),\s+(\d+)\s+\]", r"[\1, \2]", text)      # a size on one line
         with open(path, "w", encoding="utf-8", newline="\n") as handle:
-            json.dump(document, handle, indent=2)
-            handle.write("\n")
+            handle.write(text + "\n")
         print("\nwrote %s\n  device: %s\n  commit: %s, build %s, validation %s"
               % (os.path.relpath(path, ROOT), sig, document["engineCommit"], document["build"],
                  "active in every run" if validated else "NOT proven (the layers were not loaded)"))
