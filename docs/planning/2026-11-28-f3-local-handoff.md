@@ -10,9 +10,9 @@ will happen again.
 The work is the Wave 0 card [F3](2026-11-27-plan/cards/F3.md) of the [detailed plan](2026-11-27-detailed-plan.md), the part that
 needs the PC: "the pinned SDK, the first recorded run of the shader step on Windows, the lock's rows". The code to verify is on
 `lane/b` in three commits, **`9c3d157`** (the table, the pin, the tool, the guard, `test_shaderlock`), **`dca37ee`** (`tools/check.sh`,
-the pre-push hook, CI, the scratch compiler and the paired-render script) and the commit after them (the docs, the ledger entry, the
-handoffs and the tracker row; no code). Check out the tip of whatever branch carries them: the tool, the table and the scripts
-do not change after `dca37ee`. Nothing has been pushed to `main`, no tag exists, no game has moved its pin, and no pull request
+the pre-push hook, CI, the scratch compiler and the paired-render script) and **`9d61d95`** (the docs, the ledger entry, the
+handoffs and the tracker row; no tool or script code, one comment in `src/platform/ExecutablePath.hpp`, and two small fixes to `tools/ShaderTool.cmake` and `tools/shader_equivalence.py`). Check out the tip of whatever branch carries them (the tool, the table and the scripts are as `9d61d95`
+leaves them). Nothing has been pushed to `main`, no tag exists, no game has moved its pin, and no pull request
 is open. **No GLSL and no `.spv` changed in these commits**, and nothing here asks you to change one unless step P4 finds a blob
 that does not reproduce.
 
