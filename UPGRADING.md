@@ -92,6 +92,44 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### The pointer's movement and a text field's Enter belong to the tick: `Input::TickMouseDelta` and a latched submit    this commit    28 November 2026
+Level:      Behaviour, Data, Compile (additive)
+Changed:    Two input channels that a script reads inside a tick were still computed once per FRAME, the defect that script ABI
+            versions 11, 12 and 13 each fixed for one channel. The pointer's movement: `Input::MouseDelta()` is the difference of
+            two positions per frame, so a frame that ran no tick threw its movement away and a frame that ran three handed the same
+            movement to all three (a look script on a 144 Hz display against a 60 Hz tick lost most of its motion, and on a 30 fps
+            display applied each delta twice). New `Input::TickMouseDelta()` latches it as the wheel already is: summed into a
+            pending value every frame, handed whole to the next tick by `BeginTickInput`, zero to the other ticks of that frame,
+            dropped by `DiscardPendingTickInput` when nothing is ticking, and the recorded value while a recorded tick is replayed.
+            `Input::CaptureTickInput` now stores the tick's own movement where it stored the frame's, so a recording made across
+            frames that ran other than one tick each holds different `mouse` values than one made before (the file grammar is
+            unchanged and an old file replays what it recorded). `Input::MouseDelta()` is unchanged, and so is `CameraSystem`. A text
+            field's Enter: `UITextFieldComponent::submitted` is true for one frame, so a frame that ran no tick lost the Enter and a
+            frame that ran three answered a name box three times. New runtime-only `UITextFieldComponent::submitPending` and
+            `submittedThisTick`, latched exactly as a button's `clickPending` and `clickedThisTick` are (`UIInput::BeginTickClicks`
+            hands the Enter to one tick, `DiscardPendingClicks` drops it); a REPLAYED tick (`BeginReplayedTickClicks`) hears none,
+            because typed text is not part of a recording, so a submit cannot be replayed. Neither field is serialised. Nothing a
+            plugin script reads has moved yet: the script ABI still reads the frame values, and the commit that follows (ABI 14.0)
+            switches `input->mouseDelta` and `ui->wasSubmitted` onto these, with the major bump that says so.
+Affects:    Penumbra and Magic Portals, searched in the clones as they stand (HEADs d4725ea and a010145; engine pins 1a05128 and
+            1fc77be) in `game/`, `tests/`, `CMakeLists.txt`, `tools/` and `cmake/`: `MouseDelta`, `TickMouseDelta`, `mouseDelta`,
+            `UITextField`, `UITextFieldComponent`, `wasSubmitted`, `submittedThisTick`: 0 files in either. Penumbra reads the pointer
+            through `Input::MousePosition()` (`game/PenumbraLayer.cpp:1383`, `game/render/InputMapper.cpp:194`), unchanged. Magic
+            Portals calls `Input::BeginTickInput()` from its tests (`tests/test_mp_splashflow.cpp:72,91`, `tests/test_mp_desktop.cpp:487-719`,
+            `tests/test_mp_layer.cpp:32317`): same signature, and the function now also moves a pending mouse delta to the tick value,
+            which none of them read. Neither game's recordings carry a mouse delta they depend on.
+To do:      Nothing for either game. A game of its own that reads `Input::MouseDelta()` inside `OnFixedUpdate` should read
+            `Input::TickMouseDelta()` there: the first is the frame's and is wrong on the tick in the two ways above. A game that
+            keeps recordings made by an older build: they replay what they recorded.
+Fallout:    Engine only: `test_input` (4 new cases), `test_uiinput` (2), `test_replay` (1); nothing existing moved, and `test_determinism`
+            (`kCanonical`, the recorded trails) and `MainScene`'s replay hash are untouched because that scene reads no input.
+Migrator:   none needed: the recording grammar is unchanged and a file reads as before.
+Switch:     none for the new values; `MouseDelta()` is still there for per-frame use.
+Verified:   Cloud (GCC 13.3, Release, WERROR): `test_input` (178 checks), `test_uiinput` (95), `test_replay` (329) pass. Before the
+            change the three suites did not compile (`Input::TickMouseDelta` and `UITextFieldComponent::submittedThisTick` did not
+            exist). With `TickMouseDelta` returning the frame's delta, and with `BeginTickClicks` handing over `submitted` instead of
+            the latch, the suites fail 5, 3 and 6 checks. The two games' suites: not run.
+
 ### Stable entity ids (X2), in one place: what a game does and what moves    9b379ed 5f9e593 8ff00a7 846aa4b 6cd1920, fix pass 8986650 f8394cf 9de203e 5c2a088    28 November 2026
 Level:      Data, Compile, Behaviour (the five entries below, one per commit, amended by the fix pass, and this summary)
 Changed:    An entity can now carry a stable 64-bit id that survives a save, a rollback and a replay made in another

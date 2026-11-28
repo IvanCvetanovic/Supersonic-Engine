@@ -2529,6 +2529,17 @@ struct UITextFieldComponent {
     // True for exactly one frame, when Enter was pressed while focused.
     bool submitted{false};
 
+    // The same latch a button's click has (clickPending, clickedThisTick above), for the same
+    // reason: `submitted` is a FRAME's answer and a script reads it inside a TICK, so a frame
+    // that ran no tick lost the Enter and a frame that ran three answered the name box three
+    // times. submitPending is set by the frame that saw the Enter and is held until a tick takes
+    // it; submittedThisTick is what that tick - and only that tick - reads. UIInput owns both
+    // (BeginTickClicks hands the latch over, DiscardPendingClicks drops it), and a REPLAYED tick
+    // reports false: typed text is not part of a recording, so a submit cannot be replayed.
+    // Neither is serialised, for the reasons above.
+    bool submitPending{false};
+    bool submittedThisTick{false};
+
     // Byte offset of the caret into `text`, always on a character boundary.
     int caret{0};
 };

@@ -71,6 +71,10 @@ void Update(entt::registry& registry, const UIRect& gameRect,
 // it lives here rather than beside it because a click belongs to an entity and
 // Input deliberately knows nothing about the registry. Call once at the top of
 // every tick, before anything reads a click.
+//
+// A text field's Enter is the same kind of thing and rides the same call: the frame that saw
+// it sets submitPending, the first tick after it reads submittedThisTick, and the ticks
+// after that read false (UITextFieldComponent).
 void BeginTickClicks(entt::registry& registry);
 
 // Throw away clicks no tick is coming for: the editor, a pause menu that stops
@@ -115,6 +119,11 @@ std::vector<uint64_t> ClicksThisTick(const entt::registry& registry);
 // ignored. That is a scene the recording does not match, which checkpoint
 // hashing is what actually reports - failing here would only say it later and
 // less clearly.
+//
+// Every text field's submittedThisTick is made false, and its pending Enter dropped: typed
+// text is not part of a recorded tick, so a submit cannot be replayed, and a live one must not
+// leak into a run that is meant to be of something else. A script that waits for an Enter
+// does not hear one during a replay; making that replayable means recording what was typed.
 void BeginReplayedTickClicks(entt::registry& registry, const std::vector<uint64_t>& clicked);
 
 // Whether any field currently holds focus.

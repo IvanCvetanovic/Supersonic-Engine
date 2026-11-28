@@ -225,9 +225,11 @@ public:
     // axis is bipolar and clamped to -1..1, which is what a stick reports and
     // exactly what a mouse does not: a mouse reports how far it moved, the
     // magnitude IS the movement, and there is no maximum to clamp to. Mouse
-    // look reads MouseDelta below - or the script ABI's mouseDelta - and this
-    // comment used to claim otherwise, which is the wrong thing to believe
-    // while writing a first-person controller.
+    // look on the FRAME reads MouseDelta below, and look on the TICK - which is
+    // where every script runs, and the script ABI's mouseDelta - reads
+    // TickMouseDelta. The two are different numbers on purpose. This comment used
+    // to claim the mouse was bound to the look axes, which is the wrong thing to
+    // believe while writing a first-person controller.
     static void LoadDefaultBindings();
 
     // Binds an additional source to an action. Any bound source being down
@@ -302,6 +304,21 @@ public:
     // wheel - right for the editor camera, and wrong on the tick in both of the
     // ways WasPressed is. Replayed like the edges.
     static float TickScroll();
+
+    // The pointer's movement in pixels, y growing downward, latched the same way: every
+    // pixel it moved since the last tick asked, handed whole to exactly one tick, and
+    // zero to the ticks after it. MouseDelta() below is the FRAME's movement - the
+    // difference of two positions, right for the editor camera, which reads it once a
+    // frame - and fails a tick in the same two directions the edges and the wheel did: a
+    // frame that runs no tick throws its movement away, and a frame that runs three hands
+    // the same movement to all three. A mouse-look script on a 144 Hz display against a
+    // 60 Hz tick turned by a fraction of what the player moved, and on a 30 fps display
+    // by twice as much, so how far a look turned depended on the refresh rate.
+    //
+    // This is what the script ABI's mouseDelta reports from version 14 and what a
+    // recording stores, so a replayed tick is handed the movement the tick was handed.
+    // While a recorded tick is replayed this is the recorded value.
+    static glm::vec2 TickMouseDelta();
 
     // Throw away edges nothing is going to consume.
     //
