@@ -3552,6 +3552,35 @@ before it compares, so a blank picture cannot pass. `tools/verify-frames.sh`
 remains the only check that compares pictures, and only two runs of one binary on
 one machine.
 
+### Fixture pictures: the one exception, and the rule it brings
+
+There is one place a recorded picture is compared, and it is a different kind of check:
+`tools/fixtures.py` (`tests/fixtures/`). It exists for the question a CPU oracle cannot
+answer, *did this edit change a picture it did not mean to*, which is what a shader edit has
+to be able to say about paths the two reference scenes never draw (`AllPasses` and
+`MainScene` have no environment, probe, spot, non-casting sun, cut-out or 2D light). Nine
+small scenes cover them, plus the two reference scenes, and it works because of what it
+declines to claim:
+
+- A baseline is an md5 recorded on ONE device and keyed by it (the selected GPU's name and
+  the Vulkan version and driver number it reports). It is not a golden: another driver
+  finds no file, and `check` reports `NOT CHECKED` (exit 77) instead of passing.
+- Every picture is rendered twice and the two must be byte for byte equal before the md5
+  is even looked at, and a run in the validation tree must say its layers loaded.
+- What it is for is `diff`: the same fixtures rendered by the engine before an edit and by
+  the engine after it, on one machine. **The rule: every change that can move a pixel records
+  the `tools/fixtures.py diff` of the old and the new build in its commit message** (identical
+  for a change that claims to be picture-neutral; otherwise the differing pixels, their
+  bounding box and where they were meant to be). The frontier-rendering roadmap's
+  precedents are what a diff is held to: an environment changed 0 pixels outside the
+  surfaces and the sky that read it, and a probe changed pixels only inside its volume.
+- The fixtures are scene files, so they cover only what a scene file can author. The
+  overlay, game-built meshes, the 2D eye and Light2D shadow strips come from code and are
+  `test_gpupass`'s.
+- A gate that cannot fail is not one: `tests/test_fixturescenes.cpp` takes each covered
+  feature out of its scene and requires the claim to go false, and `tools/fixtures.py
+  selftest` renders every fixture with its feature flipped and requires the picture to change.
+
 ---
 
 ## Known departures from the manifesto

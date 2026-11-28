@@ -44,7 +44,7 @@
      "flips": [[{"entity": "Lamp", "set": "Light2D.Enabled", "to": false}]]},
     {"name": "light2d_standup_gloss", "scene": "tests/fixtures/light2d_standup_gloss.scene", "frames": 12, "window": "1280x720", "flags": [],
      "covers": ["light2d", "light2d-standup", "light2d-gloss"],
-     "shows": "Two sprites standing on a floor strip under a lamp below their base line: lit as upright planes (brighter near the base), with a specular highlight. The highlight is seen from the DEFAULT Light2DEye, because the eye is context-only and a scene file cannot set it, so it does not move with anything a scene can author.",
+     "shows": "Two sprites standing up (their base line is y = 1, the top of the lit floor strip) with the lamp just BELOW that line, so they face it: lit as upright planes, brightest at the base, with a pale specular highlight on their lower left. The highlight is seen from the DEFAULT Light2DEye (the lamp mirrored across y = 0), because the eye is context-only and a scene file cannot set it, so nothing a scene can author moves it.",
      "flips": [[{"entity": "Standing Pillar", "set": "Material.Sprite2D.Vertical", "to": false}, {"entity": "Standing Wall", "set": "Material.Sprite2D.Vertical", "to": false}],
                [{"entity": "Standing Pillar", "set": "Material.Sprite2D.SpecularStrength", "to": 0}, {"entity": "Standing Wall", "set": "Material.Sprite2D.SpecularStrength", "to": 0}]]},
     {"name": "sprites_displayencoded", "scene": "tests/fixtures/sprites_displayencoded.scene", "frames": 12, "window": "1280x720", "flags": [],

@@ -34,6 +34,8 @@ CMakeLists.txt text
 # Shell scripts must keep LF even when checked out on Windows, or they will not
 # run under WSL or Git Bash.
 *.sh     text eol=lf
+# The same for the Python tools: a shebang with a CR in it is a command that does not exist.
+*.py     text eol=lf
 # Git hooks have no extension, so the rule above misses them, and `* text=auto` would
 # give them CRLF on Windows - where `#!/usr/bin/env bash\r` fails and every push is
 # then blocked.

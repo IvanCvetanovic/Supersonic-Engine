@@ -25,6 +25,9 @@
 #   tools/check.sh validation     the same suites and a rendered scene with the validation layers ON and
 #                                 PROVEN loaded (and synchronization validation proven on), and controls that
 #                                 must fail
+#   tools/check.sh fixtures       the fixture scenes (tests/fixtures/) rendered twice each, in the validation tree
+#                                 with the layers PROVEN loaded, against this device's recorded md5s
+#                                 (tools/fixtures.py): no baseline for the device is NOT CHECKED, never a pass
 #   tools/check.sh all            everything above
 #
 # frames and device need a Vulkan device and somewhere to open a window, which a Linux
@@ -39,6 +42,17 @@
 # was NOT checked`. The other steps build a Release tree whose
 # validation is AUTO, which is Debug only, so "validation clean" said by frames or device
 # is vacuous: nothing was looking. See check_validation below for what it runs and why.
+#
+# fixtures is tools/fixtures.py check over the validation tree: the nine scenes of tests/fixtures/ that exercise what
+# AllPasses and MainScene do not (an environment, a probe, a spot, a lone non-casting sun, a cut-out, a skinned caster, two
+# Light2D scenes, the DisplayEncoded sprite shape the live games render) plus those two, each rendered TWICE (the pictures
+# must be byte for byte equal, with equal [Counts]) and then compared with the md5 recorded for this GPU. A baseline is keyed by
+# the selected GPU's name and the Vulkan version and driver number it reports, so a different Mesa or another machine finds none
+# and the step says `fixtures: NOT CHECKED` and exits 0 (a skip, printed, never a pass: record one with `python3
+# tools/fixtures.py record --require-validation`). It runs in the validation tree and requires the engine's clean-exit-with-
+# validation line from every launch, because `validation clean` from a tree whose layers are off means nothing was looking. Its
+# own controls (tools/fixtures.py selftest: a difference of one byte is found, a flipped feature changes each picture, a missing
+# or altered baseline and a log without the line fail) run first. Not in the default set: it launches the engine about fifty times.
 #
 # replay is tools/verify-replay.sh over the Release build: the record / replay /
 # corrupt-a-checkpoint round trip that used to exist only as PowerShell. It needs
@@ -475,6 +489,14 @@ run_must_fail() {
     echo "     control held: ${what} failed (exit ${code}), saying \"${expect}\""
 }
 
+# The tree with the validation layers compiled in, beside the Release tree: Release, so it costs what that costs, and
+# -DSUPERSONIC_ENABLE_VALIDATION=ON because AUTO is Debug only. Shared by the validation and fixtures steps, which build
+# different targets in it.
+configure_validation_tree() {
+    cmake -S . -B "$BUILD_ROOT/validation" ${GENERATOR_ARGS[@]+"${GENERATOR_ARGS[@]}"} \
+        -DCMAKE_BUILD_TYPE=Release -DSUPERSONIC_WERROR=ON -DSUPERSONIC_ENABLE_VALIDATION=ON
+}
+
 check_validation() {
     step "validation: the layers on and proven loaded, then a control that must fail"
     # Never a skip, unlike frames and device: this step exists to make a claim, and a run
@@ -497,8 +519,7 @@ check_validation() {
     # VK_LAYER_VALIDATE_SYNC=1 in the environment for synchronization validation in EVERY run
     # below (one of each kind runs with it regardless, and a control below shows the switch works).
     local tree="$BUILD_ROOT/validation"
-    cmake -S . -B "$tree" ${GENERATOR_ARGS[@]+"${GENERATOR_ARGS[@]}"} \
-        -DCMAKE_BUILD_TYPE=Release -DSUPERSONIC_WERROR=ON -DSUPERSONIC_ENABLE_VALIDATION=ON
+    configure_validation_tree
     local targets
     targets=$(device_targets "$tree")
     test -n "$targets" || { fail_msg tools/check.sh "no suite is labelled device in $tree"; return 1; }
@@ -573,6 +594,35 @@ check_validation() {
     echo "validation: the layers loaded in every run above, synchronization validation reported a deliberate hazard, and the controls failed as they must."
 }
 
+check_fixtures() {
+    step "fixtures: the fixture scenes twice each, in the validation tree, against this device's baseline"
+    # Skipped, printed, without a display or without python: like frames, and unlike validation, because what this step
+    # compares against exists only where somebody recorded it. Everything it can say it says; what it cannot is NOT CHECKED.
+    have_a_display || return 0
+    local python="${PYTHON:-python3}"
+    if ! command -v "$python" >/dev/null 2>&1; then
+        echo "fixtures: NOT CHECKED - no $python on PATH (tools/fixtures.py is Python 3, standard library only)."
+        return 0
+    fi
+    configure_validation_tree
+    local tree="$BUILD_ROOT/validation"
+    cmake --build "$tree" --parallel "$JOBS" --target SupersonicEngine
+
+    # The tool's own controls first: a gate that cannot fail is the failure this repository has shipped before. It shows the
+    # diff finds one byte, that each fixture's feature flipped changes its picture, that a missing, altered or never-validated
+    # run fails, and that this engine really printed the clean-exit line.
+    "$python" -B tools/fixtures.py selftest --require-validation --exe "$tree/SupersonicEngine"
+
+    local code=0
+    "$python" -B tools/fixtures.py check --require-validation --exe "$tree/SupersonicEngine" || code=$?
+    case "$code" in
+        0)  ;;
+        77) echo "fixtures: NOT CHECKED against a baseline (above). Repeatability and the validation layers WERE checked."
+            return 0 ;;
+        *)  return "$code" ;;
+    esac
+}
+
 check_replay() {
     step "replay: record a run, replay it, corrupt one checkpoint"
 
@@ -615,9 +665,10 @@ run() {
         frames)  check_frames ;;
         device)  check_device ;;
         validation) check_validation ;;
-        all)     local s; for s in docs shaders build options asan tsan tidy replay frames device validation; do run "$s"; done ;;
+        fixtures)   check_fixtures ;;
+        all)     local s; for s in docs shaders build options asan tsan tidy replay frames device validation fixtures; do run "$s"; done ;;
         -h|--help|help) usage ;;
-        *)       echo "unknown step: $name (try: docs shaders build options asan tsan tidy replay frames device validation all)" >&2; return 2 ;;
+        *)       echo "unknown step: $name (try: docs shaders build options asan tsan tidy replay frames device validation fixtures all)" >&2; return 2 ;;
     esac
 }
 

@@ -364,6 +364,7 @@ tools/check.sh --help         # all of them: tsan, tidy, options, all
 tools/check.sh frames         # a scene rendered twice: the same picture, and a later frame differs; and a start that cannot succeed exits with its error (tools/verify-failed-start.sh)
 tools/check.sh device         # the suites that need a Vulkan device (ctest -L device)
 tools/check.sh validation     # the same, and a rendered scene, with the validation layers PROVEN on
+tools/check.sh fixtures       # the nine fixture scenes and the two reference scenes, twice each, against this GPU's md5s
 tools/install-hooks.sh        # run docs + shaders before every push (tools/git-hooks/pre-push)
 ```
 
@@ -426,6 +427,49 @@ read like one that did. Set
 validation; every run inherits it. Each card that adds a device suite or a rendered check adds one invocation to this
 step, and it is in `all`; the pre-push hook does not run it (it needs the second tree),
 so run it before pushing a change to the renderer.
+
+#### `fixtures`: pictures of what AllPasses and MainScene never draw
+
+`AllPasses` and `MainScene` have one casting sun, two casting points, no environment, no spot, no probe, no cut-out
+and no 2D light, so a picture gate over them says nothing about the shader paths an edit to `shader.frag` or
+`scene_ubo.glsl` touches. `tests/fixtures/` holds nine small scenes that do (`tests/fixtures/fixtures.json` lists
+each with what it covers and how to see the feature change the picture), and `tools/fixtures.py` renders them and the
+two reference scenes with the capture path every script here uses (`--hidden --fixed-step --frames N --window WxH
+--scene S --screenshot P`):
+
+```bash
+python3 tools/fixtures.py list
+python3 tools/fixtures.py record --require-validation --exe build-check/validation/SupersonicEngine   # once per GPU and driver
+python3 tools/fixtures.py check  --require-validation --exe build-check/validation/SupersonicEngine
+python3 tools/fixtures.py diff --base <old engine> --new <new engine>      # where two builds draw differently
+python3 tools/fixtures.py selftest --exe build-check/validation/SupersonicEngine
+```
+
+- **A baseline is a same-machine oracle, not a portable golden.** `tests/fixtures/baseline/<device>.json` is keyed by the
+  SELECTED GPU's name and the Vulkan version and driver number it reports (the engine's own `Selected Physical GPU` and
+  `The GPU reports Vulkan` log lines), so another Mesa, another GPU or a laptop's second GPU finds no file: `check` then
+  says `NOT CHECKED` and exits 77 (a skip, printed, never a pass) until somebody records one on purpose. The pictures
+  are not committed, only md5s; `--png-dir` keeps them outside git for the eyes.
+- **`check` renders each entry twice** and requires the two PNGs byte for byte equal with equal `[Counts]`
+  (repeatability, the only picture check that pins no driver), then the md5 equal to the recorded one. A moved md5 is a
+  finding, never a number to re-record: `diff` shows where.
+- **`--require-validation`** fails any run that did not print `[Engine] Clean exit with validation active.`; the
+  `fixtures` step runs in the validation tree for that reason. Pictures are the same with the layers on and off.
+- **`diff`** renders every entry with two builds on this machine and reports, per fixture, `identical` or the differing
+  pixels with their bounding box and largest channel delta (`--region X0,Y0,X1,Y1` splits them inside and outside an
+  expected box; `--base-dir` and `--new-dir` compare two folders of `--png-dir` output, which is how two machines are
+  compared). It is the acceptance check of every picture-neutral shader change: a build against itself, and the build
+  before against the build after, must report 0.
+- **`selftest`** is the tool's own control, because a gate that cannot fail is the failure this repository has shipped
+  before: a byte flipped in a copy of a rendered picture is exactly one pixel, a different window is a difference, every
+  fixture's declared feature flip changes its picture, a missing baseline exits 77, an altered md5 fails naming the
+  fixture, and a log without the clean-exit line fails `--require-validation`.
+- The picture is the editor's viewport panel, whose size follows the editor's layout (755x389 at a 1280x720 window,
+  115x29 at 640x360), so every window here is 1280x720; the size is recorded beside each md5, and a panel change reads
+  as a size change rather than as a render difference.
+
+`tests/test_fixturescenes.cpp` is the CPU half and runs in every `ctest`: it holds each fixture to what its `covers`
+tags claim. The step is in `all` and not in the default set (it launches the engine about fifty times).
 
 ### Checking the determinism claim before a push
 

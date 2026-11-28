@@ -34,7 +34,7 @@
     },
     {
       "Tag": "Floor Strip",
-      "Transform": {"Position": [0, -2.2, -0.2], "Rotation": [0, 0, 0], "Scale": [9, 1.6, 1]},
+      "Transform": {"Position": [0, -1.0, -0.2], "Rotation": [0, 0, 0], "Scale": [9, 3.6, 1]},
       "Mesh": {"Primitive": "Quad", "Path": ""},
       "Material": {
         "Albedo": [1, 1, 1, 1],
@@ -58,7 +58,7 @@
     },
     {
       "Tag": "Standing Pillar",
-      "Transform": {"Position": [-1.4, 0.4, 0.0], "Rotation": [0, 0, 0], "Scale": [2.4, 3.6, 1]},
+      "Transform": {"Position": [-1.6, 2.0, 0.0], "Rotation": [0, 0, 0], "Scale": [1.8, 2.0, 1]},
       "Mesh": {"Primitive": "Quad", "Path": ""},
       "Material": {
         "Albedo": [1, 1, 1, 1],
@@ -81,9 +81,9 @@
           "Height": 0,
           "LightMask": 1,
           "Vertical": true,
-          "VerticalBaseY": -1.6,
+          "VerticalBaseY": 1.0,
           "SpecularStrength": 2.5,
-          "SpecularPower": 20
+          "SpecularPower": 8
         }
       },
       "Renderable": {"Visible": true, "CastsShadow": false},
@@ -91,7 +91,7 @@
     },
     {
       "Tag": "Standing Wall",
-      "Transform": {"Position": [2.4, 0.2, 0.0], "Rotation": [0, 0, 0], "Scale": [2.0, 3.2, 1]},
+      "Transform": {"Position": [2.2, 2.0, 0.0], "Rotation": [0, 0, 0], "Scale": [2.2, 2.0, 1]},
       "Mesh": {"Primitive": "Quad", "Path": ""},
       "Material": {
         "Albedo": [1, 1, 1, 1],
@@ -114,9 +114,9 @@
           "Height": 0,
           "LightMask": 1,
           "Vertical": true,
-          "VerticalBaseY": -1.6,
+          "VerticalBaseY": 1.0,
           "SpecularStrength": 2.5,
-          "SpecularPower": 20
+          "SpecularPower": 8
         }
       },
       "Renderable": {"Visible": true, "CastsShadow": false},
@@ -124,8 +124,8 @@
     },
     {
       "Tag": "Lamp",
-      "Transform": {"Position": [0.4, -2.7, 0], "Rotation": [0, 0, 0], "Scale": [1, 1, 1]},
-      "Light2D": {"Color": [1.0, 0.9, 0.7], "Intensity": 2.4, "Range": 6.5, "Height": 1.2, "Layers": 1, "Enabled": true},
+      "Transform": {"Position": [0.4, 0.0, 0], "Rotation": [0, 0, 0], "Scale": [1, 1, 1]},
+      "Light2D": {"Color": [1.0, 0.9, 0.7], "Intensity": 2.4, "Range": 5.5, "Height": 1.0, "Layers": 1, "Enabled": true},
       "HasRenderable": false
     }
   ]
