@@ -556,6 +556,73 @@ static void testTheDebugDrawFlagNamesWhatToDraw() {
 // asked for - which has to be known BEFORE a frame is drawn, since the copy is
 // recorded into that frame - and under which names.
 
+static void testThePresentAndLimitFlagsParseAndRefuseWhatTheyShould() {
+    // --present <p>[,<q>] and --max-fps <n> (S9). Both are off in every ordinary run: today's present mode (Auto) and no limiter.
+    const auto plain = parse({"--frames", "60"});
+    CHECK(plain.ok);
+    CHECK_MSG(!plain.presentGiven && plain.present == PresentPreference::Auto && !plain.presentSwitchGiven && plain.maxFps == 0,
+              "the defaults are today's: Auto, no mid-run switch, no limit");
+
+    for (const auto& [word, preference] : {std::pair<const char*, PresentPreference>{"auto", PresentPreference::Auto},
+                                           {"vsync", PresentPreference::Vsync},
+                                           {"adaptive", PresentPreference::Adaptive},
+                                           {"uncapped", PresentPreference::Uncapped}}) {
+        const auto o = parse({"--present", word});
+        CHECK_MSG(o.ok && o.presentGiven && o.present == preference && !o.presentSwitchGiven, std::string("--present ") + word + ": " + o.error);
+    }
+
+    // A comma pair is "start with p, switch to q once", which needs a run that ends by itself and is long enough to switch in.
+    const auto pair = parse({"--present", "vsync,uncapped", "--frames", "120"});
+    CHECK_MSG(pair.ok && pair.present == PresentPreference::Vsync && pair.presentSwitchGiven && pair.presentSwitchTo == PresentPreference::Uncapped,
+              pair.error);
+    const auto flagsAfter = parse({"--frames", "6", "--present", "uncapped,auto"});
+    CHECK_MSG(flagsAfter.ok && flagsAfter.present == PresentPreference::Uncapped && flagsAfter.presentSwitchTo == PresentPreference::Auto,
+              "the order of the flags does not matter, and 6 frames is the least that can hold a switch: " + flagsAfter.error);
+
+    const auto refuses = [](std::initializer_list<const char*> args, const std::string& mention) {
+        const auto o = parse(args);
+        CHECK_MSG(!o.ok, "refused: " + (args.size() > 0 ? std::string(*args.begin()) : std::string()) + " " + mention);
+        if (!mention.empty()) CHECK_MSG(o.error.find(mention) != std::string::npos, "names what was wrong (" + mention + "): " + o.error);
+        return o;
+    };
+    refuses({"--present"}, "--present");
+    refuses({"--present", "mailbox"}, "mailbox");
+    refuses({"--present", "Vsync"}, "Vsync");
+    refuses({"--present", ""}, "--present");
+    refuses({"--present", "vsync,"}, "--present");
+    refuses({"--present", ",vsync"}, "--present");
+    refuses({"--present", "vsync,uncapped,auto", "--frames", "60"}, "vsync,uncapped,auto");
+    refuses({"--present", "vsync,fast", "--frames", "60"}, "fast");
+    refuses({"--present", "vsync,uncapped"}, "--frames");               // nothing ends the run, so nothing says when to switch
+    refuses({"--present", "vsync,uncapped", "--frames", "0"}, "--frames");
+    refuses({"--present", "vsync,uncapped", "--frames", "5"}, "6");     // too short to hold a switch away from the first and last frames
+
+    // --max-fps: 0 is off; 15 to 1000 limit; anything else is refused with the flag named and the range given.
+    CHECK_MSG(parse({"--max-fps", "0"}).ok && parse({"--max-fps", "0"}).maxFps == 0, "0 is off");
+    const auto low = parse({"--max-fps", "15"});
+    CHECK_MSG(low.ok && low.maxFps == 15 && low.maxFpsGiven, low.error);
+    const auto high = parse({"--max-fps", "1000"});
+    CHECK_MSG(high.ok && high.maxFps == 1000, high.error);
+    const auto sixty = parse({"--max-fps", "60", "--frames", "31", "--hidden"});
+    CHECK_MSG(sixty.ok && sixty.maxFps == 60 && sixty.maxFrames == 31 && sixty.hidden, sixty.error);
+    const auto zero = parse({"--max-fps", "0"});
+    CHECK_MSG(zero.maxFpsGiven, "an explicit 0 is given: it turns a game's own limit off for the run");
+    CHECK_MSG(!parse({"--frames", "9"}).maxFpsGiven, "and no flag is not given");
+    for (const char* bad : {"5", "14", "1001", "100000", "abc", "60fps", "-1", "", "1.5"}) {
+        const auto o = parse({"--max-fps", bad});
+        CHECK_MSG(!o.ok, std::string("--max-fps ") + bad + " is refused");
+        CHECK_MSG(o.error.find("--max-fps") != std::string::npos, std::string("and the message names the flag: ") + o.error);
+    }
+    refuses({"--max-fps"}, "--max-fps");
+
+    // The usage text lists both, and the flags that were there parse as they did.
+    const std::string usage = LaunchOptions::Usage();
+    CHECK_MSG(usage.find("--present") != std::string::npos && usage.find("--max-fps") != std::string::npos, "Usage() names both");
+    const auto old = parse({"--hidden", "--frames", "30", "--fixed-step", "--window", "640x360", "--scene", "a.scene"});
+    CHECK_MSG(old.ok && old.maxFrames == 30 && old.hidden && old.fixedDelta > 0.0f && old.windowWidth == 640 && !old.presentGiven && old.maxFps == 0,
+              "existing flags parse as before: " + old.error);
+}
+
 static void testScreenshotUiPathIsRead() {
     const auto o = parse({"--frames", "30", "--screenshot-ui", "shots/ui.png"});
     CHECK_MSG(o.ok, o.error);
@@ -820,6 +887,7 @@ static void runTests() {
     testTheVulkanOneZeroFlagIsRead();
     testTheTwoPerformanceFlagsAreOffUnlessAsked();
     testTheDebugDrawFlagNamesWhatToDraw();
+    testThePresentAndLimitFlagsParseAndRefuseWhatTheyShould();
 
     testHiddenIsOffUnlessAskedFor();
     testHiddenComposesWithACaptureRun();

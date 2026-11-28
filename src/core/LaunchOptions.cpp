@@ -1,6 +1,7 @@
 #include <cerrno>
 #include <cstdlib>
 #include "core/GameRuntime.hpp"
+#include "core/FramePacer.hpp"
 #include "core/LaunchOptions.hpp"
 
 #include <cstdlib>
@@ -110,6 +111,11 @@ const char* LaunchOptions::Usage() {
            "                  for VK_EXT_debug_utils if the loader offers it)\n"
            "  --debug-draw <list>  draw the physics world: a comma list of colliders, joints and\n"
            "                  contacts, or all (a --frames run also prints a [DebugDraw] block)\n"
+           "  --present <p>[,<q>]  start with a present mode: auto (the default: Mailbox where the\n"
+           "                  surface offers it, else FIFO), vsync, adaptive or uncapped; with a\n"
+           "                  second word, switch to it once mid-run (needs --frames of 6 or more)\n"
+           "  --max-fps <n>   limit the frame rate to n, 15 to 1000 (0 = none); it is the one\n"
+           "                  limit that holds under --fixed-step\n"
            "  --import-assets give every asset under assets/ a stable identity,\n"
            "                  writing a .meta beside each, then exit\n"
            "  --help          print this message\n";
@@ -232,6 +238,46 @@ LaunchOptions LaunchOptions::Parse(int argc, const char* const* argv) {
                 if (comma == std::string::npos) break;
                 start = comma + 1;
             }
+        } else if (arg == "--present") {
+            std::string raw;
+            if (!value(raw)) return fail("--present needs a mode: auto, vsync, adaptive or uncapped (or two, a,b, to switch once)");
+
+            // One word, or two with a comma. The words are exactly the usage's: a mode that almost parsed ("Vsync", "mailbox")
+            // is refused by name, since a run that quietly used Auto would be a measurement of the wrong thing.
+            const std::size_t comma = raw.find(',');
+            const std::string first = raw.substr(0, comma);
+            const std::string second = comma == std::string::npos ? std::string() : raw.substr(comma + 1);
+            PresentPreference parsedFirst = PresentPreference::Auto;
+            if (!ParsePresentPreference(first, parsedFirst)) {
+                return fail("--present wants auto, vsync, adaptive or uncapped (or a,b to switch once), got '" + raw + "'");
+            }
+            options.presentGiven = true;
+            options.present = parsedFirst;
+            options.presentSwitchGiven = false;
+            if (comma != std::string::npos) {
+                PresentPreference parsedSecond = PresentPreference::Auto;
+                if (!ParsePresentPreference(second, parsedSecond)) {
+                    return fail("--present wants auto, vsync, adaptive or uncapped (or a,b to switch once), got '" + raw + "'");
+                }
+                options.presentSwitchGiven = true;
+                options.presentSwitchTo = parsedSecond;
+            }
+        } else if (arg == "--max-fps") {
+            std::string raw;
+            if (!value(raw)) return fail("--max-fps needs a rate: 0 for none, or 15 to 1000");
+
+            // Whole digits only, so "60fps" and "1.5" are refused rather than read as 60 and 1; and the range is the pacer's,
+            // named, so the refusal says what would have been accepted.
+            const std::string range = "0 for none, or " + std::to_string(kMinFrameLimit) + " to " + std::to_string(kMaxFrameLimit);
+            bool digits = !raw.empty() && raw.size() <= 9;
+            for (const char c : raw) digits = digits && c >= '0' && c <= '9';
+            if (!digits) return fail("--max-fps wants a whole number, " + range + "; got '" + raw + "'");
+            const unsigned long parsed = std::strtoul(raw.c_str(), nullptr, 10);
+            if (!FramePacer::IsValidLimit(static_cast<uint32_t>(parsed))) {
+                return fail("--max-fps wants " + range + "; got '" + raw + "'");
+            }
+            options.maxFpsGiven = true;
+            options.maxFps = static_cast<uint32_t>(parsed);
         } else if (arg == "--import-assets") {
             options.importAssets = true;
         } else if (arg == "--screenshot") {
@@ -317,6 +363,15 @@ LaunchOptions LaunchOptions::Parse(int argc, const char* const* argv) {
     if (options.hidden && options.fullscreen) {
         return fail("--hidden and --fullscreen cannot both be given: a hidden "
                     "window never covers a monitor");
+    }
+
+    // A switch needs a run that ends by itself, and long enough to switch in: the frame a rebuild happens in is not drawn, and
+    // the switch is made at the first frame at or after a third of the run with no capture owed and not on the half-way frame,
+    // so a run of fewer than 6 frames has no such frame to spare. Refused rather than made to run without its switch: a script
+    // that asked for one and got none would report a clean exit having tested nothing.
+    if (options.presentSwitchGiven && options.maxFrames < 6) {
+        return fail("--present with two modes (a switch mid-run) needs --frames of at least 6 to switch in, got " +
+                    (options.maxFrames == 0 ? std::string("no --frames") : "--frames " + std::to_string(options.maxFrames)));
     }
 
     // After the loop for the same reason: --screenshot may come after it.

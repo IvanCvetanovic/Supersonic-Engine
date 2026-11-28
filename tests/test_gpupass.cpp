@@ -39,6 +39,7 @@
 #include "core/EnvironmentSettings.hpp"
 #include "core/Light2D.hpp"
 #include "core/ModelLoader.hpp"
+#include "core/PresentChoice.hpp"
 #include "core/RenderSettings.hpp"
 #include "core/ScreenOverlay.hpp"
 #include "renderer/DebugLabels.hpp"
@@ -1190,6 +1191,97 @@ void testAFrameThatIsNotDrawnDropsTheShapesEmittedForIt(DeviceFixture& f, FrameH
 #endif
 }
 
+// What a swapchain was built with, by the name it reports, as the pure rule would choose it from what the surface lists.
+PresentMode presentModeNamed(const std::string& name) {
+    for (const PresentMode mode : {PresentMode::Immediate, PresentMode::Mailbox, PresentMode::Fifo, PresentMode::FifoRelaxed}) {
+        if (name == PresentModeName(mode)) return mode;
+    }
+    return PresentMode::Fifo;
+}
+
+void testAPresentRequestRebuildsTheSwapchainOnceAndTheShapePipelinesSurviveIt(FrameHarness& h) {
+    // S9. The swapchain takes a present preference, builds it, counts its builds, and a request equal to what is in force costs
+    // nothing: DrawFrame does not draw in the frame it rebuilds in, so a game that re-asked every frame would otherwise see
+    // nothing drawn. And the rebuild leaves the scene's own pipelines alone: the physics debug view's two shape pipelines (the
+    // depth-tested one and the overlay one, S22a) are built against the OFFSCREEN pass and must draw exactly as before it.
+    VulkanSwapchain& swapchain = h.Swapchain();
+    VulkanRenderer& renderer = h.Renderer();
+    const glm::vec4 green(0.0f, 1.0f, 0.0f, 1.0f);
+
+    h.ResetScene();
+    displayEncodedScene(h.Registry(), glm::vec3(0.2f));
+    h.Render(sceneCamera());
+
+    std::vector<PresentMode> offered;
+    for (const std::string& name : swapchain.PresentModesOffered()) offered.push_back(presentModeNamed(name));
+    CHECK_MSG(!offered.empty() && std::find(offered.begin(), offered.end(), PresentMode::Fifo) != offered.end(),
+              "the surface lists its modes, and FIFO is among them (the specification guarantees it)");
+    CHECK_MSG(swapchain.Preference() == PresentPreference::Auto && !swapchain.PreferenceOwed(), "built as Auto, as every swapchain has been");
+    CHECK_MSG(swapchain.PresentModeName() == PresentModeName(ChoosePresentMode(PresentPreference::Auto, offered).mode),
+              "and Auto is the old rule on this surface: " + swapchain.PresentModeName());
+    const uint32_t builds = swapchain.BuildCount();
+    CHECK_MSG(builds >= 1, "the swapchain counts its builds, and has made one");
+
+    // A request equal to what is in force: nothing is owed, nothing is rebuilt, and the frame is drawn (its shapes consumed).
+    for (int i = 0; i < 5; ++i) renderer.RequestPresentPreference(PresentPreference::Auto);
+    CHECK_MSG(!swapchain.PreferenceOwed(), "five requests for the preference in force owe nothing");
+    h.Shapes().AddLine(glm::vec3(-1.0f, 0.0f, 0.0f), glm::vec3(1.0f, 0.0f, 0.0f), green);
+    h.Render(sceneCamera());
+    CHECK_MSG(h.Shapes().Empty() && swapchain.BuildCount() == builds, "so the frame is drawn, and the swapchain is the one it was");
+
+    // A different one, asked for many times: owed once, built once, in the frame that is not drawn.
+    for (int i = 0; i < 5; ++i) renderer.RequestPresentPreference(PresentPreference::Vsync);
+    CHECK_MSG(swapchain.PreferenceOwed() && swapchain.Preference() == PresentPreference::Auto,
+              "owed until built (what it is built with is still Auto)");
+    h.Shapes().AddLine(glm::vec3(-1.0f, 0.0f, 0.0f), glm::vec3(1.0f, 0.0f, 0.0f), green);
+    h.Shapes().AddLine(glm::vec3(-1.0f, 0.5f, 0.0f), glm::vec3(1.0f, 0.5f, 0.0f), green, WorldShapePass::Overlay);
+    h.Render(sceneCamera());
+    CHECK_MSG(swapchain.BuildCount() == builds + 1 && !swapchain.PreferenceOwed() && swapchain.Preference() == PresentPreference::Vsync,
+              "one rebuild, and nothing owed after it: " + std::to_string(swapchain.BuildCount() - builds) + " build(s)");
+    CHECK_MSG(swapchain.PresentModeName() == "Fifo", "Vsync is FIFO: " + swapchain.PresentModeName());
+    CHECK_MSG(h.Shapes().Empty() && h.Shapes().DroppedVertices() == 0,
+              "the frame the rebuild happened in is not drawn, and drops the shapes emitted for it, as a resize does");
+    h.Render(sceneCamera());
+    CHECK_MSG(swapchain.BuildCount() == builds + 1, "and the next frame draws on the new swapchain without another");
+
+    // BOTH shape pipelines still draw on it: a green line BEHIND an opaque red quad shows through it in the overlay list and is
+    // hidden from it in the depth-tested one (S22a's own case, on the rebuilt swapchain).
+    constexpr float kLineY = 0.03f;
+    const auto greenBand = [&](WorldShapePass pass) {
+        h.ResetScene();
+        displayEncodedScene(h.Registry(), glm::vec3(0.2f));
+        addQuad(h.Registry(), glm::vec2(0.0f), glm::vec2(2.0f, 2.0f), flatColor(glm::vec3(1.0f, 0.0f, 0.0f)));
+        h.Shapes().AddLine(glm::vec3(-1.5f, kLineY, -2.0f), glm::vec3(1.5f, kLineY, -2.0f), green, pass);
+        h.Render(sceneCamera());
+        const Image8 picture = h.Composited();
+        int count = 0;
+        for (uint32_t y = 29; y <= 34; ++y) {
+            for (uint32_t x = 20; x < 44; ++x) {
+                count += (picture.At(x, y, 0) < 24 && picture.At(x, y, 1) > 230 && picture.At(x, y, 2) < 24) ? 1 : 0;
+            }
+        }
+        return count;
+    };
+    CHECK_MSG(greenBand(WorldShapePass::Overlay) >= 24, "after the rebuild the overlay pipeline still draws through the quad");
+    CHECK_MSG(greenBand(WorldShapePass::DepthTested) == 0, "and the depth-tested one is still hidden by it");
+
+    // Each preference builds what the pure rule chooses from what this surface lists; the way back to Auto is the old rule again.
+    for (const PresentPreference preference : {PresentPreference::Uncapped, PresentPreference::Adaptive, PresentPreference::Auto}) {
+        std::vector<PresentMode> now;
+        for (const std::string& name : swapchain.PresentModesOffered()) now.push_back(presentModeNamed(name));
+        const uint32_t before = swapchain.BuildCount();
+        renderer.RequestPresentPreference(preference);
+        h.Render(sceneCamera());
+        CHECK_MSG(swapchain.BuildCount() == before + 1, std::string("a rebuild for ") + PresentPreferenceName(preference));
+        const PresentChoice choice = ChoosePresentMode(preference, now);
+        CHECK_MSG(swapchain.PresentModeName() == PresentModeName(choice.mode),
+                  std::string("asked ") + PresentPreferenceName(preference) + ", this surface gives " + swapchain.PresentModeName() +
+                      ", the rule says " + PresentModeName(choice.mode));
+    }
+    h.Render(sceneCamera());
+    CHECK_MSG(h.Shapes().Empty(), "and drawing carries on");
+}
+
 void testTheLight2dShaderAgreesWithItsCpuTwin(FrameHarness& h) {
     // A sprite lit by one Light2DComponent in a display-encoded scene, nine pixels against the CPU twin
     // (Light2D::Contribution): the arithmetic the shader runs and the suites could only read.
@@ -1539,6 +1631,7 @@ int main() {
             guarded("debug labels", [&] { testDebugLabelsChangeNoPixelAndNeedTheExtension(f, h); });
             guarded("label nesting", [&] { testEveryLabelRegionOfAFrameIsClosedAndNamed(f, h); });
             guarded("not drawn", [&] { testAFrameThatIsNotDrawnDropsTheShapesEmittedForIt(f, h); });
+            guarded("present mode", [&] { testAPresentRequestRebuildsTheSwapchainOnceAndTheShapePipelinesSurviveIt(h); });
         }
         guarded("hdr 1x", [&] { testAnHdrValueAboveWhiteReachesTheSceneTarget(f, vk::SampleCountFlagBits::e1); });
         guarded("hdr 4x", [&] { testAnHdrValueAboveWhiteReachesTheSceneTarget(f, vk::SampleCountFlagBits::e4); });

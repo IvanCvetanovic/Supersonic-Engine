@@ -8,6 +8,8 @@
 #include <string>
 #include <vector>
 
+#include "core/PresentChoice.hpp"
+
 namespace Supersonic {
 
 // What the engine was asked to do on the command line.
@@ -142,6 +144,22 @@ struct LaunchOptions {
     bool debugDrawColliders = false;
     bool debugDrawJoints = false;
     bool debugDrawContacts = false;
+
+    // --present <p>[,<q>]: the present mode to start with (auto, vsync, adaptive, uncapped; core/PresentChoice.hpp), and with a
+    // second word the mode to switch to ONCE in the middle of the run, which is how a script exercises a swapchain rebuild
+    // under the validation layers (needs --frames of at least 6, since the switch is made at the first frame at or after a
+    // third of the run on which no capture is owed, and not on the half-way frame the deferred-destruction self-check
+    // uses). `presentGiven` is false when the flag was not given, and the manifest's start value (Auto, today's rule) answers.
+    // A command-line value is the START value and beats the manifest's; any later runtime call by a game wins over both.
+    bool presentGiven = false;
+    PresentPreference present = PresentPreference::Auto;
+    bool presentSwitchGiven = false;
+    PresentPreference presentSwitchTo = PresentPreference::Auto;
+
+    // --max-fps <n>: a ceiling on the frames per second, 0 for none or 15 to 1000 (core/FramePacer.hpp says why 15). Given or
+    // not: an explicit 0 turns a game's own limit off for the run. The ONLY limit that counts under --fixed-step.
+    bool maxFpsGiven = false;
+    uint32_t maxFps = 0;
 
     // Write every tick's input to this file, and a state hash every so often.
     //

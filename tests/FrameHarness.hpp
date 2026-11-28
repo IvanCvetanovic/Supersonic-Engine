@@ -123,6 +123,7 @@ public:
     entt::registry& Registry() { return m_registry; }
     const std::string& CachePath() const { return m_cacheFile.Path(); }
     VulkanRenderer& Renderer() { return *m_renderer; }
+    VulkanSwapchain& Swapchain() { return *m_swapchain; }
     VulkanOffscreen& Offscreen() { return *m_offscreen; }
     ScreenOverlay& Overlay() { return m_overlay; }
     WorldShapes& Shapes() { return m_shapes; }

@@ -101,6 +101,14 @@ public:
 
     void RecreateSwapchain();
 
+    // The present mode a game wants (core/PresentChoice.hpp). The swapchain takes the request for its next build, and the next
+    // DrawFrame rebuilds it by the path a resize takes: the pre-acquire test is IsResized() || PreferenceOwed(), and the rebuild
+    // is RecreateSwapchain, which waits for the GPU and does not draw the frame it happens in. A request equal to the preference
+    // in force costs nothing (PresentSwitch), so a game may call this every frame; one that ALTERNATES two preferences every
+    // frame would still rebuild every frame and see nothing drawn, and must not. While the window is minimised on the GLFW path
+    // the rebuild waits in RecreateSwapchain's event loop until it is restored, as a resize to 0x0 does today.
+    void RequestPresentPreference(PresentPreference preference) { m_swapchainRef.SetPresentPreference(preference); }
+
 #if !SUPERSONIC_WINDOW_GLFW
     // The window is being taken away (WindowBackend.hpp): wait for the GPU and
     // destroy everything made from it - framebuffers, swapchain, surface - so

@@ -1,9 +1,12 @@
 #pragma once
 
 #include <cstdint>
+#include <string>
 #include <vector>
 
 #include <glm/glm.hpp>
+
+#include "core/PresentChoice.hpp"
 
 namespace Supersonic {
 
@@ -55,6 +58,16 @@ struct DisplayMode {
 // latching is testable without a window; the queries and the applying belong to
 // the platform's subclass. It is the split Input and InputPolling make, for the
 // same reason.
+//
+// A SECOND LATCH, for the present mode and the frame limit (S9). They are asked for here like a fullscreen request and
+// latched like one - the last before the frame wins, applied by SupersonicApp at the top of the next - but they are not in
+// Requests, and not in Requests::Any(), for two reasons that are the design. First, NativeWindowControl::ApplyPending returns
+// early while the window is iconified, and a --hidden run takes and drops everything in Pending(); neither of those may hold
+// back a swapchain choice or a frame limit, which are the app's and the renderer's and need no window to be shown. Second,
+// the platform's subclass has nothing to apply: it never sees them. So they are plain non-virtual members of this class, with a
+// struct and a Take of their own, and no new virtual was added: both live games subclass WindowControl in their suites and
+// override exactly the four pure ones, so a fifth would not compile for them. What the swapchain did with a request is
+// reported back by the app (ReportPresent), and read here.
 class WindowControl {
 public:
     virtual ~WindowControl() = default;
@@ -196,6 +209,41 @@ public:
     // invisible and is left alone, or hiding the cursor would end a mouse-look.
     void SetCursorVisible(bool visible);
 
+    // ---- The present mode and the frame limit -----------------------------
+
+    // How frames reach the screen (core/PresentChoice.hpp): Auto, today's rule (Mailbox where the surface offers it, else
+    // FIFO); Vsync; Adaptive; Uncapped. Applied by rebuilding the swapchain at the top of the next frame, once, and only when
+    // it differs from what is in force: asking for the preference already in force costs nothing, so a settings screen may call
+    // this every frame. A game that ALTERNATES two preferences every frame rebuilds every frame and shows nothing drawn: do not.
+    // A mode the surface does not offer falls back (the log names it): read PresentModeInForce() to learn what was built.
+    // Ignored where the window is the screen and the platform offers one mode (it falls back to it), and for a --hidden run
+    // exactly like any other.
+    void SetPresentPreference(PresentPreference preference);
+
+    // A ceiling on the frames per second, 15 to 1000, or 0 for none (the default, and today's behaviour). The engine sleeps at
+    // the END of each frame to hold it - a precise sleep and a short spin, never inside a tick - and the time it slept is taken
+    // off the delta DynamicResolution reads, so a player's 30 fps cap is not mistaken for a GPU that cannot hold 58. The
+    // simulation is unaffected: it still gets the full real elapsed time and runs the ticks it owes.
+    //
+    // Refused - false, an error in the log, nothing latched - for 1 to 14 and above 1000: 10 Hz is the length of the longest
+    // frame the app lets the simulation see (0.10 s), so a limit at or below it would make every overshoot a dropped frame.
+    // Under --fixed-step a limit a game asks for is ignored with one log line (a capture or a replay must not slow to real
+    // time); only a command line's --max-fps limits there. Honoured on every platform that runs SupersonicApp, untested on
+    // Android and iOS.
+    bool SetFrameRateLimit(uint32_t hz);
+
+    // What a game asked for last, or what the app started with when it asked for nothing (InitPresent). Not what is in force:
+    // that is PresentModeInForce(), which the app reports once the swapchain was built.
+    PresentPreference RequestedPresentPreference() const { return m_requestedPreference; }
+    uint32_t FrameRateLimit() const { return m_frameRateLimit; }
+
+    // The mode the swapchain is built with now, in the engine's spelling ("Mailbox", "Fifo", "FifoRelaxed", "Immediate"), and
+    // every mode the surface offers, for a menu that greys a row out. Empty until the app has reported the swapchain it built
+    // (ReportPresent, once the first frame's loop has begun); live afterwards, in that the app reports again whenever the
+    // swapchain is rebuilt.
+    const std::string& PresentModeInForce() const { return m_presentInForce; }
+    const std::vector<std::string>& PresentModesOffered() const { return m_presentOffered; }
+
     // ---- The platform's side ----------------------------------------------
 
     // What has been asked for since the requests were last taken.
@@ -229,6 +277,27 @@ public:
 
     // Hands the requests over and forgets them.
     Requests TakeRequests();
+
+    // The second latch's contents: what SetPresentPreference and SetFrameRateLimit asked for since the last Take. Its own
+    // Any(), never part of Requests::Any() (see the class comment).
+    struct PresentRequests {
+        bool setPreference{false};
+        PresentPreference preference{PresentPreference::Auto};
+        bool setLimit{false};
+        uint32_t limitHz{0};
+
+        bool Any() const { return setPreference || setLimit; }
+    };
+
+    const PresentRequests& PendingPresent() const { return m_pendingPresent; }
+    PresentRequests TakePresentRequests();
+
+    // The app's side of the readback: the swapchain was built, with this mode, from this list. Not for a game.
+    void ReportPresent(std::string inForce, std::vector<std::string> offered);
+
+    // The app's side of the start: what the swapchain is built with before any frame, from the command line or the manifest,
+    // so a game reads back what is in force and nothing is latched for a build that already happened. Not for a game.
+    void InitPresent(PresentPreference preference, uint32_t limitHz);
 
     // ---- The decisions, pure so a suite can reach them ------------------
 
@@ -327,6 +396,11 @@ protected:
 
 private:
     Requests m_pending;
+    PresentRequests m_pendingPresent;
+    PresentPreference m_requestedPreference{PresentPreference::Auto};
+    uint32_t m_frameRateLimit{0};
+    std::string m_presentInForce;
+    std::vector<std::string> m_presentOffered;
 };
 
 } // namespace Supersonic

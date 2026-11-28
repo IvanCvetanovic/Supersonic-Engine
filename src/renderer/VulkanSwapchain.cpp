@@ -8,8 +8,8 @@
 
 namespace Supersonic {
 
-VulkanSwapchain::VulkanSwapchain(VulkanDevice& device, Window& window, bool readable)
-    : m_deviceRef(device), m_device(device.GetDevice()), m_wantReadable(readable) {
+VulkanSwapchain::VulkanSwapchain(VulkanDevice& device, Window& window, bool readable, PresentPreference preference)
+    : m_deviceRef(device), m_device(device.GetDevice()), m_present(preference), m_wantReadable(readable) {
     if (!m_device) {
         throw std::runtime_error("Cannot create VulkanSwapchain with null logical device!");
     }
@@ -61,15 +61,71 @@ vk::SurfaceFormatKHR VulkanSwapchain::chooseSwapSurfaceFormat(const std::vector<
     return availableFormats[0];
 }
 
-vk::PresentModeKHR VulkanSwapchain::chooseSwapPresentMode(const std::vector<vk::PresentModeKHR>& availablePresentModes) {
-    for (const auto& availablePresentMode : availablePresentModes) {
-        if (availablePresentMode == vk::PresentModeKHR::eMailbox) {
-            SUPERSONIC_LOG_INFO("VulkanSwapchain") << "Present Mode: Mailbox (Triple Buffering)" << std::endl;
-            return availablePresentMode;
-        }
+namespace {
+
+// The one place that knows how Vulkan spells the engine's four modes (core/PresentChoice.hpp). A mode the engine has no use for
+// (the shared-refresh modes of an extension) maps to nothing and is not offered.
+bool ToEngineMode(vk::PresentModeKHR mode, PresentMode& out) {
+    switch (mode) {
+        case vk::PresentModeKHR::eImmediate:   out = PresentMode::Immediate; return true;
+        case vk::PresentModeKHR::eMailbox:     out = PresentMode::Mailbox; return true;
+        case vk::PresentModeKHR::eFifo:        out = PresentMode::Fifo; return true;
+        case vk::PresentModeKHR::eFifoRelaxed: out = PresentMode::FifoRelaxed; return true;
+        default: return false;
     }
-    SUPERSONIC_LOG_INFO("VulkanSwapchain") << "Present Mode: FIFO (V-Sync Fallback)" << std::endl;
+}
+
+vk::PresentModeKHR ToVulkanMode(PresentMode mode) {
+    switch (mode) {
+        case PresentMode::Immediate:   return vk::PresentModeKHR::eImmediate;
+        case PresentMode::Mailbox:     return vk::PresentModeKHR::eMailbox;
+        case PresentMode::FifoRelaxed: return vk::PresentModeKHR::eFifoRelaxed;
+        case PresentMode::Fifo:        break;
+    }
     return vk::PresentModeKHR::eFifo;
+}
+
+} // namespace
+
+vk::PresentModeKHR VulkanSwapchain::chooseSwapPresentMode(const std::vector<vk::PresentModeKHR>& availablePresentModes) {
+    // The surface's list, in the engine's own words, remembered so a settings menu can grey a row out and logged whole beside the
+    // choice: until now only the choice was logged, which is no help when the question is why a mode a game asked for was not
+    // the one it got.
+    std::vector<PresentMode> offered;
+    m_presentModesOffered.clear();
+    std::string listed;
+    int others = 0;
+    for (const vk::PresentModeKHR available : availablePresentModes) {
+        PresentMode mode;
+        if (!ToEngineMode(available, mode)) {
+            ++others;
+            continue;
+        }
+        offered.push_back(mode);
+        m_presentModesOffered.emplace_back(Supersonic::PresentModeName(mode));
+        listed += (listed.empty() ? "" : ", ") + std::string(Supersonic::PresentModeName(mode));
+    }
+    if (others > 0) listed += " (and " + std::to_string(others) + " the engine does not use)";
+
+    const PresentPreference preference = m_present.Wanted();
+    const PresentChoice choice = ChoosePresentMode(preference, offered);
+    SUPERSONIC_LOG_INFO("VulkanSwapchain")
+        << "Present modes offered: " << (listed.empty() ? "none listed" : listed) << ". Asked " << PresentPreferenceName(preference)
+        << ", using " << Supersonic::PresentModeName(choice.mode)
+        << (choice.asked ? "" : " (the surface does not offer what was asked for, so this is the fallback)") << "." << std::endl;
+
+    // The line that has always been here, for Auto, word for word: both live games' notes tell a person to read it out of a
+    // player's log ("its log's `Present Mode:` line says"), so it is still written, after the new one. Any other preference names
+    // what it asked for.
+    if (preference == PresentPreference::Auto && choice.mode == PresentMode::Mailbox) {
+        SUPERSONIC_LOG_INFO("VulkanSwapchain") << "Present Mode: Mailbox (Triple Buffering)" << std::endl;
+    } else if (preference == PresentPreference::Auto) {
+        SUPERSONIC_LOG_INFO("VulkanSwapchain") << "Present Mode: FIFO (V-Sync Fallback)" << std::endl;
+    } else {
+        SUPERSONIC_LOG_INFO("VulkanSwapchain") << "Present Mode: " << Supersonic::PresentModeName(choice.mode) << " (asked "
+                                               << PresentPreferenceName(preference) << ")" << std::endl;
+    }
+    return ToVulkanMode(choice.mode);
 }
 
 vk::Extent2D VulkanSwapchain::chooseSwapExtent(const vk::SurfaceCapabilitiesKHR& capabilities, Window& window) {
@@ -203,6 +259,9 @@ void VulkanSwapchain::createSwapChain(Window& window) {
     createInfo.oldSwapchain = nullptr;
 
     m_swapChain = m_device.createSwapchainKHR(createInfo);
+    // From here this build exists: what it was built with is what is in force, whether or not a later step of it throws.
+    m_present.Built();
+    ++m_buildCount;
     m_swapChainImageFormat = surfaceFormat.format;
     m_swapChainExtent = extent;
 

@@ -1557,7 +1557,12 @@ void VulkanRenderer::DrawFrame(entt::registry& registry,
     // The resize flag is checked BEFORE acquiring. Checking it after a
     // successful acquire abandoned the frame with the acquire semaphore left
     // signalled, and the same semaphore was then reused next frame.
-    if (m_windowRef.IsResized()) {
+    //
+    // A present mode that was asked for and not yet built is a rebuild by the same path, for the same reason: the swapchain's
+    // images are in use by frames in flight, so it is torn down and rebuilt here, with the device idle, before this frame
+    // acquires anything. It is owed only when the preference differs from the one in force (PresentSwitch), so a game that asks
+    // for the same mode every frame never reaches this line.
+    if (m_windowRef.IsResized() || m_swapchainRef.PreferenceOwed()) {
         RecreateSwapchain();
         dropWorldShapes();
         return;

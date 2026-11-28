@@ -5,6 +5,7 @@
 
 #include "core/DynamicResolution.hpp"
 #include "core/LaunchOptions.hpp"
+#include "core/PresentChoice.hpp"
 #include "core/ScreenOverlay.hpp"
 
 namespace Supersonic {
@@ -163,6 +164,20 @@ struct GameManifest {
     // game's capture or perf-diagnostic build sets it. (The validation layers want the extension too, and labels are then on
     // whatever this says.) The same as `--debug-labels`. Set by a game's main; not read from or written to game.manifest's text.
     bool debugLabels{false};
+
+    // How frames reach the screen when the game starts (core/PresentChoice.hpp): Auto, the default, is what the engine has always
+    // done (Mailbox where the surface offers it, else FIFO). The swapchain is BUILT with it, so a game that starts Vsync pays no
+    // startup rebuild. A game changes it while it runs through WindowControl::SetPresentPreference. `--present` on the command
+    // line is the start value and beats this one; a later runtime call by the game beats both. Set by a game's main; not read
+    // from or written to game.manifest's text.
+    PresentPreference presentPreference{PresentPreference::Auto};
+
+    // A ceiling on the frames per second the game starts with, 15 to 1000 (core/FramePacer.hpp), or 0 for none, which is what
+    // the engine has always done. A value outside the range is no limit and a warning. IGNORED under --fixed-step (a capture or
+    // a replay must not slow to real time); only a command line's --max-fps limits there. A game changes it while it runs
+    // through WindowControl::SetFrameRateLimit; `--max-fps` beats this at the start. Set by a game's main; not read from or
+    // written to game.manifest's text.
+    uint32_t frameRateLimit{0};
 
     // What the engine opens at when nothing asks for anything, which is the
     // literal that used to be the only answer.

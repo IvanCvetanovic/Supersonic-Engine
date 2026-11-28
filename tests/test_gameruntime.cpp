@@ -16,6 +16,7 @@
 #include "core/PerfOverlay.hpp"
 #include "core/Profiler.hpp"
 #include "core/RenderScaleControl.hpp"
+#include "core/FrameLimiter.hpp"
 #include "core/FramePacer.hpp"
 #include "core/GameRuntime.hpp"
 #include "core/Input.hpp"
@@ -25,6 +26,7 @@
 #include "renderer/DeviceChoice.hpp"
 #include "renderer/SceneLimits.hpp"
 #include "platform/ExecutablePath.hpp"
+#include "platform/PreciseSleep.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -3797,6 +3799,224 @@ static void testTheFramePacerNeverRunsAheadOfItsLimitAndDoesNotBurst() {
     CHECK(FramePacer::SleepSeconds(0.0, 0.001, false) == 0.0);
 }
 
+static void testPresentAndLimitRequestsLatchBesideTheWindowOnes() {
+    // The present mode and the frame limit are asked of the window control like a fullscreen request and latched like one (the
+    // last before the frame wins), but in a SECOND latch, and with no new virtual: both live games subclass WindowControl in their
+    // suites and override exactly the four pure ones, so a fifth would not compile for them. StandInWindow is the class every
+    // case above uses, UNCHANGED: that this file still compiles is the proof.
+    StandInWindow window;
+    CHECK_MSG(!window.PendingPresent().Any(), "nothing is asked for at first");
+    CHECK_MSG(window.RequestedPresentPreference() == PresentPreference::Auto && window.FrameRateLimit() == 0,
+              "and what a game reads back is today's: Auto, no limit");
+    CHECK_MSG(window.PresentModeInForce().empty() && window.PresentModesOffered().empty(),
+              "what is in force is not known until the app reports it: empty, not a guess");
+
+    window.SetPresentPreference(PresentPreference::Uncapped);
+    CHECK(window.SetFrameRateLimit(60));
+    CHECK_MSG(window.PendingPresent().Any() && window.PendingPresent().setPreference && window.PendingPresent().setLimit,
+              "a preference and a limit wait to be taken");
+    CHECK_MSG(window.PendingPresent().preference == PresentPreference::Uncapped && window.PendingPresent().limitHz == 60, "with what was asked");
+    CHECK_MSG(!window.Pending().Any(),
+              "and are NOT in Requests::Any(): NativeWindowControl::ApplyPending returns early while the window is iconified and a "
+              "hidden run drops everything in Pending(), and neither may hold back a swapchain choice");
+
+    // The later request wins; asking for the limit does not touch the preference's request, nor the reverse.
+    window.SetPresentPreference(PresentPreference::Vsync);
+    window.SetPresentPreference(PresentPreference::Adaptive);
+    CHECK(window.SetFrameRateLimit(144));
+    CHECK(window.PendingPresent().preference == PresentPreference::Adaptive && window.PendingPresent().limitHz == 144);
+    CHECK_MSG(window.RequestedPresentPreference() == PresentPreference::Adaptive && window.FrameRateLimit() == 144,
+              "a request reads back as asked, whether or not it has been applied");
+    CHECK_MSG(window.PresentModeInForce().empty(), "while what is IN FORCE keeps its old answer until applied");
+
+    // The window's own requests are a different latch: taking one does not take the other.
+    window.SetFullscreen(true);
+    const WindowControl::Requests windowTaken = window.TakeRequests();
+    CHECK(windowTaken.setFullscreen);
+    CHECK_MSG(window.PendingPresent().Any(), "taking the window's requests leaves the present ones waiting");
+    const WindowControl::PresentRequests taken = window.TakePresentRequests();
+    CHECK(taken.setPreference && taken.preference == PresentPreference::Adaptive && taken.setLimit && taken.limitHz == 144);
+    CHECK_MSG(!window.PendingPresent().Any() && !window.TakePresentRequests().Any(), "taking forgets them, so a second frame applies nothing again");
+    CHECK_MSG(window.RequestedPresentPreference() == PresentPreference::Adaptive && window.FrameRateLimit() == 144,
+              "but what was asked still reads back: a settings row shows it");
+
+    // A limit outside 15..1000 is refused with nothing latched and nothing changed, as SetWindowedSize refuses a size.
+    CHECK(!window.SetFrameRateLimit(5));
+    CHECK(!window.SetFrameRateLimit(14));
+    CHECK(!window.SetFrameRateLimit(1001));
+    CHECK_MSG(!window.PendingPresent().Any() && window.FrameRateLimit() == 144, "a refused limit latches nothing and changes nothing");
+    CHECK(window.SetFrameRateLimit(0));
+    CHECK_MSG(window.PendingPresent().setLimit && window.PendingPresent().limitHz == 0 && window.FrameRateLimit() == 0, "0 is no limit, and is a request");
+    window.TakePresentRequests();
+    CHECK(window.SetFrameRateLimit(15));
+    CHECK(window.SetFrameRateLimit(1000));
+    CHECK_MSG(window.PendingPresent().limitHz == 1000, "15 and 1000 are in range");
+
+    // The app reports what the swapchain did, and a game reads it back.
+    window.ReportPresent("Mailbox", {"Immediate", "Mailbox", "Fifo"});
+    CHECK_MSG(window.PresentModeInForce() == "Mailbox", "the mode in force");
+    CHECK_MSG(window.PresentModesOffered().size() == 3 && window.PresentModesOffered()[0] == "Immediate" && window.PresentModesOffered()[2] == "Fifo",
+              "and the modes the surface offers, for a menu that greys a row out");
+
+    // The app seeds what it started with, without latching a request for it.
+    StandInWindow seeded;
+    seeded.InitPresent(PresentPreference::Vsync, 30);
+    CHECK_MSG(seeded.RequestedPresentPreference() == PresentPreference::Vsync && seeded.FrameRateLimit() == 30 && !seeded.PendingPresent().Any(),
+              "a start value reads back and is not a request");
+}
+
+// A world with a clock that costs time to read and a sleep that overshoots, to run FrameLimiter against without waiting: reading the
+// clock advances it by 20 microseconds, a yield by 10, and a sleep lasts what it was asked for plus `overshoot`. The calibration is
+// handed `calibration` as the overshoots it measured.
+struct LimiterWorld {
+    double now{500.0};
+    double overshoot{0.0006};
+    double calibration{0.0006};
+    int sleeps{0};
+    int calibrations{0};
+    int clockReads{0};
+    double sleptTotal{0.0};
+
+    FrameLimiter::Hooks Hooks() {
+        FrameLimiter::Hooks hooks;
+        hooks.clock = [this] {
+            ++clockReads;
+            now += 0.00002;
+            return now;
+        };
+        hooks.sleep = [this](double seconds) {
+            ++sleeps;
+            sleptTotal += seconds;
+            now += seconds + overshoot;
+        };
+        hooks.calibrate = [this] {
+            ++calibrations;
+            return std::vector<double>(8, calibration);
+        };
+        hooks.yield = [this] { now += 0.00001; };
+        return hooks;
+    }
+};
+
+static void testTheLimiterNeverUndershootsAndSpinsWhenSleepingCannotBeTrusted() {
+    constexpr double kInterval = 0.010;   // 100 Hz
+
+    // A sleep that overshoots by 0.6 ms: the wait sleeps to a little before the deadline and spins the rest, and no frame ends
+    // before its deadline however the work varied.
+    LimiterWorld world;
+    FrameLimiter limiter(world.Hooks());
+    limiter.SetLimit(100);
+    double first = 0.0;
+    bool never = true;
+    bool earlyEnoughToHaveSlept = true;
+    for (int frame = 0; frame < 100; ++frame) {
+        world.now += 0.0005 + 0.006 * (frame % 7) / 6.0;   // the frame's work: 0.5 to 6.5 ms
+        const double before = world.now;
+        limiter.EndOfFrame();
+        if (frame == 0) first = before;
+        // The pacer's own schedule: the first call's time plus an interval per frame since.
+        if (world.now < first + frame * kInterval - 1e-9) never = false;
+        if (frame > 0 && world.now > first + frame * kInterval + 0.0006 + 0.0003) earlyEnoughToHaveSlept = false;
+    }
+    CHECK_MSG(never, "no frame ended before its deadline: the wait overshoots and never undershoots");
+    CHECK_MSG(earlyEnoughToHaveSlept, "and the spin brought it in to within a clock read or two of it, not a whole overshoot late");
+    CHECK_MSG(world.sleeps > 50 && world.calibrations == 1, "it slept (the guard is 0.95 ms against a 10 ms interval), and calibrated once");
+    CHECK_MSG(!limiter.Spinning() && nearlyD(limiter.GuardSeconds(), 0.00095, 1e-9), "a guard of 0.95 ms, not spinning");
+    const double span = world.now - first;
+    CHECK_MSG(span >= 99.0 * kInterval - 1e-9 && span < 99.0 * kInterval + 0.001, "100 frames took 99 intervals: " + std::to_string(span));
+
+    // The summary a --frames run prints once.
+    const std::string summary = limiter.Summary();
+    CHECK_MSG(summary.find("Frame limit 100 Hz: 100 frames in ") != std::string::npos && summary.find("from the first frame to the last") != std::string::npos &&
+                  summary.find("calibration 0.95 ms") != std::string::npos && summary.find("spinning no") != std::string::npos,
+              "the wall-time line: " + summary);
+
+    // The stock Windows tick: sleeps overshoot by 15 ms. The guard is above the interval, so nothing is slept at all and the whole
+    // wait is a yielding spin, which still never undershoots.
+    LimiterWorld stock;
+    stock.overshoot = 0.015;
+    stock.calibration = 0.015;
+    FrameLimiter spinner(stock.Hooks());
+    spinner.SetLimit(100);
+    double stockFirst = 0.0;
+    bool stockNever = true;
+    for (int frame = 0; frame < 30; ++frame) {
+        stock.now += 0.001;
+        const double before = stock.now;
+        spinner.EndOfFrame();
+        if (frame == 0) stockFirst = before;
+        if (stock.now < stockFirst + frame * kInterval - 1e-9) stockNever = false;
+    }
+    CHECK_MSG(spinner.Spinning() && stock.sleeps == 0, "where sleeping cannot be trusted the whole wait is a spin and nothing is slept");
+    CHECK_MSG(stockNever, "and it still never ends a frame early");
+    CHECK_MSG(spinner.Summary().find("spinning yes") != std::string::npos, "and says so in its line");
+
+    // A frame that ran longer than the interval is not waited for: nothing slept, nothing spun.
+    LimiterWorld slow;
+    FrameLimiter late(slow.Hooks());
+    late.SetLimit(100);
+    slow.now += 0.001;
+    late.EndOfFrame();
+    const int sleepsBefore = slow.sleeps;
+    slow.now += 0.050;
+    const double waited = late.EndOfFrame();
+    CHECK_MSG(waited == 0.0 && slow.sleeps == sleepsBefore, "a late frame waits for nothing");
+
+    // No limit costs nothing: no clock read, no calibration, no sleep, and the delta fed to the controller is untouched.
+    LimiterWorld off;
+    FrameLimiter idle(off.Hooks());
+    for (int frame = 0; frame < 20; ++frame) CHECK(idle.EndOfFrame() == 0.0);
+    CHECK_MSG(off.clockReads == 0 && off.calibrations == 0 && off.sleeps == 0, "limit 0 reads no clock and calibrates nothing");
+    CHECK_MSG(idle.WorkSeconds(0.0166) == 0.0166, "and WorkSeconds is the delta itself");
+    CHECK_MSG(idle.Summary().empty(), "and there is no summary to print");
+
+    // The limiter's own sleep comes off the delta the controller is fed, as the pacer's does.
+    LimiterWorld work;
+    FrameLimiter measured(work.Hooks());
+    measured.SetLimit(30);
+    work.now += 0.002;
+    measured.EndOfFrame();
+    work.now += 0.002;
+    const double slept = measured.EndOfFrame();
+    CHECK_MSG(slept > 0.025 && nearlyD(measured.WorkSeconds(0.002 + slept), 0.002, 1e-6), "what it slept comes off the next delta");
+}
+
+static void testTheRealSleepNeverReturnsEarlyAndTheRealLimiterHoldsItsRate() {
+    // The platform primitive, on this machine's clock. What it must hold is a LOWER bound, which is a property: a sleep may
+    // overshoot and may not undershoot. How far it overshoots is the machine's (a shared build box, a busy laptop) and is recorded,
+    // never asserted.
+    using Clock = std::chrono::steady_clock;
+    for (const double seconds : {0.0005, 0.002, 0.010}) {
+        const auto start = Clock::now();
+        PreciseSleep::SleepSeconds(seconds);
+        const double elapsed = std::chrono::duration<double>(Clock::now() - start).count();
+        CHECK_MSG(elapsed >= seconds - 1e-4, "a sleep of " + std::to_string(seconds) + " s lasted " + std::to_string(elapsed) + " s");
+    }
+    const std::vector<double> overshoots = PreciseSleep::MeasureSleepOvershoots(8);
+    CHECK_MSG(overshoots.size() == 8, "the calibration takes the number of measurements it was asked for");
+    for (const double overshoot : overshoots) CHECK_MSG(overshoot >= 0.0 && overshoot < 1.0, "each is a non-negative number of seconds");
+    CHECK_MSG(PreciseSleep::MeasureSleepOvershoots(0).empty(), "and none for none");
+
+    // The whole limiter on the real clock: 40 frames at 100 Hz with a little work. At least 39 intervals, because the final spin
+    // compares with the clock the pacer was given.
+    FrameLimiter limiter;
+    limiter.SetClock([] {
+        return std::chrono::duration<double>(Clock::now().time_since_epoch()).count();
+    });
+    limiter.SetLimit(100);
+    const double begin = std::chrono::duration<double>(Clock::now().time_since_epoch()).count();
+    double firstCall = 0.0;
+    for (int frame = 0; frame < 40; ++frame) {
+        if (frame == 0) firstCall = std::chrono::duration<double>(Clock::now().time_since_epoch()).count();
+        limiter.EndOfFrame();
+    }
+    const double end = std::chrono::duration<double>(Clock::now().time_since_epoch()).count();
+    CHECK_MSG(end - firstCall >= 39 * 0.010 - 2e-4, "40 frames at 100 Hz took at least 39 intervals: " + std::to_string(end - firstCall) + " s");
+    // (begin is only the calibration's start: the first call's wait is none)
+    CHECK_MSG(end > begin, "time moved");
+    std::printf("recorded, not asserted: 40 frames at 100 Hz took %.3f s on this machine; %s\n", end - firstCall, limiter.Summary().c_str());
+}
+
 static void testALimitedLoopIsNotMistakenForASlowOneByTheResolutionController() {
     // A player's 30 fps cap makes every iteration 33 ms long, almost all of it the limiter's sleep. rawDelta (the iteration that
     // ended) includes that sleep, and DynamicResolution reads a 33 ms frame as a GPU that cannot hold 58: it would shrink the
@@ -3951,7 +4171,10 @@ static void runTests() {
     testHidingTheCursorIsTheSameRequestInputArbitrates();
     testChoosePresentModeKeepsAutoExactlyAsItWas();
     testAPresentRequestRebuildsOnlyWhenThePreferenceChanges();
+    testPresentAndLimitRequestsLatchBesideTheWindowOnes();
     testTheFramePacerNeverRunsAheadOfItsLimitAndDoesNotBurst();
+    testTheLimiterNeverUndershootsAndSpinsWhenSleepingCannotBeTrusted();
+    testTheRealSleepNeverReturnsEarlyAndTheRealLimiterHoldsItsRate();
     testALimitedLoopIsNotMistakenForASlowOneByTheResolutionController();
     testTheModesAMenuListsAreTheTrueColourOnesOnceEach();
     testAWindowGoesFullscreenOnTheMonitorHoldingMostOfIt();

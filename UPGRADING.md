@@ -92,6 +92,43 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### The present mode and the frame limit, part one (the API underneath): a present preference on the swapchain, a second latch on `WindowControl`, two manifest fields, two flags, `FrameLimiter` and `PreciseSleep`    S9, this commit    28 November 2026
+Level:      Compile (additive: new members and files, one new defaulted constructor argument, two appended fields), Behaviour (one added log line; two lines unchanged). Nothing a game draws, ticks, hashes or
+            records moves, and nothing is applied yet: the commit after this one (the wiring in `SupersonicApp`) is what makes the flags and the requests act, and has its own entry.
+Changed:    S9, the present mode and the frame limit, as an API and no more. `core/PresentChoice.hpp`: `PresentMode`, `PresentPreference` (Auto, Vsync, Adaptive, Uncapped), the pure choice from what a surface offers, and
+            `PresentSwitch`, the state that makes a request equal to what is in force cost nothing. `VulkanSwapchain` takes a trailing constructor argument `PresentPreference = Auto` (a call that omits it builds what
+            it always built: Mailbox where listed, else FIFO), `SetPresentPreference`, `Preference`, `PreferenceOwed`, `PresentModesOffered` and `BuildCount`; `VulkanRenderer::RequestPresentPreference`, and `DrawFrame`
+            rebuilds when `IsResized() || PreferenceOwed()`, by the path a resize takes. `WindowControl` gains a SECOND latch, all non-virtual: `SetPresentPreference`, `SetFrameRateLimit` (false, an error in the
+            log and nothing latched for 1 to 14 and above 1000), `RequestedPresentPreference`, `FrameRateLimit`, `PresentModeInForce`, `PresentModesOffered`, `PendingPresent`/`TakePresentRequests`, and the
+            app's `ReportPresent` and `InitPresent`; none of it is in `Requests::Any()`. `GameManifest` gains `presentPreference` and `frameRateLimit` (set by a game's main, not in `game.manifest`'s text), and
+            `LaunchOptions` gains `--present <p>[,<q>]` and `--max-fps <n>` with their fields, appended at the end. New: `core/FramePacer.hpp` (the limiter's arithmetic), `core/FrameLimiter.hpp`
+            (the wait, with the clock, the sleep and the calibration injectable) and `platform/PreciseSleep.hpp` (a Windows high-resolution waitable timer, `sleep_for` elsewhere). THE LOG: the swapchain
+            now writes `Present modes offered: Immediate, Mailbox, Fifo, FifoRelaxed. Asked auto, using Mailbox.` (every mode the surface lists, the preference, the mode and whether it was a fallback), and then
+            the line it has always written, word for word for Auto (`Present Mode: Mailbox (Triple Buffering)` or `Present Mode: FIFO (V-Sync Fallback)`); any other preference writes `Present Mode: <name> (asked <pref>)`.
+Affects:    Penumbra (clone d4725ea, engine pin 1a05128) and Magic Portals (clone a010145, engine pin 1fc77be). Neither uses anything this changes: searched each clone's `game/`, `tests/`, `tools/` and
+            `CMakeLists.txt` for `PresentModeName`, `VulkanSwapchain`, `RequestPresentPreference`, `SetPresentPreference`, `SetFrameRateLimit`, `PresentPreference`, `frameRateLimit`, `presentPreference`,
+            `chooseSwapPresentMode`, `ReportPresent`, `PresentSwitch`, `FramePacer`, `PreciseSleep`, `--present` and `--max-fps`: 0 files each (Penumbra's `docs/spec/40-engine-capabilities.md` names `VulkanSwapchain.cpp:66-72`
+            as the place the Mailbox-else-FIFO rule lives, which stays true for Auto). Both subclass `WindowControl` in a suite (Penumbra `tests/test_pn_render_hud.cpp:4737`, `StandInWindow`; Magic Portals
+            `tests/test_mp_desktop.cpp:88`, `FakeWindow`) and override exactly the four pure virtuals: every new member is non-virtual, so both still compile. Both forward the arguments they do not know to
+            `LaunchOptions::Parse` (Penumbra `game/main.cpp:677`, Magic Portals `game/main.cpp:820`), so `--present` and `--max-fps` become accepted flags in both; neither defines a flag of those names
+            (Penumbra's own developer flag is `--cursor`, `game/main.cpp:481`, which is why a later flag of this card is `--cursor-mode`). Neither aggregate-initialises `GameManifest` or `LaunchOptions` (searched
+            `GameManifest{`, `LaunchOptions{`: 0 files), so the appended fields cost them nothing. THE LOG LINES: both games' notes tell a person to read the `Present Mode:` line out of a player's log (Magic Portals
+            `docs/android.md:440` and its remaster record, Penumbra `docs/planning/2026-09-27-penumbra-port.md:1018`); that line is still written, unchanged for Auto, after the new one. Neither game's tools parse it
+            (searched `tools/` of both for `Present Mode`: 0 files).
+To do:      Nothing. To offer a "VSync" or "Frame limit" row a game calls `WindowControl::SetPresentPreference` and `SetFrameRateLimit` (found through `registry.ctx().find<WindowControl*>()`, as Magic Portals
+            `game/MagicPortalsLayer.cpp:714` finds it), reads `PresentModesOffered()` to grey out a row the surface lacks, and `PresentModeInForce()` for what was built; or sets `GameManifest::presentPreference`
+            and `frameRateLimit` in its main to start that way. Asking for the preference already in force is free, so a settings screen may call it every frame; alternating two every frame is not.
+Fallout:    None expected: no picture, tick, hash, replay or format moves, and the new members are not reached by anything either game does. Engine suites that moved: `test_gameruntime` (the pure choice, the switch, the
+            pacer, the limiter against a made-up clock and the real sleep, the second latch), `test_launchoptions` (the two flags), `test_gpupass` (a swapchain rebuild for a preference, and that both world-shape
+            pipelines still draw on the rebuilt swapchain).
+Migrator:   none
+Switch:     Do not ask: Auto is today's rule, and no limit is today's loop. Nothing here is applied until the wiring commit.
+Verified:   Cloud only (GCC 13.3, Release, WERROR, lavapipe under Xvfb, JOBS=2): every target builds with no warning; `test_gameruntime` (4022 checks), `test_launchoptions` (328) and `test_gpupass` (477, with
+            `SUPERSONIC_REQUIRE_DEVICE=1`) pass. Each new case failed or did not compile before: `core/FramePacer.hpp`, `core/FrameLimiter.hpp` and `core/PresentChoice.hpp` did not exist, `WindowControl` had no
+            `PendingPresent`, `LaunchOptions` had no `maxFps`. Mutants of the pacer (drift, a burst after a hitch, a sleep not taken off the delta, a capped guard, a first call that waits) and of the limiter (no
+            final spin; a sleep that returns early) each fail the case that pins them. lavapipe's X11 surface offers all four modes (Immediate, Mailbox, Fifo, FifoRelaxed), so the rebuild test runs a different
+            mode for each preference. Not run: MSVC (the Windows half of `PreciseSleep` was written from memory of the documentation and has never been compiled), a real swapchain on either laptop, both games'
+            suites, the validation-layer tree, ASan. All of it is the owner's PC's list, in `docs/planning/2026-11-28-s9-local-handoff.md`.
 ### The shader build path: one job table, a compiler pin, a lock beside the blobs, `tools/shaders.sh`, and a `Shaders` target that writes only the pinned compiler's bytes into the source tree    9c3d157, dca37ee, 9d61d95, 9639dce, ae6fce3    28 November 2026
 Level:      Build (additive: new files and commands, one CMake option, the job table moved out of `CMakeLists.txt`; and a changed default for a shader compiler that is not the pin, which takes
             effect only once `assets/shaders/shaders.lock` has rows, so not yet). Nothing a game draws, prints or hashes moves: no GLSL, no `.spv`, and no blob's modification time changed.

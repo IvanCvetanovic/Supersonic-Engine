@@ -1,5 +1,6 @@
 #include "core/WindowControl.hpp"
 
+#include "core/FramePacer.hpp"
 #include "core/GameRuntime.hpp"
 #include "core/Input.hpp"
 #include "core/Log.hpp"
@@ -95,6 +96,43 @@ void WindowControl::SetCursorVisible(bool visible) {
     } else if (!visible && requested == CursorMode::Normal) {
         Input::SetCursorMode(CursorMode::Hidden);
     }
+}
+
+void WindowControl::SetPresentPreference(PresentPreference preference) {
+    m_pendingPresent.setPreference = true;
+    m_pendingPresent.preference = preference;
+    m_requestedPreference = preference;
+}
+
+bool WindowControl::SetFrameRateLimit(uint32_t hz) {
+    if (!FramePacer::IsValidLimit(hz)) {
+        // Logged as an error, as a refused window size is: a limit that silently did nothing leaves a menu showing 5 fps and a
+        // game running flat out, with nothing to explain it. The range is the pacer's (core/FramePacer.hpp says why 15).
+        SUPERSONIC_LOG_ERROR("Window")
+            << "A frame rate limit of " << hz << " was asked for, which is outside " << kMinFrameLimit << ".." << kMaxFrameLimit
+            << " (or 0, for none); the limit is left as it is." << std::endl;
+        return false;
+    }
+    m_pendingPresent.setLimit = true;
+    m_pendingPresent.limitHz = hz;
+    m_frameRateLimit = hz;
+    return true;
+}
+
+WindowControl::PresentRequests WindowControl::TakePresentRequests() {
+    const PresentRequests taken = m_pendingPresent;
+    m_pendingPresent = PresentRequests{};
+    return taken;
+}
+
+void WindowControl::ReportPresent(std::string inForce, std::vector<std::string> offered) {
+    m_presentInForce = std::move(inForce);
+    m_presentOffered = std::move(offered);
+}
+
+void WindowControl::InitPresent(PresentPreference preference, uint32_t limitHz) {
+    m_requestedPreference = preference;
+    m_frameRateLimit = FramePacer::IsValidLimit(limitHz) ? limitHz : 0;
 }
 
 WindowControl::Requests WindowControl::TakeRequests() {
