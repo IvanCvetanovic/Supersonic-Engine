@@ -92,6 +92,27 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### The engine owns the pointer's shape whenever its mode is not Normal: ImGui no longer writes the cursor mode over a Hidden pointer    S9, this commit    28 November 2026
+Level:      Behaviour (on desktop, a Hidden pointer starts to hide: see Affects; nothing else moves).
+Changed:    S9 step 7, commit two of two. ImGui's GLFW backend, run from `NewImGuiFrame` every iteration, wrote `GLFW_CURSOR_NORMAL` over any cursor mode but `GLFW_CURSOR_DISABLED` (a locked pointer), which is why a
+            game that asked for Hidden got a visible pointer and a Locked one worked: the engine applied the mode once, remembered it and never looked again. Seen on this box rather than only read: on the vendored backend
+            and GLFW 3.4 under X11, a window written to Hidden holds Normal after one ImGui frame, and holds Hidden after five when `ImGuiConfigFlags_NoMouseCursorChange` is set (`test_gpupass`). The app now sets that flag
+            on ImGui's IO exactly while `Input::CursorShapeIsEngineOwned()` (new: the effective cursor mode is not Normal) and clears it otherwise (`ApplyCursorShapeOwnership`, `core/CursorShape.hpp`, once an iteration after
+            `ApplyCursorMode` and before `NewImGuiFrame`, reading the same effective mode), so in Normal the editor keeps ImGui's own text caret and resize arrows, and a request the host vetoes (the editor between plays, an
+            unfocused window) is Normal and keeps them too. Returning to Normal hands the shape back (the backend invalidates its cached cursor on its early return). The diagnostic of the previous commit stays: on a run
+            where nothing else writes the mode its count is 0.
+Affects:    Penumbra (clone d4725ea, engine pin 1a05128): `game/PenumbraLayer.cpp:1385` calls `WindowControl::SetCursorVisible(false)` every frame while its scripts hide the pointer (and not while paused, over the
+            bars or with the editor open), which requests Hidden. If the finding holds on Windows as it does under X11, the desktop build's system pointer had been visible over the picture all along and now HIDES where
+            its scripts ask, as its own port note (`docs/planning/2026-09-27-penumbra-port.md:714-723`) describes as intended; the note also says it was checked by hand, which disagrees, so the owner's two laptops decide
+            (the f0 pair in `docs/planning/2026-11-28-s9-local-handoff.md`). Penumbra's `test_pn_render_*` suites do not draw a window. Magic Portals (clone a010145, pin 1fc77be) never asks for a cursor mode (searched
+            `game/` and `tests/` of both for `CursorMode`, `SetCursorMode`, `SuppressCursorCapture`, `EffectiveCursorMode`, `NoMouseCursorChange`, `MouseDrawCursor`, `SetMouseCursor`, `ImGuiMouseCursor`: Penumbra's
+            `SetCursorVisible` only) and is unaffected. Neither game sets `ImGuiConfigFlags_NoMouseCursorChange` itself, so the engine's use of it collides with nothing.
+To do:      Penumbra: after the pin bump, look at the desktop pointer where its scripts hide it, with the pointer inside the window. Nothing else.
+Fallout:    None for any suite: no hash, replay, picture or tick moves. Engine suites that moved: `test_input` (the pure rule), `test_gpupass` (the real backend, see above).
+Migrator:   none
+Switch:     There is none short of not asking for Hidden: the flag is set only while the mode is not Normal, and clearing it again would bring back a pointer ImGui resets every frame.
+Verified:   Cloud (GCC 13.3, Release, WERROR, lavapipe under Xvfb): `test_input` 196 checks and `test_gpupass` 492 (with `SUPERSONIC_REQUIRE_DEVICE=1`) pass; both new cases did not compile before. Not run: Windows (the OS
+            pointer, which is what a person sees), MSVC, a laptop, a focused window (Xvfb gives the hidden window none), both games' suites.
 ### The engine asks the window what cursor mode it holds, and counts, says and corrects it when something else changed it: a diagnostic for the ImGui cursor finding    S9, this commit    28 November 2026
 Level:      Behaviour (a log line, and a pointer that something else changed is put back; by the source reading below this makes a Hidden pointer flicker on THIS commit and no other).
 Changed:    S9 step 7, commit one of two. The engine applied the cursor mode once, remembered what it applied and never looked again (`InputPolling::ApplyCursorMode`: `glfwSetInputMode` is not free). By a reading of the

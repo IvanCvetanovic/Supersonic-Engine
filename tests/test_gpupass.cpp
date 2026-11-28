@@ -37,6 +37,7 @@
 
 #include "core/Components.hpp"
 #include "core/EnvironmentSettings.hpp"
+#include "core/CursorShape.hpp"
 #include "core/Input.hpp"
 #include "core/Log.hpp"
 #include "core/Light2D.hpp"
@@ -55,6 +56,8 @@
 #include "platform/InputPolling.hpp"
 
 #include <stb_image.h>
+
+#include "imgui.h"
 
 #if SUPERSONIC_WINDOW_GLFW
 #include <GLFW/glfw3.h>
@@ -1332,6 +1335,67 @@ void testACursorModeChangedBehindTheEnginesBackIsFoundAndPutBack(DeviceFixture& 
 #endif
 }
 
+void testTheEngineOwnedShapeStopsImGuiWritingTheCursorMode(DeviceFixture& f, FrameHarness& h) {
+    // S9, the fix half of the ImGui finding, against the REAL backend on the fixture's window. ImGui_ImplGlfw_NewFrame runs
+    // ImGui_ImplGlfw_UpdateMouseCursor, which ends in glfwSetInputMode(GLFW_CURSOR, GLFW_CURSOR_NORMAL) for any mode but
+    // DISABLED unless ImGuiConfigFlags_NoMouseCursorChange is set. The window is written to Hidden the way the engine applies it,
+    // one ImGui frame is run, and what the window holds is read: Normal without the flag (the finding, which is now seen and not
+    // only read), still Hidden with it. The flag is set by the app's own helper from the effective mode, so the case also holds
+    // that an engine-owned shape sets it and a vetoed one clears it. What the OS pointer then looks like is the owner's
+    // laptops' (the f0 pair): this is the state GLFW stores.
+#if SUPERSONIC_WINDOW_GLFW
+    GLFWwindow* native = f.window->GetNativeWindow();
+    const auto oneImGuiFrame = [&] {
+        h.Renderer().NewImGuiFrame();
+        ImGui::Render();
+    };
+
+    // A window no frame of ImGui's has touched yet may hold anything: settle it.
+    glfwSetInputMode(native, GLFW_CURSOR, GLFW_CURSOR_NORMAL);
+    oneImGuiFrame();
+
+    // The finding: with the engine claiming nothing, ImGui puts a Hidden pointer back.
+    Input::SetCursorMode(CursorMode::Normal);
+    Input::SuppressCursorCapture(false);
+    Input::SetWindowFocused(true);
+    ApplyCursorShapeOwnership(ImGui::GetIO());
+    CHECK_MSG((ImGui::GetIO().ConfigFlags & ImGuiConfigFlags_NoMouseCursorChange) == 0, "in Normal the engine claims nothing");
+    glfwSetInputMode(native, GLFW_CURSOR, GLFW_CURSOR_HIDDEN);
+    oneImGuiFrame();
+    CHECK_MSG(glfwGetInputMode(native, GLFW_CURSOR) == GLFW_CURSOR_NORMAL,
+              "without the flag the backend wrote Normal over a Hidden pointer within one frame (the finding)");
+
+    // The fix: the engine owns the shape of a Hidden pointer, the helper sets the flag, and the backend leaves the window alone.
+    Input::SetCursorMode(CursorMode::Hidden);
+    ApplyCursorShapeOwnership(ImGui::GetIO());
+    CHECK_MSG((ImGui::GetIO().ConfigFlags & ImGuiConfigFlags_NoMouseCursorChange) != 0, "a Hidden pointer sets the flag");
+    glfwSetInputMode(native, GLFW_CURSOR, GLFW_CURSOR_HIDDEN);
+    for (int frame = 0; frame < 5; ++frame) oneImGuiFrame();
+    CHECK_MSG(glfwGetInputMode(native, GLFW_CURSOR) == GLFW_CURSOR_HIDDEN, "with the flag, five frames later it is still Hidden");
+
+    // Back to Normal hands the shape back: the flag is cleared, and the backend writes Normal again (it invalidated its cached
+    // cursor on the early return, so it also sets the arrow).
+    Input::SetCursorMode(CursorMode::Normal);
+    ApplyCursorShapeOwnership(ImGui::GetIO());
+    CHECK_MSG((ImGui::GetIO().ConfigFlags & ImGuiConfigFlags_NoMouseCursorChange) == 0, "returning to Normal clears the flag");
+    oneImGuiFrame();
+    CHECK_MSG(glfwGetInputMode(native, GLFW_CURSOR) == GLFW_CURSOR_NORMAL, "and ImGui owns the pointer's shape again");
+
+    // A request the host vetoes is Normal: ImGui keeps the shape (the editor's text caret and resize arrows).
+    Input::SetCursorMode(CursorMode::Hidden);
+    Input::SuppressCursorCapture(true);
+    ApplyCursorShapeOwnership(ImGui::GetIO());
+    CHECK_MSG((ImGui::GetIO().ConfigFlags & ImGuiConfigFlags_NoMouseCursorChange) == 0, "a vetoed request claims nothing");
+    Input::SuppressCursorCapture(false);
+    Input::SetCursorMode(CursorMode::Normal);
+    ApplyCursorShapeOwnership(ImGui::GetIO());
+    glfwSetInputMode(native, GLFW_CURSOR, GLFW_CURSOR_NORMAL);
+#else
+    (void)f;
+    (void)h;
+#endif
+}
+
 void testTheLight2dShaderAgreesWithItsCpuTwin(FrameHarness& h) {
     // A sprite lit by one Light2DComponent in a display-encoded scene, nine pixels against the CPU twin
     // (Light2D::Contribution): the arithmetic the shader runs and the suites could only read.
@@ -1683,6 +1747,7 @@ int main() {
             guarded("label nesting", [&] { testEveryLabelRegionOfAFrameIsClosedAndNamed(f, h); });
             guarded("not drawn", [&] { testAFrameThatIsNotDrawnDropsTheShapesEmittedForIt(f, h); });
             guarded("present mode", [&] { testAPresentRequestRebuildsTheSwapchainOnceAndTheShapePipelinesSurviveIt(h); });
+            guarded("cursor shape", [&] { testTheEngineOwnedShapeStopsImGuiWritingTheCursorMode(f, h); });
         }
         guarded("hdr 1x", [&] { testAnHdrValueAboveWhiteReachesTheSceneTarget(f, vk::SampleCountFlagBits::e1); });
         guarded("hdr 4x", [&] { testAnHdrValueAboveWhiteReachesTheSceneTarget(f, vk::SampleCountFlagBits::e4); });

@@ -519,6 +519,14 @@ public:
     // unless either veto is in force.
     static CursorMode EffectiveCursorMode();
 
+    // Whether the engine, and not ImGui, owns the pointer's SHAPE this frame: exactly when the effective mode is not Normal.
+    // ImGui's GLFW backend writes the cursor mode every frame from NewFrame (Normal, or Hidden when ImGui wants no cursor) for
+    // any mode but a locked pointer, unless ImGuiConfigFlags_NoMouseCursorChange is set; so a Hidden or a Confined pointer the
+    // engine applied once would be undone within the frame. The app sets that flag from this, before NewImGuiFrame
+    // (core/CursorShape.hpp), and clears it in Normal so the editor keeps ImGui's text caret and resize arrows. Reads the same
+    // effective mode ApplyCursorMode applies in the same iteration, so the two cannot disagree. A vetoed request is Normal.
+    static bool CursorShapeIsEngineOwned();
+
     // ---- Typing -----------------------------------------------------------
 
     // The characters typed this frame, valid until the next Update. Empty on

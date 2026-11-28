@@ -22,6 +22,7 @@
 #include "core/JobSystem.hpp"
 #include "core/AnimationSystem.hpp"
 #include "core/MaterialSystem.hpp"
+#include "core/CursorShape.hpp"
 #include "core/Input.hpp"
 #include "core/UIInput.hpp"
 #include "core/ViewportInfo.hpp"
@@ -1961,6 +1962,10 @@ void SupersonicApp::Run() {
         if (m_dynamicResolution) m_renderScaleControl.Publish(true, m_dynamicResolution->Scale());
 
         m_editorLayer->ApplyPendingResize();
+
+        // Whose pointer shape this is, before ImGui's backend can write it: NewFrame ends in a write of the cursor mode that, for
+        // any mode but a locked pointer, is Normal. While the engine owns the mode (anything but Normal) ImGui is told to leave it.
+        ApplyCursorShapeOwnership(ImGui::GetIO());
 
         // NewFrame computes WantCaptureMouse/Keyboard for THIS frame, which is
         // what lets the camera know whether the UI owns the input. Running the

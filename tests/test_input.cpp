@@ -314,6 +314,45 @@ static void testTheCursorModeIsARequestUntilSomethingVetoesIt() {
               "lifting the veto restores what was asked for rather than losing it");
 }
 
+static void testTheCursorShapeIsTheEnginesOnlyWhileTheModeIsNotNormal() {
+    // THE PURE HALF OF THE ImGui FIX (S9). ImGui's GLFW backend writes the cursor mode every frame (Normal, for anything but a
+    // locked pointer) unless it is told the engine owns the shape. The engine owns it exactly when the mode it is about to apply
+    // is not Normal: asked for AND not vetoed, since a vetoed request is a normal pointer and the editor then needs ImGui's own
+    // (a text caret over a field, the resize arrows at a panel edge). That the backend then leaves the window alone is held
+    // against the real backend in test_gpupass.
+    reset();
+    CHECK_MSG(!Input::CursorShapeIsEngineOwned(), "nothing asked for: ImGui owns the shape, as it always did");
+
+    Input::SetCursorMode(CursorMode::Hidden);
+    CHECK_MSG(Input::CursorShapeIsEngineOwned(), "a Hidden pointer is the engine's");
+    Input::SetCursorMode(CursorMode::Locked);
+    CHECK_MSG(Input::CursorShapeIsEngineOwned(), "and a Locked one");
+
+    // Vetoed down to Normal by the host or by the window's focus: the request survives, the shape is ImGui's again.
+    Input::SuppressCursorCapture(true);
+    CHECK_MSG(!Input::CursorShapeIsEngineOwned() && Input::RequestedCursorMode() == CursorMode::Locked,
+              "a request the host holds back leaves the shape to ImGui (the editor between plays) and is not forgotten");
+    Input::SuppressCursorCapture(false);
+    CHECK_MSG(Input::CursorShapeIsEngineOwned(), "lifted, it is the engine's again");
+    Input::SetWindowFocused(false);
+    CHECK_MSG(!Input::CursorShapeIsEngineOwned(), "an unfocused window gives the shape back as it gives the pointer back");
+    Input::SetWindowFocused(true);
+
+    // It reads the same effective mode ApplyCursorMode applies, so the two cannot disagree in one iteration.
+    for (const CursorMode mode : {CursorMode::Normal, CursorMode::Hidden, CursorMode::Locked}) {
+        Input::SetCursorMode(mode);
+        for (const bool suppressed : {false, true}) {
+            for (const bool focused : {false, true}) {
+                Input::SuppressCursorCapture(suppressed);
+                Input::SetWindowFocused(focused);
+                CHECK_MSG(Input::CursorShapeIsEngineOwned() == (Input::EffectiveCursorMode() != CursorMode::Normal),
+                          "owned exactly when the effective mode is not Normal");
+            }
+        }
+    }
+    reset();
+}
+
 static void testLosingTheWindowIsAlwaysAWayOut() {
     // The safety mechanism, not a nicety: a locked pointer is invisible and
     // cannot leave the window, so a game that locks it and offers no release
@@ -1180,6 +1219,7 @@ static void runTests() {
     testOutOfRangeCodesAreRejected();
 
     testTheCursorModeIsARequestUntilSomethingVetoesIt();
+    testTheCursorShapeIsTheEnginesOnlyWhileTheModeIsNotNormal();
     testLosingTheWindowIsAlwaysAWayOut();
     testCapturingTheMouseDoesNotSnapTheView();
     testReleasingTheMouseDoesNotSnapEither();

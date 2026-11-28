@@ -303,6 +303,8 @@ CursorMode Input::EffectiveCursorMode() {
     return g_requestedCursor;
 }
 
+bool Input::CursorShapeIsEngineOwned() { return EffectiveCursorMode() != CursorMode::Normal; }
+
 void Input::BindActionKey(const std::string& action, int key) {
     if (!keyInRange(key)) return;
     auto [it, inserted] = g_actions.try_emplace(action);
