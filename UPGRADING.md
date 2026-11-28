@@ -90,8 +90,8 @@ written for the game that was on the other line: a game on `main` (Penumbra) rea
 cover, not the merge commit, because a commit cannot name its own hash; the follow-up commit that records
 the pin move and the verification moves them under that hash (rule 5).
 
-### Stable entity ids (X2), in one place: what a game does and what moves    9b379ed 5f9e593 8ff00a7 846aa4b 6cd1920    28 November 2026
-Level:      Data, Compile, Behaviour (the five entries below, one per commit, and this summary of them)
+### Stable entity ids (X2), in one place: what a game does and what moves    9b379ed 5f9e593 8ff00a7 846aa4b 6cd1920, fix pass 8986650 f8394cf 9de203e 5c2a088    28 November 2026
+Level:      Data, Compile, Behaviour (the five entries below, one per commit, amended by the fix pass, and this summary)
 Changed:    An entity can now carry a stable 64-bit id that survives a save, a rollback and a replay made in another
             process, where its EnTT handle does not. It is opt-in per registry (`EntityIds::Attach`, or loading a file that
             carries ids), and `SupersonicApp` opts its own registry in. What follows from it, one entry each: scene format 3
@@ -99,7 +99,14 @@ Changed:    An entity can now carry a stable 64-bit id that survives a save, a r
             id-bearing entity by its id and folds the counter (5f9e593); `EntityRef`, a described component field that
             refers to another entity (8ff00a7); the app's registry in use, the editor numbering what it creates, and the
             history and Play safety net (846aa4b); a UI click recorded by key, replay format 3, `TickInput::clicked` 64-bit
-            (6cd1920). Values that move: the hash of every scene the app loads (the engine's `MainScene`, fixed-step,
+            (6cd1920). Two conditions that the shorthand "an id names an entity" hides. An id is not reissued while the
+            scene stays loaded, and a LOAD puts the counter back where the file had it, so undo, Stop and a scene change
+            do reissue (undo a creation and the next entity made takes the undone one's number); anything that must never
+            mean two entities across loads keeps its own record. And a world restored from its own snapshot hashes like the
+            live one only when the live registry already holds the `PhysicsSettings` a load installs (5f9e593 entry, with
+            its To do). A fix pass after review also settled what an `IdComponent` a game puts on an entity by hand is
+            (9b379ed entry) and that a change moving only the counter is not an undo step (846aa4b entry). Values that
+            move: the hash of every scene the app loads (the engine's `MainScene`, fixed-step,
             checkpoint 0: 406f7f32fe5928a4 before, 4b4f6070b2b09b25 after; and the editor's own demo scene, started with
             no `--scene`, checkpoint 0: 885c00ae4a1b0f3f before, 65d3f5f984e9afec after), the text a scene saved by the app holds (ids,
             version 3), and a replay of an app-loaded scene that clicks a button (version 3). Values that do not move:
@@ -122,15 +129,22 @@ Fallout:    None expected for either game. Engine suites that moved on purpose: 
 Migrator:   The loader: a version 2 scene, a version 1 or 2 recording and an unversioned prefab are read as they were.
 Switch:     Do not call `EntityIds::Attach` and load no file that carries ids: the registry then behaves exactly as before.
             `SupersonicApp`'s own registry has no switch (the card's open question on a manifest key; the default is none).
-Verified:   Cloud (GCC 13.3, Release, WERROR, lavapipe under Xvfb): every target builds with no warning; all 68 ctest entries
-            pass with `SUPERSONIC_REQUIRE_DEVICE=1` (`test_device` ran, 64 checks); `tools/check.sh docs` passes with 67
-            suites; `tools/verify-replay.sh` on `MainScene` reproduces 180 of 180 ticks and catches a corrupted checkpoint
-            at tick 180; the nine suites this touched (`test_entityids`, `test_serialize`, `test_determinism`,
-            `test_componentfields`, `test_undo`, `test_hierarchy`, `test_replay`, `test_uiinput`, `test_materials`) pass
-            under ASan, UBSan and LSan (RelWithDebInfo, `-D_GLIBCXX_ASSERTIONS`; the other suites were not built in that
-            tree); no committed `.spv` changed. Not run: MSVC, a real GPU, a second CPU, Clang, the games' suites,
-            and the editor by a person (Create menu, Duplicate, Undo, Redo, Play, Stop and the Inspector's `ID` line and
-            `EntityRef` widget). The local agent's list is in the tracker row for X2.
+Verified:   Cloud (GCC 13.3, Release, WERROR, lavapipe under Xvfb), measured at the tip of the fix pass (the later
+            commits changed tests, comments and documents; the behaviour is that of f8394cf): every target builds with no
+            warning (a second `ninja -j2` finds no work); all 68 ctest entries pass with `SUPERSONIC_REQUIRE_DEVICE=1`
+            (`test_device` ran, 64 checks); `tools/check.sh docs` passes with 67 suites; `tools/verify-replay.sh` on
+            `MainScene` reproduces 180 of 180 ticks and catches a corrupted checkpoint at tick 180 (checkpoints
+            4b4f6070b2b09b25 d6a63d7ced40b341 a2a03d74d31e2069 146038be260a03e0, as in the entry for 846aa4b); the nine
+            suites this touched (`test_entityids` 277 checks, `test_serialize` 682, `test_determinism` 186,
+            `test_componentfields` 108, `test_undo` 155, `test_hierarchy` 124, `test_replay` 316, `test_uiinput` 85,
+            `test_materials` 437) pass under ASan, UBSan and LSan, rebuilt at this tip (RelWithDebInfo,
+            `-D_GLIBCXX_ASSERTIONS`; the other suites are not built in that tree); a hand-added id-keyed click
+            (`t 30 click 19`, version 3) on a scratch copy of `MainScene` with a button replays to "CLICKED 1", the
+            button's index key and no click leave "CLICK ME", and a corrupted checkpoint is caught at tick 120 (the
+            recipe is in the card); no committed `.spv` changed. Not run: MSVC, a real GPU, a second CPU, Clang, the
+            games' suites, and the editor by a person (Create menu, Duplicate, Undo, Redo, Play, Stop and the
+            Inspector's `ID` line and `EntityRef` widget). The local agent's list, with the commands and the values to
+            expect, is in the card (`docs/planning/2026-11-27-plan/cards/X2.md`, "For the local agent").
 
 ### A recorded UI click is keyed by the button's stable id: replay format 3 and `TickInput::clicked` is 64-bit    6cd1920    28 November 2026
 Level:      Data, Compile, Behaviour
@@ -315,6 +329,10 @@ Changed:    A scene file may carry a per-entity `"Id"` (an integer from 1 to 2^5
             array indices. Scene format version 2 becomes 3, because an older build that loaded a version 3 scene would
             drop the ids, report success and save the scene back without them: it refuses it instead ("written by a newer
             build"). Prefabs and materials did not change shape and stay at 2, so an older build keeps loading them.
+            An id is not reissued while the scene stays loaded; a LOAD puts the counter back where the file had it
+            (`NextEntityId`), so undo, Stop and a scene change do reissue: undo a creation and the next entity made takes
+            the undone one's number. An id names an entity within one load of one scene plus whatever a save carries
+            across; a game that needs "never two entities" across loads keeps its own record.
             Load refusals, scene left untouched: an `Id` that is not an integer from 1 to 2^53 - 1 or is repeated, a
             `NextEntityId` that is not an integer from 1 to 2^53. The writer and the loader agree on that: the writer
             never emits an `Id` the loader would refuse. `IdComponent` is a public struct, so a game can put one on an
