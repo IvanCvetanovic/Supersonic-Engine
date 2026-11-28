@@ -92,7 +92,7 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
-### The physics debug view: `--debug-draw`, `DebugDraw`, an overlay list and six primitives in `WorldShapes`, an offset `UploadData`, and two small corrections    (this change)    28 November 2026
+### The physics debug view: `--debug-draw`, `DebugDraw`, an overlay list and six primitives in `WorldShapes`, an offset `UploadData`, and two small corrections    882c994, db70cbd    28 November 2026
 Level:      Compile (additive: new headers, new members, one trailing field, one new function, one overload, one new launch flag), Behaviour (one new stdout
             block under the flag only; two small corrections: `WorldShapes::Clear()` now also zeroes `DroppedVertices()`, and the editor's `Contacts: N` no
             longer keeps the last Play frame's number after Stop). With the flag off nothing a game draws, prints or hashes changes.
