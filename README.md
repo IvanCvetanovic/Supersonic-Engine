@@ -406,7 +406,8 @@ stb, dr_mp3, tinygltf, VMA and the Vulkan headers are all in the tree.
 > runs on someone else's hardware. The SDK also supplies `glslc`; without it
 > CMake cannot rebuild the shaders and falls back to the committed SPIR-V, so
 > GLSL edits are silently ignored. CMake warns when that happens. The SDK that
-> made the committed blobs is the one in `assets/shaders/compiler.pin`.
+> the committed blobs are meant to reproduce under is the one in `assets/shaders/compiler.pin`
+> (not yet confirmed by a run of the pinned compiler: `frag_compact.spv` has never been compared with it).
 
 ### Build
 
@@ -467,7 +468,7 @@ Built that way, the engine contributes these and nothing else:
 | `SupersonicCore` | The engine. Its include roots, the GLM configuration every translation unit must share, C++20 and the platform definition all arrive through its PUBLIC interface |
 | `Supersonic::TestHarness` | `tests/TestHarness.hpp` on the include path |
 | `supersonic_add_test(name)` | One suite from `<name>.cpp` in the calling directory: the harness, `SupersonicCore`, `/W4` (`-Wall -Wextra` elsewhere) and `add_test`. The engine's own suites are built by the same function (`cmake/SupersonicTesting.cmake`) |
-| `Shaders` | Recompiles the GLSL (the jobs of `cmake/ShaderJobs.cmake`) into the engine's `assets/shaders` - with the compiler `assets/shaders/compiler.pin` names; any other writes into the build tree unless `SUPERSONIC_SHADERS_INTO_SOURCE` is ON (AGENTS.md, "Shaders"). Only the editor depends on it, so a game's build leaves the committed SPIR-V alone unless it builds this by name |
+| `Shaders` | Recompiles the GLSL (the jobs of `cmake/ShaderJobs.cmake`) into the engine's `assets/shaders` - with the compiler `assets/shaders/compiler.pin` names; once `assets/shaders/shaders.lock` has rows (today it is a placeholder, and until then the guard is off and every compiler writes there as it always did) any other compiler writes into the build tree unless `SUPERSONIC_SHADERS_INTO_SOURCE` is ON (AGENTS.md, "Shaders"). Only the editor depends on it, so a game's build leaves the committed SPIR-V alone unless it builds this by name |
 | `SUPERSONIC_ENGINE_DIR` | The engine checkout's root |
 | `SUPERSONIC_ASSET_ROOT` | Where the game finds the engine's runtime files when run from anywhere else — below |
 | `SUPERSONIC_BUILD_EDITOR`, `SUPERSONIC_BUILD_SCRIPT_PLUGIN`, `SUPERSONIC_BUILD_TESTS` | ON only when the engine is the top-level project |

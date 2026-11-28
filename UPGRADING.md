@@ -104,7 +104,7 @@ Changed:    F3, the part the cloud can do. THE TABLE: the 18 shader jobs are `cm
             engine pin), `plan`, `verify`, `build` (rewrites exactly the stale blobs, so an untouched blob keeps its modification time), `lock`, `scratch` (any compiler, writes outside the tree) and
             `consistency`. THE TARGET: once the lock has rows, the `Shaders` target asks the compiler for `--version` at configure time; the pin writes into `assets/shaders` as it always did, and
             any other compiler (another glslc, or glslangValidator, whose `-V` makes different bytes for the same names) writes into `<build>/shader-scratch/` and CMake says so; the new option
-            `SUPERSONIC_SHADERS_INTO_SOURCE` (OFF) restores the old behaviour. `GLSL_COMPILER=OFF` and `GLSL_COMPILER-NOTFOUND` are no compiler, as before. THE STEPS: `tools/check.sh shaders`
+            `SUPERSONIC_SHADERS_INTO_SOURCE` (OFF) restores the old behaviour. `GLSL_COMPILER=OFF` and `GLSL_COMPILER-NOTFOUND` are no compiler, as before. CMake still prints `Shader compiler: <path>` first, and now a `Shader compiler guard:` line under it (off, or on and what it decided). One behaviour of the `Shaders` target changes whether or not the lock has rows: a compiler is given glslangValidator's `-V` only when its name starts with `glslang` (it used to be given glslc's arguments only when its name was exactly `glslc`, so a wrapper named `glslc-1.4` or `shaderc-wrapper` was handed `-V`; now it gets glslc's). THE STEPS: `tools/check.sh shaders`
             checks the table against the disk and the blobs against the lock, and recompiles with the pinned glslc when it finds one (`N of N identical`); a glslc that is not the pin fails with "not
             the pin" (`--any-compiler` for a look) where it used to try anyway, and with none it says the recompile was NOT run (it used to return success saying only that it skipped). The pre-push
             hook runs it when a push touches the table, the tool, the pin or a handoff. `.gitattributes` gives the pin, the lock and `docs/handoffs/**` `eol=lf`. `docs/handoffs/shaders/TEMPLATE.md`
@@ -115,10 +115,14 @@ Affects:    Penumbra (clone d4725ea, engine pin 1a05128) and Magic Portals (clon
             `shader_jobs`, `SUPERSONIC_SHADER_JOBS` and `ShaderJobs`: 0 files in Penumbra, and one planning note in Magic Portals (`docs/planning/2026-09-11-magic-portals-remaster.md`, history, not code);
             for `compiler.pin`, `shaders.lock`, `SUPERSONIC_SHADERS_INTO_SOURCE`, `shaders.sh`, `ShaderTool` and `shader-scratch`: 0 files each. Neither runs the engine's `tools/check.sh` from its own tooling (0 files for
             `engine/tools/check` and `check.sh shaders` outside Magic Portals' `docs/planning/2026-09-11-magic-portals-remaster.md`, which records that the engine's own run passed at 1fc77be). The guard only runs where a compiler was found, and neither game finds one it would not already have chosen: Magic Portals configures
-            `GLSL_COMPILER` to the SDK 1.4.357.0 `glslc.exe` (`CLAUDE.md:143-146`, `port_build.bat`), which is the pin and writes where it always did, and builds `SupersonicCore` only, so the
-            `Shaders` target is never built (and its Apple jobs set `-DGLSL_COMPILER=GLSL_COMPILER-NOTFOUND`, `.github/workflows/apple.yml:143,182,364,466`); Penumbra passes
-            `GLSL_COMPILER=OFF` or `-NOTFOUND` everywhere (`tools/build_linux.sh:79`, `.github/workflows/apple.yml:121,279,365`, `.github/workflows/release.yml:105,235,343`), and
-            `tools/build_linux.sh:83-87` refuses a configure that cached one, which keeps working and which the guard now makes optional. Both ship the committed blobs: Magic Portals copies and
+            `GLSL_COMPILER` to the SDK 1.4.357.0 `glslc.exe` (`CLAUDE.md:143-146`, `tools/parity/port_build.bat:16`), which is the pin and writes where it always did, and builds `SupersonicCore` only, so the
+            `Shaders` target is never built (and its Apple jobs set `-DGLSL_COMPILER=GLSL_COMPILER-NOTFOUND`, `.github/workflows/apple.yml:143,182,364,466`); Penumbra's CI and
+            `tools/build_linux.sh` pass `GLSL_COMPILER=OFF` or `-NOTFOUND` (`tools/build_linux.sh:79`, `.github/workflows/apple.yml:121,279,365`, `.github/workflows/release.yml:105,235,343`), and
+            `tools/build_linux.sh:83-87` refuses a configure that cached one, which keeps working and which the guard now makes optional; its Windows entry point `tools/build.bat:25-27`
+            passes `-DGLSL_COMPILER=%GLSLC%`, which is `%PENUMBRA_GLSLC%` (any compiler a developer names), else the SDK 1.4.357.0 `glslc.exe` (the pin) when that is installed, and `OFF` otherwise.
+            So a `PENUMBRA_GLSLC` that is not the pin would, once the lock has rows, send the `Shaders` target's bytes to `<build>/shader-scratch/` if that target were built, which neither
+            game does (searched both clones, outside `engine/`, for `--target Shaders` and `target Shaders`: 0 files; Penumbra's own `docs/spec/40-engine-capabilities.md:70` says a game build
+            "uses the committed `assets/shaders/*.spv` unless it builds `Shaders` by name"). Both ship the committed blobs: Magic Portals copies and
             counts them (`tools/apple/make_app.sh:205`, `tools/package/package.py:38` "its 18 shaders"), Penumbra copies them (`tools/build_linux.sh:100-101`); no blob is added, renamed or changed, so none
             of that moves. Penumbra pins 1a05128, which has 17 blobs (`frag_compact.spv` arrives with the merged engine), and nothing here is about the count.
 To do:      Nothing. Recommended: before moving an engine pin, run `bash engine/tools/shaders.sh status --strict` at the target commit (it needs only CMake; it is meaningful once the lock has
@@ -133,8 +137,9 @@ Migrator:   none
 Switch:     `-DSUPERSONIC_SHADERS_INTO_SOURCE=ON` restores the old Shaders target for any compiler. Nothing else changes behaviour: with the placeholder lock the guard is off.
 Verified:   Cloud only (GCC 13.3, Release, WERROR, lavapipe under Xvfb, JOBS=2, CMake 3.28.3, no glslc): every target builds with no warning and all 74 ctest entries pass with
             `SUPERSONIC_REQUIRE_DEVICE=1` (72 suites, `test_reporttext`, `test_shaderlock`); `tools/check.sh docs` passes on the tree with the new docs and the placeholder lock. `test_shaderlock`
-            failed before the change (12 checks failed on the base commit, then the script stopped on the missing `cmake/ShaderJobs.cmake`) and passes after: 204 checks (135 and a NOT RUN line
-            without the stand-in compiler), under CMake 3.20.5 (the floor), 3.28.3 and 4.3.1 (the owner's PC's), the last two pip-installed into a scratch folder, and under ASan and UBSan. 34
+            failed before the change (12 checks failed on the base commit, then the script stopped on the missing `cmake/ShaderJobs.cmake`) and passes after: 204 checks, and 282 after the review pass below (186 and a `SKIPPED:` line, which ctest lists
+            as Skipped, without the stand-in compiler; 284 on a tree whose lock has rows), under CMake 3.20.5 (the floor), 3.28.3 and 4.3.1 (the owner's PC's), the first and last pip-installed into a
+            scratch folder, and (the 204-check version) under ASan and UBSan. 34
             deliberate bugs in the tool and the pin reader, one at a time: 27 caught at once, 3 showed gaps in the first test that were closed and caught on the re-run, 4 equivalent (CMake
             already turns CRLF into LF when it reads a file or captures output). `tools/check.sh docs` passed with ONE of CI's five SDK versions edited before the change (exit 0), and now
             fails naming the step (exit 1); it also fails when the placeholder lock is deleted while a doc names it. The guard through a real configure with a stand-in compiler and a
@@ -144,8 +149,14 @@ Verified:   Cloud only (GCC 13.3, Release, WERROR, lavapipe under Xvfb, JOBS=2, 
             (`docs/planning/2026-11-28-f3-local-handoff.md`, P8) was run in a throwaway clone with a lock written from `digests`: the first `plan --handoff` exits 0, after main moved it exits 1
             (stale handoff), and `status --strict` on the squashed main exits 1. Scratch against committed by picture (`tools/shader-equivalence.sh`, libshaderc 2023.8 through
             `tools/glslc_shim.py`): all 11 fixtures IDENTICAL, 0 pixels differ, the committed-blob md5s equal F13's recorded baseline for this device, the control (`shader.frag` with its colour
-            channels swapped) DIFFERENT (60.2 and 59.8 percent of pixels, up to 92/255), the differential IDENTICAL. `git status -- assets/shaders` empty after every build and run. NOT RUN, because
-            they need what the cloud does not have: the pinned `glslc` (the pin's text, 18 of 18 identical, `frag_compact.spv`'s first comparison, the lock's rows), the tool and the test on
+            channels swapped) DIFFERENT (60.2 and 59.8 percent of pixels, up to 92/255), the differential IDENTICAL. `git status -- assets/shaders` empty after every build and run. THE REVIEW PASS (REVIEWFIX; three reviewers, every finding reproduced before it was fixed):
+            `shaders.sh scratch --out <the tree's own root>` with the stand-in as the compiler rewrote `vert.spv` in a copy of the tree (md5 07948df0... to 1a850aac...) and is now refused with
+            exit 3, through `..` and through a symlink to the tree, to its `assets` or to its `assets/shaders` (each case marks a blob first, so an overwrite shows); `test_shaderlock` against a copy of
+            the tree with a populated lock failed 7 checks and passes (284); run with `-DWORK` equal to the engine folder it emptied the folder, and now stops first; two mutants of `consistency` (row
+            order, the lock's SDK header) that survived the first test are caught; `supersonic_shader_guard` has tests, and a real configure with the stand-in as the compiler printed, under
+            `Shader compiler: <path>`, the pin into `assets/shaders`, another version into `<build>/shader-scratch/`, `SUPERSONIC_SHADERS_INTO_SOURCE=ON` into `assets/shaders`, and, with the placeholder
+            lock, the guard off. All 74 ctest entries pass again (`SUPERSONIC_REQUIRE_DEVICE=1`); ASan and UBSan were not re-run on it, and the stand-in's `_dupenv_s` branch (MSVC) was not compiled.
+            NOT RUN, because they need what the cloud does not have: the pinned `glslc` (the pin's text, 18 of 18 identical, `frag_compact.spv`'s first comparison, the lock's rows), the tool and the test on
             Windows, under Git Bash and under Visual Studio's CMake, MSVC, the second laptop, any GPU other than lavapipe, and both games' suites (this changes nothing a game's suite reads;
             Magic Portals' and Penumbra's were not run). The replay round trip was not run: nothing here touches the tick, the hash, a recording or physics. All of it is the owner's PC's list,
             step by step with the result expected first, in `docs/planning/2026-11-28-f3-local-handoff.md`.

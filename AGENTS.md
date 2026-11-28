@@ -152,8 +152,9 @@ subscript is an abort there too, not silence.
 Two more tests are listed beside them and are not suites. `test_shaderlock` holds the shader build path's tool to what it
 promises (see Shaders below): a `cmake -P` script, `tests/shaderlock/run_shaderlock_test.cmake`, that needs neither a GPU
 nor a glslc. What its compiler legs need from a compiler is a stand-in built beside it
-(`tests/shaderlock/fake_glslc.cpp`), and every tree it works on is a copy under its scratch directory. It never skips; run by
-hand without `-DFAKE_GLSLC=<the stand-in>` the compiler legs are NOT RUN and its last line says how many groups were left out.
+(`tests/shaderlock/fake_glslc.cpp`), and every tree it works on is a copy under its scratch directory. A run that leaves a group out (no stand-in given, no git, a machine that cannot make a symlink) ends with a `SKIPPED:` line
+and ctest lists it as **Skipped**, never as a pass; a `-DFAKE_GLSLC` that names a file that is not there (a build of a
+subset of the targets) is a failure. It refuses a `-DWORK` that is, or holds, the checkout, because it empties WORK first.
 It was run under CMake 3.20.5 (the floor), 3.28.3 and 4.3.1. The other, `test_reporttext`, is the
 Android crash report's wording, which is Java (`tests/java/`). It needs a JDK, not a
 compiler: `cmake` looks for `javac` and `java` in `JAVA_HOME`, then on `PATH`, when it
@@ -632,7 +633,8 @@ twelve the build declared. The target is generated from the table, so it cannot 
 ### One compiler: the pin, the lock and the tool
 
 The committed `.spv` are what ONE compiler makes of the committed GLSL: the Vulkan SDK in `assets/shaders/compiler.pin`
-(`sdk 1.4.357.0`, `shaderc v2026.3`; CI installs exactly that SDK, and `tools/check.sh docs` fails if the two disagree).
+(`sdk 1.4.357.0`, `shaderc v2026.3`; CI installs exactly that SDK, and `tools/check.sh docs` fails if the two disagree; that
+the committed blobs reproduce under it is the first sitting's to confirm, and `frag_compact.spv` has not been compared yet).
 glslc's output is not stable across versions, and a Linux glslc once rewrote every committed blob in Penumbra with different
 bytes, so the pin changes only by the owner's decision, in its own commit that rebuilds every blob.
 
@@ -671,7 +673,7 @@ With the lock populated, the `Shaders` target runs `glslc --version` at configur
 writes into `assets/shaders` as it always did. Any other compiler - another glslc, or glslangValidator, whose `-V` makes
 different bytes for the same names - writes into `<build>/shader-scratch/` instead, and CMake says so: **a GLSL edit then does
 not reach a run built that way**; `tools/shaders.sh scratch` makes a run folder, and `-DSUPERSONIC_SHADERS_INTO_SOURCE=ON`
-restores the old behaviour. `GLSL_COMPILER=OFF` (or `...-NOTFOUND`, as both games configure) means no compiler, as before.
+restores the old behaviour. `GLSL_COMPILER=OFF` (or `...-NOTFOUND`, as Penumbra's builds and Magic Portals' Apple jobs configure) means no compiler, as before.
 A game's subproject build never builds the target unless it asks for it by name, as before.
 
 ### A wave of shader work

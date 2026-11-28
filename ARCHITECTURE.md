@@ -3860,7 +3860,7 @@ is never excused. The tool is a `cmake -P` script because CMake is on every mach
 blobs and lock as one commit. In the meantime the cloud iterates on blobs from whatever compiler it has
 (`tools/shaders.sh scratch`, writing outside the tree), whose bytes differ from the pin's even for unchanged GLSL, so what makes
 them trustworthy is a picture, not a byte: `tools/shader-equivalence.sh` renders committed and scratch blobs of the same sources and
-classifies the pair. The `Shaders` target itself will not write a compiler's bytes into the source tree unless it is the pin.
+classifies the pair. Once `assets/shaders/shaders.lock` has rows (today it is a placeholder, and until then the guard is off), the `Shaders` target itself will not write a compiler's bytes into the source tree unless it is the pin.
 
 This is outside the simulation entirely: rendering is outside the state hash, and nothing here changes a shader, a blob or a
 picture. What it adds is a property of the BUILD: the same sources, arguments and compiler give the same bytes on every machine

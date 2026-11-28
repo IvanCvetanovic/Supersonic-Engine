@@ -11,8 +11,10 @@ The work is the Wave 0 card [F3](2026-11-27-plan/cards/F3.md) of the [detailed p
 needs the PC: "the pinned SDK, the first recorded run of the shader step on Windows, the lock's rows". The code to verify is on
 `lane/b` in three commits, **`9c3d157`** (the table, the pin, the tool, the guard, `test_shaderlock`), **`dca37ee`** (`tools/check.sh`,
 the pre-push hook, CI, the scratch compiler and the paired-render script) and **`9d61d95`** (the docs, the ledger entry, the
-handoffs and the tracker row; no tool or script code, one comment in `src/platform/ExecutablePath.hpp`, and two small fixes to `tools/ShaderTool.cmake` and `tools/shader_equivalence.py`). Check out the tip of whatever branch carries them (the tool, the table and the scripts are as `9d61d95`
-leaves them). Nothing has been pushed to `main`, no tag exists, no game has moved its pin, and no pull request
+handoffs and the tracker row; no new tool or script code beyond two small fixes to `tools/ShaderTool.cmake` and `tools/shader_equivalence.py`,
+plus one comment in `src/platform/ExecutablePath.hpp`), and then a review pass over them, **REVIEWFIX**, which changes the tool,
+the test and `tools/check.sh` (what it found and fixed is in the card's as-built note). Check out the tip of whatever branch carries them (the tool,
+the table and the scripts are as the review pass leaves them). Nothing has been pushed to `main`, no tag exists, no game has moved its pin, and no pull request
 is open. **No GLSL and no `.spv` changed in these commits**, and nothing here asks you to change one unless step P4 finds a blob
 that does not reproduce.
 
@@ -72,8 +74,9 @@ blob:
 GCC 13.3 on glibc 2.39, x64, Release, `SUPERSONIC_WERROR=ON`, CMake 3.28.3, Mesa lavapipe under Xvfb, `JOBS=2`, no `glslc`:
 
 - **`test_shaderlock` fails before the change and passes after it.** On the base commit (the tool did not exist) the first run
-  reported 12 failed checks and stopped in its third section on the missing `cmake/ShaderJobs.cmake`. After: **204 checks, 0
-  failures** (135 and a NOT RUN line for the compiler legs when run by hand without the stand-in `glslc`). The same script passes
+  reported 12 failed checks and stopped in its third section on the missing `cmake/ShaderJobs.cmake`. After the review pass: **282 checks, 0
+  failures** (the first version had 204; 186 and a `SKIPPED:` line for the compiler legs when run by hand without the stand-in `glslc`, which
+  ctest lists as Skipped; 284 on a tree whose lock has its rows, because the committed lock is read once more). The same script passes
   under **CMake 3.20.5** (the stated floor), **3.28.3** and **4.3.1** (the owner's PC's version), pip-installed into a scratch
   folder: nothing newer than 3.20 is used. It covers: the table is the 18 jobs the build registers and the `.spv` files on disk;
   a digest is the same for LF and CRLF copies of a source containing `;`, `[`, `]`, `\`, `${}` and non-ASCII text, and equals
@@ -123,7 +126,7 @@ GCC 13.3 on glibc 2.39, x64, Release, `SUPERSONIC_WERROR=ON`, CMake 3.28.3, Mesa
 under it (**`frag_compact.spv` is the one blob that has never had a recorded byte comparison against the pinned compiler**: the
 commit that added it recorded `spirv-val` only), the whole tool on Windows under Git Bash, under Visual Studio's CMake 4.3.1 and
 under the 3.29.2 on `PATH`, `test_shaderlock` on Windows (the `create_symlink` fallback to a copy, `git` on `PATH`, `.exe`
-paths), `check.sh shaders` on Windows (`mktemp`, `cygpath`, the SDK's `PATH` entry), the second laptop, and pictures on either GPU.
+paths), `check.sh shaders` on Windows (`cygpath`, the SDK's `PATH` entry, and `tools/shaders.sh`, which it runs and which uses `mktemp`, `awk`, `sed` and `tail`: Git Bash has them, and nothing has run them there), the second laptop, and pictures on either GPU.
 
 ## The expectations, written down first
 
@@ -132,8 +135,8 @@ paths), `check.sh shaders` on Windows (`mktemp`, `cygpath`, the SDK's `PATH` ent
 | `glslc --version`, first line | starts `shaderc v2026.3`, then a space or the end | the 11 November record: "shaderc v2026.3, SDK 1.4.357.0" |
 | `bash tools/shaders.sh jobs \| wc -l` | 18 | the table |
 | `bash tools/shaders.sh status` before P6 | exit 0, word `no-lock` | the placeholder |
-| `test_shaderlock` through ctest | `Passed`, **204 checks, 0 failures** | the cloud's count |
-| `test_shaderlock` run by hand, no stand-in | 135 checks, 0 failures, 1 group NOT RUN | the cloud's count |
+| `test_shaderlock` through ctest | `Passed`, **282 checks, 0 failures** (284 once the lock has rows) | the cloud's count; a group the machine cannot run (no symlinks, no `git`) makes it `Skipped`, which is not a pass |
+| `test_shaderlock` run by hand, no stand-in | `SKIPPED: test_shaderlock: 186 checks, 0 failures, 1 group(s) NOT RUN` | the cloud's count |
 | `bash tools/check.sh shaders` with the pinned `glslc` | `18 of 18 identical`, exit 0, `frag_compact.spv` among them | 17 of 17 on 11 November, byte for byte, with `core.autocrlf=true`; the 18th has no record |
 | `spirv-val --target-env vulkan1.0` on each blob | no output | commit 6048936's message says it ran |
 | `bash tools/shaders.sh lock` | 18 rows, header `# compiler:` (the version text, one line each) and `# sdk: 1.4.357.0` | the tool |
@@ -166,7 +169,9 @@ them if they moved), and a `glslc` whose first line starts `shaderc v2026.3`. Re
 
 Compare the first line of `glslc --version` with `assets/shaders/compiler.pin`'s `shaderc` line.
 
-**Expect** the pin matches (`bash tools/shaders.sh status` and the next steps name the compiler "the pin"). **If it does not**,
+**Expect** the pin matches. This step is the manual comparison of that first line with the pin's: `bash tools/shaders.sh status` runs no
+compiler and names none. The first command that checks it for you is P4's, which prints `compiler: <path>: <first line> (the pin: shaderc
+v2026.3, SDK 1.4.357.0)` (a compiler that is not the pin is refused there, with the words "not the pin"). **If it does not match**,
 the pin's text is wrong and the guard and `verify` would call the right compiler foreign: edit only the `shaderc` line of
 `assets/shaders/compiler.pin` to what the first line says after the word `shaderc` (up to the first space, if there is one),
 commit it alone (`F3: the compiler pin's text, as the pinned glslc prints it`), and record the first line verbatim. A wrong
@@ -194,12 +199,15 @@ cmake -DENGINE_DIR="$(pwd -W)" -DWORK="$(pwd -W)/build-lb-f3/shaderlock" -P test
 ```
 
 (`$(pwd -W)` is the Windows form of the path; use a scratch folder that is not under `assets/`.) **Expect** the last line
-`test_shaderlock: 135 checks, 0 failures, 1 group(s) NOT RUN (see above)`. Then, in a configured build tree
+`SKIPPED: test_shaderlock: 186 checks, 0 failures, 1 group(s) NOT RUN (see above)` (the stand-in is not given, so the compiler legs are
+not run; it also refuses a `-DWORK` that is or holds the checkout, so a wrong scratch folder fails at once and removes nothing). Then, in a configured build tree
 (`cmake --build build --config Release --target shaderlock_fake_glslc`; `ctest --test-dir build -C Release -R test_shaderlock -V`)
-**expect** `Passed` and `204 checks, 0 failures`. Whatever differs, record the first `FAIL:` line and its detail verbatim.
-Likely suspects, from reading: a `create_symlink` that Windows refuses without developer mode (the tool falls back to copying,
-and the test only asks that the files exist), `git` not on the `PATH` the test sees (the `plan` group says NOT RUN), a path with
-a space.
+**expect** `Passed` and `282 checks, 0 failures`. Whatever differs, record the first `FAIL:` line and its detail verbatim.
+Likely suspects, from reading: a `create_symlink` that Windows refuses without developer mode (the tool falls back to copying;
+the three scratch cases that need a symlink then say NOT RUN and ctest lists the test `Skipped` with `SKIPPED:` as its last line:
+record that and turn developer mode on for a full run), `git` not on the `PATH` the test sees (the `plan` group says NOT RUN), a
+path with a space, and `shaderlock_fake_glslc` failing to compile under MSVC with `SUPERSONIC_WERROR=ON` (its environment reads are
+`_dupenv_s` on Windows for that reason, and nothing here has compiled that branch: a C4996 or C4244 is a finding).
 
 ### P4. The baseline: 18 of 18
 
@@ -210,7 +218,8 @@ bash tools/check.sh shaders; echo "exit=$?"
 **Expect** exit 0, the line `Every shader source is compiled by a job, and every job's blob is on disk and no other.`, then
 `status` saying `no lock yet`, then `compiler: ...glslc.exe: shaderc v2026.3 ... (the pin: ...)` and 18 lines
 `IDENTICAL  <blob>`, **including `frag_compact.spv`**, and `verify: 18 of 18 identical`. This is the first recorded run of the
-shaders step under Git Bash (`mktemp`, `cygpath`, the SDK's `PATH` entry are all unverified; the step no longer uses `mktemp`).
+shaders step under Git Bash (`cygpath` and the SDK's `PATH` entry are unverified, and so is the wrapper the step runs, `tools/shaders.sh`:
+it calls `mktemp`, `awk`, `sed` and `tail`. `tools/check.sh` itself no longer calls `mktemp`, which is all that sentence used to mean.)
 `git status` afterwards is empty. **If a blob is DIFFERENT**: stop, record which and the two sizes, and do not lock. The card's
 default is to regenerate it in its own commit with its own ledger entry (`bash tools/shaders.sh build --all`, then
 `git diff --stat -- assets/shaders`, which must list only that blob), because the pinned compiler is the authority; that is the
@@ -242,6 +251,32 @@ git status --short; git ls-files --eol assets/shaders/shaders.lock
 lists exactly `assets/shaders/shaders.lock` and the bootstrap handoff (and `compiler.pin` only if P1 changed it, in its own
 earlier commit); `git ls-files --eol` says `i/lf w/lf` for the lock (the `.gitattributes` row; the PC checks GLSL out with CRLF
 and the lock with LF). Commit those two files, as the owner: `F3: the first lock, written under the pinned compiler (SDK 1.4.357.0)`.
+
+### P6b. The guard on the `Shaders` target, through a real configure
+
+The lock has rows now, so the guard is live. A configure only (nothing here builds the engine), three times. The build folders are
+under `build-lb-f3/`; `git status --short -- assets/shaders` must stay empty throughout.
+
+```bash
+export PATH='/c/VulkanSDK/1.4.357.0/Bin:'$PATH
+G="-DSUPERSONIC_BUILD_EDITOR=OFF -DSUPERSONIC_BUILD_SCRIPT_PLUGIN=OFF -DSUPERSONIC_BUILD_TESTS=OFF"
+cmake -S . -B build-lb-f3/guard-pin     -DGLSL_COMPILER=C:/VulkanSDK/1.4.357.0/Bin/glslc.exe $G 2>&1 | grep -i "shader compiler"
+cmake -S . -B build-lb-f3/guard-glslang -DGLSL_COMPILER=C:/VulkanSDK/1.4.357.0/Bin/glslangValidator.exe $G 2>&1 | grep -i "shader compiler"
+cmake -S . -B build-lb-f3/guard-source  -DGLSL_COMPILER=C:/VulkanSDK/1.4.357.0/Bin/glslangValidator.exe -DSUPERSONIC_SHADERS_INTO_SOURCE=ON $G 2>&1 | grep -i "shader compiler"
+cmake --build build-lb-f3/guard-pin --target Shaders; echo "exit=$?"; git status --short -- assets/shaders
+cmake --build build-lb-f3/guard-glslang --target Shaders; echo "exit=$?"; git status --short -- assets/shaders
+```
+
+**Expect** two lines each. `guard-pin`: `-- Shader compiler: C:/VulkanSDK/1.4.357.0/Bin/glslc.exe`, then `-- Shader compiler guard: on; the compiler is
+the pin (shaderc v2026.3, SDK 1.4.357.0), so blobs are written into assets/shaders`. `guard-glslang`: the same first line with
+`glslangValidator.exe`, then `guard: on; the compiler is NOT the pin (glslangValidator makes different bytes from glslc for the same
+source). The Shaders target writes into build-lb-f3/guard-glslang/shader-scratch, not assets/shaders ...`. `guard-source`: `... NOT the
+pin (...); SUPERSONIC_SHADERS_INTO_SOURCE=ON, so its bytes go into assets/shaders anyway`. **Never build `guard-source`**: that is the
+configuration that rewrites the committed blobs with another compiler's bytes. The first build (`guard-pin`) exits 0 and `git status`
+is empty after it (the pinned compiler reproduces the committed bytes, which is P4 again by another road); the second (`guard-glslang`)
+exits 0 or reports which shader glslangValidator cannot compile (record that, it is not an F3 finding) and, whichever it does,
+`git status` is empty after it and `build-lb-f3/guard-glslang/shader-scratch/` holds what it made. A `git status` that lists a blob
+after either build is the finding this whole feature exists to prevent: stop and report it.
 
 ### P7. The negative controls
 
@@ -312,7 +347,9 @@ that edit); and `status --strict` on the squashed main exits 1 (`stale`, the sev
 ### P9. The second laptop (RTX 3060)
 
 Install SDK 1.4.357.0 if it can be (otherwise write `byte reproduction not checked on this laptop`), then on the committed
-result: P0, P2, P3 and P4. **Expect** the same lines as the first laptop; a different CMake is not a finding, a different count is.
+result: P0, P2, P3 and P4. **Expect** the same lines as the first laptop **except where the lock now has its rows**: P2's `status` is exit 0
+`clean` with 18 CLEAN (not `no lock yet`) and `consistency` says `the lock has the 18 jobs' rows, in order`; P3 counts 284 checks with
+the stand-in (the `NOT RUN` run by hand counts 188); P4's `status` line is the 18 CLEAN. A different CMake is not a finding, a different count is.
 Write its environment block (OS build, CPU, GPU, driver, compiler, CMake, SDK): the RTX laptop's are not written down anywhere yet.
 
 ### P10. Report

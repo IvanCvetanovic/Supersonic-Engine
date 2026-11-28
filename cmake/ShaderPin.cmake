@@ -160,15 +160,15 @@ function(supersonic_shader_guard compiler shaderDir scratchDir intoSource outDir
     endif()
 
     if (_pinned)
-        set(${noteVar} "Shader compiler: ${compiler} is the pin (shaderc ${_shaderc}, SDK ${_sdk}); blobs are written into assets/shaders" PARENT_SCOPE)
+        set(${noteVar} "Shader compiler guard: on; the compiler is the pin (shaderc ${_shaderc}, SDK ${_sdk}), so blobs are written into assets/shaders" PARENT_SCOPE)
     elseif (intoSource)
         set(${noteVar}
-            "Shader compiler: ${compiler} is NOT the pin (${_why}); SUPERSONIC_SHADERS_INTO_SOURCE=ON, so its bytes go into assets/shaders anyway"
+            "Shader compiler guard: on; the compiler is NOT the pin (${_why}); SUPERSONIC_SHADERS_INTO_SOURCE=ON, so its bytes go into assets/shaders anyway"
             PARENT_SCOPE)
     else()
         set(${outDirVar} "${scratchDir}" PARENT_SCOPE)
         set(${noteVar}
-            "Shader compiler: ${compiler} is NOT the pin (${_why}). The Shaders target writes into ${scratchDir}, not assets/shaders: a GLSL edit will NOT reach a run built that way. Use `tools/shaders.sh scratch` for a run folder, or -DSUPERSONIC_SHADERS_INTO_SOURCE=ON to write the source tree anyway"
+            "Shader compiler guard: on; the compiler is NOT the pin (${_why}). The Shaders target writes into ${scratchDir}, not assets/shaders: a GLSL edit will NOT reach a run built that way. Use `tools/shaders.sh scratch` for a run folder, or -DSUPERSONIC_SHADERS_INTO_SOURCE=ON to write the source tree anyway"
             PARENT_SCOPE)
     endif()
 endfunction()

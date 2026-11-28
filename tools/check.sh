@@ -277,7 +277,9 @@ EXTERNAL
     # to the second: editing one of ci.yml's versions passed this step. The check is tools/ShaderTool.cmake's
     # `consistency` and it needs cmake, which anyone who builds the engine has; where it is not on PATH it says so rather
     # than let a step that did not run read like one that passed.
+    local pin_checked=0
     if command -v "${CMAKE:-cmake}" >/dev/null 2>&1; then
+        pin_checked=1
         if ! shaders_sh consistency; then
             fail_msg assets/shaders/compiler.pin "the shader pin, .github/workflows/ci.yml's SDK version and assets/shaders/shaders.lock disagree (the lines above say how)"
             fail=1
@@ -287,7 +289,12 @@ EXTERNAL
     fi
 
     if [ "$fail" -eq 0 ]; then
-        echo "Documented counts, the badge, the table, the registrations, the named paths and the shader pin agree."
+        # Say only what ran: the last line must not claim the pin agreed when the check for it was the one that did not run.
+        if [ "$pin_checked" -eq 1 ]; then
+            echo "Documented counts, the badge, the table, the registrations, the named paths and the shader pin agree."
+        else
+            echo "Documented counts, the badge, the table, the registrations and the named paths agree (the shader pin was NOT checked: no cmake)."
+        fi
     fi
     return "$fail"
 }
@@ -332,8 +339,18 @@ check_shaders() {
     # cannot fall behind the build the way compile_shaders.bat did. It used to read them out of CMakeLists.txt with a regex
     # that rejected a name with a digit in it and any .comp source, and CI kept a second copy of the regex.
     local table declared_sources declared_blobs on_disk_sources on_disk_blobs f
-    table="$(shaders_sh jobs 2>/dev/null)" \
-        || { echo "tools/shaders.sh jobs failed: has cmake/ShaderJobs.cmake moved?"; return 1; }
+    # Every part of this step is the tool's (a cmake -P script), so without cmake nothing in it can run, and saying so is the
+    # right diagnosis: a failing `jobs` below must not be read as "the table moved" when cmake was simply not there (the
+    # docs step says the same for the pin).
+    if ! command -v "${CMAKE:-cmake}" >/dev/null 2>&1; then
+        echo "cmake not found: the shader table, the lock and the recompile were NOT checked (tools/shaders.sh runs tools/ShaderTool.cmake)."
+        return 0
+    fi
+    if ! table="$(shaders_sh jobs 2>/dev/null)"; then
+        echo "tools/shaders.sh jobs failed (has cmake/ShaderJobs.cmake moved?); its own message:"
+        shaders_sh jobs >/dev/null || true
+        return 1
+    fi
     test -n "$table" \
         || { echo "no shader jobs found in cmake/ShaderJobs.cmake"; return 1; }
 
@@ -369,7 +386,12 @@ check_shaders() {
     glslc="$(find_glslc)"
     if [ -z "$glslc" ]; then
         echo "glslc not found (install the Vulkan SDK; the pin is in assets/shaders/compiler.pin): the recompile was NOT run."
-        echo "What ran: the table against the disk, and the lock against the blobs (above)."
+        # A lock with no rows compared nothing: say which of the two this was.
+        if grep -qE "^[A-Za-z0-9_.-]+\.spv"$'\t' assets/shaders/shaders.lock 2>/dev/null; then
+            echo "What ran: the table against the disk, and the lock against the blobs (above)."
+        else
+            echo "What ran: the table against the disk. The lock has no rows yet (status said 'no lock yet'), so no blob was compared with anything."
+        fi
         return 0
     fi
     local extra=()

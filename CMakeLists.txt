@@ -761,10 +761,10 @@ file(GLOB SHADER_INCLUDES CONFIGURE_DEPENDS "${SHADER_DIR}/*.glsl")
 if (GLSL_COMPILER)
     supersonic_shader_guard("${GLSL_COMPILER}" "${SHADER_DIR}" "${CMAKE_BINARY_DIR}/shader-scratch"
         "${SUPERSONIC_SHADERS_INTO_SOURCE}" SHADER_OUT_DIR _shaderGuardNote)
+    # The compiler found is always named, as it was before the guard existed; the guard adds its own line.
+    message(STATUS "Shader compiler: ${GLSL_COMPILER}")
     if (_shaderGuardNote)
         message(STATUS "${_shaderGuardNote}")
-    else()
-        message(STATUS "Shader compiler: ${GLSL_COMPILER}")
     endif()
     get_filename_component(_glslName "${GLSL_COMPILER}" NAME_WE)
     file(MAKE_DIRECTORY "${SHADER_OUT_DIR}")
