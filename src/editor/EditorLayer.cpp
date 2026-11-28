@@ -1,4 +1,5 @@
 #include "editor/EditorLayer.hpp"
+#include "core/EntityIds.hpp"
 #include "core/AssetDatabase.hpp"
 #include "core/AssetRepointer.hpp"
 #include "core/Log.hpp"
@@ -1423,6 +1424,9 @@ entt::entity EditorLayer::duplicateEntity(entt::registry& registry, entt::entity
     }
 
     const entt::entity copy = registry.create();
+    // A FRESH id, never the original's: the codec writes none, which is what lets a duplicate
+    // be a different entity, and an entity does not share its identity with its copy.
+    EntityIds::AssignIfInUse(registry, copy);
     ComponentCodec::Read(registry, copy, node);
     if (const auto* hierarchy = registry.try_get<HierarchyComponent>(source);
         hierarchy && hierarchy->parent != entt::null && registry.valid(hierarchy->parent)) {

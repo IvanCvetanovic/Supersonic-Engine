@@ -11,6 +11,9 @@
 #include "core/TimeTravelDebugger.hpp"
 #include "core/SceneSerializer.hpp"
 #include "core/Components.hpp"
+#include "core/EntityIds.hpp"
+#include "core/PhysicsSettings.hpp"
+#include "core/StateHash.hpp"
 #include "editor/SceneHierarchyPanel.hpp"
 
 #include <cstring>
@@ -343,6 +346,65 @@ static void testPlayStopRestoresScene() {
     CHECK_MSG(foundCube, "the authored entity must come back");
     CHECK_MSG(!foundSpawned, "entities spawned during play must not survive Stop");
     CHECK_EQ(count, size_t{1});
+}
+
+static void testPlayStopRestoresIdsAndTheCounter() {
+    // Play snapshots the scene and Stop restores it through the scene loader, so what an
+    // entity is called has to ride along: the authored ids come back as they were, and an
+    // entity created during Play goes, with its id and with what it cost the counter.
+    entt::registry registry;
+    EntityIds::Attach(registry);
+    const auto cube = makeEntity(registry, "Cube", glm::vec3(0.0f, 5.0f, 0.0f));
+    const auto lamp = makeEntity(registry, "Lamp", glm::vec3(1.0f, 2.0f, 3.0f));
+    EntityIds::Assign(registry, cube);
+    EntityIds::Assign(registry, lamp);
+    CHECK_EQ(EntityIds::NextToAllocate(registry), EntityIds::Id{3});
+
+    PlayMode play;
+    CHECK(play.Play(registry).ok);
+
+    const auto spawned = makeEntity(registry, "SpawnedDuringPlay", glm::vec3(0.0f));
+    CHECK_EQ(EntityIds::Assign(registry, spawned), EntityIds::Id{3});
+    registry.destroy(lamp);
+    CHECK_EQ(EntityIds::NextToAllocate(registry), EntityIds::Id{4});
+
+    CHECK(play.Stop(registry).ok);
+
+    entt::entity cubeAfter = entt::null;
+    entt::entity lampAfter = entt::null;
+    for (auto e : registry.view<TagComponent>()) {
+        const auto& tag = registry.get<TagComponent>(e).tag;
+        if (tag == "Cube") cubeAfter = e;
+        if (tag == "Lamp") lampAfter = e;
+        CHECK_MSG(tag != "SpawnedDuringPlay", "the entity made during Play is gone");
+    }
+    CHECK_MSG(cubeAfter != entt::null && EntityIds::Of(registry, cubeAfter) == 1, "the cube has the id it had");
+    CHECK_MSG(lampAfter != entt::null && EntityIds::Of(registry, lampAfter) == 2,
+              "and so has the lamp that was destroyed during Play");
+    CHECK_MSG(EntityIds::Find(registry, 3) == entt::null, "id 3 went with the entity made during Play");
+    CHECK_EQ(EntityIds::NextToAllocate(registry), EntityIds::Id{3});
+}
+
+static void testPlayNumbersAnIdLessEntityBeforeItSnapshotsSoALiveRecordingHashesLikeTheSavedFile() {
+    // A recording started during Play hashes the LIVE registry at checkpoint 0, and a replay
+    // of the saved scene hashes a registry the loader numbered. If Play left an id-less entity
+    // alone the live one would be seeded by its index and the loaded one by its id, and the two
+    // would disagree at tick zero for a reason that is not a divergence.
+    entt::registry registry;
+    EntityIds::Attach(registry);
+    registry.ctx().insert_or_assign<PhysicsSettings>(PhysicsSettings{});
+    makeEntity(registry, "Bare", glm::vec3(1.0f, 2.0f, 3.0f));
+
+    PlayMode play;
+    CHECK(play.Play(registry).ok);
+
+    // The app's registry is in use whichever way a scene reaches it, so the one it replays into is too.
+    entt::registry loaded;
+    EntityIds::Attach(loaded);
+    CHECK(SceneSerializer::DeserializeFromString(loaded, SceneSerializer::SerializeSnapshot(registry)).ok);
+    CHECK_MSG(StateHash::Compute(registry) == StateHash::Compute(loaded),
+              "the live registry and the one loaded from its snapshot hash alike at the start of Play");
+    CHECK(play.Stop(registry).ok);
 }
 
 static void testPauseAndStep() {
@@ -688,6 +750,8 @@ static void runTests() {
     testDestroyingManyParentsAtOncePromotesExactlyAsOneAtATime();
     testHierarchySurvivesSerialization();
     testPlayStopRestoresScene();
+    testPlayStopRestoresIdsAndTheCounter();
+    testPlayNumbersAnIdLessEntityBeforeItSnapshotsSoALiveRecordingHashesLikeTheSavedFile();
     testPauseAndStep();
     testInvalidSnapshotLeavesSceneIntact();
     testStopWithoutPlayIsHarmless();

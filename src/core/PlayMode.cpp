@@ -1,4 +1,5 @@
 #include "core/PlayMode.hpp"
+#include "core/EntityIds.hpp"
 #include "core/Log.hpp"
 #include "core/TimeTravelDebugger.hpp"
 
@@ -14,6 +15,13 @@ SerializationResult PlayMode::Play(entt::registry& registry) {
     if (m_state == State::Play) {
         return { true, "Already playing." };
     }
+
+    // Number whatever has no id before the snapshot, for the same reason EditHistory does:
+    // Stop restores through the loader, which numbers an id-less entity, so one left alone
+    // here would change under the live registry at Stop, and a recording started during Play
+    // would hash its entities by index where a replay of the saved scene hashes them by id.
+    // Nothing in a registry that is not in use.
+    EntityIds::AssignAll(registry);
 
     // The snapshot is just a scene file that never touches the disk, so the
     // restore path is the same well-tested code as loading a scene.

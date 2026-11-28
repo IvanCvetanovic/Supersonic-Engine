@@ -1,10 +1,23 @@
 #include "editor/EditHistory.hpp"
 
+#include "core/EntityIds.hpp"
 #include "core/SceneSerializer.hpp"
 
 namespace Supersonic {
 
 EditHistory::Snapshot EditHistory::capture(entt::registry& registry) {
+    // THE SAFETY NET for stable ids (core/EntityIds.hpp), so the next editor feature that
+    // creates an entity with a bare create() cannot recreate the gap. In an in-use registry
+    // the scene loader gives every id-less entity an id, so an entity nobody numbered is
+    // numbered only when a snapshot is LOADED - and then the live text changes against the
+    // history's present text, CommitIfChanged records a step nobody made, and the redo stack
+    // it empties was a real one. Every Reset, CommitIfChanged, Undo and Redo comes through
+    // here, so numbering first makes a snapshot of an in-use registry the text the loader
+    // would write back. It mutates the registry, which is fine: the first capture after an
+    // id-less entity appears is already a real change (the entity), and in a registry that
+    // is not in use, or whose entities all have ids, this does nothing.
+    EntityIds::AssignAll(registry);
+
     Snapshot snapshot;
     // Full precision, so an undo restores what was there and a change smaller than
     // the sixth digit is a change the history can see.

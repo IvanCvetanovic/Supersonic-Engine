@@ -90,6 +90,50 @@ written for the game that was on the other line: a game on `main` (Penumbra) rea
 cover, not the merge commit, because a commit cannot name its own hash; the follow-up commit that records
 the pin move and the verification moves them under that hash (rule 5).
 
+### The app puts its registry in use: every scene it loads gets entity ids, and the editor numbers what it creates    X2 commit 4 (hash filled in by the follow-up)    28 November 2026
+Level:      Behaviour, Data
+Changed:    `SupersonicApp` calls `EntityIds::Attach` on its registry, so the editor and every packaged game run in an
+            in-use registry. With no id handed out yet that changes no hash and no file; the first scene the app loads
+            (the editor, `--scene`, a game's startup scene, a script's `loadScene`, Stop and undo) gives each entity an id
+            in file order if the file has none, so the saved text now carries `"Id"` keys and a `"NextEntityId"`, and
+            `StateHash` seeds those entities by id and folds the counter (the entry below). Hash values of every scene the
+            app loads move once, and a recording made before this commit is void against it. The values for the engine's
+            own `assets/scenes/MainScene.scene`, `--frames 180 --fixed-step --hidden`, GCC 13.3 on lavapipe, checkpoints
+            0, 60, 120, 180 of a fresh recording:
+                before  406f7f32fe5928a4  34036de0540bcb20  3a5ec923493b0ed8  221931bf1fae63a7
+                after   4b4f6070b2b09b25  d6a63d7ced40b341  a2a03d74d31e2069  146038be260a03e0
+            (the scene is unchanged, still version 2 on disk; the load numbers it.) Editor: every entity it creates (the 13
+            Create menu items, Create Child, Duplicate, a prefab dragged in) gets a fresh id in an in-use registry; the demo
+            scene is numbered when it is built; the Inspector shows `ID n` under the tag; and `EditHistory::capture` and
+            `PlayMode::Play` number any entity that has none before they snapshot, so an entity a future editor feature
+            makes with a bare `create()` cannot make Stop or Undo look like an edit nobody made. A registry that mixes
+            id-bearing and id-less entities hashes the id-less ones by index: the engine does not mint for a game's own
+            `registry.create()`.
+Affects:    Penumbra (pin 1a05128) and Magic Portals (pin 1fc77be): both build a `SupersonicApp` (`game/main.cpp` of each),
+            so the allocator is attached in their registry, but both clear `manifest.startupScene` (`game/main.cpp:750`
+            and `:1252`) and load no scene, `StateHash` and `InputRecording` are named in no file of either, and both
+            create every entity with a bare `registry.create()`. Attached with nothing handed out, the allocator adds
+            nothing to a hash and nothing to a file, so no value of theirs moves. `EditHistory`, `PlayMode` and
+            `SceneHierarchyPanel` are named in neither.
+To do:      Nothing for either game beyond building. A game that loads scenes and records or hashes them: re-record its
+            replays and re-pin any golden that holds a loaded-scene hash (one entry per value, from the game's side); a
+            game that wants a scene it loads to keep today's hash has no switch (the card's open question: a manifest key
+            to leave the registry not in use; the default is none, and neither live game needs one).
+Fallout:    None expected for either game (above). Engine: no suite constructs `SupersonicApp`, so no engine pin moved
+            from this line; `tools/verify-replay.sh` records and replays `MainScene` against itself and its checkpoint
+            values differ from any recording made before this commit, as stated.
+Migrator:   none (a version 2 scene is numbered by the load; re-saving it writes version 3).
+Switch:     none for the app's registry. A game that does not want ids does not load a scene; a suite's raw registry is not
+            in use.
+Verified:   Cloud (GCC 13.3, lavapipe under Xvfb, Release): `test_undo` (141 checks) and `test_hierarchy` (124) pass with
+            the new cases; before the change `test_undo` failed three checks (the phantom step after Play then Stop, and
+            two missing ids) and `test_hierarchy` one (a live registry and the one loaded from its snapshot hashed
+            differently at the start of Play). Removing the `AssignAll` call from `EditHistory::capture` makes
+            `test_undo` fail, and removing it from `PlayMode::Play` makes `test_hierarchy` fail. The checkpoint values
+            above are two real recordings, one by the engine at the commit before X2 and one by this commit. The editor's
+            Create menu, Duplicate, Undo, Redo, Play and Stop were not driven by a person (no one looked); the
+            Inspector's `ID` line was not looked at. Games' suites: not run.
+
 ### A described component can hold a reference to another entity (`EntityRef`)    X2 commit 3 (hash filled in by the follow-up)    28 November 2026
 Level:      Data, Compile
 Changed:    `RegisterDescribedComponent` accepts a field of the new type `EntityRef` (`core/ComponentFields.hpp`): a

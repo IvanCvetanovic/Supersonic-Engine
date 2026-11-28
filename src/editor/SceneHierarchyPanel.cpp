@@ -1,4 +1,5 @@
 #include "editor/SceneHierarchyPanel.hpp"
+#include "core/EntityIds.hpp"
 
 #include <cfloat>
 #include <cstdio>
@@ -229,6 +230,7 @@ bool SceneHierarchyPanel::drawEntityNode(entt::entity entity) {
             // A child created here is parented to the row it was opened on.
             if (ImGui::MenuItem("Empty")) {
                 const auto child = m_registry->create();
+                EntityIds::AssignIfInUse(*m_registry, child);
                 m_registry->emplace<TagComponent>(child, "Child");
                 m_registry->emplace<TransformComponent>(child);
                 m_pendingReparentChild = child;
@@ -238,6 +240,7 @@ bool SceneHierarchyPanel::drawEntityNode(entt::entity entity) {
             }
             if (ImGui::MenuItem("Cube")) {
                 const auto child = m_registry->create();
+                EntityIds::AssignIfInUse(*m_registry, child);
                 m_registry->emplace<TagComponent>(child, "Child Cube");
                 m_registry->emplace<TransformComponent>(child, glm::vec3(0.0f, 1.5f, 0.0f));
                 m_registry->emplace<MeshComponent>(child, "Cube", "", 24u, 36u);
@@ -302,6 +305,7 @@ void SceneHierarchyPanel::drawCreateMenu() {
     auto spawn = [&](const char* name, const char* primitive, const glm::vec3& position,
                      const glm::vec3& scale = glm::vec3(1.0f)) {
         const auto entity = registry.create();
+        EntityIds::AssignIfInUse(registry, entity);
         registry.emplace<TagComponent>(entity, name);
         auto& transform = registry.emplace<TransformComponent>(entity, position);
         transform.scale = scale;
@@ -314,6 +318,7 @@ void SceneHierarchyPanel::drawCreateMenu() {
 
     if (ImGui::MenuItem("Create Empty")) {
         const auto entity = registry.create();
+        EntityIds::AssignIfInUse(registry, entity);
         registry.emplace<TagComponent>(entity, "Empty");
         registry.emplace<TransformComponent>(entity);
         m_selectedEntity = entity;
@@ -356,6 +361,7 @@ void SceneHierarchyPanel::drawCreateMenu() {
 
     if (ImGui::MenuItem("Create Audio Source")) {
         const auto entity = registry.create();
+        EntityIds::AssignIfInUse(registry, entity);
         registry.emplace<TagComponent>(entity, "3D Audio Source");
         registry.emplace<TransformComponent>(entity);
         registry.emplace<AudioSourceComponent>(entity);
@@ -363,6 +369,7 @@ void SceneHierarchyPanel::drawCreateMenu() {
     }
     if (ImGui::MenuItem("Create Particle Emitter")) {
         const auto entity = registry.create();
+        EntityIds::AssignIfInUse(registry, entity);
         registry.emplace<TagComponent>(entity, "Particle Emitter");
         registry.emplace<TransformComponent>(entity);
         registry.emplace<ParticleEmitterComponent>(entity);
@@ -370,6 +377,7 @@ void SceneHierarchyPanel::drawCreateMenu() {
     }
     if (ImGui::MenuItem("Create Directional Light")) {
         const auto entity = registry.create();
+        EntityIds::AssignIfInUse(registry, entity);
         registry.emplace<TagComponent>(entity, "Directional Light");
         registry.emplace<TransformComponent>(entity);
         registry.emplace<LightComponent>(entity);
@@ -377,6 +385,7 @@ void SceneHierarchyPanel::drawCreateMenu() {
     }
     if (ImGui::MenuItem("Create Point Light")) {
         const auto entity = registry.create();
+        EntityIds::AssignIfInUse(registry, entity);
         registry.emplace<TagComponent>(entity, "Point Light");
         registry.emplace<TransformComponent>(entity, glm::vec3(0.0f, 2.0f, 0.0f));
         auto& light = registry.emplace<LightComponent>(entity);
@@ -386,6 +395,7 @@ void SceneHierarchyPanel::drawCreateMenu() {
     }
     if (ImGui::MenuItem("Create HUD Text")) {
         const auto entity = m_registry->create();
+        EntityIds::AssignIfInUse(*m_registry, entity);
         m_registry->emplace<TagComponent>(entity, "HUD Text");
         // Deliberately no TransformComponent: a HUD element lives in screen
         // space and has nothing to place in the world.
@@ -394,6 +404,7 @@ void SceneHierarchyPanel::drawCreateMenu() {
     }
     if (ImGui::MenuItem("Create HUD Bar")) {
         const auto entity = m_registry->create();
+        EntityIds::AssignIfInUse(*m_registry, entity);
         m_registry->emplace<TagComponent>(entity, "HUD Bar");
         auto& panel = m_registry->emplace<UIPanelComponent>(entity);
         panel.anchor = UIAnchor::BottomLeft;
@@ -405,12 +416,14 @@ void SceneHierarchyPanel::drawCreateMenu() {
     }
     if (ImGui::MenuItem("Create HUD Button")) {
         const auto entity = m_registry->create();
+        EntityIds::AssignIfInUse(*m_registry, entity);
         m_registry->emplace<TagComponent>(entity, "HUD Button");
         m_registry->emplace<UIButtonComponent>(entity);
         m_selectedEntity = entity;
     }
     if (ImGui::MenuItem("Create Spot Light")) {
         const auto entity = m_registry->create();
+        EntityIds::AssignIfInUse(*m_registry, entity);
         m_registry->emplace<TagComponent>(entity, "Spot Light");
         m_registry->emplace<TransformComponent>(entity, glm::vec3(0.0f, 5.0f, 0.0f));
         auto& light = m_registry->emplace<LightComponent>(entity);
@@ -422,6 +435,7 @@ void SceneHierarchyPanel::drawCreateMenu() {
     }
     if (ImGui::MenuItem("Create Camera")) {
         const auto entity = registry.create();
+        EntityIds::AssignIfInUse(registry, entity);
         registry.emplace<TagComponent>(entity, "Camera");
         registry.emplace<TransformComponent>(entity);
         registry.emplace<CameraComponent>(entity);

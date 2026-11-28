@@ -1,4 +1,5 @@
 #include "core/SupersonicApp.hpp"
+#include "core/EntityIds.hpp"
 
 #include "core/WorldShapes.hpp"
 #include "renderer/ScreenCapture.hpp"
@@ -550,6 +551,16 @@ SupersonicApp::SupersonicApp(const LaunchOptions& options, const GameManifest* m
 
     // And the size of the scene target, for a game's options screen (RenderScaleControl.hpp).
     m_registry.ctx().insert_or_assign<RenderScaleControl*>(&m_renderScaleControl);
+
+    // Stable entity ids (core/EntityIds.hpp), for every registry the app runs: the editor's
+    // and a packaged game's alike. Putting the registry in use is what makes a scene load, a
+    // prefab, a queued spawn and every editor creation path give an entity an id, and what
+    // makes the state hash seed those entities by id rather than by the slot they landed in.
+    // With nothing handed out yet this changes no hash and no file; the first scene the app
+    // loads is numbered, so the hash of any scene the app loads moves once (UPGRADING.md).
+    // Entities a game creates with a bare registry.create() get no id: the engine does not
+    // mint behind a game's back, and EntityIds::Assign is the explicit call.
+    EntityIds::Attach(m_registry);
 
     // The two registries a game has to reach, and only those two.
     //
@@ -1194,6 +1205,11 @@ void SupersonicApp::initECS() {
     demoButton.fontSize = 24.0f;
     auto& buttonScript = m_registry.emplace<ScriptComponent>(hudButton);
     buttonScript.scriptName = "ClickCounterScript";
+
+    // The demo scene is built with bare create() calls, in one run on a fresh registry, so
+    // numbering it here gives ids in creation order and none of them depends on history. The
+    // editor's own creation paths number as they create; this is the one place that did not.
+    EntityIds::AssignAll(m_registry);
 
     SUPERSONIC_LOG_INFO("SupersonicApp") << "Scene created." << std::endl;
 }

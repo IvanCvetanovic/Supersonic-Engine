@@ -8,9 +8,12 @@
 #include "TestHarness.hpp"
 #include "editor/EditHistory.hpp"
 #include "core/Components.hpp"
+#include "core/EntityIds.hpp"
+#include "core/PlayMode.hpp"
 #include "core/SceneSerializer.hpp"
 
 #include <string>
+#include <vector>
 #include <cstring>
 #include <cmath>
 
@@ -330,6 +333,90 @@ static void testSnapshotTextIsStableAcrossARoundTrip() {
               "and stable over any number of round trips, not merely period-2");
 }
 
+static entt::entity byTag(entt::registry& registry, const std::string& tag) {
+    for (auto entity : registry.view<TagComponent>()) {
+        if (registry.get<TagComponent>(entity).tag == tag) return entity;
+    }
+    return entt::null;
+}
+
+static void testAnIdLessEntityInAnInUseRegistryRecordsNoPhantomStep() {
+    // The failure the editor's safety net exists for. In a registry that is in use the loader
+    // gives an id to every entity that has none, so an entity made with a bare create() (a
+    // future editor feature that forgot, a game's own) is id-less only until the first
+    // snapshot is LOADED - and then the live text changes against the history's current text
+    // and CommitIfChanged records a step nobody made, which also empties the redo stack.
+    //
+    // The net is EntityIds::AssignAll at the top of EditHistory::capture, which every Reset,
+    // CommitIfChanged, Undo and Redo goes through, and in PlayMode::Play before it snapshots.
+    entt::registry registry;
+    EntityIds::Attach(registry);
+    const auto bare = addEntity(registry, "Bare");
+    CHECK_EQ(EntityIds::Of(registry, bare), EntityIds::kNone);
+
+    EditHistory history;
+    history.Reset(registry);
+    CHECK_MSG(EntityIds::Of(registry, bare) == 1, "the history gave the bare entity its id before it snapshotted");
+    CHECK_MSG(!history.CommitIfChanged(registry), "so nothing has changed since the reset");
+
+    // Play then Stop straight after the reset: Stop restores a snapshot, which is where an
+    // entity numbered only by the load made the live text differ from the history's present.
+    PlayMode play;
+    CHECK(play.Play(registry).ok);
+    CHECK(play.Stop(registry).ok);
+    CHECK_MSG(!history.CommitIfChanged(registry), "Play then Stop is not an edit");
+    CHECK_MSG(EntityIds::Of(registry, byTag(registry, "Bare")) == 1, "and the entity has the id it had");
+
+    // A real edit: a second bare entity. Its creation is a step, and it is numbered by the capture.
+    const auto second = addEntity(registry, "Second");
+    CHECK(history.CommitIfChanged(registry));
+    CHECK_EQ(EntityIds::Of(registry, second), EntityIds::Id{2});
+
+    CHECK(history.Undo(registry));
+    CHECK_MSG(!history.CommitIfChanged(registry), "an undo is not followed by a phantom step");
+    CHECK_MSG(history.CanRedo(), "and the redo it made is still there");
+    CHECK(history.Redo(registry));
+    CHECK_MSG(!history.CommitIfChanged(registry), "nor is a redo");
+    CHECK(history.CanUndo());
+
+    // Play then Stop with a redo waiting: it must neither record a step nor empty the redo stack.
+    CHECK(history.Undo(registry));
+    CHECK(play.Play(registry).ok);
+    CHECK(play.Stop(registry).ok);
+    CHECK_MSG(!history.CommitIfChanged(registry), "Play then Stop is not an edit, with a redo waiting either");
+    CHECK_MSG(history.CanRedo(), "and it leaves the redo stack alone");
+
+    // And the same entity registered again with no history in the way: period one.
+    const std::string first = SceneSerializer::SerializeSnapshot(registry);
+    CHECK(SceneSerializer::DeserializeFromString(registry, first).ok);
+    CHECK_MSG(SceneSerializer::SerializeSnapshot(registry) == first,
+              "a snapshot of an in-use registry written, loaded and written again is the same text");
+}
+
+static void testUndoRestoresADeletedEntityWithItsId() {
+    entt::registry registry;
+    EntityIds::Attach(registry);
+    std::vector<entt::entity> made;
+    for (int i = 1; i <= 7; ++i) {
+        made.push_back(addEntity(registry, "E" + std::to_string(i)));
+        EntityIds::Assign(registry, made.back());
+    }
+    CHECK_EQ(EntityIds::Of(registry, made[6]), EntityIds::Id{7});
+
+    EditHistory history;
+    history.Reset(registry);
+    registry.destroy(made[6]);
+    CHECK(history.CommitIfChanged(registry));
+    CHECK_MSG(EntityIds::Find(registry, 7) == entt::null, "id 7 went with its entity");
+
+    CHECK(history.Undo(registry));
+    const entt::entity back = EntityIds::Find(registry, 7);
+    CHECK_MSG(back != entt::null && registry.get<TagComponent>(back).tag == "E7",
+              "undo brings the entity back with the id it had");
+    const auto next = addEntity(registry, "Next");
+    CHECK_MSG(EntityIds::AssignIfInUse(registry, next) == 8, "and the next entity does not take 7");
+}
+
 static void testEmitterSettingsSurviveAnUndo() {
     // The emitter was written as a bare `true`, so every authored setting was
     // reset by the next undo - and, because the text never changed when those
@@ -446,6 +533,8 @@ static void runTests() {
     testCommitAfterUndoRecordsNothing();
     testUndoWalksBackSeveralStepsThroughFrameCommits();
     testSnapshotTextIsStableAcrossARoundTrip();
+    testAnIdLessEntityInAnInUseRegistryRecordsNoPhantomStep();
+    testUndoRestoresADeletedEntityWithItsId();
     testEmitterSettingsSurviveAnUndo();
     testEmitterEditIsItselfUndoable();
     testColliderAndCameraFlagsSurviveAnUndo();
