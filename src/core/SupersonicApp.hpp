@@ -35,6 +35,7 @@
 #include "core/MaterialLibrary.hpp"
 #include "core/LaunchOptions.hpp"
 #include "core/SceneManager.hpp"
+#include "core/FrameLimiter.hpp"
 #include "core/TickPacer.hpp"
 
 namespace Supersonic {
@@ -117,6 +118,17 @@ private:
     // of that frame (VulkanRenderer::ReadSwapchainCapture). Not consuming, so
     // the last stamped frame and the final file are one copy, twice.
     void writeUiScreenshot(const std::string& path);
+
+    // S9. What a game asked of the present mode and the frame limit since last frame, handed on: the swapchain's request (a
+    // rebuild at the top of the next DrawFrame, only if it differs from what is in force) and the limiter's limit; and, for
+    // `--present a,b`, the one switch, made through the same call a game makes at a frame that is not owed a capture. Called once
+    // a frame with the number of the frame about to be drawn, after the window's own requests and before anything is polled.
+    void applyPresentRequests(long long frame);
+
+    // Tells WindowControl and DynamicResolution what the swapchain was built with, when it was rebuilt since last told (its
+    // BuildCount moved): the mode in force and the modes offered, and whether the display now paces the loop. Called once an
+    // iteration after DrawFrame, where a rebuild happens, and once before the first.
+    void reportPresentChange();
 
 public:
     // Whether a --replay run disagreed with the hashes it was checked against.
@@ -276,6 +288,16 @@ private:
     // write-off of what the cap refuses live in TickPacer, so a suite can run the very
     // arithmetic the loop runs.
     TickPacer m_pacer;
+
+    // The frame limit (S9): waits at the END of an iteration, after DrawFrame and never inside a tick, and takes its own sleep off
+    // the delta DynamicResolution is fed. With no limit, the default, it reads no clock and sleeps never.
+    FrameLimiter m_limiter;
+    // The swapchain's build count the last time WindowControl was told (reportPresentChange).
+    uint32_t m_reportedPresentBuilds{0};
+    // `--present a,b` has made its switch.
+    bool m_presentSwitched{false};
+    // A game's limit was ignored under --fixed-step, and said so once.
+    bool m_notedFixedStepLimit{false};
 
     // Reused between frames so the fixed-step loop does not allocate per step.
     std::vector<PhysicsSystem::Contact> m_stepContacts;

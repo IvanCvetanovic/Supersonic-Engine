@@ -261,6 +261,30 @@ SupersonicApp::SupersonicApp(const LaunchOptions& options, const GameManifest* m
     // either: a hidden run is a capture, and its size must come from the
     // command line, not from whichever monitor the machine it ran on has.
     m_windowControl = std::make_unique<NativeWindowControl>(*m_window);
+
+    // THE PRESENT MODE AND THE FRAME LIMIT THE RUN STARTS WITH (S9): the command line's, else the manifest's, else today's (Auto, no
+    // limit). The swapchain is BUILT with the preference, so a game that starts Vsync pays no rebuild at the first frame. A game's
+    // limit is ignored under --fixed-step, where a capture or a replay must not slow to real time, and only the command line's
+    // --max-fps holds there; any call a game makes later wins over both starts, because a settings row has to work.
+    const PresentPreference startPresent = m_options.presentGiven ? m_options.present : m_manifest.presentPreference;
+    uint32_t startLimit = 0;
+    if (m_options.maxFpsGiven) {
+        startLimit = m_options.maxFps;
+    } else if (m_manifest.frameRateLimit != 0) {
+        if (!FramePacer::IsValidLimit(m_manifest.frameRateLimit)) {
+            SUPERSONIC_LOG_WARN("SupersonicApp") << "GameManifest::frameRateLimit " << m_manifest.frameRateLimit << " is outside "
+                                                 << kMinFrameLimit << ".." << kMaxFrameLimit << "; there is no frame limit." << std::endl;
+        } else if (m_options.fixedDelta > 0.0f) {
+            m_notedFixedStepLimit = true;
+            SUPERSONIC_LOG_INFO("SupersonicApp") << "--fixed-step: the game's frame limit of " << m_manifest.frameRateLimit
+                                                 << " Hz is ignored, so the run does not slow to real time (--max-fps still holds here)." << std::endl;
+        } else {
+            startLimit = m_manifest.frameRateLimit;
+        }
+    }
+    m_limiter.SetLimit(startLimit);
+    m_windowControl->InitPresent(startPresent, startLimit);
+
     const GameRuntime::StartWindow start = GameRuntime::ResolveStartWindow(m_manifest, m_options);
     if (start.fullscreen) {
         m_windowControl->SetFullscreen(true);
@@ -300,7 +324,7 @@ SupersonicApp::SupersonicApp(const LaunchOptions& options, const GameManifest* m
     settleWindowForSwapchain();
     // Readable only for --screenshot-ui, the one thing that copies out of it.
     m_swapchain = std::make_unique<VulkanSwapchain>(*m_vulkanDevice, *m_window,
-                                                    !m_options.screenshotUiPath.empty());
+                                                    !m_options.screenshotUiPath.empty(), startPresent);
     if (!m_options.screenshotUiPath.empty() && !m_swapchain->IsReadable()) {
         SUPERSONIC_LOG_ERROR("SupersonicApp")
             << "--screenshot-ui: this surface cannot be read back, so no UI capture will be "
@@ -1331,6 +1355,15 @@ void SupersonicApp::Run() {
 #endif
     }
 
+    // The clock the frame limiter's deadlines are on, and the one its final spin compares with, so a wait may overshoot a deadline
+    // and never undershoot it. The limiter is idle (and reads none of it) unless a limit is set.
+#if SUPERSONIC_WINDOW_GLFW
+    m_limiter.SetClock([]() { return glfwGetTime(); });
+#else
+    m_limiter.SetClock([this]() { return m_window->GetTime(); });
+#endif
+    reportPresentChange();
+
     // --frames renders a fixed count and exits. The check is at the top of the
     // loop rather than the bottom so --frames 0 keeps meaning "run until the
     // window closes" without a special case, and --frames 1 renders exactly
@@ -1475,6 +1508,15 @@ void SupersonicApp::Run() {
                 std::cout << DebugDraw::FormatDebugDrawBlock(debugDrawSamples, *debugView);
             }
             std::cout << std::flush;
+            // One line, only when a limit timed frames: what the limiter achieved, for a script that holds it to (frames - 1) / limit.
+            if (const std::string limited = m_limiter.Summary(); !limited.empty()) {
+                SUPERSONIC_LOG_INFO("SupersonicApp") << limited << std::endl;
+            }
+            if (m_options.presentSwitchGiven && !m_presentSwitched) {
+                SUPERSONIC_LOG_WARN("SupersonicApp") << "--present: the switch to " << PresentPreferenceName(m_options.presentSwitchTo)
+                                                     << " was never made: every frame from a third of the run on owed a capture, and a frame "
+                                                        "a rebuild happens in is not drawn." << std::endl;
+            }
             break;
         }
         // The frame that just ended, for the perf log and readout: the zones are zeroed by BeginFrame just below and the
@@ -1601,6 +1643,9 @@ void SupersonicApp::Run() {
         } else {
             m_windowControl->ApplyPending();
         }
+        // The present mode and the frame limit, which neither of the above takes: not held back by a minimised window or dropped by a
+        // hidden one (WindowControl's second latch).
+        applyPresentRequests(frame);
 
         m_window->PollEvents();
 
@@ -1870,7 +1915,10 @@ void SupersonicApp::Run() {
         if (sceneController && m_resumeForController) m_dynamicResolution->NoteResume();
         m_resumeForController = false;
         const bool observeFrame = m_dynamicResolution && !(sceneController && !Input::WindowFocused());
-        const bool resized = observeFrame && m_dynamicResolution->ObserveFrame(rawDelta, frameWaitSeconds);
+        // What the iteration cost, not what it took: a frame limit's sleep is in rawDelta and is no sign of a slow GPU
+        // (FrameLimiter::WorkSeconds is rawDelta itself while no limit is set).
+        const bool resized = observeFrame && m_dynamicResolution->ObserveFrame(
+                                                 static_cast<float>(m_limiter.WorkSeconds(rawDelta)), frameWaitSeconds);
         // A change of tier names its own scale, so a resize it made is logged once, by its own line below.
         const DynamicResolution::TierChange tierChange =
             observeFrame ? m_dynamicResolution->TakeTierChange() : DynamicResolution::TierChange::None;
@@ -2550,6 +2598,12 @@ void SupersonicApp::Run() {
             loggedFirstFrame = true;
             SUPERSONIC_LOG_INFO("SupersonicApp") << "First DrawFrame returned.";
         }
+        // A rebuild of the swapchain happens inside DrawFrame; whoever asks what is in force next is told.
+        reportPresentChange();
+        // The frame limit, at the END of the iteration and nowhere else: after the frame is handed to the GPU, outside every tick,
+        // so the sleep holds up nothing the simulation computes - it only moves when the next iteration starts, and the
+        // accumulator pays the ticks that owes by the real elapsed time.
+        m_limiter.EndOfFrame();
     }
 
     finishRecording();
@@ -2565,6 +2619,55 @@ void SupersonicApp::Run() {
             throw;
         }
     }
+}
+
+void SupersonicApp::applyPresentRequests(long long frame) {
+    // `--present a,b`: the one switch, through the call a game makes, at a frame that no capture is owed for - the frame a rebuild
+    // happens in is not drawn, so a capture owed for it would write the picture before (or, for --screenshot-ui, fail the run) -
+    // that is not the half-way frame the deferred-destruction self-check uses (its waitIdle would hide what the check is for), and
+    // not the last. The first such frame at or after a third of the run; a run whose every frame owes a capture never switches,
+    // and says so at the end of the run.
+    if (m_options.presentSwitchGiven && !m_presentSwitched && m_options.maxFrames > 0 && frame >= m_options.maxFrames / 3 &&
+        frame < m_options.maxFrames && frame != m_options.maxFrames / 2 && !m_options.CapturesFrame(frame) &&
+        !m_options.CapturesUiFrame(frame)) {
+        m_presentSwitched = true;
+        SUPERSONIC_LOG_INFO("SupersonicApp") << "--present: switching to " << PresentPreferenceName(m_options.presentSwitchTo)
+                                             << " at frame " << frame << " of " << m_options.maxFrames << "." << std::endl;
+        m_windowControl->SetPresentPreference(m_options.presentSwitchTo);
+    }
+
+    const WindowControl::PresentRequests requests = m_windowControl->TakePresentRequests();
+    if (!requests.Any()) return;
+    if (requests.setPreference) m_renderer->RequestPresentPreference(requests.preference);
+    if (requests.setLimit) {
+        if (m_options.fixedDelta > 0.0f) {
+            // A capture or a replay must not slow to real time, and nothing a game asks may make it: only --max-fps, which was
+            // asked of this run by whoever started it, limits under --fixed-step. Said once, since a menu may ask every frame.
+            if (!m_notedFixedStepLimit) {
+                m_notedFixedStepLimit = true;
+                SUPERSONIC_LOG_INFO("SupersonicApp") << "--fixed-step: a frame limit of " << requests.limitHz
+                                                     << " Hz was asked for and is ignored, so the run does not slow to real time (--max-fps "
+                                                        "still holds here)." << std::endl;
+            }
+        } else if (!m_options.maxFpsGiven || m_options.maxFps == requests.limitHz) {
+            // Not under a command line's --max-fps unless it is the same number: whoever started the run asked for that rate, and
+            // a game's settings row must not undo a measurement. A game's later request wins over a game's start, as everywhere.
+            m_limiter.SetLimit(requests.limitHz);
+        } else {
+            SUPERSONIC_LOG_INFO("SupersonicApp") << "--max-fps " << m_options.maxFps << " holds: the game's request for a limit of "
+                                                 << requests.limitHz << " Hz is ignored for this run." << std::endl;
+        }
+    }
+}
+
+void SupersonicApp::reportPresentChange() {
+    if (!m_swapchain || !m_windowControl || m_swapchain->BuildCount() == m_reportedPresentBuilds) return;
+    m_reportedPresentBuilds = m_swapchain->BuildCount();
+    const std::string& mode = m_swapchain->PresentModeName();
+    m_windowControl->ReportPresent(mode, m_swapchain->PresentModesOffered());
+    // Whether the DISPLAY paces the loop, which is all this is about: a limit's own sleep is not a display pace (it is subtracted
+    // from what the controller sees, FrameLimiter::WorkSeconds).
+    if (m_dynamicResolution) m_dynamicResolution->SetLoopPaced(mode == "Fifo" || mode == "FifoRelaxed");
 }
 
 void SupersonicApp::writeScreenshot(const std::string& path) {

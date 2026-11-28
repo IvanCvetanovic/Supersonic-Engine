@@ -92,6 +92,40 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### The present mode and the frame limit, part two (the wiring): `--present`, `--max-fps`, a request that rebuilds the swapchain once, and a limiter at the end of the frame    S9, this commit    28 November 2026
+Level:      Behaviour (opt-in: a game or a flag that asks for nothing gets what it always got; a --frames run that had a limit prints one more line), Compile (none beyond part one).
+Changed:    `SupersonicApp` now acts on part one. THE START: the swapchain is built with the command line's `--present` (else `GameManifest::presentPreference`, else Auto), so a game that starts Vsync pays no
+            rebuild at its first frame; the limit starts as `--max-fps` (else `GameManifest::frameRateLimit`, else none; an out-of-range manifest value is no limit and a warning). THE RUN: every frame, after the
+            window's own requests and before events are polled, the app takes the second latch and hands it on: a changed preference is a rebuild by the path a resize takes at the top of the next `DrawFrame` (the
+            device waits idle, and the frame it happens in is NOT drawn), and a request equal to what is in force costs nothing, so a settings row may call `SetPresentPreference` every frame; the mode built, and
+            every mode the surface offers, are read back through `WindowControl::PresentModeInForce()` and `PresentModesOffered()` and reported again whenever the swapchain is rebuilt, and DynamicResolution is told
+            whether the display now paces the loop. `--present a,b` (needs `--frames` of 6 or more) makes ONE switch from a to b through that same call, at the first frame at or after a third of the run on
+            which no capture is owed and that is not the half-way frame (where the deferred-destruction self-check runs), so a `--screenshot-every` run still writes every file it owes. THE LIMITER: after
+            `DrawFrame`, at the END of the iteration and never inside a tick, a limited run sleeps with the platform's precise sleep to a calibrated guard before the frame's deadline and spins the rest, on the same
+            clock the deadlines are on, so a frame can end a clock read late and never early; the time it slept is taken off the delta DynamicResolution is fed (`FrameLimiter::WorkSeconds`; with no limit that is the delta
+            itself), so a player's 30 fps cap is not read as a GPU that cannot hold 58. The simulation is NOT changed: it still gets the full real elapsed time, clamped at 0.10 s as always, and runs the ticks it owes;
+            a limit changes how many frames are drawn per second and so how many ticks the accumulator runs per frame, never what a tick computes, and nothing it computes enters the state hash, a replay or a
+            picture. UNDER `--fixed-step` a limit a game asks for (the manifest's or `SetFrameRateLimit`) is ignored with one log line, so a capture or a replay does not slow to real time; only a command line's
+            `--max-fps` limits there. A command line's `--max-fps` also holds against a game's later request for another number (one log line). The one new line of output: a --frames run that had a limit prints
+            `Frame limit 60 Hz: 601 frames in 10.096 s from the first frame to the last, mean 16.826 ms, calibration 0.32 ms, spinning no` (N frames in at least (N-1)/L seconds: the first frame waits for nothing); the
+            calibration, which the first limited frame runs (eight 1 ms sleeps, 10 to 130 ms once), is logged, and a machine whose sleeps are too coarse for the interval is held by a spin and says so once.
+Affects:    Penumbra (clone d4725ea) and Magic Portals (clone a010145). Neither sets `presentPreference`, `frameRateLimit`, `--present` or `--max-fps` (part one's searches), so both run Auto with no limit and
+            nothing in either changes: the loop reads no clock and sleeps never while no limit is set. Penumbra's `game/PenumbraLayer.cpp` calls `WindowControl` setters every frame in places (`SetCursorVisible`):
+            none of those is present or limit, and a present request would be harmless there for the reason above. Magic Portals' `test_mp_routes` `--display` pump runs the app's own loop copy and not
+            `SupersonicApp::Run` (it never reaches the limiter), and neither game's desktop build enables DynamicResolution on a --frames run. Both forward flags to `LaunchOptions::Parse`, so `--present` and
+            `--max-fps` work in both with no change. Neither game parses the `Rendered N frame(s)` line or prints through the new one.
+To do:      Nothing. A game that wants a VSync row calls `WindowControl::SetPresentPreference(PresentPreference::Vsync)` (the original games ran vsynced: Penumbra `docs/spec/30-ethanon-runtime.md:166`), reads
+            `PresentModesOffered()` to grey out what the surface lacks, and a frame-limit row calls `SetFrameRateLimit`. A game that sets a limit on Android or iOS must run it there first: it sleeps the platform's
+            main thread, and nothing here has run on either. A game that alternates two preferences every frame would rebuild every frame and see nothing drawn: do not.
+Fallout:    None: no replay, hash, tick count or format moves with the defaults (the replay round trip on `MainScene` and on `TimeStutter` reproduces its own recording and the pinned checkpoints, unmoved). Penumbra's `test_pn_render_hud` and `test_pn_render_input` and Magic Portals' `test_mp_desktop` and `test_mp_routes` were NOT run (the touched seams are `WindowControl` and
+            `LaunchOptions`, which they use).
+Migrator:   none
+Switch:     `--present auto` and `--max-fps 0`, or ask for nothing: that is the old behaviour. A game's limit can be set to 0 at any time.
+Verified:   Cloud (GCC 13.3, Release, WERROR, lavapipe under Xvfb, JOBS=2): the engine with `--hidden --fixed-step --frames 60 --present auto,vsync` exits 0 with exactly one extra `Swapchain recreated` line and the
+            switch at frame 20; with `--screenshot-every 5` the switch moves to frame 21 and all 13 files are written; `--hidden --window 320x180 --frames 31 --max-fps 15` reports a span of 2.000 s (30 intervals); at
+            601 frames `--max-fps 30` took 20.141 s (mean 33.569 ms), `--max-fps 60` 10.096 s (16.826 ms) and `--max-fps 144` 7.169 s (11.948 ms: this shared 4-CPU box draws a frame in about 12 ms under lavapipe, so 144 Hz is
+            not reachable here and only the lower bound, 4.167 s, is meaningful). Not run: MSVC, a real swapchain, both laptops' modes and tearing, validation layers on these runs, both games' suites. The commands, with the
+            result expected before each, are in `docs/planning/2026-11-28-s9-local-handoff.md`.
 ### The present mode and the frame limit, part one (the API underneath): a present preference on the swapchain, a second latch on `WindowControl`, two manifest fields, two flags, `FrameLimiter` and `PreciseSleep`    S9, this commit    28 November 2026
 Level:      Compile (additive: new members and files, one new defaulted constructor argument, two appended fields), Behaviour (one added log line; two lines unchanged). Nothing a game draws, ticks, hashes or
             records moves, and nothing is applied yet: the commit after this one (the wiring in `SupersonicApp`) is what makes the flags and the requests act, and has its own entry.
