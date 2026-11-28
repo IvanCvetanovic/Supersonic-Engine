@@ -871,6 +871,10 @@ void SupersonicApp::settleWindowForSwapchain() {
 #endif
 }
 
+SupersonicApp::JobSystemLifetime::~JobSystemLifetime() {
+    JobSystem::Shutdown();
+}
+
 SupersonicApp::~SupersonicApp() {
     // First, and before the registry is destroyed: a layer holding entity
     // handles can still use them in OnDetach, and one detached afterwards

@@ -90,6 +90,30 @@ written for the game that was on the other line: a game on `main` (Penumbra) rea
 cover, not the merge commit, because a commit cannot name its own hash; the follow-up commit that records
 the pin move and the verification moves them under that hash (rule 5).
 
+### A start that fails after the job system came up exits instead of hanging    the commit after the merge of the two lines    28 November 2026
+Level:      Behaviour
+Changed:    `SupersonicApp`'s constructor starts the job system's workers and its destructor stops them, and a
+            constructor that throws never runs its destructor. A start that failed after that point (a shader that
+            will not open, no GPU the engine accepts, a refused swapchain) left the workers waiting, and the process
+            then hung at exit in the pool's own destructor instead of returning its error (on glibc it blocks for
+            ever; on Windows the still-joinable threads ended the process with `0xC0000409`). A member of the app
+            now stops the workers however the constructor ends. The exit code is 1 and the error is printed, as the
+            code in `main` and in both games always meant.
+Affects:    Both games: Penumbra (`game/main.cpp:982,996`) and Magic Portals (`game/main.cpp:181-190`, "18 of 18 runs
+            of the constructor-throw probe") each call `JobSystem::Shutdown()` in their own catch for exactly this
+            reason. Their workaround is now redundant and harmless: `Shutdown` is idempotent and returns at once
+            when the pool is not running.
+To do:      Nothing. Optional: drop the two workarounds and their comments, as a commit of the game's own.
+Fallout:    None expected. A run that starts is unchanged. A run that fails to start now ends; a game test that
+            relied on a failed start never ending would be the only thing that notices, and neither game has one
+            that was found.
+Migrator:   none
+Switch:     none
+Verified:   Cloud (GCC 13.3, lavapipe under Xvfb): the engine run from an empty directory hung (a 90 second timeout
+            killed it) before the change and exits 1 with `BloomPass could not open shader` after it;
+            `tools/verify-failed-start.sh` fails on the unfixed engine and passes on the fixed one. Games' suites:
+            not run.
+
 ### The friction line joins main    a2f4873..1fc77be (1700e93 e709342 6167229 21e14b6 6048936 5d3fa31 1fc77be)    20 and 27 November 2026
 Level:      Behaviour, Compile, Build
 Changed:    Physics, every scene with rigid bodies, no switch: contact friction acts along two tangent axes

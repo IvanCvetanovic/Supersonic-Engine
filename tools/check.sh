@@ -411,6 +411,8 @@ check_frames() {
     build_release_tree
     have_a_display || return 0
     bash tools/verify-frames.sh --exe "$BUILD_ROOT/release/SupersonicEngine"
+    # And a start that cannot succeed must exit with its error, not hang: it needs the same display.
+    bash tools/verify-failed-start.sh --exe "$BUILD_ROOT/release/SupersonicEngine"
 }
 
 check_device() {
