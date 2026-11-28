@@ -21,6 +21,10 @@ int g_pendingCharacterCount = 0;
 // Whether the first poll, which makes GLFW look for game controllers, has happened.
 bool g_gamepadScanned = false;
 
+// What went down since the last Poll, and whether Poll reports it (InputPolling.hpp).
+PressLatch g_presses;
+bool g_keepShortPresses = false;
+
 // What was last handed to GLFW. Compared rather than set every frame:
 // glfwSetInputMode is not free, and under GLFW_CURSOR_DISABLED re-setting the
 // same mode is not documented as a no-op on every platform.
@@ -141,6 +145,21 @@ void InputPolling::AccumulateCharacter(unsigned int codepoint) {
     g_pendingCharacters[g_pendingCharacterCount++] = codepoint;
 }
 
+void InputPolling::SetKeepShortPresses(bool keep) {
+    // What was recorded while nothing was reading it belongs to a frame that has
+    // gone.
+    if (keep && !g_keepShortPresses) g_presses.Clear();
+    g_keepShortPresses = keep;
+}
+
+void InputPolling::AccumulateKeyPress(int key) {
+    g_presses.PressKey(key);
+}
+
+void InputPolling::AccumulateMouseButtonPress(int button) {
+    g_presses.PressMouseButton(button);
+}
+
 void InputPolling::InstallCallbacks(Window& window) {
     GLFWwindow* native = window.GetNativeWindow();
     if (!native) return;
@@ -157,8 +176,19 @@ void InputPolling::InstallCallbacks(Window& window) {
     const auto previousScroll = glfwSetScrollCallback(native, [](GLFWwindow*, double, double y) {
         InputPolling::AccumulateScroll(static_cast<float>(y));
     });
+    // Keys and buttons are polled; these only remember what went down, for the
+    // press that is up again before the poll. GLFW's sticky modes would remember
+    // it too, and would also report every release one poll late - and ImGui's
+    // backend asks glfwGetKey for the modifiers inside its own callbacks, which
+    // would spend a sticky modifier key before Poll saw it.
+    const auto previousKey = glfwSetKeyCallback(native, [](GLFWwindow*, int key, int, int action, int) {
+        if (action == GLFW_PRESS) InputPolling::AccumulateKeyPress(key);
+    });
+    const auto previousButton = glfwSetMouseButtonCallback(native, [](GLFWwindow*, int button, int action, int) {
+        if (action == GLFW_PRESS) InputPolling::AccumulateMouseButtonPress(button);
+    });
 
-    if (previousChar || previousScroll) {
+    if (previousChar || previousScroll || previousKey || previousButton) {
         SUPERSONIC_LOG_ERROR("Input")
             << "Input callbacks were installed after something else claimed them; "
                "that something else will stop receiving events. InstallCallbacks "
@@ -186,6 +216,10 @@ void InputPolling::Poll(Window& window) {
     for (int button = 0; button < MouseButton::Count; ++button) {
         state.mouseButtons[button] = glfwGetMouseButton(native, button) == GLFW_PRESS;
     }
+
+    // Before the mouse contact is made from the button below, so that a click
+    // too short for the poll is a contact too.
+    g_presses.Drain(state, g_keepShortPresses);
 
     double x = 0.0;
     double y = 0.0;

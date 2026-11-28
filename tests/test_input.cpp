@@ -1050,6 +1050,87 @@ static void testAHiddenRunIgnoresThePointerAndThePadItIsHanded() {
     reset();
 }
 
+static void testAPressThatCameAndWentBetweenTwoSnapshotsIsOneFrameDown() {
+    // What the desktop poll misses in a long frame, and records while a frame-rate cap is applied.
+    reset();
+    Input::BindActionKey("Jump", Key::Space);
+    Input::BindActionMouseButton("Fire", MouseButton::Left);
+    frame(RawInputState{});
+
+    PressLatch latch;
+    latch.PressKey(Key::Space);
+    latch.PressMouseButton(MouseButton::Left);
+
+    // Both were up again by the poll, which saw nothing but a key still held.
+    RawInputState polled = withKey(Key::W);
+    latch.AddTo(polled);
+    latch.Clear();
+    CHECK(polled.keys[Key::W] && polled.keys[Key::Space] && polled.mouseButtons[MouseButton::Left]);
+    // The click is a contact too, made from the button after the record is added.
+    Input::SynthesiseMouseContact(polled);
+    CHECK_EQ(polled.contactCount, 1);
+
+    frame(polled);
+    CHECK(Input::WasPressed("Jump"));
+    CHECK(Input::WasPressed("Fire"));
+
+    // The next snapshot is the devices alone: released, once, the frame after.
+    RawInputState next = withKey(Key::W);
+    latch.AddTo(next);
+    CHECK_MSG(!next.keys[Key::Space] && !next.mouseButtons[MouseButton::Left], "a cleared record adds nothing");
+    frame(next);
+    CHECK(Input::WasReleased("Jump") && !Input::IsDown("Jump"));
+    CHECK(Input::WasReleased("Fire") && !Input::IsDown("Fire"));
+
+    // A tick that comes later still gets the press, as any press.
+    Input::BeginTickInput();
+    CHECK(Input::TickWasPressed("Jump"));
+
+    // GLFW's "unknown key" is -1; nothing outside the ranges is written anywhere.
+    PressLatch odd;
+    odd.PressKey(-1);
+    odd.PressKey(Key::Last + 1);
+    odd.PressMouseButton(-1);
+    odd.PressMouseButton(MouseButton::Count);
+    RawInputState nothing{};
+    odd.AddTo(nothing);
+    bool any = false;
+    for (const bool down : nothing.keys) any = any || down;
+    for (const bool down : nothing.mouseButtons) any = any || down;
+    CHECK(!any);
+
+    // The ends of both ranges are in them.
+    odd.PressKey(0);
+    odd.PressKey(Key::Last);
+    odd.PressMouseButton(MouseButton::Count - 1);
+    odd.AddTo(nothing);
+    CHECK(nothing.keys[0] && nothing.keys[Key::Last] && nothing.mouseButtons[MouseButton::Count - 1]);
+
+    // The poll's own step, with a cap and without: wanted, the record reaches the
+    // snapshot before it is emptied...
+    PressLatch drained;
+    drained.PressKey(Key::Space);
+    RawInputState capped{};
+    drained.Drain(capped, true);
+    CHECK(capped.keys[Key::Space]);
+    RawInputState after{};
+    drained.Drain(after, true);
+    CHECK_MSG(!after.keys[Key::Space], "once only");
+
+    // ...and not wanted, the snapshot is the devices alone and the record is
+    // emptied all the same, so an old press cannot turn up when a cap arrives.
+    drained.PressKey(Key::Space);
+    drained.PressMouseButton(MouseButton::Left);
+    RawInputState uncapped{};
+    drained.Drain(uncapped, false);
+    CHECK(!uncapped.keys[Key::Space] && !uncapped.mouseButtons[MouseButton::Left]);
+    RawInputState later{};
+    drained.Drain(later, true);
+    CHECK(!later.keys[Key::Space] && !later.mouseButtons[MouseButton::Left]);
+
+    reset();
+}
+
 static void runTests() {
     testTheWheelIsHandedToOneTickLikeAPress();
     testAWheelTurnedWhileNothingTicksIsDropped();
@@ -1100,6 +1181,7 @@ static void runTests() {
     testTheHostOwningThePointerMeansNoContacts();
 
     testAHiddenRunIgnoresThePointerAndThePadItIsHanded();
+    testAPressThatCameAndWentBetweenTwoSnapshotsIsOneFrameDown();
 }
 
 TEST_MAIN("test_input", 156)

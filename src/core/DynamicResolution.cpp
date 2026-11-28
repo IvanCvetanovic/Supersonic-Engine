@@ -48,7 +48,15 @@ float DynamicResolution::FloorFor(float fps) const {
     // "At the floor" with the controller's own 0.01 tolerance: a fall from 0.51 to a 0.50 floor is a step the 0.01 test below
     // swallows (in float it is 0.0099999905), and a scale held at 0.51 by that is at the floor for every purpose here.
     if (m_scale > m_config.minScale + 0.015f) return m_config.minScale;
-    if (fps < m_config.emergencyBelowFps) return m_config.emergencyScale;
+    // "Unplayably slow" is a speed of its own and stays what the game said, unless a cap brings the target so near it that the
+    // two could not be told apart: then it is kEmergencyCapShare of that target. Not lowered in proportion to the target
+    // (30 x 28.5 / 58 = 14.7 under a 30 cap): that left a GPU making 20 frames a second at the floor there, a third under its
+    // cap, where no cap and a 60 cap let it go on down. A cap that leaves the target alone leaves this alone.
+    float emergencyBelowFps = m_config.emergencyBelowFps;
+    if (EffectiveTargetFps() < m_config.targetFps) {
+        emergencyBelowFps = std::min(emergencyBelowFps, kEmergencyCapShare * EffectiveTargetFps());
+    }
+    if (fps < emergencyBelowFps) return m_config.emergencyScale;
     return std::min(m_scale, m_config.minScale);
 }
 
@@ -94,6 +102,18 @@ void DynamicResolution::Reconfigure(const DynamicResolutionConfig& config) {
     // had fallen below it, and the next windows judge it at the floor again.
     m_scale = Rounded(Clamp(m_scale, m_config.minScale, m_config.maxScale));
     // What was learned about the old configuration is not evidence about the new one.
+    ForgetWhatWasLearned();
+}
+
+void DynamicResolution::SetFrameCap(float fps) {
+    const float cap = fps > 0.0f ? fps : 0.0f;
+    if (cap == m_frameCap) return;
+    m_frameCap = cap;
+    // A step taken under one cap and judged under another would be judged against a speed the cap decided.
+    ForgetWhatWasLearned();
+}
+
+void DynamicResolution::ForgetWhatWasLearned() {
     m_samples.clear();
     m_windowSeconds = 0.0;
     m_calmSeconds = 0.0;
@@ -155,7 +175,8 @@ bool DynamicResolution::Observe(float frameSeconds) {
     m_samples.clear();
     m_windowSeconds = 0.0;
 
-    const bool shortfall = fps < m_config.targetFps * kShortfallTolerance;
+    const float target = EffectiveTargetFps();
+    const bool shortfall = fps < target * kShortfallTolerance;
     m_windowMedianMs = median * 1000.0f;
     m_windowMissed = shortfall;
 
@@ -167,8 +188,10 @@ bool DynamicResolution::Observe(float frameSeconds) {
     }
 
     // THE RELAXED RISE (E47), when it is on and the loop is not paced by the display: the way up opens at a fraction of the
-    // fall's own target instead of at 110 fps, on trial for a while after each rise.
-    const bool relaxed = m_config.relaxedRise && !m_loopPaced;
+    // fall's own target instead of at 110 fps, on trial for a while after each rise. A cap with no room above it for that
+    // paces the loop as a display does.
+    const bool capPaced = m_frameCap > 0.0f && m_frameCap <= m_config.targetFps * m_config.riseMargin;
+    const bool relaxed = m_config.relaxedRise && !m_loopPaced && !capPaced;
     if (relaxed) {
         if (m_riseHoldSeconds > 0.0) m_riseHoldSeconds = std::max(0.0, m_riseHoldSeconds - elapsed);
         if (m_riseOnTrial) {
@@ -184,7 +207,7 @@ bool DynamicResolution::Observe(float frameSeconds) {
             }
         }
     }
-    const float riseFps = relaxed ? std::min(m_config.headroomFps, m_config.targetFps * m_config.riseMargin)
+    const float riseFps = relaxed ? std::min(m_config.headroomFps, target * m_config.riseMargin)
                                   : m_config.headroomFps;
 
     float next = m_scale;
@@ -218,7 +241,7 @@ bool DynamicResolution::Observe(float frameSeconds) {
         if (shortfall) {
             m_calmSeconds = 0.0;
             if (m_holdSeconds <= 0.0) {
-                next = ScaleAfterShortfall(m_scale, fps, m_config.targetFps, FloorFor(fps));
+                next = ScaleAfterShortfall(m_scale, fps, target, FloorFor(fps));
                 stepDown = true;
             }
         } else if (fps >= riseFps) {
@@ -226,7 +249,7 @@ bool DynamicResolution::Observe(float frameSeconds) {
             // (A rise held back after one that did not hold keeps its calm: it goes the window the hold ends.)
             if (m_calmSeconds >= m_config.upAfterSeconds && !(relaxed && m_riseHoldSeconds > 0.0)) {
                 m_calmSeconds = 0.0;
-                next = ScaleAfterHeadroom(m_scale, fps, m_config.targetFps, m_config.maxScale);
+                next = ScaleAfterHeadroom(m_scale, fps, target, m_config.maxScale);
                 rose = true;
             }
         } else {

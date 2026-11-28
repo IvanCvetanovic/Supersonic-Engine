@@ -1,6 +1,7 @@
 #pragma once
 
 #include "core/Input.hpp"
+#include "platform/WindowBackend.hpp"
 
 namespace Supersonic {
 
@@ -44,6 +45,19 @@ public:
     // accumulate here, and are drained into the snapshot by the next Poll.
     static void AccumulateScroll(float delta);
     static void AccumulateCharacter(unsigned int codepoint);
+
+#if SUPERSONIC_WINDOW_GLFW
+    // Whether Poll also reports a key or button that went down since the last
+    // one and is up again, as down for that one snapshot (core/Input.hpp's
+    // PressLatch). Off, the default, a snapshot is the levels GLFW holds when
+    // it is taken. SupersonicApp turns it on while a frame-rate cap is applied.
+    // Desktop only: the phones' backends always report such a press.
+    static void SetKeepShortPresses(bool keep);
+
+    // From the key and button callbacks, drained or dropped by the next Poll.
+    static void AccumulateKeyPress(int key);
+    static void AccumulateMouseButtonPress(int button);
+#endif
 };
 
 } // namespace Supersonic

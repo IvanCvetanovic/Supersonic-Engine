@@ -51,6 +51,11 @@ std::string LaunchOptions::MissingCaptures(long long written) const {
            " capture(s) this run was asked for were not written; the log says why";
 }
 
+bool LaunchOptions::IsReproducibleRun() const {
+    return fixedDelta > 0.0f || maxFrames != 0 || !screenshotPath.empty() || !screenshotUiPath.empty() ||
+           screenshotEvery != 0 || !recordPath.empty() || !replayPath.empty();
+}
+
 std::string LaunchOptions::StampFrame(const std::string& pathText, long long frame) {
     // std::filesystem for the split rather than the last '.', which would take
     // "captures.v2/run" apart at the directory. replace_filename keeps the

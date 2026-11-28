@@ -18,6 +18,9 @@
 // square root of the speed ratio, with a margin), at most to half in one step; at the bottom it stops. Far above the target
 // for a long time, it rises, more slowly.
 //
+// UNDER A FRAME-RATE CAP (SetFrameCap) the target is the cap's, a little under it: a loop held to 30 draws 30 whatever the
+// GPU could do, and that is not a shortfall against 58.
+//
 // WHAT IT CANNOT SEE. It sees the length of a frame, not what the frame is waiting for. Two consequences, both handled the
 // cheap way:
 //   - A step down that does not pay for itself. A frame the CPU or the driver limits does not follow the pixel count, so a
@@ -31,6 +34,7 @@
 //     desktops offer, is unpaced.
 // Steps are rare on purpose: each one recreates the scene target, which costs a frame or two.
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <vector>
@@ -105,6 +109,19 @@ public:
     void SetLoopPaced(bool paced) { m_loopPaced = paced; }
     bool LoopPaced() const { return m_loopPaced; }
 
+    // The frame-rate cap the loop runs under (FrameRateControl.hpp), in frames a second; 0, the default, is none. With one:
+    // the target judged against is EffectiveTargetFps; where that is under targetFps, the emergency speed (emergencyBelowFps)
+    // is at most kEmergencyCapShare of it; and a cap that leaves no room for the relaxed rise (cap <= targetFps x riseMargin)
+    // turns that rise off, as a loop the display paces does - so under a cap below headroomFps too, a size once lost does not
+    // come back while the cap stands. A different cap forgets what was gathered and judged under the old one; the scale stays.
+    // Not part of the configuration: Reconfigure keeps it.
+    void SetFrameCap(float fps);
+    float FrameCap() const { return m_frameCap; }
+    // The speed the windows are judged against: targetFps, or kCapTargetShare of the cap where that is lower.
+    float EffectiveTargetFps() const {
+        return m_frameCap > 0.0f ? std::min(m_config.targetFps, kCapTargetShare * m_frameCap) : m_config.targetFps;
+    }
+
     float Scale() const { return m_scale; }
     // Whether the last change was a rise on room (not the taking back of a step down, which also enlarges the picture) (for
     // the log).
@@ -123,6 +140,13 @@ public:
     // A window is a shortfall only below this fraction of the target: a frame rate within 6% of it is on target, and stepping
     // again for the last few frames a second costs a resize for nothing.
     static constexpr float kShortfallTolerance = 0.94f;
+    // The most a capped loop is asked for, as a share of its cap: a capped frame measures a little over its period when a
+    // wait ends late or a display's refresh does not divide it, and that is the cap at work, not a slow GPU. A guess, not
+    // measured on a device.
+    static constexpr float kCapTargetShare = 0.95f;
+    // Under a cap that lowers the target, the emergency speed (emergencyBelowFps) is never more than this share of the lowered
+    // one: any nearer, and a loop a few frames short of its cap would give its floor up. A guess, not measured on a device.
+    static constexpr float kEmergencyCapShare = 0.75f;
     // A step down must bring at least this share of the speed-up the pixel count predicts, or it is taken back.
     static constexpr float kMinimumBenefit = 0.25f;
     // ... but a step that bought at least this much is kept, however large the prediction was: the prediction is quadratic,
@@ -170,6 +194,8 @@ public:
 
 private:
     void Mend();
+    // Drops the window being gathered, the judgement of the last step and both holds, and lets the next frames settle.
+    void ForgetWhatWasLearned();
     // The lowest scale there is: the emergency floor when the config has one, else minScale.
     float AbsoluteFloor() const { return m_config.emergencyScale > 0.0f ? m_config.emergencyScale : m_config.minScale; }
     // The floor a shortfall at `fps` may fall to from the current scale: minScale from above (a fall is measured at the
@@ -201,6 +227,7 @@ private:
     // rise; seconds since the last rise while it is still on trial; the hold after a rise that did not hold and the length of
     // the next one.
     bool m_loopPaced{false};
+    float m_frameCap{0.0f};   // SetFrameCap; 0 is none
     bool m_lastWasRise{false};
     bool m_riseOnTrial{false};
     double m_sinceRiseSeconds{0.0};

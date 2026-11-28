@@ -13,6 +13,7 @@
 #include "TestHarness.hpp"
 #include "core/DynamicResolution.hpp"
 #include "core/FramePerf.hpp"
+#include "core/FrameRateControl.hpp"
 #include "core/PerfOverlay.hpp"
 #include "core/Profiler.hpp"
 #include "core/RenderScaleControl.hpp"
@@ -24,7 +25,9 @@
 #include "renderer/SceneLimits.hpp"
 #include "platform/ExecutablePath.hpp"
 
+#include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <filesystem>
 #include <fstream>
 #include <functional>
@@ -1478,6 +1481,347 @@ static void testTheRenderScaleControlLatchesTheLastRequestAndDropsOneWithNothing
     CHECK(control.Mode() == RenderScaleMode::Automatic);
 }
 
+// Frames of `frameSeconds` each whatever the picture's size - what a loop held by a cap looks like to the controller - for
+// `seconds`. Reports the smallest scale seen, and the changes if asked.
+static float driveSteadyFrames(DynamicResolution& controller, double frameSeconds, double seconds, int* changes = nullptr) {
+    float lowest = controller.Scale();
+    for (double t = 0.0; t < seconds; t += frameSeconds) {
+        if (controller.Observe(static_cast<float>(frameSeconds)) && changes != nullptr) ++*changes;
+        lowest = std::min(lowest, controller.Scale());
+    }
+    return lowest;
+}
+
+static void testALoopHeldByACapIsNotAShortfall() {
+    DynamicResolutionConfig config;
+    config.enabled = true;
+
+    // Not told of the cap, the controller reads 30 frames a second as a GPU a long way under 58 and makes the picture smaller
+    // for nothing. This is what telling it prevents.
+    DynamicResolution untold(config);
+    int changes = 0;
+    CHECK(driveSteadyFrames(untold, 1.0 / 30.0, 120.0, &changes) < 0.9f);
+    CHECK(changes >= 1);
+
+    DynamicResolution told(config);
+    told.SetFrameCap(30.0f);
+    CHECK_NEAR(told.FrameCap(), 30.0f);
+    CHECK_NEAR(told.EffectiveTargetFps(), 28.5f);
+    changes = 0;
+    driveSteadyFrames(told, 1.0 / 30.0, 120.0, &changes);
+    // A capped frame that ends a little late is still the cap at work.
+    driveSteadyFrames(told, 1.0 / 29.0, 120.0, &changes);
+    CHECK_EQ(changes, 0);
+    CHECK_NEAR(told.Scale(), 1.0f);
+    CHECK(!told.WindowMissedTheTarget());
+
+    // A cap far above the game's own target leaves the target alone.
+    DynamicResolution far(config);
+    far.SetFrameCap(240.0f);
+    CHECK_NEAR(far.EffectiveTargetFps(), config.targetFps);
+}
+
+static void testUnderACapAPictureTheGpuCannotDrawInTimeStillShrinks() {
+    DynamicResolutionConfig config;
+    config.enabled = true;
+
+    // 50 ms at full size under a 30 cap: 20 frames a second, a real shortfall. The scale falls until the frame meets the
+    // cap's target - and no further, where a controller still after 58 would go on.
+    DynamicResolution slow(config);
+    slow.SetFrameCap(30.0f);
+    int changes = 0;
+    for (int i = 0; i < 3000; ++i) {
+        const float scale = slow.Scale();
+        if (slow.Observe(static_cast<float>(std::max(1.0 / 30.0, 0.05 * scale * scale)))) ++changes;
+    }
+    CHECK(changes >= 1 && changes <= 4);
+    CHECK_MSG(slow.Scale() > 0.7f && slow.Scale() < 0.9f, "to about 0.81, the largest size that keeps the cap");
+    CHECK(!slow.WindowMissedTheTarget());
+}
+
+static void testTheEmergencySpeedFollowsTheCap() {
+    DynamicResolutionConfig config;
+    config.enabled = true;
+    config.minScale = 0.5f;
+    config.startScale = 0.5f;
+    config.emergencyScale = 0.3f;
+    config.emergencyBelowFps = 30.0f;
+
+    // With no cap, 25 frames a second at the floor is under 30: the floor gives way.
+    DynamicResolution uncapped(config);
+    CHECK(driveSteadyFrames(uncapped, 1.0 / 25.0, 20.0) < 0.49f);
+
+    // Under a 30 cap 25 is a shortfall (under 26.8) and not an emergency (0.75 x 28.5 = 21.4): the floor holds.
+    DynamicResolution capped(config);
+    capped.SetFrameCap(30.0f);
+    CHECK_NEAR(driveSteadyFrames(capped, 1.0 / 25.0, 120.0), 0.5f);
+    CHECK(capped.WindowMissedTheTarget());
+
+    // 20 frames a second under the same cap is a third short of it, and an emergency: a pick of 30 must not run slower than a
+    // pick of 60 would.
+    DynamicResolution third(config);
+    third.SetFrameCap(30.0f);
+    CHECK(driveSteadyFrames(third, 1.0 / 20.0, 20.0) < 0.49f);
+
+    // Under a 60 cap the share is above the game's own 30, so the game's word stands: either side of it.
+    DynamicResolution sixtyUnder(config);
+    sixtyUnder.SetFrameCap(60.0f);
+    CHECK(driveSteadyFrames(sixtyUnder, 1.0 / 29.5, 20.0) < 0.49f);
+    DynamicResolution sixtyOver(config);
+    sixtyOver.SetFrameCap(60.0f);
+    CHECK_NEAR(driveSteadyFrames(sixtyOver, 1.0 / 30.5, 120.0), 0.5f);
+
+    // A cap that leaves the target alone leaves the emergency speed alone, even one set higher than the share of the target.
+    DynamicResolutionConfig modest = config;
+    modest.targetFps = 30.0f;
+    modest.emergencyBelowFps = 28.0f;
+    DynamicResolution farAbove(modest);
+    farAbove.SetFrameCap(240.0f);
+    CHECK(driveSteadyFrames(farAbove, 1.0 / 25.0, 20.0) < 0.49f);
+}
+
+static void testACapWithNoRoomAboveItStandsTheRelaxedRiseDown() {
+    DynamicResolutionConfig config;
+    config.enabled = true;
+    config.startScale = 0.3f;
+    config.relaxedRise = true;
+    config.riseMargin = 1.5f;   // the way up opens at 87 frames a second
+
+    // Frames a hair over that line: with no cap they raise the scale...
+    DynamicResolution free(config);
+    driveSteadyFrames(free, 1.0 / 88.0, 60.0);
+    CHECK(free.Scale() > 0.31f);
+
+    // ...and under a cap of 85, which leaves no room to show, the same frames are the cap's jitter and raise nothing.
+    DynamicResolution capped(config);
+    capped.SetFrameCap(85.0f);
+    driveSteadyFrames(capped, 1.0 / 88.0, 60.0);
+    CHECK_NEAR(capped.Scale(), 0.3f);
+    CHECK_MSG(!capped.LoopPaced(), "the display's pacing is a separate word");
+
+    // A cap with room above the line keeps the rise.
+    DynamicResolution roomy(config);
+    roomy.SetFrameCap(120.0f);
+    driveSteadyFrames(roomy, 1.0 / 100.0, 60.0);
+    CHECK(roomy.Scale() > 0.31f);
+}
+
+static void testWithNoCapTheControllerDecidesAsItAlwaysDid() {
+    DynamicResolutionConfig config;
+    config.enabled = true;
+    config.startScale = 0.8f;
+    config.minScale = 0.5f;
+    config.relaxedRise = true;
+    config.emergencyScale = 0.3f;
+    config.emergencyBelowFps = 30.0f;
+
+    DynamicResolution plain(config);
+    DynamicResolution zero(config);
+    DynamicResolution negative(config);
+    DynamicResolution nonsense(config);
+    zero.SetFrameCap(0.0f);
+    negative.SetFrameCap(-30.0f);
+    nonsense.SetFrameCap(std::nanf(""));
+    // A cap far above the target is a change, so it forgets and settles as any new configuration does; after that it decides
+    // as one given the same configuration at the same moment.
+    DynamicResolution settled(config);
+    DynamicResolution farAbove(config);
+    settled.Reconfigure(config);
+    farAbove.SetFrameCap(1000.0f);
+
+    // Heavy in pixels, then light, then limited by something a smaller picture does not cure, then unplayably slow, over and
+    // over, with a hitch now and then: every rule the controller has gets a turn.
+    int changes = 0;
+    int differences = 0;
+    for (int i = 0; i < 40000; ++i) {
+        const double scale = plain.Scale();
+        const int phase = (i / 2500) % 4;
+        double frame = phase == 0   ? 0.004 + 0.060 * scale * scale
+                       : phase == 1 ? 0.002 + 0.006 * scale * scale
+                       : phase == 2 ? 0.025
+                                    : 0.220 * scale * scale;
+        if (i % 977 == 0) frame = 2.0;
+        const bool changed = plain.Observe(static_cast<float>(frame));
+        if (changed) ++changes;
+        for (DynamicResolution* other : {&zero, &negative, &nonsense}) {
+            if (other->Observe(static_cast<float>(frame)) != changed || other->Scale() != plain.Scale()) ++differences;
+        }
+    }
+    CHECK_MSG(changes >= 10, "the run exercised the controller: " + std::to_string(changes) + " changes");
+    CHECK_EQ(differences, 0);
+
+    // The second pair, over the same kind of run, each driven by its own frames.
+    int farChanges = 0;
+    int farDifferences = 0;
+    for (int i = 0; i < 40000; ++i) {
+        const double scale = settled.Scale();
+        const int phase = (i / 2500) % 4;
+        double frame = phase == 0   ? 0.004 + 0.060 * scale * scale
+                       : phase == 1 ? 0.002 + 0.006 * scale * scale
+                       : phase == 2 ? 0.025
+                                    : 0.220 * scale * scale;
+        if (i % 977 == 0) frame = 2.0;
+        const bool changed = settled.Observe(static_cast<float>(frame));
+        if (changed) ++farChanges;
+        if (farAbove.Observe(static_cast<float>(frame)) != changed || farAbove.Scale() != settled.Scale()) ++farDifferences;
+    }
+    CHECK(farChanges >= 10);
+    CHECK_EQ(farDifferences, 0);
+
+    // All of the above compares this controller with itself, so a rule that changed for every run would pass it. These are
+    // numbers instead, either side of each line with no cap. The shortfall: 94% of 58 is 54.5.
+    DynamicResolution shortOfIt(config);
+    CHECK(driveSteadyFrames(shortOfIt, 1.0 / 54.0, 20.0) < 0.79f);
+    DynamicResolution onTarget(config);
+    int onTargetChanges = 0;
+    driveSteadyFrames(onTarget, 1.0 / 55.0, 120.0, &onTargetChanges);
+    CHECK_EQ(onTargetChanges, 0);
+
+    // The relaxed rise: it opens at 58 x 1.25 = 72.5.
+    DynamicResolution room(config);
+    driveSteadyFrames(room, 1.0 / 74.0, 60.0);
+    CHECK(room.Scale() > 0.81f);
+    DynamicResolution noRoom(config);
+    driveSteadyFrames(noRoom, 1.0 / 71.0, 60.0);
+    CHECK_NEAR(noRoom.Scale(), 0.8f);
+
+    // The emergency speed: the game's own 30, from the floor.
+    DynamicResolutionConfig atTheFloor = config;
+    atTheFloor.startScale = 0.5f;
+    DynamicResolution under(atTheFloor);
+    CHECK(driveSteadyFrames(under, 1.0 / 29.5, 20.0) < 0.49f);
+    DynamicResolution over(atTheFloor);
+    CHECK_NEAR(driveSteadyFrames(over, 1.0 / 30.5, 120.0), 0.5f);
+}
+
+static void testADifferentCapForgetsTheStepBeingJudged() {
+    DynamicResolutionConfig config;
+    config.enabled = true;
+    DynamicResolution controller(config);
+
+    // A step down, not yet judged.
+    for (int i = 0; i < 500 && !controller.Observe(1.0f / 20.0f); ++i) {
+    }
+    const float stepped = controller.Scale();
+    CHECK(stepped < 1.0f);
+
+    // A cap arrives and the frames stay slow. Judged against the speed before it, the step would be taken back as one that
+    // did not pay; forgotten, the next window is a shortfall like any other and steps on down.
+    controller.SetFrameCap(30.0f);
+    for (int i = 0; i < 500 && !controller.Observe(1.0f / 20.0f); ++i) {
+    }
+    CHECK(!controller.LastChangeWasARevert());
+    CHECK(controller.Scale() < stepped);
+
+    // The cap is no part of the configuration: a new one keeps it.
+    controller.Reconfigure(config);
+    CHECK_NEAR(controller.FrameCap(), 30.0f);
+
+    // The same cap said again every frame forgets nothing, or no window would ever fill.
+    DynamicResolution repeated(config);
+    bool changed = false;
+    for (int i = 0; i < 500 && !changed; ++i) {
+        repeated.SetFrameCap(30.0f);
+        changed = repeated.Observe(1.0f / 20.0f);
+    }
+    CHECK(changed);
+}
+
+static void testTheFrameRateControlLatchesTheLastRequestAndDropsOneWithNothingToAsk() {
+    FrameRateControl control;
+    int fps = -1;
+    CHECK_MSG(!control.Available() && control.AppliedCap() == 0 && control.RequestedCap() == 0, "no cap before anything asks");
+    CHECK(control.PresentModeName().empty() && !control.PresentPaced());
+
+    // A request the engine will not apply (a capture, a --hidden run) is dropped, not kept for later.
+    control.RequestCap(30);
+    CHECK(!control.TakeRequest(&fps));
+    control.Publish(false, 0, "Fifo");
+    CHECK(!control.TakeRequest(&fps));
+    control.Publish(true, 0, "Fifo");
+    CHECK(!control.TakeRequest(&fps));
+    CHECK_EQ(control.RequestedCap(), 30);
+    CHECK(control.Available() && control.PresentPaced());
+
+    // The last request before the frame wins; taking it clears it; the applied cap is what the engine says, not what was asked.
+    control.RequestCap(60);
+    control.RequestCap(90);
+    CHECK(control.TakeRequest(&fps));
+    CHECK_EQ(fps, 90);
+    CHECK(!control.TakeRequest(&fps));
+    CHECK_EQ(control.AppliedCap(), 0);
+    control.Publish(true, 90, "Mailbox");
+    CHECK_EQ(control.AppliedCap(), 90);
+    CHECK(control.PresentModeName() == "Mailbox" && !control.PresentPaced());
+
+    // Less than nothing is no cap, which is a request like any other.
+    control.RequestCap(-5);
+    CHECK(control.TakeRequest(&fps));
+    CHECK_EQ(fps, 0);
+    CHECK_EQ(control.RequestedCap(), 0);
+
+    CHECK(FrameRateControl::IsDisplayPaced("Fifo") && FrameRateControl::IsDisplayPaced("FifoRelaxed"));
+    CHECK(!FrameRateControl::IsDisplayPaced("Mailbox") && !FrameRateControl::IsDisplayPaced("Immediate") &&
+          !FrameRateControl::IsDisplayPaced(""));
+}
+
+// The step the loop takes each frame, with the run's own flags and the pacer it waits by.
+static void testTheFrameStepCapsAPlayedRunAndNeverOneThatIsMeasuredOrHidden() {
+    const LaunchOptions played;
+    FrameRateControl control;
+    FramePacer pacer;
+    // The engine's start, before any layer attaches: nothing asked, nothing changed, and a game is told it may ask.
+    CHECK(!control.Step(played, pacer, "Fifo"));
+    CHECK(control.Available() && control.AppliedCap() == 0 && control.PresentPaced());
+    CHECK_EQ(pacer.Cap(), 0);
+
+    control.RequestCap(5);
+    CHECK(control.Step(played, pacer, "Fifo"));
+    CHECK_EQ(pacer.Cap(), FramePacer::kLowestCapFps);
+    CHECK_EQ(control.AppliedCap(), FramePacer::kLowestCapFps);
+
+    // A frame with nothing asked keeps the cap and the schedule, and follows the swapchain's present mode.
+    CHECK(pacer.SecondsToWait(1.0) == 0.0);
+    CHECK(!control.Step(played, pacer, "Mailbox"));
+    CHECK_EQ(pacer.Cap(), FramePacer::kLowestCapFps);
+    CHECK(control.PresentModeName() == "Mailbox");
+    CHECK(pacer.SecondsToWait(1.001) > 0.0);
+
+    // The cap in force asked again is no change; taking it off is one.
+    control.RequestCap(FramePacer::kLowestCapFps);
+    CHECK(!control.Step(played, pacer, "Mailbox"));
+    control.RequestCap(0);
+    CHECK(control.Step(played, pacer, "Mailbox"));
+    CHECK_EQ(pacer.Cap(), 0);
+    CHECK_EQ(control.AppliedCap(), 0);
+
+    // A run that must reproduce, whichever flag makes it so, and a hidden one: never a cap and never a wait, however often
+    // the game asks - before the first step too.
+    std::vector<LaunchOptions> refusedRuns(7);
+    refusedRuns[0].maxFrames = 10;
+    refusedRuns[1].fixedDelta = 1.0f / 60.0f;
+    refusedRuns[2].screenshotPath = "a.png";
+    refusedRuns[3].screenshotUiPath = "a.png";
+    refusedRuns[4].recordPath = "a.replay";
+    refusedRuns[5].replayPath = "a.replay";
+    refusedRuns[6].hidden = true;
+    for (const LaunchOptions& run : refusedRuns) {
+        FrameRateControl refused;
+        FramePacer still;
+        refused.RequestCap(30);
+        for (int frame = 0; frame < 3; ++frame) {
+            CHECK(!refused.Step(run, still, "Fifo"));
+            CHECK(!refused.Available());
+            // Refused a cap, and still told what its present mode is.
+            CHECK(refused.PresentModeName() == "Fifo" && refused.PresentPaced());
+            CHECK_EQ(still.Cap(), 0);
+            CHECK_EQ(refused.AppliedCap(), 0);
+            CHECK(still.SecondsToWait(1.0 + 0.001 * frame) == 0.0);
+            refused.RequestCap(30);
+        }
+    }
+}
+
 // Frames at a steady `milliseconds`, each with the given wait and game parts, until `seconds` have passed.
 static void feedFrames(FramePerfWindow& window, double seconds, float milliseconds, float waitMs, float gameMs) {
     FramePerfSample sample;
@@ -2136,6 +2480,14 @@ static void runTests() {
     testAPinnedSizeHoldsWhateverTheGpuDoes();
     testTheDeclaredConfigIsWorkedOutForEachWindowHeight();
     testTheRenderScaleControlLatchesTheLastRequestAndDropsOneWithNothingToAsk();
+    testALoopHeldByACapIsNotAShortfall();
+    testUnderACapAPictureTheGpuCannotDrawInTimeStillShrinks();
+    testTheEmergencySpeedFollowsTheCap();
+    testACapWithNoRoomAboveItStandsTheRelaxedRiseDown();
+    testWithNoCapTheControllerDecidesAsItAlwaysDid();
+    testADifferentCapForgetsTheStepBeingJudged();
+    testTheFrameRateControlLatchesTheLastRequestAndDropsOneWithNothingToAsk();
+    testTheFrameStepCapsAPlayedRunAndNeverOneThatIsMeasuredOrHidden();
     testFramePerfSummarisesAWindowOfFrames();
     testPerfVerdictSaysWhereTheFrameWaited();
     testThePerfOverlayKeepsAReportOfEachSizeMeasured();

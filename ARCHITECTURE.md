@@ -2571,6 +2571,72 @@ monitor reports the switched one, so `DesktopMode()` still names the way back.
 `ChooseFullscreenMode`, pure, both refuses a request when it is made and picks
 the mode when it is applied, so the two cannot disagree.
 
+**Capping the frame rate.** The loop drew as fast as the swapchain let it - the
+display's refresh under FIFO, as fast as the machine can under Mailbox - and a
+game's options screen had nothing to say about it. `FrameRateControl` is
+published as `FrameRateControl*` the same way, before any layer is attached:
+`RequestCap(fps)` (0 for none), `Available()`, `AppliedCap()`,
+`PresentModeName()` and `PresentPaced()`. It is opt-in: a run no game asked a
+cap of reads no extra clock, waits for nothing and keeps its present mode,
+input snapshot and controller as they were. The one thing every desktop run now
+has that it did not is two GLFW callbacks, for keys and mouse buttons, which
+write a record nothing reads without a cap: they have to be installed before
+ImGui's backend, so they cannot wait for the first request. A cap is never
+applied where `LaunchOptions::AllowsFrameCap` says no: a run that must
+reproduce (`--frames`, `--fixed-step`, a screenshot, a recording, a replay) and
+a `--hidden` one. `FrameRateControl::Step`, the loop's one call, reads that
+itself, so `test_gameruntime` holds it with no window.
+
+`SupersonicApp::Run` takes the request and waits **at the top of the frame,
+after the exit test and before the window requests and `PollEvents`**, so the
+input a frame acts on is read after its wait and not a wait ago, and the frame
+delta includes the wait: the tick is untouched, a capped frame simply runs more
+of them. The schedule is `FramePacer`'s, pure: each start is the one before
+plus 1/cap, a late wake comes out of the next wait, and a frame more than a
+period late starts the schedule again rather than repaying it as a burst. A cap
+under 15 is raised to 15, because the loop throws simulation time away past
+five ticks or 0.1 s in one frame. That number is for a 60 Hz tick and the
+engine does not raise it for a faster one: a game that ticks at 120 asks for 30
+or more, and under 24 it would run slow. The wait is
+`platform/PreciseWait.hpp`: an ordinary sleep on Windows ends on the 15.6 ms
+system tick, so it uses the high-resolution waitable timer and spins about the
+last millisecond (without that timer, before Windows 10 1803, or if it fails,
+`Sleep` a tick short and yield, which for a wait under about 17 ms is yielding
+through all of it with a core busy); macOS and Linux sleep and spin the last
+0.2 ms; a phone only sleeps. Those margins are guesses.
+
+Two things a cap would otherwise break. **Short presses:** the desktop snapshot
+is the levels at the poll, so a press and release inside one long frame was no
+press. While a cap is applied the poll adds what the key and button callbacks
+recorded since the last one (`PressLatch`), down for that one frame, which the
+phones' backends always did. GLFW's sticky modes were not used: they report
+every release one poll late, and ImGui's backend spends a sticky modifier key
+before the poll reads it. Gamepad buttons are still only polled. **Dynamic
+resolution:** a loop held to 30 reads as a GPU far under 58, so the controller
+is told the cap (`SetFrameCap`) and judges against the lower of its target and
+0.95 of the cap. Where that lowers the target, the emergency speed is at most
+0.75 of the lowered one (a guess): lowering it in proportion would have left a
+phone making 20 fps under a 30 cap at its comfortable floor, which no cap and a
+60 cap let it leave. Between about 21 and 27 fps at the floor a 30 cap still
+keeps the floor and runs under its cap. The relaxed rise is stood down where the
+cap leaves no room for it, so under a cap that is also below the ordinary rise's
+speed (`headroomFps`, 110) a size once lost does not come back while the cap
+stands. A change of cap starts the controller again from where a launch does
+(the picture's size steps back to the start size), unless a fixed size is held.
+The perf readout and log say `Fifo, cap 30`; their parts do not add up to a
+capped frame.
+
+**Checked by hand**, because no suite opens a window: after a change to the
+loop's cap code or to the polling layer, a game that asks `RequestCap(30)` is
+logged as `Frame rate: capped at 30 fps`, its readout says `cap 30` and about
+30 fps, a tap shorter than a frame still acts, `RequestCap(0)` brings the old
+rate back, and a cap the GPU can meet leaves dynamic resolution at its start
+size.
+
+It is a ceiling and nothing else: no present mode changes, so no cap goes above
+what FIFO allows, a cap that does not divide the refresh rate is presented
+unevenly, and the display's own rate is `SetPreferredRefreshRate`'s business.
+
 Still fused: the scene target lives in `EditorLayer`, and the scene pipeline is
 built against its render pass. A game needs that target too — it is the HDR and
 bloom chain — so this is misplaced ownership rather than a missing feature.

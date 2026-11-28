@@ -213,6 +213,16 @@ struct LaunchOptions {
     // for this run's.
     std::string MissingCaptures(long long written) const;
 
+    // Whether this run was asked to come out the same on any machine: a fixed
+    // step, a frame count, a screenshot, a recording or a replay. What follows
+    // the machine's speed is off in one - dynamic resolution chooses no size.
+    bool IsReproducibleRun() const;
+
+    // Whether a game's frame-rate cap (core/FrameRateControl.hpp) is applied.
+    // Never in a reproducible run, which is measured and compared and must not
+    // sit out time, and never in a --hidden one, which nobody is watching.
+    bool AllowsFrameCap() const { return !IsReproducibleRun() && !hidden; }
+
     static LaunchOptions Parse(int argc, const char* const* argv);
     static const char* Usage();
 };

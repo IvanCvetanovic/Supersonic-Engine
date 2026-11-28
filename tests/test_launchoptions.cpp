@@ -693,7 +693,30 @@ static void testHiddenWithoutAFrameCountWarns() {
               "naming the flag that would end it");
 }
 
+static void testWhichRunsAreCappedAndWhichMustReproduce() {
+    // A game's frame-rate cap is applied to a run a person plays...
+    CHECK(!parse({}).IsReproducibleRun() && parse({}).AllowsFrameCap());
+    CHECK(parse({"--window", "1280x720", "--windowed"}).AllowsFrameCap());
+    CHECK(parse({"--fullscreen"}).AllowsFrameCap());
+    CHECK(parse({"--scene", "a.scene"}).AllowsFrameCap());
+
+    // ...never to one that is measured or compared, whichever of the flags makes it so...
+    const auto reproducible = [](const LaunchOptions& o) { return o.ok && o.IsReproducibleRun() && !o.AllowsFrameCap(); };
+    CHECK(reproducible(parse({"--frames", "10"})));
+    CHECK(reproducible(parse({"--fixed-step"})));
+    CHECK(reproducible(parse({"--screenshot", "a.png"})));
+    CHECK(reproducible(parse({"--screenshot-ui", "a.png"})));
+    CHECK(reproducible(parse({"--screenshot", "a.png", "--screenshot-every", "30"})));
+    CHECK(reproducible(parse({"--record", "a.replay"})));
+    CHECK(reproducible(parse({"--replay", "a.replay"})));
+
+    // ...nor to one nobody is watching, which need not reproduce.
+    const auto hidden = parse({"--hidden"});
+    CHECK(hidden.ok && !hidden.IsReproducibleRun() && !hidden.AllowsFrameCap());
+}
+
 static void runTests() {
+    testWhichRunsAreCappedAndWhichMustReproduce();
     testRecordAndReplayTakePaths();
     testRecordingAReplayIsRefused();
     testAReplayCanBePinnedAndFramed();

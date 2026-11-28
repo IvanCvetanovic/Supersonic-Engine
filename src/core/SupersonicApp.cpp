@@ -352,11 +352,7 @@ SupersonicApp::SupersonicApp(const LaunchOptions& options, const GameManifest* m
     // applies to a capture as well.
     float startScale = 1.0f;
     const bool fixedScale = m_manifest.dynamicResolution.minScale >= m_manifest.dynamicResolution.maxScale;
-    const bool reproducibleRun = m_options.fixedDelta > 0.0f || m_options.maxFrames != 0 ||
-                                 !m_options.screenshotPath.empty() || !m_options.screenshotUiPath.empty() ||
-                                 m_options.screenshotEvery != 0 || !m_options.recordPath.empty() ||
-                                 !m_options.replayPath.empty();
-    if (m_manifest.dynamicResolution.enabled && (fixedScale || !reproducibleRun)) {
+    if (m_manifest.dynamicResolution.enabled && (fixedScale || !m_options.IsReproducibleRun())) {
         DynamicResolutionConfig resolution = m_manifest.dynamicResolution;
         const double windowPixels = static_cast<double>(m_swapchain->GetExtent().width) * m_swapchain->GetExtent().height;
         if (resolution.startMaxPixels > 0 && windowPixels > resolution.startMaxPixels) {
@@ -370,7 +366,7 @@ SupersonicApp::SupersonicApp(const LaunchOptions& options, const GameManifest* m
         m_dynamicResolution = std::make_unique<DynamicResolution>(resolution);
         // E47: a loop the display paces cannot show room, so the relaxed rise (opt-in) is for the unpaced ones.
         const std::string& presentMode = m_swapchain->PresentModeName();
-        m_dynamicResolution->SetLoopPaced(presentMode == "Fifo" || presentMode == "FifoRelaxed");
+        m_dynamicResolution->SetLoopPaced(FrameRateControl::IsDisplayPaced(presentMode));
         m_resolutionConfig = resolution;
         startScale = m_dynamicResolution->Scale();
         m_controllerStartScale = startScale;
@@ -382,6 +378,8 @@ SupersonicApp::SupersonicApp(const LaunchOptions& options, const GameManifest* m
                                              << ").";
     }
     m_renderScaleControl.Publish(m_dynamicResolution != nullptr, startScale);
+    // Said before any layer is attached, so a game's saved pick can be asked for as it starts.
+    m_frameRateControl.Step(m_options, m_framePacer, m_swapchain->PresentModeName());
     if (m_manifest.perfOverlay || m_manifest.perfLogSeconds > 0.0f) {
         PerfOverlay::Settings perf;
         perf.overlay = m_manifest.perfOverlay;
@@ -522,6 +520,9 @@ SupersonicApp::SupersonicApp(const LaunchOptions& options, const GameManifest* m
 
     // And the size of the scene target, for a game's options screen (RenderScaleControl.hpp).
     m_registry.ctx().insert_or_assign<RenderScaleControl*>(&m_renderScaleControl);
+
+    // And how many frames a second to draw at most, the same way (FrameRateControl.hpp).
+    m_registry.ctx().insert_or_assign<FrameRateControl*>(&m_frameRateControl);
 
     // The two registries a game has to reach, and only those two.
     //
@@ -868,6 +869,7 @@ SupersonicApp::~SupersonicApp() {
     // to, both of which go below.
     m_registry.ctx().erase<WindowControl*>();
     m_registry.ctx().erase<RenderScaleControl*>();
+    m_registry.ctx().erase<FrameRateControl*>();
 
     // Order matters: the editor frees an ImGui descriptor set, which must
     // happen before ImGui_ImplVulkan_Shutdown runs in ~VulkanRenderer.
@@ -1170,8 +1172,14 @@ void SupersonicApp::RefreshPerfEnvironment() {
     env.scale = m_dynamicResolution ? m_dynamicResolution->Scale()
                                     : (window.width > 0 ? static_cast<float>(env.sceneWidth) / static_cast<float>(window.width) : 1.0f);
     // Strings are assigned only when they changed: this runs every frame, and on a phone an allocation a frame is a cost
-    // the readout should not add to what it measures.
-    if (env.presentMode != m_swapchain->PresentModeName()) env.presentMode = m_swapchain->PresentModeName();
+    // the readout should not add to what it measures. A frame-rate cap is said with the present mode, because the frame
+    // times beside it are the cap's and not the machine's.
+    if (m_perfPresentMode != m_swapchain->PresentModeName() || m_perfCap != m_framePacer.Cap()) {
+        m_perfPresentMode = m_swapchain->PresentModeName();
+        m_perfCap = m_framePacer.Cap();
+        env.presentMode = m_perfPresentMode;
+        if (m_perfCap > 0) env.presentMode += ", cap " + std::to_string(m_perfCap);
+    }
     if (env.scene != m_sceneManager.CurrentPath()) env.scene = m_sceneManager.CurrentPath();
     env.hasController = m_dynamicResolution != nullptr;
     env.atFloorMissed = m_dynamicResolution && m_dynamicResolution->AtTheFloor() && m_dynamicResolution->WindowMissedTheTarget();
@@ -1186,6 +1194,41 @@ void SupersonicApp::RefreshPerfEnvironment() {
     env.focused = input.focused;
     env.resumed = input.resumed;
 #endif
+}
+
+void SupersonicApp::restartDynamicResolution() {
+    m_resolutionConfig = DynamicResolution::ForWindow(m_declaredResolution, m_swapchain->GetExtent().height);
+    const bool paced = m_dynamicResolution->LoopPaced();
+    m_dynamicResolution = std::make_unique<DynamicResolution>(m_resolutionConfig);
+    m_dynamicResolution->SetLoopPaced(paced);
+    m_dynamicResolution->SetFrameCap(static_cast<float>(m_framePacer.Cap()));
+}
+
+void SupersonicApp::applyFrameRateRequest() {
+    // Every frame, asked or not: the present mode can change with a new swapchain.
+    if (!m_frameRateControl.Step(m_options, m_framePacer, m_swapchain->PresentModeName())) return;
+    const int cap = m_framePacer.Cap();
+
+#if SUPERSONIC_WINDOW_GLFW
+    // Longer frames lose more of the presses that fall between two polls.
+    InputPolling::SetKeepShortPresses(cap > 0);
+#endif
+
+    // The controller is told, or it would read a loop held under its target as a GPU that cannot keep up. And started again,
+    // because the size it came to under the old cap was an answer to another question - unless the picture is held at a
+    // fixed size, which a cap does not move.
+    if (m_dynamicResolution) {
+        if (m_scalePinned) {
+            m_dynamicResolution->SetFrameCap(static_cast<float>(cap));
+        } else {
+            restartDynamicResolution();
+            m_editorLayer->SetRenderScale(m_dynamicResolution->Scale());
+        }
+    }
+
+    SUPERSONIC_LOG_INFO("SupersonicApp")
+        << "Frame rate: " << (cap > 0 ? "capped at " + std::to_string(cap) + " fps" : std::string("no cap"))
+        << " (asked by the game).";
 }
 
 void SupersonicApp::Run() {
@@ -1481,6 +1524,23 @@ void SupersonicApp::Run() {
             }
         }
 
+        // THE FRAME-RATE CAP, and the one wait the loop makes of its own
+        // (FrameRateControl.hpp). Here - after the exit test, before the
+        // window requests and the poll - because everything the frame acts on
+        // is read below: the events and the input are what they are AFTER the
+        // wait, not what they were a wait ago, and the frame delta measured
+        // further down includes it. With no cap, which is every run no game
+        // asked one of, this reads no clock and waits for nothing.
+        applyFrameRateRequest();
+        if (m_framePacer.Cap() > 0) {
+#if SUPERSONIC_WINDOW_GLFW
+            const double beforeWait = glfwGetTime();
+#else
+            const double beforeWait = m_window->GetTime();
+#endif
+            m_preciseWait.Wait(m_framePacer.SecondsToWait(beforeWait));
+        }
+
         // What a game asked of the window last frame - fullscreen, a size -
         // applied here and never where it was asked for, which was inside a
         // tick with the frame half-built around it.
@@ -1673,10 +1733,7 @@ void SupersonicApp::Run() {
                     } else {
                         // Back to the controller's own choice, from where a launch starts and not from the size that was held: a
                         // small held picture on a loop the display paces would never be lifted (a rise needs 110 fps there).
-                        m_resolutionConfig = DynamicResolution::ForWindow(m_declaredResolution, m_swapchain->GetExtent().height);
-                        const bool paced = m_dynamicResolution->LoopPaced();
-                        m_dynamicResolution = std::make_unique<DynamicResolution>(m_resolutionConfig);
-                        m_dynamicResolution->SetLoopPaced(paced);
+                        restartDynamicResolution();
                         m_scalePinned = false;
                         m_pinnedFraction = 0.0f;
                     }

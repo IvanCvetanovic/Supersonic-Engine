@@ -7,6 +7,8 @@
 #include <entt/entt.hpp>
 
 #include "core/DynamicResolution.hpp"
+#include "core/FramePacer.hpp"
+#include "core/FrameRateControl.hpp"
 #include "core/PerfOverlay.hpp"
 #include "core/RenderScaleControl.hpp"
 #include "core/WorldShapes.hpp"
@@ -14,6 +16,7 @@
 
 #include "platform/Window.hpp"
 #include "platform/NativeWindowControl.hpp"
+#include "platform/PreciseWait.hpp"
 #include "renderer/VulkanContext.hpp"
 #include "renderer/VulkanDevice.hpp"
 #include "renderer/VulkanSwapchain.hpp"
@@ -104,6 +107,16 @@ private:
     // Write the recording out, or report whether the replay reproduced.
     void finishRecording();
 
+    // Takes what a game asked of the frame rate (FrameRateControl.hpp), if it
+    // asked, and puts it into force: the pacer, the short presses the input
+    // poll keeps, and the dynamic-resolution controller's target.
+    void applyFrameRateRequest();
+
+    // A new dynamic-resolution controller on the game's configuration for the
+    // window as it is: from where a launch starts, with nothing learned. Only
+    // when there is one already.
+    void restartDynamicResolution();
+
     // Read the frame just presented back and write it as a PNG. One function
     // for --screenshot and --screenshot-every: on the last frame both read the
     // same presented image, through this function, in the same loop iteration,
@@ -174,12 +187,22 @@ private:
     bool m_scalePinned{false};
     float m_pinnedFraction{0.0f};   // the share of the start size a request pinned the picture at; 0 where the overlay pinned it
 
+    // The frame-rate cap: what a game asks (published into the registry context as FrameRateControl*), when the next frame
+    // may start under it, and the wait until then. With no request the pacer has no cap, the loop never waits and the wait
+    // creates nothing.
+    FrameRateControl m_frameRateControl;
+    FramePacer m_framePacer;
+    PreciseWait m_preciseWait;
+
     // The readout and log of how the frames run (PerfOverlay.hpp); null unless the manifest asks. The ticks the last
     // iteration ran, because the loop reads the previous iteration's profiler zones at the top of the next.
     std::unique_ptr<PerfOverlay> m_perf;
     int m_perfTicks{0};
     // What the overlay needs to know about where the numbers are taken: the strings once, the numbers each frame.
     PerfOverlay::Environment m_perfEnv;
+    // The present mode and the cap m_perfEnv's string was last built from.
+    std::string m_perfPresentMode;
+    int m_perfCap{0};
     void RefreshPerfEnvironment();
 
     // Real output device. Degrades to a documented no-op where no backend is

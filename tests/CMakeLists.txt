@@ -77,6 +77,7 @@ add_engine_test(test_screenoverlay)
 # Pixels in memory: a swapchain readback packed into the PNG's byte order.
 add_engine_test(test_imagepixels)
 add_engine_test(test_gameruntime)
+add_engine_test(test_framepacer)
 add_engine_test(test_packaging)
 add_engine_test(test_userdata)
 add_engine_test(test_mixer)

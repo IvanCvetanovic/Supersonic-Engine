@@ -150,6 +150,49 @@ struct RawInputState {
     int contactCount{0};
 };
 
+// KEYS AND BUTTONS THAT WENT DOWN BETWEEN TWO SNAPSHOTS.
+//
+// A snapshot holds the levels at the moment it is taken, so a press and release
+// that both land between two of them - a touchpad tap in a long frame - is no
+// press at all. A frame-rate cap makes the frames long on purpose
+// (FrameRateControl.hpp). The polling layer's callbacks record what went down
+// here, and while a cap is applied it is added to the snapshot: down for that one
+// frame, up in the next, which is what the phones' backends do with their events.
+//
+// A record of presses only, so a release is seen when it happens: nothing is
+// held a frame longer than the device held it.
+struct PressLatch {
+    bool keys[Key::Last + 1]{};
+    bool mouseButtons[MouseButton::Count]{};
+
+    // A code outside the range is ignored: GLFW reports a key it has no name for
+    // as -1.
+    void PressKey(int key) {
+        if (key >= 0 && key <= Key::Last) keys[key] = true;
+    }
+    void PressMouseButton(int button) {
+        if (button >= 0 && button < MouseButton::Count) mouseButtons[button] = true;
+    }
+
+    // Marks down in `state` whatever was recorded; takes nothing away from it.
+    void AddTo(RawInputState& state) const {
+        for (int key = 0; key <= Key::Last; ++key) state.keys[key] = state.keys[key] || keys[key];
+        for (int button = 0; button < MouseButton::Count; ++button) {
+            state.mouseButtons[button] = state.mouseButtons[button] || mouseButtons[button];
+        }
+    }
+    void Clear() { *this = PressLatch{}; }
+
+    // The end of one poll: the record is added to the snapshot if it is wanted,
+    // and emptied either way, being of the time since the last poll and no
+    // longer. Here rather than in the poll, so that the order - added, then
+    // emptied - is one a suite can hold.
+    void Drain(RawInputState& state, bool add) {
+        if (add) AddTo(state);
+        Clear();
+    }
+};
+
 // What a contact is doing, which only a pair of frames can say.
 enum class ContactPhase {
     // Down this frame and not last. Its delta is zero - there is nothing to
