@@ -569,6 +569,15 @@ absence is ever a skip - no display, no Vulkan loader or driver, no GPU the engi
 accepts. A device that is there and that the engine then fails to set up is a failure,
 so a change that breaks device creation cannot hide as "Skipped".
 
+A device suite answers to four environment variables, read in one place
+(`tests/DeviceFixture.hpp`): `SUPERSONIC_REQUIRE_DEVICE`, `SUPERSONIC_REQUIRE_VALIDATION`
+(a failure unless the validation layers loaded, because a Release tree builds without
+them and its "zero validation errors" is then vacuous), `SUPERSONIC_TEST_VULKAN_1_0` (an
+instance made for Vulkan 1.0) and `SUPERSONIC_TEST_COMPACT_SCENE` (the compact scene set),
+each of the last two asserted to have taken effect. `tools/check.sh validation` runs the
+device suites and a rendered scene in a tree with the layers on and shows them loaded,
+and runs a control that must fail ([AGENTS.md](AGENTS.md)).
+
 ctest also lists one test that is not an executable and not in the table below:
 `test_reporttext`, the Android crash report's wording, which is Java. It compiles
 `ReportText.java` and `tests/java/ReportTextTest.java` with a JDK's `javac`
@@ -665,7 +674,7 @@ verified by a screenshot of geometry it never touched.
 | `test_log` | The engine log: bounded with a count of what it dropped (oldest first), a file sink that is flushed per line, and four threads logging at once losing nothing that was kept |
 | `test_platform` | What a desktop window answers about a screen it does not have: zero safe-area insets, every frame |
 | `test_worldshapes` | The world-space shape buffer's tessellation and accumulation; the pixels need a device and are not covered here |
-| `test_device` | The renderer's device-facing code on a real Vulkan device (a GPU, or lavapipe under Xvfb; Skipped, exit 77, without one): texture uploads read back from the GPU, the mip chain, a replace that must keep its size and slot, a mesh replace that keeps its id, a host-visible mesh (`MeshResidency::HostVisible`) uploaded and replaced without one queue drain, into fresh buffers whose mapping holds the bytes, with the old ones queued for the deferred destroy (and the default path's four drains as the negative control), the pipeline cache saved and reloaded, the deferred-destroy queue freeing in order, and the screen overlay's pipeline built with the full scene set and with the compact one on this device, each answering the choice it was asked |
+| `test_device` | The renderer's device-facing code on a real Vulkan device (a GPU, or lavapipe under Xvfb; Skipped, exit 77, without one): texture uploads read back from the GPU, the mip chain, a replace that must keep its size and slot, a mesh replace that keeps its id, a host-visible mesh (`MeshResidency::HostVisible`) uploaded and replaced without one queue drain, into fresh buffers whose mapping holds the bytes, with the old ones queued for the deferred destroy (and the default path's four drains as the negative control), the pipeline cache saved and reloaded, the deferred-destroy queue freeing in order, and the screen overlay's pipeline built with the full scene set and with the compact one on this device, each answering the choice it was asked. Run three ways by `tools/check.sh validation` (the default, an instance made for Vulkan 1.0, the compact scene set), each asserted to have taken effect, with the check that the settings' own test can tell one that did not |
 
 Every suite is a regression test for a bug that actually happened. The header
 comment on each one says which.

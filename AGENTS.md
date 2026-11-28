@@ -359,6 +359,7 @@ tools/check.sh asan           # ASan + UBSan + LSan over every suite
 tools/check.sh --help         # all of them: tsan, tidy, options, all
 tools/check.sh frames         # a scene rendered twice: the same picture, and a later frame differs; and a start that cannot succeed exits with its error (tools/verify-failed-start.sh)
 tools/check.sh device         # the suites that need a Vulkan device (ctest -L device)
+tools/check.sh validation     # the same, and a rendered scene, with the validation layers PROVEN on
 tools/install-hooks.sh        # run docs + shaders before every push (tools/git-hooks/pre-push)
 ```
 
@@ -371,6 +372,45 @@ code CI itself runs, not a copy of it. Build trees go under `build-check/`
 The replay round trip below is its `replay` step, outside the default set: it
 needs a Vulkan device and somewhere to open a window, and is the slowest step by
 far on a software device.
+
+#### `validation`: the layers on, proven loaded, and a control that must fail
+
+`frames` and `device` build a Release tree, and a Release tree leaves
+`SUPERSONIC_ENABLE_VALIDATION` at `AUTO`, which is Debug only. "Validation clean"
+said by either is therefore vacuous: the run is clean because nothing was looking,
+and its exit code is the same. The `validation` step is the one that looks. It
+builds a second Release tree (`build-check/validation`, only the engine and the
+suites labelled `device`) with `-DSUPERSONIC_ENABLE_VALIDATION=ON` and runs, under
+`xvfb-run` when there is no display:
+
+1. `ctest -L device` three times with `SUPERSONIC_REQUIRE_DEVICE=1
+   SUPERSONIC_REQUIRE_VALIDATION=1`: the plain device, then
+   `SUPERSONIC_TEST_VULKAN_1_0=1` (an instance made for Vulkan 1.0, as
+   `--vulkan-1-0` makes it) and `SUPERSONIC_TEST_COMPACT_SCENE=1` (the device
+   chooses the compact scene set, as `--compact-scene` does). Each setting is
+   asserted to have taken effect, and `SUPERSONIC_REQUIRE_VALIDATION` makes a suite
+   FAIL unless the layers loaded (`tests/DeviceFixture.hpp`). Every device suite
+   answers to all four variables, and prints `validation: active, N error(s)
+   reported` or `validation: not active (this check is vacuous)` at its end.
+2. `tools/verify-frames.sh --require-validation` against the validation tree's
+   engine, plain and with `--engine-arg --compact-scene`: it fails unless every run
+   printed `[Engine] Clean exit with validation active.`, the line `src/main.cpp`
+   prints only when the layers loaded. `--engine-arg` is repeatable and passes one
+   argument to every engine run.
+3. **The controls**, which are the point: the same `test_device` from the `AUTO`
+   Release tree with `SUPERSONIC_REQUIRE_VALIDATION=1` must FAIL saying the layers
+   did not load, and `verify-frames.sh --require-validation` against that tree's
+   engine must fail too. A control that passes is reported as broken, and one that
+   fails for another reason as inconclusive: a gate that cannot fail is the failure
+   this repository has shipped before.
+
+It never skips. With nowhere to open a window, or with `VK_LAYER_KHRONOS_validation`
+not installed, it says `NOT CHECKED` and fails: this step exists to make a claim, and
+a run that could not make it must not read like one that did. Set
+`VK_LAYER_VALIDATE_SYNC=1` for synchronization validation as well; every run inherits
+it. Each card that adds a device suite or a rendered check adds one invocation to this
+step, and it is in `all`; the pre-push hook does not run it (it needs the second tree),
+so run it before pushing a change to the renderer.
 
 ### Checking the determinism claim before a push
 

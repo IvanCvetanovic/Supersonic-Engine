@@ -12,7 +12,7 @@ One row per plan item. Update the Status, Commit and Notes columns in the same c
 | S4 | Native seam and script API breadth (plugin ABI) | 0 | cloud | 3-4.5 | yes | X2 | not started |  |  |
 | S22a | Debug-draw emission of colliders, joints and contacts | 0 | mixed | 2.7-3.5 | additive | E0, F8, F13 | not started |  |  |
 | S28 | Performance guardrails: speed suite, GPU pass timers, capture labels, physics statistics | 0 | mixed | 3.8-6.5 | additive | E0, F8 | not started |  |  |
-| F8 | GPU-pass test harness | 0 | cloud | 1.8-3.2 | additive | E0 | not started |  |  |
+| F8 | GPU-pass test harness | 0 | cloud | 1.8-3.2 | additive | E0 | in progress | step 0b (this commit) | Step 0b landed on lane/b: `tools/check.sh validation` passes on GCC 13.3 and lavapipe with the layers proven loaded and both controls failing as they must; `test_device` runs three ways (default, Vulkan 1.0, compact) with the settings asserted. The rest of F8 (readers, FrameHarness, test_gpupass, ReadRgba, SetSceneReadable) is next. |
 | F13 | Fixture suite: scenes that exercise what AllPasses and MainScene do not, with md5 baselines | 0 | cloud | 1.6-2.6 | no | E0, F8 | not started |  |  |
 | S9 | Window, cursor confinement, present mode and frame limiter | 0 | both-laptops | 2.2-3.9 | yes | E0 | not started |  |  |
 | F3 | Trusted shader build path | 0 | pc | 2.4-4.1 | additive | E0 | not started |  |  |
