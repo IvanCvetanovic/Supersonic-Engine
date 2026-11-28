@@ -267,8 +267,19 @@ static void testTheMutatorsKeepGroupsSortedUniqueAndNonEmpty() {
     registry.destroy(gone);
     EntityLookup::AddToGroup(registry, gone, "g");
     EntityLookup::AddToGroup(registry, entt::null, "g");
+    EntityLookup::RemoveFromGroup(registry, gone, "g");
+    EntityLookup::RemoveFromGroup(registry, entt::null, "g");
     CHECK(!EntityLookup::InGroup(registry, gone, "g"));
     CHECK(!EntityLookup::InGroup(registry, entt::null, "g"));
+    // InGroup has a guard of its own, so the two checks above would pass even if AddToGroup had made a
+    // GroupsComponent for a handle that is not there: in a build without EnTT's assertions that is an
+    // entry for a dead entity in the pool, which the next view over groups walks. Count what is held.
+    size_t held = 0;
+    for (const entt::entity holder : registry.view<GroupsComponent>()) {
+        (void)holder;
+        ++held;
+    }
+    CHECK_MSG(held == 0, "a dead or null handle was given no GroupsComponent: the pool holds nothing");
 }
 
 static void testGroupsRoundTripSortedAndUniqueThroughSaveAndUndo() {

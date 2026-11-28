@@ -2697,23 +2697,34 @@ display string, and the only event source was the per-entity contact list).
   scripts can share one; a key over the whole record has no tie that can be seen, and the price
   is that emission order is not preserved (put a counter in `value[0]`). **Only inside a tick:**
   `Emit` is legal between `BeginTick` and `EndTick`; from `OnUpdate` or the UI pass, which run
-  once per frame, it is refused, counted (`Dropped`) and logged once per frame, because an event
-  emitted there would be delivered on a tick that depends on the frame rate. A source that lives
-  in the frame (audio finished, a UI value changed, an animation event) latches per tick and
-  emits from the tick, as `UIInput` latches clicks. The queue is bounded at 4096 events a tick
-  (the rest dropped newest-first, counted, logged once per tick); it holds raw stable ids and
-  never the ABI's tokens, which carry the scene generation, and converts only in `at`.
+  once per frame, it is refused, counted (`Dropped`) and logged once per tick boundary (the
+  "already logged" flag is re-armed by `BeginTick`, so a frame that ran no tick adds no second
+  line), because an event emitted there would be delivered on a tick that depends on the frame
+  rate. A source that lives in the frame (audio finished, a UI value changed, an animation
+  event) latches per tick and emits from the tick, as `UIInput` latches clicks. The queue is
+  bounded at 4096 events a tick (the rest dropped newest-first, counted, logged once per tick;
+  which of an author's own events are kept past the bound follows the order they were emitted
+  in, which is the one hazard of reaching it, but a script's queued destroys emit their
+  `ENTITY_DESTROYED` in id order, so the engine's share does not follow script order); it holds
+  raw stable ids and never the ABI's tokens, which carry the scene generation, and converts only
+  in `at`.
 - *Where the two calls sit.* `SupersonicApp` calls `EventQueue::BeginTick` once per tick
   immediately AFTER `stepRecording` (the checkpoint hash, which must see what the last tick
   emitted still pending, and the recorded or replayed input) and before physics, and
   `EndTick` after `ScriptEngine::ApplyPendingCommands`, the last thing in a tick that can emit
   (a script's queued destroy emits `ENTITY_DESTROYED`, naming an entity that is gone by the time
   it is read; a native `registry.destroy()` and `registry.clear()` emit nothing). No suite can
-  construct `SupersonicApp`, so the placement is reviewed against the tick's order and shown by
-  `tools/verify-replay.sh --scene assets/scenes/SignalDemo.scene`, which records and replays
-  a real plugin emitting and listening and catches a corrupted checkpoint; with either call
-  removed, or `BeginTick` moved above `stepRecording`, a replay of a correct recording
-  diverges (docs/planning/2026-11-28-s6-local-handoff.md has the numbers).
+  construct `SupersonicApp`, so the placement is reviewed against the tick's order, and
+  `tools/verify-replay.sh --scene assets/scenes/SignalDemo.scene` shows part of it: it records
+  and replays a real plugin emitting and listening, and catches a corrupted checkpoint. Replaying
+  the correct recording with `BeginTick` removed, or moved above `stepRecording`, diverges at tick
+  60; with `EndTick` moved above `ApplyPendingCommands` it diverges at tick 120; **with `EndTick`
+  removed it does not diverge, and nothing else here catches that, so `EndTick`'s placement is a
+  review item** (docs/planning/2026-11-28-s6-local-handoff.md has the numbers). The replay does
+  not hold the delivery ORDER of events, nor a delivery one tick late: its four checkpoints
+  (ticks 0, 60, 120, 180) fall where a shift of one tick leaves the listeners' tallies the same,
+  and its listeners' tallies do not depend on the order two events arrive in; `test_events` holds
+  both, on the functions.
 - *What is hashed.* The events emitted in the last tick and not yet delivered (`Pending`), folded
   commutatively (one mixed value per event, summed, with the count) so emission order is not
   state, and only when there are any; each entity's sorted group names. A synthesized

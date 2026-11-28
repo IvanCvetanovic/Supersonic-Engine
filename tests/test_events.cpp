@@ -50,6 +50,8 @@
 #include <algorithm>
 #include <cstdint>
 #include <cstring>
+#include <fstream>
+#include <iterator>
 #include <memory>
 #include <string>
 #include <tuple>
@@ -192,6 +194,12 @@ void destroyTarget(SupersonicScriptContext* ctx) {
     ctx->world->destroyEntity(ctx->world->opaque, g_targetToken);
 }
 
+// Destroys every token in g_destroyList, in the list's order: the queue order of a destroy-heavy script.
+std::vector<SupersonicEntity> g_destroyList;
+void destroyMany(SupersonicScriptContext* ctx) {
+    for (const SupersonicEntity token : g_destroyList) ctx->world->destroyEntity(ctx->world->opaque, token);
+}
+
 void registerProbes() {
     auto& scripts = ScriptRegistry::Get();
     scripts.Register("EvDoorOpened", &emitDoorOpened, ScriptRegistry::Origin::Plugin);
@@ -200,6 +208,7 @@ void registerProbes() {
     scripts.Register("EvEmitC", &emitC, ScriptRegistry::Origin::Plugin);
     scripts.Register("EvPoller", &poller, ScriptRegistry::Origin::Plugin);
     scripts.Register("EvDestroyTarget", &destroyTarget, ScriptRegistry::Origin::Plugin);
+    scripts.Register("EvDestroyMany", &destroyMany, ScriptRegistry::Origin::Plugin);
 }
 void forgetProbes() { ScriptRegistry::Get().UnregisterPluginScripts(); }
 
@@ -385,7 +394,7 @@ static void testEmitOutsideATickIsRefusedAndCounted() {
     CHECK_EQ(EventQueue::Pending(registry).size(), size_t{1});
     layers.Update(registry, 1.0f / 60.0f);
     CHECK_EQ(EventQueue::Dropped(registry), uint64_t{8});
-    CHECK_MSG(logged("EventQueue", "outside a tick") == 2, "one line per frame, not one per call: two lines for six refusals in two frames");
+    CHECK_MSG(logged("EventQueue", "outside a tick") == 2, "one line per tick boundary, not one per call: the refusals of a frame that ran no tick add none");
 
     // And through the ABI, from a script that runs outside the tick loop.
     registerProbes();
@@ -531,6 +540,26 @@ static void testASceneReplacementClearsTheQueueAndTheFirstTickSeesSceneLoaded() 
     CHECK_MSG(sceneLoadedCount(EventQueue::Current(registry)) == 0 && EventQueue::Current(registry).size() == 1,
               "and announces nothing");
     EventQueue::EndTick(registry);
+
+    // 5. A replacement made INSIDE a tick, by a layer that loads a scene from OnFixedUpdate: what this tick
+    // was delivered is about the world that is gone, and the layers and scripts that run after the load
+    // must not read it. Clear forgets current as well as pending.
+    EventQueue::BeginTick(registry);
+    CHECK(EventQueue::Emit(registry, make(SUPERSONIC_EVENT_USER, 1, 8, 0)));
+    EventQueue::EndTick(registry);
+    EventQueue::BeginTick(registry);
+    CHECK(EventQueue::Emit(registry, make(SUPERSONIC_EVENT_USER, 1, 9, 0)));
+    CHECK_MSG(EventQueue::Current(registry).size() == 1 && EventQueue::Pending(registry).size() == 1,
+              "mid-tick: one event delivered to this tick and one emitted by it");
+    CHECK(SceneSerializer::DeserializeFromString(registry, snapshot).ok);
+    CHECK_MSG(EventQueue::Current(registry).empty(), "a replacement inside a tick empties what the tick was delivered");
+    CHECK_MSG(EventQueue::Pending(registry).empty(), "and what it emitted");
+    CHECK_MSG(EventQueue::InTick(registry), "the tick is still running: only the events are forgotten");
+    EventQueue::EndTick(registry);
+    EventQueue::BeginTick(registry);
+    CHECK_MSG(EventQueue::Current(registry).size() == 1 && sceneLoadedCount(EventQueue::Current(registry)) == 1,
+              "and the next tick is told, with nothing from the world before it");
+    EventQueue::EndTick(registry);
 }
 
 static void testPendingEventsAreInTheHashAndAnEmptyQueueIsNot() {
@@ -608,11 +637,15 @@ static void testPendingEventsAreInTheHashAndAnEmptyQueueIsNot() {
     const auto twice = world();
     emit(*twice, {a, a});
     CHECK_MSG(StateHash::Compute(*twice) != withA, "a duplicate counts");
-    const auto cancel = world();
-    emit(*cancel, {a, b});
-    const auto cancel2 = world();
-    emit(*cancel2, {a, a});
-    CHECK_MSG(StateHash::Compute(*cancel) != StateHash::Compute(*cancel2), "and the count cannot be hidden by a sum that happens to match");
+    // Two different events are not one event twice. This is all the case shows: the COUNT folded beside
+    // the sum in StateHash.cpp is defence in depth, and no case isolates it (two multisets of different
+    // sizes whose mixed values add to the same sum cannot be built from outside the fold), so deleting
+    // the count would fail nothing here and is not claimed to.
+    const auto pair = world();
+    emit(*pair, {a, b});
+    const auto repeated = world();
+    emit(*repeated, {a, a});
+    CHECK_MSG(StateHash::Compute(*pair) != StateHash::Compute(*repeated), "a pair of different events is not one event twice");
 
     // Delivered events are gone from the hash: what is pending is what the NEXT tick reads.
     const auto delivered = world();
@@ -797,6 +830,69 @@ static void testEntityDestroyedNamesAnEntityThatIsGone() {
     forgetProbes();
 }
 
+static void testDestroyedEventsPastTheBoundAreTheLowestIdsWhateverTheQueueOrder() {
+    // The bound keeps the first 4096 events emitted, so WHICH events survive it follows the order they
+    // were emitted in. A script's queued destroy emits ENTITY_DESTROYED from the engine, in the order the
+    // destroys were queued, which is script order and so pool order: 5000 destroys queued forward and
+    // queued reversed kept different 4096 and hashed differently, though the author never called emit.
+    // The engine emits them in id order instead, so the survivors are the lowest ids whatever the queue
+    // order was.
+    registerProbes();
+    constexpr uint64_t kVictims = EventQueue::kMaxPerTick + 904;   // 5000
+
+    struct Outcome {
+        std::vector<Event> pending;
+        uint64_t dropped{0};
+        uint64_t hash{0};
+        size_t left{0};
+    };
+    const auto run = [&](bool reversed) {
+        entt::registry registry;
+        EntityIds::Attach(registry);
+        g_destroyList.clear();
+        bool assigned = true;
+        for (uint64_t id = 1; id <= kVictims; ++id) {
+            const entt::entity victim = makeEntity(registry, "victim");
+            assigned = EntityIds::AssignExact(registry, victim, id) && assigned;
+            g_destroyList.push_back(ScriptEngine::TokenOf(registry, victim));
+        }
+        CHECK_MSG(assigned, "5000 victims, ids 1 to 5000");
+        if (reversed) std::reverse(g_destroyList.begin(), g_destroyList.end());
+        addScript(registry, "EvDestroyMany");
+        tick(registry);
+        Outcome outcome;
+        outcome.pending = EventQueue::Pending(registry);
+        outcome.dropped = EventQueue::Dropped(registry);
+        outcome.hash = StateHash::Compute(registry);
+        outcome.left = registry.view<TagComponent>().size();
+        return outcome;
+    };
+
+    const Outcome forward = run(false);
+    const Outcome backward = run(true);
+    CHECK_MSG(forward.left == 0 && backward.left == 0, "every queued destroy was applied, whatever the events did");
+    CHECK_MSG(forward.pending.size() == EventQueue::kMaxPerTick && backward.pending.size() == EventQueue::kMaxPerTick,
+              "the bound held: 4096 kept");
+    CHECK_MSG(forward.dropped == 904 && backward.dropped == 904, "and the 904 beyond it were counted");
+
+    // The survivors are ids 1..4096, once each, in either queue order.
+    for (const Outcome* outcome : {&forward, &backward}) {
+        std::vector<bool> seen(kVictims + 1, false);
+        size_t distinctLow = 0;
+        for (const Event& e : outcome->pending) {
+            if (e.kind == SUPERSONIC_EVENT_ENTITY_DESTROYED && e.source >= 1 && e.source <= EventQueue::kMaxPerTick &&
+                !seen[e.source]) {
+                seen[e.source] = true;
+                ++distinctLow;
+            }
+        }
+        CHECK_MSG(distinctLow == EventQueue::kMaxPerTick, "the events kept name ids 1 to 4096, each once");
+    }
+    CHECK_MSG(forward.hash == backward.hash,
+              "so the state does not depend on the order the destroys were queued in");
+    forgetProbes();
+}
+
 static void testTheSignalDemoSceneLoadsWithItsEmitterAndListeners() {
     // assets/scenes/SignalDemo.scene is what tools/verify-replay.sh records and replays to show that
     // pending events, groups and a destroyed entity are in the hash and reproduce. The scripts it names
@@ -829,6 +925,16 @@ static void testTheSignalDemoSceneLoadsWithItsEmitterAndListeners() {
               "a ping every 30 ticks, and the destroy on tick 119, so that an event is pending at the "
               "checkpoints of tick 60, 120 and 180 of a 180-tick run");
 
+    // It is what the engine's own writer writes: loaded and saved again, the bytes are the file's. That
+    // holds the two 'Groups' lines that were added by hand to where the writer puts them (directly under
+    // 'Tag'), and it means the next person to open this scene in the editor and save it changes nothing.
+    {
+        std::ifstream file("assets/scenes/SignalDemo.scene", std::ios::binary);
+        const std::string onDisk((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+        const std::string resaved = SceneSerializer::SerializeToString(registry);
+        CHECK_MSG(!onDisk.empty() && resaved == onDisk, "the scene loads and re-saves to the same bytes");
+    }
+
     std::vector<entt::entity> listeners;
     EntityLookup::FindInGroup(registry, "listeners", listeners);
     CHECK_MSG(listeners.size() == 2 && listeners[0] == a && listeners[1] == b, "the listeners are in a group, in id order");
@@ -847,6 +953,7 @@ static void runTests() {
     testAScriptRoundTripsASignalThroughTheAbi();
     testTheEventsBlockRefusesWhatItShouldAndConvertsAtTheBoundary();
     testEntityDestroyedNamesAnEntityThatIsGone();
+    testDestroyedEventsPastTheBoundAreTheLowestIdsWhateverTheQueueOrder();
     testTheSignalDemoSceneLoadsWithItsEmitterAndListeners();
 }
 

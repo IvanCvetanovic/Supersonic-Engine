@@ -92,6 +92,17 @@ if ($rec.Code -ne 0 -or -not (Test-Path $recorded)) {
     Write-Host $rec.Output
     Write-Error "Recording failed (exit $($rec.Code))."
 }
+# A scene that names a script nobody registered did not run it. The usual cause is the plugin: the
+# sample scripts live in GameScripts, which the engine loads from beside its own binary. Nothing else
+# notices - an entity that nothing drives is as deterministic as any, so the replay below reproduces
+# and the corrupted checkpoint is caught, over a world without the behaviour the scene exists to show
+# (SignalDemo's emitter and listeners; no event, no group). Every verdict after this one would read
+# green about a different run, so this is NOT CHECKED, and fails. Kept in step with verify-replay.sh.
+$missing = @($rec.Output -split "`n" | Where-Object { $_ -match "No script named '" } | Sort-Object -Unique)
+if ($missing.Count -gt 0) {
+    $missing | Select-Object -First 5 | ForEach-Object { Write-Host $_.Trim() }
+    Write-Error "NOT CHECKED: $Scene names a script that is not registered, so that behaviour was not run. Build the plugin beside the engine (cmake --build build --config $Config --target GameScripts)."
+}
 $ticks = (Select-String -Path $recorded -Pattern '^ticks (\d+)$').Matches.Groups[1].Value
 $points = @(Select-String -Path $recorded -Pattern '^checkpoint ').Count
 Write-Host "     $ticks tick(s), $points checkpoint(s), $([math]::Round((Get-Item $recorded).Length / 1KB, 1)) KB"

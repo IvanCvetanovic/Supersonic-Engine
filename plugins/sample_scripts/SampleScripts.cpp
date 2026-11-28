@@ -344,8 +344,10 @@ void eventEmitScript(SupersonicScriptContext* ctx) {
 
 // Reads what this tick was delivered and keeps a tally in its own state: how many pings, the value of
 // the last one, how many scene loads and destroyed entities it was told of, and how many entities the
-// "emitters" group held when it looked. The tally is hashed, so a replay that delivered one event a tick
-// late or in another order diverges here.
+// "emitters" group held when it looked. The tally is hashed, so a replay in which these events are not
+// pending where the checkpoints expect them, or never arrive, diverges here. It does NOT tell a delivery
+// one tick late from an on-time one, nor two events arriving in another order: the four checkpoints fall
+// where neither moves a tally, and the counters do not depend on arrival order (test_events holds both).
 void eventListenScript(SupersonicScriptContext* ctx) {
     if (!ctx->events || !ctx->lookup || !ctx->data) return;
     const SupersonicEntity self = ctx->entityId;

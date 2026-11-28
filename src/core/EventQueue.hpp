@@ -31,7 +31,8 @@ namespace Supersonic {
 //
 // 3. ONLY INSIDE A TICK. Emit is legal between BeginTick and EndTick: native OnFixedUpdate, scripts and
 //    the commands a tick applies. From anything else it is REFUSED - it returns false, counts, and logs
-//    once per frame. The reason is the defect behind script ABI versions 11 to 13: OnUpdate and the UI
+//    once per tick boundary (BeginTick re-arms the line, so in the app that is at most once per frame,
+//    and a frame that ran no tick adds no second one). The reason is the defect behind script ABI versions 11 to 13: OnUpdate and the UI
 //    pass run once per FRAME, so an event emitted from one would sit in `pending`, which the state hash
 //    reads at the top of the next tick, and WHICH tick delivered it would depend on the frame rate.
 //    A source that lives in the frame (audio finished, a UI value changed, an animation event) latches
@@ -73,7 +74,10 @@ enum Kind : uint32_t {
 // At most this many events are accepted in one tick; the rest are dropped, counted and logged once for
 // the tick. A bound on a runaway emitter, not a budget: it is meant never to be reached. NOTE the one
 // determinism hazard of reaching it: WHICH events are kept is the oldest 4096 in emission order, and
-// emission order across scripts depends on the order they ran in. Dropped() reports it.
+// emission order across scripts depends on the order they ran in. Dropped() reports it. The engine's own
+// share does not have the hazard: a script's queued destroys emit ENTITY_DESTROYED in id order, after
+// every author's emit of the tick, so what survives of them is the lowest ids whatever order the
+// scripts queued the destroys in.
 inline constexpr std::size_t kMaxPerTick = 4096;
 
 struct Event {
@@ -86,8 +90,8 @@ struct Event {
 static_assert(sizeof(Event) == 40, "the queue's record is 40 bytes with no padding");
 
 // Queues an event, to be delivered next tick. True when it was accepted. False, counted in Dropped(),
-// when the call was made outside a tick (and logged once per frame) or when the tick's queue is full
-// (logged once per tick). Creates the queue in the registry's context on first use.
+// when the call was made outside a tick (and logged once per tick boundary) or when the tick's queue is
+// full (logged once per tick). Creates the queue in the registry's context on first use.
 bool Emit(entt::registry& registry, const Event& event);
 
 // What this tick was delivered: the events emitted in the previous tick, sorted by the total key, with a

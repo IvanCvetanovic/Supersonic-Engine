@@ -464,10 +464,15 @@ tools/verify-replay.sh --scene assets/scenes/SignalDemo.scene
 ```
 
 An emitter pings every 30 ticks and destroys an entity by name on tick 119, two listeners keep a
-tally, and the events are pending at the checkpoints of tick 60, 120 and 180, so the recorded
-hashes hold them: a replay that delivered an event a tick late, or in another order, or not at
-all, diverges there. Without the plugin the scene's scripts are not found and it proves much less
-(the engine says so in its log).
+tally, and an event is pending at each of the checkpoints of tick 60, 120 and 180, so the recorded
+hashes hold the pending events and the group names: a replay in which events are not pending
+there, or are never delivered, diverges (the control: `BeginTick` removed, or moved above
+`stepRecording`, diverges at tick 60). What it does NOT hold: the order two events are delivered
+in, and a delivery one tick late (the four checkpoints fall where neither moves a listener's
+tally; `test_events` holds both, on the functions), and `EndTick` removed, which nothing catches
+(a review item, in the S6 handoff). Without the plugin the scene's scripts are not found, and the
+script says `NOT CHECKED` and exits non-zero rather than report a replay of a world that never ran
+them.
 
 ### With validation layers, if the SDK is not installed system-wide
 

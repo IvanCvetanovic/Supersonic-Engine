@@ -1225,26 +1225,40 @@ void ScriptEngine::ApplyPendingCommands(entt::registry& registry, size_t* outSpa
     // Only INSIDE a tick: this is the engine emitting from tick code, which is legal, and a call from
     // anywhere else (a suite, a game driving its own loop) is not an author's refused emit and must not
     // be counted as one.
-    const bool inTick = EventQueue::InTick(registry);
+    //
+    // ENTITY_DESTROYED, for every entity this walk is about to destroy that HAS an id, emitted BEFORE any
+    // of them goes so that each id can still be read: the event names an entity that, by the time anyone
+    // reads it (next tick), no longer exists. Only a script's queued destroy gets here: a native
+    // registry.destroy() and clear() do not, and clear() would flood the queue with every entity of the
+    // scene it replaced.
+    //
+    // In ID order, once per entity, and not in the order the destroys were queued. That order is script
+    // order, which is pool order, which depends on how components were added; and the queue's bound keeps
+    // the FIRST 4096 events emitted, so with more destroys than that in one tick the events that survived
+    // would depend on it, and so would the state hash - from an emit the author never wrote.
+    if (EventQueue::InTick(registry) && !work.destroys.empty()) {
+        std::vector<EntityIds::Id> named;
+        named.reserve(work.destroys.size());
+        for (const entt::entity entity : work.destroys) {
+            if (!registry.valid(entity)) continue;
+            if (const EntityIds::Id id = EntityIds::Of(registry, entity); id != EntityIds::kNone) named.push_back(id);
+        }
+        std::sort(named.begin(), named.end());
+        // A script can queue the same entity twice and two scripts can destroy the same one: one event.
+        named.erase(std::unique(named.begin(), named.end()), named.end());
+        for (const EntityIds::Id id : named) {
+            EventQueue::Event event;
+            event.kind = EventQueue::kEntityDestroyed;
+            event.source = id;
+            EventQueue::Emit(registry, event);
+        }
+    }
 
     size_t destroyed = 0;
     for (const entt::entity entity : work.destroys) {
         // Re-checked, because a script can queue the same entity twice and two
         // scripts can destroy the same entity in one frame.
         if (!registry.valid(entity)) continue;
-
-        // Before the entity goes, while its id can still be read: the event names an entity that, by
-        // the time anyone reads it (next tick), no longer exists. Only an entity that HAS an id can be
-        // named. Only a script's queued destroy gets here: a native registry.destroy() and clear() do
-        // not, and clear() would flood the queue with every entity of the scene it replaced.
-        if (inTick) {
-            if (const EntityIds::Id id = EntityIds::Of(registry, entity); id != EntityIds::kNone) {
-                EventQueue::Event event;
-                event.kind = EventQueue::kEntityDestroyed;
-                event.source = id;
-                EventQueue::Emit(registry, event);
-            }
-        }
         registry.destroy(entity);
         ++destroyed;
     }

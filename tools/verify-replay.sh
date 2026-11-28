@@ -123,6 +123,20 @@ if [ "$CODE" -ne 0 ] || [ ! -f "$RECORDED" ]; then
     echo "Recording failed (exit $CODE)." >&2
     exit 1
 fi
+# A scene that names a script nobody registered did not run it. The usual cause is the plugin: the
+# sample scripts live in GameScripts, which the engine loads from beside its own binary, and an --exe
+# outside the build tree has none there. Nothing else notices - an entity that nothing drives is as
+# deterministic as any, so the replay below reproduces and the corrupted checkpoint is caught, over a
+# world without the behaviour the scene exists to show (SignalDemo's emitter and listeners; no
+# event, no group). Every verdict after this one would read green about a different run, so this is
+# NOT CHECKED, and fails, as tools/check.sh validation does for a run that could not make its claim.
+if grep -q "No script named '" "$OUT"; then
+    grep "No script named '" "$OUT" | sort -u | head -n 5
+    echo "NOT CHECKED: $SCENE names a script that is not registered, so that behaviour was not run." >&2
+    echo "Build the plugin beside the engine (cmake --build <tree> --target GameScripts) and use --exe on" >&2
+    echo "a binary that has GameScripts next to it." >&2
+    exit 1
+fi
 TICKS="$(grep -oE '^ticks [0-9]+$' "$RECORDED" | head -n 1 | cut -d' ' -f2)"
 POINTS="$(grep -cE '^checkpoint ' "$RECORDED" || true)"
 BYTES="$(wc -c < "$RECORDED" | tr -d ' ')"

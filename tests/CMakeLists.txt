@@ -74,8 +74,9 @@ add_engine_test(test_replay)
 add_engine_test(test_entityids)
 # Names and groups, and the order lookups answer in (core/EntityLookup.hpp, GroupsComponent): groups
 # sorted and unique through the codec, undo and a prefab; a live world and its restored copy answering
-# alike; a script's group change queued to the tick boundary. Writes scratch files, so it runs from the
-# repository root like its neighbours.
+# alike; a script's group change queued to the tick boundary. Writes scratch files (a scene and a prefab)
+# into its working directory, which is the build tree's tests directory: it reads no asset, so it is not
+# in the list below that runs from the repository root.
 add_engine_test(test_lookup)
 # The event queue (core/EventQueue.hpp): one tick later, a total delivery order, Emit only inside a
 # tick, bounded, cleared by a scene replacement, in the state hash, and through the script ABI. Reads

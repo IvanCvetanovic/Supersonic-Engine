@@ -113,7 +113,11 @@ Changed:    An entity can be found by name or by group, put in a group, and a pa
             logged. And a script's queued destroy of an entity that has an id now puts an `ENTITY_DESTROYED` event in the queue, which
             is pending state until the next tick delivers it: a scene whose scripts destroy entities hashes differently, at the
             checkpoint that follows the destroying tick, from the same scene before this change (a native `registry.destroy()` and
-            `clear()` emit nothing, and nothing here was found to do it in either game).
+            `clear()` emit nothing, and nothing here was found to do it in either game). The destroyed events of one tick are emitted
+            in id order, not queue order (see the event queue entry): past 4096 destroys in a tick, which are kept no longer depends
+            on script order. And `tools/verify-replay.sh` and `.ps1` now stop with `NOT CHECKED` and a non-zero exit when the scene
+            names a script that is not registered (a run without the plugin beside the engine used to report a green replay of a world
+            whose scripts never ran); the scene `MainScene` uses only built-in scripts and is not affected.
 Affects:    Penumbra (pin 1a05128) and Magic Portals (pin 1fc77be): no use found, and nothing they do is changed. Searched in the clones
             as they stand (HEADs d4725ea and a010145) in `game/`, `tests/`, `CMakeLists.txt`, `tools/` and `cmake/`, code, build files
             and scenes: `EventQueue`, `EntityLookup`, `GroupsComponent`, `FindByName`, `findByName`, `FindInGroup`, `AddToGroup`,
@@ -140,7 +144,7 @@ Verified:   Cloud (GCC 13.3, Release, WERROR, lavapipe under Xvfb), at the tip: 
             corrupted checkpoint at tick 180, with the four checkpoints above (unmoved); and on the new `assets/scenes/SignalDemo.scene`, with the
             real sample plugin loaded by the real engine, it records, replays 180 of 180 and catches the corrupted checkpoint at tick 180
             (checkpoints `6cc46ebd12855acd 5ea63bf26c504a49 bfefa06d65932525 92bb440d1eb04573`; an event is pending at ticks 60, 120 and 180). Last lines:
-            `test_lookup` 150 checks, `test_events` 199, `test_scriptabi` 425 (388 before), `test_scripts` 58, `test_serialize` 687 (682),
+            `test_lookup` 151 checks, `test_events` 216, `test_scriptabi` 425 (388 before), `test_scripts` 58, `test_serialize` 687 (682),
             `test_undo` 163 (155), `test_determinism` 194 (186), and unchanged `test_hotreload` 50, `test_layerstack` 69, `test_entityids` 277,
             `test_replay` 329. FAILING FIRST: `test_lookup`, `test_events` and the new `test_scriptabi` cases did not compile before (no
             `core/EntityLookup.hpp`, `core/EventQueue.hpp`, `SupersonicScriptLookup`, `SupersonicEvent`, `ctx->lookup`). MUTATIONS, each reverted, each
@@ -157,9 +161,19 @@ Verified:   Cloud (GCC 13.3, Release, WERROR, lavapipe under Xvfb), at the tip: 
             is a review item, and the handoff says what to read. The 16 suites S6 touches or builds on (`test_lookup`, `test_events`, `test_scriptabi`, `test_scripts`, `test_serialize`, `test_undo`, `test_determinism`,
             `test_hotreload`, `test_layerstack`, `test_entityids`, `test_replay`, `test_componentfields`, `test_hierarchy`, `test_input`, `test_uiinput`, `test_materials`)
             pass under ASan, UBSan and LSan, built at this tip (RelWithDebInfo, `-D_GLIBCXX_ASSERTIONS`; the other suites are not built in that tree, and
-            `tools/check.sh asan` itself was not run, so `test_device` and `test_gpupass`'s known Mesa leak was not in play). No committed `.spv` changed. Not run: MSVC, Clang, a second CPU, the editor
-            driven by a person (the Inspector's chips), both games' suites, the validation-layer tree (S6 draws nothing and issues no Vulkan call), the
-            header's pins on a 32-bit ABI. The local agent's list, with each command and the value to expect, is
+            `tools/check.sh asan` itself was not run, so `test_device` and `test_gpupass`'s known Mesa leak was not in play). No committed `.spv` changed. THE HEADER'S PINS AT
+            4-BYTE POINTERS: `gcc -m32 -ffreestanding -fsyntax-only` over a file that includes `ScriptPluginApi.h`, as C11 and as C++20, exits 0 (every 14.1 pin holds),
+            and a copy with the `SupersonicScriptLookup` size pin edited fails with `static assertion failed`. FIX PASS, after three reviews of the first commit: the
+            destroyed events' order (a case with 5000 destroys queued forward and reversed failed 2 checks before and passes now: both runs keep ids 1 to 4096 and hash
+            alike), the replay script without the plugin (exit 0 before, on a copy of the engine with no `GameScripts` beside it; `NOT CHECKED` and exit 1 after, the same
+            script on `MainScene` and on `SignalDemo` with the plugin unchanged: 180 of 180 and the corrupted checkpoint caught at tick 180 in both), `EventQueue::Clear` without
+            `current.clear()` (the new mid-tick case fails 1 check) and `AddToGroup` without its validity guard (the new pool check fails 1; the old case passed without it), and
+            the real app with `EndTick` moved above `ApplyPendingCommands` (diverges at tick 120, `expected 13830449372394104101, got 17574790177767971348`). The mutation counts
+            above are as measured at `95c34cf`; four of them (a destroy that emits nothing, a bound off by one, a replacement that does not clear, no `SCENE_LOADED`) now also fail
+            the fix pass's new cases and were not re-counted. The `SignalDemo` checkpoints are unmoved by the fix pass. NOT held by the replay, in any form: the order two events are
+            delivered in, and a delivery one tick late (the four checkpoints fall where a one-tick shift leaves every listener's tally the same); `test_events` holds both, on the
+            functions. Not run: MSVC, Clang, a second CPU, the editor driven by a person (the Inspector's chips), both games' suites, the validation-layer tree (S6 draws nothing and
+            issues no Vulkan call), `tools/verify-replay.ps1`'s new check (no `pwsh` here). The local agent's list, with each command and the value to expect, is
             [docs/planning/2026-11-28-s6-local-handoff.md](docs/planning/2026-11-28-s6-local-handoff.md).
 
 ### The script ABI 14.1: the `lookup` and `events` blocks    95c34cf    28 November 2026
@@ -195,7 +209,7 @@ Verified:   Cloud (GCC 13.3, Release, WERROR): `test_scriptabi` (425 checks) and
             the pins and the gate cases (a plugin of 14.0 accepted by an engine of 14.1, one of 14.1 refused by an engine of 14.0, naming both). Before the
             change the cases did not compile (`SupersonicScriptLookup`, `SupersonicEvent`, `ctx->lookup`, `ctx->events` did not exist). `test_lookup` and
             `test_events` call every slot through `ScriptEngine::MakeBlocks`, and `GameScripts` loaded by the real engine runs the emitter and listener
-            through the real app (see the summary above). Not run: MSVC, the header's pins on a 32-bit ABI, a Windows DLL swap.
+            through the real app (see the summary above). The pins also hold at 4-byte pointers (GCC `-m32`, C and C++, with a failing control; see the summary). Not run: MSVC, a Windows DLL swap.
 
 ### The event queue: `EventQueue`, delivered one tick later in a total order, and the two calls in the tick    95c34cf    28 November 2026
 Level:      Compile (additive), Behaviour
@@ -205,7 +219,8 @@ Changed:    New `EventQueue` (`src/core/EventQueue.hpp`), a per-registry queue i
             run later in the same tick would make what they see depend on script order, which is component-add order); the delivered list
             is ascending in `(source, target, kind, name, the bit patterns of value[0..3])`, so it does not depend on who emitted first and
             emission order is NOT preserved; and `Emit` is legal only between `BeginTick` and `EndTick`, which is tick code - a layer's
-            `OnFixedUpdate`, a script, the commands a tick applies - and is refused, counted (`Dropped`) and logged once per frame from
+            `OnFixedUpdate`, a script, the commands a tick applies - and is refused, counted (`Dropped`) and logged once per tick boundary
+            (`BeginTick` re-arms the line: at most once per frame in the app, and a frame that ran no tick adds no second one) from
             anywhere else, `OnUpdate` included. At most 4096 events are accepted in a tick; the newest are dropped, counted, logged once for the
             tick. The first tick after a scene replacement (a load, an undo or redo restore, Stop) is delivered one `SCENE_LOADED`, FIRST, however many
             replacements there were; it is derived from `SceneGeneration` and is in neither the queue nor the hash, and a replacement clears
@@ -216,6 +231,10 @@ Changed:    New `EventQueue` (`src/core/EventQueue.hpp`), a per-registry queue i
             a registry that never emits hashes as it did. A script's queued destroy of an entity that has an id emits an `ENTITY_DESTROYED`
             whose source is the id, before the entity goes (so the event names an entity that no longer exists when it is read), when the
             destroy is applied inside a tick; a native `registry.destroy()`, `registry.clear()` and a destroy applied outside a tick emit nothing.
+            The destroyed events of a tick are emitted in id order, once per entity, and not in the order the destroys were queued (script
+            order, which depends on how components were added): the bound keeps the first 4096 events emitted, so with more than that many
+            destroys in one tick the events kept were the first 4096 QUEUED and the hash followed script order, from an emit nobody wrote;
+            they are now the lowest ids, whatever the queue order (found in the review of the first S6 commit, fixed in the fix pass).
             The queue holds RAW stable ids and never a token, so the scene generation cannot reach the hash. Not changed: the order
             of a tick's layers and `ContactTracker::Update` (layers first, so a layer reads the previous tick's contacts and a script the
             current one; S1's to move).
@@ -229,14 +248,15 @@ To do:      Nothing. To emit from a native layer, do it from `OnFixedUpdate`. A 
 Fallout:    None expected. `StateHash`'s header now says what is state: a group and a pending event are, a name is not.
 Migrator:   none.
 Switch:     none needed: nothing emits unless a script, a layer or a destroy does, and an empty queue adds nothing to the hash.
-Verified:   Cloud (GCC 13.3, Release, WERROR, lavapipe under Xvfb): `test_events` (199 checks) passes. Before the change it did not compile (no `core/EventQueue.hpp`).
+Verified:   Cloud (GCC 13.3, Release, WERROR, lavapipe under Xvfb): `test_events` (216 checks) passes. Before the change it did not compile (no `core/EventQueue.hpp`).
             Mutated one at a time, each fails the case that pins it (the delivery sorted by source alone, `Emit` allowed outside a tick, the bound off by
             one, a replacement not clearing the queue, no `SCENE_LOADED`, the hash without pending events or with an order-dependent fold, the token stored as
             a source, a destroy that does not emit and one that emits outside a tick; numbers in the summary). The two calls in the tick have run through the
             real app: `tools/verify-replay.sh --scene assets/scenes/SignalDemo.scene` reproduces 180 of 180 and catches a corrupted checkpoint, and the listeners
             log `the scene was loaded`, `ping #0` to `ping #4` and `an entity was destroyed`. With `BeginTick` removed, or moved above `stepRecording`, a replay
-            of the correct recording diverges at tick 60; with `EndTick` removed it does not (see the summary). No suite can construct `SupersonicApp`.
-            Not run: MSVC, a second CPU, both games.
+            of the correct recording diverges at tick 60; with `EndTick` removed it does not (see the summary), and the replay does not hold the delivery
+            order or a delivery one tick late (`test_events` does). No suite can construct `SupersonicApp`. The destroyed events' id order:
+            `testDestroyedEventsPastTheBoundAreTheLowestIdsWhateverTheQueueOrder` failed 2 checks before and passes. Not run: MSVC, a second CPU, both games.
 
 ### Groups and lookup by name: `GroupsComponent`, `EntityLookup` and the scene key `Groups`    95c34cf    28 November 2026
 Level:      Data (additive), Compile (additive), Behaviour
@@ -260,12 +280,13 @@ To do:      Nothing. A game that edits `GroupsComponent::names` directly calls `
 Fallout:    None expected. `test_serialize`, `test_undo` and `test_determinism` gain one case each; `test_lookup` is new.
 Migrator:   none: a scene without the key loads with no groups, and the one a world with no groups writes is the bytes it was.
 Switch:     none needed.
-Verified:   Cloud (GCC 13.3, Release, WERROR): `test_lookup` (150 checks) passes, and `test_serialize` (687), `test_undo` (163) and `test_determinism` (194) with their new
+Verified:   Cloud (GCC 13.3, Release, WERROR): `test_lookup` (151 checks) passes, and `test_serialize` (687), `test_undo` (163) and `test_determinism` (194) with their new
             cases; `test_determinism`'s pins are unmoved. Before the change `test_lookup` did not compile (no `core/EntityLookup.hpp`, no `GroupsComponent`).
             Mutated one at a time: the reader not normalising (3 checks), the writer not canonical (2 in `test_serialize`), the hash without groups (3), a lookup
             ordered by index and not id (6), `Empty()` and `Clear()` ignoring group ops (10 and 1), group ops in queue order (2), a name cut through a letter (1),
             `findAllByName` answering the written count (1), the id check on a queued op removed (2). A scene with `Groups` written by the engine
-            (`SignalDemo.scene`) loads, replays and re-saves. Not run: MSVC, the Inspector's chips driven by a person, both games.
+            (`SignalDemo.scene`) loads and re-saves to the same bytes (`test_events` compares them with the file) and replays (see the summary).
+            Not run: MSVC, the Inspector's chips driven by a person, both games.
 
 ### The script ABI 14.0, the tick-scope fixes and the layer seam (S4), in one place: what a game does and what moves    2a5d051 49ca60a 5ea68af 65bba76, fix pass 826db61    28 November 2026
 Level:      Compile, Behaviour, Data, Build (the three entries below, one per commit, and this summary)

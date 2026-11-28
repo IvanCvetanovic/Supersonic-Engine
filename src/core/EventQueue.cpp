@@ -21,8 +21,8 @@ struct State {
     uint64_t deliveredGeneration{0};
     uint64_t dropped{0};
     // Log once, not once per call: a per-frame emitter would otherwise write a line per frame per call.
-    // Both are re-armed by BeginTick, so "once per frame" is once per tick boundary, which is once per
-    // frame in the app (a frame that runs no tick re-arms nothing, and logs nothing more).
+    // Both are re-armed by BeginTick, so the line is once per tick boundary: at most once per frame in the
+    // app, and a frame that runs no tick re-arms nothing and logs nothing more.
     bool loggedOutsideTick{false};
     bool loggedFull{false};
 };
@@ -76,7 +76,7 @@ bool Emit(entt::registry& registry, const Event& event) {
                 << "An event was emitted outside a tick and refused. Emit is legal only from tick code (a "
                    "script, or a layer's OnFixedUpdate): OnUpdate runs once per frame, so an event emitted "
                    "there would be delivered on a tick that depends on the frame rate. A frame-origin source "
-                   "latches per tick and emits from the tick. Logged once per frame; Dropped() counts them all.";
+                   "latches per tick and emits from the tick. Logged once per tick boundary; Dropped() counts them all.";
         }
         return false;
     }
