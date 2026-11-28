@@ -359,6 +359,32 @@ along its normal from about the middle of where the two colliders' bounds overla
 (a tick every other frame at 60 frames a second, a trigger overlap on every tick) is the run that shows the contact view does not blink on the frames
 between ticks, and `tools/check.sh validation` requires N of at least M minus 2 on it.
 
+```bash
+# How frames reach the screen, a ceiling on the frame rate, and the pointer a run starts asking for.
+./build/Debug/SupersonicEngine.exe --hidden --fixed-step --frames 60 --present auto,vsync   # one switch mid-run
+./build/Debug/SupersonicEngine.exe --hidden --window 640x360 --frames 601 --max-fps 60
+./build/Debug/SupersonicEngine.exe --scene assets/scenes/MainScene.scene --cursor-mode confined
+```
+
+`--present <p>[,<q>]` starts with `auto` (today: Mailbox where the surface offers it, else FIFO), `vsync`, `adaptive`
+(FIFO-relaxed, else FIFO) or `uncapped` (Immediate, else Mailbox, else FIFO); the swapchain logs every mode the surface
+offers and the one it used (`Present modes offered: ... Asked uncapped, using Immediate.`), with a fallback named when the
+surface lacks the asked mode. With a second word it switches to it ONCE, by the path a game's `SetPresentPreference` takes:
+a `--frames` of at least 6 is needed, and the switch is made at the first frame at or after a third of the run that owes
+no capture and is not the half-way frame, because the frame a rebuild happens in is not drawn (so `--screenshot-every`
+still writes every file it owes, and exactly one extra `Swapchain recreated` line is the proof). `--max-fps <n>` limits
+the frame rate to n (0 or 15 to 1000: a floor of 15 because 10 Hz is the longest frame the simulation is shown), with a
+sleep at the END of every iteration (never inside a tick) to a calibrated guard before the deadline and a short yielding
+spin to it, so a frame ends late by a clock read and never early; a `--frames` run that had a limit prints one line, `Frame limit 60
+Hz: 601 frames in 10.096 s from the first frame to the last, mean 16.826 ms, calibration 0.32 ms, spinning no`, with a span of at
+least (frames - 1) / limit (the first frame waits for nothing). Under `--fixed-step` only `--max-fps` limits (a game's own limit is
+ignored with one line, so captures and replays do not slow to real time). The calibration and a machine whose sleeps are too coarse
+(which spins instead, and says so) are logged. `--cursor-mode <normal|hidden|locked|confined>` is the cursor request the run starts
+with: an initial request and not a pin, held only while the window is focused and the host (the editor between plays) does not hold
+the pointer, and replaced by any later request of a game or a script. Whenever the mode is not Normal the engine owns the pointer's
+shape (ImGui is told not to write it), and a run in which something else changed the window's cursor mode logs `The cursor mode was
+changed behind the engine's back` once and its total at the end. A hidden window has no focus, so under `--hidden` the cursor mode never takes hold (the present mode and the limit do).
+
 `--hidden` is for a capture on a desk somebody is using. Nothing in it shows,
 focuses or resizes the window: the manifest's `Fullscreen` key and its fitted
 window are skipped, every `WindowControl` request a game makes is dropped (a

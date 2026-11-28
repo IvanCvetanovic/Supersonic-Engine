@@ -1168,10 +1168,11 @@ compiled to nothing, while this file said they made a change impossible to forge
 `test_scriptabi` reads the header and fails if any preprocessor conditional in it names the
 version or the minor (in whatever spelling), or if a pin stands inside a conditional other
 than the include guard; it is held against a dozen spellings of the mistake, so the guard
-is known to be able to fail. 14.1, 14.2 and 14.3 have landed (the lookup and events blocks, the
+is known to be able to fail. 14.1, 14.2, 14.3 and 14.4 have landed (the lookup and events blocks, the
 time block and the random block, below); the minors that are planned after them, by owning card, are
-the table in the header's history comment (14.4 S1, S3, X1 and S2 through 14.8 S19 and S20, each
-renumbered as the one before it lands).
+the table in the header's history comment (14.5 S1, S3, X1 and S2 through 14.9 S19 and S20, each
+renumbered as the one before it lands). 14.4 is S9's, which the plan's table gave no minor: the Confined
+cursor constant, `SUPERSONIC_CURSOR_CONFINED` (3), no slot and no struct, only a number a mode call may carry.
 
 **An entity is a 64-bit token.** `SupersonicEntity` is the entity's stable id
 (`core/EntityIds.hpp`) in bits 0-52 and the scene's generation in bits 53-62; 0 is
@@ -1303,6 +1304,38 @@ the cursor itself and would otherwise disagree with the engine for a frame, and
 the position `Poll` reads has to already be in the new coordinate space, because
 that is the frame `Update` rebases on.
 
+**Confined, the third GLFW mode.** `CursorMode::Confined` is the visible pointer fenced inside the window's
+client area (GLFW's `CURSOR_CAPTURED`, which an older comment here dismissed as "not what anything wants"; a
+strategy or builder game that scrolls at the screen edge wants exactly it). The three GLFW words are a trap in
+every direction (`DISABLED` is what everyone else calls locked, `HIDDEN` is hidden, `CAPTURED` is the fence), so
+the one place that knows both vocabularies is `InputPolling`. A confined pointer keeps its real window
+coordinates, so `MousePosition` and the contact the left button makes need no change and there is no virtual
+space: no new reason to rebase the delta, though the baseline rebases on ANY change of the effective mode, so
+entering or leaving it costs one frame of zero delta, which `test_input` holds. Both vetoes apply as to the others
+(a request vetoed down to Normal is kept and restored), and the window's focus does besides: GLFW on Win32
+re-captures on focus and releases on blur by itself, and the engine's veto agrees. It is left alone by
+`SetCursorVisible(false)`, as a lock is (GLFW cannot hide a captured pointer, and a hidden fence is a custom
+cursor, which is not built). `CameraSystem` and `EditorLayer` test `Locked` only, which is right for a visible
+pointer. Android and iOS apply no cursor mode. Only the Win32 half of GLFW was read: X11, Wayland and macOS
+behaviour is not verified here (on X11 under Xvfb the engine applies it and the window holds it; `docs/planning/
+2026-11-28-s9-local-handoff.md` has what a person looks for).
+
+**The engine owns the pointer's shape whenever the mode is not Normal.** ImGui's GLFW backend runs
+`ImGui_ImplGlfw_UpdateMouseCursor` from `NewFrame` every frame and ends it in `glfwSetInputMode(GLFW_CURSOR,
+GLFW_CURSOR_NORMAL)` for every mode but `DISABLED` (or `HIDDEN` when ImGui itself wants no cursor), unless
+`ImGuiConfigFlags_NoMouseCursorChange` is set. The engine applies a mode once and used to remember it and never look
+again, so a Hidden pointer was undone within the frame it was applied (a locked one survived only through the
+backend's early return) and a Confined one would be released at once. Two parts, kept as two commits so a laptop
+can measure the difference: `InputPolling::ApplyCursorMode` reads what the window HOLDS (GLFW's stored value, no OS
+call) each iteration and counts, says once and corrects any difference from what it applied
+(`InputPolling::CursorModeOverrides`, logged at the end of the run), and `ApplyCursorShapeOwnership`
+(`core/CursorShape.hpp`) sets the ImGui flag exactly while `Input::CursorShapeIsEngineOwned()` (the effective mode
+is not Normal), once an iteration after `ApplyCursorMode` and before `NewImGuiFrame`, reading the same mode, and
+clears it in Normal and under a veto so the editor keeps ImGui's text caret and resize arrows. Measured on this box
+(X11, GLFW 3.4, Xvfb, a packaged game): without the flag 598 of 600 iterations found the mode changed behind the
+engine's back, with it none, for Hidden and for Confined; `test_gpupass` runs the real backend on the fixture's
+window for the same two facts.
+
 `CameraSystem` reads `Input::MouseDelta()` rather than keeping a second baseline
 of its own, which is how it inherits all of that. It also stops requiring the
 right button while the pointer is locked: the button, the latch and the
@@ -1337,8 +1370,8 @@ of a recording, so a submit cannot be replayed.
 
 `WindowControl::SetCursorVisible` (§8b) is not a way round any of this. It is
 `SetCursorMode` spelled for an options screen — false turns Normal into Hidden,
-true turns Hidden into Normal, and a Locked pointer is left alone, being
-invisible already — so it answers to both vetoes. A cursor mode set on the
+true turns Hidden into Normal, and a Locked or a Confined pointer is left alone,
+the first being invisible already and the second not hideable — so it answers to both vetoes. A cursor mode set on the
 window directly would be one `InputPolling` did not know it had applied, and so
 could never give back.
 
@@ -2931,6 +2964,10 @@ shape:
 | `SetWindowedSize(w, h, true)`, `FitWindowToMonitor(fraction)` | opt-in: the size centred on the monitor's work area, title bar kept on it (while fullscreen, the whole rectangle it comes back at); or the largest size of the monitor's own shape within that fraction of the work area, centred - a game's "automatic" window. One request with `SetWindowedSize`, the later wins. `GameManifest::fitWindowToMonitor` (set by a game's main, not in the manifest's text) fits a windowed start before the first swapchain |
 | `SetPreferredRefreshRate(rate)` | opt-in, where the platform chooses the rate for the app: Android asks the activity for the display mode of that rate at the current resolution (`preferredDisplayModeId`) and, from API 30, sets the surface's frame rate, again on every new surface. The desktop takes it and does nothing (fullscreen's rate is its mode's) |
 | `SetCursorVisible(bool)` | the same request as `Input::SetCursorMode(CursorMode::Hidden)`, made through it — see §6b |
+| `SetPresentPreference(p)` | how frames reach the screen: `Auto` (today: Mailbox where the surface offers it, else FIFO), `Vsync`, `Adaptive`, `Uncapped`. The swapchain is rebuilt once, by the path a resize takes, and only when `p` differs from the preference it was built with; a request equal to what is in force costs nothing, so a settings row may ask every frame (alternating two every frame would rebuild every frame and draw none: the frame a rebuild happens in is not drawn) |
+| `SetFrameRateLimit(hz)` | 0 (none, the default) or 15 to 1000, else refused with an error and nothing latched. Held by a sleep at the END of the iteration (after `DrawFrame`, never inside a tick); ignored under `--fixed-step` except a command line's `--max-fps` |
+| `RequestedPresentPreference()`, `FrameRateLimit()` | what a game asked for last (or the start's), as asked |
+| `PresentModeInForce()`, `PresentModesOffered()` | what the swapchain was built with and every mode the surface lists, empty until the app reports the first swapchain and reported again whenever it is rebuilt; for a menu that greys a row out |
 
 The queries are live and the requests are deferred, and the deferral is the
 design again: a toggle is pressed inside a tick, several systems deep, and the
@@ -2945,6 +2982,40 @@ the frame wins, a refused size latches nothing, and the latch lives in the
 GLFW-free base class so a suite checks it against a stand-in window;
 `NativeWindowControl` is the platform half, the split `Input` and `InputPolling`
 make.
+
+**Two latches, not one.** The present preference and the frame limit are asked of the same class and latched the
+same way (the last request before the frame wins, a refused value latches nothing), but in a second latch with a
+`PresentRequests` and a `TakePresentRequests` of its own, outside `Requests::Any()`, for two reasons that are the
+design. `NativeWindowControl::ApplyPending` returns early while the window is iconified, and a `--hidden` run takes
+and drops everything in `Pending()`: neither may hold back a swapchain choice or a limit, which are the app's and the
+renderer's and need no window shown. And the platform half has nothing to apply, so the second latch has no virtual
+member: both live games subclass `WindowControl` in their suites and override exactly the four pure ones, so a fifth
+would not compile for them. `SupersonicApp::Run` takes the second latch right after the first, before events are
+polled, hands the preference to the renderer (`VulkanRenderer::RequestPresentPreference`; `DrawFrame`'s pre-acquire
+test is `IsResized() || PreferenceOwed()`) and the limit to `FrameLimiter`, and polls the swapchain's `BuildCount()`
+once an iteration, after `DrawFrame`, to report the mode in force back and to tell `DynamicResolution` whether the
+display now paces the loop (a limit's own sleep is not a display pace). The start values are the command line's
+(`--present`, `--max-fps`), else the manifest's (`GameManifest::presentPreference`, `frameRateLimit`, set by a game's
+main and not read from `game.manifest`), else today's; a later call by a game wins over both, and
+`--cursor-mode` is an initial request in the same way and not a pin.
+
+**The frame limiter.** `FramePacer` (`core/FramePacer.hpp`) is the arithmetic and sleeps never: the first call after a
+reset waits for nothing, each deadline is the previous deadline plus one interval (no drift from a sleep that
+overshot), a frame already more than an interval late respaces from now (no burst of unwaited frames), and the
+guard (how early to stop sleeping) is 1.25 times the median overshoot of eight 1 ms calibration sleeps plus 0.2 ms,
+floored at 0.3 ms and NOT capped below the measurement, with a machine whose guard is 0.9 of the interval or more
+spinning the whole wait. `FrameLimiter` joins it to a clock, `src/platform/PreciseSleep.hpp` (a Windows high-resolution
+waitable timer, written from memory and never compiled, `sleep_for` elsewhere) and a yielding spin on the SAME clock
+the deadlines are on, so a wait overshoots by a clock read and cannot undershoot. It runs at the end of the
+iteration because a sleep in a tick would hold up the world and let what a tick computes depend on the wall clock;
+at the end it only moves when the next iteration begins, and the accumulator pays the ticks that owes by the real
+elapsed time, so the limit changes how many frames are drawn per second and never what a tick computes. The
+sleep comes off the delta `DynamicResolution` is fed (`WorkSeconds`): a player's 30 fps cap would otherwise read as
+a GPU that cannot hold 58. Under `--fixed-step` only a command line's `--max-fps` limits, so captures and replays
+do not slow to real time. The floor is 15 Hz because 10 Hz is the length of the longest frame the app lets the
+simulation see (0.10 s), so any overshoot at 10 would be a dropped frame. A `--frames` run that had a limit logs
+one line: `Frame limit 60 Hz: 601 frames in 10.096 s from the first frame to the last, mean 16.826 ms, calibration
+0.32 ms, spinning no`, the span at least (frames - 1) / limit.
 
 Fullscreen is at the monitor's *current* mode, which GLFW recognises and does
 not switch: no black screen while the display resynchronises, and leaving is as
