@@ -241,17 +241,31 @@ EXTERNAL
     # have been edited by hand: the generator checks each one against what it prints now, and fails on a
     # difference, so a changed row is a decision made in the generator and not a number typed into a test. The
     # generator also asserts the public SplitMix64 and FNV-1a vectors before it prints anything.
-    if command -v python3 >/dev/null 2>&1; then
-        if ! python3 tools/random_ref.py --check tests/test_random.cpp tests/test_particles.cpp; then
-            fail_msg tests/test_random.cpp "a golden block differs from tools/random_ref.py (regenerate with: python3 tools/random_ref.py --write tests/test_random.cpp tests/test_particles.cpp)"
+    # `python3` is what Linux and macOS call it; Git Bash on Windows has `python`, which is checked to be a 3 before
+    # it is trusted (the Microsoft Store stub answers `python` too, and exits non-zero without running anything).
+    local py="" golden_checked=0
+    for candidate in python3 python; do
+        if command -v "$candidate" >/dev/null 2>&1 && "$candidate" -c 'import sys; sys.exit(0 if sys.version_info[0] >= 3 else 1)' >/dev/null 2>&1; then
+            py="$candidate"
+            break
+        fi
+    done
+    if [ -n "$py" ]; then
+        if ! "$py" -I tools/random_ref.py --check tests/test_random.cpp tests/test_particles.cpp; then
+            fail_msg tests/test_random.cpp "a golden block differs from tools/random_ref.py, or a file lost one (regenerate with: python3 tools/random_ref.py --write tests/test_random.cpp tests/test_particles.cpp)"
             fail=1
         fi
+        golden_checked=1
     else
-        echo "python3 not found - the golden tables were not compared with tools/random_ref.py."
+        echo "NOT CHECKED - no python3 (or python 3) on PATH: the golden tables were not compared with tools/random_ref.py."
     fi
 
     if [ "$fail" -eq 0 ]; then
-        echo "Documented counts, the badge, the table, the registrations, the named paths and the golden tables agree."
+        if [ "$golden_checked" -eq 1 ]; then
+            echo "Documented counts, the badge, the table, the registrations, the named paths and the golden tables agree."
+        else
+            echo "Documented counts, the badge, the table, the registrations and the named paths agree (the golden tables were NOT CHECKED, see above)."
+        fi
     fi
     return "$fail"
 }

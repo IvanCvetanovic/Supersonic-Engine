@@ -776,12 +776,15 @@ bool SupersonicApp::stepRecording(uint64_t tick) {
     }
 
     if (m_recording) {
-        // THE RUN SEED, taken once, on the first tick: after every layer's OnAttach (where a game claims one,
-        // RandomService::ClaimRunSeed) and before anything has drawn, so it is the seed the run's streams grew
-        // from. Written only if one was claimed; a recording that never needed one is the file it always was.
-        // A seed changed after tick 0 is not recorded: a game that reseeds mid-run does it from simulation
-        // state, which a replay reproduces.
-        if (tick == 0) m_recording->CaptureRunSeed(m_registry);
+        // THE RUN SEED, taken once, on the first tick RECORDED: after every layer's OnAttach (where a game claims
+        // one, RandomService::ClaimRunSeed) and before anything has drawn. It is the seed the game claimed, which
+        // a replay pins and hands back to the game's own claim. Written only if one was claimed; a recording that
+        // never needed one is the file it always was. Keyed on the recording having no tick yet and NOT on
+        // `tick == 0`: a scene load starts the clock over (SceneSerializer), so a second level is a second
+        // tick 0 in the same recording, and a seed taken again there would not be the run's. A claim made after the
+        // first tick is not recorded, and a game that reseeds mid-run does it from simulation state, which a
+        // replay reproduces.
+        if (m_recording->ticks.empty()) m_recording->CaptureRunSeed(m_registry);
 
         if (atCheckpoint) {
             m_recording->checkpoints.push_back(

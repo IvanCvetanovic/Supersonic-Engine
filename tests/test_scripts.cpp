@@ -479,8 +479,6 @@ static void testAScriptSetsTheTimeScaleAndRequestsAHitStopAndAHold() {
     ScriptRegistry::Get().UnregisterPluginScripts();
 }
 
-// Without a SceneManager published - a test, or any registry nobody is driving
-// a frame loop over - asking for a scene must do nothing rather than crash.
 // What a script that draws numbers saw, and drew from where: the draws a script makes through the block's four calls.
 std::vector<float> g_jitterSeen;
 std::vector<float> g_windSeen;
@@ -546,6 +544,8 @@ static void testAScriptDrawsThroughTheAbiAndTheHashSeesIt() {
     ScriptRegistry::Get().UnregisterPluginScripts();
 }
 
+// Without a SceneManager published - a test, or any registry nobody is driving
+// a frame loop over - asking for a scene must do nothing rather than crash.
 static void testLoadSceneWithoutAManagerIsHarmless() {
     // Registered as a Plugin so UnregisterPluginScripts can take it back out
     // again - there is deliberately no way to unregister a built-in.

@@ -64,10 +64,12 @@ float RandomStream::Range(float a, float b) {
     if (a == b) return a;
     const float lo = a < b ? a : b;
     const float hi = a < b ? b : a;
-    const float value = lo + Unit() * (hi - lo);
-    // lo + (something non-negative) never lands below lo, but for a wide span the rounded sum can
-    // land above hi; the interval is closed, so it is held there.
-    return value > hi ? hi : value;
+    // lo plus something non-negative never lands below lo, and for a finite span never above hi either:
+    // s = fl(hi - lo) is at most (hi - lo) + ulp(s) / 2, and the largest Unit() is 1 - 2^-24, which makes
+    // fl(Unit() * s) at most s - ulp(s) / 2, so the exact sum is at most hi and rounding is monotone. The sum
+    // CAN round up TO hi, which is why the interval is closed. There is no clamp because there is nothing to
+    // clamp (test_random holds it at the highest draw); a span past FLT_MAX is the caller's precondition.
+    return lo + Unit() * (hi - lo);
 }
 
 uint32_t RandomStream::Below(uint32_t bound) {
@@ -154,7 +156,7 @@ uint64_t RandomService::ClaimRunSeed(uint64_t wanted) {
                 << "The run seed is pinned by a replay; ClaimRunSeed keeps it and ignores the seed asked for."
                 << std::endl;
         }
-        return m_rootSeed;
+        return m_claimedSeed;
     }
     if (m_claimed || !m_streams.empty()) {
         if (!m_warnedAboutClaim) {
@@ -164,16 +166,20 @@ uint64_t RandomService::ClaimRunSeed(uint64_t wanted) {
                 << "; ClaimRunSeed changes nothing and returns the seed in force. Use the number it returns, "
                 << "and claim once, in OnAttach, before anything draws." << std::endl;
         }
-        return m_rootSeed;
+        // The seed the run was claimed with, not the root: a game that derives its root from its claim has
+        // another root in force by now, and what it must be handed back is the number it derives from.
+        return m_claimed ? m_claimedSeed : m_rootSeed;
     }
 
     m_rootSeed = wanted;
+    m_claimedSeed = wanted;
     m_claimed = true;
-    return m_rootSeed;
+    return m_claimedSeed;
 }
 
 void RandomService::PinRunSeed(uint64_t seed) {
     m_rootSeed = seed;
+    m_claimedSeed = seed;
     m_claimed = true;
     m_pinned = true;
     m_streams.clear();
@@ -196,7 +202,7 @@ void RandomService::FoldInto(StateHash::Mixer& out) const {
 namespace {
 
 constexpr char kBytesMagic[4] = {'S', 'R', 'N', '1'};
-constexpr size_t kBytesHeader = 4 + 8 + 1 + 8;
+constexpr size_t kBytesHeader = 4 + 8 + 8 + 1 + 8;   // magic, root seed, claimed seed, flags, stream count
 constexpr size_t kBytesPerStream = 16;
 
 void putU64(std::string& out, uint64_t value) {
@@ -218,6 +224,7 @@ std::string RandomService::ToBytes() const {
     out.reserve(kBytesHeader + m_streams.size() * kBytesPerStream);
     out.append(kBytesMagic, sizeof(kBytesMagic));
     putU64(out, m_rootSeed);
+    putU64(out, m_claimedSeed);
     out.push_back(static_cast<char>((m_claimed ? 1 : 0) | (m_pinned ? 2 : 0)));
     putU64(out, static_cast<uint64_t>(m_streams.size()));
     for (const auto& [key, stream] : m_streams) {   // std::map: ascending by key
@@ -232,10 +239,12 @@ bool RandomService::FromBytes(std::string_view bytes) {
     if (bytes.substr(0, sizeof(kBytesMagic)) != std::string_view(kBytesMagic, sizeof(kBytesMagic))) return false;
 
     const uint64_t root = getU64(bytes, 4);
-    const unsigned flags = static_cast<unsigned char>(bytes[12]);
-    const uint64_t count = getU64(bytes, 13);
+    const uint64_t claimedSeed = getU64(bytes, 12);
+    const unsigned flags = static_cast<unsigned char>(bytes[20]);
+    const uint64_t count = getU64(bytes, 21);
     if ((flags & ~3u) != 0) return false;
     if ((flags & 2u) != 0 && (flags & 1u) == 0) return false;   // a pinned seed is a claimed one
+    if ((flags & 1u) == 0 && claimedSeed != 0) return false;    // and a seed nobody claimed is not there to keep
     if (count != (bytes.size() - kBytesHeader) / kBytesPerStream ||
         (bytes.size() - kBytesHeader) % kBytesPerStream != 0) {
         return false;
@@ -252,6 +261,7 @@ bool RandomService::FromBytes(std::string_view bytes) {
     }
 
     m_rootSeed = root;
+    m_claimedSeed = claimedSeed;
     m_claimed = (flags & 1u) != 0;
     m_pinned = (flags & 2u) != 0;
     m_streams = std::move(streams);

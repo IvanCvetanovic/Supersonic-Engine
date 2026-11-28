@@ -8,6 +8,7 @@
 #include "core/Components.hpp"
 #include "core/EntityIds.hpp"
 #include "core/ParticleSystem.hpp"
+#include "core/PlayMode.hpp"
 #include "core/RandomService.hpp"
 #include "core/StateHash.hpp"
 
@@ -143,6 +144,42 @@ static void testTheSecondPlayEmitsTheSameParticlesAsTheFirst() {
     const std::vector<uint32_t> fromSecond = velocitiesOf(second.get<ParticleEmitterComponent>(b));
     CHECK_MSG(fromFirst.size() == 32 * 3, "the emitter threw 32 particles in a second");
     CHECK_MSG(fromFirst == fromSecond, "and the second run threw the same ones");
+}
+
+static void testStopThenPlayStartsTheEmitterOverThroughTheSceneLoad() {
+    // The test above uses two fresh registries, which is true of the generator and says nothing about the mechanism
+    // that makes a second Play start over IN ONE registry: spawnCount is runtime state that a scene load rebuilds from
+    // nothing (it is in no codec), and Stop restores the scene through that same load. If it ever survived a Stop - a
+    // codec field, a component that was kept across the load - the second Play would continue the first one's
+    // sequence, which is the defect this card removed. So: one registry, Play, a second of particles, Stop, Play again.
+    entt::registry registry;
+    EntityIds::Attach(registry);
+    EntityIds::Assign(registry, addEmitter(registry, 32.0f));
+    const auto emitterOf = [](entt::registry& r) -> ParticleEmitterComponent& {
+        return r.get<ParticleEmitterComponent>(*r.view<ParticleEmitterComponent>().begin());
+    };
+
+    PlayMode play;
+    CHECK_MSG(play.Play(registry).ok, "Play");
+    for (int i = 0; i < 64; ++i) ParticleSystem::Update(registry, 1.0f / 64.0f);
+    const std::vector<uint32_t> firstPlay = velocitiesOf(emitterOf(registry));
+    CHECK_MSG(emitterOf(registry).spawnCount == 32 && firstPlay.size() == 32 * 3, "the first Play threw 32 particles");
+
+    // The control: without a Stop, another second CONTINUES the sequence (spawn 32 onward), so what follows is a
+    // test that can tell a restart from a continuation.
+    for (int i = 0; i < 64; ++i) ParticleSystem::Update(registry, 1.0f / 64.0f);
+    CHECK_MSG(emitterOf(registry).spawnCount == 64, "without a Stop the count goes on");
+    CHECK_MSG(velocitiesOf(emitterOf(registry)) != firstPlay, "and so do the particles");
+
+    CHECK_MSG(play.Stop(registry).ok, "Stop");
+    CHECK_MSG(emitterOf(registry).spawnCount == 0 && velocitiesOf(emitterOf(registry)).empty(),
+              "Stop restores an emitter that has spawned nothing");
+
+    CHECK_MSG(play.Play(registry).ok, "Play again");
+    for (int i = 0; i < 64; ++i) ParticleSystem::Update(registry, 1.0f / 64.0f);
+    CHECK_MSG(emitterOf(registry).spawnCount == 32, "the second Play spawned from the start again");
+    CHECK_MSG(velocitiesOf(emitterOf(registry)) == firstPlay, "and threw the first Play's particles, to the bit");
+    CHECK_MSG(play.Stop(registry).ok, "Stop");
 }
 
 static void testAnEmittersParticlesDoNotDependOnAnotherEmitter() {
@@ -301,6 +338,7 @@ static void testEngineParticlesNeverTouchTheHashOrTheService() {
 
 static void runTests() {
     testTheSecondPlayEmitsTheSameParticlesAsTheFirst();
+    testStopThenPlayStartsTheEmitterOverThroughTheSceneLoad();
     testAnEmittersParticlesDoNotDependOnAnotherEmitter();
     testSpawnDrawsDoNotDependOnTheFrameRate();
     testTheFirstEightSpawnsArePinnedAcrossStandardLibraries();

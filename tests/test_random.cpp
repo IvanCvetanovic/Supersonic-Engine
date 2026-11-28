@@ -30,6 +30,8 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <fstream>
+#include <iterator>
 #include <string>
 #include <utility>
 #include <vector>
@@ -58,8 +60,15 @@ uint64_t bitsOf(double value) {
 
 constexpr uint64_t kDrawState = 0x0123456789ABCDEFull;
 
+// ToBytes' layout: "SRN1", the root seed (8), the claimed seed (8), the flags (1), the stream count (8), then 16 bytes
+// a stream. Named so that a test which edits a byte says which field it means.
+constexpr size_t kClaimedAt = 4 + 8;
+constexpr size_t kFlagsAt = 4 + 8 + 8;
+constexpr size_t kBytesHeader = 4 + 8 + 8 + 1 + 8;
+
 // What EnTT does to the slots of a scene that was loaded, had an entity destroyed and another created, and was
-// loaded again (testWhatAReloadAfterADestroyDoesToEntityIndices): provisional until the test has run.
+// loaded again (testWhatAReloadAfterADestroyDoesToEntityIndices). MEASURED, on EnTT 3.13.2 under GCC 13.3 and
+// Clang 18.1.3: the slots come back permuted, so a key that was a slot would not survive a Stop; the test pins that.
 constexpr bool kSlotsSurviveADestroyAndAReload = false;
 
 // BEGIN GOLDEN splitmix
@@ -193,7 +202,7 @@ constexpr int kShuffleCounts[10][10] = {   // 1000 shuffles in a row: [element][
 // END GOLDEN shuffle
 
 // BEGIN GOLDEN bytes
-constexpr const char* kBytesHex = "53524e310500000000000000010200000000000000f8201448bfbdc0021de26bc546ee6253643692307ea4f656e5195e7467bbaddc";   // root 5, claimed, "a" and "b"(salt 1) drawn once each
+constexpr const char* kBytesHex = "53524e3105000000000000000500000000000000010200000000000000f8201448bfbdc0021de26bc546ee6253643692307ea4f656e5195e7467bbaddc";   // claimed with 5, "a" and "b"(salt 1) drawn once each
 // END GOLDEN bytes
 
 // A stream state whose first draw lands on one point of the 24-bit grid. The grid has 2^24 points, so the search takes
@@ -523,7 +532,7 @@ static void testRangeStaysInsideItsClosedBoundsSwapsAndAnEmptyRangeDoesNotDraw()
 
     // CLOSED: inside [lo, hi] over a million draws for a small span, a span that is itself the float grid's
     // edge, one that crosses zero and one that is nearly the largest a float can span. The test does not
-    // claim the result is below hi: the documentation says it need not be.
+    // claim the result is below hi: the documentation says it need not be (the sum can round up TO hi).
     struct Bounds { float lo; float hi; };
     const Bounds cases[] = {{0.0f, 1.0f}, {0.0f, 16777216.0f}, {-1.0f, 1.0f}, {-1e38f, 1e38f}};
     for (const Bounds& bounds : cases) {
@@ -534,6 +543,34 @@ static void testRangeStaysInsideItsClosedBoundsSwapsAndAnEmptyRangeDoesNotDraw()
             inside = inside && value >= bounds.lo && value <= bounds.hi;
         }
         CHECK_MSG(inside, "Range(" + std::to_string(bounds.lo) + ", " + std::to_string(bounds.hi) + ") stays inside");
+    }
+
+    // WHY RANGE HAS NO CLAMP. The sum lo + Unit() * (hi - lo) can round up to hi but never past it, for any finite
+    // span: with s = fl(hi - lo), s is at most (hi - lo) + ulp(s) / 2, and the largest draw is 1 - 2^-24, which
+    // makes fl(u * s) at most s - ulp(s) / 2, so the exact sum is at most hi and rounding is monotone. That rests
+    // on Unit() never being 1.0, so it is held here at the draw that matters, the highest, over bounds picked
+    // from the whole float range and bounds a few ulps apart (where hi - lo rounds). The first version of Range
+    // carried a clamp to hi for a rounding that cannot happen; with this the claim is a test and not a comment.
+    {
+        const uint64_t highest = stateWhoseFirstUnitIs(0xFFFFFFu);
+        CHECK_MSG(highest != ~uint64_t{0}, "the highest draw is reachable");
+        RandomStream picker(2026);
+        int tried = 0;
+        int past = 0;
+        for (int i = 0; i < 400000; ++i) {
+            const float a = floatFrom(picker.NextU32());
+            float b = floatFrom(picker.NextU32());
+            if ((i & 1) != 0) b = floatFrom(bitsOf(a) + picker.NextU32() % 64u);   // a few ulps from a, or a binade away
+            if (!std::isfinite(a) || !std::isfinite(b) || a == b || !std::isfinite(b - a)) continue;
+            const float lo = a < b ? a : b;
+            const float hi = a < b ? b : a;
+            RandomStream top(highest);
+            const float value = top.Range(a, b);
+            ++tried;
+            if (!(value >= lo && value <= hi)) ++past;
+        }
+        CHECK_MSG(tried > 100000, "enough of the pairs were finite spans to mean something");
+        CHECK_EQ(past, 0);
     }
 }
 
@@ -798,6 +835,120 @@ static void testClaimAfterTheFirstDrawIsANoOpAndReseedRestartsTheStreams() {
     CHECK_MSG(!service.RunSeedClaimed(), "Reseed is not a claim");
 }
 
+static void testAClaimIsKeptApartFromTheRootAGameDerivesFromIt() {
+    // A game that numbers its levels claims one seed and derives each level's root from it (Reseed). The service
+    // then holds two numbers: the ROOT its streams grow from, and the seed the RUN was claimed with, which is what a
+    // recording keeps and what the game's next ClaimRunSeed has to be handed back (the game derives from it again).
+    const auto derive = [](uint64_t claim) { return RandomService::Mix64(claim ^ 0x1E7E15EEDull); };
+
+    RandomService service;
+    CHECK_EQ(service.ClaimRunSeed(1000), uint64_t{1000});
+    service.Reseed(derive(1000));
+    CHECK_EQ(service.RootSeed(), derive(1000));
+    CHECK_EQ(service.ClaimedSeed(), uint64_t{1000});
+    CHECK_MSG(service.RunSeedClaimed(), "a reseed after a claim leaves the claim");
+    CHECK_EQ(service.ClaimRunSeed(5), uint64_t{1000});
+    CHECK_MSG(service.RootSeed() == derive(1000) && service.ClaimedSeed() == 1000,
+              "a second claim is told the seed the run was claimed with, not the root derived from it, and changes nothing");
+
+    // A replay: the recording's claim is pinned, the game asks for entropy and is handed the claim, and derives
+    // the root the recording's run derived.
+    RandomService replay;
+    replay.PinRunSeed(1000);
+    CHECK_MSG(replay.ClaimedSeed() == 1000 && replay.RootSeed() == 1000, "a pin sets both");
+    const uint64_t given = replay.ClaimRunSeed(555);
+    CHECK_EQ(given, uint64_t{1000});
+    replay.Reseed(derive(given));
+    CHECK_MSG(replay.RootSeed() == service.RootSeed(), "so the replay's root is the recording's");
+    CHECK_EQ(replay.ClaimRunSeed(777), uint64_t{1000});
+
+    // Nothing claimed: no claim, whatever the root is.
+    RandomService quiet;
+    quiet.Reseed(9);
+    CHECK_MSG(!quiet.RunSeedClaimed() && quiet.ClaimedSeed() == 0, "a reseed is not a claim and leaves no claimed seed");
+
+    // The bytes keep it, and refuse a claimed seed without a claim.
+    RandomService restored;
+    CHECK_MSG(restored.FromBytes(service.ToBytes()), "the bytes are read back");
+    CHECK_MSG(restored.RootSeed() == derive(1000) && restored.ClaimedSeed() == 1000, "with the claim apart from the root");
+    std::string stray = quiet.ToBytes();
+    stray[kClaimedAt] = static_cast<char>(1);
+    CHECK_MSG(!restored.FromBytes(stray), "a claimed seed on a service that claimed nothing is refused");
+    CHECK_MSG(restored.ClaimedSeed() == 1000, "and refusing changed nothing");
+}
+
+static void testPinningASeedDropsEveryStream() {
+    // PinRunSeed sets the root, so a stream grown from the old root would be a stream of no root at all. Dropped, as
+    // Reseed drops them: the next draw is a fresh service pinned to the same seed.
+    RandomService service;
+    service.Stream("a").NextU64();
+    service.Stream("b", 3).NextU64();
+    CHECK_EQ(static_cast<int>(service.StreamCount()), 2);
+    service.PinRunSeed(7);
+    CHECK_EQ(static_cast<int>(service.StreamCount()), 0);
+    RandomService fresh;
+    fresh.PinRunSeed(7);
+    CHECK_MSG(service.Stream("a").NextU64() == fresh.Stream("a").NextU64() &&
+                  service.Stream("b", 3).NextU64() == fresh.Stream("b", 3).NextU64(),
+              "and the streams are created again from the pinned seed");
+}
+
+static void testASceneWithNoSimulationBlockStillRestartsTheStreams() {
+    // The reset sits OUTSIDE the "Simulation" key's Has() check, on purpose (the clock's reset does, for the same
+    // reason: a scene that predates the block must not keep the last scene's state). Every scene the serializer
+    // writes has the block, so the case has to be made by hand: the same scene with that line cut out.
+    const std::string text = threeEntityScene();
+    const size_t key = text.find("\"Simulation\"");
+    CHECK_MSG(key != std::string::npos, "the premise: the writer writes a Simulation block");
+    if (key == std::string::npos) return;
+    const size_t lineStart = text.rfind('\n', key) + 1;
+    const size_t lineEnd = text.find('\n', key);
+    std::string withoutBlock = text;
+    withoutBlock.erase(lineStart, lineEnd - lineStart + 1);
+    CHECK_MSG(withoutBlock.find("Simulation") == std::string::npos, "the premise: the cut scene has no such block");
+
+    entt::registry registry;
+    CHECK_MSG(SceneSerializer::DeserializeFromString(registry, text).ok, "the scene loads");
+    RandomService& service = RandomService::Get(registry);
+    service.ClaimRunSeed(321);
+    drawLikeATick(registry);
+    CHECK_MSG(service.StreamCount() != 0, "the premise: streams exist");
+
+    CHECK_MSG(SceneSerializer::DeserializeFromString(registry, withoutBlock).ok, "a scene with no Simulation block loads");
+    CHECK_MSG(service.StreamCount() == 0, "and still drops every stream");
+    CHECK_MSG(service.RootSeed() == 321 && service.RunSeedClaimed(), "keeping the root and the claim");
+}
+
+static void testTheShippedRandomWalkSceneIsWhatTheCheckpointsWereRecordedAgainst() {
+    // assets/scenes/RandomWalk.scene is what tools/check.sh replay records, replays and corrupts to show that a
+    // script's draws are in the hash and reproduce. The script it names lives in the sample plugin, which a suite does
+    // not load; this holds the file to what that run needs of it, and to being what the engine's own writer writes, so
+    // that opening it in the editor and saving it changes nothing the checkpoints were recorded from. Read from the
+    // repository root, like test_events' SignalDemo.
+    entt::registry registry;
+    const SerializationResult loaded = SceneSerializer::Deserialize(registry, "assets/scenes/RandomWalk.scene");
+    CHECK_MSG(loaded.ok, loaded.message);
+    CHECK_MSG(EntityIds::InUse(registry), "the scene carries ids (saved by the engine at format 3)");
+
+    int walkers = 0;
+    for (const entt::entity entity : registry.view<ScriptComponent>()) {
+        const auto& script = registry.get<ScriptComponent>(entity);
+        if (script.scriptName == "RandomWalkScript") ++walkers;
+        CHECK_MSG(registry.all_of<TransformComponent>(entity) && !registry.all_of<RigidBodyComponent>(entity),
+                  "a walker is a transform and a script, no body: nothing the solver does can move its checkpoints");
+    }
+    CHECK_EQ(walkers, 6);
+    CHECK_MSG(RandomService::Find(registry) == nullptr, "loading it makes no service: the first draw does");
+
+    std::ifstream file("assets/scenes/RandomWalk.scene", std::ios::binary);
+    std::string onDisk((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+    // The writer emits LF and .gitattributes keeps *.scene LF on every checkout; a working copy made before that rule,
+    // on a machine whose git converts text files to CRLF, must not fail for the line endings.
+    onDisk.erase(std::remove(onDisk.begin(), onDisk.end(), '\r'), onDisk.end());
+    CHECK_MSG(!onDisk.empty() && SceneSerializer::SerializeToString(registry) == onDisk,
+              "the scene loads and re-saves to the same bytes");
+}
+
 static void testToBytesRoundTripsAndIsByteStable() {
     RandomService original;
     original.ClaimRunSeed(11);
@@ -807,7 +958,8 @@ static void testToBytesRoundTripsAndIsByteStable() {
 
     RandomService restored;
     CHECK_MSG(restored.FromBytes(original.ToBytes()), "the bytes are read back");
-    CHECK_MSG(restored.RootSeed() == 11 && restored.RunSeedClaimed() && restored.StreamCount() == 3,
+    CHECK_MSG(restored.RootSeed() == 11 && restored.RunSeedClaimed() && restored.ClaimedSeed() == 11 &&
+                  restored.StreamCount() == 3,
               "the root, the claim and the streams are all there");
     CHECK_MSG(restored.Stream("one").NextU64() == original.Stream("one").NextU64() &&
                   restored.Stream("two", 3).NextU64() == original.Stream("two", 3).NextU64() &&
@@ -832,9 +984,9 @@ static void testToBytesRoundTripsAndIsByteStable() {
     std::string badMagic = good;
     badMagic[0] = 'X';
     std::string badFlags = good;
-    badFlags[12] = static_cast<char>(0x7);
+    badFlags[kFlagsAt] = static_cast<char>(0x7);
     std::string pinnedNotClaimed = good;
-    pinnedNotClaimed[12] = static_cast<char>(0x2);
+    pinnedNotClaimed[kFlagsAt] = static_cast<char>(0x2);
     std::string truncated = good.substr(0, good.size() - 1);
     std::string extra = good + "x";
     CHECK_MSG(!restored.FromBytes(badMagic), "a wrong magic is refused");
@@ -849,7 +1001,7 @@ static void testToBytesRoundTripsAndIsByteStable() {
         two.Stream("a").NextU64();
         two.Stream("b").NextU64();
         std::string bytes = two.ToBytes();
-        const size_t header = 4 + 8 + 1 + 8;
+        const size_t header = kBytesHeader;
         std::string swapped = bytes.substr(0, header) + bytes.substr(header + 16, 16) + bytes.substr(header, 16);
         CHECK_MSG(!restored.FromBytes(swapped), "records out of key order are refused");
     }
@@ -869,6 +1021,10 @@ static void runTests() {
     testWhatAReloadAfterADestroyDoesToEntityIndices();
     testClaimRunSeedYieldsToAPinnedSeed();
     testClaimAfterTheFirstDrawIsANoOpAndReseedRestartsTheStreams();
+    testAClaimIsKeptApartFromTheRootAGameDerivesFromIt();
+    testPinningASeedDropsEveryStream();
+    testASceneWithNoSimulationBlockStillRestartsTheStreams();
+    testTheShippedRandomWalkSceneIsWhatTheCheckpointsWereRecordedAgainst();
     testToBytesRoundTripsAndIsByteStable();
 }
 

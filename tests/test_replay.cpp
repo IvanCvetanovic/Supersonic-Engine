@@ -1592,7 +1592,12 @@ struct SeededRun {
     int divergedAt{-1};                  // the first checkpoint tick that disagreed with `expected`, or -1
 };
 
-SeededRun playASeededRun(uint64_t entropy, InputRecording* record, const InputRecording* replay) {
+// `deriveLevelSeed`: the game does not use the number it was given directly, it derives its level's root from it
+// (RandomService::Reseed) in the same OnAttach, as a game that numbers its levels does. What a recording must then
+// keep is the number the game CLAIMED, not the root it derived: the replay's claim is handed the recording's, and the
+// game derives the same root from it again.
+SeededRun playASeededRun(uint64_t entropy, InputRecording* record, const InputRecording* replay,
+                         bool deriveLevelSeed = false) {
     SeededRun run;
     entt::registry registry;
     const entt::entity walker = registry.create();
@@ -1602,6 +1607,7 @@ SeededRun playASeededRun(uint64_t entropy, InputRecording* record, const InputRe
     if (replay != nullptr) replay->PinRunSeed(registry);
     // The game's OnAttach: it wants a different run each time and asks for entropy; what it USES is what it is given.
     const uint64_t seed = RandomService::Get(registry).ClaimRunSeed(entropy);
+    if (deriveLevelSeed) RandomService::Get(registry).Reseed(RandomService::Mix64(seed ^ 0x1E7E15EEDull));
 
     for (int tick = 0; tick < 180; ++tick) {
         if (record != nullptr && tick == 0) record->CaptureRunSeed(registry);   // stepRecording(0)
@@ -1663,6 +1669,24 @@ static void testAReplayCarriesTheSeedThatMadeItsRandomness() {
     unclaimed.CaptureRunSeed(quiet);
     CHECK_MSG(!unclaimed.hasSeed, "and a service whose seed was only set, never claimed, records none");
     CHECK_MSG(InputRecording::Write(unclaimed).rfind("SUPERSONICREPLAY 2\n", 0) == 0, "so the file stays version 2");
+}
+
+static void testARecordingKeepsTheSeedAGameClaimedNotTheRootItDerivedFromIt() {
+    // A game that numbers its levels claims one seed and derives each level's root from it. The root in force at the
+    // first tick is then NOT the claim. If the recording kept the root, the replay would pin it, hand it back to the
+    // game's ClaimRunSeed, and the game would derive from the derived root: another run, from the first checkpoint
+    // after a draw.
+    const uint64_t claim = 0xA1A1A1A1A1A1A1A1ull;
+    InputRecording recorded = emptyRun(180);
+    const SeededRun a = playASeededRun(claim, &recorded, nullptr, true);
+    CHECK_MSG(recorded.hasSeed && recorded.seed == claim, "the recording kept what the game claimed, not the root it derived");
+
+    const InputRecording fromFile = roundTrip(recorded);
+    CHECK_MSG(fromFile.hasSeed && fromFile.seed == claim, "and the file did");
+    const SeededRun b = playASeededRun(0xB2B2B2B2B2B2B2B2ull, nullptr, &fromFile, true);
+    CHECK_MSG(b.divergedAt < 0 && b.checkpoints == a.checkpoints,
+              "a replay of a game that derives its root from its claim reproduces every checkpoint");
+    CHECK_MSG(a.checkpoints[1] != a.checkpoints[0], "the premise: the run drew, so a wrong root would show at tick 60");
 }
 
 static void testAVersionOneRecordingStillReads() {
@@ -1729,6 +1753,7 @@ static void runTests() {
     testASeedLineRoundTripsAndOnlyThenIsTheFileVersionThree();
     testVersionThreeIsReadFourIsRefusedAndASeedNeedsVersionThree();
     testAReplayCarriesTheSeedThatMadeItsRandomness();
+    testARecordingKeepsTheSeedAGameClaimedNotTheRootItDerivedFromIt();
     testAClickRecordedInAChurnedRegistryReplaysOnTheSameButtonInAFreshOne();
     testReplayFormat3AndAVersion2FileStillLoads();
     testAnEmptyRunSurvivesTheRoundTrip();

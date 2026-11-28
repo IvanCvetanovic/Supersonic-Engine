@@ -92,6 +92,63 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### S8 fix pass: a recording keeps the seed a game claimed and not the root it derived from it, `Range` loses a clamp that could not fire, the hash's fold order and three missing checks are pinned    28 November 2026
+Level:      Behaviour (a game that derives its root from a claimed seed now replays: the recording keeps the claim; `ClaimRunSeed` after the first claim, or under a pin, returns the claim and not
+            the root; a `Range` over a span past `FLT_MAX`, a precondition violation, gives an infinity and not `hi`), Compile (additive: `RandomService::ClaimedSeed()`), Data
+            (`RandomService::ToBytes` gains the claimed seed, 8 bytes, which nothing has saved yet; `assets/scenes/RandomWalk.scene` is re-saved in the engine writer's number format, the same values),
+            Build (`test_random` runs from the repository root; `tools/random_ref.py --check` compares each file's set of blocks with the set it must carry; `tools/check.sh docs` tries `python` after
+            `python3` and says NOT CHECKED when there is neither)
+Changed:    Three independent reviews of S8 (`81c3c7c..86723a7`) found these; each was checked against the code before it was fixed. (1) THE SEED A RECORDING KEEPS. The recorder copied the root in force
+            on the first tick. A game that claims a seed in `OnAttach` and derives its level's root from it (`Reseed(f(claim))`, the use `Reseed` is documented for) therefore recorded the DERIVED root; the
+            replay pinned that number, the game's `ClaimRunSeed(entropy)` was handed it back, and the game derived `f(f(claim))`: another run from the first checkpoint after a draw
+            (`test_replay`: three checks failed before the change, the recording's seed was the root and the replay diverged at tick 60). The service now keeps the claim apart from the root
+            (`RandomService::ClaimedSeed()`, set by a claim and by a pin, in `ToBytes`, not in the state hash), the recorder copies it, and `ClaimRunSeed` returns it after a second claim or under a pin.
+            For a game that never reseeds the two numbers are one and nothing differs. The capture is also taken once, while the recording has no tick, and not whenever `tick == 0`: a scene load starts the
+            clock over, so a second level was a second tick 0 in the same recording. `tools/verify-seed-probe.sh`'s layer now derives its root from its claim, so it fails for a recorder that keeps the
+            root (shown: the probe stops at step 1, the file's seed is not the one the layer was given). (2) `Range` HAD A CLAMP THAT COULD NOT FIRE. `value > hi ? hi : value` was written for a sum that
+            rounds above `hi`; for a finite span it cannot (`s = fl(hi - lo)` is at most `(hi - lo) + ulp(s)/2`, the largest `Unit()` is `1 - 2^-24` so `fl(u * s)` is at most `s - ulp(s)/2`; 59.6 million
+            random finite pairs, a reviewer's 164 million, and `test_random`'s 400,000 at the highest draw found no overshoot), and nothing tested it. It is gone; no value of a finite span moves (the
+            golden `range` rows are unchanged). What moves is a span past `FLT_MAX`, which the header already called a precondition violation: it returned `hi`, and now returns what IEEE gives (an
+            infinity, or a NaN on a draw of exactly 0, whose payload the hardware picks: x86 and ARM differ, so "the same on every machine" now says "but for the payload of a NaN"). (3) THE HASH'S FOLD
+            ORDER was documented as a contract and tested by nothing: moving the random block before the hold, between the hold and the events, or the events before the hold passed every suite.
+            `test_determinism` now pins the hash of one small world with a hold, a pending event and a stream together (13354133636452122143 on GCC 13.3), and each of the three swaps fails it and
+            only it. (4) THREE MISSING CHECKS, each shown by a mutation to be one the suites passed without: `PinRunSeed` drops every stream; a scene with no `Simulation` block still restarts them (the reset
+            sits outside that key's `Has()` check on purpose); and a Stop then Play restarts an engine emitter through the scene load, in one registry (the earlier case used two fresh ones and would have
+            passed if `spawnCount` survived a Stop). The new check that `RandomWalk.scene` loads and re-saves to its own bytes FAILED the first time it ran: the shipped file was hand-written with `2.400` and `0.000`
+            where the writer writes `2.4` and `0`; it is re-saved, the loaded floats are the same bits, and the pinned replay still gives `f465c7a6937e3500 90f318ef7d4b0dbe 9aeeb8985b0e3984 aaa6b04ec8e48823`.
+            (5) THE GOLDEN GATE COULD NOT FAIL. `random_ref.py --check` collected the blocks it found and never read them, so a test file whose `// BEGIN GOLDEN` markers were renamed, or which had none, passed
+            (exit 0; shown); it now knows which file each block lives in and fails on a missing or a stray one (exit 1; shown). `tools/check.sh docs` ended "the golden tables agree" even when it had no Python to
+            compare with; it now says NOT CHECKED and leaves the clause out. (6) NOT CHANGED, and recorded as open: a stream is never dropped when its entity is destroyed (ids are never reused), so a
+            game that spawns and destroys entities that draw per entity, or builds stream names from a counter, grows the hash fold and `ToBytes` with the run. It is documented where a game reads it (the
+            header, the ABI comment, ARCHITECTURE 8c); dropping them would be a deterministic engine rule that changes the hash of every run that destroys an entity, a decision for the owner. Also
+            corrected, all wording: an orphaned test comment, a sentence of ARCHITECTURE 8e that lost its antecedent, a stale "provisional until the test has run", the AGENTS recording section (which did
+            not mention the seed line), a "shared RNG" sentence of section 8, "Clang 18 compiles" in README and ARCHITECTURE (it builds and passes every ctest entry), the handoff's L6/L7 reference and its
+            L6 commands, and this ledger's "0 files" for `rng` (it is a whole word in nine files of the two games, as a parameter or local name, never a plugin context member) and its advice to guard `ctx->rng`
+            with `host->apiMinor` (a 14.3 plugin is refused by a 14.2 engine before any of its code runs).
+Affects:    Penumbra (pin 1a05128, HEAD d4725ea) and Magic Portals (pin 1fc77be, HEAD a010145): none. Neither uses the random service, the recorder's seed or the engine's `ToBytes` (searched
+            `RandomService`, `RandomStream`, `ClaimRunSeed`, `ClaimedSeed`, `CaptureRunSeed`, `PinRunSeed`, `InputRecording`, `SRN1` and `RandomWalk` in `game/`, `tests/`, `CMakeLists.txt`, `cmake/` and
+            `tools/` of both clones: 0 files; `ToBytes` and `FromBytes` as whole words: 0 files), and no replay either records carries a seed line.
+To do:      Nothing for either game. A game that wants a different run each time and derives its levels from the claim now needs nothing special: claim once in `OnAttach`, derive from the number it is given
+            back, and the recording replays. A game that keeps `ToBytes` output from a build between `280bb4f` and this commit has none (nothing called it); the format's magic is unchanged because no release
+            carried the old one.
+Fallout:    None for either game. No engine hash, checkpoint, `kCanonical`, soak constant or golden `range` row moves; the one golden that moves is the bytes row (`kBytesHex`), because the format gained 8
+            bytes: old `53524e310500000000000000010200000000000000f8201448bf...` (root 5, flags 1, count 2) and new `53524e3105000000000000000500000000000000010200000000000000f8201448bf...` (root 5,
+            claimed seed 5, flags 1, count 2), regenerated by `tools/random_ref.py --write`, not edited. Suites that gain cases: `test_random` (464 to 503 checks), `test_replay` (372 to 377),
+            `test_particles` (40 to 50), `test_determinism` (239 to 242).
+Migrator:   none
+Switch:     None needed: a game that never reseeds sees no difference, and the clamp only ever differed for a span a caller must not pass.
+Verified:   cloud only, Release with `-Werror`, `SUPERSONIC_REQUIRE_DEVICE=1` on lavapipe (`test_device` ran): on GCC 13.3 and on Clang 18.1.3 (libstdc++) every target builds with no warning and all 74
+            ctest entries pass with the same counts (`test_random` 503, `test_particles` 50, `test_determinism` 242, `test_replay` 377, `test_scripts` 87, `test_scriptabi` 491, `test_detmath` 35), so the
+            new fold-order pin and the regenerated bytes row agree on a second compiler; `tools/check.sh docs` (and, with no Python on PATH, its NOT CHECKED line); on GCC `tools/verify-replay.sh` pinned on
+            `MainScene` (180 of 180), `TimeStutter` (105 of 105) and `RandomWalk` (180 of 180, with the normalised scene), each catching its corrupted checkpoint, `verify-replay-stall.sh`,
+            `verify-hold-probe.sh` and `verify-seed-probe.sh` (130 of 130, both controls fail at tick 0); on Clang the `MainScene` and `RandomWalk` replays and the seed probe; and, for the particle entry
+            below that argued from it, `tools/verify-frames.sh` on `AllPasses` (the same picture and counts twice, a later frame differs). Failing first: `test_replay` failed three checks on the old code and `test_random` did
+            not compile (no `ClaimedSeed`); the other new checks were shown by a mutation, each reverted: the three reorders of the fold (the new `test_determinism` case fails, and no other suite did),
+            `PinRunSeed` without its clear (2 checks), the reset inside the `Simulation` `Has()` (1), `spawnCount = 5` after a scene load (3), `Unit()` able to reach 1.0 (49,135 of the pairs overshoot `hi`), and
+            the recorder keeping the root again (the seed probe stops at step 1). The golden gate: with every `// BEGIN GOLDEN` marker renamed and an empty second file the old `random_ref.py --check` exited
+            0 and the new one exits 1, naming each missing block. Not run: MSVC, a second CPU, libc++, arm64, macOS, Android, both games' suites, `tools/check.sh frames` and `asan` as whole steps
+            (the S8 handoff).
+
 ### Random numbers, the run seed and the particles (S8), in one place: what a game does and what moves    280bb4f, 03fe194    28 November 2026
 Level:      Compile (additive), Behaviour (the two engine scenes with an emitter render another fountain; a registry whose service has a stream hashes differently from one without),
             Data (an optional `seed` line in a replay file, version 3), Build (one test executable, one generator script, one scene, two probes)
@@ -109,7 +166,8 @@ Changed:    The engine has random numbers that are the same on every machine, an
             and a shared one only where every draw is interchangeable. THE PER-ENTITY SALT IS THE ENTITY'S STABLE ID, its slot when it has none, never its handle: number an entity
             (`EntityIds::AssignIfInUse`) before its first draw if its stream must survive an undo or a Stop after a run that churned entities (a scripted entity is numbered when it is handed to its
             script, so scripts need do nothing). `ClaimRunSeed` is for `OnAttach`, once, before anything draws, and the game uses the number it is GIVEN BACK (a pinned replay seed, a second claim or an
-            existing stream make it a logged no-op); `Reseed` is for a game that reseeds from simulation state, because the recording keeps only the seed claimed before the first tick. Draws belong to the
+            existing stream make it a logged no-op); `Reseed` is for a game that reseeds from simulation state or derives each level's root from its claim, because the recording keeps the seed
+            CLAIMED before the first tick (`RandomService::ClaimedSeed`, which is not the root once a game has reseeded: see the S8 fix pass entry above). Draws belong to the
             tick and to its thread: never from a `JobSystem` job. The hash folds a service from its first stream on, not before, so a game that makes a service and never draws is unchanged, and
             one that starts drawing changes its own hash from the first draw. A recording of a run that claimed a seed is version 3; one that did not is the version 2 file it always was. The
             engine's own particles never create a service, so they cannot move a hash, and they read the root seed if a game made one.
@@ -150,17 +208,18 @@ Changed:    The script plugin ABI is 14.3. `SupersonicScriptContext` gains `rng`
             drawing three numbers a tick from its OWN stream, so a walker's place in its stream is its tick count) and `assets/scenes/RandomWalk.scene`, which `tools/check.sh replay` records, replays and
             corrupts through the real app and the real plugin, pinned to `f465c7a6937e3500 90f318ef7d4b0dbe 9aeeb8985b0e3984 aaa6b04ec8e48823` at ticks 0, 60, 120 and 180 (GCC 13.3, Linux x64; checkpoint 0 is
             before any draw). Last, the app's two seed lines (the recorder's capture on the first tick and the replayer's pin before any layer attaches) are run for real by `tools/verify-seed-probe.sh`
-            through the test-only host (`SUPERSONIC_SEED_PROBE=1`: a layer that claims a seed from the steady clock in `OnAttach`, places an entity by the number it is given back, and draws one number a
+            through the test-only host (`SUPERSONIC_SEED_PROBE=1`: a layer that claims a seed from the steady clock in `OnAttach`, derives its root from the number it is given back (from the fix pass; before it used the number itself), places an entity by that root, and draws one number a
             tick): the recording carries a version 3 file with the seed line, the replay's layer asks for other entropy and is given the recorded seed back and reproduces 130 of 130 ticks, and the two controls
             (the same file with its seed line removed, and with another seed) fail at tick 0. `tools/check.sh replay` runs it; removing the capture, or the pin, fails it (both mutated and shown).
 Affects:    Penumbra (pin 1a05128) and Magic Portals (pin 1fc77be): no use of the plugin ABI (searched `SupersonicScript`, `SUPERSONIC_SCRIPT`, `ScriptPluginApi`, `ScriptRegistry`, `ScriptComponent`,
             `HotReload`, `GameScripts` in `game/`, `tests/`, `CMakeLists.txt`, `cmake/` and `tools/` of both clones, HEADs d4725ea and a010145: none), so nothing to rebuild, and neither draws from the engine's
-            random service (see the entry below). The block's name does not collide with anything either game defines (`SupersonicScriptRandom`, `rng`: 0 files).
+            random service (see the entry below). The block's name does not collide with anything either game defines (`SupersonicScriptRandom`: 0 files; `rng` is a whole word in 9 files, as a parameter or local variable of the game's own generator (Penumbra `game/eth/Particles.*` and three particle and scenario tests, Magic Portals four `tests/test_mp_*` files) and never as a member of a plugin's context, which neither game has).
 To do:      A game that ships a script plugin rebuilds it against 14.3 only if it wants the random block (a 14.0 to 14.2 plugin keeps loading). A plugin author who wants a number the simulation depends on takes
             it from `ctx->rng` and from nowhere else (`rand()`, `std::mt19937` behind a standard distribution, a clock and an address differ between machines and a replay cannot supply them), draws
             per-entity numbers with `perEntity = 1`, and reserves the shared stream for draws that are interchangeable (a shared stream follows the order the scripts run in, which is the order their components
-            were added in and differs between a live world and one restored from a file). Add `rng` to what the context reads (14.3) and check `host->apiMinor` before using it in a plugin that must load in an
-            older engine.
+            were added in and differs between a live world and one restored from a file). A plugin built against the 14.3 header exports minor 3 and is refused by a 14.2 engine before any of its code runs, so
+            `ctx->rng` cannot be made optional with a `host->apiMinor` check: a plugin that must load in an older engine is built against the older header and does not draw, and `host->apiMinor` reports
+            the engine's minor, which is never below the plugin's.
 Fallout:    None for either game. `test_scripts` (the minor pin 2 to 3 and the new block's size pin) and `test_scriptabi` (a row for 14.3 in the table of blocks, the new block's frozen offsets, the context's
             offset and size, the gate's two new cases) move, as every minor moves them; no engine hash, replay, golden or picture moves: `MainScene` still records `4b4f6070b2b09b25 d6a63d7ced40b341
             a2a03d74d31e2069 146038be260a03e0`, `kCanonical` is 9336017844395371136, `TimeStutter` and `SignalDemo` record what they recorded.
@@ -189,13 +248,13 @@ Changed:    The particle system drew from a function-static `std::mt19937{12345}
             and cosmetic and out of the hash: how many have spawned by a given tick depends on the frame rate, which is why they draw statelessly and not from a hashed stream. What you see:
             the two engine scenes that contain an emitter, `MainScene` and `AllPasses`, render a different fountain, in the emitter's pixels only (268 pixels inside a 34 x 97 box, 755 x 389
             picture, lavapipe, `--hidden --frames 120 --fixed-step --window 1280x720`: `MainScene` md5 f640f118318094bd8cd70f81d1b8efa2 to 34cf89ee4bf4c9db0ca2bcaf4abdf0b2, `AllPasses`
-            41ace5642f284c38675b8c855374731a to 5f415fbedd39e67fac8de9f114bd7fdb; a same-machine oracle, not a portable golden). Both still read as a stream of sparks.
+            41ace5642f284c38675b8c855374731a to 5f415fbedd39e67fac8de9f114bd7fdb; a same-machine oracle, not a portable golden). To the agent that rendered them both look like a thin stream of small orange sparks beside the sphere; a person has NOT yet judged the picture on either laptop (handoff L5).
 Affects:    Penumbra (pin 1a05128): no use of the engine's emitters or its particle system (searched `ParticleEmitterComponent`, `core/ParticleSystem.hpp`, `Supersonic::ParticleSystem`, `emitAccumulator`,
             `spawnCount` in `game/` and `tests/` of the clone, HEAD d4725ea: 0 files; its `ParticleSystemDef` and `game/eth/Particles.*` are the original game's own, and its generator is
             `Penumbra::Eth::Random`). Magic Portals (pin 1fc77be): none (the same terms in HEAD a010145: 0 files; its particles are its own pooled quads, `game/sim/Particles.*`). Neither game's picture
             moves. A game that adds an engine emitter gets a sequence that is its own and stable from the first.
 To do:      Nothing. A game that stores a picture of a scene with an engine emitter (a screenshot baseline) re-records it.
-Fallout:    None for either game. Engine: `tools/check.sh frames` compares a scene with itself, so it does not move; no hash, replay or checkpoint moves (particles are not in the hash:
+Fallout:    None for either game. Engine: `tools/check.sh frames` compares a scene with itself, so it does not move (`tools/verify-frames.sh` on `AllPasses` was run in the fix pass: the same picture twice, and a later frame differs); no hash, replay or checkpoint moves (particles are not in the hash:
             `MainScene` still records `4b4f6070b2b09b25 d6a63d7ced40b341 a2a03d74d31e2069 146038be260a03e0`).
 Migrator:   none
 Switch:     None for the sequence: the old one was a defect (it depended on everything the process had done before). A game that wants its own particles keeps its own generator and nothing here touches it.
@@ -224,9 +283,9 @@ Changed:    The engine has random numbers that are the same numbers on every mac
             than in the recording changes it at the next checkpoint instead of silently diverging. (3) THE RUN SEED. The root seed is 0 until something sets it
             (determinism is the default). A game that wants a different run each time says so once, in `OnAttach`, and uses the number it is given back:
             `const uint64_t seed = RandomService::Get(registry).ClaimRunSeed(wantedFromEntropy);` it takes effect only while no stream exists and nothing has claimed or pinned
-            a seed; otherwise it changes nothing, says so once and returns the seed in force. `Reseed(seed)` sets the root and drops the streams at any time, for a game that
-            reseeds from simulation state. (4) A RECORDING CARRIES THE CLAIMED SEED: `--record` writes a `seed <16 hex digits>` line when a seed was claimed (captured on the first
-            tick, so a seed changed later is not recorded) and `--replay` pins it before any layer attaches, so the game's own `ClaimRunSeed` gets the recorded one back. A file with
+            a seed; otherwise it changes nothing, says so once and returns the seed the run was claimed with (the root in force when nothing was). `Reseed(seed)` sets the root and drops the streams
+            at any time, for a game that reseeds from simulation state or derives a level's root from its claim. (4) A RECORDING CARRIES THE CLAIMED SEED: `--record` writes a `seed <16 hex digits>`
+            line when a seed was claimed (the CLAIM, taken once on the first recorded tick, so neither a root derived from it nor a claim made later is recorded) and `--replay` pins it before any layer attaches, so the game's own `ClaimRunSeed` gets the recorded one back. A file with
             a seed line is version 3 (the plan's one union grammar, beside X2's id click keys); a recording that never claimed one is the version 2 file it always was, byte for
             byte (pinned against the output of the writer before this commit), and versions 1 to 3 are read, 4 is refused, and a `seed` line in a version 1 or 2 file is
             refused with its line number. Other things a game can now call: `RandomService::Mix64`, `Hash(key, counter)` (a stateless draw, the counter-th output of a stream that
@@ -707,8 +766,9 @@ Changed:    The first minor appended after 14.0, and the one the plan's table as
             gains `EventEmitScript` and `EventListenScript`, and `assets/scenes/SignalDemo.scene` runs them. An event name whose id
             collides with another name this plugin has emitted is logged once (a collision is a wrong match, never a crash).
 Affects:    Penumbra and Magic Portals: neither uses the plugin ABI (searched, see the summary above).
-To do:      Nothing for either game. A plugin author who wants the blocks builds against the 14.1 header and checks `host->apiMinor >= 1`
-            before reading `ctx->lookup` or `ctx->events` if it must also run in an older engine of 14. Read the scope words in the
+To do:      Nothing for either game. A plugin author who wants the blocks builds against the 14.1 header; that plugin exports minor 1 and an engine
+            of 14.0 refuses it before any of its code runs, so it cannot be made to run there with a `host->apiMinor` check (the engine's minor is never
+            below the plugin's; a plugin that must load in 14.0 is built against the 14.0 header and has no blocks). Read the scope words in the
             header: the five lookup reads and `nameId`, `count` and `at` are tick; the two group changes and `emit` are queued; a name
             is not in the hash, so a script that lets a name decide something is replayable only while no entity is renamed at run time.
 Fallout:    Engine: `test_scripts` pins the minor (0 to 1); `test_scriptabi` gains the 14.1 row of its table, the new blocks' wiring, pins

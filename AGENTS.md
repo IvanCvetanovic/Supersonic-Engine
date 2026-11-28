@@ -354,6 +354,15 @@ The file is text and delta-encoded — three seconds of the demo scene is about
 the two rules that make it work: levels persist between ticks and edges do not,
 and floats are written as their bits.
 
+A game that asks for a different run each time (`RandomService::ClaimRunSeed`, in
+`OnAttach`) has its claim written as one `seed <16 hex digits>` line, which makes
+the file version 3; a recording of a game that claims nothing is the version 2 file
+it always was, byte for byte. `--replay` pins that number before any layer attaches,
+so the game's own claim is handed the recorded seed back. What is kept is the seed
+CLAIMED, taken once on the first recorded tick, not the root a game derived from it.
+`tools/verify-seed-probe.sh` runs the two lines of the app that carry it (see
+"Checking the determinism claim before a push").
+
 > **This is about the DEMO SCENE, not about the engine.** Since the pointer
 > joined a recorded tick, a session played with a mouse — Wolf Brigade's taps,
 > drags and orders included — records and replays. The suite that carries that
@@ -545,8 +554,9 @@ Those are two lines of `SupersonicApp` that no suite can construct, so `tools/ve
 with a layer in `tests/replay_stall_host.cpp` (`SUPERSONIC_SEED_PROBE=1`) that claims a seed from the clock, places an entity by the
 number it is given back and draws one number a tick: it records, replays (the layer asks for other entropy and must be given the
 recorded seed), and runs the two controls that must FAIL, at tick 0 - the same file with its seed line removed, and with another
-seed in it. A seed changed after tick 0 is not recorded: a game that reseeds mid-run does it from simulation state
-(`RandomService::Reseed`), which a replay reproduces.
+seed in it. The layer also derives its level's root from its claim (`RandomService::Reseed`), as a game that numbers its levels does, so
+a recording that kept the root and not the claim fails the probe. A claim made after the first recorded tick is not recorded, and a game
+that reseeds mid-run does it from simulation state, which a replay reproduces.
 
 ### With validation layers, if the SDK is not installed system-wide
 

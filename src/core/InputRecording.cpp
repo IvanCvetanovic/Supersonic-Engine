@@ -271,7 +271,10 @@ void InputRecording::CaptureRunSeed(const entt::registry& registry) {
     seed = 0;
     if (const RandomService* random = RandomService::Find(registry); random != nullptr && random->RunSeedClaimed()) {
         hasSeed = true;
-        seed = random->RootSeed();
+        // The seed the game CLAIMED, not the root in force: a game that derives its root from its claim (Reseed) has
+        // the derived root here, and a replay that pinned that would hand it back to the game's ClaimRunSeed, which
+        // would derive from it again.
+        seed = random->ClaimedSeed();
     }
 }
 

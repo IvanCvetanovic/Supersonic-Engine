@@ -708,7 +708,9 @@ typedef struct SupersonicScriptTime {
  * IN THE HASH. A stream moves with every draw and is in the engine's state hash from its first, so a script that
  * draws in a different order than in the recording changes the hash at the next checkpoint instead of silently
  * diverging, and a replay that draws a number fewer or more is caught the same way. Streams restart from the
- * run's seed at every scene load.
+ * run's seed at every scene load, and live until the next one: a stream is not dropped when its entity is
+ * destroyed, and each costs a little at every checkpoint, so keep the set of names small and fixed (do not build
+ * a name from a counter or an id) and give a crowd of short-lived entities a shared stream.
  *
  * Unlike the other blocks the `opaque` is NOT the registry: it points at a small binding the engine builds for
  * the entity being updated, valid for the call only (this block is built per entity beside the others), so a
@@ -718,7 +720,7 @@ typedef struct SupersonicScriptTime {
  *   range     a float between lo and hi, the bounds in either order, CLOSED (the result is within [lo, hi] and
  *             may be either end: use unit for half-open); draws nothing and returns lo when lo == hi; the
  *             span hi - lo must be finite (past FLT_MAX the answer is whatever IEEE gives, the same everywhere
- *             and not a number to use).
+ *             but for the payload bits of a NaN, and not a number to use).
  *   intRange  an integer in [lo, hi] INCLUSIVE, unbiased, over the whole of int, the bounds in either order;
  *             draws nothing and returns lo when lo == hi.
  *   chance    1 with probability p, else 0: ALWAYS exactly one draw whatever p is, so a stream's position

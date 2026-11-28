@@ -42,7 +42,9 @@
 //   SUPERSONIC_SEED_PROBE=1        THE RUN SEED, THROUGH THE REAL APP (a different check): a layer that does what a game
 //                                  wanting a different run each time does. In OnAttach it claims a seed from ENTROPY (the
 //                                  steady clock's nanoseconds) with RandomService::ClaimRunSeed, USES THE NUMBER IT IS GIVEN
-//                                  BACK to place an entity (so hashed state at checkpoint 0 depends on which seed is in force),
+//                                  BACK to derive its level's root (Reseed) and place an entity by that root (so hashed state at
+//                                  checkpoint 0 depends on which seed is in force, and a recording that kept the root it derived
+//                                  and not the seed it claimed would have the replay derive from the derived root),
 //                                  and from OnFixedUpdate draws one number a tick from a shared stream (so the stream, and with
 //                                  it the root seed, is in the hash from the first tick on). It prints `[SeedProbe] claimed
 //                                  <entropy>, in force <seed>`. The app's two lines that carry the seed - the recorder's capture
@@ -207,7 +209,7 @@ private:
 };
 
 // WHAT A GAME THAT WANTS A DIFFERENT RUN EACH TIME DOES (SUPERSONIC_SEED_PROBE): claims a seed from entropy in OnAttach and
-// uses what it is given back. The entity it places carries that number in its position, so the state hash at checkpoint 0 -
+// uses what it is given back, deriving its level's root from it. The entity it places carries that root in its position, so the state hash at checkpoint 0 -
 // taken before any tick has drawn - already depends on which seed is in force, and a pin that arrived after OnAttach would
 // leave the replay with the entropy's seed and diverge there.
 class SeedProbeLayer final : public Supersonic::EngineLayer {
@@ -216,10 +218,15 @@ public:
 
     void OnAttach(entt::registry& registry) override {
         const auto entropy = static_cast<uint64_t>(std::chrono::steady_clock::now().time_since_epoch().count());
-        const uint64_t inForce = Supersonic::RandomService::Get(registry).ClaimRunSeed(entropy);
+        Supersonic::RandomService& random = Supersonic::RandomService::Get(registry);
+        const uint64_t inForce = random.ClaimRunSeed(entropy);
         std::cout << "[SeedProbe] claimed " << entropy << ", in force " << inForce << std::endl;
+        // A game that numbers its levels derives each level's root from its claim, so the root in force is NOT what
+        // the game claimed. The recording must keep the claim: a replay hands it back to this ClaimRunSeed, and this
+        // derivation then lands on the root of the run that was recorded.
+        random.Reseed(Supersonic::RandomService::Mix64(inForce ^ 0x5EED5EEDull));
         const entt::entity marker = registry.create();
-        registry.emplace<Supersonic::TransformComponent>(marker).position.x = static_cast<float>(inForce & 0xFFFFu);
+        registry.emplace<Supersonic::TransformComponent>(marker).position.x = static_cast<float>(random.RootSeed() & 0xFFFFu);
     }
 
     // One draw a tick from a shared stream: the stream is in the state hash from the first tick.

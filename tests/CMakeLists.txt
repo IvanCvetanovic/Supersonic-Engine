@@ -122,7 +122,8 @@ add_engine_test(test_blending)
 add_engine_test(test_skeletal)
 add_engine_test(test_particles)
 # The engine's random numbers: SplitMix64 streams, the golden vectors tools/random_ref.py generates, the
-# service's seeds and its place in the state hash (the determinism suites carry the rest of the proof).
+# service's seeds and its place in the state hash (the determinism suites carry the rest of the proof). Reads
+# assets/scenes/RandomWalk.scene, so it runs from the repository root (below).
 add_engine_test(test_random)
 add_engine_test(test_hotreload)
 # The library test_hotreload loads as "a plugin that cannot work": built here so it
@@ -193,6 +194,7 @@ set_tests_properties(
     test_scriptabi  # src/core/ScriptPluginApi.h, to prove its pins are not conditional
     test_events     # assets/scenes/SignalDemo.scene, the scene tools/verify-replay.sh records
     test_timecontrol # assets/scenes/TimeStutter.scene, the scene tools/verify-replay.sh records to show a stuttering run replays
+    test_random     # assets/scenes/RandomWalk.scene, the scene tools/check.sh replay records to show a script's draws replay
     test_packaging  # copies assets/, and now checks the .meta files come too
     test_materials  # reads assets/shaders/shader.frag, to check the UV slot
                     # packing agrees with the shader that unpacks it, and

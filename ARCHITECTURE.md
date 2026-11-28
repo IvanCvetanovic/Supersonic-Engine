@@ -2577,7 +2577,7 @@ job writes only at its own `jobIndex`.** No job appends, resizes or allocates in
 shared storage. Where a pass cannot be written that way it stays serial next to
 one that can — the tangent *accumulation* loop is untouched because several
 triangles add into the same vertex slot, and particle *spawning* is untouched
-because it draws from a shared RNG and resizes the particle vector. Integration
+because it resizes the particle vector (its draws are stateless now, `RandomService`, 8c, and no longer a shared generator). Integration
 is where the cost is anyway: it touches every live particle every frame while
 only a handful spawn.
 
@@ -3092,8 +3092,10 @@ and a finaliser of two xor-shift-multiplies and a last xor-shift. Integer arithm
 every compiler, library and CPU, and the same finaliser applied to `key + counter * gamma` is the stateless draw
 (`Hash(key, counter)`) used where a count of draws would depend on the frame rate. The conversions are the engine's own
 and exact: `Unit()` is `(u32 >> 8) * 2^-24`, a multiple of 2^-24 in [0, 1) and never 1.0f; `UnitDouble()` is the same on 53
-bits; `Range(a, b)` is `lo + Unit() * (hi - lo)`, closed (the sum can round up to `hi` for a wide span, so it is clamped
-there) and drawing nothing when the bounds are equal; `IntRange` is inclusive and unbiased over the whole of `int` (Lemire's
+bits; `Range(a, b)` is `lo + Unit() * (hi - lo)`, closed (the sum can round up TO `hi` and never past it, because `Unit()` is
+never 1.0, so there is no clamp: `test_random` holds it at the highest draw over 400,000 pairs of bounds; a span past `FLT_MAX`
+is a precondition violation, and an infinity or a NaN whose payload the hardware picks is what it gives) and drawing nothing
+when the bounds are equal; `IntRange` is inclusive and unbiased over the whole of `int` (Lemire's
 multiply-shift with his rejection threshold, and the span of 2^32 is one word to one value); `Chance` always draws exactly
 one value; `Shuffle` is Fisher-Yates over those. `tools/random_ref.py` is a transcription in Python (arbitrary-precision
 integers masked to 64 bits, floats rounded to float32 after every operation) that generates the golden tables `test_random`
@@ -3120,18 +3122,29 @@ and the pending events and before the game's contributors, and only when a strea
 nobody has drawn from, hashes as it always did: `kCanonical`, every recording and every game's baseline did not move. The
 claimed and pinned flags stay out, because they say how the seed arrived and not what a tick will draw. The fold order every
 later card follows is: entity walk, id counter, `PhysicsSettings`, the world hold, the pending events, the random streams,
-the game's contributors; each term is guarded by "only when non-zero" and independent of the others. A scene load drops every
-stream and keeps the root seed, in the place it gives the clock a fresh start, so Stop then Play, a level change and a
-replay's second launch draw what the first did; Play snapshots the scene text and needs no snapshot of the service
-(`ToBytes` and `FromBytes` exist for a save-game or a rollback, sorted by key). Draws belong to the tick, single-threaded by
-contract: a `JobSystem` job that drew from a named stream would make the result depend on thread timing.
+the game's contributors; each term is guarded by "only when non-zero" and independent of the others, and the ORDER is pinned:
+`test_determinism` holds the hash of one small world that has a hold, a pending event and a stream at once, and swapping any
+two of the three terms moves it (before that, no test held two of them together, and all three swaps passed every suite). A scene load drops every
+stream and keeps the root seed, in the place it gives the clock a fresh start (outside the `Simulation` key's `Has()` check,
+as the clock's is: a scene written before the block must not keep the last scene's streams), so Stop then Play, a level change
+and a replay's second launch draw what the first did; Play snapshots the scene text and needs no snapshot of the service
+(`ToBytes` and `FromBytes` exist for a save-game or a rollback, sorted by key, with the root seed, the claimed seed and the
+flags). Draws belong to the tick, single-threaded by contract: a `JobSystem` job that drew from a named stream would make the
+result depend on thread timing. **A stream lives until the next scene load**: nothing drops the stream of a destroyed entity (ids
+are never reused), so each stays in the hash fold and in `ToBytes`, at a node and a mix per checkpoint. A game that spawns and
+destroys many entities that each draw per entity, or builds stream names from a counter, grows that with the run; keep the names
+a small fixed set, give a crowd of short-lived entities a shared stream, or draw statelessly (`Hash(key, counter)`). Dropping a
+destroyed entity's streams would be a deterministic engine rule and would change the hash of every run that destroys one; it is
+not done and is recorded as open (the S8 fix pass entry of UPGRADING.md).
 
 **The run seed.** The root seed is 0 until something sets it: determinism is the default. A game that wants a different run
 each time calls `ClaimRunSeed(entropy)` once, in `OnAttach`, and uses the number it is GIVEN BACK; it takes effect only while no
-stream exists and nothing has claimed or pinned a seed, and otherwise changes nothing, says so once and returns the seed in
-force (a game that keeps its own copy of what it asked for will use a seed the engine is not). `Reseed` sets the root and drops the
-streams at any time, for a game that reseeds from simulation state. A recording carries a claimed seed (8e) and a replay pins it
-before any layer attaches. No `--seed` flag and no scene key: a flag is a decision for the games, whose launch options this is, and
+stream exists and nothing has claimed or pinned a seed, and otherwise changes nothing, says so once and returns the seed the run
+was claimed with (a game that keeps its own copy of what it asked for will use a seed the engine is not). `Reseed` sets the root and
+drops the streams at any time, for a game that reseeds from simulation state, or that derives each level's root from its claim:
+the service keeps the CLAIM (`ClaimedSeed()`) apart from the root, because the claim is what a recording keeps and what a replay's
+`ClaimRunSeed` is handed back, and a game that derived its root from a root would derive twice. A recording carries the claimed seed
+(8e) and a replay pins it before any layer attaches. No `--seed` flag and no scene key: a flag is a decision for the games, whose launch options this is, and
 a seed is a property of a run and not of a level.
 
 **Engine particles do not draw from a stream.** They run per frame, on the frame's delta, after the tick loop, so how many have
@@ -3189,7 +3202,9 @@ say what it holds, so a session recorded against a registry with no ids is still
 version 2, byte for byte as before, and an id key makes it version 3. A version 3
 file's click entries are keys; a version 1 or 2 file's are plain indices, which
 the reader reads as the index keys they were. A key that is neither an id nor a
-flagged index is a corrupt file and refused, as is a version above 3.
+flagged index is a corrupt file and refused, as is a version above 3. The same
+grammar is where every later key of the format lands, and the number is the
+newest the reader knows.
 
 **The run seed travels with the recording.** A game that wants a different run each time takes its seed from entropy
 (`RandomService::ClaimRunSeed`, 8c), and a replay has no entropy: the file is the only place the numbers the run drew can
@@ -3197,14 +3212,15 @@ be asked for again. A recording of a run that claimed a seed carries one `seed <
 line, which is a version 3 key; a recording that never claimed one is the version 2 file it always was, byte for byte. `Parse`
 gates the keyword on the version the FILE declares (a `seed` line in a version 1 or 2 file is refused with its line number, as is
 a second one, a token that is not sixteen hex digits, and one after the first tick). The recorder takes the seed on the first
-tick, after every layer's `OnAttach` and before anything has drawn, so a seed changed later is not recorded - a game that
-reseeds mid-run does it from simulation state, which a replay reproduces. The replayer pins it in `SupersonicApp`'s constructor,
+tick, after every layer's `OnAttach` and before anything has drawn, once (while the recording has no tick, not on `tick == 0`,
+which a scene load starts over), and it records the seed the game CLAIMED, not the root in force: a game that derives its level's
+root from its claim has the derived root in force at the first tick, and a replay that pinned that would hand it to the game's
+claim, which would derive from it again. A claim made after the first tick is not recorded, and a game that reseeds mid-run does it
+from simulation state, which a replay reproduces. The replayer pins it in `SupersonicApp`'s constructor,
 before any layer is pushed, so the game's own claim yields to it and is handed the recorded seed back. Both are two lines of
 the app that no suite can construct (`InputRecording::CaptureRunSeed` and `PinRunSeed` are what the suites call);
 `tools/verify-seed-probe.sh` runs them through the real app with a layer that claims a seed from the clock, and removing either
-fails it. The same
-grammar is where every later key of the format lands, and the number is the
-newest the reader knows.
+fails it.
 
 **Floats are written as their bits.** Nothing here writes a decimal float that
 reads back bit-identical — `ComponentCodec` uses the iostream default of six
@@ -3970,7 +3986,7 @@ Listed rather than hidden.
 | Platform | State |
 |---|---|
 | Windows | Working. Primary development target. |
-| Linux | Builds, and every suite passes: GCC 13.3, Release, measured on 1 October 2026 (Clang 18 compiles). The engine itself has not been run on Linux hardware - that build had no GPU. |
+| Linux | Builds, and every suite passes: GCC 13.3, Release, measured on 1 October 2026, and Clang 18.1.3 with libstdc++, built with `-Werror` and passing every ctest entry, measured on 28 November 2026 (libc++ has not been run). The engine itself has not been run on Linux hardware - that build had no GPU. |
 | macOS | **A game runs.** GLFW, MoltenVK linked directly (`SUPERSONIC_MOLTENVK_LIBRARY`) or through a loader, CoreAudio. Measured on GitHub's macos-15 arm64 runner (Apple Paravirtual GPU): Penumbra's suites pass and its app bundle renders a level. The README's Platforms section says what it took. |
 | Android | **A game runs** (not the editor). `src/platform/android/` implements the native-surface `Window` (`WindowBackend.hpp`), `InputPolling`, `NativeWindowControl` and `Gamepads` over NativeActivity, and owns `android_main`; the game builds as a SHARED library with a `SupersonicMain`, and its manifest names the engine's `SupersonicActivity` (`src/platform/android/java/`: immersive fullscreen, and the safe area behind `src/platform/SafeArea.hpp`). Measured on an API 33 x86_64 emulator (SwiftShader Vulkan 1.2): menu, taps, a level, suspend/resume with the surface rebuilt. The README's Platforms section lists what is not done. |
 | iOS | **Builds and starts a game; no frame drawn yet.** `src/platform/ios/` implements the native-surface `Window`, `InputPolling`, `NativeWindowControl` and `Gamepads` over UIKit and owns `main()`; the game defines `SupersonicMain`. In the iOS simulator the engine initialises and the game loads a level, then the first draw fails: the simulator's GPU (Metal family Apple 2) has no base-instance drawing, which `RenderSystem`'s instanced batches need. Builds for devices; not run on one (signing). |

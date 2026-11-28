@@ -28,6 +28,7 @@
 #include "core/ScriptRegistry.hpp"
 #include "core/Components.hpp"
 #include "core/EntityIds.hpp"
+#include "core/EventQueue.hpp"
 #include "core/SceneSerializer.hpp"
 #include "core/TransformSystem.hpp"
 
@@ -1235,6 +1236,60 @@ static void testTheRandomTermAndTheHoldTermFoldIndependently() {
     CHECK_MSG(withContributor != randomOnly, "a contributor registered beside the service still moves the hash");
 }
 
+static void testTheHoldTheEventsAndTheStreamsFoldInTheOrderTheHeaderStates() {
+    // THE SHARED FOLD ORDER is a contract between cards: the entity walk, the id counter, PhysicsSettings, the world
+    // hold, the pending events, the random streams, then the game's contributors (core/StateHash.cpp, and the rule at
+    // the foot of Compute). Every term is guarded by "only when non-zero" and every test above holds ONE of them, or
+    // two that are not neighbours, so nothing could fail if two terms traded places: a recording made before the swap
+    // would stop reproducing, and no suite would have said so. This world has all three at once, and its hash is
+    // pinned, so a reorder of any pair of them moves it. (Generated on GCC 13.3, x64 Linux, then agreed by Clang 18.1.3;
+    // a mismatch on another platform is a finding about that platform and never a number to write down.)
+    const uint64_t all = hashOfASmallWorld([](entt::registry& r) {
+        r.ctx().get<SimulationClock>().heldTicks = 3;
+        EventQueue::Event event;
+        event.name = 7;
+        event.source = 2;
+        event.target = 3;
+        event.value[0] = 1.5f;
+        EventQueue::BeginTick(r);
+        CHECK_MSG(EventQueue::Emit(r, event), "the event is accepted inside a tick");
+        EventQueue::EndTick(r);
+        RandomService::Get(r).Stream("loot").NextU64();
+    });
+
+    // The three are all present: dropping any one is another state, so the pin below is a pin of all of them.
+    const uint64_t noHold = hashOfASmallWorld([](entt::registry& r) {
+        EventQueue::Event event;
+        event.name = 7;
+        event.source = 2;
+        event.target = 3;
+        event.value[0] = 1.5f;
+        EventQueue::BeginTick(r);
+        EventQueue::Emit(r, event);
+        EventQueue::EndTick(r);
+        RandomService::Get(r).Stream("loot").NextU64();
+    });
+    const uint64_t noEvent = hashOfASmallWorld([](entt::registry& r) {
+        r.ctx().get<SimulationClock>().heldTicks = 3;
+        RandomService::Get(r).Stream("loot").NextU64();
+    });
+    const uint64_t noStream = hashOfASmallWorld([](entt::registry& r) {
+        r.ctx().get<SimulationClock>().heldTicks = 3;
+        EventQueue::Event event;
+        event.name = 7;
+        event.source = 2;
+        event.target = 3;
+        event.value[0] = 1.5f;
+        EventQueue::BeginTick(r);
+        EventQueue::Emit(r, event);
+        EventQueue::EndTick(r);
+    });
+    CHECK_MSG(all != noHold && all != noEvent && all != noStream, "each of the three terms is in the hash");
+
+    constexpr uint64_t kHoldEventsStreams = 13354133636452122143ull;
+    CHECK_MSG(all == kHoldEventsStreams, "a world with a hold, a pending event and a stream hashes to " + std::to_string(all));
+}
+
 // ---- The physics-free random soak (S8) -------------------------------------------------------------------
 //
 // kCanonical pins the PHYSICS leg of the cross-platform proof, and it has moved three times with the solver. This
@@ -2270,6 +2325,7 @@ static void runTests() {
     testAServiceWithNoStreamHashesAsNoServiceAtAll();
     testTheOrderStreamsWereCreatedInIsNotState();
     testTheRandomTermAndTheHoldTermFoldIndependently();
+    testTheHoldTheEventsAndTheStreamsFoldInTheOrderTheHeaderStates();
     testThePhysicsFreeRandomSoakMatchesThePinnedConstants();
     testLoadingASceneStartsItsClockAtZero();
     testASceneWithNoAuthoredRateDoesNotInheritTheLastOnes();

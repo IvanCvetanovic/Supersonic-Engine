@@ -23,6 +23,7 @@ and the legs of the cross-platform determinism proof that can be closed. It sits
 |---|---|
 | `280bb4f` | steps 1 to 6: `RandomService` and `RandomStream`, `tools/random_ref.py` and `test_random`, the state-hash term, the scene-load reset, the run seed (`ClaimRunSeed`, `Reseed`, `PinRunSeed`) and the replay `seed` line (version 3), the engine's particles on a stateless keyed draw with a runtime-only `spawnCount`; UPGRADING has two entries for it |
 | `03fe194` | step 7 and the soak: script ABI 14.3 (`ctx->rng`), `RandomWalkScript` and `assets/scenes/RandomWalk.scene`, the physics-free soak in `test_determinism`, the seed probe (`tools/verify-seed-probe.sh`, a layer in `tests/replay_stall_host.cpp`); UPGRADING has one entry |
+| the fix pass (the commits after `86723a7`) | after three reviews: the recording keeps the seed a game CLAIMED (`RandomService::ClaimedSeed`, which `ToBytes` carries) and not the root it derived from it; `Range` without a clamp that could not fire; the hash's fold order pinned by one hash (13354133636452122143); `random_ref.py --check` that can fail; `RandomWalk.scene` re-saved in the writer's number format (the same values) and checked by `test_random`, which now runs from the repository root; the missing checks and the wording fixes. UPGRADING has one entry ("S8 fix pass"); the check counts below are the fix pass's |
 | the closing commits | the commit hashes in the ledger headings, the summary entry, ARCHITECTURE 8c and 8e and the section 6 paragraph, README and AGENTS, `docs/planning/2026-11-28-measured-determinism-legs.md`, the card's as-built note, the tracker row, this file |
 
 Nothing has been pushed, no tag exists, no game has moved its pin, and no pull request is open. Like the other records in this
@@ -57,7 +58,7 @@ GCC 13.3 and Clang 18.1.3 on glibc 2.39, x64, Release, `SUPERSONIC_WERROR=ON`, M
 - **Build:** every target, no warning, `GameScripts` included (built with `-Werror=conversion`), on both compilers. No shader build was possible (no `glslc`);
   `git status -- assets/shaders` is empty.
 - **Every ctest entry passes, on both compilers** (74: 73 suites and `test_reporttext`), with `SUPERSONIC_REQUIRE_DEVICE=1`. Last line of each suite S8 touches, the numbers to
-  compare a different compiler against: `test_random` 464 checks, `test_particles` 40 (5 before), `test_determinism` 239 (194 before), `test_replay` 372 (329), `test_scripts` 87
+  compare a different compiler against: `test_random` 503 checks, `test_particles` 50 (5 before), `test_determinism` 242 (194 before), `test_replay` 377 (329), `test_scripts` 87
   (79), `test_scriptabi` 491 (437; run from the repository root, it reads the header), `test_hotreload` 50, `test_events` 246, `test_lookup` 151, `test_timecontrol` 1011,
   `test_detmath` 35.
 - **`tools/check.sh docs`** (73 suites counted and documented, and the golden tables compared with `python3 tools/random_ref.py --check`).
@@ -71,8 +72,10 @@ GCC 13.3 and Clang 18.1.3 on glibc 2.39, x64, Release, `SUPERSONIC_WERROR=ON`, M
 - **The pictures.** A "before" engine is the same build with the OLD `ParticleSystem.cpp` linked ahead of the new library. `MainScene` (`--hidden --frames 120 --fixed-step --window
   1280x720 --screenshot`, 755 x 389) md5 f640f118318094bd8cd70f81d1b8efa2 before and 34cf89ee4bf4c9db0ca2bcaf4abdf0b2 after; `AllPasses` 41ace5642f284c38675b8c855374731a and
   5f415fbedd39e67fac8de9f114bd7fdb. The two differ in 268 pixels inside a 34 x 97 box around the emitter, in both scenes; the Clang-built engine renders the "after" byte for byte.
-  Both read as a thin stream of orange sparks rising beside the sphere. Lavapipe pixels are a same-machine oracle and not a portable golden; they are here so a person knows what the
-  fountain looks like.
+  To the agent that rendered them both look like a thin stream of small orange sparks rising beside the sphere (that is an agent's reading, not a person's: L5 is the person's).
+  Lavapipe pixels are a same-machine oracle and not a portable golden. The pictures themselves are NOT kept in the repository (the repository's rule for pictures is md5s, as
+  `tests/fixtures/` does); the "before" is rebuilt in L5.
+- **After the fix pass, on both compilers:** every target builds with no warning, all 74 ctest entries pass, with the counts above; `tools/check.sh docs`; `tools/verify-replay.sh` pinned on `MainScene`, `TimeStutter` and `RandomWalk` (GCC) and on `MainScene` and `RandomWalk` (Clang), `verify-replay-stall.sh`, `verify-hold-probe.sh` and `verify-seed-probe.sh` (now with a layer that derives its root from its claim, which a recorder that keeps the root fails at step 1); `tools/verify-frames.sh` on `AllPasses` (the same picture twice, and a later frame differs). `tools/check.sh frames` as a whole and `asan` were not re-run.
 - **Failing first.** `test_random` and `test_replay`'s seed cases did not compile before (`core/RandomService.hpp`, `InputRecording::hasSeed`); the two particle cases that need only
   the old API failed on the old code (a second run threw other particles; adding an emitter changed another's); `test_scripts` and `test_scriptabi` did not compile before 14.3; with
   the state-hash term disabled 5 checks of `test_determinism` fail; with a scene load that did not reset the service 6 checks of `test_random` fail.
@@ -95,15 +98,15 @@ GCC 13.3 and Clang 18.1.3 on glibc 2.39, x64, Release, `SUPERSONIC_WERROR=ON`, M
 |---|---|---|
 | ctest on MSVC, Debug and Release | 74 entries pass; every suite's last line as above | no platform-conditional code in S8's suites; `test_scriptabi` and `test_timecontrol` read files from the repository root (ctest sets it) |
 | `python3 tools/random_ref.py --check tests/test_random.cpp tests/test_particles.cpp` | exit 0, silent | the tables are generated; this proves the file was not edited by hand |
-| `test_random` on MSVC | 464 checks, 0 failures: every golden row | integer arithmetic and exact float conversions; a failing `Range` row would mean `/fp:contract` or a fused multiply-add |
-| `test_particles` on MSVC | 40 checks; the eight pinned velocities and the seed-5 one equal | the draws are the same integer hashes; the float expression is one subtract and one multiply per axis, one multiply and one add for y |
-| `test_determinism` on MSVC | 239 checks; `kCanonical` 9336017844395371136, both trails, 912080616527429447 AND the soak's twenty constants | the soak was generated on GCC and agrees on Clang. A mismatch on MSVC is a finding about MSVC (the generator, the conversions, the script path or the hash); `kCanonical` on MSVC is also the first measurement of the MOVED constant there |
+| `test_random` on MSVC | 503 checks, 0 failures: every golden row | integer arithmetic and exact float conversions; a failing `Range` row would mean `/fp:contract` or a fused multiply-add |
+| `test_particles` on MSVC | 50 checks; the eight pinned velocities and the seed-5 one equal | the draws are the same integer hashes; the float expression is one subtract and one multiply per axis, one multiply and one add for y |
+| `test_determinism` on MSVC | 242 checks; `kCanonical` 9336017844395371136, both trails, 912080616527429447 AND the soak's twenty constants | the soak was generated on GCC and agrees on Clang. A mismatch on MSVC is a finding about MSVC (the generator, the conversions, the script path or the hash); `kCanonical` on MSVC is also the first measurement of the MOVED constant there |
 | `MainScene` replay | 180 of 180; checkpoints `4b4f6070b2b09b25 d6a63d7ced40b341 a2a03d74d31e2069 146038be260a03e0` | unchanged since X2 |
 | `RandomWalk` replay, `GameScripts.dll` beside the executable | 180 of 180 on MSVC and on both CPUs; `f465c7a6937e3500 90f318ef7d4b0dbe 9aeeb8985b0e3984 aaa6b04ec8e48823` | six walkers moving by float adds and drawing integers: no solver, no libm. A difference from GCC with the laptops agreeing is a compiler difference to report; a difference between the laptops is a cross-CPU finding |
 | the seed probe by hand (L4) | version 3 file with a seed line; the replay's layer is given the recorded seed back and reproduces 130 of 130; each control fails at tick 0 | the same two app lines on every platform |
 | the picture of `MainScene` on each laptop | a stream of sparks rising from the emitter that reads as a fountain; the two laptops' pictures agree in the emitter's pixels | the draw is CPU-side; the GPUs may differ elsewhere (nobody has measured that) |
 | both games, own suites | the same verdicts and check counts as against the engine they pin or the E0 one | neither uses the engine's random service, particles, replay or plugin ABI (searched; see the ledger) |
-| libc++ on x64 Linux (L6) | `test_random` 464, `test_particles` 40, `test_determinism` 239 and every golden row | the only thing the soak and the golden tables are for is the absence of `std::uniform_*` |
+| libc++ on x64 Linux (L7) | `test_random` 503, `test_particles` 50, `test_determinism` 242 and every golden row | the only thing the soak and the golden tables are for is the absence of `std::uniform_*` |
 
 ## The checklist
 
@@ -119,7 +122,7 @@ python tools/random_ref.py --check tests/test_random.cpp tests/test_particles.cp
 ```
 
 Expect zero warnings and 74 passing entries (`test_device` and `test_gpupass` Skipped without a device or a window is the machine and not a pass). Compare the last line of
-`test_random` (464 checks), `test_particles` (40), `test_determinism` (239), `test_replay` (372), `test_scripts` (87) and `test_scriptabi` (491). Build the plugin with warnings as
+`test_random` (503 checks), `test_particles` (50), `test_determinism` (242), `test_replay` (377), `test_scripts` (87) and `test_scriptabi` (491). Build the plugin with warnings as
 errors: `cmake --build build --config Release --target GameScripts` (expect no warning under `/W4 /we4244 /we4267`; the new script is `randomWalkScript`).
 **A failing golden row is the finding**: it means this compiler changed what an integer or a float expression means. Report the table, the row index and the two numbers; do not edit the
 table, and do not regenerate it from the C++ (it is generated by `tools/random_ref.py`, in another language, on purpose). A soak mismatch prints all twenty hashes the build got:
@@ -173,14 +176,27 @@ SupersonicEngine.exe --hidden --frames 120 --fixed-step --window 1280x720 --scen
 ```
 
 Open it. **A person judges:** there is a thin stream of orange sparks rising from a point beside the sphere, and it reads as a fountain and not as noise, a smear or nothing. Do the same for
-`assets/scenes/AllPasses.scene`. The two laptops' pictures should agree in the emitter's pixels. (For a before and after, check out `81c3c7c`, the S7 tip, in a second tree: the pictures
-differ in about 270 pixels around the emitter and nowhere else.) Nothing else in S8 touches the GPU.
+`assets/scenes/AllPasses.scene`. The two laptops' pictures should agree in the emitter's pixels. Nothing else in S8 touches the GPU.
+
+There is no reference picture to compare against: the cloud's lavapipe renders are not kept (only their md5s, in the table above and in the ledger, which lavapipe alone reproduces). For the
+"before", check out `81c3c7c` (the S7 tip) in a second tree, build it, and run the same command with `--screenshot ...\mainscene_before.png`; the two pictures should differ in about 270
+pixels inside a box of about 34 x 97 around the emitter (the cloud's 755 x 389 render) and nowhere else, and the "before" is the old generator's fountain. If both look wrong to the eye, or
+differ outside the emitter's box, that is the finding.
 
 ### L6: Both games
 
-Build each game against the engine tip and run its own suites once: Penumbra `test_pn_all`, Magic Portals `test_mp`. **Expect the same verdicts and check counts as against the E0 engine:**
-neither game uses the random service, the engine's particles, the replay or the plugin ABI, and the two new names (`RandomService`, `RandomStream`) collide with nothing either defines (searched).
-A game suite that moves is a finding; say which and by how much.
+Build each game against the engine tip, on a scratch branch with nothing pushed and one build directory per engine, as [E8 of the E0 handoff](2026-11-28-e0-local-handoff.md) and
+[S5 of the S6 handoff](2026-11-28-s6-local-handoff.md) do:
+
+- **Penumbra** (pin 1a05128): `tools\build.bat`, then `build\tests\test_pn_all.exe` once. Expect identical verdicts and check counts at the pin and at the tip (`test_pn_render_hud` was red
+  on the PC before any engine change: the same red is not a finding, a different count is).
+- **Magic Portals** (pin 1fc77be): `tools\parity\port_build.bat`, then `test_mp` once. **Expect 99 suites, 0 failures, 291,269 checks on Windows**, the number the E0 handoff records at
+  1fc77be and at `36ef7ef`, and the same at the tip; then the canary suites E8 names (`test_mp_routes`, `test_mp_timebase`, `test_mp_contact_order`, `test_mp_wake`, `test_mp_hinge`,
+  `test_mp_movers`, `test_mp_demolish`, `test_mp_geometry`, `test_mp_levels`).
+
+**Expect the same verdicts and check counts as against the E0 engine:** neither game uses the random service, the engine's particles, the replay or the plugin ABI, and the new names
+(`RandomService`, `RandomStream`, `SupersonicScriptRandom`) collide with nothing either defines (searched; `rng` appears in both only as a local or parameter name). A game suite that
+moves is a finding; say which and by how much.
 
 ### L7: Closing the open legs, when something exists to run them on
 

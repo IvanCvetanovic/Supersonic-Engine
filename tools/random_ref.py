@@ -24,6 +24,7 @@ by hand: a row that disagrees with the C++ is a finding about the C++ or about t
 regenerated from here, never from the code under test.
 """
 
+import os
 import struct
 import sys
 
@@ -106,8 +107,8 @@ class Stream:
         lo, hi = (a, b) if a < b else (b, a)
         u = self.unit()
         span = f32(hi - lo)
-        value = f32(lo + f32(u * span))
-        return hi if value > hi else value
+        # No clamp to hi: for a finite span the rounded sum cannot pass it (RandomStream::Range says why).
+        return f32(lo + f32(u * span))
 
     def below(self, bound):
         if bound <= 1:
@@ -352,20 +353,32 @@ def gen_particles():
 
 
 def gen_bytes():
-    # RandomService::ToBytes for root seed 5, claimed, streams "a" (salt 0) and "b" (salt 1) each drawn once.
+    # RandomService::ToBytes for a run claimed with seed 5 (so the root is 5 and so is the claimed seed), streams "a"
+    # (salt 0) and "b" (salt 1) each drawn once. Layout: magic, root seed, claimed seed, flags, stream count, then
+    # (key, state) per stream in ascending key order, every integer little-endian.
     root = 5
     streams = {}
     for name, salt in (("a", 0), ("b", 1)):
         s = service_stream(root, name, salt)
         s.next_u64()
         streams[stream_key(name, salt)] = s.state
-    data = b"SRN1" + struct.pack("<Q", root) + bytes([1]) + struct.pack("<Q", len(streams))
+    claimed = root
+    data = b"SRN1" + struct.pack("<Q", root) + struct.pack("<Q", claimed) + bytes([1]) + struct.pack("<Q", len(streams))
     for key in sorted(streams):
         data += struct.pack("<QQ", key, streams[key])
-    out = ['constexpr const char* kBytesHex = "%s";   // root 5, claimed, "a" and "b"(salt 1) drawn once each' %
+    out = ['constexpr const char* kBytesHex = "%s";   // claimed with 5, "a" and "b"(salt 1) drawn once each' %
            data.hex()]
     return block("bytes", out)
 
+
+# Which test file each block lives in. A block that is not in its home, or a home that lacks one of its blocks, is a
+# failure: without this, a marker that was renamed or deleted made the check pass having compared nothing.
+HOMES = {
+    "splitmix": "test_random.cpp", "hash": "test_random.cpp", "unit": "test_random.cpp",
+    "namekey": "test_random.cpp", "streams": "test_random.cpp", "draws": "test_random.cpp",
+    "range": "test_random.cpp", "intrange": "test_random.cpp", "shuffle": "test_random.cpp",
+    "bytes": "test_random.cpp", "particles": "test_particles.cpp",
+}
 
 GENERATORS = [gen_splitmix, gen_hash, gen_unit, gen_namekey, gen_streams, gen_draws, gen_range, gen_intrange,
               gen_shuffle, gen_particles, gen_bytes]
@@ -377,6 +390,7 @@ def all_blocks():
         lines = gen()
         name = lines[0].split()[-1]
         result[name] = lines
+    assert set(result) == set(HOMES), "every generated block needs a home in HOMES: %s" % sorted(set(result) ^ set(HOMES))
     return result
 
 
@@ -396,6 +410,8 @@ def sanity():
 
 
 def apply(path, blocks, write):
+    """Returns (ok, changed). ok is False for a malformed block AND for a file whose set of blocks is not exactly the
+    set HOMES gives it: a file with none (or a misspelled marker) used to pass, having compared nothing."""
     text = open(path, encoding="utf-8").read()
     lines = text.split("\n")
     out = []
@@ -425,6 +441,17 @@ def apply(path, blocks, write):
             continue
         out.append(line)
         i += 1
+
+    expected = {name for name, home in HOMES.items() if home == os.path.basename(path)}
+    if not expected:
+        print("%s: no block of this generator lives in this file (HOMES in tools/random_ref.py)" % path)
+        return False, False
+    if found != expected:
+        for name in sorted(expected - found):
+            print("%s: missing block '%s' (its // BEGIN GOLDEN marker is gone or misspelt)" % (path, name))
+        for name in sorted(found - expected):
+            print("%s: block '%s' belongs in another file" % (path, name))
+        return False, False
     if write and changed:
         open(path, "w", encoding="utf-8", newline="\n").write("\n".join(out))
     return True, changed

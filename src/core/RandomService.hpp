@@ -63,14 +63,16 @@ public:
 
     // A float between a and b, in whichever order they come, CLOSED: both ends can be returned
     // and the result is always within [lo, hi]. The value is lo + Unit() * (hi - lo), which is one
-    // IEEE multiply and one add (this engine builds with contraction off, so no compiler fuses them),
-    // and for a large span the sum can round up to hi, which is why the interval is closed and why
-    // the result is clamped to it: use Unit() or IntRange where half-open matters.
+    // IEEE multiply and one add (this engine builds with contraction off, so no compiler fuses them).
+    // The sum can round up TO hi, which is why the interval is closed, and never past it, because
+    // Unit() is never 1.0 (the argument is in RandomService.cpp and the test at the highest draw is
+    // in test_random): use Unit() or IntRange where half-open matters.
     //
     // Draws NOTHING when a == b (and returns a), the convention Magic Portals' own random range
     // already follows, so a game moving onto this keeps its stream positions. A bound that is not
     // finite, or a span (hi - lo) past FLT_MAX, is a precondition violation: the answer is then
-    // whatever IEEE arithmetic gives, still the same on every machine and not a number to use.
+    // whatever IEEE arithmetic gives (an infinity, or a NaN when the draw is 0), the same on every
+    // machine except for the payload bits of a NaN, which the hardware picks, and not a number to use.
     float Range(float a, float b);
 
     // Uniform in [0, bound), without bias: Lemire's multiply-shift on one 32-bit draw, with his
@@ -120,6 +122,15 @@ private:
 // created lazily at Mix64(rootSeed ^ key), where the key is derived from the name and the salt, so
 // it is a function of (root seed, name, salt) and of nothing that happened before: not the
 // creation order, not how many scenes the process loaded.
+//
+// A STREAM LIVES UNTIL THE NEXT SCENE LOAD (or Reseed, PinRunSeed, FromBytes). Nothing drops a stream when
+// its entity is destroyed: ids are never reused, so the stream of a destroyed entity stays in the map, in every
+// StateHash::Compute fold and in ToBytes, until the scene is loaded again. A stream costs one map node and one
+// mix per checkpoint, so a game that spawns and destroys many entities that each draw from a per-entity stream,
+// or builds stream names from a counter, grows the map with the run. Keep the set of names small and fixed, give
+// the draws of a crowd of short-lived entities to a shared stream, or take them statelessly with Hash(key,
+// counter), which keeps nothing. (Dropping a destroyed entity's streams would be a deterministic engine rule, and
+// it would change the hash of every run that destroys one; it is not done, and is recorded as open.)
 //
 // SINGLE-THREADED BY CONTRACT. A draw must come from the tick's own thread: a JobSystem job that
 // drew from a named stream would make the result depend on thread timing, which the determinism
@@ -201,20 +212,30 @@ public:
     // For a game that wants a different run each time: say once, in OnAttach, what seed it wants
     // (from entropy, from a clock - the only place the wall clock may reach a simulation), and use
     // the number it is GIVEN BACK. Takes effect only while no stream exists and nothing has claimed
-    // or pinned yet; it then sets the root, marks the run seed claimed (so a recording keeps it,
+    // or pinned yet; it then sets the root, remembers the claim (ClaimedSeed, which a recording keeps,
     // InputRecording::hasSeed) and returns it. In every other case - a seed pinned by a replay, a
     // second claim, a stream already drawn from - it changes nothing, says so once, and returns the
-    // root actually in force. A game that keeps its own copy of what it asked for, and not what came
-    // back, will use a seed the engine is not.
+    // seed the run was claimed with (the root in force when nothing was claimed). A game that keeps
+    // its own copy of what it asked for, and not what came back, will use a seed the engine is not.
+    //
+    // THE CLAIM IS NOT THE ROOT. A game that numbers its levels claims once and derives each level's
+    // root from the claim (Reseed). Its root is then the derived number and its claim is the number it
+    // derived from, and the claim is what a recording keeps and a replay's ClaimRunSeed hands back: a
+    // recording that kept the root would have the replayed game derive from the derived root.
     uint64_t ClaimRunSeed(uint64_t wanted);
 
-    // For the app only: a replay's recorded seed. Sets the root and drops every stream (as Reseed
-    // does, so a stream is always a function of the root it grew from), and marks the seed pinned
-    // and claimed, so a ClaimRunSeed from the game that follows yields to it.
+    // For the app only: a replay's recorded seed. Sets the root AND the claimed seed to it and drops
+    // every stream (as Reseed does, so a stream is always a function of the root it grew from), and
+    // marks the seed pinned and claimed, so a ClaimRunSeed from the game that follows yields to it.
     void PinRunSeed(uint64_t seed);
 
     bool RunSeedClaimed() const { return m_claimed; }
     bool RunSeedPinned() const { return m_pinned; }
+
+    // The seed the run was claimed with, or pinned to by a replay; 0 while nothing has claimed one
+    // (RunSeedClaimed). Not the root once a game has reseeded from it. Not in the state hash: it says
+    // how the run began, and what a tick will draw is already in the root and the streams.
+    uint64_t ClaimedSeed() const { return m_claimedSeed; }
 
     // A scene load: drop every stream and keep the root seed and the claim, exactly as a load
     // gives the clock a fresh start. Stop then Play, and a level change, both draw again from the
@@ -232,13 +253,14 @@ public:
 
     // The streams as bytes, sorted by key so the bytes are a function of the state and not of the
     // order they were made in, for a save-game or a rollback snapshot (S20, S26). FromBytes replaces
-    // everything - root seed, flags, streams - and returns false, changing nothing, for bytes that
-    // are not what ToBytes writes.
+    // everything - root seed, claimed seed, flags, streams - and returns false, changing nothing, for
+    // bytes that are not what ToBytes writes.
     std::string ToBytes() const;
     bool FromBytes(std::string_view bytes);
 
 private:
     uint64_t m_rootSeed{0};
+    uint64_t m_claimedSeed{0};   // 0 unless m_claimed
     bool m_claimed{false};
     bool m_pinned{false};
     bool m_warnedAboutClaim{false};
