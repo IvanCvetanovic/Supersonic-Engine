@@ -18,6 +18,7 @@
 #include <cmath>
 #include "core/StateHash.hpp"
 #include "core/TickPacer.hpp"
+#include "core/TimeControl.hpp"
 #include "core/SimulationClock.hpp"
 #include "core/InterpolationSystem.hpp"
 #include "core/PhysicsSystem.hpp"
@@ -1563,13 +1564,15 @@ struct TickPump {
     uint64_t ticks{0};
     double dropped{0.0};
     float alpha{0.0f};
+    TimeControl time;     // at its defaults: real time, so this is the old loop
     TickPacer pacer;
 
     // A frame, driven the way SupersonicApp::Run drives the pacer. The 0.10 s
     // clamp is upstream of it in the app and is not repeated here.
     void Frame(float delta) {
-        pacer.BeginFrame(delta, gameTick);
+        pacer.BeginFrame(time, delta, gameTick);
         while (pacer.NextTick()) {
+            pacer.BeginTick();
             ++ticks;
             pacer.EndTick();
         }

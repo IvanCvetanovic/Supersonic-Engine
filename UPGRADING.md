@@ -92,6 +92,70 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### TimeControl: time scale, pause, hit-stop, and the pacer's rules (S7, steps 2 to 4)    S7-HASH-2    28 November 2026
+Level:      Compile (additive: `TimeControl`; `TickPacer::BeginFrame` takes the dial, which it had not shipped without), Behaviour (the
+            editor only, and only through a dial that is not at its defaults, except for the three listed below)
+Changed:    A pacing dial, `TimeControl`, in the registry's context (`TimeControl::Get(registry)`): a time scale from 0 to 16, a pause, and
+            a hit-stop (a freeze of N seconds of REAL time, then play on). It changes how many ticks run per second of real time and
+            NEVER what a tick does: a tick is the same length, is handed the same input, runs in the same order, and nothing about the dial
+            is recorded in a replay or folded into the state hash, so a run reproduces itself tick for tick under any pacing (the
+            suite's property test drives a physics world through random per-frame scales, pauses and hit-stops and gets the plain loop's
+            hash at every 60th tick, for 20 seeds). Three rules keep that true and are enforced, not documented: a pause (and a scale
+            below 1/16) requested INSIDE a tick is refused or raised, because no tick runs while stopped and only code that runs per frame
+            could resume - a hidden replay has no live device to do it; a hit-stop is allowed anywhere, since it expires by itself; and
+            overlapping hit-stops take the longer and never add. Above a scale of 1 the per-frame tick cap is ceil(5 * scale) (80 at 16x), so
+            4x does not turn into dropped time, and ticks beyond the base five are cut off once the frame has used 25 ms of wall time
+            (`TickPacer::kExtraTickBudgetSeconds`), so a heavy scene at 16x slows down instead of freezing; the cut-off remainder is counted in
+            `SimulationClock::droppedSeconds` like the cap's. The budget is off for a `--fixed-step` run and is never consulted at a scale of
+            1 or below, where the pacer is the old loop to the bit. A scene load (`SceneSerializer`, so also Stop and undo in the editor)
+            resets every request to real time and keeps `unscaledSeconds`. While the dial is PAUSED the input the player pressed is
+            dropped (so a pause menu's keys and clicks do not reach the world on the first tick after it closes); a hit-stop or a scale of
+            0 keeps it for the first tick after. Published for layers, per frame: `unscaledDelta` (what `OnUpdate` already receives),
+            `worldDelta`, `effectiveScale`, `unscaledSeconds`. At the defaults not one tick sequence, `StateHash` value, replay or picture
+            moves (`MainScene` still records `4b4f6070b2b09b25 d6a63d7ced40b341 a2a03d74d31e2069 146038be260a03e0`). Three things DO change
+            for the editor: the toolbar's Step now runs exactly one tick (it used to pause and ask for one frame, and a frame owes a tick
+            only if the display is slow enough to have fed it one: at 144 Hz most presses ran none); skeletal animation and engine
+            particles advance by `worldDelta` instead of the raw frame delta (the same number at the defaults, 0 while the world is
+            stopped, so they freeze with it; audio is unchanged); and the time-travel recorder skips a frame on which the dial stopped
+            time and no tick ran (the same state would have pushed what is worth scrubbing back through out of its 1200 entries).
+Affects:    Penumbra (pin 1a05128): no use found (searched `game/` and `tests/` of the clone as it stands, HEAD d4725ea: `timeScale`,
+            `time_scale`, `hitStop`, `hit_stop`, `slowmo`, `SetPaused`, `gameSpeed`, `game_speed`, `TimeControl`, `TickPacer`: 0 files; the one
+            hit for `unscaled` is a comment in `game/render/HudRenderer.hpp:134` about geometry). Its pause is a layer flag: `PauseMenu` is
+            fed inside `OnFixedUpdate` (`game/PenumbraLayer.cpp:960-985`), a paused tick skips the Machine while engine ticks keep running
+            (`:1096` `++m_ticks // engine ticks, paused or not`), and it keeps the engine's pause out of its way entirely. It reads
+            `SimulationClock::alpha` (`:1361`) and sets `fixedDelta` in `OnAttach` (`:107`); neither changes. It records no replays, so
+            nothing here can strand one. Magic Portals (pin 1fc77be): no call of the new API (searched `game/` and `tests/` of the clone as
+            it stands, HEAD a010145, the same terms: 0 files besides geometry comments). Its pause and popups EMULATE a world hold:
+            `freezeWorld` snapshots every body and flipbook (`game/MagicPortalsLayer.cpp:14977`), `holdWorld` puts them back and `popupTick`
+            starts with `holdWorld` (`:15562-15565`, "the step the app just ran is undone"), `GameTimeStopped` is `m_pause.open || m_popup.open`
+            (`game/MagicPortalsLayer.hpp:1715`), and its per-frame particles stop through `GameTimeStopped` too (`:15859`). The dial's world
+            hold (the next entry) is the feature that would replace those four functions. Its `OnUpdate` reads the raw delta
+            (`:15845-15848`), which does not change. Both games run through the new animation and particle delta, which is the frame's
+            delta to the bit while the dial is at its defaults.
+To do:      Nothing is required of either game. To adopt later: call `TimeControl::Get(registry).RequestHitStop(0.06f)` from a hit
+            handler (anywhere: it expires by itself); open a pause menu from `OnUpdate` (a per-frame `Input::WasPressed`) with
+            `SetPaused(true)` and close it with `SetPaused(false)`; set a slow-motion scale from `OnUpdate` or the toolbar, and note that
+            `OnFixedUpdate` can only set it to 1/16 or more. Do NOT call `SetPaused(true)` or `SetScale(0)` from `OnFixedUpdate`: it is
+            refused (logged once, counted in `refusedRequests`). Do not branch on `Stopped()`, the scale or the published deltas inside
+            `OnFixedUpdate`: a replay's pacing differs from the recording's, and the simulation must not depend on it. A game whose game
+            speed is a user setting (an RTS) applies it again after a scene load, which resets the dial. A key held through a resume reaches the
+            next tick as a held level: the engine drops queued EDGES, not levels, so a game filters its own (Penumbra's `FilterForGame`,
+            `game/render/PauseMenu.cpp`, is the shape).
+Fallout:    None expected for either game at the defaults: no hash, replay, golden, picture or route moves. Engine: `test_timecontrol`
+            (the new suite) holds every rule above; `test_determinism`'s pins are untouched.
+Migrator:   none
+Switch:     Leave the dial at its defaults (scale 1, not paused, no hit-stop); there is nothing to turn off. For the old Step there is no
+            switch; it was a defect. The extra-tick budget has no switch and cannot act at a scale of 1 or below.
+Verified:   cloud only, GCC 13.3, Release with `-Werror`: all 73 ctest entries with a device; `test_timecontrol` 951 checks; `MainScene` replay
+            checkpoints unmoved (above) and `tools/verify-replay.sh` reproduces 180 of 180 and catches the corrupted checkpoint at tick 180;
+            twenty-three mutations of the pacer and the dial (a hit-stop that is not a stop, a hold counted down at the end of the tick, a pause
+            allowed inside a tick, a tick that does not re-read the stop, a hold that is a stop, a cap that stays 5, the budget applied to the
+            base five, no fmod at the end of a stopped frame, a tick allowed to set the scale to 0, a discard that follows `Stopped()`, a hit-stop
+            not used up, its leftover lost, a Step that does not override a pause, the world delta ignoring a stop, the stall counting hit-stop
+            frames or surviving a tick, hit-stops that add, holds that sum or are allowed outside a tick, a scene reset that keeps a hit-stop, a
+            pause that does not zero the scale, the clamp's loss unscaled, a held frame not remembered) each fail the case that pins them. The
+            game suites were not run; the editor toolbar was not looked at (it has no label yet; that is the next entry).
+
 ### TickPacer: the tick loop's accumulator is a class (S7, step 1)    S7-HASH-1    28 November 2026
 Level:      Compile (additive: a new header and class; nothing existing changes)
 Changed:    The accumulator behind `SupersonicApp::Run`'s tick loop - the float, its feed, the five-tick cap, the write-off of what the

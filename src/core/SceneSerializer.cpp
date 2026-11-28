@@ -14,6 +14,7 @@
 #include "core/EnvironmentSettings.hpp"
 #include "core/PhysicsSettings.hpp"
 #include "core/SimulationClock.hpp"
+#include "core/TimeControl.hpp"
 #include "core/RenderSettings.hpp"
 
 #include <algorithm>
@@ -385,6 +386,14 @@ void applyPhysicsSettings(entt::registry& registry, const Json::Value& root) {
         SimulationClock clock;
         clock.fixedDelta = 1.0f / clamped;
         registry.ctx().insert_or_assign<SimulationClock>(std::move(clock));
+
+        // THE GAME'S PACING DIAL goes back to real time with it (core/TimeControl.hpp): a scale of 0.1, a
+        // pause, a hold or a hit-stop asked for in the scene that was left is not a request about the one that
+        // is opening, and a level that began paused or in slow motion because the last one ended that way
+        // would be a surprise nobody authored. A game whose "game speed" is a setting applies it again after a
+        // load. Only a dial that exists is reset - a load does not make one - and its unscaledSeconds, the
+        // process's, stay.
+        if (auto* dial = registry.ctx().find<TimeControl>()) dial->ResetRequests();
     }
 
     if (root.Has("Physics")) {

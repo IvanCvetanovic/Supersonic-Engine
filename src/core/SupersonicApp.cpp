@@ -29,6 +29,7 @@
 #include "core/EcsUtils.hpp"
 #include "core/TransformSystem.hpp"
 #include "core/SimulationClock.hpp"
+#include "core/TimeControl.hpp"
 #include "core/PhysicsSettings.hpp"
 #include "core/StateHash.hpp"
 #include "core/Application.hpp"
@@ -1262,6 +1263,19 @@ void SupersonicApp::Run() {
     double lastTime = m_window->GetTime();
 #endif
 
+    // The wall clock the pacer's extra-tick budget reads (TickPacer::kExtraTickBudgetSeconds): only at a time
+    // scale above 1, only between ticks. Not set for a --fixed-step run, where the number of ticks must stay a
+    // function of tick counts and nothing a machine's speed can change.
+    if (m_options.fixedDelta <= 0.0f) {
+        m_pacer.SetWallClock([this]() {
+#if SUPERSONIC_WINDOW_GLFW
+            return glfwGetTime();
+#else
+            return m_window->GetTime();
+#endif
+        });
+    }
+
     // --frames renders a fixed count and exits. The check is at the top of the
     // loop rather than the bottom so --frames 0 keeps meaning "run until the
     // window closes" without a special case, and --frames 1 renders exactly
@@ -1929,6 +1943,10 @@ void SupersonicApp::Run() {
         // permanently, so a scene could never be authored and then tried.
         const bool stepping = m_playMode.ConsumeSingleStep();
 
+        // The game's pacing dial (core/TimeControl.hpp), in the registry's context. The editor's own Pause above
+        // is the editor's; this one is the game's, and a game's own pause menu works through it.
+        TimeControl& timeControl = TimeControl::Get(m_registry);
+
         // Nothing is going to consume this frame's input edges, so drop them.
         //
         // The latch that hands a press to exactly one tick is only correct
@@ -1941,7 +1959,13 @@ void SupersonicApp::Run() {
         //
         // Deliberately outside the rewind check as well as the play check,
         // because a scrub runs no ticks either.
-        if (!(m_playMode.ShouldSimulate() || stepping) || TimeTravelDebugger::IsRewinding()) {
+        //
+        // And while the GAME is paused (TimeControl): nothing is going to consume them either, and a key
+        // pressed in a pause menu must not reach the world on the first tick after it closes. A hit-stop and a
+        // scale of 0 are NOT in this list: a press made during a freeze is buffered for the first tick after
+        // it (TimeControl::DiscardsQueuedInput).
+        if (!(m_playMode.ShouldSimulate() || stepping) || TimeTravelDebugger::IsRewinding() ||
+            timeControl.DiscardsQueuedInput()) {
             Input::DiscardPendingTickInput();
         }
 
@@ -1952,6 +1976,10 @@ void SupersonicApp::Run() {
         // announce it. Here, between the frame's last replacement (the editor's panels and the frame-scope
         // scene load both run after the tick loop) and the first tick that could read a stale handle.
         m_layers.SyncScene(m_registry);
+
+        // Whether the game's dial was paused when this frame's ticks were paced: read again after the layers,
+        // which may have resumed it, by the discard of clicks below.
+        bool framePaused = false;
 
         if (m_playMode.ShouldSimulate() || stepping) {
         if (!TimeTravelDebugger::IsRewinding()) {
@@ -1977,9 +2005,16 @@ void SupersonicApp::Run() {
                 1, static_cast<int>(std::lround(gameTick / kFixedPhysicsStep)));
             const float physicsStep = gameTick / static_cast<float>(physicsSubsteps);
 
-            clock.droppedSeconds += clampedAway;
-
-            m_pacer.BeginFrame(deltaTime, gameTick);
+            // The frame's real time becomes ticks owed, through the dial: scaled, with a hit-stop taken out
+            // of it, and nothing while paused (core/TickPacer.hpp). At its defaults that is `deltaTime`, to the
+            // bit. The time the clamp above threw away is reported in the simulation's seconds, which at the
+            // defaults is the number it was.
+            //
+            // `stepping` is the editor's Step: exactly one tick, whatever the display rate, and not out of the
+            // time the frame owed. It used to feed the frame's delta, so at 144 Hz most presses ran none.
+            m_pacer.BeginFrame(timeControl, deltaTime, gameTick, clampedAway, stepping);
+            clock.droppedSeconds += m_pacer.ClampDropped();
+            framePaused = m_pacer.FramePaused();
 
             // What the whole frame touched, for the editor's contact count.
             // Separate from the per-tick list below, because the two want
@@ -2030,6 +2065,12 @@ void SupersonicApp::Run() {
                 // simulating, keep hashing, and eventually be described as a
                 // reproduction of something it stopped following.
                 if (!stepRecording(clock.tick)) break;
+
+                // THE DIAL'S TICK BEGINS here, and not earlier: after stepRecording has accepted the tick, so a
+                // replay that has run out of recorded ticks leaves nothing behind it. It marks the tick as
+                // running (TimeControl::inTick: a hold is accepted only now, a pause is refused now) and
+                // returns what the tick runs, which a world hold changes.
+                m_pacer.BeginTick();
 
                 // THE EVENT QUEUE'S TICK BEGINS here (core/EventQueue.hpp), and not earlier: AFTER
                 // stepRecording, whose checkpoint hash must see what the LAST tick emitted still
@@ -2168,8 +2209,12 @@ void SupersonicApp::Run() {
             InterpolationSystem::Apply(m_registry, clock.alpha);
 
             { SUPERSONIC_PROFILE(Audio);     AudioSystem::Update(m_registry, *m_audioEngine, deltaTime); }
-            { SUPERSONIC_PROFILE(Animation); AnimationSystem::Advance(m_registry, *m_animationLibrary, deltaTime); }
-            { SUPERSONIC_PROFILE(Particles); ParticleSystem::Update(m_registry, deltaTime); }
+            // The engine's own per-frame animation advances by the time the WORLD was fed (the frame's delta, to
+            // the bit, at the dial's defaults), so skeletal animation and engine particles slow down with the
+            // world, freeze when it is paused, hit-stopped or held, and are not run ahead of it. Audio does not
+            // follow: it ignores its delta, and pitching or pausing sound is a separate piece of work.
+            { SUPERSONIC_PROFILE(Animation); AnimationSystem::Advance(m_registry, *m_animationLibrary, timeControl.worldDelta); }
+            { SUPERSONIC_PROFILE(Particles); ParticleSystem::Update(m_registry, timeControl.worldDelta); }
 
             // The per-frame half, after the engine's own systems and before the
             // world transforms are resolved below - so a layer that moves
@@ -2190,7 +2235,11 @@ void SupersonicApp::Run() {
             // thousand entities holds 653 MB of history a player cannot reach,
             // on top of an O(N) walk with a try_get each and 1200 live vectors
             // being trimmed from the front.
-            if (!m_manifest.isGame) {
+            //
+            // Not on a frame the dial stopped and that ran no tick: the world did not change, and a few
+            // seconds of identical frames would push everything worth scrubbing back through out of its
+            // 1200 entries.
+            if (!m_manifest.isGame && !(m_pacer.Ticks() == 0 && timeControl.Stopped())) {
                 TimeTravelDebugger::RecordFrame(m_registry, static_cast<float>(currentTime));
             }
         }
@@ -2254,7 +2303,11 @@ void SupersonicApp::Run() {
         // written there: a clear that is ever missed leaves a click queued with
         // nothing on screen to explain why the game did something on its first
         // tick.
-        if (!m_playMode.ShouldSimulate()) {
+        //
+        // Also while the game is paused: a click made in a pause menu must not reach the world on the first
+        // tick after it closes, and the menu's own OnUpdate may have resumed the game earlier in this very
+        // frame, which is why the state the frame BEGAN with counts as well as the one it ended with.
+        if (!m_playMode.ShouldSimulate() || framePaused || timeControl.DiscardsQueuedInput()) {
             UIInput::DiscardPendingClicks(m_registry);
         }
 
