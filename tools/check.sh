@@ -12,8 +12,10 @@
 # the two cannot drift apart.
 #
 #   tools/check.sh                run the default set: docs shaders build
-#   tools/check.sh docs           documented counts match the build
-#   tools/check.sh shaders        every shader recompiles to its committed SPIR-V
+#   tools/check.sh docs           documented counts match the build, and the shader pin matches ci.yml and the lock
+#   tools/check.sh shaders        the job table matches the disk, every blob matches the lock, and (with the PINNED glslc found)
+#                                 every shader recompiles to its committed SPIR-V; --any-compiler lets a glslc that is not
+#                                 the pin do it as a look
 #   tools/check.sh build          Release build, then every suite
 #   tools/check.sh options        configure with tests and plugin OFF, build the core
 #   tools/check.sh asan           ASan + UBSan + LSan build, every suite
@@ -125,6 +127,10 @@ fail_msg() {
 }
 
 step() { printf '\n==== %s ====\n' "$1"; }
+
+# tools/shaders.sh, run by the bash that is running this script: on the owner's PC the `bash` on PATH can be the WSL
+# launcher, which is not the Git Bash this was started from ($BASH is).
+shaders_sh() { "${BASH:-bash}" tools/shaders.sh "$@"; }
 
 # ---------------------------------------------------------------------------
 # docs
@@ -266,8 +272,22 @@ EXTERNAL
         done < <(grep -oE '`(src|tests|tools|assets|docs|plugins|cmake|third_party|platform|\.github)/[A-Za-z0-9_./+-]*[A-Za-z0-9_]`' "$f" | tr -d '`' | sort -u)
     done
 
+    # The shader compiler's pin (assets/shaders/compiler.pin) is the SDK version CI installs, in every place it installs
+    # it (five today), and a populated lock (assets/shaders/shaders.lock) has one row per job. Nothing held the first
+    # to the second: editing one of ci.yml's versions passed this step. The check is tools/ShaderTool.cmake's
+    # `consistency` and it needs cmake, which anyone who builds the engine has; where it is not on PATH it says so rather
+    # than let a step that did not run read like one that passed.
+    if command -v "${CMAKE:-cmake}" >/dev/null 2>&1; then
+        if ! shaders_sh consistency; then
+            fail_msg assets/shaders/compiler.pin "the shader pin, .github/workflows/ci.yml's SDK version and assets/shaders/shaders.lock disagree (the lines above say how)"
+            fail=1
+        fi
+    else
+        echo "cmake not found: the shader pin against ci.yml and the lock's rows was NOT checked."
+    fi
+
     if [ "$fail" -eq 0 ]; then
-        echo "Documented counts, the badge, the table, the registrations and the named paths agree."
+        echo "Documented counts, the badge, the table, the registrations, the named paths and the shader pin agree."
     fi
     return "$fail"
 }
@@ -276,56 +296,90 @@ EXTERNAL
 # shaders
 # ---------------------------------------------------------------------------
 
+ANY_COMPILER=0
+
+# The pinned glslc, or whatever glslc there is: PATH first, then $VULKAN_SDK/bin (or /Bin on Windows). Prints its path, or
+# nothing. A Windows path from the environment goes through cygpath when there is one (Git Bash), and what is printed is a
+# path the native cmake can use.
+find_glslc() {
+    local found="" dir name sdk
+    if command -v glslc >/dev/null 2>&1; then
+        found="$(command -v glslc)"
+    elif [ -n "${VULKAN_SDK:-}" ]; then
+        sdk="$VULKAN_SDK"
+        if command -v cygpath >/dev/null 2>&1; then
+            sdk="$(cygpath -u "$VULKAN_SDK")"
+        fi
+        for dir in "$sdk/bin" "$sdk/Bin"; do
+            for name in glslc glslc.exe; do
+                if [ -x "$dir/$name" ] && [ ! -d "$dir/$name" ]; then
+                    found="$dir/$name"
+                    break 2
+                fi
+            done
+        done
+    fi
+    if [ -n "$found" ] && command -v cygpath >/dev/null 2>&1; then
+        found="$(cygpath -m "$found")"
+    fi
+    printf '%s' "$found"
+}
+
 check_shaders() {
-    step "shaders: every shader compiles from source and matches its committed SPIR-V"
+    step "shaders: the job table, the lock, and every blob against the pinned compiler"
 
-    # The names come from SHADER_JOBS in CMakeLists.txt, the list the build itself
-    # uses, so this cannot fall behind the build the way compile_shaders.bat did.
-    local declared declared_sources on_disk job src out
-    # A job is "source=output", or "source=output=-DNAME" for a variant of a source.
-    declared=$(grep -oE '"[a-z_]+\.(vert|frag)=[a-z_]+\.spv(=-D[A-Z0-9_]+)?"' CMakeLists.txt | tr -d '"')
-    test -n "$declared" \
-        || { echo "no shader jobs found in CMakeLists.txt - has SHADER_JOBS moved?"; return 1; }
+    # The jobs come from cmake/ShaderJobs.cmake, the table the build itself compiles from (tools/shaders.sh jobs), so this
+    # cannot fall behind the build the way compile_shaders.bat did. It used to read them out of CMakeLists.txt with a regex
+    # that rejected a name with a digit in it and any .comp source, and CI kept a second copy of the regex.
+    local table declared_sources declared_blobs on_disk_sources on_disk_blobs f
+    table="$(shaders_sh jobs 2>/dev/null)" \
+        || { echo "tools/shaders.sh jobs failed: has cmake/ShaderJobs.cmake moved?"; return 1; }
+    test -n "$table" \
+        || { echo "no shader jobs found in cmake/ShaderJobs.cmake"; return 1; }
 
-    declared_sources=$(echo "$declared" | cut -d= -f1 | sort -u)
-    on_disk=$(cd assets/shaders && ls ./*.vert ./*.frag | sed 's|^\./||' | sort)
-    if [ "$declared_sources" != "$on_disk" ]; then
-        echo "assets/shaders and CMakeLists.txt disagree about which shaders exist:"
-        echo "  < only in CMakeLists   > only on disk"
-        diff <(echo "$declared_sources") <(echo "$on_disk") || true
+    declared_sources=$(cut -f1 <<< "$table" | sort -u)
+    declared_blobs=$(cut -f2 <<< "$table" | sort)
+    on_disk_sources=$(cd assets/shaders && for f in *.vert *.frag *.comp; do if [ -e "$f" ]; then echo "$f"; fi; done | sort)
+    on_disk_blobs=$(cd assets/shaders && for f in *.spv; do if [ -e "$f" ]; then echo "$f"; fi; done | sort)
+    if [ "$declared_sources" != "$on_disk_sources" ]; then
+        echo "assets/shaders and cmake/ShaderJobs.cmake disagree about which shaders exist:"
+        echo "  < only in the table   > only on disk"
+        diff <(echo "$declared_sources") <(echo "$on_disk_sources") || true
         return 1
     fi
-    echo "Every shader source is compiled by the build."
+    if [ "$declared_blobs" != "$on_disk_blobs" ]; then
+        echo "assets/shaders and cmake/ShaderJobs.cmake disagree about which blobs exist:"
+        echo "  < only in the table   > only on disk"
+        diff <(echo "$declared_blobs") <(echo "$on_disk_blobs") || true
+        return 1
+    fi
+    echo "Every shader source is compiled by a job, and every job's blob is on disk and no other."
 
-    # glslc's output is not guaranteed bit-stable across shaderc releases, and the
-    # committed blobs are compared byte for byte. CI pins the SDK to the version
-    # they reproduce under; a different glslc here can report a difference that is
-    # not a real one, so say what to conclude from that.
-    if ! command -v glslc >/dev/null 2>&1; then
-        echo "glslc not found (install the Vulkan SDK) - skipping the recompile; the"
-        echo "list above was still checked."
-        return 0
+    # Compiler-free, so it runs everywhere: every blob against the lock (STALE, BLOB-DRIFT). Before the first sitting on the
+    # owner's PC the lock is a placeholder and this says "no lock yet": a pass here is then only the table above.
+    if ! shaders_sh status; then
+        fail_msg assets/shaders/shaders.lock "a shader or a blob is not what the lock says (the lines above name it); tools/shaders.sh build on the owner's PC fixes a stale one, and a drifted blob is never excused"
+        return 1
     fi
 
-    local tmp
-    tmp=$(mktemp -d)
-    TEMP_DIRS+=("$tmp")
-
-    while IFS='=' read -r src out define; do
-        echo "Compiling $src -> $out${define:+ ($define)}"
-        glslc ${define:+"$define"} "assets/shaders/$src" -o "$tmp/$out"
-
-        if ! cmp -s "$tmp/$out" "assets/shaders/$out"; then
-            fail_msg "assets/shaders/$out" "committed SPIR-V does not match $src"
-            echo "  Rebuild the shaders and commit the result:"
-            echo "    cmake --build build --target Shaders"
-            echo "  If your glslc is not the version CI pins, a mismatch with an empty"
-            echo "  source diff may be shaderc's output changing, not a stale blob."
-            return 1
-        fi
-    done <<< "$declared"
-
-    echo "All shaders compile cleanly and match their committed SPIR-V."
+    # The recompile. glslc's output is not guaranteed bit-stable across shaderc releases and the committed blobs are
+    # compared byte for byte, so only the PINNED compiler (assets/shaders/compiler.pin) proves anything: the tool refuses any
+    # other with the words "not the pin", unless --any-compiler asked for a look.
+    local glslc
+    glslc="$(find_glslc)"
+    if [ -z "$glslc" ]; then
+        echo "glslc not found (install the Vulkan SDK; the pin is in assets/shaders/compiler.pin): the recompile was NOT run."
+        echo "What ran: the table against the disk, and the lock against the blobs (above)."
+        return 0
+    fi
+    local extra=()
+    if [ "$ANY_COMPILER" -eq 1 ]; then
+        extra+=(--any-compiler)
+    fi
+    if ! shaders_sh verify --compiler "$glslc" ${extra[@]+"${extra[@]}"}; then
+        fail_msg assets/shaders "the committed SPIR-V is not what the pinned compiler makes of the sources (the lines above say which; if the compiler is not the pin, install SDK $(sed -n 's/^sdk //p' assets/shaders/compiler.pin))"
+        return 1
+    fi
 }
 
 # ---------------------------------------------------------------------------
@@ -812,6 +866,17 @@ run() {
         *)       echo "unknown step: $name (try: docs shaders build options asan tsan tidy replay frames device validation fixtures speed all)" >&2; return 2 ;;
     esac
 }
+
+# A flag of the shaders step, not a step of its own, and it may come before or after the step it is meant for.
+steps=()
+for requested in "$@"; do
+    if [ "$requested" = "--any-compiler" ]; then
+        ANY_COMPILER=1
+    else
+        steps+=("$requested")
+    fi
+done
+set -- ${steps[@]+"${steps[@]}"}
 
 if [ "$#" -eq 0 ]; then
     set -- docs shaders build

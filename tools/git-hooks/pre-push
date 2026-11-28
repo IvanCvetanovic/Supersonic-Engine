@@ -10,12 +10,16 @@
 #
 #   docs      documented counts, the README's suite table, the registrations and the
 #             paths the docs name agree
-#   shaders   every shader recompiles to its committed SPIR-V - only when the push
-#             touches a shader (or CMakeLists.txt, which lists them). glslc's output
-#             is not bit-stable across versions, so on a machine whose glslc is not
-#             CI's pinned one the recompile can report a difference that is not real,
-#             and it should not stand in the way of a push that has no shader in it.
-#             Skipped, with a note, where there is no glslc.
+#   shaders   the job table against the disk, every blob against the lock, and every
+#             shader recompiled to its committed SPIR-V by the PINNED glslc - only when
+#             the push touches a shader, the table (cmake/ShaderJobs.cmake), the tool
+#             (tools/ShaderTool.cmake), the pin (assets/shaders/compiler.pin), a shader
+#             handoff (docs/handoffs/shaders/) or CMakeLists.txt. glslc's output is not
+#             bit-stable across versions, so only the compiler named in the pin proves
+#             anything: any other is refused with the words "not the pin" rather than
+#             allowed to report a difference that is not real. Without a glslc the
+#             recompile is skipped with a note and the lock check (which needs none)
+#             still runs.
 #
 # It checks the WORKING TREE, which is what `tools/check.sh` can see, not the commits
 # being pushed. When the tree has uncommitted changes it says so, because then a pass
@@ -59,7 +63,7 @@ else
             touches_shaders=1                               # a new branch: say nothing of what is on it
         elif changed="$(git diff --name-only "$remote_sha" "$local_sha" 2>/dev/null)"; then
             # A here-string, not `echo | grep -q`: see tools/check.sh.
-            if grep -qE '^(assets/shaders/|CMakeLists\.txt$)' <<< "$changed"; then
+            if grep -qE '^(assets/shaders/|CMakeLists\.txt$|cmake/ShaderJobs\.cmake$|cmake/ShaderPin\.cmake$|tools/ShaderTool\.cmake$|tools/shaders\.sh$|docs/handoffs/shaders/)' <<< "$changed"; then
                 touches_shaders=1
             fi
         else

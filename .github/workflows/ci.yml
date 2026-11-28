@@ -164,18 +164,16 @@ jobs:
           [ -n "$(find build -name 'GameScripts*' -type f -print -quit)" ] \
             || { echo "script plugin not found"; exit 1; }
 
-          # Read from CMakeLists rather than repeating the list here. The
-          # hardcoded copy this replaces was written through a shell heredoc
-          # that ate its line continuations, leaving a literal "\n" in the loop
-          # - so the step looked for assets/shaders/n.spv and failed every run
-          # on both platforms for weeks, long after the build itself was fine.
-          # A list that cannot be mistyped cannot rot.
-          declared=$(grep -oE '"[a-z_]+\.(vert|frag)=[a-z_]+\.spv(=-D[A-Z0-9_]+)?"' CMakeLists.txt | tr -d '"')
+          # Read from cmake/ShaderJobs.cmake, the table the build compiles from, rather than repeating the list here.
+          # The hardcoded copy this replaces was written through a shell heredoc that ate its line continuations, leaving
+          # a literal "\n" in the loop - so the step looked for assets/shaders/n.spv and failed every run on both
+          # platforms for weeks, long after the build itself was fine. The regex that replaced it read CMakeLists.txt and
+          # rejected a name with a digit in it. `jobs` prints source, output and arguments, tab separated, from the one table.
+          declared=$(bash tools/shaders.sh jobs | cut -f2)
           test -n "$declared" \
-            || { echo "no shader jobs found in CMakeLists.txt - has SHADER_JOBS moved?"; exit 1; }
+            || { echo "no shader jobs found in cmake/ShaderJobs.cmake - has the table moved?"; exit 1; }
 
-          while IFS= read -r job; do
-            out=$(echo "$job" | cut -d= -f2)
+          while IFS= read -r out; do
             test -f "assets/shaders/$out" || { echo "missing assets/shaders/$out"; exit 1; }
           done <<< "$declared"
 
