@@ -441,7 +441,7 @@ two reference scenes with the capture path every script here uses (`--hidden --f
 python3 tools/fixtures.py list
 python3 tools/fixtures.py record --require-validation --exe build-check/validation/SupersonicEngine   # once per GPU and driver
 python3 tools/fixtures.py check  --require-validation --exe build-check/validation/SupersonicEngine
-python3 tools/fixtures.py diff --base <old engine> --new <new engine>      # where two builds draw differently
+python3 tools/fixtures.py diff --base <old engine> --new <new engine>      # where two builds draw differently (--new-arg=--compact-scene: a flag for one side)
 python3 tools/fixtures.py selftest --exe build-check/validation/SupersonicEngine
 ```
 

@@ -11,7 +11,7 @@ capture path and compares pictures.
     tools/fixtures.py list
     tools/fixtures.py record   [--exe E] [--require-validation] [--only a,b] [--png-dir D]
     tools/fixtures.py check    [--exe E] [--require-validation] [--only a,b] [--png-dir D]
-    tools/fixtures.py diff     --base E --new E [--base-arg A]... [--new-arg A]... [--region X0,Y0,X1,Y1]
+    tools/fixtures.py diff     --base E --new E [--arg=A]... [--base-arg=A]... [--new-arg=A]... [--region X0,Y0,X1,Y1]
     tools/fixtures.py diff     --base-dir D --new-dir D          (two folders of <name>.png)
     tools/fixtures.py selftest [--exe E]
 
@@ -109,23 +109,54 @@ def select(entries, only):
 # Running the engine
 # --------------------------------------------------------------------------------------------
 
-def ensure_display():
+def relaunch_under_xvfb():
     """On Linux with nowhere to open a window, run the whole tool again under xvfb-run, once.
 
-    One X server for the whole run rather than one per engine launch: about twenty launches.
+    One X server for the whole run rather than one per engine launch: about fifty launches. Returns None when
+    there is a display (carry on), or the exit code of the run it made.
+
+    The verdict does not travel through xvfb-run's exit status, because xvfb-run replaces it with its own
+    (5, "problem while cleaning up temporary directory") whenever removing its scratch directory races the X
+    server's exit, which turned a failing check into a different failure once. The child writes the code it
+    meant to a file instead, and that file is what the parent returns.
     """
     if not sys.platform.startswith("linux"):
-        return
+        return None
     if os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY"):
-        return
+        return None
     if os.environ.get("SUPERSONIC_FIXTURES_XVFB") == "1":
         raise ToolError("xvfb-run was started and there is still no DISPLAY")
     xvfb = shutil.which("xvfb-run")
     if not xvfb:
         raise ToolError("there is nowhere to open a window: no DISPLAY and no xvfb-run "
                         "(install xvfb, and mesa-vulkan-drivers for a software Vulkan device)")
-    env = dict(os.environ, SUPERSONIC_FIXTURES_XVFB="1")
-    os.execve(xvfb, ["xvfb-run", "-a", sys.executable] + sys.argv, env)
+    handle, status_path = tempfile.mkstemp(prefix="supersonic-fixtures-status-")
+    os.close(handle)
+    os.remove(status_path)
+    env = dict(os.environ, SUPERSONIC_FIXTURES_XVFB="1", SUPERSONIC_FIXTURES_STATUS=status_path)
+    try:
+        code = subprocess.call([xvfb, "-a", sys.executable] + sys.argv, env=env)
+        try:
+            with open(status_path, "r") as status:
+                meant = int(status.read().strip())
+        except (OSError, ValueError):
+            return code          # the child never got to say: its death, or xvfb-run's own failure, is the answer
+        if meant != code:
+            print("fixtures: xvfb-run exited %d although the tool finished with %d (its own cleanup failed); "
+                  "the tool's answer stands." % (code, meant), file=sys.stderr)
+        return meant
+    finally:
+        if os.path.exists(status_path):
+            os.remove(status_path)
+
+
+def say_status(code):
+    """In the child of relaunch_under_xvfb: put the exit code where the parent will read it."""
+    path = os.environ.get("SUPERSONIC_FIXTURES_STATUS")
+    if path:
+        with open(path, "w") as status:
+            status.write(str(code))
+    return code
 
 
 def find_engine(explicit):
@@ -974,8 +1005,11 @@ def selftest_engine(t, exe, require_validation):
         script = os.path.abspath(__file__)
 
         def tool(*arguments):
-            done = subprocess.run([sys.executable, script] + list(arguments), cwd=ROOT, stdout=subprocess.PIPE,
-                                  stderr=subprocess.STDOUT, timeout=RUN_TIMEOUT_SECONDS)
+            # Without the status file of the relaunch this selftest may be running in: a nested tool would write its own
+            # exit code into it, and only the outermost run's last word is the answer.
+            nested = {k: v for k, v in os.environ.items() if k != "SUPERSONIC_FIXTURES_STATUS"}
+            done = subprocess.run([sys.executable, script] + list(arguments), cwd=ROOT, env=nested,
+                                  stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=RUN_TIMEOUT_SECONDS)
             return done.returncode, done.stdout.decode("utf-8", errors="replace")
 
         common = ["--exe", exe, "--only", subject["name"], "--baseline-dir", scratch]
@@ -998,6 +1032,25 @@ def selftest_engine(t, exe, require_validation):
             code, out = tool("check", *common)
             t.check(code == 1 and subject["name"] in out and "md5" in out,
                     "a baseline with one md5 altered makes check fail, naming %s (exit %d)" % (subject["name"], code))
+            # The same failing verdict, from a process with no DISPLAY, which relaunches itself under xvfb-run, with an
+            # xvfb-run that always exits 5 as the real one does when its cleanup races the X server: the tool's own
+            # answer, not xvfb-run's, must come back.
+            real = shutil.which("xvfb-run")
+            if sys.platform.startswith("linux") and real:
+                fake_dir = os.path.join(workdir, "fake-xvfb")
+                os.makedirs(fake_dir)
+                with open(os.path.join(fake_dir, "xvfb-run"), "w", encoding="utf-8") as fake:
+                    fake.write("#!/bin/sh\n%s \"$@\"\nexit 5\n" % real)
+                os.chmod(os.path.join(fake_dir, "xvfb-run"), 0o755)
+                bare = {k: v for k, v in os.environ.items()
+                        if k not in ("DISPLAY", "WAYLAND_DISPLAY", "SUPERSONIC_FIXTURES_XVFB", "SUPERSONIC_FIXTURES_STATUS")}
+                bare["PATH"] = fake_dir + os.pathsep + os.environ.get("PATH", "")
+                done = subprocess.run([sys.executable, script, "check"] + common, cwd=ROOT, env=bare,
+                                      stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=RUN_TIMEOUT_SECONDS)
+                text = done.stdout.decode("utf-8", errors="replace")
+                t.check(done.returncode == 1 and subject["name"] in text and "xvfb-run exited 5" in text,
+                        "the same failing check relaunched under an xvfb-run that exits 5 still exits 1 and names %s "
+                        "(exit %d)" % (subject["name"], done.returncode))
         else:
             t.check(False, "record wrote exactly one baseline file (found %d)" % len(files))
 
@@ -1062,7 +1115,7 @@ def main(argv=None):
     diff = sub.add_parser("diff", help="where two builds, or two folders of pictures, differ")
     diff.add_argument("--base", help="the old engine binary")
     diff.add_argument("--new", help="the new engine binary")
-    diff.add_argument("--arg", action="append", default=[], help="an engine argument for both runs (repeatable)")
+    diff.add_argument("--arg", action="append", default=[], help="an engine argument for both runs (repeatable; write --arg=--compact-scene, with the equals sign, for one that starts with --)")
     diff.add_argument("--base-arg", action="append", default=[], help="an engine argument for the old build only")
     diff.add_argument("--new-arg", action="append", default=[], help="an engine argument for the new build only")
     diff.add_argument("--base-dir", help="a folder of <name>.png, instead of an engine")
@@ -1083,11 +1136,13 @@ def main(argv=None):
     try:
         if args.command in ("record", "check") or (args.command == "selftest" and not args.no_engine) or (
                 args.command == "diff" and (args.base or args.new)):
-            ensure_display()
-        return args.function(args)
+            relaunched = relaunch_under_xvfb()
+            if relaunched is not None:
+                return relaunched
+        return say_status(args.function(args))
     except ToolError as error:
         print("fixtures: %s" % error, file=sys.stderr)
-        return 1
+        return say_status(1)
 
 
 if __name__ == "__main__":

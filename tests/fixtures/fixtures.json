@@ -16,7 +16,7 @@
   "fixtures": [
     {"name": "ibl_flat", "scene": "tests/fixtures/ibl_flat.scene", "frames": 12, "window": "1280x720", "flags": [],
      "covers": ["ibl"],
-     "shows": "Four blue spheres of falling roughness (and a metal one) under a constant WARM environment (tests/fixtures/env_flat.hdr): the sky is that orange, the floor and spheres take its irradiance and reflect it. With no environment the sky is the dark default and the spheres dark.",
+     "shows": "Three blue spheres of falling roughness and a metal one under a constant WARM environment (tests/fixtures/env_flat.hdr): the sky is that orange, the floor and spheres take its irradiance and reflect it. With no environment the sky is the dark default and the spheres dark.",
      "flips": [[{"set": "Environment.Hdri", "to": ""}]]},
     {"name": "probe_box", "scene": "tests/fixtures/probe_box.scene", "frames": 12, "window": "1280x720", "flags": [],
      "covers": ["probe"],
