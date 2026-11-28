@@ -278,7 +278,77 @@ static void testExitsAreStillReportedWithTheSwitchOff() {
     CHECK_MSG(events != nullptr && events->size() == 20, "every pair reports its Exit once");
 }
 
+static void testAHeldTickReportsNoEdgesAndKeepsThePairsForTheNextRealTick() {
+    // A WORLD HOLD (TimeControl): the engine's physics does not run, so nothing starts or stops touching, and the
+    // tracker is not fed (an empty list would report Exit for every pair that is merely held). Layers still tick
+    // under a hold and read the tracker through the registry, so what it holds on a held tick is what they see.
+    // It used to hold the LAST real tick's events untouched: an Enter was delivered again on every held tick (up to
+    // 3600 for a counted hold, without limit for an indefinite one), and a handler that plays a sound on Enter
+    // played it each tick.
+    entt::registry registry;
+    const auto a = registry.create();
+    const auto b = registry.create();
+    const auto c = registry.create();
+    ContactTracker tracker;
+
+    tracker.Update({ makeContact(a, b) });
+    CHECK_EQ(phaseOf(tracker, a, b), static_cast<int>(ContactTracker::Phase::Enter));
+
+    // The Enter was delivered by the tick that reported it. A held tick says the pair is STILL touching, and
+    // nothing else: no edge, however many held ticks follow.
+    for (int heldTick = 0; heldTick < 3; ++heldTick) {
+        tracker.HoldTick();
+        CHECK_EQ(phaseOf(tracker, a, b), static_cast<int>(ContactTracker::Phase::Stay));
+        CHECK_EQ(phaseOf(tracker, b, a), static_cast<int>(ContactTracker::Phase::Stay));
+        CHECK_EQ(tracker.CountFor(a), size_t{1});
+    }
+
+    // The pair set is untouched, so the first real tick after the hold diffs against what the hold began with:
+    // the same contact is a Stay, not a second Enter.
+    tracker.Update({ makeContact(a, b) });
+    CHECK_EQ(phaseOf(tracker, a, b), static_cast<int>(ContactTracker::Phase::Stay));
+
+    // And a pair that came apart during the hold is reported by the first real tick as the Exit it is.
+    tracker.HoldTick();
+    tracker.HoldTick();
+    tracker.Update({});
+    CHECK_EQ(phaseOf(tracker, a, b), static_cast<int>(ContactTracker::Phase::Exit));
+    CHECK_EQ(phaseOf(tracker, b, a), static_cast<int>(ContactTracker::Phase::Exit));
+
+    // An Exit is an edge too: delivered once, and a held tick does not deliver it again. Nothing touches, so
+    // nothing is reported at all.
+    tracker.HoldTick();
+    CHECK_MSG(tracker.For(a) == nullptr && tracker.For(b) == nullptr, "an Exit is not repeated on a held tick");
+    CHECK_EQ(tracker.CountFor(a), size_t{0});
+    CHECK_EQ(tracker.TrackedEntityCount(), size_t{0});
+    // Apart through the hold, so touching again afterwards is a new Enter.
+    tracker.Update({ makeContact(a, b) });
+    CHECK_EQ(phaseOf(tracker, a, b), static_cast<int>(ContactTracker::Phase::Enter));
+
+    // Pairs the hold did not begin with stay out of it: a held tick reports only what was already touching.
+    ContactTracker other;
+    other.Update({ makeContact(a, b), makeContact(b, c) });
+    other.Update({ makeContact(a, b) });                    // b-c ends: Exit for b and c
+    CHECK_EQ(phaseOf(other, b, c), static_cast<int>(ContactTracker::Phase::Exit));
+    other.HoldTick();
+    CHECK_EQ(phaseOf(other, a, b), static_cast<int>(ContactTracker::Phase::Stay));
+    CHECK_MSG(other.For(c) == nullptr && phaseOf(other, b, c) == -1, "the Exit before the hold is not delivered again");
+
+    // The normal and the trigger flag survive the hold, so a layer polling a Stay reads what it read before.
+    ContactTracker normals;
+    normals.Update({ makeContact(a, b, glm::vec3(1.0f, 0.0f, 0.0f), true) });
+    normals.HoldTick();
+    const auto* events = normals.For(a);
+    CHECK(events != nullptr && events->size() == 1);
+    if (events != nullptr && events->size() == 1) {
+        CHECK((*events)[0].isTrigger);
+        CHECK_EQ((*events)[0].normal.x, 1.0f);
+        CHECK_EQ(static_cast<int>((*events)[0].phase), static_cast<int>(ContactTracker::Phase::Stay));
+    }
+}
+
 static void runTests() {
+    testAHeldTickReportsNoEdgesAndKeepsThePairsForTheNextRealTick();
     testATicksContactsAreThatTicksAlone();
     testFirstTouchIsEnterAndThenStay();
     testSeparationIsReportedOnceAsExit();

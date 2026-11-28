@@ -127,8 +127,15 @@ struct TimeControl {
     // a freeze is buffered for the first tick after, as a fighting game expects.
     bool DiscardsQueuedInput() const { return paused; }
 
-    // What one tick runs. Three of the six are per tick, two are per frame (the engine's per-frame
-    // animation and particles), and all of them are false while Held(): that is the hold, as a value.
+    // What one tick runs. Of the seven fields `held` says the tick is held, four booleans are per tick (physics,
+    // sprite flipbooks, scripts and the contact tracker) and two are per frame (the engine's per-frame animation
+    // and particles); the six booleans are all false while Held(): that is the hold, as a value.
+    //
+    // runAnimation and runParticles describe the dial AS IT STANDS when Plan() is called, and SupersonicApp does
+    // not read them: the frame's animation and particles take `worldDelta` (published by TickPacer::EndFrame),
+    // which is also 0 on the frame whose last tick was a counted hold's final held tick - the count is already
+    // 0 by then, so Plan() says "run" for a frame whose animation must still wait. A caller that wants to know
+    // whether the world's animation advances this frame reads worldDelta, not these two.
     struct TickPlan {
         bool held{false};
         bool runPhysics{true};

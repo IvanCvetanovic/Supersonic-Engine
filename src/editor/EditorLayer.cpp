@@ -457,6 +457,25 @@ void EditorLayer::buildGameView(entt::registry& registry) {
     ImGui::PopStyleVar(3);
 }
 
+bool EditorLayer::DrawTimeScaleSlider(entt::registry& registry) {
+    const TimeControl& dial = TimeControl::Get(registry);
+    float shown = dial.scale;
+    // NOT ImGuiSliderFlags_AlwaysClamp: that clamps a TYPED value to the slider's own range, which is a drag range
+    // here (0 to kTimeScaleSliderMax) and not the dial's (0 to 16). Without it a typed value goes through to
+    // TimeControl::SetScale, which clamps to the dial's top and ignores a NaN or a negative; dragging still stops
+    // at the slider's end.
+    bool changed = false;
+    if (ImGui::SliderFloat("##timescale", &shown, 0.0f, kTimeScaleSliderMax, "time x%.2f")) {
+        TimeControl::Get(registry).SetScale(shown);
+        changed = true;
+    }
+    if (ImGui::IsItemHovered()) {
+        ImGui::SetTooltip("Time scale: ticks per second of real time. 0.25 is slow motion, 0 stops the world.\n"
+                          "A tick is the same tick at any scale; double-click or Ctrl+click to type a value (up to 16).");
+    }
+    return changed;
+}
+
 void EditorLayer::BuildUI(entt::registry& registry, Window& window) {
     if (m_gameMode) {
         // Nothing below this line runs in a shipped game: no menu bar, no
@@ -675,15 +694,7 @@ void EditorLayer::BuildUI(entt::registry& registry, Window& window) {
         ImGui::SameLine();
         ImGui::SetNextItemWidth(110.0f);
         {
-            const TimeControl& dial = TimeControl::Get(registry);
-            float shown = dial.scale;
-            if (ImGui::SliderFloat("##timescale", &shown, 0.0f, 4.0f, "time x%.2f", ImGuiSliderFlags_AlwaysClamp)) {
-                TimeControl::Get(registry).SetScale(shown);
-            }
-            if (ImGui::IsItemHovered()) {
-                ImGui::SetTooltip("Time scale: ticks per second of real time. 0.25 is slow motion, 0 stops the world.\n"
-                                  "A tick is the same tick at any scale; double-click or Ctrl+click to type a value (up to 16).");
-            }
+            DrawTimeScaleSlider(registry);
             ImGui::SameLine();
             if (ImGui::SmallButton("1x##timescale")) TimeControl::Get(registry).SetScale(1.0f);
         }

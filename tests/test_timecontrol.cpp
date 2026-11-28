@@ -27,6 +27,8 @@
 #include "core/StateHash.hpp"
 #include "core/TickPacer.hpp"
 #include "core/TimeControl.hpp"
+#include "editor/EditorLayer.hpp"
+#include "imgui.h"
 
 #include <algorithm>
 #include <cmath>
@@ -327,6 +329,17 @@ static void testScaleAboveOneRaisesTheCeilingAndDropsNothing() {
     below.time.SetScale(0.5f);
     below.Frame(1.0f);   // 0.5 s owed: far past 5 ticks
     CHECK_EQ(below.ticks, uint64_t{5});
+
+    // And it ROUNDS UP. Every scale above has a whole 5 * scale (4, 16), which a floor passes too: 1.5 is
+    // 7.5, so a frame that owes more than that runs 8 and writes off the rest; 2.5 is 12.5, so 13. A frame is
+    // never allowed fewer ticks than the scale asks for.
+    Loop oneAndAHalf;
+    oneAndAHalf.time.SetScale(1.5f);
+    CHECK_EQ(oneAndAHalf.Frame(0.1f), 8);                  // 0.15 s of simulated time owed: 9 ticks' worth
+    CHECK_MSG(oneAndAHalf.dropped > 0.0, "the ninth is written off at the cap, and counted");
+    Loop twoAndAHalf;
+    twoAndAHalf.time.SetScale(2.5f);
+    CHECK_EQ(twoAndAHalf.Frame(0.1f), 13);                 // 0.25 s owed: 15 ticks' worth
 }
 
 static void testASlowTickAtHighScaleEndsTheFrameInsteadOfFreezingIt() {
@@ -392,6 +405,9 @@ static void testPausedRunsNoTicksKeepsAlphaAndResumesWithoutABurst() {
     CHECK_NEAR(alphaBefore, 0.5f);
 
     loop.time.SetPaused(true);
+    // What the dial publishes for layers is the frame's REAL time, paused or not: the number OnUpdate receives.
+    loop.Frame(0.0125f);
+    CHECK_EQ(bitsOf(loop.time.unscaledDelta), bitsOf(0.0125f));
     int ranWhilePaused = 0;
     bool alphaMoved = false;
     bool worldMoved = false;
@@ -406,7 +422,7 @@ static void testPausedRunsNoTicksKeepsAlphaAndResumesWithoutABurst() {
     CHECK_MSG(!worldMoved, "and the world's frame delta is 0 on every paused frame");
     CHECK_NEAR(loop.time.effectiveScale, 0.0f);
     CHECK_MSG(loop.dropped == 0.0, "a pause is not a machine that cannot keep up");
-    CHECK_MSG(std::fabs(loop.time.unscaledSeconds - (1.5 + 100.0) / 60.0) < 1e-4,
+    CHECK_MSG(std::fabs(loop.time.unscaledSeconds - ((1.5 + 100.0) / 60.0 + 0.0125)) < 1e-4,
               "unscaled time keeps running while the world does not");
 
     loop.time.SetPaused(false);
@@ -726,6 +742,22 @@ static void testAFramePauseThatNothingResumesIsCountedAsAStall() {
     CHECK_EQ(loop.pacer.StalledFrames(), uint32_t{0});
 }
 
+static void testTheStallGuardNeedsEveryOneOfItsConditions() {
+    // SupersonicApp fails a replay when TickPacer::ReplayIsStalled says so, and says so only when ALL of: stopped
+    // for kReplayStallFrames in a row, nobody watching (--frames), and recorded ticks left. Each condition on its
+    // own is what keeps a different run from failing: a person at a watched replay can resume it, a recording
+    // that simply ended is idle (nothing is paused), and a short stop is a pause menu.
+    constexpr uint32_t kStall = TickPacer::kReplayStallFrames;
+    CHECK_MSG(TickPacer::ReplayIsStalled(kStall, true, 40, 120), "stopped long enough, unwatched, with ticks left: stalled");
+    CHECK_MSG(TickPacer::ReplayIsStalled(kStall + 1000, true, 0, 1), "and for longer, and from the first tick, still");
+    CHECK_MSG(!TickPacer::ReplayIsStalled(kStall - 1, true, 40, 120), "one frame short of the threshold is not");
+    CHECK_MSG(!TickPacer::ReplayIsStalled(kStall, false, 40, 120), "a watched replay (no --frames) is never failed: a person can resume it");
+    CHECK_MSG(!TickPacer::ReplayIsStalled(kStall, true, 120, 120), "a replay that has run every recorded tick is idle, not stalled");
+    CHECK_MSG(!TickPacer::ReplayIsStalled(kStall, true, 200, 120), "and one past its end neither");
+    CHECK_MSG(!TickPacer::ReplayIsStalled(0, true, 40, 120), "a run that is not stopped at all");
+    CHECK_MSG(!TickPacer::ReplayIsStalled(kStall, true, 0, 0), "an empty recording has nothing left to run");
+}
+
 static void testOverlappingHitStopsTakeTheLongerAndNeverAdd() {
     TimeControl time;
     time.RequestHitStop(0.05f);
@@ -790,6 +822,32 @@ static void testPausedDiscardsQueuedInputAndHitStopKeepsIt() {
     TimeControl pausedDial;
     pausedDial.paused = true;
     CHECK_MSG(!oneFrame(pausedDial), "a press made while paused does not reach the first tick after resume");
+
+    // The pacer's per-frame flag the app reads for CLICKS, which are latched after the tick loop (and after the
+    // layers' OnUpdate, which may have resumed the game earlier in the very frame the click that resumed it is
+    // latched in): it is the state the frame BEGAN with, not the one it ended with.
+    {
+        Loop clicks;
+        clicks.time.paused = true;
+        clicks.Frame(1.0f / 60.0f);
+        CHECK_MSG(clicks.pacer.FramePaused(), "a frame that began paused says so");
+        clicks.time.SetPaused(false);                       // the pause menu's OnUpdate resumed it, later in that frame
+        CHECK_MSG(clicks.pacer.FramePaused(), "and still does after the layers resumed the game within it");
+        CHECK_MSG(!clicks.time.DiscardsQueuedInput(), "though the dial itself no longer discards: the two reads are different");
+        clicks.Frame(1.0f / 60.0f);
+        CHECK_MSG(!clicks.pacer.FramePaused(), "the next frame began running");
+        clicks.time.SetPaused(true);                        // paused by a layer partway through a running frame
+        CHECK_MSG(!clicks.pacer.FramePaused(), "a frame that began running does not say paused: the app's second read, of the dial, covers it");
+        clicks.Frame(1.0f / 60.0f);
+        CHECK_MSG(clicks.pacer.FramePaused(), "and the frame after does");
+
+        // A hit-stop and a scale of 0 are not pauses, here either.
+        Loop frozen;
+        frozen.time.RequestHitStop(0.5f);
+        frozen.time.scale = 0.0f;
+        frozen.Frame(1.0f / 60.0f);
+        CHECK_MSG(!frozen.pacer.FramePaused(), "a hit-stop and a scale of 0 keep the click, as they keep the key");
+    }
     TimeControl frozenDial;
     frozenDial.RequestHitStop(0.1f);
     CHECK_MSG(oneFrame(frozenDial), "a press made during a hit-stop is buffered for the first tick after it");
@@ -876,6 +934,19 @@ static void testASingleStepIsExactlyOneTickAtAnyDisplayRate() {
     Loop anim;
     anim.Frame(1.0f / 144.0f, {}, true);
     CHECK_NEAR(anim.time.worldDelta, anim.tick);
+
+    // A stepped tick IS a tick, so it pays a counted hold down like any other (the hold is counted in ticks and the
+    // editor walks through one a tick at a time): a hold of 5 asked for, then two Steps, leaves 3, held both times.
+    Loop held;
+    held.Frame(1.0f / 60.0f, [&](int, const TimeControl::TickPlan&) { held.time.RequestWorldHold(5); });
+    CHECK_EQ(held.time.holdTicksRemaining, 5u);
+    bool heldBoth = true;
+    for (int stepNumber = 0; stepNumber < 2; ++stepNumber) {
+        held.Frame(1.0f / 144.0f, [&](int, const TimeControl::TickPlan& plan) { heldBoth = heldBoth && plan.held; }, true);
+    }
+    CHECK_MSG(heldBoth, "a Step under a hold is a held tick");
+    CHECK_EQ(held.time.holdTicksRemaining, 3u);
+    CHECK_MSG(held.time.Held() && held.time.worldDelta == 0.0f, "and the hold is still in force, with the engine's animation frozen");
 }
 
 static void testThePlanSkipsExactlyTheSimulationSystemsWhileHeld() {
@@ -1085,17 +1156,86 @@ static void testTheTimeStutterSceneLoadsWithItsConductorAndResavesToTheSameBytes
               "180-frame run, the length tools/verify-replay.sh records by default");
 
     std::ifstream file("assets/scenes/TimeStutter.scene", std::ios::binary);
-    const std::string onDisk((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+    std::string onDisk((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+    // The writer emits LF and the repository stores LF (.gitattributes keeps *.scene LF on every checkout), but a
+    // working copy made before that rule, on a machine whose git converts text files to CRLF, would otherwise
+    // fail here for a reason that is not the scene's content. Line endings are not what this compares.
+    onDisk.erase(std::remove(onDisk.begin(), onDisk.end(), '\r'), onDisk.end());
     CHECK_MSG(!onDisk.empty() && SceneSerializer::SerializeToString(registry) == onDisk,
               "the scene loads and re-saves to the same bytes");
 }
 
+namespace {
+
+// What one random run of the property test saw.
+struct PacedRun {
+    std::vector<uint64_t> hashes;       // the state hash at every 60th tick
+    uint64_t ticksRun{0};
+    int stoppedFrames{0};               // frames on which the dial said Stopped() once the pacer had spent the hit-stop
+    int stoppedFramesThatRanATick{0};   // ...and the pacer ran one anyway: a pacer that ignores the stop
+    int framesOverTheBaseCap{0};        // frames that ran more than five ticks: a scale above 1 took effect
+    int frameWithNoTickWhileRunning{0}; // frames that ran none with nothing stopped: slow motion took effect
+    uint64_t droppedFrames{0};
+    bool anyTickSawTheDial{false};      // a tick that was told it was held, or was not marked as running
+};
+
+// Runs the 20-seed experiment's one seed: a world driven through the real pacer with random frame deltas and random
+// per-FRAME scale, pause and hit-stop requests. `body` is the tick, given the pacer's state as it stands inside the
+// tick; the plain loop's `tickWorld` ignores it, and the negative control below does not.
+PacedRun runPacedWorld(uint32_t seed, uint64_t kTicks, const std::function<void(entt::registry&, const TimeControl&)>& body) {
+    static const float scales[] = {0.0f, 0.0625f, 0.25f, 0.5f, 1.0f, 2.0f, 4.0f, 16.0f};
+    Lcg lcg(seed * 7919u);
+    entt::registry world;
+    buildWorld(world);
+    Loop loop;
+    PacedRun run;
+    for (int frame = 0; frame < 200000 && run.ticksRun < kTicks; ++frame) {
+        if (lcg.Next01() < 0.15f) loop.time.SetScale(scales[static_cast<int>(lcg.Next01() * 8.0f) % 8]);
+        if (lcg.Next01() < 0.10f) loop.time.SetPaused(!loop.time.paused);
+        if (lcg.Next01() < 0.05f) loop.time.RequestHitStop(lcg.Next01() * 0.2f);
+        // Never leave it stopped for good: a real game resumes, and the test must end.
+        if (loop.time.scale == 0.0f && lcg.Next01() < 0.3f) loop.time.SetScale(1.0f);
+        if (loop.time.paused && lcg.Next01() < 0.3f) loop.time.SetPaused(false);
+
+        float delta = 0.001f + lcg.Next01() * 0.039f;            // 1 to 40 ms
+        if (lcg.Next01() < 0.05f) delta = 0.1f;                  // and now and then a hitch, clamped as the app does
+        loop.pacer.BeginFrame(loop.time, delta, loop.tick);
+        const bool stopped = loop.time.Stopped();                // once the hit-stop this frame spent is spent
+        int inFrame = 0;
+        while (run.ticksRun < kTicks && loop.pacer.NextTick()) {
+            const TimeControl::TickPlan plan = loop.pacer.BeginTick();
+            if (plan.held || !loop.time.inTick) run.anyTickSawTheDial = true;
+            body(world, loop.time);
+            ++run.ticksRun;
+            ++inFrame;
+            if (run.ticksRun % 60 == 0) run.hashes.push_back(StateHash::Compute(world));
+            loop.pacer.EndTick();
+        }
+        loop.pacer.EndFrame();
+        if (loop.pacer.Dropped() > 0.0) ++run.droppedFrames;
+        if (stopped) {
+            ++run.stoppedFrames;
+            if (inFrame > 0) ++run.stoppedFramesThatRanATick;
+        } else {
+            if (inFrame > 5) ++run.framesOverTheBaseCap;
+            if (inFrame == 0 && run.ticksRun < kTicks) ++run.frameWithNoTickWhileRunning;
+        }
+    }
+    return run;
+}
+
+} // namespace
+
 static void testTimeControlNeverChangesWhatATickDoes() {
-    // THE REPLAY-NEUTRALITY PROOF. A physics world driven through TickPacer with random frame deltas and
-    // random per-frame scale, pause and hit-stop requests, against a plain loop of the same number of
-    // ticks: the state hash at every 60th tick is identical, for twenty seeds. Holds are excluded: they
-    // legitimately change tick content and have their own tests.
-    const float scales[] = {0.0f, 0.0625f, 0.25f, 0.5f, 1.0f, 2.0f, 4.0f, 16.0f};
+    // WHAT THIS HOLDS, said exactly. A physics world driven through TickPacer with random frame deltas and random
+    // per-frame scale, pause and hit-stop requests runs 600 ticks, and the state hash at every 60th is the plain
+    // loop's, for twenty seeds. The tick body here is what the app hands a tick - the tick's own length, from the
+    // clock, and nothing of the dial - so this is the claim "the pacer yields exactly N ticks of an identical
+    // body, whatever the pacing", NOT "no body can notice pacing": nothing can stop a layer reading the dial
+    // inside OnFixedUpdate (core/TimeControl.hpp says so), and that is what the NEGATIVE CONTROL below shows the
+    // comparison would catch. The end-to-end evidence that a recording reproduces under another pacing is
+    // tools/verify-replay.sh on assets/scenes/TimeStutter.scene, which runs the real loop. Holds are excluded
+    // here: they legitimately change tick content and have their own tests.
     const uint64_t kTicks = 600;
 
     entt::registry plainWorld;
@@ -1108,41 +1248,143 @@ static void testTimeControlNeverChangesWhatATickDoes() {
 
     int disagreeing = 0;
     int stoppedFrames = 0;
+    int stoppedAndRan = 0;
+    int overTheBaseCap = 0;
+    int slowFrames = 0;
+    int sawTheDial = 0;
     uint64_t droppedFrames = 0;
     for (uint32_t seed = 1; seed <= 20; ++seed) {
-        Lcg lcg(seed * 7919u);
-        entt::registry world;
-        buildWorld(world);
-        Loop loop;
-        std::vector<uint64_t> hashes;
-        uint64_t ticksRun = 0;
-        for (int frame = 0; frame < 200000 && ticksRun < kTicks; ++frame) {
-            if (lcg.Next01() < 0.15f) loop.time.SetScale(scales[static_cast<int>(lcg.Next01() * 8.0f) % 8]);
-            if (lcg.Next01() < 0.10f) loop.time.SetPaused(!loop.time.paused);
-            if (lcg.Next01() < 0.05f) loop.time.RequestHitStop(lcg.Next01() * 0.2f);
-            // Never leave it stopped for good: a real game resumes, and the test must end.
-            if (loop.time.scale == 0.0f && lcg.Next01() < 0.3f) loop.time.SetScale(1.0f);
-            if (loop.time.paused && lcg.Next01() < 0.3f) loop.time.SetPaused(false);
-
-            float delta = 0.001f + lcg.Next01() * 0.039f;            // 1 to 40 ms
-            if (lcg.Next01() < 0.05f) delta = 0.1f;                  // and now and then a hitch, clamped as the app does
-            if (loop.time.Stopped()) ++stoppedFrames;
-            loop.pacer.BeginFrame(loop.time, delta, loop.tick);
-            while (ticksRun < kTicks && loop.pacer.NextTick()) {
-                loop.pacer.BeginTick();
-                tickWorld(world);
-                ++ticksRun;
-                if (ticksRun % 60 == 0) hashes.push_back(StateHash::Compute(world));
-                loop.pacer.EndTick();
-            }
-            loop.pacer.EndFrame();
-            if (loop.pacer.Dropped() > 0.0) ++droppedFrames;
-        }
-        if (hashes != reference || ticksRun != kTicks) ++disagreeing;
+        const PacedRun run = runPacedWorld(seed, kTicks, [](entt::registry& world, const TimeControl&) { tickWorld(world); });
+        if (run.hashes != reference || run.ticksRun != kTicks) ++disagreeing;
+        stoppedFrames += run.stoppedFrames;
+        stoppedAndRan += run.stoppedFramesThatRanATick;
+        overTheBaseCap += run.framesOverTheBaseCap;
+        slowFrames += run.frameWithNoTickWhileRunning;
+        droppedFrames += run.droppedFrames;
+        if (run.anyTickSawTheDial) ++sawTheDial;
     }
     CHECK_MSG(disagreeing == 0, std::to_string(disagreeing) + " of 20 seeds hashed differently from the plain loop");
-    CHECK_MSG(stoppedFrames > 500, "the run really did stop time often: " + std::to_string(stoppedFrames) + " frames");
-    CHECK_MSG(droppedFrames > 0, "and really did drop time on some frames: " + std::to_string(droppedFrames));
+
+    // That the pacing was real, read from what the PACER did and not from what the test asked for: a pacer that
+    // ignored the dial would run ticks on stopped frames, never exceed five a frame, and never skip a frame
+    // that was not stopped.
+    CHECK_MSG(stoppedFrames > 500, "time stopped often: " + std::to_string(stoppedFrames) + " frames");
+    CHECK_MSG(stoppedAndRan == 0, "and the pacer ran no tick on a frame the dial had stopped: " + std::to_string(stoppedAndRan));
+    CHECK_MSG(overTheBaseCap > 50, "a scale above 1 raised the per-frame ceiling past five on " + std::to_string(overTheBaseCap) + " frames");
+    CHECK_MSG(slowFrames > 500, "slow motion skipped frames that were not stopped: " + std::to_string(slowFrames));
+    CHECK_MSG(droppedFrames > 0, "and time was dropped on some frames: " + std::to_string(droppedFrames));
+    CHECK_MSG(sawTheDial == 0, "no tick was handed a held plan, or ran outside the dial's tick");
+
+    // THE NEGATIVE CONTROL: the same random pacing against a tick body that reads the dial, the one thing
+    // OnFixedUpdate must not do. Its world must NOT match the plain loop's. If this comparison could not tell, the
+    // zero above would prove nothing.
+    int controlDisagreeing = 0;
+    for (uint32_t seed = 1; seed <= 20; ++seed) {
+        const PacedRun run = runPacedWorld(seed, kTicks, [](entt::registry& world, const TimeControl& time) {
+            auto& clock = world.ctx().get<SimulationClock>();
+            // A step that follows the scale: what a layer that scales its own motion by the dial would do.
+            PhysicsSystem::Update(world, clock.fixedDelta * (time.effectiveScale > 0.0f ? time.effectiveScale : 1.0f));
+            ++clock.tick;
+        });
+        if (run.hashes != reference) ++controlDisagreeing;
+    }
+    CHECK_MSG(controlDisagreeing >= 15, "a tick body that reads the dial is told apart from the plain loop on " +
+                                            std::to_string(controlDisagreeing) + " of 20 seeds");
+}
+
+// --- the editor's time-scale slider ------------------------------------------
+
+namespace {
+
+// A context with no graphics backend, as tests/test_uilayer.cpp builds one: ImGui 1.92 builds glyphs on demand, so
+// declaring RendererHasTextures is all a backend has to provide, and nothing is ever uploaded.
+struct HeadlessImGui {
+    HeadlessImGui() {
+        ImGui::CreateContext();
+        ImGuiIO& io = ImGui::GetIO();
+        io.DisplaySize = ImVec2(1280.0f, 720.0f);
+        io.DeltaTime = 1.0f / 60.0f;
+        io.BackendFlags |= ImGuiBackendFlags_RendererHasTextures;
+        io.IniFilename = nullptr;
+    }
+    ~HeadlessImGui() { ImGui::DestroyContext(); }
+    HeadlessImGui(const HeadlessImGui&) = delete;
+    HeadlessImGui& operator=(const HeadlessImGui&) = delete;
+};
+
+// One frame with only the slider in a window of its own, as the toolbar draws it; the centre of the slider is
+// returned so a click can be aimed at it. Returns whether the slider reported a change this frame.
+bool sliderFrame(entt::registry& registry, ImVec2& centre) {
+    ImGui::NewFrame();
+    ImGui::SetNextWindowPos(ImVec2(20.0f, 20.0f));
+    ImGui::SetNextWindowSize(ImVec2(400.0f, 80.0f));
+    ImGui::Begin("toolbar", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings);
+    ImGui::SetNextItemWidth(110.0f);
+    const bool changed = EditorLayer::DrawTimeScaleSlider(registry);
+    const ImVec2 low = ImGui::GetItemRectMin();
+    const ImVec2 high = ImGui::GetItemRectMax();
+    centre = ImVec2((low.x + high.x) * 0.5f, (low.y + high.y) * 0.5f);
+    ImGui::End();
+    ImGui::Render();
+    return changed;
+}
+
+// Ctrl+click the slider and TYPE `text` and Enter, one input event per frame as a person's hands would give them.
+// Returns whether any frame of it reported a change.
+bool typeIntoTheSlider(entt::registry& registry, const char* text) {
+    ImGuiIO& io = ImGui::GetIO();
+    bool changed = false;
+    ImVec2 centre(0.0f, 0.0f);
+    io.AddFocusEvent(true);
+    changed |= sliderFrame(registry, centre);                 // lay it out, to know where it is
+    io.AddMousePosEvent(centre.x, centre.y);
+    changed |= sliderFrame(registry, centre);                 // hover
+    io.AddKeyEvent(ImGuiMod_Ctrl, true);
+    io.AddMouseButtonEvent(0, true);
+    changed |= sliderFrame(registry, centre);                 // Ctrl+click: the text box opens
+    io.AddMouseButtonEvent(0, false);
+    io.AddKeyEvent(ImGuiMod_Ctrl, false);
+    changed |= sliderFrame(registry, centre);
+    changed |= sliderFrame(registry, centre);
+    io.AddInputCharactersUTF8(text);
+    changed |= sliderFrame(registry, centre);                 // typed
+    io.AddKeyEvent(ImGuiKey_Enter, true);
+    changed |= sliderFrame(registry, centre);                 // Enter
+    io.AddKeyEvent(ImGuiKey_Enter, false);
+    changed |= sliderFrame(registry, centre);
+    changed |= sliderFrame(registry, centre);
+    return changed;
+}
+
+} // namespace
+
+static void testTheToolbarSliderTakesATypedValueUpToTheDialsTop() {
+    // The slider drags over 0 to 4 and its tooltip says a value up to 16 can be typed. It used to be built with
+    // ImGuiSliderFlags_AlwaysClamp, which clamps TYPED input to the slider's own range, so the 16 the tooltip, the
+    // ledger and the handoff all promised could not be typed and "16x on a heavy scene slows down instead of
+    // freezing" had no path in the editor. The dial clamps to its own top (SetScale), and the slider must not clamp
+    // sooner.
+    HeadlessImGui imgui;
+    entt::registry registry;
+    TimeControl& dial = TimeControl::Get(registry);
+    CHECK_EQ(dial.scale, 1.0f);
+
+    CHECK_MSG(typeIntoTheSlider(registry, "16"), "typing 16 changes the scale");
+    CHECK_MSG(dial.scale == 16.0f, "and it is 16, not the slider's 4: " + std::to_string(dial.scale));
+
+    // The dial's own rules stand behind the box: past the top is the top, and 0 is allowed outside a tick.
+    typeIntoTheSlider(registry, "100");
+    CHECK_MSG(dial.scale == 16.0f, "100 is the dial's top: " + std::to_string(dial.scale));
+    typeIntoTheSlider(registry, "0");
+    CHECK_MSG(dial.scale == 0.0f, "0 stops the world, which the toolbar may do (it is outside a tick): " + std::to_string(dial.scale));
+    typeIntoTheSlider(registry, "2.5");
+    CHECK_MSG(dial.scale == 2.5f, "and an ordinary value is taken as typed: " + std::to_string(dial.scale));
+
+    // Dragging is still the slider's: it ends at the slider's own end, 4, and a value the dial holds past that is
+    // shown and left alone when nothing is touched.
+    dial.scale = 16.0f;
+    ImVec2 centre(0.0f, 0.0f);
+    CHECK_MSG(!sliderFrame(registry, centre) && dial.scale == 16.0f, "a 16 the dial holds is shown, not pulled back to 4");
 }
 
 static void runTests() {
@@ -1161,6 +1403,7 @@ static void runTests() {
     testACountedHoldExpiresByItselfAndHoldsExactlyThatManyTicks();
     testNoRequestCanStrandAReplay();
     testAFramePauseThatNothingResumesIsCountedAsAStall();
+    testTheStallGuardNeedsEveryOneOfItsConditions();
     testOverlappingHitStopsTakeTheLongerAndNeverAdd();
     testPausedDiscardsQueuedInputAndHitStopKeepsIt();
     testASceneLoadRestoresRealTimeAndKeepsUnscaledSeconds();
@@ -1170,6 +1413,7 @@ static void runTests() {
     testTheHoldIsStateAndNothingElseOfTheDialIs();
     testTheTimeStutterSceneLoadsWithItsConductorAndResavesToTheSameBytes();
     testTimeControlNeverChangesWhatATickDoes();
+    testTheToolbarSliderTakesATypedValueUpToTheDialsTop();
 }
 
 TEST_MAIN("test_timecontrol", 200)

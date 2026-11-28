@@ -63,6 +63,17 @@ public:
     // away from itself.
     void Update(const std::vector<PhysicsSystem::Contact>& contacts);
 
+    // A tick on which NOTHING MOVED: the world is held (TimeControl), so the engine's physics did not run and the
+    // tracker is not fed - an empty list would report Exit for every pair that is merely held. Layers still tick
+    // under a hold and read this through the registry, so what it holds now is what they see, and it used to be
+    // the last real tick's events untouched: an Enter was delivered again on every held tick.
+    //
+    // Every pair that was touching still is, so each is reported as Stay and nothing else: an Enter or an Exit is
+    // an edge, it was delivered by the tick that reported it, and a held tick says nothing new. The pair set is
+    // not touched, so the first real tick after the hold diffs against the pairs the hold began with (a Stay for
+    // a pair still touching, an Exit for one that came apart). Idempotent: any number of held ticks in a row.
+    void HoldTick();
+
     // Whether Exit events come out in ascending pair order. Off, they come out in
     // the iteration order of the set of last tick's pairs - which differs between
     // C++ libraries, and a script reads events by index. See

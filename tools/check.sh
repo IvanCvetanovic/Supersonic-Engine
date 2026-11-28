@@ -19,7 +19,8 @@
 #   tools/check.sh asan           ASan + UBSan + LSan build, every suite
 #   tools/check.sh tsan           ThreadSanitizer build, the suites that use threads
 #   tools/check.sh tidy           clang-tidy over the engine's own sources
-#   tools/check.sh replay         record a run, replay it, corrupt a checkpoint; and a replay a pause stopped must fail
+#   tools/check.sh replay         record a run, replay it, corrupt a checkpoint (MainScene and TimeStutter, each pinned to
+#                                 its known checkpoints); and a replay a pause stopped must fail
 #   tools/check.sh frames         render a scene twice: the same picture, and a later frame differs
 #   tools/check.sh device         the suites that need a Vulkan device (ctest -L device)
 #   tools/check.sh validation     the same suites and a rendered scene with the validation layers ON and
@@ -580,8 +581,10 @@ check_replay() {
     # all, and on its own it is the one build the verifier needs.
     configure_and_build "$BUILD_ROOT/release" "SupersonicEngine" \
         -DCMAKE_BUILD_TYPE=Release -DCMAKE_EXPORT_COMPILE_COMMANDS=ON -DSUPERSONIC_WERROR=ON
-    # And the host the stalled-replay check runs (tests/replay_stall_host.cpp), built with the suites.
-    cmake --build "$BUILD_ROOT/release" --parallel "$JOBS" --target replay_stall_host
+    # And the host the stalled-replay check runs (tests/replay_stall_host.cpp), built with the suites, and the sample
+    # plugin the TimeStutter scene's conductor is registered by (the engine loads it from beside its own binary;
+    # verify-replay.sh refuses a run that names a script nobody registered, as NOT CHECKED).
+    cmake --build "$BUILD_ROOT/release" --parallel "$JOBS" --target replay_stall_host GameScripts
 
     # A window needs a display. The verifier wraps the engine in xvfb-run when
     # there is no DISPLAY on Linux; with neither there is nothing to run it on,
@@ -593,7 +596,18 @@ check_replay() {
         return 0
     fi
 
-    bash tools/verify-replay.sh --exe "$BUILD_ROOT/release/SupersonicEngine"
+    # Each run is PINNED to the checkpoints an earlier, trusted build recorded (--expect-checkpoints): a replay that
+    # reproduces its own recording says only that the run is self-consistent, and a build that broke the wiring of
+    # the tick (physics running while the world is held, the clock not counting a held tick) records and replays
+    # itself cleanly. A value that moved on purpose is re-pinned here in the commit that carries its UPGRADING
+    # entry, with the old and the new; never to get green.
+    #   MainScene, 180 frames: the default tick loop; nothing S7 added may move it.
+    #   TimeStutter, 180 frames (105 ticks): hit-stops, slow motion and a 30-tick world hold, the real loop's only
+    #   end-to-end check of what the app skips while held.
+    bash tools/verify-replay.sh --exe "$BUILD_ROOT/release/SupersonicEngine" \
+        --expect-checkpoints 0:4b4f6070b2b09b25,60:d6a63d7ced40b341,120:a2a03d74d31e2069,180:146038be260a03e0
+    bash tools/verify-replay.sh --exe "$BUILD_ROOT/release/SupersonicEngine" --scene assets/scenes/TimeStutter.scene \
+        --expect-checkpoints 0:6b1ecbde79b924fa,60:2b227727a80e7ed2,105:ca98dbe68e95102f
     # A replay that a per-frame pause stopped must fail, not end as "reproduced X of N" (S7).
     bash tools/verify-replay-stall.sh --exe "$BUILD_ROOT/release/SupersonicEngine" \
         --host "$BUILD_ROOT/release/tests/replay_stall_host"

@@ -92,6 +92,72 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### S7 fix pass: a hold's events and contacts, a slider that takes a typed 16, one verdict for a stalled replay, pinned checkpoints    28 November 2026
+Level:      Behaviour (a world hold: the events a script emitted wait for the first tick after it, and a layer reads the contact tracker as Stay and no
+            edge; the editor's slider takes a typed value up to 16), Compile (additive: `EventQueue::BeginTick(registry, held = false)`,
+            `ContactTracker::HoldTick()`, `LaunchOptions::ReplayFailure`, `TickPacer::ReplayIsStalled`, `EditorLayer::DrawTimeScaleSlider`), Build
+            (`*.scene` is LF in `.gitattributes`; `tools/verify-replay.sh --expect-checkpoints`; `tools/check.sh replay` builds `GameScripts` and pins
+            two scenes' checkpoints; `tools/verify-replay-stall.sh` has a second control; `replay_stall_host` has an opt-in pause menu)
+Changed:    Review of S7 found five things a game could notice or a gate could not see, and this is each of them. (1) A world hold skips every
+            script, but the event queue still began and ended its tick on a held tick: it moved what was pending to what the layers read, ran no
+            script, and cleared it. So a script that emitted `boss_dead` and asked for a hold in the same tick (the natural pairing) was heard by a
+            layer on the first held tick and by no script, ever, and a layer's own emit during a hold was lost to scripts the same way. A held
+            tick now DELIVERS NOTHING (`EventQueue::Current` is empty, for layers too) and keeps what is pending, in the hash as ever; `Emit` stays
+            legal for a layer, whose events join the wait; the first tick after the hold delivers all of it to layers and scripts alike, in the
+            total order. The bound of 4096 is per delivery, so what waits and what a layer emits meanwhile share it. A run that never holds is
+            untouched to the bit. (2) The contact tracker is not fed on a held tick (an empty list would report an Exit for every pair), but it kept
+            the last real tick's events, and a layer (layers tick under a hold, and read the tracker through the registry) saw the same Enter or Exit on
+            every held tick: up to 3600 times for a counted hold, without limit for an indefinite one. `ContactTracker::HoldTick()` is called on a held
+            tick: every pair that was touching reads as a Stay, an Exit already delivered is not delivered again, and the pair set is untouched, so the
+            first real tick after the hold diffs against the pairs the hold began with. A layer reads the one Enter or Exit the real tick produced, on
+            the next tick, exactly as it would without a hold. (3) The toolbar's time-scale slider was built with `ImGuiSliderFlags_AlwaysClamp`, which
+            clamps TYPED input to the slider's own 0 to 4, so the "double-click to type up to 16" in its tooltip, in this ledger and in the handoff
+            could not be done; it takes a typed 16 now (the dial clamps to its own top) and the function is `EditorLayer::DrawTimeScaleSlider`, driven
+            through headless ImGui by `test_timecontrol`. (4) `main()` and the stalled-replay host each carried their own copy of the "diverged or stalled"
+            test, and the app's guard was an inline condition no check could vary: the verdict is `LaunchOptions::ReplayFailure(diverged, stalled)`
+            (empty or the sentence to print) and the guard's rule is `TickPacer::ReplayIsStalled(stalledFrames, nobodyWatching, tick, recordedTicks)`;
+            behaviour is unchanged, and `tools/verify-replay-stall.sh` gains a control that pauses AFTER the last recorded tick and must pass. (5) A replay that
+            reproduces its own recording is self-consistent and nothing more: a build that ran physics while the world was held records and replays itself
+            cleanly. `tools/verify-replay.sh --expect-checkpoints tick:hash,...` (and `-ExpectCheckpoints` in the PowerShell twin, not run here)
+            compares what it recorded with values pinned from a trusted build, and `tools/check.sh replay` now passes it MainScene's four and TimeStutter's
+            three, building `GameScripts` for the second. `.gitattributes` keeps `*.scene` LF on every checkout (the writer emits LF and two suites compare a
+            scene with its own re-save byte for byte, which a Windows checkout converting to CRLF would have failed). No hash, replay or picture moves:
+            `MainScene` records `4b4f6070b2b09b25 d6a63d7ced40b341 a2a03d74d31e2069 146038be260a03e0`, `TimeStutter` `6b1ecbde79b924fa 2b227727a80e7ed2
+            ca98dbe68e95102f`, `SignalDemo` `6cc46ebd12855acd 5ea63bf26c504a49 bfefa06d65932525 92bb440d1eb04573`, as before.
+Affects:    Penumbra (pin 1a05128) and Magic Portals (pin 1fc77be): none. Neither calls the hold, so no tick of either is a held tick (searched `game/`,
+            `tests/` and `CMakeLists.txt` of both clones as they stand, HEADs d4725ea and a010145: `ContactTracker`, `EventQueue`,
+            `DrawTimeScaleSlider`, `ReplayFailure`, `ReplayIsStalled`, `HoldTick`, `ReplayDiverged`, `ReplayStalled`, `verify-replay`: 0 files in
+            either, bar the splash headers' `kHoldTicks` constants, which are a different name for a different thing). Neither game reads the tracker or
+            the queue from a layer, so (1) and (2) have nobody to surprise yet. Magic Portals' own emulated hold (`freezeWorld`, `holdWorld`) never
+            touched the tracker or the queue either: if it migrates to the engine's hold, its layers will read no events during a popup and Stay for what
+            was touching, which is what a held world looks like.
+To do:      Nothing for either game. A game that adopts the hold and has a layer that listens for events must expect none during a hold and all of them
+            afterwards, in one tick; one that reads the tracker from a layer reads Stay for a held pair. Do not re-pin the checkpoints in
+            `tools/check.sh replay` to get green; a value that moves on purpose moves with its UPGRADING entry. On Windows, a working copy made before
+            `.gitattributes` gained the `*.scene` rule keeps its CRLF scenes until they are checked out again (`git add --renormalize .` or a fresh
+            checkout); the two suites that compare a scene with its re-save ignore a carriage return meanwhile.
+Fallout:    None expected for either game: no hash, replay, golden, picture or route moves. Engine suites: `test_events` 246 checks (216 before: a
+            held tick delivers nothing and keeps what is pending, through the real pacer and a script that emits and holds in one tick, and what waits is
+            in the hash), `test_contacts` 96 (`HoldTick`), `test_launchoptions` 230 (`ReplayFailure`), `test_timecontrol` 1011 (976 before: the slider, the
+            stall rule, the cap's rounding at 1.5 and 2.5, a Step through a counted hold, the pacer's per-frame pause flag and the published unscaled
+            delta, and a property test that can fail).
+Migrator:   none
+Switch:     Do not request a hold; nothing above is reached without one. For the checkpoint pins, run `tools/verify-replay.sh` without
+            `--expect-checkpoints` (the pins are a gate and not part of the engine).
+Verified:   cloud only, GCC 13.3, Release with `-Werror`: all 73 ctest entries with a device; `tools/check.sh docs`. Failing first: the tests did not
+            compile before (`HoldTick`, the two-argument `BeginTick`, `ReplayFailure`, `ReplayIsStalled` and `DrawTimeScaleSlider` did not exist), and with
+            each reduced to a stub that does nothing they fail on behaviour: `test_events` 11 of 246 (the listener reads 0 events where 2 were owed),
+            `test_contacts` 11 of 96, and the slider with its old flag types 16 and reads 4.000000. Mutations of what the new cases pin, each failing
+            the case that pins it: the cap's `ceil` as a `floor` (7 ticks at 1.5, 12 at 2.5), a Step that does not pay a counted hold (5 left where 3 are
+            owed), the per-frame pause flag forced false, the published unscaled delta removed, the stall rule without "nobody watching", and the
+            stall guard without "recorded ticks left" (caught by the new second control of `tools/verify-replay-stall.sh`, which exits 1); a pacer that
+            ignores the dial entirely now fails the property test itself (1786 ticks run on stopped frames), which it could not before, and a tick body that
+            reads the scale is told apart from the plain loop on at least 15 of 20 seeds. The pinned gate: `tools/verify-replay.sh --expect-checkpoints`
+            passes on MainScene and TimeStutter, fails printing both lists on a wrong pin, and fails on an app that runs physics while held (the
+            checkpoints at ticks 60 and 105 become `bc34aa5d4ac703f7 6fc86199d608f1d4`, as the first review found) although that app records and replays
+            itself cleanly. `tools/verify-replay-stall.sh` passes all four steps. Not run: MSVC, a second CPU, a person at the editor or at the host's
+            pause menu, the PowerShell twin's new parameter, both games' suites (the handoff).
+
 ### Time control (S7), in one place: what a game does and what moves    5ebe5bb, 2b44b1c, 7868b1f, fb73304    28 November 2026
 Level:      Compile (additive), Behaviour (the editor, and a `--frames` replay a pause stopped), Build (one test executable and one script)
 Changed:    A game can slow, stop, freeze and hold time, and a script can ask for three of the four. What follows from it, one entry each:
@@ -111,7 +177,8 @@ Changed:    A game can slow, stop, freeze and hold time, and a script can ask fo
             not levels, so a game filters its own. A layer that branches on `Stopped()`, the scale or the published deltas INSIDE `OnFixedUpdate` makes the
             simulation depend on pacing a replay does not carry, and nothing can refuse a read: do not. Audio does not follow the dial (it ignores its delta).
             A scene that holds the world hashes differently from the same scene that never did, from the first held tick: that is the property (its world
-            clock differs), not a regression. `TimeStutter` records, over 180 fixed-step frames, 105 ticks and `6b1ecbde79b924fa 2b227727a80e7ed2
+            clock differs), not a regression. A hold also stops the event queue's delivery and the contact tracker's edges (a held tick delivers no
+            events and keeps what waits, and a layer reads a held pair as Stay): see the fix-pass entry above this one, which is the account of both. `TimeStutter` records, over 180 fixed-step frames, 105 ticks and `6b1ecbde79b924fa 2b227727a80e7ed2
             ca98dbe68e95102f` at ticks 0, 60 and 105; `--frames` counts frames, so a run that stops time draws fewer ticks.
 Affects:    Penumbra (pin 1a05128) and Magic Portals (pin 1fc77be): no use of the dial, the plugin ABI or the engine's replay, and nothing they do is changed
             (the searches are in the entries below). Both build a `SupersonicApp`, so the pacer runs for them and is the old loop to the bit while the dial is at
@@ -123,13 +190,13 @@ To do:      Nothing for either game; build both against the new engine and run e
             `SetWorldHeld` from `OnFixedUpdate`; a fixed freeze with `RequestWorldHold(n)`; and, for a hand-copied loop in a game's suite, `TickPacer`. A plugin
             author: add `timeControl` to what the context reads (14.2), and rebuild only if the plugin wants it: a plugin built against 14.0 or 14.1 keeps loading.
 Fallout:    None expected for either game at the defaults: no hash, replay, golden, picture or route moves. Engine suites that gain cases: the new `test_timecontrol`
-            (976 checks), `test_scripts` and `test_scriptabi` (the 14.2 pins, the block, the gate), with `test_determinism` running its `TickPump` tests over the real
+            (976 checks as it landed, 1011 after the fix pass above), `test_scripts` and `test_scriptabi` (the 14.2 pins, the block, the gate), with `test_determinism` running its `TickPump` tests over the real
             pacer and `test_hierarchy`'s `testPauseAndStep`, `test_hotreload`, `test_replay` and `test_gameruntime` run unedited. That must not move:
             `test_determinism`'s pins.
 Migrator:   none
 Switch:     Leave the dial at its defaults (scale 1, not paused, no hold, no hit-stop request); there is nothing to turn off. For the old Step there is no
             switch; it was a defect.
-Verified:   see the four entries below, which carry the detail: all 73 ctest entries on GCC 13.3 and lavapipe, `tools/check.sh docs`, `tools/verify-replay.sh` on
+Verified:   see the fix-pass entry above and the four entries below, which carry the detail: all 73 ctest entries on GCC 13.3 and lavapipe, `tools/check.sh docs`, `tools/verify-replay.sh` on
             `MainScene` and on `TimeStutter`, `tools/verify-replay-stall.sh`, `tools/verify-frames.sh` on `TimeStutter`, 37 mutations across the pacer, the dial,
             the held clock, the hash and the time block (each fails the case that pins it) and four of the app's wiring of the hold (each moves `TimeStutter`'s
             checkpoints). Not run: MSVC, Clang, a second CPU, a person at the editor, a real swapchain, both games' suites (the handoff,
@@ -215,14 +282,15 @@ Changed:    A WORLD HOLD, the fourth thing the dial (`TimeControl`) does: the en
             run that has held hashes differently from one that never did, correctly, because its world clock differs. Scale, pause, hit-stop
             and the published deltas stay out of the hash and out of snapshots. A scene load gives a fresh clock, so `heldTicks` is 0, and
             resets the dial. The editor: the toolbar shows what the game's dial is doing beside PLAYING (GAME PAUSED, SLOW 0.25x or FAST 4x,
-            HIT-STOP, HELD), with a time-scale slider (0 to 4, double-click to type up to 16) and a 1x button next to Step; the slider sets the
+            HIT-STOP, HELD), with a time-scale slider (0 to 4, double-click to type up to 16 - which did not work until the fix pass above) and a 1x button next to Step; the slider sets the
             scale outside a tick, so 0 is allowed, and Stop puts it back. `MainScene`'s checkpoints are unmoved:
             `4b4f6070b2b09b25 d6a63d7ced40b341 a2a03d74d31e2069 146038be260a03e0`.
 Affects:    Penumbra (pin 1a05128): no use found (the terms of the previous entry, plus `SetWorldHeld`, `RequestWorldHold`, `heldTicks`,
             `WorldSeconds`: 0 files in `game/` and `tests/` of the clone, HEAD d4725ea). Its pause is a layer flag that keeps the Machine
             out of the tick (`game/PenumbraLayer.cpp:960-985`, `:1096`) and does not use the engine's. It reads `SimulationClock::alpha`
             (`:1361`), which a hold does not change. Magic Portals (pin 1fc77be): no call of the new API (the same terms in HEAD
-            a010145: 0 files). Its pause and popups EMULATE this hold with four functions: `freezeWorld` snapshots every body and flipbook in
+            a010145: no call of the new API; the only hit is an unrelated local counter, `watch.heldTicks`, at
+            `game/MagicPortalsLayer.cpp:12115-12116` and `.hpp:3093`). Its pause and popups EMULATE this hold with four functions: `freezeWorld` snapshots every body and flipbook in
             the tick that opens a popup, after that tick's physics step (`game/MagicPortalsLayer.cpp:14977-14994`), `holdWorld` puts them back at
             the start of every later popup tick (`:14996`, `:15562-15565`), `thawWorld` releases them, and `GameTimeStopped()` is
             `m_pause.open || m_popup.open` (`game/MagicPortalsLayer.hpp:1715`). The engine's hold is the feature that would replace them, and
@@ -233,7 +301,8 @@ Affects:    Penumbra (pin 1a05128): no use found (the terms of the previous entr
 To do:      Nothing is required of either game. To adopt later: for a tick-driven menu call `SetWorldHeld(true)` from inside a tick and
             `SetWorldHeld(false)` from inside a later one (`OnFixedUpdate` keeps running while held); for a fixed-length freeze call
             `RequestWorldHold(n)` from a tick. A menu that must run under a pause or a hold belongs to a layer, not to a script: both stop
-            script ticks. A game that keeps its own state in a layer's native members while held must decide what a held tick does to it
+            script ticks. What a held tick means for a layer that reads events or contacts is in the fix-pass entry above: no event is delivered
+            under a hold (they wait for the first tick after it), and a held pair reads as Stay. A game that keeps its own state in a layer's native members while held must decide what a held tick does to it
             (the engine holds only its own systems). A game that registers a `StateHash` contributor needs nothing.
 Fallout:    None expected for either game at the defaults: no hash, replay, golden, picture or route moves. After a hold, a run's hash differs
             from one that never held: that is the property, not a regression. Engine: `test_timecontrol` gains the held clock, the script
@@ -280,12 +349,15 @@ Affects:    Penumbra (pin 1a05128): no use found (searched `game/` and `tests/` 
             (`:1096` `++m_ticks // engine ticks, paused or not`), and it keeps the engine's pause out of its way entirely. It reads
             `SimulationClock::alpha` (`:1361`) and sets `fixedDelta` in `OnAttach` (`:107`); neither changes. It records no replays, so
             nothing here can strand one. Magic Portals (pin 1fc77be): no call of the new API (searched `game/` and `tests/` of the clone as
-            it stands, HEAD a010145, the same terms: 0 files besides geometry comments). Its pause and popups EMULATE a world hold:
+            it stands, HEAD a010145, the same terms: no file for any of them but `unscaled`, which hits 40 lines in
+            22 files in another sense - an unscaled sprite, halo or crate: comments, test messages, JSON notes, and the identifier
+            `unscaled` as a parameter in `game/MagicPortalsLayer.cpp:9694-9731` and `.hpp:2268` and a local array in `game/sim/Effects.cpp:828`;
+            none is a time). Its pause and popups EMULATE a world hold:
             `freezeWorld` snapshots every body and flipbook (`game/MagicPortalsLayer.cpp:14977`), `holdWorld` puts them back and `popupTick`
             starts with `holdWorld` (`:15562-15565`, "the step the app just ran is undone"), `GameTimeStopped` is `m_pause.open || m_popup.open`
             (`game/MagicPortalsLayer.hpp:1715`), and its per-frame particles stop through `GameTimeStopped` too (`:15859`). The dial's world
             hold (the next entry) is the feature that would replace those four functions. Its `OnUpdate` reads the raw delta
-            (`:15845-15848`), which does not change. Both games run through the new animation and particle delta, which is the frame's
+            (`m_pictureRate.Frame(..., deltaTime, ...)`, `:15851-15853`), which does not change. Both games run through the new animation and particle delta, which is the frame's
             delta to the bit while the dial is at its defaults.
 To do:      Nothing is required of either game. To adopt later: call `TimeControl::Get(registry).RequestHitStop(0.06f)` from a hit
             handler (anywhere: it expires by itself); open a pause menu from `OnUpdate` (a per-frame `Input::WasPressed`) with
@@ -321,8 +393,11 @@ Changed:    The accumulator behind `SupersonicApp::Run`'s tick loop - the float,
             No tick sequence, `StateHash` value, replay or picture moves. `SupersonicApp`'s private `m_physicsAccumulator` and the
             file-local `kMaxPhysicsStepsPerFrame` are gone; neither was reachable from a game.
 Affects:    Penumbra (pin 1a05128) and Magic Portals (pin 1fc77be): no use of the new class, and nothing they do is changed (searched
-            `game/`, `tests/` and `CMakeLists.txt` of both clones as they stand, HEADs d4725ea and a010145: `TickPacer`,
-            `kMaxPhysicsStepsPerFrame`, `m_physicsAccumulator`: 0 files). Magic Portals copies the loop in its own suite -
+            `game/`, `tests/` and `CMakeLists.txt` of both clones as they stand, HEADs d4725ea and a010145: `TickPacer` and
+            `m_physicsAccumulator`: 0 files in both; `kMaxPhysicsStepsPerFrame`: 0 files in Penumbra, and in Magic Portals two mentions that are
+            text and not code - a comment, `game/sim/LevelStart.hpp:17`, and a CHECK message, `tests/test_mp_startflow.cpp:180`
+            ("kMaxPhysicsStepsPerFrame is 5"). The constant was file-local to `SupersonicApp.cpp`, so nothing could name it in code; the number
+            is unchanged (it is `TickPacer::kMaxTicksPerFrame` now, 5), and the two strings can be reworded whenever). Magic Portals copies the loop in its own suite -
             `tests/test_mp_routes.cpp:657-690`, `PlayDisplayed`: the 0.10 s clamp, the 5-tick cap, the accumulator zeroed on a drop, and an
             extra `!driver.Finished()` condition - and that copy stays faithful for as long as the oracle passes, because the defaults
             are bit-identical. Penumbra drives no loop of its own (its pause is a layer flag and its engine ticks keep running).

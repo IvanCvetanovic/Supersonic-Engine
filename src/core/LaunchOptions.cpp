@@ -51,6 +51,19 @@ std::string LaunchOptions::MissingCaptures(long long written) const {
            " capture(s) this run was asked for were not written; the log says why";
 }
 
+std::string LaunchOptions::ReplayFailure(bool diverged, bool stalled) {
+    // A replay that did not reproduce fails the run for the same reason a validation error does: the process
+    // finished, and what it was asked to check did not hold.
+    if (diverged) return "The replay did not reproduce";
+    // A replay that stopped advancing is not a replay that reproduced: the game was paused from per-frame code
+    // (a layer's OnUpdate; a tick cannot pause) and a hidden run has no device to resume it.
+    if (stalled) {
+        return "The replay stopped advancing - the game was paused, or its time scale set to 0, by per-frame code "
+               "and nothing resumed it - so most of it was never run";
+    }
+    return {};
+}
+
 std::string LaunchOptions::StampFrame(const std::string& pathText, long long frame) {
     // std::filesystem for the split rather than the last '.', which would take
     // "captures.v2/run" apart at the directory. replace_filename keeps the

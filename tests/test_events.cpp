@@ -24,6 +24,12 @@
 //    turns them into tokens only when it hands one over, so a scene-generation bump cannot reach the
 //    queue or the hash.
 //  - A DESTROYED ENTITY is named by an event whose source no longer exists.
+//  - A WORLD HOLD (TimeControl) STOPS THE QUEUE'S CLOCK WITH THE WORLD'S. A held tick skips every script, so
+//    the tick that used to move pending to current and clear it would have handed an event to the layers and
+//    thrown it away before any script could read it: a script that emitted "boss_dead" and asked for a hold in
+//    the same tick (the natural pairing) was never heard by its listeners. A held tick delivers nothing and
+//    keeps what is pending; what a layer emits during it joins that; the first tick after the hold delivers
+//    all of it, to layers and scripts alike.
 //
 // SupersonicApp cannot be constructed by a suite, so its two wiring calls (BeginTick after the tick's
 // input is settled, EndTick after the queued commands are applied) are exercised here only as the
@@ -45,6 +51,8 @@
 #include "core/ScriptPluginApi.h"
 #include "core/ScriptRegistry.hpp"
 #include "core/StateHash.hpp"
+#include "core/TickPacer.hpp"
+#include "core/TimeControl.hpp"
 #include "editor/EditHistory.hpp"
 
 #include <algorithm>
@@ -137,6 +145,31 @@ void tick(entt::registry& registry, LayerStack* layers = nullptr) {
     EventQueue::EndTick(registry);
 }
 
+// A tick driven by the REAL pacer and the real dial, in the order SupersonicApp::Run runs it: the pacer's plan,
+// the queue's BeginTick told whether the tick is held, the layers, the script pass only when the plan runs
+// scripts, the commands, the queue's EndTick. One frame of exactly one tick each time.
+struct HoldRig {
+    TimeControl& time;
+    TickPacer pacer;
+    explicit HoldRig(entt::registry& registry) : time(TimeControl::Get(registry)) {}
+
+    TimeControl::TickPlan Tick(entt::registry& registry, LayerStack& layers) {
+        pacer.BeginFrame(time, 1.0f / 60.0f, 1.0f / 60.0f);
+        TimeControl::TickPlan plan;
+        while (pacer.NextTick()) {
+            plan = pacer.BeginTick();
+            EventQueue::BeginTick(registry, plan.held);
+            layers.FixedUpdate(registry, 1.0f / 60.0f);
+            if (plan.runScripts) ScriptEngine::Update(registry, 1.0f / 60.0f);
+            ScriptEngine::ApplyPendingCommands(registry);
+            EventQueue::EndTick(registry);
+            pacer.EndTick();
+        }
+        pacer.EndFrame();
+        return plan;
+    }
+};
+
 entt::entity makeEntity(entt::registry& registry, const std::string& name) {
     const entt::entity entity = registry.create();
     registry.emplace<TagComponent>(entity, name);
@@ -181,6 +214,17 @@ void emitC(SupersonicScriptContext* ctx) {
     ctx->events->emit(ctx->events->opaque, "alpha", ctx->entityId, g_sourceToken, value);
 }
 
+// Emits "boss_dead" and asks the engine for a hold of g_holdTicks ticks, once: the natural pairing, in one tick.
+int g_holdTicks = 0;
+bool g_holdAsked = false;
+void emitBossDeadAndHold(SupersonicScriptContext* ctx) {
+    if (g_holdAsked) return;
+    g_holdAsked = true;
+    const float value[4] = {9.0f, 0.0f, 0.0f, 0.0f};
+    ctx->events->emit(ctx->events->opaque, "boss_dead", ctx->entityId, 0, value);
+    ctx->timeControl->requestWorldHold(ctx->timeControl->opaque, g_holdTicks);
+}
+
 void poller(SupersonicScriptContext* ctx) {
     g_pollerCount = ctx->events->count(ctx->events->opaque);
     g_polled.clear();
@@ -207,6 +251,7 @@ void registerProbes() {
     scripts.Register("EvEmitB", &emitB, ScriptRegistry::Origin::Plugin);
     scripts.Register("EvEmitC", &emitC, ScriptRegistry::Origin::Plugin);
     scripts.Register("EvPoller", &poller, ScriptRegistry::Origin::Plugin);
+    scripts.Register("EvEmitAndHold", &emitBossDeadAndHold, ScriptRegistry::Origin::Plugin);
     scripts.Register("EvDestroyTarget", &destroyTarget, ScriptRegistry::Origin::Plugin);
     scripts.Register("EvDestroyMany", &destroyMany, ScriptRegistry::Origin::Plugin);
 }
@@ -281,6 +326,116 @@ static void testAnEventEmittedInATickIsVisibleNextTickAndOnlyThen() {
     CHECK_MSG(probe->sawInFixedUpdate.empty() && g_pollerCount == 0, "in tick T+2 it is empty again");
     layers.Update(registry, 1.0f / 60.0f);
     CHECK_MSG(probe->sawInUpdate.empty(), "and a per-frame layer never sees one: Current is cleared at EndTick");
+    forgetProbes();
+}
+
+static void testAHeldTickDeliversNothingAndTheFirstRealTickDeliversWhatWaited() {
+    registerProbes();
+    g_holdAsked = false;
+    g_holdTicks = 3;
+    entt::registry registry;
+    EntityIds::Attach(registry);
+    LayerStack layers;
+    auto probeOwner = std::make_unique<ProbeLayer>();
+    ProbeLayer* probe = probeOwner.get();
+    layers.Push(std::move(probeOwner), registry);
+    addScript(registry, "EvEmitAndHold");
+    addScript(registry, "EvPoller");
+    HoldRig rig(registry);
+
+    // Tick 1 runs: the script emits "boss_dead" and asks for a hold of 3 ticks.
+    g_pollerCount = -1;
+    TimeControl::TickPlan plan = rig.Tick(registry, layers);
+    CHECK_MSG(!plan.held && g_pollerCount == 0, "tick 1 is a real tick and its poller ran: nothing was delivered yet");
+    CHECK_EQ(rig.time.holdTicksRemaining, 3u);
+    CHECK_MSG(EventQueue::Pending(registry).size() == 1, "the event waits in pending, as it always does");
+    const uint32_t bossDead = EventQueue::NameId("boss_dead");
+
+    // Ticks 2 to 4 are held. A layer emits "menu_opened" in the first of them (layers tick under a hold, and
+    // Emit is legal for them), and in none of them is anything delivered: the world's signals wait with the world.
+    const Event menu = make(SUPERSONIC_EVENT_USER, EventQueue::NameId("menu_opened"), 0, 0, 1.0f);
+    probe->toEmit = {menu};
+    g_pollerCount = -1;
+    probe->sawInFixedUpdate = {menu};                  // so "empty" below is something the layer wrote
+    plan = rig.Tick(registry, layers);
+    probe->toEmit.clear();
+    CHECK_MSG(plan.held, "tick 2 is held");
+    CHECK_MSG(probe->lastEmitResult, "a layer may emit during a held tick: it is a tick");
+    CHECK_MSG(probe->sawInFixedUpdate.empty(), "a held tick delivers nothing to the layer that ticks under it");
+    CHECK_EQ(g_pollerCount, -1);                       // not run: scripts are skipped while held
+    CHECK_MSG(EventQueue::Pending(registry).size() == 2, "what the layer emitted joins what waited");
+    for (int heldTick = 3; heldTick <= 4; ++heldTick) {
+        probe->sawInFixedUpdate = {menu};
+        plan = rig.Tick(registry, layers);
+        CHECK_MSG(plan.held && probe->sawInFixedUpdate.empty() && g_pollerCount == -1,
+                  "every held tick delivers nothing, and no script runs");
+        CHECK_MSG(EventQueue::Pending(registry).size() == 2, "and clears nothing: both events still wait");
+        CHECK_MSG(EventQueue::Current(registry).empty(), "Current is empty outside the tick, held or not");
+    }
+    CHECK_EQ(rig.time.holdTicksRemaining, 0u);
+
+    // Tick 5 is the first real tick after the hold: everything that waited is delivered, sorted by the total
+    // key, to the layer and to the script alike, once.
+    plan = rig.Tick(registry, layers);
+    CHECK_MSG(!plan.held, "the hold covered exactly three ticks");
+    CHECK_MSG(probe->sawInFixedUpdate.size() == 2 && ascending(probe->sawInFixedUpdate),
+              "the layer reads both events in the total order");
+    CHECK_EQ(g_pollerCount, 2);
+    bool heardBossDead = false;
+    bool heardMenu = false;
+    for (const SupersonicEvent& event : g_polled) {
+        if (event.name == bossDead && event.value[0] == 9.0f) heardBossDead = true;
+        if (event.name == menu.name && event.value[0] == 1.0f) heardMenu = true;
+    }
+    CHECK_MSG(heardBossDead, "the listener script hears the event emitted in the tick that asked for the hold");
+    CHECK_MSG(heardMenu, "and the one a layer emitted while the world was held");
+    CHECK_MSG(EventQueue::Pending(registry).empty(), "pending was delivered, not copied");
+
+    // Tick 6: delivered once and gone.
+    g_pollerCount = -1;
+    rig.Tick(registry, layers);
+    CHECK_MSG(probe->sawInFixedUpdate.empty() && g_pollerCount == 0, "and not delivered again");
+    forgetProbes();
+}
+
+static void testWhatWaitsOutAHoldIsStillInTheHashAndTheRunReproducesItself() {
+    // Pending is state and a held tick keeps it: the hash taken mid-hold still sees the event that waits, and
+    // two runs of the same hold agree tick for tick.
+    registerProbes();
+    uint64_t trail[2][6] = {};
+    for (int run = 0; run < 2; ++run) {
+        g_holdAsked = false;
+        g_holdTicks = 3;
+        entt::registry registry;
+        EntityIds::Attach(registry);
+        LayerStack layers;
+        addScript(registry, "EvEmitAndHold");
+        addScript(registry, "EvPoller");
+        HoldRig rig(registry);
+        for (int tickNumber = 0; tickNumber < 6; ++tickNumber) {
+            trail[run][tickNumber] = StateHash::Compute(registry);   // at the top of the tick, as a checkpoint is
+            rig.Tick(registry, layers);
+        }
+    }
+    for (int tickNumber = 0; tickNumber < 6; ++tickNumber) {
+        CHECK_MSG(trail[0][tickNumber] == trail[1][tickNumber],
+                  "the checkpoint at the top of tick " + std::to_string(tickNumber + 1) + " is the same in both runs");
+    }
+
+    // And the hash does read the waiting event: the same moment, with the queue emptied, hashes differently.
+    g_holdAsked = false;
+    g_holdTicks = 3;
+    entt::registry registry;
+    EntityIds::Attach(registry);
+    LayerStack layers;
+    addScript(registry, "EvEmitAndHold");
+    HoldRig rig(registry);
+    rig.Tick(registry, layers);                         // emits, asks for the hold
+    rig.Tick(registry, layers);                         // held: the event is still waiting
+    CHECK_EQ(EventQueue::Pending(registry).size(), size_t{1});
+    const uint64_t withEvent = StateHash::Compute(registry);
+    EventQueue::Clear(registry);
+    CHECK_MSG(StateHash::Compute(registry) != withEvent, "an event that waits out a hold is part of the state the hash reads");
     forgetProbes();
 }
 
@@ -930,7 +1085,10 @@ static void testTheSignalDemoSceneLoadsWithItsEmitterAndListeners() {
     // 'Tag'), and it means the next person to open this scene in the editor and save it changes nothing.
     {
         std::ifstream file("assets/scenes/SignalDemo.scene", std::ios::binary);
-        const std::string onDisk((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+        std::string onDisk((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+        // The writer emits LF and .gitattributes keeps *.scene LF on every checkout; a working copy made before
+        // that rule, on a machine whose git converts text files to CRLF, must not fail for the line endings.
+        onDisk.erase(std::remove(onDisk.begin(), onDisk.end(), '\r'), onDisk.end());
         const std::string resaved = SceneSerializer::SerializeToString(registry);
         CHECK_MSG(!onDisk.empty() && resaved == onDisk, "the scene loads and re-saves to the same bytes");
     }
@@ -945,6 +1103,8 @@ static void testTheSignalDemoSceneLoadsWithItsEmitterAndListeners() {
 static void runTests() {
     testTheRecordIsRawIdsAndTheNameIdIsFnv1a();
     testAnEventEmittedInATickIsVisibleNextTickAndOnlyThen();
+    testAHeldTickDeliversNothingAndTheFirstRealTickDeliversWhatWaited();
+    testWhatWaitsOutAHoldIsStillInTheHashAndTheRunReproducesItself();
     testDeliveryOrderIsATotalOrderWhateverTheEmissionOrder();
     testEmitOutsideATickIsRefusedAndCounted();
     testTheQueueIsBoundedAndCountsWhatItDropped();

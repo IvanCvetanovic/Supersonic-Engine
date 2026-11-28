@@ -31,7 +31,10 @@
 param(
     [string]$Config = "Debug",
     [string]$Scene  = "assets/scenes/MainScene.scene",
-    [int]   $Frames = 180
+    [int]   $Frames = 180,
+    # "tick:hash,tick:hash,..." pinned from an earlier, trusted build: the recorded checkpoints must be exactly these.
+    # A replay that reproduces its own recording says the run is self-consistent and nothing more; see verify-replay.sh.
+    [string]$ExpectCheckpoints = ""
 )
 
 $ErrorActionPreference = "Stop"
@@ -106,6 +109,19 @@ if ($missing.Count -gt 0) {
 $ticks = (Select-String -Path $recorded -Pattern '^ticks (\d+)$').Matches.Groups[1].Value
 $points = @(Select-String -Path $recorded -Pattern '^checkpoint ').Count
 Write-Host "     $ticks tick(s), $points checkpoint(s), $([math]::Round((Get-Item $recorded).Length / 1KB, 1)) KB"
+
+# The recorded checkpoints against the pinned ones, before anything is replayed: all of them, in order, so one that
+# went missing or appeared fails as well as one that moved. Kept in step with verify-replay.sh (--expect-checkpoints).
+if ($ExpectCheckpoints -ne "") {
+    $actual = (@(Select-String -Path $recorded -Pattern '^checkpoint (\d+) (\S+)') |
+        ForEach-Object { "$($_.Matches.Groups[1].Value):$($_.Matches.Groups[2].Value)" }) -join ","
+    if ($actual -ne $ExpectCheckpoints) {
+        Write-Host "  pinned: $ExpectCheckpoints"
+        Write-Host "  actual: $actual"
+        Write-Error "The recorded checkpoints are not the pinned ones. A run that stops reproducing a trusted build is a bug, never a value to re-pin; if the change is meant to move the simulation, UPGRADING.md gives the old and the new value and the pin moves with it."
+    }
+    Write-Host "     checkpoints are the pinned ones: $ExpectCheckpoints"
+}
 
 Write-Host "2/3  Replaying it ..." -ForegroundColor Cyan
 $rep = Invoke-Engine @("--frames", $Frames, "--fixed-step", "--scene", $Scene, "--replay", $recorded)

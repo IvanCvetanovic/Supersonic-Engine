@@ -2080,7 +2080,12 @@ void SupersonicApp::Run() {
                 // sorted by a total key, and makes Emit legal. Paired with EndTick below. The `break`
                 // above (a replay out of ticks) never reaches either, and nothing between the two can
                 // leave the tick early.
-                EventQueue::BeginTick(m_registry);
+                //
+                // A HELD tick delivers nothing and keeps what is pending: the scripts are skipped under a hold,
+                // so delivering here would show the events to the layers alone and EndTick would clear them
+                // before any script could read them (a script that emitted and asked for a hold in the same
+                // tick was never heard). The first tick after the hold delivers them all.
+                EventQueue::BeginTick(m_registry, tickPlan.held);
 
                 if (tickPlan.runPhysics) {
                     for (int sub = 0; sub < physicsSubsteps; ++sub) {
@@ -2160,10 +2165,16 @@ void SupersonicApp::Run() {
                 // and Exit, and fed an empty list for a held tick it would report Exit for every pair that is
                 // touching - which is not what happened: nothing moved. A script does not run, because what
                 // it would do is part of the world, and it is the engine's own part of the world that holds.
+                //
+                // The layers DO run under a hold, and read the tracker through the registry, so a held tick
+                // tells it so (HoldTick): the pairs are still touching, nothing starts or stops, and the
+                // last real tick's Enter and Exit are not delivered again to every held tick that follows.
                 if (tickPlan.updateContacts) {
                     const auto* physics = m_registry.ctx().find<PhysicsSettings>();
                     m_contactTracker.SetSortedExits(physics != nullptr && physics->sortedContactExits);
                     m_contactTracker.Update(m_contacts);
+                } else {
+                    m_contactTracker.HoldTick();
                 }
 
                 if (tickPlan.runScripts) { SUPERSONIC_PROFILE(Scripts); ScriptEngine::Update(m_registry, gameTick); }
@@ -2227,9 +2238,9 @@ void SupersonicApp::Run() {
             // replay that has been stopped for kReplayStallFrames frames in a row, with recorded ticks left and
             // nobody watching (--frames), is reported, ended and failed. A hit-stop and a counted hold expire
             // by themselves and never count; a replay without --frames is a person's to resume.
-            if (m_replay && m_options.maxFrames > 0 && !m_replayStalled &&
-                m_pacer.StalledFrames() >= TickPacer::kReplayStallFrames &&
-                clock.tick < m_replay->ticks.size()) {
+            if (m_replay && !m_replayStalled &&
+                TickPacer::ReplayIsStalled(m_pacer.StalledFrames(), m_options.maxFrames > 0, clock.tick,
+                                           m_replay->ticks.size())) {
                 m_replayStalled = true;
                 m_replayStalledAtTick = clock.tick;
                 SUPERSONIC_LOG_ERROR("Replay")

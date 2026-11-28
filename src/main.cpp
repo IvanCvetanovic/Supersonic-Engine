@@ -230,23 +230,14 @@ int main(int argc, char** argv) {
         return EXIT_FAILURE;
     }
 
-    // A replay that did not reproduce fails the run, for the same reason a
-    // validation error does: the process finished, and what it was asked to
-    // check did not hold. The tick and the two hashes have already been printed
-    // by the time this is reached.
-    if (replayDiverged) {
-        std::cerr << "[Engine] The replay did not reproduce; failing the run." << std::endl;
-        Supersonic::Log::CloseFileSink();
-        return EXIT_FAILURE;
-    }
-
-    // A replay that stopped advancing is not a replay that reproduced: the game was paused from per-frame code
-    // (a layer's OnUpdate; a tick cannot pause) and a hidden run has no device to resume it, so most of the
-    // recording was never run. The tick it stopped at has been printed.
-    if (replayStalled) {
-        std::cerr << "[Engine] The replay stopped advancing - the game was paused, or its time scale set to 0, "
-                     "by per-frame code and nothing resumed it - so most of it was never run; failing the run."
-                  << std::endl;
+    // A replay that did not reproduce, or that stopped advancing (the game was paused by per-frame code and
+    // nothing resumed it, so most of the recording was never run), fails the run: the process finished, and what it
+    // was asked to check did not hold. The tick it stopped at, or the tick and both hashes, have been printed by
+    // the time this is reached. ONE call decides it (LaunchOptions::ReplayFailure), which is the call the
+    // stalled-replay host makes too, and the corrupted-checkpoint step of tools/verify-replay.sh runs this one.
+    if (const std::string replayFailure = Supersonic::LaunchOptions::ReplayFailure(replayDiverged, replayStalled);
+        !replayFailure.empty()) {
+        std::cerr << "[Engine] " << replayFailure << "; failing the run." << std::endl;
         Supersonic::Log::CloseFileSink();
         return EXIT_FAILURE;
     }

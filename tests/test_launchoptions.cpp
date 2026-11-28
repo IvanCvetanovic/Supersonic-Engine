@@ -634,6 +634,24 @@ static void testARunThatWroteLessThanItOwedIsAFailure() {
     CHECK(parse({"--screenshot", "a.png"}).MissingCaptures(0).empty());
 }
 
+static void testAReplayThatDivergedOrStalledIsAFailure() {
+    // The one decision main() and a host that wraps SupersonicApp both make about a finished --replay run, so
+    // that neither can drop a half of it: a replay that reproduced is not a failure; a divergence is; a replay
+    // that a pause stopped (it never ran most of the recording) is, with its own sentence; and a divergence
+    // is said first when both are true.
+    CHECK_MSG(LaunchOptions::ReplayFailure(false, false).empty(), "a replay that reproduced and ran to its end is a pass");
+
+    const std::string diverged = LaunchOptions::ReplayFailure(true, false);
+    CHECK_MSG(diverged.find("did not reproduce") != std::string::npos, "a divergence fails: " + diverged);
+
+    const std::string stalled = LaunchOptions::ReplayFailure(false, true);
+    CHECK_MSG(!stalled.empty(), "a stalled replay fails");
+    CHECK_MSG(stalled.find("stopped advancing") != std::string::npos && stalled.find("did not reproduce") == std::string::npos,
+              "with its OWN sentence, not the divergence's: " + stalled);
+
+    CHECK_MSG(LaunchOptions::ReplayFailure(true, true) == diverged, "both: the divergence, which the tick and hashes were printed for");
+}
+
 // --- --hidden: a run that never shows a window -------------------------------
 //
 // What lets a capture run on a desk somebody is using. The window it suppresses
@@ -742,6 +760,7 @@ static void runTests() {
 
     testACaptureRunOwesEveryFileItNamed();
     testARunThatWroteLessThanItOwedIsAFailure();
+    testAReplayThatDivergedOrStalledIsAFailure();
 }
 
 TEST_MAIN("test_launchoptions", 202)

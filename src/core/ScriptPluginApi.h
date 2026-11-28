@@ -586,7 +586,10 @@ typedef struct SupersonicEvent {
 /* Signals between parts of a game. Appended in 14.1.
  *
  * ONE TICK LATER. An event emitted during tick T is delivered during tick T+1, and only then, to every
- * script and every native layer alike. Delivering it to the scripts that run AFTER the emitter in the
+ * script and every native layer alike. (T+1 is the next tick that is not HELD: a world hold, from 14.2's
+ * requestWorldHold, skips every script, so a held tick delivers nothing and the event waits for the first
+ * tick after the hold, where layers and scripts get it together. A script that emits and asks for a hold
+ * in the same tick is heard when the hold ends.) Delivering it to the scripts that run AFTER the emitter in the
  * same tick would make what they see depend on which script ran first, and that is the order their
  * components were added in, which differs between a live world and one restored from a file. The price
  * is a tick of delay; the benefit is that no script can tell what order the others ran in.

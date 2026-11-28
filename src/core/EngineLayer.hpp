@@ -29,7 +29,9 @@ namespace Supersonic {
 // SupersonicApp publishes what else a layer may need in the registry's context
 // (registry.ctx().get<T*>(), absent in a suite that has no app):
 //
-//     ContactTracker*       what touched what this tick: Enter, Stay, Exit by entity
+//     ContactTracker*       what touched what this tick: Enter, Stay, Exit by entity (on a tick under
+//                           a world hold, which skips physics, every pair that was touching reads as a Stay
+//                           and no edge is delivered twice: ContactTracker::HoldTick)
 //     SceneManager*         ask for a scene change: RequestLoad, applied at the frame boundary
 //     WindowControl*        fullscreen, size and cursor requests; the frame applies them
 //     RenderScaleControl*   the size of the scene target, for an options screen

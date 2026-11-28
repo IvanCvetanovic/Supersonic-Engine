@@ -15,7 +15,9 @@ namespace Supersonic {
 // THE THREE RULES, each of which has a way of going wrong that no replay shows until it does.
 //
 // 1. ONE TICK LATER. An event emitted during tick T is delivered during tick T+1 - to native layers and
-//    to scripts alike - and to nothing in tick T. Handing it to the scripts that run AFTER the emitter
+//    to scripts alike - and to nothing in tick T. (T+1 is the next tick that is not HELD: a world hold
+//    skips every script, so a held tick delivers nothing and the event waits for the first tick after the
+//    hold. See BeginTick.) Handing it to the scripts that run AFTER the emitter
 //    in the same tick would make what they see depend on which script ran first, and the order scripts
 //    run in is the order their components were added in, which a world restored from a file does not
 //    share with the live one it was saved from. The price is a tick of delay.
@@ -96,7 +98,7 @@ bool Emit(entt::registry& registry, const Event& event);
 
 // What this tick was delivered: the events emitted in the previous tick, sorted by the total key, with a
 // SCENE_LOADED in front when the scene was replaced since the last tick that looked. Empty outside a
-// tick (EndTick clears it), so a per-frame layer reads nothing.
+// tick (EndTick clears it), so a per-frame layer reads nothing, and during a held tick (BeginTick).
 const std::vector<Event>& Current(const entt::registry& registry);
 
 // What has been emitted and not yet delivered, in emission order. The state hash reads this; a test
@@ -107,7 +109,17 @@ const std::vector<Event>& Pending(const entt::registry& registry);
 // scene generation (SceneGeneration, core/EntityIds.hpp) is not the one last delivered; marks the tick
 // as running so Emit is legal. Called once per tick, after the tick's input is settled and before
 // anything simulates. A BeginTick that follows a BeginTick with no EndTick between starts over.
-void BeginTick(entt::registry& registry);
+//
+// `held` is TimeControl::TickPlan::held: a tick under a WORLD HOLD. It delivers NOTHING (Current is empty
+// for the layers that tick under the hold) and leaves what is pending where it is, so the first tick after
+// the hold delivers it, to layers and scripts alike, as rule 1 says. The reason is that a held tick skips
+// every script: a tick that delivered and then cleared would have shown the events to the layers alone and
+// thrown them away before any script could read them, and a script that emitted "boss_dead" and asked
+// for a hold in the same tick - the natural pairing - would never be heard. Emit stays legal, so a layer
+// may signal during a hold; what it emits joins what waits, and is delivered with it. Pending is hashed as
+// ever, so a replay holds the carried events to the same account. The bound (kMaxPerTick) is then per
+// delivery rather than per tick across a hold: what waits and what is emitted meanwhile share it.
+void BeginTick(entt::registry& registry, bool held = false);
 
 // Ends it: clears current and marks the tick as over, so Emit is refused until the next BeginTick.
 void EndTick(entt::registry& registry);

@@ -69,6 +69,15 @@ public:
         return evened < 64u ? 64u : evened;
     }
 
+    // The toolbar's time-scale slider, beside Step (core/TimeControl.hpp): drag for 0 to kTimeScaleSliderMax, or double-click
+    // or Ctrl+click and TYPE a value up to the dial's own top (TimeControl::kMaxScale, 16: the slider's range is a drag
+    // range and not a limit, and the dial clamps what is typed). A function of its own so that a suite can drive it through
+    // ImGui: the first version clamped typed input to the slider's own range, so a 16 could not be typed and the tooltip,
+    // the ledger and the handoff all said it could. Returns whether the user changed the scale this frame. Edit mode and
+    // Play both: it is set outside a tick, where a scale of 0 is allowed.
+    static constexpr float kTimeScaleSliderMax = 4.0f;
+    static bool DrawTimeScaleSlider(entt::registry& registry);
+
     // The screen overlay on the window (ScreenOverlay::Placement, renderer/WindowOverlay.hpp). With a callback set, the
     // game view places `draw`, carrying `renderer`, right after the picture's image whenever `placement` says the picture
     // is drawn at another size than it is shown at; the renderer still decides whether to draw there. Only the game view:

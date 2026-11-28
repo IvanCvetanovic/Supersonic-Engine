@@ -226,10 +226,12 @@ last launch had already drawn; one run now writes them all.
 - Without `--fixed-step` it runs but logs a warning: frame N is then not a
   fixed game time, and the frames will not reproduce.
 - With `--fixed-step`, frame N is N ticks only while time never stops. `--frames`
-  counts FRAMES: a scene that pauses, hit-stops or holds the world (a game's own
+  counts FRAMES: a scene that pauses, hit-stops or slows time (a game's own
   `TimeControl`, `ARCHITECTURE.md` 8c) draws fewer ticks than frames, so
-  `assets/scenes/TimeStutter.scene` records 105 ticks in 180 frames. The run is
-  still reproducible; only the frame-to-tick count is not the identity.
+  `assets/scenes/TimeStutter.scene` records 105 ticks in 180 frames (its two hit-stops
+  and its half-speed stretch; its 30-tick world hold costs none, since a held tick is
+  still a tick and is counted). The run is still reproducible; only the frame-to-tick
+  count is not the identity.
 - Every capture stalls the queue, so the profiler's worst frames and the wall
   time of such a run are the readback's, not the scene's.
 
@@ -460,14 +462,27 @@ CI's validation leg uses. Measured here on lavapipe, four cores, 180 frames of
 checkpoint caught at tick 180. Both scripts take `--config`, `--scene` and
 `--frames`; the bash one also takes `--exe` for a binary outside `build/`.
 
+A replay that reproduces its own recording says the run is self-consistent and nothing more: a build whose
+tick loop was wired wrong (physics running while the world is held, say) records and replays itself cleanly
+too. The bash script's `--expect-checkpoints tick:hash,tick:hash,...` compares what step 1 recorded with values
+pinned from an earlier, trusted build and fails, printing both lists, when they differ; `tools/check.sh replay`
+passes it `MainScene`'s four checkpoints and `TimeStutter`'s three (below), and builds the sample plugin
+the second needs. A value that moves on purpose is re-pinned in the commit that carries its `UPGRADING.md` entry,
+with the old and the new; never to get green. (`tools/verify-replay.ps1` takes the same pin as `-ExpectCheckpoints`.)
+
 A replay a pause has stopped is not a pass. A tick cannot pause the game (the dial refuses it), but a
 layer's `OnUpdate` can, from simulation state, and a hidden replay has no live device to resume it. A
 `--replay` run with `--frames` that has been stopped for 600 frames in a row with recorded ticks left logs
 `Replay stalled at tick T of N`, ends and **exits non-zero**, where it used to print "Replay reproduced X of N"
 and exit 0; a replay without `--frames` is a person's to resume and is never failed. A hit-stop and a counted
 hold expire by themselves and never count. `tools/verify-replay-stall.sh` runs it for real, through
-`tests/replay_stall_host.cpp` (a layer that pauses from `OnUpdate`), with a control that must pass; about two
-and a half minutes on lavapipe, and `tools/check.sh replay` runs it after the round trip.
+`tests/replay_stall_host.cpp` (a layer that pauses from `OnUpdate`), with two controls that must pass (nothing
+pausing, and a pause after the last recorded tick, which is an idle replay and not a stalled one); about four
+minutes on lavapipe, and `tools/check.sh replay` runs it after the round trip. The verdict is one function,
+`LaunchOptions::ReplayFailure`, called by `main()` and by the host alike, and the guard's own rule is
+`TickPacer::ReplayIsStalled`, which `test_timecontrol` holds one condition at a time; `main()` itself is run
+only through its diverged half, by the corrupted-checkpoint step above. The host also has a pause menu for a
+person (`SUPERSONIC_STALL_RESUME_KEY=1`, see the S7 handoff, T5) that no script uses.
 
 `MainScene` runs only the engine's built-in scripts, so it never emits an event and has no group.
 To put the event queue and the groups in the replay, run it on the scene made for that, with the
@@ -498,7 +513,8 @@ tools/verify-replay.sh --scene assets/scenes/TimeStutter.scene
 Over its default 180 frames it hit-stops at script ticks 30 and 60, slows to half speed at tick 40 and holds the
 world for 30 ticks from tick 50, so it records 105 ticks, and the pacing never reaches the file: the replay
 supplies its own and reproduces. Recorded here (GCC 13.3, Linux x64) the checkpoints at ticks 0, 60 and 105 are
-`6b1ecbde79b924fa 2b227727a80e7ed2 ca98dbe68e95102f`; they are the values to compare on another machine and CPU.
+`6b1ecbde79b924fa 2b227727a80e7ed2 ca98dbe68e95102f`; they are the values to compare on another machine and CPU,
+and `tools/check.sh replay` fails when this machine's differ.
 The hold is state, so the checkpoints at 60 and 105 differ from a run that never held, correctly.
 
 ### With validation layers, if the SDK is not installed system-wide

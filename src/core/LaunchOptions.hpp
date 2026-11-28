@@ -213,6 +213,15 @@ struct LaunchOptions {
     // for this run's.
     std::string MissingCaptures(long long written) const;
 
+    // What a FINISHED --replay run says about itself, as the one decision both main() and any host that wraps
+    // SupersonicApp make (tests/replay_stall_host.cpp): empty when the replay is not a reason to fail the run,
+    // else the sentence to print before failing it. `diverged` is SupersonicApp::ReplayDiverged() (a checkpoint
+    // hash disagreed: the tick and both hashes have been printed) and `stalled` ReplayStalled() (a pause that
+    // nothing resumed stopped it, so most of it was never run). A divergence is said first when both are true.
+    // One function, so that deleting or mis-wiring the check in main() fails a gate: tools/verify-replay.sh's
+    // corrupted-checkpoint step runs the engine's own main() through the diverged half of the same call.
+    static std::string ReplayFailure(bool diverged, bool stalled);
+
     static LaunchOptions Parse(int argc, const char* const* argv);
     static const char* Usage();
 };

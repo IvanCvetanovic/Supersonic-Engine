@@ -107,11 +107,21 @@ const std::vector<Event>& Pending(const entt::registry& registry) {
     return state != nullptr ? state->pending : noEvents();
 }
 
-void BeginTick(entt::registry& registry) {
+void BeginTick(entt::registry& registry, bool held) {
     State& state = stateFor(registry);
     state.inTick = true;
     state.loggedOutsideTick = false;
     state.loggedFull = false;
+
+    if (held) {
+        // A HELD TICK DELIVERS NOTHING AND KEEPS WHAT IS PENDING (core/EventQueue.hpp). The scripts are skipped
+        // under a world hold, so delivering now would hand the events to the layers alone and EndTick would
+        // clear them before any script could read them. Pending stays where it is, hashed as it always is, and
+        // an event a layer emits during the tick joins it; the first tick after the hold delivers it all. The
+        // scene generation is not looked at either, so a SCENE_LOADED that is owed is announced then.
+        state.current.clear();
+        return;
+    }
 
     // What was emitted last tick becomes what this one reads, in the total order. Moved, so pending
     // is empty for this tick's own emits (and the bound is per tick).

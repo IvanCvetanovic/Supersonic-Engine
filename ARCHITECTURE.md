@@ -1425,9 +1425,11 @@ properties, and the step's contacts are returned through an out parameter rather
 than kept in a file-static, because a stored contact list would not survive
 loading a second scene.
 
-It runs only while playing — or for one frame when the editor single-steps — and
-not at all while the time-travel debugger is rewinding, since rewinding restores
-recorded positions and velocities that the solver would immediately argue with.
+It runs only while playing — or for exactly one tick when the editor single-steps
+(Step is a granted tick, 8c) — and not at all while the time-travel debugger is
+rewinding, since rewinding restores recorded positions and velocities that the solver
+would immediately argue with, nor on a tick under a world hold (8c), which is the
+engine's own simulation standing still while the layers tick.
 
 ### 7a. The fixed step
 
@@ -2698,7 +2700,17 @@ parts of a tick run - never the order of what does. A paused frame runs no tick 
 everything except the engine's own physics, sprite flipbooks, scripts and contact tracker: the
 layers' `OnFixedUpdate`, the input recording, the event queue's tick and the interpolation brackets
 all still happen, so a tick-driven menu runs under a hold and can release it, and the checkpoints
-of a recording fall where they always did. The order inside a tick is then: `stepRecording`, the
+of a recording fall where they always did. Two of those need a word, because the systems that make
+them are the ones skipped. *Events:* scripts do not run under a hold, so a held tick delivers
+nothing (`EventQueue::BeginTick(registry, held)`): `Current` is empty, what is pending stays pending
+and in the hash, and `Emit` stays legal for a layer, whose events join the wait. The first tick after
+the hold delivers all of it to layers and scripts alike, which is how "emit `boss_dead` and ask for a
+hold in the same tick" is heard; a tick that delivered and then cleared would have shown the events to
+the layers alone and thrown them away before any script could read them. *Contacts:* the tracker is
+not fed (an empty list would report an Exit for every pair that is merely held) and is told the tick is
+held (`ContactTracker::HoldTick`): every pair that was touching reads as a Stay, no Enter or Exit is
+delivered a second time to a layer that reads it on every held tick, and the first real tick after
+diffs against the pairs the hold began with. The order inside a tick is then: `stepRecording`, the
 dial's `BeginTick` (what the tick runs, and `inTick`), the event queue's `BeginTick`, physics, the
 clock (which counts a held tick and counts it as held), flipbooks, the layers' `OnFixedUpdate`, the
 contact tracker, scripts, the queued commands, the event queue's `EndTick`, interpolation's
@@ -3014,7 +3026,8 @@ one recording differ in them. The **world hold** is the one piece that is state 
 tick does and a later tick reads it), and is folded in only while it is non-zero, so no hash that
 existed before it moved; the clock counts a held tick and counts it again as held (`heldTicks`),
 and a script's elapsed time is read from the world's clock, so an oscillator does not jump when a
-hold ends. Paused discards the input queued meanwhile (a pause menu's keys must not reach the world
+hold ends. A held tick delivers no events and keeps what is pending (8b), so a signal sent as a hold
+began waits for the world and is heard when it resumes. Paused discards the input queued meanwhile (a pause menu's keys must not reach the world
 when it closes); a hit-stop and a scale of 0 keep it, so a press made during a freeze is buffered,
 as a fighting game expects. The editor's Step is exactly one tick, at any display rate, through a
 game-level pause; the toolbar names what the dial is doing and has a time-scale slider. A scene load

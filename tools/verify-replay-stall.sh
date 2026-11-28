@@ -12,20 +12,28 @@
 # TickPacer::kReplayStallFrames (600) of them.
 #
 # SupersonicApp needs a window and a device, so no suite can run it, and no game ships a layer that pauses and
-# never resumes: tests/replay_stall_host.cpp is the smallest program that does. THREE STEPS, and the last two are
-# a pair - the second proves the third can tell:
+# never resumes: tests/replay_stall_host.cpp is the smallest program that does. FOUR STEPS, and the last three are
+# a set - the second and third prove the fourth can tell:
 #
 #   1. Record a short run of a scene with the engine.
-#   2. THE CONTROL: replay it through the host with nothing pausing, for more frames than the stall threshold.
-#      It must succeed and say it reproduced every tick: the recording ends and the loop sits idle, which is
-#      not a stall (nothing is paused), and a check that failed this would fail every replay.
-#   3. Replay it through the host with a pause from OnUpdate at tick 40. It must FAIL, say the replay stalled at
+#   2. THE CONTROL: replay it through the host with nothing pausing. It must succeed and say it reproduced
+#      every tick, which is the host and the replay doing their ordinary job.
+#   3. THE OTHER CONTROL: replay it with the game paused from OnUpdate at the LAST recorded tick, for more
+#      frames than the stall threshold. It must succeed and say it reproduced every tick: a recording that has
+#      run out is idle, not stalled (nothing is left to run), and a guard that failed this would fail every
+#      replay whose game ends paused. This is the one that holds the guard's "with recorded ticks left".
+#   4. Replay it through the host with a pause from OnUpdate at tick 40. It must FAIL, say the replay stalled at
 #      tick 40, and stop at the threshold rather than run out the whole frame budget.
+#
+# The guard's other two conditions - nobody watching (--frames given) and the threshold itself - are held by
+# test_timecontrol on TickPacer::ReplayIsStalled, the one function SupersonicApp asks; and main() and the host
+# share LaunchOptions::ReplayFailure for the verdict, which test_launchoptions holds and which tools/verify-replay.sh
+# runs through main() for the diverged half of it.
 #
 #   tools/verify-replay-stall.sh --exe build-check/release/SupersonicEngine --host build-check/release/tests/replay_stall_host
 #
 # Needs a Vulkan device and somewhere to open a window, like tools/verify-replay.sh (xvfb-run is used when there is
-# no display). About two and a half minutes on lavapipe: the stalled run is 600 frames and the control 650.
+# no display). About four minutes on lavapipe: the stalled run is 600 frames, the end-of-recording control 800.
 # Exit status is the verdict.
 
 set -euo pipefail
@@ -35,7 +43,7 @@ HOST=""
 SCENE="assets/scenes/MainScene.scene"
 STALL_AT=40
 
-usage() { sed -n '3,30p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '3,42p' "$0" | sed 's/^# \{0,1\}//'; }
 
 while [ "$#" -gt 0 ]; do
     case "$1" in
@@ -70,18 +78,19 @@ run() {
     set -e
 }
 
-echo "1/3  Recording 120 frames of $SCENE ..."
+echo "1/4  Recording 120 frames of $SCENE ..."
 run "$EXE" --hidden --frames 120 --fixed-step --scene "$SCENE" --record "$RECORDED"
 if [ "$CODE" -ne 0 ] || [ ! -f "$RECORDED" ]; then
     cat "$OUT"; echo "Recording failed (exit $CODE)." >&2; exit 1
 fi
 TICKS="$(grep -oE '^ticks [0-9]+$' "$RECORDED" | head -n 1 | cut -d' ' -f2)"
 echo "     ${TICKS:-?} tick(s)"
+[ -n "$TICKS" ] || { echo "The recording names no tick count." >&2; exit 1; }
 
-echo "2/3  The control: the same replay with nothing pausing, 650 frames (past the stall threshold) ..."
-run env -u SUPERSONIC_STALL_AT_TICK "$HOST" --hidden --frames 650 --fixed-step --scene "$SCENE" --replay "$RECORDED"
+echo "2/4  The control: the same replay with nothing pausing ..."
+run env -u SUPERSONIC_STALL_AT_TICK "$HOST" --hidden --frames 150 --fixed-step --scene "$SCENE" --replay "$RECORDED"
 if [ "$CODE" -ne 0 ]; then
-    cat "$OUT"; echo "The control failed, and it should have passed: an idle loop after the recording ends is not a stall." >&2; exit 1
+    cat "$OUT"; echo "The control failed, and it should have passed." >&2; exit 1
 fi
 VERDICT="$(grep -m 1 'Replay reproduced' "$OUT" || true)"
 if [ -z "$VERDICT" ] || grep -q 'Replay stalled' "$OUT"; then
@@ -89,7 +98,22 @@ if [ -z "$VERDICT" ] || grep -q 'Replay stalled' "$OUT"; then
 fi
 echo "     $VERDICT"
 
-echo "3/3  The same replay with the game paused from OnUpdate at tick $STALL_AT, which must FAIL ..."
+# The pause comes after the recording's last tick, and the run goes on for well past the threshold: 120 frames to
+# get there plus 600 stalled ones, and some to spare.
+echo "3/4  The other control: paused from OnUpdate at the LAST recorded tick ($TICKS), 800 frames, which must PASS ..."
+run env SUPERSONIC_STALL_AT_TICK="$TICKS" "$HOST" --hidden --frames 800 --fixed-step --scene "$SCENE" --replay "$RECORDED"
+if [ "$CODE" -ne 0 ]; then
+    cat "$OUT"
+    echo "A replay that had run every recorded tick and was then paused FAILED. An idle loop after the recording ends is not a stall." >&2
+    exit 1
+fi
+VERDICT="$(grep -m 1 'Replay reproduced' "$OUT" || true)"
+if [ -z "$VERDICT" ] || grep -q 'Replay stalled' "$OUT"; then
+    cat "$OUT"; echo "It did not say it reproduced the recording, or called the idle loop a stall." >&2; exit 1
+fi
+echo "     $VERDICT"
+
+echo "4/4  The same replay with the game paused from OnUpdate at tick $STALL_AT, which must FAIL ..."
 run env SUPERSONIC_STALL_AT_TICK="$STALL_AT" "$HOST" --hidden --frames 900 --fixed-step --scene "$SCENE" --replay "$RECORDED"
 if [ "$CODE" -eq 0 ]; then
     cat "$OUT"
@@ -106,6 +130,9 @@ if grep -q 'Replay reproduced' "$OUT"; then
 fi
 if grep -q 'Rendered 900 frame' "$OUT"; then
     cat "$OUT"; echo "It failed, but only after the whole frame budget: the run was not stopped at the threshold." >&2; exit 1
+fi
+if ! grep -q 'stopped advancing' "$OUT"; then
+    cat "$OUT"; echo "It failed, but the host did not print the shared verdict (LaunchOptions::ReplayFailure)." >&2; exit 1
 fi
 echo "     $(grep -m 1 'Replay stalled' "$OUT")"
 

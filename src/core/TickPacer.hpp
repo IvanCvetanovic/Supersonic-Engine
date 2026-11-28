@@ -65,6 +65,16 @@ public:
     // is going to resume. A guess: ten seconds at 60 Hz.
     static constexpr uint32_t kReplayStallFrames = 600;
 
+    // THE STALL GUARD'S RULE, as a pure function so that every one of its conditions is testable and the app holds
+    // no logic of its own beside the call: a replay is STALLED (and the run is to fail) when it has been stopped
+    // for kReplayStallFrames frames in a row, with NOBODY WATCHING (--frames was given: a person at a watched
+    // replay can resume it, and is never failed), and with recorded ticks LEFT (a replay that has run out of
+    // recording is idle, not stalled: nothing is paused, and failing it would fail every replay).
+    static constexpr bool ReplayIsStalled(uint32_t stalledFrames, bool nobodyWatching, uint64_t tick,
+                                          uint64_t recordedTicks) {
+        return nobodyWatching && stalledFrames >= kReplayStallFrames && tick < recordedTicks;
+    }
+
     // The wall clock, in seconds, that the extra-tick budget reads. Read ONLY when the frame's scale is
     // above 1, once at BeginFrame and once per tick beyond the base five, and never inside a tick. Unset
     // (the default, and what a --fixed-step run does) the budget is off and the number of ticks stays a
