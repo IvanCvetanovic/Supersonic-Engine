@@ -165,6 +165,16 @@ set_tests_properties(test_gpupass PROPERTIES
     SKIP_REGULAR_EXPRESSION "SKIPPED: test_gpupass needs a Vulkan device"
     LABELS device)
 
+# The fixture catalogue (tests/fixtures/fixtures.json), on the CPU: each scene loads, holds what its "covers" tags claim
+# (a spot light that casts, a lone sun that does not, a flat environment file that exists, a probe with an object inside and
+# one outside, a cut-out whose texture has texels on both sides of the cutoff, a skinned Animator, a 2D light that reaches a
+# lit sprite, a DisplayEncoded scene) and loses the claim when the feature is taken out of it; AllPasses and MainScene
+# satisfy none of the tags (the gap the fixtures close); the committed baselines name exactly the catalogue's entries.
+# The pictures themselves are tools/fixtures.py's and need a device. WORKING_DIRECTORY: the scenes, the .hdr, the glTF and
+# the texture resolve against the repository root.
+add_engine_test(test_fixturescenes)
+set_tests_properties(test_fixturescenes PROPERTIES WORKING_DIRECTORY "${SUPERSONIC_SRC}")
+
 # A host test of the Android report's wording, which is Java. Not an add_engine_test: it has no .cpp, links nothing and
 # compiles nothing in this build. ReportText.java has no android import, so tests/java/run_java_test.cmake compiles it
 # and tests/java/ReportTextTest.java with a JDK's javac and runs them with java.

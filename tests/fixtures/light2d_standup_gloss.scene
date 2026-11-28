@@ -1,0 +1,132 @@
+{
+  "Version": 3,
+  "Scene": "light2d_standup_gloss",
+  "Physics": {"Gravity": [0, -9.81, 0], "GroundPlane": false, "GroundPlaneY": 0},
+  "Environment": {"Hdri": "", "Intensity": 1},
+  "Rendering": {
+    "BloomThreshold": 1,
+    "BloomSoftKnee": 0.5,
+    "BloomIntensity": 0.0,
+    "Exposure": 1,
+    "FogDensity": 0,
+    "FogColor": [0.55, 0.6, 0.68],
+    "Background": "Color",
+    "BackgroundColor": [0.04, 0.05, 0.07],
+    "Encoding": "DisplayEncoded"
+  },
+  "Entities": [
+    {
+      "Tag": "Main Camera",
+      "Transform": {"Position": [0, 0, 10], "Rotation": [0, 0, 0], "Scale": [1, 1, 1]},
+      "Camera": {
+        "FOV": 50,
+        "NearPlane": 0.1,
+        "FarPlane": 100,
+        "Position": [0, 0, 10],
+        "Yaw": -90,
+        "Pitch": 0,
+        "IsPrimary": true,
+        "FlyControls": false,
+        "Orthographic": true,
+        "OrthoHeight": 6
+      },
+      "HasRenderable": false
+    },
+    {
+      "Tag": "Floor Strip",
+      "Transform": {"Position": [0, -2.2, -0.2], "Rotation": [0, 0, 0], "Scale": [9, 1.6, 1]},
+      "Mesh": {"Primitive": "Quad", "Path": ""},
+      "Material": {
+        "Albedo": [1, 1, 1, 1],
+        "AlbedoTexture": "assets/textures/floor_tiles.png",
+        "NormalTexture": "assets/textures/tiles_normal.png",
+        "OrmTexture": "",
+        "OcclusionStrength": 1,
+        "Roughness": 0.5,
+        "Metallic": 0.0,
+        "AO": 1,
+        "Emissive": [0, 0, 0],
+        "EmissiveStrength": 0,
+        "Transparent": false,
+        "AlphaCutoff": 0,
+        "Unlit": true,
+        "ClampToEdge": true,
+        "Sprite2D": {"Enabled": true, "Ambient": [0.1, 0.1, 0.13], "Height": 0, "LightMask": 1}
+      },
+      "Renderable": {"Visible": true, "CastsShadow": false},
+      "HasRenderable": true
+    },
+    {
+      "Tag": "Standing Pillar",
+      "Transform": {"Position": [-1.4, 0.4, 0.0], "Rotation": [0, 0, 0], "Scale": [2.4, 3.6, 1]},
+      "Mesh": {"Primitive": "Quad", "Path": ""},
+      "Material": {
+        "Albedo": [1, 1, 1, 1],
+        "AlbedoTexture": "assets/textures/uv_grid.png",
+        "NormalTexture": "assets/textures/tiles_normal.png",
+        "OrmTexture": "",
+        "OcclusionStrength": 1,
+        "Roughness": 0.5,
+        "Metallic": 0.0,
+        "AO": 1,
+        "Emissive": [0, 0, 0],
+        "EmissiveStrength": 0,
+        "Transparent": false,
+        "AlphaCutoff": 0,
+        "Unlit": true,
+        "ClampToEdge": true,
+        "Sprite2D": {
+          "Enabled": true,
+          "Ambient": [0.1, 0.1, 0.13],
+          "Height": 0,
+          "LightMask": 1,
+          "Vertical": true,
+          "VerticalBaseY": -1.6,
+          "SpecularStrength": 2.5,
+          "SpecularPower": 20
+        }
+      },
+      "Renderable": {"Visible": true, "CastsShadow": false},
+      "HasRenderable": true
+    },
+    {
+      "Tag": "Standing Wall",
+      "Transform": {"Position": [2.4, 0.2, 0.0], "Rotation": [0, 0, 0], "Scale": [2.0, 3.2, 1]},
+      "Mesh": {"Primitive": "Quad", "Path": ""},
+      "Material": {
+        "Albedo": [1, 1, 1, 1],
+        "AlbedoTexture": "assets/textures/uv_grid.png",
+        "NormalTexture": "assets/textures/tiles_normal.png",
+        "OrmTexture": "",
+        "OcclusionStrength": 1,
+        "Roughness": 0.5,
+        "Metallic": 0.0,
+        "AO": 1,
+        "Emissive": [0, 0, 0],
+        "EmissiveStrength": 0,
+        "Transparent": false,
+        "AlphaCutoff": 0,
+        "Unlit": true,
+        "ClampToEdge": true,
+        "Sprite2D": {
+          "Enabled": true,
+          "Ambient": [0.1, 0.1, 0.13],
+          "Height": 0,
+          "LightMask": 1,
+          "Vertical": true,
+          "VerticalBaseY": -1.6,
+          "SpecularStrength": 2.5,
+          "SpecularPower": 20
+        }
+      },
+      "Renderable": {"Visible": true, "CastsShadow": false},
+      "HasRenderable": true
+    },
+    {
+      "Tag": "Lamp",
+      "Transform": {"Position": [0.4, -2.7, 0], "Rotation": [0, 0, 0], "Scale": [1, 1, 1]},
+      "Light2D": {"Color": [1.0, 0.9, 0.7], "Intensity": 2.4, "Range": 6.5, "Height": 1.2, "Layers": 1, "Enabled": true},
+      "HasRenderable": false
+    }
+  ]
+}

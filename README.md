@@ -9,7 +9,7 @@ Data-oriented ECS core · physically based renderer · dockable editor · hot-re
 [![C++20](https://img.shields.io/badge/C%2B%2B-20-14171C?style=flat-square&labelColor=14171C&color=FF7A3D)](#requirements)
 [![Vulkan 1.2](https://img.shields.io/badge/Vulkan-1.2-14171C?style=flat-square&labelColor=14171C&color=FF7A3D)](#renderer)
 [![CMake 3.20+](https://img.shields.io/badge/CMake-3.20%2B-14171C?style=flat-square&labelColor=14171C&color=35D6E8)](#build)
-[![Tests](https://img.shields.io/badge/tests-68%20suites-14171C?style=flat-square&labelColor=14171C&color=35D6E8)](#testing)
+[![Tests](https://img.shields.io/badge/tests-69%20suites-14171C?style=flat-square&labelColor=14171C&color=35D6E8)](#testing)
 [![Warnings](https://img.shields.io/badge/%2FW4-zero%20warnings-14171C?style=flat-square&labelColor=14171C&color=6B7A85)](#code-standards)
 [![License: MIT](https://img.shields.io/badge/license-MIT-14171C?style=flat-square&labelColor=14171C&color=FF7A3D)](LICENSE)
 [![Free to use](https://img.shields.io/badge/price-free-14171C?style=flat-square&labelColor=14171C&color=FF7A3D)](#license)
@@ -521,7 +521,7 @@ assets/
 plugins/       Hot-reloadable C++ gameplay scripts
 platform/      Android and Apple target scaffolding
 tests/         Pure-logic regression suites
-tools/         check.sh, CI's checks run locally; verify-replay.sh and .ps1, which prove a corrupted replay checkpoint is caught
+tools/         check.sh, CI's checks run locally; fixtures.py, md5 baselines of the fixture scenes keyed by GPU; verify-replay.sh and .ps1, which prove a corrupted replay checkpoint is caught
 docs/          Screenshots, and the planning records under docs/planning/
 cmake/         The suite rule and harness a game builds against, the Vulkan import library
 .github/       CI: manual-dispatch only (Actions -> CI -> Run workflow)
@@ -554,7 +554,7 @@ units that exist only to compile VMA, tinygltf, stb_vorbis and stb_image.
 ctest --test-dir build -C Release --output-on-failure
 ```
 
-Sixty-eight suites, each a plain executable with no test framework behind it —
+Sixty-nine suites, each a plain executable with no test framework behind it —
 pulling one in for pure-logic checks would cost more than it returns.
 
 Two of them, `test_device` and `test_gpupass`, run the renderer's own code against a real Vulkan
@@ -678,6 +678,7 @@ verified by a screenshot of geometry it never touched.
 | `test_log` | The engine log: bounded with a count of what it dropped (oldest first), a file sink that is flushed per line, and four threads logging at once losing nothing that was kept |
 | `test_platform` | What a desktop window answers about a screen it does not have: zero safe-area insets, every frame |
 | `test_worldshapes` | The world-space shape buffer's tessellation and accumulation; the pixels need a device and are not covered here |
+| `test_fixturescenes` | The fixture catalogue (`tests/fixtures/fixtures.json`) on the CPU, no device: each of the nine fixture scenes loads and holds what its `covers` tags claim (a spot that casts, a lone sun that does not, a flat environment file that exists, a probe with an object inside and one outside, a cut-out whose texture has texels on both sides of the cutoff, a skinned Animator naming a real clip, a 2D light that reaches a lit sprite, a DisplayEncoded scene) and LOSES the claim when the feature is taken out of the scene, so a predicate that cannot fail is caught; no fixture has a body, a script or an emitter; AllPasses and MainScene satisfy none of the tags that mark the gap the fixtures close; the committed baselines name exactly the catalogue's entries at its frames and window. The pictures themselves are `tools/fixtures.py`'s and need a device |
 | `test_gpupass` | What the engine's own passes put in an image, read back through `tests/GpuHarness.hpp` and `tests/FrameHarness.hpp` and held against a CPU oracle within a stated tolerance, never against a recorded picture (Skipped, exit 77, without a device): the image-diff helper telling equal images, a one-byte change and a larger step apart, and seeing a NaN or an infinity in a float image as an infinite difference (it once reported an image of nothing but NaN as identical to zeros); half floats decoded exactly; an R8 image reading back what it was cleared to; a depth-only pass through the shadow shaders into D32 against the analytic perspective depth within 1e-5, in both draw orders; the HDR scene image reading 3.0 where 3.0 was drawn, at one sample and at four, and having no transfer-src usage until `VulkanOffscreen::SetSceneReadable` asks (at both places the image is made); the picture the right way up; the screen overlay at alpha 0.47 over mid grey and near black landing at the display-space blend within 1/255; a reset of the harness's scene putting back every context entry the renderer reads (the scene's look and environment, the runtime-only 2D light state), and the harness leaving no pipeline-cache file in the temp directory once it is destroyed; the 2D light shader against `Light2D::Contribution` and `SpecularContribution` at nine points, over a flat and a tilted normal map, a highlight, a range that leaves some points beyond it and a layer the lamp does not share, with a 30% dimmer oracle shown to be seen; a code-built `Light2DShadowsComponent` and `Light2DShadowMask` against `Light2D::ShadowKeep` for a sprite that takes shadows and one that does not; `ScreenCapture::ReadRgba` against `WritePng` (the alpha forced to 255 there and left alone here); and the validation layers' error count, which says when it is vacuous |
 | `test_device` | The renderer's device-facing code on a real Vulkan device (a GPU, or lavapipe under Xvfb; Skipped, exit 77, without one): texture uploads read back from the GPU, the mip chain, a replace that must keep its size and slot, a mesh replace that keeps its id, a host-visible mesh (`MeshResidency::HostVisible`) uploaded and replaced without one queue drain, into fresh buffers whose mapping holds the bytes, with the old ones queued for the deferred destroy (and the default path's four drains as the negative control), the pipeline cache saved and reloaded, the deferred-destroy queue freeing in order, and the screen overlay's pipeline built with the full scene set and with the compact one on this device, each answering the choice it was asked. Run four ways by `tools/check.sh validation` (the default, an instance made for Vulkan 1.0, the compact scene set, and synchronization validation), the first three asserted to have taken effect, with the check that the settings' own test can tell one that did not; and, only when `SUPERSONIC_TEST_SYNC_HAZARD=1`, instead of the rest, the control for the synchronization-validation leg: one deliberate write-after-write hazard, which the layer must report with `VK_LAYER_VALIDATE_SYNC=1` and which the same run without it must fail for not reporting |
 

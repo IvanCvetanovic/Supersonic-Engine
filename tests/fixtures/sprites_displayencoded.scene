@@ -1,0 +1,157 @@
+{
+  "Version": 3,
+  "Scene": "sprites_displayencoded",
+  "Physics": {"Gravity": [0, -9.81, 0], "GroundPlane": false, "GroundPlaneY": 0},
+  "Environment": {"Hdri": "", "Intensity": 1},
+  "Rendering": {
+    "BloomThreshold": 1,
+    "BloomSoftKnee": 0.5,
+    "BloomIntensity": 0.0,
+    "Exposure": 1,
+    "FogDensity": 0,
+    "FogColor": [0.55, 0.6, 0.68],
+    "Background": "Color",
+    "BackgroundColor": [0.12, 0.14, 0.22],
+    "Encoding": "DisplayEncoded",
+    "Quantize": "Rgb565"
+  },
+  "Entities": [
+    {
+      "Tag": "Main Camera",
+      "Transform": {"Position": [0, 0, 10], "Rotation": [0, 0, 0], "Scale": [1, 1, 1]},
+      "Camera": {
+        "FOV": 50,
+        "NearPlane": 0.1,
+        "FarPlane": 100,
+        "Position": [0, 0, 10],
+        "Yaw": -90,
+        "Pitch": 0,
+        "IsPrimary": true,
+        "FlyControls": false,
+        "Orthographic": true,
+        "OrthoHeight": 6
+      },
+      "HasRenderable": false
+    },
+    {
+      "Tag": "Panel",
+      "Transform": {"Position": [-1.5, 0, 0.0], "Rotation": [0, 0, 0], "Scale": [4.2, 3.6, 1]},
+      "Mesh": {"Primitive": "Quad", "Path": ""},
+      "Material": {
+        "Albedo": [1, 1, 1, 0.85],
+        "AlbedoTexture": "assets/textures/uv_grid.png",
+        "NormalTexture": "",
+        "OrmTexture": "",
+        "OcclusionStrength": 1,
+        "Roughness": 0.5,
+        "Metallic": 0.0,
+        "AO": 1,
+        "Emissive": [0, 0, 0],
+        "EmissiveStrength": 0,
+        "Transparent": true,
+        "AlphaCutoff": 0,
+        "Unlit": true,
+        "Blend": "Alpha",
+        "ClampToEdge": true
+      },
+      "Renderable": {"Visible": true, "CastsShadow": false},
+      "HasRenderable": true
+    },
+    {
+      "Tag": "Alpha Quad",
+      "Transform": {"Position": [-0.2, 0.5, 0.1], "Rotation": [0, 0, 0], "Scale": [2.4, 2.4, 1]},
+      "Mesh": {"Primitive": "Quad", "Path": ""},
+      "Material": {
+        "Albedo": [1, 0.6, 0.4, 0.55],
+        "AlbedoTexture": "assets/textures/floor_tiles.png",
+        "NormalTexture": "",
+        "OrmTexture": "",
+        "OcclusionStrength": 1,
+        "Roughness": 0.5,
+        "Metallic": 0.0,
+        "AO": 1,
+        "Emissive": [0, 0, 0],
+        "EmissiveStrength": 0,
+        "Transparent": true,
+        "AlphaCutoff": 0,
+        "Unlit": true,
+        "Blend": "Alpha",
+        "ClampToEdge": true
+      },
+      "Renderable": {"Visible": true, "CastsShadow": false},
+      "HasRenderable": true
+    },
+    {
+      "Tag": "Additive Quad",
+      "Transform": {"Position": [1.9, 0.2, 0.2], "Rotation": [0, 0, 0], "Scale": [2.6, 2.6, 1]},
+      "Mesh": {"Primitive": "Quad", "Path": ""},
+      "Material": {
+        "Albedo": [0.7, 0.45, 0.2, 1],
+        "AlbedoTexture": "assets/textures/uv_grid.png",
+        "NormalTexture": "",
+        "OrmTexture": "",
+        "OcclusionStrength": 1,
+        "Roughness": 0.5,
+        "Metallic": 0.0,
+        "AO": 1,
+        "Emissive": [0, 0, 0],
+        "EmissiveStrength": 0,
+        "Transparent": true,
+        "AlphaCutoff": 0,
+        "Unlit": true,
+        "Blend": "Additive",
+        "ClampToEdge": true
+      },
+      "Renderable": {"Visible": true, "CastsShadow": false},
+      "HasRenderable": true
+    },
+    {
+      "Tag": "Premultiplied Quad",
+      "Transform": {"Position": [0.6, -1.5, 0.3], "Rotation": [0, 0, 0], "Scale": [3.0, 1.4, 1]},
+      "Mesh": {"Primitive": "Quad", "Path": ""},
+      "Material": {
+        "Albedo": [0.4, 0.5, 0.6, 0.6],
+        "AlbedoTexture": "assets/textures/floor_tiles.png",
+        "NormalTexture": "",
+        "OrmTexture": "",
+        "OcclusionStrength": 1,
+        "Roughness": 0.5,
+        "Metallic": 0.0,
+        "AO": 1,
+        "Emissive": [0, 0, 0],
+        "EmissiveStrength": 0,
+        "Transparent": true,
+        "AlphaCutoff": 0,
+        "Unlit": true,
+        "Blend": "Premultiplied",
+        "ClampToEdge": true
+      },
+      "Renderable": {"Visible": true, "CastsShadow": false},
+      "HasRenderable": true
+    },
+    {
+      "Tag": "Opaque Chip",
+      "Transform": {"Position": [-3.4, -1.9, 0.4], "Rotation": [0, 0, 0], "Scale": [1.2, 1.2, 1]},
+      "Mesh": {"Primitive": "Quad", "Path": ""},
+      "Material": {
+        "Albedo": [0.8, 0.3, 0.3, 1],
+        "AlbedoTexture": "assets/textures/uv_grid.png",
+        "NormalTexture": "",
+        "OrmTexture": "",
+        "OcclusionStrength": 1,
+        "Roughness": 0.5,
+        "Metallic": 0.0,
+        "AO": 1,
+        "Emissive": [0, 0, 0],
+        "EmissiveStrength": 0,
+        "Transparent": true,
+        "AlphaCutoff": 0,
+        "Unlit": true,
+        "Blend": "Alpha",
+        "ClampToEdge": false
+      },
+      "Renderable": {"Visible": true, "CastsShadow": false},
+      "HasRenderable": true
+    }
+  ]
+}

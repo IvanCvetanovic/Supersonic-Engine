@@ -1,0 +1,153 @@
+{
+  "Version": 3,
+  "Scene": "spot_shadow",
+  "Physics": {"Gravity": [0, -9.81, 0], "GroundPlane": false, "GroundPlaneY": 0},
+  "Environment": {"Hdri": "", "Intensity": 1},
+  "Rendering": {
+    "BloomThreshold": 1,
+    "BloomSoftKnee": 0.5,
+    "BloomIntensity": 0.0,
+    "Exposure": 1,
+    "FogDensity": 0,
+    "FogColor": [0.55, 0.6, 0.68]
+  },
+  "Entities": [
+    {
+      "Tag": "Main Camera",
+      "Transform": {"Position": [0, 3.4, 6.5], "Rotation": [0, 0, 0], "Scale": [1, 1, 1]},
+      "Camera": {
+        "FOV": 50,
+        "NearPlane": 0.1,
+        "FarPlane": 100,
+        "Position": [0, 3.4, 6.5],
+        "Yaw": -90,
+        "Pitch": -24,
+        "IsPrimary": true,
+        "FlyControls": false
+      },
+      "HasRenderable": false
+    },
+    {
+      "Tag": "Spot",
+      "Transform": {"Position": [-1.0, 4.4, 1.4], "Rotation": [0, 0, 0], "Scale": [1, 1, 1]},
+      "Light": {
+        "Type": 2,
+        "Direction": [0.25, -1, -0.3],
+        "Color": [1, 0.92, 0.75],
+        "Ambient": [0.02, 0.02, 0.025],
+        "AmbientGround": [0.015, 0.015, 0.015],
+        "Intensity": 24,
+        "Range": 14,
+        "InnerAngle": 0.3,
+        "OuterAngle": 0.62,
+        "CastsShadow": true
+      },
+      "HasRenderable": false
+    },
+    {
+      "Tag": "Floor",
+      "Transform": {"Position": [0, 0, 0], "Rotation": [0, 0, 0], "Scale": [14, 1, 14]},
+      "Mesh": {"Primitive": "Plane", "Path": ""},
+      "Material": {
+        "Albedo": [0.62, 0.62, 0.64, 1],
+        "AlbedoTexture": "",
+        "NormalTexture": "",
+        "OrmTexture": "",
+        "OcclusionStrength": 1,
+        "Roughness": 0.7,
+        "Metallic": 0.0,
+        "AO": 1,
+        "Emissive": [0, 0, 0],
+        "EmissiveStrength": 0,
+        "Transparent": false,
+        "AlphaCutoff": 0
+      },
+      "Renderable": {"Visible": true, "CastsShadow": true},
+      "HasRenderable": true
+    },
+    {
+      "Tag": "Caster Cube",
+      "Transform": {"Position": [0, 0.6, 0], "Rotation": [0, 25, 0], "Scale": [1.2, 1.2, 1.2]},
+      "Mesh": {"Primitive": "Cube", "Path": ""},
+      "Material": {
+        "Albedo": [0.8, 0.35, 0.3, 1],
+        "AlbedoTexture": "",
+        "NormalTexture": "",
+        "OrmTexture": "",
+        "OcclusionStrength": 1,
+        "Roughness": 0.5,
+        "Metallic": 0.0,
+        "AO": 1,
+        "Emissive": [0, 0, 0],
+        "EmissiveStrength": 0,
+        "Transparent": false,
+        "AlphaCutoff": 0
+      },
+      "Renderable": {"Visible": true, "CastsShadow": true},
+      "HasRenderable": true
+    },
+    {
+      "Tag": "Decoy",
+      "Transform": {"Position": [5.2, 0.3, -3.5], "Rotation": [0, 0, 0], "Scale": [0.6, 0.6, 0.6]},
+      "Mesh": {"Primitive": "Cube", "Path": ""},
+      "Material": {
+        "Albedo": [0.3, 0.3, 0.32, 1],
+        "AlbedoTexture": "",
+        "NormalTexture": "",
+        "OrmTexture": "",
+        "OcclusionStrength": 1,
+        "Roughness": 0.7,
+        "Metallic": 0.0,
+        "AO": 1,
+        "Emissive": [0, 0, 0],
+        "EmissiveStrength": 0,
+        "Transparent": false,
+        "AlphaCutoff": 0
+      },
+      "Renderable": {"Visible": true, "CastsShadow": true},
+      "HasRenderable": true
+    },
+    {
+      "Tag": "Caster Pillar",
+      "Transform": {"Position": [1.9, 1.0, -0.8], "Rotation": [0, 0, 0], "Scale": [0.7, 2.0, 0.7]},
+      "Mesh": {"Primitive": "Cube", "Path": ""},
+      "Material": {
+        "Albedo": [0.3, 0.55, 0.85, 1],
+        "AlbedoTexture": "",
+        "NormalTexture": "",
+        "OrmTexture": "",
+        "OcclusionStrength": 1,
+        "Roughness": 0.4,
+        "Metallic": 0.0,
+        "AO": 1,
+        "Emissive": [0, 0, 0],
+        "EmissiveStrength": 0,
+        "Transparent": false,
+        "AlphaCutoff": 0
+      },
+      "Renderable": {"Visible": true, "CastsShadow": true},
+      "HasRenderable": true
+    },
+    {
+      "Tag": "Caster Sphere",
+      "Transform": {"Position": [-1.6, 0.6, 0.4], "Rotation": [0, 0, 0], "Scale": [1.2, 1.2, 1.2]},
+      "Mesh": {"Primitive": "Sphere", "Path": ""},
+      "Material": {
+        "Albedo": [0.9, 0.8, 0.3, 1],
+        "AlbedoTexture": "",
+        "NormalTexture": "",
+        "OrmTexture": "",
+        "OcclusionStrength": 1,
+        "Roughness": 0.4,
+        "Metallic": 0.0,
+        "AO": 1,
+        "Emissive": [0, 0, 0],
+        "EmissiveStrength": 0,
+        "Transparent": false,
+        "AlphaCutoff": 0
+      },
+      "Renderable": {"Visible": true, "CastsShadow": true},
+      "HasRenderable": true
+    }
+  ]
+}

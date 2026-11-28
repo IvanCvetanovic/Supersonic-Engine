@@ -49,6 +49,9 @@ tools/git-hooks/*  text eol=lf
 *.wav    binary
 *.ttf    binary
 *.glb    binary
+# A Radiance file is a text header and then raw bytes, which text=auto cannot tell from text when no byte is NUL: a Windows
+# checkout would turn the header's newlines into CRLF and the loader would refuse the file (tests/fixtures/env_flat.hdr).
+*.hdr    binary
 
 # SVG is XML, so it is text - but it is authored art, so keep it out of diffs
 # that are about code.

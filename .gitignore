@@ -31,3 +31,7 @@ cache/
 # root, for the nine that need the engine's assets - and normally delete again.
 # A suite that crashes leaves them behind; this keeps that out of `git status`.
 /test_*_tmp*
+
+# Byte-compiled Python (tools/fixtures.py is run, and sometimes compiled by a syntax check).
+__pycache__/
+*.pyc
