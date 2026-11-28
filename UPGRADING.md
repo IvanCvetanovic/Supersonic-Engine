@@ -92,7 +92,7 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
-### The shader build path: one job table, a compiler pin, a lock beside the blobs, `tools/shaders.sh`, and a `Shaders` target that writes only the pinned compiler's bytes into the source tree    9c3d157, dca37ee, 9d61d95    28 November 2026
+### The shader build path: one job table, a compiler pin, a lock beside the blobs, `tools/shaders.sh`, and a `Shaders` target that writes only the pinned compiler's bytes into the source tree    9c3d157, dca37ee, 9d61d95, 9639dce, ae6fce3    28 November 2026
 Level:      Build (additive: new files and commands, one CMake option, the job table moved out of `CMakeLists.txt`; and a changed default for a shader compiler that is not the pin, which takes
             effect only once `assets/shaders/shaders.lock` has rows, so not yet). Nothing a game draws, prints or hashes moves: no GLSL, no `.spv`, and no blob's modification time changed.
 Changed:    F3, the part the cloud can do. THE TABLE: the 18 shader jobs are `cmake/ShaderJobs.cmake` (`SUPERSONIC_SHADER_JOBS`, rows `source|output|arguments`); `CMakeLists.txt` includes it and
@@ -149,7 +149,7 @@ Verified:   Cloud only (GCC 13.3, Release, WERROR, lavapipe under Xvfb, JOBS=2, 
             (`docs/planning/2026-11-28-f3-local-handoff.md`, P8) was run in a throwaway clone with a lock written from `digests`: the first `plan --handoff` exits 0, after main moved it exits 1
             (stale handoff), and `status --strict` on the squashed main exits 1. Scratch against committed by picture (`tools/shader-equivalence.sh`, libshaderc 2023.8 through
             `tools/glslc_shim.py`): all 11 fixtures IDENTICAL, 0 pixels differ, the committed-blob md5s equal F13's recorded baseline for this device, the control (`shader.frag` with its colour
-            channels swapped) DIFFERENT (60.2 and 59.8 percent of pixels, up to 92/255), the differential IDENTICAL. `git status -- assets/shaders` empty after every build and run. THE REVIEW PASS (REVIEWFIX; three reviewers, every finding reproduced before it was fixed):
+            channels swapped) DIFFERENT (60.2 and 59.8 percent of pixels, up to 92/255), the differential IDENTICAL. `git status -- assets/shaders` empty after every build and run. THE REVIEW PASS (9639dce and ae6fce3; three reviewers, every finding reproduced before it was fixed):
             `shaders.sh scratch --out <the tree's own root>` with the stand-in as the compiler rewrote `vert.spv` in a copy of the tree (md5 07948df0... to 1a850aac...) and is now refused with
             exit 3, through `..` and through a symlink to the tree, to its `assets` or to its `assets/shaders` (each case marks a blob first, so an overwrite shows); `test_shaderlock` against a copy of
             the tree with a populated lock failed 7 checks and passes (284); run with `-DWORK` equal to the engine folder it emptied the folder, and now stops first; two mutants of `consistency` (row

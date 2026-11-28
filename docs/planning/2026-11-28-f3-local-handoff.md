@@ -12,7 +12,7 @@ needs the PC: "the pinned SDK, the first recorded run of the shader step on Wind
 `lane/b` in three commits, **`9c3d157`** (the table, the pin, the tool, the guard, `test_shaderlock`), **`dca37ee`** (`tools/check.sh`,
 the pre-push hook, CI, the scratch compiler and the paired-render script) and **`9d61d95`** (the docs, the ledger entry, the
 handoffs and the tracker row; no new tool or script code beyond two small fixes to `tools/ShaderTool.cmake` and `tools/shader_equivalence.py`,
-plus one comment in `src/platform/ExecutablePath.hpp`), and then a review pass over them, **REVIEWFIX**, which changes the tool,
+plus one comment in `src/platform/ExecutablePath.hpp`), and then a review pass over them, **`9639dce` and `ae6fce3`**, which changes the tool,
 the test and `tools/check.sh` (what it found and fixed is in the card's as-built note). Check out the tip of whatever branch carries them (the tool,
 the table and the scripts are as the review pass leaves them). Nothing has been pushed to `main`, no tag exists, no game has moved its pin, and no pull request
 is open. **No GLSL and no `.spv` changed in these commits**, and nothing here asks you to change one unless step P4 finds a blob
