@@ -69,9 +69,23 @@ add_engine_test(test_resourcesync)
 add_engine_test(test_layerstack)
 add_engine_test(test_determinism)
 add_engine_test(test_replay)
+# Time control (core/TimeControl.hpp, core/TickPacer.hpp): the accumulator behind the app's tick loop, held bit for bit
+# against the old loop, and the dial that paces it - scale, pause, hit-stop, the world hold - with the three rules that
+# keep a pacing request from ever changing what a tick does.
+add_engine_test(test_timecontrol)
 # Stable entity ids: the opt-in allocator, the scene file's Id and NextEntityId, the loader's
 # minting rule, and a spawn that reserves its id (core/EntityIds.hpp).
 add_engine_test(test_entityids)
+# Names and groups, and the order lookups answer in (core/EntityLookup.hpp, GroupsComponent): groups
+# sorted and unique through the codec, undo and a prefab; a live world and its restored copy answering
+# alike; a script's group change queued to the tick boundary. Writes scratch files (a scene and a prefab)
+# into its working directory, which is the build tree's tests directory: it reads no asset, so it is not
+# in the list below that runs from the repository root.
+add_engine_test(test_lookup)
+# The event queue (core/EventQueue.hpp): one tick later, a total delivery order, Emit only inside a
+# tick, bounded, cleared by a scene replacement, in the state hash, and through the script ABI. Reads
+# assets/scenes/SignalDemo.scene, so it runs from the repository root (below).
+add_engine_test(test_events)
 add_engine_test(test_camera)
 add_engine_test(test_codecextension)
 # A game component described once - codec and inspector from one list of fields (core/ComponentFields.hpp).
@@ -112,6 +126,10 @@ add_engine_test(test_gltf)
 add_engine_test(test_blending)
 add_engine_test(test_skeletal)
 add_engine_test(test_particles)
+# The engine's random numbers: SplitMix64 streams, the golden vectors tools/random_ref.py generates, the
+# service's seeds and its place in the state hash (the determinism suites carry the rest of the proof). Reads
+# assets/scenes/RandomWalk.scene, so it runs from the repository root (below).
+add_engine_test(test_random)
 add_engine_test(test_hotreload)
 # The library test_hotreload loads as "a plugin that cannot work": built here so it
 # exists on every platform and generator, and handed to the suite by its path. A
@@ -156,6 +174,25 @@ add_engine_test(test_speed)
 # against the repository root.
 set_tests_properties(test_speed PROPERTIES WORKING_DIRECTORY "${SUPERSONIC_SRC}")
 
+# NOT a suite: a host that runs the real SupersonicApp with a layer that pauses the game from OnUpdate and never
+# resumes it, so tools/verify-replay-stall.sh can show that a --frames replay a per-frame pause has stopped FAILS
+# instead of ending as "Replay reproduced X of N" with exit status 0. SupersonicApp needs a window and a device, so
+# no suite can run it; this is the smallest thing that does. Built with the suites, run by that script.
+add_executable(replay_stall_host replay_stall_host.cpp)
+target_link_libraries(replay_stall_host PRIVATE SupersonicCore)
+if (MSVC)
+    target_compile_options(replay_stall_host PRIVATE /W4)
+else()
+    target_compile_options(replay_stall_host PRIVATE -Wall -Wextra)
+endif()
+if (SUPERSONIC_WERROR)
+    if (MSVC)
+        target_compile_options(replay_stall_host PRIVATE /WX)
+    else()
+        target_compile_options(replay_stall_host PRIVATE -Werror)
+    endif()
+endif()
+
 # Suites that read real assets need the project root, because asset paths
 # resolve against the working directory.
 set_tests_properties(
@@ -166,6 +203,9 @@ set_tests_properties(
     test_convexhull # assets/models/monument.gltf, for the hull cache
     test_physics    # assets/scenes/MainScene.scene, to prove it has a floor
     test_scriptabi  # src/core/ScriptPluginApi.h, to prove its pins are not conditional
+    test_events     # assets/scenes/SignalDemo.scene, the scene tools/verify-replay.sh records
+    test_timecontrol # assets/scenes/TimeStutter.scene, the scene tools/verify-replay.sh records to show a stuttering run replays
+    test_random     # assets/scenes/RandomWalk.scene, the scene tools/check.sh replay records to show a script's draws replay
     test_packaging  # copies assets/, and now checks the .meta files come too
     test_materials  # reads assets/shaders/shader.frag, to check the UV slot
                     # packing agrees with the shader that unpacks it, and

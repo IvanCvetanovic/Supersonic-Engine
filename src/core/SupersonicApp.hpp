@@ -35,6 +35,7 @@
 #include "core/MaterialLibrary.hpp"
 #include "core/LaunchOptions.hpp"
 #include "core/SceneManager.hpp"
+#include "core/TickPacer.hpp"
 
 namespace Supersonic {
 
@@ -124,6 +125,16 @@ public:
     // reports failure only in its own log is one no CI job can act on - and
     // being runnable without a person watching is the whole point of a replay.
     bool ReplayDiverged() const;
+
+    // Whether a --replay run with --frames STOPPED ADVANCING, with recorded ticks left: the game
+    // was paused (or its time scale set to 0) from per-frame code and nothing resumed it. A tick cannot
+    // pause the game - the dial refuses that, because no tick runs while paused and a hidden replay
+    // has no live device to resume - but a layer's OnUpdate can ("the player died"), and the loop would
+    // then sit still and the run end as "Replay reproduced X of N" with exit status 0: a verification
+    // that passes without checking most of what it was asked to. After TickPacer::kReplayStallFrames
+    // such frames the run logs an error naming the tick, stops, and main() fails it. A watched replay
+    // (no --frames) is never failed: a person can resume it.
+    bool ReplayStalled() const;
 
     // How many PNGs --screenshot, --screenshot-ui and --screenshot-every
     // actually wrote. Read by main() against LaunchOptions::CapturesOwed,
@@ -261,8 +272,10 @@ private:
     bool m_running{false};
 
     // Physics runs on a fixed step fed by this accumulator, so a stalled frame
-    // cannot integrate a two-second delta in one go.
-    float m_physicsAccumulator{0.0f};
+    // cannot integrate a two-second delta in one go. The accumulator, the tick cap and the
+    // write-off of what the cap refuses live in TickPacer, so a suite can run the very
+    // arithmetic the loop runs.
+    TickPacer m_pacer;
 
     // Reused between frames so the fixed-step loop does not allocate per step.
     std::vector<PhysicsSystem::Contact> m_stepContacts;
@@ -287,6 +300,10 @@ private:
     // that matters is the one where the two runs stopped being the same.
     bool m_replayDiverged{false};
     uint64_t m_replayDivergedAtTick{0};
+
+    // A --frames replay that a per-frame pause stopped, and the tick it stopped at (ReplayStalled).
+    bool m_replayStalled{false};
+    uint64_t m_replayStalledAtTick{0};
 
     // writeScreenshot and writeUiScreenshot, each file that reached the disk.
     long long m_capturesWritten{0};

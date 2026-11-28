@@ -26,7 +26,9 @@
 #include "core/Input.hpp"
 #include "core/Log.hpp"
 #include "core/PhysicsSystem.hpp"
+#include "core/RandomService.hpp"
 #include "core/SceneSerializer.hpp"
+#include "core/StateHash.hpp"
 #include "core/ScriptEngine.hpp"
 #include "core/ScriptPluginApi.h"
 #include "core/ScriptRegistry.hpp"
@@ -36,6 +38,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <climits>
 #include <cstdint>
 #include <cstring>
 #include <fstream>
@@ -98,7 +101,7 @@ void probeScript(SupersonicScriptContext* ctx) {
     g_seen.entityId = ctx->entityId;
     g_seen.reserved0 = ctx->reserved0;
     g_seen.everyBlockPresent = ctx->input && ctx->physics && ctx->animation && ctx->ui && ctx->data &&
-                               ctx->world && ctx->log;
+                               ctx->world && ctx->log && ctx->lookup && ctx->events && ctx->timeControl && ctx->rng;
 }
 
 void moverScript(SupersonicScriptContext* ctx) { ctx->position[0] += 10.0f; }
@@ -197,7 +200,9 @@ void checkEverySlotIsWired(const char* name, const Block& block, const void* exp
 
 static void testEverySlotOfEveryBlockTheEngineBuildsIsWired() {
     entt::registry registry;
-    const ScriptEngine::Blocks blocks = ScriptEngine::MakeBlocks(registry);
+    // The random block draws through a binding (this world and the entity being updated), which is its opaque.
+    ScriptEngine::RandomBinding binding{&registry, entt::null};
+    const ScriptEngine::Blocks blocks = ScriptEngine::MakeBlocks(registry, &binding);
 
     // `opaque` is the registry for the blocks that read it, and nothing for input and the log,
     // which have no state to reach.
@@ -208,6 +213,14 @@ static void testEverySlotOfEveryBlockTheEngineBuildsIsWired() {
     checkEverySlotIsWired("data", blocks.data, &registry);
     checkEverySlotIsWired("world", blocks.world, &registry);
     checkEverySlotIsWired("log", blocks.log, nullptr);
+    // 14.1: the blocks S6 appended.
+    checkEverySlotIsWired("lookup", blocks.lookup, &registry);
+    checkEverySlotIsWired("events", blocks.events, &registry);
+    // 14.2: the time block S7 appended.
+    checkEverySlotIsWired("timeControl", blocks.timeControl, &registry);
+    // 14.3: the random block S8 appended. Its opaque is the binding, not the registry: the entity whose own stream
+    // a perEntity draw reads is part of what a block is built for.
+    checkEverySlotIsWired("rng", blocks.rng, &binding);
 
     // And the same blocks are what a script is handed.
     registerProbes();
@@ -215,7 +228,7 @@ static void testEverySlotOfEveryBlockTheEngineBuildsIsWired() {
     addScripted(world, "AbiProbe", glm::vec3(0.0f));
     g_seen = Seen{};
     ScriptEngine::Update(world, 1.0f / 60.0f);
-    CHECK_MSG(g_seen.everyBlockPresent, "a script is handed all seven blocks, none of them null");
+    CHECK_MSG(g_seen.everyBlockPresent, "a script is handed all eleven blocks, none of them null");
     forgetProbes();
 }
 
@@ -225,9 +238,12 @@ namespace {
 
 // How many pointer-sized slots each block has as of one minor. A minor that lands adds its row,
 // and a row may only ever be wider than the one before: blocks are append-only inside a major.
-struct SlotCounts { size_t input, physics, animation, ui, data, world, log; };
+struct SlotCounts { size_t input, physics, animation, ui, data, world, log, lookup, events, time, random; };
 constexpr SlotCounts kSlotsByMinor[] = {
-    /* 14.0 */ {8, 3, 3, 8, 4, 13, 2},
+    /* 14.0 */ {8, 3, 3, 8, 4, 13, 2, 0, 0, 0, 0},
+    /* 14.1 */ {8, 3, 3, 8, 4, 13, 2, 8, 5, 0, 0},   // S6: the lookup and events blocks, after the log block
+    /* 14.2 */ {8, 3, 3, 8, 4, 13, 2, 8, 5, 4, 0},   // S7: the time block, after the events block
+    /* 14.3 */ {8, 3, 3, 8, 4, 13, 2, 8, 5, 4, 5},   // S8: the random block, after the time block
 };
 
 std::string readFile(const char* path) {
@@ -291,7 +307,7 @@ std::vector<std::string> pinGuardProblems(std::string text) {
 
 static void testThePinsAreUnconditionalAndHoldForEveryMinor() {
     CHECK_EQ(SUPERSONIC_SCRIPT_API_VERSION, 14);
-    CHECK_EQ(SUPERSONIC_SCRIPT_API_MINOR, 0);
+    CHECK_EQ(SUPERSONIC_SCRIPT_API_MINOR, 3);
 
     constexpr size_t kPointer = sizeof(void*);
     constexpr size_t kRows = sizeof(kSlotsByMinor) / sizeof(kSlotsByMinor[0]);
@@ -305,7 +321,9 @@ static void testThePinsAreUnconditionalAndHoldForEveryMinor() {
         const SlotCounts& after = kSlotsByMinor[minor];
         CHECK_MSG(before.input <= after.input && before.physics <= after.physics &&
                       before.animation <= after.animation && before.ui <= after.ui &&
-                      before.data <= after.data && before.world <= after.world && before.log <= after.log,
+                      before.data <= after.data && before.world <= after.world && before.log <= after.log &&
+                      before.lookup <= after.lookup && before.events <= after.events && before.time <= after.time &&
+                      before.random <= after.random,
                   "a block shrank between minor " + std::to_string(minor - 1) + " and " + std::to_string(minor));
     }
 
@@ -318,6 +336,10 @@ static void testThePinsAreUnconditionalAndHoldForEveryMinor() {
     CHECK_EQ(sizeof(SupersonicScriptData), now.data * kPointer);
     CHECK_EQ(sizeof(SupersonicScriptWorld), now.world * kPointer);
     CHECK_EQ(sizeof(SupersonicScriptLog), now.log * kPointer);
+    CHECK_EQ(sizeof(SupersonicScriptLookup), now.lookup * kPointer);
+    CHECK_EQ(sizeof(SupersonicScriptEvents), now.events * kPointer);
+    CHECK_EQ(sizeof(SupersonicScriptTime), now.time * kPointer);
+    CHECK_EQ(sizeof(SupersonicScriptRandom), now.random * kPointer);
 
     // 14.0's last member of each block, frozen: these offsets never move, whatever is appended.
     CHECK_EQ(offsetof(SupersonicScriptInput, cursorMode), size_t{7} * kPointer);
@@ -331,6 +353,41 @@ static void testThePinsAreUnconditionalAndHoldForEveryMinor() {
     CHECK_EQ(offsetof(SupersonicScriptWorld, getWorldPosition), size_t{11} * kPointer);
     CHECK_EQ(offsetof(SupersonicScriptWorld, setPosition), size_t{12} * kPointer);
     CHECK_EQ(offsetof(SupersonicScriptLog, message), size_t{1} * kPointer);
+
+    // 14.1's, frozen the same way: the last member of each block the minor added, and every member of
+    // the event record (a plugin reads it by offset, and it is the same 40 bytes on every ABI).
+    CHECK_EQ(offsetof(SupersonicScriptLookup, findByName), size_t{1} * kPointer);
+    CHECK_EQ(offsetof(SupersonicScriptLookup, findAllByName), size_t{2} * kPointer);
+    CHECK_EQ(offsetof(SupersonicScriptLookup, getName), size_t{3} * kPointer);
+    CHECK_EQ(offsetof(SupersonicScriptLookup, isInGroup), size_t{4} * kPointer);
+    CHECK_EQ(offsetof(SupersonicScriptLookup, findInGroup), size_t{5} * kPointer);
+    CHECK_EQ(offsetof(SupersonicScriptLookup, addToGroup), size_t{6} * kPointer);
+    CHECK_EQ(offsetof(SupersonicScriptLookup, removeFromGroup), size_t{7} * kPointer);
+    CHECK_EQ(offsetof(SupersonicScriptEvents, nameId), size_t{1} * kPointer);
+    CHECK_EQ(offsetof(SupersonicScriptEvents, emit), size_t{2} * kPointer);
+    CHECK_EQ(offsetof(SupersonicScriptEvents, count), size_t{3} * kPointer);
+    CHECK_EQ(offsetof(SupersonicScriptEvents, at), size_t{4} * kPointer);
+    CHECK_EQ(sizeof(SupersonicEvent), size_t{40});
+    CHECK_EQ(offsetof(SupersonicEvent, kind), size_t{0});
+    CHECK_EQ(offsetof(SupersonicEvent, name), size_t{4});
+    CHECK_EQ(offsetof(SupersonicEvent, source), size_t{8});
+    CHECK_EQ(offsetof(SupersonicEvent, target), size_t{16});
+    CHECK_EQ(offsetof(SupersonicEvent, value), size_t{24});
+
+    // 14.2's: the time block S7 added, three requests and nothing else - no setPaused, no setWorldHeld, no
+    // getter, no unscaled time, by the card's rule that a script can only make requests that expire by
+    // themselves and cannot read pacing state. The size pin above is what keeps a fourth from arriving
+    // without this table moving.
+    CHECK_EQ(offsetof(SupersonicScriptTime, setTimeScale), size_t{1} * kPointer);
+    CHECK_EQ(offsetof(SupersonicScriptTime, requestHitStop), size_t{2} * kPointer);
+    CHECK_EQ(offsetof(SupersonicScriptTime, requestWorldHold), size_t{3} * kPointer);
+
+    // 14.3's: the random block S8 added. Four draws, each taking the stream's name and a perEntity flag, and no
+    // salt: a script that could pass one could pass a handle, which is the bug the engine derives the salt to avoid.
+    CHECK_EQ(offsetof(SupersonicScriptRandom, unit), size_t{1} * kPointer);
+    CHECK_EQ(offsetof(SupersonicScriptRandom, range), size_t{2} * kPointer);
+    CHECK_EQ(offsetof(SupersonicScriptRandom, intRange), size_t{3} * kPointer);
+    CHECK_EQ(offsetof(SupersonicScriptRandom, chance), size_t{4} * kPointer);
 
     // The host: the minor is appended after the 13 layout's last member, which is the pointer.
     CHECK_EQ(offsetof(SupersonicScriptHost, apiMinor), size_t{3} * kPointer);
@@ -353,6 +410,14 @@ static void testThePinsAreUnconditionalAndHoldForEveryMinor() {
     CHECK_EQ(offsetof(SupersonicScriptContext, data), size_t{56} + 4 * kPointer);
     CHECK_EQ(offsetof(SupersonicScriptContext, world), size_t{56} + 5 * kPointer);
     CHECK_EQ(offsetof(SupersonicScriptContext, log), size_t{56} + 6 * kPointer);
+    CHECK_EQ(offsetof(SupersonicScriptContext, lookup), size_t{56} + 7 * kPointer);
+    CHECK_EQ(offsetof(SupersonicScriptContext, events), size_t{56} + 8 * kPointer);
+    CHECK_EQ(offsetof(SupersonicScriptContext, timeControl), size_t{56} + 9 * kPointer);
+    CHECK_EQ(offsetof(SupersonicScriptContext, rng), size_t{56} + 10 * kPointer);
+    // 14.3 puts the context at 56 plus eleven pointers, rounded to its own alignment: 144 bytes on a 64-bit
+    // build (136 at 14.2), 100 rounded to 104 on a 32-bit one that aligns a 64-bit integer to 8.
+    CHECK_EQ(sizeof(SupersonicScriptContext), (size_t{56} + 11 * kPointer + alignof(SupersonicScriptContext) - 1) /
+                                                  alignof(SupersonicScriptContext) * alignof(SupersonicScriptContext));
     CHECK_EQ(sizeof(SupersonicEntity), size_t{8});
 
     // The pins in the header are real. At version 13 they sat inside `#if SUPERSONIC_SCRIPT_API_VERSION
@@ -410,7 +475,7 @@ static void testTheGuardAgainstConditionalPinsCatchesEverySpellingOfOne() {
     // A conditional on the version that does not wrap a pin is still refused: it may wrap whatever
     // the pins depend on.
     std::string elsewhere = header;
-    const size_t marker = elsewhere.find("#define SUPERSONIC_SCRIPT_API_MINOR 0");
+    const size_t marker = elsewhere.find("#define SUPERSONIC_SCRIPT_API_MINOR 3");
     CHECK(marker != std::string::npos);
     elsewhere.insert(marker, "#elif SUPERSONIC_SCRIPT_API_VERSION == 10\n#endif\n");
     CHECK(!pinGuardProblems(elsewhere).empty());
@@ -434,6 +499,29 @@ static void testThePluginGate() {
     CHECK(gate(14, 3, true).accepted);
     CHECK(gate(14, 0, true).accepted);
     CHECK(gate(14, 2, true).accepted);
+    // The case S6 creates: a plugin built against 14.0, before the lookup and events blocks, keeps
+    // loading in an engine of 14.1 (it reads a prefix of the context and never looks past it), and a
+    // plugin built against 14.1 is refused by an engine that is still 14.0.
+    CHECK_MSG(gate(14, 0, true, 14, 1).accepted, "a 14.0 plugin loads in a 14.1 engine");
+    const V needsLookup = gate(14, 1, true, 14, 0);
+    // And S7's: a plugin of 14.1 loads in an engine of 14.2, which only adds a pointer at the end of the context.
+    CHECK_MSG(gate(14, 1, true, 14, 2).accepted, "a 14.1 plugin loads in a 14.2 engine");
+    const V needsTime = gate(14, 2, true, 14, 1);
+    CHECK_MSG(!needsTime.accepted && needsTime.message.find("14.2") != std::string::npos &&
+                  needsTime.message.find("14.1") != std::string::npos,
+              "a 14.2 plugin is refused by a 14.1 engine, naming both: " + needsTime.message);
+    CHECK_MSG(!needsLookup.accepted && needsLookup.message.find("14.1") != std::string::npos &&
+                  needsLookup.message.find("14.0") != std::string::npos,
+              "a 14.1 plugin is refused by a 14.0 engine, naming both: " + needsLookup.message);
+
+    // And S8's: a plugin of 14.2 loads in an engine of 14.3, which only adds a pointer at the end of the context
+    // (it never looks past the time block), and a plugin of 14.3 is refused by an engine that is still 14.2 and has no
+    // rng to hand it.
+    CHECK_MSG(gate(14, 2, true, 14, 3).accepted, "a 14.2 plugin loads in a 14.3 engine");
+    const V needsRandom = gate(14, 3, true, 14, 2);
+    CHECK_MSG(!needsRandom.accepted && needsRandom.message.find("14.3") != std::string::npos &&
+                  needsRandom.message.find("14.2") != std::string::npos,
+              "a 14.3 plugin is refused by a 14.2 engine, naming both: " + needsRandom.message);
 
     // A newer minor may call a slot this engine does not have.
     const V newer = gate(14, 4, true);
@@ -1280,6 +1368,137 @@ static void testTheContextCarriesTheTokenAndTheLogReachesTheEnginesLog() {
     forgetProbes();
 }
 
+// --- the random block (14.3) --------------------------------------------------------------------------------
+
+namespace {
+
+// Three entities, written from a registry that numbers them, so a load gives them ids 1 to 3.
+std::string numberedScene() {
+    entt::registry authored;
+    EntityIds::Attach(authored);
+    for (int i = 0; i < 3; ++i) {
+        const entt::entity entity = authored.create();
+        authored.emplace<TransformComponent>(entity, glm::vec3(static_cast<float>(i), 0.0f, 0.0f));
+        EntityIds::Assign(authored, entity);
+    }
+    return SceneSerializer::SerializeToString(authored);
+}
+
+} // namespace
+
+static void testTheRandomBlockDrawsFromTheEnginesStreamsAndKeysTheEntityItself() {
+    entt::registry registry;
+    const entt::entity a = registry.create();
+    const entt::entity b = registry.create();
+    registry.emplace<TransformComponent>(a);
+    registry.emplace<TransformComponent>(b);
+    const SupersonicEntity tokenA = ScriptEngine::TokenOf(registry, a);   // numbers them: ids 1 and 2
+    const SupersonicEntity tokenB = ScriptEngine::TokenOf(registry, b);
+    CHECK_MSG(tokenA != 0 && tokenB != 0 && tokenA != tokenB, "the premise: both entities are numbered");
+
+    ScriptEngine::RandomBinding bindA{&registry, a};
+    ScriptEngine::RandomBinding bindB{&registry, b};
+    const ScriptEngine::Blocks blocksA = ScriptEngine::MakeBlocks(registry, &bindA);
+    const ScriptEngine::Blocks blocksB = ScriptEngine::MakeBlocks(registry, &bindB);
+    const SupersonicScriptRandom& rngA = blocksA.rng;
+    const SupersonicScriptRandom& rngB = blocksB.rng;
+
+    // What the engine's own service gives, in a world of its own, from the same seed (0).
+    RandomService expected;
+
+    // SHARED (perEntity 0): both scripts draw the ONE stream of that name, so their draws interleave in it.
+    CHECK_MSG(rngA.unit(rngA.opaque, "wind", 0) == expected.Stream("wind").Unit(), "the first shared draw is the stream's first");
+    CHECK_MSG(rngB.unit(rngB.opaque, "wind", 0) == expected.Stream("wind").Unit(), "another script's draw is the stream's second");
+    CHECK_MSG(rngA.unit(rngA.opaque, "wind", 0) == expected.Stream("wind").Unit(), "and the first script's next is the third");
+
+    // PER ENTITY: each script draws the stream of the entity being updated, keyed by the ENGINE from that
+    // entity's identity (its stable id), and the two are different streams.
+    const uint64_t saltA = RandomService::EntitySalt(registry, a);
+    const uint64_t saltB = RandomService::EntitySalt(registry, b);
+    CHECK_MSG(saltA != saltB && saltA != 0 && saltB != 0, "two entities have two salts");
+    const float ownA = rngA.unit(rngA.opaque, "jitter", 1);
+    const float ownB = rngB.unit(rngB.opaque, "jitter", 1);
+    CHECK_MSG(ownA == expected.Stream("jitter", saltA).Unit(), "perEntity draws the calling entity's own stream");
+    CHECK_MSG(ownB == expected.Stream("jitter", saltB).Unit(), "and another entity draws its own");
+    CHECK_MSG(ownA != ownB, "which are not the same numbers");
+    CHECK_MSG(rngA.unit(rngA.opaque, "jitter", 1) == expected.Stream("jitter", saltA).Unit(),
+              "an entity's own stream continues, whatever the other entity drew meanwhile");
+    // The shared stream and the entity's own stream of the SAME name are two streams.
+    CHECK_MSG(rngA.unit(rngA.opaque, "jitter", 0) == expected.Stream("jitter").Unit(), "the shared stream of that name is another");
+    CHECK_MSG(RandomService::Get(registry).StreamCount() == 4, "wind, jitter shared, and two entities' own jitter");
+
+    // The other three draws, through the same streams: the same numbers the stream's own calls give.
+    RandomService mirror;
+    CHECK_MSG(rngA.range(rngA.opaque, "r", 1, 2.0f, 6.0f) == mirror.Stream("r", saltA).Range(2.0f, 6.0f), "range");
+    CHECK_MSG(rngA.range(rngA.opaque, "r", 1, 6.0f, 2.0f) == mirror.Stream("r", saltA).Range(6.0f, 2.0f), "range, the bounds the other way");
+    CHECK_MSG(rngA.intRange(rngA.opaque, "i", 0, -5, 5) == mirror.Stream("i").IntRange(-5, 5), "intRange");
+    CHECK_MSG(rngA.intRange(rngA.opaque, "i", 0, INT_MIN, INT_MAX) == mirror.Stream("i").IntRange(INT_MIN, INT_MAX), "intRange over all of int");
+    CHECK_MSG(rngB.chance(rngB.opaque, "c", 1, 0.5f) == (mirror.Stream("c", saltB).Chance(0.5f) ? 1 : 0), "chance");
+
+    // An empty range is not a draw, through the ABI too (the stream's state is what a hash sees).
+    const uint64_t before = RandomService::Get(registry).Stream("e", saltA).State();
+    CHECK_EQ(rngA.intRange(rngA.opaque, "e", 1, 7, 7), 7);
+    CHECK_EQ(rngA.range(rngA.opaque, "e", 1, 3.0f, 3.0f), 3.0f);
+    CHECK_MSG(RandomService::Get(registry).Stream("e", saltA).State() == before, "lo == hi draws nothing");
+    // Chance always draws one, whatever p is.
+    CHECK_EQ(rngA.chance(rngA.opaque, "e", 1, 0.0f), 0);
+    CHECK_EQ(rngA.chance(rngA.opaque, "e", 1, 1.0f), 1);
+    RandomStream twoDraws(before);
+    twoDraws.NextU64();
+    twoDraws.NextU64();
+    CHECK_MSG(RandomService::Get(registry).Stream("e", saltA).State() == twoDraws.State(), "a chance always takes exactly one draw");
+
+    // A null name is the empty name, and does not crash.
+    CHECK_MSG(rngA.unit(rngA.opaque, nullptr, 0) == expected.Stream("").Unit(), "a null name is the empty name");
+
+    // The service is in the registry's hash once drawn from, by the engine's own term.
+    const uint64_t withStreams = StateHash::Compute(registry);
+    RandomService::Get(registry).ResetStreams();
+    CHECK_MSG(StateHash::Compute(registry) != withStreams, "the streams a script drew are in the state hash");
+
+    // A block made with no binding has no world to draw in: it answers 0 and invents no service anywhere.
+    entt::registry bare;
+    const ScriptEngine::Blocks unbound = ScriptEngine::MakeBlocks(bare);
+    CHECK_MSG(unbound.rng.opaque == nullptr, "no binding, no opaque");
+    CHECK_EQ(unbound.rng.unit(unbound.rng.opaque, "x", 1), 0.0f);
+    CHECK_EQ(unbound.rng.range(unbound.rng.opaque, "x", 1, 4.0f, 9.0f), 4.0f);
+    CHECK_EQ(unbound.rng.intRange(unbound.rng.opaque, "x", 0, 3, 8), 3);
+    CHECK_EQ(unbound.rng.chance(unbound.rng.opaque, "x", 0, 1.0f), 0);
+    CHECK_MSG(RandomService::Find(bare) == nullptr, "and no RandomService was made");
+}
+
+static void testAPerEntityDrawIsKeyedByTheEntitysIdentityAndNotByTheTokenOrTheHandle() {
+    // The mistake the engine derives the salt to make impossible. ctx->entityId is a token: the entity's id AND
+    // the scene's generation, and the entity's handle carries a version, and both change with every scene load.
+    // A salt taken from either would make a script's random numbers a function of how many scenes the process had
+    // loaded. Registry A loads a scene once; registry B loads it three times, so both the generation and every
+    // handle's version differ; the entity with the same id must draw the same numbers.
+    const std::string text = numberedScene();
+    entt::registry a;
+    entt::registry b;
+    CHECK_MSG(SceneSerializer::DeserializeFromString(a, text).ok, "A loads");
+    for (int i = 0; i < 3; ++i) CHECK_MSG(SceneSerializer::DeserializeFromString(b, text).ok, "B loads");
+
+    const entt::entity inA = EntityIds::Find(a, 1);
+    const entt::entity inB = EntityIds::Find(b, 1);
+    CHECK_MSG(inA != entt::null && inB != entt::null, "the entity with id 1 is in both");
+    const SupersonicEntity tokenA = ScriptEngine::TokenOf(a, inA);
+    const SupersonicEntity tokenB = ScriptEngine::TokenOf(b, inB);
+    CHECK_MSG(tokenA != tokenB, "the premise: the tokens differ between the two registries (the scene generation)");
+    CHECK_MSG(inA != inB, "and so do the handles (a version)");
+
+    ScriptEngine::RandomBinding bindA{&a, inA};
+    ScriptEngine::RandomBinding bindB{&b, inB};
+    const ScriptEngine::Blocks blocksA = ScriptEngine::MakeBlocks(a, &bindA);
+    const ScriptEngine::Blocks blocksB = ScriptEngine::MakeBlocks(b, &bindB);
+    bool same = true;
+    for (int i = 0; i < 16; ++i) {
+        same = same && blocksA.rng.unit(blocksA.rng.opaque, "jitter", 1) == blocksB.rng.unit(blocksB.rng.opaque, "jitter", 1);
+    }
+    CHECK_MSG(same, "the same entity draws the same numbers in both, whatever the token and the handle");
+    CHECK_MSG(StateHash::Compute(a) == StateHash::Compute(b), "and the two worlds hash the same");
+}
+
 static void runTests() {
     testEverySlotOfEveryBlockTheEngineBuildsIsWired();
     testThePinsAreUnconditionalAndHoldForEveryMinor();
@@ -1298,6 +1517,8 @@ static void runTests() {
     testWasSubmittedThroughTheAbiIsTheTicksAndNotTheFrames();
     testEveryEntityTakingSlotResolvesItsTokenAndRefusesOneThatNamesNothing();
     testTheContextCarriesTheTokenAndTheLogReachesTheEnginesLog();
+    testTheRandomBlockDrawsFromTheEnginesStreamsAndKeysTheEntityItself();
+    testAPerEntityDrawIsKeyedByTheEntitysIdentityAndNotByTheTokenOrTheHandle();
 }
 
 TEST_MAIN("test_scriptabi", 150)

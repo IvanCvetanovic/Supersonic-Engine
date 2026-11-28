@@ -6,6 +6,7 @@
 #include <array>
 #include <cstdint>
 #include <string>
+#include <string_view>
 #include <vector>
 
 // HierarchyComponent stores an entt::entity, so the handle type is needed here.
@@ -1180,8 +1181,67 @@ struct RenderableComponent {
     int32_t sortKey{0};
 };
 
+// The entity's NAME, and the only one it has: a display string the hierarchy panel draws and a
+// game finds an entity by (EntityLookup::FindByName). Not unique, and not in the state hash: it is
+// authored data, so a game that renames at run time and looks up by name registers a
+// StateHash contributor for it (core/StateHash.hpp says so).
 struct TagComponent {
     std::string tag;
+};
+
+// The groups an entity belongs to: short names a game uses to say "every enemy" or "the doors"
+// (EntityLookup::FindInGroup, the script ABI's lookup block). Authored data - it is in the scene
+// file, a prefab, an editor duplicate and every undo step - and STATE, too: a script reads it on
+// the next tick, so it is in the state hash (core/StateHash.cpp).
+//
+// THE INVARIANT: `names` is sorted ascending by byte order, has no repeats and no empty name.
+// Every mutator here keeps it, the codec's writer writes it and its reader restores it (a scene
+// edited by hand, or merged, can carry 'b', 'a', 'b'), and the hash fold and the lookup rely on it,
+// so insertion order is never state. A game that edits `names` directly calls normalise() after.
+// An entity with no groups has no GroupsComponent at all (the last remove takes it away), so "no
+// groups" has one spelling in a file and in the hash.
+struct GroupsComponent {
+    std::vector<std::string> names;
+
+    // Sorts, drops repeats and drops empty names.
+    void normalise() {
+        names.erase(std::remove_if(names.begin(), names.end(),
+                                   [](const std::string& name) { return name.empty(); }),
+                    names.end());
+        std::sort(names.begin(), names.end());
+        names.erase(std::unique(names.begin(), names.end()), names.end());
+    }
+
+    // A scan, not a binary search: an entity has a handful of groups, and a lookup that stays right
+    // for a component a game filled in directly and did not normalise is worth more than the
+    // comparisons it saves.
+    bool has(std::string_view name) const {
+        return std::any_of(names.begin(), names.end(),
+                           [name](const std::string& entry) { return std::string_view(entry) == name; });
+    }
+
+    // True when the name was not there and now is. The empty name is no group.
+    bool add(std::string_view name) {
+        if (name.empty()) return false;
+        const auto at = std::lower_bound(names.begin(), names.end(), name,
+                                         [](const std::string& entry, std::string_view wanted) {
+                                             return std::string_view(entry) < wanted;
+                                         });
+        if (at != names.end() && std::string_view(*at) == name) return false;
+        names.insert(at, std::string(name));
+        return true;
+    }
+
+    // True when the name was there and is gone.
+    bool remove(std::string_view name) {
+        const auto at = std::lower_bound(names.begin(), names.end(), name,
+                                         [](const std::string& entry, std::string_view wanted) {
+                                             return std::string_view(entry) < wanted;
+                                         });
+        if (at == names.end() || std::string_view(*at) != name) return false;
+        names.erase(at);
+        return true;
+    }
 };
 
 // A stable identity for an entity: a number that names it across a save, a rollback and
@@ -1915,6 +1975,14 @@ struct ParticleEmitterComponent {
     // maxParticles/emitRate were never read at all.
     std::vector<Particle> particles;
     float emitAccumulator{0.0f};
+
+    // How many particles this emitter has SPAWNED since its scene was loaded (a scene load builds a fresh
+    // component, so it restarts at 0 with every Play, every Stop and every level). The k-th spawn's initial
+    // velocity is a stateless draw keyed by the root seed, this emitter's identity and k
+    // (ParticleSystem::InitialVelocity), which is why it depends on nothing the frame rate, another emitter or
+    // the standard library does. Runtime only, like emitAccumulator: not persisted, not in the hash, no codec
+    // or undo entry.
+    uint64_t spawnCount{0};
 };
 
 // A grid of atlas cells, drawn as ONE mesh.

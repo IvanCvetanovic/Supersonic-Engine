@@ -1,6 +1,7 @@
 #include "core/ContactTracker.hpp"
 
 #include <algorithm>
+#include <iterator>
 
 namespace Supersonic {
 
@@ -78,6 +79,19 @@ void ContactTracker::Update(const std::vector<PhysicsSystem::Contact>& contacts)
     }
 
     m_previous = m_current;
+}
+
+void ContactTracker::HoldTick() {
+    for (auto it = m_events.begin(); it != m_events.end();) {
+        auto& events = it->second;
+        // The Exits were delivered by the tick that reported them; the pair is gone and nothing says so again.
+        events.erase(std::remove_if(events.begin(), events.end(),
+                                    [](const Event& event) { return event.phase == Phase::Exit; }),
+                     events.end());
+        // An Enter was delivered by the tick that reported it; the pair is still touching, which is a Stay.
+        for (Event& event : events) event.phase = Phase::Stay;
+        it = events.empty() ? m_events.erase(it) : std::next(it);
+    }
 }
 
 const std::vector<ContactTracker::Event>* ContactTracker::For(entt::entity entity) const {

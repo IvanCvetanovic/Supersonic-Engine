@@ -1,8 +1,13 @@
 #include "core/StateHash.hpp"
 #include "core/Components.hpp"
 #include "core/EntityIds.hpp"
+#include "core/EventQueue.hpp"
 #include "core/PhysicsSettings.hpp"
+#include "core/RandomService.hpp"
+#include "core/SimulationClock.hpp"
+#include "core/TimeControl.hpp"
 
+#include <algorithm>
 #include <cstring>
 #include <vector>
 
@@ -66,6 +71,54 @@ uint64_t seedFor(const entt::registry& registry, entt::entity entity) {
     }
     const auto index = static_cast<uint32_t>(entt::to_entity(entity));
     return mix(kSeed, &index, sizeof(index));
+}
+
+// Ahead of an entity's group names and of the pending-event fold, so neither can be confused with
+// another term that happens to be the same bytes ("GROUPS" and "EVENTS" in ASCII).
+constexpr uint64_t kGroupsDomain = 0x47524f555053ull;
+constexpr uint64_t kEventsDomain = 0x4556454e5453ull;
+constexpr uint64_t kWorldHoldDomain = 0x484f4c44574c44ull;   // "HOLDWLD"
+constexpr uint64_t kRandomDomain = 0x52414e444f4dull;         // "RANDOM"
+
+// The entity's group names folded as the names SORTED AND UNIQUE, whatever order the component holds
+// them in. GroupsComponent keeps that invariant in every mutator and the codec's reader restores it,
+// but a game can write `names` directly, and insertion order is not state: so a component that does
+// not hold the invariant is folded as its normalised copy and not as it stands. Each name goes in
+// with its length, so ("ab", "c") and ("a", "bc") are two different states.
+uint64_t mixGroups(uint64_t hash, const GroupsComponent& groups) {
+    const std::vector<std::string>* names = &groups.names;
+    GroupsComponent canonical;
+    const bool tidy = std::is_sorted(names->begin(), names->end()) &&
+                      std::adjacent_find(names->begin(), names->end()) == names->end() &&
+                      std::none_of(names->begin(), names->end(), [](const std::string& n) { return n.empty(); });
+    if (!tidy) {
+        canonical.names = groups.names;
+        canonical.normalise();
+        names = &canonical.names;
+    }
+    if (names->empty()) return hash;
+
+    hash = mix(hash, &kGroupsDomain, sizeof(kGroupsDomain));
+    const uint64_t count = names->size();
+    hash = mix(hash, &count, sizeof(count));
+    for (const std::string& name : *names) {
+        const uint64_t length = name.size();
+        hash = mix(hash, &length, sizeof(length));
+        hash = mix(hash, name.data(), name.size());
+    }
+    return hash;
+}
+
+// One pending event as a single value, folded field by field (the record has no padding, and a
+// field-by-field fold does not depend on that). Floats by their bits, as everywhere in this file.
+uint64_t mixEvent(const EventQueue::Event& event) {
+    uint64_t hash = mix(kSeed, &kEventsDomain, sizeof(kEventsDomain));
+    hash = mix(hash, &event.kind, sizeof(event.kind));
+    hash = mix(hash, &event.name, sizeof(event.name));
+    hash = mix(hash, &event.source, sizeof(event.source));
+    hash = mix(hash, &event.target, sizeof(event.target));
+    for (const float component : event.value) hash = mixFloat(hash, component);
+    return hash;
 }
 
 struct Contributor {
@@ -317,6 +370,17 @@ uint64_t Compute(const entt::registry& registry) {
             }
         }
 
+        // WHICH GROUPS THE ENTITY IS IN, after every other term of its own. Authored, like a
+        // tilemap's cells, and state all the same: a script reads a group on the next tick (the
+        // lookup block), and the next tick's behaviour is exactly what this number is for. Folded
+        // only when there is a group, so an entity without one - every entity of every scene that
+        // existed before groups - contributes what it always did. TagComponent is NOT here and stays
+        // out: the name is authored display data, and hashing it would report a rename as a
+        // divergence; a game that renames at run time and looks up by name registers a contributor.
+        if (const auto* groups = registry.try_get<const GroupsComponent>(entity)) {
+            hash = mixGroups(hash, *groups);
+        }
+
         // Addition, so the order entities are visited in cannot change the
         // answer. EnTT iterates in an order that depends on how components
         // were added and removed rather than on the state, and folding the
@@ -369,6 +433,70 @@ uint64_t Compute(const entt::registry& registry) {
                 (physics->stableContactOrder ? 1u : 0u) | (physics->sortedContactExits ? 2u : 0u));
             hash = mix(hash, &switches, 1);
         }
+    }
+
+    // THE WORLD HOLD (core/TimeControl.hpp), which is the one piece of the pacing dial that is state: it
+    // decides what a tick does (the engine's physics, flipbooks, scripts and contact events skip), a tick
+    // writes it and a later tick reads it. Scale, pause, hit-stop and the deltas the pacer publishes are NOT:
+    // two valid runs of one recording differ in them (a hit-stop lasts a different number of frames at 60 and
+    // at 144 Hz) and hashing them would call that a divergence. What is folded is the indefinite hold, the
+    // counted hold's remaining ticks, and how many ticks the world has been held in all (SimulationClock::
+    // heldTicks, which is what a script's elapsed time is derived from). ONLY when any of the three is
+    // non-zero, so a run that never holds hashes byte for byte as it did before the dial existed. After the
+    // PhysicsSettings above and before the events and the game's contributors below: the shared fold order.
+    {
+        const TimeControl* dial = TimeControl::Find(registry);
+        const SimulationClock* clock = registry.ctx().find<const SimulationClock>();
+        const unsigned char worldHeld = (dial != nullptr && dial->worldHeld) ? 1u : 0u;
+        const uint32_t holdRemaining = dial != nullptr ? dial->holdTicksRemaining : 0u;
+        const uint64_t heldTicks = clock != nullptr ? clock->heldTicks : 0u;
+        if (worldHeld != 0 || holdRemaining != 0 || heldTicks != 0) {
+            hash = mix(hash, &kWorldHoldDomain, sizeof(kWorldHoldDomain));
+            hash = mix(hash, &worldHeld, 1);
+            hash = mix(hash, &holdRemaining, sizeof(holdRemaining));
+            hash = mix(hash, &heldTicks, sizeof(heldTicks));
+        }
+    }
+
+    // THE EVENTS WAITING TO BE DELIVERED. The checkpoint hash is taken at the top of a tick, before
+    // the tick moves what was emitted in the last one into the list scripts and layers read, so
+    // what is pending is what the next tick will react to: a tick wrote it and a later tick reads
+    // it, which is the rule at the top of the header. Folded COMMUTATIVELY, one mixed value per
+    // event added into a sum and the count beside it, the way entities are above, so the order
+    // events were emitted in is not state (and the delivery order does not depend on it either:
+    // EventQueue sorts by a total key). Only when something is pending, so a game that never
+    // emits hashes as it did. SCENE_LOADED is derived from the scene generation, is never pending
+    // and adds nothing; the ids in an event are raw stable ids and never tokens, which carry the
+    // scene generation and would make the hash a function of how many scenes the process loaded.
+    if (const auto& pending = EventQueue::Pending(registry); !pending.empty()) {
+        uint64_t eventTotal = 0;
+        for (const EventQueue::Event& event : pending) eventTotal += mixEvent(event);
+        const uint64_t eventCount = pending.size();
+        hash = mix(hash, &kEventsDomain, sizeof(kEventsDomain));
+        hash = mix(hash, &eventTotal, sizeof(eventTotal));
+        hash = mix(hash, &eventCount, sizeof(eventCount));
+    }
+
+    // THE RANDOM STREAMS (core/RandomService.hpp): the root seed, how many streams there are and one mixed
+    // (key, state) per stream ADDED, so the order they were created in is not state (the argument the entity
+    // walk makes about the registry's view order). A tick writes a stream's state and a later tick reads it,
+    // which is the rule at the top of the header, and it is why a script that draws in a different order than in
+    // the recording changes the hash at the next checkpoint and does not silently diverge.
+    //
+    // ONLY once a stream exists, the guard every term after the entity walk follows and the rule at the foot of
+    // this function states: a registry with no service, or a service nobody has drawn from (an app that merely
+    // pinned a seed), hashes byte for byte as it did before the service existed, so no kCanonical, recording or
+    // golden moves. The terms are independent and guarded separately, so landing one without another changes
+    // nothing for the other. The fold order, shared by every card that adds one: the entity walk, the id
+    // counter, PhysicsSettings, the world hold, the pending events, THIS, then the game's contributors. The
+    // claimed and pinned flags stay out on purpose (they say how the seed arrived, not what a tick will draw), and
+    // so do the engine's particles, which are per-frame and cosmetic and draw from a stateless keyed hash that
+    // never creates a service (core/ParticleSystem.hpp).
+    if (const auto* random = registry.ctx().find<const RandomService>(); random != nullptr && random->StreamCount() != 0) {
+        Mixer folded(mix(kSeed, &kRandomDomain, sizeof(kRandomDomain)));
+        random->FoldInto(folded);
+        const uint64_t value = folded.Value();
+        hash = mix(hash, &value, sizeof(value));
     }
 
     // WHAT THE GAME SAYS ITS STATE IS, for the games whose state is not in the

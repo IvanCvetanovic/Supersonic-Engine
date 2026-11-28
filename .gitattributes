@@ -27,6 +27,12 @@
 *.cmake  text
 CMakeLists.txt text
 
+# Scenes are written by SceneSerializer, which emits LF and nothing else, and two suites compare a scene on disk
+# with what it writes byte for byte (tests/test_events.cpp, tests/test_timecontrol.cpp). Under `text=auto` a Windows
+# checkout whose git converts to CRLF would give those a file that differs in every line, and the editor's next
+# save would show every line of the scene as changed.
+*.scene  text eol=lf
+
 # Windows-only scripts, which cmd.exe requires to have CRLF.
 *.bat    text eol=crlf
 *.cmd    text eol=crlf

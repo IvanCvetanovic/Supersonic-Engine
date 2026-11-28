@@ -6,6 +6,7 @@
 #include "TestHarness.hpp"
 #include <cstdio>
 #include "core/Components.hpp"
+#include "core/EntityIds.hpp"
 #include <sstream>
 #include "core/Json.hpp"
 #include "core/ComponentCodec.hpp"
@@ -14,9 +15,14 @@
 #include "core/ScriptRegistry.hpp"
 #include "core/ScriptEngine.hpp"
 #include "core/SceneManager.hpp"
+#include "core/TimeControl.hpp"
+#include "core/RandomService.hpp"
+#include "core/StateHash.hpp"
 
 #include <algorithm>
+#include <limits>
 #include <string>
+#include <vector>
 
 using namespace Supersonic;
 
@@ -45,6 +51,17 @@ void sceneSwitcher(SupersonicScriptContext* ctx) {
     if (ctx->world && ctx->world->loadScene) {
         ctx->world->loadScene(ctx->world->opaque, path);
     }
+}
+
+// What a script that paces time asks for, per the three calls the time block has. The values are the test's.
+float g_timeScaleAsked = 1.0f;
+float g_hitStopAsked = 0.0f;
+int g_holdAsked = 0;
+void timeRequester(SupersonicScriptContext* ctx) {
+    const SupersonicScriptTime* block = ctx->timeControl;
+    block->setTimeScale(block->opaque, g_timeScaleAsked);
+    block->requestHitStop(block->opaque, g_hitStopAsked);
+    block->requestWorldHold(block->opaque, g_holdAsked);
 }
 
 bool contains(const std::vector<std::string>& names, const std::string& needle) {
@@ -186,7 +203,7 @@ static void testApiVersionIsPinned() {
     // went onto the tick (the mouse delta and a text field's submit). From here the version is a
     // major and a minor: appends are minors, and test_scriptabi holds the pins for each.
     CHECK_EQ(SUPERSONIC_SCRIPT_API_VERSION, 14);
-    CHECK_EQ(SUPERSONIC_SCRIPT_API_MINOR, 0);
+    CHECK_EQ(SUPERSONIC_SCRIPT_API_MINOR, 3);   // 14.3: S8's random block, after S7's time block (14.2) and S6's lookup and events (14.1)
 
     // The world block grew, so its size is pinned here too. This is the struct
     // most likely to be widened next, and a plugin whose copy is shorter than
@@ -194,6 +211,12 @@ static void testApiVersionIsPinned() {
     // Nine slots through 13; 14.0 appended entityValid, getPosition, getWorldPosition and
     // setPosition.
     CHECK_EQ(sizeof(SupersonicScriptWorld), 13 * sizeof(void*));
+
+    // The time block (14.2): three requests and the opaque, nothing a script could read pacing state from.
+    CHECK_EQ(sizeof(SupersonicScriptTime), 4 * sizeof(void*));
+
+    // The random block (14.3): four draws and the opaque, and no slot that takes a salt or a handle.
+    CHECK_EQ(sizeof(SupersonicScriptRandom), 5 * sizeof(void*));
 
     // And the input and UI blocks, for the same reason and now for the same
     // history.
@@ -374,6 +397,153 @@ static void testAScriptCanAskForAnotherScene() {
     ScriptRegistry::Get().UnregisterPluginScripts();
 }
 
+// A script's three requests on the game's pacing dial (core/TimeControl.hpp), through the real ABI block and the
+// real dial, under the card's rule: a script can only make requests that expire by themselves. So the scale is
+// held to [1/16, 16] (never 0: nothing in a tick could undo it), a hit-stop is real seconds and the longer wins,
+// and a hold is a count of ticks the engine pays down, accepted only inside a tick - which the pacer marks in
+// the app, and this test marks by hand.
+static void testAScriptSetsTheTimeScaleAndRequestsAHitStopAndAHold() {
+    ScriptRegistry::Get().Register("TimeRequester", timeRequester, ScriptRegistry::Origin::Plugin);
+
+    entt::registry registry;
+    const auto entity = registry.create();
+    registry.emplace<TransformComponent>(entity);
+    auto& script = registry.emplace<ScriptComponent>(entity);
+    script.scriptName = "TimeRequester";
+    script.isEnabled = true;
+    TimeControl& dial = TimeControl::Get(registry);
+    dial.inTick = true;
+
+    const auto run = [&](float scale, float hitStop, int hold) {
+        g_timeScaleAsked = scale;
+        g_hitStopAsked = hitStop;
+        g_holdAsked = hold;
+        ScriptEngine::Update(registry, 1.0f / 60.0f);
+    };
+
+    run(0.5f, 0.1f, 3);
+    CHECK_NEAR(dial.scale, 0.5f);
+    CHECK_NEAR(dial.hitStopRemaining, 0.1f);
+    CHECK_EQ(dial.holdTicksRemaining, uint32_t{3});
+    CHECK_MSG(!dial.paused && !dial.worldHeld, "and a script has no way to pause or to hold indefinitely");
+
+    // The scale: never 0 from a script, never past the top, and what is not a number or is negative is not a
+    // request. The floor holds outside a tick too: a driver that runs scripts and does not mark the tick (the
+    // pacer does) must not be able to stop time through a script.
+    run(0.0f, 0.0f, 0);
+    CHECK_NEAR(dial.scale, TimeControl::kMinTickScale);
+    dial.inTick = false;
+    run(1.0f, 0.0f, 0);
+    run(0.0f, 0.0f, 0);
+    CHECK_NEAR(dial.scale, TimeControl::kMinTickScale);
+    run(0.01f, 0.0f, 0);
+    CHECK_NEAR(dial.scale, TimeControl::kMinTickScale);
+    dial.inTick = true;
+    run(1000.0f, 0.0f, 0);
+    CHECK_NEAR(dial.scale, TimeControl::kMaxScale);
+    run(2.0f, 0.0f, 0);
+    run(std::numeric_limits<float>::quiet_NaN(), 0.0f, 0);
+    CHECK_NEAR(dial.scale, 2.0f);
+    run(-1.0f, 0.0f, 0);
+    CHECK_NEAR(dial.scale, 2.0f);
+    run(1.0f, 0.0f, 0);
+
+    // The hit-stop: the longer wins, and a request that is not a positive number is nothing; the top is 10 s.
+    run(1.0f, 0.05f, 0);
+    CHECK_NEAR(dial.hitStopRemaining, 0.1f);
+    run(1.0f, 0.2f, 0);
+    CHECK_NEAR(dial.hitStopRemaining, 0.2f);
+    run(1.0f, std::numeric_limits<float>::quiet_NaN(), 0);
+    run(1.0f, -3.0f, 0);
+    CHECK_NEAR(dial.hitStopRemaining, 0.2f);
+    run(1.0f, 500.0f, 0);
+    CHECK_NEAR(dial.hitStopRemaining, TimeControl::kMaxHitStopSeconds);
+
+    // The hold: the larger count wins, none or a negative is nothing, and the top is an hour at 60 Hz.
+    run(1.0f, 0.0f, 2);
+    CHECK_EQ(dial.holdTicksRemaining, uint32_t{3});
+    run(1.0f, 0.0f, -5);
+    CHECK_EQ(dial.holdTicksRemaining, uint32_t{3});
+    run(1.0f, 0.0f, 1000000);
+    CHECK_EQ(dial.holdTicksRemaining, TimeControl::kMaxHoldTicks);
+    CHECK_EQ(dial.refusedRequests, uint32_t{0});
+
+    // A hold is refused outside a tick, and counted, even from a script: a driver that runs scripts and does
+    // not mark the tick (the pacer does) gets the refusal and not a hold.
+    dial.holdTicksRemaining = 0;
+    dial.inTick = false;
+    run(1.0f, 0.0f, 5);
+    CHECK_EQ(dial.holdTicksRemaining, uint32_t{0});
+    CHECK_EQ(dial.refusedRequests, uint32_t{1});
+
+    ScriptRegistry::Get().UnregisterPluginScripts();
+}
+
+// What a script that draws numbers saw, and drew from where: the draws a script makes through the block's four calls.
+std::vector<float> g_jitterSeen;
+std::vector<float> g_windSeen;
+int g_dieSeen = 0;
+void randomDrawer(SupersonicScriptContext* ctx) {
+    const SupersonicScriptRandom* rng = ctx->rng;
+    g_jitterSeen.push_back(rng->unit(rng->opaque, "jitter", 1));
+    g_windSeen.push_back(rng->range(rng->opaque, "wind", 0, -1.0f, 1.0f));
+    g_dieSeen = rng->intRange(rng->opaque, "die", 1, 1, 6);
+    ctx->position[0] += rng->unit(rng->opaque, "jitter", 1);
+}
+
+static void testAScriptDrawsThroughTheAbiAndTheHashSeesIt() {
+    ScriptRegistry::Get().Register("RandomDrawer", randomDrawer, ScriptRegistry::Origin::Plugin);
+    g_jitterSeen.clear();
+    g_windSeen.clear();
+
+    entt::registry registry;
+    const entt::entity entity = registry.create();
+    registry.emplace<TransformComponent>(entity);
+    registry.emplace<ScriptComponent>(entity).scriptName = "RandomDrawer";
+
+    const uint64_t quiet = StateHash::Compute(registry);
+    ScriptEngine::Update(registry, 1.0f / 60.0f);
+    ScriptEngine::Update(registry, 1.0f / 60.0f);
+
+    // The script was handed an id (it holds a token), and the engine keyed its own stream by it.
+    const uint64_t salt = RandomService::EntitySalt(registry, entity);
+    CHECK_MSG(EntityIds::Of(registry, entity) != EntityIds::kNone && salt == EntityIds::Of(registry, entity),
+              "the scripted entity has an id and its salt is the id");
+
+    // The sequence a script got from ctx->rng is the sequence the engine's service gives that stream: the same
+    // draws, in the same order, from the same seed. Per call of the script: jitter (own), wind (shared), the die
+    // (own), then jitter again for the position - so two draws of "jitter" a tick.
+    RandomService reference;
+    bool match = g_jitterSeen.size() == 2 && g_windSeen.size() == 2;
+    for (int tick = 0; match && tick < 2; ++tick) {
+        match = g_jitterSeen[static_cast<size_t>(tick)] == reference.Stream("jitter", salt).Unit() &&
+                g_windSeen[static_cast<size_t>(tick)] == reference.Stream("wind").Range(-1.0f, 1.0f);
+        reference.Stream("die", salt).IntRange(1, 6);
+        reference.Stream("jitter", salt).Unit();   // the second jitter draw of the tick, for the position
+    }
+    CHECK_MSG(match, "a script gets, from ctx->rng, what the engine's stream gives: per entity with the flag, shared without");
+    CHECK_MSG(g_dieSeen >= 1 && g_dieSeen <= 6, "an integer range stays in range through the ABI");
+
+    // Every draw moved a stream, and the streams are in the hash: reset them and the same world hashes differently.
+    CHECK_MSG(RandomService::Get(registry).StreamCount() == 3, "the shared wind and the entity's own jitter and die");
+    const uint64_t drawn = StateHash::Compute(registry);
+    RandomService::Get(registry).ResetStreams();
+    CHECK_MSG(StateHash::Compute(registry) != drawn, "the hash sees the streams a script drew from");
+    CHECK_MSG(drawn != quiet, "and a world that has run a drawing script is not the world before it");
+
+    // The world is reproducible: the same script over the same world draws the same numbers and hashes the same.
+    g_jitterSeen.clear();
+    entt::registry again;
+    const entt::entity second = again.create();
+    again.emplace<TransformComponent>(second);
+    again.emplace<ScriptComponent>(second).scriptName = "RandomDrawer";
+    ScriptEngine::Update(again, 1.0f / 60.0f);
+    ScriptEngine::Update(again, 1.0f / 60.0f);
+    CHECK_MSG(StateHash::Compute(again) == drawn, "a second registry running the same script hashes to the same state");
+
+    ScriptRegistry::Get().UnregisterPluginScripts();
+}
+
 // Without a SceneManager published - a test, or any registry nobody is driving
 // a frame loop over - asking for a scene must do nothing rather than crash.
 static void testLoadSceneWithoutAManagerIsHarmless() {
@@ -405,6 +575,8 @@ static void runTests() {
     testReRegistrationReplacesPointer();
     testNamesAreSorted();
     testApiVersionIsPinned();
+    testAScriptSetsTheTimeScaleAndRequestsAHitStopAndAHold();
+    testAScriptDrawsThroughTheAbiAndTheHashSeesIt();
     testAScriptCanAskForAnotherScene();
     testLoadSceneWithoutAManagerIsHarmless();
 }

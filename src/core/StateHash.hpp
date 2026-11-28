@@ -38,6 +38,15 @@ namespace Supersonic {
 // HUD elements, which is a shape this engine explicitly supports, hashed
 // identically to an empty registry.
 //
+// What is in it that is not a transform or a body, and what is deliberately not. A group an entity
+// is in is state (GroupsComponent: authored, but a script reads it on the next tick), folded as the
+// sorted, unique names; so are the events emitted in the last tick and not yet delivered
+// (EventQueue::Pending), folded so that the order they were emitted in is not state. TagComponent -
+// the entity's NAME - is NOT: it is authored display data, and a game that renames an entity at run
+// time and finds it by name afterwards must register a contributor for the name, or a replay cannot
+// see that the lookup would have answered differently. A synthesized SCENE_LOADED is derived from the
+// scene generation and is in neither the queue nor the hash.
+//
 // The rule to apply when adding a component: does a tick write it, and can a
 // later tick read it? Script state is the case that makes this concrete. It
 // looks like scratch, it is not serialised, and a cooldown kept in it decides

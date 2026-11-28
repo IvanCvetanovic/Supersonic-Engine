@@ -6,7 +6,14 @@ Exact commands for building, testing and running **Supersonic Engine**.
 
 - **Compiler**: C++20 (MSVC 2022, GCC 11+, Clang 13+). What has actually been
   built: MSVC on CI's `windows-latest`, GCC 13.3 (every suite builds and passes,
-  Release, measured on 1 October 2026) and Clang 18 (compiles; not run). GCC 11
+  Release, measured on 1 October 2026) and Clang 18.1.3 (every target builds with
+  `SUPERSONIC_WERROR=ON` and all 74 ctest entries pass in Release, with the same
+  replay checkpoints as GCC's, `kCanonical` and the random generator's golden
+  tables and soak constants included, measured on 28 November 2026 and
+  re-measured at S8; before that it was "compiles; not run", and S7's pacer wall
+  clock did not compile under it until then). libc++, arm64, macOS and Android
+  have not run the determinism suites: the table of legs is
+  [docs/planning/2026-11-28-measured-determinism-legs.md](docs/planning/2026-11-28-measured-determinism-legs.md). GCC 11
   and Clang 13 are the stated floor, and no leg or local run has tested them.
 - **CMake**: 3.20+.
 - **A JDK** (optional; 9 or newer for `javac --release`, measured on 17 only): only for
@@ -117,7 +124,7 @@ subproject build would define twice.
 ctest --test-dir build -C Debug --output-on-failure
 ```
 
-Seventy-two suites. Rather than repeat the list here - the copy that used to
+Seventy-six suites. Rather than repeat the list here - the copy that used to
 live in this file had fallen thirteen entries behind - see the table in
 [README.md](README.md#testing), or read it from the build, which is where CI
 gets it:
@@ -241,6 +248,13 @@ last launch had already drawn; one run now writes them all.
   until the window closes - pass `--frames` unless that is what you want.
 - Without `--fixed-step` it runs but logs a warning: frame N is then not a
   fixed game time, and the frames will not reproduce.
+- With `--fixed-step`, frame N is N ticks only while time never stops. `--frames`
+  counts FRAMES: a scene that pauses, hit-stops or slows time (a game's own
+  `TimeControl`, `ARCHITECTURE.md` 8c) draws fewer ticks than frames, so
+  `assets/scenes/TimeStutter.scene` records 105 ticks in 180 frames (its two hit-stops
+  and its half-speed stretch; its 30-tick world hold costs none, since a held tick is
+  still a tick and is counted). The run is still reproducible; only the frame-to-tick
+  count is not the identity.
 - Every capture stalls the queue, so the profiler's worst frames and the wall
   time of such a run are the readback's, not the scene's.
 
@@ -391,6 +405,15 @@ The file is text and delta-encoded — three seconds of the demo scene is about
 2 KB — so it can be read, diffed and hand-edited. `ARCHITECTURE.md` §8e explains
 the two rules that make it work: levels persist between ticks and edges do not,
 and floats are written as their bits.
+
+A game that asks for a different run each time (`RandomService::ClaimRunSeed`, in
+`OnAttach`) has its claim written as one `seed <16 hex digits>` line, which makes
+the file version 3; a recording of a game that claims nothing is the version 2 file
+it always was, byte for byte. `--replay` pins that number before any layer attaches,
+so the game's own claim is handed the recorded seed back. What is kept is the seed
+CLAIMED, taken once on the first recorded tick, not the root a game derived from it.
+`tools/verify-seed-probe.sh` runs the two lines of the app that carry it (see
+"Checking the determinism claim before a push").
 
 > **This is about the DEMO SCENE, not about the engine.** Since the pointer
 > joined a recorded tick, a session played with a mouse — Wolf Brigade's taps,
@@ -591,6 +614,86 @@ CI's validation leg uses. Measured here on lavapipe, four cores, 180 frames of
 `MainScene`: about a minute and a half for the three runs, and the corrupted
 checkpoint caught at tick 180. Both scripts take `--config`, `--scene` and
 `--frames`; the bash one also takes `--exe` for a binary outside `build/`.
+
+A replay that reproduces its own recording says the run is self-consistent and nothing more: a build whose
+tick loop was wired wrong (physics running while the world is held, say) records and replays itself cleanly
+too. The bash script's `--expect-checkpoints tick:hash,tick:hash,...` compares what step 1 recorded with values
+pinned from an earlier, trusted build and fails, printing both lists, when they differ; `tools/check.sh replay`
+passes it `MainScene`'s four checkpoints and `TimeStutter`'s three (below), and builds the sample plugin
+the second needs. A value that moves on purpose is re-pinned in the commit that carries its `UPGRADING.md` entry,
+with the old and the new; never to get green. (`tools/verify-replay.ps1` takes the same pin as `-ExpectCheckpoints`.)
+
+A replay a pause has stopped is not a pass. A tick cannot pause the game (the dial refuses it), but a
+layer's `OnUpdate` can, from simulation state, and a hidden replay has no live device to resume it. A
+`--replay` run with `--frames` that has been stopped for 600 frames in a row with recorded ticks left logs
+`Replay stalled at tick T of N`, ends and **exits non-zero**, where it used to print "Replay reproduced X of N"
+and exit 0; a replay without `--frames` is a person's to resume and is never failed. A hit-stop and a counted
+hold expire by themselves and never count. `tools/verify-replay-stall.sh` runs it for real, through
+`tests/replay_stall_host.cpp` (a layer that pauses from `OnUpdate`), with two controls that must pass (nothing
+pausing, and a pause after the last recorded tick, which is an idle replay and not a stalled one); about four
+minutes on lavapipe, and `tools/check.sh replay` runs it after the round trip. The verdict is one function,
+`LaunchOptions::ReplayFailure`, called by `main()` and by the host alike, and the guard's own rule is
+`TickPacer::ReplayIsStalled`, which `test_timecontrol` holds one condition at a time; `main()` itself is run
+only through its diverged half, by the corrupted-checkpoint step above. The host also has a pause menu for a
+person (`SUPERSONIC_STALL_RESUME_KEY=1`, see the S7 handoff, T5) that no script uses, and a probe of what a layer is delivered under a
+world hold (`SUPERSONIC_HOLD_PROBE_AT`, run by `tools/verify-hold-probe.sh` and so by `tools/check.sh replay`): no event, and no contact
+edge that was already delivered, through the real `SupersonicApp::Run`, with the vacuity guard that the first held tick did read an edge.
+
+`MainScene` runs only the engine's built-in scripts, so it never emits an event and has no group.
+To put the event queue and the groups in the replay, run it on the scene made for that, with the
+sample plugin built (`GameScripts` sits beside the engine binary, and the engine loads it from there):
+
+```bash
+tools/verify-replay.sh --scene assets/scenes/SignalDemo.scene
+```
+
+An emitter pings every 30 ticks and destroys an entity by name on tick 119, two listeners keep a
+tally, and an event is pending at each of the checkpoints of tick 60, 120 and 180, so the recorded
+hashes hold the pending events and the group names: a replay in which events are not pending
+there, or are never delivered, diverges (the control: `BeginTick` removed, or moved above
+`stepRecording`, diverges at tick 60). What it does NOT hold: the order two events are delivered
+in, and a delivery one tick late (the four checkpoints fall where neither moves a listener's
+tally; `test_events` holds both, on the functions), and `EndTick` removed, which nothing catches
+(a review item, in the S6 handoff). Without the plugin the scene's scripts are not found, and the
+script says `NOT CHECKED` and exits non-zero rather than report a replay of a world that never ran
+them.
+
+The scene that makes a recording stutter is `assets/scenes/TimeStutter.scene` (the sample plugin's `TimeStutterScript`
+on a conductor beside a floor, three crates and a flipbook), and it needs the plugin the same way:
+
+```bash
+tools/verify-replay.sh --scene assets/scenes/TimeStutter.scene
+```
+
+Over its default 180 frames it hit-stops at script ticks 30 and 60, slows to half speed at tick 40 and holds the
+world for 30 ticks from tick 50, so it records 105 ticks, and the pacing never reaches the file: the replay
+supplies its own and reproduces. Recorded here (GCC 13.3, Linux x64) the checkpoints at ticks 0, 60 and 105 are
+`6b1ecbde79b924fa 2b227727a80e7ed2 ca98dbe68e95102f`; they are the values to compare on another machine and CPU,
+and `tools/check.sh replay` fails when this machine's differ.
+The hold is state, so the checkpoints at 60 and 105 differ from a run that never held, correctly.
+
+The random service has a scene of its own, `assets/scenes/RandomWalk.scene`: six walkers (the sample plugin's
+`RandomWalkScript`) that each draw three numbers a tick from their OWN stream through the script ABI's `rng` block.
+
+```bash
+tools/verify-replay.sh --scene assets/scenes/RandomWalk.scene
+```
+
+The random streams are in the state hash from the first draw, so checkpoint 0 (before any draw) is the only one that
+does not depend on the generator, the conversions and the per-entity keying; recorded here (GCC 13.3, Linux x64) the
+checkpoints at ticks 0, 60, 120 and 180 are `f465c7a6937e3500 90f318ef7d4b0dbe 9aeeb8985b0e3984 aaa6b04ec8e48823`, and
+`tools/check.sh replay` fails when this machine's differ.
+
+A game that wants a different run each time claims a seed once, in `OnAttach` (`RandomService::Get(registry).ClaimRunSeed(entropy)`),
+and `--record` then writes it as a `seed <16 hex digits>` line (the file is version 3; a recording that claimed none is the version 2
+file it always was) which `--replay` pins before any layer attaches, so the game's claim from entropy gets the recorded seed back.
+Those are two lines of `SupersonicApp` that no suite can construct, so `tools/verify-seed-probe.sh` runs them through the real app
+with a layer in `tests/replay_stall_host.cpp` (`SUPERSONIC_SEED_PROBE=1`) that claims a seed from the clock, places an entity by the
+number it is given back and draws one number a tick: it records, replays (the layer asks for other entropy and must be given the
+recorded seed), and runs the two controls that must FAIL, at tick 0 - the same file with its seed line removed, and with another
+seed in it. The layer also derives its level's root from its claim (`RandomService::Reseed`), as a game that numbers its levels does, so
+a recording that kept the root and not the claim fails the probe. A claim made after the first recorded tick is not recorded, and a game
+that reseeds mid-run does it from simulation state, which a replay reproduces.
 
 ### With validation layers, if the SDK is not installed system-wide
 

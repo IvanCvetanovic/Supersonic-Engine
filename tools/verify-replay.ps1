@@ -31,7 +31,10 @@
 param(
     [string]$Config = "Debug",
     [string]$Scene  = "assets/scenes/MainScene.scene",
-    [int]   $Frames = 180
+    [int]   $Frames = 180,
+    # "tick:hash,tick:hash,..." pinned from an earlier, trusted build: the recorded checkpoints must be exactly these.
+    # A replay that reproduces its own recording says the run is self-consistent and nothing more; see verify-replay.sh.
+    [string]$ExpectCheckpoints = ""
 )
 
 $ErrorActionPreference = "Stop"
@@ -92,9 +95,33 @@ if ($rec.Code -ne 0 -or -not (Test-Path $recorded)) {
     Write-Host $rec.Output
     Write-Error "Recording failed (exit $($rec.Code))."
 }
+# A scene that names a script nobody registered did not run it. The usual cause is the plugin: the
+# sample scripts live in GameScripts, which the engine loads from beside its own binary. Nothing else
+# notices - an entity that nothing drives is as deterministic as any, so the replay below reproduces
+# and the corrupted checkpoint is caught, over a world without the behaviour the scene exists to show
+# (SignalDemo's emitter and listeners; no event, no group). Every verdict after this one would read
+# green about a different run, so this is NOT CHECKED, and fails. Kept in step with verify-replay.sh.
+$missing = @($rec.Output -split "`n" | Where-Object { $_ -match "No script named '" } | Sort-Object -Unique)
+if ($missing.Count -gt 0) {
+    $missing | Select-Object -First 5 | ForEach-Object { Write-Host $_.Trim() }
+    Write-Error "NOT CHECKED: $Scene names a script that is not registered, so that behaviour was not run. Build the plugin beside the engine (cmake --build build --config $Config --target GameScripts)."
+}
 $ticks = (Select-String -Path $recorded -Pattern '^ticks (\d+)$').Matches.Groups[1].Value
 $points = @(Select-String -Path $recorded -Pattern '^checkpoint ').Count
 Write-Host "     $ticks tick(s), $points checkpoint(s), $([math]::Round((Get-Item $recorded).Length / 1KB, 1)) KB"
+
+# The recorded checkpoints against the pinned ones, before anything is replayed: all of them, in order, so one that
+# went missing or appeared fails as well as one that moved. Kept in step with verify-replay.sh (--expect-checkpoints).
+if ($ExpectCheckpoints -ne "") {
+    $actual = (@(Select-String -Path $recorded -Pattern '^checkpoint (\d+) (\S+)') |
+        ForEach-Object { "$($_.Matches.Groups[1].Value):$($_.Matches.Groups[2].Value)" }) -join ","
+    if ($actual -ne $ExpectCheckpoints) {
+        Write-Host "  pinned: $ExpectCheckpoints"
+        Write-Host "  actual: $actual"
+        Write-Error "The recorded checkpoints are not the pinned ones. A run that stops reproducing a trusted build is a bug, never a value to re-pin; if the change is meant to move the simulation, UPGRADING.md gives the old and the new value and the pin moves with it."
+    }
+    Write-Host "     checkpoints are the pinned ones: $ExpectCheckpoints"
+}
 
 Write-Host "2/3  Replaying it ..." -ForegroundColor Cyan
 $rep = Invoke-Engine @("--frames", $Frames, "--fixed-step", "--scene", $Scene, "--replay", $recorded)

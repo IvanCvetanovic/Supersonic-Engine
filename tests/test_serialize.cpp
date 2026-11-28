@@ -2733,7 +2733,50 @@ static void testIntegrateAfterSolveIsWrittenOnlyWhenSet() {
     CHECK_MSG(no.first && !no.second, "and a key that says false is false");
 }
 
+static void testGroupsAreWrittenSortedAfterTheTagAndOnlyWhenThereAreAny() {
+    // GroupsComponent is the first member after the tag, written only when non-empty: a scene whose
+    // entities have no groups is the file it always was, byte for byte (the whole-file case in
+    // test_lookup holds the round trips; this holds the position and the spelling).
+    //
+    // Fails under: a writer that always emits the key (the plain entity gains a member); one that writes
+    // the names in the order the component holds them; one that puts the key after the Transform; a
+    // trailing-comma mistake that breaks the JSON.
+    entt::registry registry;
+    const auto entity = registry.create();
+    registry.emplace<TagComponent>(entity, "Crate");
+    registry.emplace<TransformComponent>(entity);
+
+    const std::string plain = SceneSerializer::SerializeToString(registry);
+    CHECK_MSG(plain.find("Groups") == std::string::npos, "an entity with no groups writes no key");
+
+    // A component a game filled in directly, unsorted, with a repeat and an empty name: written canonical.
+    registry.emplace<GroupsComponent>(entity).names = {"zebra", "ant", "zebra", ""};
+    const std::string grouped = SceneSerializer::SerializeToString(registry);
+    const size_t tag = grouped.find("\"Tag\": \"Crate\",");
+    const size_t groups = grouped.find("\"Groups\": [\"ant\", \"zebra\"],");
+    const size_t transform = grouped.find("\"Transform\"");
+    CHECK_MSG(tag != std::string::npos && groups != std::string::npos && transform != std::string::npos &&
+                  tag < groups && groups < transform,
+              "written canonical, sorted and unique, directly after the tag and before the transform");
+
+    // And it is the same file otherwise: removing the one line gives the plain scene back.
+    std::string stripped = grouped;
+    const size_t lineStart = stripped.rfind('\n', groups) + 1;
+    stripped.erase(lineStart, stripped.find('\n', groups) + 1 - lineStart);
+    CHECK_MSG(stripped == plain, "and nothing else in the file moved");
+
+    entt::registry loaded;
+    CHECK(SceneSerializer::DeserializeFromString(loaded, grouped).ok);
+    bool found = false;
+    for (auto [e, loadedGroups] : loaded.view<GroupsComponent>().each()) {
+        (void)e;
+        found = loadedGroups.names == std::vector<std::string>({"ant", "zebra"});
+    }
+    CHECK_MSG(found, "and it loads back");
+}
+
 static void runTests() {
+    testGroupsAreWrittenSortedAfterTheTagAndOnlyWhenThereAreAny();
     testIntegrateAfterSolveIsWrittenOnlyWhenSet();
     testInstantiatingAPrefabTwiceParsesItOnce();
     testSavingAPrefabInvalidatesWhatWasParsedFromIt();

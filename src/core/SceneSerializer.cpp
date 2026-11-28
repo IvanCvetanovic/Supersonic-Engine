@@ -5,6 +5,7 @@
 #include "core/JsonInts.hpp"
 #include "core/Components.hpp"
 #include "core/EntityIds.hpp"
+#include "core/EventQueue.hpp"
 #include "core/Json.hpp"
 #include "core/Log.hpp"
 #include "core/AssetDatabase.hpp"
@@ -12,7 +13,9 @@
 #include "core/AssetDatabase.hpp"
 #include "core/EnvironmentSettings.hpp"
 #include "core/PhysicsSettings.hpp"
+#include "core/RandomService.hpp"
 #include "core/SimulationClock.hpp"
+#include "core/TimeControl.hpp"
 #include "core/RenderSettings.hpp"
 
 #include <algorithm>
@@ -384,6 +387,22 @@ void applyPhysicsSettings(entt::registry& registry, const Json::Value& root) {
         SimulationClock clock;
         clock.fixedDelta = 1.0f / clamped;
         registry.ctx().insert_or_assign<SimulationClock>(std::move(clock));
+
+        // THE GAME'S PACING DIAL goes back to real time with it (core/TimeControl.hpp): a scale of 0.1, a
+        // pause, a hold or a hit-stop asked for in the scene that was left is not a request about the one that
+        // is opening, and a level that began paused or in slow motion because the last one ended that way
+        // would be a surprise nobody authored. A game whose "game speed" is a setting applies it again after a
+        // load. Only a dial that exists is reset - a load does not make one - and its unscaledSeconds, the
+        // process's, stay.
+        if (auto* dial = registry.ctx().find<TimeControl>()) dial->ResetRequests();
+
+        // THE RANDOM STREAMS start again, like the clock: every stream is dropped and is created afresh from
+        // the root seed on its next draw, and the root seed and the claim stay (a level change is not a new
+        // run). Play snapshots the scene text and Stop restores it through this same load, so Stop then Play
+        // draws the numbers the first Play drew, and a replay's second launch starts as the first did. Only a
+        // service that exists is reset: a load does not make one, and a registry that never drew has nothing
+        // to forget (and so nothing in its hash, core/RandomService.hpp).
+        if (auto* random = registry.ctx().find<RandomService>()) random->ResetStreams();
     }
 
     if (root.Has("Physics")) {
@@ -499,6 +518,12 @@ SerializationResult applyScene(entt::registry& registry, const Json::Value& root
     }
 
     registry.clear();
+
+    // What was emitted about the world that has just gone is not delivered into the one that replaces
+    // it: an undo, a Stop and a load all come through here, and an event naming an entity of the old
+    // scene would otherwise reach a script that has never heard of it. The first tick after this is
+    // told once, by a SCENE_LOADED derived from the scene generation bumped below (EventQueue.hpp).
+    EventQueue::Clear(registry);
 
     // Created up front so a Parent reference resolves even when the parent
     // appears later in the array.

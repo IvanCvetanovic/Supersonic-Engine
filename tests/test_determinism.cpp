@@ -17,17 +17,25 @@
 #include <algorithm>
 #include <cmath>
 #include "core/StateHash.hpp"
+#include "core/TickPacer.hpp"
+#include "core/TimeControl.hpp"
 #include "core/SimulationClock.hpp"
 #include "core/InterpolationSystem.hpp"
 #include "core/PhysicsSystem.hpp"
 #include "core/PhysicsSettings.hpp"
+#include "core/RandomService.hpp"
+#include "core/ScriptEngine.hpp"
+#include "core/ScriptRegistry.hpp"
 #include "core/Components.hpp"
 #include "core/EntityIds.hpp"
+#include "core/EventQueue.hpp"
 #include "core/SceneSerializer.hpp"
 #include "core/TransformSystem.hpp"
 
 #include <array>
+#include <functional>
 #include <cstdio>
+#include <memory>
 #include <string>
 #include <utility>
 #include <vector>
@@ -472,8 +480,9 @@ static void testTheCanonicalSceneHashesToTheSameNumberOnEveryBuild() {
     //
     // Verified on 10 September on MSVC 14.50 against the UCRT and GCC 13.3
     // against glibc 2.39, both x64 Release, at the value that stood then. The value
-    // below is the one after the friction rewrite below, measured on GCC 13.3 against
-    // glibc 2.39 (28 November) and not yet on MSVC. A platform that disagrees is a
+    // below is the one after the friction rewrite below, measured on GCC 13.3 and on
+    // Clang 18.1.3 (libstdc++), both against glibc 2.39 (28 November, the second at S8:
+    // docs/planning/2026-11-28-measured-determinism-legs.md) and not yet on MSVC. A platform that disagrees is a
     // finding about that platform, not a second number to write down.
     //
     // Moved once more the same day, and deliberately, from 881310125714727098.
@@ -1081,6 +1090,334 @@ static void testTheExtendedCoverageSeedsIdBearingEntitiesByIdAndTheRestExactlyAs
     StateHash::ClearContributors();
 }
 
+// ---- The random service in the hash (S8) -----------------------------------------------------------------
+//
+// The term is folded only once a stream exists, so landing the service changed no hash that was already
+// recorded: kCanonical, every checkpoint of every recording and every game's baseline are what they were.
+// And the term is independent of the world hold's (core/TimeControl.hpp), which has the same guard.
+
+namespace {
+
+// The canonical scene's state after `ticks`, with whatever `prepare` does to the registry before the first tick.
+template <class Prepare>
+uint64_t runForWith(int ticks, Prepare prepare) {
+    entt::registry registry;
+    buildScene(registry);
+    auto& clock = registry.ctx().emplace<SimulationClock>();
+    clock.fixedDelta = 1.0f / 60.0f;
+    prepare(registry);
+    for (int i = 0; i < ticks; ++i) {
+        ++clock.tick;
+        PhysicsSystem::Update(registry, clock.fixedDelta);
+    }
+    return StateHash::Compute(registry);
+}
+
+// A small world to hash, so the cases below are about the term and not about a solver.
+uint64_t hashOfASmallWorld(const std::function<void(entt::registry&)>& prepare) {
+    entt::registry registry;
+    for (int i = 0; i < 3; ++i) {
+        const auto entity = registry.create();
+        registry.emplace<TransformComponent>(entity, glm::vec3(static_cast<float>(i), 1.0f, 2.0f));
+    }
+    registry.ctx().emplace<SimulationClock>();
+    prepare(registry);
+    return StateHash::Compute(registry);
+}
+
+} // namespace
+
+static void testAServiceWithNoStreamHashesAsNoServiceAtAll() {
+    // THE GUARD. A service in the context that nothing has drawn from, and a service that did nothing but have a
+    // seed pinned or claimed, add nothing: the canonical scene, run through the physics, hashes to what it
+    // hashed before the service existed. (The value itself, 9336017844395371136, is pinned by
+    // testTheCanonicalSceneHashesToTheSameNumberOnEveryBuild; this is the same run with a service beside it.)
+    const uint64_t plain = runFor(240);
+    CHECK_MSG(runForWith(240, [](entt::registry& r) { RandomService::Get(r); }) == plain,
+              "an empty service leaves the canonical scene's hash alone");
+    CHECK_MSG(runForWith(240, [](entt::registry& r) { RandomService::Get(r).PinRunSeed(77); }) == plain,
+              "and so does one that only has a seed pinned");
+    CHECK_MSG(runForWith(240, [](entt::registry& r) { RandomService::Get(r).ClaimRunSeed(5); }) == plain,
+              "or claimed");
+
+    const uint64_t none = hashOfASmallWorld([](entt::registry&) {});
+    CHECK_MSG(hashOfASmallWorld([](entt::registry& r) { RandomService::Get(r); }) == none, "a small world agrees too");
+
+    // The first stream moves it: creating one is the first thing that is state, and drawing from it moves it again.
+    const uint64_t created = hashOfASmallWorld([](entt::registry& r) { RandomService::Get(r).Stream("loot"); });
+    const uint64_t drawn = hashOfASmallWorld([](entt::registry& r) { RandomService::Get(r).Stream("loot").NextU64(); });
+    const uint64_t drawnTwice = hashOfASmallWorld([](entt::registry& r) {
+        RandomService::Get(r).Stream("loot").NextU64();
+        RandomService::Get(r).Stream("loot").NextU64();
+    });
+    CHECK_MSG(created != none && drawn != created && drawnTwice != drawn, "a stream, a draw and another draw each move it");
+    CHECK_MSG(drawn == hashOfASmallWorld([](entt::registry& r) { RandomService::Get(r).Stream("loot").NextU64(); }),
+              "and the same draw in another registry is the same state");
+
+    // The root seed is in it once a stream exists: two services holding the SAME stream (the same key and the same
+    // state) under different roots are two states.
+    const auto withRoot = [](uint64_t root) {
+        return hashOfASmallWorld([root](entt::registry& r) {
+            RandomService& service = RandomService::Get(r);
+            service.Reseed(root);
+            service.Stream("loot").SetState(1234);
+        });
+    };
+    CHECK_MSG(withRoot(1) != withRoot(2) && withRoot(1) == withRoot(1), "the root seed is in the hash");
+
+    // And the claimed flag is not: it says how the seed arrived, not what a tick will draw.
+    const uint64_t claimed = hashOfASmallWorld([](entt::registry& r) {
+        RandomService& service = RandomService::Get(r);
+        service.ClaimRunSeed(9);
+        service.Stream("loot").SetState(1234);
+    });
+    const uint64_t reseeded = hashOfASmallWorld([](entt::registry& r) {
+        RandomService& service = RandomService::Get(r);
+        service.Reseed(9);
+        service.Stream("loot").SetState(1234);
+    });
+    CHECK_MSG(claimed == reseeded, "a claimed seed and a reseeded one with the same state are the same state");
+}
+
+static void testTheOrderStreamsWereCreatedInIsNotState() {
+    const uint64_t forward = hashOfASmallWorld([](entt::registry& r) {
+        RandomService& service = RandomService::Get(r);
+        service.Stream("a").NextU64();
+        service.Stream("b", 2).NextU64();
+        service.Stream("c").NextU64();
+    });
+    const uint64_t backward = hashOfASmallWorld([](entt::registry& r) {
+        RandomService& service = RandomService::Get(r);
+        service.Stream("c").NextU64();
+        service.Stream("b", 2).NextU64();
+        service.Stream("a").NextU64();
+    });
+    CHECK_MSG(forward == backward, "streams created in another order, drawn the same, hash the same");
+
+    // But which stream was drawn from is: one draw from A is not one draw from B.
+    const uint64_t drewA = hashOfASmallWorld([](entt::registry& r) {
+        RandomService& service = RandomService::Get(r);
+        service.Stream("a").NextU64();
+        service.Stream("b");
+    });
+    const uint64_t drewB = hashOfASmallWorld([](entt::registry& r) {
+        RandomService& service = RandomService::Get(r);
+        service.Stream("a");
+        service.Stream("b").NextU64();
+    });
+    CHECK_MSG(drewA != drewB, "which stream moved is state");
+}
+
+static void testTheRandomTermAndTheHoldTermFoldIndependently() {
+    // Both terms are guarded by "only when non-zero", and they sit side by side in the fold (the hold, then the
+    // pending events, then the streams, then the game's contributors). Each alone, both together, and neither:
+    // four different values, and a service with no stream adds nothing to either.
+    const auto hold = [](entt::registry& r) { r.ctx().get<SimulationClock>().heldTicks = 3; };
+    const auto draw = [](entt::registry& r) { RandomService::Get(r).Stream("loot").NextU64(); };
+    const auto emptyService = [](entt::registry& r) { RandomService::Get(r); };
+
+    const uint64_t neither = hashOfASmallWorld([](entt::registry&) {});
+    const uint64_t holdOnly = hashOfASmallWorld(hold);
+    const uint64_t randomOnly = hashOfASmallWorld(draw);
+    const uint64_t both = hashOfASmallWorld([&](entt::registry& r) { hold(r); draw(r); });
+
+    CHECK_MSG(neither != holdOnly && neither != randomOnly && neither != both, "each term moves the hash");
+    CHECK_MSG(holdOnly != randomOnly && holdOnly != both && randomOnly != both, "and the three are three different states");
+    CHECK_MSG(hashOfASmallWorld([&](entt::registry& r) { hold(r); emptyService(r); }) == holdOnly,
+              "a service with no stream adds nothing to the hold's hash");
+    CHECK_MSG(hashOfASmallWorld([&](entt::registry& r) { emptyService(r); draw(r); }) == randomOnly,
+              "and the hold adds nothing when it is not held");
+
+    // And a game's own contributor still folds after both.
+    StateHash::ClearContributors();
+    StateHash::RegisterContributor("S8Probe", [](const entt::registry&, StateHash::Mixer& out) { out.U64(5); });
+    const uint64_t withContributor = hashOfASmallWorld(draw);
+    StateHash::ClearContributors();
+    CHECK_MSG(withContributor != randomOnly, "a contributor registered beside the service still moves the hash");
+}
+
+static void testTheHoldTheEventsAndTheStreamsFoldInTheOrderTheHeaderStates() {
+    // THE SHARED FOLD ORDER is a contract between cards: the entity walk, the id counter, PhysicsSettings, the world
+    // hold, the pending events, the random streams, then the game's contributors (core/StateHash.cpp, and the rule at
+    // the foot of Compute). Every term is guarded by "only when non-zero" and every test above holds ONE of them, or
+    // two that are not neighbours, so nothing could fail if two terms traded places: a recording made before the swap
+    // would stop reproducing, and no suite would have said so. This world has all three at once, and its hash is
+    // pinned, so a reorder of any pair of them moves it. (Generated on GCC 13.3, x64 Linux, then agreed by Clang 18.1.3;
+    // a mismatch on another platform is a finding about that platform and never a number to write down.)
+    const uint64_t all = hashOfASmallWorld([](entt::registry& r) {
+        r.ctx().get<SimulationClock>().heldTicks = 3;
+        EventQueue::Event event;
+        event.name = 7;
+        event.source = 2;
+        event.target = 3;
+        event.value[0] = 1.5f;
+        EventQueue::BeginTick(r);
+        CHECK_MSG(EventQueue::Emit(r, event), "the event is accepted inside a tick");
+        EventQueue::EndTick(r);
+        RandomService::Get(r).Stream("loot").NextU64();
+    });
+
+    // The three are all present: dropping any one is another state, so the pin below is a pin of all of them.
+    const uint64_t noHold = hashOfASmallWorld([](entt::registry& r) {
+        EventQueue::Event event;
+        event.name = 7;
+        event.source = 2;
+        event.target = 3;
+        event.value[0] = 1.5f;
+        EventQueue::BeginTick(r);
+        EventQueue::Emit(r, event);
+        EventQueue::EndTick(r);
+        RandomService::Get(r).Stream("loot").NextU64();
+    });
+    const uint64_t noEvent = hashOfASmallWorld([](entt::registry& r) {
+        r.ctx().get<SimulationClock>().heldTicks = 3;
+        RandomService::Get(r).Stream("loot").NextU64();
+    });
+    const uint64_t noStream = hashOfASmallWorld([](entt::registry& r) {
+        r.ctx().get<SimulationClock>().heldTicks = 3;
+        EventQueue::Event event;
+        event.name = 7;
+        event.source = 2;
+        event.target = 3;
+        event.value[0] = 1.5f;
+        EventQueue::BeginTick(r);
+        EventQueue::Emit(r, event);
+        EventQueue::EndTick(r);
+    });
+    CHECK_MSG(all != noHold && all != noEvent && all != noStream, "each of the three terms is in the hash");
+
+    constexpr uint64_t kHoldEventsStreams = 13354133636452122143ull;
+    CHECK_MSG(all == kHoldEventsStreams, "a world with a hold, a pending event and a stream hashes to " + std::to_string(all));
+}
+
+// ---- The physics-free random soak (S8) -------------------------------------------------------------------
+//
+// kCanonical pins the PHYSICS leg of the cross-platform proof, and it has moved three times with the solver. This
+// pins the RANDOM leg on its own: a registry of scripted entities that have a Transform and a ScriptComponent and NO
+// rigid body, collider or PhysicsSettings (so StateHash folds nothing physical and no solver change can move these
+// constants), driven for 1200 ticks through ScriptEngine::Update with a test-ticked SimulationClock, by scripts that
+// draw from a shared stream and from each entity's own streams THROUGH THE REAL ABI and write what they drew into
+// their position and their script state. The hash at every 60th tick is pinned: twenty constants. A mismatch on a
+// new platform is therefore the generator, the conversions, the script path or the hash itself, and nothing else.
+//
+// THE TRUST MODEL IS kCANONICAL'S. The constants were generated once, on GCC 13.3 against glibc 2.39 (x64 Linux), and
+// they prove nothing about another platform until that platform agrees: Clang 18 (libstdc++, x64 Linux) agreed on
+// 28 November; MSVC on both laptops, arm64, macOS, libc++ and Android have not been run
+// (docs/planning/2026-11-28-measured-determinism-legs.md). A disagreement is a finding about that platform, never a
+// number to write down.
+
+namespace {
+
+// What a game's scripts do with random numbers: roll against a shared stream every entity reads (a gust of wind) and
+// against the entity's own (a wobble, a die, a coin), and write the results into where the entity is and what it keeps.
+void soakDrifter(SupersonicScriptContext* ctx) {
+    const SupersonicScriptRandom* rng = ctx->rng;
+    const SupersonicScriptData* data = ctx->data;
+    const SupersonicEntity self = ctx->entityId;
+    const float gust = rng->range(rng->opaque, "gust", 0, -0.02f, 0.02f);
+    const float wobble = rng->unit(rng->opaque, "wobble", 1);
+    const int die = rng->intRange(rng->opaque, "die", 1, 1, 6);
+    const int coin = rng->chance(rng->opaque, "coin", 1, 0.3f);
+    ctx->position[0] += gust + (wobble - 0.5f) * 0.01f;
+    ctx->position[1] += static_cast<float>(die) * 0.001f;
+    if (coin != 0) ctx->position[2] -= 0.0025f;
+    data->setState(data->opaque, self, "rolls", data->getState(data->opaque, self, "rolls", 0.0f) + static_cast<float>(die));
+}
+
+// An entity whose number of draws a tick DEPENDS ON WHAT IT DREW, as game logic's is: it always flips a coin and, only on
+// heads, picks a direction from its own stream and a distance from a shared one. So the shared stream is read in an order
+// that follows the registry's view order and the entities' luck, which is exactly what makes a shared stream order-sensitive.
+void soakSparse(SupersonicScriptContext* ctx) {
+    const SupersonicScriptRandom* rng = ctx->rng;
+    const SupersonicScriptData* data = ctx->data;
+    const SupersonicEntity self = ctx->entityId;
+    if (rng->chance(rng->opaque, "act", 1, 0.25f) != 0) {
+        const int direction = rng->intRange(rng->opaque, "direction", 1, 0, 3);
+        const float distance = rng->range(rng->opaque, "distance", 0, 0.01f, 0.05f);
+        const float signed_ = (direction & 2) != 0 ? -distance : distance;
+        if ((direction & 1) != 0) ctx->position[2] += signed_;
+        else ctx->position[0] += signed_;
+        data->setState(data->opaque, self, "acted", data->getState(data->opaque, self, "acted", 0.0f) + 1.0f);
+    }
+}
+
+// The pinned hashes, after 60, 120, ... 1200 ticks.
+constexpr uint64_t kSoakHashes[20] = {
+    14306669722493830201ull,
+    11689513446433451489ull,
+    7358457729531710462ull,
+    4189128303666642225ull,
+    10778220389539627094ull,
+    8661035394572065919ull,
+    13939579472455885953ull,
+    15845993029740464702ull,
+    11262650627275081825ull,
+    4976712603914027256ull,
+    13889955590711478830ull,
+    17219318500430645952ull,
+    5346539071678157809ull,
+    12387910465559104879ull,
+    11558974558806622325ull,
+    10431465222677064794ull,
+    16104342610068793562ull,
+    13559784828241624547ull,
+    536667815177108087ull,
+    11863519442777030884ull
+};
+
+constexpr int kSoakTicks = 1200;
+constexpr int kSoakEvery = 60;
+
+// One run of the soak: the hash after every 60th tick. `rootSeed` is the service's, 0 by default.
+std::vector<uint64_t> runTheSoak(uint64_t rootSeed) {
+    ScriptRegistry::Get().Register("SoakDrifter", soakDrifter, ScriptRegistry::Origin::Plugin);
+    ScriptRegistry::Get().Register("SoakSparse", soakSparse, ScriptRegistry::Origin::Plugin);
+
+    entt::registry registry;
+    for (int i = 0; i < 12; ++i) {
+        const entt::entity entity = registry.create();
+        registry.emplace<TransformComponent>(entity, glm::vec3(static_cast<float>(i) * 0.5f, 0.0f, static_cast<float>(i % 4)));
+        registry.emplace<ScriptComponent>(entity).scriptName = (i % 3 == 2) ? "SoakSparse" : "SoakDrifter";
+    }
+    auto& clock = registry.ctx().emplace<SimulationClock>();
+    clock.fixedDelta = 1.0f / 60.0f;
+    if (rootSeed != 0) RandomService::Get(registry).Reseed(rootSeed);
+
+    std::vector<uint64_t> hashes;
+    for (int tick = 1; tick <= kSoakTicks; ++tick) {
+        ++clock.tick;
+        ScriptEngine::Update(registry, clock.fixedDelta);
+        ScriptEngine::ApplyPendingCommands(registry);
+        if (tick % kSoakEvery == 0) hashes.push_back(StateHash::Compute(registry));
+    }
+
+    // Physics-free by construction: nothing here for a solver change to move.
+    CHECK_MSG(registry.ctx().find<PhysicsSettings>() == nullptr, "the soak has no PhysicsSettings in its context");
+    CHECK_MSG(registry.view<RigidBodyComponent>().empty() && registry.view<BoxColliderComponent>().empty(),
+              "and no rigid body or collider");
+    ScriptRegistry::Get().UnregisterPluginScripts();
+    return hashes;
+}
+
+} // namespace
+
+static void testThePhysicsFreeRandomSoakMatchesThePinnedConstants() {
+    const std::vector<uint64_t> hashes = runTheSoak(0);
+    CHECK_EQ(static_cast<int>(hashes.size()), 20);
+    if (hashes.size() != 20) return;
+
+    for (size_t i = 0; i < 20; ++i) {
+        CHECK_MSG(hashes[i] == kSoakHashes[i],
+                  "after " + std::to_string((i + 1) * kSoakEvery) + " ticks the soak hashed to " + std::to_string(hashes[i]) +
+                      " and this build expects " + std::to_string(kSoakHashes[i]));
+    }
+
+    // The soak is not a constant in disguise: it moves, it reproduces, and it is the seed's.
+    CHECK_MSG(hashes[0] != hashes[19] && hashes[9] != hashes[10], "the hash moves from checkpoint to checkpoint");
+    CHECK_MSG(runTheSoak(0) == hashes, "and a second run in the same process agrees with the first, to every checkpoint");
+    CHECK_MSG(runTheSoak(1)[0] != hashes[0], "and another root seed is another run from the first checkpoint");
+}
+
 static void testLoadingASceneStartsItsClockAtZero() {
     // The context survives registry.clear(), so a scene load used to inherit
     // the tick counter of everything the process had already simulated. It read
@@ -1197,6 +1534,49 @@ static void testWhereAScriptIsCountsAsState() {
     }
     CHECK_MSG(StateHash::Compute(a) != StateHash::Compute(b),
               "and which counter holds it matters as much as what it holds");
+}
+
+static void testGroupsAreStateAndHowTheyAreSpelledIsNot() {
+    // A group an entity is in is read by a script on the next tick, so it is state (test_lookup holds the
+    // lookup side and the codec; this holds the fold itself). The invariant the fold relies on - sorted,
+    // unique, none empty - is kept by every mutator, but a game can fill `names` in directly, and an
+    // insertion order is not state.
+    const auto world = [](std::vector<std::string> names) {
+        auto registry = std::make_unique<entt::registry>();
+        const auto e = registry->create();
+        registry->emplace<TransformComponent>(e, glm::vec3(1.0f, 2.0f, 3.0f));
+        if (!names.empty()) registry->emplace<GroupsComponent>(e).names = std::move(names);
+        return registry;
+    };
+    const uint64_t none = StateHash::Compute(*world({}));
+
+    CHECK_MSG(StateHash::Compute(*world({"a"})) != none, "a group is state");
+    CHECK_MSG(StateHash::Compute(*world({"a"})) != StateHash::Compute(*world({"b"})), "which group matters");
+    CHECK_MSG(StateHash::Compute(*world({"a", "b"})) != StateHash::Compute(*world({"a"})), "and how many");
+
+    // Spelled differently, the same set: one hash.
+    CHECK_MSG(StateHash::Compute(*world({"b", "a"})) == StateHash::Compute(*world({"a", "b"})),
+              "a component filled in directly in the other order is the same state");
+    CHECK_MSG(StateHash::Compute(*world({"a", "b", "a", ""})) == StateHash::Compute(*world({"a", "b"})),
+              "and so is one with a repeat and an empty name");
+
+    // The names are delimited: ("ab", "c") and ("a", "bc") are two states, not one run of bytes.
+    CHECK_MSG(StateHash::Compute(*world({"ab", "c"})) != StateHash::Compute(*world({"a", "bc"})),
+              "where one name ends and the next begins is part of the state");
+
+    // A component that holds nothing is not a group: it hashes as the world without one, which is also
+    // what keeps every existing world's hash where it was.
+    auto empty = world({});
+    empty->emplace<GroupsComponent>(*empty->view<TransformComponent>().begin());
+    CHECK_MSG(StateHash::Compute(*empty) == none, "an empty GroupsComponent adds nothing");
+
+    // The name (TagComponent) is not state: renaming an entity does not move the hash.
+    auto named = world({});
+    const auto entity = *named->view<TransformComponent>().begin();
+    named->emplace<TagComponent>(entity, "one");
+    const uint64_t first = StateHash::Compute(*named);
+    named->get<TagComponent>(entity).tag = "two";
+    CHECK_MSG(StateHash::Compute(*named) == first && first == none, "TagComponent is not in the hash, and still is not");
 }
 
 static void testTheWorldsGravityIsPartOfTheState() {
@@ -1499,9 +1879,12 @@ static void testTheClockIsDerivedRatherThanAccumulated() {
 // --- the accumulator, at two frame rates ----------------------------------
 //
 // The engine's loop cannot be linked into a suite - it owns a window and a
-// device - so what is tested here is the ARITHMETIC it runs, transliterated.
-// Two descriptions of one rule, and the risk that they drift is the same risk
-// clusterIndexFor carries and names.
+// device - but its ARITHMETIC can: the accumulator, the cap, the write-off and
+// alpha are TickPacer (core/TickPacer.hpp), which SupersonicApp::Run drives.
+// This used to be "a transliteration of SupersonicApp's loop", two descriptions
+// of one rule with nothing to say they still agreed; it is now the class the
+// app runs. The old loop, verbatim, is test_timecontrol's oracle, and that
+// suite holds the two to the same bits.
 //
 // This is the rule the whole clock rests on: the number of ticks a run
 // produces depends on how much time passed, and NOT on how that time was
@@ -1509,29 +1892,27 @@ static void testTheClockIsDerivedRatherThanAccumulated() {
 // must be the same simulation.
 
 struct TickPump {
-    float accumulator{0.0f};
+    // What the tests in this file read and set. The loop itself is TickPacer's.
     float gameTick{1.0f / 60.0f};
-    int maxStepsPerFrame{5};
+    static constexpr int maxStepsPerFrame = TickPacer::kMaxTicksPerFrame;
     uint64_t ticks{0};
     double dropped{0.0};
     float alpha{0.0f};
+    TimeControl time;     // at its defaults: real time, so this is the old loop
+    TickPacer pacer;
 
-    // A transliteration of SupersonicApp's loop. Kept deliberately close to it,
-    // including the order of the drop and the alpha, because reading the two
-    // side by side is the only check that they agree.
+    // A frame, driven the way SupersonicApp::Run drives the pacer. The 0.10 s
+    // clamp is upstream of it in the app and is not repeated here.
     void Frame(float delta) {
-        accumulator += delta;
-        int steps = 0;
-        while (accumulator >= gameTick && steps < maxStepsPerFrame) {
+        pacer.BeginFrame(time, delta, gameTick);
+        while (pacer.NextTick()) {
+            pacer.BeginTick();
             ++ticks;
-            accumulator -= gameTick;
-            ++steps;
+            pacer.EndTick();
         }
-        if (steps == maxStepsPerFrame && accumulator > 0.0f) {
-            dropped += static_cast<double>(accumulator);
-            accumulator = 0.0f;
-        }
-        alpha = gameTick > 0.0f ? std::clamp(accumulator / gameTick, 0.0f, 1.0f) : 0.0f;
+        pacer.EndFrame();
+        dropped += pacer.Dropped();
+        alpha = pacer.Alpha();
     }
 };
 
@@ -1941,10 +2322,16 @@ static void runTests() {
     testARegistryNeverInUseHashesAndRoundTripsExactlyAsItAlwaysDid();
     testTheAllocatorCounterIsPartOfTheHash();
     testTheExtendedCoverageSeedsIdBearingEntitiesByIdAndTheRestExactlyAsBefore();
+    testAServiceWithNoStreamHashesAsNoServiceAtAll();
+    testTheOrderStreamsWereCreatedInIsNotState();
+    testTheRandomTermAndTheHoldTermFoldIndependently();
+    testTheHoldTheEventsAndTheStreamsFoldInTheOrderTheHeaderStates();
+    testThePhysicsFreeRandomSoakMatchesThePinnedConstants();
     testLoadingASceneStartsItsClockAtZero();
     testASceneWithNoAuthoredRateDoesNotInheritTheLastOnes();
     testAnEntityWithNoPlaceInTheWorldIsStillState();
     testWhereAScriptIsCountsAsState();
+    testGroupsAreStateAndHowTheyAreSpelledIsNot();
     testTheWorldsGravityIsPartOfTheState();
     testExtendedCoverageIsOptInAndSeesWhatTheDefaultMisses();
     testTheOptInPhysicsSwitchesAreInTheHashOnlyWhenOn();

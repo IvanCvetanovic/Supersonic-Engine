@@ -21,7 +21,10 @@
 #   tools/check.sh asan           ASan + UBSan + LSan build, every suite
 #   tools/check.sh tsan           ThreadSanitizer build, the suites that use threads
 #   tools/check.sh tidy           clang-tidy over the engine's own sources
-#   tools/check.sh replay         record a run, replay it, corrupt a checkpoint
+#   tools/check.sh replay         record a run, replay it, corrupt a checkpoint (MainScene, TimeStutter and RandomWalk, each
+#                                 pinned to its known checkpoints); a replay a pause stopped must fail; what a layer is
+#                                 delivered under a world hold (no event, no repeated contact edge); and the run seed
+#                                 through the real app (recorded, pinned by the replay, and the two controls that must fail)
 #   tools/check.sh frames         render a scene twice: the same picture, and a later frame differs
 #   tools/check.sh device         the suites that need a Vulkan device (ctest -L device), and again with the capture labels asked for
 #   tools/check.sh validation     the same suites and a rendered scene with the validation layers ON and
@@ -288,12 +291,40 @@ EXTERNAL
         echo "cmake not found: the shader pin against ci.yml and the lock's rows was NOT checked."
     fi
 
+    # The golden tables the random-number suites pin are GENERATED, by a transcription in another language
+    # (tools/random_ref.py), and a table pasted by hand is a table that can drift from it. Nothing in a block may
+    # have been edited by hand: the generator checks each one against what it prints now, and fails on a
+    # difference, so a changed row is a decision made in the generator and not a number typed into a test. The
+    # generator also asserts the public SplitMix64 and FNV-1a vectors before it prints anything.
+    # `python3` is what Linux and macOS call it; Git Bash on Windows has `python`, which is checked to be a 3 before
+    # it is trusted (the Microsoft Store stub answers `python` too, and exits non-zero without running anything).
+    local py="" golden_checked=0
+    for candidate in python3 python; do
+        if command -v "$candidate" >/dev/null 2>&1 && "$candidate" -c 'import sys; sys.exit(0 if sys.version_info[0] >= 3 else 1)' >/dev/null 2>&1; then
+            py="$candidate"
+            break
+        fi
+    done
+    if [ -n "$py" ]; then
+        if ! "$py" -I tools/random_ref.py --check tests/test_random.cpp tests/test_particles.cpp; then
+            fail_msg tests/test_random.cpp "a golden block differs from tools/random_ref.py, or a file lost one (regenerate with: python3 tools/random_ref.py --write tests/test_random.cpp tests/test_particles.cpp)"
+            fail=1
+        fi
+        golden_checked=1
+    else
+        echo "NOT CHECKED - no python3 (or python 3) on PATH: the golden tables were not compared with tools/random_ref.py."
+    fi
+
     if [ "$fail" -eq 0 ]; then
-        # Say only what ran: the last line must not claim the pin agreed when the check for it was the one that did not run.
-        if [ "$pin_checked" -eq 1 ]; then
-            echo "Documented counts, the badge, the table, the registrations, the named paths and the shader pin agree."
+        # Say only what ran: the last line must not claim a check agreed when the check for it did not run.
+        local agreed="Documented counts, the badge, the table, the registrations and the named paths"
+        local missing=""
+        if [ "$pin_checked" -eq 1 ]; then agreed="${agreed}, the shader pin"; else missing="the shader pin was NOT checked: no cmake"; fi
+        if [ "$golden_checked" -eq 1 ]; then agreed="${agreed}, the golden tables"; else missing="${missing:+$missing; }the golden tables were NOT CHECKED, see above"; fi
+        if [ -z "$missing" ]; then
+            echo "${agreed} agree."
         else
-            echo "Documented counts, the badge, the table, the registrations and the named paths agree (the shader pin was NOT checked: no cmake)."
+            echo "${agreed} agree (${missing})."
         fi
     fi
     return "$fail"
@@ -846,6 +877,10 @@ check_replay() {
     # all, and on its own it is the one build the verifier needs.
     configure_and_build "$BUILD_ROOT/release" "SupersonicEngine" \
         -DCMAKE_BUILD_TYPE=Release -DCMAKE_EXPORT_COMPILE_COMMANDS=ON -DSUPERSONIC_WERROR=ON
+    # And the host the stalled-replay check runs (tests/replay_stall_host.cpp), built with the suites, and the sample
+    # plugin the TimeStutter scene's conductor is registered by (the engine loads it from beside its own binary;
+    # verify-replay.sh refuses a run that names a script nobody registered, as NOT CHECKED).
+    cmake --build "$BUILD_ROOT/release" --parallel "$JOBS" --target replay_stall_host GameScripts
 
     # A window needs a display. The verifier wraps the engine in xvfb-run when
     # there is no DISPLAY on Linux; with neither there is nothing to run it on,
@@ -857,7 +892,33 @@ check_replay() {
         return 0
     fi
 
-    bash tools/verify-replay.sh --exe "$BUILD_ROOT/release/SupersonicEngine"
+    # Each run is PINNED to the checkpoints an earlier, trusted build recorded (--expect-checkpoints): a replay that
+    # reproduces its own recording says only that the run is self-consistent, and a build that broke the wiring of
+    # the tick (physics running while the world is held, the clock not counting a held tick) records and replays
+    # itself cleanly. A value that moved on purpose is re-pinned here in the commit that carries its UPGRADING
+    # entry, with the old and the new; never to get green.
+    #   MainScene, 180 frames: the default tick loop; nothing S7 added may move it.
+    #   TimeStutter, 180 frames (105 ticks): hit-stops, slow motion and a 30-tick world hold, the real loop's only
+    #   end-to-end check of what the app skips while held.
+    bash tools/verify-replay.sh --exe "$BUILD_ROOT/release/SupersonicEngine" \
+        --expect-checkpoints 0:4b4f6070b2b09b25,60:d6a63d7ced40b341,120:a2a03d74d31e2069,180:146038be260a03e0
+    bash tools/verify-replay.sh --exe "$BUILD_ROOT/release/SupersonicEngine" --scene assets/scenes/TimeStutter.scene \
+        --expect-checkpoints 0:6b1ecbde79b924fa,60:2b227727a80e7ed2,105:ca98dbe68e95102f
+    #   RandomWalk, 180 frames: six scripted walkers that draw random numbers through the plugin ABI every tick (S8). The
+    #   random streams are in the hash from the first draw, so checkpoint 0 (before any draw) is the only one that does not
+    #   depend on the generator, the conversions or the per-entity keying.
+    bash tools/verify-replay.sh --exe "$BUILD_ROOT/release/SupersonicEngine" --scene assets/scenes/RandomWalk.scene \
+        --expect-checkpoints 0:f465c7a6937e3500,60:90f318ef7d4b0dbe,120:9aeeb8985b0e3984,180:aaa6b04ec8e48823
+    # A replay that a per-frame pause stopped must fail, not end as "reproduced X of N" (S7).
+    bash tools/verify-replay-stall.sh --exe "$BUILD_ROOT/release/SupersonicEngine" \
+        --host "$BUILD_ROOT/release/tests/replay_stall_host"
+    # And what the real app hands a layer under a world hold: no event, no repeated contact edge (the two app lines no
+    # suite can construct; each fails the probe when mutated).
+    bash tools/verify-hold-probe.sh --host "$BUILD_ROOT/release/tests/replay_stall_host"
+    # And the run seed through the real app: a recording keeps the seed a game claimed, a replay pins it before the layer
+    # attaches, and a replay without it or with another fails at tick 0 (S8: the capture and the pin are two lines no suite
+    # can construct, and each fails the probe when removed).
+    bash tools/verify-seed-probe.sh --host "$BUILD_ROOT/release/tests/replay_stall_host"
 }
 
 # ---------------------------------------------------------------------------

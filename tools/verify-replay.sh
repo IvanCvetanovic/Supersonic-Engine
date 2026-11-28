@@ -17,6 +17,14 @@
 # mistake before - see docs/planning/2026-08-28-determinism-audit.md, where the
 # state hash agreed with everything because it was reading the wrong field.
 #
+# WHAT STEP 2 DOES NOT PROVE, AND --expect-checkpoints DOES. A replay that reproduces its own recording says the
+# run is self-consistent, and a build whose wiring was wrong - physics running while the world is held, say -
+# records and replays itself cleanly too. --expect-checkpoints "TICK:HASH,TICK:HASH,..." compares what step 1
+# recorded with values pinned from an earlier, trusted build, so a run that moved fails here with both lists
+# printed. It is for a scene whose checkpoints are meant to be a constant (tools/check.sh replay passes
+# MainScene's and TimeStutter's); a legitimately moved value is re-pinned in the same commit as the UPGRADING
+# entry that explains it, with the old and the new, and never to get green.
+#
 # WHAT THIS DOES NOT PROVE. The demo scene reads no input inside a tick, so a
 # green run here shows the simulation reproduces and NOT that recorded input
 # drives it. That claim is carried by test_replay's last four cases, which run
@@ -31,6 +39,8 @@
 #   tools/verify-replay.sh
 #   tools/verify-replay.sh --config Release --scene assets/scenes/MainScene.scene
 #   tools/verify-replay.sh --exe build-check/release/SupersonicEngine --frames 300
+#   tools/verify-replay.sh --scene assets/scenes/TimeStutter.scene \
+#       --expect-checkpoints 0:6b1ecbde79b924fa,60:2b227727a80e7ed2,105:ca98dbe68e95102f
 #
 # Exit status is the verdict: 0 when the replay reproduces AND the corrupted
 # one is caught at the right tick, non-zero otherwise, with the engine's output
@@ -42,11 +52,13 @@ CONFIG="Debug"
 SCENE="assets/scenes/MainScene.scene"
 FRAMES=180
 EXE=""
+EXPECT=""
 
 usage() {
     cat <<'USAGE'
 usage: tools/verify-replay.sh [--config <Debug|Release>] [--scene <path>]
                               [--frames <n>] [--exe <engine binary>]
+                              [--expect-checkpoints <tick:hash,tick:hash,...>]
 USAGE
 }
 
@@ -56,6 +68,7 @@ while [ "$#" -gt 0 ]; do
         --scene)  SCENE="${2:?--scene needs a path}"; shift 2 ;;
         --frames) FRAMES="${2:?--frames needs a count}"; shift 2 ;;
         --exe)    EXE="${2:?--exe needs a path}"; shift 2 ;;
+        --expect-checkpoints) EXPECT="${2:?--expect-checkpoints needs tick:hash,tick:hash,...}"; shift 2 ;;
         -h|--help) usage; exit 0 ;;
         *) echo "unknown argument: $1" >&2; usage >&2; exit 2 ;;
     esac
@@ -123,10 +136,39 @@ if [ "$CODE" -ne 0 ] || [ ! -f "$RECORDED" ]; then
     echo "Recording failed (exit $CODE)." >&2
     exit 1
 fi
+# A scene that names a script nobody registered did not run it. The usual cause is the plugin: the
+# sample scripts live in GameScripts, which the engine loads from beside its own binary, and an --exe
+# outside the build tree has none there. Nothing else notices - an entity that nothing drives is as
+# deterministic as any, so the replay below reproduces and the corrupted checkpoint is caught, over a
+# world without the behaviour the scene exists to show (SignalDemo's emitter and listeners; no
+# event, no group). Every verdict after this one would read green about a different run, so this is
+# NOT CHECKED, and fails, as tools/check.sh validation does for a run that could not make its claim.
+if grep -q "No script named '" "$OUT"; then
+    grep "No script named '" "$OUT" | sort -u | head -n 5
+    echo "NOT CHECKED: $SCENE names a script that is not registered, so that behaviour was not run." >&2
+    echo "Build the plugin beside the engine (cmake --build <tree> --target GameScripts) and use --exe on" >&2
+    echo "a binary that has GameScripts next to it." >&2
+    exit 1
+fi
 TICKS="$(grep -oE '^ticks [0-9]+$' "$RECORDED" | head -n 1 | cut -d' ' -f2)"
 POINTS="$(grep -cE '^checkpoint ' "$RECORDED" || true)"
 BYTES="$(wc -c < "$RECORDED" | tr -d ' ')"
 echo "     ${TICKS:-?} tick(s), ${POINTS} checkpoint(s), ${BYTES} bytes"
+
+# The recorded checkpoints against the pinned ones, before anything is replayed: all of them, in order, so a
+# checkpoint that went missing or appeared fails as well as one that moved.
+if [ -n "$EXPECT" ]; then
+    ACTUAL="$(grep -E '^checkpoint [0-9]+ ' "$RECORDED" | awk '{ printf "%s%s:%s", (NR > 1 ? "," : ""), $2, $3 }')"
+    if [ "$ACTUAL" != "$EXPECT" ]; then
+        echo "The recorded checkpoints are not the pinned ones." >&2
+        echo "  pinned: $EXPECT" >&2
+        echo "  actual: $ACTUAL" >&2
+        echo "A run that stops reproducing a trusted build is a bug, never a value to re-pin. If the change is meant to" >&2
+        echo "move the simulation, the entry in UPGRADING.md gives the old and the new value, and the pin moves with it." >&2
+        exit 1
+    fi
+    echo "     checkpoints are the pinned ones: $EXPECT"
+fi
 
 echo "2/3  Replaying it ..."
 invoke_engine --frames "$FRAMES" --fixed-step --scene "$SCENE" --replay "$RECORDED"

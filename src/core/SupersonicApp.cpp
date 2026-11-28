@@ -2,6 +2,7 @@
 #include "core/RunReport.hpp"
 #include "core/SimCounts.hpp"
 #include "core/EntityIds.hpp"
+#include "core/EventQueue.hpp"
 
 #include "core/WorldShapes.hpp"
 #include "renderer/ScreenCapture.hpp"
@@ -30,6 +31,7 @@
 #include "core/EcsUtils.hpp"
 #include "core/TransformSystem.hpp"
 #include "core/SimulationClock.hpp"
+#include "core/TimeControl.hpp"
 #include "core/PhysicsSettings.hpp"
 #include "core/StateHash.hpp"
 #include "core/Application.hpp"
@@ -79,8 +81,6 @@ constexpr float kFixedPhysicsStep = 1.0f / 60.0f;
 // The default game tick, and deliberately the same as the physics step so a
 // scene that says nothing behaves exactly as it did before any of this.
 constexpr float kDefaultGameTick = 1.0f / 60.0f;
-
-constexpr int kMaxPhysicsStepsPerFrame = 5;
 
 // The script plugin lives next to the executable, so this works both from a
 // build tree and from a packaged folder.
@@ -731,6 +731,15 @@ void SupersonicApp::setUpRecording(const std::string& startupScene) {
                           : m_registry.ctx().emplace<SimulationClock>();
         clock.fixedDelta = loaded->fixedDelta;
 
+        // THE RUN SEED comes from the file, when the recorded run claimed one, and is PINNED here: before any
+        // layer attaches (a layer is pushed after this constructor returns), so the game's own ClaimRunSeed in
+        // OnAttach yields to it and gets the recorded seed back. A game that took its seed from entropy would
+        // otherwise draw a different run in every replay and diverge at the first checkpoint after a draw. A
+        // recording with no seed pins nothing and the root seed is the default, 0, which the recorded run had
+        // too (it claimed none), and a game that claims one anyway meets a recording that did not need it.
+        loaded->PinRunSeed(m_registry);
+        if (loaded->hasSeed) SUPERSONIC_LOG_INFO("Replay") << "The run seed is pinned to the recorded one." << std::endl;
+
         SUPERSONIC_LOG_INFO("Replay")
             << "Replaying " << loaded->ticks.size() << " tick(s) from "
             << m_options.replayPath << " at " << (1.0f / loaded->fixedDelta) << " Hz."
@@ -801,6 +810,16 @@ bool SupersonicApp::stepRecording(uint64_t tick) {
     }
 
     if (m_recording) {
+        // THE RUN SEED, taken once, on the first tick RECORDED: after every layer's OnAttach (where a game claims
+        // one, RandomService::ClaimRunSeed) and before anything has drawn. It is the seed the game claimed, which
+        // a replay pins and hands back to the game's own claim. Written only if one was claimed; a recording that
+        // never needed one is the file it always was. Keyed on the recording having no tick yet and NOT on
+        // `tick == 0`: a scene load starts the clock over (SceneSerializer), so a second level is a second
+        // tick 0 in the same recording, and a seed taken again there would not be the run's. A claim made after the
+        // first tick is not recorded, and a game that reseeds mid-run does it from simulation state, which a
+        // replay reproduces.
+        if (m_recording->ticks.empty()) m_recording->CaptureRunSeed(m_registry);
+
         if (atCheckpoint) {
             m_recording->checkpoints.push_back(
                 ReplayCheckpoint{tick, StateHash::Compute(m_registry)});
@@ -860,7 +879,7 @@ void SupersonicApp::applyPendingSceneLoad() {
     // machine could not keep up", which a game can read and act on; a scene
     // change is not that, and folding it in would make every level transition
     // look like a performance problem.
-    m_physicsAccumulator = 0.0f;
+    m_pacer.Reset();
 }
 
 void SupersonicApp::PushLayer(std::unique_ptr<EngineLayer> layer) {
@@ -1298,6 +1317,19 @@ void SupersonicApp::Run() {
 #else
     double lastTime = m_window->GetTime();
 #endif
+
+    // The wall clock the pacer's extra-tick budget reads (TickPacer::kExtraTickBudgetSeconds): only at a time
+    // scale above 1, only between ticks. Not set for a --fixed-step run, where the number of ticks must stay a
+    // function of tick counts and nothing a machine's speed can change.
+    if (m_options.fixedDelta <= 0.0f) {
+        // `this` is captured only where the lambda uses it: Clang's -Wunused-lambda-capture (an error under
+        // SUPERSONIC_WERROR) refuses an unused one, and GLFW's clock is a free function.
+#if SUPERSONIC_WINDOW_GLFW
+        m_pacer.SetWallClock([]() { return glfwGetTime(); });
+#else
+        m_pacer.SetWallClock([this]() { return m_window->GetTime(); });
+#endif
+    }
 
     // --frames renders a fixed count and exits. The check is at the top of the
     // loop rather than the bottom so --frames 0 keeps meaning "run until the
@@ -1924,6 +1956,10 @@ void SupersonicApp::Run() {
         // permanently, so a scene could never be authored and then tried.
         const bool stepping = m_playMode.ConsumeSingleStep();
 
+        // The game's pacing dial (core/TimeControl.hpp), in the registry's context. The editor's own Pause above
+        // is the editor's; this one is the game's, and a game's own pause menu works through it.
+        TimeControl& timeControl = TimeControl::Get(m_registry);
+
         // Nothing is going to consume this frame's input edges, so drop them.
         //
         // The latch that hands a press to exactly one tick is only correct
@@ -1936,7 +1972,13 @@ void SupersonicApp::Run() {
         //
         // Deliberately outside the rewind check as well as the play check,
         // because a scrub runs no ticks either.
-        if (!(m_playMode.ShouldSimulate() || stepping) || TimeTravelDebugger::IsRewinding()) {
+        //
+        // And while the GAME is paused (TimeControl): nothing is going to consume them either, and a key
+        // pressed in a pause menu must not reach the world on the first tick after it closes. A hit-stop and a
+        // scale of 0 are NOT in this list: a press made during a freeze is buffered for the first tick after
+        // it (TimeControl::DiscardsQueuedInput).
+        if (!(m_playMode.ShouldSimulate() || stepping) || TimeTravelDebugger::IsRewinding() ||
+            timeControl.DiscardsQueuedInput()) {
             Input::DiscardPendingTickInput();
         }
 
@@ -1947,6 +1989,10 @@ void SupersonicApp::Run() {
         // announce it. Here, between the frame's last replacement (the editor's panels and the frame-scope
         // scene load both run after the tick loop) and the first tick that could read a stale handle.
         m_layers.SyncScene(m_registry);
+
+        // Whether the game's dial was paused when this frame's ticks were paced: read again after the layers,
+        // which may have resumed it, by the discard of clicks below.
+        bool framePaused = false;
 
         if (m_playMode.ShouldSimulate() || stepping) {
         if (!TimeTravelDebugger::IsRewinding()) {
@@ -1972,17 +2018,23 @@ void SupersonicApp::Run() {
                 1, static_cast<int>(std::lround(gameTick / kFixedPhysicsStep)));
             const float physicsStep = gameTick / static_cast<float>(physicsSubsteps);
 
-            clock.droppedSeconds += clampedAway;
-
-            m_physicsAccumulator += deltaTime;
-            int steps = 0;
+            // The frame's real time becomes ticks owed, through the dial: scaled, with a hit-stop taken out
+            // of it, and nothing while paused (core/TickPacer.hpp). At its defaults that is `deltaTime`, to the
+            // bit. The time the clamp above threw away is reported in the simulation's seconds, which at the
+            // defaults is the number it was.
+            //
+            // `stepping` is the editor's Step: exactly one tick, whatever the display rate, and not out of the
+            // time the frame owed. It used to feed the frame's delta, so at 144 Hz most presses ran none.
+            m_pacer.BeginFrame(timeControl, deltaTime, gameTick, clampedAway, stepping);
+            clock.droppedSeconds += m_pacer.ClampDropped();
+            framePaused = m_pacer.FramePaused();
 
             // What the whole frame touched, for the editor's contact count.
             // Separate from the per-tick list below, because the two want
             // opposite things and used to be one vector serving both badly.
             m_frameContacts.clear();
 
-            while (m_physicsAccumulator >= gameTick && steps < kMaxPhysicsStepsPerFrame) {
+            while (m_pacer.NextTick()) {
                 // THIS TICK'S CONTACTS, cleared per tick rather than per frame.
                 //
                 // The clear used to sit outside this loop while the tracker
@@ -2027,13 +2079,41 @@ void SupersonicApp::Run() {
                 // reproduction of something it stopped following.
                 if (!stepRecording(clock.tick)) break;
 
-                for (int sub = 0; sub < physicsSubsteps; ++sub) {
-                    SUPERSONIC_PROFILE(Physics);
-                    PhysicsSystem::Update(m_registry, physicsStep, &m_stepContacts);
-                    if (sub + 1 < physicsSubsteps) {
-                        m_contacts.insert(m_contacts.end(),
-                                          m_stepContacts.begin(), m_stepContacts.end());
+                // THE DIAL'S TICK BEGINS here, and not earlier: after stepRecording has accepted the tick, so a
+                // replay that has run out of recorded ticks leaves nothing behind it. It marks the tick as
+                // running (TimeControl::inTick: a hold is accepted only now, a pause is refused now) and
+                // returns what the tick runs, which a world hold changes: the plan is the dial as the tick
+                // began, so a hold a layer asks for during tick k takes effect on tick k+1.
+                const TimeControl::TickPlan tickPlan = m_pacer.BeginTick();
+
+                // THE EVENT QUEUE'S TICK BEGINS here (core/EventQueue.hpp), and not earlier: AFTER
+                // stepRecording, whose checkpoint hash must see what the LAST tick emitted still
+                // pending (that is state: this tick is about to read it), and BEFORE anything that can
+                // emit. It moves that pending list to the one this tick's layers and scripts read,
+                // sorted by a total key, and makes Emit legal. Paired with EndTick below. The `break`
+                // above (a replay out of ticks) never reaches either, and nothing between the two can
+                // leave the tick early.
+                //
+                // A HELD tick delivers nothing and keeps what is pending: the scripts are skipped under a hold,
+                // so delivering here would show the events to the layers alone and EndTick would clear them
+                // before any script could read them (a script that emitted and asked for a hold in the same
+                // tick was never heard). The first tick after the hold delivers them all.
+                EventQueue::BeginTick(m_registry, tickPlan.held);
+
+                if (tickPlan.runPhysics) {
+                    for (int sub = 0; sub < physicsSubsteps; ++sub) {
+                        SUPERSONIC_PROFILE(Physics);
+                        PhysicsSystem::Update(m_registry, physicsStep, &m_stepContacts);
+                        if (sub + 1 < physicsSubsteps) {
+                            m_contacts.insert(m_contacts.end(),
+                                              m_stepContacts.begin(), m_stepContacts.end());
+                        }
                     }
+                } else {
+                    // HELD: the solver does not run, and it is the solver that clears this list, so the
+                    // last step's contacts would be appended to this tick's below as if they had just
+                    // happened. A held tick touched nothing.
+                    m_stepContacts.clear();
                 }
 
                 // The simulation's own clock, advanced once per TICK and never
@@ -2041,6 +2121,10 @@ void SupersonicApp::Run() {
                 // it is in the world reads this; anything reading a wall clock
                 // instead cannot be replayed.
                 ++clock.tick;
+                // A held tick is counted by the clock, so a replay's tick numbers and a recording's index stay
+                // what they are, and counted again as held: the world's own time, which a script's elapsed is
+                // read from, does not advance for it (SimulationClock::WorldSeconds).
+                if (tickPlan.held) ++clock.heldTicks;
 
                 // Sprite flipbooks, on the tick and not on the frame.
                 //
@@ -2051,7 +2135,7 @@ void SupersonicApp::Run() {
                 // its own FixedUpdate reads this tick's rather than the last
                 // one's - the same ordering argument that puts the layers after
                 // physics.
-                {
+                if (tickPlan.runSprites) {
                     SUPERSONIC_PROFILE(Sprites);
                     SpriteAnimationSystem::Update(m_registry, gameTick);
                 }
@@ -2096,13 +2180,24 @@ void SupersonicApp::Run() {
                 // The scene's choice, read each tick so a scene loaded with it on
                 // (or switched off) takes effect at once. Off is the order the
                 // set iterates in, which is what every recording was made against.
-                {
+                //
+                // Neither runs while the world is held. The tracker turns a tick's contacts into Enter, Stay
+                // and Exit, and fed an empty list for a held tick it would report Exit for every pair that is
+                // touching - which is not what happened: nothing moved. A script does not run, because what
+                // it would do is part of the world, and it is the engine's own part of the world that holds.
+                //
+                // The layers DO run under a hold, and read the tracker through the registry, so a held tick
+                // tells it so (HoldTick): the pairs are still touching, nothing starts or stops, and the
+                // last real tick's Enter and Exit are not delivered again to every held tick that follows.
+                if (tickPlan.updateContacts) {
                     const auto* physics = m_registry.ctx().find<PhysicsSettings>();
                     m_contactTracker.SetSortedExits(physics != nullptr && physics->sortedContactExits);
+                    m_contactTracker.Update(m_contacts);
+                } else {
+                    m_contactTracker.HoldTick();
                 }
-                m_contactTracker.Update(m_contacts);
 
-                { SUPERSONIC_PROFILE(Scripts); ScriptEngine::Update(m_registry, gameTick); }
+                if (tickPlan.runScripts) { SUPERSONIC_PROFILE(Scripts); ScriptEngine::Update(m_registry, gameTick); }
 
                 // Immediately after, and inside the same tick. Spawning or
                 // destroying during the script pass invalidates the iteration
@@ -2110,6 +2205,12 @@ void SupersonicApp::Run() {
                 // must exist before the next one runs rather than appearing at
                 // the end of the frame.
                 ScriptEngine::ApplyPendingCommands(m_registry);
+
+                // The tick's events end HERE, after the last thing that can emit: the commands just
+                // applied emit ENTITY_DESTROYED for a script's queued destroy. What was delivered this
+                // tick is cleared and Emit is refused until the next BeginTick, so a layer's OnUpdate
+                // (once per frame, after this loop) can neither read an event nor emit one.
+                EventQueue::EndTick(m_registry);
 
                 // What this tick produced is what the next frames interpolate
                 // towards. After the scripts, so it captures the tick's whole
@@ -2123,8 +2224,7 @@ void SupersonicApp::Run() {
                 // watching the replay.
                 Input::EndReplayedTick();
 
-                m_physicsAccumulator -= gameTick;
-                ++steps;
+                m_pacer.EndTick();
 
                 // A TICK ASKED FOR A DIFFERENT SCENE, so stop ticking this one.
                 //
@@ -2144,34 +2244,44 @@ void SupersonicApp::Run() {
                 if (m_sceneManager.HasPending()) break;
             }
 
-            // What the loop could not run, DROPPED AND COUNTED rather than
-            // dropped in silence.
-            //
-            // There is no third option: catching up under sustained load never
-            // catches up, and this is the guard against that. What was wrong
-            // before was not the drop but that nothing recorded it - a machine
-            // that could not keep up ran every mission timer short and said
-            // nothing to anyone.
-            if (steps == kMaxPhysicsStepsPerFrame && m_physicsAccumulator > 0.0f) {
-                clock.droppedSeconds += static_cast<double>(m_physicsAccumulator);
-                m_physicsAccumulator = 0.0f;
+            // What the loop could not run is written off and COUNTED, and alpha is the remainder
+            // it could not consume: both are TickPacer's (core/TickPacer.hpp), which is where the
+            // reasons for them are written down.
+            m_pacer.EndFrame();
+            clock.droppedSeconds += m_pacer.Dropped();
+            m_perfTicks = m_pacer.Ticks();
+            clock.alpha = m_pacer.Alpha();
+
+            // A REPLAY THAT NOTHING WILL RESUME. A pause (or a scale of 0) asked for by per-frame code stops every
+            // tick, and a hidden replay has no live device to start them again: the loop would sit here until the
+            // frame budget ran out and the verdict would read "reproduced X of N" with exit status 0. So a
+            // replay that has been stopped for kReplayStallFrames frames in a row, with recorded ticks left and
+            // nobody watching (--frames), is reported, ended and failed. A hit-stop and a counted hold expire
+            // by themselves and never count; a replay without --frames is a person's to resume.
+            if (m_replay && !m_replayStalled &&
+                TickPacer::ReplayIsStalled(m_pacer.StalledFrames(), m_options.maxFrames > 0, clock.tick,
+                                           m_replay->ticks.size())) {
+                m_replayStalled = true;
+                m_replayStalledAtTick = clock.tick;
+                SUPERSONIC_LOG_ERROR("Replay")
+                    << "stalled at tick " << clock.tick << " of " << m_replay->ticks.size()
+                    << ": the game has been paused (or its time scale is 0) for " << m_pacer.StalledFrames()
+                    << " frames by code that runs per frame, and nothing resumed it, so the rest of the recording "
+                       "was never run. Ending the run." << std::endl;
+                Application::RequestQuit();
             }
-
-            m_perfTicks = steps;
-
-            // HOW FAR INTO THE NEXT TICK THIS FRAME IS. Written after the loop,
-            // because it is exactly the remainder the loop could not consume.
-            clock.alpha = gameTick > 0.0f
-                              ? std::clamp(m_physicsAccumulator / gameTick, 0.0f, 1.0f)
-                              : 0.0f;
 
             // And the frame is drawn between the last two ticks. After the loop
             // and after alpha, so it uses the remainder this frame arrived at.
             InterpolationSystem::Apply(m_registry, clock.alpha);
 
             { SUPERSONIC_PROFILE(Audio);     AudioSystem::Update(m_registry, *m_audioEngine, deltaTime); }
-            { SUPERSONIC_PROFILE(Animation); AnimationSystem::Advance(m_registry, *m_animationLibrary, deltaTime); }
-            { SUPERSONIC_PROFILE(Particles); ParticleSystem::Update(m_registry, deltaTime); }
+            // The engine's own per-frame animation advances by the time the WORLD was fed (the frame's delta, to
+            // the bit, at the dial's defaults), so skeletal animation and engine particles slow down with the
+            // world, freeze when it is paused, hit-stopped or held, and are not run ahead of it. Audio does not
+            // follow: it ignores its delta, and pitching or pausing sound is a separate piece of work.
+            { SUPERSONIC_PROFILE(Animation); AnimationSystem::Advance(m_registry, *m_animationLibrary, timeControl.worldDelta); }
+            { SUPERSONIC_PROFILE(Particles); ParticleSystem::Update(m_registry, timeControl.worldDelta); }
 
             // The per-frame half, after the engine's own systems and before the
             // world transforms are resolved below - so a layer that moves
@@ -2192,7 +2302,11 @@ void SupersonicApp::Run() {
             // thousand entities holds 653 MB of history a player cannot reach,
             // on top of an O(N) walk with a try_get each and 1200 live vectors
             // being trimmed from the front.
-            if (!m_manifest.isGame) {
+            //
+            // Not on a frame the dial stopped and that ran no tick: the world did not change, and a few
+            // seconds of identical frames would push everything worth scrubbing back through out of its
+            // 1200 entries.
+            if (!m_manifest.isGame && !(m_pacer.Ticks() == 0 && timeControl.Stopped())) {
                 TimeTravelDebugger::RecordFrame(m_registry, static_cast<float>(currentTime));
             }
         }
@@ -2265,7 +2379,11 @@ void SupersonicApp::Run() {
         // written there: a clear that is ever missed leaves a click queued with
         // nothing on screen to explain why the game did something on its first
         // tick.
-        if (!m_playMode.ShouldSimulate()) {
+        //
+        // Also while the game is paused: a click made in a pause menu must not reach the world on the first
+        // tick after it closes, and the menu's own OnUpdate may have resumed the game earlier in this very
+        // frame, which is why the state the frame BEGAN with counts as well as the one it ended with.
+        if (!m_playMode.ShouldSimulate() || framePaused || timeControl.DiscardsQueuedInput()) {
             UIInput::DiscardPendingClicks(m_registry);
         }
 
@@ -2566,17 +2684,26 @@ void SupersonicApp::finishRecording() {
             std::cout << "Replay diverged at tick " << m_replayDivergedAtTick
                       << ": expected " << m_replayExpectedHash
                       << ", got " << m_replayActualHash << std::endl;
-        } else {
+        } else if (!m_replayStalled) {
             const auto* clock = m_registry.ctx().find<SimulationClock>();
             const uint64_t reached = clock ? clock->tick : 0;
             std::cout << "Replay reproduced " << reached << " of "
                       << m_replay->ticks.size() << " recorded tick(s) across "
                       << m_replay->checkpoints.size() << " checkpoint(s)." << std::endl;
         }
+        // A stalled run is not a reproduction of what it never ran, and it says so in its own words, beside a
+        // divergence when there is one.
+        if (m_replayStalled) {
+            std::cout << "Replay stalled at tick " << m_replayStalledAtTick << " of " << m_replay->ticks.size()
+                      << " recorded: the game was paused (or its time scale was 0) by code that runs per frame, and "
+                         "nothing resumed it" << std::endl;
+        }
     }
 }
 
 bool SupersonicApp::ReplayDiverged() const { return m_replayDiverged; }
+
+bool SupersonicApp::ReplayStalled() const { return m_replayStalled; }
 
 long long SupersonicApp::CapturesWritten() const { return m_capturesWritten; }
 

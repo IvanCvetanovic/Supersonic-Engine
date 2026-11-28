@@ -294,6 +294,201 @@ void nameEntryScript(SupersonicScriptContext* ctx) {
     ctx->ui->setVisible(ctx->ui->opaque, ctx->entityId, 0);
 }
 
+// Signals between entities, the two halves: an emitter and a listener. They are the sample for the
+// lookup and events blocks (ABI 14.1) and what assets/scenes/SignalDemo.scene runs, so that a recorded
+// run has pending events, groups and a destroyed entity in its hash and tools/verify-replay.sh can show
+// that they reproduce.
+//
+// The emitter is the SOURCE of every event it sends and addresses nobody (target 0): a listener decides
+// for itself that it cares. Events are delivered one tick after they are emitted, in an order that
+// does not depend on who emitted first, so a sequence is carried in value[0] - here a running count.
+//
+// Parameters (authored in the Inspector, read with data->param): `period`, the ticks between pings
+// (default 30; the ping is sent on the last tick of each period); `destroyAt`, the tick on which the
+// emitter destroys the entity named "Doomed" (0, the default, never).
+void eventEmitScript(SupersonicScriptContext* ctx) {
+    if (!ctx->events || !ctx->lookup || !ctx->data || !ctx->world) return;
+    const SupersonicEntity self = ctx->entityId;
+
+    // This script's own counters live in the engine's per-entity state, which a replay hashes: kept in a
+    // static here they would be lost at every hot reload and would not be state at all.
+    const float ticks = ctx->data->getState(ctx->data->opaque, self, "ticks", 0.0f);
+    const int tick = static_cast<int>(ticks);
+
+    // On the first tick, join a group. Queued: it takes effect at the tick boundary, so the listeners
+    // (which may run before or after this script) see it on the same tick, the next one.
+    if (tick == 0) ctx->lookup->addToGroup(ctx->lookup->opaque, self, "emitters");
+
+    // On the LAST tick of each period (29, 59, 89 for a period of 30), and not the first: a recording
+    // takes its checkpoints at the top of ticks 0, 60, 120 and 180, so an event emitted on tick 59 is
+    // still pending when tick 60's checkpoint is hashed, and the hash holds an event that has not been
+    // delivered yet. That is the thing assets/scenes/SignalDemo.scene exists to show.
+    const int period = static_cast<int>(ctx->data->param(ctx->data->opaque, self, "period", 30.0f));
+    if (period > 0 && (tick + 1) % period == 0) {
+        const float sent = ctx->data->getState(ctx->data->opaque, self, "sent", 0.0f);
+        const float value[4] = {sent, 0.0f, 0.0f, 0.0f};
+        ctx->events->emit(ctx->events->opaque, "ping", self, SUPERSONIC_ENTITY_NONE, value);
+        ctx->data->setState(ctx->data->opaque, self, "sent", sent + 1.0f);
+    }
+
+    // Destroy something by NAME on the chosen tick: the lookup block finds it, the world block queues the
+    // destroy, and every listener is told one tick later by an ENTITY_DESTROYED event.
+    const int destroyAt = static_cast<int>(ctx->data->param(ctx->data->opaque, self, "destroyAt", 0.0f));
+    if (destroyAt > 0 && tick == destroyAt) {
+        const SupersonicEntity doomed = ctx->lookup->findByName(ctx->lookup->opaque, "Doomed");
+        if (doomed != SUPERSONIC_ENTITY_NONE) ctx->world->destroyEntity(ctx->world->opaque, doomed);
+    }
+
+    ctx->data->setState(ctx->data->opaque, self, "ticks", ticks + 1.0f);
+}
+
+// Reads what this tick was delivered and keeps a tally in its own state: how many pings, the value of
+// the last one, how many scene loads and destroyed entities it was told of, and how many entities the
+// "emitters" group held when it looked. The tally is hashed, so a replay in which these events are not
+// pending where the checkpoints expect them, or never arrive, diverges here. It does NOT tell a delivery
+// one tick late from an on-time one, nor two events arriving in another order: the four checkpoints fall
+// where neither moves a tally, and the counters do not depend on arrival order (test_events holds both).
+void eventListenScript(SupersonicScriptContext* ctx) {
+    if (!ctx->events || !ctx->lookup || !ctx->data) return;
+    const SupersonicEntity self = ctx->entityId;
+    const SupersonicScriptEvents* events = ctx->events;
+    const SupersonicScriptData* data = ctx->data;
+
+    // Compared by id, not by string: the name is hashed once on the way in.
+    const unsigned int ping = events->nameId(events->opaque, "ping");
+
+    float pings = data->getState(data->opaque, self, "pings", 0.0f);
+    float last = data->getState(data->opaque, self, "last", -1.0f);
+    float loaded = data->getState(data->opaque, self, "loaded", 0.0f);
+    float destroyed = data->getState(data->opaque, self, "destroyed", 0.0f);
+
+    // Who is listening, for the log lines below. The engine copies the name into this buffer.
+    char me[32] = "?";
+    if (ctx->lookup->getName(ctx->lookup->opaque, self, me, static_cast<int>(sizeof(me))) <= 0) me[0] = '?', me[1] = '\0';
+
+    const int count = events->count(events->opaque);
+    for (int i = 0; i < count; ++i) {
+        SupersonicEvent event;
+        if (!events->at(events->opaque, i, &event)) continue;
+        char line[96];
+        if (event.kind == SUPERSONIC_EVENT_SCENE_LOADED) {
+            loaded += 1.0f;
+            std::snprintf(line, sizeof(line), "%s: the scene was loaded", me);
+        } else if (event.kind == SUPERSONIC_EVENT_ENTITY_DESTROYED) {
+            destroyed += 1.0f;
+            std::snprintf(line, sizeof(line), "%s: an entity was destroyed", me);
+        } else if (event.kind == SUPERSONIC_EVENT_USER && event.name == ping) {
+            pings += 1.0f;
+            last = event.value[0];
+            std::snprintf(line, sizeof(line), "%s: ping #%d", me, static_cast<int>(event.value[0]));
+        } else {
+            continue;
+        }
+        if (ctx->log) ctx->log->message(ctx->log->opaque, SUPERSONIC_SCRIPT_LOG_INFO, line);
+    }
+
+    data->setState(data->opaque, self, "pings", pings);
+    data->setState(data->opaque, self, "last", last);
+    data->setState(data->opaque, self, "loaded", loaded);
+    data->setState(data->opaque, self, "destroyed", destroyed);
+
+    // The group, as it stood when this pass began. Capacity 0: only the total is wanted.
+    const int emitters = ctx->lookup->findInGroup(ctx->lookup->opaque, "emitters", nullptr, 0);
+    data->setState(data->opaque, self, "emitters", static_cast<float>(emitters));
+}
+
+// Paces time, to show what a recording of a stuttering world is: every `hitStopEvery` of its OWN executed
+// ticks it asks for a hit-stop of `hitStopSeconds` of real time, every `flipEvery` it flips the time scale
+// between 1 and 0.5, and once, on tick `holdAt`, it asks the engine to hold the world for `holdTicks` ticks.
+// assets/scenes/TimeStutter.scene is this script over a floor and three crates, and tools/verify-replay.sh
+// on it records, replays and corrupts a run whose pacing keeps changing: the claim being shown is that a
+// replay does not care, because the dial changes how many ticks run per second and never what one does.
+//
+// A script cannot count a hold down or release one: scripts are not run while the world is held, so this
+// script's tick counter STANDS STILL for the held ticks, and the counted hold is the engine's to pay. It
+// also cannot pause or read back any of this (see SupersonicScriptTime), which is why the three calls below
+// are all it has. Its counters live in the engine's per-entity state, which a replay hashes, so a replay in
+// which any of this happened on another tick diverges.
+//
+// Parameters (authored in the Inspector, read with data->param): `hitStopEvery` (default 90 ticks, 0 never),
+// `hitStopSeconds` (0.08), `flipEvery` (300, 0 never), `holdAt` (0, never) and `holdTicks` (30).
+void timeStutterScript(SupersonicScriptContext* ctx) {
+    if (!ctx->timeControl || !ctx->data) return;
+    const SupersonicEntity self = ctx->entityId;
+    const SupersonicScriptData* data = ctx->data;
+    const SupersonicScriptTime* pacing = ctx->timeControl;
+
+    const float ticks = data->getState(data->opaque, self, "ticks", 0.0f);
+    const int tick = static_cast<int>(ticks);
+
+    const int hitStopEvery = static_cast<int>(data->param(data->opaque, self, "hitStopEvery", 90.0f));
+    if (hitStopEvery > 0 && tick > 0 && tick % hitStopEvery == 0) {
+        pacing->requestHitStop(pacing->opaque, data->param(data->opaque, self, "hitStopSeconds", 0.08f));
+    }
+
+    const int flipEvery = static_cast<int>(data->param(data->opaque, self, "flipEvery", 300.0f));
+    if (flipEvery > 0 && tick > 0 && tick % flipEvery == 0) {
+        const float slow = data->getState(data->opaque, self, "slow", 0.0f) > 0.5f ? 0.0f : 1.0f;
+        data->setState(data->opaque, self, "slow", slow);
+        pacing->setTimeScale(pacing->opaque, slow > 0.5f ? 0.5f : 1.0f);
+    }
+
+    const int holdAt = static_cast<int>(data->param(data->opaque, self, "holdAt", 0.0f));
+    if (holdAt > 0 && tick == holdAt) {
+        pacing->requestWorldHold(pacing->opaque, static_cast<int>(data->param(data->opaque, self, "holdTicks", 30.0f)));
+    }
+
+    data->setState(data->opaque, self, "ticks", ticks + 1.0f);
+}
+
+// Wanders its own entity at random, from a stream that is ITS OWN: perEntity = 1 draws the stream of the entity being
+// updated, which the engine keys by that entity's identity, so each walker's path is its own whatever the others draw and in
+// whatever order the scripts run (a shared stream would hand each walker the numbers the walkers before it left). It draws
+// exactly three numbers a tick, rested or not, so a walker's place in its stream is its tick count and not its luck, and it
+// keeps where it started and how many ticks it has walked in the engine's per-entity state, which a replay hashes.
+// assets/scenes/RandomWalk.scene is this script over six walkers; tools/verify-replay.sh on it records, replays and corrupts
+// a run whose every tick draws, which is the claim being shown: the numbers belong to the run, are the same on every machine,
+// and are in the state hash from their first draw, so a replay that draws in another order or a number fewer diverges.
+//
+// Parameters (authored in the Inspector, read with data->param): `step` (the most it moves on an axis in a tick, 0.05), `rest`
+// (the chance it stands still for a tick, 0.1) and `leash` (how far from where it started it may go before it is put back, 2).
+void randomWalkScript(SupersonicScriptContext* ctx) {
+    if (!ctx->rng || !ctx->data) return;
+    const SupersonicScriptRandom* rng = ctx->rng;
+    const SupersonicScriptData* data = ctx->data;
+    const SupersonicEntity self = ctx->entityId;
+
+    if (data->getState(data->opaque, self, "started", 0.0f) < 0.5f) {
+        data->setState(data->opaque, self, "started", 1.0f);
+        data->setState(data->opaque, self, "homeX", ctx->position[0]);
+        data->setState(data->opaque, self, "homeZ", ctx->position[2]);
+    }
+    const float homeX = data->getState(data->opaque, self, "homeX", 0.0f);
+    const float homeZ = data->getState(data->opaque, self, "homeZ", 0.0f);
+    const float step = data->param(data->opaque, self, "step", 0.05f);
+    const float rest = data->param(data->opaque, self, "rest", 0.1f);
+    const float leash = data->param(data->opaque, self, "leash", 2.0f);
+
+    // Three draws, always: a chance (always one draw, whatever the probability) and the two axes of the step.
+    const int resting = rng->chance(rng->opaque, "walk", 1, rest);
+    const float dx = rng->range(rng->opaque, "walk", 1, -step, step);
+    const float dz = rng->range(rng->opaque, "walk", 1, -step, step);
+    if (resting == 0) {
+        ctx->position[0] += dx;
+        ctx->position[2] += dz;
+    }
+
+    // Put back on the leash, so a long run stays where the camera is.
+    const float offX = ctx->position[0] - homeX;
+    const float offZ = ctx->position[2] - homeZ;
+    if (offX > leash) ctx->position[0] = homeX + leash;
+    if (offX < -leash) ctx->position[0] = homeX - leash;
+    if (offZ > leash) ctx->position[2] = homeZ + leash;
+    if (offZ < -leash) ctx->position[2] = homeZ - leash;
+
+    data->setState(data->opaque, self, "ticks", data->getState(data->opaque, self, "ticks", 0.0f) + 1.0f);
+}
+
 } // namespace
 
 // SupersonicScriptPluginVersion and SupersonicScriptPluginMinor, from this file's own header.
@@ -317,6 +512,10 @@ SUPERSONIC_SCRIPT_EXPORT void SupersonicScriptPluginRegister(SupersonicScriptHos
     host->registerScript(host->opaque, "MouseLookScript", &mouseLookScript);
     host->registerScript(host->opaque, "MouseTurnScript", &mouseTurnScript);
     host->registerScript(host->opaque, "NameEntryScript", &nameEntryScript);
+    host->registerScript(host->opaque, "EventEmitScript", &eventEmitScript);
+    host->registerScript(host->opaque, "EventListenScript", &eventListenScript);
+    host->registerScript(host->opaque, "TimeStutterScript", &timeStutterScript);
+    host->registerScript(host->opaque, "RandomWalkScript", &randomWalkScript);
 }
 
 } // extern "C"

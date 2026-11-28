@@ -1168,8 +1168,10 @@ compiled to nothing, while this file said they made a change impossible to forge
 `test_scriptabi` reads the header and fails if any preprocessor conditional in it names the
 version or the minor (in whatever spelling), or if a pin stands inside a conditional other
 than the include guard; it is held against a dozen spellings of the mistake, so the guard
-is known to be able to fail. The minors that are planned after 14.0, by owning card, are
-the table in the header's history comment (14.1 S6 through 14.7 S19 and S20).
+is known to be able to fail. 14.1, 14.2 and 14.3 have landed (the lookup and events blocks, the
+time block and the random block, below); the minors that are planned after them, by owning card, are
+the table in the header's history comment (14.4 S1, S3, X1 and S2 through 14.8 S19 and S20, each
+renumbered as the one before it lands).
 
 **An entity is a 64-bit token.** `SupersonicEntity` is the entity's stable id
 (`core/EntityIds.hpp`) in bits 0-52 and the scene's generation in bits 53-62; 0 is
@@ -1186,6 +1188,47 @@ field is `1 + generation % 1023`, so a token is recognised as old for 1022 repla
 and the 1023rd can let a very old one name the entity of the same id again (an editor
 session gets there: every undo, redo and Stop is a replacement); hold a token for the
 tick or the scene, never across scenes.
+
+**Finding an entity, and signalling one (14.1).** The context carries two more blocks after
+the log. `lookup` finds an entity by name (`TagComponent`, the hierarchy panel's label: not
+unique, not in the hash) or by group (`GroupsComponent`: sorted, unique names an entity is put
+in, in the scene file, a prefab, a duplicate, every undo step and the hash), reads a name into
+the caller's buffer cut on a character boundary, and queues `addToGroup` and `removeFromGroup`
+to the tick boundary, where they are applied in an order that does not depend on the order the
+scripts ran in (every add by id and name, then every remove, so an add and a remove of one name
+leave the entity out whichever script asked first). Every several-entity answer is in one
+canonical order, the stable id ascending with an id-less entity after every one that has an id,
+so a live world and the same world restored from a snapshot answer alike when every entity
+involved has an id; there is no name index, because components are mutated through references and
+a maintained index would go stale without a sound, so a lookup scans and the caller keeps the
+token. `events` is the other half: `emit` (queued, legal only from tick code), `count` and `at`
+(the events delivered this tick). See 8b for the rules that make delivery independent of who
+emitted first.
+
+**Pacing time (14.2).** The context's last block, `timeControl`, is three requests on the game's
+`TimeControl` dial and nothing more: `setTimeScale` (held to 1/16 to 16, never 0), `requestHitStop`
+(real seconds) and `requestWorldHold` (a count of ticks the engine pays down). It is write-only on
+purpose. A script runs inside a tick, and a tick has no way to undo a stop - no tick runs while the
+world is stopped, so nothing could resume it, and a hidden replay has no live device to - and a
+read of pacing state inside a tick would let the simulation depend on how fast this machine was
+drawing frames, which a replay does not carry. So there is no `setPaused`, no indefinite hold, no
+getter and no unscaled time on the ABI; those are a layer's, in C++ (8c). And because scripts are
+not run while the world is held, a script cannot count held ticks down or release anything: it asks
+for N and the engine counts. A menu that must run under a pause or a hold is a layer.
+
+**Random numbers (14.3).** The context's last block, `rng`, is four draws over a named stream of the
+engine's `RandomService` (8c): `unit`, `range`, `intRange` and `chance`, each taking the stream's name and a
+`perEntity` flag. Shared (`perEntity` 0) is one sequence for everybody that names it, and the order scripts run in
+is the order their components were added in, which differs between a live world and one restored from a file, so a
+shared stream is for draws that are interchangeable. `perEntity` != 0 is the stream of the entity being updated,
+and the ENGINE keys it from that entity's stable id: a script never passes a salt and never sees a handle, because
+a salt taken from the context's token (an id plus the scene's generation) or from the handle would make a script's
+numbers a function of how many scenes the process had loaded. The block's `opaque` is not the registry but a small
+binding the engine builds per scripted entity (`ScriptEngine::RandomBinding`: the world and the entity, on the
+stack for the call). Every draw moves a stream and every stream is in the state hash from its first draw, so a
+script that draws in another order than in the recording changes the hash at the next checkpoint. The sample
+plugin's `RandomWalkScript` and `assets/scenes/RandomWalk.scene` are the demonstration, run through the real app by
+`tools/check.sh replay`.
 
 **Scope.** Each ABI function says when it acts: *tick* (reads or writes simulation
 state, on the fixed tick), *queued* (recorded now, applied at the tick boundary),
@@ -1396,9 +1439,11 @@ properties, and the step's contacts are returned through an out parameter rather
 than kept in a file-static, because a stored contact list would not survive
 loading a second scene.
 
-It runs only while playing — or for one frame when the editor single-steps — and
-not at all while the time-travel debugger is rewinding, since rewinding restores
-recorded positions and velocities that the solver would immediately argue with.
+It runs only while playing — or for exactly one tick when the editor single-steps
+(Step is a granted tick, 8c) — and not at all while the time-travel debugger is
+rewinding, since rewinding restores recorded positions and velocities that the solver
+would immediately argue with, nor on a tick under a world hold (8c), which is the
+engine's own simulation standing still while the layers tick.
 
 What it collides with can be looked at: `--debug-draw` and the editor's View menu draw
 every collider's shape, joint anchors and limits and the last tick's contacts (7n).
@@ -1415,6 +1460,13 @@ while accumulator >= 1/60 and steps < 5:
     accumulator -= 1/60
 if steps == 5: accumulator = 0            <- drop the remainder, do not bank it
 ```
+
+The accumulator, the cap and the write-off are `TickPacer` (`core/TickPacer.hpp`),
+which `Run` drives (`BeginFrame`, `NextTick`, `EndTick`, `EndFrame`); the clamp
+above is upstream of it and the tick's body stays in `Run`. It was four statements
+inline, and its only other existence was copies in two test suites; the old loop is
+now kept verbatim in `tests/test_timecontrol.cpp` as the oracle the class is held to
+bit for bit.
 
 The step is fixed at 1/60 s so the same scene behaves the same way on a fast
 machine and a slow one. Two separate guards protect it, and both discard time on
@@ -2599,7 +2651,7 @@ job writes only at its own `jobIndex`.** No job appends, resizes or allocates in
 shared storage. Where a pass cannot be written that way it stays serial next to
 one that can — the tangent *accumulation* loop is untouched because several
 triangles add into the same vertex slot, and particle *spawning* is untouched
-because it draws from a shared RNG and resizes the particle vector. Integration
+because it resizes the particle vector (its draws are stateless now, `RandomService`, 8c, and no longer a shared generator). Integration
 is where the cost is anyway: it touches every live particle every frame while
 only a handful spawn.
 
@@ -2728,6 +2780,93 @@ lives in `LayerStack` and not in `SupersonicApp` because no suite can construct 
 the app owns the one call, once per frame before the tick loop, and that one call covers a
 game's `loadScene`, a New scene, undo and Stop with no wiring at the sites that cause them.
 No pre-physics hook exists (`OnPreFixedUpdate`): nothing needs one yet.
+
+**Under a pause, a freeze or a hold.** The table above is the frame as it runs at real time. The
+game's `TimeControl` dial (8c) changes how many ticks a frame runs and, for the world hold, which
+parts of a tick run - never the order of what does. A paused frame runs no tick and still calls
+`OnUpdate` with the raw delta, which is why a pause menu is a layer's `OnUpdate`. A held tick runs
+everything except the engine's own physics, sprite flipbooks, scripts and contact tracker: the
+layers' `OnFixedUpdate`, the input recording, the event queue's tick and the interpolation brackets
+all still happen, so a tick-driven menu runs under a hold and can release it, and the checkpoints
+of a recording fall where they always did. Two of those need a word, because the systems that make
+them are the ones skipped. *Events:* scripts do not run under a hold, so a held tick delivers
+nothing (`EventQueue::BeginTick(registry, held)`): `Current` is empty, what is pending stays pending
+and in the hash, and `Emit` stays legal for a layer, whose events join the wait. The first tick after
+the hold delivers all of it to layers and scripts alike, which is how "emit `boss_dead` and ask for a
+hold in the same tick" is heard; a tick that delivered and then cleared would have shown the events to
+the layers alone and thrown them away before any script could read them. *Contacts:* the tracker is
+not fed (an empty list would report an Exit for every pair that is merely held) and is told the tick is
+held (`ContactTracker::HoldTick`): every pair that was touching reads as a Stay, no Enter or Exit is
+delivered a second time to a layer that reads it on every held tick, and the first real tick after
+diffs against the pairs the hold began with. The order inside a tick is then: `stepRecording`, the
+dial's `BeginTick` (what the tick runs, and `inTick`), the event queue's `BeginTick`, physics, the
+clock (which counts a held tick and counts it as held), flipbooks, the layers' `OnFixedUpdate`, the
+contact tracker, scripts, the queued commands, the event queue's `EndTick`, interpolation's
+`EndTick`, and the dial's `EndTick`. A hold asked for in tick k takes effect on tick k+1.
+
+**Names, groups and events.** Three things a game needs to say "every enemy" and "the door was
+opened", none of which the engine had a place for (the only identity was `TagComponent`, one
+display string, and the only event source was the per-entity contact list).
+
+- *Groups.* `GroupsComponent` holds sorted, unique, non-empty names; every mutator keeps that, the
+  codec writes it only when non-empty (after the tag, so a scene with no groups is the file it
+  was) and its reader normalises what it reads, because a scene edited by hand or merged can
+  carry `"b", "a", "b"`. They travel with a prefab and an editor duplicate (the same `Write`),
+  are in every undo step, and are in the state hash (as the sorted names; insertion order is not
+  state). `TagComponent` stays the name, with no rename API and no uniqueness rule, and stays
+  OUT of the hash: a game that renames at run time and looks up by name registers a
+  `StateHash` contributor for it, or a replay cannot see that the lookup would have answered
+  differently. `EntityLookup` is the native side (find by name, find in group, add and remove);
+  it scans, in the canonical order above.
+- *Events.* `EventQueue` (in the registry's context, made on first use) has three rules, each
+  the answer to a way delivery could depend on something that is not state. **One tick later:**
+  an event emitted during tick T is delivered during T+1 to native layers and scripts alike
+  and to nothing in T, because delivering it to scripts that run after the emitter would make
+  what they see depend on script order, which is component-add order, which a restored world
+  does not share with the live one. **A total order:** the delivered list is sorted by
+  (source, target, kind, name, the value's bit patterns); sorting by source alone leaves two
+  events from one source in emission order, and emit takes the source as an argument, so two
+  scripts can share one; a key over the whole record has no tie that can be seen, and the price
+  is that emission order is not preserved (put a counter in `value[0]`). **Only inside a tick:**
+  `Emit` is legal between `BeginTick` and `EndTick`; from `OnUpdate` or the UI pass, which run
+  once per frame, it is refused, counted (`Dropped`) and logged once per tick boundary (the
+  "already logged" flag is re-armed by `BeginTick`, so a frame that ran no tick adds no second
+  line), because an event emitted there would be delivered on a tick that depends on the frame
+  rate. A source that lives in the frame (audio finished, a UI value changed, an animation
+  event) latches per tick and emits from the tick, as `UIInput` latches clicks. The queue is
+  bounded at 4096 events a tick (the rest dropped newest-first, counted, logged once per tick;
+  which of an author's own events are kept past the bound follows the order they were emitted
+  in, which is the one hazard of reaching it, but a script's queued destroys emit their
+  `ENTITY_DESTROYED` in id order, so the engine's share does not follow script order); it holds
+  raw stable ids and never the ABI's tokens, which carry the scene generation, and converts only
+  in `at`.
+- *Where the two calls sit.* `SupersonicApp` calls `EventQueue::BeginTick` once per tick
+  immediately AFTER `stepRecording` (the checkpoint hash, which must see what the last tick
+  emitted still pending, and the recorded or replayed input) and before physics, and
+  `EndTick` after `ScriptEngine::ApplyPendingCommands`, the last thing in a tick that can emit
+  (a script's queued destroy emits `ENTITY_DESTROYED`, naming an entity that is gone by the time
+  it is read; a native `registry.destroy()` and `registry.clear()` emit nothing). No suite can
+  construct `SupersonicApp`, so the placement is reviewed against the tick's order, and
+  `tools/verify-replay.sh --scene assets/scenes/SignalDemo.scene` shows part of it: it records
+  and replays a real plugin emitting and listening, and catches a corrupted checkpoint. Replaying
+  the correct recording with `BeginTick` removed, or moved above `stepRecording`, diverges at tick
+  60; with `EndTick` moved above `ApplyPendingCommands` it diverges at tick 120; **with `EndTick`
+  removed it does not diverge, and nothing else here catches that, so `EndTick`'s placement is a
+  review item** (docs/planning/2026-11-28-s6-local-handoff.md has the numbers). The replay does
+  not hold the delivery ORDER of events, nor a delivery one tick late: its four checkpoints
+  (ticks 0, 60, 120, 180) fall where a shift of one tick leaves the listeners' tallies the same,
+  and its listeners' tallies do not depend on the order two events arrive in; `test_events` holds
+  both, on the functions.
+- *What is hashed.* The events emitted in the last tick and not yet delivered (`Pending`), folded
+  commutatively (one mixed value per event, summed, with the count) so emission order is not
+  state, and only when there are any; each entity's sorted group names. A synthesized
+  `SCENE_LOADED` - the first tick after any scene replacement is told, once, by an event derived
+  from `SceneGeneration` - is in neither the queue nor the hash. A scene replacement (a load, an
+  undo restore, Stop) clears what is pending.
+- *Ordering note.* Native layers run before `ContactTracker::Update` in a tick and scripts
+  after, so a layer reading the tracker sees the previous tick's contacts and a script the
+  current one. Events do not change that: a layer and a script read the same list. The order of
+  the tracker is S1's to move.
 
 What a layer can read from the registry's context, besides the registry itself, is listed
 on `EngineLayer`: `ContactTracker*`, `SceneManager*`, `WindowControl*`,
@@ -2940,6 +3079,48 @@ each was a separate confusion rather than a missing feature:
   sources, the tick loop hitting its ceiling and the older `kMaxFrameDelta`
   clamp, which is the easier of the two to miss.
 
+**`TimeControl`, a dial that paces the loop and never changes what a tick does.** The game's
+time scale, pause, hit-stop and world hold live in one struct in the registry's context
+(`core/TimeControl.hpp`), and the accumulator they act on is `TickPacer` (`core/TickPacer.hpp`),
+which `Run` drives (`BeginFrame`, `NextTick`, `BeginTick`, `EndTick`, `EndFrame`) and a suite can
+run without the app. The rule everything below serves: **it changes how many ticks run per second
+of real time, never a tick's length, input or order**, so a run reproduces itself tick for tick
+under any pacing and nothing about it is written to a replay. Scale 0.5 is half as many ticks, not
+a stretched step (which would change what physics computes); the frame is drawn between ticks by
+the overstep fraction, which holds still while the world is stopped, so slow motion is smooth and a
+paused frame does not shimmer. A hit-stop is *real* seconds, used up by the wall clock even while
+paused; a stop keeps only the fraction of a tick, exactly (`std::fmod`), so resuming never bursts.
+Above a scale of 1 the per-frame cap is `ceil(5 * scale)` and the ticks past the base five are cut
+off after 25 ms of wall time, so 16x on a heavy scene slows down instead of freezing; that budget
+reads the clock between ticks and never inside one, is off for `--fixed-step`, and is never
+consulted at a scale of 1 or below, where the pacer is the old loop to the bit (held to it by a
+copy of that loop kept in `tests/test_timecontrol.cpp`). The engine's per-frame animation and
+particles advance by the dial's `worldDelta`, so they freeze and slow with the world; audio does
+not follow it.
+
+Three rules are enforced, because each is a way for a pacing request to make a replay fail or hang.
+*A request that changes what ticks do (a hold) is accepted only inside a tick:* a hold asked for from
+`OnUpdate` would make tick content depend on frame timing, and a replay has other frames; inside a
+tick it is a function of tick state, which a replay reproduces. *A stop a tick could never undo is
+refused inside a tick:* `SetPaused(true)` is refused and a scale below 1/16 is raised, because no
+tick runs while stopped and only per-frame code could resume. *A script can only make requests that
+expire by themselves* (section 6, 14.2). What remains is a layer's `OnUpdate` pausing from
+simulation state ("the player died") in a way a hidden replay cannot undo; a `--frames` replay
+stopped that way for 600 frames fails with its own message (8e). A layer branching on
+`Stopped()` or the scale inside `OnFixedUpdate` is the one way left to break a replay, and a read
+cannot be refused, so it is documented and not enforced. Pacing state - scale, pause, hit-stop and
+the published deltas - is deliberately outside the state hash and the snapshots: two valid runs of
+one recording differ in them. The **world hold** is the one piece that is state (it decides what a
+tick does and a later tick reads it), and is folded in only while it is non-zero, so no hash that
+existed before it moved; the clock counts a held tick and counts it again as held (`heldTicks`),
+and a script's elapsed time is read from the world's clock, so an oscillator does not jump when a
+hold ends. A held tick delivers no events and keeps what is pending (8b), so a signal sent as a hold
+began waits for the world and is heard when it resumes. Paused discards the input queued meanwhile (a pause menu's keys must not reach the world
+when it closes); a hit-stop and a scale of 0 keep it, so a press made during a freeze is buffered,
+as a fighting game expects. The editor's Step is exactly one tick, at any display rate, through a
+game-level pause; the toolbar names what the dial is doing and has a time-scale slider. A scene load
+resets the dial and keeps `unscaledSeconds`.
+
 What that leaves is §8e: the inputs, which are the last thing a run needs to
 reproduce and the only one that cannot be derived from the scene.
 
@@ -2974,6 +3155,78 @@ registry with no ids (a suite's raw one) hashes as before. A registry
 that mixes the two hashes its id-less entities by index, so for those the defect
 remains: the engine mints ids for the entities it creates in an in-use registry
 and not for a game's own `registry.create()`.
+
+**Random numbers (`RandomService`).** The engine's only generator used to be the particle system's
+`std::mt19937{12345}` behind a `std::uniform_real_distribution<float>`: a function-static shared by every emitter
+and never reseeded (so a second Play continued from the first), outside the hash, and library-defined in everything
+above the raw 32-bit words - the distributions are not specified to the bit, so libstdc++, libc++ and the MSVC STL may
+each turn one state into a different float. Nothing a simulation drew from it could have been replayed, on one machine
+or two. `core/RandomService.hpp` replaces it with one primitive, SplitMix64: a 64-bit state moved by one odd constant,
+and a finaliser of two xor-shift-multiplies and a last xor-shift. Integer arithmetic only, so the bits are the same on
+every compiler, library and CPU, and the same finaliser applied to `key + counter * gamma` is the stateless draw
+(`Hash(key, counter)`) used where a count of draws would depend on the frame rate. The conversions are the engine's own
+and exact: `Unit()` is `(u32 >> 8) * 2^-24`, a multiple of 2^-24 in [0, 1) and never 1.0f; `UnitDouble()` is the same on 53
+bits; `Range(a, b)` is `lo + Unit() * (hi - lo)`, closed (the sum can round up TO `hi` and never past it, because `Unit()` is
+never 1.0, so there is no clamp: `test_random` holds it at the highest draw over 400,000 pairs of bounds; a span past `FLT_MAX`
+is a precondition violation, and an infinity or a NaN whose payload the hardware picks is what it gives) and drawing nothing
+when the bounds are equal; `IntRange` is inclusive and unbiased over the whole of `int` (Lemire's
+multiply-shift with his rejection threshold, and the span of 2^32 is one word to one value); `Chance` always draws exactly
+one value; `Shuffle` is Fisher-Yates over those. `tools/random_ref.py` is a transcription in Python (arbitrary-precision
+integers masked to 64 bits, floats rounded to float32 after every operation) that generates the golden tables `test_random`
+and `test_particles` pin; it asserts the generator's published vectors before it prints a row, and `tools/check.sh docs`
+fails if a table in a test differs from what it prints now.
+
+**A stream is named, and optionally salted.** `RandomService::Get(registry)` is a service in the registry's context
+(the engine never creates one itself). A stream is made on first use at `Mix64(rootSeed ^ key)`, the key coming from
+FNV-1a of the name and the salt, so it is a function of (root seed, name, salt) and not of when it was first asked for. The
+salt separates one entity's stream from another's of the same name, which is what per-entity randomness needs: draws from
+a SHARED stream follow the registry's view order, a property of how components were added and removed and not of the world,
+so a refactor of spawn order changes every draw from one. `EntitySalt` is the entity's stable id (3b) when it has one and
+2^62 + slot + 1 when it has none. NEVER the handle: a handle packs a slot and a version, and `registry.clear()` bumps every
+version, so a handle-salted stream would be a function of how many scenes the process had loaded, the bug `StateHash`'s own
+seeding had. The slot is not safe either, and that is now a measurement and not a reading of EnTT: `test_random` loads a
+scene, destroys an entity and creates another, loads the scene again (what Stop does) and pins that EnTT 3.13.2 hands the
+slots back in another order, while the ids come back as the file wrote them. A per-entity stream keyed by id therefore
+survives a Stop after a run that destroyed and created entities, an undo and a save; a game that needs that numbers its
+entities first (`EntityIds::AssignIfInUse`; a scripted entity is numbered the moment it is handed to its script).
+
+**In the hash once drawn from, and restarted by a scene load.** `StateHash::Compute` folds the root seed, the stream count
+and the SUM of one mixed (key, state) per stream (so the order streams were created in is not state), after the world hold
+and the pending events and before the game's contributors, and only when a stream exists. A registry with no service, or one
+nobody has drawn from, hashes as it always did: `kCanonical`, every recording and every game's baseline did not move. The
+claimed and pinned flags stay out, because they say how the seed arrived and not what a tick will draw. The fold order every
+later card follows is: entity walk, id counter, `PhysicsSettings`, the world hold, the pending events, the random streams,
+the game's contributors; each term is guarded by "only when non-zero" and independent of the others, and the ORDER is pinned:
+`test_determinism` holds the hash of one small world that has a hold, a pending event and a stream at once, and swapping any
+two of the three terms moves it (before that, no test held two of them together, and all three swaps passed every suite). A scene load drops every
+stream and keeps the root seed, in the place it gives the clock a fresh start (outside the `Simulation` key's `Has()` check,
+as the clock's is: a scene written before the block must not keep the last scene's streams), so Stop then Play, a level change
+and a replay's second launch draw what the first did; Play snapshots the scene text and needs no snapshot of the service
+(`ToBytes` and `FromBytes` exist for a save-game or a rollback, sorted by key, with the root seed, the claimed seed and the
+flags). Draws belong to the tick, single-threaded by contract: a `JobSystem` job that drew from a named stream would make the
+result depend on thread timing. **A stream lives until the next scene load**: nothing drops the stream of a destroyed entity (ids
+are never reused), so each stays in the hash fold and in `ToBytes`, at a node and a mix per checkpoint. A game that spawns and
+destroys many entities that each draw per entity, or builds stream names from a counter, grows that with the run; keep the names
+a small fixed set, give a crowd of short-lived entities a shared stream, or draw statelessly (`Hash(key, counter)`). Dropping a
+destroyed entity's streams would be a deterministic engine rule and would change the hash of every run that destroys one; it is
+not done and is recorded as open (the S8 fix pass entry of UPGRADING.md).
+
+**The run seed.** The root seed is 0 until something sets it: determinism is the default. A game that wants a different run
+each time calls `ClaimRunSeed(entropy)` once, in `OnAttach`, and uses the number it is GIVEN BACK; it takes effect only while no
+stream exists and nothing has claimed or pinned a seed, and otherwise changes nothing, says so once and returns the seed the run
+was claimed with (a game that keeps its own copy of what it asked for will use a seed the engine is not). `Reseed` sets the root and
+drops the streams at any time, for a game that reseeds from simulation state, or that derives each level's root from its claim:
+the service keeps the CLAIM (`ClaimedSeed()`) apart from the root, because the claim is what a recording keeps and what a replay's
+`ClaimRunSeed` is handed back, and a game that derived its root from a root would derive twice. A recording carries the claimed seed
+(8e) and a replay pins it before any layer attaches. No `--seed` flag and no scene key: a flag is a decision for the games, whose launch options this is, and
+a seed is a property of a run and not of a level.
+
+**Engine particles do not draw from a stream.** They run per frame, on the frame's delta, after the tick loop, so how many have
+spawned by a given tick depends on the frame rate: a hashed stream drawn from there would make the state hash a function of how
+many frames were drawn. So the k-th particle an emitter spawns is born with a velocity that is a stateless function of (the root
+seed, the emitter's `EntitySalt`, k) - three hashes, in the order x, y, z, which the old code left to the compiler (they were the
+arguments of one constructor call) - and the emitter counts spawns in a runtime-only `spawnCount` that a scene load restarts. The
+seed is read from the service if a game made one and never created. Particles stay cosmetic and out of the hash.
 
 ### 8e. Replay
 
@@ -3027,6 +3280,22 @@ flagged index is a corrupt file and refused, as is a version above 3. The same
 grammar is where every later key of the format lands, and the number is the
 newest the reader knows.
 
+**The run seed travels with the recording.** A game that wants a different run each time takes its seed from entropy
+(`RandomService::ClaimRunSeed`, 8c), and a replay has no entropy: the file is the only place the numbers the run drew can
+be asked for again. A recording of a run that claimed a seed carries one `seed <16 hex digits>` line, straight after the step
+line, which is a version 3 key; a recording that never claimed one is the version 2 file it always was, byte for byte. `Parse`
+gates the keyword on the version the FILE declares (a `seed` line in a version 1 or 2 file is refused with its line number, as is
+a second one, a token that is not sixteen hex digits, and one after the first tick). The recorder takes the seed on the first
+tick, after every layer's `OnAttach` and before anything has drawn, once (while the recording has no tick, not on `tick == 0`,
+which a scene load starts over), and it records the seed the game CLAIMED, not the root in force: a game that derives its level's
+root from its claim has the derived root in force at the first tick, and a replay that pinned that would hand it to the game's
+claim, which would derive from it again. A claim made after the first tick is not recorded, and a game that reseeds mid-run does it
+from simulation state, which a replay reproduces. The replayer pins it in `SupersonicApp`'s constructor,
+before any layer is pushed, so the game's own claim yields to it and is handed the recorded seed back. Both are two lines of
+the app that no suite can construct (`InputRecording::CaptureRunSeed` and `PinRunSeed` are what the suites call);
+`tools/verify-seed-probe.sh` runs them through the real app with a layer that claims a seed from the clock, and removing either
+fails it.
+
 **Floats are written as their bits.** Nothing here writes a decimal float that
 reads back bit-identical — `ComponentCodec` uses the iostream default of six
 significant digits — so a decimal axis value would not be the value the tick
@@ -3074,8 +3343,11 @@ constant, and **it is one number across C runtimes**: MSVC 14.50 on the UCRT
 and GCC 13.3 on glibc 2.39 both gave `6794834318059694172` (`881310125714727098`
 before the face-bias fix in the SAT details, which changed how the scene's boxes
 come in to land). The friction rewrite then moved it three times, to
-`9336017844395371136`, which has been measured on GCC 13.3 on glibc 2.39 only
-(when the two engine lines were joined, 28 November); MSVC has not yet run it.
+`9336017844395371136`, which has been measured on GCC 13.3 and on Clang 18.1.3 (libstdc++), both
+on glibc 2.39 (28 November); MSVC has not yet run it. The random generator is pinned by its own legs:
+golden tables generated in Python (`tools/random_ref.py`) and a physics-free soak of twenty hashes that no
+solver change can move; both agree on GCC and on Clang, and neither has run on MSVC, arm64, macOS, libc++ or
+Android (the table of legs is `docs/planning/2026-11-28-measured-determinism-legs.md`).
 
 It used to be one number per runtime. The Windows toolchains all linked the
 UCRT and agreed with each other, while GCC and clang on glibc gave
@@ -3109,6 +3381,18 @@ The claim that recorded input actually drives state is carried by
 `test_replay`'s last few cases, which run a simulation that reads input and
 check that changing one tick of it moves the world. An end-to-end run is only as
 strong as the scene it is run against.
+
+**Pacing is not in the file, and `--frames` counts frames.** A recording holds what each tick was
+handed, and the game's time dial (8c) changes only how many ticks a frame runs, so a replay supplies
+its own pacing and reproduces a run that slowed, froze and held. It also means `--frames N` draws N
+frames, not N ticks: a run that stops time draws fewer (`TimeStutter` records 105 ticks in 180
+frames), and `--fixed-step` keeps a run reproducible without making frame N tick N once time can
+stop. The one way to stop a hidden replay is per-frame code pausing the game with nothing to resume
+it; a `--replay` run with `--frames` that has been stopped for 600 frames in a row with recorded
+ticks left logs the tick, ends and exits non-zero (`SupersonicApp::ReplayStalled`, read by `main()`
+beside `ReplayDiverged`), where it used to end as "Replay reproduced X of N" with exit status 0.
+A replay without `--frames` is a person's to resume and is never failed.
+`tools/verify-replay-stall.sh` runs it for real through `tests/replay_stall_host.cpp`.
 
 ### 8d. Saving a game's own components
 
@@ -3897,7 +4181,7 @@ Listed rather than hidden.
 | Platform | State |
 |---|---|
 | Windows | Working. Primary development target. |
-| Linux | Builds, and every suite passes: GCC 13.3, Release, measured on 1 October 2026 (Clang 18 compiles). The engine itself has not been run on Linux hardware - that build had no GPU. |
+| Linux | Builds, and every suite passes: GCC 13.3, Release, measured on 1 October 2026, and Clang 18.1.3 with libstdc++, built with `-Werror` and passing every ctest entry, measured on 28 November 2026 (libc++ has not been run). The engine itself has not been run on Linux hardware - that build had no GPU. |
 | macOS | **A game runs.** GLFW, MoltenVK linked directly (`SUPERSONIC_MOLTENVK_LIBRARY`) or through a loader, CoreAudio. Measured on GitHub's macos-15 arm64 runner (Apple Paravirtual GPU): Penumbra's suites pass and its app bundle renders a level. The README's Platforms section says what it took. |
 | Android | **A game runs** (not the editor). `src/platform/android/` implements the native-surface `Window` (`WindowBackend.hpp`), `InputPolling`, `NativeWindowControl` and `Gamepads` over NativeActivity, and owns `android_main`; the game builds as a SHARED library with a `SupersonicMain`, and its manifest names the engine's `SupersonicActivity` (`src/platform/android/java/`: immersive fullscreen, and the safe area behind `src/platform/SafeArea.hpp`). Measured on an API 33 x86_64 emulator (SwiftShader Vulkan 1.2): menu, taps, a level, suspend/resume with the surface rebuilt. The README's Platforms section lists what is not done. |
 | iOS | **Builds and starts a game; no frame drawn yet.** `src/platform/ios/` implements the native-surface `Window`, `InputPolling`, `NativeWindowControl` and `Gamepads` over UIKit and owns `main()`; the game defines `SupersonicMain`. In the iOS simulator the engine initialises and the game loads a level, then the first draw fails: the simulator's GPU (Metal family Apple 2) has no base-instance drawing, which `RenderSystem`'s instanced batches need. Builds for devices; not run on one (signing). |

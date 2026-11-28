@@ -82,6 +82,24 @@ struct SimulationClock {
     // Seconds as the float most callers want. The narrowing happens once, here,
     // rather than in every caller with its own opinion about when.
     float SecondsF() const { return static_cast<float>(Seconds()); }
+
+    // How many of those ticks the engine's own simulation was HELD for (core/TimeControl.hpp, the
+    // world hold): the clock counted them, the layers ticked, and physics, sprite flipbooks, scripts
+    // and contact events did not. Part of the state hash while it is non-zero, because it is what makes
+    // a script's elapsed time what it is. Replaced by a fresh clock on a scene load, so it starts at 0.
+    uint64_t heldTicks{0};
+
+    // The time the WORLD has lived, which is the simulation's less the ticks it was held for. A script's
+    // elapsed time is derived from this and not from Seconds(), so a hold is not a jump in a script's
+    // phase when it ends. Identical to Seconds() to the bit for as long as nothing was held: the same
+    // double, because tick - 0 converts to the same value tick does.
+    double WorldSeconds() const {
+        // heldTicks is only ever counted along with tick, so it cannot exceed it; the guard is for a clock
+        // somebody wrote by hand, which would otherwise wrap to 2^64 seconds.
+        const uint64_t lived = heldTicks <= tick ? tick - heldTicks : 0;
+        return static_cast<double>(lived) * static_cast<double>(fixedDelta);
+    }
+    float WorldSecondsF() const { return static_cast<float>(WorldSeconds()); }
 };
 
 } // namespace Supersonic

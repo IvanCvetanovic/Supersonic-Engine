@@ -459,6 +459,772 @@ Verified:   Cloud (GCC 13.3, Release, WERROR): `test_speed` passes (81 checks), 
             (`Colliders: 4`, `Transform passes: 2`, `Transforms resolved: 30`, `Scripts run: 1`); `physics_bench`
             checksums before and after: `d4249878ec95c880`, `cbcced82187a528c`, `1742f35dae6322aa` (unchanged). Not run: MSVC,
             a real GPU, the games' suites.
+### S8 fix pass: a recording keeps the seed a game claimed and not the root it derived from it, `Range` loses a clamp that could not fire, the hash's fold order and three missing checks are pinned    ca6d21b    28 November 2026
+Level:      Behaviour (a game that derives its root from a claimed seed now replays: the recording keeps the claim; `ClaimRunSeed` after the first claim, or under a pin, returns the claim and not
+            the root; a `Range` over a span past `FLT_MAX`, a precondition violation, gives an infinity and not `hi`), Compile (additive: `RandomService::ClaimedSeed()`), Data
+            (`RandomService::ToBytes` gains the claimed seed, 8 bytes, which nothing has saved yet; `assets/scenes/RandomWalk.scene` is re-saved in the engine writer's number format, the same values),
+            Build (`test_random` runs from the repository root; `tools/random_ref.py --check` compares each file's set of blocks with the set it must carry; `tools/check.sh docs` tries `python` after
+            `python3` and says NOT CHECKED when there is neither)
+Changed:    Three independent reviews of S8 (`81c3c7c..86723a7`) found these; each was checked against the code before it was fixed. (1) THE SEED A RECORDING KEEPS. The recorder copied the root in force
+            on the first tick. A game that claims a seed in `OnAttach` and derives its level's root from it (`Reseed(f(claim))`, the use `Reseed` is documented for) therefore recorded the DERIVED root; the
+            replay pinned that number, the game's `ClaimRunSeed(entropy)` was handed it back, and the game derived `f(f(claim))`: another run from the first checkpoint after a draw
+            (`test_replay`: three checks failed before the change, the recording's seed was the root and the replay diverged at tick 60). The service now keeps the claim apart from the root
+            (`RandomService::ClaimedSeed()`, set by a claim and by a pin, in `ToBytes`, not in the state hash), the recorder copies it, and `ClaimRunSeed` returns it after a second claim or under a pin.
+            For a game that never reseeds the two numbers are one and nothing differs. The capture is also taken once, while the recording has no tick, and not whenever `tick == 0`: a scene load starts the
+            clock over, so a second level was a second tick 0 in the same recording. `tools/verify-seed-probe.sh`'s layer now derives its root from its claim, so it fails for a recorder that keeps the
+            root (shown: the probe stops at step 1, the file's seed is not the one the layer was given). (2) `Range` HAD A CLAMP THAT COULD NOT FIRE. `value > hi ? hi : value` was written for a sum that
+            rounds above `hi`; for a finite span it cannot (`s = fl(hi - lo)` is at most `(hi - lo) + ulp(s)/2`, the largest `Unit()` is `1 - 2^-24` so `fl(u * s)` is at most `s - ulp(s)/2`; 59.6 million
+            random finite pairs, a reviewer's 164 million, and `test_random`'s 400,000 at the highest draw found no overshoot), and nothing tested it. It is gone; no value of a finite span moves (the
+            golden `range` rows are unchanged). What moves is a span past `FLT_MAX`, which the header already called a precondition violation: it returned `hi`, and now returns what IEEE gives (an
+            infinity, or a NaN on a draw of exactly 0, whose payload the hardware picks: x86 and ARM differ, so "the same on every machine" now says "but for the payload of a NaN"). (3) THE HASH'S FOLD
+            ORDER was documented as a contract and tested by nothing: moving the random block before the hold, between the hold and the events, or the events before the hold passed every suite.
+            `test_determinism` now pins the hash of one small world with a hold, a pending event and a stream together (13354133636452122143 on GCC 13.3), and each of the three swaps fails it and
+            only it. (4) THREE MISSING CHECKS, each shown by a mutation to be one the suites passed without: `PinRunSeed` drops every stream; a scene with no `Simulation` block still restarts them (the reset
+            sits outside that key's `Has()` check on purpose); and a Stop then Play restarts an engine emitter through the scene load, in one registry (the earlier case used two fresh ones and would have
+            passed if `spawnCount` survived a Stop). The new check that `RandomWalk.scene` loads and re-saves to its own bytes FAILED the first time it ran: the shipped file was hand-written with `2.400` and `0.000`
+            where the writer writes `2.4` and `0`; it is re-saved, the loaded floats are the same bits, and the pinned replay still gives `f465c7a6937e3500 90f318ef7d4b0dbe 9aeeb8985b0e3984 aaa6b04ec8e48823`.
+            (5) THE GOLDEN GATE COULD NOT FAIL. `random_ref.py --check` collected the blocks it found and never read them, so a test file whose `// BEGIN GOLDEN` markers were renamed, or which had none, passed
+            (exit 0; shown); it now knows which file each block lives in and fails on a missing or a stray one (exit 1; shown). `tools/check.sh docs` ended "the golden tables agree" even when it had no Python to
+            compare with; it now says NOT CHECKED and leaves the clause out. (6) NOT CHANGED, and recorded as open: a stream is never dropped when its entity is destroyed (ids are never reused), so a
+            game that spawns and destroys entities that draw per entity, or builds stream names from a counter, grows the hash fold and `ToBytes` with the run. It is documented where a game reads it (the
+            header, the ABI comment, ARCHITECTURE 8c); dropping them would be a deterministic engine rule that changes the hash of every run that destroys an entity, a decision for the owner. Also
+            corrected, all wording: an orphaned test comment, a sentence of ARCHITECTURE 8e that lost its antecedent, a stale "provisional until the test has run", the AGENTS recording section (which did
+            not mention the seed line), a "shared RNG" sentence of section 8, "Clang 18 compiles" in README and ARCHITECTURE (it builds and passes every ctest entry), the handoff's L6/L7 reference and its
+            L6 commands, and this ledger's "0 files" for `rng` (it is a whole word in nine files of the two games, as a parameter or local name, never a plugin context member) and its advice to guard `ctx->rng`
+            with `host->apiMinor` (a 14.3 plugin is refused by a 14.2 engine before any of its code runs).
+Affects:    Penumbra (pin 1a05128, HEAD d4725ea) and Magic Portals (pin 1fc77be, HEAD a010145): none. Neither uses the random service, the recorder's seed or the engine's `ToBytes` (searched
+            `RandomService`, `RandomStream`, `ClaimRunSeed`, `ClaimedSeed`, `CaptureRunSeed`, `PinRunSeed`, `InputRecording`, `SRN1` and `RandomWalk` in `game/`, `tests/`, `CMakeLists.txt`, `cmake/` and
+            `tools/` of both clones: 0 files; `ToBytes` and `FromBytes` as whole words: 0 files), and no replay either records carries a seed line.
+To do:      Nothing for either game. A game that wants a different run each time and derives its levels from the claim now needs nothing special: claim once in `OnAttach`, derive from the number it is given
+            back, and the recording replays. A game that keeps `ToBytes` output from a build between `280bb4f` and this commit has none (nothing called it); the format's magic is unchanged because no release
+            carried the old one.
+Fallout:    None for either game. No engine hash, checkpoint, `kCanonical`, soak constant or golden `range` row moves; the one golden that moves is the bytes row (`kBytesHex`), because the format gained 8
+            bytes: old `53524e310500000000000000010200000000000000f8201448bf...` (root 5, flags 1, count 2) and new `53524e3105000000000000000500000000000000010200000000000000f8201448bf...` (root 5,
+            claimed seed 5, flags 1, count 2), regenerated by `tools/random_ref.py --write`, not edited. Suites that gain cases: `test_random` (464 to 503 checks), `test_replay` (372 to 377),
+            `test_particles` (40 to 50), `test_determinism` (239 to 242).
+Migrator:   none
+Switch:     None needed: a game that never reseeds sees no difference, and the clamp only ever differed for a span a caller must not pass.
+Verified:   cloud only, Release with `-Werror`, `SUPERSONIC_REQUIRE_DEVICE=1` on lavapipe (`test_device` ran): on GCC 13.3 and on Clang 18.1.3 (libstdc++) every target builds with no warning and all 74
+            ctest entries pass with the same counts (`test_random` 503, `test_particles` 50, `test_determinism` 242, `test_replay` 377, `test_scripts` 87, `test_scriptabi` 491, `test_detmath` 35), so the
+            new fold-order pin and the regenerated bytes row agree on a second compiler; `tools/check.sh docs` (and, with no Python on PATH, its NOT CHECKED line); on GCC `tools/verify-replay.sh` pinned on
+            `MainScene` (180 of 180), `TimeStutter` (105 of 105) and `RandomWalk` (180 of 180, with the normalised scene), each catching its corrupted checkpoint, `verify-replay-stall.sh`,
+            `verify-hold-probe.sh` and `verify-seed-probe.sh` (130 of 130, both controls fail at tick 0); on Clang the `MainScene` and `RandomWalk` replays and the seed probe; and, for the particle entry
+            below that argued from it, `tools/verify-frames.sh` on `AllPasses` (the same picture and counts twice, a later frame differs). Failing first: `test_replay` failed three checks on the old code and `test_random` did
+            not compile (no `ClaimedSeed`); the other new checks were shown by a mutation, each reverted: the three reorders of the fold (the new `test_determinism` case fails, and no other suite did),
+            `PinRunSeed` without its clear (2 checks), the reset inside the `Simulation` `Has()` (1), `spawnCount = 5` after a scene load (3), `Unit()` able to reach 1.0 (49,135 of the pairs overshoot `hi`), and
+            the recorder keeping the root again (the seed probe stops at step 1). The golden gate: with every `// BEGIN GOLDEN` marker renamed and an empty second file the old `random_ref.py --check` exited
+            0 and the new one exits 1, naming each missing block. Not run: MSVC, a second CPU, libc++, arm64, macOS, Android, both games' suites, `tools/check.sh frames` and `asan` as whole steps
+            (the S8 handoff).
+
+### Random numbers, the run seed and the particles (S8), in one place: what a game does and what moves    280bb4f, 03fe194    28 November 2026
+Level:      Compile (additive), Behaviour (the two engine scenes with an emitter render another fountain; a registry whose service has a stream hashes differently from one without),
+            Data (an optional `seed` line in a replay file, version 3), Build (one test executable, one generator script, one scene, two probes)
+Changed:    The engine has random numbers that are the same on every machine, and what follows from them, one entry each: `RandomService` (named, optionally salted streams on one
+            integer generator; in the state hash once one is drawn from; restarted by a scene load; a claimed run seed that travels with a recording), the engine's particles drawing a
+            stateless keyed sequence instead of a process-static `std::mt19937`, and script ABI 14.3 (`ctx->rng`). The property all of it serves: what the simulation draws is a function of the
+            run's seed, the stream's name and salt and the draw's number, and of nothing else - not the platform, the standard library, the frame rate, the order a refactor creates things in
+            or how many scenes the process has loaded - so a run reproduces itself and a replay can carry the seed that made it. At the defaults nothing moves: `MainScene` records
+            `4b4f6070b2b09b25 d6a63d7ced40b341 a2a03d74d31e2069 146038be260a03e0` before and after, `kCanonical` is 9336017844395371136, both recorded trails and the id-seeded
+            912080616527429447 are untouched, and no scene or recording changes a byte. What moves: `test_scripts`' pin of the minor (2 to 3) and `test_scriptabi`'s table of blocks (a row for
+            14.3), and the emitter pixels of `MainScene` and `AllPasses`. Conditions the shorthand hides. A SCENE LOAD DROPS EVERY STREAM (and keeps the root seed and the claim): a game that wants
+            a stream to continue across a level change keeps the numbers it needs itself, or saves the service (`ToBytes`, `FromBytes`: for a save-game or a rollback, S20 and S26), and
+            Stop then Play draws what the first Play drew, which is the point. A SHARED STREAM FOLLOWS THE ORDER ITS CALLERS RUN IN, which is the registry's view order and a property of how components
+            were added and removed: use a per-entity stream (`Stream(name, RandomService::EntitySalt(registry, entity))`, or `perEntity = 1` from a script) for anything that belongs to one entity,
+            and a shared one only where every draw is interchangeable. THE PER-ENTITY SALT IS THE ENTITY'S STABLE ID, its slot when it has none, never its handle: number an entity
+            (`EntityIds::AssignIfInUse`) before its first draw if its stream must survive an undo or a Stop after a run that churned entities (a scripted entity is numbered when it is handed to its
+            script, so scripts need do nothing). `ClaimRunSeed` is for `OnAttach`, once, before anything draws, and the game uses the number it is GIVEN BACK (a pinned replay seed, a second claim or an
+            existing stream make it a logged no-op); `Reseed` is for a game that reseeds from simulation state or derives each level's root from its claim, because the recording keeps the seed
+            CLAIMED before the first tick (`RandomService::ClaimedSeed`, which is not the root once a game has reseeded: see the S8 fix pass entry above). Draws belong to the
+            tick and to its thread: never from a `JobSystem` job. The hash folds a service from its first stream on, not before, so a game that makes a service and never draws is unchanged, and
+            one that starts drawing changes its own hash from the first draw. A recording of a run that claimed a seed is version 3; one that did not is the version 2 file it always was. The
+            engine's own particles never create a service, so they cannot move a hash, and they read the root seed if a game made one.
+Affects:    Penumbra (pin 1a05128) and Magic Portals (pin 1fc77be): none. Neither uses the random service, the engine's emitters or its particle system, the replay or the plugin ABI (the searches
+            are in the three entries below, HEADs d4725ea and a010145), neither defines a name this adds, and neither's picture moves. Both keep their own generators (Penumbra's
+            `Penumbra::Eth::Random`, whose sequence is part of its goldens; Magic Portals' `std::mt19937` behind `std::uniform_real_distribution`, which is library-defined, so its sparkles
+            differ between its five platforms today: moving it onto `RandomService` would move every sparkle and the md5 picture baselines, so it is not recommended).
+To do:      Nothing for either game; build both against the new engine and run each game's own suite once (see Verified). To adopt later: a stream per entity for anything random that belongs to
+            one, `ClaimRunSeed` in `OnAttach` for a different run each time, `perEntity = 1` from a script. A game that stores a screenshot of a scene with an engine emitter re-records it.
+Fallout:    None expected for either game: no hash, replay, golden, picture or route moves. Engine suites that gain cases: the new `test_random` (464 checks), `test_particles`, `test_determinism`
+            (the guard, the fold's independence from the world hold's, and the physics-free soak), `test_replay` (the `seed` line, the versions, a run that carries its seed), `test_scripts` and
+            `test_scriptabi` (the 14.3 pins and the block), with `test_serialize`, `test_undo`, `test_hierarchy`, `test_hotreload` and `test_gameruntime` run unedited. That must not move:
+            `test_determinism`'s pins (`kCanonical`, the trails, 912080616527429447).
+Migrator:   none
+Switch:     Do not ask for a stream, and nothing above is reached: a registry without one hashes as it always did. For the particles there is no switch (the old sequence was a defect).
+Verified:   see the three entries below, which carry the detail: all 74 ctest entries on GCC 13.3 and on Clang 18.1.3 (libstdc++, glibc 2.39), `tools/check.sh docs`, the replay of `MainScene`,
+            `TimeStutter`, `SignalDemo` and `RandomWalk` pinned to their checkpoints on both compilers' engines, `tools/verify-seed-probe.sh`, `tools/verify-hold-probe.sh`, ASan, UBSan and LSan over the
+            21 suites S8 touches or builds on (RelWithDebInfo, the existing `build-check/asan`; `tools/check.sh asan` itself was not run), and eight mutations (the state-hash term disabled, a handle-salted stream, `Below` without its rejection loop, `Chance` with `<=`, the per-entity flag ignored, the ABI salt taken from the token, the recorder's seed capture removed, the replayer's pin removed), each failing the case that pins it. Not run: MSVC, a second CPU, libc++, arm64, macOS, Android, the PowerShell twin of the seed probe, both games' suites (the
+            handoff, [2026-11-28-s8-local-handoff.md](docs/planning/2026-11-28-s8-local-handoff.md), and the legs record, [2026-11-28-measured-determinism-legs.md](docs/planning/2026-11-28-measured-determinism-legs.md)).
+
+### Script ABI 14.3: the random block, and a replay seed probe through the real app (S8, step 7)    03fe194    28 November 2026
+Level:      Compile (additive: the script ABI's minor goes from 2 to 3 and the context gains a pointer; `ScriptEngine::Blocks::rng`, `ScriptEngine::RandomBinding`, and
+            `MakeBlocks` takes an optional second argument), Behaviour (the sample plugin has a new script, and `tools/check.sh replay` pins and runs it), Build (`assets/scenes/RandomWalk.scene`,
+            `tools/verify-seed-probe.sh`, a seed probe in the test-only host `tests/replay_stall_host.cpp`)
+Changed:    The script plugin ABI is 14.3. `SupersonicScriptContext` gains `rng`, a `SupersonicScriptRandom` block of FOUR draws and the opaque (5 pointers; the context goes from 136 to
+            144 bytes on a 64-bit build): `unit(opaque, stream, perEntity)`, `range(opaque, stream, perEntity, lo, hi)`, `intRange(..., lo, hi)` and `chance(..., probability)`, each over a NAMED stream
+            of the engine's `RandomService` (the member is `rng` and not `random`, which would shadow `random()` in a plugin that includes `<stdlib.h>`). `perEntity == 0` draws the one stream of that
+            name, shared by everybody that names it; `perEntity != 0` draws the stream of THE ENTITY BEING UPDATED, which the ENGINE keys by that entity's stable id, so a script never passes a salt and
+            never sees a handle and cannot make the mistake that would key a stream by something a scene load changes (`ctx->entityId` is a token, id plus scene generation, and a salt taken from it would
+            make a script's numbers depend on how many scenes the process had loaded: `test_scriptabi` loads a scene once in one registry and three times in another and requires the same numbers, and
+            mutating the salt to the token or to nothing fails it). The semantics are the stream's (see the entry below): `unit` in [0, 1) on the 2^-24 grid, `range` closed and either way round (and nothing
+            drawn when `lo == hi`), `intRange` inclusive and unbiased over the whole of `int`, `chance` exactly one draw whatever the probability. The `opaque` of this block is NOT the registry: it is a
+            small binding the engine builds per scripted entity beside the other blocks (`ScriptEngine::RandomBinding`, on the stack for the call), and a block made by `MakeBlocks(registry)` with none
+            answers 0 to every draw and invents no service. Every draw moves a stream and every stream is in the state hash from its first draw, so a script that draws in another order than in the recording
+            changes the hash at the next checkpoint instead of silently diverging. A plugin built against 14.0, 14.1 or 14.2 loads in an engine of 14.3 (it reads a prefix of the context); one built against 14.3
+            is refused by an older engine, naming both versions. The table of minors in `ScriptPluginApi.h` is renumbered as the plan's contract says: the physics and world appends (S1, S3, X1, S2) are
+            14.4, S5 and S6's world appends 14.5, the audio block 14.6, the input and UI appends 14.7, the globals and save requests 14.8. The sample plugin gains `RandomWalkScript` (six walkers, each
+            drawing three numbers a tick from its OWN stream, so a walker's place in its stream is its tick count) and `assets/scenes/RandomWalk.scene`, which `tools/check.sh replay` records, replays and
+            corrupts through the real app and the real plugin, pinned to `f465c7a6937e3500 90f318ef7d4b0dbe 9aeeb8985b0e3984 aaa6b04ec8e48823` at ticks 0, 60, 120 and 180 (GCC 13.3, Linux x64; checkpoint 0 is
+            before any draw). Last, the app's two seed lines (the recorder's capture on the first tick and the replayer's pin before any layer attaches) are run for real by `tools/verify-seed-probe.sh`
+            through the test-only host (`SUPERSONIC_SEED_PROBE=1`: a layer that claims a seed from the steady clock in `OnAttach`, derives its root from the number it is given back (from the fix pass; before it used the number itself), places an entity by that root, and draws one number a
+            tick): the recording carries a version 3 file with the seed line, the replay's layer asks for other entropy and is given the recorded seed back and reproduces 130 of 130 ticks, and the two controls
+            (the same file with its seed line removed, and with another seed) fail at tick 0. `tools/check.sh replay` runs it; removing the capture, or the pin, fails it (both mutated and shown).
+Affects:    Penumbra (pin 1a05128) and Magic Portals (pin 1fc77be): no use of the plugin ABI (searched `SupersonicScript`, `SUPERSONIC_SCRIPT`, `ScriptPluginApi`, `ScriptRegistry`, `ScriptComponent`,
+            `HotReload`, `GameScripts` in `game/`, `tests/`, `CMakeLists.txt`, `cmake/` and `tools/` of both clones, HEADs d4725ea and a010145: none), so nothing to rebuild, and neither draws from the engine's
+            random service (see the entry below). The block's name does not collide with anything either game defines (`SupersonicScriptRandom`: 0 files; `rng` is a whole word in 9 files, as a parameter or local variable of the game's own generator (Penumbra `game/eth/Particles.*` and three particle and scenario tests, Magic Portals four `tests/test_mp_*` files) and never as a member of a plugin's context, which neither game has).
+To do:      A game that ships a script plugin rebuilds it against 14.3 only if it wants the random block (a 14.0 to 14.2 plugin keeps loading). A plugin author who wants a number the simulation depends on takes
+            it from `ctx->rng` and from nowhere else (`rand()`, `std::mt19937` behind a standard distribution, a clock and an address differ between machines and a replay cannot supply them), draws
+            per-entity numbers with `perEntity = 1`, and reserves the shared stream for draws that are interchangeable (a shared stream follows the order the scripts run in, which is the order their components
+            were added in and differs between a live world and one restored from a file). A plugin built against the 14.3 header exports minor 3 and is refused by a 14.2 engine before any of its code runs, so
+            `ctx->rng` cannot be made optional with a `host->apiMinor` check: a plugin that must load in an older engine is built against the older header and does not draw, and `host->apiMinor` reports
+            the engine's minor, which is never below the plugin's.
+Fallout:    None for either game. `test_scripts` (the minor pin 2 to 3 and the new block's size pin) and `test_scriptabi` (a row for 14.3 in the table of blocks, the new block's frozen offsets, the context's
+            offset and size, the gate's two new cases) move, as every minor moves them; no engine hash, replay, golden or picture moves: `MainScene` still records `4b4f6070b2b09b25 d6a63d7ced40b341
+            a2a03d74d31e2069 146038be260a03e0`, `kCanonical` is 9336017844395371136, `TimeStutter` and `SignalDemo` record what they recorded.
+Migrator:   none
+Switch:     Do not call the block; a plugin that never reads `ctx->rng` is unchanged.
+Verified:   cloud only, GCC 13.3, Release with `-Werror`, `GameScripts` included (built with `-Werror=conversion`): `test_scripts` 87 checks (79 before), `test_scriptabi` 491 (437), `test_determinism` 239,
+            `test_hotreload` 50, `test_events` 246, `test_lookup` 151, `test_timecontrol` 1011; the real app and the real plugin: `tools/verify-replay.sh` on `RandomWalk` (180 of 180, corrupted checkpoint caught
+            at tick 180, two recordings of the same run byte for byte equal) and `tools/verify-seed-probe.sh` (reproduces 130 of 130; both controls fail at tick 0). Failing first: `test_scripts` and
+            `test_scriptabi` did not compile before (no `SupersonicScriptRandom`, `ctx->rng` or `RandomBinding`). Mutations, each caught: `perEntity` ignored (8 more checks of `test_scriptabi` fail than
+            its baseline, 1 of `test_scripts`, 20 of `test_determinism`), the salt taken from the token (the same), the seed capture removed from the recorder and the pin removed from the replayer (the probe
+            fails at step 1 and step 2). Run `test_scriptabi` from the repository root: it reads the header. Not run: MSVC, a second CPU, the PowerShell twin of `verify-replay` on `RandomWalk`, both games' suites.
+
+### Engine particle emitters throw the same fountain on every run, every Play, every frame rate and every standard library (S8, step 6)    280bb4f    28 November 2026
+Level:      Behaviour (every engine emitter's particles are different ones from before, so a picture that shows one moves), Compile (additive: `ParticleEmitterComponent::spawnCount`,
+            `ParticleSystem::InitialVelocity`)
+Changed:    The particle system drew from a function-static `std::mt19937{12345}` behind a `std::uniform_real_distribution<float>`, three draws per spawned particle, shared by every emitter
+            in the process and never reseeded. So a second Play, a second scene or a second test in one process continued where the first stopped; adding an emitter to a scene changed every
+            other emitter's particles; the float it produced was library-defined (libstdc++, libc++ and the MSVC STL may differ); and the three draws were the arguments of one constructor
+            call, whose evaluation order C++ leaves unspecified (GCC evaluates right to left, MSVC left to right), so the same generator could put its numbers on different axes on two
+            compilers. Now the k-th particle an emitter spawns is born with a velocity that is a stateless function of (the run seed, the emitter's identity, k): three hashes of a key
+            (`ParticleSystem::InitialVelocity`, on the engine's SplitMix64 primitive, see the entry below), drawn in the order x, y, z, with the expression the system always used for what to do with
+            them (x and z centred on 0 and scaled by `velocityRange`, y in [0.5, 0.5 + range)). The identity is the emitter's stable id when it has one and its slot when it has not, never its
+            handle. `ParticleEmitterComponent::spawnCount` (runtime only, like `emitAccumulator`: not persisted, not hashed, no codec or undo entry) counts spawns and restarts at 0 with every scene
+            load, which is what fixes "a second Play continues from the first". The root seed is read from the registry's `RandomService` if a game made one (a game that claims a seed gets
+            its own fountain too) and is 0 otherwise; the particle system never creates a service, so engine emitters cannot move a state hash. Particles stay per-frame, on the frame's delta,
+            and cosmetic and out of the hash: how many have spawned by a given tick depends on the frame rate, which is why they draw statelessly and not from a hashed stream. What you see:
+            the two engine scenes that contain an emitter, `MainScene` and `AllPasses`, render a different fountain, in the emitter's pixels only (268 pixels inside a 34 x 97 box, 755 x 389
+            picture, lavapipe, `--hidden --frames 120 --fixed-step --window 1280x720`: `MainScene` md5 f640f118318094bd8cd70f81d1b8efa2 to 34cf89ee4bf4c9db0ca2bcaf4abdf0b2, `AllPasses`
+            41ace5642f284c38675b8c855374731a to 5f415fbedd39e67fac8de9f114bd7fdb; a same-machine oracle, not a portable golden). To the agent that rendered them both look like a thin stream of small orange sparks beside the sphere; a person has NOT yet judged the picture on either laptop (handoff L5).
+Affects:    Penumbra (pin 1a05128): no use of the engine's emitters or its particle system (searched `ParticleEmitterComponent`, `core/ParticleSystem.hpp`, `Supersonic::ParticleSystem`, `emitAccumulator`,
+            `spawnCount` in `game/` and `tests/` of the clone, HEAD d4725ea: 0 files; its `ParticleSystemDef` and `game/eth/Particles.*` are the original game's own, and its generator is
+            `Penumbra::Eth::Random`). Magic Portals (pin 1fc77be): none (the same terms in HEAD a010145: 0 files; its particles are its own pooled quads, `game/sim/Particles.*`). Neither game's picture
+            moves. A game that adds an engine emitter gets a sequence that is its own and stable from the first.
+To do:      Nothing. A game that stores a picture of a scene with an engine emitter (a screenshot baseline) re-records it.
+Fallout:    None for either game. Engine: `tools/check.sh frames` compares a scene with itself, so it does not move (`tools/verify-frames.sh` on `AllPasses` was run in the fix pass: the same picture twice, and a later frame differs); no hash, replay or checkpoint moves (particles are not in the hash:
+            `MainScene` still records `4b4f6070b2b09b25 d6a63d7ced40b341 a2a03d74d31e2069 146038be260a03e0`).
+Migrator:   none
+Switch:     None for the sequence: the old one was a defect (it depended on everything the process had done before). A game that wants its own particles keeps its own generator and nothing here touches it.
+Verified:   cloud only, GCC 13.3, Release with `-Werror`, with the entry above: `test_particles` 40 checks (5 before). Failing first: the two cases that need only the old API failed on the old code
+            (the second run threw other particles than the first, and an emitter's particles changed when a second emitter joined the scene) and the rest did not compile (`InitialVelocity`,
+            `spawnCount`). The eight pinned velocities are bit patterns computed by `tools/random_ref.py`, not by the engine. The "before" picture is the same engine linked against the old
+            `ParticleSystem.cpp` (the old object first, the new library behind it); the pixel counts above are from that pair. Not run: MSVC, libc++, both laptops' pictures (the draw is CPU-side, so
+            they should agree; the look is the check that it is still a fountain, and the handoff asks a person to look).
+
+### RandomService: portable seeded streams, in the state hash once one is drawn from, restarted by a scene load, and a seed that travels with a recording (S8, steps 1 to 5)    280bb4f    28 November 2026
+Level:      Compile (additive: `RandomService`, `RandomStream`, `InputRecording::hasSeed`, `seed`, `CaptureRunSeed` and `PinRunSeed`), Behaviour (a registry whose
+            context holds a `RandomService` that has a stream hashes differently from one that does not, and a scene load now drops a service's streams), Data (an
+            optional `seed` line in a replay file, which makes the file version 3), Build (one test executable, `test_random`; `tools/random_ref.py`; `tools/check.sh docs`
+            compares the golden tables with it)
+Changed:    The engine has random numbers that are the same numbers on every machine. `RandomService::Get(registry)` returns a service in the registry's context that
+            hands out named streams (`Stream("loot")`), optionally salted (`Stream("loot", RandomService::EntitySalt(registry, entity))`, so each entity has a sequence of
+            its own that does not depend on how many others draw or in what order). One 64-bit integer generator (SplitMix64) is the whole of it: the conversions are the
+            engine's own and exact (`Unit()` is a multiple of 2^-24 in [0, 1), `UnitDouble()` of 2^-53, `Range(a, b)` is closed and takes its bounds either way round,
+            `IntRange(lo, hi)` is inclusive, unbiased and works over the whole of `int`, `Chance(p)`, `Shuffle`), and nothing uses libm or `std::uniform_*`, which differ
+            between libstdc++, libc++ and the MSVC STL. `tools/random_ref.py` is a transcription in Python that generates the golden tables `test_random` pins, and
+            it asserts the generator's published vectors first. Four rules a game meets. (1) A SCENE LOAD DROPS EVERY STREAM and keeps the root seed, as it gives the clock
+            a fresh start, so Stop then Play, a level change and a replay's second launch draw the numbers the first did; the service itself lives on in the context.
+            (2) THE STATE HASH folds the root seed and every stream's state in, but only once a stream exists, so no hash that exists moves: `kCanonical`
+            9336017844395371136, both recorded trails, the id-seeded 912080616527429447 and every checkpoint of `MainScene` (`4b4f6070b2b09b25 d6a63d7ced40b341
+            a2a03d74d31e2069 146038be260a03e0`) are untouched. A run that starts drawing changes its own hash from its first draw, and a script that draws in another order
+            than in the recording changes it at the next checkpoint instead of silently diverging. (3) THE RUN SEED. The root seed is 0 until something sets it
+            (determinism is the default). A game that wants a different run each time says so once, in `OnAttach`, and uses the number it is given back:
+            `const uint64_t seed = RandomService::Get(registry).ClaimRunSeed(wantedFromEntropy);` it takes effect only while no stream exists and nothing has claimed or pinned
+            a seed; otherwise it changes nothing, says so once and returns the seed the run was claimed with (the root in force when nothing was). `Reseed(seed)` sets the root and drops the streams
+            at any time, for a game that reseeds from simulation state or derives a level's root from its claim. (4) A RECORDING CARRIES THE CLAIMED SEED: `--record` writes a `seed <16 hex digits>`
+            line when a seed was claimed (the CLAIM, taken once on the first recorded tick, so neither a root derived from it nor a claim made later is recorded) and `--replay` pins it before any layer attaches, so the game's own `ClaimRunSeed` gets the recorded one back. A file with
+            a seed line is version 3 (the plan's one union grammar, beside X2's id click keys); a recording that never claimed one is the version 2 file it always was, byte for
+            byte (pinned against the output of the writer before this commit), and versions 1 to 3 are read, 4 is refused, and a `seed` line in a version 1 or 2 file is
+            refused with its line number. Other things a game can now call: `RandomService::Mix64`, `Hash(key, counter)` (a stateless draw, the counter-th output of a stream that
+            started at the key), `UnitFloat`, `NameKey`, `StreamKey`, `EntitySalt`, `PinRunSeed` (the app's), `ToBytes` and `FromBytes` (the streams as bytes sorted by key,
+            for a save-game or a rollback snapshot), and `FoldInto`. THE PER-ENTITY SALT IS THE ENTITY'S STABLE ID (X2) when it has one and its slot when it has none, never
+            its handle: a handle carries a version that every `registry.clear()` bumps, so a handle-salted stream would be a function of how many scenes the process had loaded.
+            A slot is not safe either: `test_random` loads a scene, destroys an entity and creates another, loads again, and pins that EnTT hands the slots back in another
+            order, while the ids come back as the file wrote them, so a stream keyed by id draws what it drew before the run. Number an entity (`EntityIds::AssignIfInUse`) before
+            asking for its stream if the stream must survive an undo or a Stop after a run that churned entities. Draws are the tick's: single-threaded by contract, never from a
+            `JobSystem` job.
+Affects:    Penumbra (pin 1a05128): nothing in `game/` or `tests/` names a symbol this commit adds or changes (searched `RandomService`, `RandomStream`, `ClaimRunSeed`,
+            `StateHash`, `InputRecording`, `RegisterContributor`, `--seed`: 0 files, HEAD d4725ea). Its own generator is `Penumbra::Eth::Random` (raw MT19937 words with its own modulo
+            and division, identical on every library), reseeded from the game's millisecond counter; it is not touched and migrating it is not recommended (its goldens depend on
+            that sequence). It builds the engine as a subproject: 5 of its files have `using namespace Supersonic` and the new names are `RandomService` and `RandomStream`, which
+            nothing there defines (searched). Magic Portals (pin 1fc77be): the same terms, 0 files (HEAD a010145); its own `Particles::Random` alias and `std::mt19937` generators
+            are untouched, and moving them onto `RandomService` would move every sparkle and the md5 picture baselines, so it is not recommended. Neither game records replays through the
+            engine (MP forwards `--record` and `--replay` to it and has no `.replay` file), so no replay file moves.
+To do:      Nothing. A game that wants engine randomness asks for a stream inside a tick and, if it wants a different run each time, claims a seed once in `OnAttach` and uses the number
+            it is given back. Draw per-entity numbers from a per-entity stream, not from a shared one: a shared stream follows the registry's view order, which depends on how components
+            were added and removed. A game that reseeds mid-run does it from simulation state, because the recording keeps only the seed claimed before tick 0.
+Fallout:    None for either game: no hash, replay, golden or picture moves (no engine hash moves either; see Changed). `test_scripts`, `test_scriptabi` and the rest do not move.
+Migrator:   none
+Switch:     Do not ask for a stream: a registry without one hashes as it always did, and nothing else in the engine draws from the service.
+Verified:   cloud only, GCC 13.3, Release with `-Werror`: every target builds with no warning; all 74 ctest entries pass (`SUPERSONIC_REQUIRE_DEVICE=1`, `test_device` ran);
+            `tools/check.sh docs` (73 suites; the golden tables agree with `tools/random_ref.py`, which asserts the published SplitMix64 vectors for seed 0 and FNV-1a's before it prints a row);
+            `tools/verify-replay.sh --expect-checkpoints` on `MainScene` (180 of 180, the four checkpoints above, a corrupted checkpoint caught at tick 180, and the file it writes is
+            version 2 with no seed line). Failing first: `test_random` did not compile (`core/RandomService.hpp` did not exist), and with the service there and a scene load that did not
+            reset it its load and Play/Stop cases failed (6 checks); `test_replay` did not compile (`InputRecording::hasSeed`); with the state-hash term disabled 5 checks of `test_determinism`
+            fail. Mutations, each caught by the case that pins it: a handle-salted stream (3 checks), `Below` without its rejection loop (6), `Chance` with `<=` (1, after two
+            edge-of-the-grid cases were added that reach a draw of exactly 0 and of 1 - 2^-24). Counts: `test_random` 464 checks, `test_determinism` 209 (194 before), `test_replay` 372 (329
+            before). Not run: MSVC, a second CPU, both games' suites, the editor. (Clang 18 and the other legs of the cross-platform proof are in the closing S8 entry.)
+
+### S7 fix pass: a hold's events and contacts, a slider that takes a typed 16, one verdict for a stalled replay, pinned checkpoints    3db279d, 7ae6e19    28 November 2026
+Level:      Behaviour (a world hold: the events a script emitted wait for the first tick after it, and a layer reads the contact tracker as Stay and no
+            edge; the editor's slider takes a typed value up to 16), Compile (Clang 18 builds the engine again; additive: `EventQueue::BeginTick(registry, held = false)`,
+            `ContactTracker::HoldTick()`, `LaunchOptions::ReplayFailure`, `TickPacer::ReplayIsStalled`, `EditorLayer::DrawTimeScaleSlider`), Build
+            (`*.scene` is LF in `.gitattributes`; `tools/verify-replay.sh --expect-checkpoints`; `tools/check.sh replay` builds `GameScripts` and pins
+            two scenes' checkpoints and runs the hold probe; `tools/verify-replay-stall.sh` has a second control; `tools/verify-hold-probe.sh` is new;
+            `replay_stall_host` has an opt-in pause menu and the probe)
+Changed:    Review of S7 found seven things a game could notice or a gate could not see, and this is each of them. (1) A world hold skips every
+            script, but the event queue still began and ended its tick on a held tick: it moved what was pending to what the layers read, ran no
+            script, and cleared it. So a script that emitted `boss_dead` and asked for a hold in the same tick (the natural pairing) was heard by a
+            layer on the first held tick and by no script, ever, and a layer's own emit during a hold was lost to scripts the same way. A held
+            tick now DELIVERS NOTHING (`EventQueue::Current` is empty, for layers too) and keeps what is pending, in the hash as ever; `Emit` stays
+            legal for a layer, whose events join the wait; the first tick after the hold delivers all of it to layers and scripts alike, in the
+            total order. The bound of 4096 is per delivery, so what waits and what a layer emits meanwhile share it. A run that never holds is
+            untouched to the bit. (2) The contact tracker is not fed on a held tick (an empty list would report an Exit for every pair), but it kept
+            the last real tick's events, and a layer (layers tick under a hold, and read the tracker through the registry) saw the same Enter or Exit on
+            every held tick: up to 3600 times for a counted hold, without limit for an indefinite one. `ContactTracker::HoldTick()` is called on a held
+            tick: every pair that was touching reads as a Stay, an Exit already delivered is not delivered again, and the pair set is untouched, so the
+            first real tick after the hold diffs against the pairs the hold began with. A layer reads the one Enter or Exit the real tick produced, on
+            the next tick, exactly as it would without a hold. (3) The toolbar's time-scale slider was built with `ImGuiSliderFlags_AlwaysClamp`, which
+            clamps TYPED input to the slider's own 0 to 4, so the "double-click to type up to 16" in its tooltip, in this ledger and in the handoff
+            could not be done; it takes a typed 16 now (the dial clamps to its own top) and the function is `EditorLayer::DrawTimeScaleSlider`, driven
+            through headless ImGui by `test_timecontrol`. (4) `main()` and the stalled-replay host each carried their own copy of the "diverged or stalled"
+            test, and the app's guard was an inline condition no check could vary: the verdict is `LaunchOptions::ReplayFailure(diverged, stalled)`
+            (empty or the sentence to print) and the guard's rule is `TickPacer::ReplayIsStalled(stalledFrames, nobodyWatching, tick, recordedTicks)`;
+            behaviour is unchanged, and `tools/verify-replay-stall.sh` gains a control that pauses AFTER the last recorded tick and must pass. (5) A replay that
+            reproduces its own recording is self-consistent and nothing more: a build that ran physics while the world was held records and replays itself
+            cleanly. `tools/verify-replay.sh --expect-checkpoints tick:hash,...` (and `-ExpectCheckpoints` in the PowerShell twin, not run here)
+            compares what it recorded with values pinned from a trusted build, and `tools/check.sh replay` now passes it MainScene's four and TimeStutter's
+            three, building `GameScripts` for the second. `.gitattributes` keeps `*.scene` LF on every checkout (the writer emits LF and two suites compare a
+            scene with its own re-save byte for byte, which a Windows checkout converting to CRLF would have failed). No hash, replay or picture moves:
+            `MainScene` records `4b4f6070b2b09b25 d6a63d7ced40b341 a2a03d74d31e2069 146038be260a03e0`, `TimeStutter` `6b1ecbde79b924fa 2b227727a80e7ed2
+            ca98dbe68e95102f`, `SignalDemo` `6cc46ebd12855acd 5ea63bf26c504a49 bfefa06d65932525 92bb440d1eb04573`, as before. (6) The engine did not build
+            under Clang 18 with `SUPERSONIC_WERROR=ON`: `SupersonicApp::Run`'s wall clock for the pacer's budget captured `this` in a lambda that, with GLFW,
+            does not use it, which Clang's `-Wunused-lambda-capture` refuses (a warning without WERROR, which a game that builds the engine
+            as a subproject does not set); it captures `this` only where it is used. AGENTS.md's "Clang 18 (compiles; not run)" was true of the tree before S7.
+            (7) The two app lines that carry (1) and (2) are wiring no suite can construct, so `tools/verify-hold-probe.sh` runs them: the stalled-replay
+            host (`SUPERSONIC_HOLD_PROBE_AT=46`) runs the real `SupersonicApp` with a layer that emits one event and asks for a 5-tick hold at tick 46 of
+            `MainScene`, and reads what it is delivered on the ticks after. `tools/check.sh replay` runs it.
+Affects:    Penumbra (pin 1a05128) and Magic Portals (pin 1fc77be): none. Neither calls the hold, so no tick of either is a held tick (searched `game/`,
+            `tests/` and `CMakeLists.txt` of both clones as they stand, HEADs d4725ea and a010145: `ContactTracker`, `EventQueue`,
+            `DrawTimeScaleSlider`, `ReplayFailure`, `ReplayIsStalled`, `HoldTick`, `ReplayDiverged`, `ReplayStalled`, `verify-replay`: 0 files in
+            either, bar the splash headers' `kHoldTicks` constants, which are a different name for a different thing). Neither game reads the tracker or
+            the queue from a layer, so (1) and (2) have nobody to surprise yet. Magic Portals' own emulated hold (`freezeWorld`, `holdWorld`) never
+            touched the tracker or the queue either: if it migrates to the engine's hold, its layers will read no events during a popup and Stay for what
+            was touching, which is what a held world looks like.
+To do:      Nothing for either game. A game that adopts the hold and has a layer that listens for events must expect none during a hold and all of them
+            afterwards, in one tick; one that reads the tracker from a layer reads Stay for a held pair. Do not re-pin the checkpoints in
+            `tools/check.sh replay` to get green; a value that moves on purpose moves with its UPGRADING entry. On Windows, a working copy made before
+            `.gitattributes` gained the `*.scene` rule keeps its CRLF scenes until they are checked out again (`git add --renormalize .` or a fresh
+            checkout); the two suites that compare a scene with its re-save ignore a carriage return meanwhile.
+Fallout:    None expected for either game: no hash, replay, golden, picture or route moves. Engine suites: `test_events` 246 checks (216 before: a
+            held tick delivers nothing and keeps what is pending, through the real pacer and a script that emits and holds in one tick, and what waits is
+            in the hash), `test_contacts` 96 (`HoldTick`), `test_launchoptions` 230 (`ReplayFailure`), `test_timecontrol` 1011 (976 before: the slider, the
+            stall rule, the cap's rounding at 1.5 and 2.5, a Step through a counted hold, the pacer's per-frame pause flag and the published unscaled
+            delta, and a property test that can fail).
+Migrator:   none
+Switch:     Do not request a hold; nothing above is reached without one. For the checkpoint pins, run `tools/verify-replay.sh` without
+            `--expect-checkpoints` (the pins are a gate and not part of the engine).
+Verified:   cloud only, GCC 13.3, Release with `-Werror`: all 73 ctest entries with a device (at the tip, after the last source change); `tools/check.sh docs`;
+            and `tools/check.sh replay`, the whole step, in `build-check/release` (MainScene and TimeStutter pinned and corrupted-checkpoint-caught, the stall
+            script's four steps, the hold probe), exit 0. Failing first: the tests did not
+            compile before (`HoldTick`, the two-argument `BeginTick`, `ReplayFailure`, `ReplayIsStalled` and `DrawTimeScaleSlider` did not exist), and with
+            each reduced to a stub that does nothing they fail on behaviour: `test_events` 11 of 246 (the listener reads 0 events where 2 were owed),
+            `test_contacts` 11 of 96, and the slider with its old flag types 16 and reads 4.000000. Mutations of what the new cases pin, each failing
+            the case that pins it: the cap's `ceil` as a `floor` (7 ticks at 1.5, 12 at 2.5), a Step that does not pay a counted hold (5 left where 3 are
+            owed), the per-frame pause flag forced false, the published unscaled delta removed, the stall rule without "nobody watching", and the
+            stall guard without "recorded ticks left" (caught by the new second control of `tools/verify-replay-stall.sh`, which exits 1); a pacer that
+            ignores the dial entirely now fails the property test itself (1786 ticks run on stopped frames), which it could not before, and a tick body that
+            reads the scale is told apart from the plain loop on at least 15 of 20 seeds. The pinned gate: `tools/verify-replay.sh --expect-checkpoints`
+            passes on MainScene and TimeStutter, fails printing both lists on a wrong pin, and fails on an app that runs physics while held (the
+            checkpoints at ticks 60 and 105 become `bc34aa5d4ac703f7 6fc86199d608f1d4`, as the review found) although that app records and replays
+            itself cleanly. `tools/verify-replay-stall.sh` passes all four steps. CLANG 18.1.3 (Release, `-Werror`, every target including `GameScripts`): after
+            the capture fix above, all 73 ctest entries pass with the same check counts as GCC (`test_timecontrol` 1011, `test_events` 246, `test_contacts`
+            96, `test_launchoptions` 230, `test_scripts` 79, `test_scriptabi` 437, `test_determinism` 194 with its pins), and the Clang-built engine
+            records the same checkpoints as the GCC one: `tools/verify-replay.sh --expect-checkpoints` passes on MainScene (180 of 180) and on
+            TimeStutter (105 of 105), each with its corrupted checkpoint caught. THE HOLD PROBE through the real app: passes (the layer reads 0 events on the five
+            held ticks 47 to 51 and 1 on tick 52, an Enter on tick 47 and Stay on 48 to 51, and no event again after); with the app's event tick not told
+            the tick is held it FAILS (tick 47 reads 1 event and tick 52 none: the original defect), and with the tracker not told it FAILS (the Enter is read
+            again on ticks 48 to 51, which is the stale edge the review found); at tick 49, where the first held tick reads no edge, it fails with
+            NOTHING TO CHECK rather than pass vacuously. ASan, UBSan and LSan (the existing `build-check/asan`, RelWithDebInfo, `-D_GLIBCXX_ASSERTIONS`) over the 15 suites this pass touches or builds on
+            (`test_timecontrol`, `test_events`, `test_contacts`, `test_launchoptions`, `test_scripts`, `test_scriptabi`, `test_determinism`, `test_hotreload`,
+            `test_replay`, `test_hierarchy`, `test_layerstack`, `test_input`, `test_serialize`, `test_undo`, `test_lookup`): each exits 0 with the
+            Release run's counts and nothing from a sanitizer; `tools/check.sh asan` itself was not run and the engine and the host were not built under one.
+            ThreadSanitizer: not run, and not applicable: neither S7 nor this
+            pass adds a thread, an atomic or a lock (the diff from f2b8144 has no such token), and the suites that use threads are untouched. Not run: MSVC, a
+            second CPU, a person at the editor or at the host's pause menu, the PowerShell twin's new parameter, both games' suites (the handoff).
+
+### Time control (S7), in one place: what a game does and what moves    5ebe5bb, 2b44b1c, 7868b1f, fb73304    28 November 2026
+Level:      Compile (additive), Behaviour (the editor, and a `--frames` replay a pause stopped), Build (one test executable and one script)
+Changed:    A game can slow, stop, freeze and hold time, and a script can ask for three of the four. What follows from it, one entry each:
+            `TickPacer`, the accumulator behind the tick loop, held bit for bit against the old loop; `TimeControl`, the dial (scale 0 to 16, pause,
+            hit-stop in real seconds) and the rules of its pacing; the world hold, the held clock and the editor's toolbar tags and slider; and the
+            script ABI's 14.2 minor, the `timeControl` block, with the stalled-replay guard. The property all of it serves: the dial changes how many ticks
+            run per second of real time and NEVER what a tick does, so a run reproduces itself tick for tick under any pacing, and nothing but the world
+            hold is recorded, hashed or saved. At the defaults nothing moves: `MainScene` records `4b4f6070b2b09b25 d6a63d7ced40b341
+            a2a03d74d31e2069 146038be260a03e0` before and after, `test_determinism`'s `kCanonical` 9336017844395371136, both recorded trails and the
+            id-seeded 912080616527429447 are untouched, and no scene or recording changes a byte. What moves: `test_scripts`' pin of the minor (1 to 2)
+            and `test_scriptabi`'s table of blocks (a row for 14.2), the assertions that name the version. Conditions the shorthand hides. THE THREE RULES ARE
+            ENFORCED, so a call can be refused: `SetPaused(true)` and a scale below 1/16 from `OnFixedUpdate` (or from any code running inside a tick),
+            and `SetWorldHeld` and `RequestWorldHold` from `OnUpdate` (anything outside a tick); each is logged once and counted in
+            `TimeControl::refusedRequests`. A game that pauses from its tick-driven code must pause from `OnUpdate`, or hold the world from the tick.
+            A scene load RESETS the dial (Unity and Godot persist a time scale across a load, which is a known trap there): a game whose game speed is a
+            setting applies it again after a load. A key HELD through a resume reaches the next tick as a held level: the engine drops queued edges,
+            not levels, so a game filters its own. A layer that branches on `Stopped()`, the scale or the published deltas INSIDE `OnFixedUpdate` makes the
+            simulation depend on pacing a replay does not carry, and nothing can refuse a read: do not. Audio does not follow the dial (it ignores its delta).
+            A scene that holds the world hashes differently from the same scene that never did, from the first held tick: that is the property (its world
+            clock differs), not a regression. A hold also stops the event queue's delivery and the contact tracker's edges (a held tick delivers no
+            events and keeps what waits, and a layer reads a held pair as Stay): see the fix-pass entry above this one, which is the account of both. `TimeStutter` records, over 180 fixed-step frames, 105 ticks and `6b1ecbde79b924fa 2b227727a80e7ed2
+            ca98dbe68e95102f` at ticks 0, 60 and 105; `--frames` counts frames, so a run that stops time draws fewer ticks.
+Affects:    Penumbra (pin 1a05128) and Magic Portals (pin 1fc77be): no use of the dial, the plugin ABI or the engine's replay, and nothing they do is changed
+            (the searches are in the entries below). Both build a `SupersonicApp`, so the pacer runs for them and is the old loop to the bit while the dial is at
+            its defaults, which `test_timecontrol` holds against a verbatim copy of that loop over 10,000 frames. Magic Portals' world-hold emulation
+            (`freezeWorld`, `holdWorld`, `thawWorld`, `GameTimeStopped`) is what the engine's hold would replace; do not migrate without running the 128 routes.
+            Neither game has a hit-stop; adding one is a new enhancement and the original port's parity is not served by it.
+To do:      Nothing for either game; build both against the new engine and run each game's own suite once (see Verified). To adopt later: a hit-stop from a hit
+            handler (`TimeControl::Get(registry).RequestHitStop(0.06f)`, anywhere); a pause menu from `OnUpdate` (`SetPaused`); a tick-driven menu with
+            `SetWorldHeld` from `OnFixedUpdate`; a fixed freeze with `RequestWorldHold(n)`; and, for a hand-copied loop in a game's suite, `TickPacer`. A plugin
+            author: add `timeControl` to what the context reads (14.2), and rebuild only if the plugin wants it: a plugin built against 14.0 or 14.1 keeps loading.
+Fallout:    None expected for either game at the defaults: no hash, replay, golden, picture or route moves. Engine suites that gain cases: the new `test_timecontrol`
+            (976 checks as it landed, 1011 after the fix pass above), `test_scripts` and `test_scriptabi` (the 14.2 pins, the block, the gate), with `test_determinism` running its `TickPump` tests over the real
+            pacer and `test_hierarchy`'s `testPauseAndStep`, `test_hotreload`, `test_replay` and `test_gameruntime` run unedited. That must not move:
+            `test_determinism`'s pins.
+Migrator:   none
+Switch:     Leave the dial at its defaults (scale 1, not paused, no hold, no hit-stop request); there is nothing to turn off. For the old Step there is no
+            switch; it was a defect.
+Verified:   see the fix-pass entry above and the four entries below, which carry the detail: all 73 ctest entries on GCC 13.3 and lavapipe, `tools/check.sh docs`, `tools/verify-replay.sh` on
+            `MainScene` and on `TimeStutter`, `tools/verify-replay-stall.sh`, `tools/verify-frames.sh` on `TimeStutter`, 37 mutations across the pacer, the dial,
+            the held clock, the hash and the time block (each fails the case that pins it) and four of the app's wiring of the hold (each moves `TimeStutter`'s
+            checkpoints). Not run: MSVC, Clang, a second CPU, a person at the editor, a real swapchain, both games' suites (the handoff,
+            [2026-11-28-s7-local-handoff.md](docs/planning/2026-11-28-s7-local-handoff.md)).
+
+### Script ABI 14.2: the time block, and a stalled replay now fails (S7, steps 7 to 9)    fb73304    28 November 2026
+Level:      Compile (additive: the script ABI's minor goes from 1 to 2 and the context gains a pointer), Behaviour (a `--frames` replay that a
+            per-frame pause has stopped now exits non-zero), Build (`tests/replay_stall_host`, a test-only executable, and
+            `tools/verify-replay-stall.sh`)
+Changed:    The script plugin ABI is 14.2. `SupersonicScriptContext` gains `timeControl`, a `SupersonicScriptTime` block of THREE functions and
+            the opaque (4 pointers; the context goes from 128 to 136 bytes on a 64-bit build): `setTimeScale` (held to 1/16 to 16, never 0,
+            a NaN or a negative ignored), `requestHitStop` (seconds of real time; the longer wins; the top is 10 s) and `requestWorldHold`
+            (ticks, counted down by the engine; the top is 3600; accepted only inside a tick, which a script always is). There is
+            deliberately no `setPaused`, no indefinite hold, no getter and no unscaled time: a script runs inside a tick, where a stop
+            nothing can release, or a read of pacing state, would let the simulation depend on something a replay does not carry. A
+            plugin built against 14.0 or 14.1 loads in an engine of 14.2 (it reads a prefix of the context); one built against 14.2 is
+            refused by an older engine, naming both. The sample plugin gains `TimeStutterScript` (a hit-stop every N of its own executed
+            ticks, the scale flipped between 1 and 0.5 every M, and one 30-tick world hold; it cannot count a hold down, because scripts do not
+            run while the world is held) and `assets/scenes/TimeStutter.scene` (a floor, three crates, a flipbook, and a conductor
+            carrying the script). Second, a replay that has been STOPPED for 600 frames in a row by a pause or a scale of 0 - set by
+            per-frame code, a layer's `OnUpdate`, since a tick cannot pause - with recorded ticks left and `--frames` given (nobody
+            watching), is reported, ended and FAILED with its own message (`SupersonicApp::ReplayStalled()`, read by `main()` beside
+            `ReplayDiverged()`); it used to end as "Replay reproduced X of N" with exit status 0, having never run most of the
+            recording. A hit-stop and a counted hold expire by themselves and never count, a recording that simply ends does not count
+            (nothing is paused), and a replay without `--frames` is never failed, since a person can resume it.
+            `tools/verify-replay-stall.sh` runs it for real through `tests/replay_stall_host.cpp`, which pushes a layer that pauses from
+            `OnUpdate` at a chosen tick, with a control that must pass; `tools/check.sh replay` runs it after the round trip. At the defaults no
+            hash or replay moves; MainScene still records `4b4f6070b2b09b25 d6a63d7ced40b341 a2a03d74d31e2069 146038be260a03e0`.
+            TimeStutter records, over 180 fixed-step frames, 105 ticks and `6b1ecbde79b924fa 2b227727a80e7ed2 ca98dbe68e95102f` at ticks
+            0, 60 and 105 (GCC 13.3, Linux x64): a run whose hit-stops, slow motion and a 30-tick hold keep changing how many ticks a frame
+            runs, which reproduces itself and catches a corrupted checkpoint at tick 105.
+Affects:    Penumbra (pin 1a05128): no use of the plugin ABI (searched `game/`, `tests/`, `CMakeLists.txt`, `cmake/` and `tools/` of the clone,
+            HEAD d4725ea: `SupersonicScript`, `SUPERSONIC_SCRIPT`, `ScriptPluginApi`, `ScriptRegistry`, `ScriptComponent`, `HotReload`,
+            `GameScripts`: none; the two files that name `--record` and `--replay` only list them as engine launch flags: `game/render/Splash.hpp:151`,
+            `tests/test_pn_render_pause.cpp:2633`). It records no replays, so the stall guard cannot fire. Magic Portals (pin 1fc77be): no plugin
+            ABI use (the same terms in HEAD a010145: none). Its `main` runs `SupersonicApp::Run()` itself (`game/main.cpp:1363`) and never reads
+            `ReplayDiverged()`, so it neither gains nor loses anything from `ReplayStalled()`; its routes are its own and do not go through the
+            engine's replay.
+To do:      A game that ships a script plugin rebuilds it against 14.2 only if it wants the time block (a 14.0 or 14.1 plugin keeps loading);
+            to use it, call through `ctx->timeControl`. A game whose own `main` reads `ReplayDiverged()` to choose its exit status reads
+            `ReplayStalled()` beside it. Nothing otherwise.
+Fallout:    None expected for either game. Engine: `test_scripts`' pin of the minor goes from 1 to 2 and gains the block's size
+            (`sizeof(SupersonicScriptTime) == 4 * sizeof(void*)`) and a case that drives the three calls through the real ABI and the real dial
+            (`testAScriptSetsTheTimeScaleAndRequestsAHitStopAndAHold`); `test_scriptabi`'s table of blocks gains the 14.2 row and its pins,
+            its wiring case reads the new slots, and its gate case holds that a 14.1 plugin loads in a 14.2 engine; `test_hotreload` runs
+            unedited.
+Migrator:   none
+Switch:     none for the ABI: do not call the block. For the stall guard, give the replay no `--frames` (the guard is for runs nobody is watching).
+Verified:   cloud only, GCC 13.3, Release with `-Werror` and `GameScripts` built with it: all ctest entries with a device; `test_scripts` 79
+            checks, `test_scriptabi` 437, `test_hotreload` 50 (four real plugin libraries). Failing first: the ABI tests did not compile (the block
+            did not exist) and, for the guard, the real app run through the host with the game paused at tick 40 EXITED 0 saying "Replay
+            reproduced 40 of 120 recorded tick(s)" (the defect, recorded before the change); after it the same run exits 1, says "Replay
+            stalled at tick 40 of 120", and stops at 600 stalled frames instead of running its 900. Six mutations of the time block (a script that
+            can stop time outside a tick, a NaN scale reaching the dial, the scale and hit-stop slots swapped, a negative hold turned into a huge
+            one, the context's pointer never set, a hit-stop request that goes nowhere) each fail the case that pins them. TimeStutter: `tools/verify-replay.sh --scene
+            assets/scenes/TimeStutter.scene` reproduces 105 of 105 and catches the corrupted checkpoint at tick 105; an independent Python model of the
+            frame loop (float32, the pacer's rules, the script's cadence) predicts the same 105 ticks, 75 script ticks and 30 held ticks; four mutations of
+            the app's wiring of the plan (physics, sprites or scripts run while held, held ticks not counted by the clock) each move the recorded checkpoints
+            (those at ticks 60 and 105 become `bc34aa5d4ac703f7 6fc86199d608f1d4` for physics, `06b9a0f3151e6a1f baf2403e5bea2bfd` for sprites
+            and `41f376790a7819fb caf53528ceedec35` for the clock's count; with the scripts run while held the run reaches 121 ticks instead of
+            105 and records `fc305e829895db46`, `4758800d2e0ee620` and `b6a645936513fca0` at ticks 60, 120 and 121); `tools/verify-frames.sh --scene assets/scenes/TimeStutter.scene` renders it
+            twice identically, and `test_timecontrol` holds that the scene loads with its conductor's parameters and re-saves to the same bytes. The contact tracker's skip on a held tick has no check the cloud can make (no script in the scene reads a contact); it is a
+            review item. `tools/verify-replay-stall.sh` passes (control reproduces 120 of 120 over 650 frames, the stalled run fails at tick 40).
+
+### The world hold, a held clock and the editor's time controls (S7, steps 5 and 6)    7868b1f    28 November 2026
+Level:      Behaviour (additive: a game that never holds sees nothing; a hash moves only after a hold), Compile (additive: `SimulationClock`
+            gains `heldTicks`, `WorldSeconds()` and `WorldSecondsF()`; `ScriptEngine` reads the world clock)
+Changed:    A WORLD HOLD, the fourth thing the dial (`TimeControl`) does: the engine's own physics, sprite flipbooks, scripts and contact
+            events skip for the ticks it covers, while the layers keep ticking (`OnFixedUpdate`, so a tick-driven pause menu runs under
+            it and can release it), the clock keeps counting, input is still recorded and interpolation still brackets the tick. Two
+            forms: `RequestWorldHold(n)`, counted and expiring by itself, which also exists so that a script (which is not run while held and
+            so cannot count held ticks or release anything) has a hold at all; and `SetWorldHeld(bool)`, indefinite, which a layer
+            releases. Both are accepted only INSIDE a tick, because a hold changes what ticks do and so has to be a function of tick
+            state (a hold asked for from `OnUpdate` would make tick content depend on frame timing, and a replay, which has other frames,
+            would diverge), and a hold takes effect on the tick AFTER the request, the boundary Magic Portals' `freezeWorld` uses. A hold
+            requested in tick k does not end the frame's ticks (held ticks still run); a hit-stop requested in tick k does. While held the
+            frame's engine animation and particles freeze too. The clock counts a held tick (the recording index and the replay tick are
+            unchanged) and counts it again as held, `SimulationClock::heldTicks`; the world's own time, `WorldSeconds()`, is the clock's
+            less the held ticks, and a script's `elapsed` is now derived from it, so an oscillator is not somewhere else when a hold ends:
+            identical to the old `SecondsF()` to the bit whenever nothing was ever held. The hold is STATE and is folded into
+            `StateHash::Compute` (the indefinite flag, the counted hold's remaining ticks and `heldTicks`), after the physics settings and
+            before the events and a game's contributors, ONLY while any of the three is non-zero: no hash that existed before moves, and a
+            run that has held hashes differently from one that never did, correctly, because its world clock differs. Scale, pause, hit-stop
+            and the published deltas stay out of the hash and out of snapshots. A scene load gives a fresh clock, so `heldTicks` is 0, and
+            resets the dial. The editor: the toolbar shows what the game's dial is doing beside PLAYING (GAME PAUSED, SLOW 0.25x or FAST 4x,
+            HIT-STOP, HELD), with a time-scale slider (0 to 4, double-click to type up to 16 - which did not work until the fix pass above) and a 1x button next to Step; the slider sets the
+            scale outside a tick, so 0 is allowed, and Stop puts it back. `MainScene`'s checkpoints are unmoved:
+            `4b4f6070b2b09b25 d6a63d7ced40b341 a2a03d74d31e2069 146038be260a03e0`.
+Affects:    Penumbra (pin 1a05128): no use found (the terms of the previous entry, plus `SetWorldHeld`, `RequestWorldHold`, `heldTicks`,
+            `WorldSeconds`: 0 files in `game/` and `tests/` of the clone, HEAD d4725ea). Its pause is a layer flag that keeps the Machine
+            out of the tick (`game/PenumbraLayer.cpp:960-985`, `:1096`) and does not use the engine's. It reads `SimulationClock::alpha`
+            (`:1361`), which a hold does not change. Magic Portals (pin 1fc77be): no call of the new API (the same terms in HEAD
+            a010145: no call of the new API; the only hit is an unrelated local counter, `watch.heldTicks`, at
+            `game/MagicPortalsLayer.cpp:12115-12116` and `.hpp:3093`). Its pause and popups EMULATE this hold with four functions: `freezeWorld` snapshots every body and flipbook in
+            the tick that opens a popup, after that tick's physics step (`game/MagicPortalsLayer.cpp:14977-14994`), `holdWorld` puts them back at
+            the start of every later popup tick (`:14996`, `:15562-15565`), `thawWorld` releases them, and `GameTimeStopped()` is
+            `m_pause.open || m_popup.open` (`game/MagicPortalsLayer.hpp:1715`). The engine's hold is the feature that would replace them, and
+            it starts on the tick after the request, which is the same boundary `freezeWorld` uses. Do NOT migrate without running the 128
+            routes: the emulation undoes a physics step the app already ran, and the hold never runs it, so velocities, sleep timers and the
+            contact tracker (a held tick skips it, so no Exit is reported for a pair that is merely held) are the places a difference
+            could show; nothing here ran them.
+To do:      Nothing is required of either game. To adopt later: for a tick-driven menu call `SetWorldHeld(true)` from inside a tick and
+            `SetWorldHeld(false)` from inside a later one (`OnFixedUpdate` keeps running while held); for a fixed-length freeze call
+            `RequestWorldHold(n)` from a tick. A menu that must run under a pause or a hold belongs to a layer, not to a script: both stop
+            script ticks. What a held tick means for a layer that reads events or contacts is in the fix-pass entry above: no event is delivered
+            under a hold (they wait for the first tick after it), and a held pair reads as Stay. A game that keeps its own state in a layer's native members while held must decide what a held tick does to it
+            (the engine holds only its own systems). A game that registers a `StateHash` contributor needs nothing.
+Fallout:    None expected for either game at the defaults: no hash, replay, golden, picture or route moves. After a hold, a run's hash differs
+            from one that never held: that is the property, not a regression. Engine: `test_timecontrol` gains the held clock, the script
+            phase and the hash cases; `test_determinism`'s pins are untouched (and shown to catch a hold term folded when nothing is held).
+Migrator:   none
+Switch:     Do not request a hold. Nothing is held by default and nothing is hashed for it.
+Verified:   cloud only, GCC 13.3, Release with `-Werror`: all 73 ctest entries with a device; `test_timecontrol` 970 checks. Failing first: the
+            held-clock and hash cases did not compile (`SimulationClock::heldTicks` did not exist). Eight mutations (a script's elapsed read
+            from the simulation clock, a world clock that counts held ticks, a hash that ignores the hold, ignores `heldTicks`, folds pause too,
+            ignores the counted hold, or a scene load that keeps `heldTicks`) each fail the case that pins them, and a hash that folds the hold
+            when nothing is held fails `test_determinism`'s pins. The app's wiring of the plan (which systems a held tick skips) is not
+            reachable from a suite; it is run by the `TimeStutter` replay (a later entry). The toolbar was not looked at by a person.
+
+### TimeControl: time scale, pause, hit-stop, and the pacer's rules (S7, steps 2 to 4)    2b44b1c    28 November 2026
+Level:      Compile (additive: `TimeControl`; `TickPacer::BeginFrame` takes the dial, which it had not shipped without), Behaviour (the
+            editor only, and only through a dial that is not at its defaults, except for the three listed below)
+Changed:    A pacing dial, `TimeControl`, in the registry's context (`TimeControl::Get(registry)`): a time scale from 0 to 16, a pause, and
+            a hit-stop (a freeze of N seconds of REAL time, then play on). It changes how many ticks run per second of real time and
+            NEVER what a tick does: a tick is the same length, is handed the same input, runs in the same order, and nothing about the dial
+            is recorded in a replay or folded into the state hash, so a run reproduces itself tick for tick under any pacing (the
+            suite's property test drives a physics world through random per-frame scales, pauses and hit-stops and gets the plain loop's
+            hash at every 60th tick, for 20 seeds). Three rules keep that true and are enforced, not documented: a pause (and a scale
+            below 1/16) requested INSIDE a tick is refused or raised, because no tick runs while stopped and only code that runs per frame
+            could resume - a hidden replay has no live device to do it; a hit-stop is allowed anywhere, since it expires by itself; and
+            overlapping hit-stops take the longer and never add. Above a scale of 1 the per-frame tick cap is ceil(5 * scale) (80 at 16x), so
+            4x does not turn into dropped time, and ticks beyond the base five are cut off once the frame has used 25 ms of wall time
+            (`TickPacer::kExtraTickBudgetSeconds`), so a heavy scene at 16x slows down instead of freezing; the cut-off remainder is counted in
+            `SimulationClock::droppedSeconds` like the cap's. The budget is off for a `--fixed-step` run and is never consulted at a scale of
+            1 or below, where the pacer is the old loop to the bit. A scene load (`SceneSerializer`, so also Stop and undo in the editor)
+            resets every request to real time and keeps `unscaledSeconds`. While the dial is PAUSED the input the player pressed is
+            dropped (so a pause menu's keys and clicks do not reach the world on the first tick after it closes); a hit-stop or a scale of
+            0 keeps it for the first tick after. Published for layers, per frame: `unscaledDelta` (what `OnUpdate` already receives),
+            `worldDelta`, `effectiveScale`, `unscaledSeconds`. At the defaults not one tick sequence, `StateHash` value, replay or picture
+            moves (`MainScene` still records `4b4f6070b2b09b25 d6a63d7ced40b341 a2a03d74d31e2069 146038be260a03e0`). Three things DO change
+            for the editor: the toolbar's Step now runs exactly one tick (it used to pause and ask for one frame, and a frame owes a tick
+            only if the display is slow enough to have fed it one: at 144 Hz most presses ran none); skeletal animation and engine
+            particles advance by `worldDelta` instead of the raw frame delta (the same number at the defaults, 0 while the world is
+            stopped, so they freeze with it; audio is unchanged); and the time-travel recorder skips a frame on which the dial stopped
+            time and no tick ran (the same state would have pushed what is worth scrubbing back through out of its 1200 entries).
+Affects:    Penumbra (pin 1a05128): no use found (searched `game/` and `tests/` of the clone as it stands, HEAD d4725ea: `timeScale`,
+            `time_scale`, `hitStop`, `hit_stop`, `slowmo`, `SetPaused`, `gameSpeed`, `game_speed`, `TimeControl`, `TickPacer`: 0 files; the one
+            hit for `unscaled` is a comment in `game/render/HudRenderer.hpp:134` about geometry). Its pause is a layer flag: `PauseMenu` is
+            fed inside `OnFixedUpdate` (`game/PenumbraLayer.cpp:960-985`), a paused tick skips the Machine while engine ticks keep running
+            (`:1096` `++m_ticks // engine ticks, paused or not`), and it keeps the engine's pause out of its way entirely. It reads
+            `SimulationClock::alpha` (`:1361`) and sets `fixedDelta` in `OnAttach` (`:107`); neither changes. It records no replays, so
+            nothing here can strand one. Magic Portals (pin 1fc77be): no call of the new API (searched `game/` and `tests/` of the clone as
+            it stands, HEAD a010145, the same terms: no file for any of them but `unscaled`, which hits 40 lines in
+            22 files in another sense - an unscaled sprite, halo or crate: comments, test messages, JSON notes, and the identifier
+            `unscaled` as a parameter in `game/MagicPortalsLayer.cpp:9694-9731` and `.hpp:2268` and a local array in `game/sim/Effects.cpp:828`;
+            none is a time). Its pause and popups EMULATE a world hold:
+            `freezeWorld` snapshots every body and flipbook (`game/MagicPortalsLayer.cpp:14977`), `holdWorld` puts them back and `popupTick`
+            starts with `holdWorld` (`:15562-15565`, "the step the app just ran is undone"), `GameTimeStopped` is `m_pause.open || m_popup.open`
+            (`game/MagicPortalsLayer.hpp:1715`), and its per-frame particles stop through `GameTimeStopped` too (`:15859`). The dial's world
+            hold (the next entry) is the feature that would replace those four functions. Its `OnUpdate` reads the raw delta
+            (`m_pictureRate.Frame(..., deltaTime, ...)`, `:15851-15853`), which does not change. Both games run through the new animation and particle delta, which is the frame's
+            delta to the bit while the dial is at its defaults.
+To do:      Nothing is required of either game. To adopt later: call `TimeControl::Get(registry).RequestHitStop(0.06f)` from a hit
+            handler (anywhere: it expires by itself); open a pause menu from `OnUpdate` (a per-frame `Input::WasPressed`) with
+            `SetPaused(true)` and close it with `SetPaused(false)`; set a slow-motion scale from `OnUpdate` or the toolbar, and note that
+            `OnFixedUpdate` can only set it to 1/16 or more. Do NOT call `SetPaused(true)` or `SetScale(0)` from `OnFixedUpdate`: it is
+            refused (logged once, counted in `refusedRequests`). Do not branch on `Stopped()`, the scale or the published deltas inside
+            `OnFixedUpdate`: a replay's pacing differs from the recording's, and the simulation must not depend on it. A game whose game
+            speed is a user setting (an RTS) applies it again after a scene load, which resets the dial. A key held through a resume reaches the
+            next tick as a held level: the engine drops queued EDGES, not levels, so a game filters its own (Penumbra's `FilterForGame`,
+            `game/render/PauseMenu.cpp`, is the shape).
+Fallout:    None expected for either game at the defaults: no hash, replay, golden, picture or route moves. Engine: `test_timecontrol`
+            (the new suite) holds every rule above; `test_determinism`'s pins are untouched.
+Migrator:   none
+Switch:     Leave the dial at its defaults (scale 1, not paused, no hit-stop); there is nothing to turn off. For the old Step there is no
+            switch; it was a defect. The extra-tick budget has no switch and cannot act at a scale of 1 or below.
+Verified:   cloud only, GCC 13.3, Release with `-Werror`: all 73 ctest entries with a device; `test_timecontrol` 951 checks; `MainScene` replay
+            checkpoints unmoved (above) and `tools/verify-replay.sh` reproduces 180 of 180 and catches the corrupted checkpoint at tick 180;
+            twenty-three mutations of the pacer and the dial (a hit-stop that is not a stop, a hold counted down at the end of the tick, a pause
+            allowed inside a tick, a tick that does not re-read the stop, a hold that is a stop, a cap that stays 5, the budget applied to the
+            base five, no fmod at the end of a stopped frame, a tick allowed to set the scale to 0, a discard that follows `Stopped()`, a hit-stop
+            not used up, its leftover lost, a Step that does not override a pause, the world delta ignoring a stop, the stall counting hit-stop
+            frames or surviving a tick, hit-stops that add, holds that sum or are allowed outside a tick, a scene reset that keeps a hit-stop, a
+            pause that does not zero the scale, the clamp's loss unscaled, a held frame not remembered) each fail the case that pins them. The
+            game suites were not run; the editor toolbar was not looked at (it has no label yet; that is the next entry).
+
+### TickPacer: the tick loop's accumulator is a class (S7, step 1)    5ebe5bb    28 November 2026
+Level:      Compile (additive: a new header and class; nothing existing changes)
+Changed:    The accumulator behind `SupersonicApp::Run`'s tick loop - the float, its feed, the five-tick cap, the write-off of what the
+            cap refuses and alpha - moved into `core/TickPacer.hpp` (`BeginFrame`, `NextTick`, `EndTick`, `EndFrame`, `Reset`). It does
+            exactly what the inline loop did: `tests/test_timecontrol.cpp` keeps the old loop verbatim as an oracle and holds the class to
+            it over 10,000 frames of ugly deltas (the 0.10 s clamp applied upstream as the app does, the cap reached on more than a
+            hundred frames, the tick rate changing along the way) on the tick count, the bits of the dropped time and the bits of alpha.
+            No tick sequence, `StateHash` value, replay or picture moves. `SupersonicApp`'s private `m_physicsAccumulator` and the
+            file-local `kMaxPhysicsStepsPerFrame` are gone; neither was reachable from a game.
+Affects:    Penumbra (pin 1a05128) and Magic Portals (pin 1fc77be): no use of the new class, and nothing they do is changed (searched
+            `game/`, `tests/` and `CMakeLists.txt` of both clones as they stand, HEADs d4725ea and a010145: `TickPacer` and
+            `m_physicsAccumulator`: 0 files in both; `kMaxPhysicsStepsPerFrame`: 0 files in Penumbra, and in Magic Portals two mentions that are
+            text and not code - a comment, `game/sim/LevelStart.hpp:17`, and a CHECK message, `tests/test_mp_startflow.cpp:180`
+            ("kMaxPhysicsStepsPerFrame is 5"). The constant was file-local to `SupersonicApp.cpp`, so nothing could name it in code; the number
+            is unchanged (it is `TickPacer::kMaxTicksPerFrame` now, 5), and the two strings can be reworded whenever). Magic Portals copies the loop in its own suite -
+            `tests/test_mp_routes.cpp:657-690`, `PlayDisplayed`: the 0.10 s clamp, the 5-tick cap, the accumulator zeroed on a drop, and an
+            extra `!driver.Finished()` condition - and that copy stays faithful for as long as the oracle passes, because the defaults
+            are bit-identical. Penumbra drives no loop of its own (its pause is a layer flag and its engine ticks keep running).
+To do:      Nothing. To adopt later: a game that carries a hand-copied loop in a suite can drive `TickPacer` instead and stop maintaining
+            the copy (Magic Portals' `PlayDisplayed`; its `!driver.Finished()` condition is a `break` before `EndTick`, which the pacer
+            does not charge for).
+Fallout:    None expected for either game: no hash, replay, golden, picture or route moves. Engine suites: `test_determinism`'s five
+            `TickPump` tests now run over a test-local adapter on the real class with their assertions unchanged, and pass; the new
+            suite `test_timecontrol` holds the oracle.
+Migrator:   none
+Switch:     none
+Verified:   cloud only, GCC 13.3, Release with `-Werror`: `test_timecontrol` and `test_determinism` pass; four mutations of the pacer
+            (`>` for `>=`, a cap of 6, the drop not emptying the accumulator, the drop not counted) each fail the oracle and the
+            adapter tests. The game suites were not run.
+
+### Names, groups, lookup and signals for scripts (S6), in one place: what a game does and what moves    95c34cf, fix pass 0c351aa    28 November 2026
+Level:      Compile (additive), Data (additive), Behaviour, Build (the three entries below, and this summary)
+Changed:    An entity can be found by name or by group, put in a group, and a part of a game can signal another, from native code and
+            from a script. What follows from it, one entry each: `GroupsComponent`, `EntityLookup` and the scene key `Groups`; the
+            `EventQueue` and its two calls in the tick; and the script ABI's 14.1 minor, the `lookup` and `events` blocks. Nothing
+            existing changes meaning, and a registry that never uses them hashes and saves as it did: `MainScene` records
+            `4b4f6070b2b09b25 d6a63d7ced40b341 a2a03d74d31e2069 146038be260a03e0` before and after, `test_determinism`'s `kCanonical`
+            9336017844395371136, both recorded trails and the id-seeded 912080616527429447 are untouched, and the scene text a world
+            with no groups writes is the bytes it was. What moves: `test_scripts`' pin of the minor (0 to 1) and `test_scriptabi`'s table
+            of blocks (a row for 14.1), which are the assertions that name the version. Four conditions that the shorthand hides.
+            A NAME is `TagComponent`, unchanged, and is NOT in the state hash (a game that renames entities while it runs and finds
+            them by name afterwards registers a `StateHash` contributor for the names, or a replay cannot see that a lookup would have
+            answered differently); a GROUP is in the hash. An answer that lists several entities is in one canonical order - the stable id
+            ascending - which a live world and the same world restored from a save share only when every entity involved HAS an id: an
+            entity made with a bare `registry.create()` in a registry that is in use has none, and is ordered by its slot, which
+            depends on what the registry did before (`EntityIds::Assign` on it closes that). An event is delivered one tick after it
+            was emitted, in a total order that is not the order it was emitted in (put a counter in `value[0]` when a sequence
+            matters), and `Emit` is refused outside a tick - from `OnUpdate`, which runs once per frame, it returns false and is
+            logged. And a script's queued destroy of an entity that has an id now puts an `ENTITY_DESTROYED` event in the queue, which
+            is pending state until the next tick delivers it: a scene whose scripts destroy entities hashes differently, at the
+            checkpoint that follows the destroying tick, from the same scene before this change (a native `registry.destroy()` and
+            `clear()` emit nothing, and nothing here was found to do it in either game). The destroyed events of one tick are emitted
+            in id order, not queue order (see the event queue entry): past 4096 destroys in a tick, which are kept no longer depends
+            on script order. And `tools/verify-replay.sh` and `.ps1` now stop with `NOT CHECKED` and a non-zero exit when the scene
+            names a script that is not registered (a run without the plugin beside the engine used to report a green replay of a world
+            whose scripts never ran); the scene `MainScene` uses only built-in scripts and is not affected.
+Affects:    Penumbra (pin 1a05128) and Magic Portals (pin 1fc77be): no use found, and nothing they do is changed. Searched in the clones
+            as they stand (HEADs d4725ea and a010145) in `game/`, `tests/`, `CMakeLists.txt`, `tools/` and `cmake/`, code, build files
+            and scenes: `EventQueue`, `EntityLookup`, `GroupsComponent`, `FindByName`, `findByName`, `FindInGroup`, `AddToGroup`,
+            `entt::dispatcher`, `SupersonicEvent`, `SupersonicScriptLookup`, `SupersonicScriptEvents`, `"Groups"`, `GroupOp`,
+            `ENTITY_DESTROYED`, `SCENE_LOADED`: 0 files in either. Both read and write `TagComponent` themselves and nothing here changes it:
+            Magic Portals `game/sim/Shot.cpp:186`, `game/sim/Resting.cpp:22`, `game/sim/LevelBuilder.cpp:50`, `game/LevelVisit.cpp:232`,
+            `game/MagicPortalsLayer.cpp:6635`, and it assigns a tag in `game/sim/Restock.cpp:129`; Penumbra only emplaces tags as labels
+            (`game/render/CameraRig.cpp:61`, `ShadowRenderer.cpp:237`, `SpriteRenderer.cpp:173`, `ParticleRenderer.cpp:199`,
+            `LightRenderer.cpp:139` and `:148`) and two of its tests count by tag (`tests/test_pn_render_interp.cpp:586-587`,
+            `tests/test_pn_render_particles.cpp:131`), which an added component does not disturb. Both build a `SupersonicApp`, so the
+            two calls in its tick run for them, doing nothing while no event is emitted. Neither uses the plugin ABI or a scene.
+To do:      Nothing for either game; build both against the new engine and run each game's own suite once (see Verified). To adopt later:
+            replace a hand-rolled tag scan or name map with `EntityLookup` (cache the id, since a lookup scans), and a cross-system
+            notification with `EventQueue::Emit` from `OnFixedUpdate`. A plugin author: add `lookup` and `events` to what the context
+            reads (14.1), and rebuild only if the plugin wants them: a plugin built against 14.0 keeps loading.
+Fallout:    None expected for either game. Engine suites that gain cases: `test_serialize`, `test_undo`, `test_determinism` (one each:
+            groups in the codec, in undo and Play/Stop, in the hash), `test_scriptabi` (the 14.1 pins and gate) and `test_scripts` (the
+            minor's value); new suites `test_lookup` and `test_events`. That must not move: `test_determinism`'s pins.
+Migrator:   none needed: the key is additive and a scene without it loads as it did.
+Switch:     none needed: the features are unused until called. There is no switch for the two tick calls, which do nothing without an event.
+Verified:   Cloud (GCC 13.3, Release, WERROR, lavapipe under Xvfb), at the tip: every target builds with no warning (a second `ninja` finds no work) and
+            `GameScripts` builds under `-Werror=conversion`; all 72 ctest entries pass with `SUPERSONIC_REQUIRE_DEVICE=1` (`test_device` ran, 69
+            checks); `tools/check.sh docs` passes with 71 suites; `tools/verify-replay.sh` on `MainScene` reproduces 180 of 180 and catches a
+            corrupted checkpoint at tick 180, with the four checkpoints above (unmoved); and on the new `assets/scenes/SignalDemo.scene`, with the
+            real sample plugin loaded by the real engine, it records, replays 180 of 180 and catches the corrupted checkpoint at tick 180
+            (checkpoints `6cc46ebd12855acd 5ea63bf26c504a49 bfefa06d65932525 92bb440d1eb04573`; an event is pending at ticks 60, 120 and 180). Last lines:
+            `test_lookup` 151 checks, `test_events` 216, `test_scriptabi` 425 (388 before), `test_scripts` 58, `test_serialize` 687 (682),
+            `test_undo` 163 (155), `test_determinism` 194 (186), and unchanged `test_hotreload` 50, `test_layerstack` 69, `test_entityids` 277,
+            `test_replay` 329. FAILING FIRST: `test_lookup`, `test_events` and the new `test_scriptabi` cases did not compile before (no
+            `core/EntityLookup.hpp`, `core/EventQueue.hpp`, `SupersonicScriptLookup`, `SupersonicEvent`, `ctx->lookup`). MUTATIONS, each reverted, each
+            failing the case that pins it: delivery sorted by source only, the first draft (4 checks in `test_events`); `Empty()` ignoring group
+            ops (10 in `test_lookup`) and `Clear()` ignoring them (1); the reader not normalising (3); the writer not canonical (2 in `test_serialize`); the hash
+            without pending events (11, and a replay of the correct `SignalDemo` recording by that engine diverges at tick 60) and without groups (3);
+            an order-dependent event fold (1); `Emit` allowed outside a tick (17); group ops in queue order (2); a lookup ordered by index (6); a
+            replacement not clearing the queue (8); a script's destroy emitting nothing (6) and a destroy outside a tick emitting (1); the token stored as the source
+            (5); the bound off by one (8); `findAllByName` answering the written count (1); a name cut through a letter (1); no `SCENE_LOADED` (11);
+            the id check on a queued group op removed (2, through a handle that the slot hands out again after about 4096 recycles). In the real app, with
+            the engine changed and the correct `SignalDemo` recording replayed: `BeginTick` removed, and `BeginTick` moved above `stepRecording`, each diverge
+            at tick 60 (`expected 6820204598084520521, got 14903838651522643768` and `got 10458838121942152396`). **`EndTick` removed is not caught by
+            anything the cloud has** (the replay still reproduces 180 of 180: nothing in the scene reads an event or emits from a per-frame path); it
+            is a review item, and the handoff says what to read. The 16 suites S6 touches or builds on (`test_lookup`, `test_events`, `test_scriptabi`, `test_scripts`, `test_serialize`, `test_undo`, `test_determinism`,
+            `test_hotreload`, `test_layerstack`, `test_entityids`, `test_replay`, `test_componentfields`, `test_hierarchy`, `test_input`, `test_uiinput`, `test_materials`)
+            pass under ASan, UBSan and LSan, built at this tip (RelWithDebInfo, `-D_GLIBCXX_ASSERTIONS`; the other suites are not built in that tree, and
+            `tools/check.sh asan` itself was not run, so `test_device` and `test_gpupass`'s known Mesa leak was not in play). No committed `.spv` changed. THE HEADER'S PINS AT
+            4-BYTE POINTERS: `gcc -m32 -ffreestanding -fsyntax-only` over a file that includes `ScriptPluginApi.h`, as C11 and as C++20, exits 0 (every 14.1 pin holds),
+            and a copy with the `SupersonicScriptLookup` size pin edited fails with `static assertion failed`. FIX PASS, after three reviews of the first commit: the
+            destroyed events' order (a case with 5000 destroys queued forward and reversed failed 2 checks before and passes now: both runs keep ids 1 to 4096 and hash
+            alike), the replay script without the plugin (exit 0 before, on a copy of the engine with no `GameScripts` beside it; `NOT CHECKED` and exit 1 after, the same
+            script on `MainScene` and on `SignalDemo` with the plugin unchanged: 180 of 180 and the corrupted checkpoint caught at tick 180 in both), `EventQueue::Clear` without
+            `current.clear()` (the new mid-tick case fails 1 check) and `AddToGroup` without its validity guard (the new pool check fails 1; the old case passed without it), and
+            the real app with `EndTick` moved above `ApplyPendingCommands` (diverges at tick 120, `expected 13830449372394104101, got 17574790177767971348`). The mutation counts
+            above are as measured at `95c34cf`; four of them (a destroy that emits nothing, a bound off by one, a replacement that does not clear, no `SCENE_LOADED`) now also fail
+            the fix pass's new cases and were not re-counted. The `SignalDemo` checkpoints are unmoved by the fix pass. NOT held by the replay, in any form: the order two events are
+            delivered in, and a delivery one tick late (the four checkpoints fall where a one-tick shift leaves every listener's tally the same); `test_events` holds both, on the
+            functions. Not run: MSVC, Clang, a second CPU, the editor driven by a person (the Inspector's chips), both games' suites, the validation-layer tree (S6 draws nothing and
+            issues no Vulkan call), `tools/verify-replay.ps1`'s new check (no `pwsh` here). The local agent's list, with each command and the value to expect, is
+            [docs/planning/2026-11-28-s6-local-handoff.md](docs/planning/2026-11-28-s6-local-handoff.md).
+
+### The script ABI 14.1: the `lookup` and `events` blocks    95c34cf, fix pass 0c351aa    28 November 2026
+Level:      Compile (additive), Build
+Changed:    The first minor appended after 14.0, and the one the plan's table assigns to S6. Two blocks are appended to the script context
+            after `log`, so a plugin built against 14.0 reads a prefix of it and keeps loading in an engine of 14.1 (a plugin built
+            against 14.1 is refused by an engine that is still 14.0, naming both). `SupersonicScriptLookup` (8 pointers): `findByName`,
+            `findAllByName` and `findInGroup` (into the caller's buffer, answering the TOTAL like `snprintf`, so a caller can size one by
+            asking with capacity 0), `getName` (into the caller's buffer, cut on a character boundary as `ui->getText` is), `isInGroup`,
+            and `addToGroup` and `removeFromGroup`, which are QUEUED to the tick boundary and applied in an order that does not depend on
+            the order scripts ran in. `SupersonicScriptEvents` (5 pointers): `nameId` (32-bit FNV-1a of the UTF-8 name), `emit` (queued, legal only
+            from tick code), `count` and `at` (what this tick was delivered). `SupersonicEvent` is 40 bytes: `kind`, `name`, `source` and
+            `target` as tokens, four floats. The kinds are `SUPERSONIC_EVENT_USER` 0, `ENTITY_DESTROYED` 1 and `SCENE_LOADED` 2, and later
+            cards append theirs. The context is 128 bytes on a 64-bit build (112 before), `lookup` at 112 and `events` at 120; every pin
+            is in the header (the new blocks' sizes, the last member of each, the event record's offsets, the context's two members and
+            its total) and `test_scriptabi` has the row for the minor. C++: `ScriptEngine::Blocks` gains `lookup` and `events`;
+            `PendingCommands` gains `GroupOp` and `groupOps`, listed in `Empty()` and `Clear()` (a tick whose only change is a group op
+            returned at `ApplyPendingCommands`' early exit before this was written down, and `test_lookup` holds it); and
+            `ScriptEngine::TokenFromId` and `IdFromToken` are the only two doors between the queue's raw ids and the ABI's tokens.
+            `emit` carries `source` and `target` as the ids inside the tokens, and a token of a scene that has been replaced becomes 0. The sample plugin
+            gains `EventEmitScript` and `EventListenScript`, and `assets/scenes/SignalDemo.scene` runs them. An event name whose id
+            collides with another name this plugin has emitted is logged once (a collision is a wrong match, never a crash).
+Affects:    Penumbra and Magic Portals: neither uses the plugin ABI (searched, see the summary above).
+To do:      Nothing for either game. A plugin author who wants the blocks builds against the 14.1 header; that plugin exports minor 1 and an engine
+            of 14.0 refuses it before any of its code runs, so it cannot be made to run there with a `host->apiMinor` check (the engine's minor is never
+            below the plugin's; a plugin that must load in 14.0 is built against the 14.0 header and has no blocks). Read the scope words in the
+            header: the five lookup reads and `nameId`, `count` and `at` are tick; the two group changes and `emit` are queued; a name
+            is not in the hash, so a script that lets a name decide something is replayable only while no entity is renamed at run time.
+Fallout:    Engine: `test_scripts` pins the minor (0 to 1); `test_scriptabi` gains the 14.1 row of its table, the new blocks' wiring, pins
+            and gate cases; no other assertion moved.
+Migrator:   none.
+Switch:     none: a plugin that does not read the new members is unaffected.
+Verified:   Cloud (GCC 13.3, Release, WERROR): `test_scriptabi` (425 checks) and `test_scripts` (58) pass with the 14.1 row, the wiring of both new blocks slot by slot,
+            the pins and the gate cases (a plugin of 14.0 accepted by an engine of 14.1, one of 14.1 refused by an engine of 14.0, naming both). Before the
+            change the cases did not compile (`SupersonicScriptLookup`, `SupersonicEvent`, `ctx->lookup`, `ctx->events` did not exist). `test_lookup` and
+            `test_events` call every slot through `ScriptEngine::MakeBlocks`, and `GameScripts` loaded by the real engine runs the emitter and listener
+            through the real app (see the summary above). The pins also hold at 4-byte pointers (GCC `-m32`, C and C++, with a failing control; see the summary). Not run: MSVC, a Windows DLL swap.
+
+### The event queue: `EventQueue`, delivered one tick later in a total order, and the two calls in the tick    95c34cf, fix pass 0c351aa    28 November 2026
+Level:      Compile (additive), Behaviour
+Changed:    New `EventQueue` (`src/core/EventQueue.hpp`), a per-registry queue in the context for one part of a game to signal another.
+            `Emit(registry, event)` queues; `Current(registry)` is what this tick was delivered; the rules are the header's three. An event
+            emitted during tick T is delivered during T+1 and to nothing in T, to native layers and scripts alike (delivering it to the scripts that
+            run later in the same tick would make what they see depend on script order, which is component-add order); the delivered list
+            is ascending in `(source, target, kind, name, the bit patterns of value[0..3])`, so it does not depend on who emitted first and
+            emission order is NOT preserved; and `Emit` is legal only between `BeginTick` and `EndTick`, which is tick code - a layer's
+            `OnFixedUpdate`, a script, the commands a tick applies - and is refused, counted (`Dropped`) and logged once per tick boundary
+            (`BeginTick` re-arms the line: at most once per frame in the app, and a frame that ran no tick adds no second one) from
+            anywhere else, `OnUpdate` included. At most 4096 events are accepted in a tick; the newest are dropped, counted, logged once for the
+            tick. The first tick after a scene replacement (a load, an undo or redo restore, Stop) is delivered one `SCENE_LOADED`, FIRST, however many
+            replacements there were; it is derived from `SceneGeneration` and is in neither the queue nor the hash, and a replacement clears
+            what is pending. `SupersonicApp` makes two calls: `BeginTick` right after `stepRecording` and before physics, `EndTick` right
+            after `ScriptEngine::ApplyPendingCommands`. THE HASH: what is pending - emitted in the last tick and not yet delivered, which is what
+            the checkpoint at the top of a tick sees - is folded after the `PhysicsSettings` terms and before the contributors, one mixed
+            value per event added into a sum with the count beside it, so emission order is not state, and only when something is pending;
+            a registry that never emits hashes as it did. A script's queued destroy of an entity that has an id emits an `ENTITY_DESTROYED`
+            whose source is the id, before the entity goes (so the event names an entity that no longer exists when it is read), when the
+            destroy is applied inside a tick; a native `registry.destroy()`, `registry.clear()` and a destroy applied outside a tick emit nothing.
+            The destroyed events of a tick are emitted in id order, once per entity, and not in the order the destroys were queued (script
+            order, which depends on how components were added): the bound keeps the first 4096 events emitted, so with more than that many
+            destroys in one tick the events kept were the first 4096 QUEUED and the hash followed script order, from an emit nobody wrote;
+            they are now the lowest ids, whatever the queue order (found in the review of the first S6 commit, fixed in the fix pass).
+            The queue holds RAW stable ids and never a token, so the scene generation cannot reach the hash. Not changed: the order
+            of a tick's layers and `ContactTracker::Update` (layers first, so a layer reads the previous tick's contacts and a script the
+            current one; S1's to move).
+Affects:    Penumbra and Magic Portals: no use found (see the summary above); both build a `SupersonicApp`, so the two calls run in their
+            tick and do nothing: a sort of an empty list and one lookup of the scene generation. A game that creates its own `SupersonicApp`-less
+            loop and calls `ScriptEngine::ApplyPendingCommands` emits nothing, by design.
+To do:      Nothing. To emit from a native layer, do it from `OnFixedUpdate`. A source that lives in the frame (audio finished, a UI value
+            changed, an animation event) latches per tick and emits from the tick, as `UIInput::BeginTickClicks` latches clicks; the cards
+            that add those sources carry that work. A game with its own simulation loop that wants events calls `BeginTick` and `EndTick`
+            around its tick.
+Fallout:    None expected. `StateHash`'s header now says what is state: a group and a pending event are, a name is not.
+Migrator:   none.
+Switch:     none needed: nothing emits unless a script, a layer or a destroy does, and an empty queue adds nothing to the hash.
+Verified:   Cloud (GCC 13.3, Release, WERROR, lavapipe under Xvfb): `test_events` (216 checks) passes. Before the change it did not compile (no `core/EventQueue.hpp`).
+            Mutated one at a time, each fails the case that pins it (the delivery sorted by source alone, `Emit` allowed outside a tick, the bound off by
+            one, a replacement not clearing the queue, no `SCENE_LOADED`, the hash without pending events or with an order-dependent fold, the token stored as
+            a source, a destroy that does not emit and one that emits outside a tick; numbers in the summary). The two calls in the tick have run through the
+            real app: `tools/verify-replay.sh --scene assets/scenes/SignalDemo.scene` reproduces 180 of 180 and catches a corrupted checkpoint, and the listeners
+            log `the scene was loaded`, `ping #0` to `ping #4` and `an entity was destroyed`. With `BeginTick` removed, or moved above `stepRecording`, a replay
+            of the correct recording diverges at tick 60; with `EndTick` removed it does not (see the summary), and the replay does not hold the delivery
+            order or a delivery one tick late (`test_events` does). No suite can construct `SupersonicApp`. The destroyed events' id order:
+            `testDestroyedEventsPastTheBoundAreTheLowestIdsWhateverTheQueueOrder` failed 2 checks before and passes. Not run: MSVC, a second CPU, both games.
+
+### Groups and lookup by name: `GroupsComponent`, `EntityLookup` and the scene key `Groups`    95c34cf, fix pass 0c351aa    28 November 2026
+Level:      Data (additive), Compile (additive), Behaviour
+Changed:    New `GroupsComponent {std::vector<std::string> names}`: group names, kept sorted ascending by byte, unique and non-empty by every
+            mutator (`add`, `remove`, `normalise`), the last remove taking the component away so that "no groups" has one spelling. New optional
+            scene key `"Groups": ["a", "b"]`, written directly after `Tag` and only when an entity has any, from a canonical copy of the
+            names; the reader NORMALISES what it reads (a scene edited by hand or merged with `"b", "a", "b"` loads as `a`, `b` and hashes like
+            the sorted one; a non-string, an empty name and a value that is not a list are dropped). `ComponentCodec::Write` is also what a prefab
+            save and the editor's duplicate use, so groups travel with both; the prefab file stays at `kPrefab` (an additive optional key), and an
+            older build reads the file and ignores the key. The state hash folds each entity's names (sorted and unique, length-prefixed, after its
+            other terms) when it has any. Inspector: a row of chips under the tag, a click removes a group, a box adds one. New
+            `EntityLookup` (`src/core/EntityLookup.hpp`): `FindByName`, `FindAllByName`, `InGroup`, `FindInGroup`, `AddToGroup` and
+            `RemoveFromGroup`. `TagComponent` is the name, unchanged: no rename API and no uniqueness rule. A lookup SCANS (the engine mutates components through
+            references so no signal fires, and a game assigns `tag.tag` directly, so a maintained index would go stale silently): cost is
+            the number of entities that have a tag or a group, so find once and keep the handle. Lists come back in the canonical order (stable
+            id ascending, an id-less entity after every one that has an id, by index). A script's group change is queued to the tick boundary.
+Affects:    Penumbra and Magic Portals: no use found; neither reads or writes the key (neither uses scenes). Their own tag scans are unchanged.
+To do:      Nothing. A game that edits `GroupsComponent::names` directly calls `normalise()` afterwards (the writer and the hash cope, the
+            mutators and `EntityLookup` assume it). A game that finds entities by a name it changes while it runs registers a `StateHash` contributor for
+            the names; `TagComponent` is authored data and is not hashed.
+Fallout:    None expected. `test_serialize`, `test_undo` and `test_determinism` gain one case each; `test_lookup` is new.
+Migrator:   none: a scene without the key loads with no groups, and the one a world with no groups writes is the bytes it was.
+Switch:     none needed.
+Verified:   Cloud (GCC 13.3, Release, WERROR): `test_lookup` (151 checks) passes, and `test_serialize` (687), `test_undo` (163) and `test_determinism` (194) with their new
+            cases; `test_determinism`'s pins are unmoved. Before the change `test_lookup` did not compile (no `core/EntityLookup.hpp`, no `GroupsComponent`).
+            Mutated one at a time: the reader not normalising (3 checks), the writer not canonical (2 in `test_serialize`), the hash without groups (3), a lookup
+            ordered by index and not id (6), `Empty()` and `Clear()` ignoring group ops (10 and 1), group ops in queue order (2), a name cut through a letter (1),
+            `findAllByName` answering the written count (1), the id check on a queued op removed (2). A scene with `Groups` written by the engine
+            (`SignalDemo.scene`) loads and re-saves to the same bytes (`test_events` compares them with the file) and replays (see the summary).
+            Not run: MSVC, the Inspector's chips driven by a person, both games.
+
 ### The script ABI 14.0, the tick-scope fixes and the layer seam (S4), in one place: what a game does and what moves    2a5d051 49ca60a 5ea68af 65bba76, fix pass 826db61    28 November 2026
 Level:      Compile, Behaviour, Data, Build (the three entries below, one per commit, and this summary)
 Changed:    The script plugin ABI takes its one major bump, to 14, with a minor beside it, and two input channels that scripts read inside a
