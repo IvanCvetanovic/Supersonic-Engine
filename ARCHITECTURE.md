@@ -3341,7 +3341,7 @@ folder outranks the baked root because the root is an absolute path on the
 machine that built the game; a packaged copy has to ignore it.
 
 It moves the directory rather than resolving each path against a root because
-the engine opens its files by relative path from many places — seventeen `.spv`
+the engine opens its files by relative path from many places — eighteen `.spv`
 in two renderers, the pipeline cache, the scene and prefab folders, the asset
 database's scan, every path inside a scene — and a game passes relative paths of
 its own. One move keeps all of them agreeing; a root applied per call site is a
@@ -3836,6 +3836,35 @@ because an argument list is evaluated in an order the language leaves open (GCC 
 layout built from two draws in one list differed between them; `test_speed` pins the order.
 
 ---
+
+### The shader build path: one compiler, a lock, and what a cloud session may do
+
+The renderer reads eighteen `.spv` files from `assets/shaders`, and they are COMMITTED: a game ships them as they are, and the games
+never build the engine's `Shaders` target. So a blob that is stale, or made by a compiler that is not the one the others
+were made by, reaches players unseen. Three things hold that line (`AGENTS.md`, "Shaders", has the commands).
+
+**One table, one pin.** The jobs are `cmake/ShaderJobs.cmake`, rows of `source|output|arguments`, read by `CMakeLists.txt`,
+`tools/check.sh`, the pre-push hook and CI through `tools/shaders.sh jobs` (they used to read `CMakeLists.txt` with private
+regexes that rejected a digit in a name). The compiler is `assets/shaders/compiler.pin`, a Vulkan SDK version and the
+`shaderc` version its glslc reports; `tools/check.sh docs` holds it to the SDK every `Install Vulkan SDK` step of CI installs.
+
+**A lock that anyone can read without a compiler.** `assets/shaders/shaders.lock` has, per job, a digest of the job's input
+(arguments, source, every `#include` it reaches, CRLF as LF) and a digest of the blob. `tools/ShaderTool.cmake` classifies a
+job CLEAN, STALE (the input moved), COVERED (stale, and a pending handoff lists it) or BLOB-DRIFT (the input is as locked and the
+bytes are not), so a cloud session with no glslc still sees that it left a blob behind, and a blob that something else rewrote
+is never excused. The tool is a `cmake -P` script because CMake is on every machine that builds the engine and the owner's PC has a
+`bash` on `PATH` that is the WSL launcher; its floor is CMake 3.20 and `tests/shaderlock/run_shaderlock_test.cmake` runs it there.
+
+**Blobs are made on one machine.** The cloud commits GLSL and a handoff file (`docs/handoffs/shaders/TEMPLATE.md`) and never a
+`.spv`; the owner's PC builds the stale jobs with the pinned compiler (`tools/shaders.sh build`), writes the lock, and lands source,
+blobs and lock as one commit. In the meantime the cloud iterates on blobs from whatever compiler it has
+(`tools/shaders.sh scratch`, writing outside the tree), whose bytes differ from the pin's even for unchanged GLSL, so what makes
+them trustworthy is a picture, not a byte: `tools/shader-equivalence.sh` renders committed and scratch blobs of the same sources and
+classifies the pair. The `Shaders` target itself will not write a compiler's bytes into the source tree unless it is the pin.
+
+This is outside the simulation entirely: rendering is outside the state hash, and nothing here changes a shader, a blob or a
+picture. What it adds is a property of the BUILD: the same sources, arguments and compiler give the same bytes on every machine
+that has the pin, which `verify` asserts and the lock records. Pictures are not assumed equal between two GPUs.
 
 ## Known departures from the manifesto
 

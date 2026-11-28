@@ -827,3 +827,13 @@ Three reviewers raised one blocker and 21 major issues, grouped below, plus abou
 - the iOS simulator base-instance limit;
 - the 1.2–1.4 ms palette-hash estimate;
 - every citation marked "unchecked" in section 9.
+---
+
+*Note appended 28 November 2026 (card F3; the text above is a dated record and is not edited).* The tree has **18** shader jobs, not
+17: `frag_compact.spv` (commit 6048936) is the 18th, and no byte comparison of it against the pinned compiler is recorded before the
+first sitting of [the F3 handoff](2026-11-28-f3-local-handoff.md). An edit to `scene_ubo.glsl` makes **seven** blobs stale, not six:
+`vert.spv`, `frag.spv`, `frag_compact.spv`, `world_shape_vert.spv`, `grid_vert.spv`, `sky_vert.spv` and `sky_frag.spv` (the six
+shaders that `#include` it, one of which, `shader.frag`, is compiled twice). The pin the paragraphs above call "shaderc v2026.3
+(SDK 1.4.357.0)" is now `assets/shaders/compiler.pin`; the job table is `cmake/ShaderJobs.cmake`; "a scratch `glslc` or
+`libshaderc` shim" is `tools/glslc_shim.py`, and "only trust a scratch build after F3's equivalence run" is
+`tools/shader-equivalence.sh`.

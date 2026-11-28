@@ -7,8 +7,9 @@ why it is like that".
 ## Before you start
 
 - **Build and run the tests first.** `ctest --test-dir build -C Debug` should be
-  seventy-two green suites before you change anything (plus `test_reporttext`,
-  which is green, or Skipped when there is no JDK; see [AGENTS.md](AGENTS.md)). The two
+  seventy-two green suites before you change anything (plus `test_shaderlock`, which needs
+  only CMake, and `test_reporttext`, which is green, or Skipped when there is no JDK; see
+  [AGENTS.md](AGENTS.md)). The two
   labelled `device` (`test_device` and `test_gpupass`) are Skipped, not green, where there is no
   Vulkan device or window. If it is not, that is the bug worth reporting.
 - **Install the Vulkan SDK.** Without the validation layers, invalid Vulkan
@@ -43,7 +44,14 @@ project's own code never is.
 
 - **Shaders.** CMake regenerates the `.spv` blobs only when it finds `glslc`.
   Without it, your GLSL edit is silently ignored and the committed blob is used
-  instead. Commit the regenerated blobs alongside the source.
+  instead. The committed blobs are the output of ONE compiler, the SDK named in
+  `assets/shaders/compiler.pin`: with `assets/shaders/shaders.lock` populated, a
+  `glslc` that is not that one writes into the build tree and not into `assets/shaders`,
+  and says so. A cloud session never commits a `.spv`: it writes the GLSL, a handoff
+  (`docs/handoffs/shaders/TEMPLATE.md`) and `bash tools/shaders.sh plan`'s lists, and
+  the owner's PC builds the blobs and the lock with the pinned compiler, source and
+  blobs landing together. `bash tools/shaders.sh status` says which blobs are stale
+  with no compiler at all; `--strict` is the gate before a game bumps its pin.
 - **The uniform buffer layout.** `UniformBufferObject` is declared in
   `VulkanPipeline.hpp` and, on the GLSL side, in exactly one place:
   `assets/shaders/scene_ubo.glsl`, which every shader that needs it includes.

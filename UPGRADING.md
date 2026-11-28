@@ -92,6 +92,63 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### The shader build path: one job table, a compiler pin, a lock beside the blobs, `tools/shaders.sh`, and a `Shaders` target that writes only the pinned compiler's bytes into the source tree    9c3d157, dca37ee, and the commit after them    28 November 2026
+Level:      Build (additive: new files and commands, one CMake option, the job table moved out of `CMakeLists.txt`; and a changed default for a shader compiler that is not the pin, which takes
+            effect only once `assets/shaders/shaders.lock` has rows, so not yet). Nothing a game draws, prints or hashes moves: no GLSL, no `.spv`, and no blob's modification time changed.
+Changed:    F3, the part the cloud can do. THE TABLE: the 18 shader jobs are `cmake/ShaderJobs.cmake` (`SUPERSONIC_SHADER_JOBS`, rows `source|output|arguments`); `CMakeLists.txt` includes it and
+            has no `SHADER_JOBS` of its own any more, and `tools/check.sh` and CI read the same table through `tools/shaders.sh jobs` (each had a private regex that rejected a name with a digit and
+            any `.comp`). THE PIN: `assets/shaders/compiler.pin` (`sdk 1.4.357.0`, `shaderc v2026.3`), which `tools/check.sh docs` holds to every `Install Vulkan SDK` step of `.github/workflows/ci.yml`.
+            THE LOCK: `assets/shaders/shaders.lock`, per job a digest of its input (arguments, source and `#include` closure, CRLF as LF) and a digest of the blob; today a PLACEHOLDER (a header and
+            no rows, "no lock yet") that the first sitting on the owner's PC replaces. THE TOOL: `tools/ShaderTool.cmake` (a `cmake -P` script, CMake 3.20 floor) behind `tools/shaders.sh`:
+            `status` says which blobs are stale or drifted with no compiler (exit 0 clean, 1 stale, 2 blob drift, 3 usage; `--strict` excuses nothing and is the check to run before bumping an
+            engine pin), `plan`, `verify`, `build` (rewrites exactly the stale blobs, so an untouched blob keeps its modification time), `lock`, `scratch` (any compiler, writes outside the tree) and
+            `consistency`. THE TARGET: once the lock has rows, the `Shaders` target asks the compiler for `--version` at configure time; the pin writes into `assets/shaders` as it always did, and
+            any other compiler (another glslc, or glslangValidator, whose `-V` makes different bytes for the same names) writes into `<build>/shader-scratch/` and CMake says so; the new option
+            `SUPERSONIC_SHADERS_INTO_SOURCE` (OFF) restores the old behaviour. `GLSL_COMPILER=OFF` and `GLSL_COMPILER-NOTFOUND` are no compiler, as before. THE STEPS: `tools/check.sh shaders`
+            checks the table against the disk and the blobs against the lock, and recompiles with the pinned glslc when it finds one (`N of N identical`); a glslc that is not the pin fails with "not
+            the pin" (`--any-compiler` for a look) where it used to try anyway, and with none it says the recompile was NOT run (it used to return success saying only that it skipped). The pre-push
+            hook runs it when a push touches the table, the tool, the pin or a handoff. `.gitattributes` gives the pin, the lock and `docs/handoffs/**` `eol=lf`. `docs/handoffs/shaders/TEMPLATE.md`
+            is the protocol of a wave's shader batch: the cloud commits GLSL and a handoff and never a `.spv`. `test_shaderlock` is a ctest entry (a `cmake -P` script, not a suite: 72 suites and 74
+            ctest entries). `tools/shader-equivalence.sh` and `tools/glslc_shim.py` compare scratch blobs with committed blobs by picture. The "seventeen `.spv`" in `ARCHITECTURE.md` and
+            `src/platform/ExecutablePath.hpp` is eighteen.
+Affects:    Penumbra (clone d4725ea, engine pin 1a05128) and Magic Portals (clone a010145, engine pin 1fc77be). Neither reads the table: searched each clone, outside `engine/`, for `SHADER_JOBS`,
+            `shader_jobs`, `SUPERSONIC_SHADER_JOBS` and `ShaderJobs`: 0 files in Penumbra, and one planning note in Magic Portals (`docs/planning/2026-09-11-magic-portals-remaster.md`, history, not code);
+            for `compiler.pin`, `shaders.lock`, `SUPERSONIC_SHADERS_INTO_SOURCE`, `shaders.sh`, `ShaderTool` and `shader-scratch`: 0 files each. Neither runs the engine's `tools/check.sh` from its own tooling (0 files for
+            `engine/tools/check` and `check.sh shaders` outside Magic Portals' `docs/planning/2026-09-11-magic-portals-remaster.md`, which records that the engine's own run passed at 1fc77be). The guard only runs where a compiler was found, and neither game finds one it would not already have chosen: Magic Portals configures
+            `GLSL_COMPILER` to the SDK 1.4.357.0 `glslc.exe` (`CLAUDE.md:143-146`, `port_build.bat`), which is the pin and writes where it always did, and builds `SupersonicCore` only, so the
+            `Shaders` target is never built (and its Apple jobs set `-DGLSL_COMPILER=GLSL_COMPILER-NOTFOUND`, `.github/workflows/apple.yml:143,182,364,466`); Penumbra passes
+            `GLSL_COMPILER=OFF` or `-NOTFOUND` everywhere (`tools/build_linux.sh:79`, `.github/workflows/apple.yml:121,279,365`, `.github/workflows/release.yml:105,235,343`), and
+            `tools/build_linux.sh:83-87` refuses a configure that cached one, which keeps working and which the guard now makes optional. Both ship the committed blobs: Magic Portals copies and
+            counts them (`tools/apple/make_app.sh:205`, `tools/package/package.py:38` "its 18 shaders"), Penumbra copies them (`tools/build_linux.sh:100-101`); no blob is added, renamed or changed, so none
+            of that moves. Penumbra pins 1a05128, which has 17 blobs (`frag_compact.spv` arrives with the merged engine), and nothing here is about the count.
+To do:      Nothing. Recommended: before moving an engine pin, run `bash engine/tools/shaders.sh status --strict` at the target commit (it needs only CMake; it is meaningful once the lock has
+            rows, and until then it says so and fails, on purpose); a game may delete its `GLSL_COMPILER=OFF` workaround once the lock has rows (a glslc that is not the pin then writes into the
+            build tree), and Magic Portals' packager could read `assets/shaders/shaders.lock` instead of globbing. A game that ever builds the `Shaders` target with a compiler that is not the pin now
+            gets scratch output and a status line: `-DSUPERSONIC_SHADERS_INTO_SOURCE=ON` if it really wants the bytes in the source tree.
+Fallout:    None expected: no picture, hash, replay or blob moves, and nothing a game's suites read changes. Conditional, and for the owner's first sitting (not run here): if `frag_compact.spv`, or
+            any blob, does not reproduce under the pinned compiler, its bytes change in a standalone commit with its own entry; Magic Portals sets `compactSceneForOldGpus` (`game/main.cpp:1243`) and
+            would then run the new bytes on a phone GPU with few storage buffers, which nothing has run on a device. Engine suites that moved: `test_shaderlock` (new, a ctest entry and not a suite),
+            `test_reporttext` and every suite unchanged.
+Migrator:   none
+Switch:     `-DSUPERSONIC_SHADERS_INTO_SOURCE=ON` restores the old Shaders target for any compiler. Nothing else changes behaviour: with the placeholder lock the guard is off.
+Verified:   Cloud only (GCC 13.3, Release, WERROR, lavapipe under Xvfb, JOBS=2, CMake 3.28.3, no glslc): every target builds with no warning and all 74 ctest entries pass with
+            `SUPERSONIC_REQUIRE_DEVICE=1` (72 suites, `test_reporttext`, `test_shaderlock`); `tools/check.sh docs` passes on the tree with the new docs and the placeholder lock. `test_shaderlock`
+            failed before the change (12 checks failed on the base commit, then the script stopped on the missing `cmake/ShaderJobs.cmake`) and passes after: 204 checks (135 and a NOT RUN line
+            without the stand-in compiler), under CMake 3.20.5 (the floor), 3.28.3 and 4.3.1 (the owner's PC's), the last two pip-installed into a scratch folder, and under ASan and UBSan. 34
+            deliberate bugs in the tool and the pin reader, one at a time: 27 caught at once, 3 showed gaps in the first test that were closed and caught on the re-run, 4 equivalent (CMake
+            already turns CRLF into LF when it reads a file or captures output). `tools/check.sh docs` passed with ONE of CI's five SDK versions edited before the change (exit 0), and now
+            fails naming the step (exit 1); it also fails when the placeholder lock is deleted while a doc names it. The guard through a real configure with a stand-in compiler and a
+            populated lock: the pin writes into `assets/shaders`, another version into `<build>/shader-scratch/`, `SUPERSONIC_SHADERS_INTO_SOURCE=ON` into `assets/shaders`; with the
+            placeholder lock it is off and says so. `tools/check.sh shaders` here: the table against the disk, `status` ("no lock yet"), and "glslc not found: the recompile was NOT run"; with a
+            stand-in glslc on `PATH` it runs `verify`, refuses an unpinned one with "not the pin" and runs it as a look with `--any-compiler`. The squash-onto-a-moved-main walk
+            (`docs/planning/2026-11-28-f3-local-handoff.md`, P8) was run in a throwaway clone with a lock written from `digests`: the first `plan --handoff` exits 0, after main moved it exits 1
+            (stale handoff), and `status --strict` on the squashed main exits 1. Scratch against committed by picture (`tools/shader-equivalence.sh`, libshaderc 2023.8 through
+            `tools/glslc_shim.py`): all 11 fixtures IDENTICAL, 0 pixels differ, the committed-blob md5s equal F13's recorded baseline for this device, the control (`shader.frag` with its colour
+            channels swapped) DIFFERENT (60.2 and 59.8 percent of pixels, up to 92/255), the differential IDENTICAL. `git status -- assets/shaders` empty after every build and run. NOT RUN, because
+            they need what the cloud does not have: the pinned `glslc` (the pin's text, 18 of 18 identical, `frag_compact.spv`'s first comparison, the lock's rows), the tool and the test on
+            Windows, under Git Bash and under Visual Studio's CMake, MSVC, the second laptop, any GPU other than lavapipe, and both games' suites (this changes nothing a game's suite reads;
+            Magic Portals' and Penumbra's were not run). The replay round trip was not run: nothing here touches the tick, the hash, a recording or physics. All of it is the owner's PC's list,
+            step by step with the result expected first, in `docs/planning/2026-11-28-f3-local-handoff.md`.
 ### The physics debug view: `--debug-draw`, `DebugDraw`, an overlay list and six primitives in `WorldShapes`, an offset `UploadData`, and three small corrections    882c994, db70cbd, 281ff70    28 November 2026
 Level:      Compile (additive: new headers, new members, one trailing field, one new function, one overload, one new launch flag), Behaviour (one new stdout
             block under the flag only; three small corrections: `WorldShapes::Clear()` now also zeroes `DroppedVertices()`, the editor's `Contacts: N` no

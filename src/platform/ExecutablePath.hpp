@@ -52,7 +52,7 @@ struct AssetRootChoice {
 //   4. otherwise the working directory, unchanged.
 //
 // ONE ANSWER FOR EVERY PATH. The engine opens its files by relative path from
-// many places - seventeen .spv in two renderers, the pipeline cache, the scene
+// many places - eighteen .spv in two renderers, the pipeline cache, the scene
 // and prefab folders, the asset database's scan - and a game passes relative
 // paths of its own. Moving the working directory once keeps them all agreeing,
 // which is what the packaged-game anchoring already did; resolving each call

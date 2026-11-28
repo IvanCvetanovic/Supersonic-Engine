@@ -62,6 +62,7 @@ CI passes explicitly.
 | `SUPERSONIC_WERROR` | OFF | Warnings in the engine's own code and suites are errors (vendored code is compiled with its warnings off, so it is not held to this). PRIVATE where applied, so it costs a game nothing. `tools/check.sh build` turns it on |
 | `SUPERSONIC_PRECOMPILE_HEADERS` | ON | Precompiles `vulkan.hpp`, EnTT, GLM and the standard headers for the engine's own translation units. PRIVATE to `SupersonicCore`, so a game's targets compile exactly as before; off if a build tool of yours dislikes a precompiled header (ccache caches nothing behind one without its `pch_defines,time_macros` sloppiness) |
 | `SUPERSONIC_ENABLE_VALIDATION` | `AUTO` | `ON`, `OFF` or `AUTO`. `AUTO` requests the validation layers on Debug only; `ON` validates in every configuration (CI's Release validation leg), `OFF` in none. A missing layer is a loud warning, not an error |
+| `SUPERSONIC_SHADERS_INTO_SOURCE` | OFF | Matters only for a shader compiler that is NOT the pin (`assets/shaders/compiler.pin`): by default the `Shaders` target then writes into `<build>/shader-scratch/` instead of `assets/shaders`, with a status line saying so; ON restores writing its bytes into the source tree. The guard is off until `assets/shaders/shaders.lock` has rows (see Shaders below) |
 | `SUPERSONIC_ASSET_ROOT` | empty at the top level; the engine checkout as a subproject | Where a game finds the engine's runtime files when run from elsewhere. Baked into `ExecutablePath.cpp` only |
 | `SUPERSONIC_MOLTENVK_LIBRARY` | empty | A MoltenVK library to link directly on Apple targets instead of finding a loader |
 | `GLFW_BUILD_WAYLAND` | defaulted off if `wayland-scanner` is missing | GLFW's own option, above |
@@ -148,7 +149,12 @@ not use `TEST_MAIN` (the editor, a game's own `main`) still shows the dialog. Th
 sanitizer build compiles with `-D_GLIBCXX_ASSERTIONS` for the same reason: an out-of-range
 subscript is an abort there too, not silence.
 
-One more test is listed beside them and is not an executable: `test_reporttext`, the
+Two more tests are listed beside them and are not suites. `test_shaderlock` holds the shader build path's tool to what it
+promises (see Shaders below): a `cmake -P` script, `tests/shaderlock/run_shaderlock_test.cmake`, that needs neither a GPU
+nor a glslc. What its compiler legs need from a compiler is a stand-in built beside it
+(`tests/shaderlock/fake_glslc.cpp`), and every tree it works on is a copy under its scratch directory. It never skips; run by
+hand without `-DFAKE_GLSLC=<the stand-in>` the compiler legs are NOT RUN and its last line says how many groups were left out.
+It was run under CMake 3.20.5 (the floor), 3.28.3 and 4.3.1. The other, `test_reporttext`, is the
 Android crash report's wording, which is Java (`tests/java/`). It needs a JDK, not a
 compiler: `cmake` looks for `javac` and `java` in `JAVA_HOME`, then on `PATH`, when it
 configures. Without them (or with a `javac` or `java` that does not answer `-version`,
@@ -159,7 +165,7 @@ machine, not a pass. A JDK that answers `-version` and then cannot compile or ru
 a failure.
 
 ```bash
-ctest --test-dir build -R test_reporttext -V     # the one test, with its pins
+ctest --test-dir build -R 'test_reporttext|test_shaderlock' -V     # the two, with their pins
 # or without CMake's test list, from the repository root:
 cmake -DJAVAC=<javac> -DJAVA=<java> -DENGINE_DIR=. -DWORK=<scratch dir> -P tests/java/run_java_test.cmake
 ```
@@ -613,22 +619,76 @@ built-in scripts only.
 
 ## Shaders
 
-CMake compiles `assets/shaders/*.vert|frag` to SPIR-V automatically when a
-compiler is available. To do it by hand:
+CMake compiles the jobs of `cmake/ShaderJobs.cmake` - one `source|output|arguments` row each, eighteen today, the one table
+`CMakeLists.txt`, `tools/check.sh`, the pre-push hook and CI all read - to SPIR-V when a compiler is available. To do it by hand:
 
 ```bash
 cmake --build build --target Shaders
 ```
 
-This replaces `compile_shaders.bat`, which is gone. The script was Windows-only
-and named its shaders in a list of its own, which had drifted to four of the
-twelve the build actually declares — so running it regenerated `shader` and `grid`
-and silently left `shadow`, `fullscreen` and the three `bloom` blobs stale. The
-CMake target is generated from `SHADER_JOBS`, the same list CI reads, so it
-cannot fall behind the build in the first place.
+This replaces `compile_shaders.bat`, which is gone: it named its shaders in a list of its own, which had drifted to four of the
+twelve the build declared. The target is generated from the table, so it cannot fall behind the build in the first place.
 
-CI compiles every declared shader and compares the result byte for byte against
-the committed `.spv`, so a stale blob fails the build rather than shipping.
+### One compiler: the pin, the lock and the tool
+
+The committed `.spv` are what ONE compiler makes of the committed GLSL: the Vulkan SDK in `assets/shaders/compiler.pin`
+(`sdk 1.4.357.0`, `shaderc v2026.3`; CI installs exactly that SDK, and `tools/check.sh docs` fails if the two disagree).
+glslc's output is not stable across versions, and a Linux glslc once rewrote every committed blob in Penumbra with different
+bytes, so the pin changes only by the owner's decision, in its own commit that rebuilds every blob.
+
+`assets/shaders/shaders.lock` has one row per job: the output, a digest of the job's input (its arguments, its source and
+every `#include` it reaches, CRLF as LF) and a digest of the blob. It is written by `tools/shaders.sh lock` under the pinned
+compiler and by nothing else. **Until the first sitting on the owner's PC it is a placeholder, a header and no rows, and
+means "no lock yet"** (`docs/planning/2026-11-28-f3-local-handoff.md`). With rows, anyone can tell a stale blob from a
+clean one with no compiler: that is what makes a cloud session's GLSL edit visible.
+
+`tools/shaders.sh <command>` (a `cmake -P` script, `tools/ShaderTool.cmake`, so it runs wherever CMake does, Git Bash on
+the PC included; its header says everything):
+
+| Command | What it does |
+|---|---|
+| `jobs` | The table, `source`, `output`, `arguments` tab separated. `tools/check.sh` and CI read it |
+| `status` | Every job CLEAN, STALE (its source, an include or its arguments changed since the lock, or it has no row), COVERED (stale, and a pending handoff lists it) or BLOB-DRIFT (its input is as the lock says and the bytes are not: another compiler, a hand edit, or a commit without the lock). No compiler needed. Exit 0 clean, 1 stale, 2 blob drift, 3 usage. `--strict`, the merge gate and what a game runs before it bumps its engine pin, excuses nothing and fails on any pending handoff |
+| `plan --base <ref>` | Which jobs' source or `#include` closure differ from the base: `May-change` and `Must-not-change`, and `Stale-jobs`, the three header lines of a handoff. `--handoff <file>` compares them with that file's |
+| `verify` | Recompiles every job with the PINNED compiler and compares with the committed bytes. A compiler that is not the pin is refused with the words "not the pin" |
+| `build` | The pinned compiler rewrites exactly the jobs that are not clean (`--all`: every job), through a temp file, so a blob whose bytes do not change keeps its modification time. It does not touch the lock |
+| `lock` | `verify`, then writes the lock |
+| `scratch --out <dir>` | ANY compiler, writing outside the tree: a run folder with the tree's assets and blobs made by whatever compiler there is, for iterating on a machine that has none of the pin. Never committed |
+| `consistency` | The pin against every `Install Vulkan SDK` step of `.github/workflows/ci.yml`, and a populated lock against the table. `tools/check.sh docs` runs it |
+
+A `cmake -P` script cannot choose its exit status, so the tool ends every run with `shadertool-exit: <code> <word>` and the
+wrapper turns that into the status. A comment-only edit to GLSL reads STALE until the owner's PC compiles it again, finds the
+same bytes and re-locks: that is the price of needing no compiler to detect staleness, and it is meant. The lock is a tripwire
+against accident, not a defence against someone who edits it.
+
+`tools/check.sh shaders` checks the table against the disk, runs `status`, and, when it finds the pinned glslc (on `PATH`, then
+`$VULKAN_SDK/bin`), `verify`: it ends with `N of N identical`. A glslc that is not the pin fails with "not the pin" unless
+`--any-compiler` asks for a look. Without a glslc the recompile is NOT run, and it says so.
+
+### The Shaders target, and a compiler that is not the pin
+
+With the lock populated, the `Shaders` target runs `glslc --version` at configure time and compares it with the pin. The pin
+writes into `assets/shaders` as it always did. Any other compiler - another glslc, or glslangValidator, whose `-V` makes
+different bytes for the same names - writes into `<build>/shader-scratch/` instead, and CMake says so: **a GLSL edit then does
+not reach a run built that way**; `tools/shaders.sh scratch` makes a run folder, and `-DSUPERSONIC_SHADERS_INTO_SOURCE=ON`
+restores the old behaviour. `GLSL_COMPILER=OFF` (or `...-NOTFOUND`, as both games configure) means no compiler, as before.
+A game's subproject build never builds the target unless it asks for it by name, as before.
+
+### A wave of shader work
+
+The cloud writes GLSL, C++, tests and UPGRADING entries and **never a `.spv`**: blobs are made on the owner's PC by the pinned
+compiler, batched per wave. A batch lives on a branch `shaders/wave-<n>` with one handoff file,
+`docs/handoffs/shaders/<date>-wave-<n>.md` (from `docs/handoffs/shaders/TEMPLATE.md`), whose header `plan` writes and the PC
+checks, with the exact commands, each with its expected result, and an empty `## Outcome`. The branch lands as one squash commit
+carrying source, blobs, lock, handoff and entries; `status --strict` runs again on `main` before the push, because a squash onto
+a main that moved is where a stale lock slips in. After any cloud build `git status -- assets/shaders` must show nothing.
+
+On a machine with no pinned compiler the cloud iterates with `scratch`, and earns trust in it by picture, never by bytes:
+`tools/shader-equivalence.sh --exe <engine>` renders AllPasses and MainScene twice with the committed blobs and twice with scratch
+blobs of the same sources, and says IDENTICAL, NEAR (at most 0.5 percent of pixels, at most 1/255 in a channel; guesses) or
+DIFFERENT, with `--control` to show a deliberate edit reads DIFFERENT and `--base-ref` for the differential when the baseline
+does not hold. Its scratch compiler is `tools/glslc_shim.py` over `libshaderc.so.1` when there is no glslc: installing one system
+wide would make every CMake configure on the machine find it.
 
 ## Clean
 

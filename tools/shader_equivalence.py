@@ -171,10 +171,24 @@ def base_tree(work, ref):
     return tree
 
 
+def link_repository_folders(run_dir):
+    """The fixtures' scenes, textures and environment maps live under tests/, not assets/: a run folder needs them too.
+
+    Without this the engine says "No scene file at ..." and draws its built-in scene, exits 0 and writes a picture, and
+    every fixture outside assets/scenes then differs from the committed side by the whole picture.
+    """
+    link = os.path.join(run_dir, "tests")
+    if not os.path.lexists(link):
+        os.symlink(os.path.join(ROOT, "tests"), link)
+
+
 def render(engine, entry, work, label, cwd):
     png = os.path.join(work, "%s.%s.png" % (entry["name"], label))
     run = fixtures.run_engine(engine, entry, png, cwd=cwd)
     fixtures.require_ran(run)
+    if "No scene file at" in run.log:
+        raise fixtures.ToolError("%s: the engine found no scene file and drew its built-in scene instead (run folder %s): "
+                                 "a picture of that proves nothing" % (entry["name"], cwd))
     return run.png_bytes()
 
 
@@ -213,9 +227,11 @@ def run(args, entries, work):
 
     scratch_dir = os.path.join(work, "scratch-run")
     scratch(ROOT, scratch_dir, compiler)
+    link_repository_folders(scratch_dir)
     if args.base_ref:
         reference_dir = os.path.join(work, "base-scratch-run")
         scratch(base_tree(work, args.base_ref), reference_dir, compiler)
+        link_repository_folders(reference_dir)
         reference_label = "scratch build of %s's GLSL" % args.base_ref
         reference_cwd = reference_dir
         print("DIFFERENTIAL: the reference side is a %s, made by the same compiler; nothing below is comparable with "
@@ -266,6 +282,7 @@ def run(args, entries, work):
     if args.control:
         control_dir = os.path.join(work, "control-scratch-run")
         scratch(control_tree(work), control_dir, compiler)
+        link_repository_folders(control_dir)
         controls = [e for e in entries if e["name"] in ("AllPasses", "MainScene")] or entries[:2]
         seen = 0
         for entry in controls:
