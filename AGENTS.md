@@ -225,6 +225,11 @@ last launch had already drawn; one run now writes them all.
   until the window closes - pass `--frames` unless that is what you want.
 - Without `--fixed-step` it runs but logs a warning: frame N is then not a
   fixed game time, and the frames will not reproduce.
+- With `--fixed-step`, frame N is N ticks only while time never stops. `--frames`
+  counts FRAMES: a scene that pauses, hit-stops or holds the world (a game's own
+  `TimeControl`, `ARCHITECTURE.md` 8c) draws fewer ticks than frames, so
+  `assets/scenes/TimeStutter.scene` records 105 ticks in 180 frames. The run is
+  still reproducible; only the frame-to-tick count is not the identity.
 - Every capture stalls the queue, so the profiler's worst frames and the wall
   time of such a run are the readback's, not the scene's.
 
@@ -455,6 +460,15 @@ CI's validation leg uses. Measured here on lavapipe, four cores, 180 frames of
 checkpoint caught at tick 180. Both scripts take `--config`, `--scene` and
 `--frames`; the bash one also takes `--exe` for a binary outside `build/`.
 
+A replay a pause has stopped is not a pass. A tick cannot pause the game (the dial refuses it), but a
+layer's `OnUpdate` can, from simulation state, and a hidden replay has no live device to resume it. A
+`--replay` run with `--frames` that has been stopped for 600 frames in a row with recorded ticks left logs
+`Replay stalled at tick T of N`, ends and **exits non-zero**, where it used to print "Replay reproduced X of N"
+and exit 0; a replay without `--frames` is a person's to resume and is never failed. A hit-stop and a counted
+hold expire by themselves and never count. `tools/verify-replay-stall.sh` runs it for real, through
+`tests/replay_stall_host.cpp` (a layer that pauses from `OnUpdate`), with a control that must pass; about two
+and a half minutes on lavapipe, and `tools/check.sh replay` runs it after the round trip.
+
 `MainScene` runs only the engine's built-in scripts, so it never emits an event and has no group.
 To put the event queue and the groups in the replay, run it on the scene made for that, with the
 sample plugin built (`GameScripts` sits beside the engine binary, and the engine loads it from there):
@@ -473,6 +487,19 @@ tally; `test_events` holds both, on the functions), and `EndTick` removed, which
 (a review item, in the S6 handoff). Without the plugin the scene's scripts are not found, and the
 script says `NOT CHECKED` and exits non-zero rather than report a replay of a world that never ran
 them.
+
+The scene that makes a recording stutter is `assets/scenes/TimeStutter.scene` (the sample plugin's `TimeStutterScript`
+on a conductor beside a floor, three crates and a flipbook), and it needs the plugin the same way:
+
+```bash
+tools/verify-replay.sh --scene assets/scenes/TimeStutter.scene
+```
+
+Over its default 180 frames it hit-stops at script ticks 30 and 60, slows to half speed at tick 40 and holds the
+world for 30 ticks from tick 50, so it records 105 ticks, and the pacing never reaches the file: the replay
+supplies its own and reproduces. Recorded here (GCC 13.3, Linux x64) the checkpoints at ticks 0, 60 and 105 are
+`6b1ecbde79b924fa 2b227727a80e7ed2 ca98dbe68e95102f`; they are the values to compare on another machine and CPU.
+The hold is state, so the checkpoints at 60 and 105 differ from a run that never held, correctly.
 
 ### With validation layers, if the SDK is not installed system-wide
 

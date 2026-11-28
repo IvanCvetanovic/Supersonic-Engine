@@ -92,7 +92,50 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
-### Script ABI 14.2: the time block, and a stalled replay now fails (S7, steps 7 to 9)    S7-HASH-4    28 November 2026
+### Time control (S7), in one place: what a game does and what moves    5ebe5bb, 2b44b1c, 7868b1f, fb73304    28 November 2026
+Level:      Compile (additive), Behaviour (the editor, and a `--frames` replay a pause stopped), Build (one test executable and one script)
+Changed:    A game can slow, stop, freeze and hold time, and a script can ask for three of the four. What follows from it, one entry each:
+            `TickPacer`, the accumulator behind the tick loop, held bit for bit against the old loop; `TimeControl`, the dial (scale 0 to 16, pause,
+            hit-stop in real seconds) and the rules of its pacing; the world hold, the held clock and the editor's toolbar tags and slider; and the
+            script ABI's 14.2 minor, the `timeControl` block, with the stalled-replay guard. The property all of it serves: the dial changes how many ticks
+            run per second of real time and NEVER what a tick does, so a run reproduces itself tick for tick under any pacing, and nothing but the world
+            hold is recorded, hashed or saved. At the defaults nothing moves: `MainScene` records `4b4f6070b2b09b25 d6a63d7ced40b341
+            a2a03d74d31e2069 146038be260a03e0` before and after, `test_determinism`'s `kCanonical` 9336017844395371136, both recorded trails and the
+            id-seeded 912080616527429447 are untouched, and no scene or recording changes a byte. What moves: `test_scripts`' pin of the minor (1 to 2)
+            and `test_scriptabi`'s table of blocks (a row for 14.2), the assertions that name the version. Conditions the shorthand hides. THE THREE RULES ARE
+            ENFORCED, so a call can be refused: `SetPaused(true)` and a scale below 1/16 from `OnFixedUpdate` (or from any code running inside a tick),
+            and `SetWorldHeld` and `RequestWorldHold` from `OnUpdate` (anything outside a tick); each is logged once and counted in
+            `TimeControl::refusedRequests`. A game that pauses from its tick-driven code must pause from `OnUpdate`, or hold the world from the tick.
+            A scene load RESETS the dial (Unity and Godot persist a time scale across a load, which is a known trap there): a game whose game speed is a
+            setting applies it again after a load. A key HELD through a resume reaches the next tick as a held level: the engine drops queued edges,
+            not levels, so a game filters its own. A layer that branches on `Stopped()`, the scale or the published deltas INSIDE `OnFixedUpdate` makes the
+            simulation depend on pacing a replay does not carry, and nothing can refuse a read: do not. Audio does not follow the dial (it ignores its delta).
+            A scene that holds the world hashes differently from the same scene that never did, from the first held tick: that is the property (its world
+            clock differs), not a regression. `TimeStutter` records, over 180 fixed-step frames, 105 ticks and `6b1ecbde79b924fa 2b227727a80e7ed2
+            ca98dbe68e95102f` at ticks 0, 60 and 105; `--frames` counts frames, so a run that stops time draws fewer ticks.
+Affects:    Penumbra (pin 1a05128) and Magic Portals (pin 1fc77be): no use of the dial, the plugin ABI or the engine's replay, and nothing they do is changed
+            (the searches are in the entries below). Both build a `SupersonicApp`, so the pacer runs for them and is the old loop to the bit while the dial is at
+            its defaults, which `test_timecontrol` holds against a verbatim copy of that loop over 10,000 frames. Magic Portals' world-hold emulation
+            (`freezeWorld`, `holdWorld`, `thawWorld`, `GameTimeStopped`) is what the engine's hold would replace; do not migrate without running the 128 routes.
+            Neither game has a hit-stop; adding one is a new enhancement and the original port's parity is not served by it.
+To do:      Nothing for either game; build both against the new engine and run each game's own suite once (see Verified). To adopt later: a hit-stop from a hit
+            handler (`TimeControl::Get(registry).RequestHitStop(0.06f)`, anywhere); a pause menu from `OnUpdate` (`SetPaused`); a tick-driven menu with
+            `SetWorldHeld` from `OnFixedUpdate`; a fixed freeze with `RequestWorldHold(n)`; and, for a hand-copied loop in a game's suite, `TickPacer`. A plugin
+            author: add `timeControl` to what the context reads (14.2), and rebuild only if the plugin wants it: a plugin built against 14.0 or 14.1 keeps loading.
+Fallout:    None expected for either game at the defaults: no hash, replay, golden, picture or route moves. Engine suites that gain cases: the new `test_timecontrol`
+            (976 checks), `test_scripts` and `test_scriptabi` (the 14.2 pins, the block, the gate), with `test_determinism` running its `TickPump` tests over the real
+            pacer and `test_hierarchy`'s `testPauseAndStep`, `test_hotreload`, `test_replay` and `test_gameruntime` run unedited. That must not move:
+            `test_determinism`'s pins.
+Migrator:   none
+Switch:     Leave the dial at its defaults (scale 1, not paused, no hold, no hit-stop request); there is nothing to turn off. For the old Step there is no
+            switch; it was a defect.
+Verified:   see the four entries below, which carry the detail: all 73 ctest entries on GCC 13.3 and lavapipe, `tools/check.sh docs`, `tools/verify-replay.sh` on
+            `MainScene` and on `TimeStutter`, `tools/verify-replay-stall.sh`, `tools/verify-frames.sh` on `TimeStutter`, 37 mutations across the pacer, the dial,
+            the held clock, the hash and the time block (each fails the case that pins it) and four of the app's wiring of the hold (each moves `TimeStutter`'s
+            checkpoints). Not run: MSVC, Clang, a second CPU, a person at the editor, a real swapchain, both games' suites (the handoff,
+            [2026-11-28-s7-local-handoff.md](docs/planning/2026-11-28-s7-local-handoff.md)).
+
+### Script ABI 14.2: the time block, and a stalled replay now fails (S7, steps 7 to 9)    fb73304    28 November 2026
 Level:      Compile (additive: the script ABI's minor goes from 1 to 2 and the context gains a pointer), Behaviour (a `--frames` replay that a
             per-frame pause has stopped now exits non-zero), Build (`tests/replay_stall_host`, a test-only executable, and
             `tools/verify-replay-stall.sh`)
@@ -151,7 +194,7 @@ Verified:   cloud only, GCC 13.3, Release with `-Werror` and `GameScripts` built
             twice identically, and `test_timecontrol` holds that the scene loads with its conductor's parameters and re-saves to the same bytes. The contact tracker's skip on a held tick has no check the cloud can make (no script in the scene reads a contact); it is a
             review item. `tools/verify-replay-stall.sh` passes (control reproduces 120 of 120 over 650 frames, the stalled run fails at tick 40).
 
-### The world hold, a held clock and the editor's time controls (S7, steps 5 and 6)    S7-HASH-3    28 November 2026
+### The world hold, a held clock and the editor's time controls (S7, steps 5 and 6)    7868b1f    28 November 2026
 Level:      Behaviour (additive: a game that never holds sees nothing; a hash moves only after a hold), Compile (additive: `SimulationClock`
             gains `heldTicks`, `WorldSeconds()` and `WorldSecondsF()`; `ScriptEngine` reads the world clock)
 Changed:    A WORLD HOLD, the fourth thing the dial (`TimeControl`) does: the engine's own physics, sprite flipbooks, scripts and contact
@@ -204,7 +247,7 @@ Verified:   cloud only, GCC 13.3, Release with `-Werror`: all 73 ctest entries w
             when nothing is held fails `test_determinism`'s pins. The app's wiring of the plan (which systems a held tick skips) is not
             reachable from a suite; it is run by the `TimeStutter` replay (a later entry). The toolbar was not looked at by a person.
 
-### TimeControl: time scale, pause, hit-stop, and the pacer's rules (S7, steps 2 to 4)    S7-HASH-2    28 November 2026
+### TimeControl: time scale, pause, hit-stop, and the pacer's rules (S7, steps 2 to 4)    2b44b1c    28 November 2026
 Level:      Compile (additive: `TimeControl`; `TickPacer::BeginFrame` takes the dial, which it had not shipped without), Behaviour (the
             editor only, and only through a dial that is not at its defaults, except for the three listed below)
 Changed:    A pacing dial, `TimeControl`, in the registry's context (`TimeControl::Get(registry)`): a time scale from 0 to 16, a pause, and
@@ -268,7 +311,7 @@ Verified:   cloud only, GCC 13.3, Release with `-Werror`: all 73 ctest entries w
             pause that does not zero the scale, the clamp's loss unscaled, a held frame not remembered) each fail the case that pins them. The
             game suites were not run; the editor toolbar was not looked at (it has no label yet; that is the next entry).
 
-### TickPacer: the tick loop's accumulator is a class (S7, step 1)    S7-HASH-1    28 November 2026
+### TickPacer: the tick loop's accumulator is a class (S7, step 1)    5ebe5bb    28 November 2026
 Level:      Compile (additive: a new header and class; nothing existing changes)
 Changed:    The accumulator behind `SupersonicApp::Run`'s tick loop - the float, its feed, the five-tick cap, the write-off of what the
             cap refuses and alpha - moved into `core/TickPacer.hpp` (`BeginFrame`, `NextTick`, `EndTick`, `EndFrame`, `Reset`). It does

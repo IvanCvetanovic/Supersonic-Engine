@@ -20,7 +20,6 @@
 
 #include "core/EngineLayer.hpp"
 #include "core/LaunchOptions.hpp"
-#include "core/Log.hpp"
 #include "core/SimulationClock.hpp"
 #include "core/SupersonicApp.hpp"
 #include "core/TimeControl.hpp"
@@ -59,8 +58,21 @@ int main(int argc, char** argv) {
         std::cerr << "[Host] " << options.error << std::endl;
         return EXIT_FAILURE;
     }
+    // The tick to pause at. getenv is what MSVC calls unsafe (C4996, an error under /WX), so the Windows branch asks
+    // the CRT for a copy, as tests/DeviceFixture.hpp does for its switches.
     unsigned long long stallAt = 0;
+#ifdef _WIN32
+    {
+        char* text = nullptr;
+        size_t length = 0;
+        if (_dupenv_s(&text, &length, "SUPERSONIC_STALL_AT_TICK") == 0 && text != nullptr) {
+            stallAt = std::strtoull(text, nullptr, 10);
+        }
+        std::free(text);
+    }
+#else
     if (const char* text = std::getenv("SUPERSONIC_STALL_AT_TICK")) stallAt = std::strtoull(text, nullptr, 10);
+#endif
 
     try {
         Supersonic::SupersonicApp app(options);

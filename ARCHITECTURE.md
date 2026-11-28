@@ -1168,9 +1168,10 @@ compiled to nothing, while this file said they made a change impossible to forge
 `test_scriptabi` reads the header and fails if any preprocessor conditional in it names the
 version or the minor (in whatever spelling), or if a pin stands inside a conditional other
 than the include guard; it is held against a dozen spellings of the mistake, so the guard
-is known to be able to fail. 14.1 has landed (the lookup and events blocks, below); the
-minors that are planned after it, by owning card, are the table in the header's history
-comment (14.2 S7 and S8 through 14.7 S19 and S20).
+is known to be able to fail. 14.1 and 14.2 have landed (the lookup and events blocks, and the
+time block, below); the minors that are planned after them, by owning card, are the table in the
+header's history comment (S8's random block next, then 14.3 S1, S3, X1 and S2 through 14.7 S19 and
+S20, each renumbered as the one before it lands).
 
 **An entity is a 64-bit token.** `SupersonicEntity` is the entity's stable id
 (`core/EntityIds.hpp`) in bits 0-52 and the scene's generation in bits 53-62; 0 is
@@ -1203,6 +1204,17 @@ a maintained index would go stale without a sound, so a lookup scans and the cal
 token. `events` is the other half: `emit` (queued, legal only from tick code), `count` and `at`
 (the events delivered this tick). See 8b for the rules that make delivery independent of who
 emitted first.
+
+**Pacing time (14.2).** The context's last block, `timeControl`, is three requests on the game's
+`TimeControl` dial and nothing more: `setTimeScale` (held to 1/16 to 16, never 0), `requestHitStop`
+(real seconds) and `requestWorldHold` (a count of ticks the engine pays down). It is write-only on
+purpose. A script runs inside a tick, and a tick has no way to undo a stop - no tick runs while the
+world is stopped, so nothing could resume it, and a hidden replay has no live device to - and a
+read of pacing state inside a tick would let the simulation depend on how fast this machine was
+drawing frames, which a replay does not carry. So there is no `setPaused`, no indefinite hold, no
+getter and no unscaled time on the ABI; those are a layer's, in C++ (8c). And because scripts are
+not run while the world is held, a script cannot count held ticks down or release anything: it asks
+for N and the engine counts. A menu that must run under a pause or a hold is a layer.
 
 **Scope.** Each ABI function says when it acts: *tick* (reads or writes simulation
 state, on the fixed tick), *queued* (recorded now, applied at the tick boundary),
@@ -2679,6 +2691,19 @@ the app owns the one call, once per frame before the tick loop, and that one cal
 game's `loadScene`, a New scene, undo and Stop with no wiring at the sites that cause them.
 No pre-physics hook exists (`OnPreFixedUpdate`): nothing needs one yet.
 
+**Under a pause, a freeze or a hold.** The table above is the frame as it runs at real time. The
+game's `TimeControl` dial (8c) changes how many ticks a frame runs and, for the world hold, which
+parts of a tick run - never the order of what does. A paused frame runs no tick and still calls
+`OnUpdate` with the raw delta, which is why a pause menu is a layer's `OnUpdate`. A held tick runs
+everything except the engine's own physics, sprite flipbooks, scripts and contact tracker: the
+layers' `OnFixedUpdate`, the input recording, the event queue's tick and the interpolation brackets
+all still happen, so a tick-driven menu runs under a hold and can release it, and the checkpoints
+of a recording fall where they always did. The order inside a tick is then: `stepRecording`, the
+dial's `BeginTick` (what the tick runs, and `inTick`), the event queue's `BeginTick`, physics, the
+clock (which counts a held tick and counts it as held), flipbooks, the layers' `OnFixedUpdate`, the
+contact tracker, scripts, the queued commands, the event queue's `EndTick`, interpolation's
+`EndTick`, and the dial's `EndTick`. A hold asked for in tick k takes effect on tick k+1.
+
 **Names, groups and events.** Three things a game needs to say "every enemy" and "the door was
 opened", none of which the engine had a place for (the only identity was `TagComponent`, one
 display string, and the only event source was the per-entity contact list).
@@ -2954,6 +2979,47 @@ each was a separate confusion rather than a missing feature:
   sources, the tick loop hitting its ceiling and the older `kMaxFrameDelta`
   clamp, which is the easier of the two to miss.
 
+**`TimeControl`, a dial that paces the loop and never changes what a tick does.** The game's
+time scale, pause, hit-stop and world hold live in one struct in the registry's context
+(`core/TimeControl.hpp`), and the accumulator they act on is `TickPacer` (`core/TickPacer.hpp`),
+which `Run` drives (`BeginFrame`, `NextTick`, `BeginTick`, `EndTick`, `EndFrame`) and a suite can
+run without the app. The rule everything below serves: **it changes how many ticks run per second
+of real time, never a tick's length, input or order**, so a run reproduces itself tick for tick
+under any pacing and nothing about it is written to a replay. Scale 0.5 is half as many ticks, not
+a stretched step (which would change what physics computes); the frame is drawn between ticks by
+the overstep fraction, which holds still while the world is stopped, so slow motion is smooth and a
+paused frame does not shimmer. A hit-stop is *real* seconds, used up by the wall clock even while
+paused; a stop keeps only the fraction of a tick, exactly (`std::fmod`), so resuming never bursts.
+Above a scale of 1 the per-frame cap is `ceil(5 * scale)` and the ticks past the base five are cut
+off after 25 ms of wall time, so 16x on a heavy scene slows down instead of freezing; that budget
+reads the clock between ticks and never inside one, is off for `--fixed-step`, and is never
+consulted at a scale of 1 or below, where the pacer is the old loop to the bit (held to it by a
+copy of that loop kept in `tests/test_timecontrol.cpp`). The engine's per-frame animation and
+particles advance by the dial's `worldDelta`, so they freeze and slow with the world; audio does
+not follow it.
+
+Three rules are enforced, because each is a way for a pacing request to make a replay fail or hang.
+*A request that changes what ticks do (a hold) is accepted only inside a tick:* a hold asked for from
+`OnUpdate` would make tick content depend on frame timing, and a replay has other frames; inside a
+tick it is a function of tick state, which a replay reproduces. *A stop a tick could never undo is
+refused inside a tick:* `SetPaused(true)` is refused and a scale below 1/16 is raised, because no
+tick runs while stopped and only per-frame code could resume. *A script can only make requests that
+expire by themselves* (section 6, 14.2). What remains is a layer's `OnUpdate` pausing from
+simulation state ("the player died") in a way a hidden replay cannot undo; a `--frames` replay
+stopped that way for 600 frames fails with its own message (8e). A layer branching on
+`Stopped()` or the scale inside `OnFixedUpdate` is the one way left to break a replay, and a read
+cannot be refused, so it is documented and not enforced. Pacing state - scale, pause, hit-stop and
+the published deltas - is deliberately outside the state hash and the snapshots: two valid runs of
+one recording differ in them. The **world hold** is the one piece that is state (it decides what a
+tick does and a later tick reads it), and is folded in only while it is non-zero, so no hash that
+existed before it moved; the clock counts a held tick and counts it again as held (`heldTicks`),
+and a script's elapsed time is read from the world's clock, so an oscillator does not jump when a
+hold ends. Paused discards the input queued meanwhile (a pause menu's keys must not reach the world
+when it closes); a hit-stop and a scale of 0 keep it, so a press made during a freeze is buffered,
+as a fighting game expects. The editor's Step is exactly one tick, at any display rate, through a
+game-level pause; the toolbar names what the dial is doing and has a time-scale slider. A scene load
+resets the dial and keeps `unscaledSeconds`.
+
 What that leaves is §8e: the inputs, which are the last thing a run needs to
 reproduce and the only one that cannot be derived from the scene.
 
@@ -3123,6 +3189,18 @@ The claim that recorded input actually drives state is carried by
 `test_replay`'s last few cases, which run a simulation that reads input and
 check that changing one tick of it moves the world. An end-to-end run is only as
 strong as the scene it is run against.
+
+**Pacing is not in the file, and `--frames` counts frames.** A recording holds what each tick was
+handed, and the game's time dial (8c) changes only how many ticks a frame runs, so a replay supplies
+its own pacing and reproduces a run that slowed, froze and held. It also means `--frames N` draws N
+frames, not N ticks: a run that stops time draws fewer (`TimeStutter` records 105 ticks in 180
+frames), and `--fixed-step` keeps a run reproducible without making frame N tick N once time can
+stop. The one way to stop a hidden replay is per-frame code pausing the game with nothing to resume
+it; a `--replay` run with `--frames` that has been stopped for 600 frames in a row with recorded
+ticks left logs the tick, ends and exits non-zero (`SupersonicApp::ReplayStalled`, read by `main()`
+beside `ReplayDiverged`), where it used to end as "Replay reproduced X of N" with exit status 0.
+A replay without `--frames` is a person's to resume and is never failed.
+`tools/verify-replay-stall.sh` runs it for real through `tests/replay_stall_host.cpp`.
 
 ### 8d. Saving a game's own components
 
