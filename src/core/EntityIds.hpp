@@ -102,7 +102,8 @@ bool AssignExact(entt::registry& registry, entt::entity entity, Id id);
 
 // Takes the next id with no entity to give it to, for a queued spawn that must be able to
 // say what it will be called before it exists. kNone when the registry is not in use or the
-// ids have run out. If the spawn is dropped the id is burned: never reissued.
+// ids have run out. If the spawn is dropped the id is burned: not reissued while the scene
+// stays loaded (a load puts the counter back, see the top of this header).
 Id Reserve(entt::registry& registry);
 
 // The entity's id, or kNone for an entity with none, a stale handle, or a registry that

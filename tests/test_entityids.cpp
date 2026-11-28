@@ -9,12 +9,13 @@
 //
 // What is held here is the allocator and everything that persists it: the Attach switch
 // (a registry is "in use" or it is untouched, byte for byte), the lookup, the counter
-// that never reissues an id, the scene file's Id and NextEntityId keys and how they
-// are refused, the loader's minting rule, the snapshot, undo and Play/Stop round trips
-// that must carry the counter, and a spawn that reserves its id before the entity
-// exists. The hash seeding is test_determinism's, the EntityRef field is
-// test_componentfields', the click keys are test_replay's, and the editor's safety net
-// is test_undo's.
+// that does not reissue an id while the scene stays loaded (a load puts it back), the scene
+// file's Id and NextEntityId keys and how they are refused, the loader's minting rule, the
+// rule for an IdComponent a game put on an entity by hand and the writer that agrees with the
+// loader, the snapshot, undo and Play/Stop round trips that must carry the counter, and a
+// spawn that reserves its id before the entity exists. The hash seeding is test_determinism's,
+// the EntityRef field is test_componentfields', the click keys are test_replay's, and the
+// editor's safety net is test_undo's.
 
 #include "TestHarness.hpp"
 

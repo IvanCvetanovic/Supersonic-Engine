@@ -108,8 +108,12 @@ A, B, C, destroy B, create D: D sits in B's slot), so anything that has to name
 an entity across a save, a rollback or a replay made in another process needs a
 number that belongs to the entity and not to the slot. `IdComponent` carries an
 unsigned 64-bit id, at most 2^53 - 1 so a JSON number holds it exactly, taken
-from a counter in the registry context that is saved with the scene and never
-reissues an id, destroyed entity or not. The feature is **opt-in per registry**:
+from a counter in the registry context that is saved with the scene. While the
+scene stays loaded the counter does not reissue an id, destroyed entity or not;
+a **load puts it back where the file had it**, so undo, Stop and a scene change
+do reissue (undo a creation and the next entity made takes the undone one's
+number), and an id names an entity within one load of one scene plus whatever a
+save carries across. The feature is **opt-in per registry**:
 a registry is "in use" once `EntityIds::Attach` has run on it (`SupersonicApp`
 does that for its own) or a scene file that carries ids is loaded into it. In an
 in-use registry every engine-side creation path (a scene load, a prefab, a queued
@@ -118,9 +122,18 @@ byte for byte: no ids, no new keys in its files, no change to its hash. A scene
 file carries a per-entity `Id` and a header `NextEntityId`; a load refuses an id
 that is zero, fractional, past 2^53 - 1 or repeated before it touches the open
 scene, and mints ids in file order (from the file's counter) for an in-use
-registry's entities that came without one. The id-to-entity map is for lookup
-only and is never iterated to produce output. `SceneGeneration`, also in the
-context, counts successful scene loads and is in no hash and no file.
+registry's entities that came without one. An `IdComponent` a game puts on an
+entity by hand is that entity's id when it is an integer from 1 to 2^53 - 1 that
+no other entity holds (`Attach` indexes the ones already there, `Assign` and
+`AssignAll` the ones added later, and the counter moves past them); a value that
+is no id is replaced by a fresh one, and the writer never writes an `Id` the
+loader would refuse, so a registry cannot save a file its own loader rejects.
+`EditHistory` and `PlayMode::Play` call `AssignAll` before they snapshot, and the
+history's "has the scene changed" comparison leaves the counter's line out, so an
+entity created and destroyed between two checks is not an undo step. The
+id-to-entity map is for lookup only and is never iterated to produce output.
+`SceneGeneration`, also in the context, counts successful scene loads and is in
+no hash and no file.
 
 ### 3c. Edit / Play / Paused
 
@@ -2757,7 +2770,16 @@ save-game, a rollback or a replay made in one process and read in another could
 not agree with the live one. Loaded back into the same registry the slots return,
 which is why Play and Stop were never affected. An entity with a stable id is now
 seeded by it, and the hash of a world restored from its own snapshot equals the
-live one; a registry with no ids (a suite's raw one) hashes as before. A registry
+live one, **provided the live registry already holds the `PhysicsSettings` a scene
+load installs**: the hash folds them in only when the registry's context has them,
+and a load always installs them, so a registry built by hand that never loaded a
+scene has none and differs from its own restored copy by that fold alone
+(`test_determinism` gives its live registry the defaults first, and says so). To
+do, for a game that wants live equal to restored (a save-game is the case): put
+the defaults into a hand-built registry before hashing it
+(`registry.ctx().insert_or_assign<PhysicsSettings>({})`), or load a scene into it
+first, which is what the app's registry has had by the time it has loaded one. A
+registry with no ids (a suite's raw one) hashes as before. A registry
 that mixes the two hashes its id-less entities by index, so for those the defect
 remains: the engine mints ids for the entities it creates in an in-use registry
 and not for a game's own `registry.create()`.

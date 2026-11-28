@@ -71,9 +71,9 @@ size_t writeScene(entt::registry& registry, std::ostream& file) {
          << ",\n  \"Scene\": \"MainScene\",\n";
 
     // The next entity id to be handed out, so a load puts the counter back where it was and
-    // an id is never reissued across a save. Only when the registry is in use and has handed
-    // one out: a registry that has none to account for writes the bytes it always did (apart
-    // from the version number).
+    // the ids of a saved scene are not handed out again once it is loaded. Only when the
+    // registry is in use and has handed one out: a registry that has none to account for
+    // writes the bytes it always did (apart from the version number).
     //
     // An integer, never a float: the stream's precision is for floats, and the last value
     // this can hold - 2^53 - is exact only as an integer.

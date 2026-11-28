@@ -100,7 +100,8 @@ Changed:    An entity can now carry a stable 64-bit id that survives a save, a r
             refers to another entity (8ff00a7); the app's registry in use, the editor numbering what it creates, and the
             history and Play safety net (846aa4b); a UI click recorded by key, replay format 3, `TickInput::clicked` 64-bit
             (6cd1920). Values that move: the hash of every scene the app loads (the engine's `MainScene`, fixed-step,
-            checkpoint 0: 406f7f32fe5928a4 before, 4b4f6070b2b09b25 after), the text a scene saved by the app holds (ids,
+            checkpoint 0: 406f7f32fe5928a4 before, 4b4f6070b2b09b25 after; and the editor's own demo scene, started with
+            no `--scene`, checkpoint 0: 885c00ae4a1b0f3f before, 65d3f5f984e9afec after), the text a scene saved by the app holds (ids,
             version 3), and a replay of an app-loaded scene that clicks a button (version 3). Values that do not move:
             `kCanonical` and the recorded trails of `test_determinism`, the hash of any registry that is not in use, the text
             such a registry writes (apart from the version number), and a recording with no id-keyed click (still version 2).
@@ -147,8 +148,9 @@ Changed:    A click in a recording named its button by EnTT index, which is a sl
             Compile: `Input::TickInput::clicked` is `std::vector<uint64_t>` (was `uint32_t`); `UIInput::ClicksThisTick`
             returns `std::vector<uint64_t>`; `UIInput::BeginReplayedTickClicks` takes `const std::vector<uint64_t>&`; new
             `UIInput::ClickKeyOf` and `UIInput::kIndexKeyFlag`.
-            Behaviour: a replay of a session recorded in this app (the commit above puts the app's registry in use) is a
-            version 3 file as soon as a numbered button is clicked, so it cannot be read by a build before this one.
+            Behaviour: a replay of a session recorded in this app (the 846aa4b entry, directly below this one, puts the
+            app's registry in use) is a version 3 file as soon as a numbered button is clicked, so it cannot be read by
+            a build before this one.
 Affects:    Penumbra (pin 1a05128): no use found. `InputRecording`, `TickInput`, `ClicksThisTick`,
             `BeginReplayedTickClicks` and `UIInput::` are named in no file of `game/`, `tests/` or `CMakeLists.txt`.
             Magic Portals (pin 1fc77be): `InputRecording`, `ClicksThisTick`, `BeginReplayedTickClicks` and `UIInput::` are
@@ -162,7 +164,7 @@ Affects:    Penumbra (pin 1a05128): no use found. `InputRecording`, `TickInput`,
             recording itself.
 To do:      Nothing for either game beyond building; Magic Portals' 10 files are the ones to watch at the first build. A
             game that keeps recordings: a version 2 file still reads; re-record any made in the app, since their hashes
-            moved in the entry below this one.
+            moved in 846aa4b, the entry below this one.
 Fallout:    Engine: `test_replay` (the version-1 hand-written file's click is now the index key 2^62 + 4 where it read 4;
             two new cases: a click recorded in a churned registry replays on the same button in a fresh one, and the
             format 3 boundaries), `test_uiinput` (two new cases). Neither game's suites are expected to move.
@@ -186,15 +188,18 @@ Changed:    `SupersonicApp` calls `EntityIds::Attach` on its registry, so the ed
             in-use registry. With no id handed out yet that changes no hash and no file; the first scene the app loads
             (the editor, `--scene`, a game's startup scene, a script's `loadScene`, Stop and undo) gives each entity an id
             in file order if the file has none, so the saved text now carries `"Id"` keys and a `"NextEntityId"`, and
-            `StateHash` seeds those entities by id and folds the counter (the entry below). Hash values of every scene the
+            `StateHash` seeds those entities by id and folds the counter (the 5f9e593 entry, two entries below). Hash values of every scene the
             app loads move once, and a recording made before this commit is void against it. The values for the engine's
             own `assets/scenes/MainScene.scene`, `--frames 180 --fixed-step --hidden`, GCC 13.3 on lavapipe, checkpoints
             0, 60, 120, 180 of a fresh recording:
                 before  406f7f32fe5928a4  34036de0540bcb20  3a5ec923493b0ed8  221931bf1fae63a7
                 after   4b4f6070b2b09b25  d6a63d7ced40b341  a2a03d74d31e2069  146038be260a03e0
-            (the scene is unchanged, still version 2 on disk; the load numbers it.) Editor: every entity it creates (the 13
-            Create menu items, Create Child, Duplicate, a prefab dragged in) gets a fresh id in an in-use registry; the demo
-            scene is numbered when it is built; the Inspector shows `ID n` under the tag; and `EditHistory::capture` and
+            (the scene is unchanged, still version 2 on disk; the load numbers it.) The editor's own demo scene, the one
+            it builds when it is started with no `--scene` (`--hidden --frames 30 --fixed-step --record`, same machine),
+            moves as well, because `initECS` now numbers it with `AssignAll`: checkpoint 0 885c00ae4a1b0f3f before,
+            65d3f5f984e9afec after. Editor: every entity it creates (the 16 Create menu items, which reach 11
+            `AssignIfInUse` sites, the 2 Create Child items, Duplicate, a prefab dragged in) gets a fresh id in an in-use
+            registry; the demo scene is numbered when it is built; the Inspector shows `ID n` under the tag; and `EditHistory::capture` and
             `PlayMode::Play` number any entity that has none before they snapshot, so an entity a future editor feature
             makes with a bare `create()` cannot make Stop or Undo look like an edit nobody made. A registry that mixes
             id-bearing and id-less entities hashes the id-less ones by index: the engine does not mint for a game's own
@@ -265,8 +270,13 @@ Changed:    `StateHash::Compute` seeds an entity that has an id (an `IdComponent
             seed, so its value for an entity with no id is unchanged. Why: an index is a slot and slots are reused, so
             the same world held by a registry that churned and one that did not (A, B, C, destroy B, create D: live
             indices A0 C2 D1, the same world read into a fresh registry A0 C1 D2) hashed differently. With ids a world
-            restored from its own snapshot hashes like the live one. An entity with no id, and a registry that is not in
-            use or has handed out no id, hashes byte for byte as before: `kCanonical` (9336017844395371136), the recorded
+            restored from its own snapshot hashes like the live one, PROVIDED the live registry already holds the
+            `PhysicsSettings` a scene load installs: the hash folds the settings in only when the registry's context has
+            them, a load always installs them, and a registry built by hand that never loaded a scene has none, so it
+            differs from its own restored copy by that fold alone (measured: with no settings on the live registry the
+            two hashes were 2530413978893187086 and 912080616527429447, equal once the live one had the defaults; the
+            engine's own test gives its live registry the defaults first). An entity with no id, and a registry that
+            is not in use or has handed out no id, hashes byte for byte as before: `kCanonical` (9336017844395371136), the recorded
             trails, the 659507729677990463 of the engine's own test scene at tick 0, and the two churn-world values
             (18159749333208168103 live, 14409948574961410087 read into a fresh registry) were all produced by the
             engine before this commit and are unchanged by it.
@@ -277,14 +287,21 @@ Affects:    Penumbra (pin 1a05128) and Magic Portals (pin 1fc77be): `StateHash` 
             every entity with a bare `registry.create()`, which gets no id. So no value of theirs moves.
 To do:      Nothing. A game that does hash a registry and wants the churn defect closed gives the entities it creates by
             hand an id with `EntityIds::Assign` when it makes them; a registry that mixes id-bearing and id-less entities
-            still hashes the id-less ones by index.
-Fallout:    None expected for either game. Engine: `test_determinism` gains four cases and no existing pin moved.
+            still hashes the id-less ones by index. A game that wants a save-game's live world to hash like its restored
+            copy also has to make the live registry hold the settings a load installs: put the defaults into a
+            hand-built registry before hashing it (`registry.ctx().insert_or_assign<PhysicsSettings>({})`), or load a
+            scene into it first. Without that the two differ by the settings fold, ids or no ids.
+Fallout:    None expected for either game. Engine: `test_determinism` gains four cases and no existing pin moved; the fix
+            pass added one pinned value, 912080616527429447 (the id-seeded hash of the cases' own world, captured on
+            GCC 13.3: a value that did not exist before, so nothing moved, and the one MSVC run is what checks it).
 Migrator:   none
 Switch:     An entity with no `IdComponent` keeps the index seed, so a game that never calls `EntityIds::Attach` or
             `Assign`, and loads no scene that carries ids, hashes as before.
-Verified:   Cloud (GCC 13.3, Release, WERROR): `test_determinism` passes (184 checks) with `kCanonical` and the trails
-            unchanged; before the change four of the new cases failed (the live and the restored world hashed
-            differently, and the counter and the id seed changed nothing). Games' suites: not run.
+Verified:   Cloud (GCC 13.3, Release, WERROR): `test_determinism` passes (184 checks at this commit, 186 with the fix
+            pass's two pin checks) with `kCanonical` and the trails unchanged; before the change four checks in three
+            of the new cases failed (the live and the restored world hashed differently, the counter changed nothing,
+            and the extended coverage's id seed was the index's, two checks). Changing one bit of the domain constant, or
+            folding the id as 4 bytes, fails exactly the two pin checks. Games' suites: not run.
 
 ### Scenes can carry stable entity ids: scene format 3, and AssetVersion is split in three    9b379ed    28 November 2026
 Level:      Data, Compile
@@ -315,7 +332,8 @@ Changed:    A scene file may carry a per-entity `"Id"` (an integer from 1 to 2^5
             New: `IdComponent`, `EntityIds::*`, `SceneGeneration` (a counter in the registry context bumped by every
             successful scene load, in no hash and no file), `PrefabSerializer::InstantiatePrefab`'s optional fourth
             parameter `reservedId`, and `ScriptEngine::PendingCommands::Spawn::reservedId`. Nothing calls `Attach` yet in
-            the app (a later X2 commit does), so a build at this commit changes no running program.
+            the app (a later X2 commit does), so a build at this commit changes no running program's hash or load
+            behaviour; a scene saved by it says Version 3, which a build before it refuses.
 Affects:    Penumbra (pin 1a05128) and Magic Portals (pin 1fc77be): no use found. Searched in `game/`, `tests/` and
             `CMakeLists.txt` of both clones: AssetVersion, kCurrent, IdComponent, EntityRef, EntityIds, SceneGeneration,
             StateHash, InputRecording, SceneSerializer, PrefabSerializer, InstantiatePrefab, PendingCommands,
