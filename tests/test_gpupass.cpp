@@ -924,6 +924,10 @@ void testLight2dShadowStripsAgreeWithShadowKeep(FrameHarness& h) {
         CHECK_MSG(!nearByte(picture.At(probe.x, probe.y, 0), refused.x, 2.0f),
                   name + ": and is not the other answer, " + describeColor(refused));
     }
+
+    // The next case must not inherit the mask: it is a context entry, which a registry clear leaves.
+    h.ResetScene();
+    CHECK_MSG(h.Registry().ctx().find<Light2DShadowMask>() == nullptr, "a reset scene has no shadow mask left over");
 }
 
 void testWritePngAndReadRgbaAgree(FrameHarness& h, DeviceFixture& f) {

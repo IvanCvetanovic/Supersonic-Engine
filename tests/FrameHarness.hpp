@@ -45,6 +45,7 @@
 #include "GpuHarness.hpp"
 
 #include "core/Components.hpp"
+#include "core/Light2D.hpp"
 #include "core/RenderSettings.hpp"
 #include "core/RenderSystem.hpp"
 #include "core/ScreenOverlay.hpp"
@@ -163,11 +164,15 @@ public:
     }
 
     // An empty scene again: no entities, and the context entries the renderer reads put
-    // back as a fresh scene has them. The renderer, the target and every pipeline stay.
+    // back as a fresh scene has them (the scene's look, and the runtime-only 2D light state
+    // a case may have set). The renderer, the target and every pipeline stay.
     void ResetScene() {
         m_fixture.device->GetDevice().waitIdle();
         m_registry.clear();
         m_registry.ctx().erase<RenderSettings>();
+        m_registry.ctx().erase<Light2DShadowMask>();
+        m_registry.ctx().erase<Light2DEye>();
+        m_registry.ctx().erase<Light2DAlphaTest>();
         m_overlay.Clear();
         m_shapes.Clear();
         publishContext();
