@@ -16,9 +16,11 @@
 #include "core/PerfOverlay.hpp"
 #include "core/Profiler.hpp"
 #include "core/RenderScaleControl.hpp"
+#include "core/FramePacer.hpp"
 #include "core/GameRuntime.hpp"
 #include "core/Input.hpp"
 #include "core/Log.hpp"
+#include "core/PresentChoice.hpp"
 #include "core/WindowControl.hpp"
 #include "renderer/DeviceChoice.hpp"
 #include "renderer/SceneLimits.hpp"
@@ -3532,6 +3534,319 @@ static void testTheEnginesOwnBuildNamesNoRoot() {
     CHECK(!HoldsEngineAssets(fs::path{}));
 }
 
+// ---- S9: the present mode a game chooses, and the frame limiter -------------------------------------------------------------
+//
+// Pure decisions, held without a device (core/PresentChoice.hpp, core/FramePacer.hpp). The swapchain that acts on the first
+// and the sleep that acts on the second are a window's and a clock's, and are run by the scripted checks and the laptops.
+
+static bool offers(const std::vector<PresentMode>& list, PresentMode mode) {
+    return std::find(list.begin(), list.end(), mode) != list.end();
+}
+
+static void testChoosePresentModeKeepsAutoExactlyAsItWas() {
+    // VulkanSwapchain.cpp's chooseSwapPresentMode as it was before S9, copied: Mailbox if the surface lists it, else FIFO,
+    // which the spec guarantees. Auto is "today", for every surface a driver could report.
+    const auto oldRule = [](const std::vector<PresentMode>& offered) {
+        for (const PresentMode mode : offered) {
+            if (mode == PresentMode::Mailbox) return PresentMode::Mailbox;
+        }
+        return PresentMode::Fifo;
+    };
+
+    const PresentMode optional[3] = {PresentMode::Immediate, PresentMode::Mailbox, PresentMode::FifoRelaxed};
+    for (int subset = 0; subset < 8; ++subset) {
+        std::vector<PresentMode> offered = {PresentMode::Fifo};
+        for (int bit = 0; bit < 3; ++bit) {
+            if ((subset & (1 << bit)) != 0) offered.push_back(optional[bit]);
+        }
+        // Both orders: a driver lists the modes in whatever order it likes.
+        std::vector<PresentMode> reversed(offered.rbegin(), offered.rend());
+        const std::string where = "subset " + std::to_string(subset);
+
+        for (const std::vector<PresentMode>* list : {&offered, &reversed}) {
+            const PresentChoice autoChoice = ChoosePresentMode(PresentPreference::Auto, *list);
+            CHECK_MSG(autoChoice.mode == oldRule(*list), "Auto is the old rule, " + where);
+            CHECK_MSG(autoChoice.asked, "Auto is never a fallback: its own rule is Mailbox else FIFO, " + where);
+
+            const PresentChoice vsync = ChoosePresentMode(PresentPreference::Vsync, *list);
+            CHECK_MSG(vsync.mode == PresentMode::Fifo && vsync.asked, "Vsync is FIFO, which every surface lists, " + where);
+
+            const PresentChoice adaptive = ChoosePresentMode(PresentPreference::Adaptive, *list);
+            const bool relaxed = offers(*list, PresentMode::FifoRelaxed);
+            CHECK_MSG(adaptive.mode == (relaxed ? PresentMode::FifoRelaxed : PresentMode::Fifo),
+                      "Adaptive is FIFO-relaxed else FIFO, " + where);
+            CHECK_MSG(adaptive.asked == relaxed, "Adaptive fell back exactly when FIFO-relaxed is missing, " + where);
+
+            const PresentChoice uncapped = ChoosePresentMode(PresentPreference::Uncapped, *list);
+            const PresentMode wantUncapped = offers(*list, PresentMode::Immediate)   ? PresentMode::Immediate
+                                             : offers(*list, PresentMode::Mailbox) ? PresentMode::Mailbox
+                                                                                   : PresentMode::Fifo;
+            CHECK_MSG(uncapped.mode == wantUncapped, "Uncapped is Immediate, then Mailbox, then FIFO, " + where);
+            CHECK_MSG(uncapped.asked == offers(*list, PresentMode::Immediate),
+                      "Uncapped fell back exactly when Immediate is missing, " + where);
+        }
+    }
+
+    // An empty list is a driver that listed nothing, which the specification forbids: FIFO is what it guarantees.
+    const std::vector<PresentMode> none;
+    CHECK(ChoosePresentMode(PresentPreference::Auto, none).mode == PresentMode::Fifo);
+    CHECK(ChoosePresentMode(PresentPreference::Vsync, none).mode == PresentMode::Fifo);
+    CHECK(ChoosePresentMode(PresentPreference::Adaptive, none).mode == PresentMode::Fifo);
+    CHECK(ChoosePresentMode(PresentPreference::Uncapped, none).mode == PresentMode::Fifo);
+    CHECK_MSG(ChoosePresentMode(PresentPreference::Auto, none).asked && ChoosePresentMode(PresentPreference::Vsync, none).asked,
+              "and the two preferences that are FIFO ask for nothing else");
+    CHECK_MSG(!ChoosePresentMode(PresentPreference::Adaptive, none).asked && !ChoosePresentMode(PresentPreference::Uncapped, none).asked,
+              "while the other two fell back");
+
+    // The spelling is vk::to_string's: SupersonicApp compares the swapchain's name with "Fifo" and "FifoRelaxed" to decide whether
+    // the display paces the loop, so a rename here would silently turn the controller's paced-loop rule off.
+    CHECK(std::string(PresentModeName(PresentMode::Immediate)) == "Immediate");
+    CHECK(std::string(PresentModeName(PresentMode::Mailbox)) == "Mailbox");
+    CHECK(std::string(PresentModeName(PresentMode::Fifo)) == "Fifo");
+    CHECK(std::string(PresentModeName(PresentMode::FifoRelaxed)) == "FifoRelaxed");
+
+    // The flag's words, both ways.
+    const std::pair<const char*, PresentPreference> words[] = {{"auto", PresentPreference::Auto},
+                                                                {"vsync", PresentPreference::Vsync},
+                                                                {"adaptive", PresentPreference::Adaptive},
+                                                                {"uncapped", PresentPreference::Uncapped}};
+    for (const auto& [word, preference] : words) {
+        PresentPreference parsed = PresentPreference::Auto;
+        CHECK_MSG(ParsePresentPreference(word, parsed) && parsed == preference, std::string("parses ") + word);
+        CHECK_MSG(std::string(PresentPreferenceName(preference)) == word, std::string("names ") + word);
+    }
+    PresentPreference untouched = PresentPreference::Vsync;
+    CHECK_MSG(!ParsePresentPreference("Vsync", untouched) && !ParsePresentPreference("", untouched) &&
+                  !ParsePresentPreference("mailbox", untouched) && untouched == PresentPreference::Vsync,
+              "an unknown or differently spelled word is refused and leaves the answer alone");
+}
+
+static void testAPresentRequestRebuildsOnlyWhenThePreferenceChanges() {
+    // THE FAULT THIS HOLDS OUT: a setter that rebuilt the swapchain on every call. DrawFrame returns without drawing in the frame
+    // it rebuilds in, and both live games call WindowControl setters every frame in places, so a game re-asking each frame would
+    // see a frozen picture. PresentSwitch is the state that makes a request equal to what is in force cost nothing; the frame
+    // loop below is what the renderer does with it: build when something is owed, and say so.
+    const auto frames = [](PresentSwitch& state, PresentPreference ask, int count) {
+        int builds = 0;
+        for (int frame = 0; frame < count; ++frame) {
+            state.Request(ask);
+            if (state.Owed()) {
+                ++builds;
+                state.Built();
+            }
+        }
+        return builds;
+    };
+
+    PresentSwitch inForce(PresentPreference::Auto);
+    CHECK_MSG(!inForce.Owed() && inForce.Wanted() == PresentPreference::Auto, "a swapchain built as asked owes nothing");
+    CHECK_EQ(frames(inForce, PresentPreference::Auto, 600), 0);
+
+    CHECK_EQ(frames(inForce, PresentPreference::Vsync, 600), 1);
+    CHECK_MSG(inForce.Wanted() == PresentPreference::Vsync && !inForce.Owed(), "600 identical requests for another mode: one build");
+    CHECK_EQ(frames(inForce, PresentPreference::Vsync, 600), 0);
+
+    // Asked for and not yet built: owed, and then not.
+    PresentSwitch pending(PresentPreference::Auto);
+    pending.Request(PresentPreference::Uncapped);
+    CHECK_MSG(pending.Owed() && pending.Wanted() == PresentPreference::Uncapped, "a different request is owed until a build");
+    pending.Request(PresentPreference::Uncapped);
+    CHECK_MSG(pending.Owed(), "and asking again does not owe it twice");
+    pending.Built();
+    CHECK_MSG(!pending.Owed(), "Built() pays it");
+
+    // A then B then A before the build: back where it was, nothing to do.
+    PresentSwitch flicker(PresentPreference::Vsync);
+    flicker.Request(PresentPreference::Uncapped);
+    flicker.Request(PresentPreference::Adaptive);
+    flicker.Request(PresentPreference::Vsync);
+    CHECK_MSG(!flicker.Owed(), "A, B, A between two builds owes none");
+
+    // Two preferences are two requests even where the surface answers the same mode for both: Auto to Vsync on a surface that offers
+    // only FIFO is still a rebuild, which is what keeps lavapipe (a software surface that offers little) exercising one.
+    const std::vector<PresentMode> fifoOnly = {PresentMode::Fifo};
+    CHECK(ChoosePresentMode(PresentPreference::Auto, fifoOnly).mode == ChoosePresentMode(PresentPreference::Vsync, fifoOnly).mode);
+    PresentSwitch lavapipe(PresentPreference::Auto);
+    lavapipe.Request(PresentPreference::Vsync);
+    CHECK_MSG(lavapipe.Owed(), "Auto to Vsync is owed even when both are FIFO");
+
+    // The control for the frame loop above: a setter that rebuilt on every call is what it would report as 600.
+    int everyCall = 0;
+    for (int frame = 0; frame < 600; ++frame) ++everyCall;
+    CHECK_MSG(frames(inForce, PresentPreference::Vsync, 600) < everyCall, "the loop can tell a rebuild per call from a rebuild per change");
+}
+
+static bool nearlyD(double a, double b, double epsilon = 1e-9) { return std::fabs(a - b) <= epsilon; }
+
+static void testTheFramePacerNeverRunsAheadOfItsLimitAndDoesNotBurst() {
+    constexpr double kInterval = 1.0 / 60.0;
+
+    // 600 frames of seeded work from 0 to 0.9 of the interval, with an ideal sleeper: the waits the pacer asks for are the waits
+    // taken, to the bit. The last frame ends no earlier than 599 intervals after the first (the limit holds) and no later than
+    // one interval past that (no drift, however the work varied).
+    FramePacer pacer;
+    pacer.SetLimit(60);
+    double now = 1000.0;
+    pacer.Reset(now);
+    std::uint64_t seed = 0x9E3779B97F4A7C15ull;
+    const auto unit = [&seed] {
+        seed = seed * 6364136223846793005ull + 1442695040888963407ull;
+        return static_cast<double>(seed >> 11) / 9007199254740992.0;
+    };
+    double first = 0.0;
+    double longest = 0.0;
+    bool everyWaitInRange = true;
+    for (int frame = 0; frame < 600; ++frame) {
+        now += unit() * 0.9 * kInterval;   // the frame's work
+        const double wait = pacer.SecondsToWait(now);
+        if (frame == 0) {
+            CHECK_MSG(wait == 0.0, "the first call waits for nothing: there is no frame before it to space it from");
+            first = now;
+        }
+        if (!(wait >= 0.0 && wait <= kInterval + 1e-12)) everyWaitInRange = false;
+        longest = std::max(longest, wait);
+        now += wait;
+        pacer.NoteSlept(wait);
+    }
+    CHECK_MSG(everyWaitInRange, "every wait lies between 0 and one interval");
+    CHECK_MSG(longest > 0.1 * kInterval, "and the waits were real (a pacer that never waited would pass the line above)");
+    const double span = now - first;
+    CHECK_MSG(span >= 599.0 * kInterval - 1e-9, "600 frames take at least 599 intervals: " + std::to_string(span));
+    CHECK_MSG(span - 599.0 * kInterval < kInterval, "and do not drift past it by an interval: " + std::to_string(span - 599.0 * kInterval));
+
+    // A hitch of five intervals, then ordinary frames of a fifth of an interval. The late frame is not waited for and does not
+    // owe the intervals it lost: a pacer that kept its old schedule would then run the next four frames back to back (waits of
+    // 0, a burst of speed that is no limit at all), where this one spaces them from the frame that ran late.
+    FramePacer burst;
+    burst.SetLimit(60);
+    double t = 50.0;
+    burst.Reset(t);
+    for (int frame = 0; frame < 20; ++frame) {
+        t += 0.2 * kInterval;
+        const double wait = burst.SecondsToWait(t);
+        t += wait;
+        burst.NoteSlept(wait);
+    }
+    t += 5.0 * kInterval;
+    CHECK_MSG(burst.SecondsToWait(t) == 0.0, "a frame five intervals long is not waited for");
+    burst.NoteSlept(0.0);
+    for (int frame = 0; frame < 10; ++frame) {
+        t += 0.2 * kInterval;
+        const double wait = burst.SecondsToWait(t);
+        CHECK_MSG(nearlyD(wait, 0.8 * kInterval, 1e-9),
+                  "after the hitch each frame is still spaced a full interval: waited " + std::to_string(wait));
+        t += wait;
+        burst.NoteSlept(wait);
+    }
+
+    // Off is off: no wait, whatever the frames do, and no schedule is kept.
+    FramePacer off;
+    double u = 7.0;
+    off.Reset(u);
+    for (int frame = 0; frame < 50; ++frame) {
+        u += 0.001 * frame;
+        CHECK_MSG(off.SecondsToWait(u) == 0.0, "a limit of 0 never waits");
+    }
+    off.SetLimit(60);
+    CHECK_MSG(off.SecondsToWait(u) == 0.0, "turned on, the first call waits for nothing");
+    CHECK_MSG(off.SecondsToWait(u + 0.001) > 0.0, "and the next one is spaced from it");
+    off.SetLimit(30);
+    CHECK_MSG(off.SecondsToWait(u + 5.0) == 0.0, "a new limit starts a new schedule: its first call waits for nothing");
+    CHECK_MSG(nearlyD(off.SecondsToWait(u + 5.0 + 0.010), 1.0 / 30.0 - 0.010, 1e-9), "and spaces the next at the new interval");
+
+    // The range a limit may take, and what the pacer does with one it was not meant to be given.
+    CHECK(FramePacer::IsValidLimit(0) && FramePacer::IsValidLimit(15) && FramePacer::IsValidLimit(1000));
+    CHECK(!FramePacer::IsValidLimit(1) && !FramePacer::IsValidLimit(14) && !FramePacer::IsValidLimit(1001));
+    CHECK_EQ(kMinFrameLimit, 15u);
+    CHECK_EQ(kMaxFrameLimit, 1000u);
+    FramePacer odd;
+    odd.SetLimit(14);
+    CHECK_MSG(odd.Limit() == 0, "a limit outside the range is no limit (the setters refuse it with a message before it gets here)");
+    odd.SetLimit(1001);
+    CHECK(odd.Limit() == 0);
+    odd.SetLimit(144);
+    CHECK_MSG(odd.Limit() == 144 && nearlyD(odd.Interval(), 1.0 / 144.0), "a valid one is kept and its interval is 1/limit");
+
+    // GUARD: how early to stop sleeping and start spinning, from what sleeping was measured to overshoot.
+    const std::vector<double> sixTenths(8, 0.0006);
+    const double guardFast = FramePacer::GuardSeconds(sixTenths);
+    CHECK_MSG(nearlyD(guardFast, 0.00095, 1e-9), "1.25 x the median overshoot + 0.2 ms: " + std::to_string(guardFast));
+    CHECK_MSG(!FramePacer::SpinOnly(guardFast, kInterval), "a sleep that overshoots by 0.6 ms is worth trusting at 60 Hz");
+
+    const std::vector<double> stockWindows(8, 0.015);
+    const double guardSlow = FramePacer::GuardSeconds(stockWindows);
+    CHECK_MSG(guardSlow > kInterval, "a 15 ms overshoot (the stock Windows tick) is not capped at a few ms: " + std::to_string(guardSlow));
+    CHECK_MSG(FramePacer::SpinOnly(guardSlow, kInterval), "so the whole wait is a spin");
+
+    CHECK_MSG(nearlyD(FramePacer::GuardSeconds({}), 0.0003), "never below 0.3 ms, with nothing measured");
+    CHECK_MSG(nearlyD(FramePacer::GuardSeconds(std::vector<double>(8, 0.0)), 0.0003), "nor with a clock that overshot nothing");
+    CHECK_MSG(nearlyD(FramePacer::GuardSeconds(std::vector<double>(8, -0.001)), 0.0003), "a negative reading is noise, not a negative guard");
+    std::vector<double> oneOutlier(7, 0.0005);
+    oneOutlier.push_back(0.050);
+    CHECK_MSG(nearlyD(FramePacer::GuardSeconds(oneOutlier), 1.25 * 0.0005 + 0.0002, 1e-9),
+              "the median, not the mean: one bad sleep does not turn spinning on");
+    CHECK_MSG(FramePacer::SpinOnly(FramePacer::GuardSeconds(sixTenths), 1.0 / 1000.0),
+              "at 1000 Hz the same 0.6 ms overshoot is most of the interval: spin");
+    CHECK_MSG(FramePacer::SpinOnly(0.9 * kInterval, kInterval) && !FramePacer::SpinOnly(0.89 * kInterval, kInterval),
+              "the line is 0.9 of the interval");
+
+    // WHAT PART OF A WAIT IS SLEPT: all of it but the guard, and none where the guard is the whole wait or sleeping is not trusted.
+    CHECK(nearlyD(FramePacer::SleepSeconds(0.010, 0.001, false), 0.009));
+    CHECK(FramePacer::SleepSeconds(0.0005, 0.001, false) == 0.0);
+    CHECK(FramePacer::SleepSeconds(0.010, 0.001, true) == 0.0);
+    CHECK(FramePacer::SleepSeconds(0.0, 0.001, false) == 0.0);
+}
+
+static void testALimitedLoopIsNotMistakenForASlowOneByTheResolutionController() {
+    // A player's 30 fps cap makes every iteration 33 ms long, almost all of it the limiter's sleep. rawDelta (the iteration that
+    // ended) includes that sleep, and DynamicResolution reads a 33 ms frame as a GPU that cannot hold 58: it would shrink the
+    // picture of a game that had room to spare. The pacer takes its own sleep off before the controller sees the frame.
+    DynamicResolutionConfig config;
+    config.enabled = true;
+    config.startScale = 1.0f;   // the ceiling, so the only way the scale can move is down
+    constexpr double kWork = 0.0023;
+
+    const auto run = [&](bool subtract) {
+        DynamicResolution controller(config);
+        FramePacer pacer;
+        pacer.SetLimit(30);
+        double now = 10.0;
+        pacer.Reset(now);
+        int resizes = 0;
+        for (int frame = 0; frame < 1000; ++frame) {
+            // The end of an iteration: its work, then the limiter's sleep, which the pacer is told of.
+            now += kWork;
+            const double wait = pacer.SecondsToWait(now);
+            now += wait;
+            pacer.NoteSlept(wait);
+            // The top of the next one, where the loop measures the iteration that just ended: ALL of it, the sleep included. The
+            // test works that out itself from what it slept and never reads it back from the pacer, which would let a pacer that
+            // forgot its sleeps pass by being asked about nothing.
+            const double rawDelta = kWork + wait;
+            const double seen = subtract ? pacer.WorkSeconds(rawDelta) : rawDelta;
+            if (controller.ObserveFrame(static_cast<float>(seen), 0.0f)) ++resizes;
+        }
+        return std::make_pair(controller.Scale(), resizes);
+    };
+
+    const auto limited = run(true);
+    CHECK_MSG(limited.first == 1.0f && limited.second == 0, "with the sleep taken off the picture does not move: scale " + std::to_string(limited.first));
+    const auto fooled = run(false);
+    CHECK_MSG(fooled.first < 1.0f && fooled.second > 0, "fed rawDelta as it was the controller shrinks the picture (the control that proves the test can see the fault): scale " +
+                                                         std::to_string(fooled.first));
+
+    // The subtraction itself.
+    FramePacer pacer;
+    CHECK_MSG(nearlyD(pacer.WorkSeconds(0.030), 0.030), "before any sleep there is nothing to take off");
+    pacer.NoteSlept(0.031);
+    CHECK_MSG(nearlyD(pacer.WorkSeconds(0.0333), 0.0023, 1e-9), "33.3 ms of which 31 slept is 2.3 ms of work");
+    CHECK_MSG(pacer.WorkSeconds(0.010) == 0.0, "never negative: a sleep that overran the iteration it was measured in is no work");
+    pacer.NoteSlept(0.0);
+    CHECK_MSG(nearlyD(pacer.WorkSeconds(0.020), 0.020), "an iteration that did not sleep takes nothing off the next");
+    pacer.NoteSlept(-1.0);
+    CHECK_MSG(nearlyD(pacer.WorkSeconds(0.020), 0.020), "and a negative reading of a clock is not a sleep");
+}
+
 static void runTests() {
     testRoundTrip();
     testTitleWithQuotesSurvives();
@@ -3634,6 +3949,10 @@ static void runTests() {
     testTheOverlayPlacementIsThePictureByDefaultAndNeverInTheManifestsText();
     testTheFileLogCarriesElapsedTimeOnlyWhenAsked();
     testHidingTheCursorIsTheSameRequestInputArbitrates();
+    testChoosePresentModeKeepsAutoExactlyAsItWas();
+    testAPresentRequestRebuildsOnlyWhenThePreferenceChanges();
+    testTheFramePacerNeverRunsAheadOfItsLimitAndDoesNotBurst();
+    testALimitedLoopIsNotMistakenForASlowOneByTheResolutionController();
     testTheModesAMenuListsAreTheTrueColourOnesOnceEach();
     testAWindowGoesFullscreenOnTheMonitorHoldingMostOfIt();
 
