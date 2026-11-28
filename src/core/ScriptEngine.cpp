@@ -2,6 +2,7 @@
 #include "core/EntityLookup.hpp"
 #include "core/EventQueue.hpp"
 #include "core/SimulationClock.hpp"
+#include "core/TimeControl.hpp"
 #include "core/TransformSystem.hpp"
 #include "core/PrefabSerializer.hpp"
 #include "core/ContactTracker.hpp"
@@ -837,6 +838,38 @@ int scriptEventAt(void* opaque, int index, SupersonicEvent* out) {
     return 1;
 }
 
+// ---- The time block, appended in 14.2 ----------------------------------------------------------
+//
+// Three REQUESTS on the game's pacing dial, each of which expires by itself, and the rules a script is
+// held to are applied here as well as in the dial: the dial's own rules key off whether a tick is running,
+// and a script's do not depend on that. A script can slow time but never stop it, freeze it for a moment
+// and hold the engine's systems for a counted number of ticks; it cannot pause, cannot hold without end
+// and cannot read any of it back (see ScriptPluginApi.h, SupersonicScriptTime, for why).
+
+void scriptSetTimeScale(void* opaque, float scale) {
+    auto* registry = static_cast<entt::registry*>(opaque);
+    if (!registry) return;
+    // The dial itself ignores a NaN and a negative number and holds the top at 16. What a script adds is the
+    // FLOOR: zero is a request to stop, and a stop nothing in a tick could undo is what this block exists not
+    // to make, so it lands on the slowest a tick may ask for. The dial applies the same floor to a request
+    // made inside a tick, but a driver that runs scripts without marking one must not be able to stop time
+    // through here, so the rule is stated at the door as well.
+    const float floored = (scale >= 0.0f && scale < TimeControl::kMinTickScale) ? TimeControl::kMinTickScale : scale;
+    TimeControl::Get(*registry).SetScale(floored);
+}
+
+void scriptRequestHitStop(void* opaque, float seconds) {
+    auto* registry = static_cast<entt::registry*>(opaque);
+    if (!registry) return;
+    TimeControl::Get(*registry).RequestHitStop(seconds);
+}
+
+void scriptRequestWorldHold(void* opaque, int ticks) {
+    auto* registry = static_cast<entt::registry*>(opaque);
+    if (!registry || ticks <= 0) return;
+    TimeControl::Get(*registry).RequestWorldHold(static_cast<uint32_t>(ticks));
+}
+
 } // namespace
 
 extern "C" void builtinRotator(SupersonicScriptContext* ctx) {
@@ -903,6 +936,7 @@ ScriptEngine::Blocks ScriptEngine::MakeBlocks(entt::registry& registry) {
                                scriptRemoveFromGroup},
         SupersonicScriptEvents{&registry, scriptEventNameId, scriptEventEmit, scriptEventCount,
                                scriptEventAt},
+        SupersonicScriptTime{&registry, scriptSetTimeScale, scriptRequestHitStop, scriptRequestWorldHold},
     };
 }
 
@@ -1076,6 +1110,7 @@ void ScriptEngine::Update(entt::registry& registry, float deltaTime) {
         ctx.log = &blocks.log;
         ctx.lookup = &blocks.lookup;
         ctx.events = &blocks.events;
+        ctx.timeControl = &blocks.timeControl;
         // A transform-less entity is handed an identity one, so a script that
         // only touches the UI does not have to care.
         if (transform) {

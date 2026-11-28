@@ -92,6 +92,65 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### Script ABI 14.2: the time block, and a stalled replay now fails (S7, steps 7 to 9)    S7-HASH-4    28 November 2026
+Level:      Compile (additive: the script ABI's minor goes from 1 to 2 and the context gains a pointer), Behaviour (a `--frames` replay that a
+            per-frame pause has stopped now exits non-zero), Build (`tests/replay_stall_host`, a test-only executable, and
+            `tools/verify-replay-stall.sh`)
+Changed:    The script plugin ABI is 14.2. `SupersonicScriptContext` gains `timeControl`, a `SupersonicScriptTime` block of THREE functions and
+            the opaque (4 pointers; the context goes from 128 to 136 bytes on a 64-bit build): `setTimeScale` (held to 1/16 to 16, never 0,
+            a NaN or a negative ignored), `requestHitStop` (seconds of real time; the longer wins; the top is 10 s) and `requestWorldHold`
+            (ticks, counted down by the engine; the top is 3600; accepted only inside a tick, which a script always is). There is
+            deliberately no `setPaused`, no indefinite hold, no getter and no unscaled time: a script runs inside a tick, where a stop
+            nothing can release, or a read of pacing state, would let the simulation depend on something a replay does not carry. A
+            plugin built against 14.0 or 14.1 loads in an engine of 14.2 (it reads a prefix of the context); one built against 14.2 is
+            refused by an older engine, naming both. The sample plugin gains `TimeStutterScript` (a hit-stop every N of its own executed
+            ticks, the scale flipped between 1 and 0.5 every M, and one 30-tick world hold; it cannot count a hold down, because scripts do not
+            run while the world is held) and `assets/scenes/TimeStutter.scene` (a floor, three crates, a flipbook, and a conductor
+            carrying the script). Second, a replay that has been STOPPED for 600 frames in a row by a pause or a scale of 0 - set by
+            per-frame code, a layer's `OnUpdate`, since a tick cannot pause - with recorded ticks left and `--frames` given (nobody
+            watching), is reported, ended and FAILED with its own message (`SupersonicApp::ReplayStalled()`, read by `main()` beside
+            `ReplayDiverged()`); it used to end as "Replay reproduced X of N" with exit status 0, having never run most of the
+            recording. A hit-stop and a counted hold expire by themselves and never count, a recording that simply ends does not count
+            (nothing is paused), and a replay without `--frames` is never failed, since a person can resume it.
+            `tools/verify-replay-stall.sh` runs it for real through `tests/replay_stall_host.cpp`, which pushes a layer that pauses from
+            `OnUpdate` at a chosen tick, with a control that must pass; `tools/check.sh replay` runs it after the round trip. At the defaults no
+            hash or replay moves; MainScene still records `4b4f6070b2b09b25 d6a63d7ced40b341 a2a03d74d31e2069 146038be260a03e0`.
+            TimeStutter records, over 180 fixed-step frames, 105 ticks and `6b1ecbde79b924fa 2b227727a80e7ed2 ca98dbe68e95102f` at ticks
+            0, 60 and 105 (GCC 13.3, Linux x64): a run whose hit-stops, slow motion and a 30-tick hold keep changing how many ticks a frame
+            runs, which reproduces itself and catches a corrupted checkpoint at tick 105.
+Affects:    Penumbra (pin 1a05128): no use of the plugin ABI (searched `game/`, `tests/`, `CMakeLists.txt`, `cmake/` and `tools/` of the clone,
+            HEAD d4725ea: `SupersonicScript`, `SUPERSONIC_SCRIPT`, `ScriptPluginApi`, `ScriptRegistry`, `ScriptComponent`, `HotReload`,
+            `GameScripts`: none; the two files that name `--record` and `--replay` only list them as engine launch flags: `game/render/Splash.hpp:151`,
+            `tests/test_pn_render_pause.cpp:2633`). It records no replays, so the stall guard cannot fire. Magic Portals (pin 1fc77be): no plugin
+            ABI use (the same terms in HEAD a010145: none). Its `main` runs `SupersonicApp::Run()` itself (`game/main.cpp:1363`) and never reads
+            `ReplayDiverged()`, so it neither gains nor loses anything from `ReplayStalled()`; its routes are its own and do not go through the
+            engine's replay.
+To do:      A game that ships a script plugin rebuilds it against 14.2 only if it wants the time block (a 14.0 or 14.1 plugin keeps loading);
+            to use it, call through `ctx->timeControl`. A game whose own `main` reads `ReplayDiverged()` to choose its exit status reads
+            `ReplayStalled()` beside it. Nothing otherwise.
+Fallout:    None expected for either game. Engine: `test_scripts`' pin of the minor goes from 1 to 2 and gains the block's size
+            (`sizeof(SupersonicScriptTime) == 4 * sizeof(void*)`) and a case that drives the three calls through the real ABI and the real dial
+            (`testAScriptSetsTheTimeScaleAndRequestsAHitStopAndAHold`); `test_scriptabi`'s table of blocks gains the 14.2 row and its pins,
+            its wiring case reads the new slots, and its gate case holds that a 14.1 plugin loads in a 14.2 engine; `test_hotreload` runs
+            unedited.
+Migrator:   none
+Switch:     none for the ABI: do not call the block. For the stall guard, give the replay no `--frames` (the guard is for runs nobody is watching).
+Verified:   cloud only, GCC 13.3, Release with `-Werror` and `GameScripts` built with it: all ctest entries with a device; `test_scripts` 79
+            checks, `test_scriptabi` 437, `test_hotreload` 50 (four real plugin libraries). Failing first: the ABI tests did not compile (the block
+            did not exist) and, for the guard, the real app run through the host with the game paused at tick 40 EXITED 0 saying "Replay
+            reproduced 40 of 120 recorded tick(s)" (the defect, recorded before the change); after it the same run exits 1, says "Replay
+            stalled at tick 40 of 120", and stops at 600 stalled frames instead of running its 900. Six mutations of the time block (a script that
+            can stop time outside a tick, a NaN scale reaching the dial, the scale and hit-stop slots swapped, a negative hold turned into a huge
+            one, the context's pointer never set, a hit-stop request that goes nowhere) each fail the case that pins them. TimeStutter: `tools/verify-replay.sh --scene
+            assets/scenes/TimeStutter.scene` reproduces 105 of 105 and catches the corrupted checkpoint at tick 105; an independent Python model of the
+            frame loop (float32, the pacer's rules, the script's cadence) predicts the same 105 ticks, 75 script ticks and 30 held ticks; four mutations of
+            the app's wiring of the plan (physics, sprites or scripts run while held, held ticks not counted by the clock) each move the recorded checkpoints
+            (those at ticks 60 and 105 become `bc34aa5d4ac703f7 6fc86199d608f1d4` for physics, `06b9a0f3151e6a1f baf2403e5bea2bfd` for sprites
+            and `41f376790a7819fb caf53528ceedec35` for the clock's count; with the scripts run while held the run reaches 121 ticks instead of
+            105 and records `fc305e829895db46`, `4758800d2e0ee620` and `b6a645936513fca0` at ticks 60, 120 and 121); `tools/verify-frames.sh --scene assets/scenes/TimeStutter.scene` renders it
+            twice identically, and `test_timecontrol` holds that the scene loads with its conductor's parameters and re-saves to the same bytes. The contact tracker's skip on a held tick has no check the cloud can make (no script in the scene reads a contact); it is a
+            review item. `tools/verify-replay-stall.sh` passes (control reproduces 120 of 120 over 650 frames, the stalled run fails at tick 40).
+
 ### The world hold, a held clock and the editor's time controls (S7, steps 5 and 6)    S7-HASH-3    28 November 2026
 Level:      Behaviour (additive: a game that never holds sees nothing; a hash moves only after a hold), Compile (additive: `SimulationClock`
             gains `heldTicks`, `WorldSeconds()` and `WorldSecondsF()`; `ScriptEngine` reads the world clock)

@@ -98,7 +98,7 @@ void probeScript(SupersonicScriptContext* ctx) {
     g_seen.entityId = ctx->entityId;
     g_seen.reserved0 = ctx->reserved0;
     g_seen.everyBlockPresent = ctx->input && ctx->physics && ctx->animation && ctx->ui && ctx->data &&
-                               ctx->world && ctx->log && ctx->lookup && ctx->events;
+                               ctx->world && ctx->log && ctx->lookup && ctx->events && ctx->timeControl;
 }
 
 void moverScript(SupersonicScriptContext* ctx) { ctx->position[0] += 10.0f; }
@@ -211,6 +211,8 @@ static void testEverySlotOfEveryBlockTheEngineBuildsIsWired() {
     // 14.1: the blocks S6 appended.
     checkEverySlotIsWired("lookup", blocks.lookup, &registry);
     checkEverySlotIsWired("events", blocks.events, &registry);
+    // 14.2: the time block S7 appended.
+    checkEverySlotIsWired("timeControl", blocks.timeControl, &registry);
 
     // And the same blocks are what a script is handed.
     registerProbes();
@@ -218,7 +220,7 @@ static void testEverySlotOfEveryBlockTheEngineBuildsIsWired() {
     addScripted(world, "AbiProbe", glm::vec3(0.0f));
     g_seen = Seen{};
     ScriptEngine::Update(world, 1.0f / 60.0f);
-    CHECK_MSG(g_seen.everyBlockPresent, "a script is handed all nine blocks, none of them null");
+    CHECK_MSG(g_seen.everyBlockPresent, "a script is handed all ten blocks, none of them null");
     forgetProbes();
 }
 
@@ -228,10 +230,11 @@ namespace {
 
 // How many pointer-sized slots each block has as of one minor. A minor that lands adds its row,
 // and a row may only ever be wider than the one before: blocks are append-only inside a major.
-struct SlotCounts { size_t input, physics, animation, ui, data, world, log, lookup, events; };
+struct SlotCounts { size_t input, physics, animation, ui, data, world, log, lookup, events, time; };
 constexpr SlotCounts kSlotsByMinor[] = {
-    /* 14.0 */ {8, 3, 3, 8, 4, 13, 2, 0, 0},
-    /* 14.1 */ {8, 3, 3, 8, 4, 13, 2, 8, 5},   // S6: the lookup and events blocks, after the log block
+    /* 14.0 */ {8, 3, 3, 8, 4, 13, 2, 0, 0, 0},
+    /* 14.1 */ {8, 3, 3, 8, 4, 13, 2, 8, 5, 0},   // S6: the lookup and events blocks, after the log block
+    /* 14.2 */ {8, 3, 3, 8, 4, 13, 2, 8, 5, 4},   // S7: the time block, after the events block
 };
 
 std::string readFile(const char* path) {
@@ -295,7 +298,7 @@ std::vector<std::string> pinGuardProblems(std::string text) {
 
 static void testThePinsAreUnconditionalAndHoldForEveryMinor() {
     CHECK_EQ(SUPERSONIC_SCRIPT_API_VERSION, 14);
-    CHECK_EQ(SUPERSONIC_SCRIPT_API_MINOR, 1);
+    CHECK_EQ(SUPERSONIC_SCRIPT_API_MINOR, 2);
 
     constexpr size_t kPointer = sizeof(void*);
     constexpr size_t kRows = sizeof(kSlotsByMinor) / sizeof(kSlotsByMinor[0]);
@@ -310,7 +313,7 @@ static void testThePinsAreUnconditionalAndHoldForEveryMinor() {
         CHECK_MSG(before.input <= after.input && before.physics <= after.physics &&
                       before.animation <= after.animation && before.ui <= after.ui &&
                       before.data <= after.data && before.world <= after.world && before.log <= after.log &&
-                      before.lookup <= after.lookup && before.events <= after.events,
+                      before.lookup <= after.lookup && before.events <= after.events && before.time <= after.time,
                   "a block shrank between minor " + std::to_string(minor - 1) + " and " + std::to_string(minor));
     }
 
@@ -325,6 +328,7 @@ static void testThePinsAreUnconditionalAndHoldForEveryMinor() {
     CHECK_EQ(sizeof(SupersonicScriptLog), now.log * kPointer);
     CHECK_EQ(sizeof(SupersonicScriptLookup), now.lookup * kPointer);
     CHECK_EQ(sizeof(SupersonicScriptEvents), now.events * kPointer);
+    CHECK_EQ(sizeof(SupersonicScriptTime), now.time * kPointer);
 
     // 14.0's last member of each block, frozen: these offsets never move, whatever is appended.
     CHECK_EQ(offsetof(SupersonicScriptInput, cursorMode), size_t{7} * kPointer);
@@ -359,6 +363,14 @@ static void testThePinsAreUnconditionalAndHoldForEveryMinor() {
     CHECK_EQ(offsetof(SupersonicEvent, target), size_t{16});
     CHECK_EQ(offsetof(SupersonicEvent, value), size_t{24});
 
+    // 14.2's: the time block S7 added, three requests and nothing else - no setPaused, no setWorldHeld, no
+    // getter, no unscaled time, by the card's rule that a script can only make requests that expire by
+    // themselves and cannot read pacing state. The size pin above is what keeps a fourth from arriving
+    // without this table moving.
+    CHECK_EQ(offsetof(SupersonicScriptTime, setTimeScale), size_t{1} * kPointer);
+    CHECK_EQ(offsetof(SupersonicScriptTime, requestHitStop), size_t{2} * kPointer);
+    CHECK_EQ(offsetof(SupersonicScriptTime, requestWorldHold), size_t{3} * kPointer);
+
     // The host: the minor is appended after the 13 layout's last member, which is the pointer.
     CHECK_EQ(offsetof(SupersonicScriptHost, apiMinor), size_t{3} * kPointer);
     CHECK_EQ(sizeof(SupersonicScriptHost), size_t{4} * kPointer);
@@ -382,6 +394,7 @@ static void testThePinsAreUnconditionalAndHoldForEveryMinor() {
     CHECK_EQ(offsetof(SupersonicScriptContext, log), size_t{56} + 6 * kPointer);
     CHECK_EQ(offsetof(SupersonicScriptContext, lookup), size_t{56} + 7 * kPointer);
     CHECK_EQ(offsetof(SupersonicScriptContext, events), size_t{56} + 8 * kPointer);
+    CHECK_EQ(offsetof(SupersonicScriptContext, timeControl), size_t{56} + 9 * kPointer);
     CHECK_EQ(sizeof(SupersonicEntity), size_t{8});
 
     // The pins in the header are real. At version 13 they sat inside `#if SUPERSONIC_SCRIPT_API_VERSION
@@ -439,7 +452,7 @@ static void testTheGuardAgainstConditionalPinsCatchesEverySpellingOfOne() {
     // A conditional on the version that does not wrap a pin is still refused: it may wrap whatever
     // the pins depend on.
     std::string elsewhere = header;
-    const size_t marker = elsewhere.find("#define SUPERSONIC_SCRIPT_API_MINOR 1");
+    const size_t marker = elsewhere.find("#define SUPERSONIC_SCRIPT_API_MINOR 2");
     CHECK(marker != std::string::npos);
     elsewhere.insert(marker, "#elif SUPERSONIC_SCRIPT_API_VERSION == 10\n#endif\n");
     CHECK(!pinGuardProblems(elsewhere).empty());
@@ -468,6 +481,12 @@ static void testThePluginGate() {
     // plugin built against 14.1 is refused by an engine that is still 14.0.
     CHECK_MSG(gate(14, 0, true, 14, 1).accepted, "a 14.0 plugin loads in a 14.1 engine");
     const V needsLookup = gate(14, 1, true, 14, 0);
+    // And S7's: a plugin of 14.1 loads in an engine of 14.2, which only adds a pointer at the end of the context.
+    CHECK_MSG(gate(14, 1, true, 14, 2).accepted, "a 14.1 plugin loads in a 14.2 engine");
+    const V needsTime = gate(14, 2, true, 14, 1);
+    CHECK_MSG(!needsTime.accepted && needsTime.message.find("14.2") != std::string::npos &&
+                  needsTime.message.find("14.1") != std::string::npos,
+              "a 14.2 plugin is refused by a 14.1 engine, naming both: " + needsTime.message);
     CHECK_MSG(!needsLookup.accepted && needsLookup.message.find("14.1") != std::string::npos &&
                   needsLookup.message.find("14.0") != std::string::npos,
               "a 14.1 plugin is refused by a 14.0 engine, naming both: " + needsLookup.message);

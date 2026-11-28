@@ -19,7 +19,7 @@
 #   tools/check.sh asan           ASan + UBSan + LSan build, every suite
 #   tools/check.sh tsan           ThreadSanitizer build, the suites that use threads
 #   tools/check.sh tidy           clang-tidy over the engine's own sources
-#   tools/check.sh replay         record a run, replay it, corrupt a checkpoint
+#   tools/check.sh replay         record a run, replay it, corrupt a checkpoint; and a replay a pause stopped must fail
 #   tools/check.sh frames         render a scene twice: the same picture, and a later frame differs
 #   tools/check.sh device         the suites that need a Vulkan device (ctest -L device)
 #   tools/check.sh validation     the same suites and a rendered scene with the validation layers ON and
@@ -580,6 +580,8 @@ check_replay() {
     # all, and on its own it is the one build the verifier needs.
     configure_and_build "$BUILD_ROOT/release" "SupersonicEngine" \
         -DCMAKE_BUILD_TYPE=Release -DCMAKE_EXPORT_COMPILE_COMMANDS=ON -DSUPERSONIC_WERROR=ON
+    # And the host the stalled-replay check runs (tests/replay_stall_host.cpp), built with the suites.
+    cmake --build "$BUILD_ROOT/release" --parallel "$JOBS" --target replay_stall_host
 
     # A window needs a display. The verifier wraps the engine in xvfb-run when
     # there is no DISPLAY on Linux; with neither there is nothing to run it on,
@@ -592,6 +594,9 @@ check_replay() {
     fi
 
     bash tools/verify-replay.sh --exe "$BUILD_ROOT/release/SupersonicEngine"
+    # A replay that a per-frame pause stopped must fail, not end as "reproduced X of N" (S7).
+    bash tools/verify-replay-stall.sh --exe "$BUILD_ROOT/release/SupersonicEngine" \
+        --host "$BUILD_ROOT/release/tests/replay_stall_host"
 }
 
 # ---------------------------------------------------------------------------

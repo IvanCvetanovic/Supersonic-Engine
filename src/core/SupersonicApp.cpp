@@ -2221,6 +2221,25 @@ void SupersonicApp::Run() {
             m_perfTicks = m_pacer.Ticks();
             clock.alpha = m_pacer.Alpha();
 
+            // A REPLAY THAT NOTHING WILL RESUME. A pause (or a scale of 0) asked for by per-frame code stops every
+            // tick, and a hidden replay has no live device to start them again: the loop would sit here until the
+            // frame budget ran out and the verdict would read "reproduced X of N" with exit status 0. So a
+            // replay that has been stopped for kReplayStallFrames frames in a row, with recorded ticks left and
+            // nobody watching (--frames), is reported, ended and failed. A hit-stop and a counted hold expire
+            // by themselves and never count; a replay without --frames is a person's to resume.
+            if (m_replay && m_options.maxFrames > 0 && !m_replayStalled &&
+                m_pacer.StalledFrames() >= TickPacer::kReplayStallFrames &&
+                clock.tick < m_replay->ticks.size()) {
+                m_replayStalled = true;
+                m_replayStalledAtTick = clock.tick;
+                SUPERSONIC_LOG_ERROR("Replay")
+                    << "stalled at tick " << clock.tick << " of " << m_replay->ticks.size()
+                    << ": the game has been paused (or its time scale is 0) for " << m_pacer.StalledFrames()
+                    << " frames by code that runs per frame, and nothing resumed it, so the rest of the recording "
+                       "was never run. Ending the run." << std::endl;
+                Application::RequestQuit();
+            }
+
             // And the frame is drawn between the last two ticks. After the loop
             // and after alpha, so it uses the remainder this frame arrived at.
             InterpolationSystem::Apply(m_registry, clock.alpha);
@@ -2612,17 +2631,26 @@ void SupersonicApp::finishRecording() {
             std::cout << "Replay diverged at tick " << m_replayDivergedAtTick
                       << ": expected " << m_replayExpectedHash
                       << ", got " << m_replayActualHash << std::endl;
-        } else {
+        } else if (!m_replayStalled) {
             const auto* clock = m_registry.ctx().find<SimulationClock>();
             const uint64_t reached = clock ? clock->tick : 0;
             std::cout << "Replay reproduced " << reached << " of "
                       << m_replay->ticks.size() << " recorded tick(s) across "
                       << m_replay->checkpoints.size() << " checkpoint(s)." << std::endl;
         }
+        // A stalled run is not a reproduction of what it never ran, and it says so in its own words, beside a
+        // divergence when there is one.
+        if (m_replayStalled) {
+            std::cout << "Replay stalled at tick " << m_replayStalledAtTick << " of " << m_replay->ticks.size()
+                      << " recorded: the game was paused (or its time scale was 0) by code that runs per frame, and "
+                         "nothing resumed it" << std::endl;
+        }
     }
 }
 
 bool SupersonicApp::ReplayDiverged() const { return m_replayDiverged; }
+
+bool SupersonicApp::ReplayStalled() const { return m_replayStalled; }
 
 long long SupersonicApp::CapturesWritten() const { return m_capturesWritten; }
 

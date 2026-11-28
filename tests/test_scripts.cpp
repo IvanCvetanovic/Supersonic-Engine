@@ -14,8 +14,10 @@
 #include "core/ScriptRegistry.hpp"
 #include "core/ScriptEngine.hpp"
 #include "core/SceneManager.hpp"
+#include "core/TimeControl.hpp"
 
 #include <algorithm>
+#include <limits>
 #include <string>
 
 using namespace Supersonic;
@@ -45,6 +47,17 @@ void sceneSwitcher(SupersonicScriptContext* ctx) {
     if (ctx->world && ctx->world->loadScene) {
         ctx->world->loadScene(ctx->world->opaque, path);
     }
+}
+
+// What a script that paces time asks for, per the three calls the time block has. The values are the test's.
+float g_timeScaleAsked = 1.0f;
+float g_hitStopAsked = 0.0f;
+int g_holdAsked = 0;
+void timeRequester(SupersonicScriptContext* ctx) {
+    const SupersonicScriptTime* block = ctx->timeControl;
+    block->setTimeScale(block->opaque, g_timeScaleAsked);
+    block->requestHitStop(block->opaque, g_hitStopAsked);
+    block->requestWorldHold(block->opaque, g_holdAsked);
 }
 
 bool contains(const std::vector<std::string>& names, const std::string& needle) {
@@ -186,7 +199,7 @@ static void testApiVersionIsPinned() {
     // went onto the tick (the mouse delta and a text field's submit). From here the version is a
     // major and a minor: appends are minors, and test_scriptabi holds the pins for each.
     CHECK_EQ(SUPERSONIC_SCRIPT_API_VERSION, 14);
-    CHECK_EQ(SUPERSONIC_SCRIPT_API_MINOR, 1);   // 14.1: S6's lookup and events blocks
+    CHECK_EQ(SUPERSONIC_SCRIPT_API_MINOR, 2);   // 14.2: S7's time block, after S6's lookup and events (14.1)
 
     // The world block grew, so its size is pinned here too. This is the struct
     // most likely to be widened next, and a plugin whose copy is shorter than
@@ -194,6 +207,9 @@ static void testApiVersionIsPinned() {
     // Nine slots through 13; 14.0 appended entityValid, getPosition, getWorldPosition and
     // setPosition.
     CHECK_EQ(sizeof(SupersonicScriptWorld), 13 * sizeof(void*));
+
+    // The time block (14.2): three requests and the opaque, nothing a script could read pacing state from.
+    CHECK_EQ(sizeof(SupersonicScriptTime), 4 * sizeof(void*));
 
     // And the input and UI blocks, for the same reason and now for the same
     // history.
@@ -374,6 +390,88 @@ static void testAScriptCanAskForAnotherScene() {
     ScriptRegistry::Get().UnregisterPluginScripts();
 }
 
+// A script's three requests on the game's pacing dial (core/TimeControl.hpp), through the real ABI block and the
+// real dial, under the card's rule: a script can only make requests that expire by themselves. So the scale is
+// held to [1/16, 16] (never 0: nothing in a tick could undo it), a hit-stop is real seconds and the longer wins,
+// and a hold is a count of ticks the engine pays down, accepted only inside a tick - which the pacer marks in
+// the app, and this test marks by hand.
+static void testAScriptSetsTheTimeScaleAndRequestsAHitStopAndAHold() {
+    ScriptRegistry::Get().Register("TimeRequester", timeRequester, ScriptRegistry::Origin::Plugin);
+
+    entt::registry registry;
+    const auto entity = registry.create();
+    registry.emplace<TransformComponent>(entity);
+    auto& script = registry.emplace<ScriptComponent>(entity);
+    script.scriptName = "TimeRequester";
+    script.isEnabled = true;
+    TimeControl& dial = TimeControl::Get(registry);
+    dial.inTick = true;
+
+    const auto run = [&](float scale, float hitStop, int hold) {
+        g_timeScaleAsked = scale;
+        g_hitStopAsked = hitStop;
+        g_holdAsked = hold;
+        ScriptEngine::Update(registry, 1.0f / 60.0f);
+    };
+
+    run(0.5f, 0.1f, 3);
+    CHECK_NEAR(dial.scale, 0.5f);
+    CHECK_NEAR(dial.hitStopRemaining, 0.1f);
+    CHECK_EQ(dial.holdTicksRemaining, uint32_t{3});
+    CHECK_MSG(!dial.paused && !dial.worldHeld, "and a script has no way to pause or to hold indefinitely");
+
+    // The scale: never 0 from a script, never past the top, and what is not a number or is negative is not a
+    // request. The floor holds outside a tick too: a driver that runs scripts and does not mark the tick (the
+    // pacer does) must not be able to stop time through a script.
+    run(0.0f, 0.0f, 0);
+    CHECK_NEAR(dial.scale, TimeControl::kMinTickScale);
+    dial.inTick = false;
+    run(1.0f, 0.0f, 0);
+    run(0.0f, 0.0f, 0);
+    CHECK_NEAR(dial.scale, TimeControl::kMinTickScale);
+    run(0.01f, 0.0f, 0);
+    CHECK_NEAR(dial.scale, TimeControl::kMinTickScale);
+    dial.inTick = true;
+    run(1000.0f, 0.0f, 0);
+    CHECK_NEAR(dial.scale, TimeControl::kMaxScale);
+    run(2.0f, 0.0f, 0);
+    run(std::numeric_limits<float>::quiet_NaN(), 0.0f, 0);
+    CHECK_NEAR(dial.scale, 2.0f);
+    run(-1.0f, 0.0f, 0);
+    CHECK_NEAR(dial.scale, 2.0f);
+    run(1.0f, 0.0f, 0);
+
+    // The hit-stop: the longer wins, and a request that is not a positive number is nothing; the top is 10 s.
+    run(1.0f, 0.05f, 0);
+    CHECK_NEAR(dial.hitStopRemaining, 0.1f);
+    run(1.0f, 0.2f, 0);
+    CHECK_NEAR(dial.hitStopRemaining, 0.2f);
+    run(1.0f, std::numeric_limits<float>::quiet_NaN(), 0);
+    run(1.0f, -3.0f, 0);
+    CHECK_NEAR(dial.hitStopRemaining, 0.2f);
+    run(1.0f, 500.0f, 0);
+    CHECK_NEAR(dial.hitStopRemaining, TimeControl::kMaxHitStopSeconds);
+
+    // The hold: the larger count wins, none or a negative is nothing, and the top is an hour at 60 Hz.
+    run(1.0f, 0.0f, 2);
+    CHECK_EQ(dial.holdTicksRemaining, uint32_t{3});
+    run(1.0f, 0.0f, -5);
+    CHECK_EQ(dial.holdTicksRemaining, uint32_t{3});
+    run(1.0f, 0.0f, 1000000);
+    CHECK_EQ(dial.holdTicksRemaining, TimeControl::kMaxHoldTicks);
+    CHECK_EQ(dial.refusedRequests, uint32_t{0});
+
+    // A hold is refused outside a tick, and counted, even from a script: a driver that runs scripts and does
+    // not mark the tick (the pacer does) gets the refusal and not a hold.
+    dial.holdTicksRemaining = 0;
+    dial.inTick = false;
+    run(1.0f, 0.0f, 5);
+    CHECK_EQ(dial.holdTicksRemaining, uint32_t{0});
+    CHECK_EQ(dial.refusedRequests, uint32_t{1});
+
+    ScriptRegistry::Get().UnregisterPluginScripts();
+}
+
 // Without a SceneManager published - a test, or any registry nobody is driving
 // a frame loop over - asking for a scene must do nothing rather than crash.
 static void testLoadSceneWithoutAManagerIsHarmless() {
@@ -405,6 +503,7 @@ static void runTests() {
     testReRegistrationReplacesPointer();
     testNamesAreSorted();
     testApiVersionIsPinned();
+    testAScriptSetsTheTimeScaleAndRequestsAHitStopAndAHold();
     testAScriptCanAskForAnotherScene();
     testLoadSceneWithoutAManagerIsHarmless();
 }

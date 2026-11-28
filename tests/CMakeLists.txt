@@ -159,6 +159,25 @@ endforeach()
 add_engine_test(test_log)
 add_engine_test(test_platform)
 
+# NOT a suite: a host that runs the real SupersonicApp with a layer that pauses the game from OnUpdate and never
+# resumes it, so tools/verify-replay-stall.sh can show that a --frames replay a per-frame pause has stopped FAILS
+# instead of ending as "Replay reproduced X of N" with exit status 0. SupersonicApp needs a window and a device, so
+# no suite can run it; this is the smallest thing that does. Built with the suites, run by that script.
+add_executable(replay_stall_host replay_stall_host.cpp)
+target_link_libraries(replay_stall_host PRIVATE SupersonicCore)
+if (MSVC)
+    target_compile_options(replay_stall_host PRIVATE /W4)
+else()
+    target_compile_options(replay_stall_host PRIVATE -Wall -Wextra)
+endif()
+if (SUPERSONIC_WERROR)
+    if (MSVC)
+        target_compile_options(replay_stall_host PRIVATE /WX)
+    else()
+        target_compile_options(replay_stall_host PRIVATE -Werror)
+    endif()
+endif()
+
 # Suites that read real assets need the project root, because asset paths
 # resolve against the working directory.
 set_tests_properties(
@@ -170,6 +189,7 @@ set_tests_properties(
     test_physics    # assets/scenes/MainScene.scene, to prove it has a floor
     test_scriptabi  # src/core/ScriptPluginApi.h, to prove its pins are not conditional
     test_events     # assets/scenes/SignalDemo.scene, the scene tools/verify-replay.sh records
+    test_timecontrol # assets/scenes/TimeStutter.scene, the scene tools/verify-replay.sh records to show a stuttering run replays
     test_packaging  # copies assets/, and now checks the .meta files come too
     test_materials  # reads assets/shaders/shader.frag, to check the UV slot
                     # packing agrees with the shader that unpacks it, and

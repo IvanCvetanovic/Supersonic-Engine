@@ -192,6 +192,10 @@ int main(int argc, char** argv) {
     // person watching is the whole point of one.
     bool replayDiverged = false;
 
+    // And whether a --frames replay was STOPPED by a pause that nothing resumed (SupersonicApp::ReplayStalled): it
+    // did not diverge, it simply never ran most of what it was asked to check, which must not read as a pass.
+    bool replayStalled = false;
+
     // And whether it wrote every capture it was asked for, for the same
     // reason: each way a capture fails only logs.
     std::string missingCaptures;
@@ -200,6 +204,7 @@ int main(int argc, char** argv) {
         Supersonic::SupersonicApp app(options);
         app.Run();
         replayDiverged = app.ReplayDiverged();
+        replayStalled = app.ReplayStalled();
         missingCaptures = options.MissingCaptures(app.CapturesWritten());
     } catch (const std::exception& e) {
         reportFatal(e.what(), !options.hidden);
@@ -231,6 +236,17 @@ int main(int argc, char** argv) {
     // by the time this is reached.
     if (replayDiverged) {
         std::cerr << "[Engine] The replay did not reproduce; failing the run." << std::endl;
+        Supersonic::Log::CloseFileSink();
+        return EXIT_FAILURE;
+    }
+
+    // A replay that stopped advancing is not a replay that reproduced: the game was paused from per-frame code
+    // (a layer's OnUpdate; a tick cannot pause) and a hidden run has no device to resume it, so most of the
+    // recording was never run. The tick it stopped at has been printed.
+    if (replayStalled) {
+        std::cerr << "[Engine] The replay stopped advancing - the game was paused, or its time scale set to 0, "
+                     "by per-frame code and nothing resumed it - so most of it was never run; failing the run."
+                  << std::endl;
         Supersonic::Log::CloseFileSink();
         return EXIT_FAILURE;
     }

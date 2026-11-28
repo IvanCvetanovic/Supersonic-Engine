@@ -32,7 +32,9 @@
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <fstream>
 #include <functional>
+#include <iterator>
 #include <limits>
 #include <string>
 #include <vector>
@@ -1050,6 +1052,44 @@ static void testTheHoldIsStateAndNothingElseOfTheDialIs() {
     CHECK_MSG(StateHash::Compute(bare) == StateHash::Compute(bareWithDial), "a dial nobody touched is invisible");
 }
 
+static void testTheTimeStutterSceneLoadsWithItsConductorAndResavesToTheSameBytes() {
+    // assets/scenes/TimeStutter.scene is what tools/verify-replay.sh records to show a run whose pacing keeps
+    // changing reproduces itself, so it has to be what its comment says: a floor, three crates that fall, a
+    // flipbook (the engine's own sprite clock, which a hold must stand still, and whose frame is hashed), and
+    // one scripted entity with no body that paces time. And it is what the engine's own writer writes: loaded
+    // and saved again the bytes are the file's, so the next person to open it in the editor and save it
+    // changes nothing. Read from the repository root (this suite's working directory).
+    entt::registry registry;
+    const auto result = SceneSerializer::Deserialize(registry, "assets/scenes/TimeStutter.scene");
+    CHECK_MSG(result.ok, result.message);
+    if (!result.ok) return;
+
+    int bodies = 0;
+    int flipbooks = 0;
+    for (const auto entity : registry.view<RigidBodyComponent>()) { (void)entity; ++bodies; }
+    for (const auto entity : registry.view<SpriteAnimationComponent>()) { (void)entity; ++flipbooks; }
+    CHECK_EQ(bodies, 3);
+    CHECK_EQ(flipbooks, 1);
+
+    const ScriptComponent* conductor = nullptr;
+    for (const auto entity : registry.view<ScriptComponent>()) conductor = &registry.get<ScriptComponent>(entity);
+    CHECK_MSG(conductor != nullptr && conductor->scriptName == "TimeStutterScript", "one scripted entity: the conductor");
+    if (conductor == nullptr) return;
+    const auto parameter = [&](const char* name) {
+        for (const auto& [key, value] : conductor->parameters) if (key == name) return value;
+        return -1.0f;
+    };
+    CHECK_MSG(parameter("hitStopEvery") == 30.0f && parameter("flipEvery") == 40.0f && parameter("holdAt") == 50.0f &&
+                  parameter("holdTicks") == 30.0f && std::fabs(parameter("hitStopSeconds") - 0.08f) < 1e-6f,
+              "a hit-stop every 30 ticks, the scale flipped every 40 and a 30-tick hold on tick 50: all three inside a "
+              "180-frame run, the length tools/verify-replay.sh records by default");
+
+    std::ifstream file("assets/scenes/TimeStutter.scene", std::ios::binary);
+    const std::string onDisk((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+    CHECK_MSG(!onDisk.empty() && SceneSerializer::SerializeToString(registry) == onDisk,
+              "the scene loads and re-saves to the same bytes");
+}
+
 static void testTimeControlNeverChangesWhatATickDoes() {
     // THE REPLAY-NEUTRALITY PROOF. A physics world driven through TickPacer with random frame deltas and
     // random per-frame scale, pause and hit-stop requests, against a plain loop of the same number of
@@ -1128,6 +1168,7 @@ static void runTests() {
     testThePlanSkipsExactlyTheSimulationSystemsWhileHeld();
     testWorldHeldKeepsTheClockCountingAndScriptTimeStill();
     testTheHoldIsStateAndNothingElseOfTheDialIs();
+    testTheTimeStutterSceneLoadsWithItsConductorAndResavesToTheSameBytes();
     testTimeControlNeverChangesWhatATickDoes();
 }
 

@@ -397,6 +397,50 @@ void eventListenScript(SupersonicScriptContext* ctx) {
     data->setState(data->opaque, self, "emitters", static_cast<float>(emitters));
 }
 
+// Paces time, to show what a recording of a stuttering world is: every `hitStopEvery` of its OWN executed
+// ticks it asks for a hit-stop of `hitStopSeconds` of real time, every `flipEvery` it flips the time scale
+// between 1 and 0.5, and once, on tick `holdAt`, it asks the engine to hold the world for `holdTicks` ticks.
+// assets/scenes/TimeStutter.scene is this script over a floor and three crates, and tools/verify-replay.sh
+// on it records, replays and corrupts a run whose pacing keeps changing: the claim being shown is that a
+// replay does not care, because the dial changes how many ticks run per second and never what one does.
+//
+// A script cannot count a hold down or release one: scripts are not run while the world is held, so this
+// script's tick counter STANDS STILL for the held ticks, and the counted hold is the engine's to pay. It
+// also cannot pause or read back any of this (see SupersonicScriptTime), which is why the three calls below
+// are all it has. Its counters live in the engine's per-entity state, which a replay hashes, so a replay in
+// which any of this happened on another tick diverges.
+//
+// Parameters (authored in the Inspector, read with data->param): `hitStopEvery` (default 90 ticks, 0 never),
+// `hitStopSeconds` (0.08), `flipEvery` (300, 0 never), `holdAt` (0, never) and `holdTicks` (30).
+void timeStutterScript(SupersonicScriptContext* ctx) {
+    if (!ctx->timeControl || !ctx->data) return;
+    const SupersonicEntity self = ctx->entityId;
+    const SupersonicScriptData* data = ctx->data;
+    const SupersonicScriptTime* pacing = ctx->timeControl;
+
+    const float ticks = data->getState(data->opaque, self, "ticks", 0.0f);
+    const int tick = static_cast<int>(ticks);
+
+    const int hitStopEvery = static_cast<int>(data->param(data->opaque, self, "hitStopEvery", 90.0f));
+    if (hitStopEvery > 0 && tick > 0 && tick % hitStopEvery == 0) {
+        pacing->requestHitStop(pacing->opaque, data->param(data->opaque, self, "hitStopSeconds", 0.08f));
+    }
+
+    const int flipEvery = static_cast<int>(data->param(data->opaque, self, "flipEvery", 300.0f));
+    if (flipEvery > 0 && tick > 0 && tick % flipEvery == 0) {
+        const float slow = data->getState(data->opaque, self, "slow", 0.0f) > 0.5f ? 0.0f : 1.0f;
+        data->setState(data->opaque, self, "slow", slow);
+        pacing->setTimeScale(pacing->opaque, slow > 0.5f ? 0.5f : 1.0f);
+    }
+
+    const int holdAt = static_cast<int>(data->param(data->opaque, self, "holdAt", 0.0f));
+    if (holdAt > 0 && tick == holdAt) {
+        pacing->requestWorldHold(pacing->opaque, static_cast<int>(data->param(data->opaque, self, "holdTicks", 30.0f)));
+    }
+
+    data->setState(data->opaque, self, "ticks", ticks + 1.0f);
+}
+
 } // namespace
 
 // SupersonicScriptPluginVersion and SupersonicScriptPluginMinor, from this file's own header.
@@ -422,6 +466,7 @@ SUPERSONIC_SCRIPT_EXPORT void SupersonicScriptPluginRegister(SupersonicScriptHos
     host->registerScript(host->opaque, "NameEntryScript", &nameEntryScript);
     host->registerScript(host->opaque, "EventEmitScript", &eventEmitScript);
     host->registerScript(host->opaque, "EventListenScript", &eventListenScript);
+    host->registerScript(host->opaque, "TimeStutterScript", &timeStutterScript);
 }
 
 } // extern "C"

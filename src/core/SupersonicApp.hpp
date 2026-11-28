@@ -124,6 +124,16 @@ public:
     // being runnable without a person watching is the whole point of a replay.
     bool ReplayDiverged() const;
 
+    // Whether a --replay run with --frames STOPPED ADVANCING, with recorded ticks left: the game
+    // was paused (or its time scale set to 0) from per-frame code and nothing resumed it. A tick cannot
+    // pause the game - the dial refuses that, because no tick runs while paused and a hidden replay
+    // has no live device to resume - but a layer's OnUpdate can ("the player died"), and the loop would
+    // then sit still and the run end as "Replay reproduced X of N" with exit status 0: a verification
+    // that passes without checking most of what it was asked to. After TickPacer::kReplayStallFrames
+    // such frames the run logs an error naming the tick, stops, and main() fails it. A watched replay
+    // (no --frames) is never failed: a person can resume it.
+    bool ReplayStalled() const;
+
     // How many PNGs --screenshot, --screenshot-ui and --screenshot-every
     // actually wrote. Read by main() against LaunchOptions::CapturesOwed,
     // counted on success rather than on failure so that no failure path,
@@ -278,6 +288,10 @@ private:
     // that matters is the one where the two runs stopped being the same.
     bool m_replayDiverged{false};
     uint64_t m_replayDivergedAtTick{0};
+
+    // A --frames replay that a per-frame pause stopped, and the tick it stopped at (ReplayStalled).
+    bool m_replayStalled{false};
+    uint64_t m_replayStalledAtTick{0};
 
     // writeScreenshot and writeUiScreenshot, each file that reached the disk.
     long long m_capturesWritten{0};

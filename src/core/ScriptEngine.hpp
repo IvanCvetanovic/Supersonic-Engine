@@ -38,6 +38,7 @@ public:
         SupersonicScriptLog log;
         SupersonicScriptLookup lookup;   // 14.1
         SupersonicScriptEvents events;   // 14.1
+        SupersonicScriptTime timeControl;   // 14.2
     };
     static Blocks MakeBlocks(entt::registry& registry);
 

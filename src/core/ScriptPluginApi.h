@@ -74,6 +74,13 @@
 
 /* Version history. A plugin built against a different MAJOR is refused; a plugin
  * built against a higher MINOR than the engine is refused.
+ *  14.2 - the time block (S7), appended to the context after the events block: three REQUESTS on the
+ *       game's pacing dial, each of which expires by itself - set the time scale (held to 1/16 to 16, never
+ *       0), request a hit-stop (real seconds, the longer wins), request a counted world hold (ticks the engine
+ *       pays down, accepted only inside a tick). Deliberately no pause, no indefinite hold, no getter and no
+ *       unscaled time: a script runs inside a tick, where a stop nothing can release, or a read of pacing
+ *       state, would let the simulation depend on something a replay does not carry. Nothing that 14.1
+ *       declares moved or changed meaning: a plugin built against 14.1 loads in an engine of 14.2.
  *  14.1 - the lookup and events blocks (S6), appended to the context after the log block: find an
  *       entity by name or by group, read its name, put it in a group or take it out (queued); and
  *       one tick's signals between parts of a game - a name's id, emit (queued, legal only from
@@ -122,9 +129,11 @@
  *
  *  14.1 [S6]  LANDED    lookup and events blocks. Event kinds USER 0, ENTITY_DESTROYED 1,
  *                       SCENE_LOADED 2.
- *  14.2 [S7, S8]        one block each, after 14.1: S7's time block (requests only; nothing that
- *                       could strand a replay) and S8's random block (named streams, with a
- *                       per-entity flag).
+ *  14.2 [S7]  LANDED    the time block: setTimeScale, requestHitStop, requestWorldHold. The plan filed
+ *                       S7's and S8's blocks as one minor ("14.2 [S7, S8], one block each"); S7 landed
+ *                       first and took 14.2, so S8's random block (named streams, with a per-entity
+ *                       flag) takes the next number when its card merges, and every row below moves
+ *                       down by one as each lands.
  *  14.3 [S1, S3, X1, S2] physics and world appends. S1: new slots raycastEx, isGroundedEx and
  *                       contactAtEx, a layer lookup and ignoreCollision (raycast, isGrounded and
  *                       contactAt stay as they are). S3 and X1: multi-hit, overlap and shape-cast
@@ -146,7 +155,7 @@
  * S18 animation events (event kinds), sockets and tween; S27 emitter control; S22a debug draw;
  * S9 window and fullscreen; S24 path queries. */
 #define SUPERSONIC_SCRIPT_API_VERSION 14
-#define SUPERSONIC_SCRIPT_API_MINOR 1
+#define SUPERSONIC_SCRIPT_API_MINOR 2
 
 /* An entity, as a script holds one: 64 bits, and OPAQUE. Bits 0-52 are the entity's
  * stable id (core/EntityIds.hpp), bits 53-62 are which scene it belongs to, and bit 63
@@ -618,6 +627,51 @@ typedef struct SupersonicScriptEvents {
     int (*at)(void* opaque, int index, SupersonicEvent* out);
 } SupersonicScriptEvents;
 
+/* Pacing requests, appended in 14.2: slow motion, a hit-stop, and a short freeze of the engine's own
+ * simulation. THREE FUNCTIONS, ALL OF THEM REQUESTS THAT EXPIRE BY THEMSELVES, and nothing else. There is
+ * deliberately no setPaused, no indefinite hold, no getter and no unscaled time, and the reason is the
+ * determinism property and not a lack of time to write them: a script runs INSIDE a tick, where a stop
+ * that nothing can release would end the run (no tick runs while stopped, and a replay has no live device
+ * to start it again), and a read of pacing state would let the simulation depend on how fast this machine
+ * was drawing frames, which a replay does not carry. A pause belongs to a layer's OnUpdate; a hold that a
+ * menu releases belongs to a layer's OnFixedUpdate (core/TimeControl.hpp).
+ *
+ * None of them changes what a tick does, how long it is or what input it is handed: the dial changes how
+ * many ticks run per second of real time. So a recording does not hold them, and a replay reproduces a run
+ * that made them. The one exception is the hold, which decides which of the engine's systems a tick runs, so
+ * it is state: the engine counts it down and hashes it.
+ *
+ * Scope: tick (a request, made while a tick runs). A scene load resets the dial.
+ *
+ * Plugin scripts are NOT RUN while the world is held (a hold skips scripts), so a script cannot count held
+ * ticks or release anything: it asks for N and the engine pays them down. A menu that must run under a
+ * hold, or under a pause, is a layer. */
+typedef struct SupersonicScriptTime {
+    void* opaque;
+
+    /* The time scale: how many ticks run per second of real time, relative to the tick rate. 1 is real time,
+     * 0.5 is half as many ticks (slow motion: a tick is not made longer), 4 is four times as many. The
+     * engine holds it to 1/16 up to 16: a request below 1/16 - 0 included, since a stop nothing could
+     * undo is the thing this block exists not to make - lands on 1/16, and a request above 16 on 16. A
+     * NaN or a negative number is ignored. Takes effect at the start of the next frame and stays until
+     * something sets it again (a scene load resets it to 1). */
+    void  (*setTimeScale)(void* opaque, float scale);
+
+    /* Freeze the world for this many seconds of REAL time, then play on: a hit landing, a heavy step. Real
+     * seconds, so a freeze is as long to the player at 60 Hz as at 144, and unaffected by the scale. Takes
+     * the longer of what is pending and what is asked and never adds, so a request every tick (a hit
+     * handler) does not stack. A number that is not positive is ignored; the top is 10 seconds. Input made
+     * during it is kept for the first tick after. */
+    void  (*requestHitStop)(void* opaque, float seconds);
+
+    /* Hold the engine's own simulation - physics, sprite flipbooks, scripts and contact events - for the next
+     * `ticks` ticks, starting with the tick AFTER this one: an effects-only freeze that layers still tick
+     * through. The engine counts it down, so it expires on its own. The larger of what remains and what is
+     * asked wins; 0 or a negative count is ignored; the top is 3600 ticks. The clock keeps counting through
+     * it, and a script's elapsed time does not (so an oscillator is where it was when the hold ends). */
+    void  (*requestWorldHold)(void* opaque, int ticks);
+} SupersonicScriptTime;
+
 /* Per-entity state handed to a script each tick. The engine copies values in
  * before the call and copies them back out afterwards - after the LAST script of the
  * pass, from 14. */
@@ -654,6 +708,7 @@ typedef struct SupersonicScriptContext {
     const SupersonicScriptLog* log;   /* appended in 14.0 */
     const SupersonicScriptLookup* lookup;   /* appended in 14.1 */
     const SupersonicScriptEvents* events;   /* appended in 14.1 */
+    const SupersonicScriptTime* timeControl;   /* appended in 14.2 */
 } SupersonicScriptContext;
 
 typedef void (*SupersonicScriptUpdateFn)(SupersonicScriptContext* context);
@@ -765,6 +820,8 @@ SUPERSONIC_ABI_ASSERT(sizeof(SupersonicScriptLookup) == 8 * sizeof(void*),
     "SupersonicScriptLookup changed; bump SUPERSONIC_SCRIPT_API_VERSION, or the minor for an append");
 SUPERSONIC_ABI_ASSERT(sizeof(SupersonicScriptEvents) == 5 * sizeof(void*),
     "SupersonicScriptEvents changed; bump SUPERSONIC_SCRIPT_API_VERSION, or the minor for an append");
+SUPERSONIC_ABI_ASSERT(sizeof(SupersonicScriptTime) == 4 * sizeof(void*),
+    "SupersonicScriptTime changed; bump SUPERSONIC_SCRIPT_API_VERSION, or the minor for an append");
 SUPERSONIC_ABI_ASSERT(sizeof(SupersonicScriptHost) == 4 * sizeof(void*),
     "SupersonicScriptHost changed; bump SUPERSONIC_SCRIPT_API_VERSION, or the minor for an append");
 
@@ -791,6 +848,9 @@ SUPERSONIC_ABI_ASSERT(offsetof(SupersonicEvent, kind) == 0 && offsetof(Supersoni
                       offsetof(SupersonicEvent, source) == 8 && offsetof(SupersonicEvent, target) == 16 &&
                       offsetof(SupersonicEvent, value) == 24, "14.1 event layout changed");
 
+/* 14.2, frozen: the last member of the block the minor added. */
+SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptTime, requestWorldHold) == 3 * sizeof(void*), "14.2 time layout changed");
+
 /* The context is pinned member by member, not just by total size: reordering
  * two float[3] fields leaves sizeof unchanged and swaps rotation with scale.
  * Offsets, not sizes, up to the first pointer: they are the same on every ABI. */
@@ -810,11 +870,12 @@ SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptContext, world)     == 56 + 5 * s
 SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptContext, log)       == 56 + 6 * sizeof(void*), "14.0 context layout changed");
 SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptContext, lookup)    == 56 + 7 * sizeof(void*), "14.1 context layout changed");
 SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptContext, events)    == 56 + 8 * sizeof(void*), "14.1 context layout changed");
+SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptContext, timeControl) == 56 + 9 * sizeof(void*), "14.2 context layout changed");
 /* The total is the end of the last pointer, rounded up to the struct's own alignment (8 where
  * a 64-bit integer is 8-aligned, which is every ABI this builds for but some 32-bit ones). */
 SUPERSONIC_ABI_ASSERT(
     sizeof(SupersonicScriptContext) ==
-        SUPERSONIC_ABI_ROUNDUP(56 + 9 * sizeof(void*), SUPERSONIC_ABI_ALIGNOF(SupersonicScriptContext)),
+        SUPERSONIC_ABI_ROUNDUP(56 + 10 * sizeof(void*), SUPERSONIC_ABI_ALIGNOF(SupersonicScriptContext)),
     "SupersonicScriptContext changed; bump SUPERSONIC_SCRIPT_API_VERSION, or the minor for an append");
 
 #ifdef __cplusplus
