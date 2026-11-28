@@ -90,6 +90,32 @@ written for the game that was on the other line: a game on `main` (Penumbra) rea
 cover, not the merge commit, because a commit cannot name its own hash; the follow-up commit that records
 the pin move and the verification moves them under that hash (rule 5).
 
+### A described component can hold a reference to another entity (`EntityRef`)    X2 commit 3 (hash filled in by the follow-up)    28 November 2026
+Level:      Data, Compile
+Changed:    `RegisterDescribedComponent` accepts a field of the new type `EntityRef` (`core/ComponentFields.hpp`): a
+            reference to another entity that stores its stable id (see the entries below), so it survives a save and a
+            load, which a handle in a file never did. It is written as a JSON number inside the component's object, read
+            back with `asId` (a value that is not an integer from 1 to 2^53 - 1 reads as "no reference" and the rest of
+            the component still loads), and turned into a live entity by `EntityRef::Resolve(registry)`, which answers
+            `entt::null` for an id nobody holds, a destroyed target included. `FieldVisitor` gains the virtual
+            `Entity(name, EntityRef&)` with an empty default body, so a visitor written before it still compiles and
+            shows nothing for such a field. The editor's inspector shows the id of an entity read-only under its tag and
+            draws an `EntityRef` field as a typed integer with a green "resolves" or red "no entity" marker.
+Affects:    Penumbra (pin 1a05128) and Magic Portals (pin 1fc77be): no use found. `FieldVisitor`,
+            `RegisterDescribedComponent`, `ComponentFields`, `EntityRef` and `InspectorPanel` are named in no file of
+            `game/`, `tests/` or `CMakeLists.txt` of either clone (searched this run), and neither registers a described
+            component. A reference needs an id, which an entity gets only in a registry that is in use; a game's own
+            `registry.create()` entities have none.
+To do:      Nothing. A game that wants to point one entity at another from a described component declares the field as
+            `EntityRef`, gives both entities an id (`EntityIds::Assign`, or load them from a scene in an in-use
+            registry), and calls `Resolve`. A game with its own `FieldVisitor` can override `Entity`.
+Fallout:    None for either game. Engine: `test_componentfields` gains one case.
+Migrator:   none
+Switch:     none needed: a component without an `EntityRef` field is written and read exactly as before.
+Verified:   Cloud (GCC 13.3, Release, WERROR): `test_componentfields` passes with the new case; before the change it did
+            not compile (no `EntityRef`, no `FieldVisitor::Entity`). The inspector widget itself is not exercised
+            anywhere on this box (no person looked at it). Games' suites: not run.
+
 ### The state hash seeds an entity by its stable id, and folds the id counter    X2 commit 2 (hash filled in by the follow-up)    28 November 2026
 Level:      Behaviour
 Changed:    `StateHash::Compute` seeds an entity that has an id (an `IdComponent` with a non-zero value, see the entry

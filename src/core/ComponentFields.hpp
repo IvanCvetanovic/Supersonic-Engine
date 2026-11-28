@@ -33,10 +33,11 @@
 // is still open to it.
 //
 // Supported field types: bool, int, float, std::string, glm::vec2, glm::vec3,
-// glm::vec4. Anything else is a compile error that names the type - a component
-// with a field this cannot describe should be written by hand, not half-saved. So
-// is a component with no data at all (a tag): there is nothing to describe, and the
-// registry returns nothing for it. Register a tag with ComponentCodec directly.
+// glm::vec4, and EntityRef, a reference to another entity by its stable id (below).
+// Anything else is a compile error that names the type - a component with a field this
+// cannot describe should be written by hand, not half-saved. So is a component with no
+// data at all (a tag): there is nothing to describe, and the registry returns nothing
+// for it. Register a tag with ComponentCodec directly.
 //
 // Field names are the keys in the file. They must be non-empty and distinct within
 // the component, or the registration is refused (false, nothing registered): two
@@ -49,6 +50,7 @@
 // it, which is what makes adding a field later safe for scenes already saved.
 
 #include "core/ComponentCodec.hpp"
+#include "core/EntityIds.hpp"
 #include "core/Json.hpp"
 #include "core/JsonInts.hpp"
 
@@ -66,6 +68,28 @@
 
 namespace Supersonic {
 
+// A reference from one entity to another, for a described component.
+//
+// It stores the STABLE ID (core/EntityIds.hpp), not a handle: a handle means nothing in
+// a file, and a field of it would read back as whatever occupied that slot. An id is
+// written as a number, read back as the same number, and turned into a live entity by
+// Resolve - so no second pass over the scene is needed, and ComponentReader keeps its
+// signature. 0 means no reference. An id nobody holds (a target that was destroyed, or
+// that is not in this scene) resolves to nothing, never to whatever took its slot.
+//
+// In a registry that is not in use no entity has an id, so a reference there can only
+// ever be empty or dangling: a game that wants references puts its registry in use
+// (SupersonicApp does) and gives the entities it creates by hand an id with
+// EntityIds::Assign.
+struct EntityRef {
+    EntityIds::Id id{EntityIds::kNone};
+
+    // The live entity this names, or entt::null.
+    entt::entity Resolve(const entt::registry& registry) const { return EntityIds::Find(registry, id); }
+
+    bool operator==(const EntityRef&) const = default;
+};
+
 // What the inspector (or any other tool) does with each field of a described
 // component. Implemented in the editor with ImGui widgets and in tests by a
 // recorder, so what a described component offers can be checked without a window.
@@ -81,6 +105,9 @@ public:
     virtual void Vec2(const char* name, glm::vec2& value) = 0;
     virtual void Vec3(const char* name, glm::vec3& value) = 0;
     virtual void Vec4(const char* name, glm::vec4& value) = 0;
+    // Not pure, so a visitor written before EntityRef existed still compiles; it shows
+    // nothing for such a field, which is what it would have done for a type it did not know.
+    virtual void Entity(const char* name, EntityRef& value) { (void)name; (void)value; }
 };
 
 namespace ComponentFields {
@@ -152,11 +179,14 @@ void WriteValue(std::ostream& out, const T& value) {
         out << '[' << value.x << ", " << value.y << ", " << value.z << ']';
     } else if constexpr (std::is_same_v<T, glm::vec4>) {
         out << '[' << value.x << ", " << value.y << ", " << value.z << ", " << value.w << ']';
+    } else if constexpr (std::is_same_v<T, EntityRef>) {
+        // An integer, never through the float path: the largest id is exact only as one.
+        out << value.id;
     } else {
         static_assert(kAlwaysFalse<T>,
                       "ComponentFields: this field type cannot be described. Supported: bool, int, "
-                      "float, std::string, glm::vec2, glm::vec3, glm::vec4. Write a codec and an "
-                      "inspector section by hand for a component that needs more.");
+                      "float, std::string, glm::vec2, glm::vec3, glm::vec4, EntityRef. Write a codec "
+                      "and an inspector section by hand for a component that needs more.");
     }
 }
 
@@ -188,6 +218,10 @@ void ReadValue(const Json::Value& node, T& value) {
         ReadVector(node, value, 3);
     } else if constexpr (std::is_same_v<T, glm::vec4>) {
         ReadVector(node, value, 4);
+    } else if constexpr (std::is_same_v<T, EntityRef>) {
+        // A number that is not an id (zero, negative, fractional, past 2^53 - 1) is no
+        // reference; a value that is not a number leaves the field as it was.
+        if (node.IsNumber()) value.id = asId(node.AsNumber(0.0));
     } else {
         static_assert(kAlwaysFalse<T>, "ComponentFields: unsupported field type");
     }
@@ -209,6 +243,8 @@ void VisitValue(FieldVisitor& visitor, const char* name, T& value) {
         visitor.Vec3(name, value);
     } else if constexpr (std::is_same_v<T, glm::vec4>) {
         visitor.Vec4(name, value);
+    } else if constexpr (std::is_same_v<T, EntityRef>) {
+        visitor.Entity(name, value);
     } else {
         static_assert(kAlwaysFalse<T>, "ComponentFields: unsupported field type");
     }

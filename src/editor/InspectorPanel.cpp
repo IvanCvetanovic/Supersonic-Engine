@@ -20,6 +20,7 @@
 #include <glm/gtx/matrix_decompose.hpp>
 
 #include "core/ComponentFields.hpp"
+#include "core/EntityIds.hpp"
 #include "core/ConvexHullCache.hpp"
 #include "core/Joints.hpp"
 #include "core/TerrainGenerator.hpp"
@@ -337,6 +338,9 @@ namespace {
 // to the live value - so nothing is copied back.
 class ImGuiFieldVisitor final : public FieldVisitor {
 public:
+    // The registry a reference resolves in, for the marker beside an EntityRef field.
+    explicit ImGuiFieldVisitor(const entt::registry& registry) : m_registry(registry) {}
+
     void Bool(const char* name, bool& value) override { ImGui::Checkbox(name, &value); }
     void Int(const char* name, int& value) override { ImGui::DragInt(name, &value); }
     // Bounded, so a typed 1e40 or "inf" cannot become a value the next snapshot writes
@@ -366,8 +370,25 @@ public:
     void Vec4(const char* name, glm::vec4& value) override {
         ImGui::DragFloat4(name, &value.x, 0.05f, -kLimit, kLimit, "%.3f", kClamp);
     }
+    // The id as an integer, and whether it names a live entity in this scene. Typed, not
+    // dragged: an id is a name and not a quantity. Held to what an id can be, so a typed
+    // number past 2^53 - 1 cannot become a value the next snapshot writes as something else.
+    void Entity(const char* name, EntityRef& value) override {
+        ImGui::InputScalar(name, ImGuiDataType_U64, &value.id);
+        if (value.id > EntityIds::kMax) value.id = EntityIds::kMax;
+        ImGui::SameLine();
+        if (value.id == EntityIds::kNone) {
+            ImGui::TextDisabled("none");
+        } else if (value.Resolve(m_registry) != entt::null) {
+            ImGui::TextColored(ImVec4(0.35f, 0.85f, 0.45f, 1.0f), "resolves");
+        } else {
+            ImGui::TextColored(ImVec4(0.90f, 0.30f, 0.30f, 1.0f), "no entity");
+        }
+    }
 
 private:
+    const entt::registry& m_registry;
+
     static int resizeText(ImGuiInputTextCallbackData* data) {
         if (data->EventFlag == ImGuiInputTextFlags_CallbackResize) {
             auto* text = static_cast<std::string*>(data->UserData);
@@ -392,6 +413,13 @@ void InspectorPanel::drawComponents(entt::registry& registry, entt::entity entit
         if (ImGui::InputText("##Tag", buffer, sizeof(buffer))) {
             tag.tag = std::string(buffer);
         }
+    }
+
+    // The stable id (core/EntityIds.hpp), read-only: it is an identity, and editing one
+    // would turn every reference to it into a reference to something else. Absent in a
+    // registry that is not in use, and for an entity a game made by hand.
+    if (const EntityIds::Id id = EntityIds::Of(registry, entity); id != EntityIds::kNone) {
+        ImGui::TextDisabled("ID %llu", static_cast<unsigned long long>(id));
     }
 
     ImGui::Spacing();
@@ -1924,7 +1952,7 @@ void InspectorPanel::drawComponents(entt::registry& registry, entt::entity entit
     // each, with the same Remove Component menu, drawn by field. The removal is
     // queued like every other (see removableHeader).
     {
-        ImGuiFieldVisitor visitor;
+        ImGuiFieldVisitor visitor(registry);
         for (const auto& described : ComponentFields::All()) {
             if (!described.has(registry, entity)) continue;
             ImGui::PushID(described.key.c_str());

@@ -2926,9 +2926,14 @@ same list written three times. `RegisterDescribedComponent<C>("Key",
 ComponentFields::Field("name", &C::member), ...)` (`core/ComponentFields.hpp`) takes the list once
 and registers both: the codec writer and reader, and an inspector section with Add
 and Remove Component. Fields may be `bool`, `int`, `float`, `std::string`,
-`glm::vec2`, `glm::vec3` or `glm::vec4`; anything else is a compile error naming the
+`glm::vec2`, `glm::vec3`, `glm::vec4` or `EntityRef`; anything else is a compile error naming the
 type, because a component half-saved is worse than one the author was told to write
-by hand. A tag (no data) is a compile error too, and field names are the keys in the
+by hand. An `EntityRef` is a reference to another entity: it stores the stable id (§3b), not
+a handle, so it is written as a number, read back as the same number and turned into a live
+entity by `Resolve(registry)`, with no second pass over the scene; 0 is no reference, a number
+that is not an id reads as none, and a destroyed target resolves to nothing, not to whatever
+took its slot. The inspector shows the id and whether it resolves (`FieldVisitor::Entity`, which
+has an empty default so a visitor written before it still compiles). A tag (no data) is a compile error too, and field names are the keys in the
 file, so an empty or repeated one refuses the registration. Registering again after
 `ClearRegisteredComponents` works: an inspector entry the codec no longer holds is
 stale and is replaced, not mistaken for a duplicate. The reader starts from a default-constructed component, so a key a file

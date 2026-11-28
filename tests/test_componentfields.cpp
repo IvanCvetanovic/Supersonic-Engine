@@ -12,6 +12,7 @@
 #include "core/ComponentCodec.hpp"
 #include "core/ComponentFields.hpp"
 #include "core/Components.hpp"
+#include "core/EntityIds.hpp"
 #include "core/SceneSerializer.hpp"
 
 #include <limits>
@@ -30,6 +31,12 @@ struct Boss {
     glm::vec2 patrol{1.0f, 2.0f};
     glm::vec3 lair{0.0f, 1.0f, 0.0f};
     glm::vec4 tint{1.0f, 1.0f, 1.0f, 1.0f};
+};
+
+// A component that points at another entity, by its stable id.
+struct Turret {
+    EntityRef target;
+    int shots{0};
 };
 
 void registerBoss() {
@@ -62,6 +69,8 @@ struct Recorder final : FieldVisitor {
     void Vec2(const char* n, glm::vec2&) override { seen.push_back(std::string(n) + ":Vec2"); }
     void Vec3(const char* n, glm::vec3&) override { seen.push_back(std::string(n) + ":Vec3"); }
     void Vec4(const char* n, glm::vec4&) override { seen.push_back(std::string(n) + ":Vec4"); }
+    void Entity(const char* n, EntityRef& v) override { seen.push_back(std::string(n) + ":Entity"); if (editEntity) v.id += 100; }
+    bool editEntity{false};
     bool editBool{false};
     bool editInt{false};
     bool editString{false};
@@ -328,6 +337,92 @@ static void testFieldNamesAreHeldToWhatTheyAre() {
     unregister();
 }
 
+static void testAnEntityRefFieldRoundTripsAndTheVisitorSeesIt() {
+    // A reference to another entity is the one thing a described component could not hold:
+    // a handle means nothing in a file. EntityRef holds the stable id instead, which does,
+    // and Resolve turns it back into a live entity (or into nothing, for an id nobody holds).
+    unregister();
+    CHECK_MSG(RegisterDescribedComponent<Turret>("Turret",
+                                                 ComponentFields::Field("target", &Turret::target),
+                                                 ComponentFields::Field("shots", &Turret::shots)),
+              "a component with an EntityRef field registers");
+
+    entt::registry registry;
+    EntityIds::Attach(registry);
+    const auto lamp = registry.create();
+    registry.emplace<TagComponent>(lamp, "Lamp");
+    registry.emplace<TransformComponent>(lamp);
+    EntityIds::Assign(registry, lamp);
+    const auto gun = registry.create();
+    registry.emplace<TagComponent>(gun, "Gun");
+    registry.emplace<TransformComponent>(gun);
+    EntityIds::Assign(registry, gun);
+    auto& turret = registry.emplace<Turret>(gun);
+    turret.target.id = EntityIds::Of(registry, lamp);
+    turret.shots = 3;
+    CHECK_EQ(turret.target.id, EntityIds::Id{1});
+    CHECK_MSG(turret.target.Resolve(registry) == lamp, "a live id resolves to its entity");
+
+    // Written as a number, read back as the same id.
+    const std::string text = SceneSerializer::SerializeSnapshot(registry);
+    CHECK_MSG(text.find("\"target\": 1") != std::string::npos, "the reference is written as the id");
+    entt::registry loaded;
+    CHECK(SceneSerializer::DeserializeFromString(loaded, text).ok);
+    entt::entity loadedGun = entt::null;
+    entt::entity loadedLamp = entt::null;
+    for (auto e : loaded.view<TagComponent>()) {
+        if (loaded.get<TagComponent>(e).tag == "Gun") loadedGun = e;
+        if (loaded.get<TagComponent>(e).tag == "Lamp") loadedLamp = e;
+    }
+    CHECK(loadedGun != entt::null && loaded.all_of<Turret>(loadedGun));
+    if (loadedGun != entt::null && loaded.all_of<Turret>(loadedGun)) {
+        const Turret& back = loaded.get<Turret>(loadedGun);
+        CHECK_EQ(back.target.id, EntityIds::Id{1});
+        CHECK_EQ(back.shots, 3);
+        CHECK_MSG(back.target.Resolve(loaded) == loadedLamp,
+                  "and in the loaded world it names the entity it named in the saved one");
+    }
+
+    // The visitor is offered it, in order, as its own kind of field, and an edit lands.
+    Recorder recorder;
+    recorder.editEntity = true;
+    for (const auto& described : ComponentFields::All()) {
+        if (described.key == "Turret") described.visit(registry, gun, recorder);
+    }
+    CHECK_MSG(recorder.seen.size() == 2 && recorder.seen[0] == "target:Entity" && recorder.seen[1] == "shots:Int",
+              "the visitor saw an Entity field and then the int");
+    CHECK_EQ(registry.get<Turret>(gun).target.id, EntityIds::Id{101});
+    CHECK_MSG(registry.get<Turret>(gun).target.Resolve(registry) == entt::null,
+              "an id nobody holds resolves to nothing");
+
+    // A destroyed target reads as nothing too, not as whoever took its slot.
+    registry.get<Turret>(gun).target.id = EntityIds::Of(registry, lamp);
+    registry.destroy(lamp);
+    const auto newcomer = registry.create();
+    registry.emplace<TagComponent>(newcomer, "Newcomer");
+    EntityIds::Assign(registry, newcomer);
+    CHECK_MSG(registry.get<Turret>(gun).target.Resolve(registry) == entt::null,
+              "after its target is destroyed the reference resolves to nothing, whatever reuses the slot");
+    CHECK_MSG(EntityRef{}.Resolve(registry) == entt::null, "a default EntityRef refers to nothing");
+
+    // A value that is not an id degrades the one field: none, and the rest of the component loads.
+    for (const char* bad : {"-3", "1.5", "0", "9007199254740992", "\"x\""}) {
+        std::string edited = text;
+        const auto at = edited.find("\"target\": 1");
+        CHECK(at != std::string::npos);
+        edited.replace(at, std::string("\"target\": 1").size(), std::string("\"target\": ") + bad);
+        entt::registry other;
+        CHECK_MSG(SceneSerializer::DeserializeFromString(other, edited).ok,
+                  std::string("a target of ") + bad + " does not stop the scene loading");
+        for (auto e : other.view<Turret>()) {
+            CHECK_MSG(other.get<Turret>(e).target.id == EntityIds::kNone,
+                      std::string("a target of ") + bad + " reads as no reference");
+            CHECK_EQ(other.get<Turret>(e).shots, 3);
+        }
+    }
+    unregister();
+}
+
 static void runTests() {
     testASnapshotKeepsEveryBitOfADescribedFloat();
     testRegisteringAgainAfterTheCodecWasClearedWorks();
@@ -339,6 +434,7 @@ static void runTests() {
     testTheInspectorIsOfferedEveryFieldInOrderAndEditsTheLiveComponent();
     testAddAndRemoveWorkThroughTheEntries();
     testAKeyTakenIsRefusedAndNothingIsHalfRegistered();
+    testAnEntityRefFieldRoundTripsAndTheVisitorSeesIt();
 }
 
 TEST_MAIN("test_componentfields", 40)
