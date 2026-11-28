@@ -24,6 +24,26 @@ namespace Supersonic {
 // A layer is not a subsystem of the engine. It is a peer: it gets the registry,
 // it gets called at defined points in the frame, and the engine makes no other
 // assumption about it.
+//
+// WHAT A LAYER CAN REACH. The registry is the real one and not a wrapper, and
+// SupersonicApp publishes what else a layer may need in the registry's context
+// (registry.ctx().get<T*>(), absent in a suite that has no app):
+//
+//     ContactTracker*       what touched what this tick: Enter, Stay, Exit by entity
+//     SceneManager*         ask for a scene change: RequestLoad, applied at the frame boundary
+//     WindowControl*        fullscreen, size and cursor requests; the frame applies them
+//     RenderScaleControl*   the size of the scene target, for an options screen
+//     WorldShapes*          immediate world-space lines and shapes, for effects and debug
+//     ScreenOverlay*        a HUD drawn over the finished image, in display values
+//     UIImageStore*         images the UI canvas draws
+//     MeshRegistry*         put generated geometry on the GPU (Replace)
+//     TextureRegistry*      put generated pixels on the GPU (ReplaceRGBA)
+//     const RenderSystem::Stats*   last frame's render counters, read only
+//
+// plus the values the engine keeps there itself (SimulationClock, PhysicsSettings,
+// SceneGeneration, the entity-id allocator). Pointers rather than values where clearing
+// the registry - which is what a scene load does - must not take the thing away.
+// SupersonicApp.cpp publishes each of them next to the comment that says why.
 class EngineLayer {
 public:
     virtual ~EngineLayer() = default;
@@ -44,6 +64,26 @@ public:
     // handles can still use them here.
     virtual void OnAttach(entt::registry& registry) { (void)registry; }
     virtual void OnDetach(entt::registry& registry) { (void)registry; }
+
+    // The registry's entities were replaced.
+    //
+    // A scene load, an editor undo or redo, Stop after Play and a New scene all clear the
+    // registry and refill it from a file, so every entity handle a layer kept now names
+    // nothing, or - worse, EnTT recycles slots - names something else. A layer was told
+    // nothing: the app told the editor and nobody else. This is the notice, and it is the
+    // cue to forget handles and look the scene up again (EntityIds::Find, by the stable id a
+    // layer kept, finds an entity again across a load).
+    //
+    // Called from LayerStack::SyncScene, which the app runs once a frame before its tick
+    // loop, for every layer whose last-told scene is not the registry's current one: so once
+    // however many replacements happened since, in push order, and never for the scene the
+    // layer was pushed into. The default does nothing, so a layer that holds no handles
+    // overrides nothing and an existing game compiles and behaves as before.
+    //
+    // Runs between ticks, so everything a tick can rely on is where it was left. A layer may
+    // push another layer from here; it is attached at once and is not told about the scene it
+    // was pushed into.
+    virtual void OnSceneChanged(entt::registry& registry) { (void)registry; }
 
     // Simulation, on the fixed step, exactly as often as physics.
     //

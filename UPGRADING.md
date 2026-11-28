@@ -92,6 +92,39 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### A layer is told when its scene was replaced: `EngineLayer::OnSceneChanged` and `LayerStack::SyncScene`    this commit    28 November 2026
+Level:      Compile (additive), Behaviour
+Changed:    A scene load, an editor undo or redo, Stop after Play and a New scene all clear the registry and refill it from a file, so
+            every entity handle a layer kept names nothing afterwards or, because EnTT recycles slots, something else; the app told the
+            editor and no layer. New virtual `EngineLayer::OnSceneChanged(entt::registry&)`, with an empty default body. `LayerStack` now stores,
+            beside each layer, the `SceneGeneration` that layer was last told (the counter every successful load bumps), and the new
+            `LayerStack::SyncScene(registry)` calls `OnSceneChanged` on each layer whose stored generation differs from the registry's: once
+            per layer however many scenes passed, in push order, walking by index so a layer pushed from inside the callback is handled. `Push`
+            records the current generation after `OnAttach`, so a layer is not told about the scene it was built for. `SupersonicApp` makes the
+            one call (`m_layers.SyncScene(m_registry)`), once a frame before its tick loop, and that covers a script's `loadScene`, a New scene,
+            undo, redo and Stop with no wiring at the sites that cause them. `LayerStack`'s storage is now a vector of a private `Slot`
+            (layer plus generation) where it was a vector of `unique_ptr`; it was private, and `Push`, `Clear`, `FixedUpdate`, `Update`, `Size`,
+            `Empty` and `At` behave as before. Documentation: `EngineLayer.hpp` lists what a layer can reach through the registry's context
+            (`ContactTracker*`, `SceneManager*`, `WindowControl*`, `RenderScaleControl*`, `WorldShapes*`, `ScreenOverlay*`, `UIImageStore*`,
+            `MeshRegistry*`, `TextureRegistry*`, and a read-only `const RenderSystem::Stats*`) and ARCHITECTURE.md 8b says how the notice works.
+            No pre-physics hook (`OnPreFixedUpdate`) is added: nothing asks for one.
+Affects:    Penumbra (pin 1a05128) and Magic Portals (pin 1fc77be): both layers override only `Name`, `OnAttach`, `OnDetach`, `OnFixedUpdate`
+            and `OnUpdate` (Magic Portals `game/MagicPortalsLayer.hpp:329-334`, and the two other layers it pushes in `game/Route.hpp` and
+            `game/LevelVisit.hpp`; Penumbra `game/PenumbraLayer.hpp`), so a new virtual with a default body compiles unchanged and neither
+            layer is called anything new. Searched the clones as they stand (HEADs d4725ea and a010145) in `game/`, `tests/`, `CMakeLists.txt`,
+            `tools/` and `cmake/`: `OnSceneChanged`, `SyncScene`, `SceneGeneration`, `LayerStack`, `m_layers`: 0 files in either. Both games
+            build a `SupersonicApp` and push layers into it; neither holds a `LayerStack` of its own.
+To do:      Nothing for either game. A layer that keeps entity handles across a scene change can now override `OnSceneChanged` and look its
+            entities up again (by the stable id it kept, `EntityIds::Find`), instead of finding out by a stale handle.
+Fallout:    None expected for either game; the callback is empty for every existing layer. Engine: `test_layerstack` gains two cases.
+Migrator:   none.
+Switch:     none needed: a layer that does not override the callback is called and does nothing.
+Verified:   Cloud (GCC 13.3, Release, WERROR): `test_layerstack` (47 checks) passes with the two new cases. Before the change it did not compile
+            (`OnSceneChanged` did not override anything and `SyncScene` did not exist). With `Push` taking generation 0, a layer pushed into
+            a scene was told about it (5 failures); with the callback never called, 10. No suite can construct `SupersonicApp`, so the one line
+            it owns has no test of its own: it is exercised only by running the app, and the closing S4 entry says what ran. Not run: the editor driven
+            by a person (a layer told after undo, after Stop); the games' suites.
+
 ### The script plugin ABI is 14.0: 64-bit entity tokens, a required minor, unconditional pins, and position access that no longer depends on script order    this commit    28 November 2026
 Level:      Compile, Behaviour, Build
 Changed:    The one major bump of the script plugin ABI (13 to 14) that the plan's cards wait on, and from it a version of two

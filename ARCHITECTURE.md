@@ -2625,6 +2625,28 @@ iterator**, because a layer may push another from inside its own tick and that
 reallocates the vector being walked; with an iterator the test for it hangs
 rather than fails, a dangling iterator being what it is.
 
+**Being told the scene was replaced.** A scene load, an editor undo or redo, Stop
+after Play and a New scene all clear the registry and refill it from a file, so every
+entity handle a layer kept now names nothing - or, EnTT recycling slots, something
+else - and a layer was told nothing: only the editor was. `EngineLayer::OnSceneChanged`
+is the notice, and `LayerStack::SyncScene` drives it from the registry's
+`SceneGeneration` (every successful load bumps it): each layer stores the generation it
+was last told, `SyncScene` calls the callback for every layer whose stored one differs,
+once however many replacements there were, in push order and by index (so a layer pushed
+from inside the callback is walked and handled), and `Push` records the current one
+*after* `OnAttach`, so a layer is not told about the scene it was built for. The check
+lives in `LayerStack` and not in `SupersonicApp` because no suite can construct the app;
+the app owns the one call, once per frame before the tick loop, and that one call covers a
+game's `loadScene`, a New scene, undo and Stop with no wiring at the sites that cause them.
+No pre-physics hook exists (`OnPreFixedUpdate`): nothing needs one yet.
+
+What a layer can read from the registry's context, besides the registry itself, is listed
+on `EngineLayer`: `ContactTracker*`, `SceneManager*`, `WindowControl*`,
+`RenderScaleControl*`, `WorldShapes*`, `ScreenOverlay*`, `UIImageStore*`, `MeshRegistry*`,
+`TextureRegistry*` and a read-only `const RenderSystem::Stats*`, each published by
+`SupersonicApp` next to the comment that says why. The real registry is handed out and not
+a wrapper, deliberately (below).
+
 `SupersonicApp::Registry()` hands out the real registry. Deliberately: an ECS
 whose registry is private is an ECS only its author can use, and every
 alternative — a wrapper re-exporting a chosen subset, a message queue, a

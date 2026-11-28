@@ -15,6 +15,7 @@
 #include "TestHarness.hpp"
 #include "core/LayerStack.hpp"
 #include "core/Components.hpp"
+#include "core/SceneSerializer.hpp"
 
 #include <string>
 #include <vector>
@@ -245,7 +246,127 @@ static void testANullLayerIsIgnoredRatherThanStored() {
     CHECK(true); // reaching here without a crash is the assertion
 }
 
+// --- being told the scene was replaced -----------------------------------------
+//
+// A scene load, an undo, Stop and a New scene all replace every entity in the registry, and a
+// layer holding handles into the old scene was told nothing: SupersonicApp told the editor and
+// no one else. The generation check lives in LayerStack, not in the app, because the app cannot
+// be constructed in a suite and a mechanism that only the app owns is a mechanism no test can
+// reach. SupersonicApp makes the one call; this is the rest.
+
+namespace {
+
+struct SceneWatcher : EngineLayer {
+    SceneWatcher(std::string name, std::vector<std::string>* log) : m_name(std::move(name)), m_log(log) {}
+    const char* Name() const override { return m_name.c_str(); }
+    void OnAttach(entt::registry&) override { m_log->push_back(m_name + ":attach"); }
+    void OnSceneChanged(entt::registry&) override {
+        m_log->push_back(m_name + ":scene");
+        if (pushFromInside != nullptr && stack != nullptr && registry != nullptr) {
+            // A layer pushed from inside the callback, which the walk has to survive and must
+            // not then tell about the scene it was built for.
+            LayerStack* target = stack;
+            stack = nullptr;
+            target->Push(std::make_unique<SceneWatcher>(*pushFromInside, m_log), *registry);
+        }
+    }
+
+    const std::string* pushFromInside{nullptr};
+    LayerStack* stack{nullptr};
+    entt::registry* registry{nullptr};
+
+private:
+    std::string m_name;
+    std::vector<std::string>* m_log;
+};
+
+const char* kOneEntityScene = R"({"Version": 3, "Entities": [{"Tag": "P", "Id": 5}]})";
+
+std::size_t countOf(const std::vector<std::string>& log, const std::string& entry) {
+    std::size_t n = 0;
+    for (const std::string& line : log) n += line == entry ? 1 : 0;
+    return n;
+}
+
+} // namespace
+
+static void testALayerIsToldWhenTheSceneIsReplaced() {
+    entt::registry registry;
+    std::vector<std::string> log;
+    LayerStack stack;
+    stack.Push(std::make_unique<SceneWatcher>("first", &log), registry);
+
+    // Nothing has been replaced: not told, however often it is asked.
+    stack.SyncScene(registry);
+    stack.SyncScene(registry);
+    CHECK_MSG(countOf(log, "first:scene") == 0, "a scene nobody replaced is not announced");
+
+    // A load (SceneManager, a script's loadScene, a New scene).
+    CHECK(SceneSerializer::DeserializeFromString(registry, kOneEntityScene).ok);
+    stack.SyncScene(registry);
+    CHECK_MSG(countOf(log, "first:scene") == 1, "told once after a load");
+    stack.SyncScene(registry);
+    CHECK_MSG(countOf(log, "first:scene") == 1, "and not again for the same scene");
+
+    // The undo and Stop path restores a snapshot through the same loader.
+    CHECK(SceneSerializer::DeserializeFromString(registry, SceneSerializer::SerializeSnapshot(registry)).ok);
+    stack.SyncScene(registry);
+    CHECK_MSG(countOf(log, "first:scene") == 2, "told again after a snapshot restore");
+
+    // Two replacements between two syncs are one announcement: the layer is told the scene
+    // is not the one it knew, not how many there were.
+    CHECK(SceneSerializer::DeserializeFromString(registry, kOneEntityScene).ok);
+    CHECK(SceneSerializer::DeserializeFromString(registry, kOneEntityScene).ok);
+    stack.SyncScene(registry);
+    CHECK_MSG(countOf(log, "first:scene") == 3, "a layer is told once however many scenes passed");
+
+    // A layer pushed after a replacement is not told about the scene it was built for.
+    stack.Push(std::make_unique<SceneWatcher>("late", &log), registry);
+    stack.SyncScene(registry);
+    CHECK_MSG(countOf(log, "late:scene") == 0, "a layer pushed into this scene is not told about it");
+    CHECK(SceneSerializer::DeserializeFromString(registry, kOneEntityScene).ok);
+    stack.SyncScene(registry);
+    CHECK_MSG(countOf(log, "late:scene") == 1 && countOf(log, "first:scene") == 4, "but is told of the next one");
+
+    // And in push order.
+    log.clear();
+    CHECK(SceneSerializer::DeserializeFromString(registry, kOneEntityScene).ok);
+    stack.SyncScene(registry);
+    CHECK(log.size() == 2 && log[0] == "first:scene" && log[1] == "late:scene");
+    stack.Clear(&registry);
+}
+
+static void testALayerPushedFromInsideTheSceneCallbackIsAttachedAndNotToldAboutThatScene() {
+    entt::registry registry;
+    std::vector<std::string> log;
+    LayerStack stack;
+    const std::string childName = "child";
+
+    auto parent = std::make_unique<SceneWatcher>("parent", &log);
+    parent->pushFromInside = &childName;
+    parent->stack = &stack;
+    parent->registry = &registry;
+    stack.Push(std::move(parent), registry);
+
+    CHECK(SceneSerializer::DeserializeFromString(registry, kOneEntityScene).ok);
+    stack.SyncScene(registry);
+
+    CHECK_MSG(stack.Size() == 2, "the layer pushed from inside the callback joined the stack");
+    CHECK_MSG(countOf(log, "child:attach") == 1, "and was attached at once");
+    CHECK_MSG(countOf(log, "child:scene") == 0, "and is not told about the scene it was built for");
+    stack.SyncScene(registry);
+    CHECK_MSG(countOf(log, "child:scene") == 0 && countOf(log, "parent:scene") == 1,
+              "not on the next sync either, and the parent is still told once");
+
+    CHECK(SceneSerializer::DeserializeFromString(registry, kOneEntityScene).ok);
+    stack.SyncScene(registry);
+    CHECK_MSG(countOf(log, "child:scene") == 1, "it is told of the next replacement like any other");
+    stack.Clear(&registry);
+}
+
 static void runTests() {
+    testALayerIsToldWhenTheSceneIsReplaced();
+    testALayerPushedFromInsideTheSceneCallbackIsAttachedAndNotToldAboutThatScene();
     testLayersRunInPushOrder();
     testLayersDetachInReverse();
     testTheFixedStepDeltaIsTheFixedStep();
