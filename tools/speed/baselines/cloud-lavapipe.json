@@ -1,0 +1,791 @@
+{
+  "format": 1,
+  "machine": "cloud-lavapipe",
+  "gpu": {
+    "selected": "llvmpipe (LLVM 20.1.2, 256 bits)",
+    "vulkan": "1.4.318",
+    "driver": 104865800,
+    "offered": [
+      "llvmpipe (LLVM 20.1.2, 256 bits), Vulkan 1.4.318, vendor 0x10005, device 0x0, driver 0x6402008"
+    ]
+  },
+  "cpu": "Intel(R) Xeon(R) Processor @ 2.10GHz",
+  "os": "Linux-6.18.44-fc-v880-x86_64-with-glibc2.39",
+  "compiler": "/usr/bin/c++ (GNU 13.3.0)",
+  "build": "Release",
+  "engine": "38a259586262+dirty",
+  "python": "3.13.18",
+  "allocations": {
+    "linux-gcc13-libstdcxx": {
+      "cubes_10k": {
+        "physics": 0,
+        "transform": 0,
+        "poses": 0
+      },
+      "bodies_1k": {
+        "physics": 16,
+        "transform": 0,
+        "poses": 0
+      },
+      "characters_300": {
+        "physics": 0,
+        "transform": 0,
+        "poses": 2
+      },
+      "lit2d": {
+        "physics": 0,
+        "transform": 0,
+        "poses": 0
+      }
+    }
+  },
+  "scenes": {
+    "cubes_10k": {
+      "frames": 300,
+      "window": "1280x720",
+      "counts": {
+        "Drawables drawn": {
+          "median": 10000,
+          "worst": 10000
+        },
+        "Drawables culled": {
+          "median": 0,
+          "worst": 0
+        },
+        "Blended drawables": {
+          "median": 0,
+          "worst": 0
+        },
+        "Draw calls": {
+          "median": 2,
+          "worst": 2
+        },
+        "Pipeline binds": {
+          "median": 2,
+          "worst": 2
+        },
+        "Mesh binds": {
+          "median": 1,
+          "worst": 1
+        },
+        "Material binds": {
+          "median": 1,
+          "worst": 1
+        },
+        "Particles": {
+          "median": 0,
+          "worst": 0
+        },
+        "Shadow casters": {
+          "median": 0,
+          "worst": 2940
+        },
+        "Shadow culled": {
+          "median": 0,
+          "worst": 37060
+        },
+        "Skinned matrices": {
+          "median": 0,
+          "worst": 0
+        },
+        "Shadow passes saved": {
+          "median": 18,
+          "worst": 18
+        },
+        "Dropped draws": {
+          "median": 0,
+          "worst": 0
+        }
+      },
+      "sim": {
+        "Colliders": {
+          "median": 0,
+          "worst": 0
+        },
+        "Static bodies": {
+          "median": 0,
+          "worst": 0
+        },
+        "Kinematic bodies": {
+          "median": 0,
+          "worst": 0
+        },
+        "Awake bodies": {
+          "median": 0,
+          "worst": 0
+        },
+        "Sleeping bodies": {
+          "median": 0,
+          "worst": 0
+        },
+        "Joints": {
+          "median": 0,
+          "worst": 0
+        },
+        "Particle emitters": {
+          "median": 0,
+          "worst": 0
+        },
+        "Particles live": {
+          "median": 0,
+          "worst": 0
+        },
+        "Physics steps": {
+          "median": 1,
+          "worst": 1
+        },
+        "Broadphase pairs": {
+          "median": 0,
+          "worst": 0
+        },
+        "Contact points": {
+          "median": 0,
+          "worst": 0
+        },
+        "Trigger overlaps": {
+          "median": 0,
+          "worst": 0
+        },
+        "Transform passes": {
+          "median": 2,
+          "worst": 2
+        },
+        "Transforms resolved": {
+          "median": 20004,
+          "worst": 20004
+        },
+        "Animators advanced": {
+          "median": 0,
+          "worst": 0
+        },
+        "Poses evaluated": {
+          "median": 0,
+          "worst": 0
+        },
+        "Scripts run": {
+          "median": 0,
+          "worst": 0
+        }
+      },
+      "cpuMs": {
+        "zones": {
+          "Physics": {
+            "median": 0.010728,
+            "worst": 0.03349,
+            "worstFrame": 63
+          },
+          "Transform": {
+            "median": 0.80924,
+            "worst": 2.46134,
+            "worstFrame": 186
+          },
+          "Editor UI": {
+            "median": 0.016458,
+            "worst": 0.06995,
+            "worstFrame": 183
+          },
+          "Resource Sync": {
+            "median": 0.697258,
+            "worst": 1.98195,
+            "worstFrame": 185
+          },
+          "Pose Evaluation": {
+            "median": 0.126413,
+            "worst": 0.763161,
+            "worstFrame": 188
+          },
+          "Frame Wait": {
+            "median": 0.01554,
+            "worst": 0.064847,
+            "worstFrame": 108
+          },
+          "Frame Prepare": {
+            "median": 1.52834,
+            "worst": 13.652,
+            "worstFrame": 1
+          },
+          "Shadow Record": {
+            "median": 1.05319,
+            "worst": 1.95368,
+            "worstFrame": 189
+          },
+          "Scene Record": {
+            "median": 143.917,
+            "worst": 458.366,
+            "worstFrame": 1
+          },
+          "Queue Drain": {
+            "median": 0.0,
+            "worst": 3.35306,
+            "worstFrame": 1
+          }
+        }
+      },
+      "gpuMs": null
+    },
+    "bodies_1k": {
+      "frames": 300,
+      "window": "1280x720",
+      "counts": {
+        "Drawables drawn": {
+          "median": 1001,
+          "worst": 1001
+        },
+        "Drawables culled": {
+          "median": 0,
+          "worst": 1
+        },
+        "Blended drawables": {
+          "median": 0,
+          "worst": 0
+        },
+        "Draw calls": {
+          "median": 169,
+          "worst": 169
+        },
+        "Pipeline binds": {
+          "median": 2,
+          "worst": 2
+        },
+        "Mesh binds": {
+          "median": 168,
+          "worst": 168
+        },
+        "Material binds": {
+          "median": 1,
+          "worst": 1
+        },
+        "Particles": {
+          "median": 0,
+          "worst": 0
+        },
+        "Shadow casters": {
+          "median": 1512,
+          "worst": 1515
+        },
+        "Shadow culled": {
+          "median": 1491,
+          "worst": 2494
+        },
+        "Skinned matrices": {
+          "median": 0,
+          "worst": 0
+        },
+        "Shadow passes saved": {
+          "median": 15,
+          "worst": 15
+        },
+        "Dropped draws": {
+          "median": 0,
+          "worst": 0
+        }
+      },
+      "sim": {
+        "Colliders": {
+          "median": 1001,
+          "worst": 1001
+        },
+        "Static bodies": {
+          "median": 1,
+          "worst": 1
+        },
+        "Kinematic bodies": {
+          "median": 0,
+          "worst": 0
+        },
+        "Awake bodies": {
+          "median": 997,
+          "worst": 1000
+        },
+        "Sleeping bodies": {
+          "median": 3,
+          "worst": 13
+        },
+        "Joints": {
+          "median": 0,
+          "worst": 0
+        },
+        "Particle emitters": {
+          "median": 0,
+          "worst": 0
+        },
+        "Particles live": {
+          "median": 0,
+          "worst": 0
+        },
+        "Physics steps": {
+          "median": 1,
+          "worst": 1
+        },
+        "Broadphase pairs": {
+          "median": 2382,
+          "worst": 3537
+        },
+        "Contact points": {
+          "median": 3631,
+          "worst": 3916
+        },
+        "Trigger overlaps": {
+          "median": 0,
+          "worst": 0
+        },
+        "Transform passes": {
+          "median": 2,
+          "worst": 2
+        },
+        "Transforms resolved": {
+          "median": 2006,
+          "worst": 2006
+        },
+        "Animators advanced": {
+          "median": 0,
+          "worst": 0
+        },
+        "Poses evaluated": {
+          "median": 0,
+          "worst": 0
+        },
+        "Scripts run": {
+          "median": 0,
+          "worst": 0
+        }
+      },
+      "cpuMs": {
+        "zones": {
+          "Physics": {
+            "median": 4.48939,
+            "worst": 11.3086,
+            "worstFrame": 102
+          },
+          "Scripts": {
+            "median": 0.002067,
+            "worst": 0.06053,
+            "worstFrame": 26
+          },
+          "Transform": {
+            "median": 0.152036,
+            "worst": 0.547035,
+            "worstFrame": 187
+          },
+          "Editor UI": {
+            "median": 0.02097,
+            "worst": 0.06798,
+            "worstFrame": 45
+          },
+          "ImGui Render": {
+            "median": 0.005032,
+            "worst": 0.043,
+            "worstFrame": 13
+          },
+          "Resource Sync": {
+            "median": 0.051779,
+            "worst": 0.752478,
+            "worstFrame": 1
+          },
+          "Pose Evaluation": {
+            "median": 0.009307,
+            "worst": 0.050127,
+            "worstFrame": 98
+          },
+          "Frame Wait": {
+            "median": 0.013788,
+            "worst": 0.051601,
+            "worstFrame": 188
+          },
+          "Frame Prepare": {
+            "median": 0.618114,
+            "worst": 11.4563,
+            "worstFrame": 1
+          },
+          "Shadow Record": {
+            "median": 0.702305,
+            "worst": 1.82347,
+            "worstFrame": 115
+          },
+          "Scene Record": {
+            "median": 221.259,
+            "worst": 430.558,
+            "worstFrame": 1
+          },
+          "Queue Drain": {
+            "median": 0.0,
+            "worst": 3.94082,
+            "worstFrame": 1
+          }
+        }
+      },
+      "gpuMs": null
+    },
+    "characters_300": {
+      "frames": 300,
+      "window": "1280x720",
+      "counts": {
+        "Drawables drawn": {
+          "median": 300,
+          "worst": 300
+        },
+        "Drawables culled": {
+          "median": 0,
+          "worst": 0
+        },
+        "Blended drawables": {
+          "median": 0,
+          "worst": 0
+        },
+        "Draw calls": {
+          "median": 2,
+          "worst": 2
+        },
+        "Pipeline binds": {
+          "median": 2,
+          "worst": 2
+        },
+        "Mesh binds": {
+          "median": 1,
+          "worst": 1
+        },
+        "Material binds": {
+          "median": 1,
+          "worst": 1
+        },
+        "Particles": {
+          "median": 0,
+          "worst": 0
+        },
+        "Shadow casters": {
+          "median": 300,
+          "worst": 300
+        },
+        "Shadow culled": {
+          "median": 900,
+          "worst": 900
+        },
+        "Skinned matrices": {
+          "median": 600,
+          "worst": 600
+        },
+        "Shadow passes saved": {
+          "median": 0,
+          "worst": 0
+        },
+        "Dropped draws": {
+          "median": 0,
+          "worst": 0
+        }
+      },
+      "sim": {
+        "Colliders": {
+          "median": 0,
+          "worst": 0
+        },
+        "Static bodies": {
+          "median": 0,
+          "worst": 0
+        },
+        "Kinematic bodies": {
+          "median": 0,
+          "worst": 0
+        },
+        "Awake bodies": {
+          "median": 0,
+          "worst": 0
+        },
+        "Sleeping bodies": {
+          "median": 0,
+          "worst": 0
+        },
+        "Joints": {
+          "median": 0,
+          "worst": 0
+        },
+        "Particle emitters": {
+          "median": 0,
+          "worst": 0
+        },
+        "Particles live": {
+          "median": 0,
+          "worst": 0
+        },
+        "Physics steps": {
+          "median": 1,
+          "worst": 1
+        },
+        "Broadphase pairs": {
+          "median": 0,
+          "worst": 0
+        },
+        "Contact points": {
+          "median": 0,
+          "worst": 0
+        },
+        "Trigger overlaps": {
+          "median": 0,
+          "worst": 0
+        },
+        "Transform passes": {
+          "median": 2,
+          "worst": 2
+        },
+        "Transforms resolved": {
+          "median": 604,
+          "worst": 604
+        },
+        "Animators advanced": {
+          "median": 300,
+          "worst": 300
+        },
+        "Poses evaluated": {
+          "median": 300,
+          "worst": 300
+        },
+        "Scripts run": {
+          "median": 0,
+          "worst": 0
+        }
+      },
+      "cpuMs": {
+        "zones": {
+          "Physics": {
+            "median": 0.009997,
+            "worst": 0.047958,
+            "worstFrame": 1
+          },
+          "Animation": {
+            "median": 0.020945,
+            "worst": 0.075465,
+            "worstFrame": 218
+          },
+          "Transform": {
+            "median": 0.027677,
+            "worst": 0.392558,
+            "worstFrame": 181
+          },
+          "Editor UI": {
+            "median": 0.012142,
+            "worst": 0.05787,
+            "worstFrame": 79
+          },
+          "Resource Sync": {
+            "median": 0.023841,
+            "worst": 0.559305,
+            "worstFrame": 1
+          },
+          "Pose Evaluation": {
+            "median": 0.087277,
+            "worst": 0.308547,
+            "worstFrame": 1
+          },
+          "Frame Wait": {
+            "median": 0.011513,
+            "worst": 0.059172,
+            "worstFrame": 3
+          },
+          "Frame Prepare": {
+            "median": 0.26306,
+            "worst": 13.7887,
+            "worstFrame": 1
+          },
+          "Shadow Record": {
+            "median": 0.153077,
+            "worst": 0.880114,
+            "worstFrame": 214
+          },
+          "Scene Record": {
+            "median": 121.61,
+            "worst": 301.961,
+            "worstFrame": 1
+          },
+          "Queue Drain": {
+            "median": 0.0,
+            "worst": 3.58566,
+            "worstFrame": 1
+          }
+        }
+      },
+      "gpuMs": null
+    },
+    "lit2d": {
+      "frames": 300,
+      "window": "1280x720",
+      "counts": {
+        "Drawables drawn": {
+          "median": 2048,
+          "worst": 2048
+        },
+        "Drawables culled": {
+          "median": 0,
+          "worst": 0
+        },
+        "Blended drawables": {
+          "median": 2048,
+          "worst": 2048
+        },
+        "Draw calls": {
+          "median": 2,
+          "worst": 2
+        },
+        "Pipeline binds": {
+          "median": 3,
+          "worst": 3
+        },
+        "Mesh binds": {
+          "median": 1,
+          "worst": 1
+        },
+        "Material binds": {
+          "median": 1,
+          "worst": 1
+        },
+        "Particles": {
+          "median": 0,
+          "worst": 0
+        },
+        "Shadow casters": {
+          "median": 0,
+          "worst": 0
+        },
+        "Shadow culled": {
+          "median": 0,
+          "worst": 0
+        },
+        "Skinned matrices": {
+          "median": 0,
+          "worst": 0
+        },
+        "Shadow passes saved": {
+          "median": 18,
+          "worst": 18
+        },
+        "Dropped draws": {
+          "median": 0,
+          "worst": 0
+        }
+      },
+      "sim": {
+        "Colliders": {
+          "median": 0,
+          "worst": 0
+        },
+        "Static bodies": {
+          "median": 0,
+          "worst": 0
+        },
+        "Kinematic bodies": {
+          "median": 0,
+          "worst": 0
+        },
+        "Awake bodies": {
+          "median": 0,
+          "worst": 0
+        },
+        "Sleeping bodies": {
+          "median": 0,
+          "worst": 0
+        },
+        "Joints": {
+          "median": 0,
+          "worst": 0
+        },
+        "Particle emitters": {
+          "median": 0,
+          "worst": 0
+        },
+        "Particles live": {
+          "median": 0,
+          "worst": 0
+        },
+        "Physics steps": {
+          "median": 1,
+          "worst": 1
+        },
+        "Broadphase pairs": {
+          "median": 0,
+          "worst": 0
+        },
+        "Contact points": {
+          "median": 0,
+          "worst": 0
+        },
+        "Trigger overlaps": {
+          "median": 0,
+          "worst": 0
+        },
+        "Transform passes": {
+          "median": 2,
+          "worst": 2
+        },
+        "Transforms resolved": {
+          "median": 4194,
+          "worst": 4194
+        },
+        "Animators advanced": {
+          "median": 0,
+          "worst": 0
+        },
+        "Poses evaluated": {
+          "median": 0,
+          "worst": 0
+        },
+        "Scripts run": {
+          "median": 0,
+          "worst": 0
+        }
+      },
+      "cpuMs": {
+        "zones": {
+          "Physics": {
+            "median": 0.010487,
+            "worst": 0.039909,
+            "worstFrame": 72
+          },
+          "Transform": {
+            "median": 0.176555,
+            "worst": 0.705013,
+            "worstFrame": 80
+          },
+          "Editor UI": {
+            "median": 0.012794,
+            "worst": 0.69863,
+            "worstFrame": 297
+          },
+          "Resource Sync": {
+            "median": 0.119314,
+            "worst": 0.673591,
+            "worstFrame": 172
+          },
+          "Pose Evaluation": {
+            "median": 0.018277,
+            "worst": 0.085502,
+            "worstFrame": 206
+          },
+          "Frame Wait": {
+            "median": 0.013461,
+            "worst": 0.052705,
+            "worstFrame": 187
+          },
+          "Frame Prepare": {
+            "median": 0.196269,
+            "worst": 11.1698,
+            "worstFrame": 1
+          },
+          "Shadow Record": {
+            "median": 0.00136,
+            "worst": 0.078653,
+            "worstFrame": 1
+          },
+          "Scene Record": {
+            "median": 82.6675,
+            "worst": 344.326,
+            "worstFrame": 1
+          },
+          "Queue Drain": {
+            "median": 0.0,
+            "worst": 3.56424,
+            "worstFrame": 1
+          }
+        }
+      },
+      "gpuMs": null
+    }
+  }
+}

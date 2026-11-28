@@ -28,6 +28,9 @@
 #   tools/check.sh fixtures       the fixture scenes (tests/fixtures/) rendered twice each, in the validation tree
 #                                 with the layers PROVEN loaded, against this device's recorded md5s
 #                                 (tools/fixtures.py): no baseline for the device is NOT CHECKED, never a pass
+#   tools/check.sh speed          the four speed scenes (tests/SpeedScenes.hpp) run as a packaged game and their [Counts] and
+#                                 [Sim] blocks held EXACTLY to tools/speed/counts.json; milliseconds are warned about, never
+#                                 failed (tools/speed.py). One extra build tree of its own, with the benchmarks on
 #   tools/check.sh all            everything above
 #
 # frames and device need a Vulkan device and somewhere to open a window, which a Linux
@@ -59,6 +62,15 @@
 # times. Measured on the cloud box (lavapipe under Xvfb, JOBS=2, layers on, the trees already built): 4 minutes 28 seconds for the
 # selftest and the check together on a shared box (load average 5.7), MainScene's 120 frames at 1280x720 the slowest picture
 # (about 31 seconds a run, rendered four times in the step; the nine fixtures at 640x360 are 1 to 5 seconds a run).
+#
+# speed is tools/speed.py over a tree of its own (Release, -DSUPERSONIC_BUILD_BENCHMARKS=ON, the suites and the script plugin
+# OFF): the Release tree builds no benchmark, and speed_bench is what writes the scenes the engine is run against. Its controls
+# run first (tools/speed.py selftest: the parser holds the text a run prints, an absent row reads as zero only after its sentinel,
+# every row of a counts file moved by one fails the check, a time that doubled only warns, and the real engine on the smallest
+# scene passes against its own recording and fails against one with two numbers moved). Layers are not claimed there: the tree is
+# AUTO, which is Debug only; the validated runs with GPU timers and capture labels on are in the validation step. Not in the
+# default set: it launches the engine five times for about a minute each on lavapipe, plus the selftest's three. Set
+# SUPERSONIC_MACHINE (radeon-780m, rtx-3060-laptop, cloud-lavapipe) to have the milliseconds compared with that machine's baseline.
 #
 # replay is tools/verify-replay.sh over the Release build: the record / replay /
 # corrupt-a-checkpoint round trip that used to exist only as PowerShell. It needs
@@ -629,6 +641,28 @@ check_fixtures() {
     esac
 }
 
+check_speed() {
+    step "speed: the four speed scenes, counted exactly; milliseconds warned about, never failed"
+    have_a_display || return 0
+    local python="${PYTHON:-python3}"
+    if ! command -v "$python" >/dev/null 2>&1; then
+        echo "speed: NOT CHECKED - no $python on PATH (tools/speed.py is Python 3, standard library only)."
+        return 0
+    fi
+    # A tree of its own. build_release_tree configures Release + WERROR and nothing else, and the benchmarks (speed_bench writes
+    # the .scene files the engine is run against) are off in every other tree. The engine needs neither the suites nor the
+    # script plugin to run these scenes, so they are off here as they are for a game that builds the engine as a subproject.
+    local tree="$BUILD_ROOT/speed"
+    configure_and_build "$tree" SupersonicEngine \
+        -DCMAKE_BUILD_TYPE=Release -DSUPERSONIC_WERROR=ON -DSUPERSONIC_BUILD_BENCHMARKS=ON \
+        -DSUPERSONIC_BUILD_TESTS=OFF -DSUPERSONIC_BUILD_SCRIPT_PLUGIN=OFF
+    cmake --build "$tree" --parallel "$JOBS" --target speed_bench
+
+    # The tool's controls first: a gate that cannot fail is the failure this repository has shipped before.
+    "$python" -B tools/speed.py selftest --exe "$tree/SupersonicEngine" --bench "$tree/tools/bench/speed_bench"
+    "$python" -B tools/speed.py check --exe "$tree/SupersonicEngine" --bench "$tree/tools/bench/speed_bench"
+}
+
 check_replay() {
     step "replay: record a run, replay it, corrupt one checkpoint"
 
@@ -672,9 +706,10 @@ run() {
         device)  check_device ;;
         validation) check_validation ;;
         fixtures)   check_fixtures ;;
-        all)     local s; for s in docs shaders build options asan tsan tidy replay frames device validation fixtures; do run "$s"; done ;;
+        speed)      check_speed ;;
+        all)     local s; for s in docs shaders build options asan tsan tidy replay frames device validation fixtures speed; do run "$s"; done ;;
         -h|--help|help) usage ;;
-        *)       echo "unknown step: $name (try: docs shaders build options asan tsan tidy replay frames device validation fixtures all)" >&2; return 2 ;;
+        *)       echo "unknown step: $name (try: docs shaders build options asan tsan tidy replay frames device validation fixtures speed all)" >&2; return 2 ;;
     esac
 }
 

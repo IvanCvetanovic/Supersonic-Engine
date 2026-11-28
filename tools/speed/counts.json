@@ -1,0 +1,680 @@
+{
+  "format": 1,
+  "about": "What the speed scenes (tests/SpeedScenes.hpp) are counted to do, recorded once on the cloud (GCC, Release) and reproduced exactly by every machine: the counts are properties of the engine's planners and simulation, not of a compiler or a GPU. Nobody edits a number here to make a run pass: a move that is meant is re-recorded (speed_bench --print-cpu-counts, tools/speed.py record-counts) and the commit or the UPGRADING entry says why. Milliseconds are not in this file: tools/speed/baselines/<machine>.json holds each machine's own.",
+  "sections": {
+    "cpu": "test_speed: the in-process legs. Each scene stepped `ticks` frames with no Vulkan. `last` is the SimCounts of the last frame (gauges and flows); `sum` the flows over the whole run. lit2d here has its 64 shadow strips; the engine-run lit2d does not (a .scene cannot carry them).",
+    "allocations": "test_speed: the most allocations a system made in any of the last three frames, per toolchain id (tests/AllocationCounter.hpp). Asserted as a CEILING (recorded x 1.10 + 8) in an optimised build without a sanitizer, and only for a toolchain that has an entry; the others print what they measured.",
+    "engine": "tools/speed.py: the engine run (SupersonicEngine --hidden --fixed-step --frames N --window WxH --scene S, as a packaged game): the [Counts] and [Sim] medians and worsts, exact."
+  },
+  "cpu": {
+    "cubes_10k": {
+      "ticks": 6,
+      "last": {
+        "colliders": 0,
+        "staticBodies": 0,
+        "kinematicBodies": 0,
+        "awakeBodies": 0,
+        "sleepingBodies": 0,
+        "joints": 0,
+        "particleEmitters": 0,
+        "particlesLive": 0,
+        "physicsSteps": 1,
+        "broadphasePairs": 0,
+        "contactPoints": 0,
+        "triggerOverlaps": 0,
+        "transformPasses": 2,
+        "transformsResolved": 20004,
+        "animatorsAdvanced": 0,
+        "posesEvaluated": 0,
+        "scriptsRun": 0
+      },
+      "sum": {
+        "physicsSteps": 6,
+        "broadphasePairs": 0,
+        "contactPoints": 0,
+        "triggerOverlaps": 0,
+        "transformPasses": 12,
+        "transformsResolved": 120024,
+        "animatorsAdvanced": 0,
+        "posesEvaluated": 0,
+        "scriptsRun": 0
+      }
+    },
+    "bodies_1k": {
+      "ticks": 300,
+      "last": {
+        "colliders": 1001,
+        "staticBodies": 1,
+        "kinematicBodies": 0,
+        "awakeBodies": 992,
+        "sleepingBodies": 8,
+        "joints": 0,
+        "particleEmitters": 0,
+        "particlesLive": 0,
+        "physicsSteps": 1,
+        "broadphasePairs": 3498,
+        "contactPoints": 3914,
+        "triggerOverlaps": 0,
+        "transformPasses": 2,
+        "transformsResolved": 2006,
+        "animatorsAdvanced": 0,
+        "posesEvaluated": 0,
+        "scriptsRun": 0
+      },
+      "sum": {
+        "physicsSteps": 300,
+        "broadphasePairs": 676292,
+        "contactPoints": 1036684,
+        "triggerOverlaps": 0,
+        "transformPasses": 600,
+        "transformsResolved": 601800,
+        "animatorsAdvanced": 0,
+        "posesEvaluated": 0,
+        "scriptsRun": 0
+      }
+    },
+    "characters_300": {
+      "ticks": 30,
+      "last": {
+        "colliders": 0,
+        "staticBodies": 0,
+        "kinematicBodies": 0,
+        "awakeBodies": 0,
+        "sleepingBodies": 0,
+        "joints": 0,
+        "particleEmitters": 0,
+        "particlesLive": 0,
+        "physicsSteps": 1,
+        "broadphasePairs": 0,
+        "contactPoints": 0,
+        "triggerOverlaps": 0,
+        "transformPasses": 2,
+        "transformsResolved": 604,
+        "animatorsAdvanced": 300,
+        "posesEvaluated": 300,
+        "scriptsRun": 0
+      },
+      "sum": {
+        "physicsSteps": 30,
+        "broadphasePairs": 0,
+        "contactPoints": 0,
+        "triggerOverlaps": 0,
+        "transformPasses": 60,
+        "transformsResolved": 18120,
+        "animatorsAdvanced": 9000,
+        "posesEvaluated": 9000,
+        "scriptsRun": 0
+      }
+    },
+    "lit2d": {
+      "ticks": 6,
+      "last": {
+        "colliders": 0,
+        "staticBodies": 0,
+        "kinematicBodies": 0,
+        "awakeBodies": 0,
+        "sleepingBodies": 0,
+        "joints": 0,
+        "particleEmitters": 0,
+        "particlesLive": 0,
+        "physicsSteps": 1,
+        "broadphasePairs": 0,
+        "contactPoints": 0,
+        "triggerOverlaps": 0,
+        "transformPasses": 2,
+        "transformsResolved": 4194,
+        "animatorsAdvanced": 0,
+        "posesEvaluated": 0,
+        "scriptsRun": 0
+      },
+      "sum": {
+        "physicsSteps": 6,
+        "broadphasePairs": 0,
+        "contactPoints": 0,
+        "triggerOverlaps": 0,
+        "transformPasses": 12,
+        "transformsResolved": 25164,
+        "animatorsAdvanced": 0,
+        "posesEvaluated": 0,
+        "scriptsRun": 0
+      }
+    }
+  },
+  "allocations": {
+    "linux-gcc13-libstdcxx": {
+      "cubes_10k": {
+        "physics": 0,
+        "transform": 0,
+        "poses": 0
+      },
+      "bodies_1k": {
+        "physics": 16,
+        "transform": 0,
+        "poses": 0
+      },
+      "characters_300": {
+        "physics": 0,
+        "transform": 0,
+        "poses": 2
+      },
+      "lit2d": {
+        "physics": 0,
+        "transform": 0,
+        "poses": 0
+      }
+    }
+  },
+  "engine": {
+    "window": "1280x720",
+    "scenes": {
+      "cubes_10k": {
+        "frames": 300,
+        "counts": {
+          "Drawables drawn": {
+            "median": 10000,
+            "worst": 10000
+          },
+          "Drawables culled": {
+            "median": 0,
+            "worst": 0
+          },
+          "Blended drawables": {
+            "median": 0,
+            "worst": 0
+          },
+          "Draw calls": {
+            "median": 2,
+            "worst": 2
+          },
+          "Pipeline binds": {
+            "median": 2,
+            "worst": 2
+          },
+          "Mesh binds": {
+            "median": 1,
+            "worst": 1
+          },
+          "Material binds": {
+            "median": 1,
+            "worst": 1
+          },
+          "Particles": {
+            "median": 0,
+            "worst": 0
+          },
+          "Shadow casters": {
+            "median": 0,
+            "worst": 2940
+          },
+          "Shadow culled": {
+            "median": 0,
+            "worst": 37060
+          },
+          "Skinned matrices": {
+            "median": 0,
+            "worst": 0
+          },
+          "Shadow passes saved": {
+            "median": 18,
+            "worst": 18
+          },
+          "Dropped draws": {
+            "median": 0,
+            "worst": 0
+          }
+        },
+        "sim": {
+          "Colliders": {
+            "median": 0,
+            "worst": 0
+          },
+          "Static bodies": {
+            "median": 0,
+            "worst": 0
+          },
+          "Kinematic bodies": {
+            "median": 0,
+            "worst": 0
+          },
+          "Awake bodies": {
+            "median": 0,
+            "worst": 0
+          },
+          "Sleeping bodies": {
+            "median": 0,
+            "worst": 0
+          },
+          "Joints": {
+            "median": 0,
+            "worst": 0
+          },
+          "Particle emitters": {
+            "median": 0,
+            "worst": 0
+          },
+          "Particles live": {
+            "median": 0,
+            "worst": 0
+          },
+          "Physics steps": {
+            "median": 1,
+            "worst": 1
+          },
+          "Broadphase pairs": {
+            "median": 0,
+            "worst": 0
+          },
+          "Contact points": {
+            "median": 0,
+            "worst": 0
+          },
+          "Trigger overlaps": {
+            "median": 0,
+            "worst": 0
+          },
+          "Transform passes": {
+            "median": 2,
+            "worst": 2
+          },
+          "Transforms resolved": {
+            "median": 20004,
+            "worst": 20004
+          },
+          "Animators advanced": {
+            "median": 0,
+            "worst": 0
+          },
+          "Poses evaluated": {
+            "median": 0,
+            "worst": 0
+          },
+          "Scripts run": {
+            "median": 0,
+            "worst": 0
+          }
+        }
+      },
+      "bodies_1k": {
+        "frames": 300,
+        "counts": {
+          "Drawables drawn": {
+            "median": 1001,
+            "worst": 1001
+          },
+          "Drawables culled": {
+            "median": 0,
+            "worst": 1
+          },
+          "Blended drawables": {
+            "median": 0,
+            "worst": 0
+          },
+          "Draw calls": {
+            "median": 169,
+            "worst": 169
+          },
+          "Pipeline binds": {
+            "median": 2,
+            "worst": 2
+          },
+          "Mesh binds": {
+            "median": 168,
+            "worst": 168
+          },
+          "Material binds": {
+            "median": 1,
+            "worst": 1
+          },
+          "Particles": {
+            "median": 0,
+            "worst": 0
+          },
+          "Shadow casters": {
+            "median": 1512,
+            "worst": 1515
+          },
+          "Shadow culled": {
+            "median": 1491,
+            "worst": 2494
+          },
+          "Skinned matrices": {
+            "median": 0,
+            "worst": 0
+          },
+          "Shadow passes saved": {
+            "median": 15,
+            "worst": 15
+          },
+          "Dropped draws": {
+            "median": 0,
+            "worst": 0
+          }
+        },
+        "sim": {
+          "Colliders": {
+            "median": 1001,
+            "worst": 1001
+          },
+          "Static bodies": {
+            "median": 1,
+            "worst": 1
+          },
+          "Kinematic bodies": {
+            "median": 0,
+            "worst": 0
+          },
+          "Awake bodies": {
+            "median": 997,
+            "worst": 1000
+          },
+          "Sleeping bodies": {
+            "median": 3,
+            "worst": 13
+          },
+          "Joints": {
+            "median": 0,
+            "worst": 0
+          },
+          "Particle emitters": {
+            "median": 0,
+            "worst": 0
+          },
+          "Particles live": {
+            "median": 0,
+            "worst": 0
+          },
+          "Physics steps": {
+            "median": 1,
+            "worst": 1
+          },
+          "Broadphase pairs": {
+            "median": 2382,
+            "worst": 3537
+          },
+          "Contact points": {
+            "median": 3631,
+            "worst": 3916
+          },
+          "Trigger overlaps": {
+            "median": 0,
+            "worst": 0
+          },
+          "Transform passes": {
+            "median": 2,
+            "worst": 2
+          },
+          "Transforms resolved": {
+            "median": 2006,
+            "worst": 2006
+          },
+          "Animators advanced": {
+            "median": 0,
+            "worst": 0
+          },
+          "Poses evaluated": {
+            "median": 0,
+            "worst": 0
+          },
+          "Scripts run": {
+            "median": 0,
+            "worst": 0
+          }
+        }
+      },
+      "characters_300": {
+        "frames": 300,
+        "counts": {
+          "Drawables drawn": {
+            "median": 300,
+            "worst": 300
+          },
+          "Drawables culled": {
+            "median": 0,
+            "worst": 0
+          },
+          "Blended drawables": {
+            "median": 0,
+            "worst": 0
+          },
+          "Draw calls": {
+            "median": 2,
+            "worst": 2
+          },
+          "Pipeline binds": {
+            "median": 2,
+            "worst": 2
+          },
+          "Mesh binds": {
+            "median": 1,
+            "worst": 1
+          },
+          "Material binds": {
+            "median": 1,
+            "worst": 1
+          },
+          "Particles": {
+            "median": 0,
+            "worst": 0
+          },
+          "Shadow casters": {
+            "median": 300,
+            "worst": 300
+          },
+          "Shadow culled": {
+            "median": 900,
+            "worst": 900
+          },
+          "Skinned matrices": {
+            "median": 600,
+            "worst": 600
+          },
+          "Shadow passes saved": {
+            "median": 0,
+            "worst": 0
+          },
+          "Dropped draws": {
+            "median": 0,
+            "worst": 0
+          }
+        },
+        "sim": {
+          "Colliders": {
+            "median": 0,
+            "worst": 0
+          },
+          "Static bodies": {
+            "median": 0,
+            "worst": 0
+          },
+          "Kinematic bodies": {
+            "median": 0,
+            "worst": 0
+          },
+          "Awake bodies": {
+            "median": 0,
+            "worst": 0
+          },
+          "Sleeping bodies": {
+            "median": 0,
+            "worst": 0
+          },
+          "Joints": {
+            "median": 0,
+            "worst": 0
+          },
+          "Particle emitters": {
+            "median": 0,
+            "worst": 0
+          },
+          "Particles live": {
+            "median": 0,
+            "worst": 0
+          },
+          "Physics steps": {
+            "median": 1,
+            "worst": 1
+          },
+          "Broadphase pairs": {
+            "median": 0,
+            "worst": 0
+          },
+          "Contact points": {
+            "median": 0,
+            "worst": 0
+          },
+          "Trigger overlaps": {
+            "median": 0,
+            "worst": 0
+          },
+          "Transform passes": {
+            "median": 2,
+            "worst": 2
+          },
+          "Transforms resolved": {
+            "median": 604,
+            "worst": 604
+          },
+          "Animators advanced": {
+            "median": 300,
+            "worst": 300
+          },
+          "Poses evaluated": {
+            "median": 300,
+            "worst": 300
+          },
+          "Scripts run": {
+            "median": 0,
+            "worst": 0
+          }
+        }
+      },
+      "lit2d": {
+        "frames": 300,
+        "counts": {
+          "Drawables drawn": {
+            "median": 2048,
+            "worst": 2048
+          },
+          "Drawables culled": {
+            "median": 0,
+            "worst": 0
+          },
+          "Blended drawables": {
+            "median": 2048,
+            "worst": 2048
+          },
+          "Draw calls": {
+            "median": 2,
+            "worst": 2
+          },
+          "Pipeline binds": {
+            "median": 3,
+            "worst": 3
+          },
+          "Mesh binds": {
+            "median": 1,
+            "worst": 1
+          },
+          "Material binds": {
+            "median": 1,
+            "worst": 1
+          },
+          "Particles": {
+            "median": 0,
+            "worst": 0
+          },
+          "Shadow casters": {
+            "median": 0,
+            "worst": 0
+          },
+          "Shadow culled": {
+            "median": 0,
+            "worst": 0
+          },
+          "Skinned matrices": {
+            "median": 0,
+            "worst": 0
+          },
+          "Shadow passes saved": {
+            "median": 18,
+            "worst": 18
+          },
+          "Dropped draws": {
+            "median": 0,
+            "worst": 0
+          }
+        },
+        "sim": {
+          "Colliders": {
+            "median": 0,
+            "worst": 0
+          },
+          "Static bodies": {
+            "median": 0,
+            "worst": 0
+          },
+          "Kinematic bodies": {
+            "median": 0,
+            "worst": 0
+          },
+          "Awake bodies": {
+            "median": 0,
+            "worst": 0
+          },
+          "Sleeping bodies": {
+            "median": 0,
+            "worst": 0
+          },
+          "Joints": {
+            "median": 0,
+            "worst": 0
+          },
+          "Particle emitters": {
+            "median": 0,
+            "worst": 0
+          },
+          "Particles live": {
+            "median": 0,
+            "worst": 0
+          },
+          "Physics steps": {
+            "median": 1,
+            "worst": 1
+          },
+          "Broadphase pairs": {
+            "median": 0,
+            "worst": 0
+          },
+          "Contact points": {
+            "median": 0,
+            "worst": 0
+          },
+          "Trigger overlaps": {
+            "median": 0,
+            "worst": 0
+          },
+          "Transform passes": {
+            "median": 2,
+            "worst": 2
+          },
+          "Transforms resolved": {
+            "median": 4194,
+            "worst": 4194
+          },
+          "Animators advanced": {
+            "median": 0,
+            "worst": 0
+          },
+          "Poses evaluated": {
+            "median": 0,
+            "worst": 0
+          },
+          "Scripts run": {
+            "median": 0,
+            "worst": 0
+          }
+        }
+      }
+    }
+  }
+}

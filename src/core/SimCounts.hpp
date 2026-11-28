@@ -1,5 +1,7 @@
 #pragma once
 
+#include <array>
+#include <cstddef>
 #include <cstdint>
 
 namespace Supersonic {
@@ -79,5 +81,35 @@ struct SimCounts {
 
     friend bool operator==(const SimCounts&, const SimCounts&) = default;
 };
+
+// Every field once, in the order the [Sim] block prints them: its key (the camelCase name, which tools/speed/counts.json uses),
+// its label (what the block prints), the member, and whether it is a gauge. One table, so the report, the speed suite's counts
+// file and the tests cannot disagree about which fields exist.
+struct SimCountsField {
+    const char* key;
+    const char* label;
+    uint32_t SimCounts::*member;
+    bool gauge;
+};
+
+inline constexpr std::array<SimCountsField, 17> kSimCountsFields = {{
+    {"colliders", "Colliders", &SimCounts::colliders, true},
+    {"staticBodies", "Static bodies", &SimCounts::staticBodies, true},
+    {"kinematicBodies", "Kinematic bodies", &SimCounts::kinematicBodies, true},
+    {"awakeBodies", "Awake bodies", &SimCounts::awakeBodies, true},
+    {"sleepingBodies", "Sleeping bodies", &SimCounts::sleepingBodies, true},
+    {"joints", "Joints", &SimCounts::joints, true},
+    {"particleEmitters", "Particle emitters", &SimCounts::particleEmitters, true},
+    {"particlesLive", "Particles live", &SimCounts::particlesLive, true},
+    {"physicsSteps", "Physics steps", &SimCounts::physicsSteps, false},
+    {"broadphasePairs", "Broadphase pairs", &SimCounts::broadphasePairs, false},
+    {"contactPoints", "Contact points", &SimCounts::contactPoints, false},
+    {"triggerOverlaps", "Trigger overlaps", &SimCounts::triggerOverlaps, false},
+    {"transformPasses", "Transform passes", &SimCounts::transformPasses, false},
+    {"transformsResolved", "Transforms resolved", &SimCounts::transformsResolved, false},
+    {"animatorsAdvanced", "Animators advanced", &SimCounts::animatorsAdvanced, false},
+    {"posesEvaluated", "Poses evaluated", &SimCounts::posesEvaluated, false},
+    {"scriptsRun", "Scripts run", &SimCounts::scriptsRun, false},
+}};
 
 } // namespace Supersonic

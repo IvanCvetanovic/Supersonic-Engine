@@ -12,8 +12,8 @@ Exact commands for building, testing and running **Supersonic Engine**.
 - **A JDK** (optional; 9 or newer for `javac --release`, measured on 17 only): only for
   `test_reporttext`, which is Skipped without one (see Test below).
 - **Python** (optional; 3.8 or newer, standard library only, run as `python` or `python3`): only for
-  `tools/fixtures.py` and `tools/check.sh fixtures`, which print `NOT CHECKED - no python3` without it (a skip,
-  never a pass). Nothing else in the build or the suites needs it.
+  `tools/fixtures.py`, `tools/speed.py` and their `tools/check.sh` steps (`fixtures`, `speed`), which print `NOT CHECKED
+  - no python3` without it (a skip, never a pass). Nothing else in the build or the suites needs it.
 - **Graphics**: a Vulkan-capable driver.
 - **Vulkan SDK**: strongly recommended, and effectively required for development.
   Without it you get no validation layers and no shader compiler — see below.
@@ -58,7 +58,7 @@ CI passes explicitly.
 | `SUPERSONIC_BUILD_EDITOR` | ON when the engine is the top-level project | The `SupersonicEngine` editor executable |
 | `SUPERSONIC_BUILD_SCRIPT_PLUGIN` | same | `GameScripts`, the sample hot-reload plugin |
 | `SUPERSONIC_BUILD_TESTS` | same | The engine's own suites |
-| `SUPERSONIC_BUILD_BENCHMARKS` | OFF everywhere | `tools/bench`: `physics_bench` (three scenes, ms/step and a bitwise checksum of the result) and `dedupe_bench` (hull deduplication, grid against all-pairs). Not in ctest - a timing has no pass or fail. Build Release, run before and after a change: the timings may move, the checksums must not |
+| `SUPERSONIC_BUILD_BENCHMARKS` | OFF everywhere | `tools/bench`: `physics_bench` (three scenes, ms/step and a bitwise checksum of the result) and `dedupe_bench` (hull deduplication, grid against all-pairs) and `speed_bench` (the four speed scenes of `tests/SpeedScenes.hpp` timed with a checksum, and the writer of the `.scene` files `tools/speed.py` runs: `--write-scenes`, `--print-cpu-counts`, `--print-allocations`). Not in ctest - a timing has no pass or fail. Build Release, run before and after a change: the timings may move, the checksums must not |
 | `SUPERSONIC_WERROR` | OFF | Warnings in the engine's own code and suites are errors (vendored code is compiled with its warnings off, so it is not held to this). PRIVATE where applied, so it costs a game nothing. `tools/check.sh build` turns it on |
 | `SUPERSONIC_PRECOMPILE_HEADERS` | ON | Precompiles `vulkan.hpp`, EnTT, GLM and the standard headers for the engine's own translation units. PRIVATE to `SupersonicCore`, so a game's targets compile exactly as before; off if a build tool of yours dislikes a precompiled header (ccache caches nothing behind one without its `pch_defines,time_macros` sloppiness) |
 | `SUPERSONIC_ENABLE_VALIDATION` | `AUTO` | `ON`, `OFF` or `AUTO`. `AUTO` requests the validation layers on Debug only; `ON` validates in every configuration (CI's Release validation leg), `OFF` in none. A missing layer is a loud warning, not an error |
@@ -374,6 +374,7 @@ tools/check.sh frames         # a scene rendered twice: the same picture, and a 
 tools/check.sh device         # the suites that need a Vulkan device (ctest -L device)
 tools/check.sh validation     # the same, and a rendered scene, with the validation layers PROVEN on
 tools/check.sh fixtures       # the nine fixture scenes and the two reference scenes, twice each, against this GPU's md5s
+tools/check.sh speed          # the four speed scenes: [Counts] and [Sim] held exactly to tools/speed/counts.json; ms only warned about
 tools/install-hooks.sh        # run docs + shaders before every push (tools/git-hooks/pre-push)
 ```
 
@@ -386,6 +387,25 @@ code CI itself runs, not a copy of it. Build trees go under `build-check/`
 The replay round trip below is its `replay` step, outside the default set: it
 needs a Vulkan device and somewhere to open a window, and is the slowest step by
 far on a software device.
+
+#### `speed`: counted exactly, timed per machine, never failed on time
+
+The speed suite is a smoke alarm, not a goal. `test_speed` steps four fixed scenes (`tests/SpeedScenes.hpp`: 10,000
+cubes, 1,000 physics bodies, 300 animated characters, a lit 2D level with 48 lights) with no Vulkan and asserts the
+exact `SimCounts` of each against the `cpu` section of `tools/speed/counts.json`, and, in an optimised build without a
+sanitizer, an allocation CEILING per system keyed by toolchain (recorded x 1.10 + 8; every other build prints "not
+counted" and asserts nothing). `tools/check.sh speed` builds a tree of its own (the benchmarks are off in the others:
+`speed_bench` writes the scenes), runs `tools/speed.py selftest` and then `tools/speed.py check`, which runs the engine
+as a packaged game on each scene (`--hidden --fixed-step --frames 300 --window 1280x720 --scene`) and holds its
+`[Counts]` and `[Sim]` blocks EXACTLY to the `engine` section of `counts.json`: those are CPU planner and simulation
+outputs, the same on lavapipe and on a laptop. Milliseconds are printed against the machine's own baseline
+(`tools/speed/baselines/<machine>.json`, the machine from `SUPERSONIC_MACHINE`: `cloud-lavapipe`, `radeon-780m`,
+`rtx-3060-laptop`; `python3 tools/speed.py record --machine <id>` writes one) and WARN when a zone is over 1.25 times
+the baseline and over 0.3 ms more; they never fail a run. A move in a count is re-recorded
+(`python3 tools/speed.py record --counts --replace-counts`) only for a change that is meant, with the reason in the commit
+and in `UPGRADING.md`: a counts file edited to make a failing run pass defeats the suite, as a re-pinned replay golden
+would. Measured on the cloud box (lavapipe under Xvfb, JOBS=2, tree built): `check` 3 minutes 5 seconds for the four scenes
+at 300 frames, `selftest` with its engine leg 2 minutes 23 seconds.
 
 #### `validation`: the layers on, proven loaded, and a control that must fail
 

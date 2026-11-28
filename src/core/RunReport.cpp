@@ -126,29 +126,14 @@ std::string FormatCountsBlock(const std::vector<RenderSystem::Stats>& frames) {
 std::string FormatSimBlock(const std::vector<SimCounts>& frames) {
     if (frames.empty()) return {};
 
-    static const std::vector<Row<SimCounts, uint32_t>> kFields = {
-        {"Colliders", &SimCounts::colliders},
-        {"Static bodies", &SimCounts::staticBodies},
-        {"Kinematic bodies", &SimCounts::kinematicBodies},
-        {"Awake bodies", &SimCounts::awakeBodies},
-        {"Sleeping bodies", &SimCounts::sleepingBodies},
-        {"Joints", &SimCounts::joints},
-        {"Particle emitters", &SimCounts::particleEmitters},
-        {"Particles live", &SimCounts::particlesLive},
-        {"Physics steps", &SimCounts::physicsSteps},
-        {"Broadphase pairs", &SimCounts::broadphasePairs},
-        {"Contact points", &SimCounts::contactPoints},
-        {"Trigger overlaps", &SimCounts::triggerOverlaps},
-        {"Transform passes", &SimCounts::transformPasses},
-        {"Transforms resolved", &SimCounts::transformsResolved},
-        {"Animators advanced", &SimCounts::animatorsAdvanced},
-        {"Poses evaluated", &SimCounts::posesEvaluated},
-        {"Scripts run", &SimCounts::scriptsRun},
-    };
+    // The table the fields are declared in (core/SimCounts.hpp), so a field added there is printed here.
+    std::vector<Row<SimCounts, uint32_t>> rows;
+    rows.reserve(kSimCountsFields.size());
+    for (const SimCountsField& field : kSimCountsFields) rows.push_back({field.label, field.member});
 
     std::ostringstream out = makeStream();
     out << "[Sim] Per frame over " << frames.size() << " frame(s), median and worst:\n";
-    appendCounterRows(out, frames, kFields);
+    appendCounterRows(out, frames, rows);
     return out.str();
 }
 

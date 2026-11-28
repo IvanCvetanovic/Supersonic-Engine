@@ -118,6 +118,9 @@ add_engine_test(test_platform)
 # What the simulation did, counted (core/SimCounts.hpp), the pure report text of a --frames run (core/RunReport.hpp) and the
 # speed scenes with their exact counts (tests/SpeedScenes.hpp, tools/speed/counts.json). Counts are asserted, milliseconds never.
 add_engine_test(test_speed)
+# WORKING_DIRECTORY: the counts file (tools/speed/counts.json) and the character scene's rig (assets/models/bender.gltf) resolve
+# against the repository root.
+set_tests_properties(test_speed PROPERTIES WORKING_DIRECTORY "${SUPERSONIC_SRC}")
 
 # Suites that read real assets need the project root, because asset paths
 # resolve against the working directory.

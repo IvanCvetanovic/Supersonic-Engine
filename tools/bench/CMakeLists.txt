@@ -16,3 +16,9 @@ endfunction()
 
 supersonic_add_benchmark(physics_bench)
 supersonic_add_benchmark(dedupe_bench)
+
+# The speed scenes, timed, and the .scene files tools/speed.py runs the engine against. It includes tests/SpeedScenes.hpp, which
+# is the builders test_speed asserts exact counts on, so it takes the harness target for its include path (the tests directory):
+# supersonic_add_benchmark links SupersonicCore only, and the harness is defined whether or not the engine's own suites are built.
+supersonic_add_benchmark(speed_bench)
+target_link_libraries(speed_bench PRIVATE Supersonic::TestHarness)

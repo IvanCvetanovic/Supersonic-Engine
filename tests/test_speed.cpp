@@ -5,12 +5,21 @@
 // SimCounts (core/SimCounts.hpp) first: the hand-counted scenes, gauges against flows, and the claim
 // that an unasked-for run is the run it always was.
 
+// This suite replaces the global operator new to count allocations (tests/AllocationCounter.hpp), in optimised builds without a
+// sanitizer only; the definition must come before anything that might allocate.
+#define SUPERSONIC_DEFINE_ALLOCATION_COUNTER
+#include "AllocationCounter.hpp"
+
 #include "TestHarness.hpp"
 
+#include "SpeedCounts.hpp"
+#include "SpeedScenes.hpp"
 #include "core/AnimationLibrary.hpp"
 #include "core/AnimationSystem.hpp"
 #include "core/Components.hpp"
 #include "core/GpuTimings.hpp"
+#include "core/Json.hpp"
+#include "core/Light2D.hpp"
 #include "core/ParticleSystem.hpp"
 #include "core/PhysicsSettings.hpp"
 #include "core/PhysicsSystem.hpp"
@@ -19,8 +28,13 @@
 #include "core/SimCounts.hpp"
 #include "core/TransformSystem.hpp"
 
+#include <cctype>
+#include <chrono>
 #include <cstdint>
 #include <cstring>
+#include <fstream>
+#include <iostream>
+#include <sstream>
 #include <string>
 #include <vector>
 
@@ -513,6 +527,261 @@ void testTheRingReturnsFrameNMinusTwoAndNeverTwiceAndNeverAnUnwrittenSlot() {
     CHECK_MSG(!ring.Take(0, frame), "a cleared ring reads nothing");
 }
 
+// ---- The four scenes ------------------------------------------------------------------------------------------------------
+//
+// Each is built from a fixed seed (tests/SpeedScenes.hpp) and stepped for its own number of frames; the SimCounts of the last
+// frame, and the flows summed over the run, must equal what tools/speed/counts.json records. The counts do not depend on the
+// compiler or the machine, which is the whole claim: the first run on the owner's MSVC laptop is the first cross-compiler check of it.
+
+constexpr const char* kCountsFile = "tools/speed/counts.json";
+constexpr uint32_t kPaletteCapacity = 1024;   // VulkanRenderer::kMaxPaletteMatrices, which is private
+
+struct Ran {
+    std::vector<SpeedCounts::SceneRun> runs;
+    std::vector<std::string> skipped;
+    std::vector<std::pair<std::string, SpeedScenes::AllocationSample>> allocations;
+    double seconds{0.0};
+    // The properties each scene is meant to have beyond its counts (a light gathered, a palette that fits).
+    uint32_t lit2dLights{0}, lit2dLightsDropped{0}, lit2dStrips{0}, lit2dStripsDropped{0};
+    uint32_t characterMatrices{0}, charactersUnskinned{0};
+};
+
+bool optimisedBuild() {
+#ifdef NDEBUG
+    return true;
+#else
+    return false;
+#endif
+}
+
+const Ran& ranScenes() {
+    static const Ran ran = [] {
+        Ran out;
+        const auto started = std::chrono::steady_clock::now();
+        for (const SpeedScenes::SceneSpec& spec : SpeedScenes::kScenes) {
+            // A build with checked iterators (MSVC Debug) is between three and two hundred times slower, and the heavy scenes
+            // are a thousand bodies for two hundred and forty frames and three hundred skinned characters: the suite says so
+            // and leaves them to the optimised and sanitizer builds, which assert everything.
+            if (spec.heavy && !optimisedBuild()) {
+                std::cout << "test_speed: SKIPPED the scene " << spec.name
+                          << " in a build without NDEBUG (checked iterators make it too slow; the optimised and ASan builds run it)\n";
+                out.skipped.push_back(spec.name);
+                continue;
+            }
+            entt::registry registry;
+            AnimationLibrary library;
+            const std::string name = spec.name;
+            if (name == "cubes_10k") SpeedScenes::BuildCubes10k(registry);
+            else if (name == "bodies_1k") SpeedScenes::BuildBodies1k(registry);
+            else if (name == "characters_300") {
+                SpeedScenes::BuildCharacters300(registry);
+                SpeedScenes::PrepareCharacters(registry, library);
+            } else if (name == "lit2d") SpeedScenes::BuildLit2D(registry, true);
+
+            SpeedCounts::SceneRun run;
+            run.name = name;
+            run.ticks = spec.ticks;
+            run.counts = SpeedScenes::RunScene(registry, library, spec.ticks,
+                                               Allocations::Countable() ? &Allocations::Count : nullptr);
+            out.allocations.emplace_back(name, run.counts.allocations);
+            out.runs.push_back(run);
+
+            if (name == "lit2d") {
+                std::vector<GpuLight2D> lights;
+                std::vector<entt::entity> owners;
+                std::vector<glm::uvec2> ranges;
+                std::vector<GpuShadow2D> strips;
+                out.lit2dLights = Light2D::GatherLights2D(registry, lights, kMaxLights2D, &out.lit2dLightsDropped, &owners);
+                out.lit2dStrips = Light2D::GatherShadows2D(registry, owners, ranges, strips, kMaxShadows2D, &out.lit2dStripsDropped);
+            }
+            if (name == "characters_300") {
+                std::vector<glm::mat4> palette;
+                out.characterMatrices = AnimationSystem::GatherPalettes(registry, palette, kPaletteCapacity);
+                for (auto [entity, skin] : registry.view<SkinnedMeshComponent>().each()) {
+                    (void)entity;
+                    if (skin.paletteBase < 0) ++out.charactersUnskinned;
+                }
+            }
+        }
+        out.seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();
+        return out;
+    }();
+    return ran;
+}
+
+bool readCountsFile(Json::Value& out, std::string& error) {
+    std::ifstream file(kCountsFile, std::ios::binary);
+    if (!file) {
+        error = std::string(kCountsFile) + " does not exist (run the suite from the repository root)";
+        return false;
+    }
+    std::stringstream text;
+    text << file.rdbuf();
+    return Json::Parse(text.str(), out, error);
+}
+
+void testTheFourScenesHoldTheirCounts() {
+    // Fails under: any change to what a system counts, to how many of a thing a scene builds, or to the work the engine does
+    // for one of these scenes - which is what this file is for - and under a counts file that is missing or has no entry for a
+    // scene that ran (a suite that passes having compared nothing).
+    const Ran& ran = ranScenes();
+    std::cout << "test_speed: the scenes took " << ran.seconds << " s"
+              << (optimisedBuild() ? " (optimised build)" : " (build without NDEBUG)") << "\n";
+
+    Json::Value file;
+    std::string error;
+    CHECK_MSG(readCountsFile(file, error), error);
+    if (error.empty()) {
+        const SpeedCounts::Comparison comparison = SpeedCounts::Compare(file, ran.runs, ran.skipped);
+        for (const std::string& failure : comparison.failures) {
+            CHECK_MSG(false, failure);
+        }
+        for (const std::string& warning : comparison.warnings) std::cout << "test_speed: warning: " << warning << "\n";
+        CHECK_MSG(comparison.Ok(), "the counts differ from " + std::string(kCountsFile) +
+                  "; what was counted, to paste after a move that is meant:\n" + SpeedCounts::CpuSectionJson(ran.runs));
+        CHECK_MSG(!ran.runs.empty(), "at least one scene ran");
+    }
+
+    // What each scene is for, beyond its numbers: the claims the card makes about it, which a number alone would not say if the
+    // scene quietly stopped being what it is.
+    for (const SpeedCounts::SceneRun& run : ran.runs) {
+        const SimCounts& last = run.counts.last;
+        if (run.name == "cubes_10k") {
+            CHECK_EQ(last.transformsResolved, 2u * (10000u + 2u));   // ten thousand cubes, a camera and a sun, twice a frame
+            CHECK_EQ(last.colliders, 0u);
+        } else if (run.name == "bodies_1k") {
+            CHECK_EQ(last.colliders, 1001u);                       // a thousand bodies and the floor they stand on
+            CHECK_EQ(last.staticBodies, 1u);
+            CHECK_EQ(last.awakeBodies + last.sleepingBodies, 1000u);
+            CHECK_MSG(last.awakeBodies > 0u && last.sleepingBodies > 0u,
+                      "after 300 frames some stacks have settled and slept and most have not: both counts are in the record");
+            CHECK_MSG(last.contactPoints > 0u && last.broadphasePairs > 0u, "a thousand bodies in columns touch");
+        } else if (run.name == "characters_300") {
+            CHECK_EQ(last.animatorsAdvanced, 300u);
+            CHECK_EQ(last.posesEvaluated, 300u);
+        }
+    }
+    if (ran.lit2dLights != 0 || ran.lit2dStrips != 0) {
+        CHECK_EQ(ran.lit2dLights, 48u);                    // under kMaxLights2D (64): none dropped
+        CHECK_EQ(ran.lit2dLightsDropped, 0u);
+        CHECK_EQ(ran.lit2dStrips, 64u);                    // under kMaxShadows2D (256): all kept
+        CHECK_EQ(ran.lit2dStripsDropped, 0u);
+    }
+    for (const SpeedCounts::SceneRun& run : ran.runs) {
+        if (run.name != "characters_300") continue;
+        CHECK_EQ(ran.characterMatrices, 600u);             // three hundred characters of two joints, under the 1024 palette
+        CHECK_MSG(ran.characterMatrices < kPaletteCapacity, "the palette holds them all");
+        CHECK_EQ(ran.charactersUnskinned, 0u);             // a character past the palette would silently draw unskinned
+    }
+}
+
+void testTheComparatorCatchesAMove() {
+    // A harness that cannot detect a move is the failure this repository has shipped before (AGENTS.md, on verify-replay):
+    // feed the comparator the very file the suite reads with ONE number changed by one, and it must fail naming the entry.
+    const Ran& ran = ranScenes();
+    if (ran.runs.empty()) return;
+
+    const std::string text = SpeedCounts::CpuSectionJson(ran.runs);
+    Json::Value agreeing;
+    std::string error;
+    CHECK_MSG(Json::Parse("{\n" + text + "\n}", agreeing, error), error);
+    CHECK_MSG(SpeedCounts::Compare(agreeing, ran.runs, ran.skipped).Ok(), "the file written from a run agrees with that run");
+
+    // Every number in turn, bumped by one: each must fail, and name its scene and field.
+    size_t perturbed = 0;
+    for (size_t at = 0; at < text.size() && perturbed < 60; ++at) {
+        if (text[at] != ':' || at + 2 >= text.size() || !std::isdigit(static_cast<unsigned char>(text[at + 2]))) continue;
+        size_t end = at + 2;
+        while (end < text.size() && std::isdigit(static_cast<unsigned char>(text[end]))) ++end;
+        const uint64_t value = std::stoull(text.substr(at + 2, end - (at + 2)));
+        std::string moved = text;
+        moved.replace(at + 2, end - (at + 2), std::to_string(value + 1));
+        Json::Value file;
+        CHECK(Json::Parse("{\n" + moved + "\n}", file, error));
+        const SpeedCounts::Comparison comparison = SpeedCounts::Compare(file, ran.runs, ran.skipped);
+        CHECK_MSG(!comparison.Ok(), "one number moved by one was not noticed, at byte " + std::to_string(at));
+        bool named = false;
+        for (const std::string& failure : comparison.failures) named = named || failure.find("cpu.") == 0;
+        CHECK_MSG(named, "and the failure names a scene and a field");
+        ++perturbed;
+    }
+    CHECK_MSG(perturbed >= 20, "the file had numbers to move");
+
+    // A scene that ran and is not in the file fails; one the file lists that did not run only warns; a skipped scene is neither.
+    Json::Value without;
+    CHECK(Json::Parse("{\"cpu\": {}}", without, error));
+    const SpeedCounts::Comparison unrecorded = SpeedCounts::Compare(without, ran.runs, ran.skipped);
+    CHECK_MSG(!unrecorded.Ok() && unrecorded.failures.size() == ran.runs.size(), "a scene with no entry fails");
+
+    std::vector<SpeedCounts::SceneRun> fewer(ran.runs.begin(), ran.runs.end() - 1);
+    const SpeedCounts::Comparison extra = SpeedCounts::Compare(agreeing, fewer, {});
+    CHECK_MSG(extra.Ok() && !extra.warnings.empty(), "an entry the run did not produce warns and does not fail");
+    const SpeedCounts::Comparison declined = SpeedCounts::Compare(agreeing, fewer, {ran.runs.back().name});
+    CHECK_MSG(declined.Ok() && declined.warnings.empty(), "a scene the build declined to run is not warned about");
+
+    Json::Value nothing;
+    CHECK(Json::Parse("{}", nothing, error));
+    CHECK_MSG(!SpeedCounts::Compare(nothing, ran.runs, {}).Ok(), "a file with no cpu section fails");
+}
+
+void testAllocationCeilings() {
+    // The number of allocations a call makes depends on the standard library, so it is asserted only as a CEILING (the
+    // recorded number x 1.10 + 8), keyed by toolchain, and only where it can be counted: an optimised build without a sanitizer.
+    // The ceiling function itself is checked everywhere.
+    CHECK_EQ(Allocations::CeilingFor(0), uint64_t{8});
+    CHECK_EQ(Allocations::CeilingFor(100), uint64_t{118});
+    CHECK_EQ(Allocations::CeilingFor(105), uint64_t{124});    // 115.5 rounded up to 116, and eight
+    CHECK_MSG(Allocations::CeilingFor(1000) < 1109u && Allocations::CeilingFor(1000) >= 1108u,
+              "ten per cent and eight: " + std::to_string(Allocations::CeilingFor(1000)));
+
+    const std::string toolchain = Allocations::ToolchainId();
+    if (!Allocations::Countable()) {
+        std::cout << "test_speed: allocations not counted (" << Allocations::WhyNotCounted() << "); toolchain " << toolchain << "\n";
+        return;
+    }
+
+    const Ran& ran = ranScenes();
+    Json::Value file;
+    std::string error;
+    if (!readCountsFile(file, error)) {
+        CHECK_MSG(false, error);
+        return;
+    }
+    const Json::Value& recorded = file["allocations"][toolchain];
+
+    std::ostringstream measured;
+    measured << "    \"" << toolchain << "\": {\n";
+    for (size_t i = 0; i < ran.allocations.size(); ++i) {
+        const auto& [scene, sample] = ran.allocations[i];
+        measured << "      \"" << scene << "\": {\"physics\": " << sample.physics << ", \"transform\": " << sample.transform
+                 << ", \"poses\": " << sample.poses << "}" << (i + 1 < ran.allocations.size() ? "," : "") << "\n";
+    }
+    measured << "    }";
+
+    if (!recorded.IsObject()) {
+        // Not a pass: the numbers are printed so whoever runs this toolchain can record them, and the line says what is missing.
+        std::cout << "test_speed: NOT CHECKED: no allocation ceiling is recorded for " << toolchain
+                  << " in " << kCountsFile << ". Measured (the steady state, the most in any of the last "
+                  << SpeedScenes::kSteadyStateFrames << " frames), to record under \"allocations\":\n" << measured.str() << "\n";
+        return;
+    }
+    for (const auto& [scene, sample] : ran.allocations) {
+        const Json::Value& entry = recorded[scene];
+        if (!entry.IsObject()) {
+            CHECK_MSG(false, "allocations." + toolchain + "." + scene + ": no recorded ceiling for a scene that ran:\n" + measured.str());
+            continue;
+        }
+        const struct { const char* name; uint64_t value; } systems[] = {
+            {"physics", sample.physics}, {"transform", sample.transform}, {"poses", sample.poses}};
+        for (const auto& system : systems) {
+            const uint64_t baseline = static_cast<uint64_t>(entry[system.name].AsNumber(0.0));
+            CHECK_MSG(system.value <= Allocations::CeilingFor(baseline),
+                      scene + " " + system.name + ": " + std::to_string(system.value) + " allocations in a frame, over the ceiling of " +
+                      std::to_string(Allocations::CeilingFor(baseline)) + " (recorded " + std::to_string(baseline) + " for " + toolchain + ")");
+        }
+    }
+}
+
 } // namespace
 
 static void runTests() {
@@ -529,6 +798,9 @@ static void runTests() {
     testTheGpuBlockHasARowPerZone();
     testTicksBecomeMillisecondsMaskedToTheValidBits();
     testTheRingReturnsFrameNMinusTwoAndNeverTwiceAndNeverAnUnwrittenSlot();
+    testTheFourScenesHoldTheirCounts();
+    testTheComparatorCatchesAMove();
+    testAllocationCeilings();
 }
 
-TEST_MAIN("test_speed", 40)
+TEST_MAIN("test_speed", 120)

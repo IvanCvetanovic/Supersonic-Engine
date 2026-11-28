@@ -92,6 +92,49 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### The speed suite: four fixed scenes counted exactly, `speed_bench`, `tools/speed.py` and `tools/check.sh speed`    S28 commit 2 (hash in the ledger commit)    28 November 2026
+Level:      Build (additive: one benchmark target, one Python tool, one check step), Compile (additive: three headers under `tests/`)
+Changed:    A smoke alarm for performance, in which counts are asserted and milliseconds are recorded. `tests/SpeedScenes.hpp`
+            builds four scenes from a fixed seed (10,000 cubes; 1,000 physics bodies standing in 250 stacks of four on a floor
+            slab; 300 `bender.gltf` characters; a 2D level of 2,048 blended lit sprites with 48 `Light2DComponent`s and, in
+            process only, 64 shadow strips); `test_speed` steps each for its own number of frames with no Vulkan and holds the
+            last frame's `SimCounts`, and the flows summed over the run, EXACTLY to the `cpu` section of
+            `tools/speed/counts.json`, and in an optimised build without a sanitizer holds the allocations per physics step,
+            transform pass and pose evaluation to a ceiling (the recorded number x 1.10 + 8) keyed by toolchain id
+            (`tests/AllocationCounter.hpp` replaces the global `operator new` in `test_speed` and `speed_bench` only; every other
+            build prints "not counted" and asserts nothing). `SUPERSONIC_BUILD_BENCHMARKS` also builds `speed_bench`
+            (`--write-scenes`, `--print-cpu-counts`, `--print-allocations`, and a timing table with a checksum). `tools/speed.py`
+            (`run`, `check`, `record`, `selftest`; standard library, Python 3.8 or newer) runs the engine as a packaged game on
+            each scene (`--hidden --fixed-step --frames 300 --window 1280x720 --scene`), holds its `[Counts]` and `[Sim]` blocks
+            exactly to the `engine` section of the counts file, and records per-machine milliseconds in
+            `tools/speed/baselines/<machine>.json`, only warning when a zone is over 1.25 times its own baseline and over
+            0.3 ms more. `tools/check.sh speed` does it on a tree of its own. Python 3 is now an optional development
+            dependency of the engine repository (the build and every suite still need none). The counts file records the
+            cloud's GCC build; both laptops must reproduce it exactly, which is the first cross-compiler check of the claim that
+            a count is a property of the engine and not of the machine.
+Affects:    Penumbra (clone d4725ea) and Magic Portals (clone a010145): not used. Searched each clone, outside `engine/`, for
+            `SUPERSONIC_BUILD_BENCHMARKS`, `supersonic_add_benchmark`, `speed_bench`, `SpeedScenes`, `SpeedCounts`,
+            `AllocationCounter`, `tools/speed` and `test_speed`: 0 files each (Penumbra's one `operator new` is in its vendored
+            tinyxml), and no file named like any of the new headers (`SpeedScenes.hpp`, `SpeedCounts.hpp`,
+            `AllocationCounter.hpp`, `SimCounts.hpp`, `RunReport.*`, `GpuTimings.hpp`) exists in either. A game that builds the
+            engine as a subproject gets none of it by default (benchmarks and the engine's own suites default OFF there); the
+            three headers are on the include path of `Supersonic::TestHarness` (the `tests/` directory) as the harness's own
+            always was, and a game's suites may include `SpeedScenes.hpp` to reuse the builders.
+To do:      Nothing. To reuse the scenes, link `Supersonic::TestHarness` and include `SpeedScenes.hpp`; the builders read
+            `assets/models/bender.gltf` from the working directory for the character scene.
+Fallout:    None: no result of any system changes and no file either game reads changes. Engine suite added (`test_speed`; 70
+            suites).
+Migrator:   none
+Switch:     Leave `SUPERSONIC_BUILD_BENCHMARKS` OFF (its default) and do not run `tools/check.sh speed`.
+Verified:   Cloud (GCC 13.3, Release, WERROR, lavapipe under Xvfb): `test_speed` passes (305 checks in Release in 1.3 s; 293 under
+            ASan and UBSan in 24 s, allocations not counted there), failing first (the counts file did not exist: 3 failures),
+            and the counts file and the allocation ceiling each fail when one number is moved by one (checked by hand against a
+            copy of the file); `tools/speed.py selftest` (108 checks) and eleven mutants of the tool, each caught, the one control
+            not; `tools/speed.py check` on the four scenes at 300 frames reproduces the `engine` section exactly in a second,
+            independent run (3 minutes 5 seconds). `bodies_1k` is a floor SLAB and not the card's ground plane: the plane has no
+            friction, a box on it slides for ever and none of 24 bodies fell asleep in 600 frames. Not run: MSVC (the Debug leg skips
+            the two heavy scenes with a printed reason), a real GPU, the laptops' baselines, the games' suites.
+
 ### Performance counts: `SimCounts` in the context, a `[Sim]` block and a `Dropped draws` row in every `--frames` run, and the run's report as pure functions    S28 commit 1 (hash in the ledger commit)    28 November 2026
 Level:      Behaviour (additive: the stdout of a `--frames` run), Compile (additive: new headers and symbols)
 Changed:    The simulation's systems now say what they did, in quantities, when somebody asked. `SimCounts`
