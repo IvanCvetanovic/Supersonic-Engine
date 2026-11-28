@@ -90,7 +90,48 @@ written for the game that was on the other line: a game on `main` (Penumbra) rea
 cover, not the merge commit, because a commit cannot name its own hash; the follow-up commit that records
 the pin move and the verification moves them under that hash (rule 5).
 
-### A recorded UI click is keyed by the button's stable id: replay format 3 and `TickInput::clicked` is 64-bit    X2 commit 5 (hash filled in by the follow-up)    28 November 2026
+### Stable entity ids (X2), in one place: what a game does and what moves    9b379ed 5f9e593 8ff00a7 846aa4b 6cd1920    28 November 2026
+Level:      Data, Compile, Behaviour (the five entries below, one per commit, and this summary of them)
+Changed:    An entity can now carry a stable 64-bit id that survives a save, a rollback and a replay made in another
+            process, where its EnTT handle does not. It is opt-in per registry (`EntityIds::Attach`, or loading a file that
+            carries ids), and `SupersonicApp` opts its own registry in. What follows from it, one entry each: scene format 3
+            and `AssetVersion` split into `kScene` 3, `kPrefab` 2 and `kMaterial` 2 (9b379ed); the state hash seeds an
+            id-bearing entity by its id and folds the counter (5f9e593); `EntityRef`, a described component field that
+            refers to another entity (8ff00a7); the app's registry in use, the editor numbering what it creates, and the
+            history and Play safety net (846aa4b); a UI click recorded by key, replay format 3, `TickInput::clicked` 64-bit
+            (6cd1920). Values that move: the hash of every scene the app loads (the engine's `MainScene`, fixed-step,
+            checkpoint 0: 406f7f32fe5928a4 before, 4b4f6070b2b09b25 after), the text a scene saved by the app holds (ids,
+            version 3), and a replay of an app-loaded scene that clicks a button (version 3). Values that do not move:
+            `kCanonical` and the recorded trails of `test_determinism`, the hash of any registry that is not in use, the text
+            such a registry writes (apart from the version number), and a recording with no id-keyed click (still version 2).
+            Known gap, not closed here: the physics solver applies impulses in gather order, which is the view order of the
+            collider pools, so a world restored from a save can resolve a pile-up differently from the live world it was
+            saved from even when the ids and the hashes agree at the moment of restore. Ids give the key that would let
+            the writer and the gather sort canonically; doing so moves physics results everywhere and is the owner's
+            decision (the card's open question, and `HS18`).
+Affects:    Penumbra (pin 1a05128) and Magic Portals (pin 1fc77be): neither uses the scene, prefab, material, state-hash,
+            replay or editor code this touches (searched `game/`, `tests/` and `CMakeLists.txt` of both clones, terms listed
+            in the entries), both build a `SupersonicApp` and load no scene, and both create every entity with a bare
+            `registry.create()`. One thing to watch at the first build: Magic Portals declares `Input::TickInput` in 10
+            test files and none names its `clicked` member (see the replay entry).
+To do:      Build both against the new engine and run each game's own suite once (see Verified), expecting no change.
+Fallout:    None expected for either game. Engine suites that moved on purpose: `test_serialize`, `test_materials`,
+            `test_replay` (the version-1 click is the index key 2^62 + 4); that must not move: `test_determinism`'s
+            `kCanonical` and trails, `test_undo`'s and `test_serialize`'s raw-registry round trips.
+Migrator:   The loader: a version 2 scene, a version 1 or 2 recording and an unversioned prefab are read as they were.
+Switch:     Do not call `EntityIds::Attach` and load no file that carries ids: the registry then behaves exactly as before.
+            `SupersonicApp`'s own registry has no switch (the card's open question on a manifest key; the default is none).
+Verified:   Cloud (GCC 13.3, Release, WERROR, lavapipe under Xvfb): every target builds with no warning; all 68 ctest entries
+            pass with `SUPERSONIC_REQUIRE_DEVICE=1` (`test_device` ran, 64 checks); `tools/check.sh docs` passes with 67
+            suites; `tools/verify-replay.sh` on `MainScene` reproduces 180 of 180 ticks and catches a corrupted checkpoint
+            at tick 180; the nine suites this touched (`test_entityids`, `test_serialize`, `test_determinism`,
+            `test_componentfields`, `test_undo`, `test_hierarchy`, `test_replay`, `test_uiinput`, `test_materials`) pass
+            under ASan, UBSan and LSan (RelWithDebInfo, `-D_GLIBCXX_ASSERTIONS`; the other suites were not built in that
+            tree); no committed `.spv` changed. Not run: MSVC, a real GPU, a second CPU, Clang, the games' suites,
+            and the editor by a person (Create menu, Duplicate, Undo, Redo, Play, Stop and the Inspector's `ID` line and
+            `EntityRef` widget). The local agent's list is in the tracker row for X2.
+
+### A recorded UI click is keyed by the button's stable id: replay format 3 and `TickInput::clicked` is 64-bit    6cd1920    28 November 2026
 Level:      Data, Compile, Behaviour
 Changed:    A click in a recording named its button by EnTT index, which is a slot, and slots are reused: a process that
             had churned entities before it loaded the scene put the button at a different index than a fresh one did, and
@@ -139,7 +180,7 @@ Verified:   Cloud (GCC 13.3, Release, WERROR): `test_replay` and `test_uiinput` 
             "Replay reproduced 180 of 180" (a click changes no hashed state), and a corrupted checkpoint in the click
             replay is caught at tick 120. Games' suites: not run.
 
-### The app puts its registry in use: every scene it loads gets entity ids, and the editor numbers what it creates    X2 commit 4 (hash filled in by the follow-up)    28 November 2026
+### The app puts its registry in use: every scene it loads gets entity ids, and the editor numbers what it creates    846aa4b    28 November 2026
 Level:      Behaviour, Data
 Changed:    `SupersonicApp` calls `EntityIds::Attach` on its registry, so the editor and every packaged game run in an
             in-use registry. With no id handed out yet that changes no hash and no file; the first scene the app loads
@@ -183,7 +224,7 @@ Verified:   Cloud (GCC 13.3, lavapipe under Xvfb, Release): `test_undo` (141 che
             Create menu, Duplicate, Undo, Redo, Play and Stop were not driven by a person (no one looked); the
             Inspector's `ID` line was not looked at. Games' suites: not run.
 
-### A described component can hold a reference to another entity (`EntityRef`)    X2 commit 3 (hash filled in by the follow-up)    28 November 2026
+### A described component can hold a reference to another entity (`EntityRef`)    8ff00a7    28 November 2026
 Level:      Data, Compile
 Changed:    `RegisterDescribedComponent` accepts a field of the new type `EntityRef` (`core/ComponentFields.hpp`): a
             reference to another entity that stores its stable id (see the entries below), so it survives a save and a
@@ -209,7 +250,7 @@ Verified:   Cloud (GCC 13.3, Release, WERROR): `test_componentfields` passes wit
             not compile (no `EntityRef`, no `FieldVisitor::Entity`). The inspector widget itself is not exercised
             anywhere on this box (no person looked at it). Games' suites: not run.
 
-### The state hash seeds an entity by its stable id, and folds the id counter    X2 commit 2 (hash filled in by the follow-up)    28 November 2026
+### The state hash seeds an entity by its stable id, and folds the id counter    5f9e593    28 November 2026
 Level:      Behaviour
 Changed:    `StateHash::Compute` seeds an entity that has an id (an `IdComponent` with a non-zero value, see the entry
             below) by a fixed domain constant and that 8-byte id, instead of by its EnTT index, and folds the allocator's
@@ -239,7 +280,7 @@ Verified:   Cloud (GCC 13.3, Release, WERROR): `test_determinism` passes (184 ch
             unchanged; before the change four of the new cases failed (the live and the restored world hashed
             differently, and the counter and the id seed changed nothing). Games' suites: not run.
 
-### Scenes can carry stable entity ids: scene format 3, and AssetVersion is split in three    X2 commit 1 (hash filled in by the follow-up)    28 November 2026
+### Scenes can carry stable entity ids: scene format 3, and AssetVersion is split in three    9b379ed    28 November 2026
 Level:      Data, Compile
 Changed:    A scene file may carry a per-entity `"Id"` (an integer from 1 to 2^53 - 1) and a header `"NextEntityId"`, so
             an entity can be named across a save, a rollback or a replay made in another process, which its EnTT handle
