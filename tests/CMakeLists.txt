@@ -69,6 +69,9 @@ add_engine_test(test_resourcesync)
 add_engine_test(test_layerstack)
 add_engine_test(test_determinism)
 add_engine_test(test_replay)
+# Stable entity ids: the opt-in allocator, the scene file's Id and NextEntityId, the loader's
+# minting rule, and a spawn that reserves its id (core/EntityIds.hpp).
+add_engine_test(test_entityids)
 add_engine_test(test_camera)
 add_engine_test(test_codecextension)
 # A game component described once - codec and inspector from one list of fields (core/ComponentFields.hpp).

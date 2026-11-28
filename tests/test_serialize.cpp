@@ -11,6 +11,7 @@
 #include "core/PrefabSerializer.hpp"
 #include "core/ComponentCodec.hpp"
 #include "core/AssetVersion.hpp"
+#include "core/MaterialLibrary.hpp"
 #include "core/AtomicFile.hpp"
 #include "core/FiniteNumbers.hpp"
 #include "core/Components.hpp"
@@ -1012,7 +1013,7 @@ static void testAPrefabFromANewerBuildIsRefused() {
     const std::string path = "test_serialize_tmp_newer.prefab";
     {
         std::ofstream file(path, std::ios::binary);
-        file << "{\"Version\": " << (AssetVersion::kCurrent + 7) << ", \"Tag\": \"Future\"}\n";
+        file << "{\"Version\": " << (AssetVersion::kPrefab + 7) << ", \"Tag\": \"Future\"}\n";
     }
     entt::registry registry;
     SerializationResult result;
@@ -1553,7 +1554,7 @@ static void testSavedScenesCarryTheCurrentVersion() {
     Json::Value root;
     std::string error;
     CHECK(Json::Parse(buffer.str(), root, error));
-    CHECK_EQ(static_cast<int>(root["Version"].AsNumber(0.0)), AssetVersion::kCurrent);
+    CHECK_EQ(static_cast<int>(root["Version"].AsNumber(0.0)), AssetVersion::kScene);
 
     entt::registry reloaded;
     CHECK(SceneSerializer::Deserialize(reloaded, path).ok);
@@ -1623,7 +1624,7 @@ static void testASceneWithNoLookGetsTheDefaultOne() {
     const std::string path = "test_nolook_tmp.scene";
     {
         std::ofstream f(path);
-        f << R"({"Version": )" << AssetVersion::kCurrent << R"(, "Scene": "Old", "Entities": []})";
+        f << R"({"Version": )" << AssetVersion::kScene << R"(, "Scene": "Old", "Entities": []})";
     }
 
     const auto result = SceneSerializer::Deserialize(registry, path);
@@ -1738,6 +1739,193 @@ static void testTheOptInPhysicsSwitchesAreWrittenOnlyWhenOn() {
               "a scene that does not ask for the switches does not inherit them");
 }
 
+// ---------------------------------------------------------------------------
+// Format versions, and the registry that has no ids (stable entity ids, X2)
+// ---------------------------------------------------------------------------
+
+static void testSavedScenesCarryVersion3AndPrefabsAndMaterialsStayAt2() {
+    // The scene format gained a per-entity Id and a header NextEntityId, which an older
+    // build would drop and then save without, so it moves to 3 (AssetVersion.hpp says
+    // why). A prefab file carries no id and a material never changed shape, so both stay
+    // at 2 and an older build keeps loading them. Pinned as literals: the constants
+    // above compare against themselves.
+    entt::registry registry;
+    const auto entity = registry.create();
+    registry.emplace<TagComponent>(entity, "Cube");
+    registry.emplace<TransformComponent>(entity);
+
+    CHECK_EQ(AssetVersion::kScene, 3);
+    CHECK_EQ(AssetVersion::kPrefab, 2);
+    CHECK_EQ(AssetVersion::kMaterial, 2);
+
+    const std::string scenePath = "test_v3_roundtrip_tmp.scene";
+    CHECK(SceneSerializer::Serialize(registry, scenePath).ok);
+    CHECK_MSG(slurp(scenePath).find("\"Version\": 3,") != std::string::npos, "a saved scene says Version 3");
+    entt::registry reloaded;
+    CHECK(SceneSerializer::Deserialize(reloaded, scenePath).ok);
+    std::remove(scenePath.c_str());
+
+    const std::string prefabPath = "test_v3_roundtrip_tmp.prefab";
+    CHECK(PrefabSerializer::SavePrefab(registry, entity, prefabPath).ok);
+    CHECK_MSG(slurp(prefabPath).find("\"Version\": 2,") != std::string::npos, "a saved prefab still says Version 2");
+    std::remove(prefabPath.c_str());
+
+    MaterialAsset asset;
+    asset.name = "Plain";
+    CHECK_MSG(MaterialLibrary::Serialize(asset).find("\"Version\": 2,") != std::string::npos,
+              "a saved material still says Version 2");
+
+    // A scene one version past this build is refused with the newer-build message and
+    // the open scene is left exactly as it was.
+    const std::string future = "test_v4_tmp.scene";
+    {
+        std::ofstream file(future);
+        file << R"({"Version": 4, "Scene": "Future", "Entities": [{"Tag": "Alien"}]})";
+    }
+    const SerializationResult refused = SceneSerializer::Deserialize(reloaded, future);
+    std::remove(future.c_str());
+    CHECK_MSG(!refused.ok, "Version 4 is newer than this build reads");
+    CHECK_MSG(refused.message.find("newer build") != std::string::npos &&
+                  refused.message.find("reads up to 3") != std::string::npos &&
+                  refused.message.find("untouched") != std::string::npos,
+              refused.message);
+    CHECK_EQ(countEntities(reloaded), size_t{1});
+
+    // A Version 2 scene loads, through Migrate, and is what it always was.
+    const std::string old = "test_v2_tmp.scene";
+    {
+        std::ofstream file(old);
+        file << R"({"Version": 2, "Scene": "Old", "Entities": [{"Tag": "Veteran",
+                    "Transform": {"Position": [1.0, 2.0, 3.0], "Rotation": [0.0, 0.0, 0.0], "Scale": [1.0, 1.0, 1.0]}}]})";
+    }
+    entt::registry migrated;
+    const SerializationResult loaded = SceneSerializer::Deserialize(migrated, old);
+    std::remove(old.c_str());
+    CHECK_MSG(loaded.ok, loaded.message);
+    CHECK_EQ(countEntities(migrated), size_t{1});
+    CHECK_MSG(!migrated.ctx().get<PhysicsSettings>().hasGroundPlane,
+              "the 1-to-2 plane migration did not run on a Version 2 file");
+
+    // A prefab this build writes at 2 is read by this build; one that says 3 is the
+    // future's, and is refused as newer.
+    const std::string newerPrefab = "test_v3_prefab_tmp.prefab";
+    {
+        std::ofstream file(newerPrefab, std::ios::binary);
+        file << "{\"Version\": 3, \"Tag\": \"Future\"}\n";
+    }
+    entt::registry spawnInto;
+    SerializationResult prefabResult;
+    CHECK_MSG(PrefabSerializer::InstantiatePrefab(spawnInto, newerPrefab, &prefabResult) == entt::null,
+              "a Version 3 prefab is newer than a prefab can be, and is refused");
+    std::filesystem::remove(newerPrefab);
+    CHECK_MSG(prefabResult.message.find("newer build") != std::string::npos &&
+                  prefabResult.message.find("reads up to 2") != std::string::npos,
+              prefabResult.message);
+    PrefabSerializer::ClearCache();
+}
+
+// The text the engine wrote for this registry BEFORE stable ids existed (version 2,
+// captured from the pre-change build), kept byte for byte. A registry that has no ids
+// must still write exactly this, apart from the number after "Version".
+static const char* const kGoldenWithoutIds = R"GOLDEN({
+  "Version": 2,
+  "Scene": "MainScene",
+  "Physics": { "Gravity": [0, -9.81, 0], "GroundPlane": false, "GroundPlaneY": 0 },
+  "Simulation": { "TickRate": 60 },
+  "Environment": { "Hdri": "", "Intensity": 1 },
+  "Rendering": { "BloomThreshold": 1, "BloomSoftKnee": 0.5, "BloomIntensity": 0.55, "Exposure": 1, "FogDensity": 0, "FogColor": [0.55, 0.6, 0.68], "Background": "Sky", "BackgroundColor": [0.086, 0.102, 0.133] },
+  "Entities": [
+    {
+      "Tag": "Anchor",
+      "Transform": {
+        "Position": [1, 2, 3],
+        "Rotation": [0, 0, 0],
+        "Scale": [1, 1, 1]
+      },
+      "HasRenderable": false
+    },
+    {
+      "Parent": 0,
+      "JointConnectedBody": 0,
+      "Tag": "Arm",
+      "Transform": {
+        "Position": [0, 0.1, 0],
+        "Rotation": [0, 0, 0],
+        "Scale": [1, 1, 1]
+      },
+      "RigidBody": {
+        "Velocity": [0, 0, 0],
+        "Mass": 1,
+        "UseGravity": true,
+        "Restitution": 0.3,
+        "Friction": 0.4,
+        "LinearDamping": 0,
+        "AngularVelocity": [0, 0, 0],
+        "AngularDamping": 0.05,
+        "FreezeRotation": false,
+        "LockPosition": [false, false, false],
+        "LockRotation": [false, false, false],
+        "AllowSleep": true,
+        "IsKinematic": false
+      },
+      "BoxCollider": { "Size": [1, 1, 1], "Center": [0, 0, 0], "IsTrigger": false, "Layer": 1, "CollidesWith": 4294967295 },
+      "Joint": { "Type": 0, "Anchor": [0, 0, 0], "ConnectedAnchor": [0, 0, 0], "Axis": [0, 1, 0], "ConnectedAxis": [0, 1, 0], "Distance": 2, "Rope": false, "UseLimit": false, "MinAngle": -1.5708, "MaxAngle": 1.5708, "UseSpring": false, "SpringFrequency": 0, "SpringDamping": 1, "SpringRestAngle": 0, "UseMotor": false, "MotorSpeed": 0, "MaxMotorTorque": 10, "BreakForce": 0, "BreakTorque": 0, "SolveOrder": 0, "Stiffness": 0.8, "Enabled": true },
+      "HasRenderable": false
+    },
+    {
+      "Tag": "Lamp",
+      "Transform": {
+        "Position": [-0.25, 4, 0.5],
+        "Rotation": [0, 0, 0],
+        "Scale": [1, 1, 1]
+      },
+      "Light": {
+        "Type": 0,
+        "Direction": [0.6, 1, 0.5],
+        "Color": [1, 0.95, 0.85],
+        "Ambient": [0.12, 0.12, 0.14],
+        "AmbientGround": [0.1, 0.09, 0.08],
+        "Intensity": 1.2,
+        "Range": 25,
+        "InnerAngle": 0.35,
+        "OuterAngle": 0.52,
+        "CastsShadow": true
+      },
+      "HasRenderable": false
+    }
+  ]
+}
+)GOLDEN";
+
+static void testARegistryWithNoIdsSerialisesAsItAlwaysDidExceptTheVersion() {
+    entt::registry registry;
+    const auto anchor = registry.create();
+    registry.emplace<TagComponent>(anchor, "Anchor");
+    registry.emplace<TransformComponent>(anchor, glm::vec3(1.0f, 2.0f, 3.0f));
+    const auto arm = registry.create();
+    registry.emplace<TagComponent>(arm, "Arm");
+    registry.emplace<TransformComponent>(arm, glm::vec3(0.0f, 0.1f, 0.0f));
+    registry.emplace<HierarchyComponent>(arm, anchor);
+    registry.emplace<RigidBodyComponent>(arm);
+    registry.emplace<BoxColliderComponent>(arm);
+    registry.emplace<JointComponent>(arm).connectedBody = anchor;
+    const auto lamp = registry.create();
+    registry.emplace<TagComponent>(lamp, "Lamp");
+    registry.emplace<TransformComponent>(lamp, glm::vec3(-0.25f, 4.0f, 0.5f));
+    registry.emplace<LightComponent>(lamp);
+
+    std::string text = SceneSerializer::SerializeToString(registry);
+    CHECK_MSG(text.find("\"Id\"") == std::string::npos && text.find("NextEntityId") == std::string::npos,
+              "a registry nobody gave ids writes no Id and no NextEntityId");
+
+    const std::string now = "\"Version\": " + std::to_string(AssetVersion::kScene) + ",";
+    const auto at = text.find(now);
+    CHECK_MSG(at != std::string::npos, "the writer stamps the scene version");
+    if (at != std::string::npos) text.replace(at, now.size(), "\"Version\": 2,");
+    CHECK_MSG(text == kGoldenWithoutIds,
+              "the text is what the engine wrote before ids existed, apart from the version number");
+}
+
 static void testASnapshotKeepsEveryFloatAndAFileKeepsItsSixDigits() {
     // The editor's Play snapshot and undo history are written at the digits that
     // read back as the same float. A scene FILE is not: it keeps the stream's six,
@@ -1786,7 +1974,7 @@ static void testLoadingASceneReplacesTheWorldPhysicsRatherThanKeepingIt() {
     const std::string path = "test_physics_plain_tmp.scene";
     {
         std::ofstream f(path);
-        f << R"({"Version": )" << AssetVersion::kCurrent << R"(, "Scene": "Plain", "Entities": [
+        f << R"({"Version": )" << AssetVersion::kScene << R"(, "Scene": "Plain", "Entities": [
                   {"Tag": "Cube",
                    "Transform": {"Position": [0.0, 0.0, 0.0],
                                  "Rotation": [0.0, 0.0, 0.0],
@@ -2558,6 +2746,8 @@ static void runTests() {
     testASceneIsWrittenTheSameWhateverTheProgramsLocaleIs();
     testTheOptInPhysicsSwitchesAreWrittenOnlyWhenOn();
     testASnapshotKeepsEveryFloatAndAFileKeepsItsSixDigits();
+    testSavedScenesCarryVersion3AndPrefabsAndMaterialsStayAt2();
+    testARegistryWithNoIdsSerialisesAsItAlwaysDidExceptTheVersion();
     testAStackAndItsRankingSurviveARoundTrip();
     testAShapeSurvivesARoundTripIncludingItsKind();
     testTheBackgroundSurvivesARoundTripAndDefaultsToTheSky();

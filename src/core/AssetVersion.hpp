@@ -33,10 +33,30 @@ namespace Supersonic {
 // authors, which is the whole argument for doing it before there are any.
 namespace AssetVersion {
 
-// Bump when the on-disk shape changes in a way a reader must know about.
-// Adding an optional field does NOT need a bump: the per-field defaults
-// already cover that, and it is the only case they cover.
-inline constexpr int kCurrent = 2;
+// One number for each kind of file, because each changes on its own schedule. A single
+// shared constant meant a change to the scene format made a build that only moved a scene
+// refuse every prefab and material it had written unchanged - and made an older build
+// refuse them too.
+//
+// Bump a constant when the on-disk shape of THAT kind changes in a way a reader must
+// know about. Adding an optional field does NOT need a bump: the per-field defaults
+// already cover that, and it is the only case they cover - when losing the field on an
+// older build is harmless. A field whose loss is NOT harmless is the exception the
+// argument at the top of this file is about, and it does need one. Scene version 3 is
+// the example: it adds each entity's "Id" and the header's "NextEntityId", an older build
+// that loads a version 3 scene drops them, reports success, and its next Save writes the
+// scene without them, which silently breaks whatever later refers to an entity by id
+// (an EntityRef field, a save-game). So it is refused instead.
+//
+//   scene    3   per-entity "Id", header "NextEntityId" (stable entity ids)
+//   prefab   2   a prefab file carries no id, so it did not change shape
+//   material 2   nor did a material
+//
+// Which kind a version belongs to is the caller's to say: IsReadable and TooNewMessage take
+// the newest version THAT kind knows.
+inline constexpr int kScene = 3;
+inline constexpr int kPrefab = 2;
+inline constexpr int kMaterial = 2;
 
 // Absent means 0: everything written before this existed.
 inline int Read(const Json::Value& root) {
@@ -49,12 +69,12 @@ inline int Read(const Json::Value& root) {
 // A file from the future is refused rather than partially read. There is no
 // safe way to load one - the fields this build does not know about are exactly
 // the ones it would drop.
-inline bool IsReadable(int version) { return version <= kCurrent; }
+inline bool IsReadable(int version, int newest) { return version <= newest; }
 
-inline std::string TooNewMessage(const std::string& what, int version) {
+inline std::string TooNewMessage(const std::string& what, int version, int newest) {
     return what + " was written by a newer build (format version " +
            std::to_string(version) + "; this build reads up to " +
-           std::to_string(kCurrent) + "). Refusing to load it rather than " +
+           std::to_string(newest) + "). Refusing to load it rather than " +
            "dropping the parts it does not understand.";
 }
 
@@ -91,6 +111,13 @@ inline void Migrate(Json::Value& root, int fromVersion) {
         physics.insert_or_assign("GroundPlaneY", Json::Value(0.0));
         root.Set("Physics", Json::Value(std::move(physics)));
     }
+
+    // 2 -> 3: nothing to rewrite, and deliberately so. Version 3 only ADDS the per-entity
+    // "Id" and the header "NextEntityId", and a scene without them is read as one that has
+    // no ids - which the loader then gives (in file order) if the registry it loads into is
+    // in use, and leaves alone if it is not. The step is here so the next one has a
+    // precedent for where it goes, and so a reader of this function can see that the
+    // version moved and nothing in the file had to.
 }
 
 } // namespace AssetVersion

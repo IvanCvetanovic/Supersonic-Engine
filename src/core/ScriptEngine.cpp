@@ -414,6 +414,11 @@ void scriptSpawnPrefab(void* opaque, const char* prefabPath, const float positio
     ScriptEngine::PendingCommands::Spawn spawn;
     spawn.prefabPath = prefabPath;
     if (position) spawn.position = glm::vec3(position[0], position[1], position[2]);
+    // Reserved now, applied later: the entity does not exist until the frame boundary, but
+    // its identity can already be decided. kNone in a registry that is not in use. Inert
+    // until the script ABI has a way to hand it back (S4); here it makes the id the spawn
+    // will have a property of the queue and not of whichever spawn happens to be applied first.
+    spawn.reservedId = EntityIds::Reserve(*registry);
     queue.spawns.push_back(std::move(spawn));
 }
 
@@ -676,8 +681,8 @@ void ScriptEngine::ApplyPendingCommands(entt::registry& registry, size_t* outSpa
     size_t spawned = 0;
     for (const auto& spawn : work.spawns) {
         SerializationResult result{};
-        const entt::entity entity =
-            PrefabSerializer::InstantiatePrefab(registry, spawn.prefabPath, &result);
+        const entt::entity entity = PrefabSerializer::InstantiatePrefab(
+            registry, spawn.prefabPath, &result, spawn.reservedId);
         if (entity == entt::null) {
             SUPERSONIC_LOG_WARN("ScriptEngine")
                 << "spawnPrefab failed for " << spawn.prefabPath << ": " << result.message;

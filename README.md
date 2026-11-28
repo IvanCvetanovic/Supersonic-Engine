@@ -9,7 +9,7 @@ Data-oriented ECS core · physically based renderer · dockable editor · hot-re
 [![C++20](https://img.shields.io/badge/C%2B%2B-20-14171C?style=flat-square&labelColor=14171C&color=FF7A3D)](#requirements)
 [![Vulkan 1.2](https://img.shields.io/badge/Vulkan-1.2-14171C?style=flat-square&labelColor=14171C&color=FF7A3D)](#renderer)
 [![CMake 3.20+](https://img.shields.io/badge/CMake-3.20%2B-14171C?style=flat-square&labelColor=14171C&color=35D6E8)](#build)
-[![Tests](https://img.shields.io/badge/tests-66%20suites-14171C?style=flat-square&labelColor=14171C&color=35D6E8)](#testing)
+[![Tests](https://img.shields.io/badge/tests-67%20suites-14171C?style=flat-square&labelColor=14171C&color=35D6E8)](#testing)
 [![Warnings](https://img.shields.io/badge/%2FW4-zero%20warnings-14171C?style=flat-square&labelColor=14171C&color=6B7A85)](#code-standards)
 [![License: MIT](https://img.shields.io/badge/license-MIT-14171C?style=flat-square&labelColor=14171C&color=FF7A3D)](LICENSE)
 [![Free to use](https://img.shields.io/badge/price-free-14171C?style=flat-square&labelColor=14171C&color=FF7A3D)](#license)
@@ -554,7 +554,7 @@ units that exist only to compile VMA, tinygltf, stb_vorbis and stb_image.
 ctest --test-dir build -C Release --output-on-failure
 ```
 
-Sixty-six suites, each a plain executable with no test framework behind it —
+Sixty-seven suites, each a plain executable with no test framework behind it —
 pulling one in for pure-logic checks would cost more than it returns.
 
 One of them, `test_device`, runs the renderer's own code against a real Vulkan device: it
@@ -645,6 +645,7 @@ verified by a screenshot of geometry it never touched.
 | `test_resourcesync` | The signature that lets an entity's mesh and texture resolve be skipped, and that the scene's colour space, the overlay path and the gloss path are in it |
 | `test_determinism` | That one binary over one scene produces the same frames twice, and that recorded state hashes of two scripted physics worlds (contacts, joints, sleepers, a platform, the ground plane) are unchanged, including the early return and a body with `integrateAfterSolve` |
 | `test_replay` | Recording a run's input and reading it back: levels carry, edges do not, floats keep their bits, and a truncated file is refused. Also the POINTER — where it is, and the touches on it — which is what makes a session played with a mouse reproducible, and the capture function the engine actually records through, which nothing reached before |
+| `test_entityids` | Stable entity ids, opt-in per registry: the allocator (never reissued, Find and Of, Reserve, AssignExact, the last id and its one log line), the scene file's per-entity `Id` and header `NextEntityId` (refused when zero, fractional, past 2^53 - 1 or repeated, with the scene left untouched), the loader's minting rule (a registry that was never in use is not turned on by a file with no ids), the counter surviving a save, a snapshot, undo and Play then Stop, a recycled handle not answering to an old id, a queued spawn that reserves its id before the entity exists, and the scene generation counter |
 | `test_camera` | That the fly camera can be turned off, in both halves, that a scene written before the switch existed still flies, and that the editor's own eye can go flat and come back |
 | `test_sprite` | Where a cell of a sprite sheet is, when a flipbook advances, that a one-shot stops on its last frame rather than its first — and that the state hash sees which frame it is on, while ignoring the grid it was authored with |
 | `test_tilemap` | Where a cell sits in the world and in the atlas, that a flip swaps one axis and leaves the other, that a map is uploaded once and then replaced behind the same id rather than re-uploaded per stroke, that an emptied map stops drawing instead of showing the fallback cube, and that the state hash sees the cells and not the atlas |

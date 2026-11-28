@@ -4,6 +4,7 @@
 #include "core/FiniteNumbers.hpp"
 #include "core/JsonInts.hpp"
 #include "core/Components.hpp"
+#include "core/EntityIds.hpp"
 #include "core/Json.hpp"
 #include "core/AssetDatabase.hpp"
 #include "core/ComponentCodec.hpp"
@@ -20,6 +21,7 @@
 #include <iostream>
 #include <sstream>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 namespace Supersonic {
@@ -64,8 +66,19 @@ size_t writeScene(entt::registry& registry, std::ostream& file) {
         indexOf.emplace(entities[i], i);
     }
 
-    file << "{\n  \"Version\": " << AssetVersion::kCurrent
+    file << "{\n  \"Version\": " << AssetVersion::kScene
          << ",\n  \"Scene\": \"MainScene\",\n";
+
+    // The next entity id to be handed out, so a load puts the counter back where it was and
+    // an id is never reissued across a save. Only when the registry is in use and has handed
+    // one out: a registry that has none to account for writes the bytes it always did (apart
+    // from the version number).
+    //
+    // An integer, never a float: the stream's precision is for floats, and the last value
+    // this can hold - 2^53 - is exact only as an integer.
+    if (EntityIds::InUse(registry) && EntityIds::NextToAllocate(registry) > 1) {
+        file << "  \"NextEntityId\": " << EntityIds::NextToAllocate(registry) << ",\n";
+    }
 
     // World-level physics, before the entities. It is scene state that no
     // entity owns, so it cannot go through ComponentCodec, and a scene that
@@ -167,6 +180,13 @@ size_t writeScene(entt::registry& registry, std::ostream& file) {
         const entt::entity entity = entities[i];
         file << "    {\n";
 
+        // The entity's stable id, ahead of the links to other entities. Only for an entity
+        // that has one, so an entity the engine never numbered (any entity in a registry that
+        // is not in use) is written as it always was.
+        if (const auto* id = registry.try_get<IdComponent>(entity); id != nullptr && id->value != 0) {
+            file << "      \"Id\": " << id->value << ",\n";
+        }
+
         if (const auto* hierarchy = registry.try_get<HierarchyComponent>(entity)) {
             if (hierarchy->parent != entt::null) {
                 if (const auto it = indexOf.find(hierarchy->parent); it != indexOf.end()) {
@@ -206,16 +226,48 @@ size_t writeScene(entt::registry& registry, std::ostream& file) {
 // population fail must be caught while the live scene is still intact. This is
 // the same principle that made Deserialize non-destructive on a parse failure,
 // extended to a document that parses but is not a usable scene.
-bool validateSceneArray(const Json::Array& entities, std::string& error) {
+bool validateScene(const Json::Value& root, const Json::Array& entities, std::string& error) {
     size_t objectCount = 0;
     for (const auto& node : entities) {
         if (!node.IsObject()) continue;
         ++objectCount;
     }
 
+    // The counter first, because it is the header's and the cheapest to refuse. Absent is
+    // fine - every scene written before ids existed - and anything else must be an integer
+    // from 1 to 2^53 inclusive, which is what a file holding the last id writes.
+    if (root.Has("NextEntityId")) {
+        const Json::Value& next = root["NextEntityId"];
+        if (!next.IsNumber() || asNextId(next.AsNumber(0.0)) == 0) {
+            error = "NextEntityId is not an integer from 1 to 9007199254740992";
+            return false;
+        }
+    }
+
+    // Membership only: an id seen twice refuses the load, and the set is never walked.
+    std::unordered_set<uint64_t> seenIds;
+
     size_t index = 0;
     for (const auto& node : entities) {
         if (!node.IsObject()) continue;
+        if (node.Has("Id")) {
+            // A stable id is a whole number a JSON double holds exactly. Zero is "none",
+            // a fraction or a negative is not an id, and 2^53 and beyond is where doubles
+            // stop being able to tell neighbouring integers apart - which would let two
+            // different ids read as one.
+            const Json::Value& id = node["Id"];
+            const uint64_t value = id.IsNumber() ? asId(id.AsNumber(0.0)) : 0;
+            if (value == 0) {
+                error = "entity " + std::to_string(index) +
+                        " has an Id that is not an integer from 1 to 9007199254740991";
+                return false;
+            }
+            if (!seenIds.insert(value).second) {
+                error = "entity " + std::to_string(index) + " repeats the Id " +
+                        std::to_string(value) + ", which another entity already has";
+                return false;
+            }
+        }
         if (node.Has("Parent")) {
             const double raw = node["Parent"].AsNumber(-1.0);
             // asIndex, and `!(raw >= 0)` so NaN fails it too. The cast this replaced was
@@ -383,16 +435,39 @@ void applyPhysicsSettings(entt::registry& registry, const Json::Value& root) {
 }
 
 // One reader, shared by the on-disk load and the Play-mode restore.
-SerializationResult applyScene(entt::registry& registry, const Json::Array& entities,
+SerializationResult applyScene(entt::registry& registry, const Json::Value& root,
                                const std::string& source) {
+    const Json::Array& entities = root["Entities"].AsArray();
+
     std::string error;
-    if (!validateSceneArray(entities, error)) {
+    if (!validateScene(root, entities, error)) {
         return { false, source + " is structurally invalid: " + error + " (scene left untouched)." };
     }
+
+    // THE OPT-IN RULE. Ids are minted when the file carries any (an Id on an entity, or a
+    // NextEntityId) or when the registry is already in use; otherwise this load touches no
+    // id state at all, and a registry that was never in use loads, saves and hashes exactly as
+    // it always did. Deciding it here, before the registry is touched, keeps a refused file
+    // and an id-less one on the same side of that line.
+    bool carriesIds = root.Has("NextEntityId");
+    for (const auto& node : entities) {
+        if (node.IsObject() && node.Has("Id")) carriesIds = true;
+    }
+    const bool mint = carriesIds || EntityIds::InUse(registry);
+    const uint64_t declaredNext =
+        root.Has("NextEntityId") ? asNextId(root["NextEntityId"].AsNumber(0.0)) : 0;
 
     // Per LOAD, so the count below belongs to this scene and not to whatever
     // was read before it.
     AssetDatabase::Instance().ResetStats();
+
+    if (mint) {
+        EntityIds::Attach(registry);
+        // BEFORE the clear, as well as relying on the eraser that fires for every entity the
+        // clear destroys: the counter has to be the file's and not the previous scene's, and
+        // that does not depend on a hook.
+        EntityIds::ResetForLoad(registry);
+    }
 
     registry.clear();
 
@@ -409,6 +484,13 @@ SerializationResult applyScene(entt::registry& registry, const Json::Array& enti
     for (const auto& node : entities) {
         if (!node.IsObject()) continue;
         const entt::entity entity = created[cursor++];
+
+        // Every id the file carries is placed before any is minted, so an entity without one
+        // can never take an id that a later entity in the file asks for. Validated already:
+        // in range and unique, and the lookup was emptied above, so this cannot be refused.
+        if (mint && node.Has("Id")) {
+            EntityIds::AssignExact(registry, entity, asId(node["Id"].AsNumber(0.0)));
+        }
 
         if (node.Has("Parent")) {
             // asIndex: -1, NaN and anything past the array are all "no parent", which is
@@ -437,9 +519,28 @@ SerializationResult applyScene(entt::registry& registry, const Json::Array& enti
         }
     }
 
+    if (mint) {
+        // The counter is what the file says it was, or one past its highest id if the file
+        // is behind itself (AssignExact has already moved it past each id it placed). Then
+        // the entities that came without an id get theirs, in file order, so one file always
+        // gives one set of ids whatever the registry did before it.
+        EntityIds::RaiseNext(registry, declaredNext);
+        for (const entt::entity entity : created) {
+            if (EntityIds::Of(registry, entity) == EntityIds::kNone) EntityIds::Assign(registry, entity);
+        }
+    }
+
     // Everything the scene asked for that no asset answers to, in one line
     // rather than one per reference.
     AssetDatabase::Instance().ReportUnresolved();
+
+    // One more scene than there was. Not a hash input and not in a file: it says "the
+    // entities you hold were made for an earlier scene" to anything that kept a reference.
+    if (auto* generation = registry.ctx().find<SceneGeneration>()) {
+        ++generation->value;
+    } else {
+        registry.ctx().emplace<SceneGeneration>(SceneGeneration{1});
+    }
 
     return { true, "Loaded " + std::to_string(cursor) + " entities from " + source + "." };
 }
@@ -472,7 +573,7 @@ SerializationResult SceneSerializer::DeserializeFromString(entt::registry& regis
     if (!root.IsObject() || !root["Entities"].IsArray()) {
         return { false, "snapshot has no Entities array" };
     }
-    const SerializationResult result = applyScene(registry, root["Entities"].AsArray(), "snapshot");
+    const SerializationResult result = applyScene(registry, root, "snapshot");
     if (result.ok) applyPhysicsSettings(registry, root);
     if (result.ok) applyEnvironmentSettings(registry, root);
     return result;
@@ -531,12 +632,13 @@ SerializationResult SceneSerializer::Deserialize(entt::registry& registry, const
     // Checked before the registry is touched, alongside the parse, and for the
     // same reason: refusing has to leave the open scene exactly as it was.
     const int version = AssetVersion::Read(root);
-    if (!AssetVersion::IsReadable(version)) {
-        return { false, AssetVersion::TooNewMessage(filepath, version) + " (scene left untouched)" };
+    if (!AssetVersion::IsReadable(version, AssetVersion::kScene)) {
+        return { false, AssetVersion::TooNewMessage(filepath, version, AssetVersion::kScene) +
+                            " (scene left untouched)" };
     }
     AssetVersion::Migrate(root, version);
 
-    const SerializationResult result = applyScene(registry, root["Entities"].AsArray(), filepath);
+    const SerializationResult result = applyScene(registry, root, filepath);
     if (result.ok) applyPhysicsSettings(registry, root);
     if (result.ok) applyEnvironmentSettings(registry, root);
     return result;

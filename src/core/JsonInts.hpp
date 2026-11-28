@@ -47,4 +47,26 @@ inline size_t asIndex(double value) {
     return static_cast<size_t>(value);
 }
 
+// A stable entity id out of a JSON number: the value if it is an integer from 1 to
+// 2^53 - 1 (the last integer a double holds exactly, which is what a scene file can
+// say), and 0 - "no id" - for everything else: zero, a negative, a fraction, 2^53 and
+// beyond, NaN. A file that says anything else is refused by the loader and never reaches
+// the registry, so the 0 is how a validator asks the question.
+inline uint64_t asId(double value) {
+    constexpr double kLast = 9007199254740991.0;   // 2^53 - 1
+    if (!(value >= 1.0 && value <= kLast)) return 0;   // false for NaN as well
+    const auto whole = static_cast<uint64_t>(value);
+    return static_cast<double>(whole) == value ? whole : 0;
+}
+
+// The same for a scene's NextEntityId, which is one past the last id handed out and so
+// may be 2^53 itself: an integer from 1 to 2^53 inclusive, else 0. 2^53 is exactly
+// representable, and is what a file holding the last id (2^53 - 1) writes.
+inline uint64_t asNextId(double value) {
+    constexpr double kLimit = 9007199254740992.0;   // 2^53
+    if (!(value >= 1.0 && value <= kLimit)) return 0;
+    const auto whole = static_cast<uint64_t>(value);
+    return static_cast<double>(whole) == value ? whole : 0;
+}
+
 } // namespace Supersonic

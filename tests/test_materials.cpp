@@ -114,10 +114,10 @@ static void testAMaterialFromANewerBuildIsRefused() {
     // more than this one is refused with a message, rather than read with the
     // parts this build does not understand dropped and saved back without them.
     std::string text = MaterialLibrary::Serialize(makeAsset("Future", 0.5f));
-    const std::string current = "\"Version\": " + std::to_string(AssetVersion::kCurrent);
+    const std::string current = "\"Version\": " + std::to_string(AssetVersion::kMaterial);
     const auto at = text.find(current);
     CHECK_MSG(at != std::string::npos, "the writer stamps the current version");
-    text.replace(at, current.size(), "\"Version\": " + std::to_string(AssetVersion::kCurrent + 7));
+    text.replace(at, current.size(), "\"Version\": " + std::to_string(AssetVersion::kMaterial + 7));
 
     MaterialAsset out;
     std::string error;

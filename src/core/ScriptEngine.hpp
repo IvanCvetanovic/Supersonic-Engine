@@ -8,6 +8,8 @@
 
 #include <entt/entt.hpp>
 
+#include "core/EntityIds.hpp"
+
 namespace Supersonic {
 
 class ScriptEngine {
@@ -28,6 +30,10 @@ public:
         struct Spawn {
             std::string prefabPath;
             glm::vec3 position{0.0f};
+            // The id the entity will have, taken when the spawn was queued so a script can
+            // be told what it is calling the thing before it exists (EntityIds::Reserve).
+            // kNone when the registry is not in use. If the spawn fails the id stays burned.
+            EntityIds::Id reservedId{EntityIds::kNone};
         };
         std::vector<Spawn> spawns;
         std::vector<entt::entity> destroys;

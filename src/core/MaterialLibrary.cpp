@@ -61,7 +61,7 @@ std::string MaterialLibrary::Serialize(const MaterialAsset& asset) {
     // the next load. Every finite value is written exactly as before.
     FiniteNumbersOnly finiteOnly(out);
     out << "{\n";
-    out << "  \"Version\": " << AssetVersion::kCurrent << ",\n";
+    out << "  \"Version\": " << AssetVersion::kMaterial << ",\n";
     out << "  \"Material\": \"" << Json::Escape(asset.name) << "\",\n";
     out << "  \"Albedo\": [" << asset.albedoColor.x << ", " << asset.albedoColor.y << ", "
         << asset.albedoColor.z << ", " << asset.albedoColor.w << "],\n";
@@ -91,8 +91,8 @@ bool MaterialLibrary::Deserialize(const std::string& text, MaterialAsset& out, s
     // is refused with a message, not read with the parts this build does not
     // know silently dropped and then saved back without them.
     const int version = AssetVersion::Read(root);
-    if (!AssetVersion::IsReadable(version)) {
-        error = AssetVersion::TooNewMessage("this material", version);
+    if (!AssetVersion::IsReadable(version, AssetVersion::kMaterial)) {
+        error = AssetVersion::TooNewMessage("this material", version, AssetVersion::kMaterial);
         return false;
     }
 

@@ -1,0 +1,528 @@
+// Stable entity ids: an opt-in 64-bit identity that survives what an EnTT handle does not.
+//
+// A handle is an index and a recycle count, and the index is reused: build A, B, C,
+// destroy B, create D, and D sits in B's slot. Written to a file and read into a
+// FRESH registry, the three come back in slots 0, 1, 2, so "the entity at index 1" was
+// B, then D, then C depending on whose history you ask. Anything that names an entity
+// across a save, a rollback or a replay made in another process needs a name that does
+// not depend on the slot.
+//
+// What is held here is the allocator and everything that persists it: the Attach switch
+// (a registry is "in use" or it is untouched, byte for byte), the lookup, the counter
+// that never reissues an id, the scene file's Id and NextEntityId keys and how they
+// are refused, the loader's minting rule, the snapshot, undo and Play/Stop round trips
+// that must carry the counter, and a spawn that reserves its id before the entity
+// exists. The hash seeding is test_determinism's, the EntityRef field is
+// test_componentfields', the click keys are test_replay's, and the editor's safety net
+// is test_undo's.
+
+#include "TestHarness.hpp"
+
+#include "core/Components.hpp"
+#include "core/EntityIds.hpp"
+#include "core/Log.hpp"
+#include "core/PlayMode.hpp"
+#include "core/PrefabSerializer.hpp"
+#include "core/SceneSerializer.hpp"
+#include "core/ScriptEngine.hpp"
+#include "core/ScriptPluginApi.h"
+#include "core/ScriptRegistry.hpp"
+#include "editor/EditHistory.hpp"
+
+#include <algorithm>
+#include <cstdio>
+#include <string>
+#include <vector>
+
+using namespace Supersonic;
+
+namespace {
+
+entt::entity byTag(entt::registry& registry, const std::string& tag) {
+    for (auto entity : registry.view<TagComponent>()) {
+        if (registry.get<TagComponent>(entity).tag == tag) return entity;
+    }
+    return entt::null;
+}
+
+EntityIds::Id idOf(entt::registry& registry, const std::string& tag) {
+    const entt::entity entity = byTag(registry, tag);
+    return entity == entt::null ? EntityIds::kNone : EntityIds::Of(registry, entity);
+}
+
+// Made the way the engine's own creation paths make one in an in-use registry.
+entt::entity make(entt::registry& registry, const std::string& tag) {
+    const entt::entity entity = registry.create();
+    registry.emplace<TagComponent>(entity, tag);
+    registry.emplace<TransformComponent>(entity);
+    EntityIds::AssignIfInUse(registry, entity);
+    return entity;
+}
+
+bool contains(const std::string& text, const std::string& needle) {
+    return text.find(needle) != std::string::npos;
+}
+
+// How many log lines in category "EntityIds" mention `needle`.
+size_t logged(const std::string& needle) {
+    size_t n = 0;
+    for (const Log::Entry& entry : Log::Snapshot()) {
+        if (entry.category == "EntityIds" && entry.message.find(needle) != std::string::npos) ++n;
+    }
+    return n;
+}
+
+const char* kVersion2Scene =
+    R"({"Version": 2, "Scene": "Old", "Entities": [{"Tag": "A"}, {"Tag": "B", "Parent": 0}, {"Tag": "C"}]})";
+
+} // namespace
+
+static void testALoadGivesEveryEntityAnIdInFileOrderOnceTheRegistryIsInUse() {
+    entt::registry registry;
+    EntityIds::Attach(registry);
+    CHECK_MSG(EntityIds::InUse(registry), "Attach is what puts a registry in use");
+
+    CHECK(SceneSerializer::DeserializeFromString(registry, kVersion2Scene).ok);
+
+    CHECK_EQ(idOf(registry, "A"), EntityIds::Id{1});
+    CHECK_EQ(idOf(registry, "B"), EntityIds::Id{2});
+    CHECK_EQ(idOf(registry, "C"), EntityIds::Id{3});
+    CHECK_EQ(EntityIds::NextToAllocate(registry), EntityIds::Id{4});
+
+    const entt::entity a = byTag(registry, "A");
+    const entt::entity b = byTag(registry, "B");
+    CHECK_MSG(registry.all_of<HierarchyComponent>(b) && registry.get<HierarchyComponent>(b).parent == a,
+              "Parent is still an array index and still resolves");
+
+    const std::string text = SceneSerializer::SerializeToString(registry);
+    CHECK_MSG(contains(text, "\"Id\": 1,") && contains(text, "\"Id\": 2,") && contains(text, "\"Id\": 3,"),
+              "the next save writes every entity's Id");
+    CHECK_MSG(contains(text, "\"NextEntityId\": 4"), "and the counter");
+    CHECK_MSG(contains(text, "\"Parent\": 0"), "Parent stays an array index");
+
+    // The opt-in rule: a registry nobody Attached is not turned on by loading a file with no ids.
+    entt::registry plain;
+    CHECK(SceneSerializer::DeserializeFromString(plain, kVersion2Scene).ok);
+    CHECK_MSG(!EntityIds::InUse(plain), "loading an id-less file does not put a registry in use");
+    CHECK_EQ(plain.view<IdComponent>().size(), size_t{0});
+    CHECK_EQ(EntityIds::NextToAllocate(plain), EntityIds::Id{1});
+    const std::string plainText = SceneSerializer::SerializeToString(plain);
+    CHECK_MSG(!contains(plainText, "\"Id\"") && !contains(plainText, "NextEntityId"),
+              "and it saves with no Id and no NextEntityId, as it always did");
+}
+
+static void testIdsAndTheCounterSurviveSaveSnapshotUndoAndPlayStop() {
+    entt::registry registry;
+    EntityIds::Attach(registry);
+    make(registry, "A");
+    const entt::entity b = make(registry, "B");
+    make(registry, "C");
+    registry.destroy(b);                       // ids {1, 3}, counter 4
+    CHECK_EQ(EntityIds::NextToAllocate(registry), EntityIds::Id{4});
+
+    // A scene file and a snapshot, each into a registry that was never Attached: the
+    // file carries ids, so the load turns the registry on and keeps them exactly.
+    const std::string file = SceneSerializer::SerializeToString(registry);
+    entt::registry fromFile;
+    CHECK(SceneSerializer::DeserializeFromString(fromFile, file).ok);
+    CHECK_EQ(idOf(fromFile, "A"), EntityIds::Id{1});
+    CHECK_EQ(idOf(fromFile, "C"), EntityIds::Id{3});
+    CHECK_EQ(EntityIds::NextToAllocate(fromFile), EntityIds::Id{4});
+    CHECK_MSG(SceneSerializer::SerializeToString(fromFile) == file,
+              "a scene with ids is text-stable across a load");
+
+    const std::string path = "test_entityids_tmp.scene";
+    CHECK(SceneSerializer::Serialize(registry, path).ok);
+    entt::registry fromDisk;
+    const SerializationResult loaded = SceneSerializer::Deserialize(fromDisk, path);
+    std::remove(path.c_str());
+    CHECK_MSG(loaded.ok, loaded.message);
+    CHECK_EQ(idOf(fromDisk, "C"), EntityIds::Id{3});
+    CHECK_EQ(EntityIds::NextToAllocate(fromDisk), EntityIds::Id{4});
+
+    const std::string snapshot = SceneSerializer::SerializeSnapshot(registry);
+    CHECK(SceneSerializer::DeserializeFromString(registry, snapshot).ok);
+    CHECK_EQ(idOf(registry, "A"), EntityIds::Id{1});
+    CHECK_EQ(idOf(registry, "C"), EntityIds::Id{3});
+    CHECK_EQ(EntityIds::NextToAllocate(registry), EntityIds::Id{4});
+    CHECK_MSG(SceneSerializer::SerializeSnapshot(registry) == snapshot, "and a snapshot is stable too");
+
+    // Undo and redo of a creation: the id goes with the entity and the counter with the step.
+    EditHistory history;
+    history.Reset(registry);
+    make(registry, "D");
+    CHECK_EQ(idOf(registry, "D"), EntityIds::Id{4});
+    CHECK(history.CommitIfChanged(registry));
+    CHECK(history.Undo(registry));
+    CHECK_MSG(byTag(registry, "D") == entt::null, "undo removes the entity");
+    CHECK_EQ(EntityIds::NextToAllocate(registry), EntityIds::Id{4});
+    CHECK(history.Redo(registry));
+    CHECK_EQ(idOf(registry, "D"), EntityIds::Id{4});
+    CHECK_EQ(EntityIds::NextToAllocate(registry), EntityIds::Id{5});
+    CHECK_MSG(!history.CommitIfChanged(registry), "and redo leaves nothing to record");
+
+    // Play then Stop: what was spawned during Play is gone, and so is what it cost the counter.
+    PlayMode play;
+    CHECK(play.Play(registry).ok);
+    const entt::entity spawned = make(registry, "Spawned");
+    CHECK_EQ(EntityIds::Of(registry, spawned), EntityIds::Id{5});
+    CHECK_EQ(EntityIds::NextToAllocate(registry), EntityIds::Id{6});
+    CHECK(play.Stop(registry).ok);
+    CHECK_MSG(byTag(registry, "Spawned") == entt::null, "the Play-time entity is gone");
+    CHECK_MSG(EntityIds::Find(registry, 5) == entt::null, "and so is its id");
+    CHECK_EQ(EntityIds::NextToAllocate(registry), EntityIds::Id{5});
+    CHECK_EQ(idOf(registry, "D"), EntityIds::Id{4});
+}
+
+static void testAnIdIsNeverReusedAndARecycledHandleDoesNotAnswerToIt() {
+    entt::registry registry;
+    EntityIds::Attach(registry);
+    std::vector<entt::entity> made;
+    for (int i = 1; i <= 5; ++i) made.push_back(make(registry, "E" + std::to_string(i)));
+    CHECK_EQ(EntityIds::Of(registry, made[4]), EntityIds::Id{5});
+
+    const entt::entity old = made[4];
+    registry.destroy(old);
+    CHECK_MSG(EntityIds::Find(registry, 5) == entt::null, "a destroyed entity's id finds nothing");
+
+    const entt::entity fresh = make(registry, "Fresh");
+    CHECK_MSG(entt::to_entity(fresh) == entt::to_entity(old),
+              "EnTT hands the freed slot to the next entity, which is the case this guards");
+    CHECK_MSG(fresh != old, "under a new version");
+    CHECK_EQ(EntityIds::Of(registry, fresh), EntityIds::Id{6});
+    CHECK_MSG(EntityIds::Find(registry, 5) == entt::null, "id 5 is not handed to the recycled slot");
+    CHECK_MSG(EntityIds::Find(registry, 6) == fresh, "the new id finds the new entity");
+    CHECK_MSG(EntityIds::Of(registry, old) == EntityIds::kNone,
+              "and the stale handle answers to nothing, not to the new entity's id");
+}
+
+static void testClearEmptiesTheLookupAndTheLoaderResetsTheCounter() {
+    entt::registry registry;
+    EntityIds::Attach(registry);
+    for (int i = 0; i < 3; ++i) make(registry, "E" + std::to_string(i));
+    CHECK(EntityIds::Find(registry, 2) != entt::null);
+
+    registry.clear();
+    for (EntityIds::Id id = 1; id <= 3; ++id) {
+        CHECK_MSG(EntityIds::Find(registry, id) == entt::null,
+                  "clear() destroys every entity, and the lookup is told (EnTT fires on_destroy for each)");
+    }
+    CHECK_MSG(EntityIds::InUse(registry), "a clear leaves the registry in use");
+    CHECK_EQ(EntityIds::NextToAllocate(registry), EntityIds::Id{4});   // ids are never reused, clear or not
+
+    // The counter comes from the FILE on a load, not from whatever the previous scene reached.
+    for (int i = 0; i < 20; ++i) make(registry, "Churn");
+    CHECK(EntityIds::NextToAllocate(registry) > EntityIds::Id{20});
+    const char* text = R"({"Version": 3, "NextEntityId": 7, "Entities": [{"Tag": "X", "Id": 2}]})";
+    CHECK(SceneSerializer::DeserializeFromString(registry, text).ok);
+    CHECK_EQ(EntityIds::NextToAllocate(registry), EntityIds::Id{7});
+    CHECK_EQ(idOf(registry, "X"), EntityIds::Id{2});
+    CHECK_MSG(EntityIds::Find(registry, 5) == entt::null, "nothing of the previous scene is left in the lookup");
+    const entt::entity next = make(registry, "Next");
+    CHECK_EQ(EntityIds::Of(registry, next), EntityIds::Id{7});
+
+    // A file whose counter is behind its own highest id is read as one past that id, not trusted.
+    const char* behind = R"({"Version": 3, "NextEntityId": 3, "Entities": [{"Tag": "X", "Id": 9}]})";
+    CHECK(SceneSerializer::DeserializeFromString(registry, behind).ok);
+    CHECK_EQ(EntityIds::NextToAllocate(registry), EntityIds::Id{10});
+}
+
+static void testADuplicateZeroOrHugeIdOrABadNextEntityIdRefusesTheLoadAndTouchesNothing() {
+    entt::registry registry;
+    EntityIds::Attach(registry);
+    CHECK(SceneSerializer::DeserializeFromString(registry, kVersion2Scene).ok);
+    const std::string before = SceneSerializer::SerializeToString(registry);
+    const EntityIds::Id nextBefore = EntityIds::NextToAllocate(registry);
+
+    // 9007199254740992 is 2^53, one past the last id a JSON number holds exactly.
+    for (const char* bad : {"0", "-1", "1.5", "9007199254740992", "1e20", "\"7\"", "true", "null"}) {
+        const std::string text = std::string(R"({"Version": 3, "Entities": [{"Tag": "Z", "Id": )") + bad + "}]}";
+        const SerializationResult result = SceneSerializer::DeserializeFromString(registry, text);
+        CHECK_MSG(!result.ok, std::string("an Id of ") + bad + " refuses the load");
+        CHECK_MSG(contains(result.message, "untouched"), "and says the scene is left untouched");
+        CHECK_MSG(SceneSerializer::SerializeToString(registry) == before,
+                  std::string("an Id of ") + bad + " leaves the previous scene exactly as it was");
+        CHECK_EQ(EntityIds::NextToAllocate(registry), nextBefore);
+    }
+
+    const std::string twice =
+        R"({"Version": 3, "Entities": [{"Tag": "P", "Id": 4}, {"Tag": "Q", "Id": 9}, {"Tag": "R", "Id": 4}]})";
+    CHECK_MSG(!SceneSerializer::DeserializeFromString(registry, twice).ok, "two entities with one Id refuse the load");
+    CHECK_MSG(SceneSerializer::SerializeToString(registry) == before, "and nothing was touched");
+
+    // 9007199254740994 is 2^53 + 2, the next double after 2^53.
+    for (const char* bad : {"0", "-1", "1.5", "9007199254740994", "1e20", "\"5\"", "true", "[1]"}) {
+        const std::string text = std::string(R"({"Version": 3, "NextEntityId": )") + bad +
+                                 R"(, "Entities": [{"Tag": "Z"}]})";
+        const SerializationResult result = SceneSerializer::DeserializeFromString(registry, text);
+        CHECK_MSG(!result.ok, std::string("a NextEntityId of ") + bad + " refuses the load");
+        CHECK_MSG(SceneSerializer::SerializeToString(registry) == before,
+                  std::string("a NextEntityId of ") + bad + " touches nothing");
+    }
+
+    // Absent is fine, and 2^53 itself is what a file holding the last id writes.
+    CHECK_MSG(SceneSerializer::DeserializeFromString(registry, R"({"Version": 3, "Entities": [{"Tag": "Z"}]})").ok,
+              "an absent NextEntityId loads");
+    const std::string last = R"({"Version": 3, "NextEntityId": 9007199254740992, "Entities": [{"Tag": "Z"}]})";
+    const SerializationResult accepted = SceneSerializer::DeserializeFromString(registry, last);
+    CHECK_MSG(accepted.ok, "a NextEntityId of exactly 2^53 loads: " + accepted.message);
+}
+
+static void testTheLastIdIsUsableAndTheNextAssignReturnsNone() {
+    entt::registry registry;
+    EntityIds::Attach(registry);
+    const entt::entity last = registry.create();
+    registry.emplace<TagComponent>(last, "Last");
+    CHECK_MSG(EntityIds::AssignExact(registry, last, EntityIds::kMax), "kMax is a usable id");
+    CHECK_EQ(EntityIds::Of(registry, last), EntityIds::kMax);
+
+    Log::Clear();
+    const entt::entity after = registry.create();
+    registry.emplace<TagComponent>(after, "After");
+    CHECK_EQ(EntityIds::Assign(registry, after), EntityIds::kNone);
+    CHECK_EQ(logged("exhausted"), size_t{1});
+    CHECK_EQ(EntityIds::Assign(registry, after), EntityIds::kNone);
+    CHECK_EQ(EntityIds::AssignIfInUse(registry, after), EntityIds::kNone);
+    CHECK_EQ(EntityIds::Reserve(registry), EntityIds::kNone);
+    CHECK_MSG(logged("exhausted") == 1, "the exhaustion is logged once, not once per call");
+    CHECK_MSG(EntityIds::Of(registry, after) == EntityIds::kNone, "an entity made after the last id stays id-less");
+
+    // The save says so, and the reload accepts what the save wrote.
+    const std::string text = SceneSerializer::SerializeToString(registry);
+    CHECK_MSG(contains(text, "\"NextEntityId\": 9007199254740992"), "the file holds 2^53 as an exact integer");
+    CHECK_MSG(contains(text, "\"Id\": 9007199254740991,"), "and the last id");
+    entt::registry reloaded;
+    const SerializationResult result = SceneSerializer::DeserializeFromString(reloaded, text);
+    CHECK_MSG(result.ok, "the reload accepts it: " + result.message);
+    CHECK_EQ(idOf(reloaded, "Last"), EntityIds::kMax);
+    CHECK_EQ(idOf(reloaded, "After"), EntityIds::kNone);   // minted from 2^53, which is past kMax
+
+    // Creating further entities leaves them id-less rather than aliasing an id.
+    const entt::entity more = make(reloaded, "More");
+    CHECK_MSG(EntityIds::Of(reloaded, more) == EntityIds::kNone, "no aliasing once the ids have run out");
+}
+
+static void testAssignExactRefusesWhatItShould() {
+    entt::registry registry;
+    EntityIds::Attach(registry);
+    const entt::entity a = registry.create();
+    const entt::entity b = registry.create();
+    CHECK_MSG(!EntityIds::AssignExact(registry, a, 0), "zero is not an id");
+    CHECK_MSG(!EntityIds::AssignExact(registry, a, EntityIds::kMax + 1), "past kMax is not an id");
+    CHECK(EntityIds::AssignExact(registry, a, 40));
+    CHECK_MSG(!EntityIds::AssignExact(registry, b, 40), "a taken id is refused");
+    CHECK_MSG(EntityIds::AssignExact(registry, a, 40), "the same id on the same entity is a no-op");
+    CHECK_MSG(!EntityIds::AssignExact(registry, a, 41), "an entity does not change identity");
+    CHECK_EQ(EntityIds::Of(registry, a), EntityIds::Id{40});
+    CHECK_MSG(EntityIds::NextToAllocate(registry) == 41, "the counter moves past the id it was given");
+    CHECK_EQ(EntityIds::Assign(registry, b), EntityIds::Id{41});
+    CHECK_MSG(EntityIds::Assign(registry, b) == 41, "Assign on an entity that has one returns it");
+    CHECK_MSG(!EntityIds::AssignExact(registry, entt::null, 9), "a null handle is refused");
+}
+
+static void testAssignIfInUseIsInertInAnUnusedRegistryAndAssignAllWalksStorageOrder() {
+    entt::registry plain;
+    const entt::entity p = plain.create();
+    CHECK_EQ(EntityIds::AssignIfInUse(plain, p), EntityIds::kNone);
+    CHECK_EQ(EntityIds::Reserve(plain), EntityIds::kNone);
+    CHECK_EQ(EntityIds::AssignAll(plain), size_t{0});
+    CHECK_MSG(!EntityIds::InUse(plain), "none of the engine-side calls turn a registry on");
+    CHECK_EQ(EntityIds::Of(plain, p), EntityIds::kNone);
+    CHECK_MSG(EntityIds::Find(plain, 1) == entt::null, "Find on a registry that is not in use is null");
+
+    // Assign, by contrast, is the explicit call: it attaches.
+    CHECK_EQ(EntityIds::Assign(plain, p), EntityIds::Id{1});
+    CHECK(EntityIds::InUse(plain));
+
+    entt::registry registry;
+    std::vector<entt::entity> made;
+    for (int i = 0; i < 4; ++i) {
+        made.push_back(registry.create());
+        registry.emplace<TagComponent>(made.back(), "E" + std::to_string(i));
+    }
+    EntityIds::Attach(registry);
+    CHECK_EQ(EntityIds::AssignAll(registry), size_t{4});
+    for (int i = 0; i < 4; ++i) {
+        CHECK_MSG(EntityIds::Of(registry, made[static_cast<size_t>(i)]) == static_cast<EntityIds::Id>(i + 1),
+                  "ids go out in storage order, which is creation order until the first destroy");
+    }
+    CHECK_EQ(EntityIds::AssignAll(registry), size_t{0});
+}
+
+static void testAReservedIdIsHonouredByAQueuedSpawn() {
+    const std::string prefab = "test_entityids_tmp.prefab";
+    {
+        entt::registry authoring;
+        const entt::entity source = authoring.create();
+        authoring.emplace<TagComponent>(source, "Crate");
+        authoring.emplace<TransformComponent>(source);
+        CHECK(PrefabSerializer::SavePrefab(authoring, source, prefab).ok);
+    }
+    PrefabSerializer::ClearCache();
+
+    // A script queues a spawn through the ABI, which is where the id is reserved.
+    static std::string s_path;
+    s_path = prefab;
+    ScriptRegistry::Get().Register(
+        "Spawner",
+        [](SupersonicScriptContext* ctx) {
+            const float at[3] = {1.0f, 2.0f, 3.0f};
+            ctx->world->spawnPrefab(ctx->world->opaque, s_path.c_str(), at);
+        },
+        ScriptRegistry::Origin::Plugin);
+
+    auto spawnOnce = [&](entt::registry& registry) {
+        const entt::entity driver = registry.create();
+        registry.emplace<ScriptComponent>(driver).scriptName = "Spawner";
+        ScriptEngine::Update(registry, 1.0f / 60.0f);
+        registry.destroy(driver);
+    };
+
+    entt::registry registry;
+    EntityIds::Attach(registry);
+    spawnOnce(registry);
+    const auto* queue = registry.ctx().find<ScriptEngine::PendingCommands>();
+    CHECK_MSG(queue != nullptr && queue->spawns.size() == 1, "the script queued one spawn");
+    const EntityIds::Id reserved = queue != nullptr && !queue->spawns.empty() ? queue->spawns[0].reservedId : 0;
+    CHECK_MSG(reserved == 1, "the id was reserved when the spawn was queued, before the entity exists");
+    CHECK_EQ(EntityIds::NextToAllocate(registry), EntityIds::Id{2});
+
+    size_t spawned = 0;
+    ScriptEngine::ApplyPendingCommands(registry, &spawned);
+    CHECK_EQ(spawned, size_t{1});
+    CHECK_MSG(idOf(registry, "Crate") == reserved, "the spawned entity is the one that was promised");
+    CHECK_MSG(EntityIds::NextToAllocate(registry) == 2, "and it cost the counter nothing more");
+
+    // A spawn that fails leaves its id burned: handed out, never reissued.
+    registry.ctx().get<ScriptEngine::PendingCommands>().spawns.push_back(
+        ScriptEngine::PendingCommands::Spawn{"no/such/prefab.prefab", glm::vec3(0.0f), EntityIds::Reserve(registry)});
+    CHECK_EQ(EntityIds::NextToAllocate(registry), EntityIds::Id{3});
+    ScriptEngine::ApplyPendingCommands(registry, &spawned);
+    CHECK_EQ(spawned, size_t{0});
+    const entt::entity later = make(registry, "Later");
+    CHECK_MSG(EntityIds::Of(registry, later) == 3, "the burned id 2 is never given to anyone else");
+
+    // Not in use: nothing is reserved and the spawned entity has no id.
+    entt::registry plain;
+    spawnOnce(plain);
+    const auto* plainQueue = plain.ctx().find<ScriptEngine::PendingCommands>();
+    CHECK_MSG(plainQueue != nullptr && plainQueue->spawns.size() == 1, "queued in a registry that is not in use");
+    CHECK_MSG(plainQueue != nullptr && !plainQueue->spawns.empty() && plainQueue->spawns[0].reservedId == EntityIds::kNone,
+              "Reserve returns kNone there");
+    ScriptEngine::ApplyPendingCommands(plain, &spawned);
+    CHECK_EQ(spawned, size_t{1});
+    CHECK_EQ(idOf(plain, "Crate"), EntityIds::kNone);
+    CHECK_MSG(!EntityIds::InUse(plain), "and spawning did not turn it on");
+
+    ScriptRegistry::Get().UnregisterPluginScripts();
+    PrefabSerializer::ClearCache();
+    std::remove(prefab.c_str());
+}
+
+static void testAPrefabInAnInUseRegistryGetsAFreshIdAndThePrefabFileCarriesNone() {
+    const std::string prefab = "test_entityids_tmp2.prefab";
+    entt::registry registry;
+    EntityIds::Attach(registry);
+    const entt::entity source = make(registry, "Source");
+    CHECK_EQ(EntityIds::Of(registry, source), EntityIds::Id{1});
+    CHECK(PrefabSerializer::SavePrefab(registry, source, prefab).ok);
+
+    std::string text;
+    {
+        std::FILE* file = std::fopen(prefab.c_str(), "rb");
+        char buffer[4096];
+        size_t got = 0;
+        while (file != nullptr && (got = std::fread(buffer, 1, sizeof(buffer), file)) > 0) text.append(buffer, got);
+        if (file != nullptr) std::fclose(file);
+    }
+    CHECK_MSG(!contains(text, "\"Id\""), "a prefab file carries no id");
+    CHECK_MSG(contains(text, "\"Version\": 2"), "and stays at format version 2");
+
+    PrefabSerializer::ClearCache();
+    const entt::entity copy = PrefabSerializer::InstantiatePrefab(registry, prefab);
+    CHECK_MSG(copy != entt::null, "the prefab instantiates");
+    CHECK_EQ(EntityIds::Of(registry, copy), EntityIds::Id{2});
+    CHECK_MSG(EntityIds::Of(registry, source) == 1, "the source keeps its own");
+
+    entt::registry plain;
+    const entt::entity bare = PrefabSerializer::InstantiatePrefab(plain, prefab);
+    CHECK_MSG(bare != entt::null && EntityIds::Of(plain, bare) == EntityIds::kNone && !EntityIds::InUse(plain),
+              "in a registry that is not in use a prefab gets no id");
+    PrefabSerializer::ClearCache();
+    std::remove(prefab.c_str());
+}
+
+static void testAFileWithIdsTurnsAnUnusedRegistryOnAndAnIdlessFileDoesNot() {
+    const char* withIds = R"({"Version": 3, "NextEntityId": 30,
+        "Entities": [{"Tag": "P", "Id": 10}, {"Tag": "Q", "Id": 20}, {"Tag": "R"}]})";
+    entt::registry registry;
+    CHECK_MSG(!EntityIds::InUse(registry), "never Attached");
+    CHECK(SceneSerializer::DeserializeFromString(registry, withIds).ok);
+    CHECK_MSG(EntityIds::InUse(registry), "a file that carries ids turns the registry on");
+    CHECK_EQ(idOf(registry, "P"), EntityIds::Id{10});
+    CHECK_EQ(idOf(registry, "Q"), EntityIds::Id{20});
+    CHECK_MSG(idOf(registry, "R") == 30, "an entity with no Id takes the file's counter");
+    CHECK_EQ(EntityIds::NextToAllocate(registry), EntityIds::Id{31});
+    const entt::entity next = make(registry, "Next");
+    CHECK_EQ(EntityIds::Of(registry, next), EntityIds::Id{31});
+    CHECK_MSG(EntityIds::Find(registry, 20) == byTag(registry, "Q"), "Find answers for a loaded id");
+
+    // A file with a counter and no ids at all also turns it on.
+    entt::registry counterOnly;
+    CHECK(SceneSerializer::DeserializeFromString(counterOnly,
+              R"({"Version": 3, "NextEntityId": 5, "Entities": [{"Tag": "S"}]})").ok);
+    CHECK(EntityIds::InUse(counterOnly));
+    CHECK_EQ(idOf(counterOnly, "S"), EntityIds::Id{5});
+
+    // The same entities with no Id keys, into a registry nobody Attached: still off.
+    entt::registry idless;
+    CHECK(SceneSerializer::DeserializeFromString(idless,
+              R"({"Version": 3, "Entities": [{"Tag": "P"}, {"Tag": "Q"}, {"Tag": "R"}]})").ok);
+    CHECK_MSG(!EntityIds::InUse(idless), "an id-less file leaves a registry that was never in use alone");
+    CHECK_EQ(idOf(idless, "P"), EntityIds::kNone);
+
+    // An in-use registry that loads a file with some ids mints the rest from past the highest.
+    entt::registry mixed;
+    EntityIds::Attach(mixed);
+    CHECK(SceneSerializer::DeserializeFromString(mixed,
+              R"({"Version": 3, "Entities": [{"Tag": "P", "Id": 50}, {"Tag": "Q"}, {"Tag": "R", "Id": 7}, {"Tag": "S"}]})").ok);
+    CHECK_EQ(idOf(mixed, "P"), EntityIds::Id{50});
+    CHECK_EQ(idOf(mixed, "R"), EntityIds::Id{7});
+    CHECK_MSG(idOf(mixed, "Q") == 51 && idOf(mixed, "S") == 52,
+              "the rest are minted in file order after every explicit id is placed");
+}
+
+static void testSceneGenerationCountsEverySuccessfulLoadAndOnlyThose() {
+    entt::registry registry;
+    auto generation = [&]() {
+        const auto* g = registry.ctx().find<SceneGeneration>();
+        return g != nullptr ? g->value : uint64_t{0};
+    };
+    CHECK_EQ(generation(), uint64_t{0});
+    CHECK(SceneSerializer::DeserializeFromString(registry, kVersion2Scene).ok);
+    CHECK_EQ(generation(), uint64_t{1});
+    CHECK(!SceneSerializer::DeserializeFromString(registry, R"({"Version": 3, "Entities": [{"Id": 0}]})").ok);
+    CHECK_MSG(generation() == 1, "a refused load is not a new scene");
+    registry.clear();
+    CHECK_MSG(generation() == 1, "and a clear is not a load");
+    CHECK(SceneSerializer::DeserializeFromString(registry, kVersion2Scene).ok);
+    CHECK_EQ(generation(), uint64_t{2});
+    CHECK_MSG(!EntityIds::InUse(registry), "and counting loads does not put a registry in use");
+}
+
+static void runTests() {
+    testALoadGivesEveryEntityAnIdInFileOrderOnceTheRegistryIsInUse();
+    testIdsAndTheCounterSurviveSaveSnapshotUndoAndPlayStop();
+    testAnIdIsNeverReusedAndARecycledHandleDoesNotAnswerToIt();
+    testClearEmptiesTheLookupAndTheLoaderResetsTheCounter();
+    testADuplicateZeroOrHugeIdOrABadNextEntityIdRefusesTheLoadAndTouchesNothing();
+    testTheLastIdIsUsableAndTheNextAssignReturnsNone();
+    testAssignExactRefusesWhatItShould();
+    testAssignIfInUseIsInertInAnUnusedRegistryAndAssignAllWalksStorageOrder();
+    testAReservedIdIsHonouredByAQueuedSpawn();
+    testAPrefabInAnInUseRegistryGetsAFreshIdAndThePrefabFileCarriesNone();
+    testAFileWithIdsTurnsAnUnusedRegistryOnAndAnIdlessFileDoesNot();
+    testSceneGenerationCountsEverySuccessfulLoadAndOnlyThose();
+}
+
+TEST_MAIN("test_entityids", 150)

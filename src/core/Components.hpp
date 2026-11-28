@@ -1184,6 +1184,19 @@ struct TagComponent {
     std::string tag;
 };
 
+// A stable identity for an entity: a number that names it across a save, a rollback and
+// a replay made in another process, which its EnTT handle does not (handles are
+// recycled, and the index a slot is reused at depends on the registry's history).
+//
+// OPT-IN PER REGISTRY, and not set here: EntityIds (core/EntityIds.hpp) owns the
+// counter, the lookup and the rule for when an entity gets one. 0 means none. Written
+// to a scene by SceneSerializer as the entity's "Id" and not by ComponentCodec, so a
+// prefab, a duplicate and a game's own codec never carry one entity's identity to
+// another.
+struct IdComponent {
+    uint64_t value{0};
+};
+
 // =========================================================================
 // NEW SUB-SYSTEM COMPONENTS
 // =========================================================================

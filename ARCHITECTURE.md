@@ -100,7 +100,27 @@ Two invariants:
   handles, so it would later resolve to a completely different entity.
 
 Parent links are serialized as an **array index**, never a raw `entt::entity`,
-for the same recycling reason.
+for the same recycling reason. That is still true in scene format 3, which adds
+the stable id below next to it and leaves the index alone.
+
+**Stable entity ids** (`core/EntityIds.hpp`). A handle's index is reused (build
+A, B, C, destroy B, create D: D sits in B's slot), so anything that has to name
+an entity across a save, a rollback or a replay made in another process needs a
+number that belongs to the entity and not to the slot. `IdComponent` carries an
+unsigned 64-bit id, at most 2^53 - 1 so a JSON number holds it exactly, taken
+from a counter in the registry context that is saved with the scene and never
+reissues an id, destroyed entity or not. The feature is **opt-in per registry**:
+a registry is "in use" once `EntityIds::Attach` has run on it (`SupersonicApp`
+does that for its own) or a scene file that carries ids is loaded into it. In an
+in-use registry every engine-side creation path (a scene load, a prefab, a queued
+spawn, the editor) gives the entity an id; in any other registry nothing changes,
+byte for byte: no ids, no new keys in its files, no change to its hash. A scene
+file carries a per-entity `Id` and a header `NextEntityId`; a load refuses an id
+that is zero, fractional, past 2^53 - 1 or repeated before it touches the open
+scene, and mints ids in file order (from the file's counter) for an in-use
+registry's entities that came without one. The id-to-entity map is for lookup
+only and is never iterated to produce output. `SceneGeneration`, also in the
+context, counts successful scene loads and is in no hash and no file.
 
 ### 3c. Edit / Play / Paused
 

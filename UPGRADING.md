@@ -90,6 +90,50 @@ written for the game that was on the other line: a game on `main` (Penumbra) rea
 cover, not the merge commit, because a commit cannot name its own hash; the follow-up commit that records
 the pin move and the verification moves them under that hash (rule 5).
 
+### Scenes can carry stable entity ids: scene format 3, and AssetVersion is split in three    X2 commit 1 (hash filled in by the follow-up)    28 November 2026
+Level:      Data, Compile
+Changed:    A scene file may carry a per-entity `"Id"` (an integer from 1 to 2^53 - 1) and a header `"NextEntityId"`, so
+            an entity can be named across a save, a rollback or a replay made in another process, which its EnTT handle
+            cannot (a handle's index is reused: A, B, C, destroy B, create D puts D in B's slot, and the same scene read
+            into a fresh registry puts it elsewhere). The feature is opt-in per registry (`core/EntityIds.hpp`): a
+            registry is "in use" once `EntityIds::Attach` has run on it or a file carrying ids is loaded into it; in an
+            in-use registry a scene load, a prefab and a queued spawn give every entity an id, and in any other registry
+            nothing changes, so no id, no new key in a file and no change to a hash. Parent and `JointConnectedBody` stay
+            array indices. Scene format version 2 becomes 3, because an older build that loaded a version 3 scene would
+            drop the ids, report success and save the scene back without them: it refuses it instead ("written by a newer
+            build"). Prefabs and materials did not change shape and stay at 2, so an older build keeps loading them.
+            Load refusals, scene left untouched: an `Id` that is not an integer from 1 to 2^53 - 1 or is repeated, a
+            `NextEntityId` that is not an integer from 1 to 2^53.
+            Compile: `AssetVersion::kCurrent` is gone; use `kScene` (3), `kPrefab` (2) and `kMaterial` (2), and
+            `AssetVersion::IsReadable` and `TooNewMessage` take the newest version of the kind of file as a last argument.
+            New: `IdComponent`, `EntityIds::*`, `SceneGeneration` (a counter in the registry context bumped by every
+            successful scene load, in no hash and no file), `PrefabSerializer::InstantiatePrefab`'s optional fourth
+            parameter `reservedId`, and `ScriptEngine::PendingCommands::Spawn::reservedId`. Nothing calls `Attach` yet in
+            the app (a later X2 commit does), so a build at this commit changes no running program.
+Affects:    Penumbra (pin 1a05128) and Magic Portals (pin 1fc77be): no use found. Searched in `game/`, `tests/` and
+            `CMakeLists.txt` of both clones: AssetVersion, kCurrent, IdComponent, EntityRef, EntityIds, SceneGeneration,
+            StateHash, InputRecording, SceneSerializer, PrefabSerializer, InstantiatePrefab, PendingCommands,
+            MaterialLibrary, ComponentFields, FieldVisitor, RegisterDescribedComponent, PlayMode, EditHistory,
+            SceneHierarchyPanel: 0 files each in both. Neither creates a scene, prefab or material file with the engine.
+            Both create every entity with a bare `registry.create()` (Magic Portals 81 sites, for example
+            `game/sim/LevelBuilder.cpp:45`; Penumbra 6, `game/render/CameraRig.cpp:60`, `ShadowRenderer.cpp:236`,
+            `SpriteRenderer.cpp:172`, `ParticleRenderer.cpp:198`, `LightRenderer.cpp:138,147`), and those entities get no
+            id. The names `IdComponent`, `EntityRef`, `EntityIds` and `SceneGeneration` occur in neither game, which
+            hold 65 `using namespace Supersonic` lines between them.
+To do:      Nothing for either game beyond building against the new engine. A game that reads or writes scenes: re-save
+            them once (they say version 3), and replace any `AssetVersion::kCurrent` by the constant of the file it
+            means. A game that wants an entity it creates by hand to carry an id calls `EntityIds::Assign` on it.
+Fallout:    Engine suites that moved: `test_serialize` (the five tests that named `kCurrent` now name the constant of
+            their file; a saved scene says Version 3) and `test_materials` (`kMaterial`); new `test_entityids`. No
+            hash, replay or golden moved. Neither game's suites are expected to move.
+Migrator:   The loader: a version 2 scene loaded into an in-use registry gets ids 1 to n in file order, and its next save
+            writes them. No tool is needed.
+Switch:     Do not call `EntityIds::Attach`, and load no file that carries an `Id`: the registry then behaves as it did.
+            The newer-build refusal of a version 3 scene by an older build has no switch.
+Verified:   Cloud (GCC 13.3, Release, WERROR): the new `test_entityids` (213 checks) and the changed `test_serialize` and
+            `test_materials` pass, and the whole ctest run (68 entries) passes; before the change the three did not
+            compile. Games' suites: not run.
+
 ### A start that fails after the job system came up exits instead of hanging    the commit after the merge of the two lines    28 November 2026
 Level:      Behaviour
 Changed:    `SupersonicApp`'s constructor starts the job system's workers and its destructor stops them, and a

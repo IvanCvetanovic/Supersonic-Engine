@@ -5,6 +5,7 @@
 #include "core/AssetVersion.hpp"
 #include "core/ComponentCodec.hpp"
 #include "core/Components.hpp"
+#include "core/EntityIds.hpp"
 #include "core/Json.hpp"
 
 #include <filesystem>
@@ -40,7 +41,7 @@ SerializationResult PrefabSerializer::SavePrefab(entt::registry& registry, entt:
     // mesh, and nothing said so.
     std::ostream& out = file.Stream();
     out << "{\n";
-    out << "  \"Version\": " << AssetVersion::kCurrent << ",\n";
+    out << "  \"Version\": " << AssetVersion::kPrefab << ",\n";
     ComponentCodec::Write(registry, entity, out, "  ");
     out << "}\n";
 
@@ -83,7 +84,8 @@ void PrefabSerializer::ClearCache() { prefabCache().clear(); }
 std::size_t PrefabSerializer::CachedPrefabCount() { return prefabCache().size(); }
 
 entt::entity PrefabSerializer::InstantiatePrefab(entt::registry& registry, const std::string& filepath,
-                                                 SerializationResult* outResult) {
+                                                 SerializationResult* outResult,
+                                                 EntityIds::Id reservedId) {
     auto report = [outResult](bool ok, const std::string& message) {
         if (outResult) *outResult = { ok, message };
     };
@@ -116,8 +118,8 @@ entt::entity PrefabSerializer::InstantiatePrefab(entt::registry& registry, const
         // without the parts this build does not know. Not cached, for the
         // reason a parse failure is not.
         const int version = AssetVersion::Read(parsed);
-        if (!AssetVersion::IsReadable(version)) {
-            report(false, AssetVersion::TooNewMessage(filepath, version));
+        if (!AssetVersion::IsReadable(version, AssetVersion::kPrefab)) {
+            report(false, AssetVersion::TooNewMessage(filepath, version, AssetVersion::kPrefab));
             return entt::null;
         }
 
@@ -130,6 +132,13 @@ entt::entity PrefabSerializer::InstantiatePrefab(entt::registry& registry, const
     const Json::Value& root = cached->second;
 
     const entt::entity entity = registry.create();
+
+    // The engine's own creation path, so in an in-use registry the entity has an id from the
+    // moment it exists. Not read from the file, which holds none: the same prefab spawned
+    // twice is two entities. A promised id (a queued spawn) is kept; failing that, a new one.
+    if (reservedId == EntityIds::kNone || !EntityIds::AssignExact(registry, entity, reservedId)) {
+        EntityIds::AssignIfInUse(registry, entity);
+    }
 
     // A prefab describes one entity, so it carries no parent link: that is an
     // index into a scene's entity array and means nothing on its own.
