@@ -2069,8 +2069,9 @@ void SupersonicApp::Run() {
                 // THE DIAL'S TICK BEGINS here, and not earlier: after stepRecording has accepted the tick, so a
                 // replay that has run out of recorded ticks leaves nothing behind it. It marks the tick as
                 // running (TimeControl::inTick: a hold is accepted only now, a pause is refused now) and
-                // returns what the tick runs, which a world hold changes.
-                m_pacer.BeginTick();
+                // returns what the tick runs, which a world hold changes: the plan is the dial as the tick
+                // began, so a hold a layer asks for during tick k takes effect on tick k+1.
+                const TimeControl::TickPlan tickPlan = m_pacer.BeginTick();
 
                 // THE EVENT QUEUE'S TICK BEGINS here (core/EventQueue.hpp), and not earlier: AFTER
                 // stepRecording, whose checkpoint hash must see what the LAST tick emitted still
@@ -2081,13 +2082,20 @@ void SupersonicApp::Run() {
                 // leave the tick early.
                 EventQueue::BeginTick(m_registry);
 
-                for (int sub = 0; sub < physicsSubsteps; ++sub) {
-                    SUPERSONIC_PROFILE(Physics);
-                    PhysicsSystem::Update(m_registry, physicsStep, &m_stepContacts);
-                    if (sub + 1 < physicsSubsteps) {
-                        m_contacts.insert(m_contacts.end(),
-                                          m_stepContacts.begin(), m_stepContacts.end());
+                if (tickPlan.runPhysics) {
+                    for (int sub = 0; sub < physicsSubsteps; ++sub) {
+                        SUPERSONIC_PROFILE(Physics);
+                        PhysicsSystem::Update(m_registry, physicsStep, &m_stepContacts);
+                        if (sub + 1 < physicsSubsteps) {
+                            m_contacts.insert(m_contacts.end(),
+                                              m_stepContacts.begin(), m_stepContacts.end());
+                        }
                     }
+                } else {
+                    // HELD: the solver does not run, and it is the solver that clears this list, so the
+                    // last step's contacts would be appended to this tick's below as if they had just
+                    // happened. A held tick touched nothing.
+                    m_stepContacts.clear();
                 }
 
                 // The simulation's own clock, advanced once per TICK and never
@@ -2095,6 +2103,10 @@ void SupersonicApp::Run() {
                 // it is in the world reads this; anything reading a wall clock
                 // instead cannot be replayed.
                 ++clock.tick;
+                // A held tick is counted by the clock, so a replay's tick numbers and a recording's index stay
+                // what they are, and counted again as held: the world's own time, which a script's elapsed is
+                // read from, does not advance for it (SimulationClock::WorldSeconds).
+                if (tickPlan.held) ++clock.heldTicks;
 
                 // Sprite flipbooks, on the tick and not on the frame.
                 //
@@ -2105,7 +2117,7 @@ void SupersonicApp::Run() {
                 // its own FixedUpdate reads this tick's rather than the last
                 // one's - the same ordering argument that puts the layers after
                 // physics.
-                {
+                if (tickPlan.runSprites) {
                     SUPERSONIC_PROFILE(Sprites);
                     SpriteAnimationSystem::Update(m_registry, gameTick);
                 }
@@ -2143,13 +2155,18 @@ void SupersonicApp::Run() {
                 // The scene's choice, read each tick so a scene loaded with it on
                 // (or switched off) takes effect at once. Off is the order the
                 // set iterates in, which is what every recording was made against.
-                {
+                //
+                // Neither runs while the world is held. The tracker turns a tick's contacts into Enter, Stay
+                // and Exit, and fed an empty list for a held tick it would report Exit for every pair that is
+                // touching - which is not what happened: nothing moved. A script does not run, because what
+                // it would do is part of the world, and it is the engine's own part of the world that holds.
+                if (tickPlan.updateContacts) {
                     const auto* physics = m_registry.ctx().find<PhysicsSettings>();
                     m_contactTracker.SetSortedExits(physics != nullptr && physics->sortedContactExits);
+                    m_contactTracker.Update(m_contacts);
                 }
-                m_contactTracker.Update(m_contacts);
 
-                { SUPERSONIC_PROFILE(Scripts); ScriptEngine::Update(m_registry, gameTick); }
+                if (tickPlan.runScripts) { SUPERSONIC_PROFILE(Scripts); ScriptEngine::Update(m_registry, gameTick); }
 
                 // Immediately after, and inside the same tick. Spawning or
                 // destroying during the script pass invalidates the iteration

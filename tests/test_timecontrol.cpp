@@ -21,6 +21,8 @@
 #include "core/Input.hpp"
 #include "core/PhysicsSystem.hpp"
 #include "core/SceneSerializer.hpp"
+#include "core/ScriptEngine.hpp"
+#include "core/ScriptRegistry.hpp"
 #include "core/SimulationClock.hpp"
 #include "core/StateHash.hpp"
 #include "core/TickPacer.hpp"
@@ -809,9 +811,12 @@ static void testASceneLoadRestoresRealTimeAndKeepsUnscaledSeconds() {
     time.unscaledSeconds = 123.5;
     time.refusedRequests = 3;
 
+    registry.ctx().emplace<SimulationClock>().heldTicks = 9;
+
     const std::string empty = SceneSerializer::SerializeToString(registry);
     const auto result = SceneSerializer::DeserializeFromString(registry, empty);
     CHECK_MSG(result.ok, result.message);
+    CHECK_MSG(registry.ctx().get<SimulationClock>().heldTicks == 0, "the clock is a fresh one: no held ticks");
 
     const TimeControl& after = TimeControl::Get(registry);
     CHECK_NEAR(after.scale, 1.0f);
@@ -920,6 +925,131 @@ static void testThePlanSkipsExactlyTheSimulationSystemsWhileHeld() {
     CHECK_MSG(counted.time.worldDelta > 0.0f, "and the next frame runs everything");
 }
 
+namespace {
+
+// What SupersonicApp::Run does with a tick's plan, in the order it does it (the app cannot be constructed by a
+// suite; the real wiring is run by tools/verify-replay.sh on assets/scenes/TimeStutter.scene): physics, the
+// clock - which counts a held tick too, and says it was held - then the scripts. A held tick skips the two
+// systems the plan says it skips.
+void tickLikeTheApp(entt::registry& registry, const TimeControl::TickPlan& plan) {
+    auto& clock = registry.ctx().get<SimulationClock>();
+    if (plan.runPhysics) PhysicsSystem::Update(registry, clock.fixedDelta);
+    ++clock.tick;
+    if (plan.held) ++clock.heldTicks;
+    if (plan.runScripts) ScriptEngine::Update(registry, clock.fixedDelta);
+}
+
+entt::entity addOscillator(entt::registry& registry) {
+    const auto entity = registry.create();
+    registry.emplace<TransformComponent>(entity, glm::vec3(0.0f, 1.0f, 0.0f));
+    auto& script = registry.emplace<ScriptComponent>(entity);
+    script.scriptName = "OscillatorScript";
+    return entity;
+}
+
+} // namespace
+
+static void testWorldHeldKeepsTheClockCountingAndScriptTimeStill() {
+    ScriptEngine::RegisterBuiltInScripts();
+
+    // 120 ticks, the world held for the 30 after tick 49: ticks 50 to 79 do not run scripts.
+    entt::registry held;
+    held.ctx().emplace<SimulationClock>().fixedDelta = 1.0f / 60.0f;
+    const auto heldEntity = addOscillator(held);
+    Loop loop;
+    int tickNumber = 0;
+    for (int frame = 0; frame < 120; ++frame) {
+        loop.Frame(1.0f / 60.0f, [&](int, const TimeControl::TickPlan& plan) {
+            ++tickNumber;
+            tickLikeTheApp(held, plan);
+            if (tickNumber == 49) loop.time.RequestWorldHold(30);
+        });
+    }
+    CHECK_EQ(tickNumber, 120);
+    const auto& clock = held.ctx().get<SimulationClock>();
+    CHECK_EQ(clock.tick, uint64_t{120});
+    CHECK_EQ(clock.heldTicks, uint64_t{30});
+    CHECK_MSG(std::fabs(clock.WorldSeconds() - 90.0 * static_cast<double>(clock.fixedDelta)) < 1e-12,
+              "the world's own clock stood still for the 30 held ticks");
+    CHECK_MSG(clock.Seconds() > clock.WorldSeconds(), "while the simulation's clock kept counting");
+
+    // The same script run for the 90 ticks that DID run it, with no hold at all.
+    entt::registry reference;
+    reference.ctx().emplace<SimulationClock>().fixedDelta = 1.0f / 60.0f;
+    const auto referenceEntity = addOscillator(reference);
+    for (int i = 0; i < 90; ++i) tickLikeTheApp(reference, TimeControl{}.Plan());
+
+    const auto& a = held.get<ScriptComponent>(heldEntity);
+    const auto& b = reference.get<ScriptComponent>(referenceEntity);
+    CHECK_MSG(bitsOf(a.elapsed) == bitsOf(b.elapsed),
+              "the script's elapsed time is what 90 ticks of it give, whatever stood between: " +
+                  std::to_string(a.elapsed) + " against " + std::to_string(b.elapsed));
+    CHECK_MSG(bitsOf(held.get<TransformComponent>(heldEntity).position.y) ==
+                  bitsOf(reference.get<TransformComponent>(referenceEntity).position.y),
+              "and so is its position: no phase jump across the hold");
+
+    // At heldTicks 0 the world's clock IS the simulation's, to the bit: a script's elapsed does not move for
+    // any game that never holds.
+    SimulationClock plain;
+    plain.fixedDelta = 1.0f / 60.0f;
+    plain.tick = 123457;
+    CHECK_MSG(bitsOf(plain.WorldSecondsF()) == bitsOf(plain.SecondsF()) &&
+                  bitsOf(plain.WorldSeconds()) == bitsOf(plain.Seconds()),
+              "WorldSeconds is Seconds when nothing was held");
+}
+
+static void testTheHoldIsStateAndNothingElseOfTheDialIs() {
+    // The hold decides what a tick does and a later tick reads it, so it is in the hash; scale, pause, hit-stop
+    // and the published deltas differ between a run and its replay (a hit-stop lasts a different number of
+    // frames at 60 and 144 Hz), so they are not.
+    entt::registry registry;
+    buildWorld(registry);
+    for (int i = 0; i < 30; ++i) tickWorld(registry);
+    const uint64_t base = StateHash::Compute(registry);
+
+    TimeControl& dial = TimeControl::Get(registry);
+    CHECK_MSG(StateHash::Compute(registry) == base, "a dial at its defaults adds nothing to the hash");
+
+    dial.scale = 0.25f;
+    dial.paused = true;
+    dial.hitStopRemaining = 0.3f;
+    dial.unscaledDelta = 0.016f;
+    dial.worldDelta = 0.004f;
+    dial.effectiveScale = 0.0f;
+    dial.unscaledSeconds = 99.0;
+    dial.refusedRequests = 4;
+    CHECK_MSG(StateHash::Compute(registry) == base, "scale, pause, hit-stop and what the pacer publishes are not state");
+    dial.scale = 1.0f;
+    dial.paused = false;
+    dial.hitStopRemaining = 0.0f;
+
+    dial.worldHeld = true;
+    const uint64_t held = StateHash::Compute(registry);
+    CHECK_MSG(held != base, "an indefinite hold is state");
+    dial.worldHeld = false;
+    dial.holdTicksRemaining = 3;
+    const uint64_t counted = StateHash::Compute(registry);
+    CHECK_MSG(counted != base && counted != held, "and so is a counted hold, and it is not the same state");
+    dial.holdTicksRemaining = 4;
+    CHECK_MSG(StateHash::Compute(registry) != counted, "by how many ticks remain");
+    dial.holdTicksRemaining = 0;
+    CHECK_MSG(StateHash::Compute(registry) == base, "released, the world hashes as it did");
+
+    registry.ctx().get<SimulationClock>().heldTicks = 5;
+    const uint64_t afterAHold = StateHash::Compute(registry);
+    CHECK_MSG(afterAHold != base, "a run that has held hashes differently from one that never did: its world clock differs");
+    registry.ctx().get<SimulationClock>().heldTicks = 6;
+    CHECK_MSG(StateHash::Compute(registry) != afterAHold, "by how many ticks it held");
+    registry.ctx().get<SimulationClock>().heldTicks = 0;
+    CHECK_MSG(StateHash::Compute(registry) == base, "and a clock that never held folds nothing");
+
+    // A registry with no dial and no clock at all is the world as every recording saw it.
+    entt::registry bare;
+    entt::registry bareWithDial;
+    TimeControl::Get(bareWithDial);
+    CHECK_MSG(StateHash::Compute(bare) == StateHash::Compute(bareWithDial), "a dial nobody touched is invisible");
+}
+
 static void testTimeControlNeverChangesWhatATickDoes() {
     // THE REPLAY-NEUTRALITY PROOF. A physics world driven through TickPacer with random frame deltas and
     // random per-frame scale, pause and hit-stop requests, against a plain loop of the same number of
@@ -996,6 +1126,8 @@ static void runTests() {
     testASceneLoadRestoresRealTimeAndKeepsUnscaledSeconds();
     testASingleStepIsExactlyOneTickAtAnyDisplayRate();
     testThePlanSkipsExactlyTheSimulationSystemsWhileHeld();
+    testWorldHeldKeepsTheClockCountingAndScriptTimeStill();
+    testTheHoldIsStateAndNothingElseOfTheDialIs();
     testTimeControlNeverChangesWhatATickDoes();
 }
 

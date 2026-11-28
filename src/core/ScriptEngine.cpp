@@ -977,9 +977,14 @@ void ScriptEngine::Update(entt::registry& registry, float deltaTime) {
     auto view = registry.view<ScriptComponent>();
     // Read once for the pass. Absent - a registry nothing has stepped - reads
     // as zero, which is what a simulation that has not started should say.
+    //
+    // The WORLD's time, which does not count the ticks the world was held for (the clock's heldTicks):
+    // scripts do not run while held, so a script's elapsed time would otherwise jump by the whole hold
+    // when it ended, and an oscillator would be somewhere else. The same float as SecondsF() whenever
+    // nothing was ever held, so no script's elapsed moves for a game that does not hold.
     float simulatedSeconds = 0.0f;
     if (const auto* clock = registry.ctx().find<SimulationClock>()) {
-        simulatedSeconds = clock->SecondsF();
+        simulatedSeconds = clock->WorldSecondsF();
     }
 
     // What each script left in its transform, held until the LAST script has run. Written back

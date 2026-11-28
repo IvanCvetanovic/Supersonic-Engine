@@ -22,6 +22,7 @@
 #include "renderer/Frustum.hpp"
 #include "core/Raycast.hpp"
 #include "core/TilemapSystem.hpp"
+#include "core/TimeControl.hpp"
 #include "core/TimeTravelDebugger.hpp"
 #include "core/EcsUtils.hpp"
 #include "editor/GamePackager.hpp"
@@ -664,6 +665,28 @@ void EditorLayer::BuildUI(entt::registry& registry, Window& window) {
             if (m_playMode->IsPlaying()) m_playMode->Pause();
             m_playMode->RequestSingleStep();
         }
+        if (ImGui::IsItemHovered()) {
+            ImGui::SetTooltip("Runs exactly one tick, whatever the display rate, and through a game-level pause or hit-stop.");
+        }
+
+        // The game's own pacing dial (core/TimeControl.hpp), for looking at slow motion by eye. Set here, between
+        // frames and outside a tick, so a scale of 0 is allowed: it stops the world as a game's pause menu would,
+        // which Step then walks through one tick at a time. A scene load - Stop included - puts it back to 1.
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(110.0f);
+        {
+            const TimeControl& dial = TimeControl::Get(registry);
+            float shown = dial.scale;
+            if (ImGui::SliderFloat("##timescale", &shown, 0.0f, 4.0f, "time x%.2f", ImGuiSliderFlags_AlwaysClamp)) {
+                TimeControl::Get(registry).SetScale(shown);
+            }
+            if (ImGui::IsItemHovered()) {
+                ImGui::SetTooltip("Time scale: ticks per second of real time. 0.25 is slow motion, 0 stops the world.\n"
+                                  "A tick is the same tick at any scale; double-click or Ctrl+click to type a value (up to 16).");
+            }
+            ImGui::SameLine();
+            if (ImGui::SmallButton("1x##timescale")) TimeControl::Get(registry).SetScale(1.0f);
+        }
         ImGui::EndDisabled();
 
         ImGui::SameLine();
@@ -672,6 +695,30 @@ void EditorLayer::BuildUI(entt::registry& registry, Window& window) {
                             : paused  ? ImVec4(0.95f, 0.82f, 0.35f, 1.0f)
                                       : ImVec4(0.60f, 0.62f, 0.68f, 1.0f);
         ImGui::TextColored(colour, "%s", label);
+
+        // What the GAME's dial is doing to time, beside the editor's own mode: a world that is not moving
+        // because the game paused it, held it or froze it for a hit, or is running at a speed that is not real
+        // time, is otherwise indistinguishable from one that is broken.
+        if (playing) {
+            const TimeControl& dial = TimeControl::Get(registry);
+            if (dial.paused) {
+                ImGui::SameLine();
+                ImGui::TextColored(ImVec4(0.95f, 0.82f, 0.35f, 1.0f), "GAME PAUSED");
+            }
+            if (dial.hitStopRemaining > 0.0f) {
+                ImGui::SameLine();
+                ImGui::TextColored(ImVec4(0.95f, 0.55f, 0.35f, 1.0f), "HIT-STOP");
+            }
+            if (dial.Held()) {
+                ImGui::SameLine();
+                ImGui::TextColored(ImVec4(0.55f, 0.75f, 0.95f, 1.0f), "HELD");
+            }
+            if (dial.scale != 1.0f && !dial.paused) {
+                ImGui::SameLine();
+                ImGui::TextColored(ImVec4(0.55f, 0.85f, 0.95f, 1.0f), "%s %.2fx", dial.scale < 1.0f ? "SLOW" : "FAST",
+                                   static_cast<double>(dial.scale));
+            }
+        }
 
         if (!m_playMode->IsEditing()) {
             ImGui::SameLine();

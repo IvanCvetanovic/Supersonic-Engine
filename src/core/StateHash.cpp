@@ -3,6 +3,8 @@
 #include "core/EntityIds.hpp"
 #include "core/EventQueue.hpp"
 #include "core/PhysicsSettings.hpp"
+#include "core/SimulationClock.hpp"
+#include "core/TimeControl.hpp"
 
 #include <algorithm>
 #include <cstring>
@@ -74,6 +76,7 @@ uint64_t seedFor(const entt::registry& registry, entt::entity entity) {
 // another term that happens to be the same bytes ("GROUPS" and "EVENTS" in ASCII).
 constexpr uint64_t kGroupsDomain = 0x47524f555053ull;
 constexpr uint64_t kEventsDomain = 0x4556454e5453ull;
+constexpr uint64_t kWorldHoldDomain = 0x484f4c44574c44ull;   // "HOLDWLD"
 
 // The entity's group names folded as the names SORTED AND UNIQUE, whatever order the component holds
 // them in. GroupsComponent keeps that invariant in every mutator and the codec's reader restores it,
@@ -427,6 +430,29 @@ uint64_t Compute(const entt::registry& registry) {
             const unsigned char switches = static_cast<unsigned char>(
                 (physics->stableContactOrder ? 1u : 0u) | (physics->sortedContactExits ? 2u : 0u));
             hash = mix(hash, &switches, 1);
+        }
+    }
+
+    // THE WORLD HOLD (core/TimeControl.hpp), which is the one piece of the pacing dial that is state: it
+    // decides what a tick does (the engine's physics, flipbooks, scripts and contact events skip), a tick
+    // writes it and a later tick reads it. Scale, pause, hit-stop and the deltas the pacer publishes are NOT:
+    // two valid runs of one recording differ in them (a hit-stop lasts a different number of frames at 60 and
+    // at 144 Hz) and hashing them would call that a divergence. What is folded is the indefinite hold, the
+    // counted hold's remaining ticks, and how many ticks the world has been held in all (SimulationClock::
+    // heldTicks, which is what a script's elapsed time is derived from). ONLY when any of the three is
+    // non-zero, so a run that never holds hashes byte for byte as it did before the dial existed. After the
+    // PhysicsSettings above and before the events and the game's contributors below: the shared fold order.
+    {
+        const TimeControl* dial = TimeControl::Find(registry);
+        const SimulationClock* clock = registry.ctx().find<const SimulationClock>();
+        const unsigned char worldHeld = (dial != nullptr && dial->worldHeld) ? 1u : 0u;
+        const uint32_t holdRemaining = dial != nullptr ? dial->holdTicksRemaining : 0u;
+        const uint64_t heldTicks = clock != nullptr ? clock->heldTicks : 0u;
+        if (worldHeld != 0 || holdRemaining != 0 || heldTicks != 0) {
+            hash = mix(hash, &kWorldHoldDomain, sizeof(kWorldHoldDomain));
+            hash = mix(hash, &worldHeld, 1);
+            hash = mix(hash, &holdRemaining, sizeof(holdRemaining));
+            hash = mix(hash, &heldTicks, sizeof(heldTicks));
         }
     }
 

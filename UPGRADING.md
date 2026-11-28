@@ -92,6 +92,59 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### The world hold, a held clock and the editor's time controls (S7, steps 5 and 6)    S7-HASH-3    28 November 2026
+Level:      Behaviour (additive: a game that never holds sees nothing; a hash moves only after a hold), Compile (additive: `SimulationClock`
+            gains `heldTicks`, `WorldSeconds()` and `WorldSecondsF()`; `ScriptEngine` reads the world clock)
+Changed:    A WORLD HOLD, the fourth thing the dial (`TimeControl`) does: the engine's own physics, sprite flipbooks, scripts and contact
+            events skip for the ticks it covers, while the layers keep ticking (`OnFixedUpdate`, so a tick-driven pause menu runs under
+            it and can release it), the clock keeps counting, input is still recorded and interpolation still brackets the tick. Two
+            forms: `RequestWorldHold(n)`, counted and expiring by itself, which also exists so that a script (which is not run while held and
+            so cannot count held ticks or release anything) has a hold at all; and `SetWorldHeld(bool)`, indefinite, which a layer
+            releases. Both are accepted only INSIDE a tick, because a hold changes what ticks do and so has to be a function of tick
+            state (a hold asked for from `OnUpdate` would make tick content depend on frame timing, and a replay, which has other frames,
+            would diverge), and a hold takes effect on the tick AFTER the request, the boundary Magic Portals' `freezeWorld` uses. A hold
+            requested in tick k does not end the frame's ticks (held ticks still run); a hit-stop requested in tick k does. While held the
+            frame's engine animation and particles freeze too. The clock counts a held tick (the recording index and the replay tick are
+            unchanged) and counts it again as held, `SimulationClock::heldTicks`; the world's own time, `WorldSeconds()`, is the clock's
+            less the held ticks, and a script's `elapsed` is now derived from it, so an oscillator is not somewhere else when a hold ends:
+            identical to the old `SecondsF()` to the bit whenever nothing was ever held. The hold is STATE and is folded into
+            `StateHash::Compute` (the indefinite flag, the counted hold's remaining ticks and `heldTicks`), after the physics settings and
+            before the events and a game's contributors, ONLY while any of the three is non-zero: no hash that existed before moves, and a
+            run that has held hashes differently from one that never did, correctly, because its world clock differs. Scale, pause, hit-stop
+            and the published deltas stay out of the hash and out of snapshots. A scene load gives a fresh clock, so `heldTicks` is 0, and
+            resets the dial. The editor: the toolbar shows what the game's dial is doing beside PLAYING (GAME PAUSED, SLOW 0.25x or FAST 4x,
+            HIT-STOP, HELD), with a time-scale slider (0 to 4, double-click to type up to 16) and a 1x button next to Step; the slider sets the
+            scale outside a tick, so 0 is allowed, and Stop puts it back. `MainScene`'s checkpoints are unmoved:
+            `4b4f6070b2b09b25 d6a63d7ced40b341 a2a03d74d31e2069 146038be260a03e0`.
+Affects:    Penumbra (pin 1a05128): no use found (the terms of the previous entry, plus `SetWorldHeld`, `RequestWorldHold`, `heldTicks`,
+            `WorldSeconds`: 0 files in `game/` and `tests/` of the clone, HEAD d4725ea). Its pause is a layer flag that keeps the Machine
+            out of the tick (`game/PenumbraLayer.cpp:960-985`, `:1096`) and does not use the engine's. It reads `SimulationClock::alpha`
+            (`:1361`), which a hold does not change. Magic Portals (pin 1fc77be): no call of the new API (the same terms in HEAD
+            a010145: 0 files). Its pause and popups EMULATE this hold with four functions: `freezeWorld` snapshots every body and flipbook in
+            the tick that opens a popup, after that tick's physics step (`game/MagicPortalsLayer.cpp:14977-14994`), `holdWorld` puts them back at
+            the start of every later popup tick (`:14996`, `:15562-15565`), `thawWorld` releases them, and `GameTimeStopped()` is
+            `m_pause.open || m_popup.open` (`game/MagicPortalsLayer.hpp:1715`). The engine's hold is the feature that would replace them, and
+            it starts on the tick after the request, which is the same boundary `freezeWorld` uses. Do NOT migrate without running the 128
+            routes: the emulation undoes a physics step the app already ran, and the hold never runs it, so velocities, sleep timers and the
+            contact tracker (a held tick skips it, so no Exit is reported for a pair that is merely held) are the places a difference
+            could show; nothing here ran them.
+To do:      Nothing is required of either game. To adopt later: for a tick-driven menu call `SetWorldHeld(true)` from inside a tick and
+            `SetWorldHeld(false)` from inside a later one (`OnFixedUpdate` keeps running while held); for a fixed-length freeze call
+            `RequestWorldHold(n)` from a tick. A menu that must run under a pause or a hold belongs to a layer, not to a script: both stop
+            script ticks. A game that keeps its own state in a layer's native members while held must decide what a held tick does to it
+            (the engine holds only its own systems). A game that registers a `StateHash` contributor needs nothing.
+Fallout:    None expected for either game at the defaults: no hash, replay, golden, picture or route moves. After a hold, a run's hash differs
+            from one that never held: that is the property, not a regression. Engine: `test_timecontrol` gains the held clock, the script
+            phase and the hash cases; `test_determinism`'s pins are untouched (and shown to catch a hold term folded when nothing is held).
+Migrator:   none
+Switch:     Do not request a hold. Nothing is held by default and nothing is hashed for it.
+Verified:   cloud only, GCC 13.3, Release with `-Werror`: all 73 ctest entries with a device; `test_timecontrol` 970 checks. Failing first: the
+            held-clock and hash cases did not compile (`SimulationClock::heldTicks` did not exist). Eight mutations (a script's elapsed read
+            from the simulation clock, a world clock that counts held ticks, a hash that ignores the hold, ignores `heldTicks`, folds pause too,
+            ignores the counted hold, or a scene load that keeps `heldTicks`) each fail the case that pins them, and a hash that folds the hold
+            when nothing is held fails `test_determinism`'s pins. The app's wiring of the plan (which systems a held tick skips) is not
+            reachable from a suite; it is run by the `TimeStutter` replay (a later entry). The toolbar was not looked at by a person.
+
 ### TimeControl: time scale, pause, hit-stop, and the pacer's rules (S7, steps 2 to 4)    S7-HASH-2    28 November 2026
 Level:      Compile (additive: `TimeControl`; `TickPacer::BeginFrame` takes the dial, which it had not shipped without), Behaviour (the
             editor only, and only through a dial that is not at its defaults, except for the three listed below)
