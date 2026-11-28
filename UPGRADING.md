@@ -92,7 +92,7 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
-### S8 fix pass: a recording keeps the seed a game claimed and not the root it derived from it, `Range` loses a clamp that could not fire, the hash's fold order and three missing checks are pinned    28 November 2026
+### S8 fix pass: a recording keeps the seed a game claimed and not the root it derived from it, `Range` loses a clamp that could not fire, the hash's fold order and three missing checks are pinned    ca6d21b    28 November 2026
 Level:      Behaviour (a game that derives its root from a claimed seed now replays: the recording keeps the claim; `ClaimRunSeed` after the first claim, or under a pin, returns the claim and not
             the root; a `Range` over a span past `FLT_MAX`, a precondition violation, gives an infinity and not `hi`), Compile (additive: `RandomService::ClaimedSeed()`), Data
             (`RandomService::ToBytes` gains the claimed seed, 8 bytes, which nothing has saved yet; `assets/scenes/RandomWalk.scene` is re-saved in the engine writer's number format, the same values),

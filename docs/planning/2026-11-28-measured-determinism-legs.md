@@ -79,7 +79,7 @@ SUPERSONIC_REQUIRE_DEVICE=1 xvfb-run -a ctest --test-dir build-pf-clang --output
 and the replay family on each engine (`tools/verify-replay.sh --expect-checkpoints ...` on the four scenes, `tools/verify-seed-probe.sh`,
 `tools/verify-hold-probe.sh`).
 
-### Re-run after the S8 fix pass (28 November 2026, the commit that follows `86723a7`)
+### Re-run after the S8 fix pass (28 November 2026, `ca6d21b`)
 
 The fix pass added cases to four suites and moved one golden (the bytes row of `test_random`, because `RandomService::ToBytes` gained the claimed seed). Same box, same commands, both trees rebuilt:
 GCC 13.3 and Clang 18.1.3 (libstdc++) each build every target with `-Werror` and pass all 74 ctest entries, with the SAME check counts on both: `test_random` 503, `test_particles` 50,
