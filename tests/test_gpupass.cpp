@@ -37,6 +37,8 @@
 
 #include "core/Components.hpp"
 #include "core/EnvironmentSettings.hpp"
+#include "core/Input.hpp"
+#include "core/Log.hpp"
 #include "core/Light2D.hpp"
 #include "core/ModelLoader.hpp"
 #include "core/PresentChoice.hpp"
@@ -50,6 +52,7 @@
 #include "renderer/VulkanPipeline.hpp"
 #include "renderer/VulkanRenderer.hpp"
 #include "renderer/VulkanSwapchain.hpp"
+#include "platform/InputPolling.hpp"
 
 #include <stb_image.h>
 
@@ -1282,6 +1285,53 @@ void testAPresentRequestRebuildsTheSwapchainOnceAndTheShapePipelinesSurviveIt(Fr
     CHECK_MSG(h.Shapes().Empty(), "and drawing carries on");
 }
 
+void testACursorModeChangedBehindTheEnginesBackIsFoundAndPutBack(DeviceFixture& f) {
+    // S9 (the diagnostic half of the ImGui cursor finding). The engine applies the cursor mode once and caches what it applied,
+    // and ImGui's GLFW backend writes the cursor mode itself every frame (ImGui_ImplGlfw_UpdateMouseCursor, called from
+    // NewFrame): so by the source reading a Hidden pointer was put back to the normal arrow within the frame it was applied, and
+    // the engine never knew. ApplyCursorMode now asks the window what it HOLDS and, when that is not what the engine last
+    // applied, counts it, says so once, and applies the mode again. This is that, with the window written to directly where the
+    // backend would have written. (A hidden window under Xvfb has no focus, so the engine's own request is Normal here; the
+    // detection does not depend on the mode, only on the window's holding something else.)
+#if SUPERSONIC_WINDOW_GLFW
+    GLFWwindow* native = f.window->GetNativeWindow();
+    Input::SetCursorMode(CursorMode::Normal);
+    Input::SuppressCursorCapture(false);
+    InputPolling::ApplyCursorMode(*f.window);   // the engine has applied what it wants and knows it
+    CHECK_MSG(glfwGetInputMode(native, GLFW_CURSOR) == GLFW_CURSOR_NORMAL, "the window holds the arrow");
+
+    const int before = InputPolling::CursorModeOverrides();
+    InputPolling::ApplyCursorMode(*f.window);
+    InputPolling::ApplyCursorMode(*f.window);
+    CHECK_MSG(InputPolling::CursorModeOverrides() == before, "a window nobody touched is found as it was left (the control)");
+
+    glfwSetInputMode(native, GLFW_CURSOR, GLFW_CURSOR_HIDDEN);   // what the backend does to a mode that is not Locked
+    InputPolling::ApplyCursorMode(*f.window);
+    CHECK_MSG(InputPolling::CursorModeOverrides() == before + 1, "a mode changed behind the engine's back is counted");
+    CHECK_MSG(glfwGetInputMode(native, GLFW_CURSOR) == GLFW_CURSOR_NORMAL, "and put back");
+    InputPolling::ApplyCursorMode(*f.window);
+    CHECK_MSG(InputPolling::CursorModeOverrides() == before + 1, "once it is back, nothing more is found");
+
+    glfwSetInputMode(native, GLFW_CURSOR, GLFW_CURSOR_HIDDEN);
+    InputPolling::ApplyCursorMode(*f.window);
+    glfwSetInputMode(native, GLFW_CURSOR, GLFW_CURSOR_HIDDEN);
+    InputPolling::ApplyCursorMode(*f.window);
+    CHECK_MSG(InputPolling::CursorModeOverrides() == before + 3, "every occurrence is counted");
+
+    int warned = 0;
+    for (const Log::Entry& entry : Log::Snapshot()) {
+        if (entry.level == Log::Level::Warning && entry.category == "Input" &&
+            entry.message.find("behind the engine's back") != std::string::npos) {
+            ++warned;
+        }
+    }
+    CHECK_MSG(warned == 1, "and said once, not once a frame: " + std::to_string(warned) + " warning(s)");
+    CHECK_MSG(glfwGetInputMode(native, GLFW_CURSOR) == GLFW_CURSOR_NORMAL, "the window ends as the engine wants it");
+#else
+    (void)f;
+#endif
+}
+
 void testTheLight2dShaderAgreesWithItsCpuTwin(FrameHarness& h) {
     // A sprite lit by one Light2DComponent in a display-encoded scene, nine pixels against the CPU twin
     // (Light2D::Contribution): the arithmetic the shader runs and the suites could only read.
@@ -1612,6 +1662,7 @@ int main() {
     guarded("depth", [&] { testDepthReadsBackTheAnalyticDepth(f); });
     guarded("readrgba", [&] { testReadRgbaLeavesAlphaAndWritePngForcesIt(f); });
     guarded("the cache file", [&] { testTheHarnessLeavesNoPipelineCacheFileBehind(f); });
+    guarded("cursor behind the back", [&] { testACursorModeChangedBehindTheEnginesBackIsFoundAndPutBack(f); });
 
     // One renderer for the pictures that need only one sample, built once: about twenty-five pipelines are
     // compiled from SPIR-V when it is, seconds on a software device. It goes out of scope before the next is

@@ -29,6 +29,14 @@ public:
     // losing focus is the guaranteed way out of a locked pointer.
     static void ApplyCursorMode(Window& window);
 
+    // How many times ApplyCursorMode found the window holding a cursor mode other than the one the engine last applied: something
+    // else wrote it. The engine applies once and remembers (glfwSetInputMode is not free), so before this it could not know. Each
+    // occurrence is put right at once, the first is logged as a warning, and the app logs the total when the run ends. Zero on a
+    // run where nothing else owns the cursor, and that is the claim to check: ImGui's GLFW backend writes the mode every frame
+    // from ImGui_ImplGlfw_NewFrame unless told not to (ImGuiConfigFlags_NoMouseCursorChange), and an engine that applies a Hidden
+    // pointer once and never looks again would not see it undone.
+    static int CursorModeOverrides();
+
     // Registers the callbacks for the input GLFW does not let you poll.
     //
     // Must run BEFORE ImGui's GLFW backend is initialised. That backend keeps

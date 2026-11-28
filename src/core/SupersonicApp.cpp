@@ -2608,6 +2608,13 @@ void SupersonicApp::Run() {
 
     finishRecording();
 
+    // Whatever else wrote the window's cursor mode during the run (InputPolling::ApplyCursorMode puts it back and counts it). Silent
+    // on a run where nothing did, which is every run once the engine owns the pointer's shape.
+    if (const int overrides = InputPolling::CursorModeOverrides(); overrides > 0) {
+        SUPERSONIC_LOG_WARN("SupersonicApp") << "The cursor mode was changed behind the engine's back " << overrides
+                                             << " time(s) this run." << std::endl;
+    }
+
     SUPERSONIC_LOG_INFO("SupersonicApp") << "Window close requested. Waiting for GPU idle..." << std::endl;
     if (m_vulkanDevice && m_vulkanDevice->GetDevice()) {
         // Named in the log, and thrown on as before: a lost device at the close is a failure, which the

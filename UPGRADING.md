@@ -92,6 +92,30 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### The engine asks the window what cursor mode it holds, and counts, says and corrects it when something else changed it: a diagnostic for the ImGui cursor finding    S9, this commit    28 November 2026
+Level:      Behaviour (a log line, and a pointer that something else changed is put back; by the source reading below this makes a Hidden pointer flicker on THIS commit and no other).
+Changed:    S9 step 7, commit one of two. The engine applied the cursor mode once, remembered what it applied and never looked again (`InputPolling::ApplyCursorMode`: `glfwSetInputMode` is not free). By a reading of the
+            vendored ImGui backend (not run), `ImGui_ImplGlfw_NewFrame` ends in `glfwSetInputMode(GLFW_CURSOR, GLFW_CURSOR_NORMAL)` every frame for any mode but `GLFW_CURSOR_DISABLED`, unless
+            `ImGuiConfigFlags_NoMouseCursorChange` is set, and `NewImGuiFrame` runs after `ApplyCursorMode` in the same iteration: so a Hidden pointer was applied and undone in one frame (`Locked` survives only because
+            of the DISABLED early return). `ApplyCursorMode` now reads what the window holds each iteration (GLFW's stored value: no call into the OS) and, when it is not what the engine last applied, counts the occurrence,
+            logs one WARN (`The cursor mode was changed behind the engine's back: applied free, found hidden. ...`, once per run), and applies the mode again; `SupersonicApp::Run` logs the total as a WARN when the run
+            ends and it is not zero. `InputPolling::CursorModeOverrides()` is the count. Applying again each time is what makes the count a measurement and not a guess; it is also why a Hidden pointer would flicker on
+            this commit (hidden from `ApplyCursorMode` until `NewImGuiFrame` undoes it) and why the next commit, which stops ImGui writing the mode, is a separate one: the two laptops run this one and the next on the same
+            scene and compare the counts (`docs/planning/2026-11-28-s9-local-handoff.md`).
+Affects:    Penumbra (clone d4725ea, engine pin 1a05128): `game/PenumbraLayer.cpp:1385` calls `WindowControl::SetCursorVisible` every frame, which requests Hidden while its scripts hide the pointer (and not while paused,
+            over the bars or with the editor open): the one place either game would see the line, and the count. Penumbra's own note says its hidden pointer was checked by hand
+            (`docs/planning/2026-09-27-penumbra-port.md:714-723`), which disagrees with the source reading; this commit counts instead of deciding. Magic Portals (clone a010145, pin 1fc77be) never asks for a
+            cursor mode (searched `game/` and `tests/` of both for `CursorMode`, `SetCursorMode`, `SuppressCursorCapture`, `EffectiveCursorMode`, `NoMouseCursorChange`, `MouseDrawCursor`: Penumbra's `SetCursorVisible`
+            only) and is unaffected: nothing writes its cursor mode, so the count stays 0 and nothing is logged.
+To do:      Nothing. A game whose log shows the line learns that something other than the engine writes its cursor mode (an ImGui backend it initialised itself, a platform layer): the next commit makes the engine own the
+            shape whenever the mode is not Normal.
+Fallout:    None for any suite: no hash, replay, picture or tick moves; a window nobody wrote behind the back of reports 0. Engine suites that moved: `test_gpupass` (one device case: the window written directly is found and put
+            back, said once, counted every time).
+Migrator:   none
+Switch:     none (the count is free when it is 0; and the correction is what makes it a measurement).
+Verified:   Cloud (GCC 13.3, Release, WERROR, lavapipe under Xvfb): `test_gpupass` 485 checks pass with `SUPERSONIC_REQUIRE_DEVICE=1`; the new case did not compile before (`InputPolling::CursorModeOverrides` did not exist).
+            Xvfb gives the hidden window no focus, so the engine's own request is Normal there and no run on this box asks for Hidden: whether ImGui really undoes a Hidden pointer on the owner's machines, and the count
+            on each, is `docs/planning/2026-11-28-s9-local-handoff.md` (step F0). Not run: a focused window, MSVC, a laptop.
 ### The present mode and the frame limit, part two (the wiring): `--present`, `--max-fps`, a request that rebuilds the swapchain once, and a limiter at the end of the frame    S9, this commit    28 November 2026
 Level:      Behaviour (opt-in: a game or a flag that asks for nothing gets what it always got; a --frames run that had a limit prints one more line), Compile (none beyond part one).
 Changed:    `SupersonicApp` now acts on part one. THE START: the swapchain is built with the command line's `--present` (else `GameManifest::presentPreference`, else Auto), so a game that starts Vsync pays no

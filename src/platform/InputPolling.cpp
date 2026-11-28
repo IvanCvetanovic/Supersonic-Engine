@@ -27,6 +27,9 @@ bool g_gamepadScanned = false;
 int g_appliedCursorMode = GLFW_CURSOR_NORMAL;
 bool g_appliedRawMotion = false;
 
+// How often the window held something else than g_appliedCursorMode when it was looked at (InputPolling::CursorModeOverrides).
+int g_cursorModeOverrides = 0;
+
 // The game's word for the mode, translated into GLFW's. This is the only place
 // that knows the two vocabularies disagree: GLFW_CURSOR_DISABLED is what
 // CursorMode::Locked means, while GLFW's own CURSOR_CAPTURED - which sounds
@@ -103,19 +106,41 @@ void InputPolling::ApplyCursorMode(Window& window) {
 
     const int desired = glfwCursorFor(Input::EffectiveCursorMode());
 
-    if (desired != g_appliedCursorMode) {
+    // What the window HOLDS, which is what GLFW stored the last time anything wrote it (no call into the OS), against what the
+    // engine last applied. They differ only if something else wrote the cursor mode in between: ImGui's GLFW backend does, every
+    // frame, from ImGui_ImplGlfw_NewFrame (ImGui_ImplGlfw_UpdateMouseCursor ends in glfwSetInputMode(GLFW_CURSOR, NORMAL) for
+    // any mode but DISABLED, unless ImGuiConfigFlags_NoMouseCursorChange is set), and an engine that applied the mode once and
+    // remembered it would never see it undone. Counted, said once, and applied again.
+    const int held = glfwGetInputMode(native, GLFW_CURSOR);
+    const bool overridden = held != g_appliedCursorMode;
+    if (overridden) {
+        ++g_cursorModeOverrides;
+        if (g_cursorModeOverrides == 1) {
+            SUPERSONIC_LOG_WARN("Input")
+                << "The cursor mode was changed behind the engine's back: applied " << cursorModeName(g_appliedCursorMode) << ", found "
+                << cursorModeName(held) << ". It is put back, and the count is logged when the run ends; this line is written once."
+                << std::endl;
+        }
+    }
+
+    if (desired != g_appliedCursorMode || overridden) {
         glfwSetInputMode(native, GLFW_CURSOR, desired);
+        const bool changed = desired != g_appliedCursorMode;
         g_appliedCursorMode = desired;
 
         // Logged because it is otherwise invisible and it is the first thing to
         // check when a game "will not let go of the mouse" or "will not take
         // it": the request, the veto and the window's focus all feed one
-        // decision, and only the outcome is observable from outside.
-        SUPERSONIC_LOG_INFO("Input")
-            << "Cursor " << cursorModeName(desired)
-            << " (asked for " << cursorModeName(glfwCursorFor(Input::RequestedCursorMode()))
-            << (Input::CursorCaptureSuppressed() ? ", host holds it" : "")
-            << (Input::WindowFocused() ? "" : ", window unfocused") << ")." << std::endl;
+        // decision, and only the outcome is observable from outside. Only for a
+        // CHANGE of what the engine wants: putting a mode back that something
+        // else undid is the warning above, not a line a frame.
+        if (changed) {
+            SUPERSONIC_LOG_INFO("Input")
+                << "Cursor " << cursorModeName(desired)
+                << " (asked for " << cursorModeName(glfwCursorFor(Input::RequestedCursorMode()))
+                << (Input::CursorCaptureSuppressed() ? ", host holds it" : "")
+                << (Input::WindowFocused() ? "" : ", window unfocused") << ")." << std::endl;
+        }
     }
 
     // Raw motion only means anything while the pointer is locked, and GLFW says
@@ -128,6 +153,8 @@ void InputPolling::ApplyCursorMode(Window& window) {
         g_appliedRawMotion = wantRaw;
     }
 }
+
+int InputPolling::CursorModeOverrides() { return g_cursorModeOverrides; }
 
 void InputPolling::AccumulateScroll(float delta) {
     g_pendingScroll += delta;
