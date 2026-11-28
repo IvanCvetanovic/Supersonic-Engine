@@ -46,3 +46,24 @@ if (MSVC)
 else()
     target_compile_options(GameScripts PRIVATE -Wall -Wextra)
 endif()
+
+# A narrowing of the entity token is an ERROR in this target and nowhere else's business.
+#
+# SupersonicEntity is 64 bits (ABI 14) where the entity it replaced was an unsigned int, and a plugin
+# that keeps one in an unsigned int, or keys a map by one, loses the upper half - the scene generation
+# with it - with no diagnostic from /W4 or from -Wall -Wextra: GCC's -Wextra has no 64-to-32 narrowing
+# warning at all. SUPERSONIC_WERROR does not reach this target (it covers SupersonicCore, the editor
+# and the engine's suites), so without these the next such line in the sample would build. The sample as
+# it stood at 13 keys its click counts by an unsigned int: carried over unchanged, it compiles with no
+# diagnostic against the 14 header under -Wall -Wextra, and -Wconversion names the line (measured with
+# GCC 13.3). Nothing else did.
+#
+# Narrowing only, not every warning: these are the diagnostics that say "this value no longer fits",
+# and a plugin author reading them learns the thing the 14 bump changed. A trial under GCC 13.3
+# counted what they find in the sample as it is now: none.
+if (MSVC)
+    # C4244 (conversion, possible loss of data) and C4267 (size_t to a smaller type).
+    target_compile_options(GameScripts PRIVATE /we4244 /we4267)
+else()
+    target_compile_options(GameScripts PRIVATE -Wconversion -Werror=conversion)
+endif()

@@ -14,6 +14,8 @@
 #include "core/ScriptRegistry.hpp"
 
 #include <cmath>
+#include <cstdint>
+#include <cstring>
 #include <iostream>
 
 namespace Supersonic {
@@ -55,7 +57,11 @@ float scriptAxis(void*, const char* axis) {
 }
 void scriptMouseDelta(void*, float outDelta[2]) {
     if (!outDelta) return;
-    const glm::vec2 delta = Input::MouseDelta();
+    // The TICK's movement, latched and handed to one tick (Input::TickMouseDelta), not the
+    // frame's: the frame's is the same number on every tick of a frame that ran three and
+    // nothing on one that ran none, so a look turned by an amount that depended on the
+    // refresh rate. A replayed tick reads the recorded value.
+    const glm::vec2 delta = Input::TickMouseDelta();
     outDelta[0] = delta.x;
     outDelta[1] = delta.y;
 }
@@ -87,15 +93,15 @@ int scriptCursorMode(void*) {
 // current update is running over, so a script queries the world it lives in
 // rather than a snapshot of it.
 int scriptRaycast(void* opaque, const float origin[3], const float direction[3],
-                  float maxDistance, unsigned int ignoreEntity,
+                  float maxDistance, SupersonicEntity ignoreEntity,
                   float outPoint[3], float outNormal[3], float* outDistance,
-                  unsigned int* outEntity) {
+                  SupersonicEntity* outEntity) {
     auto* registry = static_cast<entt::registry*>(opaque);
     if (!registry || !origin || !direction) return 0;
 
-    const auto ignore = ignoreEntity == 0xFFFFFFFFu
-                      ? entt::null
-                      : static_cast<entt::entity>(ignoreEntity);
+    // 0 - and a token that names nothing, which is a stale one - ignores nothing. The entity
+    // the caller meant is gone either way, and a ray that ignores nothing is the safe error.
+    const entt::entity ignore = ScriptEngine::EntityOf(*registry, ignoreEntity);
 
     const PhysicsSystem::RayHit hit = PhysicsSystem::Raycast(
         *registry, glm::vec3(origin[0], origin[1], origin[2]),
@@ -112,18 +118,18 @@ int scriptRaycast(void* opaque, const float origin[3], const float direction[3],
         outNormal[0] = hit.normal.x; outNormal[1] = hit.normal.y; outNormal[2] = hit.normal.z;
     }
     if (outDistance) *outDistance = hit.distance;
-    if (outEntity) *outEntity = static_cast<unsigned int>(entt::to_integral(hit.entity));
+    // The entity that was hit, as a token: given an id here if it had none, in the order the
+    // hits arrive.
+    if (outEntity) *outEntity = ScriptEngine::TokenOf(*registry, hit.entity);
     return 1;
 }
 
 int scriptIsGrounded(void* opaque, const float position[3], float distance,
-                     unsigned int ignoreEntity) {
+                     SupersonicEntity ignoreEntity) {
     auto* registry = static_cast<entt::registry*>(opaque);
     if (!registry || !position) return 0;
 
-    const auto ignore = ignoreEntity == 0xFFFFFFFFu
-                      ? entt::null
-                      : static_cast<entt::entity>(ignoreEntity);
+    const entt::entity ignore = ScriptEngine::EntityOf(*registry, ignoreEntity);
 
     return PhysicsSystem::IsGrounded(*registry,
                                      glm::vec3(position[0], position[1], position[2]),
@@ -133,12 +139,12 @@ int scriptIsGrounded(void* opaque, const float position[3], float distance,
 
 // The engine side of SupersonicScriptAnimation. `opaque` is the registry the
 // current update is running over.
-void scriptPlayClip(void* opaque, unsigned int entityId, const char* clipName) {
+void scriptPlayClip(void* opaque, SupersonicEntity entityId, const char* clipName) {
     auto* registry = static_cast<entt::registry*>(opaque);
     if (!registry || !clipName) return;
 
-    const auto entity = static_cast<entt::entity>(entityId);
-    if (!registry->valid(entity)) return;
+    const entt::entity entity = ScriptEngine::EntityOf(*registry, entityId);
+    if (entity == entt::null) return;
 
     auto* animator = registry->try_get<AnimatorComponent>(entity);
     if (!animator) return;
@@ -153,12 +159,12 @@ void scriptPlayClip(void* opaque, unsigned int entityId, const char* clipName) {
     animator->playing = true;
 }
 
-int scriptIsPlayingClip(void* opaque, unsigned int entityId, const char* clipName) {
+int scriptIsPlayingClip(void* opaque, SupersonicEntity entityId, const char* clipName) {
     auto* registry = static_cast<entt::registry*>(opaque);
     if (!registry || !clipName) return 0;
 
-    const auto entity = static_cast<entt::entity>(entityId);
-    if (!registry->valid(entity)) return 0;
+    const entt::entity entity = ScriptEngine::EntityOf(*registry, entityId);
+    if (entity == entt::null) return 0;
 
     const auto* animator = registry->try_get<AnimatorComponent>(entity);
     return (animator && animator->clipName == clipName) ? 1 : 0;
@@ -167,15 +173,14 @@ int scriptIsPlayingClip(void* opaque, unsigned int entityId, const char* clipNam
 
 // The engine side of SupersonicScriptUI. `opaque` is the registry the current
 // update is running over.
-entt::entity uiEntity(void* opaque, unsigned int entityId, entt::registry*& outRegistry) {
+entt::entity uiEntity(void* opaque, SupersonicEntity entityId, entt::registry*& outRegistry) {
     outRegistry = static_cast<entt::registry*>(opaque);
     if (!outRegistry) return entt::null;
 
-    const auto entity = static_cast<entt::entity>(entityId);
-    return outRegistry->valid(entity) ? entity : entt::null;
+    return ScriptEngine::EntityOf(*outRegistry, entityId);
 }
 
-int scriptUiWasClicked(void* opaque, unsigned int entityId) {
+int scriptUiWasClicked(void* opaque, SupersonicEntity entityId) {
     entt::registry* registry = nullptr;
     const auto entity = uiEntity(opaque, entityId, registry);
     if (entity == entt::null) return 0;
@@ -190,7 +195,7 @@ int scriptUiWasClicked(void* opaque, unsigned int entityId) {
     return (button && button->clickedThisTick) ? 1 : 0;
 }
 
-int scriptUiIsHovered(void* opaque, unsigned int entityId) {
+int scriptUiIsHovered(void* opaque, SupersonicEntity entityId) {
     entt::registry* registry = nullptr;
     const auto entity = uiEntity(opaque, entityId, registry);
     if (entity == entt::null) return 0;
@@ -207,7 +212,7 @@ int scriptUiIsHovered(void* opaque, unsigned int entityId) {
     return 0;
 }
 
-void scriptUiSetText(void* opaque, unsigned int entityId, const char* text) {
+void scriptUiSetText(void* opaque, SupersonicEntity entityId, const char* text) {
     entt::registry* registry = nullptr;
     const auto entity = uiEntity(opaque, entityId, registry);
     if (entity == entt::null || !text) return;
@@ -224,7 +229,7 @@ void scriptUiSetText(void* opaque, unsigned int entityId, const char* text) {
     }
 }
 
-int scriptUiGetText(void* opaque, unsigned int entityId, char* out, int capacity) {
+int scriptUiGetText(void* opaque, SupersonicEntity entityId, char* out, int capacity) {
     if (!out || capacity <= 0) return 0;
     out[0] = '\0';
 
@@ -255,16 +260,19 @@ int scriptUiGetText(void* opaque, unsigned int entityId, char* out, int capacity
     return length;
 }
 
-int scriptUiWasSubmitted(void* opaque, unsigned int entityId) {
+int scriptUiWasSubmitted(void* opaque, SupersonicEntity entityId) {
     entt::registry* registry = nullptr;
     const auto entity = uiEntity(opaque, entityId, registry);
     if (entity == entt::null) return 0;
 
+    // The TICK's submit (UIInput's latch), for the reason wasClicked reads the tick's click:
+    // `submitted` is true for one frame, and a script runs on the tick. False on a replayed
+    // tick, because typed text is not part of a recording.
     const auto* field = registry->try_get<UITextFieldComponent>(entity);
-    return (field && field->submitted) ? 1 : 0;
+    return (field && field->submittedThisTick) ? 1 : 0;
 }
 
-void scriptUiSetVisible(void* opaque, unsigned int entityId, int visible) {
+void scriptUiSetVisible(void* opaque, SupersonicEntity entityId, int visible) {
     entt::registry* registry = nullptr;
     const auto entity = uiEntity(opaque, entityId, registry);
     if (entity == entt::null) return;
@@ -275,7 +283,7 @@ void scriptUiSetVisible(void* opaque, unsigned int entityId, int visible) {
     if (auto* button = registry->try_get<UIButtonComponent>(entity)) button->visible = show;
 }
 
-void scriptUiSetFill(void* opaque, unsigned int entityId, float fill) {
+void scriptUiSetFill(void* opaque, SupersonicEntity entityId, float fill) {
     entt::registry* registry = nullptr;
     const auto entity = uiEntity(opaque, entityId, registry);
     if (entity == entt::null) return;
@@ -301,10 +309,11 @@ float* findNamed(std::vector<std::pair<std::string, float>>& values, const char*
     return nullptr;
 }
 
-float scriptParam(void* opaque, unsigned int entity, const char* name, float fallback) {
+float scriptParam(void* opaque, SupersonicEntity entity, const char* name, float fallback) {
     auto* registry = static_cast<entt::registry*>(opaque);
-    const auto handle = static_cast<entt::entity>(entity);
-    if (!registry || !registry->valid(handle)) return fallback;
+    if (!registry) return fallback;
+    const entt::entity handle = ScriptEngine::EntityOf(*registry, entity);
+    if (handle == entt::null) return fallback;
 
     auto* script = registry->try_get<ScriptComponent>(handle);
     if (!script) return fallback;
@@ -313,10 +322,11 @@ float scriptParam(void* opaque, unsigned int entity, const char* name, float fal
     return found ? *found : fallback;
 }
 
-float scriptGetState(void* opaque, unsigned int entity, const char* name, float fallback) {
+float scriptGetState(void* opaque, SupersonicEntity entity, const char* name, float fallback) {
     auto* registry = static_cast<entt::registry*>(opaque);
-    const auto handle = static_cast<entt::entity>(entity);
-    if (!registry || !registry->valid(handle)) return fallback;
+    if (!registry) return fallback;
+    const entt::entity handle = ScriptEngine::EntityOf(*registry, entity);
+    if (handle == entt::null) return fallback;
 
     auto* script = registry->try_get<ScriptComponent>(handle);
     if (!script) return fallback;
@@ -325,10 +335,11 @@ float scriptGetState(void* opaque, unsigned int entity, const char* name, float 
     return found ? *found : fallback;
 }
 
-void scriptSetState(void* opaque, unsigned int entity, const char* name, float value) {
+void scriptSetState(void* opaque, SupersonicEntity entity, const char* name, float value) {
     auto* registry = static_cast<entt::registry*>(opaque);
-    const auto handle = static_cast<entt::entity>(entity);
-    if (!registry || !registry->valid(handle) || !name) return;
+    if (!registry || !name) return;
+    const entt::entity handle = ScriptEngine::EntityOf(*registry, entity);
+    if (handle == entt::null) return;
 
     auto* script = registry->try_get<ScriptComponent>(handle);
     if (!script) return;
@@ -365,16 +376,18 @@ ScriptEngine::PendingCommands& commandsFor(entt::registry& registry) {
     return registry.ctx().emplace<ScriptEngine::PendingCommands>();
 }
 
-int scriptContactCount(void* opaque, unsigned int entity) {
+int scriptContactCount(void* opaque, SupersonicEntity entity) {
     auto* registry = static_cast<entt::registry*>(opaque);
     if (!registry) return 0;
     auto* tracker = trackerFor(*registry);
     if (!tracker) return 0;
-    return static_cast<int>(tracker->CountFor(static_cast<entt::entity>(entity)));
+    const entt::entity handle = ScriptEngine::EntityOf(*registry, entity);
+    if (handle == entt::null) return 0;
+    return static_cast<int>(tracker->CountFor(handle));
 }
 
-int scriptContactAt(void* opaque, unsigned int entity, int index,
-                    unsigned int* outOther, float outNormal[3],
+int scriptContactAt(void* opaque, SupersonicEntity entity, int index,
+                    SupersonicEntity* outOther, float outNormal[3],
                     int* outPhase, int* outIsTrigger) {
     auto* registry = static_cast<entt::registry*>(opaque);
     if (!registry || index < 0) return 0;
@@ -382,13 +395,21 @@ int scriptContactAt(void* opaque, unsigned int entity, int index,
     auto* tracker = trackerFor(*registry);
     if (!tracker) return 0;
 
-    const auto* events = tracker->For(static_cast<entt::entity>(entity));
+    const entt::entity handle = ScriptEngine::EntityOf(*registry, entity);
+    if (handle == entt::null) return 0;
+
+    const auto* events = tracker->For(handle);
     if (!events || static_cast<size_t>(index) >= events->size()) return 0;
 
     const auto& event = (*events)[static_cast<size_t>(index)];
     // Every out pointer is optional, matching raycast: a script that only wants
     // to know WHO it touched should not have to declare three unused locals.
-    if (outOther) *outOther = static_cast<unsigned int>(entt::to_integral(event.other));
+    //
+    // The partner as a token, which is 0 when it no longer exists: an Exit can be about an
+    // entity destroyed at the end of the previous tick, whose handle the tracker rebuilt from
+    // its packed pair key. TokenOf refuses that handle before it reaches the id allocator, so a
+    // script cannot name a destroyed partner and nothing is minted for it.
+    if (outOther) *outOther = ScriptEngine::TokenOf(*registry, event.other);
     if (outNormal) {
         outNormal[0] = event.normal.x;
         outNormal[1] = event.normal.y;
@@ -439,21 +460,22 @@ void scriptLoadScene(void* opaque, const char* scenePath) {
     (*slot)->RequestLoad(scenePath);
 }
 
-void scriptDestroyEntity(void* opaque, unsigned int entity) {
+void scriptDestroyEntity(void* opaque, SupersonicEntity entity) {
     auto* registry = static_cast<entt::registry*>(opaque);
     if (!registry) return;
-    const auto handle = static_cast<entt::entity>(entity);
-    if (!registry->valid(handle)) return;
+    const entt::entity handle = ScriptEngine::EntityOf(*registry, entity);
+    if (handle == entt::null) return;
     commandsFor(*registry).destroys.push_back(handle);
 }
 
-void scriptGetVelocity(void* opaque, unsigned int entity, float outVelocity[3]) {
+void scriptGetVelocity(void* opaque, SupersonicEntity entity, float outVelocity[3]) {
     if (!outVelocity) return;
     outVelocity[0] = outVelocity[1] = outVelocity[2] = 0.0f;
 
     auto* registry = static_cast<entt::registry*>(opaque);
-    const auto handle = static_cast<entt::entity>(entity);
-    if (!registry || !registry->valid(handle)) return;
+    if (!registry) return;
+    const entt::entity handle = ScriptEngine::EntityOf(*registry, entity);
+    if (handle == entt::null) return;
 
     if (const auto* body = registry->try_get<RigidBodyComponent>(handle)) {
         outVelocity[0] = body->velocity.x;
@@ -462,20 +484,22 @@ void scriptGetVelocity(void* opaque, unsigned int entity, float outVelocity[3]) 
     }
 }
 
-void scriptSetVelocity(void* opaque, unsigned int entity, const float velocity[3]) {
+void scriptSetVelocity(void* opaque, SupersonicEntity entity, const float velocity[3]) {
     auto* registry = static_cast<entt::registry*>(opaque);
-    const auto handle = static_cast<entt::entity>(entity);
-    if (!registry || !registry->valid(handle) || !velocity) return;
+    if (!registry || !velocity) return;
+    const entt::entity handle = ScriptEngine::EntityOf(*registry, entity);
+    if (handle == entt::null) return;
 
     if (auto* body = registry->try_get<RigidBodyComponent>(handle)) {
         body->velocity = glm::vec3(velocity[0], velocity[1], velocity[2]);
     }
 }
 
-void scriptAddForce(void* opaque, unsigned int entity, const float force[3]) {
+void scriptAddForce(void* opaque, SupersonicEntity entity, const float force[3]) {
     auto* registry = static_cast<entt::registry*>(opaque);
-    const auto handle = static_cast<entt::entity>(entity);
-    if (!registry || !registry->valid(handle) || !force) return;
+    if (!registry || !force) return;
+    const entt::entity handle = ScriptEngine::EntityOf(*registry, entity);
+    if (handle == entt::null) return;
 
     auto* body = registry->try_get<RigidBodyComponent>(handle);
     if (!body) return;
@@ -488,12 +512,124 @@ void scriptAddForce(void* opaque, unsigned int entity, const float force[3]) {
     body->velocity += glm::vec3(force[0], force[1], force[2]) * inverseMass;
 }
 
-const SupersonicScriptInput& scriptInput() {
-    static const SupersonicScriptInput api{
-        nullptr, scriptIsDown, scriptWasPressed, scriptWasReleased, scriptAxis,
-        scriptMouseDelta, scriptSetCursorMode, scriptCursorMode
-    };
-    return api;
+// ---- Positions, appended in 14.0 -------------------------------------------
+//
+// Reads come from the registry as it stands, and the registry holds the world as it stood
+// when the script pass began: ScriptEngine::Update collects every script's result and writes
+// the lot back after the last script. So these answer the same to every script in a pass,
+// whatever order the scripts run in.
+
+int scriptEntityValid(void* opaque, SupersonicEntity entity) {
+    auto* registry = static_cast<entt::registry*>(opaque);
+    if (!registry) return 0;
+    const entt::entity handle = ScriptEngine::EntityOf(*registry, entity);
+    return (handle != entt::null && registry->valid(handle)) ? 1 : 0;
+}
+
+int scriptGetPosition(void* opaque, SupersonicEntity entity, float out[3]) {
+    if (!out) return 0;
+    out[0] = out[1] = out[2] = 0.0f;
+
+    auto* registry = static_cast<entt::registry*>(opaque);
+    if (!registry) return 0;
+    const entt::entity handle = ScriptEngine::EntityOf(*registry, entity);
+    if (handle == entt::null) return 0;
+
+    const auto* transform = registry->try_get<TransformComponent>(handle);
+    if (!transform) return 0;
+    out[0] = transform->position.x;
+    out[1] = transform->position.y;
+    out[2] = transform->position.z;
+    return 1;
+}
+
+// The world matrix of an entity, composed from the LOCAL transforms of it and its ancestors
+// exactly as TransformSystem::UpdateWorldTransforms composes them: climb the parent chain with a
+// guard against a cycle, then multiply from the topmost ancestor down, each by
+// TransformComponent::getModelMatrix (which builds its rotation with DetMath::sincos and not
+// with libm).
+//
+// It must NOT call TransformSystem::GetWorldMatrix. That returns the WorldTransformComponent
+// cache first, which is filled once per frame (and PhysicsSystem documents it as one step stale
+// inside a frame), so a tick that read it would answer from before the tick's own motion. And it
+// must not use glm::rotate or std::sin: either would make the answer a function of the C
+// runtime, which a replay cannot have. Cost is the depth of the chain.
+glm::mat4 composeWorldFromLocals(const entt::registry& registry, entt::entity entity) {
+    std::vector<entt::entity> chain;
+    chain.reserve(8);
+    entt::entity current = entity;
+    while (current != entt::null) {
+        chain.push_back(current);
+
+        const auto* hierarchy = registry.try_get<HierarchyComponent>(current);
+        const entt::entity parent = hierarchy ? hierarchy->parent : entt::null;
+
+        if (parent == entt::null || !registry.valid(parent) ||
+            !registry.all_of<TransformComponent>(parent)) {
+            break;
+        }
+
+        // A malformed cycle: stop when we come back to something already in the chain.
+        bool seen = false;
+        for (const entt::entity visited : chain) {
+            if (visited == parent) { seen = true; break; }
+        }
+        if (seen) break;
+
+        current = parent;
+    }
+
+    glm::mat4 world(1.0f);
+    for (auto it = chain.rbegin(); it != chain.rend(); ++it) {
+        world = world * registry.get<TransformComponent>(*it).getModelMatrix();
+    }
+    return world;
+}
+
+int scriptGetWorldPosition(void* opaque, SupersonicEntity entity, float out[3]) {
+    if (!out) return 0;
+    out[0] = out[1] = out[2] = 0.0f;
+
+    auto* registry = static_cast<entt::registry*>(opaque);
+    if (!registry) return 0;
+    const entt::entity handle = ScriptEngine::EntityOf(*registry, entity);
+    if (handle == entt::null || !registry->all_of<TransformComponent>(handle)) return 0;
+
+    const glm::mat4 world = composeWorldFromLocals(*registry, handle);
+    out[0] = world[3][0];
+    out[1] = world[3][1];
+    out[2] = world[3][2];
+    return 1;
+}
+
+void scriptSetPosition(void* opaque, SupersonicEntity entity, const float position[3]) {
+    auto* registry = static_cast<entt::registry*>(opaque);
+    if (!registry || !position) return;
+    const entt::entity handle = ScriptEngine::EntityOf(*registry, entity);
+    if (handle == entt::null || !registry->all_of<TransformComponent>(handle)) return;
+
+    // Queued, like spawn and destroy, and for a stronger reason than theirs: applied at once it
+    // would make what a LATER script reads depend on whether this one ran first. The target's id
+    // rides with the op because it is the sort key at the boundary and because the handle alone
+    // could by then name another entity.
+    ScriptEngine::PendingCommands::PositionOp op;
+    op.entity = handle;
+    op.id = EntityIds::Of(*registry, handle);
+    op.position = glm::vec3(position[0], position[1], position[2]);
+    commandsFor(*registry).positionOps.push_back(op);
+}
+
+// ---- The log block ----------------------------------------------------------
+
+void scriptLogMessage(void*, int level, const char* text) {
+    if (!text) return;
+    // Anything below the first level is a trace and anything above the last an error, so a
+    // plugin built against a newer header is logged rather than dropped.
+    Log::Level mapped = Log::Level::Error;
+    if (level <= SUPERSONIC_SCRIPT_LOG_TRACE) mapped = Log::Level::Trace;
+    else if (level == SUPERSONIC_SCRIPT_LOG_INFO) mapped = Log::Level::Info;
+    else if (level == SUPERSONIC_SCRIPT_LOG_WARNING) mapped = Log::Level::Warning;
+    Log::Submit(mapped, "Script", text);
 }
 
 } // namespace
@@ -535,6 +671,79 @@ void ScriptEngine::RegisterBuiltInScripts() {
     registry.Register("PulseScript", &builtinPulse, ScriptRegistry::Origin::BuiltIn);
 }
 
+ScriptEngine::Blocks ScriptEngine::MakeBlocks(entt::registry& registry) {
+    // Positional, as it always was, and every member written: the header's order is the order
+    // here. A member the header gains and this does not is a missing initialiser (-Wextra on
+    // GCC and Clang, an error under SUPERSONIC_WERROR) and a silent nullptr on MSVC, which
+    // test_scriptabi catches by reading every slot.
+    return Blocks{
+        SupersonicScriptInput{nullptr, scriptIsDown, scriptWasPressed, scriptWasReleased, scriptAxis,
+                              scriptMouseDelta, scriptSetCursorMode, scriptCursorMode},
+        SupersonicScriptPhysics{&registry, scriptRaycast, scriptIsGrounded},
+        SupersonicScriptAnimation{&registry, scriptPlayClip, scriptIsPlayingClip},
+        SupersonicScriptUI{&registry, scriptUiWasClicked, scriptUiIsHovered,
+                           scriptUiSetText, scriptUiSetVisible, scriptUiSetFill,
+                           scriptUiGetText, scriptUiWasSubmitted},
+        SupersonicScriptData{&registry, scriptParam, scriptGetState, scriptSetState},
+        SupersonicScriptWorld{&registry,
+                              scriptContactCount, scriptContactAt,
+                              scriptSpawnPrefab, scriptDestroyEntity,
+                              scriptGetVelocity, scriptSetVelocity,
+                              scriptAddForce, scriptLoadScene,
+                              scriptEntityValid, scriptGetPosition,
+                              scriptGetWorldPosition, scriptSetPosition},
+        SupersonicScriptLog{nullptr, scriptLogMessage},
+    };
+}
+
+namespace {
+
+// How a token carries the scene. Bits 0-52 are the id, bits 53-62 this field, bit 63 zero. The
+// field is 1 + generation % 1023: never 0, so a token is never made of an id alone, and a
+// registry that has not loaded a scene (generation 0) is a different field from the first load
+// (generation 1). After 1023 loads it wraps, so a token a thousand scenes old can name the
+// entity of the same id again: accepted, as EnTT's 4096 versions are.
+constexpr int kGenerationShift = 53;
+constexpr uint64_t kGenerationFieldMax = 1023;
+
+uint64_t generationFieldOf(const entt::registry& registry) {
+    const auto* generation = registry.ctx().find<const SceneGeneration>();
+    const uint64_t value = generation ? generation->value : 0;
+    return 1 + value % kGenerationFieldMax;
+}
+
+} // namespace
+
+SupersonicEntity ScriptEngine::TokenOf(entt::registry& registry, entt::entity entity) {
+    // Validity FIRST. Assign on a handle that is not valid would emplace an IdComponent for an
+    // entity that does not exist: an assert in a debug build and undefined behaviour in a
+    // release one. A real caller hands this a dead handle - a contact Exit names a partner that
+    // was destroyed at the end of the tick before - so the answer is 0, and the allocator is
+    // not touched.
+    if (entity == entt::null || !registry.valid(entity)) return SUPERSONIC_ENTITY_NONE;
+
+    const EntityIds::Id id = EntityIds::Assign(registry, entity);
+    if (id == EntityIds::kNone) return SUPERSONIC_ENTITY_NONE;   // the ids ran out: it cannot be named
+    return (generationFieldOf(registry) << kGenerationShift) | id;
+}
+
+entt::entity ScriptEngine::EntityOf(const entt::registry& registry, SupersonicEntity token) {
+    if (token == SUPERSONIC_ENTITY_NONE) return entt::null;
+
+    const uint64_t field = token >> kGenerationShift;
+    // 0 is no scene, and anything over 1023 has bit 63 set: neither is a token this engine made.
+    if (field == 0 || field > kGenerationFieldMax) return entt::null;
+    // A token of a scene that has since been replaced names nothing, even where an entity with
+    // the same id exists in the new one: the id is only unique within one load.
+    if (field != generationFieldOf(registry)) return entt::null;
+
+    const EntityIds::Id id = token & EntityIds::kMax;
+    if (id == EntityIds::kNone) return entt::null;
+
+    const entt::entity entity = EntityIds::Find(registry, id);
+    return (entity != entt::null && registry.valid(entity)) ? entity : entt::null;
+}
+
 void ScriptEngine::Update(entt::registry& registry, float deltaTime) {
     auto& scripts = ScriptRegistry::Get();
 
@@ -549,6 +758,22 @@ void ScriptEngine::Update(entt::registry& registry, float deltaTime) {
     if (const auto* clock = registry.ctx().find<SimulationClock>()) {
         simulatedSeconds = clock->SecondsF();
     }
+
+    // What each script left in its transform, held until the LAST script has run. Written back
+    // one by one, a script's result was in the registry before the next script started, so what
+    // a script read of another entity (a raycast against its collider, getPosition) depended on
+    // whether that entity's script ran first - and the order is pool order, which depends on
+    // how components were added, so a world restored from a file could resolve a tick
+    // differently from the live one it was saved from. Held and written together, every script
+    // in the pass sees the world as it stood when the pass began.
+    struct Result {
+        entt::entity entity;
+        glm::vec3 position;
+        glm::vec3 rotation;
+        glm::vec3 scale;
+    };
+    std::vector<Result> results;
+    results.reserve(view.size());
 
     for (auto entity : view) {
         auto* transform = registry.try_get<TransformComponent>(entity);
@@ -606,31 +831,21 @@ void ScriptEngine::Update(entt::registry& registry, float deltaTime) {
         SupersonicScriptContext ctx{};
         ctx.deltaTime = deltaTime;
         ctx.elapsed = script.elapsed;
-        ctx.entityId = static_cast<unsigned int>(entt::to_integral(entity));
-        ctx.input = &scriptInput();
+        // The entity as a token: its stable id and the scene's generation. An entity with no
+        // id is given one here, which puts a registry that was not in use in use.
+        ctx.entityId = TokenOf(registry, entity);
 
-        // Rebuilt per entity because it carries the registry pointer; the
-        // function pointers themselves are constant.
-        const SupersonicScriptPhysics physics{&registry, scriptRaycast, scriptIsGrounded};
-        ctx.physics = &physics;
-
-        const SupersonicScriptAnimation animation{&registry, scriptPlayClip, scriptIsPlayingClip};
-        ctx.animation = &animation;
-
-        const SupersonicScriptUI ui{&registry, scriptUiWasClicked, scriptUiIsHovered,
-                                    scriptUiSetText, scriptUiSetVisible, scriptUiSetFill,
-                                    scriptUiGetText, scriptUiWasSubmitted};
-        ctx.ui = &ui;
-
-        const SupersonicScriptData data{&registry, scriptParam, scriptGetState, scriptSetState};
-        ctx.data = &data;
-
-        const SupersonicScriptWorld world{&registry,
-                                          scriptContactCount, scriptContactAt,
-                                          scriptSpawnPrefab, scriptDestroyEntity,
-                                          scriptGetVelocity, scriptSetVelocity,
-                                          scriptAddForce, scriptLoadScene};
-        ctx.world = &world;
+        // Rebuilt per entity because they carry the registry pointer; the function pointers
+        // themselves are constant. (They could be built once for the pass - they hold nothing
+        // that changes - and that is a measurement for the speed suite, not a requirement.)
+        const Blocks blocks = MakeBlocks(registry);
+        ctx.input = &blocks.input;
+        ctx.physics = &blocks.physics;
+        ctx.animation = &blocks.animation;
+        ctx.ui = &blocks.ui;
+        ctx.data = &blocks.data;
+        ctx.world = &blocks.world;
+        ctx.log = &blocks.log;
         // A transform-less entity is handed an identity one, so a script that
         // only touches the UI does not have to care.
         if (transform) {
@@ -653,11 +868,24 @@ void ScriptEngine::Update(entt::registry& registry, float deltaTime) {
 
         // Nowhere to write the result back to for an entity with no place in
         // the world, which is exactly right: a HUD button that moved itself
-        // would be moving something that does not exist.
+        // would be moving something that does not exist. Held, not written (see Result).
         if (transform) {
-            transform->position = glm::vec3(ctx.position[0], ctx.position[1], ctx.position[2]);
-            transform->rotation = glm::vec3(ctx.rotation[0], ctx.rotation[1], ctx.rotation[2]);
-            transform->scale = glm::vec3(ctx.scale[0], ctx.scale[1], ctx.scale[2]);
+            results.push_back(Result{entity,
+                                     glm::vec3(ctx.position[0], ctx.position[1], ctx.position[2]),
+                                     glm::vec3(ctx.rotation[0], ctx.rotation[1], ctx.rotation[2]),
+                                     glm::vec3(ctx.scale[0], ctx.scale[1], ctx.scale[2])});
+        }
+    }
+
+    // After the last script. The component is fetched again by entity rather than through the
+    // pointer taken before the script ran: nothing a script can do adds or removes a component,
+    // but a pointer held across a call into code the engine does not own is not worth being
+    // right about by luck.
+    for (const Result& result : results) {
+        if (auto* transform = registry.try_get<TransformComponent>(result.entity)) {
+            transform->position = result.position;
+            transform->rotation = result.rotation;
+            transform->scale = result.scale;
         }
     }
 }
@@ -692,6 +920,41 @@ void ScriptEngine::ApplyPendingCommands(entt::registry& registry, size_t* outSpa
             transform->position = spawn.position;
         }
         ++spawned;
+    }
+
+    // setPosition, queued by the scripts of this tick. After every script's own write-back
+    // (that was Update, which has returned), so a script's setPosition on itself overrides what
+    // it wrote to ctx->position in the same tick; after the spawns, so a spawn's position is
+    // settled before anything moves it; and before the destroys, so an entity that is about to
+    // go is still there to be skipped for the right reason.
+    //
+    // CANONICAL ORDER: by the target's id, then by the bit patterns of the position's x, y and
+    // z. Two scripts that disagree about one entity then resolve identically in every run and in
+    // every pool order, because the greatest pattern is applied last and wins. The ids do not
+    // depend on how components were added, and the bits are not a numeric order on purpose:
+    // that is a rule that can be stated, and any order would do as long as it is one.
+    if (!work.positionOps.empty()) {
+        const auto bits = [](float value) {
+            uint32_t pattern = 0;
+            std::memcpy(&pattern, &value, sizeof(pattern));
+            return pattern;
+        };
+        std::sort(work.positionOps.begin(), work.positionOps.end(),
+                  [&bits](const PendingCommands::PositionOp& a, const PendingCommands::PositionOp& b) {
+                      if (a.id != b.id) return a.id < b.id;
+                      if (bits(a.position.x) != bits(b.position.x)) return bits(a.position.x) < bits(b.position.x);
+                      if (bits(a.position.y) != bits(b.position.y)) return bits(a.position.y) < bits(b.position.y);
+                      return bits(a.position.z) < bits(b.position.z);
+                  });
+        for (const PendingCommands::PositionOp& op : work.positionOps) {
+            // Gone by now, or the handle recycled for another entity: skipped, not applied to
+            // whatever holds the slot.
+            if (!registry.valid(op.entity)) continue;
+            if (EntityIds::Of(registry, op.entity) != op.id) continue;
+            if (auto* transform = registry.try_get<TransformComponent>(op.entity)) {
+                transform->position = op.position;
+            }
+        }
     }
 
     // Children first, or they are left pointing at a released handle - and

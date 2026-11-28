@@ -9,7 +9,7 @@ Data-oriented ECS core · physically based renderer · dockable editor · hot-re
 [![C++20](https://img.shields.io/badge/C%2B%2B-20-14171C?style=flat-square&labelColor=14171C&color=FF7A3D)](#requirements)
 [![Vulkan 1.2](https://img.shields.io/badge/Vulkan-1.2-14171C?style=flat-square&labelColor=14171C&color=FF7A3D)](#renderer)
 [![CMake 3.20+](https://img.shields.io/badge/CMake-3.20%2B-14171C?style=flat-square&labelColor=14171C&color=35D6E8)](#build)
-[![Tests](https://img.shields.io/badge/tests-68%20suites-14171C?style=flat-square&labelColor=14171C&color=35D6E8)](#testing)
+[![Tests](https://img.shields.io/badge/tests-69%20suites-14171C?style=flat-square&labelColor=14171C&color=35D6E8)](#testing)
 [![Warnings](https://img.shields.io/badge/%2FW4-zero%20warnings-14171C?style=flat-square&labelColor=14171C&color=6B7A85)](#code-standards)
 [![License: MIT](https://img.shields.io/badge/license-MIT-14171C?style=flat-square&labelColor=14171C&color=FF7A3D)](LICENSE)
 [![Free to use](https://img.shields.io/badge/price-free-14171C?style=flat-square&labelColor=14171C&color=FF7A3D)](#license)
@@ -87,7 +87,7 @@ code quietly contradicts.
 
 - **Input** — named actions and axes over keyboard, mouse and gamepad; any bound source satisfies an action, so a pad and a keyboard drive the same game without either knowing about the other. The pointer can be **locked** for mouse-look: the editor takes it back between plays and losing the window always releases it, so a captured cursor cannot trap you
 - **Fixed-step physics** with an accumulator capped so a hitch costs fidelity rather than exploding the solver
-- **World queries** — raycast, sphere overlap and a ground check against *colliders* rather than render bounds, available to C++ and to hot-reloaded scripts
+- **World queries** — raycast, sphere overlap and a ground check against *colliders* rather than render bounds. C++ has all three; a hot-reloaded script has the raycast and the ground check, and sphere overlap is not on the script ABI yet (the plan appends it as a minor of ABI 14)
 - **Collision** — sort-and-sweep broadphase; a narrowphase of four shapes and four pair tests, because a sphere is a capsule whose segment has no length: nearest points between segments for the round pairs, segment-against-box for a capsule or sphere against a crate, the separating axis theorem over fifteen axes with Sutherland–Hodgman clipping for box against box, and a heightfield for terrain — which is a function rather than a triangle soup, so the cells a shape can touch are an index range and the seams need no internal-edge filtering. Mass-weighted impulse response with Coulomb friction, slop-limited positional correction so stacks settle instead of vibrating, speculative contacts so a fast body lands on a wall rather than through it, immovable collider-only obstacles, and non-resolving trigger volumes
 - **Joints** — point, distance and hinge constraints between two bodies or between a body and a fixed point in the world, solved in the same iteration as the contacts so a body held by a rope *and* resting on the floor satisfies both at once. A rope resists stretching only, so a chain can fold; the position pass sweeps four times re-reading as it goes, which is what makes a five-link rope hang at its length rather than half a per cent longer
 - **3D audio** on XAudio2 with a from-scratch WAV decoder, Ogg Vorbis through `stb_vorbis` and MP3 through Media Foundation on Windows and `dr_mp3` everywhere else, inverse-distance attenuation and listener-relative panning
@@ -554,7 +554,7 @@ units that exist only to compile VMA, tinygltf, stb_vorbis and stb_image.
 ctest --test-dir build -C Release --output-on-failure
 ```
 
-Sixty-eight suites, each a plain executable with no test framework behind it —
+Sixty-nine suites, each a plain executable with no test framework behind it —
 pulling one in for pure-logic checks would cost more than it returns.
 
 Two of them, `test_device` and `test_gpupass`, run the renderer's own code against a real Vulkan
@@ -633,7 +633,8 @@ verified by a screenshot of geometry it never touched.
 | `test_environmentmap` | IBL on the CPU: the cube face mapping, a constant sky irradiating to itself, both prefilter endpoints, and the Radiance decoder |
 | `test_assetdatabase` | Asset identity: minting, sidecars, rename-by-content adoption, which route a reference resolved by, and re-pointing a scene that is already open. And the import settings beside the identity: the filter, wrap, mip chain and alpha border, read, carried through a re-import, never written when default, and the default when a later build's value turns up |
 | `test_audio` | WAV decoding including the shipped clip, MP3 decoded from three synthetic streams (dr_mp3, and on Windows compared with Media Foundation on the same bytes), decoded as far as it goes when cut short or damaged and refused when it is not MP3 at all or too large, Ogg Vorbis refusing what it cannot read, and reloading a clip without freeing what is playing it. `test_audio --mp3-dir <folder>` decodes every `.mp3` in a folder of your own and reports |
-| `test_scripts` | Script registry and dispatch |
+| `test_scripts` | Script registry and dispatch, and the plugin ABI's version and layout as the engine first pinned them (14: the 64-bit entity at offset 48, a world block of 13 pointers) |
+| `test_scriptabi` | The script plugin ABI as a contract (`core/ScriptPluginApi.h`, versions 14.minor). Every slot of every block the engine hands a script is wired, the layout pins are unconditional and hold for every minor (the header is read, and a conditional on the version fails the suite), and the version gate is a pure function held to every case: a plugin of the last major refused naming both versions, one with no minor export refused naming the symbol, one built against a newer minor refused, an older minor accepted. The 64-bit entity token: id plus scene generation, 0 for none, a destroyed entity's token and a token of a replaced scene name nothing, a destroyed contact partner reads as 0 and no id is minted for it. And what a script can read and write of another entity's position: the world as it stood when the pass began whatever order scripts run in, a world position composed from the locals and never the frame cache, `setPosition` queued and resolved in a canonical order, and the log block |
 | `test_blending` | Cross-fade between clips, blend weights, clip switching |
 | `test_spotlight` | Cone angles, the straight-down lookAt collapse, shadow frustum fit |
 | `test_pointshadow` | Cube-face view matrices, slot assignment, per-light indices |
@@ -674,7 +675,7 @@ verified by a screenshot of geometry it never touched.
 | `test_uilayer` | When the HUD is drawn rather than where: the order the coloured rectangles appear in ImGui's vertex buffer, with no device. And the screen overlay placed on the window (`renderer/WindowOverlay.hpp`): the renderer's callback, carrying a copy of its call, right after the picture's image and the backend's reset right after it, found after `Render` and only where placed, a later window's list after the game view's, and nothing placed where the backend offers no reset |
 | `test_userdata` | Where a game writes what belongs to the player: the name sanitiser, and a per-user directory that is absolute, exists afterwards and does not collide |
 | `test_particles` | What an emitter is allowed to ask for: a scene's maxParticles is clamped to a ceiling rather than becoming a 200 GB allocation, and an ordinary emitter is left exactly as it asked |
-| `test_hotreload` | What the script-plugin reloader does with a plugin that cannot work: tried once and then left alone until the file changes, not copied and re-opened every other frame |
+| `test_hotreload` | What the script-plugin reloader does with a plugin that cannot work: tried once and then left alone until the file changes, not copied and re-opened every other frame. Also REAL plugin libraries built from the ABI header alone: a plugin of the last major refused with a message naming both versions, one with no minor export or a newer minor refused, one that fits loaded and its script run across the library boundary against the 64-bit context, and a refused rebuild leaving the running plugin alone |
 | `test_log` | The engine log: bounded with a count of what it dropped (oldest first), a file sink that is flushed per line, and four threads logging at once losing nothing that was kept |
 | `test_platform` | What a desktop window answers about a screen it does not have: zero safe-area insets, every frame |
 | `test_worldshapes` | The world-space shape buffer's tessellation and accumulation; the pixels need a device and are not covered here |

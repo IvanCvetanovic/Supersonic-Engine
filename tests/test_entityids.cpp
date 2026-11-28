@@ -400,22 +400,20 @@ static void testAReservedIdIsHonouredByAQueuedSpawn() {
     }
     PrefabSerializer::ClearCache();
 
-    // A script queues a spawn through the ABI, which is where the id is reserved.
+    // A spawn queued through the ABI, which is where the id is reserved. Called as a script calls
+    // it, through the world block ScriptEngine hands out, and NOT from a scripted driver entity as
+    // this case first did: since S4 an entity handed to a script (its own, in ctx->entityId) is
+    // given a stable id at that moment and puts a registry that was not in use in use, so a driver
+    // would take id 1 from the counter and turn the "not in use" registry on - which is S4's
+    // behaviour, pinned in test_scriptabi, and not what this case is about. Every assertion below
+    // is the one X2 wrote.
     static std::string s_path;
     s_path = prefab;
-    ScriptRegistry::Get().Register(
-        "Spawner",
-        [](SupersonicScriptContext* ctx) {
-            const float at[3] = {1.0f, 2.0f, 3.0f};
-            ctx->world->spawnPrefab(ctx->world->opaque, s_path.c_str(), at);
-        },
-        ScriptRegistry::Origin::Plugin);
 
     auto spawnOnce = [&](entt::registry& registry) {
-        const entt::entity driver = registry.create();
-        registry.emplace<ScriptComponent>(driver).scriptName = "Spawner";
-        ScriptEngine::Update(registry, 1.0f / 60.0f);
-        registry.destroy(driver);
+        const ScriptEngine::Blocks blocks = ScriptEngine::MakeBlocks(registry);
+        const float at[3] = {1.0f, 2.0f, 3.0f};
+        blocks.world.spawnPrefab(blocks.world.opaque, s_path.c_str(), at);
     };
 
     entt::registry registry;
@@ -475,7 +473,6 @@ static void testAReservedIdIsHonouredByAQueuedSpawn() {
               "and the loaded entity keeps the id it was promised to");
     CHECK_MSG(EntityIds::Find(reloaded, given) == byTag(reloaded, "Crate"), "the spawn is findable under it");
 
-    ScriptRegistry::Get().UnregisterPluginScripts();
     PrefabSerializer::ClearCache();
     std::remove(prefab.c_str());
 }

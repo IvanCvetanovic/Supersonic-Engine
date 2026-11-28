@@ -92,6 +92,86 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### The script plugin ABI is 14.0: 64-bit entity tokens, a required minor, unconditional pins, and position access that no longer depends on script order    this commit    28 November 2026
+Level:      Compile, Behaviour, Build
+Changed:    The one major bump of the script plugin ABI (13 to 14) that the plan's cards wait on, and from it a version of two
+            numbers: a plugin of ABI 14 and any older MINOR keeps loading when later cards append functions. Every plugin must be
+            rebuilt now. The engine refuses an old one and says so: `plugin API version 13 does not match engine version 14; rebuild
+            the plugin against this engine's header` (a plugin of 14 built against a minor above the engine's is refused as
+            `plugin API 14.N is newer than the engine's 14.0`). A plugin exports THREE symbols and all are required:
+            `SupersonicScriptPluginVersion`, the new `SupersonicScriptPluginMinor` and `SupersonicScriptPluginRegister`; the header
+            macro `SUPERSONIC_SCRIPT_PLUGIN_EXPORTS` defines the first two from the header the plugin was compiled against, and a plugin
+            of 14 with no minor export is refused naming it (never read as minor 0). `SupersonicScriptHost` gains `apiMinor`.
+            Compile, the slots: every entity parameter and result is now `SupersonicEntity`, a 64-bit opaque token (the entity's stable id
+            in bits 0-52, the scene's generation in bits 53-62; 0 means none) where it was the EnTT handle as an `unsigned int`:
+            `physics.raycast` (ignore and `outEntity`), `physics.isGrounded` (ignore), `animation.play` and `isPlaying`, all seven
+            entity-taking `ui` functions, `data.param`, `getState` and `setState`, `world.contactCount`, `contactAt` (`outOther`),
+            `destroyEntity`, `getVelocity`, `setVelocity`, `addForce`, and `SupersonicScriptContext::entityId`. The old "none" of
+            `0xFFFFFFFF` is gone: it is not a token and names nothing, and 0 is none. A token of a destroyed entity, of a scene that
+            has since been replaced (a load, an undo, a stop), or one a script made up names nothing and every function answers for it
+            as for 0; a contact Exit whose partner was destroyed reads `outOther` as 0. Context layout: `unsigned int reserved0` at 44,
+            `entityId` (64 bits) at 48, the pointer blocks from 56 (they were from 48), and a `log` pointer appended; the context is 112
+            bytes on a 64-bit build (96 before), the world block 13 pointers (9 before), the host 4 (3). Appended in 14.0: `world.entityValid`,
+            `getPosition` (the local position), `getWorldPosition` (composed from the locals with `getModelMatrix`, never the
+            once-per-frame world-matrix cache) and `setPosition` (queued to the tick boundary; conflicting writes to one entity resolve by the
+            target's id and then the bit patterns of the position, the greatest applied last), and a new `SupersonicScriptLog` block with
+            `message(level, text)` routed to the engine's log under the `Script` category. The layout pins at the foot of the header were
+            wrapped in a conditional on the version being exactly 10 and compiled to nothing from 11 on; they are now unconditional, one
+            frozen offset per minor and the current size of each block, and `test_scriptabi` fails if a conditional returns.
+            Behaviour, three meanings changed under the bump: `input->mouseDelta` is the movement since the previous TICK (the
+            2a5d051 latch), where it was the frame's, so a mouse-look script receives all of the motion once instead of a refresh-rate-dependent
+            share of it; `ui->wasSubmitted` is the tick's Enter and is 0 on a replayed tick; and a script's own position, rotation and scale are
+            written back to the registry after the LAST script of the pass instead of after each, so no script reads a transform another
+            script changed in the same pass: a later script's `raycast`, `isGrounded`, `getPosition` and `getWorldPosition` see the world
+            as it stood when the pass began, whatever order the scripts run in (pool order, which depends on how components were
+            added). Handing an entity to a script gives it an id if it had none, at that moment and in the order the engine hands entities out
+            (the script's own, a raycast hit, a contact partner), and `EntityIds::Assign` puts a registry that was not in use in use: the
+            state hash of a scripted world in such a registry then seeds those entities by id and folds the counter (X2's hash entry), and the
+            text it writes carries ids. `SupersonicApp`'s own registry is already in use and a scene it loads already numbers every
+            entity, so its hash and files do not move from this. C++: `ScriptEngine::MakeBlocks`, `TokenOf`, `EntityOf`,
+            `PendingCommands::PositionOp` and `positionOps` (listed in `Empty` and `Clear`), `HotReloadEngine::CheckPlugin` and
+            `PluginVerdict`. Build: the sample plugin target `GameScripts` compiles with `-Wconversion -Werror=conversion` (GCC, Clang) and
+            `/we4244 /we4267` (MSVC), because narrowing a 64-bit token into an `unsigned int` raised no diagnostic under `-Wall -Wextra`
+            or `/W4`; the sample as it stood at 13, keyed by an `unsigned int`, compiles clean against the 14 header and `-Wconversion`
+            names the line (measured with GCC 13.3). The sample plugin itself: exports through the macro, keys its click counts by the
+            token, and `BobScript` takes its phase from the token's low bits, which are the stable id (ids start at 1, EnTT indices at
+            0), so every entity running `BobScript` shifts phase by one step; no shipped scene uses it.
+Affects:    Penumbra (pin 1a05128) and Magic Portals (pin 1fc77be): neither uses the plugin ABI. Searched in the clones as they stand
+            (HEADs d4725ea and a010145) in `game/`, `tests/`, `CMakeLists.txt`, `tools/` and `cmake/`, code and build files (`.cpp`, `.hpp`,
+            `.h`, `.txt`, `.cmake`, `.sh`, `.bat`, `.yml`): `ScriptPluginApi`, `SupersonicScript`, `SupersonicEntity`, `ScriptComponent`,
+            `ScriptRegistry`, `ScriptEngine`, `HotReloadEngine`, `GameScripts`, `SCRIPT_PLUGIN`, `BUILD_EDITOR`, `PendingCommands`,
+            `MakeBlocks`: 0 files in either (prose mentions exist in their planning documents and are not code). Neither builds the plugin
+            (the option is off for a subproject). Both override only `Name`, `OnAttach`, `OnDetach`, `OnFixedUpdate` and `OnUpdate` of
+            `EngineLayer` (Magic Portals `game/MagicPortalsLayer.hpp:329-334`; Penumbra `game/PenumbraLayer.hpp`), none of which changed.
+To do:      Nothing for either game. A plugin author: rebuild against the 14 header; replace the hand-written version export with
+            `SUPERSONIC_SCRIPT_PLUGIN_EXPORTS` (or add `SupersonicScriptPluginMinor`); change every `unsigned int` entity variable and
+            every container key to `SupersonicEntity` - the compiler will not necessarily tell you, so build with `-Wconversion`; test for 0
+            instead of `0xFFFFFFFF`; do not keep a token across a scene change; read mouse movement as per tick and do not scale it by
+            the tick length; and if a script depended on reading another entity's transform after that entity's script had run in the same
+            pass, read it from the next tick instead. A plugin keeping per-entity state keyed by the old handle: key it by the token.
+Fallout:    Neither game's suites are expected to move. Engine: `test_scripts`' pins moved on purpose (version 14; the world block 9 to 13
+            pointers; `entityId` at 44 to 48, with `reserved0` at 44) and are the only existing assertions that changed value. One existing
+            case changed how it is driven and none of its assertions: `test_entityids::testAReservedIdIsHonouredByAQueuedSpawn` queued its spawn
+            from a scripted driver entity, which is now handed a token and so is given id 1 and turns a registry that was not in use on - the
+            very behaviour above - so it queues the spawn through the same ABI function (`MakeBlocks(registry).world.spawnPrefab`) with no
+            driver; every `CHECK` in it is as X2 wrote it and the suite still runs 277 checks. `test_determinism` (`kCanonical`, the three
+            recorded trails and the id-seeded 912080616527429447) did not move; no engine suite has a hash that moved. New: `test_scriptabi`
+            (196 checks) and four plugin libraries built beside `test_hotreload` from one source (`tests/hotreload_plugin.cpp`).
+Migrator:   none: a plugin is rebuilt, not converted.
+Switch:     none. Inside the major the minor lets an older plugin keep loading; there is no switch back to the old entity width, the
+            frame's mouse delta, or the per-script write-back.
+Verified:   Cloud (GCC 13.3, Release, WERROR, lavapipe under Xvfb): every target builds with no warning, including `GameScripts` under
+            `-Werror=conversion`; `test_scriptabi` (196 checks), `test_hotreload` (40, four real plugin libraries loaded through
+            `dlopen`), `test_scripts` (58), `test_entityids` (277), `test_layerstack`, `test_input`, `test_uiinput`, `test_replay` pass.
+            Before the change `test_scriptabi` and `test_hotreload` did not compile (no `MakeBlocks`, `CheckPlugin`, `SupersonicEntity`,
+            `apiMinor`, `entityValid`, `SUPERSONIC_SCRIPT_PLUGIN_EXPORTS`). Mutations, each reverted: the engine's version compare removed
+            (a version 13 plugin loads: `test_hotreload` fails 2 checks, `test_scriptabi` 4); a world initialiser left out as MSVC would
+            compile it (`world: slot 12 is null`); the write-back made immediate again (3 failures); `getWorldPosition` read from the frame
+            cache (4); the position ops left unordered (1). A version 13 plugin is refused with the message above, a plugin of 14 with no
+            minor with the message naming `SupersonicScriptPluginMinor`, a 14.99 one with `plugin API 14.99 is newer than the engine's
+            14.0`, and a refused rebuild leaves the running plugin loaded. Not run: MSVC (the `/we4244 /we4267` pair, the header's pins
+            on a 32-bit ABI), the Windows hot-reload loop with a real DLL, the games' suites.
+
 ### The pointer's movement and a text field's Enter belong to the tick: `Input::TickMouseDelta` and a latched submit    this commit    28 November 2026
 Level:      Behaviour, Data, Compile (additive)
 Changed:    Two input channels that a script reads inside a tick were still computed once per FRAME, the defect that script ABI
