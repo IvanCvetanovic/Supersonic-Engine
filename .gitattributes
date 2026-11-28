@@ -41,6 +41,14 @@ CMakeLists.txt text
 # then blocked.
 tools/git-hooks/*  text eol=lf
 
+# The files the shader tool parses line by line (tools/ShaderTool.cmake): the compiler pin, the lock of the committed blobs
+# and the handoffs. LF in the working tree as well, so a Windows checkout with core.autocrlf=true does not hand the tool
+# CRLF. The tool strips a CR anyway, and tests/shaderlock feeds it CRLF copies of all three; this keeps the lock's text
+# the same on both machines it is written on and read on.
+assets/shaders/compiler.pin  text eol=lf
+assets/shaders/shaders.lock  text eol=lf
+docs/handoffs/**             text eol=lf
+
 # Binaries: never normalise, never diff as text. Compiled SPIR-V in particular
 # would be corrupted by line-ending translation.
 *.spv    binary

@@ -239,3 +239,30 @@ add_test(NAME test_reporttext
         -P "${CMAKE_CURRENT_SOURCE_DIR}/java/run_java_test.cmake")
 set_tests_properties(test_reporttext PROPERTIES SKIP_REGULAR_EXPRESSION "SKIPPED: test_reporttext needs a JDK"
                                                 TIMEOUT 300)
+
+# The shader build path (F3): tools/ShaderTool.cmake, its job table (cmake/ShaderJobs.cmake), the compiler pin and the lock
+# beside the blobs. Not an add_engine_test: it is a cmake -P script like test_reporttext, so it is a ctest entry beside it
+# and not one of the suites the docs count. It needs no GPU and no real glslc: what its verify, build, lock and scratch legs
+# need from a compiler is a stand-in built here (shaderlock/fake_glslc.cpp) that prints a pinned compiler's --version and
+# writes a pure function of the source, the defines and the includes. A tree it works on is a COPY under its scratch
+# directory; the committed blobs and lock are read and never written. See tests/shaderlock/run_shaderlock_test.cmake.
+add_executable(shaderlock_fake_glslc shaderlock/fake_glslc.cpp)
+set_target_properties(shaderlock_fake_glslc PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON)
+if (MSVC)
+    target_compile_options(shaderlock_fake_glslc PRIVATE /W4)
+else()
+    target_compile_options(shaderlock_fake_glslc PRIVATE -Wall -Wextra)
+endif()
+if (SUPERSONIC_WERROR)
+    if (MSVC)
+        target_compile_options(shaderlock_fake_glslc PRIVATE /WX)
+    else()
+        target_compile_options(shaderlock_fake_glslc PRIVATE -Werror)
+    endif()
+endif()
+add_test(NAME test_shaderlock
+    COMMAND ${CMAKE_COMMAND}
+        "-DENGINE_DIR=${SUPERSONIC_SRC}" "-DWORK=${CMAKE_CURRENT_BINARY_DIR}/test_shaderlock"
+        "-DFAKE_GLSLC=$<TARGET_FILE:shaderlock_fake_glslc>"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/shaderlock/run_shaderlock_test.cmake")
+set_tests_properties(test_shaderlock PROPERTIES TIMEOUT 300)

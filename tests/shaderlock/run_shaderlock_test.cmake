@@ -1,0 +1,973 @@
+# test_shaderlock: the shader build path's tool (tools/ShaderTool.cmake), its job table (cmake/ShaderJobs.cmake), the
+# compiler pin and the lock, held to what they promise. ctest runs it as
+#
+#   cmake -DENGINE_DIR=<engine root> -DWORK=<scratch directory> -DFAKE_GLSLC=<fake glslc> -P run_shaderlock_test.cmake
+#
+# It needs no GPU and no real glslc. What it needs from a compiler (the tool's verify, build, lock and scratch
+# commands) it gets from tests/shaderlock/fake_glslc.cpp, a pure function of the source, the defines and the includes
+# that prints a pinned compiler's --version. Without -DFAKE_GLSLC the legs that run a compiler are NOT RUN and the
+# summary line says how many checks were left out: that is a smaller test, never a green one by another name.
+#
+# Every tree it works on is a COPY under WORK. The committed blobs and the committed lock are read and never written.
+#
+# The tool is a cmake -P script and a cmake -P script cannot choose its exit status (0, or 1 for a fatal error), so the
+# tool ends every run with `shadertool-exit: <code> <word>` and tools/shaders.sh turns that into the process status.
+# This test reads that line: 0 ok, 1 stale or different, 2 blob drift, 3 usage or an environment that cannot answer.
+#
+# Written on CMake 3.28 and meant to hold on the 3.20 floor and on 4.x (the owner's PC runs 4.3.1): nothing newer than
+# 3.20 is used here or in the tool.
+
+cmake_minimum_required(VERSION 3.20)
+
+if (NOT ENGINE_DIR OR NOT WORK)
+    message(FATAL_ERROR "run_shaderlock_test.cmake needs -DENGINE_DIR=<engine root> and -DWORK=<a scratch directory>")
+endif()
+
+set(TOOL "${ENGINE_DIR}/tools/ShaderTool.cmake")
+set(REAL_SHADERS "${ENGINE_DIR}/assets/shaders")
+file(REMOVE_RECURSE "${WORK}")
+file(MAKE_DIRECTORY "${WORK}")
+
+set_property(GLOBAL PROPERTY ST_CHECKS 0)
+set_property(GLOBAL PROPERTY ST_FAILS 0)
+set_property(GLOBAL PROPERTY ST_NOTRUN 0)
+
+# ---------------------------------------------------------------------------------------------------------------------
+# What a check is
+# ---------------------------------------------------------------------------------------------------------------------
+
+function(st_count what pass detail)
+    get_property(_n GLOBAL PROPERTY ST_CHECKS)
+    math(EXPR _n "${_n}+1")
+    set_property(GLOBAL PROPERTY ST_CHECKS ${_n})
+    if (NOT pass)
+        get_property(_f GLOBAL PROPERTY ST_FAILS)
+        math(EXPR _f "${_f}+1")
+        set_property(GLOBAL PROPERTY ST_FAILS ${_f})
+        message("FAIL: ${what}\n      ${detail}")
+    endif()
+endfunction()
+
+function(ok what value)
+    if (value)
+        st_count("${what}" TRUE "")
+    else()
+        st_count("${what}" FALSE "expected true, got '${value}'")
+    endif()
+endfunction()
+
+function(eq what actual expected)
+    if ("${actual}" STREQUAL "${expected}")
+        st_count("${what}" TRUE "")
+    else()
+        st_count("${what}" FALSE "expected '${expected}', got '${actual}'")
+    endif()
+endfunction()
+
+function(has what text needle)
+    string(FIND "${text}" "${needle}" _at)
+    if (_at GREATER -1)
+        st_count("${what}" TRUE "")
+    else()
+        st_count("${what}" FALSE "expected to find '${needle}' in:\n${text}")
+    endif()
+endfunction()
+
+function(hasnt what text needle)
+    string(FIND "${text}" "${needle}" _at)
+    if (_at EQUAL -1)
+        st_count("${what}" TRUE "")
+    else()
+        st_count("${what}" FALSE "expected NOT to find '${needle}' in:\n${text}")
+    endif()
+endfunction()
+
+function(exists what path)
+    if (EXISTS "${path}")
+        st_count("${what}" TRUE "")
+    else()
+        st_count("${what}" FALSE "expected ${path} to exist")
+    endif()
+endfunction()
+
+function(not_run what)
+    get_property(_n GLOBAL PROPERTY ST_NOTRUN)
+    math(EXPR _n "${_n}+1")
+    set_property(GLOBAL PROPERTY ST_NOTRUN ${_n})
+    message("NOT RUN: ${what}")
+endfunction()
+
+# ---------------------------------------------------------------------------------------------------------------------
+# Running the tool, and reading what it said
+# ---------------------------------------------------------------------------------------------------------------------
+
+# run_tool(<prefix> <tree> <command> [extra cmake -D arguments...]) sets <prefix>_OUT (stdout and stderr together),
+# <prefix>_STDOUT, <prefix>_EXIT (the number on the shadertool-exit line, or "none") and <prefix>_WORD.
+function(run_tool prefix tree command)
+    execute_process(
+        COMMAND "${CMAKE_COMMAND}" "-DSHADER_CMD=${command}" "-DSHADER_ENGINE_DIR=${tree}" ${ARGN} -P "${TOOL}"
+        RESULT_VARIABLE _rc OUTPUT_VARIABLE _out ERROR_VARIABLE _err)
+    set(_all "${_out}\n${_err}")
+    set(_exit "none")
+    set(_word "")
+    string(REGEX MATCH "shadertool-exit: ([0-9]+) ([a-z-]+)" _m "${_all}")
+    if (_m)
+        set(_exit "${CMAKE_MATCH_1}")
+        set(_word "${CMAKE_MATCH_2}")
+    endif()
+    # The process status agrees with the line: 0 only for an exit line of 0.
+    if ((_rc EQUAL 0 AND NOT "${_exit}" STREQUAL "0") OR (NOT _rc EQUAL 0 AND "${_exit}" STREQUAL "0"))
+        set(_exit "disagrees-with-rc-${_rc}")
+    endif()
+    set(${prefix}_OUT "${_all}" PARENT_SCOPE)
+    set(${prefix}_STDOUT "${_out}" PARENT_SCOPE)
+    set(${prefix}_EXIT "${_exit}" PARENT_SCOPE)
+    set(${prefix}_WORD "${_word}" PARENT_SCOPE)
+endfunction()
+
+# The output names the tool put in <class> (CLEAN, STALE, COVERED, BLOB-DRIFT) at the start of a status line, sorted.
+function(class_list text class outVar)
+    string(REGEX MATCHALL "(^|\n)${class} +[A-Za-z0-9_.-]+" _lines "${text}")
+    set(_names "")
+    foreach (_line IN LISTS _lines)
+        string(REGEX REPLACE "^\n?${class} +" "" _name "${_line}")
+        list(APPEND _names "${_name}")
+    endforeach()
+    list(SORT _names)
+    set(${outVar} "${_names}" PARENT_SCOPE)
+endfunction()
+
+# ---------------------------------------------------------------------------------------------------------------------
+# Trees to work on
+# ---------------------------------------------------------------------------------------------------------------------
+
+# A copy of the engine's shader inputs under WORK/<name>: assets/shaders (sources, includes, blobs, pin, lock), the job
+# table, ci.yml and an empty handoff folder. Another asset (a scene) is there so scratch has something to link.
+function(make_tree name)
+    set(_root "${WORK}/${name}")
+    file(REMOVE_RECURSE "${_root}")
+    file(MAKE_DIRECTORY "${_root}/assets/scenes" "${_root}/cmake" "${_root}/docs/handoffs/shaders"
+                        "${_root}/.github/workflows")
+    file(COPY "${REAL_SHADERS}" DESTINATION "${_root}/assets")
+    file(COPY "${ENGINE_DIR}/cmake/ShaderJobs.cmake" DESTINATION "${_root}/cmake")
+    file(COPY "${ENGINE_DIR}/.github/workflows/ci.yml" DESTINATION "${_root}/.github/workflows")
+    file(WRITE "${_root}/assets/scenes/x.scene" "a scene\n")
+    set(${name}_ROOT "${_root}" PARENT_SCOPE)
+endfunction()
+
+function(read_text path outVar)
+    file(READ "${path}" _t)
+    string(REPLACE "\r\n" "\n" _t "${_t}")
+    set(${outVar} "${_t}" PARENT_SCOPE)
+endfunction()
+
+# Rewrites a text file with CRLF line endings, as a Windows checkout with core.autocrlf=true has it.
+function(to_crlf path)
+    read_text("${path}" _t)
+    string(REPLACE "\n" "\r\n" _t "${_t}")
+    file(WRITE "${path}" "${_t}")
+endfunction()
+
+function(append_text path text)
+    file(APPEND "${path}" "${text}")
+endfunction()
+
+function(pin_sdk root outVar)
+    read_text("${root}/assets/shaders/compiler.pin" _pin)
+    string(REGEX MATCH "(^|\n)sdk ([^\n]*)" _m "${_pin}")
+    set(${outVar} "${CMAKE_MATCH_2}" PARENT_SCOPE)
+endfunction()
+
+# The lock the tool would write for the tree as it stands, built here from the tool's `digests` rows (compiler-free).
+function(write_lock root)
+    run_tool(DG "${root}" digests)
+    pin_sdk("${root}" _sdk)
+    set(_text "# test lock\n# compiler: shaderc v2026.3 v2026.3\n# sdk: ${_sdk}\n")
+    string(REGEX MATCHALL "(^|\n)[A-Za-z0-9_.-]+\\.spv\t[0-9a-f]+\t[0-9a-f]+" _rows "${DG_STDOUT}")
+    foreach (_row IN LISTS _rows)
+        string(REGEX REPLACE "^\n" "" _row "${_row}")
+        string(APPEND _text "${_row}\n")
+    endforeach()
+    file(WRITE "${root}/assets/shaders/shaders.lock" "${_text}")
+    list(LENGTH _rows _n)
+    set(WRITE_LOCK_ROWS ${_n} PARENT_SCOPE)
+endfunction()
+
+function(write_handoff root fname status stale mustNot)
+    file(WRITE "${root}/docs/handoffs/shaders/${fname}"
+        "# A test handoff\n\nStatus: ${status}\nBranch: shaders/wave-test\nBase: 0000000\nHead: 0000000\n"
+        "Stale-jobs: ${stale}\nMay-change: ${stale}\nMust-not-change: ${mustNot}\n\n## Items\n\nNothing.\n\n## Outcome\n\n")
+endfunction()
+
+set(SEVEN vert.spv frag.spv frag_compact.spv world_shape_vert.spv grid_vert.spv sky_vert.spv sky_frag.spv)
+list(SORT SEVEN)
+
+# ---------------------------------------------------------------------------------------------------------------------
+# A. One job table
+# ---------------------------------------------------------------------------------------------------------------------
+
+message("== A. the job table")
+exists("cmake/ShaderJobs.cmake exists" "${ENGINE_DIR}/cmake/ShaderJobs.cmake")
+exists("tools/ShaderTool.cmake exists" "${TOOL}")
+exists("tools/shaders.sh exists" "${ENGINE_DIR}/tools/shaders.sh")
+exists("assets/shaders/compiler.pin exists" "${REAL_SHADERS}/compiler.pin")
+exists("assets/shaders/shaders.lock exists" "${REAL_SHADERS}/shaders.lock")
+exists("docs/handoffs/shaders/TEMPLATE.md exists" "${ENGINE_DIR}/docs/handoffs/shaders/TEMPLATE.md")
+
+set(TABLE_OUTS "")
+set(TABLE_SRCS "")
+if (EXISTS "${ENGINE_DIR}/cmake/ShaderJobs.cmake")
+    include("${ENGINE_DIR}/cmake/ShaderJobs.cmake")
+    list(LENGTH SUPERSONIC_SHADER_JOBS _rows)
+    eq("the table has 18 jobs" "${_rows}" 18)
+    foreach (_row IN LISTS SUPERSONIC_SHADER_JOBS)
+        supersonic_shader_job_split("${_row}" _s _o _a)
+        list(APPEND TABLE_SRCS "${_s}")
+        list(APPEND TABLE_OUTS "${_o}")
+        exists("the source ${_s} exists" "${REAL_SHADERS}/${_s}")
+        exists("the committed blob ${_o} exists" "${REAL_SHADERS}/${_o}")
+    endforeach()
+    set(_unique "${TABLE_OUTS}")
+    list(REMOVE_DUPLICATES _unique)
+    list(LENGTH _unique _nu)
+    list(LENGTH TABLE_OUTS _no)
+    eq("no two jobs write the same blob" "${_nu}" "${_no}")
+
+    # The table is the .spv files on disk, and every shader source on disk is compiled by some job.
+    file(GLOB _spvOnDisk RELATIVE "${REAL_SHADERS}" "${REAL_SHADERS}/*.spv")
+    list(SORT _spvOnDisk)
+    set(_sortedOuts "${TABLE_OUTS}")
+    list(SORT _sortedOuts)
+    eq("the table's outputs are exactly the .spv files on disk" "${_sortedOuts}" "${_spvOnDisk}")
+    file(GLOB _srcOnDisk RELATIVE "${REAL_SHADERS}" "${REAL_SHADERS}/*.vert" "${REAL_SHADERS}/*.frag"
+                                                    "${REAL_SHADERS}/*.comp")
+    list(SORT _srcOnDisk)
+    set(_sortedSrcs "${TABLE_SRCS}")
+    list(REMOVE_DUPLICATES _sortedSrcs)
+    list(SORT _sortedSrcs)
+    eq("every shader source on disk is compiled by a job and every job's source is on disk" "${_sortedSrcs}"
+       "${_srcOnDisk}")
+
+    # CMakeLists.txt registers THIS table and keeps none of its own.
+    file(READ "${ENGINE_DIR}/CMakeLists.txt" _top)
+    has("CMakeLists.txt includes the table" "${_top}" "cmake/ShaderJobs.cmake")
+    hasnt("CMakeLists.txt keeps no private SHADER_JOBS list" "${_top}" "set(SHADER_JOBS")
+
+    # What the tool prints is the table: the same rows, in order, with the arguments of the define job.
+    run_tool(JOBS "${ENGINE_DIR}" jobs)
+    eq("jobs exits 0" "${JOBS_EXIT}" 0)
+    set(_expected "")
+    foreach (_row IN LISTS SUPERSONIC_SHADER_JOBS)
+        supersonic_shader_job_split("${_row}" _s _o _a)
+        string(APPEND _expected "${_s}\t${_o}\t${_a}\n")
+    endforeach()
+    string(REGEX REPLACE "\n+$" "" _expected "${_expected}")
+    string(REGEX REPLACE "\n+$" "" _printed "${JOBS_STDOUT}")
+    eq("jobs prints the table, row for row" "${_printed}" "${_expected}")
+    has("the define job keeps its argument" "${JOBS_STDOUT}" "frag_compact.spv\t-DSCENE_SPRITES_COMPACT")
+endif()
+
+# ---------------------------------------------------------------------------------------------------------------------
+# B. What a digest hashes: CRLF and LF alike, and a source that is hostile to CMake strings
+# ---------------------------------------------------------------------------------------------------------------------
+
+message("== B. digests")
+
+# A hand-written table, so the sources can be exactly what is wanted.
+function(make_hazard_tree name crlf)
+    set(_root "${WORK}/${name}")
+    file(REMOVE_RECURSE "${_root}")
+    file(MAKE_DIRECTORY "${_root}/assets/shaders" "${_root}/cmake" "${_root}/docs/handoffs/shaders")
+    file(WRITE "${_root}/cmake/ShaderJobs.cmake"
+        "set(SUPERSONIC_SHADER_JOBS\n    \"hazard.frag|hazard.spv|\"\n    \"inc.frag|inc.spv|-DX=1\"\n)\n")
+    # ; [ ] \ ${} $ # " and a comment in UTF-8: what the CMake string commands are most likely to mangle.
+    set(_hazard "#version 450\n// semi; [bracket] ]open[ back\\slash \${NOT_A_VARIABLE} $ \"quoted\" \\n \\\\ \\\;\n")
+    string(APPEND _hazard "// Zażółć gęślą jaźń, 日本語, é, ü, é\n")
+    string(APPEND _hazard "layout(location = 0) out vec4 c; void main() { c = vec4(1.0); }\n")
+    set(_inc "#version 450\n#include \"shared.glsl\"\nvoid main() { }\n")
+    set(_shared "// shared; [x]\nfloat f(float a) { return a; }\n")
+    if (crlf)
+        string(REPLACE "\n" "\r\n" _hazard "${_hazard}")
+        string(REPLACE "\n" "\r\n" _inc "${_inc}")
+        string(REPLACE "\n" "\r\n" _shared "${_shared}")
+    endif()
+    file(WRITE "${_root}/assets/shaders/hazard.frag" "${_hazard}")
+    file(WRITE "${_root}/assets/shaders/inc.frag" "${_inc}")
+    file(WRITE "${_root}/assets/shaders/shared.glsl" "${_shared}")
+    file(WRITE "${_root}/assets/shaders/hazard.spv" "blob\n")
+    file(WRITE "${_root}/assets/shaders/inc.spv" "blob2\n")
+    file(WRITE "${_root}/assets/shaders/compiler.pin" "sdk 1.4.357.0\nshaderc v2026.3\n")
+    file(WRITE "${_root}/assets/shaders/shaders.lock" "# placeholder\n")
+    set(${name}_ROOT "${_root}" PARENT_SCOPE)
+endfunction()
+
+function(digest_of root output outVar)
+    run_tool(DGX "${root}" digests)
+    string(REGEX MATCH "(^|\n)${output}\t([0-9a-f]+)\t" _m "${DGX_STDOUT}")
+    set(${outVar} "${CMAKE_MATCH_2}" PARENT_SCOPE)
+endfunction()
+
+make_hazard_tree(hz_lf FALSE)
+make_hazard_tree(hz_crlf TRUE)
+digest_of("${hz_lf_ROOT}" hazard.spv _lfDigest)
+digest_of("${hz_crlf_ROOT}" hazard.spv _crlfDigest)
+ok("a digest was produced for the hazard source" _lfDigest)
+eq("CRLF and LF copies of one source (; [ ] \\ \${} and non-ASCII) have the same input digest" "${_crlfDigest}"
+   "${_lfDigest}")
+digest_of("${hz_lf_ROOT}" inc.spv _lfInc)
+digest_of("${hz_crlf_ROOT}" inc.spv _crlfInc)
+ok("a digest was produced for the job with an include" _lfInc)
+eq("the same through an #include" "${_crlfInc}" "${_lfInc}")
+
+# The definition of the digest, computed here a different way: the canonical text written to a file and hashed with
+# file(SHA256), which has no string handling in it to go wrong.
+file(READ "${hz_lf_ROOT}/assets/shaders/hazard.frag" _src)
+file(WRITE "${WORK}/canonical.txt" "shader-input-v1\nargs: \nfile: hazard.frag\n${_src}\n")
+file(SHA256 "${WORK}/canonical.txt" _viaFile)
+eq("the digest is the sha256 of the canonical text, hashed by file(SHA256)" "${_lfDigest}" "${_viaFile}")
+
+file(READ "${hz_lf_ROOT}/assets/shaders/inc.frag" _incSrc)
+file(READ "${hz_lf_ROOT}/assets/shaders/shared.glsl" _sharedSrc)
+file(WRITE "${WORK}/canonical2.txt"
+    "shader-input-v1\nargs: -DX=1\nfile: inc.frag\n${_incSrc}\nfile: shared.glsl\n${_sharedSrc}\n")
+file(SHA256 "${WORK}/canonical2.txt" _viaFile2)
+eq("the same for a source and its include closure, with arguments" "${_lfInc}" "${_viaFile2}")
+
+# What moves a digest: a byte of the source, of the include, or of the arguments.
+file(READ "${hz_lf_ROOT}/assets/shaders/hazard.frag" _before)
+append_text("${hz_lf_ROOT}/assets/shaders/hazard.frag" "// x\n")
+digest_of("${hz_lf_ROOT}" hazard.spv _moved)
+if (NOT "${_moved}" STREQUAL "${_lfDigest}")
+    st_count("a comment appended to the source moves its digest (value)" TRUE "")
+else()
+    st_count("a comment appended to the source moves its digest (value)" FALSE "digest unchanged: ${_moved}")
+endif()
+file(WRITE "${hz_lf_ROOT}/assets/shaders/hazard.frag" "${_before}")
+digest_of("${hz_lf_ROOT}" hazard.spv _back)
+eq("restoring it restores the digest" "${_back}" "${_lfDigest}")
+append_text("${hz_lf_ROOT}/assets/shaders/shared.glsl" "// y\n")
+digest_of("${hz_lf_ROOT}" inc.spv _incMoved)
+digest_of("${hz_lf_ROOT}" hazard.spv _hazUntouched)
+if (NOT "${_incMoved}" STREQUAL "${_lfInc}")
+    st_count("a change to an included file moves the including job's digest" TRUE "")
+else()
+    st_count("a change to an included file moves the including job's digest" FALSE "unchanged: ${_incMoved}")
+endif()
+eq("and leaves a job that does not include it alone" "${_hazUntouched}" "${_lfDigest}")
+
+# A missing include is a usage error, not a quiet digest of nothing.
+file(WRITE "${hz_lf_ROOT}/assets/shaders/inc.frag" "#version 450\n#include \"nowhere.glsl\"\n")
+run_tool(MI "${hz_lf_ROOT}" digests)
+eq("an include that does not exist is a usage error" "${MI_EXIT}" 3)
+has("and names the include" "${MI_OUT}" "nowhere.glsl")
+
+# ---------------------------------------------------------------------------------------------------------------------
+# C. Status: clean, stale, drift
+# ---------------------------------------------------------------------------------------------------------------------
+
+message("== C. status")
+make_tree(st)
+set(ST "${st_ROOT}")
+
+# The placeholder is a header and no rows: "no lock yet", and nothing breaks.
+read_text("${REAL_SHADERS}/shaders.lock" _placeholder)
+string(REGEX MATCHALL "(^|\n)[A-Za-z0-9_.-]+\\.spv\t" _placeholderRows "${_placeholder}")
+list(LENGTH _placeholderRows _nPlaceholder)
+eq("the committed lock is a placeholder: a header and no rows (until the first sitting on the owner's PC)"
+   "${_nPlaceholder}" 0)
+run_tool(S0 "${ST}" status)
+eq("a lock with a header and no rows is 'no lock yet' and exits 0" "${S0_EXIT}" 0)
+eq("... and says so" "${S0_WORD}" "no-lock")
+has("... in words" "${S0_OUT}" "no lock yet")
+run_tool(S0s "${ST}" status "-DSHADER_STRICT=ON")
+eq("STRICT does not pass on a placeholder: a gate with nothing to hold the tree to is not a gate (exit 1)" "${S0s_EXIT}" 1)
+eq("... (word)" "${S0s_WORD}" "no-lock")
+append_text("${ST}/assets/shaders/shader.vert" "// edited while there is no lock\n")
+run_tool(S0b "${ST}" status)
+eq("with no lock an edited source is still exit 0 (there is nothing to be stale against)" "${S0b_EXIT}" 0)
+read_text("${REAL_SHADERS}/shader.vert" _vertOriginal)
+file(WRITE "${ST}/assets/shaders/shader.vert" "${_vertOriginal}")
+
+write_lock("${ST}")
+eq("the lock built from the tool's digests has one row per job" "${WRITE_LOCK_ROWS}" 18)
+
+# The blob column is file(SHA256) of the blob, which the tool is not the one to say.
+file(SHA256 "${ST}/assets/shaders/vert.spv" _vertBlobSha)
+read_text("${ST}/assets/shaders/shaders.lock" _lockText)
+has("the lock's blob digest is file(SHA256) of the blob" "${_lockText}" "\t${_vertBlobSha}\n")
+
+run_tool(S1 "${ST}" status)
+eq("a tree equal to its lock is clean (exit)" "${S1_EXIT}" 0)
+eq("a tree equal to its lock is clean (word)" "${S1_WORD}" "clean")
+class_list("${S1_OUT}" CLEAN _clean)
+list(LENGTH _clean _nClean)
+eq("all 18 jobs are CLEAN" "${_nClean}" 18)
+
+# A source.
+append_text("${ST}/assets/shaders/shader.vert" "// a comment\n")
+run_tool(S2 "${ST}" status)
+eq("a source edited is stale (exit)" "${S2_EXIT}" 1)
+class_list("${S2_OUT}" STALE _stale)
+eq("only the job that compiles it is STALE" "${_stale}" "vert.spv")
+file(WRITE "${ST}/assets/shaders/shader.vert" "${_vertOriginal}")
+run_tool(S2b "${ST}" status)
+eq("reverting it is clean again" "${S2b_EXIT}" 0)
+
+# An include: the seven blobs that consume scene_ubo.glsl, and none of the other eleven.
+read_text("${REAL_SHADERS}/scene_ubo.glsl" _uboOriginal)
+append_text("${ST}/assets/shaders/scene_ubo.glsl" "// a comment in the shared block\n")
+run_tool(S3 "${ST}" status)
+eq("an include edited is stale (exit)" "${S3_EXIT}" 1)
+class_list("${S3_OUT}" STALE _stale)
+eq("exactly the seven consumers of scene_ubo.glsl are STALE" "${_stale}" "${SEVEN}")
+class_list("${S3_OUT}" CLEAN _clean)
+list(LENGTH _clean _nClean)
+eq("and the other eleven are CLEAN" "${_nClean}" 11)
+file(WRITE "${ST}/assets/shaders/scene_ubo.glsl" "${_uboOriginal}")
+run_tool(S3b "${ST}" status)
+eq("reverting the include is clean again" "${S3b_EXIT}" 0)
+
+# A job's arguments.
+read_text("${ST}/cmake/ShaderJobs.cmake" _jobsOriginal)
+string(REPLACE "-DSCENE_SPRITES_COMPACT" "-DSCENE_SPRITES_COMPACT -DSOMETHING_ELSE" _jobsArgs "${_jobsOriginal}")
+file(WRITE "${ST}/cmake/ShaderJobs.cmake" "${_jobsArgs}")
+run_tool(S4 "${ST}" status)
+class_list("${S4_OUT}" STALE _stale)
+eq("a job's arguments changed make that job STALE, and only it" "${_stale}" "frag_compact.spv")
+eq("... (exit)" "${S4_EXIT}" 1)
+file(WRITE "${ST}/cmake/ShaderJobs.cmake" "${_jobsOriginal}")
+
+# A job removed: the lock has a row that no job answers.
+string(REGEX REPLACE "[^\n]*\"grid\\.frag\\|grid_frag\\.spv\\|\"[^\n]*\n" "" _jobsRemoved "${_jobsOriginal}")
+if ("${_jobsRemoved}" STREQUAL "${_jobsOriginal}")
+    st_count("the test removed a job row" FALSE "the pattern matched nothing")
+endif()
+file(WRITE "${ST}/cmake/ShaderJobs.cmake" "${_jobsRemoved}")
+run_tool(S5 "${ST}" status)
+eq("a job removed is stale (exit)" "${S5_EXIT}" 1)
+class_list("${S5_OUT}" STALE _stale)
+eq("the lock row nothing answers is STALE" "${_stale}" "grid_frag.spv")
+has("and the line says why" "${S5_OUT}" "no job")
+file(WRITE "${ST}/cmake/ShaderJobs.cmake" "${_jobsOriginal}")
+
+# A job added: it has no row.
+string(REPLACE "\n)" "\n    \"grid.frag|grid_extra.spv|-DEXTRA\"\n)" _jobsAdded "${_jobsOriginal}")
+file(WRITE "${ST}/cmake/ShaderJobs.cmake" "${_jobsAdded}")
+file(WRITE "${ST}/assets/shaders/grid_extra.spv" "a blob\n")
+run_tool(S6 "${ST}" status)
+eq("a job added is stale (exit)" "${S6_EXIT}" 1)
+class_list("${S6_OUT}" STALE _stale)
+eq("the job with no row is STALE" "${_stale}" "grid_extra.spv")
+file(WRITE "${ST}/cmake/ShaderJobs.cmake" "${_jobsOriginal}")
+file(REMOVE "${ST}/assets/shaders/grid_extra.spv")
+run_tool(S6b "${ST}" status)
+eq("and reverting both is clean" "${S6b_EXIT}" 0)
+
+# Blob drift: the source is as the lock says and the bytes are not.
+file(READ "${ST}/assets/shaders/sky_vert.spv" _skyBlob HEX)
+file(COPY "${ST}/assets/shaders/sky_vert.spv" DESTINATION "${WORK}/saved")
+append_text("${ST}/assets/shaders/sky_vert.spv" "x")
+run_tool(S7 "${ST}" status)
+eq("a blob whose bytes changed with its source unchanged is BLOB-DRIFT (exit)" "${S7_EXIT}" 2)
+eq("... (word)" "${S7_WORD}" "blob-drift")
+class_list("${S7_OUT}" BLOB-DRIFT _drift)
+eq("... and it is that blob" "${_drift}" "sky_vert.spv")
+
+# A pending handoff that covers EVERYTHING does not excuse drift.
+set(_all "")
+foreach (_o IN LISTS TABLE_OUTS)
+    string(APPEND _all "${_o} ")
+endforeach()
+write_handoff("${ST}" "2026-11-28-wave-test.md" pending "${_all}" "")
+run_tool(S8 "${ST}" status)
+eq("blob drift is never excused, even by a pending handoff that lists every job" "${S8_EXIT}" 2)
+file(REMOVE "${ST}/docs/handoffs/shaders/2026-11-28-wave-test.md")
+file(COPY "${WORK}/saved/sky_vert.spv" DESTINATION "${ST}/assets/shaders")
+run_tool(S8b "${ST}" status)
+eq("restoring the blob is clean again" "${S8b_EXIT}" 0)
+
+# A deleted blob is drift as well.
+file(REMOVE "${ST}/assets/shaders/sky_vert.spv")
+run_tool(S8c "${ST}" status)
+eq("a blob that is gone is BLOB-DRIFT" "${S8c_EXIT}" 2)
+file(COPY "${WORK}/saved/sky_vert.spv" DESTINATION "${ST}/assets/shaders")
+
+# ---------------------------------------------------------------------------------------------------------------------
+# D. Handoffs: what a pending one excuses, and strict
+# ---------------------------------------------------------------------------------------------------------------------
+
+message("== D. handoffs and strict")
+append_text("${ST}/assets/shaders/scene_ubo.glsl" "// batch\n")
+
+write_handoff("${ST}" "2026-11-28-wave-test.md" pending "vert.spv frag.spv" "")
+run_tool(H1 "${ST}" status)
+eq("a pending handoff that lists two of the seven stale jobs leaves the other five uncovered (exit)" "${H1_EXIT}" 1)
+class_list("${H1_OUT}" COVERED _covered)
+eq("the two it lists are COVERED" "${_covered}" "frag.spv;vert.spv")
+class_list("${H1_OUT}" STALE _stale)
+list(LENGTH _stale _nStale)
+eq("the other five are STALE" "${_nStale}" 5)
+
+string(REPLACE ";" " " _sevenText "${SEVEN}")
+write_handoff("${ST}" "2026-11-28-wave-test.md" pending "${_sevenText}" "")
+run_tool(H2 "${ST}" status)
+eq("a pending handoff that lists all seven stale jobs covers them (exit)" "${H2_EXIT}" 0)
+eq("... (word)" "${H2_WORD}" "covered")
+class_list("${H2_OUT}" COVERED _covered)
+eq("... exactly those seven" "${_covered}" "${SEVEN}")
+
+write_handoff("${ST}" "2026-11-28-wave-test.md" built "${_sevenText}" "")
+run_tool(H3 "${ST}" status)
+eq("a handoff that is no longer pending (built) excuses nothing" "${H3_EXIT}" 1)
+
+write_handoff("${ST}" "2026-11-28-wave-test.md" pending "${_sevenText}" "sky_frag.spv")
+run_tool(H4 "${ST}" status)
+eq("a job a pending handoff says must NOT change is not excused by it, whatever else it lists" "${H4_EXIT}" 1)
+class_list("${H4_OUT}" STALE _stale)
+eq("... it is the one STALE job" "${_stale}" "sky_frag.spv")
+
+write_handoff("${ST}" "2026-11-28-wave-test.md" pending "${_sevenText}" "")
+run_tool(H5 "${ST}" status "-DSHADER_STRICT=ON")
+eq("STRICT excuses nothing: seven stale jobs fail it even with a pending handoff that lists them" "${H5_EXIT}" 1)
+class_list("${H5_OUT}" STALE _stale)
+eq("... as STALE, not COVERED" "${_stale}" "${SEVEN}")
+
+file(WRITE "${ST}/assets/shaders/scene_ubo.glsl" "${_uboOriginal}")
+run_tool(H6 "${ST}" status "-DSHADER_STRICT=ON")
+eq("STRICT fails on any pending handoff, even with every job clean" "${H6_EXIT}" 1)
+has("... and names the handoff" "${H6_OUT}" "2026-11-28-wave-test.md")
+
+write_handoff("${ST}" "2026-11-28-wave-test.md" confirmed "" "")
+run_tool(H7 "${ST}" status "-DSHADER_STRICT=ON")
+eq("STRICT on a clean tree with only a confirmed handoff passes" "${H7_EXIT}" 0)
+
+# The template is not a handoff, whatever its Status says.
+file(WRITE "${ST}/docs/handoffs/shaders/TEMPLATE.md" "# Template\n\nStatus: pending\nStale-jobs: vert.spv\n\n## Outcome\n")
+run_tool(H8 "${ST}" status "-DSHADER_STRICT=ON")
+eq("TEMPLATE.md is not read as a handoff" "${H8_EXIT}" 0)
+
+write_handoff("${ST}" "2026-11-28-wave-test.md" wibble "" "")
+run_tool(H9 "${ST}" status)
+eq("a handoff with a Status that is none of the four is a usage error" "${H9_EXIT}" 3)
+file(REMOVE "${ST}/docs/handoffs/shaders/2026-11-28-wave-test.md")
+file(REMOVE "${ST}/docs/handoffs/shaders/TEMPLATE.md")
+
+# A lock gone, a lock for another SDK, a lock that is not one.
+read_text("${ST}/assets/shaders/shaders.lock" _lockGood)
+file(REMOVE "${ST}/assets/shaders/shaders.lock")
+run_tool(L1 "${ST}" status)
+eq("no lock file at all is a usage error, not 'no lock yet'" "${L1_EXIT}" 3)
+string(REPLACE "# sdk: 1.4.357.0" "# sdk: 1.3.0.0" _lockOtherSdk "${_lockGood}")
+file(WRITE "${ST}/assets/shaders/shaders.lock" "${_lockOtherSdk}")
+run_tool(L2 "${ST}" status)
+eq("a lock written under another SDK than the pin names is stale" "${L2_EXIT}" 1)
+has("... and says so" "${L2_OUT}" "1.3.0.0")
+file(WRITE "${ST}/assets/shaders/shaders.lock" "${_lockGood}\nvert.spv\tnot-a-digest\tnor-this\n")
+run_tool(L3 "${ST}" status)
+eq("a malformed lock row is a usage error" "${L3_EXIT}" 3)
+file(WRITE "${ST}/assets/shaders/shaders.lock" "${_lockGood}")
+run_tool(L4 "${ST}" status)
+eq("the good lock back is clean" "${L4_EXIT}" 0)
+
+# ---------------------------------------------------------------------------------------------------------------------
+# E. A Windows checkout: CRLF everywhere
+# ---------------------------------------------------------------------------------------------------------------------
+
+message("== E. CRLF")
+make_tree(cr)
+set(CR "${cr_ROOT}")
+file(COPY "${ST}/assets/shaders/shaders.lock" DESTINATION "${CR}/assets/shaders")
+file(GLOB _crText "${CR}/assets/shaders/*.vert" "${CR}/assets/shaders/*.frag" "${CR}/assets/shaders/*.glsl"
+                  "${CR}/assets/shaders/compiler.pin" "${CR}/assets/shaders/shaders.lock" "${CR}/cmake/ShaderJobs.cmake"
+                  "${CR}/.github/workflows/ci.yml")
+foreach (_f IN LISTS _crText)
+    to_crlf("${_f}")
+endforeach()
+run_tool(C1 "${CR}" status)
+eq("every GLSL source, the pin, the lock and the table with CRLF line endings: clean against the LF lock" "${C1_EXIT}" 0)
+class_list("${C1_OUT}" CLEAN _clean)
+list(LENGTH _clean _nClean)
+eq("... all 18 CLEAN" "${_nClean}" 18)
+
+append_text("${CR}/assets/shaders/scene_ubo.glsl" "// batch\r\n")
+write_handoff("${CR}" "2026-11-28-wave-test.md" pending "${_sevenText}" "")
+to_crlf("${CR}/docs/handoffs/shaders/2026-11-28-wave-test.md")
+run_tool(C2 "${CR}" status)
+eq("a CRLF handoff covers the same seven jobs a LF one does" "${C2_EXIT}" 0)
+class_list("${C2_OUT}" COVERED _covered)
+eq("... exactly those seven" "${_covered}" "${SEVEN}")
+run_tool(C3 "${CR}" consistency)
+eq("consistency reads CRLF copies of the pin, the lock and ci.yml the same way" "${C3_EXIT}" 0)
+
+# ---------------------------------------------------------------------------------------------------------------------
+# F. Consistency: the pin against ci.yml, the lock's rows against the jobs
+# ---------------------------------------------------------------------------------------------------------------------
+
+message("== F. consistency")
+make_tree(co)
+set(CO "${co_ROOT}")
+write_lock("${CO}")
+run_tool(K1 "${CO}" consistency)
+eq("the pin equals every SDK version in ci.yml and the lock's rows equal the jobs" "${K1_EXIT}" 0)
+has("... and it counted ci.yml's places" "${K1_OUT}" "SDK version")
+
+read_text("${CO}/.github/workflows/ci.yml" _ci)
+string(REGEX MATCHALL "version: 1\\.4\\.357\\.0" _places "${_ci}")
+list(LENGTH _places _nPlaces)
+ok("ci.yml names the SDK version in at least one Install Vulkan SDK step (it is ${_nPlaces} today)" "${_nPlaces}")
+# Change ONE of them, the first.
+string(FIND "${_ci}" "version: 1.4.357.0" _at)
+string(LENGTH "version: 1.4.357.0" _len)
+math(EXPR _afterAt "${_at}+${_len}")
+string(SUBSTRING "${_ci}" 0 ${_at} _head)
+string(SUBSTRING "${_ci}" ${_afterAt} -1 _tail)
+file(WRITE "${CO}/.github/workflows/ci.yml" "${_head}version: 1.4.358.0${_tail}")
+run_tool(K2 "${CO}" consistency)
+eq("ONE of ci.yml's SDK versions changed fails consistency" "${K2_EXIT}" 1)
+has("... naming 1.4.358.0" "${K2_OUT}" "1.4.358.0")
+file(WRITE "${CO}/.github/workflows/ci.yml" "${_ci}")
+
+# A version in an unrelated step is not the SDK's.
+file(WRITE "${CO}/.github/workflows/ci.yml" "${_ci}\n      - name: Something else\n        with:\n          version: 9.9.9\n")
+run_tool(K2b "${CO}" consistency)
+eq("a version: line under another step is not read as the SDK's" "${K2b_EXIT}" 0)
+file(WRITE "${CO}/.github/workflows/ci.yml" "${_ci}")
+
+# A ci.yml that names no SDK at all is not "consistent": nothing was compared.
+file(WRITE "${CO}/.github/workflows/ci.yml" "name: nothing\n")
+run_tool(K2c "${CO}" consistency)
+eq("a ci.yml with no Install Vulkan SDK step fails: nothing was compared" "${K2c_EXIT}" 1)
+file(WRITE "${CO}/.github/workflows/ci.yml" "${_ci}")
+
+# The lock's rows against the jobs.
+read_text("${CO}/assets/shaders/shaders.lock" _lockFull)
+string(REGEX REPLACE "(^|\n)grid_frag\\.spv\t[^\n]*" "" _lockMinusRow "${_lockFull}")
+file(WRITE "${CO}/assets/shaders/shaders.lock" "${_lockMinusRow}")
+run_tool(K3 "${CO}" consistency)
+eq("a populated lock with a job's row removed fails consistency" "${K3_EXIT}" 1)
+has("... naming the job" "${K3_OUT}" "grid_frag.spv")
+file(WRITE "${CO}/assets/shaders/shaders.lock" "${_lockFull}")
+
+# A lock with its rows in another order is not the jobs' list either (one writer, one order).
+file(WRITE "${CO}/assets/shaders/shaders.lock" "${_lockFull}\n")
+run_tool(K3b "${CO}" consistency)
+eq("trailing blank lines in the lock are not a row" "${K3b_EXIT}" 0)
+file(WRITE "${CO}/assets/shaders/shaders.lock" "${_lockFull}")
+
+# The placeholder (no rows) is consistent, and a missing pin is not.
+file(WRITE "${CO}/assets/shaders/shaders.lock" "# placeholder: no rows yet\n")
+run_tool(K4 "${CO}" consistency)
+eq("the placeholder lock (no rows) is consistent" "${K4_EXIT}" 0)
+file(WRITE "${CO}/assets/shaders/shaders.lock" "${_lockFull}")
+file(REMOVE "${CO}/assets/shaders/compiler.pin")
+run_tool(K5 "${CO}" consistency)
+eq("no pin file is a usage error" "${K5_EXIT}" 3)
+file(WRITE "${CO}/assets/shaders/compiler.pin" "shaderc v2026.3\n")
+run_tool(K6 "${CO}" consistency)
+eq("a pin file without its sdk line is a usage error" "${K6_EXIT}" 3)
+
+# ---------------------------------------------------------------------------------------------------------------------
+# G. The commands that run a compiler, against a stand-in for glslc
+# ---------------------------------------------------------------------------------------------------------------------
+
+message("== G. verify, build, lock, scratch (a fake glslc)")
+if (NOT FAKE_GLSLC OR NOT EXISTS "${FAKE_GLSLC}")
+    not_run("the compiler legs (verify, build, lock, scratch, plan against git): no -DFAKE_GLSLC given")
+else()
+    make_tree(fk)
+    set(FK "${fk_ROOT}")
+    set(LOG "${WORK}/fake-compiles.log")
+    set(ENV{FAKE_GLSLC_LOG} "${LOG}")
+    set(PINNED "-DSHADER_COMPILER=${FAKE_GLSLC}")
+
+    # The committed blobs are real SPIR-V and the fake writes something else: every job differs.
+    run_tool(V1 "${FK}" verify "${PINNED}")
+    eq("verify against blobs the compiler did not make: every job differs (exit 1)" "${V1_EXIT}" 1)
+    has("... and counts them" "${V1_OUT}" "0 of 18 identical")
+
+    # build -DSHADER_ALL=ON writes every job; verify then finds 18 of 18.
+    run_tool(B1 "${FK}" build "${PINNED}" "-DSHADER_ALL=ON")
+    eq("build with SHADER_ALL=ON (exit)" "${B1_EXIT}" 0)
+    class_list("${B1_OUT}" REWROTE _rewrote)
+    list(LENGTH _rewrote _nRewrote)
+    eq("... rewrites all 18 blobs" "${_nRewrote}" 18)
+    run_tool(V2 "${FK}" verify "${PINNED}")
+    eq("verify after that (exit)" "${V2_EXIT}" 0)
+    has("... says 18 of 18 identical" "${V2_OUT}" "18 of 18 identical")
+
+    # lock: writes the rows from the tree the pinned compiler just made, with the compiler's own version text.
+    run_tool(LK1 "${FK}" lock "${PINNED}")
+    eq("lock with the pinned compiler (exit)" "${LK1_EXIT}" 0)
+    read_text("${FK}/assets/shaders/shaders.lock" _fkLock)
+    has("the lock header carries the compiler's --version text" "${_fkLock}" "# compiler: shaderc v2026.3 v2026.3")
+    has("... and the SDK" "${_fkLock}" "# sdk: 1.4.357.0")
+    string(REGEX MATCHALL "(^|\n)[A-Za-z0-9_.-]+\\.spv\t" _fkRows "${_fkLock}")
+    list(LENGTH _fkRows _nFkRows)
+    eq("... and 18 rows" "${_nFkRows}" 18)
+    run_tool(LK2 "${FK}" status)
+    eq("status after lock is clean" "${LK2_EXIT}" 0)
+    run_tool(LK3 "${FK}" consistency)
+    eq("consistency after lock is clean" "${LK3_EXIT}" 0)
+
+    # An edit to the include, then build: ONLY the seven stale jobs are compiled and rewritten, and the other eleven
+    # keep their bytes and their modification times.
+    foreach (_o IN LISTS TABLE_OUTS)
+        file(SHA256 "${FK}/assets/shaders/${_o}" _before_${_o})
+        file(TIMESTAMP "${FK}/assets/shaders/${_o}" _time_${_o} "%Y-%m-%dT%H:%M:%S")
+    endforeach()
+    append_text("${FK}/assets/shaders/scene_ubo.glsl" "// a change the compiler can see\n")
+    run_tool(B2s "${FK}" status)
+    eq("after the include edit, status lists seven STALE" "${B2s_EXIT}" 1)
+    file(REMOVE "${LOG}")
+    execute_process(COMMAND "${CMAKE_COMMAND}" -E sleep 1.2)
+    run_tool(B2 "${FK}" build "${PINNED}")
+    eq("build (exit)" "${B2_EXIT}" 0)
+    class_list("${B2_OUT}" REWROTE _rewrote)
+    eq("build rewrote exactly the seven stale jobs" "${_rewrote}" "${SEVEN}")
+    file(READ "${LOG}" _compiled)
+    string(REGEX MATCHALL "[A-Za-z0-9_.-]+\\.spv" _compiledList "${_compiled}")
+    list(SORT _compiledList)
+    eq("... and the compiler was run for those seven and no others" "${_compiledList}" "${SEVEN}")
+    set(_kept TRUE)
+    set(_keptDetail "")
+    foreach (_o IN LISTS TABLE_OUTS)
+        list(FIND SEVEN "${_o}" _isStale)
+        file(SHA256 "${FK}/assets/shaders/${_o}" _after)
+        file(TIMESTAMP "${FK}/assets/shaders/${_o}" _timeAfter "%Y-%m-%dT%H:%M:%S")
+        if (_isStale EQUAL -1)
+            if (NOT "${_after}" STREQUAL "${_before_${_o}}" OR NOT "${_timeAfter}" STREQUAL "${_time_${_o}}")
+                set(_kept FALSE)
+                string(APPEND _keptDetail " ${_o}")
+            endif()
+        else()
+            if ("${_after}" STREQUAL "${_before_${_o}}")
+                set(_kept FALSE)
+                string(APPEND _keptDetail " ${_o}(unchanged bytes for a stale job)")
+            endif()
+        endif()
+    endforeach()
+    if (_kept)
+        st_count("the eleven untouched blobs keep their bytes AND their modification time; the seven stale ones changed"
+                 TRUE "")
+    else()
+        st_count("the eleven untouched blobs keep their bytes AND their modification time; the seven stale ones changed"
+                 FALSE "wrong:${_keptDetail}")
+    endif()
+    run_tool(B2t "${FK}" status)
+    eq("build does not touch the lock: the seven are still STALE until it is re-locked" "${B2t_EXIT}" 1)
+    run_tool(LK4 "${FK}" lock "${PINNED}")
+    run_tool(LK5 "${FK}" status)
+    eq("lock again: clean" "${LK5_EXIT}" 0)
+    # A job that is stale and whose bytes do not change (an argument the compiler does not act on, the way a comment-only
+    # edit would be): build compiles it, finds the same bytes and does NOT rewrite the blob, whose time stays what it was.
+    read_text("${FK}/cmake/ShaderJobs.cmake" _fkJobs)
+    string(REPLACE "\"shader.vert|vert.spv|\"" "\"shader.vert|vert.spv|-I.\"" _fkJobsArgs "${_fkJobs}")
+    file(WRITE "${FK}/cmake/ShaderJobs.cmake" "${_fkJobsArgs}")
+    run_tool(N1 "${FK}" status)
+    class_list("${N1_OUT}" STALE _stale)
+    eq("an argument added to a job makes it STALE" "${_stale}" "vert.spv")
+    file(SHA256 "${FK}/assets/shaders/vert.spv" _vertBefore)
+    file(TIMESTAMP "${FK}/assets/shaders/vert.spv" _vertTimeBefore "%Y-%m-%dT%H:%M:%S")
+    execute_process(COMMAND "${CMAKE_COMMAND}" -E sleep 1.2)
+    run_tool(N2 "${FK}" build "${PINNED}")
+    eq("build of a stale job whose bytes do not change (exit)" "${N2_EXIT}" 0)
+    class_list("${N2_OUT}" UNCHANGED _unchanged)
+    eq("... says it compiled to the bytes already there" "${_unchanged}" "vert.spv")
+    class_list("${N2_OUT}" REWROTE _rewrote)
+    eq("... and rewrote nothing" "${_rewrote}" "")
+    file(SHA256 "${FK}/assets/shaders/vert.spv" _vertAfter)
+    file(TIMESTAMP "${FK}/assets/shaders/vert.spv" _vertTimeAfter "%Y-%m-%dT%H:%M:%S")
+    eq("... the blob keeps its bytes" "${_vertAfter}" "${_vertBefore}")
+    eq("... and its modification time" "${_vertTimeAfter}" "${_vertTimeBefore}")
+    run_tool(N3 "${FK}" lock "${PINNED}")
+    run_tool(N4 "${FK}" status)
+    eq("lock records the new input digest: clean" "${N4_EXIT}" 0)
+
+    # Nothing stale: a build does nothing.
+    file(REMOVE "${LOG}")
+    run_tool(B3 "${FK}" build "${PINNED}")
+    eq("build with nothing stale (exit)" "${B3_EXIT}" 0)
+    class_list("${B3_OUT}" REWROTE _rewrote)
+    eq("... rewrites nothing" "${_rewrote}" "")
+    if (EXISTS "${LOG}")
+        st_count("... and does not even run the compiler (log absent)" FALSE "the log exists: the compiler ran")
+    else()
+        st_count("... and does not even run the compiler (log absent)" TRUE "")
+    endif()
+
+    # A compiler that is not the pin: verify, build and lock refuse it, saying so.
+    set(ENV{FAKE_GLSLC_VERSION} "shaderc v2023.8 v2023.8\nspirv-tools v2023.6\nglslang 14\nTarget: SPIR-V 1.0")
+    run_tool(U1 "${FK}" verify "${PINNED}")
+    eq("verify with a compiler that is not the pin is refused (exit 3)" "${U1_EXIT}" 3)
+    has("... with the words 'not the pin'" "${U1_OUT}" "not the pin")
+    run_tool(U2 "${FK}" build "${PINNED}" "-DSHADER_ALL=ON")
+    eq("build with a compiler that is not the pin is refused" "${U2_EXIT}" 3)
+    run_tool(U3 "${FK}" lock "${PINNED}")
+    eq("lock with a compiler that is not the pin is refused" "${U3_EXIT}" 3)
+    run_tool(U4 "${FK}" verify "${PINNED}" "-DSHADER_ANY_COMPILER=ON")
+    eq("verify -DSHADER_ANY_COMPILER=ON (a deliberate look) runs" "${U4_EXIT}" 0)
+    has("... and still says it was not the pin" "${U4_OUT}" "not the pin")
+    run_tool(U5 "${FK}" build "${PINNED}" "-DSHADER_ANY_COMPILER=ON" "-DSHADER_ALL=ON")
+    eq("build is not offered the way out: it still refuses an unpinned compiler" "${U5_EXIT}" 3)
+    run_tool(U6 "${FK}" status)
+    eq("nothing the refused commands did touched the tree: status still clean" "${U6_EXIT}" 0)
+    # A pin the compiler does not equal by a digit: v2026.30 is not v2026.3.
+    set(ENV{FAKE_GLSLC_VERSION} "shaderc v2026.30 v2026.30")
+    run_tool(U7 "${FK}" verify "${PINNED}")
+    eq("v2026.30 is not the pin v2026.3 (a prefix of the string is not the version)" "${U7_EXIT}" 3)
+    # CRLF in the compiler's output, as a Windows capture may have it, still matches.
+    set(ENV{FAKE_GLSLC_VERSION} "shaderc v2026.3 v2026.3\r\nspirv-tools x\r\n")
+    run_tool(U8 "${FK}" verify "${PINNED}")
+    eq("a --version with CRLF line endings still matches the pin" "${U8_EXIT}" 0)
+    unset(ENV{FAKE_GLSLC_VERSION})
+
+    # A compile that fails leaves the blob it was going to replace exactly as it was.
+    file(SHA256 "${FK}/assets/shaders/grid_frag.spv" _gridBefore)
+    append_text("${FK}/assets/shaders/grid.frag" "#error broken\n")
+    run_tool(F1 "${FK}" build "${PINNED}")
+    eq("build with one job that does not compile (exit)" "${F1_EXIT}" 1)
+    has("... names the job" "${F1_OUT}" "grid_frag.spv")
+    file(SHA256 "${FK}/assets/shaders/grid_frag.spv" _gridAfter)
+    eq("... and the old blob is untouched" "${_gridAfter}" "${_gridBefore}")
+    run_tool(F2 "${FK}" verify "${PINNED}")
+    eq("verify with a job that does not compile fails" "${F2_EXIT}" 1)
+    read_text("${REAL_SHADERS}/grid.frag" _gridOriginal)
+    file(WRITE "${FK}/assets/shaders/grid.frag" "${_gridOriginal}")
+
+    # A drifted blob: build repairs it (the pinned compiler is the authority), and says it did.
+    append_text("${FK}/assets/shaders/sky_frag.spv" "drift")
+    run_tool(D1 "${FK}" status)
+    eq("a blob edited by hand is BLOB-DRIFT" "${D1_EXIT}" 2)
+    run_tool(D2 "${FK}" build "${PINNED}")
+    class_list("${D2_OUT}" REWROTE _rewrote)
+    eq("build rewrites a drifted blob from its source" "${_rewrote}" "sky_frag.spv")
+    run_tool(D3 "${FK}" status)
+    eq("... and status is clean again" "${D3_EXIT}" 0)
+
+    # scratch: any compiler, outside the tree.
+    set(ENV{FAKE_GLSLC_VERSION} "shaderc v2023.8 v2023.8")
+    set(SCR "${WORK}/scratch-run")
+    file(REMOVE_RECURSE "${SCR}")
+    foreach (_o IN LISTS TABLE_OUTS)
+        file(SHA256 "${FK}/assets/shaders/${_o}" _tree_${_o})
+    endforeach()
+    run_tool(SC1 "${FK}" scratch "${PINNED}" "-DSHADER_OUT=${SCR}")
+    eq("scratch with a compiler that is not the pin (exit)" "${SC1_EXIT}" 0)
+    file(GLOB _scratchBlobs "${SCR}/assets/shaders/*.spv")
+    list(LENGTH _scratchBlobs _nScratch)
+    eq("... writes 18 blobs into <out>/assets/shaders" "${_nScratch}" 18)
+    exists("... and a banner that says what the folder is" "${SCR}/assets/shaders/SCRATCH-never-commit.txt")
+    exists("... and the other assets are there to run against" "${SCR}/assets/scenes/x.scene")
+    set(_same TRUE)
+    foreach (_o IN LISTS TABLE_OUTS)
+        file(SHA256 "${FK}/assets/shaders/${_o}" _now)
+        if (NOT "${_now}" STREQUAL "${_tree_${_o}}")
+            set(_same FALSE)
+        endif()
+    endforeach()
+    ok("scratch changed no blob in the tree" "${_same}")
+    run_tool(SC2 "${FK}" scratch "${PINNED}" "-DSHADER_OUT=${FK}/assets/shaders/out")
+    eq("scratch refuses an output folder inside the tree's own assets/shaders" "${SC2_EXIT}" 3)
+    # One job only: the other blobs are the tree's committed ones, copied.
+    file(REMOVE_RECURSE "${SCR}")
+    run_tool(SC3 "${FK}" scratch "${PINNED}" "-DSHADER_OUT=${SCR}" "-DSHADER_ONLY=frag.spv")
+    eq("scratch for one job (exit)" "${SC3_EXIT}" 0)
+    file(GLOB _scratchBlobs "${SCR}/assets/shaders/*.spv")
+    list(LENGTH _scratchBlobs _nScratch)
+    eq("... still gives a complete run folder: 18 blobs" "${_nScratch}" 18)
+    run_tool(SC4 "${FK}" scratch "${PINNED}")
+    eq("scratch without an output folder is a usage error" "${SC4_EXIT}" 3)
+    unset(ENV{FAKE_GLSLC_VERSION})
+
+    # plan, against git.
+    find_program(GIT_EXE git)
+    if (NOT GIT_EXE)
+        not_run("plan against a git repository: no git on this machine")
+    else()
+        make_tree(gp)
+        set(GP "${gp_ROOT}")
+        set(ENV{GIT_AUTHOR_NAME} "test")
+        set(ENV{GIT_AUTHOR_EMAIL} "test@example.com")
+        set(ENV{GIT_COMMITTER_NAME} "test")
+        set(ENV{GIT_COMMITTER_EMAIL} "test@example.com")
+        execute_process(COMMAND "${GIT_EXE}" init -q "${GP}" RESULT_VARIABLE _rc)
+        execute_process(COMMAND "${GIT_EXE}" -C "${GP}" add -A RESULT_VARIABLE _rc2 OUTPUT_QUIET ERROR_QUIET)
+        execute_process(COMMAND "${GIT_EXE}" -C "${GP}" commit -q -m base RESULT_VARIABLE _rc3 OUTPUT_QUIET ERROR_QUIET)
+        eq("the plan test's repository was made (git commit exit)" "${_rc3}" 0)
+        append_text("${GP}/assets/shaders/scene_ubo.glsl" "// planned change\n")
+        run_tool(P1 "${GP}" plan "-DSHADER_BASE=HEAD")
+        eq("plan against the base (exit)" "${P1_EXIT}" 0)
+        string(REGEX MATCH "(^|\n)May-change:([^\n]*)" _m "${P1_OUT}")
+        set(_may "${CMAKE_MATCH_2}")
+        string(REGEX MATCHALL "[A-Za-z0-9_.]+\\.spv" _mayList "${_may}")
+        list(SORT _mayList)
+        eq("May-change is the seven jobs whose closure contains scene_ubo.glsl" "${_mayList}" "${SEVEN}")
+        string(REGEX MATCH "(^|\n)Must-not-change:([^\n]*)" _m "${P1_OUT}")
+        string(REGEX MATCHALL "[A-Za-z0-9_.]+\\.spv" _mustList "${CMAKE_MATCH_2}")
+        list(LENGTH _mustList _nMust)
+        eq("Must-not-change is the other eleven" "${_nMust}" 11)
+        string(REPLACE ";" " " _mustText "${_mustList}")
+        has("with no lock yet it says Stale-jobs cannot be told apart from May-change" "${P1_OUT}" "no lock yet")
+        # The handoff it wrote is the handoff it accepts, and a handoff with another list is not.
+        string(REPLACE ";" " " _sevenText "${SEVEN}")
+        write_handoff("${GP}" "2026-11-28-wave-test.md" pending "${_sevenText}" "${_mustText}")
+        run_tool(P2 "${GP}" plan "-DSHADER_BASE=HEAD" "-DSHADER_HANDOFF=${GP}/docs/handoffs/shaders/2026-11-28-wave-test.md")
+        eq("plan --handoff against a handoff with the same May-change list agrees" "${P2_EXIT}" 0)
+        write_handoff("${GP}" "2026-11-28-wave-test.md" pending "vert.spv" "")
+        run_tool(P3 "${GP}" plan "-DSHADER_BASE=HEAD" "-DSHADER_HANDOFF=${GP}/docs/handoffs/shaders/2026-11-28-wave-test.md")
+        eq("plan --handoff against a handoff with a shorter list says the handoff is stale (exit 1)" "${P3_EXIT}" 1)
+        run_tool(P4 "${GP}" plan "-DSHADER_BASE=no-such-ref")
+        eq("plan against a ref that does not exist is a usage error" "${P4_EXIT}" 3)
+        run_tool(P5 "${GP}" plan)
+        eq("plan with no base is a usage error" "${P5_EXIT}" 3)
+        # Line endings in the BASE commit: a repository that kept CRLF there reads as the LF working tree it is checked
+        # out as. (git hands the bytes over as they are; the tool normalises them as it does a file.)
+        make_tree(gq)
+        set(GQ "${gq_ROOT}")
+        file(GLOB _gqText "${GQ}/assets/shaders/*.vert" "${GQ}/assets/shaders/*.frag" "${GQ}/assets/shaders/*.glsl")
+        foreach (_f IN LISTS _gqText)
+            to_crlf("${_f}")
+        endforeach()
+        execute_process(COMMAND "${GIT_EXE}" init -q "${GQ}" RESULT_VARIABLE _rc)
+        execute_process(COMMAND "${GIT_EXE}" -C "${GQ}" -c core.autocrlf=false add -A OUTPUT_QUIET ERROR_QUIET)
+        execute_process(COMMAND "${GIT_EXE}" -C "${GQ}" -c core.autocrlf=false commit -q -m crlf-base
+            RESULT_VARIABLE _rc4 OUTPUT_QUIET ERROR_QUIET)
+        eq("the CRLF repository was made" "${_rc4}" 0)
+        foreach (_f IN LISTS _gqText)
+            read_text("${_f}" _lf)
+            file(WRITE "${_f}" "${_lf}")
+        endforeach()
+        run_tool(P7 "${GQ}" plan "-DSHADER_BASE=HEAD")
+        eq("plan: a base with CRLF line endings against an LF tree (exit)" "${P7_EXIT}" 0)
+        string(REGEX MATCH "(^|\n)May-change:([^\n]*)" _m "${P7_OUT}")
+        string(REGEX MATCHALL "[A-Za-z0-9_.]+\\.spv" _mayList "${CMAKE_MATCH_2}")
+        eq("... nothing may change: line endings are not a change" "${_mayList}" "")
+        string(REGEX MATCH "(^|\n)Must-not-change:([^\n]*)" _m "${P7_OUT}")
+        string(REGEX MATCHALL "[A-Za-z0-9_.]+\\.spv" _mustList "${CMAKE_MATCH_2}")
+        list(LENGTH _mustList _nMust)
+        eq("... and all 18 jobs must not" "${_nMust}" 18)
+
+        # A new job has no base to compare with: it may change.
+        string(REPLACE "\n)" "\n    \"grid.frag|grid_new.spv|-DNEW\"\n)" _planJobs "${_jobsOriginal}")
+        file(WRITE "${GP}/cmake/ShaderJobs.cmake" "${_planJobs}")
+        file(WRITE "${GP}/assets/shaders/grid_new.spv" "x")
+        run_tool(P6 "${GP}" plan "-DSHADER_BASE=HEAD")
+        string(REGEX MATCH "(^|\n)May-change:([^\n]*)" _m "${P6_OUT}")
+        has("a job the base does not have is in May-change" "${CMAKE_MATCH_2}" "grid_new.spv")
+    endif()
+    unset(ENV{FAKE_GLSLC_LOG})
+endif()
+
+# ---------------------------------------------------------------------------------------------------------------------
+
+get_property(_checks GLOBAL PROPERTY ST_CHECKS)
+get_property(_fails GLOBAL PROPERTY ST_FAILS)
+get_property(_notrun GLOBAL PROPERTY ST_NOTRUN)
+if (_notrun)
+    message("test_shaderlock: ${_checks} checks, ${_fails} failures, ${_notrun} group(s) NOT RUN (see above)")
+else()
+    message("test_shaderlock: ${_checks} checks, ${_fails} failures")
+endif()
+if (_fails)
+    message(FATAL_ERROR "test_shaderlock: ${_fails} of ${_checks} checks failed")
+endif()

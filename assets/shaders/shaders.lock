@@ -1,0 +1,5 @@
+# The lock of the committed shader blobs. PLACEHOLDER: a header and no rows means "no lock yet".
+# It is written by `tools/shaders.sh lock` on the owner's PC under the pinned compiler (assets/shaders/compiler.pin) and by
+# nothing else; the first sitting there (docs/planning/2026-11-28-f3-local-handoff.md) replaces it. Never edit it by hand.
+# compiler: none yet
+# sdk: none yet

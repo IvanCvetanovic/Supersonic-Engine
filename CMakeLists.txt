@@ -737,54 +737,49 @@ find_program(GLSL_COMPILER
     HINTS ENV VULKAN_SDK
     PATH_SUFFIXES bin)
 
+# The job table is cmake/ShaderJobs.cmake (SUPERSONIC_SHADER_JOBS, rows 'source|output|arguments'): the one place
+# tools/shaders.sh, tools/check.sh, the pre-push hook and CI read it from too. The compiler's pin
+# (assets/shaders/compiler.pin) and the guard below are cmake/ShaderPin.cmake.
+include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/ShaderJobs.cmake)
+include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/ShaderPin.cmake)
+
 set(SHADER_DIR "${CMAKE_CURRENT_SOURCE_DIR}/assets/shaders")
-set(SHADER_JOBS
-    "shader.vert=vert.spv"
-    "shader.frag=frag.spv"
-    # The scene fragment shader without the lit surface, for the compact scene set (src/renderer/SceneLimits.hpp).
-    "shader.frag=frag_compact.spv=-DSCENE_SPRITES_COMPACT"
-    "world_shape.vert=world_shape_vert.spv"
-    "world_shape.frag=world_shape_frag.spv"
-    "grid.vert=grid_vert.spv"
-    "grid.frag=grid_frag.spv"
-    "sky.vert=sky_vert.spv"
-    "sky.frag=sky_frag.spv"
-    "shadow.vert=shadow_vert.spv"
-    "shadow.frag=shadow_frag.spv"
-    "shadow_cutout.frag=shadow_cutout_frag.spv"
-    "fullscreen.vert=fullscreen_vert.spv"
-    "bloom_bright.frag=bloom_bright.spv"
-    "bloom_blur.frag=bloom_blur.spv"
-    "bloom_composite.frag=bloom_composite.spv"
-    "screen_overlay.vert=screen_overlay_vert.spv"
-    "screen_overlay.frag=screen_overlay_frag.spv"
-)
+
+# Where the Shaders target writes. Into assets/shaders - the source tree, which is a game's submodule - when the compiler
+# is the pinned one (assets/shaders/compiler.pin: the SDK CI installs and the committed blobs reproduce under), and into
+# the build tree when it is any other: "Ubuntu's glslc rewrote every committed blob with different bytes once" is why
+# Penumbra builds with GLSL_COMPILER=OFF, and the engine is the one place that can make that the default. The guard is
+# off until the first sitting on the owner's PC has written the lock's rows (it says so). This option restores the old
+# behaviour for a compiler that is not the pin.
+option(SUPERSONIC_SHADERS_INTO_SOURCE
+    "Let the Shaders target write blobs from a compiler that is NOT the pin (assets/shaders/compiler.pin) into assets/shaders" OFF)
 
 # Headers shared between shaders. Not compiled themselves; every compiled
 # shader depends on all of them, which is coarse and correct - there are two.
 file(GLOB SHADER_INCLUDES CONFIGURE_DEPENDS "${SHADER_DIR}/*.glsl")
 
 if (GLSL_COMPILER)
-    message(STATUS "Shader compiler: ${GLSL_COMPILER}")
+    supersonic_shader_guard("${GLSL_COMPILER}" "${SHADER_DIR}" "${CMAKE_BINARY_DIR}/shader-scratch"
+        "${SUPERSONIC_SHADERS_INTO_SOURCE}" SHADER_OUT_DIR _shaderGuardNote)
+    if (_shaderGuardNote)
+        message(STATUS "${_shaderGuardNote}")
+    else()
+        message(STATUS "Shader compiler: ${GLSL_COMPILER}")
+    endif()
     get_filename_component(_glslName "${GLSL_COMPILER}" NAME_WE)
+    file(MAKE_DIRECTORY "${SHADER_OUT_DIR}")
 
     set(SPIRV_OUTPUTS "")
-    foreach (job ${SHADER_JOBS})
-        string(REPLACE "=" ";" _pair "${job}")
-        list(GET _pair 0 _src)
-        list(GET _pair 1 _out)
-        set(_defines "")
-        list(LENGTH _pair _fields)
-        if (_fields GREATER 2)
-            list(GET _pair 2 _defines)
-        endif()
+    foreach (job ${SUPERSONIC_SHADER_JOBS})
+        supersonic_shader_job_split("${job}" _src _out _argText)
+        separate_arguments(_defines UNIX_COMMAND "${_argText}")
         set(_srcPath "${SHADER_DIR}/${_src}")
-        set(_outPath "${SHADER_DIR}/${_out}")
+        set(_outPath "${SHADER_OUT_DIR}/${_out}")
 
-        if (_glslName STREQUAL "glslc")
-            set(_cmd "${GLSL_COMPILER}" ${_defines} "${_srcPath}" -o "${_outPath}")
-        else()
+        if (_glslName MATCHES "^glslang")
             set(_cmd "${GLSL_COMPILER}" -V ${_defines} "${_srcPath}" -o "${_outPath}")
+        else()
+            set(_cmd "${GLSL_COMPILER}" ${_defines} "${_srcPath}" -o "${_outPath}")
         endif()
 
         add_custom_command(
