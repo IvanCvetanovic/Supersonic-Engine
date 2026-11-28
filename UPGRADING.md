@@ -92,14 +92,14 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
-### S7 fix pass: a hold's events and contacts, a slider that takes a typed 16, one verdict for a stalled replay, pinned checkpoints    28 November 2026
+### S7 fix pass: a hold's events and contacts, a slider that takes a typed 16, one verdict for a stalled replay, pinned checkpoints    3db279d, 7ae6e19    28 November 2026
 Level:      Behaviour (a world hold: the events a script emitted wait for the first tick after it, and a layer reads the contact tracker as Stay and no
             edge; the editor's slider takes a typed value up to 16), Compile (Clang 18 builds the engine again; additive: `EventQueue::BeginTick(registry, held = false)`,
             `ContactTracker::HoldTick()`, `LaunchOptions::ReplayFailure`, `TickPacer::ReplayIsStalled`, `EditorLayer::DrawTimeScaleSlider`), Build
             (`*.scene` is LF in `.gitattributes`; `tools/verify-replay.sh --expect-checkpoints`; `tools/check.sh replay` builds `GameScripts` and pins
             two scenes' checkpoints and runs the hold probe; `tools/verify-replay-stall.sh` has a second control; `tools/verify-hold-probe.sh` is new;
             `replay_stall_host` has an opt-in pause menu and the probe)
-Changed:    Review of S7 found five things a game could notice or a gate could not see, and this is each of them. (1) A world hold skips every
+Changed:    Review of S7 found seven things a game could notice or a gate could not see, and this is each of them. (1) A world hold skips every
             script, but the event queue still began and ended its tick on a held tick: it moved what was pending to what the layers read, ran no
             script, and cleared it. So a script that emitted `boss_dead` and asked for a hold in the same tick (the natural pairing) was heard by a
             layer on the first held tick and by no script, ever, and a layer's own emit during a hold was lost to scripts the same way. A held
@@ -151,7 +151,9 @@ Fallout:    None expected for either game: no hash, replay, golden, picture or r
 Migrator:   none
 Switch:     Do not request a hold; nothing above is reached without one. For the checkpoint pins, run `tools/verify-replay.sh` without
             `--expect-checkpoints` (the pins are a gate and not part of the engine).
-Verified:   cloud only, GCC 13.3, Release with `-Werror`: all 73 ctest entries with a device; `tools/check.sh docs`. Failing first: the tests did not
+Verified:   cloud only, GCC 13.3, Release with `-Werror`: all 73 ctest entries with a device (at the tip, after the last source change); `tools/check.sh docs`;
+            and `tools/check.sh replay`, the whole step, in `build-check/release` (MainScene and TimeStutter pinned and corrupted-checkpoint-caught, the stall
+            script's four steps, the hold probe), exit 0. Failing first: the tests did not
             compile before (`HoldTick`, the two-argument `BeginTick`, `ReplayFailure`, `ReplayIsStalled` and `DrawTimeScaleSlider` did not exist), and with
             each reduced to a stub that does nothing they fail on behaviour: `test_events` 11 of 246 (the listener reads 0 events where 2 were owed),
             `test_contacts` 11 of 96, and the slider with its old flag types 16 and reads 4.000000. Mutations of what the new cases pin, each failing
@@ -161,7 +163,7 @@ Verified:   cloud only, GCC 13.3, Release with `-Werror`: all 73 ctest entries w
             ignores the dial entirely now fails the property test itself (1786 ticks run on stopped frames), which it could not before, and a tick body that
             reads the scale is told apart from the plain loop on at least 15 of 20 seeds. The pinned gate: `tools/verify-replay.sh --expect-checkpoints`
             passes on MainScene and TimeStutter, fails printing both lists on a wrong pin, and fails on an app that runs physics while held (the
-            checkpoints at ticks 60 and 105 become `bc34aa5d4ac703f7 6fc86199d608f1d4`, as the first review found) although that app records and replays
+            checkpoints at ticks 60 and 105 become `bc34aa5d4ac703f7 6fc86199d608f1d4`, as the review found) although that app records and replays
             itself cleanly. `tools/verify-replay-stall.sh` passes all four steps. CLANG 18.1.3 (Release, `-Werror`, every target including `GameScripts`): after
             the capture fix above, all 73 ctest entries pass with the same check counts as GCC (`test_timecontrol` 1011, `test_events` 246, `test_contacts`
             96, `test_launchoptions` 230, `test_scripts` 79, `test_scriptabi` 437, `test_determinism` 194 with its pins), and the Clang-built engine
@@ -170,7 +172,11 @@ Verified:   cloud only, GCC 13.3, Release with `-Werror`: all 73 ctest entries w
             held ticks 47 to 51 and 1 on tick 52, an Enter on tick 47 and Stay on 48 to 51, and no event again after); with the app's event tick not told
             the tick is held it FAILS (tick 47 reads 1 event and tick 52 none: the original defect), and with the tracker not told it FAILS (the Enter is read
             again on ticks 48 to 51, which is the stale edge the review found); at tick 49, where the first held tick reads no edge, it fails with
-            NOTHING TO CHECK rather than pass vacuously. ThreadSanitizer: not run, and not applicable: neither S7 nor this
+            NOTHING TO CHECK rather than pass vacuously. ASan, UBSan and LSan (the existing `build-check/asan`, RelWithDebInfo, `-D_GLIBCXX_ASSERTIONS`) over the 15 suites this pass touches or builds on
+            (`test_timecontrol`, `test_events`, `test_contacts`, `test_launchoptions`, `test_scripts`, `test_scriptabi`, `test_determinism`, `test_hotreload`,
+            `test_replay`, `test_hierarchy`, `test_layerstack`, `test_input`, `test_serialize`, `test_undo`, `test_lookup`): each exits 0 with the
+            Release run's counts and nothing from a sanitizer; `tools/check.sh asan` itself was not run and the engine and the host were not built under one.
+            ThreadSanitizer: not run, and not applicable: neither S7 nor this
             pass adds a thread, an atomic or a lock (the diff from f2b8144 has no such token), and the suites that use threads are untouched. Not run: MSVC, a
             second CPU, a person at the editor or at the host's pause menu, the PowerShell twin's new parameter, both games' suites (the handoff).
 

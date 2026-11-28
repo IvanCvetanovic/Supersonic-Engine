@@ -26,7 +26,9 @@
 #      tick 40, and stop at the threshold rather than run out the whole frame budget.
 #
 # The guard's other two conditions - nobody watching (--frames given) and the threshold itself - are held by
-# test_timecontrol on TickPacer::ReplayIsStalled, the one function SupersonicApp asks; and main() and the host
+# test_timecontrol on TickPacer::ReplayIsStalled, the one function SupersonicApp asks; what NO check holds is the
+# expression the app passes for "nobody watching" (`m_options.maxFrames > 0`), because a watched replay would have to
+# run 600 stalled frames and be seen not to fail, minutes of lavapipe for one comparison. main() and the host
 # share LaunchOptions::ReplayFailure for the verdict, which test_launchoptions holds and which tools/verify-replay.sh
 # runs through main() for the diverged half of it.
 #
@@ -43,7 +45,7 @@ HOST=""
 SCENE="assets/scenes/MainScene.scene"
 STALL_AT=40
 
-usage() { sed -n '3,42p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '3,46p' "$0" | sed 's/^# \{0,1\}//'; }
 
 while [ "$#" -gt 0 ]; do
     case "$1" in
