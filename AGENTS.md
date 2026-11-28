@@ -113,7 +113,7 @@ subproject build would define twice.
 ctest --test-dir build -C Debug --output-on-failure
 ```
 
-Sixty-six suites. Rather than repeat the list here - the copy that used to
+Sixty-seven suites. Rather than repeat the list here - the copy that used to
 live in this file had fallen thirteen entries behind - see the table in
 [README.md](README.md#testing), or read it from the build, which is where CI
 gets it:
@@ -124,6 +124,10 @@ gets it:
 grep -cE '^add_engine_test\([a-z0-9_]+\)$' tests/CMakeLists.txt
 ```
 
+Two of them need a Vulkan device and are labelled `device` (`ctest -L device`): `test_device`, the
+renderer's device-facing code, and `test_gpupass`, the first suite that looks at pixels the engine's
+passes produced and holds them against a CPU oracle within a stated tolerance, never a recorded picture.
+Both are Skipped (exit 77) where there is no device; `SUPERSONIC_REQUIRE_DEVICE=1` makes that a failure.
 They cover the maths conventions, transform parenting and play/stop snapshots,
 frustum and cascade fitting, viewport picking, mesh generation and OBJ parsing,
 glTF import and skinning, animation blending, scene and prefab persistence,
@@ -383,17 +387,20 @@ builds a second Release tree (`build-check/validation`, only the engine and the
 suites labelled `device`) with `-DSUPERSONIC_ENABLE_VALIDATION=ON` and runs, under
 `xvfb-run` when there is no display:
 
-1. `ctest -L device` three times with `SUPERSONIC_REQUIRE_DEVICE=1
+1. `ctest -L device` four times with `SUPERSONIC_REQUIRE_DEVICE=1
    SUPERSONIC_REQUIRE_VALIDATION=1`: the plain device, then
    `SUPERSONIC_TEST_VULKAN_1_0=1` (an instance made for Vulkan 1.0, as
-   `--vulkan-1-0` makes it) and `SUPERSONIC_TEST_COMPACT_SCENE=1` (the device
-   chooses the compact scene set, as `--compact-scene` does). Each setting is
+   `--vulkan-1-0` makes it), `SUPERSONIC_TEST_COMPACT_SCENE=1` (the device
+   chooses the compact scene set, as `--compact-scene` does) and
+   `VK_LAYER_VALIDATE_SYNC=1` (synchronization validation: hazards between passes,
+   which the plain layers do not see). Each setting is
    asserted to have taken effect, and `SUPERSONIC_REQUIRE_VALIDATION` makes a suite
    FAIL unless the layers loaded (`tests/DeviceFixture.hpp`). Every device suite
    answers to all four variables, and prints `validation: active, N error(s)
    reported` or `validation: not active (this check is vacuous)` at its end.
 2. `tools/verify-frames.sh --require-validation` against the validation tree's
-   engine, plain and with `--engine-arg --compact-scene`: it fails unless every run
+   engine, plain, with `--engine-arg --compact-scene` and with synchronization
+   validation: it fails unless every run
    printed `[Engine] Clean exit with validation active.`, the line `src/main.cpp`
    prints only when the layers loaded. `--engine-arg` is repeatable and passes one
    argument to every engine run.
@@ -407,8 +414,8 @@ suites labelled `device`) with `-DSUPERSONIC_ENABLE_VALIDATION=ON` and runs, und
 It never skips. With nowhere to open a window, or with `VK_LAYER_KHRONOS_validation`
 not installed, it says `NOT CHECKED` and fails: this step exists to make a claim, and
 a run that could not make it must not read like one that did. Set
-`VK_LAYER_VALIDATE_SYNC=1` for synchronization validation as well; every run inherits
-it. Each card that adds a device suite or a rendered check adds one invocation to this
+`VK_LAYER_VALIDATE_SYNC=1` before the step to run all of it under synchronization
+validation; every run inherits it. Each card that adds a device suite or a rendered check adds one invocation to this
 step, and it is in `all`; the pre-push hook does not run it (it needs the second tree),
 so run it before pushing a change to the renderer.
 

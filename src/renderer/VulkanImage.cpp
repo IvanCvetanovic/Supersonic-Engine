@@ -70,6 +70,7 @@ VulkanImage::VulkanImage(
     if (m_mipLevels > 1) {
         usage |= vk::ImageUsageFlagBits::eTransferSrc | vk::ImageUsageFlagBits::eTransferDst;
     }
+    m_usage = usage;
     imageInfo.usage = static_cast<VkImageUsageFlags>(usage);
     imageInfo.samples = static_cast<VkSampleCountFlagBits>(m_samples);
     imageInfo.sharingMode = VK_SHARING_MODE_EXCLUSIVE;

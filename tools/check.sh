@@ -485,8 +485,8 @@ check_validation() {
     # Debug only. Only the engine and the suites the step runs (ctest -L device) are built,
     # not every suite: the step has no use for the other sixty, and this is a second tree.
     # Configured first so the suites to build can be read from ctest. Set
-    # VK_LAYER_VALIDATE_SYNC=1 in the environment for synchronization validation as well:
-    # every run below inherits it.
+    # VK_LAYER_VALIDATE_SYNC=1 in the environment for synchronization validation in EVERY run
+    # below (one of each kind runs with it regardless).
     local tree="$BUILD_ROOT/validation"
     cmake -S . -B "$tree" ${GENERATOR_ARGS[@]+"${GENERATOR_ARGS[@]}"} \
         -DCMAKE_BUILD_TYPE=Release -DSUPERSONIC_WERROR=ON -DSUPERSONIC_ENABLE_VALIDATION=ON
@@ -506,12 +506,21 @@ check_validation() {
             ${runner[@]+"${runner[@]}"} ctest --test-dir "$tree" -L device --no-tests=error --output-on-failure
     done
 
+    # And once with SYNCHRONIZATION validation on, which catches the hazards between passes (a pass reading what the
+    # last one wrote without a dependency that says so) that the plain layers do not: the first rendered check that ran
+    # under it found one, in the screen overlay's pass. VK_LAYER_VALIDATE_SYNC is the layer's own switch.
+    echo "-- ctest -L device with VK_LAYER_VALIDATE_SYNC=1, validation required"
+    env VK_LAYER_VALIDATE_SYNC=1 SUPERSONIC_REQUIRE_DEVICE=1 SUPERSONIC_REQUIRE_VALIDATION=1 \
+        ${runner[@]+"${runner[@]}"} ctest --test-dir "$tree" -L device --no-tests=error --output-on-failure
+
     # 3. A rendered scene, twice and then a later frame, and the engine must say it exited
     # clean WITH validation active: --require-validation reads that line out of every run.
     echo "-- tools/verify-frames.sh --require-validation"
     bash tools/verify-frames.sh --require-validation --exe "$tree/SupersonicEngine"
     echo "-- tools/verify-frames.sh --require-validation --engine-arg --compact-scene"
     bash tools/verify-frames.sh --require-validation --engine-arg --compact-scene --exe "$tree/SupersonicEngine"
+    echo "-- tools/verify-frames.sh --require-validation, with VK_LAYER_VALIDATE_SYNC=1"
+    VK_LAYER_VALIDATE_SYNC=1 bash tools/verify-frames.sh --require-validation --exe "$tree/SupersonicEngine"
 
     # 4. The controls. Everything above passes on a tree whose layers are off if the
     # requirement is not read, so the same things are run against such a tree and must

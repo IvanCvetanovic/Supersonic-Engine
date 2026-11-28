@@ -9,7 +9,7 @@ Data-oriented ECS core · physically based renderer · dockable editor · hot-re
 [![C++20](https://img.shields.io/badge/C%2B%2B-20-14171C?style=flat-square&labelColor=14171C&color=FF7A3D)](#requirements)
 [![Vulkan 1.2](https://img.shields.io/badge/Vulkan-1.2-14171C?style=flat-square&labelColor=14171C&color=FF7A3D)](#renderer)
 [![CMake 3.20+](https://img.shields.io/badge/CMake-3.20%2B-14171C?style=flat-square&labelColor=14171C&color=35D6E8)](#build)
-[![Tests](https://img.shields.io/badge/tests-66%20suites-14171C?style=flat-square&labelColor=14171C&color=35D6E8)](#testing)
+[![Tests](https://img.shields.io/badge/tests-67%20suites-14171C?style=flat-square&labelColor=14171C&color=35D6E8)](#testing)
 [![Warnings](https://img.shields.io/badge/%2FW4-zero%20warnings-14171C?style=flat-square&labelColor=14171C&color=6B7A85)](#code-standards)
 [![License: MIT](https://img.shields.io/badge/license-MIT-14171C?style=flat-square&labelColor=14171C&color=FF7A3D)](LICENSE)
 [![Free to use](https://img.shields.io/badge/price-free-14171C?style=flat-square&labelColor=14171C&color=FF7A3D)](#license)
@@ -554,15 +554,18 @@ units that exist only to compile VMA, tinygltf, stb_vorbis and stb_image.
 ctest --test-dir build -C Release --output-on-failure
 ```
 
-Sixty-six suites, each a plain executable with no test framework behind it —
+Sixty-seven suites, each a plain executable with no test framework behind it —
 pulling one in for pure-logic checks would cost more than it returns.
 
-One of them, `test_device`, runs the renderer's own code against a real Vulkan device: it
-needs one, and somewhere to open a (hidden) window. Without either it prints
-`SKIPPED: test_device needs a Vulkan device ...` and exits 77, which ctest lists as
+Two of them, `test_device` and `test_gpupass`, run the renderer's own code against a real Vulkan
+device: they need one, and somewhere to open a (hidden) window. Without either they print
+`SKIPPED: test_device needs a Vulkan device ...` and exit 77, which ctest lists as
 **Skipped** - not as a pass. A GPU is enough; so is Mesa's lavapipe in software
-(`xvfb-run -a ctest --test-dir build -R test_device`, with `mesa-vulkan-drivers` installed).
-`ctest -L device` picks it out and `ctest -LE device` leaves it. Where a device is
+(`xvfb-run -a ctest --test-dir build -R 'test_device|test_gpupass'`, with `mesa-vulkan-drivers` installed).
+`ctest -L device` picks them out and `ctest -LE device` leaves them. `test_device` checks the
+device-facing code (uploads, registries, the pipeline cache); `test_gpupass` is the one that looks at
+pixels the engine's passes produced, against a CPU oracle and never a recorded picture
+([ARCHITECTURE.md](ARCHITECTURE.md), "Testing the GPU passes"). Where a device is
 expected, `SUPERSONIC_REQUIRE_DEVICE=1` turns a missing one into a failure instead of a
 skip (`tools/check.sh device` and CI's lavapipe job set it). Only the machine's own
 absence is ever a skip - no display, no Vulkan loader or driver, no GPU the engine
@@ -674,6 +677,7 @@ verified by a screenshot of geometry it never touched.
 | `test_log` | The engine log: bounded with a count of what it dropped (oldest first), a file sink that is flushed per line, and four threads logging at once losing nothing that was kept |
 | `test_platform` | What a desktop window answers about a screen it does not have: zero safe-area insets, every frame |
 | `test_worldshapes` | The world-space shape buffer's tessellation and accumulation; the pixels need a device and are not covered here |
+| `test_gpupass` | What the engine's own passes put in an image, read back through `tests/GpuHarness.hpp` and `tests/FrameHarness.hpp` and held against a CPU oracle within a stated tolerance, never against a recorded picture (Skipped, exit 77, without a device): the image-diff helper telling equal images, a one-byte change and a larger step apart; half floats decoded exactly; an R8 image reading back what it was cleared to; a depth-only pass through the shadow shaders into D32 against the analytic perspective depth within 1e-5, in both draw orders; the HDR scene image reading 3.0 where 3.0 was drawn, at one sample and at four, and having no transfer-src usage until `VulkanOffscreen::SetSceneReadable` asks (at both places the image is made); the picture the right way up; the screen overlay at alpha 0.47 over mid grey and near black landing at the display-space blend within 1/255; the 2D light shader against `Light2D::Contribution` and `SpecularContribution` at nine points, over a flat and a tilted normal map, a highlight, a range that leaves some points beyond it and a layer the lamp does not share, with a 30% dimmer oracle shown to be seen; a code-built `Light2DShadowsComponent` and `Light2DShadowMask` against `Light2D::ShadowKeep` for a sprite that takes shadows and one that does not; `ScreenCapture::ReadRgba` against `WritePng` (the alpha forced to 255 there and left alone here); and the validation layers' error count, which says when it is vacuous |
 | `test_device` | The renderer's device-facing code on a real Vulkan device (a GPU, or lavapipe under Xvfb; Skipped, exit 77, without one): texture uploads read back from the GPU, the mip chain, a replace that must keep its size and slot, a mesh replace that keeps its id, a host-visible mesh (`MeshResidency::HostVisible`) uploaded and replaced without one queue drain, into fresh buffers whose mapping holds the bytes, with the old ones queued for the deferred destroy (and the default path's four drains as the negative control), the pipeline cache saved and reloaded, the deferred-destroy queue freeing in order, and the screen overlay's pipeline built with the full scene set and with the compact one on this device, each answering the choice it was asked. Run three ways by `tools/check.sh validation` (the default, an instance made for Vulkan 1.0, the compact scene set), each asserted to have taken effect, with the check that the settings' own test can tell one that did not |
 
 Every suite is a regression test for a bug that actually happened. The header

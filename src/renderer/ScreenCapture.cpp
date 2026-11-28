@@ -10,9 +10,8 @@
 
 namespace Supersonic::ScreenCapture {
 
-bool WritePng(VulkanDevice& device, vk::CommandPool commandPool, vk::Image image,
-              uint32_t width, uint32_t height, const std::string& path,
-              std::string& outError) {
+bool ReadRgba(VulkanDevice& device, vk::CommandPool commandPool, vk::Image image,
+              uint32_t width, uint32_t height, std::vector<uint8_t>& out, std::string& outError) {
     if (!image) {
         outError = "no image to capture (has a frame been rendered yet?)";
         return false;
@@ -107,11 +106,19 @@ bool WritePng(VulkanDevice& device, vk::CommandPool commandPool, vk::Image image
     }
 
     // The image is R8G8B8A8Unorm and already sRGB-encoded by the composite, so
-    // the bytes go to the PNG verbatim. Re-encoding here would be the second
+    // the bytes are returned verbatim. Re-encoding here would be the second
     // encode this whole colour pipeline is arranged to avoid.
-    std::vector<uint8_t> pixels(static_cast<size_t>(byteCount));
-    std::memcpy(pixels.data(), mapped, pixels.size());
+    out.resize(static_cast<size_t>(byteCount));
+    std::memcpy(out.data(), mapped, out.size());
     staging.Unmap();
+    return true;
+}
+
+bool WritePng(VulkanDevice& device, vk::CommandPool commandPool, vk::Image image,
+              uint32_t width, uint32_t height, const std::string& path,
+              std::string& outError) {
+    std::vector<uint8_t> pixels;
+    if (!ReadRgba(device, commandPool, image, width, height, pixels, outError)) return false;
 
     // Fully opaque. The composite writes alpha 1.0, but a surprise here would
     // produce a PNG that looks empty in some viewers and fine in others.

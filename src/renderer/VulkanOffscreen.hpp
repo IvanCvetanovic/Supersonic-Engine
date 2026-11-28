@@ -67,6 +67,29 @@ public:
     // The composited image, for --screenshot. Null before the first resize.
     vk::Image GetPresentedImage() const;
 
+    // Whether the HDR scene image can be COPIED FROM (eTransferSrc), so a test can read the radiance the scene
+    // pass wrote before the tone map: a value above 1.0 is only visible there, the picture --screenshot reads
+    // being the tone map's 8-bit output. Off by default, and nothing in the engine turns it on: an extra usage
+    // flag on a colour attachment may change a tiler's choice of compression, which is unverified and which the
+    // phones' images must not risk, so they keep exactly the usage they always had.
+    //
+    // The usage is chosen when the image is made, and the constructor has made it by the time a caller can ask,
+    // so a change of the setting REBUILDS the target (as ApplyPendingResize does, with the same contract: not
+    // while a command buffer that names it is being recorded - the top of a frame, or before the first). A
+    // setting that does not change does nothing. The render pass is not rebuilt, so every pipeline drawing into
+    // it stays valid; the framebuffer, the images and the bloom chain are new, as is GetTextureID().
+    void SetSceneReadable(bool readable);
+    bool SceneReadable() const { return m_sceneReadable; }
+
+    // The HDR scene image: the single-sample resolve target when the target is multisampled, else the colour
+    // image itself (the multisampled colour image is never readable and is not offered). After a frame it is in
+    // eShaderReadOnlyOptimal. Null before the target has been built.
+    vk::Image GetSceneImage() const;
+
+    // What GetSceneImage() was created with, which is the answer to "is it readable" that a handle cannot give.
+    // Empty when there is no scene image.
+    vk::ImageUsageFlags GetSceneImageUsage() const;
+
 private:
     void createRenderPass();
     void createResources();
@@ -75,11 +98,16 @@ private:
     void createBloom();
     void cleanup();
 
+    // Everything but the render pass, made again at the current size and settings: what a resize and a change of
+    // SetSceneReadable both do, after the device has gone idle.
+    void rebuildTarget();
+
     VulkanDevice& m_deviceRef;
     uint32_t m_width{1280};
     uint32_t m_height{720};
     uint32_t m_pendingWidth{0};
     uint32_t m_pendingHeight{0};
+    bool m_sceneReadable{false};
 
     vk::RenderPass m_renderPass{nullptr};
 

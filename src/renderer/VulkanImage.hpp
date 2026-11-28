@@ -96,6 +96,10 @@ public:
     vk::Sampler GetSampler(vk::SamplerAddressMode addressMode);
 
     uint32_t GetMipLevels() const { return m_mipLevels; }
+
+    // The usage the image was CREATED with (what the constructor was given, plus the transfer pair a mip chain adds).
+    // For a test that has to say what an image can be used for, which a handle cannot.
+    vk::ImageUsageFlags GetUsage() const { return m_usage; }
     uint32_t GetWidth() const { return m_width; }
     uint32_t GetHeight() const { return m_height; }
 
@@ -220,6 +224,7 @@ private:
     uint32_t m_width{0};
     uint32_t m_height{0};
     vk::Format m_format{vk::Format::eR8G8B8A8Srgb};
+    vk::ImageUsageFlags m_usage{};
 };
 
 } // namespace Supersonic

@@ -91,6 +91,22 @@ vk::RenderPass makeSamplablePass(vk::Device device, vk::Format format, bool load
     dependencies[0].dstStageMask = vk::PipelineStageFlagBits::eColorAttachmentOutput;
     dependencies[0].dstAccessMask = vk::AccessFlagBits::eColorAttachmentWrite;
 
+    // READ_AFTER_WRITE, for a pass that LOADS what is there (the screen overlay): the composite wrote the image it
+    // draws over, and the load is a colour-attachment READ at the attachment-output stage, as the layout transition
+    // into the attachment layout is. The composite's own dependency (below) makes its write visible to a
+    // fragment-shader read and nothing else, and the one above names only a shader read as its source, so the load
+    // read the composite's write with no dependency covering it: synchronization validation reports
+    // SYNC-HAZARD-READ-AFTER-WRITE at vkCmdBeginRenderPass on every frame that draws an overlay quad (found by
+    // test_gpupass, the first thing to run the overlay under it; a driver that orders the two by sharing a stage
+    // and a cache would not show it, and one that does not is entitled to). Named here, for the one pass that needs
+    // it, so that every other pass keeps the dependencies it has - which is also why the overlay has a framebuffer of
+    // its own: dependencies are part of render pass compatibility.
+    if (load) {
+        dependencies[0].srcStageMask |= vk::PipelineStageFlagBits::eColorAttachmentOutput;
+        dependencies[0].srcAccessMask |= vk::AccessFlagBits::eColorAttachmentWrite;
+        dependencies[0].dstAccessMask |= vk::AccessFlagBits::eColorAttachmentRead;
+    }
+
     // READ_AFTER_WRITE: make this pass's output visible to the next one's read.
     dependencies[1].srcSubpass = 0;
     dependencies[1].dstSubpass = VK_SUBPASS_EXTERNAL;
@@ -157,7 +173,7 @@ BloomPass::~BloomPass() {
     if (m_descriptorPool) device.destroyDescriptorPool(m_descriptorPool);
 
     for (vk::Framebuffer framebuffer :
-         {m_brightFramebuffer, m_blurFramebuffer, m_outputFramebuffer}) {
+         {m_brightFramebuffer, m_blurFramebuffer, m_outputFramebuffer, m_overlayFramebuffer}) {
         if (framebuffer) device.destroyFramebuffer(framebuffer);
     }
 
@@ -221,6 +237,7 @@ void BloomPass::createFramebuffers() {
     m_brightFramebuffer = make(m_hdrPass, m_brightImage->GetImageView(), m_halfWidth, m_halfHeight);
     m_blurFramebuffer = make(m_hdrPass, m_blurImage->GetImageView(), m_halfWidth, m_halfHeight);
     m_outputFramebuffer = make(m_outputPass, m_outputImage->GetImageView(), m_width, m_height);
+    m_overlayFramebuffer = make(m_overlayPass, m_outputImage->GetImageView(), m_width, m_height);
 }
 
 void BloomPass::createDescriptors(vk::ImageView sceneView, vk::Sampler sceneSampler) {
@@ -444,10 +461,11 @@ void BloomPass::RecordOverlay(vk::CommandBuffer cmd,
                               const std::function<void(vk::CommandBuffer)>& draw) const {
     vk::RenderPassBeginInfo begin{};
     begin.renderPass = m_overlayPass;
-    // The composite's own framebuffer: a framebuffer serves any render pass
-    // compatible with the one it was made for, and a load op is not part of
-    // compatibility.
-    begin.framebuffer = m_outputFramebuffer;
+    // The overlay's own framebuffer, on the composite's image. It used to be the composite's framebuffer, on the
+    // grounds that a framebuffer serves any render pass compatible with the one it was made for and a load op is
+    // not part of compatibility; the dependencies are, and this pass names more of them than the composite's does
+    // (makeSamplablePass).
+    begin.framebuffer = m_overlayFramebuffer;
     begin.renderArea.offset = vk::Offset2D{0, 0};
     begin.renderArea.extent = vk::Extent2D{m_width, m_height};
     begin.clearValueCount = 0;

@@ -150,6 +150,18 @@ set_tests_properties(test_device PROPERTIES
     SKIP_REGULAR_EXPRESSION "SKIPPED: test_device needs a Vulkan device"
     LABELS device)
 
+# What the engine's own passes put in an image, read back and held against a CPU oracle (tests/GpuHarness.hpp, tests/FrameHarness.hpp):
+# a depth pass of the test's own against an analytic depth, an HDR value above 1.0 in the scene target at one and four samples,
+# the screen overlay's display-space blend, the 2D light shader against its CPU twin and against ShadowKeep, ScreenCapture::ReadRgba
+# against WritePng. Never against a recorded value: pictures differ between GPUs. Same device rules as test_device above, and the
+# repository root as its working directory: the shaders it builds pipelines from resolve against it.
+add_engine_test(test_gpupass)
+set_tests_properties(test_gpupass PROPERTIES
+    WORKING_DIRECTORY "${SUPERSONIC_SRC}"
+    SKIP_RETURN_CODE 77
+    SKIP_REGULAR_EXPRESSION "SKIPPED: test_gpupass needs a Vulkan device"
+    LABELS device)
+
 # A host test of the Android report's wording, which is Java. Not an add_engine_test: it has no .cpp, links nothing and
 # compiles nothing in this build. ReportText.java has no android import, so tests/java/run_java_test.cmake compiles it
 # and tests/java/ReportTextTest.java with a JDK's javac and runs them with java.
