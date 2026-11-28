@@ -9,18 +9,18 @@
       "llvmpipe (LLVM 20.1.2, 256 bits), Vulkan 1.4.318, vendor 0x10005, device 0x0, driver 0x6402008"
     ]
   },
-  "engineCommit": "9c144d2634fb",
+  "engineCommit": "bb94fbe67c7b",
   "build": "Release",
   "validation": true,
   "fixtures": {
     "AllPasses": {
-      "md5": "d1901bbfb8e0bec86cab25e3a08a25f8",
+      "md5": "555f2ff1c8e4e4999700f363999c694d",
       "frames": 40,
       "window": "1280x720",
       "size": [1280, 720]
     },
     "MainScene": {
-      "md5": "5ed6f14682fe3dcaf9e9779ee3467aca",
+      "md5": "cc71cc3b19bd7d72458e955d9d79f2ff",
       "frames": 120,
       "window": "1280x720",
       "size": [1280, 720]
