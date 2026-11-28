@@ -33,6 +33,7 @@
 #include "core/MaterialLibrary.hpp"
 #include "core/LaunchOptions.hpp"
 #include "core/SceneManager.hpp"
+#include "core/TickPacer.hpp"
 
 namespace Supersonic {
 
@@ -249,8 +250,10 @@ private:
     bool m_running{false};
 
     // Physics runs on a fixed step fed by this accumulator, so a stalled frame
-    // cannot integrate a two-second delta in one go.
-    float m_physicsAccumulator{0.0f};
+    // cannot integrate a two-second delta in one go. The accumulator, the tick cap and the
+    // write-off of what the cap refuses live in TickPacer, so a suite can run the very
+    // arithmetic the loop runs.
+    TickPacer m_pacer;
 
     // Reused between frames so the fixed-step loop does not allocate per step.
     std::vector<PhysicsSystem::Contact> m_stepContacts;

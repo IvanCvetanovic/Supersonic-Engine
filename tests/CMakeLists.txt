@@ -69,6 +69,10 @@ add_engine_test(test_resourcesync)
 add_engine_test(test_layerstack)
 add_engine_test(test_determinism)
 add_engine_test(test_replay)
+# Time control (core/TimeControl.hpp, core/TickPacer.hpp): the accumulator behind the app's tick loop, held bit for bit
+# against the old loop, and the dial that paces it - scale, pause, hit-stop, the world hold - with the three rules that
+# keep a pacing request from ever changing what a tick does.
+add_engine_test(test_timecontrol)
 # Stable entity ids: the opt-in allocator, the scene file's Id and NextEntityId, the loader's
 # minting rule, and a spawn that reserves its id (core/EntityIds.hpp).
 add_engine_test(test_entityids)

@@ -92,6 +92,33 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### TickPacer: the tick loop's accumulator is a class (S7, step 1)    S7-HASH-1    28 November 2026
+Level:      Compile (additive: a new header and class; nothing existing changes)
+Changed:    The accumulator behind `SupersonicApp::Run`'s tick loop - the float, its feed, the five-tick cap, the write-off of what the
+            cap refuses and alpha - moved into `core/TickPacer.hpp` (`BeginFrame`, `NextTick`, `EndTick`, `EndFrame`, `Reset`). It does
+            exactly what the inline loop did: `tests/test_timecontrol.cpp` keeps the old loop verbatim as an oracle and holds the class to
+            it over 10,000 frames of ugly deltas (the 0.10 s clamp applied upstream as the app does, the cap reached on more than a
+            hundred frames, the tick rate changing along the way) on the tick count, the bits of the dropped time and the bits of alpha.
+            No tick sequence, `StateHash` value, replay or picture moves. `SupersonicApp`'s private `m_physicsAccumulator` and the
+            file-local `kMaxPhysicsStepsPerFrame` are gone; neither was reachable from a game.
+Affects:    Penumbra (pin 1a05128) and Magic Portals (pin 1fc77be): no use of the new class, and nothing they do is changed (searched
+            `game/`, `tests/` and `CMakeLists.txt` of both clones as they stand, HEADs d4725ea and a010145: `TickPacer`,
+            `kMaxPhysicsStepsPerFrame`, `m_physicsAccumulator`: 0 files). Magic Portals copies the loop in its own suite -
+            `tests/test_mp_routes.cpp:657-690`, `PlayDisplayed`: the 0.10 s clamp, the 5-tick cap, the accumulator zeroed on a drop, and an
+            extra `!driver.Finished()` condition - and that copy stays faithful for as long as the oracle passes, because the defaults
+            are bit-identical. Penumbra drives no loop of its own (its pause is a layer flag and its engine ticks keep running).
+To do:      Nothing. To adopt later: a game that carries a hand-copied loop in a suite can drive `TickPacer` instead and stop maintaining
+            the copy (Magic Portals' `PlayDisplayed`; its `!driver.Finished()` condition is a `break` before `EndTick`, which the pacer
+            does not charge for).
+Fallout:    None expected for either game: no hash, replay, golden, picture or route moves. Engine suites: `test_determinism`'s five
+            `TickPump` tests now run over a test-local adapter on the real class with their assertions unchanged, and pass; the new
+            suite `test_timecontrol` holds the oracle.
+Migrator:   none
+Switch:     none
+Verified:   cloud only, GCC 13.3, Release with `-Werror`: `test_timecontrol` and `test_determinism` pass; four mutations of the pacer
+            (`>` for `>=`, a cap of 6, the drop not emptying the accumulator, the drop not counted) each fail the oracle and the
+            adapter tests. The game suites were not run.
+
 ### Names, groups, lookup and signals for scripts (S6), in one place: what a game does and what moves    95c34cf, fix pass 0c351aa    28 November 2026
 Level:      Compile (additive), Data (additive), Behaviour, Build (the three entries below, and this summary)
 Changed:    An entity can be found by name or by group, put in a group, and a part of a game can signal another, from native code and

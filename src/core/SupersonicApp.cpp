@@ -79,8 +79,6 @@ constexpr float kFixedPhysicsStep = 1.0f / 60.0f;
 // scene that says nothing behaves exactly as it did before any of this.
 constexpr float kDefaultGameTick = 1.0f / 60.0f;
 
-constexpr int kMaxPhysicsStepsPerFrame = 5;
-
 // The script plugin lives next to the executable, so this works both from a
 // build tree and from a packaged folder.
 std::string scriptPluginPath() {
@@ -825,7 +823,7 @@ void SupersonicApp::applyPendingSceneLoad() {
     // machine could not keep up", which a game can read and act on; a scene
     // change is not that, and folding it in would make every level transition
     // look like a performance problem.
-    m_physicsAccumulator = 0.0f;
+    m_pacer.Reset();
 }
 
 void SupersonicApp::PushLayer(std::unique_ptr<EngineLayer> layer) {
@@ -1981,15 +1979,14 @@ void SupersonicApp::Run() {
 
             clock.droppedSeconds += clampedAway;
 
-            m_physicsAccumulator += deltaTime;
-            int steps = 0;
+            m_pacer.BeginFrame(deltaTime, gameTick);
 
             // What the whole frame touched, for the editor's contact count.
             // Separate from the per-tick list below, because the two want
             // opposite things and used to be one vector serving both badly.
             m_frameContacts.clear();
 
-            while (m_physicsAccumulator >= gameTick && steps < kMaxPhysicsStepsPerFrame) {
+            while (m_pacer.NextTick()) {
                 // THIS TICK'S CONTACTS, cleared per tick rather than per frame.
                 //
                 // The clear used to sit outside this loop while the tracker
@@ -2138,8 +2135,7 @@ void SupersonicApp::Run() {
                 // watching the replay.
                 Input::EndReplayedTick();
 
-                m_physicsAccumulator -= gameTick;
-                ++steps;
+                m_pacer.EndTick();
 
                 // A TICK ASKED FOR A DIFFERENT SCENE, so stop ticking this one.
                 //
@@ -2159,26 +2155,13 @@ void SupersonicApp::Run() {
                 if (m_sceneManager.HasPending()) break;
             }
 
-            // What the loop could not run, DROPPED AND COUNTED rather than
-            // dropped in silence.
-            //
-            // There is no third option: catching up under sustained load never
-            // catches up, and this is the guard against that. What was wrong
-            // before was not the drop but that nothing recorded it - a machine
-            // that could not keep up ran every mission timer short and said
-            // nothing to anyone.
-            if (steps == kMaxPhysicsStepsPerFrame && m_physicsAccumulator > 0.0f) {
-                clock.droppedSeconds += static_cast<double>(m_physicsAccumulator);
-                m_physicsAccumulator = 0.0f;
-            }
-
-            m_perfTicks = steps;
-
-            // HOW FAR INTO THE NEXT TICK THIS FRAME IS. Written after the loop,
-            // because it is exactly the remainder the loop could not consume.
-            clock.alpha = gameTick > 0.0f
-                              ? std::clamp(m_physicsAccumulator / gameTick, 0.0f, 1.0f)
-                              : 0.0f;
+            // What the loop could not run is written off and COUNTED, and alpha is the remainder
+            // it could not consume: both are TickPacer's (core/TickPacer.hpp), which is where the
+            // reasons for them are written down.
+            m_pacer.EndFrame();
+            clock.droppedSeconds += m_pacer.Dropped();
+            m_perfTicks = m_pacer.Ticks();
+            clock.alpha = m_pacer.Alpha();
 
             // And the frame is drawn between the last two ticks. After the loop
             // and after alpha, so it uses the remainder this frame arrived at.

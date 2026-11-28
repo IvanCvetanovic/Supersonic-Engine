@@ -17,6 +17,7 @@
 #include <algorithm>
 #include <cmath>
 #include "core/StateHash.hpp"
+#include "core/TickPacer.hpp"
 #include "core/SimulationClock.hpp"
 #include "core/InterpolationSystem.hpp"
 #include "core/PhysicsSystem.hpp"
@@ -1543,9 +1544,12 @@ static void testTheClockIsDerivedRatherThanAccumulated() {
 // --- the accumulator, at two frame rates ----------------------------------
 //
 // The engine's loop cannot be linked into a suite - it owns a window and a
-// device - so what is tested here is the ARITHMETIC it runs, transliterated.
-// Two descriptions of one rule, and the risk that they drift is the same risk
-// clusterIndexFor carries and names.
+// device - but its ARITHMETIC can: the accumulator, the cap, the write-off and
+// alpha are TickPacer (core/TickPacer.hpp), which SupersonicApp::Run drives.
+// This used to be "a transliteration of SupersonicApp's loop", two descriptions
+// of one rule with nothing to say they still agreed; it is now the class the
+// app runs. The old loop, verbatim, is test_timecontrol's oracle, and that
+// suite holds the two to the same bits.
 //
 // This is the rule the whole clock rests on: the number of ticks a run
 // produces depends on how much time passed, and NOT on how that time was
@@ -1553,29 +1557,25 @@ static void testTheClockIsDerivedRatherThanAccumulated() {
 // must be the same simulation.
 
 struct TickPump {
-    float accumulator{0.0f};
+    // What the tests in this file read and set. The loop itself is TickPacer's.
     float gameTick{1.0f / 60.0f};
-    int maxStepsPerFrame{5};
+    static constexpr int maxStepsPerFrame = TickPacer::kMaxTicksPerFrame;
     uint64_t ticks{0};
     double dropped{0.0};
     float alpha{0.0f};
+    TickPacer pacer;
 
-    // A transliteration of SupersonicApp's loop. Kept deliberately close to it,
-    // including the order of the drop and the alpha, because reading the two
-    // side by side is the only check that they agree.
+    // A frame, driven the way SupersonicApp::Run drives the pacer. The 0.10 s
+    // clamp is upstream of it in the app and is not repeated here.
     void Frame(float delta) {
-        accumulator += delta;
-        int steps = 0;
-        while (accumulator >= gameTick && steps < maxStepsPerFrame) {
+        pacer.BeginFrame(delta, gameTick);
+        while (pacer.NextTick()) {
             ++ticks;
-            accumulator -= gameTick;
-            ++steps;
+            pacer.EndTick();
         }
-        if (steps == maxStepsPerFrame && accumulator > 0.0f) {
-            dropped += static_cast<double>(accumulator);
-            accumulator = 0.0f;
-        }
-        alpha = gameTick > 0.0f ? std::clamp(accumulator / gameTick, 0.0f, 1.0f) : 0.0f;
+        pacer.EndFrame();
+        dropped += pacer.Dropped();
+        alpha = pacer.Alpha();
     }
 };
 
