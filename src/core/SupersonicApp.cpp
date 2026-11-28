@@ -1267,13 +1267,13 @@ void SupersonicApp::Run() {
     // scale above 1, only between ticks. Not set for a --fixed-step run, where the number of ticks must stay a
     // function of tick counts and nothing a machine's speed can change.
     if (m_options.fixedDelta <= 0.0f) {
-        m_pacer.SetWallClock([this]() {
+        // `this` is captured only where the lambda uses it: Clang's -Wunused-lambda-capture (an error under
+        // SUPERSONIC_WERROR) refuses an unused one, and GLFW's clock is a free function.
 #if SUPERSONIC_WINDOW_GLFW
-            return glfwGetTime();
+        m_pacer.SetWallClock([]() { return glfwGetTime(); });
 #else
-            return m_window->GetTime();
+        m_pacer.SetWallClock([this]() { return m_window->GetTime(); });
 #endif
-        });
     }
 
     // --frames renders a fixed count and exits. The check is at the top of the

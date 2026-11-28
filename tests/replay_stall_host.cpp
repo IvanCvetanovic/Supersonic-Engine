@@ -22,11 +22,30 @@
 //                                  does not reach the world when it closes); a press made while the game is running
 //                                  must be reported once (the control: the probe can see a press at all). Run windowed
 //                                  with a scene (--scene starts Play) and no --frames, and press Space.
+//   SUPERSONIC_HOLD_PROBE_AT=T     THE WORLD HOLD'S EVENTS AND CONTACTS, THROUGH THE REAL APP (a different check, which
+//                                  needs no replay): at tick T this layer emits one event and asks for a 5-tick world
+//                                  hold from OnFixedUpdate, and reads, on every tick after, what the app delivers it. The
+//                                  app's two calls on a held tick - EventQueue::BeginTick(registry, held) and the
+//                                  contact tracker's HoldTick - are wiring no suite can construct, and this is the
+//                                  smallest program that runs them. After the hold it prints `[Probe] PASS` or
+//                                  `[Probe] FAIL ...` and the host exits non-zero on a FAIL:
+//                                    - no event is delivered on the 5 held ticks, the one emitted at T is delivered on
+//                                      the first tick after them, and it is not delivered again;
+//                                    - no Enter or Exit edge reaches the layer on the held ticks after the first (which
+//                                      reads what the real tick T produced, exactly as it would without a hold);
+//                                    - the check was not vacuous: the first held tick DID read an edge. If it did not,
+//                                      the probe says NOTHING TO CHECK and fails: pick another T (0 prints every tick's
+//                                      edges and events and holds nothing, to choose one).
+//                                  Run: --hidden --frames 200 --fixed-step --scene assets/scenes/MainScene.scene. MainScene
+//                                  has boxes landing on a floor, so edges exist on some ticks.
 //
 // It returns what the engine's own main() does for a replay: non-zero when it diverged, and
 // non-zero when it stalled (LaunchOptions::ReplayFailure, the call main() makes).
 
+#include "core/Components.hpp"
+#include "core/ContactTracker.hpp"
 #include "core/EngineLayer.hpp"
+#include "core/EventQueue.hpp"
 #include "core/Input.hpp"
 #include "core/LaunchOptions.hpp"
 #include "core/SimulationClock.hpp"
@@ -38,6 +57,7 @@
 #include <iostream>
 #include <memory>
 #include <string>
+#include <vector>
 
 namespace {
 
@@ -93,6 +113,100 @@ private:
     bool m_resumed{false};
 };
 
+// WHAT A LAYER IS DELIVERED UNDER A WORLD HOLD, read through the real app (SUPERSONIC_HOLD_PROBE_AT). Layers tick
+// under a hold and read the event queue and the contact tracker, so this is the layer a game would write.
+class HoldProbeLayer final : public Supersonic::EngineLayer {
+public:
+    static constexpr unsigned kHoldTicks = 5;
+    explicit HoldProbeLayer(unsigned long long at) : m_at(at) {}
+    const char* Name() const override { return "HoldProbe"; }
+    bool Failed() const { return m_failed; }
+
+    void OnFixedUpdate(entt::registry& registry, float) override {
+        const auto* clock = registry.ctx().find<Supersonic::SimulationClock>();
+        if (clock == nullptr) return;
+        const unsigned long long tick = clock->tick;               // already counted: the tick this call is part of
+
+        // What this tick was handed: the events, and the contact edges of every entity.
+        const std::size_t events = Supersonic::EventQueue::Current(registry).size();
+        std::size_t enters = 0;
+        std::size_t stays = 0;
+        std::size_t exits = 0;
+        if (auto* const* tracker = registry.ctx().find<Supersonic::ContactTracker*>(); tracker != nullptr && *tracker != nullptr) {
+            for (const auto entity : registry.view<Supersonic::TransformComponent>()) {
+                const auto* list = (*tracker)->For(entity);
+                if (list == nullptr) continue;
+                for (const auto& event : *list) {
+                    if (event.phase == Supersonic::ContactTracker::Phase::Enter) ++enters;
+                    else if (event.phase == Supersonic::ContactTracker::Phase::Stay) ++stays;
+                    else ++exits;
+                }
+            }
+        }
+
+        if (m_at == 0) {                                           // the scan: choose a tick
+            if (events + enters + exits > 0) {
+                std::cout << "[Probe] tick " << tick << ": " << events << " event(s), contacts enter " << enters << " stay " << stays
+                          << " exit " << exits << std::endl;
+            }
+            return;
+        }
+
+        if (tick == m_at) {
+            Supersonic::EventQueue::Event probe;
+            probe.kind = Supersonic::EventQueue::kUser;
+            probe.name = Supersonic::EventQueue::NameId("host_probe");
+            m_emitted = Supersonic::EventQueue::Emit(registry, probe);
+            Supersonic::TimeControl::Get(registry).RequestWorldHold(kHoldTicks);
+            return;
+        }
+        if (tick < m_at) return;
+
+        const unsigned long long after = tick - m_at;              // 1 is the first held tick
+        if (after > kHoldTicks + 2) return;                        // the verdict was given; the rest is not this check's
+        const bool held = after <= kHoldTicks;
+        std::cout << "[Probe] tick " << tick << (held ? " (held)" : "       ") << ": " << events << " event(s), contacts enter "
+                  << enters << " stay " << stays << " exit " << exits << std::endl;
+        if (after == 1) m_firstHeldEdges = enters + exits;
+        if (held && events != 0) fail("a held tick delivered an event to a layer: the queue's tick ran on a held tick");
+        if (held && after > 1 && enters + exits != 0) fail("a held tick after the first read an Enter or an Exit: the tracker was not told the tick is held");
+        if (after == kHoldTicks + 1 && events != 1) fail("the tick after the hold did not deliver the one event emitted when it was asked for");
+        if (after == kHoldTicks + 2) {
+            if (events != 0) fail("the event was delivered a second time");
+            if (!m_emitted) fail("the event was refused when the layer emitted it");
+            if (m_firstHeldEdges == 0) fail("NOTHING TO CHECK: the first held tick read no contact edge, so a tracker that repeated one would pass; "
+                                            "pick another SUPERSONIC_HOLD_PROBE_AT (0 lists the ticks that have edges)");
+            if (!m_failed) std::cout << "[Probe] PASS: nothing was delivered under the hold, the event arrived once on the first tick after it, and no contact edge repeated" << std::endl;
+        }
+    }
+
+private:
+    void fail(const char* why) {
+        m_failed = true;
+        std::cout << "[Probe] FAIL: " << why << std::endl;
+    }
+    unsigned long long m_at;
+    bool m_emitted{false};
+    bool m_failed{false};
+    std::size_t m_firstHeldEdges{0};
+};
+
+// The value of an environment variable, or empty. getenv is what MSVC calls unsafe (C4996, an error under /WX), so the
+// Windows branch asks the CRT for a copy, as tests/DeviceFixture.hpp does for its switches.
+std::string envText(const char* name) {
+#ifdef _WIN32
+    std::string out;
+    char* text = nullptr;
+    size_t length = 0;
+    if (_dupenv_s(&text, &length, name) == 0 && text != nullptr) out = text;
+    std::free(text);
+    return out;
+#else
+    const char* text = std::getenv(name);
+    return text != nullptr ? text : "";
+#endif
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -101,42 +215,32 @@ int main(int argc, char** argv) {
         std::cerr << "[Host] " << options.error << std::endl;
         return EXIT_FAILURE;
     }
-    // The tick to pause at. getenv is what MSVC calls unsafe (C4996, an error under /WX), so the Windows branch asks
-    // the CRT for a copy, as tests/DeviceFixture.hpp does for its switches.
-    unsigned long long stallAt = 0;
-#ifdef _WIN32
-    {
-        char* text = nullptr;
-        size_t length = 0;
-        if (_dupenv_s(&text, &length, "SUPERSONIC_STALL_AT_TICK") == 0 && text != nullptr) {
-            stallAt = std::strtoull(text, nullptr, 10);
-        }
-        std::free(text);
-    }
-#else
-    if (const char* text = std::getenv("SUPERSONIC_STALL_AT_TICK")) stallAt = std::strtoull(text, nullptr, 10);
-#endif
-
-    bool resumeOnKey = false;
-#ifdef _WIN32
-    {
-        char* text = nullptr;
-        size_t length = 0;
-        if (_dupenv_s(&text, &length, "SUPERSONIC_STALL_RESUME_KEY") == 0 && text != nullptr) resumeOnKey = text[0] == '1';
-        std::free(text);
-    }
-#else
-    if (const char* text = std::getenv("SUPERSONIC_STALL_RESUME_KEY")) resumeOnKey = text[0] == '1';
-#endif
+    // The tick to pause at (unset or 0: never), whether Space resumes it, and the tick of the hold probe (unset: none).
+    const std::string stallText = envText("SUPERSONIC_STALL_AT_TICK");
+    const unsigned long long stallAt = stallText.empty() ? 0 : std::strtoull(stallText.c_str(), nullptr, 10);
+    const bool resumeOnKey = envText("SUPERSONIC_STALL_RESUME_KEY") == "1";
+    const std::string probeText = envText("SUPERSONIC_HOLD_PROBE_AT");
+    const bool probing = !probeText.empty();
+    const unsigned long long probeAt = probing ? std::strtoull(probeText.c_str(), nullptr, 10) : 0;
 
     try {
         Supersonic::SupersonicApp app(options);
         app.PushLayer(std::make_unique<PauseFromUpdateLayer>(stallAt, resumeOnKey));
+        HoldProbeLayer* probe = nullptr;
+        if (probing) {
+            auto owned = std::make_unique<HoldProbeLayer>(probeAt);
+            probe = owned.get();
+            app.PushLayer(std::move(owned));
+        }
         app.Run();
         // The very call the engine's own main() makes, so the exit status below is the one a real run gets.
         if (const std::string failure = Supersonic::LaunchOptions::ReplayFailure(app.ReplayDiverged(), app.ReplayStalled());
             !failure.empty()) {
             std::cerr << "[Host] " << failure << "; failing the run." << std::endl;
+            return EXIT_FAILURE;
+        }
+        if (probe != nullptr && probeAt != 0 && probe->Failed()) {
+            std::cerr << "[Host] The hold probe failed; failing the run." << std::endl;
             return EXIT_FAILURE;
         }
     } catch (const std::exception& e) {

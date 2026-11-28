@@ -94,10 +94,11 @@ cards landing on the joined engine, newest group first.
 
 ### S7 fix pass: a hold's events and contacts, a slider that takes a typed 16, one verdict for a stalled replay, pinned checkpoints    28 November 2026
 Level:      Behaviour (a world hold: the events a script emitted wait for the first tick after it, and a layer reads the contact tracker as Stay and no
-            edge; the editor's slider takes a typed value up to 16), Compile (additive: `EventQueue::BeginTick(registry, held = false)`,
+            edge; the editor's slider takes a typed value up to 16), Compile (Clang 18 builds the engine again; additive: `EventQueue::BeginTick(registry, held = false)`,
             `ContactTracker::HoldTick()`, `LaunchOptions::ReplayFailure`, `TickPacer::ReplayIsStalled`, `EditorLayer::DrawTimeScaleSlider`), Build
             (`*.scene` is LF in `.gitattributes`; `tools/verify-replay.sh --expect-checkpoints`; `tools/check.sh replay` builds `GameScripts` and pins
-            two scenes' checkpoints; `tools/verify-replay-stall.sh` has a second control; `replay_stall_host` has an opt-in pause menu)
+            two scenes' checkpoints and runs the hold probe; `tools/verify-replay-stall.sh` has a second control; `tools/verify-hold-probe.sh` is new;
+            `replay_stall_host` has an opt-in pause menu and the probe)
 Changed:    Review of S7 found five things a game could notice or a gate could not see, and this is each of them. (1) A world hold skips every
             script, but the event queue still began and ended its tick on a held tick: it moved what was pending to what the layers read, ran no
             script, and cleared it. So a script that emitted `boss_dead` and asked for a hold in the same tick (the natural pairing) was heard by a
@@ -123,7 +124,13 @@ Changed:    Review of S7 found five things a game could notice or a gate could n
             three, building `GameScripts` for the second. `.gitattributes` keeps `*.scene` LF on every checkout (the writer emits LF and two suites compare a
             scene with its own re-save byte for byte, which a Windows checkout converting to CRLF would have failed). No hash, replay or picture moves:
             `MainScene` records `4b4f6070b2b09b25 d6a63d7ced40b341 a2a03d74d31e2069 146038be260a03e0`, `TimeStutter` `6b1ecbde79b924fa 2b227727a80e7ed2
-            ca98dbe68e95102f`, `SignalDemo` `6cc46ebd12855acd 5ea63bf26c504a49 bfefa06d65932525 92bb440d1eb04573`, as before.
+            ca98dbe68e95102f`, `SignalDemo` `6cc46ebd12855acd 5ea63bf26c504a49 bfefa06d65932525 92bb440d1eb04573`, as before. (6) The engine did not build
+            under Clang 18 with `SUPERSONIC_WERROR=ON`: `SupersonicApp::Run`'s wall clock for the pacer's budget captured `this` in a lambda that, with GLFW,
+            does not use it, which Clang's `-Wunused-lambda-capture` refuses (a warning without WERROR, which a game that builds the engine
+            as a subproject does not set); it captures `this` only where it is used. AGENTS.md's "Clang 18 (compiles; not run)" was true of the tree before S7.
+            (7) The two app lines that carry (1) and (2) are wiring no suite can construct, so `tools/verify-hold-probe.sh` runs them: the stalled-replay
+            host (`SUPERSONIC_HOLD_PROBE_AT=46`) runs the real `SupersonicApp` with a layer that emits one event and asks for a 5-tick hold at tick 46 of
+            `MainScene`, and reads what it is delivered on the ticks after. `tools/check.sh replay` runs it.
 Affects:    Penumbra (pin 1a05128) and Magic Portals (pin 1fc77be): none. Neither calls the hold, so no tick of either is a held tick (searched `game/`,
             `tests/` and `CMakeLists.txt` of both clones as they stand, HEADs d4725ea and a010145: `ContactTracker`, `EventQueue`,
             `DrawTimeScaleSlider`, `ReplayFailure`, `ReplayIsStalled`, `HoldTick`, `ReplayDiverged`, `ReplayStalled`, `verify-replay`: 0 files in
@@ -155,8 +162,17 @@ Verified:   cloud only, GCC 13.3, Release with `-Werror`: all 73 ctest entries w
             reads the scale is told apart from the plain loop on at least 15 of 20 seeds. The pinned gate: `tools/verify-replay.sh --expect-checkpoints`
             passes on MainScene and TimeStutter, fails printing both lists on a wrong pin, and fails on an app that runs physics while held (the
             checkpoints at ticks 60 and 105 become `bc34aa5d4ac703f7 6fc86199d608f1d4`, as the first review found) although that app records and replays
-            itself cleanly. `tools/verify-replay-stall.sh` passes all four steps. Not run: MSVC, a second CPU, a person at the editor or at the host's
-            pause menu, the PowerShell twin's new parameter, both games' suites (the handoff).
+            itself cleanly. `tools/verify-replay-stall.sh` passes all four steps. CLANG 18.1.3 (Release, `-Werror`, every target including `GameScripts`): after
+            the capture fix above, all 73 ctest entries pass with the same check counts as GCC (`test_timecontrol` 1011, `test_events` 246, `test_contacts`
+            96, `test_launchoptions` 230, `test_scripts` 79, `test_scriptabi` 437, `test_determinism` 194 with its pins), and the Clang-built engine
+            records the same checkpoints as the GCC one: `tools/verify-replay.sh --expect-checkpoints` passes on MainScene (180 of 180) and on
+            TimeStutter (105 of 105), each with its corrupted checkpoint caught. THE HOLD PROBE through the real app: passes (the layer reads 0 events on the five
+            held ticks 47 to 51 and 1 on tick 52, an Enter on tick 47 and Stay on 48 to 51, and no event again after); with the app's event tick not told
+            the tick is held it FAILS (tick 47 reads 1 event and tick 52 none: the original defect), and with the tracker not told it FAILS (the Enter is read
+            again on ticks 48 to 51, which is the stale edge the review found); at tick 49, where the first held tick reads no edge, it fails with
+            NOTHING TO CHECK rather than pass vacuously. ThreadSanitizer: not run, and not applicable: neither S7 nor this
+            pass adds a thread, an atomic or a lock (the diff from f2b8144 has no such token), and the suites that use threads are untouched. Not run: MSVC, a
+            second CPU, a person at the editor or at the host's pause menu, the PowerShell twin's new parameter, both games' suites (the handoff).
 
 ### Time control (S7), in one place: what a game does and what moves    5ebe5bb, 2b44b1c, 7868b1f, fb73304    28 November 2026
 Level:      Compile (additive), Behaviour (the editor, and a `--frames` replay a pause stopped), Build (one test executable and one script)

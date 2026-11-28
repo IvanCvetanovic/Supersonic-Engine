@@ -6,7 +6,11 @@ Exact commands for building, testing and running **Supersonic Engine**.
 
 - **Compiler**: C++20 (MSVC 2022, GCC 11+, Clang 13+). What has actually been
   built: MSVC on CI's `windows-latest`, GCC 13.3 (every suite builds and passes,
-  Release, measured on 1 October 2026) and Clang 18 (compiles; not run). GCC 11
+  Release, measured on 1 October 2026) and Clang 18.1.3 (every target builds with
+  `SUPERSONIC_WERROR=ON` and all 73 ctest entries pass in Release, with the same
+  replay checkpoints as GCC's, measured on 28 November 2026; before that it was
+  "compiles; not run", and S7's pacer wall clock did not compile under it until
+  then). GCC 11
   and Clang 13 are the stated floor, and no leg or local run has tested them.
 - **CMake**: 3.20+.
 - **A JDK** (optional; 9 or newer for `javac --release`, measured on 17 only): only for
@@ -482,7 +486,9 @@ minutes on lavapipe, and `tools/check.sh replay` runs it after the round trip. T
 `LaunchOptions::ReplayFailure`, called by `main()` and by the host alike, and the guard's own rule is
 `TickPacer::ReplayIsStalled`, which `test_timecontrol` holds one condition at a time; `main()` itself is run
 only through its diverged half, by the corrupted-checkpoint step above. The host also has a pause menu for a
-person (`SUPERSONIC_STALL_RESUME_KEY=1`, see the S7 handoff, T5) that no script uses.
+person (`SUPERSONIC_STALL_RESUME_KEY=1`, see the S7 handoff, T5) that no script uses, and a probe of what a layer is delivered under a
+world hold (`SUPERSONIC_HOLD_PROBE_AT`, run by `tools/verify-hold-probe.sh` and so by `tools/check.sh replay`): no event, and no contact
+edge that was already delivered, through the real `SupersonicApp::Run`, with the vacuity guard that the first held tick did read an edge.
 
 `MainScene` runs only the engine's built-in scripts, so it never emits an event and has no group.
 To put the event queue and the groups in the replay, run it on the scene made for that, with the
