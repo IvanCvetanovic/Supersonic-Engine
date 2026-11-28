@@ -4,7 +4,7 @@ One row per plan item. Update the Status, Commit and Notes columns in the same c
 
 | Id | Title | Wave | Lane | Weeks (guess) | UPGRADING | Depends on | Status | Commit | Notes |
 |---|---|---|---|---|---|---|---|---|---|
-| E0 | Reconcile the two engine lines (main and friction-fixed-tangent) | 0 | mixed | 1.5-3.5 | yes | none | not started |  |  |
+| E0 | Reconcile the two engine lines (main and friction-fixed-tangent) | 0 | mixed | 1.5-3.5 | yes | none | in review | 9ac7861, 36ef7ef | Cloud green on GCC 13.3 and lavapipe (build, 67 ctest entries, docs, replay, frames, device, validation-layer runs, physics_bench equal to 1fc77be, test_determinism pins hold); ASan not yet run on the merge. Waiting for E0.3 (the local agent: docs/planning/2026-11-28-e0-local-handoff.md). Not done: tags, pin bumps, push to main (E0-pins, owner's go). |
 | S7 | Time control: pause, scale, hit-stop, world hold, unscaled time (a pacing dial that never changes what a tick does) | 0 | mixed | 2-3.5 | yes | E0 | not started |  |  |
 | S8 | Deterministic RNG service, the particle RNG hazard, and the remaining legs of the determinism proof | 0 | mixed | 2-3.4 | yes | E0 | not started |  |  |
 | X2 | Stable entity ids and references | 0 | cloud | 3-4.5 | yes | E0 | not started |  |  |
