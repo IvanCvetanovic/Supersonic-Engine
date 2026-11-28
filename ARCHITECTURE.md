@@ -3422,8 +3422,13 @@ or `device` run proves nothing about validation: the exit code is the same with 
 layers off. `tools/check.sh validation` builds a tree with them on and proves they
 loaded (`[Engine] Clean exit with validation active.`, and
 `SUPERSONIC_REQUIRE_VALIDATION=1` making a device suite fail without them), then
-runs two controls that must fail. Every "validation clean" in a card or an entry
-means that tree.
+runs two controls that must fail (the same checks against a tree with the layers
+off). Its synchronization-validation legs set `VK_LAYER_VALIDATE_SYNC=1`, which a
+layer that did not honour it would let pass as the plain legs do, so a third control
+makes one hazard on purpose (`test_device` with `SUPERSONIC_TEST_SYNC_HAZARD=1`: two
+writes to one buffer range with nothing ordering them): the layer must report it
+with the switch on, and the same run without the switch must fail for not
+reporting it. Every "validation clean" in a card or an entry means that tree.
 
 ### Testing the GPU passes
 

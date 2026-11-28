@@ -495,10 +495,31 @@ static void testTheSettingsCheckCanTellASettingThatDidNotTakeEffect(DeviceFixtur
     CHECK_MSG(f.SettingsProblem().empty(), "and this run's own settings took effect, or it would have ended");
 }
 
+// The control for the synchronization-validation legs of `tools/check.sh validation` (SUPERSONIC_TEST_SYNC_HAZARD,
+// the one switch this suite reads that the others do not). Those legs set VK_LAYER_VALIDATE_SYNC=1 and read "0 errors"
+// off a run, which means something only if the layer honours the switch: a newer layer that renamed it would report
+// nothing and the leg would pass exactly as the plain one does. So this mode does NOTHING ELSE than make one hazard on
+// purpose (GpuHarness.hpp, ProvokeSynchronizationHazard) and require the layer to have reported it. The step runs it
+// twice: with the switch on, where it must pass, and with it off, where it must FAIL saying the hazard was not
+// reported (which also shows that what it reports is the synchronization validation and nothing else).
+int runTheSynchronizationHazardControl(DeviceFixture& f) {
+    const unsigned before = VulkanContext::ValidationErrorCount();
+    Supersonic::test::ProvokeSynchronizationHazard(f);
+    const unsigned reported = VulkanContext::ValidationErrorCount() - before;
+    std::printf("synchronization hazard control: %u validation error(s) reported for one deliberate hazard\n", reported);
+    CHECK_MSG(reported > 0,
+              "synchronization validation did not report a deliberate write-after-write hazard: VK_LAYER_VALIDATE_SYNC "
+              "is not set, or the validation layer in use does not honour it, so a run that sets it checks nothing");
+    return ::test::summary("test_device (synchronization hazard control)", 1);
+}
+
 int main() {
     // The device, or the end of the process with the right verdict (a skip, a failure, a setting that did not
     // take effect, validation required and not loaded): tests/DeviceFixture.hpp, StartDeviceSuite.
     const std::unique_ptr<DeviceFixture> fixture = Supersonic::test::StartDeviceSuite("test_device");
+
+    // The control mode runs instead of the suite, because its whole point is an error the suite must never report.
+    if (Supersonic::test::EnvironmentFlag("SUPERSONIC_TEST_SYNC_HAZARD")) return runTheSynchronizationHazardControl(*fixture);
 
     testAnUploadedImageReadsBackWhatWasUploaded(*fixture);
     testAMipChainEndsInTheAverageOfWhatItWasBuiltFrom(*fixture);

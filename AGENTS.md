@@ -407,13 +407,21 @@ suites labelled `device`) with `-DSUPERSONIC_ENABLE_VALIDATION=ON` and runs, und
 3. **The controls**, which are the point: the same `test_device` from the `AUTO`
    Release tree with `SUPERSONIC_REQUIRE_VALIDATION=1` must FAIL saying the layers
    did not load, and `verify-frames.sh --require-validation` against that tree's
-   engine must fail too. A control that passes is reported as broken, and one that
-   fails for another reason as inconclusive: a gate that cannot fail is the failure
-   this repository has shipped before.
+   engine must fail too. The legs that set `VK_LAYER_VALIDATE_SYNC=1` have a control
+   of their own, because a layer that ignored the switch would let them pass exactly
+   as the plain legs do: `test_device` with `SUPERSONIC_TEST_SYNC_HAZARD=1` makes one
+   hazard on purpose (two writes to one buffer range with nothing ordering them) and
+   runs nothing else. With the switch on the layer must report it (the step wants the
+   layer's `SYNC-HAZARD` message, not only an exit code), and the same run without the
+   switch must fail saying that nothing was reported. A control that passes is
+   reported as broken, and one that fails for another reason as inconclusive: a gate
+   that cannot fail is the failure this repository has shipped before.
 
-It never skips. With nowhere to open a window, or with `VK_LAYER_KHRONOS_validation`
-not installed, it says `NOT CHECKED` and fails: this step exists to make a claim, and
-a run that could not make it must not read like one that did. Set
+It never skips. With nowhere to open a window it prints `validation: NOT CHECKED -
+there is nowhere to open a window` and fails, and with `VK_LAYER_KHRONOS_validation` not
+installed the device suites fail saying `Validation was NOT checked` (which the step
+shows): this step exists to make a claim, and a run that could not make it must not
+read like one that did. Set
 `VK_LAYER_VALIDATE_SYNC=1` before the step to run all of it under synchronization
 validation; every run inherits it. Each card that adds a device suite or a rendered check adds one invocation to this
 step, and it is in `all`; the pre-push hook does not run it (it needs the second tree),

@@ -159,33 +159,43 @@ Verified:   Cloud (GCC 13.3, lavapipe under Xvfb, validation layer 1.3.275): `te
             overlay pass's dependency and 0 after. Games' suites: not run, and neither game uses what changed. Not run:
             Magic Portals' `test_mp_layer` link against this commit, which only its laptop can do.
 
-### A validation-ON check step, and the device-suite fixture reads its settings in one place    the commit with this entry    28 November 2026
+### A validation-ON check step, and the device-suite fixture reads its settings in one place    45d08f3, extended by ea99421 and the fix pass after it    28 November 2026
 Level:      Build
 Changed:    Nothing a game draws, hashes, loads or links changes. `tools/check.sh validation` is a new step: it builds
-            a second Release tree with `-DSUPERSONIC_ENABLE_VALIDATION=ON`, runs the device suites in it (the plain
-            device, an instance made for Vulkan 1.0, the compact scene set) and a rendered scene, and requires the
-            validation layers to have LOADED, with two controls (the same suites in a tree without the layers) that
-            must fail. `tools/verify-frames.sh` gains `--require-validation` and a repeatable `--engine-arg`.
-            `tests/DeviceFixture.hpp`, which `Supersonic::TestHarness` exposes to a game's suites, gains
-            `EnvironmentFlag`, `CheckValidationRequirement`, `CheckValidationSilent` and `StartDeviceSuite` (the
-            skip, failure and requirement logic every device suite's `main` shared by copy), reads
-            `SUPERSONIC_TEST_VULKAN_1_0` and `SUPERSONIC_TEST_COMPACT_SCENE` and asserts they took effect, and a
+            a second Release tree with `-DSUPERSONIC_ENABLE_VALIDATION=ON`, runs the device suites in it four ways (the
+            plain device, an instance made for Vulkan 1.0, the compact scene set, and synchronization validation,
+            `VK_LAYER_VALIDATE_SYNC=1`) and a rendered scene three ways (plain, `--compact-scene`, synchronization
+            validation), and requires the validation layers to have LOADED, with three controls that must hold: the same
+            suites in a tree without the layers must fail, `verify-frames.sh --require-validation` against an engine
+            without them must fail, and for the synchronization legs, whose switch a newer layer could stop honouring
+            without any leg noticing, one deliberate hazard (`test_device` with `SUPERSONIC_TEST_SYNC_HAZARD=1`, which
+            runs nothing else) that the layer must report with the switch on, in its own `SYNC-HAZARD` words, and that
+            the same run must fail to report with the switch off. `tools/verify-frames.sh` gains `--require-validation`
+            and a repeatable `--engine-arg`. `tests/DeviceFixture.hpp`, which `Supersonic::TestHarness` exposes to a
+            game's suites, gains `EnvironmentFlag`, `CheckValidationRequirement`, `CheckValidationSilent` and
+            `StartDeviceSuite` (the skip, failure and requirement logic every device suite's `main` shared by copy),
+            reads `SUPERSONIC_TEST_VULKAN_1_0` and `SUPERSONIC_TEST_COMPACT_SCENE` and asserts they took effect, and a
             suite built on it fails under `SUPERSONIC_REQUIRE_VALIDATION=1` unless the layers loaded. A new header,
-            `tests/GpuHarness.hpp`, reads images back for a test (`test_device` now uses it instead of a private copy).
+            `tests/GpuHarness.hpp`, reads images back for a test (`test_device` now uses it instead of a private copy)
+            and holds `ProvokeSynchronizationHazard`, the deliberate hazard, which no suite calls in a normal run.
 Affects:    Penumbra (pin 1a05128) and Magic Portals (pin 1fc77be): not used. Searched `game/`, `tests/` and the
-            docs of both clones for `DeviceFixture`, `REQUIRE_DEVICE`, `REQUIRE_VALIDATION`, `StartDeviceSuite`,
-            `SUPERSONIC_TEST_`, `verify-frames` and `tools/check.sh`: nothing, except one planning note of Magic
-            Portals that names `tools/check.sh` in passing. Neither game has a suite that opens a device (their
-            picture checks are executable runs with `--screenshot`).
+            docs of both clones (HEADs d4725ea and a010145) for `DeviceFixture`, `REQUIRE_DEVICE`,
+            `REQUIRE_VALIDATION`, `VALIDATE_SYNC`, `StartDeviceSuite`, `SUPERSONIC_TEST_`, `verify-frames` and
+            `tools/check.sh`: nothing, except one planning note of Magic Portals that names `tools/check.sh` in
+            passing. Neither game has a suite that opens a device (their picture checks are executable runs with
+            `--screenshot`).
 To do:      Nothing. A game that adds a device suite of its own can use `StartDeviceSuite("name")` as its first line
             and `CheckValidationSilent()` as its last check, and gets the same four environment switches.
 Fallout:    None. `DeviceFixture::Create` has the signature it had.
 Migrator:   none
 Switch:     none needed
-Verified:   Cloud (GCC 13.3, lavapipe under Xvfb, Mesa 25.2.8, validation layer 1.3.275): `tools/check.sh validation` passes, with
-            its two controls failing as they must; `SUPERSONIC_REQUIRE_VALIDATION=1 test_device` exited 0 in the
-            Release tree before this change and exits 1 saying the layers did not load after it. Games' suites: not
-            run, and none of them uses what changed.
+Verified:   Cloud (GCC 13.3, lavapipe under Xvfb, Mesa 25.2.8, validation layer 1.3.275): `tools/check.sh validation` passes,
+            with its three controls holding; `SUPERSONIC_REQUIRE_VALIDATION=1 test_device` exited 0 in the Release
+            tree before the first commit and exits 1 saying the layers did not load after it. The synchronization
+            control: with `VK_LAYER_VALIDATE_SYNC=1` the layer reported one `SYNC-HAZARD-WRITE-AFTER-WRITE` for the
+            deliberate hazard, and without it nothing was reported and the run failed; the step reports `CONTROL
+            BROKEN` when the switch is misnamed (a layer that ignores it) and when the negative leg is left with the
+            switch on (both tried). Games' suites: not run, and none of them uses what changed.
 
 ### A start that fails after the job system came up exits instead of hanging    the commit after the merge of the two lines    28 November 2026
 Level:      Behaviour

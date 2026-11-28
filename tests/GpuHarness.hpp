@@ -11,6 +11,9 @@
 //                 the bytes of a format decoded into an Image<T> a test can index
 //   OneShot       record into a command buffer, submit, wait: the pattern of
 //                 test_device's old private read-back, once
+//   ProvokeSynchronizationHazard
+//                 a deliberate hazard, for the control of the synchronization-validation
+//                 legs (see its comment); never called in a normal run
 //   DiffImages    how two images differ: how many pixels, by how much, and where
 //   CountIf       how many pixels satisfy a predicate
 //   RegionMean    the mean of one channel over a rectangle
@@ -120,6 +123,26 @@ inline void OneShot(DeviceFixture& f, const std::function<void(vk::CommandBuffer
     f.device->GetGraphicsQueue().submit(submit);
     f.device->GetGraphicsQueue().waitIdle();
     device.freeCommandBuffers(f.pool, cmd);
+}
+
+// A synchronization hazard, ON PURPOSE: two writes to the same range of one buffer, in one command buffer, with
+// nothing between them that orders the second after the first (a write-after-write hazard; what the buffer holds
+// afterwards is whatever the device made of it, and nothing here reads it). The device does what it does,
+// harmlessly. The point is the layers: with SYNCHRONIZATION validation on (VK_LAYER_VALIDATE_SYNC=1) the
+// validation layer must report it as an error, which VulkanContext::ValidationErrorCount() counts, and that is the
+// control for every run that sets the switch: a layer that ignores the switch reports nothing here, and a "0
+// errors" from a run under it would then say nothing about the passes it ran. No suite calls this in a normal run
+// (it would make the closing validation check fail on purpose): test_device does it only in its control mode,
+// SUPERSONIC_TEST_SYNC_HAZARD, which tools/check.sh validation runs with the switch on (it must report) and with
+// it off (it must not).
+inline void ProvokeSynchronizationHazard(DeviceFixture& f) {
+    constexpr vk::DeviceSize kBytes = 256;
+    VulkanBuffer buffer(f.device->GetAllocator(), kBytes, vk::BufferUsageFlagBits::eTransferDst,
+                        VMA_MEMORY_USAGE_GPU_TO_CPU, VMA_ALLOCATION_CREATE_MAPPED_BIT);
+    OneShot(f, [&](vk::CommandBuffer cmd) {
+        cmd.fillBuffer(buffer.GetBuffer(), 0, kBytes, 0x11111111u);
+        cmd.fillBuffer(buffer.GetBuffer(), 0, kBytes, 0x22222222u);   // the same range, and no barrier
+    });
 }
 
 // One subresource of `image`, as the raw bytes of `format` (tightly packed, `BytesPerTexel`

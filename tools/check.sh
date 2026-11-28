@@ -23,7 +23,8 @@
 #   tools/check.sh frames         render a scene twice: the same picture, and a later frame differs
 #   tools/check.sh device         the suites that need a Vulkan device (ctest -L device)
 #   tools/check.sh validation     the same suites and a rendered scene with the validation layers ON and
-#                                 PROVEN loaded, and a control that must fail
+#                                 PROVEN loaded (and synchronization validation proven on), and controls that
+#                                 must fail
 #   tools/check.sh all            everything above
 #
 # frames and device need a Vulkan device and somewhere to open a window, which a Linux
@@ -33,8 +34,9 @@
 # shaders before every push once tools/install-hooks.sh has been run.
 #
 # validation is the one step whose whole job is a claim ("the layers were on and found
-# nothing"), so it never skips: with nowhere to open a window, or with the layer not
-# installed, it says NOT CHECKED and fails. The other steps build a Release tree whose
+# nothing"), so it never skips: with nowhere to open a window it says `validation: NOT
+# CHECKED` and fails, and with the layer not installed the suites fail saying `Validation
+# was NOT checked`. The other steps build a Release tree whose
 # validation is AUTO, which is Debug only, so "validation clean" said by frames or device
 # is vacuous: nothing was looking. See check_validation below for what it runs and why.
 #
@@ -403,15 +405,21 @@ build_release_tree() {
         -DCMAKE_BUILD_TYPE=Release -DCMAKE_EXPORT_COMPILE_COMMANDS=ON -DSUPERSONIC_WERROR=ON
 }
 
-# Whether there is somewhere to open a window. Prints why not when there is not.
-have_a_display() {
+# Whether there is somewhere to open a window, said by the exit status alone.
+display_available() {
     if [ "$(uname -s)" = "Linux" ] && [ -z "${DISPLAY:-}" ] && [ -z "${WAYLAND_DISPLAY:-}" ] \
        && ! command -v xvfb-run >/dev/null 2>&1; then
-        echo "No DISPLAY and no xvfb-run - skipping. Install xvfb (and mesa-vulkan-drivers for a"
-        echo "software Vulkan device) to run this headless."
         return 1
     fi
     return 0
+}
+
+# The same, for a step that is SKIPPED without one: prints why not when there is not.
+have_a_display() {
+    display_available && return 0
+    echo "No DISPLAY and no xvfb-run - skipping. Install xvfb (and mesa-vulkan-drivers for a"
+    echo "software Vulkan device) to run this headless."
+    return 1
 }
 
 check_frames() {
@@ -471,8 +479,9 @@ check_validation() {
     step "validation: the layers on and proven loaded, then a control that must fail"
     # Never a skip, unlike frames and device: this step exists to make a claim, and a run
     # that could not make it must not read like one that did.
-    if ! have_a_display; then
-        fail_msg tools/check.sh "validation: NOT CHECKED - there is nowhere to open a window"
+    # Not have_a_display: that one says "skipping", and this step never does.
+    if ! display_available; then
+        fail_msg tools/check.sh "validation: NOT CHECKED - there is nowhere to open a window (no DISPLAY and no xvfb-run)"
         return 1
     fi
     local runner=()
@@ -486,7 +495,7 @@ check_validation() {
     # not every suite: the step has no use for the other sixty, and this is a second tree.
     # Configured first so the suites to build can be read from ctest. Set
     # VK_LAYER_VALIDATE_SYNC=1 in the environment for synchronization validation in EVERY run
-    # below (one of each kind runs with it regardless).
+    # below (one of each kind runs with it regardless, and a control below shows the switch works).
     local tree="$BUILD_ROOT/validation"
     cmake -S . -B "$tree" ${GENERATOR_ARGS[@]+"${GENERATOR_ARGS[@]}"} \
         -DCMAKE_BUILD_TYPE=Release -DSUPERSONIC_WERROR=ON -DSUPERSONIC_ENABLE_VALIDATION=ON
@@ -513,6 +522,29 @@ check_validation() {
     env VK_LAYER_VALIDATE_SYNC=1 SUPERSONIC_REQUIRE_DEVICE=1 SUPERSONIC_REQUIRE_VALIDATION=1 \
         ${runner[@]+"${runner[@]}"} ctest --test-dir "$tree" -L device --no-tests=error --output-on-failure
 
+    # The control for the synchronization legs just run and the verify-frames one below. They set a switch, and a layer
+    # that ignored it (a version that renamed it) would let both pass exactly as their plain twins do: "0 errors" from a
+    # run that was not looking for hazards. So test_device has a mode that makes ONE hazard on purpose and does nothing
+    # else (SUPERSONIC_TEST_SYNC_HAZARD, tests/test_device.cpp): with the switch on the layer must report it, and the
+    # control wants the layer's own SYNC-HAZARD message in the output, not only an exit code; with the switch off it
+    # must FAIL saying nothing was reported, which shows what it reported came from the switch.
+    echo "-- control: a deliberate hazard is reported with VK_LAYER_VALIDATE_SYNC=1, and not without it"
+    local hazard code=0
+    hazard=$(env VK_LAYER_VALIDATE_SYNC=1 SUPERSONIC_TEST_SYNC_HAZARD=1 SUPERSONIC_REQUIRE_DEVICE=1 \
+                 SUPERSONIC_REQUIRE_VALIDATION=1 ${runner[@]+"${runner[@]}"} \
+                 ctest --test-dir "$tree" -R '^test_device$' -V 2>&1) || code=$?
+    if [ "$code" -ne 0 ] || ! grep -qF "SYNC-HAZARD" <<< "$hazard"; then
+        echo "$hazard" | tail -30
+        fail_msg tools/check.sh "CONTROL BROKEN: with VK_LAYER_VALIDATE_SYNC=1 the layers did not report a deliberate synchronization hazard (exit ${code}), so the legs that set it prove nothing"
+        return 1
+    fi
+    echo "     control held: the layers reported $(grep -oE 'SYNC-HAZARD-[A-Z-]+' <<< "$hazard" | sort -u | tr '\n' ' ')for a deliberate hazard"
+    run_must_fail "the same deliberate hazard without VK_LAYER_VALIDATE_SYNC" \
+        "synchronization validation did not report" \
+        env -u VK_LAYER_VALIDATE_SYNC -u VK_LAYER_ENABLES SUPERSONIC_TEST_SYNC_HAZARD=1 SUPERSONIC_REQUIRE_DEVICE=1 \
+            SUPERSONIC_REQUIRE_VALIDATION=1 ${runner[@]+"${runner[@]}"} \
+            ctest --test-dir "$tree" -R '^test_device$' --output-on-failure
+
     # 3. A rendered scene, twice and then a later frame, and the engine must say it exited
     # clean WITH validation active: --require-validation reads that line out of every run.
     echo "-- tools/verify-frames.sh --require-validation"
@@ -538,7 +570,7 @@ check_validation() {
     run_must_fail "verify-frames.sh --require-validation against an engine without the layers" \
         "Its validation layers were not loaded" \
         bash tools/verify-frames.sh --require-validation --exe "$release/SupersonicEngine"
-    echo "validation: the layers loaded in every run above, and the controls failed as they must."
+    echo "validation: the layers loaded in every run above, synchronization validation reported a deliberate hazard, and the controls failed as they must."
 }
 
 check_replay() {
