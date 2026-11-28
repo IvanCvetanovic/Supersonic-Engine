@@ -317,14 +317,21 @@ EXTERNAL
 
     if [ "$fail" -eq 0 ]; then
         # Say only what ran: the last line must not claim a check agreed when the check for it did not run.
-        local agreed="Documented counts, the badge, the table, the registrations and the named paths"
+        local -a agreed=("documented counts" "the badge" "the table" "the registrations" "the named paths")
         local missing=""
-        if [ "$pin_checked" -eq 1 ]; then agreed="${agreed}, the shader pin"; else missing="the shader pin was NOT checked: no cmake"; fi
-        if [ "$golden_checked" -eq 1 ]; then agreed="${agreed}, the golden tables"; else missing="${missing:+$missing; }the golden tables were NOT CHECKED, see above"; fi
+        if [ "$pin_checked" -eq 1 ]; then agreed+=("the shader pin"); else missing="the shader pin was NOT checked: no cmake"; fi
+        if [ "$golden_checked" -eq 1 ]; then agreed+=("the golden tables"); else missing="${missing:+$missing; }the golden tables were NOT CHECKED, see above"; fi
+        local list="" i
+        for i in "${!agreed[@]}"; do
+            if [ "$i" -eq 0 ]; then list="${agreed[$i]}"
+            elif [ "$i" -eq $((${#agreed[@]} - 1)) ]; then list="${list} and ${agreed[$i]}"
+            else list="${list}, ${agreed[$i]}"; fi
+        done
+        list="$(tr '[:lower:]' '[:upper:]' <<< "${list:0:1}")${list:1}"
         if [ -z "$missing" ]; then
-            echo "${agreed} agree."
+            echo "${list} agree."
         else
-            echo "${agreed} agree (${missing})."
+            echo "${list} agree (${missing})."
         fi
     fi
     return "$fail"

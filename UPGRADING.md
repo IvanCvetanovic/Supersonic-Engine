@@ -622,7 +622,11 @@ Affects:    Penumbra (pin 1a05128): no use of the engine's emitters or its parti
             moves. A game that adds an engine emitter gets a sequence that is its own and stable from the first.
 To do:      Nothing. A game that stores a picture of a scene with an engine emitter (a screenshot baseline) re-records it.
 Fallout:    None for either game. Engine: `tools/check.sh frames` compares a scene with itself, so it does not move (`tools/verify-frames.sh` on `AllPasses` was run in the fix pass: the same picture twice, and a later frame differs); no hash, replay or checkpoint moves (particles are not in the hash:
-            `MainScene` still records `4b4f6070b2b09b25 d6a63d7ced40b341 a2a03d74d31e2069 146038be260a03e0`).
+            `MainScene` still records `4b4f6070b2b09b25 d6a63d7ced40b341 a2a03d74d31e2069 146038be260a03e0`). The picture baseline of F13's fixture suite (`tests/fixtures/baseline/`) is the one
+            place a picture of these two scenes was stored, and it moved with the merge that joined this card to F13: for the llvmpipe device the md5 of `AllPasses` went from `d1901bbf...` to `555f2ff1...`
+            and of `MainScene` from `5ed6f146...` to `cc71cc3b...` (1280x720, packaged-game capture), the other nine entries unchanged. `python3 tools/fixtures.py diff`, the engine before the merge
+            against the engine after it: `AllPasses` 512 of 921600 pixels, bounding box (488,279)-(509,365), largest channel delta 99; `MainScene` 771 pixels, (465,218)-(528,396), largest delta 88;
+            a crop of `MainScene` from each shows orange cubes at other places in the same fountain and nothing else changed. The old engine, run against the old baseline, still matched it.
 Migrator:   none
 Switch:     None for the sequence: the old one was a defect (it depended on everything the process had done before). A game that wants its own particles keeps its own generator and nothing here touches it.
 Verified:   cloud only, GCC 13.3, Release with `-Werror`, with the entry above: `test_particles` 40 checks (5 before). Failing first: the two cases that need only the old API failed on the old code
