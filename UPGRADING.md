@@ -92,7 +92,7 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
-### The script ABI 14.0, the tick-scope fixes and the layer seam (S4), in one place: what a game does and what moves    2a5d051 49ca60a 5ea68af and the commit that adds this entry    28 November 2026
+### The script ABI 14.0, the tick-scope fixes and the layer seam (S4), in one place: what a game does and what moves    2a5d051 49ca60a 5ea68af 65bba76, fix pass 826db61    28 November 2026
 Level:      Compile, Behaviour, Data, Build (the three entries below, one per commit, and this summary)
 Changed:    The script plugin ABI takes its one major bump, to 14, with a minor beside it, and two input channels that scripts read inside a
             tick stop being per-frame. What follows from it, one entry each: `Input::TickMouseDelta` and a latched text-field Enter, which a
@@ -199,7 +199,7 @@ Verified:   Cloud (GCC 13.3, Release, WERROR): `test_layerstack` (47 checks) pas
             it owns has no test of its own: it is exercised only by running the app, and the closing S4 entry says what ran. Not run: the editor driven
             by a person (a layer told after undo, after Stop); the games' suites.
 
-### The script plugin ABI is 14.0: 64-bit entity tokens, a required minor, unconditional pins, and position access that no longer depends on script order    49ca60a    28 November 2026
+### The script plugin ABI is 14.0: 64-bit entity tokens, a required minor, unconditional pins, and position access that no longer depends on script order    49ca60a, fix pass 826db61    28 November 2026
 Level:      Compile, Behaviour, Build
 Changed:    The one major bump of the script plugin ABI (13 to 14) that the plan's cards wait on, and from it a version of two
             numbers: a plugin of ABI 14 and any older MINOR keeps loading when later cards append functions. Every plugin must be
