@@ -23,12 +23,14 @@
 #include "core/InterpolationSystem.hpp"
 #include "core/PhysicsSystem.hpp"
 #include "core/PhysicsSettings.hpp"
+#include "core/RandomService.hpp"
 #include "core/Components.hpp"
 #include "core/EntityIds.hpp"
 #include "core/SceneSerializer.hpp"
 #include "core/TransformSystem.hpp"
 
 #include <array>
+#include <functional>
 #include <cstdio>
 #include <memory>
 #include <string>
@@ -1084,6 +1086,152 @@ static void testTheExtendedCoverageSeedsIdBearingEntitiesByIdAndTheRestExactlyAs
     StateHash::ClearContributors();
 }
 
+// ---- The random service in the hash (S8) -----------------------------------------------------------------
+//
+// The term is folded only once a stream exists, so landing the service changed no hash that was already
+// recorded: kCanonical, every checkpoint of every recording and every game's baseline are what they were.
+// And the term is independent of the world hold's (core/TimeControl.hpp), which has the same guard.
+
+namespace {
+
+// The canonical scene's state after `ticks`, with whatever `prepare` does to the registry before the first tick.
+template <class Prepare>
+uint64_t runForWith(int ticks, Prepare prepare) {
+    entt::registry registry;
+    buildScene(registry);
+    auto& clock = registry.ctx().emplace<SimulationClock>();
+    clock.fixedDelta = 1.0f / 60.0f;
+    prepare(registry);
+    for (int i = 0; i < ticks; ++i) {
+        ++clock.tick;
+        PhysicsSystem::Update(registry, clock.fixedDelta);
+    }
+    return StateHash::Compute(registry);
+}
+
+// A small world to hash, so the cases below are about the term and not about a solver.
+uint64_t hashOfASmallWorld(const std::function<void(entt::registry&)>& prepare) {
+    entt::registry registry;
+    for (int i = 0; i < 3; ++i) {
+        const auto entity = registry.create();
+        registry.emplace<TransformComponent>(entity, glm::vec3(static_cast<float>(i), 1.0f, 2.0f));
+    }
+    registry.ctx().emplace<SimulationClock>();
+    prepare(registry);
+    return StateHash::Compute(registry);
+}
+
+} // namespace
+
+static void testAServiceWithNoStreamHashesAsNoServiceAtAll() {
+    // THE GUARD. A service in the context that nothing has drawn from, and a service that did nothing but have a
+    // seed pinned or claimed, add nothing: the canonical scene, run through the physics, hashes to what it
+    // hashed before the service existed. (The value itself, 9336017844395371136, is pinned by
+    // testTheCanonicalSceneHashesToTheSameNumberOnEveryBuild; this is the same run with a service beside it.)
+    const uint64_t plain = runFor(240);
+    CHECK_MSG(runForWith(240, [](entt::registry& r) { RandomService::Get(r); }) == plain,
+              "an empty service leaves the canonical scene's hash alone");
+    CHECK_MSG(runForWith(240, [](entt::registry& r) { RandomService::Get(r).PinRunSeed(77); }) == plain,
+              "and so does one that only has a seed pinned");
+    CHECK_MSG(runForWith(240, [](entt::registry& r) { RandomService::Get(r).ClaimRunSeed(5); }) == plain,
+              "or claimed");
+
+    const uint64_t none = hashOfASmallWorld([](entt::registry&) {});
+    CHECK_MSG(hashOfASmallWorld([](entt::registry& r) { RandomService::Get(r); }) == none, "a small world agrees too");
+
+    // The first stream moves it: creating one is the first thing that is state, and drawing from it moves it again.
+    const uint64_t created = hashOfASmallWorld([](entt::registry& r) { RandomService::Get(r).Stream("loot"); });
+    const uint64_t drawn = hashOfASmallWorld([](entt::registry& r) { RandomService::Get(r).Stream("loot").NextU64(); });
+    const uint64_t drawnTwice = hashOfASmallWorld([](entt::registry& r) {
+        RandomService::Get(r).Stream("loot").NextU64();
+        RandomService::Get(r).Stream("loot").NextU64();
+    });
+    CHECK_MSG(created != none && drawn != created && drawnTwice != drawn, "a stream, a draw and another draw each move it");
+    CHECK_MSG(drawn == hashOfASmallWorld([](entt::registry& r) { RandomService::Get(r).Stream("loot").NextU64(); }),
+              "and the same draw in another registry is the same state");
+
+    // The root seed is in it once a stream exists: two services holding the SAME stream (the same key and the same
+    // state) under different roots are two states.
+    const auto withRoot = [](uint64_t root) {
+        return hashOfASmallWorld([root](entt::registry& r) {
+            RandomService& service = RandomService::Get(r);
+            service.Reseed(root);
+            service.Stream("loot").SetState(1234);
+        });
+    };
+    CHECK_MSG(withRoot(1) != withRoot(2) && withRoot(1) == withRoot(1), "the root seed is in the hash");
+
+    // And the claimed flag is not: it says how the seed arrived, not what a tick will draw.
+    const uint64_t claimed = hashOfASmallWorld([](entt::registry& r) {
+        RandomService& service = RandomService::Get(r);
+        service.ClaimRunSeed(9);
+        service.Stream("loot").SetState(1234);
+    });
+    const uint64_t reseeded = hashOfASmallWorld([](entt::registry& r) {
+        RandomService& service = RandomService::Get(r);
+        service.Reseed(9);
+        service.Stream("loot").SetState(1234);
+    });
+    CHECK_MSG(claimed == reseeded, "a claimed seed and a reseeded one with the same state are the same state");
+}
+
+static void testTheOrderStreamsWereCreatedInIsNotState() {
+    const uint64_t forward = hashOfASmallWorld([](entt::registry& r) {
+        RandomService& service = RandomService::Get(r);
+        service.Stream("a").NextU64();
+        service.Stream("b", 2).NextU64();
+        service.Stream("c").NextU64();
+    });
+    const uint64_t backward = hashOfASmallWorld([](entt::registry& r) {
+        RandomService& service = RandomService::Get(r);
+        service.Stream("c").NextU64();
+        service.Stream("b", 2).NextU64();
+        service.Stream("a").NextU64();
+    });
+    CHECK_MSG(forward == backward, "streams created in another order, drawn the same, hash the same");
+
+    // But which stream was drawn from is: one draw from A is not one draw from B.
+    const uint64_t drewA = hashOfASmallWorld([](entt::registry& r) {
+        RandomService& service = RandomService::Get(r);
+        service.Stream("a").NextU64();
+        service.Stream("b");
+    });
+    const uint64_t drewB = hashOfASmallWorld([](entt::registry& r) {
+        RandomService& service = RandomService::Get(r);
+        service.Stream("a");
+        service.Stream("b").NextU64();
+    });
+    CHECK_MSG(drewA != drewB, "which stream moved is state");
+}
+
+static void testTheRandomTermAndTheHoldTermFoldIndependently() {
+    // Both terms are guarded by "only when non-zero", and they sit side by side in the fold (the hold, then the
+    // pending events, then the streams, then the game's contributors). Each alone, both together, and neither:
+    // four different values, and a service with no stream adds nothing to either.
+    const auto hold = [](entt::registry& r) { r.ctx().get<SimulationClock>().heldTicks = 3; };
+    const auto draw = [](entt::registry& r) { RandomService::Get(r).Stream("loot").NextU64(); };
+    const auto emptyService = [](entt::registry& r) { RandomService::Get(r); };
+
+    const uint64_t neither = hashOfASmallWorld([](entt::registry&) {});
+    const uint64_t holdOnly = hashOfASmallWorld(hold);
+    const uint64_t randomOnly = hashOfASmallWorld(draw);
+    const uint64_t both = hashOfASmallWorld([&](entt::registry& r) { hold(r); draw(r); });
+
+    CHECK_MSG(neither != holdOnly && neither != randomOnly && neither != both, "each term moves the hash");
+    CHECK_MSG(holdOnly != randomOnly && holdOnly != both && randomOnly != both, "and the three are three different states");
+    CHECK_MSG(hashOfASmallWorld([&](entt::registry& r) { hold(r); emptyService(r); }) == holdOnly,
+              "a service with no stream adds nothing to the hold's hash");
+    CHECK_MSG(hashOfASmallWorld([&](entt::registry& r) { emptyService(r); draw(r); }) == randomOnly,
+              "and the hold adds nothing when it is not held");
+
+    // And a game's own contributor still folds after both.
+    StateHash::ClearContributors();
+    StateHash::RegisterContributor("S8Probe", [](const entt::registry&, StateHash::Mixer& out) { out.U64(5); });
+    const uint64_t withContributor = hashOfASmallWorld(draw);
+    StateHash::ClearContributors();
+    CHECK_MSG(withContributor != randomOnly, "a contributor registered beside the service still moves the hash");
+}
+
 static void testLoadingASceneStartsItsClockAtZero() {
     // The context survives registry.clear(), so a scene load used to inherit
     // the tick counter of everything the process had already simulated. It read
@@ -1988,6 +2136,9 @@ static void runTests() {
     testARegistryNeverInUseHashesAndRoundTripsExactlyAsItAlwaysDid();
     testTheAllocatorCounterIsPartOfTheHash();
     testTheExtendedCoverageSeedsIdBearingEntitiesByIdAndTheRestExactlyAsBefore();
+    testAServiceWithNoStreamHashesAsNoServiceAtAll();
+    testTheOrderStreamsWereCreatedInIsNotState();
+    testTheRandomTermAndTheHoldTermFoldIndependently();
     testLoadingASceneStartsItsClockAtZero();
     testASceneWithNoAuthoredRateDoesNotInheritTheLastOnes();
     testAnEntityWithNoPlaceInTheWorldIsStillState();

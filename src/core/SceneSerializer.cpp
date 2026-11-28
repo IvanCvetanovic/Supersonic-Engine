@@ -13,6 +13,7 @@
 #include "core/AssetDatabase.hpp"
 #include "core/EnvironmentSettings.hpp"
 #include "core/PhysicsSettings.hpp"
+#include "core/RandomService.hpp"
 #include "core/SimulationClock.hpp"
 #include "core/TimeControl.hpp"
 #include "core/RenderSettings.hpp"
@@ -394,6 +395,14 @@ void applyPhysicsSettings(entt::registry& registry, const Json::Value& root) {
         // load. Only a dial that exists is reset - a load does not make one - and its unscaledSeconds, the
         // process's, stay.
         if (auto* dial = registry.ctx().find<TimeControl>()) dial->ResetRequests();
+
+        // THE RANDOM STREAMS start again, like the clock: every stream is dropped and is created afresh from
+        // the root seed on its next draw, and the root seed and the claim stay (a level change is not a new
+        // run). Play snapshots the scene text and Stop restores it through this same load, so Stop then Play
+        // draws the numbers the first Play drew, and a replay's second launch starts as the first did. Only a
+        // service that exists is reset: a load does not make one, and a registry that never drew has nothing
+        // to forget (and so nothing in its hash, core/RandomService.hpp).
+        if (auto* random = registry.ctx().find<RandomService>()) random->ResetStreams();
     }
 
     if (root.Has("Physics")) {

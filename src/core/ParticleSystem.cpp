@@ -1,36 +1,46 @@
 #include "core/ParticleSystem.hpp"
 #include "core/JobSystem.hpp"
 #include "core/Log.hpp"
+#include "core/RandomService.hpp"
 
 #include <algorithm>
-#include <random>
 #include <vector>
 
 namespace Supersonic {
 
-namespace {
-
-// Deterministic per-process RNG. rand() was being used without seeding and
-// without any range guarantees; this is both better distributed and reproducible.
-float randomUnit() {
-    static std::mt19937 engine{12345u};
-    static std::uniform_real_distribution<float> dist(0.0f, 1.0f);
-    return dist(engine);
+glm::vec3 ParticleSystem::InitialVelocity(const ParticleEmitterComponent& emitter, uint64_t rootSeed,
+                                          uint64_t emitterSalt, uint64_t spawnIndex) {
+    // One key per (seed, emitter), then one hash per draw: the counter is 3 * spawn + axis, so no two draws of an
+    // emitter share a number. The three draws are made in the order x, y, z by construction; the expression this
+    // replaces took them as the three arguments of one constructor call, whose evaluation order C++ leaves
+    // unspecified (GCC evaluates right to left, MSVC left to right), so the same seed gave a different fountain
+    // on two compilers before the draws were ever different.
+    const uint64_t key = RandomService::Hash(
+        RandomService::Mix64(rootSeed ^ RandomService::NameKey("particles")), emitterSalt);
+    const float ux = RandomService::UnitFloat(RandomService::Hash(key, 3u * spawnIndex + 0u));
+    const float uy = RandomService::UnitFloat(RandomService::Hash(key, 3u * spawnIndex + 1u));
+    const float uz = RandomService::UnitFloat(RandomService::Hash(key, 3u * spawnIndex + 2u));
+    return glm::vec3((ux - 0.5f) * emitter.velocityRange.x,
+                     uy * emitter.velocityRange.y + 0.5f,
+                     (uz - 0.5f) * emitter.velocityRange.z);
 }
-
-} // namespace
 
 void ParticleSystem::Update(entt::registry& registry, float deltaTime) {
     if (deltaTime <= 0.0f) return;
 
     // Split into a serial pass and a parallel one.
     //
-    // Spawning cannot be spread across threads: it draws from a shared RNG and
-    // it resizes the particle vector. Integration can - each particle reads and
+    // Spawning cannot be spread across threads: it resizes the particle vector (and it used to draw
+    // from a shared RNG, which is gone; the draws are stateless now, see InitialVelocity). Integration can - each particle reads and
     // writes only itself, and the emitter fields it consults are read-only by
     // then. That is where the cost is, since it touches every live particle
     // every frame while only a handful spawn.
     std::vector<ParticleEmitterComponent*> emitters;
+
+    // The run's root seed, if a game or a script made a RandomService, else 0: read, never created, so a
+    // registry with only engine emitters in it has no service and nothing in its hash.
+    const RandomService* random = RandomService::Find(static_cast<const entt::registry&>(registry));
+    const uint64_t rootSeed = random != nullptr ? random->RootSeed() : 0u;
 
     auto view = registry.view<TransformComponent, ParticleEmitterComponent>();
     for (auto entity : view) {
@@ -59,15 +69,21 @@ void ParticleSystem::Update(entt::registry& registry, float deltaTime) {
         int toSpawn = static_cast<int>(emitter.emitAccumulator);
         emitter.emitAccumulator -= static_cast<float>(toSpawn);
 
+        // This emitter's identity for the draws: its stable id when it has one, its slot when it has none. Taken
+        // once and only when there is something to spawn.
+        uint64_t salt = 0;
+        bool haveSalt = false;
+
         for (auto& particle : emitter.particles) {
             if (toSpawn <= 0) break;
             if (particle.active) continue;
 
+            if (!haveSalt) {
+                salt = RandomService::EntitySalt(registry, entity);
+                haveSalt = true;
+            }
             particle.position = transform.position;
-            particle.velocity = glm::vec3(
-                (randomUnit() - 0.5f) * emitter.velocityRange.x,
-                 randomUnit() * emitter.velocityRange.y + 0.5f,
-                (randomUnit() - 0.5f) * emitter.velocityRange.z);
+            particle.velocity = InitialVelocity(emitter, rootSeed, salt, emitter.spawnCount++);
             particle.color = emitter.startColor;
             particle.lifetime = emitter.particleLifetime;
             particle.maxLifetime = std::max(0.0001f, emitter.particleLifetime);

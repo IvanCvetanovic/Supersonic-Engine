@@ -121,6 +121,9 @@ add_engine_test(test_gltf)
 add_engine_test(test_blending)
 add_engine_test(test_skeletal)
 add_engine_test(test_particles)
+# The engine's random numbers: SplitMix64 streams, the golden vectors tools/random_ref.py generates, the
+# service's seeds and its place in the state hash (the determinism suites carry the rest of the proof).
+add_engine_test(test_random)
 add_engine_test(test_hotreload)
 # The library test_hotreload loads as "a plugin that cannot work": built here so it
 # exists on every platform and generator, and handed to the suite by its path. A

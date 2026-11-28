@@ -235,8 +235,22 @@ EXTERNAL
         done < <(grep -oE '`(src|tests|tools|assets|docs|plugins|cmake|third_party|platform|\.github)/[A-Za-z0-9_./+-]*[A-Za-z0-9_]`' "$f" | tr -d '`' | sort -u)
     done
 
+    # The golden tables the random-number suites pin are GENERATED, by a transcription in another language
+    # (tools/random_ref.py), and a table pasted by hand is a table that can drift from it. Nothing in a block may
+    # have been edited by hand: the generator checks each one against what it prints now, and fails on a
+    # difference, so a changed row is a decision made in the generator and not a number typed into a test. The
+    # generator also asserts the public SplitMix64 and FNV-1a vectors before it prints anything.
+    if command -v python3 >/dev/null 2>&1; then
+        if ! python3 tools/random_ref.py --check tests/test_random.cpp tests/test_particles.cpp; then
+            fail_msg tests/test_random.cpp "a golden block differs from tools/random_ref.py (regenerate with: python3 tools/random_ref.py --write tests/test_random.cpp tests/test_particles.cpp)"
+            fail=1
+        fi
+    else
+        echo "python3 not found - the golden tables were not compared with tools/random_ref.py."
+    fi
+
     if [ "$fail" -eq 0 ]; then
-        echo "Documented counts, the badge, the table, the registrations and the named paths agree."
+        echo "Documented counts, the badge, the table, the registrations, the named paths and the golden tables agree."
     fi
     return "$fail"
 }

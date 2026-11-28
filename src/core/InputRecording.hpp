@@ -2,6 +2,8 @@
 
 #include "core/Input.hpp"
 
+#include <entt/entity/fwd.hpp>
+
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -69,6 +71,25 @@ struct InputRecording {
     // than as the rate it was authored from. A rate round-trips through a
     // division and this does not have to.
     float fixedDelta{1.0f / 60.0f};
+
+    // THE RUN SEED, when the game claimed one (RandomService::ClaimRunSeed, core/RandomService.hpp): the number
+    // every stream of the run grew from. Carried in the file because a game that asks for a different run each
+    // time takes its seed from entropy, which a replay does not have - the recording is the only place the
+    // numbers the run drew can be asked for again. A replay pins it before any layer attaches, so the game's own
+    // claim yields to it. Absent when nothing claimed one: the root seed was the default, 0, which a replay
+    // starts with anyway, and a recording that never needed a seed is written exactly as before. A `seed` line
+    // is a version 3 key; it is captured at tick 0, so a seed changed later is not recorded - a game that
+    // reseeds mid-run must do it from simulation state (RandomService::Reseed), which a replay reproduces.
+    bool hasSeed{false};
+    uint64_t seed{0};
+
+    // The two halves of how the seed travels, here so that the app and a suite call the same code.
+    // CaptureRunSeed, while recording and on the first tick: copies the seed a game claimed out of the
+    // registry's RandomService, and leaves hasSeed false when none was (or there is no service).
+    // PinRunSeed, while replaying and before any layer attaches: pins the recorded seed in the registry's
+    // service (creating it), so a ClaimRunSeed from the game yields to it; does nothing for a file with no seed.
+    void CaptureRunSeed(const entt::registry& registry);
+    void PinRunSeed(entt::registry& registry) const;
 
     // Every tick, materialised. The delta encoding is a property of the FILE,
     // not of this: a caller wants to ask for tick N, and reconstructing it from

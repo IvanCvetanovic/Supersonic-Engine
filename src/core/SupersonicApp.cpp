@@ -697,6 +697,15 @@ void SupersonicApp::setUpRecording(const std::string& startupScene) {
                           : m_registry.ctx().emplace<SimulationClock>();
         clock.fixedDelta = loaded->fixedDelta;
 
+        // THE RUN SEED comes from the file, when the recorded run claimed one, and is PINNED here: before any
+        // layer attaches (a layer is pushed after this constructor returns), so the game's own ClaimRunSeed in
+        // OnAttach yields to it and gets the recorded seed back. A game that took its seed from entropy would
+        // otherwise draw a different run in every replay and diverge at the first checkpoint after a draw. A
+        // recording with no seed pins nothing and the root seed is the default, 0, which the recorded run had
+        // too (it claimed none), and a game that claims one anyway meets a recording that did not need it.
+        loaded->PinRunSeed(m_registry);
+        if (loaded->hasSeed) SUPERSONIC_LOG_INFO("Replay") << "The run seed is pinned to the recorded one." << std::endl;
+
         SUPERSONIC_LOG_INFO("Replay")
             << "Replaying " << loaded->ticks.size() << " tick(s) from "
             << m_options.replayPath << " at " << (1.0f / loaded->fixedDelta) << " Hz."
@@ -767,6 +776,13 @@ bool SupersonicApp::stepRecording(uint64_t tick) {
     }
 
     if (m_recording) {
+        // THE RUN SEED, taken once, on the first tick: after every layer's OnAttach (where a game claims one,
+        // RandomService::ClaimRunSeed) and before anything has drawn, so it is the seed the run's streams grew
+        // from. Written only if one was claimed; a recording that never needed one is the file it always was.
+        // A seed changed after tick 0 is not recorded: a game that reseeds mid-run does it from simulation
+        // state, which a replay reproduces.
+        if (tick == 0) m_recording->CaptureRunSeed(m_registry);
+
         if (atCheckpoint) {
             m_recording->checkpoints.push_back(
                 ReplayCheckpoint{tick, StateHash::Compute(m_registry)});

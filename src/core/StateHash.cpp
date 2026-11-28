@@ -3,6 +3,7 @@
 #include "core/EntityIds.hpp"
 #include "core/EventQueue.hpp"
 #include "core/PhysicsSettings.hpp"
+#include "core/RandomService.hpp"
 #include "core/SimulationClock.hpp"
 #include "core/TimeControl.hpp"
 
@@ -77,6 +78,7 @@ uint64_t seedFor(const entt::registry& registry, entt::entity entity) {
 constexpr uint64_t kGroupsDomain = 0x47524f555053ull;
 constexpr uint64_t kEventsDomain = 0x4556454e5453ull;
 constexpr uint64_t kWorldHoldDomain = 0x484f4c44574c44ull;   // "HOLDWLD"
+constexpr uint64_t kRandomDomain = 0x52414e444f4dull;         // "RANDOM"
 
 // The entity's group names folded as the names SORTED AND UNIQUE, whatever order the component holds
 // them in. GroupsComponent keeps that invariant in every mutator and the codec's reader restores it,
@@ -473,6 +475,28 @@ uint64_t Compute(const entt::registry& registry) {
         hash = mix(hash, &kEventsDomain, sizeof(kEventsDomain));
         hash = mix(hash, &eventTotal, sizeof(eventTotal));
         hash = mix(hash, &eventCount, sizeof(eventCount));
+    }
+
+    // THE RANDOM STREAMS (core/RandomService.hpp): the root seed, how many streams there are and one mixed
+    // (key, state) per stream ADDED, so the order they were created in is not state (the argument the entity
+    // walk makes about the registry's view order). A tick writes a stream's state and a later tick reads it,
+    // which is the rule at the top of the header, and it is why a script that draws in a different order than in
+    // the recording changes the hash at the next checkpoint and does not silently diverge.
+    //
+    // ONLY once a stream exists, the guard every term after the entity walk follows and the rule at the foot of
+    // this function states: a registry with no service, or a service nobody has drawn from (an app that merely
+    // pinned a seed), hashes byte for byte as it did before the service existed, so no kCanonical, recording or
+    // golden moves. The terms are independent and guarded separately, so landing one without another changes
+    // nothing for the other. The fold order, shared by every card that adds one: the entity walk, the id
+    // counter, PhysicsSettings, the world hold, the pending events, THIS, then the game's contributors. The
+    // claimed and pinned flags stay out on purpose (they say how the seed arrived, not what a tick will draw), and
+    // so do the engine's particles, which are per-frame and cosmetic and draw from a stateless keyed hash that
+    // never creates a service (core/ParticleSystem.hpp).
+    if (const auto* random = registry.ctx().find<const RandomService>(); random != nullptr && random->StreamCount() != 0) {
+        Mixer folded(mix(kSeed, &kRandomDomain, sizeof(kRandomDomain)));
+        random->FoldInto(folded);
+        const uint64_t value = folded.Value();
+        hash = mix(hash, &value, sizeof(value));
     }
 
     // WHAT THE GAME SAYS ITS STATE IS, for the games whose state is not in the

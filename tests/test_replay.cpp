@@ -20,6 +20,7 @@
 #include "core/InputRecording.hpp"
 #include "core/Components.hpp"
 #include "core/EntityIds.hpp"
+#include "core/RandomService.hpp"
 #include "core/SceneSerializer.hpp"
 #include "core/StateHash.hpp"
 #include "core/UIInput.hpp"
@@ -1454,6 +1455,216 @@ static void testReplayFormat3AndAVersion2FileStillLoads() {
     CHECK_MSG(!tooBig.ok, "a version 2 click past a 32-bit index is not an index");
 }
 
+// --- The run seed travels with a recording (S8) -----------------------------------------------------------
+//
+// A game that wants a different run each time claims a seed from entropy (RandomService::ClaimRunSeed), and a
+// replay has no entropy: the file is the only place the numbers the run drew can be asked for again. The line is a
+// version 3 key; a recording that never claimed one is the version 2 file it always was.
+
+static void testASeedLineRoundTripsAndOnlyThenIsTheFileVersionThree() {
+    // A recording with no seed is written BYTE FOR BYTE as the writer wrote it before the seed existed: these two
+    // texts are the output of the writer at the commit before this one (checked out and run), a richer recording
+    // and a bare one. Neither carries a seed line and both say version 2.
+    InputRecording rich;
+    rich.scenePath = "assets/scenes/MainScene.scene";
+    rich.fixedDelta = 1.0f / 60.0f;
+    rich.ticks.assign(3, Input::TickInput{});
+    rich.ticks[1].axes = { { "MoveX", 0.5f } };
+    rich.ticks[2].scroll = 1.0f;
+    rich.checkpoints = { { 0, 0x0123456789abcdefull }, { 60, 0xfedcba9876543210ull } };
+    CHECK_MSG(InputRecording::Write(rich) ==
+                  "SUPERSONICREPLAY 2\n"
+                  "scene assets/scenes/MainScene.scene\n"
+                  "step 3c888889\n"
+                  "ticks 3\n"
+                  "axis MoveX\n"
+                  "checkpoint 0 0123456789abcdef\n"
+                  "checkpoint 60 fedcba9876543210\n"
+                  "t 1 axis 0=3f000000\n"
+                  "t 2 scroll 3f800000\n"
+                  "end 3\n",
+              "a recording with no seed is written exactly as before");
+    InputRecording bare;
+    bare.scenePath = "a.scene";
+    bare.ticks.assign(2, Input::TickInput{});
+    CHECK_MSG(InputRecording::Write(bare) ==
+                  "SUPERSONICREPLAY 2\nscene a.scene\nstep 3c888889\nticks 2\nend 2\n",
+              "and so is a bare one");
+
+    // With a seed: version 3, the seed line straight after the step, and it comes back exactly.
+    InputRecording seeded = rich;
+    seeded.checkpoints = { { 0, 0x0123456789abcdefull }, { 2, 0xfedcba9876543210ull } };   // a file only names ticks it reached
+    seeded.hasSeed = true;
+    seeded.seed = 0x0123456789abcdefull;
+    const std::string text = InputRecording::Write(seeded);
+    CHECK_MSG(text.rfind("SUPERSONICREPLAY 3\n", 0) == 0, "a seed makes the file version 3");
+    CHECK_MSG(text.find("step 3c888889\nseed 0123456789abcdef\nticks 3\n") != std::string::npos,
+              "with the seed after the step line");
+    const InputRecording back = roundTrip(seeded);
+    CHECK_MSG(back.hasSeed && back.seed == 0x0123456789abcdefull, "and it reads back to the bit");
+    CHECK_MSG(back.ticks.size() == 3 && back.checkpoints.size() == 2, "with the rest of the file as it was");
+
+    // Zero is a seed (a game can claim 0): the flag is what says there is one, not the number.
+    InputRecording zero = bare;
+    zero.hasSeed = true;
+    zero.seed = 0;
+    CHECK_MSG(InputRecording::Write(zero) ==
+                  "SUPERSONICREPLAY 3\nscene a.scene\nstep 3c888889\nseed 0000000000000000\nticks 2\nend 2\n",
+              "a claimed seed of 0 is written");
+    const InputRecording zeroBack = roundTrip(zero);
+    CHECK_MSG(zeroBack.hasSeed && zeroBack.seed == 0, "and read back as a seed");
+
+    // The grammar is one union: a seed beside an id click key is one version 3 file with both, and a seed beside
+    // index-only clicks is version 3 too (the seed needs it) with the plain index keys intact.
+    InputRecording both = emptyRun(3);
+    both.hasSeed = true;
+    both.seed = 42;
+    setClicks(both.ticks[1], {7, kIndexFlag | 3});
+    const InputRecording bothBack = roundTrip(both);
+    CHECK_MSG(bothBack.hasSeed && bothBack.seed == 42 && clicksOf(bothBack.ticks[1]) == clicksOf(both.ticks[1]),
+              "a seed and an id key are one version 3 file and both survive");
+    InputRecording indexOnly = emptyRun(3);
+    indexOnly.hasSeed = true;
+    indexOnly.seed = 9;
+    setClicks(indexOnly.ticks[2], {kIndexFlag | 12, kIndexFlag | 3});
+    const std::string indexText = InputRecording::Write(indexOnly);
+    CHECK_MSG(indexText.rfind("SUPERSONICREPLAY 3\n", 0) == 0 &&
+                  indexText.find(" click 4611686018427387907,4611686018427387916\n") != std::string::npos,
+              "a seed with index-only clicks is version 3, and in version 3 an index key is written whole, flag and all");
+    const InputRecording indexBack = roundTrip(indexOnly);
+    CHECK_MSG(indexBack.hasSeed && clicksOf(indexBack.ticks[2]) == std::vector<uint64_t>({kIndexFlag | 3, kIndexFlag | 12}),
+              "and they come back, sorted as a file always holds them");
+}
+
+static void testVersionThreeIsReadFourIsRefusedAndASeedNeedsVersionThree() {
+    for (const int version : {1, 2, 3}) {
+        const InputRecording parsed = InputRecording::Parse(
+            "SUPERSONICREPLAY " + std::to_string(version) + "\nticks 0\nend 0\n", "v.replay");
+        CHECK_MSG(parsed.ok && !parsed.hasSeed, "version " + std::to_string(version) + " is read, with no seed: " + parsed.error);
+    }
+    const InputRecording four = InputRecording::Parse("SUPERSONICREPLAY 4\nticks 0\nend 0\n", "v4.replay");
+    CHECK_MSG(!four.ok && four.error.find("reads versions 1 to 3") != std::string::npos, "version 4 is refused: " + four.error);
+
+    // A version 3 file with no seed line reads as no seed.
+    const InputRecording noSeed = InputRecording::Parse("SUPERSONICREPLAY 3\nstep 3c888889\nticks 0\nend 0\n", "n.replay");
+    CHECK_MSG(noSeed.ok && !noSeed.hasSeed, "a version 3 file with no seed reads as none");
+
+    // A seed in a file whose magic line cannot carry one is refused, with its line.
+    for (const int version : {1, 2}) {
+        const InputRecording refused = InputRecording::Parse(
+            "SUPERSONICREPLAY " + std::to_string(version) + "\nstep 3c888889\nseed 0123456789abcdef\nticks 0\nend 0\n", "old.replay");
+        CHECK_MSG(!refused.ok && refused.error.find("old.replay:3:") != std::string::npos &&
+                      refused.error.find("version 3") != std::string::npos,
+                  "a seed line in a version " + std::to_string(version) + " file is refused with its line: " + refused.error);
+    }
+
+    // Malformed tokens and a second line, all refused with their line numbers.
+    const char* badSeeds[] = {"seed 123", "seed 0123456789abcdeg", "seed 0123456789abcdef0", "seed", "seed 0123456789abcdef extra",
+                              "seed -123456789abcdef", "seed 0x23456789abcdef"};
+    for (const char* line : badSeeds) {
+        const InputRecording refused = InputRecording::Parse(
+            std::string("SUPERSONICREPLAY 3\n") + line + "\nticks 0\nend 0\n", "bad.replay");
+        CHECK_MSG(!refused.ok && refused.error.find("bad.replay:2:") != std::string::npos,
+                  std::string("'") + line + "' is not a seed: " + refused.error);
+    }
+    const InputRecording twice = InputRecording::Parse(
+        "SUPERSONICREPLAY 3\nseed 0000000000000001\nseed 0000000000000002\nticks 0\nend 0\n", "two.replay");
+    CHECK_MSG(!twice.ok && twice.error.find("two.replay:3:") != std::string::npos, "a second seed line is refused: " + twice.error);
+
+    // And a header keyword may not come after the ticks begin, the seed included.
+    const InputRecording late = InputRecording::Parse(
+        "SUPERSONICREPLAY 3\nticks 1\nt 0\nseed 0000000000000001\nend 1\n", "late.replay");
+    CHECK_MSG(!late.ok, "a seed after the first tick is refused");
+
+    // Upper case hex is read, like every other hex field of the file.
+    const InputRecording upper = InputRecording::Parse("SUPERSONICREPLAY 3\nseed ABCDEF0123456789\nticks 0\nend 0\n", "u.replay");
+    CHECK_MSG(upper.ok && upper.hasSeed && upper.seed == 0xABCDEF0123456789ull, "upper case digits read");
+}
+
+namespace {
+
+// A run as the app makes it, minus the window: a registry, a game that claims a seed from "entropy" in its
+// OnAttach and then draws one number a tick from a named stream into a position, checkpoints every 60 ticks. The
+// calls are the app's own (InputRecording::CaptureRunSeed on the first tick, PinRunSeed before anything attaches,
+// RandomService::ClaimRunSeed), so what this proves is what the app relies on.
+struct SeededRun {
+    std::vector<uint64_t> checkpoints;   // the hash at ticks 0, 60, 120, ...
+    int divergedAt{-1};                  // the first checkpoint tick that disagreed with `expected`, or -1
+};
+
+SeededRun playASeededRun(uint64_t entropy, InputRecording* record, const InputRecording* replay) {
+    SeededRun run;
+    entt::registry registry;
+    const entt::entity walker = registry.create();
+    registry.emplace<TransformComponent>(walker);
+
+    // SupersonicApp's constructor: a replay pins its recorded seed first.
+    if (replay != nullptr) replay->PinRunSeed(registry);
+    // The game's OnAttach: it wants a different run each time and asks for entropy; what it USES is what it is given.
+    const uint64_t seed = RandomService::Get(registry).ClaimRunSeed(entropy);
+
+    for (int tick = 0; tick < 180; ++tick) {
+        if (record != nullptr && tick == 0) record->CaptureRunSeed(registry);   // stepRecording(0)
+        if (tick % 60 == 0) {
+            const uint64_t hash = StateHash::Compute(registry);
+            run.checkpoints.push_back(hash);
+            if (replay != nullptr && run.divergedAt < 0) {
+                const ReplayCheckpoint* expected = replay->CheckpointAt(static_cast<uint64_t>(tick));
+                if (expected != nullptr && expected->hash != hash) run.divergedAt = tick;
+            }
+            if (record != nullptr) record->checkpoints.push_back(ReplayCheckpoint{static_cast<uint64_t>(tick), hash});
+        }
+        auto& transform = registry.get<TransformComponent>(walker);
+        transform.position.x += RandomService::Get(registry).Stream("walk").Unit() + static_cast<float>(seed & 1u);
+    }
+    return run;
+}
+
+} // namespace
+
+static void testAReplayCarriesTheSeedThatMadeItsRandomness() {
+    // Run A claims a seed from entropy, draws in its ticks and records.
+    InputRecording recorded = emptyRun(180);
+    const SeededRun a = playASeededRun(0xA1A1A1A1A1A1A1A1ull, &recorded, nullptr);
+    CHECK_MSG(recorded.hasSeed && recorded.seed == 0xA1A1A1A1A1A1A1A1ull, "the recording kept the seed the game claimed");
+    CHECK_EQ(static_cast<int>(a.checkpoints.size()), 3);
+
+    // Through the file, as a person would send it.
+    const InputRecording fromFile = roundTrip(recorded);
+    CHECK_MSG(fromFile.hasSeed && fromFile.seed == recorded.seed, "and the file kept it");
+
+    // Run B pins the seed from the file. Its game asks for DIFFERENT entropy and is given the recorded seed back,
+    // so every checkpoint reproduces.
+    const SeededRun b = playASeededRun(0xB2B2B2B2B2B2B2B2ull, nullptr, &fromFile);
+    CHECK_MSG(b.divergedAt < 0 && b.checkpoints == a.checkpoints, "a replay with the recorded seed reproduces every checkpoint");
+
+    // Run C is pinned to ANOTHER seed (the file edited): checkpoint 0 agrees (nothing has drawn, so no stream and no
+    // seed in the hash yet) and the first checkpoint after a draw does not.
+    InputRecording edited = fromFile;
+    edited.seed = 0xC3C3C3C3C3C3C3C3ull;
+    const SeededRun c = playASeededRun(0xA1A1A1A1A1A1A1A1ull, nullptr, &edited);
+    CHECK_MSG(c.divergedAt == 60, "a different seed diverges at the first checkpoint after a draw, tick 60");
+    CHECK_MSG(c.checkpoints[0] == a.checkpoints[0], "while checkpoint 0 agrees: nothing had drawn");
+
+    // Run D: the same file with the seed line removed. The game asks for entropy again and is given it, so the
+    // run is another run: this is why the seed has to travel.
+    InputRecording stripped = fromFile;
+    stripped.hasSeed = false;
+    stripped.seed = 0;
+    const SeededRun d = playASeededRun(0xD4D4D4D4D4D4D4D4ull, nullptr, &stripped);
+    CHECK_MSG(d.divergedAt == 60, "a recording without its seed does not reproduce a run that drew from entropy");
+
+    // A game that claims nothing records nothing, and the file is the old one.
+    entt::registry quiet;
+    InputRecording unclaimed = emptyRun(1);
+    unclaimed.CaptureRunSeed(quiet);
+    CHECK_MSG(!unclaimed.hasSeed, "no service, no seed");
+    RandomService::Get(quiet).Reseed(5);
+    unclaimed.CaptureRunSeed(quiet);
+    CHECK_MSG(!unclaimed.hasSeed, "and a service whose seed was only set, never claimed, records none");
+    CHECK_MSG(InputRecording::Write(unclaimed).rfind("SUPERSONICREPLAY 2\n", 0) == 0, "so the file stays version 2");
+}
+
 static void testAVersionOneRecordingStillReads() {
     // Version 2 only ADDED the wheel, so a version 1 file is a version 2 file
     // that never turned it. Refusing one would throw away every recording made
@@ -1515,6 +1726,9 @@ static void runTests() {
     testAReplayedTickAnswersTheWheel();
     testACaptureCarriesTheWheel();
     testAVersionOneRecordingStillReads();
+    testASeedLineRoundTripsAndOnlyThenIsTheFileVersionThree();
+    testVersionThreeIsReadFourIsRefusedAndASeedNeedsVersionThree();
+    testAReplayCarriesTheSeedThatMadeItsRandomness();
     testAClickRecordedInAChurnedRegistryReplaysOnTheSameButtonInAFreshOne();
     testReplayFormat3AndAVersion2FileStillLoads();
     testAnEmptyRunSurvivesTheRoundTrip();

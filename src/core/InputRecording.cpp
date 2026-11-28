@@ -1,6 +1,7 @@
 #include "core/InputRecording.hpp"
 
 #include "core/EntityIds.hpp"
+#include "core/RandomService.hpp"
 #include "core/UIInput.hpp"
 
 #include <limits>
@@ -30,9 +31,12 @@ constexpr const char* kMagic = "SUPERSONICREPLAY";
 // THE WRITER EMITS THE LOWEST VERSION THAT CAN EXPRESS WHAT IT IS WRITING. A recording
 // with nothing in it that needs 3 is version 2, byte for byte as it always was, so a
 // session recorded against a registry with no ids neither changes its file nor loses its
-// older readers. What needs 3 today: a click key that is an id. Every later key a version
-// 3 grammar gains joins this list, and the number is the newest the reader knows.
-// Anything newer than that is refused.
+// older readers. What needs 3 today: a click key that is an id, and a `seed` line (the run
+// seed a game claimed, RandomService::ClaimRunSeed). Every later key a version 3 grammar gains
+// joins this list, and the number is the newest the reader knows. Anything newer than that is
+// refused. A `seed` line in a version 1 or 2 file is refused too, with its line number: the
+// file claims a grammar that has no such line, and reading it would let a hand-edited file
+// carry a key its own magic line says it cannot.
 constexpr int kNewestVersion = 3;
 constexpr int kBaseVersion = 2;
 constexpr int kOldestReadableVersion = 1;
@@ -47,6 +51,7 @@ bool isIndexKey(uint64_t key) {
 // The version a recording's content needs.
 int versionNeededBy(const InputRecording& recording) {
     int needed = kBaseVersion;
+    if (recording.hasSeed) needed = std::max(needed, 3);
     for (const Input::TickInput& tick : recording.ticks) {
         for (const uint64_t key : tick.clicked) {
             if (!isIndexKey(key)) needed = std::max(needed, 3);
@@ -261,6 +266,19 @@ void collectNames(const InputRecording& recording, std::vector<std::string>& act
 
 } // namespace
 
+void InputRecording::CaptureRunSeed(const entt::registry& registry) {
+    hasSeed = false;
+    seed = 0;
+    if (const RandomService* random = RandomService::Find(registry); random != nullptr && random->RunSeedClaimed()) {
+        hasSeed = true;
+        seed = random->RootSeed();
+    }
+}
+
+void InputRecording::PinRunSeed(entt::registry& registry) const {
+    if (hasSeed) RandomService::Get(registry).PinRunSeed(seed);
+}
+
 std::string InputRecording::Write(const InputRecording& recording) {
     std::ostringstream out;
 
@@ -277,6 +295,9 @@ std::string InputRecording::Write(const InputRecording& recording) {
     out << kMagic << ' ' << version << '\n';
     if (!recording.scenePath.empty()) out << "scene " << recording.scenePath << '\n';
     out << "step " << hex(bitsOf(recording.fixedDelta), 8) << '\n';
+    // Only when a game claimed a seed, and then the file is version 3 (versionNeededBy): a recording
+    // that never claimed one is the version 2 file it always was, byte for byte.
+    if (recording.hasSeed) out << "seed " << hex(recording.seed, 16) << '\n';
     out << "ticks " << recording.ticks.size() << '\n';
 
     // One name per line, rest-of-line, so a name containing a space is not a
@@ -478,6 +499,7 @@ InputRecording InputRecording::Parse(const std::string& text, const std::string&
     bool startedTicks = false;
     uint64_t declaredTicks = 0;
     bool sawTickCount = false;
+    bool sawSeed = false;
 
     std::vector<std::string> actionNames;
     std::vector<std::string> axisNames;
@@ -756,6 +778,23 @@ InputRecording InputRecording::Parse(const std::string& text, const std::string&
                 return fail(lineNumber, "a tick step of " + std::to_string(recording.fixedDelta) +
                                             " seconds is not a step");
             }
+        } else if (keyword == "seed") {
+            // The run seed: sixteen hex digits, once, and only in a file whose magic line says it knows the
+            // key. Gated on the version the FILE declared, not on what this build would write.
+            if (fileVersion < 3) {
+                return fail(lineNumber, "a 'seed' line belongs to version 3 and this file says version " +
+                                            std::to_string(fileVersion));
+            }
+            if (sawSeed) return fail(lineNumber, "a second 'seed' line: the run has one seed");
+            std::string token;
+            std::string extra;
+            uint64_t value = 0;
+            if (!(line >> token) || token.size() != 16 || !parseHex(token, 16, value) || (line >> extra)) {
+                return fail(lineNumber, "the run seed must be sixteen hex digits");
+            }
+            recording.hasSeed = true;
+            recording.seed = value;
+            sawSeed = true;
         } else if (keyword == "ticks") {
             std::string token;
             if (!(line >> token) || !parseIndex(token, declaredTicks)) {

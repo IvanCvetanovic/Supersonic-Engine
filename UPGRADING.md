@@ -92,6 +92,92 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### Engine particle emitters throw the same fountain on every run, every Play, every frame rate and every standard library (S8, step 6)    HASH_S8_1    28 November 2026
+Level:      Behaviour (every engine emitter's particles are different ones from before, so a picture that shows one moves), Compile (additive: `ParticleEmitterComponent::spawnCount`,
+            `ParticleSystem::InitialVelocity`)
+Changed:    The particle system drew from a function-static `std::mt19937{12345}` behind a `std::uniform_real_distribution<float>`, three draws per spawned particle, shared by every emitter
+            in the process and never reseeded. So a second Play, a second scene or a second test in one process continued where the first stopped; adding an emitter to a scene changed every
+            other emitter's particles; the float it produced was library-defined (libstdc++, libc++ and the MSVC STL may differ); and the three draws were the arguments of one constructor
+            call, whose evaluation order C++ leaves unspecified (GCC evaluates right to left, MSVC left to right), so the same generator could put its numbers on different axes on two
+            compilers. Now the k-th particle an emitter spawns is born with a velocity that is a stateless function of (the run seed, the emitter's identity, k): three hashes of a key
+            (`ParticleSystem::InitialVelocity`, on the engine's SplitMix64 primitive, see the entry below), drawn in the order x, y, z, with the expression the system always used for what to do with
+            them (x and z centred on 0 and scaled by `velocityRange`, y in [0.5, 0.5 + range)). The identity is the emitter's stable id when it has one and its slot when it has not, never its
+            handle. `ParticleEmitterComponent::spawnCount` (runtime only, like `emitAccumulator`: not persisted, not hashed, no codec or undo entry) counts spawns and restarts at 0 with every scene
+            load, which is what fixes "a second Play continues from the first". The root seed is read from the registry's `RandomService` if a game made one (a game that claims a seed gets
+            its own fountain too) and is 0 otherwise; the particle system never creates a service, so engine emitters cannot move a state hash. Particles stay per-frame, on the frame's delta,
+            and cosmetic and out of the hash: how many have spawned by a given tick depends on the frame rate, which is why they draw statelessly and not from a hashed stream. What you see:
+            the two engine scenes that contain an emitter, `MainScene` and `AllPasses`, render a different fountain, in the emitter's pixels only (268 pixels inside a 34 x 97 box, 755 x 389
+            picture, lavapipe, `--hidden --frames 120 --fixed-step --window 1280x720`: `MainScene` md5 f640f118318094bd8cd70f81d1b8efa2 to 34cf89ee4bf4c9db0ca2bcaf4abdf0b2, `AllPasses`
+            41ace5642f284c38675b8c855374731a to 5f415fbedd39e67fac8de9f114bd7fdb; a same-machine oracle, not a portable golden). Both still read as a stream of sparks.
+Affects:    Penumbra (pin 1a05128): no use of the engine's emitters or its particle system (searched `ParticleEmitterComponent`, `core/ParticleSystem.hpp`, `Supersonic::ParticleSystem`, `emitAccumulator`,
+            `spawnCount` in `game/` and `tests/` of the clone, HEAD d4725ea: 0 files; its `ParticleSystemDef` and `game/eth/Particles.*` are the original game's own, and its generator is
+            `Penumbra::Eth::Random`). Magic Portals (pin 1fc77be): none (the same terms in HEAD a010145: 0 files; its particles are its own pooled quads, `game/sim/Particles.*`). Neither game's picture
+            moves. A game that adds an engine emitter gets a sequence that is its own and stable from the first.
+To do:      Nothing. A game that stores a picture of a scene with an engine emitter (a screenshot baseline) re-records it.
+Fallout:    None for either game. Engine: `tools/check.sh frames` compares a scene with itself, so it does not move; no hash, replay or checkpoint moves (particles are not in the hash:
+            `MainScene` still records `4b4f6070b2b09b25 d6a63d7ced40b341 a2a03d74d31e2069 146038be260a03e0`).
+Migrator:   none
+Switch:     None for the sequence: the old one was a defect (it depended on everything the process had done before). A game that wants its own particles keeps its own generator and nothing here touches it.
+Verified:   cloud only, GCC 13.3, Release with `-Werror`, with the entry above: `test_particles` 40 checks (8 before). Failing first: the two cases that need only the old API failed on the old code
+            (the second run threw other particles than the first, and an emitter's particles changed when a second emitter joined the scene) and the rest did not compile (`InitialVelocity`,
+            `spawnCount`). The eight pinned velocities are bit patterns computed by `tools/random_ref.py`, not by the engine. The "before" picture is the same engine linked against the old
+            `ParticleSystem.cpp` (the old object first, the new library behind it); the pixel counts above are from that pair. Not run: MSVC, libc++, both laptops' pictures (the draw is CPU-side, so
+            they should agree; the look is the check that it is still a fountain, and the handoff asks a person to look).
+
+### RandomService: portable seeded streams, in the state hash once one is drawn from, restarted by a scene load, and a seed that travels with a recording (S8, steps 1 to 5)    HASH_S8_1    28 November 2026
+Level:      Compile (additive: `RandomService`, `RandomStream`, `InputRecording::hasSeed`, `seed`, `CaptureRunSeed` and `PinRunSeed`), Behaviour (a registry whose
+            context holds a `RandomService` that has a stream hashes differently from one that does not, and a scene load now drops a service's streams), Data (an
+            optional `seed` line in a replay file, which makes the file version 3), Build (one test executable, `test_random`; `tools/random_ref.py`; `tools/check.sh docs`
+            compares the golden tables with it)
+Changed:    The engine has random numbers that are the same numbers on every machine. `RandomService::Get(registry)` returns a service in the registry's context that
+            hands out named streams (`Stream("loot")`), optionally salted (`Stream("loot", RandomService::EntitySalt(registry, entity))`, so each entity has a sequence of
+            its own that does not depend on how many others draw or in what order). One 64-bit integer generator (SplitMix64) is the whole of it: the conversions are the
+            engine's own and exact (`Unit()` is a multiple of 2^-24 in [0, 1), `UnitDouble()` of 2^-53, `Range(a, b)` is closed and takes its bounds either way round,
+            `IntRange(lo, hi)` is inclusive, unbiased and works over the whole of `int`, `Chance(p)`, `Shuffle`), and nothing uses libm or `std::uniform_*`, which differ
+            between libstdc++, libc++ and the MSVC STL. `tools/random_ref.py` is a transcription in Python that generates the golden tables `test_random` pins, and
+            it asserts the generator's published vectors first. Four rules a game meets. (1) A SCENE LOAD DROPS EVERY STREAM and keeps the root seed, as it gives the clock
+            a fresh start, so Stop then Play, a level change and a replay's second launch draw the numbers the first did; the service itself lives on in the context.
+            (2) THE STATE HASH folds the root seed and every stream's state in, but only once a stream exists, so no hash that exists moves: `kCanonical`
+            9336017844395371136, both recorded trails, the id-seeded 912080616527429447 and every checkpoint of `MainScene` (`4b4f6070b2b09b25 d6a63d7ced40b341
+            a2a03d74d31e2069 146038be260a03e0`) are untouched. A run that starts drawing changes its own hash from its first draw, and a script that draws in another order
+            than in the recording changes it at the next checkpoint instead of silently diverging. (3) THE RUN SEED. The root seed is 0 until something sets it
+            (determinism is the default). A game that wants a different run each time says so once, in `OnAttach`, and uses the number it is given back:
+            `const uint64_t seed = RandomService::Get(registry).ClaimRunSeed(wantedFromEntropy);` it takes effect only while no stream exists and nothing has claimed or pinned
+            a seed; otherwise it changes nothing, says so once and returns the seed in force. `Reseed(seed)` sets the root and drops the streams at any time, for a game that
+            reseeds from simulation state. (4) A RECORDING CARRIES THE CLAIMED SEED: `--record` writes a `seed <16 hex digits>` line when a seed was claimed (captured on the first
+            tick, so a seed changed later is not recorded) and `--replay` pins it before any layer attaches, so the game's own `ClaimRunSeed` gets the recorded one back. A file with
+            a seed line is version 3 (the plan's one union grammar, beside X2's id click keys); a recording that never claimed one is the version 2 file it always was, byte for
+            byte (pinned against the output of the writer before this commit), and versions 1 to 3 are read, 4 is refused, and a `seed` line in a version 1 or 2 file is
+            refused with its line number. Other things a game can now call: `RandomService::Mix64`, `Hash(key, counter)` (a stateless draw, the counter-th output of a stream that
+            started at the key), `UnitFloat`, `NameKey`, `StreamKey`, `EntitySalt`, `PinRunSeed` (the app's), `ToBytes` and `FromBytes` (the streams as bytes sorted by key,
+            for a save-game or a rollback snapshot), and `FoldInto`. THE PER-ENTITY SALT IS THE ENTITY'S STABLE ID (X2) when it has one and its slot when it has none, never
+            its handle: a handle carries a version that every `registry.clear()` bumps, so a handle-salted stream would be a function of how many scenes the process had loaded.
+            A slot is not safe either: `test_random` loads a scene, destroys an entity and creates another, loads again, and pins that EnTT hands the slots back in another
+            order, while the ids come back as the file wrote them, so a stream keyed by id draws what it drew before the run. Number an entity (`EntityIds::AssignIfInUse`) before
+            asking for its stream if the stream must survive an undo or a Stop after a run that churned entities. Draws are the tick's: single-threaded by contract, never from a
+            `JobSystem` job.
+Affects:    Penumbra (pin 1a05128): nothing in `game/` or `tests/` names a symbol this commit adds or changes (searched `RandomService`, `RandomStream`, `ClaimRunSeed`,
+            `StateHash`, `InputRecording`, `RegisterContributor`, `--seed`: 0 files, HEAD d4725ea). Its own generator is `Penumbra::Eth::Random` (raw MT19937 words with its own modulo
+            and division, identical on every library), reseeded from the game's millisecond counter; it is not touched and migrating it is not recommended (its goldens depend on
+            that sequence). It builds the engine as a subproject: 5 of its files have `using namespace Supersonic` and the new names are `RandomService` and `RandomStream`, which
+            nothing there defines (searched). Magic Portals (pin 1fc77be): the same terms, 0 files (HEAD a010145); its own `Particles::Random` alias and `std::mt19937` generators
+            are untouched, and moving them onto `RandomService` would move every sparkle and the md5 picture baselines, so it is not recommended. Neither game records replays through the
+            engine (MP forwards `--record` and `--replay` to it and has no `.replay` file), so no replay file moves.
+To do:      Nothing. A game that wants engine randomness asks for a stream inside a tick and, if it wants a different run each time, claims a seed once in `OnAttach` and uses the number
+            it is given back. Draw per-entity numbers from a per-entity stream, not from a shared one: a shared stream follows the registry's view order, which depends on how components
+            were added and removed. A game that reseeds mid-run does it from simulation state, because the recording keeps only the seed claimed before tick 0.
+Fallout:    None for either game: no hash, replay, golden or picture moves (no engine hash moves either; see Changed). `test_scripts`, `test_scriptabi` and the rest do not move.
+Migrator:   none
+Switch:     Do not ask for a stream: a registry without one hashes as it always did, and nothing else in the engine draws from the service.
+Verified:   cloud only, GCC 13.3, Release with `-Werror`: every target builds with no warning; all 74 ctest entries pass (`SUPERSONIC_REQUIRE_DEVICE=1`, `test_device` ran);
+            `tools/check.sh docs` (73 suites; the golden tables agree with `tools/random_ref.py`, which asserts the published SplitMix64 vectors for seed 0 and FNV-1a's before it prints a row);
+            `tools/verify-replay.sh --expect-checkpoints` on `MainScene` (180 of 180, the four checkpoints above, a corrupted checkpoint caught at tick 180, and the file it writes is
+            version 2 with no seed line). Failing first: `test_random` did not compile (`core/RandomService.hpp` did not exist), and with the service there and a scene load that did not
+            reset it its load and Play/Stop cases failed (6 checks); `test_replay` did not compile (`InputRecording::hasSeed`); with the state-hash term disabled 5 checks of `test_determinism`
+            fail. Mutations, each caught by the case that pins it: a handle-salted stream (3 checks), `Below` without its rejection loop (6), `Chance` with `<=` (1, after two
+            edge-of-the-grid cases were added that reach a draw of exactly 0 and of 1 - 2^-24). Counts: `test_random` 464 checks, `test_determinism` 209 (194 before), `test_replay` 372 (329
+            before). Not run: MSVC, a second CPU, both games' suites, the editor. (Clang 18 and the other legs of the cross-platform proof are in the closing S8 entry.)
+
 ### S7 fix pass: a hold's events and contacts, a slider that takes a typed 16, one verdict for a stalled replay, pinned checkpoints    3db279d, 7ae6e19    28 November 2026
 Level:      Behaviour (a world hold: the events a script emitted wait for the first tick after it, and a layer reads the contact tracker as Stay and no
             edge; the editor's slider takes a typed value up to 16), Compile (Clang 18 builds the engine again; additive: `EventQueue::BeginTick(registry, held = false)`,

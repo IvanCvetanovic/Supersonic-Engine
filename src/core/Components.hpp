@@ -1975,6 +1975,14 @@ struct ParticleEmitterComponent {
     // maxParticles/emitRate were never read at all.
     std::vector<Particle> particles;
     float emitAccumulator{0.0f};
+
+    // How many particles this emitter has SPAWNED since its scene was loaded (a scene load builds a fresh
+    // component, so it restarts at 0 with every Play, every Stop and every level). The k-th spawn's initial
+    // velocity is a stateless draw keyed by the root seed, this emitter's identity and k
+    // (ParticleSystem::InitialVelocity), which is why it depends on nothing the frame rate, another emitter or
+    // the standard library does. Runtime only, like emitAccumulator: not persisted, not in the hash, no codec
+    // or undo entry.
+    uint64_t spawnCount{0};
 };
 
 // A grid of atlas cells, drawn as ONE mesh.
