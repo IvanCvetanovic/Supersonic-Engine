@@ -14,7 +14,7 @@ The work is the "Both laptops" and "Eyes" legs of the verification of card [S9](
 S8, S22a, S28 and F3 beneath it. **The code to verify is the commit named in the tracker's S9 row** (the S9 commits, in
 order: `cbac137` the pure decisions, `421711e` the swapchain, the second latch, `FrameLimiter` and `PreciseSleep`,
 `bdff8af` the app's wiring, `5fb8ad0` the cursor diagnostic, `f657f27` the cursor fix, `2b426de` Confined, script ABI 14.4
-and `--cursor-mode`, then the documents and the validation probes, and the closing commit). The two cursor commits are
+and `--cursor-mode`, `7e255a3` the documents, and `7c2e640`, the closing commit: the validation probes, the review pass, this file). The two cursor commits are
 SEPARATE on purpose, so that step F0 can run one and then the other. Nothing has been pushed to `main`, no tag exists, no
 game has moved its pin.
 

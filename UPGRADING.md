@@ -92,7 +92,7 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
-### `CursorMode::Confined`, the visible pointer fenced in the window; `SUPERSONIC_CURSOR_CONFINED` and script ABI 14.4; `--cursor-mode`    S9, this commit    28 November 2026
+### `CursorMode::Confined`, the visible pointer fenced in the window; `SUPERSONIC_CURSOR_CONFINED` and script ABI 14.4; `--cursor-mode`    S9: 2b426de    28 November 2026
 Level:      Compile (a new enumerator: a game that `switch`es over `CursorMode` without a default now has a missed case, an error under `-Werror=switch`; additive otherwise), Behaviour (none by default), Build (none).
             The script plugin ABI is 14.4: a minor, no struct and no slot changed.
 Changed:    S9, the cursor half. `CursorMode` gains `Confined` after `Locked` (every existing value keeps its number): the pointer stays visible and cannot leave the window's client area (GLFW's
@@ -121,7 +121,7 @@ Verified:   Cloud (GCC 13.3, Release, WERROR, lavapipe under Xvfb): `test_input`
             `--cursor-mode confined` logged `Cursor confined (asked for confined)` and, over 600 frames, found the mode changed behind its back 0 times; the same run without the previous commit's shape claim found it
             changed 598 times, for Hidden and for Confined alike, which is the ImGui finding measured at GLFW's stored value on X11. Not run: Windows, where GLFW's capture is a clip rectangle and is what a person sees
             (the f1 steps in `docs/planning/2026-11-28-s9-local-handoff.md`), Wayland, macOS, MSVC, a laptop, both games' suites, the plugin DLL on any platform.
-### The engine owns the pointer's shape whenever its mode is not Normal: ImGui no longer writes the cursor mode over a Hidden pointer    S9, this commit    28 November 2026
+### The engine owns the pointer's shape whenever its mode is not Normal: ImGui no longer writes the cursor mode over a Hidden pointer    S9: f657f27    28 November 2026
 Level:      Behaviour (on desktop, a Hidden pointer starts to hide: see Affects; nothing else moves).
 Changed:    S9 step 7, commit two of two. ImGui's GLFW backend, run from `NewImGuiFrame` every iteration, wrote `GLFW_CURSOR_NORMAL` over any cursor mode but `GLFW_CURSOR_DISABLED` (a locked pointer), which is why a
             game that asked for Hidden got a visible pointer and a Locked one worked: the engine applied the mode once, remembered it and never looked again. Seen on this box rather than only read: on the vendored backend
@@ -142,7 +142,7 @@ Migrator:   none
 Switch:     There is none short of not asking for Hidden: the flag is set only while the mode is not Normal, and clearing it again would bring back a pointer ImGui resets every frame.
 Verified:   Cloud (GCC 13.3, Release, WERROR, lavapipe under Xvfb): `test_input` 196 checks and `test_gpupass` 492 (with `SUPERSONIC_REQUIRE_DEVICE=1`) pass; both new cases did not compile before. Not run: Windows (the OS
             pointer, which is what a person sees), MSVC, a laptop, a focused window (Xvfb gives the hidden window none), both games' suites.
-### The engine asks the window what cursor mode it holds, and counts, says and corrects it when something else changed it: a diagnostic for the ImGui cursor finding    S9, this commit    28 November 2026
+### The engine asks the window what cursor mode it holds, and counts, says and corrects it when something else changed it: a diagnostic for the ImGui cursor finding    S9: 5fb8ad0    28 November 2026
 Level:      Behaviour (a log line, and a pointer that something else changed is put back; by the source reading below this makes a Hidden pointer flicker on THIS commit and no other).
 Changed:    S9 step 7, commit one of two. The engine applied the cursor mode once, remembered what it applied and never looked again (`InputPolling::ApplyCursorMode`: `glfwSetInputMode` is not free). By a reading of the
             vendored ImGui backend (not run), `ImGui_ImplGlfw_NewFrame` ends in `glfwSetInputMode(GLFW_CURSOR, GLFW_CURSOR_NORMAL)` every frame for any mode but `GLFW_CURSOR_DISABLED`, unless
@@ -166,7 +166,7 @@ Switch:     none (the count is free when it is 0; and the correction is what mak
 Verified:   Cloud (GCC 13.3, Release, WERROR, lavapipe under Xvfb): `test_gpupass` 485 checks pass with `SUPERSONIC_REQUIRE_DEVICE=1`; the new case did not compile before (`InputPolling::CursorModeOverrides` did not exist).
             Xvfb gives the hidden window no focus, so the engine's own request is Normal there and no run on this box asks for Hidden: whether ImGui really undoes a Hidden pointer on the owner's machines, and the count
             on each, is `docs/planning/2026-11-28-s9-local-handoff.md` (step F0). Not run: a focused window, MSVC, a laptop.
-### The present mode and the frame limit, part two (the wiring): `--present`, `--max-fps`, a request that rebuilds the swapchain once, and a limiter at the end of the frame    S9, this commit    28 November 2026
+### The present mode and the frame limit, part two (the wiring): `--present`, `--max-fps`, a request that rebuilds the swapchain once, and a limiter at the end of the frame    S9: bdff8af    28 November 2026
 Level:      Behaviour (opt-in: a game or a flag that asks for nothing gets what it always got; a --frames run that had a limit prints one more line), Compile (none beyond part one).
 Changed:    `SupersonicApp` now acts on part one. THE START: the swapchain is built with the command line's `--present` (else `GameManifest::presentPreference`, else Auto), so a game that starts Vsync pays no
             rebuild at its first frame; the limit starts as `--max-fps` (else `GameManifest::frameRateLimit`, else none; an out-of-range manifest value is no limit and a warning). THE RUN: every frame, after the
@@ -202,7 +202,7 @@ Verified:   Cloud (GCC 13.3, Release, WERROR, lavapipe under Xvfb, JOBS=2): the 
             synchronization validation, each exactly one more `Swapchain recreated` than a control run, every owed capture written, the clean-exit line; `--max-fps 15` over 31 frames spanning 2.000 s; the controls hold.
             All 78 ctest entries pass (`SUPERSONIC_REQUIRE_DEVICE=1`). Not run: MSVC, a real swapchain, both laptops' modes and tearing, both games' suites. The commands, with the
             result expected before each, are in `docs/planning/2026-11-28-s9-local-handoff.md`.
-### The present mode and the frame limit, part one (the API underneath): a present preference on the swapchain, a second latch on `WindowControl`, two manifest fields, two flags, `FrameLimiter` and `PreciseSleep`    S9, this commit    28 November 2026
+### The present mode and the frame limit, part one (the API underneath): a present preference on the swapchain, a second latch on `WindowControl`, two manifest fields, two flags, `FrameLimiter` and `PreciseSleep`    S9: 421711e, cbac137    28 November 2026
 Level:      Compile (additive: new members and files, one new defaulted constructor argument, two appended fields), Behaviour (one added log line; two lines unchanged). Nothing a game draws, ticks, hashes or
             records moves, and nothing is applied yet: the commit after this one (the wiring in `SupersonicApp`) is what makes the flags and the requests act, and has its own entry.
 Changed:    S9, the present mode and the frame limit, as an API and no more. `core/PresentChoice.hpp`: `PresentMode`, `PresentPreference` (Auto, Vsync, Adaptive, Uncapped), the pure choice from what a surface offers, and
