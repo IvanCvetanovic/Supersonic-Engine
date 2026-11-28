@@ -115,8 +115,8 @@ Changed:    Nothing a game draws, hashes, loads or links changes: no picture, no
             was hardwired. In the two test headers, where a suite of a game would notice: `DiffImages` treats a NaN
             (never equal to anything, itself included) and any difference involving an infinity as an infinite difference
             that no tolerance excuses (a float image of nothing but NaN used to diff as identical to zeros);
-            `FrameHarness` takes an optional cache path as its last argument and says where its pipeline-cache file is
-            (`CachePath()`), removes it after its renderer has been destroyed (the renderer saves it as it goes, so it
+            `FrameHarness` says where its pipeline-cache file is
+            (`CachePath()`) and removes it after its renderer has been destroyed (the renderer saves it as it goes, so it
             used to be left in the temp directory by every harness), and `ResetScene` puts back `EnvironmentSettings` as
             well as the other context entries the renderer reads.
 Affects:    Penumbra (pin 1a05128; searched at its clone's HEAD, d4725ea): no use of `ScreenCapture`, `VulkanOffscreen`,

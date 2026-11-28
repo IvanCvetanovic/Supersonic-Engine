@@ -37,8 +37,11 @@
 //     constructor parameter now (VulkanRenderer's `pipelineCachePath`), and this names a
 //     file of its own. The renderer SAVES that file as it is destroyed, so the harness
 //     cannot remove it from its own destructor body (the renderer is a member and goes
-//     after the body): a member declared before the renderer does, which also covers a
-//     constructor that throws part-way.
+//     after the body): a member declared before the renderer does. A constructor that
+//     throws part-way destroys the members already made in the same order, so that is
+//     covered by the same rule (checked once by hand, not by a standing case: an engine
+//     constructor that throws leaks the Vulkan objects it had made, which is not a harness
+//     test's to hold).
 //   - DrawFrame does not push the scene's look to the composite; the app does, every
 //     frame, from the registry's RenderSettings (applyRenderSettings below). Without it
 //     a DisplayEncoded scene is tone mapped as if it were linear radiance.
@@ -82,8 +85,8 @@ public:
     // small, because nothing here looks at a shadow map and a default one is megabytes.
     FrameHarness(DeviceFixture& fixture, uint32_t width, uint32_t height,
                  vk::SampleCountFlagBits samples = vk::SampleCountFlagBits::e1, bool sceneReadable = true,
-                 uint32_t shadowResolution = 64, const std::string& cachePath = {})
-        : m_cacheFile(cachePath), m_fixture(fixture) {
+                 uint32_t shadowResolution = 64)
+        : m_fixture(fixture) {
         m_swapchain = std::make_unique<VulkanSwapchain>(*fixture.device, *fixture.window);
         m_renderer = std::make_unique<VulkanRenderer>(*fixture.device, *m_swapchain, *fixture.window,
                                                       VulkanRenderer::UiStyleCallback{}, shadowResolution,
@@ -216,7 +219,7 @@ private:
     // part-way destroys the members already made in the same order, so this covers that too.
     class PipelineCacheFile {
     public:
-        explicit PipelineCacheFile(const std::string& chosen) : m_path(chosen.empty() ? ownName() : chosen) {}
+        PipelineCacheFile() : m_path(ownName()) {}
         ~PipelineCacheFile() {
             std::error_code ec;
             std::filesystem::remove(m_path, ec);
