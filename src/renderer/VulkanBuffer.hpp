@@ -30,6 +30,12 @@ public:
     void Unmap();
     void UploadData(const void* data, vk::DeviceSize size);
 
+    // The same, to `offset` bytes into the buffer: what the world-space shape layer uses to put its overlay list
+    // after its depth-tested one in one buffer. Throws, writing nothing, when [offset, offset + size) is not inside the
+    // buffer (checked without the sum overflowing); flushes exactly that range. A size of zero at any offset up to the end
+    // is a write of nothing.
+    void UploadData(const void* data, vk::DeviceSize size, vk::DeviceSize offset);
+
     static void CopyBuffer(
         VulkanDevice& device,
         vk::CommandPool commandPool,

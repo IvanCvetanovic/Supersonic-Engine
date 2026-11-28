@@ -465,6 +465,54 @@ static void testTheOverlayPipelineFollowsTheSceneSetTheDeviceChose(DeviceFixture
     f.device->GetDevice().destroyRenderPass(pass);
 }
 
+// VulkanBuffer::UploadData with an offset: what the world-space shape layer puts its overlay list after its depth-tested one with,
+// in one buffer. It writes where it was asked and nowhere else, and refuses a range that is not inside the buffer without
+// writing any of it - including a size so large that offset + size wraps past zero and would land at the start.
+static void testAnUploadWithAnOffsetWritesThereAndRefusesPastTheEnd(DeviceFixture& f) {
+    constexpr vk::DeviceSize kSize = 64;
+    VulkanBuffer buffer(f.device->GetAllocator(), kSize, vk::BufferUsageFlagBits::eVertexBuffer, VMA_MEMORY_USAGE_CPU_ONLY,
+                        VMA_ALLOCATION_CREATE_MAPPED_BIT);
+    const std::vector<uint8_t> filler(kSize, 0xAA);
+    buffer.UploadData(filler.data(), kSize);
+
+    std::vector<uint8_t> bytes(16);
+    for (size_t i = 0; i < bytes.size(); ++i) bytes[i] = static_cast<uint8_t>(i + 1);
+    buffer.UploadData(bytes.data(), bytes.size(), 24);
+
+    const auto* mapped = static_cast<const uint8_t*>(buffer.GetMappedData());
+    CHECK_MSG(mapped != nullptr, "the buffer is mapped");
+    if (mapped == nullptr) return;
+    bool before = true;
+    bool after = true;
+    bool there = true;
+    for (size_t i = 0; i < 24; ++i) before = before && mapped[i] == 0xAA;
+    for (size_t i = 0; i < 16; ++i) there = there && mapped[24 + i] == static_cast<uint8_t>(i + 1);
+    for (size_t i = 40; i < kSize; ++i) after = after && mapped[i] == 0xAA;
+    CHECK_MSG(before && after, "nothing outside the range asked for was written");
+    CHECK_MSG(there, "and the bytes are where the offset said");
+
+    // The same call with no offset is the old call: from the start.
+    buffer.UploadData(bytes.data(), 4);
+    CHECK_MSG(mapped[0] == 1 && mapped[3] == 4 && mapped[4] == 0xAA, "UploadData(data, size) still writes at 0");
+
+    const auto refused = [&](vk::DeviceSize size, vk::DeviceSize offset) {
+        try {
+            buffer.UploadData(bytes.data(), size, offset);
+        } catch (const std::runtime_error&) {
+            return true;
+        }
+        return false;
+    };
+    CHECK_MSG(refused(16, 49), "one byte past the end is refused");
+    CHECK_MSG(refused(1, kSize), "a byte at the end is refused");
+    CHECK_MSG(refused(0, kSize + 1), "an offset past the end is refused even for nothing");
+    CHECK_MSG(refused(~vk::DeviceSize{0}, 8), "a size that would wrap offset + size is refused, not written at the start");
+    CHECK_MSG(!refused(16, 48), "the last 16 bytes are fine");
+    CHECK_MSG(!refused(0, kSize), "and nothing at the end is nothing, not an error");
+    CHECK_MSG(mapped[48] == 1 && mapped[63] == 16, "the last 16 bytes were written");
+    CHECK_MSG(mapped[4] == 0xAA, "and the refused ones wrote nothing");
+}
+
 // The settings a run can ask for (SUPERSONIC_TEST_VULKAN_1_0, SUPERSONIC_TEST_COMPACT_SCENE: DeviceFixture.hpp) are
 // each checked to have taken effect before the suite starts, and ended the run if not. That check is only worth
 // something if it CAN say no, so here it is asked the other way round: pretend the setting was asked for, and the
@@ -578,6 +626,7 @@ int main() {
     testThePipelineCacheWritesAFileAndReadsItBack(*fixture);
     testADeferredDestroyWaitsForTheFrameItWasQueuedOn(*fixture);
     testTheOverlayPipelineFollowsTheSceneSetTheDeviceChose(*fixture);
+    testAnUploadWithAnOffsetWritesThereAndRefusesPastTheEnd(*fixture);
     testTheSettingsCheckCanTellASettingThatDidNotTakeEffect(*fixture);
     testDebugUtilsIsRequestedOnlyWhenAskedAndOffered(*fixture);
 

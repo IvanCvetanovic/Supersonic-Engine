@@ -82,6 +82,11 @@ add_engine_test(test_jobs)
 add_engine_test(test_uiinput)
 add_engine_test(test_uicanvas)
 add_engine_test(test_worldshapes)
+# The physics debug view (core/DebugDraw.hpp): the pipelines that draw the shape lists, the outlines held to what the solver collides
+# with, the joints, the last tick's contacts and the [DebugDraw] block. WORKING_DIRECTORY: it reads src/renderer/VulkanRenderer.cpp
+# and loads assets/models/monument.gltf for a hull collider, which resolve against the repository root.
+add_engine_test(test_debugdraw)
+set_tests_properties(test_debugdraw PROPERTIES WORKING_DIRECTORY "${SUPERSONIC_SRC}")
 add_engine_test(test_screenoverlay)
 # Pixels in memory: a swapchain readback packed into the PNG's byte order.
 add_engine_test(test_imagepixels)

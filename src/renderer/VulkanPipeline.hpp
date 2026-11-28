@@ -400,6 +400,12 @@ struct VulkanPipelineOptions {
     // Build the compact scene set (renderer/SceneLimits.hpp): without the clustered-light bindings 5 to 7. Every pipeline
     // that binds the scene set must be built the same way, or their layouts are not compatible.
     bool compactSceneSet{false};
+
+    // Whether the pipeline tests depth at all. On for every pipeline there is, and what depthWrite and the compare op
+    // below that act on; the one that turns it off is the world-space shape layer's OVERLAY list (WorldShapePipelineOptions),
+    // for a line that has to show through the geometry it annotates. Off is not the same as depthWrite false: that
+    // still tests. Last, so that no positional initialiser of this struct written before it existed changes meaning.
+    bool depthTest{true};
 };
 
 // The colour attachment's blend state the options above ask for.
@@ -418,6 +424,19 @@ vk::PipelineColorBlendAttachmentState ColorBlendFor(const VulkanPipelineOptions&
 // pipelines is a layout asking more storage buffers than the compact set exists to stay under, and the one thing
 // that stops a caller forgetting is a compile error.
 VulkanPipelineOptions ScreenOverlayPipelineOptions(vk::PipelineCache cache, bool compactSceneSet);
+
+// The world-space shape layer's pipelines (core/WorldShapes.hpp): blended line lists in the scene pass, depth-write OFF,
+// no culling, the position-and-colour vertex of WorldShapes::Vertex. One function for BOTH of them - the one that tests
+// depth against the scene (the layer's depth-tested list) and the one that does not (its overlay list) - so the two cannot
+// drift apart, and out here so a suite can hold them equal in everything but `depthTest`. They bind the same scene
+// descriptor set, whose layout is part of each pipeline's own, which is why compactSceneSet is a parameter with no default:
+// an overlay built with the other choice than the scene pipelines would be a layout the renderer refuses on the Vulkan 1.0
+// and 1.1 phones that choose the compact set, and no run on lavapipe or a laptop's GPU would say so.
+//
+// The vertex layout is held in function-local statics, so both calls hand out the same pointers and the options stay valid
+// after the call, as the struct requires.
+VulkanPipelineOptions WorldShapePipelineOptions(bool depthTest, bool compactSceneSet, vk::SampleCountFlagBits samples,
+                                                vk::PipelineCache cache);
 
 class VulkanPipeline {
 public:

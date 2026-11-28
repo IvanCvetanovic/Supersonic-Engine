@@ -4,6 +4,7 @@
 #include <vector>
 #include "core/Components.hpp"
 #include "core/Log.hpp"
+#include "core/WorldShapes.hpp"
 
 #include <array>
 #include <chrono>
@@ -86,6 +87,39 @@ VulkanPipelineOptions ScreenOverlayPipelineOptions(vk::PipelineCache cache, bool
     options.cache = cache;
     options.samples = vk::SampleCountFlagBits::e1;
     options.pushConstantSize = static_cast<uint32_t>(sizeof(ScreenOverlayPushConstants));
+    return options;
+}
+
+VulkanPipelineOptions WorldShapePipelineOptions(bool depthTest, bool compactSceneSet, vk::SampleCountFlagBits samples,
+                                                vk::PipelineCache cache) {
+    // The vertex is a position and a colour and nothing else, so the layout is WorldShapes::Vertex's own offsets rather
+    // than the scene's Vertex.
+    static const vk::VertexInputBindingDescription kShapeBinding{
+        0, static_cast<uint32_t>(sizeof(WorldShapes::Vertex)), vk::VertexInputRate::eVertex};
+    static const std::array<vk::VertexInputAttributeDescription, 2> kShapeAttributes{
+        vk::VertexInputAttributeDescription{
+            0, 0, vk::Format::eR32G32B32Sfloat, static_cast<uint32_t>(offsetof(WorldShapes::Vertex, position))},
+        vk::VertexInputAttributeDescription{
+            1, 0, vk::Format::eR32G32B32A32Sfloat, static_cast<uint32_t>(offsetof(WorldShapes::Vertex, color))},
+    };
+
+    // Depth-TESTED (or not, as asked) and depth-WRITING nothing. Testing is the whole point of the depth-tested list - a
+    // ground decal must go behind the wall in front of it, which the UI shape layer cannot express at all. Not writing
+    // is what keeps two rings that cross from punching holes in each other: they are overlays on a world, not objects
+    // in it. No culling, because a line has no facing.
+    VulkanPipelineOptions options{};
+    options.compactSceneSet = compactSceneSet;
+    options.depthTest = depthTest;
+    options.blendEnable = true;
+    options.depthWrite = false;
+    options.cullMode = vk::CullModeFlagBits::eNone;
+    options.useVertexInput = true;
+    options.topology = vk::PrimitiveTopology::eLineList;
+    options.vertexBinding = &kShapeBinding;
+    options.vertexAttributes = kShapeAttributes.data();
+    options.vertexAttributeCount = static_cast<uint32_t>(kShapeAttributes.size());
+    options.cache = cache;
+    options.samples = samples;
     return options;
 }
 
@@ -200,7 +234,7 @@ VulkanPipeline::VulkanPipeline(vk::Device device, vk::RenderPass renderPass,
         multisampling.rasterizationSamples = options.samples;
 
         vk::PipelineDepthStencilStateCreateInfo depthStencil{};
-        depthStencil.depthTestEnable = VK_TRUE;
+        depthStencil.depthTestEnable = options.depthTest ? VK_TRUE : VK_FALSE;
         depthStencil.depthWriteEnable = options.depthWrite ? VK_TRUE : VK_FALSE;
         depthStencil.depthCompareOp = vk::CompareOp::eLessOrEqual;
         depthStencil.depthBoundsTestEnable = VK_FALSE;

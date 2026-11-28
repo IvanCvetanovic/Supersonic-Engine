@@ -339,6 +339,8 @@ private:
     std::unique_ptr<UIImageStore> m_uiImages;
 
     std::unique_ptr<VulkanPipeline> m_worldShapePipeline;
+    // The same pipeline with the depth test off, for WorldShapes' overlay list (WorldShapePipelineOptions builds both).
+    std::unique_ptr<VulkanPipeline> m_worldShapeOverlayPipeline;
     std::vector<std::unique_ptr<VulkanBuffer>> m_worldShapeBuffers;
 
     // The screen overlay (core/ScreenOverlay.hpp): quads drawn into the

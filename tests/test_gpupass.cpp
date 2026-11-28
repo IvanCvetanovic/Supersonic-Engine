@@ -1071,6 +1071,74 @@ void testTheScreenOverlayBlendsInDisplayValues(FrameHarness& h) {
     }
 }
 
+void testAnOverlayLineShowsThroughGeometryAndADepthTestedLineDoesNot(FrameHarness& h) {
+    // The world-shape layer's second list (WorldShapePass::Overlay) is drawn with the depth test OFF, for a line that has to show
+    // where geometry would hide it: a collider's outline inside the opaque mesh it belongs to. Three things to hold, each
+    // against colours worked out by hand (a display-encoded scene, alpha 1 for the line, so a pixel the line covers IS the
+    // line's colour):
+    //   - an opaque quad in FRONT of a line hides it in the depth-tested list and does not in the overlay list;
+    //   - where nothing is in front, both lists draw it;
+    //   - a BLENDED quad in front of a depth-tested line does not hide it, because a blended draw writes no depth. That is
+    //     the case an early rationale for the overlay got wrong: the overlay is for opaque geometry and for equal depth,
+    //     and a blended 2D sprite needs no help.
+    // The line sits half a pixel off a row's edge, so no rasteriser's tie-break decides which row it lands in; the checks look
+    // at a band of rows around it.
+    constexpr float kLineY = 0.03f;
+    constexpr float kBehind = -2.0f;   // the quad is at z = 0 and the camera at z = +10: behind is further from the camera
+    const glm::vec4 green(0.0f, 1.0f, 0.0f, 1.0f);
+
+    const auto isGreen = [](const Image8& picture, uint32_t x, uint32_t y) {
+        return picture.At(x, y, 0) < 24 && picture.At(x, y, 1) > 230 && picture.At(x, y, 2) < 24;
+    };
+    // Green pixels in the band of rows around the line, over the columns [x0, x1).
+    const auto greenIn = [&](const Image8& picture, uint32_t x0, uint32_t x1) {
+        int count = 0;
+        for (uint32_t y = 29; y <= 34; ++y) {
+            for (uint32_t x = x0; x < x1; ++x) count += isGreen(picture, x, y) ? 1 : 0;
+        }
+        return count;
+    };
+    const auto draw = [&](WorldShapePass pass, const MaterialComponent& quad) {
+        h.ResetScene();
+        displayEncodedScene(h.Registry(), glm::vec3(0.2f));
+        addQuad(h.Registry(), glm::vec2(0.0f), glm::vec2(2.0f, 2.0f), quad);
+        // From x = -1.5 to 1.5: columns 8 to 56, so columns 16 to 48 are behind the quad and 8 to 16 and 48 to 56 are clear.
+        h.Shapes().AddLine(glm::vec3(-1.5f, kLineY, kBehind), glm::vec3(1.5f, kLineY, kBehind), green, pass);
+        h.Render(sceneCamera());
+        return h.Composited();
+    };
+
+    // The quad's own colour where the line is not: it is drawn, and it is opaque red.
+    const auto redAt = [](const Image8& picture, uint32_t x, uint32_t y) {
+        return picture.At(x, y, 0) > 230 && picture.At(x, y, 1) < 24 && picture.At(x, y, 2) < 24;
+    };
+
+    const Image8 overlay = draw(WorldShapePass::Overlay, flatColor(glm::vec3(1.0f, 0.0f, 0.0f)));
+    const Image8 tested = draw(WorldShapePass::DepthTested, flatColor(glm::vec3(1.0f, 0.0f, 0.0f)));
+    CHECK_MSG(redAt(overlay, 32, 22) && redAt(tested, 32, 22), "the opaque quad is drawn, red, away from the line");
+    CHECK_MSG(greenIn(overlay, 20, 44) >= 24, "an overlay line shows through the opaque quad in front of it: " +
+                                                   std::to_string(greenIn(overlay, 20, 44)) + " green pixels in the band");
+    CHECK_MSG(greenIn(tested, 20, 44) == 0, "the same line in the depth-tested list is hidden by it: " +
+                                                std::to_string(greenIn(tested, 20, 44)) + " green pixels in the band");
+    CHECK_MSG(greenIn(overlay, 9, 15) >= 6 && greenIn(tested, 9, 15) >= 6,
+              "and in the clear area both lists draw it, in the line's own colour: " + std::to_string(greenIn(overlay, 9, 15)) +
+                  " and " + std::to_string(greenIn(tested, 9, 15)));
+    CHECK_MSG(greenIn(overlay, 49, 55) >= 6 && greenIn(tested, 49, 55) >= 6, "on both sides of the quad");
+
+    // Blended: red at half alpha over the grey. It writes no depth, so the depth-tested line behind it is drawn over it.
+    MaterialComponent blended = flatColor(glm::vec3(1.0f, 0.0f, 0.0f));
+    blended.transparent = true;
+    blended.albedoColor.a = 0.5f;
+    const Image8 behindBlended = draw(WorldShapePass::DepthTested, blended);
+    CHECK_MSG(greenIn(behindBlended, 20, 44) >= 24,
+              "a depth-tested line behind a BLENDED quad is not hidden by it: " + std::to_string(greenIn(behindBlended, 20, 44)) +
+                  " green pixels in the band");
+    // And the blended quad really was drawn there: half red over the grey 0.2 (51), (153, 25.5, 25.5), within two counts.
+    CHECK_MSG(std::abs(static_cast<int>(behindBlended.At(32, 22, 0)) - 153) <= 2 &&
+                  std::abs(static_cast<int>(behindBlended.At(32, 22, 1)) - 26) <= 2,
+              "the blended quad is there, half red over the background: " + describePixel(behindBlended, 32, 22));
+}
+
 void testTheLight2dShaderAgreesWithItsCpuTwin(FrameHarness& h) {
     // A sprite lit by one Light2DComponent in a display-encoded scene, nine pixels against the CPU twin
     // (Light2D::Contribution): the arithmetic the shader runs and the suites could only read.
@@ -1412,6 +1480,7 @@ int main() {
             guarded("reset", [&] { testResetSceneRestoresTheContextTheRendererReads(h); });
             guarded("orientation", [&] { testTheScenePictureIsTheRightWayUp(h); });
             guarded("overlay", [&] { testTheScreenOverlayBlendsInDisplayValues(h); });
+            guarded("shape overlay", [&] { testAnOverlayLineShowsThroughGeometryAndADepthTestedLineDoesNot(h); });
             guarded("light2d", [&] { testTheLight2dShaderAgreesWithItsCpuTwin(h); });
             guarded("shadow strips", [&] { testLight2dShadowStripsAgreeWithShadowKeep(h); });
             guarded("png", [&] { testWritePngAndReadRgbaAgree(h, f); });

@@ -68,16 +68,23 @@ void VulkanBuffer::Unmap() {
 }
 
 void VulkanBuffer::UploadData(const void* data, vk::DeviceSize size) {
-    if (size > m_size) {
+    // From the start of the buffer, which is what it always did: the range flushed is [0, size).
+    UploadData(data, size, 0);
+}
+
+void VulkanBuffer::UploadData(const void* data, vk::DeviceSize size, vk::DeviceSize offset) {
+    // Compared as offset > m_size and size > m_size - offset, which cannot wrap: offset + size could, for a size near the
+    // top of the range, and a write that wrapped would land at the start of the mapping.
+    if (offset > m_size || size > m_size - offset) {
         throw std::runtime_error("Attempted to upload data larger than VMA buffer size!");
     }
 
     if (m_allocationInfo.pMappedData != nullptr) {
-        std::memcpy(m_allocationInfo.pMappedData, data, static_cast<size_t>(size));
+        std::memcpy(static_cast<char*>(m_allocationInfo.pMappedData) + offset, data, static_cast<size_t>(size));
     } else {
         void* mappedPtr = nullptr;
         Map(&mappedPtr);
-        std::memcpy(mappedPtr, data, static_cast<size_t>(size));
+        std::memcpy(static_cast<char*>(mappedPtr) + offset, data, static_cast<size_t>(size));
         Unmap();
     }
 
@@ -86,7 +93,7 @@ void VulkanBuffer::UploadData(const void* data, vk::DeviceSize size) {
     // CPU_TO_GPU, so this is a no-op there, but on a non-coherent fallback heap
     // the matrices written each frame would sit in a write-combine buffer the
     // GPU never sees - a frozen camera with no error anywhere.
-    vmaFlushAllocation(m_allocator, m_allocation, 0, size);
+    vmaFlushAllocation(m_allocator, m_allocation, offset, size);
 }
 
 void VulkanBuffer::CopyBuffer(

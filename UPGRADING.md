@@ -92,6 +92,49 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### The physics debug view, part one: WorldShapes gets six primitives and an overlay list, `Clear()` resets the drop count, and the shape pipelines come from one function    (this change)    28 November 2026
+Level:      Compile (additive: new members, one trailing field, one new function, one overload), Behaviour (one correction: `WorldShapes::Clear()` now also zeroes `DroppedVertices()`)
+Changed:    The first slice of S22a, a view of what the solver collides with. `WorldShapes` (the immediate-mode world-space line buffer) gains
+            `AddSphere`, `AddCapsule`, `AddOrientedBox`, `AddArc`, `AddArrow` and `AddCross`, and a second list. Every `Add*` takes a last
+            parameter `WorldShapePass pass = WorldShapePass::DepthTested`; `WorldShapePass::Overlay` puts the shape in an OVERLAY list that the
+            renderer draws after the depth-tested one with the depth test off (same two shader blobs, same blend, a second pipeline), for a
+            line that has to show where geometry would hide it (an outline inside the opaque mesh it belongs to, or at the depth of the surface it
+            is the shape of). `Vertices()` is still the depth-tested list, so every reader of it is unchanged; `OverlayVertices()` is new;
+            `Empty()` and `LineCount()` cover both; both lists share the ONE ceiling `kMaxVertices` (the renderer's one vertex buffer is
+            sized for it and holds the depth-tested list from byte 0 and the overlay list after it), and a shape is still dropped whole.
+            `WorldShapes::Append(other)` adds another buffer's two lists, each all or nothing against the ceiling. THE CORRECTION: `DroppedVertices()`
+            is documented as "since the last Clear" and `Clear()` never reset it, so a frame that overflowed once reported the loss for the rest
+            of the run; it is zero after `Clear()` now. In the renderer, `VulkanPipelineOptions` gains a trailing `bool depthTest{true}` (every
+            pipeline there is keeps testing depth; only the overlay list's turns it off), `WorldShapePipelineOptions(depthTest, compactSceneSet,
+            samples, cache)` builds the options of BOTH shape pipelines (the inline block in `VulkanRenderer.cpp` is gone, so the two cannot differ
+            in anything but the depth test, and the compact scene set the device chose reaches both), and `VulkanBuffer::UploadData(data, size,
+            offset)` is an overload that writes and flushes a range inside the buffer and refuses (throws, writes nothing) one that is not,
+            including a size that would wrap `offset + size`; `UploadData(data, size)` is unchanged. No shader, no `.spv`, nothing in the state
+            hash or a replay. Nothing is drawn differently until a caller asks for the overlay list: the renderer draws an empty overlay list
+            as nothing.
+Affects:    Penumbra (clone d4725ea, engine pin 1a05128) and Magic Portals (clone a010145, engine pin 1fc77be): not used. Searched each clone,
+            outside `engine/`, in `game/`, `tests/`, `tools/` and `CMakeLists.txt` for `WorldShapes`, `WorldShapePass`, `NavSystem`,
+            `DroppedVertices`, `VulkanPipelineOptions`, `VulkanPipeline::Options`, `UploadData`, `world_shape`, `DebugDraw` and `ScriptPluginApi`:
+            0 files each, so neither draws a world shape, reads the drop count, builds a pipeline or uploads to a `VulkanBuffer`. (Magic Portals'
+            `game/spike/main.cpp` names `PhysicsSystem::Contact`, which this change does not touch.) Neither game's pictures move: the depth-tested
+            pipeline is built from the options the inline block used to set, field for field (`test_debugdraw` holds it), and no game fills the
+            overlay list.
+To do:      Nothing. To draw a world shape that must show through geometry, pass `WorldShapePass::Overlay` as the last argument; a call written
+            without it means what it meant. A game that read `Vertices()` to learn whether anything was queued should read `Empty()` (it covers
+            both lists). A game that named `VulkanPipelineOptions` positionally keeps compiling: the new field is last.
+Fallout:    None expected. No engine hash, replay or picture moves. Engine suites that moved: `test_worldshapes` (nine new cases, one of which,
+            `testClearAlsoResetsTheDropCount`, fails on the old code), `test_debugdraw` (new, 72 suites), `test_gpupass` (one new case: a line
+            behind a quad), `test_device` (one: the offset upload).
+Migrator:   none
+Switch:     Do not pass `WorldShapePass::Overlay`; the default is the old behaviour.
+Verified:   Cloud (GCC 13.3, Release, WERROR, lavapipe under Xvfb): every target builds with no warning; each new case failed or did not compile
+            before the change (`test_worldshapes` had no `AddSphere`, and the drop count read 262144 after `Clear()`; `test_debugdraw`, `test_gpupass`
+            and `test_device` did not compile against the base commit's `src/`); the four suites pass (`test_worldshapes` 977 checks, `test_debugdraw`
+            70, `test_gpupass` 453 against 446, `test_device` 87 against 75) and each was shown to fail under a mutation: an overlay pipeline that
+            keeps the depth test fails the pixel case ("0 green pixels in the band" where at least 24 are expected) and the parity case, a shared
+            ceiling that ignores the overlay list, a capsule side one radius short and an arc one step short fail `test_worldshapes`. Not run: a
+            real GPU, MSVC, a phone, the games' suites.
+
 ### GPU pass timers and capture labels, both opt-in: `GameManifest::gpuTimers` and `debugLabels`, `--gpu-timers` and `--debug-labels`, a `[Gpu]` block, a `, gpu` segment in the perf line    d62d6bc    28 November 2026
 Level:      Behaviour (additive: nothing changes unless asked), Compile (additive: new members, new headers, one defaulted constructor parameter)
 Changed:    Two instruments for the renderer, each OFF unless a game or a flag asks. GPU PASS TIMERS: a timestamp written between

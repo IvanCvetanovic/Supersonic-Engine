@@ -634,48 +634,29 @@ void VulkanRenderer::createGraphicsPipeline() {
     // Persist whatever the driver just compiled, so the next launch starts warm.
     m_pipelineCache->Save();
 
-    // World-space shapes: line lists, depth-TESTED against the scene and
-    // depth-WRITING nothing.
-    //
-    // Both halves of that are deliberate. Testing is the whole point - a ground
-    // decal must go behind the wall in front of it, which is the thing the UI
-    // shape layer cannot express at all. Not writing is what keeps two rings
-    // that cross from punching holes in each other: they are overlays on a
-    // world, not objects in it.
-    //
-    // No culling, because a line has no facing.
+    // World-space shapes (core/WorldShapes.hpp): line lists drawn in the scene pass, blended, depth-WRITING nothing - the
+    // list that is depth-TESTED against the scene (a ground decal goes behind the wall in front of it) and the OVERLAY
+    // list, drawn with the test off for a line that has to show through the geometry it annotates (a collider's outline
+    // inside the opaque mesh it is the shape of). Both from ONE function, WorldShapePipelineOptions, with the scene-set
+    // choice the device made, so the two cannot differ in anything but the depth test and the compact scene set
+    // cannot be dropped from one of them: they bind the same scene descriptor set, and a pipeline's layout includes it.
+    // The same two blobs; no GLSL.
     {
-        static const vk::VertexInputBindingDescription kShapeBinding{
-            0, static_cast<uint32_t>(sizeof(WorldShapes::Vertex)), vk::VertexInputRate::eVertex};
-        static const std::array<vk::VertexInputAttributeDescription, 2> kShapeAttributes{
-            vk::VertexInputAttributeDescription{
-                0, 0, vk::Format::eR32G32B32Sfloat,
-                static_cast<uint32_t>(offsetof(WorldShapes::Vertex, position))},
-            vk::VertexInputAttributeDescription{
-                1, 0, vk::Format::eR32G32B32A32Sfloat,
-                static_cast<uint32_t>(offsetof(WorldShapes::Vertex, color))},
+        const auto buildShapePipeline = [&](const VulkanPipelineOptions& options) {
+            return std::make_unique<VulkanPipeline>(
+                m_deviceRef.GetDevice(),
+                m_offscreenRenderPass,
+                "assets/shaders/world_shape_vert.spv",
+                "assets/shaders/world_shape_frag.spv",
+                options);
         };
-
-        VulkanPipeline::Options shapeOptions{};
-        shapeOptions.compactSceneSet = compact;
-        shapeOptions.blendEnable = true;
-        shapeOptions.depthWrite = false;
-        shapeOptions.cullMode = vk::CullModeFlagBits::eNone;
-        shapeOptions.useVertexInput = true;
-        shapeOptions.topology = vk::PrimitiveTopology::eLineList;
-        shapeOptions.vertexBinding = &kShapeBinding;
-        shapeOptions.vertexAttributes = kShapeAttributes.data();
-        shapeOptions.vertexAttributeCount = static_cast<uint32_t>(kShapeAttributes.size());
-        shapeOptions.cache = m_pipelineCache->Get();
-        shapeOptions.samples = m_offscreenSamples;
-
-        m_worldShapePipeline = std::make_unique<VulkanPipeline>(
-            m_deviceRef.GetDevice(),
-            m_offscreenRenderPass,
-            "assets/shaders/world_shape_vert.spv",
-            "assets/shaders/world_shape_frag.spv",
-            shapeOptions);
+        m_worldShapePipeline = buildShapePipeline(
+            WorldShapePipelineOptions(true, compact, m_offscreenSamples, m_pipelineCache->Get()));
         requireDeviceSceneSet(*m_worldShapePipeline, "world shape");
+        pumpStartup();
+        m_worldShapeOverlayPipeline = buildShapePipeline(
+            WorldShapePipelineOptions(false, compact, m_offscreenSamples, m_pipelineCache->Get()));
+        requireDeviceSceneSet(*m_worldShapeOverlayPipeline, "world shape overlay");
         pumpStartup();
     }
 
@@ -2269,17 +2250,21 @@ void VulkanRenderer::DrawFrame(entt::registry& registry,
         WorldShapes* shapes = *shapeSlot;
         if (shapes != nullptr && !shapes->Empty()) {
             DebugLabels::Scope shapesLabel(m_labels, cmd, "World shapes");
-            const size_t count = shapes->Vertices().size();
+            const std::vector<WorldShapes::Vertex>& tested = shapes->Vertices();
+            const std::vector<WorldShapes::Vertex>& overlay = shapes->OverlayVertices();
+            constexpr vk::DeviceSize kVertexBytes = sizeof(WorldShapes::Vertex);
 
             // Made on the first frame that draws a shape, not at start-up.
             // Sized for the shape buffer's own ceiling, so an upload can never
             // overrun it and no reallocation ever happens mid-frame - which is
             // 7 MB of host-visible memory per frame in flight, and a game that
-            // draws no shape used to hold both for nothing.
+            // draws no shape used to hold both for nothing. The ceiling is ONE
+            // over both lists, so both fit: the depth-tested list from byte 0
+            // and the overlay list directly after it.
             if (!m_worldShapeBuffers[m_currentFrame]) {
                 m_worldShapeBuffers[m_currentFrame] = std::make_unique<VulkanBuffer>(
                     m_deviceRef.GetAllocator(),
-                    sizeof(WorldShapes::Vertex) * WorldShapes::kMaxVertices,
+                    kVertexBytes * WorldShapes::kMaxVertices,
                     vk::BufferUsageFlagBits::eVertexBuffer,
                     VMA_MEMORY_USAGE_CPU_TO_GPU,
                     VMA_ALLOCATION_CREATE_MAPPED_BIT);
@@ -2290,20 +2275,28 @@ void VulkanRenderer::DrawFrame(entt::registry& registry,
             // per-frame buffer goes that way, and this one was a bare memcpy
             // into the mapping, which is complete only on memory the device
             // keeps coherent - what a desktop driver hands out for CPU_TO_GPU,
-            // and not a promise.
-            buffer.UploadData(shapes->Vertices().data(), sizeof(WorldShapes::Vertex) * count);
+            // and not a promise. Each list only when it has something: an
+            // upload of nothing is not something to ask a driver.
+            const vk::DeviceSize overlayOffset = kVertexBytes * tested.size();
+            if (!tested.empty()) buffer.UploadData(tested.data(), kVertexBytes * tested.size(), 0);
+            if (!overlay.empty()) buffer.UploadData(overlay.data(), kVertexBytes * overlay.size(), overlayOffset);
 
-            cmd.bindPipeline(vk::PipelineBindPoint::eGraphics,
-                             m_worldShapePipeline->GetPipeline());
-            cmd.bindDescriptorSets(vk::PipelineBindPoint::eGraphics,
-                                   m_worldShapePipeline->GetLayout(),
-                                   VulkanPipeline::kSceneSet, 1,
-                                   &m_descriptorSets[m_currentFrame], 0, nullptr);
-
-            const vk::Buffer vertexBuffers[] = {buffer.GetBuffer()};
-            const vk::DeviceSize offsets[] = {0};
-            cmd.bindVertexBuffers(0, 1, vertexBuffers, offsets);
-            cmd.draw(static_cast<uint32_t>(count), 1, 0, 0);
+            // The depth-tested list first and the overlay list after it, so a line that is meant to show through is not
+            // under anything the first drew. Each binds the scene set through its own layout, which is the same layout
+            // by construction (WorldShapePipelineOptions) and costs nothing to say twice.
+            const auto drawList = [&](const VulkanPipeline& pipeline, size_t count, vk::DeviceSize offset) {
+                if (count == 0) return;
+                cmd.bindPipeline(vk::PipelineBindPoint::eGraphics, pipeline.GetPipeline());
+                cmd.bindDescriptorSets(vk::PipelineBindPoint::eGraphics, pipeline.GetLayout(),
+                                       VulkanPipeline::kSceneSet, 1,
+                                       &m_descriptorSets[m_currentFrame], 0, nullptr);
+                const vk::Buffer vertexBuffers[] = {buffer.GetBuffer()};
+                const vk::DeviceSize offsets[] = {offset};
+                cmd.bindVertexBuffers(0, 1, vertexBuffers, offsets);
+                cmd.draw(static_cast<uint32_t>(count), 1, 0, 0);
+            };
+            drawList(*m_worldShapePipeline, tested.size(), 0);
+            drawList(*m_worldShapeOverlayPipeline, overlay.size(), overlayOffset);
         }
         if (shapes != nullptr) shapes->Clear();
     }
