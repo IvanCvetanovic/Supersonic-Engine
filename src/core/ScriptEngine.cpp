@@ -1,4 +1,6 @@
 #include "core/ScriptEngine.hpp"
+#include "core/EntityLookup.hpp"
+#include "core/EventQueue.hpp"
 #include "core/SimulationClock.hpp"
 #include "core/TransformSystem.hpp"
 #include "core/PrefabSerializer.hpp"
@@ -17,6 +19,8 @@
 #include <cstdint>
 #include <cstring>
 #include <iostream>
+#include <limits>
+#include <map>
 #include <unordered_set>
 #include <vector>
 
@@ -231,6 +235,31 @@ void scriptUiSetText(void* opaque, SupersonicEntity entityId, const char* text) 
     }
 }
 
+// Copies as much of `text` as fits in `capacity` bytes, the terminator included, into a buffer the
+// CALLER owns, and returns how many bytes it wrote (not counting the terminator). `out` is non-null and
+// capacity is positive: the callers check.
+//
+// Bytes here, unlike a field's own maxLength, which counts characters. Two different limits: one is
+// what the author said the text may be, the other is how big a buffer the plugin happened to bring.
+// Shared by ui->getText and lookup->getName, so the two cut alike.
+int copyTextCutOnACharacter(const std::string& text, char* out, int capacity) {
+    int length = static_cast<int>(text.size());
+    if (length > capacity - 1) {
+        length = capacity - 1;
+        // Backed onto a character boundary. Cutting through a multi-byte letter
+        // would hand the plugin bytes that are not valid UTF-8, with no way for
+        // it to know - so the engine gives back one character less instead.
+        while (length > 0 &&
+               (static_cast<unsigned char>(text[static_cast<size_t>(length)]) & 0xC0u) == 0x80u) {
+            --length;
+        }
+    }
+
+    for (int i = 0; i < length; ++i) out[i] = text[static_cast<size_t>(i)];
+    out[length] = '\0';
+    return length;
+}
+
 int scriptUiGetText(void* opaque, SupersonicEntity entityId, char* out, int capacity) {
     if (!out || capacity <= 0) return 0;
     out[0] = '\0';
@@ -242,24 +271,7 @@ int scriptUiGetText(void* opaque, SupersonicEntity entityId, char* out, int capa
     const auto* field = registry->try_get<UITextFieldComponent>(entity);
     if (!field) return 0;
 
-    // Bytes here, unlike the field's own maxLength, which counts characters.
-    // Two different limits: one is what the author said the name may be, the
-    // other is how big a buffer the plugin happened to bring.
-    int length = static_cast<int>(field->text.size());
-    if (length > capacity - 1) {
-        length = capacity - 1;
-        // Backed onto a character boundary. Cutting through a multi-byte letter
-        // would hand the plugin bytes that are not valid UTF-8, with no way for
-        // it to know - so the engine gives back one character less instead.
-        while (length > 0 &&
-               (static_cast<unsigned char>(field->text[static_cast<size_t>(length)]) & 0xC0u) == 0x80u) {
-            --length;
-        }
-    }
-
-    for (int i = 0; i < length; ++i) out[i] = field->text[static_cast<size_t>(i)];
-    out[length] = '\0';
-    return length;
+    return copyTextCutOnACharacter(field->text, out, capacity);
 }
 
 int scriptUiWasSubmitted(void* opaque, SupersonicEntity entityId) {
@@ -653,6 +665,178 @@ void scriptLogMessage(void*, int level, const char* text) {
     Log::Submit(mapped, "Script", text);
 }
 
+// ---- The lookup block, appended in 14.1 ----------------------------------------------------
+//
+// `opaque` is the registry. The reads answer from the registry as it stands - and group changes are
+// queued to the tick boundary, so what they read is the same to every script of a pass. Several-entity
+// answers are in EntityLookup's canonical order; the tokens are made in that order, which is the order
+// the ids of entities that had none are handed out in.
+
+SupersonicEntity scriptFindByName(void* opaque, const char* name) {
+    auto* registry = static_cast<entt::registry*>(opaque);
+    if (!registry || !name) return SUPERSONIC_ENTITY_NONE;
+    const entt::entity found = EntityLookup::FindByName(*registry, name);
+    return found == entt::null ? SUPERSONIC_ENTITY_NONE : ScriptEngine::TokenOf(*registry, found);
+}
+
+// findAllByName and findInGroup answer alike: the entities, then the tokens of as many as fit, and the
+// TOTAL as the result (like snprintf), so a caller can size a buffer by asking with capacity 0.
+int writeTokens(entt::registry& registry, const std::vector<entt::entity>& found,
+                SupersonicEntity* out, int capacity) {
+    if (out && capacity > 0) {
+        const size_t room = static_cast<size_t>(capacity);
+        const size_t count = found.size() < room ? found.size() : room;
+        for (size_t i = 0; i < count; ++i) out[i] = ScriptEngine::TokenOf(registry, found[i]);
+    }
+    const size_t total = found.size();
+    return total > static_cast<size_t>(std::numeric_limits<int>::max())
+               ? std::numeric_limits<int>::max()
+               : static_cast<int>(total);
+}
+
+int scriptFindAllByName(void* opaque, const char* name, SupersonicEntity* out, int capacity) {
+    auto* registry = static_cast<entt::registry*>(opaque);
+    if (!registry || !name) return 0;
+    std::vector<entt::entity> found;
+    EntityLookup::FindAllByName(*registry, name, found);
+    return writeTokens(*registry, found, out, capacity);
+}
+
+int scriptGetName(void* opaque, SupersonicEntity entity, char* out, int capacity) {
+    if (!out || capacity <= 0) return 0;
+    out[0] = '\0';
+
+    auto* registry = static_cast<entt::registry*>(opaque);
+    if (!registry) return 0;
+    const entt::entity handle = ScriptEngine::EntityOf(*registry, entity);
+    if (handle == entt::null) return 0;
+    const auto* tag = registry->try_get<TagComponent>(handle);
+    if (!tag) return 0;
+    return copyTextCutOnACharacter(tag->tag, out, capacity);
+}
+
+int scriptIsInGroup(void* opaque, SupersonicEntity entity, const char* group) {
+    auto* registry = static_cast<entt::registry*>(opaque);
+    if (!registry || !group) return 0;
+    const entt::entity handle = ScriptEngine::EntityOf(*registry, entity);
+    if (handle == entt::null) return 0;
+    return EntityLookup::InGroup(*registry, handle, group) ? 1 : 0;
+}
+
+int scriptFindInGroup(void* opaque, const char* group, SupersonicEntity* out, int capacity) {
+    auto* registry = static_cast<entt::registry*>(opaque);
+    if (!registry || !group) return 0;
+    std::vector<entt::entity> found;
+    EntityLookup::FindInGroup(*registry, group, found);
+    return writeTokens(*registry, found, out, capacity);
+}
+
+// Queued, and for the reason setPosition is: applied at once it would make what a LATER script reads
+// depend on whether this one ran first, and the order scripts run in is pool order. The target's id
+// rides with the op - the sort key at the boundary, and the check that the handle still holds the
+// entity that was asked about. A token that names nothing, and a group with no name, queue nothing.
+void queueGroupOp(void* opaque, SupersonicEntity entity, const char* group, bool add) {
+    auto* registry = static_cast<entt::registry*>(opaque);
+    if (!registry || !group || !*group) return;
+    const entt::entity handle = ScriptEngine::EntityOf(*registry, entity);
+    if (handle == entt::null) return;
+
+    ScriptEngine::PendingCommands::GroupOp op;
+    op.entity = handle;
+    op.id = EntityIds::Of(*registry, handle);
+    op.name = group;
+    op.add = add;
+    commandsFor(*registry).groupOps.push_back(std::move(op));
+}
+
+void scriptAddToGroup(void* opaque, SupersonicEntity entity, const char* group) {
+    queueGroupOp(opaque, entity, group, true);
+}
+
+void scriptRemoveFromGroup(void* opaque, SupersonicEntity entity, const char* group) {
+    queueGroupOp(opaque, entity, group, false);
+}
+
+// ---- The events block, appended in 14.1 ----------------------------------------------------
+
+// The names a script has emitted under, by their 32-bit id, so a collision between two different names
+// can be reported when it is seen (a collision is a wrong match and never a crash, but a game would
+// rather be told than debug it). Bounded: a script that built a name from a counter must not grow this
+// without limit. Not state, not in the hash, and nothing reads it but the warning.
+struct EmittedNames {
+    struct Entry {
+        std::string name;
+        bool warned{false};
+    };
+    std::map<uint32_t, Entry> byId;
+};
+
+void noteEmittedName(entt::registry& registry, uint32_t id, const char* name) {
+    constexpr size_t kMaxRemembered = 256;
+    auto* known = registry.ctx().find<EmittedNames>();
+    if (!known) known = &registry.ctx().emplace<EmittedNames>();
+    auto it = known->byId.find(id);
+    if (it == known->byId.end()) {
+        if (known->byId.size() < kMaxRemembered) known->byId.emplace(id, EmittedNames::Entry{name, false});
+        return;
+    }
+    if (it->second.name != name && !it->second.warned) {
+        it->second.warned = true;
+        SUPERSONIC_LOG_WARN("Script") << "The event names '" << it->second.name << "' and '" << name
+                                       << "' have the same id (" << id << "); a listener cannot tell them apart. "
+                                          "Rename one.";
+    }
+}
+
+unsigned int scriptEventNameId(void*, const char* name) {
+    return EventQueue::NameId(name ? name : "");
+}
+
+void scriptEventEmit(void* opaque, const char* name, SupersonicEntity source, SupersonicEntity target,
+                     const float value[4]) {
+    auto* registry = static_cast<entt::registry*>(opaque);
+    if (!registry) return;
+
+    EventQueue::Event event;
+    event.kind = EventQueue::kUser;
+    event.name = EventQueue::NameId(name ? name : "");
+    // The ids inside the tokens, and never the tokens: the queue and the hash hold no scene generation.
+    // A token of another scene is 0 here, which is what it names.
+    event.source = ScriptEngine::IdFromToken(*registry, source);
+    event.target = ScriptEngine::IdFromToken(*registry, target);
+    if (value) {
+        for (int i = 0; i < 4; ++i) event.value[i] = value[i];
+    }
+    noteEmittedName(*registry, event.name, name ? name : "");
+    // Refused (and counted, and logged) when this is not tick code; the queue says so.
+    EventQueue::Emit(*registry, event);
+}
+
+int scriptEventCount(void* opaque) {
+    auto* registry = static_cast<entt::registry*>(opaque);
+    if (!registry) return 0;
+    const size_t count = EventQueue::Current(*registry).size();
+    return count > static_cast<size_t>(std::numeric_limits<int>::max()) ? std::numeric_limits<int>::max()
+                                                                         : static_cast<int>(count);
+}
+
+int scriptEventAt(void* opaque, int index, SupersonicEvent* out) {
+    auto* registry = static_cast<entt::registry*>(opaque);
+    if (!registry || !out || index < 0) return 0;
+    const std::vector<EventQueue::Event>& current = EventQueue::Current(*registry);
+    if (static_cast<size_t>(index) >= current.size()) return 0;
+
+    const EventQueue::Event& event = current[static_cast<size_t>(index)];
+    out->kind = event.kind;
+    out->name = event.name;
+    // Ids become this scene's tokens here and nowhere else. TokenFromId checks nothing about the entity,
+    // so an ENTITY_DESTROYED event's source still carries its number.
+    out->source = ScriptEngine::TokenFromId(*registry, event.source);
+    out->target = ScriptEngine::TokenFromId(*registry, event.target);
+    for (int i = 0; i < 4; ++i) out->value[i] = event.value[i];
+    return 1;
+}
+
 } // namespace
 
 extern "C" void builtinRotator(SupersonicScriptContext* ctx) {
@@ -714,6 +898,11 @@ ScriptEngine::Blocks ScriptEngine::MakeBlocks(entt::registry& registry) {
                               scriptEntityValid, scriptGetPosition,
                               scriptGetWorldPosition, scriptSetPosition},
         SupersonicScriptLog{nullptr, scriptLogMessage},
+        SupersonicScriptLookup{&registry, scriptFindByName, scriptFindAllByName, scriptGetName,
+                               scriptIsInGroup, scriptFindInGroup, scriptAddToGroup,
+                               scriptRemoveFromGroup},
+        SupersonicScriptEvents{&registry, scriptEventNameId, scriptEventEmit, scriptEventCount,
+                               scriptEventAt},
     };
 }
 
@@ -763,6 +952,19 @@ entt::entity ScriptEngine::EntityOf(const entt::registry& registry, SupersonicEn
 
     const entt::entity entity = EntityIds::Find(registry, id);
     return (entity != entt::null && registry.valid(entity)) ? entity : entt::null;
+}
+
+SupersonicEntity ScriptEngine::TokenFromId(const entt::registry& registry, EntityIds::Id id) {
+    if (id == EntityIds::kNone || id > EntityIds::kMax) return SUPERSONIC_ENTITY_NONE;
+    return (generationFieldOf(registry) << kGenerationShift) | id;
+}
+
+EntityIds::Id ScriptEngine::IdFromToken(const entt::registry& registry, SupersonicEntity token) {
+    if (token == SUPERSONIC_ENTITY_NONE) return EntityIds::kNone;
+    const uint64_t field = token >> kGenerationShift;
+    // The same three refusals as EntityOf: no scene, a bit that is not ours, another scene.
+    if (field == 0 || field > kGenerationFieldMax || field != generationFieldOf(registry)) return EntityIds::kNone;
+    return token & EntityIds::kMax;
 }
 
 void ScriptEngine::Update(entt::registry& registry, float deltaTime) {
@@ -867,6 +1069,8 @@ void ScriptEngine::Update(entt::registry& registry, float deltaTime) {
         ctx.data = &blocks.data;
         ctx.world = &blocks.world;
         ctx.log = &blocks.log;
+        ctx.lookup = &blocks.lookup;
+        ctx.events = &blocks.events;
         // A transform-less entity is handed an identity one, so a script that
         // only touches the UI does not have to care.
         if (transform) {
@@ -978,6 +1182,38 @@ void ScriptEngine::ApplyPendingCommands(entt::registry& registry, size_t* outSpa
         }
     }
 
+    // The group changes the scripts of this tick asked for: after the spawns (which cannot invalidate
+    // a handle) and before the destroys (so an entity that is about to go is still there to be
+    // skipped for the right reason, and a destroy is not skipped for a group).
+    //
+    // CANONICAL ORDER, so the outcome does not depend on the order the scripts ran in (pool order,
+    // which depends on how components were added): every ADD first, by the target's id and then the
+    // name, and then every REMOVE the same way. Adds and removes of different names commute, and an
+    // add and a remove of the SAME name on one entity end with the entity out of the group - the
+    // remove is applied last - whichever script asked first. The whole handle breaks a tie between
+    // two entities that have no id (a registry that is not in use, or one made by hand), and the
+    // name breaks the last.
+    if (!work.groupOps.empty()) {
+        std::sort(work.groupOps.begin(), work.groupOps.end(),
+                  [](const PendingCommands::GroupOp& a, const PendingCommands::GroupOp& b) {
+                      if (a.add != b.add) return a.add;   // adds before removes
+                      if (a.id != b.id) return a.id < b.id;
+                      // The whole handle, so the order is total even between two ops queued with
+                      // handles that share an index (one of them stale by the time it is applied).
+                      const auto handleA = entt::to_integral(a.entity);
+                      const auto handleB = entt::to_integral(b.entity);
+                      if (handleA != handleB) return handleA < handleB;
+                      return a.name < b.name;
+                  });
+        for (const PendingCommands::GroupOp& op : work.groupOps) {
+            // Gone by now, or the handle recycled for another entity: skipped.
+            if (!registry.valid(op.entity)) continue;
+            if (EntityIds::Of(registry, op.entity) != op.id) continue;
+            if (op.add) EntityLookup::AddToGroup(registry, op.entity, op.name);
+            else EntityLookup::RemoveFromGroup(registry, op.entity, op.name);
+        }
+    }
+
     // Children first, or they are left pointing at a released handle - and
     // EnTT recycles handles, so a stale parent link does not dangle, it
     // silently resolves to a different entity later. For every destroy of the
@@ -986,11 +1222,29 @@ void ScriptEngine::ApplyPendingCommands(entt::registry& registry, size_t* outSpa
     // the scene fifty times over.
     TransformSystem::OnParentsDestroyed(registry, work.destroys);
 
+    // Only INSIDE a tick: this is the engine emitting from tick code, which is legal, and a call from
+    // anywhere else (a suite, a game driving its own loop) is not an author's refused emit and must not
+    // be counted as one.
+    const bool inTick = EventQueue::InTick(registry);
+
     size_t destroyed = 0;
     for (const entt::entity entity : work.destroys) {
         // Re-checked, because a script can queue the same entity twice and two
         // scripts can destroy the same entity in one frame.
         if (!registry.valid(entity)) continue;
+
+        // Before the entity goes, while its id can still be read: the event names an entity that, by
+        // the time anyone reads it (next tick), no longer exists. Only an entity that HAS an id can be
+        // named. Only a script's queued destroy gets here: a native registry.destroy() and clear() do
+        // not, and clear() would flood the queue with every entity of the scene it replaced.
+        if (inTick) {
+            if (const EntityIds::Id id = EntityIds::Of(registry, entity); id != EntityIds::kNone) {
+                EventQueue::Event event;
+                event.kind = EventQueue::kEntityDestroyed;
+                event.source = id;
+                EventQueue::Emit(registry, event);
+            }
+        }
         registry.destroy(entity);
         ++destroyed;
     }

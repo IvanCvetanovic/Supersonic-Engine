@@ -5,6 +5,7 @@
 #include "core/JsonInts.hpp"
 #include "core/Components.hpp"
 #include "core/EntityIds.hpp"
+#include "core/EventQueue.hpp"
 #include "core/Json.hpp"
 #include "core/Log.hpp"
 #include "core/AssetDatabase.hpp"
@@ -499,6 +500,12 @@ SerializationResult applyScene(entt::registry& registry, const Json::Value& root
     }
 
     registry.clear();
+
+    // What was emitted about the world that has just gone is not delivered into the one that replaces
+    // it: an undo, a Stop and a load all come through here, and an event naming an entity of the old
+    // scene would otherwise reach a script that has never heard of it. The first tick after this is
+    // told once, by a SCENE_LOADED derived from the scene generation bumped below (EventQueue.hpp).
+    EventQueue::Clear(registry);
 
     // Created up front so a Parent reference resolves even when the parent
     // appears later in the array.

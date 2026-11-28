@@ -98,7 +98,7 @@ void probeScript(SupersonicScriptContext* ctx) {
     g_seen.entityId = ctx->entityId;
     g_seen.reserved0 = ctx->reserved0;
     g_seen.everyBlockPresent = ctx->input && ctx->physics && ctx->animation && ctx->ui && ctx->data &&
-                               ctx->world && ctx->log;
+                               ctx->world && ctx->log && ctx->lookup && ctx->events;
 }
 
 void moverScript(SupersonicScriptContext* ctx) { ctx->position[0] += 10.0f; }
@@ -208,6 +208,9 @@ static void testEverySlotOfEveryBlockTheEngineBuildsIsWired() {
     checkEverySlotIsWired("data", blocks.data, &registry);
     checkEverySlotIsWired("world", blocks.world, &registry);
     checkEverySlotIsWired("log", blocks.log, nullptr);
+    // 14.1: the blocks S6 appended.
+    checkEverySlotIsWired("lookup", blocks.lookup, &registry);
+    checkEverySlotIsWired("events", blocks.events, &registry);
 
     // And the same blocks are what a script is handed.
     registerProbes();
@@ -215,7 +218,7 @@ static void testEverySlotOfEveryBlockTheEngineBuildsIsWired() {
     addScripted(world, "AbiProbe", glm::vec3(0.0f));
     g_seen = Seen{};
     ScriptEngine::Update(world, 1.0f / 60.0f);
-    CHECK_MSG(g_seen.everyBlockPresent, "a script is handed all seven blocks, none of them null");
+    CHECK_MSG(g_seen.everyBlockPresent, "a script is handed all nine blocks, none of them null");
     forgetProbes();
 }
 
@@ -225,9 +228,10 @@ namespace {
 
 // How many pointer-sized slots each block has as of one minor. A minor that lands adds its row,
 // and a row may only ever be wider than the one before: blocks are append-only inside a major.
-struct SlotCounts { size_t input, physics, animation, ui, data, world, log; };
+struct SlotCounts { size_t input, physics, animation, ui, data, world, log, lookup, events; };
 constexpr SlotCounts kSlotsByMinor[] = {
-    /* 14.0 */ {8, 3, 3, 8, 4, 13, 2},
+    /* 14.0 */ {8, 3, 3, 8, 4, 13, 2, 0, 0},
+    /* 14.1 */ {8, 3, 3, 8, 4, 13, 2, 8, 5},   // S6: the lookup and events blocks, after the log block
 };
 
 std::string readFile(const char* path) {
@@ -291,7 +295,7 @@ std::vector<std::string> pinGuardProblems(std::string text) {
 
 static void testThePinsAreUnconditionalAndHoldForEveryMinor() {
     CHECK_EQ(SUPERSONIC_SCRIPT_API_VERSION, 14);
-    CHECK_EQ(SUPERSONIC_SCRIPT_API_MINOR, 0);
+    CHECK_EQ(SUPERSONIC_SCRIPT_API_MINOR, 1);
 
     constexpr size_t kPointer = sizeof(void*);
     constexpr size_t kRows = sizeof(kSlotsByMinor) / sizeof(kSlotsByMinor[0]);
@@ -305,7 +309,8 @@ static void testThePinsAreUnconditionalAndHoldForEveryMinor() {
         const SlotCounts& after = kSlotsByMinor[minor];
         CHECK_MSG(before.input <= after.input && before.physics <= after.physics &&
                       before.animation <= after.animation && before.ui <= after.ui &&
-                      before.data <= after.data && before.world <= after.world && before.log <= after.log,
+                      before.data <= after.data && before.world <= after.world && before.log <= after.log &&
+                      before.lookup <= after.lookup && before.events <= after.events,
                   "a block shrank between minor " + std::to_string(minor - 1) + " and " + std::to_string(minor));
     }
 
@@ -318,6 +323,8 @@ static void testThePinsAreUnconditionalAndHoldForEveryMinor() {
     CHECK_EQ(sizeof(SupersonicScriptData), now.data * kPointer);
     CHECK_EQ(sizeof(SupersonicScriptWorld), now.world * kPointer);
     CHECK_EQ(sizeof(SupersonicScriptLog), now.log * kPointer);
+    CHECK_EQ(sizeof(SupersonicScriptLookup), now.lookup * kPointer);
+    CHECK_EQ(sizeof(SupersonicScriptEvents), now.events * kPointer);
 
     // 14.0's last member of each block, frozen: these offsets never move, whatever is appended.
     CHECK_EQ(offsetof(SupersonicScriptInput, cursorMode), size_t{7} * kPointer);
@@ -331,6 +338,26 @@ static void testThePinsAreUnconditionalAndHoldForEveryMinor() {
     CHECK_EQ(offsetof(SupersonicScriptWorld, getWorldPosition), size_t{11} * kPointer);
     CHECK_EQ(offsetof(SupersonicScriptWorld, setPosition), size_t{12} * kPointer);
     CHECK_EQ(offsetof(SupersonicScriptLog, message), size_t{1} * kPointer);
+
+    // 14.1's, frozen the same way: the last member of each block the minor added, and every member of
+    // the event record (a plugin reads it by offset, and it is the same 40 bytes on every ABI).
+    CHECK_EQ(offsetof(SupersonicScriptLookup, findByName), size_t{1} * kPointer);
+    CHECK_EQ(offsetof(SupersonicScriptLookup, findAllByName), size_t{2} * kPointer);
+    CHECK_EQ(offsetof(SupersonicScriptLookup, getName), size_t{3} * kPointer);
+    CHECK_EQ(offsetof(SupersonicScriptLookup, isInGroup), size_t{4} * kPointer);
+    CHECK_EQ(offsetof(SupersonicScriptLookup, findInGroup), size_t{5} * kPointer);
+    CHECK_EQ(offsetof(SupersonicScriptLookup, addToGroup), size_t{6} * kPointer);
+    CHECK_EQ(offsetof(SupersonicScriptLookup, removeFromGroup), size_t{7} * kPointer);
+    CHECK_EQ(offsetof(SupersonicScriptEvents, nameId), size_t{1} * kPointer);
+    CHECK_EQ(offsetof(SupersonicScriptEvents, emit), size_t{2} * kPointer);
+    CHECK_EQ(offsetof(SupersonicScriptEvents, count), size_t{3} * kPointer);
+    CHECK_EQ(offsetof(SupersonicScriptEvents, at), size_t{4} * kPointer);
+    CHECK_EQ(sizeof(SupersonicEvent), size_t{40});
+    CHECK_EQ(offsetof(SupersonicEvent, kind), size_t{0});
+    CHECK_EQ(offsetof(SupersonicEvent, name), size_t{4});
+    CHECK_EQ(offsetof(SupersonicEvent, source), size_t{8});
+    CHECK_EQ(offsetof(SupersonicEvent, target), size_t{16});
+    CHECK_EQ(offsetof(SupersonicEvent, value), size_t{24});
 
     // The host: the minor is appended after the 13 layout's last member, which is the pointer.
     CHECK_EQ(offsetof(SupersonicScriptHost, apiMinor), size_t{3} * kPointer);
@@ -353,6 +380,8 @@ static void testThePinsAreUnconditionalAndHoldForEveryMinor() {
     CHECK_EQ(offsetof(SupersonicScriptContext, data), size_t{56} + 4 * kPointer);
     CHECK_EQ(offsetof(SupersonicScriptContext, world), size_t{56} + 5 * kPointer);
     CHECK_EQ(offsetof(SupersonicScriptContext, log), size_t{56} + 6 * kPointer);
+    CHECK_EQ(offsetof(SupersonicScriptContext, lookup), size_t{56} + 7 * kPointer);
+    CHECK_EQ(offsetof(SupersonicScriptContext, events), size_t{56} + 8 * kPointer);
     CHECK_EQ(sizeof(SupersonicEntity), size_t{8});
 
     // The pins in the header are real. At version 13 they sat inside `#if SUPERSONIC_SCRIPT_API_VERSION
@@ -410,7 +439,7 @@ static void testTheGuardAgainstConditionalPinsCatchesEverySpellingOfOne() {
     // A conditional on the version that does not wrap a pin is still refused: it may wrap whatever
     // the pins depend on.
     std::string elsewhere = header;
-    const size_t marker = elsewhere.find("#define SUPERSONIC_SCRIPT_API_MINOR 0");
+    const size_t marker = elsewhere.find("#define SUPERSONIC_SCRIPT_API_MINOR 1");
     CHECK(marker != std::string::npos);
     elsewhere.insert(marker, "#elif SUPERSONIC_SCRIPT_API_VERSION == 10\n#endif\n");
     CHECK(!pinGuardProblems(elsewhere).empty());
@@ -434,6 +463,14 @@ static void testThePluginGate() {
     CHECK(gate(14, 3, true).accepted);
     CHECK(gate(14, 0, true).accepted);
     CHECK(gate(14, 2, true).accepted);
+    // The case S6 creates: a plugin built against 14.0, before the lookup and events blocks, keeps
+    // loading in an engine of 14.1 (it reads a prefix of the context and never looks past it), and a
+    // plugin built against 14.1 is refused by an engine that is still 14.0.
+    CHECK_MSG(gate(14, 0, true, 14, 1).accepted, "a 14.0 plugin loads in a 14.1 engine");
+    const V needsLookup = gate(14, 1, true, 14, 0);
+    CHECK_MSG(!needsLookup.accepted && needsLookup.message.find("14.1") != std::string::npos &&
+                  needsLookup.message.find("14.0") != std::string::npos,
+              "a 14.1 plugin is refused by a 14.0 engine, naming both: " + needsLookup.message);
 
     // A newer minor may call a slot this engine does not have.
     const V newer = gate(14, 4, true);

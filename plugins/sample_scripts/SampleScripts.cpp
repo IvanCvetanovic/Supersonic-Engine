@@ -294,6 +294,107 @@ void nameEntryScript(SupersonicScriptContext* ctx) {
     ctx->ui->setVisible(ctx->ui->opaque, ctx->entityId, 0);
 }
 
+// Signals between entities, the two halves: an emitter and a listener. They are the sample for the
+// lookup and events blocks (ABI 14.1) and what assets/scenes/SignalDemo.scene runs, so that a recorded
+// run has pending events, groups and a destroyed entity in its hash and tools/verify-replay.sh can show
+// that they reproduce.
+//
+// The emitter is the SOURCE of every event it sends and addresses nobody (target 0): a listener decides
+// for itself that it cares. Events are delivered one tick after they are emitted, in an order that
+// does not depend on who emitted first, so a sequence is carried in value[0] - here a running count.
+//
+// Parameters (authored in the Inspector, read with data->param): `period`, the ticks between pings
+// (default 30; the ping is sent on the last tick of each period); `destroyAt`, the tick on which the
+// emitter destroys the entity named "Doomed" (0, the default, never).
+void eventEmitScript(SupersonicScriptContext* ctx) {
+    if (!ctx->events || !ctx->lookup || !ctx->data || !ctx->world) return;
+    const SupersonicEntity self = ctx->entityId;
+
+    // This script's own counters live in the engine's per-entity state, which a replay hashes: kept in a
+    // static here they would be lost at every hot reload and would not be state at all.
+    const float ticks = ctx->data->getState(ctx->data->opaque, self, "ticks", 0.0f);
+    const int tick = static_cast<int>(ticks);
+
+    // On the first tick, join a group. Queued: it takes effect at the tick boundary, so the listeners
+    // (which may run before or after this script) see it on the same tick, the next one.
+    if (tick == 0) ctx->lookup->addToGroup(ctx->lookup->opaque, self, "emitters");
+
+    // On the LAST tick of each period (29, 59, 89 for a period of 30), and not the first: a recording
+    // takes its checkpoints at the top of ticks 0, 60, 120 and 180, so an event emitted on tick 59 is
+    // still pending when tick 60's checkpoint is hashed, and the hash holds an event that has not been
+    // delivered yet. That is the thing assets/scenes/SignalDemo.scene exists to show.
+    const int period = static_cast<int>(ctx->data->param(ctx->data->opaque, self, "period", 30.0f));
+    if (period > 0 && (tick + 1) % period == 0) {
+        const float sent = ctx->data->getState(ctx->data->opaque, self, "sent", 0.0f);
+        const float value[4] = {sent, 0.0f, 0.0f, 0.0f};
+        ctx->events->emit(ctx->events->opaque, "ping", self, SUPERSONIC_ENTITY_NONE, value);
+        ctx->data->setState(ctx->data->opaque, self, "sent", sent + 1.0f);
+    }
+
+    // Destroy something by NAME on the chosen tick: the lookup block finds it, the world block queues the
+    // destroy, and every listener is told one tick later by an ENTITY_DESTROYED event.
+    const int destroyAt = static_cast<int>(ctx->data->param(ctx->data->opaque, self, "destroyAt", 0.0f));
+    if (destroyAt > 0 && tick == destroyAt) {
+        const SupersonicEntity doomed = ctx->lookup->findByName(ctx->lookup->opaque, "Doomed");
+        if (doomed != SUPERSONIC_ENTITY_NONE) ctx->world->destroyEntity(ctx->world->opaque, doomed);
+    }
+
+    ctx->data->setState(ctx->data->opaque, self, "ticks", ticks + 1.0f);
+}
+
+// Reads what this tick was delivered and keeps a tally in its own state: how many pings, the value of
+// the last one, how many scene loads and destroyed entities it was told of, and how many entities the
+// "emitters" group held when it looked. The tally is hashed, so a replay that delivered one event a tick
+// late or in another order diverges here.
+void eventListenScript(SupersonicScriptContext* ctx) {
+    if (!ctx->events || !ctx->lookup || !ctx->data) return;
+    const SupersonicEntity self = ctx->entityId;
+    const SupersonicScriptEvents* events = ctx->events;
+    const SupersonicScriptData* data = ctx->data;
+
+    // Compared by id, not by string: the name is hashed once on the way in.
+    const unsigned int ping = events->nameId(events->opaque, "ping");
+
+    float pings = data->getState(data->opaque, self, "pings", 0.0f);
+    float last = data->getState(data->opaque, self, "last", -1.0f);
+    float loaded = data->getState(data->opaque, self, "loaded", 0.0f);
+    float destroyed = data->getState(data->opaque, self, "destroyed", 0.0f);
+
+    // Who is listening, for the log lines below. The engine copies the name into this buffer.
+    char me[32] = "?";
+    if (ctx->lookup->getName(ctx->lookup->opaque, self, me, static_cast<int>(sizeof(me))) <= 0) me[0] = '?', me[1] = '\0';
+
+    const int count = events->count(events->opaque);
+    for (int i = 0; i < count; ++i) {
+        SupersonicEvent event;
+        if (!events->at(events->opaque, i, &event)) continue;
+        char line[96];
+        if (event.kind == SUPERSONIC_EVENT_SCENE_LOADED) {
+            loaded += 1.0f;
+            std::snprintf(line, sizeof(line), "%s: the scene was loaded", me);
+        } else if (event.kind == SUPERSONIC_EVENT_ENTITY_DESTROYED) {
+            destroyed += 1.0f;
+            std::snprintf(line, sizeof(line), "%s: an entity was destroyed", me);
+        } else if (event.kind == SUPERSONIC_EVENT_USER && event.name == ping) {
+            pings += 1.0f;
+            last = event.value[0];
+            std::snprintf(line, sizeof(line), "%s: ping #%d", me, static_cast<int>(event.value[0]));
+        } else {
+            continue;
+        }
+        if (ctx->log) ctx->log->message(ctx->log->opaque, SUPERSONIC_SCRIPT_LOG_INFO, line);
+    }
+
+    data->setState(data->opaque, self, "pings", pings);
+    data->setState(data->opaque, self, "last", last);
+    data->setState(data->opaque, self, "loaded", loaded);
+    data->setState(data->opaque, self, "destroyed", destroyed);
+
+    // The group, as it stood when this pass began. Capacity 0: only the total is wanted.
+    const int emitters = ctx->lookup->findInGroup(ctx->lookup->opaque, "emitters", nullptr, 0);
+    data->setState(data->opaque, self, "emitters", static_cast<float>(emitters));
+}
+
 } // namespace
 
 // SupersonicScriptPluginVersion and SupersonicScriptPluginMinor, from this file's own header.
@@ -317,6 +418,8 @@ SUPERSONIC_SCRIPT_EXPORT void SupersonicScriptPluginRegister(SupersonicScriptHos
     host->registerScript(host->opaque, "MouseLookScript", &mouseLookScript);
     host->registerScript(host->opaque, "MouseTurnScript", &mouseTurnScript);
     host->registerScript(host->opaque, "NameEntryScript", &nameEntryScript);
+    host->registerScript(host->opaque, "EventEmitScript", &eventEmitScript);
+    host->registerScript(host->opaque, "EventListenScript", &eventListenScript);
 }
 
 } // extern "C"

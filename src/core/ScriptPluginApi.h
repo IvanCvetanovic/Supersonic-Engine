@@ -74,6 +74,13 @@
 
 /* Version history. A plugin built against a different MAJOR is refused; a plugin
  * built against a higher MINOR than the engine is refused.
+ *  14.1 - the lookup and events blocks (S6), appended to the context after the log block: find an
+ *       entity by name or by group, read its name, put it in a group or take it out (queued); and
+ *       one tick's signals between parts of a game - a name's id, emit (queued, legal only from
+ *       tick code), the events delivered THIS tick and how to read them. The event kinds USER 0,
+ *       ENTITY_DESTROYED 1 and SCENE_LOADED 2, and the 40-byte SupersonicEvent record. Nothing
+ *       that 14.0 declares moved or changed meaning: a plugin built against 14.0 loads in an
+ *       engine of 14.1 and reads a prefix of the context.
  *  14.0 - the first minor of 14. Every entity parameter and result is a 64-bit
  *       SupersonicEntity token (a stable id plus the scene's generation; 0 means
  *       none; a destroyed entity reads as 0), and the context's entityId is one,
@@ -106,13 +113,14 @@
  */
 
 /* THE MINORS THAT FOLLOW 14.0, by owning card: the plan's contract for who appends what, and
- * in what order. None of these has landed. The rules every one obeys are the ones at the top of
- * this file: entity-valued parameters are SupersonicEntity, no existing slot changes signature
- * or meaning, members are only appended. The final number of a minor is assigned when its card
- * merges; the function names, signatures and units belong to the card that appends them, and are
- * filed in the history above when it does. A card appends WITHOUT bumping the major.
+ * in what order. 14.1 has landed (it is filed in the history above); the rest have not. The rules
+ * every one obeys are the ones at the top of this file: entity-valued parameters are
+ * SupersonicEntity, no existing slot changes signature or meaning, members are only appended. The
+ * final number of a minor is assigned when its card merges; the function names, signatures and
+ * units belong to the card that appends them, and are filed in the history above when it does. A
+ * card appends WITHOUT bumping the major.
  *
- *  14.1 [S6]            lookup and events blocks. Event kinds USER 0, ENTITY_DESTROYED 1,
+ *  14.1 [S6]  LANDED    lookup and events blocks. Event kinds USER 0, ENTITY_DESTROYED 1,
  *                       SCENE_LOADED 2.
  *  14.2 [S7, S8]        one block each, after 14.1: S7's time block (requests only; nothing that
  *                       could strand a replay) and S8's random block (named streams, with a
@@ -138,7 +146,7 @@
  * S18 animation events (event kinds), sockets and tween; S27 emitter control; S22a debug draw;
  * S9 window and fullscreen; S24 path queries. */
 #define SUPERSONIC_SCRIPT_API_VERSION 14
-#define SUPERSONIC_SCRIPT_API_MINOR 0
+#define SUPERSONIC_SCRIPT_API_MINOR 1
 
 /* An entity, as a script holds one: 64 bits, and OPAQUE. Bits 0-52 are the entity's
  * stable id (core/EntityIds.hpp), bits 53-62 are which scene it belongs to, and bit 63
@@ -483,6 +491,133 @@ typedef struct SupersonicScriptLog {
     void (*message)(void* opaque, int level, const char* text);
 } SupersonicScriptLog;
 
+/* Finding entities by NAME and by GROUP, and putting them in a group. Appended in 14.1.
+ *
+ * A name is the entity's TagComponent (the hierarchy panel's label) and is not unique: several
+ * entities can be called "door". A group is a short name an entity is put in, in the editor's
+ * Inspector or by addToGroup, and any number of entities share one. Both are AUTHORED data: a
+ * group is part of the simulation's state (a replay hashes it), but a NAME is not (it is a display
+ * string, and the engine's hash leaves it out), so a game that renames entities while it runs and
+ * finds them by name afterwards is not replayable unless it registers a state contributor for
+ * the names.
+ *
+ * ORDER. Everything that returns several entities returns them in ONE canonical order: ascending
+ * by the entity's stable id, with an entity that has no id after every one that has, by its
+ * handle's index. The id does not depend on how the world was built, so a live world and the same
+ * world restored from a save answer with the same list. An entity with no id has only its slot to
+ * be ordered by, and a slot depends on what the registry did before: only an entity that has an
+ * id (every one the editor and a scene load make, and every one a script has been handed) is
+ * ordered the same in a restored world. findByName is the first of findAllByName's list.
+ *
+ * COST. A name lookup scans every entity that has a name, and findInGroup every one that has a
+ * group: O(entities) a call. Find an entity once and keep its token for the scene; do not call
+ * these for every entity every tick.
+ *
+ * Handing an entity to a script gives it an id, as everywhere (see SupersonicEntity): the tokens
+ * returned here are made in the order of the list.
+ *
+ * The strings are copied and not retained. A null or empty name or group names nothing: the finds
+ * answer none, isInGroup answers 0, and addToGroup and removeFromGroup do nothing.
+ *
+ * Scope: tick for the five reads. Scope: queued for addToGroup and removeFromGroup, which take
+ * effect at the tick boundary, so no script sees another's change in the same pass; the changes of
+ * one tick are applied in an order that does not depend on the order the scripts ran in (every add
+ * of the tick, by entity id and then name, and then every remove: an add and a remove of one name
+ * on one entity in one tick leave it out of the group, whichever script asked first). A token that
+ * names nothing is ignored when it is passed, not when it would have been applied. */
+typedef struct SupersonicScriptLookup {
+    void* opaque;
+
+    /* The first entity with this name in the canonical order, or 0. */
+    SupersonicEntity (*findByName)(void* opaque, const char* name);
+
+    /* Every entity with this name, in the canonical order, into `out` (up to `capacity` of them;
+     * `out` may be null when capacity is 0). Returns the TOTAL number of entities with the name,
+     * which may be more than `capacity`, like snprintf: a caller that wants them all calls once
+     * with capacity 0 and then again with room. Only the entries written are given tokens. */
+    int (*findAllByName)(void* opaque, const char* name, SupersonicEntity* out, int capacity);
+
+    /* The entity's name into a buffer the CALLER owns, as ui->getText does: as much as fits, always
+     * NUL-terminated, cut on a CHARACTER boundary and never through the middle of a multi-byte one.
+     * Returns the number of bytes written, not counting the terminator; 0, and an empty string,
+     * for an entity with no name and for a token that names nothing. */
+    int (*getName)(void* opaque, SupersonicEntity entity, char* out, int capacity);
+
+    /* 1 if the entity is in the group, as it stood when the pass began. */
+    int (*isInGroup)(void* opaque, SupersonicEntity entity, const char* group);
+
+    /* findAllByName, for a group. */
+    int (*findInGroup)(void* opaque, const char* group, SupersonicEntity* out, int capacity);
+
+    /* Queued (scope: queued). Adding to a group the entity is in, and removing from one it is not
+     * in, do nothing. */
+    void (*addToGroup)(void* opaque, SupersonicEntity entity, const char* group);
+    void (*removeFromGroup)(void* opaque, SupersonicEntity entity, const char* group);
+} SupersonicScriptLookup;
+
+/* Event kinds, matching Supersonic::EventQueue::Kind. Later cards append theirs (audio finished, a
+ * UI value changed, an animation event) and never renumber these. */
+#define SUPERSONIC_EVENT_USER 0              /* a script (or a native layer) emitted it */
+#define SUPERSONIC_EVENT_ENTITY_DESTROYED 1  /* source: the entity a SCRIPT destroyed, which no longer exists */
+#define SUPERSONIC_EVENT_SCENE_LOADED 2      /* the first tick after a scene was loaded or restored; no entity */
+
+/* One delivered event, as a script reads it: 40 bytes on every ABI. `name` is the 32-bit FNV-1a of the
+ * UTF-8 name (nameId), so a script compares numbers and not strings; for the engine's own kinds it is
+ * 0. `source` and `target` are entity tokens (0 for none); for ENTITY_DESTROYED the source is a
+ * token whose entity is gone, so it equals the one a script saved earlier and names nothing now. The
+ * value is four floats of the emitter's choosing. */
+typedef struct SupersonicEvent {
+    unsigned int kind;
+    unsigned int name;
+    SupersonicEntity source;
+    SupersonicEntity target;
+    float value[4];
+} SupersonicEvent;
+
+/* Signals between parts of a game. Appended in 14.1.
+ *
+ * ONE TICK LATER. An event emitted during tick T is delivered during tick T+1, and only then, to every
+ * script and every native layer alike. Delivering it to the scripts that run AFTER the emitter in the
+ * same tick would make what they see depend on which script ran first, and that is the order their
+ * components were added in, which differs between a live world and one restored from a file. The price
+ * is a tick of delay; the benefit is that no script can tell what order the others ran in.
+ *
+ * A TOTAL ORDER. The events of a tick are delivered sorted by (source, target, kind, name, the bit
+ * patterns of the four values), ascending, and never in the order they were emitted: emission order
+ * across scripts is also the order the scripts ran in. An author who needs a sequence puts a counter in
+ * value[0]. Two events that compare equal are byte for byte the same event.
+ *
+ * ONLY FROM TICK CODE. emit is legal only while a tick is running - from a script, or from a native
+ * layer's OnFixedUpdate. Called at any other time (a layer's OnUpdate, which runs once per FRAME) it is
+ * refused, counted and logged: a per-frame emitter would make WHICH tick delivers the event depend on
+ * the display's frame rate. A source that lives in the frame (the UI, audio) latches per tick first.
+ *
+ * BOUNDED. At most 4096 events are accepted in one tick; the rest are dropped, newest first, counted and
+ * logged once for the tick.
+ *
+ * `source` and `target` are tokens of THIS scene: a token of a scene that has been replaced is carried
+ * as 0. The queue itself holds stable ids and never tokens.
+ *
+ * Scope: tick for nameId, count and at (count and at read what this tick was delivered; outside a
+ * tick they answer 0). Scope: queued for emit. */
+typedef struct SupersonicScriptEvents {
+    void* opaque;
+
+    /* The id of an event name: the 32-bit FNV-1a of its UTF-8 bytes. A null name is the empty name.
+     * Two different names can in principle share an id; a collision is a wrong match and never a
+     * crash, and the engine logs one it sees. */
+    unsigned int (*nameId)(void* opaque, const char* name);
+
+    /* Emit a USER event, to be delivered next tick. `value` may be null (four zeros). */
+    void (*emit)(void* opaque, const char* name, SupersonicEntity source, SupersonicEntity target,
+                 const float value[4]);
+
+    /* How many events this tick was delivered, and the index'th of them (0 <= index < count) in the
+     * delivered order. at returns 1 and fills `out`, or 0 for an index out of range or a null out. */
+    int (*count)(void* opaque);
+    int (*at)(void* opaque, int index, SupersonicEvent* out);
+} SupersonicScriptEvents;
+
 /* Per-entity state handed to a script each tick. The engine copies values in
  * before the call and copies them back out afterwards - after the LAST script of the
  * pass, from 14. */
@@ -517,6 +652,8 @@ typedef struct SupersonicScriptContext {
     const SupersonicScriptData* data;
     const SupersonicScriptWorld* world;
     const SupersonicScriptLog* log;   /* appended in 14.0 */
+    const SupersonicScriptLookup* lookup;   /* appended in 14.1 */
+    const SupersonicScriptEvents* events;   /* appended in 14.1 */
 } SupersonicScriptContext;
 
 typedef void (*SupersonicScriptUpdateFn)(SupersonicScriptContext* context);
@@ -624,6 +761,10 @@ SUPERSONIC_ABI_ASSERT(sizeof(SupersonicScriptWorld) == 13 * sizeof(void*),
     "SupersonicScriptWorld changed; bump SUPERSONIC_SCRIPT_API_VERSION, or the minor for an append");
 SUPERSONIC_ABI_ASSERT(sizeof(SupersonicScriptLog) == 2 * sizeof(void*),
     "SupersonicScriptLog changed; bump SUPERSONIC_SCRIPT_API_VERSION, or the minor for an append");
+SUPERSONIC_ABI_ASSERT(sizeof(SupersonicScriptLookup) == 8 * sizeof(void*),
+    "SupersonicScriptLookup changed; bump SUPERSONIC_SCRIPT_API_VERSION, or the minor for an append");
+SUPERSONIC_ABI_ASSERT(sizeof(SupersonicScriptEvents) == 5 * sizeof(void*),
+    "SupersonicScriptEvents changed; bump SUPERSONIC_SCRIPT_API_VERSION, or the minor for an append");
 SUPERSONIC_ABI_ASSERT(sizeof(SupersonicScriptHost) == 4 * sizeof(void*),
     "SupersonicScriptHost changed; bump SUPERSONIC_SCRIPT_API_VERSION, or the minor for an append");
 
@@ -640,6 +781,15 @@ SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptWorld, getWorldPosition) == 11 * 
 SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptWorld, setPosition) == 12 * sizeof(void*), "14.0 world layout changed");
 SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptLog, message) == 1 * sizeof(void*), "14.0 log layout changed");
 SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptHost, apiMinor) == 3 * sizeof(void*), "14.0 host layout changed");
+
+/* 14.1, frozen the same way: the last member of each block the minor added, and the event record, which
+ * a plugin reads by offset and which is 40 bytes on every ABI. */
+SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptLookup, removeFromGroup) == 7 * sizeof(void*), "14.1 lookup layout changed");
+SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptEvents, at) == 4 * sizeof(void*), "14.1 events layout changed");
+SUPERSONIC_ABI_ASSERT(sizeof(SupersonicEvent) == 40, "SupersonicEvent changed size");
+SUPERSONIC_ABI_ASSERT(offsetof(SupersonicEvent, kind) == 0 && offsetof(SupersonicEvent, name) == 4 &&
+                      offsetof(SupersonicEvent, source) == 8 && offsetof(SupersonicEvent, target) == 16 &&
+                      offsetof(SupersonicEvent, value) == 24, "14.1 event layout changed");
 
 /* The context is pinned member by member, not just by total size: reordering
  * two float[3] fields leaves sizeof unchanged and swaps rotation with scale.
@@ -658,11 +808,13 @@ SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptContext, ui)        == 56 + 3 * s
 SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptContext, data)      == 56 + 4 * sizeof(void*), "context layout changed");
 SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptContext, world)     == 56 + 5 * sizeof(void*), "context layout changed");
 SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptContext, log)       == 56 + 6 * sizeof(void*), "14.0 context layout changed");
+SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptContext, lookup)    == 56 + 7 * sizeof(void*), "14.1 context layout changed");
+SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptContext, events)    == 56 + 8 * sizeof(void*), "14.1 context layout changed");
 /* The total is the end of the last pointer, rounded up to the struct's own alignment (8 where
  * a 64-bit integer is 8-aligned, which is every ABI this builds for but some 32-bit ones). */
 SUPERSONIC_ABI_ASSERT(
     sizeof(SupersonicScriptContext) ==
-        SUPERSONIC_ABI_ROUNDUP(56 + 7 * sizeof(void*), SUPERSONIC_ABI_ALIGNOF(SupersonicScriptContext)),
+        SUPERSONIC_ABI_ROUNDUP(56 + 9 * sizeof(void*), SUPERSONIC_ABI_ALIGNOF(SupersonicScriptContext)),
     "SupersonicScriptContext changed; bump SUPERSONIC_SCRIPT_API_VERSION, or the minor for an append");
 
 #ifdef __cplusplus

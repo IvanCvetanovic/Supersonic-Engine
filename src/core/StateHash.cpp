@@ -1,8 +1,10 @@
 #include "core/StateHash.hpp"
 #include "core/Components.hpp"
 #include "core/EntityIds.hpp"
+#include "core/EventQueue.hpp"
 #include "core/PhysicsSettings.hpp"
 
+#include <algorithm>
 #include <cstring>
 #include <vector>
 
@@ -66,6 +68,52 @@ uint64_t seedFor(const entt::registry& registry, entt::entity entity) {
     }
     const auto index = static_cast<uint32_t>(entt::to_entity(entity));
     return mix(kSeed, &index, sizeof(index));
+}
+
+// Ahead of an entity's group names and of the pending-event fold, so neither can be confused with
+// another term that happens to be the same bytes ("GROUPS" and "EVENTS" in ASCII).
+constexpr uint64_t kGroupsDomain = 0x47524f555053ull;
+constexpr uint64_t kEventsDomain = 0x4556454e5453ull;
+
+// The entity's group names folded as the names SORTED AND UNIQUE, whatever order the component holds
+// them in. GroupsComponent keeps that invariant in every mutator and the codec's reader restores it,
+// but a game can write `names` directly, and insertion order is not state: so a component that does
+// not hold the invariant is folded as its normalised copy and not as it stands. Each name goes in
+// with its length, so ("ab", "c") and ("a", "bc") are two different states.
+uint64_t mixGroups(uint64_t hash, const GroupsComponent& groups) {
+    const std::vector<std::string>* names = &groups.names;
+    GroupsComponent canonical;
+    const bool tidy = std::is_sorted(names->begin(), names->end()) &&
+                      std::adjacent_find(names->begin(), names->end()) == names->end() &&
+                      std::none_of(names->begin(), names->end(), [](const std::string& n) { return n.empty(); });
+    if (!tidy) {
+        canonical.names = groups.names;
+        canonical.normalise();
+        names = &canonical.names;
+    }
+    if (names->empty()) return hash;
+
+    hash = mix(hash, &kGroupsDomain, sizeof(kGroupsDomain));
+    const uint64_t count = names->size();
+    hash = mix(hash, &count, sizeof(count));
+    for (const std::string& name : *names) {
+        const uint64_t length = name.size();
+        hash = mix(hash, &length, sizeof(length));
+        hash = mix(hash, name.data(), name.size());
+    }
+    return hash;
+}
+
+// One pending event as a single value, folded field by field (the record has no padding, and a
+// field-by-field fold does not depend on that). Floats by their bits, as everywhere in this file.
+uint64_t mixEvent(const EventQueue::Event& event) {
+    uint64_t hash = mix(kSeed, &kEventsDomain, sizeof(kEventsDomain));
+    hash = mix(hash, &event.kind, sizeof(event.kind));
+    hash = mix(hash, &event.name, sizeof(event.name));
+    hash = mix(hash, &event.source, sizeof(event.source));
+    hash = mix(hash, &event.target, sizeof(event.target));
+    for (const float component : event.value) hash = mixFloat(hash, component);
+    return hash;
 }
 
 struct Contributor {
@@ -317,6 +365,17 @@ uint64_t Compute(const entt::registry& registry) {
             }
         }
 
+        // WHICH GROUPS THE ENTITY IS IN, after every other term of its own. Authored, like a
+        // tilemap's cells, and state all the same: a script reads a group on the next tick (the
+        // lookup block), and the next tick's behaviour is exactly what this number is for. Folded
+        // only when there is a group, so an entity without one - every entity of every scene that
+        // existed before groups - contributes what it always did. TagComponent is NOT here and stays
+        // out: the name is authored display data, and hashing it would report a rename as a
+        // divergence; a game that renames at run time and looks up by name registers a contributor.
+        if (const auto* groups = registry.try_get<const GroupsComponent>(entity)) {
+            hash = mixGroups(hash, *groups);
+        }
+
         // Addition, so the order entities are visited in cannot change the
         // answer. EnTT iterates in an order that depends on how components
         // were added and removed rather than on the state, and folding the
@@ -369,6 +428,25 @@ uint64_t Compute(const entt::registry& registry) {
                 (physics->stableContactOrder ? 1u : 0u) | (physics->sortedContactExits ? 2u : 0u));
             hash = mix(hash, &switches, 1);
         }
+    }
+
+    // THE EVENTS WAITING TO BE DELIVERED. The checkpoint hash is taken at the top of a tick, before
+    // the tick moves what was emitted in the last one into the list scripts and layers read, so
+    // what is pending is what the next tick will react to: a tick wrote it and a later tick reads
+    // it, which is the rule at the top of the header. Folded COMMUTATIVELY, one mixed value per
+    // event added into a sum and the count beside it, the way entities are above, so the order
+    // events were emitted in is not state (and the delivery order does not depend on it either:
+    // EventQueue sorts by a total key). Only when something is pending, so a game that never
+    // emits hashes as it did. SCENE_LOADED is derived from the scene generation, is never pending
+    // and adds nothing; the ids in an event are raw stable ids and never tokens, which carry the
+    // scene generation and would make the hash a function of how many scenes the process loaded.
+    if (const auto& pending = EventQueue::Pending(registry); !pending.empty()) {
+        uint64_t eventTotal = 0;
+        for (const EventQueue::Event& event : pending) eventTotal += mixEvent(event);
+        const uint64_t eventCount = pending.size();
+        hash = mix(hash, &kEventsDomain, sizeof(kEventsDomain));
+        hash = mix(hash, &eventTotal, sizeof(eventTotal));
+        hash = mix(hash, &eventCount, sizeof(eventCount));
     }
 
     // WHAT THE GAME SAYS ITS STATE IS, for the games whose state is not in the

@@ -1,5 +1,6 @@
 #include "core/SupersonicApp.hpp"
 #include "core/EntityIds.hpp"
+#include "core/EventQueue.hpp"
 
 #include "core/WorldShapes.hpp"
 #include "renderer/ScreenCapture.hpp"
@@ -2033,6 +2034,15 @@ void SupersonicApp::Run() {
                 // reproduction of something it stopped following.
                 if (!stepRecording(clock.tick)) break;
 
+                // THE EVENT QUEUE'S TICK BEGINS here (core/EventQueue.hpp), and not earlier: AFTER
+                // stepRecording, whose checkpoint hash must see what the LAST tick emitted still
+                // pending (that is state: this tick is about to read it), and BEFORE anything that can
+                // emit. It moves that pending list to the one this tick's layers and scripts read,
+                // sorted by a total key, and makes Emit legal. Paired with EndTick below. The `break`
+                // above (a replay out of ticks) never reaches either, and nothing between the two can
+                // leave the tick early.
+                EventQueue::BeginTick(m_registry);
+
                 for (int sub = 0; sub < physicsSubsteps; ++sub) {
                     SUPERSONIC_PROFILE(Physics);
                     PhysicsSystem::Update(m_registry, physicsStep, &m_stepContacts);
@@ -2109,6 +2119,12 @@ void SupersonicApp::Run() {
                 // must exist before the next one runs rather than appearing at
                 // the end of the frame.
                 ScriptEngine::ApplyPendingCommands(m_registry);
+
+                // The tick's events end HERE, after the last thing that can emit: the commands just
+                // applied emit ENTITY_DESTROYED for a script's queued destroy. What was delivered this
+                // tick is cleared and Emit is refused until the next BeginTick, so a layer's OnUpdate
+                // (once per frame, after this loop) can neither read an event nor emit one.
+                EventQueue::EndTick(m_registry);
 
                 // What this tick produced is what the next frames interpolate
                 // towards. After the scripts, so it captures the tick's whole

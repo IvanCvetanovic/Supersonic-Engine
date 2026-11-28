@@ -41,9 +41,17 @@ namespace Supersonic {
 //     const RenderSystem::Stats*   last frame's render counters, read only
 //
 // plus the values the engine keeps there itself (SimulationClock, PhysicsSettings,
-// SceneGeneration, the entity-id allocator). Pointers rather than values where clearing
-// the registry - which is what a scene load does - must not take the thing away.
+// SceneGeneration, the entity-id allocator, and the event queue: reach it through the
+// functions in core/EventQueue.hpp, not the context entry). Pointers rather than values where
+// clearing the registry - which is what a scene load does - must not take the thing away.
 // SupersonicApp.cpp publishes each of them next to the comment that says why.
+//
+// FINDING ENTITIES AND SIGNALLING. core/EntityLookup.hpp finds an entity by name or by group;
+// core/EventQueue.hpp is where parts of a game signal each other. Read what the queue was
+// delivered with EventQueue::Current(registry) in OnFixedUpdate, and emit with EventQueue::Emit
+// from OnFixedUpdate: an event is delivered one tick later, in an order that does not depend on
+// who emitted first, and Emit from OnUpdate (once per frame) is refused and logged - a frame-rate-
+// dependent event is the one thing the queue exists to make impossible.
 class EngineLayer {
 public:
     virtual ~EngineLayer() = default;

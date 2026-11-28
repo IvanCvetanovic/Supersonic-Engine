@@ -9,6 +9,7 @@
 #include "editor/EditHistory.hpp"
 #include "core/Components.hpp"
 #include "core/EntityIds.hpp"
+#include "core/EntityLookup.hpp"
 #include "core/PlayMode.hpp"
 #include "core/SceneSerializer.hpp"
 
@@ -459,6 +460,43 @@ static void testUndoRestoresADeletedEntityWithItsId() {
     CHECK_MSG(EntityIds::AssignIfInUse(registry, next) == 8, "and the next entity does not take 7");
 }
 
+static void testAnEntitysGroupsAreAStepAndSurviveUndoRedoAndPlayStop() {
+    // GroupsComponent is authored data, so it is in the codec and must be in the history: a component the
+    // codec does not write is silently destroyed by every undo and every Stop. The change itself has to
+    // be a step too, and a group touched during Play must not leak out of it.
+    entt::registry registry;
+    EntityIds::Attach(registry);
+    const auto enemy = addEntity(registry, "Goblin");
+    EntityIds::Assign(registry, enemy);
+    EntityLookup::AddToGroup(registry, enemy, "enemies");
+
+    EditHistory history;
+    history.Reset(registry);
+    EntityLookup::AddToGroup(registry, enemy, "bosses");
+    CHECK_MSG(history.CommitIfChanged(registry), "putting an entity in a group is a step");
+    CHECK(history.Undo(registry));
+    {
+        const auto* groups = registry.try_get<GroupsComponent>(EntityIds::Find(registry, 1));
+        CHECK_MSG(groups != nullptr && groups->names == std::vector<std::string>({"enemies"}),
+                  "undo restores the groups the entity had, and does not drop them");
+    }
+    CHECK(history.Redo(registry));
+    {
+        const auto* groups = registry.try_get<GroupsComponent>(EntityIds::Find(registry, 1));
+        CHECK_MSG(groups != nullptr && groups->names == std::vector<std::string>({"bosses", "enemies"}),
+                  "redo puts the second one back, sorted");
+    }
+
+    PlayMode play;
+    CHECK(play.Play(registry).ok);
+    EntityLookup::RemoveFromGroup(registry, EntityIds::Find(registry, 1), "bosses");
+    EntityLookup::AddToGroup(registry, EntityIds::Find(registry, 1), "ghosts");
+    CHECK(play.Stop(registry).ok);
+    const auto* after = registry.try_get<GroupsComponent>(EntityIds::Find(registry, 1));
+    CHECK_MSG(after != nullptr && after->names == std::vector<std::string>({"bosses", "enemies"}),
+              "Stop restores the groups the scene had at Play");
+}
+
 static void testEmitterSettingsSurviveAnUndo() {
     // The emitter was written as a bare `true`, so every authored setting was
     // reset by the next undo - and, because the text never changed when those
@@ -578,6 +616,7 @@ static void runTests() {
     testAnIdLessEntityInAnInUseRegistryRecordsNoPhantomStep();
     testACounterOnlyChangeIsNotAStep();
     testUndoRestoresADeletedEntityWithItsId();
+    testAnEntitysGroupsAreAStepAndSurviveUndoRedoAndPlayStop();
     testEmitterSettingsSurviveAnUndo();
     testEmitterEditIsItselfUndoable();
     testColliderAndCameraFlagsSurviveAnUndo();

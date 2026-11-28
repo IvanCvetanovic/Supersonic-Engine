@@ -167,6 +167,24 @@ void Write(entt::registry& registry, entt::entity entity, std::ostream& out,
         out << indent << "\"Tag\": \"" << Json::Escape(tag->tag) << "\",\n";
     }
 
+    // The groups, written only when there are any: a scene whose entities have none is the file it
+    // always was. A trailing comma like every member above HasRenderable, which stays last. Written
+    // from a normalised copy, so a component a game edited by hand and did not normalise still
+    // produces the one canonical spelling (sorted, no repeats, no empty name) the reader and the
+    // hash rely on. Shared by prefab save and the editor's duplicate, so groups travel with both.
+    if (const auto* groups = registry.try_get<GroupsComponent>(entity)) {
+        GroupsComponent canonical = *groups;
+        canonical.normalise();
+        if (!canonical.names.empty()) {
+            out << indent << "\"Groups\": [";
+            for (size_t i = 0; i < canonical.names.size(); ++i) {
+                if (i > 0) out << ", ";
+                out << "\"" << Json::Escape(canonical.names[i]) << "\"";
+            }
+            out << "],\n";
+        }
+    }
+
     if (const auto* transform = registry.try_get<TransformComponent>(entity)) {
         out << indent << "\"Transform\": {\n";
         out << indent << "  \"Position\": "; writeVec3(out, transform->position); out << ",\n";
@@ -825,6 +843,27 @@ void Read(entt::registry& registry, entt::entity entity, const Json::Value& node
 
     if (node.Has("Tag")) {
         registry.emplace_or_replace<TagComponent>(entity, node["Tag"].AsString("Entity"));
+    }
+
+    // The groups, NORMALISED on the way in. The reader uses emplace_or_replace and checks nothing, so
+    // a scene edited by hand or merged from two ('b', 'a', 'b') would otherwise put an unsorted,
+    // repeating list into a component whose hash fold and lookup both assume it is neither. A
+    // value that is not a list, an entry that is not a string and an empty name are dropped, and an
+    // entity left with no groups has no component, which is what the writer's "only when non-empty"
+    // means to a reader.
+    if (node.Has("Groups")) {
+        GroupsComponent groups;
+        if (node["Groups"].IsArray()) {
+            for (const Json::Value& entry : node["Groups"].AsArray()) {
+                if (entry.IsString()) groups.names.push_back(entry.AsString());
+            }
+        }
+        groups.normalise();
+        if (groups.names.empty()) {
+            registry.remove<GroupsComponent>(entity);
+        } else {
+            registry.emplace_or_replace<GroupsComponent>(entity, std::move(groups));
+        }
     }
 
     if (node.Has("Transform")) {

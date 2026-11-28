@@ -72,6 +72,15 @@ add_engine_test(test_replay)
 # Stable entity ids: the opt-in allocator, the scene file's Id and NextEntityId, the loader's
 # minting rule, and a spawn that reserves its id (core/EntityIds.hpp).
 add_engine_test(test_entityids)
+# Names and groups, and the order lookups answer in (core/EntityLookup.hpp, GroupsComponent): groups
+# sorted and unique through the codec, undo and a prefab; a live world and its restored copy answering
+# alike; a script's group change queued to the tick boundary. Writes scratch files, so it runs from the
+# repository root like its neighbours.
+add_engine_test(test_lookup)
+# The event queue (core/EventQueue.hpp): one tick later, a total delivery order, Emit only inside a
+# tick, bounded, cleared by a scene replacement, in the state hash, and through the script ABI. Reads
+# assets/scenes/SignalDemo.scene, so it runs from the repository root (below).
+add_engine_test(test_events)
 add_engine_test(test_camera)
 add_engine_test(test_codecextension)
 # A game component described once - codec and inspector from one list of fields (core/ComponentFields.hpp).
@@ -155,6 +164,7 @@ set_tests_properties(
     test_convexhull # assets/models/monument.gltf, for the hull cache
     test_physics    # assets/scenes/MainScene.scene, to prove it has a floor
     test_scriptabi  # src/core/ScriptPluginApi.h, to prove its pins are not conditional
+    test_events     # assets/scenes/SignalDemo.scene, the scene tools/verify-replay.sh records
     test_packaging  # copies assets/, and now checks the .meta files come too
     test_materials  # reads assets/shaders/shader.frag, to check the UV slot
                     # packing agrees with the shader that unpacks it, and

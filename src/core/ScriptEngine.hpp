@@ -36,6 +36,8 @@ public:
         SupersonicScriptData data;
         SupersonicScriptWorld world;
         SupersonicScriptLog log;
+        SupersonicScriptLookup lookup;   // 14.1
+        SupersonicScriptEvents events;   // 14.1
     };
     static Blocks MakeBlocks(entt::registry& registry);
 
@@ -58,6 +60,17 @@ public:
     // recording: those keep raw ids.
     static SupersonicEntity TokenOf(entt::registry& registry, entt::entity entity);
     static entt::entity EntityOf(const entt::registry& registry, SupersonicEntity token);
+
+    // The event queue's side of the same conversion (core/EventQueue.hpp): the queue holds RAW stable
+    // ids and the ABI hands out tokens, so these are the two doors, and the only ones.
+    //
+    // TokenFromId makes this scene's token for an id, with no check that an entity holds it (an
+    // ENTITY_DESTROYED event names one that is gone, and must still carry its number), and mints
+    // nothing; 0 for 0 and for a value that is no id. IdFromToken is the other way: the id inside a
+    // token of THIS scene, 0 for 0, for a token of a scene that has been replaced and for one this
+    // engine could not have made. A token of a destroyed entity still has its id.
+    static SupersonicEntity TokenFromId(const entt::registry& registry, EntityIds::Id id);
+    static EntityIds::Id IdFromToken(const entt::registry& registry, SupersonicEntity token);
 
     // Deferred entity commands.
     //
@@ -86,14 +99,28 @@ public:
             glm::vec3 position{0.0f};
         };
 
+        // An addToGroup or removeFromGroup, queued (14.1). Applied at the tick boundary in a canonical
+        // order (see ApplyPendingCommands), so scripts that disagree resolve the same way in every run.
+        struct GroupOp {
+            entt::entity entity{entt::null};
+            // The target's stable id, taken when the op was queued: a sort key, and the check at apply
+            // time that the handle still holds the entity that was asked about.
+            EntityIds::Id id{EntityIds::kNone};
+            std::string name;
+            bool add{true};
+        };
+
         std::vector<Spawn> spawns;
         std::vector<entt::entity> destroys;
         std::vector<PositionOp> positionOps;
+        std::vector<GroupOp> groupOps;
 
-        // positionOps is listed here and in Clear: a tick whose only change is a setPosition
-        // must not return at the early exit as though nothing had been asked.
-        bool Empty() const { return spawns.empty() && destroys.empty() && positionOps.empty(); }
-        void Clear() { spawns.clear(); destroys.clear(); positionOps.clear(); }
+        // positionOps and groupOps are listed here and in Clear: a tick whose only change is a
+        // setPosition or an addToGroup must not return at the early exit as though nothing had been asked.
+        bool Empty() const {
+            return spawns.empty() && destroys.empty() && positionOps.empty() && groupOps.empty();
+        }
+        void Clear() { spawns.clear(); destroys.clear(); positionOps.clear(); groupOps.clear(); }
     };
 
     // Applies whatever the frame's scripts asked for, and clears the queue.
@@ -101,7 +128,16 @@ public:
     //
     // In this order: spawns, then setPosition (skipping entities that are gone, ordered by the
     // target's id and then the bit patterns of the position, so the greatest pattern is applied
-    // last and wins), then destroys.
+    // last and wins), then group changes (every add, by the target's id and then the name, and then
+    // every remove likewise, so an add and a remove of one name on one entity leave it out whichever
+    // script asked first), then destroys.
+    //
+    // Each destroy of an entity that has an id, applied INSIDE A TICK (EventQueue::InTick), emits an
+    // ENTITY_DESTROYED event whose source is that id, before the entity goes (so the id is still there
+    // to read); the event is delivered next tick, naming an entity that no longer exists. Only a script's
+    // queued destroy does this: a native registry.destroy() and registry.clear() emit nothing, and
+    // neither does a destroy applied outside a tick - the engine's emit is for the tick's own code, not
+    // a call a test or a game's own loop made, and counting that as a refused emit would be a false alarm.
     static void ApplyPendingCommands(entt::registry& registry, size_t* outSpawned = nullptr,
                                      size_t* outDestroyed = nullptr);
 };

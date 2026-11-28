@@ -21,6 +21,7 @@
 
 #include "core/ComponentFields.hpp"
 #include "core/EntityIds.hpp"
+#include "core/EntityLookup.hpp"
 #include "core/ConvexHullCache.hpp"
 #include "core/Joints.hpp"
 #include "core/TerrainGenerator.hpp"
@@ -420,6 +421,45 @@ void InspectorPanel::drawComponents(entt::registry& registry, entt::entity entit
     // registry that is not in use, and for an entity a game made by hand.
     if (const EntityIds::Id id = EntityIds::Of(registry, entity); id != EntityIds::kNone) {
         ImGui::TextDisabled("ID %llu", static_cast<unsigned long long>(id));
+    }
+
+    // The groups (GroupsComponent), as chips: a click on one takes the entity out of that group, and
+    // the box beside them puts it in another (Enter or Add). Edited through EntityLookup, which keeps
+    // the names sorted and unique, so the undo history and the scene file see the one spelling. A
+    // group is how a script or a layer says "every enemy" (EntityLookup::FindInGroup, the ABI's
+    // lookup block); the name above is how it says "the entity called Door".
+    {
+        ImGui::TextDisabled("GROUPS");
+        std::string toRemove;
+        if (const auto* groups = registry.try_get<GroupsComponent>(entity)) {
+            for (size_t i = 0; i < groups->names.size(); ++i) {
+                ImGui::PushID(static_cast<int>(i));
+                if (ImGui::SmallButton((groups->names[i] + "  x").c_str())) toRemove = groups->names[i];
+                ImGui::PopID();
+                ImGui::SameLine();
+            }
+        }
+        // The text being typed belongs to the entity it was typed for: selecting another starts empty.
+        static char groupBuffer[64] = {};
+        static entt::entity groupBufferFor = entt::null;
+        if (groupBufferFor != entity) {
+            groupBuffer[0] = '\0';
+            groupBufferFor = entity;
+        }
+        ImGui::SetNextItemWidth(110.0f);
+        const bool entered = ImGui::InputTextWithHint("##GroupName", "add group", groupBuffer, sizeof(groupBuffer),
+                                                      ImGuiInputTextFlags_EnterReturnsTrue);
+        ImGui::SameLine();
+        const bool clicked = ImGui::SmallButton("Add##Group");
+        if (entered || clicked) {
+            // Spaces at either end are not part of a name anyone means to type.
+            std::string typed(groupBuffer);
+            const size_t first = typed.find_first_not_of(' ');
+            typed = first == std::string::npos ? std::string() : typed.substr(first, typed.find_last_not_of(' ') - first + 1);
+            if (!typed.empty()) EntityLookup::AddToGroup(registry, entity, typed);
+            groupBuffer[0] = '\0';
+        }
+        if (!toRemove.empty()) EntityLookup::RemoveFromGroup(registry, entity, toRemove);
     }
 
     ImGui::Spacing();

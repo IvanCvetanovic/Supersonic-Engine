@@ -1168,8 +1168,9 @@ compiled to nothing, while this file said they made a change impossible to forge
 `test_scriptabi` reads the header and fails if any preprocessor conditional in it names the
 version or the minor (in whatever spelling), or if a pin stands inside a conditional other
 than the include guard; it is held against a dozen spellings of the mistake, so the guard
-is known to be able to fail. The minors that are planned after 14.0, by owning card, are
-the table in the header's history comment (14.1 S6 through 14.7 S19 and S20).
+is known to be able to fail. 14.1 has landed (the lookup and events blocks, below); the
+minors that are planned after it, by owning card, are the table in the header's history
+comment (14.2 S7 and S8 through 14.7 S19 and S20).
 
 **An entity is a 64-bit token.** `SupersonicEntity` is the entity's stable id
 (`core/EntityIds.hpp`) in bits 0-52 and the scene's generation in bits 53-62; 0 is
@@ -1186,6 +1187,22 @@ field is `1 + generation % 1023`, so a token is recognised as old for 1022 repla
 and the 1023rd can let a very old one name the entity of the same id again (an editor
 session gets there: every undo, redo and Stop is a replacement); hold a token for the
 tick or the scene, never across scenes.
+
+**Finding an entity, and signalling one (14.1).** The context carries two more blocks after
+the log. `lookup` finds an entity by name (`TagComponent`, the hierarchy panel's label: not
+unique, not in the hash) or by group (`GroupsComponent`: sorted, unique names an entity is put
+in, in the scene file, a prefab, a duplicate, every undo step and the hash), reads a name into
+the caller's buffer cut on a character boundary, and queues `addToGroup` and `removeFromGroup`
+to the tick boundary, where they are applied in an order that does not depend on the order the
+scripts ran in (every add by id and name, then every remove, so an add and a remove of one name
+leave the entity out whichever script asked first). Every several-entity answer is in one
+canonical order, the stable id ascending with an id-less entity after every one that has an id,
+so a live world and the same world restored from a snapshot answer alike when every entity
+involved has an id; there is no name index, because components are mutated through references and
+a maintained index would go stale without a sound, so a lookup scans and the caller keeps the
+token. `events` is the other half: `emit` (queued, legal only from tick code), `count` and `at`
+(the events delivered this tick). See 8b for the rules that make delivery independent of who
+emitted first.
 
 **Scope.** Each ABI function says when it acts: *tick* (reads or writes simulation
 state, on the fixed tick), *queued* (recorded now, applied at the tick boundary),
@@ -2654,6 +2671,59 @@ lives in `LayerStack` and not in `SupersonicApp` because no suite can construct 
 the app owns the one call, once per frame before the tick loop, and that one call covers a
 game's `loadScene`, a New scene, undo and Stop with no wiring at the sites that cause them.
 No pre-physics hook exists (`OnPreFixedUpdate`): nothing needs one yet.
+
+**Names, groups and events.** Three things a game needs to say "every enemy" and "the door was
+opened", none of which the engine had a place for (the only identity was `TagComponent`, one
+display string, and the only event source was the per-entity contact list).
+
+- *Groups.* `GroupsComponent` holds sorted, unique, non-empty names; every mutator keeps that, the
+  codec writes it only when non-empty (after the tag, so a scene with no groups is the file it
+  was) and its reader normalises what it reads, because a scene edited by hand or merged can
+  carry `"b", "a", "b"`. They travel with a prefab and an editor duplicate (the same `Write`),
+  are in every undo step, and are in the state hash (as the sorted names; insertion order is not
+  state). `TagComponent` stays the name, with no rename API and no uniqueness rule, and stays
+  OUT of the hash: a game that renames at run time and looks up by name registers a
+  `StateHash` contributor for it, or a replay cannot see that the lookup would have answered
+  differently. `EntityLookup` is the native side (find by name, find in group, add and remove);
+  it scans, in the canonical order above.
+- *Events.* `EventQueue` (in the registry's context, made on first use) has three rules, each
+  the answer to a way delivery could depend on something that is not state. **One tick later:**
+  an event emitted during tick T is delivered during T+1 to native layers and scripts alike
+  and to nothing in T, because delivering it to scripts that run after the emitter would make
+  what they see depend on script order, which is component-add order, which a restored world
+  does not share with the live one. **A total order:** the delivered list is sorted by
+  (source, target, kind, name, the value's bit patterns); sorting by source alone leaves two
+  events from one source in emission order, and emit takes the source as an argument, so two
+  scripts can share one; a key over the whole record has no tie that can be seen, and the price
+  is that emission order is not preserved (put a counter in `value[0]`). **Only inside a tick:**
+  `Emit` is legal between `BeginTick` and `EndTick`; from `OnUpdate` or the UI pass, which run
+  once per frame, it is refused, counted (`Dropped`) and logged once per frame, because an event
+  emitted there would be delivered on a tick that depends on the frame rate. A source that lives
+  in the frame (audio finished, a UI value changed, an animation event) latches per tick and
+  emits from the tick, as `UIInput` latches clicks. The queue is bounded at 4096 events a tick
+  (the rest dropped newest-first, counted, logged once per tick); it holds raw stable ids and
+  never the ABI's tokens, which carry the scene generation, and converts only in `at`.
+- *Where the two calls sit.* `SupersonicApp` calls `EventQueue::BeginTick` once per tick
+  immediately AFTER `stepRecording` (the checkpoint hash, which must see what the last tick
+  emitted still pending, and the recorded or replayed input) and before physics, and
+  `EndTick` after `ScriptEngine::ApplyPendingCommands`, the last thing in a tick that can emit
+  (a script's queued destroy emits `ENTITY_DESTROYED`, naming an entity that is gone by the time
+  it is read; a native `registry.destroy()` and `registry.clear()` emit nothing). No suite can
+  construct `SupersonicApp`, so the placement is reviewed against the tick's order and shown by
+  `tools/verify-replay.sh --scene assets/scenes/SignalDemo.scene`, which records and replays
+  a real plugin emitting and listening and catches a corrupted checkpoint; with either call
+  removed, or `BeginTick` moved above `stepRecording`, a replay of a correct recording
+  diverges (docs/planning/2026-11-28-s6-local-handoff.md has the numbers).
+- *What is hashed.* The events emitted in the last tick and not yet delivered (`Pending`), folded
+  commutatively (one mixed value per event, summed, with the count) so emission order is not
+  state, and only when there are any; each entity's sorted group names. A synthesized
+  `SCENE_LOADED` - the first tick after any scene replacement is told, once, by an event derived
+  from `SceneGeneration` - is in neither the queue nor the hash. A scene replacement (a load, an
+  undo restore, Stop) clears what is pending.
+- *Ordering note.* Native layers run before `ContactTracker::Update` in a tick and scripts
+  after, so a layer reading the tracker sees the previous tick's contacts and a script the
+  current one. Events do not change that: a layer and a script read the same list. The order of
+  the tracker is S1's to move.
 
 What a layer can read from the registry's context, besides the registry itself, is listed
 on `EngineLayer`: `ContactTracker*`, `SceneManager*`, `WindowControl*`,

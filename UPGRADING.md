@@ -92,6 +92,181 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### Names, groups, lookup and signals for scripts (S6), in one place: what a game does and what moves    S6    28 November 2026
+Level:      Compile (additive), Data (additive), Behaviour, Build (the three entries below, and this summary)
+Changed:    An entity can be found by name or by group, put in a group, and a part of a game can signal another, from native code and
+            from a script. What follows from it, one entry each: `GroupsComponent`, `EntityLookup` and the scene key `Groups`; the
+            `EventQueue` and its two calls in the tick; and the script ABI's 14.1 minor, the `lookup` and `events` blocks. Nothing
+            existing changes meaning, and a registry that never uses them hashes and saves as it did: `MainScene` records
+            `4b4f6070b2b09b25 d6a63d7ced40b341 a2a03d74d31e2069 146038be260a03e0` before and after, `test_determinism`'s `kCanonical`
+            9336017844395371136, both recorded trails and the id-seeded 912080616527429447 are untouched, and the scene text a world
+            with no groups writes is the bytes it was. What moves: `test_scripts`' pin of the minor (0 to 1) and `test_scriptabi`'s table
+            of blocks (a row for 14.1), which are the assertions that name the version. Four conditions that the shorthand hides.
+            A NAME is `TagComponent`, unchanged, and is NOT in the state hash (a game that renames entities while it runs and finds
+            them by name afterwards registers a `StateHash` contributor for the names, or a replay cannot see that a lookup would have
+            answered differently); a GROUP is in the hash. An answer that lists several entities is in one canonical order - the stable id
+            ascending - which a live world and the same world restored from a save share only when every entity involved HAS an id: an
+            entity made with a bare `registry.create()` in a registry that is in use has none, and is ordered by its slot, which
+            depends on what the registry did before (`EntityIds::Assign` on it closes that). An event is delivered one tick after it
+            was emitted, in a total order that is not the order it was emitted in (put a counter in `value[0]` when a sequence
+            matters), and `Emit` is refused outside a tick - from `OnUpdate`, which runs once per frame, it returns false and is
+            logged. And a script's queued destroy of an entity that has an id now puts an `ENTITY_DESTROYED` event in the queue, which
+            is pending state until the next tick delivers it: a scene whose scripts destroy entities hashes differently, at the
+            checkpoint that follows the destroying tick, from the same scene before this change (a native `registry.destroy()` and
+            `clear()` emit nothing, and nothing here was found to do it in either game).
+Affects:    Penumbra (pin 1a05128) and Magic Portals (pin 1fc77be): no use found, and nothing they do is changed. Searched in the clones
+            as they stand (HEADs d4725ea and a010145) in `game/`, `tests/`, `CMakeLists.txt`, `tools/` and `cmake/`, code, build files
+            and scenes: `EventQueue`, `EntityLookup`, `GroupsComponent`, `FindByName`, `findByName`, `FindInGroup`, `AddToGroup`,
+            `entt::dispatcher`, `SupersonicEvent`, `SupersonicScriptLookup`, `SupersonicScriptEvents`, `"Groups"`, `GroupOp`,
+            `ENTITY_DESTROYED`, `SCENE_LOADED`: 0 files in either. Both read and write `TagComponent` themselves and nothing here changes it:
+            Magic Portals `game/sim/Shot.cpp:186`, `game/sim/Resting.cpp:22`, `game/sim/LevelBuilder.cpp:50`, `game/LevelVisit.cpp:232`,
+            `game/MagicPortalsLayer.cpp:6635`, and it assigns a tag in `game/sim/Restock.cpp:129`; Penumbra only emplaces tags as labels
+            (`game/render/CameraRig.cpp:61`, `ShadowRenderer.cpp:237`, `SpriteRenderer.cpp:173`, `ParticleRenderer.cpp:199`,
+            `LightRenderer.cpp:139` and `:148`) and two of its tests count by tag (`tests/test_pn_render_interp.cpp:586-587`,
+            `tests/test_pn_render_particles.cpp:131`), which an added component does not disturb. Both build a `SupersonicApp`, so the
+            two calls in its tick run for them, doing nothing while no event is emitted. Neither uses the plugin ABI or a scene.
+To do:      Nothing for either game; build both against the new engine and run each game's own suite once (see Verified). To adopt later:
+            replace a hand-rolled tag scan or name map with `EntityLookup` (cache the id, since a lookup scans), and a cross-system
+            notification with `EventQueue::Emit` from `OnFixedUpdate`. A plugin author: add `lookup` and `events` to what the context
+            reads (14.1), and rebuild only if the plugin wants them: a plugin built against 14.0 keeps loading.
+Fallout:    None expected for either game. Engine suites that gain cases: `test_serialize`, `test_undo`, `test_determinism` (one each:
+            groups in the codec, in undo and Play/Stop, in the hash), `test_scriptabi` (the 14.1 pins and gate) and `test_scripts` (the
+            minor's value); new suites `test_lookup` and `test_events`. That must not move: `test_determinism`'s pins.
+Migrator:   none needed: the key is additive and a scene without it loads as it did.
+Switch:     none needed: the features are unused until called. There is no switch for the two tick calls, which do nothing without an event.
+Verified:   Cloud (GCC 13.3, Release, WERROR, lavapipe under Xvfb), at the tip: every target builds with no warning (a second `ninja` finds no work) and
+            `GameScripts` builds under `-Werror=conversion`; all 72 ctest entries pass with `SUPERSONIC_REQUIRE_DEVICE=1` (`test_device` ran, 69
+            checks); `tools/check.sh docs` passes with 71 suites; `tools/verify-replay.sh` on `MainScene` reproduces 180 of 180 and catches a
+            corrupted checkpoint at tick 180, with the four checkpoints above (unmoved); and on the new `assets/scenes/SignalDemo.scene`, with the
+            real sample plugin loaded by the real engine, it records, replays 180 of 180 and catches the corrupted checkpoint at tick 180
+            (checkpoints `6cc46ebd12855acd 5ea63bf26c504a49 bfefa06d65932525 92bb440d1eb04573`; an event is pending at ticks 60, 120 and 180). Last lines:
+            `test_lookup` 150 checks, `test_events` 199, `test_scriptabi` 425 (388 before), `test_scripts` 58, `test_serialize` 687 (682),
+            `test_undo` 163 (155), `test_determinism` 194 (186), and unchanged `test_hotreload` 50, `test_layerstack` 69, `test_entityids` 277,
+            `test_replay` 329. FAILING FIRST: `test_lookup`, `test_events` and the new `test_scriptabi` cases did not compile before (no
+            `core/EntityLookup.hpp`, `core/EventQueue.hpp`, `SupersonicScriptLookup`, `SupersonicEvent`, `ctx->lookup`). MUTATIONS, each reverted, each
+            failing the case that pins it: delivery sorted by source only, the first draft (4 checks in `test_events`); `Empty()` ignoring group
+            ops (10 in `test_lookup`) and `Clear()` ignoring them (1); the reader not normalising (3); the writer not canonical (2 in `test_serialize`); the hash
+            without pending events (11, and a replay of the correct `SignalDemo` recording by that engine diverges at tick 60) and without groups (3);
+            an order-dependent event fold (1); `Emit` allowed outside a tick (17); group ops in queue order (2); a lookup ordered by index (6); a
+            replacement not clearing the queue (8); a script's destroy emitting nothing (6) and a destroy outside a tick emitting (1); the token stored as the source
+            (5); the bound off by one (8); `findAllByName` answering the written count (1); a name cut through a letter (1); no `SCENE_LOADED` (11);
+            the id check on a queued group op removed (2, through a handle that the slot hands out again after about 4096 recycles). In the real app, with
+            the engine changed and the correct `SignalDemo` recording replayed: `BeginTick` removed, and `BeginTick` moved above `stepRecording`, each diverge
+            at tick 60 (`expected 6820204598084520521, got 14903838651522643768` and `got 10458838121942152396`). **`EndTick` removed is not caught by
+            anything the cloud has** (the replay still reproduces 180 of 180: nothing in the scene reads an event or emits from a per-frame path); it
+            is a review item, and the handoff says what to read. The 16 suites S6 touches or builds on (`test_lookup`, `test_events`, `test_scriptabi`, `test_scripts`, `test_serialize`, `test_undo`, `test_determinism`,
+            `test_hotreload`, `test_layerstack`, `test_entityids`, `test_replay`, `test_componentfields`, `test_hierarchy`, `test_input`, `test_uiinput`, `test_materials`)
+            pass under ASan, UBSan and LSan, built at this tip (RelWithDebInfo, `-D_GLIBCXX_ASSERTIONS`; the other suites are not built in that tree, and
+            `tools/check.sh asan` itself was not run, so `test_device` and `test_gpupass`'s known Mesa leak was not in play). No committed `.spv` changed. Not run: MSVC, Clang, a second CPU, the editor
+            driven by a person (the Inspector's chips), both games' suites, the validation-layer tree (S6 draws nothing and issues no Vulkan call), the
+            header's pins on a 32-bit ABI. The local agent's list, with each command and the value to expect, is
+            [docs/planning/2026-11-28-s6-local-handoff.md](docs/planning/2026-11-28-s6-local-handoff.md).
+
+### The script ABI 14.1: the `lookup` and `events` blocks    S6    28 November 2026
+Level:      Compile (additive), Build
+Changed:    The first minor appended after 14.0, and the one the plan's table assigns to S6. Two blocks are appended to the script context
+            after `log`, so a plugin built against 14.0 reads a prefix of it and keeps loading in an engine of 14.1 (a plugin built
+            against 14.1 is refused by an engine that is still 14.0, naming both). `SupersonicScriptLookup` (8 pointers): `findByName`,
+            `findAllByName` and `findInGroup` (into the caller's buffer, answering the TOTAL like `snprintf`, so a caller can size one by
+            asking with capacity 0), `getName` (into the caller's buffer, cut on a character boundary as `ui->getText` is), `isInGroup`,
+            and `addToGroup` and `removeFromGroup`, which are QUEUED to the tick boundary and applied in an order that does not depend on
+            the order scripts ran in. `SupersonicScriptEvents` (5 pointers): `nameId` (32-bit FNV-1a of the UTF-8 name), `emit` (queued, legal only
+            from tick code), `count` and `at` (what this tick was delivered). `SupersonicEvent` is 40 bytes: `kind`, `name`, `source` and
+            `target` as tokens, four floats. The kinds are `SUPERSONIC_EVENT_USER` 0, `ENTITY_DESTROYED` 1 and `SCENE_LOADED` 2, and later
+            cards append theirs. The context is 128 bytes on a 64-bit build (112 before), `lookup` at 112 and `events` at 120; every pin
+            is in the header (the new blocks' sizes, the last member of each, the event record's offsets, the context's two members and
+            its total) and `test_scriptabi` has the row for the minor. C++: `ScriptEngine::Blocks` gains `lookup` and `events`;
+            `PendingCommands` gains `GroupOp` and `groupOps`, listed in `Empty()` and `Clear()` (a tick whose only change is a group op
+            returned at `ApplyPendingCommands`' early exit before this was written down, and `test_lookup` holds it); and
+            `ScriptEngine::TokenFromId` and `IdFromToken` are the only two doors between the queue's raw ids and the ABI's tokens.
+            `emit` carries `source` and `target` as the ids inside the tokens, and a token of a scene that has been replaced becomes 0. The sample plugin
+            gains `EventEmitScript` and `EventListenScript`, and `assets/scenes/SignalDemo.scene` runs them. An event name whose id
+            collides with another name this plugin has emitted is logged once (a collision is a wrong match, never a crash).
+Affects:    Penumbra and Magic Portals: neither uses the plugin ABI (searched, see the summary above).
+To do:      Nothing for either game. A plugin author who wants the blocks builds against the 14.1 header and checks `host->apiMinor >= 1`
+            before reading `ctx->lookup` or `ctx->events` if it must also run in an older engine of 14. Read the scope words in the
+            header: the five lookup reads and `nameId`, `count` and `at` are tick; the two group changes and `emit` are queued; a name
+            is not in the hash, so a script that lets a name decide something is replayable only while no entity is renamed at run time.
+Fallout:    Engine: `test_scripts` pins the minor (0 to 1); `test_scriptabi` gains the 14.1 row of its table, the new blocks' wiring, pins
+            and gate cases; no other assertion moved.
+Migrator:   none.
+Switch:     none: a plugin that does not read the new members is unaffected.
+Verified:   Cloud (GCC 13.3, Release, WERROR): `test_scriptabi` (425 checks) and `test_scripts` (58) pass with the 14.1 row, the wiring of both new blocks slot by slot,
+            the pins and the gate cases (a plugin of 14.0 accepted by an engine of 14.1, one of 14.1 refused by an engine of 14.0, naming both). Before the
+            change the cases did not compile (`SupersonicScriptLookup`, `SupersonicEvent`, `ctx->lookup`, `ctx->events` did not exist). `test_lookup` and
+            `test_events` call every slot through `ScriptEngine::MakeBlocks`, and `GameScripts` loaded by the real engine runs the emitter and listener
+            through the real app (see the summary above). Not run: MSVC, the header's pins on a 32-bit ABI, a Windows DLL swap.
+
+### The event queue: `EventQueue`, delivered one tick later in a total order, and the two calls in the tick    S6    28 November 2026
+Level:      Compile (additive), Behaviour
+Changed:    New `EventQueue` (`src/core/EventQueue.hpp`), a per-registry queue in the context for one part of a game to signal another.
+            `Emit(registry, event)` queues; `Current(registry)` is what this tick was delivered; the rules are the header's three. An event
+            emitted during tick T is delivered during T+1 and to nothing in T, to native layers and scripts alike (delivering it to the scripts that
+            run later in the same tick would make what they see depend on script order, which is component-add order); the delivered list
+            is ascending in `(source, target, kind, name, the bit patterns of value[0..3])`, so it does not depend on who emitted first and
+            emission order is NOT preserved; and `Emit` is legal only between `BeginTick` and `EndTick`, which is tick code - a layer's
+            `OnFixedUpdate`, a script, the commands a tick applies - and is refused, counted (`Dropped`) and logged once per frame from
+            anywhere else, `OnUpdate` included. At most 4096 events are accepted in a tick; the newest are dropped, counted, logged once for the
+            tick. The first tick after a scene replacement (a load, an undo or redo restore, Stop) is delivered one `SCENE_LOADED`, FIRST, however many
+            replacements there were; it is derived from `SceneGeneration` and is in neither the queue nor the hash, and a replacement clears
+            what is pending. `SupersonicApp` makes two calls: `BeginTick` right after `stepRecording` and before physics, `EndTick` right
+            after `ScriptEngine::ApplyPendingCommands`. THE HASH: what is pending - emitted in the last tick and not yet delivered, which is what
+            the checkpoint at the top of a tick sees - is folded after the `PhysicsSettings` terms and before the contributors, one mixed
+            value per event added into a sum with the count beside it, so emission order is not state, and only when something is pending;
+            a registry that never emits hashes as it did. A script's queued destroy of an entity that has an id emits an `ENTITY_DESTROYED`
+            whose source is the id, before the entity goes (so the event names an entity that no longer exists when it is read), when the
+            destroy is applied inside a tick; a native `registry.destroy()`, `registry.clear()` and a destroy applied outside a tick emit nothing.
+            The queue holds RAW stable ids and never a token, so the scene generation cannot reach the hash. Not changed: the order
+            of a tick's layers and `ContactTracker::Update` (layers first, so a layer reads the previous tick's contacts and a script the
+            current one; S1's to move).
+Affects:    Penumbra and Magic Portals: no use found (see the summary above); both build a `SupersonicApp`, so the two calls run in their
+            tick and do nothing: a sort of an empty list and one lookup of the scene generation. A game that creates its own `SupersonicApp`-less
+            loop and calls `ScriptEngine::ApplyPendingCommands` emits nothing, by design.
+To do:      Nothing. To emit from a native layer, do it from `OnFixedUpdate`. A source that lives in the frame (audio finished, a UI value
+            changed, an animation event) latches per tick and emits from the tick, as `UIInput::BeginTickClicks` latches clicks; the cards
+            that add those sources carry that work. A game with its own simulation loop that wants events calls `BeginTick` and `EndTick`
+            around its tick.
+Fallout:    None expected. `StateHash`'s header now says what is state: a group and a pending event are, a name is not.
+Migrator:   none.
+Switch:     none needed: nothing emits unless a script, a layer or a destroy does, and an empty queue adds nothing to the hash.
+Verified:   Cloud (GCC 13.3, Release, WERROR, lavapipe under Xvfb): `test_events` (199 checks) passes. Before the change it did not compile (no `core/EventQueue.hpp`).
+            Mutated one at a time, each fails the case that pins it (the delivery sorted by source alone, `Emit` allowed outside a tick, the bound off by
+            one, a replacement not clearing the queue, no `SCENE_LOADED`, the hash without pending events or with an order-dependent fold, the token stored as
+            a source, a destroy that does not emit and one that emits outside a tick; numbers in the summary). The two calls in the tick have run through the
+            real app: `tools/verify-replay.sh --scene assets/scenes/SignalDemo.scene` reproduces 180 of 180 and catches a corrupted checkpoint, and the listeners
+            log `the scene was loaded`, `ping #0` to `ping #4` and `an entity was destroyed`. With `BeginTick` removed, or moved above `stepRecording`, a replay
+            of the correct recording diverges at tick 60; with `EndTick` removed it does not (see the summary). No suite can construct `SupersonicApp`.
+            Not run: MSVC, a second CPU, both games.
+
+### Groups and lookup by name: `GroupsComponent`, `EntityLookup` and the scene key `Groups`    S6    28 November 2026
+Level:      Data (additive), Compile (additive), Behaviour
+Changed:    New `GroupsComponent {std::vector<std::string> names}`: group names, kept sorted ascending by byte, unique and non-empty by every
+            mutator (`add`, `remove`, `normalise`), the last remove taking the component away so that "no groups" has one spelling. New optional
+            scene key `"Groups": ["a", "b"]`, written directly after `Tag` and only when an entity has any, from a canonical copy of the
+            names; the reader NORMALISES what it reads (a scene edited by hand or merged with `"b", "a", "b"` loads as `a`, `b` and hashes like
+            the sorted one; a non-string, an empty name and a value that is not a list are dropped). `ComponentCodec::Write` is also what a prefab
+            save and the editor's duplicate use, so groups travel with both; the prefab file stays at `kPrefab` (an additive optional key), and an
+            older build reads the file and ignores the key. The state hash folds each entity's names (sorted and unique, length-prefixed, after its
+            other terms) when it has any. Inspector: a row of chips under the tag, a click removes a group, a box adds one. New
+            `EntityLookup` (`src/core/EntityLookup.hpp`): `FindByName`, `FindAllByName`, `InGroup`, `FindInGroup`, `AddToGroup` and
+            `RemoveFromGroup`. `TagComponent` is the name, unchanged: no rename API and no uniqueness rule. A lookup SCANS (the engine mutates components through
+            references so no signal fires, and a game assigns `tag.tag` directly, so a maintained index would go stale silently): cost is
+            the number of entities that have a tag or a group, so find once and keep the handle. Lists come back in the canonical order (stable
+            id ascending, an id-less entity after every one that has an id, by index). A script's group change is queued to the tick boundary.
+Affects:    Penumbra and Magic Portals: no use found; neither reads or writes the key (neither uses scenes). Their own tag scans are unchanged.
+To do:      Nothing. A game that edits `GroupsComponent::names` directly calls `normalise()` afterwards (the writer and the hash cope, the
+            mutators and `EntityLookup` assume it). A game that finds entities by a name it changes while it runs registers a `StateHash` contributor for
+            the names; `TagComponent` is authored data and is not hashed.
+Fallout:    None expected. `test_serialize`, `test_undo` and `test_determinism` gain one case each; `test_lookup` is new.
+Migrator:   none: a scene without the key loads with no groups, and the one a world with no groups writes is the bytes it was.
+Switch:     none needed.
+Verified:   Cloud (GCC 13.3, Release, WERROR): `test_lookup` (150 checks) passes, and `test_serialize` (687), `test_undo` (163) and `test_determinism` (194) with their new
+            cases; `test_determinism`'s pins are unmoved. Before the change `test_lookup` did not compile (no `core/EntityLookup.hpp`, no `GroupsComponent`).
+            Mutated one at a time: the reader not normalising (3 checks), the writer not canonical (2 in `test_serialize`), the hash without groups (3), a lookup
+            ordered by index and not id (6), `Empty()` and `Clear()` ignoring group ops (10 and 1), group ops in queue order (2), a name cut through a letter (1),
+            `findAllByName` answering the written count (1), the id check on a queued op removed (2). A scene with `Groups` written by the engine
+            (`SignalDemo.scene`) loads, replays and re-saves. Not run: MSVC, the Inspector's chips driven by a person, both games.
+
 ### The script ABI 14.0, the tick-scope fixes and the layer seam (S4), in one place: what a game does and what moves    2a5d051 49ca60a 5ea68af 65bba76, fix pass 826db61    28 November 2026
 Level:      Compile, Behaviour, Data, Build (the three entries below, one per commit, and this summary)
 Changed:    The script plugin ABI takes its one major bump, to 14, with a minor beside it, and two input channels that scripts read inside a

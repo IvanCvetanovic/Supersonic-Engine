@@ -28,6 +28,7 @@
 
 #include <array>
 #include <cstdio>
+#include <memory>
 #include <string>
 #include <utility>
 #include <vector>
@@ -1199,6 +1200,49 @@ static void testWhereAScriptIsCountsAsState() {
               "and which counter holds it matters as much as what it holds");
 }
 
+static void testGroupsAreStateAndHowTheyAreSpelledIsNot() {
+    // A group an entity is in is read by a script on the next tick, so it is state (test_lookup holds the
+    // lookup side and the codec; this holds the fold itself). The invariant the fold relies on - sorted,
+    // unique, none empty - is kept by every mutator, but a game can fill `names` in directly, and an
+    // insertion order is not state.
+    const auto world = [](std::vector<std::string> names) {
+        auto registry = std::make_unique<entt::registry>();
+        const auto e = registry->create();
+        registry->emplace<TransformComponent>(e, glm::vec3(1.0f, 2.0f, 3.0f));
+        if (!names.empty()) registry->emplace<GroupsComponent>(e).names = std::move(names);
+        return registry;
+    };
+    const uint64_t none = StateHash::Compute(*world({}));
+
+    CHECK_MSG(StateHash::Compute(*world({"a"})) != none, "a group is state");
+    CHECK_MSG(StateHash::Compute(*world({"a"})) != StateHash::Compute(*world({"b"})), "which group matters");
+    CHECK_MSG(StateHash::Compute(*world({"a", "b"})) != StateHash::Compute(*world({"a"})), "and how many");
+
+    // Spelled differently, the same set: one hash.
+    CHECK_MSG(StateHash::Compute(*world({"b", "a"})) == StateHash::Compute(*world({"a", "b"})),
+              "a component filled in directly in the other order is the same state");
+    CHECK_MSG(StateHash::Compute(*world({"a", "b", "a", ""})) == StateHash::Compute(*world({"a", "b"})),
+              "and so is one with a repeat and an empty name");
+
+    // The names are delimited: ("ab", "c") and ("a", "bc") are two states, not one run of bytes.
+    CHECK_MSG(StateHash::Compute(*world({"ab", "c"})) != StateHash::Compute(*world({"a", "bc"})),
+              "where one name ends and the next begins is part of the state");
+
+    // A component that holds nothing is not a group: it hashes as the world without one, which is also
+    // what keeps every existing world's hash where it was.
+    auto empty = world({});
+    empty->emplace<GroupsComponent>(*empty->view<TransformComponent>().begin());
+    CHECK_MSG(StateHash::Compute(*empty) == none, "an empty GroupsComponent adds nothing");
+
+    // The name (TagComponent) is not state: renaming an entity does not move the hash.
+    auto named = world({});
+    const auto entity = *named->view<TransformComponent>().begin();
+    named->emplace<TagComponent>(entity, "one");
+    const uint64_t first = StateHash::Compute(*named);
+    named->get<TagComponent>(entity).tag = "two";
+    CHECK_MSG(StateHash::Compute(*named) == first && first == none, "TagComponent is not in the hash, and still is not");
+}
+
 static void testTheWorldsGravityIsPartOfTheState() {
     // Everything else the hash walks is on an entity, and the registry's
     // CONTEXT is read by every tick and was hashed by nothing. Most of what
@@ -1945,6 +1989,7 @@ static void runTests() {
     testASceneWithNoAuthoredRateDoesNotInheritTheLastOnes();
     testAnEntityWithNoPlaceInTheWorldIsStillState();
     testWhereAScriptIsCountsAsState();
+    testGroupsAreStateAndHowTheyAreSpelledIsNot();
     testTheWorldsGravityIsPartOfTheState();
     testExtendedCoverageIsOptInAndSeesWhatTheDefaultMisses();
     testTheOptInPhysicsSwitchesAreInTheHashOnlyWhenOn();

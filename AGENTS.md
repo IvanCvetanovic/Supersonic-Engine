@@ -113,7 +113,7 @@ subproject build would define twice.
 ctest --test-dir build -C Debug --output-on-failure
 ```
 
-Sixty-nine suites. Rather than repeat the list here - the copy that used to
+Seventy-one suites. Rather than repeat the list here - the copy that used to
 live in this file had fallen thirteen entries behind - see the table in
 [README.md](README.md#testing), or read it from the build, which is where CI
 gets it:
@@ -454,6 +454,20 @@ CI's validation leg uses. Measured here on lavapipe, four cores, 180 frames of
 `MainScene`: about a minute and a half for the three runs, and the corrupted
 checkpoint caught at tick 180. Both scripts take `--config`, `--scene` and
 `--frames`; the bash one also takes `--exe` for a binary outside `build/`.
+
+`MainScene` runs only the engine's built-in scripts, so it never emits an event and has no group.
+To put the event queue and the groups in the replay, run it on the scene made for that, with the
+sample plugin built (`GameScripts` sits beside the engine binary, and the engine loads it from there):
+
+```bash
+tools/verify-replay.sh --scene assets/scenes/SignalDemo.scene
+```
+
+An emitter pings every 30 ticks and destroys an entity by name on tick 119, two listeners keep a
+tally, and the events are pending at the checkpoints of tick 60, 120 and 180, so the recorded
+hashes hold them: a replay that delivered an event a tick late, or in another order, or not at
+all, diverges there. Without the plugin the scene's scripts are not found and it proves much less
+(the engine says so in its log).
 
 ### With validation layers, if the SDK is not installed system-wide
 
