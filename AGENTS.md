@@ -480,7 +480,7 @@ python3 tools/fixtures.py selftest --exe build-check/validation/SupersonicEngine
   of each, for every entry); otherwise it is refused: commit first, or record every entry.
 
 `tests/test_fixturescenes.cpp` is the CPU half and runs in every `ctest`: it holds each fixture to what its `covers`
-tags claim. The step is in `all` and not in the default set: it launches the engine about fifty times, and measured on lavapipe (layers on, two jobs, the tree built) the selftest and the check together take about two and a half minutes on a quiet box and four with another build running beside it.
+tags claim. The step is in `all` and not in the default set: it launches the engine about eighty times, and measured on lavapipe (layers on, two jobs, the trees built) the selftest and the check together take about four and a half minutes on a shared box (MainScene's 1280x720, 120-frame picture is about 31 seconds a run and is rendered four times).
 
 ### Checking the determinism claim before a push
 

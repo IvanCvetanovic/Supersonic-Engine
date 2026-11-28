@@ -9,75 +9,75 @@
       "llvmpipe (LLVM 20.1.2, 256 bits), Vulkan 1.4.318, vendor 0x10005, device 0x0, driver 0x6402008"
     ]
   },
-  "engineCommit": "ab1f42e0febc",
+  "engineCommit": "9c144d2634fb",
   "build": "Release",
   "validation": true,
   "fixtures": {
     "AllPasses": {
-      "md5": "11a10ad1b6c68960ac75198c72a1fd71",
+      "md5": "d1901bbfb8e0bec86cab25e3a08a25f8",
       "frames": 40,
       "window": "1280x720",
-      "size": [755, 389]
+      "size": [1280, 720]
     },
     "MainScene": {
-      "md5": "f640f118318094bd8cd70f81d1b8efa2",
+      "md5": "5ed6f14682fe3dcaf9e9779ee3467aca",
       "frames": 120,
       "window": "1280x720",
-      "size": [755, 389]
+      "size": [1280, 720]
     },
     "ibl_flat": {
-      "md5": "e2147249478c40ee77f76b2aa78152ab",
+      "md5": "5608c935af9b885ad6e4c44fd5f3ba6a",
       "frames": 12,
-      "window": "1280x720",
-      "size": [755, 389]
+      "window": "640x360",
+      "size": [640, 360]
     },
     "probe_box": {
-      "md5": "7d33831ecaf1eef205c7624a052a7ac4",
+      "md5": "3ef41e3b1106e5fa9d3ccf339f6e3621",
       "frames": 12,
-      "window": "1280x720",
-      "size": [755, 389]
+      "window": "640x360",
+      "size": [640, 360]
     },
     "spot_shadow": {
-      "md5": "e386f627214b146dd8694aa1620c588b",
+      "md5": "056d9c23102f0d2fad376e03ff4c93a9",
       "frames": 12,
-      "window": "1280x720",
-      "size": [755, 389]
+      "window": "640x360",
+      "size": [640, 360]
     },
     "sun_noshadow": {
-      "md5": "2650322164b3bbdda0d4e140a1da333c",
+      "md5": "ec4050fe8439872e02bb266d6f927109",
       "frames": 12,
-      "window": "1280x720",
-      "size": [755, 389]
+      "window": "640x360",
+      "size": [640, 360]
     },
     "cutout": {
-      "md5": "7e61b5ca302512cbdd03bf1372c8e3c5",
+      "md5": "8b3def3bf5fa03b0c734ee4d805cfa67",
       "frames": 12,
-      "window": "1280x720",
-      "size": [755, 389]
+      "window": "640x360",
+      "size": [640, 360]
     },
     "skinned_caster": {
-      "md5": "6bf2c006d5cf16f03ffa7d309f293edb",
+      "md5": "221485047d931313c5746dd5ce646fcc",
       "frames": 12,
-      "window": "1280x720",
-      "size": [755, 389]
+      "window": "640x360",
+      "size": [640, 360]
     },
     "light2d_sprite": {
-      "md5": "0ffb26b5d6e025a02a9daf0eef9f6217",
+      "md5": "78fd829edc611beb145b605cf3cdad86",
       "frames": 12,
-      "window": "1280x720",
-      "size": [755, 389]
+      "window": "640x360",
+      "size": [640, 360]
     },
     "light2d_standup_gloss": {
-      "md5": "229fdd82c3098c152d3cea108c656034",
+      "md5": "04eec43216891900e13fd590c3918648",
       "frames": 12,
-      "window": "1280x720",
-      "size": [755, 389]
+      "window": "640x360",
+      "size": [640, 360]
     },
     "sprites_displayencoded": {
-      "md5": "a0ae3fbcf5d5bddb57ad9b6c4b464609",
+      "md5": "a2b47dd9a464959d1b53c5dd98b8285b",
       "frames": 12,
-      "window": "1280x720",
-      "size": [755, 389]
+      "window": "640x360",
+      "size": [640, 360]
     }
   }
 }

@@ -126,7 +126,7 @@ def select(entries, only):
 def relaunch_under_xvfb():
     """On Linux with nowhere to open a window, run the whole tool again under xvfb-run, once.
 
-    One X server for the whole run rather than one per engine launch: about fifty launches. Returns None when
+    One X server for the whole run rather than one per engine launch: dozens of launches. Returns None when
     there is a display (carry on), or the exit code of the run it made.
 
     The verdict does not travel through xvfb-run's exit status, because xvfb-run replaces it with its own
