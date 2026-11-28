@@ -414,6 +414,10 @@ static void testAnEntityRefFieldRoundTripsAndTheVisitorSeesIt() {
         entt::registry other;
         CHECK_MSG(SceneSerializer::DeserializeFromString(other, edited).ok,
                   std::string("a target of ") + bad + " does not stop the scene loading");
+        // Exactly one Turret, asserted before the loop: a bad target that made the whole component
+        // vanish would run the loop zero times and every check inside it would pass.
+        CHECK_MSG(other.view<Turret>().size() == 1,
+                  std::string("a target of ") + bad + " leaves the component itself in place");
         for (auto e : other.view<Turret>()) {
             CHECK_MSG(other.get<Turret>(e).target.id == EntityIds::kNone,
                       std::string("a target of ") + bad + " reads as no reference");

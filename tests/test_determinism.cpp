@@ -917,6 +917,19 @@ static void testAWorldRestoredFromItsOwnSnapshotHashesLikeTheLiveOne() {
     CHECK_MSG(StateHash::Compute(live) == StateHash::Compute(fresh),
               "a world restored from its own snapshot hashes like the live one, whichever slots it landed in");
 
+    // And the number itself, for the path no other pin covers: every value above is of a world
+    // with no ids, or a comparison of two registries that could agree on a wrong number. This is
+    // the id-seeded hash (the domain constant and the 8-byte id for each entity, the counter
+    // folded after them) of this very world, read back from the snapshot. It was captured on
+    // GCC 13.3 (x86-64, Linux) when the pin was added, not produced by an older engine: it is
+    // here so that the one run on MSVC checks that the id-seeded path agrees with GCC, which
+    // nothing else short of a replay across machines would. A run that disagrees is a finding
+    // about the hash, never a number to re-pin.
+    constexpr uint64_t kIdSeededOnGcc = 912080616527429447ull;
+    CHECK_MSG(StateHash::Compute(live) == kIdSeededOnGcc,
+              "the id-seeded hash of this world is the value captured on GCC 13.3");
+    CHECK_MSG(StateHash::Compute(fresh) == kIdSeededOnGcc, "and so is the restored one's");
+
     // And it is still a hash: move one entity and it differs.
     live.get<TransformComponent>(d).position.x += 1.0f;
     CHECK_MSG(StateHash::Compute(live) != StateHash::Compute(fresh), "an edit is still a different state");
