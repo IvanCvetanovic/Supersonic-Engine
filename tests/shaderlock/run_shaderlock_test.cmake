@@ -5,8 +5,10 @@
 #
 # It needs no GPU and no real glslc. What it needs from a compiler (the tool's verify, build, lock and scratch
 # commands) it gets from tests/shaderlock/fake_glslc.cpp, a pure function of the source, the defines and the includes
-# that prints a pinned compiler's --version. Without -DFAKE_GLSLC the legs that run a compiler are NOT RUN and the
-# summary line says how many checks were left out: that is a smaller test, never a green one by another name.
+# that prints a pinned compiler's --version. Without -DFAKE_GLSLC the legs that run a compiler are NOT RUN, and a run that
+# leaves any group out ends with a `SKIPPED:` line instead of a plain summary, which tests/CMakeLists.txt makes ctest list
+# as Skipped: a smaller test, never a green one by another name. (A -DFAKE_GLSLC that names a file that is not there is a
+# failure, not a skip: ctest always passes it.)
 #
 # Every tree it works on is a COPY under WORK. The committed blobs and the committed lock are read and never written.
 #
@@ -25,6 +27,19 @@ endif()
 
 set(TOOL "${ENGINE_DIR}/tools/ShaderTool.cmake")
 set(REAL_SHADERS "${ENGINE_DIR}/assets/shaders")
+set(THIS_SCRIPT "${CMAKE_CURRENT_LIST_FILE}")
+# WORK is emptied below, so it may not be the checkout or a folder the checkout is in (a -DWORK typed by hand on the owner's
+# PC could be either). The java suite avoids the question by removing only a folder it names itself.
+get_filename_component(_engineReal "${ENGINE_DIR}" REALPATH)
+get_filename_component(_workReal "${WORK}" REALPATH)
+get_filename_component(_scriptReal "${THIS_SCRIPT}" REALPATH)
+foreach (_protected IN ITEMS "${_engineReal}" "${_scriptReal}")
+    string(FIND "${_protected}/" "${_workReal}/" _at)
+    if (_at EQUAL 0)
+        message(FATAL_ERROR "run_shaderlock_test.cmake: -DWORK=${WORK} is, or holds, ${_protected}, and this test would remove "
+                            "everything under WORK first. Give it a folder of its own, such as <build>/tests/test_shaderlock.")
+    endif()
+endforeach()
 file(REMOVE_RECURSE "${WORK}")
 file(MAKE_DIRECTORY "${WORK}")
 
@@ -149,6 +164,12 @@ function(make_tree name)
     file(MAKE_DIRECTORY "${_root}/assets/scenes" "${_root}/cmake" "${_root}/docs/handoffs/shaders"
                         "${_root}/.github/workflows")
     file(COPY "${REAL_SHADERS}" DESTINATION "${_root}/assets")
+    # The copy gets a lock of its own: a header and no rows, which is what these checks mean by "no lock yet". The
+    # committed lock is the placeholder until the first sitting on the owner's PC and holds 18 rows from then on; a test
+    # that read it would go red at the moment the owner writes it. (`make_tree(name REAL_LOCK)` keeps the committed one.)
+    if (NOT "${ARGV1}" STREQUAL "REAL_LOCK")
+        file(WRITE "${_root}/assets/shaders/shaders.lock" "# test placeholder: a header and no rows\n")
+    endif()
     file(COPY "${ENGINE_DIR}/cmake/ShaderJobs.cmake" DESTINATION "${_root}/cmake")
     file(COPY "${ENGINE_DIR}/.github/workflows/ci.yml" DESTINATION "${_root}/.github/workflows")
     file(WRITE "${_root}/assets/scenes/x.scene" "a scene\n")
@@ -201,6 +222,38 @@ endfunction()
 
 set(SEVEN vert.spv frag.spv frag_compact.spv world_shape_vert.spv grid_vert.spv sky_vert.spv sky_frag.spv)
 list(SORT SEVEN)
+
+# ---------------------------------------------------------------------------------------------------------------------
+# 0. The test removes WORK; it must refuse a WORK that would take the checkout with it
+# ---------------------------------------------------------------------------------------------------------------------
+
+# A -DWORK typed by hand (the owner's PC runs this once on its own, tests/handoff P3) that is the checkout, or a folder the
+# checkout is in, would be emptied by the first line of this file. Each run below is this same script pointed at a stand-in
+# "engine" that holds one sentinel file; the script must stop with an error and leave the sentinel where it was.
+function(guard_case name engine workDir)
+    file(WRITE "${engine}/sentinel.txt" "still here\n")
+    # The inner run must not start guard cases of its own: were the guard missing it would go on into this section and
+    # call itself again without end.
+    set(ENV{SHADERLOCK_GUARD_CASE} "1")
+    execute_process(COMMAND "${CMAKE_COMMAND}" "-DENGINE_DIR=${engine}" "-DWORK=${workDir}" -P "${THIS_SCRIPT}"
+        RESULT_VARIABLE _rc OUTPUT_VARIABLE _out ERROR_VARIABLE _err TIMEOUT 60)
+    unset(ENV{SHADERLOCK_GUARD_CASE})
+    if (_rc EQUAL 0)
+        st_count("${name}: the script stops with an error" FALSE "it exited 0")
+    else()
+        st_count("${name}: the script stops with an error" TRUE "")
+    endif()
+    exists("${name}: ... and the engine folder's own file is still there" "${engine}/sentinel.txt")
+    has("${name}: ... and the error says why" "${_out}${_err}" "would remove")
+endfunction()
+if (NOT "$ENV{SHADERLOCK_GUARD_CASE}" STREQUAL "1")
+    set(_guardOuter "${WORK}/guard/outer")
+    file(MAKE_DIRECTORY "${_guardOuter}/inner")
+    guard_case("-DWORK equal to -DENGINE_DIR" "${_guardOuter}/inner" "${_guardOuter}/inner")
+    guard_case("-DWORK a folder -DENGINE_DIR is inside" "${_guardOuter}/inner" "${_guardOuter}")
+    guard_case("-DWORK spelled with a .. that comes back to -DENGINE_DIR" "${_guardOuter}/inner"
+               "${_guardOuter}/inner/../inner")
+endif()
 
 # ---------------------------------------------------------------------------------------------------------------------
 # A. One job table
@@ -361,6 +414,40 @@ run_tool(MI "${hz_lf_ROOT}" digests)
 eq("an include that does not exist is a usage error" "${MI_EXIT}" 3)
 has("and names the include" "${MI_OUT}" "nowhere.glsl")
 
+# `#include <name>` is the same dependency as `#include "name"` (glslang's GL_GOOGLE_include_directive takes both, and finds
+# the angle form through the -I folders): an edit to what it names must move the job's digest, never leave the job CLEAN.
+file(WRITE "${hz_lf_ROOT}/assets/shaders/inc.frag" "#version 450\n#include <angle.glsl>\nvoid main() { }\n")
+file(WRITE "${hz_lf_ROOT}/assets/shaders/angle.glsl" "// angle\n")
+digest_of("${hz_lf_ROOT}" inc.spv _angleBefore)
+append_text("${hz_lf_ROOT}/assets/shaders/angle.glsl" "// edited\n")
+digest_of("${hz_lf_ROOT}" inc.spv _angleAfter)
+ok("a digest was produced for the job with an angle-bracket include" _angleBefore)
+if ("${_angleAfter}" STREQUAL "${_angleBefore}")
+    st_count("an edit to a file included as <name> moves the including job's digest" FALSE "unchanged: ${_angleAfter}")
+else()
+    st_count("an edit to a file included as <name> moves the including job's digest" TRUE "")
+endif()
+file(WRITE "${hz_lf_ROOT}/assets/shaders/inc.frag" "#version 450\n#include <nowhere.glsl>\n")
+run_tool(MA "${hz_lf_ROOT}" digests)
+eq("an angle-bracket include that does not exist is a usage error" "${MA_EXIT}" 3)
+has("... and names it" "${MA_OUT}" "nowhere.glsl")
+# Through a -I folder, which is where glslang looks for the angle form.
+file(MAKE_DIRECTORY "${hz_lf_ROOT}/assets/shaders/lib")
+file(WRITE "${hz_lf_ROOT}/assets/shaders/lib/deep.glsl" "// deep\n")
+file(WRITE "${hz_lf_ROOT}/assets/shaders/inc.frag" "#version 450\n#include <deep.glsl>\nvoid main() { }\n")
+read_text("${hz_lf_ROOT}/cmake/ShaderJobs.cmake" _hzJobs)
+string(REPLACE "-DX=1" "-DX=1 -Ilib" _hzJobsI "${_hzJobs}")
+file(WRITE "${hz_lf_ROOT}/cmake/ShaderJobs.cmake" "${_hzJobsI}")
+digest_of("${hz_lf_ROOT}" inc.spv _deepBefore)
+append_text("${hz_lf_ROOT}/assets/shaders/lib/deep.glsl" "// edited\n")
+digest_of("${hz_lf_ROOT}" inc.spv _deepAfter)
+ok("a digest was produced for an <include> found through -I" _deepBefore)
+if ("${_deepAfter}" STREQUAL "${_deepBefore}")
+    st_count("an edit to a file included as <name> from a -I folder moves the digest" FALSE "unchanged: ${_deepAfter}")
+else()
+    st_count("an edit to a file included as <name> from a -I folder moves the digest" TRUE "")
+endif()
+
 # ---------------------------------------------------------------------------------------------------------------------
 # C. Status: clean, stale, drift
 # ---------------------------------------------------------------------------------------------------------------------
@@ -369,12 +456,24 @@ message("== C. status")
 make_tree(st)
 set(ST "${st_ROOT}")
 
+# The committed lock is whatever the repository has now: the placeholder (a header and no rows) until the first sitting on
+# the owner's PC, and that sitting's 18 rows after it. Either way the tool must call it consistent with the table and the
+# pin, and the checks below do not depend on which it is: make_tree gave this copy a placeholder of its own.
+make_tree(rl REAL_LOCK)
+run_tool(RL "${rl_ROOT}" consistency)
+eq("the committed lock is consistent with the table and the pin (a placeholder, or rows that are the jobs')" "${RL_EXIT}" 0)
+read_text("${REAL_SHADERS}/shaders.lock" _committedLock)
+string(REGEX MATCHALL "(^|\n)[A-Za-z0-9_.-]+\\.spv\t" _committedRows "${_committedLock}")
+list(LENGTH _committedRows _nCommitted)
+if (_nCommitted EQUAL 0)
+    message("   (the committed lock is the placeholder)")
+else()
+    eq("a populated committed lock has one row per job" "${_nCommitted}" 18)
+    run_tool(RLs "${rl_ROOT}" status)
+    eq("... and the committed blobs are CLEAN against it, or a pending handoff covers what is stale" "${RLs_EXIT}" 0)
+endif()
+
 # The placeholder is a header and no rows: "no lock yet", and nothing breaks.
-read_text("${REAL_SHADERS}/shaders.lock" _placeholder)
-string(REGEX MATCHALL "(^|\n)[A-Za-z0-9_.-]+\\.spv\t" _placeholderRows "${_placeholder}")
-list(LENGTH _placeholderRows _nPlaceholder)
-eq("the committed lock is a placeholder: a header and no rows (until the first sitting on the owner's PC)"
-   "${_nPlaceholder}" 0)
 run_tool(S0 "${ST}" status)
 eq("a lock with a header and no rows is 'no lock yet' and exits 0" "${S0_EXIT}" 0)
 eq("... and says so" "${S0_WORD}" "no-lock")
@@ -526,6 +625,46 @@ eq("a job a pending handoff says must NOT change is not excused by it, whatever 
 class_list("${H4_OUT}" STALE _stale)
 eq("... it is the one STALE job" "${_stale}" "sky_frag.spv")
 
+# Two pending handoffs: a handoff's Must-not-change takes back ITS OWN Stale-jobs and nobody else's. (The bootstrap handoff
+# lists all 18 jobs as must-not-change while a wave is pending beside it: the wave's jobs are still the wave's.)
+write_handoff("${ST}" "2026-11-28-wave-test.md" pending "${_sevenText}" "")
+write_handoff("${ST}" "2026-11-28-wave-bootstrap.md" pending "" "${_all}")
+run_tool(H4b "${ST}" status)
+eq("another pending handoff's Must-not-change does not cancel this one's Stale-jobs (exit)" "${H4b_EXIT}" 0)
+class_list("${H4b_OUT}" COVERED _covered)
+eq("... the seven stay COVERED" "${_covered}" "${SEVEN}")
+write_handoff("${ST}" "2026-11-28-wave-test.md" pending "${_sevenText}" "sky_frag.spv")
+write_handoff("${ST}" "2026-11-28-wave-bootstrap.md" pending "sky_frag.spv" "")
+run_tool(H4c "${ST}" status)
+eq("a job one pending handoff forbids and another lists is covered by the other (exit)" "${H4c_EXIT}" 0)
+class_list("${H4c_OUT}" COVERED _covered)
+eq("... all seven COVERED" "${_covered}" "${SEVEN}")
+file(REMOVE "${ST}/docs/handoffs/shaders/2026-11-28-wave-bootstrap.md")
+
+# An output name with a dot and a hyphen in it is one name in a handoff's header, as it is in the lock and in -DSHADER_ONLY.
+read_text("${ST}/cmake/ShaderJobs.cmake" _jobsBeforeName)
+string(REPLACE "\n)" "\n    \"grid.frag|grid-extra.v2.spv|-DEXTRA\"\n)" _jobsNamed "${_jobsBeforeName}")
+file(WRITE "${ST}/cmake/ShaderJobs.cmake" "${_jobsNamed}")
+file(WRITE "${ST}/assets/shaders/grid-extra.v2.spv" "a blob\n")
+write_handoff("${ST}" "2026-11-28-wave-test.md" pending "${_sevenText} grid-extra.v2.spv" "")
+run_tool(H4n "${ST}" status)
+eq("a job named grid-extra.v2.spv, listed in a handoff, is COVERED (exit)" "${H4n_EXIT}" 0)
+class_list("${H4n_OUT}" COVERED _coveredNamed)
+list(FIND _coveredNamed "grid-extra.v2.spv" _namedAt)
+ok("... as that whole name" "NOT _namedAt EQUAL -1")
+file(WRITE "${ST}/cmake/ShaderJobs.cmake" "${_jobsBeforeName}")
+file(REMOVE "${ST}/assets/shaders/grid-extra.v2.spv")
+
+# A covered job's blob that is not what the lock says is said so: only the owner's PC writes a blob, whatever a handoff lists.
+write_handoff("${ST}" "2026-11-28-wave-test.md" pending "${_sevenText}" "")
+execute_process(COMMAND "${CMAKE_COMMAND}" -E copy "${ST}/assets/shaders/vert.spv" "${WORK}/vert.spv.covered")
+append_text("${ST}/assets/shaders/vert.spv" "x")
+run_tool(H4d "${ST}" status)
+has("a COVERED job whose blob changed too says so" "${H4d_OUT}" "the blob has changed too")
+execute_process(COMMAND "${CMAKE_COMMAND}" -E copy "${WORK}/vert.spv.covered" "${ST}/assets/shaders/vert.spv")
+run_tool(H4e "${ST}" status)
+hasnt("... and a COVERED job whose blob is the lock's does not" "${H4e_OUT}" "the blob has changed too")
+
 write_handoff("${ST}" "2026-11-28-wave-test.md" pending "${_sevenText}" "")
 run_tool(H5 "${ST}" status "-DSHADER_STRICT=ON")
 eq("STRICT excuses nothing: seven stale jobs fail it even with a pending handoff that lists them" "${H5_EXIT}" 1)
@@ -576,7 +715,9 @@ eq("the good lock back is clean" "${L4_EXIT}" 0)
 message("== E. CRLF")
 make_tree(cr)
 set(CR "${cr_ROOT}")
-file(COPY "${ST}/assets/shaders/shaders.lock" DESTINATION "${CR}/assets/shaders")
+# (Not file(COPY): it leaves a destination that is as new as the source alone, and make_tree has just written one.)
+read_text("${ST}/assets/shaders/shaders.lock" _stLock)
+file(WRITE "${CR}/assets/shaders/shaders.lock" "${_stLock}")
 file(GLOB _crText "${CR}/assets/shaders/*.vert" "${CR}/assets/shaders/*.frag" "${CR}/assets/shaders/*.glsl"
                   "${CR}/assets/shaders/compiler.pin" "${CR}/assets/shaders/shaders.lock" "${CR}/cmake/ShaderJobs.cmake"
                   "${CR}/.github/workflows/ci.yml")
@@ -633,6 +774,19 @@ run_tool(K2b "${CO}" consistency)
 eq("a version: line under another step is not read as the SDK's" "${K2b_EXIT}" 0)
 file(WRITE "${CO}/.github/workflows/ci.yml" "${_ci}")
 
+# A shell continuation (a line ending in a backslash) is ordinary in ci.yml, and a CMake list would read `\;` as an escaped
+# separator: the step header on the line after one must still be seen, or the pin is compared with fewer steps than there are.
+string(REGEX MATCHALL "- name: Install Vulkan SDK" _headers "${_ci}")
+list(LENGTH _headers _nHeaders)
+set(_ciContinued "${_ci}\n      - name: A step with a continued command\n        run: |\n          echo one \\\n            two \\\n")
+string(APPEND _ciContinued "      - name: Install Vulkan SDK (after a continuation)\n        with:\n          version: 1.4.357.0\n")
+file(WRITE "${CO}/.github/workflows/ci.yml" "${_ciContinued}")
+run_tool(K2d "${CO}" consistency)
+eq("an Install Vulkan SDK step after a line ending in a backslash is still a step (exit)" "${K2d_EXIT}" 0)
+math(EXPR _nHeadersPlus "${_nHeaders}+1")
+has("... counted: one more step than ci.yml has without it" "${K2d_OUT}" "${_nHeadersPlus} Install Vulkan SDK steps")
+file(WRITE "${CO}/.github/workflows/ci.yml" "${_ci}")
+
 # A ci.yml that names no SDK at all is not "consistent": nothing was compared.
 file(WRITE "${CO}/.github/workflows/ci.yml" "name: nothing\n")
 run_tool(K2c "${CO}" consistency)
@@ -648,10 +802,34 @@ eq("a populated lock with a job's row removed fails consistency" "${K3_EXIT}" 1)
 has("... naming the job" "${K3_OUT}" "grid_frag.spv")
 file(WRITE "${CO}/assets/shaders/shaders.lock" "${_lockFull}")
 
-# A lock with its rows in another order is not the jobs' list either (one writer, one order).
+# Trailing blank lines are not a row.
 file(WRITE "${CO}/assets/shaders/shaders.lock" "${_lockFull}\n")
 run_tool(K3b "${CO}" consistency)
 eq("trailing blank lines in the lock are not a row" "${K3b_EXIT}" 0)
+file(WRITE "${CO}/assets/shaders/shaders.lock" "${_lockFull}")
+
+# A lock with its rows in another order is not the jobs' list either (one writer, one order): swap two rows.
+string(REGEX MATCH "(^|\n)(vert\\.spv\t[^\n]*)\n(frag\\.spv\t[^\n]*)\n" _twoRows "${_lockFull}")
+set(_rowVert "${CMAKE_MATCH_2}")
+set(_rowFrag "${CMAKE_MATCH_3}")
+ok("the test found the lock's first two rows (vert.spv, frag.spv)" "_rowVert AND _rowFrag")
+string(REPLACE "${_rowVert}\n${_rowFrag}\n" "${_rowFrag}\n${_rowVert}\n" _lockSwapped "${_lockFull}")
+if ("${_lockSwapped}" STREQUAL "${_lockFull}")
+    st_count("the test swapped two rows" FALSE "nothing changed")
+endif()
+file(WRITE "${CO}/assets/shaders/shaders.lock" "${_lockSwapped}")
+run_tool(K3c "${CO}" consistency)
+eq("a lock with two rows swapped fails consistency" "${K3c_EXIT}" 1)
+has("... saying the rows are not in the table's order" "${K3c_OUT}" "not in the table's order")
+file(WRITE "${CO}/assets/shaders/shaders.lock" "${_lockFull}")
+
+# A lock written under another SDK than the pin names.
+string(REPLACE "# sdk: 1.4.357.0" "# sdk: 1.3.0.0" _lockOtherSdkC "${_lockFull}")
+ok("the test changed the lock's sdk line" "NOT \"${_lockOtherSdkC}\" STREQUAL \"${_lockFull}\"")
+file(WRITE "${CO}/assets/shaders/shaders.lock" "${_lockOtherSdkC}")
+run_tool(K3d "${CO}" consistency)
+eq("a lock written under another SDK than the pin fails consistency" "${K3d_EXIT}" 1)
+has("... naming that SDK" "${K3d_OUT}" "1.3.0.0")
 file(WRITE "${CO}/assets/shaders/shaders.lock" "${_lockFull}")
 
 # The placeholder (no rows) is consistent, and a missing pin is not.
@@ -667,18 +845,77 @@ run_tool(K6 "${CO}" consistency)
 eq("a pin file without its sdk line is a usage error" "${K6_EXIT}" 3)
 
 # ---------------------------------------------------------------------------------------------------------------------
+# H. The Shaders target's guard (cmake/ShaderPin.cmake: supersonic_shader_guard), which CMakeLists.txt calls at configure
+# ---------------------------------------------------------------------------------------------------------------------
+
+# A plain function, so it is called here directly with the tree's shader folder: no configure is needed. This is the one
+# change of the F3 card a game's build could notice (the Shaders target no longer writes a compiler's bytes into the source
+# tree unless that compiler is the pin), and the lock gets rows at the owner's first sitting: until then the guard is OFF.
+message("== H. the Shaders target's guard")
+include("${ENGINE_DIR}/cmake/ShaderPin.cmake")
+
+# guard_check(<name> <tree> <compiler> <into source> <expected out dir: shaders|scratch> <words the note must hold...>)
+function(guard_check name tree compiler intoSource where)
+    supersonic_shader_guard("${compiler}" "${tree}/assets/shaders" "${tree}/shader-scratch" "${intoSource}" _outDir _note)
+    if ("${where}" STREQUAL "shaders")
+        eq("guard: ${name}: the target writes into assets/shaders" "${_outDir}" "${tree}/assets/shaders")
+    else()
+        eq("guard: ${name}: the target writes into the scratch folder" "${_outDir}" "${tree}/shader-scratch")
+    endif()
+    foreach (_word IN LISTS ARGN)
+        has("guard: ${name}: the note says '${_word}'" "${_note}" "${_word}")
+    endforeach()
+endfunction()
+
+make_tree(gd)
+set(GD "${gd_ROOT}")
+guard_check("a placeholder lock (no rows) switches it off, whatever the compiler" "${GD}" "/no/such/glslangValidator" OFF shaders
+            "guard: off" "no rows yet")
+write_lock("${GD}")
+eq("the guard tree's lock has rows" "${WRITE_LOCK_ROWS}" 18)
+guard_check("glslangValidator is never the pin" "${GD}" "/no/such/glslangValidator.exe" OFF scratch
+            "NOT the pin" "glslangValidator" "shader-scratch")
+guard_check("... unless SUPERSONIC_SHADERS_INTO_SOURCE asks for the old behaviour" "${GD}" "/no/such/glslangValidator.exe" ON shaders
+            "NOT the pin" "SUPERSONIC_SHADERS_INTO_SOURCE=ON")
+guard_check("a compiler that does not answer --version is not the pin" "${GD}" "/no/such/glslc" OFF scratch
+            "NOT the pin" "did not answer")
+read_text("${GD}/assets/shaders/compiler.pin" _pinGood)
+file(WRITE "${GD}/assets/shaders/compiler.pin" "sdk 1.4.357.0\n")
+guard_check("a pin file without its shaderc line switches it off" "${GD}" "/no/such/glslc" OFF shaders "guard: off" "compiler.pin")
+file(REMOVE "${GD}/assets/shaders/compiler.pin")
+guard_check("no pin file switches it off" "${GD}" "/no/such/glslc" OFF shaders "guard: off" "no assets/shaders/compiler.pin")
+file(WRITE "${GD}/assets/shaders/compiler.pin" "${_pinGood}")
+
+# ---------------------------------------------------------------------------------------------------------------------
 # G. The commands that run a compiler, against a stand-in for glslc
 # ---------------------------------------------------------------------------------------------------------------------
 
 message("== G. verify, build, lock, scratch (a fake glslc)")
-if (NOT FAKE_GLSLC OR NOT EXISTS "${FAKE_GLSLC}")
+if (NOT FAKE_GLSLC)
     not_run("the compiler legs (verify, build, lock, scratch, plan against git): no -DFAKE_GLSLC given")
+elseif (NOT EXISTS "${FAKE_GLSLC}")
+    # ctest passes the stand-in's own path, so a path that is not there means the target was not built: a failure, as a
+    # missing test executable is, and not a smaller test that reports Passed.
+    st_count("the stand-in compiler -DFAKE_GLSLC names exists" FALSE
+             "${FAKE_GLSLC} does not exist: build the shaderlock_fake_glslc target (a build of a subset of the targets leaves it out)")
 else()
     make_tree(fk)
     set(FK "${fk_ROOT}")
     set(LOG "${WORK}/fake-compiles.log")
     set(ENV{FAKE_GLSLC_LOG} "${LOG}")
     set(PINNED "-DSHADER_COMPILER=${FAKE_GLSLC}")
+
+    # The guard against a compiler that answers --version: the pin, a version that is not, and a prefix of the pin's.
+    guard_check("a compiler that is the pin writes into assets/shaders" "${GD}" "${FAKE_GLSLC}" OFF shaders "is the pin")
+    set(ENV{FAKE_GLSLC_VERSION} "shaderc v2023.8 v2023.8")
+    guard_check("a glslc of another version is not the pin: it writes into the scratch folder" "${GD}" "${FAKE_GLSLC}" OFF scratch
+                "NOT the pin" "shaderc v2023.8" "shader-scratch")
+    guard_check("... and goes into assets/shaders anyway under SUPERSONIC_SHADERS_INTO_SOURCE" "${GD}" "${FAKE_GLSLC}" ON shaders
+                "NOT the pin" "SUPERSONIC_SHADERS_INTO_SOURCE=ON")
+    set(ENV{FAKE_GLSLC_VERSION} "shaderc v2026.30 v2026.30")
+    guard_check("v2026.30 is not the pin v2026.3 (a prefix of the string is not the version)" "${GD}" "${FAKE_GLSLC}" OFF scratch
+                "NOT the pin")
+    unset(ENV{FAKE_GLSLC_VERSION})
 
     # The committed blobs are real SPIR-V and the fake writes something else: every job differs.
     run_tool(V1 "${FK}" verify "${PINNED}")
@@ -868,6 +1105,75 @@ else()
     ok("scratch changed no blob in the tree" "${_same}")
     run_tool(SC2 "${FK}" scratch "${PINNED}" "-DSHADER_OUT=${FK}/assets/shaders/out")
     eq("scratch refuses an output folder inside the tree's own assets/shaders" "${SC2_EXIT}" 3)
+
+    # The run folder is <out>/assets/shaders, so what has to stay clear of the tree's assets/shaders is THAT folder, wherever
+    # it really is: --out <the tree's own root> makes it the committed blobs' own folder, and a compiler that is not the pin
+    # would write its bytes over them (the failure the whole pin exists to prevent). Each case below must be refused and must
+    # leave every blob as it was.
+    function(blob_digest_of tree outVar)
+        set(_all "")
+        foreach (_o IN LISTS TABLE_OUTS)
+            file(SHA256 "${tree}/assets/shaders/${_o}" _d)
+            string(APPEND _all "${_o}=${_d};")
+        endforeach()
+        string(SHA256 _combined "${_all}")
+        set(${outVar} "${_combined}" PARENT_SCOPE)
+    endfunction()
+    function(scratch_refused name outArg)
+        blob_digest_of("${FK}" _before)
+        run_tool(SCR_X "${FK}" scratch "${PINNED}" "-DSHADER_OUT=${outArg}")
+        eq("scratch --out ${name} is refused (exit)" "${SCR_X_EXIT}" 3)
+        blob_digest_of("${FK}" _after)
+        eq("... and no blob of the tree changed" "${_after}" "${_before}")
+        if (EXISTS "${FK}/assets/shaders/SCRATCH-never-commit.txt")
+            st_count("... and no banner was written into the tree" FALSE "${FK}/assets/shaders/SCRATCH-never-commit.txt exists")
+            file(REMOVE "${FK}/assets/shaders/SCRATCH-never-commit.txt")
+        else()
+            st_count("... and no banner was written into the tree" TRUE "")
+        endif()
+    endfunction()
+    # The stand-in writes the same bytes the tree's blobs already have (it made them above), so an overwrite would change
+    # nothing a digest could see: mark one blob, and an overwrite is then an unmistakable change.
+    execute_process(COMMAND "${CMAKE_COMMAND}" -E copy "${FK}/assets/shaders/vert.spv" "${WORK}/vert.spv.saved")
+    append_text("${FK}/assets/shaders/vert.spv" "MARKED-BY-THE-TEST")
+    scratch_refused("the tree's own root" "${FK}")
+    scratch_refused("the tree's own root, spelled with a .." "${FK}/assets/..")
+    # Aliases that only a resolved path sees through (a symlink needs no privilege on Linux and macOS; on Windows it may not
+    # be possible, and the cases then say they were not run).
+    set(_aliasRoot "${WORK}/alias-of-tree")
+    file(REMOVE_RECURSE "${_aliasRoot}")
+    execute_process(COMMAND "${CMAKE_COMMAND}" -E create_symlink "${FK}" "${_aliasRoot}" RESULT_VARIABLE _linkRc
+        OUTPUT_QUIET ERROR_QUIET)
+    if (_linkRc EQUAL 0 AND EXISTS "${_aliasRoot}/assets")
+        scratch_refused("a symlink to the tree's root" "${_aliasRoot}")
+    else()
+        not_run("scratch --out through a symlink to the tree: this machine cannot make a symlink")
+    endif()
+    set(_aliasAssets "${WORK}/alias-assets")
+    file(REMOVE_RECURSE "${_aliasAssets}")
+    file(MAKE_DIRECTORY "${_aliasAssets}")
+    execute_process(COMMAND "${CMAKE_COMMAND}" -E create_symlink "${FK}/assets" "${_aliasAssets}/assets" RESULT_VARIABLE _linkRc2
+        OUTPUT_QUIET ERROR_QUIET)
+    if (_linkRc2 EQUAL 0 AND EXISTS "${_aliasAssets}/assets/shaders")
+        scratch_refused("a folder whose assets is a symlink to the tree's assets" "${_aliasAssets}")
+    else()
+        not_run("scratch --out with assets linked to the tree's: this machine cannot make a symlink")
+    endif()
+    set(_aliasShaders "${WORK}/alias-shaders")
+    file(REMOVE_RECURSE "${_aliasShaders}")
+    execute_process(COMMAND "${CMAKE_COMMAND}" -E create_symlink "${FK}/assets/shaders" "${_aliasShaders}" RESULT_VARIABLE _linkRc3
+        OUTPUT_QUIET ERROR_QUIET)
+    if (_linkRc3 EQUAL 0 AND EXISTS "${_aliasShaders}/vert.spv")
+        scratch_refused("a folder inside a symlink to the tree's assets/shaders" "${_aliasShaders}/out")
+    else()
+        not_run("scratch --out inside a symlink to the tree's shaders: this machine cannot make a symlink")
+    endif()
+    # Neighbours that are NOT the tree's shaders folder stay allowed: the tree's root inside a build folder, and the tree's
+    # assets/ itself would put the run folder at assets/assets/shaders, which is no blob (and only dirties the tree).
+    run_tool(SC2b "${FK}" scratch "${PINNED}" "-DSHADER_OUT=${FK}/build-scratch")
+    eq("scratch --out a folder under the tree's root (not under assets/shaders) is allowed" "${SC2b_EXIT}" 0)
+    file(REMOVE_RECURSE "${FK}/build-scratch")
+    execute_process(COMMAND "${CMAKE_COMMAND}" -E copy "${WORK}/vert.spv.saved" "${FK}/assets/shaders/vert.spv")
     # One job only: the other blobs are the tree's committed ones, copied.
     file(REMOVE_RECURSE "${SCR}")
     run_tool(SC3 "${FK}" scratch "${PINNED}" "-DSHADER_OUT=${SCR}" "-DSHADER_ONLY=frag.spv")
@@ -963,8 +1269,12 @@ endif()
 get_property(_checks GLOBAL PROPERTY ST_CHECKS)
 get_property(_fails GLOBAL PROPERTY ST_FAILS)
 get_property(_notrun GLOBAL PROPERTY ST_NOTRUN)
-if (_notrun)
-    message("test_shaderlock: ${_checks} checks, ${_fails} failures, ${_notrun} group(s) NOT RUN (see above)")
+if (_notrun AND NOT _fails)
+    # ctest lists the test as Skipped for this line (tests/CMakeLists.txt): a run that left groups out is a smaller test, and
+    # must not read as a pass. A run that FAILED never prints it, because a skip would hide the failure behind it.
+    message("SKIPPED: test_shaderlock: ${_checks} checks, 0 failures, ${_notrun} group(s) NOT RUN (see above)")
+elseif (_notrun)
+    message("test_shaderlock: ${_checks} checks, ${_fails} failures, ${_notrun} group(s) not run (see above)")
 else()
     message("test_shaderlock: ${_checks} checks, ${_fails} failures")
 endif()

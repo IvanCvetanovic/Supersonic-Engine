@@ -265,4 +265,6 @@ add_test(NAME test_shaderlock
         "-DENGINE_DIR=${SUPERSONIC_SRC}" "-DWORK=${CMAKE_CURRENT_BINARY_DIR}/test_shaderlock"
         "-DFAKE_GLSLC=$<TARGET_FILE:shaderlock_fake_glslc>"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/shaderlock/run_shaderlock_test.cmake")
-set_tests_properties(test_shaderlock PROPERTIES TIMEOUT 300)
+# A run that left a group out (no git, no symlinks, no stand-in given) ends with "SKIPPED: test_shaderlock ...", which ctest
+# lists as Skipped; a run with a failure never prints it.
+set_tests_properties(test_shaderlock PROPERTIES SKIP_REGULAR_EXPRESSION "SKIPPED: test_shaderlock" TIMEOUT 300)

@@ -28,6 +28,30 @@
 
 namespace {
 
+// An environment variable's value, and whether it is set at all. std::getenv is what MSVC calls unsafe (C4996, an error under
+// /WX, which SUPERSONIC_WERROR turns on for this target), so the Windows branch asks the CRT for a copy, as
+// tests/DeviceFixture.hpp does for the device switches.
+bool EnvValue(const char* name, std::string& out)
+{
+#ifdef _WIN32
+    char* value = nullptr;
+    size_t length = 0;
+    const bool set = _dupenv_s(&value, &length, name) == 0 && value != nullptr;
+    if (set) {
+        out = value;
+    }
+    std::free(value);
+    return set;
+#else
+    const char* value = std::getenv(name);
+    if (value == nullptr) {
+        return false;
+    }
+    out = value;
+    return true;
+#endif
+}
+
 std::string DirOf(const std::string& path)
 {
     const size_t slash = path.find_last_of("/\\");
@@ -122,9 +146,11 @@ int main(int argc, char** argv)
 
     for (const std::string& arg : args) {
         if (arg == "--version") {
-            const char* version = std::getenv("FAKE_GLSLC_VERSION");
-            std::cout << (version ? version : "shaderc v2026.3 v2026.3\nspirv-tools fake\nglslang fake\nTarget: SPIR-V 1.0")
-                      << "\n";
+            std::string version;
+            if (!EnvValue("FAKE_GLSLC_VERSION", version)) {
+                version = "shaderc v2026.3 v2026.3\nspirv-tools fake\nglslang fake\nTarget: SPIR-V 1.0";
+            }
+            std::cout << version << "\n";
             return 0;
         }
     }
@@ -172,7 +198,8 @@ int main(int argc, char** argv)
     out << body;
     out.close();
 
-    if (const char* log = std::getenv("FAKE_GLSLC_LOG")) {
+    std::string log;
+    if (EnvValue("FAKE_GLSLC_LOG", log)) {
         std::ofstream logFile(log, std::ios::app);
         const size_t slash = output.find_last_of("/\\");
         logFile << (slash == std::string::npos ? output : output.substr(slash + 1)) << "\n";

@@ -21,6 +21,9 @@
 #   lock         verify, and then write assets/shaders/shaders.lock. The pinned compiler only.
 #   scratch      any compiler, writes OUTSIDE the tree: a run folder (-DSHADER_OUT=<dir>) with the tree's assets and blobs
 #                made by whatever compiler is on PATH, for iterating on a machine that has no pinned one. Never committed.
+#                Refused (exit 3) when <dir>/assets/shaders, as a real path (symlinks, `..` and case on Windows resolved), is the
+#                tree's own assets/shaders or inside it or holds it: `--out <the tree's root>` would be a compiler that is not the
+#                pin writing over the committed blobs.
 #   consistency  compiler-free checks that tools/check.sh docs runs: the pin names the SDK .github/workflows/ci.yml
 #                installs, and a populated lock has one row per job.
 #
@@ -46,9 +49,10 @@
 # into LF (a Windows checkout has CRLF in a repository that has LF). The blob digest is file(SHA256) of the blob's bytes.
 # Comment-only edits to GLSL change an input digest: a job reads STALE until the owner's PC compiles it again, finds the
 # same bytes and locks the new digest. That is the price of detecting staleness with no compiler, and it is meant.
-# The closure is read from `#include "name"` lines (a name is looked for beside the including file, then in each -I folder
-# of the job's arguments); an include in a block comment is followed all the same, which can only make a job stale that
-# was not, never the other way round.
+# The closure is read from `#include "name"` and `#include <name>` lines (glslang takes both; a name is looked for beside the
+# including file, then in each -I folder of the job's arguments, for both forms, which finds at least what the compiler
+# does); an include in a block comment is followed all the same, which can only make a job stale that was not, never the
+# other way round.
 #
 # THE LOCK is a tripwire against accident, not a defence against someone who edits it.
 
@@ -69,6 +73,8 @@ set(ST_PIN_FILE "${ST_SHADERS}/compiler.pin")
 set(ST_LOCK_FILE "${ST_SHADERS}/shaders.lock")
 set(ST_HANDOFF_DIR "${ST_ROOT}/docs/handoffs/shaders")
 set(ST_CI_FILE "${ST_ROOT}/.github/workflows/ci.yml")
+# What an output name looks like, everywhere one is read (a lock row, a handoff's header lines, -DSHADER_ONLY).
+set(ST_OUT_NAME_RE "[A-Za-z0-9_.-]+\\.spv")
 set(ST_WORK_AUTO "")   # a folder this run made and removes
 set(ST_READ_REF "")    # empty: read the working tree; else a git ref to read assets/shaders from
 
@@ -107,10 +113,13 @@ endfunction()
 # Reading
 # ---------------------------------------------------------------------------------------------------------------------
 
-# The lines of a text, safe to loop over: a `;` in a line would split it and a `[` ... `]` would hold it together, so both
-# are written as placeholders first. Empty lines are kept as a single space so the count of lines is the file's.
+# The lines of a text, safe to loop over: a `;` in a line would split it and a `[` ... `]` would hold it together, and a `\`
+# at the end of a line (a shell continuation, in ci.yml) would turn the separator after it into an escaped one and join two
+# lines into one, so all four are written as placeholders first. Empty lines are kept as a single space so the count of
+# lines is the file's.
 function(st_lines text outVar)
-    string(REPLACE ";" "<SEMI>" _t "${text}")
+    string(REPLACE "\\" "<BS>" _t "${text}")
+    string(REPLACE ";" "<SEMI>" _t "${_t}")
     string(REPLACE "[" "<LB>" _t "${_t}")
     string(REPLACE "]" "<RB>" _t "${_t}")
     string(REPLACE "\n\n" "\n \n" _t "${_t}")
@@ -156,7 +165,7 @@ endfunction()
 # Digests
 # ---------------------------------------------------------------------------------------------------------------------
 
-# The include closure of a source (relative to the shader folder): every file reached through `#include "name"`, sorted,
+# The include closure of a source (relative to the shader folder): every file reached through `#include "name"` or <name>, sorted,
 # without the source itself. An include that cannot be found is an error in <err var>, never a quiet digest of less.
 function(st_closure rel args outList outErr)
     set(_err "")
@@ -178,9 +187,9 @@ function(st_closure rel args outList outErr)
             continue()
         endif()
         get_filename_component(_curDir "${_cur}" DIRECTORY)
-        string(REGEX MATCHALL "(^|\n)[ \t]*#[ \t]*include[ \t]*\"[^\"\n]+\"" _includes "${_text}")
+        string(REGEX MATCHALL "(^|\n)[ \t]*#[ \t]*include[ \t]*[\"<][^\">\n]+[\">]" _includes "${_text}")
         foreach (_inc IN LISTS _includes)
-            string(REGEX REPLACE "^.*\"([^\"\n]+)\"$" "\\1" _name "${_inc}")
+            string(REGEX REPLACE "^.*[\"<]([^\">\n]+)[\">]$" "\\1" _name "${_inc}")
             set(_candidates "")
             if (_curDir)
                 list(APPEND _candidates "${_curDir}/${_name}")
@@ -308,7 +317,7 @@ macro(st_load_lock)
             endif()
             continue()
         endif()
-        if (NOT "${_line}" MATCHES "^([A-Za-z0-9_.-]+\\.spv)\t([0-9a-f]+)\t([0-9a-f]+)$")
+        if (NOT "${_line}" MATCHES "^(${ST_OUT_NAME_RE})\t([0-9a-f]+)\t([0-9a-f]+)$")
             st_usage("${ST_LOCK_FILE}: this line is not a row (output, input digest, blob digest, tab separated): '${_line}'")
         endif()
         set(_lo "${CMAKE_MATCH_1}")
@@ -329,13 +338,17 @@ macro(st_load_lock)
     endforeach()
 endmacro()
 
-# Sets HO_PENDING (the pending handoffs' file names), HO_STALE (what they list under Stale-jobs) and HO_MUST (under
-# Must-not-change). A handoff is docs/handoffs/shaders/*.md except TEMPLATE.md; its header is everything above the first
-# `## ` heading, one `Key: value` per line.
+# Sets HO_PENDING (the pending handoffs' file names), HO_STALE (what they list under Stale-jobs), HO_MUST (under
+# Must-not-change) and HO_COVER: the jobs a pending handoff may excuse, which are each handoff's OWN Stale-jobs less its OWN
+# Must-not-change (a wave that lists a job under Stale-jobs is not taken back by another handoff's Must-not-change: the
+# bootstrap handoff lists every job there, beside a wave that is meant to change some). A handoff is
+# docs/handoffs/shaders/*.md except TEMPLATE.md; its header is everything above the first `## ` heading, one `Key: value`
+# per line.
 macro(st_load_handoffs)
     set(HO_PENDING "")
     set(HO_STALE "")
     set(HO_MUST "")
+    set(HO_COVER "")
     file(GLOB _handoffs "${ST_HANDOFF_DIR}/*.md")
     list(SORT _handoffs)
     foreach (_h IN LISTS _handoffs)
@@ -348,6 +361,12 @@ macro(st_load_handoffs)
             list(APPEND HO_PENDING "${_hName}")
             list(APPEND HO_STALE ${_hStale})
             list(APPEND HO_MUST ${_hMust})
+            foreach (_hJob IN LISTS _hStale)
+                list(FIND _hMust "${_hJob}" _hForbidden)
+                if (_hForbidden EQUAL -1)
+                    list(APPEND HO_COVER "${_hJob}")
+                endif()
+            endforeach()
         endif()
     endforeach()
 endmacro()
@@ -359,7 +378,7 @@ function(st_header_tokens header key outTokens outFound)
     if ("${header}" MATCHES "(^|\n)${key}:[ \t]*([^\n]*)")
         set(_found TRUE)
         set(_value "${CMAKE_MATCH_2}")
-        string(REGEX MATCHALL "[A-Za-z0-9_]+\\.spv" _tokens "${_value}")
+        string(REGEX MATCHALL "${ST_OUT_NAME_RE}" _tokens "${_value}")
     endif()
     set(${outTokens} "${_tokens}" PARENT_SCOPE)
     set(${outFound} ${_found} PARENT_SCOPE)
@@ -596,15 +615,10 @@ function(st_cmd_status)
         return()
     endif()
 
-    # What a pending handoff may excuse: the jobs it lists as stale, less any it says must not change.
+    # What a pending handoff may excuse: the jobs it lists as stale, less any IT says must not change (st_load_handoffs).
     set(_excused "")
     if (NOT SHADER_STRICT)
-        foreach (_o IN LISTS HO_STALE)
-            list(FIND HO_MUST "${_o}" _forbidden)
-            if (_forbidden EQUAL -1)
-                list(APPEND _excused "${_o}")
-            endif()
-        endforeach()
+        set(_excused "${HO_COVER}")
     endif()
 
     set(_clean 0)
@@ -619,6 +633,12 @@ function(st_cmd_status)
             if (NOT _isExcused EQUAL -1)
                 set(_class COVERED)
                 set(_note "  (stale; a pending handoff lists it)")
+                # A handoff excuses a stale INPUT. The blob is the owner's PC's to write whatever a handoff lists, so a blob that
+                # is not the lock's is said, not hidden behind the excuse (`build` there rewrites it from the source).
+                list(FIND LOCK_OUTS "${_o}" _lockRow)
+                if (NOT _lockRow EQUAL -1 AND NOT "${LOCK_BLOB_${_o}}" STREQUAL "${J_BLOB_${_o}}")
+                    set(_note "  (stale; a pending handoff lists it; the blob has changed too: only the owner's PC writes a blob)")
+                endif()
             endif()
         endif()
         st_class("${_class}" "${_o}${_note}")
@@ -714,7 +734,7 @@ function(st_cmd_build)
     st_classify()
     set(_only "")
     if (SHADER_ONLY)
-        string(REGEX MATCHALL "[A-Za-z0-9_.-]+\\.spv" _only "${SHADER_ONLY}")
+        string(REGEX MATCHALL "${ST_OUT_NAME_RE}" _only "${SHADER_ONLY}")
     endif()
     set(_targets "")
     foreach (_o IN LISTS ST_OUTS)
@@ -840,15 +860,52 @@ function(st_run_folder dir)
     endforeach()
 endfunction()
 
+# The real path of <path> as far as it exists: symlinks are resolved in the longest part that is there and the rest (a folder the
+# run is about to make) is appended as written. get_filename_component(REALPATH) alone leaves a path whose last folders do not
+# exist yet as it was, links and all, and so would not see that <link to the tree's shaders>/out is inside them.
+function(st_real_path path outVar)
+    get_filename_component(_p "${path}" ABSOLUTE)
+    set(_tail "")
+    while (NOT EXISTS "${_p}")
+        get_filename_component(_name "${_p}" NAME)
+        get_filename_component(_parent "${_p}" DIRECTORY)
+        if ("${_parent}" STREQUAL "${_p}" OR "${_name}" STREQUAL "")
+            break()
+        endif()
+        set(_tail "/${_name}${_tail}")
+        set(_p "${_parent}")
+    endwhile()
+    get_filename_component(_real "${_p}" REALPATH)
+    if (CMAKE_HOST_WIN32)
+        string(TOLOWER "${_real}${_tail}" _result)
+    else()
+        set(_result "${_real}${_tail}")
+    endif()
+    set(${outVar} "${_result}" PARENT_SCOPE)
+endfunction()
+
 function(st_cmd_scratch)
     if (NOT SHADER_OUT)
         st_usage("scratch needs -DSHADER_OUT=<a folder outside the tree's assets/shaders>")
     endif()
     get_filename_component(_out "${SHADER_OUT}" ABSOLUTE)
-    get_filename_component(_shadersAbs "${ST_SHADERS}" ABSOLUTE)
-    string(FIND "${_out}/" "${_shadersAbs}/" _inside)
-    if (_inside EQUAL 0)
-        st_usage("scratch writes outside the tree: ${_out} is inside ${_shadersAbs}")
+    # What is written is <out>/assets/shaders (the blobs and the banner), so that is the folder that must not be the tree's
+    # own assets/shaders, or inside it, or hold it: `--out <the tree's root>` makes the two the same folder, and a compiler
+    # that is not the pin would then write its bytes over the committed blobs. Compared as real paths (a symlink, a `..`, a
+    # link to the tree's assets or to its shaders folder are all the same folder), and without regard to case on Windows.
+    st_real_path("${ST_SHADERS}" _shadersReal)
+    st_real_path("${_out}/assets/shaders" _runShadersReal)
+    st_real_path("${_out}" _outReal)
+    foreach (_probe IN ITEMS "${_runShadersReal}" "${_outReal}")
+        string(FIND "${_probe}/" "${_shadersReal}/" _inside)
+        if (_inside EQUAL 0)
+            st_usage("scratch writes outside the tree: ${_out} leads to ${_shadersReal}, the tree's own assets/shaders, or into it. "
+                     "Give a folder of its own (it gets its own assets/shaders).")
+        endif()
+    endforeach()
+    string(FIND "${_shadersReal}/" "${_runShadersReal}/" _holds)
+    if (_holds EQUAL 0)
+        st_usage("scratch writes outside the tree: ${_out}/assets/shaders is, or holds, the tree's own assets/shaders ${_shadersReal}")
     endif()
     st_collect()
     set(ST_MUST_PIN FALSE)   # any compiler: the bytes are not the pin's and are never compared with it
@@ -856,7 +913,7 @@ function(st_cmd_scratch)
     st_need_compiler()
     set(_only "")
     if (SHADER_ONLY)
-        string(REGEX MATCHALL "[A-Za-z0-9_.-]+\\.spv" _only "${SHADER_ONLY}")
+        string(REGEX MATCHALL "${ST_OUT_NAME_RE}" _only "${SHADER_ONLY}")
     endif()
     st_run_folder("${_out}")
     set(_made 0)
