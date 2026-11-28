@@ -155,7 +155,16 @@ Verified:   Cloud (GCC 13.3, Release, WERROR, lavapipe under Xvfb): every target
             180 of 180 ticks and catches a corrupted checkpoint at tick 180; `test_determinism` (186 checks) holds its pins
             unedited; the eleven suites S28 touched pass under ASan and UBSan (`test_device` and `test_gpupass` report only Mesa's
             112 bytes in 2 indirect allocations, which the unmodified base commit shows too). Not run: a real GPU, a RenderDoc or
-            Nsight capture (the labels' purpose), a phone, MSVC, the games' suites.
+            Nsight capture (the labels' purpose), a phone, MSVC, the games' suites. Review fix pass (5b9267d; what ran after the
+            lines above): `test_gameruntime` holds the readout's GPU line to 56 characters at 25, 123, 99.96 and 999 ms (6 of
+            its checks failed first, with the earlier wording); `test_device` (75) and `test_gpupass` (446, 447 with the
+            variable) pass, and `tools/check.sh device`, which now also runs the device suites with
+            `SUPERSONIC_TEST_DEBUG_LABELS=1` (labels with no validation layers), passes; `tools/check.sh validation` as a whole
+            step passes at that tip (exit 0, its controls held); the four suites touched pass under ASan and UBSan with only
+            Mesa's 112 bytes in 2 indirect allocations in `test_device` and `test_gpupass`. What the validation layers prove
+            about the labels is the layers' loading, no end without its begin, and every timestamp query reset before it is
+            written; that every region nests is `test_gpupass`'s counting. Not run: a real GPU (whether the acquire wait lands
+            in a zone is its to show: `src/renderer/GpuTimer.hpp`).
 
 ### The speed suite: four fixed scenes counted exactly, `speed_bench`, `tools/speed.py` and `tools/check.sh speed`    745c71b    28 November 2026
 Level:      Build (additive: one benchmark target, one Python tool, one check step), Compile (additive: three headers under `tests/`)
@@ -214,6 +223,14 @@ Verified:   Cloud (GCC 13.3, Release, WERROR, lavapipe under Xvfb): `test_speed`
             the re-recorded baseline. `bodies_1k` is a floor SLAB and not the card's ground plane: the plane has no
             friction, a box on it slides for ever and none of 24 bodies fell asleep in 600 frames. Not run: MSVC (the Debug leg skips
             the two heavy scenes with a printed reason), a real GPU, the laptops' baselines, the games' suites.
+            Review fix pass (5834686; what ran after the lines above): `test_speed` is 466 checks in Release and 452 under ASan and
+            UBSan, failing first (the draw-order case, 4 checks) and mutation-checked (every lamp disabled, and a counter that
+            counts nothing, each passed the old suite and each fails the new one); a build of it with clang++ 18 against the same
+            (GCC) engine library holds the same counts file, which the first recording did not; `tools/speed.py selftest` is
+            112 checks without the engine and 117 with, and fifteen mutants of the tool are each caught (the four new ones: a `check` that
+            skips `cubes_10k`, one that skips `characters_300`, one that compares every scene with `lit2d`'s entry, and one that
+            no longer says a file lists a scene it did not run); `tools/check.sh speed` passes at the tip (the engine section re-recorded and
+            reproduced exactly). Not run: the Clang build of the ENGINE, MSVC, a real GPU.
 
 ### Performance counts: `SimCounts` in the context, a `[Sim]` block and a `Dropped draws` row in every `--frames` run, and the run's report as pure functions    38a2595    28 November 2026
 Level:      Behaviour (additive: the stdout of a `--frames` run), Compile (additive: new headers and symbols)

@@ -3617,12 +3617,17 @@ block at the next line that is not indented).
   in the editor's statistics panel, the perf readout's fourth line, and appended before the suffix of the perf log line,
   only when valid), converted with `TicksToMs` (masked to the queue family's valid bits, so a wrapped counter gives the
   small difference). Pass level, not draw level: a driver that reorders or merges passes can book a pass's time against
-  its neighbour. It is not fed to `DynamicResolution`, which would make a picture depend on the GPU's clock.
+  its neighbour. It is not fed to `DynamicResolution`, which would make a picture depend on the GPU's clock. One thing no
+  cloud number can show: the submit waits for the swapchain image at COLOR_ATTACHMENT_OUTPUT and every stamp is bottom of
+  pipe, which the specification orders after it, so the wait should sit in no zone; a driver that treats the stage
+  differently would book it to one (`GpuTimer.hpp`, "THE ACQUIRE WAIT": for a real GPU to show).
 - **Capture labels** (`renderer/DebugLabels.hpp`, opt-in: `GameManifest::debugLabels` or `--debug-labels`, and always on
   where the validation layers are, which want the extension anyway). `VK_EXT_debug_utils` is requested for the instance
   only when asked and only if the loader offers it, because it is the one change here that reaches a shipped phone's
   instance creation; the functions are looked up with `vkGetInstanceProcAddr` and null-checked, and `DebugLabels::Scope` over
-  nothing does nothing. The passes carry names (`Shadow cascade i`, `Shadow point slot s face f`, `Shadow spot slot s`,
+  nothing does nothing. The validation layers report a label end with no begin and do not call a region left open an error
+  (a region may span command buffers), so that every region nests, and in order, is counted by `test_gpupass` through the label
+  functions and not proved by a validated run. The passes carry names (`Shadow cascade i`, `Shadow point slot s face f`, `Shadow spot slot s`,
   `Scene` with `World shapes`, `Bloom and composite`, `Screen overlay`, `ImGui`); the sky, opaque and blended regions inside
   the scene pass need a hook in `RenderSystem::Render` and are left for a second pass, and object names stay with the
   roadmap's F1.
@@ -3635,6 +3640,9 @@ system keyed by toolchain, in an optimised build without a sanitizer; `tools/spe
 the same scenes (written by `speed_bench`), holds `[Counts]` and `[Sim]` exactly, and records milliseconds per machine,
 warning and never failing. Counts are asserted because a count is a property of the engine's work and the same on every
 machine; milliseconds are recorded because a threshold on one is flaky and gets deleted. `tools/check.sh speed` runs it.
+A count is only as machine-independent as the scene it counts: every random draw in `SpeedScenes.hpp` is its own statement,
+because an argument list is evaluated in an order the language leaves open (GCC right to left, Clang left to right) and a
+layout built from two draws in one list differed between them; `test_speed` pins the order.
 
 ---
 
