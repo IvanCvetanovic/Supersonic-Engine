@@ -3548,9 +3548,11 @@ driver moved. The same suite therefore runs on lavapipe and on every laptop, and
 failure on one is a finding about that GPU or a real bug, with the deviation
 printed. Each check also has a way to fail built in: it requires its oracle to
 expect something visible (a light's add, a shadow's darkening, a value above white)
-before it compares, so a blank picture cannot pass. `tools/verify-frames.sh`
-remains the only check that compares pictures, and only two runs of one binary on
-one machine.
+before it compares, so a blank picture cannot pass. Two other checks compare
+pictures, and neither is held against a recorded value from another machine:
+`tools/verify-frames.sh` compares two runs of one binary on one machine, and
+`tools/fixtures.py` below adds recorded md5s, as a same-machine oracle keyed by the
+GPU, the one exception to the rule above.
 
 ### Fixture pictures: the one exception, and the rule it brings
 
@@ -3567,6 +3569,12 @@ declines to claim:
   finds no file, and `check` reports `NOT CHECKED` (exit 77) instead of passing.
 - Every picture is rendered twice and the two must be byte for byte equal before the md5
   is even looked at, and a run in the validation tree must say its layers loaded.
+- The picture is a game's: the tool copies the engine beside a `game.manifest` and runs it
+  as a packaged game, so a capture is the scene at exactly the window's size. The editor's
+  viewport panel is not a picture of the scene (its size follows the editor's layout and
+  `imgui.ini`, and on lavapipe it draws one lit drawable cream and the rest translucent
+  with the editor's grid through them), and a baseline of it would gate the editor's
+  layout as much as the renderer.
 - What it is for is `diff`: the same fixtures rendered by the engine before an edit and by
   the engine after it, on one machine. **The rule: every change that can move a pixel records
   the `tools/fixtures.py diff` of the old and the new build in its commit message** (identical

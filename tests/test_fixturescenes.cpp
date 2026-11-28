@@ -498,7 +498,19 @@ void testEveryFixtureCoversWhatEveryTagNeeds(const std::vector<Entry>& entries) 
 }
 
 void testTheBaselinesAgreeWithTheCatalogue(const std::vector<Entry>& entries) {
-    if (!fs::is_directory(kBaselineDir)) return;
+    // The cloud's baseline is committed, so a checkout with none is a checkout that lost it (the folder deleted, a
+    // rename that left it empty): said, not passed over. Every loop below reads only the files it finds, so with none
+    // the whole guard would be green having compared nothing. (Each file found adds one pass of the checks below, so
+    // this suite's count of checks grows by the same amount for every baseline a laptop records and commits.)
+    const bool haveFolder = fs::is_directory(kBaselineDir);
+    CHECK_MSG(haveFolder, std::string(kBaselineDir) + " is missing: the committed baselines are what this guard reads");
+    if (!haveFolder) return;
+    size_t found = 0;
+    for (const fs::directory_entry& file : fs::directory_iterator(kBaselineDir)) {
+        if (file.path().extension() == ".json") ++found;
+    }
+    CHECK_MSG(found > 0, std::string(kBaselineDir) + " holds no .json baseline: the cloud's is committed with the catalogue");
+
     const auto isHex32 = [](const std::string& text) {
         return text.size() == 32 && text.find_first_not_of("0123456789abcdef") == std::string::npos;
     };

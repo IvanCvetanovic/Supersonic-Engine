@@ -22,6 +22,8 @@ version and driver number it reports, read from the engine's own log lines - and
 only compares against a file with its own key. No file for this device is "not checked"
 (exit 77, what ctest calls Skipped), never a pass: a different Mesa is a new key, and a
 repository holding only the cloud's baselines gates nothing on a laptop until it records.
+A recording is one commit, one build and one validation state, so `record --only` may add to
+an existing file only when all three are the same (see merge_refusal).
 
 WHAT `check` PROVES. Every fixture is rendered twice and the two PNGs must be byte for byte
 equal with the same [Counts] block (repeatability: the only thing that does not pin a
@@ -30,17 +32,25 @@ must also have printed "[Engine] Clean exit with validation active.", the line s
 prints only when the layers loaded: without it a run is "validation clean" in a build whose
 layers are off, because nothing was looking.
 
-THE PICTURE IS THE EDITOR'S VIEWPORT. The engine runs as the editor here (there is no
-game.manifest), so a capture is the viewport panel, whose size follows the editor's layout:
-755x389 at a 1280x720 window, 115x29 at 640x360. The size is recorded beside each md5, so a
-panel change reads "size changed" and not as a render difference. Exit codes: 0 pass,
-1 failure, 2 usage, 77 not checked.
+THE PICTURE IS A GAME'S. The engine is run as a packaged game: the tool copies the binary
+(and the shared libraries beside it, the script plugin among them) into a directory of its
+own with a game.manifest, and runs the copy from the repository root, where the assets
+are. A capture is then the scene's own picture at the window's size: 640x360 is 640x360.
+It used to be the editor's viewport panel, which is a different picture: its size followed
+the editor's layout (and imgui.ini, which the editor reads from the working directory),
+and it had the editor's grid drawn through the scene and a cream drawable over one of its
+objects, none of which a game's picture has (measured on lavapipe: the same scene as a
+game shows opaque objects and every shadow). Every run must say it started as a game
+(GAME_LINE below), or the manifest was not read and the picture is the editor's.
+Exit codes: 0 pass, 1 failure, 2 usage, 77 not checked.
 
 Stdlib only, Python 3.8 or newer, run as `python` or `python3`.
 """
 
 import argparse
+import contextlib
 import hashlib
+import io
 import json
 import os
 import re
@@ -57,6 +67,10 @@ CATALOGUE = os.path.join(ROOT, "tests", "fixtures", "fixtures.json")
 BASELINE_DIR = os.path.join(ROOT, "tests", "fixtures", "baseline")
 
 CLEAN_LINE = "[Engine] Clean exit with validation active."
+# src/core/GameRuntime.cpp logs this when game.manifest was read and says Game: true.
+GAME_LINE = "[GameRuntime] Running as a packaged game"
+GAME_MANIFEST = {"Game": True, "Title": "Supersonic fixtures"}
+SHARED_LIBRARY_SUFFIXES = (".so", ".dll", ".dylib")
 EXIT_NOT_CHECKED = 77
 RUN_TIMEOUT_SECONDS = 600
 
@@ -173,6 +187,29 @@ def find_engine(explicit):
     raise ToolError("no engine binary: build first, or pass --exe")
 
 
+class Engine:
+    """The engine a run launches: a copy of the binary asked for, started as a game.
+
+    A packaged game is what a game's picture is, and what makes the engine one is a game.manifest beside its
+    executable. That file does not belong in the build tree (it would turn every launch of the editor from there into a
+    game), so the binary is copied, with the shared libraries beside it (the script plugin's, found by the engine next
+    to its executable), into a directory of its own under `workdir` and the manifest is written there. The copy is
+    launched from the repository root, which is where it finds the assets; its own folder holds none.
+    """
+
+    def __init__(self, source, workdir, tag):
+        self.source = source
+        directory = tempfile.mkdtemp(prefix="engine-%s-" % tag, dir=workdir)
+        source_directory = os.path.dirname(source)
+        for name in os.listdir(source_directory):
+            path = os.path.join(source_directory, name)
+            if os.path.isfile(path) and (name == os.path.basename(source) or name.lower().endswith(SHARED_LIBRARY_SUFFIXES)):
+                shutil.copy2(path, directory)
+        with open(os.path.join(directory, "game.manifest"), "w", encoding="utf-8") as handle:
+            json.dump(GAME_MANIFEST, handle)
+        self.path = os.path.join(directory, os.path.basename(source))
+
+
 class Run:
     """One engine launch: its exit code, its output, and the PNG it wrote."""
 
@@ -188,16 +225,19 @@ class Run:
             return handle.read()
 
 
-def run_engine(exe, entry, png_path, extra_args=(), scene=None):
-    """Render `entry` once with the capture path every script of this repository uses."""
-    command = [exe, "--hidden", "--frames", str(entry["frames"]), "--fixed-step",
+def run_engine(engine, entry, png_path, extra_args=(), scene=None, cwd=None):
+    """Render `entry` once with the capture path every script of this repository uses, started as a game.
+
+    `cwd` is where the assets are: the repository root, unless a selftest case plants something else there.
+    """
+    command = [engine.path, "--hidden", "--frames", str(entry["frames"]), "--fixed-step",
                "--window", entry["window"], "--scene", scene or entry["scene"],
                "--screenshot", png_path] + list(entry["flags"]) + list(extra_args)
     if os.path.exists(png_path):
         os.remove(png_path)           # a stale file must never pass for this run's
     start = time.time()
     try:
-        done = subprocess.run(command, cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+        done = subprocess.run(command, cwd=cwd or ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                               timeout=RUN_TIMEOUT_SECONDS)
     except subprocess.TimeoutExpired:
         raise ToolError("%s: the engine did not finish in %d s" % (entry["name"], RUN_TIMEOUT_SECONDS))
@@ -206,11 +246,16 @@ def run_engine(exe, entry, png_path, extra_args=(), scene=None):
 
 
 def require_ran(run):
-    """The engine must have exited 0 and written a picture, or the run says so with its log."""
+    """The engine must have exited 0, written a picture, and started as a game, or the run says so with its log."""
     if run.code != 0 or not os.path.isfile(run.png_path) or os.path.getsize(run.png_path) == 0:
         tail = "\n".join(run.log.splitlines()[-25:])
         raise ToolError("%s: the engine failed (exit %d) or wrote no picture.\n%s"
                         % (run.entry["name"], run.code, tail))
+    if GAME_LINE not in run.log:
+        raise ToolError("%s: the engine did not start as a game (its log has no \"%s\"): the game.manifest beside the "
+                        "copy was not read, so this picture would be the editor's viewport, whose size follows the "
+                        "editor's layout and imgui.ini and which carries the editor's own drawing."
+                        % (run.entry["name"], GAME_LINE))
 
 
 def require_validation_line(run):
@@ -535,11 +580,11 @@ def read_baseline(path):
     return data
 
 
-def render_pair(exe, entry, workdir, require_validation, extra_args=()):
+def render_pair(engine, entry, workdir, require_validation, extra_args=()):
     """Render an entry twice; both must run, be validated when asked, and match each other."""
-    first = run_engine(exe, entry, os.path.join(workdir, entry["name"] + ".a.png"), extra_args)
+    first = run_engine(engine, entry, os.path.join(workdir, entry["name"] + ".a.png"), extra_args)
     require_ran(first)
-    second = run_engine(exe, entry, os.path.join(workdir, entry["name"] + ".b.png"), extra_args)
+    second = run_engine(engine, entry, os.path.join(workdir, entry["name"] + ".b.png"), extra_args)
     require_ran(second)
     if require_validation:
         require_validation_line(first)
@@ -559,16 +604,36 @@ def keep_png(png_dir, name, data):
 # record
 # --------------------------------------------------------------------------------------------
 
+def merge_refusal(existing, commit, build, validated):
+    """Why a partial recording may not be merged into `existing` (a parsed baseline file), or None when it may.
+
+    The commit, the build and the validation flag sit at the top of the file, one set for every entry. Merging a
+    recording made at another commit, in another build or without the layers would stamp the entries it did not
+    render with values that are not theirs: a baseline that says "validation: true" about pictures nobody
+    validated. A tree with uncommitted changes names no commit at all.
+    """
+    if commit.endswith("+dirty") or commit == "unknown":
+        return ("this tree is at %s, which names no single commit: one recording is one commit, so commit first, or "
+                "record every entry (omit --only)" % commit)
+    for key, now in (("engineCommit", commit), ("build", build), ("validation", validated)):
+        if existing.get(key) != now:
+            return ("the recorded file has %s %r and this run has %r: one recording is one commit, one build and one "
+                    "validation state, so record every entry (omit --only), or into another --baseline-dir"
+                    % (key, existing.get(key), now))
+    return None
+
+
 def cmd_record(args):
     exe = find_engine(args.exe)
     entries = select(load_catalogue(args.catalogue), args.only)
     workdir = tempfile.mkdtemp(prefix="supersonic-fixtures-")
     try:
+        engine = Engine(exe, workdir, "record")
         device = None
         results = {}
         validated = True
         for entry in entries:
-            first, second = render_pair(exe, entry, workdir, args.require_validation)
+            first, second = render_pair(engine, entry, workdir, args.require_validation)
             this_device = parse_device(first.log)
             if device is None:
                 device = this_device
@@ -585,17 +650,23 @@ def cmd_record(args):
                   % (entry["name"], results[entry["name"]]["md5"], width, height, first.seconds))
         sig = signature(device)
         path = baseline_path(sig, args.baseline_dir)
+        commit, build = engine_commit(), build_description(exe)
         merged = {}
         if args.only and os.path.isfile(path):
-            # A partial recording replaces only what it recorded: the rest stays as it was.
-            merged = read_baseline(path).get("fixtures", {})
+            # A partial recording replaces only what it recorded: the rest stays as it was, and only if it is the same
+            # recording as far as the file can say.
+            existing = read_baseline(path)
+            refusal = merge_refusal(existing, commit, build, validated)
+            if refusal:
+                raise ToolError("%s: not merged: %s" % (os.path.relpath(path, ROOT), refusal))
+            merged = existing.get("fixtures", {})
         merged.update(results)
         catalogue_order = [e["name"] for e in load_catalogue(args.catalogue)]
         ordered = {name: merged[name] for name in catalogue_order if name in merged}
         document = {"format": 1, "signature": sig,
                     "device": {"selected": device["selected"], "vulkan": device["vulkan"],
                                "driver": device["driver"], "offered": device["offered"]},
-                    "engineCommit": engine_commit(), "build": build_description(exe),
+                    "engineCommit": commit, "build": build,
                     "validation": validated, "fixtures": ordered}
         os.makedirs(args.baseline_dir, exist_ok=True)
         text = json.dumps(document, indent=2)
@@ -605,6 +676,9 @@ def cmd_record(args):
         print("\nwrote %s\n  device: %s\n  commit: %s, build %s, validation %s"
               % (os.path.relpath(path, ROOT), sig, document["engineCommit"], document["build"],
                  "active in every run" if validated else "NOT proven (the layers were not loaded)"))
+        if len(ordered) != len(catalogue_order):
+            print("  PARTIAL: %d of the catalogue's %d entries are in this file; `check` says so for the others until "
+                  "every entry is recorded." % (len(ordered), len(catalogue_order)))
         return 0
     finally:
         shutil.rmtree(workdir, ignore_errors=True)
@@ -620,10 +694,11 @@ def cmd_check(args):
     entries = select(catalogue, args.only)
     workdir = tempfile.mkdtemp(prefix="supersonic-fixtures-")
     try:
+        engine = Engine(exe, workdir, "check")
         rendered = {}
         device = None
         for entry in entries:
-            first, second = render_pair(exe, entry, workdir, args.require_validation)
+            first, second = render_pair(engine, entry, workdir, args.require_validation)
             this_device = parse_device(first.log)
             if device is None:
                 device = this_device
@@ -665,8 +740,10 @@ def cmd_check(args):
             if have["md5"] != md5_now:
                 note = ""
                 if have.get("size") and list(have["size"]) != list(size_now):
-                    note = (" The picture's SIZE changed (%s recorded, %dx%d now): the editor's panel layout "
-                            "moved, which moves every fixture at once and is not a render difference."
+                    note = (" The picture's SIZE changed (%s recorded, %dx%d now): a game's picture is the "
+                            "window's size, so the capture path changed (a baseline recorded from the editor's "
+                            "viewport, or a window the catalogue no longer asks for), which moves every fixture "
+                            "at once and is not a render difference: record again."
                             % ("x".join(str(v) for v in have["size"]), size_now[0], size_now[1]))
                 wrong.append("%s: md5 %s, recorded %s.%s" % (name, md5_now, have["md5"], note))
         if not args.only:
@@ -710,7 +787,7 @@ def cmd_diff(args):
         raise ToolError("diff takes --base and --new (two engines) or --base-dir and --new-dir (two "
                         "folders of <name>.png), not both and not neither")
     workdir = tempfile.mkdtemp(prefix="supersonic-fixtures-")
-    differing = 0
+    differing = not_compared = 0
     try:
         if by_directory:
             if not (args.base_dir and args.new_dir):
@@ -719,7 +796,7 @@ def cmd_diff(args):
         else:
             if not (args.base and args.new):
                 raise ToolError("--base and --new go together")
-            sides = (find_engine(args.base), find_engine(args.new))
+            sides = (Engine(find_engine(args.base), workdir, "base"), Engine(find_engine(args.new), workdir, "new"))
         for entry in entries:
             name = entry["name"]
             if by_directory:
@@ -727,7 +804,7 @@ def cmd_diff(args):
                 missing = [p for p in paths if not os.path.isfile(p)]
                 if missing:
                     print("%-24s NOT COMPARED: no %s" % (name, ", ".join(missing)))
-                    differing += 1
+                    not_compared += 1
                     continue
                 pictures = []
                 for p in paths:
@@ -735,9 +812,9 @@ def cmd_diff(args):
                         pictures.append(handle.read())
             else:
                 pictures = []
-                for label, exe, extra in (("base", sides[0], list(args.arg) + list(args.base_arg)),
-                                          ("new", sides[1], list(args.arg) + list(args.new_arg))):
-                    run = run_engine(exe, entry, os.path.join(workdir, "%s.%s.png" % (name, label)), extra)
+                for label, engine, extra in (("base", sides[0], list(args.arg) + list(args.base_arg)),
+                                             ("new", sides[1], list(args.arg) + list(args.new_arg))):
+                    run = run_engine(engine, entry, os.path.join(workdir, "%s.%s.png" % (name, label)), extra)
                     require_ran(run)
                     pictures.append(run.png_bytes())
             result = diff_pictures(pictures[0], pictures[1], region)
@@ -745,11 +822,14 @@ def cmd_diff(args):
                 differing += 1
             print("%-24s %s" % (name, result.describe()))
         total = len(entries)
-        print("\n%d of %d fixtures identical%s" % (total - differing, total,
-                                                   "" if not differing else ", %d differ" % differing))
+        # A picture that was not compared is neither identical nor a difference, and is never a pass: it is said apart
+        # from the ones that differ, and (without --report-only) it fails the run like they do.
+        print("\n%d of %d fixtures identical%s%s" % (total - differing - not_compared, total,
+                                                     "" if not differing else ", %d differ" % differing,
+                                                     "" if not not_compared else ", %d not compared" % not_compared))
         if args.report_only:
             return 0
-        return 0 if differing == 0 else 1
+        return 0 if differing == 0 and not_compared == 0 else 1
     finally:
         shutil.rmtree(workdir, ignore_errors=True)
 
@@ -884,6 +964,11 @@ def selftest_pure(t):
     t.check([_paeth(10, 20, 15), _paeth(0, 0, 0), _paeth(100, 50, 20), _paeth(1, 2, 3), _paeth(40, 40, 10)] ==
             [15, 0, 100, 1, 40],
             "the Paeth predictor gives the values the PNG specification gives for five hand-worked cases")
+    # The two ties the five above do not reach, each worked out from p = a + b - c. (2, 5, 4): p = 3, distances
+    # 1, 2, 1: a and c tie for nearest and the specification gives a. (6, 3, 5): p = 4, distances 2, 1, 1: b and c
+    # tie and it gives b. A decoder that broke either tie the other way would still pass the cases above.
+    t.check([_paeth(2, 5, 4), _paeth(6, 3, 5)] == [2, 3],
+            "the Paeth predictor breaks the a-against-c tie to a and the b-against-c tie to b, as the specification says")
     a = encode_png(width, height, rows, [4])
     t.check(diff_pictures(a, a).identical, "a picture against itself reports identical")
     t.check(diff_pictures(a, encode_png(width, height, rows, [0])).identical,
@@ -897,13 +982,62 @@ def selftest_pure(t):
             "one changed byte is exactly one pixel, at (9,6), by 5 (got %d pixels, %s, delta %d)"
             % (d.pixels, d.bbox, d.max_delta))
     changed[2][4 * 20] ^= 0x40
+    changed[7][4 * 7] = (changed[7][4 * 7] + 1) & 255
     d = diff_pictures(a, encode_png(width, height, changed), (5, 5, 12, 8))
-    t.check(d.pixels == 2 and d.bbox == (9, 2, 20, 6) and d.inside == 1 and d.outside == 1,
-            "two changed pixels give their bounding box, and one is inside the region and one outside "
-            "(got %d, %s, inside %s, outside %s)" % (d.pixels, d.bbox, d.inside, d.outside))
+    t.check(d.pixels == 3 and d.bbox == (7, 2, 20, 7) and d.inside == 2 and d.outside == 1,
+            "three changed pixels give their bounding box, and two are inside the region and one outside, "
+            "which no swap of the two counts survives (got %d, %s, inside %s, outside %s)"
+            % (d.pixels, d.bbox, d.inside, d.outside))
+    # How far a pixel moved is its largest channel, and a pixel that moved in ALPHA ONLY is a moved pixel.
+    two = [bytearray(r) for r in rows]
+    two[4][4 * 3] = (two[4][4 * 3] + 2) & 255
+    two[4][4 * 3 + 1] = (two[4][4 * 3 + 1] + 3) & 255
+    d = diff_pictures(a, encode_png(width, height, two))
+    t.check(d.pixels == 1 and d.max_delta == 3,
+            "a pixel that moved by 2 in one channel and 3 in another moved by 3, not 5 (got %d)" % d.max_delta)
+    alpha = [bytearray(r) for r in rows]
+    alpha[3][4 * 5 + 3] = 200
+    d = diff_pictures(a, encode_png(width, height, alpha))
+    t.check(d.pixels == 1 and d.bbox == (5, 3, 5, 3) and d.max_delta == 55,
+            "a pixel that differs only in alpha is a differing pixel (got %d pixels, delta %d)" % (d.pixels, d.max_delta))
     other = encode_png(width + 1, height, _synthetic_picture(width + 1, height, 7))
     d = diff_pictures(a, other)
     t.check(d.size_differs and not d.identical, "pictures of different sizes are a difference, not an error")
+
+    # `diff` over two folders of pictures, through main(): the identical, the moved and the one missing from a side.
+    # A picture that was not compared is neither identical nor a difference, and the summary says which it is.
+    folders = tempfile.mkdtemp(prefix="supersonic-fixtures-selftest-")
+    try:
+        left, right, complete = (os.path.join(folders, n) for n in ("left", "right", "complete"))
+        for folder in (left, right, complete):
+            os.makedirs(folder)
+        catalogue = os.path.join(folders, "catalogue.json")
+        with open(catalogue, "w", encoding="utf-8") as handle:
+            json.dump({"format": 1, "fixtures": [{"name": n, "scene": n + ".scene", "frames": 1, "window": "23x11"}
+                                                 for n in ("same", "moved", "lost")]}, handle)
+        one = [bytearray(r) for r in rows]
+        one[6][4 * 9 + 2] = (one[6][4 * 9 + 2] + 5) & 255
+        for folder, files in ((left, {"same": a, "moved": a, "lost": a}),
+                              (right, {"same": encode_png(width, height, rows, [0]), "moved": encode_png(width, height, one)}),
+                              (complete, {"same": a, "moved": a, "lost": a})):
+            for name, data in files.items():
+                with open(os.path.join(folder, name + ".png"), "wb") as handle:
+                    handle.write(data)
+        code, out = _run_main(["--catalogue", catalogue, "diff", "--base-dir", left, "--new-dir", right])
+        t.check(code == 1 and "lost" in out and "NOT COMPARED" in out and "1 of 3 fixtures identical, 1 differ, 1 not compared" in out,
+                "diff of two folders with one picture identical, one moved and one missing says '1 of 3 fixtures "
+                "identical, 1 differ, 1 not compared' and exits 1 (exit %d: %s)" % (code, out.strip().splitlines()[-1:]))
+        code, out = _run_main(["--catalogue", catalogue, "diff", "--base-dir", left, "--new-dir", right, "--report-only"])
+        t.check(code == 0 and "1 differ, 1 not compared" in out, "the same diff with --report-only exits 0 and reports the same")
+        code, out = _run_main(["--catalogue", catalogue, "diff", "--base-dir", left, "--new-dir", complete])
+        t.check(code == 0 and "3 of 3 fixtures identical" in out and "differ" not in out and "not compared" not in out,
+                "diff of a folder with itself reports '3 of 3 fixtures identical' and exits 0 (the positive control; exit %d)" % code)
+        code, out = _run_main(["--catalogue", catalogue, "diff", "--base-dir", left, "--new-dir", right, "--only", "moved",
+                               "--region", "5,5,12,8"])
+        t.check(code == 1 and "1 inside the expected region, 0 outside it" in out,
+                "--region on a diff of folders puts the one moved pixel (9,6) inside the box (exit %d)" % code)
+    finally:
+        shutil.rmtree(folders, ignore_errors=True)
 
     # Repeatability and the validation requirement, fed what they must refuse.
     workdir = tempfile.mkdtemp(prefix="supersonic-fixtures-selftest-")
@@ -928,8 +1062,33 @@ def selftest_pure(t):
                 "a log with the clean-exit line passes --require-validation (the positive control)")
         t.raises(lambda: require_validation_line(Run(entry, 0, "[Counts] ...\nall fine\n", p1, 0.0)),
                  "validation layers were not loaded", "a log WITHOUT the clean-exit line fails --require-validation")
+        # A capture is a game's picture only if the engine said it started as a game; one that fell back to the editor
+        # (the manifest unread) would be a picture that follows the editor's layout, and is refused.
+        game = GAME_LINE + ": Supersonic fixtures (assets/scenes/MainScene.scene).\n"
+        t.check(not _raises(lambda: require_ran(Run(entry, 0, game, p1, 0.0))),
+                "a run that exited 0, wrote a picture and said it started as a game is accepted (the positive control)")
+        t.raises(lambda: require_ran(Run(entry, 0, "[SupersonicApp] Initializing Engine Subsystems...\n", p1, 0.0)),
+                 "did not start as a game", "a run whose log has no game line (it started as the editor) is refused")
+        t.raises(lambda: require_ran(Run(entry, 1, game, p1, 0.0)), "the engine failed",
+                 "a run that exited non-zero is refused whatever else its log says")
+        t.raises(lambda: require_ran(Run(entry, 0, game, os.path.join(workdir, "no-such.png"), 0.0)), "wrote no picture",
+                 "a run that wrote no picture is refused")
     finally:
         shutil.rmtree(workdir, ignore_errors=True)
+
+    # A partial recording may join an existing file only when it is the same recording as far as the file can say.
+    recorded = {"engineCommit": "abc123def456", "build": "Release", "validation": True}
+    t.check(merge_refusal(recorded, "abc123def456", "Release", True) is None,
+            "a partial recording at the same commit, build and validation state may be merged (the positive control)")
+    for what, arguments in (("another commit", ("fff000fff000", "Release", True)), ("another build", ("abc123def456", "Debug", True)),
+                            ("a run without the layers", ("abc123def456", "Release", False)),
+                            ("a tree with uncommitted changes", ("abc123def456+dirty", "Release", True)),
+                            ("a tree that names no commit", ("unknown", "Release", True))):
+        refusal = merge_refusal(recorded, *arguments)
+        t.check(refusal is not None and "one recording is one commit" in refusal,
+                "a partial recording from %s is not merged into the file (%s)" % (what, (refusal or "MERGED")[:70]))
+    t.check(merge_refusal(dict(recorded, engineCommit="abc123def456+dirty"), "abc123def456+dirty", "Release", True) is not None,
+            "two recordings that both say '+dirty' are not the same commit and are not merged")
 
     t.check(signature_key("llvmpipe (LLVM 20.1.2, 256 bits) | Vulkan 1.4.318 | driver 104865800") ==
             "llvmpipe-llvm-20-1-2-256-bits-vulkan-1-4-318-driver-104865800",
@@ -951,15 +1110,33 @@ def _raises(function):
     return False
 
 
+def _run_main(argv):
+    """main() called in this process: (its exit code, everything it printed).
+
+    Without the status file of the relaunch this selftest may be running in: a nested call would write its own exit
+    code into it, and only the outermost run's last word is the answer.
+    """
+    status = os.environ.pop("SUPERSONIC_FIXTURES_STATUS", None)
+    out, err = io.StringIO(), io.StringIO()
+    try:
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = main(argv)
+    finally:
+        if status is not None:
+            os.environ["SUPERSONIC_FIXTURES_STATUS"] = status
+    return code, out.getvalue() + err.getvalue()
+
+
 def selftest_engine(t, exe, require_validation):
     print("\nThe engine, %s:" % exe)
     entries = load_catalogue(CATALOGUE)
     workdir = tempfile.mkdtemp(prefix="supersonic-fixtures-selftest-")
     try:
+        engine = Engine(exe, workdir, "selftest")
         subject = next(e for e in entries if not e["reference"])
 
         # A real picture, one byte changed in a copy: the diff must find exactly that pixel.
-        run = run_engine(exe, subject, os.path.join(workdir, "subject.png"))
+        run = run_engine(engine, subject, os.path.join(workdir, "subject.png"))
         require_ran(run)
         original = run.png_bytes()
         width, height, rows = decode_png(original)
@@ -973,13 +1150,70 @@ def selftest_engine(t, exe, require_validation):
         t.check(diff_pictures(original, encode_png(width, height, rows)).identical,
                 "%s: its picture re-encoded by this tool still reports identical to itself" % subject["name"])
 
+        # A game's picture is the window's size. The editor's viewport panel never was (755x389 in a 1280x720 window).
+        wanted = tuple(int(v) for v in subject["window"].split("x"))
+        t.check((width, height) == wanted,
+                "%s: the picture is the window's size, %dx%d (got %dx%d)" % (subject["name"], wanted[0], wanted[1], width, height))
+
         # The same fixture in a deliberately different window.
         other = dict(subject, window="1180x700")
-        run2 = run_engine(exe, other, os.path.join(workdir, "other.png"))
+        run2 = run_engine(engine, other, os.path.join(workdir, "other.png"))
         require_ran(run2)
         d = diff_pictures(original, run2.png_bytes())
         t.check(not d.identical, "%s: rendered in a deliberately different window (1180x700) it differs: %s"
                 % (subject["name"], d.describe()))
+
+        # The layout of somebody's editor must not move a baseline. The editor reads imgui.ini from the working directory
+        # (and writes it back), which is where this tool runs the engine, so one panel dragged at a desk changes the
+        # editor's viewport, its size and every md5. A game never reads one. The control first: in a project folder with
+        # a skewed imgui.ini the EDITOR's picture is not the one it draws without it; then the capture, in that folder, is
+        # the capture made without it, and leaves the file as it found it. The folder holds links to the assets, so the
+        # developer's own imgui.ini, in the repository root, is never touched. POSIX only (symbolic links).
+        if os.name == "posix":
+            project = os.path.join(workdir, "project")
+            os.makedirs(project)
+            for name in ("assets", "tests"):
+                os.symlink(os.path.join(ROOT, name), os.path.join(project, name))
+
+            def editor_picture(name):
+                png = os.path.join(workdir, name)
+                done = subprocess.run([exe, "--hidden", "--frames", str(subject["frames"]), "--fixed-step", "--window",
+                                       "1280x720", "--scene", subject["scene"], "--screenshot", png], cwd=project,
+                                      stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=RUN_TIMEOUT_SECONDS)
+                if done.returncode != 0 or not os.path.isfile(png):
+                    raise ToolError("the editor control run failed (exit %d)" % done.returncode)
+                with open(png, "rb") as handle:
+                    return handle.read()
+
+            clean_editor = editor_picture("editor.clean.png")
+            ini = os.path.join(project, "imgui.ini")
+            skewed_text, changes = (None, 0)
+            if os.path.isfile(ini):
+                with open(ini, "r", encoding="utf-8") as handle:
+                    skewed_text, changes = re.subn(r"(DockNode\s+ID=\S+ Parent=\S+ SizeRef=)(\d+)",
+                                                   lambda m: m.group(1) + str(int(m.group(2)) * 2), handle.read(), count=1)
+            if not changes:
+                t.check(False, "the editor wrote an imgui.ini with a dock split to skew (it wrote %s)"
+                        % ("none" if skewed_text is None else "one without a DockNode SizeRef"))
+            else:
+                with open(ini, "w", encoding="utf-8", newline="\n") as handle:
+                    handle.write(skewed_text)
+                with open(ini, "rb") as handle:
+                    planted = handle.read()
+                t.check(editor_picture("editor.skewed.png") != clean_editor,
+                        "the control: in a folder with a skewed imgui.ini the EDITOR's picture of %s is not the one it "
+                        "draws without it" % subject["name"])
+                with open(ini, "wb") as handle:
+                    handle.write(planted)
+                run4 = run_engine(engine, subject, os.path.join(workdir, "skewed.png"), cwd=project)
+                require_ran(run4)
+                with open(ini, "rb") as handle:
+                    after_run = handle.read()
+                t.check(run4.png_bytes() == original,
+                        "%s: captured in that folder, the picture is the one captured with no imgui.ini at all" % subject["name"])
+                t.check(after_run == planted, "the capture left that imgui.ini as it found it")
+        else:
+            print("  skip  the imgui.ini control (needs symbolic links, which this platform's tool does not make)")
 
         # Every fixture's feature flipped must change its picture: a fixture that does not is a gate that
         # passes while the feature is broken. Each flip is its own render.
@@ -987,11 +1221,11 @@ def selftest_engine(t, exe, require_validation):
         for entry in entries:
             if not entry["flips"]:
                 continue
-            normal = run_engine(exe, entry, os.path.join(workdir, entry["name"] + ".on.png"))
+            normal = run_engine(engine, entry, os.path.join(workdir, entry["name"] + ".on.png"))
             require_ran(normal)
             for index, edits in enumerate(entry["flips"]):
                 path = flipped_scene(entry, index, workdir)
-                changed = run_engine(exe, entry, os.path.join(workdir, "%s.flip%d.png" % (entry["name"], index)),
+                changed = run_engine(engine, entry, os.path.join(workdir, "%s.flip%d.png" % (entry["name"], index)),
                                      scene=path)
                 require_ran(changed)
                 d = diff_pictures(normal.png_bytes(), changed.png_bytes())
@@ -1030,8 +1264,11 @@ def selftest_engine(t, exe, require_validation):
             with open(path, "w", encoding="utf-8") as handle:
                 json.dump(document, handle)
             code, out = tool("check", *common)
-            t.check(code == 1 and subject["name"] in out and "md5" in out,
-                    "a baseline with one md5 altered makes check fail, naming %s (exit %d)" % (subject["name"], code))
+            # Text only the verdict prints: the 'repeatable <name>' line before it names every fixture and the footer
+            # says "md5", so a bare `name in out and "md5" in out` is true of any failure at all.
+            t.check(code == 1 and "FAILED against" in out and ("%s: md5 " % subject["name"]) in out,
+                    "a baseline with one md5 altered makes check fail, and its verdict line names %s (exit %d)"
+                    % (subject["name"], code))
             # The same failing verdict, from a process with no DISPLAY, which relaunches itself under xvfb-run, with an
             # xvfb-run that always exits 5 as the real one does when its cleanup races the X server: the tool's own
             # answer, not xvfb-run's, must come back.
@@ -1051,25 +1288,80 @@ def selftest_engine(t, exe, require_validation):
                 t.check(done.returncode == 1 and subject["name"] in text and "xvfb-run exited 5" in text,
                         "the same failing check relaunched under an xvfb-run that exits 5 still exits 1 and names %s "
                         "(exit %d)" % (subject["name"], done.returncode))
+            # A partial recording merged into a baseline made at another commit would stamp the old entries with this
+            # run's commit, build and validation flag: refused, and the file left as it was.
+            document["fixtures"][subject["name"]]["md5"] = digest
+            document["engineCommit"] = "0123456789ab"
+            with open(path, "w", encoding="utf-8") as handle:
+                json.dump(document, handle)
+            with open(path, "rb") as handle:
+                before = handle.read()
+            code, out = tool("record", *common)
+            with open(path, "rb") as handle:
+                after = handle.read()
+            t.check(code == 1 and "one recording is one commit" in out and before == after,
+                    "record --only into a baseline made at another commit is refused and leaves the file as it was "
+                    "(exit %d, file %s)" % (code, "unchanged" if before == after else "REWRITTEN"))
         else:
             t.check(False, "record wrote exactly one baseline file (found %d)" % len(files))
 
         # --require-validation against an engine whose log lacks the line: a wrapper that runs the real
-        # engine and takes the line out of what it prints. POSIX only (it is a script with a shebang).
+        # engine and takes the line out of what it prints. POSIX only (it is a script with a shebang). The tool copies
+        # the wrapper into a directory with a manifest of its own and the wrapper runs `engine`, the selftest's own copy,
+        # which has one too, so the run still starts as a game and only the clean-exit line is missing.
         if os.name == "posix":
             wrapper = os.path.join(workdir, "engine-without-the-line")
             with open(wrapper, "w", encoding="utf-8") as handle:
                 handle.write("#!%s\nimport subprocess, sys\n"
                              "done = subprocess.run([%r] + sys.argv[1:], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)\n"
                              "sys.stdout.write(done.stdout.decode('utf-8', 'replace').replace(%r, ''))\n"
-                             "sys.exit(done.returncode)\n" % (sys.executable, exe, CLEAN_LINE))
+                             "sys.exit(done.returncode)\n" % (sys.executable, engine.path, CLEAN_LINE))
             os.chmod(wrapper, 0o755)
             code, out = tool("check", "--exe", wrapper, "--only", subject["name"], "--baseline-dir", scratch,
                              "--require-validation")
             t.check(code == 1 and "validation layers were not loaded" in out,
                     "check --require-validation against an engine whose log lacks the clean-exit line fails (exit %d)" % code)
+        # `diff` between two engines, the acceptance check of every picture-neutral shader change, end to end. A build
+        # against itself must be identical (--arg goes to both sides, so it is identical too); one side given
+        # --compact-scene (a different shader path: no lit surface and no sky) must differ, whichever side it is. A diff
+        # that compared the base with itself, or dropped the per-side arguments, would report "identical" for every change.
+        lit = next(e for e in entries if "spot-shadow" in e["covers"])
+        diff_args = ["diff", "--base", exe, "--new", exe, "--only", lit["name"]]
+        code, out = tool(*diff_args)
+        t.check(code == 0 and "1 of 1 fixtures identical" in out,
+                "diff of the engine against itself on %s is identical and exits 0 (exit %d)" % (lit["name"], code))
+        code, out = tool(*(diff_args + ["--arg=--compact-scene"]))
+        t.check(code == 0 and "1 of 1 fixtures identical" in out,
+                "diff with --compact-scene given to BOTH sides is identical (exit %d)" % code)
+        # Two DIFFERENT engines, which the three cases above are not (they give both sides one binary, so a diff that
+        # compared the base with itself would pass them): a wrapper that runs the same engine with --compact-scene added.
+        # POSIX only, like the wrapper above.
+        if os.name == "posix":
+            compact = os.path.join(workdir, "engine-compact-scene")
+            with open(compact, "w", encoding="utf-8") as handle:
+                handle.write("#!%s\nimport subprocess, sys\n"
+                             "sys.exit(subprocess.run([%r] + sys.argv[1:] + ['--compact-scene']).returncode)\n"
+                             % (sys.executable, engine.path))
+            os.chmod(compact, 0o755)
+            for what, base, new, expect_code, expect_text in (
+                    ("a different NEW engine", exe, compact, 1, "1 differ"),
+                    ("a different BASE engine", compact, exe, 1, "1 differ"),
+                    ("the same wrapper on both sides", compact, compact, 0, "1 of 1 fixtures identical")):
+                code, out = tool("diff", "--base", base, "--new", new, "--only", lit["name"])
+                t.check(code == expect_code and expect_text in out,
+                        "diff against %s on %s says '%s' and exits %d (exit %d)" % (what, lit["name"], expect_text, expect_code, code))
+        code, out = tool(*(diff_args + ["--arg=--no-such-flag"]))
+        t.check(code == 1 and "the engine failed" in out,
+                "diff --arg reaches the engine runs: an argument the engine refuses fails the diff (exit %d)" % code)
+        code, out = tool(*(diff_args + ["--new-arg=--compact-scene"]))
+        t.check(code == 1 and "pixels differ" in out and "1 differ" in out,
+                "diff with --compact-scene on the NEW side only differs on %s and exits 1 (exit %d)" % (lit["name"], code))
+        code, out = tool(*(diff_args + ["--base-arg=--compact-scene"]))
+        t.check(code == 1 and "pixels differ" in out and "1 differ" in out,
+                "diff with --compact-scene on the BASE side only differs on %s and exits 1 (exit %d)" % (lit["name"], code))
+
         if require_validation:
-            run3 = run_engine(exe, subject, os.path.join(workdir, "v.png"))
+            run3 = run_engine(engine, subject, os.path.join(workdir, "v.png"))
             require_ran(run3)
             t.check(CLEAN_LINE in run3.log, "this engine really printed the clean-exit line (the layers loaded)")
     finally:
@@ -1094,7 +1386,7 @@ def main(argv=None):
 
     def engine_options(p, baseline=True):
         p.add_argument("--exe", help="the engine binary (default: build/SupersonicEngine and its neighbours)")
-        p.add_argument("--only", help="comma-separated fixture names, instead of every entry")
+        p.add_argument("--only", help="comma-separated fixture names, instead of every entry (record: merges into an existing baseline only at the same commit, build and validation state)")
         p.add_argument("--png-dir", help="keep each rendered picture here as <name>.png (for the eyes, and "
                                          "for diffing two machines' folders)")
         p.add_argument("--require-validation", action="store_true",

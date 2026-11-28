@@ -16,9 +16,15 @@
 //      environment it is that constant. Two exact endpoints bracketing the part
 //      that has no oracle.
 //
-// The fourth piece - the shader combining them - is checked by a rendered
-// image, against a baseline where a constant environment must reproduce the
-// analytic hemisphere it replaces.
+// The fourth piece - the shader combining them - has no oracle here, and the
+// comparison this header used to promise (a rendered image in which a constant
+// environment reproduces the analytic hemisphere it replaces) has not been
+// written. What exists is tools/fixtures.py's `ibl_flat`: a picture lit by a
+// constant warm environment (tests/fixtures/env_flat.hdr), recorded as an md5
+// and shown to change when the environment is taken away. That is a detector
+// of change and something for the eyes; it compares nothing with the
+// hemisphere. The equivalence check is open work (a device test, with a
+// tolerance, beside test_gpupass's).
 
 #include "core/EnvironmentMap.hpp"
 #include "TestHarness.hpp"

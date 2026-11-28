@@ -169,7 +169,8 @@ set_tests_properties(test_gpupass PROPERTIES
 # (a spot light that casts, a lone sun that does not, a flat environment file that exists, a probe with an object inside and
 # one outside, a cut-out whose texture has texels on both sides of the cutoff, a skinned Animator, a 2D light that reaches a
 # lit sprite, a DisplayEncoded scene) and loses the claim when the feature is taken out of it; AllPasses and MainScene
-# satisfy none of the tags (the gap the fixtures close); the committed baselines name exactly the catalogue's entries.
+# satisfy none of the tags (the gap the fixtures close); at least one baseline is committed and the committed baselines name
+# exactly the catalogue's entries.
 # The pictures themselves are tools/fixtures.py's and need a device. WORKING_DIRECTORY: the scenes, the .hdr, the glTF and
 # the texture resolve against the repository root.
 add_engine_test(test_fixturescenes)

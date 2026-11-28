@@ -46,13 +46,16 @@
 # fixtures is tools/fixtures.py check over the validation tree: the nine scenes of tests/fixtures/ that exercise what
 # AllPasses and MainScene do not (an environment, a probe, a spot, a lone non-casting sun, a cut-out, a skinned caster, two
 # Light2D scenes, the DisplayEncoded sprite shape the live games render) plus those two, each rendered TWICE (the pictures
-# must be byte for byte equal, with equal [Counts]) and then compared with the md5 recorded for this GPU. A baseline is keyed by
+# must be byte for byte equal, with equal [Counts]) and then compared with the md5 recorded for this GPU. The engine runs as a
+# packaged game (the tool copies it beside a game.manifest), so a picture is the scene at the window's size and does not depend
+# on the editor's layout or imgui.ini. A baseline is keyed by
 # the selected GPU's name and the Vulkan version and driver number it reports, so a different Mesa or another machine finds none
 # and the step says `fixtures: NOT CHECKED` and exits 0 (a skip, printed, never a pass: record one with `python3
 # tools/fixtures.py record --require-validation`). It runs in the validation tree and requires the engine's clean-exit-with-
 # validation line from every launch, because `validation clean` from a tree whose layers are off means nothing was looking. Its
 # own controls (tools/fixtures.py selftest: a difference of one byte is found, a flipped feature changes each picture, a missing
-# or altered baseline and a log without the line fail) run first. Not in the default set: it launches the engine about fifty
+# or altered baseline and a log without the line fail, a diff of two different engines differs and of one engine does not,
+# a skewed imgui.ini does not move a picture) run first. Not in the default set: it launches the engine about fifty
 # times. Measured on the cloud box (lavapipe under Xvfb, JOBS=2, layers on, the tree already built): 2 minutes 35 seconds for the
 # selftest and the check together on a quiet box and 4 minutes 3 seconds with another agent compiling beside it, MainScene's
 # 120 frames the slowest picture (about 8 seconds a run quiet, about 25 busy).

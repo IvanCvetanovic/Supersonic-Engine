@@ -66,27 +66,6 @@
       "HasRenderable": true
     },
     {
-      "Tag": "Decoy",
-      "Transform": {"Position": [5.2, 0.3, -3.5], "Rotation": [0, 0, 0], "Scale": [0.6, 0.6, 0.6]},
-      "Mesh": {"Primitive": "Cube", "Path": ""},
-      "Material": {
-        "Albedo": [0.3, 0.3, 0.32, 1],
-        "AlbedoTexture": "",
-        "NormalTexture": "",
-        "OrmTexture": "",
-        "OcclusionStrength": 1,
-        "Roughness": 0.7,
-        "Metallic": 0.0,
-        "AO": 1,
-        "Emissive": [0, 0, 0],
-        "EmissiveStrength": 0,
-        "Transparent": false,
-        "AlphaCutoff": 0
-      },
-      "Renderable": {"Visible": true, "CastsShadow": true},
-      "HasRenderable": true
-    },
-    {
       "Tag": "Screen",
       "Transform": {"Position": [0, 1.6, 0], "Rotation": [0, 0, 0], "Scale": [3.2, 3.2, 1]},
       "Mesh": {"Primitive": "Quad", "Path": ""},

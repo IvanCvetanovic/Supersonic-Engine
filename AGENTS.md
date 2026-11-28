@@ -11,6 +11,9 @@ Exact commands for building, testing and running **Supersonic Engine**.
 - **CMake**: 3.20+.
 - **A JDK** (optional; 9 or newer for `javac --release`, measured on 17 only): only for
   `test_reporttext`, which is Skipped without one (see Test below).
+- **Python** (optional; 3.8 or newer, standard library only, run as `python` or `python3`): only for
+  `tools/fixtures.py` and `tools/check.sh fixtures`, which print `NOT CHECKED - no python3` without it (a skip,
+  never a pass). Nothing else in the build or the suites needs it.
 - **Graphics**: a Vulkan-capable driver.
 - **Vulkan SDK**: strongly recommended, and effectively required for development.
   Without it you get no validation layers and no shader compiler — see below.
@@ -435,7 +438,8 @@ and no 2D light, so a picture gate over them says nothing about the shader paths
 `scene_ubo.glsl` touches. `tests/fixtures/` holds nine small scenes that do (`tests/fixtures/fixtures.json` lists
 each with what it covers and how to see the feature change the picture), and `tools/fixtures.py` renders them and the
 two reference scenes with the capture path every script here uses (`--hidden --fixed-step --frames N --window WxH
---scene S --screenshot P`):
+--scene S --screenshot P`), **as a packaged game**: it copies the engine beside a `game.manifest` and runs the copy from
+the repository root (the fixtures at 640x360, the two references at 1280x720):
 
 ```bash
 python3 tools/fixtures.py list
@@ -462,11 +466,18 @@ python3 tools/fixtures.py selftest --exe build-check/validation/SupersonicEngine
   before against the build after, must report 0.
 - **`selftest`** is the tool's own control, because a gate that cannot fail is the failure this repository has shipped
   before: a byte flipped in a copy of a rendered picture is exactly one pixel, a different window is a difference, every
-  fixture's declared feature flip changes its picture, a missing baseline exits 77, an altered md5 fails naming the
-  fixture, and a log without the clean-exit line fails `--require-validation`.
-- The picture is the editor's viewport panel, whose size follows the editor's layout (755x389 at a 1280x720 window,
-  115x29 at 640x360), so every window here is 1280x720; the size is recorded beside each md5, and a panel change reads
-  as a size change rather than as a render difference.
+  fixture's declared feature flip changes its picture, a missing baseline exits 77, an altered md5 fails and its verdict
+  line names the fixture, a log without the clean-exit line fails `--require-validation`, and `diff` of an engine against
+  itself is identical while `--compact-scene` on either side alone is not (so a diff that compared the base with itself,
+  or dropped a per-side argument, is caught).
+- **The picture is a game's, not the editor's viewport.** The viewport panel's size follows the editor's layout and
+  `imgui.ini` (read from the working directory, where this tool runs the engine), so one dragged panel moved every md5; and
+  on lavapipe it draws one lit drawable cream and the rest translucent, with the editor's grid showing through them, which a
+  game's picture of the same scene does not. A capture is therefore the scene at exactly the window's size (the size is
+  recorded beside each md5), every run must say `[GameRuntime] Running as a packaged game` or the tool refuses it, and the
+  `selftest` plants a skewed `imgui.ini` in a scratch project folder and requires the capture to be the same picture.
+- `record --only` adds to an existing baseline only at the same commit, build and validation state (the file carries one
+  of each, for every entry); otherwise it is refused: commit first, or record every entry.
 
 `tests/test_fixturescenes.cpp` is the CPU half and runs in every `ctest`: it holds each fixture to what its `covers`
 tags claim. The step is in `all` and not in the default set: it launches the engine about fifty times, and measured on lavapipe (layers on, two jobs, the tree built) the selftest and the check together take about two and a half minutes on a quiet box and four with another build running beside it.
