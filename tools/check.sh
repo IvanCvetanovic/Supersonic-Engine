@@ -30,7 +30,9 @@
 #   tools/check.sh validation     the same suites and a rendered scene with the validation layers ON and
 #                                 PROVEN loaded (and synchronization validation proven on), the physics debug view
 #                                 (--debug-draw all on MainScene, a control that its picture differs from the run without
-#                                 the flag, and the 30 Hz zero-tick scene) and controls that must fail
+#                                 the flag, and the 30 Hz zero-tick scene), the present mode (a mid-run switch, S9: exactly one
+#                                 more swapchain rebuild than the run without it, every capture it owes still written, plain and
+#                                 with synchronization validation) and the frame limiter's span, and controls that must fail
 #   tools/check.sh fixtures       the fixture scenes (tests/fixtures/) rendered twice each, in the validation tree
 #                                 with the layers PROVEN loaded, against this device's recorded md5s
 #                                 (tools/fixtures.py): no baseline for the device is NOT CHECKED, never a pass
@@ -806,6 +808,66 @@ check_validation() {
         return 1
     fi
     echo "     contact lines on ${smoke_with} of ${smoke_of} frames"
+
+    # The present mode (S9), under the layers, plain and with synchronization validation. A swapchain rebuilt for a new present mode
+    # is device work the layers must watch: the old one is destroyed with the device idle and the new one built with its images
+    # and semaphores. THE CONTROL is the same run with no switch: its count of `Swapchain recreated` lines is what the run does by
+    # itself (a resize, an out-of-date acquire), so the switch is held to exactly ONE more than that, not to a number written down.
+    # With --screenshot-every 5 the run still has to write every file it owes (the switch frame is chosen to avoid the captures),
+    # so a rebuild that dropped a capture, or a switch that never happened, fails here and not in a person's eyes.
+    local pm_dir pm_setting pm_suffix pm_pair pm_out pm_control pm_base pm_n pm_files
+    pm_dir=$(mktemp -d "${TMPDIR:-/tmp}/supersonic-present.XXXXXX")
+    echo "-- the engine with --present a,b under the layers: one more swapchain rebuild than the run without the switch"
+    pm_control=$(${runner[@]+"${runner[@]}"} "$tree/SupersonicEngine" --hidden --frames 60 --fixed-step --window 640x360 \
+        --present auto --screenshot "$pm_dir/control.png" --screenshot-every 5 2>&1) \
+        || { echo "$pm_control" | tail -30; fail_msg tools/check.sh "validation: the --present control run exited non-zero"; rm -rf "$pm_dir"; return 1; }
+    pm_base=$(grep -c "Swapchain recreated" <<< "$pm_control" || true)
+    for pm_setting in "" VK_LAYER_VALIDATE_SYNC=1; do
+        pm_suffix="${pm_setting:+sync}"; pm_suffix="${pm_suffix:-plain}"
+        for pm_pair in auto,vsync vsync,uncapped uncapped,adaptive adaptive,auto; do
+            pm_out=$(env ${pm_setting:+"$pm_setting"} ${runner[@]+"${runner[@]}"} "$tree/SupersonicEngine" \
+                --hidden --frames 60 --fixed-step --window 640x360 --present "$pm_pair" \
+                --screenshot "$pm_dir/${pm_suffix}_${pm_pair/,/_}.png" --screenshot-every 5 2>&1) \
+                || { echo "$pm_out" | tail -30; fail_msg tools/check.sh "validation: --present $pm_pair ${pm_setting:+with $pm_setting }exited non-zero"; rm -rf "$pm_dir"; return 1; }
+            if ! grep -qF "[Engine] Clean exit with validation active." <<< "$pm_out"; then
+                echo "$pm_out" | tail -20
+                fail_msg tools/check.sh "validation: --present $pm_pair did not print the clean-exit line (layers off, or a validation error)"
+                rm -rf "$pm_dir"; return 1
+            fi
+            pm_n=$(grep -c "Swapchain recreated" <<< "$pm_out" || true)
+            if [ "$pm_n" -ne $((pm_base + 1)) ]; then
+                echo "$pm_out" | grep -E "Swapchain recreated|--present|Present modes" || true
+                fail_msg tools/check.sh "validation: --present $pm_pair made $((pm_n - pm_base)) extra swapchain rebuild(s), wanted exactly 1 (a switch that did not happen, or one that rebuilt twice)"
+                rm -rf "$pm_dir"; return 1
+            fi
+            pm_files=$(ls "$pm_dir/${pm_suffix}_${pm_pair/,/_}"*.png 2>/dev/null | wc -l | tr -d ' ')
+            if [ "$pm_files" -ne 13 ]; then
+                fail_msg tools/check.sh "validation: --present $pm_pair ${pm_setting:+with $pm_setting }wrote ${pm_files} of the 13 captures it owed (the switch frame must avoid them)"
+                rm -rf "$pm_dir"; return 1
+            fi
+        done
+    done
+    echo "     every pair made exactly one extra rebuild, plain and with synchronization validation, and wrote every capture it owed"
+
+    # The frame limiter's own line (S9), under the layers: 31 frames at 15 Hz are 30 intervals, so the span between the first frame and
+    # the last is at least 2.000 s (a sleep may overshoot and may not undershoot: the final spin compares with the pacer's own clock).
+    # Only the lower bound is asserted: on a shared box the upper one would flake, and the achieved span is printed.
+    local lim_out lim_span
+    echo "-- the engine with --max-fps 15 under the layers: a span of at least 30 intervals"
+    lim_out=$(${runner[@]+"${runner[@]}"} "$tree/SupersonicEngine" --hidden --frames 31 --window 320x180 --max-fps 15 2>&1) \
+        || { echo "$lim_out" | tail -30; fail_msg tools/check.sh "validation: the --max-fps run exited non-zero"; rm -rf "$pm_dir"; return 1; }
+    rm -rf "$pm_dir"
+    if ! grep -qF "[Engine] Clean exit with validation active." <<< "$lim_out"; then
+        fail_msg tools/check.sh "validation: the --max-fps run did not print the clean-exit line"
+        return 1
+    fi
+    lim_span=$(sed -n 's/.*Frame limit 15 Hz: 31 frames in \([0-9.][0-9.]*\) s from the first frame to the last.*/\1/p' <<< "$lim_out")
+    if [ -z "$lim_span" ] || ! awk -v span="$lim_span" 'BEGIN { exit !(span >= 1.999) }'; then
+        echo "$lim_out" | grep -E "Frame limit" || echo "(no Frame limit line)"
+        fail_msg tools/check.sh "validation: the Frame limit line said ${lim_span:-nothing}, wanted a span of at least 2.000 s for 30 intervals at 15 Hz"
+        return 1
+    fi
+    echo "     31 frames at 15 Hz spanned ${lim_span} s (at least 2.000 s)"
 
     # 4. The controls. Everything above passes on a tree whose layers are off if the
     # requirement is not read, so the same things are run against such a tree and must

@@ -24,6 +24,11 @@ void InputPolling::ApplyCursorMode(Window& window) {
     Input::SetWindowFocused(Android::IsFocused());
 }
 
+int InputPolling::CursorModeOverrides() {
+    // No cursor mode is ever applied here, so nothing can change one behind the engine's back (the desktop's count, S9).
+    return 0;
+}
+
 void InputPolling::InstallCallbacks(Window& window) {
     // Everything arrives through the looper AndroidApp.cpp reads; there is no
     // callback to install and no ImGui backend to chain after.

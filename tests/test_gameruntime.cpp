@@ -4031,6 +4031,23 @@ static void testHidingAConfinedPointerLeavesItAlone() {
     Input::SetCursorMode(CursorMode::Normal);
 }
 
+static void testThePresentAndLimitFieldsAreTodaysByDefaultAndNeverInTheManifestText() {
+    // GameManifest::presentPreference and frameRateLimit (S9), appended last: a game that never heard of them gets Auto, which is
+    // the rule the swapchain always had, and no limit; and the manifest's text, which a packaged game carries, is the same text
+    // with them set (a game's main sets them, as it sets fitWindowToMonitor).
+    GameManifest plain;
+    CHECK_MSG(plain.presentPreference == PresentPreference::Auto && plain.frameRateLimit == 0, "today's by default");
+    GameManifest asking;
+    asking.isGame = true;
+    asking.presentPreference = PresentPreference::Uncapped;
+    asking.frameRateLimit = 60;
+    GameManifest quiet;
+    quiet.isGame = true;
+    CHECK_MSG(GameRuntime::Serialize(asking) == GameRuntime::Serialize(quiet), "the manifest's text carries neither");
+    const GameManifest parsed = GameRuntime::Parse(GameRuntime::Serialize(asking));
+    CHECK_MSG(parsed.presentPreference == PresentPreference::Auto && parsed.frameRateLimit == 0, "and a parsed manifest has neither");
+}
+
 static void testALimitedLoopIsNotMistakenForASlowOneByTheResolutionController() {
     // A player's 30 fps cap makes every iteration 33 ms long, almost all of it the limiter's sleep. rawDelta (the iteration that
     // ended) includes that sleep, and DynamicResolution reads a 33 ms frame as a GPU that cannot hold 58: it would shrink the
@@ -4186,6 +4203,7 @@ static void runTests() {
     testChoosePresentModeKeepsAutoExactlyAsItWas();
     testAPresentRequestRebuildsOnlyWhenThePreferenceChanges();
     testPresentAndLimitRequestsLatchBesideTheWindowOnes();
+    testThePresentAndLimitFieldsAreTodaysByDefaultAndNeverInTheManifestText();
     testTheFramePacerNeverRunsAheadOfItsLimitAndDoesNotBurst();
     testTheLimiterNeverUndershootsAndSpinsWhenSleepingCannotBeTrusted();
     testTheRealSleepNeverReturnsEarlyAndTheRealLimiterHoldsItsRate();

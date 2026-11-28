@@ -4,8 +4,12 @@
 #include <thread>
 
 #if defined(_WIN32)
+#ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
 #define NOMINMAX
+#endif
 #include <windows.h>
 
 // Declared in synchapi.h from Windows 10 1803's SDK on; named here so an older header still compiles, the flag being a bit the

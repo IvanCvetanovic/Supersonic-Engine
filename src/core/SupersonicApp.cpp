@@ -286,6 +286,20 @@ SupersonicApp::SupersonicApp(const LaunchOptions& options, const GameManifest* m
     m_limiter.SetLimit(startLimit);
     m_windowControl->InitPresent(startPresent, startLimit);
 
+    // --cursor-mode: the request the run starts with, through the call a game makes, made HERE, before any layer attaches (the
+    // layers are pushed after the app is built), so that it is an INITIAL request: whatever a layer asks for in OnAttach or later,
+    // and whatever a script asks for, replaces it. It holds only while the window is focused and the host does not hold the
+    // pointer (a hidden or unfocused window never has it).
+    if (m_options.cursorModeGiven) {
+        Input::SetCursorMode(m_options.cursorMode);
+        SUPERSONIC_LOG_INFO("SupersonicApp")
+            << "--cursor-mode: the run starts by asking for a "
+            << (m_options.cursorMode == CursorMode::Normal ? "normal" : m_options.cursorMode == CursorMode::Hidden ? "hidden"
+                                                                    : m_options.cursorMode == CursorMode::Locked ? "locked" : "confined")
+            << " pointer. It takes hold only while the window is focused and the host (the editor between plays) does not hold the "
+               "pointer, and a later request by the game or a script replaces it." << std::endl;
+    }
+
     const GameRuntime::StartWindow start = GameRuntime::ResolveStartWindow(m_manifest, m_options);
     if (start.fullscreen) {
         m_windowControl->SetFullscreen(true);
@@ -1364,19 +1378,6 @@ void SupersonicApp::Run() {
     m_limiter.SetClock([this]() { return m_window->GetTime(); });
 #endif
     reportPresentChange();
-
-    // --cursor-mode: the request the run starts with, through the call a game makes. It holds only while the window is focused and
-    // the host does not hold the pointer (a hidden or unfocused window never has it, and says nothing more), and any later request
-    // by a game, a layer or a script wins over it: it is a start, not a pin.
-    if (m_options.cursorModeGiven) {
-        Input::SetCursorMode(m_options.cursorMode);
-        SUPERSONIC_LOG_INFO("SupersonicApp")
-            << "--cursor-mode: the run starts by asking for a "
-            << (m_options.cursorMode == CursorMode::Normal ? "normal" : m_options.cursorMode == CursorMode::Hidden ? "hidden"
-                                                                    : m_options.cursorMode == CursorMode::Locked ? "locked" : "confined")
-            << " pointer. It takes hold only while the window is focused and the host (the editor between plays) does not hold the "
-               "pointer, and a later request by the game or a script replaces it." << std::endl;
-    }
 
     // --frames renders a fixed count and exits. The check is at the top of the
     // loop rather than the bottom so --frames 0 keeps meaning "run until the
@@ -2674,13 +2675,10 @@ void SupersonicApp::applyPresentRequests(long long frame) {
                                                      << " Hz was asked for and is ignored, so the run does not slow to real time (--max-fps "
                                                         "still holds here)." << std::endl;
             }
-        } else if (!m_options.maxFpsGiven || m_options.maxFps == requests.limitHz) {
-            // Not under a command line's --max-fps unless it is the same number: whoever started the run asked for that rate, and
-            // a game's settings row must not undo a measurement. A game's later request wins over a game's start, as everywhere.
-            m_limiter.SetLimit(requests.limitHz);
         } else {
-            SUPERSONIC_LOG_INFO("SupersonicApp") << "--max-fps " << m_options.maxFps << " holds: the game's request for a limit of "
-                                                 << requests.limitHz << " Hz is ignored for this run." << std::endl;
+            // Any request a game makes while the run is live wins over BOTH starts (the command line's and the manifest's): a
+            // settings row has to work, and the start values are starts, not pins. Only --fixed-step, above, refuses a game's limit.
+            m_limiter.SetLimit(requests.limitHz);
         }
     }
 }
