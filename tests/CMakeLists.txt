@@ -115,6 +115,9 @@ target_compile_definitions(test_hotreload PRIVATE
 add_dependencies(test_hotreload test_hotreload_stub)
 add_engine_test(test_log)
 add_engine_test(test_platform)
+# What the simulation did, counted (core/SimCounts.hpp), the pure report text of a --frames run (core/RunReport.hpp) and the
+# speed scenes with their exact counts (tests/SpeedScenes.hpp, tools/speed/counts.json). Counts are asserted, milliseconds never.
+add_engine_test(test_speed)
 
 # Suites that read real assets need the project root, because asset paths
 # resolve against the working directory.

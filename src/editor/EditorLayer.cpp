@@ -1088,6 +1088,28 @@ void EditorLayer::BuildUI(entt::registry& registry, Window& window) {
         ImGui::Text("%-16s %5.2f ms", "Measured", measured);
     }
 
+    // GPU time per pass, when the timers are on (--gpu-timers or the manifest's gpuTimers). Its own section: this is the
+    // GPU's clock, read two frames late, and it overlaps the CPU rows above rather than adding to them.
+    if (m_gpuTimings) {
+        if (m_gpuTimings->valid) m_lastGpuTimings = *m_gpuTimings;
+        ImGui::Separator();
+        Theme::SectionLabel(ICON_FA_MICROCHIP "  GPU PASSES");
+        if (m_lastGpuTimings.valid) {
+            for (std::size_t i = 0; i < kGpuZoneCount; ++i) {
+                const float ms = m_lastGpuTimings.ms[i];
+                if (ms < 0.005f) {
+                    ImGui::TextDisabled("%-16s   --", GpuZoneName(static_cast<GpuZone>(i)));
+                } else {
+                    ImGui::Text("%-16s %5.2f ms", GpuZoneName(static_cast<GpuZone>(i)), static_cast<double>(ms));
+                }
+            }
+            ImGui::TextDisabled("of frame %llu, read two frames late",
+                                static_cast<unsigned long long>(m_lastGpuTimings.frame));
+        } else {
+            ImGui::TextDisabled("No timestamp read yet");
+        }
+    }
+
     ImGui::Separator();
     Theme::SectionLabel(ICON_FA_MICROCHIP "  JOBS");
     if (JobSystem::IsInitialized()) {
@@ -1099,6 +1121,14 @@ void EditorLayer::BuildUI(entt::registry& registry, Window& window) {
     ImGui::Separator();
     Theme::SectionLabel(ICON_FA_CUBES "  PHYSICS");
     ImGui::Text("Contacts: %u  (%u trigger)", m_contactCount, m_triggerCount);
+    if (m_simCounts) {
+        // The step's own numbers (SimCounts): what it gathered and what it found, which a contact count alone does not say.
+        ImGui::Text("Bodies: %u  (%u static, %u kinematic, %u awake, %u asleep)", m_simCounts->colliders,
+                    m_simCounts->staticBodies, m_simCounts->kinematicBodies, m_simCounts->awakeBodies,
+                    m_simCounts->sleepingBodies);
+        ImGui::Text("Pairs: %u  Contact points: %u  Joints: %u", m_simCounts->broadphasePairs,
+                    m_simCounts->contactPoints, m_simCounts->joints);
+    }
 
     ImGui::Separator();
     Theme::SectionLabel(ICON_FA_EYE "  CULLING");

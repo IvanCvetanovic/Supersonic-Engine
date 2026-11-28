@@ -7,7 +7,7 @@ why it is like that".
 ## Before you start
 
 - **Build and run the tests first.** `ctest --test-dir build -C Debug` should be
-  sixty-nine green suites before you change anything (plus `test_reporttext`,
+  seventy green suites before you change anything (plus `test_reporttext`,
   which is green, or Skipped when there is no JDK; see [AGENTS.md](AGENTS.md)). The two
   labelled `device` (`test_device` and `test_gpupass`) are Skipped, not green, where there is no
   Vulkan device or window. If it is not, that is the bug worth reporting.

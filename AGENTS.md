@@ -116,7 +116,7 @@ subproject build would define twice.
 ctest --test-dir build -C Debug --output-on-failure
 ```
 
-Sixty-nine suites. Rather than repeat the list here - the copy that used to
+Seventy suites. Rather than repeat the list here - the copy that used to
 live in this file had fallen thirteen entries behind - see the table in
 [README.md](README.md#testing), or read it from the build, which is where CI
 gets it:
@@ -197,6 +197,12 @@ and final PNG of a `--frames` run is counted (`LaunchOptions::CapturesOwed`),
 and a run that wrote fewer fails rather than leave an older file at the path to
 pass for this run's. Without `--frames` nothing is owed, since whoever closes
 the window picks the last frame.
+
+What it prints at the end is `[Profiler]` (CPU zones, median and worst), `[Counts]` (what the frame drew),
+and `[Sim]` (what the simulation did: bodies by kind, broad-phase pairs, contact points, transform and
+animation work, scripts run; `core/SimCounts.hpp`), each as "Name: median (worst N)" with a row left out when it
+was zero all run. `[Counts]` ends with a `Dropped draws` row when the renderer refused any draw because an
+instance buffer was full. The text is made by pure functions (`core/RunReport.hpp`), held by `test_speed`.
 
 Note that a plain `--frames` run sits in edit mode, so it exercises only the
 half of the engine that draws: no physics steps, no script runs, no particle

@@ -1,4 +1,6 @@
 #include "core/SupersonicApp.hpp"
+#include "core/RunReport.hpp"
+#include "core/SimCounts.hpp"
 #include "core/EntityIds.hpp"
 
 #include "core/WorldShapes.hpp"
@@ -600,6 +602,13 @@ SupersonicApp::SupersonicApp(const LaunchOptions& options, const GameManifest* m
     // it. A pointer into a member the renderer owns, which outlives any scene
     // load that clears the registry.
     m_registry.ctx().insert_or_assign<const RenderSystem::Stats*>(&m_renderer->GetRenderStats());
+
+    // What the simulation's systems did, in quantities (core/SimCounts.hpp). Put in only where somebody reads it: a --frames
+    // run prints it as the [Sim] block, and the editor's statistics panel shows its physics rows. A shipped game that asked for
+    // neither pays one context lookup per system per call and nothing else. A game or a test that emplaced its own keeps it.
+    if ((m_options.maxFrames > 0 || !m_manifest.isGame) && !m_registry.ctx().contains<SimCounts>()) {
+        m_registry.ctx().emplace<SimCounts>();
+    }
 
     // Asset identities, before the first scene is read.
     //
@@ -1306,6 +1315,14 @@ void SupersonicApp::Run() {
         statsSamples.reserve(static_cast<size_t>(m_options.maxFrames));
     }
 
+    // And what the simulation did, by the same rule (the [Sim] block): one SimCounts per frame, taken where the frame's
+    // sample is and followed at once by Reset(), so each field is one frame's and the editor, which never exits, does not
+    // sum for ever.
+    std::vector<SimCounts> simSamples;
+    if (m_options.maxFrames > 0) {
+        simSamples.reserve(static_cast<size_t>(m_options.maxFrames));
+    }
+
     // Or until a game asks. Both leave by the same path, so there is exactly
     // one shutdown rather than one for the window and another for the game.
     while (!m_window->ShouldClose() && !Application::QuitRequested()) {
@@ -1319,7 +1336,10 @@ void SupersonicApp::Run() {
             }
             zoneSamples.push_back(sample);
             statsSamples.push_back(m_renderer->GetRenderStats());
+            if (const auto* sim = m_registry.ctx().find<SimCounts>()) simSamples.push_back(*sim);
         }
+        // Whether or not anyone is sampling: the frame that just finished is over, and the next one counts from zero.
+        if (auto* sim = m_registry.ctx().find<SimCounts>()) sim->Reset();
 
         // --screenshot-every, at the top of the loop where `frame` is the count
         // already drawn and the presented image is that frame's. BEFORE the exit
@@ -1362,102 +1382,17 @@ void SupersonicApp::Run() {
             // producing it. Splitting a report across two streams - a heading
             // through the log and its rows through cout - would also let the
             // two interleave with anything else logging in between.
-            // The build configuration, because without it the numbers mean
-            // nothing. A Debug build of this engine is between three and two
-            // hundred times slower per zone than a Release one - EnTT's lookups
-            // and GLM's operators are entirely unoptimised - so a Debug profile
-            // ranks the frame in an order a shipped game never sees. Reporting
-            // a measurement without saying what was measured is the same defect
-            // as reporting a mean and calling it typical.
-#ifdef NDEBUG
-            const char* buildConfig = "release";
-#else
-            const char* buildConfig = "DEBUG - see ARCHITECTURE section 4d";
-#endif
-            std::cout << "[Profiler] CPU cost per frame over "
-                      << zoneSamples.size() << " frame(s), median and worst ("
-                      << buildConfig << "):" << std::endl;
+            // The wording, the rows and the rule that leaves out a row that was zero all run are RunReport's (core/RunReport.hpp),
+            // where they are pure and test_speed holds them; this only chooses what to print.
+            std::cout << RunReport::FormatProfilerBlock(zoneSamples, RunReport::BuildConfigName());
 
-            std::vector<double> column;
-            column.reserve(zoneSamples.size());
-            for (std::size_t i = 0; i < Profiler::kZoneCount; ++i) {
-                column.clear();
-                double worst = 0.0;
-                std::size_t worstFrame = 0;
-                for (std::size_t f = 0; f < zoneSamples.size(); ++f) {
-                    column.push_back(zoneSamples[f][i]);
-                    // WHICH frame, not only how bad. A twenty-millisecond
-                    // worst case on frame one is a scene loading; the same
-                    // number on frame four hundred is a stall in play, and the
-                    // two want completely different work.
-                    if (zoneSamples[f][i] > worst) {
-                        worst = zoneSamples[f][i];
-                        worstFrame = f + 1;
-                    }
-                }
-                if (column.empty()) continue;
+            // The quantities. Median and worst, exactly as above and for the same reason: one contended frame moves a mean
+            // arbitrarily far, and a scene load is not what the frame usually costs.
+            std::cout << RunReport::FormatCountsBlock(statsSamples);
 
-                // nth_element, not a full sort: the median is the only order
-                // statistic wanted and this runs once per zone at exit.
-                const std::size_t middle = column.size() / 2;
-                std::nth_element(column.begin(), column.begin() + middle, column.end());
-                const double median = column[middle];
-
-                if (median < 0.005 && worst < 0.05) continue;
-                std::cout << "  " << Profiler::Name(static_cast<ProfileZone>(i))
-                          << ": " << median << " ms (worst " << worst
-                          << " on frame " << worstFrame << ")" << std::endl;
-            }
-
-            // The quantities. Median and worst, exactly as above and for the
-            // same reason: one contended frame moves a mean arbitrarily far,
-            // and a scene load is not what the frame usually costs.
-            if (!statsSamples.empty()) {
-                std::cout << "[Counts] Per frame over " << statsSamples.size()
-                          << " frame(s), median and worst:" << std::endl;
-
-                struct Counter {
-                    const char* name;
-                    uint32_t RenderSystem::Stats::*field;
-                };
-                static constexpr Counter kCounters[] = {
-                    { "Drawables drawn",     &RenderSystem::Stats::drawn },
-                    { "Drawables culled",    &RenderSystem::Stats::culled },
-                    { "Blended drawables",   &RenderSystem::Stats::transparentDrawn },
-                    { "Draw calls",          &RenderSystem::Stats::drawCalls },
-                    { "Pipeline binds",      &RenderSystem::Stats::pipelineBinds },
-                    { "Mesh binds",          &RenderSystem::Stats::meshBinds },
-                    { "Material binds",      &RenderSystem::Stats::materialBinds },
-                    { "Particles",           &RenderSystem::Stats::particlesDrawn },
-                    { "Shadow casters",      &RenderSystem::Stats::shadowDrawn },
-                    { "Shadow culled",       &RenderSystem::Stats::shadowCulled },
-                    { "Skinned matrices",    &RenderSystem::Stats::skinnedMatrices },
-                    { "Shadow passes saved", &RenderSystem::Stats::shadowPassesSkipped },
-                };
-
-                std::vector<uint32_t> counts;
-                counts.reserve(statsSamples.size());
-                for (const Counter& counter : kCounters) {
-                    counts.clear();
-                    uint32_t worst = 0;
-                    for (const RenderSystem::Stats& sample : statsSamples) {
-                        counts.push_back(sample.*counter.field);
-                        worst = std::max(worst, sample.*counter.field);
-                    }
-
-                    const std::size_t middle = counts.size() / 2;
-                    std::nth_element(counts.begin(), counts.begin() + middle, counts.end());
-
-                    // A counter that stayed at zero all run is left out, as a
-                    // zone that cost nothing is. Printing nine zeroes for a
-                    // scene with no shadows and no particles buries the two
-                    // numbers somebody came to read.
-                    if (counts[middle] == 0 && worst == 0) continue;
-
-                    std::cout << "  " << counter.name << ": " << counts[middle]
-                              << " (worst " << worst << ")" << std::endl;
-                }
-            }
+            // What the simulation did, directly after [Counts] and unindented at its header, so a script that ends the
+            // [Counts] block at the next line that is not indented (tools/verify-frames.sh) is not affected by it.
+            std::cout << RunReport::FormatSimBlock(simSamples) << std::flush;
             break;
         }
         // The frame that just ended, for the perf log and readout: the zones are zeroed by BeginFrame just below and the
@@ -2203,6 +2138,10 @@ void SupersonicApp::Run() {
         // The FRAME's, not the tick's: a count that showed only the last tick
         // would flicker on any frame that ran more than one.
         m_editorLayer->SetContacts(m_frameContacts);
+        if (const auto* sim = m_registry.ctx().find<SimCounts>()) {
+            if (sim->physicsSteps > 0) m_lastSteppedSimCounts = *sim;
+            m_editorLayer->SetSimCounts(&m_lastSteppedSimCounts);
+        }
         m_editorLayer->SetScriptHostInfo(m_hotReload->IsLoaded(),
                                          m_hotReload->GetStatus(),
                                          m_hotReload->GetReloadCount());

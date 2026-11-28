@@ -27,6 +27,7 @@
 #include "core/Components.hpp"
 #include "core/PhysicsSystem.hpp"
 #include "core/ContactTracker.hpp"
+#include "core/SimCounts.hpp"
 #include "core/InputRecording.hpp"
 #include "core/LayerStack.hpp"
 #include "core/AnimationLibrary.hpp"
@@ -199,6 +200,9 @@ private:
     // iteration ran, because the loop reads the previous iteration's profiler zones at the top of the next.
     std::unique_ptr<PerfOverlay> m_perf;
     int m_perfTicks{0};
+    // The SimCounts of the last frame that stepped physics, for the editor's statistics panel (a frame with no tick would
+    // otherwise blank its rows).
+    SimCounts m_lastSteppedSimCounts{};
     // What the overlay needs to know about where the numbers are taken: the strings once, the numbers each frame.
     PerfOverlay::Environment m_perfEnv;
     void RefreshPerfEnvironment();

@@ -92,6 +92,55 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### Performance counts: `SimCounts` in the context, a `[Sim]` block and a `Dropped draws` row in every `--frames` run, and the run's report as pure functions    S28 commit 1 (hash in the ledger commit)    28 November 2026
+Level:      Behaviour (additive: the stdout of a `--frames` run), Compile (additive: new headers and symbols)
+Changed:    The simulation's systems now say what they did, in quantities, when somebody asked. `SimCounts`
+            (`core/SimCounts.hpp`) is a plain struct in the registry's context; `PhysicsSystem::Update`,
+            `TransformSystem::UpdateWorldTransforms`, `AnimationSystem::Advance` and `EvaluatePoses`,
+            `ParticleSystem::Update` and `ScriptEngine::Update` fill it only when it is there (one context lookup each, nothing
+            when it is absent), at the point each number becomes known. Eight fields are gauges, assigned by each call (colliders
+            and how many are static, kinematic, awake and asleep, joints, particle emitters, particles live); nine are flows,
+            added to by each call (physics steps, broad-phase pairs, contact points, trigger overlaps, transform passes and
+            matrices composed, animators advanced, poses evaluated, scripts run); `Reset()` clears both. `SupersonicApp`
+            puts one in the context for a `--frames` run and for the editor (a shipped game that asked for neither pays
+            nothing), resets it once per frame where the finished frame's sample is taken, and a `--frames` run now prints
+            it as a `[Sim]` block directly after `[Counts]`, in the same median-and-worst form. `[Counts]` gains a
+            `Dropped draws` row, LAST, for `RenderSystem::Stats::dropped` (the draws the renderer refused because an instance
+            buffer was full, which was counted since planning was split out and never printed); like every row it is left out
+            when it was zero all run, which is the normal case. The text of the `[Profiler]`, `[Counts]` and `[Sim]` blocks
+            (and the `[Gpu]` block a later entry adds) is made by pure functions in `core/RunReport.hpp`, which
+            `SupersonicApp::Run` calls; the wording of the two old blocks is exactly what it was (checked against a run of
+            `MainScene` before and after: same rows, same order, same numbers in `[Counts]`). The editor's Statistics panel
+            shows the last physics step's bodies by kind, pairs, contact points and joints. Nothing enters `StateHash` or the
+            replay format, and a run is bit for bit the run it was with `SimCounts` present or absent (`test_speed` pins 120
+            physics steps both ways).
+Affects:    Penumbra (clone d4725ea, engine pin 1a05128): not used. Searched `game/`, `tests/`, `tools/` for `SimCounts`,
+            `RunReport`, `RenderSystem::Stats` (0 files; the only hit is its `docs/spec/40-engine-capabilities.md`),
+            `Profiler`, `ProfileZone`, `SUPERSONIC_PROFILE` and `FormatPerfLine` (0 files), and for the strings `[Counts]` and
+            `[Profiler]` (0 files, so nothing parses the run's stdout); it calls none of the systems that fill the counts
+            (`PhysicsSystem::Update`, `UpdateWorldTransforms`, `AnimationSystem`, `ParticleSystem::Update`,
+            `ScriptEngine::Update`: 0 files in `game/` and `tests/`). Magic Portals (clone a010145, engine pin 1fc77be):
+            reads `RenderSystem::Stats` from the context at `game/MagicPortalsLayer.cpp:11542-11544`; fields are only
+            read, none is added to the struct here, so it compiles and behaves as before. It calls `PhysicsSystem::Update` at
+            54 lines in 22 files of `game/` and `tests/` (comments excluded) and `TransformSystem::UpdateWorldTransforms` from
+            its tests (`tests/test_mp_layer.cpp:6024`, `:6467`, `tests/test_mp_routes.cpp:692`); no signature changed, and with no
+            `SimCounts` in the context they write nothing. Neither game parses `[Sim]` (it is new) or `Dropped draws` (0 files).
+To do:      Nothing. To read the counts from a game or a test, put one in the context
+            (`registry.ctx().emplace<SimCounts>()`) and `Reset()` it at your own frame boundary; `tests/SpeedScenes.hpp` and
+            `tools/speed.py` (a later entry) build on it.
+Fallout:    None expected for either game: no suite of either reads the `--frames` stdout, and no result of any system
+            changes. Engine suite added: `test_speed` (the count of suites is 70).
+Migrator:   none
+Switch:     Do not put a `SimCounts` in the context: no system writes one. `SupersonicApp` puts one in only for `--frames` and
+            the editor.
+Verified:   Cloud (GCC 13.3, Release, WERROR): `test_speed` passes (81 checks), failing first (28 of its checks failed with
+            every count zero before the systems wrote them, and the report suite did not compile before `RunReport`
+            existed); the `MainScene` run (`--hidden --fixed-step --frames 60 --window 1280x720 --scene`, as the editor) prints
+            the same `[Profiler]` rows and the same `[Counts]` values as the run before the change and the new `[Sim]` block
+            (`Colliders: 4`, `Transform passes: 2`, `Transforms resolved: 30`, `Scripts run: 1`); `physics_bench`
+            checksums before and after: `d4249878ec95c880`, `cbcced82187a528c`, `1742f35dae6322aa` (unchanged). Not run: MSVC,
+            a real GPU, the games' suites.
+
 ### Stable entity ids (X2), in one place: what a game does and what moves    9b379ed 5f9e593 8ff00a7 846aa4b 6cd1920, fix pass 8986650 f8394cf 9de203e 5c2a088    28 November 2026
 Level:      Data, Compile, Behaviour (the five entries below, one per commit, amended by the fix pass, and this summary)
 Changed:    An entity can now carry a stable 64-bit id that survives a save, a rollback and a replay made in another

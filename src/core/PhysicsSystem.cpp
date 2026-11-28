@@ -8,6 +8,7 @@
 #include "core/Joints.hpp"
 #include "core/Log.hpp"
 #include "core/PhysicsSettings.hpp"
+#include "core/SimCounts.hpp"
 
 #include <glm/gtc/quaternion.hpp>
 #include <glm/gtx/quaternion.hpp>
@@ -523,6 +524,12 @@ void PhysicsSystem::Update(entt::registry& registry, float deltaTime,
                            std::vector<Contact>* outContacts) {
     if (outContacts) outContacts->clear();
     if (deltaTime <= 0.0f) return;
+
+    // What this step did, for whoever asked (core/SimCounts.hpp). Absent for a game that never asked, which then pays
+    // this one lookup and nothing else; written AT THE POINT each number is known, so the early return further down
+    // reports what the step had learnt by then. Nothing here reads a value back: the step is the step it was without it.
+    SimCounts* const sim = registry.ctx().find<SimCounts>();
+    if (sim) ++sim->physicsSteps;
 
     // Gravity and the ground plane come from the scene, not from a constant in
     // this file. A scene that has never heard of them gets the defaults, which
@@ -1124,6 +1131,18 @@ void PhysicsSystem::Update(entt::registry& registry, float deltaTime,
         proxies.push_back(proxy);
     }
 
+    // The gather is complete: what the step has to work with, by kind. Gauges, assigned (SimCounts).
+    if (sim) {
+        sim->colliders = static_cast<uint32_t>(bodies.size());
+        sim->staticBodies = sim->kinematicBodies = sim->awakeBodies = sim->sleepingBodies = 0;
+        for (const Body& body : bodies) {
+            if (!body.rigid) ++sim->staticBodies;
+            else if (body.rigid->isKinematic) ++sim->kinematicBodies;
+            else if (body.rigid->isSleeping) ++sim->sleepingBodies;
+            else ++sim->awakeBodies;
+        }
+    }
+
     // NOT an early return any more, and this is the change joints needed.
     //
     // A pendulum is one collider on a static anchor, and a bob on a rope may
@@ -1133,6 +1152,7 @@ void PhysicsSystem::Update(entt::registry& registry, float deltaTime,
     // one combined return further down once both are built.
     std::vector<std::pair<size_t, size_t>> pairs;
     if (bodies.size() >= 2) SweepAndPrune(proxies, pairs);
+    if (sim) sim->broadphasePairs += static_cast<uint32_t>(pairs.size());
 
     // ---- Narrowphase and response ----
     // One entry per contact POINT, not per pair.
@@ -1256,6 +1276,9 @@ void PhysicsSystem::Update(entt::registry& registry, float deltaTime,
             inverseInertiaLocal(rigid, sleeper.shape, sleeper.localHalfExtent, sleeper.radius),
             sleeper.axes));
     };
+
+    // Overlaps reported to a trigger, counted here and handed to SimCounts after the loop.
+    uint32_t triggerOverlaps = 0;
 
     for (const auto& [pi, pj] : pairs) {
         Body& a = bodies[proxies[pi].index];
@@ -1663,6 +1686,7 @@ void PhysicsSystem::Update(entt::registry& registry, float deltaTime,
         if (outContacts && !speculative) {
             outContacts->push_back(Contact{a.entity, b.entity, normal, penetration, isTrigger});
         }
+        if (isTrigger && !speculative) ++triggerOverlaps;
 
         // A trigger reports the overlap and lets the body pass through, which is
         // the entire point of marking a collider as one.
@@ -1835,6 +1859,12 @@ void PhysicsSystem::Update(entt::registry& registry, float deltaTime,
 
             constraints.push_back(constraint);
         }
+    }
+
+    // The narrow phase is done: the contact points that became constraints, and the trigger overlaps it reported.
+    if (sim) {
+        sim->contactPoints += static_cast<uint32_t>(constraints.size());
+        sim->triggerOverlaps += triggerOverlaps;
     }
 
     // ---- Joints -------------------------------------------------------------
@@ -2099,6 +2129,7 @@ void PhysicsSystem::Update(entt::registry& registry, float deltaTime,
                      [](const JointRuntime& left, const JointRuntime& right) {
                          return left.solveOrder < right.solveOrder;
                      });
+    if (sim) sim->joints = static_cast<uint32_t>(joints.size());
 
     // The positional half, exactly where a contact's happens and for the same
     // reason: positions are integrated BEFORE this solve (for an unflagged body;

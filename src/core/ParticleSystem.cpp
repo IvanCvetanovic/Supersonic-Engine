@@ -1,6 +1,7 @@
 #include "core/ParticleSystem.hpp"
 #include "core/JobSystem.hpp"
 #include "core/Log.hpp"
+#include "core/SimCounts.hpp"
 
 #include <algorithm>
 #include <random>
@@ -102,6 +103,19 @@ void ParticleSystem::Update(entt::registry& registry, float deltaTime) {
         });
     }
     JobSystem::Wait();
+
+    // What is alive now that the integration is done, for SimCounts when somebody asked (gauges: assigned, not added). Counted
+    // after the wait because the jobs retire particles, and by one pass that exists only for the caller who asked.
+    if (SimCounts* const sim = registry.ctx().find<SimCounts>()) {
+        uint32_t live = 0;
+        for (const ParticleEmitterComponent* emitter : emitters) {
+            for (const Particle& particle : emitter->particles) {
+                if (particle.active) ++live;
+            }
+        }
+        sim->particleEmitters = static_cast<uint32_t>(emitters.size());
+        sim->particlesLive = live;
+    }
 }
 
 } // namespace Supersonic

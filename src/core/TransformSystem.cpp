@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include "core/DetMath.hpp"
+#include "core/SimCounts.hpp"
 
 #include <glm/gtc/matrix_transform.hpp>
 
@@ -69,6 +70,9 @@ void TransformSystem::UpdateWorldTransforms(entt::registry& registry) {
         (void)registry.get_or_emplace<WorldTransformComponent>(entity);
     }
 
+    // Matrices composed by this call, for SimCounts when somebody asked (a flow: this runs twice a frame).
+    uint32_t composed = 0;
+
     // Entities with no parent at all, which in nearly every scene is nearly
     // every entity. Their world matrix IS their local one - no chain to walk,
     // no ancestors to look up, one matrix each.
@@ -80,6 +84,7 @@ void TransformSystem::UpdateWorldTransforms(entt::registry& registry) {
         auto& world = registry.get<WorldTransformComponent>(entity);
         world.matrix = registry.get<TransformComponent>(entity).getModelMatrix();
         world.resolvedStamp = stamp;
+        ++composed;
     }
 
     // Everything that is parented to something. The walk climbs until it finds
@@ -136,7 +141,13 @@ void TransformSystem::UpdateWorldTransforms(entt::registry& registry) {
             auto& cache = registry.get<WorldTransformComponent>(*it);
             cache.matrix = world;
             cache.resolvedStamp = stamp;
+            ++composed;
         }
+    }
+
+    if (SimCounts* const sim = registry.ctx().find<SimCounts>()) {
+        ++sim->transformPasses;
+        sim->transformsResolved += composed;
     }
 }
 

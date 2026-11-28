@@ -10,6 +10,7 @@
 #include <glm/gtc/quaternion.hpp>
 
 #include "core/Components.hpp"
+#include "core/SimCounts.hpp"
 
 namespace Supersonic {
 
@@ -372,6 +373,9 @@ void AnimationSystem::Advance(entt::registry& registry, const AnimationLibrary& 
                               float deltaTime) {
     if (deltaTime == 0.0f) return;
 
+    // Animators whose clock moved, for SimCounts when somebody asked (a flow).
+    SimCounts* const sim = registry.ctx().find<SimCounts>();
+
     for (auto entity : registry.view<AnimatorComponent, SkinnedMeshComponent>()) {
         auto& animator = registry.get<AnimatorComponent>(entity);
         const auto& skin = registry.get<SkinnedMeshComponent>(entity);
@@ -405,6 +409,7 @@ void AnimationSystem::Advance(entt::registry& registry, const AnimationLibrary& 
 
         animator.time = advanceClock(animator.time, deltaTime * animator.speed,
                                      clip->duration, animator.loop);
+        if (sim) ++sim->animatorsAdvanced;
     }
 }
 
@@ -414,6 +419,9 @@ void AnimationSystem::EvaluatePoses(entt::registry& registry, const AnimationLib
     std::vector<JointPose> pose;
     std::vector<JointPose> previousPose;
     std::vector<JointPose> blended;
+
+    // Poses sampled and composed, for SimCounts when somebody asked (a flow).
+    SimCounts* const sim = registry.ctx().find<SimCounts>();
 
     for (auto entity : registry.view<AnimatorComponent, SkinnedMeshComponent>()) {
         auto& animator = registry.get<AnimatorComponent>(entity);
@@ -453,6 +461,7 @@ void AnimationSystem::EvaluatePoses(entt::registry& registry, const AnimationLib
 
         PoseToLocals(pose, locals);
         ComposePose(*skeleton, locals, skin.jointMatrices);
+        if (sim) ++sim->posesEvaluated;
 
         // Widen the render bounds to the posed extent.
         //

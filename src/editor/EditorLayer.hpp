@@ -18,6 +18,8 @@
 #include "editor/EditHistory.hpp"
 #include "core/RenderSystem.hpp"
 #include "core/PhysicsSystem.hpp"
+#include "core/GpuTimings.hpp"
+#include "core/SimCounts.hpp"
 #include "core/MaterialLibrary.hpp"
 #include "platform/Window.hpp"
 
@@ -137,6 +139,14 @@ public:
     // collision that never ran.
     void SetContacts(const std::vector<PhysicsSystem::Contact>& contacts);
 
+    // What the last physics step did (bodies by kind, broad-phase pairs, contact points, joints): the app hands over the
+    // SimCounts of the last frame that stepped, so a frame that ran no tick does not blank the rows. Null hides them.
+    void SetSimCounts(const SimCounts* counts) { m_simCounts = counts; }
+
+    // The last GPU pass timings read (renderer/GpuTimer.hpp), or null when the timers are off. Shown as GPU rows beside the
+    // CPU ones, labelled as GPU time: it is not a part of the CPU frame and does not add to it.
+    void SetGpuTimings(const GpuTimings* timings) { m_gpuTimings = timings; }
+
 private:
     void drawStatusBar();
 
@@ -236,6 +246,11 @@ private:
     bool m_viewportHovered{false};
     bool m_viewportFocused{false};
     RenderSystem::Stats m_renderStats{};
+    const SimCounts* m_simCounts{nullptr};
+    const GpuTimings* m_gpuTimings{nullptr};
+    // The last timings that were valid: a frame whose read has not come back (the timer reads two frames late) must not
+    // blank the rows, which would flicker.
+    GpuTimings m_lastGpuTimings{};
 
     // Rolling frame-time history for the statistics graph. A single number
     // jitters too much to read; the shape of the last two seconds does not.

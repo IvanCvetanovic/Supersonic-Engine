@@ -1,4 +1,5 @@
 #include "core/ScriptEngine.hpp"
+#include "core/SimCounts.hpp"
 #include "core/SimulationClock.hpp"
 #include "core/TransformSystem.hpp"
 #include "core/PrefabSerializer.hpp"
@@ -550,6 +551,9 @@ void ScriptEngine::Update(entt::registry& registry, float deltaTime) {
         simulatedSeconds = clock->SecondsF();
     }
 
+    // Scripts that ran, for SimCounts when somebody asked (a flow: it runs once per tick).
+    SimCounts* const sim = registry.ctx().find<SimCounts>();
+
     for (auto entity : view) {
         auto* transform = registry.try_get<TransformComponent>(entity);
         auto& script = view.get<ScriptComponent>(entity);
@@ -586,6 +590,7 @@ void ScriptEngine::Update(entt::registry& registry, float deltaTime) {
                 const float flicker = 0.85f + 0.15f * DetMath::sin(script.elapsed * 11.0f)
                                                    * DetMath::sin(script.elapsed * 3.7f);
                 light->intensity = script.baseIntensity * flicker;
+                if (sim) ++sim->scriptsRun;
             }
             continue;
         }
@@ -650,6 +655,7 @@ void ScriptEngine::Update(entt::registry& registry, float deltaTime) {
         }
 
         entry->update(&ctx);
+        if (sim) ++sim->scriptsRun;
 
         // Nowhere to write the result back to for an entity with no place in
         // the world, which is exactly right: a HUD button that moved itself
