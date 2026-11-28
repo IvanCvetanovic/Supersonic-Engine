@@ -17,6 +17,8 @@
 #include <cstdint>
 #include <cstring>
 #include <iostream>
+#include <unordered_set>
+#include <vector>
 
 namespace Supersonic {
 
@@ -554,12 +556,27 @@ int scriptGetPosition(void* opaque, SupersonicEntity entity, float out[3]) {
 // inside a frame), so a tick that read it would answer from before the tick's own motion. And it
 // must not use glm::rotate or std::sin: either would make the answer a function of the C
 // runtime, which a replay cannot have. Cost is the depth of the chain.
+//
+// THE CYCLE GUARD IS THE SAME RULE AS THE TRANSFORM PASS'S (stop when the next parent is a node
+// already in the chain) AND NOT THE SAME CODE, for a reason that pass does not share. It rescans the
+// whole chain for every ancestor, which is the square of the depth, and gets away with it because it
+// memoises: one climb per frame, the rest of the frame reads the cache. This function must not read
+// that cache and memoises nothing, so every call pays the full climb, and a script asking about the
+// bottom of one deep chain every tick paid the square of its depth every tick (64000 deep: 0.9 s a
+// call). So a short chain, which is every chain a scene is built with, is scanned as before, and a
+// long one carries a set beside the vector: the same answer, the depth in cost. The set is only ever
+// asked whether a node is in it, never walked, so nothing here depends on its order.
+constexpr size_t kLinearScanLimit = 32;
+
 glm::mat4 composeWorldFromLocals(const entt::registry& registry, entt::entity entity) {
     std::vector<entt::entity> chain;
     chain.reserve(8);
+    std::unordered_set<entt::entity> wide;   // chain's members, once it is past kLinearScanLimit
     entt::entity current = entity;
     while (current != entt::null) {
         chain.push_back(current);
+        if (chain.size() == kLinearScanLimit + 1) wide.insert(chain.begin(), chain.end());
+        else if (chain.size() > kLinearScanLimit + 1) wide.insert(current);
 
         const auto* hierarchy = registry.try_get<HierarchyComponent>(current);
         const entt::entity parent = hierarchy ? hierarchy->parent : entt::null;
@@ -571,8 +588,12 @@ glm::mat4 composeWorldFromLocals(const entt::registry& registry, entt::entity en
 
         // A malformed cycle: stop when we come back to something already in the chain.
         bool seen = false;
-        for (const entt::entity visited : chain) {
-            if (visited == parent) { seen = true; break; }
+        if (chain.size() <= kLinearScanLimit) {
+            for (const entt::entity visited : chain) {
+                if (visited == parent) { seen = true; break; }
+            }
+        } else {
+            seen = wide.count(parent) != 0;
         }
         if (seen) break;
 

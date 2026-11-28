@@ -24,6 +24,7 @@
 #include "TestHarness.hpp"
 #include "core/Components.hpp"
 #include "core/HotReloadEngine.hpp"
+#include "core/Log.hpp"
 #include "core/ScriptEngine.hpp"
 #include "core/ScriptPluginApi.h"
 #include "core/ScriptRegistry.hpp"
@@ -32,6 +33,7 @@
 #include <cmath>
 #include <cstdio>
 #include <filesystem>
+#include <initializer_list>
 #include <string>
 
 #if !defined(SUPERSONIC_TEST_STUB_LIBRARY)
@@ -302,7 +304,76 @@ static void testARefusedReloadLeavesTheRunningPluginAlone() {
               "while the refusal is what the status says: " + engine.GetStatus());
 }
 
+namespace {
+
+// The engine's error lines in the HotReload category that mention every one of `needles`.
+size_t hotReloadErrors(std::initializer_list<const char*> needles) {
+    size_t found = 0;
+    for (const Log::Entry& entry : Log::Snapshot()) {
+        if (entry.level != Log::Level::Error || entry.category != "HotReload") continue;
+        bool all = true;
+        for (const char* needle : needles) all = all && mentions(entry.message, needle);
+        if (all) ++found;
+    }
+    return found;
+}
+
+} // namespace
+
+static void testAPluginRefusedAtLaunchIsReportedInTheLogOnce() {
+    // THE PATH EVERY USER WITH A PRE-14 GameScripts TAKES AFTER THE BUMP. The refusal used to be
+    // logged only by Poll, which sees a file that CHANGED while the engine runs; WatchPlugin, the
+    // launch path, stored the message as the status and said nothing. In a packaged game there is
+    // no Statistics panel to show a status, so a game started beside a stale plugin simply had no
+    // scripts and no line saying why.
+    const std::string stale = copyOfPlugin(SUPERSONIC_TEST_PLUGIN_OLD, "launch_stale_plugin.so");
+    CHECK_MSG(!stale.empty(), "the old-major test plugin was built and can be copied");
+    if (stale.empty()) return;
+
+    Log::Clear();
+    HotReloadEngine engine;
+    engine.WatchPlugin(stale);
+    CHECK_MSG(!engine.IsLoaded(), "the stale plugin is not loaded");
+    CHECK_EQ(hotReloadErrors({"13", "14", "rebuild"}), size_t{1});
+
+    // A permanent refusal is not retried and is not said again: it is one line, not one per frame.
+    for (int frame = 0; frame < 200; ++frame) engine.Poll();
+    CHECK_MSG(hotReloadErrors({"13", "14"}) == 1,
+              "200 frames beside the same refused file add no second line");
+
+    // The other permanent refusals at launch say so too: a plugin with no minor, one from a newer
+    // header, and a library that is not a plugin at all.
+    Log::Clear();
+    const std::string noMinor = copyOfPlugin(SUPERSONIC_TEST_PLUGIN_NO_MINOR, "launch_no_minor_plugin.so");
+    const std::string newer = copyOfPlugin(SUPERSONIC_TEST_PLUGIN_NEWER, "launch_newer_plugin.so");
+    const std::string notAPlugin = aBrokenPlugin("launch_not_a_plugin.so");
+    CHECK_MSG(!noMinor.empty() && !newer.empty(), "the other test plugins can be copied");
+    if (noMinor.empty() || newer.empty()) return;
+    HotReloadEngine a, b, c;
+    a.WatchPlugin(noMinor);
+    b.WatchPlugin(newer);
+    CHECK_EQ(hotReloadErrors({"SupersonicScriptPluginMinor"}), size_t{1});
+    CHECK_EQ(hotReloadErrors({"14.99"}), size_t{1});
+    if (!notAPlugin.empty()) {
+        c.WatchPlugin(notAPlugin);
+        CHECK_EQ(hotReloadErrors({"SupersonicScriptPluginVersion", "SupersonicScriptPluginRegister"}), size_t{1});
+    }
+
+    // A plugin that loads logs no error, and a file that is not there is not an error.
+    Log::Clear();
+    const std::string good = copyOfPlugin(SUPERSONIC_TEST_PLUGIN_GOOD, "launch_good_plugin.so");
+    if (!good.empty()) {
+        HotReloadEngine ok;
+        ok.WatchPlugin(good);
+        CHECK(ok.IsLoaded());
+    }
+    HotReloadEngine absent;
+    absent.WatchPlugin((scratch() / "launch_absent_plugin.so").string());
+    CHECK_MSG(hotReloadErrors({""}) == 0, "a plugin that loads, and one that is absent, log no error");
+}
+
 static void runTests() {
+    testAPluginRefusedAtLaunchIsReportedInTheLogOnce();
     testAPluginBuiltAgainstTheOldMajorIsRefusedNamingBothVersions();
     testAPluginWithoutAMinorOrWithANewerOneIsRefused();
     testAPluginOfThisVersionLoadsAndItsScriptSeesTheLayoutItWasBuiltWith();

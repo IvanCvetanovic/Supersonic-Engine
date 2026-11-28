@@ -51,8 +51,12 @@ public:
     // Each argument is what the plugin answered, or nullopt if it exports no such symbol.
     //
     // In this order, because the first thing wrong is the thing to say:
-    //  1. a plugin missing the version or the register symbol is refused, naming what is
-    //     missing - the symbols are what makes it a plugin at all;
+    //  1. a plugin missing the version or the register symbol is refused, naming EVERY symbol
+    //     that is missing - the symbols are what makes it a plugin at all. The minor is named
+    //     too wherever the plugin is, or may be, of the engine's major (no version to say
+    //     otherwise, or the same major), so a plugin that lacks the minor and the register is
+    //     told about both at once; a plugin whose version names another major is not told
+    //     about a minor it could not have had;
     //  2. a different MAJOR is refused, naming both numbers. This is before the minor is
     //     looked at, so a plugin of an older major (which never had a minor export) is told
     //     its version is stale and not that a symbol it could not have had is missing;

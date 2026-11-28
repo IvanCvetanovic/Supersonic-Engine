@@ -67,3 +67,19 @@ if (MSVC)
 else()
     target_compile_options(GameScripts PRIVATE -Wconversion -Werror=conversion)
 endif()
+
+# NO CONTRACTION, for the same reason SupersonicCore has none (CMakeLists.txt, "THE ARITHMETIC IS SPELLED
+# OUT"): a script's arithmetic is simulation arithmetic - it runs on the fixed tick, writes the transform the
+# state hash reads, and a recording of a plugin's run is checked against hashes made on another machine - and
+# an FMA fusing a*b+c rounds once where the source says twice. Whether one is emitted depends on the target,
+# and SupersonicCore's PUBLIC -ffp-contract=off does not reach a plugin, which links nothing of the engine
+# (deliberately: see the include path above). So MouseTurnScript's `rotation -= delta * 0.01f` was two roundings
+# on x86-64 (baseline x86-64 has no FMA) and one on arm64, where clang and GCC contract by default: measured on
+# the sample's own arithmetic, clang for aarch64 emits fmsub/fmadd and nothing else without this, fmul and
+# fsub/fadd with it, and GCC with -mfma emits 18 fused operations in the sample and none with it. MSVC's
+# /fp:precise already does not contract on x64; it is written down so nobody wonders, as it is for the core.
+if (MSVC)
+    target_compile_options(GameScripts PRIVATE /fp:precise)
+else()
+    target_compile_options(GameScripts PRIVATE -ffp-contract=off)
+endif()

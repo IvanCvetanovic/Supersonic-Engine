@@ -46,14 +46,26 @@
  *
  * SCOPE. Each function says when it acts, in this vocabulary:
  *   tick      - reads or writes simulation state, on the fixed tick, and answers the
- *               same on every machine;
+ *               same on every machine: what it reads is in a recorded tick, so a replay
+ *               supplies it;
  *   queued    - recorded now and applied at the tick boundary, so nothing a script
  *               does changes what a later script reads in the same pass;
- *   frame     - presentation only; never use it to decide anything in the simulation
- *               (nothing frame-scoped is exposed to tick code at all from 14);
+ *   frame     - presentation, or the live machine: output (the log, text, visibility)
+ *               and reads of state that is NOT in a recorded tick (a pointer's hover,
+ *               typed text, the window's cursor mode). Never use one to decide anything
+ *               in the simulation;
  *   immediate - acts at once on state the simulation also writes. These are the
  *               exceptions, are named in the text, and make the outcome depend on the
  *               order scripts and the solver ran in: setVelocity and addForce.
+ *
+ * What 14 does and does not promise about the frame. No INPUT CHANNEL is a frame's value
+ * read as if it were the tick's any more: the mistake behind versions 11, 12 and 13 (the
+ * edges, the release, the click) and the two that 14 closes (mouseDelta, wasSubmitted) are
+ * all tick. It does NOT hide the frame from a script that calls a frame function inside
+ * its update, and three reads can be called there: ui->isHovered, ui->getText and
+ * input->cursorMode. Each is marked frame where it is declared, answers from the last
+ * frame or from the live device, and is not reproduced by a replay or a hidden run - so a
+ * script that lets one of them decide what the simulation does cannot be replayed.
  */
 
 /* offsetof, for the layout pins at the bottom of this file. */
@@ -92,6 +104,39 @@
  *   6 - added SupersonicScriptData: authored parameters and per-entity state.
  *   5 - added the UI block.
  */
+
+/* THE MINORS THAT FOLLOW 14.0, by owning card: the plan's contract for who appends what, and
+ * in what order. None of these has landed. The rules every one obeys are the ones at the top of
+ * this file: entity-valued parameters are SupersonicEntity, no existing slot changes signature
+ * or meaning, members are only appended. The final number of a minor is assigned when its card
+ * merges; the function names, signatures and units belong to the card that appends them, and are
+ * filed in the history above when it does. A card appends WITHOUT bumping the major.
+ *
+ *  14.1 [S6]            lookup and events blocks. Event kinds USER 0, ENTITY_DESTROYED 1,
+ *                       SCENE_LOADED 2.
+ *  14.2 [S7, S8]        one block each, after 14.1: S7's time block (requests only; nothing that
+ *                       could strand a replay) and S8's random block (named streams, with a
+ *                       per-entity flag).
+ *  14.3 [S1, S3, X1, S2] physics and world appends. S1: new slots raycastEx, isGroundedEx and
+ *                       contactAtEx, a layer lookup and ignoreCollision (raycast, isGrounded and
+ *                       contactAt stay as they are). S3 and X1: multi-hit, overlap and shape-cast
+ *                       slots. S2: the character block. Corrects README.md's sphere-overlap claim
+ *                       when it lands.
+ *  14.4 [S5, S6]        world appends: spawnPrefabEx returning an X2-reserved SupersonicEntity,
+ *                       setActive, isActive and setParent (queued); lookup appends parentOf and
+ *                       childrenOf.
+ *  14.5 [S10, S11]      the audio block, owned by S11 (handles come from the AudioLedger, never a
+ *                       device voice id; wasFinished is a one-tick edge), and the AUDIO_FINISHED
+ *                       event kind.
+ *  14.6 [S12, S13, S14] input appends (padConnected; rumble and vibrate, outputs that return
+ *                       nothing) and ui appends (value widgets, setImage); no hasFocus or
+ *                       isFocused, because focus is live state that is not recorded;
+ *                       UI_VALUE_CHANGED event kind.
+ *  14.7 [S19, S20]      the globals block, a last-load-failed flag, and queued save and load
+ *                       requests.
+ * Later still, as further minors and in no wave of the plan yet: S16 camera shake and follow;
+ * S18 animation events (event kinds), sockets and tween; S27 emitter control; S22a debug draw;
+ * S9 window and fullscreen; S24 path queries. */
 #define SUPERSONIC_SCRIPT_API_VERSION 14
 #define SUPERSONIC_SCRIPT_API_MINOR 0
 
@@ -104,6 +149,13 @@
  * Every function below that takes one answers "no such entity" for a token that
  * names nothing - a destroyed entity, a token of an old scene, a number a script made
  * up - exactly as it answers for 0. A destroyed contact partner reads as 0.
+ *
+ * The scene field is 1 + generation % 1023, so a token is recognised as old for 1022
+ * scene replacements after it was made and then, on exactly the 1023rd, can name the
+ * entity of the same id in the scene that has come round (every undo, redo, Stop and
+ * load is one replacement, so a long editor session gets there). Accepted, as EnTT's
+ * 4096 handle versions are: it takes a token held across a thousand scenes, which is
+ * the thing not to do. Hold one for the tick, or at most for the scene.
  *
  * It replaces the unsigned int of versions 5 to 13, which was the EnTT handle and could
  * not tell a destroyed entity from the one that took its slot. The old "none" of
@@ -152,8 +204,12 @@ extern "C" {
  * gets swapped. Names are passed as plain const char*, which keeps the
  * boundary POD and means adding an action needs no ABI change at all.
  *
- * Scope: tick, all of it. The edges (wasPressed, wasReleased) are the tick's and
- * are handed to one tick; so is mouseDelta from 14. */
+ * Scope: tick for isDown, wasPressed, wasReleased, axis and mouseDelta: the tick's
+ * snapshot of the devices, which is what a recording stores and a replay supplies. The
+ * edges (wasPressed, wasReleased) are handed to one tick; so is mouseDelta from 14.
+ * Scope: frame for setCursorMode and cursorMode, which act on and ask about the window
+ * and the editor's viewport: live, not recorded, and absent from a hidden or replayed run
+ * (see their own notes). */
 typedef struct SupersonicScriptInput {
     void* opaque;
     int   (*isDown)(void* opaque, const char* action);
@@ -185,7 +241,13 @@ typedef struct SupersonicScriptInput {
      * sets it once rather than fighting to hold it.
      *
      * cursorMode reports what is actually in force, which is what a script
-     * should test before treating mouseDelta as a look. */
+     * should test before treating mouseDelta as a look.
+     *
+     * Both are scope FRAME. cursorMode reads the live window and viewport focus, which a
+     * recording does not hold: a script that moves the simulation only while it answers
+     * LOCKED (the sample's MouseLookScript) does nothing in a hidden or replayed run, and
+     * a replay of it is a replay of no motion. Gate on mouseDelta alone, or on a parameter
+     * of the script, if what it does must reproduce. */
     void  (*setCursorMode)(void* opaque, int mode);
     int   (*cursorMode)(void* opaque);
 } SupersonicScriptInput;
@@ -248,8 +310,10 @@ typedef struct SupersonicScriptAnimation {
  * setText copies the string immediately; the pointer is not retained, so a
  * script may pass a stack buffer it is about to overwrite.
  *
- * Scope: tick for the questions (wasClicked, wasSubmitted); frame for the rest, which
- * change what is drawn and nothing the simulation reads. */
+ * Scope: tick for wasClicked and wasSubmitted. Scope: frame for the rest: setText,
+ * setVisible and setFill change what is drawn and nothing the simulation reads, and
+ * isHovered and getText READ what the last frame saw (the pointer's hover, what was typed),
+ * which is not in a recorded tick and is not reproduced by a replay - presentation only. */
 typedef struct SupersonicScriptUI {
     void* opaque;
     int (*wasClicked)(void* opaque, SupersonicEntity entity);
@@ -323,9 +387,9 @@ typedef struct SupersonicScriptData {
  * phase is 0 enter, 1 stay, 2 exit. Exit reports a zero normal, because the
  * bodies are apart and any direction would be invented. The normal always
  * points AWAY from the entity asking. outOther is 0 when the partner no longer
- * exists, which an Exit can be about.
+ * exists, which an Exit can be about. Scope: tick (contactCount, contactAt).
  *
- * SPAWN, DESTROY AND SETPOSITION are queued, not immediate. All three mutate the
+ * SPAWN, DESTROY, LOADSCENE AND SETPOSITION are queued, not immediate (scope: queued). All three mutate the
  * registry, and a script runs inside a view over that registry - creating an entity
  * there invalidates the iteration the caller is in the middle of. They take effect at
  * the tick boundary, so spawn() returns no id: the entity does not exist yet.
@@ -359,7 +423,7 @@ typedef struct SupersonicScriptWorld {
     void (*setVelocity)(void* opaque, SupersonicEntity entity, const float velocity[3]);
     void (*addForce)(void* opaque, SupersonicEntity entity, const float force[3]);
 
-    /* Queue a scene load. Takes effect at the same frame boundary spawn and
+    /* Queue a scene load (scope: queued). Takes effect at the same frame boundary spawn and
      * destroy do, and for a stronger version of the same reason: a load clears
      * and refills the registry, and a script runs inside a view over it.
      *
@@ -374,7 +438,7 @@ typedef struct SupersonicScriptWorld {
     /* --- appended in 14.0 ------------------------------------------------ */
 
     /* 1 if the token names a live entity of this scene, 0 for 0, a destroyed entity and a
-     * token of a scene that has been replaced. */
+     * token of a scene that has been replaced. Scope: tick. */
     int  (*entityValid)(void* opaque, SupersonicEntity entity);
 
     /* The entity's LOCAL position (relative to its parent; world space for an entity with
@@ -411,8 +475,9 @@ typedef struct SupersonicScriptWorld {
 /* The engine's log, so a plugin stops using printf and a console or a log file sees what
  * it says. The text is copied; the pointer is not retained. A null text is ignored.
  *
- * Scope: none that matters - log output is not simulation state and nothing reads it
- * back. Appended in 14.0. */
+ * Scope: frame (output only): log output is not simulation state and nothing reads it
+ * back, so a message may be written from any tick, and a replay writes it again.
+ * Appended in 14.0. */
 typedef struct SupersonicScriptLog {
     void* opaque;
     void (*message)(void* opaque, int level, const char* text);
@@ -514,7 +579,10 @@ typedef void (*SupersonicScriptPluginRegisterFn)(SupersonicScriptHost* host);
  * they sat inside a preprocessor conditional on the version being exactly 10 and
  * compiled to nothing from 11 on, while the comment above them and ARCHITECTURE.md
  * said they made a change impossible to forget. tests/test_scriptabi.cpp reads
- * this file and fails if a conditional on the version comes back.
+ * this file and fails if ANY preprocessor conditional in it names the version or the
+ * minor (whatever the spelling: ==, >=, defined(), #elif), or if a pin stands inside
+ * a conditional other than the include guard. It is held against a dozen spellings of
+ * the mistake, so the guard itself is known to be able to fail.
  *
  * Two kinds of pin. For each minor, the offset of the LAST member that minor added is
  * frozen: it never changes, whatever is appended after it. And the current size of each

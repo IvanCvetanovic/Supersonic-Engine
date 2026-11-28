@@ -1165,7 +1165,11 @@ added (frozen) - so editing a struct without bumping the version stops the plugi
 building, which is the only moment anyone is in a position to notice. For three
 versions (11, 12 and 13) they were wrapped in a conditional on the version being 10 and
 compiled to nothing, while this file said they made a change impossible to forget.
-`test_scriptabi` reads the header and fails if a conditional on the version returns.
+`test_scriptabi` reads the header and fails if any preprocessor conditional in it names the
+version or the minor (in whatever spelling), or if a pin stands inside a conditional other
+than the include guard; it is held against a dozen spellings of the mistake, so the guard
+is known to be able to fail. The minors that are planned after 14.0, by owning card, are
+the table in the header's history comment (14.1 S6 through 14.7 S19 and S20).
 
 **An entity is a 64-bit token.** `SupersonicEntity` is the entity's stable id
 (`core/EntityIds.hpp`) in bits 0-52 and the scene's generation in bits 53-62; 0 is
@@ -1177,14 +1181,25 @@ no id to a script gives it one, at that moment, in the order the engine hands
 entities out - the order of hits, contacts and scripts - and an `EntityIds::Assign`
 on a registry that was not in use puts it in use. Tokens carry the generation, which
 differs between a session with an undo history and a fresh process, so they never
-enter the state hash, an event queue or a recording: those keep raw ids.
+enter the state hash, an event queue or a recording: those keep raw ids. The scene
+field is `1 + generation % 1023`, so a token is recognised as old for 1022 replacements
+and the 1023rd can let a very old one name the entity of the same id again (an editor
+session gets there: every undo, redo and Stop is a replacement); hold a token for the
+tick or the scene, never across scenes.
 
 **Scope.** Each ABI function says when it acts: *tick* (reads or writes simulation
 state, on the fixed tick), *queued* (recorded now, applied at the tick boundary),
-*frame* (presentation only), *immediate* (acts at once on state the simulation also
-writes - `setVelocity` and `addForce`, the named exceptions, which make the outcome
-depend on the order scripts and the solver ran in). Nothing frame-scoped is exposed
-to tick code, which is the mistake behind versions 11, 12 and 13.
+*frame* (presentation, or the live machine: output, and reads of state that is not in
+a recorded tick), *immediate* (acts at once on state the simulation also writes -
+`setVelocity` and `addForce`, the named exceptions, which make the outcome depend on
+the order scripts and the solver ran in). No input channel is a frame's value read
+as the tick's from 14, which is the mistake behind versions 11, 12 and 13 and the
+two this version closes. The frame is not hidden from a script, though: `ui->isHovered`,
+`ui->getText` and `input->cursorMode` can be called inside a tick, are marked frame,
+and are not reproduced by a replay or a hidden run, so a script that lets one decide
+what the simulation does cannot be replayed (the sample's `MouseLookScript`, which
+gates on `cursorMode`, does nothing in such a run, which is why `MouseTurnScript`
+exists).
 
 **What a script sees of another entity.** Every script's own position, rotation and
 scale are written back to the registry after the *last* script of the pass, not after

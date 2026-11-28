@@ -15,8 +15,11 @@
 #include "TestHarness.hpp"
 #include "core/LayerStack.hpp"
 #include "core/Components.hpp"
+#include "core/SceneManager.hpp"
 #include "core/SceneSerializer.hpp"
 
+#include <filesystem>
+#include <fstream>
 #include <string>
 #include <vector>
 
@@ -364,8 +367,83 @@ static void testALayerPushedFromInsideTheSceneCallbackIsAttachedAndNotToldAboutT
     stack.Clear(&registry);
 }
 
+static void testEveryRouteThatReplacesTheSceneIsToldAndEveryRefusedOneIsNot() {
+    // The routes into the one place that counts scenes (the end of the serializer's apply), each
+    // as the engine takes it: a file (a game's loadScene and the editor's Open both end in
+    // SceneSerializer::Deserialize), a string (undo, redo and Stop), the scene manager's deferred
+    // New and Load (what ApplyPending does from inside a frame), and the loads that are REFUSED -
+    // a file that is not there, text that does not parse, a scene that parses and is structurally
+    // wrong - which leave the registry as it was and so must announce nothing: a layer told about
+    // a replacement that did not happen would throw away entities that are still there.
+    namespace fs = std::filesystem;
+    const fs::path dir = fs::temp_directory_path() / "supersonic-test-layerstack";
+    std::error_code ec;
+    fs::create_directories(dir, ec);
+    const std::string scenePath = (dir / "one.scene").string();
+
+    entt::registry registry;
+    std::vector<std::string> log;
+    LayerStack stack;
+    stack.Push(std::make_unique<SceneWatcher>("watcher", &log), registry);
+    const auto told = [&]() {
+        stack.SyncScene(registry);
+        return countOf(log, "watcher:scene");
+    };
+
+    // A file written by the engine, then read back.
+    CHECK(SceneSerializer::DeserializeFromString(registry, kOneEntityScene).ok);
+    CHECK_EQ(told(), size_t{1});
+    CHECK(SceneSerializer::Serialize(registry, scenePath).ok);
+    CHECK_EQ(told(), size_t{1});   // writing a scene replaces nothing
+
+    const auto fromFile = SceneSerializer::Deserialize(registry, scenePath);
+    CHECK_MSG(fromFile.ok, "the scene file loads: " + fromFile.message);
+    CHECK_MSG(told() == 2, "told once after a load from a file");
+
+    // The scene manager, as ApplyPending does it from inside a frame: nothing happens until then.
+    SceneManager manager;
+    SerializationResult result;
+    manager.RequestLoad(scenePath);
+    CHECK_MSG(told() == 2, "a load that is only requested has replaced nothing");
+    CHECK(manager.ApplyPending(registry, result) && result.ok);
+    CHECK_MSG(told() == 3, "told once after the manager applies a load");
+
+    manager.RequestNew();
+    CHECK_MSG(told() == 3, "and a New scene that is only requested has replaced nothing");
+    CHECK(manager.ApplyPending(registry, result) && result.ok);
+    CHECK_MSG(told() == 4 && registry.storage<entt::entity>().free_list() == 0u,
+              "told once after the manager applies a New scene (which loads an empty one)");
+
+    // Refused loads leave the scene as it was and are announced to nobody.
+    const std::string before = SceneSerializer::SerializeToString(registry);
+    manager.RequestLoad((dir / "no_such.scene").string());
+    CHECK(manager.ApplyPending(registry, result));
+    CHECK_MSG(!result.ok, "a scene file that is not there is refused");
+    CHECK_MSG(told() == 4, "and announced to nobody");
+
+    const auto garbage = SceneSerializer::DeserializeFromString(registry, "this is not json {");
+    CHECK_MSG(!garbage.ok, "text that does not parse is refused");
+    CHECK_MSG(told() == 4, "and announced to nobody");
+
+    const auto malformed = SceneSerializer::DeserializeFromString(registry, R"({"Version": 3, "Entities": 7})");
+    CHECK_MSG(!malformed.ok, "a scene whose entity list is not a list is refused: " + malformed.message);
+    CHECK_MSG(told() == 4, "and announced to nobody");
+
+    {
+        std::ofstream broken(dir / "broken.scene");
+        broken << R"({"Version": 3, "Entities": [{"Tag": "A", "Id": 2}, {"Tag": "B", "Id": 2}]})";   // a duplicate id
+    }
+    const auto duplicate = SceneSerializer::Deserialize(registry, (dir / "broken.scene").string());
+    CHECK_MSG(!duplicate.ok, "a scene file with two entities of one id is refused: " + duplicate.message);
+    CHECK_MSG(told() == 4, "and announced to nobody");
+    CHECK_MSG(SceneSerializer::SerializeToString(registry) == before, "the scene is as it was after every refusal");
+
+    stack.Clear(&registry);
+}
+
 static void runTests() {
     testALayerIsToldWhenTheSceneIsReplaced();
+    testEveryRouteThatReplacesTheSceneIsToldAndEveryRefusedOneIsNot();
     testALayerPushedFromInsideTheSceneCallbackIsAttachedAndNotToldAboutThatScene();
     testLayersRunInPushOrder();
     testLayersDetachInReverse();

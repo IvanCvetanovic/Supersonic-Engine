@@ -23,20 +23,23 @@
 #include "core/ContactTracker.hpp"
 #include "core/EntityIds.hpp"
 #include "core/HotReloadEngine.hpp"
+#include "core/Input.hpp"
 #include "core/Log.hpp"
 #include "core/PhysicsSystem.hpp"
 #include "core/SceneSerializer.hpp"
 #include "core/ScriptEngine.hpp"
 #include "core/ScriptPluginApi.h"
 #include "core/ScriptRegistry.hpp"
+#include "core/UIInput.hpp"
 
 #include <glm/gtc/matrix_transform.hpp>
 
+#include <algorithm>
+#include <chrono>
 #include <cstdint>
 #include <cstring>
 #include <fstream>
 #include <optional>
-#include <regex>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -83,6 +86,9 @@ struct Seen {
     float self[3]{9, 9, 9};
     float working[3]{9, 9, 9};
     int targetValid{-1};
+    int rayHit{-1};
+    float rayDistance{-1.0f};
+    int grounded{-1};
 };
 Seen g_seen;
 SupersonicEntity g_target = 0;
@@ -97,13 +103,34 @@ void probeScript(SupersonicScriptContext* ctx) {
 
 void moverScript(SupersonicScriptContext* ctx) { ctx->position[0] += 10.0f; }
 
+// Moves ITSELF first, then reads itself back through the ABI: ctx->position is the working copy
+// (it has moved) and getPosition(self) is where the entity stood when the pass began (it has not).
+// A reader that never moved could not tell the two apart.
 void readerScript(SupersonicScriptContext* ctx) {
     const SupersonicScriptWorld* world = ctx->world;
+    ctx->position[0] += 5.0f;
     g_seen.targetValid = world->entityValid(world->opaque, g_target);
     world->getPosition(world->opaque, g_target, g_seen.local);
     world->getWorldPosition(world->opaque, g_target, g_seen.world);
     world->getPosition(world->opaque, ctx->entityId, g_seen.self);
     for (int i = 0; i < 3; ++i) g_seen.working[i] = ctx->position[i];
+}
+
+// A collider that walks away: what a later script's ray and grounding query see of it depends on
+// whether this script's result is in the registry yet.
+void colliderMoverScript(SupersonicScriptContext* ctx) { ctx->position[0] += 10.0f; }
+
+// Asks the world about the collider as it stood at the start of the pass: a ray down the z axis at
+// x = 0, and whether a point 1 above the origin is grounded.
+void rayReaderScript(SupersonicScriptContext* ctx) {
+    const SupersonicScriptPhysics* physics = ctx->physics;
+    const float origin[3] = {0.0f, 0.0f, 5.0f};
+    const float direction[3] = {0.0f, 0.0f, -1.0f};
+    float distance = -1.0f;
+    g_seen.rayHit = physics->raycast(physics->opaque, origin, direction, 100.0f, 0, nullptr, nullptr, &distance, nullptr);
+    g_seen.rayDistance = distance;
+    const float above[3] = {0.0f, 1.0f, 0.0f};
+    g_seen.grounded = physics->isGrounded(physics->opaque, above, 1.0f, 0);
 }
 
 void setterScript(SupersonicScriptContext* ctx) {
@@ -132,6 +159,8 @@ void registerProbes() {
     auto& scripts = ScriptRegistry::Get();
     scripts.Register("AbiProbe", &probeScript, ScriptRegistry::Origin::Plugin);
     scripts.Register("AbiMover", &moverScript, ScriptRegistry::Origin::Plugin);
+    scripts.Register("AbiColliderMover", &colliderMoverScript, ScriptRegistry::Origin::Plugin);
+    scripts.Register("AbiRayReader", &rayReaderScript, ScriptRegistry::Origin::Plugin);
     scripts.Register("AbiReader", &readerScript, ScriptRegistry::Origin::Plugin);
     scripts.Register("AbiSetter", &setterScript, ScriptRegistry::Origin::Plugin);
     scripts.Register("AbiSecondSetter", &secondSetterScript, ScriptRegistry::Origin::Plugin);
@@ -208,6 +237,56 @@ std::string readFile(const char* path) {
     return text.str();
 }
 
+// What is wrong with the way the header's pins are guarded, one line of prose per problem; empty
+// when nothing is. At version 13 they sat inside `#if SUPERSONIC_SCRIPT_API_VERSION == 10` and
+// compiled to nothing, and a guard that matched only that spelling would let the next one in as
+// `#if (SUPERSONIC_SCRIPT_API_VERSION == 10)`, `>= 11`, `!= 14`, an `#elif`, a `defined(...) && ...`,
+// an `#if 0` or a switch of somebody's own. So the rule is about where a pin may stand, not about
+// how a bad condition is written:
+//  - no preprocessor conditional anywhere in the header names the version or the minor (the
+//    include guard and the platform and language switches do not); and
+//  - every SUPERSONIC_ABI_ASSERT is outside every conditional but the include guard, the one that
+//    wraps the whole file.
+// Comments are removed first, so prose that mentions a conditional is not one.
+std::vector<std::string> pinGuardProblems(std::string text) {
+    std::vector<std::string> problems;
+    for (size_t open = text.find("/*"); open != std::string::npos; open = text.find("/*", open)) {
+        const size_t close = text.find("*/", open + 2);
+        const size_t end = close == std::string::npos ? text.size() : close + 2;
+        // Newlines kept, so a problem is reported on the line it is on.
+        for (size_t at = open; at < end; ++at) if (text[at] != '\n') text[at] = ' ';
+        open = end;
+    }
+
+    std::vector<std::string> open;   // the conditions of the conditionals enclosing this line
+    std::istringstream lines(text);
+    std::string line;
+    int number = 0;
+    while (std::getline(lines, line)) {
+        ++number;
+        const size_t first = line.find_first_not_of(" \t");
+        if (first == std::string::npos) continue;
+        const std::string at = "line " + std::to_string(number) + ": ";
+        if (line[first] == '#') {
+            size_t word = line.find_first_not_of(" \t", first + 1);
+            const std::string directive = word == std::string::npos ? "" : line.substr(word, line.find_first_of(" \t(", word) - word);
+            const std::string rest = word == std::string::npos ? "" : line.substr(word + directive.size());
+            const bool conditional = directive == "if" || directive == "ifdef" || directive == "ifndef" || directive == "elif";
+            if (conditional && rest.find("SUPERSONIC_SCRIPT_API_VERSION") != std::string::npos) {
+                problems.push_back(at + "a conditional on the version: " + line);
+            }
+            if (conditional && rest.find("SUPERSONIC_SCRIPT_API_MINOR") != std::string::npos) {
+                problems.push_back(at + "a conditional on the minor: " + line);
+            }
+            if (directive == "if" || directive == "ifdef" || directive == "ifndef") open.push_back(rest);
+            if (directive == "endif" && !open.empty()) open.pop_back();
+        } else if (line.find("SUPERSONIC_ABI_ASSERT(", first) == first) {
+            if (open.size() != 1) problems.push_back(at + "a pin inside " + std::to_string(open.size()) + " conditionals (only the include guard may enclose one)");
+        }
+    }
+    return problems;
+}
+
 } // namespace
 
 static void testThePinsAreUnconditionalAndHoldForEveryMinor() {
@@ -281,14 +360,65 @@ static void testThePinsAreUnconditionalAndHoldForEveryMinor() {
     // plugin would still build. Read from the repository root (this suite's working directory).
     const std::string header = readFile("src/core/ScriptPluginApi.h");
     CHECK_MSG(!header.empty(), "src/core/ScriptPluginApi.h was not found from the working directory");
-    CHECK_MSG(!std::regex_search(header, std::regex(R"(#\s*if\s+SUPERSONIC_SCRIPT_API_VERSION\s*==)")),
-              "the pins must not be conditional on the version: that is what disabled every one of them at 13");
+    for (const std::string& problem : pinGuardProblems(header)) {
+        CHECK_MSG(false, "the pins must be unconditional, which is what disabled every one of them at 13: " + problem);
+    }
     size_t asserts = 0;
-    for (size_t at = header.find("SUPERSONIC_ABI_ASSERT("); at != std::string::npos;
-         at = header.find("SUPERSONIC_ABI_ASSERT(", at + 1)) {
+    for (size_t at = header.find("\nSUPERSONIC_ABI_ASSERT("); at != std::string::npos;
+         at = header.find("\nSUPERSONIC_ABI_ASSERT(", at + 1)) {
         ++asserts;
     }
     CHECK_MSG(asserts >= 30, "the header carries its pins: found " + std::to_string(asserts));
+}
+
+static void testTheGuardAgainstConditionalPinsCatchesEverySpellingOfOne() {
+    // The guard is only worth having if it can fail, and the one it replaced matched a single
+    // spelling. Each of these is the real header with its pins wrapped the way a careless edit
+    // would; every one must be refused, and the header as it stands must not be.
+    const std::string header = readFile("src/core/ScriptPluginApi.h");
+    CHECK(!header.empty());
+    CHECK_MSG(pinGuardProblems(header).empty(), "the real header is clean");
+
+    const std::string first = "/* The token is 64 bits on every ABI";
+    const std::string last = "#ifdef __cplusplus\n}\n#endif\n\n#endif /* SUPERSONIC_SCRIPT_PLUGIN_API_H */";
+    const size_t firstAt = header.find(first);
+    const size_t lastAt = header.rfind(last);
+    CHECK_MSG(firstAt != std::string::npos && lastAt != std::string::npos && firstAt < lastAt,
+              "the markers this case wraps the pins between are still in the header");
+    if (firstAt == std::string::npos || lastAt == std::string::npos || firstAt >= lastAt) return;
+    const auto wrapped = [&](const std::string& directive) {
+        return header.substr(0, firstAt) + directive + "\n" + header.substr(firstAt, lastAt - firstAt) +
+               "#endif\n" + header.substr(lastAt);
+    };
+
+    for (const char* directive : {
+             "#if SUPERSONIC_SCRIPT_API_VERSION == 10",          // the one that bit
+             "#if (SUPERSONIC_SCRIPT_API_VERSION == 10)",
+             "#  if   SUPERSONIC_SCRIPT_API_VERSION==10",
+             "#if SUPERSONIC_SCRIPT_API_VERSION >= 11",
+             "#if SUPERSONIC_SCRIPT_API_VERSION != 14",
+             "#if defined(SUPERSONIC_SCRIPT_API_VERSION) && SUPERSONIC_SCRIPT_API_VERSION == 10",
+             "#if SUPERSONIC_SCRIPT_API_MINOR >= 1",
+             "#if 0",
+             "#ifdef SUPERSONIC_NO_ABI_PINS",
+             "#ifndef SUPERSONIC_ABI_PINS",
+             "#ifdef __cplusplus"}) {
+        CHECK_MSG(!pinGuardProblems(wrapped(directive)).empty(),
+                  std::string("the pins wrapped in `") + directive + "` are refused");
+    }
+
+    // A conditional on the version that does not wrap a pin is still refused: it may wrap whatever
+    // the pins depend on.
+    std::string elsewhere = header;
+    const size_t marker = elsewhere.find("#define SUPERSONIC_SCRIPT_API_MINOR 0");
+    CHECK(marker != std::string::npos);
+    elsewhere.insert(marker, "#elif SUPERSONIC_SCRIPT_API_VERSION == 10\n#endif\n");
+    CHECK(!pinGuardProblems(elsewhere).empty());
+
+    // And prose is not a conditional: the same text inside a comment, or after a comment opener, is fine.
+    std::string commented = header;
+    commented.insert(commented.find(first), "/* #if SUPERSONIC_SCRIPT_API_VERSION == 10 */\n");
+    CHECK_MSG(pinGuardProblems(commented).empty(), "a conditional named in a comment is not one");
 }
 
 // --- the gate ----------------------------------------------------------------
@@ -339,6 +469,29 @@ static void testThePluginGate() {
     CHECK(!noRegister.accepted);
     CHECK_MSG(noRegister.message.find("SupersonicScriptPluginRegister") != std::string::npos, noRegister.message);
     CHECK(!gate(std::nullopt, std::nullopt, false).accepted);
+
+    // Every symbol that is missing is named, in one message: a plugin that lacks several was most
+    // likely not built from the header at all, and telling it one at a time is a rebuild per symbol.
+    // The minor counts as missing wherever the plugin is, or may be, of the major that requires it.
+    const auto names = [](const V& verdict, const char* symbol) {
+        return verdict.message.find(symbol) != std::string::npos;
+    };
+    const V none = gate(std::nullopt, std::nullopt, false);
+    CHECK_MSG(names(none, "SupersonicScriptPluginVersion") && names(none, "SupersonicScriptPluginMinor") &&
+                  names(none, "SupersonicScriptPluginRegister"),
+              "with nothing exported all three are named: " + none.message);
+    const V minorAndRegister = gate(14, std::nullopt, false);
+    CHECK(!minorAndRegister.accepted);
+    CHECK_MSG(names(minorAndRegister, "SupersonicScriptPluginMinor") &&
+                  names(minorAndRegister, "SupersonicScriptPluginRegister"),
+              "a plugin of this major with neither the minor nor the register is told about both, not the "
+              "second after it has rebuilt for the first: " + minorAndRegister.message);
+    CHECK_MSG(!names(minorAndRegister, "SupersonicScriptPluginVersion"), "and not about the one it has");
+    const V oldNoRegister = gate(13, std::nullopt, false);
+    CHECK(!oldNoRegister.accepted);
+    CHECK_MSG(names(oldNoRegister, "SupersonicScriptPluginRegister") &&
+                  !names(oldNoRegister, "SupersonicScriptPluginMinor"),
+              "a plugin of another major never had a minor to be missing: " + oldNoRegister.message);
 
     // A minor that cannot be one.
     CHECK(!gate(14, -1, true).accepted);
@@ -556,6 +709,105 @@ static void testWorldPositionComposesFromLocalsAndNotFromTheFrameCache() {
     forgetProbes();
 }
 
+// A hierarchy of `count` entities, each at local (1, 0, 0) and each the child of the one made before
+// it, so the last is `count` deep and its world x is `count` (translations only, so the sum is exact
+// in a float and does not depend on the order the matrices are multiplied in). `ring` closes the
+// chain into a cycle by making the FIRST entity the child of the last.
+std::vector<entt::entity> aChainOfUnitSteps(entt::registry& registry, size_t count, bool ring) {
+    std::vector<entt::entity> chain;
+    chain.reserve(count);
+    for (size_t i = 0; i < count; ++i) {
+        const entt::entity entity = registry.create();
+        registry.emplace<TransformComponent>(entity).position = glm::vec3(1.0f, 0.0f, 0.0f);
+        if (i > 0) registry.emplace<HierarchyComponent>(entity).parent = chain.back();
+        chain.push_back(entity);
+    }
+    if (ring && count > 0) registry.emplace<HierarchyComponent>(chain.front()).parent = chain.back();
+    return chain;
+}
+
+float worldXOf(entt::registry& registry, entt::entity entity) {
+    const ScriptEngine::Blocks blocks = ScriptEngine::MakeBlocks(registry);
+    float out[3] = {-1.0f, -1.0f, -1.0f};
+    CHECK(blocks.world.getWorldPosition(blocks.world.opaque, ScriptEngine::TokenOf(registry, entity), out));
+    return out[0];
+}
+
+// Seconds for one getWorldPosition at the bottom of a chain of `count`, the best of three.
+double secondsForTheDeepestOf(size_t count, bool ring) {
+    entt::registry registry;
+    const std::vector<entt::entity> chain = aChainOfUnitSteps(registry, count, ring);
+    const ScriptEngine::Blocks blocks = ScriptEngine::MakeBlocks(registry);
+    const SupersonicEntity token = ScriptEngine::TokenOf(registry, chain.back());
+    double best = 1e9;
+    for (int attempt = 0; attempt < 3; ++attempt) {
+        float out[3];
+        const auto start = std::chrono::steady_clock::now();
+        blocks.world.getWorldPosition(blocks.world.opaque, token, out);
+        best = std::min(best, std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count());
+    }
+    return best;
+}
+
+static void testWorldPositionCostsTheDepthOfTheHierarchyAndNotItsSquare() {
+    // The header says the cost is the depth of the hierarchy. The guard against a cycle rescanned the
+    // whole chain for every ancestor, which made it the SQUARE of the depth, and getWorldPosition
+    // memoises nothing: a scene with one deep parent chain and a script that asks about its bottom
+    // each tick stalled the tick (64000 deep: about 0.9 s a call). Wall-clock times are noise on a
+    // loaded machine, so this does not ask how long a call takes but how the time GROWS: four times
+    // the depth is about four times the cost when linear and about sixteen when quadratic, and the
+    // line is drawn between them. Best of three, at sizes large enough to measure.
+    for (const bool ring : {false, true}) {
+        const double small = secondsForTheDeepestOf(8000, ring);
+        const double large = secondsForTheDeepestOf(32000, ring);
+        const double growth = large / std::max(small, 1e-7);
+        CHECK_MSG(growth < 9.0,
+                  std::string("four times the depth (") + (ring ? "a ring" : "a chain") + ") costs " +
+                      std::to_string(growth) + " times as much: that is the square of the depth, not the depth (" +
+                      std::to_string(small * 1e3) + " ms -> " + std::to_string(large * 1e3) + " ms)");
+    }
+}
+
+static void testWorldPositionOfADeepOrCyclicHierarchyIsExactAtTheEdgesOfTheGuard() {
+    // The depths on either side of where a guard that changes strategy would change it, and rings
+    // and tails-into-rings of the same sizes: the answer is the number of nodes the walk climbs, and
+    // for a cycle that is the number of DISTINCT nodes (it stops when the next parent is one it has
+    // already passed), whichever way the guard finds out.
+    for (const size_t depth : {size_t{1}, size_t{2}, size_t{3}, size_t{31}, size_t{32}, size_t{33}, size_t{34},
+                               size_t{63}, size_t{64}, size_t{65}, size_t{66}, size_t{129}, size_t{1000}}) {
+        entt::registry registry;
+        const std::vector<entt::entity> chain = aChainOfUnitSteps(registry, depth, false);
+        CHECK_MSG(worldXOf(registry, chain.back()) == static_cast<float>(depth),
+                  "a chain " + std::to_string(depth) + " deep climbs every one of them");
+        CHECK_MSG(worldXOf(registry, chain.front()) == 1.0f, "and its top is its own local position");
+
+        entt::registry looped;
+        const std::vector<entt::entity> ring = aChainOfUnitSteps(looped, depth, true);
+        CHECK_MSG(worldXOf(looped, ring.back()) == static_cast<float>(depth),
+                  "a ring of " + std::to_string(depth) + " stops after each of its nodes once, and terminates");
+    }
+
+    // A tail that runs into a ring: the walk takes the tail and then the ring once round.
+    for (const size_t tail : {size_t{0}, size_t{1}, size_t{70}}) {
+        for (const size_t ringSize : {size_t{2}, size_t{3}, size_t{70}}) {
+            entt::registry registry;
+            const std::vector<entt::entity> ring = aChainOfUnitSteps(registry, ringSize, true);
+            entt::entity below = ring.front();
+            for (size_t i = 0; i < tail; ++i) {
+                const entt::entity entity = registry.create();
+                registry.emplace<TransformComponent>(entity).position = glm::vec3(1.0f, 0.0f, 0.0f);
+                registry.emplace<HierarchyComponent>(entity).parent = below;
+                below = entity;
+            }
+            // `below` is the bottom of the tail (or the ring's first node, with no tail): it climbs
+            // `tail` nodes, then the ring from its first node up round to the last, whose parent is
+            // already passed.
+            CHECK_MSG(worldXOf(registry, below) == static_cast<float>(tail + ringSize),
+                      "a tail of " + std::to_string(tail) + " into a ring of " + std::to_string(ringSize));
+        }
+    }
+}
+
 static void testScriptsSeeThePassStartWorldWhateverTheirOrder() {
     registerProbes();
 
@@ -564,11 +816,12 @@ static void testScriptsSeeThePassStartWorldWhateverTheirOrder() {
         // adding A then B and B then A runs the two scripts in opposite orders.
         entt::registry registry;
         entt::entity mover = entt::null;
+        entt::entity reader = entt::null;
         if (order == 0) {
             mover = addScripted(registry, "AbiMover", glm::vec3(1.0f, 2.0f, 3.0f));
-            addScripted(registry, "AbiReader", glm::vec3(0.0f));
+            reader = addScripted(registry, "AbiReader", glm::vec3(0.0f));
         } else {
-            addScripted(registry, "AbiReader", glm::vec3(0.0f));
+            reader = addScripted(registry, "AbiReader", glm::vec3(0.0f));
             mover = addScripted(registry, "AbiMover", glm::vec3(1.0f, 2.0f, 3.0f));
         }
         g_target = ScriptEngine::TokenOf(registry, mover);
@@ -582,14 +835,65 @@ static void testScriptsSeeThePassStartWorldWhateverTheirOrder() {
                   "the mover's LOCAL position is what it was when the pass began, whichever ran first" + which);
         CHECK_MSG(g_seen.world[0] == 1.0f && g_seen.world[1] == 2.0f && g_seen.world[2] == 3.0f,
                   "and so is its world position" + which);
-        CHECK_MSG(g_seen.self[0] == 0.0f, "a script's own getPosition is the pass start too" + which);
+
+        // The reader moved ITSELF (ctx->position is the working copy, 5) and then read itself back
+        // through the ABI, which answers with where it stood when the pass began (0): the same
+        // meaning for the caller as for everyone else.
+        CHECK_MSG(g_seen.working[0] == 5.0f, "the reader's own ctx->position is the working copy, already moved" + which);
+        CHECK_MSG(g_seen.self[0] == 0.0f, "while its own getPosition is the pass start" + which);
+
+        // After the pass the registry holds BOTH scripts' writes.
         CHECK_MSG(registry.get<TransformComponent>(mover).position.x == 11.0f,
                   "and after the pass the registry holds the mover's write" + which);
+        CHECK_MSG(registry.get<TransformComponent>(reader).position.x == 5.0f,
+                  "and the reader's own" + which);
 
         // The next tick sees what this one produced.
         g_seen = Seen{};
         ScriptEngine::Update(registry, 1.0f / 60.0f);
         CHECK_MSG(g_seen.local[0] == 11.0f, "the following pass starts from it" + which);
+        CHECK_MSG(g_seen.self[0] == 5.0f, "including the reader's own" + which);
+    }
+    forgetProbes();
+}
+
+static void testARayAndAGroundingQueryInThePassSeeAColliderWhereThePassFoundIt() {
+    // The half of "a script sees the pass-start world" that is about the engine's own queries and
+    // not the ABI's position reads: PhysicsSystem::Raycast and IsGrounded read the registry's
+    // transforms, so they answer from the world as it stood when the pass began only because
+    // nobody has written a result back yet. A box at the origin walks to x = 10 in one script; a
+    // ray down the z axis at x = 0 and a grounding query over the origin, in another, must still
+    // find it there in either pool order - and must find it gone in the next pass.
+    registerProbes();
+
+    for (int order = 0; order < 2; ++order) {
+        entt::registry registry;
+        const auto addMover = [&]() {
+            const entt::entity box = addScripted(registry, "AbiColliderMover", glm::vec3(0.0f));
+            registry.emplace<BoxColliderComponent>(box);
+            return box;
+        };
+        entt::entity box = entt::null;
+        if (order == 0) {
+            box = addMover();
+            addScripted(registry, "AbiRayReader", glm::vec3(0.0f, 0.0f, 5.0f));
+        } else {
+            addScripted(registry, "AbiRayReader", glm::vec3(0.0f, 0.0f, 5.0f));
+            box = addMover();
+        }
+        const std::string which = order == 0 ? " (mover first in the pool)" : " (reader first in the pool)";
+
+        g_seen = Seen{};
+        ScriptEngine::Update(registry, 1.0f / 60.0f);
+        CHECK_MSG(g_seen.rayHit == 1 && g_seen.rayDistance == 4.5f,
+                  "the ray finds the box where the pass found it, 4.5 away" + which);
+        CHECK_MSG(g_seen.grounded == 1, "and so does the grounding query" + which);
+        CHECK_MSG(registry.get<TransformComponent>(box).position.x == 10.0f, "while the box has moved after it" + which);
+
+        g_seen = Seen{};
+        ScriptEngine::Update(registry, 1.0f / 60.0f);
+        CHECK_MSG(g_seen.rayHit == 0 && g_seen.grounded == 0,
+                  "the next pass starts from the moved box and the ray misses it" + which);
     }
     forgetProbes();
 }
@@ -671,6 +975,261 @@ static void testSetPositionIsQueuedAndConflictsResolveTheSameInEveryOrder() {
     forgetProbes();
 }
 
+// --- the slots whose MEANING the bump changed, through the ABI ------------------------
+//
+// input->mouseDelta and ui->wasSubmitted were rescoped from the frame to the tick by the 13 -> 14
+// bump, and the suites that pin the latches (test_input, test_uiinput, test_replay) test the
+// accessors the slots call, not the slots: a slot that read the frame's value again, which is
+// exactly what the bump removed, passed all three. These call the slots MakeBlocks hands a script,
+// at a moment when the frame's value and the tick's differ.
+
+static RawInputState pointerAtPosition(float x, float y) {
+    RawInputState state{};
+    state.mousePosition = glm::vec2(x, y);
+    return state;
+}
+
+static void testMouseDeltaThroughTheAbiIsTheTicksAndNotTheFrames() {
+    Input::ClearBindings();
+    Input::SetCursorMode(CursorMode::Normal);
+    Input::SuppressCursorCapture(false);
+    Input::SetWindowFocused(true);
+    Input::SetTextCaptureActive(false);
+    Input::Update(RawInputState{});
+    Input::Update(RawInputState{});
+
+    entt::registry registry;
+    const ScriptEngine::Blocks blocks = ScriptEngine::MakeBlocks(registry);
+    const auto delta = [&]() {
+        float out[2] = {-99.0f, -99.0f};
+        blocks.input.mouseDelta(blocks.input.opaque, out);
+        return glm::vec2(out[0], out[1]);
+    };
+
+    Input::Update(pointerAtPosition(100.0f, 100.0f));
+    Input::BeginTickInput();
+    Input::BeginTickInput();   // whatever the baseline frame left behind is gone
+
+    // Two frames move the pointer and no tick runs between them: the first tick after them is
+    // handed all of it, which the frame's delta (the last frame's alone) could not do.
+    Input::Update(pointerAtPosition(110.0f, 100.0f));
+    Input::Update(pointerAtPosition(130.0f, 90.0f));
+    Input::BeginTickInput();
+    CHECK_MSG(delta() == glm::vec2(30.0f, -10.0f), "the tick is handed every pixel since the last tick");
+    CHECK_MSG(Input::MouseDelta() == glm::vec2(20.0f, -10.0f),
+              "while the frame's own delta is only the last frame's (the premise of this case)");
+
+    // A frame that runs three ticks: the movement belongs to one of them. The frame's delta is
+    // still 10 on the second and the third, which is what a slot reading it would hand them.
+    Input::Update(pointerAtPosition(140.0f, 90.0f));
+    Input::BeginTickInput();
+    CHECK_MSG(delta() == glm::vec2(10.0f, 0.0f), "the first tick of a frame gets the frame's movement");
+    Input::BeginTickInput();
+    CHECK_MSG(Input::MouseDelta() == glm::vec2(10.0f, 0.0f), "(the frame's delta has not moved)");
+    CHECK_MSG(delta() == glm::vec2(0.0f), "and the second tick of the same frame gets none of it");
+    Input::BeginTickInput();
+    CHECK_MSG(delta() == glm::vec2(0.0f), "nor the third");
+
+    // A replayed tick reads what the recording holds, not the devices.
+    Input::TickInput recorded;
+    recorded.mouseDelta = glm::vec2(-4.0f, 9.0f);
+    Input::Update(pointerAtPosition(900.0f, 900.0f));
+    Input::BeginReplayedTick(recorded);
+    CHECK_MSG(delta() == glm::vec2(-4.0f, 9.0f), "a replayed tick reads the recorded movement");
+    Input::EndReplayedTick();
+    Input::DiscardPendingTickInput();
+
+    // Null is not a crash.
+    blocks.input.mouseDelta(blocks.input.opaque, nullptr);
+}
+
+static void testWasSubmittedThroughTheAbiIsTheTicksAndNotTheFrames() {
+    entt::registry registry;
+    const entt::entity field = registry.create();
+    registry.emplace<UITextFieldComponent>(field);
+    const SupersonicEntity token = ScriptEngine::TokenOf(registry, field);
+    const ScriptEngine::Blocks blocks = ScriptEngine::MakeBlocks(registry);
+    const auto submitted = [&]() { return blocks.ui.wasSubmitted(blocks.ui.opaque, token); };
+    auto& state = registry.get<UITextFieldComponent>(field);
+
+    // The frame saw an Enter that no tick has taken yet: the frame's flag is up and the tick's is not.
+    state.submitted = true;
+    state.submitPending = true;
+    CHECK_MSG(submitted() == 0, "an Enter the frame saw and no tick has taken is not this tick's");
+
+    // The first tick after it hears it; the frame's flag is still up for the second, which must not.
+    UIInput::BeginTickClicks(registry);
+    CHECK_MSG(submitted() == 1, "the tick that takes the Enter is told");
+    UIInput::BeginTickClicks(registry);
+    CHECK_MSG(state.submitted, "(the frame's flag is still up: the premise of this case)");
+    CHECK_MSG(submitted() == 0, "the next tick of the same frame is not, whatever the frame's flag says");
+
+    // A replayed tick hears none, and leaves none queued, whatever was typed live.
+    state.submitPending = true;
+    UIInput::BeginReplayedTickClicks(registry, {});
+    CHECK_MSG(submitted() == 0, "a replayed tick reports no submit");
+    UIInput::BeginTickClicks(registry);
+    CHECK_MSG(submitted() == 0, "and the live Enter was not left for the tick after it");
+
+    // An entity that is not a field, and a token that names nothing, answer 0.
+    CHECK_EQ(blocks.ui.wasSubmitted(blocks.ui.opaque, 0), 0);
+    const entt::entity plain = registry.create();
+    CHECK_EQ(blocks.ui.wasSubmitted(blocks.ui.opaque, ScriptEngine::TokenOf(registry, plain)), 0);
+}
+
+// --- every slot that takes an entity converts its token ------------------------------
+//
+// Seven of the slots were pinned by a case of their own (raycast's ignore, contactAt's partner,
+// destroyEntity, entityValid, getPosition, getWorldPosition, setPosition) and the other eleven
+// were pinned by the compiler for the TYPE alone: a slot that dropped EntityOf for a null, or cast
+// the token to a handle, built and passed every suite. So each one is called here with the token
+// of an entity that has what it needs, and must do its work; and with 0 and with the token of an
+// entity that has since been destroyed, and must do nothing - and not for want of anything else:
+// the same call with the live token is what the first half runs.
+
+static void testEveryEntityTakingSlotResolvesItsTokenAndRefusesOneThatNamesNothing() {
+    entt::registry registry;
+    // Two entities that are not the target, so the target's handle is index 2 and its id is 1: a
+    // slot that took the token (or its low half) for a handle would reach one of these or nothing.
+    (void)registry.create();
+    (void)registry.create();
+
+    const entt::entity thing = registry.create();
+    registry.emplace<TransformComponent>(thing).position = glm::vec3(0.0f);
+    registry.emplace<BoxColliderComponent>(thing);
+    registry.emplace<AnimatorComponent>(thing).clipName = "idle";
+    auto& body = registry.emplace<RigidBodyComponent>(thing);
+    body.mass = 2.0f;
+    body.velocity = glm::vec3(1.0f, 2.0f, 3.0f);
+    auto& script = registry.emplace<ScriptComponent>(thing);
+    script.parameters.emplace_back("tuning", 3.0f);
+    script.state.emplace_back("count", 7.0f);
+    registry.emplace<UIButtonComponent>(thing).label = "Play";
+    auto& button = registry.get<UIButtonComponent>(thing);
+    button.clickedThisTick = true;
+    button.hovered = true;
+    auto& field = registry.emplace<UITextFieldComponent>(thing);
+    field.text = "abc";
+    field.submittedThisTick = true;
+    registry.emplace<UIPanelComponent>(thing).fill = 1.0f;
+    registry.emplace<UITextComponent>(thing).text = "Score";
+
+    const entt::entity partner = registry.create();
+    registry.emplace<TransformComponent>(partner);
+    ContactTracker tracker;
+    registry.ctx().insert_or_assign<ContactTracker*>(&tracker);
+    PhysicsSystem::Contact touching;
+    touching.a = thing;
+    touching.b = partner;
+    tracker.Update({touching});
+
+    const entt::entity doomed = registry.create();
+    registry.emplace<TransformComponent>(doomed);
+    registry.emplace<AnimatorComponent>(doomed).clipName = "idle";
+    registry.emplace<RigidBodyComponent>(doomed).velocity = glm::vec3(1.0f, 2.0f, 3.0f);
+    registry.emplace<UIButtonComponent>(doomed).clickedThisTick = true;
+    registry.get<UIButtonComponent>(doomed).hovered = true;
+    registry.emplace<ScriptComponent>(doomed).parameters.emplace_back("tuning", 3.0f);
+
+    const SupersonicEntity live = ScriptEngine::TokenOf(registry, thing);
+    const SupersonicEntity stale = ScriptEngine::TokenOf(registry, doomed);
+    CHECK_MSG(live != 0 && stale != 0 && (live & EntityIds::kMax) == 1, "the premise: the target's id is 1 and its index 2");
+    CHECK(entt::to_entity(thing) == 2);
+    registry.destroy(doomed);
+    CHECK_MSG(ScriptEngine::EntityOf(registry, stale) == entt::null, "and the stale token names nothing");
+
+    const ScriptEngine::Blocks blocks = ScriptEngine::MakeBlocks(registry);
+    float out[3] = {0, 0, 0};
+
+    // ---- physics.isGrounded: the ignore -------------------------------------------------
+    // (raycast's ignore has its own case above.) The only collider is `thing`, directly below.
+    const float above[3] = {0.0f, 1.0f, 0.0f};
+    CHECK_MSG(blocks.physics.isGrounded(blocks.physics.opaque, above, 1.0f, 0) == 1, "the premise: standing on the box");
+    CHECK_MSG(blocks.physics.isGrounded(blocks.physics.opaque, above, 1.0f, live) == 0, "ignoring its token, there is nothing underfoot");
+    CHECK_MSG(blocks.physics.isGrounded(blocks.physics.opaque, above, 1.0f, stale) == 1, "a stale token ignores nothing");
+
+    // ---- animation ----------------------------------------------------------------------
+    CHECK_EQ(blocks.animation.isPlaying(blocks.animation.opaque, live, "idle"), 1);
+    CHECK_EQ(blocks.animation.isPlaying(blocks.animation.opaque, stale, "idle"), 0);
+    CHECK_EQ(blocks.animation.isPlaying(blocks.animation.opaque, 0, "idle"), 0);
+    blocks.animation.play(blocks.animation.opaque, stale, "run");
+    blocks.animation.play(blocks.animation.opaque, 0, "run");
+    CHECK_MSG(registry.get<AnimatorComponent>(thing).clipName == "idle", "play on nothing changes nothing");
+    blocks.animation.play(blocks.animation.opaque, live, "run");
+    CHECK_MSG(registry.get<AnimatorComponent>(thing).clipName == "run", "play on the live token plays");
+    CHECK_EQ(blocks.animation.isPlaying(blocks.animation.opaque, live, "run"), 1);
+
+    // ---- ui: all seven ------------------------------------------------------------------
+    CHECK_EQ(blocks.ui.wasClicked(blocks.ui.opaque, live), 1);
+    CHECK_EQ(blocks.ui.wasClicked(blocks.ui.opaque, stale), 0);
+    CHECK_EQ(blocks.ui.wasClicked(blocks.ui.opaque, 0), 0);
+    CHECK_EQ(blocks.ui.isHovered(blocks.ui.opaque, live), 1);
+    CHECK_EQ(blocks.ui.isHovered(blocks.ui.opaque, stale), 0);
+    CHECK_EQ(blocks.ui.wasSubmitted(blocks.ui.opaque, live), 1);
+    CHECK_EQ(blocks.ui.wasSubmitted(blocks.ui.opaque, 0), 0);
+
+    char text[16] = "xx";
+    CHECK_EQ(blocks.ui.getText(blocks.ui.opaque, live, text, sizeof(text)), 3);
+    CHECK_MSG(std::string(text) == "abc", "getText reads the field of the live token");
+    CHECK_EQ(blocks.ui.getText(blocks.ui.opaque, stale, text, sizeof(text)), 0);
+    CHECK_EQ(blocks.ui.getText(blocks.ui.opaque, 0, text, sizeof(text)), 0);
+
+    blocks.ui.setText(blocks.ui.opaque, stale, "gone");
+    blocks.ui.setText(blocks.ui.opaque, 0, "gone");
+    blocks.ui.setVisible(blocks.ui.opaque, stale, 0);
+    blocks.ui.setFill(blocks.ui.opaque, stale, 0.25f);
+    CHECK_MSG(registry.get<UIButtonComponent>(thing).label == "Play" && registry.get<UITextComponent>(thing).text == "Score" &&
+                  registry.get<UITextFieldComponent>(thing).text == "abc",
+              "setText on nothing changes nothing");
+    CHECK_MSG(registry.get<UIButtonComponent>(thing).visible && registry.get<UIPanelComponent>(thing).visible &&
+                  registry.get<UIPanelComponent>(thing).fill == 1.0f,
+              "nor does setVisible or setFill");
+    blocks.ui.setText(blocks.ui.opaque, live, "Go");
+    blocks.ui.setVisible(blocks.ui.opaque, live, 0);
+    blocks.ui.setFill(blocks.ui.opaque, live, 0.25f);
+    CHECK_MSG(registry.get<UIButtonComponent>(thing).label == "Go" && registry.get<UITextComponent>(thing).text == "Go" &&
+                  registry.get<UITextFieldComponent>(thing).text == "Go",
+              "setText on the live token reaches every element that carries text");
+    CHECK_MSG(!registry.get<UIButtonComponent>(thing).visible && !registry.get<UIPanelComponent>(thing).visible,
+              "setVisible reaches it");
+    CHECK_MSG(registry.get<UIPanelComponent>(thing).fill == 0.25f, "and setFill");
+
+    // ---- data ---------------------------------------------------------------------------
+    CHECK_EQ(blocks.data.param(blocks.data.opaque, live, "tuning", -1.0f), 3.0f);
+    CHECK_EQ(blocks.data.param(blocks.data.opaque, stale, "tuning", -1.0f), -1.0f);
+    CHECK_EQ(blocks.data.param(blocks.data.opaque, 0, "tuning", -1.0f), -1.0f);
+    CHECK_EQ(blocks.data.getState(blocks.data.opaque, live, "count", -1.0f), 7.0f);
+    CHECK_EQ(blocks.data.getState(blocks.data.opaque, stale, "count", -1.0f), -1.0f);
+    blocks.data.setState(blocks.data.opaque, stale, "count", 99.0f);
+    blocks.data.setState(blocks.data.opaque, 0, "count", 99.0f);
+    CHECK_EQ(blocks.data.getState(blocks.data.opaque, live, "count", -1.0f), 7.0f);
+    blocks.data.setState(blocks.data.opaque, live, "count", 8.0f);
+    CHECK_EQ(blocks.data.getState(blocks.data.opaque, live, "count", -1.0f), 8.0f);
+
+    // ---- world: contactCount, and velocity ------------------------------------------------
+    CHECK_EQ(blocks.world.contactCount(blocks.world.opaque, live), 1);
+    CHECK_EQ(blocks.world.contactCount(blocks.world.opaque, stale), 0);
+    CHECK_EQ(blocks.world.contactCount(blocks.world.opaque, 0), 0);
+
+    blocks.world.getVelocity(blocks.world.opaque, live, out);
+    CHECK_MSG(out[0] == 1.0f && out[1] == 2.0f && out[2] == 3.0f, "getVelocity reads the body of the live token");
+    blocks.world.getVelocity(blocks.world.opaque, stale, out);
+    CHECK_MSG(out[0] == 0.0f && out[1] == 0.0f && out[2] == 0.0f, "and answers zeros for one that names nothing");
+
+    const float push[3] = {4.0f, 0.0f, 0.0f};
+    blocks.world.setVelocity(blocks.world.opaque, stale, push);
+    blocks.world.setVelocity(blocks.world.opaque, 0, push);
+    blocks.world.addForce(blocks.world.opaque, stale, push);
+    blocks.world.addForce(blocks.world.opaque, 0, push);
+    CHECK_MSG(registry.get<RigidBodyComponent>(thing).velocity == glm::vec3(1.0f, 2.0f, 3.0f),
+              "setVelocity and addForce on nothing change nothing");
+    blocks.world.addForce(blocks.world.opaque, live, push);
+    CHECK_MSG(registry.get<RigidBodyComponent>(thing).velocity == glm::vec3(3.0f, 2.0f, 3.0f),
+              "addForce on the live token is an impulse over the mass (4 / 2)");
+    blocks.world.setVelocity(blocks.world.opaque, live, push);
+    CHECK_MSG(registry.get<RigidBodyComponent>(thing).velocity == glm::vec3(4.0f, 0.0f, 0.0f), "and setVelocity sets it");
+}
+
 // --- the rest of the 14.0 surface ----------------------------------------------
 
 static void testTheContextCarriesTheTokenAndTheLogReachesTheEnginesLog() {
@@ -724,13 +1283,20 @@ static void testTheContextCarriesTheTokenAndTheLogReachesTheEnginesLog() {
 static void runTests() {
     testEverySlotOfEveryBlockTheEngineBuildsIsWired();
     testThePinsAreUnconditionalAndHoldForEveryMinor();
+    testTheGuardAgainstConditionalPinsCatchesEverySpellingOfOne();
     testThePluginGate();
     testATokenNamesAnEntityAndAStaleOneIsRefused();
     testATokenFromBeforeASceneReplacementResolvesToNothing();
     testAContactExitNamingADestroyedPartnerGivesNoneAndMintsNothing();
     testWorldPositionComposesFromLocalsAndNotFromTheFrameCache();
+    testWorldPositionCostsTheDepthOfTheHierarchyAndNotItsSquare();
+    testWorldPositionOfADeepOrCyclicHierarchyIsExactAtTheEdgesOfTheGuard();
     testScriptsSeeThePassStartWorldWhateverTheirOrder();
+    testARayAndAGroundingQueryInThePassSeeAColliderWhereThePassFoundIt();
     testSetPositionIsQueuedAndConflictsResolveTheSameInEveryOrder();
+    testMouseDeltaThroughTheAbiIsTheTicksAndNotTheFrames();
+    testWasSubmittedThroughTheAbiIsTheTicksAndNotTheFrames();
+    testEveryEntityTakingSlotResolvesItsTokenAndRefusesOneThatNamesNothing();
     testTheContextCarriesTheTokenAndTheLogReachesTheEnginesLog();
 }
 

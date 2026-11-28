@@ -119,6 +119,15 @@ void HotReloadEngine::WatchPlugin(const std::string& pluginPath) {
         // meet this same write time as news and try it a second time.
         m_lastWriteTime = fs::last_write_time(m_pluginPath, ec);
         m_haveWriteTime = !ec;
+
+        // And SAID, here, because Poll never will: it reports a failure only for a file it saw
+        // change, and it has just been told that this write time is not news. This is the path
+        // of every game started beside a plugin built against another major - the case the
+        // version bump exists for - and in a packaged game there is no Statistics panel to show
+        // the status, so without this line a stale GameScripts means missing scripts and
+        // silence. A RETRYABLE failure at launch needs nothing here: it leaves no write time
+        // behind, so Poll treats the file as new and reports it itself, once.
+        SUPERSONIC_LOG_ERROR("HotReload") << m_status << std::endl;
     }
 }
 
@@ -318,7 +327,10 @@ HotReloadEngine::PluginVerdict HotReloadEngine::CheckPlugin(std::optional<int> m
 
     // 1. Without these it is not a plugin. Every missing one is named, because a plugin that
     // lacks the version is one this engine cannot judge, and one that lacks several was most
-    // likely not built from the header at all.
+    // likely not built from the header at all. The minor counts as missing wherever the plugin
+    // is, or may be, of the major that requires it: with no version to say otherwise, and for a
+    // plugin of this major. Not for one whose version names an older major, which never had a
+    // minor to export and is told its version is stale in step 2 instead.
     if (!major || !hasRegister) {
         std::string missing;
         const auto add = [&missing](const char* symbol) {
@@ -326,7 +338,7 @@ HotReloadEngine::PluginVerdict HotReloadEngine::CheckPlugin(std::optional<int> m
             missing += symbol;
         };
         if (!major) add(SUPERSONIC_SCRIPT_PLUGIN_VERSION_SYMBOL);
-        if (!major && !minor) add(SUPERSONIC_SCRIPT_PLUGIN_MINOR_SYMBOL);
+        if (!minor && (!major || *major == engineMajor)) add(SUPERSONIC_SCRIPT_PLUGIN_MINOR_SYMBOL);
         if (!hasRegister) add(SUPERSONIC_SCRIPT_PLUGIN_REGISTER_SYMBOL);
         return refuse("plugin is missing " + missing + "; it must export the three entry points the header names");
     }
