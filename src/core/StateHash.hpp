@@ -59,6 +59,13 @@ namespace StateHash {
 // folded them in sequence would call that a divergence. Each entity's
 // contribution is computed independently and combined with an operation that
 // does not care what order they arrive in.
+//
+// Each contribution is seeded by WHAT THE ENTITY IS: its stable id when it has one
+// (core/EntityIds.hpp), and its EnTT index when it has not. The index is a slot, and
+// slots are reused, so the same world held by a registry that churned and by one that
+// did not has different indices; the id does not depend on the slot. When the registry
+// has handed out ids, the allocator's counter is folded in as well, because the next
+// spawn reads it. A registry with no ids hashes exactly as it did before they existed.
 uint64_t Compute(const entt::registry& registry);
 
 // --- A game's own state -----------------------------------------------------

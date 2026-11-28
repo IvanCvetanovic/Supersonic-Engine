@@ -22,12 +22,14 @@
 #include "core/PhysicsSystem.hpp"
 #include "core/PhysicsSettings.hpp"
 #include "core/Components.hpp"
+#include "core/EntityIds.hpp"
 #include "core/SceneSerializer.hpp"
 #include "core/TransformSystem.hpp"
 
 #include <array>
 #include <cstdio>
 #include <string>
+#include <utility>
 #include <vector>
 
 using namespace Supersonic;
@@ -854,6 +856,216 @@ static void testAValueOnTheWrongEntityIsADifferentState() {
 
     CHECK_MSG(StateHash::Compute(a) != StateHash::Compute(b),
               "swapping two entities' positions is a different state");
+}
+
+// ---------------------------------------------------------------------------
+// Stable entity ids and the hash (X2)
+// ---------------------------------------------------------------------------
+
+namespace {
+
+// One entity at a known place, made the way the engine's own paths make one: it has an id
+// if the registry is in use and none if it is not.
+entt::entity placed(entt::registry& registry, float x) {
+    const auto entity = registry.create();
+    registry.emplace<TagComponent>(entity, "E");
+    registry.emplace<TransformComponent>(entity, glm::vec3(x, 1.0f, 0.0f));
+    EntityIds::AssignIfInUse(registry, entity);
+    return entity;
+}
+
+// FNV-1a as the hash folds it, written out here so the extended-coverage case below can
+// compute what the contributor should have produced instead of asking the contributor.
+uint64_t fnv(uint64_t hash, const void* data, size_t bytes) {
+    const auto* input = static_cast<const unsigned char*>(data);
+    for (size_t i = 0; i < bytes; ++i) {
+        hash ^= input[i];
+        hash *= 1099511628211ull;
+    }
+    return hash;
+}
+
+// What a load installs into the context, so a registry that was built by hand and one that
+// was loaded are compared on identity and not on whether gravity has been folded in.
+void withDefaultSettings(entt::registry& registry) {
+    registry.ctx().insert_or_assign<PhysicsSettings>(PhysicsSettings{});
+}
+
+} // namespace
+
+static void testAWorldRestoredFromItsOwnSnapshotHashesLikeTheLiveOne() {
+    // THE DEFECT, and its fix. Build A, B, C, destroy B, create D. EnTT hands B's slot to D,
+    // so the live indices are A0 C2 D1; written out and read into a FRESH registry the same
+    // three come back as A0 C1 D2. The hash was seeded on the index, so the same world hashed
+    // differently depending on which process held it: a save-game, a rollback or a replay made
+    // in one process and read in another could never agree with the live one.
+    //
+    // With ids the entity is its own seed, and the slot does not matter.
+    entt::registry live;
+    EntityIds::Attach(live);
+    withDefaultSettings(live);
+    placed(live, 1.0f);
+    const auto b = placed(live, 2.0f);
+    placed(live, 3.0f);
+    live.destroy(b);
+    const auto d = placed(live, 4.0f);
+    CHECK_MSG(entt::to_entity(d) == entt::to_entity(b), "D sits in the slot B freed (the shape of the defect)");
+
+    const std::string snapshot = SceneSerializer::SerializeSnapshot(live);
+    entt::registry fresh;
+    CHECK(SceneSerializer::DeserializeFromString(fresh, snapshot).ok);
+    CHECK_MSG(StateHash::Compute(live) == StateHash::Compute(fresh),
+              "a world restored from its own snapshot hashes like the live one, whichever slots it landed in");
+
+    // And it is still a hash: move one entity and it differs.
+    live.get<TransformComponent>(d).position.x += 1.0f;
+    CHECK_MSG(StateHash::Compute(live) != StateHash::Compute(fresh), "an edit is still a different state");
+
+    // The same shape in registries that were never put in use is the defect, kept and pinned
+    // so nobody mistakes the fix for something it is not. The three numbers were produced by
+    // the engine BEFORE ids existed (on a registry given the settings a load installs): the
+    // live world and the world a fresh registry reads back disagree, and loaded back into the
+    // SAME registry the slots return (clear() keeps the packed order and create() hands the
+    // slots out front to back), so Play and Stop were never affected.
+    constexpr uint64_t kLiveBeforeIds = 18159749333208168103ull;
+    constexpr uint64_t kFreshBeforeIds = 14409948574961410087ull;
+    entt::registry raw;
+    withDefaultSettings(raw);
+    placed(raw, 1.0f);
+    const auto rawB = placed(raw, 2.0f);
+    placed(raw, 3.0f);
+    raw.destroy(rawB);
+    placed(raw, 4.0f);
+    const std::string text = SceneSerializer::SerializeSnapshot(raw);
+    CHECK_MSG(!EntityIds::InUse(raw), "nothing here turned the raw registry on");
+    CHECK_MSG(StateHash::Compute(raw) == kLiveBeforeIds, "a raw registry hashes as it did before ids existed");
+    entt::registry rawFresh;
+    CHECK(SceneSerializer::DeserializeFromString(rawFresh, text).ok);
+    CHECK_MSG(!EntityIds::InUse(rawFresh), "and loading its text does not turn a registry on");
+    CHECK_MSG(StateHash::Compute(rawFresh) == kFreshBeforeIds, "and so does the fresh one, to a different number");
+    CHECK_MSG(kLiveBeforeIds != kFreshBeforeIds,
+              "which is the defect: live A0 C2 D1 against fresh A0 C1 D2 are not the same hash");
+    CHECK(SceneSerializer::DeserializeFromString(raw, text).ok);
+    CHECK_MSG(StateHash::Compute(raw) == kLiveBeforeIds, "loaded back into the same registry the indices return");
+}
+
+static void testARegistryNeverInUseHashesAndRoundTripsExactlyAsItAlwaysDid() {
+    // kCanonical and the recorded trails above are built with a bare registry.create() and
+    // must not have moved; this adds the other halves of the guarantee. Every registry that is
+    // not in use hashes with the index seed and no counter, writes no id, and reads back to
+    // the text it wrote.
+    entt::registry registry;
+    buildScene(registry);
+    CHECK_MSG(!EntityIds::InUse(registry), "a raw-built registry holds no allocator state");
+    // The value the engine produced for this scene at tick zero before ids existed.
+    CHECK_MSG(StateHash::Compute(registry) == 659507729677990463ull,
+              "the hash of a registry that is not in use is the number it always was");
+
+    // From here the comparison is with a registry that was LOADED, and a load installs the
+    // world's settings, which the hash folds in: the live one is given the same first.
+    withDefaultSettings(registry);
+
+    // The snapshot, which writes every float at the digits that read back as the same float:
+    // a file keeps six, and a scene whose positions are not exact at six would hash differently
+    // after a round trip for a reason that has nothing to do with ids.
+    const std::string text = SceneSerializer::SerializeSnapshot(registry);
+    CHECK_MSG(text.find("\"Id\"") == std::string::npos && text.find("NextEntityId") == std::string::npos,
+              "and its text carries no id and no counter");
+    entt::registry restored;
+    CHECK(SceneSerializer::DeserializeFromString(restored, text).ok);
+    CHECK_MSG(!EntityIds::InUse(restored), "reading it back does not turn the registry on");
+    CHECK_MSG(SceneSerializer::SerializeSnapshot(restored) == text, "the restored registry writes the same text");
+    CHECK_MSG(StateHash::Compute(restored) == StateHash::Compute(registry),
+              "and, with no churn, hashes like the live one");
+
+    // A registry that is in use but has handed out no id (the app's, before it loads a scene)
+    // hashes exactly as one that is not: no counter is folded in at 1.
+    entt::registry attached;
+    buildScene(attached);
+    withDefaultSettings(attached);
+    EntityIds::Attach(attached);
+    CHECK_MSG(StateHash::Compute(attached) == StateHash::Compute(registry),
+              "in use with no id handed out hashes as not in use");
+}
+
+static void testTheAllocatorCounterIsPartOfTheHash() {
+    // The next spawn reads the counter, so it is state by the rule at the top of the header:
+    // two worlds with the same entities and the same ids that will name their next entity
+    // differently have not agreed. One of these spawned and destroyed a transient.
+    auto world = [](bool transient) {
+        entt::registry registry;
+        EntityIds::Attach(registry);
+        placed(registry, 1.0f);
+        placed(registry, 2.0f);
+        if (transient) registry.destroy(placed(registry, 3.0f));
+        return registry;
+    };
+    entt::registry quiet = world(false);
+    entt::registry churned = world(true);
+    CHECK_EQ(EntityIds::NextToAllocate(quiet), EntityIds::Id{3});
+    CHECK_EQ(EntityIds::NextToAllocate(churned), EntityIds::Id{4});
+    CHECK_MSG(StateHash::Compute(quiet) != StateHash::Compute(churned),
+              "the same entities and ids with a different counter are a different state");
+
+    // And the same counter hashes the same: the two are built the same way.
+    entt::registry again = world(false);
+    CHECK_MSG(StateHash::Compute(again) == StateHash::Compute(quiet), "an equal counter is an equal hash");
+}
+
+static void testTheExtendedCoverageSeedsIdBearingEntitiesByIdAndTheRestExactlyAsBefore() {
+    // RegisterExtendedCoverage seeds its per-entity Mixer with the 8-byte index. That is
+    // unchanged for an entity with no id (its contribution is computed here, independently,
+    // the way the contributor does), and an entity with an id is seeded by it, so rebuilding
+    // the entity at another index does not change the hash.
+    StateHash::ClearContributors();
+
+    entt::registry plain;
+    const auto body = plain.create();
+    plain.emplace<TransformComponent>(body);
+    plain.emplace<RigidBodyComponent>(body).sleepPosition = glm::vec3(1.0f, 2.0f, 3.0f);
+    const uint64_t without = StateHash::Compute(plain);
+
+    CHECK(StateHash::RegisterExtendedCoverage());
+    const uint64_t with = StateHash::Compute(plain);
+
+    StateHash::Mixer one(1469598103934665603ull);
+    one.U64(static_cast<uint64_t>(entt::to_entity(body)));
+    one.F32(1.0f);
+    one.F32(2.0f);
+    one.F32(3.0f);
+    StateHash::Mixer outer(fnv(1469598103934665603ull, "SupersonicExtended", 18));
+    outer.U64(one.Value());   // the entities' contributions, added: one entity
+    outer.U64(1);             // how many there were
+    const uint64_t gameTotal = outer.Value();
+    const uint64_t gameCount = 1;
+    const uint64_t expected = fnv(fnv(without, &gameTotal, sizeof(gameTotal)), &gameCount, sizeof(gameCount));
+    CHECK_MSG(with == expected,
+              "an entity with no id contributes exactly what the index-seeded contributor always gave");
+
+    // The same body with an id, at index 0 in one registry and at a later index in another.
+    auto withId = [](bool detour) {
+        entt::registry registry;
+        EntityIds::Attach(registry);
+        std::vector<entt::entity> filler;
+        if (detour) {
+            for (int i = 0; i < 4; ++i) filler.push_back(registry.create());   // bare, so no id is spent
+        }
+        const auto entity = registry.create();
+        registry.emplace<TransformComponent>(entity);
+        registry.emplace<RigidBodyComponent>(entity).sleepPosition = glm::vec3(1.0f, 2.0f, 3.0f);
+        EntityIds::Assign(registry, entity);
+        for (const auto f : filler) registry.destroy(f);
+        return std::pair<uint64_t, uint32_t>(StateHash::Compute(registry),
+                                             static_cast<uint32_t>(entt::to_entity(entity)));
+    };
+    const auto here = withId(false);
+    const auto elsewhere = withId(true);
+    CHECK_MSG(here.second != elsewhere.second, "the entity was rebuilt at another index");
+    CHECK_MSG(here.first == elsewhere.first,
+              "and an id-seeded entity hashes the same at either, in both the main hash and the extended one");
+    CHECK_MSG(here.first != with, "an id-bearing entity is not the id-less one");
+
+    StateHash::ClearContributors();
 }
 
 static void testLoadingASceneStartsItsClockAtZero() {
@@ -1712,6 +1924,10 @@ static void runTests() {
     testTheSameSceneHashesTheSameHoweverManyLoadsPrecededIt();
     testASceneLoadedTwiceThroughTheSerializerHashesTheSame();
     testAValueOnTheWrongEntityIsADifferentState();
+    testAWorldRestoredFromItsOwnSnapshotHashesLikeTheLiveOne();
+    testARegistryNeverInUseHashesAndRoundTripsExactlyAsItAlwaysDid();
+    testTheAllocatorCounterIsPartOfTheHash();
+    testTheExtendedCoverageSeedsIdBearingEntitiesByIdAndTheRestExactlyAsBefore();
     testLoadingASceneStartsItsClockAtZero();
     testASceneWithNoAuthoredRateDoesNotInheritTheLastOnes();
     testAnEntityWithNoPlaceInTheWorldIsStillState();

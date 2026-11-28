@@ -2681,8 +2681,11 @@ load-bearing:
 - It is **order-independent**. EnTT iterates in an order that comes from how
   components were added rather than from the state, and folding them in sequence
   would report that as a divergence.
-- Each entity's contribution is **seeded by its own id**, so two crates swapping
-  positions is a different world even though the set of positions is unchanged.
+- Each entity's contribution is **seeded by what the entity is**, so two crates
+  swapping positions is a different world even though the set of positions is
+  unchanged. An entity with a stable id (§3b) is seeded by that id; one with none
+  by its EnTT index, as it always was. When the registry has handed out ids the
+  allocator's counter is folded in as well, because the next spawn reads it.
 
 Sleep state is in the hash. A body asleep on one machine and awake on another
 has not diverged yet and will on the next thing that touches it.
@@ -2745,6 +2748,19 @@ opened on `view<TransformComponent>`, which put the *count* inside the filter
 too, so an entity without a transform was invisible twice over and a scene of
 scripted HUD elements hashed identically to an empty registry. Both are fixed;
 both had tests that could have been written at any point and were not.
+
+A third is the index itself. It is a slot, and slots are reused: build A, B and C,
+destroy B, create D, and the live indices are A0 C2 D1 while the same world read
+into a fresh registry is A0 C1 D2 (read from EnTT's storage code, then pinned by
+`test_determinism`). Two registries holding one world hashed differently, so a
+save-game, a rollback or a replay made in one process and read in another could
+not agree with the live one. Loaded back into the same registry the slots return,
+which is why Play and Stop were never affected. An entity with a stable id is now
+seeded by it, and the hash of a world restored from its own snapshot equals the
+live one; a registry with no ids (a suite's raw one) hashes as before. A registry
+that mixes the two hashes its id-less entities by index, so for those the defect
+remains: the engine mints ids for the entities it creates in an in-use registry
+and not for a game's own `registry.create()`.
 
 ### 8e. Replay
 

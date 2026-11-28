@@ -90,6 +90,36 @@ written for the game that was on the other line: a game on `main` (Penumbra) rea
 cover, not the merge commit, because a commit cannot name its own hash; the follow-up commit that records
 the pin move and the verification moves them under that hash (rule 5).
 
+### The state hash seeds an entity by its stable id, and folds the id counter    X2 commit 2 (hash filled in by the follow-up)    28 November 2026
+Level:      Behaviour
+Changed:    `StateHash::Compute` seeds an entity that has an id (an `IdComponent` with a non-zero value, see the entry
+            below) by a fixed domain constant and that 8-byte id, instead of by its EnTT index, and folds the allocator's
+            next id (8 bytes) in once it is above 1, after the entities and before the physics settings. The extended
+            coverage contributor (`RegisterExtendedCoverage`) does the same for an id-bearing entity, on its own 8-byte
+            seed, so its value for an entity with no id is unchanged. Why: an index is a slot and slots are reused, so
+            the same world held by a registry that churned and one that did not (A, B, C, destroy B, create D: live
+            indices A0 C2 D1, the same world read into a fresh registry A0 C1 D2) hashed differently. With ids a world
+            restored from its own snapshot hashes like the live one. An entity with no id, and a registry that is not in
+            use or has handed out no id, hashes byte for byte as before: `kCanonical` (9336017844395371136), the recorded
+            trails, the 659507729677990463 of the engine's own test scene at tick 0, and the two churn-world values
+            (18159749333208168103 live, 14409948574961410087 read into a fresh registry) were all produced by the
+            engine before this commit and are unchanged by it.
+            Nothing in the app gives an entity an id at this commit, so no running program's hash moves yet; the commit
+            that makes `SupersonicApp` put its registry in use records which values move and their old and new values.
+Affects:    Penumbra (pin 1a05128) and Magic Portals (pin 1fc77be): `StateHash` and `RegisterExtendedCoverage` are named
+            in no file of `game/`, `tests/` or `CMakeLists.txt` of either clone (searched this run), and both create
+            every entity with a bare `registry.create()`, which gets no id. So no value of theirs moves.
+To do:      Nothing. A game that does hash a registry and wants the churn defect closed gives the entities it creates by
+            hand an id with `EntityIds::Assign` when it makes them; a registry that mixes id-bearing and id-less entities
+            still hashes the id-less ones by index.
+Fallout:    None expected for either game. Engine: `test_determinism` gains four cases and no existing pin moved.
+Migrator:   none
+Switch:     An entity with no `IdComponent` keeps the index seed, so a game that never calls `EntityIds::Attach` or
+            `Assign`, and loads no scene that carries ids, hashes as before.
+Verified:   Cloud (GCC 13.3, Release, WERROR): `test_determinism` passes (184 checks) with `kCanonical` and the trails
+            unchanged; before the change four of the new cases failed (the live and the restored world hashed
+            differently, and the counter and the id seed changed nothing). Games' suites: not run.
+
 ### Scenes can carry stable entity ids: scene format 3, and AssetVersion is split in three    X2 commit 1 (hash filled in by the follow-up)    28 November 2026
 Level:      Data, Compile
 Changed:    A scene file may carry a per-entity `"Id"` (an integer from 1 to 2^53 - 1) and a header `"NextEntityId"`, so

@@ -1,5 +1,6 @@
 #include "core/StateHash.hpp"
 #include "core/Components.hpp"
+#include "core/EntityIds.hpp"
 #include "core/PhysicsSettings.hpp"
 
 #include <cstring>
@@ -39,6 +40,32 @@ uint64_t mixVec3(uint64_t hash, const glm::vec3& v) {
     hash = mixFloat(hash, v.x);
     hash = mixFloat(hash, v.y);
     return mixFloat(hash, v.z);
+}
+
+// The seed every entity's contribution starts from, and the constant an id-bearing entity
+// mixes in ahead of its id. The id is a number in 1 to 2^53 - 1 and an index is a 32-bit
+// one, so without the constant an entity with id 7 and an entity at index 7 would start
+// from the same value; with it, the two kinds of seed are different streams.
+constexpr uint64_t kSeed = 1469598103934665603ull;
+constexpr uint64_t kIdSeedDomain = 0x4944454e54495459ull;   // "IDENTITY"
+
+// The entity's stable id, or 0 when it has none.
+uint64_t stableIdOf(const entt::registry& registry, entt::entity entity) {
+    const auto* identity = registry.try_get<const IdComponent>(entity);
+    return identity != nullptr ? identity->value : 0u;
+}
+
+// What a main-hash contribution starts from. An entity with an id is seeded by it, and by
+// nothing about where it sits, so the same world hashes the same in a registry whose slots
+// were reused and one whose slots were not. An entity with none keeps the 4-byte index seed
+// byte for byte, which is what every recording and kCanonical were made against.
+uint64_t seedFor(const entt::registry& registry, entt::entity entity) {
+    if (const uint64_t stable = stableIdOf(registry, entity); stable != 0) {
+        const uint64_t hash = mix(kSeed, &kIdSeedDomain, sizeof(kIdSeedDomain));
+        return mix(hash, &stable, sizeof(stable));
+    }
+    const auto index = static_cast<uint32_t>(entt::to_entity(entity));
+    return mix(kSeed, &index, sizeof(index));
 }
 
 struct Contributor {
@@ -98,8 +125,16 @@ bool RegisterExtendedCoverage() {
         uint64_t count = 0;
         const auto fold = [&](entt::entity entity, const JointComponent* joint,
                               const RigidBodyComponent* body) {
-            Mixer one(1469598103934665603ull);
-            one.U64(static_cast<uint64_t>(entt::to_entity(entity)));
+            // The extended contributor's seed is an 8-byte value on a Mixer, where the main
+            // hash's is 4 bytes through mix(), so the two cannot share a helper: sharing one
+            // would have moved the extended hash of every entity that has no id.
+            Mixer one(kSeed);
+            if (const uint64_t stable = stableIdOf(registry, entity); stable != 0) {
+                one.U64(kIdSeedDomain);
+                one.U64(stable);
+            } else {
+                one.U64(static_cast<uint64_t>(entt::to_entity(entity)));
+            }
             if (joint != nullptr) one.Bool(joint->broken);
             if (body != nullptr) {
                 one.F32(body->sleepPosition.x);
@@ -150,24 +185,36 @@ uint64_t Compute(const entt::registry& registry) {
         // different state - two crates swapping positions is not the same
         // world, even though the multiset of positions is unchanged.
         //
-        // THE INDEX, NOT THE HANDLE. An EnTT handle packs an index and a
-        // VERSION into one integer, and the version counts how many times that
-        // slot has been recycled - destroying an entity bumps it so a stale
-        // handle can be spotted. registry.clear() destroys everything, so a
-        // scene loaded a second time into the same registry gets its indices
-        // back carrying different versions.
+        // WHAT THE ENTITY IS, NOT WHERE IT SITS. An entity that has a stable id
+        // (core/EntityIds.hpp) is seeded by that id. One that has none is seeded by
+        // its INDEX, as it always was, and what follows is why the index and never
+        // the whole handle.
         //
-        // Seeding on the whole handle therefore made the hash a function of how
-        // many scenes the process had loaded, which is not state. The editor
-        // reloads on every Stop and Play; a packaged game reloads the level the
-        // player just died in. Both of those changed the number, so "this run
-        // reproduces" only ever meant "within one process that has done nothing
-        // else" - and the moment a replay is compared against a recording made
-        // in a different process, that is no longer a useful thing to have
-        // proved. The version is bookkeeping about handles; the index is the
-        // identity, and the identity is what the state is keyed on.
-        const auto id = static_cast<uint32_t>(entt::to_entity(entity));
-        uint64_t hash = mix(1469598103934665603ull, &id, sizeof(id));
+        // An EnTT handle packs an index and a VERSION into one integer, and the
+        // version counts how many times that slot has been recycled - destroying an
+        // entity bumps it so a stale handle can be spotted. registry.clear()
+        // destroys everything, so a scene loaded a second time into the same
+        // registry gets its indices back carrying different versions. Seeding on
+        // the whole handle therefore made the hash a function of how many scenes
+        // the process had loaded, which is not state. The version is bookkeeping
+        // about handles.
+        //
+        // The index is better, and it is still not the identity. It is a slot, and
+        // slots are reused: build A, B and C, destroy B, create D, and D sits in B's
+        // slot - the live indices are A0 C2 D1, while the same world written out and
+        // read into a fresh registry comes back as A0 C1 D2. Two registries holding
+        // the same world then hash differently, so a save-game, a rollback or a
+        // replay made in one process and read in another could never agree with the
+        // live one. Loaded back into the SAME registry the slots return (clear()
+        // keeps the packed order and create() hands slots out front to back), which is
+        // why Play and Stop were never affected and the defect was found by reading.
+        //
+        // So an entity with an id is seeded by the id and nothing about its slot. A
+        // registry that has no ids hashes as it always did. A registry that mixes the
+        // two (a game creating entities by hand in an in-use registry) hashes the
+        // id-less ones by index, and for those the defect remains: the engine does not
+        // mint behind a game's back, and EntityIds::Assign is the way to close it.
+        uint64_t hash = seedFor(registry, entity);
 
         if (const auto* transform = registry.try_get<const TransformComponent>(entity)) {
             hash = mixVec3(hash, transform->position);
@@ -282,6 +329,15 @@ uint64_t Compute(const entt::registry& registry) {
     // that cancels, cannot hide. Folded in at the end where the order-
     // independence above is already established.
     uint64_t hash = mix(total, &entities, sizeof(entities));
+
+    // WHAT THE NEXT SPAWN WILL BE CALLED. The allocator's counter is read by every spawn, so
+    // two worlds with the same entities and a different counter name their next entity
+    // differently and have not agreed - the rule at the top of the header. Folded in only
+    // once it is above 1: a registry that is not in use, or is in use and has handed out
+    // nothing, hashes byte for byte as it did before ids existed.
+    if (const uint64_t next = EntityIds::NextToAllocate(registry); next > 1) {
+        hash = mix(hash, &next, sizeof(next));
+    }
 
     // THE WORLD'S OWN SETTINGS, which are not on any entity.
     //
