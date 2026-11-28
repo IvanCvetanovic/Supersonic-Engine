@@ -34,6 +34,7 @@
 #include <cstring>
 #include <fstream>
 #include <iostream>
+#include <set>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -542,6 +543,7 @@ struct Ran {
     std::vector<std::pair<std::string, SpeedScenes::AllocationSample>> allocations;
     double seconds{0.0};
     // The properties each scene is meant to have beyond its counts (a light gathered, a palette that fits).
+    bool lit2dRan{false};
     uint32_t lit2dLights{0}, lit2dLightsDropped{0}, lit2dStrips{0}, lit2dStripsDropped{0};
     uint32_t characterMatrices{0}, charactersUnskinned{0};
 };
@@ -587,6 +589,7 @@ const Ran& ranScenes() {
             out.runs.push_back(run);
 
             if (name == "lit2d") {
+                out.lit2dRan = true;
                 std::vector<GpuLight2D> lights;
                 std::vector<entt::entity> owners;
                 std::vector<glm::uvec2> ranges;
@@ -661,7 +664,9 @@ void testTheFourScenesHoldTheirCounts() {
             CHECK_EQ(last.posesEvaluated, 300u);
         }
     }
-    if (ran.lit2dLights != 0 || ran.lit2dStrips != 0) {
+    // Keyed on the scene having run, not on what it gathered: a lit2d that quietly lit nothing gathers nothing, and a check that
+    // is skipped when the numbers are zero would skip exactly then (measured: with every lamp disabled the suite passed).
+    if (ran.lit2dRan) {
         CHECK_EQ(ran.lit2dLights, 48u);                    // under kMaxLights2D (64): none dropped
         CHECK_EQ(ran.lit2dLightsDropped, 0u);
         CHECK_EQ(ran.lit2dStrips, 64u);                    // under kMaxShadows2D (256): all kept
@@ -675,9 +680,123 @@ void testTheFourScenesHoldTheirCounts() {
     }
 }
 
+// The entity built first among those that have a `Component` (entities are numbered in the order they are created).
+template <typename Component>
+entt::entity firstBuilt(entt::registry& registry) {
+    entt::entity first = entt::null;
+    for (auto [entity, component] : registry.view<Component>().each()) {
+        (void)component;
+        if (first == entt::null || entt::to_integral(entity) < entt::to_integral(first)) first = entity;
+    }
+    return first;
+}
+
+void testASceneDrawsItsRandomNumbersInTheOrderTheSourceNamesThem() {
+    // THE LAYOUT OF A SCENE IS THE SAME ON EVERY COMPILER. A builder that draws two random numbers inside one argument list
+    // (glm::vec3(a + random.Range(..), y, b + random.Range(..))) has no order: GCC evaluates arguments right to left and
+    // Clang left to right, so the x and z of every body swapped between them, bodies_1k stepped differently, and every count
+    // after it was a property of the compiler. The first body's and the first sprite's draws are checked against a generator
+    // read one number at a time, in the order the layout loops promise. Fails under: any builder that puts two draws in one
+    // expression (measured: GCC gave the x the second number and the z the first).
+    {
+        entt::registry registry;
+        SpeedScenes::BuildBodies1k(registry);
+        SpeedScenes::Seeded expected(7u);
+        const float jitterX = expected.Range(-0.15f, 0.15f);
+        const float jitterZ = expected.Range(-0.15f, 0.15f);
+        const float red = expected.Range(0.3f, 1.0f);
+        const float green = expected.Range(0.3f, 1.0f);
+        const float blue = expected.Range(0.3f, 1.0f);
+
+        const entt::entity body = firstBuilt<RigidBodyComponent>(registry);
+        CHECK(body != entt::null);
+        const glm::vec3 position = registry.get<TransformComponent>(body).position;
+        CHECK_MSG(position.x == jitterX && position.z == jitterZ,
+                  "the first body's sideways nudges are the generator's first and second numbers, x then z: x " +
+                      std::to_string(position.x) + " z " + std::to_string(position.z) + ", wanted " + std::to_string(jitterX) + " " +
+                      std::to_string(jitterZ));
+        const glm::vec4 colour = registry.get<MaterialComponent>(body).albedoColor;
+        CHECK_MSG(colour.r == red && colour.g == green && colour.b == blue,
+                  "and its colour is the third, fourth and fifth, red then green then blue");
+    }
+    {
+        entt::registry registry;
+        SpeedScenes::BuildLit2D(registry, false);
+        SpeedScenes::Seeded expected(11u);
+        const float red = expected.Range(0.4f, 1.0f);
+        const float green = expected.Range(0.4f, 1.0f);
+        const float blue = expected.Range(0.4f, 1.0f);
+        for (int skipped = 3; skipped < 64 * 32 * 3; ++skipped) expected.Unit();   // the other 2,047 sprites' colours
+        const float lampRed = expected.Range(0.5f, 1.0f);
+        const float lampGreen = expected.Range(0.5f, 1.0f);
+        const float lampBlue = expected.Range(0.5f, 1.0f);
+
+        entt::entity sprite = entt::null;
+        for (auto [entity, material] : registry.view<MaterialComponent>().each()) {
+            if (material.sprite2D.enabled && (sprite == entt::null || entt::to_integral(entity) < entt::to_integral(sprite))) sprite = entity;
+        }
+        CHECK(sprite != entt::null);
+        const glm::vec4 colour = registry.get<MaterialComponent>(sprite).albedoColor;
+        CHECK_MSG(colour.r == red && colour.g == green && colour.b == blue, "the first sprite's colour is the generator's first three numbers in order");
+
+        const entt::entity lamp = firstBuilt<Light2DComponent>(registry);
+        CHECK(lamp != entt::null);
+        const glm::vec3 lampColour = registry.get<Light2DComponent>(lamp).color;
+        CHECK_MSG(lampColour.r == lampRed && lampColour.g == lampGreen && lampColour.b == lampBlue,
+                  "and the first lamp's colour the three numbers after all the sprites', in order");
+    }
+}
+
+void testTheTenMaterialVariantOfTheCubesIsTenBatchesOfTheSameGrid() {
+    // BuildCubes10k(registry, true) is the grid with ten different materials cycled through it, to break the draw batches the
+    // one-material grid is a single run of. Nothing else builds it, so this is the only thing that holds it to its claim: ten
+    // distinct materials, the same ten thousand cubes in the same places (so the same work for every system that is not the
+    // draw), and every texture it names a file that is there.
+    entt::registry plain;
+    SpeedScenes::BuildCubes10k(plain);
+    entt::registry mixed;
+    SpeedScenes::BuildCubes10k(mixed, true);
+
+    std::set<std::string> materials;
+    std::set<std::string> files;
+    size_t cubes = 0;
+    for (auto [entity, material] : mixed.view<MaterialComponent>().each()) {
+        materials.insert(material.albedoTexturePath + "|" + material.normalTexturePath + "|" + (material.unlit ? "unlit" : "lit"));
+        for (const std::string& path : {material.albedoTexturePath, material.normalTexturePath}) {
+            if (!path.empty()) files.insert(path);
+        }
+        if (mixed.all_of<MeshComponent>(entity)) ++cubes;
+    }
+    CHECK_EQ(materials.size(), size_t{10});
+    CHECK_EQ(cubes, size_t{10000});
+    CHECK_MSG(!files.empty(), "the variant names textures, or it breaks no batch that a colour does not");
+    for (const std::string& path : files) {
+        CHECK_MSG(std::ifstream(path, std::ios::binary).good(), "the texture " + path + " does not exist (run from the repository root)");
+    }
+
+    // The same positions: every transform of the grid is where the plain grid has it, and the plain grid has one material.
+    std::set<std::string> plainMaterials;
+    for (auto [entity, material] : plain.view<MaterialComponent>().each()) {
+        (void)entity;
+        plainMaterials.insert(material.albedoTexturePath + "|" + material.normalTexturePath + "|" + (material.unlit ? "unlit" : "lit"));
+    }
+    CHECK_EQ(plainMaterials.size(), size_t{1});
+    const auto positionsOf = [](entt::registry& registry) {
+        std::vector<glm::vec3> positions;
+        for (auto [entity, transform, mesh] : registry.view<TransformComponent, MeshComponent>().each()) {
+            (void)entity;
+            (void)mesh;
+            positions.push_back(transform.position);
+        }
+        return positions;
+    };
+    CHECK_MSG(positionsOf(plain) == positionsOf(mixed), "the variant changes the materials and nothing about where the cubes are");
+}
+
 void testTheComparatorCatchesAMove() {
     // A harness that cannot detect a move is the failure this repository has shipped before (AGENTS.md, on verify-replay):
-    // feed the comparator the very file the suite reads with ONE number changed by one, and it must fail naming the entry.
+    // feed the comparator the cpu section this run writes (which the previous case showed equal to the committed one) with ONE
+    // number changed by one, and it must fail naming the entry and both numbers, exactly.
     const Ran& ran = ranScenes();
     if (ran.runs.empty()) return;
 
@@ -689,7 +808,7 @@ void testTheComparatorCatchesAMove() {
 
     // Every number in turn, bumped by one: each must fail, and name its scene and field.
     size_t perturbed = 0;
-    for (size_t at = 0; at < text.size() && perturbed < 60; ++at) {
+    for (size_t at = 0; at < text.size(); ++at) {
         if (text[at] != ':' || at + 2 >= text.size() || !std::isdigit(static_cast<unsigned char>(text[at + 2]))) continue;
         size_t end = at + 2;
         while (end < text.size() && std::isdigit(static_cast<unsigned char>(text[end]))) ++end;
@@ -701,11 +820,18 @@ void testTheComparatorCatchesAMove() {
         const SpeedCounts::Comparison comparison = SpeedCounts::Compare(file, ran.runs, ran.skipped);
         CHECK_MSG(!comparison.Ok(), "one number moved by one was not noticed, at byte " + std::to_string(at));
         bool named = false;
-        for (const std::string& failure : comparison.failures) named = named || failure.find("cpu.") == 0;
-        CHECK_MSG(named, "and the failure names a scene and a field");
+        for (const std::string& failure : comparison.failures) {
+            // Both numbers, as integers: a count over a million must not be printed as 1.03668e+06.
+            named = named || (failure.find("cpu.") == 0 && failure.find("the file says " + std::to_string(value + 1)) != std::string::npos);
+        }
+        CHECK_MSG(named, "and the failure names a scene, a field and the file's number exactly: " +
+                             (comparison.failures.empty() ? std::string("(no failure)") : comparison.failures.front()));
         ++perturbed;
     }
-    CHECK_MSG(perturbed >= 20, "the file had numbers to move");
+    // Every number the section holds: per scene its ticks, every gauge and flow of the last frame, and every flow of the sum.
+    size_t flows = 0;
+    for (const SimCountsField& field : kSimCountsFields) flows += field.gauge ? 0 : 1;
+    CHECK_EQ(perturbed, ran.runs.size() * (1 + kSimCountsFields.size() + flows));
 
     // A scene that ran and is not in the file fails; one the file lists that did not run only warns; a skipped scene is neither.
     Json::Value without;
@@ -740,7 +866,29 @@ void testAllocationCeilings() {
         return;
     }
 
+    // THE COUNTER CAN SEE. Ceilings are upper bounds only: a counter that reads zero everywhere (the replacement not linked,
+    // not taking effect, or MSVC treating it differently) passes every one of them while reporting a wonderful number. So two
+    // things are required of it first. It must rise across an allocation made on purpose (the pointer goes through a volatile
+    // store, so that the compiler may not elide the pair), and it must have seen the allocations the physics step is known to
+    // make (PhysicsSystem::Update builds local vectors per call, so a thousand bodies are not zero: the card says the number to
+    // guard is the baseline, not zero). If the step ever stops allocating, this check is the one to retire, with the recorded 0.
+    {
+        static void* volatile sink = nullptr;
+        const uint64_t before = Allocations::Count();
+        sink = ::operator new(64);
+        const uint64_t after = Allocations::Count();
+        ::operator delete(sink);
+        sink = nullptr;
+        CHECK_MSG(after > before, "the allocation counter did not move across an operator new: it counts nothing here (" +
+                                      std::to_string(before) + " then " + std::to_string(after) + ")");
+    }
     const Ran& ran = ranScenes();
+    for (const auto& [scene, sample] : ran.allocations) {
+        if (scene == "bodies_1k") {
+            CHECK_MSG(sample.physics > 0u, "a thousand bodies' physics step allocates (its local vectors), and the counter saw none: "
+                                           "it is not counting what the engine allocates");
+        }
+    }
     Json::Value file;
     std::string error;
     if (!readCountsFile(file, error)) {
@@ -798,7 +946,9 @@ static void runTests() {
     testTheGpuBlockHasARowPerZone();
     testTicksBecomeMillisecondsMaskedToTheValidBits();
     testTheRingReturnsFrameNMinusTwoAndNeverTwiceAndNeverAnUnwrittenSlot();
+    testASceneDrawsItsRandomNumbersInTheOrderTheSourceNamesThem();
     testTheFourScenesHoldTheirCounts();
+    testTheTenMaterialVariantOfTheCubesIsTenBatchesOfTheSameGrid();
     testTheComparatorCatchesAMove();
     testAllocationCeilings();
 }

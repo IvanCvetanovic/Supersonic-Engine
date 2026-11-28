@@ -13,6 +13,7 @@
 #include "SpeedScenes.hpp"
 #include "core/Json.hpp"
 
+#include <cmath>
 #include <cstdint>
 #include <sstream>
 #include <string>
@@ -60,6 +61,19 @@ inline std::string CpuSectionJson(const std::vector<SceneRun>& runs) {
     return out.str();
 }
 
+// A number the file holds, as the file wrote it: an integer in full (a count of a million prints as 1039916, not 1.03668e+06, so
+// that a failure gives both numbers exactly), anything else as the double it is.
+inline std::string NumberText(double value) {
+    std::ostringstream text;
+    if (value >= 0.0 && value < 1.0e18 && value == std::floor(value)) {
+        text << static_cast<uint64_t>(value);
+    } else {
+        text.precision(17);
+        text << value;
+    }
+    return text.str();
+}
+
 inline void compareFields(const Json::Value& expected, const SimCounts& actual, bool flowsOnly,
                           const std::string& where, Comparison& result) {
     if (!expected.IsObject()) {
@@ -76,7 +90,7 @@ inline void compareFields(const Json::Value& expected, const SimCounts& actual, 
         const uint32_t counted = actual.*field.member;
         if (recorded != static_cast<double>(counted)) {
             std::ostringstream message;
-            message << where << "." << field.key << ": counted " << counted << ", the file says " << recorded;
+            message << where << "." << field.key << ": counted " << counted << ", the file says " << NumberText(recorded);
             result.failures.push_back(message.str());
         }
     }
@@ -112,8 +126,8 @@ inline Comparison Compare(const Json::Value& file, const std::vector<SceneRun>& 
         const Json::Value& entry = cpu[run.name];
         if (static_cast<int>(entry["ticks"].AsNumber(-1.0)) != run.ticks) {
             std::ostringstream message;
-            message << where << ".ticks: stepped " << run.ticks << " frame(s), the file's counts are for "
-                    << entry["ticks"].AsNumber(-1.0) << " (the counts are exact for one number of frames only)";
+            message << where << ".ticks: stepped " << run.ticks << " frame(s), the file says "
+                    << NumberText(entry["ticks"].AsNumber(-1.0)) << " (the counts are exact for one number of frames only)";
             result.failures.push_back(message.str());
             continue;
         }

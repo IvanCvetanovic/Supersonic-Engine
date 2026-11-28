@@ -6,7 +6,8 @@
 //
 //   cubes_10k       a 100 x 100 grid of identical cubes: one mesh, one material (or ten, to break the batches). The draw path
 //                   and the transform pass at ten thousand entities, which is under the 65,536 instance records a frame holds.
-//   bodies_1k       a ground plane and a thousand boxes and spheres in ten-high columns. The solver, the broad phase, sleeping.
+//   bodies_1k       a thousand boxes and spheres in two hundred and fifty stacks of four, on a static floor slab. The solver, the
+//                   broad phase, sleeping.
 //   characters_300  three hundred bender.gltf characters, each with an Animator. Bender has two joints, so three hundred of
 //                   them are 600 palette matrices, under kMaxPaletteMatrices (1024); six hundred would silently draw unskinned.
 //   lit2d           an orthographic level: about two thousand unlit blended quads that take 2D light, 48 Light2DComponents
@@ -23,7 +24,8 @@
 //
 // Random numbers here are std::mt19937's raw output mapped by hand: the engine's output is fixed by the standard and the
 // standard's distributions are not, so a std::uniform_real_distribution would make the layout, and every count after it, differ
-// between libstdc++, libc++ and MSVC.
+// between libstdc++, libc++ and MSVC. And every draw is its own statement: how an argument list orders its evaluations is
+// unspecified, so two draws in one expression would differ between GCC and Clang (see Seeded::Vec3).
 
 #include "core/AnimationLibrary.hpp"
 #include "core/AnimationSystem.hpp"
@@ -68,6 +70,17 @@ public:
     // [0, 1), twenty-four bits: exact in a float, the same on every library.
     float Unit() { return static_cast<float>(m_engine() >> 8) * (1.0f / 16777216.0f); }
     float Range(float low, float high) { return low + (high - low) * Unit(); }
+
+    // Three numbers in the order a reader sees them: x, then y, then z. THIS is how a builder takes more than one number at a
+    // time. Two Range calls inside one argument list (glm::vec3(a + random.Range(..), b, c + random.Range(..))) have no order the
+    // language fixes: GCC evaluates arguments right to left and Clang left to right, so the layout of the scene, and every count
+    // after it, would be a property of the compiler. (test_speed pins the order against a generator read one number at a time.)
+    glm::vec3 Vec3(float low, float high) {
+        const float x = Range(low, high);
+        const float y = Range(low, high);
+        const float z = Range(low, high);
+        return glm::vec3(x, y, z);
+    }
 
 private:
     std::mt19937 m_engine;
@@ -156,23 +169,25 @@ inline void BuildBodies1k(entt::registry& registry) {
     AddSun(registry, true);
 
     Seeded random(7u);
-    // Two hundred and fifty columns, twenty-five by ten, four bodies high: the shape of physics_bench's first scene (stacks of
-    // four boxes falling onto the ground plane), scaled up. A column is a little wider apart than its bodies, each body is
-    // nudged sideways by the seed so that no stack is a perfect one, and the top of every third column is a sphere, which rests
-    // on a flat surface wherever it lands on it.
+    // Two hundred and fifty stacks, twenty-five by ten, four bodies high: the shape of physics_bench's first scene (stacks of
+    // four boxes falling onto the ground), scaled up. A stack is a little wider apart than its bodies, each body is nudged
+    // sideways by the seed so that no stack is a perfect one, and the top of every third stack is a sphere, which rests on a flat
+    // surface wherever it lands on it.
     for (int layer = 0; layer < 4; ++layer) {
         for (int row = 0; row < 10; ++row) {
             for (int column = 0; column < 25; ++column) {
                 const entt::entity body = registry.create();
                 registry.emplace<TagComponent>(body, "Body");
                 auto& transform = registry.emplace<TransformComponent>(body);
-                transform.position = glm::vec3(static_cast<float>(column) * 1.3f + random.Range(-0.15f, 0.15f),
+                const float jitterX = random.Range(-0.15f, 0.15f);   // x, then z: a fixed order (see Seeded::Vec3)
+                const float jitterZ = random.Range(-0.15f, 0.15f);
+                transform.position = glm::vec3(static_cast<float>(column) * 1.3f + jitterX,
                                                0.6f + static_cast<float>(layer) * 1.15f,
-                                               static_cast<float>(row) * 1.3f + random.Range(-0.15f, 0.15f));
+                                               static_cast<float>(row) * 1.3f + jitterZ);
                 const bool sphere = layer == 3 && (column + row) % 3 == 0;
                 registry.emplace<MeshComponent>(body).primitiveType = sphere ? "Sphere" : "Cube";
                 auto& material = registry.emplace<MaterialComponent>(body);
-                material.albedoColor = glm::vec4(random.Range(0.3f, 1.0f), random.Range(0.3f, 1.0f), random.Range(0.3f, 1.0f), 1.0f);
+                material.albedoColor = glm::vec4(random.Vec3(0.3f, 1.0f), 1.0f);
                 registry.emplace<RenderableComponent>(body);
                 registry.emplace<RigidBodyComponent>(body).mass = 1.0f;
                 if (sphere) {
@@ -235,7 +250,7 @@ inline void BuildLit2D(entt::registry& registry, bool withStrips) {
             transform.scale = glm::vec3(0.45f, 0.45f, 1.0f);
             registry.emplace<MeshComponent>(quad).primitiveType = "Quad";
             auto& material = registry.emplace<MaterialComponent>(quad);
-            material.albedoColor = glm::vec4(random.Range(0.4f, 1.0f), random.Range(0.4f, 1.0f), random.Range(0.4f, 1.0f), 0.85f);
+            material.albedoColor = glm::vec4(random.Vec3(0.4f, 1.0f), 0.85f);
             material.unlit = true;
             material.transparent = true;
             material.clampToEdge = true;
@@ -255,7 +270,7 @@ inline void BuildLit2D(entt::registry& registry, bool withStrips) {
         registry.emplace<TransformComponent>(lamp).position =
             glm::vec3((static_cast<float>(index % 8) - 3.5f) * 4.2f, (static_cast<float>(index / 8) - 2.5f) * 3.2f, 0.0f);
         auto& light = registry.emplace<Light2DComponent>(lamp);
-        light.color = glm::vec3(random.Range(0.5f, 1.0f), random.Range(0.5f, 1.0f), random.Range(0.5f, 1.0f));
+        light.color = random.Vec3(0.5f, 1.0f);
         light.intensity = 1.5f;
         light.range = 4.0f;
         light.height = 0.8f;

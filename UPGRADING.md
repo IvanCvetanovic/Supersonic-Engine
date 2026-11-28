@@ -171,6 +171,9 @@ Changed:    A smoke alarm for performance, in which counts are asserted and mill
             dependency of the engine repository (the build and every suite still need none). The counts file records the
             cloud's GCC build; both laptops must reproduce it exactly, which is the first cross-compiler check of the claim that
             a count is a property of the engine and not of the machine.
+            The scenes draw their random numbers one statement at a time (`Seeded::Vec3` takes three in a stated order): the first
+            version took two inside one argument list, which GCC and Clang evaluate in opposite orders, so the layout of
+            `bodies_1k`, and every count after it, was what GCC happened to do (found by review, below).
 Affects:    Penumbra (clone d4725ea) and Magic Portals (clone a010145): not used. Searched each clone, outside `engine/`, for
             `SUPERSONIC_BUILD_BENCHMARKS`, `supersonic_add_benchmark`, `speed_bench`, `SpeedScenes`, `SpeedCounts`,
             `AllocationCounter`, `tools/speed` and `test_speed`: 0 files each (Penumbra's one `operator new` is in its vendored
@@ -182,7 +185,17 @@ Affects:    Penumbra (clone d4725ea) and Magic Portals (clone a010145): not used
 To do:      Nothing. To reuse the scenes, link `Supersonic::TestHarness` and include `SpeedScenes.hpp`; the builders read
             `assets/models/bender.gltf` from the working directory for the character scene.
 Fallout:    None: no result of any system changes and no file either game reads changes. Engine suite added (`test_speed`; 70
-            suites).
+            suites). A RECORDED VALUE MOVED in the review fix pass, and why: `bodies_1k`'s two sideways nudges of each body were
+            drawn inside one argument list, which GCC evaluates right to left and Clang left to right, so the x and z jitters were
+            swapped between them and the counts file held GCC's layout (`test_speed` built with clang++ 18 against the same
+            engine library failed 7 of its checks against the file; the colour draws had the same flaw and moved no count).
+            The draws are now in a stated order (x then z, red then green then blue) and the file was re-recorded, old to new.
+            `cpu`, last frame: awakeBodies 992 to 996, sleepingBodies 8 to 4, broadphasePairs 3498 to 3541, contactPoints 3914
+            to 3822; summed over the 300 frames: broadphasePairs 676292 to 690721, contactPoints 1036684 to 1039916. `engine`,
+            `bodies_1k`, median (worst) of a `--frames 300` run on lavapipe: `Shadow casters` 1512 (1515) to 1514 (1516), `Shadow
+            culled` 1491 to 1489, `Awake bodies` 997 to 999, `Sleeping bodies` 3 (13) to 1 (4), `Broadphase pairs` 2382 (3537) to
+            2458 (3592), `Contact points` 3631 (3916) to 3602 (3910). `cubes_10k`, `characters_300` and `lit2d` did not move, nor
+            did an allocation ceiling. Nothing a game reads: neither game includes `tests/SpeedScenes.hpp`.
 Migrator:   none
 Switch:     Leave `SUPERSONIC_BUILD_BENCHMARKS` OFF (its default) and do not run `tools/check.sh speed`.
 Verified:   Cloud (GCC 13.3, Release, WERROR, lavapipe under Xvfb): `test_speed` passes (305 checks in Release in 1.3 s; 293 under

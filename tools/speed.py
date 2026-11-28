@@ -410,6 +410,16 @@ def compiler_description(exe):
     return "unknown"
 
 
+def build_of(exe, engine_build):
+    """The build type: the CMake cache beside the binary when it says (a single-config tree), else what the engine itself prints in
+    the [Profiler] header ("release" or "debug"). A multi-config tree (Visual Studio: build/Release/SupersonicEngine.exe) keeps its
+    cache one level up with no CMAKE_BUILD_TYPE in it, so the cache alone would read "unknown" on the owner's laptops."""
+    described = fixtures.build_description(exe) if exe else "unknown"
+    if described != "unknown":
+        return described
+    return engine_build or "unknown"
+
+
 def baseline_path(machine, baseline_dir):
     return os.path.join(baseline_dir, machine + ".json")
 
@@ -512,6 +522,14 @@ def cmd_check(args, runner=None, out=None, err=None):
             warnings += compare_ms(name, (baseline.get("scenes") or {}).get(name), result["report"])
     for warning in warnings:
         print("WARNING (ms, not a failure): %s" % warning, file=out)
+    # An entry the file holds for a scene this run did not produce (renamed, or dropped from SCENES) is compared with nothing,
+    # which is how a check goes on passing for ever over a scene it no longer looks at. Said, as test_speed's comparator says it,
+    # unless the run was narrowed on purpose with --only.
+    if not only:
+        for name in engine_section:
+            if name not in results:
+                print("WARNING (not a failure): %s has an entry for \"%s\", a scene this run did not produce (renamed, or removed "
+                      "from tools/speed.py's SCENES?): nothing was compared with it" % (counts_path, name), file=out)
     if failures:
         for failure in failures:
             print("FAIL: %s" % failure, file=err)
@@ -538,6 +556,7 @@ def cmd_record(args, runner=None, out=None):
         results = run_scenes(runner, only)
         allocations = runner.allocations()
         any_log = next(iter(results.values()))["log"]
+        engine_build = next(iter(results.values()))["report"].build
         try:
             device = runner.device(any_log)
         except ToolError:
@@ -574,7 +593,7 @@ def cmd_record(args, runner=None, out=None):
             "cpu": cpu_description(),
             "os": platform.platform(),
             "compiler": compiler_description(exe) if exe else "unknown",
-            "build": fixtures.build_description(exe) if exe else "unknown",
+            "build": build_of(exe, engine_build),
             "engine": fixtures.engine_commit(),
             "python": platform.python_version(),
             "allocations": allocations,
@@ -765,14 +784,19 @@ def selftest_commands(t):
     with _tempdir() as scratch:
         counts_path = os.path.join(scratch, "counts.json")
         baselines = os.path.join(scratch, "baselines")
-        entry = _entry_from(CANNED, 60)
-        write_json(counts_path, {"format": 1, "engine": {"window": WINDOW, "scenes": {name: entry for name, _ in SCENES}}})
 
+        # Every scene prints its OWN numbers (a different Colliders and Draw calls each), and the file holds each scene's own
+        # entry. With one text for all four, a check that skipped a scene, or compared every scene with one scene's entry, would
+        # pass exactly as the whole one does: two mutants of this tool did.
+        per_scene = {name: CANNED.replace("Colliders: 4", "Colliders: %d" % (4 + index)).replace("Draw calls: 11", "Draw calls: %d" % (11 + index))
+                     for index, (name, _) in enumerate(SCENES)}
         # FakeRunner honours the frames the tool asks for, so give the file's entries the tool's own frame counts.
-        document = read_json(counts_path)
+        document = {"format": 1, "engine": {"window": WINDOW, "scenes": {}}}
         for name, frames in SCENES:
-            document["engine"]["scenes"][name] = _entry_from(CANNED, frames)
+            document["engine"]["scenes"][name] = _entry_from(per_scene[name], frames)
         write_json(counts_path, document)
+        t.check(len({json.dumps(entry, sort_keys=True) for entry in document["engine"]["scenes"].values()}) == len(SCENES),
+                "the four scenes' entries are four different entries")
 
         def run_check(runner, **overrides):
             out, err = io.StringIO(), io.StringIO()
@@ -782,23 +806,42 @@ def selftest_commands(t):
                 return 1, out.getvalue(), err.getvalue() + str(error)
             return code, out.getvalue(), err.getvalue()
 
-        code, out, err = run_check(FakeRunner())
+        def fake(**overrides):
+            return FakeRunner(per_scene=dict(per_scene, **overrides.pop("per_scene", {})), **overrides)
+
+        code, out, err = run_check(fake())
         t.check(code == 0, "check passes against a file that matches: exit %d, %s" % (code, err))
         t.check("equal" in out and "no machine id" in out, "and says what it compared and that ms were not")
+        t.check("WARNING" not in out, "and a file with exactly the four scenes' entries warns of nothing: %r" % out)
 
-        # One number moved in the file: exit 1, naming the scene and the row.
-        moved = read_json(counts_path)
-        moved["engine"]["scenes"]["bodies_1k"]["sim"]["Colliders"]["median"] += 1
-        moved_path = os.path.join(scratch, "moved.json")
-        write_json(moved_path, moved)
+        # One number moved in the file, in each scene in turn: exit 1, naming that scene and the row and no other scene.
+        for name, _ in SCENES:
+            moved = read_json(counts_path)
+            moved["engine"]["scenes"][name]["sim"]["Colliders"]["median"] += 1
+            moved_path = os.path.join(scratch, "moved.json")
+            write_json(moved_path, moved)
+            out_, err_ = io.StringIO(), io.StringIO()
+            code = cmd_check(_args(counts_file=moved_path, baseline_dir=baselines), runner=fake(), out=out_, err=err_)
+            others = [other for other, _ in SCENES if other != name and (other + ":") in err_.getvalue()]
+            t.check(code == 1 and (name + ": [Sim] \"Colliders\"") in err_.getvalue() and not others,
+                    "check exits 1 when one number of %s moved, naming it and no other scene: %d %r" % (name, code, err_.getvalue()))
+
+        # A file entry for a scene this run did not produce is said, not silently compared with nothing; --only narrows on purpose.
+        ghost = read_json(counts_path)
+        ghost["engine"]["scenes"]["ghost_scene"] = ghost["engine"]["scenes"]["lit2d"]
+        ghost_path = os.path.join(scratch, "ghost.json")
+        write_json(ghost_path, ghost)
         out_, err_ = io.StringIO(), io.StringIO()
-        code = cmd_check(_args(counts_file=moved_path, baseline_dir=baselines), runner=FakeRunner(), out=out_, err=err_)
-        t.check(code == 1 and "bodies_1k" in err_.getvalue() and "Colliders" in err_.getvalue(),
-                "check exits 1 when one number moved, naming it: %d %r" % (code, err_.getvalue()))
+        code = cmd_check(_args(counts_file=ghost_path, baseline_dir=baselines), runner=fake(), out=out_, err=err_)
+        t.check(code == 0 and "ghost_scene" in out_.getvalue() and "WARNING" in out_.getvalue(),
+                "an entry for a scene the run did not produce warns and does not fail: %d %r" % (code, out_.getvalue()))
+        out_, err_ = io.StringIO(), io.StringIO()
+        code = cmd_check(_args(counts_file=ghost_path, baseline_dir=baselines, only="lit2d"), runner=fake(), out=out_, err=err_)
+        t.check(code == 0 and "ghost_scene" not in out_.getvalue(), "and --only, which narrows on purpose, does not warn of the scenes it left out")
 
         # A run that dropped draws fails even though the file says nothing about it.
-        dropped = CANNED.replace("  Shadow casters: 36 (worst 48)\n", "  Shadow casters: 36 (worst 48)\n  Dropped draws: 0 (worst 3)\n")
-        code, out, err = run_check(FakeRunner(per_scene={"lit2d": dropped}))
+        dropped = per_scene["lit2d"].replace("  Shadow casters: 36 (worst 48)\n", "  Shadow casters: 36 (worst 48)\n  Dropped draws: 0 (worst 3)\n")
+        code, out, err = run_check(fake(per_scene={"lit2d": dropped}))
         t.check(code == 1 and "REFUSED" in err, "a scene that dropped draws fails the check")
 
         # A file with no engine section: not a pass.
@@ -807,13 +850,13 @@ def selftest_commands(t):
                  "no \"engine\" section", "a counts file with no engine section is not a pass")
 
         # Milliseconds: a missing baseline says so and writes nothing; a baseline half the size warns and still exits 0.
-        code, out, err = run_check(FakeRunner(), machine="no-such-machine")
+        code, out, err = run_check(fake(), machine="no-such-machine")
         t.check(code == 0 and "no baseline for machine" in out and not os.path.exists(baselines),
                 "a machine with no baseline: said, exit 0, nothing recorded")
         os.makedirs(baselines)
         faster = {"format": 1, "machine": "fast", "scenes": {name: {"cpuMs": {"zones": {"Scene Record": {"median": 30.0}}}} for name, _ in SCENES}}
         write_json(baseline_path("fast", baselines), faster)
-        code, out, err = run_check(FakeRunner(), machine="fast")
+        code, out, err = run_check(fake(), machine="fast")
         t.check(code == 0 and "WARNING (ms, not a failure)" in out and "Scene Record" in out,
                 "a 2.6x slower zone only warns, and the exit is 0: %d %r" % (code, out[-300:]))
 
@@ -836,6 +879,9 @@ def selftest_commands(t):
                 "allocations in, and no p95 anywhere")
         for key in ("gpu", "cpu", "os", "compiler", "build", "engine"):
             t.check(key in written, "the baseline records %s" % key)
+        t.check(written["build"] == "release", "a build the cache cannot name (a multi-config tree, no engine path) is the engine's own "
+                "word from its [Profiler] header, not \"unknown\": %r" % written["build"])
+        t.check(build_of(None, None) == "unknown" and build_of(None, "debug") == "debug", "build_of: the engine's word, or unknown")
         no_gpu = CANNED[:CANNED.index("[Gpu]")] + "[SupersonicApp] Window close requested.\n"
         cmd_record(_args(machine="no-gpu", baseline_dir=record_dir), runner=FakeRunner(text=no_gpu), out=io.StringIO())
         t.check(read_json(baseline_path("no-gpu", record_dir))["scenes"]["lit2d"]["gpuMs"] is None, "a run without [Gpu] records null")

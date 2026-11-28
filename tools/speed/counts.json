@@ -46,14 +46,14 @@
         "colliders": 1001,
         "staticBodies": 1,
         "kinematicBodies": 0,
-        "awakeBodies": 992,
-        "sleepingBodies": 8,
+        "awakeBodies": 996,
+        "sleepingBodies": 4,
         "joints": 0,
         "particleEmitters": 0,
         "particlesLive": 0,
         "physicsSteps": 1,
-        "broadphasePairs": 3498,
-        "contactPoints": 3914,
+        "broadphasePairs": 3541,
+        "contactPoints": 3822,
         "triggerOverlaps": 0,
         "transformPasses": 2,
         "transformsResolved": 2006,
@@ -63,8 +63,8 @@
       },
       "sum": {
         "physicsSteps": 300,
-        "broadphasePairs": 676292,
-        "contactPoints": 1036684,
+        "broadphasePairs": 690721,
+        "contactPoints": 1039916,
         "triggerOverlaps": 0,
         "transformPasses": 600,
         "transformsResolved": 601800,
@@ -330,11 +330,11 @@
             "worst": 0
           },
           "Shadow casters": {
-            "median": 1512,
-            "worst": 1515
+            "median": 1514,
+            "worst": 1516
           },
           "Shadow culled": {
-            "median": 1491,
+            "median": 1489,
             "worst": 2494
           },
           "Skinned matrices": {
@@ -364,12 +364,12 @@
             "worst": 0
           },
           "Awake bodies": {
-            "median": 997,
+            "median": 999,
             "worst": 1000
           },
           "Sleeping bodies": {
-            "median": 3,
-            "worst": 13
+            "median": 1,
+            "worst": 4
           },
           "Joints": {
             "median": 0,
@@ -388,12 +388,12 @@
             "worst": 1
           },
           "Broadphase pairs": {
-            "median": 2382,
-            "worst": 3537
+            "median": 2458,
+            "worst": 3592
           },
           "Contact points": {
-            "median": 3631,
-            "worst": 3916
+            "median": 3602,
+            "worst": 3910
           },
           "Trigger overlaps": {
             "median": 0,
