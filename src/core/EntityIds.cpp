@@ -4,6 +4,7 @@
 #include "core/Log.hpp"
 
 #include <algorithm>
+#include <string>
 #include <unordered_map>
 #include <vector>
 
@@ -19,6 +20,9 @@ struct AllocatorState {
     // Lookup only. Nothing iterates this to produce output (see the header).
     std::unordered_map<Id, entt::entity> byId;
     bool exhaustionLogged{false};
+    // An IdComponent that was not an id (past kMax, or another entity's) has been replaced and
+    // said so. One line per scene, like the exhaustion, so a loop over a bad batch is not a flood.
+    bool repairLogged{false};
 };
 
 } // namespace detail
@@ -57,6 +61,51 @@ void logExhausted(AllocatorState& state) {
         << ", has been handed out): new entities are left without an id." << std::endl;
 }
 
+void logRepaired(AllocatorState& state, entt::entity entity, Id value, Id replacement) {
+    if (state.repairLogged) return;
+    state.repairLogged = true;
+    const char* why = value > kMax ? "past the last id" : "an id another entity holds";
+    SUPERSONIC_LOG_WARN("EntityIds")
+        << "entity " << static_cast<unsigned>(entt::to_entity(entity)) << " carries an IdComponent of " << value
+        << ", which is " << why << " and so no id; "
+        << (replacement != kNone ? "it was given " + std::to_string(replacement) + " instead"
+                                 : std::string("none was left to give, so it was removed"))
+        << ". Further repairs are not logged until the next scene load." << std::endl;
+}
+
+// What an entity's own IdComponent amounts to, once the allocator has looked at it. A game can
+// put one there by hand, so it is not trusted to be an id.
+enum class Claim {
+    None,       // no IdComponent, or one holding 0 ("no id")
+    Held,       // an id, already in the lookup under this entity
+    Adopted,    // an id, not in the lookup yet: it is now, and the counter is past it
+    Unusable,   // past kMax, or in the lookup under another entity: not an id
+};
+
+Claim claim(entt::registry& registry, AllocatorState& state, entt::entity entity, Id& value) {
+    const auto* component = registry.try_get<IdComponent>(entity);
+    if (component == nullptr || component->value == kNone) return Claim::None;
+    value = component->value;
+    if (value > kMax) return Claim::Unusable;
+    const auto found = state.byId.find(value);
+    if (found == state.byId.end()) {
+        state.byId.emplace(value, entity);
+        state.next = std::max(state.next, value + 1);
+        return Claim::Adopted;
+    }
+    return found->second == entity ? Claim::Held : Claim::Unusable;
+}
+
+// Every live entity in the order SceneSerializer writes them: EnTT's view walks the packed
+// array back to front, so reversed it is creation order until the first destroy (a destroy
+// moves the last live entity into the freed slot) and the registry's history after it.
+std::vector<entt::entity> inStorageOrder(entt::registry& registry) {
+    std::vector<entt::entity> entities;
+    for (auto entity : registry.view<entt::entity>()) entities.push_back(entity);
+    std::reverse(entities.begin(), entities.end());
+    return entities;
+}
+
 } // namespace
 
 void Attach(entt::registry& registry) {
@@ -65,14 +114,15 @@ void Attach(entt::registry& registry) {
     AllocatorState& state = registry.ctx().emplace<AllocatorState>();
     registry.on_destroy<IdComponent>().connect<&onIdDestroyed>();
 
-    // An entity somebody gave an IdComponent by hand before the registry was put in use.
-    // Its id is honoured, so Find answers for it and the counter never reissues it. Zero,
-    // out of range and repeated values are not ids, and are left as they are.
-    for (auto entity : registry.view<IdComponent>()) {
-        const Id value = registry.get<IdComponent>(entity).value;
-        if (value == kNone || value > kMax) continue;
-        if (!state.byId.emplace(value, entity).second) continue;
-        state.next = std::max(state.next, value + 1);
+    // An entity somebody gave an IdComponent by hand before the registry was put in use. Its
+    // id is honoured, so Find answers for it and the counter never hands the number out again;
+    // of two entities holding the same value the earlier in storage order (the order the scene
+    // is written in) is the holder. Zero, past kMax and the repeat are not ids and are left
+    // exactly as they are: Assign and AssignAll are what replace them.
+    if (registry.view<IdComponent>().size() == 0) return;
+    for (const entt::entity entity : inStorageOrder(registry)) {
+        Id value = kNone;
+        claim(registry, state, entity, value);
     }
 }
 
@@ -83,16 +133,26 @@ Id Assign(entt::registry& registry, entt::entity entity) {
     Attach(registry);
     AllocatorState& state = *stateOf(registry);
 
-    if (const auto* existing = registry.try_get<IdComponent>(entity);
-        existing != nullptr && existing->value != kNone) {
-        return existing->value;
-    }
+    // An IdComponent that is already there: a usable one is the entity's id (indexed, and the
+    // counter moved past it, which is what stops the counter handing the same number to a
+    // second entity); anything else - past kMax, or a number another entity holds - is no id
+    // and is replaced below.
+    Id existing = kNone;
+    const Claim had = claim(registry, state, entity, existing);
+    if (had == Claim::Held || had == Claim::Adopted) return existing;
+
     if (state.next > kMax) {
         logExhausted(state);
+        // Left in place, Of would answer with a number Find denies.
+        if (had == Claim::Unusable) {
+            logRepaired(state, entity, existing, kNone);
+            registry.remove<IdComponent>(entity);
+        }
         return kNone;
     }
 
     const Id id = state.next++;
+    if (had == Claim::Unusable) logRepaired(state, entity, existing, id);
     registry.emplace_or_replace<IdComponent>(entity, IdComponent{id});
     state.byId[id] = entity;
     return id;
@@ -109,11 +169,13 @@ bool AssignExact(entt::registry& registry, entt::entity entity, Id id) {
     Attach(registry);
     AllocatorState& state = *stateOf(registry);
 
-    if (const auto* existing = registry.try_get<IdComponent>(entity);
-        existing != nullptr && existing->value != kNone) {
-        // An entity does not change identity. The same id again is a no-op that succeeded.
-        return existing->value == id;
-    }
+    // An entity does not change identity: one that already has a usable id keeps it, and the
+    // same id again is a no-op that succeeded. One whose IdComponent is not an id (see Assign)
+    // is treated as having none.
+    Id existing = kNone;
+    const Claim had = claim(registry, state, entity, existing);
+    if (had == Claim::Held || had == Claim::Adopted) return existing == id;
+
     if (const auto taken = state.byId.find(id); taken != state.byId.end()) return false;
 
     registry.emplace_or_replace<IdComponent>(entity, IdComponent{id});
@@ -159,18 +221,22 @@ Id NextToAllocate(const entt::registry& registry) {
 
 std::size_t AssignAll(entt::registry& registry) {
     if (!InUse(registry)) return 0;
+    AllocatorState& state = *stateOf(registry);
 
-    // Collected first, so no pool is touched while the entity storage is walked. EnTT's view
-    // yields the packed array back to front; reversed it is the order the scene writer uses.
-    std::vector<entt::entity> idless;
-    for (auto entity : registry.view<entt::entity>()) {
-        const auto* component = registry.try_get<IdComponent>(entity);
-        if (component == nullptr || component->value == kNone) idless.push_back(entity);
+    // Two passes, the loader's rule. First every id that is already on an entity is placed
+    // (indexed, the counter past it), so a minted id can never be one that an entity later in
+    // the walk already holds; the entities that are left - no id, or a value that is no id -
+    // are collected first, so no pool is touched while the entity storage is walked.
+    std::vector<entt::entity> needIds;
+    for (const entt::entity entity : inStorageOrder(registry)) {
+        Id existing = kNone;
+        const Claim had = claim(registry, state, entity, existing);
+        if (had == Claim::None || had == Claim::Unusable) needIds.push_back(entity);
     }
-    std::reverse(idless.begin(), idless.end());
 
+    // Then those get theirs, in the same order.
     std::size_t assigned = 0;
-    for (const entt::entity entity : idless) {
+    for (const entt::entity entity : needIds) {
         if (Assign(registry, entity) != kNone) ++assigned;
     }
     return assigned;
@@ -182,6 +248,7 @@ void ResetForLoad(entt::registry& registry) {
     state->byId.clear();
     state->next = 1;
     state->exhaustionLogged = false;
+    state->repairLogged = false;
 }
 
 void RaiseNext(entt::registry& registry, Id minimumNext) {

@@ -31,6 +31,7 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <limits>
 #include <string>
 #include <vector>
 
@@ -371,6 +372,20 @@ static void testAssignIfInUseIsInertInAnUnusedRegistryAndAssignAllWalksStorageOr
                   "ids go out in storage order, which is creation order until the first destroy");
     }
     CHECK_EQ(EntityIds::AssignAll(registry), size_t{0});
+
+    // The half that makes the name true: after a destroy, storage order is NOT creation order.
+    // Create A, B and C, destroy A: EnTT moves the last live entity (C) into A's slot, so the
+    // writer, and AssignAll with it, walks C and then B. The ids it hands out depend on the
+    // registry's history, which is why the header says to call it early.
+    entt::registry churned;
+    const entt::entity a = churned.create();
+    const entt::entity b = churned.create();
+    const entt::entity c = churned.create();
+    EntityIds::Attach(churned);
+    churned.destroy(a);
+    CHECK_EQ(EntityIds::AssignAll(churned), size_t{2});
+    CHECK_MSG(EntityIds::Of(churned, c) == 1 && EntityIds::Of(churned, b) == 2,
+              "after a destroy the ids follow storage order (C, then B), not creation order (B, then C)");
 }
 
 static void testAReservedIdIsHonouredByAQueuedSpawn() {
@@ -437,6 +452,27 @@ static void testAReservedIdIsHonouredByAQueuedSpawn() {
     CHECK_EQ(spawned, size_t{1});
     CHECK_EQ(idOf(plain, "Crate"), EntityIds::kNone);
     CHECK_MSG(!EntityIds::InUse(plain), "and spawning did not turn it on");
+
+    // A reserved id that something else has taken by the time the spawn is applied: a scene was
+    // loaded in between and it carries that id. The spawn is not refused and does not alias the
+    // loaded entity; it gets a fresh id, the next one the (now the file's) counter holds.
+    entt::registry reloaded;
+    EntityIds::Attach(reloaded);
+    spawnOnce(reloaded);
+    const auto* waiting = reloaded.ctx().find<ScriptEngine::PendingCommands>();
+    const EntityIds::Id promised = waiting != nullptr && !waiting->spawns.empty() ? waiting->spawns[0].reservedId : 0;
+    CHECK_EQ(promised, EntityIds::Id{1});
+    CHECK(SceneSerializer::DeserializeFromString(
+              reloaded, R"({"Version": 3, "NextEntityId": 6, "Entities": [{"Tag": "Loaded", "Id": 1}, {"Tag": "Other", "Id": 5}]})").ok);
+    CHECK_MSG(EntityIds::Find(reloaded, promised) == byTag(reloaded, "Loaded"), "the promised id now belongs to the loaded entity");
+    size_t late = 0;
+    ScriptEngine::ApplyPendingCommands(reloaded, &late);
+    CHECK_EQ(late, size_t{1});
+    const EntityIds::Id given = idOf(reloaded, "Crate");
+    CHECK_MSG(given == 6, "the spawn takes the next id the loaded scene's counter holds");
+    CHECK_MSG(given != promised && EntityIds::Of(reloaded, byTag(reloaded, "Loaded")) == 1,
+              "and the loaded entity keeps the id it was promised to");
+    CHECK_MSG(EntityIds::Find(reloaded, given) == byTag(reloaded, "Crate"), "the spawn is findable under it");
 
     ScriptRegistry::Get().UnregisterPluginScripts();
     PrefabSerializer::ClearCache();
@@ -534,6 +570,164 @@ static void testSceneGenerationCountsEverySuccessfulLoadAndOnlyThose() {
     CHECK_MSG(!EntityIds::InUse(registry), "and counting loads does not put a registry in use");
 }
 
+static void testAnIdAlreadyOnAnEntityIsAdoptedAndAnUnusableOneIsReplaced() {
+    // IdComponent is a public struct, so a game can put one on an entity by hand - before the
+    // registry is in use or after. The allocator has to treat what is there as the entity's id
+    // (index it, move the counter past it) or the next counter-issued id can be the same
+    // number, and then the writer emits two entities with one Id, which the engine's own
+    // loader refuses: undo, Stop and a snapshot restore would all fail on that registry.
+    //
+    // What is there when the registry is put in use: indexed, the counter moved past it, and
+    // anything that is not an id (zero, past kMax, a repeat) left exactly as it is.
+    {
+        entt::registry registry;
+        const entt::entity first = registry.create();   // earlier in storage order than the twin
+        const entt::entity twin = registry.create();
+        const entt::entity zero = registry.create();
+        const entt::entity huge = registry.create();
+        registry.emplace<IdComponent>(first, IdComponent{7});
+        registry.emplace<IdComponent>(twin, IdComponent{7});
+        registry.emplace<IdComponent>(zero, IdComponent{0});
+        registry.emplace<IdComponent>(huge, IdComponent{EntityIds::kMax + 1});
+        EntityIds::Attach(registry);
+        CHECK_MSG(EntityIds::Find(registry, 7) == first,
+                  "Attach indexes an id a game emplaced by hand; of a repeat the earlier entity in storage order keeps it");
+        CHECK_MSG(EntityIds::NextToAllocate(registry) == 8, "and moves the counter past it");
+        CHECK_MSG(registry.get<IdComponent>(twin).value == 7 && registry.get<IdComponent>(zero).value == 0 &&
+                      registry.get<IdComponent>(huge).value == EntityIds::kMax + 1,
+                  "a repeat, a zero and a value past kMax are left as they are by Attach");
+        CHECK_MSG(EntityIds::Find(registry, 0) == entt::null, "zero is not indexed as an id");
+
+        // AssignAll is where they are dealt with: the repeat, the zero and the huge value are no
+        // id, so they get fresh ones in storage order, and the first holder of 7 keeps it.
+        Log::Clear();
+        CHECK_EQ(EntityIds::AssignAll(registry), size_t{3});
+        CHECK_EQ(EntityIds::Of(registry, first), EntityIds::Id{7});
+        CHECK_EQ(EntityIds::Of(registry, twin), EntityIds::Id{8});
+        CHECK_EQ(EntityIds::Of(registry, zero), EntityIds::Id{9});
+        CHECK_EQ(EntityIds::Of(registry, huge), EntityIds::Id{10});
+        CHECK_MSG(EntityIds::Find(registry, 8) == twin && EntityIds::Find(registry, 10) == huge, "and are findable");
+        CHECK_MSG(logged("IdComponent") == 1,
+                  "two of the three were values somebody wrote, and they are reported once, not once each");
+        CHECK_EQ(EntityIds::AssignAll(registry), size_t{0});
+    }
+
+    // Emplaced AFTER Attach, which Attach cannot have seen: Assign (and AssignIfInUse) take
+    // what is there, so the counter is past it before it can hand the same number out.
+    {
+        entt::registry registry;
+        EntityIds::Attach(registry);
+        const entt::entity x = registry.create();
+        registry.emplace<IdComponent>(x, IdComponent{9});
+        CHECK_EQ(EntityIds::Assign(registry, x), EntityIds::Id{9});
+        CHECK_MSG(EntityIds::Find(registry, 9) == x, "the hand-made id is now in the lookup");
+        CHECK_EQ(EntityIds::NextToAllocate(registry), EntityIds::Id{10});
+        const entt::entity y = registry.create();
+        registry.emplace<IdComponent>(y, IdComponent{20});
+        CHECK_MSG(EntityIds::AssignIfInUse(registry, y) == 20, "AssignIfInUse takes it the same way");
+        CHECK_EQ(EntityIds::NextToAllocate(registry), EntityIds::Id{21});
+        const entt::entity fresh = make(registry, "Fresh");
+        CHECK_MSG(EntityIds::Of(registry, fresh) == 21, "so the next id the counter issues is past both");
+
+        // A value another entity holds is no id: the entity gets a fresh one, and says so once.
+        Log::Clear();
+        const entt::entity repeat = registry.create();
+        registry.emplace<IdComponent>(repeat, IdComponent{9});
+        CHECK_EQ(EntityIds::Assign(registry, repeat), EntityIds::Id{22});
+        CHECK_EQ(EntityIds::Of(registry, repeat), EntityIds::Id{22});
+        CHECK_MSG(EntityIds::Find(registry, 9) == x, "the first holder keeps it");
+        CHECK_MSG(EntityIds::Find(registry, 22) == repeat, "and the repeat is indexed under its new one");
+        const entt::entity huge = registry.create();
+        registry.emplace<IdComponent>(huge, IdComponent{std::numeric_limits<uint64_t>::max()});
+        CHECK_EQ(EntityIds::AssignIfInUse(registry, huge), EntityIds::Id{23});
+        CHECK_MSG(logged("IdComponent") == 1, "a second repair in the same scene is not reported again");
+        CHECK_MSG(SceneSerializer::DeserializeFromString(registry, SceneSerializer::SerializeSnapshot(registry)).ok,
+                  "and the registry saves a file its own loader accepts");
+    }
+
+    // AssignAll places every id that is already there BEFORE it mints, wherever the holder sits
+    // in storage order, so a minted id is never one a later entity in the walk already has.
+    {
+        entt::registry registry;
+        const entt::entity idless = registry.create();      // first in storage order
+        const entt::entity holder = registry.create();
+        EntityIds::Attach(registry);
+        registry.emplace<IdComponent>(holder, IdComponent{1});   // after Attach: not indexed yet
+        CHECK_EQ(EntityIds::AssignAll(registry), size_t{1});
+        CHECK_MSG(EntityIds::Of(registry, holder) == 1 && EntityIds::Find(registry, 1) == holder,
+                  "the hand-made id is kept, though the id-less entity comes first");
+        CHECK_MSG(EntityIds::Of(registry, idless) == 2, "and the id-less one takes the next after it");
+    }
+
+    // An unusable value that cannot be replaced (the ids have run out) is removed, so Of does not
+    // answer with a number Find denies.
+    {
+        entt::registry registry;
+        EntityIds::Attach(registry);
+        const entt::entity last = registry.create();
+        CHECK(EntityIds::AssignExact(registry, last, EntityIds::kMax));
+        const entt::entity bad = registry.create();
+        registry.emplace<IdComponent>(bad, IdComponent{EntityIds::kMax});
+        CHECK_EQ(EntityIds::Assign(registry, bad), EntityIds::kNone);
+        CHECK_MSG(!registry.all_of<IdComponent>(bad) && EntityIds::Of(registry, bad) == EntityIds::kNone,
+                  "an id somebody else holds, with none to give instead, leaves the entity with no id");
+        CHECK_MSG(EntityIds::Find(registry, EntityIds::kMax) == last, "the holder is untouched");
+    }
+}
+
+static void testTheWriterNeverWritesAnIdItsOwnLoaderRefuses() {
+    // The loader refuses a scene with an Id above 2^53 - 1 or one that appears twice, and says
+    // so for the whole file. A writer that emitted whatever IdComponent held would therefore
+    // make one bad entity turn a saved scene (an undo snapshot, a Stop) into one nobody can
+    // load. The writer leaves such an id out and says so; the entity is numbered afresh by the
+    // load, which is the rule for an entity with no Id.
+    entt::registry registry;
+    EntityIds::Attach(registry);
+    make(registry, "A");   // id 1, the ordinary way
+    const entt::entity huge = registry.create();
+    registry.emplace<TagComponent>(huge, "Huge");
+    registry.emplace<IdComponent>(huge, IdComponent{std::numeric_limits<uint64_t>::max()});
+    const entt::entity repeat = registry.create();
+    registry.emplace<TagComponent>(repeat, "Repeat");
+    registry.emplace<IdComponent>(repeat, IdComponent{1});
+    const entt::entity good = registry.create();
+    registry.emplace<TagComponent>(good, "Good");
+    registry.emplace<IdComponent>(good, IdComponent{40});
+    const entt::entity twin = registry.create();
+    registry.emplace<TagComponent>(twin, "Twin");
+    registry.emplace<IdComponent>(twin, IdComponent{40});
+
+    Log::Clear();
+    const std::string text = SceneSerializer::SerializeToString(registry);
+    CHECK_MSG(!contains(text, "18446744073709551615"), "an id past kMax is not written");
+    size_t idKeys = 0;
+    for (size_t at = text.find("\"Id\":"); at != std::string::npos; at = text.find("\"Id\":", at + 1)) ++idKeys;
+    CHECK_MSG(idKeys == 2, "of the five entities two Ids are written: the first holder of 1, and of 40");
+    CHECK_MSG(logged("without an Id") == 1, "and the writer says so once, however many it left out");
+
+    entt::registry loaded;
+    const SerializationResult result = SceneSerializer::DeserializeFromString(loaded, text);
+    CHECK_MSG(result.ok, "the engine's own loader accepts what its writer wrote: " + result.message);
+    CHECK_EQ(idOf(loaded, "A"), EntityIds::Id{1});
+    CHECK_EQ(idOf(loaded, "Good"), EntityIds::Id{40});
+    // In file order, from past the highest: the entities the writer left without one.
+    CHECK_EQ(idOf(loaded, "Huge"), EntityIds::Id{41});
+    CHECK_EQ(idOf(loaded, "Repeat"), EntityIds::Id{42});
+    CHECK_EQ(idOf(loaded, "Twin"), EntityIds::Id{43});
+
+    // A registry that was never in use, holding only a value the loader would refuse: the file
+    // is written with no Id at all and loads, where it used to be refused outright.
+    entt::registry plain;
+    const entt::entity lone = plain.create();
+    plain.emplace<TagComponent>(lone, "Lone");
+    plain.emplace<IdComponent>(lone, IdComponent{EntityIds::kMax + 1});
+    const std::string plainText = SceneSerializer::SerializeSnapshot(plain);
+    CHECK_MSG(!contains(plainText, "\"Id\""), "no Id is written for it");
+    entt::registry plainLoaded;
+    CHECK_MSG(SceneSerializer::DeserializeFromString(plainLoaded, plainText).ok, "and the file loads");
+    CHECK_MSG(!EntityIds::InUse(plainLoaded), "without turning the registry on");
+}
+
 static void runTests() {
     testALoadGivesEveryEntityAnIdInFileOrderOnceTheRegistryIsInUse();
     testIdsAndTheCounterSurviveSaveSnapshotUndoAndPlayStop();
@@ -547,6 +741,8 @@ static void runTests() {
     testAPrefabInAnInUseRegistryGetsAFreshIdAndThePrefabFileCarriesNone();
     testAFileWithIdsTurnsAnUnusedRegistryOnAndAnIdlessFileDoesNot();
     testSceneGenerationCountsEverySuccessfulLoadAndOnlyThose();
+    testAnIdAlreadyOnAnEntityIsAdoptedAndAnUnusableOneIsReplaced();
+    testTheWriterNeverWritesAnIdItsOwnLoaderRefuses();
 }
 
 TEST_MAIN("test_entityids", 150)

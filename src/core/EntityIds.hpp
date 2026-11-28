@@ -29,8 +29,12 @@ struct SceneGeneration {
 //
 // THE FIX is a number that belongs to the entity and not to the slot: an unsigned
 // 64-bit id, at most 2^53 - 1 so a JSON number holds it exactly, taken from a counter
-// that lives in the registry context and is saved with the scene. It is never reissued,
-// not even after the entity is destroyed.
+// that lives in the registry context and is saved with the scene. While the scene stays
+// loaded an id is never reissued, not even after the entity is destroyed. A LOAD puts the
+// counter back where the file had it, so undo, Stop and a scene change do reissue: undo a
+// creation and the next entity made takes the number the undone one had. An id names an
+// entity within one load of one scene, plus whatever a save carries across; something that
+// must never mean two entities across loads has to keep its own record of what it saw.
 //
 // OPT-IN PER REGISTRY, which is what keeps every existing hash and file where it was. A
 // registry is "in use" once Attach has run on it (SupersonicApp does that for its own;
@@ -59,15 +63,30 @@ inline constexpr Id kMax = (uint64_t{1} << 53) - 1;
 // Puts the registry in use: connects the eraser that keeps the lookup right when an entity
 // dies (EnTT fires on_destroy for every element on registry.clear() too) and starts the
 // counter at 1. Idempotent. An entity that already carries an IdComponent (one a game
-// emplaced by hand) is indexed and the counter moved past it.
+// emplaced by hand) is indexed and the counter moved past it; of two entities holding the
+// same value the earlier in storage order (see AssignAll) is the holder, and a zero, a value
+// past kMax and the repeat are left exactly as they are, for Assign and AssignAll to replace.
+//
+// An IdComponent put on an entity AFTER Attach is not seen until Assign, AssignIfInUse or
+// AssignAll is called on it. The engine's own paths never do that (they use Assign); a game
+// that emplaces one by hand calls Assign on the entity afterwards, and the editor's undo
+// capture calls AssignAll before every snapshot as a net.
 void Attach(entt::registry& registry);
 
 // Whether Attach has run, or a file carrying ids was loaded. This is the opt-in switch.
 bool InUse(const entt::registry& registry);
 
 // The entity's id: the one it has, or the next from the counter. Attaches if the registry
-// is not in use. Never reissued. Once the counter would pass kMax this returns kNone and
-// logs ONCE (per scene load), and the entity stays without one.
+// is not in use. Not reissued while the scene stays loaded (see the top of this header). Once
+// the counter would pass kMax this returns kNone and logs ONCE (per scene load), and the
+// entity stays without one.
+//
+// An IdComponent that is already on the entity, put there by hand: a value from 1 to kMax that
+// no other entity holds IS the entity's id, so it is returned, indexed, and the counter is
+// moved past it (otherwise the counter would sooner or later issue the same number to a second
+// entity, and the scene writer would write two entities with one Id). A value past kMax, or
+// one another entity holds, is no id: the entity is given a fresh one in its place and the
+// repair is logged once per scene load; with none left to give, the component is removed.
 Id Assign(entt::registry& registry, entt::entity entity);
 
 // Assign, but inert in a registry that is not in use: returns kNone and changes nothing.
@@ -77,7 +96,8 @@ Id AssignIfInUse(entt::registry& registry, entt::entity entity);
 // Gives `entity` exactly `id`: for the loader and for a spawn that reserved its id.
 // False (nothing changed) for 0, for anything above kMax, for an id another entity holds,
 // and for an entity that already has a different id; true when it already has this one.
-// Moves the counter past `id`.
+// An IdComponent on the entity that is no id (see Assign) counts as none. Moves the counter
+// past `id`.
 bool AssignExact(entt::registry& registry, entt::entity entity, Id id);
 
 // Takes the next id with no entity to give it to, for a queued spawn that must be able to
@@ -96,12 +116,14 @@ entt::entity Find(const entt::registry& registry, Id id);
 // The id the next Assign or Reserve will hand out. 1 for a registry that is not in use.
 Id NextToAllocate(const entt::registry& registry);
 
-// Gives every entity that has no id one, and returns how many. A no-op (0) in a registry
-// that is not in use. They go out in ENTITY STORAGE order, the order SceneSerializer
-// writes in, which is creation order only until the first destroy (a destroy moves the
-// last live entity into the freed slot), so the ids this hands out depend on the
-// registry's history. Call it EARLY, which is why every undo snapshot and Play does:
-// a world whose entities were all given ids when they were made has no such dependence.
+// Gives every entity that has no id one, and returns how many it gave one to. A no-op (0) in a
+// registry that is not in use. Two passes, the loader's rule: first every id already on an
+// entity (see Assign) is placed, so a minted id is never one that an entity later in the walk
+// holds; then the entities with no usable id get theirs, in ENTITY STORAGE order, the order
+// SceneSerializer writes in, which is creation order only until the first destroy (a destroy
+// moves the last live entity into the freed slot). The ids this hands out therefore depend on
+// the registry's history. Call it EARLY, which is why every undo snapshot and Play does: a
+// world whose entities were all given ids when they were made has no such dependence.
 std::size_t AssignAll(entt::registry& registry);
 
 // --- for the scene loader --------------------------------------------------------------

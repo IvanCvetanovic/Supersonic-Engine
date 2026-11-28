@@ -293,7 +293,17 @@ Changed:    A scene file may carry a per-entity `"Id"` (an integer from 1 to 2^5
             drop the ids, report success and save the scene back without them: it refuses it instead ("written by a newer
             build"). Prefabs and materials did not change shape and stay at 2, so an older build keeps loading them.
             Load refusals, scene left untouched: an `Id` that is not an integer from 1 to 2^53 - 1 or is repeated, a
-            `NextEntityId` that is not an integer from 1 to 2^53.
+            `NextEntityId` that is not an integer from 1 to 2^53. The writer and the loader agree on that: the writer
+            never emits an `Id` the loader would refuse. `IdComponent` is a public struct, so a game can put one on an
+            entity by hand; a value from 1 to 2^53 - 1 that no other entity holds IS the entity's id (`Attach` indexes the
+            ones already there, in storage order, and `Assign`, `AssignIfInUse` and `AssignAll` take the ones added later
+            and move the counter past them, so it cannot hand the same number to a second entity, which would have made
+            the writer emit two entities with one `Id` and the loader refuse the file: undo, Stop and a snapshot restore
+            all failed on such a registry). A value that is no id (past 2^53 - 1, or one another entity holds; the earlier
+            entity in storage order keeps it) is replaced by a fresh id, logged once per scene, or removed when none is
+            left; and the writer leaves such an `Id` out of the file with one log line, so the entity is numbered afresh
+            by the load. `AssignAll` places every id already on an entity before it mints for the rest, which it does in
+            storage order (creation order only until the first destroy).
             Compile: `AssetVersion::kCurrent` is gone; use `kScene` (3), `kPrefab` (2) and `kMaterial` (2), and
             `AssetVersion::IsReadable` and `TooNewMessage` take the newest version of the kind of file as a last argument.
             New: `IdComponent`, `EntityIds::*`, `SceneGeneration` (a counter in the registry context bumped by every
@@ -312,17 +322,26 @@ Affects:    Penumbra (pin 1a05128) and Magic Portals (pin 1fc77be): no use found
             hold 65 `using namespace Supersonic` lines between them.
 To do:      Nothing for either game beyond building against the new engine. A game that reads or writes scenes: re-save
             them once (they say version 3), and replace any `AssetVersion::kCurrent` by the constant of the file it
-            means. A game that wants an entity it creates by hand to carry an id calls `EntityIds::Assign` on it.
+            means. A game that wants an entity it creates by hand to carry an id calls `EntityIds::Assign` on it; one
+            that emplaces an `IdComponent` itself after `Attach` calls `Assign` on that entity too, because nothing
+            else notices it until `AssignAll` (the editor's undo capture and Play) or a save.
 Fallout:    Engine suites that moved: `test_serialize` (the five tests that named `kCurrent` now name the constant of
             their file; a saved scene says Version 3) and `test_materials` (`kMaterial`); new `test_entityids`. No
-            hash, replay or golden moved. Neither game's suites are expected to move.
+            hash, replay or golden moved. Neither game's suites are expected to move. Neither game puts an
+            `IdComponent` on anything (`IdComponent` and `EntityIds` are named in no file of either), so the rule for
+            a hand-made one changes nothing for them.
 Migrator:   The loader: a version 2 scene loaded into an in-use registry gets ids 1 to n in file order, and its next save
             writes them. No tool is needed.
 Switch:     Do not call `EntityIds::Attach`, and load no file that carries an `Id`: the registry then behaves as it did.
             The newer-build refusal of a version 3 scene by an older build has no switch.
-Verified:   Cloud (GCC 13.3, Release, WERROR): the new `test_entityids` (213 checks) and the changed `test_serialize` and
-            `test_materials` pass, and the whole ctest run (68 entries) passes; before the change the three did not
-            compile. Games' suites: not run.
+Verified:   Cloud (GCC 13.3, Release, WERROR): the new `test_entityids` and the changed `test_serialize` and
+            `test_materials` pass; before the change the three did not compile. The whole ctest run was measured once, on
+            the final tree of this work (the summary entry above has it), not at this commit. The hand-made `IdComponent`
+            rule and the writer's guard came in a later fix pass: `test_entityids` (277 checks) failed 33 checks of the
+            two new cases before it and passes after, and a mutation of each part (Attach's order and its skipped loop,
+            Assign returning the value unindexed, `AssignAll`'s first pass, the removal when no id is left, the writer's
+            range check and its repeat check taken out one at a time, the writer's log line, the once-only flag) fails
+            the suite. Games' suites: not run.
 
 ### A start that fails after the job system came up exits instead of hanging    the commit after the merge of the two lines    28 November 2026
 Level:      Behaviour

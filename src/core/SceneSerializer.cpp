@@ -6,6 +6,7 @@
 #include "core/Components.hpp"
 #include "core/EntityIds.hpp"
 #include "core/Json.hpp"
+#include "core/Log.hpp"
 #include "core/AssetDatabase.hpp"
 #include "core/ComponentCodec.hpp"
 #include "core/AssetDatabase.hpp"
@@ -176,6 +177,10 @@ size_t writeScene(entt::registry& registry, std::ostream& file) {
 
     file << "  \"Entities\": [\n";
 
+    // The ids written so far: membership only, never walked, so its order cannot reach the file.
+    std::unordered_set<uint64_t> writtenIds;
+    size_t idsLeftOut = 0;
+
     for (size_t i = 0; i < entities.size(); ++i) {
         const entt::entity entity = entities[i];
         file << "    {\n";
@@ -183,8 +188,20 @@ size_t writeScene(entt::registry& registry, std::ostream& file) {
         // The entity's stable id, ahead of the links to other entities. Only for an entity
         // that has one, so an entity the engine never numbered (any entity in a registry that
         // is not in use) is written as it always was.
+        //
+        // Only an id the loader will take. IdComponent is a public struct, so an entity can hold
+        // a value that is past 2^53 - 1 or that another entity in this very file holds, and the
+        // loader refuses a file with either, whole: one bad entity would make every snapshot of
+        // the scene (an undo step, Stop) something nobody can load. Such an id is left out and
+        // the entity is numbered afresh by the load, as an entity with no Id is. The first
+        // holder, in the order written, keeps a repeated value, which is the order AssignAll
+        // and Attach decide it in as well.
         if (const auto* id = registry.try_get<IdComponent>(entity); id != nullptr && id->value != 0) {
-            file << "      \"Id\": " << id->value << ",\n";
+            if (id->value <= EntityIds::kMax && writtenIds.insert(id->value).second) {
+                file << "      \"Id\": " << id->value << ",\n";
+            } else {
+                ++idsLeftOut;
+            }
         }
 
         if (const auto* hierarchy = registry.try_get<HierarchyComponent>(entity)) {
@@ -217,6 +234,18 @@ size_t writeScene(entt::registry& registry, std::ostream& file) {
     }
 
     file << "  ]\n}\n";
+
+    // Said once per write, however many were left out, and after the text so that nothing
+    // about the stream depends on it. EditHistory numbers every entity before it snapshots, so
+    // the editor never reaches this: it is what a registry written outside it sees.
+    if (idsLeftOut > 0) {
+        SUPERSONIC_LOG_WARN("EntityIds")
+            << idsLeftOut << (idsLeftOut == 1 ? " entity carries" : " entities carry")
+            << " an IdComponent that is past the last id or that another entity in the scene already has; "
+            << (idsLeftOut == 1 ? "it was" : "they were")
+            << " written without an Id, and the load gives a fresh one (EntityIds::AssignAll does the same in the registry)."
+            << std::endl;
+    }
     return entities.size();
 }
 
