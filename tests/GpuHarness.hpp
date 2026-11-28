@@ -33,6 +33,7 @@
 #include <cstdint>
 #include <cstring>
 #include <functional>
+#include <limits>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -281,6 +282,13 @@ inline ImageF ToFloat16x4(const std::vector<uint8_t>& raw, uint32_t width, uint3
 // tolerance, so a test can print how close it came), `box` the smallest rectangle that
 // holds every differing pixel (inclusive, x0 > x1 when none). Images of different sizes
 // or channel counts do not compare: `sameShape` is false and nothing else is meaningful.
+//
+// NOT A NUMBER AND INFINITY (a float image: an HDR pass that divides zero by zero writes
+// NaN, which a picture of plain finite values never shows). A NaN is never equal to
+// anything, itself included, and an infinity is equal only to the same infinity; any other
+// difference involving one is an INFINITE difference (`maxDelta` is infinity, never NaN),
+// which no tolerance excuses. Plain arithmetic would have failed every comparison with a
+// NaN in it and so reported an image of nothing but NaN as identical to zeros.
 struct ImageDiff {
     bool sameShape{true};
     uint64_t differing{0};
@@ -302,6 +310,13 @@ struct ImageDiff {
     }
 };
 
+// How far apart two channel values are, as described above ImageDiff: never NaN.
+inline double ChannelDelta(double a, double b) {
+    if (a == b) return 0.0;   // the same value, and the same-signed infinities (whose difference is NaN)
+    const double delta = std::fabs(a - b);
+    return std::isfinite(delta) ? delta : std::numeric_limits<double>::infinity();
+}
+
 template <class T>
 ImageDiff DiffImages(const Image<T>& a, const Image<T>& b, double tolerance = 0.0) {
     ImageDiff diff;
@@ -313,7 +328,7 @@ ImageDiff DiffImages(const Image<T>& a, const Image<T>& b, double tolerance = 0.
         for (uint32_t x = 0; x < a.width; ++x) {
             bool differs = false;
             for (uint32_t c = 0; c < a.channels; ++c) {
-                const double delta = std::fabs(static_cast<double>(a.At(x, y, c)) - static_cast<double>(b.At(x, y, c)));
+                const double delta = ChannelDelta(static_cast<double>(a.At(x, y, c)), static_cast<double>(b.At(x, y, c)));
                 diff.maxDelta = std::max(diff.maxDelta, delta);
                 if (delta > tolerance) differs = true;
             }

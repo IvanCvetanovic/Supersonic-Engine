@@ -18,21 +18,27 @@
 //
 // COST. The renderer compiles about twenty-five pipelines from SPIR-V when it is built
 // (a quarter of a second on lavapipe, GCC 13.3, Mesa 25.2: the scene pipeline's four
-// blend variants are 40 ms each and everything else a few): build ONE FrameHarness per
-// suite and reuse it, clearing the registry between cases (ResetScene). The pipeline
-// cache the renderer writes goes to a file of this process's own under the temp
-// directory, never the working directory's cache/, which a developer's editor reads.
+// blend variants are 40 ms each and everything else a few), so the cases that can share a
+// harness should: build one and clear the registry between them (ResetScene). A case that
+// needs a different one (another sample count, a target that is not readable) builds its
+// own, after the first is gone. The pipeline cache the renderer writes goes to a file of
+// this harness's own under the temp directory, never the working directory's cache/, which
+// a developer's editor reads, and the harness removes it once the renderer that wrote it
+// has been destroyed (CachePath() says where).
 //
 // WHAT THE SPIKE FOUND (whether a renderer can be built and driven inside a test
 // process was unverified when this was written, and it can):
 //   - DrawFrame takes null draw data with no NewImGuiFrame: the swapchain pass guards
 //     on it, and the ImGui backend's state is made by the renderer's constructor.
 //   - A second renderer can be built after the first is torn down, in one process: ImGui's
-//     global context is made and destroyed with each. test_gpupass builds three in turn.
+//     global context is made and destroyed with each. test_gpupass builds several in turn.
 //   - The renderer's pipeline cache path was hardwired relative to the working directory
 //     (`cache/pipeline_cache.bin`), which for a suite is the repository root: so it is a
 //     constructor parameter now (VulkanRenderer's `pipelineCachePath`), and this names a
-//     file of its own.
+//     file of its own. The renderer SAVES that file as it is destroyed, so the harness
+//     cannot remove it from its own destructor body (the renderer is a member and goes
+//     after the body): a member declared before the renderer does, which also covers a
+//     constructor that throws part-way.
 //   - DrawFrame does not push the scene's look to the composite; the app does, every
 //     frame, from the registry's RenderSettings (applyRenderSettings below). Without it
 //     a DisplayEncoded scene is tone mapped as if it were linear radiance.
@@ -45,6 +51,7 @@
 #include "GpuHarness.hpp"
 
 #include "core/Components.hpp"
+#include "core/EnvironmentSettings.hpp"
 #include "core/Light2D.hpp"
 #include "core/RenderSettings.hpp"
 #include "core/RenderSystem.hpp"
@@ -58,6 +65,7 @@
 
 #include <entt/entt.hpp>
 
+#include <atomic>
 #include <chrono>
 #include <filesystem>
 #include <memory>
@@ -74,20 +82,12 @@ public:
     // small, because nothing here looks at a shadow map and a default one is megabytes.
     FrameHarness(DeviceFixture& fixture, uint32_t width, uint32_t height,
                  vk::SampleCountFlagBits samples = vk::SampleCountFlagBits::e1, bool sceneReadable = true,
-                 uint32_t shadowResolution = 64)
-        : m_fixture(fixture) {
-        // The renderer saves its pipeline cache when it is destroyed. A path of this
-        // process's own, in the temp directory: the default is relative to the working
-        // directory, which for a suite is the repository root, where a developer's editor
-        // keeps the one that matters (cache/ is ignored by git, and shared by every run).
-        m_cachePath = (std::filesystem::temp_directory_path() /
-                       ("supersonic-frameharness-" +
-                        std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + ".cache"))
-                          .string();
-
+                 uint32_t shadowResolution = 64, const std::string& cachePath = {})
+        : m_cacheFile(cachePath), m_fixture(fixture) {
         m_swapchain = std::make_unique<VulkanSwapchain>(*fixture.device, *fixture.window);
         m_renderer = std::make_unique<VulkanRenderer>(*fixture.device, *m_swapchain, *fixture.window,
-                                                      VulkanRenderer::UiStyleCallback{}, shadowResolution, m_cachePath);
+                                                      VulkanRenderer::UiStyleCallback{}, shadowResolution,
+                                                      m_cacheFile.Path());
 
         // The target is built the way the app builds it (SupersonicApp.cpp): the cache first,
         // so its bloom chain compiles from it; readable before the first resize, because the
@@ -106,14 +106,15 @@ public:
         // first (members go in reverse order of declaration, as the app's do).
         m_fixture.device->GetDevice().waitIdle();
         m_registry.clear();
-        std::error_code ec;
-        std::filesystem::remove(m_cachePath, ec);
+        // The pipeline cache file is NOT removed here: the renderer saves it as it is destroyed, which is after this
+        // body. m_cacheFile, the first member, goes last (see PipelineCacheFile).
     }
 
     FrameHarness(const FrameHarness&) = delete;
     FrameHarness& operator=(const FrameHarness&) = delete;
 
     entt::registry& Registry() { return m_registry; }
+    const std::string& CachePath() const { return m_cacheFile.Path(); }
     VulkanRenderer& Renderer() { return *m_renderer; }
     VulkanOffscreen& Offscreen() { return *m_offscreen; }
     ScreenOverlay& Overlay() { return m_overlay; }
@@ -164,12 +165,13 @@ public:
     }
 
     // An empty scene again: no entities, and the context entries the renderer reads put
-    // back as a fresh scene has them (the scene's look, and the runtime-only 2D light state
-    // a case may have set). The renderer, the target and every pipeline stay.
+    // back as a fresh scene has them (the scene's look and environment, and the runtime-only
+    // 2D light state a case may have set). The renderer, the target and every pipeline stay.
     void ResetScene() {
         m_fixture.device->GetDevice().waitIdle();
         m_registry.clear();
         m_registry.ctx().erase<RenderSettings>();
+        m_registry.ctx().erase<EnvironmentSettings>();
         m_registry.ctx().erase<Light2DShadowMask>();
         m_registry.ctx().erase<Light2DEye>();
         m_registry.ctx().erase<Light2DAlphaTest>();
@@ -209,8 +211,39 @@ private:
         m_registry.ctx().insert_or_assign<TextureRegistry*>(&m_renderer->GetTextureRegistry());
     }
 
+    // Where the renderer's pipeline cache is saved, and the owner of removing it. DECLARED FIRST, so it is destroyed
+    // LAST: after the renderer, whose PipelineCache writes the file in its destructor. A constructor that throws
+    // part-way destroys the members already made in the same order, so this covers that too.
+    class PipelineCacheFile {
+    public:
+        explicit PipelineCacheFile(const std::string& chosen) : m_path(chosen.empty() ? ownName() : chosen) {}
+        ~PipelineCacheFile() {
+            std::error_code ec;
+            std::filesystem::remove(m_path, ec);
+            std::filesystem::remove(m_path + ".tmp", ec);   // the save writes this first and renames it
+        }
+        PipelineCacheFile(const PipelineCacheFile&) = delete;
+        PipelineCacheFile& operator=(const PipelineCacheFile&) = delete;
+        const std::string& Path() const { return m_path; }
+
+    private:
+        // A path of this harness's own in the temp directory: the default is relative to the working directory, which
+        // for a suite is the repository root, where a developer's editor keeps the one that matters (cache/ is
+        // ignored by git, and shared by every run).
+        static std::string ownName() {
+            static std::atomic<unsigned> counter{0};
+            return (std::filesystem::temp_directory_path() /
+                    ("supersonic-frameharness-" +
+                     std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + "-" +
+                     std::to_string(counter.fetch_add(1)) + ".cache"))
+                .string();
+        }
+
+        std::string m_path;
+    };
+
+    PipelineCacheFile m_cacheFile;
     DeviceFixture& m_fixture;
-    std::string m_cachePath;
     std::unique_ptr<VulkanSwapchain> m_swapchain;
     std::unique_ptr<VulkanRenderer> m_renderer;
     std::unique_ptr<VulkanOffscreen> m_offscreen;

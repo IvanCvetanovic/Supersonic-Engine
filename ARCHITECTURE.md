@@ -3434,7 +3434,9 @@ reachable from a game's suites through `Supersonic::TestHarness`.
 - **`GpuHarness.hpp`, one pass at a time.** `ReadImage` copies one subresource of
   an image back as raw bytes and leaves it in the layout it found it in; `ToRgba8`,
   `ToR8`, `ToDepth32` and `ToFloat16x4` decode them; `OneShot` records, submits and
-  waits; `DiffImages`, `CountIf` and `RegionMean` compare and measure. A test that
+  waits; `DiffImages`, `CountIf` and `RegionMean` compare and measure (a NaN, or a
+  difference involving an infinity, is an infinite difference to `DiffImages`, which no
+  tolerance excuses). A test that
   drives a pass of its own (`test_gpupass` builds a depth-only pass from the shadow
   shaders and reads a D32 image) uses this alone.
 - **`FrameHarness.hpp`, a whole scene.** The swapchain on the fixture's window, a
@@ -3445,8 +3447,12 @@ reachable from a game's suites through `Supersonic::TestHarness`.
   ImGui draw data) and `Composited()` and `SceneHdr()` read the result back. The
   HDR scene image is only readable when asked
   (`VulkanOffscreen::SetSceneReadable`), so the images phones draw into keep the
-  usage they always had. Build one per suite: about twenty-five pipelines are
-  compiled when it is.
+  usage they always had. Share one between the cases that can (`ResetScene` empties
+  the registry and puts back the context entries the renderer reads): about
+  twenty-five pipelines are compiled when it is built. A case that needs another
+  (a different sample count, a target that is not readable) builds its own once the
+  first is gone, and the harness removes its pipeline-cache file after its renderer
+  has been destroyed, since the renderer saves it on the way out.
 
 **The rule: a picture is held against a CPU oracle with a stated tolerance, never
 against a recorded value.** An analytic depth, the CPU twin of a shader

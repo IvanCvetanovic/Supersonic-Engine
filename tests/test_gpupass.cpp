@@ -36,6 +36,7 @@
 #include "GpuHarness.hpp"
 
 #include "core/Components.hpp"
+#include "core/EnvironmentSettings.hpp"
 #include "core/Light2D.hpp"
 #include "core/ModelLoader.hpp"
 #include "core/RenderSettings.hpp"
@@ -45,6 +46,8 @@
 #include "renderer/VulkanBuffer.hpp"
 #include "renderer/VulkanImage.hpp"
 #include "renderer/VulkanPipeline.hpp"
+#include "renderer/VulkanRenderer.hpp"
+#include "renderer/VulkanSwapchain.hpp"
 
 #include <stb_image.h>
 
@@ -55,6 +58,7 @@
 #include <exception>
 #include <filesystem>
 #include <functional>
+#include <limits>
 #include <memory>
 #include <string>
 #include <vector>
@@ -345,6 +349,62 @@ void testTheImageDiffCanSeeADifference() {
     CHECK_NEAR(static_cast<float>(RegionMean(a, 0, 0, 8, 6, 0)), 100.0f);
 }
 
+void testTheImageDiffSeesNotANumberAndInfinity() {
+    // NaN is how an HDR pass classically goes wrong (a divide of zero by zero in a tone map or a blur's
+    // weights), and a float image is a supported instantiation of the diff. With plain arithmetic a NaN
+    // delta fails every comparison, so it is neither "larger than the tolerance" nor larger than the running
+    // maximum: an image of nothing but NaN diffed as identical to zeros. A NaN is never equal to anything,
+    // itself included; an infinity equals only the same infinity; and a difference that is not a number or
+    // not finite is an INFINITE difference, whatever the tolerance.
+    constexpr float kNan = std::numeric_limits<float>::quiet_NaN();
+    constexpr float kInf = std::numeric_limits<float>::infinity();
+    const ImageF zeros{4, 3, 4, std::vector<float>(4 * 3 * 4, 0.0f)};
+    const auto pixelIndex = [](uint32_t x, uint32_t y, uint32_t c) { return (static_cast<size_t>(y) * 4 + x) * 4 + c; };
+
+    ImageF oneNan = zeros;
+    oneNan.data[pixelIndex(3, 2, 2)] = kNan;
+    const ImageDiff single = DiffImages(zeros, oneNan);
+    CHECK_MSG(!single.Identical() && single.differing == 1 && single.x0 == 3 && single.y0 == 2 && single.x1 == 3 &&
+                  single.y1 == 2,
+              "one NaN channel is one differing pixel, and its box is that pixel: " + single.Describe());
+    CHECK_MSG(std::isinf(single.maxDelta), "and the largest difference is infinite, not NaN and not zero: " +
+                                               std::to_string(single.maxDelta));
+    CHECK_MSG(DiffImages(zeros, oneNan, 1.0e30).differing == 1, "no tolerance excuses a NaN");
+    CHECK_MSG(DiffImages(oneNan, zeros).differing == 1, "and it does not matter which side holds it");
+
+    ImageF allNan = zeros;
+    std::fill(allNan.data.begin(), allNan.data.end(), kNan);
+    const ImageDiff everything = DiffImages(zeros, allNan);
+    CHECK_MSG(everything.differing == zeros.PixelCount() && !everything.Identical(),
+              "an image of nothing but NaN is not the image of zeros: " + everything.Describe());
+    CHECK_MSG(DiffImages(allNan, allNan).differing == zeros.PixelCount(),
+              "a NaN is not equal to itself either, so a NaN picture cannot pass by being compared with a copy of "
+              "itself");
+
+    // The route a NaN really takes into a float image: a half the GPU wrote.
+    std::vector<uint8_t> halves(4 * 3 * 4 * 2, 0);
+    halves[(pixelIndex(1, 1, 0)) * 2 + 1] = 0x7E;   // the half 0x7E00, a quiet NaN
+    const ImageDiff decoded = DiffImages(zeros, ToFloat16x4(halves, 4, 3));
+    CHECK_MSG(decoded.differing == 1 && decoded.x0 == 1 && decoded.y0 == 1,
+              "a half-float NaN decoded by the HDR reader is seen: " + decoded.Describe());
+
+    ImageF oneInf = zeros;
+    oneInf.data[pixelIndex(0, 0, 0)] = kInf;
+    CHECK_MSG(DiffImages(zeros, oneInf).differing == 1 && std::isinf(DiffImages(zeros, oneInf).maxDelta),
+              "an infinity against a finite value is a difference");
+    CHECK_MSG(DiffImages(oneInf, oneInf).Identical(), "the same infinity in the same place is not");
+    ImageF negativeInf = zeros;
+    negativeInf.data[pixelIndex(0, 0, 0)] = -kInf;
+    CHECK_MSG(DiffImages(oneInf, negativeInf).differing == 1, "and opposite infinities are");
+    CHECK_MSG(DiffImages(zeros, oneInf, 1.0e30).differing == 1, "no finite tolerance excuses an infinity");
+
+    // The finite behaviour is as it was.
+    ImageF nearly = zeros;
+    nearly.data[pixelIndex(2, 1, 1)] = 0.25f;
+    CHECK_MSG(DiffImages(zeros, nearly, 0.5).Identical() && DiffImages(zeros, nearly).differing == 1,
+              "a finite step is still judged against the tolerance");
+}
+
 void testHalfFloatsDecodeExactly() {
     // The HDR reader has no other check than this: a half is sign, five exponent bits and ten of
     // mantissa, and the values the engine writes (1, 3, an emissive 3.0, a halved 0.5) are
@@ -593,6 +653,113 @@ void testDepthReadsBackTheAnalyticDepth(DeviceFixture& f) {
 
 // ---- Through the renderer ---------------------------------------------------------
 
+void testResetSceneRestoresTheContextTheRendererReads(FrameHarness& h) {
+    // One harness serves a whole suite, so what a case leaves in the registry's context is what the next one
+    // starts from: a look, an environment or a runtime-only 2D light entry that a later case did not set would
+    // be drawn with anyway, and the failure would be in a picture that has no reason to be wrong. Each entry the
+    // renderer and the systems it runs read with ctx().find<>() (RenderSettings and EnvironmentSettings in
+    // VulkanRenderer::DrawFrame, the three Light2D entries in Light2D.cpp) is set here, and must be absent after.
+    entt::registry& registry = h.Registry();
+    registry.ctx().insert_or_assign<RenderSettings>(RenderSettings{});
+    registry.ctx().insert_or_assign<EnvironmentSettings>(EnvironmentSettings{"assets/not-an-environment.hdr", 3.0f});
+    registry.ctx().insert_or_assign<Light2DShadowMask>(Light2DShadowMask{1, 1, {1.0f}});
+    registry.ctx().insert_or_assign<Light2DEye>(Light2DEye{1.0f, 2.0f});
+    registry.ctx().insert_or_assign<Light2DAlphaTest>(Light2DAlphaTest{2.0f});
+    const entt::entity leftover = registry.create();
+    CHECK_MSG(registry.valid(leftover), "a case left an entity behind");
+
+    h.ResetScene();
+
+    CHECK_MSG(registry.ctx().find<RenderSettings>() == nullptr, "RenderSettings is gone after a reset");
+    CHECK_MSG(registry.ctx().find<EnvironmentSettings>() == nullptr,
+              "EnvironmentSettings is gone after a reset (the renderer reads it every frame: a case's HDRI would "
+              "light the next case)");
+    CHECK_MSG(registry.ctx().find<Light2DShadowMask>() == nullptr, "Light2DShadowMask is gone after a reset");
+    CHECK_MSG(registry.ctx().find<Light2DEye>() == nullptr, "Light2DEye is gone after a reset");
+    CHECK_MSG(registry.ctx().find<Light2DAlphaTest>() == nullptr, "Light2DAlphaTest is gone after a reset");
+    CHECK_MSG(!registry.valid(leftover) && registry.storage<entt::entity>().free_list() == 0,
+              "no entity survives a reset");
+
+    // What the harness publishes for the renderer is back, since a reset must leave a scene that can be drawn.
+    const auto* shapes = registry.ctx().find<WorldShapes*>();
+    const auto* overlay = registry.ctx().find<ScreenOverlay*>();
+    CHECK_MSG(shapes != nullptr && *shapes == &h.Shapes() && overlay != nullptr && *overlay == &h.Overlay(),
+              "the harness's own shape and overlay lists are published again");
+    CHECK_MSG(registry.ctx().find<MeshRegistry*>() != nullptr && registry.ctx().find<TextureRegistry*>() != nullptr &&
+                  registry.ctx().find<UIImageStore*>() != nullptr,
+              "and so are the renderer's registries");
+}
+
+// The working directory, changed for as long as this lives. The shaders and everything else a renderer
+// opens resolve against it, which is how a test makes a real construction fail without a mock.
+class WorkingDirectory {
+public:
+    explicit WorkingDirectory(const fs::path& to) : m_before(fs::current_path()) { fs::current_path(to); }
+    ~WorkingDirectory() {
+        std::error_code ec;
+        fs::current_path(m_before, ec);
+    }
+    WorkingDirectory(const WorkingDirectory&) = delete;
+    WorkingDirectory& operator=(const WorkingDirectory&) = delete;
+
+private:
+    fs::path m_before;
+};
+
+bool fileExists(const fs::path& path) {
+    std::error_code ec;
+    return fs::exists(path, ec);
+}
+
+void testTheHarnessLeavesNoPipelineCacheFileBehind(DeviceFixture& f) {
+    // The renderer saves its pipeline cache when it is destroyed, to the path the harness gave it, and the
+    // harness is the one that made that path up. Every harness left a file in the temp directory for as long
+    // as the machine was left alone, because the cleanup ran in the harness's destructor BODY, before the
+    // renderer (a member) was destroyed and wrote the file again.
+    //
+    // First the control: the renderer on its own does leave a file, or "no file is left" below would pass
+    // on a renderer that had stopped saving.
+    const fs::path control = scratchFile("cache-control", ".cache");
+    {
+        VulkanSwapchain swapchain(*f.device, *f.window);
+        VulkanRenderer renderer(*f.device, swapchain, *f.window, VulkanRenderer::UiStyleCallback{}, 64, control.string());
+    }
+    CHECK_MSG(fileExists(control), "a renderer on its own saves its pipeline cache when it is destroyed (the control)");
+    std::error_code ec;
+    fs::remove(control, ec);
+
+    // A harness that was built, drawn with and destroyed.
+    std::string path;
+    {
+        FrameHarness h(f, kSize, kSize);
+        path = h.CachePath();
+        h.Render(sceneCamera());
+    }
+    CHECK_MSG(!path.empty() && !fileExists(path) && !fileExists(path + ".tmp"),
+              "no pipeline cache file is left in the temp directory by a harness: " + path);
+
+    // And one whose construction fails part-way: with no shaders in the working directory the renderer cannot
+    // be built, after its pipeline cache was made. Nothing was left by that either, and the construction did
+    // fail (or this would be the case above again).
+    const fs::path emptyDirectory = scratchFile("empty", "");
+    const fs::path thrownCache = scratchFile("cache-thrown", ".cache");
+    fs::create_directories(emptyDirectory);
+    bool threw = false;
+    {
+        const WorkingDirectory inside(emptyDirectory);
+        try {
+            FrameHarness h(f, kSize, kSize, vk::SampleCountFlagBits::e1, true, 64, thrownCache.string());
+        } catch (const std::exception&) {
+            threw = true;
+        }
+    }
+    fs::remove_all(emptyDirectory, ec);
+    CHECK_MSG(threw, "a harness built where the shaders cannot be found fails to construct (the control)");
+    CHECK_MSG(!fileExists(thrownCache) && !fileExists(thrownCache.string() + ".tmp"),
+              "and a harness whose construction failed leaves no pipeline cache file either: " + thrownCache.string());
+    fs::remove(thrownCache, ec);
+}
+
 void testTheScenePictureIsTheRightWayUp(FrameHarness& h) {
     // The first thing a renderer harness has to establish, or every later check is about a mirror
     // image: a quad in the upper right of the world is in the upper right of the picture, with the
@@ -713,11 +880,16 @@ void testTheScreenOverlayBlendsInDisplayValues(FrameHarness& h) {
         h.Render(sceneCamera());
         const Image8 picture = h.Composited();
 
-        const uint8_t expectedBackground = static_cast<uint8_t>(std::lround(background * 255.0f));
+        // Within one count of the authored colour, not exactly it: 0.5 is 127.5 counts, a tie, and which way a GPU
+        // rounds a tie when it converts a float to an 8-bit UNORM value is the driver's choice (lavapipe gives 128;
+        // one that rounds down gives 127). The one-count tolerance is this file's rule for a comparison with an
+        // oracle (see the header), and nothing below depends on which it was: the blend is held to the background
+        // as READ.
+        const int expectedBackground = static_cast<int>(std::lround(background * 255.0f));
         for (uint32_t c = 0; c < 3; ++c) {
-            CHECK_MSG(picture.At(8, 32, c) == expectedBackground,
-                      "the half with no quad is the background, " + std::to_string(expectedBackground) + ", read " +
-                          std::to_string(picture.At(8, 32, c)));
+            CHECK_MSG(std::abs(static_cast<int>(picture.At(8, 32, c)) - expectedBackground) <= 1,
+                      "the half with no quad is the background, " + std::to_string(expectedBackground) +
+                          " give or take one, read " + std::to_string(picture.At(8, 32, c)));
             const float expected = static_cast<float>(picture.At(8, 32, c)) * (1.0f - kAlpha) + 255.0f * kAlpha;
             CHECK_MSG(std::fabs(static_cast<float>(picture.At(56, 32, c)) - expected) <= 1.0f,
                       "over a background of " + std::to_string(background) + " channel " + std::to_string(c) +
@@ -1054,10 +1226,12 @@ int main() {
     DeviceFixture& f = *fixture;
 
     guarded("the image diff", [] { testTheImageDiffCanSeeADifference(); });
+    guarded("the image diff and NaN", [] { testTheImageDiffSeesNotANumberAndInfinity(); });
     guarded("half floats", [] { testHalfFloatsDecodeExactly(); });
     guarded("R8", [&] { testAnR8ImageReadsBackWhatWasCleared(f); });
     guarded("depth", [&] { testDepthReadsBackTheAnalyticDepth(f); });
     guarded("readrgba", [&] { testReadRgbaLeavesAlphaAndWritePngForcesIt(f); });
+    guarded("the cache file", [&] { testTheHarnessLeavesNoPipelineCacheFileBehind(f); });
 
     // One renderer for the pictures that need only one sample, built once: about twenty-five pipelines are
     // compiled from SPIR-V when it is, seconds on a software device. It goes out of scope before the next is
@@ -1066,6 +1240,7 @@ int main() {
     guarded("pictures at 1x", [&] {
         {
             FrameHarness h(f, kSize, kSize, vk::SampleCountFlagBits::e1);
+            guarded("reset", [&] { testResetSceneRestoresTheContextTheRendererReads(h); });
             guarded("orientation", [&] { testTheScenePictureIsTheRightWayUp(h); });
             guarded("overlay", [&] { testTheScreenOverlayBlendsInDisplayValues(h); });
             guarded("light2d", [&] { testTheLight2dShaderAgreesWithItsCpuTwin(h); });
