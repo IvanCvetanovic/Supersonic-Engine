@@ -53,8 +53,9 @@
 # validation line from every launch, because `validation clean` from a tree whose layers are off means nothing was looking. Its
 # own controls (tools/fixtures.py selftest: a difference of one byte is found, a flipped feature changes each picture, a missing
 # or altered baseline and a log without the line fail) run first. Not in the default set: it launches the engine about fifty
-# times. Measured on the cloud box (lavapipe under Xvfb, JOBS=2, layers on, the tree already built): 4 minutes 3 seconds for the
-# selftest and the check together, MainScene's 120 frames the slowest picture at about 25 seconds a run.
+# times. Measured on the cloud box (lavapipe under Xvfb, JOBS=2, layers on, the tree already built): 2 minutes 35 seconds for the
+# selftest and the check together on a quiet box and 4 minutes 3 seconds with another agent compiling beside it, MainScene's
+# 120 frames the slowest picture (about 8 seconds a run quiet, about 25 busy).
 #
 # replay is tools/verify-replay.sh over the Release build: the record / replay /
 # corrupt-a-checkpoint round trip that used to exist only as PowerShell. It needs

@@ -1,0 +1,83 @@
+{
+  "format": 1,
+  "signature": "llvmpipe (LLVM 20.1.2, 256 bits) | Vulkan 1.4.318 | driver 104865800",
+  "device": {
+    "selected": "llvmpipe (LLVM 20.1.2, 256 bits)",
+    "vulkan": "1.4.318",
+    "driver": 104865800,
+    "offered": [
+      "llvmpipe (LLVM 20.1.2, 256 bits), Vulkan 1.4.318, vendor 0x10005, device 0x0, driver 0x6402008"
+    ]
+  },
+  "engineCommit": "ab1f42e0febc",
+  "build": "Release",
+  "validation": true,
+  "fixtures": {
+    "AllPasses": {
+      "md5": "11a10ad1b6c68960ac75198c72a1fd71",
+      "frames": 40,
+      "window": "1280x720",
+      "size": [755, 389]
+    },
+    "MainScene": {
+      "md5": "f640f118318094bd8cd70f81d1b8efa2",
+      "frames": 120,
+      "window": "1280x720",
+      "size": [755, 389]
+    },
+    "ibl_flat": {
+      "md5": "e2147249478c40ee77f76b2aa78152ab",
+      "frames": 12,
+      "window": "1280x720",
+      "size": [755, 389]
+    },
+    "probe_box": {
+      "md5": "7d33831ecaf1eef205c7624a052a7ac4",
+      "frames": 12,
+      "window": "1280x720",
+      "size": [755, 389]
+    },
+    "spot_shadow": {
+      "md5": "e386f627214b146dd8694aa1620c588b",
+      "frames": 12,
+      "window": "1280x720",
+      "size": [755, 389]
+    },
+    "sun_noshadow": {
+      "md5": "2650322164b3bbdda0d4e140a1da333c",
+      "frames": 12,
+      "window": "1280x720",
+      "size": [755, 389]
+    },
+    "cutout": {
+      "md5": "7e61b5ca302512cbdd03bf1372c8e3c5",
+      "frames": 12,
+      "window": "1280x720",
+      "size": [755, 389]
+    },
+    "skinned_caster": {
+      "md5": "6bf2c006d5cf16f03ffa7d309f293edb",
+      "frames": 12,
+      "window": "1280x720",
+      "size": [755, 389]
+    },
+    "light2d_sprite": {
+      "md5": "0ffb26b5d6e025a02a9daf0eef9f6217",
+      "frames": 12,
+      "window": "1280x720",
+      "size": [755, 389]
+    },
+    "light2d_standup_gloss": {
+      "md5": "229fdd82c3098c152d3cea108c656034",
+      "frames": 12,
+      "window": "1280x720",
+      "size": [755, 389]
+    },
+    "sprites_displayencoded": {
+      "md5": "a0ae3fbcf5d5bddb57ad9b6c4b464609",
+      "frames": 12,
+      "window": "1280x720",
+      "size": [755, 389]
+    }
+  }
+}
