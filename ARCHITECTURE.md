@@ -75,9 +75,10 @@ members or reads the editor: the gates (`ShouldSimulate() || stepping`, not rewi
 the editor wiring and `BuildUI`, the edit-mode clears and `ImGui::Render`. `SimulationDriver::RunFrame(deltaTime)` is the same order written once more for a
 caller with no window (the headless composite): the devices fed a snapshot of nothing, `PreSimulate`, `Simulate`, `Interpolate`, `UpdateLayers`, the first
 transform pass, the virtual view where `BuildUI` would publish the real one (`PublishVirtualViewport`: the camera's aspect and `ViewportInfo`), the load,
-`CloseFrameInput(true)` and the second pass, in virtual time (no wall clock on the pacer); camera input, audio, animation, particles, the time-travel
-record, material sync, the UI input pass and the edit-mode clears are omitted, and a source-text case in `tests/test_simdriver.cpp` requires Run's phase
-calls and RunFrame's equal modulo exactly those omissions. Run hands each phase the values it had in hand as plain arguments
+`CloseFrameInput(true)` and the second pass, in virtual time (no wall clock on the pacer; a delta that is NaN, infinite or negative is a frame of 0 seconds, logged
+once, because a host has no clamp to catch it); camera input, audio, animation, particles, the time-travel record, material sync, the sprite uv apply, the UI input
+pass and the edit-mode clears are omitted, and a source-text case in `tests/test_simdriver.cpp` requires Run's phase calls and RunFrame's equal modulo exactly
+those omissions, and reads the brace depth of each call (three inside the editor's two gates, five outside them). Run hands each phase the values it had in hand as plain arguments
 (the discard bool is Run's own expression, evaluated where the old discard stood; `CloseFrameInput` gets the play state read after the UI,
 because the editor can press Stop there), so a phase never reads the editor's state; the editor's reaction to a scene load is the one hook the
 app gives the driver, a lambda that reads the editor layer when it is called.
