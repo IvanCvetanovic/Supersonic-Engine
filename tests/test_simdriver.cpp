@@ -4454,6 +4454,87 @@ void testTheTrackerIsRepublishedAfterTheLoad() {
     republishesTheTrackerAfterTheLoad({"RunFrame", runFrame});
 }
 
+void testRunFrameFeedsAFrameThatCannotBeFedNothing() {
+    // RunFrame is the headless host's frame, and its caller chooses the delta. Run's own frame takes its delta from ComputeFrameDelta, which clamps
+    // a free-running one to [0, 0.10 s], and --fixed-step is bounded to (0, 1] by LaunchOptions; a caller of the library has neither guard. A
+    // NaN handed to Simulate is added to the pacer's accumulator and never leaves it (every comparison with it is false, so no tick runs again for
+    // the rest of the run, and the clock's alpha is NaN), a negative number owes the world a debt of ticks it then does not run, and an infinity
+    // is dropped as infinite seconds. So a delta that is not finite, or is below zero, is a frame of 0 seconds, as if the host had handed 0. This
+    // is NOT the 0.10 s clamp: a fixed step above 0.1 s is a legitimate delta here and passes untouched. Each bad value is run beside a control
+    // handed 0 in the same frame; every frame of the two must read the same, to the bit, and the world must go on running afterwards.
+    const std::pair<const char*, float> badDeltas[] = {
+        {"NaN", std::numeric_limits<float>::quiet_NaN()},
+        {"-5", -5.0f},
+        {"-0.0001", -0.0001f},
+        {"+infinity", std::numeric_limits<float>::infinity()},
+        {"-infinity", -std::numeric_limits<float>::infinity()},
+    };
+    for (const auto& [name, value] : badDeltas) {
+        const std::string who = std::string("a delta of ") + name + ": ";
+        restInput();
+        DriverWorld handedBad;
+        DriverWorld handedZero;
+        if (!startDriverWorld(handedBad, kMainScene, {}) || !startDriverWorld(handedZero, kMainScene, {})) {
+            CHECK_MSG(false, who + "the worlds start: " + handedBad.error + handedZero.error);
+            restInput();
+            return;
+        }
+        const int badFrame = 5;
+        const int frames = 125;
+        bool same = true;
+        std::string firstDifference;
+        for (int frame = 0; frame < frames && same; ++frame) {
+            legacy::FrameIn inBad;
+            legacy::FrameIn inZero;
+            inBad.deltaTime = frame == badFrame ? value : 1.0f / 60.0f;
+            inZero.deltaTime = frame == badFrame ? 0.0f : 1.0f / 60.0f;
+            runFrame(handedBad, inBad);
+            runFrame(handedZero, inZero);
+            const std::string a = describeFrame(frame, handedBad.registry, handedBad.pacer, handedBad.perfTicks, handedBad.driver->FramePaused(),
+                                                handedBad.driver->FrameContacts(), handedBad.driver->DebugContacts().Held());
+            const std::string b = describeFrame(frame, handedZero.registry, handedZero.pacer, handedZero.perfTicks, handedZero.driver->FramePaused(),
+                                                handedZero.driver->FrameContacts(), handedZero.driver->DebugContacts().Held());
+            if (a != b) {
+                same = false;
+                firstDifference = "frame " + std::to_string(frame) + "\n    handed the bad delta: " + a + "\n    handed 0:             " + b;
+            }
+            if (frame == badFrame) {
+                CHECK_MSG(handedBad.perfTicks == 0 && handedZero.perfTicks == 0,
+                          who + "the frame that was handed it ran no tick, as a frame of 0 seconds does not (the premise)");
+            }
+        }
+        CHECK_MSG(same, who + "every frame reads as if the host had handed 0 for it, to the bit; first difference at " + firstDifference);
+        const auto* clock = handedBad.registry.ctx().find<SimulationClock>();
+        CHECK_MSG(clock != nullptr && clock->tick >= 100 && std::isfinite(clock->alpha) && std::isfinite(handedBad.pacer.Accumulator()) &&
+                      std::isfinite(handedBad.pacer.Alpha()),
+                  who + "and the world goes on running, with a finite accumulator and alpha: " +
+                      (clock == nullptr ? std::string("no clock") : "tick " + std::to_string(clock->tick)));
+        const auto* control = handedZero.registry.ctx().find<SimulationClock>();
+        CHECK_MSG(clock != nullptr && control != nullptr && clock->tick == control->tick &&
+                      StateHash::Compute(handedBad.registry) == StateHash::Compute(handedZero.registry),
+                  who + "ending on the control's tick and the control's state hash");
+    }
+    {
+        // What it must NOT do: a legitimate delta is fed as it is. 0.5 s is finite and positive (a fixed step may be as long as 1 s), so it is not clamped
+        // to 0.10 s: the pacer's own cap of five ticks a frame applies, as it always did, and the 25 ticks it did not run are counted as dropped (about
+        // 0.42 s; a delta clamped to 0.10 s would have dropped one tick, about 0.017 s).
+        restInput();
+        DriverWorld w;
+        if (!startDriverWorld(w, kMainScene, {})) {
+            CHECK_MSG(false, "the world starts: " + w.error);
+            restInput();
+            return;
+        }
+        legacy::FrameIn in;
+        in.deltaTime = 0.5f;
+        runFrame(w, in);
+        CHECK_MSG(w.perfTicks == 5 && w.pacer.Dropped() > 0.3,
+                  "a delta of 0.5 s is fed whole, not clamped to 0.10 s: five ticks, which is the pacer's own cap, and the rest counted as dropped (ticks " +
+                      std::to_string(w.perfTicks) + ", dropped " + std::to_string(w.pacer.Dropped()) + " s)");
+    }
+    restInput();
+}
+
 // ---- the source-text cases ---------------------------------------------------------------------------------------------------
 
 // Runs of whitespace (and a comment's slashes at a line start) reduced to single spaces, so a statement that wraps across lines
@@ -5038,6 +5119,7 @@ static void runTests() {
     testRunFrameFeedsTheDevicesTheAwaySnapshot();
     testRunFrameDiscardsWhatAPausedGameWillNotConsumeAndOnlyThat();
     testTheTrackerIsRepublishedAfterTheLoad();
+    testRunFrameFeedsAFrameThatCannotBeFedNothing();
     testAChildUnderAnInterpolatedParentReadsTheDrawnPoseOfTheLastFrame();
     testTheTrackerSeesOneTicksContactsWhateverTheFrameRan();
     testAHeldTickTellsTheTrackerNothingStartedAndNothingStopped();

@@ -133,6 +133,13 @@ public:
     // called inside the editor's BuildUI; clicks reach a headless run only from a replay) and the edit-mode clears. This driver never sets a wall
     // clock on the pacer, which is what makes the frame virtual time. `SupersonicApp::Run` and RunFrame are two statements of one order: the
     // source-text case of tests/test_simdriver.cpp requires their phase calls equal, modulo the omissions above.
+    //
+    // `deltaTime` is the seconds this frame is fed: finite and not below zero. Run's own frame takes its delta from ComputeFrameDelta, which clamps a
+    // free-running one to [0, 0.10 s], and --fixed-step is bounded to (0, 1] by LaunchOptions; a caller of RunFrame has neither guard, and one bad
+    // number would poison the pacer for the rest of the run (a NaN never leaves its accumulator, so no tick runs again; a negative one is a debt of
+    // ticks that are then not run; an infinity is dropped as infinite seconds). A delta that is NaN, infinite or negative is therefore a host's bug that
+    // RunFrame answers with a frame of 0 seconds (no tick, the world as it stood), after logging it once per driver. It is not clamped to 0.10 s: a
+    // fixed step above that is a legitimate delta here, and a large finite one is the pacer's to cap (five ticks a frame, the rest counted as dropped).
     void RunFrame(float deltaTime);
 
     // The size of the virtual view RunFrame publishes (PublishVirtualViewport, core/ViewportInfo.hpp) in the place the editor publishes the real
@@ -187,6 +194,9 @@ private:
     // The virtual view RunFrame publishes (SetVirtualView); 0 by 0 is none.
     int m_viewWidth{0};
     int m_viewHeight{0};
+
+    // Whether RunFrame has already said it was handed a delta it cannot feed (once per driver: a host that does it does it every frame).
+    bool m_badDeltaLogged{false};
 };
 
 } // namespace Supersonic

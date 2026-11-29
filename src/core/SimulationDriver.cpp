@@ -461,6 +461,18 @@ void SimulationDriver::CloseFrameInput(bool shouldSimulateNow) {
 // THE HEADLESS COMPOSITE (HU17, C4): the frame minus presentation, written once, for a caller with no window. See the header for what it
 // leaves out and why. The order is Run's, phase for phase (a source-text case in tests/test_simdriver.cpp holds the two together).
 void SimulationDriver::RunFrame(float deltaTime) {
+    // A delta the pacer cannot be fed is a frame of nothing (see the header): a NaN is added to the accumulator and never leaves it, a negative number
+    // is a debt of ticks, an infinity is dropped as infinite seconds. Run never has one (ComputeFrameDelta clamps a free-running delta and a fixed
+    // step is bounded by the launch options); a host calling this does not have those guards. Not the 0.10 s clamp, which a long fixed step would not survive.
+    if (!std::isfinite(deltaTime) || deltaTime < 0.0f) {
+        if (!m_badDeltaLogged) {
+            m_badDeltaLogged = true;
+            SUPERSONIC_LOG_ERROR("SimulationDriver") << "RunFrame was handed a delta of " << deltaTime
+                                                     << " s, which is not a finite number of seconds at or above zero: that frame is fed 0 s (this is said once).";
+        }
+        deltaTime = 0.0f;
+    }
+
     // The devices, where Run polls them: nothing held and the pointer where a snapshot of nothing puts it. Under Input::IgnoreLiveDevices (a host
     // with no window sets it, as a --hidden window does) this is the away snapshot, the pointer at (-1, -1).
     Input::Update(RawInputState{});
