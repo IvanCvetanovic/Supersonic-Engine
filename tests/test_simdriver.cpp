@@ -30,9 +30,13 @@
 //      resolved by editing the oracle.
 //   3. The fixtures' own claims (tests/smoke/driver_parented.scene, driver_hull.scene): the corpus is only as good as the
 //      worlds in it.
-//   4. SOURCE-TEXT cases that pin the expressions Run hands the phases and the order of its phase calls, as the OLD text spells
-//      them. They check spelling and order, not meaning, and are edited by every commit that moves a statement (precedent:
+//   4. SOURCE-TEXT cases that pin the expressions Run hands the phases and the order of its phase calls, as the text spells them
+//      at the commit under test (the old text until a stage moves a statement, then the text it moved them to). They check
+//      spelling and order, not meaning, and are edited by every commit that moves a statement (precedent:
 //      tests/test_debugdraw.cpp's feeds-the-held-list case). They are the named catchers of the mutants no corpus line reaches.
+//   5. From C2 on, the driver-side cases of the pieces the app now calls: ComputeFrameDelta (core/FrameTiming.hpp), the frame's
+//      delta arithmetic as a pure function, held bit for bit to LegacyFrameDelta over 10,000 generated frames. (The tick, from
+//      C3, is held to LegacyFrame the same way.)
 //
 // Read from the repository root: the scenes and src/core/SupersonicApp.cpp resolve against it.
 
@@ -47,6 +51,7 @@
 #include "core/DebugDraw.hpp"
 #include "core/EntityIds.hpp"
 #include "core/EventQueue.hpp"
+#include "core/FrameTiming.hpp"
 #include "core/Input.hpp"
 #include "core/InputRecording.hpp"
 #include "core/InterpolationSystem.hpp"
@@ -71,9 +76,11 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <cstring>
 #include <fstream>
 #include <functional>
 #include <iterator>
+#include <limits>
 #include <memory>
 #include <sstream>
 #include <string>
@@ -1054,6 +1061,197 @@ void testLegacyFrameDeltaIsTheOldArithmetic() {
     }
 }
 
+// ---- C2: the function the arithmetic became, held to the arithmetic ---------------------------------------------------------
+
+// A generator whose sequence is the same on every compiler and every standard library (std::uniform_real_distribution is
+// implementation defined). The constants are the ones test_timecontrol's pump and test_gameruntime's E50 jitter use; the HIGH
+// bits are read, because the low bits of this generator alternate.
+struct FrameLcg {
+    uint32_t state;
+    uint32_t NextBits() {
+        state = state * 1664525u + 1013904223u;
+        return state;
+    }
+    double Next01() { return static_cast<double>(NextBits() >> 8) / 16777216.0; }   // [0, 1)
+};
+
+uint32_t bitsOf(float value) {
+    uint32_t bits = 0;
+    std::memcpy(&bits, &value, sizeof bits);
+    return bits;
+}
+
+uint64_t bitsOf(double value) {
+    uint64_t bits = 0;
+    std::memcpy(&bits, &value, sizeof bits);
+    return bits;
+}
+
+// Which of the three fields of the two answers differ in their bits (a NaN or a signed zero is a difference here, as it would
+// be to the pacer or to a trace).
+struct FieldMisses {
+    bool rawDelta{false};
+    bool deltaTime{false};
+    bool clampedAway{false};
+    bool Any() const { return rawDelta || deltaTime || clampedAway; }
+};
+
+FieldMisses compareWithTheOldArithmetic(const FrameDelta& now, const legacy::FrameDelta& old) {
+    FieldMisses misses;
+    misses.rawDelta = bitsOf(now.rawDelta) != bitsOf(old.rawDelta);
+    misses.deltaTime = bitsOf(now.deltaTime) != bitsOf(old.deltaTime);
+    misses.clampedAway = bitsOf(now.clampedAway) != bitsOf(old.clampedAway);
+    return misses;
+}
+
+void testFrameTimingIsTheOldArithmeticBitForBit() {
+    // 10,000 frames, held to LegacyFrameDelta (the arithmetic of SupersonicApp::Run as it was before C2, copied verbatim above)
+    // in all three fields, bit for bit. Four clocks that have run for different lengths of time (the cast to float comes AFTER
+    // the double subtraction: a function that cast each reading first would agree near zero and disagree after an hour, which
+    // is what the later clocks are for), each of 2500 frames of every shape the arithmetic has a branch for: a normal frame of
+    // 0 to 0.25 s (both sides of the 0.10 s clamp), a frame of no time, a clock that went backwards, the 0.15 s hitch, a frame
+    // of exactly the clamp, a window dragged for 0.5 to 3 s; each under all three fixed steps, 0 (free-running), 1/60 and 0.04.
+    CHECK_MSG(bitsOf(kMaxFrameDelta) == bitsOf(legacy::kMaxFrameDelta), "the clamp is the old clamp, 0.10 s, to the bit");
+
+    const float steps[] = {0.0f, 1.0f / 60.0f, 0.04f};
+    const double starts[] = {0.0, 123.456789, 3600.0 + 1.0 / 3.0, 1.0e6 + 0.1};
+    constexpr int kFramesPerClock = 2500;
+    constexpr int kExpectedFrames = 4 * kFramesPerClock;
+
+    FrameLcg lcg{20261129u};
+    int frames = 0;
+    int rawMisses = 0, deltaMisses = 0, clampedMisses = 0;
+    std::string firstMiss;
+
+    // What the stream held, counted from the OLD arithmetic's answers (so a function that answers zeros cannot also empty the
+    // counts and pass a check of them): a test that never reaches a branch holds nothing about it.
+    int freeRunning = 0, fixedStep = 0, clampedFrames = 0, hitches = 0, backwards = 0, noTime = 0, longFrames = 0;
+    int fixedStepOnALongFrame = 0, atTheClamp = 0, belowTheClamp = 0;
+
+    for (int clockIndex = 0; clockIndex < 4; ++clockIndex) {
+        double last = starts[clockIndex];
+        for (int i = 0; i < kFramesPerClock; ++i) {
+            double elapsed = lcg.Next01() * 0.25;
+            if (i % 53 == 0) elapsed = 0.5 + lcg.Next01() * 2.5;
+            else if (i % 41 == 0) elapsed = 0.15;
+            else if (i % 29 == 0) elapsed = -(0.0005 + lcg.Next01() * 0.02);
+            else if (i % 17 == 0) elapsed = 0.0;
+            else if (i % 11 == 0) elapsed = static_cast<double>(kMaxFrameDelta);
+            const float fixedDelta = steps[(i + clockIndex) % 3];
+            const double current = last + elapsed;
+
+            const legacy::FrameDelta old = legacy::LegacyFrameDelta(current, last, fixedDelta);
+            const FrameDelta now = ComputeFrameDelta(current, last, fixedDelta);
+            const FieldMisses misses = compareWithTheOldArithmetic(now, old);
+            if (misses.Any() && firstMiss.empty()) {
+                char line[400];
+                std::snprintf(line, sizeof line,
+                              "clock %d frame %d: current %.17g last %.17g fixed %.9g: raw %.9g (%08x) wanted %.9g (%08x), delta %.9g (%08x) wanted %.9g (%08x), "
+                              "clamped %.17g (%016llx) wanted %.17g (%016llx)",
+                              clockIndex, i, current, last, static_cast<double>(fixedDelta), static_cast<double>(now.rawDelta), bitsOf(now.rawDelta),
+                              static_cast<double>(old.rawDelta), bitsOf(old.rawDelta), static_cast<double>(now.deltaTime), bitsOf(now.deltaTime),
+                              static_cast<double>(old.deltaTime), bitsOf(old.deltaTime), now.clampedAway,
+                              static_cast<unsigned long long>(bitsOf(now.clampedAway)), old.clampedAway, static_cast<unsigned long long>(bitsOf(old.clampedAway)));
+                firstMiss = line;
+            }
+            rawMisses += misses.rawDelta ? 1 : 0;
+            deltaMisses += misses.deltaTime ? 1 : 0;
+            clampedMisses += misses.clampedAway ? 1 : 0;
+
+            ++frames;
+            if (fixedDelta > 0.0f) {
+                ++fixedStep;
+                if (old.rawDelta > legacy::kMaxFrameDelta) ++fixedStepOnALongFrame;
+            } else {
+                ++freeRunning;
+                if (old.clampedAway > 0.0) ++clampedFrames;
+                if (old.rawDelta < 0.0f) ++backwards;
+                if (old.rawDelta == 0.0f) ++noTime;
+                if (old.rawDelta == legacy::kMaxFrameDelta) ++atTheClamp;
+                if (old.rawDelta > 0.0f && old.rawDelta < legacy::kMaxFrameDelta) ++belowTheClamp;
+                if (elapsed == 0.15) ++hitches;
+                if (old.rawDelta > 0.5f) ++longFrames;
+            }
+            last = current;
+        }
+    }
+
+    CHECK_EQ(frames, kExpectedFrames);
+    CHECK_MSG(rawMisses == 0, "rawDelta equals the old one to the bit on every frame (" + std::to_string(rawMisses) + " differ). First: " + firstMiss);
+    CHECK_MSG(deltaMisses == 0, "deltaTime equals the old one to the bit on every frame (" + std::to_string(deltaMisses) + " differ). First: " + firstMiss);
+    CHECK_MSG(clampedMisses == 0, "clampedAway equals the old one to the bit on every frame (" + std::to_string(clampedMisses) + " differ). First: " + firstMiss);
+
+    // The stream reached every branch, under every step: a stream of 10,000 normal frames would pass a function that got the
+    // clamp, the sign or the fixed step wrong.
+    CHECK_MSG(fixedStep > 3000 && freeRunning > 3000, "both the fixed steps and the free-running clock were driven");
+    CHECK_MSG(clampedFrames > 500, "free-running frames longer than the clamp, whose excess is reported, were driven: " + std::to_string(clampedFrames));
+    CHECK_MSG(belowTheClamp > 500, "free-running frames shorter than the clamp, which pass through unchanged, were driven: " + std::to_string(belowTheClamp));
+    CHECK_MSG(hitches > 20 && longFrames > 20, "the 0.15 s hitch and the window dragged for seconds were driven");
+    CHECK_MSG(backwards > 20 && noTime > 20, "a clock that went backwards and a frame of no time were driven");
+    CHECK_MSG(atTheClamp > 20, "frames of exactly the clamp were driven: nothing is clamped away at the boundary itself");
+    CHECK_MSG(fixedStepOnALongFrame > 100, "a fixed step on a frame longer than the clamp was driven: the step is fed and nothing is clamped away");
+}
+
+void testFrameTimingAnswersTheCornersTheOldArithmeticDid() {
+    // The corners the stream above reaches only by chance or not at all, each held to the old arithmetic AND to the value it is
+    // read to give (so the oracle and the function are not both wrong the same way).
+    const auto sameAsOld = [](double current, double last, float fixedDelta, const std::string& what) {
+        const FrameDelta now = ComputeFrameDelta(current, last, fixedDelta);
+        const legacy::FrameDelta old = legacy::LegacyFrameDelta(current, last, fixedDelta);
+        CHECK_MSG(!compareWithTheOldArithmetic(now, old).Any(), what);
+        return now;
+    };
+
+    {
+        // The boundary: a frame of exactly the clamp is not clamped, and nothing is reported as thrown away.
+        const FrameDelta atClamp = sameAsOld(8.0 + static_cast<double>(kMaxFrameDelta), 8.0, 0.0f, "a free-running frame of exactly the clamp");
+        CHECK_MSG(atClamp.rawDelta == kMaxFrameDelta && atClamp.deltaTime == kMaxFrameDelta && atClamp.clampedAway == 0.0,
+                  "exactly the clamp: it passes through and nothing is clamped away");
+        // One float step above it: the clamp and an excess of one ulp, as a double of the float difference.
+        const float justOver = std::nextafter(kMaxFrameDelta, 1.0f);
+        const FrameDelta over = sameAsOld(8.0 + static_cast<double>(justOver), 8.0, 0.0f, "a free-running frame one float above the clamp");
+        CHECK_MSG(over.deltaTime == kMaxFrameDelta && over.clampedAway == static_cast<double>(justOver - kMaxFrameDelta) && over.clampedAway > 0.0,
+                  "one ulp over the clamp: clamped to it, the excess reported (not rounded away)");
+    }
+    {
+        // A fixed step: the step is fed, however long the frame really was, and the raw delta is still handed back (the perf
+        // sample and the limiter read it under --fixed-step too).
+        const FrameDelta fixed = sameAsOld(500.75, 500.0, 0.04f, "a fixed step on a frame of three quarters of a second");
+        CHECK_MSG(fixed.deltaTime == 0.04f && fixed.clampedAway == 0.0 && fixed.rawDelta == 0.75f,
+                  "fixed step: the step, nothing clamped away, the raw delta kept");
+    }
+    {
+        // Not a step at all: a negative or NaN fixedDelta is a free-running clock by the old spelling (`> 0` for the step, `<= 0`
+        // for the clamp). For NaN the two conditions are not complements: the delta is clamped and nothing is reported. The
+        // function keeps the spelling, so the corner is the same, and a "tidier" rewrite of one half is seen here.
+        const FrameDelta negative = sameAsOld(2.15, 2.0, -1.0f, "a negative fixed step");
+        CHECK_MSG(negative.deltaTime == kMaxFrameDelta && negative.clampedAway > 0.0, "a negative fixed step is a free-running clock");
+        const FrameDelta nan = sameAsOld(2.15, 2.0, std::numeric_limits<float>::quiet_NaN(), "a NaN fixed step");
+        CHECK_MSG(nan.deltaTime == kMaxFrameDelta && nan.clampedAway == 0.0, "a NaN fixed step: clamped, and (as the old spelling has it) nothing reported");
+    }
+    {
+        // The cast is after the subtraction: two readings an hour into a run, 16 ms apart, are 16 ms apart as a float. Cast to
+        // float first, each is a multiple of 2^-12 s (a float near 3600 has a spacing of 244 microseconds), and they come out
+        // 15.87 ms or 16.11 ms apart, outside the bounds below.
+        const double base = 3600.123456789;
+        const FrameDelta hour = sameAsOld(base + 0.016, base, 0.0f, "a frame an hour into a run");
+        CHECK_MSG(hour.rawDelta == static_cast<float>((base + 0.016) - base) && hour.rawDelta > 0.0159f && hour.rawDelta < 0.0161f,
+                  "the elapsed time is taken in double and cast once: 16 ms an hour in is still 16 ms");
+    }
+    {
+        // A clock that went backwards: the raw delta keeps its sign (the perf sample and the limiter see it), the simulation is fed 0.
+        const FrameDelta back = sameAsOld(9.99, 10.0, 0.0f, "a clock that went backwards");
+        CHECK_MSG(back.rawDelta < 0.0f && back.deltaTime == 0.0f && back.clampedAway == 0.0, "backwards: the sign kept in the raw delta, 0 fed to the simulation");
+    }
+    {
+        // It is a pure function of its three arguments: the same call twice is the same answer, bit for bit.
+        const FrameDelta a = ComputeFrameDelta(77.7, 77.65, 0.0f);
+        const FrameDelta b = ComputeFrameDelta(77.7, 77.65, 0.0f);
+        CHECK_MSG(bitsOf(a.rawDelta) == bitsOf(b.rawDelta) && bitsOf(a.deltaTime) == bitsOf(b.deltaTime) && bitsOf(a.clampedAway) == bitsOf(b.clampedAway),
+                  "the same arguments, the same answer: no clock is read inside");
+    }
+}
+
 // ---- the source-text cases ---------------------------------------------------------------------------------------------------
 
 // Runs of whitespace (and a comment's slashes at a line start) reduced to single spaces, so a statement that wraps across lines
@@ -1097,9 +1295,10 @@ std::string textOfRun(const std::string& source) {
 
 void testRunHandsThePhasesWhatTheyAreMeantToGet() {
     // SOURCE TEXT, spelling and not meaning (precedent: test_debugdraw's feeds-the-held-list case). What SupersonicApp::Run hands
-    // the simulate block and what it does after it, as the OLD text spells them: the frame-delta arithmetic and the clamp, the
-    // input discard's expression, the pacer's own BeginFrame call, the stall guard's `maxFrames > 0`, the replay's early break,
-    // the click discard's expression, and the three constants the transcription above copies. They are the catchers of the
+    // the simulate block and what it does after it, as the text spells them at the commit under test: the call of
+    // ComputeFrameDelta and the one rawDelta its three readers share (the old inline arithmetic until C2), the input discard's
+    // expression, the pacer's own BeginFrame call, the stall guard's `maxFrames > 0`, the replay's early break, the click
+    // discard's expression, and the three constants the transcription above copies. They are the catchers of the
     // mutants no corpus line reaches (M23, M24, M26 to M28): no K line varies `clampedAway`, `stepping` or the editor's
     // operands, so a Run that handed 0, false or true for any of them leaves every pin, probe, trace and picture green.
     // EDITED BY EVERY COMMIT THAT MOVES A STATEMENT (C2 moves the arithmetic into ComputeFrameDelta, C3 the pacer call and the
@@ -1115,26 +1314,53 @@ void testRunHandsThePhasesWhatTheyAreMeantToGet() {
         CHECK_MSG(haystack.find(squeezed(needle)) != std::string::npos, what + "\n    missing: " + needle);
     };
 
-    // The three constants LegacyFrame copies. The clamp is still file-local to SupersonicApp.cpp (C2 moves it into
-    // core/FrameTiming.hpp); the solver's step and the default game tick moved to core/SimulationClock.hpp in C1, because
-    // RecordingSession needs the second (the step a recording falls back to when the world has no clock) and a source file of
-    // its own cannot read the app's anonymous namespace. The text is the same text, `inline` added, in its new file.
-    has(all, "constexpr float kMaxFrameDelta = 0.10f;", "the clamp");
+    // The three constants LegacyFrame copies. The clamp moved into core/FrameTiming.hpp in C2, beside the function that reads
+    // it; the solver's step and the default game tick moved to core/SimulationClock.hpp in C1, because RecordingSession needs the
+    // second (the step a recording falls back to when the world has no clock) and a source file of its own cannot read the app's
+    // anonymous namespace. The text is the same text, `inline` added, in its new file.
+    const std::string timingHeader = withoutComments(readFile("src/core/FrameTiming.hpp"));
+    CHECK_MSG(!timingHeader.empty(), "src/core/FrameTiming.hpp is read");
+    has(timingHeader, "inline constexpr float kMaxFrameDelta = 0.10f;", "the clamp (FrameTiming.hpp)");
     const std::string clockHeader = withoutComments(readFile("src/core/SimulationClock.hpp"));
     CHECK_MSG(!clockHeader.empty(), "src/core/SimulationClock.hpp is read");
     has(clockHeader, "inline constexpr float kFixedPhysicsStep = 1.0f / 60.0f;", "the solver's step (SimulationClock.hpp)");
     has(clockHeader, "inline constexpr float kDefaultGameTick = 1.0f / 60.0f;", "the default game tick (SimulationClock.hpp)");
-    CHECK_MSG(all.find("constexpr float kFixedPhysicsStep") == std::string::npos &&
+    CHECK_MSG(all.find("constexpr float kMaxFrameDelta") == std::string::npos && all.find("constexpr float kFixedPhysicsStep") == std::string::npos &&
                   all.find("constexpr float kDefaultGameTick") == std::string::npos,
-              "and SupersonicApp.cpp no longer declares a second copy of either");
+              "and SupersonicApp.cpp no longer declares a second copy of any of the three");
 
-    // The frame-delta arithmetic (moved into ComputeFrameDelta by C2) and the read of the clock around it.
-    has(run, "const float rawDelta = static_cast<float>(currentTime - lastTime); lastTime = currentTime;",
-        "the raw delta is the later reading minus the earlier one, and the earlier is replaced at once (M27, M28)");
-    has(run, "const float deltaTime = m_options.fixedDelta > 0.0f ? m_options.fixedDelta : std::clamp(rawDelta, 0.0f, kMaxFrameDelta);",
-        "a --fixed-step run is fed the step; a free-running one the clamped raw delta");
-    has(run, "const double clampedAway = (m_options.fixedDelta <= 0.0f && rawDelta > kMaxFrameDelta) ? static_cast<double>(rawDelta - kMaxFrameDelta) : 0.0;",
-        "the time the clamp threw away, reported in seconds, and 0 under --fixed-step");
+    // The frame-delta arithmetic moved into ComputeFrameDelta (C2). Run makes ONE call with the two clock readings and the
+    // authored step, replaces the earlier reading at once (M27: the two readings swapped; M28: the replacement dropped), and
+    // reads all three of its numbers from the one answer: the frame's delta, the perf sample and the limiter's work seconds are
+    // the SAME rawDelta, so no site recomputes it (after `lastTime = currentTime` a recomputation is 0). The free-running branch of
+    // the arithmetic (no --fixed-step) is run by no pin, probe, trace or picture, so this spelling and LegacyFrameDelta's
+    // agreement with the function are what hold it.
+    const auto countOf = [](const std::string& haystack, const std::string& needle) {
+        size_t count = 0;
+        for (size_t at = haystack.find(needle); at != std::string::npos; at = haystack.find(needle, at + 1)) ++count;
+        return count;
+    };
+    has(run, "ComputeFrameDelta(currentTime, lastTime, m_options.fixedDelta); lastTime = currentTime;",
+        "the frame's delta is ComputeFrameDelta of the later reading, the earlier one and the authored step, and the earlier reading is replaced at once (M27, M28)");
+    has(run, "const FrameDelta frameDelta = ComputeFrameDelta(", "the answer is kept whole, one value");
+    has(run, "const float rawDelta = frameDelta.rawDelta;", "the raw delta is the answer's");
+    has(run, "const float deltaTime = frameDelta.deltaTime;", "a --fixed-step run is fed the step; a free-running one the clamped raw delta: the answer's");
+    has(run, "const double clampedAway = frameDelta.clampedAway;", "the time the clamp threw away, in seconds, and 0 under --fixed-step: the answer's (M23's clampedAway handed as 0)");
+    has(run, "perfSample.frameSeconds = rawDelta;", "the perf sample reads the one rawDelta, unclamped: the readout must say what the player saw");
+    has(run, "m_limiter.WorkSeconds(rawDelta)", "the limiter's work seconds read the one rawDelta");
+    CHECK_MSG(countOf(run, "ComputeFrameDelta(") == 1 && countOf(run, "lastTime = currentTime;") == 1,
+              "one call and one replacement of the earlier reading in Run");
+    CHECK_MSG(run.find("currentTime - lastTime") == std::string::npos && run.find("std::clamp(") == std::string::npos &&
+                  run.find("kMaxFrameDelta") == std::string::npos && countOf(run, "frameDelta.") == 3,
+              "and none of the arithmetic is left in Run: no subtraction of the two readings, no clamp, and the answer read only for its three fields");
+    {
+        const size_t call = run.find("ComputeFrameDelta(");
+        const size_t sample = run.find(squeezed("perfSample.frameSeconds = rawDelta;"));
+        const size_t limiter = run.find(squeezed("m_limiter.WorkSeconds(rawDelta)"));
+        const size_t poll = run.find(squeezed("InputPolling::Poll(*m_window);"));
+        CHECK_MSG(call != std::string::npos && call < sample && sample < limiter && limiter < poll,
+                  "the delta is taken first in the iteration, then read by the perf sample, then by the limiter, before the devices are polled");
+    }
 
     // The input discard: the ORIGINAL expression of lines 2041-2044 (M26: without the dial's pause).
     has(run, "if (!(m_playMode.ShouldSimulate() || stepping) || TimeTravelDebugger::IsRewinding() || timeControl.DiscardsQueuedInput()) { Input::DiscardPendingTickInput(); }",
@@ -1264,6 +1490,8 @@ static void runTests() {
     testTheParentedFixtureContainsWhatItClaims();
     testTheHullFixtureContainsWhatItClaims();
     testLegacyFrameDeltaIsTheOldArithmetic();
+    testFrameTimingIsTheOldArithmeticBitForBit();
+    testFrameTimingAnswersTheCornersTheOldArithmeticDid();
     testLegacyFrameReproducesMainScenesFourCheckpoints();
     testLegacyFrameReproducesTheParentedWorldAtTwoCadences();
     testLegacyFrameReproducesTheInterpolatedWorlds();

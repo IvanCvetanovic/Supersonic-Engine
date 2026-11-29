@@ -1499,7 +1499,14 @@ which `Run` drives (`BeginFrame`, `NextTick`, `EndTick`, `EndFrame`); the clamp
 above is upstream of it and the tick's body stays in `Run`. It was four statements
 inline, and its only other existence was copies in two test suites; the old loop is
 now kept verbatim in `tests/test_timecontrol.cpp` as the oracle the class is held to
-bit for bit.
+bit for bit. The clamp and the arithmetic around it (the elapsed time cast to float
+after the subtraction, the fixed step of `--fixed-step`, the time the clamp throws
+away) are `ComputeFrameDelta` (`core/FrameTiming.hpp`, HU17 C2), a pure function of
+two clock readings and the authored step that `Run` calls once a frame and reads all
+three of its numbers from: the delta the simulation is fed, the perf sample's and the
+limiter's work seconds. It is held bit for bit against the old statements in
+`tests/test_simdriver.cpp` (`LegacyFrameDelta`); the free-running branch is run by
+no gate (every one is `--fixed-step`), so `Run`'s call is held by a source-text case.
 
 The step is fixed at 1/60 s so the same scene behaves the same way on a fast
 machine and a slow one. Two separate guards protect it, and both discard time on

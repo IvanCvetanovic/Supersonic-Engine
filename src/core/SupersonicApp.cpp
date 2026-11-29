@@ -3,6 +3,7 @@
 #include "core/SimCounts.hpp"
 #include "core/EntityIds.hpp"
 #include "core/EventQueue.hpp"
+#include "core/FrameTiming.hpp"
 
 #include "core/WorldShapes.hpp"
 #include "renderer/ScreenCapture.hpp"
@@ -68,10 +69,7 @@
 namespace Supersonic {
 
 namespace {
-// A frame longer than this is treated as a hitch rather than elapsed time.
-// Dragging the title bar on Win32 blocks glfwPollEvents inside the modal
-// move/size loop, which used to hand physics a two-second delta.
-constexpr float kMaxFrameDelta = 0.10f;
+// kMaxFrameDelta is in core/FrameTiming.hpp, beside ComputeFrameDelta, which is its only reader.
 
 // kFixedPhysicsStep and kDefaultGameTick are in core/SimulationClock.hpp: the recording session needs the second.
 
@@ -1588,30 +1586,15 @@ void SupersonicApp::Run() {
 #else
         const double currentTime = m_window->GetTime();
 #endif
-        const float rawDelta = static_cast<float>(currentTime - lastTime);
+        // The frame's delta, from the two readings of the clock and the authored step: the unclamped elapsed time, what the
+        // simulation is fed (the step under --fixed-step, else the elapsed time clamped to a hitch) and the time that clamp
+        // threw away. core/FrameTiming.hpp holds the arithmetic and the reasons for it. ONE call: rawDelta is read twice more
+        // below (the perf sample, the limiter's work seconds), and once lastTime is replaced it could not be worked out again.
+        const FrameDelta frameDelta = ComputeFrameDelta(currentTime, lastTime, m_options.fixedDelta);
         lastTime = currentTime;
-
-        // A constant delta when asked for, so a run reproduces. See
-        // LaunchOptions::fixedDelta: the simulation is already deterministic
-        // given a tick count, and this is what pins the tick count.
-        //
-        // Only the SIMULATION is pinned. The profiler still measures real
-        // elapsed time per zone, so a fixed-step run still says truthfully how
-        // long the work took - it just always does the same amount of it.
-        const float deltaTime = m_options.fixedDelta > 0.0f
-                                    ? m_options.fixedDelta
-                                    : std::clamp(rawDelta, 0.0f, kMaxFrameDelta);
-
-        // TIME THIS CLAMP THREW AWAY, which is the older of the two leaks and
-        // the easier to miss. A frame longer than kMaxFrameDelta is treated as
-        // a hitch and its excess never reaches the accumulator at all - so
-        // fixing only the tick loop's own drop would close the visible half and
-        // leave this one, and a run that lost a second here would still report
-        // that it lost nothing.
-        const double clampedAway =
-            (m_options.fixedDelta <= 0.0f && rawDelta > kMaxFrameDelta)
-                ? static_cast<double>(rawDelta - kMaxFrameDelta)
-                : 0.0;
+        const float rawDelta = frameDelta.rawDelta;
+        const float deltaTime = frameDelta.deltaTime;
+        const double clampedAway = frameDelta.clampedAway;
 
         // The wall time of the iteration that ended, unclamped: the readout must say what the player saw.
         if (perfMeasures) {
