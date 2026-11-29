@@ -87,6 +87,12 @@ bool RecordingSession::SetUp(entt::registry& registry, const Paths& paths, const
     return true;
 }
 
+// THE end-of-replay rule (HU17, C6), the comparison Step made inline: a tick at or past the recording's end has no recorded tick. Step asks it,
+// and so does the loop of RunHeadless, so the cards that edit the rule edit one function.
+bool RecordingSession::ReplayExhausted(uint64_t tick) const {
+    return m_replay != nullptr && tick >= m_replay->ticks.size();
+}
+
 // One tick's worth of recording or replaying, at the top of the tick.
 //
 // Returns false when a replay has run out of recorded ticks, which is what
@@ -101,7 +107,7 @@ bool RecordingSession::Step(entt::registry& registry, uint64_t tick) {
     const bool atCheckpoint = (tick % InputRecording::kDefaultCheckpointInterval) == 0;
 
     if (m_replay) {
-        if (tick >= m_replay->ticks.size()) return false;
+        if (ReplayExhausted(tick)) return false;
 
         if (atCheckpoint) {
             if (const ReplayCheckpoint* expected = m_replay->CheckpointAt(tick)) {

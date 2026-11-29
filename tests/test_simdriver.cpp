@@ -5582,6 +5582,60 @@ void testTheConstructorStartsTheWorldInTheAppsOrder() {
     CHECK_MSG(pluginHeader.find("std::string ScriptPluginPath();") != std::string::npos, "and the header declares it");
 }
 
+void testASupersonicAppRefusesAHeadlessRunBeforeAnythingIsBuilt() {
+    // SOURCE TEXT (C6), spelling and position and not meaning. The app's constructor refuses `--headless` (a program that constructs a SupersonicApp has built a
+    // window) by THROWING, and the throw is the FIRST STATEMENT OF ITS BODY: before the log line, before the manifest, before the workers. A throw after
+    // JobSystem::Initialize() is the hang tools/verify-failed-start.sh was written for, and one after the log line is a start that says it is initializing and
+    // then dies on an option it was never going to run. The sentence is LaunchOptions::AppRefusal's, held by test_launchoptions; here is where it is called.
+    const std::string source = readFile("src/core/SupersonicApp.cpp");
+    CHECK_MSG(!source.empty(), "src/core/SupersonicApp.cpp is read");
+    if (source.empty()) return;
+    const size_t begin = source.find("SupersonicApp::SupersonicApp(");
+    const size_t end = source.find("\nvoid SupersonicApp::PushLayer(", begin == std::string::npos ? 0 : begin);
+    CHECK_MSG(begin != std::string::npos && end != std::string::npos, "the constructor is found");
+    if (begin == std::string::npos || end == std::string::npos) return;
+    const std::string ctor = withoutComments(source.substr(begin, end - begin));
+    const std::string head = squeezed(
+        "SupersonicApp::SupersonicApp(const LaunchOptions& options, const GameManifest* manifest) : m_options(options) { "
+        "if (const std::string refusal = LaunchOptions::AppRefusal(options); !refusal.empty()) throw std::runtime_error(refusal); ");
+    CHECK_MSG(ctor.compare(0, head.size(), head) == 0,
+              "the body's first statement throws what AppRefusal says, and nothing comes before it\n    constructor begins: " + ctor.substr(0, 400));
+    const auto after = [&](const char* needle) { return ctor.find(needle, head.size()); };
+    CHECK_MSG(after("SUPERSONIC_LOG_INFO(\"SupersonicApp\") << \"Initializing Engine Subsystems...\"") != std::string::npos &&
+                  after("JobSystem::Initialize();") != std::string::npos &&
+                  after("SUPERSONIC_LOG_INFO(\"SupersonicApp\") << \"Initializing Engine Subsystems...\"") < after("JobSystem::Initialize();"),
+              "the log line and the workers' start both come after it");
+    size_t calls = 0;
+    for (size_t at = ctor.find("AppRefusal("); at != std::string::npos; at = ctor.find("AppRefusal(", at + 1)) ++calls;
+    CHECK_MSG(calls == 1, "and it is asked once");
+    CHECK_MSG(source.find("#include <stdexcept>") != std::string::npos, "std::runtime_error is included by the file that throws it");
+}
+
+void testTheEndOfAReplayHasOneSiteAndTheSessionsStepAsksIt() {
+    // SOURCE TEXT (C6). `RecordingSession::ReplayExhausted` is THE rule: a tick at or past the recording's end has no recorded tick. Step asks it, and so does the
+    // loop of RunHeadless (its own case, below); a second copy of the comparison would be the thing S19's scene lines and S26's input source edit without knowing, and
+    // no behaviour tells a copy from the function when both say the same today.
+    const std::string session = withoutComments(readFile("src/core/RecordingSession.cpp"));
+    CHECK_MSG(!session.empty(), "src/core/RecordingSession.cpp is read");
+    const auto countOf = [](const std::string& haystack, const std::string& needle) {
+        size_t count = 0;
+        for (size_t at = haystack.find(needle); at != std::string::npos; at = haystack.find(needle, at + 1)) ++count;
+        return count;
+    };
+    CHECK_MSG(session.find(squeezed("bool RecordingSession::ReplayExhausted(uint64_t tick) const { return m_replay != nullptr && tick >= m_replay->ticks.size(); }")) !=
+                  std::string::npos,
+              "the rule is one comparison, in one function");
+    CHECK_MSG(countOf(session, "m_replay->ticks.size()") == 3, "and the file reads the recording's tick count three times: the rule, and the two lines of the verdict that print it");
+    const size_t step = session.find("bool RecordingSession::Step(");
+    const size_t finish = session.find("bool RecordingSession::Finish(");
+    CHECK_MSG(step != std::string::npos && finish != std::string::npos && step < finish, "Step is found");
+    if (step == std::string::npos || finish == std::string::npos || step > finish) return;
+    const std::string stepText = session.substr(step, finish - step);
+    CHECK_MSG(stepText.find(squeezed("if (m_replay) { if (ReplayExhausted(tick)) return false;")) != std::string::npos,
+              "Step's replay branch opens by asking it, and refusing the tick");
+    CHECK_MSG(stepText.find(">= m_replay->ticks.size()") == std::string::npos, "and Step has no comparison of its own");
+    CHECK_MSG(countOf(session, ">= m_replay->ticks.size()") == 1, "the comparison is in the file exactly once");
+}
 } // namespace
 
 namespace {
@@ -5596,6 +5650,7 @@ namespace {
 // the first, and the constructor's order case (with the moved texts) adds 22 to the second. 616 is C5's fix pass: the plugin path's case was in neither list (how many of
 // its legs a tree lets it reach depends on whether the build put a plugin beside the test binary, so its checks were 2 in a whole tree and 5 in one with none, and no floor
 // could count them), and dropping its call from runTests() failed nothing; it now reports its legs in one check, makes two checks in every tree, and joins this list.
+// C6 raises the source-text floor to 190: the app's refusal as the constructor's first statement (6 checks) and the end-of-replay rule's one site (7) add 13.
 void testTheDriverOnlyCasesWereRun(int checks) {
     constexpr int kDriverOnlyChecks = 616;
     CHECK_MSG(checks >= kDriverOnlyChecks, "the driver-only cases made " + std::to_string(checks) + " checks (at least " + std::to_string(kDriverOnlyChecks) +
@@ -5603,7 +5658,7 @@ void testTheDriverOnlyCasesWereRun(int checks) {
 }
 
 void testTheSourceTextCasesWereRun(int checks) {
-    constexpr int kSourceTextChecks = 177;
+    constexpr int kSourceTextChecks = 190;
     CHECK_MSG(checks >= kSourceTextChecks, "the source-text cases made " + std::to_string(checks) + " checks (at least " + std::to_string(kSourceTextChecks) +
                                                " are expected: a case was dropped from the list, or lost checks)");
 }
@@ -5674,9 +5729,11 @@ static void runTests() {
     testRunAndRunFrameCallThePhasesInOneOrder();
     testRunFrameHandsThePhasesWhatTheyAreMeantToGet();
     testTheConstructorStartsTheWorldInTheAppsOrder();
+    testASupersonicAppRefusesAHeadlessRunBeforeAnythingIsBuilt();
+    testTheEndOfAReplayHasOneSiteAndTheSessionsStepAsksIt();
     testTheSourceTextCasesWereRun(::test::g_checks - checksBeforeTheSourceTextCases);
 }
 
-// The floor is the harness's guard against a suite that quietly ran less. It was 40 while the suite was 163 checks, 650 of 685 after C3, 870 of 919 after the phases, 1310 of 1389 after RunFrame, 1330 of 1400 after the stage's mutants, 1370 of 1453 after C4's fix pass, and is now 1440 of 1526 (C5: the startup cases; the same number in every tree since the fix pass, where it was 1529 in a tree with no plugin beside the test binary): the
+// The floor is the harness's guard against a suite that quietly ran less. It was 40 while the suite was 163 checks, 650 of 685 after C3, 870 of 919 after the phases, 1310 of 1389 after RunFrame, 1330 of 1400 after the stage's mutants, 1370 of 1453 after C4's fix pass, and was 1440 of 1526 after C5 (the startup cases; the same number in every tree since the fix pass, where it was 1529 in a tree with no plugin beside the test binary), and is 1453 of 1539 after C6's first commit (the two source-text cases): the
 // worlds, the driver-only cases and the source-text cases each have a count of their own above, and this one catches the rest.
-TEST_MAIN("test_simdriver", 1440)
+TEST_MAIN("test_simdriver", 1453)

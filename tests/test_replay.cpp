@@ -1986,6 +1986,46 @@ static void testARecordingSessionStepsAndStopsWhereTheAppDid() {
     resetDevices();
 }
 
+static void testReplayExhaustedIsTheOneRuleTheEndOfAReplayIsDecidedBy() {
+    // HU17, C6. `Step` refused a tick at or past the recording's end with a comparison of its own (`tick >= ticks.size()`); a loop with no
+    // window (RunHeadless) has to ask the same question at the top of a frame, and a second copy of the rule in a caller is what S19's
+    // scene lines and S26's input source would each have had to find and edit. It is ONE function now, asked by both.
+    {   // a session that replays nothing is never exhausted, whatever the tick (a recording has no end of its own to run out of)
+        SessionWorld plain;
+        RecordingSession none;
+        CHECK(none.SetUp(plain.registry, {"", ""}, kSessionScene));
+        CHECK_MSG(!none.ReplayExhausted(0) && !none.ReplayExhausted(130) && !none.ReplayExhausted(~uint64_t{0}), "a plain run never runs out");
+        const fs::path file = sessionFile("exhausted_recording");
+        SessionWorld recording;
+        RecordingSession writing;
+        CHECK(writing.SetUp(recording.registry, {"", file.string()}, kSessionScene));
+        CHECK_MSG(writing.Recording() && !writing.ReplayExhausted(0) && !writing.ReplayExhausted(1000), "nor does a recording");
+    }
+
+    const Recorded run = recordASession("exhausted", 130);
+    ReplayRig rig(run.file, "exhausted");
+    CHECK_EQ(rig.session.ReplayTickCount(), size_t{130});
+    CHECK_MSG(!rig.session.ReplayExhausted(0), "the first tick is there");
+    CHECK_MSG(!rig.session.ReplayExhausted(129), "so is the last recorded one (index 129 of 130)");
+    CHECK_MSG(rig.session.ReplayExhausted(130), "the tick AT the count is the first one that is not");
+    CHECK_MSG(rig.session.ReplayExhausted(131) && rig.session.ReplayExhausted(~uint64_t{0}), "and every one after it");
+
+    // Step and the rule agree at every tick on both sides of the end: the loop stops exactly where the rule says it has run out.
+    bool agree = true;
+    for (uint64_t tick = 0; tick < 136; ++tick) {
+        agree = agree && (rig.session.Step(rig.world.registry, tick) == !rig.session.ReplayExhausted(tick));
+    }
+    CHECK_MSG(agree, "Step accepts a tick exactly when the replay is not exhausted at it");
+    resetDevices();
+
+    // A replay with no ticks has none to give from the first.
+    InputRecording empty = run.file;
+    empty.ticks.clear();
+    empty.checkpoints.clear();
+    ReplayRig nothing(empty, "exhausted_empty");
+    CHECK_MSG(nothing.session.Replaying() && nothing.session.ReplayExhausted(0), "an empty recording is exhausted at tick 0");
+}
+
 static void testAMidRunCheckpointIsComparedBeforeItsTick() {
     // The in-loop compare. The last checkpoint is compared only by Finish (a replay out of ticks leaves Step before its compare),
     // so the corrupted-LAST-checkpoint control of tools/verify-replay.sh never reaches this one: a rewritten checkpoint at tick
@@ -2447,6 +2487,7 @@ static void testAReplayRecordedAgainstAnotherSceneWarnsAndStillReplays() {
 
 static void runTests() {
     testARecordingSessionStepsAndStopsWhereTheAppDid();
+    testReplayExhaustedIsTheOneRuleTheEndOfAReplayIsDecidedBy();
     testAMidRunCheckpointIsComparedBeforeItsTick();
     testOnlyTheFirstDivergenceIsKept();
     testFinishComparesTheFinalCheckpointAtTheClocksTick();

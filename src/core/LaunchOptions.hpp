@@ -120,6 +120,18 @@ struct LaunchOptions {
     // created at, so the capture's size depends on the command line alone.
     bool hidden = false;
 
+    // --headless: run with no window, no device and no audio, in virtual time, through a SimulationHost (core/SimulationHost.hpp) and
+    // not a SupersonicApp: `--frames <n>` frames of the scene, or the ticks of a `--replay`, then ONE verdict line (`[Headless] ...`,
+    // core/HeadlessRun.hpp) and an exit status of 0 (it ran, and a replay reproduced), 1 (it ran and did not pass: a replay that diverged,
+    // stalled or ended short) or 2 (it never ran or died). It implies --fixed-step 1/60 unless a step is given, in either order. It is
+    // refused beside every flag that asks for a window, a device, a capture or the present path (Parse says which, naming both flags),
+    // needs --frames or --replay (nobody is there to close a window), and --record needs --frames. `--window WxH` is accepted and is the
+    // size of the virtual view a layer's ViewportInfo reports; `--import-assets` is not refused: main() runs it before anything else and
+    // exits, as it does beside every flag it ignores.
+    //
+    // A SupersonicApp REFUSES it (AppRefusal, below) by throwing from its constructor: a program that constructs one has a window.
+    bool headless = false;
+
     // --vulkan-1-0: ask for a Vulkan 1.0 instance, as on a system whose loader
     // speaks only 1.0 (Android 8). For testing that path on a newer machine:
     // with the validation layers on, every call is then held to 1.0.
@@ -284,6 +296,19 @@ struct LaunchOptions {
     // One function, so that deleting or mis-wiring the check in main() fails a gate: tools/verify-replay.sh's
     // corrupted-checkpoint step runs the engine's own main() through the diverged half of the same call.
     static std::string ReplayFailure(bool diverged, bool stalled);
+
+    // The exit status of a command line the parser refused, the one decision src/main.cpp and src/headless_main.cpp both make where
+    // each used to return a bare 1: 2 when any argument is spelled exactly `--headless`, else 1. A failed parse hands back the options
+    // built so far and does not say whether --headless was among the arguments (`--bogus --headless` stops at the bogus one), so the
+    // arguments are read again. WHY: a headless run's 1 means "it ran and a replay did not pass", and a typo in a headless command
+    // line must not read like that. A usage error of the plain engine stays 1, as every command-line error is.
+    static int UsageErrorExit(int argc, const char* const* argv);
+
+    // What a SupersonicApp says to options it cannot run: empty, or the sentence its constructor throws as std::runtime_error, as the first
+    // statement of its body (before the log line and before JobSystem::Initialize: a throw after the workers are up is the hang
+    // tools/verify-failed-start.sh was written for). Only `headless` is refused: it needs a SimulationHost, and a program that
+    // constructs a SupersonicApp has built a window. A pure function, so that a suite holds the sentence and the position of the call.
+    static std::string AppRefusal(const LaunchOptions& options);
 
     static LaunchOptions Parse(int argc, const char* const* argv);
     static const char* Usage();

@@ -59,6 +59,12 @@ public:
     // refuses to read.
     bool Finish(entt::registry& registry, const std::string& recordPath, std::ostream& out);
 
+    // Whether a replay has no recorded tick for `tick`: THE one site of the end-of-replay rule, which Step asks (a tick at or past the
+    // recording's end is refused, and the loop stops feeding the run nothing and calling it a reproduction) and which a loop with no
+    // window asks at the top of each frame (RunHeadless). False when nothing is being replayed. One function, so that the cards that edit
+    // the rule (S19's scene lines, S26's input source) edit it once and not a second copy in a caller.
+    bool ReplayExhausted(uint64_t tick) const;
+
     bool Recording() const { return m_recording != nullptr; }
     bool Replaying() const { return m_replay != nullptr; }
     // How many ticks the file being replayed holds; 0 when nothing is being replayed.

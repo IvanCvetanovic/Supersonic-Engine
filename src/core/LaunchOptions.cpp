@@ -84,6 +84,23 @@ std::string LaunchOptions::ReplayFailure(bool diverged, bool stalled) {
     return {};
 }
 
+int LaunchOptions::UsageErrorExit(int argc, const char* const* argv) {
+    // A failed parse hands back the options built so far, and stops at the first option it refuses: `--bogus --headless` never reads the second
+    // word, so the options cannot say whether the flag was there. The arguments are read again, for the one spelling.
+    for (int i = 1; i < argc; ++i) {
+        if (argv != nullptr && argv[i] != nullptr && std::strcmp(argv[i], "--headless") == 0) return 2;
+    }
+    return 1;
+}
+
+std::string LaunchOptions::AppRefusal(const LaunchOptions& options) {
+    if (options.headless) {
+        return "--headless needs a SimulationHost: this program constructs a SupersonicApp; SupersonicEngine and SupersonicHeadless "
+               "route it, a game's main calls RunHeadless";
+    }
+    return {};
+}
+
 std::string LaunchOptions::StampFrame(const std::string& pathText, long long frame) {
     // std::filesystem for the split rather than the last '.', which would take
     // "captures.v2/run" apart at the directory. replace_filename keeps the
@@ -139,6 +156,18 @@ const char* LaunchOptions::Usage() {
            "  --cursor-mode <m>  start by asking for the pointer to be normal, hidden, locked or\n"
            "                  confined (visible, fenced in the window); a request, not a pin: it holds\n"
            "                  while the window is focused and a game or script has not asked for another\n"
+           "  --headless      run with no window, no device and no audio, in virtual time: --frames <n>\n"
+           "                  frames of --scene, or the ticks of a --replay, then one [Headless] line\n"
+           "                  (scene, step, frames, ticks, hash, result). Exits 0 (it ran, and a replay\n"
+           "                  reproduced), 1 (a replay diverged, stalled or ended short) or 2 (it could\n"
+           "                  not run; also a refused command line that names --headless). Implies\n"
+           "                  --fixed-step 1/60; needs --frames or --replay; --record needs --frames;\n"
+           "                  --window WxH is the virtual view. Refused beside --hidden, --fullscreen,\n"
+           "                  --windowed, --screenshot, --screenshot-ui, --screenshot-every, --vulkan-1-0,\n"
+           "                  --compact-scene, --gpu-timers, --debug-labels, --debug-draw, --present,\n"
+           "                  --max-fps and --cursor-mode; --import-assets is not refused: it runs first\n"
+           "                  and exits. SupersonicHeadless links no Vulkan loader; SupersonicEngine\n"
+           "                  --headless needs one to start\n"
            "  --import-assets give every asset under assets/ a stable identity,\n"
            "                  writing a .meta beside each, then exit\n"
            "  --help          print this message\n";
@@ -228,6 +257,8 @@ LaunchOptions LaunchOptions::Parse(int argc, const char* const* argv) {
             options.windowed = true;
         } else if (arg == "--hidden") {
             options.hidden = true;
+        } else if (arg == "--headless") {
+            options.headless = true;
         } else if (arg == "--vulkan-1-0") {
             options.vulkanOneZero = true;
         } else if (arg == "--compact-scene") {
@@ -403,6 +434,51 @@ LaunchOptions LaunchOptions::Parse(int argc, const char* const* argv) {
     if (options.hidden && options.fullscreen) {
         return fail("--hidden and --fullscreen cannot both be given: a hidden "
                     "window never covers a monitor");
+    }
+
+    // --headless (HU17, C6) has no window, no device and no audio, so every flag that asks for one of them, or for a picture, or for the present path
+    // is refused by name, and the message names BOTH flags whichever was typed first: a refusal that named one of them would send the reader to the
+    // wrong half of the command line. Here, after the loop, as every other pair is, and BEFORE the checks that talk about --present and
+    // --screenshot-every on their own, so that `--headless --present a,b` is told about --headless and not about a frame count.
+    if (options.headless) {
+        struct Refused {
+            bool given;
+            const char* flag;
+            const char* why;
+        };
+        const Refused refused[] = {
+            {options.hidden, "--hidden", "there is no window to hide"},
+            {options.fullscreen, "--fullscreen", "there is no window to cover a monitor with"},
+            {options.windowed, "--windowed", "there is no window to open"},
+            {!options.screenshotPath.empty(), "--screenshot", "nothing is drawn, so there is no picture to read back"},
+            {!options.screenshotUiPath.empty(), "--screenshot-ui", "nothing is drawn, so there is no picture to read back"},
+            {options.screenshotEvery > 0, "--screenshot-every", "nothing is drawn, so there is no picture to read back"},
+            {options.vulkanOneZero, "--vulkan-1-0", "there is no Vulkan instance to ask for 1.0"},
+            {options.compactScene, "--compact-scene", "there is no scene set to build"},
+            {options.gpuTimers, "--gpu-timers", "there is no GPU to time"},
+            {options.debugLabels, "--debug-labels", "there is no pass to name for a capture tool"},
+            {options.debugDrawColliders || options.debugDrawJoints || options.debugDrawContacts, "--debug-draw", "nothing is drawn"},
+            {options.presentGiven, "--present", "there is no swapchain to present on"},
+            {options.maxFpsGiven, "--max-fps", "there is no frame to pace: a headless run steps in virtual time"},
+            {options.cursorModeGiven, "--cursor-mode", "there is no window whose cursor could be asked for"},
+        };
+        for (const Refused& flag : refused) {
+            if (flag.given) {
+                return fail(std::string("--headless and ") + flag.flag + " cannot both be given: " + flag.why);
+            }
+        }
+
+        // Nobody is there to close a window, so the run must end by itself: by a frame count, or by the recording it plays. A recording ends where the
+        // run does, so recording needs the count. --record is said first, since it names the flag that makes the count necessary.
+        if (!options.recordPath.empty() && options.maxFrames <= 0) {
+            return fail("--headless --record needs --frames <n>: a recording ends where the run does, and with no window there is nothing to close");
+        }
+        if (options.maxFrames <= 0 && options.replayPath.empty()) {
+            return fail("--headless needs --frames <n> or --replay <file>: with no window there is nothing to close");
+        }
+
+        // Implied, not required: a headless run has no clock to follow, so it steps by a constant delta, 1/60 unless a step was given in either order.
+        if (options.fixedDelta <= 0.0f) options.fixedDelta = 1.0f / 60.0f;
     }
 
     // A switch needs a run that ends by itself, and long enough to switch in: the frame a rebuild happens in is not drawn, and

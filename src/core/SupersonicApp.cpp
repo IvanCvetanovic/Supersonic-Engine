@@ -65,6 +65,7 @@
 #include <array>
 #include <filesystem>
 #include <iostream>
+#include <stdexcept>
 #include <glm/glm.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 
@@ -78,6 +79,12 @@ namespace Supersonic {
 
 SupersonicApp::SupersonicApp(const LaunchOptions& options, const GameManifest* manifest)
     : m_options(options) {
+    // FIRST, before the log line and before JobSystem::Initialize() further down: a program that constructs a SupersonicApp has built a window, and
+    // --headless is the run with none (HU17, C6: SimulationHost and RunHeadless). A throw after the workers are up is the hang
+    // tools/verify-failed-start.sh was written for; a game whose main catches std::exception exits 1 with the sentence, where it said "unrecognised
+    // option" before the flag existed.
+    if (const std::string refusal = LaunchOptions::AppRefusal(options); !refusal.empty()) throw std::runtime_error(refusal);
+
     SUPERSONIC_LOG_INFO("SupersonicApp") << "Initializing Engine Subsystems..." << std::endl;
 
     // What the command line accepted but probably did not mean. Said here, the

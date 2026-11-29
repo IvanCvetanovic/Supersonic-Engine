@@ -7,10 +7,12 @@
 // argv, so the flag-with-no-value cases are pinned first.
 
 #include "TestHarness.hpp"
+#include "core/HeadlessRun.hpp"
 #include "core/Input.hpp"
 #include "core/LaunchOptions.hpp"
 
 #include <cmath>
+#include <cstdlib>
 
 #include <initializer_list>
 #include <string>
@@ -934,6 +936,343 @@ static void testHiddenWithoutAFrameCountWarns() {
               "naming the flag that would end it");
 }
 
+// --- --headless: a run with no window, no device and no audio (HU17, C6) -------------------------------------------------
+//
+// The flag lives next to --hidden and is parsed here; what runs it is core/HeadlessRun.hpp (RunHeadless), whose decisions that a suite can
+// hold without a world are pure functions held below: the verdict, the exit status, the note for a replay a --frames cut short, and the
+// result line's grammar. The refusals are the flag's: each message names BOTH flags, in whichever order they were typed, because a refusal
+// that names one of them sends the reader to the wrong half of the command line.
+
+namespace {
+
+// A run the parser accepts: a scene and a count, the minimum a headless command line is.
+std::vector<const char*> headlessBase() { return {"--headless", "--scene", "a.scene", "--frames", "5"}; }
+
+LaunchOptions parseVector(const std::vector<const char*>& args) {
+    std::vector<const char*> argv{"SupersonicHeadless"};
+    for (const char* a : args) argv.push_back(a);
+    return LaunchOptions::Parse(static_cast<int>(argv.size()), argv.data());
+}
+
+} // namespace
+
+static void testHeadlessIsOffUnlessAskedForAndImpliesAFixedStep() {
+    CHECK_MSG(!parse({"--frames", "5", "--hidden"}).headless, "no run is headless unless it says so");
+    CHECK_MSG(!LaunchOptions{}.headless, "and a default LaunchOptions is not");
+
+    const auto o = parseVector(headlessBase());
+    CHECK_MSG(o.ok, o.error);
+    CHECK(o.headless);
+    CHECK_EQ(o.maxFrames, 5);
+    CHECK_MSG(o.scenePath == "a.scene", "the scene is read as ever");
+    CHECK_MSG(o.warnings.empty(), "a framed headless run has nothing to warn about");
+    // THE STEP IS IMPLIED: a headless run has no clock to follow, so it is reproducible by construction, at 1/60 unless a step is given.
+    CHECK_MSG(o.fixedDelta > 0.0f, "a headless run steps by a constant delta");
+    CHECK_MSG(o.fixedDelta == 1.0f / 60.0f, "which is 1/60 when no step was given");
+
+    // A step given in EITHER order is kept, whatever it is, and the bare flag is 1/60 as ever.
+    auto before = headlessBase();
+    before.insert(before.begin(), {"--fixed-step", "0.05"});
+    const auto first = parseVector(before);
+    CHECK_MSG(first.ok, first.error);
+    CHECK_MSG(first.fixedDelta == 0.05f, "--fixed-step 0.05 before --headless keeps 0.05");
+    auto after = headlessBase();
+    after.insert(after.end(), {"--fixed-step", "0.04"});
+    const auto second = parseVector(after);
+    CHECK_MSG(second.ok, second.error);
+    CHECK_MSG(second.fixedDelta == 0.04f, "--fixed-step 0.04 after it keeps 0.04");
+    auto bare = headlessBase();
+    bare.push_back("--fixed-step");
+    CHECK_MSG(parseVector(bare).fixedDelta == 1.0f / 60.0f, "the bare --fixed-step is 1/60 as ever");
+}
+
+static void testHeadlessNeedsFramesOrAReplayAndARecordingNeedsFrames() {
+    // Nobody is there to close a window, so a run that names neither a count nor a recording to play has no end.
+    for (const auto& args : {std::vector<const char*>{"--headless"}, std::vector<const char*>{"--headless", "--scene", "a.scene"},
+                             std::vector<const char*>{"--headless", "--scene", "a.scene", "--frames", "0"}}) {
+        const auto o = parseVector(args);
+        CHECK_MSG(!o.ok, "a headless run with no --frames and no --replay is refused");
+        CHECK_MSG(o.error.find("--headless") != std::string::npos && o.error.find("--frames") != std::string::npos &&
+                      o.error.find("--replay") != std::string::npos,
+                  "naming the flag and both ways out of it: " + o.error);
+        CHECK_MSG(o.error.find("nothing to close") != std::string::npos, "and why: " + o.error);
+    }
+
+    // A replay ends by itself, so it is enough; and --frames beside it is a PREFIX of the recording, which is accepted.
+    const auto replay = parse({"--headless", "--scene", "a.scene", "--replay", "f.replay"});
+    CHECK_MSG(replay.ok, replay.error);
+    CHECK(replay.headless && replay.maxFrames == 0 && replay.replayPath == "f.replay");
+    const auto prefix = parse({"--headless", "--scene", "a.scene", "--replay", "f.replay", "--frames", "3"});
+    CHECK_MSG(prefix.ok, prefix.error);
+    CHECK_EQ(prefix.maxFrames, 3);
+
+    // A recording ends where the run does, so it needs a count; the existing rule that a run cannot record what it is fed stands.
+    const auto record = parse({"--headless", "--scene", "a.scene", "--record", "r.replay"});
+    CHECK_MSG(!record.ok, "--record without --frames is refused");
+    CHECK_MSG(record.error.find("--record") != std::string::npos && record.error.find("--frames") != std::string::npos &&
+                  record.error.find("--headless") != std::string::npos,
+              "naming all three: " + record.error);
+    const auto recordWithFrames = parse({"--headless", "--scene", "a.scene", "--record", "r.replay", "--frames", "180"});
+    CHECK_MSG(recordWithFrames.ok, recordWithFrames.error);
+    CHECK(recordWithFrames.recordPath == "r.replay");
+    const auto both = parse({"--headless", "--scene", "a.scene", "--record", "a.replay", "--replay", "b.replay", "--frames", "5"});
+    CHECK_MSG(!both.ok && both.error.find("--record") != std::string::npos && both.error.find("--replay") != std::string::npos,
+              "--record and --replay together are still refused: " + both.error);
+}
+
+static void testHeadlessRefusesEveryFlagThatAsksForAWindowADeviceOrACaptureInEitherOrder() {
+    struct Refused {
+        const char* name;                       // what the message must name
+        std::vector<const char*> args;          // the flag with the value it takes
+    };
+    const std::vector<Refused> refused = {
+        {"--hidden", {"--hidden"}},
+        {"--fullscreen", {"--fullscreen"}},
+        {"--windowed", {"--windowed"}},
+        {"--screenshot", {"--screenshot", "a.png"}},
+        {"--screenshot-ui", {"--screenshot-ui", "a.png"}},
+        {"--screenshot-every", {"--screenshot-every", "5"}},
+        {"--vulkan-1-0", {"--vulkan-1-0"}},
+        {"--compact-scene", {"--compact-scene"}},
+        {"--gpu-timers", {"--gpu-timers"}},
+        {"--debug-labels", {"--debug-labels"}},
+        {"--debug-draw", {"--debug-draw", "contacts"}},
+        {"--present", {"--present", "vsync"}},
+        {"--max-fps", {"--max-fps", "60"}},
+        {"--cursor-mode", {"--cursor-mode", "hidden"}},
+    };
+    for (const Refused& flag : refused) {
+        auto headlessFirst = headlessBase();
+        headlessFirst.insert(headlessFirst.end(), flag.args.begin(), flag.args.end());
+        auto flagFirst = flag.args;
+        const auto base = headlessBase();
+        flagFirst.insert(flagFirst.end(), base.begin(), base.end());
+
+        const auto a = parseVector(headlessFirst);
+        const auto b = parseVector(flagFirst);
+        const std::string label = std::string(flag.name);
+        CHECK_MSG(!a.ok, "--headless then " + label + " is refused");
+        CHECK_MSG(!b.ok, label + " then --headless is refused");
+        // Each message names BOTH flags. --screenshot is a prefix of the two other capture flags, so the name is looked for whole
+        // with the character that follows it (a space or a quote or the end), and the shorter flag's message must not be the longer's.
+        const auto names = [&](const std::string& text, const std::string& flagName) {
+            for (std::size_t at = text.find(flagName); at != std::string::npos; at = text.find(flagName, at + 1)) {
+                const std::size_t end = at + flagName.size();
+                if (end == text.size() || !(text[end] == '-' || (text[end] >= 'a' && text[end] <= 'z') || (text[end] >= '0' && text[end] <= '9'))) {
+                    return true;
+                }
+            }
+            return false;
+        };
+        CHECK_MSG(names(a.error, "--headless") && names(a.error, flag.name), label + " names both flags: " + a.error);
+        CHECK_MSG(names(b.error, "--headless") && names(b.error, flag.name), label + " in the other order names both: " + b.error);
+        CHECK_MSG(a.error == b.error, label + ": the message does not depend on the order they were typed in");
+    }
+
+    // What is NOT refused: the virtual view's size, the scene, a step, a replay and a record; and --import-assets, which main() tests
+    // first and exits on, so a refusal through `ok` would never be read.
+    const auto window = parseVector({"--headless", "--scene", "a.scene", "--frames", "5", "--window", "640x360"});
+    CHECK_MSG(window.ok, window.error);
+    CHECK_MSG(window.windowWidth == 640 && window.windowHeight == 360, "--window WxH is accepted and read: it is the virtual view");
+    const auto importing = parseVector({"--headless", "--import-assets", "--scene", "a.scene", "--frames", "5"});
+    CHECK_MSG(importing.ok && importing.importAssets, "--import-assets beside it is not refused: " + importing.error);
+    const auto importingAlone = parseVector({"--headless", "--import-assets"});
+    CHECK_MSG(importingAlone.importAssets, "and is read even where the rest of the line is refused (main() tests it first)");
+    CHECK_MSG(importingAlone.error.find("--import-assets") == std::string::npos, "never named as the problem: " + importingAlone.error);
+
+    // The refusal is the flag's alone: the same lines without --headless parse as they always did.
+    CHECK_MSG(parse({"--hidden", "--scene", "a.scene", "--frames", "5"}).ok, "--hidden alone is as it was");
+    CHECK_MSG(parse({"--frames", "5", "--present", "vsync", "--max-fps", "60"}).ok, "and so are the present flags");
+}
+
+static void testUsageListsHeadlessAndSaysImportAssetsIsNotRefusedBesideIt() {
+    const std::string usage = LaunchOptions::Usage();
+    const std::size_t at = usage.find("--headless");
+    CHECK_MSG(at != std::string::npos, "Usage lists the flag");
+    CHECK_MSG(usage.find("--import-assets is not refused") != std::string::npos, "and says that --import-assets is not refused beside it");
+    CHECK_MSG(usage.find("exit", at) != std::string::npos && usage.find("[Headless]") != std::string::npos, "and what a run answers with");
+}
+
+static void testAFailedParseOfAHeadlessCommandLineExitsTwoAndAnyOtherOne() {
+    const auto exitOf = [](std::initializer_list<const char*> args) {
+        std::vector<const char*> argv{"SupersonicHeadless"};
+        for (const char* a : args) argv.push_back(a);
+        return LaunchOptions::UsageErrorExit(static_cast<int>(argv.size()), argv.data());
+    };
+    // `--bogus --headless` stops at the bogus option, so the options a failed parse hands back do not know the flag was there.
+    CHECK_MSG(!parse({"--bogus", "--headless"}).headless, "the parse stops at the first bad option: it cannot say --headless was given");
+    CHECK_EQ(exitOf({"--bogus", "--headless"}), 2);
+    CHECK_EQ(exitOf({"--headless", "--bogus"}), 2);
+    CHECK_EQ(exitOf({"--headless"}), 2);                                  // refused after the loop: nothing to close
+    CHECK_EQ(exitOf({"--frames", "--headless"}), 2);                      // `--frames` takes `--headless` as its value: it is among the arguments
+    // A usage error of the plain engine stays 1, as every command-line error is.
+    CHECK_EQ(exitOf({"--bogus"}), 1);
+    CHECK_EQ(exitOf({"--frames"}), 1);
+    CHECK_EQ(exitOf({}), 1);
+    CHECK_EQ(exitOf({"--hidden", "--fullscreen"}), 1);
+    // Spelled exactly: a near miss is a different (bogus) option, and the run it was meant for never started either way.
+    CHECK_EQ(exitOf({"--Headless"}), 1);
+    CHECK_EQ(exitOf({"--headless-ish"}), 1);
+    CHECK_EQ(exitOf({"-headless"}), 1);
+    // A null entry in argv (which Parse reads as empty) is skipped, not dereferenced.
+    const char* withNull[] = {"SupersonicHeadless", nullptr, "--headless"};
+    CHECK_EQ(LaunchOptions::UsageErrorExit(3, withNull), 2);
+    const char* onlyNull[] = {"SupersonicHeadless", nullptr};
+    CHECK_EQ(LaunchOptions::UsageErrorExit(2, onlyNull), 1);
+    CHECK_EQ(LaunchOptions::UsageErrorExit(0, nullptr), 1);
+}
+
+static void testASupersonicAppRefusesAHeadlessRunWithASentenceThatSaysWhatToDo() {
+    CHECK_MSG(LaunchOptions::AppRefusal(LaunchOptions{}).empty(), "no flag, no refusal");
+    CHECK_MSG(LaunchOptions::AppRefusal(parse({"--hidden", "--frames", "5"})).empty(), "and --hidden is the app's own");
+    LaunchOptions headless;
+    headless.headless = true;
+    CHECK_MSG(LaunchOptions::AppRefusal(headless) ==
+                  "--headless needs a SimulationHost: this program constructs a SupersonicApp; SupersonicEngine and SupersonicHeadless "
+                  "route it, a game's main calls RunHeadless",
+              "the sentence a game whose main catches std::exception exits 1 with: " + LaunchOptions::AppRefusal(headless));
+    CHECK_MSG(LaunchOptions::AppRefusal(parseVector(headlessBase())) == LaunchOptions::AppRefusal(headless), "a parsed one is refused the same");
+}
+
+static void testTheVerdictOfAHeadlessRunIsAPureFunctionOfWhatItKnew() {
+    HeadlessFacts ran;
+    ran.framesGiven = true;
+    ran.framesAsked = 100;
+    ran.framesRun = 100;
+    ran.ticksReached = 100;
+    // A run that ran its frames is ok, replayed or not.
+    CHECK_MSG(HeadlessVerdict(ran) == HeadlessResult::Ok, "100 of 100 frames: ok");
+    HeadlessFacts replaying = ran;
+    replaying.replaying = true;
+    replaying.recordedTicks = 100;
+    CHECK_MSG(HeadlessVerdict(replaying) == HeadlessResult::Ok, "a replay that ran all its ticks: ok");
+
+    // diverged first, then stalled, then short
+    HeadlessFacts diverged = replaying;
+    diverged.diverged = true;
+    CHECK_MSG(HeadlessVerdict(diverged) == HeadlessResult::Diverged, "a divergence");
+    diverged.stalled = true;
+    diverged.quit = true;
+    CHECK_MSG(HeadlessVerdict(diverged) == HeadlessResult::Diverged, "is said first when the replay also stalled (as ReplayFailure says it)");
+    HeadlessFacts stalled = replaying;
+    stalled.stalled = true;
+    stalled.quit = true;      // the stall guard sets the quit latch, and that is not a QUIT of the game's
+    stalled.framesRun = 60;
+    stalled.ticksReached = 40;
+    CHECK_MSG(HeadlessVerdict(stalled) == HeadlessResult::Stalled, "a stalled replay, which also left by the quit latch, is stalled and not short");
+
+    // SHORT: ended by a quit that is not the stall guard, before the frames asked for ...
+    HeadlessFacts quitEarly = ran;
+    quitEarly.quit = true;
+    quitEarly.framesRun = 40;
+    quitEarly.ticksReached = 40;
+    CHECK_MSG(HeadlessVerdict(quitEarly) == HeadlessResult::Short, "a quit at frame 40 of 100 is short");
+    quitEarly.framesRun = 100;
+    quitEarly.ticksReached = 100;
+    CHECK_MSG(HeadlessVerdict(quitEarly) == HeadlessResult::Ok, "a quit in the last frame lost nothing");
+    // ... or, with no --frames, before the recording's last tick.
+    HeadlessFacts noFrames;
+    noFrames.replaying = true;
+    noFrames.recordedTicks = 180;
+    noFrames.quit = true;
+    noFrames.framesRun = 40;
+    noFrames.ticksReached = 40;
+    CHECK_MSG(HeadlessVerdict(noFrames) == HeadlessResult::Short, "a replay quit at tick 40 of 180 is short");
+    noFrames.ticksReached = 180;
+    noFrames.framesRun = 180;
+    CHECK_MSG(HeadlessVerdict(noFrames) == HeadlessResult::Ok, "and one that quit at its last tick is not");
+    noFrames.quit = false;
+    noFrames.ticksReached = 180;
+    CHECK_MSG(HeadlessVerdict(noFrames) == HeadlessResult::Ok, "a replay that ended by its own exhaustion is ok");
+
+    // A PREFIX by --frames is the windowed rule: every checkpoint inside it was compared, so it is a pass.
+    HeadlessFacts prefix = replaying;
+    prefix.recordedTicks = 180;
+    prefix.framesAsked = 100;
+    prefix.framesRun = 100;
+    prefix.ticksReached = 100;
+    CHECK_MSG(HeadlessVerdict(prefix) == HeadlessResult::Ok, "--frames 100 of a 180-tick replay is ok");
+    // Without a quit nothing cut a run short, whatever the counts say.
+    HeadlessFacts fewer = ran;
+    fewer.framesRun = 10;
+    CHECK_MSG(HeadlessVerdict(fewer) == HeadlessResult::Ok, "fewer frames with no quit is not short: nothing ended it");
+
+    // The names a script greps and the status it reads.
+    CHECK_MSG(std::string(HeadlessResultName(HeadlessResult::Ok)) == "ok", "ok");
+    CHECK_MSG(std::string(HeadlessResultName(HeadlessResult::Diverged)) == "diverged", "diverged");
+    CHECK_MSG(std::string(HeadlessResultName(HeadlessResult::Stalled)) == "stalled", "stalled");
+    CHECK_MSG(std::string(HeadlessResultName(HeadlessResult::Short)) == "short", "short");
+    CHECK_EQ(HeadlessExitCode(HeadlessResult::Ok), 0);
+    CHECK_EQ(HeadlessExitCode(HeadlessResult::Diverged), 1);
+    CHECK_EQ(HeadlessExitCode(HeadlessResult::Stalled), 1);
+    CHECK_EQ(HeadlessExitCode(HeadlessResult::Short), 1);
+
+    // LaunchOptions::ReplayFailure is NOT extended: a person closing a windowed replay still exits 0, as today.
+    CHECK_MSG(LaunchOptions::ReplayFailure(false, false).empty(), "the windowed rule has no `short`");
+}
+
+static void testAReplayCutShortByFramesSaysWhichTicksItDidNotRun() {
+    HeadlessFacts prefix;
+    prefix.replaying = true;
+    prefix.framesGiven = true;
+    prefix.framesAsked = 100;
+    prefix.framesRun = 100;
+    prefix.ticksReached = 100;
+    prefix.recordedTicks = 180;
+    const std::string note = HeadlessCutShortNote(prefix);
+    CHECK_MSG(note.find("[Headless]") == 0, "one line for the stderr, led by the tag: " + note);
+    CHECK_MSG(note.find("--frames 100") != std::string::npos && note.find("tick 100 of 180") != std::string::npos &&
+                  note.find("100 to 179") != std::string::npos,
+              "naming the flag, where it stopped and the ticks not run: " + note);
+    CHECK_MSG(note.find('\n') == std::string::npos, "and it is one line: " + note);
+
+    HeadlessFacts whole = prefix;
+    whole.ticksReached = 180;
+    CHECK_MSG(HeadlessCutShortNote(whole).empty(), "a replay that ran to its end has nothing to say");
+    HeadlessFacts notReplaying = prefix;
+    notReplaying.replaying = false;
+    CHECK_MSG(HeadlessCutShortNote(notReplaying).empty(), "and a run that replays nothing has none");
+    HeadlessFacts quit = prefix;
+    quit.quit = true;
+    CHECK_MSG(HeadlessCutShortNote(quit).empty(), "a quit is `short`'s to say, in the result line, and not a note");
+}
+
+static void testTheResultLineHasOneGrammarAScriptCanGrep() {
+    HeadlessSummary summary;
+    summary.scene = "assets/scenes/MainScene.scene";
+    summary.step = 1.0f / 60.0f;
+    summary.frames = 180;
+    summary.ticks = 180;
+    summary.hasRecorded = true;
+    summary.recorded = 180;
+    summary.hash = 0x146038be260a03e0ull;
+    summary.result = HeadlessResult::Ok;
+    CHECK_MSG(FormatHeadlessLine(summary) ==
+                  "[Headless] scene=assets/scenes/MainScene.scene step=0.0166666675 frames=180 ticks=180 recorded=180 "
+                  "hash=146038be260a03e0 result=ok",
+              "the line, field for field: " + FormatHeadlessLine(summary));
+
+    // The hash is sixteen lowercase hex digits, zero-padded, as the replay file writes a checkpoint and every pin in check.sh.
+    HeadlessSummary small = summary;
+    small.hash = 0x1ull;
+    small.hasRecorded = false;
+    small.result = HeadlessResult::Short;
+    small.step = 0.04f;
+    small.ticks = 12;
+    small.frames = 12;
+    CHECK_MSG(FormatHeadlessLine(small) ==
+                  "[Headless] scene=assets/scenes/MainScene.scene step=0.0399999991 frames=12 ticks=12 recorded=- "
+                  "hash=0000000000000001 result=short",
+              "a zero-padded hash, `-` for a run that holds no recording, and the step with the digits a float needs: " +
+                  FormatHeadlessLine(small));
+    HeadlessSummary big = summary;
+    big.hash = 0xdeadbeefcafef00dull;
+    big.result = HeadlessResult::Diverged;
+    CHECK_MSG(FormatHeadlessLine(big).find("hash=deadbeefcafef00d result=diverged") != std::string::npos, "lowercase");
+    // The step reads back as the float it was: the digits are enough for `--fixed-step <s>` to reproduce it.
+    CHECK_MSG(std::strtof("0.0166666675", nullptr) == 1.0f / 60.0f, "0.0166666675 is 1/60 as a float");
+}
+
 static void runTests() {
     testRecordAndReplayTakePaths();
     testRecordingAReplayIsRefused();
@@ -989,6 +1328,16 @@ static void runTests() {
     testACaptureRunOwesEveryFileItNamed();
     testARunThatWroteLessThanItOwedIsAFailure();
     testAReplayThatDivergedOrStalledIsAFailure();
+
+    testHeadlessIsOffUnlessAskedForAndImpliesAFixedStep();
+    testHeadlessNeedsFramesOrAReplayAndARecordingNeedsFrames();
+    testHeadlessRefusesEveryFlagThatAsksForAWindowADeviceOrACaptureInEitherOrder();
+    testUsageListsHeadlessAndSaysImportAssetsIsNotRefusedBesideIt();
+    testAFailedParseOfAHeadlessCommandLineExitsTwoAndAnyOtherOne();
+    testASupersonicAppRefusesAHeadlessRunWithASentenceThatSaysWhatToDo();
+    testTheVerdictOfAHeadlessRunIsAPureFunctionOfWhatItKnew();
+    testAReplayCutShortByFramesSaysWhichTicksItDidNotRun();
+    testTheResultLineHasOneGrammarAScriptCanGrep();
 }
 
 TEST_MAIN("test_launchoptions", 202)
