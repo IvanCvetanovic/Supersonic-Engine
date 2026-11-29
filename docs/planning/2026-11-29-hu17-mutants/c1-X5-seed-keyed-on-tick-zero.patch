@@ -1,0 +1,13 @@
+diff --git a/src/core/RecordingSession.cpp b/src/core/RecordingSession.cpp
+index 10f0816..4077e39 100644
+--- a/src/core/RecordingSession.cpp
++++ b/src/core/RecordingSession.cpp
+@@ -142,7 +142,7 @@ bool RecordingSession::Step(entt::registry& registry, uint64_t tick) {
+         // tick 0 in the same recording, and a seed taken again there would not be the run's. A claim made after the
+         // first tick is not recorded, and a game that reseeds mid-run does it from simulation state, which a
+         // replay reproduces.
+-        if (m_recording->ticks.empty()) m_recording->CaptureRunSeed(registry);
++        if (tick == 0) m_recording->CaptureRunSeed(registry);   // MUTANT X5
+ 
+         if (atCheckpoint) {
+             m_recording->checkpoints.push_back(

@@ -1,0 +1,13 @@
+diff --git a/src/core/RecordingSession.cpp b/src/core/RecordingSession.cpp
+index 10f0816..ecaad24 100644
+--- a/src/core/RecordingSession.cpp
++++ b/src/core/RecordingSession.cpp
+@@ -106,7 +106,7 @@ bool RecordingSession::Step(entt::registry& registry, uint64_t tick) {
+         if (atCheckpoint) {
+             if (const ReplayCheckpoint* expected = m_replay->CheckpointAt(tick)) {
+                 const uint64_t actual = StateHash::Compute(registry);
+-                if (actual != expected->hash && !m_replayDiverged) {
++                if (actual != expected->hash) {   // MUTANT M30: every divergence replaces the first
+                     // Only the FIRST. After a divergence every later checkpoint
+                     // disagrees as well, and the tick worth reporting is the one
+                     // where the two runs stopped being the same.

@@ -1,0 +1,13 @@
+diff --git a/src/core/RecordingSession.hpp b/src/core/RecordingSession.hpp
+index a70041d..01c1788 100644
+--- a/src/core/RecordingSession.hpp
++++ b/src/core/RecordingSession.hpp
+@@ -78,7 +78,7 @@ public:
+     bool Stalled() const { return m_replayStalled; }
+     void NoteStalled(uint64_t tick) {
+         m_replayStalled = true;
+-        m_replayStalledAtTick = tick;
++        (void)tick;   // MUTANT X2: the tick is dropped
+     }
+ 
+ private:

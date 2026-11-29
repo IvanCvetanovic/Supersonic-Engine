@@ -1,0 +1,13 @@
+diff --git a/src/core/SupersonicApp.cpp b/src/core/SupersonicApp.cpp
+index 0910ab7..323f8c6 100644
+--- a/src/core/SupersonicApp.cpp
++++ b/src/core/SupersonicApp.cpp
+@@ -719,7 +719,7 @@ SupersonicApp::SupersonicApp(const LaunchOptions& options, const GameManifest* m
+     }
+ 
+     // False only for a replay file that did not load, which the session has logged and which leaves the run a plain one.
+-    m_recordingSession.SetUp(m_registry, {m_options.replayPath, m_options.recordPath}, startupScene);
++    m_recordingSession.SetUp(m_registry, {m_options.recordPath, m_options.replayPath}, startupScene);   // MUTANT X7
+ }
+ 
+ void SupersonicApp::applyPendingSceneLoad() {

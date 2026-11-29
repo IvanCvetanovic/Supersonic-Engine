@@ -1,0 +1,13 @@
+diff --git a/src/core/RecordingSession.cpp b/src/core/RecordingSession.cpp
+index 10f0816..ee66019 100644
+--- a/src/core/RecordingSession.cpp
++++ b/src/core/RecordingSession.cpp
+@@ -206,7 +206,7 @@ bool RecordingSession::Finish(entt::registry& registry, const std::string& recor
+         // tools/verify-replay corrupts the LAST checkpoint rather than the
+         // first. The roadmap's own Done-when is "reproduces its final StateHash
+         // byte for byte", and that was the one comparison not being made.
+-        if (!m_replayDiverged) {
++        if (false && !m_replayDiverged) {   // MUTANT X1: Finish never compares the final checkpoint
+             const auto* clock = registry.ctx().find<SimulationClock>();
+             const uint64_t finalTick = clock ? clock->tick : 0;
+             if (const ReplayCheckpoint* expected = m_replay->CheckpointAt(finalTick)) {

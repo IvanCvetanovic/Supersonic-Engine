@@ -1,0 +1,13 @@
+diff --git a/src/core/SupersonicApp.cpp b/src/core/SupersonicApp.cpp
+index 0910ab7..4980f41 100644
+--- a/src/core/SupersonicApp.cpp
++++ b/src/core/SupersonicApp.cpp
+@@ -2587,7 +2587,7 @@ void SupersonicApp::writeUiScreenshot(const std::string& path) {
+ 
+ bool SupersonicApp::ReplayDiverged() const { return m_recordingSession.Diverged(); }
+ 
+-bool SupersonicApp::ReplayStalled() const { return m_recordingSession.Stalled(); }
++bool SupersonicApp::ReplayStalled() const { return m_recordingSession.Diverged(); }   // MUTANT X3
+ 
+ long long SupersonicApp::CapturesWritten() const { return m_capturesWritten; }
+ 

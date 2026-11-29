@@ -1,0 +1,13 @@
+diff --git a/src/core/SupersonicApp.cpp b/src/core/SupersonicApp.cpp
+index 0910ab7..579a3e8 100644
+--- a/src/core/SupersonicApp.cpp
++++ b/src/core/SupersonicApp.cpp
+@@ -2471,7 +2471,7 @@ void SupersonicApp::Run() {
+         m_limiter.EndOfFrame();
+     }
+ 
+-    m_recordingSession.Finish(m_registry, m_options.recordPath, std::cout);
++    m_recordingSession.Finish(m_registry, m_options.recordPath, std::cerr);   // MUTANT X4
+ 
+     // Whatever else wrote the window's cursor mode during the run (InputPolling::ApplyCursorMode puts it back and counts it). Silent
+     // on a run where nothing did, which is every run once the engine owns the pointer's shape.

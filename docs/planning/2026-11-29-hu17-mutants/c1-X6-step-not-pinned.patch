@@ -1,0 +1,13 @@
+diff --git a/src/core/RecordingSession.cpp b/src/core/RecordingSession.cpp
+index 10f0816..0b82527 100644
+--- a/src/core/RecordingSession.cpp
++++ b/src/core/RecordingSession.cpp
+@@ -52,7 +52,7 @@ bool RecordingSession::SetUp(entt::registry& registry, const Paths& paths, const
+         auto& clock = registry.ctx().contains<SimulationClock>()
+                           ? registry.ctx().get<SimulationClock>()
+                           : registry.ctx().emplace<SimulationClock>();
+-        clock.fixedDelta = loaded->fixedDelta;
++        (void)clock;   // MUTANT X6: the file's step is not pinned
+ 
+         // THE RUN SEED comes from the file, when the recorded run claimed one, and is PINNED here: before any
+         // layer attaches (a layer is pushed after this constructor returns), so the game's own ClaimRunSeed in
