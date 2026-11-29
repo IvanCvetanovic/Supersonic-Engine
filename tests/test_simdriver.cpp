@@ -31,18 +31,24 @@
 //   3. The fixtures' own claims (tests/smoke/driver_parented.scene, driver_hull.scene): the corpus is only as good as the
 //      worlds in it.
 //   4. SOURCE-TEXT cases that pin the expressions Run hands the phases and the order of its phase calls, as the text spells them
-//      at the commit under test (the old text until a stage moves a statement, then the text it moved them to). They check
+//      at the commit under test (the old text until a stage moves a statement, then the text it moved them to: the tick's own
+//      twenty-six steps are read in SimulationDriver.cpp since C3). They check
 //      spelling and order, not meaning, and are edited by every commit that moves a statement (precedent:
 //      tests/test_debugdraw.cpp's feeds-the-held-list case). They are the named catchers of the mutants no corpus line reaches.
 //   5. From C2 on, the driver-side cases of the pieces the app now calls: ComputeFrameDelta (core/FrameTiming.hpp), the frame's
-//      delta arithmetic as a pure function, held bit for bit to LegacyFrameDelta over 10,000 generated frames. (The tick, from
-//      C3, is held to LegacyFrame the same way.)
+//      delta arithmetic as a pure function, held bit for bit to LegacyFrameDelta over 10,000 generated frames; and, from C3, the
+//      tick itself: SimulationDriver::Simulate (core/SimulationDriver.hpp) is held to LegacyFrame world by world (everything
+//      observable compared, the recording byte for byte), reproduces the six pins the real app recorded, and has one case for each
+//      thing only a driver can show (the section "THE DRIVER (C3)" below says which). Until C4 lifts the rest of the frame into the
+//      driver, the frame around its call is written out in the suite (driverFrame): Run's text, statement for statement, and the
+//      corpus and the source-text cases are what hold Run's own.
 //
 // Read from the repository root: the scenes and src/core/SupersonicApp.cpp resolve against it.
 
 #include "TestHarness.hpp"
 
 #include "trace/Extras.hpp"
+#include "trace/TraceLayer.hpp"
 
 #include "core/Application.hpp"
 #include "core/Components.hpp"
@@ -58,10 +64,15 @@
 #include "core/LayerStack.hpp"
 #include "core/PhysicsSettings.hpp"
 #include "core/PhysicsSystem.hpp"
+#include "core/Log.hpp"
 #include "core/PlayMode.hpp"
+#include "core/RecordingSession.hpp"
 #include "core/SceneManager.hpp"
 #include "core/SceneSerializer.hpp"
 #include "core/ScriptEngine.hpp"
+#include "core/ScriptPluginApi.h"
+#include "core/ScriptRegistry.hpp"
+#include "core/SimulationDriver.hpp"
 #include "core/SimulationClock.hpp"
 #include "core/SpriteAnimationSystem.hpp"
 #include "core/StateHash.hpp"
@@ -73,15 +84,19 @@
 #include "core/ViewportInfo.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include <fstream>
 #include <functional>
 #include <iterator>
 #include <limits>
 #include <memory>
+#include <new>
 #include <sstream>
 #include <string>
 #include <tuple>
@@ -1256,6 +1271,1770 @@ void testFrameTimingAnswersTheCornersTheOldArithmeticDid() {
     }
 }
 
+// =============================================================================================================================
+// THE DRIVER (C3): SimulationDriver::Simulate held to the frozen transcription, and the cases of what only a driver can show
+//
+// From C3 the tick is `SimulationDriver::Simulate` (core/SimulationDriver.hpp), the old block moved out of SupersonicApp::Run. The
+// rest of the frame (the input discard, SyncScene, Apply, the layers' OnUpdate, both transform passes, the scene load and the
+// click discard) is still Run's until C4 lifts it into the driver as phases, so a suite that wants to run a whole frame writes
+// that remainder out itself: `driverFrame` below is Run's text around the call, statement for statement, and C4 replaces it with
+// the driver's own RunFrame. It is a copy of Run's text and says so; what holds Run's REAL wiring is the corpus (the traces of
+// the unmodified app) and the source-text cases, which read Run.
+//
+// What the cases below hold:
+//   - THE DRIVER EQUALS THE FROZEN LegacyFrame, world by world: the same registry, the same layers, the same input, once
+//     through the transcription and once through the driver, and every observable compared: the trace layer's T and F lines (the
+//     hash, the tick length handed to a layer, the world-matrix cache the tick's physics read, the tracker's events, the events
+//     delivered, the dial, alpha, the dropped seconds, the held ticks, the drawn pose), a clock probe's own columns, the owners'
+//     state after every frame (the frame's contacts, the debug view's held list, the pacer's alpha, accumulator, dropped and
+//     stalled counts, the paused flag, the input latches, the quit latch), the recording the run wrote byte for byte, and the
+//     verdicts a replay reached. A disagreement is a finding about the driver or about the transcription, read against the OLD
+//     text of Run; it is never an edit of the oracle.
+//   - the driver alone reproduces what the REAL app recorded (the corpus pins K1, K9, K10, K11a, K11b, K12);
+//   - what a driver is for, one case each: the tick's steps in the app's order, the latches that hand an edge to one tick, a
+//     scene replaced before the first tick, the tracker seeing one tick's contacts however the frame ran, a replay that runs out
+//     abandoning the tick, a scene load ending the frame's ticks, the tick length read once a frame, the stale parent matrix
+//     (H1), the not-paused default, the stall guard, the sinks fed every tick, and nothing read before it is written.
+// =============================================================================================================================
+
+namespace fs = std::filesystem;
+
+fs::path scratchDirectory() {
+    const fs::path directory = fs::temp_directory_path() / "supersonic_simdriver_test";
+    std::error_code ec;
+    fs::create_directories(directory, ec);
+    return directory;
+}
+
+std::string readTextFile(const fs::path& path) { return readFile(path.string()); }
+
+// The clock's tick, or 0 for a world with no clock yet (the driver creates it on its first frame, so a driver that did nothing leaves
+// none, and a case must FAIL on that rather than dereference it).
+uint64_t clockTick(const entt::registry& registry) {
+    const auto* clock = registry.ctx().find<SimulationClock>();
+    return clock != nullptr ? clock->tick : 0;
+}
+
+
+// The devices at rest, with nothing bound and nothing latched. Every run begins and ends here: the input snapshot, the latches and
+// the quit latch are the process's, and a case that leaves one set starts the next one in a different world.
+void restInput() {
+    Input::ClearBindings();
+    Input::SetCursorMode(CursorMode::Normal);
+    Input::SuppressCursorCapture(false);
+    Input::SetWindowFocused(true);
+    Input::Update(RawInputState{});
+    Input::Update(RawInputState{});
+    Input::BeginTickInput();
+    Input::DiscardPendingTickInput();
+    Application::ClearQuitRequest();
+}
+
+// A live key and the pointer, as one polled frame hands them to Input::Update.
+void pressAndMove(bool pressed, float mouseX) {
+    RawInputState state{};
+    state.keys[Key::Space] = pressed;
+    state.mousePosition = glm::vec2(mouseX, 40.0f);
+    Input::Update(state);
+}
+
+// What SupersonicApp owns for the driver to borrow, in the app's order, and the driver LAST (so it is destroyed first). The
+// recording session and the driver sit in storage the world owns, so that a case can fill that storage with a pattern before they
+// are constructed (nothing may be read before it is written).
+struct DriverWorld {
+    entt::registry registry;
+    LayerStack layers;
+    TickPacer pacer;
+    ContactTracker contactTracker;
+    SceneManager sceneManager;
+    PlayMode playMode;
+    int perfTicks{0};
+    bool shouldSimulate{true};
+    bool editing{false};
+    int sceneLoadedHookCalls{0};
+    SerializationResult lastHookResult{};
+    std::string error;
+
+    alignas(RecordingSession) unsigned char sessionStorage[sizeof(RecordingSession)];
+    RecordingSession* session{nullptr};
+    alignas(SimulationDriver) unsigned char driverStorage[sizeof(SimulationDriver)];
+    SimulationDriver* driver{nullptr};
+
+    explicit DriverWorld(int fill = -1) {
+        if (fill >= 0) {
+            std::memset(sessionStorage, fill, sizeof(sessionStorage));
+            std::memset(driverStorage, fill, sizeof(driverStorage));
+        }
+        // DEFAULT-initialised, not value-initialised: `new (p) T()` of a type with no user-provided constructor would zero the
+        // storage first and hide a member that has no initialiser of its own.
+        session = new (sessionStorage) RecordingSession;
+        driver = new (driverStorage) SimulationDriver(
+            SimulationDriver::Parts{registry, layers, pacer, contactTracker, sceneManager, *session});
+    }
+    ~DriverWorld() {
+        driver->~SimulationDriver();
+        session->~RecordingSession();
+    }
+    DriverWorld(const DriverWorld&) = delete;
+    DriverWorld& operator=(const DriverWorld&) = delete;
+};
+
+// A packaged game's start, as Scenario::start does it for the transcription: the registry's ids, the two context pointers the
+// layers read, the scene, Play, and then the recording session (SetUp is the last thing the app's constructor does).
+bool startDriverWorld(DriverWorld& w, const std::string& scene, const RecordingSession::Paths& paths) {
+    ScriptEngine::RegisterBuiltInScripts();
+    EntityIds::Attach(w.registry);
+    w.registry.ctx().insert_or_assign<ContactTracker*>(&w.contactTracker);
+    w.registry.ctx().insert_or_assign<SceneManager*>(&w.sceneManager);
+    const SerializationResult loaded = SceneSerializer::Deserialize(w.registry, scene);
+    if (!loaded.ok) {
+        w.error = loaded.message;
+        return false;
+    }
+    w.sceneManager.AdoptLoaded(scene);
+    const SerializationResult started = w.playMode.Play(w.registry);
+    if (!started.ok) {
+        w.error = started.message;
+        return false;
+    }
+    if (!w.session->SetUp(w.registry, paths, scene)) {
+        w.error = "the replay file did not load";
+        return false;
+    }
+    return true;
+}
+
+// Run's first three statements of a frame that have to do with the tick (the input discard, SyncScene, and the paused flag's
+// clear), spelled as Run spells them until C4 lifts them into the driver as PreSimulate.
+void preSimulate(DriverWorld& w, bool stepping) {
+    TimeControl& timeControl = TimeControl::Get(w.registry);
+    if (!(w.shouldSimulate || stepping) || TimeTravelDebugger::IsRewinding() || timeControl.DiscardsQueuedInput()) {
+        Input::DiscardPendingTickInput();
+    }
+    w.layers.SyncScene(w.registry);
+    w.driver->ClearFramePaused();
+}
+
+// SupersonicApp::applyPendingSceneLoad, minus its log lines (the editor layer's hook is counted).
+void applyPendingSceneLoad(DriverWorld& w) {
+    if (!w.sceneManager.HasPending()) return;
+
+    SerializationResult result{};
+    if (!w.sceneManager.ApplyPending(w.registry, result)) return;
+
+    if (result.ok) {
+        w.contactTracker.Clear();
+        w.driver->ClearDebugContacts();
+    }
+
+    ++w.sceneLoadedHookCalls;
+    w.lastHookResult = result;
+
+    w.pacer.Reset();
+}
+
+// Run's frame around the driver's call, in Run's order, as the text of Run at the commit under test spells it. The calls the
+// driver does not make (C4 moves them) are the ones outside the driver's own.
+void driverFrame(DriverWorld& w, const legacy::FrameIn& in) {
+    entt::registry& registry = w.registry;
+    TimeControl& timeControl = TimeControl::Get(registry);
+
+    preSimulate(w, in.stepping);
+
+    if (w.shouldSimulate || in.stepping) {
+    if (!TimeTravelDebugger::IsRewinding()) {
+        w.driver->Simulate({in.deltaTime, in.clampedAway, in.stepping, in.nobodyWatching});
+        w.perfTicks = w.pacer.Ticks();
+        InterpolationSystem::Apply(registry, w.pacer.Alpha());
+        w.layers.Update(registry, in.deltaTime);
+    }
+    }
+
+    TransformSystem::UpdateWorldTransforms(registry);
+
+    applyPendingSceneLoad(w);
+
+    if (w.editing) {
+        w.contactTracker.Clear();
+        w.driver->ClearContactViews();
+    }
+
+    if (!w.shouldSimulate || w.driver->FramePaused() || timeControl.DiscardsQueuedInput()) {
+        UIInput::DiscardPendingClicks(registry);
+    }
+
+    registry.ctx().insert_or_assign<ContactTracker*>(&w.contactTracker);
+
+    TransformSystem::UpdateWorldTransforms(registry);
+}
+
+// ---- one run, observed the same way through either program -----------------------------------------------------------------
+
+struct Ran {
+    bool started{false};
+    std::string trace;                  // the layers' own lines: H, S, T, F (the frozen TraceLayer) and K (a clock probe)
+    std::vector<std::string> frames;    // what each frame left in the owners
+    std::string end;                    // the verdicts and the final state
+    std::string file;                   // the recording the run wrote, byte for byte, when it recorded
+};
+
+// The one question the owners' state is asked after every frame: both programs answer it the same way.
+std::string contactsText(entt::registry& registry, const std::vector<PhysicsSystem::Contact>& list) {
+    Trace::Digest digest;
+    for (const PhysicsSystem::Contact& contact : list) {
+        digest.U64(registry.valid(contact.a) ? Trace::IdentityOf(registry, contact.a) : 0);
+        digest.U64(registry.valid(contact.b) ? Trace::IdentityOf(registry, contact.b) : 0);
+        for (int axis = 0; axis < 3; ++axis) digest.Float(contact.normal[axis]);
+        digest.Float(contact.penetration);
+        digest.U32(contact.isTrigger ? 1u : 0u);
+    }
+    return std::to_string(list.size()) + "/" + Trace::Hex16(digest.Value());
+}
+
+std::string inputText() {
+    const glm::vec2 delta = Input::TickMouseDelta();
+    return std::string(Input::TickWasPressed("Fire") ? "1" : "0") + (Input::TickWasReleased("Fire") ? "1" : "0") + ":" +
+           Trace::Hex8(Trace::FloatBits(delta.x)) + ":" + Trace::Hex8(Trace::FloatBits(delta.y)) + ":" +
+           Trace::Hex8(Trace::FloatBits(Input::TickScroll())) + ":" + (Input::ReplayingTick() ? "1" : "0");
+}
+
+std::string describeFrame(int frame, entt::registry& registry, const TickPacer& pacer, int perfTicks, bool framePaused,
+                          const std::vector<PhysicsSystem::Contact>& frameContacts,
+                          const std::vector<PhysicsSystem::Contact>& held) {
+    const auto* clock = registry.ctx().find<SimulationClock>();
+    std::string text = "frame " + std::to_string(frame);
+    if (clock != nullptr) {
+        text += " clock tick=" + std::to_string(clock->tick) + " held=" + std::to_string(clock->heldTicks) +
+                " dropped=" + Trace::Hex16(Trace::DoubleBits(clock->droppedSeconds)) +
+                " alpha=" + Trace::Hex8(Trace::FloatBits(clock->alpha)) +
+                " fixed=" + Trace::Hex8(Trace::FloatBits(clock->fixedDelta));
+    }
+    text += " | pacer ticks=" + std::to_string(pacer.Ticks()) + " alpha=" + Trace::Hex8(Trace::FloatBits(pacer.Alpha())) +
+            " dropped=" + Trace::Hex16(Trace::DoubleBits(pacer.Dropped())) +
+            " clampDropped=" + Trace::Hex16(Trace::DoubleBits(pacer.ClampDropped())) +
+            " owed=" + Trace::Hex8(Trace::FloatBits(pacer.Accumulator())) + " stalledFrames=" + std::to_string(pacer.StalledFrames()) +
+            " budgetCut=" + (pacer.BudgetCut() ? "1" : "0") + " paused=" + (framePaused ? "1" : "0") +
+            " | perfTicks=" + std::to_string(perfTicks) + " | frameContacts " + contactsText(registry, frameContacts) +
+            " | held " + contactsText(registry, held) + " | tracker " + Trace::Contacts(registry) + " | input " + inputText() +
+            " | quit " + (Application::QuitRequested() ? "1" : "0");
+    Application::ClearQuitRequest();
+    return text;
+}
+
+std::string endText(entt::registry& registry, bool diverged, uint64_t divergedAt, bool stalled, uint64_t stalledAt, int hookCalls) {
+    const auto* clock = registry.ctx().find<SimulationClock>();
+    return "diverged=" + std::string(diverged ? "1" : "0") + "@" + std::to_string(divergedAt) + " stalled=" + (stalled ? "1" : "0") + "@" +
+           std::to_string(stalledAt) + " hook=" + std::to_string(hookCalls) + " tick=" + std::to_string(clock != nullptr ? clock->tick : 0) +
+           " hash=" + Trace::Hex16(StateHash::Compute(registry));
+}
+
+struct Rig {
+    virtual ~Rig() = default;
+    virtual entt::registry& registry() = 0;
+    virtual void push(std::unique_ptr<EngineLayer> layer) = 0;
+    virtual bool start(const std::string& scene, const std::string& recordPath, const std::string& replayPath, std::string& error) = 0;
+    virtual void setShouldSimulate(bool on) = 0;
+    virtual void setEditing(bool on) = 0;
+    virtual void frame(const legacy::FrameIn& in) = 0;
+    virtual std::string frameState(int frame) = 0;
+    virtual void finish(const std::string& recordPath, Ran& ran) = 0;
+};
+
+// THE ORACLE: the frozen transcription, over the rig of C0's own checks.
+struct LegacyRig final : Rig {
+    Scenario s;
+    bool framePaused{false};
+
+    entt::registry& registry() override { return s.world.registry; }
+    void push(std::unique_ptr<EngineLayer> layer) override { s.push(std::move(layer)); }
+    bool start(const std::string& scene, const std::string& recordPath, const std::string& replayPath, std::string& error) override {
+        if (!s.start(scene, !recordPath.empty())) {
+            error = s.error;
+            return false;
+        }
+        if (!replayPath.empty()) {
+            InputRecording loaded = InputRecording::Load(replayPath);
+            if (!loaded.ok) {
+                error = loaded.error;
+                return false;
+            }
+            s.world.m_replay = std::make_unique<InputRecording>(std::move(loaded));
+        }
+        return true;
+    }
+    void setShouldSimulate(bool on) override { s.world.shouldSimulate = on; }
+    void setEditing(bool on) override { s.world.editing = on; }
+    void frame(const legacy::FrameIn& in) override {
+        // The transcription keeps its paused flag in a local; whether its block ran is the gate's own answer.
+        const bool blockRan = (s.world.shouldSimulate || in.stepping) && !TimeTravelDebugger::IsRewinding();
+        legacy::LegacyFrame(s.world, in);
+        framePaused = blockRan ? s.world.m_pacer.FramePaused() : false;
+    }
+    std::string frameState(int frame) override {
+        return describeFrame(frame, s.world.registry, s.world.m_pacer, s.world.m_perfTicks, framePaused, s.world.m_frameContacts,
+                             s.world.m_debugContacts.Held());
+    }
+    void finish(const std::string&, Ran& ran) override {
+        legacy::finishRecording(s.world);
+        if (s.world.m_recording) ran.file = InputRecording::Write(*s.world.m_recording);
+        ran.end = endText(s.world.registry, s.world.m_replayDiverged, s.world.m_replayDivergedAtTick, s.world.m_replayStalled,
+                          s.world.m_replayStalledAtTick, s.world.sceneLoadedHookCalls);
+    }
+};
+
+// THE DRIVER, in the frame Run has around it.
+struct DriverRig final : Rig {
+    DriverWorld w;
+
+    entt::registry& registry() override { return w.registry; }
+    void push(std::unique_ptr<EngineLayer> layer) override { w.layers.Push(std::move(layer), w.registry); }
+    bool start(const std::string& scene, const std::string& recordPath, const std::string& replayPath, std::string& error) override {
+        if (!startDriverWorld(w, scene, {replayPath, recordPath})) {
+            error = w.error;
+            return false;
+        }
+        return true;
+    }
+    void setShouldSimulate(bool on) override { w.shouldSimulate = on; }
+    void setEditing(bool on) override { w.editing = on; }
+    void frame(const legacy::FrameIn& in) override { driverFrame(w, in); }
+    std::string frameState(int frame) override {
+        return describeFrame(frame, w.registry, w.pacer, w.perfTicks, w.driver->FramePaused(), w.driver->FrameContacts(),
+                             w.driver->DebugContacts().Held());
+    }
+    void finish(const std::string& recordPath, Ran& ran) override {
+        std::ostringstream said;
+        w.session->Finish(w.registry, recordPath, said);
+        if (w.session->Recording()) ran.file = readTextFile(recordPath);
+        // The tick a stall stopped at is in the verdict line, which is where the session says it.
+        uint64_t stalledAt = 0;
+        const std::string text = said.str();
+        const std::string marker = "Replay stalled at tick ";
+        if (const size_t at = text.find(marker); at != std::string::npos) stalledAt = std::strtoull(text.c_str() + at + marker.size(), nullptr, 10);
+        ran.end = endText(w.registry, w.session->Diverged(), w.session->DivergedAtTick(), w.session->Stalled(), stalledAt,
+                          w.sceneLoadedHookCalls);
+    }
+};
+
+// A layer that writes the clock's own fields and the dial's published ones after every tick's physics, into the same stream the
+// trace layer writes (its columns are the trace's; these are the ones the trace does not carry).
+struct ClockProbe final : EngineLayer {
+    std::ostream* out;
+    explicit ClockProbe(std::ostream* stream) : out(stream) {}
+    const char* Name() const override { return "ClockProbe"; }
+    void OnFixedUpdate(entt::registry& registry, float fixedDelta) override {
+        const auto* clock = registry.ctx().find<SimulationClock>();
+        const TimeControl* dial = TimeControl::Find(registry);
+        if (clock == nullptr || dial == nullptr) return;
+        *out << "K " << clock->tick << " " << clock->heldTicks << " " << Trace::Hex16(Trace::DoubleBits(clock->droppedSeconds)) << " "
+             << Trace::Hex8(Trace::FloatBits(clock->alpha)) << " " << Trace::Hex8(Trace::FloatBits(fixedDelta)) << " "
+             << Trace::Hex8(Trace::FloatBits(clock->fixedDelta)) << " " << Trace::Hex8(Trace::FloatBits(dial->unscaledDelta)) << " "
+             << Trace::Hex8(Trace::FloatBits(dial->effectiveScale)) << " " << Trace::Hex16(Trace::DoubleBits(dial->unscaledSeconds)) << " "
+             << dial->refusedRequests << " " << dial->holdTicksRemaining << " " << Trace::Hex8(Trace::FloatBits(dial->hitStopRemaining))
+             << '\n';
+    }
+};
+
+// A layer that asks the dial for things from inside a tick, at the tick the clock then reads (the clock is already advanced when
+// a layer runs, so tick 1 is the first tick of the run).
+struct AskFromTick final : EngineLayer {
+    std::vector<std::pair<uint64_t, std::function<void(TimeControl&)>>> asks;
+    const char* Name() const override { return "AskFromTick"; }
+    void OnFixedUpdate(entt::registry& registry, float) override {
+        const auto* clock = registry.ctx().find<SimulationClock>();
+        if (clock == nullptr) return;
+        for (auto& [tick, ask] : asks) {
+            if (tick == clock->tick) ask(TimeControl::Get(registry));
+        }
+    }
+};
+
+// A layer that pauses the game from OnUpdate once the clock reaches a tick: per-frame code, which the dial accepts.
+struct PauseFromUpdate final : EngineLayer {
+    uint64_t at;
+    explicit PauseFromUpdate(uint64_t tick) : at(tick) {}
+    const char* Name() const override { return "PauseFromUpdateLayer"; }
+    void OnUpdate(entt::registry& registry, float) override {
+        const auto* clock = registry.ctx().find<SimulationClock>();
+        if (clock != nullptr && clock->tick >= at) TimeControl::Get(registry).SetPaused(true);
+    }
+};
+
+using LayerMaker = std::function<std::vector<std::unique_ptr<EngineLayer>>()>;
+
+// One world to run through both programs. `layers` is called once per program, so each gets its own instances.
+struct Plan {
+    std::string name;
+    std::string scene{kMainScene};
+    float step{1.0f / 60.0f};
+    int frames{120};
+    bool record{false};
+    std::string replay;                  // the file a run replays
+    bool nobodyWatching{false};
+    size_t minTicks{1};                  // the oracle must have run at least this many ticks, or the world is blind
+    LayerMaker layers;
+    std::function<void(Rig&, int, legacy::FrameIn&)> beforeFrame;
+};
+
+Plan makePlan(const char* name, const char* scene, float step, int frames) {
+    Plan plan;
+    plan.name = name;
+    plan.scene = scene;
+    plan.step = step;
+    plan.frames = frames;
+    return plan;
+}
+
+LayerMaker interpolated(const char* target) {
+    return [target]() {
+        std::vector<std::unique_ptr<EngineLayer>> layers;
+        layers.push_back(std::make_unique<Trace::InterpolateExtra>(target));
+        return layers;
+    };
+}
+
+Ran runPlan(Rig& rig, const Plan& plan, const std::string& tag) {
+    Ran ran;
+    restInput();
+    std::ostringstream trace;
+    const fs::path recordPath = plan.record ? scratchDirectory() / ("run_" + tag + ".replay") : fs::path{};
+    std::error_code ec;
+    if (plan.record) fs::remove(recordPath, ec);
+    std::string error;
+    if (!rig.start(plan.scene, recordPath.string(), plan.replay, error)) {
+        CHECK_MSG(false, plan.name + ": the " + tag + " starts from " + plan.scene + ": " + error);
+        restInput();
+        return ran;
+    }
+    ran.started = true;
+    if (plan.layers) {
+        for (auto& layer : plan.layers()) rig.push(std::move(layer));
+    }
+    rig.push(std::make_unique<ClockProbe>(&trace));
+    rig.push(std::make_unique<Trace::TraceLayer>(&trace));
+    for (int i = 0; i < plan.frames; ++i) {
+        legacy::FrameIn in;
+        in.deltaTime = plan.step;
+        in.nobodyWatching = plan.nobodyWatching;
+        if (plan.beforeFrame) plan.beforeFrame(rig, i, in);
+        rig.frame(in);
+        ran.frames.push_back(rig.frameState(i));
+    }
+    rig.finish(recordPath.string(), ran);
+    ran.trace = trace.str();
+    restInput();
+    return ran;
+}
+
+size_t countLines(const std::string& text, const std::string& prefix) {
+    size_t count = 0;
+    std::istringstream lines(text);
+    std::string line;
+    while (std::getline(lines, line)) count += line.rfind(prefix, 0) == 0 ? 1 : 0;
+    return count;
+}
+
+std::string clipped(const std::string& text) { return text.size() > 260 ? text.substr(0, 260) + "..." : text; }
+
+// The first line at which two texts differ, with both, for a message that names it.
+std::string firstDifference(const std::string& oracle, const std::string& driver) {
+    std::istringstream a(oracle);
+    std::istringstream b(driver);
+    std::string left;
+    std::string right;
+    for (size_t line = 1;; ++line) {
+        const bool haveLeft = static_cast<bool>(std::getline(a, left));
+        const bool haveRight = static_cast<bool>(std::getline(b, right));
+        if (!haveLeft && !haveRight) return "(no differing line)";
+        if (!haveLeft) left = "(the oracle has no line " + std::to_string(line) + ")";
+        if (!haveRight) right = "(the driver has no line " + std::to_string(line) + ")";
+        if (left != right) return "line " + std::to_string(line) + "\n    oracle: " + clipped(left) + "\n    driver: " + clipped(right);
+    }
+}
+
+std::string firstDifference(const std::vector<std::string>& oracle, const std::vector<std::string>& driver) {
+    for (size_t i = 0; i < std::max(oracle.size(), driver.size()); ++i) {
+        const std::string left = i < oracle.size() ? oracle[i] : "(none)";
+        const std::string right = i < driver.size() ? driver[i] : "(none)";
+        if (left != right) return "frame " + std::to_string(i) + "\n    oracle: " + clipped(left) + "\n    driver: " + clipped(right);
+    }
+    return "(no differing frame)";
+}
+
+// How many worlds were put through both programs, so that a world dropped from a case (a plan removed in an edit, a loop that no
+// longer runs) fails the count below instead of passing by running less.
+size_t g_worldsCompared = 0;
+
+// THE COMPARISON: one world through the transcription and through the driver.
+void expectSameRun(const Plan& plan) {
+    ++g_worldsCompared;
+    LegacyRig oracle;
+    DriverRig driver;
+    const Ran a = runPlan(oracle, plan, "oracle");
+    const Ran b = runPlan(driver, plan, "driver");
+    if (!a.started || !b.started) return;
+    const size_t ticks = countLines(a.trace, "T ");
+    CHECK_MSG(ticks >= plan.minTicks, plan.name + ": the world is blind: the oracle ran " + std::to_string(ticks) + " tick(s), and at least " +
+                                         std::to_string(plan.minTicks) + " are what it is for");
+    CHECK_MSG(a.trace == b.trace, plan.name + ": the trace (H, S, T, F and K lines) is the oracle's, first difference at " + firstDifference(a.trace, b.trace));
+    CHECK_MSG(a.frames == b.frames, plan.name + ": what every frame left in the owners is the oracle's, first difference at " + firstDifference(a.frames, b.frames));
+    CHECK_MSG(a.end == b.end, plan.name + ": the run's end is the oracle's\n    oracle: " + a.end + "\n    driver: " + b.end);
+    CHECK_MSG(a.file == b.file, plan.name + ": the recording the run wrote is the oracle's, byte for byte, first difference at " + firstDifference(a.file, b.file));
+}
+
+// The checkpoints of a recording as the pins spell them.
+std::string checkpointsOf(const std::string& recordingText) {
+    const InputRecording recording = InputRecording::Parse(recordingText, "a run");
+    std::string text;
+    for (const ReplayCheckpoint& point : recording.checkpoints) {
+        if (!text.empty()) text += ",";
+        text += std::to_string(point.tick) + ":" + Trace::Hex16(point.hash);
+    }
+    return text;
+}
+
+// A recording made through the oracle (the transcription), written to the scratch folder with the checkpoints at `corrupt`
+// rewritten, for a replay of either program to read. Empty when the recording could not be made.
+std::string recordedByTheOracle(const char* tag, const char* scene, float step, int frames, const LayerMaker& layers,
+                                const std::vector<uint64_t>& corrupt = {}) {
+    Plan plan = makePlan(tag, scene, step, frames);
+    plan.record = true;
+    plan.layers = layers;
+    LegacyRig oracle;
+    const Ran ran = runPlan(oracle, plan, std::string("rec_") + tag);
+    if (!ran.started) return {};
+    InputRecording recording = InputRecording::Parse(ran.file, tag);
+    CHECK_MSG(recording.ok, std::string("the oracle's recording of ") + tag + " parses: " + recording.error);
+    for (const uint64_t tick : corrupt) corruptCheckpoint(recording, tick);
+    const fs::path path = scratchDirectory() / (std::string("in_") + tag + ".replay");
+    std::string error;
+    CHECK_MSG(InputRecording::Save(recording, path.string(), error), std::string("the recording is written: ") + error);
+    return path.string();
+}
+
+// ---- the driver equals the frozen transcription, world by world ---------------------------------------------------------------
+
+// A world at the three cadences the card names: one tick a frame, one and a half, and two.
+void atEveryCadence(const char* name, const char* scene, int frames, const std::function<void(Plan&)>& adjust = {}) {
+    struct Cadence { const char* label; float step; };
+    for (const Cadence cadence : {Cadence{"1 tick a frame", 1.0f / 60.0f}, Cadence{"1.5 ticks a frame", 0.025f}, Cadence{"2 ticks a frame", 1.0f / 30.0f}}) {
+        Plan plan = makePlan((std::string(name) + ", " + cadence.label).c_str(), scene, cadence.step, frames);
+        if (adjust) adjust(plan);
+        expectSameRun(plan);
+    }
+}
+
+void testTheDriverEqualsTheFrozenLegacyFrameOnMainScene() {
+    // MainScene is what the four replay pins run: a floor, bodies, a script, a parented entity with no collider. At the three
+    // cadences, recording (so the recording file is compared too), and at the corpus's own frame steps: K2 (0.04: two or three ticks a
+    // frame and an alpha that is not 0) and K3 (a frame of 0.10 s, six ticks owed: the cap of 5 and the write-off).
+    atEveryCadence("MainScene", kMainScene, 120, [](Plan& plan) { plan.record = true; plan.minTicks = 100; });
+    {
+        Plan plan = makePlan("MainScene K2 (0.04)", kMainScene, 0.04f, 120);
+        plan.record = true;
+        plan.minTicks = 250;
+        expectSameRun(plan);
+    }
+    {
+        Plan plan = makePlan("MainScene K3 (0.10: the cap of 5)", kMainScene, 0.10f, 90);
+        plan.minTicks = 400;
+        expectSameRun(plan);
+    }
+}
+
+void testTheDriverReproducesWhatTheRealAppRecorded() {
+    // The oracle reproduces the pins by itself (above, from C0); this is the driver alone against the same numbers, which the
+    // unmodified app recorded: K1, K9, K10, K11a, K11b and K12 (tests/trace/corpus.txt). The driver is the app's loop.
+    struct Pin { const char* name; const char* scene; float step; int frames; LayerMaker layers; const char* want; };
+    const Pin pins[] = {
+        {"K1 MainScene 1/60", kMainScene, 1.0f / 60.0f, 180, nullptr, kK1},
+        {"K9 driver_parented 1/60 (H1)", kParented, 1.0f / 60.0f, 120, nullptr, kK9},
+        {"K10 driver_parented 0.04 (H1)", kParented, 0.04f, 120, nullptr, kK10},
+        {"K11a MainScene interp:* 0.04 (H3)", kMainScene, 0.04f, 120, interpolated("*"), kK11a},
+        {"K11b MainScene interp:* 1/60 (H3: the final hash is of the drawn pose)", kMainScene, 1.0f / 60.0f, 120, interpolated("*"), kK11b},
+        {"K12 driver_parented interp:parent 0.04 (H1 x H3)", kParented, 0.04f, 120, interpolated("parent"), kK12},
+    };
+    for (const Pin& pin : pins) {
+        Plan plan = makePlan(pin.name, pin.scene, pin.step, pin.frames);
+        plan.record = true;
+        plan.layers = pin.layers;
+        DriverRig driver;
+        const Ran ran = runPlan(driver, plan, "pin");
+        if (!ran.started) continue;
+        const std::string got = checkpointsOf(ran.file);
+        CHECK_MSG(got == pin.want, std::string(pin.name) + ": the driver's checkpoints are what the unmodified app recorded\n    got  " + got + "\n    want " + pin.want);
+    }
+}
+
+void testTheDriverEqualsTheFrozenLegacyFrameOnTheParentedAndInterpolatedWorlds() {
+    // H1 (the parent's world matrix a tick's physics reads is the one the previous frame left), H3 (a final checkpoint hashes the
+    // drawn pose) and H1 x H3 (a child under an interpolated parent reads the drawn pose of the last frame): invisible to every
+    // pin, and read by the world matrix cache column of the trace, the drawn-pose column and the recording's final checkpoint.
+    // A driver that refreshed the cache, dropped or moved Apply, or read alpha from anywhere else would show here.
+    atEveryCadence("driver_parented", kParented, 120, [](Plan& plan) { plan.record = true; plan.minTicks = 100; });
+    atEveryCadence("MainScene with every entity interpolated", kMainScene, 120, [](Plan& plan) {
+        plan.record = true;
+        plan.layers = interpolated("*");
+        plan.minTicks = 100;
+    });
+    atEveryCadence("driver_parented with the parent interpolated", kParented, 120, [](Plan& plan) {
+        plan.record = true;
+        plan.layers = interpolated("parent");
+        plan.minTicks = 100;
+    });
+}
+
+void testTheDriverEqualsTheFrozenLegacyFrameWhateverTheDialAsks() {
+    // What a game's pacing requests do to a frame: a hit-stop asked for inside a tick (it ends the frame's ticks, with ticks still
+    // owed), a counted hold, an indefinite hold released by a layer, a paused game, and a time scale of 2 and of 0.5 (the cap
+    // rises above 1, and no wall clock is set, so the budget is off and the tick count is a function of tick counts alone).
+    const auto asking = [](std::vector<std::pair<uint64_t, std::function<void(TimeControl&)>>> asks) {
+        return [asks]() {
+            auto layer = std::make_unique<AskFromTick>();
+            layer->asks = asks;
+            std::vector<std::unique_ptr<EngineLayer>> layers;
+            layers.push_back(std::move(layer));
+            return layers;
+        };
+    };
+    atEveryCadence("a hit-stop asked for in tick 8", kMainScene, 120, [&](Plan& plan) {
+        plan.layers = asking({{8, [](TimeControl& dial) { dial.RequestHitStop(0.1f); }}, {60, [](TimeControl& dial) { dial.RequestHitStop(0.05f); }}});
+        plan.minTicks = 60;
+    });
+    atEveryCadence("a counted hold of 20 ticks asked for in tick 10", kMainScene, 120, [&](Plan& plan) {
+        plan.layers = asking({{10, [](TimeControl& dial) { dial.RequestWorldHold(20); }}});
+        plan.minTicks = 60;
+    });
+    atEveryCadence("an indefinite hold from tick 12 to tick 40", kMainScene, 120, [&](Plan& plan) {
+        plan.layers = asking({{12, [](TimeControl& dial) { dial.SetWorldHeld(true); }}, {40, [](TimeControl& dial) { dial.SetWorldHeld(false); }}});
+        plan.minTicks = 60;
+    });
+    {
+        Plan plan = makePlan("a paused game (frames 20 to 59)", kMainScene, 1.0f / 60.0f, 120);
+        plan.minTicks = 60;
+        plan.beforeFrame = [](Rig& rig, int frame, legacy::FrameIn&) { TimeControl::Get(rig.registry()).SetPaused(frame >= 20 && frame < 60); };
+        expectSameRun(plan);
+    }
+    {
+        Plan plan = makePlan("a paused game at 0.04", kMainScene, 0.04f, 120);
+        plan.minTicks = 60;
+        plan.beforeFrame = [](Rig& rig, int frame, legacy::FrameIn&) { TimeControl::Get(rig.registry()).SetPaused(frame >= 20 && frame < 60); };
+        expectSameRun(plan);
+    }
+    for (const float scale : {2.0f, 0.5f, 0.0f}) {
+        Plan plan = makePlan(("a time scale of " + std::to_string(scale)).c_str(), kMainScene, 1.0f / 60.0f, 120);
+        plan.minTicks = scale > 0.0f ? 40 : 0;
+        plan.beforeFrame = [scale](Rig& rig, int frame, legacy::FrameIn&) {
+            if (frame == 0) TimeControl::Get(rig.registry()).SetScale(scale);
+        };
+        expectSameRun(plan);
+    }
+}
+
+void testTheDriverEqualsTheFrozenLegacyFrameWhateverTheFrameIsHandedAndWhateverALayerWrites() {
+    // The values Run hands the block (the delta, what the clamp threw away, whether the editor stepped) and what a layer writes
+    // into the clock: a 20 Hz scene (three physics substeps a tick), a 30 Hz one (two), a layer that edits the tick length in
+    // tick 10 (read once a frame: K14), a frame handed 0.05 s the clamp threw away at three time scales (the dropped seconds are
+    // scaled by the dial's, per tick and per frame), and the editor's Step on a paused game, which runs exactly one tick.
+    {
+        Plan plan = makePlan("a 20 Hz scene (three substeps)", kMainScene, 1.0f / 20.0f, 60);
+        plan.minTicks = 20;
+        plan.layers = []() {
+            std::vector<std::unique_ptr<EngineLayer>> layers;
+            layers.push_back(std::make_unique<Trace::ClockEditExtra>(0, 0.05f));
+            return layers;
+        };
+        expectSameRun(plan);
+    }
+    {
+        Plan plan = makePlan("the 30 Hz smoke scene (two substeps, a tick every other frame)", "tests/smoke/debugdraw_30hz.scene", 1.0f / 60.0f, 120);
+        plan.minTicks = 50;
+        expectSameRun(plan);
+    }
+    {
+        Plan plan = makePlan("K14: a layer edits clock.fixedDelta in tick 10", kMainScene, 0.04f, 120);
+        plan.minTicks = 90;   // the tick is 0.05 s after tick 10, so 120 frames of 0.04 s run about a hundred of them
+        plan.layers = []() {
+            std::vector<std::unique_ptr<EngineLayer>> layers;
+            layers.push_back(std::make_unique<Trace::ClockEditExtra>(10, 0.05f));
+            return layers;
+        };
+        expectSameRun(plan);
+    }
+    for (const float scale : {1.0f, 0.5f, 2.0f}) {
+        Plan plan = makePlan(("a frame handed clampedAway 0.05 at a time scale of " + std::to_string(scale)).c_str(), kMainScene, 0.10f, 60);
+        plan.minTicks = 100;
+        plan.beforeFrame = [scale](Rig& rig, int frame, legacy::FrameIn& in) {
+            if (frame == 0) TimeControl::Get(rig.registry()).SetScale(scale);
+            if (frame % 7 == 3) in.clampedAway = 0.05;
+        };
+        expectSameRun(plan);
+    }
+    {
+        Plan plan = makePlan("the editor paused, Step on every fourth frame", kMainScene, 1.0f / 60.0f, 120);
+        plan.minTicks = 20;
+        plan.beforeFrame = [](Rig& rig, int frame, legacy::FrameIn& in) {
+            const bool paused = frame >= 10 && frame < 90;
+            rig.setShouldSimulate(!paused);
+            in.stepping = paused && frame % 4 == 0;
+        };
+        expectSameRun(plan);
+    }
+    {
+        Plan plan = makePlan("the editor in edit mode for twenty frames (the contact views are cleared)", kMainScene, 1.0f / 60.0f, 120);
+        plan.minTicks = 60;
+        plan.beforeFrame = [](Rig& rig, int frame, legacy::FrameIn&) {
+            const bool editing = frame >= 30 && frame < 50;
+            rig.setEditing(editing);
+            rig.setShouldSimulate(!editing);
+        };
+        expectSameRun(plan);
+    }
+}
+
+void testTheDriverEqualsTheFrozenLegacyFrameOnTheHullAndALoad() {
+    {
+        Plan plan = makePlan("K21: a ball onto a hull collider loaded inside a tick", kHull, 1.0f / 60.0f, 120);
+        plan.record = true;
+        plan.minTicks = 100;
+        expectSameRun(plan);
+    }
+    {
+        // K22: a load asked for on the first of the two ticks a frame owes. The load-break ends that frame's ticks, the load is applied
+        // at frame scope, the pacer is reset, and the new scene's clock starts from 0 (the S line carries tick 0 in the corpus).
+        Plan plan = makePlan("K22: a load asked for by tick 8 of MainScene", kMainScene, 0.04f, 60);
+        plan.minTicks = 60;
+        plan.layers = []() {
+            std::vector<std::unique_ptr<EngineLayer>> layers;
+            layers.push_back(std::make_unique<Trace::LoadExtra>(8, kParented));
+            return layers;
+        };
+        expectSameRun(plan);
+    }
+    {
+        Plan plan = makePlan("a load asked for by tick 1, at one tick a frame, then a second one", kMainScene, 1.0f / 60.0f, 60);
+        plan.minTicks = 30;
+        plan.layers = []() {
+            std::vector<std::unique_ptr<EngineLayer>> layers;
+            layers.push_back(std::make_unique<Trace::LoadExtra>(1, kHull));
+            return layers;
+        };
+        expectSameRun(plan);
+    }
+}
+
+void testTheDriverEqualsTheFrozenLegacyFrameOnAReplay() {
+    // The replay half: a recording replayed past its end (K15: the break at the top of the tick on every frame after tick 180), a
+    // checkpoint rewritten mid-run and then two of them (K18a, K18b: the first divergence is the one kept), the last checkpoint
+    // rewritten (only the verdict compares it), H7 (K16a: an interpolated recording replayed past its end diverges at its last
+    // tick) and a replay at another cadence than the one it was recorded at (the file holds ticks, not frames).
+    const std::string k1 = recordedByTheOracle("K1", kMainScene, 1.0f / 60.0f, 180, nullptr);
+    if (k1.empty()) return;
+    {
+        Plan plan = makePlan("K15: MainScene's recording replayed 60 frames past its end", kMainScene, 1.0f / 60.0f, 240);
+        plan.replay = k1;
+        plan.minTicks = 180;
+        expectSameRun(plan);
+    }
+    {
+        // The latches of an abandoned tick (the old code's facts, not endorsed): a live key toggled while the replay runs, and on
+        // after it has run out, is handed to the tick BeginTickInput ran for and is gone: the input column of every frame says so.
+        Plan plan = makePlan("K15 with a live key toggled through and after the replay", kMainScene, 1.0f / 60.0f, 240);
+        plan.replay = k1;
+        plan.minTicks = 180;
+        plan.beforeFrame = [](Rig&, int frame, legacy::FrameIn&) {
+            if (frame == 0) {
+                Input::BindActionKey("Fire", Key::Space);
+                pressAndMove(false, 10.0f);
+            } else if (frame >= 100) {
+                pressAndMove((frame / 3) % 2 == 0, 10.0f + static_cast<float>(frame));
+            }
+        };
+        expectSameRun(plan);
+    }
+    {
+        Plan plan = makePlan("MainScene's recording replayed at 0.04", kMainScene, 0.04f, 120);
+        plan.replay = k1;
+        plan.minTicks = 100;
+        expectSameRun(plan);
+    }
+    {
+        Plan plan = makePlan("K18a: checkpoint 60 rewritten", kMainScene, 1.0f / 60.0f, 180);
+        plan.replay = recordedByTheOracle("K18a", kMainScene, 1.0f / 60.0f, 180, nullptr, {60});
+        plan.minTicks = 180;
+        if (!plan.replay.empty()) expectSameRun(plan);
+    }
+    {
+        Plan plan = makePlan("K18b: checkpoints 60 and 120 rewritten (the first is the one kept)", kMainScene, 1.0f / 60.0f, 180);
+        plan.replay = recordedByTheOracle("K18b", kMainScene, 1.0f / 60.0f, 180, nullptr, {60, 120});
+        plan.minTicks = 180;
+        if (!plan.replay.empty()) expectSameRun(plan);
+    }
+    {
+        Plan plan = makePlan("the last checkpoint rewritten (only the final compare sees it)", kMainScene, 1.0f / 60.0f, 180);
+        plan.replay = recordedByTheOracle("last", kMainScene, 1.0f / 60.0f, 180, nullptr, {180});
+        plan.minTicks = 180;
+        if (!plan.replay.empty()) expectSameRun(plan);
+    }
+    {
+        Plan plan = makePlan("K16a (H7): an interpolated recording replayed past its end", kMainScene, 1.0f / 60.0f, 240);
+        plan.replay = recordedByTheOracle("K11b", kMainScene, 1.0f / 60.0f, 120, interpolated("*"));
+        plan.layers = interpolated("*");
+        plan.minTicks = 120;
+        if (!plan.replay.empty()) expectSameRun(plan);
+    }
+    {
+        Plan plan = makePlan("the parented world's recording replayed at another cadence (H1)", kParented, 0.04f, 120);
+        plan.replay = recordedByTheOracle("K9", kParented, 1.0f / 60.0f, 120, nullptr);
+        plan.minTicks = 100;
+        if (!plan.replay.empty()) expectSameRun(plan);
+    }
+    {
+        // The stall guard: a 120-tick recording replayed with a layer that pauses from OnUpdate once the clock reaches tick 40, run
+        // for 900 frames with nobody watching (--frames), is stalled at tick 40 and asks to quit; the same pause at the LAST tick is an
+        // idle replay, and the same run with a person watching is never failed.
+        const std::string recording = recordedByTheOracle("stall", kMainScene, 1.0f / 60.0f, 120, nullptr);
+        if (recording.empty()) return;
+        for (const bool watched : {false, true}) {
+            for (const uint64_t pauseAt : {uint64_t{40}, uint64_t{120}}) {
+                Plan plan = makePlan(("a replay paused from OnUpdate at tick " + std::to_string(pauseAt) + (watched ? ", watched" : ", nobody watching")).c_str(),
+                                     kMainScene, 1.0f / 60.0f, 700);
+                plan.replay = recording;
+                plan.nobodyWatching = !watched;
+                plan.minTicks = 40;
+                plan.layers = [pauseAt]() {
+                    std::vector<std::unique_ptr<EngineLayer>> layers;
+                    layers.push_back(std::make_unique<PauseFromUpdate>(pauseAt));
+                    return layers;
+                };
+                expectSameRun(plan);
+            }
+        }
+    }
+}
+
+void testTheDriverWasComparedInEveryWorld() {
+    // Read after the cases above. The count is the number of worlds that were run through the transcription AND the driver; it is a
+    // floor, so a world added later raises it, and a case that stops running its worlds fails here by name.
+    CHECK_MSG(g_worldsCompared >= 51, "worlds compared with the frozen transcription: " + std::to_string(g_worldsCompared) + " (at least 51 are expected)");
+}
+
+// ---- what only a driver can show ----------------------------------------------------------------------------------------------
+
+// A world built in code: a ball that passes through a trigger volume and a victim for a script to destroy, each with a stable id.
+// The ball has no gravity, so where it is after k steps is a pure function of k: a reference registry stepped by the solver
+// alone says where the driver's tick must have put it. `startX` is where the ball begins (a ball that begins inside the volume
+// overlaps it on every tick).
+struct PassingWorld {
+    entt::entity ball{entt::null};
+    entt::entity volume{entt::null};
+    entt::entity victim{entt::null};
+};
+
+PassingWorld buildPassingWorld(entt::registry& registry, float startX, float speed) {
+    PassingWorld world;
+    EntityIds::Attach(registry);
+    world.ball = registry.create();
+    registry.emplace<TagComponent>(world.ball, "ball");
+    registry.emplace<TransformComponent>(world.ball).position = glm::vec3(startX, 0.0f, 0.0f);
+    {
+        auto& body = registry.emplace<RigidBodyComponent>(world.ball);
+        body.useGravity = false;
+        body.velocity = glm::vec3(speed, 0.0f, 0.0f);
+    }
+    registry.emplace<SphereColliderComponent>(world.ball).radius = 0.5f;
+    world.volume = registry.create();
+    registry.emplace<TagComponent>(world.volume, "volume");
+    registry.emplace<TransformComponent>(world.volume).scale = glm::vec3(4.0f);
+    registry.emplace<BoxColliderComponent>(world.volume).isTrigger = true;
+    world.victim = registry.create();
+    registry.emplace<TagComponent>(world.victim, "victim");
+    registry.emplace<TransformComponent>(world.victim).position = glm::vec3(0.0f, 50.0f, 0.0f);
+    for (const entt::entity entity : {world.ball, world.volume, world.victim}) EntityIds::Assign(registry, entity);
+    TransformSystem::UpdateWorldTransforms(registry);
+    return world;
+}
+
+// The world of a DriverWorld, built in code instead of read from a scene: the two context pointers the layers read, and Play.
+PassingWorld startPassingWorld(DriverWorld& w, float startX, float speed) {
+    w.registry.ctx().insert_or_assign<ContactTracker*>(&w.contactTracker);
+    w.registry.ctx().insert_or_assign<SceneManager*>(&w.sceneManager);
+    return buildPassingWorld(w.registry, startX, speed);
+}
+
+size_t trackedEvents(entt::registry& registry, entt::entity entity) {
+    const auto* tracker = registry.ctx().find<ContactTracker*>();
+    return tracker != nullptr && *tracker != nullptr ? (*tracker)->CountFor(entity) : 0;
+}
+
+// ---- the tick's steps, in the app's order -------------------------------------------------------------------------------------
+
+// What the layer and the script read, at each tick they run in. The script cannot read the clock, so its rows are matched to the
+// layer's by their order: both run once a tick, the layer first.
+struct LayerRow {
+    uint64_t tick{0};
+    float x{0.0f};
+    size_t tracked{0};
+    size_t delivered{0};
+    bool sawDestroyed{false};
+    bool sawProbeEvent{false};
+    bool emitAccepted{false};
+    bool inTick{false};
+    bool dialInTick{false};
+};
+struct ScriptRow {
+    float x{0.0f};
+    int contacts{0};
+    int delivered{0};
+};
+
+SupersonicEntity g_orderBall = 0;
+SupersonicEntity g_orderVictim = 0;
+std::vector<ScriptRow> g_scriptRows;
+
+void orderScript(SupersonicScriptContext* context) {
+    ScriptRow row;
+    float position[3] = {0.0f, 0.0f, 0.0f};
+    context->world->getPosition(context->world->opaque, g_orderBall, position);
+    row.x = position[0];
+    row.contacts = context->world->contactCount(context->world->opaque, g_orderBall);
+    row.delivered = context->events->count(context->events->opaque);
+    g_scriptRows.push_back(row);
+    // The script asks for the victim's destruction in its fifth run: queued, applied by ApplyPendingCommands inside this tick.
+    if (g_scriptRows.size() == 5) context->world->destroyEntity(context->world->opaque, g_orderVictim);
+}
+
+struct OrderProbe final : EngineLayer {
+    std::vector<LayerRow> rows;
+    std::vector<bool> updateEmitAccepted;
+    std::vector<bool> updateInTick;
+    std::vector<bool> updateDialInTick;
+    entt::entity ball{entt::null};
+    const char* Name() const override { return "OrderProbe"; }
+    void OnFixedUpdate(entt::registry& registry, float) override {
+        LayerRow row;
+        row.tick = clockTick(registry);
+        row.x = registry.get<TransformComponent>(ball).position.x;
+        row.tracked = trackedEvents(registry, ball);
+        const auto& current = EventQueue::Current(registry);
+        row.delivered = current.size();
+        for (const EventQueue::Event& event : current) {
+            row.sawDestroyed = row.sawDestroyed || event.kind == EventQueue::kEntityDestroyed;
+            row.sawProbeEvent = row.sawProbeEvent || (event.kind == EventQueue::kUser && event.name == EventQueue::NameId("order_probe"));
+        }
+        row.inTick = EventQueue::InTick(registry);
+        row.dialInTick = TimeControl::Get(registry).inTick;
+        if (row.tick == 3) {
+            EventQueue::Event event{};
+            event.name = EventQueue::NameId("order_probe");
+            row.emitAccepted = EventQueue::Emit(registry, event);
+        }
+        rows.push_back(row);
+    }
+    void OnUpdate(entt::registry& registry, float) override {
+        EventQueue::Event event{};
+        event.name = EventQueue::NameId("order_probe_late");
+        updateEmitAccepted.push_back(EventQueue::Emit(registry, event));
+        updateInTick.push_back(EventQueue::InTick(registry));
+        updateDialInTick.push_back(TimeControl::Get(registry).inTick);
+    }
+};
+
+void testATickRunsItsStepsInTheAppsOrder() {
+    // The tick's order, as the layer and a script read it. Physics comes first: the layer sees the ball where k solver steps put
+    // it (a reference registry stepped by the solver alone), and the clock has already counted the tick. The layer reads the
+    // tracker as of the PREVIOUS tick (the fold of the contacts into it comes after the layers), the script as of THIS one. Events
+    // emitted in tick k are delivered in tick k+1, and the layer may emit (the queue is open). A script's queued destroy is applied
+    // inside the tick that asked and its ENTITY_DESTROYED reaches the NEXT tick's layer. After the tick, the queue is closed: Emit
+    // from OnUpdate is refused and the dial is not in a tick. (S6 recorded that "EndTick removed" was caught by no gate; the K
+    // column of the corpus is one, and this is the other.)
+    restInput();
+    ScriptRegistry::Get().Register("SimDriverOrderProbe", &orderScript, ScriptRegistry::Origin::Plugin);
+    DriverWorld w;
+    const PassingWorld world = startPassingWorld(w, -3.0f, 3.0f);
+    const entt::entity scripted = w.registry.create();
+    w.registry.emplace<TagComponent>(scripted, "scripted");
+    w.registry.emplace<TransformComponent>(scripted);
+    w.registry.emplace<ScriptComponent>(scripted).scriptName = "SimDriverOrderProbe";
+    EntityIds::Assign(w.registry, scripted);
+    g_orderBall = ScriptEngine::TokenOf(w.registry, world.ball);
+    g_orderVictim = ScriptEngine::TokenOf(w.registry, world.victim);
+    g_scriptRows.clear();
+
+    auto probeOwner = std::make_unique<OrderProbe>();
+    OrderProbe* probe = probeOwner.get();
+    probe->ball = world.ball;
+    w.layers.Push(std::move(probeOwner), w.registry);
+
+    // The reference: the same ball and trigger, stepped by the solver alone, one step per tick.
+    entt::registry reference;
+    const PassingWorld referenceWorld = buildPassingWorld(reference, -3.0f, 3.0f);
+    std::vector<float> referenceX;
+    for (int step = 0; step < 40; ++step) {
+        PhysicsSystem::Update(reference, 1.0f / 60.0f);
+        referenceX.push_back(reference.get<TransformComponent>(referenceWorld.ball).position.x);
+    }
+
+    legacy::FrameIn in;
+    in.deltaTime = 1.0f / 60.0f;
+    bool victimAliveBeforeTheFifth = true;
+    bool victimGoneAfterTheFifth = false;
+    for (int frame = 0; frame < 40; ++frame) {
+        driverFrame(w, in);
+        if (frame == 3) victimAliveBeforeTheFifth = w.registry.valid(world.victim);
+        if (frame == 4) victimGoneAfterTheFifth = !w.registry.valid(world.victim);
+    }
+    ScriptRegistry::Get().UnregisterPluginScripts();
+    restInput();
+
+    CHECK_MSG(probe->rows.size() == 40 && g_scriptRows.size() == 40, "a layer row and a script row for each of the forty ticks: " + std::to_string(probe->rows.size()) +
+                                                                          " and " + std::to_string(g_scriptRows.size()));
+    if (probe->rows.size() != 40 || g_scriptRows.size() != 40) return;
+
+    bool ticksCounted = true;
+    bool physicsFirst = true;
+    bool scriptSawTheLayersWorld = true;
+    for (size_t k = 0; k < 40; ++k) {
+        ticksCounted = ticksCounted && probe->rows[k].tick == k + 1;
+        physicsFirst = physicsFirst && probe->rows[k].x == referenceX[k];
+        scriptSawTheLayersWorld = scriptSawTheLayersWorld && g_scriptRows[k].x == probe->rows[k].x;
+    }
+    CHECK_MSG(ticksCounted, "the clock has already counted the tick when the layer runs: tick k reads k");
+    CHECK_MSG(physicsFirst, "physics runs BEFORE the layer: the layer sees the ball where k solver steps put it, bit for bit");
+    CHECK_MSG(scriptSawTheLayersWorld, "and the script, later in the same tick, reads the same position");
+
+    // The tracker: the layer reads what the PREVIOUS tick's fold left, the script what THIS tick's did.
+    size_t firstContact = 0;
+    for (size_t k = 0; k < 40 && firstContact == 0; ++k) {
+        if (g_scriptRows[k].contacts > 0) firstContact = k + 1;
+    }
+    CHECK_MSG(firstContact > 1, "the ball reaches the volume during the run (the script sees its first contact at tick " + std::to_string(firstContact) + ")");
+    if (firstContact > 1) {
+        CHECK_MSG(probe->rows[firstContact - 1].tracked == 0,
+                  "the layer does NOT see this tick's contact: the tracker is updated after the layers (the fold)");
+        CHECK_MSG(probe->rows[firstContact].tracked > 0, "it sees it one tick later");
+        bool lag = true;
+        for (size_t k = 1; k < 40; ++k) lag = lag && probe->rows[k].tracked == static_cast<size_t>(g_scriptRows[k - 1].contacts);
+        CHECK_MSG(lag, "for every tick, the layer's tracker is the script's of the tick before");
+    }
+
+    // The event queue: opened before the layers, closed after the commands.
+    CHECK_MSG(probe->rows[2].emitAccepted, "Emit is legal in the layer (tick 3)");
+    CHECK_MSG(!probe->rows[2].sawProbeEvent && probe->rows[2].delivered == 0 && probe->rows[3].sawProbeEvent,
+              "an event emitted in tick 3 is not in tick 3's delivery and is in tick 4's");
+    CHECK_MSG(probe->rows[2].inTick && probe->rows[2].dialInTick, "the queue is open and the dial is in a tick while the layer runs");
+    CHECK_MSG(g_scriptRows[3].delivered == 1, "and the script of tick 4 is delivered the same event");
+    CHECK_MSG(victimAliveBeforeTheFifth && victimGoneAfterTheFifth, "a script's queued destroy is applied inside the tick that asked (alive after tick 4, gone after tick 5)");
+    CHECK_MSG(!probe->rows[4].sawDestroyed && probe->rows[5].sawDestroyed,
+              "ENTITY_DESTROYED, emitted by the commands of tick 5, reaches the layer of tick 6 and not of tick 5");
+    bool closedAfterwards = true;
+    for (size_t frame = 0; frame < 40; ++frame) {
+        closedAfterwards = closedAfterwards && !probe->updateEmitAccepted[frame] && !probe->updateInTick[frame] && !probe->updateDialInTick[frame];
+    }
+    CHECK_MSG(closedAfterwards, "after the tick the queue is closed (Emit from OnUpdate is refused) and the dial is out of the tick, on every frame");
+}
+
+// ---- the input latches ----------------------------------------------------------------------------------------------------------
+
+struct LatchRow {
+    uint64_t tick{0};
+    bool pressed{false};
+    glm::vec2 mouse{0.0f};
+    bool clicked{false};
+};
+struct LatchProbe final : EngineLayer {
+    entt::entity button{entt::null};
+    std::vector<LatchRow> rows;
+    std::vector<glm::vec2> mouseAfterTheTick;   // what OnUpdate reads: the tick's latched movement, once the tick is over
+    const char* Name() const override { return "LatchProbe"; }
+    void OnFixedUpdate(entt::registry& registry, float) override {
+        LatchRow row;
+        row.tick = clockTick(registry);
+        row.pressed = Input::TickWasPressed("Fire");
+        row.mouse = Input::TickMouseDelta();
+        row.clicked = registry.get<UIButtonComponent>(button).clickedThisTick;
+        rows.push_back(row);
+    }
+    void OnUpdate(entt::registry&, float) override { mouseAfterTheTick.push_back(Input::TickMouseDelta()); }
+};
+
+void testTheInputLatchesHandOneTickEachEdge() {
+    // The only gates on Input::BeginTickInput, UIInput::BeginTickClicks, their order against RecordingSession::Step, and
+    // Input::EndReplayedTick: no corpus scene reads input inside a tick (M4, M20 and M21). A press, a mouse movement and a UI click
+    // are made between frames; the FIRST tick that asks gets each edge and no other does. A frame that runs no tick keeps them for
+    // the next tick that asks; a frame that runs two hands them to the first only. They are recorded in the tick that read them
+    // (the two latches run BEFORE the capture), and a replay hands the same tick the same edge, with the live devices at rest.
+    const fs::path file = scratchDirectory() / "latches.replay";
+    std::error_code ec;
+    fs::remove(file, ec);
+    std::vector<LatchRow> recorded;
+    {
+        restInput();
+        Input::BindActionKey("Fire", Key::Space);
+        pressAndMove(false, 10.0f);   // an action seen for the first time is seeded with what it reads: this is the first look
+        Input::BeginTickInput();
+        Input::DiscardPendingTickInput();
+
+        DriverWorld w;
+        if (!startDriverWorld(w, kMainScene, {"", file.string()})) {
+            CHECK_MSG(false, "the latch world starts: " + w.error);
+            restInput();
+            return;
+        }
+        const entt::entity button = w.registry.create();
+        w.registry.emplace<UIButtonComponent>(button);
+        EntityIds::Assign(w.registry, button);
+        auto probeOwner = std::make_unique<LatchProbe>();
+        LatchProbe* probe = probeOwner.get();
+        probe->button = button;
+        w.layers.Push(std::move(probeOwner), w.registry);
+
+        legacy::FrameIn none;
+        none.deltaTime = 0.005f;     // no tick is owed
+        legacy::FrameIn one;
+        one.deltaTime = 1.0f / 60.0f;
+        legacy::FrameIn two;
+        two.deltaTime = 1.0f / 30.0f;
+
+        // Frame 0: a press and a movement, and a frame that runs NO tick: the edges wait.
+        pressAndMove(true, 25.0f);
+        driverFrame(w, none);
+        CHECK_MSG(probe->rows.empty(), "a frame of 0.005 s runs no tick (the premise of this case)");
+        // Frame 1: the press is released (an edge of its own), and one tick runs: it is handed what waited.
+        pressAndMove(false, 25.0f);
+        driverFrame(w, one);
+        CHECK_MSG(probe->rows.size() == 1 && probe->rows[0].pressed, "the tick of the next frame is handed the press the frame before it could not");
+        CHECK_MSG(probe->rows.size() == 1 && probe->rows[0].mouse.x == 15.0f && probe->rows[0].mouse.y == 0.0f,
+                  "and the movement since the last tick asked, whole (15 pixels)");
+        // Frame 2: a fresh press, a movement and a click, and TWO ticks: the first tick takes all three, the second none.
+        w.registry.get<UIButtonComponent>(button).clickPending = true;
+        pressAndMove(true, 40.0f);
+        driverFrame(w, two);
+        CHECK_MSG(probe->rows.size() == 3, "a frame of 1/30 s runs two ticks");
+        if (probe->rows.size() == 3) {
+            CHECK_MSG(probe->rows[1].pressed && probe->rows[1].mouse.x == 15.0f && probe->rows[1].clicked,
+                      "the first tick of a frame is handed the press, the movement and the click");
+            CHECK_MSG(!probe->rows[2].pressed && probe->rows[2].mouse == glm::vec2(0.0f) && !probe->rows[2].clicked,
+                      "the second tick of the same frame is handed none of them: an edge reaches one tick");
+        }
+        recorded = probe->rows;
+        std::ostringstream said;
+        w.session->Finish(w.registry, file.string(), said);
+    }
+    restInput();
+
+    // THE REPLAY, with the devices at rest: tick 1 is handed the press, tick 2 the movement and the click, tick 3 nothing.
+    const InputRecording loaded = InputRecording::Load(file.string());
+    CHECK_MSG(loaded.ok && loaded.ticks.size() == 3, "the recording holds three ticks: " + loaded.error);
+    {
+        Input::BindActionKey("Fire", Key::Space);
+        pressAndMove(false, 10.0f);
+        Input::BeginTickInput();
+        Input::DiscardPendingTickInput();
+        DriverWorld w;
+        if (!startDriverWorld(w, kMainScene, {file.string(), ""})) {
+            CHECK_MSG(false, "the replay world starts: " + w.error);
+            restInput();
+            return;
+        }
+        const entt::entity button = w.registry.create();
+        w.registry.emplace<UIButtonComponent>(button);
+        EntityIds::Assign(w.registry, button);
+        auto probeOwner = std::make_unique<LatchProbe>();
+        LatchProbe* probe = probeOwner.get();
+        probe->button = button;
+        w.layers.Push(std::move(probeOwner), w.registry);
+        legacy::FrameIn one;
+        one.deltaTime = 1.0f / 60.0f;
+        for (int frame = 0; frame < 3; ++frame) driverFrame(w, one);
+        CHECK_MSG(probe->rows.size() == 3, "three ticks replayed");
+        if (probe->rows.size() == 3 && recorded.size() == 3) {
+            for (size_t k = 0; k < 3; ++k) {
+                CHECK_MSG(probe->rows[k].tick == recorded[k].tick && probe->rows[k].pressed == recorded[k].pressed &&
+                              probe->rows[k].mouse == recorded[k].mouse && probe->rows[k].clicked == recorded[k].clicked,
+                          "tick " + std::to_string(k + 1) + " of the replay is handed the press, the movement and the click the SAME tick read when it was recorded");
+            }
+            CHECK_MSG(recorded[0].pressed && recorded[1].pressed && !recorded[2].pressed && recorded[0].mouse.x == 15.0f &&
+                          recorded[1].mouse.x == 15.0f && recorded[2].mouse == glm::vec2(0.0f) && !recorded[0].clicked && recorded[1].clicked &&
+                          !recorded[2].clicked,
+                      "(and what was recorded is what the recording run's ticks read: the press in ticks 1 and 2, the click in tick 2)");
+        }
+        bool restAfterwards = true;
+        for (const glm::vec2& delta : probe->mouseAfterTheTick) restAfterwards = restAfterwards && delta == glm::vec2(0.0f);
+        CHECK_MSG(restAfterwards, "a replayed tick's movement is not left standing for the frame's own code: TickMouseDelta reads zero in OnUpdate (EndReplayedTick)");
+        CHECK_MSG(!w.session->Diverged(), "and the replay reproduces what it recorded");
+    }
+    restInput();
+}
+
+// ---- a scene replaced before the frame's first tick -----------------------------------------------------------------------------
+
+struct AnnounceProbe final : EngineLayer {
+    std::vector<std::string> log;
+    const char* Name() const override { return "AnnounceProbe"; }
+    void OnSceneChanged(entt::registry&) override { log.push_back("scene"); }
+    void OnFixedUpdate(entt::registry&, float) override { log.push_back("tick"); }
+};
+
+void testASceneReplacedLastFrameIsAnnouncedBeforeTheFirstTick() {
+    // A layer is told its scene was replaced ONCE, however many replacements there were, before the first tick that could read a
+    // stale handle. SyncScene is the frame's, called before the block (Run until C4 lifts it into PreSimulate, and the order of
+    // that call against the block is held by the source-text order case and by the S line of K13); what is the driver's to show is
+    // that Simulate does not announce anything by itself, so a call that is moved below it is a visible change.
+    restInput();
+    DriverWorld w;
+    if (!startDriverWorld(w, kMainScene, {})) {
+        CHECK_MSG(false, "the world starts: " + w.error);
+        return;
+    }
+    auto probeOwner = std::make_unique<AnnounceProbe>();
+    AnnounceProbe* probe = probeOwner.get();
+    w.layers.Push(std::move(probeOwner), w.registry);
+    legacy::FrameIn in;
+    in.deltaTime = 1.0f / 60.0f;
+    driverFrame(w, in);
+    CHECK_MSG(probe->log == std::vector<std::string>{"tick"}, "a layer pushed into the scene is not told of it: it ticks");
+
+    // The scene is replaced twice between frames (a load applied at frame scope, then an undo): the next frame announces it once,
+    // and BEFORE the tick.
+    CHECK_MSG(SceneSerializer::Deserialize(w.registry, kParented).ok && SceneSerializer::Deserialize(w.registry, kMainScene).ok, "the scene is replaced twice");
+    probe->log.clear();
+    driverFrame(w, in);
+    CHECK_MSG(probe->log == (std::vector<std::string>{"scene", "tick"}),
+              "the layer is told once, before its first tick of the new scene (got " + std::to_string(probe->log.size()) + " entries)");
+
+    // Simulate alone, with no SyncScene before it, announces nothing: the call belongs to the frame, and a frame that makes it
+    // late (M14: below the block) lets a tick read a stale handle.
+    CHECK_MSG(SceneSerializer::Deserialize(w.registry, kParented).ok, "the scene is replaced again");
+    probe->log.clear();
+    w.driver->Simulate({in.deltaTime, 0.0, false, false});
+    CHECK_MSG(probe->log == std::vector<std::string>{"tick"}, "Simulate does not announce a replaced scene by itself: the tick ran first");
+    w.layers.SyncScene(w.registry);
+    CHECK_MSG(probe->log == (std::vector<std::string>{"tick", "scene"}), "and SyncScene, called afterwards, announces it after that tick");
+    restInput();
+}
+
+// ---- the tracker sees one tick's contacts, whatever the frame ran ------------------------------------------------------------
+
+struct TrackerProbe final : EngineLayer {
+    entt::entity ball{entt::null};
+    std::vector<std::array<int, 3>> before;   // [tick - 1]: Enter, Stay, Exit as the tracker held them when this tick began
+    const char* Name() const override { return "TrackerProbe"; }
+    void OnFixedUpdate(entt::registry& registry, float) override {
+        std::array<int, 3> counts{0, 0, 0};
+        const auto* tracker = registry.ctx().find<ContactTracker*>();
+        if (tracker != nullptr && *tracker != nullptr) {
+            if (const auto* events = (*tracker)->For(ball)) {
+                for (const ContactTracker::Event& event : *events) {
+                    if (event.phase == ContactTracker::Phase::Enter) ++counts[0];
+                    if (event.phase == ContactTracker::Phase::Stay) ++counts[1];
+                    if (event.phase == ContactTracker::Phase::Exit) ++counts[2];
+                }
+            }
+        }
+        before.push_back(counts);
+    }
+};
+
+void testTheTrackerSeesOneTicksContactsWhateverTheFrameRan() {
+    // The comment above the tick's first statement records the bug: the contact list was cleared per FRAME while the tracker ran per
+    // tick, so the second tick of a frame was handed the first one's contacts as well, and a pair that touched on one tick and came
+    // apart on the next never reported Exit if both ticks fell in one frame. A ball passes through a trigger volume: one Enter, a run
+    // of Stays and one Exit, which must be the SAME per-tick sequence at one tick a frame, at two, at two or three, and at five.
+    constexpr size_t kTicks = 150;
+    std::vector<std::vector<std::array<int, 3>>> sequences;
+    for (const float step : {1.0f / 60.0f, 1.0f / 30.0f, 0.05f, 0.08f}) {
+        restInput();
+        DriverWorld w;
+        const PassingWorld world = startPassingWorld(w, -3.0f, 3.0f);
+        auto probeOwner = std::make_unique<TrackerProbe>();
+        TrackerProbe* probe = probeOwner.get();
+        probe->ball = world.ball;
+        w.layers.Push(std::move(probeOwner), w.registry);
+        legacy::FrameIn in;
+        in.deltaTime = step;
+        for (int frame = 0; frame < 400 && probe->before.size() < kTicks; ++frame) driverFrame(w, in);
+        CHECK_MSG(probe->before.size() >= kTicks, "the run reaches " + std::to_string(kTicks) + " ticks at a frame step of " + std::to_string(step));
+        probe->before.resize(std::min(probe->before.size(), kTicks));
+        sequences.push_back(probe->before);
+        restInput();
+    }
+    int enters = 0;
+    int exits = 0;
+    int stays = 0;
+    for (const auto& counts : sequences.front()) {
+        enters += counts[0];
+        stays += counts[1];
+        exits += counts[2];
+    }
+    CHECK_MSG(enters == 1 && exits == 1 && stays > 50, "the ball enters the volume once, stays, and leaves once (the premise): enter " + std::to_string(enters) +
+                                                           " stay " + std::to_string(stays) + " exit " + std::to_string(exits));
+    for (size_t i = 1; i < sequences.size(); ++i) {
+        CHECK_MSG(sequences[i] == sequences.front(), "the tracker's Enter, Stay and Exit, tick by tick, are the same at frame step #" + std::to_string(i) +
+                                                         " as at one tick a frame");
+    }
+}
+
+// ---- a replay that runs out, a load asked for by a tick, and the tick's length ------------------------------------------------
+
+void testAReplayThatRunsOutAbandonsTheTickCleanly() {
+    // The replay runs out of recorded ticks at the top of a tick, after the two input latches and before the pacer's BeginTick: the
+    // tick is abandoned. Nothing is charged to the pacer, the dial is not left in a tick, the event queue was never opened, the clock
+    // does not move and nothing the hash reads changes. What the latches did before the break is what the old code did and is not
+    // endorsed: the press made while the replay was running out is handed to the tick that never ran and is gone.
+    const std::string recording = recordedByTheOracle("abandon", kMainScene, 1.0f / 60.0f, 60, nullptr);
+    if (recording.empty()) return;
+    restInput();
+    Input::BindActionKey("Fire", Key::Space);
+    pressAndMove(false, 10.0f);
+    Input::BeginTickInput();
+    Input::DiscardPendingTickInput();
+    DriverWorld w;
+    if (!startDriverWorld(w, kMainScene, {recording, ""})) {
+        CHECK_MSG(false, "the replay world starts: " + w.error);
+        restInput();
+        return;
+    }
+    legacy::FrameIn in;
+    in.deltaTime = 1.0f / 60.0f;
+    for (int frame = 0; frame < 60; ++frame) driverFrame(w, in);
+    CHECK_MSG(clockTick(w.registry) == 60 && !w.session->Diverged(), "the recording is replayed to its end and reproduces");
+    const uint64_t hashAtTheEnd = StateHash::Compute(w.registry);
+
+    pressAndMove(true, 10.0f);   // a live press, with nothing recorded to hand it to
+    for (int frame = 0; frame < 3; ++frame) {
+        driverFrame(w, in);
+        CHECK_MSG(w.pacer.Ticks() == 0, "an abandoned tick is not charged to the pacer (frame " + std::to_string(frame) + ")");
+        CHECK_MSG(!TimeControl::Get(w.registry).inTick, "the dial is not left inside a tick");
+        CHECK_MSG(!EventQueue::InTick(w.registry) && !EventQueue::Emit(w.registry, EventQueue::Event{}), "the event queue was never opened for it: Emit is refused");
+        CHECK_MSG(clockTick(w.registry) == 60, "the clock does not move");
+        CHECK_MSG(StateHash::Compute(w.registry) == hashAtTheEnd, "and nothing the hash reads changes");
+        CHECK_MSG(!w.session->Stalled() && !Input::ReplayingTick(), "the replay is not stalled and no tick is being replayed");
+        // The latch: BeginTickInput ran for the abandoned tick, so the press was handed to it (and nothing consumed it) on the first
+        // frame, and is gone on the second.
+        CHECK_MSG(Input::TickWasPressed("Fire") == (frame == 0), "the live press is handed to the abandoned tick once and is not left pending (frame " + std::to_string(frame) + ")");
+    }
+    restInput();
+}
+
+void testASceneLoadRequestedByATickEndsThatFramesTicks() {
+    // K22: a load asked for by tick 8, the first of the two ticks that frame owes at 0.04. The tick that asked is the frame's last,
+    // the load is NOT applied by Simulate (it waits for frame scope, below the UI, because clearing a registry while a panel iterates
+    // it is the crash that placement avoids), the pacer is charged for the one tick, and what the frame still owed is not run.
+    restInput();
+    DriverWorld w;
+    if (!startDriverWorld(w, kMainScene, {})) {
+        CHECK_MSG(false, "the world starts: " + w.error);
+        return;
+    }
+    w.layers.Push(std::make_unique<Trace::LoadExtra>(8, kParented), w.registry);
+    legacy::FrameIn in;
+    in.deltaTime = 0.04f;
+    for (int frame = 0; frame < 3; ++frame) driverFrame(w, in);
+    CHECK_EQ(static_cast<int>(clockTick(w.registry)), 7);
+    preSimulate(w, false);
+    w.driver->Simulate({in.deltaTime, 0.0, false, false});
+    CHECK_MSG(clockTick(w.registry) == 8, "the frame stops at the tick that asked for the load (8), not at the ninth it owed");
+    CHECK_MSG(w.pacer.Ticks() == 1, "and the pacer was charged for that one tick");
+    CHECK_MSG(w.sceneManager.HasPending(), "the load is still pending: Simulate does not apply it");
+    CHECK_MSG(w.pacer.Accumulator() > 0.0f, "(a tick is still owed: the break is not a drain of the accumulator)");
+    applyPendingSceneLoad(w);
+    CHECK_MSG(w.sceneLoadedHookCalls == 1 && !w.sceneManager.HasPending() && findByTag(w.registry, "parent") != entt::null,
+              "the load is applied at frame scope and the new scene is in");
+    // The next frame's ticks are the new scene's: the clock was replaced, and the pacer reset forgot what was owed.
+    driverFrame(w, in);
+    CHECK_MSG(clockTick(w.registry) <= 3, "the new scene starts from tick 0: the next frame runs its first ticks (clock " +
+                                                                    std::to_string(clockTick(w.registry)) + ")");
+    restInput();
+}
+
+struct FixedDeltaProbe final : EngineLayer {
+    std::vector<std::pair<uint64_t, uint32_t>> seen;   // tick, the bits of the tick length this tick was handed
+    const char* Name() const override { return "FixedDeltaProbe"; }
+    void OnFixedUpdate(entt::registry& registry, float fixedDelta) override {
+        seen.emplace_back(clockTick(registry), Trace::FloatBits(fixedDelta));
+    }
+};
+
+void testTheTickLengthIsReadOncePerFrame() {
+    // A layer writes `clock.fixedDelta` in tick 1. The frame took the tick's length once, before its first tick, so the frame's
+    // remaining ticks are handed the OLD float and the next frame's first tick the new one. At one tick a frame the two readings
+    // (once a frame, once a tick) are the same, which is why this needs a frame of two or more (M9).
+    restInput();
+    DriverWorld w;
+    if (!startDriverWorld(w, kMainScene, {})) {
+        CHECK_MSG(false, "the world starts: " + w.error);
+        return;
+    }
+    w.layers.Push(std::make_unique<Trace::ClockEditExtra>(1, 0.05f), w.registry);
+    auto probeOwner = std::make_unique<FixedDeltaProbe>();
+    FixedDeltaProbe* probe = probeOwner.get();
+    w.layers.Push(std::move(probeOwner), w.registry);
+    legacy::FrameIn in;
+    in.deltaTime = 0.04f;
+    driverFrame(w, in);
+    CHECK_MSG(probe->seen.size() >= 2, "the first frame runs two ticks (the premise)");
+    driverFrame(w, in);
+    if (probe->seen.size() < 3) return;
+    const uint32_t oldBits = Trace::FloatBits(1.0f / 60.0f);
+    const uint32_t newBits = Trace::FloatBits(0.05f);
+    CHECK_MSG(probe->seen[0].second == oldBits && probe->seen[1].second == oldBits,
+              "the tick that wrote the new length and the tick after it in the same frame are both handed the old one");
+    CHECK_MSG(probe->seen[2].second == newBits, "and the next frame's first tick is handed the new one");
+    restInput();
+}
+
+// ---- H1, the parent matrix the physics reads is the one the last frame left ----------------------------------------------------
+
+std::string matrixDigest(const glm::mat4& matrix) {
+    Trace::Digest digest;
+    for (int column = 0; column < 4; ++column) {
+        for (int row = 0; row < 4; ++row) digest.Float(matrix[column][row]);
+    }
+    return Trace::Hex16(digest.Value());
+}
+
+struct CacheProbe final : EngineLayer {
+    struct Row {
+        size_t frame{0};
+        bool present{false};
+        std::string cache;
+        std::string live;
+    };
+    entt::entity parent{entt::null};
+    std::vector<Row> rows;
+    std::vector<std::string> liveAtTheEndOfTheFrame;
+    size_t frame{0};
+    const char* Name() const override { return "CacheProbe"; }
+    void OnFixedUpdate(entt::registry& registry, float) override {
+        Row row;
+        row.frame = frame;
+        row.present = registry.all_of<WorldTransformComponent>(parent);
+        row.cache = row.present ? matrixDigest(registry.get<WorldTransformComponent>(parent).matrix) : "-";
+        row.live = matrixDigest(registry.get<TransformComponent>(parent).getModelMatrix());
+        rows.push_back(row);
+    }
+    void OnUpdate(entt::registry& registry, float) override {
+        liveAtTheEndOfTheFrame.push_back(matrixDigest(registry.get<TransformComponent>(parent).getModelMatrix()));
+        ++frame;
+    }
+};
+
+void testTheParentMatrixThePhysicsReadsIsTheOneTheLastFrameLeft() {
+    // H1, in unit form, on the parented fixture at two to three ticks a frame (a finding, pinned and not repaired). PhysicsSystem
+    // reads a parent's matrix from the cache the frame's transform passes fill; nothing refreshes it inside a tick, so: absent before
+    // tick 1 of frame 1; the first tick of a later frame reads what the LAST frame's second pass left (the parent's live pose at the
+    // end of that frame); and ticks 2 and 3 of a frame read the same stale matrix as tick 1 while the live pose has moved on. A driver
+    // that refreshed the cache before the ticks, or between them, would make every one of these false (M18).
+    const auto run = [](bool helpfulRefresh, CacheProbe*& out, std::unique_ptr<DriverWorld>& world) {
+        restInput();
+        world = std::make_unique<DriverWorld>();
+        if (!startDriverWorld(*world, kParented, {})) return false;
+        auto probeOwner = std::make_unique<CacheProbe>();
+        out = probeOwner.get();
+        out->parent = findByTag(world->registry, "parent");
+        world->layers.Push(std::move(probeOwner), world->registry);
+        legacy::FrameIn in;
+        in.deltaTime = 0.04f;
+        for (int frame = 0; frame < 8; ++frame) {
+            if (helpfulRefresh) TransformSystem::UpdateWorldTransforms(world->registry);
+            driverFrame(*world, in);
+        }
+        return true;
+    };
+    CacheProbe* probe = nullptr;
+    std::unique_ptr<DriverWorld> world;
+    if (!run(false, probe, world)) {
+        CHECK_MSG(false, "the parented world starts");
+        return;
+    }
+    CHECK_MSG(probe->parent != entt::null && probe->rows.size() >= 15, "the parent is found and ticks run");
+    if (probe->parent == entt::null || probe->rows.size() < 15) return;
+
+    CHECK_MSG(!probe->rows[0].present, "the cache is ABSENT before tick 1 of frame 1: a parented body reads the identity matrix");
+    size_t checkedFirstTicks = 0;
+    size_t checkedLaterTicks = 0;
+    bool movedOn = false;
+    for (size_t i = 1; i < probe->rows.size(); ++i) {
+        const CacheProbe::Row& row = probe->rows[i];
+        const CacheProbe::Row& before = probe->rows[i - 1];
+        if (row.frame != before.frame) {
+            // The first tick of a later frame: the last frame's second pass.
+            CHECK_MSG(row.present && row.cache == probe->liveAtTheEndOfTheFrame[row.frame - 1],
+                      "the first tick of frame " + std::to_string(row.frame) + " reads the parent's pose at the END of the frame before it");
+            ++checkedFirstTicks;
+        } else {
+            CHECK_MSG(row.cache == before.cache, "ticks of one frame read the SAME matrix: frame " + std::to_string(row.frame) + ", tick " + std::to_string(i + 1));
+            movedOn = movedOn || row.live != before.live;
+            ++checkedLaterTicks;
+        }
+    }
+    CHECK_MSG(checkedFirstTicks >= 5 && checkedLaterTicks >= 5, "both kinds of tick were checked");
+    CHECK_MSG(movedOn, "while the parent's live pose moves between those ticks (the world is not blind to a refresh)");
+
+    // THE CONTROL: a refresh before every frame's ticks (the "helpful" one) changes what tick 1 reads, so the probe sees it.
+    CacheProbe* refreshed = nullptr;
+    std::unique_ptr<DriverWorld> refreshedWorld;
+    if (run(true, refreshed, refreshedWorld) && refreshed != nullptr && !refreshed->rows.empty()) {
+        CHECK_MSG(refreshed->rows[0].present && refreshed->rows[0].cache != probe->rows[0].cache,
+                  "a refresh before the first tick makes the cache present at tick 1: the case can see the refresh it exists to forbid");
+    }
+    restInput();
+}
+
+// ---- the paused flag, and the stall guard ------------------------------------------------------------------------------------
+
+struct ResumeFromUpdate final : EngineLayer {
+    const char* Name() const override { return "ResumeFromUpdate"; }
+    void OnUpdate(entt::registry& registry, float) override { TimeControl::Get(registry).SetPaused(false); }
+};
+
+void testAFrameWhoseSimulateBlockDidNotRunReportsNotPaused() {
+    // The original declares `bool framePaused = false;` precisely so that a frame whose block did not run reads false where the
+    // click discard reads it. The driver's flag has an initialiser, is cleared at the statement where the local was declared, and is
+    // set only by Simulate. And what it is FOR: the discard drops a click made in a pause menu even when the menu's own OnUpdate
+    // resumed the game earlier in the same frame, which the live dial no longer says.
+    restInput();
+    DriverWorld w;
+    if (!startDriverWorld(w, kMainScene, {})) {
+        CHECK_MSG(false, "the world starts: " + w.error);
+        return;
+    }
+    CHECK_MSG(!w.driver->FramePaused(), "a driver that has run nothing reads not paused");
+    TimeControl::Get(w.registry).SetPaused(true);
+    w.driver->Simulate({1.0f / 60.0f, 0.0, false, false});
+    CHECK_MSG(w.driver->FramePaused(), "a block that ran with the dial paused says so");
+    w.driver->ClearFramePaused();
+    CHECK_MSG(!w.driver->FramePaused(), "ClearFramePaused is the declaration of the local: the flag reads false again");
+
+    // A frame whose gate is closed (the editor's Pause) runs no block, and reads false whatever the dial says.
+    w.shouldSimulate = false;
+    legacy::FrameIn in;
+    in.deltaTime = 1.0f / 60.0f;
+    driverFrame(w, in);
+    CHECK_MSG(!w.driver->FramePaused(), "a frame whose simulate block did not run reports not paused, though the dial IS paused");
+    w.shouldSimulate = true;
+
+    // The click discard reads it: a click pending, the dial paused at the start of the frame and resumed by a layer's OnUpdate.
+    w.layers.Push(std::make_unique<ResumeFromUpdate>(), w.registry);
+    const entt::entity button = w.registry.create();
+    w.registry.emplace<UIButtonComponent>(button);
+    EntityIds::Assign(w.registry, button);
+    w.registry.get<UIButtonComponent>(button).clickPending = true;
+    TimeControl::Get(w.registry).SetPaused(true);
+    driverFrame(w, in);
+    CHECK_MSG(w.driver->FramePaused() && !TimeControl::Get(w.registry).paused, "the frame began paused and a layer resumed it");
+    CHECK_MSG(!w.registry.get<UIButtonComponent>(button).clickPending, "so the click made in the pause menu is dropped, not handed to the first tick after it");
+    // And the control: not paused at the start, the same click survives a frame that runs no tick.
+    w.registry.get<UIButtonComponent>(button).clickPending = true;
+    legacy::FrameIn quiet;
+    quiet.deltaTime = 0.001f;
+    driverFrame(w, quiet);
+    CHECK_MSG(!w.driver->FramePaused() && w.registry.get<UIButtonComponent>(button).clickPending, "a frame that began running keeps the pending click for the next tick");
+    restInput();
+}
+
+size_t loggedTimes(const std::string& category, const std::string& needle) {
+    size_t count = 0;
+    for (const Log::Entry& entry : Log::Snapshot()) {
+        if (entry.category == category && entry.message.find(needle) != std::string::npos) ++count;
+    }
+    return count;
+}
+
+void testTheStallGuardEndsAWatchedFreeRunAndSaysWhy() {
+    // A layer pauses the game from OnUpdate (per-frame code, which the dial accepts) while a recording of 120 ticks is replayed.
+    // With nobody watching (--frames) the replay is STALLED after kReplayStallFrames frames in a row with nothing running, ends,
+    // and asks the process to quit; with a person watching it is never failed; and a replay that has run out is idle, not stalled.
+    const std::string recording = recordedByTheOracle("stallguard", kMainScene, 1.0f / 60.0f, 120, nullptr);
+    if (recording.empty()) return;
+    const auto replayWithAPauseAt = [&](uint64_t pauseAt, bool nobodyWatching, int frames, int& stalledAfterFrame, int& pausedAfterFrame,
+                                        size_t& logLines, std::string& verdict, bool& quit) {
+        restInput();
+        const size_t before = loggedTimes("Replay", "stalled at tick");
+        DriverWorld w;
+        stalledAfterFrame = -1;
+        pausedAfterFrame = -1;
+        quit = false;
+        if (!startDriverWorld(w, kMainScene, {recording, ""})) {
+            CHECK_MSG(false, "the replay world starts: " + w.error);
+            return;
+        }
+        w.layers.Push(std::make_unique<PauseFromUpdate>(pauseAt), w.registry);
+        legacy::FrameIn in;
+        in.deltaTime = 1.0f / 60.0f;
+        in.nobodyWatching = nobodyWatching;
+        for (int frame = 0; frame < frames; ++frame) {
+            driverFrame(w, in);
+            if (pausedAfterFrame < 0 && TimeControl::Get(w.registry).paused) pausedAfterFrame = frame;
+            if (stalledAfterFrame < 0 && w.session->Stalled()) {
+                stalledAfterFrame = frame;
+                quit = Application::QuitRequested();
+                Application::ClearQuitRequest();   // the latch is the process's: the next case must not start with it set
+            }
+        }
+        std::ostringstream said;
+        w.session->Finish(w.registry, "", said);
+        verdict = said.str();
+        logLines = loggedTimes("Replay", "stalled at tick") - before;
+        Application::ClearQuitRequest();
+        restInput();
+    };
+
+    int stalledAfter = -1;
+    int pausedAfter = -1;
+    size_t lines = 0;
+    std::string verdict;
+    bool quit = false;
+    replayWithAPauseAt(40, true, 700, stalledAfter, pausedAfter, lines, verdict, quit);
+    CHECK_MSG(pausedAfter >= 0, "the layer paused the game (the premise)");
+    CHECK_MSG(stalledAfter == pausedAfter + static_cast<int>(TickPacer::kReplayStallFrames),
+              "stalled exactly kReplayStallFrames frames after the pause (paused after frame " + std::to_string(pausedAfter) + ", stalled after " +
+                  std::to_string(stalledAfter) + ")");
+    CHECK_MSG(quit, "and the process is asked to quit, in the frame it was noted");
+    CHECK_MSG(lines == 1, "and it says why, once, in the log: 'stalled at tick 40 of 120' (" + std::to_string(lines) + " lines)");
+    CHECK_MSG(verdict.find("Replay stalled at tick 40 of 120 recorded") != std::string::npos && verdict.find("reproduced") == std::string::npos,
+              "and the verdict on stdout is not a reproduction: " + verdict);
+
+    replayWithAPauseAt(40, false, 700, stalledAfter, pausedAfter, lines, verdict, quit);
+    CHECK_MSG(stalledAfter < 0 && !quit && lines == 0, "with a person watching, the same replay is never stalled and never asks to quit");
+
+    replayWithAPauseAt(120, true, 700, stalledAfter, pausedAfter, lines, verdict, quit);
+    CHECK_MSG(stalledAfter < 0 && !quit && lines == 0, "paused at the LAST recorded tick the replay is idle, not stalled");
+}
+
+// ---- the sinks, fed every tick ------------------------------------------------------------------------------------------------
+
+struct HoldFromTick final : EngineLayer {
+    size_t holdFrom{0};
+    size_t holdTo{0};
+    std::vector<size_t> currentAtTick;     // [tick - 1]: how many events this tick was delivered
+    std::vector<size_t> pendingAtTick;     // [tick - 1]: how many are waiting for a later tick
+    const char* Name() const override { return "HoldFromTick"; }
+    void OnFixedUpdate(entt::registry& registry, float) override {
+        const uint64_t tick = clockTick(registry);
+        currentAtTick.push_back(EventQueue::Current(registry).size());
+        pendingAtTick.push_back(EventQueue::Pending(registry).size());
+        if (tick == holdFrom) {
+            // Said in the same tick that asks for the hold: the event waits for the first tick that delivers.
+            EventQueue::Event event{};
+            event.name = EventQueue::NameId("kept_through_the_hold");
+            EventQueue::Emit(registry, event);
+            TimeControl::Get(registry).SetWorldHeld(true);
+        }
+        if (tick == holdTo) TimeControl::Get(registry).SetWorldHeld(false);
+    }
+};
+
+void testTheSinksAreFedEveryTick() {
+    // The frame's contact list is cleared at the start of Simulate and holds every tick's contacts when the frame ends; the debug
+    // view's holds the LAST tick's (the behavioural form of the source-text case in test_debugdraw). A frame with no tick has an empty
+    // frame list and keeps the debug list. A HELD tick (a world hold) clears the step contacts, so neither list holds anything from
+    // it (M13: a held tick feeds the tracker nothing, so no trace column sees this), and the events a layer emitted in the tick that
+    // asked for the hold are kept pending through it and delivered by the first tick after (M12).
+    restInput();
+    DriverWorld w;
+    startPassingWorld(w, 0.0f, 0.1f);   // the ball starts inside the volume and overlaps it on every tick
+    auto holdOwner = std::make_unique<HoldFromTick>();
+    HoldFromTick* hold = holdOwner.get();
+    hold->holdFrom = 12;
+    hold->holdTo = 14;
+    w.layers.Push(std::move(holdOwner), w.registry);
+    legacy::FrameIn two;
+    two.deltaTime = 1.0f / 30.0f;
+    legacy::FrameIn one;
+    one.deltaTime = 1.0f / 60.0f;
+    legacy::FrameIn none;
+    none.deltaTime = 0.005f;
+
+    const auto perTick = [&](const SimulationDriver& driver) {
+        return std::make_pair(driver.FrameContacts().size(), driver.DebugContacts().Held().size());
+    };
+    driverFrame(w, two);   // two ticks, one contact each
+    CHECK_MSG(perTick(*w.driver) == std::make_pair(size_t{2}, size_t{1}), "a frame of two ticks: the frame's list holds both ticks' contacts, the debug list the last tick's");
+    driverFrame(w, one);
+    CHECK_MSG(perTick(*w.driver) == std::make_pair(size_t{1}, size_t{1}), "a frame of one tick: one in each");
+    driverFrame(w, none);
+    CHECK_MSG(perTick(*w.driver) == std::make_pair(size_t{0}, size_t{1}),
+              "a frame that ran no tick: the frame's list is cleared at the start of Simulate, and the debug list keeps the last tick's (the view does not blink)");
+    // Ticks so far: 2 + 1 = 3. Run singly up to tick 11, then tick 12 asks for a hold (in the layer, after its physics), 13 and 14 are
+    // held (14 releases it), and 15 runs again.
+    for (int guard = 0; guard < 40 && clockTick(w.registry) < 11; ++guard) driverFrame(w, one);
+    driverFrame(w, one);   // tick 12: asks for the hold; it is not held itself
+    CHECK_MSG(perTick(*w.driver) == std::make_pair(size_t{1}, size_t{1}), "the tick that asks for a hold still runs: one contact");
+    driverFrame(w, one);   // tick 13: held
+    CHECK_MSG(perTick(*w.driver) == std::make_pair(size_t{0}, size_t{0}),
+              "a HELD tick feeds neither list: the solver did not run and the last step's contacts are not carried into it (M13)");
+    CHECK_MSG(hold->currentAtTick.size() > 12 && hold->pendingAtTick.size() > 12, "the layer ran through tick 13 (" + std::to_string(hold->currentAtTick.size()) + " ticks)");
+    CHECK_MSG(hold->currentAtTick.size() > 12 && hold->currentAtTick[12] == 0 && hold->pendingAtTick[12] == 1,
+              "and a held tick delivers nothing and keeps what is pending: the event emitted in the tick that asked is still waiting (M12)");
+    driverFrame(w, one);   // tick 14: held, releases the hold
+    CHECK_MSG(perTick(*w.driver) == std::make_pair(size_t{0}, size_t{0}), "the second held tick: still none");
+    driverFrame(w, one);   // tick 15
+    CHECK_MSG(perTick(*w.driver) == std::make_pair(size_t{1}, size_t{1}), "the first tick after the hold feeds both lists again");
+    CHECK_MSG(hold->currentAtTick.size() > 14 && hold->currentAtTick[14] == 1, "and delivers the event that waited through the hold");
+    restInput();
+}
+
+// ---- nothing is read before it is written ---------------------------------------------------------------------------------------
+
+struct HashLayer final : EngineLayer {
+    std::vector<uint64_t> hashes;
+    const char* Name() const override { return "HashLayer"; }
+    void OnFixedUpdate(entt::registry& registry, float) override { hashes.push_back(StateHash::Compute(registry)); }
+};
+
+void testNothingIsReadBeforeItIsWritten() {
+    // ASan does not see an uninitialised read and -ftrivial-auto-var-init does not reach member storage, so this is the unit-level
+    // half of the check: the driver and the recording session are constructed (placement new, default-initialised) in storage first
+    // filled with 0xA5 and then with 0x00, and the same world is run through each, recording. The hashes of every tick, the recording
+    // and the verdict must be equal, and the flags a frame reads must read as a quiet frame before anything has run.
+    struct Outcome {
+        std::vector<uint64_t> hashes;
+        std::string file;
+        std::string end;
+        bool quietBeforeTheFirstFrame{false};
+    };
+    const auto run = [](int fill) {
+        restInput();
+        Outcome out;
+        const fs::path path = scratchDirectory() / ("fill_" + std::to_string(fill) + ".replay");
+        std::error_code ec;
+        fs::remove(path, ec);
+        DriverWorld w(fill);
+        out.quietBeforeTheFirstFrame = !w.driver->FramePaused() && w.driver->FrameContacts().empty() && w.driver->DebugContacts().Held().empty() &&
+                                       !w.session->Recording() && !w.session->Replaying() && !w.session->Diverged() && !w.session->Stalled() &&
+                                       w.session->ReplayTickCount() == 0;
+        if (!startDriverWorld(w, kMainScene, {"", path.string()})) {
+            CHECK_MSG(false, "the world starts: " + w.error);
+            return out;
+        }
+        auto probeOwner = std::make_unique<HashLayer>();
+        HashLayer* hashes = probeOwner.get();
+        w.layers.Push(std::move(probeOwner), w.registry);
+        legacy::FrameIn in;
+        in.deltaTime = 0.04f;
+        for (int frame = 0; frame < 60; ++frame) driverFrame(w, in);
+        std::ostringstream said;
+        w.session->Finish(w.registry, path.string(), said);
+        out.hashes = hashes->hashes;
+        out.file = readTextFile(path);
+        out.end = endText(w.registry, w.session->Diverged(), w.session->DivergedAtTick(), w.session->Stalled(), 0, w.sceneLoadedHookCalls);
+        restInput();
+        return out;
+    };
+    const Outcome plain = run(-1);
+    const Outcome patterned = run(0xA5);
+    const Outcome zeroed = run(0x00);
+    CHECK_MSG(plain.hashes.size() >= 100, "the world ticked (" + std::to_string(plain.hashes.size()) + ")");
+    for (const Outcome* out : {&plain, &patterned, &zeroed}) {
+        CHECK_MSG(out->quietBeforeTheFirstFrame, "before its first frame a driver and a session read as quiet: nothing paused, no contacts, nothing recorded, replayed, diverged or stalled");
+    }
+    CHECK_MSG(patterned.hashes == plain.hashes && zeroed.hashes == plain.hashes, "the hash of every tick is the same whatever the storage held before the objects were built");
+    CHECK_MSG(patterned.file == plain.file && zeroed.file == plain.file, "and so is the recording the run wrote");
+    CHECK_MSG(patterned.end == plain.end && zeroed.end == plain.end, "and the run's end");
+}
+
 // ---- the source-text cases ---------------------------------------------------------------------------------------------------
 
 // Runs of whitespace (and a comment's slashes at a line start) reduced to single spaces, so a statement that wraps across lines
@@ -1294,6 +3073,14 @@ std::string textOfRun(const std::string& source) {
     const size_t begin = source.find("void SupersonicApp::Run() {");
     if (begin == std::string::npos) return {};
     const size_t end = source.find("\nvoid SupersonicApp::", begin + 10);
+    return source.substr(begin, end == std::string::npos ? std::string::npos : end - begin);
+}
+
+// The text of SimulationDriver::Simulate, from its signature to the next function of the file at column zero.
+std::string textOfSimulate(const std::string& source) {
+    const size_t begin = source.find(squeezed("void SimulationDriver::Simulate(const FrameInput& in) {"));
+    if (begin == std::string::npos) return {};
+    const size_t end = source.find("void SimulationDriver::", begin + 10);
     return source.substr(begin, end == std::string::npos ? std::string::npos : end - begin);
 }
 
@@ -1371,61 +3158,69 @@ void testRunHandsThePhasesWhatTheyAreMeantToGet() {
     has(run, "if (!(m_playMode.ShouldSimulate() || stepping) || TimeTravelDebugger::IsRewinding() || timeControl.DiscardsQueuedInput()) { Input::DiscardPendingTickInput(); }",
         "the discard expression: nothing is going to consume this frame's input edges (editor pause, a scrub, the game's pause)");
     has(run, "const bool stepping = m_playMode.ConsumeSingleStep();", "stepping is the editor's Step, read once, before the discard (M24)");
-    has(run, "bool framePaused = false;", "the paused flag is false for a frame whose simulate block did not run");
+    // The paused flag is the driver's now (C3): Run clears it where it declared the local, after SyncScene and before the gate, so a
+    // frame whose simulate block does not run reads false where the click discard reads it, and it no longer declares a local.
+    has(run, "m_driver.ClearFramePaused();", "the paused flag is cleared where the local was declared: a frame whose block did not run reads not paused");
+    CHECK_MSG(run.find("bool framePaused") == std::string::npos && run.find("framePaused =") == std::string::npos,
+              "and Run holds no local of it any more: only the driver writes it");
 
-    // The pacer's call and the values it is handed (moved into Simulate by C3).
-    has(run, "m_pacer.BeginFrame(timeControl, deltaTime, gameTick, clampedAway, stepping);",
+    // THE CALL (C3). What the frame hands the driver, in the order of FrameInput's fields: the delta the simulation is fed, what the clamp
+    // threw away, whether the editor stepped, and whether nobody is watching (--frames). No corpus line varies the last three (M23: 0
+    // handed as clampedAway; M24: false handed as stepping; and a `true` handed as nobodyWatching would fail every watched replay),
+    // so this spelling is what holds them. The perf sample's tick count is read straight after it, from the same pacer, and the call
+    // is inside the editor's two gates, which stay in Run.
+    has(run, "if (m_playMode.ShouldSimulate() || stepping) { if (!TimeTravelDebugger::IsRewinding()) { m_driver.Simulate({deltaTime, clampedAway, stepping, m_options.maxFrames > 0}); m_perfTicks = m_pacer.Ticks();",
+        "the driver's call, handed deltaTime, clampedAway, stepping and --frames, inside the two gates, with the perf sample's tick count read right after it");
+    CHECK_MSG(countOf(run, "m_driver.Simulate(") == 1, "one call of the driver's tick in Run");
+    has(run, "InterpolationSystem::Apply(m_registry, m_pacer.Alpha());",
+        "the frame is drawn between the last two ticks by the alpha the pacer ended the frame with (the float the block used to store in clock.alpha)");
+
+    // What the block moved out of Run: none of its statements, none of the members it wrote, are in Run's text any more.
+    for (const char* moved : {"m_pacer.BeginFrame(", "m_pacer.NextTick(", "m_pacer.BeginTick(", "m_pacer.EndTick(", "m_pacer.EndFrame(", "m_frameContacts", "m_debugContacts", "m_stepContacts",
+                              "m_contacts.", "m_recordingSession.Step(", "m_recordingSession.NoteStalled(", "TickPacer::ReplayIsStalled(", "EventQueue::BeginTick(", "PhysicsSystem::Update(",
+                              "ScriptEngine::Update(", "InterpolationSystem::BeginTick(", "InterpolationSystem::EndTick(", "Input::BeginTickInput(", "UIInput::BeginTickClicks("}) {
+        CHECK_MSG(run.find(moved) == std::string::npos, std::string("the block's statement `") + moved + "` is not in Run any more: it is the driver's");
+    }
+
+    // The statements that moved are where they were, spelled with the driver's own names, in SimulationDriver.cpp: the pacer's call and
+    // the values it is handed, the replay's early break, the load-break and the stall guard's 'nobody is watching' (--frames, handed in).
+    const std::string driverSource = withoutComments(readFile("src/core/SimulationDriver.cpp"));
+    CHECK_MSG(!driverSource.empty(), "src/core/SimulationDriver.cpp is read");
+    const std::string simulate = textOfSimulate(driverSource);
+    CHECK_MSG(!simulate.empty(), "SimulationDriver::Simulate is found");
+    has(simulate, "m_p.pacer.BeginFrame(timeControl, in.deltaTime, gameTick, in.clampedAway, in.stepping);",
         "the pacer is handed the frame's delta, the tick, what the clamp threw away and whether the editor stepped (M23, M24)");
-    has(run, "framePaused = m_pacer.FramePaused();", "the dial's pause as the frame's pacing saw it");
-    has(run, "if (!m_recordingSession.Step(m_registry, clock.tick)) break;", "a replay out of ticks leaves the loop here, after the two latches and before the pacer's BeginTick");
-    has(run, "if (m_sceneManager.HasPending()) break;", "a load asked for by a tick ends the frame's ticks");
-    has(run, "TickPacer::ReplayIsStalled(m_pacer.StalledFrames(), m_options.maxFrames > 0, clock.tick, m_recordingSession.ReplayTickCount())",
-        "the stall guard's 'nobody is watching' is --frames");
+    has(simulate, "m_framePaused = m_p.pacer.FramePaused();", "the dial's pause as the frame's pacing saw it");
+    has(simulate, "if (!m_p.recording.Step(m_p.registry, clock.tick)) break;", "a replay out of ticks leaves the loop here, after the two latches and before the pacer's BeginTick");
+    has(simulate, "if (m_p.sceneManager.HasPending()) break;", "a load asked for by a tick ends the frame's ticks");
+    has(simulate, "TickPacer::ReplayIsStalled(m_p.pacer.StalledFrames(), in.nobodyWatching, clock.tick, m_p.recording.ReplayTickCount())",
+        "the stall guard's 'nobody is watching' is what Run hands in: --frames");
+    has(simulate, "m_p.recording.NoteStalled(clock.tick);", "and the stall is noted on the session");
+    CHECK_MSG(simulate.find("m_options") == std::string::npos && simulate.find("m_registry") == std::string::npos && simulate.find("m_pacer") == std::string::npos,
+              "no member of the app is named in the driver's tick: the app's options and registry are reached through what it was handed");
+    CHECK_MSG(countOf(simulate, "break;") == 2, "and the tick still has its two breaks");
 
     // The click discard after the UI: the live play state AND the state the frame began with.
-    has(run, "if (!m_playMode.ShouldSimulate() || framePaused || timeControl.DiscardsQueuedInput()) { UIInput::DiscardPendingClicks(m_registry); }",
+    has(run, "if (!m_playMode.ShouldSimulate() || m_driver.FramePaused() || timeControl.DiscardsQueuedInput()) { UIInput::DiscardPendingClicks(m_registry); }",
         "clicks nothing will consume are dropped, by the live ShouldSimulate() and the state the frame BEGAN with (M25)");
     has(run, "m_registry.ctx().insert_or_assign<ContactTracker*>(&m_contactTracker);", "the tracker is republished after a load");
 }
 
-// The markers of the frame's phases, in the order Run calls them, and what each is. A marker is the first occurrence AFTER the
+// The markers of the frame's phases, in the order they are called, and what each is. A marker is the first occurrence AFTER the
 // previous one, so a marker moved above its predecessor is not found where it is expected.
 struct Phase { const char* marker; const char* name; };
 
-const std::vector<Phase>& oldRunPhases() {
+// The frame, in SupersonicApp::Run: the tick is ONE call of the driver since C3, at the statement where the block stood.
+const std::vector<Phase>& runPhases() {
     static const std::vector<Phase> phases = {
         {"InputPolling::Poll(*m_window);", "poll the devices once"},
         {"const bool stepping = m_playMode.ConsumeSingleStep();", "stepping"},
         {"Input::DiscardPendingTickInput();", "input discard"},
         {"m_layers.SyncScene(m_registry);", "SyncScene"},
-        {"bool framePaused = false;", "framePaused cleared"},
-        {"m_pacer.BeginFrame(", "pacer BeginFrame"},
-        {"m_frameContacts.clear();", "frame contacts cleared"},
-        {"while (m_pacer.NextTick()) {", "the tick loop"},
-        {"m_contacts.clear();", "tick: contacts-clear"},
-        {"InterpolationSystem::BeginTick(m_registry);", "tick: interp-begin"},
-        {"Input::BeginTickInput();", "tick: input latch"},
-        {"UIInput::BeginTickClicks(m_registry);", "tick: click latch"},
-        {"if (!m_recordingSession.Step(m_registry, clock.tick)) break;", "tick: input-phase (RecordingSession::Step)"},
-        {"m_pacer.BeginTick();", "tick: pacer BeginTick (plan)"},
-        {"EventQueue::BeginTick(m_registry, tickPlan.held);", "tick: events-begin"},
-        {"PhysicsSystem::Update(m_registry, physicsStep, &m_stepContacts);", "tick: physics"},
-        {"++clock.tick;", "tick: clock"},
-        {"SpriteAnimationSystem::Update(m_registry, gameTick);", "tick: sprites"},
-        {"m_layers.FixedUpdate(m_registry, gameTick);", "tick: layers"},
-        {"m_frameContacts.insert(", "tick: contacts-fold"},
-        {"m_debugContacts.OnTick(m_contacts);", "tick: debug-contacts"},
-        {"m_contactTracker.Update(m_contacts);", "tick: tracker"},
-        {"ScriptEngine::Update(m_registry, gameTick);", "tick: scripts"},
-        {"ScriptEngine::ApplyPendingCommands(m_registry);", "tick: commands"},
-        {"EventQueue::EndTick(m_registry);", "tick: events-end"},
-        {"InterpolationSystem::EndTick(m_registry);", "tick: interp-end"},
-        {"Input::EndReplayedTick();", "tick: input-end"},
-        {"m_pacer.EndTick();", "tick: pace"},
-        {"if (m_sceneManager.HasPending()) break;", "tick: load-break"},
-        {"m_pacer.EndFrame();", "pacer EndFrame"},
-        {"TickPacer::ReplayIsStalled(", "stall guard"},
-        {"InterpolationSystem::Apply(m_registry, clock.alpha);", "Apply"},
+        {"m_driver.ClearFramePaused();", "framePaused cleared"},
+        {"m_driver.Simulate(", "the tick (SimulationDriver::Simulate)"},
+        {"m_perfTicks = m_pacer.Ticks();", "the perf sample's tick count"},
+        {"InterpolationSystem::Apply(m_registry, m_pacer.Alpha());", "Apply"},
         {"AudioSystem::Update(", "audio"},
         {"AnimationSystem::Advance(", "animation"},
         {"ParticleSystem::Update(", "particles"},
@@ -1434,6 +3229,7 @@ const std::vector<Phase>& oldRunPhases() {
         {"m_editorLayer->BuildUI(", "BuildUI"},
         {"applyPendingSceneLoad();", "apply a pending scene load"},
         {"m_contactTracker.Clear();", "edit-mode clear"},
+        {"m_driver.ClearContactViews();", "edit-mode clear of the contact views"},
         {"UIInput::DiscardPendingClicks(m_registry);", "click discard"},
         {"insert_or_assign<ContactTracker*>(&m_contactTracker);", "tracker republish"},
         {"ImGui::Render();", "ImGui::Render"},
@@ -1442,29 +3238,46 @@ const std::vector<Phase>& oldRunPhases() {
     return phases;
 }
 
-void testRunCallsThePhasesInOneOrder() {
-    // SOURCE TEXT. The order of the frame's phase calls in SupersonicApp::Run, as the old text has them (the twenty named steps of
-    // the tick, and the frame's around it). Written in C0 against Run alone; C4 adds RunFrame, extracts the ordered phase calls of
-    // both and requires them equal modulo the omissions the contract lists. A marker found only BEFORE its predecessor, or not at
-    // all, is a statement that moved: the catcher, by spelling and order and not by meaning, of M14 (SyncScene moved), M15
-    // (Interpolate after the layers), M16 and M17 (a transform pass dropped or moved) and M18 (an extra pass before the ticks), which
-    // every pin is blind to.
-    const std::string source = readFile("src/core/SupersonicApp.cpp");
-    CHECK_MSG(!source.empty(), "src/core/SupersonicApp.cpp is read");
-    if (source.empty()) return;
-    const std::string run = withoutComments(textOfRun(source));
-    CHECK_MSG(!run.empty(), "SupersonicApp::Run is found");
+// The tick's twenty named steps and the frame around them, in SimulationDriver::Simulate: the same order the old text of Run had
+// (the markers are the old ones with the driver's names), searched in the text of the function that holds them now.
+const std::vector<Phase>& driverPhases() {
+    static const std::vector<Phase> phases = {
+        {"m_p.pacer.BeginFrame(", "pacer BeginFrame"},
+        {"m_frameContacts.clear();", "frame contacts cleared"},
+        {"while (m_p.pacer.NextTick()) {", "the tick loop"},
+        {"m_contacts.clear();", "tick: contacts-clear"},
+        {"InterpolationSystem::BeginTick(m_p.registry);", "tick: interp-begin"},
+        {"Input::BeginTickInput();", "tick: input latch"},
+        {"UIInput::BeginTickClicks(m_p.registry);", "tick: click latch"},
+        {"if (!m_p.recording.Step(m_p.registry, clock.tick)) break;", "tick: input-phase (RecordingSession::Step)"},
+        {"m_p.pacer.BeginTick();", "tick: pacer BeginTick (plan)"},
+        {"EventQueue::BeginTick(m_p.registry, tickPlan.held);", "tick: events-begin"},
+        {"PhysicsSystem::Update(m_p.registry, physicsStep, &m_stepContacts);", "tick: physics"},
+        {"++clock.tick;", "tick: clock"},
+        {"SpriteAnimationSystem::Update(m_p.registry, gameTick);", "tick: sprites"},
+        {"m_p.layers.FixedUpdate(m_p.registry, gameTick);", "tick: layers"},
+        {"m_frameContacts.insert(", "tick: contacts-fold"},
+        {"m_debugContacts.OnTick(m_contacts);", "tick: debug-contacts"},
+        {"m_p.contactTracker.Update(m_contacts);", "tick: tracker"},
+        {"ScriptEngine::Update(m_p.registry, gameTick);", "tick: scripts"},
+        {"ScriptEngine::ApplyPendingCommands(m_p.registry);", "tick: commands"},
+        {"EventQueue::EndTick(m_p.registry);", "tick: events-end"},
+        {"InterpolationSystem::EndTick(m_p.registry);", "tick: interp-end"},
+        {"Input::EndReplayedTick();", "tick: input-end"},
+        {"m_p.pacer.EndTick();", "tick: pace"},
+        {"if (m_p.sceneManager.HasPending()) break;", "tick: load-break"},
+        {"m_p.pacer.EndFrame();", "pacer EndFrame"},
+        {"TickPacer::ReplayIsStalled(", "stall guard"},
+    };
+    return phases;
+}
 
-    // Only the part of Run after the polling: the prologue has its own `m_contactTracker.Clear()`-shaped lines elsewhere.
-    size_t at = run.find(squeezed("InputPolling::Poll(*m_window);"));
-    CHECK_MSG(at != std::string::npos, "the frame's poll is found");
-    if (at == std::string::npos) return;
-
-    std::string found;
+// Whether `phases` are all found in `text`, in order, from `at`; `found` is the list for a message.
+bool phasesInOrder(const std::string& text, size_t at, const std::vector<Phase>& phases, std::string& found) {
     bool inOrder = true;
-    const char* previous = "the poll";
-    for (const Phase& phase : oldRunPhases()) {
-        const size_t next = run.find(squeezed(phase.marker), at);
+    const char* previous = "the start";
+    for (const Phase& phase : phases) {
+        const size_t next = text.find(squeezed(phase.marker), at);
         if (next == std::string::npos) {
             inOrder = false;
             // A marker not found AFTER its predecessor is either gone or moved above it - or its predecessor moved below it, which
@@ -1477,13 +3290,47 @@ void testRunCallsThePhasesInOneOrder() {
         at = next + 1;
         previous = phase.name;
     }
-    CHECK_MSG(inOrder, "the phases of Run, in the order they must be found:\n" + found);
+    return inOrder;
+}
 
-    // The pass count: two transform passes in Run, never a third (M18's "helpful refresh" is a call that is not a marker).
+void testRunCallsThePhasesInOneOrder() {
+    // SOURCE TEXT. The order of the frame's phase calls in SupersonicApp::Run (the tick is one call of the driver since C3) and of the
+    // tick's twenty named steps inside SimulationDriver::Simulate, as the text has them. Written in C0 against Run alone, with the tick
+    // inline; C3 moved the tick's markers to the driver's text, unchanged in order and in number; C4 adds RunFrame, extracts the
+    // ordered phase calls of both and requires them equal modulo the omissions the contract lists. A marker found only BEFORE its
+    // predecessor, or not at all, is a statement that moved: the catcher, by spelling and order and not by meaning, of M14 (SyncScene
+    // moved), M15 (Interpolate after the layers), M16 and M17 (a transform pass dropped or moved) and M18 (an extra pass before the
+    // ticks), which every pin is blind to.
+    const std::string source = readFile("src/core/SupersonicApp.cpp");
+    CHECK_MSG(!source.empty(), "src/core/SupersonicApp.cpp is read");
+    if (source.empty()) return;
+    const std::string run = withoutComments(textOfRun(source));
+    CHECK_MSG(!run.empty(), "SupersonicApp::Run is found");
+
+    // Only the part of Run after the polling: the prologue has its own `m_contactTracker.Clear()`-shaped lines elsewhere.
+    const size_t at = run.find(squeezed("InputPolling::Poll(*m_window);"));
+    CHECK_MSG(at != std::string::npos, "the frame's poll is found");
+    if (at == std::string::npos) return;
+
+    std::string found;
+    CHECK_MSG(phasesInOrder(run, at, runPhases(), found), "the phases of Run, in the order they must be found:\n" + found);
+
+    // The tick's steps, in the driver's text.
+    const std::string driverSource = withoutComments(readFile("src/core/SimulationDriver.cpp"));
+    CHECK_MSG(!driverSource.empty(), "src/core/SimulationDriver.cpp is read");
+    const std::string simulate = textOfSimulate(driverSource);
+    CHECK_MSG(!simulate.empty(), "SimulationDriver::Simulate is found");
+    std::string driverFound;
+    CHECK_MSG(phasesInOrder(simulate, 0, driverPhases(), driverFound), "the steps of the tick in SimulationDriver::Simulate, in the order they must be found:\n" + driverFound);
+
+    // The pass count: two transform passes in Run, never a third (M18's "helpful refresh" is a call that is not a marker), and none in
+    // the driver's tick (a refresh inside the tick is H1's repair, which this card does not make).
     size_t passes = 0;
     for (size_t pos = run.find("TransformSystem::UpdateWorldTransforms("); pos != std::string::npos;
          pos = run.find("TransformSystem::UpdateWorldTransforms(", pos + 1)) ++passes;
     CHECK_EQ(static_cast<int>(passes), 2);
+    CHECK_MSG(simulate.find("UpdateWorldTransforms") == std::string::npos && simulate.find("InterpolationSystem::Apply") == std::string::npos,
+              "the driver's tick refreshes no world matrix and draws no interpolated pose: both are the frame's");
     size_t applies = 0;
     for (size_t pos = run.find("InterpolationSystem::Apply("); pos != std::string::npos; pos = run.find("InterpolationSystem::Apply(", pos + 1)) ++applies;
     CHECK_EQ(static_cast<int>(applies), 1);
@@ -1505,6 +3352,26 @@ static void runTests() {
     testLegacyFrameLoadsASceneWhereTheOldFrameDid();
     testLegacyFrameStopsAReplayThatAPauseHasStalled();
     testLegacyFrameIsRepeatableInOneProcess();
+    testTheDriverEqualsTheFrozenLegacyFrameOnMainScene();
+    testTheDriverReproducesWhatTheRealAppRecorded();
+    testTheDriverEqualsTheFrozenLegacyFrameOnTheParentedAndInterpolatedWorlds();
+    testTheDriverEqualsTheFrozenLegacyFrameWhateverTheDialAsks();
+    testTheDriverEqualsTheFrozenLegacyFrameWhateverTheFrameIsHandedAndWhateverALayerWrites();
+    testTheDriverEqualsTheFrozenLegacyFrameOnTheHullAndALoad();
+    testTheDriverEqualsTheFrozenLegacyFrameOnAReplay();
+    testTheDriverWasComparedInEveryWorld();
+    testATickRunsItsStepsInTheAppsOrder();
+    testTheInputLatchesHandOneTickEachEdge();
+    testASceneReplacedLastFrameIsAnnouncedBeforeTheFirstTick();
+    testTheTrackerSeesOneTicksContactsWhateverTheFrameRan();
+    testAReplayThatRunsOutAbandonsTheTickCleanly();
+    testASceneLoadRequestedByATickEndsThatFramesTicks();
+    testTheTickLengthIsReadOncePerFrame();
+    testTheParentMatrixThePhysicsReadsIsTheOneTheLastFrameLeft();
+    testAFrameWhoseSimulateBlockDidNotRunReportsNotPaused();
+    testTheStallGuardEndsAWatchedFreeRunAndSaysWhy();
+    testTheSinksAreFedEveryTick();
+    testNothingIsReadBeforeItIsWritten();
     testRunHandsThePhasesWhatTheyAreMeantToGet();
     testRunCallsThePhasesInOneOrder();
 }

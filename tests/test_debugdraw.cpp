@@ -1337,14 +1337,16 @@ void testTheHeldListIsTheLastTicksAndIsClearedWhereTheWorldIsGone() {
 }
 
 void testTheAppFeedsTheHeldListOnEveryTickWhateverTheSwitchSays() {
-    // The wiring that SupersonicApp::Run has and no suite reaches (it needs a window and a device), read as text, as the renderer's
-    // pipeline construction is: the held list is replaced at the end of EVERY tick, straight after the tick's contacts are folded
-    // into the frame's, and not only while the contacts switch is on. Gated on the switch, a list fed while it was on went on
+    // The wiring that the tick has and no suite reaches through a window (it needs a window and a device), read as text, as the
+    // renderer's pipeline construction is: the held list is replaced at the end of EVERY tick, straight after the tick's contacts are
+    // folded into the frame's, and not only while the contacts switch is on. The tick is SimulationDriver::Simulate since HU17's C3
+    // (it was inline in SupersonicApp::Run), whose members keep their names so that this expression does not change; the
+    // behavioural form of the same claim is test_simdriver's testTheSinksAreFedEveryTick. Gated on the switch, a list fed while it was on went on
     // being drawn, stale, when it was switched off and on again (ghost arrows at positions worked out from the bodies' CURRENT
     // bounds), and a switch turned on while the simulation was paused drew that old list - or nothing - for the whole pause
     // instead of the frozen last tick a paused simulation is meant to show. Off, the cost is one copy of a vector per tick.
-    const std::string source = readFile("src/core/SupersonicApp.cpp");
-    CHECK_MSG(!source.empty(), "src/core/SupersonicApp.cpp is read (the suite runs from the repository root)");
+    const std::string source = readFile("src/core/SimulationDriver.cpp");
+    CHECK_MSG(!source.empty(), "src/core/SimulationDriver.cpp is read (the suite runs from the repository root)");
     const std::regex feeds(R"(m_frameContacts\.insert\([^;]*\);\s*(//[^\n]*\s*)*m_debugContacts\.OnTick\(m_contacts\);)");
     CHECK_MSG(std::regex_search(source, feeds),
               "m_debugContacts.OnTick(m_contacts) follows the fold into m_frameContacts directly, with no condition between: every tick feeds it");

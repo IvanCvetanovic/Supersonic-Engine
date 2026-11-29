@@ -31,6 +31,7 @@
 #include "core/SimCounts.hpp"
 #include "core/InputRecording.hpp"
 #include "core/RecordingSession.hpp"
+#include "core/SimulationDriver.hpp"
 #include "core/LayerStack.hpp"
 #include "core/AnimationLibrary.hpp"
 #include "core/MaterialLibrary.hpp"
@@ -245,11 +246,6 @@ private:
     // layer holds a pointer to must not be one of the things that goes.
     WorldShapes m_worldShapes;
 
-    // The last tick's contacts, kept for the physics debug view (core/DebugDraw.hpp): a frame that runs no tick has an empty
-    // m_frameContacts, and a view drawn from it would blink. Replaced at the end of every tick (only while the contacts view
-    // is on), cleared when the editor stops and when a scene load succeeds.
-    DebugContactMemory m_debugContacts;
-
     // The screen overlay, owned here for the same reason: a game's HUD is
     // emitted from a layer, into a buffer that must survive a scene load.
     ScreenOverlay m_screenOverlay;
@@ -289,14 +285,6 @@ private:
     // A game's limit was ignored under --fixed-step, and said so once.
     bool m_notedFixedStepLimit{false};
 
-    // Reused between frames so the fixed-step loop does not allocate per step.
-    std::vector<PhysicsSystem::Contact> m_stepContacts;
-
-    // THIS TICK's contacts, which is what the contact tracker is fed and
-    // therefore what a script sees when it asks what it touched. Cleared at the
-    // top of every tick.
-    std::vector<PhysicsSystem::Contact> m_contacts;
-
     // The run being written down, or the one being played back, and what a replay decided about itself
     // (core/RecordingSession.hpp: SetUp at the end of the constructor, Step at the top of every tick, Finish after the loop).
     // At most one of recording and replaying is ever set - LaunchOptions refuses both, because a run recording the input
@@ -308,13 +296,12 @@ private:
     // writeScreenshot has said that its picture holds no screen overlay (the overlay was drawn on the window).
     bool m_screenshotOverlayNoted{false};
 
-    // THIS FRAME's, for the editor's count. Two vectors because the two
-    // consumers want different things: a tracker turning contacts into
-    // Enter/Stay/Exit has to be handed exactly one tick's worth or the phases
-    // depend on how many ticks the frame ran, while a panel showing a number to
-    // a person wants the frame, or it flickers whenever the frame runs more
-    // than one. One vector served both, and served the tracker wrongly.
-    std::vector<PhysicsSystem::Contact> m_frameContacts;
+    // THE TICK (core/SimulationDriver.hpp), borrowing the registry, the layers, the pacer, the contact tracker, the scene manager
+    // and the recording session above, and owning what the moved text alone writes: the tick's two contact lists, the frame's
+    // list for the editor's count, the debug view's held copy of the last tick's, and the dial's pause as the frame saw it.
+    // Declared LAST, so it is destroyed FIRST and nothing it borrows is gone while it exists: the tracker in particular is
+    // declared before the registry and dies after it, with a raw pointer to it in the registry's context, and stays where it is.
+    SimulationDriver m_driver{SimulationDriver::Parts{m_registry, m_layers, m_pacer, m_contactTracker, m_sceneManager, m_recordingSession}};
 };
 
 } // namespace Supersonic

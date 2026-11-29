@@ -1495,8 +1495,11 @@ if steps == 5: accumulator = 0            <- drop the remainder, do not bank it
 ```
 
 The accumulator, the cap and the write-off are `TickPacer` (`core/TickPacer.hpp`),
-which `Run` drives (`BeginFrame`, `NextTick`, `EndTick`, `EndFrame`); the clamp
-above is upstream of it and the tick's body stays in `Run`. It was four statements
+which `SimulationDriver::Simulate` drives (`BeginFrame`, `NextTick`, `EndTick`,
+`EndFrame`); the clamp above is upstream of it, and the tick's body is that function
+(`core/SimulationDriver.hpp`, HU17 C3: the block that used to sit inline in `Run`,
+moved with its twenty named steps and both of its `break`s, which `Run` calls once a
+frame, inside the editor's two gates). It was four statements
 inline, and its only other existence was copies in two test suites; the old loop is
 now kept verbatim in `tests/test_timecontrol.cpp` as the oracle the class is held to
 bit for bit. The clamp and the arithmetic around it (the elapsed time cast to float

@@ -38,7 +38,7 @@ namespace Supersonic {
 // less any hit-stop it spent, times the scale. Real seconds are only ever read from the delta the app passes,
 // and from the wall clock the budget below uses; neither reaches a tick. The 0.10 s clamp on a frame's
 // delta, and the bookkeeping of the time it threw away, stay upstream of the pacer (ComputeFrameDelta, core/FrameTiming.hpp,
-// which the app calls once a frame). The tick body stays in Run.
+// which the app calls once a frame). The tick body is SimulationDriver::Simulate (core/SimulationDriver.hpp).
 // The game tick is passed in every frame, because the app re-reads the clock's authored rate each frame (a
 // scene load can change it).
 //
