@@ -73,7 +73,7 @@ public:
     uint64_t ActualHash() const { return m_replayActualHash; }
 
     // Whether a --replay run with --frames STOPPED ADVANCING, with recorded ticks left: the game was paused (or its time scale
-    // set to 0) from per-frame code and nothing resumed it (TickPacer::ReplayIsStalled decides, SupersonicApp::Run asks). Noted
+    // set to 0) from per-frame code and nothing resumed it (TickPacer::ReplayIsStalled decides, SimulationDriver::Simulate asks). Noted
     // by the app's stall guard, with the tick it stopped at; Finish then says so in its own words.
     bool Stalled() const { return m_replayStalled; }
     void NoteStalled(uint64_t tick) {

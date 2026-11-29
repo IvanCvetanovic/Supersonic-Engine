@@ -3,11 +3,13 @@
 # Proves what the REAL APP hands a layer under a WORLD HOLD: no event, and no contact edge it already delivered.
 #
 # A world hold (core/TimeControl.hpp) skips the engine's physics, flipbooks, scripts and contact tracker while layers keep
-# ticking, and a layer reads the event queue and the contact tracker on every tick. Two lines of SupersonicApp::Run carry
-# that - EventQueue::BeginTick(registry, held), and ContactTracker::HoldTick on a held tick - and no suite can construct the
-# app, so a mistake in either passes every suite: before the S7 fix pass a held tick delivered the event queue's contents to
-# the layers and cleared them with no script having run (a listener script never heard an event emitted in the tick that
-# asked for the hold), and a layer re-read the last real tick's contact Enter on every held tick.
+# ticking, and a layer reads the event queue and the contact tracker on every tick. Two lines of SimulationDriver::Simulate
+# (src/core/SimulationDriver.cpp: the tick, moved out of SupersonicApp::Run by HU17 C3) carry that - EventQueue::BeginTick(registry,
+# held), and ContactTracker::HoldTick on a held tick. Until the driver existed no suite could construct the app, so a mistake in
+# either passed every suite: before the S7 fix pass a held tick delivered the event queue's contents to the layers and cleared them
+# with no script having run (a listener script never heard an event emitted in the tick that asked for the hold), and a layer
+# re-read the last real tick's contact Enter on every held tick. test_simdriver now holds both through the driver (the sinks case
+# and testAHeldTickTellsTheTrackerNothingStartedAndNothingStopped); this probe is the same two lines through the REAL app.
 #
 # tests/replay_stall_host.cpp, with SUPERSONIC_HOLD_PROBE_AT=T, runs the real SupersonicApp with a layer that emits one event
 # and asks for a 5-tick hold at tick T and reads what it is delivered on the ticks after. It prints `[Probe] PASS` and exits 0, or

@@ -3171,8 +3171,9 @@ each was a separate confusion rather than a missing feature:
 **`TimeControl`, a dial that paces the loop and never changes what a tick does.** The game's
 time scale, pause, hit-stop and world hold live in one struct in the registry's context
 (`core/TimeControl.hpp`), and the accumulator they act on is `TickPacer` (`core/TickPacer.hpp`),
-which `Run` drives (`BeginFrame`, `NextTick`, `BeginTick`, `EndTick`, `EndFrame`) and a suite can
-run without the app. The rule everything below serves: **it changes how many ticks run per second
+which `SimulationDriver::Simulate` drives (`BeginFrame`, `NextTick`, `BeginTick`, `EndTick`,
+`EndFrame`; HU17 C3 moved the tick out of `Run`) and a suite can run without the app. The rule
+everything below serves: **it changes how many ticks run per second
 of real time, never a tick's length, input or order**, so a run reproduces itself tick for tick
 under any pacing and nothing about it is written to a replay. Scale 0.5 is half as many ticks, not
 a stretched step (which would change what physics computes); the frame is drawn between ticks by
