@@ -55,6 +55,13 @@ assets/shaders/compiler.pin  text eol=lf
 assets/shaders/shaders.lock  text eol=lf
 docs/handoffs/**             text eol=lf
 
+# HU17's characterisation: tools/verify-sim-corpus.sh names the three frozen sources and the corpus by md5 in the base set's
+# MANIFEST, and the md5 is of the LF bytes. Under `*.cpp text` / `*.hpp text` / `*.txt text` a Windows checkout with
+# core.autocrlf=true holds them as CRLF and `compare` would say FROZEN FILE CHANGED about files nobody changed. (The tool also
+# hashes with the CRs taken out, for a checkout made before this line, until it is renormalised.)
+tests/sim_trace_host.cpp     text eol=lf
+tests/trace/**               text eol=lf
+
 # Binaries: never normalise, never diff as text. Compiled SPIR-V in particular
 # would be corrupted by line-ending translation.
 *.spv    binary

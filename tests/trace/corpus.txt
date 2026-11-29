@@ -54,3 +54,4 @@ K19b scene=assets/scenes/MainScene.scene step=default frames=60 replay=@garbage 
 K19c scene=assets/scenes/MainScene.scene step=default frames=60 replay=@empty exit=zero covers=a_recording_with_zero_ticks
 K20  scene=assets/scenes/MainScene.scene step=default frames=60 record=@unwritable exit=zero covers=an_unwritable_record_path_is_logged_and_the_exit_status_is_0
 K21  scene=tests/smoke/driver_hull.scene step=default frames=120 record=1 exit=zero covers=a_hull_loaded_inside_a_tick_through_JobSystem_Dispatch
+K22  scene=assets/scenes/MainScene.scene step=0.04 frames=60 extras=load@8:tests/smoke/driver_parented.scene exit=zero covers=the_load_path_in_a_world_that_needs_no_plugin_with_a_tick_still_owed_after_the_request_(test_simdriver_holds_its_transcription_to_this_trace;_K13_is_the_same_path_through_TimeStutter)
