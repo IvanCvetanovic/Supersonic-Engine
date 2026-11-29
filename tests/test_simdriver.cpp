@@ -4479,15 +4479,17 @@ void testRunFrameFeedsAFrameThatCannotBeFedNothing() {
             restInput();
             return;
         }
-        const int badFrame = 5;
+        // Two bad frames, not one: a host that does it does it again, and the driver says so once, not every frame.
+        const auto isBadFrame = [](int frame) { return frame == 5 || frame == 20; };
         const int frames = 125;
+        const size_t saidBefore = loggedTimes("SimulationDriver", "RunFrame was handed a delta");
         bool same = true;
         std::string firstDifference;
         for (int frame = 0; frame < frames && same; ++frame) {
             legacy::FrameIn inBad;
             legacy::FrameIn inZero;
-            inBad.deltaTime = frame == badFrame ? value : 1.0f / 60.0f;
-            inZero.deltaTime = frame == badFrame ? 0.0f : 1.0f / 60.0f;
+            inBad.deltaTime = isBadFrame(frame) ? value : 1.0f / 60.0f;
+            inZero.deltaTime = isBadFrame(frame) ? 0.0f : 1.0f / 60.0f;
             runFrame(handedBad, inBad);
             runFrame(handedZero, inZero);
             const std::string a = describeFrame(frame, handedBad.registry, handedBad.pacer, handedBad.perfTicks, handedBad.driver->FramePaused(),
@@ -4498,12 +4500,15 @@ void testRunFrameFeedsAFrameThatCannotBeFedNothing() {
                 same = false;
                 firstDifference = "frame " + std::to_string(frame) + "\n    handed the bad delta: " + a + "\n    handed 0:             " + b;
             }
-            if (frame == badFrame) {
+            if (isBadFrame(frame)) {
                 CHECK_MSG(handedBad.perfTicks == 0 && handedZero.perfTicks == 0,
                           who + "the frame that was handed it ran no tick, as a frame of 0 seconds does not (the premise)");
             }
         }
         CHECK_MSG(same, who + "every frame reads as if the host had handed 0 for it, to the bit; first difference at " + firstDifference);
+        CHECK_MSG(loggedTimes("SimulationDriver", "RunFrame was handed a delta") - saidBefore == 1,
+                  who + "and the driver says so once, in the log, however many frames it was handed it in (" +
+                      std::to_string(loggedTimes("SimulationDriver", "RunFrame was handed a delta") - saidBefore) + " lines)");
         const auto* clock = handedBad.registry.ctx().find<SimulationClock>();
         CHECK_MSG(clock != nullptr && clock->tick >= 100 && std::isfinite(clock->alpha) && std::isfinite(handedBad.pacer.Accumulator()) &&
                       std::isfinite(handedBad.pacer.Alpha()),
@@ -5063,10 +5068,12 @@ namespace {
 
 // The driver-only cases and the three source-text cases are not worlds, so g_worldsCompared cannot count them: a case dropped from the list
 // below would simply not run, and the suite would still pass. They are counted by the checks they make instead (the harness's own
-// counter), each against the number they made when the case was last edited: a floor, so a check added raises nothing, and a case taken
-// out of the list, which takes at least a handful, fails it by name.
+// counter), each against the number they made when the case was last edited: a floor, so a check added raises nothing until the number here
+// is raised with it (EXACTLY: a floor with room under it lets a small case fall out of the list unseen; at the tip the review read, the two
+// numbers were the counts to the check, 534 and 133, which `floors-at-the-review-tip.txt` of the fix pass measured), and a case taken
+// out of the list fails it by name. 565 is the fix pass's first: the delta case adds 31 to the 534.
 void testTheDriverOnlyCasesWereRun(int checks) {
-    constexpr int kDriverOnlyChecks = 534;
+    constexpr int kDriverOnlyChecks = 565;
     CHECK_MSG(checks >= kDriverOnlyChecks, "the driver-only cases made " + std::to_string(checks) + " checks (at least " + std::to_string(kDriverOnlyChecks) +
                                                " are expected: a case was dropped from the list, or lost checks)");
 }
