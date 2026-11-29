@@ -1,0 +1,13 @@
+diff --git a/src/core/RecordingSession.cpp b/src/core/RecordingSession.cpp
+index 10f0816..312eef9 100644
+--- a/src/core/RecordingSession.cpp
++++ b/src/core/RecordingSession.cpp
+@@ -153,7 +153,7 @@ bool RecordingSession::Step(entt::registry& registry, uint64_t tick) {
+         // decides the edges this tick owns, and before anything reads them.
+         Input::TickInput captured = Input::CaptureTickInput();
+         captured.clicked = UIInput::ClicksThisTick(registry);
+-        CaptureViewportInto(registry, captured);
++        // MUTANT X11: the frames viewport is never captured
+         m_recording->ticks.push_back(std::move(captured));
+     }
+ 

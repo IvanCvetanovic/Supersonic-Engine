@@ -1,0 +1,13 @@
+diff --git a/src/core/RecordingSession.cpp b/src/core/RecordingSession.cpp
+index 10f0816..55deae1 100644
+--- a/src/core/RecordingSession.cpp
++++ b/src/core/RecordingSession.cpp
+@@ -38,7 +38,7 @@ bool RecordingSession::SetUp(entt::registry& registry, const Paths& paths, const
+         // knows what the world actually is; the path only knows what it was
+         // called, and a project that has renamed a level would fail here for no
+         // reason.
+-        if (!loaded->scenePath.empty() && loaded->scenePath != startupScene) {
++        if (true) {   // MUTANT X16: the warning even for the scene it was recorded against, and for a file with none
+             SUPERSONIC_LOG_WARN("Replay")
+                 << "recorded against " << loaded->scenePath << " but running "
+                 << startupScene << "." << std::endl;

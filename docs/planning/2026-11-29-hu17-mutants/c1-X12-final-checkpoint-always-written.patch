@@ -1,0 +1,13 @@
+diff --git a/src/core/RecordingSession.cpp b/src/core/RecordingSession.cpp
+index 10f0816..4528038 100644
+--- a/src/core/RecordingSession.cpp
++++ b/src/core/RecordingSession.cpp
+@@ -174,7 +174,7 @@ bool RecordingSession::Finish(entt::registry& registry, const std::string& recor
+         // which is where a bug being recorded usually is.
+         const auto* clock = registry.ctx().find<SimulationClock>();
+         const uint64_t finalTick = clock ? clock->tick : 0;
+-        if (m_recording->CheckpointAt(finalTick) == nullptr) {
++        if (true) {   // MUTANT X12: a second checkpoint at a tick that has one
+             m_recording->checkpoints.push_back(
+                 ReplayCheckpoint{finalTick, StateHash::Compute(registry)});
+         }

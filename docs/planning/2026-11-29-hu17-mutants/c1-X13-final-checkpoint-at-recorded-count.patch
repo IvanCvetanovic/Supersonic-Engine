@@ -1,0 +1,13 @@
+diff --git a/src/core/RecordingSession.cpp b/src/core/RecordingSession.cpp
+index 10f0816..3815617 100644
+--- a/src/core/RecordingSession.cpp
++++ b/src/core/RecordingSession.cpp
+@@ -173,7 +173,7 @@ bool RecordingSession::Finish(entt::registry& registry, const std::string& recor
+         // Without it the last few seconds of every recording are unverified,
+         // which is where a bug being recorded usually is.
+         const auto* clock = registry.ctx().find<SimulationClock>();
+-        const uint64_t finalTick = clock ? clock->tick : 0;
++        const uint64_t finalTick = clock ? static_cast<uint64_t>(m_recording->ticks.size()) : 0;   // MUTANT X13
+         if (m_recording->CheckpointAt(finalTick) == nullptr) {
+             m_recording->checkpoints.push_back(
+                 ReplayCheckpoint{finalTick, StateHash::Compute(registry)});

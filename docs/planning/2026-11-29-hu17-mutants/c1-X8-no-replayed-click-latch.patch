@@ -1,0 +1,13 @@
+diff --git a/src/core/RecordingSession.cpp b/src/core/RecordingSession.cpp
+index 10f0816..8eda368 100644
+--- a/src/core/RecordingSession.cpp
++++ b/src/core/RecordingSession.cpp
+@@ -123,7 +123,7 @@ bool RecordingSession::Step(entt::registry& registry, uint64_t tick) {
+ 
+         const Input::TickInput& recorded = m_replay->ticks[static_cast<size_t>(tick)];
+         Input::BeginReplayedTick(recorded);
+-        UIInput::BeginReplayedTickClicks(registry, recorded.clicked);
++        // MUTANT X8: the recorded clicks are never handed to the tick
+ 
+         // The rectangle the recorded frame was drawn into, which every screen
+         // position in that tick is relative to. Without it a session replayed

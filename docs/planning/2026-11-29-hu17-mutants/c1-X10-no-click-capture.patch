@@ -1,0 +1,13 @@
+diff --git a/src/core/RecordingSession.cpp b/src/core/RecordingSession.cpp
+index 10f0816..3ec6e57 100644
+--- a/src/core/RecordingSession.cpp
++++ b/src/core/RecordingSession.cpp
+@@ -152,7 +152,7 @@ bool RecordingSession::Step(entt::registry& registry, uint64_t tick) {
+         // Captured AFTER BeginTickInput and BeginTickClicks, which is what
+         // decides the edges this tick owns, and before anything reads them.
+         Input::TickInput captured = Input::CaptureTickInput();
+-        captured.clicked = UIInput::ClicksThisTick(registry);
++        // MUTANT X10: the ticks clicks are never captured
+         CaptureViewportInto(registry, captured);
+         m_recording->ticks.push_back(std::move(captured));
+     }

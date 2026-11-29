@@ -1,0 +1,14 @@
+diff --git a/src/core/RecordingSession.cpp b/src/core/RecordingSession.cpp
+index 10f0816..4cbd287 100644
+--- a/src/core/RecordingSession.cpp
++++ b/src/core/RecordingSession.cpp
+@@ -77,8 +77,7 @@ bool RecordingSession::SetUp(entt::registry& registry, const Paths& paths, const
+         m_recording->scenePath = startupScene;
+ 
+         const auto* clock = registry.ctx().find<SimulationClock>();
+-        m_recording->fixedDelta = clock && clock->fixedDelta > 0.0f ? clock->fixedDelta
+-                                                                    : kDefaultGameTick;
++        if (clock && clock->fixedDelta > 0.0f) m_recording->fixedDelta = clock->fixedDelta;   // MUTANT X17 (equivalent)
+ 
+         SUPERSONIC_LOG_INFO("Record")
+             << "Recording " << startupScene << " to " << paths.recordPath << "."

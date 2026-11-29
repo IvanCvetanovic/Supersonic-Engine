@@ -1614,7 +1614,10 @@ SeededRun playASeededRun(uint64_t entropy, InputRecording* record, const InputRe
     if (deriveLevelSeed) RandomService::Get(registry).Reseed(RandomService::Mix64(seed ^ 0x1E7E15EEDull));
 
     for (int tick = 0; tick < 180; ++tick) {
-        if (record != nullptr && tick == 0) record->CaptureRunSeed(registry);   // stepRecording(0)
+        // What RecordingSession::Step does on the first tick it records. The rule there is "the recording has no tick
+        // yet", not "tick is 0" (a second tick 0 after a scene load must not take it again: the seed case below runs
+        // the class itself for that); this pump has exactly one tick 0, where the two are the same.
+        if (record != nullptr && tick == 0) record->CaptureRunSeed(registry);
         if (tick % 60 == 0) {
             const uint64_t hash = StateHash::Compute(registry);
             run.checkpoints.push_back(hash);
@@ -1913,7 +1916,7 @@ static void testARecordingSessionStepsAndStopsWhereTheAppDid() {
     CHECK_NEAR(axisIn(run.file.ticks[0], "MoveX"), 1.0f);    // the key was down on tick 0 ...
     CHECK_NEAR(axisIn(run.file.ticks[4], "MoveX"), 0.0f);    // ... and up on tick 4
 
-    {   // the step comes from the clock, or the default tick when the world has none
+    {   // the step comes from the clock; the default tick stands in where the clock has none
         const fs::path file = sessionFile("steps_twenty_hertz");
         SessionWorld slow(1.0f / 20.0f);
         RecordingSession session;
@@ -1921,15 +1924,39 @@ static void testARecordingSessionStepsAndStopsWhereTheAppDid() {
         CHECK(session.Step(slow.registry, 0));
         std::ostringstream said;
         CHECK(session.Finish(slow.registry, file.string(), said));
-        CHECK_EQ(bitsOf(InputRecording::Load(file.string()).fixedDelta), bitsOf(1.0f / 20.0f));
+        const InputRecording twenty = InputRecording::Load(file.string());
+        CHECK_MSG(twenty.ok, "a 20 Hz recording reads back: " + twenty.error);
+        CHECK_EQ(bitsOf(twenty.fixedDelta), bitsOf(1.0f / 20.0f));
+        // Finish writes its final checkpoint only where the run has none at that tick: this run stopped on tick 0, whose
+        // checkpoint Step already took, and a second one at the same tick would be a file that compares it twice.
+        CHECK_MSG(twenty.checkpoints.size() == 1 && twenty.checkpoints[0].tick == 0,
+                  "a run that stopped on a tick that has its checkpoint writes no second one there");
 
+        // A world with NO clock. InputRecording's own default is the same 1/60, so this alone cannot tell the fallback from
+        // the struct's default (the zero-step clock below can); it holds that the literal 1/60 is what the file says, which
+        // is the `step 3c888889` of every hand-written file in this suite.
         entt::registry clockless;
         RecordingSession bare;
         const fs::path bareFile = sessionFile("steps_no_clock");
         CHECK(bare.SetUp(clockless, {"", bareFile.string()}, kSessionScene));
         CHECK(bare.Step(clockless, 0));
         CHECK(bare.Finish(clockless, bareFile.string(), said));
-        CHECK_EQ(bitsOf(InputRecording::Load(bareFile.string()).fixedDelta), bitsOf(kDefaultGameTick));
+        CHECK_EQ(bitsOf(kDefaultGameTick), uint32_t{0x3C888889u});
+        CHECK_EQ(bitsOf(InputRecording::Load(bareFile.string()).fixedDelta), uint32_t{0x3C888889u});
+
+        // A world whose clock has a step of 0 (a world a scene has not yet given one): the session records the default tick
+        // and not the 0, which is what `clock->fixedDelta > 0.0f` is for. This is the case that can fail: a file with a step
+        // of 0 is one Load refuses ("is not a step"), so a session that copied the 0 would write a recording nobody could
+        // replay.
+        SessionWorld halted(0.0f);
+        RecordingSession stopped;
+        const fs::path zeroFile = sessionFile("steps_zero");
+        CHECK(stopped.SetUp(halted.registry, {"", zeroFile.string()}, kSessionScene));
+        CHECK(stopped.Step(halted.registry, 0));
+        CHECK(stopped.Finish(halted.registry, zeroFile.string(), said));
+        const InputRecording fromZero = InputRecording::Load(zeroFile.string());
+        CHECK_MSG(fromZero.ok, "a recording of a clock with no step is a file that reads: " + fromZero.error);
+        CHECK_EQ(bitsOf(fromZero.fixedDelta), uint32_t{0x3C888889u});
     }
 
     // REPLAYING: the step is the file's and not the world's, every recorded tick is accepted, the tick one past the end is not
@@ -2128,6 +2155,7 @@ static void testASeedClaimWritesTheSeedLineAndVersionThree() {
     // level is a second tick 0 in the same recording, and a seed taken again there (here, from a world that carries no claim,
     // as a freshly loaded scene's does) would erase the run's.
     const fs::path reloaded = sessionFile("seed_reloaded");
+    uint64_t reloadedFinalHash = 0;
     {
         SessionWorld world;
         RecordingSession session;
@@ -2139,9 +2167,23 @@ static void testASeedClaimWritesTheSeedLineAndVersionThree() {
         for (int i = 0; i < 3; ++i) CHECK(world.tick(session, false));
         std::ostringstream said;
         CHECK(session.Finish(world.registry, reloaded.string(), said));
+        reloadedFinalHash = StateHash::Compute(world.registry);
     }
     CHECK_MSG(textOf(reloaded).find("\nseed d4d4d4d4d4d4d4d4\n") != std::string::npos,
               "a second tick 0 does not take the seed again: the file keeps the run's");
+
+    // The same world tells the final checkpoint's tick apart from the recorded count: six ticks were recorded and the clock,
+    // which the scene load started over, reads 3. The checkpoint is of the world as the CLOCK has it (it is the tick a
+    // replay's own clock reaches), so it is at 3 and not at 6, and its hash is the world's.
+    const InputRecording reloadedBack = InputRecording::Load(reloaded.string());
+    CHECK_MSG(reloadedBack.ok, "a recording across a scene load reads back: " + reloadedBack.error);
+    CHECK_EQ(reloadedBack.ticks.size(), size_t{6});
+    if (!reloadedBack.checkpoints.empty()) {
+        CHECK_MSG(reloadedBack.checkpoints.back().tick == 3 && reloadedBack.checkpoints.back().hash == reloadedFinalHash,
+                  "the last checkpoint is at the clock's tick 3, not at the six ticks recorded, and is the world's hash");
+    } else {
+        CHECK_MSG(false, "the recording has checkpoints");
+    }
     resetDevices();
 }
 
@@ -2247,6 +2289,156 @@ static void testNoteStalledSetsBothFieldsAndFinishPrintsTheStallLine() {
               "a divergence and a stall are both said: " + bothVerdict.str());
 }
 
+static void testASessionCarriesTheClicksAndTheViewportOfATick() {
+    // The two UI facts a tick is handed besides what the devices did: which buttons were clicked (UIInput) and the rectangle
+    // the frame was drawn into (ViewportInfo). Step takes both in on the way out of a recording and puts both back on the way
+    // into a replay, after the latches and before anything reads them. They were reachable only through the app, and no case
+    // ran them through the class: four statements of Step (the replay's click latch and viewport install, the recording's click
+    // capture and viewport capture) could be deleted with every engine-side suite green.
+    constexpr size_t kTicks = 6;
+    const UIRect rects[2] = {UIRect{glm::vec2(320.0f, 48.0f), glm::vec2(1600.0f, 768.0f)},
+                             UIRect{glm::vec2(0.0f), glm::vec2(1280.0f, 720.0f)}};
+    struct TickPlan {
+        int rect;           // -1: nothing published, else an index into `rects`
+        bool over;          // the pointer was over the game
+        bool first;         // the first button's click edge belongs to this tick
+        bool second;
+    };
+    const TickPlan plan[kTicks] = {
+        {-1, false, false, false},   // no viewport at all, and the first thing a replay's stale one must lose to
+        { 0, true,  false, false},
+        { 0, true,  false, true },
+        { 1, false, true,  true },   // a different rectangle, the pointer on a panel, both buttons clicked
+        {-1, false, false, false},   // the viewport goes away again
+        { 0, true,  false, false},
+    };
+    auto addButtons = [](entt::registry& registry) {
+        std::vector<entt::entity> buttons;
+        for (int i = 0; i < 2; ++i) {
+            buttons.push_back(registry.create());
+            registry.emplace<UIButtonComponent>(buttons.back());
+        }
+        return buttons;
+    };
+
+    // RECORDING. The world has no stable ids, so a button's key is its index with the flag; both worlds make the body and then
+    // the two buttons, so the replay's buttons have the keys the recording named.
+    restDevices();
+    const fs::path file = sessionFile("ui");
+    std::error_code ec;
+    fs::remove(file, ec);
+    SessionWorld live;
+    const std::vector<entt::entity> liveButtons = addButtons(live.registry);
+    RecordingSession recorder;
+    CHECK(recorder.SetUp(live.registry, {"", file.string()}, kSessionScene));
+    for (size_t t = 0; t < kTicks; ++t) {
+        // What the app has done by the time Step runs: the tick's click edges (BeginTickClicks) and the frame's rectangle.
+        live.registry.get<UIButtonComponent>(liveButtons[0]).clickedThisTick = plan[t].first;
+        live.registry.get<UIButtonComponent>(liveButtons[1]).clickedThisTick = plan[t].second;
+        if (plan[t].rect < 0) {
+            live.registry.ctx().erase<ViewportInfo>();
+        } else {
+            ViewportInfo info;
+            info.rect = rects[plan[t].rect];
+            info.pointerOverGame = plan[t].over;
+            live.registry.ctx().insert_or_assign<ViewportInfo>(std::move(info));
+        }
+        CHECK(live.tick(recorder, false));
+    }
+    std::ostringstream said;
+    CHECK(recorder.Finish(live.registry, file.string(), said));
+
+    const InputRecording back = InputRecording::Load(file.string());
+    CHECK_MSG(back.ok, "what the session wrote reads back: " + back.error);
+    if (back.ticks.size() != kTicks) { CHECK_MSG(false, "six ticks came back"); return; }
+    for (size_t t = 0; t < kTicks; ++t) {
+        const std::string at = " (tick " + std::to_string(t) + ")";
+        std::vector<uint64_t> wanted;
+        if (plan[t].first) wanted.push_back(kIndexFlag | entt::to_entity(liveButtons[0]));
+        if (plan[t].second) wanted.push_back(kIndexFlag | entt::to_entity(liveButtons[1]));
+        CHECK_MSG(clicksOf(back.ticks[t]) == wanted, "the file holds the buttons clicked on that tick, by key" + at);
+        CHECK_MSG(back.ticks[t].hasViewport == (plan[t].rect >= 0), "and whether a viewport was published" + at);
+        if (plan[t].rect >= 0 && back.ticks[t].hasViewport) {
+            CHECK_NEAR(back.ticks[t].viewportMin.x, rects[plan[t].rect].min.x);
+            CHECK_NEAR(back.ticks[t].viewportMin.y, rects[plan[t].rect].min.y);
+            CHECK_NEAR(back.ticks[t].viewportSize.x, rects[plan[t].rect].size().x);
+            CHECK_NEAR(back.ticks[t].viewportSize.y, rects[plan[t].rect].size().y);
+            CHECK_MSG(back.ticks[t].pointerOverGame == plan[t].over, "and where the pointer was" + at);
+        }
+    }
+    const std::string text = textOf(file);
+    CHECK_MSG(text.find(" click ") != std::string::npos && text.find(" view -") != std::string::npos,
+              "the file says it in its own words: a click key, and the tick the viewport went away");
+
+    // REPLAYING, into a world that holds what a live run would: a rectangle a frame published that no recorded tick had, a
+    // click already latched for the tick on the first button and another still pending on the second. A replay is the file's
+    // run and nothing else: the recorded edges replace the live ones, the pending latch is emptied, and the viewport is the
+    // tick's own, or none.
+    ReplayRig rig(back, "ui");
+    entt::registry& registry = rig.world.registry;
+    const std::vector<entt::entity> buttons = addButtons(registry);
+    CHECK_MSG(buttons == liveButtons, "the replay's buttons are the recording's, entity for entity");
+    ViewportInfo stale;
+    stale.rect = UIRect{glm::vec2(5.0f), glm::vec2(50.0f)};
+    stale.pointerOverGame = true;
+    registry.ctx().insert_or_assign<ViewportInfo>(std::move(stale));
+    registry.get<UIButtonComponent>(buttons[0]).clickedThisTick = true;
+    registry.get<UIButtonComponent>(buttons[1]).clickPending = true;
+    for (size_t t = 0; t < kTicks; ++t) {
+        CHECK_MSG(rig.world.tick(rig.session, false), "the replay accepts every recorded tick");
+        const std::string at = " (tick " + std::to_string(t) + ")";
+        // The tick has run and nothing after Step writes either, so this is what Step handed it.
+        CHECK_MSG(registry.get<UIButtonComponent>(buttons[0]).clickedThisTick == plan[t].first &&
+                      registry.get<UIButtonComponent>(buttons[1]).clickedThisTick == plan[t].second,
+                  "each button reads the click the recording has for it, and no live one" + at);
+        CHECK_MSG(!registry.get<UIButtonComponent>(buttons[0]).clickPending &&
+                      !registry.get<UIButtonComponent>(buttons[1]).clickPending,
+                  "and none is left queued for the tick after" + at);
+        const auto* viewport = registry.ctx().find<ViewportInfo>();
+        if (plan[t].rect < 0) {
+            CHECK_MSG(viewport == nullptr, "a tick that had no viewport replays with none, and the stale one is gone" + at);
+        } else if (viewport == nullptr) {
+            CHECK_MSG(false, "the recorded viewport is installed" + at);
+        } else {
+            CHECK_NEAR(viewport->rect.min.x, rects[plan[t].rect].min.x);
+            CHECK_NEAR(viewport->rect.min.y, rects[plan[t].rect].min.y);
+            CHECK_NEAR(viewport->Size().x, rects[plan[t].rect].size().x);
+            CHECK_NEAR(viewport->Size().y, rects[plan[t].rect].size().y);
+            CHECK_MSG(viewport->pointerOverGame == plan[t].over, "with the pointer where it was" + at);
+        }
+    }
+    CHECK_MSG(!rig.session.Diverged(), "and the replay of it reproduces (neither the clicks nor the viewport are hashed)");
+    resetDevices();
+}
+
+static void testAReplayRecordedAgainstAnotherSceneWarnsAndStillReplays() {
+    // The scene is a warning and not a refusal: the tick-zero hash is what knows the world, and a project that renamed a level
+    // would otherwise fail here for no reason. The replay starts, and the log says so once.
+    InputRecording elsewhere = emptyRun(3);
+    elsewhere.scenePath = "assets/scenes/Elsewhere.scene";
+    Log::Clear();
+    {
+        ReplayRig rig(elsewhere, "scene_elsewhere");
+        CHECK_MSG(rig.session.Replaying(), "a replay recorded against another scene still starts");
+        CHECK_EQ(rig.session.ReplayTickCount(), size_t{3});
+    }
+    CHECK_EQ(loggedCount(Log::Level::Warning, "Replay",
+                         "recorded against assets/scenes/Elsewhere.scene but running " + std::string(kSessionScene) + "."), 1);
+
+    // The scene it was recorded against says nothing, and neither does a file that names no scene (a hand-written one).
+    InputRecording same = emptyRun(3);
+    same.scenePath = kSessionScene;
+    InputRecording unnamed = emptyRun(3);
+    unnamed.scenePath.clear();
+    Log::Clear();
+    {
+        ReplayRig a(same, "scene_same");
+        ReplayRig b(unnamed, "scene_unnamed");
+        CHECK_MSG(a.session.Replaying() && b.session.Replaying(), "both replay");
+    }
+    CHECK_EQ(loggedCount(Log::Level::Warning, "Replay", "recorded against"), 0);
+}
+
 static void runTests() {
     testARecordingSessionStepsAndStopsWhereTheAppDid();
     testAMidRunCheckpointIsComparedBeforeItsTick();
@@ -2256,6 +2448,8 @@ static void runTests() {
     testAnUnreadableReplayIsLoggedAndTheRunGoesOn();
     testAReplayWithNoTicksAndARecordingThatCannotBeSavedAreSaidAloud();
     testNoteStalledSetsBothFieldsAndFinishPrintsTheStallLine();
+    testASessionCarriesTheClicksAndTheViewportOfATick();
+    testAReplayRecordedAgainstAnotherSceneWarnsAndStillReplays();
     testARecordedTickCarriesTheTicksOwnMouseDelta();
     testATickCountIsNotAnAllocationRequest();
     testACountTooBigForTheParserIsNotSilentlyWrapped();

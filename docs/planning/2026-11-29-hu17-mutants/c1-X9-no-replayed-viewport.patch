@@ -1,0 +1,13 @@
+diff --git a/src/core/RecordingSession.cpp b/src/core/RecordingSession.cpp
+index 10f0816..1e32fd3 100644
+--- a/src/core/RecordingSession.cpp
++++ b/src/core/RecordingSession.cpp
+@@ -129,7 +129,7 @@ bool RecordingSession::Step(entt::registry& registry, uint64_t tick) {
+         // position in that tick is relative to. Without it a session replayed
+         // in a window of another size, or with the editor's panels dragged
+         // anywhere else, aims every click somewhere it was not aimed.
+-        BeginReplayedTickViewport(registry, recorded);
++        // MUTANT X9: the recorded viewport is never installed, nor the standing one erased
+         return true;
+     }
+ 
