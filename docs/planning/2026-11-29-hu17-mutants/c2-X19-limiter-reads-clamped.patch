@@ -1,0 +1,13 @@
+diff --git a/src/core/SupersonicApp.cpp b/src/core/SupersonicApp.cpp
+index f1cc8a7..ad23a2d 100644
+--- a/src/core/SupersonicApp.cpp
++++ b/src/core/SupersonicApp.cpp
+@@ -1763,7 +1763,7 @@ void SupersonicApp::Run() {
+         // What the iteration cost, not what it took: a frame limit's sleep is in rawDelta and is no sign of a slow GPU
+         // (FrameLimiter::WorkSeconds is rawDelta itself while no limit is set).
+         const bool resized = observeFrame && m_dynamicResolution->ObserveFrame(
+-                                                 static_cast<float>(m_limiter.WorkSeconds(rawDelta)), frameWaitSeconds);
++                                                 static_cast<float>(m_limiter.WorkSeconds(deltaTime)   /* MUTANT X19 */), frameWaitSeconds);
+         // A change of tier names its own scale, so a resize it made is logged once, by its own line below.
+         const DynamicResolution::TierChange tierChange =
+             observeFrame ? m_dynamicResolution->TakeTierChange() : DynamicResolution::TierChange::None;

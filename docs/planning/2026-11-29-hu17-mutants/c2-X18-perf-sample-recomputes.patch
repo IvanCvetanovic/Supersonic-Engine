@@ -1,0 +1,13 @@
+diff --git a/src/core/SupersonicApp.cpp b/src/core/SupersonicApp.cpp
+index f1cc8a7..ee4a4d0 100644
+--- a/src/core/SupersonicApp.cpp
++++ b/src/core/SupersonicApp.cpp
+@@ -1598,7 +1598,7 @@ void SupersonicApp::Run() {
+ 
+         // The wall time of the iteration that ended, unclamped: the readout must say what the player saw.
+         if (perfMeasures) {
+-            perfSample.frameSeconds = rawDelta;
++            perfSample.frameSeconds = static_cast<float>(currentTime - lastTime);   // MUTANT X18
+             RefreshPerfEnvironment();
+             m_perf->Observe(perfSample, m_perfEnv);
+         }

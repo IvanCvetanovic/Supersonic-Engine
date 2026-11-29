@@ -1,0 +1,13 @@
+diff --git a/src/core/FrameTiming.hpp b/src/core/FrameTiming.hpp
+index cc470fd..adddade 100644
+--- a/src/core/FrameTiming.hpp
++++ b/src/core/FrameTiming.hpp
+@@ -57,7 +57,7 @@ struct FrameDelta {
+ [[nodiscard]] inline FrameDelta ComputeFrameDelta(double currentTime, double lastTime, float fixedDelta) {
+     FrameDelta out;
+     out.rawDelta = static_cast<float>(currentTime - lastTime);
+-    out.deltaTime = fixedDelta > 0.0f ? fixedDelta : std::clamp(out.rawDelta, 0.0f, kMaxFrameDelta);
++    out.deltaTime = std::clamp(out.rawDelta, 0.0f, kMaxFrameDelta);   // MUTANT X29
+     out.clampedAway = (fixedDelta <= 0.0f && out.rawDelta > kMaxFrameDelta)
+                           ? static_cast<double>(out.rawDelta - kMaxFrameDelta)
+                           : 0.0;

@@ -1,0 +1,13 @@
+diff --git a/src/core/SupersonicApp.cpp b/src/core/SupersonicApp.cpp
+index f1cc8a7..6e38f14 100644
+--- a/src/core/SupersonicApp.cpp
++++ b/src/core/SupersonicApp.cpp
+@@ -1590,7 +1590,7 @@ void SupersonicApp::Run() {
+         // simulation is fed (the step under --fixed-step, else the elapsed time clamped to a hitch) and the time that clamp
+         // threw away. core/FrameTiming.hpp holds the arithmetic and the reasons for it. ONE call: rawDelta is read twice more
+         // below (the perf sample, the limiter's work seconds), and once lastTime is replaced it could not be worked out again.
+-        const FrameDelta frameDelta = ComputeFrameDelta(currentTime, lastTime, m_options.fixedDelta);
++        const FrameDelta frameDelta = ComputeFrameDelta(lastTime, currentTime, m_options.fixedDelta);   // MUTANT M27
+         lastTime = currentTime;
+         const float rawDelta = frameDelta.rawDelta;
+         const float deltaTime = frameDelta.deltaTime;

@@ -1,0 +1,12 @@
+diff --git a/src/core/FrameTiming.hpp b/src/core/FrameTiming.hpp
+index cc470fd..caa86cc 100644
+--- a/src/core/FrameTiming.hpp
++++ b/src/core/FrameTiming.hpp
+@@ -61,6 +61,7 @@ struct FrameDelta {
+     out.clampedAway = (fixedDelta <= 0.0f && out.rawDelta > kMaxFrameDelta)
+                           ? static_cast<double>(out.rawDelta - kMaxFrameDelta)
+                           : 0.0;
++    out.rawDelta = out.deltaTime;   // MUTANT X28
+     return out;
+ }
+ 

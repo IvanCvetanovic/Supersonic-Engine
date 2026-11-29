@@ -1,0 +1,13 @@
+diff --git a/src/core/SupersonicApp.cpp b/src/core/SupersonicApp.cpp
+index f1cc8a7..4bb016b 100644
+--- a/src/core/SupersonicApp.cpp
++++ b/src/core/SupersonicApp.cpp
+@@ -1593,7 +1593,7 @@ void SupersonicApp::Run() {
+         const FrameDelta frameDelta = ComputeFrameDelta(currentTime, lastTime, m_options.fixedDelta);
+         lastTime = currentTime;
+         const float rawDelta = frameDelta.rawDelta;
+-        const float deltaTime = frameDelta.deltaTime;
++        const float deltaTime = frameDelta.rawDelta;   // MUTANT X21
+         const double clampedAway = frameDelta.clampedAway;
+ 
+         // The wall time of the iteration that ended, unclamped: the readout must say what the player saw.

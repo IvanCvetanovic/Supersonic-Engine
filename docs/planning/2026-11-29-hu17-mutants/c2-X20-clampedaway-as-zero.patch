@@ -1,0 +1,13 @@
+diff --git a/src/core/SupersonicApp.cpp b/src/core/SupersonicApp.cpp
+index f1cc8a7..0a83c1c 100644
+--- a/src/core/SupersonicApp.cpp
++++ b/src/core/SupersonicApp.cpp
+@@ -1594,7 +1594,7 @@ void SupersonicApp::Run() {
+         lastTime = currentTime;
+         const float rawDelta = frameDelta.rawDelta;
+         const float deltaTime = frameDelta.deltaTime;
+-        const double clampedAway = frameDelta.clampedAway;
++        const double clampedAway = 0.0;   // MUTANT X20 (the card's M23 at this stage: clampedAway handed as 0)
+ 
+         // The wall time of the iteration that ended, unclamped: the readout must say what the player saw.
+         if (perfMeasures) {

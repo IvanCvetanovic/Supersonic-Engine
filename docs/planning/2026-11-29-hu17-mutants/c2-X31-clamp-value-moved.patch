@@ -1,0 +1,13 @@
+diff --git a/src/core/FrameTiming.hpp b/src/core/FrameTiming.hpp
+index cc470fd..97418a9 100644
+--- a/src/core/FrameTiming.hpp
++++ b/src/core/FrameTiming.hpp
+@@ -7,7 +7,7 @@ namespace Supersonic {
+ // A frame longer than this is treated as a hitch rather than elapsed time.
+ // Dragging the title bar on Win32 blocks glfwPollEvents inside the modal
+ // move/size loop, which used to hand physics a two-second delta.
+-inline constexpr float kMaxFrameDelta = 0.10f;
++inline constexpr float kMaxFrameDelta = 0.11f;   // MUTANT X31
+ 
+ // What one iteration of the frame loop makes of its two clock readings.
+ //

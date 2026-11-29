@@ -5,6 +5,9 @@ Each `.patch` here is one deliberate bug, made as a source edit of the HU17 comm
 replay what the card's "As built (running)" says caught it (or did not). A gate that cannot fail proves nothing, and a
 mutant that no gate catches is a finding.
 
+`c1-` patches apply to the commit "HU17 C1: RecordingSession" and `c2-` patches to the commit "HU17 C2: FrameTiming" (the one that
+moves the frame delta; `git log --oneline --grep 'HU17 C2: FrameTiming'`).
+
 Replay one in a scratch worktree, never in the working tree:
 
 ```bash
@@ -42,3 +45,41 @@ git worktree remove --force /tmp/hu17-mut-c1
 | `c1-X17-equivalent-no-fallback.patch` | the default-tick fallback is removed altogether (an EQUIVALENT mutant: `InputRecording::fixedDelta` defaults to the same 1/60, so no gate can tell, and none does; the zero-step case holds the 1/60 literal) | the review's fix pass |
 
 What caught each of X8 to X16 (`test_replay`, GCC 13.3 Release; the stage's suite had 1211 checks and failed none of them, the fix pass's has 1320 (1319 when the mutants were run, before the replay half of the UI case also ran `Finish`)): X8 12 checks and X9 19 checks of `testASessionCarriesTheClicksAndTheViewportOfATick` (replay half), X10 5 and X11 9 of the same case (recording half, and the file's `click` and `view` lines), X12 one check of `testARecordingSessionStepsAndStopsWhereTheAppDid` (one checkpoint at tick 0), X13 that one and the seed case's final checkpoint at tick 3, X14 two checks of the zero-step clock, X15 and X16 one check each of `testAReplayRecordedAgainstAnotherSceneWarnsAndStillReplays`.
+
+## C2: the frame delta (`c2-` patches)
+
+Run on the commit that moves the arithmetic into `ComputeFrameDelta` (a scratch worktree at `/tmp/hu17-mut-c2`, removed; one edit at
+a time, `test_simdriver` and `sim_trace_host` rebuilt, `test_simdriver` run from the worktree's root, and, for the ten that touch `Run`
+or a fixed-step run, `tools/verify-sim-corpus.sh compare --once` against the old binary's base). R is a mutant in `Run`'s wiring and D
+one inside the function. `test_simdriver` is 163 checks unmutated.
+
+| Patch | The bug | Card id | `test_simdriver` (failing checks) | corpus |
+|---|---|---|---|---|
+| `c2-M27-times-swapped.patch` | `ComputeFrameDelta(lastTime, currentTime, ...)` (R) | M27 | 1: the spelling of the call | identical (blind) |
+| `c2-M28-no-lastTime-replace.patch` | `lastTime = currentTime;` dropped (R) | M28 | 2: the spelling, one replacement in `Run` | identical (blind) |
+| `c2-X18-perf-sample-recomputes.patch` | the perf sample works `rawDelta` out again after `lastTime` was replaced, so it reads 0 (R) | this stage's own | 3: the spelling, no arithmetic left in `Run`, the order | identical (blind) |
+| `c2-X19-limiter-reads-clamped.patch` | the limiter's work seconds read `deltaTime`, not `rawDelta` (R) | this stage's own | 2: the spelling, the order chain | identical (blind) |
+| `c2-X20-clampedaway-as-zero.patch` | `clampedAway` handed on as 0 (R; the card's M23 at this stage) | M23's analogue | 2: the spelling, the answer read only for its three fields | identical (blind) |
+| `c2-X21-delta-is-raw.patch` | the simulation is fed `rawDelta`, unclamped and with no step (R) | this stage's own | 1: the spelling | MOVED |
+| `c2-X22-fixed-step-not-passed.patch` | the authored step is not handed to the function, so `--fixed-step` is free-running (R) | this stage's own | 1: the spelling | MOVED |
+| `c2-X23-replace-before-call.patch` | `lastTime = currentTime;` before the call: every raw delta is 0 (R) | this stage's own | 1: the spelling (call followed by the replacement) | identical (blind) |
+| `c2-X24-cast-before-subtract.patch` | the readings are cast to float first and subtracted as floats (D) | this stage's own | 12: `rawDelta` differs on 9442 of 10,000 frames, the hour-old clock, the stream's corners | not run |
+| `c2-X25-clamp-excess-in-double.patch` | the excess is a difference of doubles, not a double of a float difference (D) | this stage's own | 1: `clampedAway` differs on 320 frames (the stream only; the corners are equal) | not run |
+| `c2-X26-no-lower-clamp.patch` | the lower bound of the clamp is dropped (D) | this stage's own | 3: `deltaTime` on 111 frames, the backwards clock | not run |
+| `c2-X27-excess-under-fixed-step.patch` | time is reported as clamped away under a fixed step too (D) | this stage's own | 5: `clampedAway` on 3462 frames and the fixed-step corners | MOVED |
+| `c2-X28-rawdelta-is-clamped.patch` | `rawDelta` handed back is the clamped delta (D) | this stage's own | 8: `rawDelta` on 8452 frames and the corners | not run |
+| `c2-X29-fixed-step-ignored.patch` | the fixed step is ignored (D) | this stage's own | 3: `deltaTime` on 6666 frames, the fixed-step corner | MOVED |
+| `c2-X30-zero-step-is-fixed.patch` | a step of 0 counts as a fixed step: a free-running run is fed 0 (D) | this stage's own | 6 | not run |
+| `c2-X31-clamp-value-moved.patch` | the clamp is 0.11 s (D) | this stage's own | 9: the constant's bits, `deltaTime` on 1940 frames, the source-text pin of the constant | not run |
+| `c2-X32-nan-step-complement.patch` | the clamp's report is spelled `!(fixedDelta > 0)`, the complement of the step's test (D) | this stage's own | 2: the NaN corner, and only it | not run |
+| `c2-X33-boundary-inclusive.patch` | `>=` for `>` at the clamp (D) | this stage's own | 0: EQUIVALENT (the excess is 0.0 at the boundary either way) | not run |
+
+`c2-freerun-probe.sh` is not a mutant: a ONE-OFF, wall-clock dependent probe of the free-running branch through the real app (the
+trace host without `--fixed-step`, stopped for half a second at frame 100). The card says nothing that runs the app can see this
+branch; this shows what a person or a later card can see of it. On this box, GCC 13.3 Release, lavapipe under Xvfb, the unmodified
+app (twice) and this build (four times) raised `droppedSeconds` by 0.461 to 0.480 s in frame 100, five ticks in it, a run total of
+0.59 to 0.62 s; X20 gave a total of 0.052 s, M27 and X23 ran no tick at all, M28 dropped 2894 s, X21 raised it by 0.917 s in that
+frame (1.157 s in all), and X18 (the perf sample) was not visible, as was to be expected: that and the limiter's work seconds are held
+by the source-text case alone. Run it as `bash docs/planning/2026-11-29-hu17-mutants/c2-freerun-probe.sh build/tests/sim_trace_host
+<tag> <out dir>`.
+

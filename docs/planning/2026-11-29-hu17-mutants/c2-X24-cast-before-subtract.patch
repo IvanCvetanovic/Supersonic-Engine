@@ -1,0 +1,13 @@
+diff --git a/src/core/FrameTiming.hpp b/src/core/FrameTiming.hpp
+index cc470fd..911d982 100644
+--- a/src/core/FrameTiming.hpp
++++ b/src/core/FrameTiming.hpp
+@@ -56,7 +56,7 @@ struct FrameDelta {
+ // the app (a test, a headless host) gets the very arithmetic the app runs.
+ [[nodiscard]] inline FrameDelta ComputeFrameDelta(double currentTime, double lastTime, float fixedDelta) {
+     FrameDelta out;
+-    out.rawDelta = static_cast<float>(currentTime - lastTime);
++    out.rawDelta = static_cast<float>(currentTime) - static_cast<float>(lastTime);   // MUTANT X24
+     out.deltaTime = fixedDelta > 0.0f ? fixedDelta : std::clamp(out.rawDelta, 0.0f, kMaxFrameDelta);
+     out.clampedAway = (fixedDelta <= 0.0f && out.rawDelta > kMaxFrameDelta)
+                           ? static_cast<double>(out.rawDelta - kMaxFrameDelta)
