@@ -1436,7 +1436,7 @@ bool startDriverWorld(DriverWorld& w, const std::string& scene, const RecordingS
 // (`ShouldSimulate() || stepping`, then not rewinding) and the edit-mode clears are the app's and stay Run's, so a world that needs an
 // editor operand (a Step, a Pause, edit mode, a Stop between the tick and the click discard) can only be run through this copy of Run's
 // text around the phases; what holds Run's own is the corpus and the source-text cases. A world with none of those operands is run
-// through RunFrame as well (the driver's own composite, from the next commit on), and held to the same transcription.
+// through RunFrame as well (the driver's own composite, `runFrame` below), and held to the same transcription.
 void appFrame(DriverWorld& w, const legacy::FrameIn& in) {
     entt::registry& registry = w.registry;
     TimeControl& timeControl = TimeControl::Get(registry);
@@ -3591,7 +3591,7 @@ void testNothingIsReadBeforeItIsWritten() {
 // Each case holds what a phase DOES when it is called. What `Run` hands each one (the discard expression, the editor's play state read
 // after the UI) and the order Run calls them in are the source-text cases' (and, for the values no K line varies, the editor session's).
 // The cases about the frame's ORDER take the frame as a function, so that the suite's copy of Run's text (appFrame) and the driver's own
-// composite (RunFrame, from the next commit on) are both held to them.
+// composite (RunFrame, called by `runFrame`) are both held to them.
 // =============================================================================================================================
 
 

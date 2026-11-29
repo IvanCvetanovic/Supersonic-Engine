@@ -420,8 +420,9 @@ public:
         // Plain floats and a flag rather than the ViewportInfo struct, for the
         // same reason `clicked` above is plain integers rather than an EnTT
         // type: the value passes straight through, and this file does not have
-        // to learn what a UI rectangle is. SupersonicApp translates in both
-        // directions, exactly as UIInput does for the clicks.
+        // to learn what a UI rectangle is. RecordingSession::Step translates in
+        // both directions (core/ViewportInfo.hpp), exactly as UIInput does for
+        // the clicks.
         //
         // hasViewport IS NOT "the size is zero". A tick where nothing published
         // a viewport must replay as nothing published one - not as a rectangle

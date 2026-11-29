@@ -41,7 +41,8 @@ struct SerializationResult;
 // tests/test_debugdraw.cpp reads `m_frameContacts.insert(...); m_debugContacts.OnTick(m_contacts);` in this file's .cpp).
 //
 // ONE TICK FUNCTION, not a function per tick: the two `break`s (a replay out of recorded ticks, and a scene load asked for by a
-// tick) would become return values, which is where a slip hides. No std::function, no per-tick hook.
+// tick) would become return values, which is where a slip hides. The TICK takes no std::function and no per-tick hook; the one std::function
+// of the class is the host's per-LOAD hook (SceneLoadedHook, below), called once for a scene load the frame applied and by nothing in the tick.
 //
 // THE FRAME'S OTHER PHASES (C4). Every other statement of the frame that needs no window, device, audio or editor is a phase of this class,
 // LIFTED out of Run at the statement where it stood, and Run calls it where it stood, with every condition evaluated where it was evaluated:
