@@ -1,0 +1,13 @@
+diff --git a/src/core/SimulationDriver.cpp b/src/core/SimulationDriver.cpp
+index 6b7389e..4a94f78 100644
+--- a/src/core/SimulationDriver.cpp
++++ b/src/core/SimulationDriver.cpp
+@@ -190,7 +190,7 @@ void SimulationDriver::Simulate(const FrameInput& in) {
+         // the previous one's.
+         {
+             SUPERSONIC_PROFILE(GameLayers);
+-            m_p.layers.FixedUpdate(m_p.registry, gameTick);
++            m_p.layers.FixedUpdate(m_p.registry, physicsStep);
+         }
+ 
+         m_contacts.insert(m_contacts.end(), m_stepContacts.begin(), m_stepContacts.end());

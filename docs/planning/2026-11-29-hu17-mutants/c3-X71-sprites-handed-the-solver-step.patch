@@ -1,0 +1,13 @@
+diff --git a/src/core/SimulationDriver.cpp b/src/core/SimulationDriver.cpp
+index 6b7389e..ca41d34 100644
+--- a/src/core/SimulationDriver.cpp
++++ b/src/core/SimulationDriver.cpp
+@@ -182,7 +182,7 @@ void SimulationDriver::Simulate(const FrameInput& in) {
+         // physics.
+         if (tickPlan.runSprites) {
+             SUPERSONIC_PROFILE(Sprites);
+-            SpriteAnimationSystem::Update(m_p.registry, gameTick);
++            SpriteAnimationSystem::Update(m_p.registry, physicsStep);
+         }
+ 
+         // A game's simulation, on the game's tick. AFTER physics, so a

@@ -1,0 +1,13 @@
+diff --git a/src/core/SimulationDriver.cpp b/src/core/SimulationDriver.cpp
+index 6b7389e..d5bd0d6 100644
+--- a/src/core/SimulationDriver.cpp
++++ b/src/core/SimulationDriver.cpp
+@@ -234,7 +234,7 @@ void SimulationDriver::Simulate(const FrameInput& in) {
+         // The layers DO run under a hold, and read the tracker through the registry, so a held tick
+         // tells it so (HoldTick): the pairs are still touching, nothing starts or stops, and the
+         // last real tick's Enter and Exit are not delivered again to every held tick that follows.
+-        if (tickPlan.updateContacts) {
++        if (true) {
+             const auto* physics = m_p.registry.ctx().find<PhysicsSettings>();
+             m_p.contactTracker.SetSortedExits(physics != nullptr && physics->sortedContactExits);
+             m_p.contactTracker.Update(m_contacts);

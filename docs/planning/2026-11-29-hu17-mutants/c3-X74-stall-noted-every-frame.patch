@@ -1,0 +1,13 @@
+diff --git a/src/core/SimulationDriver.cpp b/src/core/SimulationDriver.cpp
+index 6b7389e..c2b8bb7 100644
+--- a/src/core/SimulationDriver.cpp
++++ b/src/core/SimulationDriver.cpp
+@@ -302,7 +302,7 @@ void SimulationDriver::Simulate(const FrameInput& in) {
+     // replay that has been stopped for kReplayStallFrames frames in a row, with recorded ticks left and
+     // nobody watching (--frames), is reported, ended and failed. A hit-stop and a counted hold expire
+     // by themselves and never count; a replay without --frames is a person's to resume.
+-    if (m_p.recording.Replaying() && !m_p.recording.Stalled() &&
++    if (m_p.recording.Replaying() &&
+         TickPacer::ReplayIsStalled(m_p.pacer.StalledFrames(), in.nobodyWatching, clock.tick,
+                                    m_p.recording.ReplayTickCount())) {
+         m_p.recording.NoteStalled(clock.tick);

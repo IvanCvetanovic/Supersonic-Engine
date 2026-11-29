@@ -1,0 +1,13 @@
+diff --git a/src/core/SimulationDriver.cpp b/src/core/SimulationDriver.cpp
+index 6b7389e..9da79c6 100644
+--- a/src/core/SimulationDriver.cpp
++++ b/src/core/SimulationDriver.cpp
+@@ -201,8 +201,6 @@ void SimulationDriver::Simulate(const FrameInput& in) {
+         // it reported only the last. Appended wholesale here rather
+         // than mirrored at each of the inserts above, so there is one
+         // place that decides what a tick's contacts are.
+-        m_frameContacts.insert(m_frameContacts.end(),
+-                               m_contacts.begin(), m_contacts.end());
+ 
+         // The debug view's own copy of THIS tick's contacts, which is the last tick's for every frame until the next
+         // one (a frame with no tick has an empty frame list). EVERY tick, whatever the view's switch says: gated on it,

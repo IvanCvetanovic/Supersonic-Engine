@@ -1,0 +1,13 @@
+diff --git a/src/core/SimulationDriver.cpp b/src/core/SimulationDriver.cpp
+index 6b7389e..07d54b9 100644
+--- a/src/core/SimulationDriver.cpp
++++ b/src/core/SimulationDriver.cpp
+@@ -57,7 +57,7 @@ void SimulationDriver::Simulate(const FrameInput& in) {
+     auto& clock = m_p.registry.ctx().contains<SimulationClock>()
+                       ? m_p.registry.ctx().get<SimulationClock>()
+                       : m_p.registry.ctx().emplace<SimulationClock>();
+-    const float gameTick = clock.fixedDelta > 0.0f ? clock.fixedDelta : kDefaultGameTick;
++    const float gameTick = clock.fixedDelta >= 0.0f ? clock.fixedDelta : kDefaultGameTick;
+ 
+     const int physicsSubsteps = std::max(
+         1, static_cast<int>(std::lround(gameTick / kFixedPhysicsStep)));

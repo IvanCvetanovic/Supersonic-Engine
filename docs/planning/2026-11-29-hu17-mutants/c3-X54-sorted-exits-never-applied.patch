@@ -1,0 +1,14 @@
+diff --git a/src/core/SimulationDriver.cpp b/src/core/SimulationDriver.cpp
+index 6b7389e..ebff66f 100644
+--- a/src/core/SimulationDriver.cpp
++++ b/src/core/SimulationDriver.cpp
+@@ -236,7 +236,8 @@ void SimulationDriver::Simulate(const FrameInput& in) {
+         // last real tick's Enter and Exit are not delivered again to every held tick that follows.
+         if (tickPlan.updateContacts) {
+             const auto* physics = m_p.registry.ctx().find<PhysicsSettings>();
+-            m_p.contactTracker.SetSortedExits(physics != nullptr && physics->sortedContactExits);
++            (void)physics;
++            m_p.contactTracker.SetSortedExits(false);
+             m_p.contactTracker.Update(m_contacts);
+         } else {
+             m_p.contactTracker.HoldTick();

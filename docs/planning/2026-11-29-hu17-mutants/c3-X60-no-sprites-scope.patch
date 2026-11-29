@@ -1,0 +1,12 @@
+diff --git a/src/core/SimulationDriver.cpp b/src/core/SimulationDriver.cpp
+index 6b7389e..d3b2082 100644
+--- a/src/core/SimulationDriver.cpp
++++ b/src/core/SimulationDriver.cpp
+@@ -181,7 +181,6 @@ void SimulationDriver::Simulate(const FrameInput& in) {
+         // one's - the same ordering argument that puts the layers after
+         // physics.
+         if (tickPlan.runSprites) {
+-            SUPERSONIC_PROFILE(Sprites);
+             SpriteAnimationSystem::Update(m_p.registry, gameTick);
+         }
+ 

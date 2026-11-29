@@ -1,0 +1,13 @@
+diff --git a/src/core/SimulationDriver.cpp b/src/core/SimulationDriver.cpp
+index 6b7389e..dc93e36 100644
+--- a/src/core/SimulationDriver.cpp
++++ b/src/core/SimulationDriver.cpp
+@@ -242,7 +242,7 @@ void SimulationDriver::Simulate(const FrameInput& in) {
+             m_p.contactTracker.HoldTick();
+         }
+ 
+-        if (tickPlan.runScripts) { SUPERSONIC_PROFILE(Scripts); ScriptEngine::Update(m_p.registry, gameTick); }
++        if (tickPlan.runScripts) { SUPERSONIC_PROFILE(GameLayers); ScriptEngine::Update(m_p.registry, gameTick); }
+ 
+         // Immediately after, and inside the same tick. Spawning or
+         // destroying during the script pass invalidates the iteration

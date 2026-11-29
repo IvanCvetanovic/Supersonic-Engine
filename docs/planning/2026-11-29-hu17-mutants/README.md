@@ -9,7 +9,8 @@ mutant that no gate catches is a finding.
 moves the frame delta; `git log --oneline --grep 'HU17 C2: FrameTiming'`).
 `c3-` patches apply to the commit "HU17 C3: SimulationDriver::Simulate" (the one that moves the tick;
 `git log --oneline --grep 'HU17 C3: SimulationDriver::Simulate'`). They edit `src/` only, so they apply unchanged to the commit after it as well,
-and the results below are those of `tests/test_simdriver.cpp` as that second commit leaves it (625 checks, 0 failures unmutated).
+and the results of the table of the thirty-six below are those of `tests/test_simdriver.cpp` as that second commit leaves it (625 checks, 0 failures
+unmutated); the section after it ("C3's review and its fix pass", `c3-X53` to `c3-X75`) is run against the fix pass's file (685 checks).
 
 Replay one in a scratch worktree, never in the working tree:
 
@@ -164,4 +165,71 @@ What the table shows, in order of how much it matters:
   mode and with a load asked for) and the use sites of the driver's views are pinned by spelling. X51 (the step count truncated) passed
   everything because every tick length a world used divides into whole solver steps (a 20 Hz tick is 2.99999998 steps, which rounds to 3.0 in a
   float): a 0.11 s tick (6.6 steps) was added.
+
+## C3's review and its fix pass: what the thirty-six did not reach (`c3-X53` to `c3-X75`)
+
+The thirty-six were chosen, and "none escaped" is a statement about those. The review of the stage built ten mutants of its own out of
+tree (SimulationDriver.cpp's tracker branch, its switch, the tick length's fallback, its `>` and the substep floor, the four profile scopes, the
+stepping flag) and nine of them passed the suite: `test_simdriver` 625 checks, 0 failures, `test_debugdraw` 343, 0 failures, the corpus identical
+on the lines it was run on; the tenth, the stepping flag, failed only a source-text check. The fix pass made them patches here (`c3-X53`, `c3-X54`
+and `c3-X56` to `c3-X63`, and X55, the held tick that is told nothing, which is its own), ran each in a scratch worktree of the move commit with
+the OLD suite first (625 and 0 for X53 to X62, and one failing SPELLING check for X63), wrote the cases that hold them, and then ran a **statement-deletion
+sweep** of `SimulationDriver::Simulate` to look for what else the thirty-six and the reviewers' eleven missed: every single-line statement of the function
+removed in turn (45; 13 do not compile without it and are not counted as caught), each run through `test_simdriver` and `test_debugdraw`
+twice, once with the mutated text in the working directory (the source-text cases see it) and once from the unmodified checkout
+(**BEHAVIOUR ONLY**: the same binary, so that only a world or a driver-only case can fail). Every deletion that compiles failed `test_simdriver` on behaviour except the
+three profile scopes (spelling only) and `m_p.pacer.EndTick();`, whose removal HANGS the suite (the pacer never counts the tick, and the 300 s
+`TIMEOUT` of every engine suite is what stops it: a hang costs one test, not a job, and it is no assertion). The statements the sweep cannot
+delete (a condition, a statement over two lines) were mutated by hand, `c3-X64` to `c3-X75`; two of those, **X66 (a held tick runs the
+flipbooks)** and **X71 (the flipbooks are handed the solver's step, not the tick's)**, PASSED the suite as it stood after the first part of the fix
+pass (680 checks, 0 failures, behaviour only too): no case of the suite read a flipbook through a hold or at a tick that is not a whole solver
+step (X66 is seen by the corpus: K4, K5 and K17 move; X71 is seen by nothing else). Two checks were added for them (the sinks case reads a flipbook through the hold; the tick-length case steps a 20 Hz world
+and a 240 Hz one against a reference registry, solver and flipbook both). The logs are in `/home/user/hu17-base/evidence-c3-fix/`
+(`before/`, `after/`, `hand/`, `final/`, `evidence-c3-fix-sweep.txt`, from `c3-sweep.py` in this directory).
+
+Replay one as the others above (`c3-` patches edit `src/core/SimulationDriver.cpp` only). "D" is inside it, "R" is `SupersonicApp.cpp`'s wiring.
+The columns: **before** is the suite of the move's follow-up commit (625 checks) run in the mutated worktree; **after** is the fix pass's
+(685 checks) with the mutated text in the working directory and, after the slash, from the unmodified checkout (behaviour only).
+
+| Patch | The bug | Before | After: failing checks (all / behaviour only), by case | The corpus |
+|---|---|---|---|---|
+| `c3-X53-held-tick-feeds-the-tracker.patch` | a held tick is fed the tracker's empty list (`if (true)` for `if (tickPlan.updateContacts)`): every touching pair reports Exit, then Enter (D) | 625, 0 failures | 5 / 4: the held-tick tracker case 4 (a Stay read at the next tick, the second held tick, the first tick after, and the enter and exit totals), the statement's spelling 1 | identical to the base: the whole corpus (29 lines, 128 files) |
+| `c3-X54-sorted-exits-never-applied.patch` | the scene's sorted-exits switch is never applied (`SetSortedExits(false)`) (D) | 625, 0 failures | 4 / 3: the world that opts in (the `exits` column) 1, the exit-order case 2, the spelling 1 | identical on 8 of the 29 lines, K1 K2 K4 K5 K7 K13 K14 K17 (no scene opts in) |
+| `c3-X55-held-tick-leaves-the-tracker-alone.patch` | a held tick tells the tracker nothing (`HoldTick` dropped): an Enter and an Exit are delivered again on every held tick (D) | 625, 0 failures | 7 / 6: the held-tick tracker case 6 (the Enter read again, the Exit read again, the totals), the spelling 1 | identical on the same 8 lines |
+| `c3-X56-tick-length-fallback-dropped.patch` | a clock step of 0 is used as the tick length (D) | 625, 0 failures | 12 / 11: the equal-run world of a step of 0 3 (trace, owners, end), the tick-length case 8 (three kinds of step that is not a length), the spelling 1 | identical on the 8 lines (no scene writes a step of 0) |
+| `c3-X57-zero-tick-length-is-a-length.patch` | `>` for `>=` in the same test: only 0 differs (D) | 625, 0 failures | 7 / 6: the step-of-0 world 3, the tick-length case 3 (the first of the three kinds of step: 0), the spelling 1 | identical on the 8 lines |
+| `c3-X58-no-substep-floor.patch` | the solver's substep count has no floor of one: a 240 Hz tick runs the solver 0 times (D) | 625, 0 failures | 5 / 4: the 240 Hz equal-run world 3, the tick-length case 1 (the ball does not move), the spelling 1 | identical on the 8 lines run (no scene runs above 120 Hz) |
+| `c3-X59-no-physics-scope.patch` | the Physics profile scope is dropped (D) | 625, 0 failures | 2 / **0**: the scopes' order and count (spelling only) | not run: no value the corpus reads |
+| `c3-X60-no-sprites-scope.patch` | the Sprites scope is dropped (D) | 625, 0 failures | 2 / **0**: spelling only | not run |
+| `c3-X61-no-game-layers-scope.patch` | the GameLayers scope is dropped (D) | 625, 0 failures | 2 / **0**: spelling only | not run |
+| `c3-X62-scripts-in-the-layers-zone.patch` | the script pass is timed as GameLayers (D) | 625, 0 failures | 1 / **0**: the scopes' order (spelling only) | not run |
+| `c3-X63-step-not-handed-to-the-pacer.patch` | the editor's Step is not handed to the pacer: a press runs a tick only if the frame owed one (D) | 625, 1 failure: the spelling | 4 / 3: the 144 Hz Step world 3 (its first difference is at frame 12, tick 5), the spelling 1 | identical (the corpus has no editor) |
+| `c3-X64-no-solver-call.patch` | the solver is never called (D) | not run | 206 / 204: the equal-run worlds and the pins | not run |
+| `c3-X65-held-tick-runs-physics.patch` | a held tick runs the solver (`if (true)` for `if (tickPlan.runPhysics)`) (D) | not run | 20 / 20: the equal-run worlds (the holds) 9, the sinks case | not run |
+| `c3-X66-held-tick-runs-sprites.patch` | a held tick runs the flipbooks (D) | not run; **680 checks, 0 failures, behaviour only included, before the sinks case read a flipbook** | 1 / 1: the sinks case's flipbook through the hold | **moved: K4 (its pinned checkpoint at tick 60 too: `06b9a0f3151e6a1f` for `2b227727a80e7ed2`), K5 and K17**, all three TimeStutter, which holds a world with a flipbook in it |
+| `c3-X67-held-tick-runs-scripts.patch` | a held tick runs the scripts (D) | not run | 12 / 12: the equal-run worlds (the holds) | not run |
+| `c3-X68-last-substeps-contacts-twice.patch` | a tick's last solver step's contacts are folded twice (D) | not run | 59 / 59: the equal-run worlds (`frames`, the owners' contact lists) | not run |
+| `c3-X69-earlier-substeps-contacts-dropped.patch` | the earlier solver steps' contacts of a tick are not kept (D) | not run | 9 / 9: the 30 Hz scene's worlds (two substeps) | not run |
+| `c3-X70-layers-handed-the-solver-step.patch` | the layers are handed the solver's step, not the tick (D) | not run | 10 / 8: the K column of the 20 Hz and 30 Hz worlds, the tick-length cases | not run |
+| `c3-X71-sprites-handed-the-solver-step.patch` | the flipbooks are handed the solver's step, not the tick (D) | not run; **0 failures behaviour only, 680 checks, before the 20 Hz sprite world** | 3 / 1: the tick-length case's 20 Hz flipbook | identical on the 8 lines |
+| `c3-X72-scripts-handed-the-solver-step.patch` | the scripts are handed the solver's step, not the tick (D) | not run | 8 / 6: the 20 Hz and 9 Hz worlds' end hash | not run |
+| `c3-X73-solver-step-is-the-fixed-step.patch` | each solver step is 1/60 whatever the tick (D) | not run | 8 / 7: the 240 Hz worlds, the tick-length case | not run |
+| `c3-X74-stall-noted-every-frame.patch` | the stall guard drops `!Stalled()`: it notes and logs again on every later frame (D) | not run | 2 / 2: the stall guard's one log line, the stalled world | not run |
+| `c3-X75-frame-contacts-fold-dropped.patch` | the frame's contacts are never folded into the editor's count (D) | not run | 59 / 58 (and `test_debugdraw` 1) | not run |
+
+What the fix pass's table shows:
+
+- **Every one of the twenty-three is caught by `test_simdriver`, and nineteen of them by a world or a driver-only case (behaviour) and not only by a spelling.**
+  The four that are caught by spelling alone are the four profile scopes (X59 to X62): a time is no pass or fail, so no case can read one, and a
+  dropped or re-zoned scope is held by the text of the tick (`driverScopes()` and a count of four scopes). They are what no machine but a person
+  reading `[Profiler]` or `tools/speed.py`'s attribution can show.
+- **The corpus is blind to X53 to X58 and X71, as it is to M12 and M13**: the tracker's two held-tick branches and its switch (no corpus scene
+  opts in; no oracle world touches a pair through a hold), a clock step that is not a length, a tick shorter than 1/120 s, and a flipbook stepped
+  by the wrong length (no corpus scene has a flipbook at a tick that is not a whole solver step). They are held by the cases above alone, which
+  run in every `ctest`. **It is not blind to X66**: TimeStutter holds a world that has a flipbook, the hash reads it, and K4's pinned
+  checkpoint at tick 60, K5 and K17 move (the unit suite did not see it until the sinks case read a flipbook through its hold).
+- **What is still unheld**: the profile scopes by behaviour (above); the free-running branch and the editor session (C2's note); the log lines of the
+  stall guard's message text (a wording is no value); and a removed `EndTick`, which hangs the suite until its 300 s `TIMEOUT` rather than failing a check.
+  The sweep covered the single-line statements and the hand mutants the rest of the conditions listed; it is not a proof, and a later stage that edits
+  `Simulate` should run it again: `c3-sweep.py` in this directory is the tool (its header says how to run it; about 20 minutes on four CPUs).
 

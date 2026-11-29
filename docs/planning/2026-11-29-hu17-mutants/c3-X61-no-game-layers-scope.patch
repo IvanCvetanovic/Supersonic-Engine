@@ -1,0 +1,12 @@
+diff --git a/src/core/SimulationDriver.cpp b/src/core/SimulationDriver.cpp
+index 6b7389e..e5a0762 100644
+--- a/src/core/SimulationDriver.cpp
++++ b/src/core/SimulationDriver.cpp
+@@ -189,7 +189,6 @@ void SimulationDriver::Simulate(const FrameInput& in) {
+         // tick reads the positions this step just produced rather than
+         // the previous one's.
+         {
+-            SUPERSONIC_PROFILE(GameLayers);
+             m_p.layers.FixedUpdate(m_p.registry, gameTick);
+         }
+ 

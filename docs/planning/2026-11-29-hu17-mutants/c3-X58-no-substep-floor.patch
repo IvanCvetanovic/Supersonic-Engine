@@ -1,0 +1,14 @@
+diff --git a/src/core/SimulationDriver.cpp b/src/core/SimulationDriver.cpp
+index 6b7389e..53d3c10 100644
+--- a/src/core/SimulationDriver.cpp
++++ b/src/core/SimulationDriver.cpp
+@@ -59,8 +59,7 @@ void SimulationDriver::Simulate(const FrameInput& in) {
+                       : m_p.registry.ctx().emplace<SimulationClock>();
+     const float gameTick = clock.fixedDelta > 0.0f ? clock.fixedDelta : kDefaultGameTick;
+ 
+-    const int physicsSubsteps = std::max(
+-        1, static_cast<int>(std::lround(gameTick / kFixedPhysicsStep)));
++    const int physicsSubsteps = static_cast<int>(std::lround(gameTick / kFixedPhysicsStep));
+     const float physicsStep = gameTick / static_cast<float>(physicsSubsteps);
+ 
+     // The frame's real time becomes ticks owed, through the dial: scaled, with a hit-stop taken out

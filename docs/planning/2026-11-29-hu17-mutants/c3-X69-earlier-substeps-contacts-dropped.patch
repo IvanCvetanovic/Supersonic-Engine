@@ -1,0 +1,13 @@
+diff --git a/src/core/SimulationDriver.cpp b/src/core/SimulationDriver.cpp
+index 6b7389e..e6f30e4 100644
+--- a/src/core/SimulationDriver.cpp
++++ b/src/core/SimulationDriver.cpp
+@@ -149,7 +149,7 @@ void SimulationDriver::Simulate(const FrameInput& in) {
+             for (int sub = 0; sub < physicsSubsteps; ++sub) {
+                 SUPERSONIC_PROFILE(Physics);
+                 PhysicsSystem::Update(m_p.registry, physicsStep, &m_stepContacts);
+-                if (sub + 1 < physicsSubsteps) {
++                if (false) {
+                     m_contacts.insert(m_contacts.end(),
+                                       m_stepContacts.begin(), m_stepContacts.end());
+                 }

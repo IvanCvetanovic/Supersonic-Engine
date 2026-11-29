@@ -1,0 +1,13 @@
+diff --git a/src/core/SimulationDriver.cpp b/src/core/SimulationDriver.cpp
+index 6b7389e..3a91737 100644
+--- a/src/core/SimulationDriver.cpp
++++ b/src/core/SimulationDriver.cpp
+@@ -145,7 +145,7 @@ void SimulationDriver::Simulate(const FrameInput& in) {
+         // tick was never heard). The first tick after the hold delivers them all.
+         EventQueue::BeginTick(m_p.registry, tickPlan.held);
+ 
+-        if (tickPlan.runPhysics) {
++        if (true) {
+             for (int sub = 0; sub < physicsSubsteps; ++sub) {
+                 SUPERSONIC_PROFILE(Physics);
+                 PhysicsSystem::Update(m_p.registry, physicsStep, &m_stepContacts);
