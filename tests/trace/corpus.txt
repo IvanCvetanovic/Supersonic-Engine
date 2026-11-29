@@ -1,0 +1,56 @@
+# THE SIMULATION CORPUS (HU17, C0): one run per line, the one definition tools/verify-sim-corpus.sh and the card read.
+#
+# Every run is the trace host (tests/sim_trace_host.cpp) started as a PACKAGED GAME: `--hidden --window 320x180 --frames N
+# --fixed-step [s] --scene S` plus what the line says, from the repository root, with SUPERSONIC_TRACE (the trace file) and
+# SUPERSONIC_TRACE_EXTRAS (the extras, tests/trace/Extras.hpp) in its environment. What the tool keeps of a run, and
+# compares with another build's: the trace, the recording file when the line writes one, the exit status, and the stdout
+# and stderr with the wall-time blocks taken out and the run's own folder written as @DIR@.
+#
+# A line is `<id> key=value key=value ...`, no spaces inside a value. Keys:
+#   scene=<path>        the scene (--scene)
+#   step=<s>|default    the frame step (--fixed-step <s>); `default` is the bare flag, which is 1/60
+#   frames=<n>          --frames
+#   record=1            --record <run folder>/recording.replay (record=@unwritable: a path under a regular file, which cannot be made)
+#   replay=<id>         --replay of the recording the line <id> wrote in the same set (it is run first and copied in as
+#                       input.replay); replay=@missing is a path with no file, @garbage a file that is not a recording,
+#                       @empty a recording that declares zero ticks
+#   corrupt=<t,t,...>   the copy of the replay input gets those ticks' checkpoints rewritten as deadbeefdeadbeef
+#   extras=<list>       SUPERSONIC_TRACE_EXTRAS: interp:<tag or *>, load@<tick>:<scene>, clockedit@<tick>:<seconds>
+#   args=<a,b,...>      more engine arguments, comma separated (--debug-draw,contacts)
+#   pin=<t:h,t:h,...>   the checkpoints the recording must hold, recorded on the unmodified app (GCC 13.3, Linux x64,
+#                       lavapipe): a run whose checkpoints differ FAILS, so a blind run fails at C0 and not at a later commit
+#   exit=zero|nonzero   what the exit status is meant to be (a corpus line that does not exit as designed is a broken
+#                       control); the status of every run is stored and compared whatever this says
+#   covers=<text>       what the line is for; read by people only
+#
+# Same-machine values, never portable goldens, like the fixtures' baselines: the pins are what the unmodified app
+# recorded here, and a run on another compiler or CPU that differs is a finding, not a value to move.
+
+K1   scene=assets/scenes/MainScene.scene step=default frames=180 record=1 pin=0:4b4f6070b2b09b25,60:d6a63d7ced40b341,120:a2a03d74d31e2069,180:146038be260a03e0 exit=zero covers=the_four_MainScene_pins
+K2   scene=assets/scenes/MainScene.scene step=0.04 frames=120 exit=zero covers=two_or_three_ticks_a_frame_alpha_not_0
+K3   scene=assets/scenes/MainScene.scene step=0.10 frames=90 exit=zero covers=six_ticks_owed_a_frame_the_cap_of_5_and_the_write-off
+K4   scene=assets/scenes/TimeStutter.scene step=default frames=180 record=1 pin=0:6b1ecbde79b924fa,60:2b227727a80e7ed2,105:ca98dbe68e95102f exit=zero covers=hit-stops_slow_motion_and_the_world_hold
+K5   scene=assets/scenes/TimeStutter.scene step=0.04 frames=120 exit=zero covers=a_hit-stop_requested_in_a_tick_ends_the_frames_ticks_with_ticks_owed
+K6   scene=assets/scenes/RandomWalk.scene step=default frames=180 record=1 pin=0:f465c7a6937e3500,60:90f318ef7d4b0dbe,120:9aeeb8985b0e3984,180:aaa6b04ec8e48823 exit=zero covers=a_scripts_draws_through_the_ABI
+K7   scene=assets/scenes/SignalDemo.scene step=default frames=180 record=1 pin=0:6cc46ebd12855acd,60:5ea63bf26c504a49,120:bfefa06d65932525,180:92bb440d1eb04573 exit=zero covers=events_pending_at_the_checkpoints_and_the_destroy_at_tick_119
+K8   scene=tests/smoke/debugdraw_30hz.scene step=default frames=120 exit=zero covers=a_1/30_s_tick_two_substeps_a_tick_every_other_frame
+K9   scene=tests/smoke/driver_parented.scene step=default frames=120 record=1 pin=0:551010132fe23c3c,60:8828d79a163a4857,120:82aab68b17e0c8e1 exit=zero covers=H1_one_tick_a_frame
+K10  scene=tests/smoke/driver_parented.scene step=0.04 frames=120 record=1 pin=0:551010132fe23c3c,60:a055acb866363fe1,120:7888d2f7d75edb99,180:2668c57311811d72,240:c479d06f950365fe,287:48f62c7aeaa6d425 exit=zero covers=H1_two_to_three_ticks_a_frame
+K11a scene=assets/scenes/MainScene.scene step=0.04 frames=120 record=1 extras=interp:* pin=0:4b4f6070b2b09b25,60:d6a63d7ced40b341,120:a2a03d74d31e2069,180:146038be260a03e0,240:a325a94796efdb26,287:5ad917664ecb9e2a exit=zero covers=H3_the_final_hash_after_Apply_alpha_not_0
+K11b scene=assets/scenes/MainScene.scene step=default frames=120 record=1 extras=interp:* pin=0:4b4f6070b2b09b25,60:d6a63d7ced40b341,120:dc4a67859e950593 exit=zero covers=H3_alpha_0
+K11c scene=assets/scenes/RandomWalk.scene step=0.04 frames=120 record=1 extras=interp:* pin=0:f465c7a6937e3500,60:90f318ef7d4b0dbe,120:9aeeb8985b0e3984,180:aaa6b04ec8e48823,240:5eefd0a74b3f0b9e,287:f15c249421da6486 exit=zero covers=H3_a_scripted_interpolated_entity_alpha_not_0
+K11d scene=assets/scenes/RandomWalk.scene step=default frames=120 record=1 extras=interp:* pin=0:f465c7a6937e3500,60:90f318ef7d4b0dbe,120:5cc1cf55bf80b724 exit=zero covers=H3_a_scripted_interpolated_entity_alpha_0
+K12  scene=tests/smoke/driver_parented.scene step=0.04 frames=120 record=1 extras=interp:parent pin=0:551010132fe23c3c,60:2b00557c8abb64b6,120:2250f62fb02d70fa,180:52158b61aa9aed8a,240:6ef1b3f98d864d1c,287:3cd57bf0acc023bc exit=zero covers=H1_x_H3_a_child_under_an_interpolated_parent
+K13  scene=assets/scenes/TimeStutter.scene step=0.04 frames=120 extras=load@37:assets/scenes/MainScene.scene exit=zero covers=the_load-break_the_apply_the_pacer_reset_and_SyncScene_the_next_frame
+K14  scene=assets/scenes/MainScene.scene step=0.04 frames=120 extras=clockedit@10:0.05 exit=zero covers=the_tick_length_is_read_once_a_frame
+K15  scene=assets/scenes/MainScene.scene step=default frames=240 replay=K1 exit=zero covers=the_break_at_the_top_of_the_tick_on_every_frame_after_the_recording_ends
+K16a scene=assets/scenes/MainScene.scene step=default frames=240 replay=K11b extras=interp:* exit=nonzero covers=H7_a_windowed_replay_past_the_end_of_an_interpolated_recording
+K16b scene=assets/scenes/RandomWalk.scene step=default frames=240 replay=K11d extras=interp:* exit=nonzero covers=H7_with_a_scripted_interpolated_entity
+K17  scene=assets/scenes/TimeStutter.scene step=default frames=180 args=--debug-draw,contacts exit=zero covers=the_held_contact_list_through_the_world_hold_of_ticks_50_to_80
+K18a scene=assets/scenes/MainScene.scene step=default frames=180 replay=K1 corrupt=60 exit=nonzero covers=a_mid_run_checkpoint_is_compared_in_the_loop_and_the_run_goes_on
+K18b scene=assets/scenes/MainScene.scene step=default frames=180 replay=K1 corrupt=60,120 exit=nonzero covers=only_the_first_divergence_is_kept
+K19a scene=assets/scenes/MainScene.scene step=default frames=60 replay=@missing exit=zero covers=an_unreadable_replay_is_logged_and_the_run_goes_on
+K19b scene=assets/scenes/MainScene.scene step=default frames=60 replay=@garbage exit=zero covers=a_file_that_is_not_a_recording
+K19c scene=assets/scenes/MainScene.scene step=default frames=60 replay=@empty exit=zero covers=a_recording_with_zero_ticks
+K20  scene=assets/scenes/MainScene.scene step=default frames=60 record=@unwritable exit=zero covers=an_unwritable_record_path_is_logged_and_the_exit_status_is_0
+K21  scene=tests/smoke/driver_hull.scene step=default frames=120 record=1 exit=zero covers=a_hull_loaded_inside_a_tick_through_JobSystem_Dispatch

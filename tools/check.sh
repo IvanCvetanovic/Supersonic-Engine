@@ -21,8 +21,10 @@
 #   tools/check.sh asan           ASan + UBSan + LSan build, every suite
 #   tools/check.sh tsan           ThreadSanitizer build, the suites that use threads
 #   tools/check.sh tidy           clang-tidy over the engine's own sources
-#   tools/check.sh replay         record a run, replay it, corrupt a checkpoint (MainScene, TimeStutter and RandomWalk, each
-#                                 pinned to its known checkpoints); a replay a pause stopped must fail; what a layer is
+#   tools/check.sh replay         record a run, replay it, corrupt a checkpoint (MainScene, TimeStutter, RandomWalk and SignalDemo,
+#                                 and the parented and interpolated worlds of HU17's corpus, K9 to K12, each pinned to its known
+#                                 checkpoints; a corrupted LAST checkpoint and a corrupted tick-60 one must each fail at that
+#                                 tick); a replay a pause stopped must fail; what a layer is
 #                                 delivered under a world hold (no event, no repeated contact edge); and the run seed
 #                                 through the real app (recorded, pinned by the replay, and the two controls that must fail)
 #   tools/check.sh frames         render a scene twice: the same picture, and a later frame differs
@@ -44,8 +46,11 @@
 #
 # frames and device need a Vulkan device and somewhere to open a window, which a Linux
 # box with no screen still has: Mesa's lavapipe (mesa-vulkan-drivers) and xvfb-run.
-# With neither, each says so and is skipped rather than failed, and neither is in the
-# default set (a software device is slow). tools/git-hooks/pre-push runs docs and
+# With neither, each says NOT CHECKED (it is not a pass, and it used to say "skipping") and
+# returns 0, and neither is in the default set (a software device is slow). SUPERSONIC_REQUIRE_DISPLAY=1
+# makes that a failure of the step, as SUPERSONIC_REQUIRE_DEVICE does for a missing device: HU17's gates
+# run with it set, so a gate that could not run cannot read as one that passed. The same holds for
+# replay, frames, device, fixtures and speed. tools/git-hooks/pre-push runs docs and
 # shaders before every push once tools/install-hooks.sh has been run.
 #
 # validation is the one step whose whole job is a claim ("the layers were on and found
@@ -564,12 +569,25 @@ display_available() {
     return 0
 }
 
-# The same, for a step that is SKIPPED without one: prints why not when there is not.
+# The same, for a step that is NOT CHECKED without one: prints why not when there is not, and returns 1 so the caller can
+# return 0. It used to say "skipping", which reads as a pass in a log (AGENTS.md calls a skip never a pass), and HU17's
+# tick-loop extraction is proven by exactly the steps that need a display. SUPERSONIC_REQUIRE_DISPLAY=1 (the same idea as
+# SUPERSONIC_REQUIRE_DEVICE) makes the missing display a FAILURE of the step: every commit gate of HU17 runs with it set, so a
+# gate that could not run cannot read as one that passed.
 have_a_display() {
     display_available && return 0
-    echo "No DISPLAY and no xvfb-run - skipping. Install xvfb (and mesa-vulkan-drivers for a"
-    echo "software Vulkan device) to run this headless."
+    no_display_is_not_checked "$(basename "${1:-this step}")"
     return 1
+}
+
+# The wording and the switch, in one place for have_a_display and for replay (whose test is its own, ahead of a build).
+no_display_is_not_checked() {
+    echo "NOT CHECKED - no DISPLAY and no xvfb-run: ${1:-this step} did not run. Install xvfb (and mesa-vulkan-drivers for a"
+    echo "software Vulkan device) to run it headless. This is not a pass."
+    if [ "${SUPERSONIC_REQUIRE_DISPLAY:-}" = "1" ]; then
+        echo "SUPERSONIC_REQUIRE_DISPLAY=1: a step that could not run is a failure, not a skip." >&2
+        exit 1
+    fi
 }
 
 check_frames() {
@@ -644,7 +662,7 @@ check_validation() {
     step "validation: the layers on and proven loaded, then a control that must fail"
     # Never a skip, unlike frames and device: this step exists to make a claim, and a run
     # that could not make it must not read like one that did.
-    # Not have_a_display: that one says "skipping", and this step never does.
+    # Not have_a_display: that one says NOT CHECKED and returns, unless SUPERSONIC_REQUIRE_DISPLAY=1, and this step never skips.
     if ! display_available; then
         fail_msg tools/check.sh "validation: NOT CHECKED - there is nowhere to open a window (no DISPLAY and no xvfb-run)"
         return 1
@@ -1017,15 +1035,16 @@ check_replay() {
     # And the host the stalled-replay check runs (tests/replay_stall_host.cpp), built with the suites, and the sample
     # plugin the TimeStutter scene's conductor is registered by (the engine loads it from beside its own binary;
     # verify-replay.sh refuses a run that names a script nobody registered, as NOT CHECKED).
-    cmake --build "$BUILD_ROOT/release" --parallel "$JOBS" --target replay_stall_host GameScripts
+    # And the trace host (tests/sim_trace_host.cpp) the corpus's pins below are recorded through, with the plugin copied beside it.
+    cmake --build "$BUILD_ROOT/release" --parallel "$JOBS" --target replay_stall_host GameScripts sim_trace_host
 
     # A window needs a display. The verifier wraps the engine in xvfb-run when
     # there is no DISPLAY on Linux; with neither there is nothing to run it on,
     # and that is said rather than reported as a failure of the engine.
+    # With neither, this is NOT CHECKED (and a failure under SUPERSONIC_REQUIRE_DISPLAY=1), never a quiet "skipping".
     if [ "$(uname -s)" = "Linux" ] && [ -z "${DISPLAY:-}" ] && [ -z "${WAYLAND_DISPLAY:-}" ] \
        && ! command -v xvfb-run >/dev/null 2>&1; then
-        echo "No DISPLAY and no xvfb-run - skipping the replay round trip. Install xvfb"
-        echo "(and mesa-vulkan-drivers for a software Vulkan device) to run it headless."
+        no_display_is_not_checked "the replay round trip"
         return 0
     fi
 
@@ -1046,6 +1065,36 @@ check_replay() {
     #   depend on the generator, the conversions or the per-entity keying.
     bash tools/verify-replay.sh --exe "$BUILD_ROOT/release/SupersonicEngine" --scene assets/scenes/RandomWalk.scene \
         --expect-checkpoints 0:f465c7a6937e3500,60:90f318ef7d4b0dbe,120:9aeeb8985b0e3984,180:aaa6b04ec8e48823
+    #   SignalDemo, 180 frames: an emitter pings every 30 ticks and destroys an entity by name on tick 119, two listeners keep a
+    #   tally, and an event is pending at each checkpoint, so the hash holds the pending events and the group names. Pinned in
+    #   the S6 handoff and in the measured-legs table but not here until HU17 (C0): ADDING a pin is not re-pinning one, and the
+    #   four values are what the unmodified app recorded, in editor mode and again as a packaged game.
+    bash tools/verify-replay.sh --exe "$BUILD_ROOT/release/SupersonicEngine" --scene assets/scenes/SignalDemo.scene --window 320x180 \
+        --expect-checkpoints 0:6cc46ebd12855acd,60:5ea63bf26c504a49,120:bfefa06d65932525,180:92bb440d1eb04573
+    #   THE PARENT CACHE AND THE DRAWN POSE (HU17 H1 and H3), which no pinned scene above reaches: a parented collider under a
+    #   moving parent reads the world matrix the PREVIOUS FRAME left, and a final checkpoint of an interpolated world hashes the
+    #   DRAWN pose. Recorded through the trace host (tests/sim_trace_host.cpp, which adds the runtime-only interpolation
+    #   component by SUPERSONIC_TRACE_EXTRAS) from the app as it was before its tick loop moved, as a packaged game; K9 to K12
+    #   of tests/trace/corpus.txt. The two parented runs differ at tick 60 only because of the frame cadence (1/60 against 0.04):
+    #   that is finding H1, pinned and not repaired. GCC 13.3, Linux x64, lavapipe: agreement of MSVC, Clang and a second CPU
+    #   is a prediction, and a difference there is a cross-compiler finding, never a value to move.
+    #   At 320x180: the hash does not read the window (K1, K4, K6 and K7 of the corpus record the pinned checkpoints there), and a
+    #   MainScene run at the default 1280x720 costs about fifteen seconds of lavapipe each, four times a pin.
+    local host="$BUILD_ROOT/release/tests/sim_trace_host"
+    bash tools/verify-replay.sh --packaged --exe "$host" --scene tests/smoke/driver_parented.scene --frames 120 --window 320x180 \
+        --expect-checkpoints 0:551010132fe23c3c,60:8828d79a163a4857,120:82aab68b17e0c8e1
+    bash tools/verify-replay.sh --packaged --exe "$host" --scene tests/smoke/driver_parented.scene --frames 120 --step 0.04 --window 320x180 \
+        --expect-checkpoints 0:551010132fe23c3c,60:a055acb866363fe1,120:7888d2f7d75edb99,180:2668c57311811d72,240:c479d06f950365fe,287:48f62c7aeaa6d425
+    bash tools/verify-replay.sh --packaged --exe "$host" --scene assets/scenes/MainScene.scene --frames 120 --step 0.04 --window 320x180 --env 'SUPERSONIC_TRACE_EXTRAS=interp:*' \
+        --expect-checkpoints 0:4b4f6070b2b09b25,60:d6a63d7ced40b341,120:a2a03d74d31e2069,180:146038be260a03e0,240:a325a94796efdb26,287:5ad917664ecb9e2a
+    bash tools/verify-replay.sh --packaged --exe "$host" --scene assets/scenes/MainScene.scene --frames 120 --window 320x180 --env 'SUPERSONIC_TRACE_EXTRAS=interp:*' \
+        --expect-checkpoints 0:4b4f6070b2b09b25,60:d6a63d7ced40b341,120:dc4a67859e950593
+    bash tools/verify-replay.sh --packaged --exe "$host" --scene assets/scenes/RandomWalk.scene --frames 120 --step 0.04 --window 320x180 --env 'SUPERSONIC_TRACE_EXTRAS=interp:*' \
+        --expect-checkpoints 0:f465c7a6937e3500,60:90f318ef7d4b0dbe,120:9aeeb8985b0e3984,180:aaa6b04ec8e48823,240:5eefd0a74b3f0b9e,287:f15c249421da6486
+    bash tools/verify-replay.sh --packaged --exe "$host" --scene assets/scenes/RandomWalk.scene --frames 120 --window 320x180 --env 'SUPERSONIC_TRACE_EXTRAS=interp:*' \
+        --expect-checkpoints 0:f465c7a6937e3500,60:90f318ef7d4b0dbe,120:5cc1cf55bf80b724
+    bash tools/verify-replay.sh --packaged --exe "$host" --scene tests/smoke/driver_parented.scene --frames 120 --step 0.04 --window 320x180 --env 'SUPERSONIC_TRACE_EXTRAS=interp:parent' \
+        --expect-checkpoints 0:551010132fe23c3c,60:2b00557c8abb64b6,120:2250f62fb02d70fa,180:52158b61aa9aed8a,240:6ef1b3f98d864d1c,287:3cd57bf0acc023bc
     # A replay that a per-frame pause stopped must fail, not end as "reproduced X of N" (S7).
     bash tools/verify-replay-stall.sh --exe "$BUILD_ROOT/release/SupersonicEngine" \
         --host "$BUILD_ROOT/release/tests/replay_stall_host"

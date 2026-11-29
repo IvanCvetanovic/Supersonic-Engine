@@ -164,6 +164,39 @@ if ($reported -notmatch "tick $tick(\D|$)") {
 }
 Write-Host "     $($reported.Trim())" -ForegroundColor Green
 
+# --- the second negative control: a checkpoint in the MIDDLE of the run (HU17, C0; kept in step with verify-replay.sh) ---
+#
+# WRITTEN, NOT RUN: the cloud box has no pwsh. The control above corrupts the LAST checkpoint, which only finishRecording
+# compares (stepRecording returns false for a tick at or past the recording's end before it compares anything). The comparison
+# INSIDE the tick loop, which every other checkpoint goes through, was run by no script. This corrupts tick 60 and requires
+# the replay to fail AT 60 and to name only that one (the first divergence is the one kept).
+$midTick = 60
+$midAt = @(0..($lines.Count - 1) | Where-Object { $lines[$_] -match "^checkpoint $midTick " })
+if ($midAt.Count -gt 0 -and "$midTick" -ne "$tick") {
+    Write-Host "     ... and one in the middle of the run, at tick $midTick, which only the loop's own compare sees" -ForegroundColor Cyan
+    $midLines = Get-Content $recorded
+    $midLines[$midAt[0]] = "checkpoint $midTick deadbeefdeadbeef"
+    $corruptMid = Join-Path $work "corrupted-mid.replay"
+    Set-Content -Path $corruptMid -Value $midLines
+    $mid = Invoke-Engine @("--frames", $Frames, "--fixed-step", "--scene", $Scene, "--replay", $corruptMid)
+    if ($mid.Code -eq 0) {
+        Write-Host $mid.Output
+        Write-Error "A corrupted MID-RUN checkpoint replayed CLEANLY. The comparison inside the tick loop is not checking anything."
+    }
+    $midReported = @($mid.Output -split "`n" | Select-String -Pattern 'diverged at tick' | ForEach-Object { $_.Line })
+    if ($midReported.Count -lt 1 -or $midReported[0] -notmatch "tick $midTick(\D|$)") {
+        Write-Host $mid.Output
+        Write-Error "Corrupted tick $midTick, got: $($midReported -join ' | ')"
+    }
+    if (@($midReported | Where-Object { $_ -notmatch "tick $midTick(\D|$)" }).Count -gt 0) {
+        Write-Host $mid.Output
+        Write-Error "A divergence at a later tick was reported as well as the first: only the first is meant to be kept."
+    }
+    Write-Host "     $($midReported[0].Trim())" -ForegroundColor Green
+} else {
+    Write-Host "     (the mid-run control was NOT RUN: this recording has no checkpoint at tick $midTick before its last one)" -ForegroundColor Yellow
+}
+
 Remove-Item -Recurse -Force $work -ErrorAction SilentlyContinue
 Write-Host ""
 Write-Host "Replay reproduces, and a one-byte change is caught at the right tick." -ForegroundColor Green

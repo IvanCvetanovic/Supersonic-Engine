@@ -101,6 +101,12 @@ add_engine_test(test_worldshapes)
 # and loads assets/models/monument.gltf for a hull collider, which resolve against the repository root.
 add_engine_test(test_debugdraw)
 set_tests_properties(test_debugdraw PROPERTIES WORKING_DIRECTORY "${SUPERSONIC_SRC}")
+# The simulation driver's suite (HU17): created in C0 with what needs no driver - LegacyFrame, a verbatim transcription of the old
+# frame that must reproduce the checkpoints the real app recorded, its own negative control, the corpus fixtures' claims, and
+# source-text cases on what SupersonicApp::Run hands its phases and the order it calls them in. WORKING_DIRECTORY: it reads
+# src/core/SupersonicApp.cpp, assets/scenes/MainScene.scene and tests/smoke/driver_*.scene, which resolve against the repository root.
+add_engine_test(test_simdriver)
+set_tests_properties(test_simdriver PROPERTIES WORKING_DIRECTORY "${SUPERSONIC_SRC}")
 add_engine_test(test_screenoverlay)
 # Pixels in memory: a swapchain readback packed into the PNG's byte order.
 add_engine_test(test_imagepixels)
@@ -191,6 +197,41 @@ if (SUPERSONIC_WERROR)
     else()
         target_compile_options(replay_stall_host PRIVATE -Werror)
     endif()
+endif()
+
+# NOT a suite: THE TRACE HOST of the simulation corpus (HU17, C0, FROZEN once it landed). The real SupersonicApp with
+# the observer tests/trace/TraceLayer.hpp and the corpus's extras (tests/trace/Extras.hpp) pushed, writing one text line per
+# tick and per frame to the file named by SUPERSONIC_TRACE, so that tools/verify-sim-corpus.sh can compare two builds of
+# the engine line by line. One source file compiles against the tree before the tick loop moved out of SupersonicApp::Run
+# and against every tree after it; the traces of the unmodified app are kept outside git and every later commit must
+# reproduce them. Like replay_stall_host it needs a window and a device to run, so no suite can; the tool runs it.
+add_executable(sim_trace_host sim_trace_host.cpp)
+target_link_libraries(sim_trace_host PRIVATE SupersonicCore)
+if (MSVC)
+    target_compile_options(sim_trace_host PRIVATE /W4)
+else()
+    target_compile_options(sim_trace_host PRIVATE -Wall -Wextra)
+endif()
+if (SUPERSONIC_WERROR)
+    if (MSVC)
+        target_compile_options(sim_trace_host PRIVATE /WX)
+    else()
+        target_compile_options(sim_trace_host PRIVATE -Werror)
+    endif()
+endif()
+# THE PLUGIN BESIDE THE HOST. The host is built into <tree>/tests/ and GameScripts into <tree>/, while the engine finds the
+# plugin only beside its own executable (and then under build/Release and build/Debug of the WORKING directory):
+# left alone, TimeStutter, RandomWalk and SignalDemo would run with no scripts in the old binary and in the new, and every
+# corpus line without a pin would read green about a different run. So the build copies the plugin next to the host, every
+# time the host is built, and the trace's own `H` line says whether the scripts resolved. (A guess at the mechanism that
+# the first build confirmed: an output directory shared with the plugin would also have worked.)
+if (TARGET GameScripts)
+    add_custom_target(sim_trace_host_plugin
+        COMMAND ${CMAKE_COMMAND} -E make_directory $<TARGET_FILE_DIR:sim_trace_host>
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different $<TARGET_FILE:GameScripts> $<TARGET_FILE_DIR:sim_trace_host>
+        DEPENDS GameScripts
+        COMMENT "Copying the script plugin beside sim_trace_host")
+    add_dependencies(sim_trace_host sim_trace_host_plugin)
 endif()
 
 # Suites that read real assets need the project root, because asset paths

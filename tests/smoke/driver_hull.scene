@@ -1,0 +1,136 @@
+{
+  "Version": 3,
+  "Scene": "driver_hull",
+  "Physics": {"Gravity": [0, -9.81, 0], "GroundPlane": false, "GroundPlaneY": 0},
+  "Environment": {"Hdri": "", "Intensity": 1},
+  "Rendering": {
+    "BloomThreshold": 1,
+    "BloomSoftKnee": 0.5,
+    "BloomIntensity": 0.0,
+    "Exposure": 1,
+    "FogDensity": 0,
+    "FogColor": [0.55, 0.6, 0.68]
+  },
+  "Entities": [
+    {
+      "Tag": "Main Camera",
+      "Transform": {"Position": [3.0, 3.0, 11.0], "Rotation": [0, 0, 0], "Scale": [1, 1, 1]},
+      "Camera": {
+        "FOV": 50,
+        "NearPlane": 0.1,
+        "FarPlane": 100,
+        "Position": [3.0, 3.0, 11.0],
+        "Yaw": -90,
+        "Pitch": -12,
+        "IsPrimary": true,
+        "FlyControls": false
+      },
+      "HasRenderable": false
+    },
+    {
+      "Tag": "Sun",
+      "Transform": {"Position": [0, 0, 0], "Rotation": [0, 0, 0], "Scale": [1, 1, 1]},
+      "Light": {
+        "Type": 0,
+        "Direction": [0.4, 0.8, 0.5],
+        "Color": [1, 0.97, 0.9],
+        "Ambient": [0.1, 0.11, 0.14],
+        "AmbientGround": [0.06, 0.05, 0.05],
+        "Intensity": 1.6,
+        "Range": 25,
+        "InnerAngle": 0.35,
+        "OuterAngle": 0.52,
+        "CastsShadow": false
+      },
+      "HasRenderable": false
+    },
+    {
+      "Tag": "floor",
+      "Transform": {"Position": [0, -0.5, 0], "Rotation": [0, 0, 0], "Scale": [24, 1, 24]},
+      "Mesh": {"Primitive": "Cube", "Path": ""},
+      "Material": {
+        "Albedo": [0.55, 0.57, 0.62, 1],
+        "AlbedoTexture": "",
+        "NormalTexture": "",
+        "OrmTexture": "",
+        "OcclusionStrength": 1,
+        "Roughness": 0.6,
+        "Metallic": 0.0,
+        "AO": 1,
+        "Emissive": [0, 0, 0],
+        "EmissiveStrength": 0,
+        "Transparent": false,
+        "AlphaCutoff": 0,
+        "Asset": ""
+      },
+      "BoxCollider": { "Size": [1, 1, 1], "Center": [0, 0, 0], "IsTrigger": false, "Layer": 1, "CollidesWith": 4294967295 },
+      "Renderable": { "Visible": true, "CastsShadow": false },
+      "HasRenderable": true
+    },
+    {
+      "Tag": "monument",
+      "Transform": {"Position": [3.0, 0.0, 0.0], "Rotation": [0, 0, 0], "Scale": [1, 1, 1]},
+      "Mesh": {"Primitive": "", "Path": "assets/models/monument.gltf"},
+      "Material": {
+        "Albedo": [1, 1, 1, 1],
+        "AlbedoTexture": "",
+        "NormalTexture": "",
+        "OrmTexture": "",
+        "OcclusionStrength": 1,
+        "Roughness": 0.6,
+        "Metallic": 0.0,
+        "AO": 1,
+        "Emissive": [0, 0, 0],
+        "EmissiveStrength": 0,
+        "Transparent": false,
+        "AlphaCutoff": 0,
+        "Asset": ""
+      },
+      "ConvexHullCollider": {
+        "Source": "assets/models/monument.gltf",
+        "Primitive": "",
+        "IsTrigger": false,
+        "Layer": 1,
+        "CollidesWith": 4294967295
+      },
+      "Renderable": { "Visible": true, "CastsShadow": false },
+      "HasRenderable": true
+    },
+    {
+      "Tag": "ball",
+      "Transform": {"Position": [3.12, 4.5, 0.05], "Rotation": [0, 0, 0], "Scale": [0.6, 0.6, 0.6]},
+      "Mesh": {"Primitive": "Sphere", "Path": ""},
+      "Material": {
+        "Albedo": [0.85, 0.35, 0.2, 1],
+        "AlbedoTexture": "",
+        "NormalTexture": "",
+        "OrmTexture": "",
+        "OcclusionStrength": 1,
+        "Roughness": 0.6,
+        "Metallic": 0.0,
+        "AO": 1,
+        "Emissive": [0, 0, 0],
+        "EmissiveStrength": 0,
+        "Transparent": false,
+        "AlphaCutoff": 0,
+        "Asset": ""
+      },
+      "RigidBody": {
+        "Velocity": [0, 0, 0],
+        "Mass": 1,
+        "UseGravity": true,
+        "Restitution": 0.3,
+        "Friction": 0.4,
+        "LinearDamping": 0,
+        "AngularVelocity": [0, 0, 0],
+        "AngularDamping": 0.05,
+        "FreezeRotation": false,
+        "AllowSleep": true,
+        "IsKinematic": false
+      },
+      "SphereCollider": { "Radius": 0.5, "Center": [0, 0, 0], "IsTrigger": false, "Layer": 1, "CollidesWith": 4294967295 },
+      "Renderable": { "Visible": true, "CastsShadow": false },
+      "HasRenderable": true
+    }
+  ]
+}

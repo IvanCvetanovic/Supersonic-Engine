@@ -1,0 +1,1023 @@
+// THE SIMULATION DRIVER'S SUITE (HU17), created in C0 with what needs no driver.
+//
+// HU17 moves the tick loop and the frame's simulation steps out of SupersonicApp::Run into a driver with no window, device
+// or audio, then builds a headless run on it. The first half must change NOTHING, and most of the pinned values never run
+// the app's loop (kCanonical is runFor(240) on a bare registry, the GCC pin is a snapshot-restored world with no tick at all,
+// physics_bench calls PhysicsSystem directly). So the proof is the OLD code, characterised before any src/ change, and this
+// suite carries the half of that which runs on every compiler in every ctest, MSVC included:
+//
+//   1. LegacyFrame, a VERBATIM TRANSCRIPTION of the old frame (SupersonicApp::Run's simulate block and the lines that read or
+//      follow it, and the three functions it calls), acting on its own copies of the pacer, the scratch vectors, the contact
+//      tracker, the scene manager and the recording. It is FROZEN: it is the oracle the driver is compared with from C3 on, so
+//      it is never edited to make a case pass. A disagreement between it and the driver is a finding about the driver, or about
+//      the transcription, which is then shown by reading the old text - never an edit of the oracle to fit the new code. It is
+//      deleted, with a reason in the commit and in UPGRADING, by the first card that changes the tick on purpose, and it is never
+//      re-pinned to a new order.
+//   2. Its own checks, which run now, before the driver exists: the transcription alone reproduces the checkpoints the REAL
+//      app recorded (the four of MainScene, which settles H6 in unit form; the parented world at two frame cadences, K9 and
+//      K10; and the interpolated worlds, K11a, K11b and K12), so the oracle is the app's loop and not a plausible copy of it;
+//      and the RefreshingFrame control, which must differ on the parented world and agree on MainScene, or the world is blind.
+//   3. The fixtures' own claims (tests/smoke/driver_parented.scene, driver_hull.scene): the corpus is only as good as the
+//      worlds in it.
+//   4. SOURCE-TEXT cases that pin the expressions Run hands the phases and the order of its phase calls, as the OLD text spells
+//      them. They check spelling and order, not meaning, and are edited by every commit that moves a statement (precedent:
+//      tests/test_debugdraw.cpp's feeds-the-held-list case). They are the named catchers of the mutants no corpus line reaches.
+//
+// Read from the repository root: the scenes and src/core/SupersonicApp.cpp resolve against it.
+
+#include "TestHarness.hpp"
+
+#include "trace/Extras.hpp"
+
+#include "core/Application.hpp"
+#include "core/Components.hpp"
+#include "core/ContactTracker.hpp"
+#include "core/ConvexHullCache.hpp"
+#include "core/DebugDraw.hpp"
+#include "core/EntityIds.hpp"
+#include "core/EventQueue.hpp"
+#include "core/Input.hpp"
+#include "core/InputRecording.hpp"
+#include "core/InterpolationSystem.hpp"
+#include "core/LayerStack.hpp"
+#include "core/PhysicsSettings.hpp"
+#include "core/PhysicsSystem.hpp"
+#include "core/PlayMode.hpp"
+#include "core/SceneManager.hpp"
+#include "core/SceneSerializer.hpp"
+#include "core/ScriptEngine.hpp"
+#include "core/SimulationClock.hpp"
+#include "core/SpriteAnimationSystem.hpp"
+#include "core/StateHash.hpp"
+#include "core/TickPacer.hpp"
+#include "core/TimeControl.hpp"
+#include "core/TimeTravelDebugger.hpp"
+#include "core/TransformSystem.hpp"
+#include "core/UIInput.hpp"
+#include "core/ViewportInfo.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <cstdio>
+#include <fstream>
+#include <functional>
+#include <iterator>
+#include <memory>
+#include <sstream>
+#include <string>
+#include <vector>
+
+using namespace Supersonic;
+
+namespace {
+
+std::string readFile(const std::string& path) {
+    std::ifstream file(path, std::ios::binary);
+    if (!file.is_open()) return {};
+    std::ostringstream out;
+    out << file.rdbuf();
+    return out.str();
+}
+
+// =============================================================================================================================
+// THE FROZEN TRANSCRIPTION OF THE OLD FRAME
+//
+// Taken from src/core/SupersonicApp.cpp as it stands at commit 7b72507 (the S9 tip bc4adc2 plus the HU17 card; the source file
+// is byte-for-byte the one of bc4adc2: `git hash-object` 642318ebbfc2fee84152e295d12cdcd1d00fdd56), dated 29 November 2026:
+//   Run:      2041-2056 (the input discard, SyncScene, framePaused), 2058-2374 (the simulate block), 2379 (transform pass 1),
+//             2411 (applyPendingSceneLoad), 2419-2425 (the edit-mode clears), 2447-2453 (the click discard, the tracker's
+//             republish), 2459 (transform pass 2);
+//   functions it calls: applyPendingSceneLoad 872-916, stepRecording 804-870, finishRecording 2742-2821 (the checkpoint
+//             and compare half), and the frame-delta arithmetic 1733-1762 (LegacyFrameDelta).
+// What is NOT transcribed, because it is not simulation and none of it writes anything the state hash or a trace column
+// reads: the profile scopes (SUPERSONIC_PROFILE), AudioSystem::Update, AnimationSystem::Advance, ParticleSystem::Update
+// (2339-2345: the hash folds no animator, clip or particle), the editor time-travel record (2370: `!m_manifest.isGame`, so a
+// game never runs it), the editor wiring and BuildUI (2380-2399: they publish ViewportInfo and the camera's aspect, which a
+// trace column reads and the hash does not), ImGui::Render, and the log lines. The three transform passes' CADENCE is kept,
+// which is what H1 and the corpus are about.
+// =============================================================================================================================
+
+namespace legacy {
+
+constexpr float kMaxFrameDelta = 0.10f;               // SupersonicApp.cpp:74, held to the text by a source case below
+constexpr float kFixedPhysicsStep = 1.0f / 60.0f;     // :80
+constexpr float kDefaultGameTick = 1.0f / 60.0f;      // :84
+
+// The members of SupersonicApp the transcribed lines read or write, each with the name it has there.
+struct World {
+    entt::registry registry;
+    LayerStack m_layers;
+    TickPacer m_pacer;
+    ContactTracker m_contactTracker;
+    SceneManager m_sceneManager;
+    DebugContactMemory m_debugContacts;
+    std::vector<PhysicsSystem::Contact> m_stepContacts;
+    std::vector<PhysicsSystem::Contact> m_contacts;
+    std::vector<PhysicsSystem::Contact> m_frameContacts;
+    int m_perfTicks{0};
+
+    std::unique_ptr<InputRecording> m_recording;
+    std::unique_ptr<InputRecording> m_replay;
+    bool m_replayDiverged{false};
+    uint64_t m_replayDivergedAtTick{0};
+    bool m_replayStalled{false};
+    uint64_t m_replayStalledAtTick{0};
+
+    // What Run reads from objects the transcription does not carry: m_playMode (ShouldSimulate, IsEditing) and the editor
+    // layer's OnSceneLoaded hook, which it only counts.
+    bool shouldSimulate{true};
+    bool editing{false};
+    int sceneLoadedHookCalls{0};
+    SerializationResult lastHookResult{};
+
+    // THE ONE ADDITION OF THE CONTROL, not in the old text: RefreshingFrame sets it, and a refresh of the world matrices
+    // then runs before every tick. LegacyFrame itself never sets it.
+    bool refreshBeforeEveryTick{false};
+};
+
+// The frame's values as Run has them when it reaches the simulate block.
+struct FrameIn {
+    float deltaTime{0.0f};
+    double clampedAway{0.0};
+    bool stepping{false};
+    bool nobodyWatching{false};   // m_options.maxFrames > 0
+};
+
+// 804-870, minus the log lines.
+bool stepRecording(World& w, uint64_t tick) {
+    const bool atCheckpoint = (tick % InputRecording::kDefaultCheckpointInterval) == 0;
+
+    if (w.m_replay) {
+        if (tick >= w.m_replay->ticks.size()) return false;
+
+        if (atCheckpoint) {
+            if (const ReplayCheckpoint* expected = w.m_replay->CheckpointAt(tick)) {
+                const uint64_t actual = StateHash::Compute(w.registry);
+                if (actual != expected->hash && !w.m_replayDiverged) {
+                    w.m_replayDiverged = true;
+                    w.m_replayDivergedAtTick = tick;
+                }
+            }
+        }
+
+        const Input::TickInput& recorded = w.m_replay->ticks[static_cast<size_t>(tick)];
+        Input::BeginReplayedTick(recorded);
+        UIInput::BeginReplayedTickClicks(w.registry, recorded.clicked);
+        BeginReplayedTickViewport(w.registry, recorded);
+        return true;
+    }
+
+    if (w.m_recording) {
+        if (w.m_recording->ticks.empty()) w.m_recording->CaptureRunSeed(w.registry);
+
+        if (atCheckpoint) {
+            w.m_recording->checkpoints.push_back(ReplayCheckpoint{tick, StateHash::Compute(w.registry)});
+        }
+
+        Input::TickInput captured = Input::CaptureTickInput();
+        captured.clicked = UIInput::ClicksThisTick(w.registry);
+        CaptureViewportInto(w.registry, captured);
+        w.m_recording->ticks.push_back(std::move(captured));
+    }
+
+    return true;
+}
+
+// 872-916, minus the log lines; `m_editorLayer->OnSceneLoaded` is counted, the editor layer being always present.
+void applyPendingSceneLoad(World& w) {
+    if (!w.m_sceneManager.HasPending()) return;
+
+    SerializationResult result{};
+    if (!w.m_sceneManager.ApplyPending(w.registry, result)) return;
+
+    if (result.ok) {
+        w.m_contactTracker.Clear();
+        w.m_debugContacts.Clear();
+    }
+
+    ++w.sceneLoadedHookCalls;
+    w.lastHookResult = result;
+
+    w.m_pacer.Reset();
+}
+
+// 2041-2056, 2058-2374, 2379, 2411, 2419-2425, 2447-2453 and 2459, in the order they stand.
+void LegacyFrame(World& w, const FrameIn& in) {
+    entt::registry& m_registry = w.registry;
+    const float deltaTime = in.deltaTime;
+    const double clampedAway = in.clampedAway;
+    const bool stepping = in.stepping;
+
+    // 2036-2039
+    TimeControl& timeControl = TimeControl::Get(m_registry);
+
+    // 2041-2044
+    if (!(w.shouldSimulate || stepping) || TimeTravelDebugger::IsRewinding() ||
+        timeControl.DiscardsQueuedInput()) {
+        Input::DiscardPendingTickInput();
+    }
+
+    // 2052
+    w.m_layers.SyncScene(m_registry);
+
+    // 2056
+    bool framePaused = false;
+
+    // 2058-2059
+    if (w.shouldSimulate || stepping) {
+    if (!TimeTravelDebugger::IsRewinding()) {
+        // 2073-2080
+        auto& clock = m_registry.ctx().contains<SimulationClock>()
+                          ? m_registry.ctx().get<SimulationClock>()
+                          : m_registry.ctx().emplace<SimulationClock>();
+        const float gameTick = clock.fixedDelta > 0.0f ? clock.fixedDelta : kDefaultGameTick;
+
+        const int physicsSubsteps = std::max(
+            1, static_cast<int>(std::lround(gameTick / kFixedPhysicsStep)));
+        const float physicsStep = gameTick / static_cast<float>(physicsSubsteps);
+
+        // 2088-2091
+        w.m_pacer.BeginFrame(timeControl, deltaTime, gameTick, clampedAway, stepping);
+        clock.droppedSeconds += w.m_pacer.ClampDropped();
+        framePaused = w.m_pacer.FramePaused();
+
+        // 2097
+        w.m_frameContacts.clear();
+
+        while (w.m_pacer.NextTick()) {
+            // THE CONTROL'S ONE ADDITION (see World::refreshBeforeEveryTick): not in the old text.
+            if (w.refreshBeforeEveryTick) TransformSystem::UpdateWorldTransforms(m_registry);
+
+            // 2116
+            w.m_contacts.clear();
+
+            // 2120
+            InterpolationSystem::BeginTick(m_registry);
+
+            // 2125, 2131
+            Input::BeginTickInput();
+            UIInput::BeginTickClicks(m_registry);
+
+            // 2141
+            if (!stepRecording(w, clock.tick)) break;
+
+            // 2148
+            const TimeControl::TickPlan tickPlan = w.m_pacer.BeginTick();
+
+            // 2162
+            EventQueue::BeginTick(m_registry, tickPlan.held);
+
+            // 2164-2178
+            if (tickPlan.runPhysics) {
+                for (int sub = 0; sub < physicsSubsteps; ++sub) {
+                    PhysicsSystem::Update(m_registry, physicsStep, &w.m_stepContacts);
+                    if (sub + 1 < physicsSubsteps) {
+                        w.m_contacts.insert(w.m_contacts.end(),
+                                            w.m_stepContacts.begin(), w.m_stepContacts.end());
+                    }
+                }
+            } else {
+                w.m_stepContacts.clear();
+            }
+
+            // 2184, 2188
+            ++clock.tick;
+            if (tickPlan.held) ++clock.heldTicks;
+
+            // 2199-2202
+            if (tickPlan.runSprites) {
+                SpriteAnimationSystem::Update(m_registry, gameTick);
+            }
+
+            // 2207-2210
+            {
+                w.m_layers.FixedUpdate(m_registry, gameTick);
+            }
+
+            // 2212, 2220-2221
+            w.m_contacts.insert(w.m_contacts.end(), w.m_stepContacts.begin(), w.m_stepContacts.end());
+            w.m_frameContacts.insert(w.m_frameContacts.end(),
+                                     w.m_contacts.begin(), w.m_contacts.end());
+
+            // 2228
+            w.m_debugContacts.OnTick(w.m_contacts);
+
+            // 2253-2259
+            if (tickPlan.updateContacts) {
+                const auto* physics = m_registry.ctx().find<PhysicsSettings>();
+                w.m_contactTracker.SetSortedExits(physics != nullptr && physics->sortedContactExits);
+                w.m_contactTracker.Update(w.m_contacts);
+            } else {
+                w.m_contactTracker.HoldTick();
+            }
+
+            // 2261
+            if (tickPlan.runScripts) { ScriptEngine::Update(m_registry, gameTick); }
+
+            // 2268
+            ScriptEngine::ApplyPendingCommands(m_registry);
+
+            // 2274
+            EventQueue::EndTick(m_registry);
+
+            // 2279
+            InterpolationSystem::EndTick(m_registry);
+
+            // 2286
+            Input::EndReplayedTick();
+
+            // 2288
+            w.m_pacer.EndTick();
+
+            // 2305
+            if (w.m_sceneManager.HasPending()) break;
+        }
+
+        // 2310-2314
+        w.m_pacer.EndFrame();
+        clock.droppedSeconds += w.m_pacer.Dropped();
+        w.m_perfTicks = w.m_pacer.Ticks();
+        clock.alpha = w.m_pacer.Alpha();
+
+        // 2323-2333
+        if (w.m_replay && !w.m_replayStalled &&
+            TickPacer::ReplayIsStalled(w.m_pacer.StalledFrames(), in.nobodyWatching, clock.tick,
+                                       w.m_replay->ticks.size())) {
+            w.m_replayStalled = true;
+            w.m_replayStalledAtTick = clock.tick;
+            Application::RequestQuit();
+        }
+
+        // 2337
+        InterpolationSystem::Apply(m_registry, clock.alpha);
+
+        // 2339-2345: audio, animation, particles (not simulation state; see the header of this block)
+
+        // 2350
+        { w.m_layers.Update(m_registry, deltaTime); }
+
+        // 2370: the time-travel record, `!m_manifest.isGame`: never run by a game
+    }
+    }
+
+    // 2379
+    { TransformSystem::UpdateWorldTransforms(m_registry); }
+
+    // 2380-2399: the editor wiring and BuildUI
+
+    // 2411
+    applyPendingSceneLoad(w);
+
+    // 2419-2425
+    if (w.editing) {
+        w.m_contactTracker.Clear();
+        w.m_frameContacts.clear();
+        w.m_debugContacts.Clear();
+    }
+
+    // 2447-2449
+    if (!w.shouldSimulate || framePaused || timeControl.DiscardsQueuedInput()) {
+        UIInput::DiscardPendingClicks(m_registry);
+    }
+
+    // 2453
+    m_registry.ctx().insert_or_assign<ContactTracker*>(&w.m_contactTracker);
+
+    // 2459
+    { TransformSystem::UpdateWorldTransforms(m_registry); }
+}
+
+// 2742-2760 and 2776-2790, the end of a run: the final checkpoint of a recording, and the final compare of a replay.
+void finishRecording(World& w) {
+    const auto* clock = w.registry.ctx().find<SimulationClock>();
+    const uint64_t finalTick = clock ? clock->tick : 0;
+    if (w.m_recording) {
+        if (w.m_recording->CheckpointAt(finalTick) == nullptr) {
+            w.m_recording->checkpoints.push_back(ReplayCheckpoint{finalTick, StateHash::Compute(w.registry)});
+        }
+        return;
+    }
+    if (w.m_replay && !w.m_replayDiverged) {
+        if (const ReplayCheckpoint* expected = w.m_replay->CheckpointAt(finalTick)) {
+            const uint64_t actual = StateHash::Compute(w.registry);
+            if (actual != expected->hash) {
+                w.m_replayDiverged = true;
+                w.m_replayDivergedAtTick = finalTick;
+            }
+        }
+    }
+}
+
+// 1733-1762: the frame's delta from two clock readings, for a run that is not --fixed-step (fixedDelta 0) and for one that is.
+struct FrameDelta {
+    float rawDelta{0.0f};
+    float deltaTime{0.0f};
+    double clampedAway{0.0};
+};
+
+FrameDelta LegacyFrameDelta(double currentTime, double lastTime, float fixedDelta) {
+    FrameDelta out;
+    out.rawDelta = static_cast<float>(currentTime - lastTime);
+    out.deltaTime = fixedDelta > 0.0f ? fixedDelta : std::clamp(out.rawDelta, 0.0f, kMaxFrameDelta);
+    out.clampedAway = (fixedDelta <= 0.0f && out.rawDelta > kMaxFrameDelta)
+                          ? static_cast<double>(out.rawDelta - kMaxFrameDelta)
+                          : 0.0;
+    return out;
+}
+
+} // namespace legacy
+
+// ---- a world to run the transcription over ----------------------------------------------------------------------------------
+
+// What the app does between its constructor and its first frame, for a packaged game: the registry's ids, the two context
+// pointers the layers read, the scene (which numbers its entities and replaces the clock), Play, and the recording.
+struct Scenario {
+    legacy::World world;
+    PlayMode playMode;
+    std::string error;
+    float step{1.0f / 60.0f};
+    int frames{0};
+
+    bool start(const std::string& scene, bool record = true) {
+        ScriptEngine::RegisterBuiltInScripts();
+        EntityIds::Attach(world.registry);
+        world.registry.ctx().insert_or_assign<ContactTracker*>(&world.m_contactTracker);
+        world.registry.ctx().insert_or_assign<SceneManager*>(&world.m_sceneManager);
+        const SerializationResult loaded = SceneSerializer::Deserialize(world.registry, scene);
+        if (!loaded.ok) {
+            error = loaded.message;
+            return false;
+        }
+        world.m_sceneManager.AdoptLoaded(scene);
+        const SerializationResult started = playMode.Play(world.registry);
+        if (!started.ok) {
+            error = started.message;
+            return false;
+        }
+        if (record) {
+            world.m_recording = std::make_unique<InputRecording>();
+            world.m_recording->scenePath = scene;
+            const auto* clock = world.registry.ctx().find<SimulationClock>();
+            world.m_recording->fixedDelta = clock && clock->fixedDelta > 0.0f ? clock->fixedDelta : legacy::kDefaultGameTick;
+        }
+        return true;
+    }
+
+    void push(std::unique_ptr<EngineLayer> layer) { world.m_layers.Push(std::move(layer), world.registry); }
+
+    // `count` frames at the step, as a --fixed-step run feeds them: the delta is the step itself and nothing is clamped away.
+    void frame(int count) {
+        for (int i = 0; i < count; ++i) {
+            legacy::FrameIn in;
+            in.deltaTime = step;
+            legacy::LegacyFrame(world, in);
+            ++frames;
+        }
+    }
+
+    uint64_t tick() const {
+        const auto* clock = world.registry.ctx().find<SimulationClock>();
+        return clock != nullptr ? clock->tick : 0;
+    }
+
+    // The recording's checkpoints as the pins read them, after the run's final one is added.
+    std::string checkpoints() {
+        legacy::finishRecording(world);
+        std::string text;
+        for (const ReplayCheckpoint& point : world.m_recording->checkpoints) {
+            char hash[17];
+            std::snprintf(hash, sizeof(hash), "%016llx", static_cast<unsigned long long>(point.hash));
+            if (!text.empty()) text += ",";
+            text += std::to_string(point.tick) + ":" + hash;
+        }
+        return text;
+    }
+};
+
+// Starts a scenario, and says why in a failing check when it cannot: a missing scene file must fail a case by name and never
+// leave it running against an empty world.
+bool started(Scenario& scenario, const std::string& scene, bool record = true) {
+    const bool ok = scenario.start(scene, record);
+    CHECK_MSG(ok, "the scenario starts from " + scene + ": " + scenario.error);
+    return ok;
+}
+
+// The hash at every tick, in tick order, as a layer in the stack sees it (OnFixedUpdate runs after the tick's physics).
+struct HashEveryTick final : EngineLayer {
+    std::vector<uint64_t> hashes;
+    std::vector<glm::mat4> parentModel;   // the live TransformComponent of the entity named `watch`, per tick
+    std::string watch;
+    const char* Name() const override { return "HashEveryTick"; }
+    void OnFixedUpdate(entt::registry& registry, float) override {
+        hashes.push_back(StateHash::Compute(registry));
+        if (watch.empty()) return;
+        for (const auto entity : registry.view<TagComponent, TransformComponent>()) {
+            if (registry.get<TagComponent>(entity).tag == watch) {
+                parentModel.push_back(registry.get<TransformComponent>(entity).getModelMatrix());
+            }
+        }
+    }
+};
+
+entt::entity findByTag(entt::registry& registry, const std::string& tag) {
+    for (const auto entity : registry.view<TagComponent>()) {
+        if (registry.get<TagComponent>(entity).tag == tag) return entity;
+    }
+    return entt::null;
+}
+
+constexpr const char* kMainScene = "assets/scenes/MainScene.scene";
+constexpr const char* kParented = "tests/smoke/driver_parented.scene";
+constexpr const char* kHull = "tests/smoke/driver_hull.scene";
+
+// What the unmodified app recorded for these runs (tests/trace/corpus.txt: K1, K9, K10, K11a, K11b, K12; GCC 13.3, Linux x64,
+// lavapipe), and which the transcription must reproduce by itself.
+constexpr const char* kK1 = "0:4b4f6070b2b09b25,60:d6a63d7ced40b341,120:a2a03d74d31e2069,180:146038be260a03e0";
+constexpr const char* kK9 = "0:551010132fe23c3c,60:8828d79a163a4857,120:82aab68b17e0c8e1";
+constexpr const char* kK10 = "0:551010132fe23c3c,60:a055acb866363fe1,120:7888d2f7d75edb99,180:2668c57311811d72,240:c479d06f950365fe,287:48f62c7aeaa6d425";
+constexpr const char* kK11a = "0:4b4f6070b2b09b25,60:d6a63d7ced40b341,120:a2a03d74d31e2069,180:146038be260a03e0,240:a325a94796efdb26,287:5ad917664ecb9e2a";
+constexpr const char* kK11b = "0:4b4f6070b2b09b25,60:d6a63d7ced40b341,120:dc4a67859e950593";
+constexpr const char* kK12 = "0:551010132fe23c3c,60:2b00557c8abb64b6,120:2250f62fb02d70fa,180:52158b61aa9aed8a,240:6ef1b3f98d864d1c,287:3cd57bf0acc023bc";
+
+// ---- the fixtures hold what they claim ---------------------------------------------------------------------------------------
+
+void testTheParentedFixtureContainsWhatItClaims() {
+    // The corpus's H1 world (tests/smoke/driver_parented.scene): a parent AWAY from the origin and rotated, moved every tick by a
+    // built-in script, a child of it with a STATIC collider (the path of PhysicsSystem.cpp's collect, which reads the parent's
+    // cached world matrix), and a ball that lands on the child. If any of these is missing the world is blind to the one thing
+    // it exists to show, and every corpus line over it reads green about nothing.
+    entt::registry registry;
+    EntityIds::Attach(registry);
+    const SerializationResult loaded = SceneSerializer::Deserialize(registry, kParented);
+    CHECK_MSG(loaded.ok, "driver_parented.scene loads: " + loaded.message);
+    if (!loaded.ok) return;
+
+    const entt::entity parent = findByTag(registry, "parent");
+    const entt::entity child = findByTag(registry, "child");
+    const entt::entity ball = findByTag(registry, "ball");
+    CHECK_MSG(parent != entt::null, "an entity tagged 'parent'");
+    CHECK_MSG(child != entt::null, "an entity tagged 'child'");
+    CHECK_MSG(ball != entt::null, "an entity tagged 'ball'");
+    if (parent == entt::null || child == entt::null || ball == entt::null) return;
+
+    const auto* hierarchy = registry.try_get<HierarchyComponent>(child);
+    CHECK_MSG(hierarchy != nullptr && hierarchy->parent == parent, "the child's parent is the parent");
+    CHECK_MSG(registry.all_of<BoxColliderComponent>(child), "the child carries a collider");
+    CHECK_MSG(!registry.all_of<RigidBodyComponent>(child), "and it is STATIC: no rigid body, so it is collected as level geometry");
+    CHECK_MSG(registry.all_of<RigidBodyComponent>(ball) && registry.all_of<SphereColliderComponent>(ball),
+              "the ball is a falling body with a collider");
+    const auto* script = registry.try_get<ScriptComponent>(parent);
+    CHECK_MSG(script != nullptr && script->scriptName == "OscillatorScript", "the parent is moved by the built-in OscillatorScript");
+
+    const TransformComponent& start = registry.get<TransformComponent>(parent);
+    CHECK_MSG(glm::length(start.position) > 1.0f, "the parent starts AWAY from the origin, so the identity matrix tick 1 reads differs from the real one");
+    CHECK_MSG(glm::length(start.rotation) > 0.1f, "and rotated");
+
+    // The claims that need ticks: run the transcription at a 0.04 frame (two to three ticks) and read what a layer reads.
+    Scenario run;
+    run.step = 0.04f;
+    if (!started(run, kParented)) return;
+    auto probe = std::make_unique<HashEveryTick>();
+    probe->watch = "parent";
+    HashEveryTick* watch = probe.get();
+    run.push(std::move(probe));
+    run.frame(1);
+    CHECK_MSG(watch->parentModel.size() >= 2, "the first 0.04 frame runs at least two ticks: " + std::to_string(watch->parentModel.size()));
+    if (watch->parentModel.size() >= 2) {
+        CHECK_MSG(watch->parentModel[0] != watch->parentModel[1],
+                  "the parent's LIVE TransformComponent model matrix differs between tick 1 and tick 2 of a 0.04 frame (the cache ticks 2 "
+                  "and 3 of a frame read is stale by H1, and it is not this)");
+    }
+    run.step = 1.0f / 60.0f;
+    Scenario slow;
+    if (!started(slow, kParented)) return;
+    auto probe2 = std::make_unique<HashEveryTick>();
+    probe2->watch = "parent";
+    HashEveryTick* watch2 = probe2.get();
+    slow.push(std::move(probe2));
+    slow.frame(3);
+    CHECK_MSG(watch2->parentModel.size() == 3 && watch2->parentModel[0] != watch2->parentModel[1] && watch2->parentModel[1] != watch2->parentModel[2],
+              "and it changes from one tick to the next at one tick a frame as well (a parent whose transform changes between ticks)");
+
+    // And the ball DOES land on the child within the corpus's 120 frames: otherwise the platform's position never matters.
+    Scenario long_;
+    if (!started(long_, kParented)) return;
+    bool touched = false;
+    struct Touch final : EngineLayer {
+        bool* flag; entt::entity child;
+        Touch(bool* f, entt::entity c) : flag(f), child(c) {}
+        const char* Name() const override { return "Touch"; }
+        void OnFixedUpdate(entt::registry& registry, float) override {
+            const auto* tracker = registry.ctx().find<ContactTracker*>();
+            if (tracker == nullptr || *tracker == nullptr) return;
+            const auto* list = (*tracker)->For(child);
+            if (list == nullptr) return;
+            for (const auto& event : *list) if (event.phase == ContactTracker::Phase::Enter) *flag = true;
+        }
+    };
+    long_.push(std::make_unique<Touch>(&touched, findByTag(long_.world.registry, "child")));
+    long_.frame(120);
+    CHECK_MSG(touched, "the ball makes contact with the child's collider within 120 ticks (an Enter edge on the child)");
+}
+
+void testTheHullFixtureContainsWhatItClaims() {
+    // The corpus's K21 world (tests/smoke/driver_hull.scene): a ball falling onto a STATIC glTF hull collider, which the solver
+    // loads INSIDE a tick (ConvexHullCache::For(registry).Get from PhysicsSystem::Update, through JobSystem::Dispatch): the one
+    // corpus line on which a pool in the app and inline dispatch headless could differ.
+    entt::registry registry;
+    EntityIds::Attach(registry);
+    const SerializationResult loaded = SceneSerializer::Deserialize(registry, kHull);
+    CHECK_MSG(loaded.ok, "driver_hull.scene loads: " + loaded.message);
+    if (!loaded.ok) return;
+    const entt::entity monument = findByTag(registry, "monument");
+    const entt::entity ball = findByTag(registry, "ball");
+    CHECK_MSG(monument != entt::null && ball != entt::null, "a monument and a ball");
+    if (monument == entt::null || ball == entt::null) return;
+    const auto* hull = registry.try_get<ConvexHullColliderComponent>(monument);
+    CHECK_MSG(hull != nullptr && !hull->sourcePath.empty(), "the monument carries a ConvexHullCollider with a sourcePath");
+    CHECK_MSG(hull != nullptr && hull->sourcePath == "assets/models/monument.gltf", "and it is the asset test_debugdraw's hull case uses");
+    CHECK_MSG(!registry.all_of<RigidBodyComponent>(monument), "the hull is STATIC");
+    CHECK_MSG(registry.all_of<RigidBodyComponent>(ball) && registry.all_of<SphereColliderComponent>(ball), "the ball is a falling body");
+
+    Scenario run;
+    if (!started(run, kHull)) return;
+    bool touched = false;
+    struct Touch final : EngineLayer {
+        bool* flag; entt::entity hullEntity;
+        Touch(bool* f, entt::entity h) : flag(f), hullEntity(h) {}
+        const char* Name() const override { return "Touch"; }
+        void OnFixedUpdate(entt::registry& registry, float) override {
+            const auto* tracker = registry.ctx().find<ContactTracker*>();
+            if (tracker == nullptr || *tracker == nullptr) return;
+            const auto* list = (*tracker)->For(hullEntity);
+            if (list == nullptr) return;
+            for (const auto& event : *list) if (event.phase == ContactTracker::Phase::Enter) *flag = true;
+        }
+    };
+    run.push(std::make_unique<Touch>(&touched, findByTag(run.world.registry, "monument")));
+    run.frame(120);
+    CHECK_MSG(touched, "the ball makes contact with the hull within 120 ticks (the hull was loaded inside a tick and collided with)");
+    CHECK_MSG(ConvexHullCache::For(run.world.registry).Get(run.world.registry, findByTag(run.world.registry, "monument"),
+                                                         run.world.registry.get<ConvexHullColliderComponent>(findByTag(run.world.registry, "monument"))) != nullptr,
+              "and the hull cache holds the hull the tick built");
+}
+
+// ---- the transcription reproduces what the real app recorded -----------------------------------------------------------------
+
+void testLegacyFrameReproducesMainScenesFourCheckpoints() {
+    // H6 in unit form (EXPECTED, and not measured by this case: tools/verify-replay.sh --packaged measured it on the real app).
+    // The transcription's startup is a packaged game's (a registry with ids and nothing else, then the scene), so a failure
+    // here points first at the transcription's startup and then at H6.
+    Scenario run;
+    if (!started(run, kMainScene)) return;
+    run.frame(180);
+    CHECK_EQ(static_cast<int>(run.tick()), 180);
+    const std::string checkpoints = run.checkpoints();
+    CHECK_MSG(checkpoints == kK1, "MainScene, 180 frames at 1/60: the four pins of tools/check.sh replay\n    got  " + checkpoints + "\n    want " + kK1);
+}
+
+void testLegacyFrameReproducesTheParentedWorldAtTwoCadences() {
+    // The parented world is where the parent-cache cadence (H1) shows: the hash of the SAME tick differs between one tick a
+    // frame and two or three, because ticks 2 and 3 of a frame read the matrix the previous frame left. The transcription
+    // reproduces what the real app recorded for each (K9 and K10), so it IS the app's cadence and not a plausible copy of it.
+    Scenario slow;
+    if (!started(slow, kParented)) return;
+    slow.frame(120);
+    const std::string atSixty = slow.checkpoints();
+    CHECK_MSG(atSixty == kK9, "driver_parented at 1/60 (K9)\n    got  " + atSixty + "\n    want " + kK9);
+
+    Scenario quick;
+    quick.step = 0.04f;
+    if (!started(quick, kParented)) return;
+    quick.frame(120);
+    const std::string atFortyMs = quick.checkpoints();
+    CHECK_MSG(atFortyMs == kK10, "driver_parented at 0.04 (K10)\n    got  " + atFortyMs + "\n    want " + kK10);
+
+    // H1, said once and PINNED (a finding, not an endorsement): checkpoint 60 is the world after 60 ticks either way, and the two
+    // cadences give two worlds. With the parent's matrix refreshed before every tick they would agree.
+    CHECK_MSG(atSixty.find("60:8828d79a163a4857") != std::string::npos && atFortyMs.find("60:a055acb866363fe1") != std::string::npos &&
+                  std::string("8828d79a163a4857") != "a055acb866363fe1",
+              "the same tick of the same world hashes differently at the two frame cadences (H1)");
+}
+
+void testLegacyFrameReproducesTheInterpolatedWorlds() {
+    // H3 (the final checkpoint hashes the DRAWN pose, which depends on alpha) and H1 x H3 (a child under an interpolated parent
+    // reads the drawn pose of the previous frame): none of the app's pinned scenes has an InterpolatedTransformComponent. K11a, K11b
+    // and K12 are the corpus lines that do, recorded from the real app, and the transcription must give the same numbers.
+    {
+        Scenario run;
+        run.step = 0.04f;
+        if (!started(run, kMainScene)) return;
+        run.push(std::make_unique<Trace::InterpolateExtra>("*"));
+        run.frame(120);
+        const std::string got = run.checkpoints();
+        CHECK_MSG(got == kK11a, "MainScene, interp:*, 0.04 (K11a)\n    got  " + got + "\n    want " + kK11a);
+    }
+    {
+        Scenario run;
+        if (!started(run, kMainScene)) return;
+        run.push(std::make_unique<Trace::InterpolateExtra>("*"));
+        run.frame(120);
+        const std::string got = run.checkpoints();
+        CHECK_MSG(got == kK11b, "MainScene, interp:*, 1/60 (K11b: the final checkpoint is of the drawn pose at alpha 0)\n    got  " + got + "\n    want " + kK11b);
+    }
+    {
+        Scenario run;
+        run.step = 0.04f;
+        if (!started(run, kParented)) return;
+        run.push(std::make_unique<Trace::InterpolateExtra>("parent"));
+        run.frame(120);
+        const std::string got = run.checkpoints();
+        CHECK_MSG(got == kK12, "driver_parented, interp:parent, 0.04 (K12, H1 x H3)\n    got  " + got + "\n    want " + kK12);
+    }
+}
+
+// ---- the oracle's negative control -------------------------------------------------------------------------------------------
+
+void testTheRefreshingControlDiffersOnTheParentedWorldAndAgreesOnMainScene() {
+    // A variant of the transcription that refreshes the world matrices before EVERY tick (the "helpful" refresh a driver might
+    // add) must differ from LegacyFrame on the parented world, and agree on MainScene, whose only parented entity has no body and
+    // no collider. If it did not differ, the parented world would be blind to the very change it exists to catch, and this case
+    // fails. At one tick a frame the refresh changes nothing but tick 1 (the cache is the parent's pose after the previous tick
+    // either way), so the control is the 0.04 cadence, where ticks 2 and 3 of a frame read a stale cache.
+    const auto hashesOf = [](const char* scene, float step, int frames, bool refreshing) {
+        Scenario run;
+        run.step = step;
+        run.world.refreshBeforeEveryTick = refreshing;
+        if (!started(run, scene, false)) return std::vector<uint64_t>{};
+        auto probe = std::make_unique<HashEveryTick>();
+        HashEveryTick* hashes = probe.get();
+        run.push(std::move(probe));
+        run.frame(frames);
+        return hashes->hashes;
+    };
+
+    const std::vector<uint64_t> legacyParented = hashesOf(kParented, 0.04f, 120, false);
+    const std::vector<uint64_t> refreshedParented = hashesOf(kParented, 0.04f, 120, true);
+    CHECK_MSG(!legacyParented.empty() && legacyParented.size() == refreshedParented.size(), "both ran the same number of ticks");
+    size_t firstDifference = 0;
+    while (firstDifference < legacyParented.size() && firstDifference < refreshedParented.size() &&
+           legacyParented[firstDifference] == refreshedParented[firstDifference]) ++firstDifference;
+    CHECK_MSG(firstDifference < legacyParented.size(),
+              "THE WORLD IS BLIND: a refresh before every tick left every tick's hash of the parented world as it was");
+
+    const std::vector<uint64_t> legacyMain = hashesOf(kMainScene, 0.04f, 120, false);
+    const std::vector<uint64_t> refreshedMain = hashesOf(kMainScene, 0.04f, 120, true);
+    CHECK_MSG(legacyMain == refreshedMain, "and on MainScene, whose only parented entity has no body and no collider, the refresh changes nothing");
+}
+
+void testLegacyFrameIsRepeatableInOneProcess() {
+    // Run the same world twice in one process: the same hash at every tick. The transcription holds no global it does not
+    // reset (the quit latch and the input snapshot are the process's, and a case that leaves them set ends the next one).
+    CHECK_MSG(!Application::QuitRequested(), "the quit latch is clear");
+    const auto hashes = [](float step) {
+        Scenario run;
+        run.step = step;
+        if (!started(run, kParented, false)) return std::vector<uint64_t>{};
+        auto probe = std::make_unique<HashEveryTick>();
+        HashEveryTick* out = probe.get();
+        run.push(std::move(probe));
+        run.frame(60);
+        return out->hashes;
+    };
+    CHECK_MSG(hashes(0.04f) == hashes(0.04f), "the parented world twice at 0.04: the same hash at every tick");
+    CHECK_MSG(hashes(1.0f / 60.0f) == hashes(1.0f / 60.0f), "and at 1/60");
+}
+
+// ---- the frame-delta arithmetic, held to its own text ----------------------------------------------------------------------
+
+void testLegacyFrameDeltaIsTheOldArithmetic() {
+    // The function C2 will extract, as it is in Run now. A few values the arithmetic is read to give: a --fixed-step run (the step
+    // itself, nothing clamped away), a normal free-running frame, a hitch longer than the clamp (its excess is reported and never
+    // reaches the accumulator), a zero delta and a clock that went backwards (clamped to zero).
+    using legacy::LegacyFrameDelta;
+    {
+        const auto delta = LegacyFrameDelta(10.5, 10.0, 1.0f / 60.0f);
+        CHECK_MSG(delta.deltaTime == 1.0f / 60.0f && delta.clampedAway == 0.0, "fixed step: the step, and nothing clamped away however long the frame really was");
+        CHECK_MSG(delta.rawDelta == static_cast<float>(0.5), "and the raw delta is still read");
+    }
+    {
+        const auto delta = LegacyFrameDelta(1.0 + 0.016, 1.0, 0.0f);
+        CHECK_MSG(delta.deltaTime == static_cast<float>(1.016 - 1.0) && delta.clampedAway == 0.0, "free-running, a normal frame: the raw delta");
+    }
+    {
+        const auto delta = LegacyFrameDelta(2.15, 2.0, 0.0f);
+        CHECK_MSG(delta.deltaTime == legacy::kMaxFrameDelta, "free-running, a 0.15 s hitch: clamped to kMaxFrameDelta");
+        CHECK_MSG(delta.clampedAway == static_cast<double>(static_cast<float>(2.15 - 2.0) - legacy::kMaxFrameDelta), "and the excess is reported, as a double of a float difference");
+    }
+    {
+        const auto zero = LegacyFrameDelta(3.0, 3.0, 0.0f);
+        CHECK_MSG(zero.deltaTime == 0.0f && zero.clampedAway == 0.0, "a zero delta stays zero");
+        const auto back = LegacyFrameDelta(2.9, 3.0, 0.0f);
+        CHECK_MSG(back.deltaTime == 0.0f && back.clampedAway == 0.0 && back.rawDelta < 0.0f, "a clock that went backwards is clamped to zero, its raw delta kept");
+    }
+}
+
+// ---- the source-text cases ---------------------------------------------------------------------------------------------------
+
+// Runs of whitespace (and a comment's slashes at a line start) reduced to single spaces, so a statement that wraps across lines
+// is one string. Comments are NOT removed: the cases look for statements and the text between them is skipped by `find`.
+std::string squeezed(const std::string& text) {
+    std::string out;
+    out.reserve(text.size());
+    bool space = false;
+    for (const char c : text) {
+        if (c == ' ' || c == '\n' || c == '\t' || c == '\r') {
+            space = true;
+        } else {
+            if (space && !out.empty()) out.push_back(' ');
+            space = false;
+            out.push_back(c);
+        }
+    }
+    return out;
+}
+
+// `source` with every `//` comment removed to the end of its line, whitespace squeezed. What a statement's spelling is read from.
+std::string withoutComments(const std::string& text) {
+    std::string out;
+    std::istringstream lines(text);
+    std::string line;
+    while (std::getline(lines, line)) {
+        const size_t slashes = line.find("//");
+        out += slashes == std::string::npos ? line : line.substr(0, slashes);
+        out += '\n';
+    }
+    return squeezed(out);
+}
+
+// The text of SupersonicApp::Run, from its signature to the end of the file's function (the next function at column zero).
+std::string textOfRun(const std::string& source) {
+    const size_t begin = source.find("void SupersonicApp::Run() {");
+    if (begin == std::string::npos) return {};
+    const size_t end = source.find("\nvoid SupersonicApp::", begin + 10);
+    return source.substr(begin, end == std::string::npos ? std::string::npos : end - begin);
+}
+
+void testRunHandsThePhasesWhatTheyAreMeantToGet() {
+    // SOURCE TEXT, spelling and not meaning (precedent: test_debugdraw's feeds-the-held-list case). What SupersonicApp::Run hands
+    // the simulate block and what it does after it, as the OLD text spells them: the frame-delta arithmetic and the clamp, the
+    // input discard's expression, the pacer's own BeginFrame call, the stall guard's `maxFrames > 0`, the replay's early break,
+    // the click discard's expression, and the three constants the transcription above copies. They are the catchers of the
+    // mutants no corpus line reaches (M23, M24, M26 to M28): no K line varies `clampedAway`, `stepping` or the editor's
+    // operands, so a Run that handed 0, false or true for any of them leaves every pin, probe, trace and picture green.
+    // EDITED BY EVERY COMMIT THAT MOVES A STATEMENT (C2 moves the arithmetic into ComputeFrameDelta, C3 the pacer call and the
+    // loop into Simulate, C4 the discard and the clicks into PreSimulate and CloseFrameInput), as test_debugdraw's is.
+    const std::string source = readFile("src/core/SupersonicApp.cpp");
+    CHECK_MSG(!source.empty(), "src/core/SupersonicApp.cpp is read (the suite runs from the repository root)");
+    if (source.empty()) return;
+    const std::string run = withoutComments(textOfRun(source));
+    CHECK_MSG(!run.empty(), "SupersonicApp::Run is found");
+    const std::string all = withoutComments(source);
+
+    const auto has = [&](const std::string& haystack, const std::string& needle, const std::string& what) {
+        CHECK_MSG(haystack.find(squeezed(needle)) != std::string::npos, what + "\n    missing: " + needle);
+    };
+
+    // The three constants LegacyFrame copies.
+    has(all, "constexpr float kMaxFrameDelta = 0.10f;", "the clamp");
+    has(all, "constexpr float kFixedPhysicsStep = 1.0f / 60.0f;", "the solver's step");
+    has(all, "constexpr float kDefaultGameTick = 1.0f / 60.0f;", "the default game tick");
+
+    // The frame-delta arithmetic (moved into ComputeFrameDelta by C2) and the read of the clock around it.
+    has(run, "const float rawDelta = static_cast<float>(currentTime - lastTime); lastTime = currentTime;",
+        "the raw delta is the later reading minus the earlier one, and the earlier is replaced at once (M27, M28)");
+    has(run, "const float deltaTime = m_options.fixedDelta > 0.0f ? m_options.fixedDelta : std::clamp(rawDelta, 0.0f, kMaxFrameDelta);",
+        "a --fixed-step run is fed the step; a free-running one the clamped raw delta");
+    has(run, "const double clampedAway = (m_options.fixedDelta <= 0.0f && rawDelta > kMaxFrameDelta) ? static_cast<double>(rawDelta - kMaxFrameDelta) : 0.0;",
+        "the time the clamp threw away, reported in seconds, and 0 under --fixed-step");
+
+    // The input discard: the ORIGINAL expression of lines 2041-2044 (M26: without the dial's pause).
+    has(run, "if (!(m_playMode.ShouldSimulate() || stepping) || TimeTravelDebugger::IsRewinding() || timeControl.DiscardsQueuedInput()) { Input::DiscardPendingTickInput(); }",
+        "the discard expression: nothing is going to consume this frame's input edges (editor pause, a scrub, the game's pause)");
+    has(run, "const bool stepping = m_playMode.ConsumeSingleStep();", "stepping is the editor's Step, read once, before the discard (M24)");
+    has(run, "bool framePaused = false;", "the paused flag is false for a frame whose simulate block did not run");
+
+    // The pacer's call and the values it is handed (moved into Simulate by C3).
+    has(run, "m_pacer.BeginFrame(timeControl, deltaTime, gameTick, clampedAway, stepping);",
+        "the pacer is handed the frame's delta, the tick, what the clamp threw away and whether the editor stepped (M23, M24)");
+    has(run, "framePaused = m_pacer.FramePaused();", "the dial's pause as the frame's pacing saw it");
+    has(run, "if (!stepRecording(clock.tick)) break;", "a replay out of ticks leaves the loop here, after the two latches and before the pacer's BeginTick");
+    has(run, "if (m_sceneManager.HasPending()) break;", "a load asked for by a tick ends the frame's ticks");
+    has(run, "TickPacer::ReplayIsStalled(m_pacer.StalledFrames(), m_options.maxFrames > 0, clock.tick, m_replay->ticks.size())",
+        "the stall guard's 'nobody is watching' is --frames");
+
+    // The click discard after the UI: the live play state AND the state the frame began with.
+    has(run, "if (!m_playMode.ShouldSimulate() || framePaused || timeControl.DiscardsQueuedInput()) { UIInput::DiscardPendingClicks(m_registry); }",
+        "clicks nothing will consume are dropped, by the live ShouldSimulate() and the state the frame BEGAN with (M25)");
+    has(run, "m_registry.ctx().insert_or_assign<ContactTracker*>(&m_contactTracker);", "the tracker is republished after a load");
+}
+
+// The markers of the frame's phases, in the order Run calls them, and what each is. A marker is the first occurrence AFTER the
+// previous one, so a marker moved above its predecessor is not found where it is expected.
+struct Phase { const char* marker; const char* name; };
+
+const std::vector<Phase>& oldRunPhases() {
+    static const std::vector<Phase> phases = {
+        {"InputPolling::Poll(*m_window);", "poll the devices once"},
+        {"const bool stepping = m_playMode.ConsumeSingleStep();", "stepping"},
+        {"Input::DiscardPendingTickInput();", "input discard"},
+        {"m_layers.SyncScene(m_registry);", "SyncScene"},
+        {"bool framePaused = false;", "framePaused cleared"},
+        {"m_pacer.BeginFrame(", "pacer BeginFrame"},
+        {"m_frameContacts.clear();", "frame contacts cleared"},
+        {"while (m_pacer.NextTick()) {", "the tick loop"},
+        {"m_contacts.clear();", "tick: contacts-clear"},
+        {"InterpolationSystem::BeginTick(m_registry);", "tick: interp-begin"},
+        {"Input::BeginTickInput();", "tick: input latch"},
+        {"UIInput::BeginTickClicks(m_registry);", "tick: click latch"},
+        {"if (!stepRecording(clock.tick)) break;", "tick: input-phase (stepRecording)"},
+        {"m_pacer.BeginTick();", "tick: pacer BeginTick (plan)"},
+        {"EventQueue::BeginTick(m_registry, tickPlan.held);", "tick: events-begin"},
+        {"PhysicsSystem::Update(m_registry, physicsStep, &m_stepContacts);", "tick: physics"},
+        {"++clock.tick;", "tick: clock"},
+        {"SpriteAnimationSystem::Update(m_registry, gameTick);", "tick: sprites"},
+        {"m_layers.FixedUpdate(m_registry, gameTick);", "tick: layers"},
+        {"m_frameContacts.insert(", "tick: contacts-fold"},
+        {"m_debugContacts.OnTick(m_contacts);", "tick: debug-contacts"},
+        {"m_contactTracker.Update(m_contacts);", "tick: tracker"},
+        {"ScriptEngine::Update(m_registry, gameTick);", "tick: scripts"},
+        {"ScriptEngine::ApplyPendingCommands(m_registry);", "tick: commands"},
+        {"EventQueue::EndTick(m_registry);", "tick: events-end"},
+        {"InterpolationSystem::EndTick(m_registry);", "tick: interp-end"},
+        {"Input::EndReplayedTick();", "tick: input-end"},
+        {"m_pacer.EndTick();", "tick: pace"},
+        {"if (m_sceneManager.HasPending()) break;", "tick: load-break"},
+        {"m_pacer.EndFrame();", "pacer EndFrame"},
+        {"TickPacer::ReplayIsStalled(", "stall guard"},
+        {"InterpolationSystem::Apply(m_registry, clock.alpha);", "Apply"},
+        {"AudioSystem::Update(", "audio"},
+        {"AnimationSystem::Advance(", "animation"},
+        {"ParticleSystem::Update(", "particles"},
+        {"m_layers.Update(m_registry, deltaTime);", "layers OnUpdate"},
+        {"TransformSystem::UpdateWorldTransforms(m_registry);", "transform pass 1"},
+        {"m_editorLayer->BuildUI(", "BuildUI"},
+        {"applyPendingSceneLoad();", "apply a pending scene load"},
+        {"m_contactTracker.Clear();", "edit-mode clear"},
+        {"UIInput::DiscardPendingClicks(m_registry);", "click discard"},
+        {"insert_or_assign<ContactTracker*>(&m_contactTracker);", "tracker republish"},
+        {"ImGui::Render();", "ImGui::Render"},
+        {"TransformSystem::UpdateWorldTransforms(m_registry);", "transform pass 2"},
+    };
+    return phases;
+}
+
+void testRunCallsThePhasesInOneOrder() {
+    // SOURCE TEXT. The order of the frame's phase calls in SupersonicApp::Run, as the old text has them (the twenty named steps of
+    // the tick, and the frame's around it). Written in C0 against Run alone; C4 adds RunFrame, extracts the ordered phase calls of
+    // both and requires them equal modulo the omissions the contract lists. A marker found only BEFORE its predecessor, or not at
+    // all, is a statement that moved: the catcher, by spelling and order and not by meaning, of M14 (SyncScene moved), M15
+    // (Interpolate after the layers), M16 and M17 (a transform pass dropped or moved) and M18 (an extra pass before the ticks), which
+    // every pin is blind to.
+    const std::string source = readFile("src/core/SupersonicApp.cpp");
+    CHECK_MSG(!source.empty(), "src/core/SupersonicApp.cpp is read");
+    if (source.empty()) return;
+    const std::string run = withoutComments(textOfRun(source));
+    CHECK_MSG(!run.empty(), "SupersonicApp::Run is found");
+
+    // Only the part of Run after the polling: the prologue has its own `m_contactTracker.Clear()`-shaped lines elsewhere.
+    size_t at = run.find(squeezed("InputPolling::Poll(*m_window);"));
+    CHECK_MSG(at != std::string::npos, "the frame's poll is found");
+    if (at == std::string::npos) return;
+
+    std::string found;
+    bool inOrder = true;
+    for (const Phase& phase : oldRunPhases()) {
+        const size_t next = run.find(squeezed(phase.marker), at);
+        if (next == std::string::npos) {
+            inOrder = false;
+            found += std::string("  MISSING (or before its predecessor): ") + phase.name + "   [" + phase.marker + "]\n";
+            continue;
+        }
+        found += std::string("  ") + phase.name + "\n";
+        at = next + 1;
+    }
+    CHECK_MSG(inOrder, "the phases of Run, in the order they must be found:\n" + found);
+
+    // The pass count: two transform passes in Run, never a third (M18's "helpful refresh" is a call that is not a marker).
+    size_t passes = 0;
+    for (size_t pos = run.find("TransformSystem::UpdateWorldTransforms("); pos != std::string::npos;
+         pos = run.find("TransformSystem::UpdateWorldTransforms(", pos + 1)) ++passes;
+    CHECK_EQ(static_cast<int>(passes), 2);
+    size_t applies = 0;
+    for (size_t pos = run.find("InterpolationSystem::Apply("); pos != std::string::npos; pos = run.find("InterpolationSystem::Apply(", pos + 1)) ++applies;
+    CHECK_EQ(static_cast<int>(applies), 1);
+}
+
+} // namespace
+
+static void runTests() {
+    testTheParentedFixtureContainsWhatItClaims();
+    testTheHullFixtureContainsWhatItClaims();
+    testLegacyFrameDeltaIsTheOldArithmetic();
+    testLegacyFrameReproducesMainScenesFourCheckpoints();
+    testLegacyFrameReproducesTheParentedWorldAtTwoCadences();
+    testLegacyFrameReproducesTheInterpolatedWorlds();
+    testTheRefreshingControlDiffersOnTheParentedWorldAndAgreesOnMainScene();
+    testLegacyFrameIsRepeatableInOneProcess();
+    testRunHandsThePhasesWhatTheyAreMeantToGet();
+    testRunCallsThePhasesInOneOrder();
+}
+
+TEST_MAIN("test_simdriver", 40)

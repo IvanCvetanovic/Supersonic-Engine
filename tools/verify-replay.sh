@@ -42,6 +42,27 @@
 #   tools/verify-replay.sh --scene assets/scenes/TimeStutter.scene \
 #       --expect-checkpoints 0:6b1ecbde79b924fa,60:2b227727a80e7ed2,105:ca98dbe68e95102f
 #
+# FOUR FLAGS ADDED FOR HU17 (the headless run and the extractable driver), all additive: absent, the script does what it did.
+#
+#   --packaged     Run as a PACKAGED GAME. The engine is copied, with the shared libraries beside it (the script plugin
+#                  GameScripts is found from beside the executable), into a scratch folder with a game.manifest saying
+#                  "Game": true, as tools/fixtures.py does, and the COPY is what every step runs, from the repository root.
+#                  Every run must say "[GameRuntime] Running as a packaged game" or the script refuses it: a manifest
+#                  that was not read would make this the editor-mode run again. WHY: the pins were recorded by the
+#                  editor-mode app, where initECS builds the demo scene and the load then clears the registry and recycles
+#                  its handles; a packaged game and a headless host start from a fresh registry (HU17 card, H6). The
+#                  checkpoints of the two modes are expected to be equal, and this is how that is measured.
+#   --step <s>     The frame step, as `--fixed-step <s>`. Absent: today's bare --fixed-step (1/60). A recording is valid
+#                  at the step it was made at: the replay steps the same way, and a recording made at 0.04 is
+#                  two to three ticks a frame.
+#   --window <W>x<H>  The engine's own --window, for every run. Absent: the engine's default (1280x720, about fifteen seconds a
+#                  MainScene run on lavapipe). The simulation's hash does not read the window (K1, K4, K6 and K7 of the corpus, run at
+#                  320x180, record the pinned checkpoints), so a scene whose pin was recorded at any size is checked faster at a small one.
+#   --env VAR=VALUE  A variable in the environment of the engine runs, repeatable. For the trace host
+#                  (tests/sim_trace_host.cpp), whose layers are chosen by SUPERSONIC_TRACE_EXTRAS.
+#   --exe may also name the trace host or any program that takes the engine's arguments and returns what main() does for
+#                  a replay.
+#
 # Exit status is the verdict: 0 when the replay reproduces AND the corrupted
 # one is caught at the right tick, non-zero otherwise, with the engine's output
 # printed so the failure can be read.
@@ -53,12 +74,17 @@ SCENE="assets/scenes/MainScene.scene"
 FRAMES=180
 EXE=""
 EXPECT=""
+PACKAGED=0
+STEP=""
+WINDOW=""
+ENVS=()
 
 usage() {
     cat <<'USAGE'
 usage: tools/verify-replay.sh [--config <Debug|Release>] [--scene <path>]
                               [--frames <n>] [--exe <engine binary>]
                               [--expect-checkpoints <tick:hash,tick:hash,...>]
+                              [--packaged] [--step <seconds>] [--window <W>x<H>] [--env VAR=VALUE]...
 USAGE
 }
 
@@ -69,6 +95,10 @@ while [ "$#" -gt 0 ]; do
         --frames) FRAMES="${2:?--frames needs a count}"; shift 2 ;;
         --exe)    EXE="${2:?--exe needs a path}"; shift 2 ;;
         --expect-checkpoints) EXPECT="${2:?--expect-checkpoints needs tick:hash,tick:hash,...}"; shift 2 ;;
+        --packaged) PACKAGED=1; shift ;;
+        --step)   STEP="${2:?--step needs seconds}"; shift 2 ;;
+        --window) WINDOW="${2:?--window needs <W>x<H>}"; shift 2 ;;
+        --env)    ENVS+=("${2:?--env needs VAR=VALUE}"); shift 2 ;;
         -h|--help) usage; exit 0 ;;
         *) echo "unknown argument: $1" >&2; usage >&2; exit 2 ;;
     esac
@@ -113,7 +143,44 @@ WORK="$(mktemp -d "${TMPDIR:-/tmp}/supersonic-verify-replay.XXXXXX")"
 trap "rm -rf '$WORK'" EXIT
 RECORDED="$WORK/session.replay"
 CORRUPT="$WORK/corrupted.replay"
+CORRUPT_MID="$WORK/corrupted-mid.replay"
 OUT="$WORK/engine.log"
+
+# --packaged: the engine as a game. A copy of the binary and of every shared library beside it (the script plugin among
+# them: the engine finds GameScripts from beside its own executable) goes into a folder of its own, a game.manifest saying
+# "Game": true is written there, and the COPY is what runs, from the repository root, which is where it finds the assets.
+# The manifest cannot live in the build tree: it would turn every launch of the editor from there into a game.
+PACKAGED_LINE="[GameRuntime] Running as a packaged game"
+if [ "$PACKAGED" -eq 1 ]; then
+    PKG="$WORK/packaged"
+    mkdir -p "$PKG"
+    EXE_DIR="$(cd "$(dirname "$EXE")" && pwd)"
+    cp "$EXE" "$PKG/"
+    HAVE_PLUGIN=0
+    # Every shared library beside the executable (the engine's own tree has the plugin there)...
+    for lib in "$EXE_DIR"/*.so "$EXE_DIR"/*.dll "$EXE_DIR"/*.dylib; do
+        [ -f "$lib" ] || continue
+        cp "$lib" "$PKG/"
+        case "$(basename "$lib")" in GameScripts.*) HAVE_PLUGIN=1 ;; esac
+    done
+    # ...and, for a host built into <tree>/tests/ (the trace host), the plugin from the tree's root, where it is written.
+    if [ "$HAVE_PLUGIN" -eq 0 ]; then
+        for lib in "$EXE_DIR"/../GameScripts.so "$EXE_DIR"/../GameScripts.dll "$EXE_DIR"/../GameScripts.dylib; do
+            [ -f "$lib" ] || continue
+            cp "$lib" "$PKG/"
+            HAVE_PLUGIN=1
+        done
+    fi
+    printf '{"Game": true, "Title": "Supersonic verify-replay"}\n' > "$PKG/game.manifest"
+    EXE="$PKG/$(basename "$EXE")"
+    echo "Packaged game: $EXE (game.manifest written; plugin beside it: $([ "$HAVE_PLUGIN" -eq 1 ] && echo yes || echo no))."
+fi
+
+# The frame step: bare --fixed-step is 1/60; --step <s> is `--fixed-step <s>`; --window rides along with it. Absent, today's
+# arguments exactly.
+FIXED=(--fixed-step)
+if [ -n "$STEP" ]; then FIXED=(--fixed-step "$STEP"); fi
+if [ -n "$WINDOW" ]; then FIXED+=(--window "$WINDOW"); fi
 
 # Output captured rather than streamed: the verdict line is what this script
 # decides on, and the profiler report around it is noise here. THE EXIT CODE IS
@@ -124,13 +191,19 @@ invoke_engine() {
     set +e
     # ${RUNNER[@]+...}: an EMPTY array under `set -u` is an unbound variable in
     # bash before 4.4, which includes the 3.2 macOS ships as /bin/bash.
-    ${RUNNER[@]+"${RUNNER[@]}"} "$EXE" --hidden "$@" > "$OUT" 2>&1
+    ${RUNNER[@]+"${RUNNER[@]}"} ${ENVS[@]+env "${ENVS[@]}"} "$EXE" --hidden "$@" > "$OUT" 2>&1
     CODE=$?
     set -e
+    # A packaged run that did not start as a game read no manifest: its picture of the world is the editor's again.
+    if [ "$PACKAGED" -eq 1 ] && ! grep -qF "$PACKAGED_LINE" "$OUT"; then
+        cat "$OUT"
+        echo "NOT CHECKED: --packaged, and the engine's log has no \"$PACKAGED_LINE\": the game.manifest beside the copy was not read." >&2
+        exit 1
+    fi
 }
 
 echo "1/3  Recording $FRAMES frames of $SCENE ..."
-invoke_engine --frames "$FRAMES" --fixed-step --scene "$SCENE" --record "$RECORDED"
+invoke_engine --frames "$FRAMES" "${FIXED[@]}" --scene "$SCENE" --record "$RECORDED"
 if [ "$CODE" -ne 0 ] || [ ! -f "$RECORDED" ]; then
     cat "$OUT"
     echo "Recording failed (exit $CODE)." >&2
@@ -171,7 +244,7 @@ if [ -n "$EXPECT" ]; then
 fi
 
 echo "2/3  Replaying it ..."
-invoke_engine --frames "$FRAMES" --fixed-step --scene "$SCENE" --replay "$RECORDED"
+invoke_engine --frames "$FRAMES" "${FIXED[@]}" --scene "$SCENE" --replay "$RECORDED"
 if [ "$CODE" -ne 0 ]; then
     cat "$OUT"
     echo "The replay did not reproduce, and it should have." >&2
@@ -201,7 +274,7 @@ awk -v at="$AT" -v tick="$TICK" \
     'NR == at { print "checkpoint " tick " deadbeefdeadbeef"; next } { print }' \
     "$RECORDED" > "$CORRUPT"
 
-invoke_engine --frames "$FRAMES" --fixed-step --scene "$SCENE" --replay "$CORRUPT"
+invoke_engine --frames "$FRAMES" "${FIXED[@]}" --scene "$SCENE" --replay "$CORRUPT"
 if [ "$CODE" -eq 0 ]; then
     cat "$OUT"
     echo "A corrupted checkpoint replayed CLEANLY. The oracle is not checking anything." >&2
@@ -219,6 +292,44 @@ if ! grep -qE "tick ${TICK}([^0-9]|$)" <<< "$REPORTED"; then
     exit 1
 fi
 echo "     $REPORTED"
+
+# --- the second negative control: a checkpoint in the MIDDLE of the run (HU17, C0) -------------------------------
+#
+# The control above corrupts the LAST checkpoint, and that one is special: stepRecording returns false for a tick at or
+# past the recording's end BEFORE it compares anything, so the last checkpoint is compared only by finishRecording, after
+# the loop. The comparison INSIDE the loop - the one every checkpoint but the last goes through, at tick 60 and 120 of
+# MainScene - was run by no script: delete it, or lose its first-divergence-kept guard, and every control above still
+# passes. So this one corrupts tick 60 (a checkpoint the loop reaches with ticks still to run) and requires the replay to
+# fail AT 60, name it once, and go on to the end of the run, which is what the in-loop compare does.
+MID_TICK=60
+if grep -qE "^checkpoint ${MID_TICK} " "$RECORDED" && [ "$MID_TICK" != "$TICK" ]; then
+    echo "     ... and one in the middle of the run, at tick $MID_TICK, which only the loop's own compare sees"
+    MID_AT="$(grep -nE "^checkpoint ${MID_TICK} " "$RECORDED" | head -n 1 | cut -d: -f1)"
+    awk -v at="$MID_AT" -v tick="$MID_TICK" \
+        'NR == at { print "checkpoint " tick " deadbeefdeadbeef"; next } { print }' \
+        "$RECORDED" > "$CORRUPT_MID"
+    invoke_engine --frames "$FRAMES" "${FIXED[@]}" --scene "$SCENE" --replay "$CORRUPT_MID"
+    if [ "$CODE" -eq 0 ]; then
+        cat "$OUT"
+        echo "A corrupted MID-RUN checkpoint replayed CLEANLY. The comparison inside the tick loop is not checking anything." >&2
+        exit 1
+    fi
+    MID_REPORTED="$(grep -m 1 'diverged at tick' "$OUT" || true)"
+    if ! grep -qE "tick ${MID_TICK}([^0-9]|$)" <<< "$MID_REPORTED"; then
+        cat "$OUT"
+        echo "Corrupted tick $MID_TICK, got: ${MID_REPORTED:-no divergence line at all}" >&2
+        exit 1
+    fi
+    # Only the FIRST divergence is kept: the later checkpoints disagree as well and must not be the one reported.
+    if [ "$(grep -c 'diverged at tick' "$OUT" || true)" -lt 1 ] || grep 'diverged at tick' "$OUT" | grep -qvE "tick ${MID_TICK}([^0-9]|$)"; then
+        cat "$OUT"
+        echo "A divergence at a later tick was reported as well as the first: only the first is meant to be kept." >&2
+        exit 1
+    fi
+    echo "     $MID_REPORTED"
+else
+    echo "     (the mid-run control was NOT RUN: this recording has no checkpoint at tick $MID_TICK before its last one)"
+fi
 
 echo
 echo "Replay reproduces, and a one-byte change is caught at the right tick."
