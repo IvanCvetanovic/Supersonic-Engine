@@ -4600,7 +4600,7 @@ std::string textOfDriverFunction(const std::string& squeezedDriverSource, const 
 
 // The frame's phase calls of a text, in the order they stand: the names of the driver's phases that Run and RunFrame both call, found as whole
 // identifiers followed by a parenthesis (so `Simulate(` is not found inside `PreSimulate(`).
-std::vector<std::string> phaseCallsOf(const std::string& text) {
+std::vector<std::pair<size_t, std::string>> phaseCallsWithPositionsOf(const std::string& text) {
     static const char* const names[] = {"PreSimulate", "Simulate", "Interpolate", "UpdateLayers", "ResolveWorldTransforms", "ApplyPendingSceneLoad", "CloseFrameInput"};
     std::vector<std::pair<size_t, std::string>> found;
     for (const char* name : names) {
@@ -4612,9 +4612,42 @@ std::vector<std::string> phaseCallsOf(const std::string& text) {
         }
     }
     std::sort(found.begin(), found.end());
+    return found;
+}
+
+std::vector<std::string> phaseCallsOf(const std::string& text) {
     std::vector<std::string> calls;
-    for (const auto& item : found) calls.push_back(item.second);
+    for (const auto& item : phaseCallsWithPositionsOf(text)) calls.push_back(item.second);
     return calls;
+}
+
+// How many braces are open at every offset of `text` (comments already removed): depth[i] is the depth just BEFORE the character at i, and the
+// last element is the depth at the end. String and character literals are skipped, so a brace inside a message does not count; the caller
+// checks that a function's text ends balanced, which is what shows this reader was not thrown by a literal it did not understand.
+std::vector<int> braceDepths(const std::string& text) {
+    std::vector<int> depth(text.size() + 1, 0);
+    int open = 0;
+    char quote = 0;
+    for (size_t i = 0; i < text.size(); ++i) {
+        depth[i] = open;
+        const char c = text[i];
+        if (quote != 0) {
+            if (c == '\\' && i + 1 < text.size()) {
+                ++i;
+                depth[i] = open;
+            } else if (c == quote) {
+                quote = 0;
+            }
+        } else if (c == '"' || c == '\'') {
+            quote = c;
+        } else if (c == '{') {
+            ++open;
+        } else if (c == '}') {
+            --open;
+        }
+    }
+    depth[text.size()] = open;
+    return depth;
 }
 
 std::string joined(const std::vector<std::string>& items) {
@@ -5007,14 +5040,71 @@ void testRunAndRunFrameCallThePhasesInOneOrder() {
     CHECK_MSG(inRun.size() == 8 && inRun.front() == "PreSimulate" && inRun.back() == "ResolveWorldTransforms",
               "and that order is the eight calls the card names: PreSimulate, Simulate, Interpolate, UpdateLayers, ResolveWorldTransforms, ApplyPendingSceneLoad, CloseFrameInput, ResolveWorldTransforms (found: " +
                   joined(inRun) + ")");
+    // The sprite uv apply (SpriteAnimationSystem::Apply) is the contract's tenth omission and was checked by nothing until the fix pass: a RunFrame that called
+    // it would have written the material fields no hash folds, and left every world, trace and pin where they were.
     for (const char* omitted : {"AudioSystem::Update(", "AnimationSystem::Advance(", "ParticleSystem::Update(", "TimeTravelDebugger::RecordFrame(", "CameraSystem::Update(",
-                                "m_editorLayer->BuildUI(", "m_contactTracker.Clear();", "MaterialSystem::Sync(", "ImGui::Render("}) {
+                                "m_editorLayer->BuildUI(", "m_contactTracker.Clear();", "MaterialSystem::Sync(", "SpriteAnimationSystem::Apply(", "ImGui::Render("}) {
         CHECK_MSG(run.find(omitted) != std::string::npos, std::string("an omission the contract lists is in Run (and so is a real difference): ") + omitted);
         CHECK_MSG(frameText.find(omitted) == std::string::npos, std::string("and RunFrame does not do it: ") + omitted);
     }
-    // UIInput::Update, the contract's last omission, is not a statement of Run: the editor's BuildUI reaches it through UISystem::Render, so it is
-    // checked to be absent from RunFrame and, by the contract's own wording, is the UI pass's (clicks reach a headless run only from a replay).
+    // UIInput::Update, the contract's last omission, is not a statement of Run: the editor's BuildUI reaches it through UISystem::Render, so it cannot be
+    // held the way the ten above are (present in Run, absent from RunFrame). What is held is the two halves of the claim: RunFrame runs no UI pass, and the
+    // call is where the contract says it is, in the UI pass (src/core/UISystem.cpp). Clicks reach a headless run only from a replay.
     CHECK_MSG(frameText.find("UIInput::Update(") == std::string::npos && frameText.find("UISystem::") == std::string::npos, "RunFrame runs no UI pass either (UIInput::Update is inside BuildUI)");
+    {
+        const std::string uiPass = withoutComments(readFile("src/core/UISystem.cpp"));
+        CHECK_MSG(uiPass.find("UIInput::Update(") != std::string::npos, "UIInput::Update is the UI pass's: src/core/UISystem.cpp calls it, which is where the contract says it stands");
+    }
+
+    // WHERE THE EDITOR'S GATE'S BRACES ARE (the fix pass). Everything above holds the TEXTUAL order, which any placement of the two braces of the gate
+    // (`if (ShouldSimulate() || stepping) { if (!IsRewinding()) {`) that keeps the text in order satisfies, and the card's invariant is about the braces:
+    // edit mode, an editor Pause and a time-travel scrub call no phase between PreSimulate and the first transform pass, and every other phase is called
+    // on every frame. So the brace depth of each call is read. Simulate, Interpolate and UpdateLayers stand two levels inside the gate and the gate does not
+    // close between them; PreSimulate, both transform passes, the load and the click discard stand at the loop's own level. The mutants it holds: UpdateLayers
+    // moved out of the gate (game layers would run in edit mode, under an editor Pause and while the debugger scrubs), the first pass moved into it (edit
+    // mode and a scrub would skip the pass the editor's gizmo reads), a load or a click discard that waits for the play state (an editor in edit mode would
+    // never apply a queued load). No packaged-game corpus line reaches any of them: a packaged game is always playing and never rewinds.
+    {
+        const std::vector<int> depth = braceDepths(run);
+        CHECK_MSG(depth.back() == 0, "Run's text ends with its braces balanced (the depth reader was not thrown by a literal): " + std::to_string(depth.back()));
+        const auto positionOf = [&](const char* call, bool last) {
+            return last ? run.rfind(call) : run.find(call);
+        };
+        const size_t pre = positionOf("m_driver.PreSimulate(", false);
+        const size_t simulate = positionOf("m_driver.Simulate(", false);
+        const size_t interpolate = positionOf("m_driver.Interpolate(", false);
+        const size_t layers = positionOf("m_driver.UpdateLayers(", false);
+        const size_t pass1 = positionOf("m_driver.ResolveWorldTransforms(", false);
+        const size_t load = positionOf("m_driver.ApplyPendingSceneLoad(", false);
+        const size_t close = positionOf("m_driver.CloseFrameInput(", false);
+        const size_t pass2 = positionOf("m_driver.ResolveWorldTransforms(", true);
+        const bool found = pre != std::string::npos && simulate != std::string::npos && interpolate != std::string::npos && layers != std::string::npos &&
+                           pass1 != std::string::npos && load != std::string::npos && close != std::string::npos && pass2 != std::string::npos && pass1 != pass2;
+        CHECK_MSG(found, "the eight phase calls are found in Run, for their depths");
+        if (found) {
+            const int level = depth[pre];
+            const auto at = [&](size_t position, int expected, const char* what) {
+                CHECK_MSG(depth[position] == expected, std::string(what) + ": brace depth " + std::to_string(depth[position] - level) + " relative to PreSimulate's, expected " +
+                                                           std::to_string(expected - level));
+            };
+            at(pass1, level, "the first transform pass is OUTSIDE the editor's gate (edit mode, an editor Pause and a scrub still run it: X100)");
+            at(load, level, "ApplyPendingSceneLoad is called on every frame, in edit mode too (X101)");
+            at(close, level, "CloseFrameInput is called on every frame (X102)");
+            at(pass2, level, "the second transform pass is outside the gate");
+            at(simulate, level + 2, "Simulate is inside both of the editor's gates");
+            at(interpolate, level + 2, "Interpolate is inside both of the editor's gates");
+            at(layers, level + 2, "UpdateLayers is inside both of the editor's gates: the layers' OnUpdate does not run in edit mode, under an editor Pause or while the debugger scrubs (X99)");
+            int shallowest = level + 2;
+            for (size_t i = simulate; i <= layers; ++i) shallowest = std::min(shallowest, depth[i]);
+            CHECK_MSG(shallowest == level + 2, "and the gate does not close between Simulate and UpdateLayers (a gate closed and opened again would let the three calls agree)");
+        }
+        // RunFrame has no gate: every phase is a statement of its own body, called every frame, in a frame that is playing, not rewinding and not editing.
+        const std::vector<int> frameDepth = braceDepths(frameText);
+        CHECK_MSG(frameDepth.back() == 0, "RunFrame's text ends with its braces balanced: " + std::to_string(frameDepth.back()));
+        for (const auto& call : phaseCallsWithPositionsOf(frameText)) {
+            CHECK_MSG(frameDepth[call.first] == 1, "RunFrame calls " + call.second + " unconditionally, at the top level of its body (depth " + std::to_string(frameDepth[call.first]) + ")");
+        }
+    }
     // What RunFrame does that Run does not, and where it stands: the devices (`Input::Update(RawInputState{})`, the slot of InputPolling::Poll) first, and
     // the virtual view after the first transform pass and before the load, exactly where BuildUI publishes the real one.
     {
@@ -5071,7 +5161,8 @@ namespace {
 // counter), each against the number they made when the case was last edited: a floor, so a check added raises nothing until the number here
 // is raised with it (EXACTLY: a floor with room under it lets a small case fall out of the list unseen; at the tip the review read, the two
 // numbers were the counts to the check, 534 and 133, which `floors-at-the-review-tip.txt` of the fix pass measured), and a case taken
-// out of the list fails it by name. 565 is the fix pass's first: the delta case adds 31 to the 534.
+// out of the list fails it by name. 565 and 155 are the fix pass's: the delta case adds 31 to the first, the depth checks, the sprite
+// uv omission and the UI pass's call add 22 to the second.
 void testTheDriverOnlyCasesWereRun(int checks) {
     constexpr int kDriverOnlyChecks = 565;
     CHECK_MSG(checks >= kDriverOnlyChecks, "the driver-only cases made " + std::to_string(checks) + " checks (at least " + std::to_string(kDriverOnlyChecks) +
@@ -5079,7 +5170,7 @@ void testTheDriverOnlyCasesWereRun(int checks) {
 }
 
 void testTheSourceTextCasesWereRun(int checks) {
-    constexpr int kSourceTextChecks = 133;
+    constexpr int kSourceTextChecks = 155;
     CHECK_MSG(checks >= kSourceTextChecks, "the three source-text cases made " + std::to_string(checks) + " checks (at least " + std::to_string(kSourceTextChecks) +
                                                " are expected: a case was dropped from the list, or lost checks)");
 }
@@ -5148,6 +5239,6 @@ static void runTests() {
     testTheSourceTextCasesWereRun(::test::g_checks - checksBeforeTheSourceTextCases);
 }
 
-// The floor is the harness's guard against a suite that quietly ran less. It was 40 while the suite was 163 checks, 650 of 685 after C3, 870 of 919 after the phases, 1310 of 1389 after RunFrame and is now 1330 of 1400: the
+// The floor is the harness's guard against a suite that quietly ran less. It was 40 while the suite was 163 checks, 650 of 685 after C3, 870 of 919 after the phases, 1310 of 1389 after RunFrame, 1330 of 1400 after the stage's mutants and is now 1370 of 1453: the
 // worlds, the driver-only cases and the source-text cases each have a count of their own above, and this one catches the rest.
-TEST_MAIN("test_simdriver", 1330)
+TEST_MAIN("test_simdriver", 1370)

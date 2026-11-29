@@ -1,0 +1,13 @@
+diff --git a/src/core/SupersonicApp.cpp b/src/core/SupersonicApp.cpp
+index 69702a3..1e75606 100644
+--- a/src/core/SupersonicApp.cpp
++++ b/src/core/SupersonicApp.cpp
+@@ -1905,7 +1905,7 @@ void SupersonicApp::Run() {
+         // packaged game neither the menu nor the level that asked for it knows
+         // the editor exists. (ApplyPendingSceneLoad is the driver's; the editor's reaction to a
+         // load is the hook this app gave it, which reads m_editorLayer when it is called.)
+-        m_driver.ApplyPendingSceneLoad();
++        if (m_playMode.ShouldSimulate()) { m_driver.ApplyPendingSceneLoad(); }
+ 
+         // A load replaces every entity, so last frame's pairs describe a scene
+         // that no longer exists: carrying them would report an Exit for handles

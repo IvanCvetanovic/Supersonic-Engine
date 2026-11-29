@@ -1,0 +1,11 @@
+diff --git a/src/core/SimulationDriver.cpp b/src/core/SimulationDriver.cpp
+--- a/src/core/SimulationDriver.cpp
++++ b/src/core/SimulationDriver.cpp
+@@ -466,7 +466,6 @@
+     // step is bounded by the launch options); a host calling this does not have those guards. Not the 0.10 s clamp, which a long fixed step would not survive.
+     if (!std::isfinite(deltaTime) || deltaTime < 0.0f) {
+         if (!m_badDeltaLogged) {
+-            m_badDeltaLogged = true;
+             SUPERSONIC_LOG_ERROR("SimulationDriver") << "RunFrame was handed a delta of " << deltaTime
+                                                      << " s, which is not a finite number of seconds at or above zero: that frame is fed 0 s (this is said once).";
+         }

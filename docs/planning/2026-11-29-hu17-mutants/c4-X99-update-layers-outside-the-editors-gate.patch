@@ -1,0 +1,21 @@
+diff --git a/src/core/SupersonicApp.cpp b/src/core/SupersonicApp.cpp
+index 69702a3..eeeebc7 100644
+--- a/src/core/SupersonicApp.cpp
++++ b/src/core/SupersonicApp.cpp
+@@ -1843,7 +1843,6 @@ void SupersonicApp::Run() {
+ 
+             // The per-frame half (the layers' OnUpdate, handed the frame's delta), after the engine's own systems and before the
+             // world transforms are resolved below - so a layer that moves something has it rendered this frame rather than next.
+-            m_driver.UpdateLayers(deltaTime);
+ 
+             // THE EDITOR ONLY, and it was not gated at all.
+             //
+@@ -1869,6 +1868,8 @@ void SupersonicApp::Run() {
+         }
+         }
+ 
++        m_driver.UpdateLayers(deltaTime);
++
+         // Resolve the parent/child graph before the editor runs, so the gizmo
+         // and viewport picking operate on current world matrices rather than
+         // last frame's.

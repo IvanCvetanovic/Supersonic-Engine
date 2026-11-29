@@ -284,7 +284,7 @@ working tree (the commands at the top of this file; add `--target sim_trace_host
 | `c4-X92-click-discard-ignores-the-play-state.patch` | CloseFrameInput ignores its argument | this stage | D | 4 / 3 | 0 | - |
 | `c4-X93-click-discard-never-keeps-a-click.patch` | CloseFrameInput always discards | this stage | D | 14 / 13 | 0 | - |
 | `c4-X94-tracker-not-republished.patch` | CloseFrameInput does not republish the tracker's pointer | this stage | D | 5 / 4 | 0 | moved 0: none |
-| `c4-X95-hook-captures-the-editor-layer-when-the-driver-is-built.patch` | SupersonicApp.hpp's hook captures m_editorLayer.get() when the driver is built (null for ever) | this stage | R | 2 / 0 | 0 | - |
+| `c4-X95-hook-captures-the-editor-layer-when-the-driver-is-built.patch` | SupersonicApp.hpp's hook captures m_editorLayer.get() when the driver is built (null for ever) | this stage | R | 2 / 0 | 0 | moved 2: K13 K22, stdout only (the editor's `[Editor] Loaded N entities from <scene>.` line is missing: line 90 of K13's, line 103 of K22's; the review's finding, run in the fix pass) |
 | `c4-X96-close-frame-input-handed-true.patch` | Run hands CloseFrameInput true instead of the live play state | this stage | R | 3 / 0 | 0 | moved 0: none |
 | `c4-X97-layers-handed-the-ticks-step-by-run.patch` | Run hands UpdateLayers 1/60 on a frame that ran ticks | this stage | R | 2 / 0 | 0 | moved 0: none |
 | `c4-X98-edit-mode-clear-above-the-load.patch` | Run moves the edit-mode clears above ApplyPendingSceneLoad's call | this stage | R | 2 / 0 | 0 | moved 0: none |
@@ -315,11 +315,16 @@ What the C4 table shows:
   passes" median 1, "Transforms resolved" 10002, where the file says 2 and 20004), but the corpus compares each K run's stdout too, and the `[Sim]` block is in it, so all 29
   lines move (the trace columns do not, as the card said: `wm` is refilled before the next tick either way). M18 moves the `wm` column of every line besides.
 - **Held by spelling alone, as the card said** (the behavioural column is 0, and no corpus line or speed count sees it): M23, M24 (`clampedAway` and `stepping` handed as
-  0 and false), M25 (the play state read before the UI: a packaged game's `ShouldSimulate()` is constant), M26 (the discard without the dial), and this stage's X95 (the hook
-  capturing `m_editorLayer.get()` when the driver is built: the driver's contract is held by `testTheSceneLoadedHookIsReadWhenItIsCalled`, and the app's lambda by the text and
-  by the editor session), X96 (`CloseFrameInput(true)` handed by `Run`), X97 (`UpdateLayers` handed 1/60 where the frame's delta is another number: no corpus layer reads
+  0 and false), M25 (the play state read before the UI: a packaged game's `ShouldSimulate()` is constant), M26 (the discard without the dial), and this stage's X96
+  (`CloseFrameInput(true)` handed by `Run`), X97 (`UpdateLayers` handed 1/60 where the frame's delta is another number: no corpus layer reads
   its OnUpdate delta), X98 (the edit-mode clears above the load: they write the same state the load clears), and the two profile scopes X80 and X81 (a time is no pass or fail).
   They are what no machine but the editor session and a free-running window can show.
+- **X95 is not in that list** (the review's finding: the first draft put it there, and its corpus cell was never filled): the hook capturing `m_editorLayer.get()` when the driver
+  is built (null for ever, the original's null guard turning it into silence) moves K13's and K22's STDOUT on this machine, because the editor's hook logs `[Editor] Loaded N
+  entities from <scene>.` right after the app's own `[SupersonicApp] Loaded ...` line and a dead hook removes it (the base has it at line 90 of K13 and at line 103 of K22).
+  So it is held by the same-machine corpus's stdout, by the text of `SupersonicApp.hpp` (the source-text case), by `testTheSceneLoadedHookIsReadWhenItIsCalled` for the driver's half
+  and by the editor session. The cross-machine form of the compare (`--files trace,recording.replay,exit`) does not read stdout, so across machines it is the text and the session.
+  X82 (the hook before the clears) moves the same two lines for the same reason, as its row says.
 - **Equivalent, and said so**: X88 and X89 (either early return of `ApplyPendingSceneLoad` alone: each shields the other, and the second is unreachable with the real
   `SceneManager`; removing both, X87, fails 255 behavioural checks and moves all 29 lines of the corpus), and X77 (`SyncScene` before the discard: nothing a layer's
   `OnSceneChanged` can reach reads the pending latch the discard clears).
@@ -338,3 +343,51 @@ check fails. The first sweep, against the suite as first written (1389 checks), 
 now asserts each is logged exactly, at its level, in the app's category (and not at the other level), and both rows read 1 failure behaviourally in the second sweep (the raw
 rows of both: `/home/user/hu17-base/evidence-c4/c4-sweep.txt` and `c4-sweep-final.txt`). The sweep deletes single-line statements; the multi-line conditions are mutated by
 hand (M25, M26, X76 to X98 above).
+
+## C4's review and its fix pass (`c4-X99` to `c4-X102`, `c4-R18` to `c4-R21`, `c4-lift-diff.py`)
+
+Three reviewers read C4 and one of them found a hole in the stage's own gate: the source-text order case holds the TEXTUAL order of the frame's phase calls and nothing about the braces
+of the editor's gate (`if (ShouldSimulate() || stepping) { if (!IsRewinding()) { ... } }`), so a `Run` that called `UpdateLayers` outside it (the layers' `OnUpdate` in edit mode, under an editor
+Pause and while the debugger scrubs) or the first transform pass inside it (edit mode, a Pause and a scrub skipping the pass the gizmo reads) failed nothing, and no packaged-game corpus
+line can reach either: a packaged game is always playing and never rewinds. The finding's two mutants are X99 and X100; the fix pass found two more of the same class with the same
+method, X101 (a queued scene load applied only while the editor is playing: an editor in edit mode would never apply a load a menu or a layer asked for) and X102 (the click discard and
+the tracker's republish only while playing), which the old text checks let through because the call is still in the text, in the order, with its argument spelled as before. The new
+check (`testRunAndRunFrameCallThePhasesInOneOrder`) reads the BRACE DEPTH of every phase call in `Run` (strings and character literals skipped, the text required to end balanced):
+`Simulate`, `Interpolate` and `UpdateLayers` stand two levels inside `PreSimulate`'s, the gate does not close between them, and the first transform pass, the load, the click discard
+and the second pass stand at its level; in `RunFrame` every call stands at the top of the function body. R18 (the sprite uv apply added to `RunFrame`) is the second finding: the contract
+listed it among the omissions, the README, UPGRADING and tracker rows said every omission was checked to be in `Run` and not in `RunFrame`, and the check did not name it (the uv fields are no
+part of the hash or the trace, so no world sees it). R19 to R21 hold the delta guard of the first commit of the pass (a host's NaN, infinite or negative delta is a frame of 0 seconds,
+logged once, and is NOT clamped to 0.10 s): R19 logs every frame, R20 refuses only the negative delta, R21 refuses a long one as well.
+
+The patches apply to the fix pass's first commit (`git log --oneline --grep 'HU17 C4 fix pass: RunFrame feeds'`) and to the commits after it. They were run in a scratch worktree of it
+(`/tmp/hu17-mut-c4fix`, removed), twice: against the suite as the fix pass first wrote it (1443 checks; the corpus for X99 to X102 and for the review's X95, the whole of it against the
+unmodified app's traces), and against the FINAL suite (1453 checks; the table). "OLD" is the suite as the review read it plus the delta case (1421 checks), run from the mutated tree:
+what the gate said before the fix. Evidence: `/home/user/hu17-base/evidence-c4fix/` (`mutants/` and `mutants2/`).
+
+| Patch | The bug | R/D | `test_simdriver` failing checks, final suite: source read from the mutated tree / from an unmodified checkout (behaviour only) | the OLD suite | corpus (first pass) |
+|---|---|---|---|---|---|
+| `c4-X99-update-layers-outside-the-editors-gate.patch` | Run calls UpdateLayers after the editor gate has closed (the layers run in edit mode, under an editor Pause and while the debugger scrubs) | R | 2 / 0 | 0 | moved 0: none (every file of every line identical) |
+| `c4-X100-first-pass-inside-the-editors-gate.patch` | Run makes its first transform pass inside the editor gate (edit mode, an editor Pause and a scrub skip it) | R | 1 / 0 | 0 | moved 0: none (every file of every line identical) |
+| `c4-X101-load-only-while-playing.patch` | Run applies a queued scene load only while the editor is playing | R | 1 / 0 | 0 | moved 0: none (every file of every line identical) |
+| `c4-X102-close-frame-input-only-while-playing.patch` | Run calls CloseFrameInput (the click discard, the tracker's republish) only while the editor is playing | R | 1 / 0 | 0 | moved 0: none (every file of every line identical) |
+| `c4-R18-runframe-applies-the-sprite-uvs.patch` | RunFrame also runs the sprite uv apply (the contract's tenth omission) | D | 1 / 0 | 0 | - |
+| `c4-R19-runframe-says-it-every-frame.patch` | RunFrame logs a bad delta every frame, not once per driver | D | 5 / 5 | 0 | - |
+| `c4-R20-runframe-refuses-only-a-negative-delta.patch` | RunFrame refuses a negative delta and lets NaN and infinity through | D | 9 / 9 | 6 | - |
+| `c4-R21-runframe-refuses-a-long-delta.patch` | RunFrame refuses a delta above 0.10 s as well (the clamp the contract says it does not make) | D | 4 / 4 | 4 | - |
+
+
+What the table shows:
+
+- **X99 to X102 and R18 are held by spelling alone, and the spelling is now a brace count**: the behavioural column is 0 (the suite has no editor, so no world can be in edit mode or
+  paused or scrubbing), the corpus moves nothing (a packaged game is always playing), and the OLD suite is green on all five. Each fails the new checks by name: X99 two (UpdateLayers at depth 0,
+  and the gate closing between Simulate and UpdateLayers), X100, X101 and X102 one each, R18 one (`SpriteAnimationSystem::Apply(` is in `RunFrame`). They are mutants only the editor session
+  or a text gate can see, and the text gate no longer needs a person.
+- **R19 to R21 are held by behaviour** (the two columns agree): R19 fails 5 checks (one per bad value: the log line count), R20 9 (a NaN and two infinities pass through the guard: the frame
+  differs from the control's, the world stops, and nothing is logged) and R21 4 (the equal-run world with a 9 Hz tick, whose 0.11 s frames through `RunFrame` are a delta above 0.10 s that is
+  legitimate, three checks, and the case's 0.5 s frame). The OLD suite, which has the delta case without the log count, is green on R19 only; R20 and R21 it fails 6 and 4 already.
+- **X95 moves the corpus on this machine** (see the C4 table's row and the bullet above it): K13's and K22's stdout lose the editor's `[Editor] Loaded` line. The first draft of this
+  directory's README put it among the mutants no corpus line can see because its corpus cell was never filled in.
+
+`c4-lift-diff.py` is the one-off diff of the six lifted phases that the stage's commit message cited from a copy outside the repository (`/home/user/hu17-base/tools/lift-diff.py`), kept here so
+that the owner can run it from git: `python3 -I docs/planning/2026-11-29-hu17-mutants/c4-lift-diff.py db2a424 src/core/SimulationDriver.cpp` prints "4 line(s) removed, 4 line(s) added"
+(the two conditions handed in as arguments and the hook's two lines), as at the stage's commit, and the fix pass re-ran it from git (`lift-diff-from-git.txt`).

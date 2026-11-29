@@ -1,0 +1,20 @@
+diff --git a/src/core/SupersonicApp.cpp b/src/core/SupersonicApp.cpp
+index 69702a3..f4de51e 100644
+--- a/src/core/SupersonicApp.cpp
++++ b/src/core/SupersonicApp.cpp
+@@ -1866,14 +1866,13 @@ void SupersonicApp::Run() {
+             if (!m_manifest.isGame && !(m_pacer.Ticks() == 0 && timeControl.Stopped())) {
+                 TimeTravelDebugger::RecordFrame(m_registry, static_cast<float>(currentTime));
+             }
++            m_driver.ResolveWorldTransforms();
+         }
+         }
+ 
+         // Resolve the parent/child graph before the editor runs, so the gizmo
+         // and viewport picking operate on current world matrices rather than
+         // last frame's.
+-        m_driver.ResolveWorldTransforms();
+-
+         // Editor UI runs after the systems and before rendering, so gizmo drags
+         // and inspector edits appear in the same frame instead of one late.
+         m_editorLayer->SetPlayMode(&m_playMode);

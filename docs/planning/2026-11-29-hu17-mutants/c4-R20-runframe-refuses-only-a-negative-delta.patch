@@ -1,0 +1,12 @@
+diff --git a/src/core/SimulationDriver.cpp b/src/core/SimulationDriver.cpp
+--- a/src/core/SimulationDriver.cpp
++++ b/src/core/SimulationDriver.cpp
+@@ -464,7 +464,7 @@
+     // A delta the pacer cannot be fed is a frame of nothing (see the header): a NaN is added to the accumulator and never leaves it, a negative number
+     // is a debt of ticks, an infinity is dropped as infinite seconds. Run never has one (ComputeFrameDelta clamps a free-running delta and a fixed
+     // step is bounded by the launch options); a host calling this does not have those guards. Not the 0.10 s clamp, which a long fixed step would not survive.
+-    if (!std::isfinite(deltaTime) || deltaTime < 0.0f) {
++    if (deltaTime < 0.0f) {
+         if (!m_badDeltaLogged) {
+             m_badDeltaLogged = true;
+             SUPERSONIC_LOG_ERROR("SimulationDriver") << "RunFrame was handed a delta of " << deltaTime
