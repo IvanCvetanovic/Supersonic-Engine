@@ -3011,8 +3011,10 @@ iteration because a sleep in a tick would hold up the world and let what a tick 
 at the end it only moves when the next iteration begins, and the accumulator pays the ticks that owes by the real
 elapsed time, so the limit changes how many frames are drawn per second and never what a tick computes. The
 sleep comes off the delta `DynamicResolution` is fed (`WorkSeconds`): a player's 30 fps cap would otherwise read as
-a GPU that cannot hold 58. Under `--fixed-step` only a command line's `--max-fps` limits, so captures and replays
-do not slow to real time. The floor is 15 Hz because 10 Hz is the length of the longest frame the app lets the
+a GPU that cannot hold 58; so does the first limited frame's calibration, and the last sleep survives a change of
+limit (the delta that is fed was measured before the change). Under `--fixed-step` only a command line's `--max-fps`
+limits, so captures and replays do not slow to real time; the start rules (`GameRuntime::ResolveStartLimit`,
+`GameLimitIsHonoured`) are pure and held by `test_gameruntime`. The floor is 15 Hz because 10 Hz is the length of the longest frame the app lets the
 simulation see (0.10 s), so any overshoot at 10 would be a dropped frame. A `--frames` run that had a limit logs
 one line: `Frame limit 60 Hz: 601 frames in 10.096 s from the first frame to the last, mean 16.826 ms, calibration
 0.32 ms, spinning no`, the span at least (frames - 1) / limit.

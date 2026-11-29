@@ -92,7 +92,7 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
-### S9 review pass: `--present a,b` beside a capture on every frame is refused, the limit's start rules are one tested function, and the limiter's own time stays off what DynamicResolution is fed    S9: REVIEW-PASS    29 November 2026
+### S9 review pass: `--present a,b` beside a capture on every frame is refused, the limit's start rules are one tested function, and the limiter's own time stays off what DynamicResolution is fed    S9: 21da7a8    29 November 2026
 Level:      Compile (additive: `GameRuntime::ResolveStartLimit` with `GameRuntime::StartLimit`, `GameRuntime::GameLimitIsHonoured`, `LaunchOptions::CanSwitchPresentAt` and `LaunchOptions::PresentSwitchFrame`), Behaviour (a flag
             combination that used to run and test nothing is refused; a frame limiter's accounting of its own time; nothing a game draws, ticks, hashes or records moves).
 Changed:    Three fixes found by reviewing the S9 commits above. (1) `--present a,b` makes its one switch at the first frame at or after a third of the run that owes no capture. With `--screenshot-every 1` and a capture
