@@ -35,7 +35,8 @@ struct StartupWorldResult {
 // has no edit mode to be in, and without Play nothing would move, no script would run and no sound would play.
 //
 // WHAT THE CALLER MUST HAVE DONE FIRST, and the order is a determinism property and not a convenience: `EntityIds::Attach(registry)`, because it decides
-// how the load numbers entities and how the state hash seeds them (checkpoint 0 of every pinned replay moves if the two are swapped), and, where the
+// how the load numbers entities and how the state hash seeds them (for a scene file that carries no ids, such as MainScene, checkpoint 0 of its pinned
+// replay moves if the two are swapped; a file that carries ids, such as TimeStutter, RandomWalk and SignalDemo, puts the registry in use by itself), and, where the
 // layers read them, the two context pointers the driver publishes (SimulationDriver::PublishContext). The recording session is set up AFTER this call:
 // it pins the tick length and the run's seed from a replay file before any layer attaches, and reads the world this call left.
 //

@@ -89,8 +89,9 @@ a host with no window needs too, moved out of it word for word and called from i
 published as pointers at the place the first of them was published, so neither appears at a moment it did not; `CloseFrameInput` republishes the tracker alone, every
 frame, and never the manager), and `LoadStartupWorld(registry, sceneManager, playMode, startupScene, hasSceneOrIsGame)` (the scene load, its log lines, the manager adopting
 the scene, and `PlayMode::Play`, which numbers whatever has no id and takes the snapshot Stop restores). The order of the constructor around them is a determinism
-property: `EntityIds::Attach` comes BEFORE the load, because it decides how the load numbers entities and how the state hash seeds them, so swapping the two moves checkpoint 0
-of every pinned scene; the recording session is set up AFTER the load, because it reads the world the load left. `LoadStartupWorld` returns what the load and Play returned
+property: `EntityIds::Attach` comes BEFORE the load, because for a scene file that carries no ids (MainScene, which is version 2, and the `tests/smoke` scenes) it decides how the load
+numbers entities and how the state hash seeds them, so swapping the two moves checkpoint 0 of those (a file that carries ids, as TimeStutter, RandomWalk and
+SignalDemo do with their `NextEntityId`, puts the registry in use by itself, and their pins do not see the swap); the recording session is set up AFTER the load, because it reads the world the load left. `LoadStartupWorld` returns what the load and Play returned
 and the app ignores it, as it always did (it logs "Falling back to the built-in scene." and carries on); a host that cannot sit in a world that did not load refuses.
 
 Two constraints are easy to break and expensive when broken:

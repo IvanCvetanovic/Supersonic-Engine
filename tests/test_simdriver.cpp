@@ -4561,8 +4561,8 @@ void testRunFrameFeedsAFrameThatCannotBeFedNothing() {
 // scene load with Play (LoadStartupWorld) and the plugin's path (ScriptPluginPath). The constructor now calls them; the headless host of C6 calls the same
 // three. The equal-run worlds above start through the first two (startDriverWorld) and are held to the oracle's hand-written start, so a wrong move shows
 // as a moved hash there; the cases below hold what only these functions can show, and the source-text case after them holds the constructor's ORDER of calls,
-// which no unit can construct (EntityIds::Attach before the load decides how the load numbers entities and how the hash seeds them: checkpoint 0 of every
-// pinned scene).
+// which no unit can construct (EntityIds::Attach before the load decides, for a scene file that carries no ids, how the load numbers entities and how the hash
+// seeds them: checkpoint 0 of MainScene and of the tests/smoke scenes; a scene file that carries ids, as TimeStutter, RandomWalk and SignalDemo do, does not see the swap).
 
 // The pointers the app publishes at its start besides the two PublishContext makes, which a driver must not make for it. The context cannot be enumerated, so
 // these are the ones a mutant could plausibly add.
@@ -4715,7 +4715,8 @@ void testLoadStartupWorldReturnsWhatTheLoadAndPlayReturned() {
     {
         // The control that the pin above is not blind to the order: the same scene with the ids attached AFTER the load is another world (the load numbers
         // entities by the registry's use, and the hash seeds them by id), which is why EntityIds::Attach is the constructor's statement BEFORE the call, and
-        // checkpoint 0 of every pin is what catches the two swapped (M31).
+        // MainScene's checkpoint 0 is what catches the two swapped (M31). Only a scene file that carries no ids sees it: TimeStutter, RandomWalk and SignalDemo
+        // have a NextEntityId, which puts the registry in use by itself, so the order of the pair does not move their pins (the corpus's K4, K6 and K7).
         StartupRig late;
         const StartupWorldResult r = LoadStartupWorld(late.registry, late.manager, late.play, kMainScene, true);
         EntityIds::Attach(late.registry);
@@ -5481,7 +5482,8 @@ void testTheConstructorStartsTheWorldInTheAppsOrder() {
     // SOURCE TEXT (C5), spelling and order and not meaning. The constructor's startup, as it calls the shared pieces: the plugin's path, the driver's two
     // pointers, the registry's ids BEFORE the load, the asset scan, the scene load with Play, and the recording session last. The order is the whole of the
     // risk of this stage: EntityIds::Attach before the load decides how the load numbers entities and how the hash seeds them, so a swapped pair moves checkpoint
-    // 0 of every pinned scene (M31: Attach after the load), and a Play before the manager adopts the scene, or a load before the pointers are published, is
+    // 0 of every scene whose file carries no ids (MainScene and the tests/smoke scenes; M31: Attach after the load; the three scenes that carry a NextEntityId
+    // do not see it), and a Play before the manager adopts the scene, or a load before the pointers are published, is
     // visible to nothing a hash reads, so only this text holds it. The moved statements are read in their new files.
     const std::string source = readFile("src/core/SupersonicApp.cpp");
     CHECK_MSG(!source.empty(), "src/core/SupersonicApp.cpp is read");
