@@ -246,6 +246,20 @@ struct LaunchOptions {
     // this, so the two captures of one frame are named alike.
     static std::string StampFrame(const std::string& path, long long frame);
 
+    // --present a,b: whether the switch may be made as frame number `frame` (counting from 1, as the loop does): at or after a third
+    // of the run, before the last frame, not the half-way frame (the deferred-destruction self-check runs there, and a rebuild's
+    // waitIdle would hide what it is for), and owing no capture - the frame a rebuild happens in is not drawn, so a capture owed
+    // for it would write the picture before it. The app makes the switch at the first frame this is true of. False without a
+    // switch asked for, so a caller never needs to test presentSwitchGiven first.
+    bool CanSwitchPresentAt(long long frame) const;
+
+    // The first frame CanSwitchPresentAt is true of, or 0 when there is none: no switch asked, a run shorter than 6 frames, or a
+    // capture owed on every frame from a third of the run on (`--screenshot-every 1`). The parser refuses the last two, so
+    // a run that asked for a switch cannot end without having made it. The search is bounded - among any few consecutive frames
+    // a capture cadence of 2 or more leaves one free of it - so a hostile --frames cannot make the parse take that many steps;
+    // test_launchoptions holds it against the full scan for every length and cadence a run can have.
+    long long PresentSwitchFrame() const;
+
     // How many PNGs a --frames run owes by its end: every stamped frame
     // CapturesFrame and CapturesUiFrame pick from 1 to maxFrames, and one
     // final file for each of screenshotPath and screenshotUiPath that is set.

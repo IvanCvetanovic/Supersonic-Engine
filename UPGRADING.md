@@ -92,6 +92,36 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### S9 review pass: `--present a,b` beside a capture on every frame is refused, the limit's start rules are one tested function, and the limiter's own time stays off what DynamicResolution is fed    S9: REVIEW-PASS    29 November 2026
+Level:      Compile (additive: `GameRuntime::ResolveStartLimit` with `GameRuntime::StartLimit`, `GameRuntime::GameLimitIsHonoured`, `LaunchOptions::CanSwitchPresentAt` and `LaunchOptions::PresentSwitchFrame`), Behaviour (a flag
+            combination that used to run and test nothing is refused; a frame limiter's accounting of its own time; nothing a game draws, ticks, hashes or records moves).
+Changed:    Three fixes found by reviewing the S9 commits above. (1) `--present a,b` makes its one switch at the first frame at or after a third of the run that owes no capture. With `--screenshot-every 1` and a capture
+            path every frame owes one, so no switch was ever made, and the run exited 0 with a warning: the case the floor of 6 frames already refuses ("a clean exit having tested nothing"). It is now refused at
+            parse time, naming both flags. The rule the app switches by is `LaunchOptions::CanSwitchPresentAt(frame)` and the frame it finds is `PresentSwitchFrame()` (0 when there is none): one definition the parser and
+            the app share, held against a full scan for every run length from 6 to 120 and every cadence from none to 12, with a bounded search so that a hostile `--frames` cannot make the parse slow. (2) The
+            limiter's start rules lived inline in the `SupersonicApp` constructor, which no suite can construct, and nothing held the one that protects every capture sweep and replay (a game's own limit is ignored under
+            `--fixed-step`). They are `GameRuntime::ResolveStartLimit(manifest, options)` (the command line's `--max-fps` starts the run, 0 included; else the manifest's value; a value outside 15..1000 is no limit and a
+            warning; a game's limit under `--fixed-step` is no limit and one line) and `GameRuntime::GameLimitIsHonoured(options)` (a request a game makes while the run is live wins over both starts, except under `--fixed-step`),
+            called by the app and held by `test_gameruntime`. Behaviour is what it was. (3) `FrameLimiter::SetLimit` forgot what the last iteration slept (`FramePacer::Reset` zeroes it), so on the one frame a settings row
+            changed the cap, `DynamicResolution` was fed the whole delta, sleep included, as if it were work; it now keeps it. And the first limited frame's calibration (eight 1 ms sleeps: about 10 ms measured here,
+            up to about 125 ms on the stock Windows tick, once) was in the next delta and not counted as the limiter's time, so one frame in the controller's window could read as a hitch; it is counted now. The simulation
+            is not changed by either: it still gets the full real time, clamped at 0.10 s.
+Affects:    Penumbra (clone d4725ea, engine pin 1a05128) and Magic Portals (clone a010145, pin 1fc77be). Neither uses what is new or changed: searched `game/`, `tests/`, `tools/` and `CMakeLists.txt` of both for `ResolveStartLimit`,
+            `GameLimitIsHonoured`, `CanSwitchPresentAt`, `PresentSwitchFrame`, `StartLimit`, `FrameLimiter`, `WorkSeconds`, `frameRateLimit`, `presentSwitch` and `--present`: 0 files each. `--screenshot-every` appears in
+            Penumbra's `game/main.cpp` and `tests/test_pn_render_pause.cpp` and in Magic Portals' `tests/test_mp_applelayout.cpp`, `test_mp_robust.cpp`, `test_mp_platform.cpp`, `game/sim/AppleLayout.hpp` and
+            `game/data/edge_cover.json`, none beside a two-word `--present`, so the new refusal reaches neither; neither sets a frame limit, so (3) reaches neither. A game that sets one and runs
+            DynamicResolution (a phone build) now sees the controller fed its own work on the frame it changes the cap.
+To do:      Nothing. A script that passed `--present a,b` with `--screenshot-every 1` was testing nothing and now says so: use `--screenshot-every 2` or more, or one mode.
+Fallout:    None for any suite: no hash, replay, picture or tick moves (the limiter sits at the end of the iteration and nothing it computes enters the state hash). Engine suites that moved: `test_gameruntime` (the start rules,
+            the limiter across a change of limit and through its calibration, a real negative control for the present-request loop, and the real-clock case timed from after the calibration) and `test_launchoptions` (the
+            switch frame against the full scan, the refusal).
+Migrator:   none
+Switch:     none needed: a flag that asked for nothing, or for a switch with a frame to make it in, behaves as it did.
+Verified:   Cloud (GCC 13.3, Release, WERROR, lavapipe under Xvfb): each new case failed or did not compile before (`ResolveStartLimit` and `PresentSwitchFrame` did not exist; the limiter cases failed 4 checks: three
+            limits after a change and the calibration's 0.124 s fed on as work), and a mutant that shrinks the bounded search is caught by the full-scan comparison. `tools/check.sh validation` has a new probe, a packaged
+            WINDOWED game started with `--cursor-mode hidden` and `confined` that must log the request, take hold and never be changed behind the engine's back (it can fail: with the one `ApplyCursorShapeOwnership` call
+            removed it reports 58 changes in 60 frames, with the `Input::SetCursorMode` line removed the mode never takes hold, and with the whole `--cursor-mode` block disabled the request line is missing). Not run: MSVC,
+            a laptop, both games' suites.
 ### `CursorMode::Confined`, the visible pointer fenced in the window; `SUPERSONIC_CURSOR_CONFINED` and script ABI 14.4; `--cursor-mode`    S9: 2b426de    28 November 2026
 Level:      Compile (a new enumerator: a game that `switch`es over `CursorMode` without a default now has a missed case, an error under `-Werror=switch`; additive otherwise), Behaviour (none by default), Build (none).
             The script plugin ABI is 14.4: a minor, no struct and no slot changed.
@@ -103,8 +133,9 @@ Changed:    S9, the cursor half. `CursorMode` gains `Confined` after `Locked` (e
             answers 3 while it is really in force (and 0 while it is held back, with the request kept). That is a change in what an existing call may ANSWER, which the header's own rule files under a bump; the
             plan's table gave S9 no minor, so it took the next free one, 14.4, and every row below moved down by one (S1, S3, X1 and S2's physics and world appends are now 14.5, S5 and S6's world appends 14.6, the audio block
             14.7, the input and UI appends 14.8, the globals and save requests 14.9). A plugin built against 14.3 or earlier never asks for 3 and sees it only if something other than itself (a C++ layer, `--cursor-mode`) put
-            the pointer there: the header says to treat any answer other than 0 as "not free" and nothing else. The strict reading of the header's major rule (a changed answer is a major) would refuse every plugin; this
-            is a deliberate reading, and an open question for the owner in the card. A plugin built against 14.4 is refused by an engine of 14.3, naming both versions; one built against 14.3 loads in 14.4.
+            the pointer there: the 14.4 header now says to treat any answer other than 0 as "not free" and nothing else (the 14.3 header said only that `cursorMode` reports what is actually in force, and gave no rule for a
+            number a plugin never asked for; the sample plugin tests `!= SUPERSONIC_CURSOR_LOCKED`, which reads a 3 as "not locked"). The strict reading of the header's major rule (a changed answer is a major) would
+            refuse every plugin; this is a deliberate reading, which the header's own rule now names as its one exception, and an open question for the owner in the card. A plugin built against 14.4 is refused by an engine of 14.3, naming both versions; one built against 14.3 loads in 14.4.
 Affects:    Penumbra (clone d4725ea, engine pin 1a05128) and Magic Portals (clone a010145, pin 1fc77be). Neither switches over `CursorMode`, uses the plugin ABI, or reads the script header (searched `game/` and `tests/` of both for
             `CursorMode`, `SetCursorMode`, `RequestedCursorMode`, `EffectiveCursorMode`, `ScriptPluginApi`, `SUPERSONIC_CURSOR`, `SUPERSONIC_SCRIPT`: Penumbra's `game/PenumbraLayer.cpp:1385` calls `SetCursorVisible`, which does
             not name the enum; nothing else). Both forward flags to `LaunchOptions::Parse`, so `--cursor-mode` is accepted in both; Penumbra's own `--cursor x,y` (`game/main.cpp:481`) is matched by exact
@@ -130,18 +161,20 @@ Changed:    S9 step 7, commit two of two. ImGui's GLFW backend, run from `NewImG
             `ApplyCursorMode` and before `NewImGuiFrame`, reading the same effective mode), so in Normal the editor keeps ImGui's own text caret and resize arrows, and a request the host vetoes (the editor between plays, an
             unfocused window) is Normal and keeps them too. Returning to Normal hands the shape back (the backend invalidates its cached cursor on its early return). The diagnostic of the previous commit stays: on a run
             where nothing else writes the mode its count is 0.
-Affects:    Penumbra (clone d4725ea, engine pin 1a05128): `game/PenumbraLayer.cpp:1385` calls `WindowControl::SetCursorVisible(false)` every frame while its scripts hide the pointer (and not while paused, over the
-            bars or with the editor open), which requests Hidden. If the finding holds on Windows as it does under X11, the desktop build's system pointer had been visible over the picture all along and now HIDES where
+Affects:    Penumbra (clone d4725ea, engine pin 1a05128): `game/PenumbraLayer.cpp:1385` calls `WindowControl::SetCursorVisible(!m_splash && (!snapshot.cursorHidden || paused || m_editor.IsOpen() || overBars))` every frame, which
+            requests Hidden during the intro splash (unconditionally) and afterwards while its scripts hide the pointer (and not while paused, over the bars or with the editor open). If the finding holds on Windows as it does under X11, the desktop build's system pointer had been visible over the picture all along and now HIDES where
             its scripts ask, as its own port note (`docs/planning/2026-09-27-penumbra-port.md:714-723`) describes as intended; the note also says it was checked by hand, which disagrees, so the owner's two laptops decide
             (the f0 pair in `docs/planning/2026-11-28-s9-local-handoff.md`). Penumbra's `test_pn_render_*` suites do not draw a window. Magic Portals (clone a010145, pin 1fc77be) never asks for a cursor mode (searched
             `game/` and `tests/` of both for `CursorMode`, `SetCursorMode`, `SuppressCursorCapture`, `EffectiveCursorMode`, `NoMouseCursorChange`, `MouseDrawCursor`, `SetMouseCursor`, `ImGuiMouseCursor`: Penumbra's
             `SetCursorVisible` only) and is unaffected. Neither game sets `ImGuiConfigFlags_NoMouseCursorChange` itself, so the engine's use of it collides with nothing.
-To do:      Penumbra: after the pin bump, look at the desktop pointer where its scripts hide it, with the pointer inside the window. Nothing else.
+To do:      Penumbra: after the pin bump, look at the desktop pointer inside the window during the intro splash (where the request is unconditional, so it is the first place a player would see the change) and
+            where its scripts hide it. Nothing else.
 Fallout:    None for any suite: no hash, replay, picture or tick moves. Engine suites that moved: `test_input` (the pure rule), `test_gpupass` (the real backend, see above).
 Migrator:   none
 Switch:     There is none short of not asking for Hidden: the flag is set only while the mode is not Normal, and clearing it again would bring back a pointer ImGui resets every frame.
-Verified:   Cloud (GCC 13.3, Release, WERROR, lavapipe under Xvfb): `test_input` 196 checks and `test_gpupass` 492 (with `SUPERSONIC_REQUIRE_DEVICE=1`) pass; both new cases did not compile before. Not run: Windows (the OS
-            pointer, which is what a person sees), MSVC, a laptop, a focused window (Xvfb gives the hidden window none), both games' suites.
+Verified:   Cloud (GCC 13.3, Release, WERROR, lavapipe under Xvfb): `test_input` 196 checks and `test_gpupass` 492 (with `SUPERSONIC_REQUIRE_DEVICE=1`) pass; both new cases did not compile before. A hidden window has no focus
+            under Xvfb, so `test_gpupass` shows the shape at GLFW's stored value only; a WINDOWED packaged game under Xvfb is focused, and a run of one with this commit's claim and without it (598 against 0 changes behind the
+            engine's back) is in the `2b426de` entry's Verified, where `--cursor-mode` first existed. Not run: Windows (the OS pointer, which is what a person sees), MSVC, a laptop, both games' suites.
 ### The engine asks the window what cursor mode it holds, and counts, says and corrects it when something else changed it: a diagnostic for the ImGui cursor finding    S9: 5fb8ad0    28 November 2026
 Level:      Behaviour (a log line, and a pointer that something else changed is put back; by the source reading below this makes a Hidden pointer flicker on THIS commit and no other).
 Changed:    S9 step 7, commit one of two. The engine applied the cursor mode once, remembered what it applied and never looked again (`InputPolling::ApplyCursorMode`: `glfwSetInputMode` is not free). By a reading of the
@@ -150,10 +183,10 @@ Changed:    S9 step 7, commit one of two. The engine applied the cursor mode onc
             of the DISABLED early return). `ApplyCursorMode` now reads what the window holds each iteration (GLFW's stored value: no call into the OS) and, when it is not what the engine last applied, counts the occurrence,
             logs one WARN (`The cursor mode was changed behind the engine's back: applied free, found hidden. ...`, once per run), and applies the mode again; `SupersonicApp::Run` logs the total as a WARN when the run
             ends and it is not zero. `InputPolling::CursorModeOverrides()` is the count. Applying again each time is what makes the count a measurement and not a guess; it is also why a Hidden pointer would flicker on
-            this commit (hidden from `ApplyCursorMode` until `NewImGuiFrame` undoes it) and why the next commit, which stops ImGui writing the mode, is a separate one: the two laptops run this one and the next on the same
-            scene and compare the counts (`docs/planning/2026-11-28-s9-local-handoff.md`).
-Affects:    Penumbra (clone d4725ea, engine pin 1a05128): `game/PenumbraLayer.cpp:1385` calls `WindowControl::SetCursorVisible` every frame, which requests Hidden while its scripts hide the pointer (and not while paused,
-            over the bars or with the editor open): the one place either game would see the line, and the count. Penumbra's own note says its hidden pointer was checked by hand
+            this commit (hidden from `ApplyCursorMode` until `NewImGuiFrame` undoes it) and why the next commit, which stops ImGui writing the mode, is a separate one: the laptops compare the count with that claim removed (this commit's behaviour) and in force, on the same
+            scene (`docs/planning/2026-11-28-s9-local-handoff.md`, which gives the one-line change, because the flag that asks for Hidden arrived a commit later).
+Affects:    Penumbra (clone d4725ea, engine pin 1a05128): `game/PenumbraLayer.cpp:1385` calls `WindowControl::SetCursorVisible(!m_splash && (...))` every frame, which requests Hidden during the intro splash and then while its scripts hide the pointer (and not while
+            paused, over the bars or with the editor open): the one place either game would see the line, and the count. Penumbra's own note says its hidden pointer was checked by hand
             (`docs/planning/2026-09-27-penumbra-port.md:714-723`), which disagrees with the source reading; this commit counts instead of deciding. Magic Portals (clone a010145, pin 1fc77be) never asks for a
             cursor mode (searched `game/` and `tests/` of both for `CursorMode`, `SetCursorMode`, `SuppressCursorCapture`, `EffectiveCursorMode`, `NoMouseCursorChange`, `MouseDrawCursor`: Penumbra's `SetCursorVisible`
             only) and is unaffected: nothing writes its cursor mode, so the count stays 0 and nothing is logged.
@@ -164,8 +197,10 @@ Fallout:    None for any suite: no hash, replay, picture or tick moves; a window
 Migrator:   none
 Switch:     none (the count is free when it is 0; and the correction is what makes it a measurement).
 Verified:   Cloud (GCC 13.3, Release, WERROR, lavapipe under Xvfb): `test_gpupass` 485 checks pass with `SUPERSONIC_REQUIRE_DEVICE=1`; the new case did not compile before (`InputPolling::CursorModeOverrides` did not exist).
-            Xvfb gives the hidden window no focus, so the engine's own request is Normal there and no run on this box asks for Hidden: whether ImGui really undoes a Hidden pointer on the owner's machines, and the count
-            on each, is `docs/planning/2026-11-28-s9-local-handoff.md` (step F0). Not run: a focused window, MSVC, a laptop.
+            A hidden window has no focus under Xvfb, so the engine's own request is Normal there and `test_gpupass` (which runs on one) never asks for Hidden through the app; and `--cursor-mode`, which can, did not exist
+            until the `2b426de` commit, so this commit has no run of its own. The count it makes was measured later, on the head with the next commit's claim removed (which is this commit's behaviour): a windowed
+            packaged game under Xvfb IS focused, and found the mode changed behind its back 598 times in 600 frames (the `2b426de` entry). Whether the same holds on the owner's machines is
+            `docs/planning/2026-11-28-s9-local-handoff.md` (step F0). Not run: Windows, MSVC, a laptop.
 ### The present mode and the frame limit, part two (the wiring): `--present`, `--max-fps`, a request that rebuilds the swapchain once, and a limiter at the end of the frame    S9: bdff8af    28 November 2026
 Level:      Behaviour (opt-in: a game or a flag that asks for nothing gets what it always got; a --frames run that had a limit prints one more line), Compile (none beyond part one).
 Changed:    `SupersonicApp` now acts on part one. THE START: the swapchain is built with the command line's `--present` (else `GameManifest::presentPreference`, else Auto), so a game that starts Vsync pays no
@@ -173,7 +208,7 @@ Changed:    `SupersonicApp` now acts on part one. THE START: the swapchain is bu
             window's own requests and before events are polled, the app takes the second latch and hands it on: a changed preference is a rebuild by the path a resize takes at the top of the next `DrawFrame` (the
             device waits idle, and the frame it happens in is NOT drawn), and a request equal to what is in force costs nothing, so a settings row may call `SetPresentPreference` every frame; the mode built, and
             every mode the surface offers, are read back through `WindowControl::PresentModeInForce()` and `PresentModesOffered()` and reported again whenever the swapchain is rebuilt, and DynamicResolution is told
-            whether the display now paces the loop. `--present a,b` (needs `--frames` of 6 or more) makes ONE switch from a to b through that same call, at the first frame at or after a third of the run on
+            whether the display now paces the loop. `--present a,b` (needs `--frames` of 6 or more, and not `--screenshot-every 1`: see the review-pass entry above) makes ONE switch from a to b through that same call, at the first frame at or after a third of the run on
             which no capture is owed and that is not the half-way frame (where the deferred-destruction self-check runs), so a `--screenshot-every` run still writes every file it owes. THE LIMITER: after
             `DrawFrame`, at the END of the iteration and never inside a tick, a limited run sleeps with the platform's precise sleep to a calibrated guard before the frame's deadline and spins the rest, on the same
             clock the deadlines are on, so a frame can end a clock read late and never early; the time it slept is taken off the delta DynamicResolution is fed (`FrameLimiter::WorkSeconds`; with no limit that is the delta
@@ -203,7 +238,7 @@ Verified:   Cloud (GCC 13.3, Release, WERROR, lavapipe under Xvfb, JOBS=2): the 
             All 78 ctest entries pass (`SUPERSONIC_REQUIRE_DEVICE=1`). Not run: MSVC, a real swapchain, both laptops' modes and tearing, both games' suites. The commands, with the
             result expected before each, are in `docs/planning/2026-11-28-s9-local-handoff.md`.
 ### The present mode and the frame limit, part one (the API underneath): a present preference on the swapchain, a second latch on `WindowControl`, two manifest fields, two flags, `FrameLimiter` and `PreciseSleep`    S9: 421711e, cbac137    28 November 2026
-Level:      Compile (additive: new members and files, one new defaulted constructor argument, two appended fields), Behaviour (one added log line; two lines unchanged). Nothing a game draws, ticks, hashes or
+Level:      Compile (additive: new members and files, one new defaulted constructor argument, new fields on `GameManifest` (appended) and `LaunchOptions` (inserted before `recordPath`)), Behaviour (one added log line; two lines unchanged). Nothing a game draws, ticks, hashes or
             records moves, and nothing is applied yet: the commit after this one (the wiring in `SupersonicApp`) is what makes the flags and the requests act, and has its own entry.
 Changed:    S9, the present mode and the frame limit, as an API and no more. `core/PresentChoice.hpp`: `PresentMode`, `PresentPreference` (Auto, Vsync, Adaptive, Uncapped), the pure choice from what a surface offers, and
             `PresentSwitch`, the state that makes a request equal to what is in force cost nothing. `VulkanSwapchain` takes a trailing constructor argument `PresentPreference = Auto` (a call that omits it builds what
@@ -211,7 +246,8 @@ Changed:    S9, the present mode and the frame limit, as an API and no more. `co
             rebuilds when `IsResized() || PreferenceOwed()`, by the path a resize takes. `WindowControl` gains a SECOND latch, all non-virtual: `SetPresentPreference`, `SetFrameRateLimit` (false, an error in the
             log and nothing latched for 1 to 14 and above 1000), `RequestedPresentPreference`, `FrameRateLimit`, `PresentModeInForce`, `PresentModesOffered`, `PendingPresent`/`TakePresentRequests`, and the
             app's `ReportPresent` and `InitPresent`; none of it is in `Requests::Any()`. `GameManifest` gains `presentPreference` and `frameRateLimit` (set by a game's main, not in `game.manifest`'s text), and
-            `LaunchOptions` gains `--present <p>[,<q>]` and `--max-fps <n>` with their fields, appended at the end. New: `core/FramePacer.hpp` (the limiter's arithmetic), `core/FrameLimiter.hpp`
+            `LaunchOptions` gains `--present <p>[,<q>]` and `--max-fps <n>` with their fields, inserted after `debugDrawContacts` and before `recordPath` (the later commit adds `--cursor-mode` beside them; the result fields `ok`, `error`
+            and `warnings` stay last). New: `core/FramePacer.hpp` (the limiter's arithmetic), `core/FrameLimiter.hpp`
             (the wait, with the clock, the sleep and the calibration injectable) and `platform/PreciseSleep.hpp` (a Windows high-resolution waitable timer, `sleep_for` elsewhere). THE LOG: the swapchain
             now writes `Present modes offered: Immediate, Mailbox, Fifo, FifoRelaxed. Asked auto, using Mailbox.` (every mode the surface lists, the preference, the mode and whether it was a fallback), and then
             the line it has always written, word for word for Auto (`Present Mode: Mailbox (Triple Buffering)` or `Present Mode: FIFO (V-Sync Fallback)`); any other preference writes `Present Mode: <name> (asked <pref>)`.
@@ -222,7 +258,7 @@ Affects:    Penumbra (clone d4725ea, engine pin 1a05128) and Magic Portals (clon
             `tests/test_mp_desktop.cpp:88`, `FakeWindow`) and override exactly the four pure virtuals: every new member is non-virtual, so both still compile. Both forward the arguments they do not know to
             `LaunchOptions::Parse` (Penumbra `game/main.cpp:677`, Magic Portals `game/main.cpp:820`), so `--present` and `--max-fps` become accepted flags in both; neither defines a flag of those names
             (Penumbra's own developer flag is `--cursor`, `game/main.cpp:481`, which is why a later flag of this card is `--cursor-mode`). Neither aggregate-initialises `GameManifest` or `LaunchOptions` (searched
-            `GameManifest{`, `LaunchOptions{`: 0 files), so the appended fields cost them nothing. THE LOG LINES: both games' notes tell a person to read the `Present Mode:` line out of a player's log (Magic Portals
+            `GameManifest{`, `LaunchOptions{`: 0 files), so the new fields cost them nothing: `GameManifest`'s two are appended last, and `LaunchOptions`' are inserted mid-struct, which only an aggregate initialiser by position would notice. THE LOG LINES: both games' notes tell a person to read the `Present Mode:` line out of a player's log (Magic Portals
             `docs/android.md:440` and its remaster record, Penumbra `docs/planning/2026-09-27-penumbra-port.md:1018`); that line is still written, unchanged for Auto, after the new one. Neither game's tools parse it
             (searched `tools/` of both for `Present Mode`: 0 files).
 To do:      Nothing. To offer a "VSync" or "Frame limit" row a game calls `WindowControl::SetPresentPreference` and `SetFrameRateLimit` (found through `registry.ctx().find<WindowControl*>()`, as Magic Portals

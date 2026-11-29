@@ -1,4 +1,5 @@
 #include "core/GameRuntime.hpp"
+#include "core/FramePacer.hpp"
 #include "core/Log.hpp"
 
 #include "core/Json.hpp"
@@ -153,6 +154,26 @@ StartWindow ResolveStartWindow(const GameManifest& manifest, const LaunchOptions
         start.fitFraction = manifest.fitWindowToMonitor;
     }
     return start;
+}
+
+StartLimit ResolveStartLimit(const GameManifest& manifest, const LaunchOptions& options) {
+    StartLimit start;
+    if (options.maxFpsGiven) {
+        start.hz = options.maxFps;
+    } else if (manifest.frameRateLimit != 0) {
+        if (!FramePacer::IsValidLimit(manifest.frameRateLimit)) {
+            start.note = StartLimit::Note::ManifestOutOfRange;
+        } else if (!GameLimitIsHonoured(options)) {
+            start.note = StartLimit::Note::IgnoredUnderFixedStep;
+        } else {
+            start.hz = manifest.frameRateLimit;
+        }
+    }
+    return start;
+}
+
+bool GameLimitIsHonoured(const LaunchOptions& options) {
+    return options.fixedDelta <= 0.0f;
 }
 
 GameManifest Load() {

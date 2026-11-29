@@ -73,8 +73,9 @@ public:
         return std::max(0.0, next - now);
     }
 
-    // What the app really slept at the end of the iteration (0 when it did not), and the time it ended at. The sleep is what the
-    // next iteration's raw delta contains and WorkSeconds takes off it; the end time is for the wall-time log line.
+    // What the limiter really spent at the end of the iteration (0 when nothing): its wait and, on the first limited frame, its
+    // calibration. That is what the next iteration's raw delta contains and WorkSeconds takes off it; the end time is for the
+    // wall-time log line.
     void NoteSlept(double seconds, double endTime = 0.0) {
         m_lastSleep = seconds > 0.0 ? seconds : 0.0;
         if (m_started && m_limit != 0) m_lastEnd = endTime;

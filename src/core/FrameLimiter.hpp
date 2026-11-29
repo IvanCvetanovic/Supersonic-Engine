@@ -48,11 +48,13 @@ public:
 
     // Waits out what remains of this iteration's interval and notes how long it waited. Called once at the end of every
     // iteration, after the frame's work, whether or not a limit is set (it then notes a sleep of nothing). Returns the seconds
-    // spent waiting (0 when none, with no limit, with no clock, or when the frame ran late).
+    // spent waiting (0 when none, with no limit, with no clock, or when the frame ran late); the calibration, on the first limited
+    // call, is not part of the return but is part of what WorkSeconds takes off.
     double EndOfFrame();
 
-    // The raw delta of the iteration that just ended, less the sleep the limiter spent at its end: what DynamicResolution is to be
-    // fed. The simulation is not fed this: it gets the full real time.
+    // The raw delta of the iteration that just ended, less the time the limiter spent at its end (its wait, and on the first limited
+    // frame its calibration): what DynamicResolution is to be fed. The simulation is not fed this: it gets the full real time. Kept
+    // across a change of limit, since the delta it is given was measured before the change.
     double WorkSeconds(double rawDelta) const { return m_pacer.WorkSeconds(rawDelta); }
 
     // Whether the wait is a spin because sleeping cannot be trusted at this interval, and the guard it was decided from.

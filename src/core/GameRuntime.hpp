@@ -272,6 +272,30 @@ struct StartWindow {
 // window really has) asks this, and gets the same answer under every flag.
 StartWindow ResolveStartWindow(const GameManifest& manifest, const LaunchOptions& options);
 
+// How the frame limit starts (S9), decided before the first frame, with the one thing the app is to say about it. The rules, which a
+// capture sweep and every replay depend on and which SupersonicApp, that no suite can construct, used to hold inline:
+//   - a command line's --max-fps is the start, 0 included (an explicit 0 turns a game's own limit off for the run), and it holds
+//     under --fixed-step too, since whoever started the run asked for it;
+//   - else the manifest's value, if it is in range;
+//   - a manifest value outside kMinFrameLimit..kMaxFrameLimit is NO limit and a warning (a typo must never slow a game down);
+//   - and under --fixed-step a limit the GAME asks for is ignored with one line, so a capture or a replay does not slow to
+//     real time: only the command line limits there.
+struct StartLimit {
+    enum class Note {
+        None,
+        ManifestOutOfRange,     // the manifest named a value outside the range: no limit, and a warning
+        IgnoredUnderFixedStep,  // the manifest named a limit and the run is --fixed-step: no limit, and one line
+    };
+    uint32_t hz{0};
+    Note note{Note::None};
+};
+StartLimit ResolveStartLimit(const GameManifest& manifest, const LaunchOptions& options);
+
+// Whether a limit the game asks for WHILE the run is live (WindowControl::SetFrameRateLimit) takes hold: always, over both starts
+// (a settings row has to work, and --max-fps is a start and not a pin), except under --fixed-step, where it is ignored for the
+// reason above.
+bool GameLimitIsHonoured(const LaunchOptions& options);
+
 // The Vulkan 1.x minor version SupersonicApp hands the device selection:
 // GameManifest::minimumVulkanMinor, at most 2 (nothing in the engine asks for 1.3).
 uint32_t ResolveVulkanMinor(const GameManifest& manifest);

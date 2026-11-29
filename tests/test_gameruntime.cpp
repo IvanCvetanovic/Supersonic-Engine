@@ -3628,7 +3628,7 @@ static void testAPresentRequestRebuildsOnlyWhenThePreferenceChanges() {
     // it rebuilds in, and both live games call WindowControl setters every frame in places, so a game re-asking each frame would
     // see a frozen picture. PresentSwitch is the state that makes a request equal to what is in force cost nothing; the frame
     // loop below is what the renderer does with it: build when something is owed, and say so.
-    const auto frames = [](PresentSwitch& state, PresentPreference ask, int count) {
+    const auto frames = [](auto& state, PresentPreference ask, int count) {
         int builds = 0;
         for (int frame = 0; frame < count; ++frame) {
             state.Request(ask);
@@ -3672,10 +3672,24 @@ static void testAPresentRequestRebuildsOnlyWhenThePreferenceChanges() {
     lavapipe.Request(PresentPreference::Vsync);
     CHECK_MSG(lavapipe.Owed(), "Auto to Vsync is owed even when both are FIFO");
 
-    // The control for the frame loop above: a setter that rebuilt on every call is what it would report as 600.
-    int everyCall = 0;
-    for (int frame = 0; frame < 600; ++frame) ++everyCall;
-    CHECK_MSG(frames(inForce, PresentPreference::Vsync, 600) < everyCall, "the loop can tell a rebuild per call from a rebuild per change");
+    // The control for the frame loop above, which has to be able to fail: the SAME loop run against the fault the case holds out,
+    // a setter that owes a build on every call whether or not anything changed. It must count one build per call where
+    // PresentSwitch, asked the same thing, counts none - a loop that could not tell the two apart would pass a setter that
+    // rebuilt every frame.
+    struct RebuildsOnEveryCall {
+        PresentPreference wanted;
+        bool owed{false};
+        void Request(PresentPreference ask) {
+            wanted = ask;
+            owed = true;
+        }
+        bool Owed() const { return owed; }
+        void Built() { owed = false; }
+    };
+    RebuildsOnEveryCall everyCall{PresentPreference::Vsync};
+    PresentSwitch perChange(PresentPreference::Vsync);
+    CHECK_EQ(frames(everyCall, PresentPreference::Vsync, 600), 600);
+    CHECK_EQ(frames(perChange, PresentPreference::Vsync, 600), 0);
 }
 
 static bool nearlyD(double a, double b, double epsilon = 1e-9) { return std::fabs(a - b) <= epsilon; }
@@ -3872,6 +3886,7 @@ struct LimiterWorld {
     double now{500.0};
     double overshoot{0.0006};
     double calibration{0.0006};
+    double calibrationCost{0.0};   // how long the calibration itself takes (eight 1 ms sleeps: 10 ms and more on a real machine)
     int sleeps{0};
     int calibrations{0};
     int clockReads{0};
@@ -3891,6 +3906,7 @@ struct LimiterWorld {
         };
         hooks.calibrate = [this] {
             ++calibrations;
+            now += calibrationCost;
             return std::vector<double>(8, calibration);
         };
         hooks.yield = [this] { now += 0.00001; };
@@ -3979,6 +3995,51 @@ static void testTheLimiterNeverUndershootsAndSpinsWhenSleepingCannotBeTrusted() 
     work.now += 0.002;
     const double slept = measured.EndOfFrame();
     CHECK_MSG(slept > 0.025 && nearlyD(measured.WorkSeconds(0.002 + slept), 0.002, 1e-6), "what it slept comes off the next delta");
+
+    // A game that changes its limit does it at the top of the NEXT iteration (the app takes the request before it feeds the
+    // controller), so the sleep that ended the last iteration is still inside the delta that iteration is about to hand over. A
+    // new limit starts a new schedule and a new count; it does not forget what the last iteration slept, or the frame on which
+    // a settings row changes the cap would be read by the controller as a slow one. To another limit, to none, and for the
+    // first limit of a run (which slept nothing, so there is nothing to take off).
+    for (const uint32_t next : {60u, 15u, 0u}) {
+        LimiterWorld change;
+        FrameLimiter changing(change.Hooks());
+        changing.SetLimit(30);
+        change.now += 0.002;
+        changing.EndOfFrame();
+        change.now += 0.002;
+        const double sleptBeforeTheChange = changing.EndOfFrame();
+        CHECK_MSG(sleptBeforeTheChange > 0.025, "the 30 Hz frame slept most of its interval");
+        changing.SetLimit(next);
+        CHECK_MSG(nearlyD(changing.WorkSeconds(0.002 + sleptBeforeTheChange), 0.002, 1e-6),
+                  "a change of limit to " + std::to_string(next) + " Hz keeps the sleep the last iteration ended with off the delta");
+    }
+    {
+        LimiterWorld fresh;
+        FrameLimiter first(fresh.Hooks());
+        first.SetLimit(30);
+        CHECK_MSG(nearlyD(first.WorkSeconds(0.020), 0.020), "a limit set before any frame has slept nothing to take off");
+    }
+
+    // The calibration is the limiter's time too, not the frame's work: eight 1 ms sleeps cost 10 ms on a machine that sleeps well
+    // and 125 ms on the stock Windows tick, once, inside the first limited EndOfFrame. The iteration after it measures that time in
+    // its delta, so it comes off what the controller is fed, or one frame in the controller's window reads as a hitch.
+    LimiterWorld calibrating;
+    calibrating.calibrationCost = 0.120;
+    FrameLimiter firstFrame(calibrating.Hooks());
+    firstFrame.SetLimit(30);
+    calibrating.now += 0.003;
+    const double beforeTheFirstWait = calibrating.now;
+    firstFrame.EndOfFrame();
+    calibrating.now += 0.004;   // the next iteration's work
+    const double rawAtTheNextTop = calibrating.now - beforeTheFirstWait;
+    CHECK_MSG(rawAtTheNextTop > 0.120, "the made-up delta contains the calibration");
+    CHECK_MSG(nearlyD(firstFrame.WorkSeconds(rawAtTheNextTop), 0.004, 1e-4),
+              "the first limited frame's calibration is not work: " + std::to_string(firstFrame.WorkSeconds(rawAtTheNextTop)) + " s fed on");
+    // And only that frame's: the next wait is an ordinary one.
+    const double secondWait = firstFrame.EndOfFrame();
+    calibrating.now += 0.002;
+    CHECK_MSG(nearlyD(firstFrame.WorkSeconds(0.002 + secondWait), 0.002, 1e-4), "the calibration is charged once");
 }
 
 static void testTheRealSleepNeverReturnsEarlyAndTheRealLimiterHoldsItsRate() {
@@ -4004,17 +4065,17 @@ static void testTheRealSleepNeverReturnsEarlyAndTheRealLimiterHoldsItsRate() {
         return std::chrono::duration<double>(Clock::now().time_since_epoch()).count();
     });
     limiter.SetLimit(100);
-    const double begin = std::chrono::duration<double>(Clock::now().time_since_epoch()).count();
-    double firstCall = 0.0;
-    for (int frame = 0; frame < 40; ++frame) {
-        if (frame == 0) firstCall = std::chrono::duration<double>(Clock::now().time_since_epoch()).count();
-        limiter.EndOfFrame();
-    }
-    const double end = std::chrono::duration<double>(Clock::now().time_since_epoch()).count();
-    CHECK_MSG(end - firstCall >= 39 * 0.010 - 2e-4, "40 frames at 100 Hz took at least 39 intervals: " + std::to_string(end - firstCall) + " s");
-    // (begin is only the calibration's start: the first call's wait is none)
-    CHECK_MSG(end > begin, "time moved");
-    std::printf("recorded, not asserted: 40 frames at 100 Hz took %.3f s on this machine; %s\n", end - firstCall, limiter.Summary().c_str());
+    const auto realNow = [] { return std::chrono::duration<double>(Clock::now().time_since_epoch()).count(); };
+    // The FIRST call runs the calibration (eight sleeps of 1 ms: at least 8 ms) and only then reads the clock the schedule starts
+    // on, and waits for nothing. Timing from before it would put the calibration inside the span, and the span would pass a
+    // limiter that held one interval too few. So the first call is a warm-up, and the span is timed from the moment it returns:
+    // from there, 40 more calls are 40 intervals.
+    limiter.EndOfFrame();
+    const double firstCall = realNow();
+    for (int frame = 0; frame < 40; ++frame) limiter.EndOfFrame();
+    const double end = realNow();
+    CHECK_MSG(end - firstCall >= 40 * 0.010 - 2e-4, "40 frames at 100 Hz after the first took at least 40 intervals: " + std::to_string(end - firstCall) + " s");
+    std::printf("recorded, not asserted: 40 frames at 100 Hz after the first took %.3f s on this machine; %s\n", end - firstCall, limiter.Summary().c_str());
 }
 
 static void testHidingAConfinedPointerLeavesItAlone() {
@@ -4046,6 +4107,73 @@ static void testThePresentAndLimitFieldsAreTodaysByDefaultAndNeverInTheManifestT
     CHECK_MSG(GameRuntime::Serialize(asking) == GameRuntime::Serialize(quiet), "the manifest's text carries neither");
     const GameManifest parsed = GameRuntime::Parse(GameRuntime::Serialize(asking));
     CHECK_MSG(parsed.presentPreference == PresentPreference::Auto && parsed.frameRateLimit == 0, "and a parsed manifest has neither");
+}
+
+static void testTheFrameLimitStartsAsTheRulesSayAndAGameCannotSlowACapture() {
+    // The rules SupersonicApp starts the limiter by, decided in one pure place (GameRuntime::ResolveStartLimit, and
+    // GameLimitIsHonoured for a request made while the run is live) because the app cannot be constructed here and the rule that
+    // protects every capture sweep and replay had been checked by nothing: under --fixed-step a game's own limit must never slow
+    // the run to real time.
+    using Note = GameRuntime::StartLimit::Note;
+    GameManifest plain;
+    plain.isGame = true;
+    GameManifest sixty = plain;
+    sixty.frameRateLimit = 60;
+    LaunchOptions none;
+    LaunchOptions fixedStep;
+    fixedStep.fixedDelta = 1.0f / 60.0f;
+    const auto flag = [](uint32_t hz, bool fixed) {
+        LaunchOptions options;
+        options.maxFpsGiven = true;
+        options.maxFps = hz;
+        if (fixed) options.fixedDelta = 1.0f / 60.0f;
+        return options;
+    };
+
+    // Nobody asks: no limit, which is what the loop has always been.
+    CHECK_MSG(GameRuntime::ResolveStartLimit(plain, none).hz == 0 && GameRuntime::ResolveStartLimit(plain, none).note == Note::None,
+              "no manifest value and no flag is no limit");
+    // The manifest's value starts the run, with no note.
+    CHECK_MSG(GameRuntime::ResolveStartLimit(sixty, none).hz == 60 && GameRuntime::ResolveStartLimit(sixty, none).note == Note::None,
+              "a game's own limit starts the run");
+    // The command line beats the manifest at the start, and an explicit 0 turns the game's limit off.
+    CHECK_EQ(GameRuntime::ResolveStartLimit(sixty, flag(120, false)).hz, 120u);
+    CHECK_MSG(GameRuntime::ResolveStartLimit(sixty, flag(0, false)).hz == 0 && GameRuntime::ResolveStartLimit(sixty, flag(0, false)).note == Note::None,
+              "--max-fps 0 turns a game's limit off");
+    CHECK_EQ(GameRuntime::ResolveStartLimit(plain, flag(30, false)).hz, 30u);
+
+    // UNDER --fixed-step a game's own limit is ignored, and the run is told so; the command line's still holds.
+    const GameRuntime::StartLimit ignored = GameRuntime::ResolveStartLimit(sixty, fixedStep);
+    CHECK_MSG(ignored.hz == 0 && ignored.note == Note::IgnoredUnderFixedStep, "a game's limit does not slow a --fixed-step run");
+    CHECK_MSG(GameRuntime::ResolveStartLimit(sixty, flag(30, true)).hz == 30 && GameRuntime::ResolveStartLimit(sixty, flag(30, true)).note == Note::None,
+              "but --max-fps does, since whoever started the run asked for it");
+    CHECK_MSG(GameRuntime::ResolveStartLimit(sixty, flag(0, true)).hz == 0, "and --max-fps 0 under --fixed-step is none");
+    CHECK_MSG(GameRuntime::ResolveStartLimit(plain, fixedStep).hz == 0 && GameRuntime::ResolveStartLimit(plain, fixedStep).note == Note::None,
+              "a manifest with no limit under --fixed-step has nothing to ignore, and says nothing");
+
+    // A value outside 15..1000 is no limit and a warning (a typo must never slow a game), with or without --fixed-step; the
+    // bounds themselves are limits.
+    for (const uint32_t bad : {1u, 14u, 1001u, 100000u}) {
+        GameManifest typo = plain;
+        typo.frameRateLimit = bad;
+        CHECK_MSG(GameRuntime::ResolveStartLimit(typo, none).hz == 0 && GameRuntime::ResolveStartLimit(typo, none).note == Note::ManifestOutOfRange,
+                  "a manifest limit of " + std::to_string(bad) + " is no limit and a warning");
+        CHECK_MSG(GameRuntime::ResolveStartLimit(typo, fixedStep).hz == 0 &&
+                      GameRuntime::ResolveStartLimit(typo, fixedStep).note == Note::ManifestOutOfRange,
+                  "and the same under --fixed-step");
+        CHECK_MSG(GameRuntime::ResolveStartLimit(typo, flag(60, false)).hz == 60, "and --max-fps still starts the run");
+    }
+    for (const uint32_t edge : {15u, 1000u}) {
+        GameManifest bound = plain;
+        bound.frameRateLimit = edge;
+        CHECK_EQ(GameRuntime::ResolveStartLimit(bound, none).hz, edge);
+    }
+
+    // A request a game makes while the run is live: honoured whatever the command line started, refused under --fixed-step.
+    CHECK_MSG(GameRuntime::GameLimitIsHonoured(none), "a settings row's limit takes hold");
+    CHECK_MSG(GameRuntime::GameLimitIsHonoured(flag(30, false)), "and beats the command line's start: --max-fps is a start, not a pin");
+    CHECK_MSG(!GameRuntime::GameLimitIsHonoured(fixedStep), "but not under --fixed-step, where a capture must not slow to real time");
+    CHECK_MSG(!GameRuntime::GameLimitIsHonoured(flag(30, true)), "whatever --max-fps said: a game asking later is a game, and ignored there");
 }
 
 static void testALimitedLoopIsNotMistakenForASlowOneByTheResolutionController() {
@@ -4208,6 +4336,7 @@ static void runTests() {
     testTheLimiterNeverUndershootsAndSpinsWhenSleepingCannotBeTrusted();
     testTheRealSleepNeverReturnsEarlyAndTheRealLimiterHoldsItsRate();
     testALimitedLoopIsNotMistakenForASlowOneByTheResolutionController();
+    testTheFrameLimitStartsAsTheRulesSayAndAGameCannotSlowACapture();
     testHidingAConfinedPointerLeavesItAlone();
     testTheModesAMenuListsAreTheTrueColourOnesOnceEach();
     testAWindowGoesFullscreenOnTheMonitorHoldingMostOfIt();

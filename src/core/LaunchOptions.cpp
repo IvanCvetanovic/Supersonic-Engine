@@ -5,6 +5,7 @@
 #include "core/Input.hpp"
 #include "core/LaunchOptions.hpp"
 
+#include <algorithm>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
@@ -33,6 +34,23 @@ std::string LaunchOptions::UiScreenshotPathForFrame(long long renderedFrames) co
 bool LaunchOptions::ReadsBackSwapchain(long long frame) const {
     if (screenshotUiPath.empty() || frame <= 0) return false;
     return CapturesUiFrame(frame) || (maxFrames > 0 && frame == maxFrames);
+}
+
+bool LaunchOptions::CanSwitchPresentAt(long long frame) const {
+    return presentSwitchGiven && maxFrames > 0 && frame >= maxFrames / 3 && frame < maxFrames && frame != maxFrames / 2 &&
+           !CapturesFrame(frame) && !CapturesUiFrame(frame);
+}
+
+long long LaunchOptions::PresentSwitchFrame() const {
+    if (!presentSwitchGiven || maxFrames <= 0) return 0;
+    // Bounded: a capture cadence of 2 or more leaves one frame in any two free of it, and the half-way frame removes one more, so
+    // the first free frame is within a few of a third of the run if there is one at all. A cadence of 1 leaves none, and would
+    // otherwise be a scan of the whole run - for a run of a billion frames, a parse that takes as many steps.
+    const long long last = std::min(maxFrames - 1, maxFrames / 3 + 8);
+    for (long long frame = maxFrames / 3; frame <= last; ++frame) {
+        if (CanSwitchPresentAt(frame)) return frame;
+    }
+    return 0;
 }
 
 long long LaunchOptions::CapturesOwed() const {
@@ -114,7 +132,8 @@ const char* LaunchOptions::Usage() {
            "                  contacts, or all (a --frames run also prints a [DebugDraw] block)\n"
            "  --present <p>[,<q>]  start with a present mode: auto (the default: Mailbox where the\n"
            "                  surface offers it, else FIFO), vsync, adaptive or uncapped; with a\n"
-           "                  second word, switch to it once mid-run (needs --frames of 6 or more)\n"
+           "                  second word, switch to it once mid-run (needs --frames of 6 or more\n"
+           "                  and a frame that owes no capture: not --screenshot-every 1)\n"
            "  --max-fps <n>   limit the frame rate to n, 15 to 1000 (0 = none); it is the one\n"
            "                  limit that holds under --fixed-step\n"
            "  --cursor-mode <m>  start by asking for the pointer to be normal, hidden, locked or\n"
@@ -393,6 +412,15 @@ LaunchOptions LaunchOptions::Parse(int argc, const char* const* argv) {
     if (options.presentSwitchGiven && options.maxFrames < 6) {
         return fail("--present with two modes (a switch mid-run) needs --frames of at least 6 to switch in, got " +
                     (options.maxFrames == 0 ? std::string("no --frames") : "--frames " + std::to_string(options.maxFrames)));
+    }
+
+    // And a switch needs a frame to be made in: with a capture owed on EVERY frame (--screenshot-every 1) no frame from a third of
+    // the run on is free of one, the switch is never made, and the run would exit 0 having tested nothing - the case the floor
+    // above refuses for a short run. Judged after the loop, since --screenshot and --screenshot-every may come after --present.
+    if (options.presentSwitchGiven && options.PresentSwitchFrame() == 0) {
+        return fail("--present with two modes (a switch mid-run) needs a frame to switch in that owes no capture, and "
+                    "--screenshot-every " + std::to_string(options.screenshotEvery) + " owes one on every frame from a third of "
+                    "the run on: use --screenshot-every 2 or more, or one mode");
     }
 
     // After the loop for the same reason: --screenshot may come after it.

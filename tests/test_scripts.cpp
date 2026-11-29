@@ -44,9 +44,6 @@ void pluginA(SupersonicScriptContext* ctx) {
 
 void pluginB(SupersonicScriptContext*) { ++g_pluginCalls; }
 
-// Asks the engine to change level, the way a trigger volume or a menu button
-// would. The path is a local on purpose: the ABI promises it is copied, not
-// retained, and a script handing over a stack string is the normal case.
 // The cursor a test script asks for, and what it reads back (S9: 14.4's constant).
 int g_cursorAsked = SUPERSONIC_CURSOR_NORMAL;
 int g_cursorRead = -1;
@@ -56,6 +53,9 @@ void cursorAsker(SupersonicScriptContext* ctx) {
     g_cursorRead = input->cursorMode(input->opaque);
 }
 
+// Asks the engine to change level, the way a trigger volume or a menu button
+// would. The path is a local on purpose: the ABI promises it is copied, not
+// retained, and a script handing over a stack string is the normal case.
 void sceneSwitcher(SupersonicScriptContext* ctx) {
     char path[] = "assets/scenes/Level2.scene";
     if (ctx->world && ctx->world->loadScene) {

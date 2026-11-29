@@ -624,6 +624,63 @@ static void testThePresentAndLimitFlagsParseAndRefuseWhatTheyShould() {
               "existing flags parse as before: " + old.error);
 }
 
+static void testAPresentSwitchAlwaysHasAFrameToHappenIn() {
+    // --present a,b makes ONE switch, at the first frame at or after a third of the run that owes no capture and is not the
+    // half-way frame (S9). A run whose every frame owed a capture used to reach the end having switched nothing, and exited 0
+    // with a warning: the very case the 6-frame floor refuses ("a script that asked for one and got none would report a clean
+    // exit having tested nothing"). It is refused at parse time, by the same rule the app switches by.
+    const auto plain = parse({"--present", "auto,vsync", "--frames", "60"});
+    CHECK_MSG(plain.ok && plain.PresentSwitchFrame() == 20, "a third of 60 frames, no capture owed: frame 20 (" + std::to_string(plain.PresentSwitchFrame()) + ")");
+    const auto every5 = parse({"--present", "auto,vsync", "--frames", "60", "--fixed-step", "--screenshot", "x.png", "--screenshot-every", "5"});
+    CHECK_MSG(every5.ok && every5.PresentSwitchFrame() == 21, "frame 20 owes a capture, so the switch moves to 21 (" + std::to_string(every5.PresentSwitchFrame()) + ")");
+    CHECK_MSG(every5.CanSwitchPresentAt(21) && !every5.CanSwitchPresentAt(20) && !every5.CanSwitchPresentAt(30) && !every5.CanSwitchPresentAt(60),
+              "not on a capture, not on the half-way frame (30), not on the last");
+    const auto ui = parse({"--present", "auto,vsync", "--frames", "60", "--fixed-step", "--screenshot-ui", "u.png", "--screenshot-every", "5"});
+    CHECK_MSG(ui.ok && ui.PresentSwitchFrame() == 21, "--screenshot-ui owes the same frames");
+    const auto without = parse({"--frames", "60"});
+    CHECK_MSG(without.PresentSwitchFrame() == 0 && !without.CanSwitchPresentAt(20), "no switch asked, no frame for one");
+
+    // Every frame owing a capture leaves no frame: refused, naming the flag that did it and the one that asked.
+    const auto refuses = [](std::initializer_list<const char*> args) {
+        const auto o = parse(args);
+        CHECK_MSG(!o.ok, "refused: a --present switch beside a capture on every frame");
+        CHECK_MSG(o.error.find("--present") != std::string::npos && o.error.find("--screenshot-every") != std::string::npos,
+                  "names both flags: " + o.error);
+    };
+    refuses({"--present", "auto,vsync", "--frames", "12", "--fixed-step", "--screenshot", "c.png", "--screenshot-every", "1"});
+    refuses({"--present", "auto,vsync", "--frames", "12", "--fixed-step", "--screenshot-ui", "c.png", "--screenshot-every", "1"});
+    refuses({"--screenshot", "c.png", "--screenshot-every", "1", "--fixed-step", "--frames", "600", "--present", "vsync,auto"});
+    // And a run that is merely busy is not: every second frame leaves the others, a --present with one word has no switch to
+    // lose, and a cadence with no capture path is a different refusal already.
+    CHECK_MSG(parse({"--present", "auto,vsync", "--frames", "12", "--fixed-step", "--screenshot", "c.png", "--screenshot-every", "2"}).ok, "every 2nd frame leaves the odd ones");
+    CHECK_MSG(parse({"--present", "vsync", "--frames", "12", "--fixed-step", "--screenshot", "c.png", "--screenshot-every", "1"}).ok, "one word has no switch to lose");
+
+    // The bounded search is the whole search: for every length and cadence a run could have, the frame found is the first the full
+    // scan from a third of the run to the second-to-last would find, and none where the full scan finds none.
+    for (long long frames = 6; frames <= 120; ++frames) {
+        for (long long every = 0; every <= 12; ++every) {
+            for (int paths = 0; paths < 4; ++paths) {   // none, screenshot, screenshot-ui, both
+                LaunchOptions o;
+                o.presentSwitchGiven = true;
+                o.maxFrames = frames;
+                o.screenshotEvery = every;
+                if (paths & 1) o.screenshotPath = "a.png";
+                if (paths & 2) o.screenshotUiPath = "b.png";
+                long long expected = 0;
+                for (long long f = frames / 3; f < frames && expected == 0; ++f) {
+                    if (f != frames / 2 && !o.CapturesFrame(f) && !o.CapturesUiFrame(f)) expected = f;
+                }
+                CHECK_MSG(o.PresentSwitchFrame() == expected, "frames " + std::to_string(frames) + " every " + std::to_string(every) + " paths " +
+                                                                 std::to_string(paths) + ": found " + std::to_string(o.PresentSwitchFrame()) +
+                                                                 ", the full scan " + std::to_string(expected));
+            }
+        }
+    }
+    // A hostile length does not make the parse slow: a billion frames of captures on every frame is refused at once.
+    const auto huge = parse({"--present", "auto,vsync", "--frames", "999999999", "--fixed-step", "--screenshot", "c.png", "--screenshot-every", "1"});
+    CHECK_MSG(!huge.ok, "a billion frames with a capture on each is refused, and did not take a billion steps to say so");
+}
+
 static void testTheCursorModeFlagNamesTheStartingRequest() {
     // --cursor-mode <normal|hidden|locked|confined> (S9): the cursor mode the run STARTS asking for, one INFO line in the app and
     // taking hold only while the window is focused and the host does not hold the pointer. Not --cursor, which Penumbra's own
@@ -917,6 +974,7 @@ static void runTests() {
     testTheTwoPerformanceFlagsAreOffUnlessAsked();
     testTheDebugDrawFlagNamesWhatToDraw();
     testThePresentAndLimitFlagsParseAndRefuseWhatTheyShould();
+    testAPresentSwitchAlwaysHasAFrameToHappenIn();
     testTheCursorModeFlagNamesTheStartingRequest();
 
     testHiddenIsOffUnlessAskedFor();

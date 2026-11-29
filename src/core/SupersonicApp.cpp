@@ -268,23 +268,17 @@ SupersonicApp::SupersonicApp(const LaunchOptions& options, const GameManifest* m
     // limit is ignored under --fixed-step, where a capture or a replay must not slow to real time, and only the command line's
     // --max-fps holds there; any call a game makes later wins over both starts, because a settings row has to work.
     const PresentPreference startPresent = m_options.presentGiven ? m_options.present : m_manifest.presentPreference;
-    uint32_t startLimit = 0;
-    if (m_options.maxFpsGiven) {
-        startLimit = m_options.maxFps;
-    } else if (m_manifest.frameRateLimit != 0) {
-        if (!FramePacer::IsValidLimit(m_manifest.frameRateLimit)) {
-            SUPERSONIC_LOG_WARN("SupersonicApp") << "GameManifest::frameRateLimit " << m_manifest.frameRateLimit << " is outside "
-                                                 << kMinFrameLimit << ".." << kMaxFrameLimit << "; there is no frame limit." << std::endl;
-        } else if (m_options.fixedDelta > 0.0f) {
-            m_notedFixedStepLimit = true;
-            SUPERSONIC_LOG_INFO("SupersonicApp") << "--fixed-step: the game's frame limit of " << m_manifest.frameRateLimit
-                                                 << " Hz is ignored, so the run does not slow to real time (--max-fps still holds here)." << std::endl;
-        } else {
-            startLimit = m_manifest.frameRateLimit;
-        }
+    const GameRuntime::StartLimit startLimit = GameRuntime::ResolveStartLimit(m_manifest, m_options);   // the rules: held by test_gameruntime
+    if (startLimit.note == GameRuntime::StartLimit::Note::ManifestOutOfRange) {
+        SUPERSONIC_LOG_WARN("SupersonicApp") << "GameManifest::frameRateLimit " << m_manifest.frameRateLimit << " is outside "
+                                             << kMinFrameLimit << ".." << kMaxFrameLimit << "; there is no frame limit." << std::endl;
+    } else if (startLimit.note == GameRuntime::StartLimit::Note::IgnoredUnderFixedStep) {
+        m_notedFixedStepLimit = true;
+        SUPERSONIC_LOG_INFO("SupersonicApp") << "--fixed-step: the game's frame limit of " << m_manifest.frameRateLimit
+                                             << " Hz is ignored, so the run does not slow to real time (--max-fps still holds here)." << std::endl;
     }
-    m_limiter.SetLimit(startLimit);
-    m_windowControl->InitPresent(startPresent, startLimit);
+    m_limiter.SetLimit(startLimit.hz);
+    m_windowControl->InitPresent(startPresent, startLimit.hz);
 
     // --cursor-mode: the request the run starts with, through the call a game makes, made HERE, before any layer attaches (the
     // layers are pushed after the app is built), so that it is an INITIAL request: whatever a layer asks for in OnAttach or later,
@@ -1529,8 +1523,8 @@ void SupersonicApp::Run() {
             }
             if (m_options.presentSwitchGiven && !m_presentSwitched) {
                 SUPERSONIC_LOG_WARN("SupersonicApp") << "--present: the switch to " << PresentPreferenceName(m_options.presentSwitchTo)
-                                                     << " was never made: every frame from a third of the run on owed a capture, and a frame "
-                                                        "a rebuild happens in is not drawn." << std::endl;
+                                                     << " was never made: no frame from a third of the run on reached the point that makes it "
+                                                        "(the parser refuses a run with no such frame, so this is a loop that skipped them)." << std::endl;
             }
             break;
         }
@@ -2651,11 +2645,10 @@ void SupersonicApp::applyPresentRequests(long long frame) {
     // `--present a,b`: the one switch, through the call a game makes, at a frame that no capture is owed for - the frame a rebuild
     // happens in is not drawn, so a capture owed for it would write the picture before (or, for --screenshot-ui, fail the run) -
     // that is not the half-way frame the deferred-destruction self-check uses (its waitIdle would hide what the check is for), and
-    // not the last. The first such frame at or after a third of the run; a run whose every frame owes a capture never switches,
-    // and says so at the end of the run.
-    if (m_options.presentSwitchGiven && !m_presentSwitched && m_options.maxFrames > 0 && frame >= m_options.maxFrames / 3 &&
-        frame < m_options.maxFrames && frame != m_options.maxFrames / 2 && !m_options.CapturesFrame(frame) &&
-        !m_options.CapturesUiFrame(frame)) {
+    // not the last (LaunchOptions::CanSwitchPresentAt, which the parser holds a frame to: a run whose every frame owes a capture is
+    // refused there, so a run that asked for a switch cannot have no frame to make it in). The first such frame at or after a third
+    // of the run.
+    if (!m_presentSwitched && m_options.CanSwitchPresentAt(frame)) {
         m_presentSwitched = true;
         SUPERSONIC_LOG_INFO("SupersonicApp") << "--present: switching to " << PresentPreferenceName(m_options.presentSwitchTo)
                                              << " at frame " << frame << " of " << m_options.maxFrames << "." << std::endl;
@@ -2666,7 +2659,7 @@ void SupersonicApp::applyPresentRequests(long long frame) {
     if (!requests.Any()) return;
     if (requests.setPreference) m_renderer->RequestPresentPreference(requests.preference);
     if (requests.setLimit) {
-        if (m_options.fixedDelta > 0.0f) {
+        if (!GameRuntime::GameLimitIsHonoured(m_options)) {
             // A capture or a replay must not slow to real time, and nothing a game asks may make it: only --max-fps, which was
             // asked of this run by whoever started it, limits under --fixed-step. Said once, since a menu may ask every frame.
             if (!m_notedFixedStepLimit) {

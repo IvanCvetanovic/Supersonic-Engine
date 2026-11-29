@@ -30,7 +30,11 @@
  *   - a member is only ever appended to the END of a block, and a new block only
  *     after the last pointer of the context;
  *   - no slot ever changes signature or meaning (a meaning change is a new
- *     major);
+ *     major) - with ONE deliberate exception so far, 14.4 below: a new number
+ *     (SUPERSONIC_CURSOR_CONFINED, 3) that an existing call may answer, taken as
+ *     a minor and not a major. Whether that reading stands is the owner's
+ *     decision and is open (card S9): the alternative is that the engine answers
+ *     NORMAL for it to a plugin built against an older minor;
  *   - every append bumps the minor and extends the pins at the foot of this
  *     file.
  * Every block is therefore a PREFIX of the engine's, which is what lets the

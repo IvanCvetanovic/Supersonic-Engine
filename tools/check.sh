@@ -32,7 +32,8 @@
 #                                 (--debug-draw all on MainScene, a control that its picture differs from the run without
 #                                 the flag, and the 30 Hz zero-tick scene), the present mode (a mid-run switch, S9: exactly one
 #                                 more swapchain rebuild than the run without it, every capture it owes still written, plain and
-#                                 with synchronization validation) and the frame limiter's span, and controls that must fail
+#                                 with synchronization validation), the frame limiter's span and the pointer (--cursor-mode hidden
+#                                 and confined on a windowed packaged game: requested, in force, never written behind the engine's back), and controls that must fail
 #   tools/check.sh fixtures       the fixture scenes (tests/fixtures/) rendered twice each, in the validation tree
 #                                 with the layers PROVEN loaded, against this device's recorded md5s
 #                                 (tools/fixtures.py): no baseline for the device is NOT CHECKED, never a pass
@@ -868,6 +869,73 @@ check_validation() {
         return 1
     fi
     echo "     31 frames at 15 Hz spanned ${lim_span} s (at least 2.000 s)"
+
+    # The pointer's two app-level facts (S9), which no suite can reach because they live in SupersonicApp, which no suite constructs:
+    # `--cursor-mode` makes the request the run starts with (its constructor), and the app tells ImGui to leave the pointer's shape
+    # alone while the engine owns it (ApplyCursorShapeOwnership, once an iteration). Without the second, ImGui's backend writes
+    # GLFW_CURSOR_NORMAL over a Hidden or Confined pointer within the frame it was applied, and InputPolling finds the mode
+    # changed behind its back on EVERY iteration (598 of 600 measured). So the probe runs a PACKAGED game (a copy of the engine
+    # beside a game.manifest, from the repository root: the same way tools/fixtures.py starts one), WINDOWED (a hidden window never
+    # has the pointer), once per mode, and holds the log to: the initial-request line; the mode taking hold; and none of the
+    # "behind the engine's back" lines. Under Xvfb with no window manager a windowed packaged game is focused, so the mode MUST take
+    # hold there; on a desktop that does not focus the window in 60 frames nothing is applied, and the step says that the
+    # ownership leg did not run rather than passing it.
+    local cm_dir cm_mode cm_out cm_applied=0
+    cm_dir=$(mktemp -d "${TMPDIR:-/tmp}/supersonic-cursor.XXXXXX")
+    cp "$tree/SupersonicEngine" "$cm_dir/SupersonicEngine"
+    printf '{"Game": true, "Title": "cursor probe"}\n' > "$cm_dir/game.manifest"
+    echo "-- a packaged game started with --cursor-mode hidden and confined: the request is made, takes hold and is not undone"
+    # The probe's own control: the phrase it holds the run to must still exist in the engine, or a reworded log line would make
+    # the absence check below pass for ever.
+    if ! grep -qF "was changed behind the engine's back" src/core/SupersonicApp.cpp; then
+        fail_msg tools/check.sh "validation: src/core/SupersonicApp.cpp no longer says 'was changed behind the engine's back', which the cursor probe looks for"
+        rm -rf "$cm_dir"; return 1
+    fi
+    for cm_mode in hidden confined; do
+        cm_out=$(${runner[@]+"${runner[@]}"} "$cm_dir/SupersonicEngine" --frames 60 --windowed --window 320x180 \
+            --scene assets/scenes/MainScene.scene --cursor-mode "$cm_mode" 2>&1) \
+            || { echo "$cm_out" | tail -30; fail_msg tools/check.sh "validation: the --cursor-mode $cm_mode run exited non-zero"; rm -rf "$cm_dir"; return 1; }
+        if ! grep -qF "Running as a packaged game" <<< "$cm_out"; then
+            fail_msg tools/check.sh "validation: the --cursor-mode $cm_mode run did not start as a packaged game (the game.manifest beside the copy was not read), so the editor's host would hold the pointer"
+            rm -rf "$cm_dir"; return 1
+        fi
+        if ! grep -qF "[Engine] Clean exit with validation active." <<< "$cm_out"; then
+            echo "$cm_out" | tail -20
+            fail_msg tools/check.sh "validation: the --cursor-mode $cm_mode run did not print the clean-exit line (layers off, or a validation error)"
+            rm -rf "$cm_dir"; return 1
+        fi
+        if ! grep -qF -- "--cursor-mode: the run starts by asking for a $cm_mode pointer" <<< "$cm_out"; then
+            echo "$cm_out" | grep -i "cursor" || echo "(no cursor line)"
+            fail_msg tools/check.sh "validation: --cursor-mode $cm_mode did not log its initial request: the flag is parsed and nothing makes the request"
+            rm -rf "$cm_dir"; return 1
+        fi
+        if grep -qF "behind the engine's back" <<< "$cm_out"; then
+            echo "$cm_out" | grep -F "behind the engine's back"
+            fail_msg tools/check.sh "validation: --cursor-mode $cm_mode: something wrote the cursor mode behind the engine's back (the engine no longer owns the pointer's shape: ImGui's backend undoes it every frame)"
+            rm -rf "$cm_dir"; return 1
+        fi
+        if grep -qF "Cursor $cm_mode (asked for $cm_mode)" <<< "$cm_out"; then
+            cm_applied=$((cm_applied + 1))
+        elif [ ${#runner[@]} -gt 0 ]; then
+            echo "$cm_out" | grep -i "cursor" || echo "(no cursor line)"
+            fail_msg tools/check.sh "validation: --cursor-mode $cm_mode never took hold under Xvfb, where a windowed packaged game is focused: the request was made and not applied"
+            rm -rf "$cm_dir"; return 1
+        fi
+    done
+    # The control for the flag: without it the run asks for nothing and says nothing about a pointer.
+    cm_out=$(${runner[@]+"${runner[@]}"} "$cm_dir/SupersonicEngine" --frames 20 --windowed --window 320x180 \
+        --scene assets/scenes/MainScene.scene 2>&1) \
+        || { echo "$cm_out" | tail -30; fail_msg tools/check.sh "validation: the control run (no --cursor-mode) exited non-zero"; rm -rf "$cm_dir"; return 1; }
+    if grep -qF -- "--cursor-mode: the run starts by asking" <<< "$cm_out" || grep -qE "Cursor (hidden|confined|locked)" <<< "$cm_out"; then
+        fail_msg tools/check.sh "validation: a run with no --cursor-mode logged a cursor request, so the probe above cannot tell the flag's effect from the default's"
+        rm -rf "$cm_dir"; return 1
+    fi
+    rm -rf "$cm_dir"
+    if [ "$cm_applied" -eq 2 ]; then
+        echo "     hidden and confined: requested, in force, and never undone behind the engine's back (60 frames each)"
+    else
+        echo "     NOTE: requested, and never undone, but the window took no focus on this display in 60 frames, so the mode never took hold and the ownership leg did NOT run here (it does under Xvfb)"
+    fi
 
     # 4. The controls. Everything above passes on a tree whose layers are off if the
     # requirement is not read, so the same things are run against such a tree and must
