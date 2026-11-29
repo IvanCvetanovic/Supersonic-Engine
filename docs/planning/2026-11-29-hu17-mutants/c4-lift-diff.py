@@ -12,6 +12,10 @@ expected at the stage's tip and after the fix pass:   "=== total after the renam
 (PreSimulate's condition, the hook's two lines, CloseFrameInput's condition: the discard expression and the play state are Run's arguments now, and the
 editor layer's OnSceneLoaded is reached through the host's hook; Interpolate, UpdateLayers and ResolveWorldTransforms differ by nothing).
 `<base commit>` must be db2a424 (the commit before the lift: the text of Run it lifted from).
+
+THE EXIT STATUS (added by C5's fix pass, as `c5-lift-diff.py` has it: this tool exited 0 whatever it printed): 0 only when every function has the counts of lines
+removed and added in EXPECTED below, 1 otherwise with the reason after `REFUSED:`. It holds the COUNTS of the four expected lines per function, not their text (the text is in
+the card and in `lift-diff-from-git.txt`); `c5-lift-diff.py` holds the text too and has the planted-edit `--control`.
 """
 import re
 import subprocess
@@ -85,6 +89,9 @@ def normalise(lines):
     return out
 
 
+# (removed, added) per function, as at the stage's tip: PreSimulate's condition, the hook's two lines and CloseFrameInput's condition are the whole difference.
+EXPECTED = {"PreSimulate": (1, 1), "Interpolate": (0, 0), "UpdateLayers": (0, 0), "ResolveWorldTransforms": (0, 0), "ApplyPendingSceneLoad": (2, 2), "CloseFrameInput": (1, 1)}
+refusals = []
 total_added = 0
 total_removed = 0
 for name in ["PreSimulate", "Interpolate", "UpdateLayers", "ResolveWorldTransforms", "ApplyPendingSceneLoad", "CloseFrameInput"]:
@@ -105,4 +112,9 @@ for name in ["PreSimulate", "Interpolate", "UpdateLayers", "ResolveWorldTransfor
     print(f"=== {name}: {len(a)} old statement(s), {len(b)} new, {removed} removed, {added} added")
     for l in diff:
         print("   ", l)
+    if (removed, added) != EXPECTED[name]:
+        refusals.append(f"{name}: {removed} removed and {added} added, expected {EXPECTED[name][0]} and {EXPECTED[name][1]}")
 print(f"=== total after the renames: {total_removed} line(s) removed, {total_added} line(s) added")
+for r in refusals:
+    print("REFUSED:", r)
+sys.exit(1 if refusals else 0)
