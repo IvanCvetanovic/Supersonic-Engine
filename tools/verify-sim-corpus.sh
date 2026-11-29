@@ -627,7 +627,7 @@ cmd_selftest() {
 
         echo "Control 6: a host with GameScripts hidden from beside it reports NOT CHECKED on TimeStutter, and never a pass."
         # The engine looks beside the executable first and then in build/Release/ and build/Debug/ of the WORKING DIRECTORY
-        # (SupersonicApp.cpp, scriptPluginPath), which here is the repository root: with a Visual Studio tree there the copy
+        # (core/ScriptPluginPath.cpp, ScriptPluginPath), which here is the repository root: with a Visual Studio tree there the copy
         # without a plugin finds one anyway and the control's premise is gone. Said, not failed: control 6b holds the same
         # claim with no dependence on where a plugin may be.
         local fallback=""

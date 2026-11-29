@@ -83,6 +83,16 @@ those omissions, and reads the brace depth of each call (three inside the editor
 because the editor can press Stop there), so a phase never reads the editor's state; the editor's reaction to a scene load is the one hook the
 app gives the driver, a lambda that reads the editor layer when it is called.
 
+**How a world is started** (HU17 C5, `core/StartupWorld.hpp`, `core/ScriptPluginPath.hpp`, `SimulationDriver::PublishContext`). The constructor's startup is three pieces that
+a host with no window needs too, moved out of it word for word and called from it in the order it had them: `ScriptPluginPath()` (beside the executable, then
+`build/Release/` and `build/Debug/` under the working directory, then the bare name), `SimulationDriver::PublishContext()` (the contact tracker and the scene manager,
+published as pointers at the place the first of them was published, so neither appears at a moment it did not; `CloseFrameInput` republishes the tracker alone, every
+frame, and never the manager), and `LoadStartupWorld(registry, sceneManager, playMode, startupScene, hasSceneOrIsGame)` (the scene load, its log lines, the manager adopting
+the scene, and `PlayMode::Play`, which numbers whatever has no id and takes the snapshot Stop restores). The order of the constructor around them is a determinism
+property: `EntityIds::Attach` comes BEFORE the load, because it decides how the load numbers entities and how the state hash seeds them, so swapping the two moves checkpoint 0
+of every pinned scene; the recording session is set up AFTER the load, because it reads the world the load left. `LoadStartupWorld` returns what the load and Play returned
+and the app ignores it, as it always did (it logs "Falling back to the built-in scene." and carries on); a host that cannot sit in a world that did not load refuses.
+
 Two constraints are easy to break and expensive when broken:
 
 1. **The offscreen viewport target may only be recreated at the top of the

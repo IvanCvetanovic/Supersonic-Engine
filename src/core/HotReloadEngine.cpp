@@ -22,7 +22,7 @@ namespace {
 void* openLibrary(const std::string& path) {
 #if defined(_WIN32)
     // The ANSI entry point, and a known limit rather than an oversight: the path
-    // arrives here as a narrow string (SupersonicApp's scriptPluginPath builds it
+    // arrives here as a narrow string (ScriptPluginPath, in core/ScriptPluginPath.cpp, builds it
     // with path::string(), which converts through the ANSI code page), so a project
     // folder named outside that code page is already lost before this line, and
     // LoadLibraryW over a narrow string would decode it through the same page.

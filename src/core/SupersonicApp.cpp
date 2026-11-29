@@ -4,6 +4,8 @@
 #include "core/EntityIds.hpp"
 #include "core/EventQueue.hpp"
 #include "core/FrameTiming.hpp"
+#include "core/ScriptPluginPath.hpp"
+#include "core/StartupWorld.hpp"
 
 #include "core/WorldShapes.hpp"
 #include "renderer/ScreenCapture.hpp"
@@ -68,41 +70,11 @@
 
 namespace Supersonic {
 
-namespace {
 // kMaxFrameDelta is in core/FrameTiming.hpp, beside ComputeFrameDelta, which is its only reader.
 
 // kFixedPhysicsStep and kDefaultGameTick are in core/SimulationClock.hpp: the recording session needs the second.
 
-// The script plugin lives next to the executable, so this works both from a
-// build tree and from a packaged folder.
-std::string scriptPluginPath() {
-#if defined(_WIN32)
-    constexpr const char* name = "GameScripts.dll";
-#elif defined(__APPLE__)
-    constexpr const char* name = "GameScripts.dylib";
-#else
-    constexpr const char* name = "GameScripts.so";
-#endif
-    std::error_code ec;
-
-    // Next to the running executable first. Checking build/Debug before
-    // build/Release meant a Release build loaded a stale Debug plugin - which
-    // the ABI version check caught, but only as a refusal to load any scripts
-    // at all, with a message that blamed the plugin rather than the lookup.
-    const std::filesystem::path exePath = ExecutablePath();
-    if (!exePath.empty()) {
-        const std::filesystem::path beside = exePath.parent_path() / name;
-        if (std::filesystem::exists(beside, ec)) return beside.string();
-    }
-
-    // Then the usual build trees, relative to the working directory.
-    for (const char* config : {"build/Release/", "build/Debug/"}) {
-        const std::string candidate = std::string(config) + name;
-        if (std::filesystem::exists(candidate, ec)) return candidate;
-    }
-    return name;
-}
-} // namespace
+// The script plugin's path is core/ScriptPluginPath.hpp (HU17, C5: it was a function of this file's anonymous namespace, and the headless host needs it too).
 
 SupersonicApp::SupersonicApp(const LaunchOptions& options, const GameManifest* manifest)
     : m_options(options) {
@@ -191,7 +163,7 @@ SupersonicApp::SupersonicApp(const LaunchOptions& options, const GameManifest* m
     // Scripts: built-ins first, then whatever the plugin adds on top.
     ScriptEngine::RegisterBuiltInScripts();
     m_hotReload = std::make_unique<HotReloadEngine>();
-    m_hotReload->WatchPlugin(scriptPluginPath());
+    m_hotReload->WatchPlugin(ScriptPluginPath());
 
     // THREE SOURCES, ONE ANSWER, and the order is the point: the flag is for
     // one run, the manifest is what the game ships as, and the default is what
@@ -564,18 +536,12 @@ SupersonicApp::SupersonicApp(const LaunchOptions& options, const GameManifest* m
         }
     });
 
-    // Published through the registry context, the way AudioSystem publishes its
-    // engine, so ScriptEngine can reach it without a wider signature and a game
-    // linking the library can reach it at all.
-    m_registry.ctx().insert_or_assign<ContactTracker*>(&m_contactTracker);
-
-    // The same way, and for the same reason. A game switching level has to be
-    // able to say so from wherever its code lives - an EngineLayer, or a script
-    // through the plugin ABI - and neither of those has ever been able to see
-    // the editor. Published as a pointer rather than a value because clearing
-    // the registry is exactly what a scene load does, and the object doing it
-    // should not live inside the thing being cleared.
-    m_registry.ctx().insert_or_assign<SceneManager*>(&m_sceneManager);
+    // The contact tracker and the scene manager, published through the registry
+    // context for the layers and the script ABI (SimulationDriver::PublishContext,
+    // where the two statements and the reason for each now live: HU17, C5). Here,
+    // at the place the first of them stood, so that neither is published at a
+    // moment it was not.
+    m_driver.PublishContext();
 
     // And the window, for the same reason again: a layer cannot reach the
     // Window, deliberately, so the options screen of a game had nothing to call
@@ -689,32 +655,10 @@ SupersonicApp::SupersonicApp(const LaunchOptions& options, const GameManifest* m
     const std::string startupScene =
         m_options.scenePath.empty() ? m_manifest.startupScene : m_options.scenePath;
 
-    if (m_manifest.isGame || !m_options.scenePath.empty()) {
-        // A game whose world comes from a LAYER has no scene file, and that is
-        // a legitimate shape rather than a misconfiguration - Wolf Brigade
-        // builds its board out of a simulation, not out of entities somebody
-        // placed. Asking the serializer to open "" logged a parse failure and
-        // an alarming line about falling back, on the startup path of a game
-        // that was working correctly.
-        const bool hasScene = !startupScene.empty();
-        SerializationResult loaded{true, "No startup scene; the game builds its own world."};
-        if (hasScene) loaded = SceneSerializer::Deserialize(m_registry, startupScene);
-        SUPERSONIC_LOG_INFO("SupersonicApp") << loaded.message << std::endl;
-        if (!loaded.ok) {
-            SUPERSONIC_LOG_ERROR("SupersonicApp") << "Falling back to the built-in scene." << std::endl;
-        } else if (hasScene) {
-            // So the manager names the scene that is actually open. Otherwise
-            // Save would write it over the default scene's file.
-            m_sceneManager.AdoptLoaded(startupScene);
-        }
-
-        // Straight into Play: a game has no edit mode to be in, and without
-        // this nothing would move, no script would run and no sound would play.
-        const auto started = m_playMode.Play(m_registry);
-        if (!started.ok) {
-            SUPERSONIC_LOG_ERROR("SupersonicApp") << started.message << std::endl;
-        }
-    }
+    // The scene load, its log lines, the manager adopting it and Play, which numbers whatever has no id and takes the snapshot Stop restores
+    // (core/StartupWorld.hpp: HU17, C5, moved word for word out of this constructor). What it returns is ignored, as it always was: a scene that
+    // did not load is logged ("Falling back to the built-in scene") and the start goes on. EntityIds::Attach above is BEFORE it on purpose.
+    LoadStartupWorld(m_registry, m_sceneManager, m_playMode, startupScene, m_manifest.isGame || !m_options.scenePath.empty());
 
     // False only for a replay file that did not load, which the session has logged and which leaves the run a plain one.
     m_recordingSession.SetUp(m_registry, {m_options.replayPath, m_options.recordPath}, startupScene);

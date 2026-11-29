@@ -458,6 +458,25 @@ void SimulationDriver::CloseFrameInput(bool shouldSimulateNow) {
     m_p.registry.ctx().insert_or_assign<ContactTracker*>(&m_p.contactTracker);
 }
 
+// THE TWO POINTERS THE LAYERS READ (HU17, C5), MOVED out of the SupersonicApp constructor, where they were two statements with only comments between
+// them, with those comments. The app calls this at the place the first stood, so neither is published at a moment it was not; the frame's close
+// republishes the tracker ALONE (CloseFrameInput), as it always did, because a load clears the registry and a stale context entry is worse than a
+// missing one, and it has never published the scene manager. A host with no window calls this once and nothing else.
+void SimulationDriver::PublishContext() {
+    // Published through the registry context, the way AudioSystem publishes its
+    // engine, so ScriptEngine can reach it without a wider signature and a game
+    // linking the library can reach it at all.
+    m_p.registry.ctx().insert_or_assign<ContactTracker*>(&m_p.contactTracker);
+
+    // The same way, and for the same reason. A game switching level has to be
+    // able to say so from wherever its code lives - an EngineLayer, or a script
+    // through the plugin ABI - and neither of those has ever been able to see
+    // the editor. Published as a pointer rather than a value because clearing
+    // the registry is exactly what a scene load does, and the object doing it
+    // should not live inside the thing being cleared.
+    m_p.registry.ctx().insert_or_assign<SceneManager*>(&m_p.sceneManager);
+}
+
 // THE HEADLESS COMPOSITE (HU17, C4): the frame minus presentation, written once, for a caller with no window. See the header for what it
 // leaves out and why. The order is Run's, phase for phase (a source-text case in tests/test_simdriver.cpp holds the two together).
 void SimulationDriver::RunFrame(float deltaTime) {

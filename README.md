@@ -1443,7 +1443,7 @@ HUSK's nineteen animated models. What is left is here.
   into the state hash only when on.
 - **A project folder named outside the Windows ANSI code page cannot load the
   script plugin.** The plugin's path travels as a narrow string from
-  `scriptPluginPath()` to `HotReloadEngine`, and `path::string()` converts
+  `ScriptPluginPath()` (`core/ScriptPluginPath.cpp`) to `HotReloadEngine`, and `path::string()` converts
   through the ANSI code page, so the name is lost (or the conversion throws)
   before the loader is reached. Loading with `LoadLibraryW` alone changes
   nothing; the path has to stay a wide `std::filesystem::path` from the

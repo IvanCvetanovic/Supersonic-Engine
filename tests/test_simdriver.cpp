@@ -50,6 +50,10 @@
 //      and the section "THE FRAME'S OTHER PHASES (C4)" has one case each. The driver's own composite, RunFrame, is held to the same transcription in every
 //      world whose frames have the operands it fixes, and a source-text case requires Run's phase calls and its own equal. The corpus and the
 //      source-text cases are what hold Run's own.
+//   6. From C5 the constructor's startup is shared code: SimulationDriver::PublishContext, LoadStartupWorld (core/StartupWorld.hpp) and ScriptPluginPath, moved out
+//      of the app word for word. Every equal-run world below STARTS through the first two (startDriverWorld) and is held to the oracle's hand-written start
+//      (Scenario::start, untouched), the section "THE SHARED STARTUP (C5)" has what only they can show (what LoadStartupWorld returns, what it logs, the
+//      order of Attach and the load as a hash), and a source-text case holds the constructor's order of calls, which no unit can construct.
 //
 // Read from the repository root: the scenes and src/core/SupersonicApp.cpp resolve against it.
 
@@ -81,10 +85,12 @@
 #include "core/SimCounts.hpp"
 #include "core/ScriptEngine.hpp"
 #include "core/ScriptPluginApi.h"
+#include "core/ScriptPluginPath.hpp"
 #include "core/ScriptRegistry.hpp"
 #include "core/SimulationDriver.hpp"
 #include "core/SimulationClock.hpp"
 #include "core/SpriteAnimationSystem.hpp"
+#include "core/StartupWorld.hpp"
 #include "core/StateHash.hpp"
 #include "core/TickPacer.hpp"
 #include "core/TimeControl.hpp"
@@ -92,6 +98,11 @@
 #include "core/TransformSystem.hpp"
 #include "core/UIInput.hpp"
 #include "core/ViewportInfo.hpp"
+#include "core/WindowControl.hpp"
+#include "core/WorldShapes.hpp"
+#include "core/RenderScaleControl.hpp"
+#include "core/ScreenOverlay.hpp"
+#include "platform/ExecutablePath.hpp"
 
 #include <algorithm>
 #include <array>
@@ -1407,22 +1418,26 @@ struct DriverWorld {
     DriverWorld& operator=(const DriverWorld&) = delete;
 };
 
-// A packaged game's start, as Scenario::start does it for the transcription: the registry's ids, the two context pointers the
-// layers read, the scene, Play, and then the recording session (SetUp is the last thing the app's constructor does).
+// A packaged game's start, as the app's constructor does it and as Scenario::start transcribes it for the oracle: the registry's ids, the two
+// context pointers the layers read, the scene, Play, and then the recording session (SetUp is the last thing the app's constructor does).
+// Since C5 the middle of it is the app's own code: SimulationDriver::PublishContext and LoadStartupWorld, which the constructor calls, so
+// every equal-run world below starts the way the app starts and is held to the oracle's hand-written start (Scenario::start, which is
+// untouched). A load that failed or a Play that failed is what the caller sees, and the app's carrying on past either is not this suite's.
 bool startDriverWorld(DriverWorld& w, const std::string& scene, const RecordingSession::Paths& paths) {
     ScriptEngine::RegisterBuiltInScripts();
     EntityIds::Attach(w.registry);
-    w.registry.ctx().insert_or_assign<ContactTracker*>(&w.contactTracker);
-    w.registry.ctx().insert_or_assign<SceneManager*>(&w.sceneManager);
-    const SerializationResult loaded = SceneSerializer::Deserialize(w.registry, scene);
-    if (!loaded.ok) {
-        w.error = loaded.message;
+    w.driver->PublishContext();
+    const StartupWorldResult startup = LoadStartupWorld(w.registry, w.sceneManager, w.playMode, scene, true);
+    if (!startup.attempted) {
+        w.error = "the startup world was not attempted";
         return false;
     }
-    w.sceneManager.AdoptLoaded(scene);
-    const SerializationResult started = w.playMode.Play(w.registry);
-    if (!started.ok) {
-        w.error = started.message;
+    if (!startup.loaded.ok) {
+        w.error = startup.loaded.message;
+        return false;
+    }
+    if (!startup.started.ok) {
+        w.error = startup.started.message;
         return false;
     }
     if (!w.session->SetUp(w.registry, paths, scene)) {
@@ -4540,6 +4555,294 @@ void testRunFrameFeedsAFrameThatCannotBeFedNothing() {
     restInput();
 }
 
+// ---- THE SHARED STARTUP (C5) --------------------------------------------------------------------------------------------------------
+//
+// What the app's constructor did to start a world, MOVED (HU17, C5): the two pointers it publishes for the layers (SimulationDriver::PublishContext), the
+// scene load with Play (LoadStartupWorld) and the plugin's path (ScriptPluginPath). The constructor now calls them; the headless host of C6 calls the same
+// three. The equal-run worlds above start through the first two (startDriverWorld) and are held to the oracle's hand-written start, so a wrong move shows
+// as a moved hash there; the cases below hold what only these functions can show, and the source-text case after them holds the constructor's ORDER of calls,
+// which no unit can construct (EntityIds::Attach before the load decides how the load numbers entities and how the hash seeds them: checkpoint 0 of every
+// pinned scene).
+
+// The pointers the app publishes at its start besides the two PublishContext makes, which a driver must not make for it. The context cannot be enumerated, so
+// these are the ones a mutant could plausibly add.
+void expectNoOtherPointerIsPublished(entt::registry& registry, const std::string& when) {
+    CHECK_MSG(!registry.ctx().contains<WindowControl*>() && !registry.ctx().contains<RenderScaleControl*>() && !registry.ctx().contains<WorldShapes*>() &&
+                  !registry.ctx().contains<ScreenOverlay*>(),
+              when + ": none of the window's, the size control's, the world shapes' or the screen overlay's pointers is published (they are the app's, not the driver's)");
+}
+
+void testPublishContextPublishesTheTrackerAndTheSceneManagerAndNothingElse() {
+    DriverWorld w;
+    entt::registry& registry = w.registry;
+    CHECK_MSG(!registry.ctx().contains<ContactTracker*>() && !registry.ctx().contains<SceneManager*>(), "a fresh registry holds neither pointer (the case starts from nothing)");
+
+    w.driver->PublishContext();
+    const auto* tracker = registry.ctx().find<ContactTracker*>();
+    const auto* manager = registry.ctx().find<SceneManager*>();
+    CHECK_MSG(tracker != nullptr && *tracker == &w.contactTracker, "PublishContext publishes the tracker the driver borrows, as ContactTracker*");
+    CHECK_MSG(manager != nullptr && *manager == &w.sceneManager, "PublishContext publishes the scene manager the driver borrows, as SceneManager*");
+    expectNoOtherPointerIsPublished(registry, "after PublishContext");
+    CHECK_MSG(!registry.ctx().contains<SimulationClock>() && !registry.ctx().contains<TimeControl>() && !EntityIds::InUse(registry),
+              "and it makes nothing else: no clock, no dial, and the registry is not put in use (EntityIds::Attach is the app's own call, BEFORE the load)");
+
+    // Called again it is the same two entries, and it takes back an entry somebody replaced or removed (a game that published its own is not the app's case:
+    // the app publishes once, at its start, and the frame republishes the tracker alone).
+    w.driver->PublishContext();
+    const auto* again = registry.ctx().find<ContactTracker*>();
+    CHECK_MSG(again != nullptr && *again == &w.contactTracker, "called twice it is the same entry");
+    ContactTracker stale;
+    SceneManager staleManager;
+    registry.ctx().insert_or_assign<ContactTracker*>(&stale);
+    registry.ctx().insert_or_assign<SceneManager*>(&staleManager);
+    w.driver->PublishContext();
+    const auto* afterTracker = registry.ctx().find<ContactTracker*>();
+    const auto* afterManager = registry.ctx().find<SceneManager*>();
+    CHECK_MSG(afterTracker != nullptr && *afterTracker == &w.contactTracker && afterManager != nullptr && *afterManager == &w.sceneManager,
+              "an entry that points elsewhere is replaced by the driver's own (insert_or_assign, as the constructor wrote it)");
+    registry.ctx().erase<ContactTracker*>();
+    registry.ctx().erase<SceneManager*>();
+    w.driver->PublishContext();
+    CHECK_MSG(registry.ctx().contains<ContactTracker*>() && registry.ctx().contains<SceneManager*>(), "an erased entry comes back");
+}
+
+void testCloseFrameInputRepublishesTheTrackerAloneAndNeverTheSceneManager() {
+    // THE POINT OF A SEPARATE PublishContext: the frame republishes the tracker after a load (a load clears the registry, and a stale context entry is
+    // worse than a missing one) and has never published the scene manager, so no pointer is published at a moment it was not. A CloseFrameInput that called
+    // PublishContext would publish the second one every frame, over whatever a game had put there.
+    DriverWorld w;
+    entt::registry& registry = w.registry;
+    w.driver->CloseFrameInput(true);
+    const auto* tracker = registry.ctx().find<ContactTracker*>();
+    CHECK_MSG(tracker != nullptr && *tracker == &w.contactTracker, "CloseFrameInput publishes the tracker");
+    CHECK_MSG(!registry.ctx().contains<SceneManager*>(), "and NOT the scene manager: a registry that holds none still holds none after the frame's close");
+    expectNoOtherPointerIsPublished(registry, "after CloseFrameInput");
+
+    SceneManager theGamesOwn;
+    registry.ctx().insert_or_assign<SceneManager*>(&theGamesOwn);
+    w.driver->CloseFrameInput(true);
+    const auto* manager = registry.ctx().find<SceneManager*>();
+    CHECK_MSG(manager != nullptr && *manager == &theGamesOwn, "a scene manager somebody published is left where it is by the frame's close");
+
+    ContactTracker stale;
+    registry.ctx().insert_or_assign<ContactTracker*>(&stale);
+    w.driver->CloseFrameInput(true);
+    const auto* republished = registry.ctx().find<ContactTracker*>();
+    CHECK_MSG(republished != nullptr && *republished == &w.contactTracker, "and a stale tracker pointer is replaced by the driver's, every frame");
+}
+
+// The first checkpoint of a pin's spelling ("0:<hex>,60:..."): the hash of the world at tick 0, before any tick, which is what the startup leaves.
+std::string checkpointZeroOf(const char* pins) {
+    const std::string text = pins;
+    const size_t colon = text.find(':');
+    return colon == std::string::npos ? std::string() : text.substr(colon + 1, 16);
+}
+
+// What a startup leaves, for the cases below: a registry, the scene manager and the play state the app owns, and nothing else.
+struct StartupRig {
+    entt::registry registry;
+    SceneManager manager;
+    PlayMode play;
+};
+
+size_t liveEntities(entt::registry& registry) { return registry.storage<entt::entity>().free_list(); }
+
+void testLoadStartupWorldReturnsWhatTheLoadAndPlayReturned() {
+    ScriptEngine::RegisterBuiltInScripts();
+    const std::string noScene = "No startup scene; the game builds its own world.";
+    const std::string playing = "Playing. Stop restores the scene as it was.";
+    const std::string fallback = "Falling back to the built-in scene.";
+
+    {
+        // Neither a game nor a --scene: the world is left as the caller built it, and nothing is said. (The app passes the scene it has and the gate's answer.)
+        StartupRig rig;
+        Log::Clear();
+        rig.manager.MarkDirty();
+        const StartupWorldResult r = LoadStartupWorld(rig.registry, rig.manager, rig.play, kMainScene, false);
+        CHECK_MSG(!r.attempted, "with neither a game nor a --scene nothing was attempted");
+        CHECK_MSG(liveEntities(rig.registry) == 0 && !rig.play.IsPlaying() && !rig.play.HasSnapshot(), "and nothing was loaded, nothing played and nothing snapshotted, though a scene was named");
+        CHECK_MSG(rig.manager.IsDirty() && rig.manager.CurrentPath() == SceneManager::kDefaultScene, "and the scene manager was not told of a scene");
+        CHECK_MSG(Log::Snapshot().empty(), "and nothing was logged");
+    }
+    {
+        // A game whose world comes from a layer has no scene file, and that is a shape and not a misconfiguration: the load is skipped, the message says so,
+        // Play still runs, and the registry's own entities are numbered by it BEFORE its snapshot (EntityIds::AssignAll).
+        StartupRig rig;
+        Log::Clear();
+        EntityIds::Attach(rig.registry);
+        const entt::entity own = rig.registry.create();
+        rig.registry.emplace<TransformComponent>(own);
+        rig.manager.MarkDirty();
+        const StartupWorldResult r = LoadStartupWorld(rig.registry, rig.manager, rig.play, "", true);
+        CHECK_MSG(r.attempted, "a game with no scene is attempted");
+        CHECK_MSG(r.loaded.ok && r.loaded.message == noScene, "its load is a success that says the game builds its own world, not a parse failure");
+        CHECK_MSG(r.started.ok && r.started.message == playing, "and Play's own answer is the one returned");
+        CHECK_MSG(rig.play.IsPlaying() && rig.play.HasSnapshot(), "it is in Play with a snapshot");
+        CHECK_MSG(rig.manager.IsDirty() && rig.manager.CurrentPath() == SceneManager::kDefaultScene, "no scene was opened, so the manager adopted none");
+        CHECK_MSG(EntityIds::Of(rig.registry, own) != EntityIds::kNone, "Play numbered the game's own entity before it took its snapshot (AssignAll)");
+        CHECK_MSG(loggedExactly(Log::Level::Info, "SupersonicApp", noScene) == 1 && loggedExactly(Log::Level::Error, "SupersonicApp", fallback) == 0,
+                  "it said so once, at Info, in the app's category, and did not say it fell back");
+    }
+    // A scene: loaded, adopted by the manager, then Play. Its hash is checkpoint 0 of the pin the unmodified app recorded for the same scene (the
+    // registry's ids attached first, as the constructor does), and Stop restores the very world that was loaded.
+    struct SceneLeg { const char* scene; const char* pins; };
+    for (const SceneLeg& leg : {SceneLeg{kMainScene, kK1}, SceneLeg{kParented, kK9}}) {
+        StartupRig rig;
+        Log::Clear();
+        EntityIds::Attach(rig.registry);
+        rig.manager.MarkDirty();
+        const StartupWorldResult r = LoadStartupWorld(rig.registry, rig.manager, rig.play, leg.scene, true);
+        const std::string who = std::string(leg.scene) + ": ";
+        CHECK_MSG(r.attempted && r.loaded.ok && !r.loaded.message.empty(), who + "attempted, and the load's own answer is returned");
+        CHECK_MSG(r.started.ok && r.started.message == playing, who + "and Play's");
+        CHECK_MSG(rig.manager.CurrentPath() == leg.scene && !rig.manager.IsDirty(), who + "the manager names the scene that is open, clean (AdoptLoaded)");
+        CHECK_MSG(rig.play.IsPlaying() && rig.play.HasSnapshot() && liveEntities(rig.registry) > 0, who + "in Play, with a snapshot, over a loaded world");
+        size_t withoutAnId = 0;
+        for (const entt::entity entity : rig.registry.view<TransformComponent>()) {
+            if (EntityIds::Of(rig.registry, entity) == EntityIds::kNone) ++withoutAnId;
+        }
+        CHECK_MSG(withoutAnId == 0, who + "every entity has its stable id, as the registry was put in use before the load");
+        const std::string zero = checkpointZeroOf(leg.pins);
+        CHECK_MSG(hex16(StateHash::Compute(rig.registry)) == zero, who + "the world's hash is checkpoint 0 of the pin the unmodified app recorded\n    got  " +
+                                                                     hex16(StateHash::Compute(rig.registry)) + "\n    want " + zero);
+        CHECK_MSG(loggedExactly(Log::Level::Info, "SupersonicApp", r.loaded.message) == 1 && loggedExactly(Log::Level::Error, "SupersonicApp", fallback) == 0,
+                  who + "the load's message is logged once at Info in the app's category, and the fallback is not announced");
+        const size_t entities = liveEntities(rig.registry);
+        const SerializationResult stopped = rig.play.Stop(rig.registry);
+        CHECK_MSG(stopped.ok && liveEntities(rig.registry) == entities && hex16(StateHash::Compute(rig.registry)) == zero,
+                  who + "Stop restores the world that was loaded (the snapshot was taken after the load and after the numbering)");
+    }
+    {
+        // The control that the pin above is not blind to the order: the same scene with the ids attached AFTER the load is another world (the load numbers
+        // entities by the registry's use, and the hash seeds them by id), which is why EntityIds::Attach is the constructor's statement BEFORE the call, and
+        // checkpoint 0 of every pin is what catches the two swapped (M31).
+        StartupRig late;
+        const StartupWorldResult r = LoadStartupWorld(late.registry, late.manager, late.play, kMainScene, true);
+        EntityIds::Attach(late.registry);
+        CHECK_MSG(r.attempted && r.loaded.ok, "the control loads the same scene");
+        CHECK_MSG(hex16(StateHash::Compute(late.registry)) != checkpointZeroOf(kK1), "and with the ids attached after the load its hash is NOT the app's checkpoint 0: the order is observable");
+    }
+    {
+        // A scene that is not there: the failure is logged at Info with the loader's words and again at Error as a fall back, the manager adopts nothing,
+        // and the app CARRIES ON to Play (what it has always done: it ignores both answers). The host of C6 reads them and refuses.
+        StartupRig rig;
+        Log::Clear();
+        EntityIds::Attach(rig.registry);
+        rig.manager.MarkDirty();
+        const StartupWorldResult r = LoadStartupWorld(rig.registry, rig.manager, rig.play, "tests/smoke/there_is_no_such_scene.scene", true);
+        CHECK_MSG(r.attempted && !r.loaded.ok && !r.loaded.message.empty(), "a missing scene is attempted and its failure is returned");
+        CHECK_MSG(loggedExactly(Log::Level::Info, "SupersonicApp", r.loaded.message) == 1, "its message is logged at Info, as the app always did");
+        CHECK_MSG(loggedExactly(Log::Level::Error, "SupersonicApp", fallback) == 1, "and the fall back is announced once, at Error");
+        CHECK_MSG(rig.manager.IsDirty() && rig.manager.CurrentPath() == SceneManager::kDefaultScene, "the manager adopted nothing (AdoptLoaded is only for a load that worked)");
+        CHECK_MSG(r.started.ok && rig.play.IsPlaying(), "and the start went on to Play regardless, which is what the app does today");
+    }
+    {
+        // Play's answer is whatever Play said: a play state that is already running answers "Already playing." and the startup returns that, not a constant.
+        StartupRig rig;
+        EntityIds::Attach(rig.registry);
+        const SerializationResult first = rig.play.Play(rig.registry);
+        const StartupWorldResult r = LoadStartupWorld(rig.registry, rig.manager, rig.play, "", true);
+        CHECK_MSG(first.ok && r.started.ok && r.started.message == "Already playing.", "Play's own answer is returned, whatever it is");
+    }
+    {
+        // The load leaves the registry's context alone, so the two pointers published BEFORE it are still there after it (the constructor publishes them first).
+        DriverWorld w;
+        EntityIds::Attach(w.registry);
+        w.driver->PublishContext();
+        const StartupWorldResult r = LoadStartupWorld(w.registry, w.sceneManager, w.playMode, kMainScene, true);
+        const auto* tracker = w.registry.ctx().find<ContactTracker*>();
+        const auto* manager = w.registry.ctx().find<SceneManager*>();
+        CHECK_MSG(r.attempted && r.loaded.ok && tracker != nullptr && *tracker == &w.contactTracker && manager != nullptr && *manager == &w.sceneManager,
+                  "published before the load, both pointers are still published after the load and after Play");
+    }
+}
+
+// The plugin's name on this platform, as ScriptPluginPath spells it.
+const char* scriptPluginName() {
+#if defined(_WIN32)
+    return "GameScripts.dll";
+#elif defined(__APPLE__)
+    return "GameScripts.dylib";
+#else
+    return "GameScripts.so";
+#endif
+}
+
+// Sets the working directory for the life of the object and puts it back.
+struct WorkingDirectory {
+    fs::path before;
+    explicit WorkingDirectory(const fs::path& to) {
+        std::error_code ec;
+        before = fs::current_path(ec);
+        fs::current_path(to, ec);
+    }
+    ~WorkingDirectory() {
+        std::error_code ec;
+        fs::current_path(before, ec);
+    }
+};
+
+void testScriptPluginPathLooksBesideTheExecutableThenTheBuildTreesThenGivesTheName() {
+    // Moved verbatim out of SupersonicApp.cpp's anonymous namespace. The order is the point: beside the running executable FIRST (checking build/Debug before
+    // build/Release once made a Release build load a stale Debug plugin), then the two build trees under the working directory, Release before Debug, then
+    // the bare name. What a run CAN show depends on the tree: where the build has put a plugin beside the test binary (the corpus's host needs one, and the build
+    // copies it into the tests' folder) the working-directory legs cannot be reached from here, and the case says so; where it has not (a tree built for one
+    // suite), they are, and the beside leg is made with a file that is removed again. The source-text case holds the order of the legs' text in every tree.
+    const fs::path exe = ExecutablePath();
+    CHECK_MSG(!exe.empty(), "the running executable is known on this platform");
+    if (exe.empty()) return;
+    const fs::path beside = exe.parent_path() / scriptPluginName();
+    std::error_code ec;
+    const bool besideExistedAtTheStart = fs::exists(beside, ec);
+
+    const fs::path root = scratchDirectory() / "script_plugin_path";
+    fs::remove_all(root, ec);
+    const fs::path empty = root / "empty";
+    const fs::path debugOnly = root / "debug_only";
+    const fs::path both = root / "both";
+    for (const fs::path& directory : {empty, debugOnly / "build" / "Debug", both / "build" / "Release", both / "build" / "Debug"}) fs::create_directories(directory, ec);
+    for (const fs::path& file : {debugOnly / "build" / "Debug" / scriptPluginName(), both / "build" / "Release" / scriptPluginName(), both / "build" / "Debug" / scriptPluginName()}) {
+        std::ofstream(file).put('x');
+    }
+
+    const std::string name = scriptPluginName();
+    {
+        WorkingDirectory here(both);
+        if (besideExistedAtTheStart) {
+            CHECK_MSG(ScriptPluginPath() == beside.string(),
+                      "a plugin beside the executable wins over both build trees of the working directory\n    got  " + ScriptPluginPath() + "\n    want " + beside.string());
+        } else {
+            CHECK_MSG(ScriptPluginPath() == "build/Release/" + name, "with no plugin beside the executable the Release tree comes before the Debug one\n    got  " + ScriptPluginPath());
+        }
+    }
+    if (!besideExistedAtTheStart) {
+        {
+            WorkingDirectory here(debugOnly);
+            CHECK_MSG(ScriptPluginPath() == "build/Debug/" + name, "with only a Debug tree under the working directory it is the Debug one\n    got  " + ScriptPluginPath());
+        }
+        {
+            WorkingDirectory here(empty);
+            CHECK_MSG(ScriptPluginPath() == name, "and with none at all it is the bare name, which the loader reports as not found\n    got  " + ScriptPluginPath());
+        }
+        // The beside leg, made: an empty file beside the test binary for the length of the check (the directory may be read-only, which says so).
+        bool made = false;
+        {
+            std::ofstream file(beside);
+            made = file.is_open();
+        }
+        if (made) {
+            WorkingDirectory here(both);
+            CHECK_MSG(ScriptPluginPath() == beside.string(), "a plugin beside the executable wins over both build trees of the working directory\n    got  " + ScriptPluginPath());
+            fs::remove(beside, ec);
+        } else {
+            std::printf("[note] the folder beside the test binary is not writable: the beside leg was not made here\n");
+        }
+    } else {
+        std::printf("[note] a plugin is already beside the test binary: the working-directory legs of ScriptPluginPath were not reachable here (the source-text case holds their order)\n");
+    }
+    fs::remove_all(root, ec);
+}
+
 // ---- the source-text cases ---------------------------------------------------------------------------------------------------
 
 // Runs of whitespace (and a comment's slashes at a line start) reduced to single spaces, so a statement that wraps across lines
@@ -5152,6 +5455,116 @@ void testRunFrameHandsThePhasesWhatTheyAreMeantToGet() {
     CHECK_MSG(simulates == 1, "and the tick is one call");
 }
 
+// The text of one function of a file at column zero, from its signature (squeezed) to the first line that starts a new top-level thing: `until` is a
+// squeezed marker that follows it.
+std::string textBetween(const std::string& text, const std::string& begin, const std::string& until) {
+    const size_t from = text.find(squeezed(begin));
+    if (from == std::string::npos) return {};
+    const size_t to = until.empty() ? std::string::npos : text.find(squeezed(until), from + 1);
+    return text.substr(from, to == std::string::npos ? std::string::npos : to - from);
+}
+
+void testTheConstructorStartsTheWorldInTheAppsOrder() {
+    // SOURCE TEXT (C5), spelling and order and not meaning. The constructor's startup, as it calls the shared pieces: the plugin's path, the driver's two
+    // pointers, the registry's ids BEFORE the load, the asset scan, the scene load with Play, and the recording session last. The order is the whole of the
+    // risk of this stage: EntityIds::Attach before the load decides how the load numbers entities and how the hash seeds them, so a swapped pair moves checkpoint
+    // 0 of every pinned scene (M31: Attach after the load), and a Play before the manager adopts the scene, or a load before the pointers are published, is
+    // visible to nothing a hash reads, so only this text holds it. The moved statements are read in their new files.
+    const std::string source = readFile("src/core/SupersonicApp.cpp");
+    CHECK_MSG(!source.empty(), "src/core/SupersonicApp.cpp is read");
+    if (source.empty()) return;
+    const size_t begin = source.find("SupersonicApp::SupersonicApp(");
+    const size_t end = source.find("\nvoid SupersonicApp::PushLayer(", begin == std::string::npos ? 0 : begin);
+    CHECK_MSG(begin != std::string::npos && end != std::string::npos, "the constructor is found");
+    if (begin == std::string::npos || end == std::string::npos) return;
+    const std::string ctor = withoutComments(source.substr(begin, end - begin));
+    const std::string all = withoutComments(source);
+    const auto countOf = [](const std::string& haystack, const std::string& needle) {
+        size_t count = 0;
+        for (size_t at = haystack.find(needle); at != std::string::npos; at = haystack.find(needle, at + 1)) ++count;
+        return count;
+    };
+
+    // The calls, in the order the constructor makes them. Each marker is searched AFTER the one before it.
+    static const Phase startup[] = {
+        {"ScriptEngine::RegisterBuiltInScripts(); m_hotReload = std::make_unique<HotReloadEngine>(); m_hotReload->WatchPlugin(ScriptPluginPath());", "the built-in scripts, then the plugin at the shared path"},
+        {"m_driver.PublishContext();", "the driver publishes the tracker and the scene manager"},
+        {"m_registry.ctx().insert_or_assign<WindowControl*>(", "the window's pointer, which stays the app's"},
+        {"EntityIds::Attach(m_registry);", "the registry's ids, BEFORE the load"},
+        {"AssetDatabase::Instance().Scan(\"assets\")", "the asset scan, before the first scene is read"},
+        {"if (!m_manifest.isGame) initECS();", "the editor's demo scene"},
+        {"const std::string startupScene = m_options.scenePath.empty() ? m_manifest.startupScene : m_options.scenePath;", "the scene the run starts in"},
+        {"LoadStartupWorld(m_registry, m_sceneManager, m_playMode, startupScene, m_manifest.isGame || !m_options.scenePath.empty());", "the scene load, Play and what they log"},
+        {"m_recordingSession.SetUp(m_registry, {m_options.replayPath, m_options.recordPath}, startupScene);", "the recording session, last"},
+    };
+    std::string found;
+    const bool inOrder = phasesInOrder(ctor, 0, std::vector<Phase>(std::begin(startup), std::end(startup)), found);
+    CHECK_MSG(inOrder, "the constructor's startup calls are in the app's order\n" + found);
+
+    CHECK_MSG(countOf(ctor, "m_driver.PublishContext(") == 1 && countOf(ctor, "LoadStartupWorld(") == 1 && countOf(ctor, "EntityIds::Attach(") == 1 && countOf(ctor, "ScriptPluginPath(") == 1,
+              "one call each of PublishContext, LoadStartupWorld, EntityIds::Attach and ScriptPluginPath");
+    // The result is ignored, as it always was: the call is a statement of its own after the previous statement's semicolon, and nothing reads what it returns
+    // (the app logs "Falling back to the built-in scene" and carries on; the host of C6 is the caller that refuses).
+    {
+        const std::string call = "LoadStartupWorld(";
+        const size_t at = ctor.find(call);
+        const bool statement = at != std::string::npos && at >= 2 && ctor.compare(at - 2, 2, "; ") == 0;
+        const size_t close = at == std::string::npos ? at : ctor.find(");", at);
+        CHECK_MSG(statement && close != std::string::npos && ctor.compare(close, 3, "); ") == 0, "LoadStartupWorld is a statement whose answer nothing reads");
+    }
+    for (const char* moved : {"insert_or_assign<ContactTracker*>", "insert_or_assign<SceneManager*>", "AdoptLoaded(", "SceneSerializer::Deserialize(", "Falling back to the built-in scene",
+                              "m_playMode.Play(", "scriptPluginPath", "std::string ScriptPluginPath("}) {
+        CHECK_MSG(all.find(moved) == std::string::npos, std::string("the statement `") + moved + "` is not in SupersonicApp.cpp any more: it moved to the driver, the startup or the plugin's path");
+    }
+
+    // The driver's two pointers, in this order (the second is independent of the first, so a swap is invisible to behaviour; the text holds it), and
+    // nothing else: the frame's republish stays the tracker alone (held by the CloseFrameInput text above).
+    const std::string driverSource = withoutComments(readFile("src/core/SimulationDriver.cpp"));
+    const std::string publish = textBetween(driverSource, "void SimulationDriver::PublishContext() {", "void SimulationDriver::");
+    CHECK_MSG(!publish.empty(), "SimulationDriver::PublishContext is found");
+    CHECK_MSG(publish == squeezed("void SimulationDriver::PublishContext() { m_p.registry.ctx().insert_or_assign<ContactTracker*>(&m_p.contactTracker); "
+                                  "m_p.registry.ctx().insert_or_assign<SceneManager*>(&m_p.sceneManager); }") + " ",
+              "PublishContext is the tracker's publish and then the scene manager's, and nothing else\n    got: " + publish);
+
+    // The startup block as it was, one statement after another: the gate, the load of a scene that is named (a game with none builds its own world), the log
+    // of its message, the fall back announced for a failure and the manager told of a success (AdoptLoaded), and only then Play, whose own failure is logged.
+    const std::string startupSource = withoutComments(readFile("src/core/StartupWorld.cpp"));
+    CHECK_MSG(!startupSource.empty(), "src/core/StartupWorld.cpp is read");
+    const std::string load = textBetween(startupSource, "StartupWorldResult LoadStartupWorld(", "");
+    CHECK_MSG(!load.empty(), "LoadStartupWorld is found");
+    static const Phase block[] = {
+        {"if (hasSceneOrIsGame) {", "the gate: a game, or a --scene"},
+        {"const bool hasScene = !startupScene.empty();", "a scene is named"},
+        {"SerializationResult loaded{true, \"No startup scene; the game builds its own world.\"};", "a game with none builds its own world"},
+        {"if (hasScene) loaded = SceneSerializer::Deserialize(registry, startupScene);", "the load"},
+        {"SUPERSONIC_LOG_INFO(\"SupersonicApp\") << loaded.message << std::endl;", "its message, at Info"},
+        {"if (!loaded.ok) { SUPERSONIC_LOG_ERROR(\"SupersonicApp\") << \"Falling back to the built-in scene.\" << std::endl; }", "a failure is announced"},
+        {"else if (hasScene) { sceneManager.AdoptLoaded(startupScene); }", "a success is adopted by the manager"},
+        {"const auto started = playMode.Play(registry);", "Play, AFTER the manager adopted the scene"},
+        {"if (!started.ok) { SUPERSONIC_LOG_ERROR(\"SupersonicApp\") << started.message << std::endl; }", "Play's failure is logged"},
+    };
+    std::string blockFound;
+    CHECK_MSG(phasesInOrder(load, 0, std::vector<Phase>(std::begin(block), std::end(block)), blockFound), "LoadStartupWorld's statements are in the order the constructor had them\n" + blockFound);
+    CHECK_MSG(countOf(load, "AdoptLoaded(") == 1 && countOf(load, ".Play(") == 1 && countOf(load, "SceneSerializer::Deserialize(") == 1, "one load, one adoption and one Play");
+
+    // The plugin's path, in its own file: beside the running executable first, then the build trees under the working directory, Release before Debug,
+    // then the bare name. (A unit case holds the legs a tree lets it reach; this holds the rest.)
+    const std::string pluginSource = withoutComments(readFile("src/core/ScriptPluginPath.cpp"));
+    CHECK_MSG(!pluginSource.empty(), "src/core/ScriptPluginPath.cpp is read");
+    static const Phase legs[] = {
+        {"std::string ScriptPluginPath() {", "the function, in namespace Supersonic and not in an anonymous one"},
+        {"const std::filesystem::path exePath = ExecutablePath();", "the running executable"},
+        {"const std::filesystem::path beside = exePath.parent_path() / name; if (std::filesystem::exists(beside, ec)) return beside.string();", "beside it, first"},
+        {"for (const char* config : {\"build/Release/\", \"build/Debug/\"}) {", "then Release, then Debug, under the working directory"},
+        {"if (std::filesystem::exists(candidate, ec)) return candidate;", "the first that exists"},
+        {"return name;", "and the bare name last"},
+    };
+    std::string legsFound;
+    CHECK_MSG(phasesInOrder(pluginSource, 0, std::vector<Phase>(std::begin(legs), std::end(legs)), legsFound), "ScriptPluginPath's legs are in the order they were\n" + legsFound);
+    const std::string pluginHeader = withoutComments(readFile("src/core/ScriptPluginPath.hpp"));
+    CHECK_MSG(pluginHeader.find("std::string ScriptPluginPath();") != std::string::npos, "and the header declares it");
+}
+
 } // namespace
 
 namespace {
@@ -5161,16 +5574,18 @@ namespace {
 // counter), each against the number they made when the case was last edited: a floor, so a check added raises nothing until the number here
 // is raised with it (EXACTLY: a floor with room under it lets a small case fall out of the list unseen; at the tip the review read, the two
 // numbers were the counts to the check, 534 and 133, which `floors-at-the-review-tip.txt` of the fix pass measured), and a case taken
-// out of the list fails it by name. 565 and 155 are the fix pass's: the delta case adds 31 to the first, the depth checks, the sprite
-// uv omission and the UI pass's call add 22 to the second.
+// out of the list fails it by name. 565 and 155 were the C4 fix pass's: the delta case added 31 to the first, the depth checks, the sprite
+// uv omission and the UI pass's call 22 to the second. 614 and 177 are C5's: the three startup cases (PublishContext, the frame's close, LoadStartupWorld) add 49 to
+// the first, and the constructor's order case (with the moved texts) adds 22 to the second. The plugin path's case is in neither list: how many of its legs a tree
+// lets it reach depends on whether the build put a plugin beside the test binary, so its check count is not one number.
 void testTheDriverOnlyCasesWereRun(int checks) {
-    constexpr int kDriverOnlyChecks = 565;
+    constexpr int kDriverOnlyChecks = 614;
     CHECK_MSG(checks >= kDriverOnlyChecks, "the driver-only cases made " + std::to_string(checks) + " checks (at least " + std::to_string(kDriverOnlyChecks) +
                                                " are expected: a case was dropped from the list, or lost checks)");
 }
 
 void testTheSourceTextCasesWereRun(int checks) {
-    constexpr int kSourceTextChecks = 155;
+    constexpr int kSourceTextChecks = 177;
     CHECK_MSG(checks >= kSourceTextChecks, "the three source-text cases made " + std::to_string(checks) + " checks (at least " + std::to_string(kSourceTextChecks) +
                                                " are expected: a case was dropped from the list, or lost checks)");
 }
@@ -5201,6 +5616,7 @@ static void runTests() {
     testTheDriverEqualsTheFrozenLegacyFrameOnAReplay();
     testTheDriverWasComparedInEveryWorld();
     testRunFrameWasComparedInEveryWorldItCouldTake();
+    testScriptPluginPathLooksBesideTheExecutableThenTheBuildTreesThenGivesTheName();
     const int checksBeforeTheDriverOnlyCases = ::test::g_checks;
     testATickRunsItsStepsInTheAppsOrder();
     testTheInputLatchesHandOneTickEachEdge();
@@ -5231,14 +5647,18 @@ static void runTests() {
     testTheStallGuardEndsAWatchedFreeRunAndSaysWhy();
     testTheSinksAreFedEveryTick();
     testNothingIsReadBeforeItIsWritten();
+    testPublishContextPublishesTheTrackerAndTheSceneManagerAndNothingElse();
+    testCloseFrameInputRepublishesTheTrackerAloneAndNeverTheSceneManager();
+    testLoadStartupWorldReturnsWhatTheLoadAndPlayReturned();
     testTheDriverOnlyCasesWereRun(::test::g_checks - checksBeforeTheDriverOnlyCases);
     const int checksBeforeTheSourceTextCases = ::test::g_checks;
     testRunHandsThePhasesWhatTheyAreMeantToGet();
     testRunAndRunFrameCallThePhasesInOneOrder();
     testRunFrameHandsThePhasesWhatTheyAreMeantToGet();
+    testTheConstructorStartsTheWorldInTheAppsOrder();
     testTheSourceTextCasesWereRun(::test::g_checks - checksBeforeTheSourceTextCases);
 }
 
-// The floor is the harness's guard against a suite that quietly ran less. It was 40 while the suite was 163 checks, 650 of 685 after C3, 870 of 919 after the phases, 1310 of 1389 after RunFrame, 1330 of 1400 after the stage's mutants and is now 1370 of 1453: the
+// The floor is the harness's guard against a suite that quietly ran less. It was 40 while the suite was 163 checks, 650 of 685 after C3, 870 of 919 after the phases, 1310 of 1389 after RunFrame, 1330 of 1400 after the stage's mutants, 1370 of 1453 after C4's fix pass, and is now 1440 of 1526 (C5: the startup cases): the
 // worlds, the driver-only cases and the source-text cases each have a count of their own above, and this one catches the rest.
-TEST_MAIN("test_simdriver", 1370)
+TEST_MAIN("test_simdriver", 1440)

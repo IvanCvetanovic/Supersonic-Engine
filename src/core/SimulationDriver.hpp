@@ -59,6 +59,10 @@ struct SerializationResult;
 // WHAT STAYS IN Run: the window, the devices (InputPolling::Poll, the camera), the editor's gates, audio, animation and particles, the
 // time-travel record, the editor wiring and BuildUI, the edit-mode clears, ImGui::Render, and everything after. The driver never sets a wall
 // clock on the pacer, which is what makes RunFrame virtual time.
+//
+// THE START OF A RUN (C5). PublishContext publishes the two pointers the layers read (the contact tracker and the scene manager) once, at the place the
+// app's constructor published them; with LoadStartupWorld (core/StartupWorld.hpp) and ScriptPluginPath (core/ScriptPluginPath.hpp), which are the rest of
+// the constructor's startup moved out word for word, it is what a host with no window calls instead of retyping the constructor.
 class SimulationDriver {
 public:
     // What it borrows. References, so a driver cannot be built without them and cannot be pointed elsewhere.
@@ -146,6 +150,13 @@ public:
     // The size of the virtual view RunFrame publishes (PublishVirtualViewport, core/ViewportInfo.hpp) in the place the editor publishes the real
     // one. A width or a height below one pixel is no view: nothing is published, as in a driver whose view was never set.
     void SetVirtualView(int width, int height);
+
+    // THE TWO POINTERS THE LAYERS READ, published once at the start of a run (C5): the contact tracker as `ContactTracker*` (what touched what this
+    // tick: ScriptEngine and EngineLayer ask the registry's context for it) and the scene manager as `SceneManager*` (a scene change asked for from
+    // wherever a game's code lives, applied at the frame boundary by ApplyPendingSceneLoad). Pointers and not values, because a scene load clears the
+    // registry and the object doing it must not live inside the thing being cleared. Nothing else is published: the window's, the renderer's and the
+    // screen's pointers are the app's, and a host with no window has none. CloseFrameInput republishes the tracker alone, every frame, and never this.
+    void PublishContext();
 
     // THIS FRAME's contacts, for the editor's count: every tick's, appended. A frame with no tick has none.
     const std::vector<PhysicsSystem::Contact>& FrameContacts() const { return m_frameContacts; }

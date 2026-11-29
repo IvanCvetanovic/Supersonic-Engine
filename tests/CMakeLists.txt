@@ -108,7 +108,8 @@ set_tests_properties(test_debugdraw PROPERTIES WORKING_DIRECTORY "${SUPERSONIC_S
 # phases (PreSimulate, Interpolate, UpdateLayers, ResolveWorldTransforms, ApplyPendingSceneLoad, CloseFrameInput) one case each, and the
 # headless composite RunFrame held to the same transcription, with a source-text case that Run and RunFrame call the phases in one order.
 # WORKING_DIRECTORY: it reads src/core/SupersonicApp.hpp (the scene-loaded hook),
-# src/core/SupersonicApp.cpp, src/core/SimulationDriver.cpp, src/core/FrameTiming.hpp, src/core/SimulationClock.hpp,
+# src/core/SupersonicApp.cpp, src/core/SimulationDriver.cpp, src/core/StartupWorld.cpp, src/core/ScriptPluginPath.cpp, src/core/ScriptPluginPath.hpp,
+# src/core/FrameTiming.hpp, src/core/SimulationClock.hpp,
 # assets/scenes/MainScene.scene and tests/smoke/driver_*.scene and debugdraw_30hz.scene, which resolve against the repository root.
 add_engine_test(test_simdriver)
 set_tests_properties(test_simdriver PROPERTIES WORKING_DIRECTORY "${SUPERSONIC_SRC}")
