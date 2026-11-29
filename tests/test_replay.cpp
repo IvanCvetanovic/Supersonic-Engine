@@ -2407,7 +2407,13 @@ static void testASessionCarriesTheClicksAndTheViewportOfATick() {
             CHECK_MSG(viewport->pointerOverGame == plan[t].over, "with the pointer where it was" + at);
         }
     }
-    CHECK_MSG(!rig.session.Diverged(), "and the replay of it reproduces (neither the clicks nor the viewport are hashed)");
+    // The run lands where it was recorded (neither the clicks nor the viewport are hashed: this is the rest of the session, not
+    // the UI facts), so the verdict is the plain one.
+    std::ostringstream verdict;
+    CHECK(rig.session.Finish(registry, "", verdict));
+    CHECK_MSG(!rig.session.Diverged() &&
+                  verdict.str() == "Replay reproduced 6 of 6 recorded tick(s) across 2 checkpoint(s).\n",
+              "and the replay of it reproduces: " + verdict.str());
     resetDevices();
 }
 
