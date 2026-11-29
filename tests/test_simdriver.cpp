@@ -3702,6 +3702,16 @@ void testASceneReplacedLastFrameIsAnnouncedBeforeTheFirstTick() {
 
 // ---- ApplyPendingSceneLoad ------------------------------------------------------------------------------------------------------
 
+// How many entries of the log ring have this level, category and exact message: the load's two log lines are what an owner reads in the log to
+// know a load happened or failed, and nothing in a world's state shows them.
+size_t loggedExactly(Log::Level level, const std::string& category, const std::string& message) {
+    size_t count = 0;
+    for (const Log::Entry& entry : Log::Snapshot()) {
+        if (entry.level == level && entry.category == category && entry.message == message) ++count;
+    }
+    return count;
+}
+
 size_t countTransforms(entt::registry& registry) {
     size_t count = 0;
     for (const entt::entity entity : registry.view<TransformComponent>()) {
@@ -3774,6 +3784,9 @@ void testApplyPendingSceneLoadClearsAndResetsInOrder() {
         w.sceneManager.RequestLoad(kParented);
         w.driver->ApplyPendingSceneLoad();
         CHECK_MSG(w.sceneLoadedHookCalls == 1, "a load that worked: the hook is called once (" + std::to_string(w.sceneLoadedHookCalls) + ")");
+        CHECK_MSG(!w.lastHookResult.message.empty() && loggedExactly(Log::Level::Info, "SupersonicApp", w.lastHookResult.message) >= 1 &&
+                      loggedExactly(Log::Level::Error, "SupersonicApp", w.lastHookResult.message) == 0,
+                  "and the load's own message is logged at Info, in the category the app logged it in, and not as an error");
         CHECK_MSG(seen.ok && !seen.message.empty() && w.lastHookResult.ok, "and is handed the result of the load: ok, with its message");
         CHECK_MSG(seen.tracked == 0, "the tracker was cleared BEFORE the hook (" + std::to_string(seen.tracked) + " tracked entities were left)");
         CHECK_MSG(seen.held == 0, "and so was the held list");
@@ -3822,6 +3835,9 @@ void testApplyPendingSceneLoadClearsAndResetsInOrder() {
         w.driver->ApplyPendingSceneLoad();
         CHECK_MSG(w.sceneLoadedHookCalls == 1 && !w.lastHookResult.ok && !w.lastHookResult.message.empty(),
                   "a load that failed: the hook is still called once, with the failure and its message");
+        CHECK_MSG(loggedExactly(Log::Level::Error, "SupersonicApp", w.lastHookResult.message) >= 1 &&
+                      loggedExactly(Log::Level::Info, "SupersonicApp", w.lastHookResult.message) == 0,
+                  "and the failure is logged as an ERROR, in the app's category, and not as a load that worked");
         CHECK_MSG(Trace::Contacts(w.registry) == tracker && w.contactTracker.TrackedEntityCount() > 0 && seen.tracked == w.contactTracker.TrackedEntityCount(),
                   "the tracker is KEPT: the old scene is still open");
         CHECK_MSG(w.driver->DebugContacts().Held().size() == held && held > 0 && seen.held == held, "and so is the held list");
@@ -4362,6 +4378,82 @@ void testRunFrameFeedsTheDevicesTheAwaySnapshot() {
     restInput();
 }
 
+void testRunFrameDiscardsWhatAPausedGameWillNotConsumeAndOnlyThat() {
+    // RunFrame hands PreSimulate the game's own pause and nothing else (the editor is always playing and never scrubbing in a headless run):
+    // a press made while the dial is paused is dropped (it must not reach the first tick after the resume), and a press made while the game
+    // runs is handed to the first tick. The equal-run worlds stage no input between frames (the transcription's frames are told nothing of it),
+    // so this is the case that holds the argument by behaviour.
+    for (const bool paused : {true, false}) {
+        restInput();
+        Input::BindActionKey("Fire", Key::Space);
+        pressAndMove(false, 10.0f);   // an action seen for the first time is seeded with what it reads: this is the first look
+        Input::BeginTickInput();
+        Input::DiscardPendingTickInput();
+
+        DriverWorld w;
+        if (!startDriverWorld(w, kMainScene, {})) {
+            CHECK_MSG(false, "the world starts: " + w.error);
+            restInput();
+            return;
+        }
+        auto probeOwner = std::make_unique<LatchProbe>();
+        LatchProbe* probe = probeOwner.get();
+        probe->button = addButton(w.registry);
+        w.layers.Push(std::move(probeOwner), w.registry);
+        legacy::FrameIn in;
+        in.deltaTime = 1.0f / 60.0f;
+        TimeControl::Get(w.registry).SetPaused(paused);
+        pressAndMove(true, 25.0f);
+        runFrame(w, in);
+        if (paused) {
+            CHECK_MSG(probe->rows.empty(), "a paused game runs no tick in RunFrame");
+            TimeControl::Get(w.registry).SetPaused(false);
+            runFrame(w, in);
+        }
+        const std::string which = paused ? "paused" : "running";
+        CHECK_MSG(probe->rows.size() == 1, which + ": the first tick runs");
+        if (probe->rows.size() == 1) {
+            CHECK_MSG(probe->rows[0].pressed == !paused, which + (paused ? ": the press made while paused is not handed to the first tick after the resume"
+                                                                         : ": the press is handed to the first tick (the control)"));
+        }
+        restInput();
+    }
+}
+
+void republishesTheTrackerAfterTheLoad(const AnnounceFrame& how) {
+    // The click discard and the tracker's republish close the frame's input AFTER the scene load, never before it: a load clears the registry and
+    // a stale context entry is worse than a missing one, so the pointer is published again once the load is done. The hook is called by the
+    // load, before the frame's close: with the entry erased before the frame, the hook sees it ABSENT and the frame leaves it published.
+    const std::string who = std::string(how.who) + ": ";
+    restInput();
+    DriverWorld w;
+    if (!startDriverWorld(w, kMainScene, {})) {
+        CHECK_MSG(false, who + "the world starts: " + w.error);
+        return;
+    }
+    bool presentAtTheHook = true;
+    bool hooked = false;
+    w.atTheHook = [&](const SerializationResult&) {
+        hooked = true;
+        presentAtTheHook = w.registry.ctx().find<ContactTracker*>() != nullptr;
+    };
+    legacy::FrameIn in;
+    in.deltaTime = 1.0f / 60.0f;
+    how.frame(w, in);
+    w.registry.ctx().erase<ContactTracker*>();
+    w.sceneManager.RequestLoad(kParented);
+    how.frame(w, in);
+    CHECK_MSG(hooked && !presentAtTheHook, who + "the load is applied before the frame's input is closed: the hook finds the tracker's pointer not yet republished");
+    const auto* found = w.registry.ctx().find<ContactTracker*>();
+    CHECK_MSG(found != nullptr && *found == &w.contactTracker, who + "and the frame leaves it published");
+    restInput();
+}
+
+void testTheTrackerIsRepublishedAfterTheLoad() {
+    republishesTheTrackerAfterTheLoad({"the app's frame (the suite's copy of Run's wiring)", appFrame});
+    republishesTheTrackerAfterTheLoad({"RunFrame", runFrame});
+}
+
 // ---- the source-text cases ---------------------------------------------------------------------------------------------------
 
 // Runs of whitespace (and a comment's slashes at a line start) reduced to single spaces, so a statement that wraps across lines
@@ -4893,7 +4985,7 @@ namespace {
 // counter), each against the number they made when the case was last edited: a floor, so a check added raises nothing, and a case taken
 // out of the list, which takes at least a handful, fails it by name.
 void testTheDriverOnlyCasesWereRun(int checks) {
-    constexpr int kDriverOnlyChecks = 523;
+    constexpr int kDriverOnlyChecks = 534;
     CHECK_MSG(checks >= kDriverOnlyChecks, "the driver-only cases made " + std::to_string(checks) + " checks (at least " + std::to_string(kDriverOnlyChecks) +
                                                " are expected: a case was dropped from the list, or lost checks)");
 }
@@ -4944,6 +5036,8 @@ static void runTests() {
     testTheVirtualViewIsPublishedAfterTheTicksOfTheFirstFrame();
     testPublishVirtualViewportMakesTheEditorsTwoWrites();
     testRunFrameFeedsTheDevicesTheAwaySnapshot();
+    testRunFrameDiscardsWhatAPausedGameWillNotConsumeAndOnlyThat();
+    testTheTrackerIsRepublishedAfterTheLoad();
     testAChildUnderAnInterpolatedParentReadsTheDrawnPoseOfTheLastFrame();
     testTheTrackerSeesOneTicksContactsWhateverTheFrameRan();
     testAHeldTickTellsTheTrackerNothingStartedAndNothingStopped();
@@ -4965,6 +5059,6 @@ static void runTests() {
     testTheSourceTextCasesWereRun(::test::g_checks - checksBeforeTheSourceTextCases);
 }
 
-// The floor is the harness's guard against a suite that quietly ran less. It was 40 while the suite was 163 checks, 650 of 685 after C3, 870 of 919 after the phases and is now 1310 of 1389: the
+// The floor is the harness's guard against a suite that quietly ran less. It was 40 while the suite was 163 checks, 650 of 685 after C3, 870 of 919 after the phases, 1310 of 1389 after RunFrame and is now 1330 of 1400: the
 // worlds, the driver-only cases and the source-text cases each have a count of their own above, and this one catches the rest.
-TEST_MAIN("test_simdriver", 1310)
+TEST_MAIN("test_simdriver", 1330)

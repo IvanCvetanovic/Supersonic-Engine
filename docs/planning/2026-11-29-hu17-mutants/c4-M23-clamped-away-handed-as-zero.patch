@@ -1,0 +1,14 @@
+diff --git a/src/core/SupersonicApp.cpp b/src/core/SupersonicApp.cpp
+index 69702a3..5314f53 100644
+--- a/src/core/SupersonicApp.cpp
++++ b/src/core/SupersonicApp.cpp
+@@ -1825,7 +1825,8 @@ void SupersonicApp::Run() {
+             // seconds, alpha and the stall guard. The two gates around it are the editor's and stay here. What the
+             // frame hands it is the delta the simulation is fed, the time the clamp threw away, whether the editor
+             // stepped, and whether nobody is watching (--frames: the stall guard's "nobody to resume a pause").
+-            m_driver.Simulate({deltaTime, clampedAway, stepping, m_options.maxFrames > 0});
++            static_cast<void>(clampedAway);
++            m_driver.Simulate({deltaTime, 0.0, stepping, m_options.maxFrames > 0});
+             // The ticks the frame ran, for the perf readout: the pacer counts them in EndTick and zeroes them only in
+             // BeginFrame, so this is the value the block used to store between EndFrame and alpha.
+             m_perfTicks = m_pacer.Ticks();

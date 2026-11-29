@@ -67,7 +67,7 @@ struct ViewportInfo {
 // Here rather than in Input, for the reason UIInput owns the clicks half of a
 // recorded tick: a viewport is a UI fact, and Input does not know what a
 // registry or a rectangle is. These are the two ends of the translation, and
-// SupersonicApp calls one on the way out and the other on the way in.
+// RecordingSession::Step calls one on the way out and the other on the way in (from SimulationDriver's tick).
 //
 // A POINTER POSITION IS MEANINGLESS WITHOUT THIS. A recorded tick holds where
 // the pointer was in screen pixels, and every game turns that into a world

@@ -1,0 +1,13 @@
+diff --git a/src/core/SimulationDriver.cpp b/src/core/SimulationDriver.cpp
+index aaa65db..235bd93 100644
+--- a/src/core/SimulationDriver.cpp
++++ b/src/core/SimulationDriver.cpp
+@@ -473,8 +473,6 @@ void SimulationDriver::RunFrame(float deltaTime) {
+ 
+     UpdateLayers(deltaTime);
+ 
+-    ResolveWorldTransforms();
+-
+     // Where BuildUI publishes where the game is and the camera's aspect: after the first pass and before the scene load. The first tick of the
+     // first frame has seen none, as in the app.
+     if (m_viewWidth >= 1 && m_viewHeight >= 1) {

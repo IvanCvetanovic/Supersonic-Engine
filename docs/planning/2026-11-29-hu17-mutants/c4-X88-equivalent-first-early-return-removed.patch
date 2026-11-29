@@ -1,0 +1,12 @@
+diff --git a/src/core/SimulationDriver.cpp b/src/core/SimulationDriver.cpp
+index aaa65db..7e6b58e 100644
+--- a/src/core/SimulationDriver.cpp
++++ b/src/core/SimulationDriver.cpp
+@@ -382,7 +382,6 @@ void SimulationDriver::ResolveWorldTransforms() {
+ }
+ 
+ void SimulationDriver::ApplyPendingSceneLoad() {
+-    if (!m_p.sceneManager.HasPending()) return;
+ 
+     SerializationResult result{};
+     if (!m_p.sceneManager.ApplyPending(m_p.registry, result)) return;

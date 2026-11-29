@@ -149,11 +149,13 @@ public:
     // whose simulate block did not run.
     bool FramePaused() const { return m_framePaused; }
 
-    // The edit-mode clears (the frame's list, then the debug memory, in that order), and the clear a scene load does.
+    // The edit-mode clears (the frame's list, then the debug memory, in that order: Run's, because the clear of the tracker beside them writes the
+    // app's own member), and the clear a scene load does (ApplyPendingSceneLoad's).
     void ClearContactViews();
     void ClearDebugContacts();
 
-    // Where Run declared its local: after SyncScene, before the gate, so a frame whose simulate block does not run reads false.
+    // Where Run declared its local: after SyncScene, before the gate, so a frame whose simulate block does not run reads false. PreSimulate makes
+    // the call; it stays public because a suite reads what it does.
     void ClearFramePaused();
 
 private:

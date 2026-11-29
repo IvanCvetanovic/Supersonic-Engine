@@ -1,0 +1,13 @@
+diff --git a/src/core/SimulationDriver.cpp b/src/core/SimulationDriver.cpp
+index aaa65db..03c748a 100644
+--- a/src/core/SimulationDriver.cpp
++++ b/src/core/SimulationDriver.cpp
+@@ -371,7 +371,7 @@ void SimulationDriver::UpdateLayers(float deltaTime) {
+     // The per-frame half, after the engine's own systems and before the
+     // world transforms are resolved below - so a layer that moves
+     // something has it rendered this frame rather than next.
+-    { SUPERSONIC_PROFILE(GameLayers); m_p.layers.Update(m_p.registry, deltaTime); }
++    m_p.layers.Update(m_p.registry, deltaTime);
+ }
+ 
+ void SimulationDriver::ResolveWorldTransforms() {

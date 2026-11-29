@@ -84,8 +84,8 @@ public:
     // cue to forget handles and look the scene up again (EntityIds::Find, by the stable id a
     // layer kept, finds an entity again across a load).
     //
-    // Called from LayerStack::SyncScene, which the app runs once a frame before its tick
-    // loop, for every layer whose last-told scene is not the registry's current one: so once
+    // Called from LayerStack::SyncScene, which SimulationDriver::PreSimulate runs once a frame
+    // (the app and the headless frame both) before its tick loop, for every layer whose last-told scene is not the registry's current one: so once
     // however many replacements happened since, in push order, and never for the scene the
     // layer was pushed into. The default does nothing, so a layer that holds no handles
     // overrides nothing and an existing game compiles and behaves as before.

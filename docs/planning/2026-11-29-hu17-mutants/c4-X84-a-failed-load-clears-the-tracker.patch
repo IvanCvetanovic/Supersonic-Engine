@@ -1,0 +1,12 @@
+diff --git a/src/core/SimulationDriver.cpp b/src/core/SimulationDriver.cpp
+index aaa65db..8e42624 100644
+--- a/src/core/SimulationDriver.cpp
++++ b/src/core/SimulationDriver.cpp
+@@ -400,6 +400,7 @@ void SimulationDriver::ApplyPendingSceneLoad() {
+         // And the contacts the debug view holds: they name entities of the level just left.
+         ClearDebugContacts();
+     } else {
++        m_p.contactTracker.Clear();
+         // A failed load leaves the previous scene open - Deserialize parses
+         // before it touches the registry - so this is a report, not a crash.
+         SUPERSONIC_LOG_ERROR("SupersonicApp") << result.message;

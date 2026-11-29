@@ -1,0 +1,13 @@
+diff --git a/src/core/SimulationDriver.cpp b/src/core/SimulationDriver.cpp
+index aaa65db..e35e9eb 100644
+--- a/src/core/SimulationDriver.cpp
++++ b/src/core/SimulationDriver.cpp
+@@ -467,7 +467,7 @@ void SimulationDriver::RunFrame(float deltaTime) {
+ 
+     PreSimulate(TimeControl::Get(m_p.registry).DiscardsQueuedInput());
+ 
+-    Simulate({deltaTime, 0.0, false, true});
++    Simulate({deltaTime, 0.0, false, false});
+ 
+     Interpolate();
+ 

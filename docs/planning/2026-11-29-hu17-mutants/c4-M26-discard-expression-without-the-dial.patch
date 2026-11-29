@@ -1,0 +1,14 @@
+diff --git a/src/core/SupersonicApp.cpp b/src/core/SupersonicApp.cpp
+index 69702a3..f72140c 100644
+--- a/src/core/SupersonicApp.cpp
++++ b/src/core/SupersonicApp.cpp
+@@ -1815,8 +1815,7 @@ void SupersonicApp::Run() {
+         // are dropped (the editor's pause, a scrub, the game's own pause menu: the expression is evaluated HERE, where the discard stood, with the
+         // editor's play state read now); every layer whose scene was replaced is told, before the first tick that could read a stale handle; and
+         // the paused flag is cleared, so a frame whose simulate block does not run reads not paused.
+-        m_driver.PreSimulate(!(m_playMode.ShouldSimulate() || stepping) || TimeTravelDebugger::IsRewinding() ||
+-                             timeControl.DiscardsQueuedInput());
++        m_driver.PreSimulate(!(m_playMode.ShouldSimulate() || stepping) || TimeTravelDebugger::IsRewinding());
+ 
+         if (m_playMode.ShouldSimulate() || stepping) {
+         if (!TimeTravelDebugger::IsRewinding()) {

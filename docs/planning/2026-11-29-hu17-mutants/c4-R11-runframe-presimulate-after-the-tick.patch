@@ -1,0 +1,17 @@
+diff --git a/src/core/SimulationDriver.cpp b/src/core/SimulationDriver.cpp
+index aaa65db..806d19a 100644
+--- a/src/core/SimulationDriver.cpp
++++ b/src/core/SimulationDriver.cpp
+@@ -465,10 +465,10 @@ void SimulationDriver::RunFrame(float deltaTime) {
+     // with no window sets it, as a --hidden window does) this is the away snapshot, the pointer at (-1, -1).
+     Input::Update(RawInputState{});
+ 
+-    PreSimulate(TimeControl::Get(m_p.registry).DiscardsQueuedInput());
+-
+     Simulate({deltaTime, 0.0, false, true});
+ 
++    PreSimulate(TimeControl::Get(m_p.registry).DiscardsQueuedInput());
++
+     Interpolate();
+ 
+     UpdateLayers(deltaTime);

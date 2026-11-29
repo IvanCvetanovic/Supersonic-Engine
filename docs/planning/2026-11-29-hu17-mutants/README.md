@@ -233,3 +233,108 @@ What the fix pass's table shows:
   The sweep covered the single-line statements and the hand mutants the rest of the conditions listed; it is not a proof, and a later stage that edits
   `Simulate` should run it again: `c3-sweep.py` in this directory is the tool (its header says how to run it; about 20 minutes on four CPUs).
 
+
+
+## C4: the other frame phases and `RunFrame` (`c4-` patches, `c4-sweep.py`)
+
+The `c4-` patches apply to the commit "HU17 C4: RunFrame - the headless composite" (`git log --oneline --grep 'HU17 C4: RunFrame'`). They edit `src/`
+only, so they apply unchanged to the commit after it as well. They were run on a scratch worktree of it (`/tmp/hu17-mut-c4`, an unmodified checkout of the same commit
+beside it, both removed) in two passes, each patch one edit at a time on the unmodified tree:
+
+- the FIRST pass, against the suite as the commit leaves it (1391 checks): `test_simdriver` and `test_debugdraw`; the whole corpus
+  (`tools/verify-sim-corpus.sh compare --once` against the unmodified app's traces, every file of every line, the host rebuilt from the mutated tree) for the 23 patches
+  that touch `Run` or the phases the app calls; and `tools/speed.py check --only cubes_10k` against `tools/speed/counts.json` for M16 to M18;
+- the SECOND pass, against the FINAL suite (1400 checks), for all 50, with the corpus again for the three that were rewritten after the first pass (M23, X79 and X98 did
+  not build, or did nothing). The corpus and speed columns of the table are the first pass's, the suite columns the second's.
+
+`R` is a mutant in `Run`'s (or `SupersonicApp.hpp`'s) wiring and `D` one inside the driver. "Source read from the mutated tree" is the suite run with the mutated text in
+the working directory (the source-text cases read it, so each wiring mutant fails one); "from an unmodified checkout" runs the same binary from a checkout whose
+sources are not mutated, so only a world or a driver-only case can fail it: the second number is what BEHAVIOUR holds. Replay one in a scratch worktree, never in the
+working tree (the commands at the top of this file; add `--target sim_trace_host SupersonicEngine GameScripts` for the corpus and `tools/speed.py check --exe
+<that engine> --bench <speed_bench> --only cubes_10k` for the transform passes).
+
+| Patch | The bug | Card id | R/D | `test_simdriver` failing checks: source read from the mutated tree / from an unmodified checkout (behaviour only) | `test_debugdraw` | corpus |
+|---|---|---|---|---|---|---|
+| `c4-M14-presimulate-below-the-simulate-block.patch` | Run calls PreSimulate below the simulate block (SyncScene, the discard and the paused flag's clear all after the ticks) | M14 | R | 4 / 0 | 0 | moved 2: K13 K22 |
+| `c4-M15-interpolate-below-the-layers.patch` | Run calls Interpolate after the layers' OnUpdate | M15 | R | 3 / 0 | 0 | moved 7: K11a K11b K11c K11d K12 K16a K16b |
+| `c4-M16-pass-one-dropped.patch` | Run's first transform pass dropped | M16 | R | 6 / 0 | 0 | moved 29: K1 K2 K3 K4 K5 K6 K7 K8 K9 K10 K11a K11b K11c K11d K12 K13 K14 K15 K16a K16b K17 K18a K18b K19a K19b K19c K20 K21 K22; speed: FAILS |
+| `c4-M17-pass-two-dropped.patch` | Run's second transform pass dropped | M17 | R | 5 / 0 | 0 | moved 29: K1 K2 K3 K4 K5 K6 K7 K8 K9 K10 K11a K11b K11c K11d K12 K13 K14 K15 K16a K16b K17 K18a K18b K19a K19b K19c K20 K21 K22; speed: FAILS |
+| `c4-M18-extra-pass-before-the-ticks.patch` | Run makes a third pass before PreSimulate, the 'helpful refresh' | M18 | R | 4 / 0 | 0 | moved 29: K1 K2 K3 K4 K5 K6 K7 K8 K9 K10 K11a K11b K11c K11d K12 K13 K14 K15 K16a K16b K17 K18a K18b K19a K19b K19c K20 K21 K22; speed: FAILS |
+| `c4-M19-pacer-reset-dropped-from-the-load.patch` | ApplyPendingSceneLoad no longer resets the pacer | M19 | D | 10 / 9 | 0 | moved 2: K13 K22 |
+| `c4-M23-clamped-away-handed-as-zero.patch` | Run hands Simulate 0.0 for clampedAway | M23 | R | 1 / 0 | 0 | moved 0: none |
+| `c4-M24-stepping-handed-as-false.patch` | Run hands Simulate false for stepping | M24 | R | 1 / 0 | 0 | moved 0: none |
+| `c4-M25-close-frame-input-reads-the-play-state-before-the-ui.patch` | Run reads the play state before BuildUI and hands CloseFrameInput that | M25 | R | 3 / 0 | 0 | moved 0: none |
+| `c4-M26-discard-expression-without-the-dial.patch` | Run's discard expression without timeControl.DiscardsQueuedInput() | M26 | R | 1 / 0 | 0 | moved 0: none |
+| `c4-X76-discard-inverted.patch` | PreSimulate discards when told NOT to | this stage | D | 12 / 11 | 0 | moved 0: none |
+| `c4-X77-announce-before-the-discard.patch` | PreSimulate calls SyncScene before the discard (expected equivalent) | this stage | D | 1 / 0 | 0 | - |
+| `c4-X78-interpolate-at-alpha-zero.patch` | Interpolate hands Apply an alpha of 0 | this stage | D | 19 / 18 | 0 | moved 3: K11a K11c K12 |
+| `c4-X79-layers-handed-the-ticks-step.patch` | UpdateLayers hands the layers the default tick, not the frame's delta | this stage | D | 2 / 1 | 0 | moved 0: none |
+| `c4-X80-layers-update-outside-its-scope.patch` | UpdateLayers without its GameLayers profile scope | this stage | D | 1 / 0 | 0 | - |
+| `c4-X81-transform-pass-outside-its-scope.patch` | ResolveWorldTransforms without its Transform profile scope | this stage | D | 1 / 0 | 0 | - |
+| `c4-X82-hook-before-the-clears.patch` | ApplyPendingSceneLoad calls the hook before the tracker and held-list clears | this stage | D | 3 / 2 | 0 | moved 2: K13 K22 |
+| `c4-X83-pacer-reset-before-the-hook.patch` | ApplyPendingSceneLoad resets the pacer before the hook | this stage | D | 3 / 2 | 0 | moved 0: none |
+| `c4-X84-a-failed-load-clears-the-tracker.patch` | a failed load clears the tracker | this stage | D | 2 / 1 | 0 | moved 0: none |
+| `c4-X85-hook-only-after-a-load-that-worked.patch` | the hook is not called for a failed load | this stage | D | 7 / 6 | 0 | moved 0: none |
+| `c4-X86-pacer-reset-only-after-a-load-that-worked.patch` | a failed load does not reset the pacer | this stage | D | 2 / 1 | 0 | moved 0: none |
+| `c4-X87-nothing-pending-still-calls-the-hook-and-resets.patch` | both early returns gone: nothing pending still calls the hook and resets the pacer | this stage | D | 256 / 255 | 0 | moved 29: K1 K2 K3 K4 K5 K6 K7 K8 K9 K10 K11a K11b K11c K11d K12 K13 K14 K15 K16a K16b K17 K18a K18b K19a K19b K19c K20 K21 K22 |
+| `c4-X88-equivalent-first-early-return-removed.patch` | the HasPending early return removed (EQUIVALENT: the ApplyPending one shields it) | this stage | D | 1 / 0 | 0 | - |
+| `c4-X89-equivalent-second-early-return-removed.patch` | the ApplyPending early return removed (EQUIVALENT: HasPending shields it, and it is unreachable with the real SceneManager) | this stage | D | 1 / 0 | 0 | - |
+| `c4-X90-click-discard-ignores-the-paused-flag.patch` | CloseFrameInput ignores the state the frame began with | this stage | D | 5 / 4 | 0 | - |
+| `c4-X91-click-discard-ignores-the-dial.patch` | CloseFrameInput ignores the dial as it stands | this stage | D | 3 / 2 | 0 | - |
+| `c4-X92-click-discard-ignores-the-play-state.patch` | CloseFrameInput ignores its argument | this stage | D | 4 / 3 | 0 | - |
+| `c4-X93-click-discard-never-keeps-a-click.patch` | CloseFrameInput always discards | this stage | D | 14 / 13 | 0 | - |
+| `c4-X94-tracker-not-republished.patch` | CloseFrameInput does not republish the tracker's pointer | this stage | D | 5 / 4 | 0 | moved 0: none |
+| `c4-X95-hook-captures-the-editor-layer-when-the-driver-is-built.patch` | SupersonicApp.hpp's hook captures m_editorLayer.get() when the driver is built (null for ever) | this stage | R | 2 / 0 | 0 | - |
+| `c4-X96-close-frame-input-handed-true.patch` | Run hands CloseFrameInput true instead of the live play state | this stage | R | 3 / 0 | 0 | moved 0: none |
+| `c4-X97-layers-handed-the-ticks-step-by-run.patch` | Run hands UpdateLayers 1/60 on a frame that ran ticks | this stage | R | 2 / 0 | 0 | moved 0: none |
+| `c4-X98-edit-mode-clear-above-the-load.patch` | Run moves the edit-mode clears above ApplyPendingSceneLoad's call | this stage | R | 2 / 0 | 0 | moved 0: none |
+| `c4-R1-runframe-feeds-no-devices.patch` | RunFrame does not call Input::Update | RunFrame | D | 3 / 1 | 0 | - |
+| `c4-R2-runframe-never-discards.patch` | RunFrame hands PreSimulate false | RunFrame | D | 2 / 1 | 0 | - |
+| `c4-R3-runframe-says-somebody-is-watching.patch` | RunFrame hands Simulate nobodyWatching = false | RunFrame | D | 5 / 4 | 0 | - |
+| `c4-R4-runframe-publishes-the-view-before-the-ticks.patch` | RunFrame publishes the virtual view before PreSimulate (H-c) | RunFrame | D | 3 / 2 | 0 | - |
+| `c4-R5-runframe-publishes-the-view-after-the-load.patch` | RunFrame publishes the virtual view after the load | RunFrame | D | 2 / 1 | 0 | - |
+| `c4-R6-runframe-hands-the-click-discard-false.patch` | RunFrame hands CloseFrameInput false | RunFrame | D | 4 / 3 | 0 | - |
+| `c4-R7-runframe-without-its-first-pass.patch` | RunFrame without its first transform pass | RunFrame | D | 6 / 4 | 0 | - |
+| `c4-R8-runframe-without-its-second-pass.patch` | RunFrame without its second transform pass | RunFrame | D | 11 / 10 | 0 | - |
+| `c4-R9-runframe-layers-before-interpolate.patch` | RunFrame calls UpdateLayers before Interpolate | RunFrame | D | 116 / 115 | 0 | - |
+| `c4-R10-runframe-load-after-the-click-discard.patch` | RunFrame applies the load after CloseFrameInput | RunFrame | D | 2 / 1 | 0 | - |
+| `c4-R11-runframe-presimulate-after-the-tick.patch` | RunFrame calls PreSimulate after Simulate | RunFrame | D | 13 / 12 | 0 | - |
+| `c4-R12-virtual-view-aspect-inverted.patch` | PublishVirtualViewport writes height / width | RunFrame | D | 4 / 4 | 0 | - |
+| `c4-R13-virtual-view-pointer-not-over-the-game.patch` | PublishVirtualViewport says the pointer is not over the game | RunFrame | D | 2 / 2 | 0 | - |
+| `c4-R14-virtual-view-origin-not-zero.patch` | PublishVirtualViewport's rectangle starts at (1, 1) | RunFrame | D | 2 / 2 | 0 | - |
+| `c4-R15-virtual-view-no-camera-aspect.patch` | PublishVirtualViewport leaves the camera alone | RunFrame | D | 4 / 4 | 0 | - |
+| `c4-R16-set-virtual-view-swaps-the-extent.patch` | SetVirtualView swaps width and height | RunFrame | D | 3 / 3 | 0 | - |
+| `c4-R17-virtual-view-published-for-any-size.patch` | RunFrame publishes a view of 0 by 0 | RunFrame | D | 72 / 71 | 0 | - |
+
+What the C4 table shows:
+
+- **The card's catchers, as run.** M14 (`PreSimulate` below the block) moves K13's and K22's traces (the `S` line that announces the new scene no longer precedes its first tick) and fails the order
+  case, and NOTHING that runs the driver sees it (0 behavioural checks): `SyncScene` is `Run`'s call to make. M15 (`Interpolate` after the layers) moves K11a to K11d, K12 and
+  K16a and K16b (the `drawn` column) and the spelling. M19 (the pacer's reset dropped from the load) moves K13 and K22 and fails 9 behavioural checks. **M16 and M17 are held
+  by more than the card said**: it named `tools/check.sh speed`'s `[Sim] transformPasses` among the hash and trace gates only, and `speed` does fail them ("Transform
+  passes" median 1, "Transforms resolved" 10002, where the file says 2 and 20004), but the corpus compares each K run's stdout too, and the `[Sim]` block is in it, so all 29
+  lines move (the trace columns do not, as the card said: `wm` is refilled before the next tick either way). M18 moves the `wm` column of every line besides.
+- **Held by spelling alone, as the card said** (the behavioural column is 0, and no corpus line or speed count sees it): M23, M24 (`clampedAway` and `stepping` handed as
+  0 and false), M25 (the play state read before the UI: a packaged game's `ShouldSimulate()` is constant), M26 (the discard without the dial), and this stage's X95 (the hook
+  capturing `m_editorLayer.get()` when the driver is built: the driver's contract is held by `testTheSceneLoadedHookIsReadWhenItIsCalled`, and the app's lambda by the text and
+  by the editor session), X96 (`CloseFrameInput(true)` handed by `Run`), X97 (`UpdateLayers` handed 1/60 where the frame's delta is another number: no corpus layer reads
+  its OnUpdate delta), X98 (the edit-mode clears above the load: they write the same state the load clears), and the two profile scopes X80 and X81 (a time is no pass or fail).
+  They are what no machine but the editor session and a free-running window can show.
+- **Equivalent, and said so**: X88 and X89 (either early return of `ApplyPendingSceneLoad` alone: each shields the other, and the second is unreachable with the real
+  `SceneManager`; removing both, X87, fails 255 behavioural checks and moves all 29 lines of the corpus), and X77 (`SyncScene` before the discard: nothing a layer's
+  `OnSceneChanged` can reach reads the pending latch the discard clears).
+- **Every `RunFrame` mutant (R1 to R17) is caught by behaviour.** Two of them were NOT by the suite as first written, and two cases were added for them: R2 (`PreSimulate(false)`: no
+  equal-run world stages input while the game is paused) is now `testRunFrameDiscardsWhatAPausedGameWillNotConsumeAndOnlyThat`, and R10 (the load after the click discard: nothing
+  the state hash, a trace or a pending click can show, because the load replaces the buttons) is now `testTheTrackerIsRepublishedAfterTheLoad`, which reads the tracker's context
+  pointer from inside the hook (erased before the frame: the hook sees it absent, and the frame leaves it published). Both fail their mutant 2 / 1, and the order case still fails each.
+- **Rewritten mutants**: M23 and X79 and X92 did not build under `-Werror` the first time (the variable or parameter they stopped reading is an unused-variable error: with the
+  flag off they would have been built with a warning), and X98 moved a call to the place it already stood; the patches in this directory are the rewritten ones.
+
+THE SWEEP (`c4-sweep.py`; its header says how to run it; 31 single-line statements of the six phases, `ClearContactViews`, `RunFrame` and `PublishVirtualViewport`, about 15
+minutes on four CPUs): 2 do not build without the statement (`SerializationResult result{};` and the layers' scope line, whose parameter becomes unused), and of the 29 that
+do, **28 fail the suite on behaviour alone** (from an unmodified checkout) and the 29th is the HasPending early return, the equivalent mutant X88, which only the spelling
+check fails. The first sweep, against the suite as first written (1389 checks), left two lines that nothing but spelling held: the two log lines of `ApplyPendingSceneLoad`
+(`SUPERSONIC_LOG_INFO("SupersonicApp") << result.message;` and the error line): a load's message is what an owner reads in the log, and no state shows it. The load case
+now asserts each is logged exactly, at its level, in the app's category (and not at the other level), and both rows read 1 failure behaviourally in the second sweep (the raw
+rows of both: `/home/user/hu17-base/evidence-c4/c4-sweep.txt` and `c4-sweep-final.txt`). The sweep deletes single-line statements; the multi-line conditions are mutated by
+hand (M25, M26, X76 to X98 above).

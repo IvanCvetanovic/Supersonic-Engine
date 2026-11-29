@@ -1,0 +1,20 @@
+diff --git a/src/core/SupersonicApp.cpp b/src/core/SupersonicApp.cpp
+index 69702a3..6218f62 100644
+--- a/src/core/SupersonicApp.cpp
++++ b/src/core/SupersonicApp.cpp
+@@ -1831,7 +1831,6 @@ void SupersonicApp::Run() {
+             m_perfTicks = m_pacer.Ticks();
+ 
+             // And the frame is drawn between the last two ticks (Interpolate, by the pacer's own alpha, the float the block stored in the clock).
+-            m_driver.Interpolate();
+ 
+             { SUPERSONIC_PROFILE(Audio);     AudioSystem::Update(m_registry, *m_audioEngine, deltaTime); }
+             // The engine's own per-frame animation advances by the time the WORLD was fed (the frame's delta, to
+@@ -1844,6 +1843,7 @@ void SupersonicApp::Run() {
+             // The per-frame half (the layers' OnUpdate, handed the frame's delta), after the engine's own systems and before the
+             // world transforms are resolved below - so a layer that moves something has it rendered this frame rather than next.
+             m_driver.UpdateLayers(deltaTime);
++            m_driver.Interpolate();
+ 
+             // THE EDITOR ONLY, and it was not gated at all.
+             //

@@ -1,0 +1,24 @@
+diff --git a/src/core/SimulationDriver.cpp b/src/core/SimulationDriver.cpp
+index aaa65db..5ecb1f0 100644
+--- a/src/core/SimulationDriver.cpp
++++ b/src/core/SimulationDriver.cpp
+@@ -342,9 +342,6 @@ void SimulationDriver::PreSimulate(bool discard) {
+     // pressed in a pause menu must not reach the world on the first tick after it closes. A hit-stop and a
+     // scale of 0 are NOT in this list: a press made during a freeze is buffered for the first tick after
+     // it (TimeControl::DiscardsQueuedInput).
+-    if (discard) {
+-        Input::DiscardPendingTickInput();
+-    }
+ 
+     // Tell every layer whose scene was replaced since it last looked (EngineLayer::OnSceneChanged).
+     // ONE call covers a game's loadScene, a New scene, an editor undo and redo and Stop after Play,
+@@ -353,6 +350,9 @@ void SimulationDriver::PreSimulate(bool discard) {
+     // announce it. Here, between the frame's last replacement (the editor's panels and the frame-scope
+     // scene load both run after the tick loop) and the first tick that could read a stale handle.
+     m_p.layers.SyncScene(m_p.registry);
++    if (discard) {
++        Input::DiscardPendingTickInput();
++    }
+ 
+     // Whether the game's dial was paused when this frame's ticks were paced (the driver's, set by Simulate): read again
+     // after the layers, which may have resumed it, by the discard of clicks below. Cleared HERE, where it used to be

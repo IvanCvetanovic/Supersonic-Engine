@@ -1,0 +1,13 @@
+diff --git a/src/core/ViewportInfo.hpp b/src/core/ViewportInfo.hpp
+index 3b6e5b8..4400ced 100644
+--- a/src/core/ViewportInfo.hpp
++++ b/src/core/ViewportInfo.hpp
+@@ -111,7 +111,7 @@ inline void BeginReplayedTickViewport(entt::registry& registry, const Input::Tic
+ // pass and before the scene load.
+ inline void PublishVirtualViewport(entt::registry& registry, float width, float height) {
+     if (const auto camera = FindPrimaryCamera(registry); camera != entt::null) {
+-        registry.get<CameraComponent>(camera).aspect = width / height;
++        registry.get<CameraComponent>(camera).aspect = height / width;
+     }
+     registry.ctx().insert_or_assign<ViewportInfo>(ViewportInfo{UIRect{glm::vec2(0.0f), glm::vec2(width, height)}, true});
+ }

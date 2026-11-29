@@ -1,0 +1,16 @@
+diff --git a/src/core/SimulationDriver.cpp b/src/core/SimulationDriver.cpp
+index aaa65db..9faacea 100644
+--- a/src/core/SimulationDriver.cpp
++++ b/src/core/SimulationDriver.cpp
+@@ -382,10 +382,9 @@ void SimulationDriver::ResolveWorldTransforms() {
+ }
+ 
+ void SimulationDriver::ApplyPendingSceneLoad() {
+-    if (!m_p.sceneManager.HasPending()) return;
+ 
+     SerializationResult result{};
+-    if (!m_p.sceneManager.ApplyPending(m_p.registry, result)) return;
++    if (!m_p.sceneManager.ApplyPending(m_p.registry, result)) { if (m_onSceneLoaded) m_onSceneLoaded(result); m_p.pacer.Reset(); return; }
+ 
+     if (result.ok) {
+         SUPERSONIC_LOG_INFO("SupersonicApp") << result.message;

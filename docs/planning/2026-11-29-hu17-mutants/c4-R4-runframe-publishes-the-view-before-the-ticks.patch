@@ -1,0 +1,25 @@
+diff --git a/src/core/SimulationDriver.cpp b/src/core/SimulationDriver.cpp
+index aaa65db..2925611 100644
+--- a/src/core/SimulationDriver.cpp
++++ b/src/core/SimulationDriver.cpp
+@@ -465,6 +465,9 @@ void SimulationDriver::RunFrame(float deltaTime) {
+     // with no window sets it, as a --hidden window does) this is the away snapshot, the pointer at (-1, -1).
+     Input::Update(RawInputState{});
+ 
++    if (m_viewWidth >= 1 && m_viewHeight >= 1) {
++        PublishVirtualViewport(m_p.registry, static_cast<float>(m_viewWidth), static_cast<float>(m_viewHeight));
++    }
+     PreSimulate(TimeControl::Get(m_p.registry).DiscardsQueuedInput());
+ 
+     Simulate({deltaTime, 0.0, false, true});
+@@ -477,10 +480,6 @@ void SimulationDriver::RunFrame(float deltaTime) {
+ 
+     // Where BuildUI publishes where the game is and the camera's aspect: after the first pass and before the scene load. The first tick of the
+     // first frame has seen none, as in the app.
+-    if (m_viewWidth >= 1 && m_viewHeight >= 1) {
+-        PublishVirtualViewport(m_p.registry, static_cast<float>(m_viewWidth), static_cast<float>(m_viewHeight));
+-    }
+-
+     ApplyPendingSceneLoad();
+ 
+     CloseFrameInput(true);

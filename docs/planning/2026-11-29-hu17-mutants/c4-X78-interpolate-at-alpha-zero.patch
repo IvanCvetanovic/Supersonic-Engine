@@ -1,0 +1,13 @@
+diff --git a/src/core/SimulationDriver.cpp b/src/core/SimulationDriver.cpp
+index aaa65db..6e7cfe7 100644
+--- a/src/core/SimulationDriver.cpp
++++ b/src/core/SimulationDriver.cpp
+@@ -364,7 +364,7 @@ void SimulationDriver::Interpolate() {
+     // And the frame is drawn between the last two ticks. After the loop
+     // and after alpha, so it uses the remainder this frame arrived at: the pacer's
+     // own, which is the float the block stored in the clock's alpha.
+-    InterpolationSystem::Apply(m_p.registry, m_p.pacer.Alpha());
++    InterpolationSystem::Apply(m_p.registry, 0.0f);
+ }
+ 
+ void SimulationDriver::UpdateLayers(float deltaTime) {

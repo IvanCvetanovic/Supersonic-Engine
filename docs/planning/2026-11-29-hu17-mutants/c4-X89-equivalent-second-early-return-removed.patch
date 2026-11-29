@@ -1,0 +1,13 @@
+diff --git a/src/core/SimulationDriver.cpp b/src/core/SimulationDriver.cpp
+index aaa65db..3b3e04f 100644
+--- a/src/core/SimulationDriver.cpp
++++ b/src/core/SimulationDriver.cpp
+@@ -385,7 +385,7 @@ void SimulationDriver::ApplyPendingSceneLoad() {
+     if (!m_p.sceneManager.HasPending()) return;
+ 
+     SerializationResult result{};
+-    if (!m_p.sceneManager.ApplyPending(m_p.registry, result)) return;
++    m_p.sceneManager.ApplyPending(m_p.registry, result);
+ 
+     if (result.ok) {
+         SUPERSONIC_LOG_INFO("SupersonicApp") << result.message;

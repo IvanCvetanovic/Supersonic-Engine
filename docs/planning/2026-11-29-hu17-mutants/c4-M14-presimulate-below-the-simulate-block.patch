@@ -1,0 +1,22 @@
+diff --git a/src/core/SupersonicApp.cpp b/src/core/SupersonicApp.cpp
+index 69702a3..dab3054 100644
+--- a/src/core/SupersonicApp.cpp
++++ b/src/core/SupersonicApp.cpp
+@@ -1815,8 +1815,6 @@ void SupersonicApp::Run() {
+         // are dropped (the editor's pause, a scrub, the game's own pause menu: the expression is evaluated HERE, where the discard stood, with the
+         // editor's play state read now); every layer whose scene was replaced is told, before the first tick that could read a stale handle; and
+         // the paused flag is cleared, so a frame whose simulate block does not run reads not paused.
+-        m_driver.PreSimulate(!(m_playMode.ShouldSimulate() || stepping) || TimeTravelDebugger::IsRewinding() ||
+-                             timeControl.DiscardsQueuedInput());
+ 
+         if (m_playMode.ShouldSimulate() || stepping) {
+         if (!TimeTravelDebugger::IsRewinding()) {
+@@ -1872,6 +1870,8 @@ void SupersonicApp::Run() {
+         // Resolve the parent/child graph before the editor runs, so the gizmo
+         // and viewport picking operate on current world matrices rather than
+         // last frame's.
++        m_driver.PreSimulate(!(m_playMode.ShouldSimulate() || stepping) || TimeTravelDebugger::IsRewinding() ||
++                             timeControl.DiscardsQueuedInput());
+         m_driver.ResolveWorldTransforms();
+ 
+         // Editor UI runs after the systems and before rendering, so gizmo drags

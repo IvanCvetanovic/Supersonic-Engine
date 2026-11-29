@@ -1,0 +1,15 @@
+diff --git a/src/core/SimulationDriver.cpp b/src/core/SimulationDriver.cpp
+index aaa65db..b9f922c 100644
+--- a/src/core/SimulationDriver.cpp
++++ b/src/core/SimulationDriver.cpp
+@@ -489,8 +489,8 @@ void SimulationDriver::RunFrame(float deltaTime) {
+ }
+ 
+ void SimulationDriver::SetVirtualView(int width, int height) {
+-    m_viewWidth = width;
+-    m_viewHeight = height;
++    m_viewWidth = height;
++    m_viewHeight = width;
+ }
+ 
+ void SimulationDriver::ClearContactViews() {

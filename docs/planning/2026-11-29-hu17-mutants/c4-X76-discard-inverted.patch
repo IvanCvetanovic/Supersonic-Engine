@@ -1,0 +1,13 @@
+diff --git a/src/core/SimulationDriver.cpp b/src/core/SimulationDriver.cpp
+index aaa65db..90b4f0a 100644
+--- a/src/core/SimulationDriver.cpp
++++ b/src/core/SimulationDriver.cpp
+@@ -342,7 +342,7 @@ void SimulationDriver::PreSimulate(bool discard) {
+     // pressed in a pause menu must not reach the world on the first tick after it closes. A hit-stop and a
+     // scale of 0 are NOT in this list: a press made during a freeze is buffered for the first tick after
+     // it (TimeControl::DiscardsQueuedInput).
+-    if (discard) {
++    if (!discard) {
+         Input::DiscardPendingTickInput();
+     }
+ 

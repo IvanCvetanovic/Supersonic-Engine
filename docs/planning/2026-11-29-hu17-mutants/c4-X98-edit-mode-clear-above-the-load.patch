@@ -1,0 +1,21 @@
+diff --git a/src/core/SupersonicApp.cpp b/src/core/SupersonicApp.cpp
+index 69702a3..7c185dd 100644
+--- a/src/core/SupersonicApp.cpp
++++ b/src/core/SupersonicApp.cpp
+@@ -1905,7 +1905,6 @@ void SupersonicApp::Run() {
+         // packaged game neither the menu nor the level that asked for it knows
+         // the editor exists. (ApplyPendingSceneLoad is the driver's; the editor's reaction to a
+         // load is the hook this app gave it, which reads m_editorLayer when it is called.)
+-        m_driver.ApplyPendingSceneLoad();
+ 
+         // A load replaces every entity, so last frame's pairs describe a scene
+         // that no longer exists: carrying them would report an Exit for handles
+@@ -1920,6 +1919,8 @@ void SupersonicApp::Run() {
+             m_driver.ClearContactViews();
+         }
+ 
++        m_driver.ApplyPendingSceneLoad();
++
+         // The end of the frame's input (CloseFrameInput): clicks nothing is going to consume are dropped, and the tracker is published again
+         // because a scene load clears the registry. The play state is read HERE, after the call that builds the UI, because the
+         // editor can press Stop there; it is the live one, which the click discard reads as well as the state the frame began with.

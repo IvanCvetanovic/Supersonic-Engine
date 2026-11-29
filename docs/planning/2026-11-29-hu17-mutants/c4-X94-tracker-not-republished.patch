@@ -1,0 +1,12 @@
+diff --git a/src/core/SimulationDriver.cpp b/src/core/SimulationDriver.cpp
+index aaa65db..f5ecc6b 100644
+--- a/src/core/SimulationDriver.cpp
++++ b/src/core/SimulationDriver.cpp
+@@ -455,7 +455,6 @@ void SimulationDriver::CloseFrameInput(bool shouldSimulateNow) {
+ 
+     // Re-published because a scene load clears the registry, and a stale
+     // context entry is worse than a missing one.
+-    m_p.registry.ctx().insert_or_assign<ContactTracker*>(&m_p.contactTracker);
+ }
+ 
+ // THE HEADLESS COMPOSITE (HU17, C4): the frame minus presentation, written once, for a caller with no window. See the header for what it

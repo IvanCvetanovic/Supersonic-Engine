@@ -1,0 +1,13 @@
+diff --git a/src/core/SimulationDriver.cpp b/src/core/SimulationDriver.cpp
+index aaa65db..2695422 100644
+--- a/src/core/SimulationDriver.cpp
++++ b/src/core/SimulationDriver.cpp
+@@ -484,8 +484,6 @@ void SimulationDriver::RunFrame(float deltaTime) {
+     ApplyPendingSceneLoad();
+ 
+     CloseFrameInput(true);
+-
+-    ResolveWorldTransforms();
+ }
+ 
+ void SimulationDriver::SetVirtualView(int width, int height) {

@@ -1,0 +1,13 @@
+diff --git a/src/core/ViewportInfo.hpp b/src/core/ViewportInfo.hpp
+index 3b6e5b8..0b338f3 100644
+--- a/src/core/ViewportInfo.hpp
++++ b/src/core/ViewportInfo.hpp
+@@ -113,7 +113,7 @@ inline void PublishVirtualViewport(entt::registry& registry, float width, float
+     if (const auto camera = FindPrimaryCamera(registry); camera != entt::null) {
+         registry.get<CameraComponent>(camera).aspect = width / height;
+     }
+-    registry.ctx().insert_or_assign<ViewportInfo>(ViewportInfo{UIRect{glm::vec2(0.0f), glm::vec2(width, height)}, true});
++    registry.ctx().insert_or_assign<ViewportInfo>(ViewportInfo{UIRect{glm::vec2(1.0f), glm::vec2(width, height)}, true});
+ }
+ 
+ } // namespace Supersonic

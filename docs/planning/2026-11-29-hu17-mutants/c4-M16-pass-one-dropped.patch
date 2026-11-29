@@ -1,0 +1,13 @@
+diff --git a/src/core/SupersonicApp.cpp b/src/core/SupersonicApp.cpp
+index 69702a3..8c0a715 100644
+--- a/src/core/SupersonicApp.cpp
++++ b/src/core/SupersonicApp.cpp
+@@ -1872,7 +1872,7 @@ void SupersonicApp::Run() {
+         // Resolve the parent/child graph before the editor runs, so the gizmo
+         // and viewport picking operate on current world matrices rather than
+         // last frame's.
+-        m_driver.ResolveWorldTransforms();
++        // (pass 1 dropped)
+ 
+         // Editor UI runs after the systems and before rendering, so gizmo drags
+         // and inspector edits appear in the same frame instead of one late.

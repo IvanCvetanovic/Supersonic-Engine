@@ -1,0 +1,12 @@
+diff --git a/src/core/SupersonicApp.cpp b/src/core/SupersonicApp.cpp
+index 69702a3..2a6c08e 100644
+--- a/src/core/SupersonicApp.cpp
++++ b/src/core/SupersonicApp.cpp
+@@ -1929,7 +1929,6 @@ void SupersonicApp::Run() {
+         // Again, because the editor may have moved, reparented or created
+         // entities. Rendering reads world matrices, so they must reflect what
+         // the user just did rather than lagging a frame behind it.
+-        m_driver.ResolveWorldTransforms();
+ 
+         // Shared materials resolve onto their components before the renderer
+         // reads them, so an edit to one asset shows on every entity using it in

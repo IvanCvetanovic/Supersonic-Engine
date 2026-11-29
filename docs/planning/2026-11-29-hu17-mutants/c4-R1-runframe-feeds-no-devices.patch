@@ -1,0 +1,12 @@
+diff --git a/src/core/SimulationDriver.cpp b/src/core/SimulationDriver.cpp
+index aaa65db..875b574 100644
+--- a/src/core/SimulationDriver.cpp
++++ b/src/core/SimulationDriver.cpp
+@@ -463,7 +463,6 @@ void SimulationDriver::CloseFrameInput(bool shouldSimulateNow) {
+ void SimulationDriver::RunFrame(float deltaTime) {
+     // The devices, where Run polls them: nothing held and the pointer where a snapshot of nothing puts it. Under Input::IgnoreLiveDevices (a host
+     // with no window sets it, as a --hidden window does) this is the away snapshot, the pointer at (-1, -1).
+-    Input::Update(RawInputState{});
+ 
+     PreSimulate(TimeControl::Get(m_p.registry).DiscardsQueuedInput());
+ 

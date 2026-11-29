@@ -1,0 +1,13 @@
+diff --git a/src/core/SimulationDriver.cpp b/src/core/SimulationDriver.cpp
+index aaa65db..152e351 100644
+--- a/src/core/SimulationDriver.cpp
++++ b/src/core/SimulationDriver.cpp
+@@ -408,7 +408,7 @@ void SimulationDriver::ApplyPendingSceneLoad() {
+     // The editor's reaction to a load it may not have asked for: its selection
+     // and its undo stack both describe a scene that is no longer open. The hook is the app's, and it reads the editor layer when it is
+     // CALLED: the layer is made later in the constructor than the driver is built.
+-    if (m_onSceneLoaded) {
++    if (m_onSceneLoaded && result.ok) {
+         m_onSceneLoaded(result);
+     }
+ 

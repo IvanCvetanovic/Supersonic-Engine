@@ -1,0 +1,13 @@
+diff --git a/src/core/SimulationDriver.cpp b/src/core/SimulationDriver.cpp
+index aaa65db..05c71d6 100644
+--- a/src/core/SimulationDriver.cpp
++++ b/src/core/SimulationDriver.cpp
+@@ -378,7 +378,7 @@ void SimulationDriver::ResolveWorldTransforms() {
+     // The frame resolves the parent/child graph twice: before the editor runs, so the gizmo and viewport picking operate on current world
+     // matrices rather than last frame's, and again after the UI, because the editor may have moved, reparented or created entities and
+     // rendering reads world matrices, so they must reflect what the user just did rather than lagging a frame behind it.
+-    { SUPERSONIC_PROFILE(Transform); TransformSystem::UpdateWorldTransforms(m_p.registry); }
++    TransformSystem::UpdateWorldTransforms(m_p.registry);
+ }
+ 
+ void SimulationDriver::ApplyPendingSceneLoad() {

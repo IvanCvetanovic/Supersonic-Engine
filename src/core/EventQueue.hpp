@@ -41,11 +41,10 @@ namespace Supersonic {
 //    per tick and emits from the tick, as UIInput latches clicks (UIInput::BeginTickClicks).
 //
 // WHERE IT LIVES. In the registry's context, created on first use, so a registry that never emits
-// carries nothing. SupersonicApp makes two calls: BeginTick once per tick immediately after the tick's
-// input is settled (RecordingSession::Step) and before physics, and EndTick after the script pass's queued
-// commands are applied. No suite can construct SupersonicApp, so the placement of those two calls is
-// reviewed against the tick's order (ARCHITECTURE.md, 8b); the functions are tested directly, and
-// tools/verify-replay.sh on assets/scenes/SignalDemo.scene runs the real ones.
+// carries nothing. SimulationDriver::Simulate (the tick, HU17 C3; it was SupersonicApp::Run's) makes two calls: BeginTick once per tick
+// immediately after the tick's input is settled (RecordingSession::Step) and before physics, and EndTick after the script pass's queued
+// commands are applied. A suite can construct the driver (tests/test_simdriver.cpp holds the tick's order, and `testATickRunsItsStepsInTheAppsOrder`
+// the queue's two edges); the functions are tested directly, and tools/verify-replay.sh on assets/scenes/SignalDemo.scene runs the real ones.
 //
 // WHAT THE QUEUE HOLDS. Raw stable ids (core/EntityIds.hpp), never the script ABI's tokens. A token
 // carries the scene generation, which differs between an editor session with an undo history and a

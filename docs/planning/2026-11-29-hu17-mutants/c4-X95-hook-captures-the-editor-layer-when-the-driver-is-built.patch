@@ -1,0 +1,17 @@
+diff --git a/src/core/SupersonicApp.hpp b/src/core/SupersonicApp.hpp
+index cc43cb3..b25f4ab 100644
+--- a/src/core/SupersonicApp.hpp
++++ b/src/core/SupersonicApp.hpp
+@@ -304,9 +304,9 @@ private:
+     // `m_editorLayer` WHEN IT IS CALLED: the editor layer is made later in the constructor than this member, so a capture of
+     // `m_editorLayer.get()` taken here would be null for ever, and the null guard (the original's) would turn that into silence.
+     SimulationDriver m_driver{SimulationDriver::Parts{m_registry, m_layers, m_pacer, m_contactTracker, m_sceneManager, m_recordingSession},
+-                              [this](const SerializationResult& result) {
+-                                  if (m_editorLayer) {
+-                                      m_editorLayer->OnSceneLoaded(m_registry, result);
++                              [this, editor = m_editorLayer.get()](const SerializationResult& result) {
++                                  if (editor) {
++                                      editor->OnSceneLoaded(m_registry, result);
+                                   }
+                               }};
+ };

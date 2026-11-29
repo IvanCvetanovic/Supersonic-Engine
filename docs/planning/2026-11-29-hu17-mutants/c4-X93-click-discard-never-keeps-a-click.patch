@@ -1,0 +1,13 @@
+diff --git a/src/core/SimulationDriver.cpp b/src/core/SimulationDriver.cpp
+index aaa65db..4f347c6 100644
+--- a/src/core/SimulationDriver.cpp
++++ b/src/core/SimulationDriver.cpp
+@@ -449,7 +449,7 @@ void SimulationDriver::CloseFrameInput(bool shouldSimulateNow) {
+     // Also while the game is paused: a click made in a pause menu must not reach the world on the first
+     // tick after it closes, and the menu's own OnUpdate may have resumed the game earlier in this very
+     // frame, which is why the state the frame BEGAN with counts as well as the one it ended with.
+-    if (!shouldSimulateNow || m_framePaused || TimeControl::Get(m_p.registry).DiscardsQueuedInput()) {
++    if (true || !shouldSimulateNow || m_framePaused || TimeControl::Get(m_p.registry).DiscardsQueuedInput()) {
+         UIInput::DiscardPendingClicks(m_p.registry);
+     }
+ 

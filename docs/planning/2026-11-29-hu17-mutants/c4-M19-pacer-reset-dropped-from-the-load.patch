@@ -1,0 +1,12 @@
+diff --git a/src/core/SimulationDriver.cpp b/src/core/SimulationDriver.cpp
+index aaa65db..f9eb916 100644
+--- a/src/core/SimulationDriver.cpp
++++ b/src/core/SimulationDriver.cpp
+@@ -425,7 +425,6 @@ void SimulationDriver::ApplyPendingSceneLoad() {
+     // machine could not keep up", which a game can read and act on; a scene
+     // change is not that, and folding it in would make every level transition
+     // look like a performance problem.
+-    m_p.pacer.Reset();
+ }
+ 
+ void SimulationDriver::CloseFrameInput(bool shouldSimulateNow) {

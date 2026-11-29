@@ -1,0 +1,13 @@
+diff --git a/src/core/SupersonicApp.cpp b/src/core/SupersonicApp.cpp
+index 69702a3..5ac36c9 100644
+--- a/src/core/SupersonicApp.cpp
++++ b/src/core/SupersonicApp.cpp
+@@ -1923,7 +1923,7 @@ void SupersonicApp::Run() {
+         // The end of the frame's input (CloseFrameInput): clicks nothing is going to consume are dropped, and the tracker is published again
+         // because a scene load clears the registry. The play state is read HERE, after the call that builds the UI, because the
+         // editor can press Stop there; it is the live one, which the click discard reads as well as the state the frame began with.
+-        m_driver.CloseFrameInput(m_playMode.ShouldSimulate());
++        m_driver.CloseFrameInput(true);
+         { SUPERSONIC_PROFILE(ImGuiRender); ImGui::Render(); }
+ 
+         // Again, because the editor may have moved, reparented or created
