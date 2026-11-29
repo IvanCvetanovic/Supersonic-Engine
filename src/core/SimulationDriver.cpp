@@ -20,6 +20,7 @@
 #include "core/TimeControl.hpp"
 #include "core/TransformSystem.hpp"
 #include "core/UIInput.hpp"
+#include "core/ViewportInfo.hpp"
 
 #include <entt/entt.hpp>
 
@@ -455,6 +456,41 @@ void SimulationDriver::CloseFrameInput(bool shouldSimulateNow) {
     // Re-published because a scene load clears the registry, and a stale
     // context entry is worse than a missing one.
     m_p.registry.ctx().insert_or_assign<ContactTracker*>(&m_p.contactTracker);
+}
+
+// THE HEADLESS COMPOSITE (HU17, C4): the frame minus presentation, written once, for a caller with no window. See the header for what it
+// leaves out and why. The order is Run's, phase for phase (a source-text case in tests/test_simdriver.cpp holds the two together).
+void SimulationDriver::RunFrame(float deltaTime) {
+    // The devices, where Run polls them: nothing held and the pointer where a snapshot of nothing puts it. Under Input::IgnoreLiveDevices (a host
+    // with no window sets it, as a --hidden window does) this is the away snapshot, the pointer at (-1, -1).
+    Input::Update(RawInputState{});
+
+    PreSimulate(TimeControl::Get(m_p.registry).DiscardsQueuedInput());
+
+    Simulate({deltaTime, 0.0, false, true});
+
+    Interpolate();
+
+    UpdateLayers(deltaTime);
+
+    ResolveWorldTransforms();
+
+    // Where BuildUI publishes where the game is and the camera's aspect: after the first pass and before the scene load. The first tick of the
+    // first frame has seen none, as in the app.
+    if (m_viewWidth >= 1 && m_viewHeight >= 1) {
+        PublishVirtualViewport(m_p.registry, static_cast<float>(m_viewWidth), static_cast<float>(m_viewHeight));
+    }
+
+    ApplyPendingSceneLoad();
+
+    CloseFrameInput(true);
+
+    ResolveWorldTransforms();
+}
+
+void SimulationDriver::SetVirtualView(int width, int height) {
+    m_viewWidth = width;
+    m_viewHeight = height;
 }
 
 void SimulationDriver::ClearContactViews() {

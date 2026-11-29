@@ -105,7 +105,8 @@ set_tests_properties(test_debugdraw PROPERTIES WORKING_DIRECTORY "${SUPERSONIC_S
 # frame that must reproduce the checkpoints the real app recorded, its own negative control, the corpus fixtures' claims, and
 # source-text cases on what SupersonicApp::Run hands its phases and the order it calls them in; and, from C2 and C3, the frame delta's
 # function and the tick itself (SimulationDriver::Simulate) held to that transcription world by world; and, from C4, the frame's other
-# phases (PreSimulate, Interpolate, UpdateLayers, ResolveWorldTransforms, ApplyPendingSceneLoad, CloseFrameInput) one case each.
+# phases (PreSimulate, Interpolate, UpdateLayers, ResolveWorldTransforms, ApplyPendingSceneLoad, CloseFrameInput) one case each, and the
+# headless composite RunFrame held to the same transcription, with a source-text case that Run and RunFrame call the phases in one order.
 # WORKING_DIRECTORY: it reads src/core/SupersonicApp.hpp (the scene-loaded hook),
 # src/core/SupersonicApp.cpp, src/core/SimulationDriver.cpp, src/core/FrameTiming.hpp, src/core/SimulationClock.hpp,
 # assets/scenes/MainScene.scene and tests/smoke/driver_*.scene and debugdraw_30hz.scene, which resolve against the repository root.

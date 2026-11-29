@@ -123,6 +123,22 @@ public:
     // with; the dial is as it stands), then the tracker's pointer is published again, because a scene load clears the registry.
     void CloseFrameInput(bool shouldSimulateNow);
 
+    // THE HEADLESS COMPOSITE (C4): ONE FRAME minus presentation, for a caller with no window, device, audio or editor, in virtual time: the
+    // devices are fed the snapshot of nothing held (`Input::Update(RawInputState{})`, which under Input::IgnoreLiveDevices is the away snapshot),
+    // then PreSimulate (the discard is only the game's own pause), Simulate (the frame's delta, nothing clamped away, no Step, nobody watching),
+    // Interpolate, UpdateLayers, the first transform pass, the virtual view if one is configured (where BuildUI publishes the real one: after
+    // pass 1 and before the load, so tick 1 of frame 1 sees none, as in the app), ApplyPendingSceneLoad, CloseFrameInput(true) and the second
+    // pass. OMITTED, and said here as the contract: CameraSystem::Update (all keys up and the pointer away: it changes nothing a hash reads), audio,
+    // animation, particles, the time-travel record, material sync and the sprite uv apply (they write fields no hash folds), UIInput::Update (it is
+    // called inside the editor's BuildUI; clicks reach a headless run only from a replay) and the edit-mode clears. This driver never sets a wall
+    // clock on the pacer, which is what makes the frame virtual time. `SupersonicApp::Run` and RunFrame are two statements of one order: the
+    // source-text case of tests/test_simdriver.cpp requires their phase calls equal, modulo the omissions above.
+    void RunFrame(float deltaTime);
+
+    // The size of the virtual view RunFrame publishes (PublishVirtualViewport, core/ViewportInfo.hpp) in the place the editor publishes the real
+    // one. A width or a height below one pixel is no view: nothing is published, as in a driver whose view was never set.
+    void SetVirtualView(int width, int height);
+
     // THIS FRAME's contacts, for the editor's count: every tick's, appended. A frame with no tick has none.
     const std::vector<PhysicsSystem::Contact>& FrameContacts() const { return m_frameContacts; }
 
@@ -165,6 +181,10 @@ private:
     // Whether the game's dial was paused when this frame's ticks were paced: read again after the layers, which may have resumed
     // it, by the discard of clicks below the UI.
     bool m_framePaused{false};
+
+    // The virtual view RunFrame publishes (SetVirtualView); 0 by 0 is none.
+    int m_viewWidth{0};
+    int m_viewHeight{0};
 };
 
 } // namespace Supersonic

@@ -4,6 +4,8 @@
 
 #include <entt/entt.hpp>
 
+#include "core/Components.hpp"
+#include "core/EcsUtils.hpp"
 #include "core/UICanvas.hpp"
 #include "core/Input.hpp"
 
@@ -101,6 +103,17 @@ inline void BeginReplayedTickViewport(entt::registry& registry, const Input::Tic
     info.rect = UIRect{ tick.viewportMin, tick.viewportMin + tick.viewportSize };
     info.pointerOverGame = tick.pointerOverGame;
     registry.ctx().insert_or_assign<ViewportInfo>(std::move(info));
+}
+
+// Publishes a VIRTUAL view of the game, for a run with no window (HU17, C4: SimulationDriver::RunFrame): the two writes the editor makes each
+// frame when the game fills a window (EditorLayer::DrawGameView), the primary camera's aspect and the ViewportInfo, with the rectangle from the
+// origin to (width, height) and the pointer over the game. Placed, in RunFrame, where BuildUI publishes the real one: after the first transform
+// pass and before the scene load.
+inline void PublishVirtualViewport(entt::registry& registry, float width, float height) {
+    if (const auto camera = FindPrimaryCamera(registry); camera != entt::null) {
+        registry.get<CameraComponent>(camera).aspect = width / height;
+    }
+    registry.ctx().insert_or_assign<ViewportInfo>(ViewportInfo{UIRect{glm::vec2(0.0f), glm::vec2(width, height)}, true});
 }
 
 } // namespace Supersonic

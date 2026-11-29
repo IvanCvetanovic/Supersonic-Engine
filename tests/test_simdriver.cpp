@@ -47,7 +47,9 @@
 //      window (PreSimulate, Interpolate, UpdateLayers, ResolveWorldTransforms, ApplyPendingSceneLoad, CloseFrameInput) are the driver's
 //      too, each lifted out of Run at the statement where it stood; the suite's `appFrame` is Run's wiring around them, one call per
 //      phase, for the worlds that need an editor operand (a Step, a Pause, edit mode, a Stop between the tick and the click discard),
-//      and the section "THE FRAME'S OTHER PHASES (C4)" has one case each. The corpus and the source-text cases are what hold Run's own.
+//      and the section "THE FRAME'S OTHER PHASES (C4)" has one case each. The driver's own composite, RunFrame, is held to the same transcription in every
+//      world whose frames have the operands it fixes, and a source-text case requires Run's phase calls and its own equal. The corpus and the
+//      source-text cases are what hold Run's own.
 //
 // Read from the repository root: the scenes and src/core/SupersonicApp.cpp resolve against it.
 
@@ -61,6 +63,7 @@
 #include "core/ContactTracker.hpp"
 #include "core/ConvexHullCache.hpp"
 #include "core/DebugDraw.hpp"
+#include "core/EcsUtils.hpp"
 #include "core/EntityIds.hpp"
 #include "core/EventQueue.hpp"
 #include "core/FrameTiming.hpp"
@@ -1463,6 +1466,17 @@ void appFrame(DriverWorld& w, const legacy::FrameIn& in) {
     w.driver->ResolveWorldTransforms();
 }
 
+// THE DRIVER'S OWN FRAME (C4): the one definition of the frame minus presentation. The editor's operands are fixed to what a headless run has
+// (playing, not stepping, nothing thrown away by a clamp, nobody watching), so a world that varies one of them cannot go through it, and the
+// frame's perf sample is the app's, so the suite reads the pacer's tick count where the app would have stored `m_perfTicks`.
+void runFrame(DriverWorld& w, const legacy::FrameIn& in) {
+    w.driver->RunFrame(in.deltaTime);
+    w.perfTicks = w.pacer.Ticks();
+}
+
+// A frame of a driver world, one way or the other: the suite's copy of Run's wiring, or the driver's own composite.
+using FrameFn = void (*)(DriverWorld&, const legacy::FrameIn&);
+
 // ---- one run, observed the same way through either program -----------------------------------------------------------------
 
 struct Ran {
@@ -1596,6 +1610,13 @@ struct LegacyRig final : Rig {
 // THE DRIVER, in the frame Run has around it.
 struct DriverRig final : Rig {
     DriverWorld w;
+    // Which of the driver's two frames this rig runs: the suite's copy of Run's wiring (appFrame) or the driver's own composite (RunFrame).
+    bool viaRunFrame{false};
+    // What the plan says about the run, so the rig can tell whether RunFrame could take every frame of it: live input staged between frames is
+    // overwritten by the snapshot RunFrame feeds. (A replay with somebody watching is stall-guarded differently, since RunFrame says nobody is: its
+    // world is compared with the oracle run with nobody watching, below.)
+    bool planStagesLiveInput{false};
+    size_t framesRunFrameCannotTake{0};
 
     entt::registry& registry() override { return w.registry; }
     void push(std::unique_ptr<EngineLayer> layer) override { w.layers.Push(std::move(layer), w.registry); }
@@ -1608,7 +1629,15 @@ struct DriverRig final : Rig {
     }
     void setShouldSimulate(bool on) override { w.shouldSimulate = on; }
     void setEditing(bool on) override { w.editing = on; }
-    void frame(const legacy::FrameIn& in) override { appFrame(w, in); }
+    void frame(const legacy::FrameIn& in) override {
+        const bool runFrameTakesIt = !in.stepping && in.clampedAway == 0.0 && w.shouldSimulate && !w.editing && !planStagesLiveInput;
+        framesRunFrameCannotTake += runFrameTakesIt ? 0 : 1;
+        if (viaRunFrame) {
+            runFrame(w, in);
+        } else {
+            appFrame(w, in);
+        }
+    }
     std::string frameState(int frame) override {
         return describeFrame(frame, w.registry, w.pacer, w.perfTicks, w.driver->FramePaused(), w.driver->FrameContacts(),
                              w.driver->DebugContacts().Held());
@@ -1717,6 +1746,9 @@ struct Plan {
     bool record{false};
     std::string replay;                  // the file a run replays
     bool nobodyWatching{false};
+    // The plan stages live input between frames (a key, the pointer): RunFrame feeds Input the away snapshot, which overwrites it, so the world
+    // is run through the suite's copy of Run's wiring only.
+    bool stagesLiveInput{false};
     size_t minTicks{1};                  // the oracle must have run at least this many ticks, or the world is blind
     LayerMaker layers;
     // Layers that need the rig they are pushed into (to press the editor's Stop from inside a frame): built once per program, after `layers`.
@@ -1818,11 +1850,29 @@ std::string firstDifference(const std::vector<std::string>& oracle, const std::v
 // longer runs) fails the count below instead of passing by running less.
 size_t g_worldsCompared = 0;
 
-// THE COMPARISON: one world through the transcription and through the driver.
+// How many of those worlds the driver's own composite could take (every frame of them has the editor's operands RunFrame fixes), and how
+// many it could not: both floors are checked below, so a world that stops being RunFrame-compatible, or a RunFrame leg that stops running, is
+// a failure by count.
+size_t g_worldsComparedViaRunFrame = 0;
+size_t g_worldsRunFrameCannotTake = 0;
+
+// One run of the driver against the oracle's.
+void compareRuns(const Plan& plan, const Ran& oracle, const Ran& other, const char* who) {
+    const std::string label = plan.name + " [" + who + "]";
+    CHECK_MSG(oracle.trace == other.trace, label + ": the trace (H, S, T, F and K lines) is the oracle's, first difference at " + firstDifference(oracle.trace, other.trace));
+    CHECK_MSG(oracle.frames == other.frames, label + ": what every frame left in the owners is the oracle's, first difference at " + firstDifference(oracle.frames, other.frames));
+    CHECK_MSG(oracle.end == other.end, label + ": the run's end is the oracle's\n    oracle: " + oracle.end + "\n    driver: " + other.end);
+    CHECK_MSG(oracle.file == other.file, label + ": the recording the run wrote is the oracle's, byte for byte, first difference at " + firstDifference(oracle.file, other.file));
+}
+
+// THE COMPARISON: one world through the transcription and through the driver, in the frame Run has around it; and, where every frame of the
+// world has the operands RunFrame fixes, once more through RunFrame (the headless composite), which must equal the transcription run with the
+// same operands: nobody watching, which only matters to a replay a layer has paused (the stall guard), and is the plan's own where it says so.
 void expectSameRun(const Plan& plan) {
     ++g_worldsCompared;
     LegacyRig oracle;
     DriverRig driver;
+    driver.planStagesLiveInput = plan.stagesLiveInput;
     const Ran a = runPlan(oracle, plan, "oracle");
     const Ran b = runPlan(driver, plan, "driver");
     if (!a.started || !b.started) return;
@@ -1830,10 +1880,28 @@ void expectSameRun(const Plan& plan) {
     if (plan.blindnessGuard) plan.blindnessGuard(a.frames);
     CHECK_MSG(ticks >= plan.minTicks, plan.name + ": the world is blind: the oracle ran " + std::to_string(ticks) + " tick(s), and at least " +
                                          std::to_string(plan.minTicks) + " are what it is for");
-    CHECK_MSG(a.trace == b.trace, plan.name + ": the trace (H, S, T, F and K lines) is the oracle's, first difference at " + firstDifference(a.trace, b.trace));
-    CHECK_MSG(a.frames == b.frames, plan.name + ": what every frame left in the owners is the oracle's, first difference at " + firstDifference(a.frames, b.frames));
-    CHECK_MSG(a.end == b.end, plan.name + ": the run's end is the oracle's\n    oracle: " + a.end + "\n    driver: " + b.end);
-    CHECK_MSG(a.file == b.file, plan.name + ": the recording the run wrote is the oracle's, byte for byte, first difference at " + firstDifference(a.file, b.file));
+    compareRuns(plan, a, b, "Run's wiring");
+    if (driver.framesRunFrameCannotTake != 0) {
+        ++g_worldsRunFrameCannotTake;
+        return;
+    }
+    ++g_worldsComparedViaRunFrame;
+    // RunFrame says nobody is watching. For a world that says somebody is, and has a replay, the oracle is run again with nobody watching.
+    Ran headless = a;
+    if (!plan.nobodyWatching && !plan.replay.empty()) {
+        Plan unwatched = plan;
+        unwatched.nobodyWatching = true;
+        LegacyRig second;
+        headless = runPlan(second, unwatched, "oracle_unwatched");
+        if (!headless.started) return;
+    }
+    DriverRig composite;
+    composite.viaRunFrame = true;
+    composite.planStagesLiveInput = plan.stagesLiveInput;
+    const Ran c = runPlan(composite, plan, "runframe");
+    if (!c.started) return;
+    CHECK_MSG(composite.framesRunFrameCannotTake == 0, plan.name + ": RunFrame took every frame of the world (as the first run said it could)");
+    compareRuns(plan, headless, c, "RunFrame");
 }
 
 // The checkpoints of a recording as the pins spell them.
@@ -2255,6 +2323,7 @@ void testTheDriverEqualsTheFrozenLegacyFrameOnAReplay() {
         // after it has run out, is handed to the tick BeginTickInput ran for and is gone: the input column of every frame says so.
         Plan plan = makePlan("K15 with a live key toggled through and after the replay", kMainScene, 1.0f / 60.0f, 240);
         plan.replay = k1;
+        plan.stagesLiveInput = true;
         plan.minTicks = 180;
         plan.beforeFrame = [](Rig&, int frame, legacy::FrameIn&) {
             if (frame == 0) {
@@ -2325,6 +2394,16 @@ void testTheDriverEqualsTheFrozenLegacyFrameOnAReplay() {
             }
         }
     }
+}
+
+void testRunFrameWasComparedInEveryWorldItCouldTake() {
+    // Read after the worlds above. RunFrame fixes the editor's operands (playing, not stepping, nothing clamped away, nobody watching, the
+    // away snapshot for the devices), so the worlds that vary one (a Step, an editor Pause, edit mode, a Stop between the tick and the click
+    // discard, a frame handed clamped time, live input staged between frames) are run through the suite's
+    // copy of Run's wiring only, and every other world is run through RunFrame as well and held to the same transcription. Both counts are
+    // floors, so a world dropped from either shows here.
+    CHECK_MSG(g_worldsComparedViaRunFrame >= 53, "worlds compared with the frozen transcription through RunFrame: " + std::to_string(g_worldsComparedViaRunFrame) + " (at least 53 are expected)");
+    CHECK_MSG(g_worldsRunFrameCannotTake >= 9, "worlds RunFrame could not take (an editor operand): " + std::to_string(g_worldsRunFrameCannotTake) + " (at least 9 are expected)");
 }
 
 void testTheDriverWasComparedInEveryWorld() {
@@ -3452,13 +3531,14 @@ void testNothingIsReadBeforeItIsWritten() {
         std::string end;
         bool quietBeforeTheFirstFrame{false};
     };
-    const auto run = [](int fill) {
+    const auto run = [](int fill, FrameFn frame_) {
         restInput();
         Outcome out;
         const fs::path path = scratchDirectory() / ("fill_" + std::to_string(fill) + ".replay");
         std::error_code ec;
         fs::remove(path, ec);
         DriverWorld w(fill);
+        w.driver->SetVirtualView(640, 360);
         out.quietBeforeTheFirstFrame = !w.driver->FramePaused() && w.driver->FrameContacts().empty() && w.driver->DebugContacts().Held().empty() &&
                                        !w.session->Recording() && !w.session->Replaying() && !w.session->Diverged() && !w.session->Stalled() &&
                                        w.session->ReplayTickCount() == 0;
@@ -3471,7 +3551,7 @@ void testNothingIsReadBeforeItIsWritten() {
         w.layers.Push(std::move(probeOwner), w.registry);
         legacy::FrameIn in;
         in.deltaTime = 0.04f;
-        for (int frame = 0; frame < 60; ++frame) appFrame(w, in);
+        for (int frame = 0; frame < 60; ++frame) frame_(w, in);
         std::ostringstream said;
         w.session->Finish(w.registry, path.string(), said);
         out.hashes = hashes->hashes;
@@ -3480,9 +3560,13 @@ void testNothingIsReadBeforeItIsWritten() {
         restInput();
         return out;
     };
-    const Outcome plain = run(-1);
-    const Outcome patterned = run(0xA5);
-    const Outcome zeroed = run(0x00);
+    const Outcome plain = run(-1, appFrame);
+    const Outcome patterned = run(0xA5, appFrame);
+    const Outcome zeroed = run(0x00, appFrame);
+    // And through RunFrame, with a virtual view: the members it added (the view's extent) are read before they are written by nothing either.
+    const Outcome composite = run(-1, runFrame);
+    const Outcome compositePatterned = run(0xA5, runFrame);
+    const Outcome compositeZeroed = run(0x00, runFrame);
     CHECK_MSG(plain.hashes.size() >= 100, "the world ticked (" + std::to_string(plain.hashes.size()) + ")");
     for (const Outcome* out : {&plain, &patterned, &zeroed}) {
         CHECK_MSG(out->quietBeforeTheFirstFrame, "before its first frame a driver and a session read as quiet: nothing paused, no contacts, nothing recorded, replayed, diverged or stalled");
@@ -3490,6 +3574,14 @@ void testNothingIsReadBeforeItIsWritten() {
     CHECK_MSG(patterned.hashes == plain.hashes && zeroed.hashes == plain.hashes, "the hash of every tick is the same whatever the storage held before the objects were built");
     CHECK_MSG(patterned.file == plain.file && zeroed.file == plain.file, "and so is the recording the run wrote");
     CHECK_MSG(patterned.end == plain.end && zeroed.end == plain.end, "and the run's end");
+    CHECK_MSG(composite.hashes.size() >= 100 && compositePatterned.hashes == composite.hashes && compositeZeroed.hashes == composite.hashes,
+              "RunFrame, with a virtual view: the hash of every tick is the same whatever the storage held");
+    CHECK_MSG(compositePatterned.file == composite.file && compositeZeroed.file == composite.file && compositePatterned.end == composite.end &&
+                  compositeZeroed.end == composite.end,
+              "and so are its recording and its end");
+    for (const Outcome* out : {&composite, &compositePatterned, &compositeZeroed}) {
+        CHECK_MSG(out->quietBeforeTheFirstFrame, "before its first frame a driver that will run RunFrame reads as quiet too");
+    }
 }
 
 // =============================================================================================================================
@@ -3502,7 +3594,6 @@ void testNothingIsReadBeforeItIsWritten() {
 // composite (RunFrame, from the next commit on) are both held to them.
 // =============================================================================================================================
 
-using FrameFn = void (*)(DriverWorld&, const legacy::FrameIn&);
 
 // A button with a stable id: what the click latch and the click discard act on.
 entt::entity addButton(entt::registry& registry) {
@@ -3606,6 +3697,7 @@ void testASceneReplacedLastFrameIsAnnouncedBeforeTheFirstTick() {
     // C3 wrote this case with the suite's own three statements of Run's, and said that C4 would re-point it: it now goes through
     // SimulationDriver::PreSimulate, which holds the real SyncScene call.
     announcedBeforeTheFirstTick({"the app's frame (the suite's copy of Run's wiring)", appFrame});
+    announcedBeforeTheFirstTick({"RunFrame", runFrame});
 }
 
 // ---- ApplyPendingSceneLoad ------------------------------------------------------------------------------------------------------
@@ -3930,6 +4022,7 @@ void everyFrameResolvesTheWorldMatricesTwiceAndALoadedSceneHasACacheByTheEndOfIt
 
 void testEveryFrameResolvesTheWorldMatricesTwiceAndALoadedSceneHasACacheByTheEndOfIt() {
     everyFrameResolvesTheWorldMatricesTwiceAndALoadedSceneHasACacheByTheEndOfIt({"the app's frame (the suite's copy of Run's wiring)", appFrame});
+    everyFrameResolvesTheWorldMatricesTwiceAndALoadedSceneHasACacheByTheEndOfIt({"RunFrame", runFrame});
 }
 
 // ---- Interpolate: H3 and H1 x H3 in unit form -----------------------------------------------------------------------------------
@@ -4027,6 +4120,7 @@ void theFinalHashIsOfTheDrawnPose(const AnnounceFrame& how) {
 
 void testTheFinalHashIsOfTheDrawnPose() {
     theFinalHashIsOfTheDrawnPose({"the app's frame (the suite's copy of Run's wiring)", appFrame});
+    theFinalHashIsOfTheDrawnPose({"RunFrame", runFrame});
 }
 
 void aChildUnderAnInterpolatedParentReadsTheDrawnPoseOfTheLastFrame(const AnnounceFrame& how) {
@@ -4113,6 +4207,159 @@ void aChildUnderAnInterpolatedParentReadsTheDrawnPoseOfTheLastFrame(const Announ
 
 void testAChildUnderAnInterpolatedParentReadsTheDrawnPoseOfTheLastFrame() {
     aChildUnderAnInterpolatedParentReadsTheDrawnPoseOfTheLastFrame({"the app's frame (the suite's copy of Run's wiring)", appFrame});
+    aChildUnderAnInterpolatedParentReadsTheDrawnPoseOfTheLastFrame({"RunFrame", runFrame});
+}
+
+// ---- RunFrame: the headless composite --------------------------------------------------------------------------------------------
+
+struct ViewProbe final : EngineLayer {
+    struct Seen {
+        bool present{false};
+        glm::vec2 min{0.0f};
+        glm::vec2 max{0.0f};
+        bool over{false};
+        float aspect{0.0f};
+        bool hasCamera{false};
+    };
+    std::vector<Seen> inTick;      // in every tick, after that tick's physics
+    std::vector<Seen> atUpdate;    // in the layers' OnUpdate, once a frame
+    static Seen look(entt::registry& registry) {
+        Seen seen;
+        if (const auto* view = registry.ctx().find<ViewportInfo>()) {
+            seen.present = true;
+            seen.min = view->rect.min;
+            seen.max = view->rect.max;
+            seen.over = view->pointerOverGame;
+        }
+        const entt::entity camera = FindPrimaryCamera(registry);
+        if (camera != entt::null) {
+            seen.hasCamera = true;
+            seen.aspect = registry.get<CameraComponent>(camera).aspect;
+        }
+        return seen;
+    }
+    const char* Name() const override { return "ViewProbe"; }
+    void OnFixedUpdate(entt::registry& registry, float) override { inTick.push_back(look(registry)); }
+    void OnUpdate(entt::registry& registry, float) override { atUpdate.push_back(look(registry)); }
+};
+
+void testTheVirtualViewIsPublishedAfterTheTicksOfTheFirstFrame() {
+    // The editor publishes where the game is (ViewportInfo) and the primary camera's aspect inside BuildUI, which runs after the frame's first
+    // transform pass and before the scene load; a headless frame has no BuildUI, so RunFrame makes the same two writes (PublishVirtualViewport)
+    // at the same place when a virtual view is configured: tick 1 of frame 1 sees none, as in the app, and the layers' OnUpdate of frame 1 (before the
+    // pass) none either; from the end of frame 1 on both are there. They are published BEFORE the scene load, so the camera of a scene loaded in a
+    // frame has its authored aspect until the next frame publishes. A driver with no view configured publishes nothing.
+    restInput();
+    {
+        DriverWorld w;
+        if (!startDriverWorld(w, kMainScene, {})) {
+            CHECK_MSG(false, "the world starts: " + w.error);
+            return;
+        }
+        w.driver->SetVirtualView(800, 400);
+        auto probeOwner = std::make_unique<ViewProbe>();
+        ViewProbe* probe = probeOwner.get();
+        w.layers.Push(std::move(probeOwner), w.registry);
+        w.layers.Push(std::make_unique<Trace::LoadExtra>(8, kMainScene), w.registry);
+        legacy::FrameIn in;
+        in.deltaTime = 0.04f;
+        const float authored = 16.0f / 9.0f;
+        std::vector<ViewProbe::Seen> after;
+        std::vector<int> hooks;
+        for (int frame = 0; frame < 6; ++frame) {
+            runFrame(w, in);
+            after.push_back(ViewProbe::look(w.registry));
+            hooks.push_back(w.sceneLoadedHookCalls);
+        }
+        CHECK_MSG(probe->inTick.size() >= 6 && !probe->inTick[0].present && probe->inTick[0].hasCamera && probe->inTick[0].aspect == authored,
+                  "tick 1 of frame 1 sees no viewport, and the camera has its authored aspect: the virtual view is published after the ticks");
+        CHECK_MSG(!probe->atUpdate.empty() && !probe->atUpdate[0].present && probe->atUpdate[0].aspect == authored,
+                  "the layers' OnUpdate of frame 1 sees none either: it runs before the first transform pass, and the publish is after it");
+        CHECK_MSG(after[0].present && after[0].min == glm::vec2(0.0f) && after[0].max == glm::vec2(800.0f, 400.0f) && after[0].over && after[0].aspect == 2.0f,
+                  "at the end of frame 1 the viewport is (0,0)-(800,400), the pointer is over the game, and the primary camera's aspect is 800 / 400");
+        CHECK_MSG(probe->atUpdate.size() >= 2 && probe->atUpdate[1].present && probe->atUpdate[1].aspect == 2.0f, "and frame 2's OnUpdate sees both");
+        size_t firstLoadFrame = hooks.size();
+        for (size_t frame = 1; frame < hooks.size(); ++frame) {
+            if (hooks[frame] > hooks[frame - 1] && firstLoadFrame == hooks.size()) firstLoadFrame = frame;
+        }
+        CHECK_MSG(firstLoadFrame + 1 < after.size(), "a scene load was applied inside the frames run (the premise)");
+        if (firstLoadFrame + 1 < after.size()) {
+            CHECK_MSG(after[firstLoadFrame].present && after[firstLoadFrame].aspect == authored,
+                      "in the frame that applied a load the viewport survives (the context is left alone) and the NEW scene's camera has its authored aspect: the publish was before the load");
+            CHECK_MSG(after[firstLoadFrame + 1].aspect == 2.0f, "and the next frame publishes it again");
+        }
+    }
+    {
+        // No view configured: nothing is published, and a size below one pixel is none.
+        for (const std::pair<int, int>& extent : {std::pair<int, int>{0, 0}, std::pair<int, int>{800, 0}, std::pair<int, int>{-5, 400}}) {
+            DriverWorld w;
+            if (!startDriverWorld(w, kMainScene, {})) {
+                CHECK_MSG(false, "the world starts: " + w.error);
+                return;
+            }
+            w.driver->SetVirtualView(extent.first, extent.second);
+            legacy::FrameIn in;
+            in.deltaTime = 1.0f / 60.0f;
+            for (int frame = 0; frame < 3; ++frame) runFrame(w, in);
+            const ViewProbe::Seen seen = ViewProbe::look(w.registry);
+            CHECK_MSG(!seen.present && seen.aspect == 16.0f / 9.0f,
+                      "a virtual view of " + std::to_string(extent.first) + " by " + std::to_string(extent.second) + " publishes nothing and leaves the camera alone");
+        }
+        DriverWorld w;
+        if (!startDriverWorld(w, kMainScene, {})) {
+            CHECK_MSG(false, "the world starts: " + w.error);
+            return;
+        }
+        legacy::FrameIn in;
+        in.deltaTime = 1.0f / 60.0f;
+        for (int frame = 0; frame < 3; ++frame) runFrame(w, in);
+        CHECK_MSG(!ViewProbe::look(w.registry).present, "a driver whose view was never set publishes none");
+    }
+    restInput();
+}
+
+void testPublishVirtualViewportMakesTheEditorsTwoWrites() {
+    // The two writes EditorLayer makes when the game is a window: the primary camera's aspect (width over height) and ViewportInfo, the whole
+    // rectangle from the origin, with the pointer over the game. Called twice with other sizes it replaces both, and with no camera it still
+    // publishes the rectangle.
+    entt::registry registry;
+    PublishVirtualViewport(registry, 640.0f, 360.0f);
+    const auto* view = registry.ctx().find<ViewportInfo>();
+    CHECK_MSG(view != nullptr && view->rect.min == glm::vec2(0.0f) && view->rect.max == glm::vec2(640.0f, 360.0f) && view->pointerOverGame,
+              "with no camera the rectangle is still published: (0,0)-(640,360), the pointer over the game");
+    const entt::entity first = registry.create();
+    registry.emplace<CameraComponent>(first).isPrimary = false;
+    const entt::entity primary = registry.create();
+    registry.emplace<CameraComponent>(primary).isPrimary = true;
+    PublishVirtualViewport(registry, 800.0f, 400.0f);
+    view = registry.ctx().find<ViewportInfo>();
+    CHECK_MSG(view != nullptr && view->rect.max == glm::vec2(800.0f, 400.0f), "called again it replaces the rectangle");
+    CHECK_MSG(registry.get<CameraComponent>(primary).aspect == 2.0f, "and writes the primary camera's aspect, width over height");
+    CHECK_MSG(registry.get<CameraComponent>(first).aspect == 16.0f / 9.0f, "and no other camera's");
+}
+
+void testRunFrameFeedsTheDevicesTheAwaySnapshot() {
+    // RunFrame stands where Run polls the devices: it calls Input::Update once, with a snapshot of nothing held and the pointer where
+    // RawInputState puts it, which under IgnoreLiveDevices (what a headless host sets, as a --hidden window does) is the away snapshot, the
+    // pointer at (-1, -1). A frame that did not call it would leave the pointer where the last Update put it.
+    restInput();
+    DriverWorld w;
+    if (!startDriverWorld(w, kMainScene, {})) {
+        CHECK_MSG(false, "the world starts: " + w.error);
+        return;
+    }
+    legacy::FrameIn in;
+    in.deltaTime = 1.0f / 60.0f;
+    pressAndMove(false, 77.0f);
+    CHECK_MSG(Input::MousePosition().x == 77.0f, "(the premise) the pointer was staged at x = 77");
+    runFrame(w, in);
+    CHECK_MSG(Input::MousePosition() == RawInputState{}.mousePosition, "RunFrame fed Input::Update the rest snapshot: the staged pointer is gone");
+    Input::IgnoreLiveDevices(true);
+    pressAndMove(true, 55.0f);
+    runFrame(w, in);
+    CHECK_MSG(Input::MousePosition() == Input::PointerAway(), "under IgnoreLiveDevices the pointer is the away one, (-1, -1)");
+    Input::IgnoreLiveDevices(false);
+    restInput();
 }
 
 // ---- the source-text cases ---------------------------------------------------------------------------------------------------
@@ -4162,6 +4409,40 @@ std::string textOfSimulate(const std::string& source) {
     if (begin == std::string::npos) return {};
     const size_t end = source.find("void SimulationDriver::", begin + 10);
     return source.substr(begin, end == std::string::npos ? std::string::npos : end - begin);
+}
+
+// The text of one function of SimulationDriver.cpp (comments already removed and whitespace squeezed), from its signature to the next
+// function of the file at column zero.
+std::string textOfDriverFunction(const std::string& squeezedDriverSource, const char* signature) {
+    const size_t begin = squeezedDriverSource.find(squeezed(signature));
+    if (begin == std::string::npos) return {};
+    const size_t end = squeezedDriverSource.find("void SimulationDriver::", begin + 10);
+    return squeezedDriverSource.substr(begin, end == std::string::npos ? std::string::npos : end - begin);
+}
+
+// The frame's phase calls of a text, in the order they stand: the names of the driver's phases that Run and RunFrame both call, found as whole
+// identifiers followed by a parenthesis (so `Simulate(` is not found inside `PreSimulate(`).
+std::vector<std::string> phaseCallsOf(const std::string& text) {
+    static const char* const names[] = {"PreSimulate", "Simulate", "Interpolate", "UpdateLayers", "ResolveWorldTransforms", "ApplyPendingSceneLoad", "CloseFrameInput"};
+    std::vector<std::pair<size_t, std::string>> found;
+    for (const char* name : names) {
+        const std::string needle = std::string(name) + "(";
+        for (size_t at = text.find(needle); at != std::string::npos; at = text.find(needle, at + 1)) {
+            const char before = at == 0 ? ' ' : text[at - 1];
+            const bool identifier = (before >= 'a' && before <= 'z') || (before >= 'A' && before <= 'Z') || (before >= '0' && before <= '9') || before == '_';
+            if (!identifier) found.emplace_back(at, name);
+        }
+    }
+    std::sort(found.begin(), found.end());
+    std::vector<std::string> calls;
+    for (const auto& item : found) calls.push_back(item.second);
+    return calls;
+}
+
+std::string joined(const std::vector<std::string>& items) {
+    std::string text;
+    for (const std::string& item : items) text += (text.empty() ? "" : ", ") + item;
+    return text.empty() ? "(none)" : text;
 }
 
 void testRunHandsThePhasesWhatTheyAreMeantToGet() {
@@ -4486,7 +4767,7 @@ bool phasesInOrder(const std::string& text, size_t at, const std::vector<Phase>&
     return inOrder;
 }
 
-void testRunCallsThePhasesInOneOrder() {
+void testRunAndRunFrameCallThePhasesInOneOrder() {
     // SOURCE TEXT. The order of the frame's phase calls in SupersonicApp::Run (the tick is one call of the driver since C3) and of the
     // tick's twenty named steps inside SimulationDriver::Simulate, as the text has them. Written in C0 against Run alone, with the tick
     // inline; C3 moved the tick's markers to the driver's text, unchanged in order and in number; C4 adds RunFrame, extracts the
@@ -4533,25 +4814,93 @@ void testRunCallsThePhasesInOneOrder() {
     size_t applies = 0;
     for (size_t pos = run.find("m_driver.Interpolate("); pos != std::string::npos; pos = run.find("m_driver.Interpolate(", pos + 1)) ++applies;
     CHECK_EQ(static_cast<int>(applies), 1);
+
+    // RUN AND RUNFRAME ARE TWO STATEMENTS OF ONE ORDER (C4). RunFrame is the ONE definition of the frame minus presentation, written for a caller
+    // with no window; Run is the app's frame. The phase calls of the two, in the order they stand, must be equal MODULO THE OMISSIONS THE
+    // CONTRACT LISTS: audio, animation and particles, the time-travel record, camera input, the editor wiring and BuildUI, the edit-mode clears,
+    // material sync, the UI input pass and ImGui::Render are Run's alone (each is checked to be in Run and NOT in RunFrame, so the list is the
+    // contract and not a guess), and RunFrame's alone are the call that feeds the devices (Run polls them) and the virtual view (where BuildUI
+    // publishes the real one). A later card that edits the order in one and not the other fails here, printing both lists.
+    const std::string frameText = textOfDriverFunction(driverSource, "void SimulationDriver::RunFrame(float deltaTime) {");
+    CHECK_MSG(!frameText.empty(), "SimulationDriver::RunFrame is found");
+    const std::vector<std::string> inRun = phaseCallsOf(run.substr(at));
+    const std::vector<std::string> inFrame = phaseCallsOf(frameText);
+    CHECK_MSG(inRun == inFrame, "Run and RunFrame call the frame's phases in one order:\n    Run:      " + joined(inRun) + "\n    RunFrame: " + joined(inFrame));
+    CHECK_MSG(inRun.size() == 8 && inRun.front() == "PreSimulate" && inRun.back() == "ResolveWorldTransforms",
+              "and that order is the eight calls the card names: PreSimulate, Simulate, Interpolate, UpdateLayers, ResolveWorldTransforms, ApplyPendingSceneLoad, CloseFrameInput, ResolveWorldTransforms (found: " +
+                  joined(inRun) + ")");
+    for (const char* omitted : {"AudioSystem::Update(", "AnimationSystem::Advance(", "ParticleSystem::Update(", "TimeTravelDebugger::RecordFrame(", "CameraSystem::Update(",
+                                "m_editorLayer->BuildUI(", "m_contactTracker.Clear();", "MaterialSystem::Sync(", "ImGui::Render("}) {
+        CHECK_MSG(run.find(omitted) != std::string::npos, std::string("an omission the contract lists is in Run (and so is a real difference): ") + omitted);
+        CHECK_MSG(frameText.find(omitted) == std::string::npos, std::string("and RunFrame does not do it: ") + omitted);
+    }
+    // UIInput::Update, the contract's last omission, is not a statement of Run: the editor's BuildUI reaches it through UISystem::Render, so it is
+    // checked to be absent from RunFrame and, by the contract's own wording, is the UI pass's (clicks reach a headless run only from a replay).
+    CHECK_MSG(frameText.find("UIInput::Update(") == std::string::npos && frameText.find("UISystem::") == std::string::npos, "RunFrame runs no UI pass either (UIInput::Update is inside BuildUI)");
+    // What RunFrame does that Run does not, and where it stands: the devices (`Input::Update(RawInputState{})`, the slot of InputPolling::Poll) first, and
+    // the virtual view after the first transform pass and before the load, exactly where BuildUI publishes the real one.
+    {
+        const size_t update = frameText.find(squeezed("Input::Update(RawInputState{});"));
+        const size_t pre = frameText.find("PreSimulate(");
+        const size_t pass1 = frameText.find("ResolveWorldTransforms(");
+        const size_t publish = frameText.find("PublishVirtualViewport(");
+        const size_t load = frameText.find("ApplyPendingSceneLoad(");
+        CHECK_MSG(update != std::string::npos && update < pre, "RunFrame feeds the devices (the away snapshot) before anything else, where Run polls them");
+        CHECK_MSG(pass1 != std::string::npos && pass1 < publish && publish < load,
+                  "RunFrame publishes the virtual view after the first transform pass and before the scene load");
+        const size_t poll = run.find(squeezed("InputPolling::Poll(*m_window);"));
+        const size_t runPre = run.find("m_driver.PreSimulate(");
+        const size_t runPass1 = run.find("m_driver.ResolveWorldTransforms(");
+        const size_t ui = run.find("m_editorLayer->BuildUI(");
+        const size_t runLoad = run.find("m_driver.ApplyPendingSceneLoad(");
+        CHECK_MSG(poll < runPre && runPass1 < ui && ui < runLoad, "and Run has its counterparts in the same places: the poll before PreSimulate, BuildUI between the first pass and the load");
+    }
+}
+
+void testRunFrameHandsThePhasesWhatTheyAreMeantToGet() {
+    // SOURCE TEXT, spelling and not meaning. What RunFrame hands the phases are the editor's operands fixed to what a headless run has: the discard is
+    // only the game's own pause (the editor is always playing and never scrubbing), the tick is handed the frame's delta, nothing thrown away by a
+    // clamp, no Step, and NOBODY WATCHING (so a replay a layer has paused ends as a stalled one, as under --frames), and the play state the click
+    // discard reads is true. Run's own are held by testRunHandsThePhasesWhatTheyAreMeantToGet.
+    const std::string driverSource = withoutComments(readFile("src/core/SimulationDriver.cpp"));
+    CHECK_MSG(!driverSource.empty(), "src/core/SimulationDriver.cpp is read");
+    const std::string frame = textOfDriverFunction(driverSource, "void SimulationDriver::RunFrame(float deltaTime) {");
+    CHECK_MSG(!frame.empty(), "SimulationDriver::RunFrame is found");
+    const auto has = [&](const std::string& needle, const std::string& what) {
+        CHECK_MSG(frame.find(squeezed(needle)) != std::string::npos, what + "\n    missing: " + needle);
+    };
+    has("Input::Update(RawInputState{});", "the devices are fed a snapshot of nothing held (the away snapshot under IgnoreLiveDevices), once");
+    has("PreSimulate(TimeControl::Get(m_p.registry).DiscardsQueuedInput());", "the discard is the game's own pause and nothing else");
+    has("Simulate({deltaTime, 0.0, false, true});", "the tick is handed the frame's delta, no clamped time, no Step, and nobody watching");
+    has("Interpolate();", "the pose is drawn");
+    has("UpdateLayers(deltaTime);", "the layers' OnUpdate is handed the frame's delta");
+    has("if (m_viewWidth >= 1 && m_viewHeight >= 1) { PublishVirtualViewport(m_p.registry, static_cast<float>(m_viewWidth), static_cast<float>(m_viewHeight)); }",
+        "the virtual view is published only when one is configured, with the whole extent");
+    has("CloseFrameInput(true);", "the play state the click discard reads is always true");
+    CHECK_MSG(frame.find("m_options") == std::string::npos && frame.find("m_playMode") == std::string::npos && frame.find("SetWallClock") == std::string::npos,
+              "RunFrame reads no option and no play state, and sets no wall clock on the pacer: that is what makes it virtual time");
+    size_t simulates = 0;
+    for (size_t pos = frame.find(" Simulate("); pos != std::string::npos; pos = frame.find(" Simulate(", pos + 1)) ++simulates;
+    CHECK_MSG(simulates == 1, "and the tick is one call");
 }
 
 } // namespace
 
 namespace {
 
-// The driver-only cases and the two source-text cases are not worlds, so g_worldsCompared cannot count them: a case dropped from the list
+// The driver-only cases and the three source-text cases are not worlds, so g_worldsCompared cannot count them: a case dropped from the list
 // below would simply not run, and the suite would still pass. They are counted by the checks they make instead (the harness's own
 // counter), each against the number they made when the case was last edited: a floor, so a check added raises nothing, and a case taken
 // out of the list, which takes at least a handful, fails it by name.
 void testTheDriverOnlyCasesWereRun(int checks) {
-    constexpr int kDriverOnlyChecks = 356;
+    constexpr int kDriverOnlyChecks = 523;
     CHECK_MSG(checks >= kDriverOnlyChecks, "the driver-only cases made " + std::to_string(checks) + " checks (at least " + std::to_string(kDriverOnlyChecks) +
                                                " are expected: a case was dropped from the list, or lost checks)");
 }
 
 void testTheSourceTextCasesWereRun(int checks) {
-    constexpr int kSourceTextChecks = 97;
-    CHECK_MSG(checks >= kSourceTextChecks, "the two source-text cases made " + std::to_string(checks) + " checks (at least " + std::to_string(kSourceTextChecks) +
+    constexpr int kSourceTextChecks = 133;
+    CHECK_MSG(checks >= kSourceTextChecks, "the three source-text cases made " + std::to_string(checks) + " checks (at least " + std::to_string(kSourceTextChecks) +
                                                " are expected: a case was dropped from the list, or lost checks)");
 }
 
@@ -4580,6 +4929,7 @@ static void runTests() {
     testTheDriverEqualsTheFrozenLegacyFrameOnTheHullAndALoad();
     testTheDriverEqualsTheFrozenLegacyFrameOnAReplay();
     testTheDriverWasComparedInEveryWorld();
+    testRunFrameWasComparedInEveryWorldItCouldTake();
     const int checksBeforeTheDriverOnlyCases = ::test::g_checks;
     testATickRunsItsStepsInTheAppsOrder();
     testTheInputLatchesHandOneTickEachEdge();
@@ -4591,6 +4941,9 @@ static void runTests() {
     testUpdateLayersHandsTheLayersTheDeltaTheFrameWasFed();
     testEveryFrameResolvesTheWorldMatricesTwiceAndALoadedSceneHasACacheByTheEndOfIt();
     testTheFinalHashIsOfTheDrawnPose();
+    testTheVirtualViewIsPublishedAfterTheTicksOfTheFirstFrame();
+    testPublishVirtualViewportMakesTheEditorsTwoWrites();
+    testRunFrameFeedsTheDevicesTheAwaySnapshot();
     testAChildUnderAnInterpolatedParentReadsTheDrawnPoseOfTheLastFrame();
     testTheTrackerSeesOneTicksContactsWhateverTheFrameRan();
     testAHeldTickTellsTheTrackerNothingStartedAndNothingStopped();
@@ -4607,10 +4960,11 @@ static void runTests() {
     testTheDriverOnlyCasesWereRun(::test::g_checks - checksBeforeTheDriverOnlyCases);
     const int checksBeforeTheSourceTextCases = ::test::g_checks;
     testRunHandsThePhasesWhatTheyAreMeantToGet();
-    testRunCallsThePhasesInOneOrder();
+    testRunAndRunFrameCallThePhasesInOneOrder();
+    testRunFrameHandsThePhasesWhatTheyAreMeantToGet();
     testTheSourceTextCasesWereRun(::test::g_checks - checksBeforeTheSourceTextCases);
 }
 
-// The floor is the harness's guard against a suite that quietly ran less. It was 40 while the suite was 163 checks, 650 of 685 after C3, and is now 870 of 919: the
+// The floor is the harness's guard against a suite that quietly ran less. It was 40 while the suite was 163 checks, 650 of 685 after C3, 870 of 919 after the phases and is now 1310 of 1389: the
 // worlds, the driver-only cases and the source-text cases each have a count of their own above, and this one catches the rest.
-TEST_MAIN("test_simdriver", 870)
+TEST_MAIN("test_simdriver", 1310)
