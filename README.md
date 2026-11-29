@@ -455,7 +455,7 @@ set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
-add_subdirectory(engine)              # the library; no editor, plugin, suites or games
+add_subdirectory(engine)              # the library; no editor, plugin, headless program, suites or games
 
 add_executable(MyGame main.cpp MyGameLayer.cpp)
 target_link_libraries(MyGame PRIVATE SupersonicCore)
@@ -474,7 +474,7 @@ Built that way, the engine contributes these and nothing else:
 | `Shaders` | Recompiles the GLSL (the jobs of `cmake/ShaderJobs.cmake`) into the engine's `assets/shaders` - with the compiler `assets/shaders/compiler.pin` names; once `assets/shaders/shaders.lock` has rows (today it is a placeholder, and until then the guard is off and every compiler writes there as it always did) any other compiler writes into the build tree unless `SUPERSONIC_SHADERS_INTO_SOURCE` is ON (AGENTS.md, "Shaders"). Only the editor depends on it, so a game's build leaves the committed SPIR-V alone unless it builds this by name |
 | `SUPERSONIC_ENGINE_DIR` | The engine checkout's root |
 | `SUPERSONIC_ASSET_ROOT` | Where the game finds the engine's runtime files when run from anywhere else — below |
-| `SUPERSONIC_BUILD_EDITOR`, `SUPERSONIC_BUILD_SCRIPT_PLUGIN`, `SUPERSONIC_BUILD_TESTS` | ON only when the engine is the top-level project |
+| `SUPERSONIC_BUILD_EDITOR`, `SUPERSONIC_BUILD_SCRIPT_PLUGIN`, `SUPERSONIC_BUILD_TESTS`, `SUPERSONIC_BUILD_HEADLESS` | ON only when the engine is the top-level project. The last builds `SupersonicHeadless`, the engine's run with no window, device or audio (`--headless`); a game that builds the engine as a subproject gets neither the option nor the target unless it asks, and calls `RunHeadless` (`core/HeadlessRun.hpp`) from its own `main` where it wants a headless run of its own world |
 
 **A game runs from anywhere.** A game opens the engine's files — every shader
 first — by paths relative to its working directory, which is why the editor is

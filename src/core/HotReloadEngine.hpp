@@ -27,6 +27,19 @@ public:
     // not an error, the engine simply runs with built-in scripts only.
     void WatchPlugin(const std::string& pluginPath);
 
+    // Loads the plugin FROM ITS OWN PATH, for a run that has no window and no one rebuilding the plugin (HU17, C6: the headless host). WatchPlugin
+    // copies it to `<stem>.loaded<serial><ext>` beside it, staged as `<shadow>.staged`, under a serial that is unique only inside ONE process, and
+    // deletes the copy at unload: two headless processes started together beside one plugin (a soak run, `ctest -j`, a server) write the same two
+    // file names and the first to exit deletes the other's, and a read-only plugin folder cannot load at all. The copy exists so that a build can
+    // relink the original while a copy is mapped, which matters on Windows and not for a run nobody rebuilds under.
+    //
+    // This opens the plugin from the path it is given, runs the SAME ABI gate on what dlopen answers (CheckPlugin, through the same function the copying
+    // path calls after its copy), registers its scripts the same way, WRITES NOTHING AND DELETES NOTHING, and NEVER WATCHES: Poll does nothing after it,
+    // since reloading is the copy this path exists to avoid. On Windows the loaded DLL stays locked for the run, which a headless run accepts. A plugin that
+    // is not there is not an error (built-in scripts only, logged); a plugin the gate refuses is logged as an error, once, and is a permanent failure.
+    // True when the plugin is loaded.
+    bool LoadInPlace(const std::string& pluginPath);
+
     // Cheap: stats the file and reloads only when the write time moved. Call
     // once per frame.
     void Poll();
@@ -81,6 +94,14 @@ private:
     // loaded, so a failed attempt leaves the running plugin intact.
     bool openPlugin(uint32_t serial, void*& outHandle, SupersonicScriptPluginRegisterFn& outRegister,
                     std::filesystem::path& outShadow);
+
+    // The part of a load that follows opening the library, shared by the copying path and LoadInPlace: the entry points and the version gate. A refusal sets
+    // the status, closes the library and makes the failure permanent (the file is the problem, not getting at it); the caller deletes whatever copy it made.
+    bool checkOpened(void* handle, SupersonicScriptPluginRegisterFn& outRegister);
+
+    // The part that follows a library that passed: tell the plugin about the host, let it register its scripts, count the load and say so.
+    void announceLoaded(SupersonicScriptPluginRegisterFn registerFn);
+
     void unload();
 
     // The plugin is shadow-copied before loading so the build system can relink
@@ -99,6 +120,9 @@ private:
     bool m_haveWriteTime{false};
     uint32_t m_reloadCount{0};
     uint32_t m_loadAttempts{0};
+
+    // LoadInPlace was used: nothing is watched, so Poll has nothing to do.
+    bool m_inPlace{false};
 
     // Set by a failed openPlugin when the failure is in the FILE - a missing entry
     // point, a different API version - rather than in getting at it. The same file

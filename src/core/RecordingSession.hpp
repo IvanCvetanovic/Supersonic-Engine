@@ -69,6 +69,8 @@ public:
     bool Replaying() const { return m_replay != nullptr; }
     // How many ticks the file being replayed holds; 0 when nothing is being replayed.
     size_t ReplayTickCount() const { return m_replay ? m_replay->ticks.size() : 0; }
+    // How many ticks a recording holds so far; 0 when nothing is being recorded. (The headless result line's `recorded=` for a recording.)
+    size_t RecordingTickCount() const { return m_recording ? m_recording->ticks.size() : 0; }
 
     // Whether a --replay run disagreed with the hashes it was checked against, read by main() to choose the exit status
     // (a verification that reports failure only in its own log is one no CI job can act on), and the first disagreement: the

@@ -29,12 +29,15 @@
 #include "core/ScriptPluginApi.h"
 #include "core/ScriptRegistry.hpp"
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <filesystem>
+#include <fstream>
 #include <initializer_list>
 #include <string>
+#include <vector>
 
 #if !defined(SUPERSONIC_TEST_STUB_LIBRARY)
 #if defined(_WIN32)
@@ -372,6 +375,162 @@ static void testAPluginRefusedAtLaunchIsReportedInTheLogOnce() {
     CHECK_MSG(hotReloadErrors({""}) == 0, "a plugin that loads, and one that is absent, log no error");
 }
 
+// --- LoadInPlace: the plugin opened from its own path (HU17, C6) ------------------------------------------------------------------
+//
+// WatchPlugin copies the plugin to `<stem>.loaded<serial><ext>` beside it, staged as `<shadow>.staged`, under a serial that is unique only inside one process, and deletes the copy at
+// unload: two processes started together beside one plugin write the same two file names and the first to exit deletes the other's, and a read-only plugin folder fails the load.
+// A run with no window and nobody rebuilding the plugin has no need of the copy (it exists so that a build can relink the original while a copy is mapped, which matters on Windows).
+// LoadInPlace opens the plugin from its own path, runs the same ABI gate on what dlopen answers, writes nothing, deletes nothing and never watches.
+
+namespace {
+
+// What is in a folder, by name, so that a case can say the folder is as it was.
+std::vector<std::string> namesIn(const fs::path& folder) {
+    std::vector<std::string> names;
+    std::error_code ec;
+    for (const auto& entry : fs::directory_iterator(folder, ec)) names.push_back(entry.path().filename().string());
+    std::sort(names.begin(), names.end());
+    return names;
+}
+
+// A scratch folder of its own, empty, for the plugin a case loads in place.
+fs::path freshFolder(const char* name) {
+    const fs::path folder = scratch() / name;
+    std::error_code ec;
+    fs::permissions(folder, fs::perms::owner_all, ec);
+    fs::remove_all(folder, ec);
+    fs::create_directories(folder, ec);
+    return folder;
+}
+
+} // namespace
+
+static void testLoadInPlaceOpensThePluginFromItsOwnPathAndWritesNothing() {
+    const fs::path folder = freshFolder("in_place_good");
+    const std::string plugin = (folder / "GameScripts.so").string();
+    std::error_code ec;
+    fs::copy_file(SUPERSONIC_TEST_PLUGIN_GOOD, plugin, fs::copy_options::overwrite_existing, ec);
+    CHECK_MSG(!ec, "the test plugin was built and can be copied");
+    if (ec) return;
+    const auto before = namesIn(folder);
+    const auto writeTime = fs::last_write_time(plugin);
+    const auto size = fs::file_size(plugin);
+    {
+        HotReloadEngine engine;
+        CHECK_MSG(engine.LoadInPlace(plugin), "a plugin of this version loads in place: " + engine.GetStatus());
+        CHECK_MSG(engine.IsLoaded() && engine.GetReloadCount() == 1 && engine.GetLoadAttempts() == 1, "and counts as one load of one attempt");
+        CHECK_MSG(ScriptRegistry::Get().Find("HotReloadProbeScript") != nullptr, "it registered its script");
+        CHECK_MSG(mentions(engine.GetStatus(), "loaded"), "the status says it loaded: " + engine.GetStatus());
+        CHECK_MSG(namesIn(folder) == before, "NOTHING was written beside it: no `.loaded` copy and no `.staged` one");
+        // Run its script through the real engine pass, across the real library boundary, as the case for a watched plugin does.
+        entt::registry registry;
+        const entt::entity entity = registry.create();
+        registry.emplace<TransformComponent>(entity);
+        registry.emplace<ScriptComponent>(entity).scriptName = "HotReloadProbeScript";
+        ScriptEngine::Update(registry, 1.0f / 60.0f);
+        CHECK_MSG(registry.get<TransformComponent>(entity).position.z == static_cast<float>(SUPERSONIC_SCRIPT_API_MINOR) + 0.5f,
+                  "its script ran, and was told the minor");
+    }
+    CHECK_MSG(ScriptRegistry::Get().Find("HotReloadProbeScript") == nullptr, "unloading takes the plugin's scripts with it");
+    CHECK_MSG(namesIn(folder) == before && fs::exists(plugin), "and DELETES NOTHING: the plugin is where it was, in a folder that is as it was");
+    CHECK_MSG(fs::last_write_time(plugin) == writeTime && fs::file_size(plugin) == size, "unchanged");
+}
+
+static void testLoadInPlaceNeverWatches() {
+    const fs::path folder = freshFolder("in_place_watch");
+    const std::string plugin = (folder / "GameScripts.so").string();
+    const std::string stale = copyOfPlugin(SUPERSONIC_TEST_PLUGIN_OLD, "in_place_watch_stale.so");
+    std::error_code ec;
+    fs::copy_file(SUPERSONIC_TEST_PLUGIN_GOOD, plugin, fs::copy_options::overwrite_existing, ec);
+    CHECK_MSG(!ec && !stale.empty(), "the test plugins were built and can be copied");
+    if (ec || stale.empty()) return;
+    HotReloadEngine engine;
+    CHECK(engine.LoadInPlace(plugin));
+    const auto before = namesIn(folder);
+    // The plugin is rebuilt (replaced, with a time in the future) while the run is going: nothing notices, because nothing polls. Poll is never called by a host, and one
+    // that was would not reload, since reloading is the copy this path exists to avoid. The new file REPLACES the old one's directory entry (a rename), as a linker's
+    // output does: the file a library is mapped from is never written to, which is what the shadow copy is for and what this path gives up.
+    const std::string replacement = (folder / "GameScripts.rebuilt").string();
+    fs::copy_file(stale, replacement, fs::copy_options::overwrite_existing, ec);
+    CHECK_MSG(!ec, "the rebuilt plugin was written");
+    fs::rename(replacement, plugin, ec);
+    CHECK_MSG(!ec, "and put where the plugin was");
+    fs::last_write_time(plugin, fs::file_time_type::clock::now() + std::chrono::seconds(30), ec);
+    for (int frame = 0; frame < 50; ++frame) engine.Poll();
+    CHECK_MSG(engine.IsLoaded() && engine.GetReloadCount() == 1 && engine.GetLoadAttempts() == 1, "a plugin loaded in place is not reloaded by Poll: " + engine.GetStatus());
+    CHECK_MSG(namesIn(folder) == before, "and Poll wrote no copy");
+    CHECK_MSG(ScriptRegistry::Get().Find("HotReloadProbeScript") != nullptr, "its script is still registered");
+}
+
+static void testLoadInPlaceRefusesAWrongPluginWithTheVerdictOfTheCopyingPath() {
+    // The gate is the same function on the same answers: the old major names both versions, and the three refusals are permanent (the file is the problem).
+    const struct {
+        const char* built;
+        const char* name;
+        const char* mention;
+    } wrong[] = {
+        {SUPERSONIC_TEST_PLUGIN_OLD, "in_place_old", "13"},
+        {SUPERSONIC_TEST_PLUGIN_NO_MINOR, "in_place_no_minor", "SupersonicScriptPluginMinor"},
+        {SUPERSONIC_TEST_PLUGIN_NEWER, "in_place_newer", "newer"},
+    };
+    for (const auto& plugin : wrong) {
+        const fs::path folder = freshFolder(plugin.name);
+        const std::string path = (folder / "GameScripts.so").string();
+        std::error_code ec;
+        fs::copy_file(plugin.built, path, fs::copy_options::overwrite_existing, ec);
+        CHECK_MSG(!ec, "the test plugin was built and can be copied");
+        if (ec) continue;
+        const auto before = namesIn(folder);
+        HotReloadEngine engine;
+        CHECK_MSG(!engine.LoadInPlace(path), std::string(plugin.name) + " is refused");
+        CHECK_MSG(!engine.IsLoaded() && mentions(engine.GetStatus(), plugin.mention), std::string(plugin.name) + ": the status says why: " + engine.GetStatus());
+        CHECK_MSG(ScriptRegistry::Get().Find("HotReloadProbeScript") == nullptr, std::string(plugin.name) + ": no script was registered");
+        CHECK_MSG(namesIn(folder) == before && fs::exists(path), std::string(plugin.name) + ": and nothing was written or deleted");
+    }
+    // A file that is not a plugin at all, and one that is not there.
+    const std::string broken = aBrokenPlugin("in_place_broken.so");
+    if (!broken.empty()) {
+        HotReloadEngine engine;
+        CHECK_MSG(!engine.LoadInPlace(broken) && !engine.IsLoaded(), "a library that is not a plugin is refused");
+        CHECK_MSG(fs::exists(broken), "and left where it is");
+    }
+    HotReloadEngine absent;
+    CHECK_MSG(!absent.LoadInPlace((scratch() / "in_place_absent.so").string()) && absent.GetLoadAttempts() == 0 && mentions(absent.GetStatus(), "not present"),
+              "a plugin that is not there is not an error and is not an attempt: " + absent.GetStatus());
+}
+
+static void testLoadInPlaceLoadsFromAFolderNobodyCanWriteInAndTheCopyingPathDoesNot() {
+    // THE READ-ONLY PLUGIN FOLDER: where the copy beside the plugin cannot be made, the load in place still works. The control is the copying path in the same folder, which
+    // must FAIL, or the folder was not read-only. A process that may write there regardless (root) cannot make the contrast, and says so: NOT CHECKED, never a pass.
+    const fs::path folder = freshFolder("in_place_readonly");
+    const std::string plugin = (folder / "GameScripts.so").string();
+    std::error_code ec;
+    fs::copy_file(SUPERSONIC_TEST_PLUGIN_GOOD, plugin, fs::copy_options::overwrite_existing, ec);
+    CHECK_MSG(!ec, "the test plugin was built and can be copied");
+    if (ec) return;
+    fs::permissions(folder, fs::perms::owner_read | fs::perms::owner_exec, ec);
+    CHECK_MSG(!ec, "the folder is made read-only");
+    bool writableAnyway = false;
+    {
+        std::ofstream probe(folder / "probe", std::ios::binary);
+        writableAnyway = probe.is_open();
+    }
+    std::error_code removeError;
+    fs::remove(folder / "probe", removeError);
+    if (writableAnyway) {
+        std::printf("  NOT CHECKED here: this process can write into a read-only folder (it is privileged), so the contrast with the copying path was not made\n");
+        CHECK_MSG(true, "(NOT CHECKED: a privileged process)");
+    } else {
+        HotReloadEngine copying;
+        copying.WatchPlugin(plugin);
+        CHECK_MSG(!copying.IsLoaded(), "(the control) the copying path cannot load from a folder it cannot write into: " + copying.GetStatus());
+    }
+    HotReloadEngine engine;
+    CHECK_MSG(engine.LoadInPlace(plugin), "the load in place does: " + engine.GetStatus());
+    CHECK(engine.IsLoaded());
+    fs::permissions(folder, fs::perms::owner_all, ec);
+}
+
 static void runTests() {
     testAPluginRefusedAtLaunchIsReportedInTheLogOnce();
     testAPluginBuiltAgainstTheOldMajorIsRefusedNamingBothVersions();
@@ -382,6 +541,10 @@ static void runTests() {
     testABrokenPluginThatChangesIsTriedAgain();
     testACopyThatIsNotKeptIsNotLeftBehind();
     testAMissingPluginIsNotAnError();
+    testLoadInPlaceOpensThePluginFromItsOwnPathAndWritesNothing();
+    testLoadInPlaceNeverWatches();
+    testLoadInPlaceRefusesAWrongPluginWithTheVerdictOfTheCopyingPath();
+    testLoadInPlaceLoadsFromAFolderNobodyCanWriteInAndTheCopyingPathDoesNot();
 }
 
 TEST_MAIN("test_hotreload", 8)

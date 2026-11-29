@@ -1,0 +1,136 @@
+#pragma once
+
+#include "core/ContactTracker.hpp"
+#include "core/GameRuntime.hpp"
+#include "core/HotReloadEngine.hpp"
+#include "core/LaunchOptions.hpp"
+#include "core/LayerStack.hpp"
+#include "core/PlayMode.hpp"
+#include "core/RecordingSession.hpp"
+#include "core/SceneManager.hpp"
+#include "core/SimulationDriver.hpp"
+#include "core/TickPacer.hpp"
+
+#include <entt/entt.hpp>
+
+#include <cstdint>
+#include <functional>
+#include <iosfwd>
+#include <memory>
+#include <stdexcept>
+#include <string>
+
+namespace Supersonic {
+
+class EngineLayer;
+
+// WHY A HOST WILL NOT RUN (HU17, C6). Thrown by SimulationHost's constructor for a start that the app would LOG and go on from, and that a run nobody
+// watches must not: a scene that did not load ("Falling back to the built-in scene" and Play), no scene at all outside a game (the app sits in Edit mode and
+// never ticks), Play that failed, a replay file that did not load or holds no tick, a recording that cannot be written, and a scene that names a script
+// nobody registered. RunHeadless turns it into `[Headless] <what>` on stderr and an exit status of 2; any other exception is `[Headless] fatal: <what>`, also 2.
+class HeadlessRefusal : public std::runtime_error {
+public:
+    using std::runtime_error::runtime_error;
+};
+
+// A WORLD WITH NO WINDOW, no device and no audio (HU17, C6): the simulation's owner for a caller that wants frames of virtual time and a hash.
+//
+// It owns what SupersonicApp owns of the simulation (a registry, a layer stack, a scene manager, a contact tracker, a pacer, a recording session and a
+// PlayMode) and a SimulationDriver declared LAST, so it is destroyed first and nothing it borrows is gone while it exists, and its constructor is the app's, statement
+// for statement and in the app's order, minus what needs a window: it logs the options' warnings, reads the manifest, anchors the asset root for a game, loads
+// the default input bindings, registers the built-in scripts and loads the plugin IN PLACE (HotReloadEngine::LoadInPlace: no shadow copy, so two headless processes
+// beside one plugin write nothing, a read-only plugin folder loads, and the plugin is never watched), answers as a hidden window does (the live devices ignored, the window
+// unfocused), publishes the driver's two pointers, attaches the registry's ids BEFORE the load (the order is a determinism property: StartupWorld.hpp says why),
+// scans `assets`, starts the world (the scene load and Play) and sets the recording session up, which pins the tick length and the run's seed from a replay file
+// before any layer attaches. PushLayer is LayerStack::Push and nothing more.
+//
+// WHAT IT DOES NOT DO, each of them something that cannot move a hash: it starts no job system (JobSystem::Dispatch runs inline when no pool is up; the one dispatch a tick
+// can reach, a hull collider's tangent generation, writes only its own vertex, and corpus line K21 holds it), builds no demo scene (initECS is the editor's), opens no audio
+// engine and installs no AudioSystem hook, builds no animation or material library, keeps no SimCounts, no time-travel recorder and no asset watcher, calls
+// HotReloadEngine::Poll never, runs no self-check, and publishes no ctx pointer the renderer or the window owns (MeshRegistry*, TextureRegistry*, UIImageStore*, WindowControl*,
+// RenderScaleControl*, ScreenOverlay*, WorldShapes*, the render stats and the GPU timings): a layer must `find<>` them, as both live games' layers do in the sites sampled, and
+// one that dereferences one unguarded in OnFixedUpdate would crash here. The script ABI's animation block reads as absent (`playClip` does nothing, `isPlayingClip` answers 0), since the
+// AnimatorComponent it reads is made by the per-frame animation system, and StateHash folds no animator: a script that branches on it and writes hashed state drifts here only.
+//
+// ONE LIVE HOST AT A TIME, TEMPORARILY: Input is process-global (core/Input.cpp's statics), so a second live host, or a host beside a SupersonicApp, would share it. A second
+// construction while one is alive throws std::logic_error. Whichever of S12's per-player input and S26's first step makes Input per registry lifts the guard, with a test.
+// Sequential reuse (construct, run, destroy, construct) is supported, and THE CONSTRUCTOR RESETS NO PROCESS GLOBAL: not the quit latch (Application::ClearQuitRequest),
+// not the Input statics, not the script registry. A caller that wants a clean slate (a suite between cases) clears them itself.
+class SimulationHost {
+public:
+    // `manifest` is a game's declared self, as SupersonicApp takes it (null: GameRuntime::Load(), the game.manifest beside the executable).
+    // Throws HeadlessRefusal for a start the app would only log, std::logic_error for a second live host, and whatever a layer's OnAttach or the loaders throw.
+    explicit SimulationHost(const LaunchOptions& options, const GameManifest* manifest = nullptr);
+    ~SimulationHost();
+
+    SimulationHost(const SimulationHost&) = delete;
+    SimulationHost& operator=(const SimulationHost&) = delete;
+
+    // Attached at once (LayerStack::Push: OnAttach, then the scene generation is recorded), in push order. Nothing else: no log line, no event pump.
+    void PushLayer(std::unique_ptr<EngineLayer> layer);
+
+    entt::registry& Registry() { return m_registry; }
+    const entt::registry& Registry() const { return m_registry; }
+    SimulationDriver& Driver() { return m_driver; }
+    RecordingSession& Session() { return m_session; }
+    const RecordingSession& Session() const { return m_session; }
+
+    // ONE FRAME of virtual time of `deltaTime` seconds (SimulationDriver::RunFrame, whose contract says what is fed and what is omitted).
+    void RunFrame(float deltaTime);
+
+    // `n` frames at the run's step (the options' --fixed-step, 1/60 when it was not given: a host has no clock to follow), stopping early when
+    // Application::QuitRequested() becomes true (checked before each frame). Returns the frames it ran. The unit of work is the FRAME, because only the frame is
+    // cadence-exact: a tick count would not say how a run was cut.
+    int RunFrames(int n);
+
+    // Frames at the run's step until `done(*this)` is true or `maxFrames` have run or the quit latch is set. `done` is evaluated BETWEEN frames: before the first
+    // and after each, so it never starts a frame once true. Returns the frames it ran; a caller that needs to know why it stopped asks `done` again.
+    int RunUntil(const std::function<bool(const SimulationHost&)>& done, int maxFrames);
+
+    // StateHash::Compute over the registry now: the value a final checkpoint of a replay would hold after the last frame's last phase.
+    uint64_t Hash() const;
+
+    // The simulation clock's tick (`SimulationClock::tick`), which a scene load restarts: per scene, not per run.
+    uint64_t Tick() const;
+
+    // The recording session's end: writes the recording (false when it could not be saved: logged, as in the app) or says on `out` whether the replay reproduced,
+    // in the words tools/verify-replay.sh greps. Call once, after the last frame.
+    bool Finish(std::ostream& out);
+
+    // Whether a replay has no recorded tick for the clock's tick now (RecordingSession::ReplayExhausted): what a loop with no --frames asks at the TOP of each frame.
+    bool ReplayExhausted() const;
+
+    // The scene the run started in (--scene, else the manifest's), the frame step in seconds, and the options and manifest as the host holds them.
+    const std::string& StartupScene() const { return m_startupScene; }
+    float Step() const { return m_step; }
+    const LaunchOptions& Options() const { return m_options; }
+    const GameManifest& Manifest() const { return m_manifest; }
+
+private:
+    // The first member, so that it is constructed first and destroyed last: the count of live hosts, which a throwing constructor must give back. (A constructor that throws
+    // never runs its destructor, so whatever it built has to be owned by a member that was already constructed.)
+    struct LiveHost {
+        LiveHost();
+        ~LiveHost();
+        LiveHost(const LiveHost&) = delete;
+        LiveHost& operator=(const LiveHost&) = delete;
+    } m_live;
+
+    // Declared in the app's order where the app declares them (the tracker before the registry, which holds a raw pointer to it and dies first), and the
+    // driver LAST.
+    ContactTracker m_contactTracker;
+    LaunchOptions m_options;
+    SceneManager m_sceneManager;
+    HotReloadEngine m_hotReload;
+    PlayMode m_playMode;
+    GameManifest m_manifest;
+    entt::registry m_registry;
+    LayerStack m_layers;
+    TickPacer m_pacer;
+    RecordingSession m_session;
+    float m_step{1.0f / 60.0f};
+    std::string m_startupScene;
+    SimulationDriver m_driver{SimulationDriver::Parts{m_registry, m_layers, m_pacer, m_contactTracker, m_sceneManager, m_session}};
+};
+
+} // namespace Supersonic

@@ -131,8 +131,45 @@ void HotReloadEngine::WatchPlugin(const std::string& pluginPath) {
     }
 }
 
+bool HotReloadEngine::LoadInPlace(const std::string& pluginPath) {
+    m_pluginPath = pluginPath;
+    m_inPlace = true;
+
+    std::error_code ec;
+    if (!fs::exists(m_pluginPath, ec)) {
+        m_status = "plugin not present (" + m_pluginPath + "); built-in scripts only";
+        SUPERSONIC_LOG_INFO("HotReload") << m_status << "." << std::endl;
+        return false;
+    }
+
+    ++m_loadAttempts;
+    m_failureIsPermanent = false;
+
+    // From the plugin's own path: no copy, so nothing here is written and there is nothing to delete if it does not load.
+    void* handle = openLibrary(m_pluginPath);
+    if (!handle) {
+        m_status = "failed to load " + m_pluginPath + ": " + lastLibraryError();
+        SUPERSONIC_LOG_ERROR("HotReload") << m_status << std::endl;
+        return false;
+    }
+    SupersonicScriptPluginRegisterFn registerFn = nullptr;
+    if (!checkOpened(handle, registerFn)) {
+        // Nothing polls, so nothing else would ever say it: the status is the only account of why a run has no plugin scripts.
+        SUPERSONIC_LOG_ERROR("HotReload") << m_status << std::endl;
+        return false;
+    }
+
+    // A second call replaces the first plugin; a first one has nothing to unload (and must not unregister scripts a caller registered as plugin-origin before).
+    if (m_library) unload();
+    m_library = handle;
+    // m_shadowPath stays empty: unload() deletes the copy a module was opened from, and this module has none.
+    announceLoaded(registerFn);
+    return true;
+}
+
 void HotReloadEngine::Poll() {
-    if (m_pluginPath.empty()) return;
+    // A plugin opened in place is not watched: the copy a reload needs is what LoadInPlace exists to avoid.
+    if (m_pluginPath.empty() || m_inPlace) return;
 
     std::error_code ec;
     const auto writeTime = fs::last_write_time(m_pluginPath, ec);
@@ -219,6 +256,13 @@ bool HotReloadEngine::ReloadNow() {
     m_library = newHandle;
     m_shadowPath = newShadow;
 
+    announceLoaded(registerFn);
+    return true;
+}
+
+// Tell the plugin about the host, let it register its scripts, count the load and say so: what follows a module that was opened and passed the gate, whether
+// it was opened from its shadow copy (ReloadNow) or from its own path (LoadInPlace).
+void HotReloadEngine::announceLoaded(SupersonicScriptPluginRegisterFn registerFn) {
     SupersonicScriptHost host{};
     host.apiVersion = SUPERSONIC_SCRIPT_API_VERSION;
     host.apiMinor = SUPERSONIC_SCRIPT_API_MINOR;
@@ -230,7 +274,6 @@ bool HotReloadEngine::ReloadNow() {
     m_status = "loaded " + fs::path(m_pluginPath).filename().string() + " with " +
                std::to_string(ScriptRegistry::Get().PluginScriptCount()) + " script(s)";
     SUPERSONIC_LOG_INFO("HotReload") << m_status << " (reload #" << m_reloadCount << ")." << std::endl;
-    return true;
 }
 
 bool HotReloadEngine::openPlugin(uint32_t serial, void*& outHandle,
@@ -281,6 +324,19 @@ bool HotReloadEngine::openPlugin(uint32_t serial, void*& outHandle,
         return false;
     }
 
+    SupersonicScriptPluginRegisterFn registerFn = nullptr;
+    if (!checkOpened(handle, registerFn)) {
+        discard();
+        return false;
+    }
+
+    outHandle = handle;
+    outRegister = registerFn;
+    outShadow = shadow;
+    return true;
+}
+
+bool HotReloadEngine::checkOpened(void* handle, SupersonicScriptPluginRegisterFn& outRegister) {
     auto versionFn = reinterpret_cast<SupersonicScriptPluginVersionFn>(
         findSymbol(handle, SUPERSONIC_SCRIPT_PLUGIN_VERSION_SYMBOL));
     auto minorFn = reinterpret_cast<SupersonicScriptPluginMinorFn>(
@@ -302,14 +358,11 @@ bool HotReloadEngine::openPlugin(uint32_t serial, void*& outHandle,
         // retried until the file changes.
         m_status = verdict.message;
         closeLibrary(handle);
-        discard();
         m_failureIsPermanent = true;
         return false;
     }
 
-    outHandle = handle;
     outRegister = registerFn;
-    outShadow = shadow;
     return true;
 }
 

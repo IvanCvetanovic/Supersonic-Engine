@@ -71,6 +71,13 @@
 #include "core/EntityIds.hpp"
 #include "core/EventQueue.hpp"
 #include "core/FrameTiming.hpp"
+#include "core/AnimationLibrary.hpp"
+#include "core/AnimationSystem.hpp"
+#include "core/GpuTimings.hpp"
+#include "core/HeadlessRun.hpp"
+#include "core/JobSystem.hpp"
+#include "core/RenderSystem.hpp"
+#include "core/SimulationHost.hpp"
 #include "core/Input.hpp"
 #include "core/InputRecording.hpp"
 #include "core/InterpolationSystem.hpp"
@@ -123,6 +130,14 @@
 #include <string>
 #include <tuple>
 #include <vector>
+
+namespace Supersonic {
+// Named here, never defined or used as a value: the host publishes none of the renderer's registries, and the case that says so asks the context for
+// the pointer types by name.
+class MeshRegistry;
+class TextureRegistry;
+class UIImageStore;
+} // namespace Supersonic
 
 using namespace Supersonic;
 
@@ -5582,6 +5597,125 @@ void testTheConstructorStartsTheWorldInTheAppsOrder() {
     CHECK_MSG(pluginHeader.find("std::string ScriptPluginPath();") != std::string::npos, "and the header declares it");
 }
 
+void testTheHostsConstructorIsTheAppsInTheAppsOrderMinusWhatNeedsAWindow() {
+    // SOURCE TEXT (C6), spelling and order and not meaning. SimulationHost's constructor, statement for statement against SupersonicApp's and in the app's order: the options'
+    // warnings, the manifest, the asset root for a game, the default bindings (before any layer binds its own), the built-in scripts and the plugin IN PLACE, the devices
+    // answered as a hidden window answers them, the driver's two pointers, the registry's ids BEFORE the load (a determinism property: StartupWorld.hpp says why), the asset scan,
+    // the scene load and Play, and the recording session LAST (it pins the tick length and the seed from a replay file before any layer attaches). What it leaves out is
+    // listed in the header, each with why it cannot move a hash, and is read ABSENT here: a start that quietly grew a job system or an audio engine would no longer be the
+    // one the pins were held to.
+    const std::string hostSource = withoutComments(readFile("src/core/SimulationHost.cpp"));
+    CHECK_MSG(!hostSource.empty(), "src/core/SimulationHost.cpp is read");
+    const std::string ctor = textBetween(hostSource, "SimulationHost::SimulationHost(const LaunchOptions& options, const GameManifest* manifest) : m_options(options) {", "SimulationHost::~SimulationHost()");
+    CHECK_MSG(!ctor.empty(), "the constructor is found");
+    static const Phase startup[] = {
+        {"for (const std::string& warning : m_options.warnings) { SUPERSONIC_LOG_WARN(\"LaunchOptions\") << warning; }", "the options' warnings, said first"},
+        {"m_manifest = manifest ? *manifest : GameRuntime::Load();", "the manifest: a declared one wins and skips the lookup"},
+        {"if (m_manifest.isGame) { const AssetRootChoice anchored = AnchorAssetRoot();", "a game anchors its asset root"},
+        {"GameRuntime::ResolveWindowSize(m_manifest, m_options.windowWidth, m_options.windowHeight, viewWidth, viewHeight); m_driver.SetVirtualView(", "the virtual view's size"},
+        {"Input::LoadDefaultBindings();", "the default bindings, before any layer binds its own"},
+        {"ScriptEngine::RegisterBuiltInScripts(); m_hotReload.LoadInPlace(ScriptPluginPath());", "the built-in scripts, then the plugin IN PLACE at the shared path"},
+        {"Input::IgnoreLiveDevices(true); Input::SetWindowFocused(false);", "answer as a hidden window does: no live devices, no focus"},
+        {"m_driver.PublishContext();", "the driver publishes the tracker and the scene manager"},
+        {"EntityIds::Attach(m_registry);", "the registry's ids, BEFORE the load"},
+        {"AssetDatabase::Instance().Scan(\"assets\")", "the asset scan, before the first scene is read"},
+        {"m_startupScene = m_options.scenePath.empty() ? m_manifest.startupScene : m_options.scenePath;", "the scene the run starts in"},
+        {"LoadStartupWorld(m_registry, m_sceneManager, m_playMode, m_startupScene, m_manifest.isGame || !m_options.scenePath.empty());", "the scene load, Play and what they log"},
+        {"if (!world.attempted) { throw HeadlessRefusal(", "nothing attempted is a refusal"},
+        {"if (!world.loaded.ok) { throw HeadlessRefusal(", "a scene that did not load is a refusal"},
+        {"if (!world.started.ok) { throw HeadlessRefusal(", "a Play that failed is a refusal"},
+        {"ScriptRegistry::Get().Find(name) == nullptr", "a scene that names a script nobody registered is looked for AFTER the load"},
+        {"m_session.SetUp(m_registry, {m_options.replayPath, m_options.recordPath}, m_startupScene)", "the recording session, last of the world's start"},
+        {"m_session.Replaying() && m_session.ReplayTickCount() == 0", "a replay with no tick is a refusal"},
+        {"std::filesystem::create_directories(target.parent_path(), ec);", "a recording that cannot be written is found before the first frame"},
+    };
+    std::string found;
+    const bool inOrder = phasesInOrder(ctor, 0, std::vector<Phase>(std::begin(startup), std::end(startup)), found);
+    CHECK_MSG(inOrder, "the host's constructor is in the app's order\n" + found);
+
+    const auto countOf = [](const std::string& haystack, const std::string& needle) {
+        size_t count = 0;
+        for (size_t at = haystack.find(needle); at != std::string::npos; at = haystack.find(needle, at + 1)) ++count;
+        return count;
+    };
+    CHECK_MSG(countOf(ctor, "m_driver.PublishContext(") == 1 && countOf(ctor, "LoadStartupWorld(") == 1 && countOf(ctor, "EntityIds::Attach(") == 1 && countOf(ctor, "LoadInPlace(") == 1,
+              "one call each of PublishContext, LoadStartupWorld, EntityIds::Attach and LoadInPlace");
+    // NOT DONE, each of them: no workers, no demo scene, no audio, no animation or material library, no counters, no time-travel recorder, no watcher, no watching of the plugin,
+    // no ctx pointer of the renderer's or the window's, nothing published but the driver's two.
+    for (const char* absent : {"JobSystem::Initialize", "initECS", "AudioEngine", "AudioSystem::Attach", "AnimationLibrary", "MaterialLibrary", "SimCounts", "TimeTravelDebugger", "AssetWatcher",
+                               "WatchPlugin", ".Poll(", "ReloadNow", "insert_or_assign", "emplace<", "MeshRegistry", "TextureRegistry", "WindowControl", "ScreenOverlay", "SelfCheck"}) {
+        CHECK_MSG(hostSource.find(absent) == std::string::npos, std::string("`") + absent + "` is not in SimulationHost.cpp: it is something a host with no window does not do");
+    }
+
+    // The destructor mirrors the app's: the layers FIRST (OnDetach still sees entities), then the registry, then the two pointers it holds to members that go below.
+    const std::string dtor = textBetween(hostSource, "SimulationHost::~SimulationHost() {", "void SimulationHost::PushLayer(");
+    CHECK_MSG(dtor == squeezed("SimulationHost::~SimulationHost() { m_layers.Clear(&m_registry); m_registry.clear(); m_registry.ctx().erase<ContactTracker*>(); "
+                               "m_registry.ctx().erase<SceneManager*>(); }") + " ",
+              "the destructor clears the layers, clears the registry, then erases the two pointers\n    got: " + dtor);
+    // PushLayer is LayerStack::Push and nothing more.
+    const std::string push = textBetween(hostSource, "void SimulationHost::PushLayer(", "void SimulationHost::RunFrame(");
+    CHECK_MSG(push == squeezed("void SimulationHost::PushLayer(std::unique_ptr<EngineLayer> layer) { m_layers.Push(std::move(layer), m_registry); }") + " ",
+              "PushLayer is LayerStack::Push and nothing more\n    got: " + push);
+    CHECK_MSG(hostSource.find(squeezed("bool SimulationHost::ReplayExhausted() const { return m_session.ReplayExhausted(Tick()); }")) != std::string::npos,
+              "the host asks the session's one rule, at the clock's tick");
+
+    // The members, in the order they die: the live-host guard first (so it is given back last, and by a constructor that threw), the tracker before the registry that holds a
+    // raw pointer to it, the plugin before the registry whose scripts point into it, and the driver LAST so it is destroyed first.
+    const std::string header = withoutComments(readFile("src/core/SimulationHost.hpp"));
+    CHECK_MSG(!header.empty(), "src/core/SimulationHost.hpp is read");
+    static const Phase members[] = {
+        {"} m_live;", "the guard, first"},
+        {"ContactTracker m_contactTracker;", "the tracker"},
+        {"LaunchOptions m_options;", "the options"},
+        {"SceneManager m_sceneManager;", "the scene manager"},
+        {"HotReloadEngine m_hotReload;", "the plugin"},
+        {"PlayMode m_playMode;", "Play"},
+        {"GameManifest m_manifest;", "the manifest"},
+        {"entt::registry m_registry;", "the registry, after the tracker and the plugin"},
+        {"LayerStack m_layers;", "the layers"},
+        {"TickPacer m_pacer;", "the pacer"},
+        {"RecordingSession m_session;", "the recording session"},
+        {"SimulationDriver m_driver{", "the driver, LAST"},
+    };
+    std::string memberFound;
+    CHECK_MSG(phasesInOrder(header, 0, std::vector<Phase>(std::begin(members), std::end(members)), memberFound), "the members are declared in the order they must die in\n" + memberFound);
+}
+
+void testRunHeadlessRunsTheCardsLoopAndReadsItsVerdictAfterFinish() {
+    // SOURCE TEXT (C6). The loop: `while (!QuitRequested()) { frames given and frame >= frames: break; no --frames and the replay has no tick for the clock's tick: break; ++frame;
+    // RunFrame(step); }`, then the session's Finish, and only then what the run knew (the final compare in Finish can be what finds a divergence). The exhaustion test is at the
+    // TOP: after the frame in which the recording ran out, the successor frame would draw the CURRENT pose where the recorded final checkpoint hashed the one before the last tick.
+    // Every way out that is not the end of the run is 2 and has a handler of its own, in the order a refusal, an exception and anything else are told apart.
+    const std::string source = withoutComments(readFile("src/core/HeadlessRun.cpp"));
+    CHECK_MSG(!source.empty(), "src/core/HeadlessRun.cpp is read");
+    const std::string run = textBetween(source, "int RunHeadless(const LaunchOptions& options,", "");
+    CHECK_MSG(!run.empty(), "RunHeadless is found");
+    static const Phase order[] = {
+        {"SimulationHost host(options, manifest);", "the host is built"},
+        {"if (attach) attach(host);", "the game's layers are pushed after it, before the first frame"},
+        {"while (!Application::QuitRequested()) { if (framesGiven && frame >= options.maxFrames) break; if (!framesGiven && host.ReplayExhausted()) break; ++frame; host.RunFrame(step); }",
+         "the card's loop, the exhaustion test at the top"},
+        {"host.Finish(out)", "the session's verdict lines, first"},
+        {"facts.diverged = session.Diverged();", "what the run knew is read AFTER Finish"},
+        {"HeadlessVerdict(facts)", "the verdict"},
+        {"host.Hash()", "the hash, after the last frame's last phase"},
+        {"FormatHeadlessLine(summary)", "the one result line"},
+        {"catch (const HeadlessRefusal& refusal)", "a refusal is told apart ..."},
+        {"catch (const std::exception& error)", "... from an exception ..."},
+        {"catch (...)", "... from anything else"},
+    };
+    std::string found;
+    CHECK_MSG(phasesInOrder(run, 0, std::vector<Phase>(std::begin(order), std::end(order)), found), "RunHeadless's statements are in the order the card gives\n" + found);
+    size_t asked = 0;
+    for (size_t at = run.find("ReplayExhausted("); at != std::string::npos; at = run.find("ReplayExhausted(", at + 1)) ++asked;
+    CHECK_MSG(asked == 1, "the rule is asked once, at the top of the loop");
+    CHECK_MSG(run.find("host.RunFrame(step); if") == std::string::npos && run.find("host.RunFrame(step); }") != std::string::npos,
+              "and nothing is tested after the frame it ran");
+    CHECK_MSG(run.find("return 2;") != std::string::npos && run.find("HeadlessExitCode(result)") != std::string::npos, "the status is 2 for a refusal or a crash, and the verdict's otherwise");
+    CHECK_MSG(run.find("LaunchOptions::ReplayFailure(") != std::string::npos,
+              "a diverged or stalled replay is told in ReplayFailure's own words, and that function is not extended: it has no `short`, which is HeadlessVerdict's");
+}
+
 void testASupersonicAppRefusesAHeadlessRunBeforeAnythingIsBuilt() {
     // SOURCE TEXT (C6), spelling and position and not meaning. The app's constructor refuses `--headless` (a program that constructs a SupersonicApp has built a
     // window) by THROWING, and the throw is the FIRST STATEMENT OF ITS BODY: before the log line, before the manifest, before the workers. A throw after
@@ -5638,6 +5772,723 @@ void testTheEndOfAReplayHasOneSiteAndTheSessionsStepAsksIt() {
 }
 } // namespace
 
+// =============================================================================================================================
+// THE HEADLESS HOST (C6): SimulationHost, RunHeadless and what they refuse
+// =============================================================================================================================
+//
+// These run the host IN PROCESS, from the repository root, with no window, no device and no audio (this suite links none): RunHeadless is called as
+// SupersonicHeadless calls it, with the two streams it writes to read back. They are driver-only cases (the floor counts their checks). The process is
+// the host's global state, so each case begins at `restInput()` (the quit latch clear, the devices at rest) and ends there, and the host's own
+// constructor resets none of it: that is the contract (core/SimulationHost.hpp), and the case that runs a world twice depends on it.
+//
+// What runs the REAL binary instead is tools/verify-replay.sh --headless (the four pins and both corrupted-checkpoint controls through
+// SupersonicHeadless) and the exit-code table of the stage's evidence; a case that needs the script plugin runs when one sits beside this test
+// binary (the build copies it there for the trace host) and says NOT CHECKED when it does not, which is a leg not run and never a pass.
+
+namespace {
+
+// The process as every case of this section begins and ends it: the devices at rest AND live again. The host's constructor ignores the live devices and unfocuses the
+// window (as a hidden window does), and restInput() does not undo the first, so a case that left it set would hand the next suite case a world whose pointer is away.
+void restHeadlessProcess() {
+    Input::IgnoreLiveDevices(false);
+    restInput();
+}
+
+// A manifest that is not a game and names nothing: the host then reads no game.manifest from beside the test, and --scene is what starts the world.
+GameManifest editorManifest() { return GameManifest{}; }
+
+LaunchOptions headlessOptions(const std::string& scene, int frames, float step = 1.0f / 60.0f) {
+    LaunchOptions options;
+    options.headless = true;
+    options.scenePath = scene;
+    options.maxFrames = frames;
+    options.fixedDelta = step;
+    return options;
+}
+
+struct HeadlessOutcome {
+    int code{-1};
+    std::string out;
+    std::string err;
+};
+
+// RunHeadless as a program calls it, the two streams captured. The process-global state it touches is given back at rest: the host's constructor
+// ignores the live devices and unfocuses the window, and a run that ended by the quit latch left it set.
+HeadlessOutcome runHeadlessCapturing(const LaunchOptions& options, const HeadlessAttach& attach = {}) {
+    restHeadlessProcess();
+    std::ostringstream out;
+    std::ostringstream err;
+    const GameManifest manifest = editorManifest();
+    HeadlessOutcome outcome;
+    outcome.code = RunHeadless(options, &manifest, attach, HeadlessStreams{&out, &err});
+    outcome.out = out.str();
+    outcome.err = err.str();
+    Input::IgnoreLiveDevices(false);
+    restHeadlessProcess();
+    return outcome;
+}
+
+// The value of `key=` in the `[Headless]` line of an output, or empty when there is no such line.
+std::string headlessField(const std::string& text, const std::string& key) {
+    const size_t line = text.find("[Headless] scene=");
+    if (line == std::string::npos) return {};
+    const size_t at = text.find(" " + key + "=", line);
+    if (at == std::string::npos) return {};
+    const size_t from = at + key.size() + 2;
+    const size_t to = text.find_first_of(" \n", from);
+    return text.substr(from, to == std::string::npos ? std::string::npos : to - from);
+}
+
+// `tick:hash,tick:hash,...` of the checkpoints a recording file holds, in file order: the form every pin in tools/check.sh is written in.
+std::string checkpointsOfFile(const fs::path& path) {
+    std::istringstream lines(readTextFile(path));
+    std::string line;
+    std::string out;
+    while (std::getline(lines, line)) {
+        if (line.rfind("checkpoint ", 0) != 0) continue;
+        std::istringstream words(line);
+        std::string word;
+        std::string tick;
+        std::string hash;
+        words >> word >> tick >> hash;
+        if (!out.empty()) out += ",";
+        out += tick + ":" + hash;
+    }
+    return out;
+}
+
+// A copy of a recording with the checkpoint lines at `ticks` rewritten to a hash that is nobody's.
+fs::path corruptedCopy(const fs::path& recording, const std::vector<std::string>& ticks, const std::string& name) {
+    std::istringstream lines(readTextFile(recording));
+    std::ostringstream out;
+    std::string line;
+    while (std::getline(lines, line)) {
+        bool rewrite = false;
+        for (const std::string& tick : ticks) rewrite = rewrite || line.rfind("checkpoint " + tick + " ", 0) == 0;
+        out << (rewrite ? "checkpoint " + line.substr(11, line.find(' ', 11) - 11) + " deadbeefdeadbeef" : line) << '\n';
+    }
+    const fs::path target = scratchDirectory() / name;
+    std::ofstream(target, std::ios::binary | std::ios::trunc) << out.str();
+    return target;
+}
+
+bool pluginBesideTheTest() {
+    std::error_code ec;
+    return fs::exists(ScriptPluginPath(), ec);
+}
+
+// How many of the cases that need the script plugin actually ran their legs in this process. How many checks they make depends on the tree (a leg not run is one
+// `NOT CHECKED` line and no checks of its own), so they are NOT in the exact driver-only count; testThePluginCasesRanWhereAPluginIsBesideTheTest holds that each ran where
+// it could, and that the list still names both.
+int g_pluginCasesRun = 0;
+constexpr int kPluginCases = 2;
+
+constexpr const char* kMainScenePin = "0:4b4f6070b2b09b25,60:d6a63d7ced40b341,120:a2a03d74d31e2069,180:146038be260a03e0";
+
+// Records `scene` headless for `frames` frames at `step`, to a file named `tag` in the scratch folder, and returns it (empty on a failure the case reports).
+fs::path recordHeadless(const std::string& scene, int frames, const std::string& tag, float step = 1.0f / 60.0f, const HeadlessAttach& attach = {},
+                        HeadlessOutcome* outcome = nullptr) {
+    const fs::path file = scratchDirectory() / (tag + ".replay");
+    std::error_code ec;
+    fs::remove(file, ec);
+    LaunchOptions options = headlessOptions(scene, frames, step);
+    options.recordPath = file.string();
+    const HeadlessOutcome ran = runHeadlessCapturing(options, attach);
+    if (outcome != nullptr) *outcome = ran;
+    CHECK_MSG(ran.code == 0, tag + ": a headless recording exits 0\n    stdout: " + ran.out + "\n    stderr: " + ran.err);
+    return ran.code == 0 ? file : fs::path{};
+}
+
+HeadlessOutcome replayHeadless(const std::string& scene, const fs::path& recording, int frames, float step = 1.0f / 60.0f, const HeadlessAttach& attach = {}) {
+    LaunchOptions options = headlessOptions(scene, frames, step);
+    options.replayPath = recording.string();
+    return runHeadlessCapturing(options, attach);
+}
+
+void testHeadlessReproducesMainSceneCheckpoints() {
+    // THE H6 GO / NO-GO AS A UNIT CASE. The four checkpoints the pinned replay of MainScene has had since the unmodified app first recorded them, as a PACKAGED game
+    // and in editor mode, are what a run with no window, no device and no audio records: 180 frames, `--record`. A headless run that does not reproduce
+    // them is a finding about the host (or about what the pins were recorded by), never a value to move.
+    restHeadlessProcess();
+    HeadlessOutcome run;
+    const fs::path file = recordHeadless(kMainScene, 180, "headless_mainscene", 1.0f / 60.0f, {}, &run);
+    if (file.empty()) return;
+    CHECK_MSG(checkpointsOfFile(file) == kMainScenePin, "the recording holds the pinned checkpoints\n    got: " + checkpointsOfFile(file));
+    CHECK_MSG(headlessField(run.out, "result") == "ok" && headlessField(run.out, "frames") == "180" && headlessField(run.out, "ticks") == "180" &&
+                  headlessField(run.out, "recorded") == "180",
+              "and the result line says what ran: " + run.out);
+    CHECK_MSG(headlessField(run.out, "hash") == "146038be260a03e0", "its hash is the last checkpoint's, which the file holds as the final one: " + run.out);
+    CHECK_MSG(headlessField(run.out, "scene") == kMainScene && headlessField(run.out, "step") == "0.0166666675", "with the scene and the step it used: " + run.out);
+    CHECK_MSG(run.err.empty(), "and nothing on stderr: " + run.err);
+
+    // Replayed headless, at the same frame count, it reproduces.
+    const HeadlessOutcome replay = replayHeadless(kMainScene, file, 180);
+    CHECK_MSG(replay.code == 0, "the replay exits 0\n    stdout: " + replay.out + "\n    stderr: " + replay.err);
+    CHECK_MSG(replay.out.find("Replay reproduced 180 of 180 recorded tick(s) across 4 checkpoint(s).") != std::string::npos,
+              "in the words verify-replay.sh greps: " + replay.out);
+    CHECK_MSG(headlessField(replay.out, "result") == "ok" && headlessField(replay.out, "hash") == "146038be260a03e0", "with the same final hash: " + replay.out);
+    // The session's lines come first, then the one result line, and there is one of them.
+    CHECK_MSG(replay.out.find("Replay reproduced") < replay.out.find("[Headless] scene="), "the session's verdict, then the result line");
+    CHECK_MSG(replay.out.find("[Headless]", replay.out.find("[Headless]") + 1) == std::string::npos, "and one result line");
+    restHeadlessProcess();
+}
+
+void testHeadlessReproducesThePinsOfTheScenesThatNeedThePlugin() {
+    // TimeStutter, RandomWalk and SignalDemo run the sample plugin's scripts (a hit-stop, a draw from a stream, an event queue), so they need GameScripts beside this
+    // test (the build copies it there for the trace host). Without it the case says NOT CHECKED: a leg not run, and never a pass.
+    if (!pluginBesideTheTest()) {
+        std::printf("  NOT CHECKED here: the script plugin is not beside this test binary, so TimeStutter, RandomWalk and SignalDemo were not run headless in process (tools/verify-replay.sh --headless runs them through the real SupersonicHeadless)\n");
+        CHECK_MSG(true, "(NOT CHECKED: no plugin beside the test)");
+        return;
+    }
+    ++g_pluginCasesRun;
+    struct Pin {
+        const char* scene;
+        const char* tag;
+        const char* checkpoints;
+        const char* ticks;
+    };
+    static const Pin pins[] = {
+        {"assets/scenes/TimeStutter.scene", "headless_timestutter", "0:6b1ecbde79b924fa,60:2b227727a80e7ed2,105:ca98dbe68e95102f", "105"},
+        {"assets/scenes/RandomWalk.scene", "headless_randomwalk", "0:f465c7a6937e3500,60:90f318ef7d4b0dbe,120:9aeeb8985b0e3984,180:aaa6b04ec8e48823", "180"},
+        {"assets/scenes/SignalDemo.scene", "headless_signaldemo", "0:6cc46ebd12855acd,60:5ea63bf26c504a49,120:bfefa06d65932525,180:92bb440d1eb04573", "180"},
+    };
+    for (const Pin& pin : pins) {
+        HeadlessOutcome run;
+        const fs::path file = recordHeadless(pin.scene, 180, pin.tag, 1.0f / 60.0f, {}, &run);
+        if (file.empty()) continue;
+        CHECK_MSG(checkpointsOfFile(file) == pin.checkpoints, std::string(pin.scene) + ": the recording holds the pinned checkpoints\n    got: " + checkpointsOfFile(file));
+        CHECK_MSG(headlessField(run.out, "ticks") == pin.ticks && headlessField(run.out, "result") == "ok", std::string(pin.scene) + ": " + run.out);
+        const HeadlessOutcome replay = replayHeadless(pin.scene, file, 180);
+        CHECK_MSG(replay.code == 0 && replay.out.find(std::string("Replay reproduced ") + pin.ticks + " of " + pin.ticks) != std::string::npos,
+                  std::string(pin.scene) + ": replays headless\n    stdout: " + replay.out + "\n    stderr: " + replay.err);
+    }
+    restHeadlessProcess();
+}
+
+void testHeadlessCatchesACorruptedCheckpoint() {
+    // THE IN-PROCESS NEGATIVE CONTROL of the case above (and of tools/verify-replay.sh's two): a replay that holds a checkpoint nobody's world has must FAIL, at that
+    // tick, and exit 1, or "reproduced" proves nothing. The last checkpoint is compared by the session's Finish and the middle ones by the loop's own compare.
+    restHeadlessProcess();
+    const fs::path file = recordHeadless(kMainScene, 180, "headless_corrupt_source");
+    if (file.empty()) return;
+    const HeadlessOutcome last = replayHeadless(kMainScene, corruptedCopy(file, {"180"}, "headless_corrupt_last.replay"), 180);
+    CHECK_MSG(last.code == 1, "a corrupted LAST checkpoint exits 1\n    stdout: " + last.out + "\n    stderr: " + last.err);
+    CHECK_MSG(last.out.find("Replay diverged at tick 180") != std::string::npos && headlessField(last.out, "result") == "diverged",
+              "and names tick 180 and `diverged`: " + last.out);
+    CHECK_MSG(last.err.find("[Headless] The replay did not reproduce") != std::string::npos, "with the reason on stderr (ReplayFailure's own words): " + last.err);
+
+    const HeadlessOutcome mid = replayHeadless(kMainScene, corruptedCopy(file, {"60", "120"}, "headless_corrupt_mid.replay"), 180);
+    CHECK_MSG(mid.code == 1, "corrupted checkpoints at 60 and 120 exit 1\n    stdout: " + mid.out);
+    CHECK_MSG(mid.out.find("Replay diverged at tick 60") != std::string::npos && mid.out.find("Replay diverged at tick 120") == std::string::npos,
+              "the FIRST divergence is the one kept: " + mid.out);
+    CHECK_MSG(headlessField(mid.out, "ticks") == "180", "and the run went on to the end: " + mid.out);
+
+    // A faithful replay of the same file is the control that this is the corruption's doing.
+    const HeadlessOutcome good = replayHeadless(kMainScene, file, 180);
+    CHECK_MSG(good.code == 0 && headlessField(good.out, "result") == "ok", "the unmodified file exits 0: " + good.out);
+    restHeadlessProcess();
+}
+
+void testHeadlessStopsAtTheTopOfTheLoopWhenTheReplayEnds() {
+    // With no --frames the RECORDING ends the run, and the test is at the TOP of the frame: the run stops at frame 180 and not 181, with the world as the recording's last
+    // tick left it. A frame run after the last recorded tick would restore the interpolation's previous pose, abandon the tick and draw the CURRENT pose where the
+    // recorded final checkpoint hashed the pose before the last tick: a false divergence on any world with an InterpolatedTransformComponent.
+    restHeadlessProcess();
+    const fs::path plain = recordHeadless(kMainScene, 180, "headless_top_plain");
+    if (plain.empty()) return;
+    const HeadlessOutcome ended = replayHeadless(kMainScene, plain, 0);
+    CHECK_MSG(ended.code == 0 && headlessField(ended.out, "frames") == "180" && headlessField(ended.out, "ticks") == "180",
+              "no --frames: 180 frames, not 181: " + ended.out + ended.err);
+    CHECK_MSG(headlessField(ended.out, "hash") == "146038be260a03e0" && headlessField(ended.out, "result") == "ok", "with the recorded final hash: " + ended.out);
+
+    // THE INTERPOLATED WORLD, which MainScene is not: every entity carries the runtime-only component, as corpus lines K11a and K11b add it, and the final checkpoint
+    // hashes the DRAWN pose (H3). Recorded headless at one tick a frame (K11b: tick 120's hash is dc4a67859e950593, the value the windowed app recorded) ...
+    const HeadlessAttach interpolate = [](SimulationHost& host) { host.PushLayer(std::make_unique<Trace::InterpolateExtra>("*")); };
+    HeadlessOutcome recorded;
+    const fs::path file = recordHeadless(kMainScene, 120, "headless_top_interp", 1.0f / 60.0f, interpolate, &recorded);
+    if (file.empty()) return;
+    CHECK_MSG(checkpointsOfFile(file) == "0:4b4f6070b2b09b25,60:d6a63d7ced40b341,120:dc4a67859e950593",
+              "the headless recording of the interpolated world holds the checkpoints the windowed app recorded (K11b)\n    got: " + checkpointsOfFile(file));
+    // ... replays headless with no --frames, stopping at the top of the loop, with the drawn pose's hash.
+    const HeadlessOutcome top = replayHeadless(kMainScene, file, 0, 1.0f / 60.0f, interpolate);
+    CHECK_MSG(top.code == 0 && headlessField(top.out, "frames") == "120" && headlessField(top.out, "hash") == "dc4a67859e950593",
+              "an interpolated replay with no --frames ends at frame 120 and reproduces: " + top.out + top.err);
+    // The same, at a step of 0.04 (K11a): two or three ticks a frame, alpha not 0, and the replay still ends where the recording does.
+    HeadlessOutcome slowRecorded;
+    const fs::path slow = recordHeadless(kMainScene, 120, "headless_top_interp_slow", 0.04f, interpolate, &slowRecorded);
+    if (!slow.empty()) {
+        CHECK_MSG(checkpointsOfFile(slow) ==
+                      "0:4b4f6070b2b09b25,60:d6a63d7ced40b341,120:a2a03d74d31e2069,180:146038be260a03e0,240:a325a94796efdb26,287:5ad917664ecb9e2a",
+                  "at 0.04 the headless recording holds the pin of K11a\n    got: " + checkpointsOfFile(slow));
+        const HeadlessOutcome slowReplay = replayHeadless(kMainScene, slow, 0, 0.04f, interpolate);
+        CHECK_MSG(slowReplay.code == 0 && headlessField(slowReplay.out, "frames") == "120" && headlessField(slowReplay.out, "ticks") == "287",
+                  "and replays to its end: " + slowReplay.out + slowReplay.err);
+    }
+
+    // H7, PINNED AND NOT REPAIRED: the same interpolated recording replayed at `--frames 240` runs past its end, as the windowed app does (K16), and the extra frames'
+    // BeginTick restores the authoritative pose, so the drawn one at alpha 1 is not the one the recording's last Apply drew: it diverges at the final checkpoint.
+    const HeadlessOutcome past = replayHeadless(kMainScene, file, 240, 1.0f / 60.0f, interpolate);
+    CHECK_MSG(past.code == 1 && past.out.find("Replay diverged at tick 120") != std::string::npos && headlessField(past.out, "result") == "diverged",
+              "H7: a replay of an interpolated recording run past its end diverges at its final checkpoint, as the windowed app's does (a finding, not an endorsement): " +
+                  past.out + past.err);
+    CHECK_MSG(headlessField(past.out, "frames") == "240", "having run the 240 frames it was asked for: " + past.out);
+    restHeadlessProcess();
+}
+
+void testAReplayCutShortByFramesIsAPrefixThatPassesAndSaysWhatItDidNotRun() {
+    restHeadlessProcess();
+    const fs::path file = recordHeadless(kMainScene, 180, "headless_prefix");
+    if (file.empty()) return;
+    const HeadlessOutcome prefix = replayHeadless(kMainScene, file, 100);
+    CHECK_MSG(prefix.code == 0 && headlessField(prefix.out, "result") == "ok" && headlessField(prefix.out, "frames") == "100" && headlessField(prefix.out, "ticks") == "100",
+              "a prefix of a recording is the windowed rule, exit 0: " + prefix.out);
+    CHECK_MSG(prefix.out.find("Replay reproduced 100 of 180 recorded tick(s)") != std::string::npos, "in the windowed app's words: " + prefix.out);
+    CHECK_MSG(prefix.err.find("[Headless] note: --frames 100 ended the replay at tick 100 of 180") != std::string::npos &&
+                  prefix.err.find("100 to 179") != std::string::npos,
+              "and stderr says which ticks it did not run: " + prefix.err);
+    // The whole replay says nothing of the kind.
+    const HeadlessOutcome whole = replayHeadless(kMainScene, file, 180);
+    CHECK_MSG(whole.err.empty(), "a replay that ran all its ticks has no note: " + whole.err);
+    restHeadlessProcess();
+}
+
+void testHeadlessRefusesWhatItCannotRun() {
+    // EVERY FAILURE THE APP LOGS AND GOES ON FROM, which a run nobody watches must not: exit 2 ("could not run"), one line on stderr led by `[Headless]`, and NO result line (a
+    // verifier that finds none knows the run never happened, whatever the code says).
+    restHeadlessProcess();
+    const auto refused = [&](const std::string& what, const HeadlessOutcome& run, const std::string& needle) {
+        CHECK_MSG(run.code == 2, what + ": exits 2\n    stdout: " + run.out + "\n    stderr: " + run.err);
+        CHECK_MSG(run.err.rfind("[Headless] ", 0) == 0 && run.err.find(needle) != std::string::npos, what + ": one line led by [Headless], saying `" + needle + "`: " + run.err);
+        CHECK_MSG(run.out.find("[Headless] scene=") == std::string::npos, what + ": and no result line: " + run.out);
+        CHECK_MSG(std::count(run.err.begin(), run.err.end(), '\n') == 1, what + ": exactly one line on stderr: " + run.err);
+    };
+
+    refused("a scene that does not exist", runHeadlessCapturing(headlessOptions("tests/smoke/there_is_no_such_scene.scene", 5)), "the scene did not load");
+
+    LaunchOptions noScene = headlessOptions("", 5);
+    refused("no --scene, no manifest scene and not a game", runHeadlessCapturing(noScene), "nothing to run");
+
+    LaunchOptions noReplay = headlessOptions(kMainScene, 5);
+    noReplay.replayPath = (scratchDirectory() / "there_is_no_such_recording.replay").string();
+    refused("an unreadable replay", runHeadlessCapturing(noReplay), "the replay file did not load");
+
+    {   // a replay that holds no tick
+        const fs::path empty = scratchDirectory() / "headless_empty.replay";
+        InputRecording none;
+        none.scenePath = kMainScene;
+        std::string error;
+        CHECK_MSG(InputRecording::Save(none, empty.string(), error), "the empty recording is written: " + error);
+        LaunchOptions options = headlessOptions(kMainScene, 5);
+        options.replayPath = empty.string();
+        refused("a replay with no recorded tick", runHeadlessCapturing(options), "holds no recorded tick");
+    }
+    {   // a recording that cannot be written: its folder is a FILE
+        const fs::path blocker = scratchDirectory() / "headless_blocker";
+        { std::ofstream(blocker, std::ios::binary | std::ios::trunc) << "not a folder"; }
+        LaunchOptions options = headlessOptions(kMainScene, 5);
+        options.recordPath = (blocker / "run.replay").string();
+        refused("an unwritable record path", runHeadlessCapturing(options), "the recording cannot be written");
+    }
+    {   // a scene that names a script nobody registered
+        const fs::path scene = scratchDirectory() / "headless_unregistered_script.scene";
+        entt::registry authored;
+        const entt::entity entity = authored.create();
+        authored.emplace<TransformComponent>(entity);
+        authored.emplace<ScriptComponent>(entity).scriptName = "HeadlessNoSuchScriptAnywhere";
+        CHECK_MSG(SceneSerializer::Serialize(authored, scene.string()).ok, "the scene is written");
+        const HeadlessOutcome run = runHeadlessCapturing(headlessOptions(scene.string(), 5));
+        refused("a scene whose script is not registered", run, "No script named 'HeadlessNoSuchScriptAnywhere'");
+        CHECK_MSG(run.err.find("is registered") != std::string::npos, "in the words verify-replay.sh maps to NOT CHECKED: " + run.err);
+    }
+    {   // a programmatic caller that skipped the parser: nothing would end the run, so it is refused as the parser refuses it
+        LaunchOptions endless = headlessOptions(kMainScene, 0);
+        refused("no --frames and no --replay", runHeadlessCapturing(endless), "needs --frames");
+    }
+
+    // And a good run is the control that the refusals are the refusals' doing: it prints a result line and exits 0, with nothing on stderr.
+    const HeadlessOutcome fine = runHeadlessCapturing(headlessOptions(kMainScene, 5));
+    CHECK_MSG(fine.code == 0 && fine.out.find("[Headless] scene=") != std::string::npos && fine.err.empty(), "a run that can run exits 0 with its line: " + fine.out + fine.err);
+    restHeadlessProcess();
+}
+
+struct ProbeSeen {
+    glm::vec2 pointer{1234.0f, 1234.0f};
+    CursorMode mode{CursorMode::Locked};
+    bool focused{true};
+    bool saw{false};
+    CursorMode requested{CursorMode::Normal};
+};
+
+struct InputProbeLayer final : EngineLayer {
+    explicit InputProbeLayer(std::shared_ptr<ProbeSeen> seen) : m_seen(std::move(seen)) {}
+    const char* Name() const override { return "HeadlessInputProbe"; }
+    void OnAttach(entt::registry&) override {
+        // A game asks for the pointer to be locked; a window that is not focused never grants it.
+        Input::SetCursorMode(CursorMode::Locked);
+    }
+    void OnFixedUpdate(entt::registry&, float) override {
+        m_seen->pointer = Input::MousePosition();
+        m_seen->mode = Input::EffectiveCursorMode();
+        m_seen->focused = Input::WindowFocused();
+        m_seen->requested = Input::RequestedCursorMode();
+        m_seen->saw = true;
+    }
+    std::shared_ptr<ProbeSeen> m_seen;
+};
+
+void testHeadlessInputIsAwayAndTheWindowIsUnfocused() {
+    // A run with no window answers as a HIDDEN window does: the live pointer and pad are not read (the pointer is at (-1, -1)), and the window never has focus, so the
+    // cursor mode a game asks for never takes hold (the effective mode stays Normal). Trace columns `ptr` and `cur` carry the same two facts for a windowed run.
+    restHeadlessProcess();
+    auto seen = std::make_shared<ProbeSeen>();
+    const HeadlessOutcome run = runHeadlessCapturing(headlessOptions(kMainScene, 5), [seen](SimulationHost& host) {
+        host.PushLayer(std::make_unique<InputProbeLayer>(seen));
+    });
+    CHECK_MSG(run.code == 0 && seen->saw, "the run ticked: " + run.out + run.err);
+    CHECK_MSG(seen->pointer == Input::PointerAway(), "the pointer is the away one, (-1, -1), not wherever a mouse is");
+    CHECK_MSG(!seen->focused, "the window is unfocused");
+    CHECK_MSG(seen->requested == CursorMode::Locked, "the game's request for a locked pointer was heard ...");
+    CHECK_MSG(seen->mode == CursorMode::Normal, "... and is not in force: an unfocused window is never granted it");
+    restHeadlessProcess();
+}
+
+void testTheCtxContractOfAHeadlessHost() {
+    // What a layer finds in the registry's context: the two pointers the driver publishes and the registry in use for stable ids, and NOTHING the window or the renderer
+    // owns, so a layer must `find<>` them (both live games' layers do, in the sites sampled) and one that dereferences one unguarded in OnFixedUpdate would crash here.
+    restHeadlessProcess();
+    const GameManifest manifest = editorManifest();
+    SimulationHost host(headlessOptions(kMainScene, 5), &manifest);
+    auto& ctx = host.Registry().ctx();
+    CHECK_MSG(ctx.contains<ContactTracker*>() && ctx.contains<SceneManager*>(), "the contact tracker and the scene manager are published");
+    CHECK_MSG(EntityIds::InUse(host.Registry()), "and the registry is in use for stable ids (Attach ran before the load)");
+    CHECK_MSG(!ctx.contains<MeshRegistry*>() && !ctx.contains<TextureRegistry*>() && !ctx.contains<UIImageStore*>(), "no registry of the renderer's is published");
+    CHECK_MSG(!ctx.contains<WindowControl*>() && !ctx.contains<RenderScaleControl*>() && !ctx.contains<ScreenOverlay*>() && !ctx.contains<WorldShapes*>(),
+              "nor the window's, the scale's, the screen overlay's or the world shapes'");
+    CHECK_MSG(!ctx.contains<const RenderSystem::Stats*>() && !ctx.contains<const GpuTimings*>(), "nor the render counters or the GPU's times");
+    CHECK_MSG(!ctx.contains<DebugDrawSettings>() && !ctx.contains<DebugDrawStats>() && !ctx.contains<SimCounts>(), "nor the debug view's settings, nor a counter nobody reads here");
+    // Both pointers are what they say they are.
+    const auto* manager = ctx.find<SceneManager*>();
+    const auto* tracker = ctx.find<ContactTracker*>();
+    CHECK_MSG(manager != nullptr && *manager != nullptr && tracker != nullptr && *tracker != nullptr, "and neither is null");
+    host.RunFrames(2);
+    CHECK_MSG(ctx.contains<ContactTracker*>(), "the tracker is still there after frames");
+    restHeadlessProcess();
+}
+
+struct ViewSeenLayer final : EngineLayer {
+    explicit ViewSeenLayer(std::shared_ptr<std::vector<int>> ticks, std::shared_ptr<UIRect> rect) : m_ticks(std::move(ticks)), m_rect(std::move(rect)) {}
+    const char* Name() const override { return "HeadlessViewProbe"; }
+    void OnFixedUpdate(entt::registry& registry, float) override { m_ticks->push_back(registry.ctx().contains<ViewportInfo>() ? 1 : 0); }
+    void OnUpdate(entt::registry& registry, float) override {
+        if (const auto* view = registry.ctx().find<ViewportInfo>()) *m_rect = view->rect;
+    }
+    std::shared_ptr<std::vector<int>> m_ticks;
+    std::shared_ptr<UIRect> m_rect;
+};
+
+void testTheVirtualViewIsPublishedAfterTheTicksOfTheFirstFrameAndSizedByTheOptionsThenTheManifest() {
+    restHeadlessProcess();
+    const auto run = [&](const LaunchOptions& options, const GameManifest& manifest, std::vector<int>& ticks, UIRect& rect) {
+        auto seenTicks = std::make_shared<std::vector<int>>();
+        auto seenRect = std::make_shared<UIRect>();
+        SimulationHost host(options, &manifest);
+        host.PushLayer(std::make_unique<ViewSeenLayer>(seenTicks, seenRect));
+        host.RunFrames(3);
+        ticks = *seenTicks;
+        rect = *seenRect;
+        restHeadlessProcess();
+    };
+    std::vector<int> ticks;
+    UIRect rect;
+    LaunchOptions sized = headlessOptions(kMainScene, 3);
+    sized.windowWidth = 640;
+    sized.windowHeight = 360;
+    run(sized, editorManifest(), ticks, rect);
+    CHECK_MSG(ticks.size() == 3 && ticks[0] == 0 && ticks[1] == 1 && ticks[2] == 1,
+              "tick 1 of frame 1 sees no view (the editor publishes it in BuildUI, after the ticks) and every later tick does");
+    CHECK_MSG(rect.min == glm::vec2(0.0f) && rect.max == glm::vec2(640.0f, 360.0f), "--window 640x360 is the virtual view: (0,0)-(640,360)");
+
+    GameManifest manifest = editorManifest();
+    manifest.width = 800;
+    manifest.height = 450;
+    run(headlessOptions(kMainScene, 3), manifest, ticks, rect);
+    CHECK_MSG(rect.max == glm::vec2(800.0f, 450.0f), "with no --window, the manifest's size");
+    run(sized, manifest, ticks, rect);
+    CHECK_MSG(rect.max == glm::vec2(640.0f, 360.0f), "and --window wins over the manifest, as it does for the window");
+    run(headlessOptions(kMainScene, 3), editorManifest(), ticks, rect);
+    CHECK_MSG(rect.max == glm::vec2(1280.0f, 720.0f), "and with neither, 1280x720");
+}
+
+void testTheSameWorldTwiceInOneProcessGivesTheSameHash() {
+    // SEQUENTIAL REUSE (construct, run, destroy, construct) is supported, and the constructor resets no process global: this case clears the quit latch itself and
+    // asserts it clear first. Two hosts of the same world give the same hash, and so does a third after a host that was refused.
+    restHeadlessProcess();
+    CHECK_MSG(!Application::QuitRequested(), "the quit latch is clear before the case");
+    const GameManifest manifest = editorManifest();
+    uint64_t first = 0;
+    uint64_t second = 0;
+    {
+        SimulationHost host(headlessOptions(kMainScene, 120), &manifest);
+        CHECK_EQ(host.RunFrames(120), 120);
+        first = host.Hash();
+        CHECK_EQ(host.Tick(), uint64_t{120});
+    }
+    restHeadlessProcess();
+    {
+        SimulationHost host(headlessOptions(kMainScene, 120), &manifest);
+        host.RunFrames(120);
+        second = host.Hash();
+    }
+    restHeadlessProcess();
+    CHECK_MSG(first == second && first != 0, "the same world twice in one process: " + std::to_string(first) + " and " + std::to_string(second));
+    // A host whose constructor threw (a scene that is not there) gives the process back to the next.
+    try {
+        SimulationHost refused(headlessOptions("tests/smoke/there_is_no_such_scene.scene", 5), &manifest);
+        CHECK_MSG(false, "a scene that is not there is refused");
+    } catch (const HeadlessRefusal&) {
+    }
+    restHeadlessProcess();
+    SimulationHost after(headlessOptions(kMainScene, 120), &manifest);
+    after.RunFrames(120);
+    CHECK_MSG(after.Hash() == first, "and the host after a refused one is the same world again");
+    restHeadlessProcess();
+}
+
+void testASecondLiveHostIsRefused() {
+    // TEMPORARY: Input is process-global, so a second live host would share its devices and bindings. One at a time, a std::logic_error for the second, and the first
+    // is unharmed by the attempt.
+    restHeadlessProcess();
+    const GameManifest manifest = editorManifest();
+    {
+        SimulationHost first(headlessOptions(kMainScene, 5), &manifest);
+        bool refused = false;
+        std::string what;
+        try {
+            SimulationHost second(headlessOptions(kMainScene, 5), &manifest);
+        } catch (const std::logic_error& error) {
+            refused = true;
+            what = error.what();
+        }
+        CHECK_MSG(refused, "a second host while one is alive is a std::logic_error");
+        CHECK_MSG(what.find("already alive") != std::string::npos, "that says why: " + what);
+        CHECK_EQ(first.RunFrames(5), 5);
+        // RunHeadless meets the same guard and answers it as a fatal error, exit 2.
+        const HeadlessOutcome run = runHeadlessCapturing(headlessOptions(kMainScene, 5));
+        CHECK_MSG(run.code == 2 && run.err.find("[Headless] fatal:") != std::string::npos, "RunHeadless beside a live host exits 2, fatal: " + run.err);
+        CHECK_MSG(first.RunFrames(1) == 1, "and the live host is still a host");
+    }
+    // Once it is gone the process takes another.
+    SimulationHost again(headlessOptions(kMainScene, 5), &manifest);
+    CHECK_EQ(again.RunFrames(5), 5);
+    restHeadlessProcess();
+}
+
+struct ThrowFromLayer final : EngineLayer {
+    ThrowFromLayer(bool inAttach, uint64_t atTick, int kind) : m_inAttach(inAttach), m_atTick(atTick), m_kind(kind) {}
+    const char* Name() const override { return "HeadlessThrower"; }
+    void raise() const {
+        if (m_kind == 1) throw 42;   // not a std::exception
+        throw std::runtime_error("boom from a layer");
+    }
+    void OnAttach(entt::registry&) override {
+        if (m_inAttach) raise();
+    }
+    void OnFixedUpdate(entt::registry& registry, float) override {
+        const auto* clock = registry.ctx().find<SimulationClock>();
+        if (!m_inAttach && clock != nullptr && clock->tick == m_atTick) raise();
+    }
+    bool m_inAttach;
+    uint64_t m_atTick;
+    int m_kind;
+};
+
+void testHeadlessExceptionsAreExitTwo() {
+    // RunHeadless runs before main's `try`, so it owns one: an exception from a layer's OnAttach or from a tick is `[Headless] fatal: <what>` and exit 2, whatever
+    // was thrown, and no result line (the run did not reach its end). The host is destroyed on the way out (its destructor detaches the layers).
+    restHeadlessProcess();
+    const auto thrower = [](bool inAttach, uint64_t atTick, int kind) {
+        return [=](SimulationHost& host) { host.PushLayer(std::make_unique<ThrowFromLayer>(inAttach, atTick, kind)); };
+    };
+    const HeadlessOutcome attach = runHeadlessCapturing(headlessOptions(kMainScene, 30), thrower(true, 0, 0));
+    CHECK_MSG(attach.code == 2 && attach.err == "[Headless] fatal: boom from a layer\n" && attach.out.find("[Headless] scene=") == std::string::npos,
+              "OnAttach throws: " + attach.err + attach.out);
+    const HeadlessOutcome tick = runHeadlessCapturing(headlessOptions(kMainScene, 30), thrower(false, 5, 0));
+    CHECK_MSG(tick.code == 2 && tick.err == "[Headless] fatal: boom from a layer\n" && tick.out.find("[Headless] scene=") == std::string::npos,
+              "OnFixedUpdate throws at tick 5: " + tick.err + tick.out);
+    const HeadlessOutcome odd = runHeadlessCapturing(headlessOptions(kMainScene, 30), thrower(false, 5, 1));
+    CHECK_MSG(odd.code == 2 && odd.err == "[Headless] fatal: unknown exception\n", "a thrown int is `unknown exception`: " + odd.err);
+    // The process is whole afterwards: a host can be built (the guard was given back through the unwinding), and a run exits 0.
+    const HeadlessOutcome fine = runHeadlessCapturing(headlessOptions(kMainScene, 30));
+    CHECK_MSG(fine.code == 0, "the next run exits 0: " + fine.err);
+    restHeadlessProcess();
+}
+
+struct QuitAtTickLayer final : EngineLayer {
+    explicit QuitAtTickLayer(uint64_t tick) : m_tick(tick) {}
+    const char* Name() const override { return "HeadlessQuitter"; }
+    void OnFixedUpdate(entt::registry& registry, float) override {
+        const auto* clock = registry.ctx().find<SimulationClock>();
+        if (clock != nullptr && clock->tick == m_tick) Application::RequestQuit();
+    }
+    uint64_t m_tick;
+};
+
+void testHeadlessAQuitBeforeTheEndIsShortAndNotAPass() {
+    // Nobody watches a headless run, so a game that quits at tick 40 of a 180-tick replay has not reproduced it: `result=short`, exit 1. (LaunchOptions::ReplayFailure is
+    // not extended: a person closing a windowed replay still exits 0.) A quit in the LAST tick lost nothing, and the stall guard's own quit is `stalled`, not `short`.
+    restHeadlessProcess();
+    const fs::path file = recordHeadless(kMainScene, 180, "headless_quit_source");
+    if (file.empty()) return;
+    const auto quitAt = [](uint64_t tick) { return [=](SimulationHost& host) { host.PushLayer(std::make_unique<QuitAtTickLayer>(tick)); }; };
+
+    const HeadlessOutcome early = replayHeadless(kMainScene, file, 0, 1.0f / 60.0f, quitAt(40));
+    CHECK_MSG(early.code == 1 && headlessField(early.out, "result") == "short" && headlessField(early.out, "ticks") == "40",
+              "a replay quit at tick 40 of 180 is short, exit 1: " + early.out + early.err);
+    CHECK_MSG(early.err.find("[Headless] the run was ended by a quit at frame 40") != std::string::npos && early.err.find("not a pass") != std::string::npos,
+              "and says so on stderr: " + early.err);
+    const HeadlessOutcome framed = replayHeadless(kMainScene, file, 100, 1.0f / 60.0f, quitAt(40));
+    CHECK_MSG(framed.code == 1 && headlessField(framed.out, "result") == "short" && headlessField(framed.out, "frames") == "40",
+              "with --frames 100 it is short too: " + framed.out + framed.err);
+    const HeadlessOutcome last = replayHeadless(kMainScene, file, 0, 1.0f / 60.0f, quitAt(180));
+    CHECK_MSG(last.code == 0 && headlessField(last.out, "result") == "ok", "a quit in the last recorded tick lost nothing: " + last.out + last.err);
+    const HeadlessOutcome lastFrame = replayHeadless(kMainScene, file, 100, 1.0f / 60.0f, quitAt(100));
+    CHECK_MSG(lastFrame.code == 0 && headlessField(lastFrame.out, "result") == "ok", "nor does a quit in the last frame asked for: " + lastFrame.out + lastFrame.err);
+
+    // A recording is the same: a quit before its --frames is short, and the recording is still written (the run is what it is up to there).
+    LaunchOptions recording = headlessOptions(kMainScene, 60);
+    recording.recordPath = (scratchDirectory() / "headless_quit_recording.replay").string();
+    const HeadlessOutcome shortRecording = runHeadlessCapturing(recording, quitAt(10));
+    CHECK_MSG(shortRecording.code == 1 && headlessField(shortRecording.out, "result") == "short", "a recording quit before its frames is short: " + shortRecording.out);
+    CHECK_MSG(fs::exists(recording.recordPath), "and what it recorded is written");
+    restHeadlessProcess();
+}
+
+// A scripted entity over a rigged mesh, which the ABI's animation block reads an AnimatorComponent of. The windowed app's per-frame animation system makes that component; a
+// headless run never runs it.
+void headlessAnimationProbeScript(SupersonicScriptContext* context) {
+    // The script asks the engine to play a clip, then whether it is playing, and writes the answer where the case can read it: position.x is 1 when the
+    // engine says the clip is playing.
+    context->animation->play(context->animation->opaque, context->entityId, "Run");
+    context->position[0] = context->animation->isPlaying(context->animation->opaque, context->entityId, "Run") != 0 ? 1.0f : 0.0f;
+}
+
+void testTheAnimationAbiIsAbsentHeadless() {
+    // THE SCRIPT ABI'S ANIMATION BLOCK is presentation-dependent: `play` and `isPlaying` read an AnimatorComponent that the per-frame animation system makes for a rigged
+    // mesh (AnimationSystem::SyncSkeletons), which a host with no animation library never runs. Headless, `play` does nothing and `isPlaying` answers 0, and StateHash folds no
+    // animator, so a script that branches on it and writes hashed state drifts headless only. The contract says so; this measures it. THE CONTROL: the same script over the
+    // same rigged world, with the animation system run once as the windowed frame runs it, reads 1, so a 0 is "absent" and not a broken probe.
+    ScriptRegistry::Get().Register("HeadlessAnimationProbe", &headlessAnimationProbeScript, ScriptRegistry::Origin::BuiltIn);
+    const fs::path scene = scratchDirectory() / "headless_animation.scene";
+    {
+        entt::registry authored;
+        const entt::entity entity = authored.create();
+        authored.emplace<TagComponent>(entity).tag = "Rigged";
+        authored.emplace<TransformComponent>(entity);
+        authored.emplace<MeshComponent>(entity).filePath = "assets/models/bender.gltf";
+        authored.emplace<ScriptComponent>(entity).scriptName = "HeadlessAnimationProbe";
+        CHECK_MSG(SceneSerializer::Serialize(authored, scene.string()).ok, "the scene is written");
+    }
+    const GameManifest manifest = editorManifest();
+    const auto positionX = [](SimulationHost& host) {
+        for (const auto entity : host.Registry().view<ScriptComponent>()) return host.Registry().get<TransformComponent>(entity).position.x;
+        return -1.0f;
+    };
+    const auto animators = [](SimulationHost& host) {
+        size_t count = 0;
+        for ([[maybe_unused]] const auto entity : host.Registry().view<AnimatorComponent>()) ++count;
+        return count;
+    };
+    restHeadlessProcess();
+    {
+        SimulationHost host(headlessOptions(scene.string(), 10), &manifest);
+        host.RunFrames(10);
+        CHECK_MSG(positionX(host) == 0.0f, "headless: the clip the script asked for is not playing");
+        CHECK_MSG(animators(host) == 0, "and nothing made an animator for the rigged mesh: the animation system does not run");
+    }
+    restHeadlessProcess();
+    {
+        SimulationHost host(headlessOptions(scene.string(), 10), &manifest);
+        AnimationLibrary library;
+        AnimationSystem::SyncSkeletons(host.Registry(), library);
+        CHECK_MSG(animators(host) == 1, "(the control) the animation system's sync, run once as the windowed frame runs it, makes the animator for the rigged mesh");
+        host.RunFrames(10);
+        CHECK_MSG(positionX(host) == 1.0f, "(the control) and then the same script reads 1");
+    }
+    restHeadlessProcess();
+}
+
+void testTheHullColliderLoadsTheSameHeadless() {
+    // K21 IN UNIT FORM. A hull collider is loaded from INSIDE a tick (ConvexHullCache::For(registry).Get(...) from PhysicsSystem::Update), through the glTF loader's
+    // tangent generation, which dispatches per-vertex jobs. The windowed app has the job system's workers; a headless host starts none, so Dispatch runs inline. The jobs
+    // write only their own vertex, so the two give the same bytes: the same world, run with a pool up and with none, ends in the same hash.
+    restHeadlessProcess();
+    const GameManifest manifest = editorManifest();
+    const std::string scene = "tests/smoke/driver_hull.scene";
+    CHECK_MSG(!JobSystem::IsInitialized(), "(the premise) this suite runs with no job system, as a headless host does");
+    uint64_t inlineHash = 0;
+    {
+        SimulationHost host(headlessOptions(scene, 120), &manifest);
+        CHECK_EQ(host.RunFrames(120), 120);
+        inlineHash = host.Hash();
+    }
+    restHeadlessProcess();
+    uint64_t pooledHash = 0;
+    JobSystem::Initialize(4);
+    CHECK_MSG(JobSystem::IsInitialized(), "(the control) a pool is up for the second run");
+    {
+        SimulationHost host(headlessOptions(scene, 120), &manifest);
+        host.RunFrames(120);
+        pooledHash = host.Hash();
+    }
+    JobSystem::Shutdown();
+    restHeadlessProcess();
+    CHECK_MSG(inlineHash != 0 && inlineHash == pooledHash, "the hull world ends in one hash with no pool and with four workers: " + std::to_string(inlineHash) + " and " + std::to_string(pooledHash));
+}
+
+void testTheHostWritesNothingBesideThePlugin() {
+    // THE PLUGIN IS LOADED IN PLACE: opened from its own path, with no shadow copy beside it (so two headless processes started together beside one plugin share no file
+    // name, and a read-only plugin folder loads), and nothing deleted at the end. Needs a plugin beside this test binary; without one it says NOT CHECKED.
+    if (!pluginBesideTheTest()) {
+        std::printf("  NOT CHECKED here: the script plugin is not beside this test binary, so the host's load in place was not run\n");
+        CHECK_MSG(true, "(NOT CHECKED: no plugin beside the test)");
+        return;
+    }
+    ++g_pluginCasesRun;
+    const fs::path plugin = ScriptPluginPath();
+    const fs::path folder = plugin.parent_path().empty() ? fs::path(".") : plugin.parent_path();
+    const auto listing = [&]() {
+        std::vector<std::string> names;
+        std::error_code ec;
+        for (const auto& entry : fs::directory_iterator(folder, ec)) names.push_back(entry.path().filename().string());
+        std::sort(names.begin(), names.end());
+        return names;
+    };
+    const auto before = listing();
+    const auto writeTime = fs::last_write_time(plugin);
+    restHeadlessProcess();
+    {
+        const GameManifest manifest = editorManifest();
+        SimulationHost host(headlessOptions("assets/scenes/TimeStutter.scene", 30), &manifest);
+        CHECK_MSG(ScriptRegistry::Get().Find("TimeStutterScript") != nullptr, "the plugin's scripts are registered");
+        CHECK_MSG(listing() == before, "the folder holds exactly what it did: no `.loaded` copy, no `.staged` one");
+        host.RunFrames(30);
+    }
+    restHeadlessProcess();
+    CHECK_MSG(ScriptRegistry::Get().Find("TimeStutterScript") == nullptr, "the host takes the plugin's scripts with it when it goes");
+    CHECK_MSG(listing() == before && fs::exists(plugin) && fs::last_write_time(plugin) == writeTime, "and the plugin is where it was, untouched, and the folder as it was");
+}
+
+void testThePluginCasesRanWhereAPluginIsBesideTheTest() {
+    // A case that needs the plugin and finds none says NOT CHECKED and runs nothing, which is a leg not run and never a pass; one that was dropped from the list says nothing at
+    // all. Where a plugin sits beside this binary (the build puts one there for the trace host) both ran, and where none does neither did: any other count is a case lost.
+    CHECK_MSG(g_pluginCasesRun == (pluginBesideTheTest() ? kPluginCases : 0),
+              "the cases that need the script plugin ran " + std::to_string(g_pluginCasesRun) + " time(s) (" + std::to_string(pluginBesideTheTest() ? kPluginCases : 0) +
+                  " are expected in this tree: a case was dropped from the list)");
+}
+
+} // namespace
+
 namespace {
 
 // The driver-only cases and the source-text cases are not worlds, so g_worldsCompared cannot count them: a case dropped from the list
@@ -5650,15 +6501,17 @@ namespace {
 // the first, and the constructor's order case (with the moved texts) adds 22 to the second. 616 is C5's fix pass: the plugin path's case was in neither list (how many of
 // its legs a tree lets it reach depends on whether the build put a plugin beside the test binary, so its checks were 2 in a whole tree and 5 in one with none, and no floor
 // could count them), and dropping its call from runTests() failed nothing; it now reports its legs in one check, makes two checks in every tree, and joins this list.
-// C6 raises the source-text floor to 190: the app's refusal as the constructor's first statement (6 checks) and the end-of-replay rule's one site (7) add 13.
+// C6 raises the source-text floor to 190 with its first commit (the app's refusal as the constructor's first statement, 6 checks, and the end-of-replay rule's one site, 7), and the
+// driver-only floor to 734 and the source-text floor to 225 with the host: the headless cases add 118 driver-only checks (the two that need the plugin are outside it, whose counts
+// depend on the tree, and testThePluginCasesRanWhereAPluginIsBesideTheTest holds that each ran where it could) and the constructor's order, the loop's shape, the destructor and PushLayer add 35.
 void testTheDriverOnlyCasesWereRun(int checks) {
-    constexpr int kDriverOnlyChecks = 616;
+    constexpr int kDriverOnlyChecks = 734;
     CHECK_MSG(checks >= kDriverOnlyChecks, "the driver-only cases made " + std::to_string(checks) + " checks (at least " + std::to_string(kDriverOnlyChecks) +
                                                " are expected: a case was dropped from the list, or lost checks)");
 }
 
 void testTheSourceTextCasesWereRun(int checks) {
-    constexpr int kSourceTextChecks = 190;
+    constexpr int kSourceTextChecks = 225;
     CHECK_MSG(checks >= kSourceTextChecks, "the source-text cases made " + std::to_string(checks) + " checks (at least " + std::to_string(kSourceTextChecks) +
                                                " are expected: a case was dropped from the list, or lost checks)");
 }
@@ -5689,6 +6542,8 @@ static void runTests() {
     testTheDriverEqualsTheFrozenLegacyFrameOnAReplay();
     testTheDriverWasComparedInEveryWorld();
     testRunFrameWasComparedInEveryWorldItCouldTake();
+    testHeadlessReproducesThePinsOfTheScenesThatNeedThePlugin();
+    testTheHostWritesNothingBesideThePlugin();
     const int checksBeforeTheDriverOnlyCases = ::test::g_checks;
     testScriptPluginPathLooksBesideTheExecutableThenTheBuildTreesThenGivesTheName();
     testATickRunsItsStepsInTheAppsOrder();
@@ -5723,17 +6578,34 @@ static void runTests() {
     testPublishContextPublishesTheTrackerAndTheSceneManagerAndNothingElse();
     testCloseFrameInputRepublishesTheTrackerAloneAndNeverTheSceneManager();
     testLoadStartupWorldReturnsWhatTheLoadAndPlayReturned();
+    testHeadlessReproducesMainSceneCheckpoints();
+    testHeadlessCatchesACorruptedCheckpoint();
+    testHeadlessStopsAtTheTopOfTheLoopWhenTheReplayEnds();
+    testAReplayCutShortByFramesIsAPrefixThatPassesAndSaysWhatItDidNotRun();
+    testHeadlessRefusesWhatItCannotRun();
+    testHeadlessInputIsAwayAndTheWindowIsUnfocused();
+    testTheCtxContractOfAHeadlessHost();
+    testTheVirtualViewIsPublishedAfterTheTicksOfTheFirstFrameAndSizedByTheOptionsThenTheManifest();
+    testTheSameWorldTwiceInOneProcessGivesTheSameHash();
+    testASecondLiveHostIsRefused();
+    testHeadlessExceptionsAreExitTwo();
+    testHeadlessAQuitBeforeTheEndIsShortAndNotAPass();
+    testTheAnimationAbiIsAbsentHeadless();
+    testTheHullColliderLoadsTheSameHeadless();
+    testThePluginCasesRanWhereAPluginIsBesideTheTest();
     testTheDriverOnlyCasesWereRun(::test::g_checks - checksBeforeTheDriverOnlyCases);
     const int checksBeforeTheSourceTextCases = ::test::g_checks;
     testRunHandsThePhasesWhatTheyAreMeantToGet();
     testRunAndRunFrameCallThePhasesInOneOrder();
     testRunFrameHandsThePhasesWhatTheyAreMeantToGet();
     testTheConstructorStartsTheWorldInTheAppsOrder();
+    testTheHostsConstructorIsTheAppsInTheAppsOrderMinusWhatNeedsAWindow();
+    testRunHeadlessRunsTheCardsLoopAndReadsItsVerdictAfterFinish();
     testASupersonicAppRefusesAHeadlessRunBeforeAnythingIsBuilt();
     testTheEndOfAReplayHasOneSiteAndTheSessionsStepAsksIt();
     testTheSourceTextCasesWereRun(::test::g_checks - checksBeforeTheSourceTextCases);
 }
 
-// The floor is the harness's guard against a suite that quietly ran less. It was 40 while the suite was 163 checks, 650 of 685 after C3, 870 of 919 after the phases, 1310 of 1389 after RunFrame, 1330 of 1400 after the stage's mutants, 1370 of 1453 after C4's fix pass, and was 1440 of 1526 after C5 (the startup cases; the same number in every tree since the fix pass, where it was 1529 in a tree with no plugin beside the test binary), and is 1453 of 1539 after C6's first commit (the two source-text cases): the
+// The floor is the harness's guard against a suite that quietly ran less. It was 40 while the suite was 163 checks, 650 of 685 after C3, 870 of 919 after the phases, 1310 of 1389 after RunFrame, 1330 of 1400 after the stage's mutants, 1370 of 1453 after C4's fix pass, and was 1440 of 1526 after C5 (the startup cases; the same number in every tree since the fix pass, where it was 1529 in a tree with no plugin beside the test binary), and is 1622 of 1708 after C6 (the headless cases): the
 // worlds, the driver-only cases and the source-text cases each have a count of their own above, and this one catches the rest.
-TEST_MAIN("test_simdriver", 1453)
+TEST_MAIN("test_simdriver", 1622)

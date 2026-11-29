@@ -335,6 +335,8 @@ endif()
 # that contains main() into a test would either collide with the test's own
 # main or, worse, silently win.
 list(REMOVE_ITEM ENGINE_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/src/main.cpp")
+# And headless_main.cpp for the same reason: it is SupersonicHeadless's main (HU17, C6).
+list(REMOVE_ITEM ENGINE_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/src/headless_main.cpp")
 
 # The engine builds as a LIBRARY plus a thin executable, rather than one
 # executable, for one reason: a test cannot link an executable. Every suite
@@ -356,6 +358,20 @@ option(SUPERSONIC_BUILD_EDITOR "Build the editor executable, SupersonicEngine" $
 if (SUPERSONIC_BUILD_EDITOR)
     add_executable(SupersonicEngine ${CMAKE_CURRENT_SOURCE_DIR}/src/main.cpp)
     target_link_libraries(SupersonicEngine PRIVATE SupersonicCore)
+endif()
+
+# THE ENGINE'S WINDOW-LESS RUN as a program of its own (HU17, C6): `--headless` through core/HeadlessRun.hpp's RunHeadless, with no window, device or audio. It exists
+# beside `SupersonicEngine --headless` because SupersonicEngine names a SupersonicApp and so NEEDS the Vulkan loader before main runs: only this one starts on a box
+# with none. It links SupersonicCore like every other target; the linker pulls only the objects its symbols reach, which is what keeps the loader, GLFW and ALSA
+# out of it, and `-Wl,--as-needed` makes the absence of libvulkan and libasound among its DT_NEEDED entries independent of a distribution's linker default (the
+# measured binaries relied on Ubuntu's). A game that builds the engine as a subproject gets neither the option nor the target unless it asks for it.
+option(SUPERSONIC_BUILD_HEADLESS "Build the window-less run, SupersonicHeadless" ${SUPERSONIC_IS_TOP_LEVEL})
+if (SUPERSONIC_BUILD_HEADLESS)
+    add_executable(SupersonicHeadless ${CMAKE_CURRENT_SOURCE_DIR}/src/headless_main.cpp)
+    target_link_libraries(SupersonicHeadless PRIVATE SupersonicCore)
+    if (UNIX AND NOT APPLE)
+        target_link_options(SupersonicHeadless PRIVATE -Wl,--as-needed)
+    endif()
 endif()
 
 # Keep the IDE tree mirroring the source tree instead of one flat blob.

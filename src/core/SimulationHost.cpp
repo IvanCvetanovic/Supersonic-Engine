@@ -1,0 +1,239 @@
+#include "core/SimulationHost.hpp"
+
+#include "core/Application.hpp"
+#include "core/AssetDatabase.hpp"
+#include "core/Components.hpp"
+#include "core/EngineLayer.hpp"
+#include "core/EntityIds.hpp"
+#include "core/Input.hpp"
+#include "core/Log.hpp"
+#include "core/ScriptEngine.hpp"
+#include "core/ScriptPluginPath.hpp"
+#include "core/ScriptRegistry.hpp"
+#include "core/SimulationClock.hpp"
+#include "core/StartupWorld.hpp"
+#include "core/StateHash.hpp"
+#include "platform/ExecutablePath.hpp"
+
+#include <atomic>
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <set>
+#include <string>
+#include <utility>
+
+namespace Supersonic {
+
+namespace {
+
+// How many hosts are alive in this process, which the temporary guard reads. Input's statics are process-global, so two live hosts (or a host beside an app) would
+// share one set of devices and one set of bindings.
+std::atomic<int> g_liveHosts{0};
+
+} // namespace
+
+SimulationHost::LiveHost::LiveHost() {
+    int expected = 0;
+    if (!g_liveHosts.compare_exchange_strong(expected, 1)) {
+        throw std::logic_error("a SimulationHost is already alive in this process: Input is process-global, so a second one would share its devices and bindings "
+                               "(the guard is temporary: it is lifted when Input is per registry)");
+    }
+}
+
+SimulationHost::LiveHost::~LiveHost() {
+    g_liveHosts.store(0);
+}
+
+// THE CONSTRUCTOR, statement for statement against SupersonicApp's, in the app's order, minus what needs a window (HU17, C6). The app's text is the reference, and each
+// block below names the app's statement it answers. What is not here is listed in the header, each with why it cannot move a hash.
+SimulationHost::SimulationHost(const LaunchOptions& options, const GameManifest* manifest) : m_options(options) {
+    // What the command line accepted but probably did not mean (the app's first act, after its own refusal).
+    for (const std::string& warning : m_options.warnings) {
+        SUPERSONIC_LOG_WARN("LaunchOptions") << warning;
+    }
+
+    // A DECLARED manifest wins and skips the lookup, as for the app.
+    m_manifest = manifest ? *manifest : GameRuntime::Load();
+
+    // A game settles where its assets resolve from before anything opens a file by relative path, and the editor is left alone: the app's reasons
+    // (SupersonicApp.cpp) hold here unchanged, and so do its words.
+    if (m_manifest.isGame) {
+        const AssetRootChoice anchored = AnchorAssetRoot();
+        switch (anchored.source) {
+        case AssetRootSource::PackagedFolder:
+            SUPERSONIC_LOG_INFO("SimulationHost") << "Packaged game: assets resolve from " << AssetRoot().string();
+            break;
+        case AssetRootSource::WorkingDirectory:
+            SUPERSONIC_LOG_INFO("SimulationHost") << "No assets beside the executable; they resolve from " << AssetRoot().string() << " as the editor's do.";
+            break;
+        case AssetRootSource::ConfiguredRoot:
+            SUPERSONIC_LOG_INFO("SimulationHost")
+                << "No assets beside the executable or in the working directory; they resolve from the engine the build named (SUPERSONIC_ASSET_ROOT), "
+                << AssetRoot().string() << ".";
+            break;
+        case AssetRootSource::Unresolved:
+            SUPERSONIC_LOG_WARN("SimulationHost")
+                << "No assets/shaders beside the executable, in the working directory or at the build's SUPERSONIC_ASSET_ROOT; they resolve from "
+                << AssetRoot().string() << ".";
+            break;
+        }
+    }
+
+    // A tick has no clock to follow here, so the step is the one asked for, and 1/60 where none was (a parsed --headless always has one).
+    if (m_options.fixedDelta > 0.0f) m_step = m_options.fixedDelta;
+
+    // The virtual view a layer's ViewportInfo reports, published after pass 1 of every frame by RunFrame, where BuildUI publishes the real one: --window WxH, else the
+    // manifest's size, else 1280x720 (GameRuntime::ResolveWindowSize, the rule the window's size follows).
+    uint32_t viewWidth = 0;
+    uint32_t viewHeight = 0;
+    GameRuntime::ResolveWindowSize(m_manifest, m_options.windowWidth, m_options.windowHeight, viewWidth, viewHeight);
+    m_driver.SetVirtualView(static_cast<int>(viewWidth), static_cast<int>(viewHeight));
+
+    // Before any system can ask for input, and before the first frame.
+    Input::LoadDefaultBindings();
+
+    // Scripts: built-ins first, then the plugin, IN PLACE: it is opened from its own path, written beside by nobody and never watched, so two headless
+    // processes started together beside one plugin share nothing and a read-only plugin folder loads.
+    ScriptEngine::RegisterBuiltInScripts();
+    m_hotReload.LoadInPlace(ScriptPluginPath());
+
+    // Answer as a hidden window does (the app's `if (m_options.hidden) Input::IgnoreLiveDevices(true)` and the polling layer's focus from the window each frame): no live
+    // pointer, no pad, and a window that never has focus, so the cursor mode never takes hold.
+    Input::IgnoreLiveDevices(true);
+    Input::SetWindowFocused(false);
+
+    // The contact tracker and the scene manager, for the layers and the script ABI.
+    m_driver.PublishContext();
+
+    // Stable entity ids, BEFORE the load (StartupWorld.hpp: the order decides how the load numbers entities and how the hash seeds them).
+    EntityIds::Attach(m_registry);
+
+    // Asset identities, before the first scene is read: a SCAN, which writes nothing.
+    {
+        const auto scanned = AssetDatabase::Instance().Scan("assets");
+        if (scanned.ok) {
+            SUPERSONIC_LOG_INFO("AssetDatabase")
+                << "Assets: " << scanned.identified << " with an identity, " << scanned.unidentified << " without"
+                << (scanned.orphaned > 0 ? ", " + std::to_string(scanned.orphaned) + " orphaned sidecar(s) - run --import-assets to recover them" : std::string())
+                << "." << std::endl;
+        }
+    }
+
+    // The scene the run starts in (--scene wins over the manifest) and the world it makes: the load, the manager adopting it and Play, as the app's constructor
+    // calls it and the same function. What the app ignores, this refuses.
+    m_startupScene = m_options.scenePath.empty() ? m_manifest.startupScene : m_options.scenePath;
+    const StartupWorldResult world =
+        LoadStartupWorld(m_registry, m_sceneManager, m_playMode, m_startupScene, m_manifest.isGame || !m_options.scenePath.empty());
+    if (!world.attempted) {
+        throw HeadlessRefusal("nothing to run: no --scene was given and this is not a game, so there is no world to start (a window-less run has no edit mode to sit in)");
+    }
+    if (!world.loaded.ok) {
+        throw HeadlessRefusal("the scene did not load: " + world.loaded.message);
+    }
+    if (!world.started.ok) {
+        throw HeadlessRefusal("the world did not start (Play): " + world.started.message);
+    }
+
+    // A scene that names a script nobody registered runs without it, and the app only warns, once, when its tick reaches it: a run nobody watches would read
+    // clean about a different world. Checked once, after the load, against the registry, with the words verify-replay.sh greps for (which it maps to NOT CHECKED).
+    // LightFlickerScript is the one script the engine drives by name and never through the registry (ScriptEngine.cpp).
+    {
+        std::set<std::string> unresolved;
+        for (const auto entity : m_registry.view<ScriptComponent>()) {
+            const std::string& name = m_registry.get<ScriptComponent>(entity).scriptName;
+            if (name != "LightFlickerScript" && ScriptRegistry::Get().Find(name) == nullptr) unresolved.insert(name);
+        }
+        if (!unresolved.empty()) {
+            std::string names;
+            for (const std::string& name : unresolved) {
+                if (!names.empty()) names += ", ";
+                names += "'" + name + "'";
+            }
+            throw HeadlessRefusal("No script named '" + *unresolved.begin() + "' is registered (the scene names " + names +
+                                  "), so that behaviour would not run: build the plugin (GameScripts) beside this program");
+        }
+    }
+
+    // The recording session, last: it pins the tick length and the run seed from a replay file before any layer attaches, and reads the world just made. False is
+    // a replay file that did not load, which the app logs and goes on from as a plain run, and a run nobody watches must not.
+    if (!m_session.SetUp(m_registry, {m_options.replayPath, m_options.recordPath}, m_startupScene)) {
+        throw HeadlessRefusal("the replay file did not load: " + m_options.replayPath + " (the log above says why)");
+    }
+    if (m_session.Replaying() && m_session.ReplayTickCount() == 0) {
+        throw HeadlessRefusal("the replay holds no recorded tick: " + m_options.replayPath + ", so there is nothing to reproduce");
+    }
+
+    // A recording that cannot be written is logged by the app at the END of the run, which then exits 0. Here it is found before the first frame, so that a run of
+    // a hundred thousand frames is not spent to learn that the disk said no: what InputRecording::Save does before it writes (creates the parent folder, opens the
+    // path) is done now, and a file this opened and nothing wrote to is removed again (the folder stays: Save would have made it).
+    if (!m_options.recordPath.empty()) {
+        const std::filesystem::path target(m_options.recordPath);
+        std::error_code ec;
+        if (target.has_parent_path()) std::filesystem::create_directories(target.parent_path(), ec);
+        bool opened = false;
+        if (!ec) {
+            const bool existed = std::filesystem::exists(target, ec);
+            {
+                std::ofstream probe(target, std::ios::binary | std::ios::app);
+                opened = probe.is_open();
+            }
+            if (opened && !existed) std::filesystem::remove(target, ec);
+        }
+        if (!opened) throw HeadlessRefusal("the recording cannot be written: " + m_options.recordPath);
+    }
+}
+
+// The app's destructor, in its order: the layers FIRST, so that OnDetach still sees entities; then the registry; then the pointers the registry's context holds
+// to members that go below. (The members that go with it are destroyed in reverse of their declaration, the driver first.)
+SimulationHost::~SimulationHost() {
+    m_layers.Clear(&m_registry);
+    m_registry.clear();
+    m_registry.ctx().erase<ContactTracker*>();
+    m_registry.ctx().erase<SceneManager*>();
+}
+
+void SimulationHost::PushLayer(std::unique_ptr<EngineLayer> layer) {
+    m_layers.Push(std::move(layer), m_registry);
+}
+
+void SimulationHost::RunFrame(float deltaTime) {
+    m_driver.RunFrame(deltaTime);
+}
+
+int SimulationHost::RunFrames(int n) {
+    int ran = 0;
+    while (ran < n && !Application::QuitRequested()) {
+        m_driver.RunFrame(m_step);
+        ++ran;
+    }
+    return ran;
+}
+
+int SimulationHost::RunUntil(const std::function<bool(const SimulationHost&)>& done, int maxFrames) {
+    int ran = 0;
+    while (ran < maxFrames && !Application::QuitRequested() && !(done && done(*this))) {
+        m_driver.RunFrame(m_step);
+        ++ran;
+    }
+    return ran;
+}
+
+uint64_t SimulationHost::Hash() const {
+    return StateHash::Compute(m_registry);
+}
+
+uint64_t SimulationHost::Tick() const {
+    const auto* clock = m_registry.ctx().find<SimulationClock>();
+    return clock != nullptr ? clock->tick : 0;
+}
+
+bool SimulationHost::Finish(std::ostream& out) {
+    return m_session.Finish(m_registry, m_options.recordPath, out);
+}
+
+bool SimulationHost::ReplayExhausted() const {
+    return m_session.ReplayExhausted(Tick());
+}
+
+} // namespace Supersonic
