@@ -1,0 +1,13 @@
+diff --git a/src/core/SupersonicApp.cpp b/src/core/SupersonicApp.cpp
+index db020ff..845ad53 100644
+--- a/src/core/SupersonicApp.cpp
++++ b/src/core/SupersonicApp.cpp
+@@ -2167,7 +2167,7 @@ void SupersonicApp::Run() {
+         if (auto* debugView = m_registry.ctx().find<DebugDrawSettings>()) {
+             if (debugView->Any()) {
+                 m_registry.ctx().insert_or_assign<DebugDrawStats>(
+-                    DebugDraw::Emit(m_registry, m_worldShapes, *debugView, &m_driver.DebugContacts().Held()));
++                    DebugDraw::Emit(m_registry, m_worldShapes, *debugView, &m_driver.FrameContacts()));
+             } else if (auto* drawn = m_registry.ctx().find<DebugDrawStats>(); drawn != nullptr && drawn->TotalLines() + drawn->droppedVertices > 0) {
+                 *drawn = DebugDrawStats{};
+             }

@@ -1,0 +1,12 @@
+diff --git a/src/core/SimulationDriver.cpp b/src/core/SimulationDriver.cpp
+index 6b7389e..2df0fcd 100644
+--- a/src/core/SimulationDriver.cpp
++++ b/src/core/SimulationDriver.cpp
+@@ -286,7 +286,6 @@ void SimulationDriver::Simulate(const FrameInput& in) {
+         // ticks of a level the game has already decided to leave -
+         // which is enough for the player to be killed by something in a
+         // scene they were no longer in.
+-        if (m_p.sceneManager.HasPending()) break;
+     }
+ 
+     // What the loop could not run is written off and COUNTED, and alpha is the remainder

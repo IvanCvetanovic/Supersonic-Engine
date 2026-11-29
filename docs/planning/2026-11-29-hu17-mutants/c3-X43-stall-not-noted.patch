@@ -1,0 +1,12 @@
+diff --git a/src/core/SimulationDriver.cpp b/src/core/SimulationDriver.cpp
+index 6b7389e..f3b896d 100644
+--- a/src/core/SimulationDriver.cpp
++++ b/src/core/SimulationDriver.cpp
+@@ -305,7 +305,6 @@ void SimulationDriver::Simulate(const FrameInput& in) {
+     if (m_p.recording.Replaying() && !m_p.recording.Stalled() &&
+         TickPacer::ReplayIsStalled(m_p.pacer.StalledFrames(), in.nobodyWatching, clock.tick,
+                                    m_p.recording.ReplayTickCount())) {
+-        m_p.recording.NoteStalled(clock.tick);
+         SUPERSONIC_LOG_ERROR("Replay")
+             << "stalled at tick " << clock.tick << " of " << m_p.recording.ReplayTickCount()
+             << ": the game has been paused (or its time scale is 0) for " << m_p.pacer.StalledFrames()

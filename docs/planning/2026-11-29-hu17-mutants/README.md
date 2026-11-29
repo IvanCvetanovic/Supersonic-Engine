@@ -7,6 +7,9 @@ mutant that no gate catches is a finding.
 
 `c1-` patches apply to the commit "HU17 C1: RecordingSession" and `c2-` patches to the commit "HU17 C2: FrameTiming" (the one that
 moves the frame delta; `git log --oneline --grep 'HU17 C2: FrameTiming'`).
+`c3-` patches apply to the commit "HU17 C3: SimulationDriver::Simulate" (the one that moves the tick;
+`git log --oneline --grep 'HU17 C3: SimulationDriver::Simulate'`). They edit `src/` only, so they apply unchanged to the commit after it as well,
+and the results below are those of `tests/test_simdriver.cpp` as that second commit leaves it (625 checks, 0 failures unmutated).
 
 Replay one in a scratch worktree, never in the working tree:
 
@@ -86,4 +89,79 @@ are held by the source-text case alone. Run it as `bash docs/planning/2026-11-29
 build/tests/sim_trace_host <tag> <out dir>` (the out dir may be relative to where you are). It needs `pkill`, `python3` and, with
 no display on Linux, `xvfb-run`; it prints `NOT CHECKED` and exits 77 where one is missing or nothing could be stopped, and was
 measured on Linux only.
+
+## C3: the tick (`c3-*.patch`)
+
+Thirty-six mutants of the moved tick and of what `Run` hands it and does with what it hands back: the card's M1 to M13 and M20 to M22 (M20 is
+two: the byte latch and the click latch), eighteen of this stage's own (X34 to X51: the values `Run` hands in, the paused flag's clear, the
+edit-mode and load clears, the sinks' feeds, the two dropped-second counters, the stall guard's two effects, alpha, the perf sample's place, the
+step count) and X52, M18's shape inside the driver. "D" is inside `SimulationDriver.cpp`, "R" is `SupersonicApp.cpp`'s wiring.
+Each was built in a scratch worktree of the move commit (a cold build once, then `cmake --build` of `test_simdriver`, `test_debugdraw`,
+`test_replay`, `sim_trace_host` and `GameScripts` after each patch), and run through `test_simdriver` and `test_debugdraw` (the final files),
+and through `tools/verify-sim-corpus.sh compare --once` against the unmodified app's traces: which cases fail, and which corpus lines move.
+
+Replay one the same way as the others above, with `c3-` for `c1-`. The corpus column is from the first runs (the corpus does not read the test
+files, so the later test edits do not change it).
+
+| Patch | The bug | Card id | `test_simdriver`: failing checks, by case | The corpus |
+|---|---|---|---|---|
+| `c3-M1-sprites-after-layers.patch` | the sprite flipbooks run after the layers (D) | M1 | 2: the order case 1, the order-of-phases text case 1 | moved: K4 K5 K13 K17 |
+| `c3-M2-tracker-above-layers.patch` | the contacts fold and the tracker update above the layers: S1's own edit (D) | M2 | 54: the equal-run worlds 51, the order case 2, the order-of-phases text case 1 | moved: K1 K2 K3 K4 K5 K8 K9 K10 K11a K11b K12 K13 K14 K15 K16a K17 K18a K18b K19a K19b K20 K21 K22 |
+| `c3-M3-interp-end-before-scripts.patch` | `InterpolationSystem::EndTick` above the scripts (D) | M3 | 27: the equal-run worlds 23, the six pins 3, the order-of-phases text case 1 | moved: K11a K11b K11c K11d K12 K16a K16b |
+| `c3-M4-input-end-dropped.patch` | `Input::EndReplayedTick` dropped: a replayed tick's input stands for `OnUpdate` (D) | M4 | 19: the equal-run worlds 13, the abandoned-tick case 4, the latch case 1, the order-of-phases text case 1 | identical |
+| `c3-M5-events-end-above-commands.patch` | `EventQueue::EndTick` above `ApplyPendingCommands` (D) | M5 | 2: the order case 1, the order-of-phases text case 1 | moved: K7 |
+| `c3-M6-events-end-dropped.patch` | `EventQueue::EndTick` dropped (D) | M6 | 60: the equal-run worlds 53, the order case 3, the abandoned-tick case 3, the order-of-phases text case 1 | moved: K1 K2 K3 K4 K5 K6 K7 K8 K9 K10 K11a K11b K11c K11d K12 K13 K14 K15 K16a K16b K17 K18a K18b K19a K19b K20 K21 K22 |
+| `c3-M7-input-phase-below-pacer-begin.patch` | the recording session's step below the pacer's `BeginTick` (D) | M7 | 4: the abandoned-tick case 3, the order-of-phases text case 1 | moved: K4 |
+| `c3-M8-interp-begin-below-input-phase.patch` | `InterpolationSystem::BeginTick` below the recording session's step (D) | M8 | 7: the equal-run worlds 5, the six pins 1, the order-of-phases text case 1 | moved: K11b K11d |
+| `c3-M9-tick-length-read-per-tick.patch` | the layers are handed the clock's tick length read per tick, not the frame's (D) | M9 | 5: the equal-run worlds 3, the tick-length case 1, the order-of-phases text case 1 | moved: K14 |
+| `c3-M10-contacts-clear-hoisted.patch` | the tick's contact list cleared once a frame, not once a tick (D) | M10 | 49: the equal-run worlds 46, the tracker case 1, the sinks case 1, the order-of-phases text case 1 | moved: K2 K3 K5 K10 K11a K12 K13 K22 |
+| `c3-M11-load-break-dropped.patch` | the break after a tick asked for a scene load dropped (D) | M11 | 7: the equal-run worlds 2, the load-break case 2, the spelling case 2, the order-of-phases text case 1 | moved: K13 K22 |
+| `c3-M12-held-not-passed-to-events-begin.patch` | `EventQueue::BeginTick` is not told the tick is held (D) | M12 | 3: the sinks case 2, the order-of-phases text case 1 | identical |
+| `c3-M13-held-tick-keeps-step-contacts.patch` | a held tick does not clear the step contacts (D) | M13 | 2: the sinks case 2 | identical |
+| `c3-M20a-begin-tick-input-dropped.patch` | `Input::BeginTickInput` dropped (D) | M20 | 9: the latch case 6, the equal-run worlds 1, the abandoned-tick case 1, the order-of-phases text case 1 | identical |
+| `c3-M20b-begin-tick-clicks-dropped.patch` | `UIInput::BeginTickClicks` dropped (D) | M20 | 3: the latch case 2, the order-of-phases text case 1 | identical |
+| `c3-M21-latches-below-step.patch` | the two latches below the recording session's step (D) | M21 | 6: the latch case 3, the equal-run worlds 1, the abandoned-tick case 1, the order-of-phases text case 1 | identical |
+| `c3-M22-discard-skipped-while-paused.patch` | the input discard does not cover a paused game (R: in Run's discard bool) | M22 | 1: the spelling case 1 | identical |
+| `c3-X34-nobodywatching-always-true.patch` | Run hands the stall guard `true` for "nobody is watching" (R) | this stage | 1: the spelling case 1 | identical |
+| `c3-X35-framepaused-not-cleared.patch` | Run does not clear the paused flag where the local was declared (R) | this stage | 2: the spelling case 1, the order-of-phases text case 1 | identical |
+| `c3-X36-clearcontactviews-keeps-debug-list.patch` | `ClearContactViews` clears the frame's list and not the debug view's (D) | this stage | 1: the equal-run worlds 1 | identical |
+| `c3-X37-frame-contacts-not-cleared-per-frame.patch` | the frame's contact list is not cleared at the start of a frame (D) | this stage | 58: the equal-run worlds 51, the sinks case 6, the order-of-phases text case 1 | identical |
+| `c3-X38-debug-list-fed-the-last-step-only.patch` | the debug view is fed the last solver step's contacts, not the tick's (D) | this stage | 7: the equal-run worlds 6, the order-of-phases text case 1; `test_debugdraw` 1 | identical |
+| `c3-X39-apply-alpha-zero.patch` | Run hands `InterpolationSystem::Apply` an alpha of 0 (R) | this stage | 2: the spelling case 1, the order-of-phases text case 1 | moved: K11a K11c K12 |
+| `c3-X40-perf-ticks-read-before-the-call.patch` | the perf sample's tick count is read before the call: last frame's (R) | this stage | 2: the spelling case 1, the order-of-phases text case 1 | identical |
+| `c3-X41-clamp-dropped-not-counted.patch` | the time the clamp threw away is not counted into `droppedSeconds` (D) | this stage | 6: the equal-run worlds 6 | identical |
+| `c3-X42-cap-dropped-not-counted.patch` | the time the cap wrote off is not counted into `droppedSeconds` (D) | this stage | 8: the equal-run worlds 8 | moved: K3 |
+| `c3-X43-stall-not-noted.patch` | the stall guard does not note the stall on the session (D) | this stage | 7: the stall-guard case 4, the equal-run worlds 2, the spelling case 1 | identical |
+| `c3-X44-stall-asks-no-quit.patch` | the stall guard does not ask the process to quit (D) | this stage | 2: the equal-run worlds 1, the stall-guard case 1 | identical |
+| `c3-X45-edit-mode-keeps-contact-views.patch` | the edit-mode clear in Run does not clear the contact views (R) | this stage | 2: the spelling case 1, the order-of-phases text case 1 | identical |
+| `c3-X46-load-keeps-debug-list.patch` | a successful scene load does not clear the debug view's held list (R) | this stage | 1: the spelling case 1 | identical |
+| `c3-X47-editor-count-handed-nothing.patch` | the editor's contact count is handed an empty list (R) | this stage | 1: the spelling case 1 | identical |
+| `c3-X48-debug-view-draws-the-frame-list.patch` | the debug view draws the frame's list, not the last tick's (R) | this stage | 1: the spelling case 1 | moved: K17 |
+| `c3-X49-click-discard-ignores-framepaused.patch` | the click discard ignores the frame's paused flag (R) | this stage | 1: the spelling case 1 | identical |
+| `c3-X50-held-ticks-not-counted.patch` | a held tick is not counted by the clock (D) | this stage | 18: the equal-run worlds 18 | moved: K4 K5 K17 |
+| `c3-X51-substeps-truncated.patch` | the solver's step count is truncated, not rounded (D) | this stage | 3: the equal-run worlds 3 | identical |
+| `c3-X52-refresh-before-the-frames-ticks.patch` | a refresh of the world matrices before the frame's ticks, inside the driver: M18's shape (D) | this stage (M18's analogue) | 75: the equal-run worlds 69, the six pins 3, the H1 case 2, the order-of-phases text case 1 | moved: K1 K2 K3 K4 K5 K6 K7 K8 K9 K10 K11a K11b K11c K11d K12 K13 K14 K15 K16a K16b K17 K18a K18b K19a K19b K19c K20 K21 K22 |
+
+What the table shows, in order of how much it matters:
+
+- **Every mutant is caught by at least one gate that runs in every `ctest`**, and none is equivalent. The eight caught by the source-text cases
+  ALONE (spelling and order, never meaning, which is all `Run`'s wiring can have until C4 lifts it) are all in `Run`: M22, X34, X35, X40, X45,
+  X46, X47 and X49; X39 and X48 are also seen by the corpus (K11a, K11c and K12; K17's `[DebugDraw]` block). The handoff says so: no machine but
+  the editor session by a person (its contact count, its debug view, a load from the menu, a click made in a pause menu) and a free-running
+  window can show what a spelling case holds.
+- **The corpus is blind to what the card said it saw.** M13 (a held tick keeps the step contacts) is NOT seen by K17: the `[DebugDraw]` block
+  reads `Frames with contact lines: 14 of 180` for the unmodified app and for the mutant, because TimeStutter has no contact at the tick its hold
+  begins, so the stale list is empty. M12 (a held tick is told it is not held) is not seen by K4 either: no TimeStutter script emits an event
+  that waits through a hold. Both are held by `testTheSinksAreFedEveryTick` alone (M12 also by the order-of-phases text case). M4, M20a, M20b and M21
+  are invisible to the corpus, as the card said: no corpus scene reads input inside a tick.
+- **Four holes in this stage's own first cases, found by this run and closed in the commit after the move.** M1 (sprites after the layers) was
+  caught by the source-text order case and the TimeStutter lines only: no unit world had a flipbook; `testATickRunsItsStepsInTheAppsOrder`
+  now reads a flipbook from a layer and holds it to a reference stepped by the sprite system alone. M9 (the tick length read per tick) PASSED
+  `testTheTickLengthIsReadOncePerFrame`, which returned silently when the frame after the edit ran no tick (the new tick is longer than a
+  frame's delta, so it never reached the line that checked): it now runs on until there is a tick at the new length and FAILS if there is none.
+  X36 (the edit-mode clear leaves the debug view's list) and X46 (a load leaves it) passed everything: MainScene has a contact on one tick
+  only, so its lists are empty when edit mode begins; three worlds were added (the 30 Hz scene, which holds a contact on every tick, in edit
+  mode and with a load asked for) and the use sites of the driver's views are pinned by spelling. X51 (the step count truncated) passed
+  everything because every tick length a world used divides into whole solver steps (a 20 Hz tick is 2.99999998 steps, which rounds to 3.0 in a
+  float): a 0.11 s tick (6.6 steps) was added.
 

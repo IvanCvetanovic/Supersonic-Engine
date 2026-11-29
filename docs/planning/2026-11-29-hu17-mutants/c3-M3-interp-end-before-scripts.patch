@@ -1,0 +1,22 @@
+diff --git a/src/core/SimulationDriver.cpp b/src/core/SimulationDriver.cpp
+index 6b7389e..4e7a235 100644
+--- a/src/core/SimulationDriver.cpp
++++ b/src/core/SimulationDriver.cpp
+@@ -242,6 +242,8 @@ void SimulationDriver::Simulate(const FrameInput& in) {
+             m_p.contactTracker.HoldTick();
+         }
+ 
++        InterpolationSystem::EndTick(m_p.registry);
++
+         if (tickPlan.runScripts) { SUPERSONIC_PROFILE(Scripts); ScriptEngine::Update(m_p.registry, gameTick); }
+ 
+         // Immediately after, and inside the same tick. Spawning or
+@@ -260,8 +262,6 @@ void SimulationDriver::Simulate(const FrameInput& in) {
+         // What this tick produced is what the next frames interpolate
+         // towards. After the scripts, so it captures the tick's whole
+         // result rather than physics' half of it.
+-        InterpolationSystem::EndTick(m_p.registry);
+-
+         // The recorded input stops standing in for the devices here,
+         // and not one line later: everything after this point in the
+         // frame runs per frame, and the editor camera reading a

@@ -1,0 +1,12 @@
+diff --git a/src/core/SimulationDriver.cpp b/src/core/SimulationDriver.cpp
+index 6b7389e..f2ba77d 100644
+--- a/src/core/SimulationDriver.cpp
++++ b/src/core/SimulationDriver.cpp
+@@ -311,7 +311,6 @@ void SimulationDriver::Simulate(const FrameInput& in) {
+             << ": the game has been paused (or its time scale is 0) for " << m_p.pacer.StalledFrames()
+             << " frames by code that runs per frame, and nothing resumed it, so the rest of the recording "
+                "was never run. Ending the run." << std::endl;
+-        Application::RequestQuit();
+     }
+ }
+ 

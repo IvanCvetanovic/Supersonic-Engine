@@ -1,0 +1,30 @@
+diff --git a/src/core/SimulationDriver.cpp b/src/core/SimulationDriver.cpp
+index 6b7389e..2398fdf 100644
+--- a/src/core/SimulationDriver.cpp
++++ b/src/core/SimulationDriver.cpp
+@@ -106,14 +106,10 @@ void SimulationDriver::Simulate(const FrameInput& in) {
+         // Hand this tick the input edges nothing has consumed yet. A
+         // frame that runs no tick would otherwise lose the press, and a
+         // frame that runs three would report it to all three.
+-        Input::BeginTickInput();
+-
+         // And the same for clicks, which are computed once per frame by
+         // the UI pass and read inside the tick by any script that has a
+         // button. Separate call because a click belongs to an entity
+         // and Input knows nothing about the registry.
+-        UIInput::BeginTickClicks(m_p.registry);
+-
+         // Write this tick's input down, or feed it back in. AFTER the
+         // two latches above, which decide what this tick owns, and
+         // before anything reads them.
+@@ -124,6 +120,10 @@ void SimulationDriver::Simulate(const FrameInput& in) {
+         // reproduction of something it stopped following.
+         if (!m_p.recording.Step(m_p.registry, clock.tick)) break;
+ 
++        Input::BeginTickInput();
++
++        UIInput::BeginTickClicks(m_p.registry);
++
+         // THE DIAL'S TICK BEGINS here, and not earlier: after RecordingSession::Step has accepted the tick, so a
+         // replay that has run out of recorded ticks leaves nothing behind it. It marks the tick as
+         // running (TimeControl::inTick: a hold is accepted only now, a pause is refused now) and

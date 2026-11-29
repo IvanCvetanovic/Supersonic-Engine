@@ -1,0 +1,14 @@
+diff --git a/src/core/SupersonicApp.cpp b/src/core/SupersonicApp.cpp
+index db020ff..f50497b 100644
+--- a/src/core/SupersonicApp.cpp
++++ b/src/core/SupersonicApp.cpp
+@@ -1874,8 +1874,7 @@ void SupersonicApp::Run() {
+         // pressed in a pause menu must not reach the world on the first tick after it closes. A hit-stop and a
+         // scale of 0 are NOT in this list: a press made during a freeze is buffered for the first tick after
+         // it (TimeControl::DiscardsQueuedInput).
+-        if (!(m_playMode.ShouldSimulate() || stepping) || TimeTravelDebugger::IsRewinding() ||
+-            timeControl.DiscardsQueuedInput()) {
++        if (!(m_playMode.ShouldSimulate() || stepping) || TimeTravelDebugger::IsRewinding()) {
+             Input::DiscardPendingTickInput();
+         }
+ 

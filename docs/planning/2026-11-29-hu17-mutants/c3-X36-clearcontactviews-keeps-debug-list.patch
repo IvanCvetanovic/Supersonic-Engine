@@ -1,0 +1,12 @@
+diff --git a/src/core/SimulationDriver.cpp b/src/core/SimulationDriver.cpp
+index 6b7389e..e607f65 100644
+--- a/src/core/SimulationDriver.cpp
++++ b/src/core/SimulationDriver.cpp
+@@ -317,7 +317,6 @@ void SimulationDriver::Simulate(const FrameInput& in) {
+ 
+ void SimulationDriver::ClearContactViews() {
+     m_frameContacts.clear();
+-    m_debugContacts.Clear();
+ }
+ 
+ void SimulationDriver::ClearDebugContacts() {

@@ -1,0 +1,13 @@
+diff --git a/src/core/SimulationDriver.cpp b/src/core/SimulationDriver.cpp
+index 6b7389e..168b05b 100644
+--- a/src/core/SimulationDriver.cpp
++++ b/src/core/SimulationDriver.cpp
+@@ -209,7 +209,7 @@ void SimulationDriver::Simulate(const FrameInput& in) {
+         // a list fed while it was on was drawn stale after the switch went off and on again, and a switch turned on
+         // while paused drew an old list for the whole pause instead of the frozen last tick. The cost is one copy of
+         // a vector per tick (test_debugdraw reads this statement's place in the source).
+-        m_debugContacts.OnTick(m_contacts);
++        m_debugContacts.OnTick(m_stepContacts);
+ 
+         // SCRIPTS RUN ON THE TICK, which is the whole point of the
+         // exercise. They used to run once per frame on the frame delta,

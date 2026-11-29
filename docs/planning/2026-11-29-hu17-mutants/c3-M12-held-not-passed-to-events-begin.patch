@@ -1,0 +1,13 @@
+diff --git a/src/core/SimulationDriver.cpp b/src/core/SimulationDriver.cpp
+index 6b7389e..d8f4a94 100644
+--- a/src/core/SimulationDriver.cpp
++++ b/src/core/SimulationDriver.cpp
+@@ -143,7 +143,7 @@ void SimulationDriver::Simulate(const FrameInput& in) {
+         // so delivering here would show the events to the layers alone and EndTick would clear them
+         // before any script could read them (a script that emitted and asked for a hold in the same
+         // tick was never heard). The first tick after the hold delivers them all.
+-        EventQueue::BeginTick(m_p.registry, tickPlan.held);
++        EventQueue::BeginTick(m_p.registry);
+ 
+         if (tickPlan.runPhysics) {
+             for (int sub = 0; sub < physicsSubsteps; ++sub) {

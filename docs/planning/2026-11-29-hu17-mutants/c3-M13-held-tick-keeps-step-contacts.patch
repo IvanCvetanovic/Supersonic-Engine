@@ -1,0 +1,16 @@
+diff --git a/src/core/SimulationDriver.cpp b/src/core/SimulationDriver.cpp
+index 6b7389e..a64a858 100644
+--- a/src/core/SimulationDriver.cpp
++++ b/src/core/SimulationDriver.cpp
+@@ -154,11 +154,6 @@ void SimulationDriver::Simulate(const FrameInput& in) {
+                                       m_stepContacts.begin(), m_stepContacts.end());
+                 }
+             }
+-        } else {
+-            // HELD: the solver does not run, and it is the solver that clears this list, so the
+-            // last step's contacts would be appended to this tick's below as if they had just
+-            // happened. A held tick touched nothing.
+-            m_stepContacts.clear();
+         }
+ 
+         // The simulation's own clock, advanced once per TICK and never

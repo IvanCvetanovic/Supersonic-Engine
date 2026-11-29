@@ -1,0 +1,20 @@
+diff --git a/src/core/SimulationDriver.cpp b/src/core/SimulationDriver.cpp
+index 6b7389e..329e54b 100644
+--- a/src/core/SimulationDriver.cpp
++++ b/src/core/SimulationDriver.cpp
+@@ -17,6 +17,7 @@
+ #include "core/SpriteAnimationSystem.hpp"
+ #include "core/TickPacer.hpp"
+ #include "core/TimeControl.hpp"
++#include "core/TransformSystem.hpp"
+ #include "core/UIInput.hpp"
+ 
+ #include <entt/entt.hpp>
+@@ -77,6 +78,7 @@ void SimulationDriver::Simulate(const FrameInput& in) {
+     // What the whole frame touched, for the editor's contact count.
+     // Separate from the per-tick list below, because the two want
+     // opposite things and used to be one vector serving both badly.
++    TransformSystem::UpdateWorldTransforms(m_p.registry);
+     m_frameContacts.clear();
+ 
+     while (m_p.pacer.NextTick()) {

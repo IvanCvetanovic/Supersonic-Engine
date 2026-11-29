@@ -1,0 +1,13 @@
+diff --git a/src/core/SimulationDriver.cpp b/src/core/SimulationDriver.cpp
+index 6b7389e..b061653 100644
+--- a/src/core/SimulationDriver.cpp
++++ b/src/core/SimulationDriver.cpp
+@@ -77,8 +77,6 @@ void SimulationDriver::Simulate(const FrameInput& in) {
+     // What the whole frame touched, for the editor's contact count.
+     // Separate from the per-tick list below, because the two want
+     // opposite things and used to be one vector serving both badly.
+-    m_frameContacts.clear();
+-
+     while (m_p.pacer.NextTick()) {
+         // THIS TICK'S CONTACTS, cleared per tick rather than per frame.
+         //

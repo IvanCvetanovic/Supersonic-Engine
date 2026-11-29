@@ -1,0 +1,13 @@
+diff --git a/src/core/SimulationDriver.cpp b/src/core/SimulationDriver.cpp
+index 6b7389e..1b2dc99 100644
+--- a/src/core/SimulationDriver.cpp
++++ b/src/core/SimulationDriver.cpp
+@@ -106,8 +106,6 @@ void SimulationDriver::Simulate(const FrameInput& in) {
+         // Hand this tick the input edges nothing has consumed yet. A
+         // frame that runs no tick would otherwise lose the press, and a
+         // frame that runs three would report it to all three.
+-        Input::BeginTickInput();
+-
+         // And the same for clicks, which are computed once per frame by
+         // the UI pass and read inside the tick by any script that has a
+         // button. Separate call because a click belongs to an entity

@@ -1,0 +1,13 @@
+diff --git a/src/core/SupersonicApp.cpp b/src/core/SupersonicApp.cpp
+index db020ff..f347a22 100644
+--- a/src/core/SupersonicApp.cpp
++++ b/src/core/SupersonicApp.cpp
+@@ -1959,7 +1959,7 @@ void SupersonicApp::Run() {
+         m_editorLayer->SetRenderStats(m_renderer->GetRenderStats());
+         // The FRAME's, not the tick's: a count that showed only the last tick
+         // would flicker on any frame that ran more than one.
+-        m_editorLayer->SetContacts(m_driver.FrameContacts());
++        m_editorLayer->SetContacts(std::vector<PhysicsSystem::Contact>{});
+         m_editorLayer->SetGpuTimings(m_gpuTimersAsked ? &m_renderer->GetGpuTimings() : nullptr);
+         if (const auto* sim = m_registry.ctx().find<SimCounts>()) {
+             if (sim->physicsSteps > 0) m_lastSteppedSimCounts = *sim;

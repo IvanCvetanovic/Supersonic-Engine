@@ -1,0 +1,13 @@
+diff --git a/src/core/SimulationDriver.cpp b/src/core/SimulationDriver.cpp
+index 6b7389e..0e1a36d 100644
+--- a/src/core/SimulationDriver.cpp
++++ b/src/core/SimulationDriver.cpp
+@@ -112,8 +112,6 @@ void SimulationDriver::Simulate(const FrameInput& in) {
+         // the UI pass and read inside the tick by any script that has a
+         // button. Separate call because a click belongs to an entity
+         // and Input knows nothing about the registry.
+-        UIInput::BeginTickClicks(m_p.registry);
+-
+         // Write this tick's input down, or feed it back in. AFTER the
+         // two latches above, which decide what this tick owns, and
+         // before anything reads them.

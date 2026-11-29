@@ -1,0 +1,12 @@
+diff --git a/src/core/SupersonicApp.cpp b/src/core/SupersonicApp.cpp
+index db020ff..b8f55d7 100644
+--- a/src/core/SupersonicApp.cpp
++++ b/src/core/SupersonicApp.cpp
+@@ -1993,7 +1993,6 @@ void SupersonicApp::Run() {
+             m_contactTracker.Clear();
+             // The frame's contacts were never cleared in edit mode, so after Stop the editor's "Contacts: N" kept the last Play
+             // frame's number, and the debug view would have drawn ghosts of a world that is gone.
+-            m_driver.ClearContactViews();
+         }
+ 
+         // Clicks nothing is going to consume, dropped DOWN HERE rather than

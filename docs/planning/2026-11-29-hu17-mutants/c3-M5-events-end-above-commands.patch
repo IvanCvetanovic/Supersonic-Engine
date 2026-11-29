@@ -1,0 +1,21 @@
+diff --git a/src/core/SimulationDriver.cpp b/src/core/SimulationDriver.cpp
+index 6b7389e..0ffde8d 100644
+--- a/src/core/SimulationDriver.cpp
++++ b/src/core/SimulationDriver.cpp
+@@ -249,14 +249,14 @@ void SimulationDriver::Simulate(const FrameInput& in) {
+         // the pass is in the middle of, and a spawn queued by one tick
+         // must exist before the next one runs rather than appearing at
+         // the end of the frame.
++        EventQueue::EndTick(m_p.registry);
++
+         ScriptEngine::ApplyPendingCommands(m_p.registry);
+ 
+         // The tick's events end HERE, after the last thing that can emit: the commands just
+         // applied emit ENTITY_DESTROYED for a script's queued destroy. What was delivered this
+         // tick is cleared and Emit is refused until the next BeginTick, so a layer's OnUpdate
+         // (once per frame, after this loop) can neither read an event nor emit one.
+-        EventQueue::EndTick(m_p.registry);
+-
+         // What this tick produced is what the next frames interpolate
+         // towards. After the scripts, so it captures the tick's whole
+         // result rather than physics' half of it.

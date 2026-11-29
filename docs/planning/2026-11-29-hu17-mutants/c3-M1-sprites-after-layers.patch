@@ -1,0 +1,28 @@
+diff --git a/src/core/SimulationDriver.cpp b/src/core/SimulationDriver.cpp
+index 6b7389e..40f914d 100644
+--- a/src/core/SimulationDriver.cpp
++++ b/src/core/SimulationDriver.cpp
+@@ -180,11 +180,6 @@ void SimulationDriver::Simulate(const FrameInput& in) {
+         // its own FixedUpdate reads this tick's rather than the last
+         // one's - the same ordering argument that puts the layers after
+         // physics.
+-        if (tickPlan.runSprites) {
+-            SUPERSONIC_PROFILE(Sprites);
+-            SpriteAnimationSystem::Update(m_p.registry, gameTick);
+-        }
+-
+         // A game's simulation, on the game's tick. AFTER physics, so a
+         // tick reads the positions this step just produced rather than
+         // the previous one's.
+@@ -193,6 +188,11 @@ void SimulationDriver::Simulate(const FrameInput& in) {
+             m_p.layers.FixedUpdate(m_p.registry, gameTick);
+         }
+ 
++        if (tickPlan.runSprites) {
++            SUPERSONIC_PROFILE(Sprites);
++            SpriteAnimationSystem::Update(m_p.registry, gameTick);
++        }
++
+         m_contacts.insert(m_contacts.end(), m_stepContacts.begin(), m_stepContacts.end());
+ 
+         // The tick is complete, so fold the whole of it into the

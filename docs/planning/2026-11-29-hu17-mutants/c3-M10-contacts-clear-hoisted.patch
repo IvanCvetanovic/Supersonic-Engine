@@ -1,0 +1,20 @@
+diff --git a/src/core/SimulationDriver.cpp b/src/core/SimulationDriver.cpp
+index 6b7389e..7031277 100644
+--- a/src/core/SimulationDriver.cpp
++++ b/src/core/SimulationDriver.cpp
+@@ -79,6 +79,7 @@ void SimulationDriver::Simulate(const FrameInput& in) {
+     // opposite things and used to be one vector serving both badly.
+     m_frameContacts.clear();
+ 
++    m_contacts.clear();
+     while (m_p.pacer.NextTick()) {
+         // THIS TICK'S CONTACTS, cleared per tick rather than per frame.
+         //
+@@ -97,7 +98,6 @@ void SimulationDriver::Simulate(const FrameInput& in) {
+         // what it already was". It was harmless while the tracker was
+         // read once a frame by the editor. It stopped being harmless
+         // when a script started reading it inside a tick.
+-        m_contacts.clear();
+ 
+         // Inside the loop, before anything moves. See the note on
+         // BeginTick for why once per frame would look like it worked.

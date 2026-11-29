@@ -1,0 +1,22 @@
+diff --git a/src/core/SimulationDriver.cpp b/src/core/SimulationDriver.cpp
+index 6b7389e..23d2f85 100644
+--- a/src/core/SimulationDriver.cpp
++++ b/src/core/SimulationDriver.cpp
+@@ -122,8 +122,6 @@ void SimulationDriver::Simulate(const FrameInput& in) {
+         // here rather than carrying on: a run fed nothing would keep
+         // simulating, keep hashing, and eventually be described as a
+         // reproduction of something it stopped following.
+-        if (!m_p.recording.Step(m_p.registry, clock.tick)) break;
+-
+         // THE DIAL'S TICK BEGINS here, and not earlier: after RecordingSession::Step has accepted the tick, so a
+         // replay that has run out of recorded ticks leaves nothing behind it. It marks the tick as
+         // running (TimeControl::inTick: a hold is accepted only now, a pause is refused now) and
+@@ -131,6 +129,8 @@ void SimulationDriver::Simulate(const FrameInput& in) {
+         // began, so a hold a layer asks for during tick k takes effect on tick k+1.
+         const TimeControl::TickPlan tickPlan = m_p.pacer.BeginTick();
+ 
++        if (!m_p.recording.Step(m_p.registry, clock.tick)) break;
++
+         // THE EVENT QUEUE'S TICK BEGINS here (core/EventQueue.hpp), and not earlier: AFTER
+         // RecordingSession::Step, whose checkpoint hash must see what the LAST tick emitted still
+         // pending (that is state: this tick is about to read it), and BEFORE anything that can

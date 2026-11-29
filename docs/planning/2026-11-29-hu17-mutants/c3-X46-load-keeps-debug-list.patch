@@ -1,0 +1,12 @@
+diff --git a/src/core/SupersonicApp.cpp b/src/core/SupersonicApp.cpp
+index db020ff..a7549ec 100644
+--- a/src/core/SupersonicApp.cpp
++++ b/src/core/SupersonicApp.cpp
+@@ -737,7 +737,6 @@ void SupersonicApp::applyPendingSceneLoad() {
+         // to work out that the stale events were invisible by luck.
+         m_contactTracker.Clear();
+         // And the contacts the debug view holds: they name entities of the level just left.
+-        m_driver.ClearDebugContacts();
+     } else {
+         // A failed load leaves the previous scene open - Deserialize parses
+         // before it touches the registry - so this is a report, not a crash.

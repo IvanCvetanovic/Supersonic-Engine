@@ -1,0 +1,14 @@
+diff --git a/src/core/SimulationDriver.cpp b/src/core/SimulationDriver.cpp
+index 6b7389e..b59709b 100644
+--- a/src/core/SimulationDriver.cpp
++++ b/src/core/SimulationDriver.cpp
+@@ -169,8 +169,7 @@ void SimulationDriver::Simulate(const FrameInput& in) {
+         // A held tick is counted by the clock, so a replay's tick numbers and a recording's index stay
+         // what they are, and counted again as held: the world's own time, which a script's elapsed is
+         // read from, does not advance for it (SimulationClock::WorldSeconds).
+-        if (tickPlan.held) ++clock.heldTicks;
+-
++    
+         // Sprite flipbooks, on the tick and not on the frame.
+         //
+         // Per frame this would animate at whatever rate the display

@@ -1,0 +1,12 @@
+diff --git a/src/core/SimulationDriver.cpp b/src/core/SimulationDriver.cpp
+index 6b7389e..39410ff 100644
+--- a/src/core/SimulationDriver.cpp
++++ b/src/core/SimulationDriver.cpp
+@@ -71,7 +71,6 @@ void SimulationDriver::Simulate(const FrameInput& in) {
+     // `stepping` is the editor's Step: exactly one tick, whatever the display rate, and not out of the
+     // time the frame owed. It used to feed the frame's delta, so at 144 Hz most presses ran none.
+     m_p.pacer.BeginFrame(timeControl, in.deltaTime, gameTick, in.clampedAway, in.stepping);
+-    clock.droppedSeconds += m_p.pacer.ClampDropped();
+     m_framePaused = m_p.pacer.FramePaused();
+ 
+     // What the whole frame touched, for the editor's contact count.

@@ -1,0 +1,12 @@
+diff --git a/src/core/SimulationDriver.cpp b/src/core/SimulationDriver.cpp
+index 6b7389e..6905aae 100644
+--- a/src/core/SimulationDriver.cpp
++++ b/src/core/SimulationDriver.cpp
+@@ -293,7 +293,6 @@ void SimulationDriver::Simulate(const FrameInput& in) {
+     // it could not consume: both are TickPacer's (core/TickPacer.hpp), which is where the
+     // reasons for them are written down.
+     m_p.pacer.EndFrame();
+-    clock.droppedSeconds += m_p.pacer.Dropped();
+     clock.alpha = m_p.pacer.Alpha();
+ 
+     // A REPLAY THAT NOTHING WILL RESUME. A pause (or a scale of 0) asked for by per-frame code stops every

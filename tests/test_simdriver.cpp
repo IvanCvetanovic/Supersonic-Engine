@@ -1992,6 +1992,44 @@ void testTheDriverEqualsTheFrozenLegacyFrameWhateverTheFrameIsHandedAndWhateverA
     }
 }
 
+void testTheDriverEqualsTheFrozenLegacyFrameWhenAViewHoldsContacts() {
+    // The 30 Hz smoke scene has a trigger overlap on EVERY tick, so the frame's contact list and the debug view's held list hold a contact
+    // whenever a frame ends: what edit mode clears (both, in that order), what a load clears (the held list) and what a frame with no
+    // tick leaves alone are then visible in the owners' state after each frame. MainScene has a contact on one tick only, so its
+    // edit-mode world clears two empty lists.
+    {
+        Plan plan = makePlan("the 30 Hz smoke scene, edit mode for twenty frames with a contact on screen", "tests/smoke/debugdraw_30hz.scene", 1.0f / 60.0f, 120);
+        plan.minTicks = 20;
+        plan.beforeFrame = [](Rig& rig, int frame, legacy::FrameIn&) {
+            const bool editing = frame >= 40 && frame < 60;
+            rig.setEditing(editing);
+            rig.setShouldSimulate(!editing);
+        };
+        expectSameRun(plan);
+    }
+    {
+        Plan plan = makePlan("the 30 Hz smoke scene, a load asked for by tick 15 with a contact on screen", "tests/smoke/debugdraw_30hz.scene", 1.0f / 60.0f, 90);
+        plan.minTicks = 20;
+        plan.layers = []() {
+            std::vector<std::unique_ptr<EngineLayer>> layers;
+            layers.push_back(std::make_unique<Trace::LoadExtra>(15, kMainScene));
+            return layers;
+        };
+        expectSameRun(plan);
+    }
+    {
+        // A tick of 0.11 s is 6.6 solver steps: seven, where truncating the quotient would run six.
+        Plan plan = makePlan("a 9 Hz tick (0.11 s: seven solver steps)", kMainScene, 0.11f, 60);
+        plan.minTicks = 25;
+        plan.layers = []() {
+            std::vector<std::unique_ptr<EngineLayer>> layers;
+            layers.push_back(std::make_unique<Trace::ClockEditExtra>(0, 0.11f));
+            return layers;
+        };
+        expectSameRun(plan);
+    }
+}
+
 void testTheDriverEqualsTheFrozenLegacyFrameOnTheHullAndALoad() {
     {
         Plan plan = makePlan("K21: a ball onto a hull collider loaded inside a tick", kHull, 1.0f / 60.0f, 120);
@@ -2116,7 +2154,7 @@ void testTheDriverEqualsTheFrozenLegacyFrameOnAReplay() {
 void testTheDriverWasComparedInEveryWorld() {
     // Read after the cases above. The count is the number of worlds that were run through the transcription AND the driver; it is a
     // floor, so a world added later raises it, and a case that stops running its worlds fails here by name.
-    CHECK_MSG(g_worldsCompared >= 51, "worlds compared with the frozen transcription: " + std::to_string(g_worldsCompared) + " (at least 51 are expected)");
+    CHECK_MSG(g_worldsCompared >= 54, "worlds compared with the frozen transcription: " + std::to_string(g_worldsCompared) + " (at least 54 are expected)");
 }
 
 // ---- what only a driver can show ----------------------------------------------------------------------------------------------
@@ -2129,6 +2167,7 @@ struct PassingWorld {
     entt::entity ball{entt::null};
     entt::entity volume{entt::null};
     entt::entity victim{entt::null};
+    entt::entity sprite{entt::null};   // a flipbook on the tick's clock: where a layer reads it says whether the sprites ran first
 };
 
 PassingWorld buildPassingWorld(entt::registry& registry, float startX, float speed) {
@@ -2150,7 +2189,15 @@ PassingWorld buildPassingWorld(entt::registry& registry, float startX, float spe
     world.victim = registry.create();
     registry.emplace<TagComponent>(world.victim, "victim");
     registry.emplace<TransformComponent>(world.victim).position = glm::vec3(0.0f, 50.0f, 0.0f);
-    for (const entt::entity entity : {world.ball, world.volume, world.victim}) EntityIds::Assign(registry, entity);
+    world.sprite = registry.create();
+    registry.emplace<TagComponent>(world.sprite, "sprite");
+    registry.emplace<TransformComponent>(world.sprite).position = glm::vec3(0.0f, -50.0f, 0.0f);
+    {
+        auto& animation = registry.emplace<SpriteAnimationComponent>(world.sprite);
+        animation.columns = 4;
+        animation.framesPerSecond = 20.0f;
+    }
+    for (const entt::entity entity : {world.ball, world.volume, world.victim, world.sprite}) EntityIds::Assign(registry, entity);
     TransformSystem::UpdateWorldTransforms(registry);
     return world;
 }
@@ -2174,6 +2221,8 @@ size_t trackedEvents(entt::registry& registry, entt::entity entity) {
 struct LayerRow {
     uint64_t tick{0};
     float x{0.0f};
+    uint32_t spriteFrame{0};
+    uint32_t spriteElapsedBits{0};
     size_t tracked{0};
     size_t delivered{0};
     bool sawDestroyed{false};
@@ -2210,11 +2259,14 @@ struct OrderProbe final : EngineLayer {
     std::vector<bool> updateInTick;
     std::vector<bool> updateDialInTick;
     entt::entity ball{entt::null};
+    entt::entity sprite{entt::null};
     const char* Name() const override { return "OrderProbe"; }
     void OnFixedUpdate(entt::registry& registry, float) override {
         LayerRow row;
         row.tick = clockTick(registry);
         row.x = registry.get<TransformComponent>(ball).position.x;
+        row.spriteFrame = registry.get<SpriteAnimationComponent>(sprite).frame;
+        row.spriteElapsedBits = Trace::FloatBits(registry.get<SpriteAnimationComponent>(sprite).elapsed);
         row.tracked = trackedEvents(registry, ball);
         const auto& current = EventQueue::Current(registry);
         row.delivered = current.size();
@@ -2264,15 +2316,21 @@ void testATickRunsItsStepsInTheAppsOrder() {
     auto probeOwner = std::make_unique<OrderProbe>();
     OrderProbe* probe = probeOwner.get();
     probe->ball = world.ball;
+    probe->sprite = world.sprite;
     w.layers.Push(std::move(probeOwner), w.registry);
 
-    // The reference: the same ball and trigger, stepped by the solver alone, one step per tick.
+    // The reference: the same ball and trigger, stepped by the solver alone, one step per tick, and the same flipbook, stepped by the
+    // sprite system alone.
     entt::registry reference;
     const PassingWorld referenceWorld = buildPassingWorld(reference, -3.0f, 3.0f);
     std::vector<float> referenceX;
+    std::vector<std::pair<uint32_t, uint32_t>> referenceSprite;
     for (int step = 0; step < 40; ++step) {
         PhysicsSystem::Update(reference, 1.0f / 60.0f);
+        SpriteAnimationSystem::Update(reference, 1.0f / 60.0f);
         referenceX.push_back(reference.get<TransformComponent>(referenceWorld.ball).position.x);
+        const auto& animation = reference.get<SpriteAnimationComponent>(referenceWorld.sprite);
+        referenceSprite.emplace_back(animation.frame, Trace::FloatBits(animation.elapsed));
     }
 
     legacy::FrameIn in;
@@ -2293,14 +2351,18 @@ void testATickRunsItsStepsInTheAppsOrder() {
 
     bool ticksCounted = true;
     bool physicsFirst = true;
+    bool spritesFirst = true;
     bool scriptSawTheLayersWorld = true;
     for (size_t k = 0; k < 40; ++k) {
         ticksCounted = ticksCounted && probe->rows[k].tick == k + 1;
         physicsFirst = physicsFirst && probe->rows[k].x == referenceX[k];
+        spritesFirst = spritesFirst && probe->rows[k].spriteFrame == referenceSprite[k].first &&
+                       probe->rows[k].spriteElapsedBits == referenceSprite[k].second;
         scriptSawTheLayersWorld = scriptSawTheLayersWorld && g_scriptRows[k].x == probe->rows[k].x;
     }
     CHECK_MSG(ticksCounted, "the clock has already counted the tick when the layer runs: tick k reads k");
     CHECK_MSG(physicsFirst, "physics runs BEFORE the layer: the layer sees the ball where k solver steps put it, bit for bit");
+    CHECK_MSG(spritesFirst, "the sprite flipbooks run BEFORE the layer too (a game that reads a sprite's frame in its own FixedUpdate reads this tick's): the layer sees the frame and the carried time k updates give, bit for bit (M1)");
     CHECK_MSG(scriptSawTheLayersWorld, "and the script, later in the same tick, reads the same position");
 
     // The tracker: the layer reads what the PREVIOUS tick's fold left, the script what THIS tick's did.
@@ -2674,8 +2736,14 @@ void testTheTickLengthIsReadOncePerFrame() {
     in.deltaTime = 0.04f;
     driverFrame(w, in);
     CHECK_MSG(probe->seen.size() >= 2, "the first frame runs two ticks (the premise)");
-    driverFrame(w, in);
-    if (probe->seen.size() < 3) return;
+    // The new tick is longer than a frame's delta, so the frames after the edit run no tick until enough time has been owed: go on
+    // until there is a tick at the new length, and FAIL if there never is (a silent return here once hid every check below it).
+    for (int frame = 0; frame < 6 && probe->seen.size() < 3; ++frame) driverFrame(w, in);
+    CHECK_MSG(probe->seen.size() >= 3, "a later frame runs a tick at the new length (" + std::to_string(probe->seen.size()) + " ticks in all)");
+    if (probe->seen.size() < 3) {
+        restInput();
+        return;
+    }
     const uint32_t oldBits = Trace::FloatBits(1.0f / 60.0f);
     const uint32_t newBits = Trace::FloatBits(0.05f);
     CHECK_MSG(probe->seen[0].second == oldBits && probe->seen[1].second == oldBits,
@@ -3175,6 +3243,15 @@ void testRunHandsThePhasesWhatTheyAreMeantToGet() {
     has(run, "InterpolationSystem::Apply(m_registry, m_pacer.Alpha());",
         "the frame is drawn between the last two ticks by the alpha the pacer ended the frame with (the float the block used to store in clock.alpha)");
 
+    // THE USE SITES OF THE DRIVER'S VIEWS, spelled as the moved members were used: the editor's contact count is the frame's list, the
+    // debug view draws the held list (the last tick's), the edit-mode clear clears both views and the tracker, and a successful scene
+    // load clears the held list. No corpus line, pin or picture sees any of them (the editor is run by nobody here; the held list
+    // is cleared by a load that happens with nothing held), so the spelling is what holds them until C4 lifts the load into the driver.
+    has(all, "m_editorLayer->SetContacts(m_driver.FrameContacts());", "the editor's contact count is the FRAME's list (X47: handed nothing)");
+    has(all, "DebugDraw::Emit(m_registry, m_worldShapes, *debugView, &m_driver.DebugContacts().Held())", "the debug view draws the last tick's list (X48: the frame's)");
+    has(all, "m_contactTracker.Clear(); m_driver.ClearContactViews(); }", "the edit-mode clear: the tracker, then the two views");
+    has(all, "m_contactTracker.Clear(); m_driver.ClearDebugContacts(); } else {", "a successful scene load clears the tracker and the held list (X46)");
+
     // What the block moved out of Run: none of its statements, none of the members it wrote, are in Run's text any more.
     for (const char* moved : {"m_pacer.BeginFrame(", "m_pacer.NextTick(", "m_pacer.BeginTick(", "m_pacer.EndTick(", "m_pacer.EndFrame(", "m_frameContacts", "m_debugContacts", "m_stepContacts",
                               "m_contacts.", "m_recordingSession.Step(", "m_recordingSession.NoteStalled(", "TickPacer::ReplayIsStalled(", "EventQueue::BeginTick(", "PhysicsSystem::Update(",
@@ -3357,6 +3434,7 @@ static void runTests() {
     testTheDriverEqualsTheFrozenLegacyFrameOnTheParentedAndInterpolatedWorlds();
     testTheDriverEqualsTheFrozenLegacyFrameWhateverTheDialAsks();
     testTheDriverEqualsTheFrozenLegacyFrameWhateverTheFrameIsHandedAndWhateverALayerWrites();
+    testTheDriverEqualsTheFrozenLegacyFrameWhenAViewHoldsContacts();
     testTheDriverEqualsTheFrozenLegacyFrameOnTheHullAndALoad();
     testTheDriverEqualsTheFrozenLegacyFrameOnAReplay();
     testTheDriverWasComparedInEveryWorld();

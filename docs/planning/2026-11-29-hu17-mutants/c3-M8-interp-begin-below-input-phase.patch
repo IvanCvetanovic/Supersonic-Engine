@@ -1,0 +1,22 @@
+diff --git a/src/core/SimulationDriver.cpp b/src/core/SimulationDriver.cpp
+index 6b7389e..827fdb8 100644
+--- a/src/core/SimulationDriver.cpp
++++ b/src/core/SimulationDriver.cpp
+@@ -101,8 +101,6 @@ void SimulationDriver::Simulate(const FrameInput& in) {
+ 
+         // Inside the loop, before anything moves. See the note on
+         // BeginTick for why once per frame would look like it worked.
+-        InterpolationSystem::BeginTick(m_p.registry);
+-
+         // Hand this tick the input edges nothing has consumed yet. A
+         // frame that runs no tick would otherwise lose the press, and a
+         // frame that runs three would report it to all three.
+@@ -124,6 +122,8 @@ void SimulationDriver::Simulate(const FrameInput& in) {
+         // reproduction of something it stopped following.
+         if (!m_p.recording.Step(m_p.registry, clock.tick)) break;
+ 
++        InterpolationSystem::BeginTick(m_p.registry);
++
+         // THE DIAL'S TICK BEGINS here, and not earlier: after RecordingSession::Step has accepted the tick, so a
+         // replay that has run out of recorded ticks leaves nothing behind it. It marks the tick as
+         // running (TimeControl::inTick: a hold is accepted only now, a pause is refused now) and

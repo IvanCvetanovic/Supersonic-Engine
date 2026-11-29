@@ -1,0 +1,12 @@
+diff --git a/src/core/SupersonicApp.cpp b/src/core/SupersonicApp.cpp
+index db020ff..69b4df3 100644
+--- a/src/core/SupersonicApp.cpp
++++ b/src/core/SupersonicApp.cpp
+@@ -1890,7 +1890,6 @@ void SupersonicApp::Run() {
+         // Whether the game's dial was paused when this frame's ticks were paced (the driver's, set by Simulate): read again
+         // after the layers, which may have resumed it, by the discard of clicks below. Cleared HERE, where it used to be
+         // declared, so a frame whose simulate block does not run reads not paused.
+-        m_driver.ClearFramePaused();
+ 
+         if (m_playMode.ShouldSimulate() || stepping) {
+         if (!TimeTravelDebugger::IsRewinding()) {
