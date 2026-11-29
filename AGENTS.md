@@ -788,7 +788,9 @@ What is stored per run is `trace`, `recording.replay`, `exit`, and `stdout` and 
 cache's own state lines (`cache/pipeline_cache.bin` is git-ignored: a tree without one says "Starting empty" where the base said
 "Reusing") and CR at the end of a line removed, the run's folder written `@DIR@` and the checkout's own path `@ROOT@` (the engine
 says where its assets resolve from), so a base compares from any checkout and any cache state; a run whose stored text still names
-either fails by name. The stdout and stderr still name the machine (the device, the worker count, the audio device): **for another
+either fails by name. `compare` does not read one number of the stored stdout and stderr, the gamepad scan's milliseconds in
+`[Input] Gamepad scan done in N ms; no gamepad.` (a clock reading that is 0 on one run and 1 on the next; both sides are read with it as
+`@MS@`, and every other byte of the line and of the files is compared; control 12 of `selftest`). The stdout and stderr still name the machine (the device, the worker count, the audio device): **for another
 machine compare `--files trace,recording.replay,exit`**. `compare` refuses a base with no `MANIFEST`, a line it was not asked for
 (`--only K11` is not a line: K11a to K11d are), a comparison of no line, and an `--out` that holds a kept set, the base or anything
 that is not a set; `record` replaces a kept set only with `--replace`, and only after the new one is made. The base is kept outside
