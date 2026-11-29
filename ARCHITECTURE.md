@@ -2477,7 +2477,7 @@ inspector checkbox:
   (`src/core/ContactTracker.hpp`): both entities of a pair get an Enter, Stay or
   Exit event naming the other, with the normal pointing away from the reader and
   whether a trigger was involved. A layer finds it in `registry.ctx()` as a
-  `ContactTracker*`, which `SupersonicApp` inserts; a script reaches it through
+  `ContactTracker*`, which `SupersonicApp` inserts (through `SimulationDriver::PublishContext`, and again every frame); a script reaches it through
   the ABI's `contactCount` and `contactAt`. This bullet used to say there was no
   dispatch at all, which stopped being true when the tracker landed - the limit
   above is the one that still bites.
@@ -2976,7 +2976,7 @@ and stayed there for the rest of its life — no menu to level, no level to leve
 no restart on death — against a class whose entire job is to perform exactly
 that transition.
 
-It is owned by `SupersonicApp` now and published into the registry context as
+It is owned by `SupersonicApp` now and published into the registry context (by `SimulationDriver::PublishContext`, once, at the start) as
 `SceneManager*`, the same way `ContactTracker*` and `AudioEngine*` are, which is
 how anything holding the registry reaches a service it cannot otherwise see. A
 pointer rather than a value, because a scene load CLEARS the registry it would

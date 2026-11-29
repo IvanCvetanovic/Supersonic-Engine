@@ -1,0 +1,28 @@
+diff --git a/src/core/SimulationDriver.cpp b/src/core/SimulationDriver.cpp
+index 4bf9f98..758ea79 100644
+--- a/src/core/SimulationDriver.cpp
++++ b/src/core/SimulationDriver.cpp
+@@ -463,11 +463,6 @@ void SimulationDriver::CloseFrameInput(bool shouldSimulateNow) {
+ // republishes the tracker ALONE (CloseFrameInput), as it always did, because a load clears the registry and a stale context entry is worse than a
+ // missing one, and it has never published the scene manager. A host with no window calls this once and nothing else.
+ void SimulationDriver::PublishContext() {
+-    // Published through the registry context, the way AudioSystem publishes its
+-    // engine, so ScriptEngine can reach it without a wider signature and a game
+-    // linking the library can reach it at all.
+-    m_p.registry.ctx().insert_or_assign<ContactTracker*>(&m_p.contactTracker);
+-
+     // The same way, and for the same reason. A game switching level has to be
+     // able to say so from wherever its code lives - an EngineLayer, or a script
+     // through the plugin ABI - and neither of those has ever been able to see
+@@ -475,6 +470,11 @@ void SimulationDriver::PublishContext() {
+     // the registry is exactly what a scene load does, and the object doing it
+     // should not live inside the thing being cleared.
+     m_p.registry.ctx().insert_or_assign<SceneManager*>(&m_p.sceneManager);
++
++    // Published through the registry context, the way AudioSystem publishes its
++    // engine, so ScriptEngine can reach it without a wider signature and a game
++    // linking the library can reach it at all.
++    m_p.registry.ctx().insert_or_assign<ContactTracker*>(&m_p.contactTracker);
+ }
+ 
+ // THE HEADLESS COMPOSITE (HU17, C4): the frame minus presentation, written once, for a caller with no window. See the header for what it

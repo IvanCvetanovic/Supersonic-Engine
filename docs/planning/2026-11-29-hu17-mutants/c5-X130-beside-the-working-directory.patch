@@ -1,0 +1,13 @@
+diff --git a/src/core/ScriptPluginPath.cpp b/src/core/ScriptPluginPath.cpp
+index c339f79..c06d694 100644
+--- a/src/core/ScriptPluginPath.cpp
++++ b/src/core/ScriptPluginPath.cpp
+@@ -26,7 +26,7 @@ std::string ScriptPluginPath() {
+     // at all, with a message that blamed the plugin rather than the lookup.
+     const std::filesystem::path exePath = ExecutablePath();
+     if (!exePath.empty()) {
+-        const std::filesystem::path beside = exePath.parent_path() / name;
++        const std::filesystem::path beside = std::filesystem::path(".") / name;
+         if (std::filesystem::exists(beside, ec)) return beside.string();
+     }
+ 

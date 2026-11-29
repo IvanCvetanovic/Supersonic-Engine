@@ -1,0 +1,13 @@
+diff --git a/src/core/StartupWorld.cpp b/src/core/StartupWorld.cpp
+index b37bd98..b278659 100644
+--- a/src/core/StartupWorld.cpp
++++ b/src/core/StartupWorld.cpp
+@@ -29,7 +29,7 @@ StartupWorldResult LoadStartupWorld(entt::registry& registry, SceneManager& scen
+         const bool hasScene = !startupScene.empty();
+         SerializationResult loaded{true, "No startup scene; the game builds its own world."};
+         if (hasScene) loaded = SceneSerializer::Deserialize(registry, startupScene);
+-        SUPERSONIC_LOG_INFO("SupersonicApp") << loaded.message << std::endl;
++        SUPERSONIC_LOG_INFO("StartupWorld") << loaded.message << std::endl;
+         if (!loaded.ok) {
+             SUPERSONIC_LOG_ERROR("SupersonicApp") << "Falling back to the built-in scene." << std::endl;
+         } else if (hasScene) {

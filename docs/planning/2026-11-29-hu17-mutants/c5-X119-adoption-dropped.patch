@@ -1,0 +1,13 @@
+diff --git a/src/core/StartupWorld.cpp b/src/core/StartupWorld.cpp
+index b37bd98..d130820 100644
+--- a/src/core/StartupWorld.cpp
++++ b/src/core/StartupWorld.cpp
+@@ -35,7 +35,7 @@ StartupWorldResult LoadStartupWorld(entt::registry& registry, SceneManager& scen
+         } else if (hasScene) {
+             // So the manager names the scene that is actually open. Otherwise
+             // Save would write it over the default scene's file.
+-            sceneManager.AdoptLoaded(startupScene);
++            (void)sceneManager;
+         }
+ 
+         // Straight into Play: a game has no edit mode to be in, and without

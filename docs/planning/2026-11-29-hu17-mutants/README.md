@@ -11,6 +11,7 @@ moves the frame delta; `git log --oneline --grep 'HU17 C2: FrameTiming'`).
 `git log --oneline --grep 'HU17 C3: SimulationDriver::Simulate'`). They edit `src/` only, so they apply unchanged to the commit after it as well,
 and the results of the table of the thirty-six below are those of `tests/test_simdriver.cpp` as that second commit leaves it (625 checks, 0 failures
 unmutated); the section after it ("C3's review and its fix pass", `c3-X53` to `c3-X75`) is run against the fix pass's file (685 checks).
+`c5-` patches apply to the commit "HU17 C5: the constructor's startup is shared code" (the one that moves the startup; `git log --oneline --grep 'HU17 C5: the constructor'`; see the section on C5 below).
 
 Replay one in a scratch worktree, never in the working tree:
 
@@ -391,3 +392,87 @@ What the table shows:
 `c4-lift-diff.py` is the one-off diff of the six lifted phases that the stage's commit message cited from a copy outside the repository (`/home/user/hu17-base/tools/lift-diff.py`), kept here so
 that the owner can run it from git: `python3 -I docs/planning/2026-11-29-hu17-mutants/c4-lift-diff.py db2a424 src/core/SimulationDriver.cpp` prints "4 line(s) removed, 4 line(s) added"
 (the two conditions handed in as arguments and the hook's two lines), as at the stage's commit, and the fix pass re-ran it from git (`lift-diff-from-git.txt`).
+
+## C5: the shared startup (`c5-` patches, `c5-lift-diff.py`)
+
+The `c5-` patches apply to the commit "HU17 C5: the constructor's startup is shared code" (`git log --oneline --grep 'HU17 C5: the constructor'`). They edit `src/` only,
+so they apply unchanged to the commit after it as well. They were run on a scratch worktree of it (`/tmp/hu17-mut-c5`, an unmodified checkout beside it,
+`/tmp/hu17-mut-c5-clean`, both removed), each patch one edit at a time on the unmodified tree, through:
+
+- `test_simdriver` three ways: with the mutated text in the working directory (the source-text cases read it, so every wiring mutant fails one); from an unmodified
+  checkout (BEHAVIOUR ONLY: the same binary, so only a world or a driver-only case can fail); and a copy of the mutant's test binary in a folder with NO plugin beside it, run from
+  the unmodified checkout, which is the one place the working-directory legs of `ScriptPluginPath` can be reached (the build copies `GameScripts` beside the tests, where the
+  unit case can then only hold the beside leg); and `test_debugdraw`;
+- the whole corpus against the unmodified app's traces (`tools/verify-sim-corpus.sh compare --once`, every file of every line, the host rebuilt from the mutated tree);
+- for the ten patches that edit the constructor, the editor-mode MainScene pin through the mutated `SupersonicEngine`
+  (`tools/verify-replay.sh --exe <it> --expect-checkpoints 0:4b4f6070b2b09b25,60:d6a63d7ced40b341,120:a2a03d74d31e2069,180:146038be260a03e0`).
+
+`R` is a mutant in the constructor's wiring and `D` one inside a moved function. Replay one as the commands at the top of this file say (add `--target sim_trace_host
+SupersonicEngine GameScripts` for the corpus and the pin).
+
+| Patch | The bug | Card id | R/D | `test_simdriver` failing checks: source read from the mutated tree / from an unmodified checkout (behaviour only) / no plugin beside the binary | `test_debugdraw` | corpus | editor-mode pin |
+|---|---|---|---|---|---|---|---|
+| `c5-M31-attach-after-the-load.patch` | `EntityIds::Attach` after the startup load in the constructor | M31 | R | 1 / 0 / 0 | 0 | moved 20: K1 K2 K3 K8 K9 K10 K11a K11b K12 K14 K15 K16a K18a K18b K19a K19b K19c K20 K21 K22 | caught (not the pinned checkpoints) |
+| `c5-X103-publish-after-the-load.patch` | `PublishContext` is called after the startup load, not before | this stage's own | R | 1 / 0 / 0 | 0 | none moved | reproduces the pin |
+| `c5-X104-load-before-the-demo-scene.patch` | the editor's demo scene (`initECS`) is built after the startup load, not before it | this stage's own | R | 1 / 0 / 0 | 0 | none moved | caught (not the pinned checkpoints) |
+| `c5-X105-session-before-the-load.patch` | the recording session is set up before the startup load, not after it | this stage's own | R | 1 / 0 / 0 | 0 | moved 19: K1 K4 K6 K7 K9 K10 K11a K11b K11c K11d K12 K15 K16a K16b K18a K18b K19c K20 K21 | reproduces the pin |
+| `c5-X106-plugin-watched-with-no-path.patch` | the plugin is watched with an empty path instead of `ScriptPluginPath()` | this stage's own | R | 2 / 0 / 0 | 0 | moved 29: K1 K2 K3 K4 K5 K6 K7 K8 K9 K10 K11a K11b K11c K11d K12 K13 K14 K15 K16a K16b K17 K18a K18b K19a K19b K19c K20 K21 K22 | reproduces the pin |
+| `c5-X107-publish-context-not-called.patch` | the constructor never calls `PublishContext` | this stage's own | R | 2 / 0 / 0 | 0 | moved 27: K1 K2 K3 K4 K5 K6 K7 K9 K10 K11a K11b K11c K11d K12 K13 K14 K15 K16a K16b K17 K18a K18b K19a K19b K20 K21 K22 | reproduces the pin |
+| `c5-X108-load-startup-world-not-called.patch` | the constructor never calls `LoadStartupWorld` | this stage's own | R | 3 / 0 / 0 | 0 | moved 29: K1 K2 K3 K4 K5 K6 K7 K8 K9 K10 K11a K11b K11c K11d K12 K13 K14 K15 K16a K16b K17 K18a K18b K19a K19b K19c K20 K21 K22 | caught (not the pinned checkpoints) |
+| `c5-X109-load-called-with-the-options-scene.patch` | the constructor hands the load `--scene`'s path and not `startupScene` (the manifest's scene is ignored) | this stage's own | R | 1 / 0 / 0 | 0 | none moved | reproduces the pin |
+| `c5-X110-the-gate-ignores-the-scene-flag.patch` | the gate is `m_manifest.isGame` alone: a `--scene` in the editor no longer loads | this stage's own | R | 1 / 0 / 0 | 0 | none moved | caught (not the pinned checkpoints) |
+| `c5-X111-the-answer-is-acted-on.patch` | the constructor reads the answer: a load that failed throws | this stage's own | R | 1 / 0 / 0 | 0 | none moved | reproduces the pin |
+| `c5-X112-pointers-swapped-in-publish-context.patch` | `PublishContext` publishes the scene manager first and the tracker second | this stage's own | D | 1 / 0 / 0 | 0 | none moved |  |
+| `c5-X113-publish-context-tracker-only.patch` | `PublishContext` publishes the tracker and not the scene manager | this stage's own | D | 31 / 30 / 30 | 0 | moved 2: K13 K22 |  |
+| `c5-X114-publish-context-scene-manager-only.patch` | `PublishContext` publishes the scene manager and not the tracker | this stage's own | D | 109 / 108 / 108 | 0 | moved 27: K1 K2 K3 K4 K5 K6 K7 K9 K10 K11a K11b K11c K11d K12 K13 K14 K15 K16a K16b K17 K18a K18b K19a K19b K20 K21 K22 |  |
+| `c5-X115-close-frame-input-publishes-both.patch` | `CloseFrameInput` calls `PublishContext`: both pointers, every frame | this stage's own | D | 3 / 2 / 2 | 0 | none moved |  |
+| `c5-X116-publish-context-attaches-the-ids.patch` | `PublishContext` also puts the registry in use (`EntityIds::Attach`) | this stage's own | D | 2 / 1 / 1 | 0 | none moved |  |
+| `c5-X117-play-before-the-manager-adopts.patch` | `PlayMode::Play` before the manager adopts the scene | this stage's own | D | 1 / 0 / 0 | 0 | none moved |  |
+| `c5-X118-play-skipped.patch` | Play is never called (`started` is a success that did nothing) | this stage's own | D | 11 / 9 / 9 | 0 | moved 29: K1 K2 K3 K4 K5 K6 K7 K8 K9 K10 K11a K11b K11c K11d K12 K13 K14 K15 K16a K16b K17 K18a K18b K19a K19b K19c K20 K21 K22 |  |
+| `c5-X119-adoption-dropped.patch` | the manager never adopts the loaded scene | this stage's own | D | 4 / 2 / 2 | 0 | none moved |  |
+| `c5-X120-a-failed-load-is-adopted.patch` | the manager adopts the scene of a load that failed too | this stage's own | D | 2 / 1 / 1 | 0 | none moved |  |
+| `c5-X121-fallback-not-announced.patch` | a failed load is not announced (`Falling back to the built-in scene.`) | this stage's own | D | 2 / 1 / 1 | 0 | none moved |  |
+| `c5-X122-load-message-under-another-category.patch` | the load's message is logged under another category | this stage's own | D | 5 / 4 / 4 | 0 | moved 29: K1 K2 K3 K4 K5 K6 K7 K8 K9 K10 K11a K11b K11c K11d K12 K13 K14 K15 K16a K16b K17 K18a K18b K19a K19b K19c K20 K21 K22 |  |
+| `c5-X123-attached-by-the-startup.patch` | `LoadStartupWorld` attaches the registry's ids itself, a 'helpful' repair of the order | this stage's own | D | 1 / 1 / 1 | 0 | none moved |  |
+| `c5-X124-never-attempted.patch` | `attempted` is never set | this stage's own | D | 116 / 116 / 116 | 0 | none moved |  |
+| `c5-X125-started-is-the-load.patch` | `started` reports the load's answer, not Play's | this stage's own | D | 5 / 5 / 5 | 0 | none moved |  |
+| `c5-X126-no-scene-is-a-failure.patch` | a game with no startup scene reports a failed load | this stage's own | D | 3 / 2 / 2 | 0 | none moved |  |
+| `c5-X127-debug-tree-before-release.patch` | `ScriptPluginPath` searches `build/Debug/` before `build/Release/` | this stage's own | D | 1 / 0 / 1 | 0 | none moved |  |
+| `c5-X128-nothing-beside-the-executable.patch` | `ScriptPluginPath` has no beside-the-executable leg | this stage's own | D | 2 / 1 / 1 | 0 | moved 29: K1 K2 K3 K4 K5 K6 K7 K8 K9 K10 K11a K11b K11c K11d K12 K13 K14 K15 K16a K16b K17 K18a K18b K19a K19b K19c K20 K21 K22 |  |
+| `c5-X129-no-plugin-is-an-empty-path.patch` | `ScriptPluginPath` returns an empty path where it returned the bare name | this stage's own | D | 1 / 0 / 1 | 0 | none moved |  |
+| `c5-X130-beside-the-working-directory.patch` | `ScriptPluginPath` looks beside the working directory and not beside the executable | this stage's own | D | 2 / 1 / 1 | 0 | moved 29: K1 K2 K3 K4 K5 K6 K7 K8 K9 K10 K11a K11b K11c K11d K12 K13 K14 K15 K16a K16b K17 K18a K18b K19a K19b K19c K20 K21 K22 |  |
+
+What the run found (raw rows: `/home/user/hu17-base/evidence-c5/mutants-summary.txt`):
+
+- **The card's M31 (`EntityIds::Attach` after the startup load) is caught where the card said**: by checkpoint 0 of the editor-mode pin and by 20 lines of the corpus, and by the
+  constructor-order source-text case; it is NOT caught by anything the driver's unit cases run (they cannot construct the constructor), and the same case's control leg shows why it
+  matters (a registry whose ids are attached after the load hashes differently from checkpoint 0 of the pin the unmodified app recorded). `X104` (the editor's demo scene built
+  after the load) is caught by the pin and by the text and by NO corpus line (a packaged game never builds it); `X110` (a `--scene` ignored in the editor) likewise.
+- **Held by spelling alone, and equivalent in behaviour** (no gate that runs anything can tell them from the original, and said so): `X103` (the two pointers are published
+  after the load instead of before it: nothing reads either while a scene loads, so no trace, hash or case moves), `X112` (the two independent `insert_or_assign` calls in the other
+  order) and `X117` (Play before the manager adopts the scene: `AdoptLoaded` logs nothing and Play reads nothing the manager holds). Each is failed by the order case, which reads the
+  constructor, `PublishContext` and `LoadStartupWorld` statement by statement.
+- **Held by spelling alone and NOT equivalent: a finding.** `X109` (the load is handed `--scene`'s path, so a game whose scene comes from `game.manifest` and which is run with
+  no `--scene` starts in an empty world) and `X111` (the constructor acts on the answer: a scene that did not load throws, where the app logs "Falling back to the built-in scene."
+  and goes on to Play) change what the engine does and no standing gate runs either, because every launch of every script, the corpus and the fixtures passes `--scene` and a scene
+  that exists. They are distinguishable by hand (`manual-X109-X111.txt`): a packaged game with `"StartupScene": "assets/scenes/MainScene.scene"` in its `game.manifest` and no
+  `--scene` prints `[SupersonicApp] Loaded 18 entities from assets/scenes/MainScene.scene.` on the clean build and nothing of the kind on `X109`'s; `--scene` naming a file that is not
+  there exits 0 on the clean build (with the fall back announced and Play entered) and 1 on `X111`'s. A standing gate for both needs two more corpus lines (a manifest-only scene and a
+  missing one), recorded from the OLD tree, which is not this stage's to add (the corpus and its base are frozen): the handoff lists the two commands.
+- **Caught by behaviour in `test_simdriver` alone** (unmodified checkout, from 1 check up): `X113` and `X114` (the two pointers, one at a time: 30 and 108 checks, and the corpus moves 2
+  and 27 lines because scripts read them), `X115` and `X116` (the frame's close publishing both, the driver attaching the ids: 2 and 1), `X118` to `X126` (the moved function's own
+  statements: Play skipped 9, the adoption dropped 2, a failed load adopted 1, the fall back not announced 1, the message under another category 4, the startup attaching the ids itself
+  1 (the control leg: with Attach inside, "attached after the load" is no longer another world), `attempted` never set 116, `started` reading the load 5, a game with no scene reporting a
+  failure 2). The corpus moves for `X118` (29 lines) and `X122` (29: the category is in the stdout the compare reads) and for no other of the group, so these rows are what hold the
+  moved function's answers, its log lines and the manager's adoption, which no corpus line reads.
+- **`ScriptPluginPath`** (`X127` to `X130`): the beside-the-executable leg is held by the unit case in every tree and by the corpus (its host finds `GameScripts` only that way: `X128` and
+  `X130` move all 29 lines); the working-directory legs (`X127` Debug before Release, `X129` an empty path for none) are held by the unit case ONLY where no plugin is beside the test binary
+  (the third column: 1 and 1; in the full tree, with the copy the build makes, the second column: 0 and 0) and by the source-text case in every tree.
+- **Rewritten**: `X118` and `X119` did not build under `-Werror` the first time (the parameter or local they stopped reading is an unused-variable error), and were rewritten with a `(void)` of
+  the parameter; the patches here are the rewritten ones.
+
+THE SWEEP (`c4-sweep.py`, run with `--targets` on the three functions this stage made, 25 single-line statements: `python3 c4-sweep.py <scratch worktree> <unmodified checkout> <out>
+--targets "src/core/SimulationDriver.cpp:void SimulationDriver::PublishContext(,src/core/StartupWorld.cpp:StartupWorldResult LoadStartupWorld(,src/core/ScriptPluginPath.cpp:std::string
+ScriptPluginPath("`, with no plugin beside the scratch tree's test binary so that the working-directory legs are reachable): 25 single-line statements in the three functions (`/home/user/hu17-base/evidence-c5/c5-sweep.txt`, about 12 minutes on four CPUs): 12 do not build without the statement (an unused parameter or an undeclared name under `-Werror`; the two that matter, the `Play` call and the adoption, are `X118` and `X119` above, rewritten to build), and of the 13 that do, **10 fail the suite on behaviour alone**, from an unmodified checkout (9 by assertion, from 1 check (the working-directory leg of `ScriptPluginPath`) to 119 (`result.loaded = loaded;`); one by a CRASH: without the load itself the 62 worlds start empty and an old case, C4's probe of a child under an interpolated parent, takes a `TransformComponent` of an entity that is not there and segfaults after 373 failures, which is a failure and no verdict, and the probe's unguarded `get` is C4's to harden, not this move's), 2 are the platform names of the plugin that Linux does not compile (`GameScripts.dll` and `GameScripts.dylib`: nothing to delete here; the source-text case now reads all three names, so that a mutated one fails it on this platform), and 1 is the log line of a `Play` that failed (`SUPERSONIC_LOG_ERROR(...) << started.message`), which is unreachable and so an EQUIVALENT mutant: `PlayMode::Play` fails only when `SceneSerializer::SerializeSnapshot` returns an empty string, which `writeScene` never does; it is held by the text only, and kept as the old text had it. The sweep deletes single-line statements; the multi-line edits are the patches above.
+
+THE FLOORS, shown (`floor-controls.txt`): the startup case taken out of the driver-only list fails the floor by name (578 checks of at least 614), the constructor-order case taken out of the source-text list likewise (155 of at least 177), and one more than each count fails both (the floors are exact).

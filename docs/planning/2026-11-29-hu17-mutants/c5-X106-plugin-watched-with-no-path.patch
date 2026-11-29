@@ -1,0 +1,13 @@
+diff --git a/src/core/SupersonicApp.cpp b/src/core/SupersonicApp.cpp
+index 53dcc69..1a4db25 100644
+--- a/src/core/SupersonicApp.cpp
++++ b/src/core/SupersonicApp.cpp
+@@ -163,7 +163,7 @@ SupersonicApp::SupersonicApp(const LaunchOptions& options, const GameManifest* m
+     // Scripts: built-ins first, then whatever the plugin adds on top.
+     ScriptEngine::RegisterBuiltInScripts();
+     m_hotReload = std::make_unique<HotReloadEngine>();
+-    m_hotReload->WatchPlugin(ScriptPluginPath());
++    m_hotReload->WatchPlugin(std::string());
+ 
+     // THREE SOURCES, ONE ANSWER, and the order is the point: the flag is for
+     // one run, the manifest is what the game ships as, and the default is what

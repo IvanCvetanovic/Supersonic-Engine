@@ -1,0 +1,12 @@
+diff --git a/src/core/ScriptPluginPath.cpp b/src/core/ScriptPluginPath.cpp
+index c339f79..a090c2d 100644
+--- a/src/core/ScriptPluginPath.cpp
++++ b/src/core/ScriptPluginPath.cpp
+@@ -27,7 +27,6 @@ std::string ScriptPluginPath() {
+     const std::filesystem::path exePath = ExecutablePath();
+     if (!exePath.empty()) {
+         const std::filesystem::path beside = exePath.parent_path() / name;
+-        if (std::filesystem::exists(beside, ec)) return beside.string();
+     }
+ 
+     // Then the usual build trees, relative to the working directory.

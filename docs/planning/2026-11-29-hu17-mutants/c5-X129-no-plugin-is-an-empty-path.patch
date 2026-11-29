@@ -1,0 +1,13 @@
+diff --git a/src/core/ScriptPluginPath.cpp b/src/core/ScriptPluginPath.cpp
+index c339f79..26aeabf 100644
+--- a/src/core/ScriptPluginPath.cpp
++++ b/src/core/ScriptPluginPath.cpp
+@@ -35,7 +35,7 @@ std::string ScriptPluginPath() {
+         const std::string candidate = std::string(config) + name;
+         if (std::filesystem::exists(candidate, ec)) return candidate;
+     }
+-    return name;
++    return std::string();
+ }
+ 
+ } // namespace Supersonic

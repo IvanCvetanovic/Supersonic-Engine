@@ -1,0 +1,14 @@
+diff --git a/src/core/StartupWorld.cpp b/src/core/StartupWorld.cpp
+index b37bd98..e843e4b 100644
+--- a/src/core/StartupWorld.cpp
++++ b/src/core/StartupWorld.cpp
+@@ -32,7 +32,8 @@ StartupWorldResult LoadStartupWorld(entt::registry& registry, SceneManager& scen
+         SUPERSONIC_LOG_INFO("SupersonicApp") << loaded.message << std::endl;
+         if (!loaded.ok) {
+             SUPERSONIC_LOG_ERROR("SupersonicApp") << "Falling back to the built-in scene." << std::endl;
+-        } else if (hasScene) {
++        }
++        if (hasScene) {
+             // So the manager names the scene that is actually open. Otherwise
+             // Save would write it over the default scene's file.
+             sceneManager.AdoptLoaded(startupScene);

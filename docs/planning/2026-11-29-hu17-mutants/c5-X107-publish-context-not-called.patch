@@ -1,0 +1,12 @@
+diff --git a/src/core/SupersonicApp.cpp b/src/core/SupersonicApp.cpp
+index 53dcc69..24f7f96 100644
+--- a/src/core/SupersonicApp.cpp
++++ b/src/core/SupersonicApp.cpp
+@@ -541,7 +541,6 @@ SupersonicApp::SupersonicApp(const LaunchOptions& options, const GameManifest* m
+     // where the two statements and the reason for each now live: HU17, C5). Here,
+     // at the place the first of them stood, so that neither is published at a
+     // moment it was not.
+-    m_driver.PublishContext();
+ 
+     // And the window, for the same reason again: a layer cannot reach the
+     // Window, deliberately, so the options screen of a game had nothing to call

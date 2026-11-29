@@ -1,0 +1,14 @@
+diff --git a/src/core/SupersonicApp.cpp b/src/core/SupersonicApp.cpp
+index 53dcc69..8502ee7 100644
+--- a/src/core/SupersonicApp.cpp
++++ b/src/core/SupersonicApp.cpp
+@@ -658,7 +658,8 @@ SupersonicApp::SupersonicApp(const LaunchOptions& options, const GameManifest* m
+     // The scene load, its log lines, the manager adopting it and Play, which numbers whatever has no id and takes the snapshot Stop restores
+     // (core/StartupWorld.hpp: HU17, C5, moved word for word out of this constructor). What it returns is ignored, as it always was: a scene that
+     // did not load is logged ("Falling back to the built-in scene") and the start goes on. EntityIds::Attach above is BEFORE it on purpose.
+-    LoadStartupWorld(m_registry, m_sceneManager, m_playMode, startupScene, m_manifest.isGame || !m_options.scenePath.empty());
++    const StartupWorldResult startup = LoadStartupWorld(m_registry, m_sceneManager, m_playMode, startupScene, m_manifest.isGame || !m_options.scenePath.empty());
++    if (!startup.loaded.ok) { throw std::runtime_error(startup.loaded.message); }
+ 
+     // False only for a replay file that did not load, which the session has logged and which leaves the run a plain one.
+     m_recordingSession.SetUp(m_registry, {m_options.replayPath, m_options.recordPath}, startupScene);

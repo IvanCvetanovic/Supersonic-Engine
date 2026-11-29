@@ -1,0 +1,13 @@
+diff --git a/src/core/StartupWorld.cpp b/src/core/StartupWorld.cpp
+index b37bd98..483fe3d 100644
+--- a/src/core/StartupWorld.cpp
++++ b/src/core/StartupWorld.cpp
+@@ -27,7 +27,7 @@ StartupWorldResult LoadStartupWorld(entt::registry& registry, SceneManager& scen
+         // an alarming line about falling back, on the startup path of a game
+         // that was working correctly.
+         const bool hasScene = !startupScene.empty();
+-        SerializationResult loaded{true, "No startup scene; the game builds its own world."};
++        SerializationResult loaded{false, "No startup scene; the game builds its own world."};
+         if (hasScene) loaded = SceneSerializer::Deserialize(registry, startupScene);
+         SUPERSONIC_LOG_INFO("SupersonicApp") << loaded.message << std::endl;
+         if (!loaded.ok) {

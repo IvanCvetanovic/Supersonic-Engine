@@ -1,0 +1,14 @@
+diff --git a/src/core/StartupWorld.cpp b/src/core/StartupWorld.cpp
+index b37bd98..c5040a9 100644
+--- a/src/core/StartupWorld.cpp
++++ b/src/core/StartupWorld.cpp
+@@ -40,7 +40,8 @@ StartupWorldResult LoadStartupWorld(entt::registry& registry, SceneManager& scen
+ 
+         // Straight into Play: a game has no edit mode to be in, and without
+         // this nothing would move, no script would run and no sound would play.
+-        const auto started = playMode.Play(registry);
++        (void)playMode;
++        const SerializationResult started{true, "skipped"};
+         if (!started.ok) {
+             SUPERSONIC_LOG_ERROR("SupersonicApp") << started.message << std::endl;
+         }

@@ -1,0 +1,20 @@
+diff --git a/src/core/SimulationDriver.cpp b/src/core/SimulationDriver.cpp
+index 4bf9f98..9d997cc 100644
+--- a/src/core/SimulationDriver.cpp
++++ b/src/core/SimulationDriver.cpp
+@@ -2,6 +2,7 @@
+ 
+ #include "core/Application.hpp"
+ #include "core/ContactTracker.hpp"
++#include "core/EntityIds.hpp"
+ #include "core/EventQueue.hpp"
+ #include "core/Input.hpp"
+ #include "core/InterpolationSystem.hpp"
+@@ -463,6 +464,7 @@ void SimulationDriver::CloseFrameInput(bool shouldSimulateNow) {
+ // republishes the tracker ALONE (CloseFrameInput), as it always did, because a load clears the registry and a stale context entry is worse than a
+ // missing one, and it has never published the scene manager. A host with no window calls this once and nothing else.
+ void SimulationDriver::PublishContext() {
++    EntityIds::Attach(m_p.registry);
+     // Published through the registry context, the way AudioSystem publishes its
+     // engine, so ScriptEngine can reach it without a wider signature and a game
+     // linking the library can reach it at all.

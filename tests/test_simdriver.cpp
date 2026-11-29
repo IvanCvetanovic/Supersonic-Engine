@@ -5553,6 +5553,8 @@ void testTheConstructorStartsTheWorldInTheAppsOrder() {
     CHECK_MSG(!pluginSource.empty(), "src/core/ScriptPluginPath.cpp is read");
     static const Phase legs[] = {
         {"std::string ScriptPluginPath() {", "the function, in namespace Supersonic and not in an anonymous one"},
+        {"#if defined(_WIN32) constexpr const char* name = \"GameScripts.dll\"; #elif defined(__APPLE__) constexpr const char* name = \"GameScripts.dylib\"; #else constexpr const char* name = \"GameScripts.so\"; #endif",
+         "the plugin's name on each platform (the lines this platform does not compile are read here)"},
         {"const std::filesystem::path exePath = ExecutablePath();", "the running executable"},
         {"const std::filesystem::path beside = exePath.parent_path() / name; if (std::filesystem::exists(beside, ec)) return beside.string();", "beside it, first"},
         {"for (const char* config : {\"build/Release/\", \"build/Debug/\"}) {", "then Release, then Debug, under the working directory"},

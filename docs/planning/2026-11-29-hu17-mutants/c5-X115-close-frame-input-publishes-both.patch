@@ -1,0 +1,13 @@
+diff --git a/src/core/SimulationDriver.cpp b/src/core/SimulationDriver.cpp
+index 4bf9f98..87e8747 100644
+--- a/src/core/SimulationDriver.cpp
++++ b/src/core/SimulationDriver.cpp
+@@ -455,7 +455,7 @@ void SimulationDriver::CloseFrameInput(bool shouldSimulateNow) {
+ 
+     // Re-published because a scene load clears the registry, and a stale
+     // context entry is worse than a missing one.
+-    m_p.registry.ctx().insert_or_assign<ContactTracker*>(&m_p.contactTracker);
++    PublishContext();
+ }
+ 
+ // THE TWO POINTERS THE LAYERS READ (HU17, C5), MOVED out of the SupersonicApp constructor, where they were two statements with only comments between

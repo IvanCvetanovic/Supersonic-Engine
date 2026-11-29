@@ -1,0 +1,13 @@
+diff --git a/src/core/StartupWorld.cpp b/src/core/StartupWorld.cpp
+index b37bd98..323189d 100644
+--- a/src/core/StartupWorld.cpp
++++ b/src/core/StartupWorld.cpp
+@@ -45,7 +45,7 @@ StartupWorldResult LoadStartupWorld(entt::registry& registry, SceneManager& scen
+             SUPERSONIC_LOG_ERROR("SupersonicApp") << started.message << std::endl;
+         }
+         result.loaded = loaded;
+-        result.started = started;
++        result.started = loaded;
+     }
+     return result;
+ }

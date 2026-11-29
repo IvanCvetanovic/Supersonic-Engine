@@ -1,0 +1,12 @@
+diff --git a/src/core/StartupWorld.cpp b/src/core/StartupWorld.cpp
+index b37bd98..3273090 100644
+--- a/src/core/StartupWorld.cpp
++++ b/src/core/StartupWorld.cpp
+@@ -19,7 +19,6 @@ StartupWorldResult LoadStartupWorld(entt::registry& registry, SceneManager& scen
+                                     const std::string& startupScene, bool hasSceneOrIsGame) {
+     StartupWorldResult result;
+     if (hasSceneOrIsGame) {
+-        result.attempted = true;
+         // A game whose world comes from a LAYER has no scene file, and that is
+         // a legitimate shape rather than a misconfiguration - Wolf Brigade
+         // builds its board out of a simulation, not out of entities somebody

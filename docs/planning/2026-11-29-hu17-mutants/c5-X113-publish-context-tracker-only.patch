@@ -1,0 +1,12 @@
+diff --git a/src/core/SimulationDriver.cpp b/src/core/SimulationDriver.cpp
+index 4bf9f98..9bdbd91 100644
+--- a/src/core/SimulationDriver.cpp
++++ b/src/core/SimulationDriver.cpp
+@@ -474,7 +474,6 @@ void SimulationDriver::PublishContext() {
+     // the editor. Published as a pointer rather than a value because clearing
+     // the registry is exactly what a scene load does, and the object doing it
+     // should not live inside the thing being cleared.
+-    m_p.registry.ctx().insert_or_assign<SceneManager*>(&m_p.sceneManager);
+ }
+ 
+ // THE HEADLESS COMPOSITE (HU17, C4): the frame minus presentation, written once, for a caller with no window. See the header for what it

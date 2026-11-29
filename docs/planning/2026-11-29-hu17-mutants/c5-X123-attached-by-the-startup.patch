@@ -1,0 +1,19 @@
+diff --git a/src/core/StartupWorld.cpp b/src/core/StartupWorld.cpp
+index b37bd98..a945fad 100644
+--- a/src/core/StartupWorld.cpp
++++ b/src/core/StartupWorld.cpp
+@@ -1,5 +1,6 @@
+ #include "core/StartupWorld.hpp"
+ 
++#include "core/EntityIds.hpp"
+ #include "core/Log.hpp"
+ #include "core/PlayMode.hpp"
+ #include "core/SceneManager.hpp"
+@@ -18,6 +19,7 @@ namespace Supersonic {
+ StartupWorldResult LoadStartupWorld(entt::registry& registry, SceneManager& sceneManager, PlayMode& playMode,
+                                     const std::string& startupScene, bool hasSceneOrIsGame) {
+     StartupWorldResult result;
++    EntityIds::Attach(registry);
+     if (hasSceneOrIsGame) {
+         result.attempted = true;
+         // A game whose world comes from a LAYER has no scene file, and that is

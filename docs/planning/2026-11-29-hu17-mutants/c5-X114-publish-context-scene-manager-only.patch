@@ -1,0 +1,12 @@
+diff --git a/src/core/SimulationDriver.cpp b/src/core/SimulationDriver.cpp
+index 4bf9f98..d50f242 100644
+--- a/src/core/SimulationDriver.cpp
++++ b/src/core/SimulationDriver.cpp
+@@ -466,7 +466,6 @@ void SimulationDriver::PublishContext() {
+     // Published through the registry context, the way AudioSystem publishes its
+     // engine, so ScriptEngine can reach it without a wider signature and a game
+     // linking the library can reach it at all.
+-    m_p.registry.ctx().insert_or_assign<ContactTracker*>(&m_p.contactTracker);
+ 
+     // The same way, and for the same reason. A game switching level has to be
+     // able to say so from wherever its code lives - an EngineLayer, or a script
