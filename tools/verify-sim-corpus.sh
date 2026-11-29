@@ -456,7 +456,7 @@ may_replace() {
     local dir="$1" what="$2" allow="$3"
     [ -e "$dir" ] || return 0
     [ -d "$dir" ] || die "refusing: $what $dir exists and is not a folder."
-    is_set_dir "$dir" || die "refusing: $what $dir holds something that is not a set of this tool (only K* folders and a MANIFEST are), and the run would delete it. Name a folder that does not exist."
+    is_set_dir "$dir" || die "refusing: $what $dir holds something that is not a set of this tool (only K<n> folders and a MANIFEST are), and the run would delete it. Name a folder that does not exist."
     if [ -f "$dir/MANIFEST" ] && [ "$allow" -ne 1 ]; then
         die "refusing: $what $dir holds a kept set (it has a MANIFEST), which a run would delete. Another --out, or (record only) --replace."
     fi
