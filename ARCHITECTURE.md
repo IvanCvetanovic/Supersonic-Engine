@@ -2831,7 +2831,7 @@ the layers alone and thrown them away before any script could read them. *Contac
 not fed (an empty list would report an Exit for every pair that is merely held) and is told the tick is
 held (`ContactTracker::HoldTick`): every pair that was touching reads as a Stay, no Enter or Exit is
 delivered a second time to a layer that reads it on every held tick, and the first real tick after
-diffs against the pairs the hold began with. The order inside a tick is then: `stepRecording`, the
+diffs against the pairs the hold began with. The order inside a tick is then: `RecordingSession::Step`, the
 dial's `BeginTick` (what the tick runs, and `inTick`), the event queue's `BeginTick`, physics, the
 clock (which counts a held tick and counts it as held), flipbooks, the layers' `OnFixedUpdate`, the
 contact tracker, scripts, the queued commands, the event queue's `EndTick`, interpolation's
@@ -2874,7 +2874,7 @@ display string, and the only event source was the per-entity contact list).
   raw stable ids and never the ABI's tokens, which carry the scene generation, and converts only
   in `at`.
 - *Where the two calls sit.* `SupersonicApp` calls `EventQueue::BeginTick` once per tick
-  immediately AFTER `stepRecording` (the checkpoint hash, which must see what the last tick
+  immediately AFTER `RecordingSession::Step` (the checkpoint hash, which must see what the last tick
   emitted still pending, and the recorded or replayed input) and before physics, and
   `EndTick` after `ScriptEngine::ApplyPendingCommands`, the last thing in a tick that can emit
   (a script's queued destroy emits `ENTITY_DESTROYED`, naming an entity that is gone by the time
@@ -2882,7 +2882,7 @@ display string, and the only event source was the per-entity contact list).
   construct `SupersonicApp`, so the placement is reviewed against the tick's order, and
   `tools/verify-replay.sh --scene assets/scenes/SignalDemo.scene` shows part of it: it records
   and replays a real plugin emitting and listening, and catches a corrupted checkpoint. Replaying
-  the correct recording with `BeginTick` removed, or moved above `stepRecording`, diverges at tick
+  the correct recording with `BeginTick` removed, or moved above `RecordingSession::Step`, diverges at tick
   60; with `EndTick` moved above `ApplyPendingCommands` it diverges at tick 120; **with `EndTick`
   removed it does not diverge, and nothing else here catches that, so `EndTick`'s placement is a
   review item** (docs/planning/2026-11-28-s6-local-handoff.md has the numbers). The replay does

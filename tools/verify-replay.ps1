@@ -166,8 +166,8 @@ Write-Host "     $($reported.Trim())" -ForegroundColor Green
 
 # --- the second negative control: a checkpoint in the MIDDLE of the run (HU17, C0; kept in step with verify-replay.sh) ---
 #
-# WRITTEN, NOT RUN: the cloud box has no pwsh. The control above corrupts the LAST checkpoint, which only finishRecording
-# compares (stepRecording returns false for a tick at or past the recording's end before it compares anything). The comparison
+# WRITTEN, NOT RUN: the cloud box has no pwsh. The control above corrupts the LAST checkpoint, which only RecordingSession::Finish
+# compares (RecordingSession::Step returns false for a tick at or past the recording's end before it compares anything). The comparison
 # INSIDE the tick loop, which every other checkpoint goes through, was run by no script. This rewrites tick 60 and requires
 # the replay to fail AT 60. The guard that keeps only the FIRST divergence needs the later mid-run checkpoints rewritten as
 # well (a rewritten recorded hash does not change the world, so they would otherwise still agree): every checkpoint between

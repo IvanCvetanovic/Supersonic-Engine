@@ -295,9 +295,9 @@ echo "     $REPORTED"
 
 # --- the second negative control: a checkpoint in the MIDDLE of the run (HU17, C0) -------------------------------
 #
-# The control above corrupts the LAST checkpoint, and that one is special: stepRecording returns false for a tick at or
-# past the recording's end BEFORE it compares anything, so the last checkpoint is compared only by finishRecording, after
-# the loop. The comparison INSIDE the loop - the one every checkpoint but the last goes through, at tick 60 and 120 of
+# The control above corrupts the LAST checkpoint, and that one is special: RecordingSession::Step returns false for a tick at
+# or past the recording's end BEFORE it compares anything, so the last checkpoint is compared only by RecordingSession::Finish,
+# after the loop. The comparison INSIDE the loop - the one every checkpoint but the last goes through, at tick 60 and 120 of
 # MainScene - was run by no script: delete it and every control above still passes. So this one rewrites tick 60 (a
 # checkpoint the loop reaches with ticks still to run) and requires the replay to fail AT 60, name it, and go on to the end
 # of the run, which is what the in-loop compare does.

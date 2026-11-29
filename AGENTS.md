@@ -680,7 +680,7 @@ An emitter pings every 30 ticks and destroys an entity by name on tick 119, two 
 tally, and an event is pending at each of the checkpoints of tick 60, 120 and 180, so the recorded
 hashes hold the pending events and the group names: a replay in which events are not pending
 there, or are never delivered, diverges (the control: `BeginTick` removed, or moved above
-`stepRecording`, diverges at tick 60). What it does NOT hold: the order two events are delivered
+`RecordingSession::Step`, diverges at tick 60). What it does NOT hold: the order two events are delivered
 in, and a delivery one tick late (the four checkpoints fall where neither moves a listener's
 tally; `test_events` holds both, on the functions), and `EndTick` removed, which nothing catches
 (a review item, in the S6 handoff). Without the plugin the scene's scripts are not found, and the
@@ -738,9 +738,9 @@ that reseeds mid-run does it from simulation state, which a replay reproduces.
   `--env VAR=VALUE` (repeatable) sets a variable in the environment of the engine runs. `--exe` may name the trace host below.
 - A **second negative control** runs after the third step: the checkpoint at tick 60 and every checkpoint after it but the last
   are rewritten, and the replay must fail AT 60 and name no later tick. The control above it corrupts the LAST checkpoint, which
-  only `finishRecording` compares (`stepRecording` returns false for a tick at or past the recording's end before it compares
-  anything); the comparison inside the tick loop, which every other checkpoint goes through, was run by no script. The later
-  checkpoints are rewritten too because the loop keeps only the first divergence (`&& !m_replayDiverged`) and a rewritten RECORDED
+  only `RecordingSession::Finish` compares (`RecordingSession::Step` returns false for a tick at or past the recording's end before it
+  compares anything); the comparison inside the tick loop, which every other checkpoint goes through, was run by no script. The later
+  checkpoints are rewritten too because the session keeps only the first divergence (`&& !m_replayDiverged`) and a rewritten RECORDED
   hash does not change the world, so the later ones would otherwise still agree and a lost guard would show nothing; a recording
   with only one checkpoint between tick 60 and its last (TimeStutter's) says the guard is NOT CHECKED there, and a recording with
   none says the whole control is, in the last line it prints (the corpus's K18b holds the guard on MainScene).
