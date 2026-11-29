@@ -17,6 +17,17 @@
 //      app recorded (the four of MainScene, which settles H6 in unit form; the parented world at two frame cadences, K9 and
 //      K10; and the interpolated worlds, K11a, K11b and K12), so the oracle is the app's loop and not a plausible copy of it;
 //      and the RefreshingFrame control, which must differ on the parented world and agree on MainScene, or the world is blind.
+//      The replay half (K15, K18a, K18b, the last checkpoint, K16a/H7), the scene-load half (K22) and the stall guard (the
+//      replay stalled at tick 40 of 120 that tools/verify-replay-stall.sh measures on the app) are run too, each held to
+//      what the real app did. WHAT IS TRANSCRIBED AND NOT RUN HERE, because no world this suite can build has an effect of it
+//      that a hash, a trace column or a recorded value sees: the contact tracker's and the debug contact list's clears after a
+//      load, the discard of queued clicks while paused, the debug contact memory's per-tick feed, SetSortedExits (no scene opts
+//      in) and ScriptEngine::ApplyPendingCommands (only a plugin script queues one) - a mutant of each was run in the fix pass
+//      of C0 and passes this suite - and the edit-mode clears and the discard of queued tick input, which were not mutated and
+//      have no case. TimeStutter, RandomWalk and SignalDemo
+//      need the plugin and are run by the corpus, not here. Their catchers are the driver's agreement with this oracle at C3
+//      (which reads the old text where they disagree) and the corpus; a disagreement is read against the old text, never
+//      resolved by editing the oracle.
 //   3. The fixtures' own claims (tests/smoke/driver_parented.scene, driver_hull.scene): the corpus is only as good as the
 //      worlds in it.
 //   4. SOURCE-TEXT cases that pin the expressions Run hands the phases and the order of its phase calls, as the OLD text spells
@@ -66,6 +77,7 @@
 #include <memory>
 #include <sstream>
 #include <string>
+#include <tuple>
 #include <vector>
 
 using namespace Supersonic;
@@ -438,6 +450,7 @@ struct Scenario {
     std::string error;
     float step{1.0f / 60.0f};
     int frames{0};
+    bool nobodyWatching{false};   // --frames was given: the stall guard's "nobody to resume a pause"
 
     bool start(const std::string& scene, bool record = true) {
         ScriptEngine::RegisterBuiltInScripts();
@@ -471,6 +484,7 @@ struct Scenario {
         for (int i = 0; i < count; ++i) {
             legacy::FrameIn in;
             in.deltaTime = step;
+            in.nobodyWatching = nobodyWatching;
             legacy::LegacyFrame(world, in);
             ++frames;
         }
@@ -748,10 +762,10 @@ void testLegacyFrameReproducesTheInterpolatedWorlds() {
 
 void testTheRefreshingControlDiffersOnTheParentedWorldAndAgreesOnMainScene() {
     // A variant of the transcription that refreshes the world matrices before EVERY tick (the "helpful" refresh a driver might
-    // add) must differ from LegacyFrame on the parented world, and agree on MainScene, whose only parented entity has no body and
-    // no collider. If it did not differ, the parented world would be blind to the very change it exists to catch, and this case
-    // fails. At one tick a frame the refresh changes nothing but tick 1 (the cache is the parent's pose after the previous tick
-    // either way), so the control is the 0.04 cadence, where ticks 2 and 3 of a frame read a stale cache.
+    // add) must differ from LegacyFrame on the parented world, at BOTH frame cadences, and agree on MainScene, whose only parented
+    // entity has no body and no collider. If it did not differ, the parented world would be blind to the very change it exists to
+    // catch, and this case fails. At one tick a frame the refresh changes nothing but tick 1 (the cache is the parent's pose after
+    // the previous tick either way); at 0.04 ticks 2 and 3 of a frame also read a stale cache, which the refresh then corrects.
     const auto hashesOf = [](const char* scene, float step, int frames, bool refreshing) {
         Scenario run;
         run.step = step;
@@ -764,17 +778,20 @@ void testTheRefreshingControlDiffersOnTheParentedWorldAndAgreesOnMainScene() {
         return hashes->hashes;
     };
 
-    // Where the two first differ, in ticks (the size of the run when they never do).
+    // Where the two first differ, in ticks, and kNever when they never do. NOT the size of the run: a check of "less than the
+    // run's length" holds for every outcome, which this case once had at 0.04 (a mutant that made the refresh do nothing there
+    // passed: found in the review of C0); the sentinel is what a check can fail on.
+    constexpr size_t kNever = static_cast<size_t>(-1);
     const auto firstDifference = [&](float step) {
         const std::vector<uint64_t> legacyRun = hashesOf(kParented, step, 120, false);
         const std::vector<uint64_t> refreshedRun = hashesOf(kParented, step, 120, true);
         CHECK_MSG(!legacyRun.empty() && legacyRun.size() == refreshedRun.size(), "both ran the same number of ticks");
         size_t at = 0;
         while (at < legacyRun.size() && at < refreshedRun.size() && legacyRun[at] == refreshedRun[at]) ++at;
-        return at;
+        return at < legacyRun.size() ? at : kNever;
     };
     const size_t atFortyMs = firstDifference(0.04f);
-    CHECK_MSG(atFortyMs < 288,
+    CHECK_MSG(atFortyMs != kNever,
               "THE WORLD IS BLIND: a refresh before every tick left every tick's hash of the parented world as it was at 0.04");
     // And at ONE tick a frame, where a refresh before every tick is the same as a refresh before the tick loop (the "helpful
     // refresh" of M18, an extra transform pass before the ticks of frame 1): the ball starts in contact with the child, so the
@@ -782,11 +799,212 @@ void testTheRefreshingControlDiffersOnTheParentedWorldAndAgreesOnMainScene() {
     // hash differs from the first ticks. Without that the fixture is blind to this mutant in every hash and every pin, and only a
     // trace column (the world-matrix cache at tick 1) would see it.
     const size_t atSixty = firstDifference(1.0f / 60.0f);
-    CHECK_MSG(atSixty < 4, "a refresh before the first tick moves the hash of the parented world at one tick a frame, in its first ticks: first difference at tick index " + std::to_string(atSixty));
+    CHECK_MSG(atSixty != kNever && atSixty < 4,
+              "a refresh before the first tick moves the hash of the parented world at one tick a frame, in its first ticks: first difference at tick index " +
+                  (atSixty == kNever ? std::string("never") : std::to_string(atSixty)));
 
     const std::vector<uint64_t> legacyMain = hashesOf(kMainScene, 0.04f, 120, false);
     const std::vector<uint64_t> refreshedMain = hashesOf(kMainScene, 0.04f, 120, true);
     CHECK_MSG(legacyMain == refreshedMain, "and on MainScene, whose only parented entity has no body and no collider, the refresh changes nothing");
+}
+
+// ---- the oracle's replay and scene-load halves, held to what the real app did ---------------------------------------------------
+
+// What a run of the transcription left behind, as the corpus's `final` row and the app's own log lines say it.
+struct Outcome {
+    bool ran{false};
+    bool diverged{false};
+    uint64_t divergedAt{0};
+    uint64_t tick{0};
+    uint64_t finalHash{0};
+    std::vector<uint64_t> tickAfterFrame;   // the clock's tick at the end of each frame: the trace's F rows, column 3
+};
+
+std::string hex16(uint64_t value) {
+    char text[17];
+    std::snprintf(text, sizeof(text), "%016llx", static_cast<unsigned long long>(value));
+    return text;
+}
+
+// Records `scene` for `frames` frames through the transcription (with every entity interpolated when `interp`) and hands the
+// recording back, its final checkpoint added as the app adds it.
+bool recordRun(InputRecording& out, const char* scene, float step, int frames, bool interp) {
+    Scenario run;
+    run.step = step;
+    if (!started(run, scene)) return false;
+    if (interp) run.push(std::make_unique<Trace::InterpolateExtra>("*"));
+    run.frame(frames);
+    legacy::finishRecording(run.world);
+    out = *run.world.m_recording;
+    return true;
+}
+
+// Replays `recording` through the transcription's m_replay branch: the compare inside the tick loop, the break at the end of the
+// recording, and the final compare after the last frame.
+Outcome replayRun(const InputRecording& recording, const char* scene, float step, int frames, bool interp) {
+    Outcome out;
+    Scenario run;
+    run.step = step;
+    if (!started(run, scene, false)) return out;
+    if (interp) run.push(std::make_unique<Trace::InterpolateExtra>("*"));
+    run.world.m_replay = std::make_unique<InputRecording>(recording);
+    for (int i = 0; i < frames; ++i) {
+        run.frame(1);
+        out.tickAfterFrame.push_back(run.tick());
+    }
+    legacy::finishRecording(run.world);
+    out.ran = true;
+    out.diverged = run.world.m_replayDiverged;
+    out.divergedAt = run.world.m_replayDivergedAtTick;
+    out.tick = run.tick();
+    out.finalHash = StateHash::Compute(run.world.registry);
+    return out;
+}
+
+void corruptCheckpoint(InputRecording& recording, uint64_t tick) {
+    for (ReplayCheckpoint& point : recording.checkpoints) {
+        if (point.tick == tick) point.hash = 0xdeadbeefdeadbeefull;
+    }
+}
+
+void testLegacyFrameReplaysWhatItRecordedAndCatchesACorruptedCheckpoint() {
+    // The transcription's replay half (stepRecording's m_replay branch, the break at the end of the recording, finishRecording's
+    // compare) was transcribed and run by no case. Held here to what the REAL app did on the same recordings, from the corpus's
+    // base set: K15 (a replay of K1 run 60 frames past its end), K18a and K18b (checkpoints at 60, and at 60 and 120, rewritten
+    // as deadbeefdeadbeef: "Replay diverged at tick 60", once, the run to its end), the last checkpoint rewritten (the third step
+    // of tools/verify-replay.sh: "diverged at tick 180", which only finishRecording compares) and K16a (H7).
+    InputRecording k1;
+    if (!recordRun(k1, kMainScene, 1.0f / 60.0f, 180, false)) return;
+    CHECK_MSG(k1.ticks.size() == 180 && k1.checkpoints.size() == 4, "K1 recorded through the transcription: 180 ticks, 4 checkpoints");
+
+    {   // K15
+        const Outcome out = replayRun(k1, kMainScene, 1.0f / 60.0f, 240, false);
+        CHECK_MSG(out.ran && !out.diverged, "K15: a recording replayed through the transcription reproduces (no divergence)");
+        CHECK_EQ(static_cast<int>(out.tick), 180);
+        CHECK_MSG(hex16(out.finalHash) == "146038be260a03e0", "K15: the final hash is the recording's last checkpoint (the app's `final 180 146038be260a03e0`), got " + hex16(out.finalHash));
+        // 180 frames of one tick, then 60 frames the replay has no tick for: the F rows of K15 at tick 180 are frame 179 and the 60 after it.
+        int atTheEnd = 0;
+        for (const uint64_t tick : out.tickAfterFrame) atTheEnd += tick == 180 ? 1 : 0;
+        CHECK_MSG(atTheEnd == 61, "K15: 61 frames end at tick 180 (the one that ran it, and the 60 that had nothing left to run), got " + std::to_string(atTheEnd));
+    }
+    {   // K18a
+        InputRecording corrupt = k1;
+        corruptCheckpoint(corrupt, 60);
+        const Outcome out = replayRun(corrupt, kMainScene, 1.0f / 60.0f, 180, false);
+        CHECK_MSG(out.diverged && out.divergedAt == 60, "K18a: a checkpoint rewritten at tick 60 diverges AT 60 (the loop's own compare), got " + std::to_string(out.divergedAt));
+        CHECK_EQ(static_cast<int>(out.tick), 180);
+        CHECK_MSG(hex16(out.finalHash) == "146038be260a03e0", "K18a: and the run goes on to its end (the app's `final 180 146038be260a03e0`)");
+    }
+    {   // K18b
+        InputRecording corrupt = k1;
+        corruptCheckpoint(corrupt, 60);
+        corruptCheckpoint(corrupt, 120);
+        const Outcome out = replayRun(corrupt, kMainScene, 1.0f / 60.0f, 180, false);
+        CHECK_MSG(out.diverged && out.divergedAt == 60, "K18b: with 60 and 120 both rewritten only the FIRST divergence is kept, got tick " + std::to_string(out.divergedAt));
+    }
+    {   // the last checkpoint: finishRecording's compare, the only one that sees it
+        InputRecording corrupt = k1;
+        corruptCheckpoint(corrupt, 180);
+        const Outcome out = replayRun(corrupt, kMainScene, 1.0f / 60.0f, 180, false);
+        CHECK_MSG(out.diverged && out.divergedAt == 180, "the last checkpoint rewritten is caught AT 180 by the final compare, got tick " + std::to_string(out.divergedAt));
+    }
+    {   // K16a, H7: a recording of an interpolated world ends on the DRAWN pose; its replay, run past the end, compares the other one
+        InputRecording k11b;
+        if (!recordRun(k11b, kMainScene, 1.0f / 60.0f, 120, true)) return;
+        CHECK_MSG(k11b.ticks.size() == 120 && !k11b.checkpoints.empty() && hex16(k11b.checkpoints.back().hash) == "dc4a67859e950593",
+                  "K11b recorded through the transcription: 120 ticks, the last checkpoint dc4a67859e950593");
+        const Outcome out = replayRun(k11b, kMainScene, 1.0f / 60.0f, 240, true);
+        CHECK_MSG(out.diverged && out.divergedAt == 120, "K16a (H7): the replay of an interpolated recording past its end diverges AT 120, got tick " + std::to_string(out.divergedAt));
+        CHECK_MSG(hex16(out.finalHash) == "a2a03d74d31e2069", "K16a: with the app's `final 120 a2a03d74d31e2069`, got " + hex16(out.finalHash));
+    }
+}
+
+void testLegacyFrameLoadsASceneWhereTheOldFrameDid() {
+    // The scene-load half (the load-break, applyPendingSceneLoad, m_pacer.Reset(), the clock the loaded scene brings) was
+    // transcribed and run by no case. Held to K22 of the base set, which asks for a load from MainScene at tick 8, the FIRST of
+    // the two ticks frame 3 owes at 0.04: the old frame stops at 8 (the load-break; K13, the same path through TimeStutter, shows
+    // it too, but needs the plugin, which this suite cannot load), the load is applied after the frame, and the new scene starts
+    // from a pacer with nothing in it.
+    Scenario run;
+    run.step = 0.04f;
+    if (!started(run, kMainScene, false)) return;
+    struct TickSeen final : EngineLayer {
+        std::vector<uint64_t> ticks;
+        const char* Name() const override { return "TickSeen"; }
+        void OnFixedUpdate(entt::registry& registry, float) override {
+            const auto* clock = registry.ctx().find<SimulationClock>();
+            if (clock != nullptr) ticks.push_back(clock->tick);
+        }
+    };
+    auto seen = std::make_unique<TickSeen>();
+    TickSeen* ticksSeen = seen.get();
+    run.push(std::make_unique<Trace::LoadExtra>(8, kParented));
+    run.push(std::move(seen));
+    std::vector<uint64_t> tickAfterFrame;
+    for (int i = 0; i < 60; ++i) {
+        run.frame(1);
+        tickAfterFrame.push_back(run.tick());
+    }
+
+    CHECK_EQ(run.world.sceneLoadedHookCalls, 1);
+    // The trace's T rows: ticks 1 to 8 of MainScene, and then the loaded scene's 1, 2 (frame 4's first two): frame 3 ran ONE tick.
+    const std::vector<uint64_t> wantSeen = {1, 2, 3, 4, 5, 6, 7, 8, 1, 2, 3, 4, 5, 6};
+    CHECK_MSG(ticksSeen->ticks.size() >= wantSeen.size() && std::equal(wantSeen.begin(), wantSeen.end(), ticksSeen->ticks.begin()),
+              "K22: the old frame stops at the tick that asked for the load (8, with 9 still owed), and the loaded scene's ticks start from 1");
+    // The trace's F rows, column 3, are 2 4 7 8 | 2 4 7 9 11 14 16 19: the clock a layer reads in OnUpdate. Read here AFTER the whole
+    // frame, the load having been applied, frame 3 ends on the loaded scene's clock (0), and the rest are a fresh pacer's 2, 4, 7,
+    // 9, 11, 14, ... (K2's, which has no load): a pacer that kept what it owed would not give them.
+    const std::vector<uint64_t> wantFrames = {2, 4, 7, 0, 2, 4, 7, 9, 11, 14, 16, 19};
+    CHECK_MSG(tickAfterFrame.size() >= wantFrames.size() && std::equal(wantFrames.begin(), wantFrames.end(), tickAfterFrame.begin()),
+              "K22: the clock at the end of frames 0 to 11 is 2 4 7 0 (the load applied) and then a fresh pacer's 2 4 7 9 11 14 16 19");
+    CHECK_EQ(static_cast<int>(run.tick()), 134);
+    const std::string finalHash = hex16(StateHash::Compute(run.world.registry));
+    CHECK_MSG(finalHash == "e6a356e5f0aa161d", "K22: the final hash is the app's `final 134 e6a356e5f0aa161d`, got " + finalHash);
+}
+
+void testLegacyFrameStopsAReplayThatAPauseHasStalled() {
+    // The stall guard (the transcription's 2323-2333: nobody watching, 600 stalled frames, recorded ticks left) was transcribed
+    // and run by no case. Held to what the real app did on the same run, tools/verify-replay-stall.sh (recorded in the S7 card): a
+    // 120-tick recording replayed with a layer that pauses from OnUpdate once the tick reaches 40 says "Replay stalled at tick 40
+    // of 120" and asks to quit; the same pause at tick 120, after the last recorded tick, is an idle replay and is not a stall.
+    struct PauseFromUpdate final : EngineLayer {
+        uint64_t at;
+        explicit PauseFromUpdate(uint64_t tick) : at(tick) {}
+        const char* Name() const override { return "PauseFromUpdate"; }
+        void OnUpdate(entt::registry& registry, float) override {
+            const auto* clock = registry.ctx().find<SimulationClock>();
+            if (clock != nullptr && clock->tick >= at) TimeControl::Get(registry).SetPaused(true);
+        }
+    };
+    InputRecording recording;
+    if (!recordRun(recording, kMainScene, 1.0f / 60.0f, 120, false)) return;
+    CHECK_MSG(recording.ticks.size() == 120, "a recording of 120 ticks");
+
+    const auto replayPausedAt = [&](uint64_t pauseAt, int frames, bool nobodyWatching) {
+        Scenario run;
+        run.nobodyWatching = nobodyWatching;
+        if (!started(run, kMainScene, false)) return std::make_tuple(false, uint64_t{0}, false);
+        run.push(std::make_unique<PauseFromUpdate>(pauseAt));
+        run.world.m_replay = std::make_unique<InputRecording>(recording);
+        run.frame(frames);
+        const bool stalled = run.world.m_replayStalled;
+        const uint64_t at = run.world.m_replayStalledAtTick;
+        const bool quit = Application::QuitRequested();
+        Application::ClearQuitRequest();   // the latch is the process's: the next case must not start with it set
+        return std::make_tuple(stalled && quit, at, stalled);
+    };
+    {
+        const auto [stopped, at, stalled] = replayPausedAt(40, 900, true);
+        CHECK_MSG(stalled && stopped && at == 40, "paused at tick 40 with nobody watching: stalled AT 40 and a quit asked for, got tick " + std::to_string(at));
+    }
+    {
+        const auto [stopped, at, stalled] = replayPausedAt(40, 900, false);
+        CHECK_MSG(!stalled && !stopped && at == 0, "the same run with a person watching is never failed: it is theirs to resume");
+    }
+    {
+        const auto [stopped, at, stalled] = replayPausedAt(120, 900, true);
+        CHECK_MSG(!stalled && !stopped && at == 0, "paused at the LAST recorded tick: an idle replay, not a stalled one");
+    }
 }
 
 void testLegacyFrameIsRepeatableInOneProcess() {
@@ -1042,6 +1260,9 @@ static void runTests() {
     testLegacyFrameReproducesTheParentedWorldAtTwoCadences();
     testLegacyFrameReproducesTheInterpolatedWorlds();
     testTheRefreshingControlDiffersOnTheParentedWorldAndAgreesOnMainScene();
+    testLegacyFrameReplaysWhatItRecordedAndCatchesACorruptedCheckpoint();
+    testLegacyFrameLoadsASceneWhereTheOldFrameDid();
+    testLegacyFrameStopsAReplayThatAPauseHasStalled();
     testLegacyFrameIsRepeatableInOneProcess();
     testRunHandsThePhasesWhatTheyAreMeantToGet();
     testRunCallsThePhasesInOneOrder();
