@@ -720,52 +720,6 @@ SupersonicApp::SupersonicApp(const LaunchOptions& options, const GameManifest* m
     m_recordingSession.SetUp(m_registry, {m_options.replayPath, m_options.recordPath}, startupScene);
 }
 
-void SupersonicApp::applyPendingSceneLoad() {
-    if (!m_sceneManager.HasPending()) return;
-
-    SerializationResult result{};
-    if (!m_sceneManager.ApplyPending(m_registry, result)) return;
-
-    if (result.ok) {
-        SUPERSONIC_LOG_INFO("SupersonicApp") << result.message;
-
-        // What was touching in the level just left is not touching in this
-        // one. Play clears the tracker (below) and a load did not, so the first
-        // tick of a new level began by reporting Exit for every pair of the old
-        // one - to handles the clear had retired, which is why no script ever
-        // saw them. Said here so the next reader of the tracker does not have
-        // to work out that the stale events were invisible by luck.
-        m_contactTracker.Clear();
-        // And the contacts the debug view holds: they name entities of the level just left.
-        m_driver.ClearDebugContacts();
-    } else {
-        // A failed load leaves the previous scene open - Deserialize parses
-        // before it touches the registry - so this is a report, not a crash.
-        SUPERSONIC_LOG_ERROR("SupersonicApp") << result.message;
-    }
-
-    // The editor's reaction to a load it may not have asked for: its selection
-    // and its undo stack both describe a scene that is no longer open.
-    if (m_editorLayer) {
-        m_editorLayer->OnSceneLoaded(m_registry, result);
-    }
-
-    // The new scene starts from a whole tick, not from part of one.
-    //
-    // Whatever the accumulator was holding was time owed to the level being
-    // left, and the tick loop breaks out the moment a load is queued precisely
-    // so that time is not spent there. Carrying it across would spend it in the
-    // new scene instead - a level that begins a fraction of a tick in, by an
-    // amount that depends on when during the frame the previous level asked to
-    // leave.
-    //
-    // Deliberately NOT counted as dropped time. droppedSeconds means "this
-    // machine could not keep up", which a game can read and act on; a scene
-    // change is not that, and folding it in would make every level transition
-    // look like a performance problem.
-    m_pacer.Reset();
-}
-
 void SupersonicApp::PushLayer(std::unique_ptr<EngineLayer> layer) {
     if (!layer) return;
     const char* rawName = layer->Name();
@@ -1857,40 +1811,12 @@ void SupersonicApp::Run() {
         // is the editor's; this one is the game's, and a game's own pause menu works through it.
         TimeControl& timeControl = TimeControl::Get(m_registry);
 
-        // Nothing is going to consume this frame's input edges, so drop them.
-        //
-        // The latch that hands a press to exactly one tick is only correct
-        // while a tick is coming to collect it. In the editor, while paused, and
-        // while the time-travel debugger is scrubbing, none is - and the
-        // presses queued up instead of expiring, so the first tick after Play
-        // was handed every key touched since the last one. A character jumping
-        // and firing on frame one from input given a minute earlier, in the
-        // editor, before the game started.
-        //
-        // Deliberately outside the rewind check as well as the play check,
-        // because a scrub runs no ticks either.
-        //
-        // And while the GAME is paused (TimeControl): nothing is going to consume them either, and a key
-        // pressed in a pause menu must not reach the world on the first tick after it closes. A hit-stop and a
-        // scale of 0 are NOT in this list: a press made during a freeze is buffered for the first tick after
-        // it (TimeControl::DiscardsQueuedInput).
-        if (!(m_playMode.ShouldSimulate() || stepping) || TimeTravelDebugger::IsRewinding() ||
-            timeControl.DiscardsQueuedInput()) {
-            Input::DiscardPendingTickInput();
-        }
-
-        // Tell every layer whose scene was replaced since it last looked (EngineLayer::OnSceneChanged).
-        // ONE call covers a game's loadScene, a New scene, an editor undo and redo and Stop after Play,
-        // because every successful load bumps the registry's SceneGeneration and LayerStack compares it
-        // with what each layer was last told: no call site that replaces a scene has to remember to
-        // announce it. Here, between the frame's last replacement (the editor's panels and the frame-scope
-        // scene load both run after the tick loop) and the first tick that could read a stale handle.
-        m_layers.SyncScene(m_registry);
-
-        // Whether the game's dial was paused when this frame's ticks were paced (the driver's, set by Simulate): read again
-        // after the layers, which may have resumed it, by the discard of clicks below. Cleared HERE, where it used to be
-        // declared, so a frame whose simulate block does not run reads not paused.
-        m_driver.ClearFramePaused();
+        // THE FRAME TURNS TO THE SIMULATION (core/SimulationDriver.hpp, PreSimulate): nothing is going to consume this frame's input edges, so they
+        // are dropped (the editor's pause, a scrub, the game's own pause menu: the expression is evaluated HERE, where the discard stood, with the
+        // editor's play state read now); every layer whose scene was replaced is told, before the first tick that could read a stale handle; and
+        // the paused flag is cleared, so a frame whose simulate block does not run reads not paused.
+        m_driver.PreSimulate(!(m_playMode.ShouldSimulate() || stepping) || TimeTravelDebugger::IsRewinding() ||
+                             timeControl.DiscardsQueuedInput());
 
         if (m_playMode.ShouldSimulate() || stepping) {
         if (!TimeTravelDebugger::IsRewinding()) {
@@ -1904,10 +1830,8 @@ void SupersonicApp::Run() {
             // BeginFrame, so this is the value the block used to store between EndFrame and alpha.
             m_perfTicks = m_pacer.Ticks();
 
-            // And the frame is drawn between the last two ticks. After the loop
-            // and after alpha, so it uses the remainder this frame arrived at: the pacer's
-            // own, which is the float the block stored in the clock's alpha.
-            InterpolationSystem::Apply(m_registry, m_pacer.Alpha());
+            // And the frame is drawn between the last two ticks (Interpolate, by the pacer's own alpha, the float the block stored in the clock).
+            m_driver.Interpolate();
 
             { SUPERSONIC_PROFILE(Audio);     AudioSystem::Update(m_registry, *m_audioEngine, deltaTime); }
             // The engine's own per-frame animation advances by the time the WORLD was fed (the frame's delta, to
@@ -1917,10 +1841,9 @@ void SupersonicApp::Run() {
             { SUPERSONIC_PROFILE(Animation); AnimationSystem::Advance(m_registry, *m_animationLibrary, timeControl.worldDelta); }
             { SUPERSONIC_PROFILE(Particles); ParticleSystem::Update(m_registry, timeControl.worldDelta); }
 
-            // The per-frame half, after the engine's own systems and before the
-            // world transforms are resolved below - so a layer that moves
-            // something has it rendered this frame rather than next.
-            { SUPERSONIC_PROFILE(GameLayers); m_layers.Update(m_registry, deltaTime); }
+            // The per-frame half (the layers' OnUpdate, handed the frame's delta), after the engine's own systems and before the
+            // world transforms are resolved below - so a layer that moves something has it rendered this frame rather than next.
+            m_driver.UpdateLayers(deltaTime);
 
             // THE EDITOR ONLY, and it was not gated at all.
             //
@@ -1949,7 +1872,7 @@ void SupersonicApp::Run() {
         // Resolve the parent/child graph before the editor runs, so the gizmo
         // and viewport picking operate on current world matrices rather than
         // last frame's.
-        { SUPERSONIC_PROFILE(Transform); TransformSystem::UpdateWorldTransforms(m_registry); }
+        m_driver.ResolveWorldTransforms();
 
         // Editor UI runs after the systems and before rendering, so gizmo drags
         // and inspector edits appear in the same frame instead of one late.
@@ -1980,8 +1903,9 @@ void SupersonicApp::Run() {
         // Driven here rather than by the editor because the request no longer
         // has to come from one: a layer or a script can queue a load, and in a
         // packaged game neither the menu nor the level that asked for it knows
-        // the editor exists.
-        applyPendingSceneLoad();
+        // the editor exists. (ApplyPendingSceneLoad is the driver's; the editor's reaction to a
+        // load is the hook this app gave it, which reads m_editorLayer when it is called.)
+        m_driver.ApplyPendingSceneLoad();
 
         // A load replaces every entity, so last frame's pairs describe a scene
         // that no longer exists: carrying them would report an Exit for handles
@@ -1996,39 +1920,16 @@ void SupersonicApp::Run() {
             m_driver.ClearContactViews();
         }
 
-        // Clicks nothing is going to consume, dropped DOWN HERE rather than
-        // beside the keyboard's equivalent at the top of the frame.
-        //
-        // The two look like the same thing and are not, because the two kinds
-        // of input are computed at opposite ends of the frame. Devices are
-        // polled before the tick loop, so a discard placed there sees this
-        // frame's key edges. Clicks are computed by the UI pass inside BuildUI,
-        // which runs AFTER the tick loop - so the same discard placed there saw
-        // only the PREVIOUS frame's, and the last click made before Play was
-        // pressed survived into the first tick of the run. Which is the bug the
-        // latch was added to fix, arriving by a different route.
-        //
-        // Same every-frame assignment as the tracker above, and for the reason
-        // written there: a clear that is ever missed leaves a click queued with
-        // nothing on screen to explain why the game did something on its first
-        // tick.
-        //
-        // Also while the game is paused: a click made in a pause menu must not reach the world on the first
-        // tick after it closes, and the menu's own OnUpdate may have resumed the game earlier in this very
-        // frame, which is why the state the frame BEGAN with counts as well as the one it ended with.
-        if (!m_playMode.ShouldSimulate() || m_driver.FramePaused() || timeControl.DiscardsQueuedInput()) {
-            UIInput::DiscardPendingClicks(m_registry);
-        }
-
-        // Re-published because a scene load clears the registry, and a stale
-        // context entry is worse than a missing one.
-        m_registry.ctx().insert_or_assign<ContactTracker*>(&m_contactTracker);
+        // The end of the frame's input (CloseFrameInput): clicks nothing is going to consume are dropped, and the tracker is published again
+        // because a scene load clears the registry. The play state is read HERE, after the call that builds the UI, because the
+        // editor can press Stop there; it is the live one, which the click discard reads as well as the state the frame began with.
+        m_driver.CloseFrameInput(m_playMode.ShouldSimulate());
         { SUPERSONIC_PROFILE(ImGuiRender); ImGui::Render(); }
 
         // Again, because the editor may have moved, reparented or created
         // entities. Rendering reads world matrices, so they must reflect what
         // the user just did rather than lagging a frame behind it.
-        { SUPERSONIC_PROFILE(Transform); TransformSystem::UpdateWorldTransforms(m_registry); }
+        m_driver.ResolveWorldTransforms();
 
         // Shared materials resolve onto their components before the renderer
         // reads them, so an edit to one asset shows on every entity using it in

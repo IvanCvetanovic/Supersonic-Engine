@@ -12,11 +12,13 @@
 #include "core/Profiler.hpp"
 #include "core/RecordingSession.hpp"
 #include "core/SceneManager.hpp"
+#include "core/SceneSerializer.hpp"
 #include "core/ScriptEngine.hpp"
 #include "core/SimulationClock.hpp"
 #include "core/SpriteAnimationSystem.hpp"
 #include "core/TickPacer.hpp"
 #include "core/TimeControl.hpp"
+#include "core/TransformSystem.hpp"
 #include "core/UIInput.hpp"
 
 #include <entt/entt.hpp>
@@ -313,6 +315,146 @@ void SimulationDriver::Simulate(const FrameInput& in) {
                "was never run. Ending the run." << std::endl;
         Application::RequestQuit();
     }
+}
+
+// THE FRAME'S OTHER PHASES (HU17, C4), lifted out of SupersonicApp::Run at the statements where they stood, with their comments. What changed
+// is only what a lift forces: the app's members they read are the ones the driver borrows (`m_registry` is `m_p.registry`, `m_layers` is
+// `m_p.layers`, `m_pacer` is `m_p.pacer`, `m_contactTracker` is `m_p.contactTracker`, `m_sceneManager` is `m_p.sceneManager`), the two
+// values Run decided are arguments (`discard`, `shouldSimulateNow`), the paused flag is the driver's own member, and the editor layer's call
+// after a load is the hook the app gave the driver (its lambda reads the editor layer when it is called, not when the driver was built).
+
+void SimulationDriver::PreSimulate(bool discard) {
+    // Nothing is going to consume this frame's input edges, so drop them.
+    //
+    // The latch that hands a press to exactly one tick is only correct
+    // while a tick is coming to collect it. In the editor, while paused, and
+    // while the time-travel debugger is scrubbing, none is - and the
+    // presses queued up instead of expiring, so the first tick after Play
+    // was handed every key touched since the last one. A character jumping
+    // and firing on frame one from input given a minute earlier, in the
+    // editor, before the game started.
+    //
+    // Deliberately outside the rewind check as well as the play check,
+    // because a scrub runs no ticks either.
+    //
+    // And while the GAME is paused (TimeControl): nothing is going to consume them either, and a key
+    // pressed in a pause menu must not reach the world on the first tick after it closes. A hit-stop and a
+    // scale of 0 are NOT in this list: a press made during a freeze is buffered for the first tick after
+    // it (TimeControl::DiscardsQueuedInput).
+    if (discard) {
+        Input::DiscardPendingTickInput();
+    }
+
+    // Tell every layer whose scene was replaced since it last looked (EngineLayer::OnSceneChanged).
+    // ONE call covers a game's loadScene, a New scene, an editor undo and redo and Stop after Play,
+    // because every successful load bumps the registry's SceneGeneration and LayerStack compares it
+    // with what each layer was last told: no call site that replaces a scene has to remember to
+    // announce it. Here, between the frame's last replacement (the editor's panels and the frame-scope
+    // scene load both run after the tick loop) and the first tick that could read a stale handle.
+    m_p.layers.SyncScene(m_p.registry);
+
+    // Whether the game's dial was paused when this frame's ticks were paced (the driver's, set by Simulate): read again
+    // after the layers, which may have resumed it, by the discard of clicks below. Cleared HERE, where it used to be
+    // declared, so a frame whose simulate block does not run reads not paused.
+    ClearFramePaused();
+}
+
+void SimulationDriver::Interpolate() {
+    // And the frame is drawn between the last two ticks. After the loop
+    // and after alpha, so it uses the remainder this frame arrived at: the pacer's
+    // own, which is the float the block stored in the clock's alpha.
+    InterpolationSystem::Apply(m_p.registry, m_p.pacer.Alpha());
+}
+
+void SimulationDriver::UpdateLayers(float deltaTime) {
+    // The per-frame half, after the engine's own systems and before the
+    // world transforms are resolved below - so a layer that moves
+    // something has it rendered this frame rather than next.
+    { SUPERSONIC_PROFILE(GameLayers); m_p.layers.Update(m_p.registry, deltaTime); }
+}
+
+void SimulationDriver::ResolveWorldTransforms() {
+    // The frame resolves the parent/child graph twice: before the editor runs, so the gizmo and viewport picking operate on current world
+    // matrices rather than last frame's, and again after the UI, because the editor may have moved, reparented or created entities and
+    // rendering reads world matrices, so they must reflect what the user just did rather than lagging a frame behind it.
+    { SUPERSONIC_PROFILE(Transform); TransformSystem::UpdateWorldTransforms(m_p.registry); }
+}
+
+void SimulationDriver::ApplyPendingSceneLoad() {
+    if (!m_p.sceneManager.HasPending()) return;
+
+    SerializationResult result{};
+    if (!m_p.sceneManager.ApplyPending(m_p.registry, result)) return;
+
+    if (result.ok) {
+        SUPERSONIC_LOG_INFO("SupersonicApp") << result.message;
+
+        // What was touching in the level just left is not touching in this
+        // one. Play clears the tracker (below) and a load did not, so the first
+        // tick of a new level began by reporting Exit for every pair of the old
+        // one - to handles the clear had retired, which is why no script ever
+        // saw them. Said here so the next reader of the tracker does not have
+        // to work out that the stale events were invisible by luck.
+        m_p.contactTracker.Clear();
+        // And the contacts the debug view holds: they name entities of the level just left.
+        ClearDebugContacts();
+    } else {
+        // A failed load leaves the previous scene open - Deserialize parses
+        // before it touches the registry - so this is a report, not a crash.
+        SUPERSONIC_LOG_ERROR("SupersonicApp") << result.message;
+    }
+
+    // The editor's reaction to a load it may not have asked for: its selection
+    // and its undo stack both describe a scene that is no longer open. The hook is the app's, and it reads the editor layer when it is
+    // CALLED: the layer is made later in the constructor than the driver is built.
+    if (m_onSceneLoaded) {
+        m_onSceneLoaded(result);
+    }
+
+    // The new scene starts from a whole tick, not from part of one.
+    //
+    // Whatever the accumulator was holding was time owed to the level being
+    // left, and the tick loop breaks out the moment a load is queued precisely
+    // so that time is not spent there. Carrying it across would spend it in the
+    // new scene instead - a level that begins a fraction of a tick in, by an
+    // amount that depends on when during the frame the previous level asked to
+    // leave.
+    //
+    // Deliberately NOT counted as dropped time. droppedSeconds means "this
+    // machine could not keep up", which a game can read and act on; a scene
+    // change is not that, and folding it in would make every level transition
+    // look like a performance problem.
+    m_p.pacer.Reset();
+}
+
+void SimulationDriver::CloseFrameInput(bool shouldSimulateNow) {
+    // Clicks nothing is going to consume, dropped DOWN HERE rather than
+    // beside the keyboard's equivalent at the top of the frame.
+    //
+    // The two look like the same thing and are not, because the two kinds
+    // of input are computed at opposite ends of the frame. Devices are
+    // polled before the tick loop, so a discard placed there sees this
+    // frame's key edges. Clicks are computed by the UI pass inside BuildUI,
+    // which runs AFTER the tick loop - so the same discard placed there saw
+    // only the PREVIOUS frame's, and the last click made before Play was
+    // pressed survived into the first tick of the run. Which is the bug the
+    // latch was added to fix, arriving by a different route.
+    //
+    // Same every-frame assignment as the tracker above, and for the reason
+    // written there: a clear that is ever missed leaves a click queued with
+    // nothing on screen to explain why the game did something on its first
+    // tick.
+    //
+    // Also while the game is paused: a click made in a pause menu must not reach the world on the first
+    // tick after it closes, and the menu's own OnUpdate may have resumed the game earlier in this very
+    // frame, which is why the state the frame BEGAN with counts as well as the one it ended with.
+    if (!shouldSimulateNow || m_framePaused || TimeControl::Get(m_p.registry).DiscardsQueuedInput()) {
+        UIInput::DiscardPendingClicks(m_p.registry);
+    }
+
+    // Re-published because a scene load clears the registry, and a stale
+    // context entry is worse than a missing one.
+    m_p.registry.ctx().insert_or_assign<ContactTracker*>(&m_p.contactTracker);
 }
 
 void SimulationDriver::ClearContactViews() {

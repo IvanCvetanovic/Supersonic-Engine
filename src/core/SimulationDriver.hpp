@@ -5,6 +5,8 @@
 
 #include <entt/entity/fwd.hpp>
 
+#include <functional>
+#include <utility>
 #include <vector>
 
 namespace Supersonic {
@@ -14,6 +16,7 @@ class LayerStack;
 class RecordingSession;
 class SceneManager;
 class TickPacer;
+struct SerializationResult;
 
 // THE TICK, AS ONE FUNCTION (HU17, C3).
 //
@@ -40,10 +43,21 @@ class TickPacer;
 // ONE TICK FUNCTION, not a function per tick: the two `break`s (a replay out of recorded ticks, and a scene load asked for by a
 // tick) would become return values, which is where a slip hides. No std::function, no per-tick hook.
 //
-// WHAT STAYS IN Run: the window, the devices, the camera, the editor's gates (`ShouldSimulate() || stepping`, not rewinding), the
-// input discard, SyncScene, Apply, audio, animation, particles, the layers' OnUpdate, the time-travel record, both transform
-// passes, the editor, the scene load, the click discard and everything after. C4 lifts those that need no window into this class
-// as phases, each at the statement where it stood.
+// THE FRAME'S OTHER PHASES (C4). Every other statement of the frame that needs no window, device, audio or editor is a phase of this class,
+// LIFTED out of Run at the statement where it stood, and Run calls it where it stood, with every condition evaluated where it was evaluated:
+// PreSimulate (the input discard, SyncScene, the paused flag's clear), Interpolate, UpdateLayers, ResolveWorldTransforms (both passes),
+// ApplyPendingSceneLoad and CloseFrameInput (the click discard and the tracker's republish). Run hands them the values it had in hand, as plain
+// bools, so a phase never reads the editor's play state: the gate (`ShouldSimulate() || stepping`, not rewinding) and the edit-mode clears
+// stay Run's, and so does everything that writes the app's own members.
+//
+// RunFrame (below) is the ONE definition of the frame minus presentation, for a caller with no window: the same phases in the same order, with
+// the editor's operands fixed to what a headless run has (playing, not stepping, nothing thrown away by a clamp, nobody watching). The app's
+// Run and RunFrame are two statements of one order; tests/test_simdriver.cpp holds them together by a source-text case (order and spelling)
+// and holds RunFrame to the frozen transcription of the old frame, world by world.
+//
+// WHAT STAYS IN Run: the window, the devices (InputPolling::Poll, the camera), the editor's gates, audio, animation and particles, the
+// time-travel record, the editor wiring and BuildUI, the edit-mode clears, ImGui::Render, and everything after. The driver never sets a wall
+// clock on the pacer, which is what makes RunFrame virtual time.
 class SimulationDriver {
 public:
     // What it borrows. References, so a driver cannot be built without them and cannot be pointed elsewhere.
@@ -66,13 +80,48 @@ public:
         bool nobodyWatching{false};     // --frames was given: nobody is there to resume a paused replay (the stall guard)
     };
 
-    explicit SimulationDriver(const Parts& parts) : m_p(parts) {}
+    // Called once for every scene load the frame applied, successful or not, with its result (ApplyPendingSceneLoad).
+    using SceneLoadedHook = std::function<void(const SerializationResult&)>;
+
+    explicit SimulationDriver(const Parts& parts, SceneLoadedHook onSceneLoaded = {})
+        : m_p(parts), m_onSceneLoaded(std::move(onSceneLoaded)) {}
     SimulationDriver(const SimulationDriver&) = delete;
     SimulationDriver& operator=(const SimulationDriver&) = delete;
 
     // The frame's ticks, from the clock and the pacer's BeginFrame to the stall guard. The caller has decided the frame
     // simulates (the editor's Play state, the scrub), exactly as it did when this was inline.
     void Simulate(const FrameInput& in);
+
+    // THE FRAME, phase by phase. Each is the statement or statements Run had at that place, lifted unchanged.
+    //
+    // PreSimulate: where the frame turns to the simulation. `discard` is Run's expression, evaluated at the statement where the old
+    // discard stood: true when nothing is going to consume this frame's input edges (the editor's Pause, a scrub, the game's own pause menu),
+    // and then the edges queued since the last tick are dropped, so the first tick after the resume is not handed a key touched a minute
+    // earlier. Then every layer whose scene was replaced since it last looked is told (LayerStack::SyncScene: one call covers a game's
+    // loadScene, a New scene, an undo and Stop, here between the frame's last replacement and the first tick that could read a stale handle),
+    // and the paused flag is cleared where the local used to be declared, so a frame whose simulate block does not run reads not paused.
+    void PreSimulate(bool discard);
+
+    // The frame is drawn between the last two ticks, by the alpha the pacer ended the frame with (the float Simulate stored in the clock).
+    void Interpolate();
+
+    // The layers' per-frame half, handed the delta the frame was fed (not the tick's), in the profile scope GameLayers.
+    void UpdateLayers(float deltaTime);
+
+    // One pass of the parent/child graph, in the profile scope Transform. The frame makes two, on purpose (before the editor runs, and after
+    // it), and a scene loaded in the frame has a cache only because the second is after the load.
+    void ResolveWorldTransforms();
+
+    // A scene load a layer or a script queued, applied below the UI (a panel iterating the registry while a load clears it is the crash that
+    // placement avoids): on success the tracker and the held contact list are cleared (what was touching in the level just left is not touching in
+    // this one), on a failure only a report is logged (the old scene is still open); then the host's hook is called, once, with the result,
+    // whether it worked or not; then the pacer is reset, so the new scene starts from a whole tick. Nothing pending does nothing at all.
+    void ApplyPendingSceneLoad();
+
+    // The end of the frame's input: clicks nothing will consume are dropped (`shouldSimulateNow` is the play state AS THE UI LEFT IT, which the
+    // caller reads after the call that builds the UI, because the editor can press Stop there; the paused flag is the state the frame began
+    // with; the dial is as it stands), then the tracker's pointer is published again, because a scene load clears the registry.
+    void CloseFrameInput(bool shouldSimulateNow);
 
     // THIS FRAME's contacts, for the editor's count: every tick's, appended. A frame with no tick has none.
     const std::vector<PhysicsSystem::Contact>& FrameContacts() const { return m_frameContacts; }
@@ -93,6 +142,7 @@ public:
 
 private:
     Parts m_p;
+    SceneLoadedHook m_onSceneLoaded;
 
     // Reused between frames so the tick does not allocate per step.
     std::vector<PhysicsSystem::Contact> m_stepContacts;

@@ -66,6 +66,17 @@ mesh and texture uploads
 renderer.DrawFrame                <- shadow pass, scene pass, ImGui pass
 ```
 
+**Which statements of this order are the driver's** (HU17 C3 and C4, `core/SimulationDriver.hpp`). Run is still the one function with the
+window, and it still owns the order, but every phase of the frame that needs no window, device, audio or editor is a call of a
+`SimulationDriver`, made at the statement where the phase stood: `PreSimulate` (the input discard, `SyncScene`, the paused flag's clear),
+`Simulate` (the tick), `Interpolate`, `UpdateLayers` (the layers' `OnUpdate`), `ResolveWorldTransforms` (both passes),
+`ApplyPendingSceneLoad` and `CloseFrameInput` (the click discard and the tracker's republish). What stays in Run is what writes the app's own
+members or reads the editor: the gates (`ShouldSimulate() || stepping`, not rewinding), audio, animation and particles, the time-travel record,
+the editor wiring and `BuildUI`, the edit-mode clears and `ImGui::Render`. Run hands each phase the values it had in hand as plain arguments
+(the discard bool is Run's own expression, evaluated where the old discard stood; `CloseFrameInput` gets the play state read after the UI,
+because the editor can press Stop there), so a phase never reads the editor's state; the editor's reaction to a scene load is the one hook the
+app gives the driver, a lambda that reads the editor layer when it is called.
+
 Two constraints are easy to break and expensive when broken:
 
 1. **The offscreen viewport target may only be recreated at the top of the
@@ -87,8 +98,10 @@ parent link, and `TransformSystem` resolves the graph into
 Everything downstream — the scene pass, the shadow pass, viewport picking and the
 gizmo — reads the **world** matrix. That is what makes parenting work everywhere
 at once instead of in one place. `TransformSystem::UpdateWorldTransforms` runs
-twice per frame: before the editor, so the gizmo and picking see current
-matrices, and after it, so rendering reflects the edit just made.
+twice per frame (`SimulationDriver::ResolveWorldTransforms`, called by Run): before
+the editor, so the gizmo and picking see current matrices, and after it, so rendering
+reflects the edit just made. A scene loaded in the frame has a cache by the end of it
+only because the second pass is after the load.
 
 Two invariants:
 

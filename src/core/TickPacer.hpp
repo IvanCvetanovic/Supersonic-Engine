@@ -44,7 +44,7 @@ namespace Supersonic {
 //
 // WHILE STOPPED (paused, a scale of 0, or a hit-stop pending) NO TICK RUNS, and the accumulator keeps only
 // its FRACTION of one tick (std::fmod, which is exact), not counted as dropped. A stop starts from a whole
-// tick for the reason a scene load does (SupersonicApp::applyPendingSceneLoad): time owed before it is not
+// tick for the reason a scene load does (SimulationDriver::ApplyPendingSceneLoad): time owed before it is not
 // spent after it, so resuming never bursts, and alpha, which is that fraction over the tick, stays still
 // while the world is frozen. A HOLD IS NOT A STOP: held ticks run (the layers tick under it), so a hold
 // requested in tick k does not end the frame's ticks, where a hit-stop requested in tick k does.

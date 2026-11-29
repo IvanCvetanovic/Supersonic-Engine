@@ -105,7 +105,7 @@ void TickPacer::EndFrame() {
         // STOPPED - already in force when the frame began, or asked for by one of its own ticks (a hit-stop).
         // The accumulator keeps only its fraction of one tick, and the ticks it still owed are not counted as
         // dropped. Time owed before a stop is not spent after it - the reason a scene load starts from a whole
-        // tick (SupersonicApp::applyPendingSceneLoad) - so resuming never bursts, and alpha holds still while
+        // tick (SimulationDriver::ApplyPendingSceneLoad) - so resuming never bursts, and alpha holds still while
         // the world is frozen. fmod is exact, so this is a function of the numbers and nothing else.
         if (m_gameTick > 0.0f) m_accumulator = std::fmod(m_accumulator, m_gameTick);
     } else if ((m_ticks >= m_cap || m_budgetCut) && m_accumulator > 0.0f) {

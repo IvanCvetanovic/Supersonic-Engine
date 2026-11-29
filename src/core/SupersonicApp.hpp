@@ -88,8 +88,6 @@ public:
 private:
     void initECS();
 
-    void applyPendingSceneLoad();
-
     // Reads the window's events during the constructor and while a layer is
     // attached, when the game asked (GameManifest::pumpEventsDuringStartup).
     // A no-op otherwise, and on a platform whose window is not GLFW's.
@@ -296,12 +294,21 @@ private:
     // writeScreenshot has said that its picture holds no screen overlay (the overlay was drawn on the window).
     bool m_screenshotOverlayNoted{false};
 
-    // THE TICK (core/SimulationDriver.hpp), borrowing the registry, the layers, the pacer, the contact tracker, the scene manager
-    // and the recording session above, and owning what the moved text alone writes: the tick's two contact lists, the frame's
-    // list for the editor's count, the debug view's held copy of the last tick's, and the dial's pause as the frame saw it.
-    // Declared LAST, so it is destroyed FIRST and nothing it borrows is gone while it exists: the tracker in particular is
+    // THE TICK AND THE FRAME'S OTHER PHASES (core/SimulationDriver.hpp), borrowing the registry, the layers, the pacer, the contact
+    // tracker, the scene manager and the recording session above, and owning what the moved text alone writes: the tick's two contact
+    // lists, the frame's list for the editor's count, the debug view's held copy of the last tick's, and the dial's pause as the frame
+    // saw it. Declared LAST, so it is destroyed FIRST and nothing it borrows is gone while it exists: the tracker in particular is
     // declared before the registry and dies after it, with a raw pointer to it in the registry's context, and stays where it is.
-    SimulationDriver m_driver{SimulationDriver::Parts{m_registry, m_layers, m_pacer, m_contactTracker, m_sceneManager, m_recordingSession}};
+    //
+    // THE HOOK is the editor's reaction to a scene load (selection and undo describe a scene that is no longer open). It reads
+    // `m_editorLayer` WHEN IT IS CALLED: the editor layer is made later in the constructor than this member, so a capture of
+    // `m_editorLayer.get()` taken here would be null for ever, and the null guard (the original's) would turn that into silence.
+    SimulationDriver m_driver{SimulationDriver::Parts{m_registry, m_layers, m_pacer, m_contactTracker, m_sceneManager, m_recordingSession},
+                              [this](const SerializationResult& result) {
+                                  if (m_editorLayer) {
+                                      m_editorLayer->OnSceneLoaded(m_registry, result);
+                                  }
+                              }};
 };
 
 } // namespace Supersonic

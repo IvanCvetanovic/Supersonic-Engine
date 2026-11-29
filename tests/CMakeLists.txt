@@ -104,7 +104,9 @@ set_tests_properties(test_debugdraw PROPERTIES WORKING_DIRECTORY "${SUPERSONIC_S
 # The simulation driver's suite (HU17): created in C0 with what needs no driver - LegacyFrame, a verbatim transcription of the old
 # frame that must reproduce the checkpoints the real app recorded, its own negative control, the corpus fixtures' claims, and
 # source-text cases on what SupersonicApp::Run hands its phases and the order it calls them in; and, from C2 and C3, the frame delta's
-# function and the tick itself (SimulationDriver::Simulate) held to that transcription world by world. WORKING_DIRECTORY: it reads
+# function and the tick itself (SimulationDriver::Simulate) held to that transcription world by world; and, from C4, the frame's other
+# phases (PreSimulate, Interpolate, UpdateLayers, ResolveWorldTransforms, ApplyPendingSceneLoad, CloseFrameInput) one case each.
+# WORKING_DIRECTORY: it reads src/core/SupersonicApp.hpp (the scene-loaded hook),
 # src/core/SupersonicApp.cpp, src/core/SimulationDriver.cpp, src/core/FrameTiming.hpp, src/core/SimulationClock.hpp,
 # assets/scenes/MainScene.scene and tests/smoke/driver_*.scene and debugdraw_30hz.scene, which resolve against the repository root.
 add_engine_test(test_simdriver)
