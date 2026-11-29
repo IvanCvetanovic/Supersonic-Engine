@@ -736,10 +736,15 @@ that reseeds mid-run does it from simulation state, which a replay reproduces.
   RandomWalk and SignalDemo record EXACTLY the pinned checkpoints as a packaged game (H6 of `docs/planning/2026-11-27-plan/cards/HU17.md`).
 - `--step <s>` is `--fixed-step <s>` (absent: the bare flag, 1/60), `--window <W>x<H>` is the engine's `--window` for every run, and
   `--env VAR=VALUE` (repeatable) sets a variable in the environment of the engine runs. `--exe` may name the trace host below.
-- A **second negative control** runs after the third step: the checkpoint at tick 60 is corrupted and the replay must fail with
-  `diverged at tick 60`, once. The control above it corrupts the LAST checkpoint, which only `finishRecording` compares
-  (`stepRecording` returns false for a tick at or past the recording's end before it compares anything); the comparison inside the
-  tick loop, which every other checkpoint goes through, was run by no script. `tools/verify-replay.ps1` has it, written and not run.
+- A **second negative control** runs after the third step: the checkpoint at tick 60 and every checkpoint after it but the last
+  are rewritten, and the replay must fail AT 60 and name no later tick. The control above it corrupts the LAST checkpoint, which
+  only `finishRecording` compares (`stepRecording` returns false for a tick at or past the recording's end before it compares
+  anything); the comparison inside the tick loop, which every other checkpoint goes through, was run by no script. The later
+  checkpoints are rewritten too because the loop keeps only the first divergence (`&& !m_replayDiverged`) and a rewritten RECORDED
+  hash does not change the world, so the later ones would otherwise still agree and a lost guard would show nothing; a recording
+  with only one checkpoint between tick 60 and its last (TimeStutter's) says the guard is NOT CHECKED there, and a recording with
+  none says the whole control is, in the last line it prints (the corpus's K18b holds the guard on MainScene).
+  `tools/verify-replay.ps1` has it, written and not run.
 
 `tools/check.sh replay` also pins SignalDemo's four checkpoints (`0:6cc46ebd12855acd,60:5ea63bf26c504a49,120:bfefa06d65932525,180:92bb440d1eb04573`,
 recorded in the S6 handoff) and the parented and interpolated worlds of the simulation corpus (K9 to K12, below); adding a pin is not
@@ -754,6 +759,7 @@ read as one that passed.
 cmake --build build --target sim_trace_host GameScripts
 tools/verify-sim-corpus.sh record   --host build/tests/sim_trace_host --out <dir>      # the unmodified app: every line twice, kept only if identical
 tools/verify-sim-corpus.sh compare  --base <dir> --host build/tests/sim_trace_host      # this build twice, then against <dir>, line for line
+tools/verify-sim-corpus.sh compare  --base <dir> --host <host> --files trace,recording.replay,exit   # the form for ANOTHER machine
 tools/verify-sim-corpus.sh selftest --host build/tests/sim_trace_host                   # the tool's own controls (CONTROL BROKEN when one cannot fail)
 tools/verify-sim-corpus.sh list
 ```
@@ -761,9 +767,10 @@ tools/verify-sim-corpus.sh list
 HU17 moves the tick loop out of `SupersonicApp::Run` and the first half must change nothing, which most pinned values cannot show: they
 never run the app's loop, and the replay checkpoints that do are blind to the parent world-matrix cache physics reads (H1) and to the
 pose a final checkpoint hashes (H3), because no pinned scene has a parented collider or an interpolated entity. So before any `src/`
-change the unmodified app was run over `tests/trace/corpus.txt` (K1 to K21, 28 runs: the four pinned scenes, the same worlds at other
-frame steps, a parented world, interpolated worlds, a scene load, a clock edit, a replay past its end, corrupted checkpoints, an
-unreadable replay, an unwritable record path, a hull loaded inside a tick), through `tests/sim_trace_host.cpp`: the real app as a
+change the unmodified app was run over `tests/trace/corpus.txt` (K1 to K22, 29 runs: the four pinned scenes, the same worlds at other
+frame steps, a parented world, interpolated worlds, a scene load through TimeStutter and one through MainScene (which needs no
+plugin, so that `test_simdriver` can be held to the real app's trace of a load), a clock edit, a replay past its end, corrupted checkpoints, an unreadable replay, an unwritable record path, a hull loaded inside a
+tick), through `tests/sim_trace_host.cpp`: the real app as a
 packaged game with `tests/trace/TraceLayer.hpp`, which writes one `T` line per tick, one `F` line per frame, an `S` line per scene
 replacement and an `H` line (are the scripts resolved) in columns the hash cannot see, and `tests/trace/Extras.hpp`
 (`SUPERSONIC_TRACE_EXTRAS`: `interp:<tag|*>`, `load@<tick>:<scene>`, `clockedit@<tick>:<seconds>`). Those traces are kept outside git
@@ -775,7 +782,18 @@ the base from the OLD tree built with the NEW file. The build copies `GameScript
 would otherwise run script-less and read green. Each line also carries its pin (`pin=`), so a blind run fails when it is made.
 These are same-machine values, never portable goldens, like the fixtures' baselines. `tests/test_simdriver.cpp` carries the half that
 runs in every `ctest`, on every compiler: `LegacyFrame`, a frozen transcription of the old frame that reproduces the checkpoints the
-real app recorded.
+real app recorded, and runs its replay, scene-load and stall halves against the real app's values for them.
+
+What is stored per run is `trace`, `recording.replay`, `exit`, and `stdout` and `stderr` with the wall-time blocks, the pipeline
+cache's own state lines (`cache/pipeline_cache.bin` is git-ignored: a tree without one says "Starting empty" where the base said
+"Reusing") and CR at the end of a line removed, the run's folder written `@DIR@` and the checkout's own path `@ROOT@` (the engine
+says where its assets resolve from), so a base compares from any checkout and any cache state; a run whose stored text still names
+either fails by name. The stdout and stderr still name the machine (the device, the worker count, the audio device): **for another
+machine compare `--files trace,recording.replay,exit`**. `compare` refuses a base with no `MANIFEST`, a line it was not asked for
+(`--only K11` is not a line: K11a to K11d are), a comparison of no line, and an `--out` that holds a kept set, the base or anything
+that is not a set; `record` replaces a kept set only with `--replace`, and only after the new one is made. The base is kept outside
+git because it is a same-machine oracle; to move it to another machine, archive it with its `MANIFEST` and give the archive's md5
+(the C8 handoff does).
 
 ### With validation layers, if the SDK is not installed system-wide
 
