@@ -13,14 +13,16 @@ inline constexpr float kMaxFrameDelta = 0.10f;
 //
 // These were three statements in the middle of SupersonicApp::Run, in the same 1500-line function as the window and the
 // swapchain, so the one piece of the loop's arithmetic that a player's frame rate reaches could be exercised by nothing but a
-// free-running run of the whole app. (Every run a gate makes is --fixed-step, where the clamp is not in force at all.) As a
-// function of its three arguments it is held, bit for bit, against a verbatim copy of the old statements over ten thousand
-// generated frames (tests/test_simdriver.cpp, LegacyFrameDelta), and Run's CALL of it is held by a source-text case.
+// free-running run of the whole app. (Every pin, replay, trace, picture and speed run is --fixed-step, where the clamp is not in
+// force at all; four launches of tools/check.sh validation are not, and do take the free-running branch, but none of them looks
+// at what it computes.) As a function of its three arguments it is held, bit for bit, against a verbatim copy of the old
+// statements over ten thousand generated frames (tests/test_simdriver.cpp, LegacyFrameDelta), and Run's CALL of it is held by a
+// source-text case.
 struct FrameDelta {
     // The elapsed seconds between the two readings as the app measured them: a float, signed (a clock that went backwards is
     // negative here), unclamped, and NOT replaced by the fixed step. The perf sample reports it, because the readout must say
-    // what the player saw, and the frame limiter takes its work seconds from it. It is the one value all three readers use:
-    // Run replaces the earlier reading right after the call, so a reader that worked it out again would read 0.
+    // what the player saw, and the frame limiter takes its work seconds from it. The clamp below works on it too, and all three
+    // use the one value: Run replaces the earlier reading right after the call, so a reader that worked it out again would read 0.
     float rawDelta{0.0f};
 
     // What the simulation is fed this frame: the authored fixed step when one is in force, otherwise rawDelta clamped to

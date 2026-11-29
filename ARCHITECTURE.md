@@ -1502,11 +1502,17 @@ now kept verbatim in `tests/test_timecontrol.cpp` as the oracle the class is hel
 bit for bit. The clamp and the arithmetic around it (the elapsed time cast to float
 after the subtraction, the fixed step of `--fixed-step`, the time the clamp throws
 away) are `ComputeFrameDelta` (`core/FrameTiming.hpp`, HU17 C2), a pure function of
-two clock readings and the authored step that `Run` calls once a frame and reads all
-three of its numbers from: the delta the simulation is fed, the perf sample's and the
-limiter's work seconds. It is held bit for bit against the old statements in
-`tests/test_simdriver.cpp` (`LegacyFrameDelta`); the free-running branch is run by
-no gate (every one is `--fixed-step`), so `Run`'s call is held by a source-text case.
+two clock readings and the authored step that `Run` calls once a frame. Its answer
+has three fields: `rawDelta`, the elapsed time as measured, which the clamp works on
+inside the function and which `Run` hands, the same value, to the perf sample and to
+the limiter's work seconds (the earlier reading is replaced right after the call, so
+no site can work it out again); `deltaTime`, what the simulation is fed; and
+`clampedAway`, the time the clamp threw away. It is held bit for bit against the old
+statements in `tests/test_simdriver.cpp` (`LegacyFrameDelta`). The free-running
+branch (no `--fixed-step`) is taken by four launches of `tools/check.sh validation`,
+which look at nothing it computes, and by no pin, replay, trace, picture or speed
+run (every one of those is `--fixed-step`), so `Run`'s call of the function is held
+by a source-text case.
 
 The step is fixed at 1/60 s so the same scene behaves the same way on a fast
 machine and a slow one. Two separate guards protect it, and both discard time on

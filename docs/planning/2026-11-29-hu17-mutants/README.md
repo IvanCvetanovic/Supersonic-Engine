@@ -75,11 +75,15 @@ one inside the function. `test_simdriver` is 163 checks unmutated.
 | `c2-X33-boundary-inclusive.patch` | `>=` for `>` at the clamp (D) | this stage's own | 0: EQUIVALENT (the excess is 0.0 at the boundary either way) | not run |
 
 `c2-freerun-probe.sh` is not a mutant: a ONE-OFF, wall-clock dependent probe of the free-running branch through the real app (the
-trace host without `--fixed-step`, stopped for half a second at frame 100). The card says nothing that runs the app can see this
-branch; this shows what a person or a later card can see of it. On this box, GCC 13.3 Release, lavapipe under Xvfb, the unmodified
+trace host without `--fixed-step`, stopped for half a second at frame 100). The card said no gate runs this branch, and that was
+wrong: four launches of `tools/check.sh validation` take it and look at nothing it computes, so what no gate holds is its value. This shows what a person or a later card can see of it. On this box, GCC 13.3 Release, lavapipe under Xvfb, the unmodified
 app (twice) and this build (four times) raised `droppedSeconds` by 0.461 to 0.480 s in frame 100, five ticks in it, a run total of
 0.59 to 0.62 s; X20 gave a total of 0.052 s, M27 and X23 ran no tick at all, M28 dropped 2894 s, X21 raised it by 0.917 s in that
-frame (1.157 s in all), and X18 (the perf sample) was not visible, as was to be expected: that and the limiter's work seconds are held
-by the source-text case alone. Run it as `bash docs/planning/2026-11-29-hu17-mutants/c2-freerun-probe.sh build/tests/sim_trace_host
-<tag> <out dir>`.
+frame (1.157 s in all), and X18 (the perf sample) was probed and was not visible, as was to be expected. X19 (the limiter's work
+seconds) was not probed and cannot differ in that run (they are read at one place, a dynamic-resolution controller, which a
+`--frames` run of the trace host does not build), and X22 is the identity in a free-running run; the perf sample and the limiter
+are held by the source-text case alone. Run it as `bash docs/planning/2026-11-29-hu17-mutants/c2-freerun-probe.sh
+build/tests/sim_trace_host <tag> <out dir>` (the out dir may be relative to where you are). It needs `pkill`, `python3` and, with
+no display on Linux, `xvfb-run`; it prints `NOT CHECKED` and exits 77 where one is missing or nothing could be stopped, and was
+measured on Linux only.
 

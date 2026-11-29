@@ -119,9 +119,13 @@ std::string readFile(const std::string& path) {
 
 namespace legacy {
 
-constexpr float kMaxFrameDelta = 0.10f;               // SupersonicApp.cpp:74, held to the text by a source case below
-constexpr float kFixedPhysicsStep = 1.0f / 60.0f;     // :80
-constexpr float kDefaultGameTick = 1.0f / 60.0f;      // :84
+// Each was file-local to SupersonicApp.cpp (:74, :80, :84) and is a constant of its own here. The real ones are `inline constexpr` in
+// core/FrameTiming.hpp (the clamp, since C2) and core/SimulationClock.hpp (the other two, since C1); the source-text case below reads
+// the three declarations there, and the first check of testFrameTimingIsTheOldArithmeticBitForBit holds this clamp to the header's
+// to the bit.
+constexpr float kMaxFrameDelta = 0.10f;
+constexpr float kFixedPhysicsStep = 1.0f / 60.0f;
+constexpr float kDefaultGameTick = 1.0f / 60.0f;
 
 // The members of SupersonicApp the transcribed lines read or write, each with the name it has there.
 struct World {
@@ -1110,7 +1114,7 @@ void testFrameTimingIsTheOldArithmeticBitForBit() {
     // the double subtraction: a function that cast each reading first would agree near zero and disagree after an hour, which
     // is what the later clocks are for), each of 2500 frames of every shape the arithmetic has a branch for: a normal frame of
     // 0 to 0.25 s (both sides of the 0.10 s clamp), a frame of no time, a clock that went backwards, the 0.15 s hitch, a frame
-    // of exactly the clamp, a window dragged for 0.5 to 3 s; each under all three fixed steps, 0 (free-running), 1/60 and 0.04.
+    // of exactly the clamp, a window dragged for 0.5 to 3 s; each under all three steps, 0 (free-running), 1/60 and 0.04.
     CHECK_MSG(bitsOf(kMaxFrameDelta) == bitsOf(legacy::kMaxFrameDelta), "the clamp is the old clamp, 0.10 s, to the bit");
 
     const float steps[] = {0.0f, 1.0f / 60.0f, 0.04f};
@@ -1296,8 +1300,8 @@ std::string textOfRun(const std::string& source) {
 void testRunHandsThePhasesWhatTheyAreMeantToGet() {
     // SOURCE TEXT, spelling and not meaning (precedent: test_debugdraw's feeds-the-held-list case). What SupersonicApp::Run hands
     // the simulate block and what it does after it, as the text spells them at the commit under test: the call of
-    // ComputeFrameDelta and the one rawDelta its three readers share (the old inline arithmetic until C2), the input discard's
-    // expression, the pacer's own BeginFrame call, the stall guard's `maxFrames > 0`, the replay's early break, the click
+    // ComputeFrameDelta and the one rawDelta the perf sample and the limiter both read (the old inline arithmetic until C2), the
+    // input discard's expression, the pacer's own BeginFrame call, the stall guard's `maxFrames > 0`, the replay's early break, the click
     // discard's expression, and the three constants the transcription above copies. They are the catchers of the
     // mutants no corpus line reaches (M23, M24, M26 to M28): no K line varies `clampedAway`, `stepping` or the editor's
     // operands, so a Run that handed 0, false or true for any of them leaves every pin, probe, trace and picture green.
@@ -1331,10 +1335,11 @@ void testRunHandsThePhasesWhatTheyAreMeantToGet() {
 
     // The frame-delta arithmetic moved into ComputeFrameDelta (C2). Run makes ONE call with the two clock readings and the
     // authored step, replaces the earlier reading at once (M27: the two readings swapped; M28: the replacement dropped), and
-    // reads all three of its numbers from the one answer: the frame's delta, the perf sample and the limiter's work seconds are
-    // the SAME rawDelta, so no site recomputes it (after `lastTime = currentTime` a recomputation is 0). The free-running branch of
-    // the arithmetic (no --fixed-step) is run by no pin, probe, trace or picture, so this spelling and LegacyFrameDelta's
-    // agreement with the function are what hold it.
+    // keeps the one answer whole, reading its three fields once each: the perf sample and the limiter's work seconds are handed the
+    // SAME rawDelta (the clamp has worked on it inside the function), so no site recomputes it (after `lastTime = currentTime` a
+    // recomputation is 0). The free-running branch of the arithmetic (no --fixed-step) is taken by no pin, replay, trace, picture
+    // or speed run, and by four launches of tools/check.sh validation that look at nothing it computes, so this spelling and
+    // LegacyFrameDelta's agreement with the function are what hold it.
     const auto countOf = [](const std::string& haystack, const std::string& needle) {
         size_t count = 0;
         for (size_t at = haystack.find(needle); at != std::string::npos; at = haystack.find(needle, at + 1)) ++count;
