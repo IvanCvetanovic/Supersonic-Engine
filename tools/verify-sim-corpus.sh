@@ -38,7 +38,8 @@
 # where its assets resolve from, so a base made in one checkout would differ in every line from a run in another), the
 # pipeline cache's own state lines left out (`[PipelineCache] Reusing/Starting empty/Saved/Discarding`: cache/pipeline_cache.bin
 # is git-ignored and a first run on a tree has none, which changed three lines of every line's stdout), and a CR at the end of a
-# line dropped (a Windows host writes CRLF).
+# line dropped (a Windows host writes CRLF). `compare` does not read one number of the stored stdout and stderr: the
+# gamepad scan's milliseconds (a clock reading, `canon_clock` below), on both sides; every other byte of them it does.
 #
 # EXIT STATUS. 0: every line ran, repeated, matched its pin and (for compare) its base. 1: a failure. 77: NOT CHECKED, never
 # a pass: there is nowhere to open a window (SUPERSONIC_REQUIRE_DISPLAY is read by tools/check.sh, not by this tool: 77 is
@@ -363,6 +364,15 @@ run_set() {
 
 # ---- comparing two sets ------------------------------------------------------------------------------------------------
 
+# The one number of the engine's own log that is a clock reading: "[Input] Gamepad scan done in N ms; no gamepad."
+# (src/platform/InputPolling.cpp) is how long the first poll of the pad took, 0 on one run and 1 on the next. It is in the stored
+# stdout of every line, and the normaliser above cannot drop it (it drops the lines that END in "ms"; this one ends in its
+# verdict), so two correct runs of one unchanged build could read DIFFERENT (K20 once, K3 the next time). It is not taken out of
+# what is STORED: a kept base is never re-made for the tool's convenience. compare reads it as `@MS@` on both sides, in stdout
+# and stderr only (never the trace, the recording or the exit status), and everything else of the line - the words after the
+# number, a gamepad that IS connected - is still compared.
+canon_clock() { sed -E 's/(Gamepad scan done in )[0-9]+( ms; )/\1@MS@\2/' "$1"; }
+
 # first_difference <base file> <new file>: the first line that differs, both versions.
 first_difference() {
     awk -v a="$1" -v b="$2" '
@@ -400,10 +410,18 @@ compare_sets() {
                 differs=1; continue
             fi
             COMPARED_FILES=$((COMPARED_FILES + 1))
-            if ! cmp -s "$base/$id/$file" "$new/$id/$file"; then
-                echo "  $id/$file differs, first at $(first_difference "$base/$id/$file" "$new/$id/$file")"
-                differs=1
-            fi
+            case "$file" in
+                stdout|stderr)
+                    if ! cmp -s <(canon_clock "$base/$id/$file") <(canon_clock "$new/$id/$file"); then
+                        echo "  $id/$file differs, first at $(first_difference <(canon_clock "$base/$id/$file") <(canon_clock "$new/$id/$file"))"
+                        differs=1
+                    fi ;;
+                *)
+                    if ! cmp -s "$base/$id/$file" "$new/$id/$file"; then
+                        echo "  $id/$file differs, first at $(first_difference "$base/$id/$file" "$new/$id/$file")"
+                        differs=1
+                    fi ;;
+            esac
         done
     done
     if [ "$COMPARED_FILES" -eq 0 ]; then
@@ -712,6 +730,28 @@ cmd_selftest() {
             else broken_control "compare against an altered base failed but did not name the file: $(printf '%s' "$log11" | tail -3 | tr '\n' '|')"; fi
         fi
     fi
+
+    echo "Control 12: compare does not read the one wall-clock number of the engine's own log (the gamepad scan's milliseconds), and reads everything else."
+    # "[Input] Gamepad scan done in N ms; no gamepad." says how long the first poll of the pad took, 0 on one run and 1 on the
+    # next. It was in 29 of 29 stored stdouts and made two correct runs read DIFFERENT (K20, then K3, in two runs of one
+    # unchanged host); the normaliser drops lines that END in "ms", and this one ends in its verdict.
+    local c12
+    for c12 in a b c d e f g h; do mkdir -p "$work/c12$c12/K1"; printf '0\n' > "$work/c12$c12/K1/exit"; done
+    clock_log() { printf '%s\n%s\n%s\n' "[Input] Looking for gamepads (the first poll)." "[Input] Gamepad scan done in $1 ms; $2" "[Engine] Clean exit."; }
+    clock_log 0 "no gamepad." > "$work/c12a/K1/stdout";                     clock_log 0 "no gamepad." > "$work/c12a/K1/stderr"
+    clock_log 17 "no gamepad." > "$work/c12b/K1/stdout";                    clock_log 123 "no gamepad." > "$work/c12b/K1/stderr"
+    clock_log 0 "a gamepad is connected." > "$work/c12c/K1/stdout";         clock_log 0 "no gamepad." > "$work/c12c/K1/stderr"
+    clock_log 0 "no gamepad." | sed 's/Clean exit/Clean exit!/' > "$work/c12d/K1/stdout"; clock_log 0 "no gamepad." > "$work/c12d/K1/stderr"
+    printf 'F 1 Gamepad scan done in 0 ms; no gamepad.\n' > "$work/c12e/K1/trace"; clock_log 0 "no gamepad." > "$work/c12e/K1/stdout"
+    printf 'F 1 Gamepad scan done in 17 ms; no gamepad.\n' > "$work/c12f/K1/trace"; clock_log 0 "no gamepad." > "$work/c12f/K1/stdout"
+    clock_log 0 "no gamepad." > "$work/c12g/K1/stdout"; printf 'x' >> "$work/c12g/K1/stdout"      # the same, one byte more at the end
+    clock_log 0 "no gamepad." > "$work/c12h/K1/stdout"
+    if compare_sets "$work/c12a" "$work/c12b" >/dev/null 2>&1; then passed "stdout and stderr that differ only in the scan's milliseconds are identical"
+    else broken_control "two stdouts that differ only in the gamepad scan's milliseconds (0 against 17, 0 against 123 in stderr) read DIFFERENT: a correct run can fail the comparison"; fi
+    if compare_sets "$work/c12a" "$work/c12c" >/dev/null 2>&1; then broken_control "the words after the number (a gamepad is connected) were not compared"; else passed "the words after the number are still compared"; fi
+    if compare_sets "$work/c12a" "$work/c12d" >/dev/null 2>&1; then broken_control "another line of the stdout changed and compare said identical"; else passed "another line of the stdout is still compared"; fi
+    if compare_sets "$work/c12e" "$work/c12f" >/dev/null 2>&1; then broken_control "the number in a TRACE was not compared"; else passed "the number in a trace is compared as it is: only stdout and stderr are canonicalised"; fi
+    if compare_sets "$work/c12g" "$work/c12h" >/dev/null 2>&1; then broken_control "one byte of difference at the end of a stdout was not seen"; else passed "a byte more at the end is still a difference"; fi
 
     if [ "$broken" -ne 0 ]; then echo "selftest: CONTROL BROKEN" >&2; exit 1; fi
     if [ "$CONTROL6_NOT_RUN" -eq 1 ]; then echo "selftest: every control that could run held (control 6 NOT RUN here: a plugin sits in build/Release or build/Debug; 6b held)."; exit 0; fi
