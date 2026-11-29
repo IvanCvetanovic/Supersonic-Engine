@@ -168,14 +168,23 @@ Write-Host "     $($reported.Trim())" -ForegroundColor Green
 #
 # WRITTEN, NOT RUN: the cloud box has no pwsh. The control above corrupts the LAST checkpoint, which only finishRecording
 # compares (stepRecording returns false for a tick at or past the recording's end before it compares anything). The comparison
-# INSIDE the tick loop, which every other checkpoint goes through, was run by no script. This corrupts tick 60 and requires
-# the replay to fail AT 60 and to name only that one (the first divergence is the one kept).
+# INSIDE the tick loop, which every other checkpoint goes through, was run by no script. This rewrites tick 60 and requires
+# the replay to fail AT 60. The guard that keeps only the FIRST divergence needs the later mid-run checkpoints rewritten as
+# well (a rewritten recorded hash does not change the world, so they would otherwise still agree): every checkpoint between
+# tick 60 and the last is rewritten, and no divergence but tick 60 may be named.
 $midTick = 60
+$midNotRun = $false
 $midAt = @(0..($lines.Count - 1) | Where-Object { $lines[$_] -match "^checkpoint $midTick " })
 if ($midAt.Count -gt 0 -and "$midTick" -ne "$tick") {
-    Write-Host "     ... and one in the middle of the run, at tick $midTick, which only the loop's own compare sees" -ForegroundColor Cyan
     $midLines = Get-Content $recorded
-    $midLines[$midAt[0]] = "checkpoint $midTick deadbeefdeadbeef"
+    $midTicks = @()
+    for ($i = 0; $i -lt $midLines.Count; $i++) {
+        if ($midLines[$i] -match '^checkpoint (\d+) ') {
+            $t = [int64]$Matches[1]
+            if ($t -ge $midTick -and "$t" -ne "$tick") { $midLines[$i] = "checkpoint $t deadbeefdeadbeef"; $midTicks += $t }
+        }
+    }
+    Write-Host "     ... and $($midTicks.Count) in the middle of the run (tick $($midTicks -join ' ')), which only the loop's own compare sees" -ForegroundColor Cyan
     $corruptMid = Join-Path $work "corrupted-mid.replay"
     Set-Content -Path $corruptMid -Value $midLines
     $mid = Invoke-Engine @("--frames", $Frames, "--fixed-step", "--scene", $Scene, "--replay", $corruptMid)
@@ -193,10 +202,18 @@ if ($midAt.Count -gt 0 -and "$midTick" -ne "$tick") {
         Write-Error "A divergence at a later tick was reported as well as the first: only the first is meant to be kept."
     }
     Write-Host "     $($midReported[0].Trim())" -ForegroundColor Green
+    if ($midTicks.Count -lt 2) {
+        Write-Host "     (NOT CHECKED here: the first-divergence-kept guard. This recording has one checkpoint between tick $midTick and its last, so there is no second one to rewrite; the corpus's K18b holds it.)" -ForegroundColor Yellow
+    }
 } else {
-    Write-Host "     (the mid-run control was NOT RUN: this recording has no checkpoint at tick $midTick before its last one)" -ForegroundColor Yellow
+    Write-Host "     (NOT CHECKED: the mid-run control did not run: this recording has no checkpoint at tick $midTick before its last one)" -ForegroundColor Yellow
+    $midNotRun = $true
 }
 
 Remove-Item -Recurse -Force $work -ErrorAction SilentlyContinue
 Write-Host ""
-Write-Host "Replay reproduces, and a one-byte change is caught at the right tick." -ForegroundColor Green
+if ($midNotRun) {
+    Write-Host "Replay reproduces, and a one-byte change in the LAST checkpoint is caught at the right tick (the middle of the run was NOT CHECKED)." -ForegroundColor Yellow
+} else {
+    Write-Host "Replay reproduces, and a one-byte change is caught at the right tick." -ForegroundColor Green
+}

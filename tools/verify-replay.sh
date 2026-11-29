@@ -298,15 +298,24 @@ echo "     $REPORTED"
 # The control above corrupts the LAST checkpoint, and that one is special: stepRecording returns false for a tick at or
 # past the recording's end BEFORE it compares anything, so the last checkpoint is compared only by finishRecording, after
 # the loop. The comparison INSIDE the loop - the one every checkpoint but the last goes through, at tick 60 and 120 of
-# MainScene - was run by no script: delete it, or lose its first-divergence-kept guard, and every control above still
-# passes. So this one corrupts tick 60 (a checkpoint the loop reaches with ticks still to run) and requires the replay to
-# fail AT 60, name it once, and go on to the end of the run, which is what the in-loop compare does.
+# MainScene - was run by no script: delete it and every control above still passes. So this one rewrites tick 60 (a
+# checkpoint the loop reaches with ticks still to run) and requires the replay to fail AT 60, name it, and go on to the end
+# of the run, which is what the in-loop compare does.
+#
+# The guard that keeps only the FIRST divergence (`&& !m_replayDiverged`) needs more than that. Rewriting a RECORDED hash does
+# not change the world the replay runs, so the later checkpoints still agree and the guard has nothing to keep out; the app's
+# comment ("after a divergence every later checkpoint disagrees as well") is about a world that really differs. So every
+# other checkpoint between tick 60 and the last is rewritten too, and exactly one `diverged at tick` tick may be named: tick
+# 60. A recording with no second mid-run checkpoint cannot say anything about the guard, and then this says so (the corpus's
+# K18b, which rewrites 60 and 120, is the line that holds it).
 MID_TICK=60
 if grep -qE "^checkpoint ${MID_TICK} " "$RECORDED" && [ "$MID_TICK" != "$TICK" ]; then
-    echo "     ... and one in the middle of the run, at tick $MID_TICK, which only the loop's own compare sees"
-    MID_AT="$(grep -nE "^checkpoint ${MID_TICK} " "$RECORDED" | head -n 1 | cut -d: -f1)"
-    awk -v at="$MID_AT" -v tick="$MID_TICK" \
-        'NR == at { print "checkpoint " tick " deadbeefdeadbeef"; next } { print }' \
+    # tick 60 and every checkpoint after it but the last, as " 60 120 " for awk
+    MID_TICKS=" $(grep -E '^checkpoint [0-9]+ ' "$RECORDED" | awk -v m="$MID_TICK" -v last="$TICK" '$2 + 0 >= m && $2 != last { printf "%s ", $2 }')"
+    MID_COUNT="$(printf '%s' "$MID_TICKS" | wc -w | tr -d ' ')"
+    echo "     ... and ${MID_COUNT} in the middle of the run (tick${MID_TICKS% }), which only the loop's own compare sees"
+    awk -v ticks="$MID_TICKS" \
+        '$1 == "checkpoint" && index(ticks, " " $2 " ") { print "checkpoint " $2 " deadbeefdeadbeef"; next } { print }' \
         "$RECORDED" > "$CORRUPT_MID"
     invoke_engine --frames "$FRAMES" "${FIXED[@]}" --scene "$SCENE" --replay "$CORRUPT_MID"
     if [ "$CODE" -eq 0 ]; then
@@ -320,16 +329,24 @@ if grep -qE "^checkpoint ${MID_TICK} " "$RECORDED" && [ "$MID_TICK" != "$TICK" ]
         echo "Corrupted tick $MID_TICK, got: ${MID_REPORTED:-no divergence line at all}" >&2
         exit 1
     fi
-    # Only the FIRST divergence is kept: the later checkpoints disagree as well and must not be the one reported.
+    # Only the FIRST divergence is kept: every line that names a divergence names tick 60 and no later one.
     if [ "$(grep -c 'diverged at tick' "$OUT" || true)" -lt 1 ] || grep 'diverged at tick' "$OUT" | grep -qvE "tick ${MID_TICK}([^0-9]|$)"; then
         cat "$OUT"
         echo "A divergence at a later tick was reported as well as the first: only the first is meant to be kept." >&2
         exit 1
     fi
     echo "     $MID_REPORTED"
+    if [ "$MID_COUNT" -lt 2 ]; then
+        echo "     (NOT CHECKED here: the first-divergence-kept guard. This recording has one checkpoint between tick $MID_TICK and its last, so there is no second one to rewrite; the corpus's K18b holds it.)"
+    fi
 else
-    echo "     (the mid-run control was NOT RUN: this recording has no checkpoint at tick $MID_TICK before its last one)"
+    echo "     (NOT CHECKED: the mid-run control did not run: this recording has no checkpoint at tick $MID_TICK before its last one)"
+    MID_NOT_RUN=1
 fi
 
 echo
-echo "Replay reproduces, and a one-byte change is caught at the right tick."
+if [ "${MID_NOT_RUN:-0}" -eq 1 ]; then
+    echo "Replay reproduces, and a one-byte change in the LAST checkpoint is caught at the right tick (the middle of the run was NOT CHECKED)."
+else
+    echo "Replay reproduces, and a one-byte change is caught at the right tick."
+fi

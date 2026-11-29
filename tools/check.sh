@@ -90,9 +90,9 @@
 # corrupt-a-checkpoint round trip that used to exist only as PowerShell. It needs
 # a Vulkan device and somewhere to open a window, which a Linux box with no screen
 # still has: Mesa's lavapipe (mesa-vulkan-drivers) and xvfb-run. With no display
-# and no xvfb-run the step says so and is skipped, the same way `shaders` skips
-# the recompile without glslc - and the skip is printed, because a check that
-# silently did not run reads like one that passed. Not in the default set: it is
+# and no xvfb-run the step says NOT CHECKED and returns 0 (a skip is printed, because
+# a check that silently did not run reads like one that passed), and with
+# SUPERSONIC_REQUIRE_DISPLAY=1 it FAILS instead, as the header above says. Not in the default set: it is
 # the slowest step by far on a software device. Run it before pushing anything
 # that touches the tick loop, the state hash or the recording format (AGENTS.md).
 #
