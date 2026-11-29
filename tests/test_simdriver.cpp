@@ -534,11 +534,11 @@ constexpr const char* kHull = "tests/smoke/driver_hull.scene";
 // What the unmodified app recorded for these runs (tests/trace/corpus.txt: K1, K9, K10, K11a, K11b, K12; GCC 13.3, Linux x64,
 // lavapipe), and which the transcription must reproduce by itself.
 constexpr const char* kK1 = "0:4b4f6070b2b09b25,60:d6a63d7ced40b341,120:a2a03d74d31e2069,180:146038be260a03e0";
-constexpr const char* kK9 = "0:551010132fe23c3c,60:8828d79a163a4857,120:82aab68b17e0c8e1";
-constexpr const char* kK10 = "0:551010132fe23c3c,60:a055acb866363fe1,120:7888d2f7d75edb99,180:2668c57311811d72,240:c479d06f950365fe,287:48f62c7aeaa6d425";
+constexpr const char* kK9 = "0:d0fd46f96f7a3a71,60:767c2846df990bac,120:accb177e80e41b8c";
+constexpr const char* kK10 = "0:d0fd46f96f7a3a71,60:dfc65f02ab21ca51,120:5848a79523936935,180:325d724db7d41158,240:02f71bf4caa743c6,287:cb469cd142cff4f1";
 constexpr const char* kK11a = "0:4b4f6070b2b09b25,60:d6a63d7ced40b341,120:a2a03d74d31e2069,180:146038be260a03e0,240:a325a94796efdb26,287:5ad917664ecb9e2a";
 constexpr const char* kK11b = "0:4b4f6070b2b09b25,60:d6a63d7ced40b341,120:dc4a67859e950593";
-constexpr const char* kK12 = "0:551010132fe23c3c,60:2b00557c8abb64b6,120:2250f62fb02d70fa,180:52158b61aa9aed8a,240:6ef1b3f98d864d1c,287:3cd57bf0acc023bc";
+constexpr const char* kK12 = "0:d0fd46f96f7a3a71,60:3c6b860216f3ef26,120:b9cedab23f084d6e,180:7df787c3bb95fd89,240:0eafd067e0518dcf,287:6bebd6f7cb43fb22";
 
 // ---- the fixtures hold what they claim ---------------------------------------------------------------------------------------
 
@@ -619,6 +619,17 @@ void testTheParentedFixtureContainsWhatItClaims() {
     long_.push(std::make_unique<Touch>(&touched, findByTag(long_.world.registry, "child")));
     long_.frame(120);
     CHECK_MSG(touched, "the ball makes contact with the child's collider within 120 ticks (an Enter edge on the child)");
+
+    // It STARTS in contact with the child's real, tilted top (a ball just inside it), so that the matrix the first tick reads is
+    // decisive: with the identity (the cache is absent before tick 1) there is nothing under the ball, with the real matrix it
+    // is already touching. A ball that fell from a height would reach the platform long after the cache was filled, and a
+    // refresh before the first tick would change no hash.
+    Scenario early;
+    if (!started(early, kParented)) return;
+    bool touchedEarly = false;
+    early.push(std::make_unique<Touch>(&touchedEarly, findByTag(early.world.registry, "child")));
+    early.frame(4);
+    CHECK_MSG(touchedEarly, "the ball is touching the child within the first four ticks");
 }
 
 void testTheHullFixtureContainsWhatItClaims() {
@@ -696,8 +707,8 @@ void testLegacyFrameReproducesTheParentedWorldAtTwoCadences() {
 
     // H1, said once and PINNED (a finding, not an endorsement): checkpoint 60 is the world after 60 ticks either way, and the two
     // cadences give two worlds. With the parent's matrix refreshed before every tick they would agree.
-    CHECK_MSG(atSixty.find("60:8828d79a163a4857") != std::string::npos && atFortyMs.find("60:a055acb866363fe1") != std::string::npos &&
-                  std::string("8828d79a163a4857") != "a055acb866363fe1",
+    CHECK_MSG(atSixty.find("60:767c2846df990bac") != std::string::npos && atFortyMs.find("60:dfc65f02ab21ca51") != std::string::npos &&
+                  std::string("767c2846df990bac") != "dfc65f02ab21ca51",
               "the same tick of the same world hashes differently at the two frame cadences (H1)");
 }
 
@@ -753,14 +764,25 @@ void testTheRefreshingControlDiffersOnTheParentedWorldAndAgreesOnMainScene() {
         return hashes->hashes;
     };
 
-    const std::vector<uint64_t> legacyParented = hashesOf(kParented, 0.04f, 120, false);
-    const std::vector<uint64_t> refreshedParented = hashesOf(kParented, 0.04f, 120, true);
-    CHECK_MSG(!legacyParented.empty() && legacyParented.size() == refreshedParented.size(), "both ran the same number of ticks");
-    size_t firstDifference = 0;
-    while (firstDifference < legacyParented.size() && firstDifference < refreshedParented.size() &&
-           legacyParented[firstDifference] == refreshedParented[firstDifference]) ++firstDifference;
-    CHECK_MSG(firstDifference < legacyParented.size(),
-              "THE WORLD IS BLIND: a refresh before every tick left every tick's hash of the parented world as it was");
+    // Where the two first differ, in ticks (the size of the run when they never do).
+    const auto firstDifference = [&](float step) {
+        const std::vector<uint64_t> legacyRun = hashesOf(kParented, step, 120, false);
+        const std::vector<uint64_t> refreshedRun = hashesOf(kParented, step, 120, true);
+        CHECK_MSG(!legacyRun.empty() && legacyRun.size() == refreshedRun.size(), "both ran the same number of ticks");
+        size_t at = 0;
+        while (at < legacyRun.size() && at < refreshedRun.size() && legacyRun[at] == refreshedRun[at]) ++at;
+        return at;
+    };
+    const size_t atFortyMs = firstDifference(0.04f);
+    CHECK_MSG(atFortyMs < 288,
+              "THE WORLD IS BLIND: a refresh before every tick left every tick's hash of the parented world as it was at 0.04");
+    // And at ONE tick a frame, where a refresh before every tick is the same as a refresh before the tick loop (the "helpful
+    // refresh" of M18, an extra transform pass before the ticks of frame 1): the ball starts in contact with the child, so the
+    // matrix tick 1 reads (the identity, the cache being absent) against the real one decides whether the ball is touching, and the
+    // hash differs from the first ticks. Without that the fixture is blind to this mutant in every hash and every pin, and only a
+    // trace column (the world-matrix cache at tick 1) would see it.
+    const size_t atSixty = firstDifference(1.0f / 60.0f);
+    CHECK_MSG(atSixty < 4, "a refresh before the first tick moves the hash of the parented world at one tick a frame, in its first ticks: first difference at tick index " + std::to_string(atSixty));
 
     const std::vector<uint64_t> legacyMain = hashesOf(kMainScene, 0.04f, 120, false);
     const std::vector<uint64_t> refreshedMain = hashesOf(kMainScene, 0.04f, 120, true);

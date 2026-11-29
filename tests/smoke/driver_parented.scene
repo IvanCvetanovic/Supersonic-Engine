@@ -116,7 +116,7 @@
     },
     {
       "Tag": "ball",
-      "Transform": {"Position": [3.1, 5.0, 0.1], "Rotation": [0, 0, 0], "Scale": [0.6, 0.6, 0.6]},
+      "Transform": {"Position": [2.887, 2.44, 0.288], "Rotation": [0, 0, 0], "Scale": [0.6, 0.6, 0.6]},
       "Mesh": {"Primitive": "Sphere", "Path": ""},
       "Material": {
         "Albedo": [0.85, 0.35, 0.2, 1],

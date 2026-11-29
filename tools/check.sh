@@ -1082,9 +1082,9 @@ check_replay() {
     #   MainScene run at the default 1280x720 costs about fifteen seconds of lavapipe each, four times a pin.
     local host="$BUILD_ROOT/release/tests/sim_trace_host"
     bash tools/verify-replay.sh --packaged --exe "$host" --scene tests/smoke/driver_parented.scene --frames 120 --window 320x180 \
-        --expect-checkpoints 0:551010132fe23c3c,60:8828d79a163a4857,120:82aab68b17e0c8e1
+        --expect-checkpoints 0:d0fd46f96f7a3a71,60:767c2846df990bac,120:accb177e80e41b8c
     bash tools/verify-replay.sh --packaged --exe "$host" --scene tests/smoke/driver_parented.scene --frames 120 --step 0.04 --window 320x180 \
-        --expect-checkpoints 0:551010132fe23c3c,60:a055acb866363fe1,120:7888d2f7d75edb99,180:2668c57311811d72,240:c479d06f950365fe,287:48f62c7aeaa6d425
+        --expect-checkpoints 0:d0fd46f96f7a3a71,60:dfc65f02ab21ca51,120:5848a79523936935,180:325d724db7d41158,240:02f71bf4caa743c6,287:cb469cd142cff4f1
     bash tools/verify-replay.sh --packaged --exe "$host" --scene assets/scenes/MainScene.scene --frames 120 --step 0.04 --window 320x180 --env 'SUPERSONIC_TRACE_EXTRAS=interp:*' \
         --expect-checkpoints 0:4b4f6070b2b09b25,60:d6a63d7ced40b341,120:a2a03d74d31e2069,180:146038be260a03e0,240:a325a94796efdb26,287:5ad917664ecb9e2a
     bash tools/verify-replay.sh --packaged --exe "$host" --scene assets/scenes/MainScene.scene --frames 120 --window 320x180 --env 'SUPERSONIC_TRACE_EXTRAS=interp:*' \
@@ -1094,7 +1094,7 @@ check_replay() {
     bash tools/verify-replay.sh --packaged --exe "$host" --scene assets/scenes/RandomWalk.scene --frames 120 --window 320x180 --env 'SUPERSONIC_TRACE_EXTRAS=interp:*' \
         --expect-checkpoints 0:f465c7a6937e3500,60:90f318ef7d4b0dbe,120:5cc1cf55bf80b724
     bash tools/verify-replay.sh --packaged --exe "$host" --scene tests/smoke/driver_parented.scene --frames 120 --step 0.04 --window 320x180 --env 'SUPERSONIC_TRACE_EXTRAS=interp:parent' \
-        --expect-checkpoints 0:551010132fe23c3c,60:2b00557c8abb64b6,120:2250f62fb02d70fa,180:52158b61aa9aed8a,240:6ef1b3f98d864d1c,287:3cd57bf0acc023bc
+        --expect-checkpoints 0:d0fd46f96f7a3a71,60:3c6b860216f3ef26,120:b9cedab23f084d6e,180:7df787c3bb95fd89,240:0eafd067e0518dcf,287:6bebd6f7cb43fb22
     # A replay that a per-frame pause stopped must fail, not end as "reproduced X of N" (S7).
     bash tools/verify-replay-stall.sh --exe "$BUILD_ROOT/release/SupersonicEngine" \
         --host "$BUILD_ROOT/release/tests/replay_stall_host"

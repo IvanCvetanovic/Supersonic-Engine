@@ -724,6 +724,59 @@ seed in it. The layer also derives its level's root from its claim (`RandomServi
 a recording that kept the root and not the claim fails the probe. A claim made after the first recorded tick is not recorded, and a game
 that reseeds mid-run does it from simulation state, which a replay reproduces.
 
+#### Packaged, stepped and extra-armed replays (HU17, C0)
+
+`tools/verify-replay.sh` takes four more flags, all additive (absent, it does what it did):
+
+- `--packaged` runs the engine as a PACKAGED GAME: a copy of the binary, the shared libraries beside it (the script plugin) and a
+  `game.manifest` saying `"Game": true` go into a scratch folder and the copy is what every step runs, from the repository root, as
+  `tools/fixtures.py` does; each run is refused without `[GameRuntime] Running as a packaged game`. The pins were recorded by the
+  editor-mode app, where `initECS` builds the demo scene and the load then clears the registry and recycles its handles; a packaged
+  game starts from a fresh registry. Measured on the unmodified app (GCC 13.3, lavapipe, 29 November 2026): MainScene, TimeStutter,
+  RandomWalk and SignalDemo record EXACTLY the pinned checkpoints as a packaged game (H6 of `docs/planning/2026-11-27-plan/cards/HU17.md`).
+- `--step <s>` is `--fixed-step <s>` (absent: the bare flag, 1/60), `--window <W>x<H>` is the engine's `--window` for every run, and
+  `--env VAR=VALUE` (repeatable) sets a variable in the environment of the engine runs. `--exe` may name the trace host below.
+- A **second negative control** runs after the third step: the checkpoint at tick 60 is corrupted and the replay must fail with
+  `diverged at tick 60`, once. The control above it corrupts the LAST checkpoint, which only `finishRecording` compares
+  (`stepRecording` returns false for a tick at or past the recording's end before it compares anything); the comparison inside the
+  tick loop, which every other checkpoint goes through, was run by no script. `tools/verify-replay.ps1` has it, written and not run.
+
+`tools/check.sh replay` also pins SignalDemo's four checkpoints (`0:6cc46ebd12855acd,60:5ea63bf26c504a49,120:bfefa06d65932525,180:92bb440d1eb04573`,
+recorded in the S6 handoff) and the parented and interpolated worlds of the simulation corpus (K9 to K12, below); adding a pin is not
+re-pinning one, and the values are what the app recorded BEFORE its tick loop moved. **A step that has nowhere to open a window now
+says NOT CHECKED, not "skipping"**, and `SUPERSONIC_REQUIRE_DISPLAY=1` (the same idea as `SUPERSONIC_REQUIRE_DEVICE`) makes that a
+FAILURE of `replay`, `frames`, `device`, `fixtures` and `speed`: every HU17 gate runs with it set, so a gate that could not run cannot
+read as one that passed.
+
+### The simulation corpus (HU17): the old binary as the oracle
+
+```bash
+cmake --build build --target sim_trace_host GameScripts
+tools/verify-sim-corpus.sh record   --host build/tests/sim_trace_host --out <dir>      # the unmodified app: every line twice, kept only if identical
+tools/verify-sim-corpus.sh compare  --base <dir> --host build/tests/sim_trace_host      # this build twice, then against <dir>, line for line
+tools/verify-sim-corpus.sh selftest --host build/tests/sim_trace_host                   # the tool's own controls (CONTROL BROKEN when one cannot fail)
+tools/verify-sim-corpus.sh list
+```
+
+HU17 moves the tick loop out of `SupersonicApp::Run` and the first half must change nothing, which most pinned values cannot show: they
+never run the app's loop, and the replay checkpoints that do are blind to the parent world-matrix cache physics reads (H1) and to the
+pose a final checkpoint hashes (H3), because no pinned scene has a parented collider or an interpolated entity. So before any `src/`
+change the unmodified app was run over `tests/trace/corpus.txt` (K1 to K21, 28 runs: the four pinned scenes, the same worlds at other
+frame steps, a parented world, interpolated worlds, a scene load, a clock edit, a replay past its end, corrupted checkpoints, an
+unreadable replay, an unwritable record path, a hull loaded inside a tick), through `tests/sim_trace_host.cpp`: the real app as a
+packaged game with `tests/trace/TraceLayer.hpp`, which writes one `T` line per tick, one `F` line per frame, an `S` line per scene
+replacement and an `H` line (are the scripts resolved) in columns the hash cannot see, and `tests/trace/Extras.hpp`
+(`SUPERSONIC_TRACE_EXTRAS`: `interp:<tag|*>`, `load@<tick>:<scene>`, `clockedit@<tick>:<seconds>`). Those traces are kept outside git
+and every later commit must reproduce them: a trace that differs after a commit that meant to change nothing is a bug in the commit
+(or in the corpus, which then has to be shown by reading the old code), never a value to re-record. The three frozen sources are
+named by md5 in the base set's `MANIFEST`, and `compare` refuses a base made with other ones: a change to a frozen file regenerates
+the base from the OLD tree built with the NEW file. The build copies `GameScripts` beside the host, and the trace's own `H` line (or a
+`No script named '` line) makes a run whose plugin is missing NOT CHECKED (exit 77), because TimeStutter, RandomWalk and SignalDemo
+would otherwise run script-less and read green. Each line also carries its pin (`pin=`), so a blind run fails when it is made.
+These are same-machine values, never portable goldens, like the fixtures' baselines. `tests/test_simdriver.cpp` carries the half that
+runs in every `ctest`, on every compiler: `LegacyFrame`, a frozen transcription of the old frame that reproduces the checkpoints the
+real app recorded.
+
 ### With validation layers, if the SDK is not installed system-wide
 
 ```powershell
