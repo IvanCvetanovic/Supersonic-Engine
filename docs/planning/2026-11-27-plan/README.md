@@ -20,6 +20,7 @@ Each card was written from the engine code by one agent and attacked by a second
 | [F13](cards/F13.md) | Fixture suite: scenes that exercise what AllPasses and MainScene do not, with md5 baselines | 0 | 1.6-2.6 | no | E0, F8 |
 | [S9](cards/S9.md) | Window, cursor confinement, present mode and frame limiter | 0 | 2.2-3.9 | yes | E0 |
 | [F3](cards/F3.md) | Trusted shader build path | 0 | 2.4-4.1 | additive | E0 |
+| [HU17](cards/HU17.md) | Headless run and an extractable fixed-step driver (no window, device or audio) | 0 | 4-5 | yes | E0, S7 |
 | [S1](cards/S1.md) | Physics filtering, triggers and collision events | 1 | 3-4.5 | yes | E0, S32, S4, X2 |
 | [S32](cards/S32.md) | Physics project settings | 1 | 2-3 | additive | E0, S7 |
 | [S3](cards/S3.md) | Query layer: exact shapes, multi-hit rays, overlap by shape, point queries | 1 | 3.5-5.5 | yes | E0 |
