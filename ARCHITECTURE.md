@@ -94,6 +94,27 @@ numbers entities and how the state hash seeds them, so swapping the two moves ch
 SignalDemo do with their `NextEntityId`, puts the registry in use by itself, and their pins do not see the swap); the recording session is set up AFTER the load, because it reads the world the load left. `LoadStartupWorld` returns what the load and Play returned
 and the app ignores it, as it always did (it logs "Falling back to the built-in scene." and carries on); a host that cannot sit in a world that did not load refuses.
 
+**The headless run** (HU17 C6, `core/SimulationHost.hpp`, `core/HeadlessRun.hpp`, `src/headless_main.cpp`). `--headless` runs the simulation with no window, device or audio, in virtual time, and ends in one
+verdict line and an exit status. `SimulationHost` owns what the app owns of the simulation (a registry, a layer stack, a scene manager, a contact tracker, a pacer, a recording session, a `PlayMode`) and a `SimulationDriver`
+declared last; its constructor is `SupersonicApp`'s statement for statement and in the app's order minus what needs a window: the options' warnings, the manifest, the asset root of a game, the default bindings, the built-in
+scripts and the plugin loaded IN PLACE (`HotReloadEngine::LoadInPlace`: from its own path, through the same ABI gate, writing and deleting nothing and never watched, so two processes beside one plugin share no file and a read-only
+plugin folder loads), the devices answered as a hidden window answers them (`Input::IgnoreLiveDevices(true)`, the window unfocused), `PublishContext`, `EntityIds::Attach` BEFORE the load, the asset scan,
+`LoadStartupWorld` (a start the app only logs, a scene that did not load, `Play` that failed, a scene whose script nobody registered, a replay that is missing or holds no tick, a recording that cannot be written, is a
+`HeadlessRefusal`: exit 2), and the recording session last. It starts no job system (`Dispatch` runs inline; the one dispatch a tick reaches, a hull collider's tangents, writes only its own vertex), builds no demo scene,
+opens no audio, keeps no animation or material library, no `SimCounts`, no time-travel recorder and no asset watcher, and publishes no ctx pointer the window or the renderer owns, so a layer must `find<>` them. The script
+ABI's animation block therefore reads as absent (`play` does nothing, `isPlaying` answers 0: the `AnimatorComponent` it reads is made by the per-frame animation system), and `StateHash` folds no animator, so a script that
+branches on it and writes hashed state drifts here only; the same is true of any presentation-derived state fed back into a hash. `RunHeadless(options, manifest, attach, streams)` is the verb (both mains and a game's own
+`main` call it) and its loop is `while (!QuitRequested()) { frames given and frame >= frames: stop; no --frames and the replay has no tick for the clock's tick: stop; ++frame; RunFrame(step); }` with the exhaustion test at
+the TOP, because the frame after the recording's last tick would restore the interpolation's previous pose, abandon the tick and draw the current pose where the recorded final checkpoint hashed the pose before the last tick;
+`RecordingSession::ReplayExhausted` is the one site of that rule, `Step` asks it too. The status is 0 (it ran, and a replay reproduced; a `--frames` prefix counts and says on stderr which ticks it did not run), 1 (a replay
+diverged, stalled or ended SHORT: a quit by the game before the frames asked for or the recording's last tick), 2 (it never ran or died, and a refused command line with `--headless` among its arguments:
+`LaunchOptions::UsageErrorExit`); the `[Headless] scene=... result=...` line is printed exactly when the run reached its end. `SupersonicHeadless` is a second executable because `SupersonicEngine` names a `SupersonicApp` and so
+needs the Vulkan loader before `main` runs; the app's constructor refuses `--headless` by throwing as its first statement (`LaunchOptions::AppRefusal`). Held by `test_simdriver` (the four pins, both corrupted-checkpoint
+controls, the top of the loop, the interpolated worlds and H7, every refusal, the context contract, the virtual view, sequential reuse, the live-host guard, exceptions, `short` and `stalled`, the animation block, a hull
+collider with and without a job pool, the plugin written beside nothing), by `test_hotreload` and `test_launchoptions`, by `tools/verify-replay.sh --headless` through the real binary, and, windowed against headless, by
+`sim_trace_headless` (the corpus's observer on a `SimulationHost`: every trace column equals the windowed one except the viewport and the camera's aspect, which a window publishes from its panels and the host from `--window`).
+THE ONE GUARD that is temporary: a second live host in one process is a `std::logic_error`, because `Input` is process-global; whichever of S12's per-player input and S26's first step makes `Input` per registry lifts it.
+
 Two constraints are easy to break and expensive when broken:
 
 1. **The offscreen viewport target may only be recreated at the top of the

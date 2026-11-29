@@ -6112,6 +6112,25 @@ void testHeadlessRefusesWhatItCannotRun() {
     restHeadlessProcess();
 }
 
+void testHeadlessAStalledReplayIsExitOneAndSaysStalledNotShort() {
+    // A layer's OnUpdate pauses the game from simulation state ("the player died") and nothing resumes it: no tick runs, so the replay would sit still and end as "reproduced X of N"
+    // with exit 0. The stall guard (TickPacer::ReplayIsStalled, which RunFrame arms because nobody is watching) stops it after 600 frames and sets the quit latch, and the run is
+    // `stalled`, exit 1: the quit latch the guard set is NOT a quit of the game's, so it must not read as `short`.
+    restHeadlessProcess();
+    const fs::path file = recordHeadless(kMainScene, 120, "headless_stall_source");
+    if (file.empty()) return;
+    const HeadlessOutcome stalled = replayHeadless(kMainScene, file, 0, 1.0f / 60.0f, [](SimulationHost& host) { host.PushLayer(std::make_unique<PauseFromUpdate>(40)); });
+    CHECK_MSG(stalled.code == 1 && headlessField(stalled.out, "result") == "stalled", "a replay a pause stopped exits 1 as `stalled`, not as `short`: " + stalled.out + stalled.err);
+    CHECK_MSG(stalled.out.find("Replay stalled at tick 40 of 120 recorded") != std::string::npos && stalled.out.find("Replay reproduced") == std::string::npos,
+              "in the session's words, and without saying it reproduced: " + stalled.out);
+    CHECK_MSG(stalled.err.find("[Headless] The replay stopped advancing") != std::string::npos, "with the reason on stderr (ReplayFailure's words): " + stalled.err);
+    CHECK_MSG(headlessField(stalled.out, "ticks") == "40", "at the tick it stopped at: " + stalled.out);
+    // The same replay with nothing pausing is the control that the stall is the layer's doing.
+    const HeadlessOutcome fine = replayHeadless(kMainScene, file, 0);
+    CHECK_MSG(fine.code == 0 && headlessField(fine.out, "result") == "ok", "unpaused it reproduces: " + fine.out + fine.err);
+    restHeadlessProcess();
+}
+
 struct ProbeSeen {
     glm::vec2 pointer{1234.0f, 1234.0f};
     CursorMode mode{CursorMode::Locked};
@@ -6502,10 +6521,10 @@ namespace {
 // its legs a tree lets it reach depends on whether the build put a plugin beside the test binary, so its checks were 2 in a whole tree and 5 in one with none, and no floor
 // could count them), and dropping its call from runTests() failed nothing; it now reports its legs in one check, makes two checks in every tree, and joins this list.
 // C6 raises the source-text floor to 190 with its first commit (the app's refusal as the constructor's first statement, 6 checks, and the end-of-replay rule's one site, 7), and the
-// driver-only floor to 734 and the source-text floor to 225 with the host: the headless cases add 118 driver-only checks (the two that need the plugin are outside it, whose counts
+// driver-only floor to 734 (740 with the stalled-replay case, C6's third commit) and the source-text floor to 225 with the host: the headless cases add 118 driver-only checks (the two that need the plugin are outside it, whose counts
 // depend on the tree, and testThePluginCasesRanWhereAPluginIsBesideTheTest holds that each ran where it could) and the constructor's order, the loop's shape, the destructor and PushLayer add 35.
 void testTheDriverOnlyCasesWereRun(int checks) {
-    constexpr int kDriverOnlyChecks = 734;
+    constexpr int kDriverOnlyChecks = 740;
     CHECK_MSG(checks >= kDriverOnlyChecks, "the driver-only cases made " + std::to_string(checks) + " checks (at least " + std::to_string(kDriverOnlyChecks) +
                                                " are expected: a case was dropped from the list, or lost checks)");
 }
@@ -6590,6 +6609,7 @@ static void runTests() {
     testASecondLiveHostIsRefused();
     testHeadlessExceptionsAreExitTwo();
     testHeadlessAQuitBeforeTheEndIsShortAndNotAPass();
+    testHeadlessAStalledReplayIsExitOneAndSaysStalledNotShort();
     testTheAnimationAbiIsAbsentHeadless();
     testTheHullColliderLoadsTheSameHeadless();
     testThePluginCasesRanWhereAPluginIsBesideTheTest();
@@ -6606,6 +6626,6 @@ static void runTests() {
     testTheSourceTextCasesWereRun(::test::g_checks - checksBeforeTheSourceTextCases);
 }
 
-// The floor is the harness's guard against a suite that quietly ran less. It was 40 while the suite was 163 checks, 650 of 685 after C3, 870 of 919 after the phases, 1310 of 1389 after RunFrame, 1330 of 1400 after the stage's mutants, 1370 of 1453 after C4's fix pass, and was 1440 of 1526 after C5 (the startup cases; the same number in every tree since the fix pass, where it was 1529 in a tree with no plugin beside the test binary), and is 1622 of 1708 after C6 (the headless cases): the
+// The floor is the harness's guard against a suite that quietly ran less. It was 40 while the suite was 163 checks, 650 of 685 after C3, 870 of 919 after the phases, 1310 of 1389 after RunFrame, 1330 of 1400 after the stage's mutants, 1370 of 1453 after C4's fix pass, and was 1440 of 1526 after C5 (the startup cases; the same number in every tree since the fix pass, where it was 1529 in a tree with no plugin beside the test binary), and is 1628 of 1714 after C6 (the headless cases): the
 // worlds, the driver-only cases and the source-text cases each have a count of their own above, and this one catches the rest.
-TEST_MAIN("test_simdriver", 1622)
+TEST_MAIN("test_simdriver", 1628)

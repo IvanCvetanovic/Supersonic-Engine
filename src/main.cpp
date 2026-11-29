@@ -4,6 +4,7 @@
 
 #include <entt/entt.hpp>
 #include "core/SupersonicApp.hpp"
+#include "core/HeadlessRun.hpp"
 #include "core/LaunchOptions.hpp"
 #include "core/Log.hpp"
 #include "renderer/VulkanContext.hpp"
@@ -174,8 +175,15 @@ int main(int argc, char** argv) {
     if (!options.ok) {
         std::cerr << "[Engine] " << options.error << "\n\n"
                   << Supersonic::LaunchOptions::Usage();
-        return EXIT_FAILURE;
+        // 2 when --headless is among the arguments, else 1 as ever: a refused headless command line must not read like a diverged replay.
+        return Supersonic::LaunchOptions::UsageErrorExit(argc, argv);
     }
+
+    // `--headless` is the run with no window, device or audio (HU17, C6), and it is decided here, before the log sink opens supersonic.log and before any
+    // SupersonicApp is built: a headless run opens no file of its own and its log lines go to the console, as Log already routes them (the --import-assets
+    // branch above is the precedent for a path that needs no window). This binary still NEEDS the Vulkan loader to start, because it names a SupersonicApp;
+    // SupersonicHeadless is the program that does not. RunHeadless runs OUTSIDE main's `try` below, which is why it has a handler of its own.
+    if (options.headless) return Supersonic::RunHeadless(options);
 
     const std::string logPath = logFilePath();
     if (!Supersonic::Log::SetFileSink(logPath)) {

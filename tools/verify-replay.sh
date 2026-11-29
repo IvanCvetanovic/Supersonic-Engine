@@ -63,6 +63,15 @@
 #   --exe may also name the trace host or any program that takes the engine's arguments and returns what main() does for
 #                  a replay.
 #
+# ONE MORE, ALSO ADDITIVE (HU17, C6):
+#
+#   --headless     Run the engine with NO window, device or audio: `"$EXE" --headless "$@"`, with no display runner and no `--hidden`. $EXE is
+#                  SupersonicHeadless (or SupersonicEngine, which routes the flag the same way but still needs the Vulkan loader to start). Everything
+#                  else is as above: the three steps, --expect-checkpoints, both corrupted-checkpoint controls and the `No script named '` NOT
+#                  CHECKED text (a headless run REFUSES a scene whose script is not registered, exit 2, where the windowed app only warns). Both replay
+#                  legs already pass --frames, which a headless run accepts; the verdict lines it greps are the session's own, which a headless run
+#                  prints unchanged before its one `[Headless]` result line.
+#
 # Exit status is the verdict: 0 when the replay reproduces AND the corrupted
 # one is caught at the right tick, non-zero otherwise, with the engine's output
 # printed so the failure can be read.
@@ -75,6 +84,7 @@ FRAMES=180
 EXE=""
 EXPECT=""
 PACKAGED=0
+HEADLESS=0
 STEP=""
 WINDOW=""
 ENVS=()
@@ -84,7 +94,7 @@ usage() {
 usage: tools/verify-replay.sh [--config <Debug|Release>] [--scene <path>]
                               [--frames <n>] [--exe <engine binary>]
                               [--expect-checkpoints <tick:hash,tick:hash,...>]
-                              [--packaged] [--step <seconds>] [--window <W>x<H>] [--env VAR=VALUE]...
+                              [--packaged] [--headless] [--step <seconds>] [--window <W>x<H>] [--env VAR=VALUE]...
 USAGE
 }
 
@@ -96,6 +106,7 @@ while [ "$#" -gt 0 ]; do
         --exe)    EXE="${2:?--exe needs a path}"; shift 2 ;;
         --expect-checkpoints) EXPECT="${2:?--expect-checkpoints needs tick:hash,tick:hash,...}"; shift 2 ;;
         --packaged) PACKAGED=1; shift ;;
+        --headless) HEADLESS=1; shift ;;
         --step)   STEP="${2:?--step needs seconds}"; shift 2 ;;
         --window) WINDOW="${2:?--window needs <W>x<H>}"; shift 2 ;;
         --env)    ENVS+=("${2:?--env needs VAR=VALUE}"); shift 2 ;;
@@ -127,7 +138,7 @@ fi
 # engine opens its window hidden anyway, so the virtual screen is never drawn
 # to by anything else.
 RUNNER=()
-if [ "$(uname -s)" = "Linux" ] && [ -z "${DISPLAY:-}" ] && [ -z "${WAYLAND_DISPLAY:-}" ]; then
+if [ "$HEADLESS" -eq 0 ] && [ "$(uname -s)" = "Linux" ] && [ -z "${DISPLAY:-}" ] && [ -z "${WAYLAND_DISPLAY:-}" ]; then
     if command -v xvfb-run >/dev/null 2>&1; then
         RUNNER=(xvfb-run -a)
         echo "No DISPLAY: running the engine under xvfb-run."
@@ -191,7 +202,12 @@ invoke_engine() {
     set +e
     # ${RUNNER[@]+...}: an EMPTY array under `set -u` is an unbound variable in
     # bash before 4.4, which includes the 3.2 macOS ships as /bin/bash.
-    ${RUNNER[@]+"${RUNNER[@]}"} ${ENVS[@]+env "${ENVS[@]}"} "$EXE" --hidden "$@" > "$OUT" 2>&1
+    if [ "$HEADLESS" -eq 1 ]; then
+        # No runner and no --hidden: there is no window to open or to hide.
+        ${ENVS[@]+env "${ENVS[@]}"} "$EXE" --headless "$@" > "$OUT" 2>&1
+    else
+        ${RUNNER[@]+"${RUNNER[@]}"} ${ENVS[@]+env "${ENVS[@]}"} "$EXE" --hidden "$@" > "$OUT" 2>&1
+    fi
     CODE=$?
     set -e
     # A packaged run that did not start as a game read no manifest: its picture of the world is the editor's again.
@@ -204,6 +220,15 @@ invoke_engine() {
 
 echo "1/3  Recording $FRAMES frames of $SCENE ..."
 invoke_engine --frames "$FRAMES" "${FIXED[@]}" --scene "$SCENE" --record "$RECORDED"
+# A headless run REFUSES a scene that names a script nobody registered (exit 2, `No script named '` in the line): that is the case the NOT CHECKED text below is for,
+# and it must not read as "Recording failed" when the cause is a plugin that is not beside the program.
+if [ "$HEADLESS" -eq 1 ] && [ "$CODE" -eq 2 ] && grep -q "No script named '" "$OUT"; then
+    grep "No script named '" "$OUT" | sort -u | head -n 5
+    echo "NOT CHECKED: $SCENE names a script that is not registered, so that behaviour was not run." >&2
+    echo "Build the plugin beside the program (cmake --build <tree> --target GameScripts) and use --exe on" >&2
+    echo "a binary that has GameScripts next to it." >&2
+    exit 1
+fi
 if [ "$CODE" -ne 0 ] || [ ! -f "$RECORDED" ]; then
     cat "$OUT"
     echo "Recording failed (exit $CODE)." >&2

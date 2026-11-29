@@ -417,6 +417,46 @@ check it before relying on it where Windows Terminal is the default terminal.
 A game's own executable built as a console program - a port's - is launched
 the same way.
 
+### Running with no window, device or audio at all: `--headless`
+
+```bash
+# A scene for 180 frames of virtual time, one verdict line. Needs no display, no GPU and (SupersonicHeadless) no Vulkan loader.
+./build/SupersonicHeadless --scene assets/scenes/MainScene.scene --frames 180 --record session.replay
+./build/SupersonicHeadless --scene assets/scenes/MainScene.scene --replay session.replay      # the recording ends the run
+./build/SupersonicEngine --headless --scene assets/scenes/MainScene.scene --frames 180        # the same, but this binary needs the loader to START
+```
+
+`--headless` runs the simulation through a `SimulationHost` (`core/SimulationHost.hpp`) instead of a `SupersonicApp`: the same tick, the same frame phases
+(`SimulationDriver::RunFrame`), the same startup, with no window, swapchain, renderer, editor, audio, job system, animation or particles. It implies
+`--fixed-step` 1/60 unless a step is given, needs `--frames <n>` or `--replay <file>` (nobody is there to close a window), `--record` needs `--frames`, and
+`--window WxH` is accepted and is the virtual view a layer's `ViewportInfo` reports. It is refused, naming both flags, beside `--hidden`, `--fullscreen`,
+`--windowed`, `--screenshot`, `--screenshot-ui`, `--screenshot-every`, `--vulkan-1-0`, `--compact-scene`, `--gpu-timers`, `--debug-labels`, `--debug-draw`,
+`--present`, `--max-fps` and `--cursor-mode`; `--import-assets` is not refused (`main` runs it first and exits). It prints no `[Profiler]`, `[Counts]`,
+`[Gpu]`, `[DebugDraw]` or `[Sim]` block, and `tools/speed.py` must not be pointed at it (its animators and particles do not run, so its exact counts would
+not hold).
+
+What it prints and returns, which a script can rely on: the replay session's own lines first (`Replay reproduced N of M recorded tick(s) ...`, `Replay diverged at
+tick T: ...`, the stall line), then ONE result line on stdout, exactly when the run reached its end,
+
+```
+[Headless] scene=assets/scenes/MainScene.scene step=0.0166666675 frames=180 ticks=180 recorded=180 hash=146038be260a03e0 result=ok
+```
+
+(`step` has the nine digits a float needs to come back through `--fixed-step <s>`; `recorded` is the ticks a recording holds, or `-`; `hash` is `StateHash::Compute` after
+the last frame's last phase, the value a windowed final checkpoint would hold; `result` is `ok`, `diverged`, `stalled` or `short`). The exit status is **0** it ran and,
+for a replay, reproduced (a `--frames` prefix of a recording counts, and stderr says which ticks it did not run); **1** it ran and did not pass: the replay diverged,
+stalled, or ended SHORT (the game quit before the frames asked for, or before the recording's last tick: nobody is watching, so that is not a pass; a person closing the window
+of a windowed replay still exits 0); **2** it never ran or died: a refusal after parsing (one line, `[Headless] <reason>`, and NO result line: no scene and not a game, a scene that did
+not load, `Play` that failed, a replay that is missing or holds no tick, a recording that cannot be written, a scene whose script is not registered, with `No script named '` in the line),
+an exception from the constructor, a layer's `OnAttach` or a tick (`[Headless] fatal: <what>`), and a command line the parser refused when `--headless` is among its arguments
+(any other usage error is 1, as ever). With no `--frames` the recording ends the run, which equals the recorded run's frame count only for a recording made at one tick a frame:
+the file records no frame step or count, so a replay is valid at the step it was recorded at, and the step used is printed.
+
+It is a different program from the app in what it leaves out (the contract is in `core/SimulationHost.hpp` and ARCHITECTURE.md): a layer must `find<>` the ctx pointers the
+window and the renderer publish (a headless host publishes none of them), and the script ABI's animation calls read as absent. The plugin is loaded in place, so two headless
+processes beside one plugin write nothing and a read-only plugin folder works. A second live `SimulationHost` in one process is a `std::logic_error`, temporarily (`Input` is process-global).
+The windowed app refuses the flag: a `SupersonicApp` constructed with it throws `std::runtime_error` as the first statement of its constructor, and a game's own `main` calls `RunHeadless(options, &manifest, attach)`.
+
 ### Recording a run and playing it back
 
 ```bash
@@ -644,6 +684,18 @@ CI's validation leg uses. Measured here on lavapipe, four cores, 180 frames of
 `MainScene`: about a minute and a half for the three runs, and the corrupted
 checkpoint caught at tick 180. Both scripts take `--config`, `--scene` and
 `--frames`; the bash one also takes `--exe` for a binary outside `build/`.
+
+The same three steps run through a program with no window (HU17, C6), which needs no display and no `xvfb-run`:
+
+```bash
+tools/verify-replay.sh --headless --exe build/SupersonicHeadless \
+    --expect-checkpoints 0:4b4f6070b2b09b25,60:d6a63d7ced40b341,120:a2a03d74d31e2069,180:146038be260a03e0
+tools/verify-replay.sh --headless --exe build/SupersonicHeadless --scene assets/scenes/TimeStutter.scene \
+    --expect-checkpoints 0:6b1ecbde79b924fa,60:2b227727a80e7ed2,105:ca98dbe68e95102f
+```
+
+It runs `"$EXE" --headless ...` with no runner and no `--hidden`, keeps both corrupted-checkpoint controls (the last, and tick 60), and maps a headless refusal of an unregistered
+script to NOT CHECKED. The four pinned recordings (MainScene, TimeStutter, RandomWalk, SignalDemo) are reproduced by `SupersonicHeadless` exactly as by the app, with both controls caught at their ticks.
 
 A replay that reproduces its own recording says the run is self-consistent and nothing more: a build whose
 tick loop was wired wrong (physics running while the world is held, say) records and replays itself cleanly

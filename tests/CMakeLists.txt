@@ -240,6 +240,46 @@ if (TARGET GameScripts)
     add_dependencies(sim_trace_host sim_trace_host_plugin)
 endif()
 
+# NOT a suite: THE HEADLESS TRACE HOST (HU17, C6), the second half of the corpus's pair. The same observer (tests/trace/TraceLayer.hpp) and the same extras
+# (tests/trace/Extras.hpp), included UNEDITED from the frozen files, pushed on a SimulationHost through RunHeadless, writing the same text to the file named by
+# SUPERSONIC_TRACE: a corpus line run through sim_trace_host (the real SupersonicApp) and through this one differs only in what a window changes. It needs no window and
+# no device, links no Vulkan loader, and is run by hand in this stage (the windowed-versus-headless comparison is C7's).
+add_executable(sim_trace_headless sim_trace_headless.cpp)
+target_link_libraries(sim_trace_headless PRIVATE SupersonicCore)
+if (MSVC)
+    target_compile_options(sim_trace_headless PRIVATE /W4)
+else()
+    target_compile_options(sim_trace_headless PRIVATE -Wall -Wextra)
+endif()
+if (SUPERSONIC_WERROR)
+    if (MSVC)
+        target_compile_options(sim_trace_headless PRIVATE /WX)
+    else()
+        target_compile_options(sim_trace_headless PRIVATE -Werror)
+    endif()
+endif()
+if (TARGET GameScripts)
+    # The plugin the trace host's build already copies into this folder (the engine finds it from beside the program), so the host builds after the copy.
+    add_dependencies(sim_trace_headless sim_trace_host_plugin)
+endif()
+
+# NOT a suite: THE HEADLESS PROBE HOST (HU17, C6): RunHeadless with one layer that quits, pauses, or throws (SUPERSONIC_PROBE), so that the rows of a headless run's
+# exit-code table that only a game's code can reach (`short`, `stalled`, an exception from a layer) are read off real processes. Links no Vulkan loader.
+add_executable(headless_probe_host headless_probe_host.cpp)
+target_link_libraries(headless_probe_host PRIVATE SupersonicCore)
+if (MSVC)
+    target_compile_options(headless_probe_host PRIVATE /W4)
+else()
+    target_compile_options(headless_probe_host PRIVATE -Wall -Wextra)
+endif()
+if (SUPERSONIC_WERROR)
+    if (MSVC)
+        target_compile_options(headless_probe_host PRIVATE /WX)
+    else()
+        target_compile_options(headless_probe_host PRIVATE -Werror)
+    endif()
+endif()
+
 # Suites that read real assets need the project root, because asset paths
 # resolve against the working directory.
 set_tests_properties(

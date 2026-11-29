@@ -596,7 +596,8 @@ check_frames() {
     have_a_display "frames" || return 0
     bash tools/verify-frames.sh --exe "$BUILD_ROOT/release/SupersonicEngine"
     # And a start that cannot succeed must exit with its error, not hang: it needs the same display.
-    bash tools/verify-failed-start.sh --exe "$BUILD_ROOT/release/SupersonicEngine"
+    # With the forwarding leg (HU17, C6): --headless handed straight to a SupersonicApp through replay_stall_host is refused with its sentence, exit 1, no hang.
+    bash tools/verify-failed-start.sh --exe "$BUILD_ROOT/release/SupersonicEngine" --forward-host "$BUILD_ROOT/release/tests/replay_stall_host"
 }
 
 check_device() {
