@@ -1005,15 +1005,20 @@ void testRunCallsThePhasesInOneOrder() {
 
     std::string found;
     bool inOrder = true;
+    const char* previous = "the poll";
     for (const Phase& phase : oldRunPhases()) {
         const size_t next = run.find(squeezed(phase.marker), at);
         if (next == std::string::npos) {
             inOrder = false;
-            found += std::string("  MISSING (or before its predecessor): ") + phase.name + "   [" + phase.marker + "]\n";
+            // A marker not found AFTER its predecessor is either gone or moved above it - or its predecessor moved below it, which
+            // is the likelier reading when many follow: the first line of this kind names the statement to look at.
+            found += std::string("  NOT FOUND AFTER '") + previous + "' (gone, moved above it, or '" + previous + "' moved below it): " +
+                     phase.name + "   [" + phase.marker + "]\n";
             continue;
         }
         found += std::string("  ") + phase.name + "\n";
         at = next + 1;
+        previous = phase.name;
     }
     CHECK_MSG(inOrder, "the phases of Run, in the order they must be found:\n" + found);
 

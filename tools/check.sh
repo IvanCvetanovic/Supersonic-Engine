@@ -576,7 +576,7 @@ display_available() {
 # gate that could not run cannot read as one that passed.
 have_a_display() {
     display_available && return 0
-    no_display_is_not_checked "$(basename "${1:-this step}")"
+    no_display_is_not_checked "the ${1:-this} step"
     return 1
 }
 
@@ -593,7 +593,7 @@ no_display_is_not_checked() {
 check_frames() {
     step "frames: render a scene twice, then a later frame"
     build_release_tree
-    have_a_display || return 0
+    have_a_display "frames" || return 0
     bash tools/verify-frames.sh --exe "$BUILD_ROOT/release/SupersonicEngine"
     # And a start that cannot succeed must exit with its error, not hang: it needs the same display.
     bash tools/verify-failed-start.sh --exe "$BUILD_ROOT/release/SupersonicEngine"
@@ -602,7 +602,7 @@ check_frames() {
 check_device() {
     step "device: the suites that need a Vulkan device"
     build_release_tree
-    have_a_display || return 0
+    have_a_display "device" || return 0
     # Under xvfb-run when there is no display; a suite with no usable device prints
     # SKIPPED and ctest lists it as Skipped, so a machine that cannot run it is told so.
     local runner=()
@@ -978,7 +978,7 @@ check_fixtures() {
     step "fixtures: the fixture scenes twice each, in the validation tree, against this device's baseline"
     # Skipped, printed, without a display or without python: like frames, and unlike validation, because what this step
     # compares against exists only where somebody recorded it. Everything it can say it says; what it cannot is NOT CHECKED.
-    have_a_display || return 0
+    have_a_display "fixtures" || return 0
     local python="${PYTHON:-python3}"
     if ! command -v "$python" >/dev/null 2>&1; then
         echo "fixtures: NOT CHECKED - no $python on PATH (tools/fixtures.py is Python 3, standard library only)."
@@ -1005,7 +1005,7 @@ check_fixtures() {
 
 check_speed() {
     step "speed: the four speed scenes, counted exactly; milliseconds warned about, never failed"
-    have_a_display || return 0
+    have_a_display "speed" || return 0
     local python="${PYTHON:-python3}"
     if ! command -v "$python" >/dev/null 2>&1; then
         echo "speed: NOT CHECKED - no $python on PATH (tools/speed.py is Python 3, standard library only)."
