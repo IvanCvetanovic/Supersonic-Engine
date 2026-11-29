@@ -4786,8 +4786,13 @@ void testScriptPluginPathLooksBesideTheExecutableThenTheBuildTreesThenGivesTheNa
     // Moved verbatim out of SupersonicApp.cpp's anonymous namespace. The order is the point: beside the running executable FIRST (checking build/Debug before
     // build/Release once made a Release build load a stale Debug plugin), then the two build trees under the working directory, Release before Debug, then
     // the bare name. What a run CAN show depends on the tree: where the build has put a plugin beside the test binary (the corpus's host needs one, and the build
-    // copies it into the tests' folder) the working-directory legs cannot be reached from here, and the case says so; where it has not (a tree built for one
-    // suite), they are, and the beside leg is made with a file that is removed again. The source-text case holds the order of the legs' text in every tree.
+    // copies it into the tests' folder, so every tree built whole is one) the working-directory legs cannot be reached from here, and the case says NOT CHECKED
+    // for them; where it has not (a tree built for one suite, or this binary copied alone into a folder), they are, and the beside leg is made with a file that
+    // is removed again. The source-text case holds the order of the legs' text in every tree.
+    //
+    // HOW MANY legs a tree lets the case reach is what varies, so the legs are compared one by one and reported in ONE check: the case makes the same two checks
+    // in every tree, which is what lets it sit in the driver-only list's exact floor (a call dropped from runTests() fails that floor by name; before it
+    // was counted by nothing, and the whole-suite floor had 86 checks of room under it).
     const fs::path exe = ExecutablePath();
     CHECK_MSG(!exe.empty(), "the running executable is known on this platform");
     if (exe.empty()) return;
@@ -4806,23 +4811,29 @@ void testScriptPluginPathLooksBesideTheExecutableThenTheBuildTreesThenGivesTheNa
     }
 
     const std::string name = scriptPluginName();
+    int legsReached = 0;
+    std::string wrong;
+    const auto leg = [&](const std::string& want, const std::string& what) {
+        ++legsReached;
+        const std::string got = ScriptPluginPath();
+        if (got != want) wrong += "\n    " + what + "\n      got  " + got + "\n      want " + want;
+    };
     {
         WorkingDirectory here(both);
         if (besideExistedAtTheStart) {
-            CHECK_MSG(ScriptPluginPath() == beside.string(),
-                      "a plugin beside the executable wins over both build trees of the working directory\n    got  " + ScriptPluginPath() + "\n    want " + beside.string());
+            leg(beside.string(), "a plugin beside the executable wins over both build trees of the working directory");
         } else {
-            CHECK_MSG(ScriptPluginPath() == "build/Release/" + name, "with no plugin beside the executable the Release tree comes before the Debug one\n    got  " + ScriptPluginPath());
+            leg("build/Release/" + name, "with no plugin beside the executable the Release tree comes before the Debug one");
         }
     }
     if (!besideExistedAtTheStart) {
         {
             WorkingDirectory here(debugOnly);
-            CHECK_MSG(ScriptPluginPath() == "build/Debug/" + name, "with only a Debug tree under the working directory it is the Debug one\n    got  " + ScriptPluginPath());
+            leg("build/Debug/" + name, "with only a Debug tree under the working directory it is the Debug one");
         }
         {
             WorkingDirectory here(empty);
-            CHECK_MSG(ScriptPluginPath() == name, "and with none at all it is the bare name, which the loader reports as not found\n    got  " + ScriptPluginPath());
+            leg(name, "and with none at all it is the bare name, which the loader reports as not found");
         }
         // The beside leg, made: an empty file beside the test binary for the length of the check (the directory may be read-only, which says so).
         bool made = false;
@@ -4832,15 +4843,17 @@ void testScriptPluginPathLooksBesideTheExecutableThenTheBuildTreesThenGivesTheNa
         }
         if (made) {
             WorkingDirectory here(both);
-            CHECK_MSG(ScriptPluginPath() == beside.string(), "a plugin beside the executable wins over both build trees of the working directory\n    got  " + ScriptPluginPath());
+            leg(beside.string(), "a plugin beside the executable wins over both build trees of the working directory");
             fs::remove(beside, ec);
         } else {
-            std::printf("[note] the folder beside the test binary is not writable: the beside leg was not made here\n");
+            std::printf("test_simdriver: ScriptPluginPath's beside leg NOT CHECKED here: the folder beside the test binary is not writable\n");
         }
     } else {
-        std::printf("[note] a plugin is already beside the test binary: the working-directory legs of ScriptPluginPath were not reachable here (the source-text case holds their order)\n");
+        std::printf("test_simdriver: ScriptPluginPath's working-directory legs (Release before Debug, the Debug tree, the bare name) NOT CHECKED here: a plugin is already "
+                    "beside the test binary and the build owns it (the source-text case holds their order; copy the binary alone into a folder to run them)\n");
     }
     fs::remove_all(root, ec);
+    CHECK_MSG(wrong.empty(), "ScriptPluginPath answered otherwise on " + std::to_string(legsReached) + " leg(s) reached here:" + wrong);
 }
 
 // ---- the source-text cases ---------------------------------------------------------------------------------------------------
@@ -5571,24 +5584,25 @@ void testTheConstructorStartsTheWorldInTheAppsOrder() {
 
 namespace {
 
-// The driver-only cases and the three source-text cases are not worlds, so g_worldsCompared cannot count them: a case dropped from the list
+// The driver-only cases and the source-text cases are not worlds, so g_worldsCompared cannot count them: a case dropped from the list
 // below would simply not run, and the suite would still pass. They are counted by the checks they make instead (the harness's own
 // counter), each against the number they made when the case was last edited: a floor, so a check added raises nothing until the number here
 // is raised with it (EXACTLY: a floor with room under it lets a small case fall out of the list unseen; at the tip the review read, the two
 // numbers were the counts to the check, 534 and 133, which `floors-at-the-review-tip.txt` of the fix pass measured), and a case taken
 // out of the list fails it by name. 565 and 155 were the C4 fix pass's: the delta case added 31 to the first, the depth checks, the sprite
 // uv omission and the UI pass's call 22 to the second. 614 and 177 are C5's: the three startup cases (PublishContext, the frame's close, LoadStartupWorld) add 49 to
-// the first, and the constructor's order case (with the moved texts) adds 22 to the second. The plugin path's case is in neither list: how many of its legs a tree
-// lets it reach depends on whether the build put a plugin beside the test binary, so its check count is not one number.
+// the first, and the constructor's order case (with the moved texts) adds 22 to the second. 616 is C5's fix pass: the plugin path's case was in neither list (how many of
+// its legs a tree lets it reach depends on whether the build put a plugin beside the test binary, so its checks were 2 in a whole tree and 5 in one with none, and no floor
+// could count them), and dropping its call from runTests() failed nothing; it now reports its legs in one check, makes two checks in every tree, and joins this list.
 void testTheDriverOnlyCasesWereRun(int checks) {
-    constexpr int kDriverOnlyChecks = 614;
+    constexpr int kDriverOnlyChecks = 616;
     CHECK_MSG(checks >= kDriverOnlyChecks, "the driver-only cases made " + std::to_string(checks) + " checks (at least " + std::to_string(kDriverOnlyChecks) +
                                                " are expected: a case was dropped from the list, or lost checks)");
 }
 
 void testTheSourceTextCasesWereRun(int checks) {
     constexpr int kSourceTextChecks = 177;
-    CHECK_MSG(checks >= kSourceTextChecks, "the three source-text cases made " + std::to_string(checks) + " checks (at least " + std::to_string(kSourceTextChecks) +
+    CHECK_MSG(checks >= kSourceTextChecks, "the source-text cases made " + std::to_string(checks) + " checks (at least " + std::to_string(kSourceTextChecks) +
                                                " are expected: a case was dropped from the list, or lost checks)");
 }
 
@@ -5618,8 +5632,8 @@ static void runTests() {
     testTheDriverEqualsTheFrozenLegacyFrameOnAReplay();
     testTheDriverWasComparedInEveryWorld();
     testRunFrameWasComparedInEveryWorldItCouldTake();
-    testScriptPluginPathLooksBesideTheExecutableThenTheBuildTreesThenGivesTheName();
     const int checksBeforeTheDriverOnlyCases = ::test::g_checks;
+    testScriptPluginPathLooksBesideTheExecutableThenTheBuildTreesThenGivesTheName();
     testATickRunsItsStepsInTheAppsOrder();
     testTheInputLatchesHandOneTickEachEdge();
     testAPausedFrameDiscardsWhatNothingWillConsume();
@@ -5661,6 +5675,6 @@ static void runTests() {
     testTheSourceTextCasesWereRun(::test::g_checks - checksBeforeTheSourceTextCases);
 }
 
-// The floor is the harness's guard against a suite that quietly ran less. It was 40 while the suite was 163 checks, 650 of 685 after C3, 870 of 919 after the phases, 1310 of 1389 after RunFrame, 1330 of 1400 after the stage's mutants, 1370 of 1453 after C4's fix pass, and is now 1440 of 1526 (C5: the startup cases): the
+// The floor is the harness's guard against a suite that quietly ran less. It was 40 while the suite was 163 checks, 650 of 685 after C3, 870 of 919 after the phases, 1310 of 1389 after RunFrame, 1330 of 1400 after the stage's mutants, 1370 of 1453 after C4's fix pass, and is now 1440 of 1526 (C5: the startup cases; the same number in every tree since the fix pass, where it was 1529 in a tree with no plugin beside the test binary): the
 // worlds, the driver-only cases and the source-text cases each have a count of their own above, and this one catches the rest.
 TEST_MAIN("test_simdriver", 1440)
