@@ -716,7 +716,7 @@ checkpoints at ticks 0, 60, 120 and 180 are `f465c7a6937e3500 90f318ef7d4b0dbe 9
 A game that wants a different run each time claims a seed once, in `OnAttach` (`RandomService::Get(registry).ClaimRunSeed(entropy)`),
 and `--record` then writes it as a `seed <16 hex digits>` line (the file is version 3; a recording that claimed none is the version 2
 file it always was) which `--replay` pins before any layer attaches, so the game's claim from entropy gets the recorded seed back.
-Those are two lines of `SupersonicApp` that no suite can construct, so `tools/verify-seed-probe.sh` runs them through the real app
+Those are two lines of `RecordingSession` (HU17, C1: `SetUp`'s pin and `Step`'s capture, which `test_replay` runs), and the ORDER the app calls them in against a layer's `OnAttach` (the session is set up at the end of the constructor, before any layer is pushed) is the app's, which no suite can construct, so `tools/verify-seed-probe.sh` runs them through the real app
 with a layer in `tests/replay_stall_host.cpp` (`SUPERSONIC_SEED_PROBE=1`) that claims a seed from the clock, places an entity by the
 number it is given back and draws one number a tick: it records, replays (the layer asks for other entropy and must be given the
 recorded seed), and runs the two controls that must FAIL, at tick 0 - the same file with its seed line removed, and with another

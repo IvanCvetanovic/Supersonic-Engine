@@ -30,6 +30,7 @@
 #include "core/ContactTracker.hpp"
 #include "core/SimCounts.hpp"
 #include "core/InputRecording.hpp"
+#include "core/RecordingSession.hpp"
 #include "core/LayerStack.hpp"
 #include "core/AnimationLibrary.hpp"
 #include "core/MaterialLibrary.hpp"
@@ -96,17 +97,6 @@ private:
     // Before the swapchain is made: waits out a minimised window and clears the
     // resized flag the pumps may have raised. A no-op unless the game opted in.
     void settleWindowForSwapchain();
-
-    // Open the file named by --record or --replay, once the scene is loaded.
-    void setUpRecording(const std::string& startupScene);
-
-    // Record or feed one tick's input. False means a replay has run out, which
-    // is what stops the loop rather than letting it feed the run nothing and
-    // call the result a reproduction.
-    bool stepRecording(uint64_t tick);
-
-    // Write the recording out, or report whether the replay reproduced.
-    void finishRecording();
 
     // Read the frame just presented back and write it as a PNG. One function
     // for --screenshot and --screenshot-every: on the last frame both read the
@@ -307,32 +297,16 @@ private:
     // top of every tick.
     std::vector<PhysicsSystem::Contact> m_contacts;
 
-    // The run being written down, or the one being played back. At most one is
-    // ever set - LaunchOptions refuses both, because a run recording the input
+    // The run being written down, or the one being played back, and what a replay decided about itself
+    // (core/RecordingSession.hpp: SetUp at the end of the constructor, Step at the top of every tick, Finish after the loop).
+    // At most one of recording and replaying is ever set - LaunchOptions refuses both, because a run recording the input
     // it is being fed writes a file that agrees with itself by construction.
-    std::unique_ptr<InputRecording> m_recording;
-    std::unique_ptr<InputRecording> m_replay;
-
-    // The first checkpoint a replay disagreed with, and whether there was one.
-    //
-    // Kept rather than acted on immediately: the run carries on to the end so
-    // the log shows how far the divergence spread, and the exit status is
-    // decided once at the bottom. Reporting only the FIRST is the useful part -
-    // after a divergence every later checkpoint disagrees too, and the tick
-    // that matters is the one where the two runs stopped being the same.
-    bool m_replayDiverged{false};
-    uint64_t m_replayDivergedAtTick{0};
-
-    // A --frames replay that a per-frame pause stopped, and the tick it stopped at (ReplayStalled).
-    bool m_replayStalled{false};
-    uint64_t m_replayStalledAtTick{0};
+    RecordingSession m_recordingSession;
 
     // writeScreenshot and writeUiScreenshot, each file that reached the disk.
     long long m_capturesWritten{0};
     // writeScreenshot has said that its picture holds no screen overlay (the overlay was drawn on the window).
     bool m_screenshotOverlayNoted{false};
-    uint64_t m_replayExpectedHash{0};
-    uint64_t m_replayActualHash{0};
 
     // THIS FRAME's, for the editor's count. Two vectors because the two
     // consumers want different things: a tracker turning contacts into

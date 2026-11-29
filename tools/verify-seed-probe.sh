@@ -3,8 +3,10 @@
 # Proves what the REAL APP does with the RUN SEED: a recording carries the seed a game claimed, and a replay pins it before any
 # layer attaches, so a game that took its seed from entropy gets the recorded one back and the run reproduces.
 #
-# Two lines of SupersonicApp carry that - the recorder's InputRecording::CaptureRunSeed on the first tick, and the replayer's
-# InputRecording::PinRunSeed before any layer attaches - and no suite can construct the app. tests/replay_stall_host.cpp, with
+# Two lines of RecordingSession carry that - the recorder's InputRecording::CaptureRunSeed on the first tick (Step), and the
+# replayer's InputRecording::PinRunSeed (SetUp) - and test_replay runs them since HU17 (C1) moved the session out of the app. What
+# no suite can construct is the app that CALLS them: SetUp at the end of its constructor, before any layer attaches, and Step at the
+# top of every tick. tests/replay_stall_host.cpp, with
 # SUPERSONIC_SEED_PROBE=1, runs the real SupersonicApp with a layer that does what a game wanting a different run each time does:
 # it claims a seed from entropy (the steady clock) in OnAttach, uses the number it is GIVEN BACK to place an entity, and draws one
 # number a tick from a shared stream. This script:

@@ -42,7 +42,7 @@ namespace Supersonic {
 //
 // WHERE IT LIVES. In the registry's context, created on first use, so a registry that never emits
 // carries nothing. SupersonicApp makes two calls: BeginTick once per tick immediately after the tick's
-// input is settled (stepRecording) and before physics, and EndTick after the script pass's queued
+// input is settled (RecordingSession::Step) and before physics, and EndTick after the script pass's queued
 // commands are applied. No suite can construct SupersonicApp, so the placement of those two calls is
 // reviewed against the tick's order (ARCHITECTURE.md, 8b); the functions are tested directly, and
 // tools/verify-replay.sh on assets/scenes/SignalDemo.scene runs the real ones.

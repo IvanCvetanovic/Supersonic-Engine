@@ -1,0 +1,104 @@
+#pragma once
+
+#include "core/InputRecording.hpp"
+
+#include <entt/entity/fwd.hpp>
+
+#include <cstddef>
+#include <cstdint>
+#include <iosfwd>
+#include <memory>
+#include <string>
+
+namespace Supersonic {
+
+// The run being written down, or the one being played back, and what a replay decided about itself.
+//
+// It lived in SupersonicApp (setUpRecording, stepRecording and finishRecording, with eight members), which builds a window, so
+// nothing could construct it: the compare of a mid-run checkpoint, the rule that only the first divergence is kept, the branch
+// for a replay file that will not load and the stall line were read by no suite and no script. It is here, with no window, device,
+// audio or editor dependency, so that a suite can run it (tests/test_replay.cpp) and so that a host with no window can own one
+// (HU17). The three functions and their members were MOVED, not rewritten: the text is the app's text with `m_registry` made
+// the registry the caller passes, `m_options.recordPath` made the path Finish is given, and `std::cout` made the stream Finish is
+// given (the app passes std::cout, and the verdict lines keep their words and their std::endl: tools/verify-replay.sh and the
+// scripts around it grep them).
+//
+// At most one of recording and replaying is ever set - LaunchOptions refuses both, because a run recording the input it is
+// being fed writes a file that agrees with itself by construction.
+//
+// ORDER IN A RUN, which the app's loop keeps: SetUp once, after the scene is loaded and Play has started, because the clock a
+// replay pins and the tick-zero hash it checks are both properties of the world the run starts from; Step at the top of
+// every tick, after the tick's input latches and before anything reads them; Finish once, after the loop.
+class RecordingSession {
+public:
+    struct Paths {
+        std::string replayPath;   // --replay: a file to play back; empty for none
+        std::string recordPath;   // --record: where to write the run; empty for none
+    };
+
+    // Open the recording, or the file being replayed, once the scene is loaded.
+    //
+    // AFTER the load and after Play, deliberately: the clock a replay pins and the tick-zero hash it checks are both
+    // properties of the world the run starts from, and neither exists until the scene is in the registry.
+    //
+    // False only for a replay file that did not load, which is logged as an error and leaves the run a plain one (the session
+    // is then neither recording nor replaying, and every Step accepts). A session with neither path is a plain run and is true.
+    bool SetUp(entt::registry& registry, const Paths& paths, const std::string& startupScene);
+
+    // One tick's worth of recording or replaying, at the top of the tick.
+    //
+    // Returns false when a replay has run out of recorded ticks, which is what stops the loop rather than letting it carry on
+    // feeding the run nothing and calling the result a reproduction.
+    bool Step(entt::registry& registry, uint64_t tick);
+
+    // Write the recording out, or say whether the replay reproduced, on `out`. False when a recording did not save (it is
+    // logged as well, and the run's exit status never depended on it); true otherwise.
+    //
+    // At the end of the run rather than at the end of each tick, because a recording is only useful whole - a file flushed per
+    // tick would cost a write at 60 Hz and still be truncated if the process died, which is the case the end marker already
+    // refuses to read.
+    bool Finish(entt::registry& registry, const std::string& recordPath, std::ostream& out);
+
+    bool Recording() const { return m_recording != nullptr; }
+    bool Replaying() const { return m_replay != nullptr; }
+    // How many ticks the file being replayed holds; 0 when nothing is being replayed.
+    size_t ReplayTickCount() const { return m_replay ? m_replay->ticks.size() : 0; }
+
+    // Whether a --replay run disagreed with the hashes it was checked against, read by main() to choose the exit status
+    // (a verification that reports failure only in its own log is one no CI job can act on), and the first disagreement: the
+    // tick, the hash the file expected and the one the world had.
+    bool Diverged() const { return m_replayDiverged; }
+    uint64_t DivergedAtTick() const { return m_replayDivergedAtTick; }
+    uint64_t ExpectedHash() const { return m_replayExpectedHash; }
+    uint64_t ActualHash() const { return m_replayActualHash; }
+
+    // Whether a --replay run with --frames STOPPED ADVANCING, with recorded ticks left: the game was paused (or its time scale
+    // set to 0) from per-frame code and nothing resumed it (TickPacer::ReplayIsStalled decides, SupersonicApp::Run asks). Noted
+    // by the app's stall guard, with the tick it stopped at; Finish then says so in its own words.
+    bool Stalled() const { return m_replayStalled; }
+    void NoteStalled(uint64_t tick) {
+        m_replayStalled = true;
+        m_replayStalledAtTick = tick;
+    }
+
+private:
+    // The run being written down, or the one being played back. At most one is ever set.
+    std::unique_ptr<InputRecording> m_recording{};
+    std::unique_ptr<InputRecording> m_replay{};
+
+    // The first checkpoint a replay disagreed with, and whether there was one.
+    //
+    // Kept rather than acted on immediately: the run carries on to the end so the log shows how far the divergence spread, and
+    // the exit status is decided once at the bottom. Reporting only the FIRST is the useful part - after a divergence every
+    // later checkpoint disagrees too, and the tick that matters is the one where the two runs stopped being the same.
+    bool m_replayDiverged{false};
+    uint64_t m_replayDivergedAtTick{0};
+    uint64_t m_replayExpectedHash{0};
+    uint64_t m_replayActualHash{0};
+
+    // A --frames replay that a per-frame pause stopped, and the tick it stopped at (Stalled).
+    bool m_replayStalled{false};
+    uint64_t m_replayStalledAtTick{0};
+};
+
+} // namespace Supersonic

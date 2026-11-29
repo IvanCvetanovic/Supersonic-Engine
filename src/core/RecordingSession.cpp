@@ -1,0 +1,251 @@
+#include "core/RecordingSession.hpp"
+
+#include "core/Input.hpp"
+#include "core/Log.hpp"
+#include "core/SimulationClock.hpp"
+#include "core/StateHash.hpp"
+#include "core/UIInput.hpp"
+#include "core/ViewportInfo.hpp"
+
+#include <entt/entt.hpp>
+
+#include <ostream>
+#include <utility>
+
+namespace Supersonic {
+
+// The three functions below were SupersonicApp::setUpRecording, ::stepRecording and ::finishRecording, moved here with their
+// eight members (HU17, C1). The statements are the app's, in the app's order; what changed is only what the caller used to
+// supply by being a SupersonicApp: the registry (a parameter), the record path (a parameter), the verdict stream (a
+// parameter, std::cout from the app) and the bool each now returns.
+
+// Open the recording, or the file being replayed, once the scene is loaded.
+//
+// AFTER the load and after Play, deliberately: the clock a replay pins and the
+// tick-zero hash it checks are both properties of the world the run starts
+// from, and neither exists until the scene is in the registry.
+bool RecordingSession::SetUp(entt::registry& registry, const Paths& paths, const std::string& startupScene) {
+    if (!paths.replayPath.empty()) {
+        auto loaded = std::make_unique<InputRecording>(
+            InputRecording::Load(paths.replayPath));
+        if (!loaded->ok) {
+            SUPERSONIC_LOG_ERROR("Replay") << loaded->error << std::endl;
+            return false;
+        }
+
+        // The scene is a warning rather than a refusal. A replay pointed at the
+        // wrong scene is caught properly by the tick-zero hash below, which
+        // knows what the world actually is; the path only knows what it was
+        // called, and a project that has renamed a level would fail here for no
+        // reason.
+        if (!loaded->scenePath.empty() && loaded->scenePath != startupScene) {
+            SUPERSONIC_LOG_WARN("Replay")
+                << "recorded against " << loaded->scenePath << " but running "
+                << startupScene << "." << std::endl;
+        }
+
+        // THE STEP IS TAKEN FROM THE FILE, not from the scene. The scene
+        // authors a rate and the recording knows the exact float the run
+        // actually used; if a level has been retuned since, replaying it at the
+        // new rate would produce a different number of ticks per second and
+        // diverge for a reason that has nothing to do with the bug.
+        auto& clock = registry.ctx().contains<SimulationClock>()
+                          ? registry.ctx().get<SimulationClock>()
+                          : registry.ctx().emplace<SimulationClock>();
+        clock.fixedDelta = loaded->fixedDelta;
+
+        // THE RUN SEED comes from the file, when the recorded run claimed one, and is PINNED here: before any
+        // layer attaches (a layer is pushed after this constructor returns), so the game's own ClaimRunSeed in
+        // OnAttach yields to it and gets the recorded seed back. A game that took its seed from entropy would
+        // otherwise draw a different run in every replay and diverge at the first checkpoint after a draw. A
+        // recording with no seed pins nothing and the root seed is the default, 0, which the recorded run had
+        // too (it claimed none), and a game that claims one anyway meets a recording that did not need it.
+        loaded->PinRunSeed(registry);
+        if (loaded->hasSeed) SUPERSONIC_LOG_INFO("Replay") << "The run seed is pinned to the recorded one." << std::endl;
+
+        SUPERSONIC_LOG_INFO("Replay")
+            << "Replaying " << loaded->ticks.size() << " tick(s) from "
+            << paths.replayPath << " at " << (1.0f / loaded->fixedDelta) << " Hz."
+            << std::endl;
+
+        m_replay = std::move(loaded);
+        return true;
+    }
+
+    if (!paths.recordPath.empty()) {
+        m_recording = std::make_unique<InputRecording>();
+        m_recording->scenePath = startupScene;
+
+        const auto* clock = registry.ctx().find<SimulationClock>();
+        m_recording->fixedDelta = clock && clock->fixedDelta > 0.0f ? clock->fixedDelta
+                                                                    : kDefaultGameTick;
+
+        SUPERSONIC_LOG_INFO("Record")
+            << "Recording " << startupScene << " to " << paths.recordPath << "."
+            << std::endl;
+    }
+    return true;
+}
+
+// One tick's worth of recording or replaying, at the top of the tick.
+//
+// Returns false when a replay has run out of recorded ticks, which is what
+// stops the loop rather than letting it carry on feeding the run nothing and
+// calling the result a reproduction.
+bool RecordingSession::Step(entt::registry& registry, uint64_t tick) {
+    // The checkpoint is taken BEFORE the tick runs, so checkpoint N is the
+    // world after N ticks - which makes checkpoint zero the state the run
+    // started from, and that is the one worth having. A mismatch there says
+    // "this is not the scene that was recorded" instead of letting the run
+    // diverge for four thousand ticks and reporting the symptom.
+    const bool atCheckpoint = (tick % InputRecording::kDefaultCheckpointInterval) == 0;
+
+    if (m_replay) {
+        if (tick >= m_replay->ticks.size()) return false;
+
+        if (atCheckpoint) {
+            if (const ReplayCheckpoint* expected = m_replay->CheckpointAt(tick)) {
+                const uint64_t actual = StateHash::Compute(registry);
+                if (actual != expected->hash && !m_replayDiverged) {
+                    // Only the FIRST. After a divergence every later checkpoint
+                    // disagrees as well, and the tick worth reporting is the one
+                    // where the two runs stopped being the same.
+                    m_replayDiverged = true;
+                    m_replayDivergedAtTick = tick;
+                    m_replayExpectedHash = expected->hash;
+                    m_replayActualHash = actual;
+                    SUPERSONIC_LOG_ERROR("Replay")
+                        << "diverged at tick " << tick << ": expected " << expected->hash
+                        << ", got " << actual << "." << std::endl;
+                }
+            }
+        }
+
+        const Input::TickInput& recorded = m_replay->ticks[static_cast<size_t>(tick)];
+        Input::BeginReplayedTick(recorded);
+        UIInput::BeginReplayedTickClicks(registry, recorded.clicked);
+
+        // The rectangle the recorded frame was drawn into, which every screen
+        // position in that tick is relative to. Without it a session replayed
+        // in a window of another size, or with the editor's panels dragged
+        // anywhere else, aims every click somewhere it was not aimed.
+        BeginReplayedTickViewport(registry, recorded);
+        return true;
+    }
+
+    if (m_recording) {
+        // THE RUN SEED, taken once, on the first tick RECORDED: after every layer's OnAttach (where a game claims
+        // one, RandomService::ClaimRunSeed) and before anything has drawn. It is the seed the game claimed, which
+        // a replay pins and hands back to the game's own claim. Written only if one was claimed; a recording that
+        // never needed one is the file it always was. Keyed on the recording having no tick yet and NOT on
+        // `tick == 0`: a scene load starts the clock over (SceneSerializer), so a second level is a second
+        // tick 0 in the same recording, and a seed taken again there would not be the run's. A claim made after the
+        // first tick is not recorded, and a game that reseeds mid-run does it from simulation state, which a
+        // replay reproduces.
+        if (m_recording->ticks.empty()) m_recording->CaptureRunSeed(registry);
+
+        if (atCheckpoint) {
+            m_recording->checkpoints.push_back(
+                ReplayCheckpoint{tick, StateHash::Compute(registry)});
+        }
+
+        // Captured AFTER BeginTickInput and BeginTickClicks, which is what
+        // decides the edges this tick owns, and before anything reads them.
+        Input::TickInput captured = Input::CaptureTickInput();
+        captured.clicked = UIInput::ClicksThisTick(registry);
+        CaptureViewportInto(registry, captured);
+        m_recording->ticks.push_back(std::move(captured));
+    }
+
+    return true;
+}
+
+// Write the recording out, or say whether the replay reproduced.
+//
+// At the end of Run rather than at the end of each tick, because a recording is
+// only useful whole - a file flushed per tick would cost a write at 60 Hz and
+// still be truncated if the process died, which is the case the end marker
+// already refuses to read.
+bool RecordingSession::Finish(entt::registry& registry, const std::string& recordPath, std::ostream& out) {
+    if (m_recording) {
+        // A final checkpoint at whatever tick the run stopped on, so the end of
+        // the session is checked even when it does not land on the interval.
+        // Without it the last few seconds of every recording are unverified,
+        // which is where a bug being recorded usually is.
+        const auto* clock = registry.ctx().find<SimulationClock>();
+        const uint64_t finalTick = clock ? clock->tick : 0;
+        if (m_recording->CheckpointAt(finalTick) == nullptr) {
+            m_recording->checkpoints.push_back(
+                ReplayCheckpoint{finalTick, StateHash::Compute(registry)});
+        }
+
+        std::string error;
+        if (InputRecording::Save(*m_recording, recordPath, error)) {
+            SUPERSONIC_LOG_INFO("Record")
+                << "Wrote " << m_recording->ticks.size() << " tick(s) and "
+                << m_recording->checkpoints.size() << " checkpoint(s) to "
+                << recordPath << "." << std::endl;
+        } else {
+            SUPERSONIC_LOG_ERROR("Record") << error << std::endl;
+            return false;
+        }
+        return true;
+    }
+
+    if (m_replay) {
+        // THE FINAL CHECKPOINT, which the tick loop can never reach.
+        //
+        // Step stops the loop the moment `tick` reaches the recorded
+        // count, so a checkpoint written AT that count - which Finish
+        // always writes, because the end of a session is where a bug being
+        // recorded usually is - was compared against nothing. The run ended, the
+        // most valuable checkpoint in the file went unread, and the verdict said
+        // it reproduced.
+        //
+        // Found by corrupting it and watching a replay pass: the whole reason
+        // tools/verify-replay corrupts the LAST checkpoint rather than the
+        // first. The roadmap's own Done-when is "reproduces its final StateHash
+        // byte for byte", and that was the one comparison not being made.
+        if (!m_replayDiverged) {
+            const auto* clock = registry.ctx().find<SimulationClock>();
+            const uint64_t finalTick = clock ? clock->tick : 0;
+            if (const ReplayCheckpoint* expected = m_replay->CheckpointAt(finalTick)) {
+                const uint64_t actual = StateHash::Compute(registry);
+                if (actual != expected->hash) {
+                    m_replayDiverged = true;
+                    m_replayDivergedAtTick = finalTick;
+                    m_replayExpectedHash = expected->hash;
+                    m_replayActualHash = actual;
+                    SUPERSONIC_LOG_ERROR("Replay")
+                        << "diverged at tick " << finalTick << ": expected " << expected->hash
+                        << ", got " << actual << "." << std::endl;
+                }
+            }
+        }
+
+        if (m_replayDiverged) {
+            // Plain stdout as well as the log, because this is the ANSWER the
+            // run was asked for rather than a diagnostic about producing it -
+            // the same argument the profiler summary makes in SupersonicApp.cpp.
+            out << "Replay diverged at tick " << m_replayDivergedAtTick
+                << ": expected " << m_replayExpectedHash
+                << ", got " << m_replayActualHash << std::endl;
+        } else if (!m_replayStalled) {
+            const auto* clock = registry.ctx().find<SimulationClock>();
+            const uint64_t reached = clock ? clock->tick : 0;
+            out << "Replay reproduced " << reached << " of "
+                << m_replay->ticks.size() << " recorded tick(s) across "
+                << m_replay->checkpoints.size() << " checkpoint(s)." << std::endl;
+        }
+        // A stalled run is not a reproduction of what it never ran, and it says so in its own words, beside a
+        // divergence when there is one.
+        if (m_replayStalled) {
+            out << "Replay stalled at tick " << m_replayStalledAtTick << " of " << m_replay->ticks.size()
+                << " recorded: the game was paused (or its time scale was 0) by code that runs per frame, and "
+                   "nothing resumed it" << std::endl;
+        }
+    }
+    return true;
+}
+
+} // namespace Supersonic

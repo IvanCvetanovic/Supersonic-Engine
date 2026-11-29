@@ -3363,9 +3363,10 @@ tick, after every layer's `OnAttach` and before anything has drawn, once (while 
 which a scene load starts over), and it records the seed the game CLAIMED, not the root in force: a game that derives its level's
 root from its claim has the derived root in force at the first tick, and a replay that pinned that would hand it to the game's
 claim, which would derive from it again. A claim made after the first tick is not recorded, and a game that reseeds mid-run does it
-from simulation state, which a replay reproduces. The replayer pins it in `SupersonicApp`'s constructor,
+from simulation state, which a replay reproduces. The replayer pins it from `SupersonicApp`'s constructor (`RecordingSession::SetUp`),
 before any layer is pushed, so the game's own claim yields to it and is handed the recorded seed back. Both are two lines of
-the app that no suite can construct (`InputRecording::CaptureRunSeed` and `PinRunSeed` are what the suites call);
+`RecordingSession` since HU17 (the capture in `Step`, the pin in `SetUp`; `test_replay` runs them), and the order the app calls them
+in against a layer's `OnAttach` is the part no suite can construct (`InputRecording::CaptureRunSeed` and `PinRunSeed` are what the suites call);
 `tools/verify-seed-probe.sh` runs them through the real app with a layer that claims a seed from the clock, and removing either
 fails it.
 

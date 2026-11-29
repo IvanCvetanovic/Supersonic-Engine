@@ -102,4 +102,18 @@ struct SimulationClock {
     float WorldSecondsF() const { return static_cast<float>(WorldSeconds()); }
 };
 
+// What the SOLVER wants, which is not what a game wants. Physics is stable at
+// a rate chosen for the solver; a game thinks at a rate chosen for the game.
+// These were one constant because there was one loop, and that made a 20 Hz
+// simulation impossible to ask for.
+//
+// Here and not in SupersonicApp.cpp, where they began as file-local constants: the
+// recording session falls back to the second when a world has no clock, and the app
+// that owns the loop reads both.
+inline constexpr float kFixedPhysicsStep = 1.0f / 60.0f;
+
+// The default game tick, and deliberately the same as the physics step so a
+// scene that says nothing behaves exactly as it did before any of this.
+inline constexpr float kDefaultGameTick = 1.0f / 60.0f;
+
 } // namespace Supersonic

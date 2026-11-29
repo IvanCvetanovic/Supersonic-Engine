@@ -1115,10 +1115,18 @@ void testRunHandsThePhasesWhatTheyAreMeantToGet() {
         CHECK_MSG(haystack.find(squeezed(needle)) != std::string::npos, what + "\n    missing: " + needle);
     };
 
-    // The three constants LegacyFrame copies.
+    // The three constants LegacyFrame copies. The clamp is still file-local to SupersonicApp.cpp (C2 moves it into
+    // core/FrameTiming.hpp); the solver's step and the default game tick moved to core/SimulationClock.hpp in C1, because
+    // RecordingSession needs the second (the step a recording falls back to when the world has no clock) and a source file of
+    // its own cannot read the app's anonymous namespace. The text is the same text, `inline` added, in its new file.
     has(all, "constexpr float kMaxFrameDelta = 0.10f;", "the clamp");
-    has(all, "constexpr float kFixedPhysicsStep = 1.0f / 60.0f;", "the solver's step");
-    has(all, "constexpr float kDefaultGameTick = 1.0f / 60.0f;", "the default game tick");
+    const std::string clockHeader = withoutComments(readFile("src/core/SimulationClock.hpp"));
+    CHECK_MSG(!clockHeader.empty(), "src/core/SimulationClock.hpp is read");
+    has(clockHeader, "inline constexpr float kFixedPhysicsStep = 1.0f / 60.0f;", "the solver's step (SimulationClock.hpp)");
+    has(clockHeader, "inline constexpr float kDefaultGameTick = 1.0f / 60.0f;", "the default game tick (SimulationClock.hpp)");
+    CHECK_MSG(all.find("constexpr float kFixedPhysicsStep") == std::string::npos &&
+                  all.find("constexpr float kDefaultGameTick") == std::string::npos,
+              "and SupersonicApp.cpp no longer declares a second copy of either");
 
     // The frame-delta arithmetic (moved into ComputeFrameDelta by C2) and the read of the clock around it.
     has(run, "const float rawDelta = static_cast<float>(currentTime - lastTime); lastTime = currentTime;",
@@ -1138,9 +1146,9 @@ void testRunHandsThePhasesWhatTheyAreMeantToGet() {
     has(run, "m_pacer.BeginFrame(timeControl, deltaTime, gameTick, clampedAway, stepping);",
         "the pacer is handed the frame's delta, the tick, what the clamp threw away and whether the editor stepped (M23, M24)");
     has(run, "framePaused = m_pacer.FramePaused();", "the dial's pause as the frame's pacing saw it");
-    has(run, "if (!stepRecording(clock.tick)) break;", "a replay out of ticks leaves the loop here, after the two latches and before the pacer's BeginTick");
+    has(run, "if (!m_recordingSession.Step(m_registry, clock.tick)) break;", "a replay out of ticks leaves the loop here, after the two latches and before the pacer's BeginTick");
     has(run, "if (m_sceneManager.HasPending()) break;", "a load asked for by a tick ends the frame's ticks");
-    has(run, "TickPacer::ReplayIsStalled(m_pacer.StalledFrames(), m_options.maxFrames > 0, clock.tick, m_replay->ticks.size())",
+    has(run, "TickPacer::ReplayIsStalled(m_pacer.StalledFrames(), m_options.maxFrames > 0, clock.tick, m_recordingSession.ReplayTickCount())",
         "the stall guard's 'nobody is watching' is --frames");
 
     // The click discard after the UI: the live play state AND the state the frame began with.
@@ -1167,7 +1175,7 @@ const std::vector<Phase>& oldRunPhases() {
         {"InterpolationSystem::BeginTick(m_registry);", "tick: interp-begin"},
         {"Input::BeginTickInput();", "tick: input latch"},
         {"UIInput::BeginTickClicks(m_registry);", "tick: click latch"},
-        {"if (!stepRecording(clock.tick)) break;", "tick: input-phase (stepRecording)"},
+        {"if (!m_recordingSession.Step(m_registry, clock.tick)) break;", "tick: input-phase (RecordingSession::Step)"},
         {"m_pacer.BeginTick();", "tick: pacer BeginTick (plan)"},
         {"EventQueue::BeginTick(m_registry, tickPlan.held);", "tick: events-begin"},
         {"PhysicsSystem::Update(m_registry, physicsStep, &m_stepContacts);", "tick: physics"},

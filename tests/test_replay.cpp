@@ -20,8 +20,11 @@
 #include "core/InputRecording.hpp"
 #include "core/Components.hpp"
 #include "core/EntityIds.hpp"
+#include "core/Log.hpp"
 #include "core/RandomService.hpp"
+#include "core/RecordingSession.hpp"
 #include "core/SceneSerializer.hpp"
+#include "core/SimulationClock.hpp"
 #include "core/StateHash.hpp"
 #include "core/UIInput.hpp"
 #include "core/Input.hpp"
@@ -34,6 +37,7 @@
 #include <fstream>
 #include <exception>
 #include <initializer_list>
+#include <sstream>
 #include <string>
 #include <vector>
 
@@ -1742,7 +1746,516 @@ static void testACountTooBigForTheParserIsNotSilentlyWrapped() {
     CHECK(!biggest.ok);
 }
 
+// --- the recording session ----------------------------------------------------
+//
+// setUpRecording, stepRecording and finishRecording used to be members of SupersonicApp, which builds a window, so no case
+// could reach them: the in-loop compare of a mid-run checkpoint, the rule that only the FIRST divergence is kept, the
+// unreadable-file branch and the stall line were read by no suite and by no script (tools/verify-replay.sh corrupts the LAST
+// checkpoint, which only the end of the run compares). HU17 C1 moved them, verbatim, into RecordingSession, and these cases run
+// the app's own order around it: Step at the top of a tick, the world moves, the clock counts the tick, Finish at the end.
+
+namespace {
+
+constexpr const char* kSessionScene = "assets/scenes/SessionTest.scene";
+
+fs::path sessionFile(const std::string& name) { return scratchDirectory() / ("session_" + name + ".replay"); }
+
+// The world around a session as the app has it: the clock in the registry's context, and a body the "game" moves by what the
+// tick was handed (an axis), so the state hash depends on the recorded input as well as on the tick count.
+struct SessionWorld {
+    entt::registry registry;
+    entt::entity body{entt::null};
+
+    explicit SessionWorld(float fixedDelta = 1.0f / 60.0f) {
+        registry.ctx().emplace<SimulationClock>().fixedDelta = fixedDelta;
+        body = registry.create();
+        registry.emplace<TransformComponent>(body);
+    }
+
+    uint64_t clockTick() const { return registry.ctx().get<SimulationClock>().tick; }
+
+    // One tick in the app's order. A recording run reads live devices (a key held in bursts of three ticks in five); a replay
+    // is handed its recorded tick by Step and reads none. False when the session ended the run (a replay out of ticks).
+    bool tick(RecordingSession& session, bool drivingTheDevices) {
+        auto& clock = registry.ctx().get<SimulationClock>();
+        if (drivingTheDevices) {
+            RawInputState state{};
+            state.keys[Key::D] = (clock.tick % 5) < 3;
+            Input::Update(state);
+            Input::BeginTickInput();
+        }
+        if (!session.Step(registry, clock.tick)) return false;
+        registry.get<TransformComponent>(body).position.x += Input::GetAxis("MoveX") * 0.1f + 0.01f;
+        ++clock.tick;
+        Input::EndReplayedTick();
+        return true;
+    }
+};
+
+void restDevices() {
+    resetDevices();
+    Input::BindAxisKeys("MoveX", Key::D, Key::A);
+}
+
+std::string textOf(const fs::path& file) {
+    std::ifstream in(file, std::ios::binary);
+    std::ostringstream text;
+    text << in.rdbuf();
+    return text.str();
+}
+
+struct Recorded {
+    InputRecording file;        // read back from the disk, as a replay reads it
+    uint64_t finalHash{0};      // the hash of the world the run ended in
+};
+
+// Records `ticks` ticks of a world whose devices a person is working, through the session, and keeps what the file holds.
+Recorded recordASession(const std::string& name, size_t ticks) {
+    Recorded out;
+    restDevices();
+    SessionWorld world;
+    RecordingSession session;
+    const fs::path file = sessionFile(name);
+    std::error_code ec;
+    fs::remove(file, ec);
+    CHECK_MSG(session.SetUp(world.registry, {"", file.string()}, kSessionScene), "a recording starts");
+    for (size_t i = 0; i < ticks; ++i) {
+        const bool ran = world.tick(session, true);
+        CHECK_MSG(ran, "a recording never ends the run");
+        if (!ran) break;
+    }
+    std::ostringstream said;
+    CHECK_MSG(session.Finish(world.registry, file.string(), said), "the recording was written");
+    CHECK_MSG(said.str().empty(), "a recording says nothing on stdout: its 'Wrote' line goes to the log");
+    out.finalHash = StateHash::Compute(world.registry);
+    out.file = InputRecording::Load(file.string());
+    CHECK_MSG(out.file.ok, "what the session wrote reads back: " + out.file.error);
+    restDevices();
+    return out;
+}
+
+// A replay session over `recording`, saved first (so a case may have corrupted it), on a world whose devices are at rest: only
+// the file can drive it.
+struct ReplayRig {
+    SessionWorld world;
+    RecordingSession session;
+    bool started{false};
+
+    ReplayRig(const InputRecording& recording, const std::string& name, float startingDelta = 1.0f / 30.0f)
+        : world(startingDelta) {
+        restDevices();
+        const fs::path file = sessionFile(name);
+        std::string error;
+        const bool saved = InputRecording::Save(recording, file.string(), error);
+        CHECK_MSG(saved, "the replay file is written: " + error);
+        started = saved && session.SetUp(world.registry, {file.string(), ""}, kSessionScene);
+        CHECK_MSG(started, "the replay starts");
+    }
+    ~ReplayRig() { resetDevices(); }
+
+    // Runs ticks until the clock reads `until` or the session ends the run; the number that ran.
+    uint64_t runTo(uint64_t until) {
+        while (world.clockTick() < until) {
+            if (!world.tick(session, false)) break;
+        }
+        return world.clockTick();
+    }
+};
+
+ReplayCheckpoint& checkpointOf(InputRecording& recording, uint64_t tick) {
+    for (ReplayCheckpoint& checkpoint : recording.checkpoints) {
+        if (checkpoint.tick == tick) return checkpoint;
+    }
+    CHECK_MSG(false, "the recording has a checkpoint at tick " + std::to_string(tick));
+    static ReplayCheckpoint none;
+    return none;
+}
+
+int loggedCount(Log::Level level, const std::string& category, const std::string& needle) {
+    int count = 0;
+    for (const Log::Entry& entry : Log::Snapshot()) {
+        if (entry.level == level && entry.category == category && entry.message.find(needle) != std::string::npos) ++count;
+    }
+    return count;
+}
+
+} // namespace
+
+static void testARecordingSessionStepsAndStopsWhereTheAppDid() {
+    // A session with neither path is the plain run: nothing recorded, nothing replayed, every tick accepted, nothing said.
+    {
+        SessionWorld plain;
+        RecordingSession none;
+        std::ostringstream said;
+        CHECK_MSG(none.SetUp(plain.registry, {"", ""}, kSessionScene), "a run with neither flag starts");
+        CHECK_MSG(!none.Recording() && !none.Replaying() && !none.Diverged() && !none.Stalled(), "and is neither");
+        CHECK_EQ(none.ReplayTickCount(), size_t{0});
+        bool every = true;
+        for (uint64_t tick = 0; tick < 130; ++tick) every = every && none.Step(plain.registry, tick);
+        CHECK_MSG(every, "every tick of a plain run is accepted");
+        CHECK_MSG(none.Finish(plain.registry, "", said) && said.str().empty(), "and the end of it says nothing");
+    }
+
+    // RECORDING: the clock's step goes into the file (a scene that authors 20 Hz records 20 Hz), the checkpoints sit at tick 0,
+    // every 60 and at the tick the run stopped on, and what the devices did is in the ticks.
+    const Recorded run = recordASession("steps", 130);
+    CHECK_EQ(run.file.ticks.size(), size_t{130});
+    CHECK_MSG(run.file.scenePath == kSessionScene, "the file names the scene it was recorded against");
+    CHECK_EQ(bitsOf(run.file.fixedDelta), bitsOf(1.0f / 60.0f));
+    CHECK_EQ(run.file.checkpoints.size(), size_t{4});
+    if (run.file.checkpoints.size() == 4) {
+        CHECK_EQ(run.file.checkpoints[0].tick, uint64_t{0});
+        CHECK_EQ(run.file.checkpoints[1].tick, uint64_t{60});
+        CHECK_EQ(run.file.checkpoints[2].tick, uint64_t{120});
+        CHECK_MSG(run.file.checkpoints[3].tick == 130 && run.file.checkpoints[3].hash == run.finalHash,
+                  "and the last is the world the run ended in, at the tick it stopped on");
+    }
+    CHECK_NEAR(axisIn(run.file.ticks[0], "MoveX"), 1.0f);    // the key was down on tick 0 ...
+    CHECK_NEAR(axisIn(run.file.ticks[4], "MoveX"), 0.0f);    // ... and up on tick 4
+
+    {   // the step comes from the clock, or the default tick when the world has none
+        const fs::path file = sessionFile("steps_twenty_hertz");
+        SessionWorld slow(1.0f / 20.0f);
+        RecordingSession session;
+        CHECK(session.SetUp(slow.registry, {"", file.string()}, kSessionScene));
+        CHECK(session.Step(slow.registry, 0));
+        std::ostringstream said;
+        CHECK(session.Finish(slow.registry, file.string(), said));
+        CHECK_EQ(bitsOf(InputRecording::Load(file.string()).fixedDelta), bitsOf(1.0f / 20.0f));
+
+        entt::registry clockless;
+        RecordingSession bare;
+        const fs::path bareFile = sessionFile("steps_no_clock");
+        CHECK(bare.SetUp(clockless, {"", bareFile.string()}, kSessionScene));
+        CHECK(bare.Step(clockless, 0));
+        CHECK(bare.Finish(clockless, bareFile.string(), said));
+        CHECK_EQ(bitsOf(InputRecording::Load(bareFile.string()).fixedDelta), bitsOf(kDefaultGameTick));
+    }
+
+    // REPLAYING: the step is the file's and not the world's, every recorded tick is accepted, the tick one past the end is not
+    // (the loop stops there, rather than feed the run nothing and call it a reproduction), and the run lands where it did.
+    ReplayRig rig(run.file, "steps");
+    CHECK_MSG(rig.session.Replaying() && !rig.session.Recording(), "a replay replays");
+    CHECK_EQ(rig.session.ReplayTickCount(), size_t{130});
+    CHECK_EQ(bitsOf(rig.world.registry.ctx().get<SimulationClock>().fixedDelta), bitsOf(run.file.fixedDelta));
+    CHECK_EQ(rig.runTo(130), uint64_t{130});
+    CHECK_MSG(!rig.session.Step(rig.world.registry, 130), "the tick past the recording is refused ...");
+    CHECK_MSG(!rig.session.Step(rig.world.registry, 131), "... and every one after it");
+    CHECK_MSG(!rig.session.Diverged(), "a faithful replay did not diverge");
+    CHECK_MSG(StateHash::Compute(rig.world.registry) == run.finalHash, "and landed on the recorded world, from the file alone");
+    std::ostringstream verdict;
+    CHECK(rig.session.Finish(rig.world.registry, "", verdict));
+    CHECK_MSG(verdict.str() == "Replay reproduced 130 of 130 recorded tick(s) across 4 checkpoint(s).\n",
+              "the verdict line the scripts grep keeps its words: " + verdict.str());
+
+    // THE CONTROL that keeps the line above from passing for nothing: the same 130 ticks with the devices at rest and no
+    // recording land somewhere else, so the replay's landing is the file's doing.
+    SessionWorld idle;
+    RecordingSession plain;
+    CHECK(plain.SetUp(idle.registry, {"", ""}, kSessionScene));
+    restDevices();
+    for (int i = 0; i < 130; ++i) idle.tick(plain, false);
+    CHECK_MSG(StateHash::Compute(idle.registry) != run.finalHash, "without the recorded input the run ends elsewhere");
+    resetDevices();
+}
+
+static void testAMidRunCheckpointIsComparedBeforeItsTick() {
+    // The in-loop compare. The last checkpoint is compared only by Finish (a replay out of ticks leaves Step before its compare),
+    // so the corrupted-LAST-checkpoint control of tools/verify-replay.sh never reaches this one: a rewritten checkpoint at tick
+    // 60 is the way to see it, here and, through the app, in that script's tick-60 step (added by HU17 C0).
+    const Recorded run = recordASession("midrun", 130);
+    InputRecording corrupted = run.file;
+    const uint64_t truth = checkpointOf(corrupted, 60).hash;
+    checkpointOf(corrupted, 60).hash = truth ^ 1ull;
+
+    ReplayRig rig(corrupted, "midrun");
+    Log::Clear();
+    CHECK_EQ(rig.runTo(60), uint64_t{60});
+    CHECK_MSG(!rig.session.Diverged(), "nothing before tick 60 disagreed (tick 0's checkpoint is compared too)");
+
+    // Tick 60: the compare is at the TOP of the tick, against the world after 60 ticks, and the run goes on.
+    CHECK_MSG(rig.world.tick(rig.session, false), "a divergence does not stop the replay: Step(60) still returns true");
+    CHECK_MSG(rig.session.Diverged(), "and it is seen at tick 60, in the loop, not at the end");
+    CHECK_EQ(rig.session.DivergedAtTick(), uint64_t{60});
+    CHECK_MSG(rig.session.ExpectedHash() == (truth ^ 1ull), "the expected hash is the file's");
+    CHECK_MSG(rig.session.ActualHash() == truth, "the actual one is the world's before the tick ran (what the recorder saw)");
+    CHECK_EQ(loggedCount(Log::Level::Error, "Replay", "diverged at tick 60: expected " + std::to_string(truth ^ 1ull) +
+                                                          ", got " + std::to_string(truth) + "."), 1);
+
+    CHECK_EQ(rig.runTo(130), uint64_t{130});
+    std::ostringstream verdict;
+    CHECK(rig.session.Finish(rig.world.registry, "", verdict));
+    CHECK_MSG(verdict.str() == "Replay diverged at tick 60: expected " + std::to_string(truth ^ 1ull) + ", got " +
+                                   std::to_string(truth) + "\n",
+              "the verdict names the tick and both hashes: " + verdict.str());
+
+    // The same file with 60 and 120 corrupted keeps 60: the tick worth reporting is where the two runs stopped agreeing.
+    InputRecording both = run.file;
+    const uint64_t truth120 = checkpointOf(both, 120).hash;
+    checkpointOf(both, 60).hash = truth ^ 1ull;
+    checkpointOf(both, 120).hash = truth120 ^ 1ull;
+    ReplayRig twice(both, "midrun_two");
+    CHECK_EQ(twice.runTo(130), uint64_t{130});
+    CHECK_EQ(twice.session.DivergedAtTick(), uint64_t{60});
+    CHECK_MSG(twice.session.ExpectedHash() == (truth ^ 1ull) && twice.session.ActualHash() == truth, "with tick 60's hashes");
+}
+
+static void testOnlyTheFirstDivergenceIsKept() {
+    // After a divergence every later checkpoint disagrees as well. 60, 120 and the final one are all rewritten, and all three
+    // compares run (the first two in the loop, the last by Finish): the verdict stays the first, and the log says it once.
+    const Recorded run = recordASession("first", 130);
+    InputRecording corrupted = run.file;
+    const uint64_t truth60 = checkpointOf(corrupted, 60).hash;
+    const uint64_t truth120 = checkpointOf(corrupted, 120).hash;
+    checkpointOf(corrupted, 60).hash = truth60 ^ 1ull;
+    checkpointOf(corrupted, 120).hash = truth120 ^ 1ull;
+    checkpointOf(corrupted, 130).hash = run.finalHash ^ 1ull;
+
+    ReplayRig rig(corrupted, "first");
+    Log::Clear();
+    CHECK_EQ(rig.runTo(121), uint64_t{121});   // past tick 120's compare
+    CHECK_EQ(rig.session.DivergedAtTick(), uint64_t{60});
+    CHECK_MSG(rig.session.ExpectedHash() == (truth60 ^ 1ull) && rig.session.ActualHash() == truth60,
+              "tick 120's disagreement did not replace tick 60's hashes");
+
+    CHECK_EQ(rig.runTo(130), uint64_t{130});
+    std::ostringstream verdict;
+    CHECK(rig.session.Finish(rig.world.registry, "", verdict));
+    CHECK_EQ(rig.session.DivergedAtTick(), uint64_t{60});
+    CHECK_MSG(verdict.str() == "Replay diverged at tick 60: expected " + std::to_string(truth60 ^ 1ull) + ", got " +
+                                   std::to_string(truth60) + "\n",
+              "one verdict line, the first divergence's: " + verdict.str());
+    CHECK_EQ(loggedCount(Log::Level::Error, "Replay", "diverged at tick"), 1);
+}
+
+static void testFinishComparesTheFinalCheckpointAtTheClocksTick() {
+    // THE CASE tools/verify-replay.sh's third step exists for, at ctest level. The loop stops the moment the tick reaches the
+    // recorded count, so the checkpoint written AT that count is compared by nothing in the loop: Finish compares it, at the
+    // tick the clock reads.
+    const Recorded run = recordASession("final", 130);
+
+    InputRecording corrupted = run.file;
+    checkpointOf(corrupted, 130).hash = run.finalHash ^ 1ull;
+    ReplayRig rig(corrupted, "final");
+    Log::Clear();
+    CHECK_EQ(rig.runTo(1000), uint64_t{130});   // the session ends the run at 130
+    CHECK_MSG(!rig.session.Diverged(), "the loop never compared the final checkpoint: nothing has disagreed yet");
+    std::ostringstream verdict;
+    CHECK(rig.session.Finish(rig.world.registry, "", verdict));
+    CHECK_MSG(rig.session.Diverged(), "Finish compared it");
+    CHECK_EQ(rig.session.DivergedAtTick(), uint64_t{130});
+    CHECK_MSG(rig.session.ExpectedHash() == (run.finalHash ^ 1ull) && rig.session.ActualHash() == run.finalHash,
+              "with the file's hash and the world's");
+    CHECK_MSG(verdict.str() == "Replay diverged at tick 130: expected " + std::to_string(run.finalHash ^ 1ull) + ", got " +
+                                   std::to_string(run.finalHash) + "\n",
+              "and says so on stdout: " + verdict.str());
+    CHECK_EQ(loggedCount(Log::Level::Error, "Replay", "diverged at tick 130"), 1);
+
+    // AT THE CLOCK'S TICK, not at the recording's last: a run cut short by --frames at tick 120, which has a checkpoint, is
+    // compared there (the loop did not reach tick 120's compare, which sits at the top of the tick that never ran) ...
+    InputRecording cut = run.file;
+    checkpointOf(cut, 120).hash ^= 1ull;
+    ReplayRig prefix(cut, "final_prefix");
+    CHECK_EQ(prefix.runTo(120), uint64_t{120});
+    CHECK_MSG(!prefix.session.Diverged(), "the cut-short run has not compared tick 120");
+    std::ostringstream cutVerdict;
+    CHECK(prefix.session.Finish(prefix.world.registry, "", cutVerdict));
+    CHECK_EQ(prefix.session.DivergedAtTick(), uint64_t{120});
+
+    // ... and one cut short at a tick with no checkpoint compares nothing and says how far it got.
+    ReplayRig between(run.file, "final_between");
+    CHECK_EQ(between.runTo(100), uint64_t{100});
+    std::ostringstream shortVerdict;
+    CHECK(between.session.Finish(between.world.registry, "", shortVerdict));
+    CHECK_MSG(!between.session.Diverged(), "a prefix of a faithful replay reproduces");
+    CHECK_MSG(shortVerdict.str() == "Replay reproduced 100 of 130 recorded tick(s) across 4 checkpoint(s).\n",
+              "and reports the tick the clock reached, of the recorded count: " + shortVerdict.str());
+}
+
+static void testASeedClaimWritesTheSeedLineAndVersionThree() {
+    restDevices();
+    // A game claims its seed in OnAttach: after the app's constructor made the session, before the first tick.
+    const fs::path file = sessionFile("seed");
+    {
+        SessionWorld world;
+        RecordingSession session;
+        CHECK(session.SetUp(world.registry, {"", file.string()}, kSessionScene));
+        CHECK_EQ(RandomService::Get(world.registry).ClaimRunSeed(0xA1A1A1A1A1A1A1A1ull), 0xA1A1A1A1A1A1A1A1ull);
+        for (int i = 0; i < 5; ++i) CHECK(world.tick(session, false));
+        std::ostringstream said;
+        CHECK(session.Finish(world.registry, file.string(), said));
+    }
+    const std::string written = textOf(file);
+    CHECK_MSG(written.rfind("SUPERSONICREPLAY 3\n", 0) == 0, "a recording that claimed a seed is the version 3 file");
+    CHECK_MSG(written.find("\nseed a1a1a1a1a1a1a1a1\n") != std::string::npos, "with the claimed seed on its own line");
+
+    // The replay pins it in SetUp, before any layer attaches, so the game's own claim from other entropy is handed it back.
+    SessionWorld again;
+    RecordingSession player;
+    Log::Clear();
+    CHECK(player.SetUp(again.registry, {file.string(), ""}, kSessionScene));
+    CHECK_EQ(loggedCount(Log::Level::Info, "Replay", "The run seed is pinned to the recorded one."), 1);
+    CHECK_EQ(RandomService::Get(again.registry).ClaimRunSeed(0xB2B2B2B2B2B2B2B2ull), 0xA1A1A1A1A1A1A1A1ull);
+
+    // A game that claimed nothing writes the file it always wrote.
+    const fs::path quiet = sessionFile("seed_none");
+    {
+        SessionWorld world;
+        RecordingSession session;
+        CHECK(session.SetUp(world.registry, {"", quiet.string()}, kSessionScene));
+        for (int i = 0; i < 5; ++i) CHECK(world.tick(session, false));
+        std::ostringstream said;
+        CHECK(session.Finish(world.registry, quiet.string(), said));
+    }
+    CHECK_MSG(textOf(quiet).rfind("SUPERSONICREPLAY 2\n", 0) == 0 && textOf(quiet).find("seed ") == std::string::npos,
+              "a recording that claimed none stays version 2, with no seed line");
+
+    // And a claim made after the first tick is not the run's: it is not recorded.
+    const fs::path late = sessionFile("seed_late");
+    {
+        SessionWorld world;
+        RecordingSession session;
+        CHECK(session.SetUp(world.registry, {"", late.string()}, kSessionScene));
+        CHECK(world.tick(session, false));
+        RandomService::Get(world.registry).ClaimRunSeed(0xC3C3C3C3C3C3C3C3ull);
+        for (int i = 0; i < 4; ++i) CHECK(world.tick(session, false));
+        std::ostringstream said;
+        CHECK(session.Finish(world.registry, late.string(), said));
+    }
+    CHECK_MSG(textOf(late).rfind("SUPERSONICREPLAY 2\n", 0) == 0, "a claim after the first tick is not recorded");
+
+    // The seed is taken on the first tick RECORDED and not on every tick 0: a scene load starts the clock over, so a second
+    // level is a second tick 0 in the same recording, and a seed taken again there (here, from a world that carries no claim,
+    // as a freshly loaded scene's does) would erase the run's.
+    const fs::path reloaded = sessionFile("seed_reloaded");
+    {
+        SessionWorld world;
+        RecordingSession session;
+        CHECK(session.SetUp(world.registry, {"", reloaded.string()}, kSessionScene));
+        RandomService::Get(world.registry).ClaimRunSeed(0xD4D4D4D4D4D4D4D4ull);
+        for (int i = 0; i < 3; ++i) CHECK(world.tick(session, false));
+        world.registry.ctx().erase<RandomService>();
+        world.registry.ctx().get<SimulationClock>().tick = 0;
+        for (int i = 0; i < 3; ++i) CHECK(world.tick(session, false));
+        std::ostringstream said;
+        CHECK(session.Finish(world.registry, reloaded.string(), said));
+    }
+    CHECK_MSG(textOf(reloaded).find("\nseed d4d4d4d4d4d4d4d4\n") != std::string::npos,
+              "a second tick 0 does not take the seed again: the file keeps the run's");
+    resetDevices();
+}
+
+static void testAnUnreadableReplayIsLoggedAndTheRunGoesOn() {
+    // A path with nothing at it, and a file that is not a replay: SetUp says false, logs the reason as an error, and the
+    // session is a plain run - every tick accepted, nothing said at the end, which is what the app's loop then does.
+    const fs::path stray = scratchDirectory() / "session_not_a_replay.txt";
+    fs::create_directories(scratchDirectory());
+    {
+        std::ofstream out(stray, std::ios::binary);
+        out << "this is not a replay\n";
+    }
+    for (const fs::path& path : {scratchDirectory() / "session_absent.replay", stray}) {
+        SessionWorld world;
+        RecordingSession session;
+        Log::Clear();
+        CHECK_MSG(!session.SetUp(world.registry, {path.string(), ""}, kSessionScene), "an unreadable replay is refused: " + path.string());
+        CHECK_EQ(loggedCount(Log::Level::Error, "Replay", "nothing was replayed"), 1);
+        CHECK_MSG(!session.Replaying() && !session.Recording(), "and the session is neither");
+        CHECK_EQ(session.ReplayTickCount(), size_t{0});
+        bool every = true;
+        for (uint64_t tick = 0; tick < 10; ++tick) every = every && session.Step(world.registry, tick);
+        CHECK_MSG(every, "the run goes on as a plain one: every tick is accepted");
+        std::ostringstream said;
+        CHECK_MSG(session.Finish(world.registry, "", said) && said.str().empty() && !session.Diverged() && !session.Stalled(),
+                  "and ends saying nothing, neither diverged nor stalled");
+    }
+
+    // The branch returns before the recording one, as the old function did: a bad replay path beside a record path (the
+    // command line refuses the pair, so only a caller of the class can make it) starts nothing.
+    SessionWorld both;
+    RecordingSession session;
+    CHECK(!session.SetUp(both.registry, {(scratchDirectory() / "session_absent.replay").string(),
+                                         sessionFile("never_written").string()}, kSessionScene));
+    CHECK_MSG(!session.Recording(), "the record path beside it is not started");
+}
+
+static void testAReplayWithNoTicksAndARecordingThatCannotBeSavedAreSaidAloud() {
+    // A replay with zero recorded ticks is a replay: it reproduces nothing, and says so as the old code did.
+    InputRecording empty;
+    empty.fixedDelta = 1.0f / 60.0f;
+    ReplayRig rig(empty, "no_ticks");
+    CHECK_MSG(rig.session.Replaying(), "a file with no ticks still replays");
+    CHECK_EQ(rig.session.ReplayTickCount(), size_t{0});
+    CHECK_MSG(!rig.session.Step(rig.world.registry, 0), "and its first tick is refused");
+    std::ostringstream verdict;
+    CHECK(rig.session.Finish(rig.world.registry, "", verdict));
+    CHECK_MSG(verdict.str() == "Replay reproduced 0 of 0 recorded tick(s) across 0 checkpoint(s).\n", "with its own words: " + verdict.str());
+
+    // A recording that cannot be written is logged and reported by Finish's result, and prints nothing: the run's exit status
+    // does not change (the app has always ignored it), which is what makes the bool new information and not a new failure.
+    const fs::path blocker = scratchDirectory() / "session_blocker";
+    fs::create_directories(scratchDirectory());
+    {
+        std::ofstream out(blocker, std::ios::binary);
+        out << "a file where a folder would have to be\n";
+    }
+    const std::string unwritable = (blocker / "recording.replay").string();
+    SessionWorld world;
+    RecordingSession session;
+    CHECK(session.SetUp(world.registry, {"", unwritable}, kSessionScene));
+    CHECK(session.Step(world.registry, 0));
+    std::ostringstream said;
+    Log::Clear();
+    CHECK_MSG(!session.Finish(world.registry, unwritable, said), "a recording that did not save says so");
+    CHECK_MSG(said.str().empty(), "on the log, not on stdout");
+    int errors = 0;
+    for (const Log::Entry& entry : Log::Snapshot()) {
+        if (entry.level == Log::Level::Error && entry.category == "Record" && !entry.message.empty()) ++errors;
+    }
+    CHECK_EQ(errors, 1);
+}
+
+static void testNoteStalledSetsBothFieldsAndFinishPrintsTheStallLine() {
+    // The stall guard's two writes are NoteStalled(tick): the flag and the tick it stopped at. A stalled run is not a
+    // reproduction of what it never ran, so Finish prints the stall line and not the "reproduced" one.
+    const Recorded run = recordASession("stall", 130);
+    ReplayRig rig(run.file, "stall");
+    CHECK_EQ(rig.runTo(40), uint64_t{40});
+    CHECK_MSG(!rig.session.Stalled(), "not stalled until the guard says so");
+    rig.session.NoteStalled(40);
+    CHECK_MSG(rig.session.Stalled(), "the flag is set");
+    std::ostringstream verdict;
+    CHECK(rig.session.Finish(rig.world.registry, "", verdict));
+    CHECK_MSG(verdict.str() == "Replay stalled at tick 40 of 130 recorded: the game was paused (or its time scale was 0) by code "
+                               "that runs per frame, and nothing resumed it\n",
+              "the stall line names the tick it was noted at and the recorded count: " + verdict.str());
+    CHECK_MSG(!rig.session.Diverged(), "and a stall is not a divergence");
+
+    // Beside a divergence, both are said, the divergence first.
+    InputRecording corrupted = run.file;
+    const uint64_t truth = checkpointOf(corrupted, 0).hash;
+    checkpointOf(corrupted, 0).hash = truth ^ 1ull;
+    ReplayRig both(corrupted, "stall_diverged");
+    CHECK_EQ(both.runTo(7), uint64_t{7});
+    both.session.NoteStalled(7);
+    std::ostringstream bothVerdict;
+    CHECK(both.session.Finish(both.world.registry, "", bothVerdict));
+    CHECK_MSG(bothVerdict.str() ==
+                  "Replay diverged at tick 0: expected " + std::to_string(truth ^ 1ull) + ", got " + std::to_string(truth) + "\n" +
+                  "Replay stalled at tick 7 of 130 recorded: the game was paused (or its time scale was 0) by code that runs "
+                  "per frame, and nothing resumed it\n",
+              "a divergence and a stall are both said: " + bothVerdict.str());
+}
+
 static void runTests() {
+    testARecordingSessionStepsAndStopsWhereTheAppDid();
+    testAMidRunCheckpointIsComparedBeforeItsTick();
+    testOnlyTheFirstDivergenceIsKept();
+    testFinishComparesTheFinalCheckpointAtTheClocksTick();
+    testASeedClaimWritesTheSeedLineAndVersionThree();
+    testAnUnreadableReplayIsLoggedAndTheRunGoesOn();
+    testAReplayWithNoTicksAndARecordingThatCannotBeSavedAreSaidAloud();
+    testNoteStalledSetsBothFieldsAndFinishPrintsTheStallLine();
     testARecordedTickCarriesTheTicksOwnMouseDelta();
     testATickCountIsNotAnAllocationRequest();
     testACountTooBigForTheParserIsNotSilentlyWrapped();
