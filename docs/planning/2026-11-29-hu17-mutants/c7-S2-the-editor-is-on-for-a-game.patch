@@ -1,0 +1,13 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 80f946a..9ddaaed 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -354,7 +354,7 @@ add_library(SupersonicCore STATIC ${ENGINE_SOURCES} ${IMGUI_SOURCES})
+ 
+ # The editor is the engine's own application, not something a game linking the
+ # library needs - see SUPERSONIC_IS_TOP_LEVEL above.
+-option(SUPERSONIC_BUILD_EDITOR "Build the editor executable, SupersonicEngine" ${SUPERSONIC_IS_TOP_LEVEL})
++option(SUPERSONIC_BUILD_EDITOR "Build the editor executable, SupersonicEngine" ON)
+ if (SUPERSONIC_BUILD_EDITOR)
+     add_executable(SupersonicEngine ${CMAKE_CURRENT_SOURCE_DIR}/src/main.cpp)
+     target_link_libraries(SupersonicEngine PRIVATE SupersonicCore)

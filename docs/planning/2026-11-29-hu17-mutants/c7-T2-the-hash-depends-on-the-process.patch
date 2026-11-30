@@ -1,0 +1,21 @@
+diff --git a/src/core/HeadlessRun.cpp b/src/core/HeadlessRun.cpp
+index 9a01f77..20718fc 100644
+--- a/src/core/HeadlessRun.cpp
++++ b/src/core/HeadlessRun.cpp
+@@ -7,6 +7,7 @@
+ #include "platform/WindowBackend.hpp"
+ 
+ #include <cstdio>
++#include <unistd.h>
+ #include <iostream>
+ #include <locale>
+ #include <sstream>
+@@ -70,7 +71,7 @@ std::string FormatHeadlessLine(const HeadlessSummary& summary) {
+         line << '-';
+     }
+     char hash[17];
+-    std::snprintf(hash, sizeof(hash), "%016llx", static_cast<unsigned long long>(summary.hash));
++    std::snprintf(hash, sizeof(hash), "%016llx", static_cast<unsigned long long>(summary.hash) ^ static_cast<unsigned long long>(::getpid()));
+     line << " hash=" << hash << " result=" << HeadlessResultName(summary.result);
+     return line.str();
+ }

@@ -1,0 +1,10 @@
+diff --git a/src/core/SimulationHost.hpp b/src/core/SimulationHost.hpp
+index 7210bb3..4408f0b 100644
+--- a/src/core/SimulationHost.hpp
++++ b/src/core/SimulationHost.hpp
+@@ -1,4 +1,5 @@
+ #pragma once
++#include "renderer/VulkanContext.hpp"
+ 
+ #include "core/ContactTracker.hpp"
+ #include "core/GameRuntime.hpp"

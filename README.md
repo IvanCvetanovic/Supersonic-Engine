@@ -558,7 +558,7 @@ assets/
 plugins/       Hot-reloadable C++ gameplay scripts
 platform/      Android and Apple target scaffolding
 tests/         Pure-logic regression suites
-tools/         check.sh, CI's checks run locally; fixtures.py, md5 baselines of the fixture scenes keyed by GPU; speed.py, the four speed scenes counted exactly and timed per machine (bench/ holds the benchmarks, speed_bench among them); verify-replay.sh and .ps1, which prove a corrupted replay checkpoint is caught
+tools/         check.sh, CI's checks run locally; fixtures.py, md5 baselines of the fixture scenes keyed by GPU; speed.py, the four speed scenes counted exactly and timed per machine (bench/ holds the benchmarks, speed_bench among them); verify-replay.sh and .ps1, which prove a corrupted replay checkpoint is caught (and, with `--headless` / `-Headless`, through `SupersonicHeadless`); verify-sim-corpus.sh, the simulation corpus (HU17) held to the unmodified app's traces and, since `modes`, the windowed run to the headless one; verify-headless-link.sh, -two-process.sh and -exit-table.sh and verify-startup-paths.sh, the gates of `tools/check.sh headless` and `frames`
 docs/          Screenshots, and the planning records under docs/planning/
 cmake/         The suite rule and harness a game builds against, the Vulkan import library
 .github/       CI: manual-dispatch only (Actions -> CI -> Run workflow)

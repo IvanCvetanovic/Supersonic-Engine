@@ -1002,11 +1002,14 @@ cmd_modes() {
         if [ "$vp_rows" -eq 0 ] && [ "$asp_rows" -eq 0 ]; then echo "EQUAL in every F row of every line, at equal --window"
         else echo "DIFFERENT: vp in $vp_rows F row(s) of $vp_lines line(s), asp in $asp_rows of $asp_lines (a window publishes its own rectangle where the host publishes --window's; recorded, never hidden)"; fi)"
     if [ "$vp_rows" -ne 0 ] || [ "$asp_rows" -ne 0 ]; then
-        local k
+        # (collected and cut with sed, which reads to the end: a `| head` closes the pipe under the loop and `pipefail` makes the whole tool exit 141, SIGPIPE, instead of what it found)
+        local k shown=""
         for k in $(printf '%s\n' "$ids"); do
             [ -z "$(headless_refusal "$k")" ] || continue
-            printf '%s\n' "$(trace_report "$wset/$k/trace" "$hset/$k/trace")" | awk -v k="$k" '$1 == "VP" && $2 > 0 { print "  " k ": vp " substr($0, 4) } $1 == "ASP" && $2 > 0 { print "  " k ": asp " substr($0, 5) }'
-        done | head -n 8
+            shown="$shown$(printf '%s\n' "$(trace_report "$wset/$k/trace" "$hset/$k/trace")" | awk -v k="$k" '$1 == "VP" && $2 > 0 { print "  " k ": vp " substr($0, 4) } $1 == "ASP" && $2 > 0 { print "  " k ": asp " substr($0, 5) }')"$'\n'
+        done
+        printf '%s' "$shown" | sed -n '1,8p'
+        [ "$(printf '%s' "$shown" | grep -c .)" -le 8 ] || echo "  (and $(( $(printf '%s' "$shown" | grep -c .) - 8 )) more)"
         view_gate "$vp_rows" "$asp_rows" "$VIEW_MUST_MATCH" || { echo "modes: --view-must-match, and vp or asp differ." >&2; differ=1; }
     fi
 

@@ -1,0 +1,13 @@
+diff --git a/src/core/SimulationDriver.cpp b/src/core/SimulationDriver.cpp
+index 4bf9f98..baf4d82 100644
+--- a/src/core/SimulationDriver.cpp
++++ b/src/core/SimulationDriver.cpp
+@@ -500,8 +500,6 @@ void SimulationDriver::RunFrame(float deltaTime) {
+ 
+     Simulate({deltaTime, 0.0, false, true});
+ 
+-    Interpolate();
+-
+     UpdateLayers(deltaTime);
+ 
+     ResolveWorldTransforms();

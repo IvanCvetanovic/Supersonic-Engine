@@ -1,0 +1,14 @@
+diff --git a/src/core/SimulationDriver.cpp b/src/core/SimulationDriver.cpp
+index 4bf9f98..ac67196 100644
+--- a/src/core/SimulationDriver.cpp
++++ b/src/core/SimulationDriver.cpp
+@@ -508,9 +508,6 @@ void SimulationDriver::RunFrame(float deltaTime) {
+ 
+     // Where BuildUI publishes where the game is and the camera's aspect: after the first pass and before the scene load. The first tick of the
+     // first frame has seen none, as in the app.
+-    if (m_viewWidth >= 1 && m_viewHeight >= 1) {
+-        PublishVirtualViewport(m_p.registry, static_cast<float>(m_viewWidth), static_cast<float>(m_viewHeight));
+-    }
+ 
+     ApplyPendingSceneLoad();
+ 

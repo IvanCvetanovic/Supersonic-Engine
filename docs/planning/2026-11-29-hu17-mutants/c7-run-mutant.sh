@@ -27,6 +27,9 @@ mkdir -p "$EV" "$ROOT_FOR_TREES"
 [ -L "$ROOT_FOR_TREES/release" ] || ln -s "$WT/build" "$ROOT_FOR_TREES/release"
 
 cd "$WT" || exit 2
+# A CMake cache REMEMBERS an option's default from the first configure, so the trees a mutant reconfigures would keep the last mutant's default: the subproject trees of `options` are made new
+# for every patch (the first run of S2 to S4 failed on S1's cached SUPERSONIC_BUILD_HEADLESS=ON and read as caught: the right verdict for the wrong reason).
+rm -rf "$ROOT_FOR_TREES/subproject" "$ROOT_FOR_TREES/subproject-asked" "$ROOT_FOR_TREES/subproject-wrong"
 reset() { git checkout -q -- src CMakeLists.txt tests 2>/dev/null; git clean -q -fd -- src tests 2>/dev/null; }
 reset
 # this checkout's gate over the worktree's own: tools, the subproject probe and the shell the steps read
@@ -50,7 +53,7 @@ else
     verdict="CAUGHT (exit $code)"
     # the first line that says why, from the most specific wording to the least: a line of a gate, a table row, a refused pin, a broken control, then whatever the log ends with
     first=""
-    for pattern in '^FAIL' '^CONTROL BROKEN' 'trace column other than vp and asp' '^  K[0-9a-z]+ +DIFFERENT' 'a headless line failed' 'a windowed line failed' 'The recorded checkpoints are not the pinned' \
+    for pattern in '^FAIL' '^CONTROL BROKEN' 'trace column other than vp and asp' '^  K[0-9a-z]+ +DIFFERENT' 'SUBPROJECT PROBE' 'options built no' 'a headless line failed' 'a windowed line failed' 'The recorded checkpoints are not the pinned' 'replayed CLEANLY' 'Reported the wrong tick' \
                    'appeared beside' 'did not reproduce' 'CONTROL: ' '^modes: ' 'vp and asp .*DIFFERENT' 'not caught' 'ERROR'; do
         first="$(grep -m1 -E -- "$pattern" "$EV/$STEP.txt" | sed 's/^ *//' | cut -c1-230)"
         [ -z "$first" ] || break

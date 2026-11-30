@@ -1,0 +1,14 @@
+diff --git a/src/headless_main.cpp b/src/headless_main.cpp
+index 3050f44..e4cdb5b 100644
+--- a/src/headless_main.cpp
++++ b/src/headless_main.cpp
+@@ -9,7 +9,9 @@
+ #include <iostream>
+ #include <vector>
+ 
++namespace Supersonic { struct Window { static int Probe(); }; int Window::Probe() { return 1; } }
+ int main(int argc, char** argv) {
++    (void)Supersonic::Window::Probe();
+     std::vector<const char*> args{argc > 0 ? argv[0] : "SupersonicHeadless", "--headless"};
+     for (int i = 1; i < argc; ++i) args.push_back(argv[i]);
+     const int count = static_cast<int>(args.size());

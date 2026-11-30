@@ -1,0 +1,17 @@
+diff --git a/src/core/SimulationDriver.cpp b/src/core/SimulationDriver.cpp
+index 4bf9f98..25bfd19 100644
+--- a/src/core/SimulationDriver.cpp
++++ b/src/core/SimulationDriver.cpp
+@@ -500,10 +500,10 @@ void SimulationDriver::RunFrame(float deltaTime) {
+ 
+     Simulate({deltaTime, 0.0, false, true});
+ 
+-    Interpolate();
+-
+     UpdateLayers(deltaTime);
+ 
++    Interpolate();
++
+     ResolveWorldTransforms();
+ 
+     // Where BuildUI publishes where the game is and the camera's aspect: after the first pass and before the scene load. The first tick of the

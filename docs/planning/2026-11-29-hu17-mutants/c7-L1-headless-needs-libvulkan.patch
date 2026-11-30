@@ -1,0 +1,12 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 80f946a..8d3962c 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -372,6 +372,7 @@ if (SUPERSONIC_BUILD_HEADLESS)
+     if (UNIX AND NOT APPLE)
+         target_link_options(SupersonicHeadless PRIVATE -Wl,--as-needed)
+     endif()
++    target_link_libraries(SupersonicHeadless PRIVATE -Wl,--no-as-needed vulkan -Wl,--as-needed)
+ endif()
+ 
+ # Keep the IDE tree mirroring the source tree instead of one flat blob.

@@ -1,0 +1,13 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 80f946a..f02c745 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -365,7 +365,7 @@ endif()
+ # with none. It links SupersonicCore like every other target; the linker pulls only the objects its symbols reach, which is what keeps the loader, GLFW and ALSA
+ # out of it, and `-Wl,--as-needed` makes the absence of libvulkan and libasound among its DT_NEEDED entries independent of a distribution's linker default (the
+ # measured binaries relied on Ubuntu's). A game that builds the engine as a subproject gets neither the option nor the target unless it asks for it.
+-option(SUPERSONIC_BUILD_HEADLESS "Build the window-less run, SupersonicHeadless" ${SUPERSONIC_IS_TOP_LEVEL})
++option(SUPERSONIC_BUILD_HEADLESS "Build the window-less run, SupersonicHeadless" ON)
+ if (SUPERSONIC_BUILD_HEADLESS)
+     add_executable(SupersonicHeadless ${CMAKE_CURRENT_SOURCE_DIR}/src/headless_main.cpp)
+     target_link_libraries(SupersonicHeadless PRIVATE SupersonicCore)

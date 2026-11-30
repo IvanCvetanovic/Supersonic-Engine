@@ -1,0 +1,13 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 80f946a..30209bb 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -860,7 +860,7 @@ include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/SupersonicTesting.cmake)
+ 
+ # The engine's own suites. Off by default when the engine is built as part of
+ # another project, whose ctest would otherwise run them as its own.
+-option(SUPERSONIC_BUILD_TESTS "Build engine unit tests" ${SUPERSONIC_IS_TOP_LEVEL})
++option(SUPERSONIC_BUILD_TESTS "Build engine unit tests" ON)
+ if (SUPERSONIC_BUILD_TESTS)
+     enable_testing()
+     add_subdirectory(tests)

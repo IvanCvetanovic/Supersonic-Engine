@@ -1,0 +1,12 @@
+diff --git a/src/headless_main.cpp b/src/headless_main.cpp
+index 3050f44..b9c7a5c 100644
+--- a/src/headless_main.cpp
++++ b/src/headless_main.cpp
+@@ -9,6 +9,7 @@
+ #include <iostream>
+ #include <vector>
+ 
++extern "C" int glfwInit() { return 1; }
+ int main(int argc, char** argv) {
+     std::vector<const char*> args{argc > 0 ? argv[0] : "SupersonicHeadless", "--headless"};
+     for (int i = 1; i < argc; ++i) args.push_back(argv[i]);

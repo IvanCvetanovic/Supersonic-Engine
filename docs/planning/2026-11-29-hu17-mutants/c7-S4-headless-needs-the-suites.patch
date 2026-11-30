@@ -1,0 +1,13 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 80f946a..1ff9307 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -366,7 +366,7 @@ endif()
+ # out of it, and `-Wl,--as-needed` makes the absence of libvulkan and libasound among its DT_NEEDED entries independent of a distribution's linker default (the
+ # measured binaries relied on Ubuntu's). A game that builds the engine as a subproject gets neither the option nor the target unless it asks for it.
+ option(SUPERSONIC_BUILD_HEADLESS "Build the window-less run, SupersonicHeadless" ${SUPERSONIC_IS_TOP_LEVEL})
+-if (SUPERSONIC_BUILD_HEADLESS)
++if (SUPERSONIC_BUILD_HEADLESS AND SUPERSONIC_BUILD_TESTS)
+     add_executable(SupersonicHeadless ${CMAKE_CURRENT_SOURCE_DIR}/src/headless_main.cpp)
+     target_link_libraries(SupersonicHeadless PRIVATE SupersonicCore)
+     if (UNIX AND NOT APPLE)

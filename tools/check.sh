@@ -552,7 +552,9 @@ check_options() {
 
     # SupersonicHeadless (HU17, C6) is part of that build and must not depend on what is OFF: it is there, and it reproduces MainScene's pin with no suite and no plugin
     # beside it (MainScene runs only the engine's built-in scripts), through the script's three steps and both corrupted-checkpoint controls.
-    if [ ! -x "$BUILD_ROOT/options-off/SupersonicHeadless" ]; then
+    # (Asked for BY NAME, not looked for on disk: a binary left by an earlier build would pass a test for the file after the target had gone, as a mutant that made the target
+    # need the suites showed; a target that does not exist is an error of the build tool.)
+    if ! cmake --build "$BUILD_ROOT/options-off" --parallel "$JOBS" --target SupersonicHeadless > /dev/null 2>&1 || [ ! -x "$BUILD_ROOT/options-off/SupersonicHeadless" ]; then
         fail_msg tools/check.sh "options built no SupersonicHeadless with SUPERSONIC_BUILD_TESTS=OFF and SUPERSONIC_BUILD_SCRIPT_PLUGIN=OFF: the headless program depends on one of them"
         return 1
     fi

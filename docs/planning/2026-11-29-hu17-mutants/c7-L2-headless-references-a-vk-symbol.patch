@@ -1,0 +1,20 @@
+diff --git a/src/headless_main.cpp b/src/headless_main.cpp
+index 3050f44..c30eacc 100644
+--- a/src/headless_main.cpp
++++ b/src/headless_main.cpp
+@@ -5,11 +5,15 @@
+ #include "core/HeadlessRun.hpp"
+ #include "core/LaunchOptions.hpp"
+ 
++#include <cstdint>
+ #include <cstdlib>
+ #include <iostream>
+ #include <vector>
+ 
++extern "C" __attribute__((weak)) void vkCreateInstance();
+ int main(int argc, char** argv) {
++    volatile std::uintptr_t c7Probe = reinterpret_cast<std::uintptr_t>(&vkCreateInstance);
++    (void)c7Probe;
+     std::vector<const char*> args{argc > 0 ? argv[0] : "SupersonicHeadless", "--headless"};
+     for (int i = 1; i < argc; ++i) args.push_back(argv[i]);
+     const int count = static_cast<int>(args.size());
