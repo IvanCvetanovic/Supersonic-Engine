@@ -104,12 +104,14 @@ check_defined() {
 }
 # (4) stdin: the closure of a header, one path per line, the repository's own path written from its root
 check_headers() {
-    local text bad
+    local text own named
     text="$(cat)"
-    bad="$(printf '%s\n' "$text" | grep -E "$HEADER_BAD_OWN" || true)"
-    bad="${bad}"$'\n'"$(printf '%s\n' "$text" | grep -iE "$HEADER_BAD_NAME" || true)"
-    bad="$(printf '%s\n' "$bad" | grep . | sort -u || true)"
-    [ -z "$bad" ] || { printf '%s\n' "$bad"; return 1; }
+    own="$(printf '%s\n' "$text" | grep -E "$HEADER_BAD_OWN" || true)"
+    named="$(printf '%s\n' "$text" | grep -iE "$HEADER_BAD_NAME" || true)"
+    # The engine's own folders first (the ones a person has to fix), then what else names imgui, vulkan or glfw.
+    [ -z "$own$named" ] && return 0
+    { printf '%s\n' "$own"; printf '%s\n' "$named"; } | grep . | awk '!seen[$0]++'
+    return 1
 }
 
 needed_of()    { readelf -d "$TREE/$1" 2>/dev/null | sed -n 's/.*Shared library: \[\(.*\)\]/\1/p'; }

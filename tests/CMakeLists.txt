@@ -288,6 +288,16 @@ if (SUPERSONIC_WERROR)
     endif()
 endif()
 
+# THE LINK FLAG OF THE HEADLESS PROGRAMS (HU17, C7). SupersonicHeadless carries `-Wl,--as-needed` (CMakeLists.txt) so that its DT_NEEDED entries name no Vulkan loader and no ALSA
+# whatever the linker's default is. The three programs here, which tools/verify-headless-link.sh holds to the same claim, did not, and relied on the default of the distribution's
+# GCC (Ubuntu's passes --as-needed): the same tree linked by Clang 18 made all three NEED libvulkan.so.1 and libasound.so.2 (they undefine no vk or snd_ symbol, so the loader
+# was only asked for), and the link check failed on them. test_simdriver is the suite that links the driver and the host.
+if (UNIX AND NOT APPLE)
+    foreach (_headlessProgram IN ITEMS test_simdriver sim_trace_headless headless_probe_host)
+        target_link_options(${_headlessProgram} PRIVATE -Wl,--as-needed)
+    endforeach()
+endif()
+
 # Suites that read real assets need the project root, because asset paths
 # resolve against the working directory.
 set_tests_properties(

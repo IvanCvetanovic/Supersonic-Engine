@@ -35,6 +35,7 @@ rm -rf "$WT/tests/subproject"; cp -R "$HERE/tests/subproject" "$WT/tests/subproj
 if ! git apply "$PATCH" 2> "$EV/apply.txt"; then echo "$NAME | $STEP | PATCH DOES NOT APPLY: $(head -n 1 "$EV/apply.txt")"; reset; exit 2; fi
 cp "$PATCH" "$EV/patch"
 
+# (no `set -e` anywhere: a grep that finds nothing is an answer here, not a reason to end the script before it prints its verdict and resets the worktree)
 set +e
 if [ "$STEP" = "corpus" ]; then
     # `corpus` is two and a half minutes a run; the tool is run directly with the lines the mutant is for when --only is given
@@ -43,13 +44,18 @@ else
     SUPERSONIC_REQUIRE_DISPLAY=1 CHECK_BUILD_ROOT="$ROOT_FOR_TREES" bash tools/check.sh "$STEP" > "$EV/$STEP.txt" 2>&1
 fi
 code=$?
-set -e
 if grep -qE 'error:|FAILED: ' "$EV/$STEP.txt" && grep -qE 'ninja: build stopped|make.*Error' "$EV/$STEP.txt"; then verdict="BUILD-FAIL"; first="$(grep -m1 -E 'error:' "$EV/$STEP.txt" | cut -c1-160)"
 elif [ "$code" -eq 0 ]; then verdict="NOT CAUGHT (exit 0)"; first=""
 else
     verdict="CAUGHT (exit $code)"
-    first="$(grep -m1 -E '^(FAIL|CONTROL BROKEN|ERROR|modes: DIFFERENT|.*: FAILED|.*The recorded checkpoints are not the pinned|.*appeared beside|.*not caught|.*differs)' "$EV/$STEP.txt" | cut -c1-200)"
-    [ -n "$first" ] || first="$(grep -m1 -iE 'fail|differ|not the pinned|broken' "$EV/$STEP.txt" | cut -c1-200)"
+    # the first line that says why, from the most specific wording to the least: a line of a gate, a table row, a refused pin, a broken control, then whatever the log ends with
+    first=""
+    for pattern in '^FAIL' '^CONTROL BROKEN' 'trace column other than vp and asp' '^  K[0-9a-z]+ +DIFFERENT' 'a headless line failed' 'a windowed line failed' 'The recorded checkpoints are not the pinned' \
+                   'appeared beside' 'did not reproduce' 'CONTROL: ' '^modes: ' 'vp and asp .*DIFFERENT' 'not caught' 'ERROR'; do
+        first="$(grep -m1 -E -- "$pattern" "$EV/$STEP.txt" | sed 's/^ *//' | cut -c1-230)"
+        [ -z "$first" ] || break
+    done
+    [ -n "$first" ] || first="$(tail -n 3 "$EV/$STEP.txt" | tr '\n' '|' | cut -c1-230)"
 fi
 echo "$NAME | $STEP | $verdict${first:+: $first}" | tee "$EV/verdict.txt"
 reset

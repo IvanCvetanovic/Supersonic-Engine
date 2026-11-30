@@ -1131,11 +1131,19 @@ cmd_selftest_modes() {
     echo "Control 6: the recordings: a changed checkpoint is a difference, a changed per-tick view line is not."
     local rec="$work/s1/K1/recording.replay"
     [ -f "$rec" ] || broken_control "the headless K1 wrote no recording"
-    awk '$1 == "checkpoint" && $2 == 60 { print "checkpoint 60 deadbeefdeadbeef"; next } { print }' "$rec" > "$work/cp.replay"
-    awk '$1 == "t" && $3 == "view" && !done { $4 = "deadbeef,00000000,00000000,00000000,0"; done = 1 } { print }' "$rec" > "$work/view.replay"
-    if [ "$(recording_report "$rec" "$work/cp.replay" | awk '$1 == "NONVIEW" { print $2 }')" = "1" ]; then passed "a rewritten checkpoint is a NONVIEW difference"; else broken_control "a rewritten checkpoint was not a difference of the recordings"; fi
-    rpt="$(recording_report "$rec" "$work/view.replay")"
+    # The view lines are the HOST's to write, and a host that never publishes its view writes none (which would leave nothing to change here and let the control break
+    # for the wrong reason): the control writes its own, into a copy of the recording with the host's removed.
+    with_views() {   # <recording> <first view's rectangle> <out>
+        grep -vE '^t [0-9]+ view ' "$1" | awk -v v="$2" '{ lines[NR] = $0 } END { for (i = 1; i < NR; i++) print lines[i]; print "t 1 view " v; print "t 61 view " v; print lines[NR] }' > "$3"
+    }
+    with_views "$rec" "00000000,00000000,43a00000,43340000,1" "$work/view-a.replay"
+    with_views "$rec" "41200000,42ce0000,449d8000,4417c000,0" "$work/view-b.replay"
+    awk '$1 == "checkpoint" && $2 == 60 { print "checkpoint 60 deadbeefdeadbeef"; next } { print }' "$work/view-a.replay" > "$work/cp.replay"
+    if [ "$(recording_report "$work/view-a.replay" "$work/cp.replay" | awk '$1 == "NONVIEW" { print $2 }')" = "1" ]; then passed "a rewritten checkpoint is a NONVIEW difference"; else broken_control "a rewritten checkpoint was not a difference of the recordings"; fi
+    rpt="$(recording_report "$work/view-a.replay" "$work/view-b.replay")"
     if [ "$(printf '%s\n' "$rpt" | awk '$1 == "NONVIEW" { print $2 }')" = "0" ] && [ "$(printf '%s\n' "$rpt" | awk '$1 == "VIEW" { print $2 }')" = "1" ]; then passed "a changed view line is a VIEW difference and not a NONVIEW one"; else broken_control "a changed view line was not reported as exactly that: $rpt"; fi
+    rpt="$(recording_report "$work/view-a.replay" "$work/view-a.replay")"
+    if [ "$(printf '%s\n' "$rpt" | awk '$1 == "NONVIEW" { print $2 }')" = "0" ] && [ "$(printf '%s\n' "$rpt" | awk '$1 == "VIEW" { print $2 }')" = "0" ]; then passed "a recording against itself differs in nothing"; else broken_control "a recording against itself read as different: $rpt"; fi
 
     echo "Control 7: the anchors: a line that RAN, a refusal with another sentence and a refusal that ticked each fail; a refusal with its sentence and no tick passes."
     printf 'the replay holds no recorded tick: x\n' > "$work/a.err"; : > "$work/a.out"; : > "$work/a.trace"
