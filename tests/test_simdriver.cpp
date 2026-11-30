@@ -5946,8 +5946,7 @@ void testHeadlessReproducesThePinsOfTheScenesThatNeedThePlugin() {
     // TimeStutter, RandomWalk and SignalDemo run the sample plugin's scripts (a hit-stop, a draw from a stream, an event queue), so they need GameScripts beside this
     // test (the build copies it there for the trace host). Without it the case says NOT CHECKED: a leg not run, and never a pass.
     if (!pluginBesideTheTest()) {
-        std::printf("  NOT CHECKED here: the script plugin is not beside this test binary, so TimeStutter, RandomWalk and SignalDemo were not run headless in process (tools/verify-replay.sh --headless runs them through the real SupersonicHeadless)\n");
-        CHECK_MSG(true, "(NOT CHECKED: no plugin beside the test)");
+        ::test::notChecked("the script plugin is not beside this test binary, so TimeStutter, RandomWalk and SignalDemo were not run headless in process (tools/verify-replay.sh --headless runs them through the real SupersonicHeadless)");
         return;
     }
     ++g_pluginCasesRun;
@@ -6777,8 +6776,7 @@ void testTheHostWritesNothingBesideThePlugin() {
     // THE PLUGIN IS LOADED IN PLACE: opened from its own path, with no shadow copy beside it (so two headless processes started together beside one plugin share no file
     // name, and a read-only plugin folder loads), and nothing deleted at the end. Needs a plugin beside this test binary; without one it says NOT CHECKED.
     if (!pluginBesideTheTest()) {
-        std::printf("  NOT CHECKED here: the script plugin is not beside this test binary, so the host's load in place was not run\n");
-        CHECK_MSG(true, "(NOT CHECKED: no plugin beside the test)");
+        ::test::notChecked("the script plugin is not beside this test binary, so the host's load in place was not run");
         return;
     }
     ++g_pluginCasesRun;
@@ -6942,6 +6940,6 @@ static void runTests() {
     testTheSourceTextCasesWereRun(::test::g_checks - checksBeforeTheSourceTextCases);
 }
 
-// The floor is the harness's guard against a suite that quietly ran less. It was 40 while the suite was 163 checks, 650 of 685 after C3, 870 of 919 after the phases, 1310 of 1389 after RunFrame, 1330 of 1400 after the stage's mutants, 1370 of 1453 after C4's fix pass, and was 1440 of 1526 after C5 (the startup cases; the same number in every tree since the fix pass, where it was 1529 in a tree with no plugin beside the test binary), and is 1660 of 1746 after C6 (the headless cases and the cases its statement sweep asked for; 1732 in a tree with no plugin beside the test binary, where the two plugin cases and the guard's expectation of them are the difference): the
+// The floor is the harness's guard against a suite that quietly ran less. It was 40 while the suite was 163 checks, 650 of 685 after C3, 870 of 919 after the phases, 1310 of 1389 after RunFrame, 1330 of 1400 after the stage's mutants, 1370 of 1453 after C4's fix pass, and was 1440 of 1526 after C5 (the startup cases; the same number in every tree since the fix pass, where it was 1529 in a tree with no plugin beside the test binary), was 1660 of 1746 after C6 (the headless cases and the cases its statement sweep asked for; 1732 in a tree with no plugin beside the test binary, where the two plugin cases and the guard's expectation of them are the difference), and is 1766 after C6's fix pass: the count in a tree with NO plugin beside the binary (1780 where there is one), the number every tree makes at least, with the four cases of the pass (a throwing OnDetach, a disabled script, a step the parser would refuse, a latched quit) in it: the
 // worlds, the driver-only cases and the source-text cases each have a count of their own above, and this one catches the rest.
-TEST_MAIN("test_simdriver", 1660)
+TEST_MAIN("test_simdriver", 1766)

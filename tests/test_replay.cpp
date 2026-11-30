@@ -2545,4 +2545,5 @@ static void runTests() {
     testLoadingAFileThatIsNotThereSaysSo();
 }
 
-TEST_MAIN("test_replay", 242)
+// The floor is the count (1469): it was 242, and a whole session case could fall out of runTests() with the suite still green. Raised in step with the cases, never lowered.
+TEST_MAIN("test_replay", 1469)

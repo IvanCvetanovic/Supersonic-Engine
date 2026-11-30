@@ -521,8 +521,7 @@ static void testLoadInPlaceLoadsFromAFolderNobodyCanWriteInAndTheCopyingPathDoes
     std::error_code removeError;
     fs::remove(folder / "probe", removeError);
     if (writableAnyway) {
-        std::printf("  NOT CHECKED here: this process can write into a read-only folder (it is privileged), so the contrast with the copying path was not made\n");
-        CHECK_MSG(true, "(NOT CHECKED: a privileged process)");
+        ::test::notChecked("this process can write into a read-only folder (it is privileged), so the contrast with the copying path was not made: the property a read-only plugin folder loads in place and not through the copy was NOT measured");
     } else {
         HotReloadEngine copying;
         copying.WatchPlugin(plugin);
@@ -646,4 +645,6 @@ static void runTests() {
     testLoadInPlaceSaysWhatItDidAndGivesBackWhatItOpened();
 }
 
-TEST_MAIN("test_hotreload", 8)
+// The floor is the count (116, the same whether the read-only-folder case could make its contrast or said NOT CHECKED): it was 8, and the six LoadInPlace cases could fall out
+// of runTests() with the suite still green. Raised in step with the cases, never lowered.
+TEST_MAIN("test_hotreload", 116)

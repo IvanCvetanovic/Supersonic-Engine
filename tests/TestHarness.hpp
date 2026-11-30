@@ -49,6 +49,8 @@ inline void noModalDialogs() {
 
 inline int g_failures = 0;
 inline int g_checks = 0;
+inline int g_notChecked = 0;
+inline std::string g_notCheckedWhat;
 
 inline void report(bool ok, const char* expr, const char* file, int line, const std::string& extra) {
     ++g_checks;
@@ -56,6 +58,18 @@ inline void report(bool ok, const char* expr, const char* file, int line, const 
     ++g_failures;
     std::printf("  FAIL %s:%d\n    %s\n", file, line, expr);
     if (!extra.empty()) std::printf("    %s\n", extra.c_str());
+}
+
+// A case that cannot run HERE (a script plugin that is not beside the test binary, a process with more privilege than the contrast it makes needs) says so with this and returns.
+// It prints the line, counts ONE check (so a suite's floor counts the case as it always did), and remembers: a suite that ends with no failure and at least one such case prints
+// `SKIPPED: ...` and returns 77 (see summary), which ctest lists as Skipped for a suite registered with SKIP_RETURN_CODE 77 (tests/CMakeLists.txt). A leg that did not run is never
+// a pass, however many other checks did. A suite that never calls it is unchanged.
+inline void notChecked(const std::string& what) {
+    std::printf("  NOT CHECKED here: %s\n", what.c_str());
+    ++g_notChecked;
+    if (!g_notCheckedWhat.empty()) g_notCheckedWhat += "; ";
+    g_notCheckedWhat += what;
+    report(true, "(NOT CHECKED)", __FILE__, __LINE__, what);
 }
 
 inline bool nearly(float a, float b, float eps = 1e-4f) {
@@ -78,7 +92,12 @@ inline int summary(const char* suite, int minChecks) {
                     suite, g_checks, minChecks);
         return 1;
     }
-    return g_failures == 0 ? 0 : 1;
+    if (g_failures != 0) return 1;
+    if (g_notChecked > 0) {
+        std::printf("SKIPPED: %s passed every check it made, but %d case(s) could not run here and were NOT CHECKED: %s\n", suite, g_notChecked, g_notCheckedWhat.c_str());
+        return 77;
+    }
+    return 0;
 }
 
 } // namespace test

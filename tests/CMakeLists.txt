@@ -112,7 +112,9 @@ set_tests_properties(test_debugdraw PROPERTIES WORKING_DIRECTORY "${SUPERSONIC_S
 # src/core/FrameTiming.hpp, src/core/SimulationClock.hpp,
 # assets/scenes/MainScene.scene and tests/smoke/driver_*.scene and debugdraw_30hz.scene, which resolve against the repository root.
 add_engine_test(test_simdriver)
-set_tests_properties(test_simdriver PROPERTIES WORKING_DIRECTORY "${SUPERSONIC_SRC}")
+# SKIP_RETURN_CODE 77: the suite's plugin cases need GameScripts beside the test binary and say NOT CHECKED without one (tests/TestHarness.hpp notChecked); a suite that passed
+# everything it ran and ended with such a case returns 77, which ctest lists as Skipped and never as a pass (the build copies the plugin beside it: see sim_trace_host_plugin below).
+set_tests_properties(test_simdriver PROPERTIES WORKING_DIRECTORY "${SUPERSONIC_SRC}" SKIP_RETURN_CODE 77)
 add_engine_test(test_screenoverlay)
 # Pixels in memory: a swapchain readback packed into the PNG's byte order.
 add_engine_test(test_imagepixels)
@@ -143,6 +145,9 @@ add_engine_test(test_particles)
 # assets/scenes/RandomWalk.scene, so it runs from the repository root (below).
 add_engine_test(test_random)
 add_engine_test(test_hotreload)
+# SKIP_RETURN_CODE 77: the read-only plugin folder's contrast cannot be made by a privileged process (root writes into it), and says NOT CHECKED (tests/TestHarness.hpp
+# notChecked); a run that passed everything else ends 77, which ctest lists as Skipped and never as a pass.
+set_tests_properties(test_hotreload PROPERTIES SKIP_RETURN_CODE 77)
 # The library test_hotreload loads as "a plugin that cannot work": built here so it
 # exists on every platform and generator, and handed to the suite by its path. A
 # system library stood in before; on Windows that was a renamed copy of
@@ -238,6 +243,9 @@ if (TARGET GameScripts)
         DEPENDS GameScripts
         COMMENT "Copying the script plugin beside sim_trace_host")
     add_dependencies(sim_trace_host sim_trace_host_plugin)
+    # test_simdriver's plugin cases need the same copy beside ITS binary (the same folder): a tree that builds only the suite (`--target test_simdriver`, a mutant's tree) had none,
+    # and the cases said NOT CHECKED over a green suite.
+    add_dependencies(test_simdriver sim_trace_host_plugin)
 endif()
 
 # NOT a suite: THE HEADLESS TRACE HOST (HU17, C6), the second half of the corpus's pair. The same observer (tests/trace/TraceLayer.hpp) and the same extras
