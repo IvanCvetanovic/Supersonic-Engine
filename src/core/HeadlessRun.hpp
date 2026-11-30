@@ -91,7 +91,12 @@ struct HeadlessStreams {
 // THE VERB. Builds a SimulationHost for `options` (which `headless` need not be set in: the caller chose this function), runs it and returns
 // the exit status above. `manifest` is a game's declared self, as SupersonicApp takes it (null: GameRuntime::Load()). It has a handler of
 // its own (catches std::exception and anything else, prints `[Headless] fatal: <what>`, returns 2): it runs before main's `try`, so without
-// one a throw would terminate the process.
+// one a throw would terminate the process. A layer's OnDetach is inside it too (SimulationHost::Detach, before the result line).
+//
+// IT RESETS NOTHING THE PROCESS OWNS, as the host's constructor resets nothing (core/SimulationHost.hpp). The quit latch (Application::QuitRequested), the Input statics (the live
+// devices are left ignored and the window unfocused: IgnoreLiveDevices(true), SetWindowFocused(false)) and the script registry are the caller's, before and after. A latch left set
+// by an earlier run (a layer that quit, the stall guard) therefore ends a second run at frame 0 as `short` (exit 1, said in a line), loudly and not silently; a caller that runs
+// twice in one process (a game that records and then replays) calls Application::ClearQuitRequest() and Input::IgnoreLiveDevices(false) between the two.
 int RunHeadless(const LaunchOptions& options, const GameManifest* manifest = nullptr, const HeadlessAttach& attach = {},
                 const HeadlessStreams& streams = {});
 

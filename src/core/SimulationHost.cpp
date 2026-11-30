@@ -19,7 +19,9 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <locale>
 #include <set>
+#include <sstream>
 #include <string>
 #include <utility>
 
@@ -80,8 +82,18 @@ SimulationHost::SimulationHost(const LaunchOptions& options, const GameManifest*
         }
     }
 
-    // A tick has no clock to follow here, so the step is the one asked for, and 1/60 where none was (a parsed --headless always has one).
-    if (m_options.fixedDelta > 0.0f) m_step = m_options.fixedDelta;
+    // A tick has no clock to follow here, so the step is the one asked for, and 1/60 where none was (a parsed --headless always has one). A caller that built its options without
+    // the parser gets the parser's rule: a step that is set is in (0, 1] seconds. An infinite one is fed to a frame as 0 s (RunFrame says so), so no tick would ever run, and with a
+    // replay and no --frames nothing would end the run; a NaN or a negative one is no step at all.
+    if (m_options.fixedDelta != 0.0f) {
+        if (!(m_options.fixedDelta > 0.0f && m_options.fixedDelta <= 1.0f)) {
+            std::ostringstream said;
+            said.imbue(std::locale::classic());
+            said << m_options.fixedDelta;
+            throw HeadlessRefusal("--fixed-step wants a step in (0, 1] seconds, got " + said.str());
+        }
+        m_step = m_options.fixedDelta;
+    }
 
     // The virtual view a layer's ViewportInfo reports, published after pass 1 of every frame by RunFrame, where BuildUI publishes the real one: --window WxH, else the
     // manifest's size, else 1280x720 (GameRuntime::ResolveWindowSize, the rule the window's size follows).
@@ -137,21 +149,28 @@ SimulationHost::SimulationHost(const LaunchOptions& options, const GameManifest*
 
     // A scene that names a script nobody registered runs without it, and the app only warns, once, when its tick reaches it: a run nobody watches would read
     // clean about a different world. Checked once, after the load, against the registry, with the words verify-replay.sh greps for (which it maps to NOT CHECKED).
-    // LightFlickerScript is the one script the engine drives by name and never through the registry (ScriptEngine.cpp).
+    // LightFlickerScript is the one script the engine drives by name and never through the registry (ScriptEngine.cpp). A DISABLED script is skipped: ScriptEngine looks a name up
+    // only for an enabled one, so the app says nothing about it either, and a refusal where the app is silent would stop a scene the windowed app runs without a word.
     {
         std::set<std::string> unresolved;
         for (const auto entity : m_registry.view<ScriptComponent>()) {
-            const std::string& name = m_registry.get<ScriptComponent>(entity).scriptName;
-            if (name != "LightFlickerScript" && ScriptRegistry::Get().Find(name) == nullptr) unresolved.insert(name);
+            const ScriptComponent& script = m_registry.get<ScriptComponent>(entity);
+            if (!script.isEnabled) continue;
+            if (script.scriptName != "LightFlickerScript" && ScriptRegistry::Get().Find(script.scriptName) == nullptr) unresolved.insert(script.scriptName);
         }
         if (!unresolved.empty()) {
-            std::string names;
-            for (const std::string& name : unresolved) {
-                if (!names.empty()) names += ", ";
-                names += "'" + name + "'";
+            // The first name leads the sentence (the words the scripts grep); the list of every name the scene lacks follows only where there is more than one.
+            std::string others;
+            if (unresolved.size() > 1) {
+                std::string names;
+                for (const std::string& name : unresolved) {
+                    if (!names.empty()) names += ", ";
+                    names += "'" + name + "'";
+                }
+                others = " (the scene names " + names + ")";
             }
-            throw HeadlessRefusal("No script named '" + *unresolved.begin() + "' is registered (the scene names " + names +
-                                  "), so that behaviour would not run: build the plugin (GameScripts) beside this program");
+            throw HeadlessRefusal("No script named '" + *unresolved.begin() + "' is registered" + others +
+                                  ", so that behaviour would not run: build the plugin (GameScripts) beside this program");
         }
     }
 
@@ -185,12 +204,28 @@ SimulationHost::SimulationHost(const LaunchOptions& options, const GameManifest*
 }
 
 // The app's destructor, in its order: the layers FIRST, so that OnDetach still sees entities; then the registry; then the pointers the registry's context holds
-// to members that go below. (The members that go with it are destroyed in reverse of their declaration, the driver first.)
+// to members that go below. (The members that go with it are destroyed in reverse of their declaration, the driver first.) The one difference from the app's: OnDetach is game
+// code and a destructor is noexcept, so a throw from it stops HERE, said once in the log, where the app's lets it reach std::terminate. A caller that wants to SEE the throw calls
+// Detach first (RunHeadless does, inside its own try); what is left for the destructor is then nothing.
 SimulationHost::~SimulationHost() {
-    m_layers.Clear(&m_registry);
+    try {
+        Detach();
+    } catch (const std::exception& error) {
+        SUPERSONIC_LOG_ERROR("SimulationHost") << "a layer's OnDetach threw while the host was being destroyed: " << error.what() << std::endl;
+    } catch (...) {
+        SUPERSONIC_LOG_ERROR("SimulationHost") << "a layer's OnDetach threw something that is not a std::exception while the host was being destroyed" << std::endl;
+    }
     m_registry.clear();
     m_registry.ctx().erase<ContactTracker*>();
     m_registry.ctx().erase<SceneManager*>();
+}
+
+// LayerStack::Clear with the registry (OnDetach, in reverse push order), once. The flag is set BEFORE the call, so a layer that threw is not asked a second time by the destructor
+// (it would throw again, and this time from a destructor); the layers pushed before it are then destroyed without an OnDetach, which is what a throw out of a detach loop means.
+void SimulationHost::Detach() {
+    if (m_detached) return;
+    m_detached = true;
+    m_layers.Clear(&m_registry);
 }
 
 void SimulationHost::PushLayer(std::unique_ptr<EngineLayer> layer) {

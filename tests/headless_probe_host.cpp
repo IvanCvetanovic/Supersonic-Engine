@@ -7,6 +7,7 @@
 //                             throw-attach        a layer's OnAttach throws a std::runtime_error: `[Headless] fatal:` (exit 2)
 //                             throw-tick@<tick>   a layer's OnFixedUpdate throws at the tick: exit 2
 //                             throw-int@<tick>    ... something that is not a std::exception: `unknown exception` (exit 2)
+//                             throw-detach        a layer's OnDetach throws a std::runtime_error, which used to be std::terminate AFTER the result line (exit 134): `[Headless] fatal:`, exit 2, no result line
 //                             (unset: no layer, which is SupersonicHeadless itself)
 //
 // It returns what RunHeadless returns, and 2 for a probe it does not know.
@@ -42,7 +43,7 @@ std::string envText(const char* name) {
 #endif
 }
 
-enum class Kind { Quit, Stall, ThrowInAttach, ThrowInTick, ThrowInt };
+enum class Kind { Quit, Stall, ThrowInAttach, ThrowInTick, ThrowInt, ThrowInDetach };
 
 class ProbeLayer final : public Supersonic::EngineLayer {
 public:
@@ -51,6 +52,9 @@ public:
 
     void OnAttach(entt::registry&) override {
         if (m_kind == Kind::ThrowInAttach) throw std::runtime_error("the probe's OnAttach threw");
+    }
+    void OnDetach(entt::registry&) override {
+        if (m_kind == Kind::ThrowInDetach) throw std::runtime_error("the probe's OnDetach threw");
     }
     void OnFixedUpdate(entt::registry& registry, float) override {
         const auto* clock = registry.ctx().find<Supersonic::SimulationClock>();
@@ -100,6 +104,8 @@ int main(int argc, char** argv) {
             kind = Kind::ThrowInTick;
         } else if (name == "throw-int") {
             kind = Kind::ThrowInt;
+        } else if (name == "throw-detach") {
+            kind = Kind::ThrowInDetach;
         } else {
             std::cerr << "[Host] SUPERSONIC_PROBE: unknown probe '" << probe << "'" << std::endl;
             return 2;

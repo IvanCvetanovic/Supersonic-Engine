@@ -88,7 +88,6 @@ std::string FormatHeadlessLine(const HeadlessSummary& summary) {
 // It has a handler of its own: it runs before main's `try` (src/main.cpp) and a game's main may not have one, so a throw from the constructor, a layer's OnAttach or a tick
 // would otherwise terminate the process. Every way out that is not the end of the run is 2, and says so on stderr in one line led by `[Headless]`.
 int RunHeadless(const LaunchOptions& options, const GameManifest* manifest, const HeadlessAttach& attach, const HeadlessStreams& streams) {
-    std::ostream& out = streams.out != nullptr ? *streams.out : std::cout;
     std::ostream& err = streams.err != nullptr ? *streams.err : std::cerr;
 #if !SUPERSONIC_WINDOW_GLFW
     // A platform whose window is the platform's (Android, iOS): the run this replaces is the one that has none, and nothing here has been run on those targets.
@@ -98,6 +97,8 @@ int RunHeadless(const LaunchOptions& options, const GameManifest* manifest, cons
     err << "[Headless] refused: --headless is not supported where the window is the platform's (this build has no desktop window system)" << std::endl;
     return 2;
 #else
+    // Declared here and not above: the branch above never writes the result line, and an unused reference is a warning (an error under SUPERSONIC_WERROR) there.
+    std::ostream& out = streams.out != nullptr ? *streams.out : std::cout;
     try {
         // A game's main may build its options without the parser, whose refusal this repeats: with no --frames and no recording to play nothing ends the run.
         if (options.maxFrames <= 0 && options.replayPath.empty()) {
@@ -151,6 +152,10 @@ int RunHeadless(const LaunchOptions& options, const GameManifest* manifest, cons
         summary.recorded = session.Replaying() ? session.ReplayTickCount() : session.RecordingTickCount();
         summary.hash = host.Hash();
         summary.result = result;
+
+        // The layers detach HERE, with the world whole and the hash already read, and inside this try: OnDetach is game code, so a throw from it is `[Headless] fatal:` and exit 2
+        // with no result line (the run did not reach an end it can vouch for), where it was std::terminate out of the host's noexcept destructor after the line had been printed.
+        host.Detach();
 
         out << FormatHeadlessLine(summary) << std::endl;
         if (const std::string note = HeadlessCutShortNote(facts); !note.empty()) err << note << std::endl;

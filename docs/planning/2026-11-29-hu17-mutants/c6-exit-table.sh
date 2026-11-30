@@ -50,6 +50,7 @@ row "2 a replay with no recorded tick"          2 "holds no recorded tick" -    
 row "2 a recording that cannot be written"      2 "cannot be written" -                      no  "$HEADLESS" --scene "$SCENE" --frames 5 --record "$T/blocker/run.replay"
 row "2 OnAttach throws"                         2 "[Headless] fatal: the probe's OnAttach threw" - no env SUPERSONIC_PROBE=throw-attach "$PROBE" --scene "$SCENE" --frames 30
 row "2 OnFixedUpdate throws"                    2 "[Headless] fatal: the probe's OnFixedUpdate threw" - no env SUPERSONIC_PROBE=throw-tick@5 "$PROBE" --scene "$SCENE" --frames 30
+row "2 OnDetach throws (was std::terminate, 134, after the result line)" 2 "[Headless] fatal: the probe's OnDetach threw" - no env SUPERSONIC_PROBE=throw-detach "$PROBE" --scene "$SCENE" --frames 30
 row "2 a thrown int"                            2 "[Headless] fatal: unknown exception" -    no  env SUPERSONIC_PROBE=throw-int@5 "$PROBE" --scene "$SCENE" --frames 30
 row "2 SupersonicHeadless refuses a command line" 2 "unrecognised option" -                  no  "$HEADLESS" --bogus
 row "2 SupersonicHeadless refuses --hidden"     2 "--headless and --hidden cannot both be given" - no "$HEADLESS" --hidden --frames 5

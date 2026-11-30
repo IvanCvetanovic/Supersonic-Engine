@@ -26,8 +26,10 @@ class EngineLayer;
 
 // WHY A HOST WILL NOT RUN (HU17, C6). Thrown by SimulationHost's constructor for a start that the app would LOG and go on from, and that a run nobody
 // watches must not: a scene that did not load ("Falling back to the built-in scene" and Play), no scene at all outside a game (the app sits in Edit mode and
-// never ticks), Play that failed, a replay file that did not load or holds no tick, a recording that cannot be written, and a scene that names a script
-// nobody registered. RunHeadless turns it into `[Headless] <what>` on stderr and an exit status of 2; any other exception is `[Headless] fatal: <what>`, also 2.
+// never ticks), Play that failed, a replay file that did not load or holds no tick, a recording that cannot be written, a scene that names a script
+// nobody registered (an enabled one: the app is silent about a disabled script, and so is the host), and a fixed step that is set and is not in (0, 1] seconds (the parser's rule,
+// for a caller that built its options without it). RunHeadless turns it into `[Headless] <what>` on stderr and an exit status of 2; any other exception is
+// `[Headless] fatal: <what>`, also 2.
 class HeadlessRefusal : public std::runtime_error {
 public:
     using std::runtime_error::runtime_error;
@@ -45,7 +47,11 @@ public:
 // before any layer attaches. PushLayer is LayerStack::Push and nothing more.
 //
 // WHAT IT DOES NOT DO, each of them something that cannot move a hash: it starts no job system (JobSystem::Dispatch runs inline when no pool is up; the one dispatch a tick
-// can reach, a hull collider's tangent generation, writes only its own vertex, and corpus line K21 holds it), builds no demo scene (initECS is the editor's), opens no audio
+// can reach is a hull collider's tangent generation (MeshData::computeTangents, when the collider's model is loaded inside a tick). That loop writes only its own vertex, and the
+// collider reads positions alone, so the hash cannot see a tangent. What holds that the pool changes no byte of a tangent is test_meshgen's
+// testLargeMeshIsIdenticalWithAndWithoutWorkers (16,384 vertices, eight dispatch groups, a pool of four against none). Corpus line K21 and
+// testTheHullColliderLoadsTheSameHeadless do NOT hold it: their model has 48 vertices, which is ONE group of the 2048 Dispatch is given, and one group runs inline even with a pool
+// up; they hold that a hull collider loaded inside a tick works in a host with no pool), builds no demo scene (initECS is the editor's), opens no audio
 // engine and installs no AudioSystem hook, builds no animation or material library, keeps no SimCounts, no time-travel recorder and no asset watcher, calls
 // HotReloadEngine::Poll never, runs no self-check, and publishes no ctx pointer the renderer or the window owns (MeshRegistry*, TextureRegistry*, UIImageStore*, WindowControl*,
 // RenderScaleControl*, ScreenOverlay*, WorldShapes*, the render stats and the GPU timings): a layer must `find<>` them, as both live games' layers do in the sites sampled, and
@@ -100,6 +106,12 @@ public:
     // Whether a replay has no recorded tick for the clock's tick now (RecordingSession::ReplayExhausted): what a loop with no --frames asks at the TOP of each frame.
     bool ReplayExhausted() const;
 
+    // Detaches the layers NOW, with the world whole (LayerStack::Clear with the registry: OnDetach in reverse push order), once: a second call does nothing. It is what the destructor
+    // does first. OnDetach is game code that may throw and a destructor cannot let it out (that is std::terminate), so RunHeadless calls this inside its own try, after it has read
+    // the hash and before it prints the result line, and a throw is `[Headless] fatal: <what>` with exit 2 like any other. A layer that threw ends the detaching: the layers pushed
+    // before it are destroyed without an OnDetach, and it is not asked again. The destructor of a host that was never detached does the same and swallows (and logs) what comes out.
+    void Detach();
+
     // The scene the run started in (--scene, else the manifest's), the frame step in seconds, and the options and manifest as the host holds them.
     const std::string& StartupScene() const { return m_startupScene; }
     float Step() const { return m_step; }
@@ -126,6 +138,7 @@ private:
     GameManifest m_manifest;
     entt::registry m_registry;
     LayerStack m_layers;
+    bool m_detached{false};
     TickPacer m_pacer;
     RecordingSession m_session;
     float m_step{1.0f / 60.0f};

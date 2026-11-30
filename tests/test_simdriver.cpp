@@ -5624,7 +5624,8 @@ void testTheHostsConstructorIsTheAppsInTheAppsOrderMinusWhatNeedsAWindow() {
         {"if (!world.attempted) { throw HeadlessRefusal(", "nothing attempted is a refusal"},
         {"if (!world.loaded.ok) { throw HeadlessRefusal(", "a scene that did not load is a refusal"},
         {"if (!world.started.ok) { throw HeadlessRefusal(", "a Play that failed is a refusal"},
-        {"ScriptRegistry::Get().Find(name) == nullptr", "a scene that names a script nobody registered is looked for AFTER the load"},
+        {"if (!script.isEnabled) continue;", "a disabled script is skipped, as ScriptEngine skips it before the lookup (the app is silent about it)"},
+        {"ScriptRegistry::Get().Find(script.scriptName) == nullptr", "a scene that names a script nobody registered is looked for AFTER the load"},
         {"m_session.SetUp(m_registry, {m_options.replayPath, m_options.recordPath}, m_startupScene)", "the recording session, last of the world's start"},
         {"m_session.Replaying() && m_session.ReplayTickCount() == 0", "a replay with no tick is a refusal"},
         {"std::filesystem::create_directories(target.parent_path(), ec);", "a recording that cannot be written is found before the first frame"},
@@ -5648,10 +5649,17 @@ void testTheHostsConstructorIsTheAppsInTheAppsOrderMinusWhatNeedsAWindow() {
     }
 
     // The destructor mirrors the app's: the layers FIRST (OnDetach still sees entities), then the registry, then the two pointers it holds to members that go below.
-    const std::string dtor = textBetween(hostSource, "SimulationHost::~SimulationHost() {", "void SimulationHost::PushLayer(");
-    CHECK_MSG(dtor == squeezed("SimulationHost::~SimulationHost() { m_layers.Clear(&m_registry); m_registry.clear(); m_registry.ctx().erase<ContactTracker*>(); "
-                               "m_registry.ctx().erase<SceneManager*>(); }") + " ",
-              "the destructor clears the layers, clears the registry, then erases the two pointers\n    got: " + dtor);
+    // The destructor detaches through Detach() (OnDetach is game code and a destructor is noexcept, so what it throws stops there), and only then clears the registry and erases
+    // the two pointers it holds; Detach is LayerStack::Clear with the registry, once.
+    const std::string dtor = textBetween(hostSource, "SimulationHost::~SimulationHost() {", "SimulationHost::Detach()");
+    CHECK_MSG(dtor.rfind(squeezed("SimulationHost::~SimulationHost() { try { Detach(); } catch (const std::exception& error) { "), 0) == 0 &&
+                  dtor.find(squeezed("} catch (...) { ")) != std::string::npos &&
+                  dtor.find(squeezed("} m_registry.clear(); m_registry.ctx().erase<ContactTracker*>(); m_registry.ctx().erase<SceneManager*>(); }")) != std::string::npos &&
+                  dtor.find("m_layers.Clear") == std::string::npos,
+              "the destructor detaches inside a try, then clears the registry, then erases the two pointers\n    got: " + dtor);
+    const std::string detach = textBetween(hostSource, "void SimulationHost::Detach() {", "void SimulationHost::PushLayer(");
+    CHECK_MSG(detach == squeezed("void SimulationHost::Detach() { if (m_detached) return; m_detached = true; m_layers.Clear(&m_registry); }") + " ",
+              "Detach is LayerStack::Clear with the registry, once, the flag set BEFORE the call\n    got: " + detach);
     // PushLayer is LayerStack::Push and nothing more.
     const std::string push = textBetween(hostSource, "void SimulationHost::PushLayer(", "void SimulationHost::RunFrame(");
     CHECK_MSG(push == squeezed("void SimulationHost::PushLayer(std::unique_ptr<EngineLayer> layer) { m_layers.Push(std::move(layer), m_registry); }") + " ",
@@ -5699,6 +5707,7 @@ void testRunHeadlessRunsTheCardsLoopAndReadsItsVerdictAfterFinish() {
         {"facts.diverged = session.Diverged();", "what the run knew is read AFTER Finish"},
         {"HeadlessVerdict(facts)", "the verdict"},
         {"host.Hash()", "the hash, after the last frame's last phase"},
+        {"host.Detach();", "the layers detach inside the try, after the hash is read and before the result line (OnDetach is game code that may throw)"},
         {"FormatHeadlessLine(summary)", "the one result line"},
         {"catch (const HeadlessRefusal& refusal)", "a refusal is told apart ..."},
         {"catch (const std::exception& error)", "... from an exception ..."},
@@ -6494,6 +6503,168 @@ void testAHostDetachesItsLayersWhileTheWorldIsWhole() {
     restHeadlessProcess();
 }
 
+// Game code that throws when the host takes its layers down: OnDetach runs from SimulationHost's destructor, which is noexcept, so a throw there was std::terminate AFTER the
+// result line had been printed (exit 134, neither 0, 1 nor 2). `kind` 0 throws a std::runtime_error, 1 an int; `calls` counts how often the host asked.
+struct DetachThrower final : EngineLayer {
+    DetachThrower(std::shared_ptr<int> calls, int kind) : m_calls(std::move(calls)), m_kind(kind) {}
+    const char* Name() const override { return "HeadlessDetachThrower"; }
+    void OnDetach(entt::registry&) override {
+        ++*m_calls;
+        if (m_kind == 1) throw 42;
+        throw std::runtime_error("detach threw");
+    }
+    std::shared_ptr<int> m_calls;
+    int m_kind;
+};
+
+void testALayerWhoseDetachThrowsIsExitTwoAndNeverATerminate() {
+    // RunHeadless's table is whole: "every way out that is not the end of the run is 2". OnDetach is game code, so the host detaches the layers BEFORE the verdict line, inside the
+    // verb's own try (SimulationHost::Detach), and a throw is `[Headless] fatal: <what>`, exit 2, no result line. The destructor then does not ask a second time, and
+    // swallows what a caller that never detached would have let out (a throw out of it is std::terminate): this case would have taken the whole suite down before.
+    restHeadlessProcess();
+    const GameManifest manifest = editorManifest();
+    {   // the host's own Detach: the caller sees the throw, the layer was asked once, and neither a second Detach nor the destructor asks again
+        auto calls = std::make_shared<int>(0);
+        {
+            SimulationHost host(headlessOptions(kMainScene, 5), &manifest);
+            host.PushLayer(std::make_unique<DetachThrower>(calls, 0));
+            CHECK_EQ(host.RunFrames(2), 2);
+            std::string what;
+            try {
+                host.Detach();
+            } catch (const std::exception& error) {
+                what = error.what();
+            }
+            CHECK_MSG(what == "detach threw", "Detach lets what OnDetach threw reach the caller: `" + what + "`");
+            CHECK_EQ(*calls, 1);
+            bool again = false;
+            try {
+                host.Detach();
+            } catch (...) {
+                again = true;
+            }
+            CHECK_MSG(!again && *calls == 1, "a second Detach does nothing (a layer that threw is not asked again)");
+        }
+        CHECK_MSG(*calls == 1, "and the destructor does not ask it a third time, nor lets anything out of it");
+    }
+    {   // a host that was never detached: the destructor detaches, a throw stops there (logged), and the process takes another host
+        auto calls = std::make_shared<int>(0);
+        {
+            SimulationHost host(headlessOptions(kMainScene, 5), &manifest);
+            host.PushLayer(std::make_unique<DetachThrower>(calls, 1));
+            host.RunFrames(2);
+        }
+        CHECK_MSG(*calls == 1, "a throw out of the destructor's own detaching is swallowed, once");
+        SimulationHost next(headlessOptions(kMainScene, 5), &manifest);
+        CHECK_MSG(next.RunFrames(3) == 3, "and the guard was given back: the process takes another host");
+    }
+    restHeadlessProcess();
+    for (const int kind : {0, 1}) {
+        auto calls = std::make_shared<int>(0);
+        const HeadlessOutcome run = runHeadlessCapturing(headlessOptions(kMainScene, 30), [&](SimulationHost& host) { host.PushLayer(std::make_unique<DetachThrower>(calls, kind)); });
+        const std::string want = kind == 0 ? "[Headless] fatal: detach threw\n" : "[Headless] fatal: unknown exception\n";
+        CHECK_MSG(run.code == 2 && run.err == want && run.out.find("[Headless] scene=") == std::string::npos,
+                  std::string("an OnDetach that throws ") + (kind == 0 ? "a std::runtime_error" : "an int") + " is `fatal`, exit 2 and no result line\n    stdout: " + run.out + "\n    stderr: " + run.err);
+        CHECK_MSG(*calls == 1, "and the layer was asked once, not again by the host's destructor");
+    }
+    const HeadlessOutcome fine = runHeadlessCapturing(headlessOptions(kMainScene, 30));
+    CHECK_MSG(fine.code == 0 && fine.err.empty(), "the next run exits 0: " + fine.err);
+    restHeadlessProcess();
+}
+
+void testADisabledScriptNobodyRegisteredIsNotRefusedBecauseTheAppDoesNotWarnAboutIt() {
+    // The refusal for "a scene that names a script nobody registered" stands where the windowed app WARNS and runs on (ScriptEngine's Update looks the name up only for an
+    // ENABLED script: a disabled one is skipped before the lookup, so nothing is said). A disabled one is not refused here either: a refusal where the app says nothing is a
+    // headless run that cannot start a scene the windowed app runs without a word.
+    restHeadlessProcess();
+    const auto sceneWith = [&](const char* file, std::initializer_list<std::pair<const char*, bool>> scripts) {
+        entt::registry authored;
+        for (const auto& [name, enabled] : scripts) {
+            const entt::entity entity = authored.create();
+            authored.emplace<TransformComponent>(entity);
+            auto& script = authored.emplace<ScriptComponent>(entity);
+            script.scriptName = name;
+            script.isEnabled = enabled;
+        }
+        const fs::path scene = scratchDirectory() / file;
+        CHECK_MSG(SceneSerializer::Serialize(authored, scene.string()).ok, std::string("the scene ") + file + " is written");
+        return scene.string();
+    };
+    const HeadlessOutcome disabled = runHeadlessCapturing(headlessOptions(sceneWith("headless_disabled_unregistered.scene", {{"HeadlessNoSuchScriptDisabled", false}}), 5));
+    CHECK_MSG(disabled.code == 0 && disabled.err.empty() && disabled.out.find("[Headless] scene=") != std::string::npos,
+              "a disabled script that nobody registered does not stop the run\n    stdout: " + disabled.out + "\n    stderr: " + disabled.err);
+    // Beside an enabled one it is the enabled one that is named, and only that one.
+    const HeadlessOutcome mixed = runHeadlessCapturing(
+        headlessOptions(sceneWith("headless_disabled_and_enabled.scene", {{"HeadlessNoSuchScriptDisabled", false}, {"HeadlessNoSuchScriptEnabled", true}}), 5));
+    CHECK_MSG(mixed.code == 2 && mixed.err.find("'HeadlessNoSuchScriptEnabled'") != std::string::npos && mixed.err.find("HeadlessNoSuchScriptDisabled") == std::string::npos,
+              "an enabled one beside it is refused, and the refusal names that one alone: " + mixed.err);
+    // A name once is said once: the sentence does not repeat a lone name in a list of the names the scene has.
+    CHECK_MSG(mixed.err.find("the scene names") == std::string::npos, "and a lone name is not repeated in a list: " + mixed.err);
+    restHeadlessProcess();
+}
+
+void testAStepThatTheParserWouldRefuseIsRefusedByTheHost() {
+    // A caller that builds LaunchOptions without the parser gets the parser's rule from the host: a step that is set is in (0, 1] seconds, and 0 is "none given" (1/60). An
+    // infinite step is fed to a frame as 0 s (RunFrame says so), so no tick ever runs: with a replay and no --frames the run never ends, and nothing is paused for the stall guard
+    // to see (found by a probe that was killed after eight seconds).
+    restHeadlessProcess();
+    const auto refusedStep = [&](const char* what, float step) {
+        LaunchOptions options = headlessOptions(kMainScene, 5);
+        options.fixedDelta = step;
+        const HeadlessOutcome run = runHeadlessCapturing(options);
+        CHECK_MSG(run.code == 2 && run.err.rfind("[Headless] ", 0) == 0 && run.err.find("--fixed-step wants a step in (0, 1] seconds") != std::string::npos &&
+                      run.out.find("[Headless] scene=") == std::string::npos,
+                  std::string(what) + " is refused with the parser's words, exit 2 and no result line\n    stdout: " + run.out + "\n    stderr: " + run.err);
+        CHECK_MSG(std::count(run.err.begin(), run.err.end(), '\n') == 1, std::string(what) + ": exactly one line on stderr: " + run.err);
+    };
+    refusedStep("an infinite step", std::numeric_limits<float>::infinity());
+    refusedStep("a NaN step", std::numeric_limits<float>::quiet_NaN());
+    refusedStep("a negative step", -0.5f);
+    refusedStep("a step above a second", 2.0f);
+    {   // the endless case itself: a replay and no frames. Refused before anything runs, so there is no loop to hang in.
+        const HeadlessOutcome recorded = [&]() {
+            LaunchOptions options = headlessOptions(kMainScene, 30);
+            options.recordPath = (scratchDirectory() / "headless_step_refusal.replay").string();
+            return runHeadlessCapturing(options);
+        }();
+        CHECK_MSG(recorded.code == 0, "the recording this leg replays is made: " + recorded.err);
+        LaunchOptions options = headlessOptions(kMainScene, 0);
+        options.replayPath = (scratchDirectory() / "headless_step_refusal.replay").string();
+        options.fixedDelta = std::numeric_limits<float>::infinity();
+        const HeadlessOutcome run = runHeadlessCapturing(options);
+        CHECK_MSG(run.code == 2 && run.err.find("--fixed-step wants a step in (0, 1] seconds") != std::string::npos, "an infinite step with a replay and no --frames returns, exit 2: " + run.err);
+    }
+    // The edges that ARE steps: one second, a tiny one, and none given.
+    for (const float step : {1.0f, 0.001f}) {
+        const HeadlessOutcome run = runHeadlessCapturing(headlessOptions(kMainScene, 2, step));
+        CHECK_MSG(run.code == 0, "a step of " + std::to_string(step) + " is taken: " + run.err);
+    }
+    LaunchOptions none = headlessOptions(kMainScene, 2);
+    none.fixedDelta = 0.0f;
+    const HeadlessOutcome unset = runHeadlessCapturing(none);
+    CHECK_MSG(unset.code == 0 && headlessField(unset.out, "step") == "0.0166666675", "no step given is 1/60: " + unset.out + unset.err);
+    restHeadlessProcess();
+}
+
+void testRunHeadlessResetsNoProcessGlobalAndAQuitLatchedBeforeItIsHonoured() {
+    // RunHeadless is the verb a game's main calls, and like the host's constructor it resets nothing the process owns: the quit latch (Application), the Input statics, the script
+    // registry. A quit latched before it runs is therefore a run of no frames that ends `short`, loudly (exit 1 and a line that says where it was ended): the second of two runs in one
+    // process after a run a layer ended by a quit, which a caller clears between (ClearQuitRequest) as the cases here do.
+    restHeadlessProcess();
+    Application::RequestQuit();
+    std::ostringstream out;
+    std::ostringstream err;
+    const GameManifest manifest = editorManifest();
+    const int code = RunHeadless(headlessOptions(kMainScene, 20), &manifest, {}, HeadlessStreams{&out, &err});
+    CHECK_MSG(code == 1 && headlessField(out.str(), "frames") == "0" && headlessField(out.str(), "result") == "short" && err.str().find("ended by a quit at frame 0") != std::string::npos,
+              "a latch set before the run ends it at frame 0 as `short`, and says so\n    stdout: " + out.str() + "\n    stderr: " + err.str());
+    CHECK_MSG(Application::QuitRequested(), "and the run did not clear it: that is the caller's");
+    Input::IgnoreLiveDevices(false);
+    restHeadlessProcess();
+    const HeadlessOutcome after = runHeadlessCapturing(headlessOptions(kMainScene, 20));
+    CHECK_MSG(after.code == 0 && headlessField(after.out, "frames") == "20", "cleared, the next run goes the whole way: " + after.out + after.err);
+}
+
 void testAGameManifestStartsItsOwnSceneAndAnchorsItsAssetsAndTheBuiltInsAreRegistered() {
     // A GAME (`isGame`) needs no --scene: the manifest names the one it starts in, and the host anchors the asset root (the working directory holds assets/shaders here, so it stays
     // where it is and says so, once, in the host's own category), and registers the built-in scripts (a second registration of a name is said as a replacement, which is how an in-process
@@ -6659,15 +6830,15 @@ namespace {
 // could count them), and dropping its call from runTests() failed nothing; it now reports its legs in one check, makes two checks in every tree, and joins this list.
 // C6 raises the source-text floor to 190 with its first commit (the app's refusal as the constructor's first statement, 6 checks, and the end-of-replay rule's one site, 7), and the
 // driver-only floor to 734 (740 with the stalled-replay case, C6's third commit, and 750 with the case of RunFrames and RunUntil and the died-leaves-no-recording leg, C6's fourth) and the source-text floor to 225 with the host: the headless cases add 118 driver-only checks (the two that need the plugin are outside it, whose counts
-// depend on the tree, and testThePluginCasesRanWhereAPluginIsBesideTheTest holds that each ran where it could) and the constructor's order, the loop's shape, the destructor and PushLayer add 35. The statement sweep of the host's own functions then showed five statements that nothing held, and the cases that hold them raise the driver-only floor to 772 (the other floor stays 225: none is a source-text case): the default input bindings and the built-in scripts being there after the constructor, a record path in folders that are not there yet, two scripts that are not registered named once each and in order, the layers detaching while the registry still holds the world, and a game manifest starting its own scene with the asset root anchored once and said once, and a recording that cannot be written when the run ends (exit 2, no result line).
+// depend on the tree, and testThePluginCasesRanWhereAPluginIsBesideTheTest holds that each ran where it could) and the constructor's order, the loop's shape, the destructor and PushLayer add 35. The statement sweep of the host's own functions then showed five statements that nothing held, and the cases that hold them raise the driver-only floor to 772 (the other floor stays 225: none is a source-text case): the default input bindings and the built-in scripts being there after the constructor, a record path in folders that are not there yet, two scripts that are not registered named once each and in order, the layers detaching while the registry still holds the world, and a game manifest starting its own scene with the asset root anchored once and said once, and a recording that cannot be written when the run ends (exit 2, no result line). C6's fix pass raises them to 805 and 226 (both still EXACT: a floor of one more fails each, as the pass's control showed): a layer whose OnDetach throws, a disabled script nobody registered, a step the parser would refuse and a quit latched before the run add 33 to the first, and the destructor's pin, now two (the destructor and Detach), 1 to the second.
 void testTheDriverOnlyCasesWereRun(int checks) {
-    constexpr int kDriverOnlyChecks = 772;
+    constexpr int kDriverOnlyChecks = 805;
     CHECK_MSG(checks >= kDriverOnlyChecks, "the driver-only cases made " + std::to_string(checks) + " checks (at least " + std::to_string(kDriverOnlyChecks) +
                                                " are expected: a case was dropped from the list, or lost checks)");
 }
 
 void testTheSourceTextCasesWereRun(int checks) {
-    constexpr int kSourceTextChecks = 225;
+    constexpr int kSourceTextChecks = 226;
     CHECK_MSG(checks >= kSourceTextChecks, "the source-text cases made " + std::to_string(checks) + " checks (at least " + std::to_string(kSourceTextChecks) +
                                                " are expected: a case was dropped from the list, or lost checks)");
 }
@@ -6750,6 +6921,10 @@ static void runTests() {
     testHeadlessAStalledReplayIsExitOneAndSaysStalledNotShort();
     testRunFramesAndRunUntilStopWhenTheGameQuitsAndAskTheirPredicateBetweenFrames();
     testAHostDetachesItsLayersWhileTheWorldIsWhole();
+    testALayerWhoseDetachThrowsIsExitTwoAndNeverATerminate();
+    testADisabledScriptNobodyRegisteredIsNotRefusedBecauseTheAppDoesNotWarnAboutIt();
+    testAStepThatTheParserWouldRefuseIsRefusedByTheHost();
+    testRunHeadlessResetsNoProcessGlobalAndAQuitLatchedBeforeItIsHonoured();
     testAGameManifestStartsItsOwnSceneAndAnchorsItsAssetsAndTheBuiltInsAreRegistered();
     testTheAnimationAbiIsAbsentHeadless();
     testTheHullColliderLoadsTheSameHeadless();
