@@ -1,0 +1,11 @@
+diff --git a/cmake/SupersonicTesting.cmake b/cmake/SupersonicTesting.cmake
+index d824688..05f7896 100644
+--- a/cmake/SupersonicTesting.cmake
++++ b/cmake/SupersonicTesting.cmake
+@@ -53,5 +53,5 @@ function(supersonic_add_test name)
+         endif()
+     endif()
+ 
+-    add_test(NAME ${name} COMMAND ${name})
++    # (mutant: the suite is built and never registered with ctest)
+ endfunction()

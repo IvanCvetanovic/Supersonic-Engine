@@ -13,6 +13,10 @@
 #
 # tools/check.sh options runs all three, builds the first (the engine and one suite through supersonic_add_test: that a subproject's suite compiles, links and runs is what
 # the second line of the README table promises), and requires the third to FAIL with the probe's words, because a probe that cannot fail proves nothing.
+#
+# It starts every configure of these trees with `-USUPERSONIC_BUILD_*` and `-USUPERSONIC_SUBPROJECT_EXPECT_HEADLESS`: a CMake cache keeps an option's value from the first
+# configure of a tree, so a tree left by an earlier run would hold the editor, the plugin, the suites and the headless program as OFF whatever the engine's defaults had
+# become, and the probe would pass. cache-control/ is the control that shows the hazard and the arguments' effect, on a project of four options.
 cmake_minimum_required(VERSION 3.20)
 project(SupersonicSubprojectProbe LANGUAGES C CXX)
 

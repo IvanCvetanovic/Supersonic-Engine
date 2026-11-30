@@ -27,10 +27,11 @@ mkdir -p "$EV" "$ROOT_FOR_TREES"
 [ -L "$ROOT_FOR_TREES/release" ] || ln -s "$WT/build" "$ROOT_FOR_TREES/release"
 
 cd "$WT" || exit 2
-# A CMake cache REMEMBERS an option's default from the first configure, so the trees a mutant reconfigures would keep the last mutant's default: the subproject trees of `options` are made new
-# for every patch (the first run of S2 to S4 failed on S1's cached SUPERSONIC_BUILD_HEADLESS=ON and read as caught: the right verdict for the wrong reason).
-rm -rf "$ROOT_FOR_TREES/subproject" "$ROOT_FOR_TREES/subproject-asked" "$ROOT_FOR_TREES/subproject-wrong"
-reset() { git checkout -q -- src CMakeLists.txt tests 2>/dev/null; git clean -q -fd -- src tests 2>/dev/null; }
+# The subproject trees of `options` are KEPT from one mutant to the next, as an owner's second run finds them: a CMake cache REMEMBERS an option's value from the first configure,
+# so a tree kept from a clean run holds SUPERSONIC_BUILD_EDITOR and the others as OFF, and the mutants S1 to S3 (a default that became ON) pass the probe unless the gate itself
+# clears those entries. The first version of this runner deleted the trees before every patch, which made S1 to S3 read CAUGHT by a gate that, run twice by a person, was blind to
+# them (found by review); `tools/check.sh options` now starts every configure of those trees with `-USUPERSONIC_BUILD_*`, and the runner no longer hides the difference.
+reset() { git checkout -q -- src CMakeLists.txt cmake tests 2>/dev/null; git clean -q -fd -- src cmake tests 2>/dev/null; }
 reset
 # this checkout's gate over the worktree's own: tools, the subproject probe and the shell the steps read
 cp -R "$HERE/tools/." "$WT/tools/"

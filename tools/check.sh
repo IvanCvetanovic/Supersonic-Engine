@@ -19,7 +19,8 @@
 #   tools/check.sh build          Release build, then every suite
 #   tools/check.sh options        configure with tests and plugin OFF, build the core, and run SupersonicHeadless there (MainScene's pin, both controls); then a game's
 #                                 view of the engine (tests/subproject: add_subdirectory with no SUPERSONIC_* option must make no editor, plugin, suite or headless
-#                                 program, one suite is built and run by supersonic_add_test, and asking for the headless program gets it; its own control must fail)
+#                                 program, one suite is built and run by supersonic_add_test, and asking for the headless program gets it; its own control must fail; the
+#                                 trees' cached SUPERSONIC_BUILD_* entries are cleared on every configure, with a control that shows why)
 #   tools/check.sh asan           ASan + UBSan + LSan build, every suite
 #   tools/check.sh tsan           ThreadSanitizer build, the suites that use threads
 #   tools/check.sh tidy           clang-tidy over the engine's own sources
@@ -32,7 +33,8 @@
 #   tools/check.sh headless       the engine's window-less run (HU17): the four pinned worlds and the corpus's seven (K9 to K12) through SupersonicHeadless and
 #                                 sim_trace_headless with both corrupted-checkpoint controls, two processes beside one plugin writing nothing there, the exit-code
 #                                 table read off real processes (the mains included), and the link check (no Vulkan loader, ALSA or window in the headless
-#                                 programs, four sub-checks, each with a control that must fail on SupersonicEngine). Needs NO display
+#                                 programs, four sub-checks, each with a control that must fail on SupersonicEngine). Needs NO display, except one control of the two-process
+#                                 leg (the windowed engine's own copy of the plugin is seen), which is NOT CHECKED without one and a FAILURE under SUPERSONIC_REQUIRE_DISPLAY=1
 #   tools/check.sh corpus         tests/trace/corpus.txt (HU17, K1 to K22) run by the windowed trace host and by the headless one on ONE tree: every trace column
 #                                 equal except vp and asp (compared and reported apart), the windowed-only anchors refused by the headless host as designed, and
 #                                 every recording replayed across the two modes in both directions with a corrupted checkpoint that must fail at its tick. The
@@ -128,7 +130,9 @@
 # alone differs. Linux holds vp and asp equal too (the window is the size asked for: measured equal on every F row of every line), and a difference there is a failure
 # (SUPERSONIC_CORPUS_VIEW=report reports it without failing; elsewhere a real display's scaling can make the framebuffer larger than the window and that is the default). Set
 # SUPERSONIC_CORPUS_BASE=<a set kept by `tools/verify-sim-corpus.sh record`> to compare with the OLD binary's traces too, which HU17's own commits do and which is not a
-# permanent gate (the first card that changes the tick on purpose makes it stale; that card deletes the base, not this gate). The headless half runs without a display,
+# permanent gate (the first card that changes the tick on purpose makes it stale; that card deletes the base, not this gate). It compares the windowed set on EVERY file,
+# stdout and stderr included, so it is for the machine the base was made on; another machine uses `tools/verify-sim-corpus.sh compare --files trace,recording.replay,exit`.
+# A line whose two traces are both EMPTY is a failure of `modes`, not "identical": nothing was compared. The headless half runs without a display,
 # the windowed half is NOT CHECKED without one: no DISPLAY and no xvfb-run says so (exit 0), and SUPERSONIC_REQUIRE_DISPLAY=1 makes it a failure like every other step.
 #
 # Build trees go under $CHECK_BUILD_ROOT (default build-check/, already ignored).
@@ -564,11 +568,33 @@ check_options() {
     # configure if the engine made an editor, a plugin, an engine suite or SupersonicHeadless for a game that did not ask, which is what README.md and UPGRADING.md say;
     # the first tree is built (the engine as a library and one suite by supersonic_add_test) and run, the second ASKS for the headless program and must get it, and the
     # third asks and tells the probe it expects none: the probe must FAIL, with its own words, or it proves nothing.
-    local sp="$BUILD_ROOT/subproject" log
-    cmake -S tests/subproject -B "$sp" ${GENERATOR_ARGS[@]+"${GENERATOR_ARGS[@]}"} -DCMAKE_BUILD_TYPE=Release -DSUPERSONIC_WERROR=ON
+    #
+    # A CMake cache REMEMBERS an option's value from the first configure of a tree, so these trees (which persist between runs) must not keep the entries the engine's own defaults
+    # fill in: `option(SUPERSONIC_BUILD_EDITOR ... ${SUPERSONIC_IS_TOP_LEVEL})` read OFF the first time is OFF in that tree for ever, and a default that later became ON would pass
+    # the probe on every machine that had run it once (found by review: S1 to S3 of the C7 mutants were caught only by the mutant runner, which made the trees new). Every configure
+    # of a probe tree therefore starts with `-U` of those entries, BEFORE any -D that sets one (CMake applies its arguments in order, and a -U after a -D drops the -D).
+    # tests/subproject/cache-control is the control: a project that declares the same four options, shown to keep the first value without these arguments and to follow the default with them.
+    local sp="$BUILD_ROOT/subproject" log cc="$BUILD_ROOT/subproject-cache-control"
+    local fresh=('-USUPERSONIC_BUILD_*' '-USUPERSONIC_SUBPROJECT_EXPECT_HEADLESS')
+    rm -rf "$cc"
+    cmake -S tests/subproject/cache-control -B "$cc" ${GENERATOR_ARGS[@]+"${GENERATOR_ARGS[@]}"} -DCACHE_CONTROL_DEFAULT=OFF > /dev/null
+    cmake -S tests/subproject/cache-control -B "$cc" ${GENERATOR_ARGS[@]+"${GENERATOR_ARGS[@]}"} -DCACHE_CONTROL_DEFAULT=ON > /dev/null
+    if [ "$(grep -c '^SUPERSONIC_BUILD_[A-Z_]*:BOOL=ON$' "$cc/CMakeCache.txt")" -ne 0 ]; then
+        fail_msg tests/subproject/cache-control/CMakeLists.txt "CONTROL BROKEN: a flipped default changed a cached option without being cleared: the hazard this leg guards against is not the one it was written for"
+        return 1
+    fi
+    cmake -S tests/subproject/cache-control -B "$cc" ${GENERATOR_ARGS[@]+"${GENERATOR_ARGS[@]}"} "${fresh[@]}" -DCACHE_CONTROL_DEFAULT=ON > /dev/null
+    if [ "$(grep -c '^SUPERSONIC_BUILD_[A-Z_]*:BOOL=ON$' "$cc/CMakeCache.txt")" -ne 4 ]; then
+        fail_msg tools/check.sh "CONTROL BROKEN: the subproject leg's clearing arguments (${fresh[*]}) left a cached option at its first value: its trees would hide a changed default"
+        return 1
+    fi
+    echo "subproject: the cache control held (a tree keeps an option's first value when a default flips, and the leg's own arguments ${fresh[*]} make it follow the default)."
+    rm -rf "$cc"
+    cmake -S tests/subproject -B "$sp" ${GENERATOR_ARGS[@]+"${GENERATOR_ARGS[@]}"} "${fresh[@]}" -DCMAKE_BUILD_TYPE=Release -DSUPERSONIC_WERROR=ON
     cmake --build "$sp" --parallel "$JOBS" --target subproject_probe
-    ctest --test-dir "$sp" --output-on-failure
-    cmake -S tests/subproject -B "$sp-asked" ${GENERATOR_ARGS[@]+"${GENERATOR_ARGS[@]}"} -DCMAKE_BUILD_TYPE=Release \
+    # --no-tests=error: a probe suite that was no longer registered would be "No tests were found!!!" and exit 0
+    ctest --test-dir "$sp" --no-tests=error --output-on-failure
+    cmake -S tests/subproject -B "$sp-asked" ${GENERATOR_ARGS[@]+"${GENERATOR_ARGS[@]}"} "${fresh[@]}" -DCMAKE_BUILD_TYPE=Release \
         -DSUPERSONIC_BUILD_HEADLESS=ON -DSUPERSONIC_SUBPROJECT_EXPECT_HEADLESS=ON > /dev/null
     echo "subproject: a game that asks (-DSUPERSONIC_BUILD_HEADLESS=ON) gets SupersonicHeadless; one that does not, does not."
     rm -rf "$sp-wrong"
