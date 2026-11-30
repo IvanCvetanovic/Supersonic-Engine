@@ -53,6 +53,10 @@ done
 [ -n "$TREE" ] && [ -d "$TREE" ] || { echo "usage: tools/verify-headless-link.sh <build tree> [--controls-only]" >&2; exit 2; }
 TREE="$(cd "$TREE" && pwd)"
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# The sources a tree was built from, for sub-check (4): the tree's own CMAKE_HOME_DIRECTORY, so that a tree made from ANOTHER checkout (a scratch worktree with a mutant
+# applied) is held to ITS headers and not this checkout's. For a tree of this checkout it is this checkout.
+SRC_ROOT="$(sed -n 's/^CMAKE_HOME_DIRECTORY:INTERNAL=//p' "$TREE/CMakeCache.txt" 2>/dev/null | head -n 1)"
+[ -n "$SRC_ROOT" ] && [ -d "$SRC_ROOT/src/core" ] || SRC_ROOT="$ROOT"
 cd "$ROOT"
 
 if [ "$(uname -s)" != "Linux" ] || ! command -v readelf >/dev/null 2>&1 || ! command -v nm >/dev/null 2>&1; then
@@ -125,12 +129,12 @@ compile_flags() {
 # closure with no path under src/core/ at all was not normalised and says so rather than let the own-folder check match nothing.
 closure_of() {   # <header relative to src/>: its closure, from the repository root
     local flags=() flag physical text
-    physical="$(cd "$ROOT" && pwd -P)"
+    physical="$(cd "$SRC_ROOT" && pwd -P)"
     while IFS= read -r flag; do flags+=($flag); done < <(compile_flags) || return 1
     [ "${#flags[@]}" -gt 0 ] || { echo "no include path read from the compile database" >&2; return 1; }
-    text="$("$CXX" -std=c++20 "${flags[@]}" -M -x c++-header "$ROOT/src/$1" 2>/dev/null \
-        | sed -e 's/\\$//' | tr -s ' ' '\n' | grep -v ':$' | grep . | sed -e "s#^$ROOT/##" -e "s#^$physical/##")" || return 1
-    printf '%s\n' "$text" | grep -q '^src/core/' || { echo "the closure of $1 names no path under src/core/ from $ROOT: its paths were not normalised" >&2; return 1; }
+    text="$("$CXX" -std=c++20 "${flags[@]}" -M -x c++-header "$SRC_ROOT/src/$1" 2>/dev/null \
+        | sed -e 's/\\$//' | tr -s ' ' '\n' | grep -v ':$' | grep . | sed -e "s#^$SRC_ROOT/##" -e "s#^$physical/##")" || return 1
+    printf '%s\n' "$text" | grep -q '^src/core/' || { echo "the closure of $1 names no path under src/core/ from $SRC_ROOT: its paths were not normalised" >&2; return 1; }
     printf '%s\n' "$text"
 }
 
@@ -223,7 +227,7 @@ planted="$(mktemp -d "${TMPDIR:-/tmp}/headless-link-plant.XXXXXX")"
 trap 'rm -rf "$planted"' EXIT
 printf '#pragma once\n#include "core/SimulationHost.hpp"\n#include "renderer/VulkanContext.hpp"\n' > "$planted/Planted.hpp"
 flags=(); while IFS= read -r flag; do flags+=($flag); done < <(compile_flags)
-if "$CXX" -std=c++20 "${flags[@]}" -M -x c++-header "$planted/Planted.hpp" 2>/dev/null | sed -e 's/\\$//' | tr -s ' ' '\n' | grep -v ':$' | grep . | sed -e "s#^$ROOT/##" | check_headers >/dev/null; then
+if "$CXX" -std=c++20 "${flags[@]}" -M -x c++-header "$planted/Planted.hpp" 2>/dev/null | sed -e 's/\\$//' | tr -s ' ' '\n' | grep -v ':$' | grep . | sed -e "s#^$SRC_ROOT/##" | check_headers >/dev/null; then
     broken "(4) did not fail a public header that includes renderer/VulkanContext.hpp"
 else echo "  (4) held: a header that includes renderer/VulkanContext.hpp on top of core/SimulationHost.hpp fails it"; fi
 

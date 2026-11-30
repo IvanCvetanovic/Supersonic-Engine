@@ -31,6 +31,22 @@
 #   tools/verify-sim-corpus.sh normalise [--out DIR]    stdin to stdout as record and compare store it, for a look
 #   tools/verify-sim-corpus.sh list
 #
+#   tools/verify-sim-corpus.sh modes    --host <sim_trace_host> --headless-host <sim_trace_headless> [--only ...] [--out DIR] [--base DIR] [--view-must-match] [--headless-only]
+#       (HU17, C7) One corpus, two programs, ONE tree: every line run by the windowed trace host and by the headless one (the same observer on a SimulationHost), and
+#       every trace column required equal except `vp` and `asp` (the viewport rectangle and the camera's aspect: a window publishes them from its own size, the host
+#       from --window), which are compared and REPORTED SEPARATELY (equal is expected at equal --window; with --view-must-match a difference fails). K17, K19a-c and K20 are
+#       windowed-only anchors: headless refuses them by design (exit 2, with its sentence, no tick run), and that refusal is what is asserted. Then each recording is replayed
+#       ACROSS the modes in both directions (windowed record, headless replay; headless record, windowed replay) at the same --frames, with a corrupted last checkpoint that
+#       must fail at its tick in each direction, and the `checkpoint` lines of the two recordings must be equal (the per-tick `view` lines may differ). A column that differs
+#       other than vp and asp is a FINDING with its first differing line, never a value to adjust. --base DIR also compares the windowed set with the OLD binary's traces
+#       (HU17's own commits use it; it is not a permanent gate: the first card that changes the tick on purpose makes the base stale) and the headless set with them on
+#       trace, recording and exit. The headless half needs no display; the windowed half is NOT CHECKED without one (exit 77, after the headless half has run), and
+#       --headless-only says so up front.
+#   tools/verify-sim-corpus.sh selftest-modes --host <sim_trace_host> --headless-host <sim_trace_headless>
+#       The controls of `modes`, which need no display: a trace that differs in a hash, a drawn pose, a pointer, a line or a column count must be a difference with its column named, one
+#       that differs in vp or asp alone must be a REPORTED one (and a failure with --view-must-match), a changed checkpoint is a difference of the recordings and a changed view line is not, a
+#       real run at another frame step is different, and the anchor check fails a line that ran, one refused without its sentence and one that ticked.
+#
 # WHAT A RUN IS. The host started as a PACKAGED GAME (copied beside a game.manifest, with the script plugin beside it),
 # `--hidden --window 320x180`, from the repository root, under xvfb when there is no display. Stored per line: `trace`,
 # `recording.replay` (when the line writes one), `exit`, `stdout` and `stderr` with the [Profiler] and [Gpu] blocks (wall
@@ -66,6 +82,10 @@ CORPUS="tests/trace/corpus.txt"
 FROZEN_FILES=(tests/sim_trace_host.cpp tests/trace/TraceLayer.hpp tests/trace/Extras.hpp)
 RUN_FILES=(trace recording.replay exit stdout stderr)
 HOST=""
+HEADLESS_HOST=""
+VIEW_MUST_MATCH=0
+HEADLESS_ONLY=0
+RUN_MODE=""
 BASE=""
 OUT=""
 ONLY=""
@@ -309,7 +329,9 @@ run_line() {
     printf '%s' "$elapsed" > "$kdir/ms"
 
     local verdict="ok"
-    if ! grep -qF "$PACKAGED_LINE" "$kdir/stdout" && ! grep -qF "$PACKAGED_LINE" "$kdir/stderr"; then
+    # (A windowed-only anchor refused by the headless host's own parser, K17, never gets as far as reading the manifest: its sentence and its exit status are what is asserted below.)
+    if ! grep -qF "$PACKAGED_LINE" "$kdir/stdout" && ! grep -qF "$PACKAGED_LINE" "$kdir/stderr" \
+       && ! { [ "$RUN_MODE" = "headless" ] && [ -n "$(headless_refusal "$id")" ]; }; then
         # Only the stdout of an engine that read its manifest says so; the host must have started as a game.
         note_fail "$id: the log has no \"$PACKAGED_LINE\": the game.manifest beside the host was not read, so this is the editor-mode run"
         verdict="REFUSED"
@@ -331,10 +353,17 @@ run_line() {
         # A run that never reached the observer. Legitimate for a line whose point is that the host does not get going.
         case "$verdict" in ok) verdict="no-trace" ;; esac
     fi
+    # A windowed-only anchor run by the HEADLESS host (RUN_MODE=headless, `modes`): refused by design, so the designed exit status above does not apply and the
+    # refusal is what is asserted. In every other run RUN_MODE is empty and this is the case it always was.
+    if [ "$RUN_MODE" = "headless" ] && [ -n "$(headless_refusal "$id")" ]; then
+        local anchor_problem
+        if anchor_problem="$(anchor_verdict "$id" "$code" "$kdir/stdout" "$kdir/stderr" "$kdir/trace")"; then verdict="refused"; else note_fail "$anchor_problem"; verdict="FAIL"; fi
+    else
     case "$expect" in
         zero)    [ "$code" -eq 0 ] || { note_fail "$id: exit $code, designed to be 0"; verdict="FAIL"; } ;;
         nonzero) [ "$code" -ne 0 ] || { note_fail "$id: exit 0, designed to be non-zero (a control that cannot fail)"; verdict="FAIL"; } ;;
     esac
+    fi
     if [ -n "$pin" ]; then
         local actual=""
         [ -f "$kdir/recording.replay" ] && actual="$(recorded_pins "$kdir/recording.replay")"
@@ -758,6 +787,376 @@ cmd_selftest() {
     echo "selftest: every control held."
 }
 
+# ---- modes (HU17, C7): the windowed trace host and the headless one on ONE tree ---------------------------------------------------------------------
+
+# The corpus lines a HEADLESS run refuses BY DESIGN, with the sentence of the refusal: the windowed-only anchors. A headless run has nothing to draw the physics debug
+# view into (K17), reads an unreadable, garbage or empty recording as a refusal and not as an ordinary run that goes on (K19a to c), and probes that a record path
+# can be written BEFORE it runs, where the app finds out at the end and logs it (K20). Exit 2 for each, no tick run, and these are the sentences.
+headless_refusal() {   # <id> -> the sentence, or nothing when the line is not an anchor
+    case "$1" in
+        K17)       printf '%s' "--headless and --debug-draw cannot both be given" ;;
+        K19a|K19b) printf '%s' "the replay file did not load" ;;
+        K19c)      printf '%s' "the replay holds no recorded tick" ;;
+        K20)       printf '%s' "the recording cannot be written" ;;
+    esac
+}
+
+# anchor_verdict <id> <exit status> <stdout> <stderr> <trace>: prints what is wrong and returns 1, or returns 0. The three things a refusal is.
+anchor_verdict() {
+    local id="$1" code="$2" out="$3" err="$4" trace="$5" want
+    want="$(headless_refusal "$id")"
+    if [ "$code" -ne 2 ]; then echo "$id: a windowed-only anchor was not refused by the headless host: exit $code, designed to be 2 ($want)"; return 1; fi
+    if ! grep -qF -- "$want" "$out" "$err" 2>/dev/null; then echo "$id: refused with exit 2, but not with the sentence '$want' (the refusal changed)"; return 1; fi
+    if [ -s "$trace" ] && grep -qE '^[TF] ' "$trace"; then echo "$id: refused, and yet its trace holds tick or frame rows: a world that was refused ran"; return 1; fi
+    return 0
+}
+
+# The columns of a trace row, by name, for the report: `T <frame> <tick> <hash16> <fixedDelta> <wm> <trk> <ev> <dial>`,
+# `F <frame> <tick> <hash16> <alpha> <dropped> <heldTicks> <drawn> <emit> <ptr> <cur> <vp> <asp>`, `S <frame> <tick> <generation>`, `final <tick> <hash16>`, `H ...`.
+# trace_report <windowed trace> <headless trace>: prints
+#   ROWS <windowed> <headless>
+#   OTHER <number of rows that differ in a column other than vp and asp, or in their shape; a different row count adds one>
+#   OTHERFIRST <line> <columns>, then the two rows
+#   VP <F rows whose vp differs> [first <line>: windowed <v> headless <v>]
+#   ASP <F rows whose asp differs> [first ...]
+trace_report() {
+    awk -v A="$1" -v B="$2" '
+    function name(type, k,   cn) {
+        if (type == "T") { split("row frame tick hash16 fixedDelta wm trk ev dial", cn, " ") }
+        else if (type == "F") { split("row frame tick hash16 alpha dropped heldTicks drawn emit ptr cur vp asp", cn, " ") }
+        else if (type == "S") { split("row frame tick generation", cn, " ") }
+        else if (type == "final") { split("row tick hash16", cn, " ") }
+        else { return "field" k }
+        return (k in cn) ? cn[k] : "field" k
+    }
+    BEGIN {
+        n = 0; while ((getline x < A) > 0) { n++; L[n] = x }
+        m = 0; while ((getline y < B) > 0) { m++; R[m] = y }
+        print "ROWS " n " " m
+        top = (n < m ? n : m); other = (n != m ? 1 : 0); vp = 0; asp = 0
+        for (i = 1; i <= top; i++) {
+            if (L[i] == R[i]) continue
+            nl = split(L[i], a, " "); nr = split(R[i], b, " ")
+            diff = ""
+            if (a[1] != b[1] || nl != nr) diff = "shape"
+            else for (k = 2; k <= nl; k++) if (a[k] != b[k]) {
+                if (a[1] == "F" && k == 12) { vp++; if (!vpf) { vpf = i; vpw = a[k]; vph = b[k] } continue }
+                if (a[1] == "F" && k == 13) { asp++; if (!aspf) { aspf = i; aspw = a[k]; asph = b[k] } continue }
+                diff = diff (diff == "" ? "" : ",") name(a[1], k)
+            }
+            if (diff != "") { other++; if (!of) { of = i; od = diff; ow = L[i]; oh = R[i] } }
+        }
+        if (n != m && !of) { of = top + 1; od = "row count"; ow = (top + 1 <= n ? L[top + 1] : "<end of file>"); oh = (top + 1 <= m ? R[top + 1] : "<end of file>") }
+        print "OTHER " other
+        if (of) { print "OTHERFIRST " of " " od; print "  windowed: " ow; print "  headless: " oh }
+        print "VP " vp (vpf ? " first line " vpf ": windowed " vpw " headless " vph : "")
+        print "ASP " asp (aspf ? " first line " aspf ": windowed " aspw " headless " asph : "")
+    }'
+}
+
+# recording_report <windowed recording> <headless recording>: `checkpoint` lines and every line but the per-tick `t <n> view` ones must be equal (NONVIEW), and the
+# view lines are compared apart (VIEW): a window publishes its rectangle and the host its virtual one, which the state hash does not read.
+recording_report() {
+    local a="$1" b="$2" nonview=0 view=0
+    cmp -s <(grep -vE '^t [0-9]+ view ' "$a") <(grep -vE '^t [0-9]+ view ' "$b") || nonview=1
+    cmp -s <(grep -E '^t [0-9]+ view ' "$a") <(grep -E '^t [0-9]+ view ' "$b") || view=1
+    echo "NONVIEW $nonview"
+    echo "VIEW $view"
+    if [ "$nonview" -eq 1 ]; then echo "NONVIEWFIRST $(first_difference <(grep -vE '^t [0-9]+ view ' "$a") <(grep -vE '^t [0-9]+ view ' "$b") | tr '\n' ' ')"; fi
+}
+
+# The engine's own replay verdict lines, which the session prints the same way in both modes: `Replay reproduced N of M recorded tick(s) across K checkpoint(s).` and
+# `... diverged at tick T: expected X, got Y.` (a headless run's own [Headless] result line is the host's, and is not compared).
+verdict_lines() { cat "$@" 2>/dev/null | grep -E 'Replay reproduced|diverged at tick' | sed -E 's/^\[[A-Za-z]+\] //' | sort -u; }
+
+windowed_state() {   # yes | xvfb | no
+    if [ "$(uname -s)" != "Linux" ]; then echo yes; return 0; fi
+    if [ -n "${DISPLAY:-}" ] || [ -n "${WAYLAND_DISPLAY:-}" ] || [ -n "${SUPERSONIC_CORPUS_UNDER_XVFB:-}" ]; then echo yes; return 0; fi
+    if command -v xvfb-run >/dev/null 2>&1; then echo xvfb; else echo no; fi
+}
+
+# cross_run <packaged host> <corpus line> <replay file> <dir>: the line's world, replayed from a file the OTHER mode recorded. Sets CROSS_CODE; the output is in <dir>.
+CROSS_CODE=0
+cross_run() {
+    local host="$1" line="$2" file="$3" dir="$4" scene step frames extras cmd stopper=()
+    scene="$(kv "$line" scene)"; step="$(kv "$line" step)"; frames="$(kv "$line" frames)"; extras="$(kv "$line" extras)"
+    cmd=("$host" --hidden --window 320x180 --frames "$frames")
+    if [ "$step" = "default" ]; then cmd+=(--fixed-step); else cmd+=(--fixed-step "$step"); fi
+    cmd+=(--scene "$scene" --replay "$file")
+    mkdir -p "$dir"
+    command -v timeout >/dev/null 2>&1 && stopper=(timeout 600)
+    set +e
+    SUPERSONIC_TRACE="" SUPERSONIC_TRACE_EXTRAS="$extras" ${stopper[@]+"${stopper[@]}"} "${cmd[@]}" > "$dir/stdout" 2> "$dir/stderr"
+    CROSS_CODE=$?
+    set -e
+}
+
+# corrupt_last <recording> <out>: the last checkpoint rewritten; prints its tick.
+corrupt_last() {
+    local tick
+    tick="$(grep -E '^checkpoint [0-9]+ ' "$1" | tail -n 1 | awk '{print $2}')"
+    awk -v t="$tick" '$1 == "checkpoint" && $2 == t { print "checkpoint " t " deadbeefdeadbeef"; next } { print }' "$1" > "$2"
+    printf '%s' "$tick"
+}
+
+cmd_modes() {
+    [ -n "$HOST" ] && [ -f "$HOST" ] || die "modes needs --host <sim_trace_host>"
+    [ -n "$HEADLESS_HOST" ] && [ -f "$HEADLESS_HOST" ] || die "modes needs --headless-host <sim_trace_headless>"
+    local out="${OUT:-build-check/corpus-modes}" wset hset h2set state differ=0 id ids line n
+    wset="$out.windowed"; hset="$out.headless"; h2set="$out.headless-again"
+    may_replace "$wset" "the windowed set" 1; may_replace "$hset" "the headless set" 1; may_replace "$h2set" "the scratch folder" 1
+    [ -z "$BASE" ] || { [ -f "$BASE/MANIFEST" ] || die "modes: $BASE has no MANIFEST, so it is not a set kept by \`record\`"; not_nested "$BASE" "$wset"; not_nested "$BASE" "$hset"; }
+    ids="$(selected_ids "$CORPUS")"
+
+    state="$(windowed_state)"
+    if [ "$HEADLESS_ONLY" -eq 1 ]; then state="skipped"; fi
+    if [ "$state" = "xvfb" ]; then
+        echo "No DISPLAY: running under xvfb-run."
+        SUPERSONIC_CORPUS_UNDER_XVFB=1 exec xvfb-run -a "$SELF" "${ORIGINAL_ARGS[@]}"
+    fi
+    rm -rf "$wset" "$hset" "$h2set"
+
+    # ---- the HEADLESS half: no display, no device ----------------------------------------------------------------------------------------------
+    new_tmp hpkg; prepare_host "$HEADLESS_HOST" "$NEW_TMP/pkg"; local hpkg="$PACKAGED_HOST"
+    echo "The headless half (sim_trace_headless; the anchors K17, K19a to c and K20 are refused by design, exit 2):"
+    RUN_MODE=headless; PACKAGED_HOST="$hpkg"; run_set "$CORPUS" "$hset"
+    echo "Again, for repeatability:"
+    run_set "$CORPUS" "$h2set"
+    RUN_MODE=""
+    if [ "$FAILED" -ne 0 ]; then die "modes: a headless line failed (above)."; fi
+    if [ "$NOT_CHECKED" -ne 0 ]; then echo "modes: NOT CHECKED (a headless line could not be judged, above), not a pass." >&2; exit 77; fi
+    if compare_sets "$hset" "$h2set"; then echo "  the two headless runs are byte-identical ($COMPARED_LINES line(s), $COMPARED_FILES file(s))."; else
+        echo "modes: the headless host does not reproduce ITSELF, so a comparison with anything means nothing." >&2; differ=1; fi
+    rm -rf "$h2set"
+    # against the old binary's traces (HU17's own commits only): the same world, the same columns, on every line a headless run can take
+    if [ -n "$BASE" ]; then
+        echo "The headless set against the base $BASE (trace, recording, exit of every line but the anchors):"
+        local only_runnable="$out.headless-runnable"
+        rm -rf "$only_runnable"; mkdir -p "$only_runnable"
+        while IFS= read -r id; do [ -z "$(headless_refusal "$id")" ] && cp -R "$hset/$id" "$only_runnable/$id"; done <<< "$ids"
+        local saved_files="$FILES"; FILES="trace,recording.replay,exit"
+        if compare_sets "$BASE" "$only_runnable"; then echo "  every file of every line is identical to the base ($COMPARED_LINES line(s), $COMPARED_FILES file(s), only: $FILES)."
+        else echo "modes: the headless set differs from the old binary's traces (above)." >&2; differ=1; fi
+        FILES="$saved_files"; rm -rf "$only_runnable"
+    fi
+
+    # ---- the WINDOWED half ---------------------------------------------------------------------------------------------------------------------
+    if [ "$state" != "yes" ]; then
+        echo "modes: the headless half passed. The windowed half and the comparison are NOT CHECKED: $( [ "$state" = skipped ] && echo '--headless-only was given' || echo 'there is nowhere to open a window (no DISPLAY and no xvfb-run)'). This is not a pass." >&2
+        [ "$differ" -eq 0 ] || exit 1
+        exit 77
+    fi
+    new_tmp wpkg; prepare_host "$HOST" "$NEW_TMP/pkg"; local wpkg="$PACKAGED_HOST"
+    echo "The windowed half (sim_trace_host as a packaged game, one run):"
+    RUN_MODE=""; PACKAGED_HOST="$wpkg"; run_set "$CORPUS" "$wset"
+    if [ "$FAILED" -ne 0 ]; then die "modes: a windowed line failed (above)."; fi
+    if [ "$NOT_CHECKED" -ne 0 ]; then echo "modes: NOT CHECKED (a windowed line could not be judged, above), not a pass." >&2; exit 77; fi
+    if [ -n "$BASE" ]; then
+        echo "The windowed set against the base $BASE:"
+        if compare_sets "$BASE" "$wset"; then echo "  every file of every line is identical to the base ($COMPARED_LINES line(s), $COMPARED_FILES file(s))."
+        else echo "modes: the windowed set differs from the old binary's traces (above)." >&2; differ=1; fi
+    fi
+
+    echo "Windowed against headless, line by line (every trace column but vp and asp; the recording's checkpoints; the exit status; the replay's own verdict lines):"
+    local vp_rows=0 vp_lines=0 asp_rows=0 asp_lines=0 compared=0 anchors=0 rpt wcode hcode first
+    while IFS= read -r id; do
+        if [ -n "$(headless_refusal "$id")" ]; then
+            anchors=$((anchors + 1))
+            printf '  %-5s anchor      refused by the headless host as designed (exit 2, "%s"); windowed exit %s\n' "$id" "$(headless_refusal "$id")" "$(cat "$wset/$id/exit")"
+            continue
+        fi
+        compared=$((compared + 1))
+        rpt="$(trace_report "$wset/$id/trace" "$hset/$id/trace")"
+        wcode="$(cat "$wset/$id/exit")"; hcode="$(cat "$hset/$id/exit")"
+        local status="identical" problems=""
+        local other vp asp
+        other="$(printf '%s\n' "$rpt" | awk '$1 == "OTHER" { print $2 }')"
+        vp="$(printf '%s\n' "$rpt" | awk '$1 == "VP" { print $2 }')"; asp="$(printf '%s\n' "$rpt" | awk '$1 == "ASP" { print $2 }')"
+        if [ "$other" -ne 0 ]; then status="DIFFERENT"; problems="$problems
+      a trace column other than vp and asp differs in $other row(s), the first: $(printf '%s\n' "$rpt" | sed -n '/^OTHERFIRST/,/^  headless/p' | sed 's/^OTHERFIRST /line /')"; fi
+        if [ "$vp" -ne 0 ]; then vp_lines=$((vp_lines + 1)); vp_rows=$((vp_rows + vp)); [ "$status" = identical ] && status="vp/asp"; fi
+        if [ "$asp" -ne 0 ]; then asp_lines=$((asp_lines + 1)); asp_rows=$((asp_rows + asp)); [ "$status" = identical ] && status="vp/asp"; fi
+        if [ "$wcode" != "$hcode" ]; then status="DIFFERENT"; problems="$problems
+      the exit status differs: windowed $wcode, headless $hcode"; fi
+        if [ -f "$wset/$id/recording.replay" ] || [ -f "$hset/$id/recording.replay" ]; then
+            if [ ! -f "$wset/$id/recording.replay" ] || [ ! -f "$hset/$id/recording.replay" ]; then status="DIFFERENT"; problems="$problems
+      only one of the two modes wrote a recording"
+            else
+                local rr; rr="$(recording_report "$wset/$id/recording.replay" "$hset/$id/recording.replay")"
+                if [ "$(printf '%s\n' "$rr" | awk '$1 == "NONVIEW" { print $2 }')" -ne 0 ]; then status="DIFFERENT"; problems="$problems
+      the recordings differ in a line other than the per-tick view lines: $(printf '%s\n' "$rr" | sed -n 's/^NONVIEWFIRST //p')"; fi
+                if ! cmp -s <(grep ^checkpoint "$wset/$id/recording.replay") <(grep ^checkpoint "$hset/$id/recording.replay"); then status="DIFFERENT"; problems="$problems
+      the recordings' checkpoint lines differ"; fi
+            fi
+        fi
+        if [ -n "$(kv "$(line_of "$CORPUS" "$id")" replay)" ]; then
+            if [ "$(verdict_lines "$wset/$id/stdout" "$wset/$id/stderr")" != "$(verdict_lines "$hset/$id/stdout" "$hset/$id/stderr")" ]; then status="DIFFERENT"; problems="$problems
+      the replay's own verdict lines differ: windowed [$(verdict_lines "$wset/$id/stdout" "$wset/$id/stderr" | tr '\n' '|')] headless [$(verdict_lines "$hset/$id/stdout" "$hset/$id/stderr" | tr '\n' '|')]"; fi
+        fi
+        n="$(printf '%s\n' "$rpt" | awk '$1 == "ROWS" { print $2 }')"
+        printf '  %-5s %-11s %5s trace row(s), exit %s and %s%s\n' "$id" "$status" "$n" "$wcode" "$hcode" "$problems"
+        [ "$status" = DIFFERENT ] && differ=1
+    done <<< "$ids"
+    echo "  $compared line(s) compared, $anchors anchor(s) asserted as refused."
+    echo "vp and asp (the viewport rectangle and the camera's aspect, compared apart): $(
+        if [ "$vp_rows" -eq 0 ] && [ "$asp_rows" -eq 0 ]; then echo "EQUAL in every F row of every line, at equal --window"
+        else echo "DIFFERENT: vp in $vp_rows F row(s) of $vp_lines line(s), asp in $asp_rows of $asp_lines (a window publishes its own rectangle where the host publishes --window's; recorded, never hidden)"; fi)"
+    if [ "$vp_rows" -ne 0 ] || [ "$asp_rows" -ne 0 ]; then
+        local k
+        for k in $(printf '%s\n' "$ids"); do
+            [ -z "$(headless_refusal "$k")" ] || continue
+            printf '%s\n' "$(trace_report "$wset/$k/trace" "$hset/$k/trace")" | awk -v k="$k" '$1 == "VP" && $2 > 0 { print "  " k ": vp " substr($0, 4) } $1 == "ASP" && $2 > 0 { print "  " k ": asp " substr($0, 5) }'
+        done | head -n 8
+        view_gate "$vp_rows" "$asp_rows" "$VIEW_MUST_MATCH" || { echo "modes: --view-must-match, and vp or asp differ." >&2; differ=1; }
+    fi
+
+    # ---- ACROSS the modes: record in one, replay in the other, both directions -------------------------------------------------------------------
+    echo "Across the modes (a recording made by one replayed by the other at the same --frames, and the same file with its last checkpoint corrupted, which must fail at that tick):"
+    local crossed=0 cdir
+    new_tmp cross; cdir="$NEW_TMP"
+    while IFS= read -r id; do
+        line="$(line_of "$CORPUS" "$id")"
+        [ "$(kv "$line" record)" = "1" ] || continue
+        crossed=$((crossed + 1))
+        local wrec="$wset/$id/recording.replay" hrec="$hset/$id/recording.replay" ticks verdict="held" notes="" tick bad
+        if [ ! -f "$wrec" ] || [ ! -f "$hrec" ]; then echo "  $id: a recording was not written ($wrec, $hrec)" >&2; differ=1; continue; fi
+        ticks="$(awk '$1 == "ticks" { print $2; exit }' "$hrec")"
+        # headless replay of the windowed recording, and the windowed replay of the headless one
+        cross_run "$hpkg" "$line" "$wrec" "$cdir/$id-h-of-w"
+        if [ "$CROSS_CODE" -ne 0 ] || ! grep -q "Replay reproduced $ticks of $ticks recorded" "$cdir/$id-h-of-w/stdout" "$cdir/$id-h-of-w/stderr" 2>/dev/null; then verdict="FAIL"; notes="$notes
+      the headless replay of the windowed recording did not reproduce $ticks of $ticks (exit $CROSS_CODE)"; fi
+        cross_run "$wpkg" "$line" "$hrec" "$cdir/$id-w-of-h"
+        if [ "$CROSS_CODE" -ne 0 ] || ! grep -q "Replay reproduced $ticks of $ticks recorded" "$cdir/$id-w-of-h/stdout" "$cdir/$id-w-of-h/stderr" 2>/dev/null; then verdict="FAIL"; notes="$notes
+      the windowed replay of the headless recording did not reproduce $ticks of $ticks (exit $CROSS_CODE)"; fi
+        # the controls: the last checkpoint corrupted must be caught, at that tick, in each direction
+        tick="$(corrupt_last "$wrec" "$cdir/$id-w-bad.replay")"
+        cross_run "$hpkg" "$line" "$cdir/$id-w-bad.replay" "$cdir/$id-h-of-w-bad"
+        if [ "$CROSS_CODE" -eq 0 ] || ! grep -qE "diverged at tick $tick([^0-9]|\$)" "$cdir/$id-h-of-w-bad/stdout" "$cdir/$id-h-of-w-bad/stderr" 2>/dev/null; then verdict="FAIL"; notes="$notes
+      CONTROL: the windowed recording with its last checkpoint (tick $tick) corrupted was not caught by the headless replay at that tick (exit $CROSS_CODE)"; fi
+        tick="$(corrupt_last "$hrec" "$cdir/$id-h-bad.replay")"
+        cross_run "$wpkg" "$line" "$cdir/$id-h-bad.replay" "$cdir/$id-w-of-h-bad"
+        if [ "$CROSS_CODE" -eq 0 ] || ! grep -qE "diverged at tick $tick([^0-9]|\$)" "$cdir/$id-w-of-h-bad/stdout" "$cdir/$id-w-of-h-bad/stderr" 2>/dev/null; then verdict="FAIL"; notes="$notes
+      CONTROL: the headless recording with its last checkpoint (tick $tick) corrupted was not caught by the windowed replay at that tick (exit $CROSS_CODE)"; fi
+        bad=""; cmp -s "$wrec" "$hrec" && bad="the two recordings are byte-identical" || bad="the two recordings differ in per-tick view lines only"
+        printf '  %-5s %-5s reproduced both ways (%s of %s ticks), both corrupted controls caught; %s%s\n' "$id" "$verdict" "$ticks" "$ticks" "$bad" "$notes"
+        [ "$verdict" = held ] || differ=1
+    done <<< "$ids"
+    echo "  $crossed recording(s) replayed across the modes in both directions."
+    if [ "$crossed" -eq 0 ]; then echo "modes: no line of the selection records, so nothing was replayed across the modes." >&2; differ=1; fi
+
+    if [ "$differ" -ne 0 ]; then
+        echo "modes: DIFFERENT (above). A column that differs between the windowed run and the headless one, other than vp and asp, is a FINDING: report the first differing line; never adjust a host, a trace or a value." >&2
+        exit 1
+    fi
+    echo "modes: identical (every trace column but vp and asp, every recording's checkpoints, every exit status), the anchors refused, and every recording reproduced across the modes."
+}
+
+# The decision `modes` takes on the viewport rectangle and the camera's aspect: a difference is REPORTED (and the run goes on) unless --view-must-match, then it fails.
+view_gate() {   # <vp rows that differ> <asp rows that differ> <must match: 0|1> -> 0 passes, 1 fails
+    if [ "$1" -eq 0 ] && [ "$2" -eq 0 ]; then return 0; fi
+    [ "$3" -eq 1 ] && return 1
+    return 0
+}
+
+# The controls of `modes`. A comparison that cannot tell two traces apart is the failure this repository has shipped before, so each thing `modes` relies on is shown to FAIL
+# on a trace made to differ in exactly that way: every column of a T and an F row by name, the row count, a run that really is another run, vp and asp as REPORTED differences,
+# the recordings' checkpoints against their view lines, and the three things a refusal is. They need the headless host only: no display, no device.
+cmd_selftest_modes() {
+    [ -n "$HEADLESS_HOST" ] && [ -f "$HEADLESS_HOST" ] || die "selftest-modes needs --headless-host <sim_trace_headless>"
+    local work broken=0 k1 col k name rpt
+    new_tmp selftest-modes; work="$NEW_TMP"
+    k1="$(line_of "$CORPUS" K1)"; [ -n "$k1" ] || die "the corpus has no K1"
+    printf '%s\n' "$k1" > "$work/k1.txt"
+    broken_control() { echo "CONTROL BROKEN: $1" >&2; broken=1; }
+    passed() { echo "  control held: $1"; }
+    prepare_host "$HEADLESS_HOST" "$work/pkg"
+    RUN_MODE=headless; PACKAGED_HOST="$work/pkg/$(basename "$HEADLESS_HOST")"
+    run_set "$work/k1.txt" "$work/s1" >/dev/null; run_set "$work/k1.txt" "$work/s2" >/dev/null
+    RUN_MODE=""
+    if [ "$FAILED" -ne 0 ] || [ "$NOT_CHECKED" -ne 0 ]; then broken_control "K1 itself failed or was NOT CHECKED through the headless host"; fi
+    local tr="$work/s1/K1/trace" tr2="$work/s2/K1/trace"
+    [ -s "$tr" ] || { broken_control "the headless K1 wrote no trace"; echo "selftest-modes: CONTROL BROKEN" >&2; exit 1; }
+    field_of() { printf '%s\n' "$1" | awk -v key="$2" '$1 == key { $1 = ""; sub(/^ /, ""); print; exit }'; }
+
+    echo "Control 1: two traces of one run are identical in every column, vp and asp included."
+    rpt="$(trace_report "$tr" "$tr2")"
+    if [ "$(field_of "$rpt" OTHER)" = "0" ] && [ "$(field_of "$rpt" VP | awk '{print $1}')" = "0" ] && [ "$(field_of "$rpt" ASP | awk '{print $1}')" = "0" ]; then passed "K1 twice: OTHER 0, VP 0, ASP 0 over $(field_of "$rpt" ROWS | awk '{print $1}') rows"
+    else broken_control "two traces of one run read as different: $rpt"; fi
+
+    echo "Control 2: a difference in ANY ONE column of a T row or an F row, other than vp and asp, is a difference, and names that column."
+    local type names first=0
+    for type in T F; do
+        if [ "$type" = T ]; then names=(frame tick hash16 fixedDelta wm trk ev dial); else names=(frame tick hash16 alpha dropped heldTicks drawn emit ptr cur); fi
+        k=2
+        for col in "${names[@]}"; do
+            awk -v type="$type" -v k="$k" 'BEGIN { seen = 0 } $1 == type && ++seen == 3 { $k = $k "x" } { print }' "$tr" > "$work/m.trace"
+            rpt="$(trace_report "$tr" "$work/m.trace")"
+            if [ "$(field_of "$rpt" OTHER)" = "0" ]; then broken_control "a changed $type column '$col' (field $k) was NOT seen"
+            elif ! printf '%s\n' "$rpt" | grep -q "^OTHERFIRST [0-9]* $col\$"; then broken_control "a changed $type column '$col' was seen but not named: $(field_of "$rpt" OTHERFIRST)"
+            else first=$((first + 1)); fi
+            k=$((k + 1))
+        done
+    done
+    [ "$broken" -eq 0 ] && passed "each of the $first columns (8 of T, 10 of F) fails the comparison by name when it alone differs"
+
+    echo "Control 3: vp alone and asp alone are REPORTED differences, not failures of any other column; --view-must-match turns them into a failure."
+    awk 'BEGIN { seen = 0 } $1 == "F" && ++seen == 5 { $12 = $12 "x" } { print }' "$tr" > "$work/vp.trace"
+    awk 'BEGIN { seen = 0 } $1 == "F" && ++seen == 7 { $13 = $13 "x" } { print }' "$tr" > "$work/asp.trace"
+    rpt="$(trace_report "$tr" "$work/vp.trace")"
+    if [ "$(field_of "$rpt" OTHER)" = "0" ] && [ "$(field_of "$rpt" VP | awk '{print $1}')" = "1" ] && [ "$(field_of "$rpt" ASP | awk '{print $1}')" = "0" ]; then passed "a vp that differs in one F row is VP 1, OTHER 0 ($(field_of "$rpt" VP | cut -c1-70)...)"
+    else broken_control "a vp-only difference was not reported as exactly that: $rpt"; fi
+    rpt="$(trace_report "$tr" "$work/asp.trace")"
+    if [ "$(field_of "$rpt" OTHER)" = "0" ] && [ "$(field_of "$rpt" ASP | awk '{print $1}')" = "1" ] && [ "$(field_of "$rpt" VP | awk '{print $1}')" = "0" ]; then passed "an asp that differs in one F row is ASP 1, OTHER 0"
+    else broken_control "an asp-only difference was not reported as exactly that: $rpt"; fi
+    if view_gate 1 0 0 && view_gate 0 3 0 && view_gate 0 0 1 && ! view_gate 1 0 1 && ! view_gate 0 3 1; then passed "a vp or asp difference passes (reported) and fails with --view-must-match; none passes either way"
+    else broken_control "view_gate does not report without --view-must-match and fail with it"; fi
+
+    echo "Control 4: a deleted row, a row of another shape and an empty trace are differences."
+    sed '9d' "$tr" > "$work/short.trace"
+    rpt="$(trace_report "$tr" "$work/short.trace")"
+    if [ "$(field_of "$rpt" OTHER)" != "0" ]; then passed "a trace with a row deleted differs ($(field_of "$rpt" OTHERFIRST))"; else broken_control "a trace with a deleted row read as equal"; fi
+    : > "$work/empty.trace"
+    rpt="$(trace_report "$tr" "$work/empty.trace")"
+    if [ "$(field_of "$rpt" OTHER)" != "0" ]; then passed "an empty trace differs from a full one"; else broken_control "an empty trace read as equal to a full one"; fi
+    awk 'BEGIN { seen = 0 } $1 == "T" && ++seen == 2 { print $0 " extra"; next } { print }' "$tr" > "$work/shape.trace"
+    rpt="$(trace_report "$tr" "$work/shape.trace")"
+    if printf '%s\n' "$rpt" | grep -q '^OTHERFIRST [0-9]* shape$'; then passed "a row with another number of columns differs, as a shape"; else broken_control "a row of another shape was not reported as one: $rpt"; fi
+
+    echo "Control 5: a run that really is another run (K1 at a frame step of 0.04) is a difference in the columns that depend on the step."
+    sed 's/step=default/step=0.04/; s/ record=1//; s/ pin=[^ ]*//' "$work/k1.txt" > "$work/k1-step.txt"
+    RUN_MODE=headless; PACKAGED_HOST="$work/pkg/$(basename "$HEADLESS_HOST")"; FAILED=0; run_set "$work/k1-step.txt" "$work/s3" >/dev/null; RUN_MODE=""
+    rpt="$(trace_report "$tr" "$work/s3/K1/trace")"
+    if [ "$(field_of "$rpt" OTHER)" != "0" ]; then passed "K1 at 0.04 against K1 at 1/60: $(field_of "$rpt" OTHER) rows differ, the first in $(field_of "$rpt" OTHERFIRST | awk '{print $2}')"; else broken_control "K1 at another frame step read as the same trace"; fi
+
+    echo "Control 6: the recordings: a changed checkpoint is a difference, a changed per-tick view line is not."
+    local rec="$work/s1/K1/recording.replay"
+    [ -f "$rec" ] || broken_control "the headless K1 wrote no recording"
+    awk '$1 == "checkpoint" && $2 == 60 { print "checkpoint 60 deadbeefdeadbeef"; next } { print }' "$rec" > "$work/cp.replay"
+    awk '$1 == "t" && $3 == "view" && !done { $4 = "deadbeef,00000000,00000000,00000000,0"; done = 1 } { print }' "$rec" > "$work/view.replay"
+    if [ "$(recording_report "$rec" "$work/cp.replay" | awk '$1 == "NONVIEW" { print $2 }')" = "1" ]; then passed "a rewritten checkpoint is a NONVIEW difference"; else broken_control "a rewritten checkpoint was not a difference of the recordings"; fi
+    rpt="$(recording_report "$rec" "$work/view.replay")"
+    if [ "$(printf '%s\n' "$rpt" | awk '$1 == "NONVIEW" { print $2 }')" = "0" ] && [ "$(printf '%s\n' "$rpt" | awk '$1 == "VIEW" { print $2 }')" = "1" ]; then passed "a changed view line is a VIEW difference and not a NONVIEW one"; else broken_control "a changed view line was not reported as exactly that: $rpt"; fi
+
+    echo "Control 7: the anchors: a line that RAN, a refusal with another sentence and a refusal that ticked each fail; a refusal with its sentence and no tick passes."
+    printf 'the replay holds no recorded tick: x\n' > "$work/a.err"; : > "$work/a.out"; : > "$work/a.trace"
+    printf 'T 1 1 0123456789abcdef 3c888889 1 2 3 4\n' > "$work/a-ticked.trace"
+    if anchor_verdict K19c 2 "$work/a.out" "$work/a.err" "$work/a.trace" >/dev/null; then passed "exit 2, its sentence and no tick row: a refusal"; else broken_control "a proper refusal was failed"; fi
+    if anchor_verdict K19c 0 "$work/a.out" "$work/a.err" "$work/a.trace" >/dev/null; then broken_control "an anchor that EXITED 0 (it ran) passed"; else passed "an anchor that exited 0 fails"; fi
+    if anchor_verdict K19a 2 "$work/a.out" "$work/a.err" "$work/a.trace" >/dev/null; then broken_control "a refusal with another line's sentence passed"; else passed "a refusal without its own sentence fails"; fi
+    if anchor_verdict K19c 2 "$work/a.out" "$work/a.err" "$work/a-ticked.trace" >/dev/null; then broken_control "a refusal whose trace holds a tick row passed"; else passed "a refusal that ticked fails"; fi
+    if anchor_verdict K19c 1 "$work/a.out" "$work/a.err" "$work/a.trace" >/dev/null; then broken_control "exit 1 was taken for a refusal (the status of a refusal is 2)"; else passed "exit 1 is not a refusal"; fi
+    if [ -n "$(headless_refusal K1)" ] || [ -n "$(headless_refusal K11a)" ] || [ -z "$(headless_refusal K17)" ] || [ -z "$(headless_refusal K20)" ]; then broken_control "the anchor table lists a line it should not or misses one"; else passed "K1 and K11a are not anchors; K17 and K20 are"; fi
+
+    echo "Control 8: the replay's own verdict lines are read, and a different verdict differs."
+    printf '[Replay] Replay reproduced 180 of 180 recorded tick(s) across 4 checkpoint(s).\n' > "$work/v1.txt"
+    printf 'Replay reproduced 180 of 180 recorded tick(s) across 4 checkpoint(s).\n' > "$work/v2.txt"
+    printf '[Replay] diverged at tick 60: expected 1, got 2.\n' > "$work/v3.txt"
+    if [ "$(verdict_lines "$work/v1.txt")" = "$(verdict_lines "$work/v2.txt")" ] && [ "$(verdict_lines "$work/v1.txt")" != "$(verdict_lines "$work/v3.txt")" ] && [ -n "$(verdict_lines "$work/v3.txt")" ]; then passed "a bracketed and a bare verdict line agree, a divergence differs"; else broken_control "verdict_lines does not tell a reproduction from a divergence"; fi
+
+    if [ "$broken" -ne 0 ]; then echo "selftest-modes: CONTROL BROKEN" >&2; exit 1; fi
+    echo "selftest-modes: every control held."
+}
+
 # ---- the command line --------------------------------------------------------------------------------------------------
 
 ORIGINAL_ARGS=("$@")
@@ -766,6 +1165,9 @@ COMMAND="${1:-}"
 while [ "$#" -gt 0 ]; do
     case "$1" in
         --host)   HOST="${2:?--host needs a path}"; shift 2 ;;
+        --headless-host) HEADLESS_HOST="${2:?--headless-host needs a path}"; shift 2 ;;
+        --view-must-match) VIEW_MUST_MATCH=1; shift ;;
+        --headless-only) HEADLESS_ONLY=1; shift ;;
         --base)   BASE="${2:?--base needs a directory}"; shift 2 ;;
         --out)    OUT="${2:?--out needs a directory}"; shift 2 ;;
         --only)   ONLY="${2:?--only needs K1,K2,...}"; shift 2 ;;
@@ -784,8 +1186,10 @@ case "$COMMAND" in
     record)   cmd_record ;;
     compare)  cmd_compare ;;
     selftest) cmd_selftest ;;
+    modes)    cmd_modes ;;
+    selftest-modes) cmd_selftest_modes ;;
     normalise) normalise "$OUT" ;;
     list)     corpus_lines "$CORPUS" | awk '{ printf "%-5s %s\n", $1, substr($0, length($1) + 2) }' ;;
     -h|--help|help|"") usage ;;
-    *) echo "unknown command: $COMMAND (record, compare, selftest, list)" >&2; usage >&2; exit 2 ;;
+    *) echo "unknown command: $COMMAND (record, compare, selftest, modes, selftest-modes, list)" >&2; usage >&2; exit 2 ;;
 esac

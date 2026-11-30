@@ -251,7 +251,7 @@ endif()
 # NOT a suite: THE HEADLESS TRACE HOST (HU17, C6), the second half of the corpus's pair. The same observer (tests/trace/TraceLayer.hpp) and the same extras
 # (tests/trace/Extras.hpp), included UNEDITED from the frozen files, pushed on a SimulationHost through RunHeadless, writing the same text to the file named by
 # SUPERSONIC_TRACE: a corpus line run through sim_trace_host (the real SupersonicApp) and through this one differs only in what a window changes. It needs no window and
-# no device, links no Vulkan loader, and is run by hand in this stage (the windowed-versus-headless comparison is C7's).
+# no device, links no Vulkan loader, and is run by `tools/check.sh corpus` (the windowed-versus-headless comparison, `tools/verify-sim-corpus.sh modes`) and by `tools/check.sh headless` (K9 to K12's pins).
 add_executable(sim_trace_headless sim_trace_headless.cpp)
 target_link_libraries(sim_trace_headless PRIVATE SupersonicCore)
 if (MSVC)

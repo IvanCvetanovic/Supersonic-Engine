@@ -17,7 +17,9 @@
 #                                 every shader recompiles to its committed SPIR-V; --any-compiler lets a glslc that is not
 #                                 the pin do it as a look
 #   tools/check.sh build          Release build, then every suite
-#   tools/check.sh options        configure with tests and plugin OFF, build the core
+#   tools/check.sh options        configure with tests and plugin OFF, build the core, and run SupersonicHeadless there (MainScene's pin, both controls); then a game's
+#                                 view of the engine (tests/subproject: add_subdirectory with no SUPERSONIC_* option must make no editor, plugin, suite or headless
+#                                 program, one suite is built and run by supersonic_add_test, and asking for the headless program gets it; its own control must fail)
 #   tools/check.sh asan           ASan + UBSan + LSan build, every suite
 #   tools/check.sh tsan           ThreadSanitizer build, the suites that use threads
 #   tools/check.sh tidy           clang-tidy over the engine's own sources
@@ -31,7 +33,13 @@
 #                                 sim_trace_headless with both corrupted-checkpoint controls, two processes beside one plugin writing nothing there, the exit-code
 #                                 table read off real processes (the mains included), and the link check (no Vulkan loader, ALSA or window in the headless
 #                                 programs, four sub-checks, each with a control that must fail on SupersonicEngine). Needs NO display
-#   tools/check.sh frames         render a scene twice: the same picture, and a later frame differs; a start that cannot succeed exits 1 with its error, and so does
+#   tools/check.sh corpus         tests/trace/corpus.txt (HU17, K1 to K22) run by the windowed trace host and by the headless one on ONE tree: every trace column
+#                                 equal except vp and asp (compared and reported apart), the windowed-only anchors refused by the headless host as designed, and
+#                                 every recording replayed across the two modes in both directions with a corrupted checkpoint that must fail at its tick. The
+#                                 windowed half needs a display (NOT CHECKED without one, a FAILURE under SUPERSONIC_REQUIRE_DISPLAY=1); the headless half does not
+#   tools/check.sh frames         render a scene twice: the same picture, and a later frame differs; the two startup paths no corpus line runs (a scene named only by
+#                                 game.manifest, a scene that does not load: tools/verify-startup-paths.sh, held to what the unmodified app printed, with controls); a
+#                                 start that cannot succeed exits 1 with its error, and so does
 #                                 `--headless` handed straight to a SupersonicApp (refused with its sentence, no hang: verify-failed-start.sh --forward-host)
 #   tools/check.sh device         the suites that need a Vulkan device (ctest -L device), and again with the capture labels asked for
 #   tools/check.sh validation     the same suites and a rendered scene with the validation layers ON and
@@ -110,6 +118,18 @@
 # tools/verify-headless-exit-table.sh (the status and the stderr line of every row of the exit-code table, SupersonicEngine --headless's included, read off real
 # processes, with a selftest that wrong wrappers fail it); (4) tools/verify-headless-link.sh (Linux only, NOT CHECKED elsewhere: the link check). Not in the
 # default set; it is in `all`. The ImGui core is linked into SupersonicHeadless and is reported, not forbidden (tools/verify-headless-link.sh says why).
+#
+# corpus (HU17, C7) is the comparison of the engine's two ways of running a world. tests/trace/corpus.txt is run by tests/sim_trace_host.cpp (the real SupersonicApp
+# as a packaged game, under xvfb) and by tests/sim_trace_headless.cpp (the same observer on a SimulationHost), both from the Release tree of `replay` and `headless`,
+# by tools/verify-sim-corpus.sh `modes`: every line's trace must be equal column for column except `vp` and `asp` (compared and reported apart), every
+# recording's checkpoint lines equal, the exit statuses and the replay's own verdict lines equal, K17, K19a to c and K20 refused by the headless host as designed
+# (exit 2, with the sentence, no tick run), and each recording replayed by the OTHER mode at the same --frames, both directions, with its last checkpoint corrupted
+# and required to fail at that tick. `selftest-modes` (no display) runs first: each of the 18 columns of a T and an F row is shown to fail the comparison by name when it
+# alone differs. Linux holds vp and asp equal too (the window is the size asked for: measured equal on every F row of every line), and a difference there is a failure
+# (SUPERSONIC_CORPUS_VIEW=report reports it without failing; elsewhere a real display's scaling can make the framebuffer larger than the window and that is the default). Set
+# SUPERSONIC_CORPUS_BASE=<a set kept by `tools/verify-sim-corpus.sh record`> to compare with the OLD binary's traces too, which HU17's own commits do and which is not a
+# permanent gate (the first card that changes the tick on purpose makes it stale; that card deletes the base, not this gate). The headless half runs without a display,
+# the windowed half is NOT CHECKED without one: no DISPLAY and no xvfb-run says so (exit 0), and SUPERSONIC_REQUIRE_DISPLAY=1 makes it a failure like every other step.
 #
 # Build trees go under $CHECK_BUILD_ROOT (default build-check/, already ignored).
 # JOBS bounds parallelism; the default is the core count, which CI deliberately
@@ -522,13 +542,45 @@ check_build() {
 }
 
 check_options() {
-    step "options: tests and plugin OFF"
+    step "options: tests and plugin OFF, and a game's view of the engine (the subproject leg)"
     # The configuration the documentation advertises and nothing else builds: a
     # game builds the engine this way, so a target that quietly depended on the
     # suites or the plugin being built fails here first.
     configure_and_build "$BUILD_ROOT/options-off" "" \
         -DCMAKE_BUILD_TYPE=Release \
         -DSUPERSONIC_BUILD_TESTS=OFF -DSUPERSONIC_BUILD_SCRIPT_PLUGIN=OFF
+
+    # SupersonicHeadless (HU17, C6) is part of that build and must not depend on what is OFF: it is there, and it reproduces MainScene's pin with no suite and no plugin
+    # beside it (MainScene runs only the engine's built-in scripts), through the script's three steps and both corrupted-checkpoint controls.
+    if [ ! -x "$BUILD_ROOT/options-off/SupersonicHeadless" ]; then
+        fail_msg tools/check.sh "options built no SupersonicHeadless with SUPERSONIC_BUILD_TESTS=OFF and SUPERSONIC_BUILD_SCRIPT_PLUGIN=OFF: the headless program depends on one of them"
+        return 1
+    fi
+    bash tools/verify-replay.sh --headless --exe "$BUILD_ROOT/options-off/SupersonicHeadless" --expect-checkpoints "$PIN_MAINSCENE"
+
+    # THE SUBPROJECT LEG (tests/subproject/CMakeLists.txt): a game's CMakeLists in a few lines, add_subdirectory of the engine with no SUPERSONIC_* option. It fails the
+    # configure if the engine made an editor, a plugin, an engine suite or SupersonicHeadless for a game that did not ask, which is what README.md and UPGRADING.md say;
+    # the first tree is built (the engine as a library and one suite by supersonic_add_test) and run, the second ASKS for the headless program and must get it, and the
+    # third asks and tells the probe it expects none: the probe must FAIL, with its own words, or it proves nothing.
+    local sp="$BUILD_ROOT/subproject" log
+    cmake -S tests/subproject -B "$sp" ${GENERATOR_ARGS[@]+"${GENERATOR_ARGS[@]}"} -DCMAKE_BUILD_TYPE=Release -DSUPERSONIC_WERROR=ON
+    cmake --build "$sp" --parallel "$JOBS" --target subproject_probe
+    ctest --test-dir "$sp" --output-on-failure
+    cmake -S tests/subproject -B "$sp-asked" ${GENERATOR_ARGS[@]+"${GENERATOR_ARGS[@]}"} -DCMAKE_BUILD_TYPE=Release \
+        -DSUPERSONIC_BUILD_HEADLESS=ON -DSUPERSONIC_SUBPROJECT_EXPECT_HEADLESS=ON > /dev/null
+    echo "subproject: a game that asks (-DSUPERSONIC_BUILD_HEADLESS=ON) gets SupersonicHeadless; one that does not, does not."
+    rm -rf "$sp-wrong"
+    if log="$(cmake -S tests/subproject -B "$sp-wrong" ${GENERATOR_ARGS[@]+"${GENERATOR_ARGS[@]}"} -DCMAKE_BUILD_TYPE=Release -DSUPERSONIC_BUILD_HEADLESS=ON 2>&1)"; then
+        fail_msg tests/subproject/CMakeLists.txt "CONTROL BROKEN: a game that asked for SupersonicHeadless and was probed as one that did not still configured: the probe cannot fail"
+        return 1
+    fi
+    if ! grep -q 'SUBPROJECT PROBE' <<< "$log"; then
+        fail_msg tests/subproject/CMakeLists.txt "CONTROL BROKEN: the control configure failed, but not with the probe's own words:"
+        printf '%s\n' "$log" | tail -n 8 >&2
+        return 1
+    fi
+    echo "subproject: the control held (asked for, and probed as not asked for: the configure fails with \"$(grep -m1 -o 'SUBPROJECT PROBE: [^"]*' <<< "$log" | cut -c1-120)\")."
+    rm -rf "$sp-wrong"
 }
 
 check_asan() {
@@ -644,6 +696,16 @@ check_frames() {
     # And a start that cannot succeed must exit with its error, not hang: it needs the same display.
     # With the forwarding leg (HU17, C6): --headless handed straight to a SupersonicApp through replay_stall_host is refused with its sentence, exit 1, no hang.
     bash tools/verify-failed-start.sh --exe "$BUILD_ROOT/release/SupersonicEngine" --forward-host "$BUILD_ROOT/release/tests/replay_stall_host"
+    # And the two startup paths no corpus line or script runs (HU17, C5's X109 and X111): a game whose scene is named only by game.manifest, and a scene that does not
+    # load (logged, "Falling back to the built-in scene.", Play entered, exit 0), each held to the lines and the status the unmodified app printed, with controls that must fail.
+    local code=0
+    bash tools/verify-startup-paths.sh --exe "$BUILD_ROOT/release/SupersonicEngine" --headless-exe "$BUILD_ROOT/release/SupersonicHeadless" || code=$?
+    case "$code" in
+        0)  ;;
+        77) echo "frames: the startup paths are NOT CHECKED (above). This is not a pass."
+            if [ "${SUPERSONIC_REQUIRE_DISPLAY:-}" = "1" ]; then echo "SUPERSONIC_REQUIRE_DISPLAY=1: a step that could not run is a failure, not a skip." >&2; return 1; fi ;;
+        *)  return "$code" ;;
+    esac
 }
 
 check_device() {
@@ -1185,6 +1247,40 @@ check_headless() {
     esac
 }
 
+# corpus (HU17, C7): the windowed run against the headless one, line for line, and across the two. See the header.
+check_corpus() {
+    step "corpus: the windowed trace host against the headless one on one tree, and each recording replayed across the two modes"
+    configure_and_build "$BUILD_ROOT/release" "SupersonicEngine" \
+        -DCMAKE_BUILD_TYPE=Release -DCMAKE_EXPORT_COMPILE_COMMANDS=ON -DSUPERSONIC_WERROR=ON
+    cmake --build "$BUILD_ROOT/release" --parallel "$JOBS" --target sim_trace_host sim_trace_headless GameScripts
+
+    local tree="$BUILD_ROOT/release" args=()
+    # The controls of the comparison first: they need no display, and a comparison that cannot tell two traces apart would read every line below as identical.
+    bash tools/verify-sim-corpus.sh selftest-modes --host "$tree/tests/sim_trace_host" --headless-host "$tree/tests/sim_trace_headless"
+    args=(modes --host "$tree/tests/sim_trace_host" --headless-host "$tree/tests/sim_trace_headless")
+    # vp and asp: held equal on Linux, where the window is the size it was asked for; reported only elsewhere (a desktop's display scaling).
+    local view="${SUPERSONIC_CORPUS_VIEW:-}"
+    if [ -z "$view" ]; then if [ "$(uname -s)" = "Linux" ]; then view=equal; else view=report; fi; fi
+    case "$view" in
+        equal)  args+=(--view-must-match) ;;
+        report) ;;
+        *)      echo "SUPERSONIC_CORPUS_VIEW is '$view': equal or report" >&2; return 2 ;;
+    esac
+    if [ -n "${SUPERSONIC_CORPUS_BASE:-}" ]; then args+=(--base "$SUPERSONIC_CORPUS_BASE"); fi
+
+    local code=0
+    bash tools/verify-sim-corpus.sh "${args[@]}" || code=$?
+    case "$code" in
+        0)  ;;
+        77) echo "corpus: NOT CHECKED, wholly or in part (above): the windowed half and the comparison did not run. This is not a pass."
+            if [ "${SUPERSONIC_REQUIRE_DISPLAY:-}" = "1" ]; then
+                echo "SUPERSONIC_REQUIRE_DISPLAY=1: a step that could not run is a failure, not a skip." >&2
+                return 1
+            fi ;;
+        *)  return "$code" ;;
+    esac
+}
+
 # ---------------------------------------------------------------------------
 
 usage() {
@@ -1204,14 +1300,15 @@ run() {
         tidy)    check_tidy ;;
         replay)  check_replay ;;
         headless) check_headless ;;
+        corpus)  check_corpus ;;
         frames)  check_frames ;;
         device)  check_device ;;
         validation) check_validation ;;
         fixtures)   check_fixtures ;;
         speed)      check_speed ;;
-        all)     local s; for s in docs shaders build options asan tsan tidy replay headless frames device validation fixtures speed; do run "$s"; done ;;
+        all)     local s; for s in docs shaders build options asan tsan tidy replay headless corpus frames device validation fixtures speed; do run "$s"; done ;;
         -h|--help|help) usage ;;
-        *)       echo "unknown step: $name (try: docs shaders build options asan tsan tidy replay headless frames device validation fixtures speed all)" >&2; return 2 ;;
+        *)       echo "unknown step: $name (try: docs shaders build options asan tsan tidy replay headless corpus frames device validation fixtures speed all)" >&2; return 2 ;;
     esac
 }
 

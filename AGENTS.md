@@ -117,7 +117,11 @@ top-level project. The contract and a minimal `CMakeLists.txt` are in
 true when changing the engine's CMake: nothing a game needs may live only in a
 directory-scoped setting (a subproject's parent inherits none of them - carry
 it on `SupersonicCore`'s interface instead), and nothing may be added that a
-subproject build would define twice.
+subproject build would define twice. `tools/check.sh options` holds the claim: `tests/subproject/CMakeLists.txt`
+is a game's `CMakeLists.txt` in a few lines (`add_subdirectory` of the engine with no `SUPERSONIC_*` option) that fails the
+configure if the engine made an editor, a plugin, an engine suite or `SupersonicHeadless` for a game that did not ask, builds
+one suite through `supersonic_add_test` (`tests/subproject/suite/subproject_probe.cpp`) and runs it; a second configure asks for the
+headless program and must get it, and a third asks and tells the probe it expects none, which must FAIL with the probe's own words.
 
 ### Test
 
@@ -508,7 +512,9 @@ CLAIMED, taken once on the first recorded tick, not the root a game derived from
 tools/check.sh                # docs, shaders, build + every suite
 tools/check.sh asan           # ASan + UBSan + LSan over every suite
 tools/check.sh --help         # all of them: tsan, tidy, options, all
-tools/check.sh frames         # a scene rendered twice: the same picture, and a later frame differs; and a start that cannot succeed exits with its error (tools/verify-failed-start.sh), and `--headless` handed straight to a `SupersonicApp` is refused with its sentence, exit 1, no hang (its `--forward-host` leg)
+tools/check.sh frames         # a scene rendered twice: the same picture, and a later frame differs; and a start that cannot succeed exits with its error (tools/verify-failed-start.sh), and the two startup paths no corpus line runs held to what the unmodified app printed (`tools/verify-startup-paths.sh`, below), and `--headless` handed straight to a `SupersonicApp` is refused with its sentence, exit 1, no hang (its `--forward-host` leg)
+tools/check.sh corpus         # the 29 corpus lines run by the windowed trace host AND the headless one on one tree, every trace column but vp and asp equal, and every recording replayed across the two modes (the windowed half needs a display)
+tools/check.sh options        # tests and plugin OFF, SupersonicHeadless there (MainScene's pin), and a game's view of the engine: tests/subproject
 tools/check.sh headless       # the window-less run held by real processes, NO display needed: the four pins and K9 to K12 through SupersonicHeadless, two processes beside one plugin, the exit-code table, the link check (about fifteen seconds with the tree built)
 tools/check.sh device         # the suites that need a Vulkan device (ctest -L device), and again with the capture labels asked for
 tools/check.sh validation     # the same, and a rendered scene, with the validation layers PROVEN on
@@ -566,6 +572,38 @@ It needs no display, no Vulkan device and no window, which is the point of it: i
 
 What it does not hold: a picture, the windowed engine's own loop (that is `replay`, and `corpus`), MSVC or any other compiler's link (the link check reads ELF), or the plugin folder being read-only (`test_hotreload`
 holds that where the suite runs as a user who cannot write there).
+
+#### `corpus`: the windowed run against the headless one, line for line (HU17, C7)
+
+```bash
+tools/check.sh corpus                                      # the controls (no display), then every line both ways, then each recording across the two modes
+SUPERSONIC_CORPUS_BASE=/path/to/corpus-base tools/check.sh corpus   # and the windowed set, and the headless one, against the OLD binary's traces
+SUPERSONIC_CORPUS_VIEW=report tools/check.sh corpus        # vp and asp differences are reported, not failed (a desktop's display scaling)
+tools/verify-sim-corpus.sh modes --host build-check/release/tests/sim_trace_host --headless-host build-check/release/tests/sim_trace_headless [--only K1,K9] [--base DIR] [--view-must-match] [--headless-only]
+tools/verify-sim-corpus.sh selftest-modes --host build-check/release/tests/sim_trace_host --headless-host build-check/release/tests/sim_trace_headless   # the comparison's own controls
+```
+
+`tests/trace/corpus.txt` is run by `tests/sim_trace_host.cpp` (the real `SupersonicApp` as a packaged game, under Xvfb) and by `tests/sim_trace_headless.cpp` (the same observer, included unedited from
+the frozen trace headers, on a `SimulationHost` pushed through `RunHeadless`, with `--headless` added and `--hidden` dropped so that one corpus line serves both), both built in the Release tree of `replay`
+and `headless`, and what is required is: every trace row equal column for column except the two a window and a virtual view publish from different places, `vp` (the viewport rectangle) and `asp` (the camera's
+aspect), which are compared and REPORTED APART; every recording's `checkpoint` lines equal and every other line of it too but the per-tick `t <n> view` ones; the exit statuses equal; the replay session's own
+verdict lines (`Replay reproduced N of M ...`, `diverged at tick T`) equal. **K17, K19a to c and K20 are windowed-only anchors**: the headless host refuses `--debug-draw` (nothing is drawn), a replay file that is
+missing, garbage or holds no tick, and a record path it cannot write, with exit 2 and its sentence (`[Host] --headless and --debug-draw cannot both be given ...`, `[Headless] the replay file did not load`,
+`the replay holds no recorded tick`, `the recording cannot be written`) and no tick run, where the windowed app logs and goes on with exit 0; the refusal is what is asserted, and `selftest-modes` shows each of
+its three conditions can fail. Then **across the modes**: each of the twelve lines that record (K1, K4, K6, K7, K9, K10, K11a to d, K12 and K21: the four pinned scenes, the parented and interpolated worlds,
+the hull) is replayed by the OTHER mode at the same `--frames`, both directions (a windowed recording by the headless host, a headless one by the windowed app: `Replay reproduced N of N`), and the same file with
+its last checkpoint rewritten must fail at that tick in each direction.
+
+**Measured on this box** (GCC 13.3, lavapipe under Xvfb, `--window 320x180`, packaged): 24 lines compared and 5 anchors refused; **every column equal on every line, `vp` and `asp` included** (the windowed window
+publishes 320x180, which is what `--window` gives the host); the recordings of the two modes are byte-identical, per-tick view lines included (the editor's panel rectangle, where the two differed in C6's by-hand
+runs, is not in a packaged game); all twelve recordings reproduced across the modes both ways with both corrupted controls caught; the headless set is also identical to the OLD binary's traces on trace,
+recording and exit, and the windowed one on every file of all 29 lines. A column that differs other than `vp` and `asp` is a FINDING with its first differing line, never a value to adjust, and neither host nor any
+frozen file is edited to make it go away. `vp` and `asp` are held equal on Linux (`--view-must-match`; the window is the size it was asked for) and reported only elsewhere, because a real desktop's display scaling
+can make the framebuffer larger than `--window`: `SUPERSONIC_CORPUS_VIEW=report` or `equal` overrides either way.
+
+The headless half needs no display and runs first (twice, byte-identical, and every line's pin); the windowed half is NOT CHECKED without a display or `xvfb-run` (the tool exits 77 after the headless half, and
+`tools/check.sh` prints it and, under `SUPERSONIC_REQUIRE_DISPLAY=1`, fails like every other step). `SUPERSONIC_CORPUS_BASE` is for HU17's own commits: the old binary's traces go stale the first time a card changes
+the tick on purpose, and that card deletes the base directory, not this gate.
 
 #### `speed`: counted exactly, timed per machine, never failed on time
 
@@ -700,6 +738,25 @@ python3 tools/fixtures.py selftest --exe build-check/validation/SupersonicEngine
 `tests/test_fixturescenes.cpp` is the CPU half and runs in every `ctest`: it holds each fixture to what its `covers`
 tags claim. The step is in `all` and not in the default set: it launches the engine about eighty times, and measured on lavapipe (layers on, two jobs, the trees built) the selftest and the check together take about four and a half minutes on a shared box (MainScene's 1280x720, 120-frame picture is about 31 seconds a run and is rendered four times).
 
+#### `frames`' startup paths: a scene named only by `game.manifest`, and a scene that does not load (HU17, C7)
+
+```bash
+tools/verify-startup-paths.sh --exe build-check/release/SupersonicEngine --headless-exe build-check/release/SupersonicHeadless    # `tools/check.sh frames` runs it beside verify-failed-start.sh
+```
+
+C5 moved the constructor's startup into `LoadStartupWorld`, and its mutants showed two paths that nothing ran, because every launch of every script, the corpus and the fixtures passes `--scene` and a scene
+that exists: (X109) a packaged game whose `game.manifest` names `"StartupScene"` and which is run with no `--scene` (an edit that handed the load `--scene`'s path left it in an empty world), and (X111) a scene
+that does not load, which the app logs and goes on from (`No scene file at ...`, `Falling back to the built-in scene.`, `Entering play mode`, exit **0**; an edit that made the constructor act on the load's
+answer made it a thrown exception and exit 1). The corpus file and its base are frozen, so they are held here by the lines and the exit status the OLD binary printed
+(`/home/user/hu17-base/old-tree/SupersonicEngine`, md5 `7302532049baeddec8824eb9082c4177`, measured before this tool was written and passed by it unchanged: P1 to P3), through the new engine: **P1** the
+manifest names MainScene, no `--scene`: exit 0, `[GameRuntime] Running as a packaged game: t (assets/scenes/MainScene.scene).`, `[SupersonicApp] Loaded 18 entities from assets/scenes/MainScene.scene.`,
+`[PlayMode] Entering play mode (scene snapshotted).`, no fallback line; **P2** `--scene tests/smoke/there_is_no_such_scene.scene`: exit 0, `[SupersonicApp] No scene file at tests/smoke/there_is_no_such_scene.scene.`,
+`[SupersonicApp] Falling back to the built-in scene.`, Play entered, no `Loaded N entities from` line; **P3** the manifest names the missing scene itself: the same with its name in the lines. With
+`--headless-exe` (**P4**, **P5**): `SupersonicHeadless` starts the manifest's scene too, and REFUSES the missing one with exit 2 and `[Headless] the scene did not load` and no result line (the log above still holds
+the shared startup's own fallback lines, which are not asserted absent: `LoadStartupWorld` says what it did before the host reads its answer). **Controls that must fail**: a manifest that names another scene
+fails P1's check, a scene that exists given to P2's check fails it (no fallback logged), a stand-in that prints the right lines and exits 1 fails on the status, one that prints nothing and exits 0 fails on the lines.
+It needs a window for P1 to P3 (Xvfb is used when there is no display) and says NOT CHECKED, exit 77, without one.
+
 ### Checking the determinism claim before a push
 
 ```bash
@@ -746,7 +803,9 @@ too. The bash script's `--expect-checkpoints tick:hash,tick:hash,...` compares w
 pinned from an earlier, trusted build and fails, printing both lists, when they differ; `tools/check.sh replay`
 passes it `MainScene`'s four checkpoints and `TimeStutter`'s three (below), and builds the sample plugin
 the second needs. A value that moves on purpose is re-pinned in the commit that carries its `UPGRADING.md` entry,
-with the old and the new; never to get green. (`tools/verify-replay.ps1` takes the same pin as `-ExpectCheckpoints`.)
+with the old and the new; never to get green. (`tools/verify-replay.ps1` takes the same pin as `-ExpectCheckpoints`, and `-Headless` (HU17, C7: `pwsh tools/verify-replay.ps1 -Headless -Config Release
+-ExpectCheckpoints ...`, with `-ExePath` for a program elsewhere) runs the same three steps and both controls through `SupersonicHeadless`, mapping a refused unregistered script to NOT CHECKED; **written and
+NOT RUN** (no `pwsh` on the cloud box), the bash form above is the one that has run.)
 
 A replay a pause has stopped is not a pass. A tick cannot pause the game (the dial refuses it), but a
 layer's `OnUpdate` can, from simulation state, and a hidden replay has no live device to resume it. A
@@ -857,6 +916,8 @@ tools/verify-sim-corpus.sh record   --host build/tests/sim_trace_host --out <dir
 tools/verify-sim-corpus.sh compare  --base <dir> --host build/tests/sim_trace_host      # this build twice, then against <dir>, line for line
 tools/verify-sim-corpus.sh compare  --base <dir> --host <host> --files trace,recording.replay,exit   # the form for ANOTHER machine
 tools/verify-sim-corpus.sh selftest --host build/tests/sim_trace_host                   # the tool's own controls (CONTROL BROKEN when one cannot fail)
+tools/verify-sim-corpus.sh modes --host build/tests/sim_trace_host --headless-host build/tests/sim_trace_headless   # HU17, C7: the same corpus through the headless host, and across the modes (above: `corpus`)
+tools/verify-sim-corpus.sh selftest-modes --host build/tests/sim_trace_host --headless-host build/tests/sim_trace_headless
 tools/verify-sim-corpus.sh list
 ```
 

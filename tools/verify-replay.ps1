@@ -26,6 +26,16 @@
 #
 #   pwsh tools/verify-replay.ps1
 #   pwsh tools/verify-replay.ps1 -Config Release -Scene assets/scenes/MainScene.scene
+#
+# -Headless (HU17, C7; WRITTEN, NOT RUN: the cloud box that wrote it has no pwsh, and S7 recorded the same for the mid-run control). The same three steps and both
+# corrupted-checkpoint controls through a program with NO window, device or audio: it runs `<exe> --headless ...`, where <exe> is SupersonicHeadless (found beside the
+# engine under build/<Config>/ or build/, or named with -ExePath; SupersonicEngine routes the flag the same way but still needs the Vulkan loader to start). A headless run
+# REFUSES a scene that names a script nobody registered (exit 2, "No script named '" in the line), which this maps to NOT CHECKED as the windowed run's warning is.
+# Kept in step with tools/verify-replay.sh --headless, which is the form that has run:
+#   pwsh tools/verify-replay.ps1 -Headless -Config Release -ExpectCheckpoints "0:4b4f6070b2b09b25,60:d6a63d7ced40b341,120:a2a03d74d31e2069,180:146038be260a03e0"
+#   pwsh tools/verify-replay.ps1 -Headless -Config Release -Scene assets/scenes/TimeStutter.scene -ExpectCheckpoints "0:6b1ecbde79b924fa,60:2b227727a80e7ed2,105:ca98dbe68e95102f"
+# Expect, for each: "checkpoints are the pinned ones", "Replay reproduced N of N recorded tick(s)" (N = 180, 105, 180 and 180 for MainScene, TimeStutter, RandomWalk and
+# SignalDemo), the last-checkpoint control "diverged at tick" 180, 105, 180 and 180, and the mid-run control at tick 60 (where the recording has a checkpoint there).
 
 [CmdletBinding()]
 param(
@@ -34,7 +44,12 @@ param(
     [int]   $Frames = 180,
     # "tick:hash,tick:hash,..." pinned from an earlier, trusted build: the recorded checkpoints must be exactly these.
     # A replay that reproduces its own recording says the run is self-consistent and nothing more; see verify-replay.sh.
-    [string]$ExpectCheckpoints = ""
+    [string]$ExpectCheckpoints = "",
+    # HU17, C7 (written, not run): run the program with `--headless`: no window, device or audio. See the header.
+    [switch]$Headless,
+    # A program to run instead of the one found under build/ (for -Headless, a SupersonicHeadless.exe or a SupersonicEngine.exe elsewhere).
+    # (Not named -Exe: PowerShell variable names are case-insensitive, and the script's own $exe, the program it runs, would be this parameter.)
+    [string]$ExePath = ""
 )
 
 $ErrorActionPreference = "Stop"
@@ -49,12 +64,17 @@ Set-Location $root
 # ones (Ninja, Makefiles) put it straight in build/ - with the .exe still on it
 # under Windows, which the bare name alone never matched, so a Ninja build on
 # Windows was reported as no build at all.
-$exe = @("build/$Config/SupersonicEngine.exe", "build/SupersonicEngine.exe", "build/SupersonicEngine") |
+$program = if ($Headless) { "SupersonicHeadless" } else { "SupersonicEngine" }
+$exe = @("build/$Config/$program.exe", "build/$program.exe", "build/$program") |
     ForEach-Object { Join-Path $root $_ } |
     Where-Object { Test-Path $_ -PathType Leaf } |
     Select-Object -First 1
+if ($ExePath -ne "") {
+    if (-not (Test-Path $ExePath -PathType Leaf)) { Write-Error "-ExePath $ExePath is not a file." }
+    $exe = (Resolve-Path $ExePath).Path
+}
 if (-not $exe) {
-    Write-Error "No engine binary. Build first: cmake --build build --config $Config"
+    Write-Error "No $program binary. Build first: cmake --build build --config $Config$(if ($Headless) { ' --target SupersonicHeadless GameScripts' })"
 }
 
 $work     = Join-Path ([System.IO.Path]::GetTempPath()) "supersonic-verify-replay"
@@ -80,6 +100,8 @@ function Invoke-Engine([string[]]$EngineArgs) {
     # what every caller here already tests.
     $previous = $ErrorActionPreference
     $ErrorActionPreference = "Continue"
+    # -Headless: `<exe> --headless ...`, with no `--hidden` (there is no window to hide; this script never passed it).
+    if ($Headless) { $EngineArgs = @("--headless") + $EngineArgs }
     try {
         $out = & $exe @EngineArgs 2>&1 | Out-String
         $code = $LASTEXITCODE
@@ -91,6 +113,12 @@ function Invoke-Engine([string[]]$EngineArgs) {
 
 Write-Host "1/3  Recording $Frames frames of $Scene ..." -ForegroundColor Cyan
 $rec = Invoke-Engine @("--frames", $Frames, "--fixed-step", "--scene", $Scene, "--record", $recorded)
+# A HEADLESS run refuses a scene that names a script nobody registered (exit 2, "No script named '" in its line): that is the NOT CHECKED below, and must not read as
+# "Recording failed" when the cause is a plugin that is not beside the program. Kept in step with verify-replay.sh --headless.
+if ($Headless -and $rec.Code -eq 2 -and ($rec.Output -match "No script named '")) {
+    @($rec.Output -split "`n" | Where-Object { $_ -match "No script named '" } | Sort-Object -Unique) | Select-Object -First 5 | ForEach-Object { Write-Host $_.Trim() }
+    Write-Error "NOT CHECKED: $Scene names a script that is not registered, so that behaviour was not run. Build the plugin beside the program (cmake --build build --config $Config --target GameScripts) and use -ExePath on a binary that has GameScripts next to it."
+}
 if ($rec.Code -ne 0 -or -not (Test-Path $recorded)) {
     Write-Host $rec.Output
     Write-Error "Recording failed (exit $($rec.Code))."

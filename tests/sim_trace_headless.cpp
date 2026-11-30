@@ -3,8 +3,8 @@
 // tests/sim_trace_host.cpp (FROZEN) runs the real SupersonicApp with the observer (tests/trace/TraceLayer.hpp) and the corpus's extras (tests/trace/Extras.hpp) and
 // writes one text line per tick and per frame. THIS is the same observer and the same extras, included from those two files UNEDITED, pushed on a SimulationHost
 // through RunHeadless, so that a corpus line can be run both ways and what a window changes can be read off the difference: the traces of the two should be equal in every column
-// but `vp` and `asp` (the viewport rectangle and the camera's aspect, which a window publishes from its panels and the host from `--window`). The comparison itself, run over K1 to
-// K21 on one tree, is C7's (`tools/check.sh corpus`); here the host exists and is run by hand.
+// but `vp` and `asp` (the viewport rectangle and the camera's aspect, which a window publishes from its panels and the host from `--window`). The comparison itself, run over every line of the
+// corpus on one tree and across the two modes, is `tools/check.sh corpus` (`tools/verify-sim-corpus.sh modes`); the host is also run by hand.
 //
 //   sim_trace_headless [the engine's arguments, as for sim_trace_host: --hidden --window 320x180 --frames N --fixed-step [s] --scene S --record F | --replay F ...]
 //   SUPERSONIC_TRACE=<file>          where the trace goes (unset: no file; the layer still runs, so the run is the same run)
