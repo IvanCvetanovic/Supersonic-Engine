@@ -12,7 +12,7 @@
 #
 # <build tree> holds SupersonicHeadless and tests/headless_probe_host (RunHeadless with one layer that quits, pauses or throws); with --engine,
 # SupersonicEngine too (it needs the Vulkan loader to START, and no display: its headless branch comes before any window). It cds to the repository
-# root (the scenes resolve against it), prints one PASS or FAIL line per row (30 with --engine) and exits non-zero if any row failed.
+# root (the scenes resolve against it), prints one PASS or FAIL line per row (31 with --engine, 23 without) and exits non-zero if any row failed.
 #
 # --selftest is the table's own control, because a table that passes a program that does nothing, or one whose status or words moved, is a gate that
 # cannot fail: it builds a scratch tree whose SupersonicHeadless and headless_probe_host are WRAPPERS of the real ones, one that turns every exit status

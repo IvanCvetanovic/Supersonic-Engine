@@ -36,7 +36,7 @@
 //      worlds in it.
 //   4. SOURCE-TEXT cases that pin the expressions Run hands the phases and the order of its phase calls, as the text spells them
 //      at the commit under test (the old text until a stage moves a statement, then the text it moved them to: the tick's own
-//      twenty-six steps are read in SimulationDriver.cpp since C3). They check
+//      twenty steps, as twenty-six markers with the frame's own, are read in SimulationDriver.cpp since C3). They check
 //      spelling and order, not meaning, and are edited by every commit that moves a statement (precedent:
 //      tests/test_debugdraw.cpp's feeds-the-held-list case). They are the named catchers of the mutants no corpus line reaches.
 //   5. From C2 on, the driver-side cases of the pieces the app now calls: ComputeFrameDelta (core/FrameTiming.hpp), the frame's
@@ -5279,7 +5279,7 @@ const std::vector<Phase>& driverPhases() {
 // The four profile scopes the tick opens, each with the statement it brackets, in the order the tick opens them: `tools/speed.py` and the
 // `[Profiler]` block attribute a frame's time by these zones, a dropped or re-zoned scope moves a cost into another row with every value
 // the corpus and the hash read unchanged, and a time is no pass or fail (so no case can read one). Their spelling is the pin. They are
-// not in driverPhases(): that list is the tick's twenty-six steps, which the card counts.
+// not in driverPhases(): that list is the tick's twenty steps and the frame's markers around them (26 in all), which the card counts.
 const std::vector<Phase>& driverScopes() {
     static const std::vector<Phase> phases = {
         {"SUPERSONIC_PROFILE(Physics); PhysicsSystem::Update(m_p.registry, physicsStep, &m_stepContacts);", "scope: Physics around the solver"},
