@@ -65,8 +65,11 @@ project's own code never is.
   drifted read nothing but `view` and `proj`, which sit at offsets 0 and 64 and
   are correct in every version of the block. A uniform block mismatch is not a
   validation error. It is just wrong numbers.
-- **Frame ordering.** `SupersonicApp::Run` is commented where it is
-  load-bearing. The offscreen target may only be recreated at the top of the
+- **Frame ordering.** `SupersonicApp::Run` owns the order of the frame and is commented where it is
+  load-bearing; the tick itself is `SimulationDriver::Simulate`, and a change that has to say where in it
+  acts names the step (`input-phase`, `tracker`, ...: the table in ARCHITECTURE.md 8f), never a line number.
+  Run and `SimulationDriver::RunFrame` (the headless frame) are two statements of one order, and a
+  source-text case in `tests/test_simdriver.cpp` fails when they disagree. The offscreen target may only be recreated at the top of the
   frame, and world transforms are resolved twice on purpose.
 - **Serialization.** A component that is not written by `SceneSerializer` is
   silently destroyed by Play/Stop and by undo. If you add a component with

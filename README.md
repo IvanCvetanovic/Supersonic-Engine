@@ -512,7 +512,10 @@ commit the game is pinned at to the one it is moving to.
 ## How a frame runs
 
 The frame order in `SupersonicApp::Run` is deliberate, and two of the steps are
-load-bearing in ways that are not obvious.
+load-bearing in ways that are not obvious. (The tick inside it, twenty named steps, is
+`SimulationDriver::Simulate`, which `Run` calls between the editor's two gates; the
+steps, their order and the frame's other phases are tabulated in
+[ARCHITECTURE.md](ARCHITECTURE.md) 8f, and `SupersonicHeadless` runs the same phases with no window.)
 
 ```mermaid
 flowchart TD

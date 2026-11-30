@@ -1,0 +1,12 @@
+diff --git a/ARCHITECTURE.md b/ARCHITECTURE.md
+index 4f9a517..b2d4dd8 100644
+--- a/ARCHITECTURE.md
++++ b/ARCHITECTURE.md
+@@ -3561,7 +3561,6 @@ frozen transcription of the old frame (`LegacyFrame`) holds it by behaviour.
+ | `layers` | `LayerStack::FixedUpdate` | A game's simulation, on the game's tick, after physics. They run under a hold too (they read the tracker through the registry). | `m_p.layers.FixedUpdate(m_p.registry, gameTick);` |
+ | `contacts-fold` | `m_contacts`, `m_frameContacts` | Adds the last substep's contacts to this tick's list, then folds the whole tick into the frame's running total (the editor's contact count). One place decides what a tick's contacts are. | `m_contacts.insert(m_contacts.end(), m_stepContacts.begin(), m_stepContacts.end());` and `m_frameContacts.insert(m_frameContacts.end(),` |
+ | `debug-contacts` | `DebugContactMemory::OnTick` | The physics debug view's own copy of this tick's contacts, EVERY tick whatever the view's switch says (`tests/test_debugdraw.cpp` reads this statement's place in `src/core/SimulationDriver.cpp`). | `m_debugContacts.OnTick(m_contacts);` |
+-| `tracker` | `ContactTracker::Update` (`HoldTick` under a hold) | Turns the tick's contacts into Enter, Stay and Exit. Held, it is told so and fed nothing, or it would report Exit for every pair that is touching. | `m_p.contactTracker.Update(m_contacts);` |
+ | `scripts` | `ScriptEngine::Update` | The built-in and plugin scripts, on the game tick; not run under a hold. | `ScriptEngine::Update(m_p.registry, gameTick);` |
+ | `commands` | `ScriptEngine::ApplyPendingCommands` | The spawns and destroys the script pass queued, applied inside the same tick, so a spawn exists before the next tick runs. | `ScriptEngine::ApplyPendingCommands(m_p.registry);` |
+ | `events-end` | `EventQueue::EndTick` | The tick's events end after the last thing that can emit (the commands just applied emit `ENTITY_DESTROYED`): what was delivered is cleared and `Emit` is refused until the next `events-begin`. | `EventQueue::EndTick(m_p.registry);` |

@@ -1,0 +1,20 @@
+diff --git a/src/core/SimulationDriver.cpp b/src/core/SimulationDriver.cpp
+index 4bf9f98..ac13682 100644
+--- a/src/core/SimulationDriver.cpp
++++ b/src/core/SimulationDriver.cpp
+@@ -191,6 +191,7 @@ void SimulationDriver::Simulate(const FrameInput& in) {
+         // A game's simulation, on the game's tick. AFTER physics, so a
+         // tick reads the positions this step just produced rather than
+         // the previous one's.
++        if (tickPlan.runScripts) { SUPERSONIC_PROFILE(Scripts); ScriptEngine::Update(m_p.registry, gameTick); }
+         {
+             SUPERSONIC_PROFILE(GameLayers);
+             m_p.layers.FixedUpdate(m_p.registry, gameTick);
+@@ -245,7 +246,6 @@ void SimulationDriver::Simulate(const FrameInput& in) {
+             m_p.contactTracker.HoldTick();
+         }
+ 
+-        if (tickPlan.runScripts) { SUPERSONIC_PROFILE(Scripts); ScriptEngine::Update(m_p.registry, gameTick); }
+ 
+         // Immediately after, and inside the same tick. Spawning or
+         // destroying during the script pass invalidates the iteration

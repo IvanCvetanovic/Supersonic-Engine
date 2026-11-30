@@ -1533,7 +1533,7 @@ every collider's shape, joint anchors and limits and the last tick's contacts (7
 
 ### 7a. The fixed step
 
-`SupersonicApp::Run` accumulates the frame delta and drains it in whole steps:
+`SimulationDriver::Simulate` (called once a frame by `SupersonicApp::Run`) accumulates the frame delta and drains it in whole steps:
 
 ```
 deltaTime = clamp(rawDelta, 0, 0.10)      <- a hitch is not elapsed time
@@ -2809,7 +2809,7 @@ merely "it did not crash".
 
 **Profiling across a dispatch.** `Profiler` is deliberately not thread-safe and
 not nestable — its accumulator is a plain array behind a function-local static.
-Every zone brackets a call made from the main thread in `Run()`, so a worker's
+Every zone brackets a call made from the main thread, in `Run()` or in a phase of the driver `Run()` calls (`Physics`, `Sprites`, `GameLayers` and `Scripts` are scopes of `SimulationDriver::Simulate`), so a worker's
 time is accounted to **the zone that dispatched the work and waited on it**, which
 is the number that matters to a frame. `Particles` covers `ParticleSystem::Update`
 including its integration jobs, and `ResourceSync` covers the terrain and tangent

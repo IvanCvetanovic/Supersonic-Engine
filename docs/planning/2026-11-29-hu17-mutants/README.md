@@ -835,3 +835,31 @@ R1 to R4 were not re-run against `check.sh corpus` (`modes` changed in two place
 **The old gate against a kept tree** (`evidence-c7fix/S2-against-old-gate-stale-tree.txt`, `evidence-c7fix/S5-against-old-gate.txt`): the shipped `tools/check.sh options` with S2 applied (the editor defaulting ON) on trees left by a clean run **ended exit 0**; the first reading of S1 to S3 as CAUGHT was the runner deleting the trees. The shipped gate with S5 applied (the probe suite built and never registered) on the same kept trees **ended exit 0**, with `No tests were found!!!` in its log (`S5-against-old-gate.txt`): `ctest --test-dir` exits 0 when it finds nothing. The new gate fails it with exit 8.
 
 **What the table does not show.** `c7-make-mutants.py` does not write S5 (it is a hand-made `git diff` of `cmake/SupersonicTesting.cmake`); the exit-table `--selftest`'s hang control and the link check's stripped control are held by their own controls and have no patch; the two-process leg's REQUIRE_DISPLAY failure and the bash 3.2 and macOS forms (`stat -f`, `gtimeout`, the guarded expansions) were NOT RUN (no such box).
+
+## C8: the tick's step names (`c8-` patches, `c8-make-mutants.py`, `c8-run-mutant.sh`, 30 November 2026)
+
+C8 writes documents, and its one gate is the check that holds a document to the code: the table of ARCHITECTURE.md 8f ("the tick's twenty steps") against the driver's source,
+`tools/verify-tick-steps.sh`, which `tools/check.sh docs` runs with its own `--selftest` (eight controls on copies in a scratch folder). These patches are not of that tool:
+they are five ways for the TABLE and the SOURCE to stop saying the same thing, each made in a scratch worktree of the commit under test and run against `tools/check.sh docs`
+(no build: the step reads text). `c8-make-mutants.py <worktree> <folder>` writes them from a clean checkout (each edit asserted to apply once) and `c8-run-mutant.sh <patch>`
+runs one:
+
+```bash
+git worktree add --detach /tmp/hu17-mut-c8 <the commit under test>
+python3 -I docs/planning/2026-11-29-hu17-mutants/c8-make-mutants.py /tmp/hu17-mut-c8 /tmp/c8-patches
+for p in /tmp/c8-patches/c8-D*.patch; do bash docs/planning/2026-11-29-hu17-mutants/c8-run-mutant.sh $p; done
+git worktree remove --force /tmp/hu17-mut-c8
+```
+
+| Patch | What it breaks | Result (`tools/check.sh docs`, exit 1 each) |
+|---|---|---|
+| `c8-D1-the-source-moves-scripts-above-layers.patch` | the SOURCE moves the `scripts` statement above the `layers` one (the edit a card about the tick makes on purpose, made without the table) | CAUGHT: `step 'scripts': the statement ScriptEngine::Update(m_p.registry, gameTick); (line 194) is ABOVE the one quoted for 'tracker' (line 244)` |
+| `c8-D2-the-table-loses-the-tracker-row.patch` | the TABLE loses the `tracker` row | CAUGHT: `step 'tracker' has 0 row(s) ... (exactly one is required)` |
+| `c8-D3-the-source-renames-an-anchored-statement.patch` | the SOURCE renames the statement `input-end` quotes (`Input::EndReplayedTick();`) | CAUGHT: `step 'input-end': the statement Input::EndReplayedTick(); is not in SimulationDriver::Simulate` |
+| `c8-D4-the-source-repeats-an-anchored-statement.patch` | the SOURCE repeats `m_p.pacer.EndTick();`, so the `pace` row's quote names two lines and so neither | CAUGHT: `step 'pace': the statement m_p.pacer.EndTick(); is on 2 lines (275 276)` |
+| `c8-D5-the-table-swaps-two-rows.patch` | the TABLE has the `layers` and `tracker` rows swapped | CAUGHT: `the rows are in this order: ... sprites tracker contacts-fold debug-contacts layers scripts ...` |
+
+What this does not show, and says: the gate reads the SPELLING and the ORDER of statements and never what they mean (a step whose function changed while its statement did not passes), and
+`tests/test_simdriver.cpp` (`driverPhases`, with C3's and C4's mutants) is what holds the order by source text and by behaviour; D1, D3 and D4 also fail that suite. The first run of the
+tool's own `--selftest` reported CONTROL BROKEN for the swapped rows: the check took the rows by name and never read their order in the document, so a table with two rows swapped passed;
+it compares the order of the rows now (D5 is that case on the real table). Logs: `/home/user/hu17-base/evidence-c8/mutants/` and `03-c8-mutants.txt`, outside git.

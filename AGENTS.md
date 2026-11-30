@@ -513,6 +513,7 @@ CLAIMED, taken once on the first recorded tick, not the root a game derived from
 
 ```bash
 tools/check.sh                # docs, shaders, build + every suite
+tools/check.sh docs           # the documented counts, the badge, the Testing table, every path a doc names, the shader pin, the golden tables and the tick's twenty step names (tools/verify-tick-steps.sh)
 tools/check.sh asan           # ASan + UBSan + LSan over every suite
 tools/check.sh --help         # all of them: tsan, tidy, options, all
 tools/check.sh frames         # a scene rendered twice: the same picture, and a later frame differs; and a start that cannot succeed exits with its error (tools/verify-failed-start.sh), and the two startup paths no corpus line runs held to what the unmodified app printed (`tools/verify-startup-paths.sh`, below), and `--headless` handed straight to a `SupersonicApp` is refused with its sentence, exit 1, no hang (its `--forward-host` leg)
@@ -536,13 +537,29 @@ The replay round trip below is its `replay` step, outside the default set: it
 needs a Vulkan device and somewhere to open a window, and is the slowest step by
 far on a software device.
 
+#### The tick's twenty step names, held to the driver (HU17, C8)
+
+```bash
+tools/verify-tick-steps.sh              # ARCHITECTURE.md 8f's table against src/core/SimulationDriver.cpp (tools/check.sh docs runs it)
+tools/verify-tick-steps.sh --selftest   # its eight controls: no table, a missing row, two rows swapped, a statement that is not there, one on two lines, one only in a comment, a source that moved, an unknown step
+```
+
+The tick (`SimulationDriver::Simulate`) is twenty named steps in a fixed order: `contacts-clear`, `interp-begin`, `input-latch`, `input-phase`, `plan`, `events-begin`, `physics`, `clock`, `sprites`, `layers`,
+`contacts-fold`, `debug-contacts`, `tracker`, `scripts`, `commands`, `events-end`, `interp-end`, `input-end`, `pace`, `load-break`. **They are the hook points a card or a change cites instead of a line of
+`SupersonicApp.cpp`** (the tick is not there any more, and a line number is true for one commit): S1's "tracker before layers" moves `tracker` above `layers`, S19's replay lines and S26's other input source
+edit `input-phase`, S6's events are `events-begin` and `events-end`, S7's dial is `plan` and `pace`. ARCHITECTURE.md 8f gives each name its function, what it is for and the statement that anchors it, plus the
+frame's phases as one table (`Run` against `RunFrame`) and the three cadence findings (H1, H3, H7). The check holds that table to the source: one row a name, in the tick's order, each quoted statement on
+exactly one non-comment line of `Simulate`, found in the rows' order. It reads spelling and order and never meaning (a step whose function changed while its statement did not passes), and
+`tests/test_simdriver.cpp` holds the same order as source-text markers and by behaviour; an edit that moves a step on purpose edits the table in the same commit. Five mutants of it are kept
+(patches `c8-D1` to `c8-D5` beside `docs/planning/2026-11-29-hu17-mutants/README.md`, each caught by `tools/check.sh docs` for its own reason).
+
 #### `headless`: the window-less run, held by real processes (HU17, C7)
 
 ```bash
 tools/check.sh headless                                   # builds SupersonicHeadless, the headless hosts, the engine and the plugin in the Release tree, then runs the four legs below
 tools/verify-headless-link.sh build-check/release          # the link check alone (Linux only; NOT CHECKED, exit 77, elsewhere); --controls-only runs just its controls
 tools/verify-headless-two-process.sh --exe build-check/release/SupersonicHeadless --windowed-exe build-check/release/SupersonicEngine   # --frames N, --scene S
-tools/verify-headless-exit-table.sh build-check/release --engine     # 30 rows (23 without --engine); --selftest is its own control
+tools/verify-headless-exit-table.sh build-check/release --engine     # 31 rows (23 without --engine); --selftest is its own control
 ```
 
 It needs no display, no Vulkan device and no window, which is the point of it: it is the one claim of HU17 that survives a box where `replay` says NOT CHECKED. Four legs, in this order:
@@ -562,7 +579,7 @@ It needs no display, no Vulkan device and no window, which is the point of it: i
    line must fail the exit check and each control run must have loaded the plugin; a run beside a text file named `GameScripts.so` exits 0 with a hash and must NOT read as loaded; and, where there is somewhere to
    open a window, the windowed engine run in a folder of its own must have ITS copy seen by the same poller. **That last control (b) is NOT CHECKED without a display or `xvfb-run`, and under
    `SUPERSONIC_REQUIRE_DISPLAY=1` that is a FAILURE of the step** (the name `*.loaded*` is otherwise held by `test_hotreload` and by the plant alone).
-3. **The exit-code table** (`tools/verify-headless-exit-table.sh`, which was `c6-exit-table.sh` among the mutants' files until C7). Thirty rows, each a real process: its exit status, a sentence of its stderr or
+3. **The exit-code table** (`tools/verify-headless-exit-table.sh`, which was `c6-exit-table.sh` among the mutants' files until C7). Thirty-one rows with `--engine` (23 without), each a real process: its exit status, a sentence of its stderr or
    stdout, and whether it printed the result line. It is the only gate on what a MAIN returns (`SupersonicHeadless`'s and `SupersonicEngine --headless`'s: a refused line is 2, `SupersonicEngine --bogus` stays 1, the
    branch comes before the engine's log sink so a headless run writes no `supersonic.log`); every suite reads `RunHeadless` and the parser, and none can read a main. `--selftest` runs the table against wrappers of the
    real programs (one that exits 1 where they exit 2, one that drops stderr, one that does nothing) and requires each to FAIL, and runs one row against a program that hangs, which must fail with 124
