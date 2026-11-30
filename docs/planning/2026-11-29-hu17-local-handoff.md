@@ -24,7 +24,7 @@ Nothing has been pushed to `main`, no tag exists, no game has moved its pin.
 constructor's startup into `ScriptPluginPath`, `SimulationDriver::PublishContext` and `LoadStartupWorld`, each move verbatim and held against the OLD binary's
 traces. On top of them: `--headless`, `SimulationHost`, `RunHeadless`, `HotReloadEngine::LoadInPlace` and a second executable, `SupersonicHeadless`, which runs a
 world with no window, device or audio in virtual time and ends in ONE verdict line and an exit status. **No hash, replay file, picture, `[Sim]` count or route
-moved**: that is the claim, and it is the thing to be disproved. Where the cloud's numbers are GCC 13.3's and Clang 18.1.3's on Linux x64, yours are the first
+moved**: that is the claim, and it is the thing to be disproved. The cloud's numbers are GCC 13.3's and Clang 18.1.3's on Linux x64; yours are the first
 from MSVC and from a second CPU.
 
 **What is NOT in this card, on purpose:** converting the games' test pumps (neither game's engine pin contains the pacer or the driver; it waits for E0-pins and is
@@ -71,7 +71,7 @@ needed and NO display for the headless legs, four CPUs. The run numbers below ar
 |---|---|
 | The build of every target, `-Werror` | GCC and Clang: no warning; `git status -- assets/shaders` empty |
 | `ctest` over the whole tree (`SUPERSONIC_REQUIRE_DEVICE=1`, `xvfb-run -a`) | **79 entries: 78 Passed and `test_hotreload` Skipped** (the box is root: its read-only-folder contrast needs a process that cannot write; as an unprivileged user the same 116 checks end 0) |
-| `test_simdriver` | 1788 checks, 0 failures (1774 with no plugin beside the binary, where it ends SKIPPED, exit 77); 62 worlds compared with the frozen transcription, 53 of them through `RunFrame`; floors 1774 whole, 813 driver-only (exact), 226 source-text (exact) |
+| `test_simdriver` | 1788 checks, 0 failures (1774 with no plugin beside the binary, where it ends SKIPPED, exit 77); at least 62 worlds compared with the frozen transcription (the suite's own floor), at least 53 of them through `RunFrame`; floors 1774 whole, 813 driver-only (exact), 226 source-text (exact) |
 | `test_launchoptions`, `test_hotreload`, `test_replay`, `test_debugdraw` | 6527, 116, 1469, 343 checks, 0 failures |
 | `tools/check.sh docs` | counts, badge, table, registrations, paths, the tick's step table (`tools/verify-tick-steps.sh`), shader pin, golden tables agree |
 | `tools/check.sh replay` | the eleven pinned replays (MainScene, TimeStutter, RandomWalk, SignalDemo and K9 to K12), each with both corrupted-checkpoint controls, then the stall, hold and seed probes |
@@ -79,6 +79,7 @@ needed and NO display for the headless legs, four CPUs. The run numbers below ar
 | `tools/check.sh corpus` | 24 corpus lines run by the windowed trace host and by the headless one on one tree: **every trace column equal on every line, `vp` and `asp` included**, the recordings byte-identical; 5 windowed-only anchors refused as designed; 12 recordings replayed across the modes both ways |
 | The corpus against the OLD binary's traces | **identical on every file of all 29 lines (128 files)**; this build's host twice byte-identical; `selftest` held every control |
 | `options`, `frames`, `speed`, `fixtures`, `validation` | exit 0 (the subproject leg; the startup paths; `[Counts]` and `[Sim]` of four scenes exact; 11 of 11 pictures; layers proven loaded) |
+| Uninitialised memory | the sources built with `-ftrivial-auto-var-init=pattern` and `=zero`: `test_simdriver` 1788, K1, K9, K11a to d and K12 identical to the old binary's traces, MainScene's pin through `SupersonicHeadless` |
 | Mutants | 310 patches over the stages (`docs/planning/2026-11-29-hu17-mutants/`), each shown against the gate meant to catch it; the few that nothing catches are listed in that README |
 
 **What NOTHING here verified**, so that you do not read a green cloud as a verdict on it: **MSVC** (Debug and Release; every command below that builds is the first
@@ -86,8 +87,10 @@ build), **a second CPU** (every hash is from one machine; the cross-CPU claim is
 `fixtures` and `frames` on a software rasteriser), **the editor session by a person** (no gate drives the editor; step 17), **both games' suites** (neither game's
 pin contains the pacer or the driver; step 20), **Android, iOS and macOS** (six new translation units compile into `SupersonicCore` for them and were compiled on
 none; AppleClang and libc++ never ran the determinism suites), **the free-running branch of `Run` in a window** (step 18), **`pwsh`** (every `.ps1` form), **bash
-older than 4.4**, **ASan** (the orchestrator's single run over the final tree; this document does not claim one), and **uninitialised memory** beyond what ASan's
-sibling tools see (the card asked for a `-ftrivial-auto-var-init` leg; it is the orchestrator's if it ran at all).
+older than 4.4**, and **ASan** (the orchestrator's single run over the final tree; this document does not claim one). Uninitialised memory is the one thing ASan does not see, and the cloud ran the card's
+leg for it: the same sources built with `-ftrivial-auto-var-init=pattern` and again with `=zero` give `test_simdriver` 1788 checks, 0 failures, corpus lines K1, K9, K11a to d and K12 identical to the OLD
+binary's traces (trace, recording and exit) and MainScene's four pinned checkpoints through `SupersonicHeadless` (`evidence-c8/20-auto-var-init.txt`); that is GCC on Linux, not MSVC (whose `/RTCs` and
+`/sdl` are not asked for here).
 
 **Three behaviours that depend on the cadence, found by the characterisation, pinned and NOT repaired** (ARCHITECTURE.md 8f says each in full; the owner decides
 whether a Behaviour card fixes them): **H1**, a parented collider under a moving parent reads the parent's world matrix the previous frame left, so the same tick hashes
@@ -188,14 +191,14 @@ foreach ($t in 'test_simdriver','test_launchoptions','test_hotreload','test_repl
 
 | Suite | Expect |
 |---|---|
-| `test_simdriver` | `1774 checks, 0 failures` and exit 77 (SKIPPED) in a multi-config tree; `1788` and exit 0 if you copy the plugin beside the binary (Git Bash: `cp build/Release/GameScripts.dll build/tests/Release/`); floors 1774 whole, 813 driver-only and 226 source-text, the last two EXACT; 62 worlds compared, 53 through `RunFrame` |
+| `test_simdriver` | `1774 checks, 0 failures` and exit 77 (SKIPPED) in a multi-config tree; `1788` and exit 0 if you copy the plugin beside the binary (Git Bash: `cp build/Release/GameScripts.dll build/tests/Release/`); floors 1774 whole, 813 driver-only and 226 source-text, the last two EXACT; at least 62 worlds compared, at least 53 through `RunFrame` (the suite fails below that) |
 | `test_launchoptions` | `6527 checks, 0 failures` (one more under Windows is possible: a floor is a lower bound; read it) |
 | `test_hotreload` | `116 checks, 0 failures`, exit 0 as an unprivileged user, exit 77 and a `SKIPPED:` line as an administrator |
 | `test_replay` | `1469 checks, 0 failures` |
 | `test_debugdraw` | `343 checks, 0 failures` |
 
 **If it differs.** `test_simdriver` is the ONE comparison of the old tick and frame against the new that runs under MSVC (the frozen transcription `LegacyFrame` against
-`SimulationDriver`, 62 worlds). A world that differs names itself and prints the first differing line of the trace, of the owners' state or of the recording: **a finding,
+`SimulationDriver`, at least 62 worlds). A world that differs names itself and prints the first differing line of the trace, of the owners' state or of the recording: **a finding,
 never an edit of `LegacyFrame`, of a case, of a floor or of a value.** MainScene's four checkpoints failing is a BUG (they are the old pins, which MSVC has reproduced
 since S6); K9, K10, K11a, K11b or K12 failing is a prediction that failed (they were recorded on GCC and Clang 18 agrees): report both values. A bit that differs between
 `ComputeFrameDelta` and its frozen copy is a finding about a flag (`/fp:fast`, or contraction on a target with FMA) or about the compiler, never about the arithmetic:
@@ -419,6 +422,29 @@ built-in scene.`, the same Play line, no `Loaded N entities from`; **P3** the ma
 
 **If it differs.** A different line or exit status is the startup's order or answer having moved: **a finding with the engine's own lines** (the log wording is the same code
 on Windows). A control that does not fail is reported as `CONTROL BROKEN`.
+
+**The plugin lookup in a packaged folder** (`ScriptPluginPath`, moved out of the constructor word for word):
+
+```bash
+# Git Bash, from R
+F=/c/tmp/hu17-pkg; rm -rf "$F"; mkdir -p "$F"
+cp build/Release/SupersonicEngine.exe build/Release/GameScripts.dll "$F/"; printf '{"Game": true, "Title": "t"}' > "$F/game.manifest"
+"$F/SupersonicEngine.exe" --hidden --frames 2 --fixed-step --window 320x180 --scene assets/scenes/MainScene.scene
+rm "$F/GameScripts.dll"
+"$F/SupersonicEngine.exe" --hidden --frames 2 --fixed-step --window 320x180 --scene assets/scenes/MainScene.scene
+```
+
+```powershell
+$F = "$env:TEMP\hu17-pkg"; Remove-Item -Recurse -Force $F -ErrorAction SilentlyContinue; New-Item -ItemType Directory $F | Out-Null
+Copy-Item build\Release\SupersonicEngine.exe, build\Release\GameScripts.dll $F; '{"Game": true, "Title": "t"}' | Set-Content "$F\game.manifest"
+& "$F\SupersonicEngine.exe" --hidden --frames 2 --fixed-step --window 320x180 --scene assets/scenes/MainScene.scene
+Remove-Item "$F\GameScripts.dll"; & "$F\SupersonicEngine.exe" --hidden --frames 2 --fixed-step --window 320x180 --scene assets/scenes/MainScene.scene
+```
+
+**Expect** (cloud, Linux, `GameScripts.so`): with the plugin, `[GameRuntime] Running as a packaged game: t (assets/scenes/MainScene.scene).`, fifteen `[ScriptRegistry] Registered plugin script '<name>'.` lines
+(`OrbitScript` first, `RandomWalkScript` last) and `[HotReload] loaded GameScripts.so with 15 script(s) (reload #1).`; with the plugin removed, no such line, `[HotReload] plugin not present
+(GameScripts.so); built-in scripts only.` and exit 0. A different count of scripts is a finding about the plugin you built, not about the lookup; no `Registered` line with the plugin beside the
+executable is the lookup (`ScriptPluginPath`'s first leg) having moved. (`evidence-c8/19-packaged-plugin-lookup.txt`.)
 
 ### 12. A game's view of the engine: no editor, plugin, suite or headless program unless it asks
 

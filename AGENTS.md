@@ -987,7 +987,9 @@ machine compare `--files trace,recording.replay,exit`**. `compare` refuses a bas
 (`--only K11` is not a line: K11a to K11d are), a comparison of no line, and an `--out` that holds a kept set, the base or anything
 that is not a set; `record` replaces a kept set only with `--replace`, and only after the new one is made. The base is kept outside
 git because it is a same-machine oracle; to move it to another machine, archive it with its `MANIFEST` and give the archive's md5
-(the C8 handoff does).
+(`corpus-base.tar.gz`, md5 `d5158a9525f708578076197bc2cfe9b1`, 29 lines, its `MANIFEST` md5 `de5400009054ce9958b6dd620e4f8461`, is the cloud's; the laptop's own check is stronger and needs no
+archive: `docs/planning/2026-11-29-hu17-local-handoff.md`, step 14, builds the OLD tree (`83acb1e`, whose `src/` is the S9 tip's) from git there, records a base of its own with `record` and compares
+the commit under test with it; run on the cloud box by those very commands it agrees with the kept base on every file but the wall-time `ms` ones).
 
 ### With validation layers, if the SDK is not installed system-wide
 

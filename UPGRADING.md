@@ -197,7 +197,7 @@ Verified:   Cloud (GCC 13.3 and Clang 18.1.3 `-Werror`, Release, `SUPERSONIC_WER
             equal, `vp` and `asp` included; 5 anchors refused as designed; 12 recordings replayed across the modes both ways with a corrupted checkpoint caught at its tick), `options` (the subproject leg and its
             control), `frames` (the startup paths and the failed-start forwarding leg: `--headless` handed to a `SupersonicApp` exits 1 with the refusal sentence, no hang), `speed`, `fixtures` and
             `validation` all exit 0; the corpus against the unmodified app's traces: this build's host twice byte-identical and every file of every line identical (29 lines, 128 files), and a base made from
-            git's old tree (`83acb1e`) on the same box agrees with the kept one. By hand: every refusal of the fourteen above, `--window` accepted, the step printed as asked, and a MainScene recorded
+            git's old tree (`83acb1e`) on the same box agrees with the kept one. The same sources built with `-ftrivial-auto-var-init=pattern` and with `=zero` give `test_simdriver` 1788 checks and the corpus lines K1, K9, K11a to d and K12 identical to the unmodified app's traces. By hand: every refusal of the fourteen above, `--window` accepted, the step printed as asked, and a MainScene recorded
             headless and replayed windowed and the reverse reproduce with four equal `checkpoint` lines. The three cadence findings are pinned. NOT RUN (the handoff has the commands): MSVC (Debug and
             Release; the Windows check of a refused plugin's mapping is written and not run), a second CPU, the editor session by a person, both games' suites (neither pin contains the driver), Android and
             iOS (the non-GLFW branch passes `-Wall -Wextra -Wpedantic -fsyntax-only` under g++ and clang++ with the `#if` forced, `c6-nonglfw-probe.sh`), macOS with AppleClang and libc++ (the POSIX-only
@@ -256,7 +256,7 @@ Changed:    In the order a game meets it.
             interpolated recording diverges at its final checkpoint. Also pinned: `ContactTracker`'s unordered Exit order, the replay's per-scene tick index (a scene load restarts the clock) and a replay that
             does not end the app's loop. Each is a Behaviour card's to fix, and moves the hashes of scenes that use them, none of which is pinned. Neither game is known to reach any of them.
             (7) The engine's own suites and tooling (a game that builds the engine as a subproject adds none of it): `test_replay` gained the session's cases without a window (1469 checks now),
-            `test_simdriver` is new in C0 (suite 77: a frozen transcription of the old frame, `LegacyFrame`, that reproduces what the real app recorded, 62 worlds compared with the driver) and grows with
+            `test_simdriver` is new in C0 (suite 77: a frozen transcription of the old frame, `LegacyFrame`, that reproduces what the real app recorded, at least 62 worlds compared with the driver (the suite's own floor)) and grows with
             every stage (1788 checks), `test_debugdraw`'s source-text case reads `src/core/SimulationDriver.cpp` (343 checks), and `tools/verify-sim-corpus.sh` with `tests/trace/` (a frozen trace host and
             the corpus K1 to K22) is the oracle against the OLD binary.
 Affects:    Penumbra (clone d4725ea, pin 1a05128) and Magic Portals (clone a010145, pin 1fc77be): not used, and neither pin contains the pacer or the driver, so nothing changes for either until a pin bump.
