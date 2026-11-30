@@ -157,6 +157,8 @@ not use `TEST_MAIN` (the editor, a game's own `main`) still shows the dialog. Th
 sanitizer build compiles with `-D_GLIBCXX_ASSERTIONS` for the same reason: an out-of-range
 subscript is an abort there too, not silence.
 
+Beside those, `test_simdriver` and `test_hotreload` can end **Skipped** (exit 77, a `SKIPPED:` line, `SKIP_RETURN_CODE 77`), because a leg each holds cannot run in every tree: `test_simdriver` without `GameScripts` beside the test binary (the build copies the plugin there when the plugin is built: `SUPERSONIC_BUILD_SCRIPT_PLUGIN=OFF` trees have none) and `test_hotreload` as a privileged user (root writes into the read-only plugin folder the contrast needs). Everything else they check passed; the line says what did not run. A suite does it through `::test::notChecked(what)` in `tests/TestHarness.hpp`.
+
 Two more tests are listed beside them and are not suites. `test_shaderlock` holds the shader build path's tool to what it
 promises (see Shaders below): a `cmake -P` script, `tests/shaderlock/run_shaderlock_test.cmake`, that needs neither a GPU
 nor a glslc. What its compiler legs need from a compiler is a stand-in built beside it
@@ -431,7 +433,7 @@ the same way.
 `--fixed-step` 1/60 unless a step is given, needs `--frames <n>` or `--replay <file>` (nobody is there to close a window), `--record` needs `--frames`, and
 `--window WxH` is accepted and is the virtual view a layer's `ViewportInfo` reports. It is refused, naming both flags, beside `--hidden`, `--fullscreen`,
 `--windowed`, `--screenshot`, `--screenshot-ui`, `--screenshot-every`, `--vulkan-1-0`, `--compact-scene`, `--gpu-timers`, `--debug-labels`, `--debug-draw`,
-`--present`, `--max-fps` and `--cursor-mode`; `--import-assets` is not refused (`main` runs it first and exits). It prints no `[Profiler]`, `[Counts]`,
+`--present`, `--max-fps` and `--cursor-mode`; `--import-assets` is not refused by the parser (`SupersonicEngine`'s `main` runs it first and exits; `SupersonicHeadless` refuses it with exit 2, since it runs a scene). It prints no `[Profiler]`, `[Counts]`,
 `[Gpu]`, `[DebugDraw]` or `[Sim]` block, and `tools/speed.py` must not be pointed at it (its animators and particles do not run, so its exact counts would
 not hold).
 
@@ -447,15 +449,15 @@ the last frame's last phase, the value a windowed final checkpoint would hold; `
 for a replay, reproduced (a `--frames` prefix of a recording counts, and stderr says which ticks it did not run); **1** it ran and did not pass: the replay diverged,
 stalled, or ended SHORT (the game quit before the frames asked for, or before the recording's last tick: nobody is watching, so that is not a pass; a person closing the window
 of a windowed replay still exits 0); **2** it never ran or died: a refusal after parsing (one line, `[Headless] <reason>`, and NO result line: no scene and not a game, a scene that did
-not load, `Play` that failed, a replay that is missing or holds no tick, a recording that cannot be written, a scene whose script is not registered, with `No script named '` in the line),
-an exception from the constructor, a layer's `OnAttach` or a tick (`[Headless] fatal: <what>`), and a command line the parser refused when `--headless` is among its arguments
+not load, `Play` that failed, a replay that is missing or holds no tick, a recording that cannot be written, a scene whose ENABLED script is not registered (the app is silent about a disabled one), with `No script named '` in the line, a fixed step that is set and not in (0, 1] when the options skipped the parser),
+an exception from the constructor, a layer's `OnAttach`, a tick or `OnDetach` (`[Headless] fatal: <what>`), and a command line the parser refused when `--headless` is among its arguments
 (any other usage error is 1, as ever). With no `--frames` the recording ends the run, which equals the recorded run's frame count only for a recording made at one tick a frame:
 the file records no frame step or count, so a replay is valid at the step it was recorded at, and the step used is printed.
 
 It is a different program from the app in what it leaves out (the contract is in `core/SimulationHost.hpp` and ARCHITECTURE.md): a layer must `find<>` the ctx pointers the
 window and the renderer publish (a headless host publishes none of them), and the script ABI's animation calls read as absent. The plugin is loaded in place, so two headless
 processes beside one plugin write nothing and a read-only plugin folder works. A second live `SimulationHost` in one process is a `std::logic_error`, temporarily (`Input` is process-global).
-The windowed app refuses the flag: a `SupersonicApp` constructed with it throws `std::runtime_error` as the first statement of its constructor, and a game's own `main` calls `RunHeadless(options, &manifest, attach)`.
+The windowed app refuses the flag: a `SupersonicApp` constructed with it throws `std::runtime_error` as the first statement of its constructor, and a game's own `main` calls `RunHeadless(options, &manifest, attach)`. `RunHeadless` resets nothing the process owns (the quit latch, the `Input` statics, the script registry): a game that runs it twice in one process clears `Application::ClearQuitRequest()` and `Input::IgnoreLiveDevices(false)` between the runs, or the second ends at frame 0 as `short`.
 
 ### Recording a run and playing it back
 
