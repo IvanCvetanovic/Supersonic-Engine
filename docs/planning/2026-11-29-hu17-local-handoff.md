@@ -10,7 +10,8 @@ handoff once.
 
 The work is the "Both laptops", "Both games" and "Eyes" legs of the verification of card [HU17](2026-11-27-plan/cards/HU17.md) in the
 [detailed plan](2026-11-27-detailed-plan.md) (the card's design step 9 is this document). The tracker row for HU17 says "in review" and stays so until this
-document's Outcome is in. The branch is `integrate/wave0a`; **the code to verify is the commit named in the tracker's HU17 row** (the closing commit of C8),
+document's Outcome is in. The branch is `integrate/wave0a`; **the code to verify is the tip of `integrate/wave0a` that the message asking you to run this document names**
+(a commit cannot name its own hash, so neither this document nor the tracker's HU17 row does; the row lists the stages' commits, and `git log -1` on the tip is the answer to "which one"),
 and the HU17 commits in order are: C0 (the characterisation of the old loop, `1bef2f0` to `83acb1e`), C1 (`RecordingSession`, `bf3d0ec` to `6a2972c`), C2
 (`FrameTiming`, `61b1f78` to `4dc13f5`), C3 (`SimulationDriver::Simulate`, `994f548` to `db2a424`), C4 (the other phases and `RunFrame`, `dc23bd5` to `cc5c34b`), C5
 (the shared startup, `4940473` to `8152269`), C6 (the headless host, `2487b71` to `d70e99e`), C7 (the permanent gates, `6085e71` to `9c7a993`) and C8 (this
@@ -162,10 +163,12 @@ ctest --test-dir build -N -C Release | tail -1        # the count, read before t
 Run them from the repository root, in an ordinary (not administrator) shell, and once more in an administrator shell if you have one (the one difference below).
 
 **Expect.** `ctest -N` prints `Total Tests: 79`. Every entry Passed except: `test_reporttext` **Skipped** without a JDK; `test_hotreload` **Skipped** (exit 77) where the process can
-write into a read-only folder (root on Linux; whether an administrator shell can on Windows is not known) and Passed where it cannot; `test_device` and
-`test_gpupass` Passed with a Vulkan device (set `SUPERSONIC_REQUIRE_DEVICE=1` to make a missing one a failure). **A multi-config Visual Studio tree puts the sample plugin in
-`build\Release\`, not beside `build\tests\Release\`, so the two cases of `test_simdriver` that need it say NOT CHECKED and the suite ends SKIPPED (exit 77) with
-`test_simdriver: 1774 checks, 0 failures`**: `ctest` then lists it Skipped, and that is correct here (it is 1788 where the plugin sits beside the binary, as on the cloud).
+write into a read-only folder (root on Linux; on Windows probably every user, see step 3: not measured) and Passed where it cannot; `test_device` and
+`test_gpupass` Passed with a Vulkan device (set `SUPERSONIC_REQUIRE_DEVICE=1` to make a missing one a failure). **`test_simdriver` should end Passed with `1788 checks, 0 failures` in every configuration**: the build copies the sample plugin beside the test binary
+(`sim_trace_host_plugin`, a custom target that `sim_trace_host` and `test_simdriver` both depend on, which copies `$<TARGET_FILE:GameScripts>` into `$<TARGET_FILE_DIR:sim_trace_host>`,
+and that is `build\tests\Release\`, the folder `test_simdriver.exe` is built into too). Measured on the cloud box with a Ninja Multi-Config tree (GCC, not a Visual Studio generator):
+`tests/Release/GameScripts.so` beside `tests/Release/test_simdriver`, `1788 checks, 0 failures`, exit 0; the same binary copied ALONE to another folder said `1774 checks, 0 failures`, NOT CHECKED for the
+two plugin cases and exit 77. So `1774` and Skipped on your machine means the copy did not happen (look for `build\tests\Release\GameScripts.dll`): a finding about the build, not a correct outcome.
 
 **If it differs.** A Debug failure that is a message on stderr and exit code 3 is MSVC's checked STL turning an out-of-range subscript into an abort: a finding
 with the suite and the case (the harness prints it). Any other failure is a finding; none of the cases is to be loosened.
@@ -191,9 +194,9 @@ foreach ($t in 'test_simdriver','test_launchoptions','test_hotreload','test_repl
 
 | Suite | Expect |
 |---|---|
-| `test_simdriver` | `1774 checks, 0 failures` and exit 77 (SKIPPED) in a multi-config tree; `1788` and exit 0 if you copy the plugin beside the binary (Git Bash: `cp build/Release/GameScripts.dll build/tests/Release/`); floors 1774 whole, 813 driver-only and 226 source-text, the last two EXACT; at least 62 worlds compared, at least 53 through `RunFrame` (the suite fails below that) |
+| `test_simdriver` | `1788 checks, 0 failures` and exit 0 (the build copies `GameScripts.dll` beside the binary; `1774` and exit 77 means it is not there, a finding, and copying it by hand is only a way to carry on); floors 1774 whole, 813 driver-only and 226 source-text, the last two EXACT; at least 62 worlds compared, at least 53 through `RunFrame` (the suite fails below that) |
 | `test_launchoptions` | `6527 checks, 0 failures` (one more under Windows is possible: a floor is a lower bound; read it) |
-| `test_hotreload` | `116 checks, 0 failures`, exit 0 as an unprivileged user, exit 77 and a `SKIPPED:` line as an administrator |
+| `test_hotreload` | `116 checks, 0 failures`, and either exit 0 (the read-only-folder contrast was made) or exit 77 with a `SKIPPED:` line (it could not be). **Not measured on Windows, and 77 for every user is the likelier answer**: the suite makes the folder read-only with `std::filesystem::permissions(owner_read\|owner_exec)`, which on Windows only sets the read-only attribute, and Windows does not refuse the creation of files in a folder for it, so the suite's own probe (it opens a file there) would find the folder writable and say NOT CHECKED. Report which one you got in an ordinary shell and in an administrator's, with the `SKIPPED:` line; either is an honest result, and neither is a failure of HU17 |
 | `test_replay` | `1469 checks, 0 failures` |
 | `test_debugdraw` | `343 checks, 0 failures` |
 
