@@ -3540,12 +3540,17 @@ A replay without `--frames` is a person's to resume and is never failed.
 HU17 moved the tick out of `SupersonicApp::Run` into `SimulationDriver::Simulate` (`src/core/SimulationDriver.cpp`), statement for statement and in the order it had.
 The tick is **twenty named steps in a fixed order** (a step may be two or three statements), and the NAMES are the hook points: a card or a change that must say where
 in the tick it acts names the step, and never a line of `SupersonicApp.cpp` (the tick is not there any more, and every line number older than HU17 describes nothing).
-S1's "tracker before layers" is an edit that moves `tracker` above `layers`; S19's replay lines and S26's other input source edit `input-phase`
+S1's "tracker before layers" is an edit that moves `tracker` above `layers` AND `contacts-fold` with it (the tracker reads `m_contacts`, which holds only the substeps before the last until `contacts-fold` has
+appended the last one, and `layers` runs between them: `tracker` moved alone is fed a list without the last substep, an empty one at one substep a tick; `debug-contacts` goes with them if the debug view is to keep seeing the
+whole list); S19's replay lines and S26's other input source edit `input-phase`
 (`RecordingSession::Step`, whose end-of-replay rule is one function, `RecordingSession::ReplayExhausted`); S6's events are `events-begin` and `events-end`; S7's dial is
 `plan` and `pace`; S11 and S22a name theirs the same way. The table is held to the code by `tools/verify-tick-steps.sh` (run by `tools/check.sh docs`, with its own
-controls): every row has to be the only row of its name, each statement it quotes has to be on exactly one non-comment line of `SimulationDriver::Simulate`, and the
-statements have to be found in the order of the rows. `tests/test_simdriver.cpp` holds the same order as source-text markers (`driverPhases`, with mutants), and the
-frozen transcription of the old frame (`LegacyFrame`) holds it by behaviour.
+controls): every row of THIS section has to be the only row of its name, each statement it quotes has to be on exactly one line of `SimulationDriver::Simulate` once its
+comments are removed (`//`, `/* */` and `#if 0` count as comments), the statements have to be found in the order of the rows, and every top-level statement of the tick's
+loop has to contain one that a row quotes, so a step added without a row fails (a statement added inside a step's own block belongs to that step and is not read). It reads
+spelling and order, never meaning. `tests/test_simdriver.cpp` holds the same order as source-text markers (`driverPhases`: twenty-six of them, which are the twenty steps
+with `input-latch` counted as its two statements, and the frame's five around them, `BeginFrame`, the frame's contact list cleared, the loop's head, `EndFrame` and the stall guard; the
+"twenty-six" of that suite is that count and not a second count of steps), with mutants, and the frozen transcription of the old frame (`LegacyFrame`) holds it by behaviour.
 
 | Step | Calls | What it does, and why it is where it is | Statement(s) |
 |---|---|---|---|
@@ -3559,9 +3564,9 @@ frozen transcription of the old frame (`LegacyFrame`) holds it by behaviour.
 | `clock` | `SimulationClock` | `++clock.tick`, advanced once per tick and never from the frame delta, and a held tick is counted again as held (the world's own time does not advance for it). | `++clock.tick;` and `if (tickPlan.held) ++clock.heldTicks;` |
 | `sprites` | `SpriteAnimationSystem::Update` | Sprite flipbooks on the tick, before the layers, so a game that reads a sprite's frame in its own `FixedUpdate` reads this tick's. | `SpriteAnimationSystem::Update(m_p.registry, gameTick);` |
 | `layers` | `LayerStack::FixedUpdate` | A game's simulation, on the game's tick, after physics. They run under a hold too (they read the tracker through the registry). | `m_p.layers.FixedUpdate(m_p.registry, gameTick);` |
-| `contacts-fold` | `m_contacts`, `m_frameContacts` | Adds the last substep's contacts to this tick's list, then folds the whole tick into the frame's running total (the editor's contact count). One place decides what a tick's contacts are. | `m_contacts.insert(m_contacts.end(), m_stepContacts.begin(), m_stepContacts.end());` and `m_frameContacts.insert(m_frameContacts.end(),` |
+| `contacts-fold` | `m_contacts`, `m_frameContacts` | Adds the last substep's contacts to this tick's list, then folds the whole tick into the frame's running total (the editor's contact count). One place decides what a tick's contacts are, and `debug-contacts` and `tracker` read the list this step completes, so they stand after it (S1's edit moves this step above `layers` together with `tracker`). | `m_contacts.insert(m_contacts.end(), m_stepContacts.begin(), m_stepContacts.end());` and `m_frameContacts.insert(m_frameContacts.end(),` |
 | `debug-contacts` | `DebugContactMemory::OnTick` | The physics debug view's own copy of this tick's contacts, EVERY tick whatever the view's switch says (`tests/test_debugdraw.cpp` reads this statement's place in `src/core/SimulationDriver.cpp`). | `m_debugContacts.OnTick(m_contacts);` |
-| `tracker` | `ContactTracker::Update` (`HoldTick` under a hold) | Turns the tick's contacts into Enter, Stay and Exit. Held, it is told so and fed nothing, or it would report Exit for every pair that is touching. | `m_p.contactTracker.Update(m_contacts);` |
+| `tracker` | `ContactTracker::Update` (`HoldTick` under a hold) | Turns the tick's contacts into Enter, Stay and Exit. Held, it is told so and fed nothing, or it would report Exit for every pair that is touching. It is fed `m_contacts` as `contacts-fold` leaves it (that step appends the LAST substep's contacts, after `layers`): moved above `layers` without `contacts-fold` it would read a list without them, which at one substep a tick is an empty one. | `m_p.contactTracker.Update(m_contacts);` |
 | `scripts` | `ScriptEngine::Update` | The built-in and plugin scripts, on the game tick; not run under a hold. | `ScriptEngine::Update(m_p.registry, gameTick);` |
 | `commands` | `ScriptEngine::ApplyPendingCommands` | The spawns and destroys the script pass queued, applied inside the same tick, so a spawn exists before the next tick runs. | `ScriptEngine::ApplyPendingCommands(m_p.registry);` |
 | `events-end` | `EventQueue::EndTick` | The tick's events end after the last thing that can emit (the commands just applied emit `ENTITY_DESTROYED`): what was delivered is cleared and `Emit` is refused until the next `events-begin`. | `EventQueue::EndTick(m_p.registry);` |

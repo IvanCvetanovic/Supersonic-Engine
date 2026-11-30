@@ -541,17 +541,19 @@ far on a software device.
 
 ```bash
 tools/verify-tick-steps.sh              # ARCHITECTURE.md 8f's table against src/core/SimulationDriver.cpp (tools/check.sh docs runs it)
-tools/verify-tick-steps.sh --selftest   # its eight controls: no table, a missing row, two rows swapped, a statement that is not there, one on two lines, one only in a comment, a source that moved, an unknown step
+tools/verify-tick-steps.sh --selftest   # its seventeen controls: no table or section, a missing row, two rows swapped, a statement that is not there, on two lines, only in a comment (of four kinds), a source that moved, an unknown step, a statement no row quotes, and three that must not fail
 ```
 
 The tick (`SimulationDriver::Simulate`) is twenty named steps in a fixed order: `contacts-clear`, `interp-begin`, `input-latch`, `input-phase`, `plan`, `events-begin`, `physics`, `clock`, `sprites`, `layers`,
 `contacts-fold`, `debug-contacts`, `tracker`, `scripts`, `commands`, `events-end`, `interp-end`, `input-end`, `pace`, `load-break`. **They are the hook points a card or a change cites instead of a line of
-`SupersonicApp.cpp`** (the tick is not there any more, and a line number is true for one commit): S1's "tracker before layers" moves `tracker` above `layers`, S19's replay lines and S26's other input source
+`SupersonicApp.cpp`** (the tick is not there any more, and a line number is true for one commit): S1's "tracker before layers" moves `tracker` above `layers` and `contacts-fold` with it (the tracker is fed the list that step completes), S19's replay lines and S26's other input source
 edit `input-phase`, S6's events are `events-begin` and `events-end`, S7's dial is `plan` and `pace`. ARCHITECTURE.md 8f gives each name its function, what it is for and the statement that anchors it, plus the
-frame's phases as one table (`Run` against `RunFrame`) and the three cadence findings (H1, H3, H7). The check holds that table to the source: one row a name, in the tick's order, each quoted statement on
-exactly one non-comment line of `Simulate`, found in the rows' order. It reads spelling and order and never meaning (a step whose function changed while its statement did not passes), and
-`tests/test_simdriver.cpp` holds the same order as source-text markers and by behaviour; an edit that moves a step on purpose edits the table in the same commit. Five mutants of it are kept
-(patches `c8-D1` to `c8-D5` beside `docs/planning/2026-11-29-hu17-mutants/README.md`, each caught by `tools/check.sh docs` for its own reason).
+frame's phases as one table (`Run` against `RunFrame`) and the three cadence findings (H1, H3, H7). The check holds that table to the source: one row a name IN THAT SECTION (a table-shaped row elsewhere in the document is not read), in the tick's order, each quoted statement on
+exactly one line of `Simulate` once its comments are removed (`//`, `/* */`, `#if 0`), found in the rows' order, and every top-level statement of the tick's loop containing one a row quotes (a
+step added without a row fails; a statement added inside a step's own block is the step's, and is not read). It reads spelling and order and never meaning (`if (false)` over a statement, or a step
+whose function changed while its statement did not, passes), and `tests/test_simdriver.cpp` holds the same order as source-text markers (`driverPhases`, twenty-six of them: the twenty steps with
+`input-latch` as two statements, and the frame's five around them) and by behaviour; an edit that moves a step on purpose edits the table in the same commit. Nine mutants of it are kept
+(patches `c8-D1` to `c8-D9` beside `docs/planning/2026-11-29-hu17-mutants/README.md`, each caught by `tools/check.sh docs` for its own reason).
 
 #### `headless`: the window-less run, held by real processes (HU17, C7)
 

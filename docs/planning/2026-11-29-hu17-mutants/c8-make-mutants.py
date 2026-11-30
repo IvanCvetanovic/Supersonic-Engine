@@ -4,13 +4,18 @@
     python3 -I c8-make-mutants.py <worktree> <folder>
 
 <worktree> is a clean checkout of the commit under test (a `git worktree add --detach`); each edit is asserted to apply exactly once and the diff is written to <folder>.
-Five patches, each a way for the table of ARCHITECTURE.md 8f and the driver's source to stop saying the same thing:
+Nine patches, each a way for the table of ARCHITECTURE.md 8f and the driver's source to stop saying the same thing (D1 to D5 were the first gate's; D6 to D9 are the four
+holes the C8 review found in it, which the first gate passed and the fixed one fails):
 
   c8-D1  the SOURCE moves the scripts statement above the layers' (an edit a card about the tick makes on purpose, made here without the table)
   c8-D2  the TABLE loses the tracker's row
   c8-D3  the SOURCE renames the statement the `input-end` row quotes
   c8-D4  the SOURCE gains a second `m_p.pacer.EndTick();` in the tick, so the `pace` row's statement names two lines and so neither
   c8-D5  the TABLE has the layers' row and the tracker's swapped
+  c8-D6  the SOURCE disables `Input::EndReplayedTick();` in a block comment
+  c8-D7  the SOURCE replaces that statement and leaves it in a trailing comment
+  c8-D8  the SOURCE disables `ScriptEngine::ApplyPendingCommands(...)` with #if 0
+  c8-D9  the SOURCE gains a twenty-first step (a statement between two steps) that no row quotes
 """
 import os, subprocess, sys
 
@@ -76,3 +81,20 @@ assert len(il) == 1 and len(it) == 1
 lines[il[0]], lines[it[0]] = lines[it[0]], lines[il[0]]
 wr(ARCH, '\n'.join(lines))
 emit('c8-D5-the-table-swaps-two-rows.patch')
+
+# D6: a step disabled with a block comment (the first gate read only whole-line // comments).
+once(SRC, '        Input::EndReplayedTick();\n', '        /* Input::EndReplayedTick(); */\n')
+emit('c8-D6-the-source-disables-a-step-in-a-block-comment.patch')
+
+# D7: the statement replaced and left in a trailing comment.
+once(SRC, '        Input::EndReplayedTick();\n', '        Input::EndReplayedTickNow(); // Input::EndReplayedTick();\n')
+emit('c8-D7-the-source-leaves-a-statement-in-a-trailing-comment.patch')
+
+# D8: a step disabled with #if 0.
+once(SRC, '        ScriptEngine::ApplyPendingCommands(m_p.registry);\n',
+     '#if 0\n        ScriptEngine::ApplyPendingCommands(m_p.registry);\n#endif\n')
+emit('c8-D8-the-source-disables-a-step-with-if-0.patch')
+
+# D9: a twenty-first step between two steps, with no row.
+once(SRC, '        m_p.pacer.EndTick();\n', '        NewSystem::Update(m_p.registry, gameTick);\n        m_p.pacer.EndTick();\n')
+emit('c8-D9-the-source-gains-a-step-no-row-quotes.patch')
