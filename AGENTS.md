@@ -121,7 +121,10 @@ subproject build would define twice. `tools/check.sh options` holds the claim: `
 is a game's `CMakeLists.txt` in a few lines (`add_subdirectory` of the engine with no `SUPERSONIC_*` option) that fails the
 configure if the engine made an editor, a plugin, an engine suite or `SupersonicHeadless` for a game that did not ask, builds
 one suite through `supersonic_add_test` (`tests/subproject/suite/subproject_probe.cpp`) and runs it; a second configure asks for the
-headless program and must get it, and a third asks and tells the probe it expects none, which must FAIL with the probe's own words.
+headless program and must get it, and a third asks and tells the probe it expects none, which must FAIL with the probe's own words. A CMake cache remembers an option's
+value from the first configure of a tree, so a tree kept from an earlier run would hide a default that had become ON; every configure of those trees therefore starts with
+`-USUPERSONIC_BUILD_*` (before any `-D`, which a later `-U` would drop), and `tests/subproject/cache-control` is the control that shows the hazard real and the arguments effective.
+The probe's suite runs with `ctest --no-tests=error`, so a suite that was no longer registered fails and does not read "No tests were found" and pass.
 
 ### Test
 
@@ -515,7 +518,7 @@ tools/check.sh --help         # all of them: tsan, tidy, options, all
 tools/check.sh frames         # a scene rendered twice: the same picture, and a later frame differs; and a start that cannot succeed exits with its error (tools/verify-failed-start.sh), and the two startup paths no corpus line runs held to what the unmodified app printed (`tools/verify-startup-paths.sh`, below), and `--headless` handed straight to a `SupersonicApp` is refused with its sentence, exit 1, no hang (its `--forward-host` leg)
 tools/check.sh corpus         # the 29 corpus lines run by the windowed trace host AND the headless one on one tree, every trace column but vp and asp equal, and every recording replayed across the two modes (the windowed half needs a display)
 tools/check.sh options        # tests and plugin OFF, SupersonicHeadless there (MainScene's pin), and a game's view of the engine: tests/subproject
-tools/check.sh headless       # the window-less run held by real processes, NO display needed: the four pins and K9 to K12 through SupersonicHeadless, two processes beside one plugin, the exit-code table, the link check (about fifteen seconds with the tree built)
+tools/check.sh headless       # the window-less run held by real processes, NO display needed (one control, (b) of the two-process leg, opens a window where it can: NOT CHECKED without one, a failure under SUPERSONIC_REQUIRE_DISPLAY=1): the four pins and K9 to K12 through SupersonicHeadless, two processes beside one plugin, the exit-code table, the link check (about fifteen seconds with the tree built)
 tools/check.sh device         # the suites that need a Vulkan device (ctest -L device), and again with the capture labels asked for
 tools/check.sh validation     # the same, and a rendered scene, with the validation layers PROVEN on
 tools/check.sh fixtures       # the nine fixture scenes and the two reference scenes, twice each, against this GPU's md5s
@@ -549,14 +552,21 @@ It needs no display, no Vulkan device and no window, which is the point of it: i
    corpus (the parented collider, the interpolated worlds) through `sim_trace_headless` (`tests/sim_trace_headless.cpp`) with the pins `replay` gives the windowed trace host (`verify_corpus_pins`). Each run is the script's three
    steps plus BOTH corrupted-checkpoint controls (the last checkpoint, and tick 60), which must fail at their tick; a pin that moved is a bug and never a value to re-pin.
 2. **Two processes beside one plugin** (`tools/verify-headless-two-process.sh`). Two copies of one MainScene run of 1,000,000 frames (about five seconds each) are started at once beside one
-   `GameScripts`, and the folder is listed every 10 ms until both end: both must exit 0 with the same `[Headless] ... hash=... result=ok`, and no `*.loaded*` or `*.staged` file may appear at any poll (the
-   windowed app copies the plugin to `<stem>.loaded<serial><ext>`, and two processes write the same names; a headless host loads it in place and writes nothing). Its controls, run first: a planted
-   `GameScripts.loaded7.so` must be seen by the poller; two runs of 100 and 101 frames must have different hashes and a refused line must fail the exit check; and, where there is somewhere to open a window, the
-   windowed engine run in a folder of its own must have ITS copy seen by the same poller (without a display that one control says NOT RUN: the name `*.loaded*` is then held by `test_hotreload` and by the plant).
+   `GameScripts`, and the folder is listed every 10 ms until both end: both must exit 0, BOTH MUST HAVE LOADED THE PLUGIN (`[HotReload] loaded GameScripts... with N script(s)`: a host that logs "failed to load" and
+   goes on, as one does with MainScene, exits 0 with one hash and writes nothing beside a plugin it never opened), with the same `[Headless] ... hash=... result=ok`, and no `*.loaded*` or `*.staged` file may
+   appear at any poll (the windowed app copies the plugin to `<stem>.loaded<serial><ext>`, and two processes write the same names; a headless host loads it in place and writes nothing). **The folder's own
+   modification and change times, to the nanosecond (`stat`), must also be what they were before the runs**, because a copy made and removed between two polls of 10 ms (copy, dlopen, unlink) is seen by no poll;
+   a poll count under 25 (a faster machine ending sooner) is answered with four times the frames, up to three times, and only then fails. Every program runs under `timeout` (`SUPERSONIC_TWO_PROCESS_LIMIT`
+   seconds, default 600; `gtimeout` where macOS has coreutils, and a note where it has neither), so a hung host fails with status 124 and does not hang the step. Its controls, run first: a planted
+   `GameScripts.loaded7.so` must be seen by the poller; a file made and removed at once must move the folder's times and a plain listing must not; two runs of 100 and 101 frames must have different hashes, a refused
+   line must fail the exit check and each control run must have loaded the plugin; a run beside a text file named `GameScripts.so` exits 0 with a hash and must NOT read as loaded; and, where there is somewhere to
+   open a window, the windowed engine run in a folder of its own must have ITS copy seen by the same poller. **That last control (b) is NOT CHECKED without a display or `xvfb-run`, and under
+   `SUPERSONIC_REQUIRE_DISPLAY=1` that is a FAILURE of the step** (the name `*.loaded*` is otherwise held by `test_hotreload` and by the plant alone).
 3. **The exit-code table** (`tools/verify-headless-exit-table.sh`, which was `c6-exit-table.sh` among the mutants' files until C7). Thirty rows, each a real process: its exit status, a sentence of its stderr or
    stdout, and whether it printed the result line. It is the only gate on what a MAIN returns (`SupersonicHeadless`'s and `SupersonicEngine --headless`'s: a refused line is 2, `SupersonicEngine --bogus` stays 1, the
    branch comes before the engine's log sink so a headless run writes no `supersonic.log`); every suite reads `RunHeadless` and the parser, and none can read a main. `--selftest` runs the table against wrappers of the
-   real programs (one that exits 1 where they exit 2, one that drops stderr, one that does nothing) and requires each to FAIL.
+   real programs (one that exits 1 where they exit 2, one that drops stderr, one that does nothing) and requires each to FAIL, and runs one row against a program that hangs, which must fail with 124
+   in one second. Every row runs under `timeout` (`SUPERSONIC_EXIT_TABLE_LIMIT`, default 120 seconds), so a main that hangs, as the rows aimed at the stall guard would if it regressed, fails its row.
 4. **The link check** (`tools/verify-headless-link.sh`, Linux only). `SupersonicHeadless`, `test_simdriver`, `sim_trace_headless` and `headless_probe_host` must: (1) NEED none of `libvulkan`, `libasound`,
    `libX11` (`readelf -d`); (2) have no undefined `vk[A-Z]*` or `snd_*` symbol, a weak one included (`nm -u`); (3) DEFINE no `glfw*`, `ImGui_ImplGlfw*`, `ImGui_ImplVulkan*`, `Supersonic::Window`,
    `Supersonic::VulkanRenderer` or `Supersonic::EditorLayer` symbol (`nm -C --defined-only`); and (4) the closure of `core/SimulationDriver.hpp`, `RecordingSession.hpp`, `SimulationHost.hpp`,
@@ -568,7 +578,9 @@ It needs no display, no Vulkan device and no window, which is the point of it: i
    `SupersonicEngine` does not NEED it, and the third-party `entt/platform/` and `glm`'s `simd/platform.h` in the closure are shown NOT to trip (4). **What it does not say:** the ImGui CORE (967
    `ImGui::` symbols from `imgui.cpp`, `imgui_draw.cpp`, `imgui_widgets.cpp` and `imgui_tables.cpp`) IS linked into every headless program, because `PlayMode.cpp` calls `TimeTravelDebugger::Clear()` and that object
    also defines `RenderImGuiPanel`; it needs no library, no window and no GPU, so the check forbids the BACKENDS and the window and prints the count. (`ImGui_ImplStbTrueType_*` are the font rasteriser inside
-   `imgui_draw`, not a backend.) Moving `RenderImGuiPanel` out of that object would let the check say "no `ImGui::` symbol": an optional follow-up for the owner, not done.
+   `imgui_draw`, not a backend.) Moving `RenderImGuiPanel` out of that object would let the check say "no `ImGui::` symbol": an optional follow-up for the owner, not done. **A stripped program is a failure,
+   not a pass**: (2) and (3) read symbols, and `nm` on a stripped binary prints "no symbols" where every name looked for is absent, so each requires what it reads to be there (some undefined symbol; `main`
+   among the defined ones) and says the program has no symbols when it is not; a stripped copy of `SupersonicEngine` is the control, and (1), which reads the dynamic section a strip leaves, must still fail it.
 
 What it does not hold: a picture, the windowed engine's own loop (that is `replay`, and `corpus`), MSVC or any other compiler's link (the link check reads ELF), or the plugin folder being read-only (`test_hotreload`
 holds that where the suite runs as a user who cannot write there).
@@ -600,6 +612,12 @@ runs, is not in a packaged game); all twelve recordings reproduced across the mo
 recording and exit, and the windowed one on every file of all 29 lines. A column that differs other than `vp` and `asp` is a FINDING with its first differing line, never a value to adjust, and neither host nor any
 frozen file is edited to make it go away. `vp` and `asp` are held equal on Linux (`--view-must-match`; the window is the size it was asked for) and reported only elsewhere, because a real desktop's display scaling
 can make the framebuffer larger than `--window`: `SUPERSONIC_CORPUS_VIEW=report` or `equal` overrides either way.
+
+`modes` compares only what it can show was compared: a line whose two traces are EMPTY (a trace layer that did not attach in either host, or a `SUPERSONIC_TRACE` path neither honoured) reads as no difference in
+any column, so it is a FAILURE with its own sentence, a line with rows on one side only is one too, and the `vp and asp` sentence says how many F rows it compared (and `NOT COMPARED` when none). The
+packaged-game line is required of every headless run but K17's, the one anchor the parser refuses before the manifest is read; K19a to c and K20 print it and are held to it. `--base` compares the windowed
+set with the old binary's traces on EVERY file, stdout and stderr included, which name the device: that is the same-machine form (the cloud box, where the base was made). On another machine use
+`compare --base <set> --files trace,recording.replay,exit` of C0's item, and READ `vp`, `asp`, `ptr` and `cur`, which a window and a pointer legitimately change.
 
 The headless half needs no display and runs first (twice, byte-identical, and every line's pin); the windowed half is NOT CHECKED without a display or `xvfb-run` (the tool exits 77 after the headless half, and
 `tools/check.sh` prints it and, under `SUPERSONIC_REQUIRE_DISPLAY=1`, fails like every other step). `SUPERSONIC_CORPUS_BASE` is for HU17's own commits: the old binary's traces go stale the first time a card changes
