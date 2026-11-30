@@ -3535,6 +3535,89 @@ beside `ReplayDiverged`), where it used to end as "Replay reproduced X of N" wit
 A replay without `--frames` is a person's to resume and is never failed.
 `tools/verify-replay-stall.sh` runs it for real through `tests/replay_stall_host.cpp`.
 
+### 8f. The tick's twenty steps, the frame's phases, and three behaviours that depend on the cadence
+
+HU17 moved the tick out of `SupersonicApp::Run` into `SimulationDriver::Simulate` (`src/core/SimulationDriver.cpp`), statement for statement and in the order it had.
+The tick is **twenty named steps in a fixed order** (a step may be two or three statements), and the NAMES are the hook points: a card or a change that must say where
+in the tick it acts names the step, and never a line of `SupersonicApp.cpp` (the tick is not there any more, and every line number older than HU17 describes nothing).
+S1's "tracker before layers" is an edit that moves `tracker` above `layers`; S19's replay lines and S26's other input source edit `input-phase`
+(`RecordingSession::Step`, whose end-of-replay rule is one function, `RecordingSession::ReplayExhausted`); S6's events are `events-begin` and `events-end`; S7's dial is
+`plan` and `pace`; S11 and S22a name theirs the same way. The table is held to the code by `tools/verify-tick-steps.sh` (run by `tools/check.sh docs`, with its own
+controls): every row has to be the only row of its name, each statement it quotes has to be on exactly one non-comment line of `SimulationDriver::Simulate`, and the
+statements have to be found in the order of the rows. `tests/test_simdriver.cpp` holds the same order as source-text markers (`driverPhases`, with mutants), and the
+frozen transcription of the old frame (`LegacyFrame`) holds it by behaviour.
+
+| Step | Calls | What it does, and why it is where it is | Statement(s) |
+|---|---|---|---|
+| `contacts-clear` | `m_contacts` | Clears THIS tick's contact list. Per tick and not per frame: a frame that ran two ticks used to hand the second one the first's contacts, so Enter, Stay and Exit were a function of how many ticks the frame ran. | `m_contacts.clear();` |
+| `interp-begin` | `InterpolationSystem::BeginTick` | Puts the authoritative pose back into the hashed `TransformComponent` before anything moves (the frame before drew the interpolated one). | `InterpolationSystem::BeginTick(m_p.registry);` |
+| `input-latch` | `Input::BeginTickInput`, `UIInput::BeginTickClicks` | Hands this tick the key and click edges nothing has consumed yet: a frame that runs no tick keeps the press, a frame that runs three reports it to one. | `Input::BeginTickInput();` and `UIInput::BeginTickClicks(m_p.registry);` |
+| `input-phase` | `RecordingSession::Step` | Writes this tick's input down, or feeds a recording back and compares its checkpoints. It returns false for a replay that has run out of ticks, and that is the tick's FIRST exit (`break`): after `contacts-clear`, `interp-begin` and `input-latch`, before `plan`, so an abandoned tick is never charged to the pacer. | `if (!m_p.recording.Step(m_p.registry, clock.tick)) break;` |
+| `plan` | `TickPacer::BeginTick` | The dial's tick begins: it marks the tick as running and returns what the tick runs (`TimeControl::TickPlan`: physics, sprites, contacts, scripts, `held`). The plan is the dial as the tick began, so a hold asked for during tick k takes effect on tick k+1. | `m_p.pacer.BeginTick();` |
+| `events-begin` | `EventQueue::BeginTick` | Moves the pending events to the list this tick's layers and scripts read, sorted by a total key, and makes `Emit` legal. After `input-phase` (the checkpoint must see what the last tick left pending); a held tick delivers nothing and keeps what is pending. | `EventQueue::BeginTick(m_p.registry, tickPlan.held);` |
+| `physics` | `PhysicsSystem::Update`, once per substep | The solver at `physicsStep` (a 20 Hz tick runs three 1/60 substeps, a 60 Hz tick runs one); every substep but the last appends its contacts to `m_contacts`. Not run when the plan holds the world, and the step's contact list is then cleared. | `PhysicsSystem::Update(m_p.registry, physicsStep, &m_stepContacts);` |
+| `clock` | `SimulationClock` | `++clock.tick`, advanced once per tick and never from the frame delta, and a held tick is counted again as held (the world's own time does not advance for it). | `++clock.tick;` and `if (tickPlan.held) ++clock.heldTicks;` |
+| `sprites` | `SpriteAnimationSystem::Update` | Sprite flipbooks on the tick, before the layers, so a game that reads a sprite's frame in its own `FixedUpdate` reads this tick's. | `SpriteAnimationSystem::Update(m_p.registry, gameTick);` |
+| `layers` | `LayerStack::FixedUpdate` | A game's simulation, on the game's tick, after physics. They run under a hold too (they read the tracker through the registry). | `m_p.layers.FixedUpdate(m_p.registry, gameTick);` |
+| `contacts-fold` | `m_contacts`, `m_frameContacts` | Adds the last substep's contacts to this tick's list, then folds the whole tick into the frame's running total (the editor's contact count). One place decides what a tick's contacts are. | `m_contacts.insert(m_contacts.end(), m_stepContacts.begin(), m_stepContacts.end());` and `m_frameContacts.insert(m_frameContacts.end(),` |
+| `debug-contacts` | `DebugContactMemory::OnTick` | The physics debug view's own copy of this tick's contacts, EVERY tick whatever the view's switch says (`tests/test_debugdraw.cpp` reads this statement's place in `src/core/SimulationDriver.cpp`). | `m_debugContacts.OnTick(m_contacts);` |
+| `tracker` | `ContactTracker::Update` (`HoldTick` under a hold) | Turns the tick's contacts into Enter, Stay and Exit. Held, it is told so and fed nothing, or it would report Exit for every pair that is touching. | `m_p.contactTracker.Update(m_contacts);` |
+| `scripts` | `ScriptEngine::Update` | The built-in and plugin scripts, on the game tick; not run under a hold. | `ScriptEngine::Update(m_p.registry, gameTick);` |
+| `commands` | `ScriptEngine::ApplyPendingCommands` | The spawns and destroys the script pass queued, applied inside the same tick, so a spawn exists before the next tick runs. | `ScriptEngine::ApplyPendingCommands(m_p.registry);` |
+| `events-end` | `EventQueue::EndTick` | The tick's events end after the last thing that can emit (the commands just applied emit `ENTITY_DESTROYED`): what was delivered is cleared and `Emit` is refused until the next `events-begin`. | `EventQueue::EndTick(m_p.registry);` |
+| `interp-end` | `InterpolationSystem::EndTick` | What this tick produced is what the next frames interpolate towards; after the scripts, so it holds the tick's whole result. | `InterpolationSystem::EndTick(m_p.registry);` |
+| `input-end` | `Input::EndReplayedTick` | The recorded input stops standing in for the devices here and not one line later: the rest of the frame is per frame, and the editor camera must not read a replayed mouse delta. | `Input::EndReplayedTick();` |
+| `pace` | `TickPacer::EndTick` | The pacer counts the tick (and the perf sample's tick count is read from it by `Run` after the call). | `m_p.pacer.EndTick();` |
+| `load-break` | `SceneManager::HasPending` | The tick's SECOND exit, after `pace`: a tick asked for a different scene, so the frame runs no more ticks of this one (the load itself is at frame scope, below the editor's UI, in `ApplyPendingSceneLoad`). | `if (m_p.sceneManager.HasPending()) break;` |
+
+What is not a step: before the loop `Simulate` begins the frame (`BeginFrame`, the frame's contact list cleared) and after it ends it (`EndFrame`, `clock.alpha`, and the
+stall guard that ends a replay nothing will resume); `gameTick`, `physicsSubsteps`, `physicsStep` and the `clock` reference are taken ONCE per frame, so a layer that
+edits `clock.fixedDelta` mid-frame changes the next frame, not the next tick. The same function is reached by `SupersonicApp::Run` (between the editor's two gates) and
+by `SimulationDriver::RunFrame` (the headless composite); there is one tick and two callers.
+
+**The frame's phases, as one table.** `SupersonicApp::Run` keeps the order and the window; each phase that needs no window, device, audio or editor is a call of the
+driver, made at the statement where the phase stood. `RunFrame` is the same order written once more for a caller with no window, and a source-text case in
+`tests/test_simdriver.cpp` requires the two lists equal modulo exactly the omissions in the last column.
+
+| Phase | Function | `Run` | `RunFrame` | Left out of `RunFrame` and why |
+|---|---|---|---|---|
+| frame delta | `ComputeFrameDelta` (`core/FrameTiming.hpp`) | yes | no (the host is handed its delta) | no wall clock in virtual time; a delta that is NaN, infinite or negative is a frame of 0 seconds, said once |
+| devices | `InputPolling::Poll` | yes | `Input::Update(RawInputState{})`, a snapshot of nothing | a window has the devices |
+| camera input | `EditorCamera::Update` in edit mode, `CameraSystem::Update` in Play | yes | no | per frame and window-driven (a mouse delta); no window, no pointer |
+| input discard, `SyncScene` | `SimulationDriver::PreSimulate` | yes | yes | |
+| the tick | `SimulationDriver::Simulate` (the twenty steps above) | between the editor's two gates | yes | the gates (`ShouldSimulate() \|\| stepping`, not rewinding) are Run's |
+| interpolation | `SimulationDriver::Interpolate` | yes | yes | |
+| audio, animation, particles, the time-travel record | `AudioSystem`, `AnimationSystem`, `ParticleSystem`, `TimeTravelDebugger` | yes | no | no audio device, no animation library, nothing hashed or traced by them |
+| the layers' `OnUpdate` | `SimulationDriver::UpdateLayers` | yes | yes | |
+| world transforms, pass 1 | `SimulationDriver::ResolveWorldTransforms` | yes | yes | |
+| the viewport and the camera's aspect | `EditorLayer::BuildUI` (a window) / `PublishVirtualViewport` (the host, from `--window`) | `BuildUI` | virtual view | equal at equal `--window` (the windowed trace host and the headless one agree on both columns) |
+| a pending scene load | `SimulationDriver::ApplyPendingSceneLoad` | yes | yes | |
+| edit-mode clears, click discard, tracker republish | `ClearContactViews`, `SimulationDriver::CloseFrameInput` | yes | `CloseFrameInput(true)` | the edit-mode clears are the editor's |
+| `ImGui::Render`, material sync, the sprite uv apply, the UI input pass | the editor and the renderer | yes | no | no window or device |
+| world transforms, pass 2 | `SimulationDriver::ResolveWorldTransforms` | yes | yes | |
+
+**Three behaviours that depend on the cadence, found by the characterisation and not repaired** (the corpus pins them on the old code, so a later change that moves one
+is a recorded one and not an accident; each is a Behaviour card's, not HU17's).
+
+- **H1, the parent's world matrix a tick's physics reads is the one the previous frame left.** `TransformSystem::UpdateWorldTransforms` runs twice per frame, after the
+  ticks and never inside one, and `PhysicsSystem` reads a parent's matrix from the `WorldTransformComponent` it fills (its own comment says "one step stale"). So a
+  parented collider under a moving parent simulates from a value that depends on how many ticks the frame ran and on what the last frame left: the same tick of
+  `tests/smoke/driver_parented.scene` hashes `767c2846df990bac` at one tick a frame (corpus line K9) and `dfc65f02ab21ca51` at 0.04 s (K10). No pinned scene reaches it (the
+  only parented entity of `MainScene` has neither collider nor body), which is why no pin ever showed it.
+- **H3, the final checkpoint of an interpolated world hashes the drawn pose.** `InterpolationSystem::BeginTick` restores the authoritative pose before every tick, so every
+  in-loop checkpoint hashes it; `finishRecording` (now `RecordingSession::Finish`) hashes after the last frame's `Apply`, which depends on alpha. `MainScene` with every
+  entity interpolated has the in-loop checkpoint `a2a03d74d31e2069` at tick 120 as without (K11a, K1) and a different final one at alpha 0 (`dc4a67859e950593`, K11b). Where
+  H1 and H3 meet, a body under an INTERPOLATED parent reads the parent's drawn pose of the previous frame (K12), which depends on the previous frame's alpha.
+- **H7, a replay run past the end of an interpolated recording diverges at its final checkpoint.** The extra frame's `BeginTick` restores the authoritative pose and
+  `Apply` at alpha 1 draws it, where the recording's last `Apply` at alpha 0 drew the pose before the last tick: K16a and K16b exit 1 with `Replay diverged at tick 120`, and a
+  headless replay given `--frames` past the recording's end does the same (`tests/test_simdriver.cpp`). A headless replay with no `--frames` stops at the recording's
+  last tick (the exhaustion test is at the top of `RunHeadless`'s loop) and does not meet it.
+
+The cases that hold them are `test_simdriver`'s `testTheParentMatrixThePhysicsReadsIsTheOneTheLastFrameLeft`, `testTheFinalHashIsOfTheDrawnPose` and
+`testAChildUnderAnInterpolatedParentReadsTheDrawnPoseOfTheLastFrame`, the K9 to K12 pins of `tools/check.sh replay` and `headless`, and the corpus lines K16a and K16b.
+Nothing here says the behaviour is right. `InterpolatedTransformComponent` is added at run time and no scene holds it; Magic Portals adds it in code, which is why the
+findings are reported to the owner (UPGRADING, the HU17 entries) and not left to be found.
+
 ### 8d. Saving a game's own components
 
 `ComponentCodec` is the single reader and writer for an entity, and it named

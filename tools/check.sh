@@ -393,9 +393,21 @@ EXTERNAL
         echo "NOT CHECKED - no python3 (or python 3) on PATH: the golden tables were not compared with tools/random_ref.py."
     fi
 
+    # The tick's twenty step names (ARCHITECTURE.md 8f) are the hook points other cards cite instead of a line of SupersonicApp.cpp, so the table that gives each its place
+    # is held to the driver's source: one row a name, in the tick's order, each quoted statement on exactly one non-comment line of SimulationDriver::Simulate, in the rows'
+    # order. Its own controls run with it (a table check that cannot fail is the failure this repository has shipped before). Plain bash, grep, sed and awk.
+    if ! bash tools/verify-tick-steps.sh; then
+        fail_msg ARCHITECTURE.md "the tick's step table (8f) and src/core/SimulationDriver.cpp disagree (the lines above say where)"
+        fail=1
+    fi
+    if ! bash tools/verify-tick-steps.sh --selftest; then
+        fail_msg tools/verify-tick-steps.sh "a control of the step-name check is broken (the lines above say which)"
+        fail=1
+    fi
+
     if [ "$fail" -eq 0 ]; then
         # Say only what ran: the last line must not claim a check agreed when the check for it did not run.
-        local -a agreed=("documented counts" "the badge" "the table" "the registrations" "the named paths")
+        local -a agreed=("documented counts" "the badge" "the table" "the registrations" "the named paths" "the tick's step names")
         local missing=""
         if [ "$pin_checked" -eq 1 ]; then agreed+=("the shader pin"); else missing="the shader pin was NOT checked: no cmake"; fi
         if [ "$golden_checked" -eq 1 ]; then agreed+=("the golden tables"); else missing="${missing:+$missing; }the golden tables were NOT CHECKED, see above"; fi
