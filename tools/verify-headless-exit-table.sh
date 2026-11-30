@@ -17,7 +17,10 @@
 # --selftest is the table's own control, because a table that passes a program that does nothing, or one whose status or words moved, is a gate that
 # cannot fail: it builds a scratch tree whose SupersonicHeadless and headless_probe_host are WRAPPERS of the real ones, one that turns every exit status
 # 2 into 1 and one that drops stderr, runs the table against each, and requires both to FAIL (and the table of an untouched wrapper to pass). It prints
-# CONTROL BROKEN and exits 1 when one does not.
+# CONTROL BROKEN and exits 1 when one does not. It also runs one row against a program that hangs, with a limit of one second, which must fail with status 124.
+#
+# Every program is run under timeout(1) (SUPERSONIC_EXIT_TABLE_LIMIT seconds each, default 120; macOS has none, coreutils' gtimeout is used if it is there, and the script says when
+# neither is): a main that hangs, which is what the rows aimed at the stall guard would do if the guard regressed, FAILS its row with status 124 and does not hang the step.
 set -uo pipefail
 B="${1:?usage: verify-headless-exit-table.sh <build tree> [--engine|--selftest]}"
 ENGINE=0; SELFTEST=0
@@ -33,12 +36,19 @@ PROBE="$B/tests/headless_probe_host"
 SCENE=assets/scenes/MainScene.scene
 fails=0
 
+LIMIT="${SUPERSONIC_EXIT_TABLE_LIMIT:-120}"
+STOPPER=()
+# (An array that may be empty is expanded as ${a[@]+"${a[@]}"}: under bash earlier than 4.4, macOS's /bin/bash 3.2, "${a[@]}" of an empty array is an unbound variable under `set -u`.)
+if command -v timeout >/dev/null 2>&1; then STOPPER=(timeout "$LIMIT")
+elif command -v gtimeout >/dev/null 2>&1; then STOPPER=(gtimeout "$LIMIT")
+else echo "note: no timeout(1) or gtimeout here: a program that hangs would hang this script (install coreutils)." >&2; fi
+
 # row <label> <expected exit> <stderr must contain, or -> <stdout must contain, or -> <result line expected: yes|no> <command...>
 row() {
     local label="$1" want="$2" err="$3" out="$4" line="$5"; shift 5
-    "$@" > "$T/out.txt" 2> "$T/err.txt"; local code=$?
+    ${STOPPER[@]+"${STOPPER[@]}"} "$@" > "$T/out.txt" 2> "$T/err.txt"; local code=$?
     local ok=1 why=""
-    [ "$code" = "$want" ] || { ok=0; why="$why exit $code (wanted $want);"; }
+    [ "$code" = "$want" ] || { ok=0; why="$why exit $code (wanted $want$( [ "$code" = 124 ] && echo "; 124 is the limit of ${LIMIT}s: the program hung" ));"; }
     if [ "$err" != "-" ] && ! grep -qF -- "$err" "$T/err.txt"; then ok=0; why="$why stderr lacks '$err';"; fi
     if [ "$out" != "-" ] && ! grep -qF -- "$out" "$T/out.txt"; then ok=0; why="$why stdout lacks '$out';"; fi
     local has=no; grep -q '^\[Headless\] scene=' "$T/out.txt" && has=yes
@@ -74,14 +84,27 @@ if [ $SELFTEST = 1 ]; then
     expect_table exit1 fail "a program that exits 1 where it exits 2 fails"
     expect_table nostderr fail "a program that says nothing on stderr fails"
     expect_table nothing fail "a program that does nothing and exits 0 fails"
+    # A program that hangs fails its row with 124 and does not hang the table: the limit is one second for this row alone.
+    if [ "${#STOPPER[@]}" -eq 0 ]; then
+        echo "  NOT CHECKED: no timeout(1) here, so a hung program is not stopped and the control for it cannot run"
+    else
+        saved_stopper=("${STOPPER[@]}"); saved_fails=$fails; saved_limit=$LIMIT; STOPPER=("${saved_stopper[0]}" 1); LIMIT=1
+        started_at=$SECONDS
+        row "a program that hangs" 0 - - - sh -c 'exec sleep 60' > "$T/hang.txt"   # (not in $( ): a subshell would lose the row's count of its own failure)
+        hang_line="$(cat "$T/hang.txt")"
+        STOPPER=("${saved_stopper[@]}"); LIMIT=$saved_limit; hang_fails=$fails; fails=$saved_fails
+        if [ "$hang_fails" -eq $((saved_fails + 1)) ] && printf '%s\n' "$hang_line" | grep -q '^FAIL.*124' && [ $((SECONDS - started_at)) -lt 20 ]; then
+            echo "  control held: a program that hangs fails its row with 124 in $((SECONDS - started_at)) s ($hang_line)"
+        else echo "CONTROL BROKEN: a program that hangs was not stopped and failed with 124: [$hang_line] after $((SECONDS - started_at)) s" >&2; broken=1; fi
+    fi
     if [ $broken -ne 0 ]; then echo "selftest: CONTROL BROKEN" >&2; exit 1; fi
     echo "selftest: every control held."
     exit 0
 fi
 
-"$HEADLESS" --scene "$SCENE" --frames 180 --record "$T/rec.replay" > /dev/null 2>&1
+${STOPPER[@]+"${STOPPER[@]}"} "$HEADLESS" --scene "$SCENE" --frames 180 --record "$T/rec.replay" > /dev/null 2>&1
 awk '$1=="checkpoint" && $2==180 {print "checkpoint 180 deadbeefdeadbeef"; next} {print}' "$T/rec.replay" > "$T/bad.replay"
-"$HEADLESS" --scene "$SCENE" --frames 1 --fixed-step 0.001 --record "$T/zero.replay" > /dev/null 2>&1
+${STOPPER[@]+"${STOPPER[@]}"} "$HEADLESS" --scene "$SCENE" --frames 1 --fixed-step 0.001 --record "$T/zero.replay" > /dev/null 2>&1
 : > "$T/blocker"
 
 row "0 a run"                                   0 -                   "result=ok"            yes "$HEADLESS" --scene "$SCENE" --frames 60
@@ -119,7 +142,7 @@ if [ $ENGINE = 1 ]; then
     # A headless run opens no file of its own, and the engine's log (`supersonic.log` beside the executable) is opened by the line AFTER the branch: a copy of the engine in a
     # folder of its own is run headless, and the folder must hold no log afterwards (found when the branch placed after the log sink was caught by no row at all: E12).
     mkdir -p "$T/eng" && cp "$ENG" "$T/eng/SupersonicEngine"
-    "$T/eng/SupersonicEngine" --headless --scene "$SCENE" --frames 5 > /dev/null 2>&1; ecode=$?
+    ${STOPPER[@]+"${STOPPER[@]}"} "$T/eng/SupersonicEngine" --headless --scene "$SCENE" --frames 5 > /dev/null 2>&1; ecode=$?
     if [ $ecode = 0 ] && [ ! -e "$T/eng/supersonic.log" ]; then
         echo "PASS  0 SupersonicEngine --headless writes no log file beside the executable"
     else

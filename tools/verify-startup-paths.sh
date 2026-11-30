@@ -62,6 +62,13 @@ BROKEN=0
 fail() { echo "FAIL $*" >&2; FAILED=1; }
 broken() { echo "CONTROL BROKEN: $*" >&2; BROKEN=1; }
 
+# A limit on every program started here: `timeout` is GNU coreutils, which macOS lacks (Homebrew's coreutils call it gtimeout). Without either the programs run unlimited, and the script
+# says so, where it used to call a `timeout` that was not there and read every case as exit 127.
+STOPPER=()
+if command -v timeout >/dev/null 2>&1; then STOPPER=(timeout 120)
+elif command -v gtimeout >/dev/null 2>&1; then STOPPER=(gtimeout 120)
+else echo "note: no timeout(1) or gtimeout here: a program that hangs would hang this script (install coreutils)." >&2; fi
+
 # A window needs a display; with none, xvfb-run supplies one, and with neither the windowed cases are NOT CHECKED.
 RUNNER=()
 WINDOWED=1
@@ -83,12 +90,12 @@ game_dir() {
 RUN_CODE=0
 run_windowed() {
     local d="$1" program="$2"; shift 2
-    ${RUNNER[@]+"${RUNNER[@]}"} timeout 120 "$d/$program" --hidden --frames 5 --fixed-step --window 320x180 "$@" > "$d/out.txt" 2>&1
+    ${RUNNER[@]+"${RUNNER[@]}"} ${STOPPER[@]+"${STOPPER[@]}"} "$d/$program" --hidden --frames 5 --fixed-step --window 320x180 "$@" > "$d/out.txt" 2>&1
     RUN_CODE=$?
 }
 run_headless() {
     local d="$1" program="$2"; shift 2
-    timeout 120 "$d/$program" --frames 5 --window 320x180 "$@" > "$d/out.txt" 2>&1
+    ${STOPPER[@]+"${STOPPER[@]}"} "$d/$program" --frames 5 --window 320x180 "$@" > "$d/out.txt" 2>&1
     RUN_CODE=$?
 }
 
