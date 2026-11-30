@@ -1,10 +1,10 @@
 diff --git a/src/core/SimulationHost.cpp b/src/core/SimulationHost.cpp
-index 5af84a4..ad029bb 100644
+index 3c7351a..c2989c5 100644
 --- a/src/core/SimulationHost.cpp
 +++ b/src/core/SimulationHost.cpp
-@@ -189,7 +189,6 @@ SimulationHost::SimulationHost(const LaunchOptions& options, const GameManifest*
- SimulationHost::~SimulationHost() {
-     m_layers.Clear(&m_registry);
+@@ -216,7 +216,6 @@ SimulationHost::~SimulationHost() {
+         SUPERSONIC_LOG_ERROR("SimulationHost") << "a layer's OnDetach threw something that is not a std::exception while the host was being destroyed" << std::endl;
+     }
      m_registry.clear();
 -    m_registry.ctx().erase<ContactTracker*>();
      m_registry.ctx().erase<SceneManager*>();

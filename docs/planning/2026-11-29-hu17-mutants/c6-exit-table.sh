@@ -53,6 +53,7 @@ row "2 OnFixedUpdate throws"                    2 "[Headless] fatal: the probe's
 row "2 OnDetach throws (was std::terminate, 134, after the result line)" 2 "[Headless] fatal: the probe's OnDetach threw" - no env SUPERSONIC_PROBE=throw-detach "$PROBE" --scene "$SCENE" --frames 30
 row "2 a thrown int"                            2 "[Headless] fatal: unknown exception" -    no  env SUPERSONIC_PROBE=throw-int@5 "$PROBE" --scene "$SCENE" --frames 30
 row "2 SupersonicHeadless refuses a command line" 2 "unrecognised option" -                  no  "$HEADLESS" --bogus
+row "2 SupersonicHeadless refuses a bad flag AFTER a good run (it must not run the scene)" 2 "unrecognised option" - no "$HEADLESS" --scene "$SCENE" --frames 5 --bogus
 row "2 SupersonicHeadless refuses --hidden"     2 "--headless and --hidden cannot both be given" - no "$HEADLESS" --hidden --frames 5
 row "0 SupersonicHeadless --help prints the usage" 0 -                "Usage: SupersonicEngine [options]" no "$HEADLESS" --help
 row "2 SupersonicHeadless --import-assets alone is the engine's, not a frame count's" 2 "--import-assets is SupersonicEngine's" - no "$HEADLESS" --import-assets

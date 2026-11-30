@@ -1,0 +1,15 @@
+diff --git a/src/core/SimulationHost.cpp b/src/core/SimulationHost.cpp
+index 3c7351a..bfc00b0 100644
+--- a/src/core/SimulationHost.cpp
++++ b/src/core/SimulationHost.cpp
+@@ -208,8 +208,8 @@ SimulationHost::SimulationHost(const LaunchOptions& options, const GameManifest*
+ // code and a destructor is noexcept, so a throw from it stops HERE, said once in the log, where the app's lets it reach std::terminate. A caller that wants to SEE the throw calls
+ // Detach first (RunHeadless does, inside its own try); what is left for the destructor is then nothing.
+ SimulationHost::~SimulationHost() {
+-    try {
+-        Detach();
++    Detach();
++    if (false) try {
+     } catch (const std::exception& error) {
+         SUPERSONIC_LOG_ERROR("SimulationHost") << "a layer's OnDetach threw while the host was being destroyed: " << error.what() << std::endl;
+     } catch (...) {

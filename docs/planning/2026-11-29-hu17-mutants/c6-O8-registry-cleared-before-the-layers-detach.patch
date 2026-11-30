@@ -1,14 +1,12 @@
 diff --git a/src/core/SimulationHost.cpp b/src/core/SimulationHost.cpp
-index 5af84a4..4a8b7b5 100644
+index 3c7351a..8943dc6 100644
 --- a/src/core/SimulationHost.cpp
 +++ b/src/core/SimulationHost.cpp
-@@ -187,8 +187,8 @@ SimulationHost::SimulationHost(const LaunchOptions& options, const GameManifest*
- // The app's destructor, in its order: the layers FIRST, so that OnDetach still sees entities; then the registry; then the pointers the registry's context holds
- // to members that go below. (The members that go with it are destroyed in reverse of their declaration, the driver first.)
+@@ -208,6 +208,7 @@ SimulationHost::SimulationHost(const LaunchOptions& options, const GameManifest*
+ // code and a destructor is noexcept, so a throw from it stops HERE, said once in the log, where the app's lets it reach std::terminate. A caller that wants to SEE the throw calls
+ // Detach first (RunHeadless does, inside its own try); what is left for the destructor is then nothing.
  SimulationHost::~SimulationHost() {
--    m_layers.Clear(&m_registry);
-     m_registry.clear();
-+    m_layers.Clear(&m_registry);
-     m_registry.ctx().erase<ContactTracker*>();
-     m_registry.ctx().erase<SceneManager*>();
- }
++    m_registry.clear();
+     try {
+         Detach();
+     } catch (const std::exception& error) {

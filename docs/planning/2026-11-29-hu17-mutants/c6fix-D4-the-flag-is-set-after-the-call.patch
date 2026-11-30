@@ -1,0 +1,14 @@
+diff --git a/src/core/SimulationHost.cpp b/src/core/SimulationHost.cpp
+index 3c7351a..3bcf644 100644
+--- a/src/core/SimulationHost.cpp
++++ b/src/core/SimulationHost.cpp
+@@ -224,8 +224,8 @@ SimulationHost::~SimulationHost() {
+ // (it would throw again, and this time from a destructor); the layers pushed before it are then destroyed without an OnDetach, which is what a throw out of a detach loop means.
+ void SimulationHost::Detach() {
+     if (m_detached) return;
+-    m_detached = true;
+     m_layers.Clear(&m_registry);
++    m_detached = true;
+ }
+ 
+ void SimulationHost::PushLayer(std::unique_ptr<EngineLayer> layer) {

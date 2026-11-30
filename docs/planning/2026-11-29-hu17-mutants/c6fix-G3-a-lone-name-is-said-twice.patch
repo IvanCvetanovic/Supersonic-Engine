@@ -1,0 +1,13 @@
+diff --git a/src/core/SimulationHost.cpp b/src/core/SimulationHost.cpp
+index 3c7351a..f7e2383 100644
+--- a/src/core/SimulationHost.cpp
++++ b/src/core/SimulationHost.cpp
+@@ -161,7 +161,7 @@ SimulationHost::SimulationHost(const LaunchOptions& options, const GameManifest*
+         if (!unresolved.empty()) {
+             // The first name leads the sentence (the words the scripts grep); the list of every name the scene lacks follows only where there is more than one.
+             std::string others;
+-            if (unresolved.size() > 1) {
++            if (unresolved.size() > 0) {
+                 std::string names;
+                 for (const std::string& name : unresolved) {
+                     if (!names.empty()) names += ", ";

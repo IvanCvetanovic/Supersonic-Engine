@@ -1,9 +1,9 @@
 diff --git a/src/core/HeadlessRun.cpp b/src/core/HeadlessRun.cpp
-index 1f2d139..243a169 100644
+index 9a01f77..2eee6f0 100644
 --- a/src/core/HeadlessRun.cpp
 +++ b/src/core/HeadlessRun.cpp
-@@ -100,7 +100,7 @@ int RunHeadless(const LaunchOptions& options, const GameManifest* manifest, cons
- #else
+@@ -101,7 +101,7 @@ int RunHeadless(const LaunchOptions& options, const GameManifest* manifest, cons
+     std::ostream& out = streams.out != nullptr ? *streams.out : std::cout;
      try {
          // A game's main may build its options without the parser, whose refusal this repeats: with no --frames and no recording to play nothing ends the run.
 -        if (options.maxFrames <= 0 && options.replayPath.empty()) {

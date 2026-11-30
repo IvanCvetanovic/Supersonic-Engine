@@ -1,0 +1,12 @@
+diff --git a/tests/CMakeLists.txt b/tests/CMakeLists.txt
+index 722898d..7c3e918 100644
+--- a/tests/CMakeLists.txt
++++ b/tests/CMakeLists.txt
+@@ -245,7 +245,6 @@ if (TARGET GameScripts)
+     add_dependencies(sim_trace_host sim_trace_host_plugin)
+     # test_simdriver's plugin cases need the same copy beside ITS binary (the same folder): a tree that builds only the suite (`--target test_simdriver`, a mutant's tree) had none,
+     # and the cases said NOT CHECKED over a green suite.
+-    add_dependencies(test_simdriver sim_trace_host_plugin)
+ endif()
+ 
+ # NOT a suite: THE HEADLESS TRACE HOST (HU17, C6), the second half of the corpus's pair. The same observer (tests/trace/TraceLayer.hpp) and the same extras

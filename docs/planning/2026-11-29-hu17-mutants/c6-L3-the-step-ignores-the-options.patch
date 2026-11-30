@@ -1,12 +1,12 @@
 diff --git a/src/core/SimulationHost.cpp b/src/core/SimulationHost.cpp
-index 5af84a4..6e374f9 100644
+index 3c7351a..420deb1 100644
 --- a/src/core/SimulationHost.cpp
 +++ b/src/core/SimulationHost.cpp
-@@ -81,7 +81,6 @@ SimulationHost::SimulationHost(const LaunchOptions& options, const GameManifest*
+@@ -92,7 +92,6 @@ SimulationHost::SimulationHost(const LaunchOptions& options, const GameManifest*
+             said << m_options.fixedDelta;
+             throw HeadlessRefusal("--fixed-step wants a step in (0, 1] seconds, got " + said.str());
+         }
+-        m_step = m_options.fixedDelta;
      }
  
-     // A tick has no clock to follow here, so the step is the one asked for, and 1/60 where none was (a parsed --headless always has one).
--    if (m_options.fixedDelta > 0.0f) m_step = m_options.fixedDelta;
- 
      // The virtual view a layer's ViewportInfo reports, published after pass 1 of every frame by RunFrame, where BuildUI publishes the real one: --window WxH, else the
-     // manifest's size, else 1280x720 (GameRuntime::ResolveWindowSize, the rule the window's size follows).

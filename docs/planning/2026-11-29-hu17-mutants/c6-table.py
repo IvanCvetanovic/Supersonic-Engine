@@ -2,7 +2,7 @@
 """Summarises /home/user/hu17-base/evidence-c6/mutants/*/verdict.txt into a table: mutant | what caught it | the unit failures."""
 import re, sys
 from pathlib import Path
-root = Path('/home/user/hu17-base/evidence-c6/mutants')
+root = Path(sys.argv[1] if len(sys.argv) > 1 else "/home/user/hu17-base/evidence-c6/mutants")
 rows = []
 for d in sorted(root.iterdir()):
     v = d / 'verdict.txt'

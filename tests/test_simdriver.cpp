@@ -123,6 +123,7 @@
 #include <functional>
 #include <iterator>
 #include <limits>
+#include <locale>
 #include <map>
 #include <memory>
 #include <new>
@@ -6546,14 +6547,24 @@ void testALayerWhoseDetachThrowsIsExitTwoAndNeverATerminate() {
         }
         CHECK_MSG(*calls == 1, "and the destructor does not ask it a third time, nor lets anything out of it");
     }
-    {   // a host that was never detached: the destructor detaches, a throw stops there (logged), and the process takes another host
+    {   // a host that was never detached: the destructor detaches, a throw stops there (logged, as an error), and the process takes another host
         auto calls = std::make_shared<int>(0);
+        Log::Clear();
         {
             SimulationHost host(headlessOptions(kMainScene, 5), &manifest);
             host.PushLayer(std::make_unique<DetachThrower>(calls, 1));
             host.RunFrames(2);
         }
         CHECK_MSG(*calls == 1, "a throw out of the destructor's own detaching is swallowed, once");
+        CHECK_MSG(loggedExactly(Log::Level::Error, "SimulationHost", "a layer's OnDetach threw something that is not a std::exception while the host was being destroyed") == 1,
+                  "and said once, as an error, by the host");
+        Log::Clear();
+        {
+            SimulationHost host(headlessOptions(kMainScene, 5), &manifest);
+            host.PushLayer(std::make_unique<DetachThrower>(calls, 0));
+        }
+        CHECK_MSG(loggedExactly(Log::Level::Error, "SimulationHost", "a layer's OnDetach threw while the host was being destroyed: detach threw") == 1,
+                  "a std::exception is said with its what()");
         SimulationHost next(headlessOptions(kMainScene, 5), &manifest);
         CHECK_MSG(next.RunFrames(3) == 3, "and the guard was given back: the process takes another host");
     }
@@ -6568,6 +6579,37 @@ void testALayerWhoseDetachThrowsIsExitTwoAndNeverATerminate() {
     }
     const HeadlessOutcome fine = runHeadlessCapturing(headlessOptions(kMainScene, 30));
     CHECK_MSG(fine.code == 0 && fine.err.empty(), "the next run exits 0: " + fine.err);
+    restHeadlessProcess();
+}
+
+// A layer that leaves the world different when it goes: OnDetach moves every transform. What a windowed final checkpoint holds is the world BEFORE this runs (the app's
+// Finish compares before its destructor), so the hash a headless run prints must be that one.
+struct DetachMovesTheWorld final : EngineLayer {
+    const char* Name() const override { return "HeadlessDetachMover"; }
+    void OnDetach(entt::registry& registry) override {
+        for (const auto entity : registry.view<TransformComponent>()) registry.get<TransformComponent>(entity).position = glm::vec3(999.0f, 999.0f, 999.0f);
+    }
+};
+
+void testTheHashOnTheResultLineIsTheWorldBeforeTheLayersDetach() {
+    // THE HASH IS READ BEFORE Detach (HeadlessRun.cpp): `host.Hash()` is what a windowed run's final checkpoint holds, the world after the last frame's last phase, and a layer's
+    // OnDetach is the app's teardown, which comes after the compare. A Detach moved above the hash read would print the world a layer left behind it, and nothing but the text of
+    // the function and this case would say so (a layer that only LOOKS at the registry, as every other case here, leaves the hash as it was).
+    restHeadlessProcess();
+    const HeadlessOutcome plain = runHeadlessCapturing(headlessOptions(kMainScene, 30));
+    const HeadlessOutcome moved = runHeadlessCapturing(headlessOptions(kMainScene, 30), [](SimulationHost& host) { host.PushLayer(std::make_unique<DetachMovesTheWorld>()); });
+    CHECK_MSG(plain.code == 0 && moved.code == 0, "both runs reach their end: " + plain.err + moved.err);
+    CHECK_MSG(!headlessField(plain.out, "hash").empty() && headlessField(plain.out, "hash") == headlessField(moved.out, "hash"),
+              "a layer that moves every transform in OnDetach leaves the printed hash as the world was at the end of the last frame: " + headlessField(plain.out, "hash") + " and " +
+                  headlessField(moved.out, "hash"));
+    // The control: the same layer's move IS visible to the hash, so the equality above is not an accident of a hash that cannot see a transform.
+    const GameManifest manifest = editorManifest();
+    SimulationHost host(headlessOptions(kMainScene, 30), &manifest);
+    host.RunFrames(30);
+    const uint64_t before = host.Hash();
+    host.PushLayer(std::make_unique<DetachMovesTheWorld>());
+    host.Detach();
+    CHECK_MSG(host.Hash() != before, "(the control) the same layer's OnDetach does change what the registry hashes to");
     restHeadlessProcess();
 }
 
@@ -6620,6 +6662,23 @@ void testAStepThatTheParserWouldRefuseIsRefusedByTheHost() {
     refusedStep("a NaN step", std::numeric_limits<float>::quiet_NaN());
     refusedStep("a negative step", -0.5f);
     refusedStep("a step above a second", 2.0f);
+    // It says what it was handed, in the C locale whatever the global one is (a game that sets one must still get one sentence a script can read).
+    const auto saidFor = [&](float step) {
+        LaunchOptions options = headlessOptions(kMainScene, 5);
+        options.fixedDelta = step;
+        return runHeadlessCapturing(options).err;
+    };
+    CHECK_MSG(saidFor(std::numeric_limits<float>::infinity()).find(", got inf") != std::string::npos, "an infinite step is said as `got inf`");
+    CHECK_MSG(saidFor(2.0f).find(", got 2\n") != std::string::npos, "and a step of two as `got 2`");
+    {
+        struct CommaPunct : std::numpunct<char> {
+            char do_decimal_point() const override { return ','; }
+        };
+        const std::locale before = std::locale::global(std::locale(std::locale::classic(), new CommaPunct));
+        const std::string said = saidFor(-0.5f);
+        std::locale::global(before);
+        CHECK_MSG(said.find(", got -0.5\n") != std::string::npos, "and in the classic locale, not the global one's comma: " + said);
+    }
     {   // the endless case itself: a replay and no frames. Refused before anything runs, so there is no loop to hang in.
         const HeadlessOutcome recorded = [&]() {
             LaunchOptions options = headlessOptions(kMainScene, 30);
@@ -6746,8 +6805,14 @@ void testTheAnimationAbiIsAbsentHeadless() {
 
 void testTheHullColliderLoadsTheSameHeadless() {
     // K21 IN UNIT FORM. A hull collider is loaded from INSIDE a tick (ConvexHullCache::For(registry).Get(...) from PhysicsSystem::Update), through the glTF loader's
-    // tangent generation, which dispatches per-vertex jobs. The windowed app has the job system's workers; a headless host starts none, so Dispatch runs inline. The jobs
-    // write only their own vertex, so the two give the same bytes: the same world, run with a pool up and with none, ends in the same hash.
+    // tangent generation, which dispatches per-vertex jobs. The windowed app has the job system's workers; a headless host starts none, so Dispatch runs inline. The same world,
+    // run with a pool up and with none, ends in the same hash.
+    //
+    // WHAT THIS CASE DOES NOT HOLD (the C6 review): that a pool changes no byte of a tangent. The model (assets/models/monument.gltf) has 48 vertices, which is ONE group of
+    // the 2048 computeTangents hands Dispatch, and a dispatch of one group runs inline even with a pool up (JobSystem::Dispatch), so the two runs below execute the same
+    // code on the same thread; and the collider reads vertex POSITIONS alone, so its hash could not see a tangent in any case. What this case holds is that a hull collider
+    // loaded inside a tick WORKS in a host with no job system and gives the world the windowed app's pool gives. The pool-versus-inline bytes of a tangent over a mesh of
+    // several groups are test_meshgen's testLargeMeshIsIdenticalWithAndWithoutWorkers (16,384 vertices, eight groups, tangents compared).
     restHeadlessProcess();
     const GameManifest manifest = editorManifest();
     const std::string scene = "tests/smoke/driver_hull.scene";
@@ -6828,9 +6893,9 @@ namespace {
 // could count them), and dropping its call from runTests() failed nothing; it now reports its legs in one check, makes two checks in every tree, and joins this list.
 // C6 raises the source-text floor to 190 with its first commit (the app's refusal as the constructor's first statement, 6 checks, and the end-of-replay rule's one site, 7), and the
 // driver-only floor to 734 (740 with the stalled-replay case, C6's third commit, and 750 with the case of RunFrames and RunUntil and the died-leaves-no-recording leg, C6's fourth) and the source-text floor to 225 with the host: the headless cases add 118 driver-only checks (the two that need the plugin are outside it, whose counts
-// depend on the tree, and testThePluginCasesRanWhereAPluginIsBesideTheTest holds that each ran where it could) and the constructor's order, the loop's shape, the destructor and PushLayer add 35. The statement sweep of the host's own functions then showed five statements that nothing held, and the cases that hold them raise the driver-only floor to 772 (the other floor stays 225: none is a source-text case): the default input bindings and the built-in scripts being there after the constructor, a record path in folders that are not there yet, two scripts that are not registered named once each and in order, the layers detaching while the registry still holds the world, and a game manifest starting its own scene with the asset root anchored once and said once, and a recording that cannot be written when the run ends (exit 2, no result line). C6's fix pass raises them to 805 and 226 (both still EXACT: a floor of one more fails each, as the pass's control showed): a layer whose OnDetach throws, a disabled script nobody registered, a step the parser would refuse and a quit latched before the run add 33 to the first, and the destructor's pin, now two (the destructor and Detach), 1 to the second.
+// depend on the tree, and testThePluginCasesRanWhereAPluginIsBesideTheTest holds that each ran where it could) and the constructor's order, the loop's shape, the destructor and PushLayer add 35. The statement sweep of the host's own functions then showed five statements that nothing held, and the cases that hold them raise the driver-only floor to 772 (the other floor stays 225: none is a source-text case): the default input bindings and the built-in scripts being there after the constructor, a record path in folders that are not there yet, two scripts that are not registered named once each and in order, the layers detaching while the registry still holds the world, and a game manifest starting its own scene with the asset root anchored once and said once, and a recording that cannot be written when the run ends (exit 2, no result line). C6's fix pass raises them to 813 and 226 (both still EXACT: a floor of one more fails each, as the pass's control showed): a layer whose OnDetach throws, a disabled script nobody registered, a step the parser would refuse, a quit latched before the run and the hash read before the layers detach add 36 to the first, and the checks the statement sweep of the new statements asked for (what the destructor logs, the number in the step's refusal and the locale it is said in) 5 more, and the destructor's pin, now two (the destructor and Detach), 1 to the second.
 void testTheDriverOnlyCasesWereRun(int checks) {
-    constexpr int kDriverOnlyChecks = 805;
+    constexpr int kDriverOnlyChecks = 813;
     CHECK_MSG(checks >= kDriverOnlyChecks, "the driver-only cases made " + std::to_string(checks) + " checks (at least " + std::to_string(kDriverOnlyChecks) +
                                                " are expected: a case was dropped from the list, or lost checks)");
 }
@@ -6920,6 +6985,7 @@ static void runTests() {
     testRunFramesAndRunUntilStopWhenTheGameQuitsAndAskTheirPredicateBetweenFrames();
     testAHostDetachesItsLayersWhileTheWorldIsWhole();
     testALayerWhoseDetachThrowsIsExitTwoAndNeverATerminate();
+    testTheHashOnTheResultLineIsTheWorldBeforeTheLayersDetach();
     testADisabledScriptNobodyRegisteredIsNotRefusedBecauseTheAppDoesNotWarnAboutIt();
     testAStepThatTheParserWouldRefuseIsRefusedByTheHost();
     testRunHeadlessResetsNoProcessGlobalAndAQuitLatchedBeforeItIsHonoured();
@@ -6940,6 +7006,6 @@ static void runTests() {
     testTheSourceTextCasesWereRun(::test::g_checks - checksBeforeTheSourceTextCases);
 }
 
-// The floor is the harness's guard against a suite that quietly ran less. It was 40 while the suite was 163 checks, 650 of 685 after C3, 870 of 919 after the phases, 1310 of 1389 after RunFrame, 1330 of 1400 after the stage's mutants, 1370 of 1453 after C4's fix pass, and was 1440 of 1526 after C5 (the startup cases; the same number in every tree since the fix pass, where it was 1529 in a tree with no plugin beside the test binary), was 1660 of 1746 after C6 (the headless cases and the cases its statement sweep asked for; 1732 in a tree with no plugin beside the test binary, where the two plugin cases and the guard's expectation of them are the difference), and is 1766 after C6's fix pass: the count in a tree with NO plugin beside the binary (1780 where there is one), the number every tree makes at least, with the four cases of the pass (a throwing OnDetach, a disabled script, a step the parser would refuse, a latched quit) in it: the
+// The floor is the harness's guard against a suite that quietly ran less. It was 40 while the suite was 163 checks, 650 of 685 after C3, 870 of 919 after the phases, 1310 of 1389 after RunFrame, 1330 of 1400 after the stage's mutants, 1370 of 1453 after C4's fix pass, and was 1440 of 1526 after C5 (the startup cases; the same number in every tree since the fix pass, where it was 1529 in a tree with no plugin beside the test binary), was 1660 of 1746 after C6 (the headless cases and the cases its statement sweep asked for; 1732 in a tree with no plugin beside the test binary, where the two plugin cases and the guard's expectation of them are the difference), and is 1774 after C6's fix pass: the count in a tree with NO plugin beside the binary (1788 where there is one), the number every tree makes at least, with the five cases of the pass (a throwing OnDetach, the hash before the detach, a disabled script, a step the parser would refuse, a latched quit) in it: the
 // worlds, the driver-only cases and the source-text cases each have a count of their own above, and this one catches the rest.
-TEST_MAIN("test_simdriver", 1766)
+TEST_MAIN("test_simdriver", 1774)

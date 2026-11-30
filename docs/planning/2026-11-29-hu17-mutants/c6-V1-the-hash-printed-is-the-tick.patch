@@ -1,8 +1,8 @@
 diff --git a/src/core/HeadlessRun.cpp b/src/core/HeadlessRun.cpp
-index 1f2d139..a0aeb24 100644
+index 9a01f77..e1f1556 100644
 --- a/src/core/HeadlessRun.cpp
 +++ b/src/core/HeadlessRun.cpp
-@@ -149,7 +149,7 @@ int RunHeadless(const LaunchOptions& options, const GameManifest* manifest, cons
+@@ -150,7 +150,7 @@ int RunHeadless(const LaunchOptions& options, const GameManifest* manifest, cons
          summary.ticks = facts.ticksReached;
          summary.hasRecorded = session.Replaying() || session.Recording();
          summary.recorded = session.Replaying() ? session.ReplayTickCount() : session.RecordingTickCount();
@@ -10,4 +10,4 @@ index 1f2d139..a0aeb24 100644
 +        summary.hash = facts.ticksReached;
          summary.result = result;
  
-         out << FormatHeadlessLine(summary) << std::endl;
+         // The layers detach HERE, with the world whole and the hash already read, and inside this try: OnDetach is game code, so a throw from it is `[Headless] fatal:` and exit 2

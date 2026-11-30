@@ -1,0 +1,20 @@
+diff --git a/src/core/HeadlessRun.cpp b/src/core/HeadlessRun.cpp
+index 9a01f77..f02ebf1 100644
+--- a/src/core/HeadlessRun.cpp
++++ b/src/core/HeadlessRun.cpp
+@@ -143,6 +143,7 @@ int RunHeadless(const LaunchOptions& options, const GameManifest* manifest, cons
+         facts.recordedTicks = session.ReplayTickCount();
+         const HeadlessResult result = HeadlessVerdict(facts);
+ 
++        host.Detach();
+         HeadlessSummary summary;
+         summary.scene = host.StartupScene();
+         summary.step = step;
+@@ -155,7 +156,6 @@ int RunHeadless(const LaunchOptions& options, const GameManifest* manifest, cons
+ 
+         // The layers detach HERE, with the world whole and the hash already read, and inside this try: OnDetach is game code, so a throw from it is `[Headless] fatal:` and exit 2
+         // with no result line (the run did not reach an end it can vouch for), where it was std::terminate out of the host's noexcept destructor after the line had been printed.
+-        host.Detach();
+ 
+         out << FormatHeadlessLine(summary) << std::endl;
+         if (const std::string note = HeadlessCutShortNote(facts); !note.empty()) err << note << std::endl;

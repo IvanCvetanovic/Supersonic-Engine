@@ -1,0 +1,13 @@
+diff --git a/src/headless_main.cpp b/src/headless_main.cpp
+index 3050f44..9816f81 100644
+--- a/src/headless_main.cpp
++++ b/src/headless_main.cpp
+@@ -17,7 +17,7 @@ int main(int argc, char** argv) {
+ 
+     if (options.helpRequested) {
+         std::cout << Supersonic::LaunchOptions::Usage();
+-        return EXIT_SUCCESS;
++        return EXIT_FAILURE;
+     }
+     // BEFORE the parser's refusal: `--import-assets` alone is refused by the parse (a headless run needs --frames or --replay), and that sentence would send the user to add a
+     // frame count to a command that is not this program's at all. Exit 2 either way; the rest of the command line is looked at once the right program is chosen.

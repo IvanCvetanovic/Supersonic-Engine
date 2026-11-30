@@ -1,0 +1,12 @@
+diff --git a/tests/CMakeLists.txt b/tests/CMakeLists.txt
+index 722898d..fb3e141 100644
+--- a/tests/CMakeLists.txt
++++ b/tests/CMakeLists.txt
+@@ -147,7 +147,6 @@ add_engine_test(test_random)
+ add_engine_test(test_hotreload)
+ # SKIP_RETURN_CODE 77: the read-only plugin folder's contrast cannot be made by a privileged process (root writes into it), and says NOT CHECKED (tests/TestHarness.hpp
+ # notChecked); a run that passed everything else ends 77, which ctest lists as Skipped and never as a pass.
+-set_tests_properties(test_hotreload PROPERTIES SKIP_RETURN_CODE 77)
+ # The library test_hotreload loads as "a plugin that cannot work": built here so it
+ # exists on every platform and generator, and handed to the suite by its path. A
+ # system library stood in before; on Windows that was a renamed copy of

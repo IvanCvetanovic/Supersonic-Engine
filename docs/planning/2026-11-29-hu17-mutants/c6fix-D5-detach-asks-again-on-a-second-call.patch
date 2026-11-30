@@ -1,0 +1,12 @@
+diff --git a/src/core/SimulationHost.cpp b/src/core/SimulationHost.cpp
+index 3c7351a..22866fc 100644
+--- a/src/core/SimulationHost.cpp
++++ b/src/core/SimulationHost.cpp
+@@ -223,7 +223,6 @@ SimulationHost::~SimulationHost() {
+ // LayerStack::Clear with the registry (OnDetach, in reverse push order), once. The flag is set BEFORE the call, so a layer that threw is not asked a second time by the destructor
+ // (it would throw again, and this time from a destructor); the layers pushed before it are then destroyed without an OnDetach, which is what a throw out of a detach loop means.
+ void SimulationHost::Detach() {
+-    if (m_detached) return;
+     m_detached = true;
+     m_layers.Clear(&m_registry);
+ }

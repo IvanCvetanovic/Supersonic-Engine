@@ -1,13 +1,13 @@
 diff --git a/src/core/SimulationHost.cpp b/src/core/SimulationHost.cpp
-index 5af84a4..4854565 100644
+index 3c7351a..99cc6ab 100644
 --- a/src/core/SimulationHost.cpp
 +++ b/src/core/SimulationHost.cpp
-@@ -144,7 +144,7 @@ SimulationHost::SimulationHost(const LaunchOptions& options, const GameManifest*
-             const std::string& name = m_registry.get<ScriptComponent>(entity).scriptName;
-             if (name != "LightFlickerScript" && ScriptRegistry::Get().Find(name) == nullptr) unresolved.insert(name);
+@@ -158,7 +158,7 @@ SimulationHost::SimulationHost(const LaunchOptions& options, const GameManifest*
+             if (!script.isEnabled) continue;
+             if (script.scriptName != "LightFlickerScript" && ScriptRegistry::Get().Find(script.scriptName) == nullptr) unresolved.insert(script.scriptName);
          }
 -        if (!unresolved.empty()) {
 +        if (false && !unresolved.empty()) {
-             std::string names;
-             for (const std::string& name : unresolved) {
-                 if (!names.empty()) names += ", ";
+             // The first name leads the sentence (the words the scripts grep); the list of every name the scene lacks follows only where there is more than one.
+             std::string others;
+             if (unresolved.size() > 1) {

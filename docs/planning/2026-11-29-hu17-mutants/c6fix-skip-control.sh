@@ -23,6 +23,23 @@ row() { # <label> <want exit> <needle in stdout or -> <command...>
 }
 [ -x "$B/tests/test_simdriver" ] || { echo "no $B/tests/test_simdriver: build the tree first"; exit 2; }
 
+# THE HARNESS'S OWN ROWS: four tiny suites built from tests/TestHarness.hpp alone, because no suite of the engine has BOTH a failure and a case that did not run (the rule
+# "a failure beats a skip" would be unread), and none runs short and skips together. Each is one `main` over the harness's own TEST_MAIN.
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
+# the harness of the TREE under test (a mutant's tree has its own tests/TestHarness.hpp), else of this checkout
+SRC="$(sed -n 's/^CMAKE_HOME_DIRECTORY:INTERNAL=//p' "$B/CMakeCache.txt" 2> /dev/null)"; [ -f "$SRC/tests/TestHarness.hpp" ] || SRC="$ROOT"
+harness_row() { # <label> <want exit> <needle or -> <body of runTests> <floor>
+    local label="$1" want="$2" needle="$3" body="$4" floor="$5"
+    printf '#include "TestHarness.hpp"\nstatic void runTests() {\n%s\n}\nTEST_MAIN("harness_probe", %s)\n' "$body" "$floor" > "$T/probe.cpp"
+    if ! c++ -std=c++20 -I"$SRC/tests" "$T/probe.cpp" -o "$T/probe" 2> "$T/probe-build.txt"; then echo "FAIL  $label: the probe did not build: $(head -2 "$T/probe-build.txt")"; fails=$((fails + 1)); return; fi
+    row "$label" "$want" "$needle" "$T/probe"
+}
+harness_row "harness: no leg skipped, no failure ends 0"                          0  "harness_probe: 2 checks, 0 failures" '    CHECK(true); CHECK(true);' 1
+harness_row "harness: a leg not run, nothing else wrong, ends 77 and says so"     77 "SKIPPED: harness_probe passed every check it made, but 1 case(s) could not run here" '    CHECK(true); ::test::notChecked("a leg");' 1
+harness_row "harness: a not-checked leg counts as ONE check"                      77 "harness_probe: 1 checks, 0 failures" '    ::test::notChecked("a leg");' 1
+harness_row "harness: a failure beats a skip (ends 1)"                            1  "harness_probe: 2 checks, 1 failures" '    CHECK(false); ::test::notChecked("a leg");' 1
+harness_row "harness: a short count beats a skip (ends 1)"                        1  "the suite skipped work" '    ::test::notChecked("a leg");' 5
+
 if [ -e "$B/tests/GameScripts.so" ] || [ -e "$B/tests/GameScripts.dll" ] || [ -e "$B/tests/libGameScripts.so" ]; then
     row "test_simdriver beside a plugin" 0 "checks, 0 failures" "$B/tests/test_simdriver"
 else

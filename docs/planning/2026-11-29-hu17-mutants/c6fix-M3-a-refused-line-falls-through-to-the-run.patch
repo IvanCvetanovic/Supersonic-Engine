@@ -1,0 +1,12 @@
+diff --git a/src/headless_main.cpp b/src/headless_main.cpp
+index 3050f44..8ec923c 100644
+--- a/src/headless_main.cpp
++++ b/src/headless_main.cpp
+@@ -27,7 +27,6 @@ int main(int argc, char** argv) {
+     }
+     if (!options.ok) {
+         std::cerr << "[Headless] " << options.error << "\n\n" << Supersonic::LaunchOptions::Usage();
+-        return Supersonic::LaunchOptions::UsageErrorExit(count, args.data());
+     }
+     return Supersonic::RunHeadless(options);
+ }

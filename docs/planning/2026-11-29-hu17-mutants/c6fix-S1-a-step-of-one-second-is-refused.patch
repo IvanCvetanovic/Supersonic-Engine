@@ -1,0 +1,13 @@
+diff --git a/src/core/SimulationHost.cpp b/src/core/SimulationHost.cpp
+index 3c7351a..9b2fb9a 100644
+--- a/src/core/SimulationHost.cpp
++++ b/src/core/SimulationHost.cpp
+@@ -86,7 +86,7 @@ SimulationHost::SimulationHost(const LaunchOptions& options, const GameManifest*
+     // the parser gets the parser's rule: a step that is set is in (0, 1] seconds. An infinite one is fed to a frame as 0 s (RunFrame says so), so no tick would ever run, and with a
+     // replay and no --frames nothing would end the run; a NaN or a negative one is no step at all.
+     if (m_options.fixedDelta != 0.0f) {
+-        if (!(m_options.fixedDelta > 0.0f && m_options.fixedDelta <= 1.0f)) {
++        if (!(m_options.fixedDelta > 0.0f && m_options.fixedDelta < 1.0f)) {
+             std::ostringstream said;
+             said.imbue(std::locale::classic());
+             said << m_options.fixedDelta;

@@ -92,12 +92,12 @@ mutants = [
     ("c6-O5-devices-answered-after-the-load", [(HOST, IGN + FOC, ""), (HOST, "    if (!world.attempted) {", IGN + FOC + "    if (!world.attempted) {")]),
     ("c6-O6-asset-scan-after-the-load", [("MOVE-SCAN-BLOCK", None, None)]),
     ("c6-O7-the-plugin-is-watched-not-loaded-in-place", [(HOST, "    m_hotReload.LoadInPlace(ScriptPluginPath());\n", "    m_hotReload.WatchPlugin(ScriptPluginPath());\n")]),
-    ("c6-O8-registry-cleared-before-the-layers-detach", [(HOST, "    m_layers.Clear(&m_registry);\n    m_registry.clear();\n", "    m_registry.clear();\n    m_layers.Clear(&m_registry);\n")]),
+    ("c6-O8-registry-cleared-before-the-layers-detach", [(HOST, "SimulationHost::~SimulationHost() {\n    try {\n        Detach();\n", "SimulationHost::~SimulationHost() {\n    m_registry.clear();\n    try {\n        Detach();\n")]),
     ("c6-O9-the-tracker-pointer-is-left-in-the-context", [(HOST, "    m_registry.ctx().erase<ContactTracker*>();\n", "")]),
     # ---- the loop and the host's own functions
     ("c6-L1-the-rule-is-greater-than", [(REC, "return m_replay != nullptr && tick >= m_replay->ticks.size();", "return m_replay != nullptr && tick > m_replay->ticks.size();")]),
     ("c6-L2-one-frame-too-many-with-frames", [(RUN, "            if (framesGiven && frame >= options.maxFrames) break;\n", "            if (framesGiven && frame > options.maxFrames) break;\n")]),
-    ("c6-L3-the-step-ignores-the-options", [(HOST, "    if (m_options.fixedDelta > 0.0f) m_step = m_options.fixedDelta;\n", "")]),
+    ("c6-L3-the-step-ignores-the-options", [(HOST, "        m_step = m_options.fixedDelta;\n", "")]),
     ("c6-L4-run-frames-ignores-the-quit-latch", [(HOST, "    while (ran < n && !Application::QuitRequested()) {", "    while (ran < n) {")]),
     ("c6-L5-run-until-asks-after-the-frame", [(HOST, "    while (ran < maxFrames && !Application::QuitRequested() && !(done && done(*this))) {\n        m_driver.RunFrame(m_step);\n        ++ran;\n    }",
                                                "    while (ran < maxFrames && !Application::QuitRequested()) {\n        m_driver.RunFrame(m_step);\n        ++ran;\n        if (done && done(*this)) break;\n    }")]),
@@ -132,6 +132,31 @@ mutants = [
     ("c6-LI7-a-missing-plugin-counts-as-an-attempt", [(HOT, "        m_status = \"plugin not present (\" + m_pluginPath + \"); built-in scripts only\";\n        SUPERSONIC_LOG_INFO(\"HotReload\") << m_status << \".\" << std::endl;\n        return false;\n    }\n\n    ++m_loadAttempts;\n    m_failureIsPermanent = false;\n\n    // From the plugin's own path", "        m_status = \"plugin not present (\" + m_pluginPath + \"); built-in scripts only\";\n        SUPERSONIC_LOG_INFO(\"HotReload\") << m_status << \".\" << std::endl;\n        ++m_loadAttempts;\n        return false;\n    }\n\n    ++m_loadAttempts;\n    m_failureIsPermanent = false;\n\n    // From the plugin's own path")]),
     ("c6-LI8-a-refused-plugin-is-not-closed", [(HOT, "        m_status = verdict.message;\n        closeLibrary(handle);\n        m_failureIsPermanent = true;\n", "        m_status = verdict.message;\n        m_failureIsPermanent = true;\n")]),
     ("c6-LI9-the-copying-path-forgets-its-copy", [(HOT, "    if (!checkOpened(handle, registerFn)) {\n        discard();\n        return false;\n    }\n", "    if (!checkOpened(handle, registerFn)) {\n        return false;\n    }\n")]),
+    # ---- THE FIX PASS (c6fix-): OnDetach, the step, a disabled script, the mains, the harness. Each is one edit of the tree the pass left.
+    ("c6fix-D1-run-headless-does-not-detach", [(RUN, "        host.Detach();\n\n", "\n")]),
+    ("c6fix-D2-detach-before-the-hash-is-read", [(RUN, "        host.Detach();\n\n", "\n"), (RUN, "        HeadlessSummary summary;\n", "        host.Detach();\n        HeadlessSummary summary;\n")]),
+    ("c6fix-D3-the-destructor-does-not-catch", [(HOST, "    try {\n        Detach();\n    } catch (const std::exception& error) {", "    Detach();\n    if (false) try {\n    } catch (const std::exception& error) {")]),
+    ("c6fix-D4-the-flag-is-set-after-the-call", [(HOST, "    m_detached = true;\n    m_layers.Clear(&m_registry);\n", "    m_layers.Clear(&m_registry);\n    m_detached = true;\n")]),
+    ("c6fix-D5-detach-asks-again-on-a-second-call", [(HOST, "    if (m_detached) return;\n", "")]),
+    ("c6fix-S1-a-step-of-one-second-is-refused", [(HOST, "m_options.fixedDelta <= 1.0f)", "m_options.fixedDelta < 1.0f)")]),
+    ("c6fix-S1b-a-step-has-no-upper-bound", [(HOST, " && m_options.fixedDelta <= 1.0f)", ")")]),
+    ("c6fix-S2-a-negative-or-nan-step-is-the-default", [(HOST, "    if (m_options.fixedDelta != 0.0f) {\n        if (!(", "    if (m_options.fixedDelta > 0.0f) {\n        if (!(")]),
+    ("c6fix-S3-no-step-given-is-refused", [(HOST, "    if (m_options.fixedDelta != 0.0f) {\n        if (!(", "    if (true) {\n        if (!(")]),
+    ("c6fix-G1-a-disabled-script-is-refused", [(HOST, "            if (!script.isEnabled) continue;\n", "")]),
+    ("c6fix-G2-an-enabled-script-is-skipped-and-a-disabled-one-refused", [(HOST, "            if (!script.isEnabled) continue;\n", "            if (script.isEnabled) continue;\n")]),
+    ("c6fix-G3-a-lone-name-is-said-twice", [(HOST, "            if (unresolved.size() > 1) {", "            if (unresolved.size() > 0) {")]),
+    ("c6fix-M1-import-assets-after-the-parse-refusal", [("MOVE-IMPORT-BLOCK", None, None)]),
+    ("c6fix-M2-help-exits-one", [("src/headless_main.cpp", "        return EXIT_SUCCESS;\n", "        return EXIT_FAILURE;\n")]),
+    ("c6fix-M3-a-refused-line-falls-through-to-the-run", [("src/headless_main.cpp", "        return Supersonic::LaunchOptions::UsageErrorExit(count, args.data());\n", "")]),
+    ("c6fix-M4-import-assets-exits-one", [("src/headless_main.cpp", "scene\\n\";\n        return 2;\n", "scene\\n\";\n        return 1;\n")]),
+    ("c6fix-H1-the-out-reference-above-the-platform-branch", [(RUN, "    // Declared here and not above: the branch above never writes the result line, and an unused reference is a warning (an error under SUPERSONIC_WERROR) there.\n    std::ostream& out = streams.out != nullptr ? *streams.out : std::cout;\n", ""),
+                                                              (RUN, "    std::ostream& err = streams.err != nullptr ? *streams.err : std::cerr;\n#if !SUPERSONIC_WINDOW_GLFW", "    std::ostream& out = streams.out != nullptr ? *streams.out : std::cout;\n    std::ostream& err = streams.err != nullptr ? *streams.err : std::cerr;\n#if !SUPERSONIC_WINDOW_GLFW")]),
+    ("c6fix-K1-a-suite-with-a-leg-not-run-ends-zero", [("tests/TestHarness.hpp", "        return 77;\n", "        return 0;\n")]),
+    ("c6fix-K2-not-checked-counts-no-check", [("tests/TestHarness.hpp", "    report(true, \"(NOT CHECKED)\", __FILE__, __LINE__, what);\n", "")]),
+    ("c6fix-K3-a-failure-is-hidden-by-the-skip", [("tests/TestHarness.hpp", "    if (g_failures != 0) return 1;\n    if (g_notChecked > 0) {", "    if (g_notChecked > 0) {")]),
+    ("c6fix-K4-hotreload-has-no-skip-return-code", [("tests/CMakeLists.txt", "set_tests_properties(test_hotreload PROPERTIES SKIP_RETURN_CODE 77)\n", "")]),
+    ("c6fix-K5-simdriver-does-not-depend-on-the-plugin-copy", [("tests/CMakeLists.txt", "    add_dependencies(test_simdriver sim_trace_host_plugin)\n", "")]),
+    ("c6fix-K6-the-floor-of-test-hotreload-is-eight-again", [("tests/test_hotreload.cpp", 'TEST_MAIN("test_hotreload", 116)', 'TEST_MAIN("test_hotreload", 8)')]),
     # ---- the record count accessor
     ("c6-C1-recording-tick-count-is-zero", [("src/core/RecordingSession.hpp", "size_t RecordingTickCount() const { return m_recording ? m_recording->ticks.size() : 0; }", "size_t RecordingTickCount() const { return 0; }")]),
 ]
@@ -141,7 +166,7 @@ def git(*args):
 
 made = 0
 for name, edits in mutants:
-    git("checkout", "-q", "--", "src")
+    git("checkout", "-q", "--", "src", "tests")
     ok = True
     for file_name, old, new in edits:
         if file_name == "MOVE-HEADLESS-BLOCK":
@@ -152,6 +177,18 @@ for name, edits in mutants:
             block = text[a:b]
             text = text[:a] + text[b:]
             anchor = "    // After the loop for the same reason: --screenshot may come after it."
+            assert text.count(anchor) == 1
+            text = text.replace(anchor, block + anchor, 1)
+            path.write_text(text)
+            continue
+        if file_name == "MOVE-IMPORT-BLOCK":
+            path = wt / "src/headless_main.cpp"
+            text = path.read_text()
+            a = text.index("    if (options.importAssets) {")
+            b = text.index("    if (!options.ok) {")
+            block = text[a:b]
+            text = text[:a] + text[b:]
+            anchor = "    return Supersonic::RunHeadless(options);"
             assert text.count(anchor) == 1
             text = text.replace(anchor, block + anchor, 1)
             path.write_text(text)
@@ -176,8 +213,8 @@ for name, edits in mutants:
             break
         path.write_text(text.replace(old, new, 1))
     if ok:
-        diff = git("diff", "--", "src").stdout
+        diff = git("diff", "--", "src", "tests").stdout
         (out / f"{name}.patch").write_text(diff)
         made += 1
-    git("checkout", "-q", "--", "src")
+    git("checkout", "-q", "--", "src", "tests")
 print(f"{made} of {len(mutants)} patches written")
