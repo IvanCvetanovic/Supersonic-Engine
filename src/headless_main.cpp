@@ -19,13 +19,15 @@ int main(int argc, char** argv) {
         std::cout << Supersonic::LaunchOptions::Usage();
         return EXIT_SUCCESS;
     }
-    if (!options.ok) {
-        std::cerr << "[Headless] " << options.error << "\n\n" << Supersonic::LaunchOptions::Usage();
-        return Supersonic::LaunchOptions::UsageErrorExit(count, args.data());
-    }
+    // BEFORE the parser's refusal: `--import-assets` alone is refused by the parse (a headless run needs --frames or --replay), and that sentence would send the user to add a
+    // frame count to a command that is not this program's at all. Exit 2 either way; the rest of the command line is looked at once the right program is chosen.
     if (options.importAssets) {
         std::cerr << "[Headless] --import-assets is SupersonicEngine's: it writes sidecars and exits, and this program runs a scene\n";
         return 2;
+    }
+    if (!options.ok) {
+        std::cerr << "[Headless] " << options.error << "\n\n" << Supersonic::LaunchOptions::Usage();
+        return Supersonic::LaunchOptions::UsageErrorExit(count, args.data());
     }
     return Supersonic::RunHeadless(options);
 }

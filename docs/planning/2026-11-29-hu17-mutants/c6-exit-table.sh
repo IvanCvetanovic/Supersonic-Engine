@@ -54,6 +54,9 @@ row "2 OnDetach throws (was std::terminate, 134, after the result line)" 2 "[Hea
 row "2 a thrown int"                            2 "[Headless] fatal: unknown exception" -    no  env SUPERSONIC_PROBE=throw-int@5 "$PROBE" --scene "$SCENE" --frames 30
 row "2 SupersonicHeadless refuses a command line" 2 "unrecognised option" -                  no  "$HEADLESS" --bogus
 row "2 SupersonicHeadless refuses --hidden"     2 "--headless and --hidden cannot both be given" - no "$HEADLESS" --hidden --frames 5
+row "0 SupersonicHeadless --help prints the usage" 0 -                "Usage: SupersonicEngine [options]" no "$HEADLESS" --help
+row "2 SupersonicHeadless --import-assets alone is the engine's, not a frame count's" 2 "--import-assets is SupersonicEngine's" - no "$HEADLESS" --import-assets
+row "2 SupersonicHeadless --import-assets with a run is refused the same" 2 "--import-assets is SupersonicEngine's" - no "$HEADLESS" --import-assets --scene "$SCENE" --frames 5
 if [ $ENGINE = 1 ]; then
     ENG="$B/SupersonicEngine"
     row "2 SupersonicEngine --headless --bogus"   2 "unrecognised option" -                  no  "$ENG" --headless --bogus
