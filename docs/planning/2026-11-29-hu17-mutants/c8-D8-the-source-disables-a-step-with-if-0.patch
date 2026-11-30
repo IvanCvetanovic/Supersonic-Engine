@@ -1,0 +1,14 @@
+diff --git a/src/core/SimulationDriver.cpp b/src/core/SimulationDriver.cpp
+index 4bf9f98..47b0f8e 100644
+--- a/src/core/SimulationDriver.cpp
++++ b/src/core/SimulationDriver.cpp
+@@ -252,7 +252,9 @@ void SimulationDriver::Simulate(const FrameInput& in) {
+         // the pass is in the middle of, and a spawn queued by one tick
+         // must exist before the next one runs rather than appearing at
+         // the end of the frame.
++#if 0
+         ScriptEngine::ApplyPendingCommands(m_p.registry);
++#endif
+ 
+         // The tick's events end HERE, after the last thing that can emit: the commands just
+         // applied emit ENTITY_DESTROYED for a script's queued destroy. What was delivered this

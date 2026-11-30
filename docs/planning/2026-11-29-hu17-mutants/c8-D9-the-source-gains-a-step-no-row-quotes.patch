@@ -1,0 +1,12 @@
+diff --git a/src/core/SimulationDriver.cpp b/src/core/SimulationDriver.cpp
+index 4bf9f98..4510061 100644
+--- a/src/core/SimulationDriver.cpp
++++ b/src/core/SimulationDriver.cpp
+@@ -272,6 +272,7 @@ void SimulationDriver::Simulate(const FrameInput& in) {
+         // watching the replay.
+         Input::EndReplayedTick();
+ 
++        NewSystem::Update(m_p.registry, gameTick);
+         m_p.pacer.EndTick();
+ 
+         // A TICK ASKED FOR A DIFFERENT SCENE, so stop ticking this one.

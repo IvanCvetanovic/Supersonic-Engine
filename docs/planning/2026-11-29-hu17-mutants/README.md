@@ -839,10 +839,10 @@ R1 to R4 were not re-run against `check.sh corpus` (`modes` changed in two place
 ## C8: the tick's step names (`c8-` patches, `c8-make-mutants.py`, `c8-run-mutant.sh`, 30 November 2026)
 
 C8 writes documents, and its one gate is the check that holds a document to the code: the table of ARCHITECTURE.md 8f ("the tick's twenty steps") against the driver's source,
-`tools/verify-tick-steps.sh`, which `tools/check.sh docs` runs with its own `--selftest` (eight controls on copies in a scratch folder). These patches are not of that tool:
-they are five ways for the TABLE and the SOURCE to stop saying the same thing, each made in a scratch worktree of the commit under test and run against `tools/check.sh docs`
+`tools/verify-tick-steps.sh`, which `tools/check.sh docs` runs with its own `--selftest` (seventeen controls on copies in a scratch folder since the C8 fix pass; eight before it). These patches are not of that tool:
+they are nine ways for the TABLE and the SOURCE to stop saying the same thing (D1 to D5 the first gate's, D6 to D9 the holes the C8 review found in it), each made in a scratch worktree of the commit under test and run against `tools/check.sh docs`
 (no build: the step reads text). `c8-make-mutants.py <worktree> <folder>` writes them from a clean checkout (each edit asserted to apply once) and `c8-run-mutant.sh <patch>`
-runs one:
+runs one (D2 and D5 are written against the table as the fix pass left it, so a worktree of an earlier commit does not take them):
 
 ```bash
 git worktree add --detach /tmp/hu17-mut-c8 <the commit under test>
@@ -858,6 +858,24 @@ git worktree remove --force /tmp/hu17-mut-c8
 | `c8-D3-the-source-renames-an-anchored-statement.patch` | the SOURCE renames the statement `input-end` quotes (`Input::EndReplayedTick();`) | CAUGHT: `step 'input-end': the statement Input::EndReplayedTick(); is not in SimulationDriver::Simulate` |
 | `c8-D4-the-source-repeats-an-anchored-statement.patch` | the SOURCE repeats `m_p.pacer.EndTick();`, so the `pace` row's quote names two lines and so neither | CAUGHT: `step 'pace': the statement m_p.pacer.EndTick(); is on 2 lines (275 276)` |
 | `c8-D5-the-table-swaps-two-rows.patch` | the TABLE has the `layers` and `tracker` rows swapped | CAUGHT: `the rows are in this order: ... sprites tracker contacts-fold debug-contacts layers scripts ...` |
+| `c8-D6-the-source-disables-a-step-in-a-block-comment.patch` | the SOURCE disables `Input::EndReplayedTick();` as `/* Input::EndReplayedTick(); */` | the first gate: **NOT CAUGHT (exit 0)**; the fixed one CAUGHT: `step 'input-end': the statement Input::EndReplayedTick(); is not in SimulationDriver::Simulate` |
+| `c8-D7-the-source-leaves-a-statement-in-a-trailing-comment.patch` | the SOURCE replaces that statement and keeps it in `// Input::EndReplayedTick();` after another one | the first gate: **NOT CAUGHT**; the fixed one CAUGHT, the same line |
+| `c8-D8-the-source-disables-a-step-with-if-0.patch` | the SOURCE wraps `ScriptEngine::ApplyPendingCommands(...)` in `#if 0` | the first gate: **NOT CAUGHT**; the fixed one CAUGHT: `step 'commands': the statement ScriptEngine::ApplyPendingCommands(m_p.registry); is not in SimulationDriver::Simulate` |
+| `c8-D9-the-source-gains-a-step-no-row-quotes.patch` | the SOURCE gains `NewSystem::Update(m_p.registry, gameTick);` between two steps, a twenty-first step the table has no row for | the first gate: **NOT CAUGHT**; the fixed one CAUGHT: `the statement at line 275 NewSystem::Update(...) is in the tick's loop and in no row's quoted statements` |
+
+**The C8 review's four holes (D6 to D9), the order they were done in.** The seventeen controls were written before the check was changed, and the eight new ones that must fail printed `CONTROL BROKEN` against the first check
+(`evidence-c8fix/01-selftest-before-the-fix.txt`: a block comment, a block comment of several lines, a trailing comment, `#if 0`, a statement no row quotes, a string holding comment openers, no section 8f, and the
+table-shaped row elsewhere in the document that has to PASS). D6 to D9 were then run against the first gate's script (`git show a48a70d:tools/verify-tick-steps.sh`, in a worktree carrying each patch) and against the fixed one, with the
+same result as the controls: four NOT CAUGHT, then four CAUGHT (`evidence-c8fix/07-c8-mutants-old-gate.txt` and `07-c8-mutants.txt`). Three things the gate still does not read, said in its header, 8f and AGENTS: meaning (`if (false)` over a statement
+passes), a statement added INSIDE a step's own block (the substep loop, the profile scopes: the row describes it, the check does not read it), and the coupling the review also found, that S1's "tracker before layers" has to move `contacts-fold`
+with it (the tracker is fed the list that step completes): the `tracker` and `contacts-fold` rows now say so in prose, and only the order of the rows and of the statements is checked.
+
+**The runner's guard.** `c8-run-mutant.sh` resets its worktree between patches (`git checkout -- .`, `git clean -fd -- tools`), and `WT` is documented as overridable, so pointing it at the working checkout discarded uncommitted changes and
+deleted untracked files under `tools/`. It refuses now, with exit 2 and before touching anything, a `WT` that is the checkout the script is in, a folder inside some other checkout, a folder that is no checkout and one that is not there, and
+its evidence folder defaults to `<WT>.evidence` instead of a path of this machine. `c8fix-runner-guard-probe.sh [runner]` makes a throwaway clone of the repository (the real checkout is never a `WT` in it), plants an uncommitted change and an
+untracked file, and runs the runner at each of those four, then at a real linked worktree, which has to be accepted (a guard that refuses everything is no guard). Against the runner as it was (`git show a48a70d:docs/planning/2026-11-29-hu17-mutants/c8-run-mutant.sh`)
+it prints `FAILED: WT is the checkout itself (... planted work LOST)` and three more `FAILED` lines; against the fixed one, five `held`. The runners of C6 and C7 (`c6-run-mutant.sh`, `c7-run-mutant.sh`) reset their worktrees the same way and
+have no such guard: they are outside the range of that review and unchanged.
 
 What this does not show, and says: the gate reads the SPELLING and the ORDER of statements and never what they mean (a step whose function changed while its statement did not passes), and
 `tests/test_simdriver.cpp` (`driverPhases`, with C3's and C4's mutants) is what holds the order by source text and by behaviour; D1, D3 and D4 also fail that suite. The first run of the

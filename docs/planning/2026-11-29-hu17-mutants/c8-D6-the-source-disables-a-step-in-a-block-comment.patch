@@ -1,0 +1,13 @@
+diff --git a/src/core/SimulationDriver.cpp b/src/core/SimulationDriver.cpp
+index 4bf9f98..5149eb1 100644
+--- a/src/core/SimulationDriver.cpp
++++ b/src/core/SimulationDriver.cpp
+@@ -270,7 +270,7 @@ void SimulationDriver::Simulate(const FrameInput& in) {
+         // frame runs per frame, and the editor camera reading a
+         // replayed mouse delta would take the view away from whoever is
+         // watching the replay.
+-        Input::EndReplayedTick();
++        /* Input::EndReplayedTick(); */
+ 
+         m_p.pacer.EndTick();
+ 

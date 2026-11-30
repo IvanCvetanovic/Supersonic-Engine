@@ -3,16 +3,25 @@
 #
 #   docs/planning/2026-11-29-hu17-mutants/c8-run-mutant.sh <patch file>
 #
-#   WT (default /tmp/hu17-mut-c8)   a scratch `git worktree add --detach` of the commit under test; it needs no build (the docs step reads text)
-#   EVIDENCE (default /home/user/hu17-base/evidence-c8/mutants)
+#   WT (default /tmp/hu17-mut-c8)   a scratch `git worktree add --detach` of the commit under test; it needs no build (the docs step reads text). It must be a git checkout of its OWN, and
+#                                   NOT the checkout this script is in: the runner resets it (`git checkout -- .`, `git clean` of tools/) between patches, which in the working checkout would
+#                                   discard uncommitted changes and delete untracked files. A WT that is this checkout, a folder inside some other checkout, or no checkout is refused (exit 2).
+#   EVIDENCE (default <WT>.evidence, next to the worktree and not inside it)   one folder a patch
 #
 # Applies the patch in the worktree with THIS checkout's tools copied over its own, runs `tools/check.sh docs`, prints one line (`<patch> | CAUGHT (exit N): <first FAIL line>` or
 # `NOT CAUGHT (exit 0)`), and puts the worktree back as it found it.
 set -uo pipefail
 PATCH="$(cd "$(dirname "$1")" && pwd)/$(basename "$1")"
-HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd -P)"
 WT="${WT:-/tmp/hu17-mut-c8}"
-EVIDENCE="${EVIDENCE:-/home/user/hu17-base/evidence-c8/mutants}"
+refuse() { echo "c8-run-mutant: refused: $1" >&2; echo "  make a scratch worktree of the commit under test:  git worktree add --detach $WT <commit>" >&2; exit 2; }
+WT_REAL="$(cd "$WT" 2>/dev/null && pwd -P)" || refuse "WT=$WT is not a folder"
+WT_TOP="$(git -C "$WT_REAL" rev-parse --show-toplevel 2>/dev/null)" || refuse "WT=$WT is not inside a git checkout"
+WT_TOP="$(cd "$WT_TOP" && pwd -P)"
+[ "$WT_TOP" != "$HERE" ] || refuse "WT=$WT is the checkout this script is in (the reset below would discard its uncommitted changes)"
+[ "$WT_TOP" = "$WT_REAL" ] || refuse "WT=$WT is a folder inside the checkout $WT_TOP, not a checkout of its own"
+WT="$WT_REAL"
+EVIDENCE="${EVIDENCE:-$WT.evidence}"
 NAME="$(basename "$PATCH" .patch)"
 mkdir -p "$EVIDENCE/$NAME"
 cd "$WT" || exit 2
