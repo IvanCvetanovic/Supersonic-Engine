@@ -1,16 +1,32 @@
 #!/usr/bin/env bash
 #
-# The rows of a headless run's exit-code table, read off REAL PROCESSES (HU17, C6). Not a standing gate (C7 owns `tools/check.sh headless`): it is what the stage's
-# proof runs and its mutants used, kept so that the owner can re-run it, and so that a mutant no unit case catches (a status the mains return) has something that can.
+# THE EXIT-CODE TABLE of a headless run, read off REAL PROCESSES (HU17, C6; a standing gate since C7: `tools/check.sh headless` runs it).
 #
-#   docs/planning/2026-11-29-hu17-mutants/c6-exit-table.sh <build tree> [--engine]
+# A suite can read what `RunHeadless` returns and what the parser says, and nothing in a suite can read what a MAIN returns: the status of
+# `SupersonicHeadless` and of `SupersonicEngine --headless`, the stderr line a script greps, the branch's place before the engine's log sink. A main whose
+# exit code or stderr line changes passed every unit case and every pinned replay (C6's mutants E10 to E12 were caught by this table and by nothing
+# else), so every row here is a real process: its exit status, a sentence of its stderr or stdout, and whether it printed the `[Headless]` result line.
 #
-# <build tree> holds SupersonicHeadless and tests/headless_probe_host; with --engine, SupersonicEngine too (it needs the Vulkan loader to START, and no display).
-# Run from the repository root (the scenes resolve against it). Prints one PASS or FAIL line per row and exits non-zero if any row failed.
+#   tools/verify-headless-exit-table.sh <build tree> [--engine]
+#   tools/verify-headless-exit-table.sh <build tree> --selftest
+#
+# <build tree> holds SupersonicHeadless and tests/headless_probe_host (RunHeadless with one layer that quits, pauses or throws); with --engine,
+# SupersonicEngine too (it needs the Vulkan loader to START, and no display: its headless branch comes before any window). It cds to the repository
+# root (the scenes resolve against it), prints one PASS or FAIL line per row (30 with --engine) and exits non-zero if any row failed.
+#
+# --selftest is the table's own control, because a table that passes a program that does nothing, or one whose status or words moved, is a gate that
+# cannot fail: it builds a scratch tree whose SupersonicHeadless and headless_probe_host are WRAPPERS of the real ones, one that turns every exit status
+# 2 into 1 and one that drops stderr, runs the table against each, and requires both to FAIL (and the table of an untouched wrapper to pass). It prints
+# CONTROL BROKEN and exits 1 when one does not.
 set -uo pipefail
-B="${1:?usage: c6-exit-table.sh <build tree> [--engine]}"
-ENGINE=0; [ "${2:-}" = "--engine" ] && ENGINE=1
-T="$(mktemp -d "${TMPDIR:-/tmp}/c6-exit-table.XXXXXX")"
+B="${1:?usage: verify-headless-exit-table.sh <build tree> [--engine|--selftest]}"
+ENGINE=0; SELFTEST=0
+case "${2:-}" in --engine) ENGINE=1 ;; --selftest) SELFTEST=1 ;; "") ;; *) echo "unknown argument: $2" >&2; exit 2 ;; esac
+# The scenes resolve against the repository root, and a tree given as a relative path is relative to where the caller stands.
+B="$(cd "$B" && pwd)" || { echo "no build tree at $1" >&2; exit 2; }
+cd "$(dirname "${BASH_SOURCE[0]}")/.."
+SELF="$PWD/tools/verify-headless-exit-table.sh"
+T="$(mktemp -d "${TMPDIR:-/tmp}/verify-headless-exit-table.XXXXXX")"
 trap 'rm -rf "$T"' EXIT
 HEADLESS="$B/SupersonicHeadless"
 PROBE="$B/tests/headless_probe_host"
@@ -29,6 +45,39 @@ row() {
     [ "$line" = "-" ] || [ "$line" = "$has" ] || { ok=0; why="$why result line: $has (wanted $line);"; }
     if [ $ok = 1 ]; then echo "PASS  $label"; else echo "FAIL  $label:$why"; fails=$((fails + 1)); fi
 }
+
+if [ $SELFTEST = 1 ]; then
+    broken=0
+    # A scratch tree whose two programs are WRAPPERS of the real ones, so that the table can be run against a program that behaves wrongly in one way.
+    make_tree() {   # <name> <mode>
+        local d="$T/$1" p
+        mkdir -p "$d/tests"
+        for p in SupersonicHeadless tests/headless_probe_host; do
+            case "$2" in
+                plain)    printf '#!/bin/sh\nexec "%s/%s" "$@"\n' "$B" "$p" > "$d/$p" ;;
+                exit1)    printf '#!/bin/sh\n"%s/%s" "$@"; c=$?; if [ "$c" -eq 2 ]; then exit 1; fi; exit "$c"\n' "$B" "$p" > "$d/$p" ;;
+                nostderr) printf '#!/bin/sh\nexec "%s/%s" "$@" 2>/dev/null\n' "$B" "$p" > "$d/$p" ;;
+                nothing)  printf '#!/bin/sh\nexit 0\n' > "$d/$p" ;;
+            esac
+            chmod +x "$d/$p"
+        done
+    }
+    expect_table() {   # <mode> <wanted: pass|fail> <what it shows>
+        make_tree "$1" "$1"
+        bash "$SELF" "$T/$1" > "$T/$1.txt" 2>&1; local code=$?
+        if [ "$2" = pass ] && [ $code -eq 0 ]; then echo "  control held: $3 (exit 0, $(grep -c '^PASS' "$T/$1.txt") rows PASS)"
+        elif [ "$2" = fail ] && [ $code -ne 0 ] && grep -q '^FAIL' "$T/$1.txt"; then echo "  control held: $3 (exit $code, $(grep -c '^FAIL' "$T/$1.txt") row(s) FAIL, the first: $(grep -m1 '^FAIL' "$T/$1.txt" | cut -c1-110))"
+        else echo "CONTROL BROKEN: $3: the table exited $code for a tree it should $2 on" >&2; tail -n 3 "$T/$1.txt" >&2; broken=1; fi
+    }
+    echo "selftest: the table against wrappers of the real programs."
+    expect_table plain pass "a wrapper that changes nothing passes (the wrapper does not break the table)"
+    expect_table exit1 fail "a program that exits 1 where it exits 2 fails"
+    expect_table nostderr fail "a program that says nothing on stderr fails"
+    expect_table nothing fail "a program that does nothing and exits 0 fails"
+    if [ $broken -ne 0 ]; then echo "selftest: CONTROL BROKEN" >&2; exit 1; fi
+    echo "selftest: every control held."
+    exit 0
+fi
 
 "$HEADLESS" --scene "$SCENE" --frames 180 --record "$T/rec.replay" > /dev/null 2>&1
 awk '$1=="checkpoint" && $2==180 {print "checkpoint 180 deadbeefdeadbeef"; next} {print}' "$T/rec.replay" > "$T/bad.replay"

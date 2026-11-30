@@ -452,7 +452,7 @@ links no Vulkan loader, GLFW or ALSA symbol, so it starts on a box that has none
 ```
 
 It prints one result line, and exits 0 (it ran, and a replay reproduced), 1 (a replay diverged, stalled or ended short) or 2 (it never ran or died); the pinned replays of
-MainScene, TimeStutter, RandomWalk and SignalDemo are reproduced by it exactly as by the app (measured by hand through the real binary in the stage that built it; the standing check is C7's), and a recording made by one was replayed by the other for MainScene and three trace-host worlds (the interpolated and the parented ones), which is all that was run. What it leaves out
+MainScene, TimeStutter, RandomWalk and SignalDemo are reproduced by it exactly as by the app (`tools/check.sh headless` runs them, and the corpus's parented and interpolated worlds K9 to K12, through the real binary with both corrupted-checkpoint controls), and a recording made by one was replayed by the other for MainScene and three trace-host worlds (the interpolated and the parented ones), which is all that was run. What it leaves out
 (a layer must `find<>` the renderer's context pointers; the script ABI's animation calls read as absent) and the full contract are in
 [AGENTS.md](AGENTS.md#running-with-no-window-device-or-audio-at-all---headless) and [ARCHITECTURE.md](ARCHITECTURE.md).
 

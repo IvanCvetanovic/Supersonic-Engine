@@ -47,7 +47,7 @@ if [ -z "$caught" ]; then
         proc="$proc verify-replay-headless:FAILS"; caught="$caught verify-replay-headless"
     fi
     ENGARG=""; [ $NEEDS_ENGINE = 1 ] && ENGARG="--engine"
-    if bash docs/planning/2026-11-29-hu17-mutants/c6-exit-table.sh $WT/build $ENGARG > "$EV/exit-table.txt" 2>&1; then
+    if bash tools/verify-headless-exit-table.sh $WT/build $ENGARG > "$EV/exit-table.txt" 2>&1; then
         proc="$proc exit-table:passes"
     else
         proc="$proc exit-table:FAILS($(grep -c '^FAIL' "$EV/exit-table.txt"))"; caught="$caught exit-table"

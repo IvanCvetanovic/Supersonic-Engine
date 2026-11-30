@@ -491,7 +491,7 @@ slipped in beside the five) and exits 0 only if each is refused (`f8-lift-diff-c
 exits 1). `c4-lift-diff.py` had the same gap and now holds the per-function counts of removed and added lines (4 and 4 in all) and exits 1 when they differ (a planted `Alpha()` to `0.0f`:
 exit 1; the real tree: exit 0 with the output it always had).
 
-## C6: the headless host (`c6-` patches, `c6-sweep.py`, `c6-exit-table.sh`)
+## C6: the headless host (`c6-` patches, `c6-sweep.py`, `tools/verify-headless-exit-table.sh`)
 
 The `c6-` patches apply to the commit "HU17 C6 (3 of 4)" (the one that adds `main`'s branch, `verify-replay.sh --headless` and the proof runs; `git log --oneline --grep 'HU17 C6 (3 of 4)'`)
 and, because they edit `src/` only, to the commit after it, which changes no file of `src/`. There are eighty-four. The card assigns H-a to H-f to this stage; the others are the
@@ -502,7 +502,7 @@ worktree of that commit (`/tmp/hu17-mut-c6`, an unmodified checkout beside it, `
 - `test_simdriver` twice: with the mutated text in the working directory (its source-text cases read it, so every wiring mutant fails one), and from the unmodified checkout (BEHAVIOUR ONLY:
   the same binary, so only a world or a driver-only case can fail); `test_launchoptions`, `test_hotreload` and `test_replay` from the build's `tests/` folder;
 - where no suite failed, `tools/verify-replay.sh --headless --exe build/SupersonicHeadless --expect-checkpoints 0:4b4f6070b2b09b25,60:d6a63d7ced40b341,120:a2a03d74d31e2069,180:146038be260a03e0`
-  and `c6-exit-table.sh build` (`--engine` for the patches that edit the mains and the app's refusal); and for those, `tools/verify-failed-start.sh --exe build/SupersonicEngine --forward-host
+  and `tools/verify-headless-exit-table.sh build` (`--engine` for the patches that edit the mains and the app's refusal); and for those, `tools/verify-failed-start.sh --exe build/SupersonicEngine --forward-host
   build/tests/replay_stall_host` under `xvfb-run -a` (that leg needs a display for its second half: without one it passes the mutant that moves `main`'s routing, which is how the first rerun of E12 read).
 
 **THE SAMPLE PLUGIN MUST BE BESIDE THE TEST BINARY.** The first run of all eighty-four was in a tree whose `build/tests/` had no `GameScripts` (the build copies it there only with the target `sim_trace_host_plugin`),
@@ -525,7 +525,7 @@ cmake --build build --parallel 4 --target SupersonicEngine SupersonicHeadless te
 (cd /tmp/hu17-mut-c6-clean && /tmp/hu17-mut-c6/build/tests/test_simdriver)    # behaviour only
 (cd build/tests && ./test_launchoptions && ./test_hotreload && ./test_replay)
 bash tools/verify-replay.sh --headless --exe build/SupersonicHeadless --expect-checkpoints 0:4b4f6070b2b09b25,60:d6a63d7ced40b341,120:a2a03d74d31e2069,180:146038be260a03e0
-bash docs/planning/2026-11-29-hu17-mutants/c6-exit-table.sh build --engine
+bash tools/verify-headless-exit-table.sh build --engine
 xvfb-run -a bash tools/verify-failed-start.sh --exe build/SupersonicEngine --forward-host build/tests/replay_stall_host
 git worktree remove --force /tmp/hu17-mut-c6 /tmp/hu17-mut-c6-clean
 ```
@@ -541,9 +541,9 @@ patch and `c6-table.py` reads its verdicts; the two have the paths of the box th
 | `c6-A4-app-refusal-after-the-log-line.patch` | A4: app refusal after the log line | test_simdriver (source text) (simdriver=2); spelling ALONE: the forwarding leg and the exit table pass |
 | `c6-C1-recording-tick-count-is-zero.patch` | C1: recording tick count is zero | test_simdriver (source text), test_simdriver (behaviour, unmodified checkout) (simdriver=1 simdriver=1) |
 | `c6-E1-diverged-exits-zero.patch` | E1: diverged exits zero | test_simdriver (source text), test_simdriver (behaviour, unmodified checkout), test_launchoptions (simdriver=3 simdriver=3 launchoptions=1) |
-| `c6-E10-main-returns-one-for-a-refused-line.patch` | E10: main returns one for a refused line | the exit-table script; caught by NO standing gate: `c6-exit-table.sh --engine` only (4 rows; C7's `tools/check.sh headless` is where a gate for it belongs) |
-| `c6-E11-main-has-no-headless-branch.patch` | E11: main has no headless branch | the exit-table script; caught by NO standing gate: `c6-exit-table.sh --engine` only (1 row: SupersonicEngine --headless then reaches the app's refusal and exits 1) |
-| `c6-E12-main-routes-after-the-log-sink.patch` | E12: main routes after the log sink | the exit-table script; caught by NO standing gate: `c6-exit-table.sh --engine`'s log-file row only, which was added for it. The first run read this patch as caught by the forwarding leg of `verify-failed-start.sh` (an exit 5 from the leg's second half); that leg cannot see this main (the forwarding host is a main of its own and the second half starts the engine without `--headless`), it passes the patch on every rerun and six runs of it on the unmodified engine, and the first failure is unexplained and not credited |
+| `c6-E10-main-returns-one-for-a-refused-line.patch` | E10: main returns one for a refused line | the exit-table script (4 rows). At C6 caught by NO standing gate; since C7 the script is `tools/verify-headless-exit-table.sh`, a step of `tools/check.sh headless` |
+| `c6-E11-main-has-no-headless-branch.patch` | E11: main has no headless branch | the exit-table script (1 row: SupersonicEngine --headless then reaches the app's refusal and exits 1). At C6 caught by NO standing gate; since C7 a step of `tools/check.sh headless` |
+| `c6-E12-main-routes-after-the-log-sink.patch` | E12: main routes after the log sink | the exit-table script's log-file row only, which was added for it (at C6 caught by NO standing gate; since C7 a step of `tools/check.sh headless`). The first run read this patch as caught by the forwarding leg of `verify-failed-start.sh` (an exit 5 from the leg's second half); that leg cannot see this main (the forwarding host is a main of its own and the second half starts the engine without `--headless`), it passes the patch on every rerun and six runs of it on the unmodified engine, and the first failure is unexplained and not credited |
 | `c6-E2-stalled-exits-zero.patch` | E2: stalled exits zero | test_simdriver (source text), test_simdriver (behaviour, unmodified checkout), test_launchoptions (simdriver=1 simdriver=1 launchoptions=1) |
 | `c6-E3-short-exits-zero.patch` | E3: short exits zero | test_simdriver (source text), test_simdriver (behaviour, unmodified checkout), test_launchoptions (simdriver=3 simdriver=3 launchoptions=1) |
 | `c6-E4-refusal-exits-one.patch` | E4: refusal exits one | test_simdriver (source text), test_simdriver (behaviour, unmodified checkout) (simdriver=6 simdriver=6) |
@@ -627,9 +627,9 @@ What the table says, in the groups the patches fall into:
   is testing at the top of frame k+1): `c6-H-f2`, which only the loop's source-text case sees. The bug the card means is stopping after the frame IN WHICH the recording ran out, one frame too late (`c6-H-f`): the extra frame draws the
   current pose, and `testHeadlessStopsAtTheTopOfTheLoopWhenTheReplayEnds` sees the divergence of the interpolated world's final checkpoint by behaviour.
 - **Every exit status of `RunHeadless` and of the parser is caught by a unit case** (E1 to E9: diverged, stalled and short exiting 0, a refusal, a fatal error and an unknown exception exiting 1, `UsageErrorExit` returning 1, 2 or matching
-  a prefix). **The mains are the exception**: E10 (`main` returning 1 for a refused line), E11 (the headless branch missing) and E12 (the branch after the log sink) are caught by NO standing gate, only by `c6-exit-table.sh --engine`
-  (E12 by its log-file row alone, which was added for it). The first run credited E12 to `tools/check.sh frames`'s forwarding leg; that credit is WITHDRAWN (the leg runs a main of its own, `replay_stall_host`'s, and starts the engine
-  without `--headless`: it passes the patch on every rerun, and six runs on the unmodified engine passed too, so the one failure seen is unexplained and not credited). A standing gate for the status the mains return is C7's.
+  a prefix). **The mains are the exception**: E10 (`main` returning 1 for a refused line), E11 (the headless branch missing) and E12 (the branch after the log sink) were caught by NO standing gate at C6, only by the exit-table script run with `--engine`
+  (E12 by its log-file row alone, which was added for it); C7 promoted it to `tools/verify-headless-exit-table.sh`, a standing step of `tools/check.sh headless`. The first run credited E12 to `tools/check.sh frames`'s forwarding leg; that credit is WITHDRAWN (the leg runs a main of its own, `replay_stall_host`'s, and starts the engine
+  without `--headless`: it passes the patch on every rerun, and six runs on the unmodified engine passed too, so the one failure seen is unexplained and not credited). [C7: that gate is `tools/check.sh headless`'s exit-table step, and E10 to E12 are re-run against it in the C7 section below.]
 - **The app's refusal.** A1 (removed) is failed by the source-text case and by the forwarding leg (the app starts and finds no display); A2 (after the job system) and A4 (after the log line) are held by SPELLING ALONE, since a member shuts the
   job system down when a constructor throws, so there is no hang to see, and nothing reads the log line's place; A3 (the sentence said for every run) by `test_launchoptions`.
 - **Every refusal after parsing is caught by behaviour** except R3 (a `Play` that failed: `PlayMode::Play` fails only for an empty snapshot, which no world a case can build produces) and R9 (a programmatic run with no frames and no

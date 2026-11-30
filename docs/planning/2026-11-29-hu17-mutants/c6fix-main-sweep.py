@@ -45,7 +45,7 @@ def main():
             if built.returncode != 0:
                 rows.append(f"BUILD-FAIL  {label}")
                 continue
-            ran = subprocess.run([str(ROOT / "docs/planning/2026-11-29-hu17-mutants/c6-exit-table.sh"), str(scratch)], cwd=str(ROOT), capture_output=True, text=True)
+            ran = subprocess.run([str(ROOT / "tools/verify-headless-exit-table.sh"), str(scratch)], cwd=str(ROOT), capture_output=True, text=True)
             failed = [l[6:].split(":")[0] for l in ran.stdout.split("\n") if l.startswith("FAIL")]
             if number is None:
                 rows.append(("CONTROL ok: every row held" if ran.returncode == 0 else "CONTROL BROKEN: " + "; ".join(failed)) + "  " + label)

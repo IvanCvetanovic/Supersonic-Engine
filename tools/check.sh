@@ -27,6 +27,10 @@
 #                                 tick); a replay a pause stopped must fail; what a layer is
 #                                 delivered under a world hold (no event, no repeated contact edge); and the run seed
 #                                 through the real app (recorded, pinned by the replay, and the two controls that must fail)
+#   tools/check.sh headless       the engine's window-less run (HU17): the four pinned worlds and the corpus's seven (K9 to K12) through SupersonicHeadless and
+#                                 sim_trace_headless with both corrupted-checkpoint controls, two processes beside one plugin writing nothing there, the exit-code
+#                                 table read off real processes (the mains included), and the link check (no Vulkan loader, ALSA or window in the headless
+#                                 programs, four sub-checks, each with a control that must fail on SupersonicEngine). Needs NO display
 #   tools/check.sh frames         render a scene twice: the same picture, and a later frame differs; a start that cannot succeed exits 1 with its error, and so does
 #                                 `--headless` handed straight to a SupersonicApp (refused with its sentence, no hang: verify-failed-start.sh --forward-host)
 #   tools/check.sh device         the suites that need a Vulkan device (ctest -L device), and again with the capture labels asked for
@@ -97,6 +101,16 @@
 # the slowest step by far on a software device. Run it before pushing anything
 # that touches the tick loop, the state hash or the recording format (AGENTS.md).
 #
+# headless (HU17, C7) is the claim that the window-less run reproduces the pins and is what it says it is, and it needs no display, no Vulkan device and no
+# window: that is the point of it, and the one claim of the card's that survives a box where `replay` says NOT CHECKED. It builds SupersonicHeadless, the
+# headless trace host (tests/sim_trace_headless.cpp), headless_probe_host, test_simdriver, SupersonicEngine and the sample plugin in the Release tree, then runs
+# (1) tools/verify-replay.sh --headless over MainScene, TimeStutter, RandomWalk and SignalDemo with the pins of `replay`, plain and as a packaged game, and over K9 to
+# K12 through sim_trace_headless with theirs, each with the last-checkpoint and the mid-run controls the script carries; (2) tools/verify-headless-two-process.sh
+# (two runs started together beside one plugin: both exit 0 with one hash and no *.loaded* file appears at any poll, with its controls); (3)
+# tools/verify-headless-exit-table.sh (the status and the stderr line of every row of the exit-code table, SupersonicEngine --headless's included, read off real
+# processes, with a selftest that wrong wrappers fail it); (4) tools/verify-headless-link.sh (Linux only, NOT CHECKED elsewhere: the link check). Not in the
+# default set; it is in `all`. The ImGui core is linked into SupersonicHeadless and is reported, not forbidden (tools/verify-headless-link.sh says why).
+#
 # Build trees go under $CHECK_BUILD_ROOT (default build-check/, already ignored).
 # JOBS bounds parallelism; the default is the core count, which CI deliberately
 # does not use because forty translation units each pulling in vulkan.hpp is what
@@ -139,6 +153,37 @@ fail_msg() {
 }
 
 step() { printf '\n==== %s ====\n' "$1"; }
+
+# The pinned checkpoints of the four scenes every replay gate runs, written ONCE: `replay` (the windowed engine) and `headless` (SupersonicHeadless) check the
+# same four values, and a pin that is re-pinned in one place and not the other would be a gate that disagrees with itself. A value that moved on purpose is
+# re-pinned HERE, in the commit that carries its UPGRADING entry with the old and the new; never to get green.
+PIN_MAINSCENE=0:4b4f6070b2b09b25,60:d6a63d7ced40b341,120:a2a03d74d31e2069,180:146038be260a03e0
+PIN_TIMESTUTTER=0:6b1ecbde79b924fa,60:2b227727a80e7ed2,105:ca98dbe68e95102f
+PIN_RANDOMWALK=0:f465c7a6937e3500,60:90f318ef7d4b0dbe,120:9aeeb8985b0e3984,180:aaa6b04ec8e48823
+PIN_SIGNALDEMO=0:6cc46ebd12855acd,60:5ea63bf26c504a49,120:bfefa06d65932525,180:92bb440d1eb04573
+
+# The seven pinned worlds of HU17's corpus (K9 to K12 of tests/trace/corpus.txt) through ONE program: the windowed trace host or the headless one. The parented
+# collider under a moving parent, the interpolated worlds and the final hash of the drawn pose: what no pinned scene above reaches (see check_replay). Every
+# call is a verify-replay.sh run as a packaged game with both corrupted-checkpoint controls, at 320x180 (the hash does not read the window, and a MainScene run at the
+# default 1280x720 costs about fifteen seconds of lavapipe each). Extra arguments (--headless) go to verify-replay.sh.
+verify_corpus_pins() {   # <program> [verify-replay.sh flags...]
+    local host="$1"; shift
+    local common=(--packaged "$@" --exe "$host" --frames 120 --window 320x180)
+    bash tools/verify-replay.sh "${common[@]}" --scene tests/smoke/driver_parented.scene \
+        --expect-checkpoints 0:d0fd46f96f7a3a71,60:767c2846df990bac,120:accb177e80e41b8c
+    bash tools/verify-replay.sh "${common[@]}" --scene tests/smoke/driver_parented.scene --step 0.04 \
+        --expect-checkpoints 0:d0fd46f96f7a3a71,60:dfc65f02ab21ca51,120:5848a79523936935,180:325d724db7d41158,240:02f71bf4caa743c6,287:cb469cd142cff4f1
+    bash tools/verify-replay.sh "${common[@]}" --scene assets/scenes/MainScene.scene --step 0.04 --env 'SUPERSONIC_TRACE_EXTRAS=interp:*' \
+        --expect-checkpoints 0:4b4f6070b2b09b25,60:d6a63d7ced40b341,120:a2a03d74d31e2069,180:146038be260a03e0,240:a325a94796efdb26,287:5ad917664ecb9e2a
+    bash tools/verify-replay.sh "${common[@]}" --scene assets/scenes/MainScene.scene --env 'SUPERSONIC_TRACE_EXTRAS=interp:*' \
+        --expect-checkpoints 0:4b4f6070b2b09b25,60:d6a63d7ced40b341,120:dc4a67859e950593
+    bash tools/verify-replay.sh "${common[@]}" --scene assets/scenes/RandomWalk.scene --step 0.04 --env 'SUPERSONIC_TRACE_EXTRAS=interp:*' \
+        --expect-checkpoints 0:f465c7a6937e3500,60:90f318ef7d4b0dbe,120:9aeeb8985b0e3984,180:aaa6b04ec8e48823,240:5eefd0a74b3f0b9e,287:f15c249421da6486
+    bash tools/verify-replay.sh "${common[@]}" --scene assets/scenes/RandomWalk.scene --env 'SUPERSONIC_TRACE_EXTRAS=interp:*' \
+        --expect-checkpoints 0:f465c7a6937e3500,60:90f318ef7d4b0dbe,120:5cc1cf55bf80b724
+    bash tools/verify-replay.sh "${common[@]}" --scene tests/smoke/driver_parented.scene --step 0.04 --env 'SUPERSONIC_TRACE_EXTRAS=interp:parent' \
+        --expect-checkpoints 0:d0fd46f96f7a3a71,60:3c6b860216f3ef26,120:b9cedab23f084d6e,180:7df787c3bb95fd89,240:0eafd067e0518dcf,287:6bebd6f7cb43fb22
+}
 
 # tools/shaders.sh, run by the bash that is running this script: on the owner's PC the `bash` on PATH can be the WSL
 # launcher, which is not the Git Bash this was started from ($BASH is).
@@ -1059,20 +1104,20 @@ check_replay() {
     #   TimeStutter, 180 frames (105 ticks): hit-stops, slow motion and a 30-tick world hold, the real loop's only
     #   end-to-end check of what the app skips while held.
     bash tools/verify-replay.sh --exe "$BUILD_ROOT/release/SupersonicEngine" \
-        --expect-checkpoints 0:4b4f6070b2b09b25,60:d6a63d7ced40b341,120:a2a03d74d31e2069,180:146038be260a03e0
+        --expect-checkpoints "$PIN_MAINSCENE"
     bash tools/verify-replay.sh --exe "$BUILD_ROOT/release/SupersonicEngine" --scene assets/scenes/TimeStutter.scene \
-        --expect-checkpoints 0:6b1ecbde79b924fa,60:2b227727a80e7ed2,105:ca98dbe68e95102f
+        --expect-checkpoints "$PIN_TIMESTUTTER"
     #   RandomWalk, 180 frames: six scripted walkers that draw random numbers through the plugin ABI every tick (S8). The
     #   random streams are in the hash from the first draw, so checkpoint 0 (before any draw) is the only one that does not
     #   depend on the generator, the conversions or the per-entity keying.
     bash tools/verify-replay.sh --exe "$BUILD_ROOT/release/SupersonicEngine" --scene assets/scenes/RandomWalk.scene \
-        --expect-checkpoints 0:f465c7a6937e3500,60:90f318ef7d4b0dbe,120:9aeeb8985b0e3984,180:aaa6b04ec8e48823
+        --expect-checkpoints "$PIN_RANDOMWALK"
     #   SignalDemo, 180 frames: an emitter pings every 30 ticks and destroys an entity by name on tick 119, two listeners keep a
     #   tally, and an event is pending at each checkpoint, so the hash holds the pending events and the group names. Pinned in
     #   the S6 handoff and in the measured-legs table but not here until HU17 (C0): ADDING a pin is not re-pinning one, and the
     #   four values are what the unmodified app recorded, in editor mode and again as a packaged game.
     bash tools/verify-replay.sh --exe "$BUILD_ROOT/release/SupersonicEngine" --scene assets/scenes/SignalDemo.scene --window 320x180 \
-        --expect-checkpoints 0:6cc46ebd12855acd,60:5ea63bf26c504a49,120:bfefa06d65932525,180:92bb440d1eb04573
+        --expect-checkpoints "$PIN_SIGNALDEMO"
     #   THE PARENT CACHE AND THE DRAWN POSE (HU17 H1 and H3), which no pinned scene above reaches: a parented collider under a
     #   moving parent reads the world matrix the PREVIOUS FRAME left, and a final checkpoint of an interpolated world hashes the
     #   DRAWN pose. Recorded through the trace host (tests/sim_trace_host.cpp, which adds the runtime-only interpolation
@@ -1082,21 +1127,7 @@ check_replay() {
     #   is a prediction, and a difference there is a cross-compiler finding, never a value to move.
     #   At 320x180: the hash does not read the window (K1, K4, K6 and K7 of the corpus record the pinned checkpoints there), and a
     #   MainScene run at the default 1280x720 costs about fifteen seconds of lavapipe each, four times a pin.
-    local host="$BUILD_ROOT/release/tests/sim_trace_host"
-    bash tools/verify-replay.sh --packaged --exe "$host" --scene tests/smoke/driver_parented.scene --frames 120 --window 320x180 \
-        --expect-checkpoints 0:d0fd46f96f7a3a71,60:767c2846df990bac,120:accb177e80e41b8c
-    bash tools/verify-replay.sh --packaged --exe "$host" --scene tests/smoke/driver_parented.scene --frames 120 --step 0.04 --window 320x180 \
-        --expect-checkpoints 0:d0fd46f96f7a3a71,60:dfc65f02ab21ca51,120:5848a79523936935,180:325d724db7d41158,240:02f71bf4caa743c6,287:cb469cd142cff4f1
-    bash tools/verify-replay.sh --packaged --exe "$host" --scene assets/scenes/MainScene.scene --frames 120 --step 0.04 --window 320x180 --env 'SUPERSONIC_TRACE_EXTRAS=interp:*' \
-        --expect-checkpoints 0:4b4f6070b2b09b25,60:d6a63d7ced40b341,120:a2a03d74d31e2069,180:146038be260a03e0,240:a325a94796efdb26,287:5ad917664ecb9e2a
-    bash tools/verify-replay.sh --packaged --exe "$host" --scene assets/scenes/MainScene.scene --frames 120 --window 320x180 --env 'SUPERSONIC_TRACE_EXTRAS=interp:*' \
-        --expect-checkpoints 0:4b4f6070b2b09b25,60:d6a63d7ced40b341,120:dc4a67859e950593
-    bash tools/verify-replay.sh --packaged --exe "$host" --scene assets/scenes/RandomWalk.scene --frames 120 --step 0.04 --window 320x180 --env 'SUPERSONIC_TRACE_EXTRAS=interp:*' \
-        --expect-checkpoints 0:f465c7a6937e3500,60:90f318ef7d4b0dbe,120:9aeeb8985b0e3984,180:aaa6b04ec8e48823,240:5eefd0a74b3f0b9e,287:f15c249421da6486
-    bash tools/verify-replay.sh --packaged --exe "$host" --scene assets/scenes/RandomWalk.scene --frames 120 --window 320x180 --env 'SUPERSONIC_TRACE_EXTRAS=interp:*' \
-        --expect-checkpoints 0:f465c7a6937e3500,60:90f318ef7d4b0dbe,120:5cc1cf55bf80b724
-    bash tools/verify-replay.sh --packaged --exe "$host" --scene tests/smoke/driver_parented.scene --frames 120 --step 0.04 --window 320x180 --env 'SUPERSONIC_TRACE_EXTRAS=interp:parent' \
-        --expect-checkpoints 0:d0fd46f96f7a3a71,60:3c6b860216f3ef26,120:b9cedab23f084d6e,180:7df787c3bb95fd89,240:0eafd067e0518dcf,287:6bebd6f7cb43fb22
+    verify_corpus_pins "$BUILD_ROOT/release/tests/sim_trace_host"
     # A replay that a per-frame pause stopped must fail, not end as "reproduced X of N" (S7).
     bash tools/verify-replay-stall.sh --exe "$BUILD_ROOT/release/SupersonicEngine" \
         --host "$BUILD_ROOT/release/tests/replay_stall_host"
@@ -1107,6 +1138,51 @@ check_replay() {
     # attaches, and a replay without it or with another fails at tick 0 (S8: the capture and the pin are two lines no suite
     # can construct, and each fails the probe when removed).
     bash tools/verify-seed-probe.sh --host "$BUILD_ROOT/release/tests/replay_stall_host"
+}
+
+# headless (HU17, C7): the window-less run, held by real processes, with no display. See the header for what each leg is.
+check_headless() {
+    step "headless: the window-less run reproduces the pins, writes nothing beside the plugin, exits as its table says, and links no window"
+
+    # The same tree and arguments as `build` and `replay`, so after them this is no rebuild at all. SupersonicEngine is built for the exit table's engine rows
+    # and the link check's controls (it NEEDS the Vulkan loader to start, and opens no window under --headless); the plugin is built beside SupersonicHeadless
+    # (the engine, the headless host and the plugin are all written to the root of the tree, so the plugin is where they find it).
+    configure_and_build "$BUILD_ROOT/release" "SupersonicHeadless" \
+        -DCMAKE_BUILD_TYPE=Release -DCMAKE_EXPORT_COMPILE_COMMANDS=ON -DSUPERSONIC_WERROR=ON
+    cmake --build "$BUILD_ROOT/release" --parallel "$JOBS" --target SupersonicEngine GameScripts sim_trace_headless headless_probe_host test_simdriver
+
+    local tree="$BUILD_ROOT/release" hl="$BUILD_ROOT/release/SupersonicHeadless"
+
+    # (1) THE PINS through SupersonicHeadless: verify-replay.sh --headless runs `$EXE --headless` with no runner and no --hidden, records, replays, requires the
+    # recorded checkpoints to be the pinned ones, and corrupts the LAST checkpoint and the tick-60 one (both must fail, at that tick). Plain and as a packaged
+    # game (the engine's own pins were recorded by the editor-mode app, where initECS builds the demo scene first; a packaged game and a headless host start
+    # from a fresh registry, and the pins are the same, which is the H6 finding held at every commit).
+    local mode
+    for mode in "" "--packaged"; do
+        bash tools/verify-replay.sh --headless $mode --exe "$hl" --expect-checkpoints "$PIN_MAINSCENE"
+        bash tools/verify-replay.sh --headless $mode --exe "$hl" --scene assets/scenes/TimeStutter.scene --expect-checkpoints "$PIN_TIMESTUTTER"
+        bash tools/verify-replay.sh --headless $mode --exe "$hl" --scene assets/scenes/RandomWalk.scene --expect-checkpoints "$PIN_RANDOMWALK"
+        bash tools/verify-replay.sh --headless $mode --exe "$hl" --scene assets/scenes/SignalDemo.scene --expect-checkpoints "$PIN_SIGNALDEMO"
+    done
+    # The corpus's seven pinned worlds (K9 to K12): the parented collider and the interpolated worlds, through the headless trace host.
+    verify_corpus_pins "$tree/tests/sim_trace_headless" --headless
+
+    # (2) Two processes started together beside one plugin: both exit 0 with one hash, nothing written beside the plugin at any poll, and the controls that show the
+    # poll and the comparison can fail (the windowed engine's own copy is seen by the same poller where there is somewhere to open a window).
+    bash tools/verify-headless-two-process.sh --exe "$hl" --windowed-exe "$tree/SupersonicEngine"
+
+    # (3) The exit-code table of the programs and of `SupersonicEngine --headless`, read off real processes; and the table's own control.
+    bash tools/verify-headless-exit-table.sh "$tree" --selftest
+    bash tools/verify-headless-exit-table.sh "$tree" --engine
+
+    # (4) The link check: no Vulkan loader, ALSA or window in the headless programs, four sub-checks with a control each. Linux only; NOT CHECKED elsewhere (77).
+    local code=0
+    bash tools/verify-headless-link.sh "$tree" || code=$?
+    case "$code" in
+        0)  ;;
+        77) echo "headless: the link check is NOT CHECKED here (above). Everything else ran." ;;
+        *)  return "$code" ;;
+    esac
 }
 
 # ---------------------------------------------------------------------------
@@ -1127,14 +1203,15 @@ run() {
         tsan)    check_tsan ;;
         tidy)    check_tidy ;;
         replay)  check_replay ;;
+        headless) check_headless ;;
         frames)  check_frames ;;
         device)  check_device ;;
         validation) check_validation ;;
         fixtures)   check_fixtures ;;
         speed)      check_speed ;;
-        all)     local s; for s in docs shaders build options asan tsan tidy replay frames device validation fixtures speed; do run "$s"; done ;;
+        all)     local s; for s in docs shaders build options asan tsan tidy replay headless frames device validation fixtures speed; do run "$s"; done ;;
         -h|--help|help) usage ;;
-        *)       echo "unknown step: $name (try: docs shaders build options asan tsan tidy replay frames device validation fixtures speed all)" >&2; return 2 ;;
+        *)       echo "unknown step: $name (try: docs shaders build options asan tsan tidy replay headless frames device validation fixtures speed all)" >&2; return 2 ;;
     esac
 }
 

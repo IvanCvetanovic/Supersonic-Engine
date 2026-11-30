@@ -509,6 +509,7 @@ tools/check.sh                # docs, shaders, build + every suite
 tools/check.sh asan           # ASan + UBSan + LSan over every suite
 tools/check.sh --help         # all of them: tsan, tidy, options, all
 tools/check.sh frames         # a scene rendered twice: the same picture, and a later frame differs; and a start that cannot succeed exits with its error (tools/verify-failed-start.sh), and `--headless` handed straight to a `SupersonicApp` is refused with its sentence, exit 1, no hang (its `--forward-host` leg)
+tools/check.sh headless       # the window-less run held by real processes, NO display needed: the four pins and K9 to K12 through SupersonicHeadless, two processes beside one plugin, the exit-code table, the link check (about fifteen seconds with the tree built)
 tools/check.sh device         # the suites that need a Vulkan device (ctest -L device), and again with the capture labels asked for
 tools/check.sh validation     # the same, and a rendered scene, with the validation layers PROVEN on
 tools/check.sh fixtures       # the nine fixture scenes and the two reference scenes, twice each, against this GPU's md5s
@@ -525,6 +526,46 @@ code CI itself runs, not a copy of it. Build trees go under `build-check/`
 The replay round trip below is its `replay` step, outside the default set: it
 needs a Vulkan device and somewhere to open a window, and is the slowest step by
 far on a software device.
+
+#### `headless`: the window-less run, held by real processes (HU17, C7)
+
+```bash
+tools/check.sh headless                                   # builds SupersonicHeadless, the headless hosts, the engine and the plugin in the Release tree, then runs the four legs below
+tools/verify-headless-link.sh build-check/release          # the link check alone (Linux only; NOT CHECKED, exit 77, elsewhere); --controls-only runs just its controls
+tools/verify-headless-two-process.sh --exe build-check/release/SupersonicHeadless --windowed-exe build-check/release/SupersonicEngine   # --frames N, --scene S
+tools/verify-headless-exit-table.sh build-check/release --engine     # 30 rows (23 without --engine); --selftest is its own control
+```
+
+It needs no display, no Vulkan device and no window, which is the point of it: it is the one claim of HU17 that survives a box where `replay` says NOT CHECKED. Four legs, in this order:
+
+1. **The pins through `SupersonicHeadless`.** `tools/verify-replay.sh --headless` over MainScene, TimeStutter, RandomWalk and SignalDemo with the four pin sets `replay` uses (the values are written
+   once, as `PIN_MAINSCENE`, `PIN_TIMESTUTTER`, `PIN_RANDOMWALK` and `PIN_SIGNALDEMO` at the top of `tools/check.sh`, and both steps read them), each plain and as a packaged game, and over K9 to K12 of the
+   corpus (the parented collider, the interpolated worlds) through `sim_trace_headless` (`tests/sim_trace_headless.cpp`) with the pins `replay` gives the windowed trace host (`verify_corpus_pins`). Each run is the script's three
+   steps plus BOTH corrupted-checkpoint controls (the last checkpoint, and tick 60), which must fail at their tick; a pin that moved is a bug and never a value to re-pin.
+2. **Two processes beside one plugin** (`tools/verify-headless-two-process.sh`). Two copies of one MainScene run of 1,000,000 frames (about five seconds each) are started at once beside one
+   `GameScripts`, and the folder is listed every 10 ms until both end: both must exit 0 with the same `[Headless] ... hash=... result=ok`, and no `*.loaded*` or `*.staged` file may appear at any poll (the
+   windowed app copies the plugin to `<stem>.loaded<serial><ext>`, and two processes write the same names; a headless host loads it in place and writes nothing). Its controls, run first: a planted
+   `GameScripts.loaded7.so` must be seen by the poller; two runs of 100 and 101 frames must have different hashes and a refused line must fail the exit check; and, where there is somewhere to open a window, the
+   windowed engine run in a folder of its own must have ITS copy seen by the same poller (without a display that one control says NOT RUN: the name `*.loaded*` is then held by `test_hotreload` and by the plant).
+3. **The exit-code table** (`tools/verify-headless-exit-table.sh`, which was `c6-exit-table.sh` among the mutants' files until C7). Thirty rows, each a real process: its exit status, a sentence of its stderr or
+   stdout, and whether it printed the result line. It is the only gate on what a MAIN returns (`SupersonicHeadless`'s and `SupersonicEngine --headless`'s: a refused line is 2, `SupersonicEngine --bogus` stays 1, the
+   branch comes before the engine's log sink so a headless run writes no `supersonic.log`); every suite reads `RunHeadless` and the parser, and none can read a main. `--selftest` runs the table against wrappers of the
+   real programs (one that exits 1 where they exit 2, one that drops stderr, one that does nothing) and requires each to FAIL.
+4. **The link check** (`tools/verify-headless-link.sh`, Linux only). `SupersonicHeadless`, `test_simdriver`, `sim_trace_headless` and `headless_probe_host` must: (1) NEED none of `libvulkan`, `libasound`,
+   `libX11` (`readelf -d`); (2) have no undefined `vk[A-Z]*` or `snd_*` symbol, a weak one included (`nm -u`); (3) DEFINE no `glfw*`, `ImGui_ImplGlfw*`, `ImGui_ImplVulkan*`, `Supersonic::Window`,
+   `Supersonic::VulkanRenderer` or `Supersonic::EditorLayer` symbol (`nm -C --defined-only`); and (4) the closure of `core/SimulationDriver.hpp`, `RecordingSession.hpp`, `SimulationHost.hpp`,
+   `FrameTiming.hpp` and `HeadlessRun.hpp` (`c++ -std=c++20 -M`, with the include path of the compile database and not the precompiled header) must name nothing under the engine's own `src/renderer/`,
+   `src/platform/` or `src/editor/` and no path containing imgui, vulkan or glfw. Four checks because GLFW and ImGui are linked STATICALLY (`SupersonicCore` is a static library): a pulled-in object DEFINES their
+   symbols, so `nm -u` alone never lists them, and the shared libraries are visible only to (1) and (2). **Each has a control that must fail on `SupersonicEngine`**, which has all four (NEEDS `libvulkan.so.1`
+   and `libasound.so.2`, 116 undefined vk and snd symbols, 381 `glfw` symbols and the window, renderer and editor classes, and the closure of `core/SupersonicApp.hpp` reaches 35 headers of
+   `src/renderer/`, `src/platform/` and `src/editor/`); each forbidden pattern is shown to match something there (a pattern that matches nothing cannot fail), `libX11` by a planted line because this tree's
+   `SupersonicEngine` does not NEED it, and the third-party `entt/platform/` and `glm`'s `simd/platform.h` in the closure are shown NOT to trip (4). **What it does not say:** the ImGui CORE (967
+   `ImGui::` symbols from `imgui.cpp`, `imgui_draw.cpp`, `imgui_widgets.cpp` and `imgui_tables.cpp`) IS linked into every headless program, because `PlayMode.cpp` calls `TimeTravelDebugger::Clear()` and that object
+   also defines `RenderImGuiPanel`; it needs no library, no window and no GPU, so the check forbids the BACKENDS and the window and prints the count. (`ImGui_ImplStbTrueType_*` are the font rasteriser inside
+   `imgui_draw`, not a backend.) Moving `RenderImGuiPanel` out of that object would let the check say "no `ImGui::` symbol": an optional follow-up for the owner, not done.
+
+What it does not hold: a picture, the windowed engine's own loop (that is `replay`, and `corpus`), MSVC or any other compiler's link (the link check reads ELF), or the plugin folder being read-only (`test_hotreload`
+holds that where the suite runs as a user who cannot write there).
 
 #### `speed`: counted exactly, timed per machine, never failed on time
 
