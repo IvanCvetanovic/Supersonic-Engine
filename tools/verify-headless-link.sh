@@ -28,6 +28,10 @@
 # first written ("no ImGui::*") fails for that reason by design, and moving `RenderImGuiPanel` out of TimeTravelDebugger's object (about thirty lines of editor code)
 # would let it be as written: an optional follow-up for the owner, NOT done.
 #
+# A STRIPPED program has no symbols for (2) and (3) to read: `nm -u` and `nm --defined-only` print "no symbols" and every name looked for is absent, so both would PASS for want
+# of anything to look at. Each of them therefore requires what it reads to be there (some undefined symbol for (2), `main` among the defined ones for (3)) and FAILS, saying
+# the program has no symbols, when it is not; (1) reads the dynamic section, which a strip leaves, and is not affected. A control shows it on a stripped copy of SupersonicEngine.
+#
 # THE CONTROLS. A gate that cannot fail is the failure this repository has shipped before. Each sub-check is a function of TEXT (what readelf, nm or the compiler
 # printed), and each control runs the real tool on SupersonicEngine (or, for (4), on core/SupersonicApp.hpp, the header that names the window, the renderer and the
 # editor) and requires the sub-check to FAIL, for the reason it is meant to: the offending names it prints are the sub-check's own. A pattern that SupersonicEngine
@@ -114,9 +118,11 @@ check_headers() {
     return 1
 }
 
-needed_of()    { readelf -d "$TREE/$1" 2>/dev/null | sed -n 's/.*Shared library: \[\(.*\)\]/\1/p'; }
-undefined_of() { nm -u "$TREE/$1" 2>/dev/null; }
-defined_of()   { nm -C --defined-only "$TREE/$1" 2>/dev/null; }
+# a program is named relative to the tree, or by an absolute path (the control's stripped copy)
+path_of()      { case "$1" in /*) printf '%s' "$1" ;; *) printf '%s' "$TREE/$1" ;; esac; }
+needed_of()    { readelf -d "$(path_of "$1")" 2>/dev/null | sed -n 's/.*Shared library: \[\(.*\)\]/\1/p'; }
+undefined_of() { nm -u "$(path_of "$1")" 2>/dev/null; }
+defined_of()   { nm -C --defined-only "$(path_of "$1")" 2>/dev/null; }
 
 # The include path the engine's own translation units were built with, from the compile database (the precompiled header is left out: it holds
 # vulkan.hpp, which would put the loader's header into every closure). One path per line.
@@ -140,9 +146,18 @@ closure_of() {   # <header relative to src/>: its closure, from the repository r
     printf '%s\n' "$text"
 }
 
+# (2) and (3) return 2, with the reason, for a program they cannot read symbols of: nothing to look at is not a pass.
 sub1() { needed_of "$1" | check_needed; }
-sub2() { undefined_of "$1" | check_undefined; }
-sub3() { defined_of "$1" | check_defined; }
+sub2() {
+    local text; text="$(undefined_of "$1")"
+    [ -n "$text" ] || { echo "nm -u lists no symbol of $1 at all: it is stripped (or nm cannot read it), so there is nothing for sub-check (2) to look at"; return 2; }
+    printf '%s\n' "$text" | check_undefined
+}
+sub3() {
+    local text; text="$(defined_of "$1")"
+    printf '%s\n' "$text" | grep -qE '^[0-9a-fA-F]* +[Tt] main$' || { echo "nm lists no defined \`main\` for $1: it is stripped (or nm cannot read it), so there is nothing for sub-check (3) to look at"; return 2; }
+    printf '%s\n' "$text" | check_defined
+}
 sub4() { local text; text="$(closure_of "$1")" || return 2; [ -n "$text" ] || { echo "the compiler listed nothing for $1" >&2; return 2; }; printf '%s\n' "$text" | check_headers; }
 
 # ---- the sub-checks on the headless programs ---------------------------------------------------------------------------------------------
@@ -152,8 +167,12 @@ if [ "$CONTROLS_ONLY" -eq 0 ]; then
     for p in "${PROGRAMS[@]}"; do
         printf '  %-28s NEEDED: %s\n' "$p" "$(needed_of "$p" | tr '\n' ' ')"
         if out="$(sub1 "$p")"; then :; else note_fail "(1) $p NEEDS a library the headless run must not: $(printf '%s' "$out" | tr '\n' ' ')"; fi
-        if out="$(sub2 "$p")"; then :; else note_fail "(2) $p has undefined symbols of the Vulkan loader or ALSA: $(printf '%s' "$out" | head -5 | tr '\n' ' ')"; fi
-        if out="$(sub3 "$p")"; then :; else note_fail "(3) $p DEFINES the window's or the renderer's symbols: $(printf '%s' "$out" | head -5 | tr '\n' '|')"; fi
+        out="$(sub2 "$p")"; code=$?
+        if [ "$code" -eq 2 ]; then note_fail "(2) $p: $out"
+        elif [ "$code" -ne 0 ]; then note_fail "(2) $p has undefined symbols of the Vulkan loader or ALSA: $(printf '%s' "$out" | head -5 | tr '\n' ' ')"; fi
+        out="$(sub3 "$p")"; code=$?
+        if [ "$code" -eq 2 ]; then note_fail "(3) $p: $out"
+        elif [ "$code" -ne 0 ]; then note_fail "(3) $p DEFINES the window's or the renderer's symbols: $(printf '%s' "$out" | head -5 | tr '\n' '|')"; fi
     done
     for h in "${HEADERS[@]}"; do
         out="$(sub4 "$h")"; code=$?
@@ -188,7 +207,9 @@ else echo "  (1) held: a planted NEEDED libX11.so.6 fails it (SupersonicEngine's
 if printf '%s\n' "libstdc++.so.6" "libm.so.6" "libgcc_s.so.1" "libc.so.6" | check_needed >/dev/null; then :; else broken "(1) failed the C and C++ runtimes alone"; fi
 
 # (2)
-if out="$(sub2 "$CONTROL_PROGRAM")"; then broken "(2) passed $CONTROL_PROGRAM, which has undefined vk and snd_ symbols"
+out="$(sub2 "$CONTROL_PROGRAM")"; code=$?
+if [ "$code" -eq 0 ]; then broken "(2) passed $CONTROL_PROGRAM, which has undefined vk and snd_ symbols"
+elif [ "$code" -eq 2 ]; then broken "(2) could not read the symbols of $CONTROL_PROGRAM: $out"
 else
     printf '%s\n' "$out" | grep -qE '(^| )vk[A-Z]' || broken "(2) failed $CONTROL_PROGRAM without naming a vk symbol"
     printf '%s\n' "$out" | grep -qE '(^| )snd_' || broken "(2) failed $CONTROL_PROGRAM without naming a snd_ symbol"
@@ -205,10 +226,29 @@ for pattern in "${DEFINED_PATTERNS[@]}"; do
     count="$(printf '%s\n' "$defined_text" | grep -cE "$pattern" || true)"
     if [ "${count:-0}" -gt 0 ]; then shown="$shown [$pattern: $count]"; else broken "(3) the pattern '$pattern' matches NO symbol of $CONTROL_PROGRAM: it could not fail"; fi
 done
-if sub3 "$CONTROL_PROGRAM" >/dev/null; then broken "(3) passed $CONTROL_PROGRAM"; else echo "  (3) held: $CONTROL_PROGRAM defines${shown}"; fi
+out="$(sub3 "$CONTROL_PROGRAM")"; code=$?
+if [ "$code" -eq 0 ]; then broken "(3) passed $CONTROL_PROGRAM"
+elif [ "$code" -eq 2 ]; then broken "(3) could not read the symbols of $CONTROL_PROGRAM: $out"
+else echo "  (3) held: $CONTROL_PROGRAM defines${shown}"; fi
 if printf '%s\n' "0000000000145290 t ImGui_ImplStbTrueType_FontSrcInit(ImFontAtlas*, ImFontConfig*)" "0000000000001000 T ImGui::NewFrame()" "0000000000002000 T Supersonic::WindowControl::Get()" | check_defined >/dev/null; then
     echo "  (3) held: the font rasteriser's ImGui_ImplStbTrueType_*, the ImGui core and a Supersonic::WindowControl are not forbidden (they are not the window)"
 else broken "(3) failed the ImGui core, the stb font rasteriser or Supersonic::WindowControl, which are not the window"; fi
+
+# (2) and (3) on a STRIPPED program: nothing to read is a failure, not a pass
+stripped_dir="$(mktemp -d "${TMPDIR:-/tmp}/headless-link-strip.XXXXXX")"
+if ! command -v strip >/dev/null 2>&1; then
+    echo "  (2) and (3): NOT RUN, no strip(1) here to make a stripped copy of $CONTROL_PROGRAM (it is part of binutils, with nm and readelf)"
+else
+    cp "$TREE/$CONTROL_PROGRAM" "$stripped_dir/stripped" && strip "$stripped_dir/stripped"
+    out2="$(sub2 "$stripped_dir/stripped")"; code2=$?
+    out3="$(sub3 "$stripped_dir/stripped")"; code3=$?
+    if [ "$code2" -ne 2 ]; then broken "(2) read a STRIPPED copy of $CONTROL_PROGRAM as a program with nothing wrong (exit $code2): it passes for want of symbols"
+    elif [ "$code3" -ne 2 ]; then broken "(3) read a STRIPPED copy of $CONTROL_PROGRAM as a program with nothing wrong (exit $code3): it passes for want of symbols"
+    else echo "  (2) and (3) held: a stripped copy of $CONTROL_PROGRAM is refused by both for having no symbols to read ($(printf '%s' "$out2" | cut -c1-60)...)"; fi
+    # (1) is not blind to it: the dynamic section survives a strip
+    if sub1 "$stripped_dir/stripped" >/dev/null; then broken "(1) passed a stripped copy of $CONTROL_PROGRAM, which still NEEDS libvulkan"; fi
+fi
+rm -rf "$stripped_dir"
 
 # (4)
 out="$(sub4 "$CONTROL_HEADER")"; code=$?
