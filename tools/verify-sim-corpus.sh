@@ -329,9 +329,10 @@ run_line() {
     printf '%s' "$elapsed" > "$kdir/ms"
 
     local verdict="ok"
-    # (A windowed-only anchor refused by the headless host's own parser, K17, never gets as far as reading the manifest: its sentence and its exit status are what is asserted below.)
+    # (The one anchor refused by the headless host's own parser, K17, never gets as far as reading the manifest: its sentence and its exit status are what is asserted below. K19a to c
+    # and K20 are refused AFTER the manifest is read and print the line, so they are held to it like every other line: a headless run that was not started as a packaged game is not one.)
     if ! grep -qF "$PACKAGED_LINE" "$kdir/stdout" && ! grep -qF "$PACKAGED_LINE" "$kdir/stderr" \
-       && ! { [ "$RUN_MODE" = "headless" ] && [ -n "$(headless_refusal "$id")" ]; }; then
+       && ! { [ "$RUN_MODE" = "headless" ] && refused_before_manifest "$id"; }; then
         # Only the stdout of an engine that read its manifest says so; the host must have started as a game.
         note_fail "$id: the log has no \"$PACKAGED_LINE\": the game.manifest beside the host was not read, so this is the editor-mode run"
         verdict="REFUSED"
@@ -801,6 +802,9 @@ headless_refusal() {   # <id> -> the sentence, or nothing when the line is not a
     esac
 }
 
+# The anchors the headless host's PARSER refuses, before any manifest is read (so the log has no "Running as a packaged game" line): K17 only. The others are refused by the host once it runs.
+refused_before_manifest() { [ "$1" = "K17" ]; }
+
 # anchor_verdict <id> <exit status> <stdout> <stderr> <trace>: prints what is wrong and returns 1, or returns 0. The three things a refusal is.
 anchor_verdict() {
     local id="$1" code="$2" out="$3" err="$4" trace="$5" want
@@ -852,6 +856,16 @@ trace_report() {
         print "VP " vp (vpf ? " first line " vpf ": windowed " vpw " headless " vph : "")
         print "ASP " asp (aspf ? " first line " aspf ": windowed " aspw " headless " asph : "")
     }'
+}
+
+# rows_problem <rows of the windowed trace> <rows of the headless trace>: prints what is wrong and returns 1, or returns 0. A comparison of two EMPTY traces finds no
+# difference in any column and would read `identical`: a TraceLayer that did not attach in both hosts, or a SUPERSONIC_TRACE path neither honoured, is exactly that, so a
+# line `modes` compares must have rows on both sides (the anchors, which are refused before they tick, never come here).
+rows_problem() {
+    if [ "$1" -eq 0 ] && [ "$2" -eq 0 ]; then echo "both traces are EMPTY (0 rows each): nothing was compared, so no column can be said to agree"; return 1; fi
+    if [ "$1" -eq 0 ]; then echo "the windowed trace is EMPTY and the headless one has $2 row(s)"; return 1; fi
+    if [ "$2" -eq 0 ]; then echo "the headless trace is EMPTY and the windowed one has $1 row(s)"; return 1; fi
+    return 0
 }
 
 # recording_report <windowed recording> <headless recording>: `checkpoint` lines and every line but the per-tick `t <n> view` ones must be equal (NONVIEW), and the
@@ -958,7 +972,7 @@ cmd_modes() {
     fi
 
     echo "Windowed against headless, line by line (every trace column but vp and asp; the recording's checkpoints; the exit status; the replay's own verdict lines):"
-    local vp_rows=0 vp_lines=0 asp_rows=0 asp_lines=0 compared=0 anchors=0 rpt wcode hcode first
+    local vp_rows=0 vp_lines=0 asp_rows=0 asp_lines=0 compared=0 anchors=0 f_rows=0 rpt wcode hcode first
     while IFS= read -r id; do
         if [ -n "$(headless_refusal "$id")" ]; then
             anchors=$((anchors + 1))
@@ -972,6 +986,11 @@ cmd_modes() {
         local other vp asp
         other="$(printf '%s\n' "$rpt" | awk '$1 == "OTHER" { print $2 }')"
         vp="$(printf '%s\n' "$rpt" | awk '$1 == "VP" { print $2 }')"; asp="$(printf '%s\n' "$rpt" | awk '$1 == "ASP" { print $2 }')"
+        local wrows hrows rp
+        wrows="$(printf '%s\n' "$rpt" | awk '$1 == "ROWS" { print $2 }')"; hrows="$(printf '%s\n' "$rpt" | awk '$1 == "ROWS" { print $3 }')"
+        if ! rp="$(rows_problem "$wrows" "$hrows")"; then status="DIFFERENT"; problems="$problems
+      $rp"; fi
+        f_rows=$(( f_rows + $(grep -c '^F ' "$hset/$id/trace" || true) ))
         if [ "$other" -ne 0 ]; then status="DIFFERENT"; problems="$problems
       a trace column other than vp and asp differs in $other row(s), the first: $(printf '%s\n' "$rpt" | sed -n '/^OTHERFIRST/,/^  headless/p' | sed 's/^OTHERFIRST /line /')"; fi
         if [ "$vp" -ne 0 ]; then vp_lines=$((vp_lines + 1)); vp_rows=$((vp_rows + vp)); [ "$status" = identical ] && status="vp/asp"; fi
@@ -998,8 +1017,10 @@ cmd_modes() {
         [ "$status" = DIFFERENT ] && differ=1
     done <<< "$ids"
     echo "  $compared line(s) compared, $anchors anchor(s) asserted as refused."
+    if [ "$compared" -gt 0 ] && [ "$f_rows" -eq 0 ]; then echo "modes: no line compared has an F row, so vp and asp were compared in none." >&2; differ=1; fi
     echo "vp and asp (the viewport rectangle and the camera's aspect, compared apart): $(
-        if [ "$vp_rows" -eq 0 ] && [ "$asp_rows" -eq 0 ]; then echo "EQUAL in every F row of every line, at equal --window"
+        if [ "$f_rows" -eq 0 ]; then echo "NOT COMPARED (no F row in any line)"
+        elif [ "$vp_rows" -eq 0 ] && [ "$asp_rows" -eq 0 ]; then echo "EQUAL in every one of the $f_rows F row(s) of every line, at equal --window"
         else echo "DIFFERENT: vp in $vp_rows F row(s) of $vp_lines line(s), asp in $asp_rows of $asp_lines (a window publishes its own rectangle where the host publishes --window's; recorded, never hidden)"; fi)"
     if [ "$vp_rows" -ne 0 ] || [ "$asp_rows" -ne 0 ]; then
         # (collected and cut with sed, which reads to the end: a `| head` closes the pipe under the loop and `pipefail` makes the whole tool exit 141, SIGPIPE, instead of what it found)
@@ -1121,6 +1142,13 @@ cmd_selftest_modes() {
     : > "$work/empty.trace"
     rpt="$(trace_report "$tr" "$work/empty.trace")"
     if [ "$(field_of "$rpt" OTHER)" != "0" ]; then passed "an empty trace differs from a full one"; else broken_control "an empty trace read as equal to a full one"; fi
+    : > "$work/empty2.trace"
+    rpt="$(trace_report "$work/empty.trace" "$work/empty2.trace")"
+    if [ "$(field_of "$rpt" ROWS)" = "0 0" ] && [ "$(field_of "$rpt" OTHER)" = "0" ]; then
+        # the report alone reads two empty traces as equal, which is why `modes` asks rows_problem as well: it must refuse them, and a full trace against an empty one either way
+        if rows_problem 0 0 >/dev/null || rows_problem 0 5 >/dev/null || rows_problem 5 0 >/dev/null || ! rows_problem 5 5 >/dev/null; then broken_control "rows_problem accepted an empty trace or refused two traces with rows"
+        else passed "two EMPTY traces report no difference (ROWS 0 0, OTHER 0) and are refused all the same: a trace without rows compares nothing"; fi
+    else broken_control "two empty traces did not read as ROWS 0 0 and OTHER 0, so the control for rows_problem does not stand on what it describes: $rpt"; fi
     awk 'BEGIN { seen = 0 } $1 == "T" && ++seen == 2 { print $0 " extra"; next } { print }' "$tr" > "$work/shape.trace"
     rpt="$(trace_report "$tr" "$work/shape.trace")"
     if printf '%s\n' "$rpt" | grep -q '^OTHERFIRST [0-9]* shape$'; then passed "a row with another number of columns differs, as a shape"; else broken_control "a row of another shape was not reported as one: $rpt"; fi
@@ -1157,6 +1185,22 @@ cmd_selftest_modes() {
     if anchor_verdict K19c 2 "$work/a.out" "$work/a.err" "$work/a-ticked.trace" >/dev/null; then broken_control "a refusal whose trace holds a tick row passed"; else passed "a refusal that ticked fails"; fi
     if anchor_verdict K19c 1 "$work/a.out" "$work/a.err" "$work/a.trace" >/dev/null; then broken_control "exit 1 was taken for a refusal (the status of a refusal is 2)"; else passed "exit 1 is not a refusal"; fi
     if [ -n "$(headless_refusal K1)" ] || [ -n "$(headless_refusal K11a)" ] || [ -z "$(headless_refusal K17)" ] || [ -z "$(headless_refusal K20)" ]; then broken_control "the anchor table lists a line it should not or misses one"; else passed "K1 and K11a are not anchors; K17 and K20 are"; fi
+
+    echo "Control 7b: a headless anchor other than K17 is held to the packaged-game line; K17, refused by the parser, is not."
+    printf '%s\n%s\n' "$(line_of "$CORPUS" K17)" "$(line_of "$CORPUS" K19c)" > "$work/anchors.txt"
+    mkdir -p "$work/standin"
+    printf '#!/bin/sh\necho "the replay holds no recorded tick: stand-in" >&2\nexit 2\n' > "$work/standin/k19c-host"
+    printf '#!/bin/sh\necho "--headless and --debug-draw cannot both be given" >&2\nexit 2\n' > "$work/standin/k17-host"
+    printf '#!/bin/sh\necho "%s"\necho "the replay holds no recorded tick: stand-in" >&2\nexit 2\n' "$PACKAGED_LINE" > "$work/standin/k19c-packaged-host"
+    chmod +x "$work/standin/"*
+    RUN_MODE=headless
+    FAILED=0; PACKAGED_HOST="$work/standin/k17-host"; run_line "$work/anchors.txt" K17 "$work/anchor-runs" >/dev/null 2>&1; k17_failed=$FAILED
+    FAILED=0; PACKAGED_HOST="$work/standin/k19c-host"; run_line "$work/anchors.txt" K19c "$work/anchor-runs" >/dev/null 2>&1; k19c_failed=$FAILED
+    FAILED=0; PACKAGED_HOST="$work/standin/k19c-packaged-host"; run_line "$work/anchors.txt" K19c "$work/anchor-runs" >/dev/null 2>&1; k19c_packaged_failed=$FAILED
+    RUN_MODE=""; FAILED=0
+    if [ "$k17_failed" -eq 0 ]; then passed "K17 refused by the parser, with no packaged-game line, is accepted"; else broken_control "K17's refusal was failed for lacking a line its parser never reaches"; fi
+    if [ "$k19c_failed" -eq 1 ]; then passed "K19c refused with no packaged-game line fails: the host was not started as a game"; else broken_control "K19c with no packaged-game line was accepted: the exemption covers more than K17"; fi
+    if [ "$k19c_packaged_failed" -eq 0 ]; then passed "K19c refused with its sentence and the packaged-game line passes"; else broken_control "a proper K19c refusal was failed"; fi
 
     echo "Control 8: the replay's own verdict lines are read, and a different verdict differs."
     printf '[Replay] Replay reproduced 180 of 180 recorded tick(s) across 4 checkpoint(s).\n' > "$work/v1.txt"
