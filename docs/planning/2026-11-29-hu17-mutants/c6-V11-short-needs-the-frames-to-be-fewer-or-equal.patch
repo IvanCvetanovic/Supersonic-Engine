@@ -1,0 +1,13 @@
+diff --git a/src/core/HeadlessRun.cpp b/src/core/HeadlessRun.cpp
+index 1f2d139..c459467 100644
+--- a/src/core/HeadlessRun.cpp
++++ b/src/core/HeadlessRun.cpp
+@@ -24,7 +24,7 @@ HeadlessResult HeadlessVerdict(const HeadlessFacts& facts) {
+     if (facts.quit) {
+         // With --frames, the frames asked for are the end, and fewer frames than that is short. Without it a replay's end is its last recorded tick.
+         if (facts.framesGiven) {
+-            if (facts.framesRun < facts.framesAsked) return HeadlessResult::Short;
++            if (facts.framesRun <= facts.framesAsked) return HeadlessResult::Short;
+         } else if (facts.replaying && facts.ticksReached < facts.recordedTicks) {
+             return HeadlessResult::Short;
+         }

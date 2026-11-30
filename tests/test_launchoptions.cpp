@@ -15,6 +15,7 @@
 #include <cstdlib>
 
 #include <initializer_list>
+#include <locale>
 #include <string>
 #include <vector>
 
@@ -1037,7 +1038,11 @@ static void testHeadlessRefusesEveryFlagThatAsksForAWindowADeviceOrACaptureInEit
         {"--gpu-timers", {"--gpu-timers"}},
         {"--debug-labels", {"--debug-labels"}},
         {"--debug-draw", {"--debug-draw", "contacts"}},
+        {"--debug-draw", {"--debug-draw", "colliders"}},   // each of the three switches alone is a reason, not only the last one tested
+        {"--debug-draw", {"--debug-draw", "joints"}},
+        {"--debug-draw", {"--debug-draw", "all"}},
         {"--present", {"--present", "vsync"}},
+        {"--present", {"--present", "vsync,uncapped"}},   // a switch asks for --frames of 6 and the run has 5: the message must still be about --headless
         {"--max-fps", {"--max-fps", "60"}},
         {"--cursor-mode", {"--cursor-mode", "hidden"}},
     };
@@ -1273,6 +1278,47 @@ static void testTheResultLineHasOneGrammarAScriptCanGrep() {
     CHECK_MSG(std::strtof("0.0166666675", nullptr) == 1.0f / 60.0f, "0.0166666675 is 1/60 as a float");
 }
 
+namespace {
+
+// A locale as a German or a French user's machine has: a comma for the decimal point, and the thousands set apart. A stream made while it is the global one writes 1234567 as
+// 1.234.567 and 0.5 as 0,5, unless it was told otherwise.
+struct GroupingPunct : std::numpunct<char> {
+    char do_decimal_point() const override { return ','; }
+    char do_thousands_sep() const override { return '.'; }
+    std::string do_grouping() const override { return "\3"; }
+};
+
+} // namespace
+
+static void testTheLineAndTheNoteAreTheSameInEveryLocale() {
+    // A script greps the line for `frames=1234567` and feeds `step=` back to `--fixed-step`: neither may follow the machine's locale. (An ostringstream takes the GLOBAL one when it is
+    // made, so both functions say they are in the classic one, and this case makes it a different one around them.)
+    const std::locale before = std::locale::global(std::locale(std::locale::classic(), new GroupingPunct));
+    HeadlessSummary summary;
+    summary.scene = "assets/scenes/MainScene.scene";
+    summary.step = 1.0f / 60.0f;
+    summary.frames = 1234567;
+    summary.ticks = 1234567;
+    summary.hasRecorded = true;
+    summary.recorded = 2345678;
+    summary.hash = 0x146038be260a03e0ull;
+    summary.result = HeadlessResult::Ok;
+    const std::string line = FormatHeadlessLine(summary);
+    HeadlessFacts prefix;
+    prefix.replaying = true;
+    prefix.framesGiven = true;
+    prefix.framesAsked = 1234567;
+    prefix.framesRun = 1234567;
+    prefix.ticksReached = 1234567;
+    prefix.recordedTicks = 2345678;
+    const std::string note = HeadlessCutShortNote(prefix);
+    std::locale::global(before);
+    CHECK_MSG(line == "[Headless] scene=assets/scenes/MainScene.scene step=0.0166666675 frames=1234567 ticks=1234567 recorded=2345678 hash=146038be260a03e0 result=ok",
+              "the line is as it is in the classic locale, whatever the global one was: " + line);
+    CHECK_MSG(note.find("--frames 1234567 ended the replay at tick 1234567 of 2345678") != std::string::npos && note.find("tick(s) 1234567 to 2345677 were not run") != std::string::npos,
+              "and so is the note: " + note);
+}
+
 static void runTests() {
     testRecordAndReplayTakePaths();
     testRecordingAReplayIsRefused();
@@ -1338,6 +1384,7 @@ static void runTests() {
     testTheVerdictOfAHeadlessRunIsAPureFunctionOfWhatItKnew();
     testAReplayCutShortByFramesSaysWhichTicksItDidNotRun();
     testTheResultLineHasOneGrammarAScriptCanGrep();
+    testTheLineAndTheNoteAreTheSameInEveryLocale();
 }
 
 TEST_MAIN("test_launchoptions", 202)

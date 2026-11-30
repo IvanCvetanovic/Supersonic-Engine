@@ -1,0 +1,13 @@
+diff --git a/src/core/LaunchOptions.cpp b/src/core/LaunchOptions.cpp
+index 53b40dd..412a9ab 100644
+--- a/src/core/LaunchOptions.cpp
++++ b/src/core/LaunchOptions.cpp
+@@ -94,7 +94,7 @@ int LaunchOptions::UsageErrorExit(int argc, const char* const* argv) {
+ }
+ 
+ std::string LaunchOptions::AppRefusal(const LaunchOptions& options) {
+-    if (options.headless) {
++    if (options.headless || true) {
+         return "--headless needs a SimulationHost: this program constructs a SupersonicApp; SupersonicEngine and SupersonicHeadless "
+                "route it, a game's main calls RunHeadless";
+     }

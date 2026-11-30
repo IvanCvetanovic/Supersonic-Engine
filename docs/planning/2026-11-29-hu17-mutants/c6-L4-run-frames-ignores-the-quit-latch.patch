@@ -1,0 +1,13 @@
+diff --git a/src/core/SimulationHost.cpp b/src/core/SimulationHost.cpp
+index 5af84a4..2a48d11 100644
+--- a/src/core/SimulationHost.cpp
++++ b/src/core/SimulationHost.cpp
+@@ -203,7 +203,7 @@ void SimulationHost::RunFrame(float deltaTime) {
+ 
+ int SimulationHost::RunFrames(int n) {
+     int ran = 0;
+-    while (ran < n && !Application::QuitRequested()) {
++    while (ran < n) {
+         m_driver.RunFrame(m_step);
+         ++ran;
+     }

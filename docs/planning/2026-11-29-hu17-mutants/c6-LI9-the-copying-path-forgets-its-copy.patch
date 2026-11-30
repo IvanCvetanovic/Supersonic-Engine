@@ -1,0 +1,12 @@
+diff --git a/src/core/HotReloadEngine.cpp b/src/core/HotReloadEngine.cpp
+index 98bb7f5..10d4073 100644
+--- a/src/core/HotReloadEngine.cpp
++++ b/src/core/HotReloadEngine.cpp
+@@ -326,7 +326,6 @@ bool HotReloadEngine::openPlugin(uint32_t serial, void*& outHandle,
+ 
+     SupersonicScriptPluginRegisterFn registerFn = nullptr;
+     if (!checkOpened(handle, registerFn)) {
+-        discard();
+         return false;
+     }
+ 

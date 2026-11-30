@@ -1,0 +1,13 @@
+diff --git a/src/core/HeadlessRun.cpp b/src/core/HeadlessRun.cpp
+index 1f2d139..08b0abf 100644
+--- a/src/core/HeadlessRun.cpp
++++ b/src/core/HeadlessRun.cpp
+@@ -53,7 +53,7 @@ std::string HeadlessCutShortNote(const HeadlessFacts& facts) {
+     std::ostringstream note;
+     note.imbue(std::locale::classic());
+     note << "[Headless] note: --frames " << facts.framesAsked << " ended the replay at tick " << facts.ticksReached << " of " << facts.recordedTicks
+-         << ": recorded tick(s) " << facts.ticksReached << " to " << (facts.recordedTicks - 1)
++         << ": recorded tick(s) " << facts.ticksReached << " to " << facts.recordedTicks
+          << " were not run (a prefix counts as a pass, as in the windowed app)";
+     return note.str();
+ }

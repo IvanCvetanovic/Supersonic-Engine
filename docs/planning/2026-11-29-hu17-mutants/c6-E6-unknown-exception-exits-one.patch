@@ -1,0 +1,13 @@
+diff --git a/src/core/HeadlessRun.cpp b/src/core/HeadlessRun.cpp
+index 1f2d139..9fa762a 100644
+--- a/src/core/HeadlessRun.cpp
++++ b/src/core/HeadlessRun.cpp
+@@ -171,7 +171,7 @@ int RunHeadless(const LaunchOptions& options, const GameManifest* manifest, cons
+         return 2;
+     } catch (...) {
+         err << "[Headless] fatal: unknown exception" << std::endl;
+-        return 2;
++        return 1;
+     }
+ #endif
+ }

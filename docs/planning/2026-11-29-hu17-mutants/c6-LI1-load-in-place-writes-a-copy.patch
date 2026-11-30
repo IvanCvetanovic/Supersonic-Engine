@@ -1,0 +1,13 @@
+diff --git a/src/core/HotReloadEngine.cpp b/src/core/HotReloadEngine.cpp
+index 98bb7f5..a3eac4d 100644
+--- a/src/core/HotReloadEngine.cpp
++++ b/src/core/HotReloadEngine.cpp
+@@ -145,7 +145,7 @@ bool HotReloadEngine::LoadInPlace(const std::string& pluginPath) {
+     ++m_loadAttempts;
+     m_failureIsPermanent = false;
+ 
+-    // From the plugin's own path: no copy, so nothing here is written and there is nothing to delete if it does not load.
++    { std::error_code copyError; fs::copy_file(m_pluginPath, m_pluginPath + ".loaded0", fs::copy_options::overwrite_existing, copyError); }
+     void* handle = openLibrary(m_pluginPath);
+     if (!handle) {
+         m_status = "failed to load " + m_pluginPath + ": " + lastLibraryError();

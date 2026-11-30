@@ -1,0 +1,13 @@
+diff --git a/src/core/SimulationHost.cpp b/src/core/SimulationHost.cpp
+index 5af84a4..8f7b23d 100644
+--- a/src/core/SimulationHost.cpp
++++ b/src/core/SimulationHost.cpp
+@@ -87,7 +87,7 @@ SimulationHost::SimulationHost(const LaunchOptions& options, const GameManifest*
+     // manifest's size, else 1280x720 (GameRuntime::ResolveWindowSize, the rule the window's size follows).
+     uint32_t viewWidth = 0;
+     uint32_t viewHeight = 0;
+-    GameRuntime::ResolveWindowSize(m_manifest, m_options.windowWidth, m_options.windowHeight, viewWidth, viewHeight);
++    GameRuntime::ResolveWindowSize(m_manifest, 0, 0, viewWidth, viewHeight);
+     m_driver.SetVirtualView(static_cast<int>(viewWidth), static_cast<int>(viewHeight));
+ 
+     // Before any system can ask for input, and before the first frame.

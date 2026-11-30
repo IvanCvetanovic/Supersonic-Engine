@@ -1,0 +1,14 @@
+diff --git a/src/core/LaunchOptions.cpp b/src/core/LaunchOptions.cpp
+index 53b40dd..d56cafa 100644
+--- a/src/core/LaunchOptions.cpp
++++ b/src/core/LaunchOptions.cpp
+@@ -473,9 +473,6 @@ LaunchOptions LaunchOptions::Parse(int argc, const char* const* argv) {
+         if (!options.recordPath.empty() && options.maxFrames <= 0) {
+             return fail("--headless --record needs --frames <n>: a recording ends where the run does, and with no window there is nothing to close");
+         }
+-        if (options.maxFrames <= 0 && options.replayPath.empty()) {
+-            return fail("--headless needs --frames <n> or --replay <file>: with no window there is nothing to close");
+-        }
+ 
+         // Implied, not required: a headless run has no clock to follow, so it steps by a constant delta, 1/60 unless a step was given in either order.
+         if (options.fixedDelta <= 0.0f) options.fixedDelta = 1.0f / 60.0f;

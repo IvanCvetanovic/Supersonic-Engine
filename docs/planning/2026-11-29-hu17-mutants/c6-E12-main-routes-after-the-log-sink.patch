@@ -1,0 +1,20 @@
+diff --git a/src/main.cpp b/src/main.cpp
+index f738705..d2c4251 100644
+--- a/src/main.cpp
++++ b/src/main.cpp
+@@ -183,7 +183,6 @@ int main(int argc, char** argv) {
+     // SupersonicApp is built: a headless run opens no file of its own and its log lines go to the console, as Log already routes them (the --import-assets
+     // branch above is the precedent for a path that needs no window). This binary still NEEDS the Vulkan loader to start, because it names a SupersonicApp;
+     // SupersonicHeadless is the program that does not. RunHeadless runs OUTSIDE main's `try` below, which is why it has a handler of its own.
+-    if (options.headless) return Supersonic::RunHeadless(options);
+ 
+     const std::string logPath = logFilePath();
+     if (!Supersonic::Log::SetFileSink(logPath)) {
+@@ -191,6 +190,7 @@ int main(int argc, char** argv) {
+                   << " for writing; continuing without a log file." << std::endl;
+     }
+ 
++    if (options.headless) return Supersonic::RunHeadless(options);
+     // Whether a --replay run disagreed with the hashes it was checked against.
+     //
+     // Kept out here rather than returned from Run, because the validation-layer

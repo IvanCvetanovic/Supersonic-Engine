@@ -39,12 +39,10 @@
 #include <string>
 #include <vector>
 
-#if !defined(SUPERSONIC_TEST_STUB_LIBRARY)
 #if defined(_WIN32)
 #include <windows.h>
 #else
 #include <dlfcn.h>
-#endif
 #endif
 
 using namespace Supersonic;
@@ -309,16 +307,21 @@ static void testARefusedReloadLeavesTheRunningPluginAlone() {
 
 namespace {
 
-// The engine's error lines in the HotReload category that mention every one of `needles`.
-size_t hotReloadErrors(std::initializer_list<const char*> needles) {
+// The engine's lines of one level in the HotReload category that mention every one of `needles`.
+size_t hotReloadLines(Log::Level level, std::initializer_list<const char*> needles) {
     size_t found = 0;
     for (const Log::Entry& entry : Log::Snapshot()) {
-        if (entry.level != Log::Level::Error || entry.category != "HotReload") continue;
+        if (entry.level != level || entry.category != "HotReload") continue;
         bool all = true;
         for (const char* needle : needles) all = all && mentions(entry.message, needle);
         if (all) ++found;
     }
     return found;
+}
+
+// The engine's error lines in the HotReload category that mention every one of `needles`.
+size_t hotReloadErrors(std::initializer_list<const char*> needles) {
+    return hotReloadLines(Log::Level::Error, needles);
 }
 
 } // namespace
@@ -531,6 +534,100 @@ static void testLoadInPlaceLoadsFromAFolderNobodyCanWriteInAndTheCopyingPathDoes
     fs::permissions(folder, fs::perms::owner_all, ec);
 }
 
+static void bystanderScript(SupersonicScriptContext*) {}
+
+static void testLoadInPlaceLeavesScriptsRegisteredBeforeItAlone() {
+    // The first load has nothing to unload, and `unload()` unregisters EVERY plugin-origin script: a caller that registered one before (a host's own, a suite's) must not lose it
+    // to a load that replaced nothing.
+    const fs::path folder = freshFolder("in_place_bystander");
+    const std::string plugin = (folder / "GameScripts.so").string();
+    std::error_code ec;
+    fs::copy_file(SUPERSONIC_TEST_PLUGIN_GOOD, plugin, fs::copy_options::overwrite_existing, ec);
+    CHECK_MSG(!ec, "the test plugin was built and can be copied");
+    if (ec) return;
+    ScriptRegistry::Get().Register("InPlaceBystander", &bystanderScript, ScriptRegistry::Origin::Plugin);
+    {
+        HotReloadEngine engine;
+        CHECK_MSG(engine.LoadInPlace(plugin), "the plugin loads: " + engine.GetStatus());
+        CHECK_MSG(ScriptRegistry::Get().Find("InPlaceBystander") != nullptr, "and a plugin-origin script registered before it is still registered");
+        CHECK_MSG(ScriptRegistry::Get().Find("HotReloadProbeScript") != nullptr, "beside the plugin's own");
+    }
+    ScriptRegistry::Get().UnregisterPluginScripts();
+}
+
+// Whether a module is still mapped into this process from `path`: what dlclose (FreeLibrary) decided, which nothing else shows, since a mapping that was not given back changes no
+// number a suite can read. RTLD_NOLOAD answers without loading anything.
+static bool isMapped(const std::string& path) {
+#if defined(_WIN32)
+    return GetModuleHandleA(path.c_str()) != nullptr;
+#else
+    void* handle = dlopen(path.c_str(), RTLD_NOW | RTLD_NOLOAD);
+    if (handle == nullptr) return false;
+    dlclose(handle);
+    return true;
+#endif
+}
+
+static void testLoadInPlaceSaysWhatItDidAndGivesBackWhatItOpened() {
+    // A packaged game has no Statistics panel and nothing polls, so the log lines are the only account of why a run has or has not got its plugin's scripts; and what the engine
+    // opened and did not keep (a refused plugin, the first of two loads) must be closed, which only the process's own table of mapped modules can say.
+    {   // the plugin that is not there: said once, at Info, and not an attempt
+        Log::Clear();
+        HotReloadEngine absent;
+        CHECK(!absent.LoadInPlace((scratch() / "in_place_log_absent.so").string()));
+        CHECK_MSG(hotReloadLines(Log::Level::Info, {"plugin not present"}) == 1, "a plugin that is not there is said once, as information");
+        CHECK_MSG(hotReloadErrors({""}) == 0, "and is not an error");
+    }
+    {   // a file that is not a library at all: an attempt, an error line with the loader's words, nothing loaded
+        const fs::path folder = freshFolder("in_place_not_a_library");
+        const std::string path = (folder / "GameScripts.so").string();
+        { std::ofstream(path, std::ios::binary) << "this is not a shared library"; }
+        Log::Clear();
+        HotReloadEngine engine;
+        CHECK_MSG(!engine.LoadInPlace(path) && !engine.IsLoaded(), "a file that is not a library is refused");
+        CHECK_MSG(engine.GetLoadAttempts() == 1, "and it was an attempt");
+        CHECK_MSG(mentions(engine.GetStatus(), "failed to load") && mentions(engine.GetStatus(), path), "the status says it failed to load, and which file: " + engine.GetStatus());
+        CHECK_MSG(hotReloadErrors({"failed to load", "GameScripts.so"}) == 1, "and the error is in the log once, since nothing polls to say it");
+        CHECK_MSG(ScriptRegistry::Get().Find("HotReloadProbeScript") == nullptr, "no script was registered");
+    }
+    {   // a plugin the gate refuses: an error line once, and the module is closed again
+        const fs::path folder = freshFolder("in_place_refused_mapped");
+        const std::string path = (folder / "GameScripts.so").string();
+        std::error_code ec;
+        fs::copy_file(SUPERSONIC_TEST_PLUGIN_OLD, path, fs::copy_options::overwrite_existing, ec);
+        CHECK_MSG(!ec, "the old-major test plugin can be copied");
+        if (!ec) {
+            Log::Clear();
+            HotReloadEngine engine;
+            CHECK_MSG(!engine.LoadInPlace(path), "the old major is refused");
+            CHECK_MSG(hotReloadErrors({"13", "14", "rebuild"}) == 1, "and said once in the log: nothing polls, so nothing else would");
+            CHECK_MSG(!isMapped(path), "and the library the gate opened to ask is closed again");
+        }
+    }
+    {   // a good plugin: said at Info with its count, and given back at the end; a second load replaces the first and gives that one back too
+        const fs::path folder = freshFolder("in_place_mapped");
+        const std::string path = (folder / "GameScripts.so").string();
+        std::error_code ec;
+        fs::copy_file(SUPERSONIC_TEST_PLUGIN_GOOD, path, fs::copy_options::overwrite_existing, ec);
+        CHECK_MSG(!ec, "the test plugin can be copied");
+        if (!ec) {
+            Log::Clear();
+            {
+                HotReloadEngine engine;
+                CHECK(engine.LoadInPlace(path));
+                CHECK_MSG(isMapped(path), "the plugin is mapped while the engine holds it");
+                CHECK_MSG(hotReloadLines(Log::Level::Info, {"loaded GameScripts.so", "reload #1"}) == 1, "the load is said once, with its count");
+                CHECK_MSG(engine.LoadInPlace(path), "a second call loads again: " + engine.GetStatus());
+                CHECK_MSG(engine.GetReloadCount() == 2 && engine.GetLoadAttempts() == 2, "and counts as the second load of two attempts");
+                CHECK_MSG(hotReloadLines(Log::Level::Info, {"reload #2"}) == 1, "and says so");
+                CHECK_MSG(ScriptRegistry::Get().Find("HotReloadProbeScript") != nullptr, "its script is registered (once: the first load's was unregistered)");
+            }
+            CHECK_MSG(!isMapped(path), "the engine's end closes it, and the first of the two loads was closed by the second: nothing is left mapped");
+            CHECK_MSG(ScriptRegistry::Get().Find("HotReloadProbeScript") == nullptr, "and its scripts went with it");
+        }
+    }
+}
+
 static void runTests() {
     testAPluginRefusedAtLaunchIsReportedInTheLogOnce();
     testAPluginBuiltAgainstTheOldMajorIsRefusedNamingBothVersions();
@@ -543,8 +640,10 @@ static void runTests() {
     testAMissingPluginIsNotAnError();
     testLoadInPlaceOpensThePluginFromItsOwnPathAndWritesNothing();
     testLoadInPlaceNeverWatches();
+    testLoadInPlaceLeavesScriptsRegisteredBeforeItAlone();
     testLoadInPlaceRefusesAWrongPluginWithTheVerdictOfTheCopyingPath();
     testLoadInPlaceLoadsFromAFolderNobodyCanWriteInAndTheCopyingPathDoesNot();
+    testLoadInPlaceSaysWhatItDidAndGivesBackWhatItOpened();
 }
 
 TEST_MAIN("test_hotreload", 8)

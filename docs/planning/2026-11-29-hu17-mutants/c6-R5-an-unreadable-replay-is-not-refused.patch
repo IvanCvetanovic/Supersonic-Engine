@@ -1,0 +1,15 @@
+diff --git a/src/core/SimulationHost.cpp b/src/core/SimulationHost.cpp
+index 5af84a4..ba30292 100644
+--- a/src/core/SimulationHost.cpp
++++ b/src/core/SimulationHost.cpp
+@@ -157,9 +157,7 @@ SimulationHost::SimulationHost(const LaunchOptions& options, const GameManifest*
+ 
+     // The recording session, last: it pins the tick length and the run seed from a replay file before any layer attaches, and reads the world just made. False is
+     // a replay file that did not load, which the app logs and goes on from as a plain run, and a run nobody watches must not.
+-    if (!m_session.SetUp(m_registry, {m_options.replayPath, m_options.recordPath}, m_startupScene)) {
+-        throw HeadlessRefusal("the replay file did not load: " + m_options.replayPath + " (the log above says why)");
+-    }
++    m_session.SetUp(m_registry, {m_options.replayPath, m_options.recordPath}, m_startupScene);
+     if (m_session.Replaying() && m_session.ReplayTickCount() == 0) {
+         throw HeadlessRefusal("the replay holds no recorded tick: " + m_options.replayPath + ", so there is nothing to reproduce");
+     }

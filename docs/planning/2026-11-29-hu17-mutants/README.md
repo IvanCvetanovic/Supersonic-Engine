@@ -12,6 +12,7 @@ moves the frame delta; `git log --oneline --grep 'HU17 C2: FrameTiming'`).
 and the results of the table of the thirty-six below are those of `tests/test_simdriver.cpp` as that second commit leaves it (625 checks, 0 failures
 unmutated); the section after it ("C3's review and its fix pass", `c3-X53` to `c3-X75`) is run against the fix pass's file (685 checks).
 `c5-` patches apply to the commit "HU17 C5: the constructor's startup is shared code" (the one that moves the startup; `git log --oneline --grep 'HU17 C5: the constructor'`; see the section on C5 below).
+`c6-` patches apply to the commit "HU17 C6 (3 of 4)" and the one after it (see the section on C6 below).
 
 Replay one in a scratch worktree, never in the working tree:
 
@@ -489,3 +490,216 @@ lines exactly the five of the result) and 1 with the reason after `REFUSED:` oth
 slipped in beside the five) and exits 0 only if each is refused (`f8-lift-diff-control.txt`: all three refused; the finding's own scratch-copy scenario, `f8-lift-diff-planted-scratch.txt`,
 exits 1). `c4-lift-diff.py` had the same gap and now holds the per-function counts of removed and added lines (4 and 4 in all) and exits 1 when they differ (a planted `Alpha()` to `0.0f`:
 exit 1; the real tree: exit 0 with the output it always had).
+
+## C6: the headless host (`c6-` patches, `c6-sweep.py`, `c6-exit-table.sh`)
+
+The `c6-` patches apply to the commit "HU17 C6 (3 of 4)" (the one that adds `main`'s branch, `verify-replay.sh --headless` and the proof runs; `git log --oneline --grep 'HU17 C6 (3 of 4)'`)
+and, because they edit `src/` only, to the commit after it, which changes no file of `src/`. There are eighty-four. The card assigns H-a to H-f to this stage; the others are the
+stage's own: `A` (the app's refusal), `C` (the recording's tick count), `E` (the exit statuses and the mains), `L` (the loop, the host's own functions and the guard), `LI`
+(`LoadInPlace`), `O` (the order and the destruction of the host), `P` (the parser's block), `R` (the refusals after parsing) and `V` (the verdict and the result line). They were run on a scratch
+worktree of that commit (`/tmp/hu17-mut-c6`, an unmodified checkout beside it, `/tmp/hu17-mut-c6-clean`, both removed), each patch one edit at a time on the unmodified tree, through:
+
+- `test_simdriver` twice: with the mutated text in the working directory (its source-text cases read it, so every wiring mutant fails one), and from the unmodified checkout (BEHAVIOUR ONLY:
+  the same binary, so only a world or a driver-only case can fail); `test_launchoptions`, `test_hotreload` and `test_replay` from the build's `tests/` folder;
+- where no suite failed, `tools/verify-replay.sh --headless --exe build/SupersonicHeadless --expect-checkpoints 0:4b4f6070b2b09b25,60:d6a63d7ced40b341,120:a2a03d74d31e2069,180:146038be260a03e0`
+  and `c6-exit-table.sh build` (`--engine` for the patches that edit the mains and the app's refusal); and for those, `tools/verify-failed-start.sh --exe build/SupersonicEngine --forward-host
+  build/tests/replay_stall_host` under `xvfb-run -a` (that leg needs a display for its second half: without one it passes the mutant that moves `main`'s routing, which is how the first rerun of E12 read).
+
+**THE SAMPLE PLUGIN MUST BE BESIDE THE TEST BINARY.** The first run of all eighty-four was in a tree whose `build/tests/` had no `GameScripts` (the build copies it there only with the target `sim_trace_host_plugin`),
+so the cases that need the plugin said `NOT CHECKED` and ran nothing, which made every verdict below "caught by a suite that never ran the plugin cases": a lesser claim than it read as. It was found when the sweep of the host's own
+constructor was read (two statements, `RegisterBuiltInScripts` and `LoadInPlace`, were held by nothing, and the reason was that the case which reaches them had not run). The eighteen patches that nothing but a source-text case or a
+process-level gate had caught (A1, A2, A4, E10, E11, E12, H-f2, L11, LI8, O2 to O9, R3) were then rerun with the plugin beside the binary, and the table below is the rerun's for them and the first run's for the other sixty-six (a patch that a behaviour case caught
+without the plugin cases is caught by it with them: more cases run, none fewer). The sweeps below were run with the plugin beside the test binary, against the cases of the commit before the ones they asked for were written; the notes after them say which rows were taken again.
+
+Replay one in a scratch worktree, never in the working tree:
+
+```bash
+git worktree add --detach /tmp/hu17-mut-c6 <the C6 (3 of 4) commit>
+git worktree add --detach /tmp/hu17-mut-c6-clean <the same commit>
+cd /tmp/hu17-mut-c6
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DSUPERSONIC_WERROR=ON
+cmake --build build --parallel 4 --target SupersonicEngine SupersonicHeadless GameScripts sim_trace_host_plugin test_simdriver test_launchoptions test_hotreload test_replay headless_probe_host replay_stall_host
+git apply /path/to/docs/planning/2026-11-29-hu17-mutants/c6-E1-diverged-exits-zero.patch
+cmake --build build --parallel 4 --target SupersonicEngine SupersonicHeadless test_simdriver test_launchoptions test_hotreload test_replay headless_probe_host replay_stall_host
+./build/tests/test_simdriver                              # source text of the mutated tree: the working directory is the tree
+(cd /tmp/hu17-mut-c6-clean && /tmp/hu17-mut-c6/build/tests/test_simdriver)    # behaviour only
+(cd build/tests && ./test_launchoptions && ./test_hotreload && ./test_replay)
+bash tools/verify-replay.sh --headless --exe build/SupersonicHeadless --expect-checkpoints 0:4b4f6070b2b09b25,60:d6a63d7ced40b341,120:a2a03d74d31e2069,180:146038be260a03e0
+bash docs/planning/2026-11-29-hu17-mutants/c6-exit-table.sh build --engine
+xvfb-run -a bash tools/verify-failed-start.sh --exe build/SupersonicEngine --forward-host build/tests/replay_stall_host
+git worktree remove --force /tmp/hu17-mut-c6 /tmp/hu17-mut-c6-clean
+```
+
+`c6-make-mutants.py` writes the patches from the C6 sources (it asserts that each edit applies once and, for the ones that must not change a build, that it does), `c6-run-mutant.sh` is the loop above for one
+patch and `c6-table.py` reads its verdicts; the two have the paths of the box they were made on (`/tmp/hu17-mut-c6`, `/tmp/c6-patches`, `/home/user/hu17-base/evidence-c6`), which a reader changes at the top.
+
+| Patch | The bug | What caught it (suites by name; `simdriver (source text)` = the case read the mutated source, `simdriver (behaviour)` = the same binary run from an unmodified checkout, so only a world or a driver-only case can fail; the number is the failing checks) |
+|---|---|---|
+| `c6-A1-app-refusal-removed.patch` | A1: app refusal removed | test_simdriver (source text) (simdriver=3); also `verify-failed-start.sh --forward-host` FAILS (the app starts and finds no display); the exit table passes |
+| `c6-A2-app-refusal-after-the-job-system.patch` | A2: app refusal after the job system | test_simdriver (source text) (simdriver=2); spelling ALONE: the forwarding leg and the exit table pass (a member shuts the job system down when a constructor throws, so there is no hang to see) |
+| `c6-A3-app-refusal-says-it-for-every-run.patch` | A3: app refusal says it for every run | test_launchoptions (launchoptions=2) |
+| `c6-A4-app-refusal-after-the-log-line.patch` | A4: app refusal after the log line | test_simdriver (source text) (simdriver=2); spelling ALONE: the forwarding leg and the exit table pass |
+| `c6-C1-recording-tick-count-is-zero.patch` | C1: recording tick count is zero | test_simdriver (source text), test_simdriver (behaviour, unmodified checkout) (simdriver=1 simdriver=1) |
+| `c6-E1-diverged-exits-zero.patch` | E1: diverged exits zero | test_simdriver (source text), test_simdriver (behaviour, unmodified checkout), test_launchoptions (simdriver=3 simdriver=3 launchoptions=1) |
+| `c6-E10-main-returns-one-for-a-refused-line.patch` | E10: main returns one for a refused line | the exit-table script; caught by NO standing gate: `c6-exit-table.sh --engine` only (4 rows; C7's `tools/check.sh headless` is where a gate for it belongs) |
+| `c6-E11-main-has-no-headless-branch.patch` | E11: main has no headless branch | the exit-table script; caught by NO standing gate: `c6-exit-table.sh --engine` only (1 row: SupersonicEngine --headless then reaches the app's refusal and exits 1) |
+| `c6-E12-main-routes-after-the-log-sink.patch` | E12: main routes after the log sink | the exit-table script; caught by NO standing gate: `c6-exit-table.sh --engine`'s log-file row only, which was added for it. The first run read this patch as caught by the forwarding leg of `verify-failed-start.sh` (an exit 5 from the leg's second half); that leg cannot see this main (the forwarding host is a main of its own and the second half starts the engine without `--headless`), it passes the patch on every rerun and six runs of it on the unmodified engine, and the first failure is unexplained and not credited |
+| `c6-E2-stalled-exits-zero.patch` | E2: stalled exits zero | test_simdriver (source text), test_simdriver (behaviour, unmodified checkout), test_launchoptions (simdriver=1 simdriver=1 launchoptions=1) |
+| `c6-E3-short-exits-zero.patch` | E3: short exits zero | test_simdriver (source text), test_simdriver (behaviour, unmodified checkout), test_launchoptions (simdriver=3 simdriver=3 launchoptions=1) |
+| `c6-E4-refusal-exits-one.patch` | E4: refusal exits one | test_simdriver (source text), test_simdriver (behaviour, unmodified checkout) (simdriver=6 simdriver=6) |
+| `c6-E5-fatal-exits-one.patch` | E5: fatal exits one | test_simdriver (source text), test_simdriver (behaviour, unmodified checkout) (simdriver=4 simdriver=4) |
+| `c6-E6-unknown-exception-exits-one.patch` | E6: unknown exception exits one | test_simdriver (source text), test_simdriver (behaviour, unmodified checkout) (simdriver=1 simdriver=1) |
+| `c6-E7-usage-error-exit-always-one.patch` | E7: usage error exit always one | test_launchoptions (launchoptions=5) |
+| `c6-E8-usage-error-exit-always-two.patch` | E8: usage error exit always two | test_launchoptions (launchoptions=9) |
+| `c6-E9-usage-error-exit-matches-a-prefix.patch` | E9: usage error exit matches a prefix | test_launchoptions (launchoptions=1) |
+| `c6-H-a-no-window-unfocus.patch` | H: a no window unfocus | test_simdriver (source text), test_simdriver (behaviour, unmodified checkout) (simdriver=3 simdriver=2) |
+| `c6-H-b-live-devices-not-ignored.patch` | H: b live devices not ignored | test_simdriver (source text), test_simdriver (behaviour, unmodified checkout) (simdriver=2 simdriver=1) |
+| `c6-H-c-view-published-before-tick-1.patch` | H: c view published before tick 1 | test_simdriver (source text), test_simdriver (behaviour, unmodified checkout) (simdriver=1 simdriver=1) |
+| `c6-H-d-attach-after-the-load.patch` | H: d attach after the load | test_simdriver (source text), test_simdriver (behaviour, unmodified checkout) (simdriver=8 simdriver=7) |
+| `c6-H-e-play-skipped.patch` | H: e play skipped | test_simdriver (source text), test_simdriver (behaviour, unmodified checkout) (simdriver=11 simdriver=9) |
+| `c6-H-f-stops-after-the-frame-in-which-the-recording-ran-out.patch` | H: f stops after the frame in which the recording ran out | test_simdriver (source text), test_simdriver (behaviour, unmodified checkout) (simdriver=5 simdriver=3) |
+| `c6-H-f2-exhaustion-tested-after-the-frame-with-the-same-rule.patch` | H: f2 exhaustion tested after the frame with the same rule | test_simdriver (source text) (simdriver=2); EQUIVALENT in behaviour: testing after a frame is testing at the top of the next one; held by spelling (the loop case) only |
+| `c6-L1-the-rule-is-greater-than.patch` | L1: the rule is greater than | test_simdriver (source text), test_simdriver (behaviour, unmodified checkout), test_replay |
+| `c6-L10-no-guard.patch` | L10: no guard | test_simdriver (source text), test_simdriver (behaviour, unmodified checkout) (simdriver=3 simdriver=3) |
+| `c6-L11-the-guard-is-a-later-member.patch` | L11: the guard is a later member | test_simdriver (source text) (simdriver=1); spelling alone: the guard's return when a constructor throws is held by the case that refuses a scene, which passes either way here |
+| `c6-L2-one-frame-too-many-with-frames.patch` | L2: one frame too many with frames | test_simdriver (source text), test_simdriver (behaviour, unmodified checkout) (simdriver=29 simdriver=28) |
+| `c6-L3-the-step-ignores-the-options.patch` | L3: the step ignores the options | test_simdriver (source text), test_simdriver (behaviour, unmodified checkout) (simdriver=2 simdriver=2) |
+| `c6-L4-run-frames-ignores-the-quit-latch.patch` | L4: run frames ignores the quit latch | test_simdriver (source text), test_simdriver (behaviour, unmodified checkout) (simdriver=2 simdriver=2) |
+| `c6-L5-run-until-asks-after-the-frame.patch` | L5: run until asks after the frame | test_simdriver (source text), test_simdriver (behaviour, unmodified checkout) (simdriver=2 simdriver=2) |
+| `c6-L6-run-until-ignores-the-quit-latch.patch` | L6: run until ignores the quit latch | test_simdriver (source text), test_simdriver (behaviour, unmodified checkout) (simdriver=1 simdriver=1) |
+| `c6-L7-the-virtual-view-ignores-window.patch` | L7: the virtual view ignores window | test_simdriver (source text), test_simdriver (behaviour, unmodified checkout) (simdriver=3 simdriver=2) |
+| `c6-L8-publish-context-not-called.patch` | L8: publish context not called | test_simdriver (source text), test_simdriver (behaviour, unmodified checkout) (simdriver=4 simdriver=2) |
+| `c6-L9-the-guard-is-not-given-back.patch` | L9: the guard is not given back | test_simdriver (source text), test_simdriver (behaviour, unmodified checkout) |
+| `c6-LI1-load-in-place-writes-a-copy.patch` | LI1: load in place writes a copy | test_hotreload (hotreload=5) |
+| `c6-LI2-poll-reloads-after-load-in-place.patch` | LI2: poll reloads after load in place | test_hotreload (hotreload=1) |
+| `c6-LI3-load-in-place-skips-the-gate.patch` | LI3: load in place skips the gate | test_hotreload (hotreload=9) |
+| `c6-LI4-load-in-place-deletes-the-plugin-at-unload.patch` | LI4: load in place deletes the plugin at unload | test_simdriver (source text), test_hotreload (simdriver=4) |
+| `c6-LI5-load-in-place-registers-nothing.patch` | LI5: load in place registers nothing | test_hotreload (hotreload=7) |
+| `c6-LI6-the-first-load-in-place-unloads-first.patch` | LI6: the first load in place unloads first | test_hotreload (hotreload=1) |
+| `c6-LI7-a-missing-plugin-counts-as-an-attempt.patch` | LI7: a missing plugin counts as an attempt | test_hotreload (hotreload=1) |
+| `c6-LI8-a-refused-plugin-is-not-closed.patch` | LI8: a refused plugin is not closed | test_hotreload (hotreload=1); caught by NOTHING in the first run and so called equivalent (a refused library stays mapped and no number moves); the sweep showed the statement unheld, and `testLoadInPlaceSaysWhatItDidAndGivesBackWhatItOpened` now asks the process whether the module is still mapped (`RTLD_NOLOAD`; Windows `GetModuleHandleA`, written and not run) |
+| `c6-LI9-the-copying-path-forgets-its-copy.patch` | LI9: the copying path forgets its copy | test_hotreload (hotreload=1) |
+| `c6-O1-session-set-up-before-the-load.patch` | O1: session set up before the load | test_simdriver (source text), test_simdriver (behaviour, unmodified checkout) (simdriver=5 simdriver=4) |
+| `c6-O2-publish-context-after-the-load.patch` | O2: publish context after the load | test_simdriver (source text) (simdriver=1); spelling alone, and EQUIVALENT in behaviour (C5's X103: nothing reads either pointer while a scene loads) |
+| `c6-O3-plugin-before-the-built-in-scripts.patch` | O3: plugin before the built in scripts | test_simdriver (source text) (simdriver=1); spelling alone: no plugin script shares a name with a built-in one |
+| `c6-O4-bindings-after-the-load.patch` | O4: bindings after the load | test_simdriver (source text) (simdriver=1); spelling alone: no scene a case builds binds an action before the host does |
+| `c6-O5-devices-answered-after-the-load.patch` | O5: devices answered after the load | test_simdriver (source text) (simdriver=1); spelling alone: the load reads no device |
+| `c6-O6-asset-scan-after-the-load.patch` | O6: asset scan after the load | test_simdriver (source text) (simdriver=1); spelling alone: the scan only logs and reads sidecars |
+| `c6-O7-the-plugin-is-watched-not-loaded-in-place.patch` | O7: the plugin is watched not loaded in place | test_simdriver (source text), test_simdriver (behaviour, unmodified checkout) (simdriver=4 simdriver=1); caught by behaviour only with the sample plugin beside the test binary (the host then writes a `.loaded` copy beside it) |
+| `c6-O8-registry-cleared-before-the-layers-detach.patch` | O8: registry cleared before the layers detach | test_simdriver (source text), test_simdriver (behaviour, unmodified checkout) (simdriver=2 simdriver=1); caught by behaviour only since the detach case: a layer that reads the world and the tracker's pointer in `OnDetach` (the first run, with no such case, held it by spelling alone) |
+| `c6-O9-the-tracker-pointer-is-left-in-the-context.patch` | O9: the tracker pointer is left in the context | test_simdriver (source text) (simdriver=1); spelling alone: a registry that dies with its host holds the pointer harmlessly |
+| `c6-P1-max-fps-is-not-refused.patch` | P1: max fps is not refused | test_launchoptions (launchoptions=4) |
+| `c6-P2-present-is-not-refused.patch` | P2: present is not refused | test_launchoptions (launchoptions=4) |
+| `c6-P3-debug-draw-joints-alone-is-not-refused.patch` | P3: debug draw joints alone is not refused | test_launchoptions (launchoptions=4) |
+| `c6-P4-the-message-names-one-flag.patch` | P4: the message names one flag | test_launchoptions (launchoptions=28) |
+| `c6-P5-no-fixed-step-is-implied.patch` | P5: no fixed step is implied | test_launchoptions (launchoptions=2) |
+| `c6-P6-a-given-step-is-overwritten.patch` | P6: a given step is overwritten | test_launchoptions (launchoptions=2) |
+| `c6-P7-record-needs-no-frames.patch` | P7: record needs no frames | test_launchoptions (launchoptions=1) |
+| `c6-P8-frames-zero-is-accepted.patch` | P8: frames zero is accepted | test_launchoptions (launchoptions=9) |
+| `c6-P9-the-block-comes-after-the-present-checks.patch` | P9: the block comes after the present checks | test_launchoptions (launchoptions=2) |
+| `c6-R1-nothing-attempted-is-not-refused.patch` | R1: nothing attempted is not refused | test_simdriver (source text), test_simdriver (behaviour, unmodified checkout) (simdriver=2 simdriver=1) |
+| `c6-R10-record-without-frames-is-not-refused-by-the-verb.patch` | R10: record without frames is not refused by the verb | test_simdriver (source text), test_simdriver (behaviour, unmodified checkout) (simdriver=1 simdriver=1) |
+| `c6-R2-a-scene-that-did-not-load-is-not-refused.patch` | R2: a scene that did not load is not refused | test_simdriver (source text), test_simdriver (behaviour, unmodified checkout) (simdriver=6 simdriver=5) |
+| `c6-R3-a-play-that-failed-is-not-refused.patch` | R3: a play that failed is not refused | test_simdriver (source text) (simdriver=1); spelling ALONE: `PlayMode::Play` fails only when `SerializeSnapshot` returns an empty string, which no world a case can build does |
+| `c6-R4-an-unregistered-script-is-not-refused.patch` | R4: an unregistered script is not refused | test_simdriver (source text), test_simdriver (behaviour, unmodified checkout) (simdriver=5 simdriver=5) |
+| `c6-R5-an-unreadable-replay-is-not-refused.patch` | R5: an unreadable replay is not refused | test_simdriver (source text), test_simdriver (behaviour, unmodified checkout) (simdriver=4 simdriver=4) |
+| `c6-R6-a-replay-with-no-tick-is-not-refused.patch` | R6: a replay with no tick is not refused | test_simdriver (source text), test_simdriver (behaviour, unmodified checkout) (simdriver=4 simdriver=4) |
+| `c6-R7-an-unwritable-record-path-is-not-refused-before-the-run.patch` | R7: an unwritable record path is not refused before the run | test_simdriver (source text), test_simdriver (behaviour, unmodified checkout) (simdriver=1 simdriver=1) |
+| `c6-R8-the-record-probe-leaves-its-file.patch` | R8: the record probe leaves its file | test_simdriver (source text), test_simdriver (behaviour, unmodified checkout) (simdriver=1 simdriver=1) |
+| `c6-R9-a-programmatic-run-with-no-end-is-not-refused.patch` | R9: a programmatic run with no end is not refused | test_simdriver (source text), test_simdriver (behaviour, unmodified checkout); caught as a HANG: the run has no end, and the suite does not return (stopped by hand after three minutes; ctest's 300-second TIMEOUT is what stops it) |
+| `c6-V1-the-hash-printed-is-the-tick.patch` | V1: the hash printed is the tick | test_simdriver (source text), test_simdriver (behaviour, unmodified checkout) (simdriver=5 simdriver=4) |
+| `c6-V10-a-prefix-is-short.patch` | V10: a prefix is short | test_launchoptions (launchoptions=1) |
+| `c6-V11-short-needs-the-frames-to-be-fewer-or-equal.patch` | V11: short needs the frames to be fewer or equal | test_simdriver (source text), test_simdriver (behaviour, unmodified checkout), test_launchoptions (simdriver=1 simdriver=1 launchoptions=1) |
+| `c6-V12-the-cut-short-note-is-always-empty.patch` | V12: the cut short note is always empty | test_simdriver (source text), test_simdriver (behaviour, unmodified checkout), test_launchoptions (simdriver=1 simdriver=1 launchoptions=2) |
+| `c6-V13-the-cut-short-note-names-the-wrong-range.patch` | V13: the cut short note names the wrong range | test_simdriver (source text), test_simdriver (behaviour, unmodified checkout), test_launchoptions (simdriver=1 simdriver=1 launchoptions=1) |
+| `c6-V2-the-hash-is-upper-case.patch` | V2: the hash is upper case | test_simdriver (source text), test_simdriver (behaviour, unmodified checkout), test_launchoptions (simdriver=4 simdriver=4 launchoptions=2) |
+| `c6-V3-the-hash-is-not-padded.patch` | V3: the hash is not padded | test_launchoptions (launchoptions=1) |
+| `c6-V4-frames-printed-are-the-frames-asked-for.patch` | V4: frames printed are the frames asked for | test_simdriver (source text), test_simdriver (behaviour, unmodified checkout) (simdriver=1 simdriver=1) |
+| `c6-V5-the-recorded-count-is-always-the-replays.patch` | V5: the recorded count is always the replays | test_simdriver (source text), test_simdriver (behaviour, unmodified checkout) (simdriver=1 simdriver=1) |
+| `c6-V6-the-step-is-printed-with-six-digits.patch` | V6: the step is printed with six digits | test_simdriver (source text), test_simdriver (behaviour, unmodified checkout), test_launchoptions (simdriver=1 simdriver=1 launchoptions=2) |
+| `c6-V8-stalled-before-diverged.patch` | V8: stalled before diverged | test_launchoptions (launchoptions=1) |
+| `c6-V9-a-stalled-run-reads-as-short.patch` | V9: a stalled run reads as short | test_simdriver (source text), test_simdriver (behaviour, unmodified checkout), test_launchoptions (simdriver=2 simdriver=2 launchoptions=1) |
+
+What the table says, in the groups the patches fall into:
+
+- **The card's six.** H-a (the window never unfocused), H-b (live devices not ignored), H-c (the view published before tick 1), H-d (`EntityIds::Attach` after the load: eight checks fail, MainScene's checkpoint 0 among them) and H-e (Play skipped)
+  are each caught by `test_simdriver` BEHAVIOUR, 1 to 11 checks. **H-f needed rewriting.** The card's wording, "test replay exhaustion after the frame", written as a test AFTER the frame with the same rule is EQUIVALENT (testing after frame k
+  is testing at the top of frame k+1): `c6-H-f2`, which only the loop's source-text case sees. The bug the card means is stopping after the frame IN WHICH the recording ran out, one frame too late (`c6-H-f`): the extra frame draws the
+  current pose, and `testHeadlessStopsAtTheTopOfTheLoopWhenTheReplayEnds` sees the divergence of the interpolated world's final checkpoint by behaviour.
+- **Every exit status of `RunHeadless` and of the parser is caught by a unit case** (E1 to E9: diverged, stalled and short exiting 0, a refusal, a fatal error and an unknown exception exiting 1, `UsageErrorExit` returning 1, 2 or matching
+  a prefix). **The mains are the exception**: E10 (`main` returning 1 for a refused line) and E11 (the headless branch missing) are caught by NO standing gate, only by `c6-exit-table.sh --engine`, and E12 (the branch after the log sink)
+  by `tools/check.sh frames`'s forwarding leg and ONLY when a display is there (the leg's second half, "a start that cannot succeed exits 1", is what moves; with no display the engine exits 1 either way). A standing gate for the
+  status the mains return is C7's.
+- **The app's refusal.** A1 (removed) is failed by the source-text case and by the forwarding leg (the app starts and finds no display); A2 (after the job system) and A4 (after the log line) are held by SPELLING ALONE, since a member shuts the
+  job system down when a constructor throws, so there is no hang to see, and nothing reads the log line's place; A3 (the sentence said for every run) by `test_launchoptions`.
+- **Every refusal after parsing is caught by behaviour** except R3 (a `Play` that failed: `PlayMode::Play` fails only for an empty snapshot, which no world a case can build produces) and R9 (a programmatic run with no frames and no
+  replay), which is caught as a HANG: the run has no end, and ctest's 300-second `TIMEOUT` is what stops it (stopped by hand after three minutes here).
+- **The order and the destruction of the constructor** (O1 to O9): O1 (the session before the load), O7 (the plugin watched and not loaded in place: the plugin's folder gains a copy) and O8 (the registry cleared before the layers detach) are caught by
+  behaviour; O2 to O6 and O9 (the pointers, the plugin before the built-ins, the bindings, the devices, the asset scan, the tracker's pointer left in the context) are held by SPELLING ALONE, each with a reason: nothing reads what they move (O2 is
+  C5's X103 again). L9, L10 and L11 (the guard not given back, no guard, the guard a later member): the first two are caught by behaviour, L11 by spelling.
+- **Gaps the mutants showed in this stage's own cases, closed.** P3 (`--debug-draw joints` alone not refused: the case tried only `contacts`; now `colliders`, `joints` and `all`), P9 (the headless block placed after the `--present` checks:
+  `--headless --present vsync,uncapped --frames 5` is told about a frame count and not about `--headless`) and R10 (the verb's `--record needs --frames` guard, reachable only by a caller that gives a recording and a replay).
+  Two first versions did not test what they said (A3 and R8 did not build under `-Werror`; O6 and P9 moved nothing) and were rewritten.
+- **Caught by NOTHING: one, and it is equivalent.** LI8 (a refused plugin's library is not closed: one mapping leaks; nothing observable fails).
+- **`LoadInPlace`** (LI1 to LI9): writing a copy, polling after it, skipping the gate, deleting the plugin at unload, registering nothing, unloading first, counting a missing plugin as an attempt and the copying path forgetting its copy are each
+  caught by `test_hotreload` (1 to 9 checks); LI4 also by `test_simdriver`.
+- **The verdict and the line** (V1 to V13, C1): the hash printed as the tick, upper case, not padded, the frames printed as the frames asked for, the recorded count always the replay's, the step with six digits, a stalled run read as short, a
+  prefix read as short, the note empty or naming the wrong range, stalled before diverged: each caught by `test_launchoptions` (the pure functions' cases), by `test_simdriver`, or by both.
+
+THE SWEEP, SimulationHost (`c6-sweep.py`, with the plugin beside the test binary, the host's twelve functions, `c6-sweep.txt`): 70 statements: 38 do not build without the statement; of the 32 that do, 26 fail a suite on BEHAVIOUR (test_simdriver from an unmodified checkout, or another suite), 4 only on the source text, 2 fail nothing, 0 unparsed
+
+THE SWEEP, the rest (`c6-sweep-b.txt`: `HeadlessRun.cpp`'s six functions, `HotReloadEngine::LoadInPlace`, `checkOpened` and `announceLoaded`, the two pure functions of `LaunchOptions`, `RecordingSession::ReplayExhausted`): 127 statements: 53 do not build without the statement; of the 74 that do, 67 fail a suite on BEHAVIOUR (test_simdriver from an unmodified checkout, or another suite), 0 only on the source text, 7 fail nothing, 0 unparsed
+
+What the sweep of SimulationHost did not catch by behaviour:
+
+```
+
+== HELD BY SPELLING ALONE
+  src/core/SimulationHost.cpp:135  throw HeadlessRefusal("the world did not start (Play): " + world.started.message);
+  src/core/SimulationHost.cpp:191  m_registry.clear();
+  src/core/SimulationHost.cpp:192  m_registry.ctx().erase<ContactTracker*>();
+  src/core/SimulationHost.cpp:193  m_registry.ctx().erase<SceneManager*>();
+
+== FAIL NOTHING
+  src/core/SimulationHost.cpp:65  SUPERSONIC_LOG_INFO("SimulationHost") << "Packaged game: assets resolve from " << AssetRoot().string();
+  src/core/SimulationHost.cpp:79  break;
+```
+
+What the sweep of the others did not catch by behaviour:
+
+```
+
+== FAIL NOTHING
+  src/core/HeadlessRun.cpp:95  (void)options;
+  src/core/HeadlessRun.cpp:96  (void)manifest;
+  src/core/HeadlessRun.cpp:97  (void)attach;
+  src/core/HeadlessRun.cpp:98  err << "[Headless] refused: --headless is not supported where the window is the platform's (this build has no desktop window system)" << std::endl;
+  src/core/HeadlessRun.cpp:99  return 2;
+  src/core/HotReloadEngine.cpp:146  m_failureIsPermanent = false;
+  src/core/HotReloadEngine.cpp:269  host.opaque = this;
+```
+
+Together the two sweeps made 197 single-line statements in 24 functions: 91 do not build without the statement (an unused variable under `-Werror`, a name read afterwards, a missing return), 106 do, and of those 93 fail a
+suite on BEHAVIOUR (`test_simdriver` from an unmodified checkout, or one of the three suites that read no source), 4 only on the source text and 9 fail nothing. What is not held by behaviour, each with its reason:
+
+- **Held by spelling alone, four, all in the host's constructor and destructor.** `SimulationHost.cpp:135` (`world.started.ok` becoming a refusal: `PlayMode::Play` fails only for an empty snapshot, which no world a case can build produces; it is the
+  same statement as mutant R3), and `:191` to `:193` (the destructor's `m_registry.clear()` and the two `erase<>` of the context's pointers: the registry dies with the host a statement later, and nothing can read it between; the
+  layers-first order, which a layer CAN see in `OnDetach`, is held by behaviour).
+- **Fail nothing, nine: seven that cannot be reached and two that are unobservable.** `SimulationHost.cpp:65` (the log line for a packaged folder: it needs `assets/shaders` beside the executable, which a test binary has not) and `:79` (the
+  `break;` of the last case of a `switch`, which falls off its end either way); `HeadlessRun.cpp:95` to `:99` (the branch of a build with no desktop window system, not compiled here and said so in the code), `HotReloadEngine.cpp:146`
+  (`m_failureIsPermanent = false` in a path whose only readers are `Poll` and `WatchPlugin`, which a plugin opened in place never reaches) and `:269` (`host.opaque = this`, which `registerScriptThunk` ignores by name: it is the field's courtesy to a
+  plugin that asks for it).
+- **The sweeps found gaps in this stage's own cases, and each is closed by a case that was written AFTER the statement was seen to be unheld** (so these are not failing-first; the rows above were taken before them and each was re-taken after).
+  First sweep of the host, with no plugin beside the test binary: `Input::LoadDefaultBindings` (the first of the host's calls that nothing held: the ctx case now checks that `Jump` and `MoveX` exist after the constructor), the separator of the
+  names of two unregistered scripts (`:150`), `create_directories` of a record path's parent (`:173`: a recording into folders that do not exist yet is not refused and is written), the host's destructor detaching the layers while the registry
+  still holds the world (`:190`), and the game-manifest start (the asset root anchored once, said once, in the host's category; the built-in scripts registered, `:68`). Two more statements of that sweep, `RegisterBuiltInScripts` and `LoadInPlace`
+  (`:98` and `:99`), read "held by nothing" for a reason that was not the host's: the plugin cases had not run. Sweep of the rest: the two `imbue(std::locale::classic())` of the line and the note (`HeadlessRun.cpp:54` and `:64`: a global locale
+  that groups its thousands and has a comma for a decimal point is installed around both, in `test_launchoptions`), `RunHeadless` finding at the end that the recording could not be written (`:127` and `:128`: a directory is made where the file is to go,
+  after the constructor's probe), and in `LoadInPlace` the log line for a plugin that is not there (`HotReloadEngine.cpp:141`), the status and the error line of a file that is not a library at all (`:151` to `:153`: the case writes one), the error line of a
+  refused plugin (`:158`), a second call unloading the first (`:163`), the line that says a plugin loaded, with its count (`:276`) and the refused library being closed (`:360`, which is mutant LI8: the process's own table of mapped modules is asked).
+- **How the sweeps were run.** Both with the plugin beside the test binary, with the suites rebuilt per statement, against the cases of the commit before the ones listed above were added and the floors of `test_simdriver` at 750, 225 and 1638 (lower than
+  the exact numbers they were later set to, so a statement whose removal only lost checks could not fail the floor and be counted as caught). The host's sweep and the first 44 statements of the other (through `HeadlessRun.cpp:120`) were run at a 300-second timeout per suite, the rest of it at 60 (`--timeout`: a normal
+  run of `test_simdriver` is about a second; a mutant that never ends, like removing the loop's `++frame`, took five minutes a suite at the first setting), and the rows of the statements the new cases were written for were re-taken at the end
+  (`--reuse-rows`). A row that reads "no summary (crash or timeout)" counts as a failure: the suite aborted on an uncaught exception (`SimulationHost.cpp:99`: the plugin's scenes then throw `HeadlessRefusal` out of a case that expects a run, and the process terminates after its first failed checks; `HotReloadEngine.cpp:153`: a null handle is handed on and the suite dies of a segmentation fault) or never ended (the loop's statements). The first sweep run of
+  `HeadlessRun.cpp` and the files after it was read wrongly by its own table (a suite prints `NOT CHECKED` lines that begin with its name, and the grep for the summary matched them): `c6-sweep.py` now matches the summary line only, and
+  `c6-sweep-summary.py` counts a statement as held by behaviour when any suite that reads no source fails, which its first version did not (it called twelve statements of `HotReloadEngine.cpp` "spelling alone" when `test_hotreload` held them).

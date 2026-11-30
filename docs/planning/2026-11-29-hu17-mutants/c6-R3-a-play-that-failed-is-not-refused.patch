@@ -1,0 +1,13 @@
+diff --git a/src/core/SimulationHost.cpp b/src/core/SimulationHost.cpp
+index 5af84a4..beb0d14 100644
+--- a/src/core/SimulationHost.cpp
++++ b/src/core/SimulationHost.cpp
+@@ -131,7 +131,7 @@ SimulationHost::SimulationHost(const LaunchOptions& options, const GameManifest*
+     if (!world.loaded.ok) {
+         throw HeadlessRefusal("the scene did not load: " + world.loaded.message);
+     }
+-    if (!world.started.ok) {
++    if (false && !world.started.ok) {
+         throw HeadlessRefusal("the world did not start (Play): " + world.started.message);
+     }
+ 

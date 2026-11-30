@@ -1,0 +1,14 @@
+diff --git a/src/core/LaunchOptions.cpp b/src/core/LaunchOptions.cpp
+index 53b40dd..bf1bf08 100644
+--- a/src/core/LaunchOptions.cpp
++++ b/src/core/LaunchOptions.cpp
+@@ -470,9 +470,6 @@ LaunchOptions LaunchOptions::Parse(int argc, const char* const* argv) {
+ 
+         // Nobody is there to close a window, so the run must end by itself: by a frame count, or by the recording it plays. A recording ends where the
+         // run does, so recording needs the count. --record is said first, since it names the flag that makes the count necessary.
+-        if (!options.recordPath.empty() && options.maxFrames <= 0) {
+-            return fail("--headless --record needs --frames <n>: a recording ends where the run does, and with no window there is nothing to close");
+-        }
+         if (options.maxFrames <= 0 && options.replayPath.empty()) {
+             return fail("--headless needs --frames <n> or --replay <file>: with no window there is nothing to close");
+         }

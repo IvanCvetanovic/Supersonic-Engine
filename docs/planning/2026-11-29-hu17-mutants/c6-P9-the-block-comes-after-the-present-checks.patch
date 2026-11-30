@@ -1,0 +1,54 @@
+diff --git a/src/core/LaunchOptions.cpp b/src/core/LaunchOptions.cpp
+index 53b40dd..bc6061b 100644
+--- a/src/core/LaunchOptions.cpp
++++ b/src/core/LaunchOptions.cpp
+@@ -436,6 +436,24 @@ LaunchOptions LaunchOptions::Parse(int argc, const char* const* argv) {
+                     "window never covers a monitor");
+     }
+ 
++    // A switch needs a run that ends by itself, and long enough to switch in: the frame a rebuild happens in is not drawn, and
++    // the switch is made at the first frame at or after a third of the run with no capture owed and not on the half-way frame,
++    // so a run of fewer than 6 frames has no such frame to spare. Refused rather than made to run without its switch: a script
++    // that asked for one and got none would report a clean exit having tested nothing.
++    if (options.presentSwitchGiven && options.maxFrames < 6) {
++        return fail("--present with two modes (a switch mid-run) needs --frames of at least 6 to switch in, got " +
++                    (options.maxFrames == 0 ? std::string("no --frames") : "--frames " + std::to_string(options.maxFrames)));
++    }
++
++    // And a switch needs a frame to be made in: with a capture owed on EVERY frame (--screenshot-every 1) no frame from a third of
++    // the run on is free of one, the switch is never made, and the run would exit 0 having tested nothing - the case the floor
++    // above refuses for a short run. Judged after the loop, since --screenshot and --screenshot-every may come after --present.
++    if (options.presentSwitchGiven && options.PresentSwitchFrame() == 0) {
++        return fail("--present with two modes (a switch mid-run) needs a frame to switch in that owes no capture, and "
++                    "--screenshot-every " + std::to_string(options.screenshotEvery) + " owes one on every frame from a third of "
++                    "the run on: use --screenshot-every 2 or more, or one mode");
++    }
++
+     // --headless (HU17, C6) has no window, no device and no audio, so every flag that asks for one of them, or for a picture, or for the present path
+     // is refused by name, and the message names BOTH flags whichever was typed first: a refusal that named one of them would send the reader to the
+     // wrong half of the command line. Here, after the loop, as every other pair is, and BEFORE the checks that talk about --present and
+@@ -481,24 +499,6 @@ LaunchOptions LaunchOptions::Parse(int argc, const char* const* argv) {
+         if (options.fixedDelta <= 0.0f) options.fixedDelta = 1.0f / 60.0f;
+     }
+ 
+-    // A switch needs a run that ends by itself, and long enough to switch in: the frame a rebuild happens in is not drawn, and
+-    // the switch is made at the first frame at or after a third of the run with no capture owed and not on the half-way frame,
+-    // so a run of fewer than 6 frames has no such frame to spare. Refused rather than made to run without its switch: a script
+-    // that asked for one and got none would report a clean exit having tested nothing.
+-    if (options.presentSwitchGiven && options.maxFrames < 6) {
+-        return fail("--present with two modes (a switch mid-run) needs --frames of at least 6 to switch in, got " +
+-                    (options.maxFrames == 0 ? std::string("no --frames") : "--frames " + std::to_string(options.maxFrames)));
+-    }
+-
+-    // And a switch needs a frame to be made in: with a capture owed on EVERY frame (--screenshot-every 1) no frame from a third of
+-    // the run on is free of one, the switch is never made, and the run would exit 0 having tested nothing - the case the floor
+-    // above refuses for a short run. Judged after the loop, since --screenshot and --screenshot-every may come after --present.
+-    if (options.presentSwitchGiven && options.PresentSwitchFrame() == 0) {
+-        return fail("--present with two modes (a switch mid-run) needs a frame to switch in that owes no capture, and "
+-                    "--screenshot-every " + std::to_string(options.screenshotEvery) + " owes one on every frame from a third of "
+-                    "the run on: use --screenshot-every 2 or more, or one mode");
+-    }
+-
+     // After the loop for the same reason: --screenshot may come after it.
+     // Refused, not ignored, because the stamped names are derived from that
+     // path and there is nothing sensible to invent in its place.

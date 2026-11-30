@@ -1,0 +1,15 @@
+diff --git a/src/core/HeadlessRun.cpp b/src/core/HeadlessRun.cpp
+index 1f2d139..66b175c 100644
+--- a/src/core/HeadlessRun.cpp
++++ b/src/core/HeadlessRun.cpp
+@@ -117,9 +117,9 @@ int RunHeadless(const LaunchOptions& options, const GameManifest* manifest, cons
+         long long frame = 0;
+         while (!Application::QuitRequested()) {
+             if (framesGiven && frame >= options.maxFrames) break;
+-            if (!framesGiven && host.ReplayExhausted()) break;
+             ++frame;
+             host.RunFrame(step);
++            if (!framesGiven && host.ReplayExhausted()) break;
+         }
+ 
+         // The session's own verdict lines first (unchanged words: the scripts grep them), and the file written for a recording.

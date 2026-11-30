@@ -1,0 +1,13 @@
+diff --git a/src/core/HotReloadEngine.cpp b/src/core/HotReloadEngine.cpp
+index 98bb7f5..3f1c6f3 100644
+--- a/src/core/HotReloadEngine.cpp
++++ b/src/core/HotReloadEngine.cpp
+@@ -160,7 +160,7 @@ bool HotReloadEngine::LoadInPlace(const std::string& pluginPath) {
+     }
+ 
+     // A second call replaces the first plugin; a first one has nothing to unload (and must not unregister scripts a caller registered as plugin-origin before).
+-    if (m_library) unload();
++    unload();
+     m_library = handle;
+     // m_shadowPath stays empty: unload() deletes the copy a module was opened from, and this module has none.
+     announceLoaded(registerFn);

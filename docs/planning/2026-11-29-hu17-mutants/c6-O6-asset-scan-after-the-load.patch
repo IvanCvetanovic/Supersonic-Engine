@@ -1,0 +1,28 @@
+diff --git a/src/core/SimulationHost.cpp b/src/core/SimulationHost.cpp
+index 5af84a4..dcd3e8f 100644
+--- a/src/core/SimulationHost.cpp
++++ b/src/core/SimulationHost.cpp
+@@ -109,6 +109,11 @@ SimulationHost::SimulationHost(const LaunchOptions& options, const GameManifest*
+     // Stable entity ids, BEFORE the load (StartupWorld.hpp: the order decides how the load numbers entities and how the hash seeds them).
+     EntityIds::Attach(m_registry);
+ 
++    // The scene the run starts in (--scene wins over the manifest) and the world it makes: the load, the manager adopting it and Play, as the app's constructor
++    // calls it and the same function. What the app ignores, this refuses.
++    m_startupScene = m_options.scenePath.empty() ? m_manifest.startupScene : m_options.scenePath;
++    const StartupWorldResult world =
++        LoadStartupWorld(m_registry, m_sceneManager, m_playMode, m_startupScene, m_manifest.isGame || !m_options.scenePath.empty());
+     // Asset identities, before the first scene is read: a SCAN, which writes nothing.
+     {
+         const auto scanned = AssetDatabase::Instance().Scan("assets");
+@@ -120,11 +125,6 @@ SimulationHost::SimulationHost(const LaunchOptions& options, const GameManifest*
+         }
+     }
+ 
+-    // The scene the run starts in (--scene wins over the manifest) and the world it makes: the load, the manager adopting it and Play, as the app's constructor
+-    // calls it and the same function. What the app ignores, this refuses.
+-    m_startupScene = m_options.scenePath.empty() ? m_manifest.startupScene : m_options.scenePath;
+-    const StartupWorldResult world =
+-        LoadStartupWorld(m_registry, m_sceneManager, m_playMode, m_startupScene, m_manifest.isGame || !m_options.scenePath.empty());
+     if (!world.attempted) {
+         throw HeadlessRefusal("nothing to run: no --scene was given and this is not a game, so there is no world to start (a window-less run has no edit mode to sit in)");
+     }

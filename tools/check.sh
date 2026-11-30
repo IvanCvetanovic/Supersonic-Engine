@@ -27,7 +27,8 @@
 #                                 tick); a replay a pause stopped must fail; what a layer is
 #                                 delivered under a world hold (no event, no repeated contact edge); and the run seed
 #                                 through the real app (recorded, pinned by the replay, and the two controls that must fail)
-#   tools/check.sh frames         render a scene twice: the same picture, and a later frame differs
+#   tools/check.sh frames         render a scene twice: the same picture, and a later frame differs; a start that cannot succeed exits 1 with its error, and so does
+#                                 `--headless` handed straight to a SupersonicApp (refused with its sentence, no hang: verify-failed-start.sh --forward-host)
 #   tools/check.sh device         the suites that need a Vulkan device (ctest -L device), and again with the capture labels asked for
 #   tools/check.sh validation     the same suites and a rendered scene with the validation layers ON and
 #                                 PROVEN loaded (and synchronization validation proven on), the physics debug view

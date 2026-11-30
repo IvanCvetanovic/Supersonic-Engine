@@ -1,0 +1,13 @@
+diff --git a/src/core/HeadlessRun.cpp b/src/core/HeadlessRun.cpp
+index 1f2d139..dbd3566 100644
+--- a/src/core/HeadlessRun.cpp
++++ b/src/core/HeadlessRun.cpp
+@@ -49,7 +49,7 @@ int HeadlessExitCode(HeadlessResult result) {
+ // A replay a --frames ended is a prefix, which the windowed app counts as a pass (every checkpoint inside it was compared); what it must not be is
+ // silent about the ticks it never ran, since nobody is watching.
+ std::string HeadlessCutShortNote(const HeadlessFacts& facts) {
+-    if (!facts.replaying || !facts.framesGiven || facts.quit || facts.ticksReached >= facts.recordedTicks) return {};
++    return {};
+     std::ostringstream note;
+     note.imbue(std::locale::classic());
+     note << "[Headless] note: --frames " << facts.framesAsked << " ended the replay at tick " << facts.ticksReached << " of " << facts.recordedTicks

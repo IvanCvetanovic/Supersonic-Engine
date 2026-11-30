@@ -1,0 +1,13 @@
+diff --git a/src/core/LaunchOptions.cpp b/src/core/LaunchOptions.cpp
+index 53b40dd..bf949ad 100644
+--- a/src/core/LaunchOptions.cpp
++++ b/src/core/LaunchOptions.cpp
+@@ -88,7 +88,7 @@ int LaunchOptions::UsageErrorExit(int argc, const char* const* argv) {
+     // A failed parse hands back the options built so far, and stops at the first option it refuses: `--bogus --headless` never reads the second
+     // word, so the options cannot say whether the flag was there. The arguments are read again, for the one spelling.
+     for (int i = 1; i < argc; ++i) {
+-        if (argv != nullptr && argv[i] != nullptr && std::strcmp(argv[i], "--headless") == 0) return 2;
++        if (argv != nullptr && argv[i] != nullptr && std::strcmp(argv[i], "--headless") == 0) return 1;
+     }
+     return 1;
+ }

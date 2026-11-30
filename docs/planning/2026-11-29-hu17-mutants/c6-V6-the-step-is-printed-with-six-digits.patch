@@ -1,0 +1,13 @@
+diff --git a/src/core/HeadlessRun.cpp b/src/core/HeadlessRun.cpp
+index 1f2d139..34acf60 100644
+--- a/src/core/HeadlessRun.cpp
++++ b/src/core/HeadlessRun.cpp
+@@ -62,7 +62,7 @@ std::string FormatHeadlessLine(const HeadlessSummary& summary) {
+     // The C locale and nine significant digits, which is what a float needs to come back as the same float through `--fixed-step <s>`.
+     std::ostringstream line;
+     line.imbue(std::locale::classic());
+-    line.precision(9);
++    line.precision(6);
+     line << "[Headless] scene=" << summary.scene << " step=" << summary.step << " frames=" << summary.frames << " ticks=" << summary.ticks << " recorded=";
+     if (summary.hasRecorded) {
+         line << summary.recorded;

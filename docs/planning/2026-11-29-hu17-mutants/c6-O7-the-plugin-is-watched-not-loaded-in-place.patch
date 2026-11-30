@@ -1,0 +1,13 @@
+diff --git a/src/core/SimulationHost.cpp b/src/core/SimulationHost.cpp
+index 5af84a4..6b9c76c 100644
+--- a/src/core/SimulationHost.cpp
++++ b/src/core/SimulationHost.cpp
+@@ -96,7 +96,7 @@ SimulationHost::SimulationHost(const LaunchOptions& options, const GameManifest*
+     // Scripts: built-ins first, then the plugin, IN PLACE: it is opened from its own path, written beside by nobody and never watched, so two headless
+     // processes started together beside one plugin share nothing and a read-only plugin folder loads.
+     ScriptEngine::RegisterBuiltInScripts();
+-    m_hotReload.LoadInPlace(ScriptPluginPath());
++    m_hotReload.WatchPlugin(ScriptPluginPath());
+ 
+     // Answer as a hidden window does (the app's `if (m_options.hidden) Input::IgnoreLiveDevices(true)` and the polling layer's focus from the window each frame): no live
+     // pointer, no pad, and a window that never has focus, so the cursor mode never takes hold.

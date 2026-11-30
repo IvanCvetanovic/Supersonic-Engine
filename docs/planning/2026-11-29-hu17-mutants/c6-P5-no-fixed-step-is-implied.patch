@@ -1,0 +1,12 @@
+diff --git a/src/core/LaunchOptions.cpp b/src/core/LaunchOptions.cpp
+index 53b40dd..98edce5 100644
+--- a/src/core/LaunchOptions.cpp
++++ b/src/core/LaunchOptions.cpp
+@@ -478,7 +478,6 @@ LaunchOptions LaunchOptions::Parse(int argc, const char* const* argv) {
+         }
+ 
+         // Implied, not required: a headless run has no clock to follow, so it steps by a constant delta, 1/60 unless a step was given in either order.
+-        if (options.fixedDelta <= 0.0f) options.fixedDelta = 1.0f / 60.0f;
+     }
+ 
+     // A switch needs a run that ends by itself, and long enough to switch in: the frame a rebuild happens in is not drawn, and

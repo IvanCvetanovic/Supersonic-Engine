@@ -1,0 +1,13 @@
+diff --git a/src/core/HeadlessRun.cpp b/src/core/HeadlessRun.cpp
+index 1f2d139..3da7a63 100644
+--- a/src/core/HeadlessRun.cpp
++++ b/src/core/HeadlessRun.cpp
+@@ -148,7 +148,7 @@ int RunHeadless(const LaunchOptions& options, const GameManifest* manifest, cons
+         summary.frames = frame;
+         summary.ticks = facts.ticksReached;
+         summary.hasRecorded = session.Replaying() || session.Recording();
+-        summary.recorded = session.Replaying() ? session.ReplayTickCount() : session.RecordingTickCount();
++        summary.recorded = session.ReplayTickCount();
+         summary.hash = host.Hash();
+         summary.result = result;
+ 

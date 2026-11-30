@@ -1,0 +1,15 @@
+diff --git a/src/core/SupersonicApp.cpp b/src/core/SupersonicApp.cpp
+index d59121d..d2660e1 100644
+--- a/src/core/SupersonicApp.cpp
++++ b/src/core/SupersonicApp.cpp
+@@ -83,9 +83,8 @@ SupersonicApp::SupersonicApp(const LaunchOptions& options, const GameManifest* m
+     // --headless is the run with none (HU17, C6: SimulationHost and RunHeadless). A throw after the workers are up is the hang
+     // tools/verify-failed-start.sh was written for; a game whose main catches std::exception exits 1 with the sentence, where it said "unrecognised
+     // option" before the flag existed.
+-    if (const std::string refusal = LaunchOptions::AppRefusal(options); !refusal.empty()) throw std::runtime_error(refusal);
+-
+     SUPERSONIC_LOG_INFO("SupersonicApp") << "Initializing Engine Subsystems..." << std::endl;
++    if (const std::string refusal = LaunchOptions::AppRefusal(options); !refusal.empty()) throw std::runtime_error(refusal);
+ 
+     // What the command line accepted but probably did not mean. Said here, the
+     // one place every game and the editor pass through, and first, so it is

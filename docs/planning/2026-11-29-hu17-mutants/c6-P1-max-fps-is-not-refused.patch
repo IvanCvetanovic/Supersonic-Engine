@@ -1,0 +1,12 @@
+diff --git a/src/core/LaunchOptions.cpp b/src/core/LaunchOptions.cpp
+index 53b40dd..33d004d 100644
+--- a/src/core/LaunchOptions.cpp
++++ b/src/core/LaunchOptions.cpp
+@@ -459,7 +459,6 @@ LaunchOptions LaunchOptions::Parse(int argc, const char* const* argv) {
+             {options.debugLabels, "--debug-labels", "there is no pass to name for a capture tool"},
+             {options.debugDrawColliders || options.debugDrawJoints || options.debugDrawContacts, "--debug-draw", "nothing is drawn"},
+             {options.presentGiven, "--present", "there is no swapchain to present on"},
+-            {options.maxFpsGiven, "--max-fps", "there is no frame to pace: a headless run steps in virtual time"},
+             {options.cursorModeGiven, "--cursor-mode", "there is no window whose cursor could be asked for"},
+         };
+         for (const Refused& flag : refused) {

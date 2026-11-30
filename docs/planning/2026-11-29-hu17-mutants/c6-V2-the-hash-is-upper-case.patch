@@ -1,0 +1,13 @@
+diff --git a/src/core/HeadlessRun.cpp b/src/core/HeadlessRun.cpp
+index 1f2d139..1f709b8 100644
+--- a/src/core/HeadlessRun.cpp
++++ b/src/core/HeadlessRun.cpp
+@@ -70,7 +70,7 @@ std::string FormatHeadlessLine(const HeadlessSummary& summary) {
+         line << '-';
+     }
+     char hash[17];
+-    std::snprintf(hash, sizeof(hash), "%016llx", static_cast<unsigned long long>(summary.hash));
++    std::snprintf(hash, sizeof(hash), "%016llX", static_cast<unsigned long long>(summary.hash));
+     line << " hash=" << hash << " result=" << HeadlessResultName(summary.result);
+     return line.str();
+ }

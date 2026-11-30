@@ -1,0 +1,20 @@
+diff --git a/src/core/SimulationHost.cpp b/src/core/SimulationHost.cpp
+index 5af84a4..dc31994 100644
+--- a/src/core/SimulationHost.cpp
++++ b/src/core/SimulationHost.cpp
+@@ -91,7 +91,6 @@ SimulationHost::SimulationHost(const LaunchOptions& options, const GameManifest*
+     m_driver.SetVirtualView(static_cast<int>(viewWidth), static_cast<int>(viewHeight));
+ 
+     // Before any system can ask for input, and before the first frame.
+-    Input::LoadDefaultBindings();
+ 
+     // Scripts: built-ins first, then the plugin, IN PLACE: it is opened from its own path, written beside by nobody and never watched, so two headless
+     // processes started together beside one plugin share nothing and a read-only plugin folder loads.
+@@ -125,6 +124,7 @@ SimulationHost::SimulationHost(const LaunchOptions& options, const GameManifest*
+     m_startupScene = m_options.scenePath.empty() ? m_manifest.startupScene : m_options.scenePath;
+     const StartupWorldResult world =
+         LoadStartupWorld(m_registry, m_sceneManager, m_playMode, m_startupScene, m_manifest.isGame || !m_options.scenePath.empty());
++    Input::LoadDefaultBindings();
+     if (!world.attempted) {
+         throw HeadlessRefusal("nothing to run: no --scene was given and this is not a game, so there is no world to start (a window-less run has no edit mode to sit in)");
+     }

@@ -1,0 +1,31 @@
+diff --git a/src/core/SimulationHost.hpp b/src/core/SimulationHost.hpp
+index 4c32fd7..3c49c6d 100644
+--- a/src/core/SimulationHost.hpp
++++ b/src/core/SimulationHost.hpp
+@@ -109,13 +109,6 @@ public:
+ private:
+     // The first member, so that it is constructed first and destroyed last: the count of live hosts, which a throwing constructor must give back. (A constructor that throws
+     // never runs its destructor, so whatever it built has to be owned by a member that was already constructed.)
+-    struct LiveHost {
+-        LiveHost();
+-        ~LiveHost();
+-        LiveHost(const LiveHost&) = delete;
+-        LiveHost& operator=(const LiveHost&) = delete;
+-    } m_live;
+-
+     // Declared in the app's order where the app declares them (the tracker before the registry, which holds a raw pointer to it and dies first), and the
+     // driver LAST.
+     ContactTracker m_contactTracker;
+@@ -130,6 +123,12 @@ private:
+     RecordingSession m_session;
+     float m_step{1.0f / 60.0f};
+     std::string m_startupScene;
++    struct LiveHost {
++        LiveHost();
++        ~LiveHost();
++        LiveHost(const LiveHost&) = delete;
++        LiveHost& operator=(const LiveHost&) = delete;
++    } m_live;
+     SimulationDriver m_driver{SimulationDriver::Parts{m_registry, m_layers, m_pacer, m_contactTracker, m_sceneManager, m_session}};
+ };
+ 

@@ -1,0 +1,13 @@
+diff --git a/src/core/HotReloadEngine.cpp b/src/core/HotReloadEngine.cpp
+index 98bb7f5..8601d4c 100644
+--- a/src/core/HotReloadEngine.cpp
++++ b/src/core/HotReloadEngine.cpp
+@@ -169,7 +169,7 @@ bool HotReloadEngine::LoadInPlace(const std::string& pluginPath) {
+ 
+ void HotReloadEngine::Poll() {
+     // A plugin opened in place is not watched: the copy a reload needs is what LoadInPlace exists to avoid.
+-    if (m_pluginPath.empty() || m_inPlace) return;
++    if (m_pluginPath.empty()) return;
+ 
+     std::error_code ec;
+     const auto writeTime = fs::last_write_time(m_pluginPath, ec);

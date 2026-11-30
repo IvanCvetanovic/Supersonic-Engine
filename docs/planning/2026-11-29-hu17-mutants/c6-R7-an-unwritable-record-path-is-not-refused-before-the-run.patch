@@ -1,0 +1,12 @@
+diff --git a/src/core/SimulationHost.cpp b/src/core/SimulationHost.cpp
+index 5af84a4..a46f594 100644
+--- a/src/core/SimulationHost.cpp
++++ b/src/core/SimulationHost.cpp
+@@ -180,7 +180,6 @@ SimulationHost::SimulationHost(const LaunchOptions& options, const GameManifest*
+             }
+             if (opened && !existed) std::filesystem::remove(target, ec);
+         }
+-        if (!opened) throw HeadlessRefusal("the recording cannot be written: " + m_options.recordPath);
+     }
+ }
+ 

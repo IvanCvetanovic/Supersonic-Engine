@@ -1,0 +1,13 @@
+diff --git a/src/core/SimulationHost.cpp b/src/core/SimulationHost.cpp
+index 5af84a4..479d086 100644
+--- a/src/core/SimulationHost.cpp
++++ b/src/core/SimulationHost.cpp
+@@ -212,7 +212,7 @@ int SimulationHost::RunFrames(int n) {
+ 
+ int SimulationHost::RunUntil(const std::function<bool(const SimulationHost&)>& done, int maxFrames) {
+     int ran = 0;
+-    while (ran < maxFrames && !Application::QuitRequested() && !(done && done(*this))) {
++    while (ran < maxFrames && !(done && done(*this))) {
+         m_driver.RunFrame(m_step);
+         ++ran;
+     }

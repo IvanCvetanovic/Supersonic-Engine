@@ -1,0 +1,13 @@
+diff --git a/src/core/HeadlessRun.cpp b/src/core/HeadlessRun.cpp
+index 1f2d139..01a30aa 100644
+--- a/src/core/HeadlessRun.cpp
++++ b/src/core/HeadlessRun.cpp
+@@ -104,7 +104,7 @@ int RunHeadless(const LaunchOptions& options, const GameManifest* manifest, cons
+             err << "[Headless] refused: a headless run needs --frames <n> or --replay <file>: with no window there is nothing to close" << std::endl;
+             return 2;
+         }
+-        if (!options.recordPath.empty() && options.maxFrames <= 0) {
++        if (false && !options.recordPath.empty() && options.maxFrames <= 0) {
+             err << "[Headless] refused: --record needs --frames <n>: a recording ends where the run does" << std::endl;
+             return 2;
+         }

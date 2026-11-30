@@ -1,0 +1,20 @@
+diff --git a/src/core/SimulationHost.cpp b/src/core/SimulationHost.cpp
+index 5af84a4..3cfd9aa 100644
+--- a/src/core/SimulationHost.cpp
++++ b/src/core/SimulationHost.cpp
+@@ -13,6 +13,7 @@
+ #include "core/SimulationClock.hpp"
+ #include "core/StartupWorld.hpp"
+ #include "core/StateHash.hpp"
++#include "core/ViewportInfo.hpp"
+ #include "platform/ExecutablePath.hpp"
+ 
+ #include <atomic>
+@@ -89,6 +90,7 @@ SimulationHost::SimulationHost(const LaunchOptions& options, const GameManifest*
+     uint32_t viewHeight = 0;
+     GameRuntime::ResolveWindowSize(m_manifest, m_options.windowWidth, m_options.windowHeight, viewWidth, viewHeight);
+     m_driver.SetVirtualView(static_cast<int>(viewWidth), static_cast<int>(viewHeight));
++    PublishVirtualViewport(m_registry, static_cast<float>(viewWidth), static_cast<float>(viewHeight));
+ 
+     // Before any system can ask for input, and before the first frame.
+     Input::LoadDefaultBindings();

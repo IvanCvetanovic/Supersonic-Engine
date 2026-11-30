@@ -1,0 +1,15 @@
+diff --git a/src/core/HeadlessRun.cpp b/src/core/HeadlessRun.cpp
+index 1f2d139..4a54c53 100644
+--- a/src/core/HeadlessRun.cpp
++++ b/src/core/HeadlessRun.cpp
+@@ -18,9 +18,8 @@ namespace Supersonic {
+ // SHORT is the new word, and it is HERE and not in ReplayFailure: a person closing the window of a windowed replay must still exit 0 as today, and only a
+ // run nobody watches has to treat a third of a recording as not a pass.
+ HeadlessResult HeadlessVerdict(const HeadlessFacts& facts) {
+-    if (facts.diverged) return HeadlessResult::Diverged;
+-    // The stall guard sets the quit latch as well as the flag, so a stalled run is also a "quit before the end" and must not be read as a short one.
+     if (facts.stalled) return HeadlessResult::Stalled;
++    if (facts.diverged) return HeadlessResult::Diverged;
+     if (facts.quit) {
+         // With --frames, the frames asked for are the end, and fewer frames than that is short. Without it a replay's end is its last recorded tick.
+         if (facts.framesGiven) {

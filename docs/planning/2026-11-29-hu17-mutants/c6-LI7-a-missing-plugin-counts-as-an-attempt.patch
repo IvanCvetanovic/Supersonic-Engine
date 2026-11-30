@@ -1,0 +1,12 @@
+diff --git a/src/core/HotReloadEngine.cpp b/src/core/HotReloadEngine.cpp
+index 98bb7f5..9b78a28 100644
+--- a/src/core/HotReloadEngine.cpp
++++ b/src/core/HotReloadEngine.cpp
+@@ -139,6 +139,7 @@ bool HotReloadEngine::LoadInPlace(const std::string& pluginPath) {
+     if (!fs::exists(m_pluginPath, ec)) {
+         m_status = "plugin not present (" + m_pluginPath + "); built-in scripts only";
+         SUPERSONIC_LOG_INFO("HotReload") << m_status << "." << std::endl;
++        ++m_loadAttempts;
+         return false;
+     }
+ 

@@ -1,0 +1,20 @@
+diff --git a/src/core/SupersonicApp.cpp b/src/core/SupersonicApp.cpp
+index d59121d..0defd35 100644
+--- a/src/core/SupersonicApp.cpp
++++ b/src/core/SupersonicApp.cpp
+@@ -83,7 +83,6 @@ SupersonicApp::SupersonicApp(const LaunchOptions& options, const GameManifest* m
+     // --headless is the run with none (HU17, C6: SimulationHost and RunHeadless). A throw after the workers are up is the hang
+     // tools/verify-failed-start.sh was written for; a game whose main catches std::exception exits 1 with the sentence, where it said "unrecognised
+     // option" before the flag existed.
+-    if (const std::string refusal = LaunchOptions::AppRefusal(options); !refusal.empty()) throw std::runtime_error(refusal);
+ 
+     SUPERSONIC_LOG_INFO("SupersonicApp") << "Initializing Engine Subsystems..." << std::endl;
+ 
+@@ -152,6 +151,7 @@ SupersonicApp::SupersonicApp(const LaunchOptions& options, const GameManifest* m
+     // Workers come up before anything that might dispatch to them: mesh
+     // generation during initECS already parallelises its per-vertex passes.
+     JobSystem::Initialize();
++    if (const std::string refusal = LaunchOptions::AppRefusal(options); !refusal.empty()) throw std::runtime_error(refusal);
+ 
+     // Before any system can ask for input, and before the first frame.
+     Input::LoadDefaultBindings();

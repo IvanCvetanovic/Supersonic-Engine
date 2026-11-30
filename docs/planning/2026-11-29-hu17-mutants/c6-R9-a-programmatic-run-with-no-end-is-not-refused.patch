@@ -1,0 +1,13 @@
+diff --git a/src/core/HeadlessRun.cpp b/src/core/HeadlessRun.cpp
+index 1f2d139..243a169 100644
+--- a/src/core/HeadlessRun.cpp
++++ b/src/core/HeadlessRun.cpp
+@@ -100,7 +100,7 @@ int RunHeadless(const LaunchOptions& options, const GameManifest* manifest, cons
+ #else
+     try {
+         // A game's main may build its options without the parser, whose refusal this repeats: with no --frames and no recording to play nothing ends the run.
+-        if (options.maxFrames <= 0 && options.replayPath.empty()) {
++        if (false && options.maxFrames <= 0 && options.replayPath.empty()) {
+             err << "[Headless] refused: a headless run needs --frames <n> or --replay <file>: with no window there is nothing to close" << std::endl;
+             return 2;
+         }

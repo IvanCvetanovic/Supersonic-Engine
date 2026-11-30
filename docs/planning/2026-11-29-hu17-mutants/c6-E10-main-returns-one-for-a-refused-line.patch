@@ -1,0 +1,13 @@
+diff --git a/src/main.cpp b/src/main.cpp
+index f738705..c0b3dc2 100644
+--- a/src/main.cpp
++++ b/src/main.cpp
+@@ -176,7 +176,7 @@ int main(int argc, char** argv) {
+         std::cerr << "[Engine] " << options.error << "\n\n"
+                   << Supersonic::LaunchOptions::Usage();
+         // 2 when --headless is among the arguments, else 1 as ever: a refused headless command line must not read like a diverged replay.
+-        return Supersonic::LaunchOptions::UsageErrorExit(argc, argv);
++        return EXIT_FAILURE;
+     }
+ 
+     // `--headless` is the run with no window, device or audio (HU17, C6), and it is decided here, before the log sink opens supersonic.log and before any

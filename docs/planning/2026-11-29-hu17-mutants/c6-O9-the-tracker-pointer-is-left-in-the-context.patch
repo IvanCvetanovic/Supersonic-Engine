@@ -1,0 +1,12 @@
+diff --git a/src/core/SimulationHost.cpp b/src/core/SimulationHost.cpp
+index 5af84a4..ad029bb 100644
+--- a/src/core/SimulationHost.cpp
++++ b/src/core/SimulationHost.cpp
+@@ -189,7 +189,6 @@ SimulationHost::SimulationHost(const LaunchOptions& options, const GameManifest*
+ SimulationHost::~SimulationHost() {
+     m_layers.Clear(&m_registry);
+     m_registry.clear();
+-    m_registry.ctx().erase<ContactTracker*>();
+     m_registry.ctx().erase<SceneManager*>();
+ }
+ 

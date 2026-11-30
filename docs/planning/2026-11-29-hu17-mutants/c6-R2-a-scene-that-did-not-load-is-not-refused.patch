@@ -1,0 +1,13 @@
+diff --git a/src/core/SimulationHost.cpp b/src/core/SimulationHost.cpp
+index 5af84a4..3299c73 100644
+--- a/src/core/SimulationHost.cpp
++++ b/src/core/SimulationHost.cpp
+@@ -128,7 +128,7 @@ SimulationHost::SimulationHost(const LaunchOptions& options, const GameManifest*
+     if (!world.attempted) {
+         throw HeadlessRefusal("nothing to run: no --scene was given and this is not a game, so there is no world to start (a window-less run has no edit mode to sit in)");
+     }
+-    if (!world.loaded.ok) {
++    if (false && !world.loaded.ok) {
+         throw HeadlessRefusal("the scene did not load: " + world.loaded.message);
+     }
+     if (!world.started.ok) {

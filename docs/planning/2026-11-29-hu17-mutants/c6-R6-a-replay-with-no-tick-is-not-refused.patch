@@ -1,0 +1,13 @@
+diff --git a/src/core/SimulationHost.cpp b/src/core/SimulationHost.cpp
+index 5af84a4..0162b92 100644
+--- a/src/core/SimulationHost.cpp
++++ b/src/core/SimulationHost.cpp
+@@ -160,7 +160,7 @@ SimulationHost::SimulationHost(const LaunchOptions& options, const GameManifest*
+     if (!m_session.SetUp(m_registry, {m_options.replayPath, m_options.recordPath}, m_startupScene)) {
+         throw HeadlessRefusal("the replay file did not load: " + m_options.replayPath + " (the log above says why)");
+     }
+-    if (m_session.Replaying() && m_session.ReplayTickCount() == 0) {
++    if (false && m_session.Replaying() && m_session.ReplayTickCount() == 0) {
+         throw HeadlessRefusal("the replay holds no recorded tick: " + m_options.replayPath + ", so there is nothing to reproduce");
+     }
+ 

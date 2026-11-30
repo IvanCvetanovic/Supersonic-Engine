@@ -6100,10 +6100,38 @@ void testHeadlessRefusesWhatItCannotRun() {
         const HeadlessOutcome run = runHeadlessCapturing(headlessOptions(scene.string(), 5));
         refused("a scene whose script is not registered", run, "No script named 'HeadlessNoSuchScriptAnywhere'");
         CHECK_MSG(run.err.find("is registered") != std::string::npos, "in the words verify-replay.sh maps to NOT CHECKED: " + run.err);
+        // Every name it lacks is said, once each and in order, so that a plugin missing two scripts is not read as one missing.
+        entt::registry authoredTwo;
+        for (const char* name : {"HeadlessNoSuchScriptElsewhere", "HeadlessNoSuchScriptAnywhere", "HeadlessNoSuchScriptElsewhere"}) {
+            const entt::entity entity = authoredTwo.create();
+            authoredTwo.emplace<TransformComponent>(entity);
+            authoredTwo.emplace<ScriptComponent>(entity).scriptName = name;
+        }
+        const fs::path two = scratchDirectory() / "headless_two_unregistered_scripts.scene";
+        CHECK_MSG(SceneSerializer::Serialize(authoredTwo, two.string()).ok, "the second scene is written");
+        const HeadlessOutcome both = runHeadlessCapturing(headlessOptions(two.string(), 5));
+        refused("a scene with two scripts that are not registered", both, "the scene names 'HeadlessNoSuchScriptAnywhere', 'HeadlessNoSuchScriptElsewhere'");
     }
     {   // a programmatic caller that skipped the parser: nothing would end the run, so it is refused as the parser refuses it
         LaunchOptions endless = headlessOptions(kMainScene, 0);
         refused("no --frames and no --replay", runHeadlessCapturing(endless), "needs --frames");
+    }
+    {   // and one that skipped the parser's own rule too: a recording and a replay together, with no frame count, is not a run (the replay would win and the recording be dropped)
+        LaunchOptions both = headlessOptions(kMainScene, 0);
+        both.recordPath = (scratchDirectory() / "headless_both.replay").string();
+        both.replayPath = (scratchDirectory() / "headless_both_in.replay").string();
+        refused("a recording and a replay with no frame count", runHeadlessCapturing(both), "--record needs --frames");
+        CHECK_MSG(!fs::exists(both.recordPath), "and nothing was written");
+    }
+
+    {   // a recording whose folder does not exist yet is NOT refused: what InputRecording::Save would do (it makes the folder) is what the probe does, and the file is there at the end
+        const fs::path folder = scratchDirectory() / "headless_new_folder";
+        std::error_code removed;
+        fs::remove_all(folder, removed);
+        LaunchOptions options = headlessOptions(kMainScene, 5);
+        options.recordPath = (folder / "nested" / "run.replay").string();
+        const HeadlessOutcome run = runHeadlessCapturing(options);
+        CHECK_MSG(run.code == 0 && fs::exists(options.recordPath), "a record path in folders that are not there yet is made and written: " + run.err);
     }
 
     // And a good run is the control that the refusals are the refusals' doing: it prints a result line and exits 0, with nothing on stderr.
@@ -6192,6 +6220,11 @@ void testTheCtxContractOfAHeadlessHost() {
     CHECK_MSG(manager != nullptr && *manager != nullptr && tracker != nullptr && *tracker != nullptr, "and neither is null");
     host.RunFrames(2);
     CHECK_MSG(ctx.contains<ContactTracker*>(), "the tracker is still there after frames");
+    // The default input bindings are loaded (the app does it before any layer binds its own), which the bindings the case began with, none, cannot be.
+    const auto& actions = Input::ActionNames();
+    const auto& axes = Input::AxisNames();
+    CHECK_MSG(std::find(actions.begin(), actions.end(), std::string("Jump")) != actions.end() && std::find(axes.begin(), axes.end(), std::string("MoveX")) != axes.end(),
+              "and the default input bindings are loaded: the host starts from them, as the app does");
     restHeadlessProcess();
 }
 
@@ -6335,11 +6368,36 @@ void testHeadlessExceptionsAreExitTwo() {
     const HeadlessOutcome tick = runHeadlessCapturing(headlessOptions(kMainScene, 30), thrower(false, 5, 0));
     CHECK_MSG(tick.code == 2 && tick.err == "[Headless] fatal: boom from a layer\n" && tick.out.find("[Headless] scene=") == std::string::npos,
               "OnFixedUpdate throws at tick 5: " + tick.err + tick.out);
+    {   // a run that died has written no recording: the probe that the path can be written leaves nothing behind, and nothing else writes it
+        LaunchOptions recording = headlessOptions(kMainScene, 30);
+        recording.recordPath = (scratchDirectory() / "headless_died.replay").string();
+        std::error_code removed;
+        fs::remove(recording.recordPath, removed);
+        const HeadlessOutcome died = runHeadlessCapturing(recording, thrower(false, 5, 0));
+        CHECK_MSG(died.code == 2 && !fs::exists(recording.recordPath), "a run that died leaves no recording at its path (not even an empty one): " + died.err);
+    }
     const HeadlessOutcome odd = runHeadlessCapturing(headlessOptions(kMainScene, 30), thrower(false, 5, 1));
     CHECK_MSG(odd.code == 2 && odd.err == "[Headless] fatal: unknown exception\n", "a thrown int is `unknown exception`: " + odd.err);
     // The process is whole afterwards: a host can be built (the guard was given back through the unwinding), and a run exits 0.
     const HeadlessOutcome fine = runHeadlessCapturing(headlessOptions(kMainScene, 30));
     CHECK_MSG(fine.code == 0, "the next run exits 0: " + fine.err);
+    restHeadlessProcess();
+}
+
+void testHeadlessARecordingThatCannotBeWrittenAtTheEndIsExitTwoWithNoResultLine() {
+    // The probe in the constructor finds a path that cannot be written BEFORE the run; this is the one it cannot find: a path that was writable then and is not when the run ends
+    // (a disk that filled, a folder that went). Here a directory is made where the file is to go, once the host is built and the probe has removed its own file. Finish says it
+    // could not save, and the run ends with 2 and the reason, with no result line: the run did not reach an end it can vouch for.
+    restHeadlessProcess();
+    LaunchOptions recording = headlessOptions(kMainScene, 5);
+    recording.recordPath = (scratchDirectory() / "headless_unwritable_at_the_end.replay").string();
+    std::error_code removed;
+    fs::remove_all(recording.recordPath, removed);
+    const HeadlessOutcome run = runHeadlessCapturing(recording, [&](SimulationHost&) { std::error_code made; fs::create_directories(recording.recordPath, made); });
+    CHECK_MSG(run.code == 2, "a recording that could not be written is exit 2: " + run.err);
+    CHECK_MSG(run.err.find("[Headless] the recording could not be written: " + recording.recordPath) != std::string::npos, "and says which path: " + run.err);
+    CHECK_MSG(run.out.find("[Headless] scene=") == std::string::npos, "with no result line, since the run is not one it can vouch for: " + run.out);
+    fs::remove_all(recording.recordPath, removed);
     restHeadlessProcess();
 }
 
@@ -6380,6 +6438,85 @@ void testHeadlessAQuitBeforeTheEndIsShortAndNotAPass() {
     const HeadlessOutcome shortRecording = runHeadlessCapturing(recording, quitAt(10));
     CHECK_MSG(shortRecording.code == 1 && headlessField(shortRecording.out, "result") == "short", "a recording quit before its frames is short: " + shortRecording.out);
     CHECK_MSG(fs::exists(recording.recordPath), "and what it recorded is written");
+    restHeadlessProcess();
+}
+
+void testRunFramesAndRunUntilStopWhenTheGameQuitsAndAskTheirPredicateBetweenFrames() {
+    // The host's own loops, which a game's headless driver uses where RunHeadless is not the shape it wants: `RunFrames(n)` is n frames at the run's step, `RunUntil(done, maxFrames)`
+    // evaluates `done` BETWEEN frames (before the first and after each, so it never starts a frame once true), and both stop at once when the game has asked to quit.
+    restHeadlessProcess();
+    const GameManifest manifest = editorManifest();
+    SimulationHost host(headlessOptions(kMainScene, 100), &manifest);
+    CHECK_EQ(host.RunFrames(10), 10);
+    CHECK_EQ(host.Tick(), uint64_t{10});
+    CHECK_EQ(host.RunFrames(0), 0);
+    CHECK_MSG(host.RunUntil([](const SimulationHost&) { return true; }, 50) == 0 && host.Tick() == 10, "a predicate already true starts no frame");
+    CHECK_MSG(host.RunUntil([](const SimulationHost& state) { return state.Tick() >= 25; }, 50) == 15 && host.Tick() == 25,
+              "the predicate is read after each frame and the run stops on the frame that made it true, not a frame later");
+    CHECK_MSG(host.RunUntil([](const SimulationHost&) { return false; }, 7) == 7 && host.Tick() == 32, "a predicate that never holds is bounded by maxFrames");
+    CHECK_MSG(host.RunUntil({}, 3) == 3 && host.Tick() == 35, "and an empty predicate is never true");
+    host.PushLayer(std::make_unique<QuitAtTickLayer>(40));
+    CHECK_MSG(host.RunFrames(100) == 5 && host.Tick() == 40, "RunFrames stops at the frame in which the game quit (tick 35 to 40, not 100 frames)");
+    CHECK_MSG(Application::QuitRequested() && host.RunFrames(5) == 0 && host.RunUntil([](const SimulationHost&) { return false; }, 5) == 0 && host.Tick() == 40,
+              "and runs nothing while the latch is set: the host does not clear it");
+    restHeadlessProcess();
+}
+
+struct DetachProbe final : EngineLayer {
+    struct Seen {
+        bool detached{false};
+        size_t entities{0};
+        bool trackerPublished{false};
+    };
+    explicit DetachProbe(std::shared_ptr<Seen> seen) : m_seen(std::move(seen)) {}
+    const char* Name() const override { return "HeadlessDetachProbe"; }
+    void OnDetach(entt::registry& registry) override {
+        m_seen->detached = true;
+        m_seen->entities = registry.view<TransformComponent>().size();
+        m_seen->trackerPublished = registry.ctx().contains<ContactTracker*>();
+    }
+    std::shared_ptr<Seen> m_seen;
+};
+
+void testAHostDetachesItsLayersWhileTheWorldIsWhole() {
+    // The destructor mirrors the app's: the layers go FIRST, so that OnDetach still sees entities (a layer holding handles can use them there) and the pointers the context holds.
+    restHeadlessProcess();
+    auto seen = std::make_shared<DetachProbe::Seen>();
+    {
+        const GameManifest manifest = editorManifest();
+        SimulationHost host(headlessOptions(kMainScene, 5), &manifest);
+        host.PushLayer(std::make_unique<DetachProbe>(seen));
+        CHECK_MSG(!seen->detached, "a layer is not detached while the host lives");
+        host.RunFrames(2);
+    }
+    CHECK_MSG(seen->detached, "the host's destructor detaches its layers");
+    CHECK_MSG(seen->entities > 0 && seen->trackerPublished, "and does it while the registry still holds the world and the contact tracker's pointer");
+    restHeadlessProcess();
+}
+
+void testAGameManifestStartsItsOwnSceneAndAnchorsItsAssetsAndTheBuiltInsAreRegistered() {
+    // A GAME (`isGame`) needs no --scene: the manifest names the one it starts in, and the host anchors the asset root (the working directory holds assets/shaders here, so it stays
+    // where it is and says so, once, in the host's own category), and registers the built-in scripts (a second registration of a name is said as a replacement, which is how an in-process
+    // suite sees it).
+    restHeadlessProcess();
+    GameManifest game = editorManifest();
+    game.isGame = true;
+    game.startupScene = kMainScene;
+    LaunchOptions options = headlessOptions("", 60);
+    Log::Clear();
+    std::ostringstream out;
+    std::ostringstream err;
+    const int code = RunHeadless(options, &game, {}, HeadlessStreams{&out, &err});
+    CHECK_MSG(code == 0 && headlessField(out.str(), "scene") == kMainScene && headlessField(out.str(), "ticks") == "60", "the manifest's scene is run: " + out.str() + err.str());
+    CHECK_MSG(headlessField(out.str(), "hash") == "d6a63d7ced40b341", "to MainScene's checkpoint at tick 60 (a game starts from a fresh registry, as the pins were held to): " + out.str());
+    int anchored = 0;
+    int builtIns = 0;
+    for (const Log::Entry& entry : Log::Snapshot()) {
+        if (entry.category == "SimulationHost" && entry.message.find("they resolve from") != std::string::npos) ++anchored;
+        if (entry.category == "ScriptRegistry" && entry.message.find("RotatorScript") != std::string::npos) ++builtIns;
+    }
+    CHECK_MSG(anchored == 1, "the asset root is anchored once and said once, by the branch that applies: " + std::to_string(anchored));
+    CHECK_MSG(builtIns >= 1, "the built-in scripts are registered by the host: " + std::to_string(builtIns));
     restHeadlessProcess();
 }
 
@@ -6521,10 +6658,10 @@ namespace {
 // its legs a tree lets it reach depends on whether the build put a plugin beside the test binary, so its checks were 2 in a whole tree and 5 in one with none, and no floor
 // could count them), and dropping its call from runTests() failed nothing; it now reports its legs in one check, makes two checks in every tree, and joins this list.
 // C6 raises the source-text floor to 190 with its first commit (the app's refusal as the constructor's first statement, 6 checks, and the end-of-replay rule's one site, 7), and the
-// driver-only floor to 734 (740 with the stalled-replay case, C6's third commit) and the source-text floor to 225 with the host: the headless cases add 118 driver-only checks (the two that need the plugin are outside it, whose counts
-// depend on the tree, and testThePluginCasesRanWhereAPluginIsBesideTheTest holds that each ran where it could) and the constructor's order, the loop's shape, the destructor and PushLayer add 35.
+// driver-only floor to 734 (740 with the stalled-replay case, C6's third commit, and 750 with the case of RunFrames and RunUntil and the died-leaves-no-recording leg, C6's fourth) and the source-text floor to 225 with the host: the headless cases add 118 driver-only checks (the two that need the plugin are outside it, whose counts
+// depend on the tree, and testThePluginCasesRanWhereAPluginIsBesideTheTest holds that each ran where it could) and the constructor's order, the loop's shape, the destructor and PushLayer add 35. The statement sweep of the host's own functions then showed five statements that nothing held, and the cases that hold them raise the driver-only floor to 772 (the other floor stays 225: none is a source-text case): the default input bindings and the built-in scripts being there after the constructor, a record path in folders that are not there yet, two scripts that are not registered named once each and in order, the layers detaching while the registry still holds the world, and a game manifest starting its own scene with the asset root anchored once and said once, and a recording that cannot be written when the run ends (exit 2, no result line).
 void testTheDriverOnlyCasesWereRun(int checks) {
-    constexpr int kDriverOnlyChecks = 740;
+    constexpr int kDriverOnlyChecks = 772;
     CHECK_MSG(checks >= kDriverOnlyChecks, "the driver-only cases made " + std::to_string(checks) + " checks (at least " + std::to_string(kDriverOnlyChecks) +
                                                " are expected: a case was dropped from the list, or lost checks)");
 }
@@ -6608,8 +6745,12 @@ static void runTests() {
     testTheSameWorldTwiceInOneProcessGivesTheSameHash();
     testASecondLiveHostIsRefused();
     testHeadlessExceptionsAreExitTwo();
+    testHeadlessARecordingThatCannotBeWrittenAtTheEndIsExitTwoWithNoResultLine();
     testHeadlessAQuitBeforeTheEndIsShortAndNotAPass();
     testHeadlessAStalledReplayIsExitOneAndSaysStalledNotShort();
+    testRunFramesAndRunUntilStopWhenTheGameQuitsAndAskTheirPredicateBetweenFrames();
+    testAHostDetachesItsLayersWhileTheWorldIsWhole();
+    testAGameManifestStartsItsOwnSceneAndAnchorsItsAssetsAndTheBuiltInsAreRegistered();
     testTheAnimationAbiIsAbsentHeadless();
     testTheHullColliderLoadsTheSameHeadless();
     testThePluginCasesRanWhereAPluginIsBesideTheTest();
@@ -6626,6 +6767,6 @@ static void runTests() {
     testTheSourceTextCasesWereRun(::test::g_checks - checksBeforeTheSourceTextCases);
 }
 
-// The floor is the harness's guard against a suite that quietly ran less. It was 40 while the suite was 163 checks, 650 of 685 after C3, 870 of 919 after the phases, 1310 of 1389 after RunFrame, 1330 of 1400 after the stage's mutants, 1370 of 1453 after C4's fix pass, and was 1440 of 1526 after C5 (the startup cases; the same number in every tree since the fix pass, where it was 1529 in a tree with no plugin beside the test binary), and is 1628 of 1714 after C6 (the headless cases): the
+// The floor is the harness's guard against a suite that quietly ran less. It was 40 while the suite was 163 checks, 650 of 685 after C3, 870 of 919 after the phases, 1310 of 1389 after RunFrame, 1330 of 1400 after the stage's mutants, 1370 of 1453 after C4's fix pass, and was 1440 of 1526 after C5 (the startup cases; the same number in every tree since the fix pass, where it was 1529 in a tree with no plugin beside the test binary), and is 1660 of 1746 after C6 (the headless cases and the cases its statement sweep asked for; 1732 in a tree with no plugin beside the test binary, where the two plugin cases and the guard's expectation of them are the difference): the
 // worlds, the driver-only cases and the source-text cases each have a count of their own above, and this one catches the rest.
-TEST_MAIN("test_simdriver", 1628)
+TEST_MAIN("test_simdriver", 1660)

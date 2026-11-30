@@ -1,0 +1,13 @@
+diff --git a/src/core/HeadlessRun.cpp b/src/core/HeadlessRun.cpp
+index 1f2d139..af7a97c 100644
+--- a/src/core/HeadlessRun.cpp
++++ b/src/core/HeadlessRun.cpp
+@@ -116,7 +116,7 @@ int RunHeadless(const LaunchOptions& options, const GameManifest* manifest, cons
+         const float step = host.Step();
+         long long frame = 0;
+         while (!Application::QuitRequested()) {
+-            if (framesGiven && frame >= options.maxFrames) break;
++            if (framesGiven && frame > options.maxFrames) break;
+             if (!framesGiven && host.ReplayExhausted()) break;
+             ++frame;
+             host.RunFrame(step);

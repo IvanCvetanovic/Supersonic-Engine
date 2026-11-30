@@ -1,0 +1,12 @@
+diff --git a/src/core/SimulationHost.cpp b/src/core/SimulationHost.cpp
+index 5af84a4..de8bc13 100644
+--- a/src/core/SimulationHost.cpp
++++ b/src/core/SimulationHost.cpp
+@@ -42,7 +42,6 @@ SimulationHost::LiveHost::LiveHost() {
+ }
+ 
+ SimulationHost::LiveHost::~LiveHost() {
+-    g_liveHosts.store(0);
+ }
+ 
+ // THE CONSTRUCTOR, statement for statement against SupersonicApp's, in the app's order, minus what needs a window (HU17, C6). The app's text is the reference, and each

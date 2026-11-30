@@ -1,0 +1,13 @@
+diff --git a/src/core/LaunchOptions.cpp b/src/core/LaunchOptions.cpp
+index 53b40dd..0565dc2 100644
+--- a/src/core/LaunchOptions.cpp
++++ b/src/core/LaunchOptions.cpp
+@@ -90,7 +90,7 @@ int LaunchOptions::UsageErrorExit(int argc, const char* const* argv) {
+     for (int i = 1; i < argc; ++i) {
+         if (argv != nullptr && argv[i] != nullptr && std::strcmp(argv[i], "--headless") == 0) return 2;
+     }
+-    return 1;
++    return 2;
+ }
+ 
+ std::string LaunchOptions::AppRefusal(const LaunchOptions& options) {

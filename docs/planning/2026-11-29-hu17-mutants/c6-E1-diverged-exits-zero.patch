@@ -1,0 +1,13 @@
+diff --git a/src/core/HeadlessRun.cpp b/src/core/HeadlessRun.cpp
+index 1f2d139..1eedd9c 100644
+--- a/src/core/HeadlessRun.cpp
++++ b/src/core/HeadlessRun.cpp
+@@ -43,7 +43,7 @@ const char* HeadlessResultName(HeadlessResult result) {
+ }
+ 
+ int HeadlessExitCode(HeadlessResult result) {
+-    return result == HeadlessResult::Ok ? 0 : 1;
++    return (result == HeadlessResult::Ok || result == HeadlessResult::Diverged) ? 0 : 1;
+ }
+ 
+ // A replay a --frames ended is a prefix, which the windowed app counts as a pass (every checkpoint inside it was compared); what it must not be is

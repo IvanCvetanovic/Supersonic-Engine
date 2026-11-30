@@ -1,0 +1,22 @@
+diff --git a/src/core/SimulationHost.cpp b/src/core/SimulationHost.cpp
+index 5af84a4..5d3d137 100644
+--- a/src/core/SimulationHost.cpp
++++ b/src/core/SimulationHost.cpp
+@@ -100,8 +100,6 @@ SimulationHost::SimulationHost(const LaunchOptions& options, const GameManifest*
+ 
+     // Answer as a hidden window does (the app's `if (m_options.hidden) Input::IgnoreLiveDevices(true)` and the polling layer's focus from the window each frame): no live
+     // pointer, no pad, and a window that never has focus, so the cursor mode never takes hold.
+-    Input::IgnoreLiveDevices(true);
+-    Input::SetWindowFocused(false);
+ 
+     // The contact tracker and the scene manager, for the layers and the script ABI.
+     m_driver.PublishContext();
+@@ -125,6 +123,8 @@ SimulationHost::SimulationHost(const LaunchOptions& options, const GameManifest*
+     m_startupScene = m_options.scenePath.empty() ? m_manifest.startupScene : m_options.scenePath;
+     const StartupWorldResult world =
+         LoadStartupWorld(m_registry, m_sceneManager, m_playMode, m_startupScene, m_manifest.isGame || !m_options.scenePath.empty());
++    Input::IgnoreLiveDevices(true);
++    Input::SetWindowFocused(false);
+     if (!world.attempted) {
+         throw HeadlessRefusal("nothing to run: no --scene was given and this is not a game, so there is no world to start (a window-less run has no edit mode to sit in)");
+     }

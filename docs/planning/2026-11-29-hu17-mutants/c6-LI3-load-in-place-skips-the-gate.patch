@@ -1,0 +1,14 @@
+diff --git a/src/core/HotReloadEngine.cpp b/src/core/HotReloadEngine.cpp
+index 98bb7f5..b348e5e 100644
+--- a/src/core/HotReloadEngine.cpp
++++ b/src/core/HotReloadEngine.cpp
+@@ -153,7 +153,8 @@ bool HotReloadEngine::LoadInPlace(const std::string& pluginPath) {
+         return false;
+     }
+     SupersonicScriptPluginRegisterFn registerFn = nullptr;
+-    if (!checkOpened(handle, registerFn)) {
++    registerFn = reinterpret_cast<SupersonicScriptPluginRegisterFn>(findSymbol(handle, SUPERSONIC_SCRIPT_PLUGIN_REGISTER_SYMBOL));
++    if (registerFn == nullptr) {
+         // Nothing polls, so nothing else would ever say it: the status is the only account of why a run has no plugin scripts.
+         SUPERSONIC_LOG_ERROR("HotReload") << m_status << std::endl;
+         return false;
