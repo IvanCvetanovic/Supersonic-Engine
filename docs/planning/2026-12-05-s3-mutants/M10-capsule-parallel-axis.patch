@@ -1,0 +1,11 @@
+--- a/src/core/RayGeometry.cpp
++++ b/src/core/RayGeometry.cpp
+@@ -153,7 +153,7 @@
+         const float b = glm::dot(offsetAcross, directionAcross);
+         const float c = glm::dot(offsetAcross, offsetAcross) - radiusSquared;
+         // A ray along the axis never meets the side; the end spheres have it.
+-        if (a > 1e-12f) {
++        if (a > 1.0f) {
+             const float discriminant = b * b - a * c;
+             if (discriminant >= 0.0f) {
+                 const float root = std::sqrt(discriminant);

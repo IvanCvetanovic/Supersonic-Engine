@@ -1,0 +1,1306 @@
+[
+ {
+  "name": "M01-obb-world-axes",
+  "file": "RayGeometry.cpp",
+  "edits": [
+   [
+    "    const glm::vec3 relative = origin - centre;\n    const glm::vec3 localOrigin(glm::dot(relative, axes[0]), glm::dot(relative, axes[1]),\n                                glm::dot(relative, axes[2]));\n    const glm::vec3 localDirection(glm::dot(direction, axes[0]), glm::dot(direction, axes[1]),\n                                   glm::dot(direction, axes[2]));",
+    "    const glm::vec3 localOrigin = origin - centre;\n    const glm::vec3 localDirection = direction;"
+   ]
+  ],
+  "desc": "RayObb ignores the box's axes: a rotated box is its world AABB again (the old answer)",
+  "gates": [
+   "test_queries",
+   "test_physics",
+   "test_scriptabi"
+  ]
+ },
+ {
+  "name": "M02-obb-normal-sign",
+  "file": "RayGeometry.cpp",
+  "edits": [
+   [
+    "hit.normal = axes[entryAxis] * entrySign;",
+    "hit.normal = axes[entryAxis] * -entrySign;"
+   ]
+  ],
+  "desc": "RayObb returns the entry normal with the wrong sign",
+  "gates": [
+   "test_queries",
+   "test_physics",
+   "test_scriptabi"
+  ]
+ },
+ {
+  "name": "M03-obb-inside-plusx",
+  "file": "RayGeometry.cpp",
+  "edits": [
+   [
+    "    // No slab was entered after the start: the origin is inside (or on) the box.\n    if (entryAxis < 0) return insideHit(direction);",
+    "    // No slab was entered after the start: the origin is inside (or on) the box.\n    if (entryAxis < 0) { Hit old = insideHit(direction); old.normal = axes[0]; return old; }"
+   ]
+  ],
+  "desc": "a box ray from inside answers the old +x normal instead of the direction reversed",
+  "gates": [
+   "test_queries",
+   "test_physics",
+   "test_scriptabi"
+  ]
+ },
+ {
+  "name": "M04-obb-range-exclusive",
+  "file": "RayGeometry.cpp",
+  "edits": [
+   [
+    "        tExit = std::min(tExit, tFar);\n        if (tEnter > tExit) return miss;\n    }\n\n    // No slab was entered",
+    "        tExit = std::min(tExit, tFar);\n        if (tEnter >= tExit) return miss;\n    }\n\n    // No slab was entered"
+   ]
+  ],
+  "desc": "RayObb refuses a hit at exactly maxDistance (and an origin on a face)",
+  "gates": [
+   "test_queries",
+   "test_physics",
+   "test_scriptabi"
+  ]
+ },
+ {
+  "name": "M05-obb-parallel-hit",
+  "file": "RayGeometry.cpp",
+  "edits": [
+   [
+    "            if (std::fabs(localOrigin[axis]) > halfExtent[axis]) return miss;\n            continue;",
+    "            continue;"
+   ]
+  ],
+  "desc": "RayObb treats a ray parallel to a slab as inside it, whatever its offset",
+  "gates": [
+   "test_queries",
+   "test_physics",
+   "test_scriptabi"
+  ]
+ },
+ {
+  "name": "M06-capsule-no-caps",
+  "file": "RayGeometry.cpp",
+  "edits": [
+   [
+    "    sphere(endA);\n\n    if (axisLengthSquared > 0.0f) {\n        sphere(endB);\n",
+    "    if (axisLengthSquared <= 0.0f) sphere(endA);\n\n    if (axisLengthSquared > 0.0f) {\n"
+   ]
+  ],
+  "desc": "RayCapsule is a bare cylinder: no end spheres (a sphere of no length still works)",
+  "gates": [
+   "test_queries",
+   "test_physics",
+   "test_scriptabi"
+  ]
+ },
+ {
+  "name": "M07-capsule-far-root",
+  "file": "RayGeometry.cpp",
+  "edits": [
+   [
+    "        if (glm::dot(offset, offset) <= radiusSquared) return insideHit(direction);",
+    "        if (glm::dot(offset, offset) <= radiusSquared) { Hit far = insideHit(direction); far.t = 2.0f * radius; return far; }"
+   ]
+  ],
+  "desc": "a ray from inside a capsule or sphere answers a far surface instead of distance 0",
+  "gates": [
+   "test_queries",
+   "test_physics",
+   "test_scriptabi"
+  ]
+ },
+ {
+  "name": "M08-capsule-open-surface",
+  "file": "RayGeometry.cpp",
+  "edits": [
+   [
+    "if (glm::dot(offset, offset) <= radiusSquared) return insideHit(direction);",
+    "if (glm::dot(offset, offset) < radiusSquared) return insideHit(direction);"
+   ]
+  ],
+  "desc": "the capsule is not a closed solid: an origin on its surface is outside",
+  "gates": [
+   "test_queries",
+   "test_physics",
+   "test_scriptabi"
+  ]
+ },
+ {
+  "name": "M09-capsule-cylinder-unbounded",
+  "file": "RayGeometry.cpp",
+  "edits": [
+   [
+    "                    if (along >= 0.0f && along <= axisLength) {",
+    "                    if (true) {"
+   ]
+  ],
+  "desc": "RayCapsule keeps a cylinder hit beyond the ends of the straight section (an infinite cylinder)",
+  "gates": [
+   "test_queries",
+   "test_physics",
+   "test_scriptabi"
+  ]
+ },
+ {
+  "name": "M10-capsule-parallel-axis",
+  "file": "RayGeometry.cpp",
+  "edits": [
+   [
+    "if (a > 1e-12f) {",
+    "if (a > 1.0f) {"
+   ]
+  ],
+  "desc": "RayCapsule skips the cylinder for any ray more than a hair off the axis",
+  "gates": [
+   "test_queries",
+   "test_physics",
+   "test_scriptabi"
+  ]
+ },
+ {
+  "name": "M11-hull-no-inverse",
+  "file": "RayGeometry.cpp",
+  "edits": [
+   [
+    "    const glm::vec3 localOrigin = inverse * (origin - piece.origin);\n    const glm::vec3 localDirection = inverse * direction;",
+    "    const glm::vec3 localOrigin = (origin - piece.origin);\n    const glm::vec3 localDirection = direction;"
+   ]
+  ],
+  "desc": "RayConvexPiece does not carry the ray into the hull's own space (scale and rotation ignored)",
+  "gates": [
+   "test_queries",
+   "test_physics",
+   "test_scriptabi"
+  ]
+ },
+ {
+  "name": "M12-hull-normal-basis",
+  "file": "RayGeometry.cpp",
+  "edits": [
+   [
+    "glm::vec3 normal = piece.normalBasis * entryFace->normal;",
+    "glm::vec3 normal = piece.basis * entryFace->normal;"
+   ]
+  ],
+  "desc": "RayConvexPiece carries the normal by the basis, not its inverse transpose (wrong under non-uniform scale)",
+  "gates": [
+   "test_queries",
+   "test_physics",
+   "test_scriptabi"
+  ]
+ },
+ {
+  "name": "M13-hull-parallel-pass",
+  "file": "RayGeometry.cpp",
+  "edits": [
+   [
+    "            if (room < 0.0f) return miss;\n            continue;",
+    "            continue;"
+   ]
+  ],
+  "desc": "RayConvexPiece lets a ray parallel to a face and outside it through",
+  "gates": [
+   "test_queries",
+   "test_physics",
+   "test_scriptabi"
+  ]
+ },
+ {
+  "name": "M14-nonfinite-origin",
+  "file": "RayGeometry.cpp",
+  "edits": [
+   [
+    "    if (!finite(origin) || !finite(direction) || !finite(centre) || !finite(axes) ||\n        !finite(halfExtent) ||",
+    "    if (!finite(direction) || !finite(centre) || !finite(axes) ||\n        !finite(halfExtent) ||"
+   ]
+  ],
+  "desc": "RayObb takes a non-finite origin",
+  "gates": [
+   "test_queries",
+   "test_physics",
+   "test_scriptabi"
+  ]
+ },
+ {
+  "name": "M20-tie-later-wins",
+  "file": "PhysicsQueries.cpp",
+  "edits": [
+   [
+    "if (test.distance > nearest || (test.distance == nearest && result.hit)) return;",
+    "if (test.distance > nearest) return;"
+   ]
+  ],
+  "desc": "an exact tie goes to the LATER collider again (the old rule)",
+  "gates": [
+   "test_queries",
+   "test_physics",
+   "test_scriptabi"
+  ]
+ },
+ {
+  "name": "M21-range-exclusive",
+  "file": "PhysicsQueries.cpp",
+  "edits": [
+   [
+    "if (test.distance > nearest || (test.distance == nearest && result.hit)) return;",
+    "if (test.distance >= nearest) return;"
+   ]
+  ],
+  "desc": "a hit at exactly maxDistance does not count",
+  "gates": [
+   "test_queries",
+   "test_physics",
+   "test_scriptabi"
+  ]
+ },
+ {
+  "name": "M22-frominside-ignored",
+  "file": "PhysicsQueries.cpp",
+  "edits": [
+   [
+    "        if (test.startsInside && !filter.hitFromInside) return;\n\n        // A tie goes",
+    "        // A tie goes"
+   ]
+  ],
+  "desc": "Raycast ignores hitFromInside = false",
+  "gates": [
+   "test_queries",
+   "test_physics",
+   "test_scriptabi"
+  ]
+ },
+ {
+  "name": "M23-all-frominside-ignored",
+  "file": "PhysicsQueries.cpp",
+  "edits": [
+   [
+    "        if (!test.hit) return;\n        if (test.startsInside && !filter.hitFromInside) return;\n\n        Candidate candidate;",
+    "        if (!test.hit) return;\n\n        Candidate candidate;"
+   ]
+  ],
+  "desc": "RaycastAll ignores hitFromInside = false",
+  "gates": [
+   "test_queries",
+   "test_physics",
+   "test_scriptabi"
+  ]
+ },
+ {
+  "name": "M24-grounded-no-force",
+  "file": "PhysicsQueries.cpp",
+  "edits": [
+   [
+    "    down.hitFromInside = true;\n",
+    ""
+   ]
+  ],
+  "desc": "IsGrounded does not force hitFromInside: a foot buried in the floor is not grounded when the filter says so",
+  "gates": [
+   "test_queries",
+   "test_physics",
+   "test_scriptabi"
+  ]
+ },
+ {
+  "name": "M25-nonfinite-visible-ray",
+  "file": "PhysicsQueries.cpp",
+  "edits": [
+   [
+    "        if (!shape.finite) return;\n        const ShapeRay test = exactShapeRay(shape, origin, ray, nearest);",
+    "        const ShapeRay test = exactShapeRay(shape, origin, ray, nearest);"
+   ]
+  ],
+  "desc": "Raycast sees a collider whose placement is not finite",
+  "gates": [
+   "test_queries",
+   "test_physics",
+   "test_scriptabi"
+  ]
+ },
+ {
+  "name": "M26-nonfinite-visible-overlap",
+  "file": "PhysicsQueries.cpp",
+  "edits": [
+   [
+    "    forEachShape(registry, Wanted{filter}, [&](const QueryShape& target) {\n        if (!target.finite) return;\n        OverlapHit hit;\n        if (!overlapAgainstPlaced(target, probe, hit)) return;",
+    "    forEachShape(registry, Wanted{filter}, [&](const QueryShape& target) {\n        OverlapHit hit;\n        if (!overlapAgainstPlaced(target, probe, hit)) return;"
+   ]
+  ],
+  "desc": "OverlapShapeHits sees a collider whose placement is not finite",
+  "gates": [
+   "test_queries",
+   "test_physics",
+   "test_scriptabi"
+  ]
+ },
+ {
+  "name": "M27-all-unsorted",
+  "file": "PhysicsQueries.cpp",
+  "edits": [
+   [
+    "    std::sort(candidates.begin(), candidates.end(), [](const Candidate& a, const Candidate& b) {",
+    "    if (false) std::sort(candidates.begin(), candidates.end(), [](const Candidate& a, const Candidate& b) {"
+   ]
+  ],
+  "desc": "RaycastAll is not sorted",
+  "gates": [
+   "test_queries",
+   "test_physics",
+   "test_scriptabi"
+  ]
+ },
+ {
+  "name": "M28-all-tiebreak-reversed",
+  "file": "PhysicsQueries.cpp",
+  "edits": [
+   [
+    "        return a.order < b.order;\n    });",
+    "        return a.order > b.order;\n    });"
+   ]
+  ],
+  "desc": "RaycastAll breaks a tie by the LATER gather index",
+  "gates": [
+   "test_queries",
+   "test_physics",
+   "test_scriptabi"
+  ]
+ },
+ {
+  "name": "M29-all-no-cut",
+  "file": "PhysicsQueries.cpp",
+  "edits": [
+   [
+    "const size_t keep = maxHits != 0 ? std::min(maxHits, candidates.size()) : candidates.size();",
+    "const size_t keep = candidates.size();"
+   ]
+  ],
+  "desc": "RaycastAll ignores maxHits",
+  "gates": [
+   "test_queries",
+   "test_physics",
+   "test_scriptabi"
+  ]
+ },
+ {
+  "name": "M30-all-farthest",
+  "file": "PhysicsQueries.cpp",
+  "edits": [
+   [
+    "    for (size_t i = 0; i < keep; ++i) out.push_back(candidates[i].hit);",
+    "    for (size_t i = candidates.size() - keep; i < candidates.size(); ++i) out.push_back(candidates[i].hit);"
+   ]
+  ],
+  "desc": "RaycastAll keeps the FARTHEST n instead of the nearest",
+  "gates": [
+   "test_queries",
+   "test_physics",
+   "test_scriptabi"
+  ]
+ },
+ {
+  "name": "M31-hull-every-piece",
+  "file": "PhysicsQueries.cpp",
+  "edits": [
+   [
+    "            if (pieceHit.startsInside) { hit = pieceHit; break; }\n            if (!hit.hit || pieceHit.t < hit.t) hit = pieceHit;",
+    "            if (pieceHit.startsInside) { hit = pieceHit; break; }\n            if (!hit.hit || pieceHit.t > hit.t) hit = pieceHit;"
+   ]
+  ],
+  "desc": "a hull answers its FARTHEST piece, not the nearest",
+  "gates": [
+   "test_queries",
+   "test_physics",
+   "test_scriptabi"
+  ]
+ },
+ {
+  "name": "M32-prereject-halfextent",
+  "file": "PhysicsQueries.cpp",
+  "edits": [
+   [
+    "    const glm::vec3 targetMin = target.centre - target.bounds;\n    const glm::vec3 targetMax = target.centre + target.bounds;",
+    "    const glm::vec3 targetMin = target.centre - target.halfExtent;\n    const glm::vec3 targetMax = target.centre + target.halfExtent;"
+   ]
+  ],
+  "desc": "the overlap pre-reject uses the box that holds a capsule, which is shorter than a capsule of height under twice its radius",
+  "gates": [
+   "test_queries",
+   "test_physics",
+   "test_scriptabi"
+  ]
+ },
+ {
+  "name": "M33-capsule-bounds-short",
+  "file": "PhysicsQueries.cpp",
+  "edits": [
+   [
+    "placed.bounds = glm::abs(placed.axes[1]) * placed.halfSegment + glm::vec3(placed.radius);",
+    "placed.bounds = glm::abs(placed.axes[1]) * placed.halfSegment;"
+   ]
+  ],
+  "desc": "a capsule's exact bound forgets its radius",
+  "gates": [
+   "test_queries",
+   "test_physics",
+   "test_scriptabi"
+  ]
+ },
+ {
+  "name": "M34-normal-sign-box",
+  "file": "PhysicsQueries.cpp",
+  "edits": [
+   [
+    "            out.normal = -manifold.normal;\n            out.depth = depthOf(manifold);\n            return true;\n        }\n        // The normal points from the BOX toward the capsule: the way the probe leaves.",
+    "            out.normal = manifold.normal;\n            out.depth = depthOf(manifold);\n            return true;\n        }\n        // The normal points from the BOX toward the capsule: the way the probe leaves."
+   ]
+  ],
+  "desc": "OverlapShapeHits: a box probe is pushed the wrong way out of a box",
+  "gates": [
+   "test_queries",
+   "test_physics",
+   "test_scriptabi"
+  ]
+ },
+ {
+  "name": "M35-normal-sign-capsule",
+  "file": "PhysicsQueries.cpp",
+  "edits": [
+   [
+    "        out.normal = -normal;                   // a (the probe) toward b: the probe leaves the other way",
+    "        out.normal = normal;"
+   ]
+  ],
+  "desc": "OverlapShapeHits: a round probe is pushed the wrong way out of a round collider",
+  "gates": [
+   "test_queries",
+   "test_physics",
+   "test_scriptabi"
+  ]
+ },
+ {
+  "name": "M36-depth-zero",
+  "file": "PhysicsQueries.cpp",
+  "edits": [
+   [
+    "float depthOf(const CollisionSAT::Manifold& manifold) {\n    float deepest = manifold.points[0].penetration;\n    for (int i = 1; i < manifold.pointCount; ++i) deepest = std::max(deepest, manifold.points[i].penetration);\n    return std::max(deepest, 0.0f);",
+    "float depthOf(const CollisionSAT::Manifold& manifold) {\n    float deepest = manifold.points[0].penetration;\n    for (int i = 1; i < manifold.pointCount; ++i) deepest = std::max(deepest, manifold.points[i].penetration);\n    return std::max(deepest, 0.0f) * 0.0f;"
+   ]
+  ],
+  "desc": "OverlapShapeHits reports depth 0",
+  "gates": [
+   "test_queries",
+   "test_physics",
+   "test_scriptabi"
+  ]
+ },
+ {
+  "name": "M37-precedence-hull-vs-terrain",
+  "file": "PhysicsQueries.cpp",
+  "edits": [
+   [
+    "        if (registry.any_of<BoxColliderComponent, CapsuleColliderComponent, SphereColliderComponent,\n                            HeightfieldColliderComponent>(entity)) {\n            continue;\n        }\n        const auto& authored = registry.get<ConvexHullColliderComponent>(entity);",
+    "        if (registry.any_of<BoxColliderComponent, CapsuleColliderComponent, SphereColliderComponent>(entity)) {\n            continue;\n        }\n        const auto& authored = registry.get<ConvexHullColliderComponent>(entity);"
+   ]
+  ],
+  "desc": "an entity with a hull and a terrain is gathered twice (as the hull too)",
+  "gates": [
+   "test_queries",
+   "test_physics",
+   "test_scriptabi"
+  ]
+ },
+ {
+  "name": "M38-precedence-capsule-vs-box",
+  "file": "PhysicsQueries.cpp",
+  "edits": [
+   [
+    "        if (registry.all_of<BoxColliderComponent>(entity)) continue;\n        const auto& capsule",
+    "        const auto& capsule"
+   ]
+  ],
+  "desc": "an entity with a box and a capsule is gathered twice",
+  "gates": [
+   "test_queries",
+   "test_physics",
+   "test_scriptabi"
+  ]
+ },
+ {
+  "name": "M39-precedence-sphere",
+  "file": "PhysicsQueries.cpp",
+  "edits": [
+   [
+    "        if (registry.any_of<BoxColliderComponent, CapsuleColliderComponent>(entity)) continue;\n        const auto& sphere",
+    "        if (registry.any_of<BoxColliderComponent>(entity)) continue;\n        const auto& sphere"
+   ]
+  ],
+  "desc": "an entity with a capsule and a sphere is gathered twice",
+  "gates": [
+   "test_queries",
+   "test_physics",
+   "test_scriptabi"
+  ]
+ },
+ {
+  "name": "M40-mover-layer-ignored",
+  "file": "PhysicsQueries.cpp",
+  "edits": [
+   [
+    "        if (filter.moverLayer != 0 && (collidesWith & filter.moverLayer) == 0) return false;",
+    ""
+   ]
+  ],
+  "desc": "the mover half of the two-sided mask rule is not applied",
+  "gates": [
+   "test_queries",
+   "test_physics",
+   "test_scriptabi"
+  ]
+ },
+ {
+  "name": "M41-layer-mask-ignored",
+  "file": "PhysicsQueries.cpp",
+  "edits": [
+   [
+    "        if ((filter.layerMask & layer) == 0) return false;",
+    ""
+   ]
+  ],
+  "desc": "the layer mask is not applied",
+  "gates": [
+   "test_queries",
+   "test_physics",
+   "test_scriptabi"
+  ]
+ },
+ {
+  "name": "M42-trigger-ignored",
+  "file": "PhysicsQueries.cpp",
+  "edits": [
+   [
+    "        if (isTrigger && !filter.includeTriggers) return false;",
+    ""
+   ]
+  ],
+  "desc": "triggers are always seen",
+  "gates": [
+   "test_queries",
+   "test_physics",
+   "test_scriptabi"
+  ]
+ },
+ {
+  "name": "M43-ignore-ignored",
+  "file": "PhysicsQueries.cpp",
+  "edits": [
+   [
+    "        if (entity == filter.ignore) return false;",
+    ""
+   ]
+  ],
+  "desc": "the ignored entity is seen",
+  "gates": [
+   "test_queries",
+   "test_physics",
+   "test_scriptabi"
+  ]
+ },
+ {
+  "name": "M44-memo-owner-only",
+  "file": "PhysicsQueries.cpp",
+  "edits": [
+   [
+    "if (!(slot.owner == entity && std::memcmp(&slot.inputs, &inputs, sizeof(inputs)) == 0)) {",
+    "if (!(slot.owner == entity)) {"
+   ]
+  ],
+  "desc": "the placement memo is keyed on the owner alone: a moved, resized or turned collider is stale",
+  "gates": [
+   "test_queries",
+   "test_physics",
+   "test_scriptabi"
+  ]
+ },
+ {
+  "name": "M45-memo-index-only",
+  "file": "PhysicsQueries.cpp",
+  "edits": [
+   [
+    "if (!(slot.owner == entity && std::memcmp(&slot.inputs, &inputs, sizeof(inputs)) == 0)) {",
+    "if (!(std::memcmp(&slot.inputs, &inputs, sizeof(inputs)) == 0)) {"
+   ]
+  ],
+  "desc": "the memo does not check the owner: a recycled entity index reads the previous tenant's shape when the inputs agree",
+  "gates": [
+   "test_queries",
+   "test_physics",
+   "test_scriptabi"
+  ]
+ },
+ {
+  "name": "M46-memo-hull-parent",
+  "file": "PhysicsQueries.cpp",
+  "edits": [
+   [
+    "        inputs.parentWorld = parentWorld;\n",
+    ""
+   ]
+  ],
+  "desc": "the memo does not key on the parent's world matrix",
+  "gates": [
+   "test_queries",
+   "test_physics",
+   "test_scriptabi"
+  ]
+ },
+ {
+  "name": "M47-hull-origin-centre",
+  "file": "PhysicsQueries.cpp",
+  "edits": [
+   [
+    "placed.hullOrigin = glm::vec3(placed.centre) - placed.hullBasis * localCenter;",
+    "placed.hullOrigin = glm::vec3(placed.centre);"
+   ]
+  ],
+  "desc": "a hull is placed at the middle of its bounds instead of from its own origin",
+  "gates": [
+   "test_queries",
+   "test_physics",
+   "test_scriptabi"
+  ]
+ },
+ {
+  "name": "M48-capsule-halfsegment-full",
+  "file": "PhysicsQueries.cpp",
+  "edits": [
+   [
+    "placed.halfSegment = std::max(halfHeight - placed.radius, 0.0f);",
+    "placed.halfSegment = halfHeight;"
+   ]
+  ],
+  "desc": "a capsule's straight section is its whole half height (the caps are counted twice)",
+  "gates": [
+   "test_queries",
+   "test_physics",
+   "test_scriptabi"
+  ]
+ },
+ {
+  "name": "M49-capsule-radius-min",
+  "file": "PhysicsQueries.cpp",
+  "edits": [
+   [
+    "placed.radius = std::max(placed.localHalfExtent.x, placed.localHalfExtent.z);",
+    "placed.radius = std::min(placed.localHalfExtent.x, placed.localHalfExtent.z);"
+   ]
+  ],
+  "desc": "a capsule's radius is the smaller lateral scale",
+  "gates": [
+   "test_queries",
+   "test_physics",
+   "test_scriptabi"
+  ]
+ },
+ {
+  "name": "M50-axes-identity",
+  "file": "PhysicsQueries.cpp",
+  "edits": [
+   [
+    "        placed.axes[axis] = length > 1e-6f ? column / length : glm::vec3(axis == 0, axis == 1, axis == 2);",
+    "        placed.axes[axis] = glm::vec3(axis == 0, axis == 1, axis == 2);"
+   ]
+  ],
+  "desc": "placement ignores the world matrix's axes (the old query path's drift)",
+  "gates": [
+   "test_queries",
+   "test_physics",
+   "test_scriptabi"
+  ]
+ },
+ {
+  "name": "M51-extent-unscaled",
+  "file": "PhysicsQueries.cpp",
+  "edits": [
+   [
+    "        placed.localHalfExtent[axis] = localHalfExtent[axis] * length;",
+    "        placed.localHalfExtent[axis] = localHalfExtent[axis];"
+   ]
+  ],
+  "desc": "placement drops the scale from the extents",
+  "gates": [
+   "test_queries",
+   "test_physics",
+   "test_scriptabi"
+  ]
+ },
+ {
+  "name": "M52-point-open",
+  "file": "PhysicsQueries.cpp",
+  "edits": [
+   [
+    "            if (!(std::fabs(glm::dot(relative, target.axes[axis])) <= target.localHalfExtent[axis])) return false;",
+    "            if (!(std::fabs(glm::dot(relative, target.axes[axis])) < target.localHalfExtent[axis])) return false;"
+   ]
+  ],
+  "desc": "OverlapPoint: the surface of a box is outside it",
+  "gates": [
+   "test_queries",
+   "test_physics",
+   "test_scriptabi"
+  ]
+ },
+ {
+  "name": "M53-point-hull-last-piece",
+  "file": "PhysicsQueries.cpp",
+  "edits": [
+   [
+    "            if (behindEvery) return true;\n        }\n        return false;",
+    "            if (behindEvery) return true;\n            return false;\n        }\n        return false;"
+   ]
+  ],
+  "desc": "OverlapPoint tests only the first piece of a hull",
+  "gates": [
+   "test_queries",
+   "test_physics",
+   "test_scriptabi"
+  ]
+ },
+ {
+  "name": "M54-point-capsule-radius",
+  "file": "PhysicsQueries.cpp",
+  "edits": [
+   [
+    "        return glm::dot(delta, delta) <= target.radius * target.radius;",
+    "        return glm::dot(delta, delta) <= target.radius;"
+   ]
+  ],
+  "desc": "OverlapPoint: a capsule's radius is not squared",
+  "gates": [
+   "test_queries",
+   "test_physics",
+   "test_scriptabi"
+  ]
+ },
+ {
+  "name": "M55-sphere-overlap-legacy",
+  "file": "PhysicsQueries.cpp",
+  "edits": [
+   [
+    "    if (filter.approximateShapes) {\n        legacyOverlapSphere(registry, centre, radius, outEntities, filter);\n        return;\n    }",
+    "    if (true) {\n        legacyOverlapSphere(registry, centre, radius, outEntities, filter);\n        return;\n    }"
+   ]
+  ],
+  "desc": "OverlapSphere always runs the old bounding-box body",
+  "gates": [
+   "test_queries",
+   "test_physics",
+   "test_scriptabi"
+  ]
+ },
+ {
+  "name": "M56-approximate-ignored",
+  "file": "PhysicsQueries.cpp",
+  "edits": [
+   [
+    "    if (filter.approximateShapes) return legacyRaycast(registry, origin, direction, maxDistance, filter);\n",
+    ""
+   ]
+  ],
+  "desc": "approximateShapes is ignored by Raycast",
+  "gates": [
+   "test_queries",
+   "test_physics",
+   "test_scriptabi"
+  ]
+ },
+ {
+  "name": "M57-write",
+  "file": "PhysicsQueries.cpp",
+  "edits": [
+   [
+    "        if (!target.finite) return;\n        // The same pre-reject as the shape overlaps",
+    "        if (!target.finite) return;\n        if (const auto* t = registry.try_get<TransformComponent>(target.entity)) const_cast<TransformComponent*>(t)->position.x += 1e-3f;\n        // The same pre-reject as the shape overlaps"
+   ]
+  ],
+  "desc": "OverlapPoint nudges a transform: a query that WRITES",
+  "gates": [
+   "test_queries",
+   "test_physics",
+   "test_scriptabi"
+  ]
+ },
+ {
+  "name": "M58-normal-zero-direction",
+  "file": "PhysicsQueries.cpp",
+  "edits": [
+   [
+    "if (!(length >= 1e-8f) || !std::isfinite(length)) return false;",
+    "if (!std::isfinite(length)) return false;"
+   ]
+  ],
+  "desc": "a zero direction is not refused (it normalises into a NaN)",
+  "gates": [
+   "test_queries",
+   "test_physics",
+   "test_scriptabi"
+  ]
+ },
+ {
+  "name": "M59-inf-range-refused",
+  "file": "PhysicsQueries.cpp",
+  "edits": [
+   [
+    "    if (std::isinf(maxDistance)) maxDistance = 1e30f;\n",
+    ""
+   ]
+  ],
+  "desc": "+infinity is not clamped: an unbounded ray finds nothing",
+  "gates": [
+   "test_queries",
+   "test_physics",
+   "test_scriptabi"
+  ]
+ },
+ {
+  "name": "M60-nan-range-accepted",
+  "file": "PhysicsQueries.cpp",
+  "edits": [
+   [
+    "    if (!(maxDistance > 0.0f)) return false;",
+    "    if (maxDistance <= 0.0f) return false;"
+   ]
+  ],
+  "desc": "a NaN range is accepted",
+  "gates": [
+   "test_queries",
+   "test_physics",
+   "test_scriptabi"
+  ]
+ },
+ {
+  "name": "M61-terrain-trim-removed",
+  "file": "PhysicsQueries.cpp",
+  "edits": [
+   [
+    "    HeightfieldCache::For(registry).Trim();\n\n    for (auto entity : registry.view<HeightfieldColliderComponent>()) {",
+    "    for (auto entity : registry.view<HeightfieldColliderComponent>()) {"
+   ]
+  ],
+  "desc": "forEachShape stops trimming the terrain cache before its loop (not observable by a result: a leak of grids)",
+  "gates": [
+   "test_queries",
+   "test_physics",
+   "test_scriptabi"
+  ]
+ },
+ {
+  "name": "M62-ofentity-height",
+  "file": "PhysicsQueries.cpp",
+  "edits": [
+   [
+    "shape.height = 2.0f * (placed.halfSegment + placed.radius);",
+    "shape.height = 2.0f * placed.halfSegment;"
+   ]
+  ],
+  "desc": "OfEntity: a capsule's height forgets its caps",
+  "gates": [
+   "test_queries",
+   "test_physics",
+   "test_scriptabi"
+  ]
+ },
+ {
+  "name": "M63-formover-swapped",
+  "file": "PhysicsQueries.cpp",
+  "edits": [
+   [
+    "        filter.layerMask = collidesWith;\n        filter.moverLayer = layer;",
+    "        filter.layerMask = layer;\n        filter.moverLayer = collidesWith;"
+   ]
+  ],
+  "desc": "ForMover swaps the two masks",
+  "gates": [
+   "test_queries",
+   "test_physics",
+   "test_scriptabi"
+  ]
+ },
+ {
+  "name": "M64-hull-unusable-ignored",
+  "file": "PhysicsQueries.cpp",
+  "edits": [
+   [
+    "        if (!shape.hull || !shape.hullUsable) return out;",
+    "        if (!shape.hull) return out;"
+   ]
+  ],
+  "desc": "a hull whose basis is flattened to nothing is still ray-tested",
+  "gates": [
+   "test_queries",
+   "test_physics",
+   "test_scriptabi"
+  ]
+ },
+ {
+  "name": "M66-heightfield-box-halfextent",
+  "file": "PhysicsQueries.cpp",
+  "edits": [
+   [
+    "            box.halfExtent = probe.halfExtent * inverseScale;",
+    "            box.halfExtent = probe.halfExtent;"
+   ]
+  ],
+  "desc": "a box probe against scaled terrain keeps its unscaled extent",
+  "gates": [
+   "test_queries",
+   "test_physics",
+   "test_scriptabi"
+  ]
+ },
+ {
+  "name": "M67-startsinside-flag-dropped",
+  "file": "PhysicsQueries.cpp",
+  "edits": [
+   [
+    "        result.startsInside = test.startsInside;\n",
+    ""
+   ]
+  ],
+  "desc": "Raycast does not flag a ray that began inside",
+  "gates": [
+   "test_queries",
+   "test_physics",
+   "test_scriptabi"
+  ]
+ },
+ {
+  "name": "M68-trigger-flag-dropped",
+  "file": "PhysicsQueries.cpp",
+  "edits": [
+   [
+    "        candidate.hit.isTrigger = shape.isTrigger;\n",
+    ""
+   ]
+  ],
+  "desc": "RaycastAll does not flag a trigger",
+  "gates": [
+   "test_queries",
+   "test_physics",
+   "test_scriptabi"
+  ]
+ },
+ {
+  "name": "M80-abi-capacity-ignored",
+  "file": "ScriptEngine.cpp",
+  "edits": [
+   [
+    "        if (written >= capacity) break;\n        SupersonicScriptRayHit& out",
+    "        SupersonicScriptRayHit& out"
+   ]
+  ],
+  "desc": "raycastAll writes past its capacity",
+  "gates": [
+   "test_scriptabi"
+  ]
+ },
+ {
+  "name": "M82-abi-trigger-flag",
+  "file": "ScriptEngine.cpp",
+  "edits": [
+   [
+    "filter.includeTriggers = (flags & SUPERSONIC_QUERY_TRIGGERS) != 0u;",
+    "filter.includeTriggers = false;"
+   ]
+  ],
+  "desc": "the glue ignores SUPERSONIC_QUERY_TRIGGERS",
+  "gates": [
+   "test_scriptabi"
+  ]
+ },
+ {
+  "name": "M83-abi-ignore",
+  "file": "ScriptEngine.cpp",
+  "edits": [
+   [
+    "    filter.ignore = ScriptEngine::EntityOf(registry, ignoreEntity);\n    filter.includeTriggers",
+    "    filter.includeTriggers"
+   ]
+  ],
+  "desc": "the glue ignores the ignore token",
+  "gates": [
+   "test_scriptabi"
+  ]
+ },
+ {
+  "name": "M84-abi-mask",
+  "file": "ScriptEngine.cpp",
+  "edits": [
+   [
+    "    filter.layerMask = layerMask;\n    filter.ignore = ScriptEngine::EntityOf(registry, ignoreEntity);",
+    "    filter.ignore = ScriptEngine::EntityOf(registry, ignoreEntity);"
+   ]
+  ],
+  "desc": "the glue ignores the layer mask (every layer is seen)",
+  "gates": [
+   "test_scriptabi"
+  ]
+ },
+ {
+  "name": "M85-abi-rotation",
+  "file": "ScriptEngine.cpp",
+  "edits": [
+   [
+    "    turned.rotation = glm::vec3(shape->rotation[0], shape->rotation[1], shape->rotation[2]);",
+    "    turned.rotation = glm::vec3(0.0f);"
+   ]
+  ],
+  "desc": "overlap ignores the shape's rotation",
+  "gates": [
+   "test_scriptabi"
+  ]
+ },
+ {
+  "name": "M86-abi-hit-flags",
+  "file": "ScriptEngine.cpp",
+  "edits": [
+   [
+    "out.flags = (hit.startsInside ? SUPERSONIC_HIT_STARTS_INSIDE : 0u) | (hit.isTrigger ? SUPERSONIC_HIT_TRIGGER : 0u);",
+    "out.flags = (hit.startsInside ? SUPERSONIC_HIT_TRIGGER : 0u) | (hit.isTrigger ? SUPERSONIC_HIT_STARTS_INSIDE : 0u);"
+   ]
+  ],
+  "desc": "the glue swaps the two hit flags",
+  "gates": [
+   "test_scriptabi"
+  ]
+ },
+ {
+  "name": "M87-abi-overlap-cut",
+  "file": "ScriptEngine.cpp",
+  "edits": [
+   [
+    "const int count = static_cast<int>(std::min(found.size(), static_cast<size_t>(capacity)));",
+    "const int count = static_cast<int>(found.size());"
+   ]
+  ],
+  "desc": "overlap writes every entity found, past its capacity",
+  "gates": [
+   "test_scriptabi"
+  ]
+ },
+ {
+  "name": "M88-abi-kind-box-as-sphere",
+  "file": "ScriptEngine.cpp",
+  "edits": [
+   [
+    "    case SUPERSONIC_SHAPE_BOX:\n        probe = PhysicsShape::MakeBox(centre, orientation,\n                                      glm::vec3(shape->halfExtent[0], shape->halfExtent[1], shape->halfExtent[2]));\n        break;",
+    "    case SUPERSONIC_SHAPE_BOX:\n        probe = PhysicsShape::MakeSphere(centre, shape->halfExtent[0]);\n        break;"
+   ]
+  ],
+  "desc": "overlap answers a box as a sphere",
+  "gates": [
+   "test_scriptabi"
+  ]
+ },
+ {
+  "name": "M89-abi-unknown-kind",
+  "file": "ScriptEngine.cpp",
+  "edits": [
+   [
+    "    default:\n        return 0;   // a kind this engine does not know: nothing, never a guess",
+    "    default:\n        probe = PhysicsShape::MakeSphere(centre, shape->radius);\n        break;"
+   ]
+  ],
+  "desc": "overlap guesses a sphere for a kind it does not know",
+  "gates": [
+   "test_scriptabi"
+  ]
+ },
+ {
+  "name": "M90-abi-nullout",
+  "file": "ScriptEngine.cpp",
+  "edits": [
+   [
+    "    if (!registry || !origin || !direction || !outHits || capacity <= 0) return 0;",
+    "    if (!registry || !origin || !direction || capacity <= 0) return 0;"
+   ]
+  ],
+  "desc": "raycastAll does not tolerate a null output array",
+  "gates": [
+   "test_scriptabi"
+  ]
+ },
+ {
+  "name": "M91-abi-token",
+  "file": "ScriptEngine.cpp",
+  "edits": [
+   [
+    "        out.entity = ScriptEngine::TokenOf(*registry, hit.entity);",
+    "        out.entity = 0;"
+   ]
+  ],
+  "desc": "raycastAll hands back no entity token",
+  "gates": [
+   "test_scriptabi"
+  ]
+ },
+ {
+  "name": "M69-hull-normal-floor",
+  "file": "RayGeometry.cpp",
+  "edits": [
+   [
+    "if (!(length > 0.0f) || !std::isfinite(length)) return miss;",
+    "if (!(length > 1e-12f)) return miss;"
+   ]
+  ],
+  "desc": "RayConvexPiece refuses a normal under an absolute 1e-12 (the first version: a hull scaled by 1e12 has no hit)",
+  "gates": [
+   "test_queries",
+   "test_physics",
+   "test_scriptabi"
+  ]
+ },
+ {
+  "name": "M70-hull-determinant-overflow",
+  "file": "PhysicsQueries.cpp",
+  "edits": [
+   [
+    "placed.hullUsable = std::isfinite(determinant) && !(std::fabs(determinant) < 1.0e-12f);",
+    "placed.hullUsable = !(std::fabs(determinant) < 1.0e-12f);"
+   ]
+  ],
+  "desc": "a hull whose basis determinant overflows a float is usable (its inverse is zero and a ray carried by it answers a bogus hit)",
+  "gates": [
+   "test_queries",
+   "test_physics",
+   "test_scriptabi"
+  ]
+ },
+ {
+  "name": "M71-hull-zero-direction-guard",
+  "file": "RayGeometry.cpp",
+  "edits": [
+   [
+    "    if (!std::isfinite(directionLength) || directionLength <= 0.0f) return miss;\n",
+    ""
+   ]
+  ],
+  "desc": "RayConvexPiece carries a ray by a zero inverse and reads the zero vector as an origin inside the hull",
+  "gates": [
+   "test_queries"
+  ]
+ },
+ {
+  "name": "M72-sphere-bounds-unscaled",
+  "file": "PhysicsQueries.cpp",
+  "edits": [
+   [
+    "        placed.bounds = glm::vec3(placed.radius);\n",
+    ""
+   ]
+  ],
+  "desc": "a sphere's overlap bound is the box of its UNSCALED radius pushed through the world matrix (too small under an uneven scale)",
+  "gates": [
+   "test_queries",
+   "test_physics",
+   "test_scriptabi"
+  ]
+ },
+ {
+  "name": "M73-memo-kind-key",
+  "file": "PhysicsQueries.cpp",
+  "edits": [
+   [
+    "        inputs.kind = static_cast<uint32_t>(kind);\n",
+    ""
+   ]
+  ],
+  "desc": "the placement memo does not key on the collider kind (a box replaced by a sphere of the same extents reads the box's slot)",
+  "gates": [
+   "test_queries",
+   "test_physics",
+   "test_scriptabi"
+  ]
+ },
+ {
+  "name": "M74-terrain-first-contact",
+  "file": "PhysicsQueries.cpp",
+  "edits": [
+   [
+    "            if (local.points[i].penetration > local.points[deepest].penetration) deepest = i;\n",
+    ""
+   ]
+  ],
+  "desc": "OverlapShapeHits pushes a probe out of terrain along the FIRST contact's normal and not the deepest's",
+  "gates": [
+   "test_queries",
+   "test_physics",
+   "test_scriptabi"
+  ]
+ },
+ {
+  "name": "M75-terrain-bounds-centre",
+  "file": "PhysicsQueries.cpp",
+  "edits": [
+   [
+    "        shape.centre += glm::vec3(world * glm::vec4((localMin + localMax) * 0.5f, 0.0f));\n\n        shape.bounds",
+    "        shape.bounds"
+   ]
+  ],
+  "desc": "terrain's bound loses the half-cell offset of the grid's centre",
+  "gates": [
+   "test_queries",
+   "test_physics",
+   "test_scriptabi"
+  ]
+ },
+ {
+  "name": "M76-box-probe-orientation",
+  "file": "PhysicsQueries.cpp",
+  "edits": [
+   [
+    "    shape.centre = centre;\n    shape.orientation = orientation;\n    shape.halfExtent = halfExtent;\n    return shape;",
+    "    shape.centre = centre;\n    shape.halfExtent = halfExtent;\n    return shape;"
+   ]
+  ],
+  "desc": "PhysicsShape::MakeBox drops the orientation",
+  "gates": [
+   "test_queries",
+   "test_physics",
+   "test_scriptabi"
+  ]
+ },
+ {
+  "name": "M77-ray-bound-halved",
+  "file": "PhysicsQueries.cpp",
+  "edits": [
+   [
+    "        const float lo = shape.centre[axis] - shape.bounds[axis] - kSlack;\n        const float hi = shape.centre[axis] + shape.bounds[axis] + kSlack;",
+    "        const float lo = shape.centre[axis] - shape.bounds[axis] * 0.5f - kSlack;\n        const float hi = shape.centre[axis] + shape.bounds[axis] * 0.5f + kSlack;"
+   ]
+  ],
+  "desc": "the ray pre-reject uses half the bound: rays that graze a shape's outer part are dropped",
+  "gates": [
+   "test_queries",
+   "test_physics",
+   "test_scriptabi"
+  ]
+ },
+ {
+  "name": "M78-ray-bound-capsule-short",
+  "file": "PhysicsQueries.cpp",
+  "edits": [
+   [
+    "        if (std::fabs(ray[axis]) < 1e-8f) {\n            if (origin[axis] < lo || origin[axis] > hi) return true;\n            continue;\n        }\n        const float inverse = 1.0f / ray[axis];\n        float near = (lo - origin[axis]) * inverse;",
+    "        if (std::fabs(ray[axis]) < 1e-8f) {\n            if (origin[axis] < lo || origin[axis] > hi) return true;\n            continue;\n        }\n        const float inverse = 1.0f / ray[axis];\n        float near = (lo - origin[axis]) * inverse + 0.01f;"
+   ]
+  ],
+  "desc": "the ray pre-reject's entry is 1 cm late (a ray that enters a shape within a centimetre of its bound is dropped)",
+  "gates": [
+   "test_queries",
+   "test_physics",
+   "test_scriptabi"
+  ]
+ }
+]

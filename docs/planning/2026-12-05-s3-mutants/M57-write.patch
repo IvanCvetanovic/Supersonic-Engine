@@ -1,0 +1,10 @@
+--- a/src/core/PhysicsQueries.cpp
++++ b/src/core/PhysicsQueries.cpp
+@@ -1257,6 +1257,7 @@
+ 
+     forEachShape(registry, Wanted{filter}, [&](const QueryShape& target) {
+         if (!target.finite) return;
++        if (const auto* t = registry.try_get<TransformComponent>(target.entity)) const_cast<TransformComponent*>(t)->position.x += 1e-3f;
+         // The same pre-reject as the shape overlaps, for the same reason, and the same NaN-safe spelling.
+         const glm::vec3 min = target.centre - target.bounds;
+         const glm::vec3 max = target.centre + target.bounds;

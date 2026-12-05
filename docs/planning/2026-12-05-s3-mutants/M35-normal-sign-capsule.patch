@@ -1,0 +1,11 @@
+--- a/src/core/PhysicsQueries.cpp
++++ b/src/core/PhysicsQueries.cpp
+@@ -800,7 +800,7 @@
+             return false;
+         }
+         if (penetration < 0.0f) return false;   // within the margin only: not an overlap
+-        out.normal = -normal;                   // a (the probe) toward b: the probe leaves the other way
++        out.normal = normal;
+         out.depth = penetration;
+         return true;
+     }

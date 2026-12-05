@@ -1,0 +1,11 @@
+--- a/src/core/PhysicsQueries.cpp
++++ b/src/core/PhysicsQueries.cpp
+@@ -1216,7 +1216,7 @@
+ 
+ void PhysicsSystem::OverlapSphere(entt::registry& registry, const glm::vec3& centre, float radius,
+                                   std::vector<entt::entity>& outEntities, const QueryFilter& filter) {
+-    if (filter.approximateShapes) {
++    if (true) {
+         legacyOverlapSphere(registry, centre, radius, outEntities, filter);
+         return;
+     }

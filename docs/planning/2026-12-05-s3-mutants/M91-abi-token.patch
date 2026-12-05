@@ -1,0 +1,11 @@
+--- a/src/core/ScriptEngine.cpp
++++ b/src/core/ScriptEngine.cpp
+@@ -183,7 +183,7 @@
+         out.normal[0] = hit.normal.x; out.normal[1] = hit.normal.y; out.normal[2] = hit.normal.z;
+         out.distance = hit.distance;
+         out.flags = (hit.startsInside ? SUPERSONIC_HIT_STARTS_INSIDE : 0u) | (hit.isTrigger ? SUPERSONIC_HIT_TRIGGER : 0u);
+-        out.entity = ScriptEngine::TokenOf(*registry, hit.entity);
++        out.entity = 0;
+     }
+     return written;
+ }

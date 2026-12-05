@@ -1,0 +1,13 @@
+--- a/src/core/PhysicsQueries.cpp
++++ b/src/core/PhysicsQueries.cpp
+@@ -749,8 +749,8 @@
+     // narrowphase below is not free - a capsule against a hull is eight passes over every face - and most
+     // colliders in a scene are nowhere near a probe. Written as the negation of the overlap so that a NaN
+     // bound rejects, as the solver's broadphase does.
+-    const glm::vec3 targetMin = target.centre - target.bounds;
+-    const glm::vec3 targetMax = target.centre + target.bounds;
++    const glm::vec3 targetMin = target.centre - target.halfExtent;
++    const glm::vec3 targetMax = target.centre + target.halfExtent;
+     if (!(probe.boundsMax.x >= targetMin.x && targetMax.x >= probe.boundsMin.x &&
+           probe.boundsMax.y >= targetMin.y && targetMax.y >= probe.boundsMin.y &&
+           probe.boundsMax.z >= targetMin.z && targetMax.z >= probe.boundsMin.z)) {

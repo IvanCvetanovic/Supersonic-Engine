@@ -1,0 +1,10 @@
+--- a/src/core/PhysicsQueries.cpp
++++ b/src/core/PhysicsQueries.cpp
+@@ -1299,7 +1299,6 @@
+     // A foot the solver left a few millimetres inside the ground (its slop) is standing on it, whatever the
+     // caller's filter says about rays that begin inside a solid.
+     QueryFilter down = filter;
+-    down.hitFromInside = true;
+     return Raycast(registry, footPosition, glm::vec3(0.0f, -1.0f, 0.0f), distance, down).hit;
+ }
+ 

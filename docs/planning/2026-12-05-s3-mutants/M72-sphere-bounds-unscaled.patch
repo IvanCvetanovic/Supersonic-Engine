@@ -1,0 +1,10 @@
+--- a/src/core/PhysicsQueries.cpp
++++ b/src/core/PhysicsQueries.cpp
+@@ -265,7 +265,6 @@
+         placed.halfExtent = glm::vec3(placed.radius);
+         // NOT the box of the unscaled radius pushed through the world matrix, which is what `bounds` held until here: under an uneven scale
+         // (1, 3, 2) that is 0.5 across on x for a sphere that is 1.5 across, and a probe touching it from the side was rejected.
+-        placed.bounds = glm::vec3(placed.radius);
+         break;
+     }
+     case QueryShape::Kind::Capsule: {

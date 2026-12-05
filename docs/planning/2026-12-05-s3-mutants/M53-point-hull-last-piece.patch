@@ -1,0 +1,10 @@
+--- a/src/core/PhysicsQueries.cpp
++++ b/src/core/PhysicsQueries.cpp
+@@ -906,6 +906,7 @@
+                 if (!(glm::dot(face.normal, local) <= face.offset)) { behindEvery = false; break; }
+             }
+             if (behindEvery) return true;
++            return false;
+         }
+         return false;
+     }

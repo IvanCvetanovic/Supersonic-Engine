@@ -1,0 +1,11 @@
+--- a/src/core/PhysicsQueries.cpp
++++ b/src/core/PhysicsQueries.cpp
+@@ -276,7 +276,7 @@
+         const float halfHeight = std::max(placed.localHalfExtent.y, placed.radius);
+         placed.halfSegment = std::max(halfHeight - placed.radius, 0.0f);
+         // The exact bound of a capsule: the two end spheres, swept along the axis (the solver's own).
+-        placed.bounds = glm::abs(placed.axes[1]) * placed.halfSegment + glm::vec3(placed.radius);
++        placed.bounds = glm::abs(placed.axes[1]) * placed.halfSegment;
+         break;
+     }
+     case QueryShape::Kind::Hull: {

@@ -1,0 +1,10 @@
+--- a/src/core/PhysicsQueries.cpp
++++ b/src/core/PhysicsQueries.cpp
+@@ -642,7 +642,6 @@
+     if (!finite(origin) || !finite(direction)) return false;
+     // A NaN or a non-positive range is no range at all.
+     if (!(maxDistance > 0.0f)) return false;
+-    if (std::isinf(maxDistance)) maxDistance = 1e30f;
+ 
+     const float length = glm::length(direction);
+     // A zero-length direction has no meaning; normalising it would be a NaN that silently reports a hit at an

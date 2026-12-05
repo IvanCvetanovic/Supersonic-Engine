@@ -1,0 +1,11 @@
+--- a/src/core/PhysicsQueries.cpp
++++ b/src/core/PhysicsQueries.cpp
+@@ -1089,7 +1089,7 @@
+     case QueryShape::Kind::Capsule:
+         shape.kind = Kind::Capsule;
+         shape.radius = placed.radius;
+-        shape.height = 2.0f * (placed.halfSegment + placed.radius);
++        shape.height = 2.0f * placed.halfSegment;
+         break;
+     default:
+         shape.kind = Kind::Sphere;

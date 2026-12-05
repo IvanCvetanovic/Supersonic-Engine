@@ -1,0 +1,11 @@
+--- a/src/core/PhysicsQueries.cpp
++++ b/src/core/PhysicsQueries.cpp
+@@ -525,8 +525,6 @@
+         const glm::vec3 localMin = field->LocalMin();
+         const glm::vec3 localMax = field->LocalMax();
+         worldBounds(world, (localMax - localMin) * 0.5f, shape.centre, shape.halfExtent);
+-        shape.centre += glm::vec3(world * glm::vec4((localMin + localMax) * 0.5f, 0.0f));
+-
+         shape.bounds = shape.halfExtent;
+         shape.finite = finite(shape.fieldOrigin) && finite(shape.fieldAxes) && std::isfinite(shape.fieldScale) &&
+                        finite(shape.centre) && finite(shape.halfExtent);

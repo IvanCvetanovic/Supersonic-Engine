@@ -1,0 +1,11 @@
+--- a/src/core/PhysicsQueries.cpp
++++ b/src/core/PhysicsQueries.cpp
+@@ -1192,7 +1192,7 @@
+         return a.order < b.order;
+     });
+ 
+-    const size_t keep = maxHits != 0 ? std::min(maxHits, candidates.size()) : candidates.size();
++    const size_t keep = candidates.size();
+     out.reserve(out.size() + keep);
+     for (size_t i = 0; i < keep; ++i) out.push_back(candidates[i].hit);
+ }

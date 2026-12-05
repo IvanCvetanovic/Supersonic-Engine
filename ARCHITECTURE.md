@@ -2663,7 +2663,14 @@ walk no longer does is place every collider again: the memo above, and the
 ignore, trigger, layer and mover-mask filters run before the placement too.
 Measured on three hundred spheres and two hundred and fifty queries a tick, the
 queries went from 7.6 ms to 2.9 ms a tick with the results unchanged; what remains
-is the walk itself. A persistent broadphase is a separate piece of work.
+is the walk itself. A ray also runs one slab pass against each collider's bound
+(`rayMissesBounds`, grown by an absolute 1e-4, a non-finite number rejecting
+nothing) before its exact test, which is what the old queries paid for every
+collider: `physics_bench`'s scene B (three hundred resting spheres, two hundred rays
+and fifty overlaps a step, same machine, interleaved) takes 2.9 to 4.2 ms a step on
+the base commit and 4.3 to 6.1 on the exact queries (two interleaved sets, a shared
+box), from 6.9 to 9.0 without that pass, with every checksum equal. An exact answer costs more than the old one and
+this is how much. A persistent broadphase is a separate piece of work.
 
 **Queries are reads, and not thread-safe.** They change no component, no
 transform and nothing the state hash covers, and a query used inside a tick

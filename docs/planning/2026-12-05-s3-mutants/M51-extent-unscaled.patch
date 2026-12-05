@@ -1,0 +1,11 @@
+--- a/src/core/PhysicsQueries.cpp
++++ b/src/core/PhysicsQueries.cpp
+@@ -246,7 +246,7 @@
+         const glm::vec3 column = glm::vec3(world[axis]);
+         const float length = glm::length(column);
+         placed.axes[axis] = length > 1e-6f ? column / length : glm::vec3(axis == 0, axis == 1, axis == 2);
+-        placed.localHalfExtent[axis] = localHalfExtent[axis] * length;
++        placed.localHalfExtent[axis] = localHalfExtent[axis];
+     }
+ 
+     // A hull's centre always takes the offset (the solver's loop adds it unconditionally); the others only

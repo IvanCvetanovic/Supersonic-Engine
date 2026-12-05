@@ -1,0 +1,13 @@
+--- a/src/core/PhysicsQueries.cpp
++++ b/src/core/PhysicsQueries.cpp
+@@ -575,8 +575,8 @@
+     float tEnter = 0.0f;
+     float tExit = maxDistance;
+     for (int axis = 0; axis < 3; ++axis) {
+-        const float lo = shape.centre[axis] - shape.bounds[axis] - kSlack;
+-        const float hi = shape.centre[axis] + shape.bounds[axis] + kSlack;
++        const float lo = shape.centre[axis] - shape.bounds[axis] * 0.5f - kSlack;
++        const float hi = shape.centre[axis] + shape.bounds[axis] * 0.5f + kSlack;
+         if (std::fabs(ray[axis]) < 1e-8f) {
+             if (origin[axis] < lo || origin[axis] > hi) return true;
+             continue;

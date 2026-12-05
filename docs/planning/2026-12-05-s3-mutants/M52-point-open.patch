@@ -1,0 +1,11 @@
+--- a/src/core/PhysicsQueries.cpp
++++ b/src/core/PhysicsQueries.cpp
+@@ -884,7 +884,7 @@
+     case QueryShape::Kind::Box: {
+         const glm::vec3 relative = point - target.centre;
+         for (int axis = 0; axis < 3; ++axis) {
+-            if (!(std::fabs(glm::dot(relative, target.axes[axis])) <= target.localHalfExtent[axis])) return false;
++            if (!(std::fabs(glm::dot(relative, target.axes[axis])) < target.localHalfExtent[axis])) return false;
+         }
+         return true;
+     }

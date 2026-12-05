@@ -1,0 +1,10 @@
+--- a/src/core/ScriptEngine.cpp
++++ b/src/core/ScriptEngine.cpp
+@@ -154,7 +154,6 @@
+ QueryFilter scriptFilter(const entt::registry& registry, SupersonicEntity ignoreEntity, unsigned int layerMask,
+                          unsigned int flags) {
+     QueryFilter filter;
+-    filter.layerMask = layerMask;
+     filter.ignore = ScriptEngine::EntityOf(registry, ignoreEntity);
+     filter.includeTriggers = (flags & SUPERSONIC_QUERY_TRIGGERS) != 0u;
+     return filter;

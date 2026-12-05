@@ -1,0 +1,11 @@
+--- a/src/core/RayGeometry.cpp
++++ b/src/core/RayGeometry.cpp
+@@ -108,7 +108,7 @@
+                                 ? std::min(std::max(glm::dot(origin - endA, axis) / axisLengthSquared, 0.0f), 1.0f)
+                                 : 0.0f;
+         const glm::vec3 offset = origin - (endA + axis * along);
+-        if (glm::dot(offset, offset) <= radiusSquared) return insideHit(direction);
++        if (glm::dot(offset, offset) < radiusSquared) return insideHit(direction);
+     }
+ 
+     bool found = false;

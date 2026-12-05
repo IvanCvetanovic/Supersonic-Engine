@@ -1,0 +1,10 @@
+--- a/src/core/ScriptEngine.cpp
++++ b/src/core/ScriptEngine.cpp
+@@ -177,7 +177,6 @@
+     // order the hits come, which is nearest first and the same on every machine, as raycast's outEntity is.
+     int written = 0;
+     for (const PhysicsSystem::RayHit& hit : hits) {
+-        if (written >= capacity) break;
+         SupersonicScriptRayHit& out = outHits[written++];
+         out.point[0] = hit.point.x; out.point[1] = hit.point.y; out.point[2] = hit.point.z;
+         out.normal[0] = hit.normal.x; out.normal[1] = hit.normal.y; out.normal[2] = hit.normal.z;

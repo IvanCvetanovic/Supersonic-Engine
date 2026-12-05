@@ -1,0 +1,10 @@
+--- a/src/core/PhysicsQueries.cpp
++++ b/src/core/PhysicsQueries.cpp
+@@ -414,7 +414,6 @@
+         const glm::mat4 parentWorld = parentWorldMatrix(registry, entity);
+ 
+         QueryShapeMemo::Inputs inputs;
+-        inputs.kind = static_cast<uint32_t>(kind);
+         inputs.localHalfExtent = localHalfExtent;
+         inputs.localCenter = localCenter;
+         inputs.position = transform->position;

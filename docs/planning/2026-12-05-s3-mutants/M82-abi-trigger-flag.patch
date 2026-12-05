@@ -1,0 +1,11 @@
+--- a/src/core/ScriptEngine.cpp
++++ b/src/core/ScriptEngine.cpp
+@@ -156,7 +156,7 @@
+     QueryFilter filter;
+     filter.layerMask = layerMask;
+     filter.ignore = ScriptEngine::EntityOf(registry, ignoreEntity);
+-    filter.includeTriggers = (flags & SUPERSONIC_QUERY_TRIGGERS) != 0u;
++    filter.includeTriggers = false;
+     return filter;
+ }
+ 

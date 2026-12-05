@@ -1,0 +1,11 @@
+--- a/src/core/PhysicsQueries.cpp
++++ b/src/core/PhysicsQueries.cpp
+@@ -460,7 +460,7 @@
+     for (auto entity : registry.view<SphereColliderComponent>()) {
+         // Matching the solver, in the same order: an entity with more than one
+         // collider is gathered once, or a query would report it against itself.
+-        if (registry.any_of<BoxColliderComponent, CapsuleColliderComponent>(entity)) continue;
++        if (registry.any_of<BoxColliderComponent>(entity)) continue;
+         const auto& sphere = registry.get<SphereColliderComponent>(entity);
+         collect(entity, QueryShape::Kind::Sphere, glm::vec3(sphere.radius), sphere.isTrigger,
+                 sphere.center, sphere.layer, sphere.collidesWith, nullptr);

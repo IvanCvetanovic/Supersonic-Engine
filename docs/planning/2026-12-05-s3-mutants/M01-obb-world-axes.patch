@@ -1,0 +1,16 @@
+--- a/src/core/RayGeometry.cpp
++++ b/src/core/RayGeometry.cpp
+@@ -45,11 +45,8 @@
+ 
+     // Into the box's own frame, where the problem is the slab test it always was. The axes
+     // are orthonormal, so the direction stays unit and `t` stays a distance in the world.
+-    const glm::vec3 relative = origin - centre;
+-    const glm::vec3 localOrigin(glm::dot(relative, axes[0]), glm::dot(relative, axes[1]),
+-                                glm::dot(relative, axes[2]));
+-    const glm::vec3 localDirection(glm::dot(direction, axes[0]), glm::dot(direction, axes[1]),
+-                                   glm::dot(direction, axes[2]));
++    const glm::vec3 localOrigin = origin - centre;
++    const glm::vec3 localDirection = direction;
+ 
+     float tEnter = 0.0f;
+     float tExit = maxDistance;

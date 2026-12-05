@@ -1,0 +1,11 @@
+--- a/src/core/PhysicsQueries.cpp
++++ b/src/core/PhysicsQueries.cpp
+@@ -1137,7 +1137,7 @@
+ 
+         // A tie goes to the collider gathered FIRST, so a later one at exactly the same distance does not
+         // replace it. (A hit exactly AT maxDistance still counts: `nearest` starts there and only `>` rejects.)
+-        if (test.distance > nearest || (test.distance == nearest && result.hit)) return;
++        if (test.distance >= nearest) return;
+ 
+         nearest = test.distance;
+         result.hit = true;

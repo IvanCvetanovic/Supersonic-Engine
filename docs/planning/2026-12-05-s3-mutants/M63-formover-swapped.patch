@@ -1,0 +1,13 @@
+--- a/src/core/PhysicsQueries.cpp
++++ b/src/core/PhysicsQueries.cpp
+@@ -1019,8 +1019,8 @@
+     else found = false;
+ 
+     if (found) {
+-        filter.layerMask = collidesWith;
+-        filter.moverLayer = layer;
++        filter.layerMask = layer;
++        filter.moverLayer = collidesWith;
+     }
+     return filter;
+ }

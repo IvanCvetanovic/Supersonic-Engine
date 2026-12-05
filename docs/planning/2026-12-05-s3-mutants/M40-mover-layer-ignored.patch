@@ -1,0 +1,11 @@
+--- a/src/core/PhysicsQueries.cpp
++++ b/src/core/PhysicsQueries.cpp
+@@ -928,7 +928,7 @@
+         if (isTrigger && !filter.includeTriggers) return false;
+         if ((filter.layerMask & layer) == 0) return false;
+         // The other half of the solver's two-sided rule: the target must collide with the mover's layer too.
+-        if (filter.moverLayer != 0 && (collidesWith & filter.moverLayer) == 0) return false;
++
+         return true;
+     }
+ };

@@ -1,0 +1,10 @@
+--- a/src/core/PhysicsQueries.cpp
++++ b/src/core/PhysicsQueries.cpp
+@@ -1047,7 +1047,6 @@
+     PhysicsShape shape;
+     shape.kind = Kind::Box;
+     shape.centre = centre;
+-    shape.orientation = orientation;
+     shape.halfExtent = halfExtent;
+     return shape;
+ }

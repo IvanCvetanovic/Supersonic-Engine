@@ -1,0 +1,11 @@
+--- a/src/core/RayGeometry.cpp
++++ b/src/core/RayGeometry.cpp
+@@ -36,7 +36,7 @@
+ Hit RayObb(const glm::vec3& origin, const glm::vec3& direction, float maxDistance,
+            const glm::vec3& centre, const glm::mat3& axes, const glm::vec3& halfExtent) {
+     const Hit miss;
+-    if (!finite(origin) || !finite(direction) || !finite(centre) || !finite(axes) ||
++    if (!finite(direction) || !finite(centre) || !finite(axes) ||
+         !finite(halfExtent) || !std::isfinite(maxDistance) || maxDistance < 0.0f) {
+         return miss;
+     }

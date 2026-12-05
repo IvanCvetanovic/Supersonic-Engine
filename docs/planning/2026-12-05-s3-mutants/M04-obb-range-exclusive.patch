@@ -1,0 +1,11 @@
+--- a/src/core/RayGeometry.cpp
++++ b/src/core/RayGeometry.cpp
+@@ -75,7 +75,7 @@
+             entrySign = sign;
+         }
+         tExit = std::min(tExit, tFar);
+-        if (tEnter > tExit) return miss;
++        if (tEnter >= tExit) return miss;
+     }
+ 
+     // No slab was entered after the start: the origin is inside (or on) the box.

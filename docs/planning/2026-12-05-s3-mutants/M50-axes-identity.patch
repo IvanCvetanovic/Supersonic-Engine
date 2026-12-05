@@ -1,0 +1,11 @@
+--- a/src/core/PhysicsQueries.cpp
++++ b/src/core/PhysicsQueries.cpp
+@@ -245,7 +245,7 @@
+     for (int axis = 0; axis < 3; ++axis) {
+         const glm::vec3 column = glm::vec3(world[axis]);
+         const float length = glm::length(column);
+-        placed.axes[axis] = length > 1e-6f ? column / length : glm::vec3(axis == 0, axis == 1, axis == 2);
++        placed.axes[axis] = glm::vec3(axis == 0, axis == 1, axis == 2);
+         placed.localHalfExtent[axis] = localHalfExtent[axis] * length;
+     }
+ 

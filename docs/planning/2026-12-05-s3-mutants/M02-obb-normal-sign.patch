@@ -1,0 +1,11 @@
+--- a/src/core/RayGeometry.cpp
++++ b/src/core/RayGeometry.cpp
+@@ -84,7 +84,7 @@
+     Hit hit;
+     hit.hit = true;
+     hit.t = tEnter;
+-    hit.normal = axes[entryAxis] * entrySign;
++    hit.normal = axes[entryAxis] * -entrySign;
+     return hit;
+ }
+ 

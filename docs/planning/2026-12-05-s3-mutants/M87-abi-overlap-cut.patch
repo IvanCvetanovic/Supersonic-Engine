@@ -1,0 +1,11 @@
+--- a/src/core/ScriptEngine.cpp
++++ b/src/core/ScriptEngine.cpp
+@@ -220,7 +220,7 @@
+     std::vector<entt::entity> found;
+     PhysicsSystem::OverlapShape(*registry, probe, found, scriptFilter(*registry, ignoreEntity, layerMask, flags));
+ 
+-    const int count = static_cast<int>(std::min(found.size(), static_cast<size_t>(capacity)));
++    const int count = static_cast<int>(found.size());
+     for (int i = 0; i < count; ++i) outEntities[i] = ScriptEngine::TokenOf(*registry, found[static_cast<size_t>(i)]);
+     return count;
+ }

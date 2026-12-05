@@ -1,0 +1,10 @@
+--- a/src/core/PhysicsQueries.cpp
++++ b/src/core/PhysicsQueries.cpp
+@@ -868,7 +868,6 @@
+         // Out of the SURFACE toward the shape: the way the probe leaves. The deepest point speaks for the whole.
+         int deepest = 0;
+         for (int i = 1; i < local.count; ++i) {
+-            if (local.points[i].penetration > local.points[deepest].penetration) deepest = i;
+         }
+         out.normal = target.fieldAxes * local.points[deepest].normal;
+         out.depth = std::max(local.points[deepest].penetration * target.fieldScale, 0.0f);

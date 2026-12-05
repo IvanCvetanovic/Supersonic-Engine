@@ -1,0 +1,11 @@
+--- a/src/core/PhysicsQueries.cpp
++++ b/src/core/PhysicsQueries.cpp
+@@ -622,7 +622,7 @@
+             const RayGeometry::Hit pieceHit = RayGeometry::RayConvexPiece(origin, ray, maxDistance, placed);
+             if (!pieceHit.hit) continue;
+             if (pieceHit.startsInside) { hit = pieceHit; break; }
+-            if (!hit.hit || pieceHit.t < hit.t) hit = pieceHit;
++            if (!hit.hit || pieceHit.t > hit.t) hit = pieceHit;
+         }
+         break;
+     }

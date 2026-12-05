@@ -1,0 +1,11 @@
+--- a/src/core/ScriptEngine.cpp
++++ b/src/core/ScriptEngine.cpp
+@@ -165,7 +165,7 @@
+                      SupersonicEntity ignoreEntity, unsigned int layerMask, unsigned int flags,
+                      SupersonicScriptRayHit* outHits, int capacity) {
+     auto* registry = static_cast<entt::registry*>(opaque);
+-    if (!registry || !origin || !direction || !outHits || capacity <= 0) return 0;
++    if (!registry || !origin || !direction || capacity <= 0) return 0;
+ 
+     std::vector<PhysicsSystem::RayHit> hits;
+     PhysicsSystem::RaycastAll(*registry, glm::vec3(origin[0], origin[1], origin[2]),
