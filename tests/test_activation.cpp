@@ -20,6 +20,7 @@
 #include "TestHarness.hpp"
 
 #include "core/Activation.hpp"
+#include "core/AnimationLibrary.hpp"
 #include "core/AnimationSystem.hpp"
 #include "core/AudioEngine.hpp"
 #include "core/AudioSystem.hpp"
@@ -729,6 +730,66 @@ static void testGatherPalettesSkipsInactiveSkins() {
     }
 }
 
+static void testASwitchedOffModelLoadsNoSkeletonAndItsClockAndPoseStand() {
+    // A model that is not drawn is not animated: no skeleton is acquired for it (its first active frame pays), its clock stands where it
+    // was and resumes from there, and no pose is built. The fixture is the two-joint rig test_skeletal reads, from the repository root.
+    const std::string rig = "assets/models/bender.gltf";
+    entt::registry registry;
+    AnimationLibrary library;
+
+    // A mesh with a rig and no animator is given one (the starting clip); a switched-off one is not looked at.
+    const entt::entity bare = registry.create();
+    registry.emplace<TransformComponent>(bare);
+    registry.emplace<MeshComponent>(bare).filePath = rig;
+    Activation::SetActive(registry, bare, false);
+    AnimationSystem::SyncSkeletons(registry, library);
+    CHECK_MSG(!registry.all_of<AnimatorComponent>(bare), "a switched-off mesh is not given an animator");
+    CHECK_EQ(library.Size(), size_t{0});
+    Activation::SetActive(registry, bare, true);
+    AnimationSystem::SyncSkeletons(registry, library);
+    CHECK_MSG(registry.all_of<AnimatorComponent>(bare), "and a switched-on one is");
+    registry.destroy(bare);
+
+    const entt::entity entity = registry.create();
+    registry.emplace<TransformComponent>(entity);
+    registry.emplace<MeshComponent>(entity).filePath = rig;
+    registry.emplace<AnimatorComponent>(entity).clipName = "Bend";
+    Activation::SetActive(registry, entity, false);
+    AnimationLibrary fresh;
+    AnimationSystem::SyncSkeletons(registry, fresh);
+    CHECK_MSG(!registry.all_of<SkinnedMeshComponent>(entity), "a switched-off model loads no skeleton");
+    CHECK_EQ(fresh.Size(), size_t{0});
+
+    Activation::SetActive(registry, entity, true);
+    AnimationSystem::SyncSkeletons(registry, fresh);
+    CHECK_MSG(registry.all_of<SkinnedMeshComponent>(entity), "switched on, it gains its rig");
+    if (!registry.all_of<SkinnedMeshComponent>(entity)) return;
+    auto& animator = registry.get<AnimatorComponent>(entity);
+    animator.time = 0.0f;
+    AnimationSystem::Advance(registry, fresh, 0.25f);
+    const float ran = animator.time;
+    CHECK_MSG(ran > 0.0f, "the clock runs while it is in the world");
+
+    Activation::SetActive(registry, entity, false);
+    AnimationSystem::Advance(registry, fresh, 0.25f);
+    CHECK_MSG(animator.time == ran, "and stands while it is switched off");
+    Activation::SetActive(registry, entity, true);
+    AnimationSystem::Advance(registry, fresh, 0.25f);
+    CHECK_MSG(animator.time > ran, "and resumes from where it stood");
+
+    // No pose is built for a model that is not drawn: the matrices are left as they were.
+    auto& skin = registry.get<SkinnedMeshComponent>(entity);
+    for (glm::mat4& matrix : skin.jointMatrices) matrix = glm::mat4(7.0f);
+    Activation::SetActive(registry, entity, false);
+    AnimationSystem::EvaluatePoses(registry, fresh);
+    bool untouched = !skin.jointMatrices.empty();
+    for (const glm::mat4& matrix : skin.jointMatrices) untouched = untouched && matrix == glm::mat4(7.0f);
+    CHECK_MSG(untouched, "no pose is built for it");
+    Activation::SetActive(registry, entity, true);
+    AnimationSystem::EvaluatePoses(registry, fresh);
+    CHECK_MSG(skin.jointMatrices[0] != glm::mat4(7.0f), "and one is built once it is switched on");
+}
+
 static void testASkinSwitchedOffAfterBeingServedLosesItsPalette() {
     // The base a skin was given is read by the draw: a skin that was served and is then switched off must read -1 again, or the
     // draw would skin it from a palette another model now holds.
@@ -1125,6 +1186,7 @@ static void runTests() {
     testGatherUvTransformsSkipsHiddenAndInactiveRenderables();
     testGatherPalettesSkipsInactiveSkins();
     testASkinSwitchedOffAfterBeingServedLosesItsPalette();
+    testASwitchedOffModelLoadsNoSkeletonAndItsClockAndPoseStand();
     testInactiveCameraLightAndListenerAreIgnored();
     testScriptsSpriteAnimationParticlesAndLightsSkipInactive();
     testNavigationStopsBeingBlockedByAnInactiveCollider();
