@@ -1170,6 +1170,86 @@ static void testAnAudioSourceOnAnInactiveEntityFallsSilent() {
     std::remove(path.c_str());
 }
 
+static void testUpdateStopsTheVoiceOfASourceThatShouldNotSoundOnAnyMachine() {
+    // The wiring, with no device: AudioSystem::Update must send an inactive source down the branch that stops its voice and forgets it,
+    // and must NOT try to start another. The leg above watches a real voice stop and is NOT CHECKED on a machine with no audio device;
+    // this one needs none. A voice handle is made up (nothing on the engine reads it but Stop, which no backend minds an unknown one),
+    // and what tells the two branches apart is `failedToLoad`: the branch that stops and returns never reaches Play, and the branch
+    // that does reach it fails on a file that is not there and remembers having failed. A mutation of the line that asks ShouldSound
+    // (to the authored flag alone, say) leaves the made-up voice to be restarted, and this case fails.
+    constexpr AudioEngine::VoiceId kMadeUp = 4242;
+    AudioEngine engine;
+    entt::registry registry;
+    const entt::entity rig = makeEntity(registry, "Rig");
+    const entt::entity entity = makeChild(registry, rig, "Speaker");
+    auto& source = registry.emplace<AudioSourceComponent>(entity);
+    source.soundFile = "test_activation_no_such_sound.wav";
+    source.loop = true;
+    source.isPlaying = true;
+
+    for (const bool byParent : {false, true}) {
+        const entt::entity off = byParent ? rig : entity;
+        source.voice = kMadeUp;
+        source.failedToLoad = false;
+        Activation::SetActive(registry, off, false);
+        AudioSystem::Update(registry, engine, 0.016f);
+        const std::string what = byParent ? "switched off through its parent" : "switched off itself";
+        CHECK_MSG(registry.get<AudioSourceComponent>(entity).voice == AudioEngine::kInvalidVoice, what + ": the voice is stopped and forgotten");
+        CHECK_MSG(!registry.get<AudioSourceComponent>(entity).failedToLoad, what + ": and no new voice was tried for");
+        CHECK_MSG(registry.get<AudioSourceComponent>(entity).isPlaying, what + ": the AUTHORED flag is untouched");
+
+        // The control: the same source on an entity that is on does go on to start a voice (and fails on the file it has not got).
+        Activation::SetActive(registry, off, true);
+        source.voice = kMadeUp;
+        AudioSystem::Update(registry, engine, 0.016f);
+        CHECK_MSG(registry.get<AudioSourceComponent>(entity).failedToLoad, "(the control) switched on, it reaches the branch that starts a voice");
+        source.failedToLoad = false;
+    }
+
+    // A source authored not to play takes the same branch whether or not anything is switched off (the old behaviour, unchanged).
+    source.isPlaying = false;
+    source.voice = kMadeUp;
+    source.failedToLoad = false;
+    AudioSystem::Update(registry, engine, 0.016f);
+    CHECK_MSG(registry.get<AudioSourceComponent>(entity).voice == AudioEngine::kInvalidVoice && !registry.get<AudioSourceComponent>(entity).failedToLoad,
+              "and one authored not to play is stopped and tries nothing");
+}
+
+static void testATextFieldThatIsSwitchedOffGivesUpTheKeyboardOnTheNextUiUpdate() {
+    // UIInput::AnyTextFieldFocused reads the field's own `focused` flag and does not ask about activation (the audit lists it as a site
+    // that does not need to): UIInput::Update, which every UI frame runs, clears `focused` on a field that is hidden, and a switched-off
+    // field is in the hidden set. So game input held back for a focused field is released one UI update after the field goes, as for a field
+    // whose visible = false, and not never.
+    const UIRect screen{glm::vec2(0.0f), glm::vec2(1920.0f, 1080.0f)};
+    entt::registry registry;
+    const entt::entity panel = registry.create();
+    registry.emplace<UIPanelComponent>(panel);
+    const entt::entity field = registry.create();
+    auto& text = registry.emplace<UITextFieldComponent>(field);
+    text.anchor = UIAnchor::TopLeft;
+    text.size = glm::vec2(200.0f, 40.0f);
+    text.focused = true;
+    registry.emplace<HierarchyComponent>(field, panel);
+
+    const auto frame = [&]() {
+        const UICanvas::StackedLayout layout = UISystem::LayoutStacks(registry, screen, nullptr, 1.0f);
+        UICanvas::UIPointer pointer;   // no press: focus is kept unless something takes it
+        UIInput::Update(registry, screen, pointer, UICanvas::UIKeyboard{}, layout);
+    };
+    frame();
+    CHECK_MSG(UIInput::AnyTextFieldFocused(registry), "the control: a focused field on an entity that is on keeps the keyboard with no press");
+
+    Activation::SetActive(registry, panel, false);
+    CHECK_MSG(UIInput::AnyTextFieldFocused(registry), "switched off, the flag itself is read until the UI has updated (one frame, as for visible = false)");
+    frame();
+    CHECK_MSG(!UIInput::AnyTextFieldFocused(registry), "and the next UI update has taken it away: the keyboard is not held for a field nobody can see");
+    CHECK_MSG(!registry.get<UITextFieldComponent>(field).focused, "on the component itself");
+
+    Activation::SetActive(registry, panel, true);
+    frame();
+    CHECK_MSG(!registry.get<UITextFieldComponent>(field).focused, "and switching it back on does not give it back: focus is a press");
+}
+
 // --- the UI: ONE seeding step instead of ten edits ---------------------------------------------------------------------------
 
 static void testInactiveUiSubtreeIsNeitherDrawnNorClicked() {
@@ -1287,7 +1367,9 @@ static void runTests() {
     testAnInactiveEmittersParticlesAreFrozenAndNotGathered();
     testAnInactiveEntitysAudioSourceShouldNotSound();
     testAnAudioSourceOnAnInactiveEntityFallsSilent();
+    testUpdateStopsTheVoiceOfASourceThatShouldNotSoundOnAnyMachine();
     testInactiveUiSubtreeIsNeitherDrawnNorClicked();
+    testATextFieldThatIsSwitchedOffGivesUpTheKeyboardOnTheNextUiUpdate();
 }
 
 TEST_MAIN("test_activation", 60)
