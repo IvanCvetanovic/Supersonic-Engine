@@ -256,6 +256,19 @@ bool presentsVelocity(const RigidBodyComponent* rigidBody, const Body& body) {
     return rigidBody && (body.inverseMass > 0.0f || rigidBody->isKinematic);
 }
 
+// How fast two bodies are closing along a contact's normal, for Contact::approachSpeed: -(vB - vA) . normal, never negative, each body's velocity taken AT the
+// contact point the way the constraints take it (its velocity where it presents one, plus its spin crossed with the arm from its centre to the point). Read where the
+// pair loop is, before any impulse of this step and after this step's gravity, so it is the speed the solve is about to be handed. A function of its inputs alone and
+// fed into nothing: only the contact list reads it. A NaN velocity reads as 0 (std::max keeps its first argument when the comparison is false).
+float closingSpeed(const Body& a, const Body& b, const glm::vec3& point, const glm::vec3& normal) {
+    const auto velocityAt = [&point](const Body& body) {
+        const bool surface = presentsVelocity(body.rigid, body);
+        const glm::vec3 spin = surface ? body.rigid->angularVelocity : glm::vec3(0.0f);
+        return (surface ? body.rigid->velocity : glm::vec3(0.0f)) + glm::cross(spin, point - body.centre);
+    };
+    return std::max(0.0f, -glm::dot(velocityAt(b) - velocityAt(a), normal));
+}
+
 
 // Inverse inertia, in the body's own axes, as a diagonal.
 //
@@ -885,6 +898,7 @@ void PhysicsSystem::Update(entt::registry& registry, float deltaTime,
         proxy.isTrigger = isTrigger;
         proxy.layer = layer;
         proxy.collidesWith = collidesWith;
+        proxy.hasBody = rigid != nullptr;
 
         bodies.push_back(body);
         proxies.push_back(proxy);
@@ -988,6 +1002,7 @@ void PhysicsSystem::Update(entt::registry& registry, float deltaTime,
         proxy.isTrigger = authored.isTrigger;
         proxy.layer = authored.layer;
         proxy.collidesWith = authored.collidesWith;
+        proxy.hasBody = rigid != nullptr;
 
         bodies.push_back(body);
         proxies.push_back(proxy);
@@ -1065,6 +1080,7 @@ void PhysicsSystem::Update(entt::registry& registry, float deltaTime,
         proxy.isTrigger = terrain.isTrigger;
         proxy.layer = terrain.layer;
         proxy.collidesWith = terrain.collidesWith;
+        // hasBody stays false: terrain is immovable whatever else is on its entity (see the body's inverse mass above), and never a body in the sense the broadphase asks.
 
         bodies.push_back(body);
         proxies.push_back(proxy);
@@ -1101,6 +1117,7 @@ void PhysicsSystem::Update(entt::registry& registry, float deltaTime,
     // footprint, free to rotate about it. The SAT narrowphase has been
     // producing these points since it landed; this is the first thing to
     // consume them.
+    constexpr size_t kNoContact = static_cast<size_t>(-1);
     struct Constraint {
         size_t bodyA{0};
         size_t bodyB{0};
@@ -1140,6 +1157,10 @@ void PhysicsSystem::Update(entt::registry& registry, float deltaTime,
         float tangentImpulse2{0.0f};
 
         float friction{0.0f};
+
+        // Which entry of the caller's contact list this constraint's normal impulse is added into once the solve is done (Contact::impulse), or kNoContact for a
+        // constraint made from a contact that was not reported: a speculative pair, or any pair when the caller asked for no list.
+        size_t contactIndex{kNoContact};
     };
     std::vector<Constraint> constraints;
     constraints.reserve(pairs.size() * 2);
@@ -1622,8 +1643,18 @@ void PhysicsSystem::Update(entt::registry& registry, float deltaTime,
         // Only real overlaps are reported. A speculative pair has not touched,
         // so announcing it would fire a trigger volume for something that is
         // still on its way and may yet be stopped by something else.
+        size_t reported = kNoContact;
         if (outContacts && !speculative) {
-            outContacts->push_back(Contact{a.entity, b.entity, normal, penetration, isTrigger});
+            Contact contact;
+            contact.a = a.entity;
+            contact.b = b.entity;
+            contact.normal = normal;
+            contact.penetration = penetration;
+            contact.isTrigger = isTrigger;
+            contact.point = point;
+            contact.approachSpeed = closingSpeed(a, b, point, normal);
+            reported = outContacts->size();
+            outContacts->push_back(contact);
         }
         if (isTrigger && !speculative) ++triggerOverlaps;
 
@@ -1707,6 +1738,7 @@ void PhysicsSystem::Update(entt::registry& registry, float deltaTime,
             Constraint constraint;
             constraint.bodyA = proxies[pi].index;
             constraint.bodyB = proxies[pj].index;
+            constraint.contactIndex = reported;
             constraint.normal = manifoldNormals[pointIndex];
             constraint.armA = manifoldPoints[pointIndex] - a.centre;
             constraint.armB = manifoldPoints[pointIndex] - b.centre;
@@ -2328,6 +2360,14 @@ void PhysicsSystem::Update(entt::registry& registry, float deltaTime,
                 joint.b.rigid->velocity = b.velocity;
                 joint.b.rigid->angularVelocity = b.angularVelocity;
             }
+        }
+    }
+
+    // What each REPORTED contact's constraints finally pushed with, added into it in constraint order (a contact has up to four points). Read from the accumulators the
+    // solve above already owns and written to nothing the next step reads: the list is an output.
+    if (outContacts) {
+        for (const Constraint& constraint : constraints) {
+            if (constraint.contactIndex != kNoContact) (*outContacts)[constraint.contactIndex].impulse += constraint.normalImpulse;
         }
     }
 

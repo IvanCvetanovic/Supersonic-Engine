@@ -22,6 +22,27 @@ public:
 
         // Trigger overlaps are reported and deliberately not resolved.
         bool isTrigger{false};
+
+        // WHERE and HOW HARD, appended in S1 (every reader and positional initialiser that existed still compiles). All three are OUTPUTS of the
+        // step, computed from state with ordinary float arithmetic and fed back into nothing: the solve reads none of them, so a world with a list
+        // and a world without one step bit for bit alike.
+        //
+        // The world-space point the narrowphase put the contact at: the centroid of its manifold (the middle of the touching face for two boxes,
+        // the one point a sphere has). The same point the solver arms its constraints from.
+        glm::vec3 point{0.0f};
+
+        // The normal impulse the solver applied to this contact over THIS step, summed over the manifold's points in constraint order: mass x
+        // speed (kg m/s at the engine's units), not a force. Divide by the step for a mean force. The tracker sums it over a tick's substeps.
+        // 0 for a trigger (nothing is resolved), for a contact the solver skipped (both sides immovable: a body resting on level geometry while
+        // it SLEEPS, since sleeping removes the response and not the report, ARCHITECTURE 7j), and for a step with no constraints at all.
+        float impulse{0.0f};
+
+        // How fast the two bodies were closing along the normal when the step began, metres per second and never negative: -(vB - vA) . normal
+        // with each body's velocity AT THE POINT (its spin included, a kinematic body's own velocity included), read before the solve and
+        // AFTER this step's gravity, so a body resting on a floor reads about g x dt and not 0. It is a closing speed on the step the engine
+        // saw, not a physical impact speed: a pair the solver brakes in the step before it touches (a restitution-0 pair, a slow approach) reads
+        // the braked speed on the step it first overlaps, which is why Update's `outApproaching` list and ContactTracker's memory exist.
+        float approachSpeed{0.0f};
     };
 
     // Advances one fixed step. outContacts, when given, is cleared and filled
@@ -48,6 +69,13 @@ public:
         // narrowphase ever sees it, which is the whole point of a mask.
         uint32_t layer{1u};
         uint32_t collidesWith{0xFFFFFFFFu};
+
+        // Whether the entity carries a RigidBodyComponent, which is NOT the same as moving: a kinematic body, and a body of mass 0, have an inverse
+        // mass of 0 like level geometry and are still bodies that something owns and moves. The broadphase uses it for ONE decision (S1): two
+        // immovable proxies are still a pair when one of them is a trigger and one of them has a body, because a trigger is only ever REPORTED
+        // and a kinematic body entering one is exactly what a game wants to hear about. A terrain collider is never a body whatever else is on its
+        // entity. False by default, so a caller that builds a Proxy by hand keeps today's rule (two immovable things overlap all they like).
+        bool hasBody{false};
     };
 
     static void SweepAndPrune(std::vector<Proxy>& proxies,

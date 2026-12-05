@@ -5535,6 +5535,9 @@ static void testTheInspectorsRowsMarkWhatIsStoredAndNotWhatIsUsed() {
     CHECK_MSG(sick.IsDefault() && SolverGroupTitle(sick) == "Solver", "and the row's Reset repairs it: the block is the default as stored, and the title is plain");
 }
 
+// S1's cases (the pair rule, the contact's fields, the approaching list, per-pair exceptions): in a header of their own, included here so they share the helpers above.
+#include "physics_s1_cases.hpp"
+
 static void runTests() {
     testABodyThatTouchesNothingIsMovedTheSameWhetherOrNotItMovesAfterTheSolve();
     testAParentedSpinningBodyIsMovedTheSameWhetherOrNotItMovesAfterTheSolve();
@@ -5706,6 +5709,9 @@ static void runTests() {
     testTheInspectorsRowsReadResetAndMarkTheirOwnFieldOnly();
     testTheEffectiveSolverRateIsWhatTheTickAndTheStepMake();
     testTheInspectorsRowsMarkWhatIsStoredAndNotWhatIsUsed();
+
+    // S1: filtering, triggers and the collision event surface (physics_s1_cases.hpp).
+    runS1PhysicsCases();
 }
 
 TEST_MAIN("test_physics", 632)
