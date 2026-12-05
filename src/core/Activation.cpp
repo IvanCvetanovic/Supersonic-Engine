@@ -51,8 +51,8 @@ namespace {
 // What switching a subtree ON does to interpolation: whatever came on forgets that it was ever drawn, so the next tick takes its
 // transform as it stands and snaps both ends of the interpolation to it. Called after the root's own flag is gone, and only then.
 void forgetDrawingHistory(entt::registry& registry, entt::entity root) {
-    // Nothing interpolated anywhere (both live games interpolate nothing): there is no history to forget, and the walk of the
-    // hierarchy below is not paid for.
+    // Nothing interpolated anywhere (a scene with no InterpolatedTransformComponent or InterpolatedCameraComponent): there is no
+    // history to forget, and the walk of the hierarchy below is not paid for.
     const entt::registry& view = registry;
     const auto* transforms = view.storage<InterpolatedTransformComponent>();
     const auto* cameras = view.storage<InterpolatedCameraComponent>();
