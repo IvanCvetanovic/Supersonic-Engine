@@ -1534,6 +1534,8 @@ struct QuerySeen {
     int sphere{-1}, capsule{-1}, capsuleCapped{-1}, box{-1}, triggersToo{-1}, ignored{-1}, junkKind{-1}, badRadius{-1};
     int nanCentre{-1}, overlapNullOut{-1}, overlapNoRoom{-1}, overlapNoShape{-1};
     int thinBox{-1}, junkKindInReach{-1}, negativeKindInReach{-1};
+    int sphereUnused{-1}, capsuleUnused{-1}, boxUnused{-1};
+    SupersonicEntity sphereUnusedFound[6], capsuleUnusedFound[6], boxUnusedFound[6];
     SupersonicEntity sphereFound[6], capsuleFound[6], capsuleOne[6], boxFound[6], triggersFound[6], ignoredFound[6];
     SupersonicEntity thinBoxFound[6];
 };
@@ -1600,6 +1602,34 @@ void queryScript(SupersonicScriptContext* ctx) {
     shape.centre[0] = 3.0f; shape.centre[1] = 1.9f;
     shape.halfExtent[0] = 0.1f; shape.halfExtent[1] = 1.0f; shape.halfExtent[2] = 0.1f;
     g_query.thinBox = p->overlap(o, &shape, 0, SUPERSONIC_LAYERS_ALL, 0, g_query.thinBoxFound, 6);
+
+    // The members a kind does not read are not read. Each shape below is one of the three above with every OTHER member set to
+    // something that would change the answer if it were taken for one: a sphere with a long height, a half extent and a turn (a
+    // capsule or a box by mistake finds more), a capsule with a tiny half extent (a box by mistake finds one), a box with a huge
+    // radius and height (a sphere or a capsule by mistake finds everything).
+    shape = SupersonicScriptShape{};
+    shape.kind = SUPERSONIC_SHAPE_SPHERE;
+    shape.centre[0] = 3.0f; shape.centre[1] = 0.5f;
+    shape.radius = 0.2f;
+    shape.height = 12.0f;
+    shape.halfExtent[0] = shape.halfExtent[1] = shape.halfExtent[2] = 5.0f;
+    shape.rotation[2] = 1.5707963f;
+    g_query.sphereUnused = p->overlap(o, &shape, 0, SUPERSONIC_LAYERS_ALL, 0, g_query.sphereUnusedFound, 6);
+    shape = SupersonicScriptShape{};
+    shape.kind = SUPERSONIC_SHAPE_CAPSULE;
+    shape.centre[0] = 3.0f; shape.centre[1] = 0.5f;
+    shape.rotation[2] = 1.5707963f;
+    shape.radius = 0.3f;
+    shape.height = 12.0f;
+    shape.halfExtent[0] = shape.halfExtent[1] = shape.halfExtent[2] = 0.01f;
+    g_query.capsuleUnused = p->overlap(o, &shape, 0, SUPERSONIC_LAYERS_ALL, 0, g_query.capsuleUnusedFound, 6);
+    shape = SupersonicScriptShape{};
+    shape.kind = SUPERSONIC_SHAPE_BOX;
+    shape.centre[0] = 6.0f; shape.centre[1] = 0.5f;
+    shape.halfExtent[0] = 0.5f; shape.halfExtent[1] = 0.5f; shape.halfExtent[2] = 0.5f;
+    shape.radius = 100.0f;
+    shape.height = 100.0f;
+    g_query.boxUnused = p->overlap(o, &shape, 0, SUPERSONIC_LAYERS_ALL, 0, g_query.boxUnusedFound, 6);
 
     // What it refuses.
     shape.kind = 9;
@@ -1756,6 +1786,20 @@ static void testRaycastAllAndOverlapThroughTheScriptAbi() {
     if (g_query.box == 1) CHECK_EQ(g_query.boxFound[0], tokens[2]);
     CHECK_EQ(g_query.thinBox, 1);
     if (g_query.thinBox == 1) CHECK_EQ(g_query.thinBoxFound[0], tokens[1]);
+
+    // The members a kind does not read change nothing: the same answers as the plain shapes above.
+    CHECK_EQ(g_query.sphereUnused, 1);
+    if (g_query.sphereUnused == 1) CHECK_EQ(g_query.sphereUnusedFound[0], tokens[1]);
+    CHECK_EQ(g_query.capsuleUnused, 3);
+    if (g_query.capsuleUnused == 3) {
+        std::vector<SupersonicEntity> found(g_query.capsuleUnusedFound, g_query.capsuleUnusedFound + 3);
+        std::sort(found.begin(), found.end());
+        std::vector<SupersonicEntity> expected = {tokens[0], tokens[1], tokens[2]};
+        std::sort(expected.begin(), expected.end());
+        CHECK(found == expected);
+    }
+    CHECK_EQ(g_query.boxUnused, 1);
+    if (g_query.boxUnused == 1) CHECK_EQ(g_query.boxUnusedFound[0], tokens[2]);
 
     // And refuses what it cannot answer: an unknown kind, a radius of 0, a NaN, no array, no room, no shape.
     CHECK_EQ(g_query.junkKind, 0);

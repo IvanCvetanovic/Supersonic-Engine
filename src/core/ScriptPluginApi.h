@@ -30,11 +30,19 @@
  *   - a member is only ever appended to the END of a block, and a new block only
  *     after the last pointer of the context;
  *   - no slot ever changes signature or meaning (a meaning change is a new
- *     major) - with ONE deliberate exception so far, 14.4 below: a new number
- *     (SUPERSONIC_CURSOR_CONFINED, 3) that an existing call may answer, taken as
- *     a minor and not a major. Whether that reading stands is the owner's
- *     decision and is open (card S9): the alternative is that the engine answers
- *     NORMAL for it to a plugin built against an older minor;
+ *     major) - with TWO deliberate exceptions so far, each taken as a minor and
+ *     not a major, and each the owner's decision to confirm, and open:
+ *       14.4 (card S9): a new number (SUPERSONIC_CURSOR_CONFINED, 3) that an
+ *       existing call may answer; the alternative is that the engine answers
+ *       NORMAL for it to a plugin built against an older minor;
+ *       14.5 (card S3): raycast and isGrounded answer about the shapes the
+ *       solver collides and no longer about the world box of each, so what an
+ *       existing call answers moved for a ray near a rotated box, a capsule or a
+ *       hull, for a ray that begins inside a solid, for a tie and for a collider
+ *       at NaN (the 14.5 entry below lists them). No signature and no layout
+ *       moved, and a plugin has no switch for the old answers. The alternative
+ *       is a major bump, which refuses every plugin built before it; UPGRADING.md
+ *       says what that would take;
  *   - every append bumps the minor and extends the pins at the foot of this
  *     file.
  * Every block is therefore a PREFIX of the engine's, which is what lets the
@@ -156,7 +164,7 @@
 
 /* THE MINORS THAT FOLLOW 14.0, by owning card: the plan's contract for who appends what, and
  * in what order. 14.1, 14.2, 14.3 and 14.4 have landed, and S3's slots of 14.5 (they are filed in the history
- * above); the rest have not. The rules every one obeys are the ones at the top of this file: entity-valued parameters
+ * above, and marked in the table); the rest have not. The rules every one obeys are the ones at the top of this file: entity-valued parameters
  * are SupersonicEntity, no existing slot changes signature or meaning, members are only appended. The
  * final number of a minor is assigned when its card merges; the function names, signatures and
  * units belong to the card that appends them, and are filed in the history above when it does. A
@@ -175,9 +183,10 @@
  *                       moved down by one, as each does when the one before it lands.
  *  14.5 [S1, S3, X1, S2] physics and world appends. S1: new slots raycastEx, isGroundedEx and
  *                       contactAtEx, a layer lookup and ignoreCollision (raycast, isGrounded and
- *                       contactAt stay as they are). S3 and X1: multi-hit, overlap and shape-cast
- *                       slots. S2: the character block. Corrects README.md's sphere-overlap claim
- *                       when it lands.
+ *                       contactAt stay as they are). S3 (LANDED: raycastAll and overlap, the two
+ *                       slots after contactAt in the physics block; README.md's sphere-overlap
+ *                       claim is corrected) and X1: multi-hit, overlap and shape-cast slots. S2:
+ *                       the character block.
  *  14.6 [S5, S6]        world appends: spawnPrefabEx returning an X2-reserved SupersonicEntity,
  *                       setActive, isActive and setParent (queued); lookup appends parentOf and
  *                       childrenOf.
