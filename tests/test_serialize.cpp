@@ -2849,6 +2849,86 @@ std::string sceneWithPhysics(const std::string& physicsKeys) {
 }
 } // namespace
 
+static void testLayerNamesRoundTripAndDefaultsWriteNothing() {
+    // S1: the collision layers' names are labels in the scene's Physics block, written ONLY when one is not empty.
+    const std::string kLine = "  \"Physics\": { \"Gravity\": [0, -9.81, 0], \"GroundPlane\": false, \"GroundPlaneY\": 0 },\n";
+
+    // All empty (or none) writes the line it always wrote, in the file and in the snapshot.
+    {
+        entt::registry registry;
+        PhysicsSettings settings;
+        settings.layerNames = {"", "", ""};
+        registry.ctx().insert_or_assign<PhysicsSettings>(std::move(settings));
+        CHECK_MSG(SceneSerializer::SerializeToString(registry).find(kLine) != std::string::npos, "names that are all empty write the old Physics line");
+        CHECK_MSG(SceneSerializer::SerializeToString(registry).find("LayerNames") == std::string::npos, "and no key");
+        CHECK_MSG(SceneSerializer::SerializeSnapshot(registry).find("LayerNames") == std::string::npos, "nor does the snapshot");
+    }
+
+    // Names survive a file and a snapshot, one with a quote and a backslash in it, an empty one in the middle, and trailing empties are not written.
+    entt::registry registry;
+    PhysicsSettings settings;
+    settings.layerNames = {"Default", "Player \"One\"", "", "back\\slash", "", ""};
+    registry.ctx().insert_or_assign<PhysicsSettings>(std::move(settings));
+    const std::string text = SceneSerializer::SerializeToString(registry);
+    const std::string expected = "\"LayerNames\": [\"Default\", \"Player \\\"One\\\"\", \"\", \"back\\\\slash\"]";
+    CHECK_MSG(text.find(expected) != std::string::npos, "the array runs to the last named layer, each name escaped: " + text);
+    for (const bool snapshot : {false, true}) {
+        entt::registry loaded;
+        const std::string source = snapshot ? SceneSerializer::SerializeSnapshot(registry) : text;
+        CHECK(SceneSerializer::DeserializeFromString(loaded, source).ok);
+        const auto* back = loaded.ctx().find<PhysicsSettings>();
+        CHECK_MSG(back != nullptr, "the load leaves PhysicsSettings in the context");
+        if (back == nullptr) continue;
+        CHECK_MSG(back->layerNames.size() == 4 && back->layerNames[0] == "Default" && back->layerNames[1] == "Player \"One\"" && back->layerNames[2].empty() && back->layerNames[3] == "back\\slash",
+                  std::string("the names read back as written (") + (snapshot ? "snapshot" : "file") + ")");
+        CHECK_MSG(back->LayerMask("back\\slash") == 8u, "and a lookup finds the escaped name");
+        CHECK_NEAR(back->gravity.y, -9.81f);
+    }
+
+    // A hand-edited array of 40 names loads 32; a non-string element is an empty name; a value that is not an array is none; a scene with no key has none. The scenes are
+    // the engine's own default text with the Physics block's closing brace replaced.
+    entt::registry blank;
+    blank.ctx().insert_or_assign<PhysicsSettings>(PhysicsSettings{});
+    const std::string base = SceneSerializer::SerializeToString(blank);
+    const std::string kTail = "\"GroundPlaneY\": 0 },\n";
+    CHECK_MSG(base.find(kTail) != std::string::npos, "the premise: the default scene text ends its Physics block here");
+    const auto withKeys = [&](const std::string& keys) {
+        std::string text = base;
+        text.replace(text.find(kTail), kTail.size(), "\"GroundPlaneY\": 0, " + keys + " },\n");
+        return text;
+    };
+    {
+        std::string names;
+        for (int i = 0; i < 40; ++i) names += (i ? ", " : "") + std::string("\"L") + std::to_string(i) + "\"";
+        entt::registry loaded;
+        CHECK(SceneSerializer::DeserializeFromString(loaded, withKeys("\"LayerNames\": [" + names + "]")).ok);
+        const auto& back = loaded.ctx().get<PhysicsSettings>();
+        CHECK_MSG(back.layerNames.size() == 32 && back.layerNames[31] == "L31", "forty names load thirty-two");
+        CHECK_MSG(back.LayerMask("L31") == 0x80000000u && back.LayerMask("L32") == 0, "layer 31 is the last");
+    }
+    {
+        entt::registry loaded;
+        CHECK(SceneSerializer::DeserializeFromString(loaded, withKeys("\"LayerNames\": [\"A\", 7, null, true, \"E\", \"\"]")).ok);
+        const auto& back = loaded.ctx().get<PhysicsSettings>();
+        CHECK_MSG(back.layerNames.size() == 5 && back.layerNames[0] == "A" && back.layerNames[1].empty() && back.layerNames[2].empty() && back.layerNames[3].empty() && back.layerNames[4] == "E",
+                  "a name that is not a string is an empty one, and the empties after the last name are dropped");
+        for (const char* bad : {"\"LayerNames\": \"Player\"", "\"LayerNames\": 3", "\"LayerNames\": { \"0\": \"A\" }", "\"LayerNames\": null"}) {
+            entt::registry other;
+            PhysicsSettings previous;
+            previous.layerNames = {"Inherited"};
+            other.ctx().insert_or_assign<PhysicsSettings>(std::move(previous));
+            CHECK(SceneSerializer::DeserializeFromString(other, withKeys(bad)).ok);
+            CHECK_MSG(other.ctx().get<PhysicsSettings>().layerNames.empty(), std::string("a value that is not an array is no names, and the last scene's are not inherited: ") + bad);
+        }
+        entt::registry bare;
+        PhysicsSettings previous;
+        previous.layerNames = {"Inherited"};
+        bare.ctx().insert_or_assign<PhysicsSettings>(std::move(previous));
+        CHECK(SceneSerializer::DeserializeFromString(bare, base).ok);
+        CHECK_MSG(bare.ctx().get<PhysicsSettings>().layerNames.empty(), "a scene with no key has no names, whatever the one before it had");
+    }
+}
+
 static void testSolverSettingsRoundTripAndDefaultsWriteNothing() {
     // DEFAULTS WRITE NOTHING. The Physics line of a scene whose solver settings are all default is, byte for byte, what it was before the settings
     // existed (and the probe that diffed the whole text and snapshot of six worlds against the unmodified tree said the same): a committed scene
@@ -3022,6 +3102,7 @@ static void runTests() {
     testTheScenesLookSurvivesARoundTrip();
     testASceneWithNoLookGetsTheDefaultOne();
     testWorldPhysicsSurvivesARoundTrip();
+    testLayerNamesRoundTripAndDefaultsWriteNothing();
     testASceneIsWrittenTheSameWhateverTheProgramsLocaleIs();
     testTheOptInPhysicsSwitchesAreWrittenOnlyWhenOn();
     testASnapshotKeepsEveryFloatAndAFileKeepsItsSixDigits();

@@ -79,6 +79,7 @@ constexpr uint64_t kGroupsDomain = 0x47524f555053ull;
 constexpr uint64_t kEventsDomain = 0x4556454e5453ull;
 constexpr uint64_t kWorldHoldDomain = 0x484f4c44574c44ull;   // "HOLDWLD"
 constexpr uint64_t kRandomDomain = 0x52414e444f4dull;         // "RANDOM"
+constexpr uint64_t kExceptionsDomain = 0x49474e4f5245ull;     // "IGNORE"
 
 // The entity's group names folded as the names SORTED AND UNIQUE, whatever order the component holds
 // them in. GroupsComponent keeps that invariant in every mutator and the codec's reader restores it,
@@ -458,6 +459,40 @@ uint64_t Compute(const entt::registry& registry) {
             hash = mixFloat(hash, solver.defaultFriction);
             hash = mixFloat(hash, solver.defaultRestitution);
             hash = mixFloat(hash, solver.stepHz);
+        }
+    }
+
+    // THE PER-PAIR COLLISION EXCEPTIONS (PhysicsSystem::IgnoreCollision, core/PhysicsSettings.hpp): which pairs of entities the solver was told to let pass through each
+    // other. State: a tick writes one and a later tick's solve reads it, so two runs that differ in one are two simulations and must disagree at the next checkpoint.
+    // Folded ONLY while at least one pair has both its handles valid in THIS registry (the hash takes a const registry and cannot prune, and the context outlives
+    // registry.clear(): a stale pair, or one a recycled handle would otherwise inherit, is never counted), and as a SUM of per-pair hashes, each over the pair's two
+    // entity seeds put in a canonical order (a stable id where the entity has one, its index otherwise, as the entity walk seeds it). So the order the vector is stored
+    // in (it is sorted by FULL handle, and the version is in the high bits: it depends on how many scenes the process loaded), which way round a pair was given and
+    // the order pairs were added in are none of them state, and with none the hash is byte for byte what it was. After PhysicsSettings and before the world hold:
+    // the shared fold order.
+    if (const auto* exceptions = registry.ctx().find<const CollisionExceptions>(); exceptions != nullptr && !exceptions->pairs.empty()) {
+        // Per-pair hashes, collected and made unique before they are added: a vector a game wrote to by hand may name one pair twice, and a pair is state once.
+        std::vector<uint64_t> ones;
+        ones.reserve(exceptions->pairs.size());
+        for (const uint64_t key : exceptions->pairs) {
+            const auto low = static_cast<entt::entity>(static_cast<uint32_t>(key & 0xFFFFFFFFull));
+            const auto high = static_cast<entt::entity>(static_cast<uint32_t>(key >> 32));
+            if (!registry.valid(low) || !registry.valid(high)) continue;
+            uint64_t first = seedFor(registry, low);
+            uint64_t second = seedFor(registry, high);
+            if (first > second) std::swap(first, second);
+            uint64_t one = mix(kSeed, &kExceptionsDomain, sizeof(kExceptionsDomain));
+            one = mix(one, &first, sizeof(first));
+            one = mix(one, &second, sizeof(second));
+            ones.push_back(one);
+        }
+        std::sort(ones.begin(), ones.end());
+        ones.erase(std::unique(ones.begin(), ones.end()), ones.end());
+        if (!ones.empty()) {
+            uint64_t pairTotal = 0;
+            for (const uint64_t one : ones) pairTotal += one;
+            hash = mix(hash, &kExceptionsDomain, sizeof(kExceptionsDomain));
+            hash = mix(hash, &pairTotal, sizeof(pairTotal));
         }
     }
 

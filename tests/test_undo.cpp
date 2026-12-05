@@ -663,6 +663,46 @@ static void testASolverSettingEditIsOneUndoStepAndSurvivesPlayAndStop() {
               "Stop restores the settings the scene had at Play, and discards the ones tuned during it");
 }
 
+static void testALayerNameEditIsOneUndoStepAndSurvivesPlayAndStop() {
+    // S1: the Inspector edits the layers' names in the scene's own PhysicsSettings, in place. They are a step of undo only if the scene text carries them (the Physics block
+    // does), and Play and Stop restore them the same way.
+    entt::registry registry;
+    addEntity(registry, "Cube");
+    registry.ctx().insert_or_assign<PhysicsSettings>(PhysicsSettings{});
+    const auto namesNow = [&registry]() {
+        const auto* settings = registry.ctx().find<PhysicsSettings>();
+        CHECK_MSG(settings != nullptr, "the registry holds PhysicsSettings");
+        return settings != nullptr ? settings->layerNames : std::vector<std::string>();
+    };
+
+    EditHistory history;
+    history.Reset(registry);
+    CHECK_MSG(!history.CommitIfChanged(registry), "no names is no change");
+
+    registry.ctx().get<PhysicsSettings>().layerNames = {"Default", "Player"};
+    CHECK_MSG(history.CommitIfChanged(registry), "naming layers is a step");
+    CHECK_MSG(!history.CommitIfChanged(registry), "and one step, however often it is asked");
+    registry.ctx().get<PhysicsSettings>().layerNames[1] = "Hero";
+    CHECK_MSG(history.CommitIfChanged(registry), "renaming one is another");
+    // The editor leaves the vector longer than the last name while a field is being edited: the empty tail is no change.
+    registry.ctx().get<PhysicsSettings>().layerNames.resize(9);
+    CHECK_MSG(!history.CommitIfChanged(registry), "empty names after the last one are not state");
+
+    CHECK(history.Undo(registry));
+    CHECK_MSG(namesNow() == std::vector<std::string>({"Default", "Player"}), "undo gives the old name back");
+    CHECK(history.Undo(registry));
+    CHECK_MSG(namesNow().empty(), "a second undo is back to no names");
+    CHECK(history.Redo(registry));
+    CHECK(history.Redo(registry));
+    CHECK_MSG(namesNow() == std::vector<std::string>({"Default", "Hero"}), "and redo walks forward again");
+
+    PlayMode play;
+    CHECK(play.Play(registry).ok);
+    registry.ctx().get<PhysicsSettings>().layerNames = {"Tuned while playing"};
+    CHECK(play.Stop(registry).ok);
+    CHECK_MSG(namesNow() == std::vector<std::string>({"Default", "Hero"}), "Stop restores the names the scene had at Play");
+}
+
 static void runTests() {
     testCommitAfterUndoRecordsNothing();
     testUndoWalksBackSeveralStepsThroughFrameCommits();
@@ -688,6 +728,7 @@ static void runTests() {
     testLabelsDescribeTheStep();
     testCommitBeforeResetSelfInitialises();
     testASolverSettingEditIsOneUndoStepAndSurvivesPlayAndStop();
+    testALayerNameEditIsOneUndoStepAndSurvivesPlayAndStop();
 }
 
 TEST_MAIN("test_undo", 95)

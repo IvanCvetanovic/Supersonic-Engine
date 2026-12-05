@@ -2339,6 +2339,152 @@ static uint64_t hashWithSolver(const SolverSettings& solver) {
     return StateHash::Compute(registry);
 }
 
+// Which entities of buildScene's world (in creation order: the floor, six boxes and the ball), for the exceptions below.
+static std::vector<entt::entity> entitiesOf(entt::registry& registry) {
+    std::vector<entt::entity> all;
+    for (const auto entity : registry.view<TransformComponent>()) all.push_back(entity);
+    return all;
+}
+
+static void testIgnoredPairsAreInTheHashOnlyWhenPresent() {
+    // S1: a per-pair collision exception (PhysicsSystem::IgnoreCollision) is simulation state, so a world with one and the same world without are two simulations; but with
+    // none the hash is byte for byte what it was (the pin below is the hash of buildScene with a default PhysicsSettings, measured at c877307 and unmoved by S32).
+    StateHash::ClearContributors();
+    constexpr uint64_t kDefaultSettingsHash = 1412746410774041804ull;
+
+    const auto base = [] {
+        auto registry = std::make_unique<entt::registry>();
+        buildScene(*registry);
+        registry->ctx().insert_or_assign<PhysicsSettings>(PhysicsSettings{});
+        return registry;
+    };
+
+    {
+        auto registry = base();
+        CHECK_MSG(StateHash::Compute(*registry) == kDefaultSettingsHash, "with no exceptions the hash is what it was");
+        registry->ctx().insert_or_assign<CollisionExceptions>(CollisionExceptions{});
+        CHECK_MSG(StateHash::Compute(*registry) == kDefaultSettingsHash, "and an empty list in the context is no exception");
+    }
+
+    // One exception changes it, and the same pair given the other way round hashes alike.
+    uint64_t one = 0;
+    {
+        auto registry = base();
+        const auto all = entitiesOf(*registry);
+        CHECK(PhysicsSystem::IgnoreCollision(*registry, all[1], all[2]));
+        one = StateHash::Compute(*registry);
+        CHECK_MSG(one != kDefaultSettingsHash, "one exception is a different world");
+        auto swapped = base();
+        const auto others = entitiesOf(*swapped);
+        CHECK(PhysicsSystem::IgnoreCollision(*swapped, others[2], others[1]));
+        CHECK_MSG(StateHash::Compute(*swapped) == one, "the pair given as (b, a) hashes as (a, b)");
+        auto different = base();
+        const auto third = entitiesOf(*different);
+        CHECK(PhysicsSystem::IgnoreCollision(*different, third[1], third[3]));
+        CHECK_MSG(StateHash::Compute(*different) != one, "and another pair is another world");
+        // Lifting it puts the hash back.
+        CHECK(PhysicsSystem::IgnoreCollision(*registry, all[2], all[1], false));
+        CHECK_MSG(StateHash::Compute(*registry) == kDefaultSettingsHash, "lifting the only exception is the old hash again");
+    }
+
+    // THREE OR MORE PAIRS hash alike however the pairs were added and however the registry's handles came to be: the same world built after another one (so every handle
+    // has a different version and the stored vector sorts differently) and with the pairs given in another order and the other way round.
+    const auto three = [](bool afterAnotherWorld, bool reversed, std::vector<std::pair<uint32_t, uint32_t>>* storedOrder = nullptr) {
+        entt::registry registry;
+        if (afterAnotherWorld) {
+            // Churn the allocator so that the world below gets the SAME slots (indices 0 to 7, in order: the hash seeds an entity that has no id by its index) and a different
+            // VERSION in each: make eight, give each of them a different number of lives by destroying and re-making it in place, then free them all in reverse so that the
+            // next eight creations pop slot 0 first. The pairs' stored keys (version in the high bits) then sort in another order than in a fresh registry.
+            std::vector<entt::entity> scratch;
+            for (int i = 0; i < 8; ++i) scratch.push_back(registry.create());
+            for (size_t i = 0; i < scratch.size(); ++i) {
+                for (size_t life = 0; life < (i * 5) % 7; ++life) {
+                    registry.destroy(scratch[i]);
+                    scratch[i] = registry.create();
+                }
+            }
+            for (size_t i = scratch.size(); i-- > 0;) registry.destroy(scratch[i]);
+        }
+        buildScene(registry);
+        registry.ctx().insert_or_assign<PhysicsSettings>(PhysicsSettings{});
+        const auto all = entitiesOf(registry);
+        std::vector<std::pair<size_t, size_t>> pairs = {{1, 2}, {3, 5}, {2, 7}, {6, 4}};
+        if (reversed) std::reverse(pairs.begin(), pairs.end());
+        for (const auto& [x, y] : pairs) {
+            if (reversed) PhysicsSystem::IgnoreCollision(registry, all[y], all[x]);
+            else PhysicsSystem::IgnoreCollision(registry, all[x], all[y]);
+        }
+        if (storedOrder != nullptr) {
+            // The pairs as the vector holds them, by the slots they name: the premise that the version history changed the stored order.
+            const auto* held = registry.ctx().find<CollisionExceptions>();
+            for (const uint64_t key : held != nullptr ? held->pairs : std::vector<uint64_t>()) {
+                storedOrder->emplace_back(static_cast<uint32_t>(entt::to_entity(static_cast<entt::entity>(static_cast<uint32_t>(key & 0xFFFFFFFFull)))),
+                                          static_cast<uint32_t>(entt::to_entity(static_cast<entt::entity>(static_cast<uint32_t>(key >> 32)))));
+            }
+        }
+        return StateHash::Compute(registry);
+    };
+    std::vector<std::pair<uint32_t, uint32_t>> freshOrder;
+    std::vector<std::pair<uint32_t, uint32_t>> churnedOrder;
+    const uint64_t plain = three(false, false, &freshOrder);
+    (void)three(true, false, &churnedOrder);
+    CHECK_MSG(!freshOrder.empty() && freshOrder != churnedOrder, "the premise: the version history changed the order the pairs are stored in");
+    CHECK_MSG(plain != kDefaultSettingsHash && plain != one, "four pairs are a world of their own");
+    CHECK_MSG(three(false, true) == plain, "added in the other order and the other way round, four pairs hash alike");
+    CHECK_MSG(three(true, false) == plain, "and in a registry whose handles carry other versions, so the stored vector sorts differently");
+    CHECK_MSG(three(true, true) == plain, "both at once");
+
+    // A pair that holds a destroyed handle is not folded, even before any Update has pruned it, and a recycled slot is not the old entity.
+    {
+        auto registry = base();
+        auto all = entitiesOf(*registry);
+        CHECK(PhysicsSystem::IgnoreCollision(*registry, all[1], all[2]));
+        CHECK(PhysicsSystem::IgnoreCollision(*registry, all[3], all[4]));
+        const uint64_t both = StateHash::Compute(*registry);
+        registry->destroy(all[4]);
+        CHECK_MSG(registry->ctx().find<CollisionExceptions>() != nullptr && registry->ctx().find<CollisionExceptions>()->pairs.size() == 2, "the premise: nothing has pruned the vector");
+        auto without = base();
+        auto others = entitiesOf(*without);
+        CHECK(PhysicsSystem::IgnoreCollision(*without, others[1], others[2]));
+        without->destroy(others[4]);
+        // The same two worlds, one with a stale pair in its vector and one without it, hash alike.
+        CHECK_MSG(StateHash::Compute(*registry) == StateHash::Compute(*without), "a pair with a destroyed half is not state");
+        CHECK_MSG(StateHash::Compute(*registry) != both, "and the world changed");
+        // A recycled slot does not revive it: the new entity has the old one's index and another version.
+        const auto recycled = registry->create();
+        registry->emplace<TransformComponent>(recycled);
+        CHECK_MSG(entt::to_entity(recycled) == entt::to_entity(all[4]), "the premise: the new entity took the destroyed one's slot");
+        auto cleanTwin = base();
+        auto twinEntities = entitiesOf(*cleanTwin);
+        CHECK(PhysicsSystem::IgnoreCollision(*cleanTwin, twinEntities[1], twinEntities[2]));
+        cleanTwin->destroy(twinEntities[4]);
+        const auto twinRecycled = cleanTwin->create();
+        cleanTwin->emplace<TransformComponent>(twinRecycled);
+        CHECK_MSG(StateHash::Compute(*registry) == StateHash::Compute(*cleanTwin), "a recycled handle is not folded as the entity that was ignored");
+    }
+
+    // A vector written by hand that names a pair twice counts it once.
+    {
+        auto registry = base();
+        const auto all = entitiesOf(*registry);
+        CHECK(PhysicsSystem::IgnoreCollision(*registry, all[1], all[2]));
+        const uint64_t once = StateHash::Compute(*registry);
+        auto* held = registry->ctx().find<CollisionExceptions>();
+        CHECK_MSG(held != nullptr && !held->pairs.empty(), "the premise: the exception is stored");
+        if (held != nullptr && !held->pairs.empty()) {
+            held->pairs.push_back(held->pairs.front());
+            CHECK_MSG(StateHash::Compute(*registry) == once, "a duplicate is not a second exception");
+        }
+    }
+
+    // Layer names are labels: they are not in the hash.
+    {
+        auto registry = base();
+        registry->ctx().get<PhysicsSettings>().layerNames = {"Default", "Player"};
+        CHECK_MSG(StateHash::Compute(*registry) == kDefaultSettingsHash, "layer names are labels and are not hashed");
+    }
+}
+
 static void testNonDefaultSolverSettingsAreInTheHashOnlyWhenSet() {
     StateHash::ClearContributors();
 
@@ -2496,6 +2642,7 @@ static void runTests() {
     testSleepStateIsPartOfTheState();
     testTheClockIsDerivedRatherThanAccumulated();
     testNonDefaultSolverSettingsAreInTheHashOnlyWhenSet();
+    testIgnoredPairsAreInTheHashOnlyWhenPresent();
 }
 
 TEST_MAIN("test_determinism", 190)

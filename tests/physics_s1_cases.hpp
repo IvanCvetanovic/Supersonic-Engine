@@ -71,6 +71,14 @@ inline void movePlatform(entt::registry& registry, int tick) {
     }
 }
 
+// The exceptions a registry holds, or an empty list for one that has none: `get` of a context variable that is not there is undefined behaviour (a crash in Release with no
+// FAIL line at all), and a test of a missing feature must fail by name instead.
+inline const std::vector<uint64_t>& storedPairs(entt::registry& registry) {
+    static const std::vector<uint64_t> none;
+    const auto* found = registry.ctx().find<CollisionExceptions>();
+    return found != nullptr ? found->pairs : none;
+}
+
 } // namespace s1
 
 // ---- step 2: a contact says where it touched and how hard ----------------------------------------------------------------------------------------------------------
@@ -350,6 +358,136 @@ static void testApproachSpeedSurvivesTheBrakingStep() {
     CHECK_MSG(plainWithinFivePercent == 12, "for a pair with restitution the plain speed was already within 5 percent at every height: " + std::to_string(plainWithinFivePercent) + " of 12");
 }
 
+
+// ---- step 6: named layers and per-pair exceptions -------------------------------------------------------------------------------------------------------------------
+
+static void testLayerNamesResolveToMasks() {
+    PhysicsSettings settings;
+    CHECK_MSG(settings.LayerMask("Player") == 0 && settings.LayerName(0).empty(), "a scene with no names has none: every lookup is the mask that matches nothing");
+    settings.layerNames = {"Default", "Player", "", "Enemy", "Player"};
+    CHECK_EQ(settings.LayerMask("Default"), 1u);
+    CHECK_EQ(settings.LayerMask("Player"), 2u);
+    CHECK_MSG(settings.LayerMask("Enemy") == 8u, "layer 3 is mask 8");
+    CHECK_MSG(settings.LayerMask("player") == 0 && settings.LayerMask(" Player") == 0, "the comparison is exact: case and spaces count");
+    CHECK_MSG(settings.LayerMask("") == 0, "an empty name is no layer, though layer 2 has one: it must not match the unnamed");
+    CHECK_MSG(settings.LayerMask("Nobody") == 0, "an unknown name is 0");
+    CHECK_MSG(settings.LayerName(1) == "Player" && settings.LayerName(2).empty() && settings.LayerName(3) == "Enemy", "and a layer is named by its bit");
+    CHECK_MSG(settings.LayerName(-1).empty() && settings.LayerName(5).empty() && settings.LayerName(32).empty() && settings.LayerName(1000).empty(), "outside the names there are none");
+    // Only the first 32 are layers: a longer vector's later names are not.
+    settings.layerNames.assign(40, std::string());
+    settings.layerNames[31] = "Last";
+    settings.layerNames[35] = "Beyond";
+    CHECK_MSG(settings.LayerMask("Last") == 0x80000000u, "layer 31 is the top bit");
+    CHECK_MSG(settings.LayerMask("Beyond") == 0 && settings.LayerName(35).empty(), "and a name past 32 names nothing");
+}
+
+static void testIgnoreCollisionLetsTwoBodiesPassAndOnlyThose() {
+    const auto overlapping = [](entt::registry& registry, bool third) {
+        PhysicsSettings settings;
+        settings.gravity = glm::vec3(0.0f);
+        registry.ctx().insert_or_assign<PhysicsSettings>(std::move(settings));
+        std::vector<entt::entity> made;
+        made.push_back(makeBox(registry, glm::vec3(0.0f, 0.0f, 0.0f)));
+        made.push_back(makeBox(registry, glm::vec3(0.5f, 0.0f, 0.0f)));
+        if (third) made.push_back(makeBox(registry, glm::vec3(0.25f, 0.0f, 0.9f)));
+        for (const auto entity : made) registry.get<RigidBodyComponent>(entity).allowSleep = false;
+        return made;
+    };
+    const auto spread = [](entt::registry& registry, entt::entity a, entt::entity b) {
+        return std::fabs(registry.get<TransformComponent>(a).position.x - registry.get<TransformComponent>(b).position.x);
+    };
+
+    // The control: two overlapping boxes are pushed apart.
+    {
+        entt::registry registry;
+        const auto made = overlapping(registry, false);
+        for (int i = 0; i < 60; ++i) PhysicsSystem::Update(registry, s1::kStep);
+        CHECK_MSG(spread(registry, made[0], made[1]) > 0.95f, "overlapping boxes are pushed apart: " + std::to_string(spread(registry, made[0], made[1])));
+    }
+    // Ignored, in either argument order, they stay where they were put.
+    for (int order = 0; order < 2; ++order) {
+        entt::registry registry;
+        const auto made = overlapping(registry, false);
+        CHECK_MSG(!PhysicsSystem::IsCollisionIgnored(registry, made[0], made[1]), "nothing is ignored to begin with");
+        CHECK(PhysicsSystem::IgnoreCollision(registry, order == 0 ? made[0] : made[1], order == 0 ? made[1] : made[0]));
+        CHECK_MSG(PhysicsSystem::IsCollisionIgnored(registry, made[0], made[1]) && PhysicsSystem::IsCollisionIgnored(registry, made[1], made[0]), "and then it is, whichever way round you ask");
+        std::vector<PhysicsSystem::Contact> contacts;
+        for (int i = 0; i < 60; ++i) PhysicsSystem::Update(registry, s1::kStep, &contacts);
+        CHECK_MSG(spread(registry, made[0], made[1]) == 0.5f, "two ignored bodies pass through each other (argument order " + std::to_string(order) + ")");
+        CHECK_MSG(contacts.empty(), "and the pair is in no contact list");
+        // ignore = false restores it.
+        CHECK(PhysicsSystem::IgnoreCollision(registry, made[0], made[1], false));
+        CHECK_MSG(!PhysicsSystem::IsCollisionIgnored(registry, made[0], made[1]), "ignore = false lifts it");
+        for (int i = 0; i < 60; ++i) PhysicsSystem::Update(registry, s1::kStep);
+        CHECK_MSG(spread(registry, made[0], made[1]) > 0.95f, "and they collide again");
+    }
+    // A third box still collides with both, and the exception is for ONE pair.
+    {
+        entt::registry registry;
+        const auto made = overlapping(registry, true);
+        CHECK(PhysicsSystem::IgnoreCollision(registry, made[0], made[1]));
+        std::vector<PhysicsSystem::Contact> contacts;
+        PhysicsSystem::Update(registry, s1::kStep, &contacts);
+        CHECK_MSG(s1::findContact(contacts, made[0], made[1]) == nullptr, "the ignored pair is not reported");
+        CHECK_MSG(s1::findContact(contacts, made[2], made[0]) != nullptr && s1::findContact(contacts, made[2], made[1]) != nullptr, "and the third body still meets each of them");
+        // Idempotent: ignoring twice is one exception, and lifting it twice is not an error.
+        CHECK(PhysicsSystem::IgnoreCollision(registry, made[1], made[0]));
+        CHECK_MSG(s1::storedPairs(registry).size() == 1, "ignoring a pair twice is one exception");
+        CHECK(PhysicsSystem::IgnoreCollision(registry, made[0], made[1], false));
+        CHECK(PhysicsSystem::IgnoreCollision(registry, made[0], made[1], false));
+        CHECK_MSG(s1::storedPairs(registry).empty(), "and lifting it empties the list");
+    }
+    // A trigger pair is dropped too: neither list has it, however fast the body comes.
+    {
+        entt::registry registry;
+        PhysicsSettings settings;
+        settings.gravity = glm::vec3(0.0f);
+        registry.ctx().insert_or_assign<PhysicsSettings>(std::move(settings));
+        const auto zone = makeStaticBox(registry, glm::vec3(0.0f), glm::vec3(2.0f));
+        registry.get<BoxColliderComponent>(zone).isTrigger = true;
+        const auto mover = makeBox(registry, glm::vec3(-4.0f, 0.0f, 0.0f));
+        registry.get<RigidBodyComponent>(mover).velocity = glm::vec3(30.0f, 0.0f, 0.0f);
+        registry.get<RigidBodyComponent>(mover).allowSleep = false;
+        CHECK(PhysicsSystem::IgnoreCollision(registry, zone, mover));
+        std::vector<PhysicsSystem::Contact> contacts;
+        std::vector<PhysicsSystem::Contact> approaching;
+        size_t reported = 0;
+        for (int i = 0; i < 30; ++i) {
+            PhysicsSystem::Update(registry, s1::kStep, &contacts, &approaching);
+            reported += contacts.size() + approaching.size();
+        }
+        CHECK_MSG(registry.get<TransformComponent>(mover).position.x > 5.0f, "the mover went right through the volume");
+        CHECK_MSG(reported == 0, "an ignored trigger pair is in neither list");
+    }
+    // Refusals: the same entity, and a handle that names nothing, change nothing.
+    {
+        entt::registry registry;
+        const auto made = overlapping(registry, false);
+        const auto gone = registry.create();
+        registry.destroy(gone);
+        CHECK_MSG(!PhysicsSystem::IgnoreCollision(registry, made[0], made[0]), "an entity cannot ignore itself");
+        CHECK_MSG(!PhysicsSystem::IgnoreCollision(registry, made[0], gone) && !PhysicsSystem::IgnoreCollision(registry, gone, made[1]), "nor a destroyed one");
+        CHECK_MSG(!PhysicsSystem::IgnoreCollision(registry, made[0], entt::null), "nor the null entity");
+        CHECK_MSG(!PhysicsSystem::IsCollisionIgnored(registry, made[0], made[0]) && !PhysicsSystem::IsCollisionIgnored(registry, made[0], gone), "and none of them is reported as ignored");
+        const auto* exceptions = registry.ctx().find<CollisionExceptions>();
+        CHECK_MSG(exceptions == nullptr || exceptions->pairs.empty(), "a refused call changes nothing");
+    }
+    // A destroyed entity's exception is gone with it, and the entity that takes its slot is not the one that was ignored.
+    {
+        entt::registry registry;
+        auto made = overlapping(registry, false);
+        CHECK(PhysicsSystem::IgnoreCollision(registry, made[0], made[1]));
+        registry.destroy(made[1]);
+        const auto recycled = makeBox(registry, glm::vec3(0.5f, 0.0f, 0.0f));
+        registry.get<RigidBodyComponent>(recycled).allowSleep = false;
+        CHECK_MSG(entt::to_entity(recycled) == entt::to_entity(made[1]) && recycled != made[1], "the premise: the new box took the old one's slot with another version");
+        CHECK_MSG(!PhysicsSystem::IsCollisionIgnored(registry, made[0], recycled), "the exception does not carry onto it");
+        for (int i = 0; i < 60; ++i) PhysicsSystem::Update(registry, s1::kStep);
+        CHECK_MSG(spread(registry, made[0], recycled) > 0.95f, "and it collides with the box it overlaps");
+        CHECK_MSG(s1::storedPairs(registry).empty(), "the stale pair was pruned by the step");
+    }
+}
+
 static void runS1PhysicsCases() {
     testAContactCarriesWhereItTouchedAndHowHard();
     testATriggerAndASleeperReportNoImpulse();
@@ -358,4 +496,6 @@ static void runS1PhysicsCases() {
     testAskingForTheApproachingListMovesNothing();
     testATriggerPairNobodyAskedAboutIsSkippedAndCountsTheSame();
     testApproachSpeedSurvivesTheBrakingStep();
+    testLayerNamesResolveToMasks();
+    testIgnoreCollisionLetsTwoBodiesPassAndOnlyThose();
 }

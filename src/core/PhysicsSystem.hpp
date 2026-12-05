@@ -60,6 +60,16 @@ public:
                        std::vector<Contact>* outContacts = nullptr,
                        std::vector<Contact>* outApproaching = nullptr);
 
+    // PER-PAIR EXCEPTIONS (S1): two entities that pass through each other, in either argument order, while everything else about them is as it was (a third body
+    // still collides with both). The state is a CollisionExceptions in the registry's context (core/PhysicsSettings.hpp, which says why it is there and how it is
+    // kept honest), covers every collider the two entities have, is never saved, is reset by every scene load, snapshot restore and New Scene, and reaches the hash while
+    // a pair of it is valid. An ignored pair is dropped before the narrowphase: it appears in neither list, as a trigger pair or as a solid one.
+    //
+    // Returns false and changes nothing for a == b and for a handle that is not a live entity; true otherwise (also when the pair was already in the state asked
+    // for). A game that mirrors the broadphase's rules in code of its own (Magic Portals' Impacts.cpp copies the mask rule) mirrors this one too.
+    static bool IgnoreCollision(entt::registry& registry, entt::entity a, entt::entity b, bool ignore = true);
+    static bool IsCollisionIgnored(const entt::registry& registry, entt::entity a, entt::entity b);
+
     // Broadphase, exposed for testing. Returns candidate pairs by index into
     // the proxy list; a pair here has overlapping bounds and nothing more.
     struct Proxy {

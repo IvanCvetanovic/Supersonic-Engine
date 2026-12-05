@@ -58,4 +58,18 @@ SolverSettings::Substep SolverSettings::Substeps(float gameTick) const {
     return {count, tick / static_cast<float>(count)};
 }
 
+uint32_t PhysicsSettings::LayerMask(std::string_view name) const {
+    if (name.empty()) return 0;
+    const size_t layers = std::min<size_t>(layerNames.size(), 32);
+    for (size_t bit = 0; bit < layers; ++bit) {
+        if (layerNames[bit] == name) return 1u << bit;
+    }
+    return 0;
+}
+
+std::string_view PhysicsSettings::LayerName(int bit) const {
+    if (bit < 0 || bit >= 32 || static_cast<size_t>(bit) >= layerNames.size()) return {};
+    return layerNames[static_cast<size_t>(bit)];
+}
+
 } // namespace Supersonic

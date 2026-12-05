@@ -1,8 +1,13 @@
 #pragma once
 
+#include <entt/entity/entity.hpp>
 #include <glm/glm.hpp>
 
+#include <cstdint>
+#include <string>
+#include <string_view>
 #include <type_traits>
+#include <vector>
 
 namespace Supersonic {
 
@@ -173,6 +178,45 @@ struct PhysicsSettings {
     // per-step sanitised copy is the 52 bytes of this block and never the whole of PhysicsSettings (which grows with S1's layer names, a vector of
     // strings). Defaults are the constants the solver always had.
     SolverSettings solver;
+
+    // NAMED COLLISION LAYERS (S1). A collider's `layer` and `collidesWith` are bit sets of 32 layers that have always been bare numbers; this is what a scene calls
+    // them. Index = bit, so `layerNames[2]` is the name of layer 2 (mask 4); at most 32 are used (a longer vector is read as its first 32), an empty string is a layer
+    // with no name, and the vector may be shorter than 32 (it ends at the last named layer when it is written). LABELS ONLY: nothing the solver does reads them, and the
+    // state hash leaves them out, as it leaves out an atlas grid's display. They are written to the scene's Physics block only when any is non-empty, so every scene
+    // that names nothing is written byte for byte as it was. A game that assigns a whole fresh PhysicsSettings every tick (Magic Portals does) discards what a scene
+    // authored here, which is why the exceptions below live in a context entry of their own.
+    std::vector<std::string> layerNames;
+
+    // The mask of the first layer called `name`: 1 << bit, or 0 for an empty name and for a name no layer has (a mask of 0 matches nothing, so a typo is a ray that hits
+    // nothing and not one that hits everything; the script ABI warns once per unknown name). The comparison is exact: case and spaces count.
+    uint32_t LayerMask(std::string_view name) const;
+
+    // The name of layer `bit` (0..31), or an empty view for a layer with no name and for a bit outside 0..31. Valid until layerNames changes.
+    std::string_view LayerName(int bit) const;
+};
+
+// PER-PAIR COLLISION EXCEPTIONS (S1): pairs of entities that must pass through each other, a run-time statement by a game ("the thrown crate ignores the thrower for half a
+// second") and not scene data. In the registry's CONTEXT, which SURVIVES registry.clear(), so three guards keep a stale pair from reaching the solver or the hash:
+//   (i)   applyPhysicsSettings assigns an empty one on every file load, snapshot restore (Play and Stop, undo and redo) and New Scene, so they are never inherited;
+//   (ii)  PhysicsSystem::Update first drops every pair that holds a handle that is no longer valid (an entity destroyed, and a recycled handle is not the old entity), then
+//         joins the rest to the jointed pairs it already skips, so an ignored pair never reaches the narrowphase, the contact list or the approaching list, a trigger pair
+//         included;
+//   (iii) StateHash folds only the pairs whose two handles are BOTH valid in the registry it is handed (it takes a const registry and cannot prune), as an added sum over
+//         the pair's stable ids, so a game that rebuilds its world without going through applyPhysicsSettings (Magic Portals' LevelBuilder places entities directly)
+//         cannot make a stale pair count.
+// A sorted vector of the keys of PhysicsSystem::IgnoreCollision, which is the way to change it; one exception covers every collider pair of the two entities. Never in a
+// scene or a replay file, so a game re-establishes them from its own state after a load. The time-travel debugger restores transforms and velocities only: a rewind does not
+// restore exceptions.
+struct CollisionExceptions {
+    // The key of a pair, the same whichever way round it is given: the two FULL handles (index and version) as 32 bits each, the smaller above the larger in the sense of
+    // the existing jointed-pair key. A destroyed entity's handle cannot be mistaken for the entity that recycled its slot, because the version is in the key.
+    static uint64_t KeyFor(entt::entity a, entt::entity b) {
+        const auto low = static_cast<uint32_t>(a < b ? a : b);
+        const auto high = static_cast<uint32_t>(a < b ? b : a);
+        return (static_cast<uint64_t>(high) << 32) | low;
+    }
+
+    std::vector<uint64_t> pairs;
 };
 
 } // namespace Supersonic

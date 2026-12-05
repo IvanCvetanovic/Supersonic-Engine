@@ -12,6 +12,9 @@
 
 #include "TestHarness.hpp"
 #include "core/PhysicsSettings.hpp"
+#include "core/PhysicsSystem.hpp"
+#include "core/SceneSerializer.hpp"
+#include "core/StateHash.hpp"
 #include "core/SceneManager.hpp"
 #include "core/Components.hpp"
 
@@ -177,6 +180,70 @@ static void testNewSceneEmptiesAndResets() {
               "a new scene starts from the default world settings, not the last scene's");
 }
 
+static void testNamesAndExceptionsAreResetByANewSceneALoadAndASnapshotRestore() {
+    // S1. The layers' names are scene data and the per-pair exceptions are run-time state in the registry's CONTEXT, which survives registry.clear(): a scene that was left
+    // must not leak either into the one that is opening, whichever way that opens - New Scene, a file, a snapshot restore (Play and Stop, undo and redo) - and a hash taken
+    // right after the load, before any Update has pruned anything, must not count the old pairs.
+    const auto populate = [](entt::registry& registry) {
+        PhysicsSettings previous;
+        previous.layerNames = {"Old", "Layers"};
+        registry.ctx().insert_or_assign<PhysicsSettings>(std::move(previous));
+        const auto a = makeTagged(registry, "A");
+        const auto b = makeTagged(registry, "B");
+        CHECK(PhysicsSystem::IgnoreCollision(registry, a, b));
+        const auto* held = registry.ctx().find<CollisionExceptions>();
+        CHECK_MSG(held != nullptr && held->pairs.size() == 1, "the premise: one exception");
+    };
+    const auto clean = [](entt::registry& registry, const char* how) {
+        const auto* settings = registry.ctx().find<PhysicsSettings>();
+        CHECK_MSG(settings != nullptr && settings->layerNames.empty(), std::string(how) + ": the last scene's layer names are gone");
+        const auto* exceptions = registry.ctx().find<CollisionExceptions>();
+        CHECK_MSG(exceptions != nullptr && exceptions->pairs.empty(), std::string(how) + ": and so are its exceptions");
+    };
+
+    {   // New Scene
+        entt::registry registry;
+        populate(registry);
+        SceneManager scenes;
+        scenes.RequestNew();
+        SerializationResult result{};
+        CHECK(scenes.ApplyPending(registry, result));
+        clean(registry, "New Scene");
+    }
+    {   // A file load
+        const std::string path = "test_s1_names_tmp.scene";
+        {
+            entt::registry empty;
+            empty.ctx().insert_or_assign<PhysicsSettings>(PhysicsSettings{});
+            CHECK(SceneSerializer::Serialize(empty, path).ok);
+        }
+        entt::registry registry;
+        populate(registry);
+        const uint64_t hashBefore = StateHash::Compute(registry);
+        SceneManager scenes;
+        scenes.RequestLoad(path);
+        SerializationResult result{};
+        CHECK(scenes.ApplyPending(registry, result));
+        std::remove(path.c_str());
+        CHECK(result.ok);
+        clean(registry, "a file load");
+        entt::registry fresh;
+        fresh.ctx().insert_or_assign<PhysicsSettings>(PhysicsSettings{});
+        CHECK_MSG(StateHash::Compute(registry) == StateHash::Compute(fresh) && StateHash::Compute(registry) != hashBefore,
+                  "and a hash taken right after the load, before any Update, is the empty scene's: it does not count the old pairs");
+    }
+    {   // A snapshot restore: the snapshot is a scene as text and a restore is a load of it.
+        entt::registry source;
+        source.ctx().insert_or_assign<PhysicsSettings>(PhysicsSettings{});
+        makeTagged(source, "Snapshot");
+        const std::string snapshot = SceneSerializer::SerializeSnapshot(source);
+        entt::registry registry;
+        populate(registry);
+        CHECK(SceneSerializer::DeserializeFromString(registry, snapshot).ok);
+        clean(registry, "a snapshot restore");
+    }
+}
+
 static void testApplyPendingIsANoOpWhenNothingIsQueued() {
     entt::registry registry;
     makeTagged(registry, "Untouched");
@@ -309,6 +376,7 @@ static void runTests() {
     testSaveAsMovesTheCurrentPath();
     testAFailedSaveLeavesTheSceneDirty();
     testNewSceneEmptiesAndResets();
+    testNamesAndExceptionsAreResetByANewSceneALoadAndASnapshotRestore();
     testApplyPendingIsANoOpWhenNothingIsQueued();
     testAdoptLoadedNamesTheSceneStartupOpened();
     testThePublishedManagerSurvivesTheLoadItPerforms();

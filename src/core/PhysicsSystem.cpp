@@ -464,6 +464,27 @@ void PhysicsSystem::SweepAndPrune(std::vector<Proxy>& proxies,
     }
 }
 
+bool PhysicsSystem::IgnoreCollision(entt::registry& registry, entt::entity a, entt::entity b, bool ignore) {
+    if (a == b || !registry.valid(a) || !registry.valid(b)) return false;
+
+    const uint64_t key = CollisionExceptions::KeyFor(a, b);
+    auto& pairs = (registry.ctx().find<CollisionExceptions>() ? registry.ctx().get<CollisionExceptions>() : registry.ctx().emplace<CollisionExceptions>()).pairs;
+    const auto at = std::lower_bound(pairs.begin(), pairs.end(), key);
+    const bool present = at != pairs.end() && *at == key;
+    if (ignore && !present) pairs.insert(at, key);
+    if (!ignore && present) pairs.erase(at);
+    return true;
+}
+
+bool PhysicsSystem::IsCollisionIgnored(const entt::registry& registry, entt::entity a, entt::entity b) {
+    if (a == b || !registry.valid(a) || !registry.valid(b)) return false;
+    const auto* exceptions = registry.ctx().find<const CollisionExceptions>();
+    if (exceptions == nullptr) return false;
+    // A linear find and not a binary search: the vector is a game's few pairs, and one a game wrote to directly without sorting it must not make the answer wrong.
+    const uint64_t key = CollisionExceptions::KeyFor(a, b);
+    return std::find(exceptions->pairs.begin(), exceptions->pairs.end(), key) != exceptions->pairs.end();
+}
+
 float PhysicsSystem::CombineRestitution(float a, float b) { return combineRestitution(a, b); }
 float PhysicsSystem::CombineFriction(float a, float b) { return combineFriction(a, b); }
 
@@ -1184,6 +1205,24 @@ void PhysicsSystem::Update(entt::registry& registry, float deltaTime,
         if (!joint.enabled || joint.broken || joint.collideConnected) continue;
         if (joint.connectedBody == entt::null || !registry.valid(joint.connectedBody)) continue;
         jointedApart.push_back(pairKey(entity, joint.connectedBody));
+    }
+
+    // The pairs a game told to pass through each other (PhysicsSystem::IgnoreCollision) join them, and are skipped the same way, before anything is worked out for them.
+    // The context survives registry.clear(), so first drop every pair that holds a handle that is no longer valid: a destroyed entity's exception must not outlive it, and
+    // the entity that recycles its slot has another version and is not in it. What is left keeps its sorted, unique order (a game that wrote the vector by hand is
+    // sorted here rather than trusted: this is what makes the binary search below sound).
+    if (auto* exceptions = registry.ctx().find<CollisionExceptions>(); exceptions != nullptr && !exceptions->pairs.empty()) {
+        auto& pairs = exceptions->pairs;
+        pairs.erase(std::remove_if(pairs.begin(), pairs.end(), [&registry](uint64_t key) {
+                        return !registry.valid(static_cast<entt::entity>(static_cast<uint32_t>(key >> 32))) ||
+                               !registry.valid(static_cast<entt::entity>(static_cast<uint32_t>(key & 0xFFFFFFFFull)));
+                    }),
+                    pairs.end());
+        if (!std::is_sorted(pairs.begin(), pairs.end()) || std::adjacent_find(pairs.begin(), pairs.end()) != pairs.end()) {
+            std::sort(pairs.begin(), pairs.end());
+            pairs.erase(std::unique(pairs.begin(), pairs.end()), pairs.end());
+        }
+        jointedApart.insert(jointedApart.end(), pairs.begin(), pairs.end());
     }
     std::sort(jointedApart.begin(), jointedApart.end());
 
