@@ -195,6 +195,75 @@ Gameplay systems (physics, scripts, particles, audio, the time-travel recorder)
 run **only** while playing. The editor used to simulate permanently, which is
 why the demo's physics cube had already fallen before you could look at it.
 
+### 3d. Subtrees, tree prefabs and activation
+
+An entity SUBTREE is a first-class thing: something to save, to copy, to destroy and to switch off.
+
+**One codec for the links between entities** (`core/EntityListCodec.*`). The component set has exactly two entity-valued
+fields, `HierarchyComponent::parent` and `JointComponent::connectedBody`, and a handle means nothing in a file, so both are
+written as the INDEX of the other entity in the array they are written with. `WriteArray`, `Validate`, `ValidateTree`, `ReadArray`
+and `CloneSubtree` are the one place a scene, a tree prefab and the editor's duplicate do that; a link whose other end is outside
+the list writes nothing (a child of an unsaved parent is a root in the copy; a joint to an unsaved body hangs from its world
+anchor). The scene's own member, the stable `Id`, plugs in through a callback on the writer and the reader and a per-element
+check on the validator, so a scene is written, refused and read byte for byte as before (`test_serialize` holds a literal
+captured from the unmodified writer). A tree prefab is validated BEFORE anything is created (index ranges, element 0 has no
+`Parent`, every other element reaches it, no cycle, at most 16384 elements): a malformed file leaves the registry untouched.
+
+**Subtree primitives** (`TransformSystem`): `CollectSubtree(s)` lists each root and then its descendants, parents before
+children, the children of a parent in the order `view<HierarchyComponent>` yields them. That order is registry state and
+nothing an unordered container decides, which is the property that matters: `StateHash` seeds an entity that has no stable id by
+its INDEX and EnTT hands a freed index to the next entity made, so the order things are taken apart in decides what the next
+spawn is called, and two runs agree on the indices only if both agree on that order. `DestroySubtree(s)` destroys in the reverse
+of the collected order (children first, the root last, so the root's index is the first one handed out again), each entity once,
+however the roots are listed; a root already taken by an ancestor is skipped. Both take ONE pass over the hierarchy for all the
+roots of a call (a stable sort of (parent, child) pairs and a binary search) and return the roots at once when nothing has a
+parent, which is what keeps a tick that destroys fifty bullets at what it cost. `OnParentDestroyed` and `OnParentsDestroyed`
+remain the primitives behind "Delete (keep children)".
+
+**Activation** (`core/Activation.*`). `InactiveComponent` is an empty authored tag: this entity is switched off, and so is
+everything under it. `Activation::IsActive` (activeInHierarchy) is a pure function of the tag and the parent links - the entity
+or any ancestor carrying it makes the answer false, with the 4096-step guard `IsDescendantOf` has - and there is no cached copy and
+no resolve pass, so it is right after `SetParent`, a codec read, a scene load, the editor's direct writes to `HierarchyComponent`
+and the promotion of a deleted parent's children. The consequence, meant: reparenting an entity under an inactive parent makes it
+inactive, and promoting a child out of a deleted inactive parent makes it active. `Any()` is two pointer reads, tested ONCE by a
+system before its loop, so a scene that never switches anything off pays one branch per system. Nothing writes the tag while a
+system's loop runs (the editor, a layer outside the other systems' loops, and the script ABI's queued `setActive`, applied at the
+frame boundary), which is what makes "once per loop" sound. The tag is written as `"Active": false` only when set, hashed (a
+domain word and one byte) only when set, and undone and snapshotted like any component. THE RULE FOR A NEW SYSTEM: anything that
+simulates or draws entities tests `Activation::IsActive`; CONTRIBUTING.md says so beside the Serialization rule.
+
+What each system does with an inactive entity - it is the audit of card S5, every `view` and `each` of `src/` outside the editor:
+
+| | Systems | Why |
+|---|---|---|
+| **Skip** | the physics integrate loop, the solver's collider gather and the query gather (a ray, an overlap, a grounding check), the wake-by-joint pass, joint building; the draw gather, the shadow casters, the scene bounds, `SyncResources`, the particle draw, the viewport pick; `ParticleSystem`, the skeletal animation sync, clock and poses, `GatherPalettes`, `SpriteAnimationSystem` (clock and write), `ScriptEngine::Update`, `SelectLights`, `GatherLights2D`, `NavSystem::StampColliders`, `TilemapSystem::Sync`, the debug draw | absent: a deleted entity does none of it. A body's contacts end and `ContactTracker` reports Exit on the next tick. A flipbook's clock is hashed state and stops, resuming where it was; a script's clock keeps running as for `isEnabled == false` |
+| **Either end** | a joint | ignored when its own entity OR its `connectedBody` is inactive, as the existing "destroyed partner" branch ignores one: a body hung from an inactive partner falls |
+| **React** | audio | an inactive source is treated as not playing (`AudioSystem::ShouldSound`), so the branch that already stops a voice and forgets it runs; a plain skip would leave it sounding |
+| **Seed** | the UI, `VulkanRenderer::syncProbes` | `layoutStacksImpl` puts every inactive entity and all its descendants into the hidden set both passes already test, before its early return (and a switched-off child of a stack takes no row); an inactive probe takes the branch of a probe over the cap and sets its slot to -1, because a plain `continue` would leave the slot it held |
+| **Choose** | `FindPrimaryCamera`, `FindAmbientLight`, the audio listener | only active entities are candidates; a scene whose only camera or only sun is off is a scene without one |
+| **Slots** | `MaterialSystem::GatherUvTransforms`, `AnimationSystem::GatherPalettes` | a material nothing draws (an inactive entity, or a renderable with `isVisible == false`, which every pass already skips) spends no UV slot and has its slot reset to 0, so a hidden pooled quad no longer holds one of the 4095; an inactive skin spends none of the palette |
+| **Not touched** | the transform pass, `StateHash`'s walk, the scene writer, the asset repointer, material sync, the audio unload walk, the time-travel debugger, the warm-up and asset-watch registrations, the by-name and by-group lookups, `InterpolationSystem` | they must see inactive entities (an inactive entity keeps a world matrix, so the gizmo and reactivation work; a script finds a pooled entity in order to switch it on) |
+
+**Interpolation keeps running for an inactive entity, and the reason is determinism.** `TransformComponent` holds the DRAWN value
+between ticks (`Apply` writes the lerp every frame) and the simulated one only while a tick runs (`BeginTick` puts it back, before
+the tick and before the state hash read it). If an inactive entity were skipped by `BeginTick` it would carry the drawn value, which
+depends on the frame rate, into the hash, and every way an entity can become inactive (per-frame code, a reparent under an inactive
+parent, a scene load) would have to remember to repair that. Left running, it repairs itself on every tick. The cost is a rule that
+already held for an active entity: a write to an interpolated entity's `TransformComponent` OUTSIDE a tick is draw-only and the next
+`BeginTick` puts it back, a write INSIDE a tick is simulation state. To place a pooled entity from per-frame code, write the
+transform and then call `SetActive(true)` in the same step: it clears `captured` on the subtree, the next `BeginTick` does not
+restore, and `EndTick` snaps the previous value to the current one, so the entity appears where it was put. From a script,
+`setPosition` and then `setActive` (queued, applied in that order). Pooling needs no engine type beyond that: activation plus a
+free list of the game's own, which is what both games do. A `PrefabPool` was measured (`tools/bench/spawn_bench.cpp`) and not
+built: re-applying a prefab's document to a reused instance is 1.21x faster than instantiating and destroying one, and the plan's
+gate for building a pool is 2x.
+
+**What the picture checks.** Most of the render sites above need a renderer to reach (the draw gather, the shadow casters, the
+bounds, the probe slots, the primary camera), so `tools/verify-activation.sh` renders `tests/smoke/activation_inactive.scene` (a
+lit scene whose subtree root carries `"Active": false`) and `activation_deleted.scene` (the same scene with the subtree not there)
+as a packaged game and requires byte-equal PNGs, the same scene twice to agree, and the control with the subtree switched ON to
+differ; `tools/check.sh frames` runs it.
+
 ### 4. Ownership
 
 ```
@@ -2147,8 +2216,10 @@ Four things that are load-bearing and fail quietly:
   occupies that slot next time the scene loads. `SceneSerializer` writes it the
   way it already writes parent links; `ComponentCodec` carries everything else.
   The consequence is deliberate: a **prefab** with a joint keeps its shape and
-  loses its other end, because the entity it pointed at is not part of the
-  prefab.
+  loses its other end when the entity it pointed at is not part of the prefab; a
+  tree prefab (section 3d) keeps it when the partner is inside the saved subtree,
+  rebuilt inside each instance. The editor's duplicate does the same and, for a
+  partner OUTSIDE the subtree, keeps the joint hung from that partner.
 - **A hinge needs an axis at each end.** One axis, taken through both bodies,
   compares the door to itself and measures nothing — so it would let it flop in
   any direction while looking exactly like a working hinge.
@@ -3699,7 +3770,16 @@ read it and run the whole parser to produce a document identical to the last
 one. Saving a prefab drops it from the cache, a prefab that failed to parse is
 never cached — remembering a failure would make it stay broken until the editor
 restarts — and prefab files are watched from startup so an external edit
-invalidates them.
+invalidates them. A prefab is one of two layouts, told apart by an `Entities`
+array: the FLAT layout (one entity's components at the top level, `"Version": 2`),
+and a TREE (`{ "Version": 3, "Entities": [...] }`, section 3d). Both are cached as
+the parsed document; a tree is validated, whole, on every instantiate, before
+anything is created. Saving writes the root of a prefab at its world placement
+when it hangs from a parent that has a transform, because the file carries no
+parent: the resolved world matrix is decomposed back into a position, a rotation
+and a scale and written in place of the local transform (a root with no parent is
+written as stored, byte for byte, because the decomposition re-derives the Euler
+angles and is not an identity on every triple).
 
 ### 9. Game runtime and packaging
 

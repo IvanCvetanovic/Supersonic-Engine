@@ -455,6 +455,9 @@ static entt::entity makeFullyLoadedEntity(entt::registry& registry) {
     emitter.emitRate = 33.0f;
     emitter.particleSize = 0.5f;
 
+    // Switched off (card S5): an authored tag that the scene, a prefab and an undo step must all carry ("Active": false).
+    registry.emplace<InactiveComponent>(entity);
+
     return entity;
 }
 
@@ -759,6 +762,8 @@ static void testPrefabRoundTripsEveryField() {
         const auto* transform = registry.try_get<TransformComponent>(clone);
         CHECK(transform != nullptr);
         if (transform) CHECK_NEAR(transform->scale.x, 2.0f);
+
+        CHECK_MSG(registry.all_of<InactiveComponent>(clone), "an instance of a prefab saved from a switched-off entity starts switched off");
 
         const auto* material = registry.try_get<MaterialComponent>(clone);
         CHECK(material != nullptr);
