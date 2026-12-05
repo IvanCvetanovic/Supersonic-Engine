@@ -2,6 +2,8 @@
 
 #include <glm/glm.hpp>
 
+#include <type_traits>
+
 namespace Supersonic {
 
 // The numbers the contact solver is tuned by, which used to be file-static constants in PhysicsSystem.cpp. A nested block of PhysicsSettings
@@ -107,6 +109,13 @@ struct SolverSettings {
     // expression the app's loop computed before the rate was a setting: max(1, lround(tick / (1/60))) steps of tick / count, to the bit.
     Substep Substeps(float gameTick) const;
 };
+
+// The claims the design rests on, held by the compiler: the block is thirteen four-byte numbers and nothing else (no padding, no pointer, no vector), so that a copy of it
+// at the top of every step is 52 bytes of plain memory and never an allocation, and so that a field added to it is noticed by SolverSettingsFields.hpp, which holds the table
+// of its rows to the same size: a fourteenth field fails the build there until it has a row (the scene key, the hash fold in StateHash.cpp and the Sanitised rule are the
+// other three places it must be added, which test_determinism and test_physics hold by name).
+static_assert(std::is_trivially_copyable_v<SolverSettings>, "SolverSettings is a plain block that Sanitised() copies by value every step: no member may allocate");
+static_assert(sizeof(SolverSettings) == 13 * sizeof(float), "SolverSettings is thirteen four-byte fields (52 bytes): a field was added or removed, and the table in SolverSettingsFields.hpp, the scene keys, the hash fold and Sanitised must follow");
 
 // World-level physics, stored in the registry's context rather than on an
 // entity.

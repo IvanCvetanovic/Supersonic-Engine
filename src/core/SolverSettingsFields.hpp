@@ -58,6 +58,11 @@ inline constexpr std::array<SolverField, 13> kSolverFields = {{
      nullptr, &SolverSettings::stepHz, 1.0f, 15.0f, 480.0f, "%.1f", true},
 }};
 
+// One row per field and no more: every field of SolverSettings is a four-byte count or float with no padding (PhysicsSettings.hpp holds that), so the table covers the block
+// exactly when its rows are as many as the block has four-byte fields. A field added to SolverSettings without a row fails the build here, and a row without a field cannot
+// be written (a member pointer names one).
+static_assert(kSolverFields.size() * sizeof(float) == sizeof(SolverSettings), "kSolverFields has one row per field of SolverSettings: a field was added or removed without its row");
+
 // The value of a row as a float, whichever kind it is (a count is exact in a float up to 2^24).
 float SolverFieldValue(const SolverField& field, const SolverSettings& settings);
 
