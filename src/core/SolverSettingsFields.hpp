@@ -66,7 +66,9 @@ static_assert(kSolverFields.size() * sizeof(float) == sizeof(SolverSettings), "k
 // The value of a row as a float, whichever kind it is (a count is exact in a float up to 2^24).
 float SolverFieldValue(const SolverField& field, const SolverSettings& settings);
 
-// Whether one row of `settings` is what the row's default is, as stored: the Inspector marks the rows that are not.
+// Whether one row of `settings` is what the row's default is, AS STORED: the Inspector marks the rows that are not. Stored, and not as the solver uses it (Sanitised()): the
+// Inspector edits the stored block in place, so a NaN that game code assigned shows as a changed row with a lit Reset, and the Reset puts the default there; marking from the
+// sanitised copy would show a clean group over a block that still holds a NaN. (What is saved and hashed is the sanitised block, which is the default's for such a value.)
 bool SolverFieldIsDefault(const SolverField& field, const SolverSettings& settings);
 
 // Puts one row back to its default and touches nothing else.

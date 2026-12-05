@@ -34,8 +34,10 @@ namespace Supersonic {
 namespace {
 
 // The solver's tuning numbers (PhysicsSettings::solver) as keys of the scene's Physics object, written ONLY for a value of the sanitised block that is
-// not its default (so for a block that is all defaults, nothing, and the stream is not touched): a scene that never touched them is written byte for byte as
-// it always was, and one that set one carries that one. At max_digits10, for these keys alone and put back after: a saved file has to reproduce the simulation its author tuned, and a
+// not its default (so for a block that is all defaults, nothing is written): a scene that never touched them is written byte for byte as
+// it always was, and one that set one carries that one. At max_digits10, for these keys alone: the stream's precision is raised on entry and put back on the way
+// out, EVEN when nothing is written (it is touched and restored, so what the stream writes after this function is what it wrote before, which is what keeps
+// every scene's text, the Gravity keys' six digits included, as it was). A saved file has to reproduce the simulation its author tuned, and a
 // value like 0.0123456789 does not survive the six digits the stream writes by default (the Gravity keys keep their six: changing them would change
 // the text of every scene). The values are the SANITISED ones, which is what the solver used and what the state hash folds.
 void writeSolverSettings(std::ostream& file, const SolverSettings& solver) {

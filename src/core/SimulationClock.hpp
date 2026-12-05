@@ -107,9 +107,14 @@ struct SimulationClock {
 // These were one constant because there was one loop, and that made a 20 Hz
 // simulation impossible to ask for.
 //
-// Here and not in SupersonicApp.cpp, where they began as file-local constants: the
-// recording session falls back to the second when a world has no clock, and the app
-// that owns the loop reads both.
+// Here and not in SupersonicApp.cpp, where they began as file-local constants.
+//
+// NOTHING IN THE ENGINE READS kFixedPhysicsStep ANY MORE (S32): the solver's step is the
+// scene's PhysicsSettings::solver.stepHz, 60 Hz unless a scene says otherwise, shared out
+// by SolverSettings::Substeps in SimulationDriver::Simulate, and the recording session's
+// fallback tick is kDefaultGameTick below. It stays declared, and equal to 1 / 60, as the
+// documented default of that setting and for a game that names it; a game that tunes the
+// solver reads SolverSettings::stepHz, not this.
 inline constexpr float kFixedPhysicsStep = 1.0f / 60.0f;
 
 // The default game tick, and deliberately the same as the physics step so a
