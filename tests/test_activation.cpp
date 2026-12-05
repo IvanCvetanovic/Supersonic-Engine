@@ -271,6 +271,9 @@ static void testStateHashIsUnchangedUntilSomethingIsInactive() {
     const uint64_t before = StateHash::Compute(first);
     Activation::SetActive(first, firstB, false);
     CHECK_MSG(StateHash::Compute(first) != before, "one entity switched off moves the hash");
+    // The exact contribution, pinned: one domain word and one byte, folded only while the tag is there (recorded from this build, the
+    // first that has a flag; the world is the one pinned just above). A hash that folded either alone, or a different word, reads another number.
+    CHECK_EQ(StateHash::Compute(first), uint64_t{10547441812884072814ull});
     CHECK(StateHash::Compute(first) != StateHash::Compute(second));
 
     // Two runs that switched the same entity off agree.
