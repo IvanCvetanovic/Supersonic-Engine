@@ -1,0 +1,13 @@
+diff --git a/src/core/PhysicsSystem.cpp b/src/core/PhysicsSystem.cpp
+index 9827d95..f3e535e 100644
+--- a/src/core/PhysicsSystem.cpp
++++ b/src/core/PhysicsSystem.cpp
+@@ -577,7 +577,7 @@ void PhysicsSystem::Update(entt::registry& registry, float deltaTime,
+             // gizmo drags a settled crate into the air and it hangs.
+             const glm::vec3 drift = glm::abs(transform.position - rigidBody.sleepPosition);
+             const bool moved = drift.x > solver.sleepWakeDistance || drift.y > solver.sleepWakeDistance ||
+-                               drift.z > solver.sleepWakeDistance;
++                               drift.z > 1e-4f;
+ 
+             if (!pushed && !moved) continue;
+ 

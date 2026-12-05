@@ -1,0 +1,13 @@
+diff --git a/src/core/PhysicsSettings.cpp b/src/core/PhysicsSettings.cpp
+index 2acc888..861d03e 100644
+--- a/src/core/PhysicsSettings.cpp
++++ b/src/core/PhysicsSettings.cpp
+@@ -13,7 +13,7 @@ float finiteOr(float value, float fallback) { return std::isfinite(value) ? valu
+ // A float that is not below zero: a negative is +0 and so is a -0 (the state hash reads bits, and -0 is not +0 there).
+ float nonNegative(float value, float fallback) {
+     const float finite = finiteOr(value, fallback);
+-    return finite > 0.0f ? finite : 0.0f;
++    return finite;
+ }
+ 
+ // 0 to 1, with the same +0 for a -0.

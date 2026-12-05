@@ -1,0 +1,13 @@
+diff --git a/src/core/SolverSettingsFields.hpp b/src/core/SolverSettingsFields.hpp
+index 7ab35a2..5fe7d91 100644
+--- a/src/core/SolverSettingsFields.hpp
++++ b/src/core/SolverSettingsFields.hpp
+@@ -55,7 +55,7 @@ inline constexpr std::array<SolverField, 13> kSolverFields = {{
+     {"DefaultRestitution", "Default Restitution", "unitless", "The bounce of a collider with no rigid body and no material. The pair's bounce is the larger of the two sides.",
+      nullptr, &SolverSettings::defaultRestitution, 0.01f, 0.0f, 1.0f, "%.2f", false},
+     {"StepHz", "Step Rate", "hertz", "The rate of the solver inside a game tick. The tick is shared out in whole steps, so a rate that does not divide it is rounded.",
+-     nullptr, &SolverSettings::stepHz, 1.0f, 15.0f, 480.0f, "%.1f", true},
++     nullptr, &SolverSettings::stepHz, 1.0f, 1.0f, 480.0f, "%.1f", true},
+ }};
+ 
+ // The value of a row as a float, whichever kind it is (a count is exact in a float up to 2^24).

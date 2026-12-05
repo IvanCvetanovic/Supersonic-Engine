@@ -1,0 +1,13 @@
+diff --git a/src/core/StateHash.cpp b/src/core/StateHash.cpp
+index c44d733..664b17d 100644
+--- a/src/core/StateHash.cpp
++++ b/src/core/StateHash.cpp
+@@ -440,7 +440,7 @@ uint64_t Compute(const entt::registry& registry) {
+         // defaults, which is what every recording, kCanonical and every game's baseline were made against. One marker byte, so that the block can be
+         // told from the switch byte before it, then each field's bytes in declaration order (a count as its four bytes, a float by its bits).
+         const SolverSettings solver = physics->solver.Sanitised();
+-        if (!solver.IsDefault()) {
++        if (true) {
+             constexpr unsigned char kSolverMarker = 0x53;   // 'S'
+             hash = mix(hash, &kSolverMarker, 1);
+             const int32_t velocityIterations = solver.velocityIterations;

@@ -1,0 +1,13 @@
+diff --git a/src/core/PhysicsSystem.cpp b/src/core/PhysicsSystem.cpp
+index 9827d95..5eb13a5 100644
+--- a/src/core/PhysicsSystem.cpp
++++ b/src/core/PhysicsSystem.cpp
+@@ -2121,7 +2121,7 @@ void PhysicsSystem::Update(entt::registry& registry, float deltaTime,
+     };
+ 
+     if (!joints.empty()) {
+-        for (int pass = 0; pass < solver.jointIterations; ++pass) {
++        for (int pass = 0; pass < 4; ++pass) {
+             for (JointRuntime& joint : joints) {
+                 // Where the bodies ACTUALLY are now. The pass above may have
+                 // moved either of them, and on the first pass this is what the

@@ -1,0 +1,12 @@
+diff --git a/src/core/StateHash.cpp b/src/core/StateHash.cpp
+index c44d733..a06fc72 100644
+--- a/src/core/StateHash.cpp
++++ b/src/core/StateHash.cpp
+@@ -442,7 +442,6 @@ uint64_t Compute(const entt::registry& registry) {
+         const SolverSettings solver = physics->solver.Sanitised();
+         if (!solver.IsDefault()) {
+             constexpr unsigned char kSolverMarker = 0x53;   // 'S'
+-            hash = mix(hash, &kSolverMarker, 1);
+             const int32_t velocityIterations = solver.velocityIterations;
+             const int32_t jointIterations = solver.jointIterations;
+             hash = mix(hash, &velocityIterations, sizeof(velocityIterations));

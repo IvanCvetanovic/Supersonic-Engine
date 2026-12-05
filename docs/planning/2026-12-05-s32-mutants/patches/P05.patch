@@ -1,0 +1,13 @@
+diff --git a/src/core/PhysicsSystem.cpp b/src/core/PhysicsSystem.cpp
+index 9827d95..9b71315 100644
+--- a/src/core/PhysicsSystem.cpp
++++ b/src/core/PhysicsSystem.cpp
+@@ -1660,7 +1660,7 @@ void PhysicsSystem::Update(entt::registry& registry, float deltaTime,
+         const float correctable =
+             (speculative || alongSum <= 0.0f) ? 0.0f : std::max(penetration - solver.slop, 0.0f);
+         if (correctable > 0.0f) {
+-            const glm::vec3 push = normal * (correctable * solver.correction / alongSum);
++            const glm::vec3 push = normal * (correctable * 0.8f / alongSum);
+             transformA->position -= a.worldToLocal * (push * a.inverseMass * a.linearFactor);
+             transformB->position += b.worldToLocal * (push * b.inverseMass * b.linearFactor);
+ 

@@ -1,0 +1,13 @@
+diff --git a/src/core/SolverSettingsFields.hpp b/src/core/SolverSettingsFields.hpp
+index 7ab35a2..87f250b 100644
+--- a/src/core/SolverSettingsFields.hpp
++++ b/src/core/SolverSettingsFields.hpp
+@@ -41,7 +41,7 @@ inline constexpr std::array<SolverField, 13> kSolverFields = {{
+     {"RestVelocity", "Rest Velocity", "metres per second", "Slower than this (or than twice what gravity adds in a step) a bounce is killed.",
+      nullptr, &SolverSettings::restVelocity, 0.005f, 0.0f, 100.0f, "%.3f", false},
+     {"BounceBurial", "Bounce Burial", "metres", "How far a bouncing body may go into what it meets in the step that carries it there; a bounce is at the touch, not before.",
+-     nullptr, &SolverSettings::bounceBurial, 0.005f, 0.0f, 100.0f, "%.3f", true},
++     nullptr, &SolverSettings::bounceBurial, 0.005f, 0.0f, 100.0f, "%.3f", false},
+     {"SleepLinearVelocity", "Sleep Speed", "metres per second", "A body moving slower than this and turning slower than the angular threshold is still.",
+      nullptr, &SolverSettings::sleepLinearVelocity, 0.001f, 0.0f, 10.0f, "%.3f", false},
+     {"SleepAngularVelocity", "Sleep Spin", "radians per second", "A body turning slower than this and moving slower than the linear threshold is still.",

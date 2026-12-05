@@ -1,0 +1,13 @@
+diff --git a/src/core/PhysicsSettings.cpp b/src/core/PhysicsSettings.cpp
+index 2acc888..54a5482 100644
+--- a/src/core/PhysicsSettings.cpp
++++ b/src/core/PhysicsSettings.cpp
+@@ -55,7 +55,7 @@ SolverSettings::Substep SolverSettings::Substeps(float gameTick) const {
+     const float tick = (std::isfinite(gameTick) && gameTick > 0.0f) ? gameTick : kFallbackTick;
+     const float ratio = std::clamp(tick / (1.0f / rate(stepHz)), 1.0f, 1024.0f);
+     const int count = static_cast<int>(std::lround(ratio));
+-    return {count, tick / static_cast<float>(count)};
++    return {count, 1.0f / rate(stepHz)};
+ }
+ 
+ } // namespace Supersonic

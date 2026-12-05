@@ -1,0 +1,13 @@
+diff --git a/src/core/SolverSettingsFields.hpp b/src/core/SolverSettingsFields.hpp
+index 7ab35a2..77c12c7 100644
+--- a/src/core/SolverSettingsFields.hpp
++++ b/src/core/SolverSettingsFields.hpp
+@@ -35,7 +35,7 @@ inline constexpr std::array<SolverField, 13> kSolverFields = {{
+     {"JointIterations", "Joint Iterations", "passes", "How many times the joint position pass sweeps every joint. A chain needs more than a single hinge.",
+      &SolverSettings::jointIterations, nullptr, 0.1f, 1.0f, 64.0f, "%d", false},
+     {"Slop", "Slop", "metres", "How far two bodies may overlap before anything is pushed apart. A resting body sits about this deep.",
+-     nullptr, &SolverSettings::slop, 0.0005f, 0.0f, 10.0f, "%.4f", false},
++     nullptr, &SolverSettings::correction, 0.0005f, 0.0f, 10.0f, "%.4f", false},
+     {"Correction", "Correction", "fraction", "The share of the overlap beyond the slop that one step removes.",
+      nullptr, &SolverSettings::correction, 0.005f, 0.0f, 1.0f, "%.3f", false},
+     {"RestVelocity", "Rest Velocity", "metres per second", "Slower than this (or than twice what gravity adds in a step) a bounce is killed.",

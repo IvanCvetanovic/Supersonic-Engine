@@ -1,0 +1,13 @@
+diff --git a/src/core/SolverSettingsFields.cpp b/src/core/SolverSettingsFields.cpp
+index 817b075..06481aa 100644
+--- a/src/core/SolverSettingsFields.cpp
++++ b/src/core/SolverSettingsFields.cpp
+@@ -6,7 +6,7 @@
+ namespace Supersonic {
+ 
+ float SolverFieldValue(const SolverField& field, const SolverSettings& settings) {
+-    return field.integer != nullptr ? static_cast<float>(settings.*field.integer) : settings.*field.real;
++    return field.integer != nullptr ? 0.0f : settings.*field.real;
+ }
+ 
+ bool SolverFieldIsDefault(const SolverField& field, const SolverSettings& settings) {

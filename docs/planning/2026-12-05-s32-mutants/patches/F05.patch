@@ -1,0 +1,13 @@
+diff --git a/src/core/SceneSerializer.cpp b/src/core/SceneSerializer.cpp
+index 3c4ca08..a8de024 100644
+--- a/src/core/SceneSerializer.cpp
++++ b/src/core/SceneSerializer.cpp
+@@ -52,7 +52,7 @@ void writeSolverSettings(std::ostream& file, const SolverSettings& solver) {
+             file << used.*field.real;
+         }
+     }
+-    file.precision(precision);
++    (void)precision;
+ }
+ 
+ // The solver keys of a Physics object, each read with its default as the fallback (an absent key, a key that is not a number) and then

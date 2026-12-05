@@ -1,0 +1,13 @@
+diff --git a/src/core/SceneSerializer.cpp b/src/core/SceneSerializer.cpp
+index 3c4ca08..0e4444e 100644
+--- a/src/core/SceneSerializer.cpp
++++ b/src/core/SceneSerializer.cpp
+@@ -480,6 +480,8 @@ void applyPhysicsSettings(entt::registry& registry, const Json::Value& root) {
+         physics.stableContactOrder = node["StableContactOrder"].AsBool(false);
+         physics.sortedContactExits = node["SortedContactExits"].AsBool(false);
+         physics.solver = readSolverSettings(node);
++    } else {
++        physics.solver = registry.ctx().contains<PhysicsSettings>() ? registry.ctx().get<PhysicsSettings>().solver : SolverSettings{};
+     }
+ 
+     registry.ctx().insert_or_assign<PhysicsSettings>(std::move(physics));

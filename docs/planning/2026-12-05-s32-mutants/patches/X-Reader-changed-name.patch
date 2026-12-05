@@ -1,0 +1,12 @@
+diff --git a/src/core/SceneSerializer.cpp b/src/core/SceneSerializer.cpp
+index 30a0e68..b0def96 100644
+--- a/src/core/SceneSerializer.cpp
++++ b/src/core/SceneSerializer.cpp
+@@ -77,7 +77,6 @@ SolverSettings readSolverSettings(const Json::Value& node) {
+         const float was = SolverFieldValue(field, raw);
+         if (was == SolverFieldValue(field, safe)) continue;
+         if (!changed.empty()) changed += ", ";
+-        changed += field.key;
+         ++count;
+     }
+     if (count > 0) {

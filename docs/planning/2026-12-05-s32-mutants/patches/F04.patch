@@ -1,0 +1,13 @@
+diff --git a/src/core/SceneSerializer.cpp b/src/core/SceneSerializer.cpp
+index 3c4ca08..a9c616e 100644
+--- a/src/core/SceneSerializer.cpp
++++ b/src/core/SceneSerializer.cpp
+@@ -42,7 +42,7 @@ void writeSolverSettings(std::ostream& file, const SolverSettings& solver) {
+     const SolverSettings used = solver.Sanitised();
+     if (used.IsDefault()) return;
+     const SolverSettings defaults;
+-    const std::streamsize precision = file.precision(std::numeric_limits<float>::max_digits10);
++    const std::streamsize precision = file.precision();
+     for (const SolverField& field : kSolverFields) {
+         if (SolverFieldValue(field, used) == SolverFieldValue(field, defaults)) continue;
+         file << ", \"" << field.key << "\": ";

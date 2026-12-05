@@ -1,0 +1,12 @@
+diff --git a/src/core/PhysicsSettings.cpp b/src/core/PhysicsSettings.cpp
+index 2acc888..30f93dc 100644
+--- a/src/core/PhysicsSettings.cpp
++++ b/src/core/PhysicsSettings.cpp
+@@ -32,7 +32,6 @@ float rate(float hz) { return std::clamp(finiteOr(hz, 60.0f), 15.0f, 480.0f); }
+ SolverSettings SolverSettings::Sanitised() const {
+     const SolverSettings defaults;
+     SolverSettings safe = *this;
+-    safe.velocityIterations = std::clamp(velocityIterations, 1, 64);
+     safe.jointIterations = std::clamp(jointIterations, 1, 64);
+     safe.slop = nonNegative(slop, defaults.slop);
+     safe.correction = fraction(correction, defaults.correction);

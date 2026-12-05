@@ -1,0 +1,13 @@
+diff --git a/src/core/SolverSettingsFields.cpp b/src/core/SolverSettingsFields.cpp
+index 817b075..b7c4073 100644
+--- a/src/core/SolverSettingsFields.cpp
++++ b/src/core/SolverSettingsFields.cpp
+@@ -11,7 +11,7 @@ float SolverFieldValue(const SolverField& field, const SolverSettings& settings)
+ 
+ bool SolverFieldIsDefault(const SolverField& field, const SolverSettings& settings) {
+     const SolverSettings defaults;
+-    return field.integer != nullptr ? settings.*field.integer == defaults.*field.integer : settings.*field.real == defaults.*field.real;
++    return field.integer != nullptr ? true : settings.*field.real == defaults.*field.real;
+ }
+ 
+ void ResetSolverField(const SolverField& field, SolverSettings& settings) {

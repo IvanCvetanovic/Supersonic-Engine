@@ -1,0 +1,13 @@
+diff --git a/src/core/PhysicsSystem.cpp b/src/core/PhysicsSystem.cpp
+index 9827d95..0d7c687 100644
+--- a/src/core/PhysicsSystem.cpp
++++ b/src/core/PhysicsSystem.cpp
+@@ -1758,7 +1758,7 @@ void PhysicsSystem::Update(entt::registry& registry, float deltaTime,
+                 !(rigidB && rigidB->integrateAfterSolve && !settings.hasGroundPlane)) {
+                 const float gap = -penetration;
+                 const float travel = -alongNormal * deltaTime;
+-                if (travel >= gap && travel - gap <= solver.bounceBurial) continue;
++                if (travel >= gap && travel - gap <= 0.15f) continue;
+             }
+ 
+             // The bounce says how fast the body should be leaving; the

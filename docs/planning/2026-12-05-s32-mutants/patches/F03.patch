@@ -1,0 +1,13 @@
+diff --git a/src/core/SceneSerializer.cpp b/src/core/SceneSerializer.cpp
+index 3c4ca08..888dd09 100644
+--- a/src/core/SceneSerializer.cpp
++++ b/src/core/SceneSerializer.cpp
+@@ -40,7 +40,7 @@ namespace {
+ // the text of every scene). The values are the SANITISED ones, which is what the solver used and what the state hash folds.
+ void writeSolverSettings(std::ostream& file, const SolverSettings& solver) {
+     const SolverSettings used = solver.Sanitised();
+-    if (used.IsDefault()) return;
++    
+     const SolverSettings defaults;
+     const std::streamsize precision = file.precision(std::numeric_limits<float>::max_digits10);
+     for (const SolverField& field : kSolverFields) {

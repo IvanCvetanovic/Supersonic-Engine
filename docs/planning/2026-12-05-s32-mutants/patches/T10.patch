@@ -1,0 +1,13 @@
+diff --git a/src/core/SolverSettingsFields.cpp b/src/core/SolverSettingsFields.cpp
+index 817b075..868e497 100644
+--- a/src/core/SolverSettingsFields.cpp
++++ b/src/core/SolverSettingsFields.cpp
+@@ -26,7 +26,7 @@ void ResetSolverField(const SolverField& field, SolverSettings& settings) {
+ size_t SolverFieldsChanged(const SolverSettings& settings, bool advancedOnly) {
+     size_t changed = 0;
+     for (const SolverField& field : kSolverFields) {
+-        if ((!advancedOnly || field.advanced) && !SolverFieldIsDefault(field, settings)) ++changed;
++        if (!SolverFieldIsDefault(field, settings)) ++changed;
+     }
+     return changed;
+ }

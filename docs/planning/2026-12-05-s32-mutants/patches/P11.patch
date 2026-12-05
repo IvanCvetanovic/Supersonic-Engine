@@ -1,0 +1,13 @@
+diff --git a/src/core/PhysicsSystem.cpp b/src/core/PhysicsSystem.cpp
+index 9827d95..170e81f 100644
+--- a/src/core/PhysicsSystem.cpp
++++ b/src/core/PhysicsSystem.cpp
+@@ -594,7 +594,7 @@ void PhysicsSystem::Update(entt::registry& registry, float deltaTime,
+         // resting on the floor is exactly the case that must still be able to
+         // sleep.
+         const bool still =
+-            glm::dot(rigidBody.velocity, rigidBody.velocity) < sleepLinearSquared &&
++            glm::dot(rigidBody.velocity, rigidBody.velocity) < 0.05f * 0.05f &&
+             glm::dot(rigidBody.angularVelocity, rigidBody.angularVelocity) < sleepAngularSquared;
+         // What a neighbour's contact is told about this body (the wake rule below), judged here, before gravity is added.
+         rigidBody.stirringAtStepStart = !still;

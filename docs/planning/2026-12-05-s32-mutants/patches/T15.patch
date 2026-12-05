@@ -1,0 +1,13 @@
+diff --git a/src/core/SolverSettingsFields.cpp b/src/core/SolverSettingsFields.cpp
+index 817b075..9f8dfba 100644
+--- a/src/core/SolverSettingsFields.cpp
++++ b/src/core/SolverSettingsFields.cpp
+@@ -43,7 +43,7 @@ std::string FormatSolverRate(const SolverSettings& settings, float gameTick) {
+     char line[200];
+     std::snprintf(line, sizeof(line), "Game tick %.1f Hz. Solver: %d step%s a tick, %.1f Hz", rate.tickHz, rate.steps, rate.steps == 1 ? "" : "s", rate.stepHz);
+     std::string text = line;
+-    if (std::abs(rate.stepHz - asked) > 0.05f) {
++    if (true) {
+         std::snprintf(line, sizeof(line), " (asked for %.1f Hz: the tick is shared out in whole steps)", asked);
+         text += line;
+     }

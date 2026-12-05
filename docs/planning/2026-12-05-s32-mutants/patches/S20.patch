@@ -1,0 +1,13 @@
+diff --git a/src/core/PhysicsSettings.cpp b/src/core/PhysicsSettings.cpp
+index 2acc888..6e0f41a 100644
+--- a/src/core/PhysicsSettings.cpp
++++ b/src/core/PhysicsSettings.cpp
+@@ -37,7 +37,7 @@ SolverSettings SolverSettings::Sanitised() const {
+     safe.slop = nonNegative(slop, defaults.slop);
+     safe.correction = fraction(correction, defaults.correction);
+     safe.restVelocity = nonNegative(restVelocity, defaults.restVelocity);
+-    safe.bounceBurial = nonNegative(bounceBurial, defaults.bounceBurial);
++    safe.bounceBurial = nonNegative(bounceBurial, defaults.slop);
+     safe.sleepLinearVelocity = nonNegative(sleepLinearVelocity, defaults.sleepLinearVelocity);
+     safe.sleepAngularVelocity = nonNegative(sleepAngularVelocity, defaults.sleepAngularVelocity);
+     safe.sleepTime = nonNegative(sleepTime, defaults.sleepTime);

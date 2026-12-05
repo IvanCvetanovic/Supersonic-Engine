@@ -1,0 +1,13 @@
+diff --git a/src/core/PhysicsSystem.cpp b/src/core/PhysicsSystem.cpp
+index 9827d95..1f1433e 100644
+--- a/src/core/PhysicsSystem.cpp
++++ b/src/core/PhysicsSystem.cpp
+@@ -715,7 +715,7 @@ void PhysicsSystem::Update(entt::registry& registry, float deltaTime,
+             if (rigidBody.velocity.y < 0.0f) {
+                 rigidBody.velocity.y = -rigidBody.velocity.y *
+                     std::clamp(rigidBody.restitution, 0.0f, 0.99f);
+-                if (std::fabs(rigidBody.velocity.y) < solver.restVelocity) {
++                if (std::fabs(rigidBody.velocity.y) < 0.1f) {
+                     rigidBody.velocity.y = 0.0f;
+                 }
+             }

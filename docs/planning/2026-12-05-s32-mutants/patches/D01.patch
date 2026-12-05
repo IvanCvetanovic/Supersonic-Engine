@@ -1,0 +1,13 @@
+diff --git a/src/core/SimulationDriver.cpp b/src/core/SimulationDriver.cpp
+index 37c7fc8..d7cf54a 100644
+--- a/src/core/SimulationDriver.cpp
++++ b/src/core/SimulationDriver.cpp
+@@ -68,7 +68,7 @@ void SimulationDriver::Simulate(const FrameInput& in) {
+     const float gameTick = clock.fixedDelta > 0.0f ? clock.fixedDelta : kDefaultGameTick;
+ 
+     const auto* physicsSettings = m_p.registry.ctx().find<PhysicsSettings>();
+-    const SolverSettings::Substep solverPlan = (physicsSettings != nullptr ? physicsSettings->solver : SolverSettings{}).Substeps(gameTick);
++    const SolverSettings::Substep solverPlan = SolverSettings{}.Substeps(gameTick);
+     const int physicsSubsteps = solverPlan.count;
+     const float physicsStep = solverPlan.step;
+ 
