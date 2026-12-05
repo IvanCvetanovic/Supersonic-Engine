@@ -1370,6 +1370,12 @@ void testApproximateShapesRestoresTheOldAnswers() {
     CHECK(PhysicsSystem::IsGrounded(prism, glm::vec3(0.0f, 1.05f, 0.0f), 0.3f, filter));
     CHECK(PhysicsSystem::IsGrounded(prism, glm::vec3(0.0f, 1.05f, 0.0f), 0.3f, QueryFilter{}));
 
+    // The old body answers ONCE: a sphere that truly touches a plain box is one entry (and not the old answer and the exact one, both).
+    entt::registry plain;
+    makeBox(plain, glm::vec3(0.0f), glm::vec3(1.0f));
+    CHECK_EQ(sphereOverlaps(plain, glm::vec3(0.0f), 0.3f, old()).size(), size_t{1});
+    CHECK_EQ(sphereOverlaps(plain, glm::vec3(0.0f), 0.3f).size(), size_t{1});
+
     // An exact tie, and the NaN, are covered where they are made (the tie and the non-finite cases above).
 }
 
@@ -1398,6 +1404,14 @@ void testOldSignaturesKeepTheirDefaults() {
     found.clear();
     PhysicsSystem::OverlapSphere(registry, glm::vec3(0.0f, 0.0f, -5.0f), 0.2f, found, entt::null, /*includeTriggers=*/false);
     CHECK(found.empty());
+    // The old signature's ignore and its layer mask (the trigger is on layer 1).
+    PhysicsSystem::OverlapSphere(registry, glm::vec3(0.0f, 0.0f, -5.0f), 0.2f, found, trigger);
+    CHECK(found.empty());
+    PhysicsSystem::OverlapSphere(registry, glm::vec3(0.0f, 0.0f, -5.0f), 0.2f, found, entt::null, true, 2u);
+    CHECK(found.empty());
+    PhysicsSystem::OverlapSphere(registry, glm::vec3(0.0f, 0.0f, -5.0f), 0.2f, found, entt::null, true, 1u);
+    CHECK_EQ(found.size(), size_t{1});
+    found.clear();
     // The filter overload says what it wants: a default filter does NOT include triggers.
     PhysicsSystem::OverlapSphere(registry, glm::vec3(0.0f, 0.0f, -5.0f), 0.2f, found, QueryFilter{});
     CHECK(found.empty());
@@ -1725,6 +1739,367 @@ void testTheWayOutOfEveryKindOfColliderIsTheWayTheProbeLeaves() {
     CHECK_NEAR(depth, 0.1f);
 }
 
+// What the statement-deletion sweep found nothing to stop in PhysicsQueries.cpp (docs/planning/2026-12-05-s3-mutants/README.md): the walk's
+// own guards, the precedence a terrain has against the other collider kinds, a terrain's filters and bounds, the old bodies over terrain,
+// a collider changed in kind on the same entity, and the probes that cannot be asked about.
+
+// A collider that cannot be placed or built is not there: no transform to place it by, a hull asset that is not a file, a terrain of one
+// vertex. The walk reaches into a pointer for each, and a deleted guard is a crash.
+void testAColliderThatCannotBePlacedOrBuiltIsNotThere() {
+    entt::registry registry;
+    const entt::entity good = makeBox(registry, glm::vec3(0.0f, 0.0f, -6.0f), glm::vec3(1.0f));
+
+    const entt::entity noTransformBox = registry.create();
+    registry.emplace<BoxColliderComponent>(noTransformBox);
+    const entt::entity noTransformCapsule = registry.create();
+    registry.emplace<CapsuleColliderComponent>(noTransformCapsule);
+    const entt::entity noTransformSphere = registry.create();
+    registry.emplace<SphereColliderComponent>(noTransformSphere);
+    const entt::entity noTransformHull = registry.create();
+    registry.emplace<ConvexHullColliderComponent>(noTransformHull).sourcePath = writePrism("triangle", kTriangle, 2.0f);
+    const entt::entity noTransformTerrain = registry.create();
+    registry.emplace<HeightfieldColliderComponent>(noTransformTerrain);
+    const entt::entity missingHull = registry.create();
+    registry.emplace<TransformComponent>(missingHull);
+    registry.emplace<ConvexHullColliderComponent>(missingHull).sourcePath = "tests/there_is_no_such_hull.obj";
+    const entt::entity tinyTerrain = registry.create();
+    registry.emplace<TransformComponent>(tinyTerrain);
+    auto& tiny = registry.emplace<HeightfieldColliderComponent>(tinyTerrain);
+    tiny.width = 1;
+    tiny.depth = 1;
+
+    const PhysicsSystem::RayHit hit = PhysicsSystem::Raycast(registry, glm::vec3(0.0f), -kPlusZ, 100.0f);
+    CHECK(hit.hit && hit.entity == good);
+    std::vector<PhysicsSystem::RayHit> all;
+    PhysicsSystem::RaycastAll(registry, glm::vec3(0.0f), -kPlusZ, 100.0f, QueryFilter{}, all);
+    CHECK_EQ(all.size(), size_t{1});
+    std::vector<entt::entity> found;
+    PhysicsSystem::OverlapShape(registry, PhysicsShape::MakeSphere(glm::vec3(0.0f), 50.0f), found, QueryFilter{});
+    CHECK_EQ(found.size(), size_t{1});
+    found.clear();
+    PhysicsSystem::OverlapPoint(registry, glm::vec3(0.0f), found, QueryFilter{});
+    CHECK(found.empty());
+    for (const entt::entity e : {noTransformBox, noTransformCapsule, noTransformSphere, noTransformHull, noTransformTerrain, missingHull, tinyTerrain}) {
+        CHECK(e != hit.entity);
+    }
+    PhysicsShape shape;
+    CHECK(!PhysicsShape::OfEntity(registry, noTransformBox, shape));
+}
+
+// Terrain against the other kinds: an entity that also holds a box, a capsule or a sphere is THAT, once (the terrain loop skips it), where a
+// hull and a terrain on one entity is terrain (testAnEntityWithAHullAndATerrain...).
+void testAnEntityWithATerrainAndAnotherColliderIsTheOtherCollider() {
+    for (int kind = 0; kind < 3; ++kind) {
+        entt::registry registry;
+        const entt::entity entity = registry.create();
+        registry.emplace<TransformComponent>(entity).position = glm::vec3(0.0f, -20.0f, 0.0f);
+        registry.emplace<HeightfieldColliderComponent>(entity);
+        switch (kind) {
+        case 0: registry.emplace<BoxColliderComponent>(entity).size = glm::vec3(2.0f); break;
+        case 1: registry.emplace<CapsuleColliderComponent>(entity).radius = 1.0f; break;
+        default: registry.emplace<SphereColliderComponent>(entity).radius = 1.0f; break;
+        }
+        std::vector<PhysicsSystem::RayHit> all;
+        PhysicsSystem::RaycastAll(registry, glm::vec3(0.0f, 10.0f, 0.0f), kMinusY, 100.0f, QueryFilter{}, all);
+        CHECK_EQ(all.size(), size_t{1});
+        // The shape is a unit-ish solid at y = -20 (a box 2 wide, a capsule or a sphere of radius 1), not the landscape (which spans -32..31 about it and
+        // would be hit near y = -20 + 0.6).
+        if (all.size() == 1) CHECK_MSG(std::fabs(all[0].distance - 29.0f) < 0.02f, "the other collider (29 away), not the terrain (29.4)");
+        std::vector<entt::entity> found;
+        PhysicsSystem::OverlapPoint(registry, glm::vec3(0.0f, -20.0f, 0.0f), found, QueryFilter{});
+        CHECK_EQ(found.size(), size_t{1});
+        found.clear();
+        // Inside the landscape's slab but far from the small solid: not in the entity.
+        PhysicsSystem::OverlapPoint(registry, glm::vec3(10.0f, -20.2f, 10.0f), found, QueryFilter{});
+        CHECK_MSG(found.empty(), "the terrain is not what this entity is");
+    }
+}
+
+// A terrain honours the filter like any collider: layer, mask, trigger, ignore and the mover's mask, and says it is a trigger.
+void testATerrainHonoursTheFilterAndFlagsATrigger() {
+    entt::registry registry;
+    const entt::entity ground = registry.create();
+    registry.emplace<TransformComponent>(ground);
+    auto& collider = registry.emplace<HeightfieldColliderComponent>(ground);
+    collider.layer = 2u;
+    collider.collidesWith = 1u;
+    const glm::vec3 above(0.0f, 50.0f, 0.0f);
+
+    CHECK(PhysicsSystem::Raycast(registry, above, kMinusY, 100.0f).hit);
+    QueryFilter filter;
+    filter.layerMask = 1u;
+    CHECK_MSG(!PhysicsSystem::Raycast(registry, above, kMinusY, 100.0f, filter).hit, "another layer");
+    filter = QueryFilter{};
+    filter.ignore = ground;
+    CHECK_MSG(!PhysicsSystem::Raycast(registry, above, kMinusY, 100.0f, filter).hit, "ignored");
+    filter = QueryFilter{};
+    filter.moverLayer = 4u;   // the terrain collides with layer 1 only
+    CHECK_MSG(!PhysicsSystem::Raycast(registry, above, kMinusY, 100.0f, filter).hit, "the mover's layer is not one the terrain collides with");
+    filter.moverLayer = 1u;
+    CHECK(PhysicsSystem::Raycast(registry, above, kMinusY, 100.0f, filter).hit);
+
+    collider.isTrigger = true;
+    CHECK_MSG(!PhysicsSystem::Raycast(registry, above, kMinusY, 100.0f).hit, "a trigger volume is skipped");
+    const PhysicsSystem::RayHit seen = PhysicsSystem::Raycast(registry, above, kMinusY, 100.0f, withTriggers());
+    CHECK(seen.hit);
+    CHECK(seen.isTrigger);
+    std::vector<PhysicsSystem::OverlapHit> overlaps;
+    PhysicsSystem::OverlapShapeHits(registry, PhysicsShape::MakeSphere(glm::vec3(0.0f, 0.0f, 0.0f), 0.5f), overlaps, withTriggers());
+    CHECK_EQ(overlaps.size(), size_t{1});
+    if (overlaps.size() == 1) CHECK(overlaps[0].isTrigger);
+}
+
+// The edge of the grid is inside the terrain's bounds: they are centred on the middle of the grid (-32 to +31), and an offset that was lost
+// leaves half a cell at one edge outside them, where the overlaps' pre-reject would not look.
+void testTheEdgeOfATerrainIsInsideItsBounds() {
+    entt::registry registry;
+    const entt::entity ground = registry.create();
+    registry.emplace<TransformComponent>(ground);
+    registry.emplace<HeightfieldColliderComponent>(ground);
+    const float x = -31.9f;
+    const float surface = terrainHeightAt(registry, ground, x, 0.0f);
+    std::vector<entt::entity> found;
+    PhysicsSystem::OverlapShape(registry, PhysicsShape::MakeSphere(glm::vec3(x, surface - 0.3f, 0.0f), 0.2f), found, QueryFilter{});
+    CHECK(contains(found, ground));
+    found.clear();
+    PhysicsSystem::OverlapPoint(registry, glm::vec3(x, surface - 0.3f, 0.0f), found, QueryFilter{});
+    CHECK(contains(found, ground));
+    const float far = 30.9f;
+    const float farSurface = terrainHeightAt(registry, ground, far, 0.0f);
+    found.clear();
+    PhysicsSystem::OverlapPoint(registry, glm::vec3(far, farSurface - 0.3f, 0.0f), found, QueryFilter{});
+    CHECK(contains(found, ground));
+}
+
+// The old bodies reach terrain too: the march, and the sphere test against the surface.
+void testTheOldBodiesAnswerForTerrainAsTheExactOnesDo() {
+    entt::registry registry;
+    const entt::entity ground = registry.create();
+    registry.emplace<TransformComponent>(ground);
+    registry.emplace<HeightfieldColliderComponent>(ground);
+    const float surface = terrainHeightAt(registry, ground, 0.0f, 0.0f);
+
+    const PhysicsSystem::RayHit exact = PhysicsSystem::Raycast(registry, glm::vec3(0.0f, 50.0f, 0.0f), kMinusY, 100.0f);
+    const PhysicsSystem::RayHit approximate = PhysicsSystem::Raycast(registry, glm::vec3(0.0f, 50.0f, 0.0f), kMinusY, 100.0f, old());
+    CHECK(exact.hit && approximate.hit);
+    CHECK_NEAR(approximate.distance, 50.0f - surface);
+    CHECK(bitsOf(approximate.distance) == bitsOf(exact.distance));
+    std::vector<PhysicsSystem::RayHit> all;
+    PhysicsSystem::RaycastAll(registry, glm::vec3(0.0f, 50.0f, 0.0f), kMinusY, 100.0f, old(), all);
+    CHECK_EQ(all.size(), size_t{1});
+    if (all.size() == 1) CHECK(bitsOf(all[0].distance) == bitsOf(exact.distance));
+    CHECK(contains(sphereOverlaps(registry, glm::vec3(0.0f, surface - 0.3f, 0.0f), 0.2f, old()), ground));
+    CHECK(sphereOverlaps(registry, glm::vec3(0.0f, surface + 3.0f, 0.0f), 0.2f, old()).empty());
+}
+
+// A collider changed in kind on the same entity is seen on the next query, though nothing else about it changed: a box of side 2 and a sphere
+// of radius 1 have the same extents and the same transform, and only the kind the memo is keyed on tells the slot they differ.
+void testAColliderChangedInKindIsSeenOnTheNextQuery() {
+    entt::registry registry;
+    const entt::entity entity = registry.create();
+    registry.emplace<TransformComponent>(entity);
+    registry.emplace<BoxColliderComponent>(entity).size = glm::vec3(2.0f);
+
+    // A corner-on ray at the box's top corner region is long for a box and short for a sphere.
+    const glm::vec3 origin(-5.0f, 0.9f, 0.9f);
+    PhysicsSystem::RayHit box = PhysicsSystem::Raycast(registry, origin, kPlusX, 100.0f);
+    CHECK(box.hit);
+    CHECK_NEAR(box.distance, 4.0f);   // the box's face at x = -1
+    // And a ray at z = 0.6, which the box answers at its face (x = -1) and a sphere of radius 1 at x = -0.8.
+    const glm::vec3 beside(-5.0f, 0.0f, 0.6f);
+    CHECK_NEAR(PhysicsSystem::Raycast(registry, beside, kPlusX, 100.0f).distance, 4.0f);
+
+    registry.remove<BoxColliderComponent>(entity);
+    registry.emplace<SphereColliderComponent>(entity).radius = 1.0f;
+    const PhysicsSystem::RayHit sphere = PhysicsSystem::Raycast(registry, origin, kPlusX, 100.0f);
+    CHECK_MSG(!sphere.hit, "(0.9, 0.9) is outside the unit sphere's silhouette, where the box it replaced was hit");
+    const PhysicsSystem::RayHit rounded = PhysicsSystem::Raycast(registry, beside, kPlusX, 100.0f);
+    CHECK_MSG(rounded.hit, "a sphere is there, not a box's leftovers");
+    CHECK_NEAR(rounded.distance, 5.0f - std::sqrt(1.0f - 0.36f));
+
+    registry.remove<SphereColliderComponent>(entity);
+    registry.emplace<CapsuleColliderComponent>(entity).radius = 1.0f;
+    registry.get<CapsuleColliderComponent>(entity).height = 2.0f;   // a sphere of radius 1: the same extents again
+    CHECK(!PhysicsSystem::Raycast(registry, origin, kPlusX, 100.0f).hit);
+    CHECK_NEAR(PhysicsSystem::Raycast(registry, beside, kPlusX, 100.0f).distance, 5.0f - std::sqrt(1.0f - 0.36f));
+    std::vector<entt::entity> found;
+    PhysicsSystem::OverlapPoint(registry, glm::vec3(0.9f, 0.9f, 0.0f), found, QueryFilter{});
+    CHECK_MSG(found.empty(), "(0.9, 0.9, 0) is inside the box it was and outside the sphere it is");
+}
+
+// A probe that touches terrain at several points is pushed out the way the DEEPEST contact says, which is not always the first one the
+// narrowphase listed: a capsule lying along x with its two ends on different slopes is the case, checked against the heightfield's own manifold.
+void testTheWayOutOfTerrainIsTheDeepestContactsNormal() {
+    entt::registry registry;
+    const entt::entity ground = registry.create();
+    registry.emplace<TransformComponent>(ground);
+    registry.emplace<HeightfieldColliderComponent>(ground);
+    const Heightfield* field = HeightfieldCache::For(registry).Get(registry.get<HeightfieldColliderComponent>(ground));
+    CHECK(field != nullptr);
+    if (!field) return;
+
+    const glm::mat3 lying = aboutZ(glm::half_pi<float>());   // the capsule's axis is -x
+    const glm::vec3 axis = lying[1];
+    int checked = 0;
+    for (int i = 0; i < 120; ++i) {
+        const float x = -18.0f + 0.3f * static_cast<float>(i);
+        float surface = 0.0f;
+        if (!field->HeightAt(x, 0.0f, surface)) continue;
+        const glm::vec3 centre(x, surface + 0.1f, 0.0f);
+        const float radius = 0.4f;
+        const Heightfield::Manifold m = field->CollideCapsule(centre - axis * 1.1f, centre + axis * 1.1f, radius, 0.0f);
+        if (m.count < 2) continue;
+        int deepest = 0;
+        for (int k = 1; k < m.count; ++k) if (m.points[k].penetration > m.points[deepest].penetration) deepest = k;
+        if (deepest == 0 || glm::dot(m.points[deepest].normal, m.points[0].normal) > 0.999f) continue;   // the first is the answer too
+
+        std::vector<PhysicsSystem::OverlapHit> hits;
+        PhysicsSystem::OverlapShapeHits(registry, PhysicsShape::MakeCapsule(centre, lying, radius, 3.0f), hits, QueryFilter{});
+        CHECK_EQ(hits.size(), size_t{1});
+        if (hits.size() == 1) {
+            CHECK(nearVec(hits[0].normal, m.points[deepest].normal, 1e-4f));
+            ++checked;
+        }
+    }
+    CHECK_MSG(checked >= 3, "the premise: there are poses whose deepest contact is not the first");
+}
+
+// A sphere has one radius, and under an uneven scale it is the LARGEST of the three (the solver's rule), whichever axis it is on.
+void testASphereWithUnevenScaleTakesTheLargestScaleAsItsRadius() {
+    entt::registry registry;
+    const entt::entity ball = makeSphere(registry, glm::vec3(0.0f), 0.5f);
+    registry.get<TransformComponent>(ball).scale = glm::vec3(1.0f, 3.0f, 2.0f);
+    PhysicsShape shape;
+    CHECK(PhysicsShape::OfEntity(registry, ball, shape));
+    CHECK_NEAR(shape.radius, 1.5f);
+    const PhysicsSystem::RayHit hit = PhysicsSystem::Raycast(registry, glm::vec3(-5.0f, 0.0f, 0.0f), kPlusX, 100.0f);
+    CHECK(hit.hit);
+    CHECK_NEAR(hit.distance, 3.5f);
+    // And the overlaps' pre-reject is the sphere's, not the box that radius 0.5 would be before the scale: a probe touching it from the side
+    // (1.5 out on x; the unscaled box is 0.5 out) and a point inside it, 1.4 out.
+    CHECK(contains(sphereOverlaps(registry, glm::vec3(-1.6f, 0.0f, 0.0f), 0.2f), ball));
+    CHECK(contains(sphereOverlaps(registry, glm::vec3(0.0f, 0.0f, 1.6f), 0.2f), ball));
+    CHECK(sphereOverlaps(registry, glm::vec3(-1.8f, 0.0f, 0.0f), 0.2f).empty());
+    std::vector<entt::entity> found;
+    PhysicsSystem::OverlapPoint(registry, glm::vec3(1.4f, 0.0f, 0.0f), found, QueryFilter{});
+    CHECK(contains(found, ball));
+    found.clear();
+    PhysicsSystem::OverlapPoint(registry, glm::vec3(1.6f, 0.0f, 0.0f), found, QueryFilter{});
+    CHECK(found.empty());
+}
+
+// More shapes nobody can ask about: a NaN orientation, a capsule of negative height, a box of infinite extent.
+void testMoreUnaskableShapesFindNothing() {
+    entt::registry registry;
+    makeBox(registry, glm::vec3(0.0f), glm::vec3(100.0f));
+    glm::mat3 turned(1.0f);
+    turned[1][1] = kNaN;
+    const std::vector<PhysicsShape> bad = {
+        PhysicsShape::MakeBox(glm::vec3(0.0f), turned, glm::vec3(1.0f)),
+        PhysicsShape::MakeCapsule(glm::vec3(0.0f), turned, 0.5f, 2.0f),
+        PhysicsShape::MakeCapsule(glm::vec3(0.0f), glm::mat3(1.0f), 0.5f, -1.0f),
+        PhysicsShape::MakeBox(glm::vec3(0.0f), glm::mat3(1.0f), glm::vec3(kInf, 1.0f, 1.0f)),
+        PhysicsShape::MakeBox(glm::vec3(kInf, 0.0f, 0.0f), glm::mat3(1.0f), glm::vec3(1.0f)),
+    };
+    for (const PhysicsShape& shape : bad) {
+        std::vector<entt::entity> found;
+        PhysicsSystem::OverlapShape(registry, shape, found, QueryFilter{});
+        CHECK(found.empty());
+    }
+    // And a good one is found in the same world.
+    std::vector<entt::entity> found;
+    PhysicsSystem::OverlapShape(registry, PhysicsShape::MakeCapsule(glm::vec3(0.0f), glm::mat3(1.0f), 0.5f, 2.0f), found, QueryFilter{});
+    CHECK_EQ(found.size(), size_t{1});
+}
+
+// The factories fill every member, and a probe's orientation is part of it. (The oracle describes a probe from the PhysicsShape it is handed,
+// so a factory that dropped the orientation would drop it for both sides and no random scene could tell.)
+void testThePhysicsShapeFactoriesFillEveryMemberAndATurnedBoxProbeIsTurned() {
+    const glm::mat3 turned = aboutZ(glm::quarter_pi<float>());
+    const PhysicsShape box = PhysicsShape::MakeBox(glm::vec3(1.0f, 2.0f, 3.0f), turned, glm::vec3(0.1f, 0.2f, 0.3f));
+    CHECK(box.kind == PhysicsShape::Kind::Box);
+    CHECK(box.centre == glm::vec3(1.0f, 2.0f, 3.0f));
+    CHECK(box.orientation == turned);
+    CHECK(box.halfExtent == glm::vec3(0.1f, 0.2f, 0.3f));
+    const PhysicsShape capsule = PhysicsShape::MakeCapsule(glm::vec3(4.0f, 5.0f, 6.0f), turned, 0.7f, 1.9f);
+    CHECK(capsule.kind == PhysicsShape::Kind::Capsule);
+    CHECK(capsule.centre == glm::vec3(4.0f, 5.0f, 6.0f));
+    CHECK(capsule.orientation == turned);
+    CHECK_NEAR(capsule.radius, 0.7f);
+    CHECK_NEAR(capsule.height, 1.9f);
+    const PhysicsShape sphere = PhysicsShape::MakeSphere(glm::vec3(7.0f, 8.0f, 9.0f), 0.4f);
+    CHECK(sphere.kind == PhysicsShape::Kind::Sphere);
+    CHECK(sphere.centre == glm::vec3(7.0f, 8.0f, 9.0f));
+    CHECK_NEAR(sphere.radius, 0.4f);
+
+    // A unit box at the origin and a box probe turned 45 degrees about z beside it: the probe's corner reaches 0.7071 from its centre, so a
+    // centre at x = 1.15 puts the corner at 0.4429, inside the box's face at 0.5; the same probe not turned spans 0.65 to 1.65 and misses.
+    entt::registry registry;
+    const entt::entity target = makeBox(registry, glm::vec3(0.0f), glm::vec3(1.0f));
+    std::vector<entt::entity> found;
+    PhysicsSystem::OverlapShape(registry, PhysicsShape::MakeBox(glm::vec3(1.15f, 0.0f, 0.0f), turned, glm::vec3(0.5f)), found, QueryFilter{});
+    CHECK(contains(found, target));
+    found.clear();
+    PhysicsSystem::OverlapShape(registry, PhysicsShape::MakeBox(glm::vec3(1.15f, 0.0f, 0.0f), glm::mat3(1.0f), glm::vec3(0.5f)), found, QueryFilter{});
+    CHECK(found.empty());
+}
+
+// OfEntity carries a capsule's and a sphere's own offset through the world matrix, as it does a box's.
+void testOfEntityCarriesEveryKindsOffset() {
+    entt::registry registry;
+    const entt::entity capsule = makeCapsule(registry, glm::vec3(1.0f, 2.0f, 3.0f), 0.5f, 2.0f, glm::vec3(0.0f, 0.0f, glm::half_pi<float>()));
+    registry.get<CapsuleColliderComponent>(capsule).center = glm::vec3(0.0f, 1.0f, 0.0f);   // along its own y: onto -x once turned
+    const entt::entity sphere = makeSphere(registry, glm::vec3(4.0f, 5.0f, 6.0f), 0.5f);
+    registry.get<SphereColliderComponent>(sphere).center = glm::vec3(0.0f, 0.0f, 2.0f);
+    registry.get<TransformComponent>(sphere).scale = glm::vec3(2.0f);
+    PhysicsShape shape;
+    CHECK(PhysicsShape::OfEntity(registry, capsule, shape));
+    CHECK(nearVec(shape.centre, glm::vec3(0.0f, 2.0f, 3.0f)));
+    CHECK(PhysicsShape::OfEntity(registry, sphere, shape));
+    CHECK(nearVec(shape.centre, glm::vec3(4.0f, 5.0f, 10.0f)));
+}
+
+// The old bodies keep their old refusals: a zero direction and a range that is not positive hit nothing (a direction that long normalises to
+// a NaN), and a sphere overlap of radius 0 finds nothing even with its centre in a box.
+void testTheOldBodiesKeepTheirOldRefusals() {
+    entt::registry registry;
+    makeBox(registry, glm::vec3(0.0f, 0.0f, -5.0f));
+    CHECK(!PhysicsSystem::Raycast(registry, glm::vec3(0.0f), glm::vec3(0.0f), 100.0f, old()).hit);
+    CHECK(!PhysicsSystem::Raycast(registry, glm::vec3(0.0f), glm::vec3(1e-9f, 0.0f, 0.0f), 100.0f, old()).hit);
+    CHECK(!PhysicsSystem::Raycast(registry, glm::vec3(0.0f), -kPlusZ, 0.0f, old()).hit);
+    CHECK(!PhysicsSystem::Raycast(registry, glm::vec3(0.0f), -kPlusZ, -2.0f, old()).hit);
+    CHECK(PhysicsSystem::Raycast(registry, glm::vec3(0.0f), -kPlusZ, 100.0f, old()).hit);
+    // The centre is inside the box; a radius of nothing touches nothing, as the old query always said.
+    CHECK(sphereOverlaps(registry, glm::vec3(0.0f, 0.0f, -5.0f), 0.0f, old()).empty());
+    CHECK(sphereOverlaps(registry, glm::vec3(0.0f, 0.0f, -5.0f), -1.0f, old()).empty());
+    CHECK(!sphereOverlaps(registry, glm::vec3(0.0f, 0.0f, -5.0f), 0.1f, old()).empty());
+}
+
+// A mover that is not an entity any more has no collider to take a mask from, and asking is not an error.
+void testForMoverOfNothingIsTheDefaultFilter() {
+    entt::registry registry;
+    const entt::entity gone = makeBox(registry, glm::vec3(0.0f));
+    registry.destroy(gone);
+    const QueryFilter filter = QueryFilter::ForMover(registry, gone);
+    CHECK_EQ(filter.layerMask, kQueryAllLayers);
+    CHECK_EQ(filter.moverLayer, uint32_t{0});
+    const QueryFilter none = QueryFilter::ForMover(registry, entt::null);
+    CHECK_EQ(none.layerMask, kQueryAllLayers);
+    CHECK(none.ignore == entt::null);
+}
+
+// A box probe with no thickness cannot be placed as a hull, so against a hull it overlaps nothing (and does not reach into a hull that is not there).
+void testAFlatBoxProbeAgainstAHullFindsNothing() {
+    const std::string triangle = writePrism("triangle", kTriangle, 2.0f);
+    entt::registry registry;
+    makeHull(registry, triangle, glm::vec3(0.0f));
+    std::vector<entt::entity> found;
+    PhysicsSystem::OverlapShape(registry, PhysicsShape::MakeBox(glm::vec3(0.5f, 0.0f, 0.0f), glm::mat3(1.0f), glm::vec3(0.0f, 1.0f, 1.0f)), found, QueryFilter{});
+    CHECK(found.empty());
+    PhysicsSystem::OverlapShape(registry, PhysicsShape::MakeBox(glm::vec3(0.5f, 0.0f, 0.0f), glm::mat3(1.0f), glm::vec3(0.2f, 1.0f, 1.0f)), found, QueryFilter{});
+    CHECK_EQ(found.size(), size_t{1});
+}
+
 // ================================================================================================
 // 3. The oracle
 // ================================================================================================
@@ -2044,8 +2419,9 @@ Spec randomSpec(Lcg& rng, int kind) {
         s.scale = glm::vec3(uniform);
         break;
     case 2:
+        // A sphere's radius is the largest of its three scales, so the oracle can take an uneven one.
         s.radius = static_cast<float>(rng.range(0.3, 1.0));
-        s.scale = glm::vec3(uniform);
+        s.scale = rng.chance(0.5) ? glm::vec3(uniform) : rng.vec3(0.8, 1.4, 0.8, 1.4, 0.8, 1.4);
         break;
     default:
         s.ring = rng.integer(0, 2);
@@ -2150,7 +2526,9 @@ Obj describe(const Spec& s, entt::entity entity) {
     case 2: {
         o.group = s.kind;
         const V3 middle = translation + linear * V3(s.center);
-        o.radius = s.radius * uniform;
+        // A sphere is as large as its largest scale; a capsule's are equal.
+        const double largest = std::max({glm::length(linear[0]), glm::length(linear[1]), glm::length(linear[2])});
+        o.radius = s.radius * (s.kind == 2 ? largest : uniform);
         double halfSegment = 0.0;
         if (s.kind == 1) halfSegment = std::max(0.5 * s.height * uniform - o.radius, 0.0);
         const V3 axis = glm::normalize(linear[1]);
@@ -3120,6 +3498,20 @@ static void runTests() {
     testACapsuleWithUnevenLateralScaleTakesTheLargerRadius();
     testAPointIsInAHullIfItIsInAnyPieceAndAFlattenedHullIsNotThere();
     testTheWayOutOfEveryKindOfColliderIsTheWayTheProbeLeaves();
+    testTheWayOutOfTerrainIsTheDeepestContactsNormal();
+    testAColliderThatCannotBePlacedOrBuiltIsNotThere();
+    testAnEntityWithATerrainAndAnotherColliderIsTheOtherCollider();
+    testATerrainHonoursTheFilterAndFlagsATrigger();
+    testTheEdgeOfATerrainIsInsideItsBounds();
+    testTheOldBodiesAnswerForTerrainAsTheExactOnesDo();
+    testAColliderChangedInKindIsSeenOnTheNextQuery();
+    testASphereWithUnevenScaleTakesTheLargestScaleAsItsRadius();
+    testMoreUnaskableShapesFindNothing();
+    testThePhysicsShapeFactoriesFillEveryMemberAndATurnedBoxProbeIsTurned();
+    testOfEntityCarriesEveryKindsOffset();
+    testTheOldBodiesKeepTheirOldRefusals();
+    testForMoverOfNothingIsTheDefaultFilter();
+    testAFlatBoxProbeAgainstAHullFindsNothing();
 
     // 3 to 5. The oracle, the solver, the memo, a read, the same bits
     testQueriesEqualABruteForceLoopOverRandomScenes();

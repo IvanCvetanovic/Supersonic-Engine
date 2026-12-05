@@ -178,10 +178,6 @@ struct QueryShape {
     // when the height is under twice the radius, and then it is not a superset of the shape.
     glm::vec3 bounds{0.5f};
 
-    // Queries filter on the same mask the solver does, so "what can a bullet hit" and "what does a bullet
-    // collide with" cannot disagree.
-    uint32_t layer{1u};
-
     // The EXACT outputs, from the solver's own arithmetic. For a box: the frame (axes: unit, orthonormal columns)
     // and the half extents along it, scale included. For a capsule: the same frame, `radius` (the capsule's own,
     // which the legacy body never reads for a Box) and the half length of the straight section along axes[1].
@@ -239,6 +235,8 @@ Placed place(QueryShape::Kind kind, const glm::vec3& localHalfExtent, const glm:
              const glm::mat4& world) {
     Placed placed;
     worldBounds(world, localHalfExtent, placed.centre, placed.halfExtent);
+    // What the overlaps reject on: the world AABB of the shape. Right as it stands for a box (the world AABB of the oriented box) and for a
+    // hull (of the box that holds it); a sphere and a capsule set their own below.
     placed.bounds = placed.halfExtent;
 
     // The box's own frame. The columns of the world matrix carry rotation AND scale, so the length of each is
@@ -265,6 +263,9 @@ Placed place(QueryShape::Kind kind, const glm::vec3& localHalfExtent, const glm:
         const float scale = std::max({glm::length(basis[0]), glm::length(basis[1]), glm::length(basis[2])});
         placed.radius = localHalfExtent.x * scale;
         placed.halfExtent = glm::vec3(placed.radius);
+        // NOT the box of the unscaled radius pushed through the world matrix, which is what `bounds` held until here: under an uneven scale
+        // (1, 3, 2) that is 0.5 across on x for a sphere that is 1.5 across, and a probe touching it from the side was rejected.
+        placed.bounds = glm::vec3(placed.radius);
         break;
     }
     case QueryShape::Kind::Capsule: {
@@ -408,7 +409,6 @@ void forEachShape(entt::registry& registry, Wanted&& wanted, Visit&& visit) {
         shape.entity = entity;
         shape.kind = kind;
         shape.isTrigger = isTrigger;
-        shape.layer = layer;
         shape.hull = hull;
 
         const glm::mat4 parentWorld = parentWorldMatrix(registry, entity);
@@ -507,7 +507,6 @@ void forEachShape(entt::registry& registry, Wanted&& wanted, Visit&& visit) {
         shape.entity = entity;
         shape.kind = QueryShape::Kind::Heightfield;
         shape.isTrigger = terrain.isTrigger;
-        shape.layer = terrain.layer;
         shape.field = field;
         shape.fieldOrigin = glm::vec3(world[3]);
 
