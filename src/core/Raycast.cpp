@@ -1,3 +1,4 @@
+#include "core/Activation.hpp"
 #include "core/Raycast.hpp"
 #include "core/TransformSystem.hpp"
 
@@ -120,11 +121,15 @@ entt::entity Raycast::PickEntity(entt::registry& registry, const Ray& ray) {
     entt::entity closestEntity = entt::null;
     float minDistance = std::numeric_limits<float>::max();
 
+    // An inactive entity is not drawn, so it is not picked in the viewport; it stays selectable in the hierarchy.
+    const bool anyInactive = Activation::Any(registry);
+
     auto view = registry.view<WorldTransformComponent, RenderableComponent>();
     for (auto entity : view) {
         const auto& renderable = view.get<RenderableComponent>(entity);
 
         if (!renderable.isVisible) continue;
+        if (anyInactive && !Activation::IsActive(registry, entity)) continue;
 
         // Test in the entity's local space so rotation and non-uniform scale
         // are handled exactly, instead of approximating with a world-space AABB

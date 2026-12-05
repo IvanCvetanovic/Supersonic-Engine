@@ -2,6 +2,7 @@
 
 #include <entt/entt.hpp>
 
+#include "core/Activation.hpp"
 #include "core/Components.hpp"
 
 namespace Supersonic {
@@ -16,11 +17,28 @@ entt::entity FirstEntityOf(View&& view) {
     return it == view.end() ? entt::null : *it;
 }
 
+
+// The first ACTIVE entity of a view: an entity that is switched off, or hangs under one, is skipped (core/Activation.hpp).
+// What "the listener" is: the audio engine hears from the first camera that exists in the world.
+template <typename View>
+entt::entity FirstActiveEntityOf(const entt::registry& registry, View&& view) {
+    const bool anyInactive = Activation::Any(registry);
+    for (const entt::entity entity : view) {
+        if (!anyInactive || Activation::IsActive(registry, entity)) return entity;
+    }
+    return entt::null;
+}
+
 // The scene's active camera: the first one flagged primary, falling back to the
 // first camera at all so a scene authored before the flag existed still renders.
+//
+// ACTIVE cameras only: a camera that is switched off, or hangs under an entity that is, is not the scene's camera, and a
+// scene whose only camera is off renders as a scene with no camera does (the callers fall back to the editor camera).
 inline entt::entity FindPrimaryCamera(entt::registry& registry) {
     entt::entity fallback = entt::null;
+    const bool anyInactive = Activation::Any(registry);
     for (auto entity : registry.view<CameraComponent>()) {
+        if (anyInactive && !Activation::IsActive(registry, entity)) continue;
         if (registry.get<CameraComponent>(entity).isPrimary) return entity;
         if (fallback == entt::null) fallback = entity;
     }
@@ -42,11 +60,15 @@ inline entt::entity FindPrimaryCamera(entt::registry& registry) {
 // with no directional light there is no sky light to prefer and any lamp is as
 // good an answer as another - what matters is that there IS one, or the scene
 // goes black rather than merely differently lit.
+//
+// ACTIVE lights only, for the reason FindPrimaryCamera gives: a switched-off sun is not the sky.
 inline entt::entity FindAmbientLight(entt::registry& registry) {
     entt::entity anyDirectional = entt::null;
     entt::entity anyLight = entt::null;
 
+    const bool anyInactive = Activation::Any(registry);
     for (auto entity : registry.view<LightComponent>()) {
+        if (anyInactive && !Activation::IsActive(registry, entity)) continue;
         const auto& light = registry.get<LightComponent>(entity);
         const bool directional = light.type == static_cast<int>(LightType::Directional);
 

@@ -1,3 +1,4 @@
+#include "core/Activation.hpp"
 #include "core/PhysicsSystem.hpp"
 #include "core/FloatOrdering.hpp"
 #include "core/CollisionSAT.hpp"
@@ -538,6 +539,23 @@ void PhysicsSystem::Update(entt::registry& registry, float deltaTime,
     const PhysicsSettings* stored = registry.ctx().find<PhysicsSettings>();
     const PhysicsSettings& settings = stored ? *stored : kDefaults;
 
+    // ---- Inactive entities (core/Activation.hpp) are not in the world ----
+    //
+    // Read ONCE for the step: a world that never switches anything off pays this one branch, and every site below tests
+    // `anyInactive` before it asks about an entity. An inactive body has no collider in the solver, is not integrated, and
+    // joins no pair, so its contacts end and ContactTracker reports Exit on the next tick; a joint is ignored when EITHER end
+    // is inactive, exactly as the "partner was destroyed" branch ignores one (a body that hung from an inactive partner falls).
+    // Skipping leaves the order of what remains untouched, which is why a world with nothing switched off is bit for bit the
+    // world it was (physics_bench's checksums).
+    const bool anyInactive = Activation::Any(registry);
+    const auto inactive = [&registry, anyInactive](entt::entity entity) {
+        return anyInactive && !Activation::IsActive(registry, entity);
+    };
+    const auto jointIsOff = [&registry, &inactive](entt::entity jointEntity, const JointComponent& joint) {
+        if (inactive(jointEntity)) return true;
+        return joint.connectedBody != entt::null && registry.valid(joint.connectedBody) && inactive(joint.connectedBody);
+    };
+
     // ---- Joints reach across sleep ----
     //
     // Before anything else, so a body woken here is integrated AND gathered
@@ -567,6 +585,7 @@ void PhysicsSystem::Update(entt::registry& registry, float deltaTime,
         for (auto entity : registry.view<JointComponent>()) {
             const auto& joint = registry.get<JointComponent>(entity);
             if (!joint.enabled) continue;
+            if (jointIsOff(entity, joint)) continue;
             if (joint.connectedBody == entt::null) continue;   // the world never stirs
             if (!registry.valid(joint.connectedBody)) continue;
 
@@ -618,6 +637,9 @@ void PhysicsSystem::Update(entt::registry& registry, float deltaTime,
     for (auto entity : dynamics) {
         auto& transform = dynamics.get<TransformComponent>(entity);
         auto& rigidBody = dynamics.get<RigidBodyComponent>(entity);
+
+        // An inactive body is not integrated: it is not in the world.
+        if (inactive(entity)) continue;
 
         // Kinematic bodies are moved by whatever owns them and never sleep.
         if (rigidBody.isKinematic) continue;
@@ -807,6 +829,7 @@ void PhysicsSystem::Update(entt::registry& registry, float deltaTime,
                              const glm::vec3& localHalfExtent, bool isTrigger,
                              const glm::vec3& localCenter, uint32_t layer,
                              uint32_t collidesWith) {
+        if (inactive(entity)) return;
         auto* transform = registry.try_get<TransformComponent>(entity);
         if (!transform) return;
 
@@ -983,6 +1006,7 @@ void PhysicsSystem::Update(entt::registry& registry, float deltaTime,
                             SphereColliderComponent, HeightfieldColliderComponent>(entity)) {
             continue;
         }
+        if (inactive(entity)) continue;
 
         auto* transform = registry.try_get<TransformComponent>(entity);
         if (!transform) continue;
@@ -1065,6 +1089,7 @@ void PhysicsSystem::Update(entt::registry& registry, float deltaTime,
     for (auto entity : registry.view<HeightfieldColliderComponent>()) {
         if (registry.any_of<BoxColliderComponent, CapsuleColliderComponent,
                             SphereColliderComponent>(entity)) continue;
+        if (inactive(entity)) continue;
 
         auto* transform = registry.try_get<TransformComponent>(entity);
         if (!transform) continue;
@@ -1221,6 +1246,7 @@ void PhysicsSystem::Update(entt::registry& registry, float deltaTime,
     for (auto entity : registry.view<JointComponent>()) {
         const auto& joint = registry.get<JointComponent>(entity);
         if (!joint.enabled || joint.broken || joint.collideConnected) continue;
+        if (jointIsOff(entity, joint)) continue;
         if (joint.connectedBody == entt::null || !registry.valid(joint.connectedBody)) continue;
         jointedApart.push_back(pairKey(entity, joint.connectedBody));
     }
@@ -1961,6 +1987,9 @@ void PhysicsSystem::Update(entt::registry& registry, float deltaTime,
         for (auto entity : registry.view<JointComponent>()) {
             const auto& authored = registry.get<JointComponent>(entity);
             if (!authored.enabled) continue;
+            // A joint with an end that is switched off is ignored, as one whose partner was destroyed is: a body that
+            // hung from an inactive partner falls.
+            if (jointIsOff(entity, authored)) continue;
             // A joint that has already let go stays let go until something
             // clears the flag - a script, the inspector, or reloading the
             // scene, which does not carry it.
@@ -2619,9 +2648,16 @@ template <typename Wanted, typename Visit>
 void forEachShape(entt::registry& registry, Wanted&& wanted, Visit&& visit) {
     QueryShapeMemo& memo = QueryShapeMemo::For(registry);
 
+    // An inactive collider is not in the world, so a ray, an overlap and a grounding check do not see it (card S5).
+    const bool anyInactive = Activation::Any(registry);
+    const auto inactive = [&registry, anyInactive](entt::entity entity) {
+        return anyInactive && !Activation::IsActive(registry, entity);
+    };
+
     const auto collect = [&](entt::entity entity, QueryShape::Kind kind,
                              const glm::vec3& localHalfExtent, bool isTrigger,
                              const glm::vec3& localCenter, uint32_t layer) {
+        if (inactive(entity)) return;
         if (!wanted(entity, isTrigger, layer)) return;
         const auto* transform = registry.try_get<TransformComponent>(entity);
         if (!transform) return;
@@ -2722,6 +2758,7 @@ void forEachShape(entt::registry& registry, Wanted&& wanted, Visit&& visit) {
                             HeightfieldColliderComponent>(entity)) {
             continue;
         }
+        if (inactive(entity)) continue;
         const auto& authored = registry.get<ConvexHullColliderComponent>(entity);
         // Only the bounds are copied out, so no pointer into the cache outlives
         // this call and the step's Trim cannot leave one dangling.
@@ -2742,6 +2779,7 @@ void forEachShape(entt::registry& registry, Wanted&& wanted, Visit&& visit) {
     for (auto entity : registry.view<HeightfieldColliderComponent>()) {
         if (registry.any_of<BoxColliderComponent, CapsuleColliderComponent,
                             SphereColliderComponent>(entity)) continue;
+        if (inactive(entity)) continue;
 
         const auto* transform = registry.try_get<TransformComponent>(entity);
         if (!transform) continue;

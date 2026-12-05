@@ -1,3 +1,4 @@
+#include "core/Activation.hpp"
 #include "core/SpriteAnimationSystem.hpp"
 
 #include <cmath>
@@ -148,14 +149,22 @@ void SpriteAnimationSystem::Update(entt::registry& registry, float fixedDelta) {
     // not been given to it yet is still a clock, and stopping it because
     // nothing is drawing it would make the animation jump the moment one was
     // attached.
+    //
+    // A switched-off flipbook is the exception, and it is not the case that comment is about: a sprite whose material
+    // is not attached YET is still a clock, a sprite that has been switched off is not one. Its clock is hashed state
+    // and it stops, resuming where it was (core/Activation.hpp).
+    const bool anyInactive = Activation::Any(registry);
     for (auto entity : registry.view<SpriteAnimationComponent>()) {
+        if (anyInactive && !Activation::IsActive(registry, entity)) continue;
         Advance(registry.get<SpriteAnimationComponent>(entity), fixedDelta);
     }
 }
 
 void SpriteAnimationSystem::Apply(entt::registry& registry) {
+    const bool anyInactive = Activation::Any(registry);
     auto view = registry.view<SpriteAnimationComponent, MaterialComponent>();
     for (auto entity : view) {
+        if (anyInactive && !Activation::IsActive(registry, entity)) continue;
         const auto& sprite = view.get<SpriteAnimationComponent>(entity);
         auto& material = view.get<MaterialComponent>(entity);
 

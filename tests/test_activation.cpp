@@ -20,6 +20,24 @@
 #include "TestHarness.hpp"
 
 #include "core/Activation.hpp"
+#include "core/AnimationSystem.hpp"
+#include "core/AudioEngine.hpp"
+#include "core/AudioSystem.hpp"
+#include "core/ContactTracker.hpp"
+#include "core/EcsUtils.hpp"
+#include "core/Light2D.hpp"
+#include "core/LightSelection.hpp"
+#include "core/MaterialSystem.hpp"
+#include "core/NavSystem.hpp"
+#include "core/ParticleSystem.hpp"
+#include "core/PhysicsSystem.hpp"
+#include "core/ScriptEngine.hpp"
+#include "core/ScriptPluginApi.h"
+#include "core/ScriptRegistry.hpp"
+#include "core/SimulationClock.hpp"
+#include "core/SpriteAnimationSystem.hpp"
+#include "core/UIInput.hpp"
+#include "core/UISystem.hpp"
 #include "core/ComponentCodec.hpp"
 #include "core/Components.hpp"
 #include "core/EntityIds.hpp"
@@ -384,6 +402,599 @@ static void testSwitchingASubtreeOnForgetsTheDrawingHistoryOfEveryDescendant() {
     CHECK_MSG(!registry.get<InterpolatedCameraComponent>(child).captured, "and on a descendant's camera");
 }
 
+// --- physics: inactive is absent ---------------------------------------------------------------------------------------
+//
+// The strongest statement that can be made about "inactive means absent" for the solver: two worlds, one with an extra
+// box and a hinge switched off and one without them, step the same 120 times, and every body they share is bit for bit
+// the same - transform, velocity, sleep - whatever the extras would have done to them had they been there. Then the
+// queries, which gather colliders on their own path, answer the same; a trigger the inactive body was inside gets its
+// Exit; and a body that hung from an inactive partner falls, as it does when its partner is destroyed.
+
+namespace {
+
+uint32_t bitsOf(float value) {
+    uint32_t bits = 0;
+    std::memcpy(&bits, &value, sizeof(bits));
+    return bits;
+}
+
+bool sameBits(const glm::vec3& a, const glm::vec3& b) {
+    return bitsOf(a.x) == bitsOf(b.x) && bitsOf(a.y) == bitsOf(b.y) && bitsOf(a.z) == bitsOf(b.z);
+}
+
+entt::entity makeBody(entt::registry& registry, const char* tag, const glm::vec3& position, float mass = 1.0f) {
+    const entt::entity entity = makeEntity(registry, tag, position);
+    registry.emplace<RigidBodyComponent>(entity).mass = mass;
+    registry.emplace<BoxColliderComponent>(entity);
+    return entity;
+}
+
+entt::entity makeStatic(entt::registry& registry, const char* tag, const glm::vec3& position, const glm::vec3& scale) {
+    const entt::entity entity = makeEntity(registry, tag, position);
+    registry.get<TransformComponent>(entity).scale = scale;
+    registry.emplace<BoxColliderComponent>(entity);
+    return entity;
+}
+
+struct PhysicsWorld {
+    entt::registry registry;
+    std::vector<entt::entity> shared;          // the bodies both worlds have, in the same order
+    entt::entity trigger{entt::null};
+    entt::entity hanger{entt::null};
+    entt::entity extraBody{entt::null};
+    entt::entity extraJointBody{entt::null};
+};
+
+// `extras`: build the box that lies across the falling crate's path and the hinge it hangs from, and switch them off.
+// The world WITHOUT them builds the crate's partner and destroys it, which is the "destroyed partner is ignored" branch
+// the inactive partner must take as well.
+void buildPhysicsWorld(PhysicsWorld& world, bool extras) {
+    entt::registry& registry = world.registry;
+    world.shared.push_back(makeStatic(registry, "Floor", glm::vec3(0.0f, -0.5f, 0.0f), glm::vec3(30.0f, 1.0f, 30.0f)));
+    world.shared.push_back(makeBody(registry, "Crate", glm::vec3(0.0f, 4.0f, 0.0f)));
+    world.shared.push_back(makeBody(registry, "Sitter", glm::vec3(3.0f, 0.5f, 0.0f)));
+    world.shared.push_back(makeBody(registry, "Faller", glm::vec3(-3.0f, 2.0f, 0.2f)));
+
+    // A trigger volume that contains the place the extra body will be.
+    world.trigger = makeStatic(registry, "Zone", glm::vec3(6.0f, 1.0f, 0.0f), glm::vec3(3.0f));
+    registry.get<BoxColliderComponent>(world.trigger).isTrigger = true;
+    world.shared.push_back(world.trigger);
+
+    // A body hung from a partner that is inactive (or, in the other world, gone).
+    world.hanger = makeBody(registry, "Hanger", glm::vec3(-6.0f, 3.0f, 0.0f));
+    world.shared.push_back(world.hanger);
+    const entt::entity partner = makeBody(registry, "Partner", glm::vec3(-6.0f, 5.0f, 0.0f));
+    auto& hang = registry.emplace<JointComponent>(world.hanger);
+    hang.type = JointComponent::Type::Distance;
+    hang.connectedBody = partner;
+    hang.distance = 2.0f;
+    if (extras) {
+        Activation::SetActive(registry, partner, false);
+        world.extraJointBody = partner;
+    } else {
+        registry.destroy(partner);
+    }
+
+    if (extras) {
+        // A box across the crate's path and another inside the trigger, and a hinge from one to the other: all of it
+        // switched off by the ONE flag on a parent, which is the way a game would do it.
+        const entt::entity holder = makeEntity(registry, "Holder", glm::vec3(0.0f));
+        const entt::entity block = makeBody(registry, "Block", glm::vec3(0.2f, 2.0f, 0.0f), 4.0f);
+        const entt::entity inside = makeBody(registry, "InsideZone", glm::vec3(6.0f, 1.0f, 0.0f));
+        registry.emplace<HierarchyComponent>(block, holder);
+        registry.emplace<HierarchyComponent>(inside, holder);
+        auto& hinge = registry.emplace<JointComponent>(block);
+        hinge.type = JointComponent::Type::Hinge;
+        hinge.connectedBody = inside;
+        Activation::SetActive(registry, holder, false);
+        world.extraBody = block;
+    }
+}
+
+} // namespace
+
+static void testInactiveBodyIsAbsentToThePhysicsStep() {
+    PhysicsWorld with;
+    PhysicsWorld without;
+    buildPhysicsWorld(with, true);
+    buildPhysicsWorld(without, false);
+
+    // The queries first, while nothing has moved: a ray down through the inactive block, a sphere around it, and a
+    // grounding check just above it, against the world that never had it.
+    const glm::vec3 above(0.2f, 3.0f, 0.0f);   // under the falling crate (its bottom is at 3.5), over the block (its top is at 2.5)
+    const auto withRay = PhysicsSystem::Raycast(with.registry, above, glm::vec3(0.0f, -1.0f, 0.0f), 20.0f);
+    const auto withoutRay = PhysicsSystem::Raycast(without.registry, above, glm::vec3(0.0f, -1.0f, 0.0f), 20.0f);
+    CHECK_MSG(withRay.hit == withoutRay.hit, "a ray answers the same with the inactive block in the world as without it");
+    CHECK_MSG(withRay.hit && withoutRay.hit && withRay.distance == withoutRay.distance,
+              "and finds the same thing at the same distance: the floor, not the block");
+    std::vector<entt::entity> withOverlap;
+    std::vector<entt::entity> withoutOverlap;
+    PhysicsSystem::OverlapSphere(with.registry, glm::vec3(0.2f, 2.0f, 0.0f), 1.0f, withOverlap);
+    PhysicsSystem::OverlapSphere(without.registry, glm::vec3(0.2f, 2.0f, 0.0f), 1.0f, withoutOverlap);
+    CHECK_EQ(withOverlap.size(), withoutOverlap.size());
+    CHECK_MSG(std::find(withOverlap.begin(), withOverlap.end(), with.extraBody) == withOverlap.end(),
+              "an overlap does not list the inactive block");
+    const glm::vec3 onTheBlock(0.2f, 2.55f, 0.0f);   // just over the block's top
+    CHECK_MSG(!PhysicsSystem::IsGrounded(with.registry, onTheBlock, 0.2f),
+              "a point just over an inactive block is not grounded: the block is not there to stand on");
+    CHECK(PhysicsSystem::IsGrounded(with.registry, onTheBlock, 0.2f) == PhysicsSystem::IsGrounded(without.registry, onTheBlock, 0.2f));
+    {
+        // The control: with the block switched ON the same ray stops at it, so the equality above is not two empty answers.
+        PhysicsWorld control;
+        buildPhysicsWorld(control, true);
+        Activation::SetActive(control.registry, control.registry.get<HierarchyComponent>(control.extraBody).parent, true);
+        const auto activeRay = PhysicsSystem::Raycast(control.registry, above, glm::vec3(0.0f, -1.0f, 0.0f), 20.0f);
+        CHECK_MSG(activeRay.hit && activeRay.entity == control.extraBody,
+                  "the control: with the block switched ON the same ray stops at it");
+        CHECK_MSG(PhysicsSystem::IsGrounded(control.registry, onTheBlock, 0.2f),
+                  "and a point just over it is grounded");
+        std::vector<entt::entity> activeOverlap;
+        PhysicsSystem::OverlapSphere(control.registry, glm::vec3(0.2f, 2.0f, 0.0f), 1.0f, activeOverlap);
+        CHECK_MSG(std::find(activeOverlap.begin(), activeOverlap.end(), control.extraBody) != activeOverlap.end(),
+                  "and the overlap lists it");
+    }
+
+    // 120 steps, a contact tracker fed as the app feeds it.
+    ContactTracker withTracker;
+    ContactTracker withoutTracker;
+    for (int step = 0; step < 120; ++step) {
+        std::vector<PhysicsSystem::Contact> a;
+        std::vector<PhysicsSystem::Contact> b;
+        PhysicsSystem::Update(with.registry, 1.0f / 60.0f, &a);
+        PhysicsSystem::Update(without.registry, 1.0f / 60.0f, &b);
+        withTracker.Update(a);
+        withoutTracker.Update(b);
+    }
+
+    for (size_t i = 0; i < with.shared.size(); ++i) {
+        const entt::entity a = with.shared[i];
+        const entt::entity b = without.shared[i];
+        const std::string name = with.registry.get<TagComponent>(a).tag;
+        CHECK_MSG(sameBits(with.registry.get<TransformComponent>(a).position, without.registry.get<TransformComponent>(b).position),
+                  name + ": the position is bit for bit the same as in the world without the inactive bodies");
+        CHECK_MSG(sameBits(with.registry.get<TransformComponent>(a).rotation, without.registry.get<TransformComponent>(b).rotation),
+                  name + ": and the rotation");
+        const auto* bodyA = with.registry.try_get<RigidBodyComponent>(a);
+        const auto* bodyB = without.registry.try_get<RigidBodyComponent>(b);
+        if (bodyA != nullptr && bodyB != nullptr) {
+            CHECK_MSG(sameBits(bodyA->velocity, bodyB->velocity), name + ": and the velocity");
+            CHECK_MSG(bodyA->isSleeping == bodyB->isSleeping && bitsOf(bodyA->sleepTimer) == bitsOf(bodyB->sleepTimer),
+                      name + ": and the sleep state");
+        }
+    }
+
+    // The hanging body fell: its partner is not in the world, so the joint is ignored, as for a destroyed partner.
+    CHECK_MSG(with.registry.get<TransformComponent>(with.hanger).position.y < 1.0f,
+              "a body hung from an inactive partner falls to the floor");
+
+    // The inactive block is where it was left: it was not integrated, and nothing moved it.
+    CHECK_MSG(sameBits(with.registry.get<TransformComponent>(with.extraBody).position, glm::vec3(0.2f, 2.0f, 0.0f)),
+              "the inactive block was not integrated: it did not fall");
+    CHECK_MSG(!with.registry.get<RigidBodyComponent>(with.extraBody).isSleeping, "and did not go to sleep either");
+
+    // Contacts: the zone saw nothing of the inactive body, so it has no events and never will.
+    CHECK_EQ(withTracker.CountFor(with.trigger), withoutTracker.CountFor(without.trigger));
+}
+
+static void testDeactivatingABodyInsideATriggerEndsItsContact() {
+    // "An inactive body is not in the world, so its contacts end and ContactTracker reports Exit on the next tick."
+    entt::registry registry;
+    const entt::entity zone = makeStatic(registry, "Zone", glm::vec3(0.0f, 1.0f, 0.0f), glm::vec3(4.0f));
+    registry.get<BoxColliderComponent>(zone).isTrigger = true;
+    const entt::entity body = makeBody(registry, "Visitor", glm::vec3(0.0f, 1.0f, 0.0f));
+    registry.get<RigidBodyComponent>(body).useGravity = false;
+
+    ContactTracker tracker;
+    const auto tick = [&] {
+        std::vector<PhysicsSystem::Contact> contacts;
+        PhysicsSystem::Update(registry, 1.0f / 60.0f, &contacts);
+        tracker.Update(contacts);
+    };
+    tick();
+    tick();
+    const auto* events = tracker.For(zone);
+    CHECK_MSG(events != nullptr && !events->empty() && events->front().phase == ContactTracker::Phase::Stay,
+              "the visitor is inside the zone and stays there");
+
+    Activation::SetActive(registry, body, false);
+    tick();
+    events = tracker.For(zone);
+    CHECK_MSG(events != nullptr && !events->empty() && events->front().phase == ContactTracker::Phase::Exit,
+              "switched off, the body is not in the world: the zone is told it left");
+    tick();
+    CHECK_MSG(tracker.CountFor(zone) == 0, "and a tick later there is nothing to say");
+
+    Activation::SetActive(registry, body, true);
+    tick();
+    events = tracker.For(zone);
+    CHECK_MSG(events != nullptr && !events->empty() && events->front().phase == ContactTracker::Phase::Enter,
+              "switched back on, it enters again");
+}
+
+// --- the gathers that hand out slots -------------------------------------------------------------------------------------
+
+static void testGatherUvTransformsSkipsHiddenAndInactiveRenderables() {
+    // The engine walked every MaterialComponent for a texture-coordinate slot whether or not anything drew it, so a
+    // hidden pooled quad still held one (Penumbra's workaround, and its 1024-particle budget). A material whose entity is
+    // hidden (isVisible false: the main draw, the shadow pass and the bounds all skip it) or switched off spends none, and
+    // has its slot RESET so a material that scrolled last frame keeps no stale slot. A material with no renderable at all
+    // is still served, which is what the materials suite pins.
+    const auto scrolling = [](entt::registry& registry, entt::entity entity, bool renderable, bool visible) {
+        auto& material = registry.emplace<MaterialComponent>(entity);
+        material.uvOffset = glm::vec2(0.25f, 0.0f);
+        material.uvSlot = 7;   // stale: left over from a frame it was drawn in
+        if (renderable) registry.emplace<RenderableComponent>(entity).isVisible = visible;
+    };
+    entt::registry registry;
+    const entt::entity hidden = registry.create();
+    const entt::entity inactive = registry.create();
+    const entt::entity drawn = registry.create();
+    const entt::entity bare = registry.create();
+    scrolling(registry, hidden, true, false);
+    scrolling(registry, inactive, true, true);
+    scrolling(registry, drawn, true, true);
+    scrolling(registry, bare, false, true);
+    Activation::SetActive(registry, inactive, false);
+
+    std::vector<UvTransform> out;
+    uint32_t dropped = 0;
+    // Room for slot 0, one drawn material and one without a renderable: three, and not five.
+    const uint32_t count = MaterialSystem::GatherUvTransforms(registry, out, 3, &dropped);
+    CHECK_EQ(count, uint32_t{3});
+    CHECK_EQ(dropped, uint32_t{0});
+    CHECK_MSG(registry.get<MaterialComponent>(hidden).uvSlot == 0, "a hidden quad takes no slot and its stale one is reset");
+    CHECK_MSG(registry.get<MaterialComponent>(inactive).uvSlot == 0, "an inactive quad likewise");
+    CHECK_MSG(registry.get<MaterialComponent>(drawn).uvSlot != 0, "a drawn scrolling material takes one");
+    CHECK_MSG(registry.get<MaterialComponent>(bare).uvSlot != 0, "and so does one with no renderable at all");
+    CHECK(registry.get<MaterialComponent>(drawn).uvSlot != registry.get<MaterialComponent>(bare).uvSlot);
+
+    // Switched back on, it is served again.
+    Activation::SetActive(registry, inactive, true);
+    MaterialSystem::GatherUvTransforms(registry, out, 8, &dropped);
+    CHECK_MSG(registry.get<MaterialComponent>(inactive).uvSlot != 0, "an entity switched back on takes a slot again");
+}
+
+static void testGatherPalettesSkipsInactiveSkins() {
+    // Palette capacity is spent in pool order, so an inactive skin that came first used to starve the active one.
+    for (const bool inactiveFirst : {false, true}) {
+        entt::registry registry;
+        const auto skin = [&registry]() {
+            const entt::entity entity = registry.create();
+            registry.emplace<SkinnedMeshComponent>(entity).jointMatrices.assign(4, glm::mat4(1.0f));
+            return entity;
+        };
+        // EnTT walks a pool back to front, so the entity made LAST is visited first.
+        entt::entity active = entt::null;
+        entt::entity inactive = entt::null;
+        if (inactiveFirst) {
+            active = skin();
+            inactive = skin();
+        } else {
+            inactive = skin();
+            active = skin();
+        }
+        Activation::SetActive(registry, inactive, false);
+
+        std::vector<glm::mat4> palette;
+        const uint32_t written = AnimationSystem::GatherPalettes(registry, palette, 4);   // room for ONE skin
+        CHECK_EQ(written, uint32_t{4});
+        CHECK_MSG(registry.get<SkinnedMeshComponent>(active).paletteBase == 0,
+                  "the active skin gets the palette, whichever order the pool visits them in");
+        CHECK_MSG(registry.get<SkinnedMeshComponent>(inactive).paletteBase == -1, "the inactive one is drawn unskinned and spends nothing");
+    }
+}
+
+// --- the one camera, the ambient light, the listener ----------------------------------------------------------------------
+
+static void testInactiveCameraLightAndListenerAreIgnored() {
+    entt::registry registry;
+    const auto camera = [&registry](const char* tag, bool primary) {
+        const entt::entity entity = makeEntity(registry, tag);
+        registry.emplace<CameraComponent>(entity).isPrimary = primary;
+        return entity;
+    };
+    const entt::entity ordinary = camera("Ordinary", false);
+    const entt::entity primary = camera("Primary", true);
+    const entt::entity secondPrimary = camera("SecondPrimary", true);
+
+    // EnTT walks back to front: the last made is found first, so the winner of two primaries is the second.
+    CHECK(FindPrimaryCamera(registry) == secondPrimary);
+    Activation::SetActive(registry, secondPrimary, false);
+    CHECK_MSG(FindPrimaryCamera(registry) == primary, "an inactive primary camera gives way to the next active primary");
+    Activation::SetActive(registry, primary, false);
+    CHECK_MSG(FindPrimaryCamera(registry) == ordinary, "then to the first active camera at all");
+    Activation::SetActive(registry, ordinary, false);
+    CHECK_MSG(FindPrimaryCamera(registry) == entt::null, "and with every camera off the scene has none, as a scene with no camera");
+    CHECK_MSG(FirstActiveEntityOf(registry, registry.view<CameraComponent>()) == entt::null, "which is also no listener");
+    Activation::SetActive(registry, ordinary, true);
+    CHECK(FirstActiveEntityOf(registry, registry.view<CameraComponent>()) == ordinary);
+
+    // A camera is inactive through its parent too.
+    const entt::entity rig = makeEntity(registry, "Rig");
+    const entt::entity onRig = makeChild(registry, rig, "OnRig");
+    registry.emplace<CameraComponent>(onRig).isPrimary = true;
+    CHECK(FindPrimaryCamera(registry) == onRig);
+    Activation::SetActive(registry, rig, false);
+    CHECK(FindPrimaryCamera(registry) == ordinary);
+
+    // The ambient light: the first shadow-casting directional light, then any directional, then any light at all, and
+    // an inactive light is none of them.
+    entt::registry lights;
+    const auto light = [&lights](const char* tag, LightType type, bool shadows) {
+        const entt::entity entity = makeEntity(lights, tag);
+        auto& component = lights.emplace<LightComponent>(entity);
+        component.type = static_cast<int>(type);
+        component.castsShadow = shadows;
+        return entity;
+    };
+    const entt::entity lamp = light("Lamp", LightType::Point, false);
+    const entt::entity fill = light("Fill", LightType::Directional, false);
+    const entt::entity sun = light("Sun", LightType::Directional, true);
+    CHECK(FindAmbientLight(lights) == sun);
+    Activation::SetActive(lights, sun, false);
+    CHECK_MSG(FindAmbientLight(lights) == fill, "an inactive shadow-casting sun is not the sky light");
+    Activation::SetActive(lights, fill, false);
+    CHECK(FindAmbientLight(lights) == lamp);
+    Activation::SetActive(lights, lamp, false);
+    CHECK_MSG(FindAmbientLight(lights) == entt::null, "and with every light off there is no ambient source at all");
+}
+
+// --- a census of the systems that simulate or draw entities ----------------------------------------------------------------
+
+namespace {
+
+void census_mover(SupersonicScriptContext* ctx) { ctx->position[0] += 1.0f; }
+
+} // namespace
+
+static void testScriptsSpriteAnimationParticlesAndLightsSkipInactive() {
+    ScriptRegistry::Get().Register("ActivationMover", &census_mover, ScriptRegistry::Origin::Plugin);
+
+    entt::registry registry;
+    const auto add = [&registry](const char* tag) {
+        const entt::entity entity = makeEntity(registry, tag);
+        auto& script = registry.emplace<ScriptComponent>(entity);
+        script.scriptName = "ActivationMover";
+        auto& sprite = registry.emplace<SpriteAnimationComponent>(entity);
+        sprite.columns = 4;
+        sprite.framesPerSecond = 10.0f;
+        registry.emplace<MaterialComponent>(entity);
+        auto& emitter = registry.emplace<ParticleEmitterComponent>(entity);
+        emitter.emitRate = 200.0f;
+        emitter.maxParticles = 50;
+        auto& light = registry.emplace<LightComponent>(entity);
+        light.type = static_cast<int>(LightType::Point);
+        auto& light2d = registry.emplace<Light2DComponent>(entity);
+        light2d.intensity = 1.0f;
+        return entity;
+    };
+    const entt::entity on = add("On");
+    const entt::entity off = add("Off");
+    Activation::SetActive(registry, off, false);
+
+    // Scripts: the inactive entity's script is not called, and its clock does not run.
+    SimulationClock clock;
+    clock.fixedDelta = 1.0f / 60.0f;
+    clock.tick = 30;
+    registry.ctx().insert_or_assign<SimulationClock>(std::move(clock));
+    ScriptEngine::Update(registry, 1.0f / 60.0f);
+    CHECK_MSG(registry.get<TransformComponent>(on).position.x == 1.0f, "the active entity's script ran");
+    CHECK_MSG(registry.get<TransformComponent>(off).position.x == 0.0f, "the inactive entity's script did not");
+    CHECK_MSG(registry.get<ScriptComponent>(off).elapsed == 0.0f, "and its clock was not started");
+
+    // The flipbook clock is hashed state: it stops, and resumes where it was.
+    for (int i = 0; i < 30; ++i) SpriteAnimationSystem::Update(registry, 1.0f / 60.0f);
+    SpriteAnimationSystem::Apply(registry);
+    CHECK_MSG(registry.get<SpriteAnimationComponent>(on).frame != 0 || registry.get<SpriteAnimationComponent>(on).elapsed != 0.0f,
+              "the active flipbook advanced");
+    CHECK_MSG(registry.get<SpriteAnimationComponent>(off).frame == 0 && registry.get<SpriteAnimationComponent>(off).elapsed == 0.0f,
+              "the inactive flipbook did not advance");
+    CHECK_MSG(registry.get<MaterialComponent>(off).uvScale == glm::vec2(1.0f), "and its material was not rewritten");
+
+    // Particles: the emitter does not emit and its particles are not moved (they freeze).
+    for (int i = 0; i < 10; ++i) ParticleSystem::Update(registry, 0.05f);
+    const auto alive = [](const ParticleEmitterComponent& emitter) {
+        size_t count = 0;
+        for (const Particle& particle : emitter.particles) count += particle.active ? 1 : 0;
+        return count;
+    };
+    CHECK_MSG(alive(registry.get<ParticleEmitterComponent>(on)) > 0, "the active emitter emitted");
+    CHECK_MSG(alive(registry.get<ParticleEmitterComponent>(off)) == 0, "the inactive emitter emitted nothing");
+
+    // Lights: neither the scene gather nor the 2D gather lists the inactive entity.
+    const std::vector<entt::entity> chosen = SelectLights(registry, glm::vec3(0.0f), 8);
+    CHECK_EQ(chosen.size(), size_t{1});
+    CHECK_MSG(!chosen.empty() && chosen.front() == on, "the light selection holds only the active light");
+    std::vector<GpuLight2D> packed;
+    std::vector<entt::entity> from;
+    const uint32_t count = Light2D::GatherLights2D(registry, packed, 8, nullptr, &from);
+    CHECK_EQ(count, uint32_t{1});
+    CHECK_MSG(from.size() == 1 && from.front() == on, "and so does the 2D one");
+
+    ScriptRegistry::Get().UnregisterPluginScripts();
+}
+
+static void testNavigationStopsBeingBlockedByAnInactiveCollider() {
+    // An inactive collider is not in the world, so it stops walling the grid: NavSystem stamps what the level blocks.
+    entt::registry registry;
+    const entt::entity wall = makeEntity(registry, "Wall", glm::vec3(5.0f, 0.0f, 5.0f));
+    registry.emplace<BoxColliderComponent>(wall).size = glm::vec3(2.0f, 2.0f, 2.0f);
+    TransformSystem::UpdateWorldTransforms(registry);
+
+    NavBounds bounds;
+    bounds.cellSize = 1.0f;
+    NavGrid blocked;
+    blocked.Resize(10, 10);
+    CHECK_MSG(NavSystem::StampColliders(registry, bounds, blocked) > 0, "the wall blocks cells while it is in the world");
+
+    Activation::SetActive(registry, wall, false);
+    NavGrid freed;
+    freed.Resize(10, 10);
+    CHECK_EQ(NavSystem::StampColliders(registry, bounds, freed), 0u);
+    CHECK_MSG(!freed.Blocked(4, 4) && !freed.Blocked(5, 5), "and the cells under it are open");
+
+    Activation::SetActive(registry, wall, true);
+    NavGrid again;
+    again.Resize(10, 10);
+    CHECK_MSG(NavSystem::StampColliders(registry, bounds, again) > 0, "switched back on, it blocks them again");
+}
+
+// --- audio: the one system that REACTS ----------------------------------------------------------------------------------
+
+static void testAnInactiveEntitysAudioSourceShouldNotSound() {
+    // The decision, with no device needed: audible means authored to play AND switched on in the hierarchy.
+    entt::registry registry;
+    const entt::entity rig = makeEntity(registry, "Rig");
+    const entt::entity speaker = makeChild(registry, rig, "Speaker");
+    auto& source = registry.emplace<AudioSourceComponent>(speaker);
+    source.isPlaying = true;
+    CHECK(AudioSystem::ShouldSound(registry, speaker, source, Activation::Any(registry)));
+    Activation::SetActive(registry, rig, false);
+    CHECK_MSG(!AudioSystem::ShouldSound(registry, speaker, source, Activation::Any(registry)),
+              "a source under a switched-off parent should not sound");
+    Activation::SetActive(registry, rig, true);
+    source.isPlaying = false;
+    CHECK_MSG(!AudioSystem::ShouldSound(registry, speaker, source, Activation::Any(registry)), "and a source authored not to play still does not");
+    source.isPlaying = true;
+    Activation::SetActive(registry, speaker, false);
+    CHECK_MSG(!AudioSystem::ShouldSound(registry, speaker, source, Activation::Any(registry)), "nor one switched off itself");
+}
+
+static void testAnAudioSourceOnAnInactiveEntityFallsSilent() {
+    // A plain skip would leave the voice sounding. An inactive source is treated as not playing, so the existing branch
+    // stops its voice and forgets it.
+    const std::string path = "test_activation_tone_tmp.wav";
+    {
+        std::ofstream f(path, std::ios::binary);
+        const auto u16 = [&f](uint16_t v) { const char b[2] = {static_cast<char>(v & 0xFF), static_cast<char>((v >> 8) & 0xFF)}; f.write(b, 2); };
+        const auto u32 = [&f](uint32_t v) {
+            const char b[4] = {static_cast<char>(v & 0xFF), static_cast<char>((v >> 8) & 0xFF),
+                               static_cast<char>((v >> 16) & 0xFF), static_cast<char>((v >> 24) & 0xFF)};
+            f.write(b, 4);
+        };
+        const uint32_t frames = 22050;
+        f.write("RIFF", 4); u32(36 + frames * 2); f.write("WAVE", 4);
+        f.write("fmt ", 4); u32(16); u16(1); u16(1); u32(22050); u32(44100); u16(2); u16(16);
+        f.write("data", 4); u32(frames * 2);
+        for (uint32_t i = 0; i < frames; ++i) u16(static_cast<uint16_t>(i % 100 * 100));
+    }
+
+    AudioEngine engine;
+    entt::registry registry;
+    const entt::entity entity = makeEntity(registry, "Speaker");
+    auto& source = registry.emplace<AudioSourceComponent>(entity);
+    source.soundFile = path;
+    source.loop = true;
+    source.isPlaying = true;
+
+    AudioSystem::Update(registry, engine, 0.016f);
+    if (registry.get<AudioSourceComponent>(entity).voice == AudioEngine::kInvalidVoice) {
+        test::notChecked("an audio voice could not be started on this machine (no device and no mixer), so the stop was not observed");
+    } else {
+        Activation::SetActive(registry, entity, false);
+        AudioSystem::Update(registry, engine, 0.016f);
+        CHECK_MSG(registry.get<AudioSourceComponent>(entity).voice == AudioEngine::kInvalidVoice,
+                  "switched off, the source's voice is stopped and forgotten");
+        CHECK_MSG(registry.get<AudioSourceComponent>(entity).isPlaying, "the AUTHORED flag is untouched: it plays again when switched on");
+
+        Activation::SetActive(registry, entity, true);
+        AudioSystem::Update(registry, engine, 0.016f);
+        CHECK_MSG(registry.get<AudioSourceComponent>(entity).voice != AudioEngine::kInvalidVoice, "and switched back on it starts again");
+    }
+    std::remove(path.c_str());
+}
+
+// --- the UI: ONE seeding step instead of ten edits ---------------------------------------------------------------------------
+
+static void testInactiveUiSubtreeIsNeitherDrawnNorClicked() {
+    const UIRect screen{glm::vec2(0.0f), glm::vec2(1920.0f, 1080.0f)};
+    const auto button = [](entt::registry& registry, const char* tag, const glm::vec2& offset) {
+        const entt::entity entity = registry.create();
+        registry.emplace<TagComponent>(entity, tag);
+        auto& component = registry.emplace<UIButtonComponent>(entity);
+        component.anchor = UIAnchor::TopLeft;
+        component.offset = offset;
+        component.size = glm::vec2(200.0f, 60.0f);
+        return entity;
+    };
+
+    {
+        // No stack and no clipping panel: the case an early return used to leave without a hidden set.
+        entt::registry registry;
+        const entt::entity panel = registry.create();
+        registry.emplace<UIPanelComponent>(panel);
+        const entt::entity inner = button(registry, "Inner", glm::vec2(40.0f, 40.0f));
+        registry.emplace<HierarchyComponent>(inner, panel);
+        const entt::entity deeper = registry.create();
+        registry.emplace<UIPanelComponent>(deeper);
+        registry.emplace<HierarchyComponent>(deeper, inner);
+        const entt::entity outside = button(registry, "Outside", glm::vec2(40.0f, 200.0f));
+        Activation::SetActive(registry, panel, false);
+
+        const UICanvas::StackedLayout layout = UISystem::LayoutStacks(registry, screen, nullptr, 1.0f);
+        CHECK_MSG(layout.Hidden(panel), "the inactive panel itself is in the hidden set");
+        CHECK_MSG(layout.Hidden(inner) && layout.Hidden(deeper), "and everything under it, at any depth");
+        CHECK_MSG(!layout.Hidden(outside), "and nothing else");
+
+        // A click on the hidden button reaches nothing; one on the other button does.
+        const auto click = [&](const glm::vec2& at) {
+            UICanvas::UIPointer pointer;
+            pointer.position = at;
+            pointer.active = true;
+            pointer.down = false;
+            pointer.wasDown = false;
+            UIInput::Update(registry, screen, pointer, UICanvas::UIKeyboard{}, layout);
+            pointer.down = true;
+            UIInput::Update(registry, screen, pointer, UICanvas::UIKeyboard{}, layout);
+            pointer.down = false;
+            pointer.wasDown = true;
+            UIInput::Update(registry, screen, pointer, UICanvas::UIKeyboard{}, layout);
+        };
+        click(glm::vec2(140.0f, 70.0f));
+        CHECK_MSG(!registry.get<UIButtonComponent>(inner).clicked, "a button under an inactive panel takes no click");
+        click(glm::vec2(140.0f, 230.0f));
+        CHECK_MSG(registry.get<UIButtonComponent>(outside).clicked, "and its neighbour still does");
+    }
+
+    {
+        // A stack whose middle child is switched off lays the other two out as if it were not there.
+        const auto build = [&button](entt::registry& registry, bool middle, bool inactiveMiddle) {
+            const entt::entity stack = registry.create();
+            registry.emplace<UIStackComponent>(stack).spacing = 10.0f;
+            std::vector<entt::entity> rows;
+            for (int i = 0; i < 3; ++i) {
+                if (i == 1 && !middle) continue;
+                const entt::entity row = registry.create();
+                auto& panel = registry.emplace<UIPanelComponent>(row);
+                panel.size = glm::vec2(100.0f, 40.0f);
+                registry.emplace<HierarchyComponent>(row, stack);
+                rows.push_back(row);
+                if (i == 1 && inactiveMiddle) Activation::SetActive(registry, row, false);
+            }
+            (void)button;
+            return rows;
+        };
+        entt::registry withMiddle;
+        entt::registry withoutMiddle;
+        const std::vector<entt::entity> a = build(withMiddle, true, true);
+        const std::vector<entt::entity> b = build(withoutMiddle, false, false);
+        const UICanvas::StackedLayout la = UISystem::LayoutStacks(withMiddle, screen, nullptr, 1.0f);
+        const UICanvas::StackedLayout lb = UISystem::LayoutStacks(withoutMiddle, screen, nullptr, 1.0f);
+        CHECK_EQ(a.size(), size_t{3});
+        CHECK_EQ(b.size(), size_t{2});
+        CHECK_MSG(la.rects.count(a[1]) == 0, "the inactive child takes no row");
+        CHECK_MSG(la.rects.count(a[0]) == 1 && lb.rects.count(b[0]) == 1 && la.rects.count(a[2]) == 1 && lb.rects.count(b[1]) == 1,
+                  "the other two are placed");
+        if (la.rects.count(a[0]) && lb.rects.count(b[0]) && la.rects.count(a[2]) && lb.rects.count(b[1])) {
+            const auto same = [](const UIRect& x, const UIRect& y) {
+                return x.min == y.min && x.max == y.max;
+            };
+            CHECK_MSG(same(la.rects.at(a[0]), lb.rects.at(b[0])) && same(la.rects.at(a[2]), lb.rects.at(b[1])),
+                      "and exactly where they are placed when the middle child is not in the scene at all");
+        }
+    }
+}
+
 static void runTests() {
     testActivationInheritsThroughTheHierarchy();
     testSetActiveNeverAssertsAndSaysWhetherItChangedAnything();
@@ -394,6 +1005,16 @@ static void runTests() {
     testMoveInsideATickWhileInactiveSurvivesReactivation();
     testMoveOutsideATickThenActivateInOneStepSnaps();
     testSwitchingASubtreeOnForgetsTheDrawingHistoryOfEveryDescendant();
+    testInactiveBodyIsAbsentToThePhysicsStep();
+    testDeactivatingABodyInsideATriggerEndsItsContact();
+    testGatherUvTransformsSkipsHiddenAndInactiveRenderables();
+    testGatherPalettesSkipsInactiveSkins();
+    testInactiveCameraLightAndListenerAreIgnored();
+    testScriptsSpriteAnimationParticlesAndLightsSkipInactive();
+    testNavigationStopsBeingBlockedByAnInactiveCollider();
+    testAnInactiveEntitysAudioSourceShouldNotSound();
+    testAnAudioSourceOnAnInactiveEntityFallsSilent();
+    testInactiveUiSubtreeIsNeitherDrawnNorClicked();
 }
 
 TEST_MAIN("test_activation", 60)

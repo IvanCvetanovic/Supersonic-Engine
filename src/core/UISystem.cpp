@@ -1,3 +1,4 @@
+#include "core/Activation.hpp"
 #include "core/UISystem.hpp"
 
 #include "core/Components.hpp"
@@ -220,18 +221,43 @@ UICanvas::StackedLayout layoutStacksImpl(entt::registry& registry, const UIRect&
     auto stacks = registry.view<UIStackComponent>();
     const bool anyStacks = stacks.begin() != stacks.end();
 
+    // SWITCHED-OFF ENTITIES (core/Activation.hpp) join the hidden set, themselves and everything under them, and that is
+    // the whole of what the UI does with the flag: every draw and hit site already tests stacked.Hidden(entity), and both
+    // passes share this one layout. It has to happen BEFORE the early return below, or a scene with an inactive panel and no
+    // stack would draw it.
+    const bool anyInactive = Activation::Any(registry);
+
     // Nothing to lay out and nothing to clip is nothing to do, said here
     // before the hierarchy is walked. The child map below is of EVERY parented
     // entity in the scene, the 3D ones included - a map node and a vector per
     // parent, per frame - and a scene with no stack and no clipping panel
     // built it to hand to a pass that returned without reading it.
-    if (!anyStacks && !anyPanelClips(registry)) return stacked;
+    if (!anyStacks && !anyPanelClips(registry) && !anyInactive) return stacked;
 
     // Children by parent, gathered ONCE and needed by both halves below.
     std::unordered_map<entt::entity, std::vector<entt::entity>> childrenOf;
     for (auto [entity, hierarchy] : registry.view<HierarchyComponent>().each()) {
         if (hierarchy.parent == entt::null) continue;
         childrenOf[hierarchy.parent].push_back(entity);
+    }
+
+    if (anyInactive) {
+        // Each switched-off entity and all its descendants. The insert doubles as the cycle guard, and the set is only
+        // ever asked about, never walked, so the order the pool yields them in cannot reach anything.
+        std::vector<entt::entity> pending;
+        for (const entt::entity root : registry.view<const InactiveComponent>()) {
+            if (!stacked.hidden.insert(root).second) continue;
+            pending.push_back(root);
+            while (!pending.empty()) {
+                const entt::entity parent = pending.back();
+                pending.pop_back();
+                const auto it = childrenOf.find(parent);
+                if (it == childrenOf.end()) continue;
+                for (const entt::entity child : it->second) {
+                    if (stacked.hidden.insert(child).second) pending.push_back(child);
+                }
+            }
+        }
     }
 
     if (!anyStacks) {
@@ -260,6 +286,8 @@ UICanvas::StackedLayout layoutStacksImpl(entt::registry& registry, const UIRect&
     std::function<bool(entt::entity, int, glm::vec2&)> measure =
         [&](entt::entity entity, int depth, glm::vec2& out) -> bool {
         if (depth > 16) return false;
+        // A switched-off element takes no row: its siblings close up as if it were not there.
+        if (stacked.Hidden(entity)) return false;
 
         if (const auto* text = registry.try_get<UITextComponent>(entity)) {
             if (!text->visible) return false;
@@ -415,6 +443,8 @@ UICanvas::StackedLayout layoutStacksImpl(entt::registry& registry, const UIRect&
     // here so the guard is not mistaken for something the tests are watching.
     for (auto [stackEntity, stack] : stacks.each()) {
         if (!stack.visible) continue;
+        // A stack that is switched off, or hangs under something that is, is not laid out.
+        if (stacked.Hidden(stackEntity)) continue;
 
         const auto* hierarchy = registry.try_get<HierarchyComponent>(stackEntity);
         if (hierarchy != nullptr && hierarchy->parent != entt::null &&

@@ -88,7 +88,9 @@ using StackedRects = std::unordered_map<entt::entity, UIRect>;
 struct StackedLayout {
     StackedRects rects;
 
-    // Everything inside a hidden container, at any depth.
+    // Everything inside a hidden container, at any depth - and, since card S5, every entity that is switched off
+    // (core/Activation.hpp) together with everything under it: the entity ITSELF is in the set as well. Both passes skip
+    // what this holds, and the layout takes no row for it.
     std::unordered_set<entt::entity> hidden;
 
     // What each element is confined to by an ancestor that clips, already

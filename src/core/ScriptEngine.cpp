@@ -1,3 +1,4 @@
+#include "core/Activation.hpp"
 #include "core/ScriptEngine.hpp"
 #include "core/EntityLookup.hpp"
 #include "core/EventQueue.hpp"
@@ -1079,11 +1080,16 @@ void ScriptEngine::Update(entt::registry& registry, float deltaTime) {
     std::vector<Result> results;
     results.reserve(view.size());
 
+    // A script on a switched-off entity does not run (core/Activation.hpp), exactly as one that is not enabled: the
+    // script clock keeps running with the simulation and is not restarted when the entity comes back.
+    const bool anyInactive = Activation::Any(registry);
+
     for (auto entity : view) {
         auto* transform = registry.try_get<TransformComponent>(entity);
         auto& script = view.get<ScriptComponent>(entity);
 
         if (!script.isEnabled) continue;
+        if (anyInactive && !Activation::IsActive(registry, entity)) continue;
 
         // Per-entity clock, so oscillators can be rewound and phase-offset from
         // one another. A single file-static made that impossible.

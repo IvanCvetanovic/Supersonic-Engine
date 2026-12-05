@@ -1,3 +1,4 @@
+#include "core/Activation.hpp"
 #include "core/MaterialSystem.hpp"
 #include "core/Log.hpp"
 
@@ -100,6 +101,8 @@ uint32_t MaterialSystem::GatherUvTransforms(entt::registry& registry,
     out.push_back(UvTransform{});
     if (capacity == 0) { report(); return 1; }  // cannot happen; one compare to say so
 
+    const bool anyInactive = Activation::Any(registry);
+
     for (auto entity : registry.view<MaterialComponent>()) {
         auto& material = registry.get<MaterialComponent>(entity);
 
@@ -107,6 +110,22 @@ uint32_t MaterialSystem::GatherUvTransforms(entt::registry& registry,
             // Reset rather than leave alone. A material that scrolled last
             // frame and stopped this one would otherwise keep pointing at a
             // slot that now holds somebody else's transform.
+            material.uvSlot = 0;
+            continue;
+        }
+
+        // A material nothing draws spends no slot (card S5). Both games pool quads by hiding them, and a hidden quad used
+        // to hold one: Penumbra budgets for it, and a scene that ran out of slots drew a whole atlas where a cell was
+        // asked for. Hidden means the renderable's isVisible is false - the main draw, the shadow pass and the scene
+        // bounds all skip such an entity, so no pass reads its slot - or the entity is switched off. A material with no
+        // renderable at all is still served (a sprite whose renderable is added later, and the materials suite's cases).
+        // Reset to 0 like the branch above, so what scrolled last frame keeps no stale slot.
+        bool undrawn = anyInactive && !Activation::IsActive(registry, entity);
+        if (!undrawn) {
+            const auto* renderable = registry.try_get<RenderableComponent>(entity);
+            undrawn = renderable != nullptr && !renderable->isVisible;
+        }
+        if (undrawn) {
             material.uvSlot = 0;
             continue;
         }

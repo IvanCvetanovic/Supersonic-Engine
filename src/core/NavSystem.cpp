@@ -1,3 +1,4 @@
+#include "core/Activation.hpp"
 #include "core/NavSystem.hpp"
 
 #include <algorithm>
@@ -114,9 +115,13 @@ uint32_t NavSystem::StampColliders(const entt::registry& registry, const NavBoun
         }
     };
 
+    // An inactive collider is not in the world, so it stops walling the grid (core/Activation.hpp).
+    const bool anyInactive = Activation::Any(registry);
+
     for (auto [entity, world, box] :
          registry.view<const WorldTransformComponent, const BoxColliderComponent>().each()) {
         if (box.isTrigger) continue;
+        if (anyInactive && !Activation::IsActive(registry, entity)) continue;
         glm::vec3 center, half;
         WorldAabb(world.matrix, box.center, box.size * 0.5f, center, half);
         stamp(center, half);
@@ -125,6 +130,7 @@ uint32_t NavSystem::StampColliders(const entt::registry& registry, const NavBoun
     for (auto [entity, world, sphere] :
          registry.view<const WorldTransformComponent, const SphereColliderComponent>().each()) {
         if (sphere.isTrigger) continue;
+        if (anyInactive && !Activation::IsActive(registry, entity)) continue;
 
         // A sphere stamped as the BOX AROUND IT, deliberately: the cells a
         // sphere covers and the cells its bounding box covers differ only at

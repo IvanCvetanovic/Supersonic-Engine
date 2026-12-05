@@ -1,3 +1,4 @@
+#include "core/Activation.hpp"
 #include "core/AnimationSystem.hpp"
 #include "core/Log.hpp"
 
@@ -239,9 +240,12 @@ void AnimationSystem::SyncSkeletons(entt::registry& registry, AnimationLibrary& 
     // The first clip is a STARTING POINT rather than an authority - the same
     // thing a file's material is, and for the same reason. A game names the
     // clip it wants; this is so a model dropped into the editor moves.
+    const bool anyInactive = Activation::Any(registry);
+
     for (auto entity : registry.view<MeshComponent>(entt::exclude<AnimatorComponent>)) {
         const auto& mesh = registry.get<MeshComponent>(entity);
         if (mesh.filePath.empty()) continue;
+        if (anyInactive && !Activation::IsActive(registry, entity)) continue;
 
         // Acquire caches its misses, so a rigless mesh costs one map lookup a
         // frame here rather than a re-parse.
@@ -256,6 +260,8 @@ void AnimationSystem::SyncSkeletons(entt::registry& registry, AnimationLibrary& 
     }
 
     for (auto entity : registry.view<AnimatorComponent, MeshComponent>()) {
+        // A switched-off model loads no skeleton (the first active frame pays); it is not drawn and does not animate.
+        if (anyInactive && !Activation::IsActive(registry, entity)) continue;
         const auto& mesh = registry.get<MeshComponent>(entity);
 
         const uint32_t skeletonID = library.Acquire(mesh.filePath);
@@ -376,7 +382,11 @@ void AnimationSystem::Advance(entt::registry& registry, const AnimationLibrary& 
     // Animators whose clock moved, for SimCounts when somebody asked (a flow).
     SimCounts* const sim = registry.ctx().find<SimCounts>();
 
+    const bool anyInactive = Activation::Any(registry);
+
     for (auto entity : registry.view<AnimatorComponent, SkinnedMeshComponent>()) {
+        // A switched-off model's clock does not run: it resumes where it was.
+        if (anyInactive && !Activation::IsActive(registry, entity)) continue;
         auto& animator = registry.get<AnimatorComponent>(entity);
         const auto& skin = registry.get<SkinnedMeshComponent>(entity);
 
@@ -423,7 +433,11 @@ void AnimationSystem::EvaluatePoses(entt::registry& registry, const AnimationLib
     // Poses sampled and composed, for SimCounts when somebody asked (a flow).
     SimCounts* const sim = registry.ctx().find<SimCounts>();
 
+    const bool anyInactive = Activation::Any(registry);
+
     for (auto entity : registry.view<AnimatorComponent, SkinnedMeshComponent>()) {
+        // Nothing is drawn from a switched-off model, so no pose is built for it.
+        if (anyInactive && !Activation::IsActive(registry, entity)) continue;
         auto& animator = registry.get<AnimatorComponent>(entity);
         auto& skin = registry.get<SkinnedMeshComponent>(entity);
 
@@ -520,9 +534,18 @@ uint32_t AnimationSystem::GatherPalettes(entt::registry& registry,
     outPalette.clear();
     uint32_t written = 0;
 
+    const bool anyInactive = Activation::Any(registry);
+
     for (auto entity : registry.view<SkinnedMeshComponent>()) {
         auto& skin = registry.get<SkinnedMeshComponent>(entity);
         const auto count = static_cast<uint32_t>(skin.jointMatrices.size());
+
+        // A switched-off skin is not drawn, so it spends none of the palette's capacity (it used to, in pool order, and
+        // starved an active skin behind it). -1 draws unskinned, as the over-capacity branch below does.
+        if (anyInactive && !Activation::IsActive(registry, entity)) {
+            skin.paletteBase = -1;
+            continue;
+        }
 
         if (count == 0 || written + count > capacity) {
             // -1 draws unskinned. The alternative is reading past the end of the

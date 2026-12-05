@@ -1,3 +1,4 @@
+#include "core/Activation.hpp"
 #include "core/DebugDraw.hpp"
 
 #include <algorithm>
@@ -444,9 +445,13 @@ uint32_t EmitColliders(entt::registry& registry, WorldShapes& shapes, const Debu
     // in Play, and in edit mode nothing would. A trim drops only past the cache's cap, never what the solver would not rebuild.
     HeightfieldCache::For(registry).Trim();
 
+    // The debug view shows what the solver collides as, and an inactive collider is not in the world (core/Activation.hpp).
+    const bool anyInactive = Activation::Any(registry);
+
     for (const entt::entity entity : registry.view<WorldTransformComponent>()) {
         const Kind kind = kindOf(registry, entity);
         if (kind == Kind::None) continue;
+        if (anyInactive && !Activation::IsActive(registry, entity)) continue;
 
         const glm::mat4& world = registry.get<WorldTransformComponent>(entity).matrix;
         const glm::vec4 colour = classColour(registry, entity, isTriggerOf(registry, entity, kind), palette);
@@ -494,8 +499,16 @@ uint32_t EmitJoints(entt::registry& registry, WorldShapes& shapes, const DebugDr
     const WorldShapePass pass = passOf(settings);
     constexpr float kAnchorHalf = 0.08f;
 
+    const bool anyInactive = Activation::Any(registry);
+
     for (const entt::entity entity : registry.view<JointComponent>()) {
         const auto& joint = registry.get<JointComponent>(entity);
+        // A joint with an end that is switched off is ignored by the solver, so it is not drawn.
+        if (anyInactive && (!Activation::IsActive(registry, entity) ||
+                            (joint.connectedBody != entt::null && registry.valid(joint.connectedBody) &&
+                             !Activation::IsActive(registry, joint.connectedBody)))) {
+            continue;
+        }
         glm::vec3 anchorA(0.0f);
         glm::vec3 anchorB(0.0f);
         bool hasB = false;

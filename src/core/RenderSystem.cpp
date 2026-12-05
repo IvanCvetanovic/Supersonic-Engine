@@ -1,3 +1,4 @@
+#include "core/Activation.hpp"
 #include "core/Log.hpp"
 #include "core/FloatOrdering.hpp"
 #include "core/RenderSystem.hpp"
@@ -390,9 +391,15 @@ void RenderSystem::SyncResources(entt::registry& registry, MeshRegistry& meshes,
     const RenderSettings* renderSettings = registry.ctx().find<RenderSettings>();
     const bool decodeColour = renderSettings == nullptr || renderSettings->decodesColourTextures();
 
+    // A switched-off entity resolves nothing (core/Activation.hpp): it is not drawn, so its mesh and textures are not
+    // uploaded, and the first frame it is drawn pays for them - which is also the frame it is resolved in, because this
+    // runs before the draw gather.
+    const bool anyInactive = Activation::Any(registry);
+
     auto view = registry.view<RenderableComponent>();
     for (auto entity : view) {
         auto& renderable = view.get<RenderableComponent>(entity);
+        if (anyInactive && !Activation::IsActive(registry, entity)) continue;
 
         auto* meshComponent = registry.try_get<MeshComponent>(entity);
         const auto* materialComponent = registry.try_get<MaterialComponent>(entity);
@@ -607,12 +614,15 @@ void RenderSystem::GatherShadowCasters(entt::registry& registry, MeshRegistry& m
                                        std::vector<ShadowCaster>& out) {
     out.clear();
 
+    const bool anyInactive = Activation::Any(registry);
+
     auto view = registry.view<WorldTransformComponent, RenderableComponent>();
     for (auto entity : view) {
         const auto& world = view.get<WorldTransformComponent>(entity);
         const auto& renderable = view.get<RenderableComponent>(entity);
 
         if (!renderable.isVisible || !renderable.castsShadow) continue;
+        if (anyInactive && !Activation::IsActive(registry, entity)) continue;
 
         // Before the mesh lookup and the eight-corner transform, so a pane of
         // glass costs one try_get rather than the whole caster.
@@ -939,10 +949,12 @@ bool RenderSystem::ComputeSceneBounds(entt::registry& registry, MeshRegistry& me
     outMax = glm::vec3(-big);
 
     bool any = false;
+    const bool anyInactive = Activation::Any(registry);
     auto view = registry.view<WorldTransformComponent, RenderableComponent>();
     for (auto entity : view) {
         const auto& renderable = view.get<RenderableComponent>(entity);
         if (!renderable.isVisible) continue;
+        if (anyInactive && !Activation::IsActive(registry, entity)) continue;
 
         const GpuMesh* mesh = meshes.Get(renderable.meshID);
         if (!mesh || mesh->indexCount == 0) continue;
@@ -1261,12 +1273,15 @@ void RenderSystem::Render(
     static thread_local std::vector<OpaqueDraw> opaque;
     opaque.clear();
 
+    const bool anyInactive = Activation::Any(registry);
+
     auto view = registry.view<WorldTransformComponent, RenderableComponent>();
     for (auto entity : view) {
         const auto& world = view.get<WorldTransformComponent>(entity);
         const auto& renderable = view.get<RenderableComponent>(entity);
 
         if (!renderable.isVisible) continue;
+        if (anyInactive && !Activation::IsActive(registry, entity)) continue;
 
         const GpuMesh* mesh = meshes.Get(renderable.meshID);
         if (!mesh || mesh->indexCount == 0) continue;
@@ -1599,7 +1614,10 @@ void RenderSystem::Render(
         particles.reserve(pooled);
     }
 
+    // (anyInactive: read once for the whole pass, above.)
     for (auto entity : registry.view<ParticleEmitterComponent>()) {
+        // A switched-off emitter draws nothing: its particles are frozen, not shown.
+        if (anyInactive && !Activation::IsActive(registry, entity)) continue;
         const auto& emitter = registry.get<ParticleEmitterComponent>(entity);
 
         for (const auto& particle : emitter.particles) {
