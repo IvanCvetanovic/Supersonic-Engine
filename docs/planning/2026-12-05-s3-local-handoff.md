@@ -100,21 +100,26 @@ cmake --build build-msvc --config Debug --parallel; cmake --build build-msvc --c
 ctest --test-dir build-msvc -C Debug --output-on-failure; ctest --test-dir build-msvc -C Release --output-on-failure
 ```
 **Expect:** no warning (the new files are built with `/W4` and `/WX` through the suites' own flags); `100% tests passed` of 80 entries in each
-configuration, `test_hotreload` Skipped only if the shell is elevated. **A failure means:** the first compile error or warning is the finding.
-Two places the cloud could not see are the likeliest: `src/core/PhysicsQueries.cpp` keeps the old bodies' variables named `near` and `far`
-(they were in `PhysicsSystem.cpp` and compile on MSVC today because nothing includes `windows.h` there; the file includes nothing that does), and
-`tests/test_queries.cpp` writes OBJ files into `std::filesystem::temp_directory_path()` (a path with a space in it is a finding).
+configuration, `test_hotreload` Skipped only if the shell is elevated. **Before calling a `test_scriptabi` failure a finding, run it again:** its one wall-clock case
+(`testWorldPositionCostsTheDepthOfTheHierarchyAndNotItsSquare`, at the first line of its output that says FAIL) fails by itself on a loaded machine, here once in eight
+plain runs at a load of eight with no mutant anywhere (S4's handoff has the same note); any OTHER failing line of it is a finding at once. **A failure means:** the first
+compile error or warning is the finding. Three places the cloud could not see are the likeliest: `src/core/PhysicsQueries.cpp` keeps the old bodies' variables named
+`near` and `far` (they were in `PhysicsSystem.cpp` and compile on MSVC today because nothing includes `windows.h` there; the file includes nothing that does);
+`tests/test_queries.cpp` writes OBJ files into `std::filesystem::temp_directory_path()` (a path with a space in it is a finding); and `testACapsuleHitFromWithinARoundingErrorOfItsSurface...`
+writes two cases as hexadecimal floating-point literals (`0x1.9f0fe8p+0f`, C++17), which GCC and Clang accept and MSVC is believed to accept under `/std:c++20`: if it
+does not, that is a finding about the compiler and the two cases are to be rewritten as decimal literals with nine digits, never dropped.
+
 
 ### 2. `test_queries` on both CPUs, and the numbers to compare
 
 ```bash
-./build-msvc/tests/Release/test_queries.exe | grep -E "oracle:|differential|trail|checks,"
+./build-msvc/tests/Release/test_queries.exe | grep -E "^  (oracle:|differential|S3 query trail)|checks,"
 ```
 ```powershell
-.\build-msvc\tests\Release\test_queries.exe | Select-String "oracle:|differential|trail|checks,"
+.\build-msvc\tests\Release\test_queries.exe | Select-String "^  (oracle:|differential|S3 query trail)|checks,"
 ```
-**Expect:** the last line `test_queries: 813 checks, 0 failures` (the cloud's count on GCC 13.3 and on Clang 18; a different count is a different number of
-`CHECK`s in a loop that depends on a branch of the oracle: say which). The oracle line reads `0 disagreement(s)`: the counts in front of it
+**Expect:** the last line `test_queries: 3405 checks, 0 failures` (the cloud's count on GCC 13.3; the Clang count is given in the table above; a different count is a
+different number of `CHECK`s in a loop that depends on a branch of the oracle or of one of the review pass's random sweeps: say which; the suite fails below 2000). The oracle line reads `0 disagreement(s)`: the counts in front of it
 (`140 scenes, 3920 rays (957 hit, 251 began inside, 2962 missed, 1 left out as ambiguous), 1400 probes (359 found something), 1680 points
 (171 inside something)`; the same on GCC and on Clang) come from the generator and the oracle in double with the C library's `sin` and `cos`, so on MSVC a ray within the 2 mm
 margin of a surface may fall on the other side: **a difference of a few in "hit" or "ambiguous" is expected and is not a failure; any
@@ -123,7 +128,7 @@ prints `45 mismatch(es)` of 199 compared on the cloud, or something of the same 
 **The number that matters across machines** is this line, which is printed and pinned nowhere:
 
 ```
-S3 query trail (600 ticks): state hash ff5a990344033f2a, query bits 8afedebcd357e2e3, 5294 hits
+S3 query trail (600 ticks): state hash ff5a990344033f2a, query bits 439461f8a5908f95, 5294 hits
 ```
 It is a 600-tick world (a floor, a prism, twelve dynamic bodies) with eight rays, a capsule overlap, a box overlap and a point query fired every
 tick, hashed over every bit returned. **Expect the same three numbers on every machine** (GCC 13.3 and Clang 18 on the cloud already agree; MSVC is the third reading, and the suite draws every random number in a stated order for exactly that reason) (the query code is `+ - * /`, `sqrt` and `fabs`, and the world
@@ -154,7 +159,8 @@ Build the benchmark in two trees, the base commit and the tip, on the SAME machi
 git worktree add ../s3-base c877307
 cmake -S ../s3-base -B ../s3-base/build -DCMAKE_BUILD_TYPE=Release -DSUPERSONIC_BUILD_BENCHMARKS=ON && cmake --build ../s3-base/build --config Release --target physics_bench
 cmake -S . -B build-bench -DCMAKE_BUILD_TYPE=Release -DSUPERSONIC_BUILD_BENCHMARKS=ON && cmake --build build-bench --config Release --target physics_bench
-../s3-base/build/tools/bench/physics_bench ; ./build-bench/tools/bench/physics_bench
+# The Visual Studio generator is multi-config: the executable is under Release/ and ends in .exe (a single-config generator such as Ninja has neither).
+../s3-base/build/tools/bench/Release/physics_bench.exe ; ./build-bench/tools/bench/Release/physics_bench.exe
 ```
 ```powershell
 git worktree add ..\s3-base c877307
@@ -163,9 +169,13 @@ cmake -S . -B build-bench -DSUPERSONIC_BUILD_BENCHMARKS=ON; cmake --build build-
 ..\s3-base\build\tools\bench\Release\physics_bench.exe; .\build-bench\tools\bench\Release\physics_bench.exe
 ```
 **Expect:** the `stacks`, `queries` and `chains` checksums are EQUAL between the two runs (the cloud's, for orientation only, are
-`d4249878ec95c880 cbcced82187a528c 1742f35dae6322aa`), and `queries`' `hits` is equal too on the cloud (`181952`; if it differs on a laptop, say by how much:
-the card allows it to move because the answers are exact now, the checksum may not). The new `exact` and `spheres` lines are new: write down
-`exact ... ms/iter`, `checksum` and `hits`, and the `spheres old ... exact ...` pair (cloud, a shared box: old 0.31 to 0.52 ms, exact 0.54 to 0.77 ms per 50 overlaps; scene D `exact` 3.2 to 3.5 ms/iter, checksum `9249785c4fd5949c`, `hits 116`, a same-machine value like the others).
+`d4249878ec95c880 cbcced82187a528c 1742f35dae6322aa`), and `queries`' `hits` is `181952` on the base and `181951` on the tip on the cloud (the exact answers move it
+by one, which the card allows; if a laptop's differs from its own base by more, say by how much: the checksum may not move at all). The new `exact` and `spheres` lines are new: write down
+`exact ... ms/iter`, `checksum` and `hits`, and the `spheres old ... exact ...` pair (cloud, a shared box: old 0.31 to 0.52 ms, exact 0.54 to 0.77 ms per 50 overlaps; scene D `exact` about 3 ms/iter, checksum `16b9f2fe6af13f97`, `hits 134`). **Scene D is the one `physics_bench` line meant to be the same on every machine**: its scene is built from its own
+generator in a stated order (the first version used `std::uniform_real_distribution` and arguments evaluated in an unspecified order, so it was a different scene on
+every compiler and library), and its checksum is over the bits the queries return. Expect the same `16b9f2fe6af13f97` and `134` on the laptop's MSVC build, and write it
+down beside the trail's three numbers: a different value there is the same kind of finding as a different trail. (Scenes A to C keep their older generator and are
+same-machine values.)
 Also write down scene B's `queries` ms/step for the base and the tip: the exact queries cost more than the old ones and the cloud's reading is **1.5 to 1.8 times** (2.9 to 4.2 ms on the base, 4.3 to 6.1 on the tip, interleaved on a shared box; the factor is the thing to compare, not the milliseconds). A laptop reading much worse than that is a finding about the bound pass (`rayMissesBounds`), which no suite times.
 **A failure means:** a checksum of A, B or C that moved is a solver change, never a value to accept.
 
@@ -181,7 +191,8 @@ No cloud suite loads the rebuilt sample plugin (`test_hotreload` loads libraries
 2. Build the BASE commit's `GameScripts` (14.4) into a folder, copy it over the tip's `GameScripts.dll`, start the tip's engine: **Expect** it loads (a 14.4
    plugin is a prefix of 14.5) with no refusal line.
 3. Build the TIP's `GameScripts` (14.5), copy it beside a BASE `SupersonicEngine.exe` (14.4): **Expect** one error line that names both numbers, of the form
-   `plugin API 14.5 is newer than this engine's 14.4`, and the engine running on without it.
+   `plugin API 14.5 is newer than the engine's 14.4: it may call a slot this engine does not have; rebuild the plugin against this engine's header, or update the engine`
+   (`HotReloadEngine.cpp`), and the engine running on without it.
 **A failure means:** step 2 refused is a prefix-rule bug; step 3 loaded is the worse one (the plugin could call `raycastAll`, which is not there).
 
 ### 6. Both games against the branch
@@ -202,23 +213,38 @@ None for the engine. (The debug draw's collider outlines, S22a, draw the solver'
 
 ## Still open from Wave 0
 
-S3 touched nothing a Wave 0 handoff asks about except where it says so, but those handoffs are still open and this is where they are listed, so that nothing
-that needs a laptop is forgotten. Each file's own Outcome section is where its results go; none has been filled in by the cloud.
+S3 touched nothing a Wave 0 handoff asks about except where the last column says so, but all thirteen Wave 0 rows of the tracker (E0, S7, S8, X2,
+S6, S4, S22a, S28, F8, F13, S9, F3 and HU17) are still in review and wait for a laptop, and this is where they are listed, so that nothing that needs a laptop is
+forgotten. **The authoritative index is the Wave 0 local testing queue**, `docs/planning/2026-12-05-local-testing-queue.md` (commit `6cf2e18` of
+`claude/beautiful-cray-qs85oy`, which carries `c877307`; it is not on this branch and is not linked here for that reason): 674 rows in 16 phases, in the order to run
+them, each row with the machine, who and the number or string to expect, and the owner decisions with their defaults. The table below is a shorter index of the
+SAME sources, one line each, with the queue's row count, so that a reader of this file cannot miss one; it was incomplete in the first version of this file (X2,
+the F3 bootstrap, the 11 November handoff and the legs record were missing, and the Outcome sections it points to are all still empty: none has been filled in by the cloud).
 
-| Handoff | What it still needs from a laptop | S3's effect on it |
-|---|---|---|
-| [E0](2026-11-28-e0-local-handoff.md) | The two lines joined: MSVC build and every suite, determinism on MSVC, the device suites on both GPUs, the replay round trip across the CPUs, the shader byte check, `physics_bench` equality (E6), pictures, both games | `test_queries` is one more suite (80 ctest entries); E6 now prints a scene D beside A to C, whose checksums are unchanged |
-| [F13](2026-11-28-f13-local-handoff.md) | The fixture suite: MSVC CPU leg, a baseline recorded per GPU, the check, the cross-GPU diff, the eyes | none: no picture can move (nothing in the renderer, the shaders or a scene changed) |
-| [F3](2026-11-28-f3-local-handoff.md) | The pinned shader compiler on Windows: the lock, 18 of 18 blobs, `spirv-val`, the guard through a real configure, the second laptop | none: `git status -- assets/shaders` is empty |
-| [F8](2026-11-28-f8-local-handoff.md) | The GPU-pass harness: `test_gpupass` on each GPU, the layers, synchronization validation and its control, the editor under the layers | none |
-| [S22a](2026-11-28-s22a-local-handoff.md) | The physics debug view: the device suites on both GPUs, the hull-heavy scene and the editor wiring by eye | none: the view draws the solver's own gather and calls no query |
-| [S28](2026-11-28-s28-local-handoff.md) | The speed suite on MSVC (do the counts reproduce), per-machine baselines, the allocation ceilings, GPU timers and capture labels on real GPUs | none: no speed scene queries, and `test_speed`, which asserts the exact `SimCounts`, passes on the cloud (below) |
-| [S4](2026-11-28-s4-local-handoff.md) | Script ABI 14.0: MSVC build, the sample plugin under `/we4244`, hot reload by hand with a real DLL, the replays, mouse look by eye, the editor's undo and Stop, both games | **step S3 (hot reload by hand) is the one to repeat on this tip**: the minor is 5 now, and this file's step 5 is the check of the prefix rule against a real library |
-| [S6](2026-11-28-s6-local-handoff.md) | Names and groups: the `SignalDemo` replay on MSVC and across the CPUs, the Inspector's chips by eye, both games | none |
-| [S7](2026-11-28-s7-local-handoff.md) | Time control: the replays, the hold probe, a stalled replay, the editor and a pause menu by eye, a 600-frame windowed run, both games | none |
-| [S8](2026-11-28-s8-local-handoff.md) | The random service: the pinned legs on both laptops, the replays, the seed through the real app on Windows, the look by eye, both games | none |
-| [S9](2026-11-28-s9-local-handoff.md) | Present mode, frame limiter, cursor: `PreciseSleep` on MSVC, the modes each laptop offers, the layers, the cursor baseline pair, ABI 14.4 on Windows | the header's history now has a 14.5 entry above 14.4 and the minor is 5: step 12 reads 14.4's numbers, which are all still true |
-| [HU17](2026-11-29-hu17-local-handoff.md) | The simulation driver and the headless run: MSVC, every suite, the pinned replays through the real app and through `SupersonicHeadless`, the corpus across the modes and the CPUs, the old tree's base on a laptop, the editor session by eye, both games | none: S3 neither touches the tick nor adds a corpus line, and the corpus compare against the cloud's base was rerun after S3 and is identical (below) |
+| Code | Source | What it still needs from a laptop | Queue rows | S3's effect on it |
+|---|---|---|---|---|
+| E0 | [2026-11-28-e0-local-handoff.md](2026-11-28-e0-local-handoff.md) | The two lines joined: MSVC build and every suite, determinism on MSVC, the device suites on both GPUs, the replay round trip across the CPUs, the shader byte check, `physics_bench` equality (E6), pictures, both games | 50 | `test_queries` is one more suite (80 ctest entries); E6 now prints a scene D beside A to C, whose checksums are unchanged |
+| F13 | [2026-11-28-f13-local-handoff.md](2026-11-28-f13-local-handoff.md) | The fixture suite: MSVC CPU leg, a baseline recorded per GPU, the check, the cross-GPU diff, the eyes | 34 | none: no picture can move (nothing in the renderer, the shaders or a scene changed) |
+| F3 | [2026-11-28-f3-local-handoff.md](2026-11-28-f3-local-handoff.md) | The pinned shader compiler on Windows: the lock, 18 of 18 blobs, `spirv-val`, the guard through a real configure, the second laptop | 59 | none: `git status -- assets/shaders` is empty |
+| F3B | [docs/handoffs/shaders/2026-11-28-f3-bootstrap.md](../handoffs/shaders/2026-11-28-f3-bootstrap.md) | The bootstrap sitting of F3: a 25-line file with no steps of its own, which points at the F3 handoff's steps (its Outcome goes into the F3 handoff); the queue lists the steps again under this code, each saying which F3 row is the same run | 32 (3 its own, 29 F3's) | none |
+| F8 | [2026-11-28-f8-local-handoff.md](2026-11-28-f8-local-handoff.md) | The GPU-pass harness: `test_gpupass` on each GPU, the layers, synchronization validation and its control, the editor under the layers | 30 | none |
+| S22a | [2026-11-28-s22a-local-handoff.md](2026-11-28-s22a-local-handoff.md) | The physics debug view: the device suites on both GPUs, the hull-heavy scene and the editor wiring by eye | 54 | none: the view draws the solver's own gather and calls no query |
+| S28 | [2026-11-28-s28-local-handoff.md](2026-11-28-s28-local-handoff.md) | The speed suite on MSVC (do the counts reproduce), per-machine baselines, the allocation ceilings, GPU timers and capture labels on real GPUs | 47 | none: no speed scene queries, and `test_speed`, which asserts the exact `SimCounts`, passes on the cloud (below) |
+| S4 | [2026-11-28-s4-local-handoff.md](2026-11-28-s4-local-handoff.md) | Script ABI 14.0: MSVC build, the sample plugin under `/we4244`, hot reload by hand with a real DLL, the replays, mouse look by eye, the editor's undo and Stop, both games | 41 | **its step S3 (hot reload by hand) is the one to repeat on this tip**: the minor is 5 now, and this file's step 5 is the check of the prefix rule against a real library |
+| S6 | [2026-11-28-s6-local-handoff.md](2026-11-28-s6-local-handoff.md) | Names and groups: the `SignalDemo` replay on MSVC and across the CPUs, the Inspector's chips by eye, both games | 29 | none |
+| S7 | [2026-11-28-s7-local-handoff.md](2026-11-28-s7-local-handoff.md) | Time control: the replays, the hold probe, a stalled replay, the editor and a pause menu by eye, a 600-frame windowed run, both games | 40 | none |
+| S8 | [2026-11-28-s8-local-handoff.md](2026-11-28-s8-local-handoff.md) | The random service: the pinned legs on both laptops, the replays, the seed through the real app on Windows, the look by eye, both games | 47 | none |
+| S9 | [2026-11-28-s9-local-handoff.md](2026-11-28-s9-local-handoff.md) | Present mode, frame limiter, cursor: `PreciseSleep` on MSVC, the modes each laptop offers, the layers, the cursor baseline pair, ABI 14.4 on Windows | 38 | the header's history now has a 14.5 entry above 14.4 and the minor is 5: step 12 reads 14.4's numbers, which are all still true |
+| HU17 | [2026-11-29-hu17-local-handoff.md](2026-11-29-hu17-local-handoff.md) | The simulation driver and the headless run: MSVC, every suite, the pinned replays through the real app and through `SupersonicHeadless`, the corpus across the modes and the CPUs, the old tree's base on a laptop, the editor session by eye, both games | 81 | none: S3 neither touches the tick nor adds a corpus line, and the corpus compare against the cloud's base was rerun after S3 and is identical (below) |
+| X2 | [the card's section "For the local agent (the X2 batch)"](2026-11-27-plan/cards/X2.md) (X2 has no handoff file; report on `local-verification-x2`) | MSVC build and every suite at `reconcile/preflight`'s last behaviour commit `f8394cf`; the two-laptop replay of `MainScene` (AMD records, the Intel laptop replays: `4b4f6070b2b09b25`, `d6a63d7ced40b341`, `a2a03d74d31e2069`, `146038be260a03e0`); the click variant with a hand-edited replay and one look at `ui.png`; the negative control; both games' suites at their pins and at the tip; the id display by eye | 8 | none: no id, no scene file and no replay file moves |
+| LEGS | [2026-11-28-measured-determinism-legs.md](2026-11-28-measured-determinism-legs.md) | The legs of the determinism proof the laptops cannot close: libc++, arm64, macOS, Android and the other compilers, each added to the legs table as it is run (S8's step L7); no Outcome of its own | 26 | **S3's trail below is a new number for that table once the cloud and both laptops agree on it** (GCC and Clang already do) |
+| V11 | [2026-11-11-local-verification-handoff.md](2026-11-11-local-verification-handoff.md) | The 11 November handoff: three recorded runs, and what is still open in it (the eyes steps L7 and L8, and the rest of its list); run from `main`, where it merged as `ea5ed07` | 56 | none |
+
+The queue adds two rows of its own (code Q: the trees to create, and the Smart App Control probe). Its Section 5 carries the owner decisions with their defaults, and
+its Section 3 orders the work (the compiler session on the PC first, one MSVC build and `ctest` of the tip for all three batches, then the device suites, the
+pictures, the two-CPU replays, the speed baselines, the eyes sessions, both games, the headless gates, the other compilers, and the Outcomes). **S3's own rows are
+the seven steps above and are not in the queue**: it was written at `c877307`, before S3, and appends each wave's checks as the wave lands; whoever integrates S3
+adds this file's seven steps to it as a Wave 1 phase.
 
 ## Outcome
 

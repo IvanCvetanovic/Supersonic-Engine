@@ -2495,7 +2495,7 @@ void testAnAxisAlignedBoxProbeAgainstAPrismIsNotDroppedForWantOfContactPoints() 
 
 // Three behaviours the documentation states and no case held (found by mutation: a build with each one broken passed every suite).
 void testRaycastAllAndIsGroundedHonourWhatTheyDocument() {
-    // RaycastAll with approximateShapes answers with the OLD shape tests: the diamond is its bounding box, and a tie order is the new one.
+    // RaycastAll with approximateShapes answers with the OLD shape tests: the diamond is its bounding box.
     entt::registry diamond;
     const entt::entity rotated = makeBox(diamond, glm::vec3(0.0f), glm::vec3(1.0f), glm::vec3(0.0f, 0.0f, glm::quarter_pi<float>()));
     std::vector<PhysicsSystem::RayHit> hits;

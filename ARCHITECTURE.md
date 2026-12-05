@@ -1219,7 +1219,7 @@ compiled to nothing, while this file said they made a change impossible to forge
 version or the minor (in whatever spelling), or if a pin stands inside a conditional other
 than the include guard; it is held against a dozen spellings of the mistake, so the guard
 is known to be able to fail. 14.1, 14.2, 14.3 and 14.4 have landed (the lookup and events blocks, the
-time block and the random block, below); the minors that are planned after them, by owning card, are
+time block and the random block, below), and so have S3's two slots of 14.5 (`raycastAll` and `overlap`, §7l); the minors that are planned after them, by owning card, are
 the table in the header's history comment (14.5 S1, S3, X1 and S2 through 14.9 S19 and S20, each
 renumbered as the one before it lands). 14.4 is S9's, which the plan's table gave no minor: the Confined
 cursor constant, `SUPERSONIC_CURSOR_CONFINED` (3), no slot and no struct, only a number a mode call may carry.
@@ -2401,8 +2401,9 @@ collider is treated as a unit cube for this test, and at unit scale comes to res
 with its origin half a unit above the plane.
 
 `PhysicsSystem::IsGrounded` asks the same setting before counting the plane as
-solid. The two live two hundred lines apart and have to agree, or a character
-stands on a floor that is switched off.
+solid. The two live in different files (the clamp in `src/core/PhysicsSystem.cpp`'s
+integrate loop, `IsGrounded` in `src/core/PhysicsQueries.cpp`) and have to agree, or a
+character stands on a floor that is switched off.
 
 A body's `integrateAfterSolve` (§7b) is **ignored while the plane is on**. The
 plane is resolved here, in the integrate loop, against the position the loop has
@@ -2560,7 +2561,18 @@ of conventions, and the old tests did not:
   collider whose placement is NaN or infinite is not seen by the exact path
   (the old slab test hit it at distance 0, from every ray, and a NaN sphere at
   a NaN distance); the solver's broadphase pairs it with nothing, and now so do
-  these.
+  these. Nor is one with a negative size or radius, which is no solid (a ray and
+  a point always agreed, and a big enough probe used to find it anyway). A shape
+  so far off that the square of its distance is not a float (about 1e19 units) is
+  a miss and never a hit at a NaN distance, which would have been the nearest hit
+  of every collider gathered after it.
+- **Round shapes are solved from the perpendicular distance.** A sphere or a
+  capsule's discriminant is the radius less the distance of the ray's line from
+  the centre or the axis, not `b*b - c`, whose two near-equal terms a float cannot
+  tell apart at a range of a thousand radii (a ray aimed well inside a sphere of
+  radius 0.1 from 1000 units missed 18 times in 100), and "inside" and the roots
+  read the same squared distances, so an origin within a rounding error of the
+  surface is a hit at about distance 0 and never a miss.
 - Only `+ - * /`, `sqrt` and `fabs`, no libm transcendental and no contraction
   (the build turns it off), so an answer is the same bits on every machine.
 
@@ -2586,14 +2598,36 @@ function the solver picks for the pair of kinds with margin 0: `CollideObbObb`,
 `CollideCapsule` for terrain. A touch counts, as it does for the solver, and a
 speculative contact is not an overlap. A probe's AABB is tested against the
 collider's bound first, because a capsule against a hull is eight passes over
-every face and most colliders in a scene are nowhere near a probe.
+every face and most colliders in a scene are nowhere near a probe (not for terrain,
+whose surface is taken at its largest axis scale and is not inside the world box of
+an unevenly scaled matrix: its bounds are filled in and nothing prunes on them).
+A box probe's half extents are held to at least 1e-4 on every axis, because a hull
+cannot be asked about a box that is thinner (`MakeInstance` refuses a basis whose
+determinant is under 1e-12) and a plate must find what a thin box finds. **An
+overlap is as exact as the narrowphase function it calls, and no more**: a sphere
+probe is exact against every kind, and a capsule probe against a box or a hull and a
+box against a capsule inherit the solver's holes (`CollideCapsuleObb`'s eight
+alternating projections have not always converged: about one overlapping pair in a
+thousand on random placements, which the solver misses as well and which is not
+touched here). One hole S3 does close for itself: `CollideHullHull` answers
+`colliding` with no contact points for faces that are exactly parallel (an
+axis-aligned box against a prism), and the query asks the pair the other way
+round, where the points are.
 `OverlapShapeHits` adds the normal that moves the *probe* out and how far
-(S2's depenetration and X1's initial-overlap case read it). `OverlapSphere` is a
+(S2's depenetration and X1's initial-overlap case read it): the narrowphase's
+penetration, which is **not** a promise that moving by it separates the probe (about
+a third of capsule-against-box overlaps and a quarter of box-against-capsule ones
+still overlap after the move and a millimetre; a sphere probe's always separates),
+so a consumer that needs a true separation iterates. `OverlapSphere` is a
 wrapper over a sphere probe (a sphere is a zero-length capsule) and appends
 rather than clearing, so a caller can accumulate across several queries; its old
 signature includes triggers by default, the opposite default to `Raycast`,
 because a trigger radius is usually exactly what is being asked about; a filter
-says what it wants. `OverlapPoint` is containment per kind: the box's own frame,
+says what it wants (and `QueryFilter{}` is false for all three, so a call site that
+relied on the old default says `includeTriggers = true`). A radius of +infinity is
+every collider, as it was before S3. `QueryFilter::ForMover` fills a mover's mask,
+layer and ignore, and a mover on layer 0, which collides with nothing, gets a filter
+that sees nothing. `OverlapPoint` is containment per kind: the box's own frame,
 the distance to the capsule's segment, behind every face of a hull piece, and for
 terrain what a sphere of radius zero asks (below the surface within the slab's
 thickness). On the surface is inside. The output of the overlaps stays in gather
@@ -2628,8 +2662,12 @@ calls for hulls.
 
 **`IsGrounded`** returns true immediately when the scene has a ground plane
 (`PhysicsSettings::hasGroundPlane`, off by default) and the point is no more than
-`distance` above `groundPlaneY`, since the solver treats that plane as solid even
-though no entity represents it, and otherwise casts a short ray downward. An
+`distance` above `groundPlaneY` (closed: a foot whose reach ends exactly on it is
+standing on it), since the solver treats that plane as solid even though no entity
+represents it, and otherwise casts a short ray downward, asked with
+`hitFromInside` so that a foot the solver left a few millimetres inside a solid
+stands on it. Terrain has no inside: a foot a few millimetres under a heightfield's
+surface is not grounded by it, as before S3. An
 earlier version of this paragraph said the plane was always asked about; the
 code never did, and the plane is **not a target of any other query**: a scene
 that relies on `hasGroundPlane` for a floor gets different answers from

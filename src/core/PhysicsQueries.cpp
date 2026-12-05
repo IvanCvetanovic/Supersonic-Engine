@@ -1337,8 +1337,8 @@ bool PhysicsSystem::IsGrounded(entt::registry& registry, const glm::vec3& footPo
     // The world ground plane counts when the scene has one, since the solver
     // treats it as solid even though no entity represents it. It must be asked
     // about rather than assumed: reporting solid ground on a plane that is
-    // switched off is a character standing on nothing, and this check lives two
-    // hundred lines from the clamp it has to agree with.
+    // switched off is a character standing on nothing, and this check lives in
+    // another file from the clamp it has to agree with (PhysicsSystem.cpp).
     if (const auto* settings = registry.ctx().find<PhysicsSettings>()) {
         if (settings->hasGroundPlane && footPosition.y - distance <= settings->groundPlaneY) {
             return true;

@@ -9,7 +9,7 @@ NOFIT (the mutant did not compile or did not link, so it is not a mutant).  Resu
 """
 import os, re, subprocess, sys, shutil, concurrent.futures, time
 
-SP = '/tmp/claude-0/s/275387555669/scratchpad/s3'
+SP = os.environ.get('S3_SCRATCH', '/tmp/claude-0/s/275387555669/scratchpad/s3')   # the harness's scratch directory (the cloud box's); set S3_SCRATCH to run elsewhere
 R = os.environ.get('SWEEP_ROOT', '/home/user/w1b')
 B = '/home/user/w1b/build-bench'
 OUT = SP + '/sweep/out'
@@ -65,6 +65,20 @@ def statements(lines, ranges):
             found.append((i, j))
         i = j + 1
     return found
+
+# The one case of test_scriptabi that measures time, and so fails on a loaded box with no mutant at all (it failed in 1 of 8 plain runs
+# here at a load of 8). A statement whose deletion is "killed" ONLY by it is a survivor: the first version of this script counted any
+# non-zero exit as a kill and so mis-scored the script-ABI glue (11 of its 23 "kills" had this case as their first failing check, and one of
+# them was a survivor). A crash is still a kill however the timing case did.
+TIMING_CASES = {'testWorldPositionCostsTheDepthOfTheHierarchyAndNotItsSquare'}
+
+def owner_function(path, line):
+    cur = None
+    for i, l in enumerate(open(path).read().split('\n')):
+        mm = re.match(r'^(?:static )?void (test\w+)\(\)', l)
+        if i + 1 > line: break
+        if mm: cur = mm.group(1)
+    return cur
 
 def run(cmd, timeout=600, env=None, cwd=None):
     p = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, env=env, cwd=cwd)
@@ -129,8 +143,16 @@ def main():
         shutil.rmtree(d, ignore_errors=True)
         if rc == 0:
             return (a + 1, b + 1, 'SURVIVED', '')
-        m = re.search(r'FAIL \S*test\w*\.cpp:(\d+)', log)
-        what = f'first failing line {m.group(1)}' if m else f'exit {rc}'
+        lines_failed = [int(x) for x in re.findall(r'FAIL \S*test\w*\.cpp:(\d+)', log)]
+        funcs = []
+        for ln in lines_failed:
+            f = owner_function(test_src, ln)
+            if f and f not in funcs: funcs.append(f)
+        real = [f for f in funcs if f not in TIMING_CASES]
+        crashed = rc < 0 or rc > 1          # a signal or an abort: the suite did not end, which is a kill however the timing case did
+        if funcs and not real and not crashed:
+            return (a + 1, b + 1, 'SURVIVED', 'only a timing case failed: ' + ', '.join(funcs))
+        what = ('crashed (exit %d)' % rc if crashed else '') + (', '.join(real[:3]) if real else ('exit %d' % rc if not crashed else ''))
         return (a + 1, b + 1, 'KILLED', what)
     t0 = time.time()
     with concurrent.futures.ThreadPoolExecutor(max_workers=jobs) as pool:

@@ -6,7 +6,7 @@ pristine library with the gates' own objects; a gate that exits non-zero KILLED 
 """
 import os, re, subprocess, sys, shutil, difflib, json, concurrent.futures, time
 
-SP = '/tmp/claude-0/s/275387555669/scratchpad/s3'
+SP = os.environ.get('S3_SCRATCH', '/tmp/claude-0/s/275387555669/scratchpad/s3')   # the harness's scratch directory (the cloud box's); set S3_SCRATCH to run elsewhere
 R = os.environ.get('MUT_ROOT', '/home/user/w1b')       # the sources the mutants are made from (a scratch worktree)
 B = '/home/user/w1b/build-bench'
 W = SP + '/mut/work'
