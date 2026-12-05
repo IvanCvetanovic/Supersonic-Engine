@@ -397,6 +397,34 @@ static void testMalformedPrefabTreesAreRefusedBeforeAnythingIsCreated() {
     CHECK(EntityListCodec::ValidateTree(document["Entities"].AsArray(), error));
 }
 
+static void testAnEntitiesKeyThatIsNotAnArrayIsRefusedAndNotReadAsOneBareEntity() {
+    // "Entities" present but not an array is a damaged TREE prefab. It used to fall through to the flat layout and instantiate ONE bare
+    // "Prefab Entity" with ok = true: the silent drop-the-rest outcome that a per-kind version exists to prevent.
+    const char* values[] = {"{\"a\": 1}", "\"abc\"", "5", "true", "null"};
+    for (const char* value : values) {
+        TempFile file("test_prefabtree_notanarray.prefab");
+        writeFile(file.path, std::string("{ \"Version\": 3, \"Entities\": ") + value + " }");
+        PrefabSerializer::ClearCache();
+        entt::registry registry;
+        makeEntity(registry, "Bystander", glm::vec3(0.0f));
+        SerializationResult result;
+        std::vector<entt::entity> created;
+        const entt::entity entity = PrefabSerializer::InstantiatePrefab(registry, file.path, &result, EntityIds::kNone, &created);
+        CHECK_MSG(entity == entt::null && !result.ok, std::string("Entities: ") + value + " is refused");
+        CHECK_MSG(result.message.find("Entities") != std::string::npos && result.message.find("not an array") != std::string::npos,
+                  std::string("Entities: ") + value + " says why: " + result.message);
+        CHECK_MSG(liveEntities(registry) == 1 && created.empty(), std::string("Entities: ") + value + " creates nothing");
+    }
+    PrefabSerializer::ClearCache();
+
+    // The control: a flat prefab has no such key at all, and is the entity it always was.
+    TempFile flat("test_prefabtree_flat_after.prefab");
+    writeFile(flat.path, "{ \"Version\": 2, \"Tag\": \"Plain\" }");
+    entt::registry registry;
+    CHECK_MSG(PrefabSerializer::InstantiatePrefab(registry, flat.path) != entt::null, "a flat prefab with no Entities key is still instantiated");
+    PrefabSerializer::ClearCache();
+}
+
 static void testAssetVersionIsPerFileKind() {
     CHECK_EQ(AssetVersion::kPrefab, 2);
     CHECK_EQ(AssetVersion::kPrefabTree, 3);
@@ -504,6 +532,87 @@ static void testCloneSubtreeKeepsAnOutsideJointPartnerAndRemapsAnInsideOne() {
     if (alone.size() == 1) CHECK(!registry.all_of<HierarchyComponent>(alone[0]));
 
     CHECK(EntityListCodec::CloneSubtree(registry, entt::null).empty());
+}
+
+static void testCloneSubtreeOfARingParentsTheCopyOnce() {
+    // A hand-edited scene can load a Parent ring (the scene reader does not check for cycles). The root of the ring has a parent INSIDE
+    // its own subtree, so the copy's root already hangs from the copy of that parent when ReadArray is done, and "sit beside the
+    // original" must not add a second HierarchyComponent to it (EnTT asserts on a second emplace in a Debug build and, in Release,
+    // puts the same entity in the pool twice). The copy is a ring of its own, as faithful as the original.
+    entt::registry ring;
+    const entt::entity a = makeEntity(ring, "A", glm::vec3(1.0f, 0.0f, 0.0f));
+    const entt::entity b = makeEntity(ring, "B", glm::vec3(2.0f, 0.0f, 0.0f));
+    ring.emplace<HierarchyComponent>(a, b);
+    ring.emplace<HierarchyComponent>(b, a);
+
+    const std::vector<entt::entity> copies = EntityListCodec::CloneSubtree(ring, a);
+    CHECK_EQ(copies.size(), size_t{2});
+    if (copies.size() != 2) return;
+
+    const auto* pool = static_cast<const entt::registry&>(ring).storage<HierarchyComponent>();
+    CHECK_MSG(pool != nullptr && pool->size() == 4, "four parented entities, each once in the pool: " + std::to_string(pool ? pool->size() : 0));
+    size_t iterated = 0;
+    for ([[maybe_unused]] const entt::entity entity : ring.view<HierarchyComponent>()) ++iterated;
+    CHECK_MSG(iterated == 4, "and the view yields each of them once: " + std::to_string(iterated));
+    CHECK_MSG(ring.get<HierarchyComponent>(copies[0]).parent == copies[1] && ring.get<HierarchyComponent>(copies[1]).parent == copies[0],
+              "the copy is a ring of its own");
+    CHECK_MSG(ring.get<HierarchyComponent>(a).parent == b && ring.get<HierarchyComponent>(b).parent == a, "and the original ring is as it was");
+}
+
+static void testASubtreeLargerThanATreePrefabMayBeIsNeitherSavedNorCloned() {
+    // The limit InstantiatePrefab refuses above, applied where the file or the copy is MADE, so that nothing is saved that cannot be
+    // instantiated: "Save as Prefab" on a root with 17000 children used to report "Saved prefab (17001 entities)" and write a file
+    // every later spawn refused. The header's "the most entities a tree prefab or a clone may hold" is now the code's too.
+    const auto build = [](entt::registry& registry, size_t total) {
+        const entt::entity root = makeEntity(registry, "Root", glm::vec3(0.0f));
+        for (size_t i = 1; i < total; ++i) makeChild(registry, root, "Leaf", glm::vec3(static_cast<float>(i), 0.0f, 0.0f));
+        return root;
+    };
+    TempFile file("test_prefabtree_toolarge.prefab");
+
+    entt::registry big;
+    const entt::entity root = build(big, EntityListCodec::kMaxTreeEntities + 1);
+    writeFile(file.path, "previous prefab contents\n");
+    const SerializationResult refused = PrefabSerializer::SavePrefab(big, root, file.path);
+    CHECK_MSG(!refused.ok, "a subtree one over the limit is not saved");
+    CHECK_MSG(refused.message.find(std::to_string(EntityListCodec::kMaxTreeEntities)) != std::string::npos &&
+                  refused.message.find("more than") != std::string::npos,
+              "and says why, with the limit: " + refused.message);
+    CHECK_MSG(slurp(file.path) == "previous prefab contents\n", "and the file that was there is untouched, not truncated or replaced");
+    CHECK_MSG(!std::filesystem::exists(file.path + ".tmp") && !std::filesystem::exists(file.path + ".part"), "with no temporary left beside it");
+
+    const size_t before = liveEntities(big);
+    CHECK_MSG(EntityListCodec::CloneSubtree(big, root).empty(), "and it is not cloned");
+    CHECK_MSG(liveEntities(big) == before, "a refused clone makes nothing");
+
+    // The limit itself is fine, both ways, and what is saved there instantiates.
+    entt::registry atLimit;
+    const entt::entity top = build(atLimit, EntityListCodec::kMaxTreeEntities);
+    std::remove(file.path.c_str());
+    const SerializationResult saved = PrefabSerializer::SavePrefab(atLimit, top, file.path);
+    CHECK_MSG(saved.ok, saved.message);
+    PrefabSerializer::ClearCache();
+    entt::registry world;
+    SerializationResult loaded;
+    std::vector<entt::entity> created;
+    CHECK_MSG(PrefabSerializer::InstantiatePrefab(world, file.path, &loaded, EntityIds::kNone, &created) != entt::null && created.size() == EntityListCodec::kMaxTreeEntities,
+              "a subtree of exactly the limit is saved and instantiates: " + loaded.message);
+    PrefabSerializer::ClearCache();
+    CHECK_MSG(EntityListCodec::CloneSubtree(atLimit, top).size() == EntityListCodec::kMaxTreeEntities, "and is cloned");
+}
+
+static void testARootThatHangsFromItsOwnSubtreeIsNotSavedAsAPrefabNoOneCouldInstantiate() {
+    // The root of a Parent ring has a parent inside its own subtree, so the tree writer gives element 0 a "Parent", which ValidateTree
+    // refuses (the root hangs from nothing inside the prefab): the file could never be instantiated. Refused where it would be made.
+    entt::registry ring;
+    const entt::entity a = makeEntity(ring, "A", glm::vec3(0.0f));
+    const entt::entity b = makeEntity(ring, "B", glm::vec3(0.0f));
+    ring.emplace<HierarchyComponent>(a, b);
+    ring.emplace<HierarchyComponent>(b, a);
+    TempFile file("test_prefabtree_ring.prefab");
+    const SerializationResult refused = PrefabSerializer::SavePrefab(ring, a, file.path);
+    CHECK_MSG(!refused.ok && refused.message.find("cycle") != std::string::npos, "a ring is refused, and says so: " + refused.message);
+    CHECK_MSG(!std::filesystem::exists(file.path), "and nothing is written");
 }
 
 // --- the subtree primitives ----------------------------------------------------------------------------------
@@ -839,8 +948,12 @@ static void runTests() {
     testPrefabTreeRemapsJointConnectedBody();
     testSavingAParentedEntityAsPrefabWritesWorldPlacement();
     testMalformedPrefabTreesAreRefusedBeforeAnythingIsCreated();
+    testAnEntitiesKeyThatIsNotAnArrayIsRefusedAndNotReadAsOneBareEntity();
     testAssetVersionIsPerFileKind();
     testCloneSubtreeKeepsAnOutsideJointPartnerAndRemapsAnInsideOne();
+    testCloneSubtreeOfARingParentsTheCopyOnce();
+    testASubtreeLargerThanATreePrefabMayBeIsNeitherSavedNorCloned();
+    testARootThatHangsFromItsOwnSubtreeIsNotSavedAsAPrefabNoOneCouldInstantiate();
     testCollectSubtreesListsEachRootBeforeItsDescendants();
     testCollectSubtreesOrdersSiblingsByThePoolAndSurvivesAMalformedHierarchy();
     testCollectSubtreesWithNoHierarchyWalksNothing();

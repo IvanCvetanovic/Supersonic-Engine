@@ -10,6 +10,7 @@
 #include "core/Json.hpp"
 #include "core/TransformSystem.hpp"
 
+#include <algorithm>
 #include <filesystem>
 #include <fstream>
 #include <sstream>
@@ -20,6 +21,25 @@ SerializationResult PrefabSerializer::SavePrefab(entt::registry& registry, entt:
                                                  const std::string& filepath) {
     if (entity == entt::null || !registry.valid(entity)) {
         return { false, "Cannot save prefab: no valid entity selected." };
+    }
+
+    // The entity and everything under it, the root first. Collected BEFORE a file is touched, because what may be saved is decided
+    // by what it holds, and a refusal must leave the previous file as it was.
+    std::vector<entt::entity> subtree;
+    TransformSystem::CollectSubtree(registry, entity, subtree);
+
+    // A file SavePrefab writes is one InstantiatePrefab accepts, or it is not written: "Saved prefab (17001 entities)" over a file
+    // every later spawn refuses is worse than a refusal at the save. The two rules a registry can break (ValidateTree's others
+    // cannot be, by how the subtree is collected): a tree holds at most kMaxTreeEntities, and its root hangs from nothing inside it.
+    if (subtree.size() > EntityListCodec::kMaxTreeEntities) {
+        return { false, "Cannot save prefab: the subtree holds " + std::to_string(subtree.size()) + " entities, more than the " +
+                            std::to_string(EntityListCodec::kMaxTreeEntities) + " a prefab tree may hold." };
+    }
+    if (subtree.size() > 1) {
+        const auto* rootLink = registry.try_get<HierarchyComponent>(entity);
+        if (rootLink != nullptr && std::find(subtree.begin(), subtree.end(), rootLink->parent) != subtree.end()) {
+            return { false, "Cannot save prefab: the entity hangs from something in its own subtree (a Parent cycle), so the file would have no root." };
+        }
     }
 
     const std::filesystem::path path(filepath);
@@ -36,10 +56,6 @@ SerializationResult PrefabSerializer::SavePrefab(entt::registry& registry, entt:
     if (!file.IsOpen()) {
         return { false, "Failed to open " + filepath + " for writing." };
     }
-
-    // The entity and everything under it, the root first.
-    std::vector<entt::entity> subtree;
-    TransformSystem::CollectSubtree(registry, entity, subtree);
 
     // THE ROOT TRANSFORM RULE, stated once. A root that hangs from a parent with a transform stands where its
     // WORLD matrix says, and the file carries no parent, so it is written there: a COPY of its transform is
@@ -173,6 +189,13 @@ entt::entity PrefabSerializer::InstantiatePrefab(entt::registry& registry, const
     }
 
     const Json::Value& root = cached->second;
+
+    // A key called "Entities" that is not an array is a damaged TREE, not a flat prefab: falling through would instantiate one bare
+    // entity and report success, the silent loss of the rest that a version per file kind exists to prevent.
+    if (root.Has("Entities") && !root["Entities"].IsArray()) {
+        report(false, filepath + " is not a usable prefab tree: Entities is not an array (nothing was created).");
+        return entt::null;
+    }
 
     // A TREE: an "Entities" array, each element an entity, with its links as indices into the array. Checked as a
     // whole BEFORE anything exists, so a bad file creates nothing and a registry that was fine stays fine.

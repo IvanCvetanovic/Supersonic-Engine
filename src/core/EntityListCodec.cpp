@@ -205,6 +205,12 @@ std::vector<entt::entity> CloneSubtree(entt::registry& registry, entt::entity ro
 
     std::vector<entt::entity> source;
     TransformSystem::CollectSubtree(registry, root, source);
+    // The limit a tree prefab has, so that nothing is copied that "Save as Prefab" would refuse (see kMaxTreeEntities).
+    if (source.size() > kMaxTreeEntities) {
+        SUPERSONIC_LOG_WARN("EntityListCodec") << "Could not copy a subtree of " << source.size() << " entities: more than the "
+                                               << kMaxTreeEntities << " a tree may hold." << std::endl;
+        return {};
+    }
 
     // The copy's text is made and read in memory. The digits that name a float uniquely, because a
     // duplicate that rounded its position to six places was not a copy of anything.
@@ -228,18 +234,22 @@ std::vector<entt::entity> CloneSubtree(entt::registry& registry, entt::entity ro
         [&registry](entt::entity entity, const Json::Value&) { EntityIds::AssignIfInUse(registry, entity); });
     if (copies.size() != source.size()) return copies;   // cannot happen: every element is an object
 
+    std::unordered_set<entt::entity> inside(source.begin(), source.end());   // membership only
+
     // The root's copy sits beside the original: same parent, same local transform (the codec wrote the
-    // local one, and the copy's parent is the original's, so the placement is the same).
+    // local one, and the copy's parent is the original's, so the placement is the same). A parent INSIDE the
+    // subtree is a Parent ring that a hand-edited scene can hold: the copy's root already hangs from the copy of
+    // that parent (ReadArray remapped it), so there is nothing to add, and adding it would be a second
+    // HierarchyComponent on one entity.
     entt::entity originalParent = entt::null;
     if (const auto* hierarchy = registry.try_get<HierarchyComponent>(source.front())) originalParent = hierarchy->parent;
-    if (originalParent != entt::null && registry.valid(originalParent)) {
+    if (originalParent != entt::null && registry.valid(originalParent) && inside.count(originalParent) == 0) {
         registry.emplace<HierarchyComponent>(copies.front(), originalParent);
     }
 
     // A joint whose partner is OUTSIDE the subtree is still hung from that partner: the array held no
     // index for it, so the read left it on the world anchor, and a copy that lost its other end swung
     // from the wrong place. A partner inside the subtree was remapped to its copy by ReadArray.
-    std::unordered_set<entt::entity> inside(source.begin(), source.end());   // membership only
     for (std::size_t i = 0; i < source.size(); ++i) {
         const auto* sourceJoint = registry.try_get<JointComponent>(source[i]);
         auto* copyJoint = registry.try_get<JointComponent>(copies[i]);
