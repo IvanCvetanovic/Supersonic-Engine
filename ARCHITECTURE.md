@@ -1599,10 +1599,11 @@ asked for is not always the rate that runs**: 90 Hz under a 60 Hz tick is two st
 1/120 s, which is 120 Hz, and a rate below the tick's own is the tick's own, one step
 (a world that never moves is not a setting). The Inspector shows the rate that
 results. At the defaults the arithmetic is the expression the app computed before
-there was a setting, to the bit (`test_physics` compares them for seven ticks), so a
+there was a setting, to the bit (`test_physics` compares them for ten ticks), so a
 scene that says nothing steps exactly as it did. This is the deliberate answer to
-this section's old warning, that a rate under the game's control "would be a very
-quiet way to make every collision in a project feel different": it is quiet no longer,
+the warning in `SimulationDriver::Simulate`'s own comment on the substep count, that a
+solver rate under the game's control "would be a very quiet way to make every
+collision in a project feel different": it is quiet no longer,
 because a non-default rate is in the scene file, in the state hash and so at the first
 checkpoint of any replay recorded under another one, and in the Inspector's title.
 
@@ -1739,7 +1740,7 @@ the next step and the correction fires again forever.
 ground plane were, and the rest were file-static numbers in `PhysicsSystem.cpp`).
 `PhysicsSettings`, held in the registry's **context** because there is exactly one
 per scene and no entity owns it, carries gravity as a vector, the ground plane as a
-switch and a height, the two opt-in switches (§7e, §7k) and, in a nested plain block
+switch and a height, the two opt-in switches (`StableContactOrder` and `SortedContactExits`, which README.md's cross-platform notes explain) and, in a nested plain block
 `PhysicsSettings::solver` (`SolverSettings`, 52 bytes, no allocation), every row
 above that has a `solver.` name. `Update` reads it if it is there and uses these
 defaults if it is not, so a scene that has never heard of it behaves as the table
