@@ -2822,6 +2822,16 @@ uint32_t bitsOfFloat(float value) {
     return bits;
 }
 
+// The settings a load left in the registry's context. A load that failed (a writer that regressed and wrote text the reader refuses) leaves none, and `get` of a context
+// variable that is not there is undefined behaviour: in Release a segmentation fault with no FAIL line at all (found by a deliberate defect of the writer, in S32's review).
+// This one FAILS by name and hands back the defaults, so the checks after it fail by name too.
+const PhysicsSettings& settingsAfterLoad(entt::registry& registry) {
+    static const PhysicsSettings none;
+    const auto* settings = registry.ctx().find<PhysicsSettings>();
+    CHECK_MSG(settings != nullptr, "the load left PhysicsSettings in the context");
+    return settings != nullptr ? *settings : none;
+}
+
 size_t solverWarnings(std::string* text = nullptr) {
     size_t count = 0;
     for (const auto& entry : Log::Snapshot()) {
@@ -2886,8 +2896,9 @@ static void testSolverSettingsRoundTripAndDefaultsWriteNothing() {
         CHECK_MSG(keys == 1, std::string(field.key) + " is the only solver key written (" + std::to_string(keys) + ")");
         entt::registry loaded;
         CHECK(SceneSerializer::DeserializeFromString(loaded, written).ok);
-        CHECK_MSG(field.is(loaded.ctx().get<PhysicsSettings>().solver), std::string(field.key) + " reads back exactly, bit for bit");
-        CHECK_MSG(loaded.ctx().get<PhysicsSettings>().solver.Sanitised() == loaded.ctx().get<PhysicsSettings>().solver, std::string(field.key) + " is stored sanitised");
+        const SolverSettings& readBack = settingsAfterLoad(loaded).solver;
+        CHECK_MSG(field.is(readBack), std::string(field.key) + " reads back exactly, bit for bit");
+        CHECK_MSG(readBack.Sanitised() == readBack, std::string(field.key) + " is stored sanitised");
     }
 
     // ALL THIRTEEN through the file, through the snapshot, and written again: the text of a load is the text of the save.
@@ -2910,16 +2921,16 @@ static void testSolverSettingsRoundTripAndDefaultsWriteNothing() {
     }
     std::remove(kScene.c_str());
     CHECK_MSG(loaded.ok, "and loads: " + loaded.message);
-    const SolverSettings& back = fromFile.ctx().get<PhysicsSettings>().solver;
+    const SolverSettings& back = settingsAfterLoad(fromFile).solver;
     for (const SolverKeyCase& field : kSolverKeyCases) CHECK_MSG(field.is(back), std::string(field.key) + " survives a save and a load of the FILE (six digits would not do)");
     CHECK_MSG(back == settings.solver, "every field at once");
-    CHECK_NEAR(fromFile.ctx().get<PhysicsSettings>().gravity.y, -1.62f);
+    CHECK_NEAR(settingsAfterLoad(fromFile).gravity.y, -1.62f);
     CHECK_MSG(SceneSerializer::SerializeToString(fromFile) == onDisk, "a scene written, loaded and written again is the same bytes");
 
     const std::string snapshot = SceneSerializer::SerializeSnapshot(source);
     entt::registry fromSnapshot;
     CHECK(SceneSerializer::DeserializeFromString(fromSnapshot, snapshot).ok);
-    CHECK_MSG(fromSnapshot.ctx().get<PhysicsSettings>().solver == settings.solver, "and through the snapshot");
+    CHECK_MSG(settingsAfterLoad(fromSnapshot).solver == settings.solver, "and through the snapshot");
     CHECK_MSG(SceneSerializer::SerializeSnapshot(fromSnapshot) == snapshot, "whose text is stable too");
 
     // The Gravity keys are NOT changed: six digits, as they always were, so no scene's text moves.
@@ -2942,7 +2953,7 @@ static void testAHandEditedSolverBlockLoadsClampedOrDefaulted() {
         registry, sceneWithPhysics(R"(, "VelocityIterations": 0, "JointIterations": 1000, "Slop": "fast", "Correction": 7, "StepHz": 1e999, )"
                                    R"("SleepTime": -2, "RestVelocity": true, "BounceBurial": 0.2, "DefaultFriction": null)"));
     CHECK_MSG(result.ok, "a scene with nonsense in its solver keys still loads: " + result.message);
-    const SolverSettings& solver = registry.ctx().get<PhysicsSettings>().solver;
+    const SolverSettings& solver = settingsAfterLoad(registry).solver;
     CHECK_MSG(solver.velocityIterations == 1, "0 iterations load as 1");
     CHECK_MSG(solver.jointIterations == 64, "1000 load as 64");
     CHECK_MSG(solver.slop == SolverSettings{}.slop, "a string where a number belongs is the default");
@@ -2960,17 +2971,30 @@ static void testAHandEditedSolverBlockLoadsClampedOrDefaulted() {
     CHECK_MSG(warning.rfind("5 solver setting(s)", 0) == 0 && warning.size() > named.size() && warning.compare(warning.size() - named.size(), named.size(), named) == 0,
               "and says which: " + warning);
 
+    // ONE key out of range is warned about too: a warning that waited for two would be silent for the commonest case, a single typo (a deliberate defect of the
+    // S32 review, `count > 1`, was missed by every gate until this case).
+    Log::Clear();
+    entt::registry single;
+    CHECK(SceneSerializer::DeserializeFromString(single, sceneWithPhysics(R"(, "Slop": -1)")).ok);
+    std::string singleWarning;
+    const std::string singleNamed = ": Slop.";
+    CHECK_MSG(solverWarnings(&singleWarning) == 1, "a single key out of range is one warning (" + std::to_string(solverWarnings()) + ")");
+    CHECK_MSG(singleWarning.rfind("1 solver setting(s)", 0) == 0 && singleWarning.size() > singleNamed.size() &&
+                  singleWarning.compare(singleWarning.size() - singleNamed.size(), singleNamed.size(), singleNamed) == 0,
+              "that says 1 and names the key: " + singleWarning);
+    CHECK_MSG(settingsAfterLoad(single).solver.slop == 0.0f, "and the value is clamped (-1 is 0)");
+
     // A scene with nothing wrong says nothing, including one that sets a solver key to a value in range, and one that sets a key to its default.
     Log::Clear();
     entt::registry clean;
     CHECK(SceneSerializer::DeserializeFromString(clean, sceneWithPhysics(R"(, "Slop": 0.02, "VelocityIterations": 8, "StepHz": 60)")).ok);
     CHECK_MSG(solverWarnings() == 0, "nothing in range is warned about");
-    CHECK_MSG(clean.ctx().get<PhysicsSettings>().solver.slop == 0.02f && clean.ctx().get<PhysicsSettings>().solver.velocityIterations == 8, "and is read");
+    CHECK_MSG(settingsAfterLoad(clean).solver.slop == 0.02f && settingsAfterLoad(clean).solver.velocityIterations == 8, "and is read");
 
     // An iteration count is an integer: a fraction is cut, and a hand-typed 8.9 is 8.
     entt::registry fractional;
     CHECK(SceneSerializer::DeserializeFromString(fractional, sceneWithPhysics(R"(, "VelocityIterations": 8.9, "JointIterations": -3)")).ok);
-    CHECK_MSG(fractional.ctx().get<PhysicsSettings>().solver.velocityIterations == 8 && fractional.ctx().get<PhysicsSettings>().solver.jointIterations == 1,
+    CHECK_MSG(settingsAfterLoad(fractional).solver.velocityIterations == 8 && settingsAfterLoad(fractional).solver.jointIterations == 1,
               "a fractional count is cut and a negative one is 1");
 
     // A scene with no solver keys loaded over one that has them: assigned, never inherited.
@@ -2979,12 +3003,12 @@ static void testAHandEditedSolverBlockLoadsClampedOrDefaulted() {
     tuned.solver = everyFieldTuned();
     second.ctx().insert_or_assign<PhysicsSettings>(std::move(tuned));
     CHECK(SceneSerializer::DeserializeFromString(second, sceneWithPhysics("")).ok);
-    CHECK_MSG(second.ctx().get<PhysicsSettings>().solver.IsDefault(), "a scene that does not mention the solver does not inherit the last one's");
+    CHECK_MSG(settingsAfterLoad(second).solver.IsDefault(), "a scene that does not mention the solver does not inherit the last one's");
     entt::registry third;
     third.ctx().insert_or_assign<PhysicsSettings>(PhysicsSettings{});
     third.ctx().get<PhysicsSettings>().solver = everyFieldTuned();
     CHECK(SceneSerializer::DeserializeFromString(third, R"({"Version": )" + std::to_string(AssetVersion::kScene) + R"(, "Scene": "t", "Entities": []})").ok);
-    CHECK_MSG(third.ctx().get<PhysicsSettings>().solver.IsDefault(), "and one with no Physics block at all resets them too");
+    CHECK_MSG(settingsAfterLoad(third).solver.IsDefault(), "and one with no Physics block at all resets them too");
 }
 
 static void runTests() {
@@ -3052,4 +3076,4 @@ static void runTests() {
     testAHandEditedSolverBlockLoadsClampedOrDefaulted();
 }
 
-TEST_MAIN("test_serialize", 608)
+TEST_MAIN("test_serialize", 634)

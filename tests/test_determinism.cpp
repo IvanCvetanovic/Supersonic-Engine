@@ -2383,13 +2383,9 @@ static void testNonDefaultSolverSettingsAreInTheHashOnlyWhenSet() {
     constexpr uint64_t kEveryFieldMoved = 6751758342330531339ull;
     CHECK_MSG(hashWithSolver(everything) == kEveryFieldMoved, "the fold order is pinned: " + std::to_string(hashWithSolver(everything)) + " against " + std::to_string(kEveryFieldMoved));
 
-    // Two worlds that differ only in the order the fields were assigned are one world.
-    SolverSettings forward;
-    for (const SolverFieldMove& move : kSolverFieldMoves) move.set(forward);
-    SolverSettings backward;
-    for (size_t i = std::size(kSolverFieldMoves); i-- > 0;) kSolverFieldMoves[i].set(backward);
-    CHECK_MSG(forward == backward && hashWithSolver(forward) == hashWithSolver(backward), "the order the fields were set in is not state");
-    CHECK_MSG(hashWithSolver(forward) != standing, "(and all of them moved is not the default)");
+    // (An earlier version of this case compared the block of all thirteen moved forward with the same moved backward and called that "the order the fields were set in is
+    // not state". The thirteen setters touch thirteen different fields, so the two blocks are equal by construction and the check could not fail: it is gone.)
+    CHECK_MSG(hashWithSolver(everything) != standing, "(and all of them moved is not the default)");
 
     // The hash is a function of what the solver USES: a value that sanitises to the default hashes as the default, and one that sanitises to
     // another value hashes as that.
@@ -2413,17 +2409,37 @@ static void testNonDefaultSolverSettingsAreInTheHashOnlyWhenSet() {
     positiveZero.sleepTime = 0.0f;
     CHECK_MSG(hashWithSolver(negativeZero) == hashWithSolver(positiveZero), "-0 hashes as +0 (the hash reads bits, and Sanitised() makes them the same)");
 
-    // It folds beside the two switches without touching them: with a switch on and a default solver the hash is what it was with the switch alone.
-    entt::registry switchOnly;
-    buildScene(switchOnly);
-    PhysicsSettings sorted;
-    sorted.sortedContactExits = true;
-    switchOnly.ctx().insert_or_assign<PhysicsSettings>(PhysicsSettings(sorted));
-    entt::registry switchAndSolver;
-    buildScene(switchAndSolver);
-    sorted.solver.slop = 0.006f;
-    switchAndSolver.ctx().insert_or_assign<PhysicsSettings>(std::move(sorted));
-    CHECK_MSG(StateHash::Compute(switchOnly) != StateHash::Compute(switchAndSolver), "a solver change under a switch is a different world still");
+    // IT FOLDS AFTER THE TWO SWITCHES AND TOUCHES NEITHER (UPGRADING 4). Two sets of pins, and the second is what holds the ORDER.
+    //  (1) buildScene's world with a switch on (the opt-in byte: stable contact order is bit 1, sorted exits bit 2) and the DEFAULT solver is the hash it had before the solver
+    //      block existed. These three numbers were measured on the unmodified tree (c877307, GCC 13.3) in the S32 review, by a probe built against that tree's own library:
+    //      nothing is mixed at the default solver, so none of them moved. They read no float a simulation made.
+    //  (2) the same worlds with slop 0.006 are the switch hash CONTINUED by the solver's fold (marker 0x53, the two counts, the eleven floats), which was computed
+    //      independently, in Python, as FNV-1a started from the values of (1). A fold that came BEFORE the switch byte, or that replaced it, or a block folded under another
+    //      marker, is another number. (A test that only compared the hash with and without the solver change could not tell the orders apart.)
+    constexpr uint64_t kStableOnly = 3862434114686834775ull;
+    constexpr uint64_t kSortedOnly = 3862435214198462986ull;
+    constexpr uint64_t kBothSwitches = 3862436313710091197ull;
+    constexpr uint64_t kStableThenSlop = 432635006967452367ull;
+    constexpr uint64_t kSortedThenSlop = 7687336679525475588ull;
+    constexpr uint64_t kBothThenSlop = 15273173620154279441ull;
+    const auto hashWithSwitches = [](bool stable, bool sorted, const SolverSettings& solver) {
+        entt::registry registry;
+        buildScene(registry);
+        PhysicsSettings settings;
+        settings.stableContactOrder = stable;
+        settings.sortedContactExits = sorted;
+        settings.solver = solver;
+        registry.ctx().insert_or_assign<PhysicsSettings>(std::move(settings));
+        return StateHash::Compute(registry);
+    };
+    SolverSettings slopOnly;
+    slopOnly.slop = 0.006f;
+    CHECK_MSG(hashWithSwitches(true, false, SolverSettings{}) == kStableOnly, "stable contact order alone hashes as it did before the solver block existed");
+    CHECK_MSG(hashWithSwitches(false, true, SolverSettings{}) == kSortedOnly, "sorted contact exits alone hash as they did before the solver block existed");
+    CHECK_MSG(hashWithSwitches(true, true, SolverSettings{}) == kBothSwitches, "both switches hash as they did before the solver block existed");
+    CHECK_MSG(hashWithSwitches(true, false, slopOnly) == kStableThenSlop, "a solver change under stable contact order is the switch's hash continued by the solver's fold: " + std::to_string(hashWithSwitches(true, false, slopOnly)));
+    CHECK_MSG(hashWithSwitches(false, true, slopOnly) == kSortedThenSlop, "under sorted contact exits too: " + std::to_string(hashWithSwitches(false, true, slopOnly)));
+    CHECK_MSG(hashWithSwitches(true, true, slopOnly) == kBothThenSlop, "and under both: " + std::to_string(hashWithSwitches(true, true, slopOnly)));
 }
 
 static void runTests() {
@@ -2482,4 +2498,4 @@ static void runTests() {
     testNonDefaultSolverSettingsAreInTheHashOnlyWhenSet();
 }
 
-TEST_MAIN("test_determinism", 187)
+TEST_MAIN("test_determinism", 190)

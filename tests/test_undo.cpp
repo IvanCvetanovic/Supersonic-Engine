@@ -610,6 +610,15 @@ static void testColliderAndCameraFlagsSurviveAnUndo() {
     CHECK_MSG(sawListener, "the audio listener must survive");
 }
 
+// The solver settings the registry holds NOW: FAILS by name when the context has none (an undo or a Stop that dropped them) and hands back the defaults, because `get` of a
+// context variable that is not there is undefined behaviour (in Release a segmentation fault with no FAIL line at all).
+static const SolverSettings& solverNow(entt::registry& registry) {
+    static const SolverSettings none;
+    const auto* settings = registry.ctx().find<PhysicsSettings>();
+    CHECK_MSG(settings != nullptr, "the registry holds PhysicsSettings");
+    return settings != nullptr ? settings->solver : none;
+}
+
 static void testASolverSettingEditIsOneUndoStepAndSurvivesPlayAndStop() {
     // S32: the Inspector edits PhysicsSettings in place. Undo, redo and Play/Stop all work by serialising the registry, so a setting the scene
     // text does not carry is silently reset by the next undo and never recorded as a step: what is held here is that it IS carried.
@@ -633,20 +642,24 @@ static void testASolverSettingEditIsOneUndoStepAndSurvivesPlayAndStop() {
     CHECK_MSG(!history.CommitIfChanged(registry), "and the 1 that follows it is the same state, not a second step");
 
     CHECK(history.Undo(registry));
-    CHECK_MSG(registry.ctx().get<PhysicsSettings>().solver.velocityIterations == 8, "undo gives the iteration count back");
-    CHECK_MSG(registry.ctx().get<PhysicsSettings>().solver.slop == 0.0123456789f, "and leaves the slop, to the bit");
+    CHECK_MSG(solverNow(registry).velocityIterations == 8, "undo gives the iteration count back");
+    CHECK_MSG(solverNow(registry).slop == 0.0123456789f, "and leaves the slop, to the bit");
     CHECK(history.Undo(registry));
-    CHECK_MSG(registry.ctx().get<PhysicsSettings>().solver.IsDefault(), "a second undo is back to the defaults");
+    CHECK_MSG(solverNow(registry).IsDefault(), "a second undo is back to the defaults");
     CHECK(history.Redo(registry));
-    CHECK_MSG(registry.ctx().get<PhysicsSettings>().solver.slop == 0.0123456789f, "and redo puts the slop back, to the bit");
+    CHECK_MSG(solverNow(registry).slop == 0.0123456789f, "and redo puts the slop back, to the bit");
 
     // Play snapshots the scene and Stop restores it: a setting edited while playing is live tuning, discarded at Stop.
     PlayMode play;
     CHECK(play.Play(registry).ok);
-    registry.ctx().get<PhysicsSettings>().solver.sleepTime = 3.0f;
-    registry.ctx().get<PhysicsSettings>().solver.slop = 0.5f;
+    auto* playing = registry.ctx().find<PhysicsSettings>();
+    CHECK_MSG(playing != nullptr, "Play leaves the settings in the context");
+    if (playing != nullptr) {
+        playing->solver.sleepTime = 3.0f;
+        playing->solver.slop = 0.5f;
+    }
     CHECK(play.Stop(registry).ok);
-    CHECK_MSG(registry.ctx().get<PhysicsSettings>().solver.sleepTime == 0.5f && registry.ctx().get<PhysicsSettings>().solver.slop == 0.0123456789f,
+    CHECK_MSG(solverNow(registry).sleepTime == 0.5f && solverNow(registry).slop == 0.0123456789f,
               "Stop restores the settings the scene had at Play, and discards the ones tuned during it");
 }
 
@@ -677,4 +690,4 @@ static void runTests() {
     testASolverSettingEditIsOneUndoStepAndSurvivesPlayAndStop();
 }
 
-TEST_MAIN("test_undo", 89)
+TEST_MAIN("test_undo", 95)

@@ -5133,7 +5133,7 @@ void testRunHandsThePhasesWhatTheyAreMeantToGet() {
     has(simulate, "const float gameTick = clock.fixedDelta > 0.0f ? clock.fixedDelta : kDefaultGameTick;",
         "a clock step that is not above zero is no tick length: the default is used (X56, X57)");
     // S32: the solver's rate is the scene's (PhysicsSettings::solver.stepHz), so the substep count is SolverSettings::Substeps of the tick, which holds the
-    // old expression for the default rate (test_physics: testStepSettingSplitsATickIntoSubsteps compares it to the old statement for seven ticks, bit for bit, and
+    // old expression for the default rate (test_physics: testStepSettingSplitsATickIntoSubsteps compares it to the old statement for ten ticks, bit for bit, and
     // the cases of this suite hold the meaning: testTheTickLengthDecidesTheSolversSteps and testTheScenesSolverRateSplitsTheTickInTheDriverAndInTheHeadlessHost).
     has(simulate, "const SolverSettings::Substep solverPlan = (physicsSettings != nullptr ? physicsSettings->solver : SolverSettings{}).Substeps(gameTick);",
         "the solver's substeps are the tick shared out at the scene's rate, rounded, and never fewer than one (X51, X58, S32); a world with no settings in its context is the defaults");

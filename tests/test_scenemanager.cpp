@@ -238,6 +238,15 @@ static void testThePublishedManagerSurvivesTheLoadItPerforms() {
     CHECK(scenes.HasPending());
 }
 
+// The settings a load left in the registry's context: FAILS by name when there are none and hands back the defaults, because `get` of a context variable that is not there is
+// undefined behaviour (in Release a segmentation fault with no FAIL line at all).
+static const PhysicsSettings& settingsAfterLoad(entt::registry& registry) {
+    static const PhysicsSettings none;
+    const auto* settings = registry.ctx().find<PhysicsSettings>();
+    CHECK_MSG(settings != nullptr, "the load left PhysicsSettings in the context");
+    return settings != nullptr ? *settings : none;
+}
+
 static void testNewSceneAndALoadReplaceTheSolverSettings() {
     // S32: the solver's settings live in the context beside gravity, and a cleared registry keeps its context. A previous scene's slop and
     // iteration counts must be gone after New Scene (back to the defaults) and after a file load (the file's, or the defaults when it has none).
@@ -268,13 +277,15 @@ static void testNewSceneAndALoadReplaceTheSolverSettings() {
         source.ctx().insert_or_assign<PhysicsSettings>(std::move(authored));
         CHECK(SceneSerializer::Serialize(source, path).ok);
     }
-    registry.ctx().get<PhysicsSettings>().solver.velocityIterations = 3;
-    registry.ctx().get<PhysicsSettings>().solver.sleepTime = 2.0f;
+    PhysicsSettings earlier;
+    earlier.solver.velocityIterations = 3;
+    earlier.solver.sleepTime = 2.0f;
+    registry.ctx().insert_or_assign<PhysicsSettings>(std::move(earlier));
     scenes.RequestLoad(path);
     CHECK(scenes.ApplyPending(registry, result));
     std::remove(path.c_str());
     CHECK_MSG(result.ok, "the file loads: " + result.message);
-    const SolverSettings& loaded = registry.ctx().get<PhysicsSettings>().solver;
+    const SolverSettings& loaded = settingsAfterLoad(registry).solver;
     CHECK_MSG(loaded.slop == 0.02f && loaded.stepHz == 90.0f, "the file's settings are read");
     CHECK_MSG(loaded.velocityIterations == 8 && loaded.sleepTime == 0.5f, "and the earlier scene's iterations and sleep time are gone, not inherited");
 
@@ -288,7 +299,7 @@ static void testNewSceneAndALoadReplaceTheSolverSettings() {
     scenes.RequestLoad(plain);
     CHECK(scenes.ApplyPending(registry, result));
     std::remove(plain.c_str());
-    CHECK_MSG(result.ok && registry.ctx().get<PhysicsSettings>().solver.IsDefault(), "a scene saved with default settings is back to the defaults");
+    CHECK_MSG(result.ok && settingsAfterLoad(registry).solver.IsDefault(), "a scene saved with default settings is back to the defaults");
 }
 
 static void runTests() {
@@ -304,4 +315,4 @@ static void runTests() {
     testNewSceneAndALoadReplaceTheSolverSettings();
 }
 
-TEST_MAIN("test_scenemanager", 42)
+TEST_MAIN("test_scenemanager", 44)

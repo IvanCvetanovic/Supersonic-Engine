@@ -4610,7 +4610,8 @@ static void testDefaultSettingsStepTheSameWhetherOrNotTheContextHoldsThem() {
     const std::vector<uint32_t> b = worldBits(held);
     CHECK_MSG(!a.empty() && a == b, "a mixed world stepped 300 times is the same in every bit with no PhysicsSettings in the context and with the defaults");
 
-    // And the premise: the world moved, the sleeper slept and the rope caught its bob, or the comparison above compared nothing.
+    // And the premise, the one this case asserts: a body of the mixed world went to sleep, so the sleep rule (its thresholds, its time and its wake distance) is
+    // on the path the two arms were compared over. (Whether the rest of the world moved is held by the world's own bits above, which are not all one number.)
     bool anySleeping = false;
     for (const auto entity : bare.view<RigidBodyComponent>()) anySleeping = anySleeping || bare.get<RigidBodyComponent>(entity).isSleeping;
     CHECK_MSG(anySleeping, "the mixed world has a body that went to sleep (the premise)");
@@ -4655,11 +4656,11 @@ static void testMoreVelocityIterationsSettleAStackFurther() {
 }
 
 // How deep a lone box sits in a static floor once it has settled, for a slop.
-static float restingOverlap(float slop) {
+static float restingOverlap(float slop, bool settingsInContext = true) {
     entt::registry registry;
     SolverSettings solver;
     solver.slop = slop;
-    setSolver(registry, solver);
+    if (settingsInContext) setSolver(registry, solver);
     makeStaticBox(registry, glm::vec3(0.0f, -0.5f, 0.0f), glm::vec3(20.0f, 1.0f, 20.0f));
     const auto box = makeBox(registry, glm::vec3(0.0f, 0.55f, 0.0f));
     auto& body = registry.get<RigidBodyComponent>(box);
@@ -4700,7 +4701,8 @@ static void testSlopSetsHowDeepARestingBodySits() {
     CHECK_MSG(test::nearly(wide, 0.05f, 0.01f), "with a slop of 0.05 the box rests about 0.05 into the floor: " + std::to_string(wide));
     CHECK_MSG(test::nearly(normal, 0.005f, 0.01f) && wide > normal + 0.02f, "and at the default about 0.005, a clear step shallower: " + std::to_string(normal));
     CHECK_MSG(none < normal, "and with none the positional correction takes all it can: " + std::to_string(none));
-    CHECK_MSG(restingOverlap(0.005f) == normal, "the default and the explicit 0.005 are one number");
+    CHECK_MSG(restingOverlap(0.005f, /*settingsInContext=*/false) == normal, "a world with no PhysicsSettings at all (the engine's own default) and an explicit 0.005 are one number");
+    CHECK_MSG(restingOverlap(0.005f) == normal, "(and the explicit 0.005 is reproducible)");
 
     // The joint passes: a rope's links are coupled, so one sweep from the positions they all had at the start leaves it longer than it was built
     // (the comment at the setting's old constant), and four, re-reading where each body has just been put, holds it.
@@ -4760,14 +4762,14 @@ static void testSleepSettings() {
 
     // A sleeper that something else moves wakes when it has moved further than the wake distance: 5e-4 is past the default 1e-4 and inside 1e-3.
     // (Along each axis in turn: the test of the three is three comparisons, and a copy of one of them is a plausible slip.)
-    const auto moved = [](const SolverSettings& solver, int axis) {
+    const auto moved = [](const SolverSettings& solver, int axis, float distance = 5e-4f) {
         entt::registry registry;
         setSolver(registry, solver);
         const auto body = makeBox(registry, glm::vec3(0.0f, 5.0f, 0.0f));
         registry.get<RigidBodyComponent>(body).useGravity = false;
         for (int i = 0; i < 40; ++i) PhysicsSystem::Update(registry, 1.0f / 60.0f);
         const bool asleep = registry.get<RigidBodyComponent>(body).isSleeping;
-        registry.get<TransformComponent>(body).position[axis] += 5e-4f;
+        registry.get<TransformComponent>(body).position[axis] += distance;
         PhysicsSystem::Update(registry, 1.0f / 60.0f);
         return std::make_pair(asleep, registry.get<RigidBodyComponent>(body).isSleeping);
     };
@@ -4780,6 +4782,13 @@ static void testSleepSettings() {
         CHECK_MSG(atDefault.first && atLoose.first, "both sleepers were asleep before they were moved along " + name + " (the premise)");
         CHECK_MSG(!atDefault.second, "a sleeper moved by 5e-4 along " + name + " wakes at the default wake distance");
         CHECK_MSG(atLoose.second, "and stays asleep with a wake distance of 1e-3, along " + name);
+        // THE DEFAULT, held by what it does and not only by its literal (testDefaultSolverSettingsAreTheConstantsTheEngineAlwaysHad): the pre-change record of this
+        // card (the bench's three checksums, kCanonical, the trails) cannot see a mistyped wake distance, because none of those worlds nudges a lone sleeper by a
+        // hair; the S32 review raised the default by 10% and every one of them stood. So: 0.9e-4 is inside the 1e-4 and leaves the sleeper asleep, 1.1e-4 is past it.
+        const auto inside = moved(SolverSettings{}, axis, 0.9e-4f);
+        const auto past = moved(SolverSettings{}, axis, 1.1e-4f);
+        CHECK_MSG(inside.first && inside.second, "a sleeper moved by 0.9e-4 along " + name + " stays asleep at the default wake distance (1e-4)");
+        CHECK_MSG(past.first && !past.second, "and one moved by 1.1e-4 wakes");
     }
 }
 
@@ -5000,6 +5009,14 @@ static void testOutOfRangeSettingsAreClamped() {
         const SolverSettings healed = broken.Sanitised();
         CHECK_MSG(healed == defaults && healed.IsDefault(), "a NaN or an infinity in any float field is that field's default (" + std::to_string(bad) + ")");
     }
+
+    // IsDefault() is the block AS STORED, and Sanitised().IsDefault() is the block as used: a NaN assigned from code is not the default block (it is not even equal to
+    // itself), and it is what the solver, the scene text and the hash treat as one. Which of the two a caller asks is its choice, and the Inspector asks the first so that a
+    // bad number shows as changed and its Reset repairs it (see testTheInspectorsRowsMarkWhatIsStoredAndNotWhatIsUsed).
+    SolverSettings stored;
+    stored.slop = kNaN;
+    CHECK_MSG(!stored.IsDefault() && stored.Sanitised().IsDefault(), "a block holding a NaN is not default as stored and is default as used");
+    CHECK_MSG(!(stored == stored), "(and it is not even equal to itself: a NaN is never equal to anything)");
 
     // A value in range is left exactly as it is, however odd.
     SolverSettings tuned;
@@ -5479,6 +5496,15 @@ static void testTheEffectiveSolverRateIsWhatTheTickAndTheStepMake() {
     CHECK_MSG(FormatSolverRate(at90, sixtieth) == "Game tick 60.0 Hz. Solver: 2 steps a tick, 120.0 Hz (asked for 90.0 Hz: the tick is shared out in whole steps).",
               "90 Hz says what it is asked for and what it gets: " + FormatSolverRate(at90, sixtieth));
     CHECK_MSG(FormatSolverRate(at30, sixtieth).find("asked for 30.0 Hz") != std::string::npos, "and so does a rate below the tick's own");
+    // The line says what was asked when the asking is not what runs, and nothing when it is, with a tolerance between float noise and a real difference: half a hertz is a
+    // difference (60.5 under a 60 Hz tick is one step of 60), two hundredths is not (the 0.05 of the rule; a deliberate defect that made it 5 was missed until this case).
+    SolverSettings halfHertz;
+    halfHertz.stepHz = 60.5f;
+    SolverSettings hair;
+    hair.stepHz = 60.02f;
+    CHECK_MSG(FormatSolverRate(halfHertz, sixtieth) == "Game tick 60.0 Hz. Solver: 1 step a tick, 60.0 Hz (asked for 60.5 Hz: the tick is shared out in whole steps).",
+              "60.5 Hz asked is not 60.0 Hz run, and says so: " + FormatSolverRate(halfHertz, sixtieth));
+    CHECK_MSG(FormatSolverRate(hair, sixtieth) == FormatSolverRate(at60, sixtieth), "while 60.02 Hz is within the noise and says nothing: " + FormatSolverRate(hair, sixtieth));
     SolverSettings broken;
     broken.stepHz = std::numeric_limits<float>::quiet_NaN();
     CHECK_MSG(FormatSolverRate(broken, sixtieth) == FormatSolverRate(at60, sixtieth), "an unsafe rate is shown as the 60 Hz the solver uses");
@@ -5487,6 +5513,26 @@ static void testTheEffectiveSolverRateIsWhatTheTickAndTheStepMake() {
     CHECK_MSG(FormatSolverRate(absurd, sixtieth) == "Game tick 60.0 Hz. Solver: 8 steps a tick, 480.0 Hz.",
               "a rate above the ceiling is shown as the ceiling it is held to, and asks for nothing more: " + FormatSolverRate(absurd, sixtieth));
     CHECK_MSG(FormatSolverRate(absurd, sixtieth).find("1000") == std::string::npos, "and never shows the 1000 that was typed");
+}
+
+static void testTheInspectorsRowsMarkWhatIsStoredAndNotWhatIsUsed() {
+    // The Inspector edits the block in the registry's context IN PLACE, so its marks, its Reset and the title's count read the block as it is STORED, not as the solver
+    // uses it (the S32 review asked whether they should read Sanitised()). They do not, on purpose: a NaN that game code assigned shows as a changed row with a lit Reset, and
+    // the Reset puts back the default that is really there. Marking from the sanitised copy would show a clean group over a block that holds a NaN, with no row to repair
+    // it from. (What is SAVED and HASHED is the sanitised block: the scene text and the hash of such a block are the default's, which test_serialize and test_determinism hold.)
+    SolverSettings sick;
+    sick.slop = std::numeric_limits<float>::quiet_NaN();
+    const SolverField* slop = nullptr;
+    for (const SolverField& row : kSolverFields) {
+        if (std::string(row.key) == "Slop") slop = &row;
+    }
+    CHECK_MSG(slop != nullptr, "the table has a Slop row (the premise)");
+    if (slop == nullptr) return;
+    CHECK_MSG(!SolverFieldIsDefault(*slop, sick), "a NaN slop is a changed row: it is not what the default is, as stored");
+    CHECK_MSG(SolverFieldsChanged(sick) == 1 && SolverGroupTitle(sick) == "Solver (1 changed)", "and the group's title counts it: " + SolverGroupTitle(sick));
+    CHECK_MSG(sick.Sanitised().IsDefault(), "though the solver would use the default (the premise: this is the case the marks disagree with the use on)");
+    ResetSolverField(*slop, sick);
+    CHECK_MSG(sick.IsDefault() && SolverGroupTitle(sick) == "Solver", "and the row's Reset repairs it: the block is the default as stored, and the title is plain");
 }
 
 static void runTests() {
@@ -5659,6 +5705,7 @@ static void runTests() {
     testTheSolverTableNamesEveryFieldOnceInDeclarationOrder();
     testTheInspectorsRowsReadResetAndMarkTheirOwnFieldOnly();
     testTheEffectiveSolverRateIsWhatTheTickAndTheStepMake();
+    testTheInspectorsRowsMarkWhatIsStoredAndNotWhatIsUsed();
 }
 
-TEST_MAIN("test_physics", 618)
+TEST_MAIN("test_physics", 632)
