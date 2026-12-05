@@ -19,6 +19,8 @@
 
 #include "TestHarness.hpp"
 
+#include "core/TransformSystem.hpp"
+#include "core/PrefabSerializer.hpp"
 #include "core/Components.hpp"
 #include "core/ContactTracker.hpp"
 #include "core/EntityIds.hpp"
@@ -1509,6 +1511,111 @@ static void testAPerEntityDrawIsKeyedByTheEntitysIdentityAndNotByTheTokenOrTheHa
     CHECK_MSG(StateHash::Compute(a) == StateHash::Compute(b), "and the two worlds hash the same");
 }
 
+// --- S5 step 0b: the ABI's spawn and destroy as they are before subtrees --------------------------------------------
+//
+// Nothing tested the script plugin's spawn or destroy path (searched tests/ and plugins/ for spawnPrefab, destroyEntity and
+// ApplyPendingCommands: hits only in src/ and in the event suites, which destroy one entity). Both are queued by the script
+// pass and applied inside the tick, and four properties of today's behaviour are about to be touched by S5, so they are pinned
+// first, against the code as it is:
+//
+//  - at most 256 spawns are applied in a tick (a script spawning every frame by mistake must not fill memory);
+//  - the root's position is overwritten with the one the script asked for, whatever the prefab was saved at;
+//  - destroying a parent PROMOTES its children to roots, at the place they stood (S5 changes this one on purpose, and the
+//    case that pins it is the one edited in that commit, with the reason beside it);
+//  - the same entity queued twice, by two scripts, is destroyed and counted once.
+
+namespace {
+
+const char* g_spawnPath = "";
+int g_spawnCount = 0;
+float g_spawnAt[3] = {0.0f, 0.0f, 0.0f};
+
+void spawnerScript(SupersonicScriptContext* ctx) {
+    for (int i = 0; i < g_spawnCount; ++i) {
+        ctx->world->spawnPrefab(ctx->world->opaque, g_spawnPath, g_spawnAt);
+    }
+}
+
+size_t countTagged(entt::registry& registry, const char* tag) {
+    size_t count = 0;
+    for (const auto entity : registry.view<TagComponent>()) {
+        if (registry.get<TagComponent>(entity).tag == tag) ++count;
+    }
+    return count;
+}
+
+} // namespace
+
+static void testScriptSpawnAndDestroyThroughTheAbiAsItIsBeforeSubtrees() {
+    registerProbes();
+    ScriptRegistry::Get().Register("AbiSpawner", &spawnerScript, ScriptRegistry::Origin::Plugin);
+
+    // A prefab saved at one place, to be spawned at another.
+    const std::string prefab = "test_scriptabi_char_spawn_tmp.prefab";
+    {
+        entt::registry maker;
+        const entt::entity crate = maker.create();
+        maker.emplace<TagComponent>(crate, "CharCrate");
+        maker.emplace<TransformComponent>(crate).position = glm::vec3(1.0f, 1.0f, 1.0f);
+        CHECK(PrefabSerializer::SavePrefab(maker, crate, prefab).ok);
+    }
+    PrefabSerializer::ClearCache();
+
+    // 300 spawn calls in one pass: 256 are applied, and each is where the script put it.
+    {
+        entt::registry registry;
+        addScripted(registry, "AbiSpawner", glm::vec3(0.0f));
+        g_spawnPath = prefab.c_str();
+        g_spawnCount = 300;
+        g_spawnAt[0] = 7.0f; g_spawnAt[1] = 8.0f; g_spawnAt[2] = 9.0f;
+
+        size_t spawned = 0;
+        ScriptEngine::Update(registry, 1.0f / 60.0f);
+        ScriptEngine::ApplyPendingCommands(registry, &spawned);
+        CHECK_EQ(spawned, size_t{256});
+        CHECK_EQ(countTagged(registry, "CharCrate"), size_t{256});
+        bool everyOneThere = true;
+        for (const auto entity : registry.view<TagComponent>()) {
+            if (registry.get<TagComponent>(entity).tag != "CharCrate") continue;
+            const glm::vec3 at = registry.get<TransformComponent>(entity).position;
+            everyOneThere = everyOneThere && at.x == 7.0f && at.y == 8.0f && at.z == 9.0f;
+        }
+        CHECK_MSG(everyOneThere, "the root's position is the one the script asked for, not the prefab's (1, 1, 1)");
+    }
+
+    // Destroying a parent promotes its children where they stood, and two scripts destroying one entity apply it once.
+    {
+        entt::registry registry;
+        const entt::entity parent = registry.create();
+        registry.emplace<TagComponent>(parent, "CharParent");
+        registry.emplace<TransformComponent>(parent).position = glm::vec3(4.0f, 0.0f, 0.0f);
+        const entt::entity child = registry.create();
+        registry.emplace<TagComponent>(child, "CharChild");
+        registry.emplace<TransformComponent>(child).position = glm::vec3(1.0f, 0.0f, 0.0f);
+        registry.emplace<HierarchyComponent>(child, parent);
+        TransformSystem::UpdateWorldTransforms(registry);
+
+        g_target = ScriptEngine::TokenOf(registry, parent);
+        addScripted(registry, "AbiDestroyer", glm::vec3(0.0f));
+        addScripted(registry, "AbiDestroyer", glm::vec3(0.0f));
+
+        size_t destroyed = 0;
+        ScriptEngine::Update(registry, 1.0f / 60.0f);
+        ScriptEngine::ApplyPendingCommands(registry, nullptr, &destroyed);
+        CHECK_EQ(destroyed, size_t{1});
+        CHECK(!registry.valid(parent));
+        CHECK_MSG(registry.valid(child), "TODAY the child survives its parent (S5 changes this: a destroy takes the subtree)");
+        const auto* hierarchy = registry.try_get<HierarchyComponent>(child);
+        CHECK_MSG(hierarchy == nullptr || hierarchy->parent == entt::null, "and is promoted to a root");
+        TransformSystem::UpdateWorldTransforms(registry);
+        CHECK_NEAR(TransformSystem::GetWorldMatrix(registry, child)[3][0], 5.0f);
+    }
+
+    std::remove(prefab.c_str());
+    PrefabSerializer::ClearCache();
+    forgetProbes();
+}
+
 static void runTests() {
     testEverySlotOfEveryBlockTheEngineBuildsIsWired();
     testThePinsAreUnconditionalAndHoldForEveryMinor();
@@ -1529,6 +1636,7 @@ static void runTests() {
     testTheContextCarriesTheTokenAndTheLogReachesTheEnginesLog();
     testTheRandomBlockDrawsFromTheEnginesStreamsAndKeysTheEntityItself();
     testAPerEntityDrawIsKeyedByTheEntitysIdentityAndNotByTheTokenOrTheHandle();
+    testScriptSpawnAndDestroyThroughTheAbiAsItIsBeforeSubtrees();
 }
 
 TEST_MAIN("test_scriptabi", 150)
