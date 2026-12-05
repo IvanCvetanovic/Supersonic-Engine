@@ -98,6 +98,15 @@ struct Lcg {
     double unit() { return static_cast<double>(next()) / 2147483648.0; }
     double range(double lo, double hi) { return lo + (hi - lo) * unit(); }
     int integer(int lo, int hi) { return lo + static_cast<int>(next() % static_cast<uint32_t>(hi - lo + 1)); }
+    // Three draws IN ORDER, x then y then z. A call `glm::vec3(f(rng), f(rng), f(rng))` evaluates its arguments in an order the language leaves
+    // open - right to left on GCC, left to right on Clang - so the same seed built two different scenes on two compilers, which is exactly
+    // what a number compared between a cloud and a laptop must not do.
+    glm::vec3 vec3(double loX, double hiX, double loY, double hiY, double loZ, double hiZ) {
+        const double x = range(loX, hiX);
+        const double y = range(loY, hiY);
+        const double z = range(loZ, hiZ);
+        return glm::vec3(static_cast<float>(x), static_cast<float>(y), static_cast<float>(z));
+    }
     bool chance(double p) { return unit() < p; }
 };
 
@@ -540,6 +549,13 @@ void testRayConvexPieceRefusesWhatItCannotUse() {
     broken = triangle.instance;
     broken.basis[0][0] = kInf;
     CHECK(!RayGeometry::RayConvexPiece(origin, kPlusX, 100.0f, broken).hit);
+
+    // A placement whose inverse is nothing (its normal basis zero) carries every ray into a zero vector: no direction, so no hit - and not
+    // the "inside" a ray with nowhere to go would otherwise read as.
+    broken = triangle.instance;
+    broken.normalBasis = glm::mat3(0.0f);
+    CHECK(!RayGeometry::RayConvexPiece(origin, kPlusX, 100.0f, broken).hit);
+    CHECK(!RayGeometry::RayConvexPiece(glm::vec3(0.0f), kPlusX, 100.0f, broken).hit);
 }
 
 void testEveryShapeReportsAnInsideOriginTheSameWay() {
@@ -2013,14 +2029,14 @@ const std::vector<glm::vec2>& ringOf(int which) {
 Spec randomSpec(Lcg& rng, int kind) {
     Spec s;
     s.kind = kind;
-    s.position = glm::vec3(static_cast<float>(rng.range(-5.0, 5.0)), static_cast<float>(rng.range(-3.0, 3.0)), static_cast<float>(rng.range(-5.0, 5.0)));
-    s.rotation = glm::vec3(static_cast<float>(rng.range(-3.1, 3.1)), static_cast<float>(rng.range(-3.1, 3.1)), static_cast<float>(rng.range(-3.1, 3.1)));
+    s.position = rng.vec3(-5.0, 5.0, -3.0, 3.0, -5.0, 5.0);
+    s.rotation = rng.vec3(-3.1, 3.1, -3.1, 3.1, -3.1, 3.1);
     if (rng.chance(0.25)) s.rotation = glm::vec3(0.0f);   // some are not turned at all
     const float uniform = static_cast<float>(rng.range(0.8, 1.3));
     switch (kind) {
     case 0:
-        s.size = glm::vec3(static_cast<float>(rng.range(0.5, 2.0)), static_cast<float>(rng.range(0.5, 2.0)), static_cast<float>(rng.range(0.5, 2.0)));
-        s.scale = glm::vec3(static_cast<float>(rng.range(0.7, 1.6)), static_cast<float>(rng.range(0.7, 1.6)), static_cast<float>(rng.range(0.7, 1.6)));
+        s.size = rng.vec3(0.5, 2.0, 0.5, 2.0, 0.5, 2.0);
+        s.scale = rng.vec3(0.7, 1.6, 0.7, 1.6, 0.7, 1.6);
         break;
     case 1:
         s.radius = static_cast<float>(rng.range(0.25, 0.7));
@@ -2033,11 +2049,11 @@ Spec randomSpec(Lcg& rng, int kind) {
         break;
     default:
         s.ring = rng.integer(0, 2);
-        s.scale = glm::vec3(static_cast<float>(rng.range(0.8, 1.6)), static_cast<float>(rng.range(0.8, 1.6)), static_cast<float>(rng.range(0.8, 1.6)));
+        s.scale = rng.vec3(0.8, 1.6, 0.8, 1.6, 0.8, 1.6);
         break;
     }
     if (kind != 3 && rng.chance(0.3)) {
-        s.center = glm::vec3(static_cast<float>(rng.range(-0.5, 0.5)), static_cast<float>(rng.range(-0.5, 0.5)), static_cast<float>(rng.range(-0.5, 0.5)));
+        s.center = rng.vec3(-0.5, 0.5, -0.5, 0.5, -0.5, 0.5);
     }
     s.trigger = rng.chance(0.2);
     const uint32_t layers[] = {1u, 1u, 2u, 4u};
@@ -2046,8 +2062,8 @@ Spec randomSpec(Lcg& rng, int kind) {
     s.collidesWith = masks[rng.integer(0, 3)];
     if (rng.chance(0.25)) {
         s.parented = true;
-        s.parentPosition = glm::vec3(static_cast<float>(rng.range(-2.0, 2.0)), static_cast<float>(rng.range(-1.0, 1.0)), static_cast<float>(rng.range(-2.0, 2.0)));
-        s.parentRotation = glm::vec3(static_cast<float>(rng.range(-3.1, 3.1)), static_cast<float>(rng.range(-3.1, 3.1)), static_cast<float>(rng.range(-3.1, 3.1)));
+        s.parentPosition = rng.vec3(-2.0, 2.0, -1.0, 1.0, -2.0, 2.0);
+        s.parentRotation = rng.vec3(-3.1, 3.1, -3.1, 3.1, -3.1, 3.1);
         s.parentScale = static_cast<float>(rng.range(0.7, 1.4));
     }
     if (kind == 0 && rng.chance(0.15)) (rng.chance(0.5) ? s.alsoCapsule : s.alsoSphere) = true;
@@ -2281,16 +2297,18 @@ void checkOneRay(oracle::Scene& scene, Lcg& rng, oracle::Counters& counters) {
     const glm::vec3 aimedAt = glm::vec3(aimed.group == 3 ? aimed.translation : (aimed.group == 0 ? aimed.centre : 0.5 * (aimed.a + aimed.b)));
     switch (rng.integer(0, 2)) {
     case 0:
-        origin = glm::vec3(static_cast<float>(rng.range(-8, 8)), static_cast<float>(rng.range(-8, 8)), static_cast<float>(rng.range(-8, 8)));
+        origin = rng.vec3(-8, 8, -8, 8, -8, 8);
         direction = randomDirection(rng);
         break;
     case 1:
-        origin = aimedAt + glm::vec3(static_cast<float>(rng.range(-0.8, 0.8)), static_cast<float>(rng.range(-0.8, 0.8)), static_cast<float>(rng.range(-0.8, 0.8)));
+        origin = aimedAt + rng.vec3(-0.8, 0.8, -0.8, 0.8, -0.8, 0.8);
         direction = randomDirection(rng);
         break;
     default:
-        origin = aimedAt + randomDirection(rng) * static_cast<float>(rng.range(2.0, 9.0));
-        direction = aimedAt + glm::vec3(static_cast<float>(rng.range(-0.5, 0.5)), static_cast<float>(rng.range(-0.5, 0.5)), static_cast<float>(rng.range(-0.5, 0.5))) - origin;
+        const glm::vec3 away = randomDirection(rng);
+        const float reachAway = static_cast<float>(rng.range(2.0, 9.0));
+        origin = aimedAt + away * reachAway;
+        direction = aimedAt + rng.vec3(-0.5, 0.5, -0.5, 0.5, -0.5, 0.5) - origin;
         break;
     }
     const glm::vec3 ray = glm::normalize(direction);
@@ -2428,7 +2446,7 @@ void checkOneRay(oracle::Scene& scene, Lcg& rng, oracle::Counters& counters) {
 }
 
 glm::mat3 randomOrientation(Lcg& rng) {
-    const oracle::M3 r = oracle::rotationOf(glm::vec3(static_cast<float>(rng.range(-3.1, 3.1)), static_cast<float>(rng.range(-3.1, 3.1)), static_cast<float>(rng.range(-3.1, 3.1))));
+    const oracle::M3 r = oracle::rotationOf(rng.vec3(-3.1, 3.1, -3.1, 3.1, -3.1, 3.1));
     glm::mat3 out;
     for (int i = 0; i < 3; ++i) out[i] = glm::vec3(static_cast<float>(r[i].x), static_cast<float>(r[i].y), static_cast<float>(r[i].z));
     return out;
@@ -2438,13 +2456,21 @@ PhysicsShape randomProbe(Lcg& rng, const oracle::Scene& scene) {
     const oracle::Obj& near = scene.objs[static_cast<size_t>(rng.integer(0, static_cast<int>(scene.objs.size()) - 1))];
     const glm::vec3 around = glm::vec3(near.group == 3 ? near.translation : (near.group == 0 ? near.centre : 0.5 * (near.a + near.b)));
     const glm::vec3 centre = rng.chance(0.75)
-        ? around + glm::vec3(static_cast<float>(rng.range(-1.6, 1.6)), static_cast<float>(rng.range(-1.6, 1.6)), static_cast<float>(rng.range(-1.6, 1.6)))
-        : glm::vec3(static_cast<float>(rng.range(-6, 6)), static_cast<float>(rng.range(-4, 4)), static_cast<float>(rng.range(-6, 6)));
+        ? around + rng.vec3(-1.6, 1.6, -1.6, 1.6, -1.6, 1.6)
+        : rng.vec3(-6, 6, -4, 4, -6, 6);
     switch (rng.integer(0, 2)) {
     case 0: return PhysicsShape::MakeSphere(centre, static_cast<float>(rng.range(0.15, 1.0)));
-    case 1: return PhysicsShape::MakeCapsule(centre, randomOrientation(rng), static_cast<float>(rng.range(0.15, 0.6)), static_cast<float>(rng.range(0.3, 2.5)));
-    default: return PhysicsShape::MakeBox(centre, randomOrientation(rng),
-                                          glm::vec3(static_cast<float>(rng.range(0.15, 1.0)), static_cast<float>(rng.range(0.15, 1.0)), static_cast<float>(rng.range(0.15, 1.0))));
+    case 1: {
+        const glm::mat3 orientation = randomOrientation(rng);
+        const float radius = static_cast<float>(rng.range(0.15, 0.6));
+        const float height = static_cast<float>(rng.range(0.3, 2.5));
+        return PhysicsShape::MakeCapsule(centre, orientation, radius, height);
+    }
+    default: {
+        const glm::mat3 orientation = randomOrientation(rng);
+        const glm::vec3 half = rng.vec3(0.15, 1.0, 0.15, 1.0, 0.15, 1.0);
+        return PhysicsShape::MakeBox(centre, orientation, half);
+    }
     }
 }
 
@@ -2518,7 +2544,7 @@ void checkOneProbe(oracle::Scene& scene, Lcg& rng, oracle::Counters& counters) {
 void checkOnePoint(oracle::Scene& scene, Lcg& rng, oracle::Counters& counters) {
     const oracle::Obj& near = scene.objs[static_cast<size_t>(rng.integer(0, static_cast<int>(scene.objs.size()) - 1))];
     const glm::vec3 around = glm::vec3(near.group == 3 ? near.translation : (near.group == 0 ? near.centre : 0.5 * (near.a + near.b)));
-    const glm::vec3 point = around + glm::vec3(static_cast<float>(rng.range(-1.3, 1.3)), static_cast<float>(rng.range(-1.3, 1.3)), static_cast<float>(rng.range(-1.3, 1.3)));
+    const glm::vec3 point = around + rng.vec3(-1.3, 1.3, -1.3, 1.3, -1.3, 1.3);
 
     QueryFilter filter;
     filter.includeTriggers = rng.chance(0.6);
@@ -2681,19 +2707,19 @@ Differential runDifferential(PhysicsShape::Kind probe, TargetKind target, int po
 
     for (int i = 0; i < poses; ++i) {
         // Where: around the target. Over terrain, around the surface.
-        glm::vec3 position(static_cast<float>(rng.range(-reach, reach)), static_cast<float>(rng.range(-reach, reach)), static_cast<float>(rng.range(-reach, reach)));
+        glm::vec3 position = rng.vec3(-reach, reach, -reach, reach, -reach, reach);
         if (target == TargetKind::Terrain) {
             const float x = static_cast<float>(rng.range(-8.0, 8.0));
             const float z = static_cast<float>(rng.range(-8.0, 8.0));
             position = glm::vec3(x, terrainHeightAt(registry, targetEntity, x, z) + static_cast<float>(rng.range(-0.6, 1.3)), z);
         } else if (target == TargetKind::ScaledTerrain) {
             // The surface here is within about 2.4 of the entity's height, whichever way it is turned.
-            position = glm::vec3(static_cast<float>(rng.range(-8.0, 12.0)), static_cast<float>(rng.range(-3.8, 2.0)), static_cast<float>(rng.range(-8.0, 12.0)));
+            position = rng.vec3(-8.0, 12.0, -3.8, 2.0, -8.0, 12.0);
         }
-        const glm::vec3 rotation(static_cast<float>(rng.range(-3.1, 3.1)), static_cast<float>(rng.range(-3.1, 3.1)), static_cast<float>(rng.range(-3.1, 3.1)));
+        const glm::vec3 rotation = rng.vec3(-3.1, 3.1, -3.1, 3.1, -3.1, 3.1);
         const float radius = static_cast<float>(rng.range(0.2, 0.8));
         const float height = static_cast<float>(rng.range(0.5, 2.0));
-        const glm::vec3 half(static_cast<float>(rng.range(0.2, 0.8)), static_cast<float>(rng.range(0.2, 0.8)), static_cast<float>(rng.range(0.2, 0.8)));
+        const glm::vec3 half = rng.vec3(0.2, 0.8, 0.2, 0.8, 0.2, 0.8);
 
         const entt::entity body = makeProbeBody(registry, probe, position, rotation, probe == PhysicsShape::Kind::Capsule ? std::min(radius, 0.5f) : radius, height, half);
         PhysicsShape shape;
@@ -2993,7 +3019,9 @@ Trail runTheScriptedWorld(const std::string& prism, bool withQueries) {
     makeHull(registry, prism, glm::vec3(4.0f, 0.5f, 0.0f), glm::vec3(0.0f, 0.4f, 0.0f));
     Lcg rng(99);
     for (int i = 0; i < 12; ++i) {
-        const glm::vec3 where(static_cast<float>(rng.range(-5.0, 5.0)), 1.5f + 1.2f * static_cast<float>(i), static_cast<float>(rng.range(-5.0, 5.0)));
+        const float whereX = static_cast<float>(rng.range(-5.0, 5.0));
+        const float whereZ = static_cast<float>(rng.range(-5.0, 5.0));
+        const glm::vec3 where(whereX, 1.5f + 1.2f * static_cast<float>(i), whereZ);
         entt::entity body = entt::null;
         switch (i % 3) {
         case 0: body = makeBox(registry, where, glm::vec3(1.0f), glm::vec3(0.1f * static_cast<float>(i), 0.0f, 0.2f)); break;
