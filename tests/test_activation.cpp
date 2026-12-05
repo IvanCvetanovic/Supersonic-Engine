@@ -576,6 +576,50 @@ static void testInactiveBodyIsAbsentToThePhysicsStep() {
     CHECK_EQ(withTracker.CountFor(with.trigger), withoutTracker.CountFor(without.trigger));
 }
 
+static void testInactiveHullsAndTerrainAreAbsentToTheSolverAndTheQueries() {
+    // A hull and a heightfield are gathered by loops of their own (the box, capsule and sphere share one), in the solver and again
+    // in the queries, so each has its own skip and its own case: a ball dropped on the floor falls through it once the floor is off,
+    // and a ray from above finds nothing there.
+    for (const bool terrain : {false, true}) {
+        const auto build = [terrain](entt::registry& registry, entt::entity& floor, entt::entity& ball) {
+            floor = makeEntity(registry, terrain ? "Terrain" : "HullFloor", glm::vec3(0.0f));
+            if (terrain) {
+                registry.emplace<HeightfieldColliderComponent>(floor);
+            } else {
+                registry.get<TransformComponent>(floor).scale = glm::vec3(8.0f, 1.0f, 8.0f);
+                registry.emplace<MeshComponent>(floor, std::string("Cube"), std::string(), 0u, 0u);
+                registry.emplace<ConvexHullColliderComponent>(floor);
+            }
+            ball = makeEntity(registry, "Ball", glm::vec3(0.0f, 3.0f, 0.0f));
+            registry.emplace<RigidBodyComponent>(ball).allowSleep = false;
+            registry.emplace<SphereColliderComponent>(ball).radius = 0.5f;
+        };
+
+        entt::registry on;
+        entt::entity floorOn = entt::null;
+        entt::entity ballOn = entt::null;
+        build(on, floorOn, ballOn);
+        const auto ray = [&](entt::registry& registry, entt::entity ignore) {
+            return PhysicsSystem::Raycast(registry, glm::vec3(0.0f, 30.0f, 0.0f), glm::vec3(0.0f, -1.0f, 0.0f), 60.0f, ignore);
+        };
+        CHECK_MSG(ray(on, ballOn).hit, std::string(terrain ? "the terrain" : "the hull floor") + " is found by a ray while it is in the world");
+
+        entt::registry off;
+        entt::entity floorOff = entt::null;
+        entt::entity ballOff = entt::null;
+        build(off, floorOff, ballOff);
+        Activation::SetActive(off, floorOff, false);
+        CHECK_MSG(!ray(off, ballOff).hit, "and is not found once it is switched off");
+
+        for (int step = 0; step < 150; ++step) {
+            PhysicsSystem::Update(on, 1.0f / 60.0f);
+            PhysicsSystem::Update(off, 1.0f / 60.0f);
+        }
+        CHECK_MSG(on.get<TransformComponent>(ballOn).position.y > -1.0f, "the ball rests on the floor that is in the world");
+        CHECK_MSG(off.get<TransformComponent>(ballOff).position.y < -3.0f, "and falls through the one that is switched off");
+    }
+}
+
 static void testDeactivatingABodyInsideATriggerEndsItsContact() {
     // "An inactive body is not in the world, so its contacts end and ContactTracker reports Exit on the next tick."
     entt::registry registry;
@@ -1006,6 +1050,7 @@ static void runTests() {
     testMoveOutsideATickThenActivateInOneStepSnaps();
     testSwitchingASubtreeOnForgetsTheDrawingHistoryOfEveryDescendant();
     testInactiveBodyIsAbsentToThePhysicsStep();
+    testInactiveHullsAndTerrainAreAbsentToTheSolverAndTheQueries();
     testDeactivatingABodyInsideATriggerEndsItsContact();
     testGatherUvTransformsSkipsHiddenAndInactiveRenderables();
     testGatherPalettesSkipsInactiveSkins();

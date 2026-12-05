@@ -431,8 +431,9 @@ static void testCloneSubtreeKeepsAnOutsideJointPartnerAndRemapsAnInsideOne() {
     const entt::entity anchorBody = makeEntity(registry, "AnchorBody", glm::vec3(-3.0f, 0.0f, 0.0f));
     const entt::entity folder = makeEntity(registry, "Folder", glm::vec3(5.0f, 1.0f, 0.0f));
     registry.get<TransformComponent>(folder).rotation = glm::vec3(0.1234567f, 0.7654321f, 0.0f);
-    const entt::entity door = makeChild(registry, folder, "Door", glm::vec3(1.5f, 0.0f, 0.0f));
-    const entt::entity handle = makeChild(registry, door, "Handle", glm::vec3(0.25f, 0.0f, 0.0f));
+    // Positions a six-digit rendering cannot hold: a copy made through default-precision text would round them.
+    const entt::entity door = makeChild(registry, folder, "Door", glm::vec3(1.2345678f, 0.33333334f, -7.7654321f));
+    const entt::entity handle = makeChild(registry, door, "Handle", glm::vec3(0.012345679f, 0.0f, 0.0f));
     for (const entt::entity e : {anchorBody, folder, door, handle}) EntityIds::AssignIfInUse(registry, e);
 
     registry.emplace<JointComponent>(door).connectedBody = anchorBody;     // outside the subtree of `door`
@@ -532,6 +533,41 @@ static void testCollectSubtreesListsEachRootBeforeItsDescendants() {
     makeChild(twin, tb, "D", glm::vec3(0.0f));
     makeChild(twin, tb, "E", glm::vec3(0.0f));
     CHECK(positions(registry, a) == positions(twin, ta));
+}
+
+static void testCollectSubtreesOrdersSiblingsByThePoolAndSurvivesAMalformedHierarchy() {
+    // The children of a parent come in the order view<HierarchyComponent> yields them: registry state, so that the same world
+    // gives the same list in every run, and so that "the entity indices a later spawn is given" is a property of the world.
+    entt::registry registry;
+    const entt::entity parent = makeEntity(registry, "Parent", glm::vec3(0.0f));
+    for (int i = 0; i < 6; ++i) makeChild(registry, parent, "Kid", glm::vec3(static_cast<float>(i), 0.0f, 0.0f));
+    std::vector<entt::entity> poolOrder;
+    for (const entt::entity entity : registry.view<HierarchyComponent>()) poolOrder.push_back(entity);
+    std::vector<entt::entity> out;
+    TransformSystem::CollectSubtree(registry, parent, out);
+    CHECK_EQ(out.size(), size_t{7});
+    CHECK(out.size() == 7 && std::equal(poolOrder.begin(), poolOrder.end(), out.begin() + 1));
+
+    // A ring (a -> b -> c -> a), which no tool makes and a hand-edited scene can: the walk ends, each entity once.
+    entt::registry ring;
+    const entt::entity a = makeEntity(ring, "A", glm::vec3(0.0f));
+    const entt::entity b = makeEntity(ring, "B", glm::vec3(0.0f));
+    const entt::entity c = makeEntity(ring, "C", glm::vec3(0.0f));
+    ring.emplace<HierarchyComponent>(a, c);
+    ring.emplace<HierarchyComponent>(b, a);
+    ring.emplace<HierarchyComponent>(c, b);
+    TransformSystem::CollectSubtree(ring, a, out);
+    CHECK_MSG(out.size() == 3, "a ring lists each of its three entities once, and ends");
+    CHECK_EQ(TransformSystem::DestroySubtree(ring, a), size_t{3});
+    CHECK(!ring.valid(a) && !ring.valid(b) && !ring.valid(c));
+
+    // The depth bound IsDescendantOf has: a chain of 5000 lists the root and 4096 levels under it and no more.
+    entt::registry deep;
+    entt::entity top = makeEntity(deep, "Top", glm::vec3(0.0f));
+    entt::entity tip = top;
+    for (int i = 0; i < 5000; ++i) tip = makeChild(deep, tip, "Link", glm::vec3(0.0f));
+    TransformSystem::CollectSubtree(deep, top, out);
+    CHECK_MSG(out.size() == 4097, "the root and 4096 levels: " + std::to_string(out.size()));
 }
 
 static void testCollectSubtreesWithNoHierarchyWalksNothing() {
@@ -727,6 +763,7 @@ static void runTests() {
     testAssetVersionIsPerFileKind();
     testCloneSubtreeKeepsAnOutsideJointPartnerAndRemapsAnInsideOne();
     testCollectSubtreesListsEachRootBeforeItsDescendants();
+    testCollectSubtreesOrdersSiblingsByThePoolAndSurvivesAMalformedHierarchy();
     testCollectSubtreesWithNoHierarchyWalksNothing();
     testDestroySubtreesRemovesEveryEntityOnce();
     testDestroyOrderIsAFunctionOfTheRegistryAndGivesTheSameIndices();

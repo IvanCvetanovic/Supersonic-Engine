@@ -15,6 +15,7 @@
 
 #include "TestHarness.hpp"
 
+#include "core/Activation.hpp"
 #include "core/ComponentCodec.hpp"
 #include "core/Components.hpp"
 #include "core/Json.hpp"
@@ -509,6 +510,26 @@ static void testFirstSightUploadsAndASettledMapCostsNothing() {
     CHECK_EQ(renderable.meshID, 7u);
 }
 
+static void testAnInactiveMapIsNeitherBakedNorUploaded() {
+    // A switched-off map is not drawn (the draw gather skips it), so it is not baked or uploaded either (core/Activation.hpp): this
+    // only saves the work, and the first frame it is switched on pays for it - in the same frame, because the sync runs before the draw.
+    entt::registry registry;
+    const auto entity = registry.create();
+    auto& map = registry.emplace<TilemapComponent>(entity, grid(2, 2));
+    registry.emplace<RenderableComponent>(entity);
+    map.Set(0, 0, 1);
+    Activation::SetActive(registry, entity, false);
+
+    FakeMeshes meshes;
+    TilemapSystem::Sync(registry, meshes);
+    CHECK_MSG(meshes.calls.empty(), "an inactive map costs the registry nothing: " + meshes.last());
+
+    Activation::SetActive(registry, entity, true);
+    TilemapSystem::Sync(registry, meshes);
+    CHECK_EQ(meshes.calls.size(), size_t{1});
+    CHECK_MSG(meshes.call(0) == "upload " + TilemapSystem::MeshKey(entity) + " 1", "switched on, it is uploaded: " + meshes.call(0));
+}
+
 static void testARenderableRecreatedInTheInspectorGetsTheMapBack() {
     entt::registry registry;
     const auto entity = registry.create();
@@ -863,6 +884,7 @@ int main() {
 
     testTheStateHashSeesTheCellsAndNotTheAtlas();
     testANeverWrittenMapAndOneFilledWithEmptiesHashAlike();
+    testAnInactiveMapIsNeitherBakedNorUploaded();
 
     return test::summary("test_tilemap", 100);
 }
