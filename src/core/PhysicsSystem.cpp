@@ -448,8 +448,15 @@ void PhysicsSystem::SweepAndPrune(std::vector<Proxy>& proxies,
             const Proxy& b = proxies[j];
             if (!(b.min.x <= a.max.x)) break;
 
-            // Two immovable things can overlap all they like.
-            if (a.inverseMass == 0.0f && b.inverseMass == 0.0f) continue;
+            // Two immovable things can overlap all they like - with ONE exception (S1): a TRIGGER, and a BODY that something moves. A kinematic body (and a body of
+            // mass 0) has an inverse mass of 0 like level geometry, and used to be dropped here, so a platform, a lift or a player moved by code never entered a
+            // static trigger and a kinematic sensor never saw a wall. A trigger is only ever REPORTED: the pair leaves the pair loop before anything is woken, corrected
+            // or solved, so admitting it cannot move a body. A solid kinematic body against solid level geometry stays dropped (it would have nothing to report but
+            // contacts the game's own controller already knows), and so do two statics with a trigger between them: neither has a body, and terrain is never one.
+            if (a.inverseMass == 0.0f && b.inverseMass == 0.0f &&
+                !((a.isTrigger || b.isTrigger) && (a.hasBody || b.hasBody))) {
+                continue;
+            }
 
             // BOTH sides must agree. One-way filtering would let A push B while
             // B ignored A, which the solver resolves as a one-sided impulse -

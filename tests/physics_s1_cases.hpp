@@ -488,6 +488,141 @@ static void testIgnoreCollisionLetsTwoBodiesPassAndOnlyThose() {
     }
 }
 
+
+// ---- step 1: a trigger is reported for a body that is moved by code ------------------------------------------------------------------------------------------------
+
+static void testAStaticTriggerReportsAKinematicBody() {
+    // A static trigger box (no rigid body) overlapped by a kinematic box. Both have an inverse mass of 0, which the broadphase used to read as "two immovable things" and
+    // drop: a kinematic body never entered a static trigger, which is what a platform, a lift or a player moved by code does all the time.
+    entt::registry registry;
+    const auto zone = makeStaticBox(registry, glm::vec3(0.0f), glm::vec3(3.0f));
+    registry.get<BoxColliderComponent>(zone).isTrigger = true;
+    const auto mover = makeBox(registry, glm::vec3(0.5f, 0.0f, 0.0f));
+    registry.get<RigidBodyComponent>(mover).isKinematic = true;
+    const glm::vec3 start = registry.get<TransformComponent>(mover).position;
+
+    std::vector<PhysicsSystem::Contact> contacts;
+    for (int step = 0; step < 3; ++step) {
+        PhysicsSystem::Update(registry, s1::kStep, &contacts);
+        const auto* contact = s1::findContact(contacts, zone, mover);
+        CHECK_MSG(contact != nullptr, "the kinematic body is reported on step " + std::to_string(step));
+        if (contact != nullptr) {
+            CHECK_MSG(contact->isTrigger, "as a trigger overlap");
+            CHECK_MSG(contact->impulse == 0.0f, "which pushes nothing");
+        }
+    }
+    CHECK_MSG(registry.get<TransformComponent>(mover).position == start, "and the kinematic body is where it was put: a trigger moves nothing");
+}
+
+static void testAKinematicTriggerReportsAgainstAStaticWall() {
+    // The other way round: a kinematic body whose own collider is the trigger (a moving sensor), overlapping a static SOLID box. Nothing here is resolved.
+    entt::registry registry;
+    const auto wall = makeStaticBox(registry, glm::vec3(0.0f), glm::vec3(3.0f));
+    const auto sensor = makeBox(registry, glm::vec3(1.0f, 0.0f, 0.0f));
+    registry.get<RigidBodyComponent>(sensor).isKinematic = true;
+    registry.get<BoxColliderComponent>(sensor).isTrigger = true;
+    const glm::vec3 wallAt = registry.get<TransformComponent>(wall).position;
+
+    std::vector<PhysicsSystem::Contact> contacts;
+    PhysicsSystem::Update(registry, s1::kStep, &contacts);
+    CHECK_MSG(contacts.size() == 1 && contacts[0].isTrigger, "one trigger contact: " + std::to_string(contacts.size()));
+    CHECK_MSG(s1::findContact(contacts, wall, sensor) != nullptr, "between the two");
+    CHECK_MSG(registry.get<TransformComponent>(wall).position == wallAt, "and the wall does not move");
+}
+
+static void testTwoStaticsAndASolidKinematicPairStayUnreported() {
+    // THE CONTROLS of the new rule (decision Q1: only triggers). A pair is admitted only when it has a trigger AND a body. testSweepAndPruneIgnoresTwoStatics stays as it was.
+    entt::registry registry;
+    // Two statics, one a trigger: neither has a body.
+    const auto staticTrigger = makeStaticBox(registry, glm::vec3(0.0f), glm::vec3(3.0f));
+    registry.get<BoxColliderComponent>(staticTrigger).isTrigger = true;
+    makeStaticBox(registry, glm::vec3(0.5f, 0.0f, 0.0f), glm::vec3(3.0f));
+    // A kinematic body against a static SOLID box.
+    const auto solid = makeStaticBox(registry, glm::vec3(20.0f, 0.0f, 0.0f), glm::vec3(3.0f));
+    const auto mover = makeBox(registry, glm::vec3(20.5f, 0.0f, 0.0f));
+    registry.get<RigidBodyComponent>(mover).isKinematic = true;
+    // Two kinematic bodies, neither a trigger.
+    const auto kinematicA = makeBox(registry, glm::vec3(40.0f, 0.0f, 0.0f));
+    const auto kinematicB = makeBox(registry, glm::vec3(40.5f, 0.0f, 0.0f));
+    registry.get<RigidBodyComponent>(kinematicA).isKinematic = true;
+    registry.get<RigidBodyComponent>(kinematicB).isKinematic = true;
+    // A static trigger against a heightfield: the terrain is never a body, whatever is on its entity.
+    const auto terrainTrigger = makeStaticBox(registry, glm::vec3(60.0f, 0.0f, 0.0f), glm::vec3(3.0f));
+    registry.get<BoxColliderComponent>(terrainTrigger).isTrigger = true;
+    const auto terrain = registry.create();
+    registry.emplace<TransformComponent>(terrain).position = glm::vec3(60.0f, 0.0f, 0.0f);
+    registry.emplace<HeightfieldColliderComponent>(terrain);   // the procedural 64 x 64 field, hills up to about a metre either side of the origin
+    registry.emplace<RigidBodyComponent>(terrain).isKinematic = true;   // on the entity, and still not a body for the pair rule
+
+    std::vector<PhysicsSystem::Contact> contacts;
+    PhysicsSystem::Update(registry, s1::kStep, &contacts);
+    CHECK_MSG(contacts.empty(), "none of the four pairs is reported (two statics with a trigger, a kinematic body on a solid, two kinematic solids, a static trigger on terrain): " + std::to_string(contacts.size()));
+    (void)solid;
+
+    // And the broadphase on its own: the same rule on proxies built by hand. A trigger with a body is admitted, and the pair's absence of either is not.
+    const auto admitted = [](bool aTrigger, bool aBody, bool bTrigger, bool bBody) {
+        std::vector<PhysicsSystem::Proxy> proxies;
+        proxies.push_back(makeProxy(1, 0, glm::vec3(0.0f), glm::vec3(1.0f), 0.0f));
+        proxies.push_back(makeProxy(2, 1, glm::vec3(0.5f), glm::vec3(1.5f), 0.0f));
+        proxies[0].isTrigger = aTrigger;
+        proxies[0].hasBody = aBody;
+        proxies[1].isTrigger = bTrigger;
+        proxies[1].hasBody = bBody;
+        std::vector<std::pair<size_t, size_t>> pairs;
+        PhysicsSystem::SweepAndPrune(proxies, pairs);
+        return pairs.size() == 1;
+    };
+    CHECK_MSG(admitted(true, false, false, true), "a static trigger and a body: admitted");
+    CHECK_MSG(admitted(false, true, true, false), "the other way round: admitted");
+    CHECK_MSG(admitted(true, true, false, false), "a trigger that is a body, against a static: admitted");
+    CHECK_MSG(admitted(true, true, false, true), "a trigger body and a body: admitted");
+    CHECK_MSG(!admitted(true, false, false, false), "a trigger and a static: not");
+    CHECK_MSG(!admitted(false, true, false, true), "two bodies of mass 0 with no trigger: not");
+    CHECK_MSG(!admitted(false, false, false, false), "two statics: not");
+    CHECK_MSG(!admitted(true, false, true, false), "two static triggers: not");
+}
+
+static void testTheNewTriggerPairsLeaveTheSolveBitIdentical() {
+    // THE CLAIM THE RULE RESTS ON. The pairs it admits are trigger pairs, which leave the pair loop before anything is written, so every body is where it would have been
+    // without them. The playground has a stack settling, a kinematic platform that crosses a static trigger (a NEW pair) and a second trigger that a falling box crosses
+    // (an old one); run with and without the triggers, with a contact list and without (the early skip), with both lists: every dynamic body matches to the bit.
+    std::vector<std::vector<s1::BodyBits>> results;
+    std::vector<size_t> triggerContacts;
+    for (const bool withTrigger : {false, true}) {
+        for (int lists = 0; lists < 3; ++lists) {
+            entt::registry registry;
+            s1::buildPlayground(registry, withTrigger);
+            std::vector<PhysicsSystem::Contact> contacts;
+            std::vector<PhysicsSystem::Contact> approaching;
+            size_t reported = 0;
+            for (int tick = 0; tick < 240; ++tick) {
+                s1::movePlatform(registry, tick);
+                PhysicsSystem::Update(registry, s1::kStep, lists >= 1 ? &contacts : nullptr, lists == 2 ? &approaching : nullptr);
+                for (const auto& contact : contacts) reported += (lists >= 1 && contact.isTrigger) ? 1u : 0u;
+            }
+            results.push_back(s1::bodiesOf(registry));
+            triggerContacts.push_back(reported);
+        }
+    }
+    CHECK_MSG(!results[0].empty(), "the playground has bodies");
+    for (size_t i = 1; i < results.size(); ++i) {
+        CHECK_MSG(results[i] == results[0], "variant " + std::to_string(i) + " (triggers " + (i >= 3 ? "on" : "off") + ", lists " + std::to_string(i % 3) + ") is bit for bit the world without triggers");
+    }
+    // The premise that the new pairs are in play: the platform crosses the zone, so with a list the triggers report many more overlaps than the falling box alone gives.
+    CHECK_MSG(triggerContacts[3] == 0 && triggerContacts[4] > 0 && triggerContacts[5] > 0, "triggers report with a list and not without one: " + std::to_string(triggerContacts[4]));
+    CHECK_MSG(triggerContacts[4] == triggerContacts[5], "and a second list changes the count of the first by nothing");
+    // The platform's own crossing accounts for contacts the old rule could not have reported: with the platform held far away the count is smaller.
+    entt::registry apart;
+    s1::buildPlayground(apart, true);
+    std::vector<PhysicsSystem::Contact> contacts;
+    size_t withoutPlatform = 0;
+    for (int tick = 0; tick < 240; ++tick) {
+        PhysicsSystem::Update(apart, s1::kStep, &contacts);   // the platform never moves: it stays at x = -3, out of the zone
+        for (const auto& contact : contacts) withoutPlatform += contact.isTrigger ? 1u : 0u;
+    }
+    CHECK_MSG(triggerContacts[4] > withoutPlatform, "the kinematic platform crossing the static zone adds trigger contacts: " + std::to_string(triggerContacts[4]) + " against " + std::to_string(withoutPlatform));
+}
+
 static void runS1PhysicsCases() {
     testAContactCarriesWhereItTouchedAndHowHard();
     testATriggerAndASleeperReportNoImpulse();
@@ -498,4 +633,8 @@ static void runS1PhysicsCases() {
     testApproachSpeedSurvivesTheBrakingStep();
     testLayerNamesResolveToMasks();
     testIgnoreCollisionLetsTwoBodiesPassAndOnlyThose();
+    testAStaticTriggerReportsAKinematicBody();
+    testAKinematicTriggerReportsAgainstAStaticWall();
+    testTwoStaticsAndASolidKinematicPairStayUnreported();
+    testTheNewTriggerPairsLeaveTheSolveBitIdentical();
 }
