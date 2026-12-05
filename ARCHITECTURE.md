@@ -1218,11 +1218,18 @@ compiled to nothing, while this file said they made a change impossible to forge
 `test_scriptabi` reads the header and fails if any preprocessor conditional in it names the
 version or the minor (in whatever spelling), or if a pin stands inside a conditional other
 than the include guard; it is held against a dozen spellings of the mistake, so the guard
-is known to be able to fail. 14.1, 14.2, 14.3 and 14.4 have landed (the lookup and events blocks, the
-time block and the random block, below); the minors that are planned after them, by owning card, are
-the table in the header's history comment (14.5 S1, S3, X1 and S2 through 14.9 S19 and S20, each
+is known to be able to fail. 14.1 to 14.5 have landed (the lookup and events blocks, the
+time block and the random block, below, and 14.5's three world slots); the minors that are planned after them, by owning card, are
+the table in the header's history comment (14.6 S1, S3, X1 and S2 through 14.10 S19 and S20, each
 renumbered as the one before it lands). 14.4 is S9's, which the plan's table gave no minor: the Confined
 cursor constant, `SUPERSONIC_CURSOR_CONFINED` (3), no slot and no struct, only a number a mode call may carry.
+14.5 is S5's, and the world block is where it appends: `spawnPrefabEx` (the token the spawned root will have, from the id
+the engine reserved when the spawn was queued, so a script can name what it spawned before it exists), `setActive` (queued,
+applied after the spawns and the `setPosition` calls and before the destroys, switch-ons before switch-offs so two scripts
+that disagree leave the entity inactive in every pool order) and `isActive` (activeInHierarchy, as the pass began). 14.5
+also changes what `destroyEntity` does, which the header's own rule calls a major's business: it takes the entity and
+everything under it, as the editor's Delete now does. It is recorded in the header as the second deliberate exception (after
+14.4's cursor value) and left to the owner, with the alternative written next to it (a new slot for the cascade).
 
 **An entity is a 64-bit token.** `SupersonicEntity` is the entity's stable id
 (`core/EntityIds.hpp`) in bits 0-52 and the scene's generation in bits 53-62; 0 is

@@ -125,17 +125,27 @@ public:
             bool add{true};
         };
 
+        // A setActive, queued (14.5). Applied in a canonical order (see ApplyPendingCommands): every switch-on before every
+        // switch-off, then by the target's id, so two scripts that disagree about one entity leave it inactive in every run.
+        struct ActivationOp {
+            // The target's stable id, from the token, and RESOLVED WHEN THE OP IS APPLIED rather than held as a handle: the sort
+            // key, and the reason a token returned by spawnPrefabEx in the same pass reaches the entity the same boundary creates.
+            EntityIds::Id id{EntityIds::kNone};
+            bool active{true};
+        };
+
         std::vector<Spawn> spawns;
         std::vector<entt::entity> destroys;
         std::vector<PositionOp> positionOps;
         std::vector<GroupOp> groupOps;
+        std::vector<ActivationOp> activations;
 
         // positionOps and groupOps are listed here and in Clear: a tick whose only change is a
         // setPosition or an addToGroup must not return at the early exit as though nothing had been asked.
         bool Empty() const {
-            return spawns.empty() && destroys.empty() && positionOps.empty() && groupOps.empty();
+            return spawns.empty() && destroys.empty() && positionOps.empty() && groupOps.empty() && activations.empty();
         }
-        void Clear() { spawns.clear(); destroys.clear(); positionOps.clear(); groupOps.clear(); }
+        void Clear() { spawns.clear(); destroys.clear(); positionOps.clear(); groupOps.clear(); activations.clear(); }
     };
 
     // Applies whatever the frame's scripts asked for, and clears the queue.
@@ -145,7 +155,10 @@ public:
     // target's id and then the bit patterns of the position, so the greatest pattern is applied
     // last and wins), then group changes (every add, by the target's id and then the name, and then
     // every remove likewise, so an add and a remove of one name on one entity leave it out whichever
-    // script asked first), then destroys.
+    // script asked first), then activation changes (every switch-on and then every switch-off, each by
+    // the target's id: two scripts that disagree leave the entity inactive), then destroys. A destroy
+    // takes the entity AND EVERYTHING UNDER IT, children first, each entity once (TransformSystem::
+    // DestroySubtrees); the count returned is of entities destroyed, descendants included.
     //
     // Each destroy of an entity that has an id, applied INSIDE A TICK (EventQueue::InTick), emits an
     // ENTITY_DESTROYED event whose source is that id, before the entity goes (so the id is still there

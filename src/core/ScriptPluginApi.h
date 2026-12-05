@@ -78,6 +78,23 @@
 
 /* Version history. A plugin built against a different MAJOR is refused; a plugin
  * built against a higher MINOR than the engine is refused.
+ *  14.5 - [S5] spawn that answers, activation, and a destroy that takes the subtree. THIS ENTRY IS ITS OWN BLOCK, so that a merge
+ *       with another card's 14.5 is a renumbering and not a rewrite.
+ *       NEW, appended to the END of the world block (SupersonicScriptWorld, 13 slots to 16): spawnPrefabEx, which returns the TOKEN
+ *       the spawned root will have (the engine reserves its stable id when the spawn is queued, so a script can name the thing it
+ *       spawned before it exists: setActive it, setPosition it, remember it); setActive, QUEUED like spawn, destroy and setPosition,
+ *       which switches an entity and everything under it on or off (an inactive entity is absent to the simulation and to the
+ *       drawing: ARCHITECTURE.md, Activation); and isActive (activeInHierarchy, as the pass began). spawnPrefab, whose slot is
+ *       unchanged, still returns nothing.
+ *       ONE MEANING CHANGE INSIDE THE MINOR, and the second deliberate exception after 14.4's cursor value to "no slot ever changes
+ *       meaning": destroyEntity now destroys the entity AND EVERYTHING UNDER IT. It used to promote the children to roots where they
+ *       stood, which is still the editor's "Delete (keep children)" and is no longer what a script gets; a plugin that wants the
+ *       children to survive must not destroy their parent (a queued setParent arrives in a later minor). A plugin cannot detect this
+ *       by itself, which is why the major's rule says to bump the major for it; whether it stands is the owner's (the card's open
+ *       question 1; default: cascade, as Unity and Godot do, with no switch), and the alternative is a new slot for the cascading
+ *       destroy with destroyEntity left as it was. Neither game uses either call. A plugin built against 14.4 or earlier loads in an
+ *       engine of 14.5 and reads a prefix of the world block; one built against 14.5 is refused by an older engine, which has
+ *       not the three slots.
  *  14.4 - the Confined cursor (S9): SUPERSONIC_CURSOR_CONFINED, 3, a value cursorMode may now answer and setCursorMode
  *       accept, for a visible pointer fenced inside the window (a strategy game's edge scroll that must not lose the
  *       pointer to the title bar or a second monitor). No struct and no slot changed: only the numbers a mode call may
@@ -139,7 +156,7 @@
  */
 
 /* THE MINORS THAT FOLLOW 14.0, by owning card: the plan's contract for who appends what, and
- * in what order. 14.1, 14.2, 14.3 and 14.4 have landed (they are filed in the history above); the rest
+ * in what order. 14.1 to 14.5 have landed (they are filed in the history above); the rest
  * have not. The rules every one obeys are the ones at the top of this file: entity-valued parameters
  * are SupersonicEntity, no existing slot changes signature or meaning, members are only appended. The
  * final number of a minor is assigned when its card merges; the function names, signatures and
@@ -157,28 +174,30 @@
  *  14.4 [S9]  LANDED    the Confined cursor: SUPERSONIC_CURSOR_CONFINED, 3. The table assigned S9 no minor; its constant
  *                       changes what an existing call may answer, so it took the next free one, and every row below
  *                       moved down by one, as each does when the one before it lands.
- *  14.5 [S1, S3, X1, S2] physics and world appends. S1: new slots raycastEx, isGroundedEx and
+ *  14.5 [S5]  LANDED    the world block's spawnPrefabEx (the token of the spawned root), setActive (queued) and isActive,
+ *                       and destroyEntity taking the subtree (a meaning change taken as a minor, see its entry). The
+ *                       table assigned S5 and S6 one minor (then 14.6) for these and for setParent, parentOf and
+ *                       childrenOf; S5 took the next free number when it was reached, and S6's remainder is below.
+ *  14.6 [S1, S3, X1, S2] physics and world appends. S1: new slots raycastEx, isGroundedEx and
  *                       contactAtEx, a layer lookup and ignoreCollision (raycast, isGrounded and
  *                       contactAt stay as they are). S3 and X1: multi-hit, overlap and shape-cast
  *                       slots. S2: the character block. Corrects README.md's sphere-overlap claim
  *                       when it lands.
- *  14.6 [S5, S6]        world appends: spawnPrefabEx returning an X2-reserved SupersonicEntity,
- *                       setActive, isActive and setParent (queued); lookup appends parentOf and
- *                       childrenOf.
- *  14.7 [S10, S11]      the audio block, owned by S11 (handles come from the AudioLedger, never a
+ *  14.7 [S6]            world append setParent (queued); lookup appends parentOf and childrenOf.
+ *  14.8 [S10, S11]      the audio block, owned by S11 (handles come from the AudioLedger, never a
  *                       device voice id; wasFinished is a one-tick edge), and the AUDIO_FINISHED
  *                       event kind.
- *  14.8 [S12, S13, S14] input appends (padConnected; rumble and vibrate, outputs that return
+ *  14.9 [S12, S13, S14] input appends (padConnected; rumble and vibrate, outputs that return
  *                       nothing) and ui appends (value widgets, setImage); no hasFocus or
  *                       isFocused, because focus is live state that is not recorded;
  *                       UI_VALUE_CHANGED event kind.
- *  14.9 [S19, S20]      the globals block, a last-load-failed flag, and queued save and load
+ *  14.10 [S19, S20]     the globals block, a last-load-failed flag, and queued save and load
  *                       requests.
  * Later still, as further minors and in no wave of the plan yet: S16 camera shake and follow;
  * S18 animation events (event kinds), sockets and tween; S27 emitter control; S22a debug draw;
  * S9 window and fullscreen; S24 path queries. */
 #define SUPERSONIC_SCRIPT_API_VERSION 14
-#define SUPERSONIC_SCRIPT_API_MINOR 4
+#define SUPERSONIC_SCRIPT_API_MINOR 5
 
 /* An entity, as a script holds one: 64 bits, and OPAQUE. Bits 0-52 are the entity's
  * stable id (core/EntityIds.hpp), bits 53-62 are which scene it belongs to, and bit 63
@@ -437,7 +456,9 @@ typedef struct SupersonicScriptData {
  * SPAWN, DESTROY, LOADSCENE AND SETPOSITION are queued, not immediate (scope: queued). All three mutate the
  * registry, and a script runs inside a view over that registry - creating an entity
  * there invalidates the iteration the caller is in the middle of. They take effect at
- * the tick boundary, so spawn() returns no id: the entity does not exist yet.
+ * the tick boundary, so spawn() returns no id: the entity does not exist yet (spawnPrefabEx, 14.5, returns the TOKEN the root will have
+ * instead, which names nothing until the boundary). setActive (14.5) is queued for the same reason, and destroyEntity destroys
+ * the entity and everything under it (14.5).
  *
  * VELOCITY is read and written directly (scope: IMMEDIATE), because the solver reads it
  * at the start of the next step and nothing is iterating it. Note this is the one part
@@ -462,6 +483,9 @@ typedef struct SupersonicScriptWorld {
                       int* outPhase, int* outIsTrigger);
 
     void (*spawnPrefab)(void* opaque, const char* prefabPath, const float position[3]);
+    /* Queue the destruction of the entity AND EVERYTHING UNDER IT (scope: queued; 14.5: it used to promote the children). Applied at
+     * the tick boundary after the spawns, the setPosition calls and the setActive calls, children first. Asking for an entity twice,
+     * or for a child and its parent, destroys each entity once. */
     void (*destroyEntity)(void* opaque, SupersonicEntity entity);
 
     void (*getVelocity)(void* opaque, SupersonicEntity entity, float outVelocity[3]);
@@ -515,6 +539,59 @@ typedef struct SupersonicScriptWorld {
      *
      * Scope: queued. */
     void (*setPosition)(void* opaque, SupersonicEntity entity, const float position[3]);
+
+    /* --- appended in 14.5 [S5]: spawn that answers, and activation ----------------------- */
+
+    /* Spawn a prefab and RETURN THE TOKEN its root will have (scope: queued). spawnPrefab above queues
+     * the same spawn and returns nothing; this is the call a script uses when it wants to do something
+     * to the thing it spawned - setActive it, setPosition it, remember it for next tick.
+     *
+     * The entity does not exist until the frame boundary (a spawn is applied after the script pass,
+     * with every other queued command), but its IDENTITY can be decided now: the engine reserves the
+     * stable id the root will get and hands back the token for it. Until the boundary the token names
+     * nothing, so entityValid answers 0 for it and every call that takes an entity answers "no such
+     * entity" exactly as for 0; from the next tick on it names the spawned root. The children of a
+     * tree prefab get ids of their own when they are created and are found through the lookup
+     * calls, not through this token.
+     *
+     * Returns 0 when the spawn was refused: no path, or the 256 spawns a tick may queue are used. A
+     * 0 is a refusal and never a promise, so a script need not wonder whether to wait for it. A spawn
+     * that is accepted and then fails (a prefab that is missing or malformed) is applied as nothing
+     * at the boundary, says so in the log, and leaves the token naming nothing for good.
+     *
+     * Putting an entity in the world for a script to name puts the registry in use for stable ids
+     * (core/EntityIds.hpp), as handing a script any other token does.
+     *
+     * The same cap and the same reading of `position` as spawnPrefab: the root's local position is
+     * set to it. Scope: queued. */
+    SupersonicEntity (*spawnPrefabEx)(void* opaque, const char* prefabPath, const float position[3]);
+
+    /* Switch an entity, and everything under it, on (active != 0) or off (scope: queued). An inactive
+     * entity is ABSENT to the simulation and to the drawing: it has no collider in the world, runs no
+     * script, advances no animation, emits no particle, takes no UI row, is not drawn, lights nothing,
+     * is never the camera or the listener, and its audio source falls silent. It keeps its place in the
+     * scene, its components and its stable id, and a later setActive(1) puts it back as it was.
+     * An entity that is already in the state asked for is left alone.
+     *
+     * QUEUED, like spawn, destroy and setPosition, and for the stronger reason of those: applied the
+     * moment it was asked, the first setActive(0) of a pass would be invisible to the systems that
+     * have already looked and visible to the scripts that run after it, so a pass would see two worlds.
+     * Queued, every script in a pass sees the world as it stood when the pass began, and the request
+     * takes effect at the tick boundary, after every script's own write-back and every queued
+     * setPosition and before the destroys. A script that moves an entity and activates it in the same
+     * pass (setPosition, then setActive(1)) is placed first and then switched on: the engine forgets that
+     * the entity was ever drawn, so it appears where it was put and does not slide in from where it was.
+     *
+     * Two scripts that disagree about one entity in one pass are resolved the same way in every run, in
+     * every pool order: every switch-on is applied before every switch-off, so the entity ends up
+     * inactive. An entity that is gone by the boundary is skipped. Scope: queued. */
+    void (*setActive)(void* opaque, SupersonicEntity entity, int active);
+
+    /* 1 when the entity exists and neither it nor any of its ancestors is switched off (Unity's
+     * activeInHierarchy), 0 for an inactive one, a destroyed one, a token of another scene and 0. It
+     * answers about the world AS IT STOOD WHEN THE PASS BEGAN, whatever setActive calls this pass has
+     * made: they have not been applied. Scope: tick. */
+    int  (*isActive)(void* opaque, SupersonicEntity entity);
 } SupersonicScriptWorld;
 
 /* The engine's log, so a plugin stops using printf and a console or a log file sees what
@@ -899,7 +976,7 @@ SUPERSONIC_ABI_ASSERT(sizeof(SupersonicScriptUI) == 8 * sizeof(void*),
     "SupersonicScriptUI changed; bump SUPERSONIC_SCRIPT_API_VERSION, or the minor for an append");
 SUPERSONIC_ABI_ASSERT(sizeof(SupersonicScriptData) == 4 * sizeof(void*),
     "SupersonicScriptData changed; bump SUPERSONIC_SCRIPT_API_VERSION, or the minor for an append");
-SUPERSONIC_ABI_ASSERT(sizeof(SupersonicScriptWorld) == 13 * sizeof(void*),
+SUPERSONIC_ABI_ASSERT(sizeof(SupersonicScriptWorld) == 16 * sizeof(void*),
     "SupersonicScriptWorld changed; bump SUPERSONIC_SCRIPT_API_VERSION, or the minor for an append");
 SUPERSONIC_ABI_ASSERT(sizeof(SupersonicScriptLog) == 2 * sizeof(void*),
     "SupersonicScriptLog changed; bump SUPERSONIC_SCRIPT_API_VERSION, or the minor for an append");
@@ -942,6 +1019,11 @@ SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptTime, requestWorldHold) == 3 * si
 
 /* 14.3, frozen: the last member of the block the minor added. */
 SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptRandom, chance) == 4 * sizeof(void*), "14.3 random layout changed");
+
+/* 14.5, frozen: the last member of the world block the minor appended to, and the first (the three slots are 13, 14 and 15). */
+SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptWorld, spawnPrefabEx) == 13 * sizeof(void*), "14.5 world layout changed");
+SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptWorld, setActive) == 14 * sizeof(void*), "14.5 world layout changed");
+SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptWorld, isActive) == 15 * sizeof(void*), "14.5 world layout changed");
 
 /* The context is pinned member by member, not just by total size: reordering
  * two float[3] fields leaves sizeof unchanged and swaps rotation with scale.
