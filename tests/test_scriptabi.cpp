@@ -2038,7 +2038,61 @@ static void testDestroyEntityRemovesTheWholeSubtree() {
         }
         EventQueue::EndTick(registry);
     }
+
+    // Ids in the OTHER order from the walk's (the child holds the lower id, the walk lists the root first) and the same entity queued
+    // three ways: still one event for each, ascending by id. Without the sort the events follow the walk, and without the dedupe
+    // the root's is emitted twice.
+    {
+        entt::registry registry;
+        EntityIds::Attach(registry);
+        const entt::entity root = registry.create();
+        registry.emplace<TransformComponent>(root);
+        const entt::entity child = registry.create();
+        registry.emplace<TransformComponent>(child);
+        registry.emplace<HierarchyComponent>(child, root);
+        EntityIds::Assign(registry, child);
+        EntityIds::Assign(registry, root);
+        const EntityIds::Id rootId = EntityIds::Of(registry, root);
+        const EntityIds::Id childId = EntityIds::Of(registry, child);
+        CHECK_MSG(childId < rootId, "the premise: the child holds the lower id");
+        ScriptEngine::PendingCommands& queue = registry.ctx().emplace<ScriptEngine::PendingCommands>();
+        queue.destroys = {root, child, root};
+        EventQueue::BeginTick(registry);
+        ScriptEngine::ApplyPendingCommands(registry);
+        const auto& pending = EventQueue::Pending(registry);
+        CHECK_EQ(pending.size(), size_t{2});
+        if (pending.size() == 2) {
+            CHECK_MSG(pending[0].source == childId && pending[1].source == rootId, "ascending by id, whatever order they were queued or walked in");
+        }
+        EventQueue::EndTick(registry);
+    }
     forgetProbes();
+}
+
+static void testTheNewWorldSlotsRefuseWhatTheyCannotName() {
+    entt::registry registry;
+    const ScriptEngine::Blocks blocks = ScriptEngine::MakeBlocks(registry);
+    const float at[3] = {0.0f, 0.0f, 0.0f};
+
+    // A registry nothing has put in use for ids: handing out a token for a spawn puts it in use, and the token is not the 0 of a refusal.
+    CHECK_MSG(!EntityIds::InUse(registry), "the premise: no id has been handed out here");
+    const SupersonicEntity token = blocks.world.spawnPrefabEx(blocks.world.opaque, "nothing.prefab", at);
+    CHECK_MSG(token != 0 && EntityIds::InUse(registry), "a spawn can be named in a registry that was not in use, and now is");
+
+    // No registry behind the pointer: refused quietly.
+    CHECK_MSG(blocks.world.spawnPrefabEx(nullptr, "nothing.prefab", at) == 0, "spawnPrefabEx with no registry is a refusal");
+    blocks.world.setActive(nullptr, token, 0);
+    CHECK_MSG(blocks.world.isActive(nullptr, token) == 0, "isActive with no registry says no");
+
+    // The ids have run out: the spawn cannot be named, so it is not queued.
+    entt::registry spent;
+    EntityIds::Attach(spent);
+    const entt::entity last = spent.create();
+    CHECK_MSG(EntityIds::AssignExact(spent, last, EntityIds::kMax), "the premise: kMax is taken, so none is left");
+    const ScriptEngine::Blocks spentBlocks = ScriptEngine::MakeBlocks(spent);
+    CHECK_MSG(spentBlocks.world.spawnPrefabEx(spentBlocks.world.opaque, "nothing.prefab", at) == 0, "with no id left a spawn is refused");
+    const auto* queue = spent.ctx().find<ScriptEngine::PendingCommands>();
+    CHECK_MSG(queue == nullptr || queue->spawns.empty(), "and nothing is queued for it");
 }
 
 static void testDestroyOrderGivesTheSameEntityIndicesInTwoRuns() {
@@ -2115,6 +2169,7 @@ static void runTests() {
     testScriptSpawnAndDestroyThroughTheAbiAsItIsBeforeSubtrees();
     testSetActiveIsAppliedAtTheFrameBoundary();
     testSetActiveWithATokenOfAnotherSceneNamesNothing();
+    testTheNewWorldSlotsRefuseWhatTheyCannotName();
     testSpawnPrefabExReturnsTheTokenTheRootWillHave();
     testDestroyEntityRemovesTheWholeSubtree();
     testDestroyOrderGivesTheSameEntityIndicesInTwoRuns();
