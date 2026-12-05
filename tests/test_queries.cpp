@@ -2493,6 +2493,88 @@ void testAnAxisAlignedBoxProbeAgainstAPrismIsNotDroppedForWantOfContactPoints() 
     }
 }
 
+// Three behaviours the documentation states and no case held (found by mutation: a build with each one broken passed every suite).
+void testRaycastAllAndIsGroundedHonourWhatTheyDocument() {
+    // RaycastAll with approximateShapes answers with the OLD shape tests: the diamond is its bounding box, and a tie order is the new one.
+    entt::registry diamond;
+    const entt::entity rotated = makeBox(diamond, glm::vec3(0.0f), glm::vec3(1.0f), glm::vec3(0.0f, 0.0f, glm::quarter_pi<float>()));
+    std::vector<PhysicsSystem::RayHit> hits;
+    PhysicsSystem::RaycastAll(diamond, glm::vec3(-5.0f, 0.69f, 0.0f), kPlusX, 100.0f, old(), hits);
+    CHECK_EQ(hits.size(), size_t{1});
+    if (hits.size() == 1) {
+        CHECK(hits[0].entity == rotated);
+        CHECK_NEAR(hits[0].distance, 5.0f - std::sqrt(0.5f));   // the bounding box's face, not the diamond's edge
+    }
+    hits.clear();
+    PhysicsSystem::RaycastAll(diamond, glm::vec3(-5.0f, 0.69f, 0.0f), kPlusX, 100.0f, QueryFilter{}, hits);
+    CHECK_EQ(hits.size(), size_t{1});
+    if (hits.size() == 1) CHECK_NEAR(hits[0].distance, 5.0f - (std::sqrt(0.5f) - 0.69f));   // the diamond's own edge
+
+    // With the old shapes a collider at NaN is still hit at distance 0, by RaycastAll as by Raycast: the switch is faithful on both.
+    entt::registry stale;
+    const entt::entity broken = makeBox(stale, glm::vec3(0.0f), glm::vec3(1.0f));
+    stale.get<TransformComponent>(broken).position.x = kNaN;
+    const entt::entity sound = makeBox(stale, glm::vec3(0.0f, 0.0f, -6.0f), glm::vec3(1.0f));
+    hits.clear();
+    PhysicsSystem::RaycastAll(stale, glm::vec3(0.0f), -kPlusZ, 100.0f, old(), hits);
+    CHECK(!hits.empty());
+    if (!hits.empty()) {
+        CHECK(hits[0].entity == broken);
+        CHECK_NEAR(hits[0].distance, 0.0f);
+    }
+    hits.clear();
+    PhysicsSystem::RaycastAll(stale, glm::vec3(0.0f), -kPlusZ, 100.0f, QueryFilter{}, hits);
+    CHECK_EQ(hits.size(), size_t{1});
+    if (hits.size() == 1) CHECK(hits[0].entity == sound);
+
+    // IsGrounded's filter overload honours includeTriggers: a trigger under the foot is ground to a filter that asks for it, and nothing to the
+    // old signature and to a filter that does not.
+    entt::registry pad;
+    const entt::entity trigger = makeBox(pad, glm::vec3(0.0f, -0.5f, 0.0f), glm::vec3(4.0f, 1.0f, 4.0f));
+    pad.get<BoxColliderComponent>(trigger).isTrigger = true;
+    const glm::vec3 foot(0.0f, 0.05f, 0.0f);
+    CHECK(!PhysicsSystem::IsGrounded(pad, foot, 0.2f));
+    CHECK(!PhysicsSystem::IsGrounded(pad, foot, 0.2f, QueryFilter{}));
+    CHECK(PhysicsSystem::IsGrounded(pad, foot, 0.2f, withTriggers()));
+    CHECK(PhysicsSystem::IsGrounded(pad, foot, 0.2f, [] { QueryFilter f; f.includeTriggers = true; f.approximateShapes = true; return f; }()));
+
+    // The world ground plane is closed: a foot whose reach ends exactly on it is standing on it.
+    entt::registry plane;
+    PhysicsSettings settings;
+    settings.hasGroundPlane = true;
+    settings.groundPlaneY = 0.0f;
+    plane.ctx().insert_or_assign<PhysicsSettings>(std::move(settings));
+    CHECK(PhysicsSystem::IsGrounded(plane, glm::vec3(0.0f, 0.25f, 0.0f), 0.25f));
+    CHECK(!PhysicsSystem::IsGrounded(plane, glm::vec3(0.0f, 0.2501f, 0.0f), 0.25f));
+}
+
+// The ray's early-out against a collider's bound is grown by 1e-4 so that rounding in the slab cannot reject a ray the exact test would have hit.
+// Held in both directions: a ray that grazes a rotated box's corner, a few ulps either side of where the bound's own edge is, is answered by the
+// exact test and not by the bound (so the bound is a superset of the shape, to the last bit), and a ray 5e-5 outside the shape is still a miss.
+void testTheBoundOfAColliderNeverRejectsARayTheExactTestAccepts() {
+    entt::registry registry;
+    const entt::entity diamond = makeBox(registry, glm::vec3(0.0f), glm::vec3(1.0f), glm::vec3(0.0f, 0.0f, glm::quarter_pi<float>()));
+    PhysicsShape placed;
+    CHECK(PhysicsShape::OfEntity(registry, diamond, placed));
+    const glm::vec3 half = placed.halfExtent;
+    int graze = 0;
+    // Down the y axis at x = the diamond's corner (+ a number of ulps): the corner is where the world AABB's own edge is, to rounding.
+    float x = half.x * 0.0f + std::sqrt(0.5f);
+    for (int i = 0; i < 40; ++i) x = std::nextafter(x, 0.0f);
+    for (int i = 0; i < 80; ++i) {
+        x = std::nextafter(x, 2.0f);
+        const glm::vec3 origin(x, 5.0f, 0.0f);
+        const RayGeometry::Hit direct = RayGeometry::RayObb(origin, kMinusY, 100.0f, placed.centre, placed.orientation, placed.halfExtent);
+        const PhysicsSystem::RayHit through = PhysicsSystem::Raycast(registry, origin, kMinusY, 100.0f);
+        CHECK_MSG(!direct.hit || through.hit, "the registry's answer is the exact test's, to the last ulp");
+        if (direct.hit) ++graze;
+    }
+    CHECK(graze > 0);
+    // A ray 5e-5 off the corner is outside, exactly as the exact test says, not pulled in by the bound's margin.
+    CHECK(!PhysicsSystem::Raycast(registry, glm::vec3(std::sqrt(0.5f) + 5.0e-5f, 5.0f, 0.0f), kMinusY, 100.0f).hit);
+    CHECK(PhysicsSystem::Raycast(registry, glm::vec3(std::sqrt(0.5f) - 5.0e-5f, 5.0f, 0.0f), kMinusY, 100.0f).hit);
+}
+
 // ================================================================================================
 // 3. The oracle
 // ================================================================================================
@@ -3914,6 +3996,8 @@ static void runTests() {
     testAnInvalidColliderIsEmptyToOverlapsAsToRays();
     testAPointInTheFarEndOfAVeryShortCapsuleIsInIt();
     testAnAxisAlignedBoxProbeAgainstAPrismIsNotDroppedForWantOfContactPoints();
+    testRaycastAllAndIsGroundedHonourWhatTheyDocument();
+    testTheBoundOfAColliderNeverRejectsARayTheExactTestAccepts();
 
     // 3 to 5. The oracle, the solver, the memo, a read, the same bits
     testQueriesEqualABruteForceLoopOverRandomScenes();

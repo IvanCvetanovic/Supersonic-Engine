@@ -59,7 +59,9 @@ struct QueryFilter {
 
     // layerMask = what the mover collides with, moverLayer = the layer it is on, ignore = the
     // mover itself: the filter for "what would this body run into". A mover with no collider
-    // sees every layer (and ignores itself).
+    // sees every layer (and ignores itself). A mover on layer 0 collides with nothing (the solver
+    // pairs two bodies only when each one's collidesWith meets the other's layer, and nothing
+    // meets 0), so its filter sees nothing.
     static QueryFilter ForMover(const entt::registry& registry, entt::entity mover);
 };
 
@@ -170,7 +172,15 @@ public:
         // The way to move the PROBE to get it out of this collider, unit length.
         glm::vec3 normal{0.0f};
 
-        // How far, along `normal`, the narrowphase says is enough (0 for a touch).
+        // The narrowphase's penetration at the deepest point of its manifold (0 for a touch; 0 too for a
+        // pair it found overlapping and gave no points for, which only a box probe against a hull can be).
+        // It is NOT a promise that moving the probe by `depth` along `normal` separates it: it is what the
+        // solver would call the penetration, which it then works off over several iterations, and the normal
+        // is the solver's contact normal, not always the minimum-translation direction. (Measured on 24317
+        // random overlaps of a probe with a box or a capsule: a sphere probe, and a capsule against a capsule,
+        // always separates; a box against a box fails to in 1 percent, a box against a capsule in a quarter, and
+        // a capsule against a box in a little over a third, after moving by depth and a millimetre. A shape cast
+        // that needs a true separation has to iterate.)
         float depth{0.0f};
         bool isTrigger{false};
     };
@@ -190,7 +200,10 @@ public:
     // hitFromInside = false skips it instead). Two hits at exactly the same distance go to
     // the collider gathered first. A hit at exactly maxDistance counts. A non-finite origin
     // or direction, a zero direction and a NaN or non-positive range return no hit; +infinity
-    // is an unbounded ray. A collider whose placement is NaN or infinite is never hit.
+    // is an unbounded ray. A collider whose placement is NaN or infinite, or whose size or radius is
+    // negative, is never hit; neither is one so far away that its squared distance is not a float
+    // (past about 1e19 units). Terrain is the surface of the grid at the largest axis scale, exactly
+    // as before S3, whatever its (uneven) scale does to the world box of its matrix.
     static RayHit Raycast(entt::registry& registry, const glm::vec3& origin,
                           const glm::vec3& direction, float maxDistance = 1000.0f,
                           entt::entity ignore = entt::null,
@@ -209,7 +222,8 @@ public:
 
     // Every collider overlapping a sphere. Appends, so a caller can accumulate
     // across several queries without clearing between them. In the solver's gather order,
-    // once per entity.
+    // once per entity. A radius of +infinity is every collider (as it was before S3); NaN, -infinity
+    // and zero are none.
     static void OverlapSphere(entt::registry& registry, const glm::vec3& centre, float radius,
                               std::vector<entt::entity>& outEntities,
                               entt::entity ignore = entt::null,
@@ -222,7 +236,10 @@ public:
 
     // Whether anything solid sits within `distance` below a point. The check
     // every character controller needs and nobody wants to write twice. The world ground plane
-    // counts when the scene has one (PhysicsSettings::hasGroundPlane); no other query sees it.
+    // counts when the scene has one (PhysicsSettings::hasGroundPlane); no other query sees it. A foot the
+    // solver left a few millimetres inside a SOLID is standing on it (the ray is asked with hitFromInside);
+    // terrain has no inside, so a foot slightly under a heightfield's surface is not grounded by it, as
+    // before S3.
     static bool IsGrounded(entt::registry& registry, const glm::vec3& footPosition,
                            float distance = 0.15f, entt::entity ignore = entt::null,
                            uint32_t layerMask = 0xFFFFFFFFu);
@@ -254,7 +271,19 @@ public:
     // each pair with, margin 0): a touch counts, as it does for the solver. OverlapShapeHits
     // adds the way out and how far, for the shape as the PROBE, for each collider found.
     // A shape with a non-finite member, a non-positive radius or a negative extent finds
-    // nothing.
+    // nothing; a box probe's half extents are held to at least 1e-4 on every axis (a plate is
+    // a thin box, and a hull cannot be asked about a box that is thinner).
+    //
+    // HOW EXACT. As exact as the narrowphase, and no more: a sphere probe is exact against every kind,
+    // and the other pairs inherit the solver's own holes. CollideCapsuleObb and CollideCapsuleHull
+    // (and so a capsule probe against a box or a hull, and a box probe against a capsule) miss about
+    // one overlapping pair in a thousand on random placements - a capsule through a box at a shallow
+    // angle, where its eight-step alternating projection has not converged - and the solver misses
+    // the same contacts. A probe finds what the solver would collide with; for a pair where the
+    // narrowphase has no answer and the shapes truly overlap, it finds nothing. (A box probe against
+    // a hull whose faces are exactly parallel to it, which the narrowphase answers with no contact
+    // points, is found: the pair is asked the other way round.) A collider with a negative size is
+    // no solid, to a probe as to a ray.
     static void OverlapShape(entt::registry& registry, const PhysicsShape& shape,
                              std::vector<entt::entity>& outEntities, const QueryFilter& filter);
     static void OverlapShapeHits(entt::registry& registry, const PhysicsShape& shape,
