@@ -2822,10 +2822,13 @@ uint32_t bitsOfFloat(float value) {
     return bits;
 }
 
-size_t solverWarnings() {
+size_t solverWarnings(std::string* text = nullptr) {
     size_t count = 0;
     for (const auto& entry : Log::Snapshot()) {
-        if (entry.level == Log::Level::Warning && entry.category == "SceneSerializer" && entry.message.find("solver setting") != std::string::npos) ++count;
+        if (entry.level == Log::Level::Warning && entry.category == "SceneSerializer" && entry.message.find("solver setting") != std::string::npos) {
+            ++count;
+            if (text != nullptr) *text = entry.message;
+        }
     }
     return count;
 }
@@ -2950,7 +2953,12 @@ static void testAHandEditedSolverBlockLoadsClampedOrDefaulted() {
     CHECK_MSG(solver.bounceBurial == 0.2f, "and what is fine is kept");
     CHECK_MSG(solver.defaultFriction == SolverSettings{}.defaultFriction, "null is the default");
     CHECK_MSG(solver.Sanitised() == solver, "the stored block is sanitised");
-    CHECK_MSG(solverWarnings() == 1, "ONE warning for the load, however many keys were out of range (" + std::to_string(solverWarnings()) + ")");
+    std::string warning;
+    CHECK_MSG(solverWarnings(&warning) == 1, "ONE warning for the load, however many keys were out of range (" + std::to_string(solverWarnings()) + ")");
+    // It names the keys that changed, in the table's order, and not the ones that merely fell back to their defaults (a string where a number belongs).
+    const std::string named = ": VelocityIterations, JointIterations, Correction, SleepTime, StepHz.";
+    CHECK_MSG(warning.rfind("5 solver setting(s)", 0) == 0 && warning.size() > named.size() && warning.compare(warning.size() - named.size(), named.size(), named) == 0,
+              "and says which: " + warning);
 
     // A scene with nothing wrong says nothing, including one that sets a solver key to a value in range, and one that sets a key to its default.
     Log::Clear();
