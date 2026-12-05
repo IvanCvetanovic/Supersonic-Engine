@@ -53,6 +53,8 @@ public:
     struct Event {
         entt::entity other{entt::null};
         glm::vec3 normal{0.0f, 1.0f, 0.0f};
+        // Whether the pair is a trigger (one of its colliders is a volume that reports and does not resolve). On an EXIT, what the last tick the pair touched said:
+        // it used to be false there whatever the pair was (S1).
         bool isTrigger{false};
         Phase phase{Phase::Enter};
 
@@ -130,6 +132,9 @@ private:
     std::unordered_map<entt::entity, std::vector<Event>> m_events;
     std::unordered_set<PairKey> m_previous;
     std::unordered_set<PairKey> m_current;
+
+    // Lookup only: the pairs of last tick that were triggers (the flag of the first record of the pair that tick), so an Exit can say what the pair was.
+    std::unordered_set<PairKey> m_previousTriggers;
 
     // Lookup only, and never walked to produce an event (it is walked once an Update, to age it, and what that builds does not depend on the order): the largest
     // closing speed of each pair that was on the approaching list and has not touched since, and for how many ticks it has now been in neither list. m_previous and

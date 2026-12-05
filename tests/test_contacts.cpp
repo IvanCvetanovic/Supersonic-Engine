@@ -543,6 +543,47 @@ static void testApproachMemoryIsHeldWhileClosingAndForgottenOnLeaving() {
     }
 }
 
+static void testAnExitRemembersThatTheTouchWasATrigger() {
+    // The Exit of a pair used to be reported as isTrigger = false whatever the pair was: nothing is touching, so there is no contact to read the flag from, and the
+    // tracker hard-coded it. A script that tells a volume's exit from a solid's by that flag could not. It is now what the LAST tick that touched said.
+    entt::registry registry;
+    const auto player = registry.create();
+    const auto zone = registry.create();
+    const auto wall = registry.create();
+    const auto switching = registry.create();
+    ContactTracker tracker;
+
+    tracker.Update({ makeContact(player, zone, glm::vec3(0.0f, 1.0f, 0.0f), true), makeContact(player, wall) });
+    tracker.Update({});
+    for (const auto& pair : {std::make_pair(player, zone), std::make_pair(zone, player)}) {
+        const auto* exit = eventOf(tracker, pair.first, pair.second);
+        CHECK(exit != nullptr && exit->phase == ContactTracker::Phase::Exit);
+        CHECK_MSG(exit != nullptr && exit->isTrigger, "both halves of a trigger pair's Exit say it was a trigger");
+    }
+    for (const auto& pair : {std::make_pair(player, wall), std::make_pair(wall, player)}) {
+        const auto* exit = eventOf(tracker, pair.first, pair.second);
+        CHECK(exit != nullptr && exit->phase == ContactTracker::Phase::Exit);
+        CHECK_MSG(exit != nullptr && !exit->isTrigger, "and a solid pair's Exit says it was not");
+    }
+
+    // The flag of the last tick that touched, not the first: a collider whose trigger flag was turned off while it overlapped something exits as the solid it had become.
+    tracker.Update({ makeContact(player, switching, glm::vec3(0.0f, 1.0f, 0.0f), true) });
+    tracker.Update({ makeContact(player, switching, glm::vec3(0.0f, 1.0f, 0.0f), false) });
+    tracker.Update({});
+    CHECK_MSG(eventOf(tracker, player, switching) != nullptr && !eventOf(tracker, player, switching)->isTrigger, "an Exit carries the flag of the last tick the pair touched");
+
+    // A held tick in between does not forget it; Clear does (the pairs are gone with it, and so is any Exit).
+    ContactTracker held;
+    held.Update({ makeContact(player, zone, glm::vec3(0.0f, 1.0f, 0.0f), true) });
+    held.HoldTick();
+    held.Update({});
+    CHECK_MSG(eventOf(held, player, zone) != nullptr && eventOf(held, player, zone)->isTrigger, "a world hold between the touch and the Exit keeps the flag");
+    // And a pair that touches again after an Exit does not inherit the old flag.
+    held.Update({ makeContact(player, zone, glm::vec3(0.0f, 1.0f, 0.0f), false) });
+    held.Update({});
+    CHECK_MSG(eventOf(held, player, zone) != nullptr && !eventOf(held, player, zone)->isTrigger, "a pair that touches again as a solid exits as one");
+}
+
 static void testDefaultExitOrderIsUnchanged() {
     // THE ORDER RECORDINGS DEPEND ON. With sortedContactExits off, Exit events come out in the iteration order of the SET of last tick's pairs, which differs between C++
     // libraries and is the order every recording on disk was made against. So the reference here is the same operations on a plain unordered_set<uint64_t> of the same keys,
@@ -635,6 +676,7 @@ static void runTests() {
     testTheMergeKeepsTheOrderTheEventsWereFirstSeenIn();
     testApproachMemoryIsHeldWhileClosingAndForgottenOnLeaving();
     testDefaultExitOrderIsUnchanged();
+    testAnExitRemembersThatTheTouchWasATrigger();
 }
 
 TEST_MAIN("test_contacts", 16)

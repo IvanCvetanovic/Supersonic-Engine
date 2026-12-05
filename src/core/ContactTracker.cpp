@@ -21,6 +21,7 @@ void ContactTracker::Update(const std::vector<PhysicsSystem::Contact>& contacts,
                             const std::vector<PhysicsSystem::Contact>& approaching) {
     m_events.clear();
     m_current.clear();
+    std::unordered_set<PairKey> currentTriggers;   // looked up only: which of this tick's pairs are triggers
 
     const auto record = [this](entt::entity self, entt::entity other, const glm::vec3& normal, bool isTrigger, Phase phase,
                                const glm::vec3& point, float impulse, float approachSpeed) {
@@ -73,6 +74,7 @@ void ContactTracker::Update(const std::vector<PhysicsSystem::Contact>& contacts,
         }
 
         const Phase phase = m_previous.count(key) ? Phase::Stay : Phase::Enter;
+        if (contact.isTrigger) currentTriggers.insert(key);
         slot.emplace(key, merged.size());
         merged.push_back(Merged{contact.a, contact.b, key, contact.normal, contact.point, contact.isTrigger, phase,
                                 contact.impulse, contact.approachSpeed});
@@ -95,8 +97,12 @@ void ContactTracker::Update(const std::vector<PhysicsSystem::Contact>& contacts,
         // No normal to report: the bodies are apart, so any direction would be
         // invented. Zero is the honest answer and scripts can test for it. The same
         // goes for where they touched, how hard and how fast they were closing.
-        record(a, b, glm::vec3(0.0f), false, Phase::Exit, glm::vec3(0.0f), 0.0f, 0.0f);
-        record(b, a, glm::vec3(0.0f), false, Phase::Exit, glm::vec3(0.0f), 0.0f, 0.0f);
+        //
+        // What the pair WAS is not invented, and is remembered: it was a trigger if the last tick it touched in said so. (It used to be reported as a solid
+        // whatever it was, so a script could not tell a volume's Exit from a wall's.)
+        const bool wasTrigger = m_previousTriggers.count(key) != 0;
+        record(a, b, glm::vec3(0.0f), wasTrigger, Phase::Exit, glm::vec3(0.0f), 0.0f, 0.0f);
+        record(b, a, glm::vec3(0.0f), wasTrigger, Phase::Exit, glm::vec3(0.0f), 0.0f, 0.0f);
     };
 
     if (m_sortedExits) {
@@ -120,6 +126,7 @@ void ContactTracker::Update(const std::vector<PhysicsSystem::Contact>& contacts,
     }
 
     m_previous = m_current;
+    m_previousTriggers = std::move(currentTriggers);
 
     // (e) What the next tick remembers. A pair that was on the approaching list this tick and did not touch in it is remembered at the larger of what it is closing at
     // now and what it was remembered at, with no silent tick behind it. A remembered pair that was in NEITHER list (and did not touch) is remembered a tick longer, and
@@ -172,6 +179,7 @@ void ContactTracker::Clear() {
     m_events.clear();
     m_previous.clear();
     m_current.clear();
+    m_previousTriggers.clear();
     m_pending.clear();
 }
 
