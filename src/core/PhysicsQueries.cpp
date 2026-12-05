@@ -568,8 +568,8 @@ ShapeRay legacyShapeRay(const QueryShape& shape, const glm::vec3& origin, const 
 // Whether a ray cannot reach a shape's bound. `bounds` is a superset of the shape, so a ray that never enters it never hits the shape, and the
 // test is one slab pass over three axes - the cost the old queries paid for EVERY collider, now paid only to skip the exact test of the ones a ray
 // is nowhere near (scene B of physics_bench, three hundred resting spheres and two hundred rays a step, was twice as slow without it). The
-// bound is grown by a small slack so that rounding in the slab can never reject a ray the exact test would have hit, and a number that is not
-// finite rejects nothing: the exact tests refuse non-finite input themselves.
+// bound is grown by an absolute 1e-4 so that rounding in the slab does not reject a ray the exact test would have hit (in a world a few kilometres
+// across; further out a float cannot tell a graze from a miss in the exact test either), and a number that is not finite rejects nothing.
 bool rayMissesBounds(const QueryShape& shape, const glm::vec3& origin, const glm::vec3& ray, float maxDistance) {
     constexpr float kSlack = 1e-4f;
     float tEnter = 0.0f;

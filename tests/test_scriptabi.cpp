@@ -1533,7 +1533,9 @@ struct QuerySeen {
 
     int sphere{-1}, capsule{-1}, capsuleCapped{-1}, box{-1}, triggersToo{-1}, ignored{-1}, junkKind{-1}, badRadius{-1};
     int nanCentre{-1}, overlapNullOut{-1}, overlapNoRoom{-1}, overlapNoShape{-1};
+    int thinBox{-1}, junkKindInReach{-1}, negativeKindInReach{-1};
     SupersonicEntity sphereFound[6], capsuleFound[6], capsuleOne[6], boxFound[6], triggersFound[6], ignoredFound[6];
+    SupersonicEntity thinBoxFound[6];
 };
 QuerySeen g_query;
 SupersonicEntity g_ignoreToken = 0;
@@ -1591,9 +1593,27 @@ void queryScript(SupersonicScriptContext* ctx) {
     shape.halfExtent[0] = 0.5f; shape.halfExtent[1] = 0.5f; shape.halfExtent[2] = 0.5f;
     g_query.box = p->overlap(o, &shape, 0, SUPERSONIC_LAYERS_ALL, 0, g_query.boxFound, 6);
 
+    // A box is a box and not the sphere of its first half extent: a tall thin one standing on the second box, 0.1 into it
+    // (a sphere of 0.1 about the same centre is a metre above it and finds nothing).
+    shape = SupersonicScriptShape{};
+    shape.kind = SUPERSONIC_SHAPE_BOX;
+    shape.centre[0] = 3.0f; shape.centre[1] = 1.9f;
+    shape.halfExtent[0] = 0.1f; shape.halfExtent[1] = 1.0f; shape.halfExtent[2] = 0.1f;
+    g_query.thinBox = p->overlap(o, &shape, 0, SUPERSONIC_LAYERS_ALL, 0, g_query.thinBoxFound, 6);
+
     // What it refuses.
     shape.kind = 9;
     g_query.junkKind = p->overlap(o, &shape, 0, SUPERSONIC_LAYERS_ALL, 0, g_query.sentinel, 6);
+    // An unknown kind is nothing even where every member a sphere, a capsule or a box reads would find a collider: it is
+    // never a guess at one of the three.
+    shape = SupersonicScriptShape{};
+    shape.kind = 9;
+    shape.centre[0] = 3.0f; shape.centre[1] = 0.5f;
+    shape.radius = 1.0f; shape.height = 4.0f;
+    shape.halfExtent[0] = shape.halfExtent[1] = shape.halfExtent[2] = 1.0f;
+    g_query.junkKindInReach = p->overlap(o, &shape, 0, SUPERSONIC_LAYERS_ALL, 0, g_query.sentinel, 6);
+    shape.kind = -1;
+    g_query.negativeKindInReach = p->overlap(o, &shape, 0, SUPERSONIC_LAYERS_ALL, 0, g_query.sentinel, 6);
     shape = SupersonicScriptShape{};
     shape.kind = SUPERSONIC_SHAPE_SPHERE;   // radius 0
     g_query.badRadius = p->overlap(o, &shape, 0, SUPERSONIC_LAYERS_ALL, 0, g_query.sentinel, 6);
@@ -1734,9 +1754,14 @@ static void testRaycastAllAndOverlapThroughTheScriptAbi() {
     }
     CHECK_EQ(g_query.box, 1);
     if (g_query.box == 1) CHECK_EQ(g_query.boxFound[0], tokens[2]);
+    CHECK_EQ(g_query.thinBox, 1);
+    if (g_query.thinBox == 1) CHECK_EQ(g_query.thinBoxFound[0], tokens[1]);
 
     // And refuses what it cannot answer: an unknown kind, a radius of 0, a NaN, no array, no room, no shape.
     CHECK_EQ(g_query.junkKind, 0);
+    CHECK_EQ(g_query.junkKindInReach, 0);
+    CHECK_EQ(g_query.negativeKindInReach, 0);
+    CHECK_EQ(g_query.sentinel[0], SupersonicEntity{0});   // and nothing was written for any of them
     CHECK_EQ(g_query.badRadius, 0);
     CHECK_EQ(g_query.nanCentre, 0);
     CHECK_EQ(g_query.overlapNullOut, 0);
