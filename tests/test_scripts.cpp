@@ -213,7 +213,7 @@ static void testApiVersionIsPinned() {
     // went onto the tick (the mouse delta and a text field's submit). From here the version is a
     // major and a minor: appends are minors, and test_scriptabi holds the pins for each.
     CHECK_EQ(SUPERSONIC_SCRIPT_API_VERSION, 14);
-    CHECK_EQ(SUPERSONIC_SCRIPT_API_MINOR, 4);   // 14.4: S9's cursor constant, after S8's random block (14.3), S7's time block (14.2) and S6's lookup and events (14.1)
+    CHECK_EQ(SUPERSONIC_SCRIPT_API_MINOR, 5);   // 14.5: S3's raycastAll and overlap, after S9's cursor constant (14.4), S8's random block (14.3), S7's time block (14.2) and S6's lookup and events (14.1)
 
     // The world block grew, so its size is pinned here too. This is the struct
     // most likely to be widened next, and a plugin whose copy is shorter than
@@ -262,7 +262,8 @@ static void testApiVersionIsPinned() {
     CHECK_EQ(SUPERSONIC_CURSOR_CONFINED, 3);   // 14.4 (S9): the visible, fenced pointer
 
     SupersonicScriptPhysics physics{};
-    CHECK_MSG(physics.raycast == nullptr && physics.isGrounded == nullptr,
+    CHECK_MSG(physics.raycast == nullptr && physics.isGrounded == nullptr &&
+                  physics.raycastAll == nullptr && physics.overlap == nullptr,
               "and so must the physics block");
 
     SupersonicScriptAnimation animation{};

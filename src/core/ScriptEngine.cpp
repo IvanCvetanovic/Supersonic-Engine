@@ -147,6 +147,84 @@ int scriptIsGrounded(void* opaque, const float position[3], float distance,
                                      distance, ignore) ? 1 : 0;
 }
 
+// The filter a script's mask, flags and ignore token mean. The exact shapes and a ray that begins inside a solid
+// reporting it are the defaults of the filter and are not switchable from here: the ABI has no switch for the old
+// shapes (a plugin is rebuilt against the header it is loaded with, and the old answers are a C++ game's migration
+// aid, QueryFilter::approximateShapes).
+QueryFilter scriptFilter(const entt::registry& registry, SupersonicEntity ignoreEntity, unsigned int layerMask,
+                         unsigned int flags) {
+    QueryFilter filter;
+    filter.layerMask = layerMask;
+    filter.ignore = ScriptEngine::EntityOf(registry, ignoreEntity);
+    filter.includeTriggers = (flags & SUPERSONIC_QUERY_TRIGGERS) != 0u;
+    return filter;
+}
+
+// 14.5 (S3). Every collider a ray meets, one hit per entity, nearest first, the nearest `capacity` of them.
+int scriptRaycastAll(void* opaque, const float origin[3], const float direction[3], float maxDistance,
+                     SupersonicEntity ignoreEntity, unsigned int layerMask, unsigned int flags,
+                     SupersonicScriptRayHit* outHits, int capacity) {
+    auto* registry = static_cast<entt::registry*>(opaque);
+    if (!registry || !origin || !direction || !outHits || capacity <= 0) return 0;
+
+    std::vector<PhysicsSystem::RayHit> hits;
+    PhysicsSystem::RaycastAll(*registry, glm::vec3(origin[0], origin[1], origin[2]),
+                              glm::vec3(direction[0], direction[1], direction[2]), maxDistance,
+                              scriptFilter(*registry, ignoreEntity, layerMask, flags), hits,
+                              static_cast<size_t>(capacity));
+
+    // The cut is the query's own (the nearest `capacity`), so every hit there is room for. Tokens are made in the
+    // order the hits come, which is nearest first and the same on every machine, as raycast's outEntity is.
+    int written = 0;
+    for (const PhysicsSystem::RayHit& hit : hits) {
+        if (written >= capacity) break;
+        SupersonicScriptRayHit& out = outHits[written++];
+        out.point[0] = hit.point.x; out.point[1] = hit.point.y; out.point[2] = hit.point.z;
+        out.normal[0] = hit.normal.x; out.normal[1] = hit.normal.y; out.normal[2] = hit.normal.z;
+        out.distance = hit.distance;
+        out.flags = (hit.startsInside ? SUPERSONIC_HIT_STARTS_INSIDE : 0u) | (hit.isTrigger ? SUPERSONIC_HIT_TRIGGER : 0u);
+        out.entity = ScriptEngine::TokenOf(*registry, hit.entity);
+    }
+    return written;
+}
+
+// 14.5 (S3). The colliders a shape overlaps, in the engine's gather order, the first `capacity` of them.
+int scriptOverlap(void* opaque, const SupersonicScriptShape* shape, SupersonicEntity ignoreEntity,
+                  unsigned int layerMask, unsigned int flags, SupersonicEntity* outEntities, int capacity) {
+    auto* registry = static_cast<entt::registry*>(opaque);
+    if (!registry || !shape || !outEntities || capacity <= 0) return 0;
+
+    // The rotation is the context's own convention - Euler radians, through DetMath - so a script that hands in its
+    // own transform's rotation gets the shape its own entity has.
+    TransformComponent turned;
+    turned.rotation = glm::vec3(shape->rotation[0], shape->rotation[1], shape->rotation[2]);
+    const glm::mat3 orientation = turned.getRotationMatrix();
+    const glm::vec3 centre(shape->centre[0], shape->centre[1], shape->centre[2]);
+
+    PhysicsShape probe;
+    switch (shape->kind) {
+    case SUPERSONIC_SHAPE_SPHERE:
+        probe = PhysicsShape::MakeSphere(centre, shape->radius);
+        break;
+    case SUPERSONIC_SHAPE_CAPSULE:
+        probe = PhysicsShape::MakeCapsule(centre, orientation, shape->radius, shape->height);
+        break;
+    case SUPERSONIC_SHAPE_BOX:
+        probe = PhysicsShape::MakeBox(centre, orientation,
+                                      glm::vec3(shape->halfExtent[0], shape->halfExtent[1], shape->halfExtent[2]));
+        break;
+    default:
+        return 0;   // a kind this engine does not know: nothing, never a guess
+    }
+
+    std::vector<entt::entity> found;
+    PhysicsSystem::OverlapShape(*registry, probe, found, scriptFilter(*registry, ignoreEntity, layerMask, flags));
+
+    const int count = static_cast<int>(std::min(found.size(), static_cast<size_t>(capacity)));
+    for (int i = 0; i < count; ++i) outEntities[i] = ScriptEngine::TokenOf(*registry, found[static_cast<size_t>(i)]);
+    return count;
+}
+
 
 // The engine side of SupersonicScriptAnimation. `opaque` is the registry the
 // current update is running over.
@@ -955,7 +1033,7 @@ ScriptEngine::Blocks ScriptEngine::MakeBlocks(entt::registry& registry, RandomBi
     return Blocks{
         SupersonicScriptInput{nullptr, scriptIsDown, scriptWasPressed, scriptWasReleased, scriptAxis,
                               scriptMouseDelta, scriptSetCursorMode, scriptCursorMode},
-        SupersonicScriptPhysics{&registry, scriptRaycast, scriptIsGrounded},
+        SupersonicScriptPhysics{&registry, scriptRaycast, scriptIsGrounded, scriptRaycastAll, scriptOverlap},
         SupersonicScriptAnimation{&registry, scriptPlayClip, scriptIsPlayingClip},
         SupersonicScriptUI{&registry, scriptUiWasClicked, scriptUiIsHovered,
                            scriptUiSetText, scriptUiSetVisible, scriptUiSetFill,

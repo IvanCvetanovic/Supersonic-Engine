@@ -42,6 +42,7 @@
 #include <cstdint>
 #include <cstring>
 #include <fstream>
+#include <limits>
 #include <optional>
 #include <sstream>
 #include <string>
@@ -245,6 +246,7 @@ constexpr SlotCounts kSlotsByMinor[] = {
     /* 14.2 */ {8, 3, 3, 8, 4, 13, 2, 8, 5, 4, 0},   // S7: the time block, after the events block
     /* 14.3 */ {8, 3, 3, 8, 4, 13, 2, 8, 5, 4, 5},   // S8: the random block, after the time block
     /* 14.4 */ {8, 3, 3, 8, 4, 13, 2, 8, 5, 4, 5},   // S9: no block grew: the cursor mode answer 3 (SUPERSONIC_CURSOR_CONFINED)
+    /* 14.5 */ {8, 5, 3, 8, 4, 13, 2, 8, 5, 4, 5},   // S3: raycastAll and overlap, appended to the physics block (S1, X1 and S2 follow)
 };
 
 std::string readFile(const char* path) {
@@ -308,7 +310,7 @@ std::vector<std::string> pinGuardProblems(std::string text) {
 
 static void testThePinsAreUnconditionalAndHoldForEveryMinor() {
     CHECK_EQ(SUPERSONIC_SCRIPT_API_VERSION, 14);
-    CHECK_EQ(SUPERSONIC_SCRIPT_API_MINOR, 4);
+    CHECK_EQ(SUPERSONIC_SCRIPT_API_MINOR, 5);
 
     constexpr size_t kPointer = sizeof(void*);
     constexpr size_t kRows = sizeof(kSlotsByMinor) / sizeof(kSlotsByMinor[0]);
@@ -389,6 +391,11 @@ static void testThePinsAreUnconditionalAndHoldForEveryMinor() {
     CHECK_EQ(offsetof(SupersonicScriptRandom, range), size_t{2} * kPointer);
     CHECK_EQ(offsetof(SupersonicScriptRandom, intRange), size_t{3} * kPointer);
     CHECK_EQ(offsetof(SupersonicScriptRandom, chance), size_t{4} * kPointer);
+
+    // 14.5's: the two calls S3 appended to the physics block, after isGrounded, and nothing else - the other cards of the
+    // minor append after these and add their own lines here.
+    CHECK_EQ(offsetof(SupersonicScriptPhysics, raycastAll), size_t{3} * kPointer);
+    CHECK_EQ(offsetof(SupersonicScriptPhysics, overlap), size_t{4} * kPointer);
 
     // The host: the minor is appended after the 13 layout's last member, which is the pointer.
     CHECK_EQ(offsetof(SupersonicScriptHost, apiMinor), size_t{3} * kPointer);
@@ -476,7 +483,7 @@ static void testTheGuardAgainstConditionalPinsCatchesEverySpellingOfOne() {
     // A conditional on the version that does not wrap a pin is still refused: it may wrap whatever
     // the pins depend on.
     std::string elsewhere = header;
-    const size_t marker = elsewhere.find("#define SUPERSONIC_SCRIPT_API_MINOR 4");
+    const size_t marker = elsewhere.find("#define SUPERSONIC_SCRIPT_API_MINOR 5");
     CHECK(marker != std::string::npos);
     elsewhere.insert(marker, "#elif SUPERSONIC_SCRIPT_API_VERSION == 10\n#endif\n");
     CHECK(!pinGuardProblems(elsewhere).empty());
@@ -1509,6 +1516,234 @@ static void testAPerEntityDrawIsKeyedByTheEntitysIdentityAndNotByTheTokenOrTheHa
     CHECK_MSG(StateHash::Compute(a) == StateHash::Compute(b), "and the two worlds hash the same");
 }
 
+// --- 14.5 (S3): raycastAll and overlap -----------------------------------------------------------------------
+
+namespace {
+
+struct QuerySeen {
+    int all{-1}, capped{-1}, withTriggers{-1}, ignoring{-1}, masked{-1}, noMask{-1}, junkFlags{-1};
+    int nullOut{-1}, noRoom{-1}, negativeRoom{-1}, nanDirection{-1}, zeroDirection{-1}, nanRange{-1}, inside{-1};
+    SupersonicScriptRayHit hits[6];
+    SupersonicScriptRayHit twoHits[2];
+    SupersonicScriptRayHit triggerHits[6];
+    SupersonicScriptRayHit ignoringHits[6];
+    SupersonicScriptRayHit maskedHits[6];
+    SupersonicScriptRayHit insideHits[6];
+    SupersonicEntity sentinel[6];
+
+    int sphere{-1}, capsule{-1}, capsuleCapped{-1}, box{-1}, triggersToo{-1}, ignored{-1}, junkKind{-1}, badRadius{-1};
+    int nanCentre{-1}, overlapNullOut{-1}, overlapNoRoom{-1}, overlapNoShape{-1};
+    SupersonicEntity sphereFound[6], capsuleFound[6], capsuleOne[6], boxFound[6], triggersFound[6], ignoredFound[6];
+};
+QuerySeen g_query;
+SupersonicEntity g_ignoreToken = 0;
+
+void queryScript(SupersonicScriptContext* ctx) {
+    const SupersonicScriptPhysics* p = ctx->physics;
+    void* o = p->opaque;
+    const float from[3] = {-5.0f, 0.5f, 0.0f};
+    const float along[3] = {2.0f, 0.0f, 0.0f};   // not unit length, on purpose
+
+    for (auto& h : g_query.hits) h = SupersonicScriptRayHit{};
+    g_query.all = p->raycastAll(o, from, along, 100.0f, 0, SUPERSONIC_LAYERS_ALL, 0, g_query.hits, 6);
+    g_query.capped = p->raycastAll(o, from, along, 100.0f, 0, SUPERSONIC_LAYERS_ALL, 0, g_query.twoHits, 2);
+    g_query.withTriggers = p->raycastAll(o, from, along, 100.0f, 0, SUPERSONIC_LAYERS_ALL, SUPERSONIC_QUERY_TRIGGERS, g_query.triggerHits, 6);
+    g_query.ignoring = p->raycastAll(o, from, along, 100.0f, g_ignoreToken, SUPERSONIC_LAYERS_ALL, 0, g_query.ignoringHits, 6);
+    g_query.masked = p->raycastAll(o, from, along, 100.0f, 0, 1u, 0, g_query.maskedHits, 6);
+    g_query.noMask = p->raycastAll(o, from, along, 100.0f, 0, 0u, 0, g_query.maskedHits, 6);
+    g_query.junkFlags = p->raycastAll(o, from, along, 100.0f, 0, SUPERSONIC_LAYERS_ALL, 0x80u, g_query.maskedHits, 6);
+
+    g_query.nullOut = p->raycastAll(o, from, along, 100.0f, 0, SUPERSONIC_LAYERS_ALL, 0, nullptr, 6);
+    g_query.noRoom = p->raycastAll(o, from, along, 100.0f, 0, SUPERSONIC_LAYERS_ALL, 0, g_query.maskedHits, 0);
+    g_query.negativeRoom = p->raycastAll(o, from, along, 100.0f, 0, SUPERSONIC_LAYERS_ALL, 0, g_query.maskedHits, -3);
+    const float notANumber[3] = {std::numeric_limits<float>::quiet_NaN(), 0.0f, 0.0f};
+    const float nowhere[3] = {0.0f, 0.0f, 0.0f};
+    g_query.nanDirection = p->raycastAll(o, from, notANumber, 100.0f, 0, SUPERSONIC_LAYERS_ALL, 0, g_query.maskedHits, 6);
+    g_query.zeroDirection = p->raycastAll(o, from, nowhere, 100.0f, 0, SUPERSONIC_LAYERS_ALL, 0, g_query.maskedHits, 6);
+    g_query.nanRange = p->raycastAll(o, from, along, std::numeric_limits<float>::quiet_NaN(), 0, SUPERSONIC_LAYERS_ALL, 0, g_query.maskedHits, 6);
+
+    // Beginning inside the first box.
+    const float within[3] = {0.0f, 0.5f, 0.0f};
+    g_query.inside = p->raycastAll(o, within, along, 100.0f, 0, SUPERSONIC_LAYERS_ALL, 0, g_query.insideHits, 6);
+
+    // ---- overlap ----
+    SupersonicScriptShape shape{};
+    shape.kind = SUPERSONIC_SHAPE_SPHERE;
+    shape.centre[0] = 3.0f; shape.centre[1] = 0.5f;
+    shape.radius = 0.2f;
+    g_query.sphere = p->overlap(o, &shape, 0, SUPERSONIC_LAYERS_ALL, 0, g_query.sphereFound, 6);
+
+    // A capsule lying along x (a quarter about z), radius 0.3 and 6 long over the whole row of boxes.
+    shape = SupersonicScriptShape{};
+    shape.kind = SUPERSONIC_SHAPE_CAPSULE;
+    shape.centre[0] = 3.0f; shape.centre[1] = 0.5f;
+    shape.rotation[2] = 1.5707963f;
+    shape.radius = 0.3f;
+    shape.height = 12.0f;
+    g_query.capsule = p->overlap(o, &shape, 0, SUPERSONIC_LAYERS_ALL, 0, g_query.capsuleFound, 6);
+    g_query.capsuleCapped = p->overlap(o, &shape, 0, SUPERSONIC_LAYERS_ALL, 0, g_query.capsuleOne, 1);
+    g_query.triggersToo = p->overlap(o, &shape, 0, SUPERSONIC_LAYERS_ALL, SUPERSONIC_QUERY_TRIGGERS, g_query.triggersFound, 6);
+    g_query.ignored = p->overlap(o, &shape, g_ignoreToken, SUPERSONIC_LAYERS_ALL, 0, g_query.ignoredFound, 6);
+
+    shape = SupersonicScriptShape{};
+    shape.kind = SUPERSONIC_SHAPE_BOX;
+    shape.centre[0] = 6.0f; shape.centre[1] = 0.5f;
+    shape.halfExtent[0] = 0.5f; shape.halfExtent[1] = 0.5f; shape.halfExtent[2] = 0.5f;
+    g_query.box = p->overlap(o, &shape, 0, SUPERSONIC_LAYERS_ALL, 0, g_query.boxFound, 6);
+
+    // What it refuses.
+    shape.kind = 9;
+    g_query.junkKind = p->overlap(o, &shape, 0, SUPERSONIC_LAYERS_ALL, 0, g_query.sentinel, 6);
+    shape = SupersonicScriptShape{};
+    shape.kind = SUPERSONIC_SHAPE_SPHERE;   // radius 0
+    g_query.badRadius = p->overlap(o, &shape, 0, SUPERSONIC_LAYERS_ALL, 0, g_query.sentinel, 6);
+    shape.radius = 1.0f;
+    shape.centre[0] = std::numeric_limits<float>::quiet_NaN();
+    g_query.nanCentre = p->overlap(o, &shape, 0, SUPERSONIC_LAYERS_ALL, 0, g_query.sentinel, 6);
+    shape.centre[0] = 3.0f;
+    g_query.overlapNullOut = p->overlap(o, &shape, 0, SUPERSONIC_LAYERS_ALL, 0, nullptr, 6);
+    g_query.overlapNoRoom = p->overlap(o, &shape, 0, SUPERSONIC_LAYERS_ALL, 0, g_query.sentinel, 0);
+    g_query.overlapNoShape = p->overlap(o, nullptr, 0, SUPERSONIC_LAYERS_ALL, 0, g_query.sentinel, 6);
+}
+
+} // namespace
+
+static void testRaycastAllAndOverlapThroughTheScriptAbi() {
+    // The sizes and offsets a plugin reads and writes by, at run time as well as in the header's own pins (which a
+    // build of the header proves and nothing here can fail without a change to the header).
+    CHECK_EQ(sizeof(SupersonicScriptRayHit), size_t{40});
+    CHECK_EQ(offsetof(SupersonicScriptRayHit, point), size_t{0});
+    CHECK_EQ(offsetof(SupersonicScriptRayHit, normal), size_t{12});
+    CHECK_EQ(offsetof(SupersonicScriptRayHit, distance), size_t{24});
+    CHECK_EQ(offsetof(SupersonicScriptRayHit, flags), size_t{28});
+    CHECK_EQ(offsetof(SupersonicScriptRayHit, entity), size_t{32});
+    CHECK_EQ(sizeof(SupersonicScriptShape), size_t{48});
+    CHECK_EQ(offsetof(SupersonicScriptShape, kind), size_t{0});
+    CHECK_EQ(offsetof(SupersonicScriptShape, centre), size_t{4});
+    CHECK_EQ(offsetof(SupersonicScriptShape, rotation), size_t{16});
+    CHECK_EQ(offsetof(SupersonicScriptShape, radius), size_t{28});
+    CHECK_EQ(offsetof(SupersonicScriptShape, height), size_t{32});
+    CHECK_EQ(offsetof(SupersonicScriptShape, halfExtent), size_t{36});
+    CHECK_EQ(sizeof(SupersonicScriptPhysics), size_t{5} * sizeof(void*));
+    CHECK_EQ(offsetof(SupersonicScriptPhysics, raycastAll), size_t{3} * sizeof(void*));
+    CHECK_EQ(offsetof(SupersonicScriptPhysics, overlap), size_t{4} * sizeof(void*));
+    CHECK_EQ(SUPERSONIC_QUERY_TRIGGERS, 1u);
+    CHECK_EQ(SUPERSONIC_LAYERS_ALL, 0xFFFFFFFFu);
+    CHECK_EQ(SUPERSONIC_HIT_STARTS_INSIDE, 1u);
+    CHECK_EQ(SUPERSONIC_HIT_TRIGGER, 2u);
+    CHECK_EQ(SUPERSONIC_SHAPE_SPHERE, 0);
+    CHECK_EQ(SUPERSONIC_SHAPE_CAPSULE, 1);
+    CHECK_EQ(SUPERSONIC_SHAPE_BOX, 2);
+
+    // A zero-initialised block is inert: its two new pointers are null, as the old ones are.
+    SupersonicScriptPhysics inert{};
+    CHECK(inert.raycastAll == nullptr && inert.overlap == nullptr);
+
+    // A row of boxes along +x at y = 0.5, a trigger between the first two, and a script that asks the world about them
+    // from inside the pass, as a plugin does.
+    entt::registry registry;
+    const entt::entity first = addBox(registry, glm::vec3(0.0f, 0.5f, 0.0f));
+    const entt::entity second = addBox(registry, glm::vec3(3.0f, 0.5f, 0.0f));
+    const entt::entity third = addBox(registry, glm::vec3(6.0f, 0.5f, 0.0f));
+    const entt::entity trigger = addBox(registry, glm::vec3(1.5f, 0.5f, 0.0f));
+    registry.get<BoxColliderComponent>(trigger).size = glm::vec3(0.4f);
+    registry.get<BoxColliderComponent>(trigger).isTrigger = true;
+    registry.get<BoxColliderComponent>(third).layer = 2u;
+    addScripted(registry, "AbiQuery", glm::vec3(0.0f, 20.0f, 0.0f));
+
+    ScriptRegistry::Get().Register("AbiQuery", &queryScript, ScriptRegistry::Origin::Plugin);
+    g_query = QuerySeen{};
+    g_ignoreToken = ScriptEngine::TokenOf(registry, first);
+    CHECK(g_ignoreToken != 0);
+    tick(registry);
+    ScriptRegistry::Get().UnregisterPluginScripts();
+
+    const SupersonicEntity tokens[] = {ScriptEngine::TokenOf(registry, first), ScriptEngine::TokenOf(registry, second),
+                                       ScriptEngine::TokenOf(registry, third), ScriptEngine::TokenOf(registry, trigger)};
+
+    // raycastAll: the three solids, nearest first, a trigger not among them. From x = -5 the front faces are 4.5, 7.5 and
+    // 10.5 away, and the direction was twice unit length.
+    CHECK_EQ(g_query.all, 3);
+    if (g_query.all == 3) {
+        const float distances[] = {4.5f, 7.5f, 10.5f};
+        for (int i = 0; i < 3; ++i) {
+            CHECK_NEAR(g_query.hits[i].distance, distances[i]);
+            CHECK_NEAR(g_query.hits[i].point[0], -5.0f + distances[i]);
+            CHECK_NEAR(g_query.hits[i].point[1], 0.5f);
+            CHECK_NEAR(g_query.hits[i].normal[0], -1.0f);
+            CHECK_EQ(g_query.hits[i].flags, 0u);
+        }
+        CHECK_EQ(g_query.hits[0].entity, tokens[0]);
+        CHECK_EQ(g_query.hits[1].entity, tokens[1]);
+        CHECK_EQ(g_query.hits[2].entity, tokens[2]);
+    }
+
+    // The cut is the NEAREST two. Triggers only when asked for, and flagged. An ignored token is skipped. A mask of layer 1
+    // leaves out the third (layer 2); a mask of 0 sees nothing; flag bits that are not known are ignored.
+    CHECK_EQ(g_query.capped, 2);
+    if (g_query.capped == 2) CHECK(g_query.twoHits[0].entity == tokens[0] && g_query.twoHits[1].entity == tokens[1]);
+    CHECK_EQ(g_query.withTriggers, 4);
+    if (g_query.withTriggers == 4) {
+        CHECK_EQ(g_query.triggerHits[1].entity, tokens[3]);
+        CHECK_EQ(g_query.triggerHits[1].flags, uint32_t{SUPERSONIC_HIT_TRIGGER});
+        CHECK_NEAR(g_query.triggerHits[1].distance, 6.3f);
+        CHECK_EQ(g_query.triggerHits[0].flags, 0u);
+    }
+    CHECK_EQ(g_query.ignoring, 2);
+    if (g_query.ignoring == 2) CHECK(g_query.ignoringHits[0].entity == tokens[1] && g_query.ignoringHits[1].entity == tokens[2]);
+    CHECK_EQ(g_query.masked, 2);
+    CHECK_EQ(g_query.noMask, 0);
+    CHECK_EQ(g_query.junkFlags, 3);
+
+    // What it tolerates and refuses: no output array, no room, a NaN, a zero direction, a NaN range. Nothing is written.
+    CHECK_EQ(g_query.nullOut, 0);
+    CHECK_EQ(g_query.noRoom, 0);
+    CHECK_EQ(g_query.negativeRoom, 0);
+    CHECK_EQ(g_query.nanDirection, 0);
+    CHECK_EQ(g_query.zeroDirection, 0);
+    CHECK_EQ(g_query.nanRange, 0);
+
+    // A ray that begins inside the first box reports it first, at distance 0, flagged.
+    CHECK(g_query.inside >= 1);
+    if (g_query.inside >= 1) {
+        CHECK_EQ(g_query.insideHits[0].entity, tokens[0]);
+        CHECK_NEAR(g_query.insideHits[0].distance, 0.0f);
+        CHECK_EQ(g_query.insideHits[0].flags & SUPERSONIC_HIT_STARTS_INSIDE, SUPERSONIC_HIT_STARTS_INSIDE);
+        CHECK_NEAR(g_query.insideHits[0].normal[0], -1.0f);
+    }
+
+    // overlap: a small sphere at the second box finds it alone; a long capsule lying across the row finds all three solids
+    // (a trigger only when asked), in the engine's order, the first `capacity` of them; a box finds the third; an ignored
+    // token is left out.
+    CHECK_EQ(g_query.sphere, 1);
+    if (g_query.sphere == 1) CHECK_EQ(g_query.sphereFound[0], tokens[1]);
+    CHECK_EQ(g_query.capsule, 3);
+    if (g_query.capsule == 3) {
+        std::vector<SupersonicEntity> found(g_query.capsuleFound, g_query.capsuleFound + 3);
+        std::sort(found.begin(), found.end());
+        std::vector<SupersonicEntity> expected = {tokens[0], tokens[1], tokens[2]};
+        std::sort(expected.begin(), expected.end());
+        CHECK(found == expected);
+    }
+    CHECK_EQ(g_query.capsuleCapped, 1);
+    if (g_query.capsuleCapped == 1 && g_query.capsule == 3) CHECK_EQ(g_query.capsuleOne[0], g_query.capsuleFound[0]);
+    CHECK_EQ(g_query.triggersToo, 4);
+    CHECK_EQ(g_query.ignored, 2);
+    if (g_query.ignored == 2) {
+        CHECK(g_query.ignoredFound[0] != tokens[0] && g_query.ignoredFound[1] != tokens[0]);
+    }
+    CHECK_EQ(g_query.box, 1);
+    if (g_query.box == 1) CHECK_EQ(g_query.boxFound[0], tokens[2]);
+
+    // And refuses what it cannot answer: an unknown kind, a radius of 0, a NaN, no array, no room, no shape.
+    CHECK_EQ(g_query.junkKind, 0);
+    CHECK_EQ(g_query.badRadius, 0);
+    CHECK_EQ(g_query.nanCentre, 0);
+    CHECK_EQ(g_query.overlapNullOut, 0);
+    CHECK_EQ(g_query.overlapNoRoom, 0);
+    CHECK_EQ(g_query.overlapNoShape, 0);
+}
+
 static void runTests() {
     testEverySlotOfEveryBlockTheEngineBuildsIsWired();
     testThePinsAreUnconditionalAndHoldForEveryMinor();
@@ -1529,6 +1764,7 @@ static void runTests() {
     testTheContextCarriesTheTokenAndTheLogReachesTheEnginesLog();
     testTheRandomBlockDrawsFromTheEnginesStreamsAndKeysTheEntityItself();
     testAPerEntityDrawIsKeyedByTheEntitysIdentityAndNotByTheTokenOrTheHandle();
+    testRaycastAllAndOverlapThroughTheScriptAbi();
 }
 
 TEST_MAIN("test_scriptabi", 150)
