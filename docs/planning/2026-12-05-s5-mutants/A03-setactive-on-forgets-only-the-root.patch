@@ -1,0 +1,13 @@
+diff --git a/src/core/Activation.cpp b/src/core/Activation.cpp
+index 78e224e..5e932e5 100644
+--- a/src/core/Activation.cpp
++++ b/src/core/Activation.cpp
+@@ -57,7 +57,7 @@ bool SetActive(entt::registry& registry, entt::entity entity, bool active) {
+         // The entity and everything under it: a subtree is switched on as one. The collector's fast
+         // path (an empty hierarchy pool) makes this a one-element walk for a game with no hierarchy.
+         std::vector<entt::entity> subtree;
+-        TransformSystem::CollectSubtree(registry, entity, subtree);
++        subtree.push_back(entity);
+         for (const entt::entity member : subtree) {
+             if (auto* interp = registry.try_get<InterpolatedTransformComponent>(member)) interp->captured = false;
+             if (auto* interp = registry.try_get<InterpolatedCameraComponent>(member)) interp->captured = false;

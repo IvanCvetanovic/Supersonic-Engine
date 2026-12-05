@@ -1,0 +1,14 @@
+diff --git a/src/editor/SceneHierarchyPanel.cpp b/src/editor/SceneHierarchyPanel.cpp
+index 2a33b63..9f3bbcf 100644
+--- a/src/editor/SceneHierarchyPanel.cpp
++++ b/src/editor/SceneHierarchyPanel.cpp
+@@ -58,7 +58,8 @@ std::size_t SceneHierarchyPanel::DeleteEntity(entt::registry& registry, entt::en
+         return 1;
+     }
+     // The subtree: children first, the root last, each entity once, in an order that is a function of the registry.
+-    return TransformSystem::DestroySubtree(registry, entity);
++    registry.destroy(entity);
++    return 1;
+ }
+ 
+ void SceneHierarchyPanel::OnImGuiRender() {

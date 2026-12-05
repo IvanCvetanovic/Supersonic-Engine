@@ -1,0 +1,13 @@
+diff --git a/src/core/ScriptEngine.cpp b/src/core/ScriptEngine.cpp
+index 9047fd2..338d020 100644
+--- a/src/core/ScriptEngine.cpp
++++ b/src/core/ScriptEngine.cpp
+@@ -485,7 +485,7 @@ SupersonicEntity scriptSpawnPrefabEx(void* opaque, const char* prefabPath, const
+     ScriptEngine::PendingCommands::Spawn spawn;
+     spawn.prefabPath = prefabPath;
+     if (position) spawn.position = glm::vec3(position[0], position[1], position[2]);
+-    spawn.reservedId = reserved;
++    spawn.reservedId = EntityIds::kNone;
+     queue.spawns.push_back(std::move(spawn));
+     return ScriptEngine::TokenFromId(*registry, reserved);
+ }

@@ -1,0 +1,13 @@
+diff --git a/src/core/EntityListCodec.cpp b/src/core/EntityListCodec.cpp
+index 8a326c7..059236d 100644
+--- a/src/core/EntityListCodec.cpp
++++ b/src/core/EntityListCodec.cpp
+@@ -39,7 +39,7 @@ void WriteArray(entt::registry& registry, const std::vector<entt::entity>& order
+         if (const auto* hierarchy = registry.try_get<HierarchyComponent>(entity)) {
+             if (hierarchy->parent != entt::null) {
+                 if (const auto it = indexOf.find(hierarchy->parent); it != indexOf.end()) {
+-                    out << members << "\"Parent\": " << it->second << ",\n";
++                    out << members << "\"Parent\": " << it->second + 1 << ",\n";
+                 }
+             }
+         }

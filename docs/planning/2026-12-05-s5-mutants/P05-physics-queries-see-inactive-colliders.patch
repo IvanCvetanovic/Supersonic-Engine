@@ -1,0 +1,12 @@
+diff --git a/src/core/PhysicsSystem.cpp b/src/core/PhysicsSystem.cpp
+index 4f6e973..5be882a 100644
+--- a/src/core/PhysicsSystem.cpp
++++ b/src/core/PhysicsSystem.cpp
+@@ -2657,7 +2657,6 @@ void forEachShape(entt::registry& registry, Wanted&& wanted, Visit&& visit) {
+     const auto collect = [&](entt::entity entity, QueryShape::Kind kind,
+                              const glm::vec3& localHalfExtent, bool isTrigger,
+                              const glm::vec3& localCenter, uint32_t layer) {
+-        if (inactive(entity)) return;
+         if (!wanted(entity, isTrigger, layer)) return;
+         const auto* transform = registry.try_get<TransformComponent>(entity);
+         if (!transform) return;

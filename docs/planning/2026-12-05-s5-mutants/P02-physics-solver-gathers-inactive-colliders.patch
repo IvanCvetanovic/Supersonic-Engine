@@ -1,0 +1,12 @@
+diff --git a/src/core/PhysicsSystem.cpp b/src/core/PhysicsSystem.cpp
+index 4f6e973..ca91eb0 100644
+--- a/src/core/PhysicsSystem.cpp
++++ b/src/core/PhysicsSystem.cpp
+@@ -829,7 +829,6 @@ void PhysicsSystem::Update(entt::registry& registry, float deltaTime,
+                              const glm::vec3& localHalfExtent, bool isTrigger,
+                              const glm::vec3& localCenter, uint32_t layer,
+                              uint32_t collidesWith) {
+-        if (inactive(entity)) return;
+         auto* transform = registry.try_get<TransformComponent>(entity);
+         if (!transform) return;
+ 

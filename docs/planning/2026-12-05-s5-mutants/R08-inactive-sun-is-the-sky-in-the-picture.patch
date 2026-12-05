@@ -1,0 +1,14 @@
+diff --git a/src/core/EcsUtils.hpp b/src/core/EcsUtils.hpp
+index fe174b1..2e681e5 100644
+--- a/src/core/EcsUtils.hpp
++++ b/src/core/EcsUtils.hpp
+@@ -68,8 +68,7 @@ inline entt::entity FindAmbientLight(entt::registry& registry) {
+ 
+     const bool anyInactive = Activation::Any(registry);
+     for (auto entity : registry.view<LightComponent>()) {
+-        if (anyInactive && !Activation::IsActive(registry, entity)) continue;
+-        const auto& light = registry.get<LightComponent>(entity);
++        (void)anyInactive; const auto& light = registry.get<LightComponent>(entity);
+         const bool directional = light.type == static_cast<int>(LightType::Directional);
+ 
+         if (directional && light.castsShadow) return entity;

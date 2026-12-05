@@ -1,0 +1,13 @@
+diff --git a/src/core/MaterialSystem.cpp b/src/core/MaterialSystem.cpp
+index ce7c0eb..b226e61 100644
+--- a/src/core/MaterialSystem.cpp
++++ b/src/core/MaterialSystem.cpp
+@@ -123,7 +123,7 @@ uint32_t MaterialSystem::GatherUvTransforms(entt::registry& registry,
+         bool undrawn = anyInactive && !Activation::IsActive(registry, entity);
+         if (!undrawn) {
+             const auto* renderable = registry.try_get<RenderableComponent>(entity);
+-            undrawn = renderable != nullptr && !renderable->isVisible;
++            (void)renderable; undrawn = false;
+         }
+         if (undrawn) {
+             material.uvSlot = 0;

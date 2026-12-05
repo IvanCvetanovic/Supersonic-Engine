@@ -1,0 +1,13 @@
+diff --git a/src/core/ComponentCodec.cpp b/src/core/ComponentCodec.cpp
+index 9faf736..977ce7a 100644
+--- a/src/core/ComponentCodec.cpp
++++ b/src/core/ComponentCodec.cpp
+@@ -860,7 +860,7 @@ void Read(entt::registry& registry, entt::entity entity, const Json::Value& node
+     // not a boolean is not an answer and is left alone, like a field the reader cannot read.
+     if (node.Has("Active") && node["Active"].IsBool()) {
+         if (node["Active"].AsBool(true)) {
+-            registry.remove<InactiveComponent>(entity);
++            (void)0;
+         } else if (!registry.all_of<InactiveComponent>(entity)) {
+             registry.emplace<InactiveComponent>(entity);
+         }

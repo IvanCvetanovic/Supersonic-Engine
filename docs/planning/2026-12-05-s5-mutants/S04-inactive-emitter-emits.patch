@@ -1,0 +1,13 @@
+diff --git a/src/core/ParticleSystem.cpp b/src/core/ParticleSystem.cpp
+index 10c1bab..9a8dd7d 100644
+--- a/src/core/ParticleSystem.cpp
++++ b/src/core/ParticleSystem.cpp
+@@ -50,7 +50,7 @@ void ParticleSystem::Update(entt::registry& registry, float deltaTime) {
+     for (auto entity : view) {
+         // A switched-off emitter neither emits nor moves what it has: its particles freeze where they were, and they
+         // are not drawn either (RenderSystem). Skipped BEFORE it joins the list the integration pass walks.
+-        if (anyInactive && !Activation::IsActive(registry, entity)) continue;
++        (void)anyInactive; 
+         const auto& transform = view.get<TransformComponent>(entity);
+         auto& emitter = view.get<ParticleEmitterComponent>(entity);
+         emitters.push_back(&emitter);

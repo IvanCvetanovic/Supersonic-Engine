@@ -1,0 +1,13 @@
+diff --git a/src/core/MaterialSystem.cpp b/src/core/MaterialSystem.cpp
+index ce7c0eb..2548cec 100644
+--- a/src/core/MaterialSystem.cpp
++++ b/src/core/MaterialSystem.cpp
+@@ -120,7 +120,7 @@ uint32_t MaterialSystem::GatherUvTransforms(entt::registry& registry,
+         // bounds all skip such an entity, so no pass reads its slot - or the entity is switched off. A material with no
+         // renderable at all is still served (a sprite whose renderable is added later, and the materials suite's cases).
+         // Reset to 0 like the branch above, so what scrolled last frame keeps no stale slot.
+-        bool undrawn = anyInactive && !Activation::IsActive(registry, entity);
++        (void)anyInactive; bool undrawn = false;
+         if (!undrawn) {
+             const auto* renderable = registry.try_get<RenderableComponent>(entity);
+             undrawn = renderable != nullptr && !renderable->isVisible;

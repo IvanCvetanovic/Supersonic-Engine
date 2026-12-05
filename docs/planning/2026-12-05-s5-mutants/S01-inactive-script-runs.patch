@@ -1,0 +1,14 @@
+diff --git a/src/core/ScriptEngine.cpp b/src/core/ScriptEngine.cpp
+index 9047fd2..ac60470 100644
+--- a/src/core/ScriptEngine.cpp
++++ b/src/core/ScriptEngine.cpp
+@@ -1140,8 +1140,7 @@ void ScriptEngine::Update(entt::registry& registry, float deltaTime) {
+         auto* transform = registry.try_get<TransformComponent>(entity);
+         auto& script = view.get<ScriptComponent>(entity);
+ 
+-        if (!script.isEnabled) continue;
+-        if (anyInactive && !Activation::IsActive(registry, entity)) continue;
++        (void)anyInactive; if (!script.isEnabled) continue;
+ 
+         // Per-entity clock, so oscillators can be rewound and phase-offset from
+         // one another. A single file-static made that impossible.

@@ -1,0 +1,14 @@
+diff --git a/src/core/RenderSystem.cpp b/src/core/RenderSystem.cpp
+index cbd10c2..bf012b9 100644
+--- a/src/core/RenderSystem.cpp
++++ b/src/core/RenderSystem.cpp
+@@ -659,8 +659,7 @@ void RenderSystem::GatherShadowCasters(entt::registry& registry, MeshRegistry& m
+         const auto& world = view.get<WorldTransformComponent>(entity);
+         const auto& renderable = view.get<RenderableComponent>(entity);
+ 
+-        if (!renderable.isVisible || !renderable.castsShadow) continue;
+-        if (anyInactive && !Activation::IsActive(registry, entity)) continue;
++        (void)anyInactive; if (!renderable.isVisible || !renderable.castsShadow) continue;
+ 
+         // Before the mesh lookup and the eight-corner transform, so a pane of
+         // glass costs one try_get rather than the whole caster.

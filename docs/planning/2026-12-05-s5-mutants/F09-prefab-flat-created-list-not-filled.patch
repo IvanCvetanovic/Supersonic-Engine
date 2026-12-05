@@ -1,0 +1,13 @@
+diff --git a/src/core/PrefabSerializer.cpp b/src/core/PrefabSerializer.cpp
+index dbb103b..fe24743 100644
+--- a/src/core/PrefabSerializer.cpp
++++ b/src/core/PrefabSerializer.cpp
+@@ -231,7 +231,7 @@ entt::entity PrefabSerializer::InstantiatePrefab(entt::registry& registry, const
+         registry.emplace<TagComponent>(entity, "Prefab Entity");
+     }
+ 
+-    if (created != nullptr) created->push_back(entity);
++    
+     report(true, "Instantiated " + filepath + ".");
+     return entity;
+ }

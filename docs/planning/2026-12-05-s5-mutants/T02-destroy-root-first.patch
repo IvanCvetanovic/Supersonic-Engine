@@ -1,0 +1,13 @@
+diff --git a/src/core/TransformSystem.cpp b/src/core/TransformSystem.cpp
+index b7b8dbb..c2fa682 100644
+--- a/src/core/TransformSystem.cpp
++++ b/src/core/TransformSystem.cpp
+@@ -380,7 +380,7 @@ std::size_t TransformSystem::DestroySubtrees(entt::registry& registry, const std
+         index.Collect(registry, root, subtree);
+         // Children first, the root last: nothing is left pointing at a released handle, and the root is the
+         // index the next entity made is given.
+-        for (auto it = subtree.rbegin(); it != subtree.rend(); ++it) {
++        for (auto it = subtree.begin(); it != subtree.end(); ++it) {
+             registry.destroy(*it);
+             ++destroyed;
+         }

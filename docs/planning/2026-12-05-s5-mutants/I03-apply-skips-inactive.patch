@@ -1,0 +1,13 @@
+diff --git a/src/core/InterpolationSystem.cpp b/src/core/InterpolationSystem.cpp
+index 9d7f3bd..9f2e397 100644
+--- a/src/core/InterpolationSystem.cpp
++++ b/src/core/InterpolationSystem.cpp
+@@ -142,7 +142,7 @@ void InterpolationSystem::Apply(entt::registry& registry, float alpha) {
+ 
+     for (auto entity : registry.view<InterpolatedTransformComponent, TransformComponent>()) {
+         const auto& interp = registry.get<InterpolatedTransformComponent>(entity);
+-        if (!interp.captured) continue;
++        if (!interp.captured || registry.all_of<InactiveComponent>(entity)) continue;
+ 
+         auto& transform = registry.get<TransformComponent>(entity);
+         transform.position = interp.previousPosition

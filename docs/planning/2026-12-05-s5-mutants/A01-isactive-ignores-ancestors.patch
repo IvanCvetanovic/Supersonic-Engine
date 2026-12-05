@@ -1,0 +1,13 @@
+diff --git a/src/core/Activation.cpp b/src/core/Activation.cpp
+index 78e224e..43a79fd 100644
+--- a/src/core/Activation.cpp
++++ b/src/core/Activation.cpp
+@@ -34,7 +34,7 @@ bool IsActive(const entt::registry& registry, entt::entity entity) {
+ 
+     entt::entity current = entity;
+     for (int guard = 0; guard < kMaxDepth; ++guard) {
+-        if (storage->contains(current)) return false;
++        if (current == entity && storage->contains(current)) return false;
+ 
+         const auto* hierarchy = registry.try_get<HierarchyComponent>(current);
+         if (hierarchy == nullptr) return true;

@@ -1,0 +1,13 @@
+diff --git a/src/core/EntityListCodec.cpp b/src/core/EntityListCodec.cpp
+index 8a326c7..58aa4cd 100644
+--- a/src/core/EntityListCodec.cpp
++++ b/src/core/EntityListCodec.cpp
+@@ -209,7 +209,7 @@ std::vector<entt::entity> CloneSubtree(entt::registry& registry, entt::entity ro
+     // The copy's text is made and read in memory. The digits that name a float uniquely, because a
+     // duplicate that rounded its position to six places was not a copy of anything.
+     std::ostringstream text;
+-    text.precision(std::numeric_limits<float>::max_digits10);
++    text.precision(6);
+     text << "{\n  \"Entities\": [\n";
+     WriteArray(registry, source, text, "    ");
+     text << "  ]\n}\n";

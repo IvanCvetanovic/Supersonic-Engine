@@ -1,0 +1,13 @@
+diff --git a/src/core/ScriptEngine.cpp b/src/core/ScriptEngine.cpp
+index 9047fd2..fc60330 100644
+--- a/src/core/ScriptEngine.cpp
++++ b/src/core/ScriptEngine.cpp
+@@ -1387,7 +1387,7 @@ void ScriptEngine::ApplyPendingCommands(entt::registry& registry, size_t* outSpa
+     // children to roots where they stood (the editor still does, as "Delete (keep children)"). One walk of the hierarchy for every
+     // destroy of the tick, as the per-destroy walk it replaced was, and none at all when nothing in the registry has a parent.
+     std::vector<entt::entity> doomed;
+-    TransformSystem::CollectSubtrees(registry, work.destroys, doomed);
++    doomed = work.destroys;
+ 
+     // Only INSIDE a tick: this is the engine emitting from tick code, which is legal, and a call from
+     // anywhere else (a suite, a game driving its own loop) is not an author's refused emit and must not

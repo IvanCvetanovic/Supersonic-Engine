@@ -1,0 +1,13 @@
+diff --git a/src/core/ComponentCodec.cpp b/src/core/ComponentCodec.cpp
+index 9faf736..3ef6b3b 100644
+--- a/src/core/ComponentCodec.cpp
++++ b/src/core/ComponentCodec.cpp
+@@ -858,7 +858,7 @@ void Read(entt::registry& registry, entt::entity entity, const Json::Value& node
+     // can be read over defaults and a scene written before the flag existed reads as switched on; a `false` switches the
+     // entity off (never a second emplace, which EnTT asserts on); an explicit `true` switches it back on. A value that is
+     // not a boolean is not an answer and is left alone, like a field the reader cannot read.
+-    if (node.Has("Active") && node["Active"].IsBool()) {
++    if (node.Has("Active")) {
+         if (node["Active"].AsBool(true)) {
+             registry.remove<InactiveComponent>(entity);
+         } else if (!registry.all_of<InactiveComponent>(entity)) {

@@ -1,0 +1,12 @@
+diff --git a/src/core/PhysicsSystem.cpp b/src/core/PhysicsSystem.cpp
+index 4f6e973..eabd337 100644
+--- a/src/core/PhysicsSystem.cpp
++++ b/src/core/PhysicsSystem.cpp
+@@ -1089,7 +1089,6 @@ void PhysicsSystem::Update(entt::registry& registry, float deltaTime,
+     for (auto entity : registry.view<HeightfieldColliderComponent>()) {
+         if (registry.any_of<BoxColliderComponent, CapsuleColliderComponent,
+                             SphereColliderComponent>(entity)) continue;
+-        if (inactive(entity)) continue;
+ 
+         auto* transform = registry.try_get<TransformComponent>(entity);
+         if (!transform) continue;

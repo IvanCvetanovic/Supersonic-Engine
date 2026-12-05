@@ -1,0 +1,3 @@
+52-52	KILLED	test_hierarchy (exit -6, again -6)	if (entity == entt::null || !registry.valid(entity)) return 0;
+56-56	KILLED	test_hierarchy (exit 1, again 1)	TransformSystem::OnParentDestroyed(registry, entity);
+57-57	KILLED	test_hierarchy (exit 1, again 1)	registry.destroy(entity);

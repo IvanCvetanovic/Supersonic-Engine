@@ -1,0 +1,13 @@
+diff --git a/src/core/ScriptEngine.cpp b/src/core/ScriptEngine.cpp
+index 9047fd2..fff2fc1 100644
+--- a/src/core/ScriptEngine.cpp
++++ b/src/core/ScriptEngine.cpp
+@@ -511,7 +511,7 @@ int scriptIsActive(void* opaque, SupersonicEntity entity) {
+     if (!registry) return 0;
+     const entt::entity handle = ScriptEngine::EntityOf(*registry, entity);
+     if (handle == entt::null) return 0;
+-    return Activation::IsActive(*registry, handle) ? 1 : 0;
++    return 1;
+ }
+ 
+ void scriptLoadScene(void* opaque, const char* scenePath) {

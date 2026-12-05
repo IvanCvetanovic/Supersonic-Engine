@@ -1,0 +1,14 @@
+diff --git a/src/core/SpriteAnimationSystem.cpp b/src/core/SpriteAnimationSystem.cpp
+index 570d14b..9ef87f9 100644
+--- a/src/core/SpriteAnimationSystem.cpp
++++ b/src/core/SpriteAnimationSystem.cpp
+@@ -163,8 +163,7 @@ void SpriteAnimationSystem::Update(entt::registry& registry, float fixedDelta) {
+ void SpriteAnimationSystem::Apply(entt::registry& registry) {
+     const bool anyInactive = Activation::Any(registry);
+     auto view = registry.view<SpriteAnimationComponent, MaterialComponent>();
+-    for (auto entity : view) {
+-        if (anyInactive && !Activation::IsActive(registry, entity)) continue;
++    for (auto entity : view) { (void)anyInactive;
+         const auto& sprite = view.get<SpriteAnimationComponent>(entity);
+         auto& material = view.get<MaterialComponent>(entity);
+ 

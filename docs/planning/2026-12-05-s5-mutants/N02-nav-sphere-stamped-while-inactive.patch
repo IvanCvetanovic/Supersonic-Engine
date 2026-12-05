@@ -1,0 +1,12 @@
+diff --git a/src/core/NavSystem.cpp b/src/core/NavSystem.cpp
+index ffa79b5..f6b03ae 100644
+--- a/src/core/NavSystem.cpp
++++ b/src/core/NavSystem.cpp
+@@ -130,7 +130,6 @@ uint32_t NavSystem::StampColliders(const entt::registry& registry, const NavBoun
+     for (auto [entity, world, sphere] :
+          registry.view<const WorldTransformComponent, const SphereColliderComponent>().each()) {
+         if (sphere.isTrigger) continue;
+-        if (anyInactive && !Activation::IsActive(registry, entity)) continue;
+ 
+         // A sphere stamped as the BOX AROUND IT, deliberately: the cells a
+         // sphere covers and the cells its bounding box covers differ only at

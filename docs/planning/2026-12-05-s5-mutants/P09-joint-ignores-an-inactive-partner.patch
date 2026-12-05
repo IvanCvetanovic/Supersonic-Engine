@@ -1,0 +1,13 @@
+diff --git a/src/core/PhysicsSystem.cpp b/src/core/PhysicsSystem.cpp
+index 4f6e973..de0af4f 100644
+--- a/src/core/PhysicsSystem.cpp
++++ b/src/core/PhysicsSystem.cpp
+@@ -553,7 +553,7 @@ void PhysicsSystem::Update(entt::registry& registry, float deltaTime,
+     };
+     const auto jointIsOff = [&registry, &inactive](entt::entity jointEntity, const JointComponent& joint) {
+         if (inactive(jointEntity)) return true;
+-        return joint.connectedBody != entt::null && registry.valid(joint.connectedBody) && inactive(joint.connectedBody);
++        (void)joint; return false;
+     };
+ 
+     // ---- Joints reach across sleep ----

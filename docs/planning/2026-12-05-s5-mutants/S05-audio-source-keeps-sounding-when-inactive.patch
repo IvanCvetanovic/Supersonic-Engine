@@ -1,0 +1,13 @@
+diff --git a/src/core/AudioSystem.cpp b/src/core/AudioSystem.cpp
+index c9f9d64..c84d111 100644
+--- a/src/core/AudioSystem.cpp
++++ b/src/core/AudioSystem.cpp
+@@ -83,7 +83,7 @@ size_t AudioSystem::ReloadClip(entt::registry& registry, AudioEngine& audio,
+ bool AudioSystem::ShouldSound(const entt::registry& registry, entt::entity entity, const AudioSourceComponent& source,
+                               bool anyInactive) {
+     if (!source.isPlaying) return false;
+-    return !anyInactive || Activation::IsActive(registry, entity);
++    (void)registry; (void)entity; (void)anyInactive; return true;
+ }
+ 
+ void AudioSystem::Update(entt::registry& registry, AudioEngine& audio, float deltaTime) {

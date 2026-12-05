@@ -1,0 +1,14 @@
+diff --git a/src/core/SpriteAnimationSystem.cpp b/src/core/SpriteAnimationSystem.cpp
+index 570d14b..dc79289 100644
+--- a/src/core/SpriteAnimationSystem.cpp
++++ b/src/core/SpriteAnimationSystem.cpp
+@@ -154,8 +154,7 @@ void SpriteAnimationSystem::Update(entt::registry& registry, float fixedDelta) {
+     // is not attached YET is still a clock, a sprite that has been switched off is not one. Its clock is hashed state
+     // and it stops, resuming where it was (core/Activation.hpp).
+     const bool anyInactive = Activation::Any(registry);
+-    for (auto entity : registry.view<SpriteAnimationComponent>()) {
+-        if (anyInactive && !Activation::IsActive(registry, entity)) continue;
++    for (auto entity : registry.view<SpriteAnimationComponent>()) { (void)anyInactive;
+         Advance(registry.get<SpriteAnimationComponent>(entity), fixedDelta);
+     }
+ }

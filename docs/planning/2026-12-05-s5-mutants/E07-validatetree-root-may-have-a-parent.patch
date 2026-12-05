@@ -1,0 +1,13 @@
+diff --git a/src/core/EntityListCodec.cpp b/src/core/EntityListCodec.cpp
+index 8a326c7..31fbfcd 100644
+--- a/src/core/EntityListCodec.cpp
++++ b/src/core/EntityListCodec.cpp
+@@ -120,7 +120,7 @@ bool ValidateTree(const Json::Array& array, std::string& error) {
+     // Every element is an object from here, so element i is entity i.
+     if (!Validate(array, error)) return false;
+ 
+-    if (array[0].Has("Parent")) {
++    if (false && array[0].Has("Parent")) {
+         error = "entity 0, the root, has a Parent: the root hangs from nothing inside the prefab";
+         return false;
+     }

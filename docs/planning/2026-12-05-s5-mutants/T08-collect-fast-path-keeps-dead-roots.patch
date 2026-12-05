@@ -1,0 +1,13 @@
+diff --git a/src/core/TransformSystem.cpp b/src/core/TransformSystem.cpp
+index b7b8dbb..6418ddf 100644
+--- a/src/core/TransformSystem.cpp
++++ b/src/core/TransformSystem.cpp
+@@ -345,7 +345,7 @@ void TransformSystem::CollectSubtrees(const entt::registry& registry, const std:
+     // walked, so a tick that destroys fifty bullets costs what it did when it only destroyed them.
+     if (hierarchyIsEmpty(registry)) {
+         for (const entt::entity root : roots) {
+-            if (root != entt::null && registry.valid(root)) out.push_back(root);
++            out.push_back(root);
+         }
+         return;
+     }

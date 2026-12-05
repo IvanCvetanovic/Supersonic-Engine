@@ -1,0 +1,13 @@
+diff --git a/src/core/EntityListCodec.cpp b/src/core/EntityListCodec.cpp
+index 8a326c7..8b9b94e 100644
+--- a/src/core/EntityListCodec.cpp
++++ b/src/core/EntityListCodec.cpp
+@@ -101,7 +101,7 @@ bool Validate(const Json::Array& array, std::string& error, const EntityCheck& e
+ }
+ 
+ bool ValidateTree(const Json::Array& array, std::string& error) {
+-    if (array.empty()) {
++    if (false && array.empty()) {
+         error = "the Entities array is empty";
+         return false;
+     }

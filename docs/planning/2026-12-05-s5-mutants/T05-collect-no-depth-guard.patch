@@ -1,0 +1,13 @@
+diff --git a/src/core/TransformSystem.cpp b/src/core/TransformSystem.cpp
+index b7b8dbb..8dab583 100644
+--- a/src/core/TransformSystem.cpp
++++ b/src/core/TransformSystem.cpp
+@@ -307,7 +307,7 @@ public:
+             const Frame frame = stack.back();
+             stack.pop_back();
+             out.push_back(frame.entity);
+-            if (frame.depth >= kMaxDepth) continue;
++            
+ 
+             const auto range = std::equal_range(
+                 m_pairs.begin(), m_pairs.end(), std::pair<entt::entity, entt::entity>{frame.entity, entt::null},

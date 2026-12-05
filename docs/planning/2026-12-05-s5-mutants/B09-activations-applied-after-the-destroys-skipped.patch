@@ -1,0 +1,13 @@
+diff --git a/src/core/ScriptEngine.cpp b/src/core/ScriptEngine.cpp
+index 9047fd2..1002bce 100644
+--- a/src/core/ScriptEngine.cpp
++++ b/src/core/ScriptEngine.cpp
+@@ -1378,7 +1378,7 @@ void ScriptEngine::ApplyPendingCommands(entt::registry& registry, size_t* outSpa
+         for (const PendingCommands::ActivationOp& op : work.activations) {
+             const entt::entity target = EntityIds::Find(registry, op.id);
+             if (target == entt::null || !registry.valid(target)) continue;
+-            Activation::SetActive(registry, target, op.active);
++            (void)target;
+         }
+     }
+ 

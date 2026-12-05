@@ -1,0 +1,13 @@
+diff --git a/src/core/EntityListCodec.cpp b/src/core/EntityListCodec.cpp
+index 8a326c7..52604d5 100644
+--- a/src/core/EntityListCodec.cpp
++++ b/src/core/EntityListCodec.cpp
+@@ -177,7 +177,7 @@ std::vector<entt::entity> ReadArray(entt::registry& registry, const Json::Array&
+             // cast to size_t used to give by being undefined behaviour.
+             const auto parentIndex = asIndex(node["Parent"].AsNumber(-1.0));
+             if (parentIndex < created.size() && created[parentIndex] != entity) {
+-                registry.emplace<HierarchyComponent>(entity, created[parentIndex]);
++                (void)parentIndex;
+             }
+         }
+ 

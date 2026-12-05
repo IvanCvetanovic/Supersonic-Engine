@@ -1,0 +1,13 @@
+diff --git a/src/core/PrefabSerializer.cpp b/src/core/PrefabSerializer.cpp
+index dbb103b..ea51564 100644
+--- a/src/core/PrefabSerializer.cpp
++++ b/src/core/PrefabSerializer.cpp
+@@ -191,7 +191,7 @@ entt::entity PrefabSerializer::InstantiatePrefab(entt::registry& registry, const
+         const std::vector<entt::entity> made = EntityListCodec::ReadArray(
+             registry, array, [&](entt::entity member, const Json::Value&) {
+                 if (index++ == 0 && reservedId != EntityIds::kNone &&
+-                    EntityIds::AssignExact(registry, member, reservedId)) {
++                    false) {
+                     return;
+                 }
+                 EntityIds::AssignIfInUse(registry, member);

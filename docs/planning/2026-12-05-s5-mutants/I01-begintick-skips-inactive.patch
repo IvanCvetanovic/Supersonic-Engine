@@ -1,0 +1,12 @@
+diff --git a/src/core/InterpolationSystem.cpp b/src/core/InterpolationSystem.cpp
+index 9d7f3bd..d63892c 100644
+--- a/src/core/InterpolationSystem.cpp
++++ b/src/core/InterpolationSystem.cpp
+@@ -80,6 +80,7 @@ void InterpolationSystem::BeginTick(entt::registry& registry) {
+     for (auto entity : registry.view<InterpolatedTransformComponent, TransformComponent>()) {
+         auto& interp = registry.get<InterpolatedTransformComponent>(entity);
+         auto& transform = registry.get<TransformComponent>(entity);
++        if (registry.all_of<InactiveComponent>(entity)) continue;
+ 
+         // Put the simulated value back over whatever the last frame drew, so
+         // this tick reads the world rather than the picture of it. Skipped on

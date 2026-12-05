@@ -1,0 +1,15 @@
+25-25	SURVIVED	test_scriptabi: only its wall-clock check failed	indexOf.reserve(ordered.size());
+76-76	KILLED	test_prefabtree (exit 1, again 1)	if (!node.IsObject()) continue;
+105-105	KILLED	test_prefabtree (exit 1, again 1)	error = "the Entities array is empty";
+109-110	KILLED	test_prefabtree (exit 1, again 1)	error = "the Entities array holds " + std::to_string(array.size()) + " entities, more than the " + std::to_string(kMaxTreeEntities) + " a prefab tree 
+115-115	KILLED	test_prefabtree (exit 1, again 1)	error = "element " + std::to_string(i) + " of the Entities array is not an object";
+124-124	KILLED	test_prefabtree (exit 1, again 1)	error = "entity 0, the root, has a Parent: the root hangs from nothing inside the prefab";
+135-135	SURVIVED		if (state[start] == 2) continue;
+137-137	SURVIVED		chain.clear();
+141-141	KILLED	test_prefabtree (exit 1, again 1)	error = "entity " + std::to_string(current) + " is in a Parent cycle that never reaches entity 0";
+145-146	KILLED	test_prefabtree (exit 1, again 1)	error = "entity " + std::to_string(current) + " has no Parent: a prefab tree has one root, entity 0";
+162-162	SURVIVED		created.reserve(array.size());
+164-164	KILLED	test_prefabtree (exit 1, again 1)	if (!node.IsObject()) continue;
+170-170	KILLED	test_prefabtree (exit -6, again -6)	if (!node.IsObject()) continue;
+220-220	SURVIVED		SUPERSONIC_LOG_WARN("EntityListCodec") << "Could not copy a subtree: " << error << std::endl;
+229-229	SURVIVED		if (copies.size() != source.size()) return copies;   // cannot happen: every element is an object

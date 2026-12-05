@@ -1,0 +1,5 @@
+281-281	SURVIVED		if (pool == nullptr) return;
+282-282	SURVIVED		m_pairs.reserve(pool->size());
+285-285	SURVIVED		if (parent == entt::null) continue;
+362-362	SURVIVED		if (roots.empty()) return destroyed;
+378-378	SURVIVED		if (root == entt::null || !registry.valid(root)) continue;

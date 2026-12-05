@@ -1,0 +1,13 @@
+diff --git a/src/core/TransformSystem.cpp b/src/core/TransformSystem.cpp
+index b7b8dbb..f85a241 100644
+--- a/src/core/TransformSystem.cpp
++++ b/src/core/TransformSystem.cpp
+@@ -316,7 +316,7 @@ public:
+             for (auto it = range.second; it != range.first;) {
+                 --it;
+                 const entt::entity child = it->second;
+-                if (!registry.valid(child) || !seen.insert(child).second) continue;
++                if (!registry.valid(child)) continue;
+                 stack.push_back({child, frame.depth + 1});
+             }
+         }

@@ -1,0 +1,13 @@
+diff --git a/src/core/StateHash.cpp b/src/core/StateHash.cpp
+index f54d91e..7b42f8a 100644
+--- a/src/core/StateHash.cpp
++++ b/src/core/StateHash.cpp
+@@ -394,7 +394,7 @@ uint64_t Compute(const entt::registry& registry) {
+         // existed, contributes what it always did and no pinned value moves until a game switches something off. What is
+         // hashed is the entity's OWN flag. "Inactive in the hierarchy" is a pure function of the flag and the parent links
+         // and is not state of its own (HierarchyComponent::parent is not hashed either, which is S6's and X2's to decide).
+-        if (anyInactive && registry.all_of<InactiveComponent>(entity)) {
++        if (anyInactive && false && registry.all_of<InactiveComponent>(entity)) {
+             hash = mix(hash, &kInactiveDomain, sizeof(kInactiveDomain));
+             const unsigned char off = 1u;
+             hash = mix(hash, &off, 1);

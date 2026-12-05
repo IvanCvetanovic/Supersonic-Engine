@@ -1,0 +1,14 @@
+diff --git a/src/core/AnimationSystem.cpp b/src/core/AnimationSystem.cpp
+index 46f9602..5a77179 100644
+--- a/src/core/AnimationSystem.cpp
++++ b/src/core/AnimationSystem.cpp
+@@ -385,8 +385,7 @@ void AnimationSystem::Advance(entt::registry& registry, const AnimationLibrary&
+     const bool anyInactive = Activation::Any(registry);
+ 
+     for (auto entity : registry.view<AnimatorComponent, SkinnedMeshComponent>()) {
+-        // A switched-off model's clock does not run: it resumes where it was.
+-        if (anyInactive && !Activation::IsActive(registry, entity)) continue;
++        (void)anyInactive; 
+         auto& animator = registry.get<AnimatorComponent>(entity);
+         const auto& skin = registry.get<SkinnedMeshComponent>(entity);
+ 

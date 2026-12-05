@@ -1,0 +1,13 @@
+diff --git a/src/core/ScriptEngine.cpp b/src/core/ScriptEngine.cpp
+index 9047fd2..045e7ad 100644
+--- a/src/core/ScriptEngine.cpp
++++ b/src/core/ScriptEngine.cpp
+@@ -476,7 +476,7 @@ SupersonicEntity scriptSpawnPrefabEx(void* opaque, const char* prefabPath, const
+     if (!registry || !prefabPath || !*prefabPath) return SUPERSONIC_ENTITY_NONE;
+ 
+     ScriptEngine::PendingCommands& queue = commandsFor(*registry);
+-    if (queue.spawns.size() >= kMaxSpawnsPerFrame) return SUPERSONIC_ENTITY_NONE;
++    
+ 
+     EntityIds::Attach(*registry);
+     const EntityIds::Id reserved = EntityIds::Reserve(*registry);

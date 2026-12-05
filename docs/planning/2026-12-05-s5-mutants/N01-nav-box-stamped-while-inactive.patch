@@ -1,0 +1,12 @@
+diff --git a/src/core/NavSystem.cpp b/src/core/NavSystem.cpp
+index ffa79b5..a91f77d 100644
+--- a/src/core/NavSystem.cpp
++++ b/src/core/NavSystem.cpp
+@@ -121,7 +121,6 @@ uint32_t NavSystem::StampColliders(const entt::registry& registry, const NavBoun
+     for (auto [entity, world, box] :
+          registry.view<const WorldTransformComponent, const BoxColliderComponent>().each()) {
+         if (box.isTrigger) continue;
+-        if (anyInactive && !Activation::IsActive(registry, entity)) continue;
+         glm::vec3 center, half;
+         WorldAabb(world.matrix, box.center, box.size * 0.5f, center, half);
+         stamp(center, half);

@@ -1,0 +1,13 @@
+diff --git a/src/core/PrefabSerializer.cpp b/src/core/PrefabSerializer.cpp
+index dbb103b..da6d00a 100644
+--- a/src/core/PrefabSerializer.cpp
++++ b/src/core/PrefabSerializer.cpp
+@@ -161,7 +161,7 @@ entt::entity PrefabSerializer::InstantiatePrefab(entt::registry& registry, const
+         // THE PREFAB READER'S OWN NEWEST: a tree prefab is version 3, a flat one 2. The scene and the material
+         // readers pass theirs and are not told that a prefab learnt something.
+         const int version = AssetVersion::Read(parsed);
+-        if (!AssetVersion::IsReadable(version, AssetVersion::kPrefabTree)) {
++        if (!AssetVersion::IsReadable(version, AssetVersion::kPrefab)) {
+             report(false, AssetVersion::TooNewMessage(filepath, version, AssetVersion::kPrefabTree));
+             return entt::null;
+         }

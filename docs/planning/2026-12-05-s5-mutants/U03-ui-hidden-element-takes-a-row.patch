@@ -1,0 +1,13 @@
+diff --git a/src/core/UISystem.cpp b/src/core/UISystem.cpp
+index df69203..0bced68 100644
+--- a/src/core/UISystem.cpp
++++ b/src/core/UISystem.cpp
+@@ -287,7 +287,7 @@ UICanvas::StackedLayout layoutStacksImpl(entt::registry& registry, const UIRect&
+         [&](entt::entity entity, int depth, glm::vec2& out) -> bool {
+         if (depth > 16) return false;
+         // A switched-off element takes no row: its siblings close up as if it were not there.
+-        if (stacked.Hidden(entity)) return false;
++        
+ 
+         if (const auto* text = registry.try_get<UITextComponent>(entity)) {
+             if (!text->visible) return false;

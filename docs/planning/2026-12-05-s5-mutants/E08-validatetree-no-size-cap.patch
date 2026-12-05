@@ -1,0 +1,13 @@
+diff --git a/src/core/EntityListCodec.cpp b/src/core/EntityListCodec.cpp
+index 8a326c7..c447dbb 100644
+--- a/src/core/EntityListCodec.cpp
++++ b/src/core/EntityListCodec.cpp
+@@ -105,7 +105,7 @@ bool ValidateTree(const Json::Array& array, std::string& error) {
+         error = "the Entities array is empty";
+         return false;
+     }
+-    if (array.size() > kMaxTreeEntities) {
++    if (false && array.size() > kMaxTreeEntities) {
+         error = "the Entities array holds " + std::to_string(array.size()) +
+                 " entities, more than the " + std::to_string(kMaxTreeEntities) + " a prefab tree may hold";
+         return false;

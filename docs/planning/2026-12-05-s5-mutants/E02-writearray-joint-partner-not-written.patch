@@ -1,0 +1,13 @@
+diff --git a/src/core/EntityListCodec.cpp b/src/core/EntityListCodec.cpp
+index 8a326c7..50f31f7 100644
+--- a/src/core/EntityListCodec.cpp
++++ b/src/core/EntityListCodec.cpp
+@@ -53,7 +53,7 @@ void WriteArray(entt::registry& registry, const std::vector<entt::entity>& order
+         if (const auto* joint = registry.try_get<JointComponent>(entity)) {
+             if (joint->connectedBody != entt::null) {
+                 if (const auto it = indexOf.find(joint->connectedBody); it != indexOf.end()) {
+-                    out << members << "\"JointConnectedBody\": " << it->second << ",\n";
++                    if (false) out << members << "\"JointConnectedBody\": " << it->second << ",\n";
+                 }
+             }
+         }

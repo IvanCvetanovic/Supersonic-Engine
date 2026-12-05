@@ -1,0 +1,13 @@
+diff --git a/src/core/ScriptEngine.cpp b/src/core/ScriptEngine.cpp
+index 9047fd2..282e5a4 100644
+--- a/src/core/ScriptEngine.cpp
++++ b/src/core/ScriptEngine.cpp
+@@ -497,7 +497,7 @@ SupersonicEntity scriptSpawnPrefabEx(void* opaque, const char* prefabPath, const
+ void scriptSetActive(void* opaque, SupersonicEntity entity, int active) {
+     auto* registry = static_cast<entt::registry*>(opaque);
+     if (!registry) return;
+-    const EntityIds::Id id = ScriptEngine::IdFromToken(*registry, entity);
++    const EntityIds::Id id = static_cast<EntityIds::Id>(entity & EntityIds::kMax);
+     if (id == EntityIds::kNone) return;
+     ScriptEngine::PendingCommands::ActivationOp op;
+     op.id = id;

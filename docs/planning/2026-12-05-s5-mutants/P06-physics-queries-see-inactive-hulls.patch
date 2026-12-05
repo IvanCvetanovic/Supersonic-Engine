@@ -1,0 +1,12 @@
+diff --git a/src/core/PhysicsSystem.cpp b/src/core/PhysicsSystem.cpp
+index 4f6e973..43b6311 100644
+--- a/src/core/PhysicsSystem.cpp
++++ b/src/core/PhysicsSystem.cpp
+@@ -2758,7 +2758,6 @@ void forEachShape(entt::registry& registry, Wanted&& wanted, Visit&& visit) {
+                             HeightfieldColliderComponent>(entity)) {
+             continue;
+         }
+-        if (inactive(entity)) continue;
+         const auto& authored = registry.get<ConvexHullColliderComponent>(entity);
+         // Only the bounds are copied out, so no pointer into the cache outlives
+         // this call and the step's Trim cannot leave one dangling.
