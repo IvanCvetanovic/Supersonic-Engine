@@ -59,18 +59,19 @@ void SimulationDriver::Simulate(const FrameInput& in) {
     // every collision in a project feel different.
     //
     // THE SOLVER'S RATE IS THE SCENE'S (PhysicsSettings::solver.stepHz, 60 unless a scene says otherwise, held to 15..480), applied HERE and so
-    // by every caller of the tick: the windowed app and the headless host. It is read once a frame beside the tick's length, from the registry's
-    // context (a world with none is the defaults), and shared out by SolverSettings::Substeps, which reads it sanitised and rounds: a rate that
-    // does not divide the tick is not honoured, 90 Hz under a 60 Hz tick is two steps and really 120 Hz, and one under the tick's own is the tick's.
+    // by every caller of the tick: the windowed app and the headless host. It is read from the registry's context (a world with none is the
+    // defaults) and shared out by SolverSettings::Substeps, which reads it sanitised and rounds: a rate that does not divide the tick is not
+    // honoured, 90 Hz under a 60 Hz tick is two steps and really 120 Hz, and one under the tick's own is the tick's.
+    //
+    // The LENGTH of the tick is read once a frame, here (the pacer is handed it and counts its ticks in it); the RATE is read every tick, below,
+    // right before the solver, because it is what a layer or a script may write from inside a tick (a game that assigns a whole fresh
+    // PhysicsSettings does), and a plan read once a frame would apply it at the next FRAME: tick k+1 would be stepped at the old rate when it
+    // fell in the same frame as k and at the new one when it opened the next, so the physics of a tick would depend on how many ticks the
+    // frame happened to hold, and a replay (which records ticks, not frames) at another cadence would diverge.
     auto& clock = m_p.registry.ctx().contains<SimulationClock>()
                       ? m_p.registry.ctx().get<SimulationClock>()
                       : m_p.registry.ctx().emplace<SimulationClock>();
     const float gameTick = clock.fixedDelta > 0.0f ? clock.fixedDelta : kDefaultGameTick;
-
-    const auto* physicsSettings = m_p.registry.ctx().find<PhysicsSettings>();
-    const SolverSettings::Substep solverPlan = (physicsSettings != nullptr ? physicsSettings->solver : SolverSettings{}).Substeps(gameTick);
-    const int physicsSubsteps = solverPlan.count;
-    const float physicsStep = solverPlan.step;
 
     // The frame's real time becomes ticks owed, through the dial: scaled, with a hit-stop taken out
     // of it, and nothing while paused (core/TickPacer.hpp). At its defaults that is `deltaTime`, to the
@@ -155,6 +156,13 @@ void SimulationDriver::Simulate(const FrameInput& in) {
         EventQueue::BeginTick(m_p.registry, tickPlan.held);
 
         if (tickPlan.runPhysics) {
+            // THIS TICK'S SOLVER PLAN, from the settings as the tick finds them (see the note above on why not once a frame). Inside the
+            // physics step's own block: a held tick runs no solver and needs none. The settings are looked up afresh every tick and no pointer
+            // to them is kept across one: a layer or a script may have assigned a whole new PhysicsSettings since the last.
+            const auto* physicsSettings = m_p.registry.ctx().find<PhysicsSettings>();
+            const SolverSettings::Substep solverPlan = (physicsSettings != nullptr ? physicsSettings->solver : SolverSettings{}).Substeps(gameTick);
+            const int physicsSubsteps = solverPlan.count;
+            const float physicsStep = solverPlan.step;
             for (int sub = 0; sub < physicsSubsteps; ++sub) {
                 SUPERSONIC_PROFILE(Physics);
                 PhysicsSystem::Update(m_p.registry, physicsStep, &m_stepContacts);

@@ -1588,7 +1588,11 @@ one. Two separate guards protect it, and both discard time on purpose:
 the nearest whole number, never fewer than one and never more than 1024, each of
 `tick / count` seconds (a tick that is not a length, NaN or zero, is the default tick,
 and a rate that is not a number is 60). It is computed in `SimulationDriver::Simulate`,
-once a frame beside the tick's length, so the windowed app and the headless host
+EVERY TICK, right before the solver (the tick's length is read once a frame, the rate
+is not: a rate that game code assigns from inside a tick applies from the next TICK,
+whatever number of ticks the frame holds; read once a frame it would have been the
+next frame's, and a replay, which records ticks and not frames, at another cadence
+would have diverged), so the windowed app and the headless host
 both apply it; a driver that calls `PhysicsSystem::Update` itself (a game's own test
 driver) chooses its own step and never sees it. **The count is rounded, so the rate
 asked for is not always the rate that runs**: 90 Hz under a 60 Hz tick is two steps of
@@ -3626,7 +3630,7 @@ with `input-latch` counted as its two statements, and the frame's five around th
 | `input-phase` | `RecordingSession::Step` | Writes this tick's input down, or feeds a recording back and compares its checkpoints. It returns false for a replay that has run out of ticks, and that is the tick's FIRST exit (`break`): after `contacts-clear`, `interp-begin` and `input-latch`, before `plan`, so an abandoned tick is never charged to the pacer. | `if (!m_p.recording.Step(m_p.registry, clock.tick)) break;` |
 | `plan` | `TickPacer::BeginTick` | The dial's tick begins: it marks the tick as running and returns what the tick runs (`TimeControl::TickPlan`: physics, sprites, contacts, scripts, `held`). The plan is the dial as the tick began, so a hold asked for during tick k takes effect on tick k+1. | `m_p.pacer.BeginTick();` |
 | `events-begin` | `EventQueue::BeginTick` | Moves the pending events to the list this tick's layers and scripts read, sorted by a total key, and makes `Emit` legal. After `input-phase` (the checkpoint must see what the last tick left pending); a held tick delivers nothing and keeps what is pending. | `EventQueue::BeginTick(m_p.registry, tickPlan.held);` |
-| `physics` | `PhysicsSystem::Update`, once per substep | The solver at `physicsStep` (the tick shared out at the scene's `solver.stepHz`, §7a: at the default 60 Hz a 20 Hz tick runs three 1/60 substeps and a 60 Hz tick runs one); every substep but the last appends its contacts to `m_contacts`. Not run when the plan holds the world, and the step's contact list is then cleared. | `PhysicsSystem::Update(m_p.registry, physicsStep, &m_stepContacts);` |
+| `physics` | `PhysicsSystem::Update`, once per substep | The solver at `physicsStep` (the tick shared out at the scene's `solver.stepHz`, §7a, READ HERE, every tick, right before the solver and not once a frame: at the default 60 Hz a 20 Hz tick runs three 1/60 substeps and a 60 Hz tick runs one); every substep but the last appends its contacts to `m_contacts`. Not run when the plan holds the world, and the step's contact list is then cleared. | `PhysicsSystem::Update(m_p.registry, physicsStep, &m_stepContacts);` |
 | `clock` | `SimulationClock` | `++clock.tick`, advanced once per tick and never from the frame delta, and a held tick is counted again as held (the world's own time does not advance for it). | `++clock.tick;` and `if (tickPlan.held) ++clock.heldTicks;` |
 | `sprites` | `SpriteAnimationSystem::Update` | Sprite flipbooks on the tick, before the layers, so a game that reads a sprite's frame in its own `FixedUpdate` reads this tick's. | `SpriteAnimationSystem::Update(m_p.registry, gameTick);` |
 | `layers` | `LayerStack::FixedUpdate` | A game's simulation, on the game's tick, after physics. They run under a hold too (they read the tracker through the registry). | `m_p.layers.FixedUpdate(m_p.registry, gameTick);` |

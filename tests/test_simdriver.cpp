@@ -6993,6 +6993,82 @@ void testTheScenesSolverRateSplitsTheTickInTheDriverAndInTheHeadlessHost() {
     CHECK_MSG(headless120.world != headless60.world, "and that is not the 60 Hz world (the scene's rate reached the host's physics step)");
 }
 
+// Game code assigning the solver's rate from inside a tick, as a layer's OnFixedUpdate does: the clock is already advanced when a layer runs, so
+// the tick it names is the one that has just been simulated.
+struct RateFromTick final : EngineLayer {
+    uint64_t at;
+    float hz;
+    RateFromTick(uint64_t tick, float rate) : at(tick), hz(rate) {}
+    const char* Name() const override { return "RateFromTick"; }
+    void OnFixedUpdate(entt::registry& registry, float) override {
+        const auto* clock = registry.ctx().find<SimulationClock>();
+        auto* settings = registry.ctx().find<PhysicsSettings>();
+        if (clock != nullptr && settings != nullptr && clock->tick == at) settings->solver.stepHz = hz;
+    }
+};
+
+void testASolverRateSetInsideATickAppliesFromTheNextTickWhateverTheFrameHolds() {
+    // S32 REVIEW. The solver's plan (how many steps a tick takes, and how long each is) is read from the settings in the registry's context
+    // EVERY TICK, right before the solver, and not once at the top of the frame. Read once a frame, a rate that game code assigned in tick k took
+    // effect at the next FRAME, so tick k+1 was stepped at the old rate when it fell in the same frame as k and at the new one when it opened the
+    // next: the physics of a tick was a function of how many ticks the frame happened to hold, which is the leak this repository treats as a
+    // bug (a replay records ticks and not frames, so a replay at another cadence would diverge). The same six ticks, grouped into frames of 1, 2
+    // and 3 (a frame runs five ticks at most, so six in one frame is not a grouping the pacer allows), must be one world, and it must be the world of a reference registry stepped by the solver alone: ticks up to the one that wrote
+    // the rate at 60 Hz (one step of 1/60) and the ticks after it at 120 Hz (two steps of 1/120). Two ticks (1 and 3) are written from, one
+    // at the end of a frame of two and one at its start.
+    const float sixtieth = 1.0f / 60.0f;
+    const auto bits = [](entt::registry& registry, entt::entity ball) {
+        const auto& transform = registry.get<TransformComponent>(ball);
+        const auto& body = registry.get<RigidBodyComponent>(ball);
+        return std::vector<uint32_t>{Trace::FloatBits(transform.position.x), Trace::FloatBits(transform.position.y), Trace::FloatBits(body.velocity.y)};
+    };
+    constexpr int kTicks = 6;
+    struct Result {
+        uint64_t ticks{0};
+        std::vector<uint32_t> world;
+    };
+    const auto run = [&](int ticksPerFrame, uint64_t writeAt) {
+        restInput();
+        Result result;
+        DriverWorld w;
+        const PassingWorld world = startPassingWorld(w, -3.0f, 3.0f);
+        w.registry.get<RigidBodyComponent>(world.ball).useGravity = true;
+        w.registry.ctx().insert_or_assign<PhysicsSettings>(PhysicsSettings{});
+        auto& clock = w.registry.ctx().contains<SimulationClock>() ? w.registry.ctx().get<SimulationClock>() : w.registry.ctx().emplace<SimulationClock>();
+        clock.fixedDelta = sixtieth;
+        w.layers.Push(std::make_unique<RateFromTick>(writeAt, 120.0f), w.registry);
+        legacy::FrameIn in;
+        in.deltaTime = sixtieth * static_cast<float>(ticksPerFrame);
+        for (int frame = 0; frame < kTicks / ticksPerFrame; ++frame) appFrame(w, in);
+        result.ticks = clockTick(w.registry);
+        result.world = bits(w.registry, world.ball);
+        restInput();
+        return result;
+    };
+    // Where six ticks put the ball when the rate is 60 Hz up to tick `writeAt` and 120 Hz after it (kTicks: 60 Hz throughout).
+    const auto reference = [&](uint64_t writeAt) {
+        entt::registry registry;
+        const PassingWorld world = buildPassingWorld(registry, -3.0f, 3.0f);
+        registry.get<RigidBodyComponent>(world.ball).useGravity = true;
+        for (uint64_t tick = 1; tick <= kTicks; ++tick) {
+            const int steps = tick <= writeAt ? 1 : 2;
+            for (int step = 0; step < steps; ++step) PhysicsSystem::Update(registry, sixtieth / static_cast<float>(steps));
+        }
+        return bits(registry, world.ball);
+    };
+    const std::vector<uint32_t> never = reference(kTicks);
+    for (const uint64_t writeAt : {uint64_t{1}, uint64_t{3}}) {
+        const std::vector<uint32_t> expected = reference(writeAt);
+        CHECK_MSG(expected != never, "(the premise) a rate written in tick " + std::to_string(writeAt) + " changes the world: two steps of 1/120 do not fall as one of 1/60 does");
+        for (const int ticksPerFrame : {1, 2, 3}) {
+            const Result result = run(ticksPerFrame, writeAt);
+            CHECK_MSG(result.ticks == kTicks, "(the premise) " + std::to_string(ticksPerFrame) + " tick(s) a frame is " + std::to_string(kTicks) + " ticks in all (" + std::to_string(result.ticks) + ")");
+            CHECK_MSG(result.world == expected, "a rate written in tick " + std::to_string(writeAt) + " applies from the next tick whether the frame holds " + std::to_string(ticksPerFrame) +
+                                                    " tick(s) or not: the world is the reference's, every bit");
+        }
+    }
+}
+
 } // namespace
 
 namespace {
@@ -7013,8 +7089,9 @@ namespace {
 // S32 raises the driver-only floor from 813 to 831 (the case of the scene's solver rate in the driver and in the headless host: 18 checks) and the source-text floor from 226 to 228 (the substep
 // statements are three `has` lines where they were two, and one check that the driver no longer divides by the constant), and the suite's own floor from 1774 to 1794: the count in a tree with no plugin
 // beside the binary (1808 where there is one).
+// The S32 review raises the driver-only floor from 831 to 845 (the case of a solver rate written from inside a tick: 14 checks) and the suite's own from 1794 to 1808 (1822 where there is a plugin).
 void testTheDriverOnlyCasesWereRun(int checks) {
-    constexpr int kDriverOnlyChecks = 831;
+    constexpr int kDriverOnlyChecks = 845;
     CHECK_MSG(checks >= kDriverOnlyChecks, "the driver-only cases made " + std::to_string(checks) + " checks (at least " + std::to_string(kDriverOnlyChecks) +
                                                " are expected: a case was dropped from the list, or lost checks)");
 }
@@ -7112,6 +7189,7 @@ static void runTests() {
     testTheAnimationAbiIsAbsentHeadless();
     testTheHullColliderLoadsTheSameHeadless();
     testTheScenesSolverRateSplitsTheTickInTheDriverAndInTheHeadlessHost();
+    testASolverRateSetInsideATickAppliesFromTheNextTickWhateverTheFrameHolds();
     testThePluginCasesRanWhereAPluginIsBesideTheTest();
     testTheDriverOnlyCasesWereRun(::test::g_checks - checksBeforeTheDriverOnlyCases);
     const int checksBeforeTheSourceTextCases = ::test::g_checks;
@@ -7128,4 +7206,4 @@ static void runTests() {
 
 // The floor is the harness's guard against a suite that quietly ran less. It was 40 while the suite was 163 checks, 650 of 685 after C3, 870 of 919 after the phases, 1310 of 1389 after RunFrame, 1330 of 1400 after the stage's mutants, 1370 of 1453 after C4's fix pass, and was 1440 of 1526 after C5 (the startup cases; the same number in every tree since the fix pass, where it was 1529 in a tree with no plugin beside the test binary), was 1660 of 1746 after C6 (the headless cases and the cases its statement sweep asked for; 1732 in a tree with no plugin beside the test binary, where the two plugin cases and the guard's expectation of them are the difference), and is 1774 after C6's fix pass: the count in a tree with NO plugin beside the binary (1788 where there is one), the number every tree makes at least, with the five cases of the pass (a throwing OnDetach, the hash before the detach, a disabled script, a step the parser would refuse, a latched quit) in it: the
 // worlds, the driver-only cases and the source-text cases each have a count of their own above, and this one catches the rest.
-TEST_MAIN("test_simdriver", 1794)
+TEST_MAIN("test_simdriver", 1808)
