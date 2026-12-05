@@ -5245,15 +5245,17 @@ static void testAJointedSleeperWakesWhenItsNeighbourMovesFasterThanTheSleepThres
 }
 
 // How far a box with no gravity and no velocity, overlapping what is under it by 0.1 m, is moved by ONE step, for a correction. With `ceiling` it is
-// wedged: a second plate overlaps it by 0.1 m from above as well.
-static float correctedBy(float correction, bool ceiling) {
+// wedged: a second plate overlaps it by 0.1 m from above as well. A pair is ordered by where each body begins along x: with `boxFirst` the box is wider than
+// the plates and so comes first in each pair (it is "body A" and the plate "body B"), and otherwise the plates are wide and the box is second.
+static float correctedBy(float correction, bool ceiling, bool boxFirst) {
     entt::registry registry;
     SolverSettings solver;
     solver.correction = correction;
     setSolver(registry, solver);
-    makeStaticBox(registry, glm::vec3(0.0f, -0.9f, 0.0f), glm::vec3(10.0f, 1.0f, 10.0f));   // its top is at -0.4
-    if (ceiling) makeStaticBox(registry, glm::vec3(0.0f, 0.9f, 0.0f), glm::vec3(10.0f, 1.0f, 10.0f));   // its underside is at +0.4
-    const auto box = makeBox(registry, glm::vec3(0.0f));
+    const glm::vec3 plate = boxFirst ? glm::vec3(1.0f, 1.0f, 1.0f) : glm::vec3(10.0f, 1.0f, 10.0f);
+    makeStaticBox(registry, glm::vec3(0.0f, -0.9f, 0.0f), plate);   // its top is at -0.4
+    if (ceiling) makeStaticBox(registry, glm::vec3(0.0f, 0.9f, 0.0f), plate);   // its underside is at +0.4
+    const auto box = makeBox(registry, glm::vec3(0.0f), 1.0f, boxFirst ? glm::vec3(3.0f, 1.0f, 1.0f) : glm::vec3(1.0f));
     auto& body = registry.get<RigidBodyComponent>(box);
     body.useGravity = false;
     body.allowSleep = false;
@@ -5264,25 +5266,28 @@ static float correctedBy(float correction, bool ceiling) {
 
 static void testCorrectionSetsHowMuchOfTheOverlapAStepRemoves() {
     // The position is pushed out by `correction` of what is beyond the slop: a box 0.1 m into its floor is 0.095 beyond, so it moves 0.095 at 1, 0.076 at
-    // the default 0.8, 0.038 at 0.4 and not at all at 0.
-    const float whole = correctedBy(1.0f, false);
-    const float normal = correctedBy(0.8f, false);
-    const float partial = correctedBy(0.4f, false);
-    const float none = correctedBy(0.0f, false);
-    std::printf("  a box 0.1 m into its floor moves %.5f (correction 1), %.5f (0.8), %.5f (0.4), %.5f (0) in one step\n", whole, normal, partial, none);
-    CHECK_MSG(test::nearly(whole, 0.095f, 0.002f), "a correction of 1 removes all that is beyond the slop: " + std::to_string(whole));
-    CHECK_MSG(test::nearly(normal, 0.076f, 0.002f) && correctedBy(0.8f, false) == normal, "the default 0.8 removes four fifths of it: " + std::to_string(normal));
-    CHECK_MSG(test::nearly(partial, 0.038f, 0.002f), "0.4 removes two fifths of it: " + std::to_string(partial));
-    CHECK_MSG(none == 0.0f, "and 0 removes none: " + std::to_string(none));
+    // the default 0.8, 0.038 at 0.4 and not at all at 0. Both ways round in the pair (see correctedBy): the two sides are two lines of the solver.
+    for (const bool boxFirst : {false, true}) {
+        const std::string which = boxFirst ? "box first: " : "box second: ";
+        const float whole = correctedBy(1.0f, false, boxFirst);
+        const float normal = correctedBy(0.8f, false, boxFirst);
+        const float partial = correctedBy(0.4f, false, boxFirst);
+        const float none = correctedBy(0.0f, false, boxFirst);
+        std::printf("  %sa box 0.1 m into its floor moves %.5f (correction 1), %.5f (0.8), %.5f (0.4), %.5f (0) in one step\n", which.c_str(), whole, normal, partial, none);
+        CHECK_MSG(test::nearly(whole, 0.095f, 0.002f), which + "a correction of 1 removes all that is beyond the slop: " + std::to_string(whole));
+        CHECK_MSG(test::nearly(normal, 0.076f, 0.002f) && correctedBy(0.8f, false, boxFirst) == normal, which + "the default 0.8 removes four fifths of it: " + std::to_string(normal));
+        CHECK_MSG(test::nearly(partial, 0.038f, 0.002f), which + "0.4 removes two fifths of it: " + std::to_string(partial));
+        CHECK_MSG(none == 0.0f, which + "and 0 removes none: " + std::to_string(none));
 
-    // WEDGED between two plates, the second pair is resolved from where the first left the box (the cached bounds are moved with it, or a body between
-    // two others is pushed twice as far as it should be): the second push is c * (0.1 + c * 0.095 - slop), and the net of the two is c squared
-    // times what is beyond the slop, whichever plate came first: 0.095 at 1, 0.0608 at 0.8, 0.0238 at 0.5. A correction that reaches the position but
-    // not the bounds (or the bounds but not the position) is a different number.
-    for (const auto& [correction, expected] : {std::pair{1.0f, 0.095f}, std::pair{0.8f, 0.0608f}, std::pair{0.5f, 0.02375f}}) {
-        const float net = std::fabs(correctedBy(correction, true));
-        CHECK_MSG(test::nearly(net, expected, 0.002f),
-                  "wedged, a correction of " + std::to_string(correction) + " moves the box " + std::to_string(net) + " m net, " + std::to_string(expected) + " expected");
+        // WEDGED between two plates, the second pair is resolved from where the first left the box (the cached bounds are moved with it, or a body between
+        // two others is pushed twice as far as it should be): the second push is c * (0.1 + c * 0.095 - slop), and the net of the two is c squared
+        // times what is beyond the slop, whichever plate came first: 0.095 at 1, 0.0608 at 0.8, 0.0238 at 0.5. A correction that reaches the position but
+        // not the bounds (or the bounds but not the position) is a different number.
+        for (const auto& [correction, expected] : {std::pair{1.0f, 0.095f}, std::pair{0.8f, 0.0608f}, std::pair{0.5f, 0.02375f}}) {
+            const float net = std::fabs(correctedBy(correction, true, boxFirst));
+            CHECK_MSG(test::nearly(net, expected, 0.002f),
+                      which + "wedged, a correction of " + std::to_string(correction) + " moves the box " + std::to_string(net) + " m net, " + std::to_string(expected) + " expected");
+        }
     }
 }
 
