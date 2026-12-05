@@ -315,6 +315,7 @@ set_tests_properties(
     test_gltf       # assets/models/monument.gltf
     test_blending   # assets/models/bender.gltf
     test_skeletal   # assets/models/bender.gltf
+    test_activation # assets/models/bender.gltf, the rig the switched-off model case drives
     test_audio      # the shipped ambient clip
     test_convexhull # assets/models/monument.gltf, for the hull cache
     test_physics    # assets/scenes/MainScene.scene, to prove it has a floor
