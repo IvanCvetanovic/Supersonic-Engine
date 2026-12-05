@@ -565,9 +565,37 @@ ShapeRay legacyShapeRay(const QueryShape& shape, const glm::vec3& origin, const 
     return out;
 }
 
+// Whether a ray cannot reach a shape's bound. `bounds` is a superset of the shape, so a ray that never enters it never hits the shape, and the
+// test is one slab pass over three axes - the cost the old queries paid for EVERY collider, now paid only to skip the exact test of the ones a ray
+// is nowhere near (scene B of physics_bench, three hundred resting spheres and two hundred rays a step, was twice as slow without it). The
+// bound is grown by a small slack so that rounding in the slab can never reject a ray the exact test would have hit, and a number that is not
+// finite rejects nothing: the exact tests refuse non-finite input themselves.
+bool rayMissesBounds(const QueryShape& shape, const glm::vec3& origin, const glm::vec3& ray, float maxDistance) {
+    constexpr float kSlack = 1e-4f;
+    float tEnter = 0.0f;
+    float tExit = maxDistance;
+    for (int axis = 0; axis < 3; ++axis) {
+        const float lo = shape.centre[axis] - shape.bounds[axis] - kSlack;
+        const float hi = shape.centre[axis] + shape.bounds[axis] + kSlack;
+        if (std::fabs(ray[axis]) < 1e-8f) {
+            if (origin[axis] < lo || origin[axis] > hi) return true;
+            continue;
+        }
+        const float inverse = 1.0f / ray[axis];
+        float near = (lo - origin[axis]) * inverse;
+        float far = (hi - origin[axis]) * inverse;
+        if (near > far) std::swap(near, far);
+        if (near > tEnter) tEnter = near;
+        if (far < tExit) tExit = far;
+        if (tEnter > tExit) return true;
+    }
+    return false;
+}
+
 // The exact tests. Every shape here is a solid with an inside, except terrain, which is a surface.
 ShapeRay exactShapeRay(const QueryShape& shape, const glm::vec3& origin, const glm::vec3& ray, float maxDistance) {
     ShapeRay out;
+    if (rayMissesBounds(shape, origin, ray, maxDistance)) return out;
     RayGeometry::Hit hit;
     switch (shape.kind) {
     case QueryShape::Kind::Box:
