@@ -1,4 +1,4 @@
-// Physics step timings on three synthetic scenes, with a bitwise checksum of the
+// Physics step timings on four synthetic scenes, with a bitwise checksum of the
 // result.
 //
 // The checksum is the point of the file as much as the timing: a speed-up is only
@@ -9,6 +9,12 @@
 //
 //     cmake -B build -DCMAKE_BUILD_TYPE=Release -DSUPERSONIC_BUILD_BENCHMARKS=ON
 //     cmake --build build --target physics_bench && ./build/tools/bench/physics_bench
+//
+// The fourth scene (triggers, S1) is the one number in this file that is MEANT to move: forty kinematic platforms, moved by code, cross forty static
+// trigger boxes over two hundred dynamic boxes, Update is given a contact list, and the line says how many trigger contacts that list held. Before S1's pair
+// rule a static trigger never reported a kinematic body (two immovable proxies are skipped by the broadphase), so the count was 0 and the timing was the
+// broadphase's alone; after it the count is the number of platform-steps spent inside a trigger and the timing is what the new pairs cost the narrowphase.
+// Its CHECKSUM must be identical before and after: the new pairs are trigger pairs, which leave the pair loop before anything is written.
 //
 // Release only: a Debug timing measures the checks, not the engine.
 #include "core/PhysicsSystem.hpp"
@@ -113,6 +119,45 @@ int main() {
         for (int i = 0; i < 60; ++i) box(r, glm::vec3((i % 10) * 3.0f + 0.4f, 0.5f + (i / 10) * 1.1f, 0.3f), 1.0f);
         const double ms = timeSteps(60, 600, [&] { PhysicsSystem::Update(r, dt); });
         std::printf("chains   %7.3f ms/step  checksum %016llx\n", ms, (unsigned long long)checksum(r));
+    }
+    // D: forty kinematic platforms, moved by code (position and velocity written before every step, as a game that owns a mover does), cross forty static
+    // trigger boxes, high above 200 dynamic boxes that fall onto the ground plane. Update is given a contact list, as the app gives one. The platform
+    // runs 6 m along x and back in 120 steps; its trigger is a 2 m box 3 m along that line, so it is inside it for part of every pass. Triggers are
+    // reported by contact: the last number is how many trigger contacts the list held over the timed steps (0 where a static trigger cannot report a
+    // kinematic body).
+    {
+        entt::registry r; groundPlane(r);
+        for (int i = 0; i < 10; ++i) for (int j = 0; j < 5; ++j) for (int k = 0; k < 4; ++k)
+            box(r, glm::vec3(i * 1.2f, 0.6f + k * 1.1f, j * 1.2f), 1.0f);
+        std::vector<entt::entity> platforms;
+        for (int i = 0; i < 40; ++i) {
+            const float z = 10.0f + (i % 8) * 3.0f, y = 8.0f + (i / 8) * 2.0f;
+            const auto trigger = box(r, glm::vec3(3.0f, y, z), 1.0f, glm::vec3(2.0f, 1.0f, 2.0f), false);
+            r.get<BoxColliderComponent>(trigger).isTrigger = true;
+            const auto platform = box(r, glm::vec3(0.0f, y, z), 1.0f, glm::vec3(1.5f, 0.4f, 1.5f));
+            r.get<RigidBodyComponent>(platform).isKinematic = true;
+            platforms.push_back(platform);
+        }
+        std::vector<PhysicsSystem::Contact> contacts;
+        size_t triggerContacts = 0;
+        int tick = 0;
+        const auto move = [&] {
+            const int phase = (tick + 3) % 120;
+            const bool forward = phase < 60;
+            const float along = (forward ? phase : 120 - phase) * 0.1f;
+            for (const auto platform : platforms) {
+                r.get<TransformComponent>(platform).position.x = along;
+                r.get<RigidBodyComponent>(platform).velocity = glm::vec3(forward ? 6.0f : -6.0f, 0.0f, 0.0f);
+            }
+            ++tick;
+        };
+        for (int i = 0; i < 60; ++i) { move(); PhysicsSystem::Update(r, dt, &contacts); }
+        const double ms = timeSteps(0, 600, [&] {
+            move();
+            PhysicsSystem::Update(r, dt, &contacts);
+            for (const auto& contact : contacts) triggerContacts += contact.isTrigger ? 1 : 0;
+        });
+        std::printf("triggers %7.3f ms/step  checksum %016llx  trigger contacts %zu\n", ms, (unsigned long long)checksum(r), triggerContacts);
     }
     return 0;
 }
