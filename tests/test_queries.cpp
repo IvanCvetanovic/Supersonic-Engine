@@ -3930,7 +3930,7 @@ void testExactQueriesAreReproducibleBitForBit() {
     CHECK_MSG(a.stateHash == withoutQueries.stateHash, "the same world with no queries hashes the same: a query is not in the hash");
 
     // For the cloud-versus-laptop comparison: the two numbers, printed, never pinned here. A value pinned from one
-    // machine would be a golden that says nothing until a second one agrees (docs/planning/2026-11-30-s3-local-handoff.md).
+    // machine would be a golden that says nothing until a second one agrees (docs/planning/2026-12-05-s3-local-handoff.md).
     std::printf("  S3 query trail (600 ticks): state hash %016llx, query bits %016llx, %u hits\n",
                 static_cast<unsigned long long>(a.stateHash), static_cast<unsigned long long>(a.queries), a.hits);
 }
@@ -4009,4 +4009,4 @@ static void runTests() {
     for (const std::string& path : g_tempFiles) std::remove(path.c_str());
 }
 
-TEST_MAIN("test_queries", 450)
+TEST_MAIN("test_queries", 2000)

@@ -141,29 +141,48 @@ int main() {
     {
         entt::registry r;
         const std::string prism = writePrism("supersonic_bench_prism.obj");
-        std::mt19937 rng(11); std::uniform_real_distribution<float> u(0.0f, 1.0f);
-        const auto pick = [&](float lo, float hi) { return lo + (hi - lo) * u(rng); };
+        // Scene D's own generator, and its draws taken IN ORDER. std::uniform_real_distribution is implementation-defined, and so is the order
+        // `glm::vec3(pick(), pick(), pick())` evaluates its arguments in (right to left on GCC, left to right on Clang), so a scene built from
+        // them is a different scene on another compiler or library and its checksum cannot be compared between a cloud and a laptop. (Scenes A
+        // to C are older and keep the generator their pinned checksums were made with: they are same-machine values.)
+        uint64_t lcg = 11ull * 6364136223846793005ull + 1442695040888963407ull;
+        const auto pick = [&](float lo, float hi) {
+            lcg = lcg * 6364136223846793005ull + 1442695040888963407ull;
+            const float unit = static_cast<float>(static_cast<uint32_t>(lcg >> 40)) / 16777216.0f;   // 24 bits: exact in a float, in [0, 1)
+            return lo + (hi - lo) * unit;
+        };
+        const auto pick3 = [&](float loX, float hiX, float loY, float hiY, float loZ, float hiZ) {
+            const float x = pick(loX, hiX);
+            const float y = pick(loY, hiY);
+            const float z = pick(loZ, hiZ);
+            return glm::vec3(x, y, z);
+        };
         for (int i = 0; i < 120; ++i) {
             const auto e = r.create();
             auto& t = r.emplace<TransformComponent>(e);
-            t.position = glm::vec3(pick(0.0f, 40.0f), pick(0.0f, 6.0f), pick(0.0f, 40.0f));
-            t.rotation = glm::vec3(pick(-3.1f, 3.1f), pick(-3.1f, 3.1f), pick(-3.1f, 3.1f));
+            t.position = pick3(0.0f, 40.0f, 0.0f, 6.0f, 0.0f, 40.0f);
+            t.rotation = pick3(-3.1f, 3.1f, -3.1f, 3.1f, -3.1f, 3.1f);
             switch (i % 3) {
-            case 0: t.scale = glm::vec3(pick(0.8f, 2.0f), pick(0.8f, 2.0f), pick(0.8f, 2.0f)); r.emplace<BoxColliderComponent>(e); break;
+            case 0: t.scale = pick3(0.8f, 2.0f, 0.8f, 2.0f, 0.8f, 2.0f); r.emplace<BoxColliderComponent>(e); break;
             case 1: { auto& c = r.emplace<CapsuleColliderComponent>(e); c.radius = pick(0.3f, 0.7f); c.height = pick(1.0f, 2.5f); break; }
             default: t.scale = glm::vec3(pick(0.8f, 1.6f)); r.emplace<ConvexHullColliderComponent>(e).sourcePath = prism; break;
             }
         }
         std::vector<glm::vec3> origins, targets;
         for (int i = 0; i < 200; ++i) {
-            origins.push_back(glm::vec3(pick(0.0f, 40.0f), 15.0f, pick(0.0f, 40.0f)));
-            targets.push_back(glm::vec3(pick(0.0f, 40.0f), pick(0.0f, 4.0f), pick(0.0f, 40.0f)));
+            const float fromX = pick(0.0f, 40.0f);
+            const float fromZ = pick(0.0f, 40.0f);
+            origins.push_back(glm::vec3(fromX, 15.0f, fromZ));
+            targets.push_back(pick3(0.0f, 40.0f, 0.0f, 4.0f, 0.0f, 40.0f));
         }
         std::vector<PhysicsShape> boxes, capsules;
         for (int i = 0; i < 50; ++i) {
-            const glm::vec3 centre(pick(0.0f, 40.0f), pick(0.0f, 5.0f), pick(0.0f, 40.0f));
-            boxes.push_back(PhysicsShape::MakeBox(centre, glm::mat3(1.0f), glm::vec3(pick(0.4f, 1.2f))));
-            capsules.push_back(PhysicsShape::MakeCapsule(centre, glm::mat3(1.0f), pick(0.3f, 0.6f), pick(1.0f, 2.5f)));
+            const glm::vec3 centre = pick3(0.0f, 40.0f, 0.0f, 5.0f, 0.0f, 40.0f);
+            const float half = pick(0.4f, 1.2f);
+            const float radius = pick(0.3f, 0.6f);
+            const float height = pick(1.0f, 2.5f);
+            boxes.push_back(PhysicsShape::MakeBox(centre, glm::mat3(1.0f), glm::vec3(half)));
+            capsules.push_back(PhysicsShape::MakeCapsule(centre, glm::mat3(1.0f), radius, height));
         }
         QueryFilter all; all.includeTriggers = true;
         size_t hits = 0;
