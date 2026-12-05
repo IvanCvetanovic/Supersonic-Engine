@@ -407,6 +407,94 @@ static void testSwitchingASubtreeOnForgetsTheDrawingHistoryOfEveryDescendant() {
     CHECK_MSG(!registry.get<InterpolatedCameraComponent>(child).captured, "and on a descendant's camera");
 }
 
+static void testASwitchOnThatSwitchesNothingOnLeavesTheDrawingHistoryAlone() {
+    // THE DETERMINISM HOLE the fix pass closed (review finding): SetActive(true) on an entity that was already on used to clear
+    // `captured` on its whole subtree anyway and report "nothing changed". Called from per-frame code, as a "make sure it is on" or
+    // a visibility pass would, between a drawn frame and the next tick, it made BeginTick stop restoring the simulated value, so the
+    // tick (and the state hash after it) read the DRAWN value, which depends on the frame's alpha. A call that changes nothing
+    // changes nothing, here as everywhere.
+    struct Outcome {
+        float xAtTickStart{0.0f};
+        bool capturedAfterTheCall{false};
+        uint64_t hash{0};
+    };
+    const auto run = [](bool redundantCall, bool onTheParent, float alpha) {
+        entt::registry registry;
+        const entt::entity parent = makeEntity(registry, "Parent", glm::vec3(0.0f));
+        const entt::entity entity = makeChild(registry, parent, "Mover", glm::vec3(0.0f));
+        registry.emplace<InterpolatedTransformComponent>(entity);
+        tickMoving(registry, entity, glm::vec3(0.0f));
+        tickMoving(registry, entity, glm::vec3(10.0f, 0.0f, 0.0f));
+
+        InterpolationSystem::Apply(registry, alpha);   // a frame is drawn part way between the last two ticks
+        if (redundantCall) {
+            CHECK_MSG(!Activation::SetActive(registry, onTheParent ? parent : entity, true), "it reports that nothing changed");
+        }
+        Outcome outcome;
+        outcome.capturedAfterTheCall = registry.get<InterpolatedTransformComponent>(entity).captured;
+        InterpolationSystem::BeginTick(registry);
+        outcome.xAtTickStart = registry.get<TransformComponent>(entity).position.x;
+        outcome.hash = StateHash::Compute(registry);
+        return outcome;
+    };
+
+    const Outcome control = run(false, false, 0.25f);
+    CHECK_MSG(control.capturedAfterTheCall && control.xAtTickStart == 10.0f, "the control: with no call the tick starts from the simulated place");
+    for (const bool onTheParent : {false, true}) {
+        for (const float alpha : {0.25f, 0.75f}) {
+            const Outcome outcome = run(true, onTheParent, alpha);
+            const std::string what = std::string(onTheParent ? "a redundant SetActive(true) on the parent, " : "a redundant SetActive(true) on the entity, ") +
+                                     "drawn at alpha " + std::to_string(alpha);
+            CHECK_MSG(outcome.capturedAfterTheCall, what + ": the drawing history is still there");
+            CHECK_MSG(outcome.xAtTickStart == 10.0f, what + ": the tick starts from the SIMULATED place, not the drawn one (" + std::to_string(outcome.xAtTickStart) + ")");
+            CHECK_MSG(outcome.hash == control.hash, what + ": and the state hash is the control's, whatever the frame timing");
+        }
+    }
+}
+
+static void testASwitchOnForgetsTheDrawingHistoryOfOnlyWhatItSwitchesOn() {
+    // A subtree switched on as one: what comes ON forgets that it was drawn, what stays OFF (it carries the tag itself, or hangs
+    // from something that still does) keeps its history, because it is not being placed yet and the tick that follows must still
+    // put its simulated value back.
+    entt::registry registry;
+    const entt::entity root = makeEntity(registry, "Root");
+    const entt::entity onChild = makeChild(registry, root, "OnChild");
+    const entt::entity offChild = makeChild(registry, root, "OffChild");
+    const entt::entity underOff = makeChild(registry, offChild, "UnderOff");
+    for (const entt::entity member : {onChild, offChild, underOff}) registry.emplace<InterpolatedTransformComponent>(member);
+    tickResting(registry);
+    tickResting(registry);
+    const auto captured = [&](entt::entity member) { return registry.get<InterpolatedTransformComponent>(member).captured; };
+    CHECK(captured(onChild) && captured(offChild) && captured(underOff));
+
+    Activation::SetActive(registry, offChild, false);
+    Activation::SetActive(registry, root, false);
+    CHECK(captured(onChild) && captured(offChild) && captured(underOff));
+
+    CHECK(Activation::SetActive(registry, root, true));
+    CHECK_MSG(!captured(onChild), "a child with no flag of its own comes on with the root, so it forgets");
+    CHECK_MSG(captured(offChild), "a child that carries the tag itself stays off, so it keeps its history");
+    CHECK_MSG(captured(underOff), "and so does what hangs from it");
+    CHECK_MSG(!Activation::IsActive(registry, underOff), "(the control: they are still switched off)");
+
+    CHECK(Activation::SetActive(registry, offChild, true));
+    CHECK_MSG(!captured(offChild) && !captured(underOff), "when the child is switched on, it and what hangs from it forget");
+
+    // The entity's own flag goes while an ancestor's stays: it is not switched on, so it forgets nothing until the ancestor goes.
+    entt::registry nested;
+    const entt::entity grand = makeEntity(nested, "Grand");
+    const entt::entity held = makeChild(nested, grand, "Held");
+    nested.emplace<InterpolatedTransformComponent>(held);
+    tickResting(nested);
+    tickResting(nested);
+    Activation::SetActive(nested, held, false);
+    Activation::SetActive(nested, grand, false);
+    CHECK(Activation::SetActive(nested, held, true));
+    CHECK_MSG(nested.get<InterpolatedTransformComponent>(held).captured, "its own flag gone, the ancestor's still on: still off, so it keeps its history");
+    CHECK(Activation::SetActive(nested, grand, true));
+    CHECK_MSG(!nested.get<InterpolatedTransformComponent>(held).captured, "and the ancestor coming on makes it forget");
+}
+
 // --- physics: inactive is absent ---------------------------------------------------------------------------------------
 //
 // The strongest statement that can be made about "inactive means absent" for the solver: two worlds, one with an extra
@@ -1183,6 +1271,8 @@ static void runTests() {
     testMoveInsideATickWhileInactiveSurvivesReactivation();
     testMoveOutsideATickThenActivateInOneStepSnaps();
     testSwitchingASubtreeOnForgetsTheDrawingHistoryOfEveryDescendant();
+    testASwitchOnThatSwitchesNothingOnLeavesTheDrawingHistoryAlone();
+    testASwitchOnForgetsTheDrawingHistoryOfOnlyWhatItSwitchesOn();
     testInactiveBodyIsAbsentToThePhysicsStep();
     testInactiveHullsAndTerrainAreAbsentToTheSolverAndTheQueries();
     testDeactivatingABodyInsideATriggerEndsItsContact();

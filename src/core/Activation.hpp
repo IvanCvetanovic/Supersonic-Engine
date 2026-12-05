@@ -67,23 +67,33 @@ bool IsActiveSelf(const entt::registry& registry, entt::entity entity);
 bool IsActive(const entt::registry& registry, entt::entity entity);
 
 // Switches the entity (and with it everything under it) on or off. Returns whether the entity's OWN
-// flag changed. Safe to call twice in a row with the same value: the tag is only emplaced when
-// it is absent (EnTT asserts on a second emplace).
+// flag changed. Safe to call twice in a row with the same value, and a call that changes nothing changes
+// NOTHING: the tag is only emplaced when it is absent (EnTT asserts on a second emplace), and a switch-on
+// of an entity that was already on touches no interpolation state either (below).
 //
-// SetActive(true) also forgets that the entity and its descendants were ever drawn: it clears
-// InterpolatedTransformComponent::captured and InterpolatedCameraComponent::captured, so an entity
-// moved just before it was switched on does not slide in from where it was last drawn - the next
-// tick takes the transform as it is and snaps both ends of the interpolation to it (the first-tick
-// rule of InterpolationSystem::EndTick). SetActive(false) touches no interpolation state.
+// SetActive(true) on an entity that WAS off also forgets that what comes on with it was ever drawn: it
+// clears InterpolatedTransformComponent::captured and InterpolatedCameraComponent::captured on the entity
+// and the descendants that are active once its flag is gone, so an entity moved just before it was
+// switched on does not slide in from where it was last drawn - the next tick takes the transform as it is
+// and snaps both ends of the interpolation to it (the first-tick rule of InterpolationSystem::EndTick).
+// A member that stays off (it carries the tag itself, or hangs from an ancestor that does) keeps its
+// history until it is switched on in its turn. SetActive(false) touches no interpolation state.
+//
+// THAT IS WHY THE CLEARING IS TIED TO A SWITCH-ON AND NOT TO THE CALL. Per-frame code that called
+// SetActive(true) to "make sure" an entity was on, between a drawn frame and the next tick, would
+// otherwise stop BeginTick restoring the simulated value, and the tick and the state hash after it would
+// read the DRAWN one, which depends on the frame's alpha: the frame-rate dependence the rule below exists
+// to prevent. A caller that wants a forced snap of an entity that is already on writes the transform
+// INSIDE a tick, which is simulation state, or switches it off and on.
 //
 // THE POOLING RECIPE, which follows from that and from a rule that already held for an active
 // entity: a write to an interpolated entity's TransformComponent OUTSIDE a tick is draw-only and is
 // put back by the next tick (InterpolationSystem::BeginTick), a write INSIDE a tick is simulation
 // state. To place a pooled entity from per-frame code, write the transform and then call
-// SetActive(true) in the same step; to place it from a script, SetPosition and then setActive, which
-// the queue applies in that order. InterpolationSystem keeps running for an inactive entity so that
-// TransformComponent at a checkpoint is the SIMULATED value whatever frame timing produced the last
-// Apply, however the entity came to be inactive.
+// SetActive(true) in the same step, while it is off; to place it from a script, SetPosition and then
+// setActive, which the queue applies in that order. InterpolationSystem keeps running for an inactive
+// entity so that TransformComponent at a checkpoint is the SIMULATED value whatever frame timing
+// produced the last Apply, however the entity came to be inactive.
 bool SetActive(entt::registry& registry, entt::entity entity, bool active);
 
 } // namespace Activation

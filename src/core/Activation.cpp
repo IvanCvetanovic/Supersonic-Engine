@@ -46,28 +46,49 @@ bool IsActive(const entt::registry& registry, entt::entity entity) {
     return true;
 }
 
+namespace {
+
+// What switching a subtree ON does to interpolation: whatever came on forgets that it was ever drawn, so the next tick takes its
+// transform as it stands and snaps both ends of the interpolation to it. Called after the root's own flag is gone, and only then.
+void forgetDrawingHistory(entt::registry& registry, entt::entity root) {
+    // Nothing interpolated anywhere (both live games interpolate nothing): there is no history to forget, and the walk of the
+    // hierarchy below is not paid for.
+    const entt::registry& view = registry;
+    const auto* transforms = view.storage<InterpolatedTransformComponent>();
+    const auto* cameras = view.storage<InterpolatedCameraComponent>();
+    if ((transforms == nullptr || transforms->empty()) && (cameras == nullptr || cameras->empty())) return;
+
+    // The root and everything under it. The collector's fast path (an empty hierarchy pool) makes this a one-element walk.
+    std::vector<entt::entity> subtree;
+    TransformSystem::CollectSubtree(registry, root, subtree);
+    for (const entt::entity member : subtree) {
+        // Only what is ON now. The root's flag was the one that went, so every member was inactive a moment ago and the ones that
+        // are active after it are exactly the ones this call switched on: a member with a flag of its own, or under an ancestor that
+        // still has one, stays off, keeps its history, and forgets it when it is switched on in its turn.
+        if (!IsActive(registry, member)) continue;
+        if (auto* interp = registry.try_get<InterpolatedTransformComponent>(member)) interp->captured = false;
+        if (auto* interp = registry.try_get<InterpolatedCameraComponent>(member)) interp->captured = false;
+    }
+}
+
+} // namespace
+
 bool SetActive(entt::registry& registry, entt::entity entity, bool active) {
     if (entity == entt::null || !registry.valid(entity)) return false;
 
-    bool changed = false;
-    if (active) {
-        // remove<> on an absent component is a no-op in EnTT, but the count is what says whether it was.
-        changed = registry.remove<InactiveComponent>(entity) != 0;
-
-        // The entity and everything under it: a subtree is switched on as one. The collector's fast
-        // path (an empty hierarchy pool) makes this a one-element walk for a game with no hierarchy.
-        std::vector<entt::entity> subtree;
-        TransformSystem::CollectSubtree(registry, entity, subtree);
-        for (const entt::entity member : subtree) {
-            if (auto* interp = registry.try_get<InterpolatedTransformComponent>(member)) interp->captured = false;
-            if (auto* interp = registry.try_get<InterpolatedCameraComponent>(member)) interp->captured = false;
-        }
-    } else if (!registry.all_of<InactiveComponent>(entity)) {
+    if (!active) {
         // Guarded: EnTT asserts when a component is emplaced on an entity that already has it.
+        if (registry.all_of<InactiveComponent>(entity)) return false;
         registry.emplace<InactiveComponent>(entity);
-        changed = true;
+        return true;
     }
-    return changed;
+
+    // remove<> on an absent component is a no-op in EnTT, but the count is what says whether it was one. A call that switches
+    // nothing on changes NOTHING, interpolation state included: per-frame code that calls it to "make sure" an entity is on
+    // would otherwise make the next tick read the drawn, frame-rate-dependent value (see the header).
+    if (registry.remove<InactiveComponent>(entity) == 0) return false;
+    forgetDrawingHistory(registry, entity);
+    return true;
 }
 
 } // namespace Supersonic::Activation
