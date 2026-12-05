@@ -286,8 +286,10 @@ UICanvas::StackedLayout layoutStacksImpl(entt::registry& registry, const UIRect&
     std::function<bool(entt::entity, int, glm::vec2&)> measure =
         [&](entt::entity entity, int depth, glm::vec2& out) -> bool {
         if (depth > 16) return false;
-        // A switched-off element takes no row: its siblings close up as if it were not there.
-        if (stacked.Hidden(entity)) return false;
+        // A switched-off element takes no row: its siblings close up as if it were not there. Only when something IS switched off:
+        // the hidden set also holds everything under a hidden stack, and a scene that switches nothing off lays out exactly the
+        // entries it did before the flag existed (a stack under a panel under a hidden stack is a root, and its children are placed).
+        if (anyInactive && stacked.Hidden(entity)) return false;
 
         if (const auto* text = registry.try_get<UITextComponent>(entity)) {
             if (!text->visible) return false;
@@ -443,8 +445,8 @@ UICanvas::StackedLayout layoutStacksImpl(entt::registry& registry, const UIRect&
     // here so the guard is not mistaken for something the tests are watching.
     for (auto [stackEntity, stack] : stacks.each()) {
         if (!stack.visible) continue;
-        // A stack that is switched off, or hangs under something that is, is not laid out.
-        if (stacked.Hidden(stackEntity)) continue;
+        // A stack that is switched off, or hangs under something that is, is not laid out (see `measure`: only when something is).
+        if (anyInactive && stacked.Hidden(stackEntity)) continue;
 
         const auto* hierarchy = registry.try_get<HierarchyComponent>(stackEntity);
         if (hierarchy != nullptr && hierarchy->parent != entt::null &&
