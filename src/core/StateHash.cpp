@@ -1,3 +1,4 @@
+#include "core/Activation.hpp"
 #include "core/StateHash.hpp"
 #include "core/Components.hpp"
 #include "core/EntityIds.hpp"
@@ -78,6 +79,7 @@ uint64_t seedFor(const entt::registry& registry, entt::entity entity) {
 constexpr uint64_t kGroupsDomain = 0x47524f555053ull;
 constexpr uint64_t kEventsDomain = 0x4556454e5453ull;
 constexpr uint64_t kWorldHoldDomain = 0x484f4c44574c44ull;   // "HOLDWLD"
+constexpr uint64_t kInactiveDomain = 0x494e414354495645ull;   // "INACTIVE"
 constexpr uint64_t kRandomDomain = 0x52414e444f4dull;         // "RANDOM"
 
 // The entity's group names folded as the names SORTED AND UNIQUE, whatever order the component holds
@@ -233,6 +235,10 @@ uint64_t Compute(const entt::registry& registry) {
     // An entity EXISTING is state, which is the other half: spawning one that
     // carries nothing yet must move the number, or a replay diverging by one
     // spawn goes unreported until the spawned thing is given a position.
+    // Read ONCE for the whole walk, so a world that switches nothing off pays one branch here and not a lookup per
+    // entity (core/Activation.hpp).
+    const bool anyInactive = Activation::Any(registry);
+
     for (auto entity : registry.view<entt::entity>()) {
         // Seeded with the entity, so a value found on a different entity is a
         // different state - two crates swapping positions is not the same
@@ -379,6 +385,19 @@ uint64_t Compute(const entt::registry& registry) {
         // divergence; a game that renames at run time and looks up by name registers a contributor.
         if (const auto* groups = registry.try_get<const GroupsComponent>(entity)) {
             hash = mixGroups(hash, *groups);
+        }
+
+        // WHETHER THE ENTITY IS SWITCHED OFF (InactiveComponent), after every other term of its own, by the rule at the top
+        // of the header: a script or a layer writes the flag on a tick and the next tick reads it, so a run that switched an
+        // entity off and a run that did not have not agreed. Folded ONLY when the tag is there - the pattern of the physics
+        // switches below - so an entity that is switched on, which is every entity of every recording made before the flag
+        // existed, contributes what it always did and no pinned value moves until a game switches something off. What is
+        // hashed is the entity's OWN flag. "Inactive in the hierarchy" is a pure function of the flag and the parent links
+        // and is not state of its own (HierarchyComponent::parent is not hashed either, which is S6's and X2's to decide).
+        if (anyInactive && registry.all_of<InactiveComponent>(entity)) {
+            hash = mix(hash, &kInactiveDomain, sizeof(kInactiveDomain));
+            const unsigned char off = 1u;
+            hash = mix(hash, &off, 1);
         }
 
         // Addition, so the order entities are visited in cannot change the

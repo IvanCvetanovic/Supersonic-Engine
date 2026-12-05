@@ -125,6 +125,15 @@ struct HierarchyComponent {
     entt::entity parent{entt::null};
 };
 
+// "This entity is switched off, and so is everything under it" (core/Activation.hpp). An empty tag, authored:
+// it is written to a scene, a prefab and an undo snapshot as `"Active": false` and only when present, and it
+// is folded into the state hash only when present, so every scene, replay and hash from before it existed is
+// what it was. An entity is ACTIVE IN THE HIERARCHY when neither it nor any ancestor carries it; every system
+// that simulates or draws entities treats an inactive one as absent. Switch it with Activation::SetActive
+// and ask with Activation::IsActive, not by reading the tag: the tag is the entity's own flag, and the
+// answer a system needs is about its parents too.
+struct InactiveComponent {};
+
 // Cached world matrix, recomputed each frame by TransformSystem. Rendering,
 // picking and the gizmo all read this rather than composing the local transform
 // themselves, which is what makes parenting work everywhere at once.

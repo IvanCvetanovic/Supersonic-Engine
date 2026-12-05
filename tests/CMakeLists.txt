@@ -140,6 +140,9 @@ add_engine_test(test_hierarchy)
 # (collect, destroy in a state-derived order, decompose), tree prefabs with their per-kind version, the world placement of
 # a parented root, and what the editor's duplicate copies. Writes small prefab files into the working directory.
 add_engine_test(test_prefabtree)
+# Switching an entity or a subtree off (card S5): the flag and its inheritance, its persistence (scene, snapshot, prefab, hash) and
+# the interpolation rule that makes pooling safe.
+add_engine_test(test_activation)
 add_engine_test(test_gltf)
 add_engine_test(test_blending)
 add_engine_test(test_skeletal)
