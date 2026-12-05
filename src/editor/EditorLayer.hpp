@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstddef>
 #include <memory>
 #include <string>
 
@@ -187,7 +188,9 @@ private:
 
     // F frames the selection; Ctrl+D copies it beside itself.
     void focusSelected(entt::registry& registry, entt::entity selected);
-    entt::entity duplicateEntity(entt::registry& registry, entt::entity source);
+    // Copies the entity and everything under it (EntityListCodec::CloneSubtree) and returns the copy of the root, or entt::null.
+    // `outCount` receives how many entities were copied.
+    entt::entity duplicateEntity(entt::registry& registry, entt::entity source, std::size_t* outCount = nullptr);
 
     // What Play started from, so Stop puts the editor back on that file even
     // when a tick switched scenes in between: the registry Stop restores is

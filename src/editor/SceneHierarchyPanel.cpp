@@ -1,4 +1,5 @@
 #include "editor/SceneHierarchyPanel.hpp"
+#include "core/Activation.hpp"
 #include "core/EntityIds.hpp"
 
 #include <cfloat>
@@ -47,6 +48,19 @@ void SceneHierarchyPanel::BuildIndex(
     }
 }
 
+std::size_t SceneHierarchyPanel::DeleteEntity(entt::registry& registry, entt::entity entity, bool keepChildren) {
+    if (entity == entt::null || !registry.valid(entity)) return 0;
+    if (keepChildren) {
+        // Children are promoted to the root first so they never point at a released handle, which entity recycling would
+        // turn into a wrong parent later, and each keeps its world placement (what Delete always did).
+        TransformSystem::OnParentDestroyed(registry, entity);
+        registry.destroy(entity);
+        return 1;
+    }
+    // The subtree: children first, the root last, each entity once, in an order that is a function of the registry.
+    return TransformSystem::DestroySubtree(registry, entity);
+}
+
 void SceneHierarchyPanel::OnImGuiRender() {
     ImGui::Begin("Scene Hierarchy");
 
@@ -67,6 +81,7 @@ void SceneHierarchyPanel::OnImGuiRender() {
         // roots, and which entities each parent owns. The walk below then looks
         // its children up instead of searching the whole pool for them.
         BuildIndex(*m_registry, m_children, m_roots);
+        m_anyInactive = Activation::Any(*m_registry);
 
         if (m_filter.IsActive()) {
             drawSearchResults();
@@ -110,16 +125,15 @@ void SceneHierarchyPanel::OnImGuiRender() {
         }
 
         if (m_pendingDelete != entt::null && m_registry->valid(m_pendingDelete)) {
-            // Children are promoted to the root first so they never point at a
-            // released handle, which entity recycling would turn into a wrong
-            // parent later.
-            TransformSystem::OnParentDestroyed(*m_registry, m_pendingDelete);
-            if (m_selectedEntity == m_pendingDelete) {
+            // The whole subtree by default (card S5; Unity and Godot do), the entity alone with its children promoted for
+            // "Delete (keep children)". The selection goes when what it names is gone, whichever the entity it was.
+            m_deletedCount = DeleteEntity(*m_registry, m_pendingDelete, m_pendingDeleteKeepChildren);
+            if (m_selectedEntity != entt::null && !m_registry->valid(m_selectedEntity)) {
                 m_selectedEntity = entt::null;
             }
-            m_registry->destroy(m_pendingDelete);
         }
         m_pendingDelete = entt::null;
+        m_pendingDeleteKeepChildren = false;
     }
 
     ImGui::End();
@@ -186,9 +200,14 @@ bool SceneHierarchyPanel::drawEntityNode(entt::entity entity) {
     // with a shape at the head of each line.
     const char* icon = iconForEntity(*m_registry, entity);
 
+    // An entity that is switched off, or hangs under one that is, is dimmed (core/Activation.hpp): the row is still there to be
+    // selected and switched back on, it is only not in the world.
+    const bool dimmed = m_anyInactive && !Activation::IsActive(*m_registry, entity);
+    if (dimmed) ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
     const bool opened = ImGui::TreeNodeEx(
         reinterpret_cast<void*>(static_cast<uintptr_t>(static_cast<uint32_t>(entity))),
         flags, "%s  %s", icon, name);
+    if (dimmed) ImGui::PopStyleColor();
 
     if (ImGui::IsItemClicked() && !ImGui::IsItemToggledOpen()) {
         m_selectedEntity = entity;
@@ -211,8 +230,16 @@ bool SceneHierarchyPanel::drawEntityNode(entt::entity entity) {
 
     bool deleted = false;
     if (ImGui::BeginPopupContextItem()) {
+        // Delete takes the entity and everything under it; the second item keeps the children, promoted to roots where they
+        // stood. Only offered when there is something to keep.
         if (ImGui::MenuItem("Delete Entity")) {
             m_pendingDelete = entity;
+            m_pendingDeleteKeepChildren = false;
+            deleted = true;
+        }
+        if (children != nullptr && ImGui::MenuItem("Delete (keep children)")) {
+            m_pendingDelete = entity;
+            m_pendingDeleteKeepChildren = true;
             deleted = true;
         }
         if (ImGui::MenuItem("Save as Prefab")) {
@@ -288,9 +315,19 @@ void SceneHierarchyPanel::drawSearchResults() {
         ImGui::PushID(static_cast<int>(entt::to_integral(entity)));
         char row[320];
         std::snprintf(row, sizeof(row), "%s  %s", iconForEntity(registry, entity), name);
+        const bool dimmed = m_anyInactive && !Activation::IsActive(registry, entity);
+        if (dimmed) ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
         if (ImGui::Selectable(row, m_selectedEntity == entity)) m_selectedEntity = entity;
+        if (dimmed) ImGui::PopStyleColor();
         if (ImGui::BeginPopupContextItem()) {
-            if (ImGui::MenuItem("Delete Entity")) m_pendingDelete = entity;
+            if (ImGui::MenuItem("Delete Entity")) {
+                m_pendingDelete = entity;
+                m_pendingDeleteKeepChildren = false;
+            }
+            if (m_children.count(entity) != 0 && ImGui::MenuItem("Delete (keep children)")) {
+                m_pendingDelete = entity;
+                m_pendingDeleteKeepChildren = true;
+            }
             if (ImGui::MenuItem("Save as Prefab")) m_pendingPrefabSave = entity;
             ImGui::EndPopup();
         }

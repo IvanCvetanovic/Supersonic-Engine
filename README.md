@@ -105,8 +105,8 @@ code quietly contradicts.
 | | |
 |---|---|
 | **Dockable layout** | ImGui docking with saved layout presets |
-| **Hierarchy** | Full transform parenting via drag-and-drop, with cached world matrices; a search box that finds an entity by name in a scene of hundreds; `Delete` deletes the selection and `Ctrl+D` duplicates it, every component included, beside the original |
-| **Inspector** | Every component editable, with a dynamic *Add Component* menu and *Remove Component* on each header's context menu |
+| **Hierarchy** | Full transform parenting via drag-and-drop, with cached world matrices; a search box that finds an entity by name in a scene of hundreds; `Delete` deletes the selection AND everything under it (the row's menu also has *Delete (keep children)*, which promotes them to roots where they stood), and `Ctrl+D` duplicates the selection and its whole subtree, every component included, beside the original (a joint hung from a body outside the subtree stays hung from it; one hung from a body inside is hung from the copy). A row dims when its entity is switched off, or sits under one that is; *Save as Prefab* writes the subtree as a tree prefab (a root that hangs from a parent is saved where it stands), and placing it again selects the new root |
+| **Inspector** | Every component editable, with a dynamic *Add Component* menu and *Remove Component* on each header's context menu, and an *Active* checkbox beside the name: unticked, the entity and everything under it are out of the world (no collider, script, drawing or sound) without being deleted |
 | **Gizmos** | ImGuizmo translate / rotate / scale, `W` `E` `R` |
 | **Selection** | Viewport raycast picking against real mesh bounds, not an assumed unit cube |
 | **Play / Pause / Stop / Step** | Snapshots the scene on Play and restores it on Stop, so a scene can be authored, tried, and got back. Save, Reload and New wait for Stop, so the simulation cannot be written over the authored file - and Stop puts the editor back on the file Play started from, whatever a script loaded in between |

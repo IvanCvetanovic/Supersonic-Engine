@@ -1,4 +1,5 @@
 #include "editor/InspectorPanel.hpp"
+#include "core/Activation.hpp"
 #include "core/PhysicsSettings.hpp"
 #include "core/RenderSettings.hpp"
 #include <string>
@@ -413,6 +414,20 @@ void InspectorPanel::drawComponents(entt::registry& registry, entt::entity entit
         ImGui::TextDisabled("ENTITY TAG");
         if (ImGui::InputText("##Tag", buffer, sizeof(buffer))) {
             tag.tag = std::string(buffer);
+        }
+    }
+
+    // Active (core/Activation.hpp): the entity's own flag, and with it everything under it. An unticked box takes the entity out
+    // of the world - no collider, no script, no drawing, no sound - without deleting it; the note says so when it is a PARENT's
+    // flag that does it. SetActive, not the tag directly: switching on forgets that the subtree was ever drawn.
+    {
+        bool active = Activation::IsActiveSelf(registry, entity);
+        if (ImGui::Checkbox("Active", &active)) {
+            Activation::SetActive(registry, entity, active);
+        }
+        if (active && !Activation::IsActive(registry, entity)) {
+            ImGui::SameLine();
+            ImGui::TextDisabled("(off: a parent is switched off)");
         }
     }
 
