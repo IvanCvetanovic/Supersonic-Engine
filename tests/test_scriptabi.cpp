@@ -1791,6 +1791,31 @@ static void testSetActiveIsAppliedAtTheFrameBoundary() {
     forgetProbes();
 }
 
+static void testSetActiveWithATokenOfAnotherSceneNamesNothing() {
+    // A token is an id AND the scene's generation. Two registries that loaded the same numbered scene a different number of times
+    // hold entities with the same ids and tokens that differ: a token of the one used on the other must not reach its entity.
+    const std::string text = numberedScene();
+    entt::registry a;
+    entt::registry b;
+    CHECK_MSG(SceneSerializer::DeserializeFromString(a, text).ok, "A loads");
+    for (int i = 0; i < 3; ++i) CHECK_MSG(SceneSerializer::DeserializeFromString(b, text).ok, "B loads");
+    const entt::entity inA = EntityIds::Find(a, 1);
+    const entt::entity inB = EntityIds::Find(b, 1);
+    CHECK_MSG(inA != entt::null && inB != entt::null, "the entity with id 1 is in both");
+    if (inA == entt::null || inB == entt::null) return;
+    const SupersonicEntity tokenA = ScriptEngine::TokenOf(a, inA);
+    const SupersonicEntity tokenB = ScriptEngine::TokenOf(b, inB);
+    CHECK_MSG(tokenA != tokenB && (tokenA & EntityIds::kMax) == (tokenB & EntityIds::kMax), "the premise: the same id under another generation");
+
+    const ScriptEngine::Blocks blocksA = ScriptEngine::MakeBlocks(a);
+    blocksA.world.setActive(blocksA.world.opaque, tokenB, 0);
+    ScriptEngine::ApplyPendingCommands(a);
+    CHECK_MSG(Activation::IsActive(a, inA), "another scene's token switched nothing off");
+    blocksA.world.setActive(blocksA.world.opaque, tokenA, 0);
+    ScriptEngine::ApplyPendingCommands(a);
+    CHECK_MSG(!Activation::IsActive(a, inA), "its own token does (the control)");
+}
+
 static void testSpawnPrefabExReturnsTheTokenTheRootWillHave() {
     registerProbes();
     registerActivationProbes();
@@ -2089,6 +2114,7 @@ static void runTests() {
     testAPerEntityDrawIsKeyedByTheEntitysIdentityAndNotByTheTokenOrTheHandle();
     testScriptSpawnAndDestroyThroughTheAbiAsItIsBeforeSubtrees();
     testSetActiveIsAppliedAtTheFrameBoundary();
+    testSetActiveWithATokenOfAnotherSceneNamesNothing();
     testSpawnPrefabExReturnsTheTokenTheRootWillHave();
     testDestroyEntityRemovesTheWholeSubtree();
     testDestroyOrderGivesTheSameEntityIndicesInTwoRuns();

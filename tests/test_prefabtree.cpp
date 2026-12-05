@@ -221,6 +221,25 @@ static void testPrefabTreeKeepsParentLinksInsideEachInstance() {
     PrefabSerializer::ClearCache();
 }
 
+static void testATreeRootWithNoTagOrTransformGetsTheDefaultsAFlatPrefabGets() {
+    // The flat path gives an entity that names neither a "Prefab Entity" tag and a place two metres up, so it can be found and
+    // placed; the tree path does the same for its root (entity 0), and for nothing else.
+    TempFile file("test_prefabtree_defaults.prefab");
+    writeFile(file.path, "{ \"Version\": 3, \"Entities\": [ {}, {\"Parent\": 0, \"Tag\": \"Kid\"} ] }");
+    entt::registry registry;
+    std::vector<entt::entity> made;
+    const entt::entity root = PrefabSerializer::InstantiatePrefab(registry, file.path, nullptr, EntityIds::kNone, &made);
+    CHECK_MSG(root != entt::null && made.size() == 2, "the file loads");
+    if (root == entt::null || made.size() != 2) return;
+    const auto* tag = registry.try_get<TagComponent>(root);
+    CHECK_MSG(tag != nullptr && tag->tag == "Prefab Entity", "a root that names no Tag is called \"Prefab Entity\"");
+    const auto* transform = registry.try_get<TransformComponent>(root);
+    CHECK_MSG(transform != nullptr && transform->position == glm::vec3(0.0f, 2.0f, 0.0f), "and stands two metres up");
+    const auto* kid = registry.try_get<TagComponent>(made[1]);
+    CHECK_MSG(kid != nullptr && kid->tag == "Kid", "a child keeps the Tag it names");
+    CHECK_MSG(registry.try_get<TransformComponent>(made[1]) == nullptr, "and a child that names no Transform is not given one");
+}
+
 static void testPrefabTreeRemapsJointConnectedBody() {
     TempFile file("test_prefabtree_joint.prefab");
     entt::registry source;
@@ -581,6 +600,15 @@ static void testCollectSubtreesWithNoHierarchyWalksNothing() {
     TransformSystem::CollectSubtrees(registry, bullets, out);
     CHECK_MSG(out == bullets, "with nothing parented the answer is the roots, in order");
 
+    // A root that is gone, or null, is not a subtree: the fast path says so too, and keeps the rest in their order.
+    const entt::entity gone = makeEntity(registry, "Gone", glm::vec3(0.0f));
+    registry.destroy(gone);
+    const std::vector<entt::entity> withDead = {bullets[0], gone, entt::null, bullets[1]};
+    out.clear();
+    TransformSystem::CollectSubtrees(registry, withDead, out);
+    CHECK_MSG(out.size() == 2 && out[0] == bullets[0] && out[1] == bullets[1],
+              "a destroyed or null root is dropped from the answer even when nothing is parented");
+
     CHECK_EQ(TransformSystem::DestroySubtrees(registry, bullets), size_t{50});
     CHECK_EQ(liveEntities(registry), size_t{0});
     // And again: every root is already gone, and that is not an error.
@@ -757,6 +785,7 @@ static void testValidateRefusesWhatTheSceneLoaderRefused() {
 static void runTests() {
     testPrefabWithoutDescendantsKeepsTheFlatLayout();
     testPrefabTreeKeepsParentLinksInsideEachInstance();
+    testATreeRootWithNoTagOrTransformGetsTheDefaultsAFlatPrefabGets();
     testPrefabTreeRemapsJointConnectedBody();
     testSavingAParentedEntityAsPrefabWritesWorldPlacement();
     testMalformedPrefabTreesAreRefusedBeforeAnythingIsCreated();

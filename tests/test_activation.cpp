@@ -728,6 +728,21 @@ static void testGatherPalettesSkipsInactiveSkins() {
     }
 }
 
+static void testASkinSwitchedOffAfterBeingServedLosesItsPalette() {
+    // The base a skin was given is read by the draw: a skin that was served and is then switched off must read -1 again, or the
+    // draw would skin it from a palette another model now holds.
+    entt::registry registry;
+    const entt::entity entity = registry.create();
+    registry.emplace<SkinnedMeshComponent>(entity).jointMatrices.assign(4, glm::mat4(1.0f));
+    std::vector<glm::mat4> palette;
+    CHECK_EQ(AnimationSystem::GatherPalettes(registry, palette, 8), uint32_t{4});
+    CHECK_MSG(registry.get<SkinnedMeshComponent>(entity).paletteBase == 0, "served while it is in the world");
+    Activation::SetActive(registry, entity, false);
+    palette.clear();
+    CHECK_EQ(AnimationSystem::GatherPalettes(registry, palette, 8), uint32_t{0});
+    CHECK_MSG(registry.get<SkinnedMeshComponent>(entity).paletteBase == -1, "and unserved the moment it is switched off");
+}
+
 // --- the one camera, the ambient light, the listener ----------------------------------------------------------------------
 
 static void testInactiveCameraLightAndListenerAreIgnored() {
@@ -881,6 +896,26 @@ static void testNavigationStopsBeingBlockedByAnInactiveCollider() {
     NavGrid again;
     again.Resize(10, 10);
     CHECK_MSG(NavSystem::StampColliders(registry, bounds, again) > 0, "switched back on, it blocks them again");
+}
+
+static void testNavigationStopsBeingBlockedByAnInactiveSphere() {
+    // The sphere has a loop of its own beside the box's.
+    entt::registry registry;
+    const entt::entity marker = makeEntity(registry, "Marker", glm::vec3(5.0f, 0.0f, 5.0f));
+    registry.emplace<SphereColliderComponent>(marker).radius = 1.5f;
+    TransformSystem::UpdateWorldTransforms(registry);
+
+    NavBounds bounds;
+    bounds.cellSize = 1.0f;
+    NavGrid blocked;
+    blocked.Resize(10, 10);
+    CHECK_MSG(NavSystem::StampColliders(registry, bounds, blocked) > 0, "a sphere blocks cells while it is in the world");
+
+    Activation::SetActive(registry, marker, false);
+    NavGrid freed;
+    freed.Resize(10, 10);
+    CHECK_EQ(NavSystem::StampColliders(registry, bounds, freed), 0u);
+    CHECK_MSG(!freed.Blocked(5, 5), "and the cell under it is open");
 }
 
 // --- audio: the one system that REACTS ----------------------------------------------------------------------------------
@@ -1054,9 +1089,11 @@ static void runTests() {
     testDeactivatingABodyInsideATriggerEndsItsContact();
     testGatherUvTransformsSkipsHiddenAndInactiveRenderables();
     testGatherPalettesSkipsInactiveSkins();
+    testASkinSwitchedOffAfterBeingServedLosesItsPalette();
     testInactiveCameraLightAndListenerAreIgnored();
     testScriptsSpriteAnimationParticlesAndLightsSkipInactive();
     testNavigationStopsBeingBlockedByAnInactiveCollider();
+    testNavigationStopsBeingBlockedByAnInactiveSphere();
     testAnInactiveEntitysAudioSourceShouldNotSound();
     testAnAudioSourceOnAnInactiveEntityFallsSilent();
     testInactiveUiSubtreeIsNeitherDrawnNorClicked();
