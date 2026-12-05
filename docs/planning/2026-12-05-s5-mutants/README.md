@@ -191,9 +191,9 @@ registry nobody had put in use, no registry behind the pointer, ids that have ru
 
 # The review fix pass (5 December 2026)
 
-Four independent reviewers read the card and reported 18 findings; the fix pass (commits `f114bb7` to `9e180db` of the first version of its history, the record in
+Four independent reviewers read the card and reported 16 findings (13 distinct: one was found three times and one twice); the fix pass (the commits whose subjects begin "S5 fix pass"; the record is
 the card's "As built (running)") changed the code of `Activation::SetActive`, the subtree collector, `CloneSubtree`, `SavePrefab`, `InstantiatePrefab`, the UI layout's two gated
-tests and the headless host's script check, and added cases and a picture gate. Everything here was made against the tip of the code at `9e180db` in a scratch worktree
+tests and the headless host's script check, and added cases and a picture gate. Everything here was made against the code as the pass left it (the tree of the commit "a case for the early-out of Activation's history walk") in a scratch worktree
 (`/tmp/w1-mut-s5fix`, removed); `mutants_fixpass.py` is the specification, `mutate.py` the runner as before, and the patches and `results.tsv` of this pass are in
 [fixpass/](fixpass/). Replay one the way the first section says (`git apply fixpass/FA01-....patch`), with `tools/verify-activation.sh --exe build/SupersonicEngine` for the FR patches.
 
