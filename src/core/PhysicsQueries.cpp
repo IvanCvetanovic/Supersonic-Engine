@@ -680,6 +680,9 @@ struct Probe {
     glm::vec3 boundsMax{0.0f};
 };
 
+// The smallest half extent a box probe has: see makeProbe.
+constexpr float kMinProbeHalfExtent = 1e-4f;
+
 // False for a shape nobody can ask about: a non-finite number, a radius that is not positive, an extent below zero.
 bool makeProbe(const PhysicsShape& shape, Probe& out) {
     if (!finite(shape.centre) || !finite(shape.orientation)) return false;
@@ -716,7 +719,10 @@ bool makeProbe(const PhysicsShape& shape, Probe& out) {
     case PhysicsShape::Kind::Box: {
         if (!finite(shape.halfExtent)) return false;
         if (shape.halfExtent.x < 0.0f || shape.halfExtent.y < 0.0f || shape.halfExtent.z < 0.0f) return false;
-        out.halfExtent = shape.halfExtent;
+        // At least a tenth of a millimetre on every axis: CollisionHull::MakeInstance cannot place a box whose basis determinant is under
+        // 1e-12 (a plate, or a speck under 5e-5 on every axis), so such a probe found every collider but a hull. Grown the same for every
+        // kind of collider, so that a probe finds what it finds whatever it is asked of.
+        out.halfExtent = glm::max(shape.halfExtent, glm::vec3(kMinProbeHalfExtent));
         glm::vec3 reach(0.0f);
         for (int axis = 0; axis < 3; ++axis) reach += glm::abs(out.axes[axis]) * out.halfExtent[axis];
         out.boundsMin = out.centre - reach;
@@ -838,12 +844,26 @@ bool overlapAgainstPlaced(const QueryShape& target, const Probe& probe, PhysicsS
                 if (!probeBox.hull) continue;
                 // From the hull (a) toward the probe (b): the probe leaves along it.
                 manifold = CollisionHull::CollideHullHull(placed, probeBox, 0.0f, false);
+                // The SAT says they overlap and the clipper found no points: it happens for faces that are exactly parallel (an axis-aligned
+                // probe against a prism: 2833 of the 93312 colliding pairs of a grid of boxes against a triangular prism), and then it is the
+                // clip of the OTHER face against this one that has them. The solver drops such a pair for the tick; a probe that is
+                // asked "do these touch" is not allowed to. If neither order has points the overlap stands, with nothing to say about how
+                // deep (depth 0, the way out the SAT found).
+                if (manifold.colliding && !manifold.speculative && manifold.pointCount == 0) {
+                    CollisionSAT::Manifold swapped = CollisionHull::CollideHullHull(probeBox, placed, 0.0f, false);
+                    if (swapped.colliding && !swapped.speculative && swapped.pointCount > 0) {
+                        // From the probe (a) toward the hull (b): the probe leaves the other way.
+                        swapped.normal = -swapped.normal;
+                        manifold = swapped;
+                    }
+                }
             } else {
                 // From the hull toward the capsule: the probe leaves along it.
                 manifold = CollisionHull::CollideCapsuleHull(probe.endA, probe.endB, probe.radius, placed, 0.0f);
             }
-            if (!manifold.colliding || manifold.pointCount == 0 || manifold.speculative) continue;
-            const float depth = depthOf(manifold);
+            // (A capsule against a hull still needs its point: that narrowphase has never answered colliding without one.)
+            if (!manifold.colliding || manifold.speculative || (manifold.pointCount == 0 && !probeIsBox)) continue;
+            const float depth = manifold.pointCount == 0 ? 0.0f : depthOf(manifold);
             if (!found || depth > deepest) {
                 found = true;
                 deepest = depth;

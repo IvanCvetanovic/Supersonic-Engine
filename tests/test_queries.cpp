@@ -2095,18 +2095,6 @@ void testForMoverOfNothingIsTheDefaultFilter() {
 // What three reviewers found in the first version of this card, each held where it was fixed. A case here that was
 // written before its fix says in its comment what the unfixed code answered.
 
-// A box probe with no thickness cannot be placed as a hull, so against a hull it overlaps nothing (and does not reach into a hull that is not there).
-void testAFlatBoxProbeAgainstAHullFindsNothing() {
-    const std::string triangle = writePrism("triangle", kTriangle, 2.0f);
-    entt::registry registry;
-    makeHull(registry, triangle, glm::vec3(0.0f));
-    std::vector<entt::entity> found;
-    PhysicsSystem::OverlapShape(registry, PhysicsShape::MakeBox(glm::vec3(0.5f, 0.0f, 0.0f), glm::mat3(1.0f), glm::vec3(0.0f, 1.0f, 1.0f)), found, QueryFilter{});
-    CHECK(found.empty());
-    PhysicsSystem::OverlapShape(registry, PhysicsShape::MakeBox(glm::vec3(0.5f, 0.0f, 0.0f), glm::mat3(1.0f), glm::vec3(0.2f, 1.0f, 1.0f)), found, QueryFilter{});
-    CHECK_EQ(found.size(), size_t{1});
-}
-
 // A unit direction from three draws taken in order.
 glm::vec3 unitDirection(Lcg& rng) {
     for (;;) {
@@ -2317,6 +2305,38 @@ void testARayFromAFarStillFindsARoundShapeItClearlyHitsAndPutsTheHitWhereItIs() 
     if (pillMissed != 0) std::printf("  %d of %d capsule rays missed\n", pillMissed, pillTried);
 }
 
+// A box probe with no thickness, or less than a ten-thousandth of a unit of it, found a box and a capsule and a sphere and never a hull:
+// CollisionHull::MakeInstance refuses a basis whose determinant is under 1e-12, so the probe could not be placed as a hull and the hull
+// branch skipped it. (This case used to say a flat probe finds nothing against a hull, which pinned the hole and not the rule.) A box probe's
+// half extents are now held to at least 1e-4 on every axis, for every kind of collider alike.
+void testAFlatOrTinyBoxProbeFindsAHullAsItFindsABox() {
+    const std::string triangle = writePrism("triangle", kTriangle, 2.0f);
+    entt::registry registry;
+    const entt::entity hull = makeHull(registry, triangle, glm::vec3(0.0f));
+    const entt::entity box = makeBox(registry, glm::vec3(10.0f, 0.0f, 0.0f), glm::vec3(2.0f));
+
+    const auto count = [&](const glm::vec3& centre, const glm::vec3& half, entt::entity wanted) {
+        std::vector<entt::entity> found;
+        PhysicsSystem::OverlapShape(registry, PhysicsShape::MakeBox(centre, glm::mat3(1.0f), half), found, QueryFilter{});
+        return contains(found, wanted) ? 1 : 0;
+    };
+    // The triangle's far corner is (1, 1): inside it, at (0.5, 0, 0), a plate and a speck.
+    CHECK_EQ(count(glm::vec3(0.5f, 0.0f, 0.0f), glm::vec3(0.0f, 1.0f, 1.0f), hull), 1);
+    CHECK_EQ(count(glm::vec3(0.5f, 0.0f, 0.0f), glm::vec3(0.2f, 1.0f, 1.0f), hull), 1);
+    CHECK_EQ(count(glm::vec3(0.5f, 0.0f, 0.0f), glm::vec3(1.0e-6f), hull), 1);
+    CHECK_EQ(count(glm::vec3(0.5f, 0.0f, 0.0f), glm::vec3(5.0e-5f), hull), 1);
+    CHECK_EQ(count(glm::vec3(0.5f, 0.0f, 0.0f), glm::vec3(0.0f), hull), 1);
+    // The same probes find the box collider, which never had the hole.
+    CHECK_EQ(count(glm::vec3(10.0f, 0.0f, 0.0f), glm::vec3(0.0f, 1.0f, 1.0f), box), 1);
+    CHECK_EQ(count(glm::vec3(10.0f, 0.0f, 0.0f), glm::vec3(1.0e-6f), box), 1);
+    // And a plate that is nowhere near either finds nothing: the floor grows a probe by a tenth of a millimetre, not by a unit.
+    CHECK_EQ(count(glm::vec3(0.5f, 5.0f, 0.0f), glm::vec3(0.0f, 0.0f, 1.0f), hull), 0);
+    CHECK_EQ(count(glm::vec3(5.0f, 0.0f, 0.0f), glm::vec3(0.0f, 1.0f, 1.0f), hull), 0);
+    // A negative extent is still no probe.
+    CHECK_EQ(count(glm::vec3(0.5f, 0.0f, 0.0f), glm::vec3(-0.1f, 1.0f, 1.0f), hull), 0);
+    CHECK_EQ(count(glm::vec3(10.0f, 0.0f, 0.0f), glm::vec3(1.0f, -1.0e-9f, 1.0f), box), 0);
+}
+
 // A box collider with a negative size, and a sphere or a capsule with a negative radius, are empty to a ray and to a point and to a small
 // probe, and a big enough probe used to find them anyway: the narrowphase adds the radii and the extents, so a negative one was the same
 // as a small positive one that happened to be nearby. One rule: a collider that is not a solid is not there, for every query.
@@ -2370,6 +2390,59 @@ void testAPointInTheFarEndOfAVeryShortCapsuleIsInIt() {
     found.clear();
     PhysicsSystem::OverlapPoint(registry, glm::vec3(0.0f, 0.0031f, 0.0f), found, QueryFilter{});
     CHECK_MSG(found.empty(), "past the cap is out");
+}
+
+// Axis-aligned faces: a box probe against a prism hull whose faces are parallel to it, which the SAT reports as colliding and the clipper
+// then finds no points for (CollideHullHull returns colliding with pointCount 0 when the reference face's clip leaves nothing). The
+// probe was dropped as no overlap: 2833 of the 93312 axis-aligned pairs a grid of boxes made with a triangular prism. The pair asked the
+// other way round finds its points.
+void testAnAxisAlignedBoxProbeAgainstAPrismIsNotDroppedForWantOfContactPoints() {
+    const std::string triangle = writePrism("triangle", kTriangle, 2.0f);
+    entt::registry registry;
+    const entt::entity hull = makeHull(registry, triangle, glm::vec3(0.0f));
+    int overlapping = 0;
+    int found = 0;
+    int dropped = 0;
+    // The box probe spans [cx-hx, cx+hx] x [cy-hy, cy+hy] x [cz-hz, cz+hz]; the triangle is x >= y, x <= 1, y >= -1, |z| <= 1. A probe
+    // overlaps it when some point of both exists, which for these grid values is when the probe's lowest y-x corner reaches the wedge.
+    for (int ix = -12; ix <= 12; ++ix) {
+        for (int iy = -12; iy <= 12; ++iy) {
+            for (int iz = -4; iz <= 4; ++iz) {
+                for (int sx = 1; sx <= 6; ++sx) {
+                    const glm::vec3 centre(static_cast<float>(ix) * 0.25f, static_cast<float>(iy) * 0.25f, static_cast<float>(iz) * 0.25f);
+                    const glm::vec3 half(static_cast<float>(sx) * 0.25f, 0.25f, 0.5f);
+                    // A hand-made truth with margin: the probe's x range reaches x >= y somewhere with more than 0.01 to spare, and the other
+                    // slabs overlap by more than 0.01.
+                    const float xLo = std::max(centre.x - half.x, -1.0f);
+                    const float xHi = std::min(centre.x + half.x, 1.0f);
+                    const float yLo = std::max(centre.y - half.y, -1.0f);
+                    const float yHi = std::min(centre.y + half.y, 1.0f);
+                    const float zLo = std::max(centre.z - half.z, -1.0f);
+                    const float zHi = std::min(centre.z + half.z, 1.0f);
+                    if (!(xHi - xLo > 0.01f && yHi - yLo > 0.01f && zHi - zLo > 0.01f)) continue;
+                    // the wedge x >= y meets the rectangle [xLo,xHi] x [yLo,yHi] with an area, not a corner, when the rectangle's top-left reaches it
+                    if (!(xHi - yLo > 0.01f)) continue;
+                    ++overlapping;
+                    std::vector<entt::entity> list;
+                    PhysicsSystem::OverlapShape(registry, PhysicsShape::MakeBox(centre, glm::mat3(1.0f), half), list, QueryFilter{});
+                    if (contains(list, hull)) ++found; else ++dropped;
+                }
+            }
+        }
+    }
+    CHECK(overlapping > 3000);
+    CHECK_MSG(dropped == 0, "every box that truly overlaps the prism is found");
+    if (dropped != 0) std::printf("  %d of %d overlapping axis-aligned boxes were dropped\n", dropped, overlapping);
+    CHECK_EQ(found, overlapping);
+
+    // And the way out it reports is a unit vector that moves the probe off the hull, with a depth that is not negative.
+    std::vector<PhysicsSystem::OverlapHit> hits;
+    PhysicsSystem::OverlapShapeHits(registry, PhysicsShape::MakeBox(glm::vec3(-0.25f, 0.75f, -0.75f), glm::mat3(1.0f), glm::vec3(1.5f, 0.25f, 0.5f)), hits, QueryFilter{});
+    CHECK_EQ(hits.size(), size_t{1});
+    if (hits.size() == 1) {
+        CHECK_NEAR(glm::length(hits[0].normal), 1.0f);
+        CHECK(hits[0].depth >= 0.0f);
+    }
 }
 
 // ================================================================================================
@@ -3783,13 +3856,14 @@ static void runTests() {
     testOfEntityCarriesEveryKindsOffset();
     testTheOldBodiesKeepTheirOldRefusals();
     testForMoverOfNothingIsTheDefaultFilter();
-    testAFlatBoxProbeAgainstAHullFindsNothing();
     testATerrainUnderAnUnevenScaleIsAnsweredAsTheOldBodiesAnsweredIt();
     testAShapeBeyondWhatAFloatCanSquareIsAMissAndNeverANaNHit();
     testACapsuleHitFromWithinARoundingErrorOfItsSurfaceIsNeverAMissOrAnInteriorPoint();
     testARayFromAFarStillFindsARoundShapeItClearlyHitsAndPutsTheHitWhereItIs();
+    testAFlatOrTinyBoxProbeFindsAHullAsItFindsABox();
     testAnInvalidColliderIsEmptyToOverlapsAsToRays();
     testAPointInTheFarEndOfAVeryShortCapsuleIsInIt();
+    testAnAxisAlignedBoxProbeAgainstAPrismIsNotDroppedForWantOfContactPoints();
 
     // 3 to 5. The oracle, the solver, the memo, a read, the same bits
     testQueriesEqualABruteForceLoopOverRandomScenes();
