@@ -23,6 +23,14 @@
 #   2. the same run twice must write the same picture (so step 1 compared something that is repeatable, not two lucky draws).
 #   3. the control, with the subtree switched ON, must write a DIFFERENT picture from the deleted scene (and from the inactive one).
 #
+# THREE TRIPLES, each run through those three steps. The first is the subtree above. The review of the card found two things it could
+# not reach, so there are two more of the same shape:
+#
+#   activation_sun_*.scene   a second sun, flagged to cast a shadow (so the ambient light is taken from it while it is on) and with
+#                            a strong red sky of its own, switched off / not there / on: an inactive sun must not be the ambient light
+#   activation_hud_*.scene   a UI panel with a label and a button under it, switched off / not there / on, compared through
+#                            --screenshot-ui, because the HUD is not in --screenshot at all (a HUD pair under --screenshot proves nothing)
+#
 # Without step 3 this passes on an engine that draws the same blank frame for every scene, and on a flag that does nothing in a
 # scene where nothing was in the picture to begin with; it is the same control tools/verify-frames.sh requires of its own second
 # step. A picture smaller than 4 KB is refused as blank.
@@ -69,11 +77,13 @@ if [ -z "$EXE" ] || [ ! -f "$EXE" ]; then
     echo "No engine binary: pass --exe <path to SupersonicEngine> (build first: cmake --build <tree> --target SupersonicEngine)." >&2
     exit 1
 fi
-for scene in activation_inactive activation_deleted activation_active; do
-    if [ ! -f "$SCENE_DIR/$scene.scene" ]; then
-        echo "Missing $SCENE_DIR/$scene.scene." >&2
-        exit 1
-    fi
+for prefix in activation_ activation_sun_ activation_hud_; do
+    for kind in inactive deleted active; do
+        if [ ! -f "$SCENE_DIR/$prefix$kind.scene" ]; then
+            echo "Missing $SCENE_DIR/$prefix$kind.scene." >&2
+            exit 1
+        fi
+    done
 done
 
 RUNNER=()
@@ -102,13 +112,15 @@ printf '{"Game": true, "Title": "Supersonic verify-activation"}\n' > "$PKG/game.
 GAME="$PKG/$(basename "$EXE")"
 PACKAGED_LINE="[GameRuntime] Running as a packaged game"
 
-# One picture: $1 scene file, $2 the PNG to write, $3 the log. Returns the engine's exit status through CODE.
+# One picture: $1 scene file, $2 the PNG to write, $3 the log, $4 "ui" for the window as it is shown, HUD included
+# (--screenshot-ui) instead of the composited scene (--screenshot). Returns the engine's exit status through CODE.
 CODE=0
 render() {
-    local scene="$1" picture="$2" log="$3"
+    local scene="$1" picture="$2" log="$3" mode="${4:-scene}" flag="--screenshot"
+    if [ "$mode" = "ui" ]; then flag="--screenshot-ui"; fi
     set +e
     ${RUNNER[@]+"${RUNNER[@]}"} "$GAME" --hidden --frames "$FRAMES" --fixed-step --window "$WINDOW" \
-        --scene "$scene" --screenshot "$picture" > "$log" 2>&1
+        --scene "$scene" "$flag" "$picture" > "$log" 2>&1
     CODE=$?
     set -e
     if ! grep -qF "$PACKAGED_LINE" "$log"; then
@@ -135,62 +147,69 @@ report_difference() {
     echo "  sizes: $(size_of "$1") and $(size_of "$2") bytes; $(cmp "$1" "$2" 2>&1 | head -n 1)"
 }
 
-SCENE_INACTIVE="$SCENE_DIR/activation_inactive.scene"
-SCENE_DELETED="$SCENE_DIR/activation_deleted.scene"
-SCENE_ACTIVE="$SCENE_DIR/activation_active.scene"
+# One triple, in the three steps above. $1 a label for the messages, $2 the scene files' prefix, $3 "scene" or "ui" (what is compared).
+triple() {
+    local label="$1" prefix="$2" mode="$3"
+    local inactive="$SCENE_DIR/${prefix}inactive.scene" deleted="$SCENE_DIR/${prefix}deleted.scene" active="$SCENE_DIR/${prefix}active.scene"
+    local key="$prefix"
 
-echo "1/3  Rendering $FRAMES frames at $WINDOW of the subtree switched off and of the subtree deleted ..."
-render "$SCENE_INACTIVE" "$WORK/inactive.png" "$WORK/inactive.log"
-render "$SCENE_DELETED"  "$WORK/deleted.png"  "$WORK/deleted.log"
+    echo "[$label] 1/3  Rendering $FRAMES frames at $WINDOW of the subtree switched off and of the subtree deleted ..."
+    render "$inactive" "$WORK/${key}inactive.png" "$WORK/${key}inactive.log" "$mode"
+    render "$deleted"  "$WORK/${key}deleted.png"  "$WORK/${key}deleted.log"  "$mode"
 
-# Not a blank frame: a compressed picture of nothing is a few hundred bytes, this scene is tens of kilobytes.
-for picture in "$WORK/inactive.png" "$WORK/deleted.png"; do
-    if [ "$(size_of "$picture")" -lt 4096 ]; then
-        echo "FAIL: $picture is $(size_of "$picture") bytes: a blank frame proves nothing." >&2
+    # Not a blank frame: a compressed picture of nothing is a few hundred bytes, these scenes are tens of kilobytes.
+    for picture in "$WORK/${key}inactive.png" "$WORK/${key}deleted.png"; do
+        if [ "$(size_of "$picture")" -lt 4096 ]; then
+            echo "FAIL: [$label] $picture is $(size_of "$picture") bytes: a blank frame proves nothing." >&2
+            exit 1
+        fi
+    done
+
+    if ! same "$WORK/${key}inactive.png" "$WORK/${key}deleted.png"; then
+        echo "FAIL: [$label] the subtree switched off does not draw what the scene without it draws." >&2
+        report_difference "$WORK/${key}inactive.png" "$WORK/${key}deleted.png" >&2
+        echo "  Something still honours the entities of the subtree: the main draw, the shadow pass, the scene bounds, a probe slot," >&2
+        echo "  the light selection, the primary camera, the ambient light or the UI. Compare the two pictures (keep them with TMPDIR=<dir>)." >&2
         exit 1
     fi
-done
+    echo "     identical: $(size_of "$WORK/${key}inactive.png") bytes each."
 
-if ! same "$WORK/inactive.png" "$WORK/deleted.png"; then
-    echo "FAIL: the subtree switched off does not draw what the scene without it draws." >&2
-    report_difference "$WORK/inactive.png" "$WORK/deleted.png" >&2
-    echo "  Something still honours the entities of the subtree: the main draw, the shadow pass, the scene bounds, a probe slot," >&2
-    echo "  the light selection or the primary camera. Compare the two pictures (keep them with TMPDIR=<dir>) to see which." >&2
-    exit 1
-fi
-echo "     identical: $(size_of "$WORK/inactive.png") bytes each."
+    echo "[$label] 2/3  Rendering the switched-off scene a second time (the comparison must be repeatable) ..."
+    render "$inactive" "$WORK/${key}inactive2.png" "$WORK/${key}inactive2.log" "$mode"
+    if ! same "$WORK/${key}inactive.png" "$WORK/${key}inactive2.png"; then
+        echo "FAIL: [$label] one scene rendered twice wrote two pictures, so step 1 compared noise, not the flag." >&2
+        report_difference "$WORK/${key}inactive.png" "$WORK/${key}inactive2.png" >&2
+        exit 1
+    fi
+    echo "     identical."
 
-echo "2/3  Rendering the switched-off scene a second time (the comparison must be repeatable) ..."
-render "$SCENE_INACTIVE" "$WORK/inactive2.png" "$WORK/inactive2.log"
-if ! same "$WORK/inactive.png" "$WORK/inactive2.png"; then
-    echo "FAIL: one scene rendered twice wrote two pictures, so step 1 compared noise, not the flag." >&2
-    report_difference "$WORK/inactive.png" "$WORK/inactive2.png" >&2
-    exit 1
-fi
-echo "     identical."
+    echo "[$label] 3/3  Control: the same subtree switched ON must change the picture ..."
+    render "$active" "$WORK/${key}active.png" "$WORK/${key}active.log" "$mode"
+    if same "$WORK/${key}active.png" "$WORK/${key}deleted.png" || same "$WORK/${key}active.png" "$WORK/${key}inactive.png"; then
+        echo "FAIL: [$label] the subtree switched ON draws the same picture as without it, so nothing of it is in the picture and step 1 proved nothing." >&2
+        exit 1
+    fi
+    echo "     different: $(size_of "$WORK/${key}active.png") bytes against $(size_of "$WORK/${key}deleted.png")."
+}
 
-echo "3/3  Control: the same subtree switched ON must change the picture ..."
-render "$SCENE_ACTIVE" "$WORK/active.png" "$WORK/active.log"
-if same "$WORK/active.png" "$WORK/deleted.png" || same "$WORK/active.png" "$WORK/inactive.png"; then
-    echo "FAIL: the subtree switched ON draws the same picture as without it, so nothing of it is in the picture and step 1 proved nothing." >&2
-    exit 1
-fi
-echo "     different: $(size_of "$WORK/active.png") bytes against $(size_of "$WORK/deleted.png")."
+triple "subtree" "activation_"     scene
+triple "sun"     "activation_sun_" scene
+triple "hud"     "activation_hud_" ui
 
 if [ "$SELFTEST" -eq 1 ]; then
     # The script's own controls: a picture with one byte changed must NOT compare equal, and two pictures must not be the same file.
-    cp "$WORK/deleted.png" "$WORK/flipped.png"
+    cp "$WORK/activation_deleted.png" "$WORK/flipped.png"
     printf '\x00' | dd of="$WORK/flipped.png" bs=1 seek=100 count=1 conv=notrunc 2>/dev/null
-    if same "$WORK/flipped.png" "$WORK/deleted.png"; then
+    if same "$WORK/flipped.png" "$WORK/activation_deleted.png"; then
         # The byte was already zero: flip to another value.
         printf '\xff' | dd of="$WORK/flipped.png" bs=1 seek=100 count=1 conv=notrunc 2>/dev/null
     fi
-    if same "$WORK/flipped.png" "$WORK/deleted.png"; then
+    if same "$WORK/flipped.png" "$WORK/activation_deleted.png"; then
         echo "FAIL (selftest): a picture with one byte changed compares equal to the original: the comparison cannot fail." >&2
         exit 1
     fi
     echo "selftest: a picture with one byte changed is told apart from the original."
 fi
 
-echo "verify-activation: the switched-off subtree draws exactly what the scene without it draws; switched on, it does not."
+echo "verify-activation: a switched-off subtree, sun and HUD draw exactly what the scene without them draws; switched on, they do not."
 exit 0

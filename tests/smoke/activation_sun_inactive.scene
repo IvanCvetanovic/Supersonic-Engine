@@ -1,0 +1,269 @@
+{
+  "Version": 3,
+  "Scene": "activation_sun_inactive",
+  "Physics": {
+    "Gravity": [
+      0,
+      -9.81,
+      0
+    ],
+    "GroundPlane": false,
+    "GroundPlaneY": 0
+  },
+  "Environment": {
+    "Hdri": "",
+    "Intensity": 1
+  },
+  "Rendering": {
+    "BloomThreshold": 1,
+    "BloomSoftKnee": 0.5,
+    "BloomIntensity": 0.0,
+    "Exposure": 1,
+    "FogDensity": 0,
+    "FogColor": [
+      0.55,
+      0.6,
+      0.68
+    ]
+  },
+  "Entities": [
+    {
+      "Tag": "Main Camera",
+      "Transform": {
+        "Position": [
+          0,
+          2.6,
+          7.0
+        ],
+        "Rotation": [
+          0,
+          0,
+          0
+        ],
+        "Scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "Camera": {
+        "FOV": 50,
+        "NearPlane": 0.1,
+        "FarPlane": 100,
+        "Position": [
+          0,
+          2.6,
+          7.0
+        ],
+        "Yaw": -90,
+        "Pitch": -16,
+        "IsPrimary": true,
+        "FlyControls": false
+      },
+      "HasRenderable": false
+    },
+    {
+      "Tag": "Sun Blue",
+      "Transform": {
+        "Position": [
+          0,
+          0,
+          0
+        ],
+        "Rotation": [
+          0,
+          0,
+          0
+        ],
+        "Scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "Light": {
+        "Type": 0,
+        "Direction": [
+          0.75,
+          -0.55,
+          -0.35
+        ],
+        "Color": [
+          0.9,
+          0.95,
+          1.0
+        ],
+        "Ambient": [
+          0.02,
+          0.03,
+          0.22
+        ],
+        "AmbientGround": [
+          0.01,
+          0.01,
+          0.12
+        ],
+        "Intensity": 0.9,
+        "Range": 25,
+        "InnerAngle": 0.35,
+        "OuterAngle": 0.52,
+        "CastsShadow": false
+      },
+      "HasRenderable": false
+    },
+    {
+      "Tag": "Floor",
+      "Transform": {
+        "Position": [
+          0,
+          0,
+          0
+        ],
+        "Rotation": [
+          0,
+          0,
+          0
+        ],
+        "Scale": [
+          14,
+          1,
+          14
+        ]
+      },
+      "Mesh": {
+        "Primitive": "Plane",
+        "Path": ""
+      },
+      "Material": {
+        "Albedo": [
+          0.62,
+          0.62,
+          0.64,
+          1
+        ],
+        "AlbedoTexture": "",
+        "NormalTexture": "",
+        "OrmTexture": "",
+        "OcclusionStrength": 1,
+        "Roughness": 0.7,
+        "Metallic": 0.0,
+        "AO": 1,
+        "Emissive": [
+          0,
+          0,
+          0
+        ],
+        "EmissiveStrength": 0,
+        "Transparent": false,
+        "AlphaCutoff": 0
+      },
+      "Renderable": {
+        "Visible": true,
+        "CastsShadow": true
+      },
+      "HasRenderable": true
+    },
+    {
+      "Tag": "Sphere",
+      "Transform": {
+        "Position": [
+          0.0,
+          1.0,
+          0.0
+        ],
+        "Rotation": [
+          0,
+          0,
+          0
+        ],
+        "Scale": [
+          2,
+          2,
+          2
+        ]
+      },
+      "Mesh": {
+        "Primitive": "Sphere",
+        "Path": ""
+      },
+      "Material": {
+        "Albedo": [
+          0.8,
+          0.8,
+          0.8,
+          1
+        ],
+        "AlbedoTexture": "",
+        "NormalTexture": "",
+        "OrmTexture": "",
+        "OcclusionStrength": 1,
+        "Roughness": 0.4,
+        "Metallic": 0.0,
+        "AO": 1,
+        "Emissive": [
+          0,
+          0,
+          0
+        ],
+        "EmissiveStrength": 0,
+        "Transparent": false,
+        "AlphaCutoff": 0
+      },
+      "Renderable": {
+        "Visible": true,
+        "CastsShadow": true
+      },
+      "HasRenderable": true
+    },
+    {
+      "Tag": "Sun Red",
+      "Transform": {
+        "Position": [
+          0,
+          0,
+          0
+        ],
+        "Rotation": [
+          0,
+          0,
+          0
+        ],
+        "Scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "Light": {
+        "Type": 0,
+        "Direction": [
+          -0.6,
+          -0.7,
+          -0.2
+        ],
+        "Color": [
+          1.0,
+          0.4,
+          0.3
+        ],
+        "Ambient": [
+          0.45,
+          0.04,
+          0.04
+        ],
+        "AmbientGround": [
+          0.25,
+          0.02,
+          0.02
+        ],
+        "Intensity": 0.8,
+        "Range": 25,
+        "InnerAngle": 0.35,
+        "OuterAngle": 0.52,
+        "CastsShadow": true
+      },
+      "HasRenderable": false,
+      "Active": false
+    }
+  ]
+}

@@ -1,0 +1,304 @@
+{
+  "Version": 3,
+  "Scene": "activation_hud_active",
+  "Physics": {
+    "Gravity": [
+      0,
+      -9.81,
+      0
+    ],
+    "GroundPlane": false,
+    "GroundPlaneY": 0
+  },
+  "Environment": {
+    "Hdri": "",
+    "Intensity": 1
+  },
+  "Rendering": {
+    "BloomThreshold": 1,
+    "BloomSoftKnee": 0.5,
+    "BloomIntensity": 0.0,
+    "Exposure": 1,
+    "FogDensity": 0,
+    "FogColor": [
+      0.55,
+      0.6,
+      0.68
+    ]
+  },
+  "Entities": [
+    {
+      "Tag": "Main Camera",
+      "Transform": {
+        "Position": [
+          0,
+          2.6,
+          7.0
+        ],
+        "Rotation": [
+          0,
+          0,
+          0
+        ],
+        "Scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "Camera": {
+        "FOV": 50,
+        "NearPlane": 0.1,
+        "FarPlane": 100,
+        "Position": [
+          0,
+          2.6,
+          7.0
+        ],
+        "Yaw": -90,
+        "Pitch": -16,
+        "IsPrimary": true,
+        "FlyControls": false
+      },
+      "HasRenderable": false
+    },
+    {
+      "Tag": "Sun",
+      "Transform": {
+        "Position": [
+          0,
+          0,
+          0
+        ],
+        "Rotation": [
+          0,
+          0,
+          0
+        ],
+        "Scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "Light": {
+        "Type": 0,
+        "Direction": [
+          0.75,
+          -0.55,
+          -0.35
+        ],
+        "Color": [
+          1,
+          0.97,
+          0.9
+        ],
+        "Ambient": [
+          0.1,
+          0.11,
+          0.14
+        ],
+        "AmbientGround": [
+          0.05,
+          0.05,
+          0.05
+        ],
+        "Intensity": 1.2,
+        "Range": 25,
+        "InnerAngle": 0.35,
+        "OuterAngle": 0.52,
+        "CastsShadow": false
+      },
+      "HasRenderable": false
+    },
+    {
+      "Tag": "Floor",
+      "Transform": {
+        "Position": [
+          0,
+          0,
+          0
+        ],
+        "Rotation": [
+          0,
+          0,
+          0
+        ],
+        "Scale": [
+          14,
+          1,
+          14
+        ]
+      },
+      "Mesh": {
+        "Primitive": "Plane",
+        "Path": ""
+      },
+      "Material": {
+        "Albedo": [
+          0.62,
+          0.62,
+          0.64,
+          1
+        ],
+        "AlbedoTexture": "",
+        "NormalTexture": "",
+        "OrmTexture": "",
+        "OcclusionStrength": 1,
+        "Roughness": 0.7,
+        "Metallic": 0.0,
+        "AO": 1,
+        "Emissive": [
+          0,
+          0,
+          0
+        ],
+        "EmissiveStrength": 0,
+        "Transparent": false,
+        "AlphaCutoff": 0
+      },
+      "Renderable": {
+        "Visible": true,
+        "CastsShadow": true
+      },
+      "HasRenderable": true
+    },
+    {
+      "Tag": "Sphere",
+      "Transform": {
+        "Position": [
+          0.0,
+          1.0,
+          0.0
+        ],
+        "Rotation": [
+          0,
+          0,
+          0
+        ],
+        "Scale": [
+          2,
+          2,
+          2
+        ]
+      },
+      "Mesh": {
+        "Primitive": "Sphere",
+        "Path": ""
+      },
+      "Material": {
+        "Albedo": [
+          0.8,
+          0.8,
+          0.8,
+          1
+        ],
+        "AlbedoTexture": "",
+        "NormalTexture": "",
+        "OrmTexture": "",
+        "OcclusionStrength": 1,
+        "Roughness": 0.4,
+        "Metallic": 0.0,
+        "AO": 1,
+        "Emissive": [
+          0,
+          0,
+          0
+        ],
+        "EmissiveStrength": 0,
+        "Transparent": false,
+        "AlphaCutoff": 0
+      },
+      "Renderable": {
+        "Visible": true,
+        "CastsShadow": true
+      },
+      "HasRenderable": true
+    },
+    {
+      "Tag": "HUD Always",
+      "UIText": {
+        "Text": "ALWAYS",
+        "Anchor": 2,
+        "Offset": [
+          32,
+          28
+        ],
+        "FontSize": 30,
+        "Color": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "Shadow": true,
+        "Visible": true
+      },
+      "HasRenderable": false
+    },
+    {
+      "Tag": "HUD Panel",
+      "UIPanel": {
+        "Anchor": 0,
+        "Offset": [
+          32,
+          24
+        ],
+        "Size": [
+          300,
+          110
+        ],
+        "Color": [
+          0.1,
+          0.4,
+          0.9,
+          0.9
+        ],
+        "CornerRadius": 12,
+        "Fill": 1.0,
+        "DrawTrack": false,
+        "Visible": true
+      },
+      "HasRenderable": false
+    },
+    {
+      "Tag": "HUD Label",
+      "Parent": 5,
+      "UIText": {
+        "Text": "HELLO",
+        "Anchor": 0,
+        "Offset": [
+          52,
+          44
+        ],
+        "FontSize": 44,
+        "Color": [
+          1,
+          1,
+          0.2,
+          1
+        ],
+        "Shadow": true,
+        "Visible": true
+      },
+      "HasRenderable": false
+    },
+    {
+      "Tag": "HUD Button",
+      "Parent": 5,
+      "UIButton": {
+        "Label": "GO",
+        "Anchor": 0,
+        "Offset": [
+          52,
+          96
+        ],
+        "Size": [
+          120,
+          30
+        ]
+      },
+      "HasRenderable": false
+    }
+  ]
+}

@@ -263,7 +263,9 @@ gate for building a pool is 2x.
 bounds, the probe slots, the primary camera), so `tools/verify-activation.sh` renders `tests/smoke/activation_inactive.scene` (a
 lit scene whose subtree root carries `"Active": false`) and `activation_deleted.scene` (the same scene with the subtree not there)
 as a packaged game and requires byte-equal PNGs, the same scene twice to agree, and the control with the subtree switched ON to
-differ; `tools/check.sh frames` runs it.
+differ; `tools/check.sh frames` runs it. Two more triples of the same shape hold what the first cannot reach: a second sun that casts a
+shadow and has a strong sky of its own (an inactive sun must not be the ambient light), and a UI panel with a label and a button under it,
+compared through `--screenshot-ui` because the HUD is not in `--screenshot` at all.
 
 ### 4. Ownership
 
