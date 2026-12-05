@@ -5132,9 +5132,14 @@ void testRunHandsThePhasesWhatTheyAreMeantToGet() {
     // and rounds to nearest, and the tracker is fed on a tick that runs the engine's physics and told it is held on one that does not.
     has(simulate, "const float gameTick = clock.fixedDelta > 0.0f ? clock.fixedDelta : kDefaultGameTick;",
         "a clock step that is not above zero is no tick length: the default is used (X56, X57)");
-    has(simulate, "const int physicsSubsteps = std::max( 1, static_cast<int>(std::lround(gameTick / kFixedPhysicsStep)));",
-        "the solver's substeps are the tick over its step, rounded, and never fewer than one (X51, X58)");
-    has(simulate, "const float physicsStep = gameTick / static_cast<float>(physicsSubsteps);", "and the step each substep takes is the tick shared out");
+    // S32: the solver's rate is the scene's (PhysicsSettings::solver.stepHz), so the substep count is SolverSettings::Substeps of the tick, which holds the
+    // old expression for the default rate (test_physics: testStepSettingSplitsATickIntoSubsteps compares it to the old statement for seven ticks, bit for bit, and
+    // the cases of this suite hold the meaning: testTheTickLengthDecidesTheSolversSteps and testTheScenesSolverRateSplitsTheTickInTheDriverAndInTheHeadlessHost).
+    has(simulate, "const SolverSettings::Substep solverPlan = (physicsSettings != nullptr ? physicsSettings->solver : SolverSettings{}).Substeps(gameTick);",
+        "the solver's substeps are the tick shared out at the scene's rate, rounded, and never fewer than one (X51, X58, S32); a world with no settings in its context is the defaults");
+    has(simulate, "const int physicsSubsteps = solverPlan.count;", "the count the plan says");
+    has(simulate, "const float physicsStep = solverPlan.step;", "and the step each substep takes is the tick shared out");
+    CHECK_MSG(simulate.find("kFixedPhysicsStep") == std::string::npos, "and the driver does not divide by the constant any more: the default rate is the settings' own (S32)");
     has(simulate,
         "if (tickPlan.updateContacts) { const auto* physics = m_p.registry.ctx().find<PhysicsSettings>(); "
         "m_p.contactTracker.SetSortedExits(physics != nullptr && physics->sortedContactExits); m_p.contactTracker.Update(m_contacts); } "
@@ -6877,6 +6882,117 @@ void testThePluginCasesRanWhereAPluginIsBesideTheTest() {
                   " are expected in this tree: a case was dropped from the list)");
 }
 
+void testTheScenesSolverRateSplitsTheTickInTheDriverAndInTheHeadlessHost() {
+    // S32: the solver's step rate is a setting of the scene (PhysicsSettings::solver.stepHz), applied where the physics step is computed, in
+    // SimulationDriver::Simulate, so that the windowed app and the headless host (which share it) both get it. A falling ball with nothing to hit
+    // is where `substeps` solver steps of tick / substeps put it whatever else happens, and a reference registry stepped by the solver alone says
+    // where it must be: bit for bit. (Gravity makes the substep count visible: two half-steps do not fall as one step does.)
+    struct Result {
+        uint64_t ticks{0};
+        std::vector<uint32_t> world;
+        std::vector<uint32_t> reference;
+        float y{0.0f};
+    };
+    const auto bits = [](entt::registry& registry, entt::entity ball) {
+        const auto& transform = registry.get<TransformComponent>(ball);
+        const auto& body = registry.get<RigidBodyComponent>(ball);
+        return std::vector<uint32_t>{Trace::FloatBits(transform.position.x), Trace::FloatBits(transform.position.y), Trace::FloatBits(body.velocity.y)};
+    };
+    // `substeps` is the solver steps the tick must take, of tickLength / substeps each.
+    const auto run = [&](float stepHz, float clockStep, float tickLength, int substeps, int frames) {
+        restInput();
+        Result result;
+        DriverWorld w;
+        const PassingWorld world = startPassingWorld(w, -3.0f, 3.0f);
+        w.registry.get<RigidBodyComponent>(world.ball).useGravity = true;
+        PhysicsSettings settings;
+        settings.solver.stepHz = stepHz;
+        w.registry.ctx().insert_or_assign<PhysicsSettings>(std::move(settings));
+        auto& clock = w.registry.ctx().contains<SimulationClock>() ? w.registry.ctx().get<SimulationClock>() : w.registry.ctx().emplace<SimulationClock>();
+        clock.fixedDelta = clockStep;
+        legacy::FrameIn in;
+        in.deltaTime = clockStep;
+        for (int frame = 0; frame < frames; ++frame) appFrame(w, in);
+        result.ticks = clockTick(w.registry);
+        result.world = bits(w.registry, world.ball);
+        result.y = w.registry.get<TransformComponent>(world.ball).position.y;
+        entt::registry reference;
+        const PassingWorld referenceWorld = buildPassingWorld(reference, -3.0f, 3.0f);
+        reference.get<RigidBodyComponent>(referenceWorld.ball).useGravity = true;
+        const float solverStep = tickLength / static_cast<float>(substeps);
+        for (uint64_t tick = 0; tick < result.ticks; ++tick) {
+            for (int step = 0; step < substeps; ++step) PhysicsSystem::Update(reference, solverStep);
+        }
+        result.reference = bits(reference, referenceWorld.ball);
+        restInput();
+        return result;
+    };
+    const float sixtieth = 1.0f / 60.0f;
+
+    const Result at60 = run(60.0f, sixtieth, sixtieth, 1, 30);
+    CHECK_MSG(at60.ticks == 30 && at60.world == at60.reference, "at the default 60 Hz a 60 Hz tick is one solver step of 1/60 (the world is the reference's, every bit)");
+    const Result at120 = run(120.0f, sixtieth, sixtieth, 2, 30);
+    CHECK_MSG(at120.ticks == 30 && at120.world == at120.reference, "at 120 Hz it is two steps of 1/120");
+    CHECK_MSG(at120.world != at60.world, "and that is not the world of one step of 1/60 (the premise: the rate reaches the solver)");
+    const Result at90 = run(90.0f, sixtieth, sixtieth, 2, 30);
+    CHECK_MSG(at90.world == at90.reference && at90.world == at120.world, "90 Hz under a 60 Hz tick rounds to two steps and is the 120 Hz world");
+    const Result slow = run(30.0f, sixtieth, sixtieth, 1, 30);
+    CHECK_MSG(slow.world == at60.world, "a rate below the tick's own is still one step of the tick: it cannot make the solver slower than the game");
+    const Result twenty = run(120.0f, 0.05f, 0.05f, 6, 30);
+    CHECK_MSG(twenty.ticks == 30 && twenty.world == twenty.reference, "a 20 Hz tick at 120 Hz is six steps of 1/120");
+    const Result twentyDefault = run(60.0f, 0.05f, 0.05f, 3, 30);
+    CHECK_MSG(twentyDefault.world == twentyDefault.reference && twentyDefault.world != twenty.world, "and at the default it is the three 1/60 steps it always was");
+    const Result broken = run(std::numeric_limits<float>::quiet_NaN(), sixtieth, sixtieth, 1, 30);
+    CHECK_MSG(broken.ticks == 30 && broken.world == at60.world, "a NaN rate is 60 Hz");
+    const Result absurd = run(1.0e9f, sixtieth, sixtieth, 8, 30);
+    CHECK_MSG(absurd.world == absurd.reference, "and an absurd one is the 480 Hz ceiling: eight steps");
+
+    // THE HEADLESS HOST. A scene file carries the rate (the key is StepHz), the host loads it and runs the same tick, and the ball is where the
+    // reference registry loaded from the same file and stepped by the solver alone puts it.
+    restHeadlessProcess();
+    const fs::path scenePath = scratchDirectory() / "solver_rate.scene";
+    const auto write = [&](float stepHz) {
+        entt::registry source;
+        const auto ball = source.create();
+        source.emplace<TagComponent>(ball, "ball");
+        source.emplace<TransformComponent>(ball).position = glm::vec3(0.0f, 20.0f, 0.0f);
+        source.emplace<RigidBodyComponent>(ball).allowSleep = false;
+        PhysicsSettings settings;
+        settings.solver.stepHz = stepHz;
+        source.ctx().insert_or_assign<PhysicsSettings>(std::move(settings));
+        return SceneSerializer::Serialize(source, scenePath.string()).ok;
+    };
+    const auto hostRun = [&](float stepHz, int substeps) {
+        Result result;
+        CHECK_MSG(write(stepHz), "the scene is written");
+        const GameManifest manifest = editorManifest();
+        SimulationHost host(headlessOptions(scenePath.string(), 30), &manifest);
+        CHECK_EQ(host.RunFrames(30), 30);
+        result.ticks = host.Tick();
+        entt::entity ball = entt::null;
+        for (const auto entity : host.Registry().view<RigidBodyComponent>()) ball = entity;
+        if (ball != entt::null) result.world = bits(host.Registry(), ball);
+        entt::registry reference;
+        CHECK(SceneSerializer::Deserialize(reference, scenePath.string()).ok);
+        entt::entity referenceBall = entt::null;
+        for (const auto entity : reference.view<RigidBodyComponent>()) referenceBall = entity;
+        const float solverStep = sixtieth / static_cast<float>(substeps);
+        for (uint64_t tick = 0; tick < result.ticks; ++tick) {
+            for (int step = 0; step < substeps; ++step) PhysicsSystem::Update(reference, solverStep);
+        }
+        if (referenceBall != entt::null) result.reference = bits(reference, referenceBall);
+        return result;
+    };
+    const Result headless60 = hostRun(60.0f, 1);
+    const Result headless120 = hostRun(120.0f, 2);
+    restHeadlessProcess();
+    std::error_code ec;
+    fs::remove(scenePath, ec);
+    CHECK_MSG(!headless60.world.empty() && headless60.ticks == 30 && headless60.world == headless60.reference, "headless at the default: one 1/60 step a tick, the reference's world");
+    CHECK_MSG(!headless120.world.empty() && headless120.world == headless120.reference, "headless with StepHz 120 in the scene: two 1/120 steps a tick, the reference's world");
+    CHECK_MSG(headless120.world != headless60.world, "and that is not the 60 Hz world (the scene's rate reached the host's physics step)");
+}
+
 } // namespace
 
 namespace {
@@ -6894,14 +7010,17 @@ namespace {
 // C6 raises the source-text floor to 190 with its first commit (the app's refusal as the constructor's first statement, 6 checks, and the end-of-replay rule's one site, 7), and the
 // driver-only floor to 734 (740 with the stalled-replay case, C6's third commit, and 750 with the case of RunFrames and RunUntil and the died-leaves-no-recording leg, C6's fourth) and the source-text floor to 225 with the host: the headless cases add 118 driver-only checks (the two that need the plugin are outside it, whose counts
 // depend on the tree, and testThePluginCasesRanWhereAPluginIsBesideTheTest holds that each ran where it could) and the constructor's order, the loop's shape, the destructor and PushLayer add 35. The statement sweep of the host's own functions then showed five statements that nothing held, and the cases that hold them raise the driver-only floor to 772 (the other floor stays 225: none is a source-text case): the default input bindings and the built-in scripts being there after the constructor, a record path in folders that are not there yet, two scripts that are not registered named once each and in order, the layers detaching while the registry still holds the world, and a game manifest starting its own scene with the asset root anchored once and said once, and a recording that cannot be written when the run ends (exit 2, no result line). C6's fix pass raises them to 813 and 226 (both still EXACT: a floor of one more fails each, as the pass's control showed): a layer whose OnDetach throws, a disabled script nobody registered, a step the parser would refuse, a quit latched before the run and the hash read before the layers detach add 36 to the first, and the checks the statement sweep of the new statements asked for (what the destructor logs, the number in the step's refusal and the locale it is said in) 5 more, and the destructor's pin, now two (the destructor and Detach), 1 to the second.
+// S32 raises the driver-only floor from 813 to 831 (the case of the scene's solver rate in the driver and in the headless host: 18 checks) and the source-text floor from 226 to 228 (the substep
+// statements are three `has` lines where they were two, and one check that the driver no longer divides by the constant), and the suite's own floor from 1774 to 1794: the count in a tree with no plugin
+// beside the binary (1808 where there is one).
 void testTheDriverOnlyCasesWereRun(int checks) {
-    constexpr int kDriverOnlyChecks = 813;
+    constexpr int kDriverOnlyChecks = 831;
     CHECK_MSG(checks >= kDriverOnlyChecks, "the driver-only cases made " + std::to_string(checks) + " checks (at least " + std::to_string(kDriverOnlyChecks) +
                                                " are expected: a case was dropped from the list, or lost checks)");
 }
 
 void testTheSourceTextCasesWereRun(int checks) {
-    constexpr int kSourceTextChecks = 226;
+    constexpr int kSourceTextChecks = 228;
     CHECK_MSG(checks >= kSourceTextChecks, "the source-text cases made " + std::to_string(checks) + " checks (at least " + std::to_string(kSourceTextChecks) +
                                                " are expected: a case was dropped from the list, or lost checks)");
 }
@@ -6992,6 +7111,7 @@ static void runTests() {
     testAGameManifestStartsItsOwnSceneAndAnchorsItsAssetsAndTheBuiltInsAreRegistered();
     testTheAnimationAbiIsAbsentHeadless();
     testTheHullColliderLoadsTheSameHeadless();
+    testTheScenesSolverRateSplitsTheTickInTheDriverAndInTheHeadlessHost();
     testThePluginCasesRanWhereAPluginIsBesideTheTest();
     testTheDriverOnlyCasesWereRun(::test::g_checks - checksBeforeTheDriverOnlyCases);
     const int checksBeforeTheSourceTextCases = ::test::g_checks;
@@ -7008,4 +7128,4 @@ static void runTests() {
 
 // The floor is the harness's guard against a suite that quietly ran less. It was 40 while the suite was 163 checks, 650 of 685 after C3, 870 of 919 after the phases, 1310 of 1389 after RunFrame, 1330 of 1400 after the stage's mutants, 1370 of 1453 after C4's fix pass, and was 1440 of 1526 after C5 (the startup cases; the same number in every tree since the fix pass, where it was 1529 in a tree with no plugin beside the test binary), was 1660 of 1746 after C6 (the headless cases and the cases its statement sweep asked for; 1732 in a tree with no plugin beside the test binary, where the two plugin cases and the guard's expectation of them are the difference), and is 1774 after C6's fix pass: the count in a tree with NO plugin beside the binary (1788 where there is one), the number every tree makes at least, with the five cases of the pass (a throwing OnDetach, the hash before the detach, a disabled script, a step the parser would refuse, a latched quit) in it: the
 // worlds, the driver-only cases and the source-text cases each have a count of their own above, and this one catches the rest.
-TEST_MAIN("test_simdriver", 1774)
+TEST_MAIN("test_simdriver", 1794)
