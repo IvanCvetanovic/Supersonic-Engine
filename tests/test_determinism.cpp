@@ -2288,6 +2288,105 @@ static void testACameraWithoutTheComponentIsLeftAlone() {
     CHECK_NEAR(registry.get<CameraComponent>(camera).yaw, -45.0f);
 }
 
+// ---- S32: the solver's settings are in the hash only when they are not the defaults ------------------------------------------------------
+
+// Each of the thirteen fields moved off its default to a value that is in range, so that Sanitised() leaves it alone.
+struct SolverFieldMove {
+    const char* name;
+    void (*set)(SolverSettings&);
+};
+
+static const SolverFieldMove kSolverFieldMoves[] = {
+    {"velocityIterations", [](SolverSettings& s) { s.velocityIterations = 9; }},
+    {"jointIterations", [](SolverSettings& s) { s.jointIterations = 5; }},
+    {"slop", [](SolverSettings& s) { s.slop = 0.006f; }},
+    {"correction", [](SolverSettings& s) { s.correction = 0.7f; }},
+    {"restVelocity", [](SolverSettings& s) { s.restVelocity = 0.2f; }},
+    {"bounceBurial", [](SolverSettings& s) { s.bounceBurial = 0.1f; }},
+    {"sleepLinearVelocity", [](SolverSettings& s) { s.sleepLinearVelocity = 0.06f; }},
+    {"sleepAngularVelocity", [](SolverSettings& s) { s.sleepAngularVelocity = 0.04f; }},
+    {"sleepTime", [](SolverSettings& s) { s.sleepTime = 0.6f; }},
+    {"sleepWakeDistance", [](SolverSettings& s) { s.sleepWakeDistance = 2e-4f; }},
+    {"defaultFriction", [](SolverSettings& s) { s.defaultFriction = 0.5f; }},
+    {"defaultRestitution", [](SolverSettings& s) { s.defaultRestitution = 0.2f; }},
+    {"stepHz", [](SolverSettings& s) { s.stepHz = 120.0f; }},
+};
+
+static uint64_t hashWithSolver(const SolverSettings& solver) {
+    entt::registry registry;
+    buildScene(registry);
+    PhysicsSettings settings;
+    settings.solver = solver;
+    registry.ctx().insert_or_assign<PhysicsSettings>(std::move(settings));
+    return StateHash::Compute(registry);
+}
+
+static void testNonDefaultSolverSettingsAreInTheHashOnlyWhenSet() {
+    StateHash::ClearContributors();
+
+    // THE DEFAULT IS WHAT IT WAS. The number is the hash of buildScene's world with a default PhysicsSettings in the context, measured on the
+    // unmodified tree (c877307, GCC 13.3) before the block existed: nothing is mixed at the defaults, so it does not move. It reads no float
+    // that a simulation produced, so it does not depend on the machine.
+    constexpr uint64_t kDefaultSettingsHash = 1412746410774041804ull;
+    const uint64_t standing = hashWithSolver(SolverSettings{});
+    CHECK_MSG(standing == kDefaultSettingsHash, "default settings hash as they did before the block existed: " + std::to_string(standing) + " against " + std::to_string(kDefaultSettingsHash));
+
+    // Any one field moved is a different simulation, and no two fields are the same one.
+    std::vector<uint64_t> seen;
+    for (const SolverFieldMove& move : kSolverFieldMoves) {
+        SolverSettings changed;
+        move.set(changed);
+        CHECK_MSG(!changed.IsDefault(), std::string(move.name) + ": the premise, a value that is not the default");
+        const uint64_t hash = hashWithSolver(changed);
+        CHECK_MSG(hash != standing, std::string(move.name) + " is part of the hash");
+        CHECK_MSG(std::find(seen.begin(), seen.end(), hash) == seen.end(), std::string(move.name) + " hashes differently from every other field's change");
+        seen.push_back(hash);
+    }
+    CHECK_MSG(std::size(kSolverFieldMoves) == 13, "all thirteen fields are in the table");
+
+    // Two worlds that differ only in the order the fields were assigned are one world.
+    SolverSettings forward;
+    for (const SolverFieldMove& move : kSolverFieldMoves) move.set(forward);
+    SolverSettings backward;
+    for (size_t i = std::size(kSolverFieldMoves); i-- > 0;) kSolverFieldMoves[i].set(backward);
+    CHECK_MSG(forward == backward && hashWithSolver(forward) == hashWithSolver(backward), "the order the fields were set in is not state");
+    CHECK_MSG(hashWithSolver(forward) != standing, "(and all of them moved is not the default)");
+
+    // The hash is a function of what the solver USES: a value that sanitises to the default hashes as the default, and one that sanitises to
+    // another value hashes as that.
+    SolverSettings nan;
+    nan.slop = std::numeric_limits<float>::quiet_NaN();
+    nan.stepHz = std::numeric_limits<float>::infinity();
+    CHECK_MSG(hashWithSolver(nan) == standing, "a NaN slop and an infinite rate hash as the defaults they become");
+    SolverSettings tooMany;
+    tooMany.velocityIterations = 1000;
+    SolverSettings atTheCeiling;
+    atTheCeiling.velocityIterations = 64;
+    CHECK_MSG(hashWithSolver(tooMany) == hashWithSolver(atTheCeiling) && hashWithSolver(tooMany) != standing, "a count of 1000 hashes as the 64 it is used as");
+    SolverSettings none;
+    none.velocityIterations = 0;
+    SolverSettings one;
+    one.velocityIterations = 1;
+    CHECK_MSG(hashWithSolver(none) == hashWithSolver(one), "and 0 as 1");
+    SolverSettings negativeZero;
+    negativeZero.sleepTime = -0.0f;
+    SolverSettings positiveZero;
+    positiveZero.sleepTime = 0.0f;
+    CHECK_MSG(hashWithSolver(negativeZero) == hashWithSolver(positiveZero), "-0 hashes as +0 (the hash reads bits, and Sanitised() makes them the same)");
+
+    // It folds beside the two switches without touching them: with a switch on and a default solver the hash is what it was with the switch alone.
+    entt::registry switchOnly;
+    buildScene(switchOnly);
+    PhysicsSettings sorted;
+    sorted.sortedContactExits = true;
+    switchOnly.ctx().insert_or_assign<PhysicsSettings>(PhysicsSettings(sorted));
+    entt::registry switchAndSolver;
+    buildScene(switchAndSolver);
+    sorted.solver.slop = 0.006f;
+    switchAndSolver.ctx().insert_or_assign<PhysicsSettings>(std::move(sorted));
+    CHECK_MSG(StateHash::Compute(switchOnly) != StateHash::Compute(switchAndSolver), "a solver change under a switch is a different world still");
+}
+
 static void runTests() {
     testACameraMovedOnTheTickIsDrawnBetweenTicks();
     testTheDrawnCameraNeverReachesTheTick();
@@ -2341,6 +2440,7 @@ static void runTests() {
     testAContributorNameIsClaimedOnce();
     testSleepStateIsPartOfTheState();
     testTheClockIsDerivedRatherThanAccumulated();
+    testNonDefaultSolverSettingsAreInTheHashOnlyWhenSet();
 }
 
-TEST_MAIN("test_determinism", 144)
+TEST_MAIN("test_determinism", 187)

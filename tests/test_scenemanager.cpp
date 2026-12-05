@@ -238,6 +238,59 @@ static void testThePublishedManagerSurvivesTheLoadItPerforms() {
     CHECK(scenes.HasPending());
 }
 
+static void testNewSceneAndALoadReplaceTheSolverSettings() {
+    // S32: the solver's settings live in the context beside gravity, and a cleared registry keeps its context. A previous scene's slop and
+    // iteration counts must be gone after New Scene (back to the defaults) and after a file load (the file's, or the defaults when it has none).
+    entt::registry registry;
+    makeTagged(registry, "A");
+    PhysicsSettings previous;
+    previous.solver.slop = 0.05f;
+    previous.solver.velocityIterations = 3;
+    previous.solver.stepHz = 120.0f;
+    registry.ctx().insert_or_assign<PhysicsSettings>(std::move(previous));
+
+    SceneManager scenes;
+    scenes.RequestNew();
+    SerializationResult result{};
+    CHECK(scenes.ApplyPending(registry, result) && result.ok);
+    const auto* settings = registry.ctx().find<PhysicsSettings>();
+    CHECK_MSG(settings != nullptr && settings->solver.IsDefault() && settings->solver == SolverSettings{},
+              "a new scene starts from the default solver settings, not the last scene's");
+
+    // A file that sets some, loaded over a scene that has others: the file's, and nothing of the other scene's.
+    const std::string path = "test_sm_solver_tmp.scene";
+    {
+        entt::registry source;
+        makeTagged(source, "OnDisk");
+        PhysicsSettings authored;
+        authored.solver.slop = 0.02f;
+        authored.solver.stepHz = 90.0f;
+        source.ctx().insert_or_assign<PhysicsSettings>(std::move(authored));
+        CHECK(SceneSerializer::Serialize(source, path).ok);
+    }
+    registry.ctx().get<PhysicsSettings>().solver.velocityIterations = 3;
+    registry.ctx().get<PhysicsSettings>().solver.sleepTime = 2.0f;
+    scenes.RequestLoad(path);
+    CHECK(scenes.ApplyPending(registry, result));
+    std::remove(path.c_str());
+    CHECK_MSG(result.ok, "the file loads: " + result.message);
+    const SolverSettings& loaded = registry.ctx().get<PhysicsSettings>().solver;
+    CHECK_MSG(loaded.slop == 0.02f && loaded.stepHz == 90.0f, "the file's settings are read");
+    CHECK_MSG(loaded.velocityIterations == 8 && loaded.sleepTime == 0.5f, "and the earlier scene's iterations and sleep time are gone, not inherited");
+
+    // And one with no solver keys at all resets what the last one set.
+    const std::string plain = "test_sm_solver_plain_tmp.scene";
+    {
+        entt::registry source;
+        makeTagged(source, "OnDisk");
+        CHECK(SceneSerializer::Serialize(source, plain).ok);
+    }
+    scenes.RequestLoad(plain);
+    CHECK(scenes.ApplyPending(registry, result));
+    std::remove(plain.c_str());
+    CHECK_MSG(result.ok && registry.ctx().get<PhysicsSettings>().solver.IsDefault(), "a scene saved with default settings is back to the defaults");
+}
+
 static void runTests() {
     testStartsOnTheDefaultAndCleanly();
     testRequestLoadDoesNotTouchTheRegistryUntilApplied();
@@ -248,6 +301,7 @@ static void runTests() {
     testApplyPendingIsANoOpWhenNothingIsQueued();
     testAdoptLoadedNamesTheSceneStartupOpened();
     testThePublishedManagerSurvivesTheLoadItPerforms();
+    testNewSceneAndALoadReplaceTheSolverSettings();
 }
 
-TEST_MAIN("test_scenemanager", 33)
+TEST_MAIN("test_scenemanager", 42)

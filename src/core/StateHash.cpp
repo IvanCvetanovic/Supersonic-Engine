@@ -433,6 +433,32 @@ uint64_t Compute(const entt::registry& registry) {
                 (physics->stableContactOrder ? 1u : 0u) | (physics->sortedContactExits ? 2u : 0u));
             hash = mix(hash, &switches, 1);
         }
+
+        // The solver's tuning numbers (PhysicsSettings::solver) change what every tick computes, so a run under one value and a replay under another
+        // are two simulations and must disagree at the first checkpoint, not agree by luck. The SANITISED block is folded, so the hash is a function
+        // of what the solver used (a NaN slop hashes as the default it becomes), and ONLY when it is not the defaults: nothing is mixed at the
+        // defaults, which is what every recording, kCanonical and every game's baseline were made against. One marker byte, so that the block can be
+        // told from the switch byte before it, then each field's bytes in declaration order (a count as its four bytes, a float by its bits).
+        const SolverSettings solver = physics->solver.Sanitised();
+        if (!solver.IsDefault()) {
+            constexpr unsigned char kSolverMarker = 0x53;   // 'S'
+            hash = mix(hash, &kSolverMarker, 1);
+            const int32_t velocityIterations = solver.velocityIterations;
+            const int32_t jointIterations = solver.jointIterations;
+            hash = mix(hash, &velocityIterations, sizeof(velocityIterations));
+            hash = mix(hash, &jointIterations, sizeof(jointIterations));
+            hash = mixFloat(hash, solver.slop);
+            hash = mixFloat(hash, solver.correction);
+            hash = mixFloat(hash, solver.restVelocity);
+            hash = mixFloat(hash, solver.bounceBurial);
+            hash = mixFloat(hash, solver.sleepLinearVelocity);
+            hash = mixFloat(hash, solver.sleepAngularVelocity);
+            hash = mixFloat(hash, solver.sleepTime);
+            hash = mixFloat(hash, solver.sleepWakeDistance);
+            hash = mixFloat(hash, solver.defaultFriction);
+            hash = mixFloat(hash, solver.defaultRestitution);
+            hash = mixFloat(hash, solver.stepHz);
+        }
     }
 
     // THE WORLD HOLD (core/TimeControl.hpp), which is the one piece of the pacing dial that is state: it

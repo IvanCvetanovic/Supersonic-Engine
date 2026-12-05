@@ -10,6 +10,7 @@
 #include "core/Components.hpp"
 #include "core/EntityIds.hpp"
 #include "core/EntityLookup.hpp"
+#include "core/PhysicsSettings.hpp"
 #include "core/PlayMode.hpp"
 #include "core/SceneSerializer.hpp"
 
@@ -609,6 +610,46 @@ static void testColliderAndCameraFlagsSurviveAnUndo() {
     CHECK_MSG(sawListener, "the audio listener must survive");
 }
 
+static void testASolverSettingEditIsOneUndoStepAndSurvivesPlayAndStop() {
+    // S32: the Inspector edits PhysicsSettings in place. Undo, redo and Play/Stop all work by serialising the registry, so a setting the scene
+    // text does not carry is silently reset by the next undo and never recorded as a step: what is held here is that it IS carried.
+    entt::registry registry;
+    addEntity(registry, "Cube");
+    registry.ctx().insert_or_assign<PhysicsSettings>(PhysicsSettings{});
+
+    EditHistory history;
+    history.Reset(registry);
+    CHECK_MSG(!history.CommitIfChanged(registry), "the default settings are no change");
+
+    registry.ctx().get<PhysicsSettings>().solver.slop = 0.0123456789f;
+    CHECK_MSG(history.CommitIfChanged(registry), "an edit of solver.slop is a step");
+    CHECK_MSG(!history.CommitIfChanged(registry), "and one step, however often it is asked");
+    CHECK_EQ(history.UndoDepth(), size_t{1});
+
+    // A drag that passes through an unsafe value is the value the solver uses: iterations 0 is recorded as 1, and so is a later 1.
+    registry.ctx().get<PhysicsSettings>().solver.velocityIterations = 0;
+    CHECK_MSG(history.CommitIfChanged(registry), "a mid-drag zero in the iteration count is recorded as the 1 it is used as");
+    registry.ctx().get<PhysicsSettings>().solver.velocityIterations = 1;
+    CHECK_MSG(!history.CommitIfChanged(registry), "and the 1 that follows it is the same state, not a second step");
+
+    CHECK(history.Undo(registry));
+    CHECK_MSG(registry.ctx().get<PhysicsSettings>().solver.velocityIterations == 8, "undo gives the iteration count back");
+    CHECK_MSG(registry.ctx().get<PhysicsSettings>().solver.slop == 0.0123456789f, "and leaves the slop, to the bit");
+    CHECK(history.Undo(registry));
+    CHECK_MSG(registry.ctx().get<PhysicsSettings>().solver.IsDefault(), "a second undo is back to the defaults");
+    CHECK(history.Redo(registry));
+    CHECK_MSG(registry.ctx().get<PhysicsSettings>().solver.slop == 0.0123456789f, "and redo puts the slop back, to the bit");
+
+    // Play snapshots the scene and Stop restores it: a setting edited while playing is live tuning, discarded at Stop.
+    PlayMode play;
+    CHECK(play.Play(registry).ok);
+    registry.ctx().get<PhysicsSettings>().solver.sleepTime = 3.0f;
+    registry.ctx().get<PhysicsSettings>().solver.slop = 0.5f;
+    CHECK(play.Stop(registry).ok);
+    CHECK_MSG(registry.ctx().get<PhysicsSettings>().solver.sleepTime == 0.5f && registry.ctx().get<PhysicsSettings>().solver.slop == 0.0123456789f,
+              "Stop restores the settings the scene had at Play, and discards the ones tuned during it");
+}
+
 static void runTests() {
     testCommitAfterUndoRecordsNothing();
     testUndoWalksBackSeveralStepsThroughFrameCommits();
@@ -633,6 +674,7 @@ static void runTests() {
     testResetClearsBothStacks();
     testLabelsDescribeTheStep();
     testCommitBeforeResetSelfInitialises();
+    testASolverSettingEditIsOneUndoStepAndSurvivesPlayAndStop();
 }
 
-TEST_MAIN("test_undo", 75)
+TEST_MAIN("test_undo", 89)

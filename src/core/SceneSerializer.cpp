@@ -13,6 +13,7 @@
 #include "core/AssetDatabase.hpp"
 #include "core/EnvironmentSettings.hpp"
 #include "core/PhysicsSettings.hpp"
+#include "core/SolverSettingsFields.hpp"
 #include "core/RandomService.hpp"
 #include "core/SimulationClock.hpp"
 #include "core/TimeControl.hpp"
@@ -31,6 +32,61 @@
 namespace Supersonic {
 
 namespace {
+
+// The solver's tuning numbers (PhysicsSettings::solver) as keys of the scene's Physics object, written ONLY when the sanitised block is not the
+// defaults, and then only the keys that are not: a scene that never touched them is written byte for byte as it always was, and one that set one
+// carries that one. At max_digits10, for these keys alone and put back after: a saved file has to reproduce the simulation its author tuned, and a
+// value like 0.0123456789 does not survive the six digits the stream writes by default (the Gravity keys keep their six: changing them would change
+// the text of every scene). The values are the SANITISED ones, which is what the solver used and what the state hash folds.
+void writeSolverSettings(std::ostream& file, const SolverSettings& solver) {
+    const SolverSettings used = solver.Sanitised();
+    if (used.IsDefault()) return;
+    const SolverSettings defaults;
+    const std::streamsize precision = file.precision(std::numeric_limits<float>::max_digits10);
+    for (const SolverField& field : kSolverFields) {
+        if (SolverFieldValue(field, used) == SolverFieldValue(field, defaults)) continue;
+        file << ", \"" << field.key << "\": ";
+        if (field.integer != nullptr) {
+            file << used.*field.integer;
+        } else {
+            file << used.*field.real;
+        }
+    }
+    file.precision(precision);
+}
+
+// The solver keys of a Physics object, each read with its default as the fallback (an absent key, a key that is not a number) and then
+// sanitised: counts held to 1..64, lengths and times to zero or more, a value that is not a finite number its default. A hand-edited file is a place
+// people put 0 and 1e999. ONE warning per load when sanitising changed anything, naming the keys (Q4 of the card: a file's out-of-range value
+// is said once; a value set from code is clamped without a word).
+SolverSettings readSolverSettings(const Json::Value& node) {
+    const SolverSettings defaults;
+    SolverSettings raw;
+    for (const SolverField& field : kSolverFields) {
+        const Json::Value& value = node[field.key];
+        if (field.integer != nullptr) {
+            raw.*field.integer = asI32(value.AsNumber(static_cast<double>(defaults.*field.integer)));
+        } else {
+            raw.*field.real = value.AsFloat(defaults.*field.real);
+        }
+    }
+    const SolverSettings safe = raw.Sanitised();
+    std::string changed;
+    size_t count = 0;
+    for (const SolverField& field : kSolverFields) {
+        // A float that is not equal to itself is NaN: not a number, and changed. (-0 equals +0 and reads as unchanged: it is the same setting.)
+        const float was = SolverFieldValue(field, raw);
+        if (was == SolverFieldValue(field, safe)) continue;
+        if (!changed.empty()) changed += ", ";
+        changed += field.key;
+        ++count;
+    }
+    if (count > 0) {
+        SUPERSONIC_LOG_WARN("SceneSerializer") << count << " solver setting(s) in the scene's Physics block were out of range and were clamped or "
+                                                  "set to their defaults: " << changed << ".";
+    }
+    return safe;
+}
 
 // The per-entity component format lives in ComponentCodec, so scenes and
 // prefabs cannot describe the same entity differently.
@@ -101,6 +157,7 @@ size_t writeScene(entt::registry& registry, std::ostream& file) {
         // committed scene file do not move; a reader treats an absent key as off.
         if (physics.stableContactOrder) file << ", \"StableContactOrder\": true";
         if (physics.sortedContactExits) file << ", \"SortedContactExits\": true";
+        writeSolverSettings(file, physics.solver);
         file << " },\n";
     }
 
@@ -422,6 +479,7 @@ void applyPhysicsSettings(entt::registry& registry, const Json::Value& root) {
         physics.groundPlaneY = node["GroundPlaneY"].AsFloat(0.0f);
         physics.stableContactOrder = node["StableContactOrder"].AsBool(false);
         physics.sortedContactExits = node["SortedContactExits"].AsBool(false);
+        physics.solver = readSolverSettings(node);
     }
 
     registry.ctx().insert_or_assign<PhysicsSettings>(std::move(physics));
