@@ -17,7 +17,7 @@ meant to move nothing at the defaults**: the proof is a set of records taken on 
 and the first job here is to take the same records on each machine.
 
 **The code to verify** is the tip of branch `wave1/a` at which this file exists (the commits are listed in the card's "As
-built"). Nothing has been pushed.
+built" and "Review and fix pass"). Nothing has been pushed.
 
 ## What S32 is, in the terms a game sees
 
@@ -27,28 +27,39 @@ built"). Nothing has been pushed.
   `restVelocity` 0.1, `bounceBurial` 0.15, `sleepLinearVelocity` 0.05, `sleepAngularVelocity` 0.05, `sleepTime` 0.5,
   `sleepWakeDistance` 1e-4, `defaultFriction` 0.4, `defaultRestitution` 0.3, `stepHz` 60. The solver reads a sanitised copy
   once a step; a scene file carries a key for a value only when it is not the default; the state hash folds the block only
-  then; `SimulationDriver::Simulate` applies `stepHz` (rounded to whole steps) for the app and the headless host both.
+  then; `SimulationDriver::Simulate` applies `stepHz` (rounded to whole steps) for the app and the headless host both, read EVERY TICK right before the solver
+  (not once a frame: a rate written from a layer inside tick k steps tick k+1 whatever the frame holds).
 - The Inspector has a **Solver** group under World Physics, closed by default. **No gate drives it, and no automated check
-  looks at it beyond the unit tests of its pure pieces: T5 is yours and an agent never marks it verified.**
+  looks at it beyond the unit tests of its pure pieces: S5 is yours and an agent never marks it verified.**
 - At the defaults nothing moves: not a hash, a replay checkpoint, a picture, a count, a scene file's text.
 
 ## What the cloud checked, and how far that goes
 
-GCC 13.3 on glibc 2.39, x64, Release, `SUPERSONIC_WERROR=ON`, Mesa lavapipe 25.2.8 under Xvfb; Clang 18.1.3 for the build of what
-changed. The cloud's numbers, from the evidence folder `/home/user/w1-evidence/S32/` (outside git), are in the card's "As built (5 December 2026)";
+GCC 13.3 on glibc 2.39, x64, Release, `SUPERSONIC_WERROR=ON`, Mesa lavapipe 25.2.8 under Xvfb; Clang 18.1.3 for a build of every target at the tip (354 steps, no warning). The cloud's numbers, from the evidence folder `/home/user/w1-evidence/S32/` (outside git), are in the card's "As built (5 December 2026)" and "Review and fix pass";
 the ones to compare a different compiler or machine against:
 
 - `physics_bench` (Release, GCC): `stacks d4249878ec95c880`, `queries cbcced82187a528c`, `chains 1742f35dae6322aa`, before the change (a scratch
   worktree of `c877307`) and after.
-- Last line of each suite S32 touches, at the tip (GCC and Clang agree; at `c877307`, in brackets): `test_physics` 797 checks (390), `test_serialize` 818 (687),
-  `test_determinism` 317 (242), `test_scenemanager` 55 (45), `test_undo` 179 (163), `test_simdriver` 1808 with the plugin beside the binary (1788); unchanged:
-  `test_launchoptions` 6527, `test_replay` 1469, `test_debugdraw` 343, `test_speed` 466.
-- All 79 ctest entries pass on GCC (`test_hotreload` Skipped: the cloud box is root). `test_scriptabi`'s one wall-clock case (the growth of a hierarchy walk,
+- Last line of each suite S32 touches, at the tip (GCC; at `c877307`, in brackets): `test_physics` 813 checks (390), `test_serialize` 846 (687),
+  `test_determinism` 321 (242), `test_scenemanager` 57 (45), `test_undo` 186 (163), `test_simdriver` 1822 with the plugin beside the binary (1788); unchanged:
+  `test_launchoptions` 6527, `test_replay` 1469, `test_debugdraw` 343, `test_speed` 466. (The counts of the first sitting were 797, 818, 317, 55, 179 and 1808: the review
+  pass added checks, see the card's "Review and fix pass". Clang 18.1.3 makes the same six counts.)
+- All 79 ctest entries pass on GCC (`test_hotreload` Skipped: the cloud box is root). `tools/verify-headless-link.sh` (inside `tools/check.sh headless`) used to fail by itself under load
+  (a `printf | grep -q` under `pipefail`: six copies run at once failed all six); it passes twelve of twelve since the review fixed it, and if it fails on a Linux machine it is a finding (on Windows the link check says NOT CHECKED). `test_scriptabi`'s one wall-clock case (the growth of a hierarchy walk,
   threshold 9) failed in 3 of 8 runs at a load average of 10 to 14 and passes alone: if it fails on a laptop under load, run it alone.
 - `tools/check.sh replay` (eleven pins), `headless`, `corpus` (with the old binary's traces as the base), `frames`, `docs` pass; the speed scenes' counts equal
   `tools/speed/counts.json`; `tools/fixtures.py diff` of the old and the new engine: 11 of 11 identical.
 - The default hash of `buildScene` with a default `PhysicsSettings` is `1412746410774041804`, and the hash with all thirteen solver fields moved is
-  `6751758342330531339` (the second reproduced by an independent FNV-1a in Python over the documented layout). Neither reads a simulated float.
+  `6751758342330531339` (the second reproduced by an independent FNV-1a in Python over the documented layout). Neither reads a simulated float. With a switch on and the
+  DEFAULT solver the hashes are what they were at `c877307` (measured there by a probe against that tree's own library): `StableContactOrder` alone
+  `3862434114686834775`, `SortedContactExits` alone `3862435214198462986`, both `3862436313710091197`; with slop 0.006 on top of each (the solver folded AFTER the switches,
+  by an independent FNV-1a started from those three): `432635006967452367`, `7687336679525475588`, `15273173620154279441`. `test_determinism` pins all six.
+- **What the pre-change record cannot see.** The records taken before the first edit (the bench's three checksums, `kCanonical`, both trails) do not move if the DEFAULT of
+  `sleepWakeDistance` is mistyped by 10 per cent (the review raised it to 1.1e-4 and every one of them stood), and the bench alone also misses `defaultFriction`,
+  `defaultRestitution` and `sleepAngularVelocity` at +10 per cent (`kCanonical` and the trails catch those three). Nothing is wrong today: the default is bit-equal to the
+  deleted `1e-4f`. That default is held by `testDefaultSolverSettingsAreTheConstantsTheEngineAlwaysHad` (the literal) and, since the review, by what it does
+  (`testSleepSettings`: a sleeper moved by 0.9e-4 stays asleep and one moved by 1.1e-4 wakes, on each axis). If a laptop's `test_physics` fails there, that is a defect of
+  the wake distance's use or default, not a number to widen.
 - The Inspector, once, through `--screenshot-ui` on lavapipe with the group forced open in a scratch build (so an agent, and no person, has seen it): ten rows
   (two counts, eight floats) and a Reset beside each, `Solver (3 changed)` over a group with three marked rows, `Advanced (1 changed)`, and the rate line with
   its "asked for" clause; nothing asserted. The pictures are in the evidence folder, not in git.
@@ -68,7 +79,7 @@ are read-only data); `tools/check.sh asan` (the orchestrator runs it once per in
 | `test_determinism` on MSVC | `kCanonical`, both recorded trails and the id-seeded constant unchanged | the new cases add checks, the pins are not edited |
 | the pinned replays (`MainScene`, `TimeStutter`, `RandomWalk`, `SignalDemo`) | their pinned checkpoints, unchanged | the hash folds nothing at the defaults |
 | a replay recorded with `--record` under a scene whose Physics block has `"StepHz": 120`, replayed against the same scene with the key removed | `Replay diverged at tick 0` | the hash folds the block when it is not the default |
-| the same scene run `--headless` and windowed | the same `hash=` | the step is applied in the shared tick |
+| a recording made by the windowed engine under a scene whose Physics block has `"StepHz": 120`, replayed by `SupersonicHeadless` (S4, item 5) | `Replay reproduced 120 of 120` and exit 0, and the corrupted-checkpoint control fails at its tick | the step is applied in the shared tick, so both programs make two 1/120 steps a tick |
 
 ## The checklist
 
@@ -134,6 +145,21 @@ sed 's/"GroundPlaneY": 0 }/"GroundPlaneY": 0, "StepHz": 120 }/' assets/scenes/Ma
 ```
 Expect (if `MainScene.scene` has a Physics line that ends in `"GroundPlaneY": 0 }`; open the file and adjust the pattern if it does not) `Replay diverged at tick 0` and a non-zero exit:
 the scene differs from the one recorded, in a setting the hash folds. Then record under `MainScene120.scene` and replay under the same: reproduced.
+5. **The two programs, once, with a non-default step** (replaces the loose line "the same scene run `--headless` and windowed", which no step produced: the windowed engine prints no `hash=`; its recording's checkpoints are what carry it). Record
+   with the windowed engine under `MainScene120.scene`, replay with the program that has no window:
+
+```
+# Git Bash
+./build/Release/SupersonicEngine.exe --hidden --frames 120 --fixed-step --scene MainScene120.scene --record rec120.replay
+./build/Release/SupersonicHeadless.exe --scene MainScene120.scene --replay rec120.replay
+```
+```
+# PowerShell
+.\build\Release\SupersonicEngine.exe --hidden --frames 120 --fixed-step --scene MainScene120.scene --record rec120.replay
+.\build\Release\SupersonicHeadless.exe --scene MainScene120.scene --replay rec120.replay
+```
+   Expect `Replay reproduced 120 of 120 recorded tick(s)` on the second command and exit 0 (a `[Headless] ... result=ok` line). Then the same with `StepHz` removed from the scene given to the second command: `Replay diverged at tick 0`
+   and exit 1. (`tools/check.sh headless` and `corpus` run the same crossing for the pinned scenes on Linux; this one puts a non-default step through it.)
 
 ### S5: The Inspector, by eye (a person; an agent never marks this verified)
 
@@ -150,6 +176,9 @@ On each laptop, once, from the repository root, open the editor with `assets/sce
   it; save the scene (**Ctrl+S**), reopen it: the value is there; look at the saved `.scene`: the Physics line carries exactly the keys that are not defaults (and a scene with none is the line it always was).
 - **Reset all solver settings** puts every row back.
 - Layout: nothing overlaps at 100 per cent and at the laptop's display scaling; the unit and default are readable in the tooltip; the mark column does not shift the rows when it appears.
+- **The two grey notes wrap.** The rate line under the group's title and the footnote under "Reset all solver settings" are wrapped text (the review of S32 found the footnote clipped at the panel's edge: it ended at "A changed numbe" in a
+  1900-pixel window). Drag the Inspector narrower and then wider: both lines re-flow onto more lines and back, and no line is cut off at the panel's edge. (The two older grey lines of World Physics, gravity's and the ground plane's, are the
+  panel's and were not changed: if one of them clips when the panel is narrow, that is not a finding about S32.)
 
 Take one `--screenshot-ui` of it on each laptop (the group is closed at launch: open it, close the editor so `imgui.ini` is written, then run
 `SupersonicEngine.exe --frames 120 --screenshot-ui C:\absolute\path\solver.png`; ImGui does not persist a tree node's open state, so if the group is
@@ -166,6 +195,24 @@ Run each game's suites at its own pin, then with the new engine, and compare out
 Q1: `stepHz` is a scene setting, default 60, under the Advanced fold. Q2: the frame-loop limits stay constants. Q3: bounce burial and the wake distance are settings, under Advanced.
 Q4: a value read from a scene file that is out of range is clamped and logged once per load; a value set from code is clamped silently. Q5: scene-wide only. Q6: the game tick is shown, read-only,
 and not editable. The plan's standing decisions (one solver, the platformer path first) were in use and nothing here depends on them.
+
+## Rows for the integrator's local-testing queue
+
+The queue the integrator keeps (the "local testing queue" of 5 December, on the integration branch, which this branch does not carry) says in its Section 8 that each landed Wave 1 card appends its rows
+as W1.xx with the same six columns. This card could not edit it from here, so the rows are below, ready to paste (numbered W1.xx by the integrator; the Source is this file's step). Two groups of existing
+rows are tied to `c877307` and are stale at the S32 tip, and the integrator should re-read them: the MSVC `test_determinism` row (5.58) expects 242 checks, and the S32 tip makes 321; and the two E0.3
+rows that take `physics_bench` and `kCanonical` (2.11 and 2.03) are the same measurements as S1 and S2 below, so one run of each can serve both if it is taken at the S32 tip as well as at `c877307`.
+
+| Done | Where | Who | What | Expect | Source |
+|---|---|---|---|---|---|
+| [ ] | MSVC machine | agent | W1.xx S32 S1: at `c877307` (the parent of S32's first commit) build `physics_bench` (benchmarks on) and `test_determinism`, Release, and run both | Three lines `stacks`, `queries`, `chains` with a checksum each, written down; `test_determinism` passes with `kCanonical` 9336017844395371136 and both trails. MSVC's checksums are not GCC's (`d4249878ec95c880`, `cbcced82187a528c`, `1742f35dae6322aa`) and need not be | S32 S1 |
+| [ ] | MSVC machine | agent | W1.xx S32 S2: the same two targets at the S32 tip | The three checksums equal S1's, line for line. A difference is a defect of S32, never a number to re-pin | S32 S2 |
+| [ ] | MSVC machine | agent | W1.xx S32 S3: every suite at the S32 tip, Debug and Release, `-DSUPERSONIC_WERROR=ON`, then `ctest` in both | Zero warnings; every entry passes (`test_hotreload` as the machine decides); `test_physics` 813, `test_serialize` 846, `test_determinism` 321, `test_scenemanager` 57, `test_undo` 186, `test_simdriver` 1822 checks (with `GameScripts` beside it) | S32 S3 |
+| [ ] | MSVC machine | agent | W1.xx S32 S4.1 to S4.3: the four pinned replays and their controls through `tools/verify-replay.ps1`, then MainScene recorded on one laptop and replayed on the other, both ways | The pinned checkpoints unchanged; 180 of 180 reproduced; the corrupted checkpoint caught; across the CPUs the same hashes | S32 S4 |
+| [ ] | one laptop | agent | W1.xx S32 S4.4: record MainScene, then replay it against the same scene with `"StepHz": 120` added | `Replay diverged at tick 0` and a non-zero exit; recording under the 120 scene and replaying under it reproduces | S32 S4 |
+| [ ] | one laptop | agent | W1.xx S32 S4.5: record MainScene120 with the windowed engine, replay it with `SupersonicHeadless` | `Replay reproduced 120 of 120 recorded tick(s)`, exit 0; with `StepHz` removed from the scene given to the second command, `Replay diverged at tick 0`, exit 1 | S32 S4 |
+| [ ] | both laptops | agent, eyes once | W1.xx S32 S5: the Inspector's Solver group by eye (the closed group, ten rows and their Reset, the orange mark, the title's count, the Advanced fold, the rate line, Play/Stop, undo, save and reopen, the two grey notes wrapping when the panel is narrow) and one `--screenshot-ui` | Each bullet of S5 as written there. An agent never marks this verified | S32 S5 |
+| [ ] | the PC or a laptop | agent | W1.xx S32 S6: both games' own suites, at their pin and with the S32 engine (Penumbra `test_pn_all`, Magic Portals `test_mp` and its route suites) | The same verdicts and counts: neither game sets a solver field, and Magic Portals assigns a whole `PhysicsSettings` every tick, which sets the block to its defaults | S32 S6 |
 
 ## How to report
 
