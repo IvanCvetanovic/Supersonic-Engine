@@ -989,6 +989,22 @@ void testWorkWithNothingToDoAllocatesNothing() {
     CHECK(Activation::SetActive(registry, root, true));
     after = Allocations::Count();
     CHECK_MSG(after > before, "(the control) a parent switched on does walk its subtree, and the counter sees that: " + std::to_string(after - before));
+
+    // Where NOTHING in the registry is interpolated there is no history to forget, and even a parent with children switched on walks nothing
+    // (the statement sweep of Activation.cpp found this early-out held by no case: deleting it changed no result, only the cost).
+    entt::registry plain;
+    const entt::entity plainRoot = plain.create();
+    plain.emplace<TransformComponent>(plainRoot);
+    for (int i = 0; i < 50; ++i) {
+        const entt::entity child = plain.create();
+        plain.emplace<TransformComponent>(child);
+        plain.emplace<HierarchyComponent>(child, plainRoot);
+    }
+    Activation::SetActive(plain, plainRoot, false);
+    before = Allocations::Count();
+    CHECK(Activation::SetActive(plain, plainRoot, true));
+    after = Allocations::Count();
+    CHECK_MSG(after == before, "a parent switched on in a world with nothing interpolated builds no child map: " + std::to_string(after - before));
 }
 
 } // namespace
