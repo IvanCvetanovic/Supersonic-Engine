@@ -1,6 +1,8 @@
 #include "editor/InspectorPanel.hpp"
 #include "core/PhysicsSettings.hpp"
 #include "core/RenderSettings.hpp"
+#include "core/SimulationClock.hpp"
+#include "core/SolverSettingsFields.hpp"
 #include <string>
 
 #include "renderer/PointShadow.hpp"
@@ -142,6 +144,81 @@ bool acceptAssetDrop(const char* payloadType, std::string& out) {
 
 } // namespace
 
+namespace {
+
+// One row of the solver group: the drag (held to the row's range, typed values too), a mark in front of it when it is not the default, a Reset
+// beside it that is off at the default, and a tooltip that says what it is, in what unit and what it was. It edits the value IN PLACE, in the
+// registry's context, like the rows above it: undo and Play/Stop work through the scene text (core/SceneSerializer.cpp writes every solver key that
+// is not a default), and the solver reads the block sanitised. Returns whether the row changed.
+bool drawSolverRow(const SolverField& field, SolverSettings& solver) {
+    const SolverSettings defaults;
+    const bool atDefault = SolverFieldIsDefault(field, solver);
+    bool changed = false;
+    ImGui::PushID(field.key);
+
+    // The mark takes the same width on every row (invisible when there is nothing to mark) so that turning one on does not shift the others.
+    ImGui::TextColored(atDefault ? ImVec4(0.0f, 0.0f, 0.0f, 0.0f) : ImVec4(1.0f, 0.6f, 0.2f, 1.0f), "*");
+    ImGui::SameLine(0.0f, 4.0f);
+    if (field.integer != nullptr) {
+        changed = ImGui::DragInt(field.label, &(solver.*field.integer), field.dragSpeed, static_cast<int>(field.minValue),
+                                 static_cast<int>(field.maxValue), field.format, ImGuiSliderFlags_AlwaysClamp);
+    } else {
+        changed = ImGui::DragFloat(field.label, &(solver.*field.real), field.dragSpeed, field.minValue, field.maxValue, field.format,
+                                   ImGuiSliderFlags_AlwaysClamp);
+    }
+    if (field.integer != nullptr) {
+        ImGui::SetItemTooltip("%s\nUnit: %s. Default: %d.%s", field.tip, field.unit, defaults.*field.integer, atDefault ? "" : "  (changed)");
+    } else {
+        ImGui::SetItemTooltip("%s\nUnit: %s. Default: %g.%s", field.tip, field.unit, static_cast<double>(defaults.*field.real),
+                              atDefault ? "" : "  (changed)");
+    }
+
+    ImGui::SameLine();
+    ImGui::BeginDisabled(atDefault);
+    if (ImGui::SmallButton("Reset")) {
+        ResetSolverField(field, solver);
+        changed = true;
+    }
+    ImGui::EndDisabled();
+    ImGui::PopID();
+    return changed;
+}
+
+// The solver's tuning numbers (PhysicsSettings::solver), as a group under World Physics. Closed until asked for, and its title says how many rows
+// are not their defaults, so a setting edited and forgotten is visible from outside the group: a changed number is a different simulation (it is
+// in the state hash, and a replay recorded under another fails at its first checkpoint).
+void drawSolverGroup(entt::registry& registry, SolverSettings& solver) {
+    if (!ImGui::TreeNode((SolverGroupTitle(solver) + "###SolverGroup").c_str())) return;
+
+    // The game's tick is the scene's Simulation.TickRate and is NOT editable here (SimulationClock is constant for the run and is re-created whole
+    // on every load); what is shown is the solver's rate inside it, which is not always the rate that was asked for.
+    const SimulationClock* clock = registry.ctx().find<SimulationClock>();
+    const float tick = (clock != nullptr && clock->fixedDelta > 0.0f) ? clock->fixedDelta : kDefaultGameTick;
+    ImGui::TextDisabled("%s", FormatSolverRate(solver, tick).c_str());
+
+    for (const SolverField& field : kSolverFields) {
+        if (!field.advanced) drawSolverRow(field, solver);
+    }
+
+    const size_t advancedChanged = SolverFieldsChanged(solver, /*advancedOnly=*/true);
+    const std::string advancedTitle = advancedChanged == 0 ? std::string("Advanced") : "Advanced (" + std::to_string(advancedChanged) + " changed)";
+    if (ImGui::TreeNode((advancedTitle + "###SolverAdvanced").c_str())) {
+        for (const SolverField& field : kSolverFields) {
+            if (field.advanced) drawSolverRow(field, solver);
+        }
+        ImGui::TreePop();
+    }
+
+    ImGui::BeginDisabled(solver.IsDefault());
+    if (ImGui::SmallButton("Reset all solver settings")) solver = SolverSettings{};
+    ImGui::EndDisabled();
+    ImGui::TextDisabled("Metres, seconds and hertz, for a world about the size of a person and a crate. Edited while playing is live tuning: it is "
+                        "discarded at Stop, and never recorded. A changed number is a different simulation.");
+    ImGui::TreePop();
+}
+
+} // namespace
+
 // Scene-level physics, shown where the inspector would otherwise be empty.
 //
 // It belongs to the scene rather than to any entity, so there is nothing to
@@ -170,6 +247,9 @@ void InspectorPanel::drawWorldSettings(entt::registry& registry) {
                         "default: it has no friction, nothing can fall below it, "
                         "and there is nothing to select when it catches something "
                         "unexpectedly.");
+
+    ImGui::Spacing();
+    drawSolverGroup(registry, physics.solver);
 
     ImGui::Spacing();
     if (!ImGui::CollapsingHeader("Bloom", ImGuiTreeNodeFlags_DefaultOpen)) return;
