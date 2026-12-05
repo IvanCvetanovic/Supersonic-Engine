@@ -146,6 +146,14 @@ bool acceptAssetDrop(const char* payloadType, std::string& out) {
 
 namespace {
 
+// Disabled-looking text that WRAPS at the panel's edge. ImGui::TextDisabled does not wrap: a sentence longer than the panel is clipped at its edge (the solver group's
+// footnote ended at "A changed numbe" in a 1900-pixel window, the first time it was looked at), and an inspector is a docked panel that is dragged narrower than that.
+void textDisabledWrapped(const std::string& text) {
+    ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+    ImGui::TextWrapped("%s", text.c_str());
+    ImGui::PopStyleColor();
+}
+
 // One row of the solver group: the drag (held to the row's range, typed values too), a mark in front of it when it is not the default, a Reset
 // beside it that is off at the default, and a tooltip that says what it is, in what unit and what it was. It edits the value IN PLACE, in the
 // registry's context, like the rows above it: undo and Play/Stop work through the scene text (core/SceneSerializer.cpp writes every solver key that
@@ -194,7 +202,7 @@ void drawSolverGroup(entt::registry& registry, SolverSettings& solver) {
     // on every load); what is shown is the solver's rate inside it, which is not always the rate that was asked for.
     const SimulationClock* clock = registry.ctx().find<SimulationClock>();
     const float tick = (clock != nullptr && clock->fixedDelta > 0.0f) ? clock->fixedDelta : kDefaultGameTick;
-    ImGui::TextDisabled("%s", FormatSolverRate(solver, tick).c_str());
+    textDisabledWrapped(FormatSolverRate(solver, tick));
 
     for (const SolverField& field : kSolverFields) {
         if (!field.advanced) drawSolverRow(field, solver);
@@ -212,7 +220,7 @@ void drawSolverGroup(entt::registry& registry, SolverSettings& solver) {
     ImGui::BeginDisabled(solver.IsDefault());
     if (ImGui::SmallButton("Reset all solver settings")) solver = SolverSettings{};
     ImGui::EndDisabled();
-    ImGui::TextDisabled("Metres, seconds and hertz, for a world about the size of a person and a crate. Edited while playing is live tuning: it is "
+    textDisabledWrapped("Metres, seconds and hertz, for a world about the size of a person and a crate. Edited while playing is live tuning: it is "
                         "discarded at Stop, and never recorded. A changed number is a different simulation.");
     ImGui::TreePop();
 }
