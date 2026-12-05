@@ -16,6 +16,7 @@
 #include "SpeedScenes.hpp"
 #include "core/AnimationLibrary.hpp"
 #include "core/AnimationSystem.hpp"
+#include "core/Activation.hpp"
 #include "core/Components.hpp"
 #include "core/GpuTimings.hpp"
 #include "core/Json.hpp"
@@ -930,6 +931,66 @@ void testAllocationCeilings() {
     }
 }
 
+// Work with nothing to do costs nothing. The review of card S5 found two places where a hierarchical world paid a whole pass over its
+// hierarchy (a child map of every parented entity: an allocation, a sort) for an answer that was already known: a tick with any queued
+// command and NO destroy (the script engine hands CollectSubtrees an empty list of roots), and a SetActive(true) on an entity that was
+// already on. Neither changes a result, so a count is the only way to see them: allocations, which are counted only where they can be
+// (an optimised build without a sanitizer) and are asserted as exact zeros, with a control that the same call WITH something to do
+// does allocate, because a counter that reads zero everywhere would pass.
+void testWorkWithNothingToDoAllocatesNothing() {
+    if (!Allocations::Countable()) {
+        std::cout << "test_speed: nothing-to-do allocations not counted (" << Allocations::WhyNotCounted() << ")\n";
+        return;
+    }
+    entt::registry registry;
+    const entt::entity root = registry.create();
+    registry.emplace<TransformComponent>(root);
+    std::vector<entt::entity> leaves;
+    for (int i = 0; i < 200; ++i) {
+        const entt::entity leaf = registry.create();
+        registry.emplace<TransformComponent>(leaf);
+        registry.emplace<HierarchyComponent>(leaf, root);
+        registry.emplace<InterpolatedTransformComponent>(leaf);
+        leaves.push_back(leaf);
+    }
+
+    std::vector<entt::entity> out;
+    out.reserve(1024);
+    const std::vector<entt::entity> none;
+    const std::vector<entt::entity> one{root};
+
+    uint64_t before = Allocations::Count();
+    TransformSystem::CollectSubtrees(registry, none, out);
+    uint64_t after = Allocations::Count();
+    CHECK_MSG(after == before, "collecting the subtrees of NO roots allocates nothing in a world with a hierarchy: " + std::to_string(after - before));
+    CHECK(out.empty());
+
+    before = Allocations::Count();
+    TransformSystem::CollectSubtrees(registry, one, out);
+    after = Allocations::Count();
+    CHECK_MSG(after > before && out.size() == 201, "(the control) one root does build the child map, and the counter sees it: " + std::to_string(after - before));
+
+    before = Allocations::Count();
+    const bool changed = Activation::SetActive(registry, leaves.front(), true);
+    after = Allocations::Count();
+    CHECK(!changed);
+    CHECK_MSG(after == before, "SetActive(true) on an entity that is already on allocates nothing: " + std::to_string(after - before));
+
+    // A LEAF switched on (a pooled bullet) forgets its drawing history with one pass over the parent links and no allocation...
+    Activation::SetActive(registry, leaves.front(), false);
+    before = Allocations::Count();
+    CHECK(Activation::SetActive(registry, leaves.front(), true));
+    after = Allocations::Count();
+    CHECK_MSG(after == before, "a leaf switched on in an interpolated hierarchy builds no child map: " + std::to_string(after - before));
+
+    // ...where a PARENT does walk its subtree, which is the control that shows the zero above is the shortcut and not a counter that sees nothing.
+    Activation::SetActive(registry, root, false);
+    before = Allocations::Count();
+    CHECK(Activation::SetActive(registry, root, true));
+    after = Allocations::Count();
+    CHECK_MSG(after > before, "(the control) a parent switched on does walk its subtree, and the counter sees that: " + std::to_string(after - before));
+}
+
 } // namespace
 
 static void runTests() {
@@ -951,6 +1012,7 @@ static void runTests() {
     testTheTenMaterialVariantOfTheCubesIsTenBatchesOfTheSameGrid();
     testTheComparatorCatchesAMove();
     testAllocationCeilings();
+    testWorkWithNothingToDoAllocatesNothing();
 }
 
 TEST_MAIN("test_speed", 120)

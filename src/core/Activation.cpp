@@ -58,17 +58,33 @@ void forgetDrawingHistory(entt::registry& registry, entt::entity root) {
     const auto* cameras = view.storage<InterpolatedCameraComponent>();
     if ((transforms == nullptr || transforms->empty()) && (cameras == nullptr || cameras->empty())) return;
 
-    // The root and everything under it. The collector's fast path (an empty hierarchy pool) makes this a one-element walk.
-    std::vector<entt::entity> subtree;
-    TransformSystem::CollectSubtree(registry, root, subtree);
-    for (const entt::entity member : subtree) {
+    const auto forget = [&registry](entt::entity member) {
         // Only what is ON now. The root's flag was the one that went, so every member was inactive a moment ago and the ones that
         // are active after it are exactly the ones this call switched on: a member with a flag of its own, or under an ancestor that
         // still has one, stays off, keeps its history, and forgets it when it is switched on in its turn.
-        if (!IsActive(registry, member)) continue;
+        if (!IsActive(registry, member)) return;
         if (auto* interp = registry.try_get<InterpolatedTransformComponent>(member)) interp->captured = false;
         if (auto* interp = registry.try_get<InterpolatedCameraComponent>(member)) interp->captured = false;
+    };
+
+    // The root and everything under it. A LEAF, which is what a pooled bullet is, is only itself, and a pass over the parent links
+    // finds that out with no allocation: collecting its subtree builds a child map of every parented entity in the registry (an
+    // allocation and a sort), which is what a tick that switches two hundred bullets on would otherwise pay two hundred times.
+    bool hasChildren = false;
+    for (const auto [child, hierarchy] : registry.view<const HierarchyComponent>().each()) {
+        (void)child;
+        if (hierarchy.parent == root) {
+            hasChildren = true;
+            break;
+        }
     }
+    if (!hasChildren) {
+        forget(root);
+        return;
+    }
+    std::vector<entt::entity> subtree;
+    TransformSystem::CollectSubtree(registry, root, subtree);
+    for (const entt::entity member : subtree) forget(member);
 }
 
 } // namespace
@@ -83,10 +99,11 @@ bool SetActive(entt::registry& registry, entt::entity entity, bool active) {
         return true;
     }
 
-    // remove<> on an absent component is a no-op in EnTT, but the count is what says whether it was one. A call that switches
-    // nothing on changes NOTHING, interpolation state included: per-frame code that calls it to "make sure" an entity is on
-    // would otherwise make the next tick read the drawn, frame-rate-dependent value (see the header).
-    if (registry.remove<InactiveComponent>(entity) == 0) return false;
+    // A call that switches nothing on changes NOTHING, interpolation state included: per-frame code that calls it to "make sure"
+    // an entity is on would otherwise make the next tick read the drawn, frame-rate-dependent value (see the header). all_of
+    // asks without making the tag's pool, which remove<> on a registry that never had one would.
+    if (!registry.all_of<InactiveComponent>(entity)) return false;
+    registry.remove<InactiveComponent>(entity);
     forgetDrawingHistory(registry, entity);
     return true;
 }

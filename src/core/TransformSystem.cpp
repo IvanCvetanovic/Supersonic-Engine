@@ -339,6 +339,9 @@ void TransformSystem::DecomposeWorld(const glm::mat4& world, TransformComponent&
 void TransformSystem::CollectSubtrees(const entt::registry& registry, const std::vector<entt::entity>& roots,
                                       std::vector<entt::entity>& out) {
     out.clear();
+    // No roots: nothing to collect, and the child map of every parented entity is not built to say so. The script engine asks with
+    // whatever destroys the tick queued, which is none on most ticks that queued anything (a spawn, a setPosition).
+    if (roots.empty()) return;
     // Nothing is parented (both live games build no hierarchy at all): the answer is the roots, and nothing is
     // walked, so a tick that destroys fifty bullets costs what it did when it only destroyed them.
     if (hierarchyIsEmpty(registry)) {

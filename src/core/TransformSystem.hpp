@@ -66,8 +66,9 @@ public:
     // is listed to its tip: a destroy that stopped short would leave the rest alive, one of them with a parent
     // that names a destroyed handle) and lists an entity once however a malformed hierarchy loops.
     //
-    // FAST PATH: when nothing in the registry has a parent (both live games build no hierarchy) it returns the
-    // roots and walks nothing, so a tick that destroys fifty bullets costs what it did before.
+    // FAST PATHS: no roots at all returns at once and builds nothing; and when nothing in the registry has a
+    // parent (both live games build no hierarchy) it returns the roots and walks nothing, so a tick that destroys
+    // fifty bullets costs what it did before.
     static void CollectSubtrees(const entt::registry& registry, const std::vector<entt::entity>& roots,
                                 std::vector<entt::entity>& out);
     static void CollectSubtree(const entt::registry& registry, entt::entity root, std::vector<entt::entity>& out);
