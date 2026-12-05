@@ -15,6 +15,8 @@
 #include "TestHarness.hpp"
 #include "core/ContactTracker.hpp"
 
+#include <algorithm>
+#include <unordered_set>
 #include <vector>
 
 using namespace Supersonic;
@@ -30,6 +32,33 @@ PhysicsSystem::Contact makeContact(entt::entity a, entt::entity b,
     contact.normal = normal;
     contact.isTrigger = isTrigger;
     return contact;
+}
+
+// A contact with the three fields S1 appends. `approach` is a closing speed, `impulse` a normal impulse; `point` where it touched.
+PhysicsSystem::Contact makeDetailed(entt::entity a, entt::entity b, const glm::vec3& normal, const glm::vec3& point, float impulse, float approach,
+                                    bool isTrigger = false) {
+    PhysicsSystem::Contact contact = makeContact(a, b, normal, isTrigger);
+    contact.point = point;
+    contact.impulse = impulse;
+    contact.approachSpeed = approach;
+    return contact;
+}
+
+// A speculative record, as PhysicsSystem::Update's outApproaching holds one: the pair is APART (its penetration is the negative gap).
+PhysicsSystem::Contact makeApproach(entt::entity a, entt::entity b, float approach, bool isTrigger = false) {
+    PhysicsSystem::Contact contact = makeContact(a, b, glm::vec3(0.0f, 1.0f, 0.0f), isTrigger);
+    contact.penetration = -0.05f;
+    contact.approachSpeed = approach;
+    return contact;
+}
+
+const ContactTracker::Event* eventOf(const ContactTracker& tracker, entt::entity self, entt::entity other) {
+    const auto* events = tracker.For(self);
+    if (!events) return nullptr;
+    for (const auto& event : *events) {
+        if (event.other == other) return &event;
+    }
+    return nullptr;
 }
 
 int phaseOf(const ContactTracker& tracker, entt::entity self, entt::entity other) {
@@ -347,6 +376,246 @@ static void testAHeldTickReportsNoEdgesAndKeepsThePairsForTheNextRealTick() {
     }
 }
 
+
+// ---- S1: what an event carries -------------------------------------------------------------------------------------------------------------------------------------
+
+static void testEventsCarryPointImpulseAndApproach() {
+    entt::registry registry;
+    const auto a = registry.create();
+    const auto b = registry.create();
+    ContactTracker tracker;
+
+    // One pair, reported by two physics substeps of the tick (the app concatenates them): the FIRST record decides the phase, the normal and the point; the impulses are
+    // SUMMED (what was pushed with over the tick); the approach speed is the LARGEST.
+    tracker.Update({ makeDetailed(a, b, glm::vec3(0.0f, 1.0f, 0.0f), glm::vec3(1.0f, 2.0f, 3.0f), 2.0f, 5.0f),
+                     makeDetailed(a, b, glm::vec3(1.0f, 0.0f, 0.0f), glm::vec3(9.0f, 9.0f, 9.0f), 3.0f, 7.0f) });
+    const auto* first = eventOf(tracker, a, b);
+    const auto* second = eventOf(tracker, b, a);
+    CHECK(first != nullptr && second != nullptr);
+    if (first == nullptr || second == nullptr) return;
+    CHECK_EQ(static_cast<int>(first->phase), static_cast<int>(ContactTracker::Phase::Enter));
+    CHECK_MSG(first->normal.y == 1.0f && first->normal.x == 0.0f, "the normal is the first record's");
+    CHECK_MSG(first->point == glm::vec3(1.0f, 2.0f, 3.0f), "and so is the point");
+    CHECK_MSG(first->impulse == 5.0f, "the impulses of the tick's records are summed: " + std::to_string(first->impulse));
+    CHECK_MSG(first->approachSpeed == 7.0f, "the closing speed is the largest of them: " + std::to_string(first->approachSpeed));
+    // The second half of the pair: the same place, push and speed; the normal turned round, as ever.
+    CHECK_MSG(second->normal.y == -1.0f && second->normal.x == 0.0f, "the partner reads the flipped normal");
+    CHECK_MSG(second->point == first->point && second->impulse == first->impulse && second->approachSpeed == first->approachSpeed,
+              "and the same point, impulse and approach");
+
+    // A later Stay carries its own tick's values and none of the Enter's.
+    tracker.Update({ makeDetailed(a, b, glm::vec3(0.0f, 1.0f, 0.0f), glm::vec3(4.0f, 5.0f, 6.0f), 1.5f, 0.25f) });
+    const auto* stay = eventOf(tracker, a, b);
+    CHECK(stay != nullptr);
+    if (stay != nullptr) {
+        CHECK_EQ(static_cast<int>(stay->phase), static_cast<int>(ContactTracker::Phase::Stay));
+        CHECK_MSG(stay->point == glm::vec3(4.0f, 5.0f, 6.0f) && stay->impulse == 1.5f && stay->approachSpeed == 0.25f, "a Stay reads its own tick");
+    }
+
+    // An Exit says nothing about where, how hard or how fast, as it says nothing of a direction.
+    tracker.Update({});
+    for (const auto& pair : {std::make_pair(a, b), std::make_pair(b, a)}) {
+        const auto* exit = eventOf(tracker, pair.first, pair.second);
+        CHECK(exit != nullptr);
+        if (exit == nullptr) continue;
+        CHECK_EQ(static_cast<int>(exit->phase), static_cast<int>(ContactTracker::Phase::Exit));
+        CHECK_MSG(exit->point == glm::vec3(0.0f) && exit->impulse == 0.0f && exit->approachSpeed == 0.0f && exit->normal == glm::vec3(0.0f),
+                  "an Exit carries a zero normal, point, impulse and approach speed");
+    }
+}
+
+static void testTheMergeKeepsTheOrderTheEventsWereFirstSeenIn() {
+    // Events per entity come out in the order the pairs were first seen, whatever later records of earlier pairs do: a merge that re-sorted, or moved a pair to where its LAST
+    // record was, would change what a script reads by index.
+    entt::registry registry;
+    const auto hub = registry.create();
+    const auto x = registry.create();
+    const auto y = registry.create();
+    const auto z = registry.create();
+    ContactTracker tracker;
+    tracker.Update({ makeContact(hub, y), makeContact(hub, x), makeContact(hub, y), makeContact(hub, z), makeContact(hub, x) });
+    const auto* events = tracker.For(hub);
+    CHECK(events != nullptr && events->size() == 3);
+    if (events == nullptr || events->size() != 3) return;
+    CHECK_MSG((*events)[0].other == y && (*events)[1].other == x && (*events)[2].other == z, "first-seen order: y, x, z");
+}
+
+static void testApproachMemoryIsHeldWhileClosingAndForgottenOnLeaving() {
+    entt::registry registry;
+    const auto a = registry.create();
+    const auto b = registry.create();
+    const auto c = registry.create();
+    const auto d = registry.create();
+    ContactTracker tracker;
+
+    // A pair on the approaching list for three ticks, closing at 8, 6 and 2 (the solver braking it), and then touching at the braked speed of 1: the Enter says 8.
+    tracker.Update({}, { makeApproach(a, b, 8.0f) });
+    tracker.Update({}, { makeApproach(a, b, 6.0f) });
+    tracker.Update({}, { makeApproach(a, b, 2.0f) });
+    CHECK_MSG(tracker.CountFor(a) == 0, "an approach alone is no event");
+    tracker.Update({ makeDetailed(a, b, glm::vec3(0.0f, 1.0f, 0.0f), glm::vec3(0.0f), 0.0f, 1.0f) });
+    const auto* enter = eventOf(tracker, a, b);
+    CHECK(enter != nullptr);
+    if (enter != nullptr) {
+        CHECK_EQ(static_cast<int>(enter->phase), static_cast<int>(ContactTracker::Phase::Enter));
+        CHECK_MSG(enter->approachSpeed == 8.0f, "the Enter reports the speed from before the brake: " + std::to_string(enter->approachSpeed));
+    }
+    // The memory is spent by the Enter: a Stay reads its own tick, and so does a re-entry after an Exit.
+    tracker.Update({ makeDetailed(a, b, glm::vec3(0.0f, 1.0f, 0.0f), glm::vec3(0.0f), 0.0f, 0.5f) });
+    CHECK_MSG(eventOf(tracker, a, b)->approachSpeed == 0.5f, "a Stay does not read the memory");
+    tracker.Update({});
+    tracker.Update({ makeDetailed(a, b, glm::vec3(0.0f, 1.0f, 0.0f), glm::vec3(0.0f), 0.0f, 0.75f) });
+    CHECK_MSG(eventOf(tracker, a, b)->approachSpeed == 0.75f, "after an Exit a new touch starts from nothing");
+
+    // Approaching for two ticks, then in NEITHER list for a while, then touching. A pair the solver has stopped short has no reach (its margin is its own speed), so it can
+    // be out of both lists for several ticks while it creeps in, and the memory has to outlast that: up to kApproachMemoryTicks silent ticks, and no longer.
+    const auto silentThenTouch = [&](int silentTicks) {
+        ContactTracker lapsed;
+        lapsed.Update({}, { makeApproach(c, d, 9.0f) });
+        lapsed.Update({}, { makeApproach(c, d, 2.0f) });
+        for (int i = 0; i < silentTicks; ++i) {
+            lapsed.Update({});
+            CHECK_MSG(lapsed.TrackedEntityCount() == 0, "a silent tick is no event");
+        }
+        lapsed.Update({ makeDetailed(c, d, glm::vec3(0.0f, 1.0f, 0.0f), glm::vec3(0.0f), 0.0f, 1.0f) });
+        const auto* event = eventOf(lapsed, c, d);
+        return event != nullptr ? event->approachSpeed : -1.0f;
+    };
+    CHECK_MSG(silentThenTouch(0) == 9.0f, "touching the tick after the last record reads the peak, not the last record");
+    CHECK_MSG(silentThenTouch(1) == 9.0f && silentThenTouch(5) == 9.0f, "and so does a pair that was out of sight for a few ticks");
+    CHECK_MSG(silentThenTouch(ContactTracker::kApproachMemoryTicks) == 9.0f, "up to kApproachMemoryTicks ticks of silence");
+    CHECK_MSG(silentThenTouch(ContactTracker::kApproachMemoryTicks + 1) == 1.0f, "and one more forgets it: the Enter reports only its own speed");
+
+    // A record in the list again renews the memory (the silence is counted from the LAST record), at the larger speed.
+    {
+        ContactTracker renewed;
+        renewed.Update({}, { makeApproach(c, d, 9.0f) });
+        for (int i = 0; i < ContactTracker::kApproachMemoryTicks; ++i) renewed.Update({});
+        renewed.Update({}, { makeApproach(c, d, 3.0f) });
+        for (int i = 0; i < ContactTracker::kApproachMemoryTicks; ++i) renewed.Update({});
+        renewed.Update({ makeDetailed(c, d, glm::vec3(0.0f, 1.0f, 0.0f), glm::vec3(0.0f), 0.0f, 1.0f) });
+        CHECK_MSG(eventOf(renewed, c, d)->approachSpeed == 9.0f, "a later record renews the memory without lowering it");
+    }
+
+    // Approaching and then leaving without touching reports nothing, and once the memory has lapsed nothing is left of it.
+    ContactTracker left;
+    left.Update({}, { makeApproach(a, c, 9.0f) });
+    left.Update({});
+    CHECK_MSG(left.CountFor(a) == 0 && left.CountFor(c) == 0 && left.TrackedEntityCount() == 0, "an approach that never touched is not an event of any kind");
+    for (int i = 0; i < ContactTracker::kApproachMemoryTicks + 2; ++i) left.Update({});
+    left.Update({ makeDetailed(a, c, glm::vec3(0.0f, 1.0f, 0.0f), glm::vec3(0.0f), 0.0f, 2.0f) });
+    CHECK_MSG(eventOf(left, a, c)->approachSpeed == 2.0f, "and leaves nothing behind");
+
+    // In the contact list and the approaching list in the SAME tick as a Stay: the memory has nothing to say about a pair that is already touching, and it is not carried.
+    ContactTracker staying;
+    staying.Update({ makeDetailed(a, b, glm::vec3(0.0f, 1.0f, 0.0f), glm::vec3(0.0f), 0.0f, 3.0f) });
+    staying.Update({ makeDetailed(a, b, glm::vec3(0.0f, 1.0f, 0.0f), glm::vec3(0.0f), 0.0f, 0.5f) }, { makeApproach(a, b, 20.0f) });
+    CHECK_MSG(eventOf(staying, a, b)->approachSpeed == 0.5f && eventOf(staying, a, b)->phase == ContactTracker::Phase::Stay, "a Stay ignores a record of the same tick");
+    staying.Update({});
+    staying.Update({ makeDetailed(a, b, glm::vec3(0.0f, 1.0f, 0.0f), glm::vec3(0.0f), 0.0f, 1.0f) });
+    CHECK_MSG(eventOf(staying, a, b)->approachSpeed == 1.0f, "and was not remembered for a later Enter");
+
+    // In the SAME tick as the Enter (the app concatenates substeps: the first one approaches, the second touches): the larger wins.
+    ContactTracker together;
+    together.Update({ makeDetailed(a, b, glm::vec3(0.0f, 1.0f, 0.0f), glm::vec3(0.0f), 0.0f, 1.0f) }, { makeApproach(a, b, 12.0f), makeApproach(b, a, 4.0f) });
+    CHECK_MSG(eventOf(together, a, b)->approachSpeed == 12.0f, "an approach of the same tick counts for the Enter");
+
+    // Clear() drops it all, and the pair set with it.
+    ContactTracker cleared;
+    cleared.Update({}, { makeApproach(a, b, 8.0f) });
+    cleared.Clear();
+    cleared.Update({ makeDetailed(a, b, glm::vec3(0.0f, 1.0f, 0.0f), glm::vec3(0.0f), 0.0f, 1.0f) });
+    CHECK_MSG(eventOf(cleared, a, b)->approachSpeed == 1.0f, "Clear forgets what a pair was closing at");
+
+    // A held tick is not a tick of physics: it does not age the memory, and it reports no impulse or closing speed on the Stay it makes of an Enter.
+    ContactTracker held;
+    held.Update({}, { makeApproach(c, d, 8.0f) });
+    held.HoldTick();
+    held.HoldTick();
+    held.Update({ makeDetailed(c, d, glm::vec3(0.0f, 1.0f, 0.0f), glm::vec3(0.0f), 0.0f, 1.0f) });
+    CHECK_MSG(eventOf(held, c, d)->approachSpeed == 8.0f, "a world hold does not age the approach memory");
+    held.HoldTick();
+    const auto* heldStay = eventOf(held, c, d);
+    CHECK(heldStay != nullptr);
+    if (heldStay != nullptr) {
+        CHECK_EQ(static_cast<int>(heldStay->phase), static_cast<int>(ContactTracker::Phase::Stay));
+        CHECK_MSG(heldStay->approachSpeed == 0.0f && heldStay->impulse == 0.0f, "no physics ran in a held tick: nothing was pushed and nothing closed");
+    }
+}
+
+static void testDefaultExitOrderIsUnchanged() {
+    // THE ORDER RECORDINGS DEPEND ON. With sortedContactExits off, Exit events come out in the iteration order of the SET of last tick's pairs, which differs between C++
+    // libraries and is the order every recording on disk was made against. So the reference here is the same operations on a plain unordered_set<uint64_t> of the same keys,
+    // built the same way (a set that is cleared and refilled every tick, and copy-assigned to the previous one), on whatever library runs this test: the tracker's Exit order
+    // must be that set's, however much new state the tracker has grown. A control: it passes on the tracker before S1's members as well.
+    entt::registry registry;
+    const auto hub = registry.create();
+    std::vector<entt::entity> others;
+    for (int i = 0; i < 40; ++i) others.push_back(registry.create());
+
+    const auto keyOf = [](entt::entity x, entt::entity y) {
+        auto lo = static_cast<uint64_t>(entt::to_integral(x));
+        auto hi = static_cast<uint64_t>(entt::to_integral(y));
+        if (lo > hi) std::swap(lo, hi);
+        return (lo << 32) | hi;
+    };
+
+    ContactTracker tracker;
+    std::unordered_set<uint64_t> current;
+    std::unordered_set<uint64_t> previous;
+    const auto tick = [&](const std::vector<PhysicsSystem::Contact>& touching, const std::vector<PhysicsSystem::Contact>& approaching, std::vector<uint64_t>& exits) {
+        exits.clear();
+        current.clear();
+        for (const auto& contact : touching) current.insert(keyOf(contact.a, contact.b));
+        for (const uint64_t key : previous) {
+            if (!current.count(key)) exits.push_back(key);
+        }
+        previous = current;
+        tracker.Update(touching, approaching);
+    };
+
+    // Tick 1: 40 pairs entered in a scrambled order. Tick 2: ten of them stay (with an approach list and records of both kinds in play). Tick 3: nothing: the rest exit.
+    std::vector<PhysicsSystem::Contact> touching;
+    for (int i = 0; i < 40; ++i) touching.push_back(makeDetailed(hub, others[static_cast<size_t>((i * 17) % 40)], glm::vec3(0.0f, 1.0f, 0.0f), glm::vec3(1.0f), 1.0f, 2.0f, i % 3 == 0));
+    std::vector<uint64_t> exits;
+    tick(touching, {}, exits);
+
+    std::vector<PhysicsSystem::Contact> some(touching.begin(), touching.begin() + 10);
+    tick(some, { makeApproach(hub, others[39], 9.0f) }, exits);
+    CHECK_MSG(exits.size() == 30, "thirty pairs ended on the second tick");
+    {
+        const auto* events = tracker.For(hub);
+        std::vector<entt::entity> got;
+        if (events != nullptr) {
+            for (const auto& event : *events) {
+                if (event.phase == ContactTracker::Phase::Exit) got.push_back(event.other);
+            }
+        }
+        std::vector<entt::entity> expected;
+        for (const uint64_t key : exits) {
+            const auto low = static_cast<entt::entity>(static_cast<uint32_t>(key >> 32));
+            const auto high = static_cast<entt::entity>(static_cast<uint32_t>(key & 0xFFFFFFFFull));
+            expected.push_back(low == hub ? high : low);
+        }
+        CHECK_MSG(got == expected, "the Exit events are in the order the reference set iterates its keys");
+    }
+
+    tick({}, {}, exits);
+    CHECK_MSG(exits.size() == 10, "and the ten that were left");
+    const auto* events = tracker.For(hub);
+    std::vector<entt::entity> got;
+    if (events != nullptr) {
+        for (const auto& event : *events) got.push_back(event.other);
+    }
+    std::vector<entt::entity> expected;
+    for (const uint64_t key : exits) {
+        const auto low = static_cast<entt::entity>(static_cast<uint32_t>(key >> 32));
+        const auto high = static_cast<entt::entity>(static_cast<uint32_t>(key & 0xFFFFFFFFull));
+        expected.push_back(low == hub ? high : low);
+    }
+    CHECK_MSG(got == expected, "again, on the third tick");
+}
+
 static void runTests() {
     testAHeldTickReportsNoEdgesAndKeepsThePairsForTheNextRealTick();
     testATicksContactsAreThatTicksAlone();
@@ -360,6 +629,12 @@ static void runTests() {
     testSeveralPartnersAreAllReported();
     testSortedExitsComeOutInAscendingPairOrder();
     testExitsAreStillReportedWithTheSwitchOff();
+
+    // S1.
+    testEventsCarryPointImpulseAndApproach();
+    testTheMergeKeepsTheOrderTheEventsWereFirstSeenIn();
+    testApproachMemoryIsHeldWhileClosingAndForgottenOnLeaving();
+    testDefaultExitOrderIsUnchanged();
 }
 
 TEST_MAIN("test_contacts", 16)

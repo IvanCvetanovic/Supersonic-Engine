@@ -2850,6 +2850,53 @@ struct TrackerProbe final : EngineLayer {
     void OnFixedUpdate(entt::registry& registry, float) override { before.push_back(trackerPhases(registry, ball)); }
 };
 
+// S1: the tick hands the tracker the pairs the solver saw coming, so an Enter says how fast the pair was closing BEFORE the solver braked it.
+// A restitution-0 ball dropped on a restitution-0 floor is braked to the gap in the step before it touches, so the first overlap reads a speed of a few
+// tenths of a metre a second against an impact of 7.7; the tracker keeps the larger. At a tick of 1/60 (one solver step a tick) and at 1/20 (three: the
+// approaching list of every substep is kept, the last included, which the contacts' last substep is not until the fold).
+void testTheTickHandsTheTrackerThePairsTheSolverSawComing() {
+    for (const float tickLength : {1.0f / 60.0f, 1.0f / 20.0f}) {
+        restInput();
+        DriverWorld w;
+        w.registry.ctx().insert_or_assign<ContactTracker*>(&w.contactTracker);
+        w.registry.ctx().insert_or_assign<SceneManager*>(&w.sceneManager);
+        EntityIds::Attach(w.registry);
+        const entt::entity floor = w.registry.create();
+        w.registry.emplace<TransformComponent>(floor).position = glm::vec3(0.0f, -0.5f, 0.0f);
+        w.registry.get<TransformComponent>(floor).scale = glm::vec3(40.0f, 1.0f, 40.0f);
+        w.registry.emplace<BoxColliderComponent>(floor);
+        w.registry.emplace<PhysicsMaterialComponent>(floor).restitution = 0.0f;
+        const entt::entity ball = w.registry.create();
+        w.registry.emplace<TransformComponent>(ball).position = glm::vec3(0.0f, 3.5f, 0.0f);
+        {
+            auto& body = w.registry.emplace<RigidBodyComponent>(ball);
+            body.restitution = 0.0f;
+            body.allowSleep = false;
+        }
+        w.registry.emplace<SphereColliderComponent>(ball).radius = 0.5f;
+        EntityIds::Assign(w.registry, floor);
+        EntityIds::Assign(w.registry, ball);
+        w.registry.ctx().emplace<SimulationClock>().fixedDelta = tickLength;
+
+        legacy::FrameIn in;
+        in.deltaTime = tickLength;
+        float entered = -1.0f;
+        for (int frame = 0; frame < 200 && entered < 0.0f; ++frame) {
+            appFrame(w, in);
+            if (const auto* events = w.contactTracker.For(ball)) {
+                for (const auto& event : *events) {
+                    if (event.phase == ContactTracker::Phase::Enter && event.other == floor) entered = event.approachSpeed;
+                }
+            }
+        }
+        restInput();
+        const float truth = std::sqrt(2.0f * 9.81f * 3.0f);
+        CHECK_MSG(entered > 0.0f, "the ball landed and the tracker reported its Enter (tick " + std::to_string(tickLength) + ")");
+        CHECK_MSG(std::fabs(entered - truth) < 0.06f * truth,
+                  "the Enter carries the speed from before the brake: " + std::to_string(entered) + " against " + std::to_string(truth) + " (tick " + std::to_string(tickLength) + ")");
+    }
+}
+
 void testTheTrackerSeesOneTicksContactsWhateverTheFrameRan() {
     // The comment above the tick's first statement records the bug: the contact list was cleared per FRAME while the tracker ran per
     // tick, so the second tick of a frame was handed the first one's contacts as well, and a pair that touched on one tick and came
@@ -5142,7 +5189,7 @@ void testRunHandsThePhasesWhatTheyAreMeantToGet() {
     CHECK_MSG(simulate.find("kFixedPhysicsStep") == std::string::npos, "and the driver does not divide by the constant any more: the default rate is the settings' own (S32)");
     has(simulate,
         "if (tickPlan.updateContacts) { const auto* physics = m_p.registry.ctx().find<PhysicsSettings>(); "
-        "m_p.contactTracker.SetSortedExits(physics != nullptr && physics->sortedContactExits); m_p.contactTracker.Update(m_contacts); } "
+        "m_p.contactTracker.SetSortedExits(physics != nullptr && physics->sortedContactExits); m_p.contactTracker.Update(m_contacts, m_approaching); } "
         "else { m_p.contactTracker.HoldTick(); }",
         "the tracker is fed the tick's contacts, under the scene's choice of exit order, when the tick ran the engine's physics, and told it is held when not (X53, X54, X55)");
     CHECK_MSG(simulate.find("m_options") == std::string::npos && simulate.find("m_registry") == std::string::npos && simulate.find("m_pacer") == std::string::npos,
@@ -5261,13 +5308,13 @@ const std::vector<Phase>& driverPhases() {
         {"if (!m_p.recording.Step(m_p.registry, clock.tick)) break;", "tick: input-phase (RecordingSession::Step)"},
         {"m_p.pacer.BeginTick();", "tick: pacer BeginTick (plan)"},
         {"EventQueue::BeginTick(m_p.registry, tickPlan.held);", "tick: events-begin"},
-        {"PhysicsSystem::Update(m_p.registry, physicsStep, &m_stepContacts);", "tick: physics"},
+        {"PhysicsSystem::Update(m_p.registry, physicsStep, &m_stepContacts, &m_stepApproaching);", "tick: physics"},
         {"++clock.tick;", "tick: clock"},
         {"SpriteAnimationSystem::Update(m_p.registry, gameTick);", "tick: sprites"},
         {"m_p.layers.FixedUpdate(m_p.registry, gameTick);", "tick: layers"},
         {"m_frameContacts.insert(", "tick: contacts-fold"},
         {"m_debugContacts.OnTick(m_contacts);", "tick: debug-contacts"},
-        {"m_p.contactTracker.Update(m_contacts);", "tick: tracker"},
+        {"m_p.contactTracker.Update(m_contacts, m_approaching);", "tick: tracker"},
         {"ScriptEngine::Update(m_p.registry, gameTick);", "tick: scripts"},
         {"ScriptEngine::ApplyPendingCommands(m_p.registry);", "tick: commands"},
         {"EventQueue::EndTick(m_p.registry);", "tick: events-end"},
@@ -5287,7 +5334,7 @@ const std::vector<Phase>& driverPhases() {
 // not in driverPhases(): that list is the tick's twenty steps and the frame's markers around them (26 in all), which the card counts.
 const std::vector<Phase>& driverScopes() {
     static const std::vector<Phase> phases = {
-        {"SUPERSONIC_PROFILE(Physics); PhysicsSystem::Update(m_p.registry, physicsStep, &m_stepContacts);", "scope: Physics around the solver"},
+        {"SUPERSONIC_PROFILE(Physics); PhysicsSystem::Update(m_p.registry, physicsStep, &m_stepContacts, &m_stepApproaching);", "scope: Physics around the solver"},
         {"SUPERSONIC_PROFILE(Sprites); SpriteAnimationSystem::Update(m_p.registry, gameTick);", "scope: Sprites around the flipbooks"},
         {"SUPERSONIC_PROFILE(GameLayers); m_p.layers.FixedUpdate(m_p.registry, gameTick); }", "scope: GameLayers around the layers' tick"},
         {"{ SUPERSONIC_PROFILE(Scripts); ScriptEngine::Update(m_p.registry, gameTick); }", "scope: Scripts around the script pass"},
@@ -7150,6 +7197,7 @@ static void runTests() {
     testRunFrameFeedsAFrameThatCannotBeFedNothing();
     testAChildUnderAnInterpolatedParentReadsTheDrawnPoseOfTheLastFrame();
     testTheTrackerSeesOneTicksContactsWhateverTheFrameRan();
+    testTheTickHandsTheTrackerThePairsTheSolverSawComing();
     testAHeldTickTellsTheTrackerNothingStartedAndNothingStopped();
     testTheScenesChoiceOfExitOrderReachesTheTrackerEveryTick();
     testAReplayThatRunsOutAbandonsTheTickCleanly();

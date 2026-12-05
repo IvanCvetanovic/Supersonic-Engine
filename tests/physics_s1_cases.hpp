@@ -7,6 +7,7 @@
 
 #pragma once
 
+#include "core/ContactTracker.hpp"
 #include "core/SimCounts.hpp"
 
 namespace s1 {
@@ -294,6 +295,61 @@ static void testATriggerPairNobodyAskedAboutIsSkippedAndCountsTheSame() {
     CHECK_EQ(counted, static_cast<uint64_t>(triggerContacts));
 }
 
+
+static void testApproachSpeedSurvivesTheBrakingStep() {
+    // THE SWEEP THE CARD ASKED FOR, which decides whether the approach memory exists. A sphere dropped on a floor from twelve heights spaced across one step's travel
+    // (around 3 m, so the phase of the landing against the step varies), stepped through PhysicsSystem::Update with both lists feeding a ContactTracker, as the tick does.
+    //  * restitution 0 (the floor given a material of its own: a bare one would use the engine's default 0.3 and brake nothing): the solver stops the ball short of the
+    //    floor in the step before it touches, so the plain Contact::approachSpeed of its first overlap is 2 to 17 percent of the real speed (measured below); the Enter the
+    //    tracker reports must be within 5 percent of sqrt(2 g h) at EVERY height;
+    //  * restitution 0.5 (a control): that pair is not braked, so the plain speed is already within 5 percent and the Enter agrees.
+    // The first design's memory (one tick past the last record) failed this sweep at the heights where the stopped ball creeps in unseen for several ticks, which is why
+    // ContactTracker::kApproachMemoryTicks is what it is.
+    int plainBelowAQuarter = 0;
+    int plainWithinFivePercent = 0;
+    for (const float restitution : {0.0f, 0.5f}) {
+        for (int k = 0; k < 12; ++k) {
+            entt::registry registry;
+            const auto floor = makeStaticBox(registry, glm::vec3(0.0f, -0.5f, 0.0f), glm::vec3(40.0f, 1.0f, 40.0f));
+            registry.emplace<PhysicsMaterialComponent>(floor).restitution = restitution;
+            const float height = 3.0f + (static_cast<float>(k) / 12.0f) * (7.7f * s1::kStep);
+            const auto ball = registry.create();
+            registry.emplace<TransformComponent>(ball).position = glm::vec3(0.0f, 0.5f + height, 0.0f);
+            auto& body = registry.emplace<RigidBodyComponent>(ball);
+            body.mass = 1.0f;
+            body.restitution = restitution;
+            body.allowSleep = false;
+            registry.emplace<SphereColliderComponent>(ball).radius = 0.5f;
+
+            ContactTracker tracker;
+            std::vector<PhysicsSystem::Contact> contacts;
+            std::vector<PhysicsSystem::Contact> approaching;
+            float plain = -1.0f;
+            float entered = -1.0f;
+            for (int i = 0; i < 120 && entered < 0.0f; ++i) {
+                PhysicsSystem::Update(registry, s1::kStep, &contacts, &approaching);
+                tracker.Update(contacts, approaching);
+                if (plain < 0.0f) {
+                    if (const auto* contact = s1::findContact(contacts, ball, floor)) plain = contact->approachSpeed;
+                }
+                if (const auto* events = tracker.For(ball)) {
+                    for (const auto& event : *events) {
+                        if (event.phase == ContactTracker::Phase::Enter && event.other == floor) entered = event.approachSpeed;
+                    }
+                }
+            }
+            const float truth = std::sqrt(2.0f * 9.81f * height);
+            const std::string at = " (restitution " + std::to_string(restitution) + ", height " + std::to_string(height) + ")";
+            CHECK_MSG(entered > 0.0f, "the ball landed" + at);
+            CHECK_MSG(std::fabs(entered - truth) < 0.05f * truth, "the Enter's approach speed is the real one within 5 percent: " + std::to_string(entered) + " against " + std::to_string(truth) + at);
+            if (restitution == 0.0f && plain < 0.25f * truth) ++plainBelowAQuarter;
+            if (restitution > 0.0f && std::fabs(plain - truth) < 0.05f * truth) ++plainWithinFivePercent;
+        }
+    }
+    CHECK_MSG(plainBelowAQuarter >= 1, "for a restitution-0 pair the plain speed of the first overlap is below a quarter of the truth at some height (it is, at all of them): " + std::to_string(plainBelowAQuarter) + " of 12");
+    CHECK_MSG(plainWithinFivePercent == 12, "for a pair with restitution the plain speed was already within 5 percent at every height: " + std::to_string(plainWithinFivePercent) + " of 12");
+}
+
 static void runS1PhysicsCases() {
     testAContactCarriesWhereItTouchedAndHowHard();
     testATriggerAndASleeperReportNoImpulse();
@@ -301,4 +357,5 @@ static void runS1PhysicsCases() {
     testATriggersApproachIsOnTheApproachingListToo();
     testAskingForTheApproachingListMovesNothing();
     testATriggerPairNobodyAskedAboutIsSkippedAndCountsTheSame();
+    testApproachSpeedSurvivesTheBrakingStep();
 }

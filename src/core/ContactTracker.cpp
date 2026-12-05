@@ -17,45 +17,86 @@ ContactTracker::PairKey ContactTracker::keyFor(entt::entity a, entt::entity b) {
     return (lo << 32) | hi;
 }
 
-void ContactTracker::Update(const std::vector<PhysicsSystem::Contact>& contacts) {
+void ContactTracker::Update(const std::vector<PhysicsSystem::Contact>& contacts,
+                            const std::vector<PhysicsSystem::Contact>& approaching) {
     m_events.clear();
     m_current.clear();
 
-    const auto record = [this](entt::entity self, entt::entity other,
-                               const glm::vec3& normal, bool isTrigger, Phase phase) {
+    const auto record = [this](entt::entity self, entt::entity other, const glm::vec3& normal, bool isTrigger, Phase phase,
+                               const glm::vec3& point, float impulse, float approachSpeed) {
         if (self == entt::null) return;
-        m_events[self].push_back(Event{other, normal, isTrigger, phase});
+        m_events[self].push_back(Event{other, normal, isTrigger, phase, point, impulse, approachSpeed});
     };
 
+    // (a) How fast each pair that the solver saw coming was closing, by pair: the largest of this tick's records, then the larger of that and last tick's memory. Looked
+    // up and never walked to make an event, so no library's hash order reaches a script.
+    std::unordered_map<PairKey, float> approachNow;
+    for (const auto& seen : approaching) {
+        if (seen.a == entt::null || seen.b == entt::null) continue;
+        float& speed = approachNow[keyFor(seen.a, seen.b)];
+        speed = std::max(speed, seen.approachSpeed);
+    }
+    const auto effectiveApproach = [&](PairKey key) {
+        float speed = 0.0f;
+        if (const auto now = approachNow.find(key); now != approachNow.end()) speed = std::max(speed, now->second);
+        if (const auto before = m_pending.find(key); before != m_pending.end()) speed = std::max(speed, before->second.speed);
+        return speed;
+    };
+
+    // (b) One record per pair, in the order the pairs were FIRST seen (which is what the events' order always was). A pair can be reported more than once in a tick,
+    // because the fixed step may run several times and the app concatenates each step's contacts. The first record decides the phase, the normal, the point and the
+    // trigger flag; the rest are the same touch continuing within one tick, and add what accumulates (the impulse) or what is a peak (the closing speed).
+    struct Merged {
+        entt::entity a;
+        entt::entity b;
+        PairKey key;
+        glm::vec3 normal;
+        glm::vec3 point;
+        bool isTrigger;
+        Phase phase;
+        float impulse;
+        float approachSpeed;
+    };
+    std::vector<Merged> merged;
+    merged.reserve(contacts.size());
+    std::unordered_map<PairKey, size_t> slot;   // looked up only
     for (const auto& contact : contacts) {
         if (contact.a == entt::null || contact.b == entt::null) continue;
 
         const PairKey key = keyFor(contact.a, contact.b);
 
-        // A pair can be reported more than once in a frame, because the fixed
-        // step may run several times and the app concatenates each step's
-        // contacts. Only the first occurrence decides the phase; the rest are
-        // the same touch continuing within one frame.
-        if (!m_current.insert(key).second) continue;
+        if (!m_current.insert(key).second) {
+            Merged& first = merged[slot.at(key)];
+            first.impulse += contact.impulse;
+            first.approachSpeed = std::max(first.approachSpeed, contact.approachSpeed);
+            continue;
+        }
 
         const Phase phase = m_previous.count(key) ? Phase::Stay : Phase::Enter;
-
-        // The normal points from a toward b, so b is pushed along +normal.
-        // Flipping it for b means a script always reads a normal pointing away
-        // from itself, which is what "which way did I get hit from" needs.
-        record(contact.a, contact.b, contact.normal, contact.isTrigger, phase);
-        record(contact.b, contact.a, -contact.normal, contact.isTrigger, phase);
+        slot.emplace(key, merged.size());
+        merged.push_back(Merged{contact.a, contact.b, key, contact.normal, contact.point, contact.isTrigger, phase,
+                                contact.impulse, contact.approachSpeed});
     }
 
-    // Anything that was touching last frame and is not now has stopped.
+    // (c) The events, two per pair and in that order. The normal points from a toward b, so b is pushed along +normal; flipping it for b means a script always reads a
+    // normal pointing away from itself, which is what "which way did I get hit from" needs. An ENTER reads the larger of what its own tick said and what the pair was seen
+    // closing at before it touched; a Stay reads its own tick alone.
+    for (const Merged& pair : merged) {
+        const float approachSpeed = pair.phase == Phase::Enter ? std::max(pair.approachSpeed, effectiveApproach(pair.key)) : pair.approachSpeed;
+        record(pair.a, pair.b, pair.normal, pair.isTrigger, pair.phase, pair.point, pair.impulse, approachSpeed);
+        record(pair.b, pair.a, -pair.normal, pair.isTrigger, pair.phase, pair.point, pair.impulse, approachSpeed);
+    }
+
+    // (d) Anything that was touching last frame and is not now has stopped.
     const auto reportExit = [&](PairKey key) {
         const auto a = static_cast<entt::entity>(static_cast<uint32_t>(key >> 32));
         const auto b = static_cast<entt::entity>(static_cast<uint32_t>(key & 0xFFFFFFFFull));
 
         // No normal to report: the bodies are apart, so any direction would be
-        // invented. Zero is the honest answer and scripts can test for it.
-        record(a, b, glm::vec3(0.0f), false, Phase::Exit);
-        record(b, a, glm::vec3(0.0f), false, Phase::Exit);
+        // invented. Zero is the honest answer and scripts can test for it. The same
+        // goes for where they touched, how hard and how fast they were closing.
+        record(a, b, glm::vec3(0.0f), false, Phase::Exit, glm::vec3(0.0f), 0.0f, 0.0f);
+        record(b, a, glm::vec3(0.0f), false, Phase::Exit, glm::vec3(0.0f), 0.0f, 0.0f);
     };
 
     if (m_sortedExits) {
@@ -79,6 +120,24 @@ void ContactTracker::Update(const std::vector<PhysicsSystem::Contact>& contacts)
     }
 
     m_previous = m_current;
+
+    // (e) What the next tick remembers. A pair that was on the approaching list this tick and did not touch in it is remembered at the larger of what it is closing at
+    // now and what it was remembered at, with no silent tick behind it. A remembered pair that was in NEITHER list (and did not touch) is remembered a tick longer, and
+    // forgotten once it has been quiet for kApproachMemoryTicks. Everything else is forgotten: a pair that touched had its Enter, which spent the memory, and a Stay
+    // never read it. Built from a walk of the old memory and of the list, and every entry depends on its own key alone, so no library's hash order shows.
+    std::unordered_map<PairKey, Approach> next;
+    for (const auto& [key, remembered] : m_pending) {
+        if (m_current.count(key) || approachNow.count(key)) continue;
+        if (remembered.silentTicks + 1 > kApproachMemoryTicks) continue;
+        next[key] = Approach{remembered.speed, remembered.silentTicks + 1};
+    }
+    for (const auto& seen : approaching) {
+        if (seen.a == entt::null || seen.b == entt::null) continue;
+        const PairKey key = keyFor(seen.a, seen.b);
+        if (m_current.count(key)) continue;
+        next[key] = Approach{effectiveApproach(key), 0};
+    }
+    m_pending = std::move(next);
 }
 
 void ContactTracker::HoldTick() {
@@ -88,8 +147,13 @@ void ContactTracker::HoldTick() {
         events.erase(std::remove_if(events.begin(), events.end(),
                                     [](const Event& event) { return event.phase == Phase::Exit; }),
                      events.end());
-        // An Enter was delivered by the tick that reported it; the pair is still touching, which is a Stay.
-        for (Event& event : events) event.phase = Phase::Stay;
+        // An Enter was delivered by the tick that reported it; the pair is still touching, which is a Stay. No physics ran, so nothing was pushed with and nothing
+        // closed: the impulse and the closing speed of the Enter are not a held tick's to repeat (the point and the normal are where the pair still is).
+        for (Event& event : events) {
+            event.phase = Phase::Stay;
+            event.impulse = 0.0f;
+            event.approachSpeed = 0.0f;
+        }
         it = events.empty() ? m_events.erase(it) : std::next(it);
     }
 }
@@ -108,6 +172,7 @@ void ContactTracker::Clear() {
     m_events.clear();
     m_previous.clear();
     m_current.clear();
+    m_pending.clear();
 }
 
 } // namespace Supersonic

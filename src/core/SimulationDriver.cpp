@@ -163,19 +163,25 @@ void SimulationDriver::Simulate(const FrameInput& in) {
             const SolverSettings::Substep solverPlan = (physicsSettings != nullptr ? physicsSettings->solver : SolverSettings{}).Substeps(gameTick);
             const int physicsSubsteps = solverPlan.count;
             const float physicsStep = solverPlan.step;
+            // The approaching pairs of every substep, the last included (the contacts' last substep waits for the fold below; nothing needs that of these), cleared
+            // here and not at the top of the tick: every tick passes through one branch of this block, and a statement of its own up there would be a step of its own.
+            m_approaching.clear();
             for (int sub = 0; sub < physicsSubsteps; ++sub) {
                 SUPERSONIC_PROFILE(Physics);
-                PhysicsSystem::Update(m_p.registry, physicsStep, &m_stepContacts);
+                PhysicsSystem::Update(m_p.registry, physicsStep, &m_stepContacts, &m_stepApproaching);
                 if (sub + 1 < physicsSubsteps) {
                     m_contacts.insert(m_contacts.end(),
                                       m_stepContacts.begin(), m_stepContacts.end());
                 }
+                m_approaching.insert(m_approaching.end(), m_stepApproaching.begin(), m_stepApproaching.end());
             }
         } else {
             // HELD: the solver does not run, and it is the solver that clears this list, so the
             // last step's contacts would be appended to this tick's below as if they had just
-            // happened. A held tick touched nothing.
+            // happened. A held tick touched nothing, and nothing was about to.
             m_stepContacts.clear();
+            m_stepApproaching.clear();
+            m_approaching.clear();
         }
 
         // The simulation's own clock, advanced once per TICK and never
@@ -254,7 +260,7 @@ void SimulationDriver::Simulate(const FrameInput& in) {
         if (tickPlan.updateContacts) {
             const auto* physics = m_p.registry.ctx().find<PhysicsSettings>();
             m_p.contactTracker.SetSortedExits(physics != nullptr && physics->sortedContactExits);
-            m_p.contactTracker.Update(m_contacts);
+            m_p.contactTracker.Update(m_contacts, m_approaching);
         } else {
             m_p.contactTracker.HoldTick();
         }

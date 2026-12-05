@@ -184,6 +184,12 @@ private:
     // Reused between frames so the tick does not allocate per step.
     std::vector<PhysicsSystem::Contact> m_stepContacts;
 
+    // The pairs the solver saw coming (PhysicsSystem::Update's outApproaching, S1): the last step's, and THIS TICK's over all of its substeps, which is what the
+    // contact tracker is handed beside the contacts to keep the closing speed of a pair the solver brakes before it touches. Cleared with the physics step's own
+    // block, once per tick, and not part of the editor's count or the debug view's contacts, which stay what they were.
+    std::vector<PhysicsSystem::Contact> m_stepApproaching;
+    std::vector<PhysicsSystem::Contact> m_approaching;
+
     // THIS TICK's contacts, which is what the contact tracker is fed and therefore what a script sees when it asks what it
     // touched. Cleared at the top of every tick.
     std::vector<PhysicsSystem::Contact> m_contacts;
