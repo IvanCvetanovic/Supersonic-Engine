@@ -283,8 +283,11 @@ Placed place(QueryShape::Kind kind, const glm::vec3& localHalfExtent, const glm:
         // The whole decomposition's middle is where the hull-local origin must be measured from: every piece
         // shares one origin, so subtracting each piece's own centroid would stack them on top of each other.
         placed.hullOrigin = glm::vec3(placed.centre) - placed.hullBasis * localCenter;
-        // CollisionHull::MakeInstance's own test: a basis flattened to nothing on some axis has no outside.
-        placed.hullUsable = !(std::fabs(glm::determinant(placed.hullBasis)) < 1.0e-12f);
+        // CollisionHull::MakeInstance's own test: a basis flattened to nothing on some axis has no outside. And one whose determinant
+        // overflows a float (a scale of 1e13 on every axis): its inverse underflows to nothing, and a hull no query can take a ray or a
+        // point into is not there, which is what the solver's NaN would have made of it.
+        const float determinant = glm::determinant(placed.hullBasis);
+        placed.hullUsable = std::isfinite(determinant) && !(std::fabs(determinant) < 1.0e-12f);
         if (placed.hullUsable) placed.hullNormalBasis = glm::transpose(glm::inverse(placed.hullBasis));
         break;
     }

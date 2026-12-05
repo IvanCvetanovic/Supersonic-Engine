@@ -233,7 +233,9 @@ Hit RayConvexPiece(const glm::vec3& origin, const glm::vec3& direction, float ma
 
     glm::vec3 normal = piece.normalBasis * entryFace->normal;
     const float length = glm::length(normal);
-    if (!(length > 1e-12f)) return miss;
+    // Not `> 1e-12`: the normal that comes out of the inverse transpose is 1 / scale long, so a hull scaled up by 1e13 would have
+    // no hit at all. All that is wanted here is something that can be divided by.
+    if (!(length > 0.0f) || !std::isfinite(length)) return miss;
 
     Hit hit;
     hit.hit = true;

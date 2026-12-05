@@ -1622,6 +1622,26 @@ void testAPointIsInAHullIfItIsInAnyPieceAndAFlattenedHullIsNotThere() {
         CHECK_MSG(contains(found, entity) == c.inside, c.what);
     }
 
+    // A hull a million million times too large is still a hull, with a unit normal (the inverse transpose's normal is 1 / scale long, which
+    // an absolute 1e-12 floor on it refused); one so large that its basis's determinant overflows a float (scale 7e12 on every axis) has no
+    // inverse a ray could be carried by, and is not there.
+    {
+        entt::registry huge;
+        const std::string path = writePrism("triangle", kTriangle, 2.0f);
+        makeHull(huge, path, glm::vec3(0.0f), glm::vec3(0.0f), glm::vec3(1e12f));
+        const PhysicsSystem::RayHit hit = PhysicsSystem::Raycast(huge, glm::vec3(-5e12f, 0.5e12f, 0.0f), kPlusX, kInf);
+        CHECK(hit.hit);
+        CHECK_MSG(std::fabs(hit.distance - 5.5e12f) < 1e8f, "the hypotenuse, scaled");
+        CHECK_NEAR(glm::length(hit.normal), 1.0f);
+        CHECK_NEAR(hit.normal.y, std::sqrt(0.5f));
+        entt::registry beyond;
+        makeHull(beyond, path, glm::vec3(0.0f), glm::vec3(0.0f), glm::vec3(1e19f));
+        CHECK(!PhysicsSystem::Raycast(beyond, glm::vec3(-5e19f, 0.5e19f, 0.0f), kPlusX, kInf).hit);
+        std::vector<entt::entity> found;
+        PhysicsSystem::OverlapPoint(beyond, glm::vec3(0.0f), found, QueryFilter{});
+        CHECK(found.empty());
+    }
+
     entt::registry flat;
     const std::string triangle = writePrism("triangle", kTriangle, 2.0f);
     makeHull(flat, triangle, glm::vec3(0.0f), glm::vec3(0.0f), glm::vec3(0.0f, 1.0f, 1.0f));
