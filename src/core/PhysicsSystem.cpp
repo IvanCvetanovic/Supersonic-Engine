@@ -25,83 +25,17 @@ namespace Supersonic {
 
 namespace {
 
-// Defaults for a body that has no RigidBodyComponent at all - a static
-// collider. A body that has one carries its own.
-constexpr float kRestitution = 0.3f;
-constexpr float kRestVelocity = 0.1f;
-
-// How far a BOUNCING body (a pair with a restitution) may go into what it meets in the one step that carries it there (0.15 m, 7.5 pixels at 50 a metre). A pair that is apart
-// but closing inside this step is a speculative contact, and its restitution used to be applied at once, turning the body round up to a whole
-// step's travel BEFORE it touched (a stone of restitution 0.15 dropped 100 pixels turned round 5 pixels over the floor): Box2D has no contact
-// until the shapes meet and bounces at the touch. Now such a pair is left alone for the step that closes it, the next step finds a real
-// overlap and bounces from the velocity the body arrived with, and the positional correction takes the burial out. Deeper than this the
-// old rule stands, because a body that fast could go through what it meets.
-constexpr float kBounceBurial = 0.15f;
+// THE SOLVER'S TUNING NUMBERS are fields of PhysicsSettings::solver (core/PhysicsSettings.hpp, which says what each is, in what unit, why it is what it
+// is and what scale of world it assumes): the two iteration counts, the slop and the correction, the rest velocity, the bounce burial, the three sleep
+// numbers, the wake distance, the friction and the restitution of a collider with neither a body nor a material, and the step rate (which is the app's:
+// SimulationDriver::Simulate). They were file-static constants here. Update takes a sanitised copy of them once a step and reads only that, so a value a
+// game assigned from code or the Inspector edited in place cannot reach a loop bound or a division unclamped. Their defaults are those constants, to
+// the bit: a scene that says nothing about them steps as it always did.
 
 // Slower than this along a contact's surface and the contact is taken to be at rest, so
 // its first friction axis is chosen from the normal alone and not from a direction that
-// is noise (the step's friction axes: PhysicsSystem's velocity solve).
+// is noise (the step's friction axes: PhysicsSystem's velocity solve). A numeric epsilon, not a setting.
 constexpr float kSlideAxisSpeed = 1e-3f;
-
-// Positional correction. Bodies are allowed to interpenetrate by kSlop before
-// anything is pushed apart, and only kCorrection of the remaining overlap is
-// removed per step: correcting to exactly zero makes resting stacks vibrate,
-// because floating-point error re-creates the overlap every step.
-// How many times the velocity solver revisits every contact.
-//
-// One pass resolves each contact as though it were the only one in the world,
-// so a box in a stack is pushed out of the box below it and straight into the
-// box above, and the stack sinks and shivers. Revisiting lets the contacts
-// reach an arrangement that satisfies all of them at once - which is the whole
-// reason a stack settles rather than merely stops.
-//
-// Eight is the usual default and is well past the point of visible improvement
-// here; the cost is eight cheap passes over a list that is already built.
-constexpr int kSolverIterations = 8;
-
-// How many times the joint position pass sweeps the list.
-//
-// One is enough for a single joint and nowhere near enough for a CHAIN. Each
-// link carries the weight of everything below it, so the errors are coupled:
-// correcting every link once, from the positions they all had at the start,
-// is a Jacobi sweep and it converges about as slowly as one. Measured on a
-// five-link rope at 60Hz, one pass left every link stretched by three to five
-// per cent - a rope visibly longer than it was built - and four passes,
-// re-reading where each body has just been PUT, brings it under half a per
-// cent.
-//
-// Four rather than eight because the returns fall off a cliff after three and
-// the pass is not free: it re-derives a world matrix per body per sweep.
-constexpr int kJointPositionIterations = 4;
-
-constexpr float kSlop = 0.005f;
-constexpr float kCorrection = 0.8f;
-
-// Coulomb friction. Without it a box landing on a slope slides forever and a
-// stack of boxes never settles laterally.
-constexpr float kFriction = 0.4f;
-
-// ---- Sleeping ---------------------------------------------------------------
-//
-// Below both thresholds for kSleepTime and a body stops being simulated.
-//
-// The thresholds are well under kRestVelocity on purpose: a body that is merely
-// at the point where its bounce is being killed has not settled, and putting it
-// to sleep there would freeze it one step into whatever it was still doing. By
-// the time it is this slow it has already stopped.
-constexpr float kSleepLinearVelocity = 0.05f;
-constexpr float kSleepAngularVelocity = 0.05f;
-
-// Half a second. Long enough that nothing sleeps at the apex of a bounce - a
-// body thrown up is below the linear threshold for about ten milliseconds -
-// and short enough that a settled scene goes quiet while you are still looking
-// at it.
-constexpr float kSleepTime = 0.5f;
-
-// How far a sleeping body may be moved before it counts as having been moved by
-// something else. Nothing in the solver touches a sleeping body's transform, so
-// this only has to be above the noise of reading the value back.
-constexpr float kSleepWakeDistance = 1e-4f;
 
 // How two surfaces combine.
 //
@@ -538,6 +472,15 @@ void PhysicsSystem::Update(entt::registry& registry, float deltaTime,
     const PhysicsSettings* stored = registry.ctx().find<PhysicsSettings>();
     const PhysicsSettings& settings = stored ? *stored : kDefaults;
 
+    // The solver's tuning numbers, made safe to use ONCE for the step and read only through this copy (52 bytes, never an allocation): the
+    // settings come from a scene file, from game code that assigns a whole PhysicsSettings every tick and from the Inspector, which edits the
+    // object in place mid-drag, so what is stored here is not known to be a count of at least one or a number at all. At the defaults it is
+    // the constants these were, field for field. The sleep speeds are compared squared, as they always were: the same single float product the
+    // compiler used to fold, made once a step.
+    const SolverSettings solver = settings.solver.Sanitised();
+    const float sleepLinearSquared = solver.sleepLinearVelocity * solver.sleepLinearVelocity;
+    const float sleepAngularSquared = solver.sleepAngularVelocity * solver.sleepAngularVelocity;
+
     // ---- Joints reach across sleep ----
     //
     // Before anything else, so a body woken here is integrated AND gathered
@@ -554,14 +497,12 @@ void PhysicsSystem::Update(entt::registry& registry, float deltaTime,
         // must not for a contact: two settled links either side of a joint
         // would otherwise hold each other awake forever, which is the usual way
         // a sleep implementation ends up never sleeping at all.
-        const auto stirring = [](const RigidBodyComponent* rigid) {
+        const auto stirring = [&](const RigidBodyComponent* rigid) {
             if (!rigid) return false;
             if (rigid->isKinematic) return true;   // moved by code the solver cannot see
             if (rigid->isSleeping) return false;
-            return glm::dot(rigid->velocity, rigid->velocity) >=
-                       kSleepLinearVelocity * kSleepLinearVelocity ||
-                   glm::dot(rigid->angularVelocity, rigid->angularVelocity) >=
-                       kSleepAngularVelocity * kSleepAngularVelocity;
+            return glm::dot(rigid->velocity, rigid->velocity) >= sleepLinearSquared ||
+                   glm::dot(rigid->angularVelocity, rigid->angularVelocity) >= sleepAngularSquared;
         };
 
         for (auto entity : registry.view<JointComponent>()) {
@@ -635,8 +576,8 @@ void PhysicsSystem::Update(entt::registry& registry, float deltaTime,
             // so if it is somewhere else it was put there. Without this an editor
             // gizmo drags a settled crate into the air and it hangs.
             const glm::vec3 drift = glm::abs(transform.position - rigidBody.sleepPosition);
-            const bool moved = drift.x > kSleepWakeDistance || drift.y > kSleepWakeDistance ||
-                               drift.z > kSleepWakeDistance;
+            const bool moved = drift.x > solver.sleepWakeDistance || drift.y > solver.sleepWakeDistance ||
+                               drift.z > solver.sleepWakeDistance;
 
             if (!pushed && !moved) continue;
 
@@ -653,10 +594,8 @@ void PhysicsSystem::Update(entt::registry& registry, float deltaTime,
         // resting on the floor is exactly the case that must still be able to
         // sleep.
         const bool still =
-            glm::dot(rigidBody.velocity, rigidBody.velocity) <
-                kSleepLinearVelocity * kSleepLinearVelocity &&
-            glm::dot(rigidBody.angularVelocity, rigidBody.angularVelocity) <
-                kSleepAngularVelocity * kSleepAngularVelocity;
+            glm::dot(rigidBody.velocity, rigidBody.velocity) < sleepLinearSquared &&
+            glm::dot(rigidBody.angularVelocity, rigidBody.angularVelocity) < sleepAngularSquared;
         // What a neighbour's contact is told about this body (the wake rule below), judged here, before gravity is added.
         rigidBody.stirringAtStepStart = !still;
 
@@ -665,7 +604,7 @@ void PhysicsSystem::Update(entt::registry& registry, float deltaTime,
                 rigidBody.sleepTimer = 0.0f;
             } else {
                 rigidBody.sleepTimer += deltaTime;
-                if (rigidBody.sleepTimer >= kSleepTime) {
+                if (rigidBody.sleepTimer >= solver.sleepTime) {
                     rigidBody.isSleeping = true;
                     rigidBody.velocity = glm::vec3(0.0f);
                     rigidBody.angularVelocity = glm::vec3(0.0f);
@@ -776,7 +715,7 @@ void PhysicsSystem::Update(entt::registry& registry, float deltaTime,
             if (rigidBody.velocity.y < 0.0f) {
                 rigidBody.velocity.y = -rigidBody.velocity.y *
                     std::clamp(rigidBody.restitution, 0.0f, 0.99f);
-                if (std::fabs(rigidBody.velocity.y) < kRestVelocity) {
+                if (std::fabs(rigidBody.velocity.y) < solver.restVelocity) {
                     rigidBody.velocity.y = 0.0f;
                 }
             }
@@ -1719,17 +1658,17 @@ void PhysicsSystem::Update(entt::registry& registry, float deltaTime,
         // cached centre both, or the bounds disagree with the body.
         const float alongSum = linearInverseMass(a, normal) + linearInverseMass(b, normal);
         const float correctable =
-            (speculative || alongSum <= 0.0f) ? 0.0f : std::max(penetration - kSlop, 0.0f);
+            (speculative || alongSum <= 0.0f) ? 0.0f : std::max(penetration - solver.slop, 0.0f);
         if (correctable > 0.0f) {
-            const glm::vec3 push = normal * (correctable * kCorrection / alongSum);
+            const glm::vec3 push = normal * (correctable * solver.correction / alongSum);
             transformA->position -= a.worldToLocal * (push * a.inverseMass * a.linearFactor);
             transformB->position += b.worldToLocal * (push * b.inverseMass * b.linearFactor);
 
             // Keep the cached bounds honest for the pairs still to be resolved
             // this step, or a body wedged between two others gets pushed twice
             // as far as it should be.
-            const glm::vec3 shiftA = -normal * (correctable * kCorrection / alongSum) * a.inverseMass * a.linearFactor;
-            const glm::vec3 shiftB = normal * (correctable * kCorrection / alongSum) * b.inverseMass * b.linearFactor;
+            const glm::vec3 shiftA = -normal * (correctable * solver.correction / alongSum) * a.inverseMass * a.linearFactor;
+            const glm::vec3 shiftB = normal * (correctable * solver.correction / alongSum) * b.inverseMass * b.linearFactor;
             a.centre += shiftA;
             b.centre += shiftB;
         }
@@ -1754,10 +1693,10 @@ void PhysicsSystem::Update(entt::registry& registry, float deltaTime,
         // neither - so a scene that uses none steps exactly as it did.
         const auto* materialA = rigidA ? nullptr : registry.try_get<PhysicsMaterialComponent>(a.entity);
         const auto* materialB = rigidB ? nullptr : registry.try_get<PhysicsMaterialComponent>(b.entity);
-        const float bounceA = rigidA ? rigidA->restitution : (materialA ? materialA->restitution : kRestitution);
-        const float bounceB = rigidB ? rigidB->restitution : (materialB ? materialB->restitution : kRestitution);
-        const float gripA = rigidA ? rigidA->friction : (materialA ? materialA->friction : kFriction);
-        const float gripB = rigidB ? rigidB->friction : (materialB ? materialB->friction : kFriction);
+        const float bounceA = rigidA ? rigidA->restitution : (materialA ? materialA->restitution : solver.defaultRestitution);
+        const float bounceB = rigidB ? rigidB->restitution : (materialB ? materialB->restitution : solver.defaultRestitution);
+        const float gripA = rigidA ? rigidA->friction : (materialA ? materialA->friction : solver.defaultFriction);
+        const float gripB = rigidB ? rigidB->friction : (materialB ? materialB->friction : solver.defaultFriction);
         const float grip = combineFriction(gripA, gripB);
 
         // A speculative pair is apart; the allowance is how fast it may still
@@ -1805,7 +1744,7 @@ void PhysicsSystem::Update(entt::registry& registry, float deltaTime,
             // step, twice over (Box2D's own threshold is a fixed 1 m/s, which is the same idea for its 1/60 s step): a body lying on a floor is
             // pulled into it by g * dt every step, 0.16 m/s at 9.81 and 60 Hz and 1.3 m/s where a game carries a stronger gravity, and a
             // fixed 0.1 m/s let that look like an impact, so every resting body with a restitution bounced in place for ever.
-            const float restThreshold = std::max(kRestVelocity, 2.0f * glm::length(settings.gravity) * deltaTime);
+            const float restThreshold = std::max(solver.restVelocity, 2.0f * glm::length(settings.gravity) * deltaTime);
             const float restitution = (std::abs(alongNormal) < restThreshold)
                                     ? 0.0f
                                     : combineRestitution(bounceA, bounceB);
@@ -1819,7 +1758,7 @@ void PhysicsSystem::Update(entt::registry& registry, float deltaTime,
                 !(rigidB && rigidB->integrateAfterSolve && !settings.hasGroundPlane)) {
                 const float gap = -penetration;
                 const float travel = -alongNormal * deltaTime;
-                if (travel >= gap && travel - gap <= kBounceBurial) continue;
+                if (travel >= gap && travel - gap <= solver.bounceBurial) continue;
             }
 
             // The bounce says how fast the body should be leaving; the
@@ -2182,7 +2121,7 @@ void PhysicsSystem::Update(entt::registry& registry, float deltaTime,
     };
 
     if (!joints.empty()) {
-        for (int pass = 0; pass < kJointPositionIterations; ++pass) {
+        for (int pass = 0; pass < solver.jointIterations; ++pass) {
             for (JointRuntime& joint : joints) {
                 // Where the bodies ACTUALLY are now. The pass above may have
                 // moved either of them, and on the first pass this is what the
@@ -2265,7 +2204,7 @@ void PhysicsSystem::Update(entt::registry& registry, float deltaTime,
     // and clamped so it can never pull. Without the accumulator, eight passes
     // apply eight full impulses and the scene launches; without the passes,
     // every contact is resolved as though it were alone and a stack sinks.
-    for (int iteration = 0; iteration < kSolverIterations; ++iteration) {
+    for (int iteration = 0; iteration < solver.velocityIterations; ++iteration) {
         for (auto& constraint : constraints) {
             Body& bodyA = bodies[constraint.bodyA];
             Body& bodyB = bodies[constraint.bodyB];
