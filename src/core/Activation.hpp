@@ -94,6 +94,12 @@ bool IsActive(const entt::registry& registry, entt::entity entity);
 // setActive, which the queue applies in that order. InterpolationSystem keeps running for an inactive
 // entity so that TransformComponent at a checkpoint is the SIMULATED value whatever frame timing
 // produced the last Apply, however the entity came to be inactive.
+//
+// ONE THING THIS DOES NOT MAKE ORDER-FREE: the contact Exit events that switching a body off causes. A
+// switched-off body has no collider, so ContactTracker reports Exit for each pair it was in, and the default
+// path delivers those in an unordered container's iteration order, which libstdc++, libc++ and MSVC all
+// differ on (a cross-platform difference a replay cannot see). A game that reads contact events by index
+// while it deactivates bodies that touch something should set PhysicsSettings::sortedContactExits.
 bool SetActive(entt::registry& registry, entt::entity entity, bool active);
 
 } // namespace Activation

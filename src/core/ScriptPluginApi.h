@@ -571,7 +571,8 @@ typedef struct SupersonicScriptWorld {
      * script, advances no animation, emits no particle, takes no UI row, is not drawn, lights nothing,
      * is never the camera or the listener, and its audio source falls silent. It keeps its place in the
      * scene, its components and its stable id, and a later setActive(1) puts it back as it was.
-     * An entity that is already in the state asked for is left alone.
+     * An entity that is already in the state asked for is left alone: setActive(1) on one that is on
+     * changes nothing at all, so a script may call it every tick without disturbing the entity.
      *
      * QUEUED, like spawn, destroy and setPosition, and for the stronger reason of those: applied the
      * moment it was asked, the first setActive(0) of a pass would be invisible to the systems that
@@ -584,7 +585,16 @@ typedef struct SupersonicScriptWorld {
      *
      * Two scripts that disagree about one entity in one pass are resolved the same way in every run, in
      * every pool order: every switch-on is applied before every switch-off, so the entity ends up
-     * inactive. An entity that is gone by the boundary is skipped. Scope: queued. */
+     * inactive. The same rule holds for ONE script's own calls: setActive(e, 0) then setActive(e, 1) in
+     * one pass leaves e OFF, as does the reverse order, so "the last call wins" is NOT the rule. A pool
+     * that releases an entity and hands it out again in the same pass must hold it until the next pass.
+     * An entity that is gone by the boundary is skipped.
+     *
+     * Switching a body off ends its contacts, and ContactTracker reports an Exit for each pair it was
+     * in. Those Exits come in an unordered container's order unless the game sets
+     * PhysicsSettings::sortedContactExits (libstdc++, libc++ and MSVC differ, and a replay cannot see
+     * it): a script that reads contactAt(i) while bodies it touches are being deactivated should set it.
+     * Scope: queued. */
     void (*setActive)(void* opaque, SupersonicEntity entity, int active);
 
     /* 1 when the entity exists and neither it nor any of its ancestors is switched off (Unity's

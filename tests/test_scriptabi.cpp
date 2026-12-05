@@ -1647,6 +1647,16 @@ int g_tokenCount = 0;
 void activatorScript(SupersonicScriptContext* ctx) { ctx->world->setActive(ctx->world->opaque, g_target, g_activeValue); }
 void switchOnScript(SupersonicScriptContext* ctx) { ctx->world->setActive(ctx->world->opaque, g_target, 1); }
 void switchOffScript(SupersonicScriptContext* ctx) { ctx->world->setActive(ctx->world->opaque, g_target, 0); }
+// ONE script's own two calls about one entity, in both orders (the queue's rule is order-independence across scripts, and it applies to one script's
+// calls too: every switch-on before every switch-off, so neither order is "the last call wins").
+void offThenOnScript(SupersonicScriptContext* ctx) {
+    ctx->world->setActive(ctx->world->opaque, g_target, 0);
+    ctx->world->setActive(ctx->world->opaque, g_target, 1);
+}
+void onThenOffScript(SupersonicScriptContext* ctx) {
+    ctx->world->setActive(ctx->world->opaque, g_target, 1);
+    ctx->world->setActive(ctx->world->opaque, g_target, 0);
+}
 void activeReaderScript(SupersonicScriptContext* ctx) { g_activeSeen = ctx->world->isActive(ctx->world->opaque, g_target); }
 void switchOffAndDestroyScript(SupersonicScriptContext* ctx) {
     ctx->world->setActive(ctx->world->opaque, g_target, 0);
@@ -1671,6 +1681,8 @@ void registerActivationProbes() {
     scripts.Register("AbiActivator", &activatorScript, ScriptRegistry::Origin::Plugin);
     scripts.Register("AbiSwitchOn", &switchOnScript, ScriptRegistry::Origin::Plugin);
     scripts.Register("AbiSwitchOff", &switchOffScript, ScriptRegistry::Origin::Plugin);
+    scripts.Register("AbiOffThenOn", &offThenOnScript, ScriptRegistry::Origin::Plugin);
+    scripts.Register("AbiOnThenOff", &onThenOffScript, ScriptRegistry::Origin::Plugin);
     scripts.Register("AbiActiveReader", &activeReaderScript, ScriptRegistry::Origin::Plugin);
     scripts.Register("AbiSwitchOffAndDestroy", &switchOffAndDestroyScript, ScriptRegistry::Origin::Plugin);
     scripts.Register("AbiSpawnEx", &spawnExScript, ScriptRegistry::Origin::Plugin);
@@ -1757,6 +1769,22 @@ static void testSetActiveIsAppliedAtTheFrameBoundary() {
         CHECK_MSG(!Activation::IsActive(registry, target), "two scripts disagreeing leave the entity inactive, whichever ran first");
         tick(registry);
         CHECK_MSG(!Activation::IsActive(registry, target), "and again the next pass, without asserting");
+    }
+
+    // The same rule holds for ONE script's own calls, and it is not "the last call wins": a script that releases a pooled entity and takes it
+    // again in one pass (setActive(e, 0) then setActive(e, 1)) leaves it OFF, as does the reverse order. Pinned because it is a trap for a pool
+    // that hands a just-released entity out again in the same pass (the header and the README say to hold it until the next pass).
+    for (const char* script : {"AbiOffThenOn", "AbiOnThenOff"}) {
+        for (const bool startOn : {true, false}) {
+            entt::registry registry;
+            const entt::entity target = addScripted(registry, "AbiMover", glm::vec3(0.0f));
+            if (!startOn) Activation::SetActive(registry, target, false);
+            addScripted(registry, script, glm::vec3(0.0f));
+            g_target = ScriptEngine::TokenOf(registry, target);
+            tick(registry);
+            CHECK_MSG(!Activation::IsActive(registry, target),
+                      std::string(script) + " on an entity that was " + (startOn ? "on" : "off") + ": every switch-on is applied before every switch-off, so it ends off");
+        }
     }
 
     // A request for an entity that is destroyed in the same batch is harmless.
