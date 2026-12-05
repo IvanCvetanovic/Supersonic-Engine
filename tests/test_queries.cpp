@@ -2088,6 +2088,13 @@ void testForMoverOfNothingIsTheDefaultFilter() {
     CHECK(none.ignore == entt::null);
 }
 
+// ================================================================================================
+// 2b. The review and fix pass
+// ================================================================================================
+//
+// What three reviewers found in the first version of this card, each held where it was fixed. A case here that was
+// written before its fix says in its comment what the unfixed code answered.
+
 // A box probe with no thickness cannot be placed as a hull, so against a hull it overlaps nothing (and does not reach into a hull that is not there).
 void testAFlatBoxProbeAgainstAHullFindsNothing() {
     const std::string triangle = writePrism("triangle", kTriangle, 2.0f);
@@ -2098,6 +2105,163 @@ void testAFlatBoxProbeAgainstAHullFindsNothing() {
     CHECK(found.empty());
     PhysicsSystem::OverlapShape(registry, PhysicsShape::MakeBox(glm::vec3(0.5f, 0.0f, 0.0f), glm::mat3(1.0f), glm::vec3(0.2f, 1.0f, 1.0f)), found, QueryFilter{});
     CHECK_EQ(found.size(), size_t{1});
+}
+
+// A unit direction from three draws taken in order.
+glm::vec3 unitDirection(Lcg& rng) {
+    for (;;) {
+        const glm::vec3 v = rng.vec3(-1.0, 1.0, -1.0, 1.0, -1.0, 1.0);
+        const float length = glm::length(v);
+        if (length > 0.1f && length <= 1.0f) return v / length;
+    }
+}
+
+// A round shape beyond what a float can square. A sphere or a capsule twenty billion billion units away has a squared distance past the
+// largest float, and the discriminant of the quadratic was inf - inf = NaN: not less than zero, so no early out, and a NaN `t` is neither
+// below zero nor above the best, so it was ACCEPTED as the nearest hit. Through the registry it shadowed every collider gathered after it
+// (reviewers' probe: a sphere flung to 1e20 answered `distance = nan` and the real one at x = 5 was never reported).
+void testAShapeBeyondWhatAFloatCanSquareIsAMissAndNeverANaNHit() {
+    for (const float far : {2.0e19f, 1.0e20f, 1.0e25f}) {
+        const RayGeometry::Hit sphere = RayGeometry::RayCapsule(glm::vec3(0.0f), kPlusX, 1.0e30f, glm::vec3(far, 0.0f, 0.0f), glm::vec3(far, 0.0f, 0.0f), 0.5f);
+        CHECK_MSG(!sphere.hit || (std::isfinite(sphere.t) && sphere.t >= 0.0f), "a sphere that far is a miss or a finite hit");
+        const RayGeometry::Hit capsule = RayGeometry::RayCapsule(glm::vec3(0.0f), kPlusX, 1.0e30f, glm::vec3(far, -1.0f, 0.0f), glm::vec3(far, 1.0f, 0.0f), 0.5f);
+        CHECK_MSG(!capsule.hit || (std::isfinite(capsule.t) && capsule.t >= 0.0f), "so is a capsule");
+        const RayGeometry::Hit behind = RayGeometry::RayCapsule(glm::vec3(far, 0.0f, 0.0f), -kPlusX, 1.0e30f, glm::vec3(0.0f), glm::vec3(0.0f), 0.5f);
+        CHECK_MSG(!behind.hit || (std::isfinite(behind.t) && behind.t >= 0.0f), "and so is the ray that starts that far from the shape");
+    }
+
+    entt::registry registry;
+    const entt::entity real = makeSphere(registry, glm::vec3(5.0f, 0.0f, 0.0f), 0.5f);
+    const entt::entity runaway = makeSphere(registry, glm::vec3(1.0e20f, 0.0f, 0.0f), 0.5f);
+    const entt::entity runawayPill = makeCapsule(registry, glm::vec3(2.0e20f, 0.0f, 0.0f), 0.5f, 2.0f);
+    const PhysicsSystem::RayHit hit = PhysicsSystem::Raycast(registry, glm::vec3(0.0f), kPlusX, kInf);
+    CHECK(hit.hit);
+    CHECK_MSG(hit.entity == real, "the nearby sphere is the nearest hit, whatever was flung out after it");
+    CHECK_NEAR(hit.distance, 4.5f);
+    std::vector<PhysicsSystem::RayHit> all;
+    PhysicsSystem::RaycastAll(registry, glm::vec3(0.0f), kPlusX, kInf, QueryFilter{}, all);
+    CHECK(!all.empty());
+    for (const PhysicsSystem::RayHit& each : all) CHECK_MSG(std::isfinite(each.distance) && std::isfinite(each.point.x), "no hit carries a NaN");
+    if (!all.empty()) CHECK(all[0].entity == real);
+    (void)runaway;
+    (void)runawayPill;
+}
+
+// An origin within a rounding error of a capsule's surface, heading in, is a hit at distance ~0 and never a miss. The two halves of the
+// test used different arithmetic - "inside" by the distance to the segment, the roots by the cylinder's and the sphere's own quadratics - so
+// an origin that one called outside and the other inside was a MISS, or a hit at a point inside the capsule (reviewers' two exact cases below,
+// found by a long-double oracle; about one in twenty surface origins).
+void testACapsuleHitFromWithinARoundingErrorOfItsSurfaceIsNeverAMissOrAnInteriorPoint() {
+    struct Case { glm::vec3 a, b; float radius; glm::vec3 origin, direction; };
+    const Case cases[] = {
+        {glm::vec3(0x1.9f0fe8p+0f, -0x1.1fd5dap+1f, -0x1.01995ep+2f), glm::vec3(0x1.0ea558p+2f, -0x1.21c8ccp+2f, -0x1.58bca2p+2f), 0x1.ddb18ap-2f,
+         glm::vec3(0x1.286514p+1f, -0x1.81b094p+1f, -0x1.f8c594p+1f), glm::vec3(-0x1.954c16p-4f, 0x1.b2a3e8p-2f, -0x1.ccd056p-1f)},
+        {glm::vec3(-0x1.289b8p+2f, 0x1.07cc86p+2f, -0x1.f388a2p+0f), glm::vec3(-0x1.4f4b34p+2f, 0x1.12a5d6p+2f, -0x1.fda972p-1f), 0x1.576144p-1f,
+         glm::vec3(-0x1.33e0eap+2f, 0x1.cb4cf6p+1f, -0x1.3e6d72p+0f), glm::vec3(-0x1.b73e6ep-3f, 0x1.dbd6c6p-1f, -0x1.33a7acp-2f)},
+    };
+    for (const Case& c : cases) {
+        const RayGeometry::Hit hit = RayGeometry::RayCapsule(c.origin, c.direction, 100.0f, c.a, c.b, c.radius);
+        CHECK_MSG(hit.hit, "an origin that is inside by a few ten-millionths is a hit");
+        CHECK_MSG(hit.hit && hit.t < 1.0e-4f, "at distance about zero, and not at an interior point further along");
+    }
+
+    // The same, in bulk: surface origins grown and shrunk by a few ulps, rays heading well inward.
+    Lcg rng(4242);
+    int checked = 0;
+    int bad = 0;
+    for (int i = 0; i < 20000; ++i) {
+        const glm::vec3 a = rng.vec3(-5.0, 5.0, -5.0, 5.0, -5.0, 5.0);
+        const glm::vec3 b = rng.vec3(-5.0, 5.0, -5.0, 5.0, -5.0, 5.0);
+        const float radius = static_cast<float>(rng.range(0.1, 1.2));
+        const glm::vec3 axis = b - a;
+        const glm::vec3 unit = axis / glm::length(axis);
+        glm::vec3 normal = unitDirection(rng);
+        glm::vec3 base;
+        if (rng.chance(0.5)) {
+            base = a + axis * static_cast<float>(rng.unit());
+            normal -= unit * glm::dot(normal, unit);   // a point of the straight section: the normal is across the axis
+            if (glm::length(normal) < 0.1f) continue;
+            normal = glm::normalize(normal);
+        } else {
+            const bool atB = rng.chance(0.5);
+            base = atB ? b : a;
+            if (glm::dot(normal, atB ? unit : -unit) < 0.0f) normal = -normal;   // a point of a cap: outward from the end
+        }
+        const float grow = static_cast<float>(rng.range(-1.0, 1.0)) * 1.0e-7f;
+        const glm::vec3 origin = base + normal * (radius + grow);
+        glm::vec3 direction = unitDirection(rng);
+        if (glm::dot(direction, normal) > -0.3f) direction = -normal * 0.6f + direction * 0.4f;
+        direction = glm::normalize(direction);
+        if (glm::dot(direction, normal) > -0.3f) continue;
+        ++checked;
+        const RayGeometry::Hit hit = RayGeometry::RayCapsule(origin, direction, 100.0f, a, b, radius);
+        if (!hit.hit || hit.t > 2.0e-5f) ++bad;
+    }
+    CHECK(checked > 15000);
+    CHECK_MSG(bad == 0, "no surface origin of 20000 misses or comes back at an interior point");
+    if (bad != 0) std::printf("  %d of %d surface origins answered wrongly\n", bad, checked);
+}
+
+// The roots of a round shape were found as -b - sqrt(b*b - c) with c = |offset|^2 - r^2, which at a range of a thousand times the radius
+// is the difference of two numbers a float cannot tell apart: a ray aimed well inside a sphere of radius 0.1 from 1000 units away missed 18
+// times in 100, and the hits that did come back were up to half a unit out (reviewers' measurement; the old sphere test had the same
+// cancellation). The discriminant now comes from the perpendicular distance of the line from the shape's axis.
+void testARayFromAFarStillFindsARoundShapeItClearlyHitsAndPutsTheHitWhereItIs() {
+    Lcg rng(909);
+    int missed = 0;
+    int tried = 0;
+    double worst = 0.0;
+    for (const double range : {100.0, 1000.0, 4000.0}) {
+        for (int i = 0; i < 400; ++i) {
+            const double radius = 0.1;
+            const glm::vec3 centre = rng.vec3(-3.0, 3.0, -3.0, 3.0, -3.0, 3.0);
+            glm::vec3 side = unitDirection(rng);
+            const glm::vec3 toward = unitDirection(rng);
+            side -= toward * glm::dot(side, toward);
+            if (glm::length(side) < 0.2f) continue;
+            side = glm::normalize(side);
+            const glm::vec3 origin = centre - toward * static_cast<float>(range) + side * static_cast<float>(radius * rng.range(0.0, 0.9));
+            const glm::vec3 direction = glm::normalize(centre - origin);
+
+            // The truth, in double, for the floats the engine was actually handed.
+            const glm::dvec3 offset = glm::dvec3(origin) - glm::dvec3(centre);
+            // The direction the engine is handed is a float and not exactly unit; the line it describes is the one in the truth.
+            const glm::dvec3 d = glm::normalize(glm::dvec3(direction));
+            const double b = glm::dot(offset, d);
+            const double h2 = glm::dot(offset, offset) - b * b;
+            const double disc = radius * radius - h2;
+            if (!(disc > 0.01 * radius * radius)) continue;   // the double oracle agrees it is a clear hit
+            const double truth = -b - std::sqrt(disc);
+
+            ++tried;
+            const RayGeometry::Hit sphere = RayGeometry::RayCapsule(origin, direction, 1.0e5f, centre, centre, static_cast<float>(radius));
+            if (!sphere.hit) { ++missed; continue; }
+            worst = std::max(worst, std::fabs(static_cast<double>(sphere.t) - truth));
+        }
+    }
+    CHECK(tried > 800);
+    CHECK_MSG(missed == 0, "a ray aimed well inside the sphere hits it, from any range");
+    CHECK_MSG(worst < 2.0e-3, "and the hit is where the sphere is");
+    if (missed != 0 || worst >= 2.0e-3) std::printf("  %d of %d clear hits missed; worst error %g\n", missed, tried, worst);
+
+    // A capsule on its side, from a long way off, the ray across it.
+    int pillMissed = 0;
+    int pillTried = 0;
+    for (const double range : {100.0, 1000.0, 4000.0}) {
+        for (int i = 0; i < 200; ++i) {
+            const double radius = 0.1;
+            const glm::vec3 a(-1.0f, 0.0f, 0.0f);
+            const glm::vec3 b(1.0f, 0.0f, 0.0f);
+            const glm::vec3 aim(static_cast<float>(rng.range(-0.8, 0.8)), 0.0f, 0.0f);
+            const glm::vec3 origin = aim + glm::vec3(0.0f, static_cast<float>(radius * rng.range(-0.9, 0.9)), static_cast<float>(range));
+            const glm::vec3 direction = glm::normalize(aim - origin);
+            ++pillTried;
+            const RayGeometry::Hit hit = RayGeometry::RayCapsule(origin, direction, 1.0e5f, a, b, static_cast<float>(radius));
+            if (!hit.hit) ++pillMissed;
+        }
+    }
+    CHECK_MSG(pillMissed == 0, "and a capsule on its side");
+    if (pillMissed != 0) std::printf("  %d of %d capsule rays missed\n", pillMissed, pillTried);
 }
 
 // ================================================================================================
@@ -3512,6 +3676,9 @@ static void runTests() {
     testTheOldBodiesKeepTheirOldRefusals();
     testForMoverOfNothingIsTheDefaultFilter();
     testAFlatBoxProbeAgainstAHullFindsNothing();
+    testAShapeBeyondWhatAFloatCanSquareIsAMissAndNeverANaNHit();
+    testACapsuleHitFromWithinARoundingErrorOfItsSurfaceIsNeverAMissOrAnInteriorPoint();
+    testARayFromAFarStillFindsARoundShapeItClearlyHitsAndPutsTheHitWhereItIs();
 
     // 3 to 5. The oracle, the solver, the memo, a read, the same bits
     testQueriesEqualABruteForceLoopOverRandomScenes();

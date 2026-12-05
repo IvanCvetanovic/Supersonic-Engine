@@ -101,32 +101,54 @@ Hit RayCapsule(const glm::vec3& origin, const glm::vec3& direction, float maxDis
     const float axisLengthSquared = glm::dot(axis, axis);
     const float radiusSquared = radius * radius;
 
-    // Inside: no farther from the segment than the radius. Closed, so a point on the surface
-    // is inside, as it is for the box.
-    {
-        const float along = axisLengthSquared > 0.0f
-                                ? std::min(std::max(glm::dot(origin - endA, axis) / axisLengthSquared, 0.0f), 1.0f)
-                                : 0.0f;
-        const glm::vec3 offset = origin - (endA + axis * along);
-        if (glm::dot(offset, offset) <= radiusSquared) return insideHit(direction);
+    // "Inside" and the roots are decided by the SAME numbers. An earlier version asked the distance to the segment
+    // whether the origin was inside and then solved three quadratics with arithmetic of their own, so an origin within a
+    // rounding error of the surface could be inside to one and outside to the other, and the answer was a miss, or a hit
+    // at a point inside the capsule (about one surface origin in twenty). Now `c`, the squared distance to a part's
+    // axis or centre less the squared radius, is computed once per part, the origin is inside the capsule exactly when
+    // it is not positive for a part it belongs to, and when every part says outside, each root below is taken from
+    // that same `c` and cannot come out behind the origin.
+    //
+    // The two end spheres first (a sphere is a capsule whose ends meet, and is only these).
+    const glm::vec3 offsetA = origin - endA;
+    if (glm::dot(offsetA, offsetA) - radiusSquared <= 0.0f) return insideHit(direction);
+    const bool segment = axisLengthSquared > 0.0f;
+    const glm::vec3 offsetB = origin - endB;
+    if (segment && glm::dot(offsetB, offsetB) - radiusSquared <= 0.0f) return insideHit(direction);
+
+    // The straight section's own frame, which the inside test and the cylinder's roots share.
+    float axisLength = 0.0f;
+    glm::vec3 unit(0.0f);
+    float offsetAlong = 0.0f;
+    glm::vec3 offsetAcross(0.0f);
+    float cylinderC = 0.0f;
+    if (segment) {
+        axisLength = std::sqrt(axisLengthSquared);
+        unit = axis / axisLength;
+        offsetAlong = glm::dot(offsetA, unit);
+        offsetAcross = offsetA - unit * offsetAlong;
+        cylinderC = glm::dot(offsetAcross, offsetAcross) - radiusSquared;
+        if (cylinderC <= 0.0f && offsetAlong >= 0.0f && offsetAlong <= axisLength) return insideHit(direction);
     }
 
     bool found = false;
     float best = maxDistance;
     glm::vec3 bestNormal(0.0f, 1.0f, 0.0f);
 
-    // The near root of the ray against the sphere of the capsule's radius about `centre`. The
-    // origin is outside the whole capsule here, so it is outside this sphere too, and the near
-    // root is the entry or it is behind.
-    const auto sphere = [&](const glm::vec3& centre) {
-        const glm::vec3 offset = origin - centre;
+    // The near root of the ray against the sphere of the capsule's radius about `centre`, whose offset from the origin is `offset`
+    // (the origin is outside every part here, so the near root is the entry or it is behind). The discriminant is the radius less the
+    // PERPENDICULAR distance of the ray's line from the centre, not b*b - c: at a range a thousand times the radius that difference of
+    // two near-equal numbers is nothing a float can resolve, and a ray aimed well inside a small sphere from far away missed (18 in
+    // 100 at 1000 units from a sphere of radius 0.1). Written so that a NaN, which compares false, is a miss.
+    const auto sphere = [&](const glm::vec3& offset) {
         const float b = glm::dot(offset, direction);
-        const float c = glm::dot(offset, offset) - radiusSquared;
-        if (c > 0.0f && b > 0.0f) return;   // outside and moving away
-        const float discriminant = b * b - c;
-        if (discriminant < 0.0f) return;
-        const float t = -b - std::sqrt(discriminant);
-        if (t < 0.0f || t > best) return;
+        if (!(b < 0.0f)) return;   // moving away or across: the near root is behind or there is none
+        const glm::vec3 perpendicular = offset - direction * b;
+        const float discriminant = radiusSquared - glm::dot(perpendicular, perpendicular);
+        if (!(discriminant >= 0.0f)) return;
+        // Not behind the origin: it is outside, so mathematically the near root is not negative, and a rounding that says it is, is zero.
+        const float t = std::max(-b - std::sqrt(discriminant), 0.0f);
+        if (!(t <= best)) return;
         if (found && t == best) return;      // the first of an exact tie keeps it
         const glm::vec3 surface = offset + direction * t;
         const float length = glm::length(surface);
@@ -134,33 +156,29 @@ Hit RayCapsule(const glm::vec3& origin, const glm::vec3& direction, float maxDis
         best = t;
         bestNormal = length > 0.0f ? surface / length : -direction;
     };
-    sphere(endA);
+    sphere(offsetA);
 
-    if (axisLengthSquared > 0.0f) {
-        sphere(endB);
+    if (segment) {
+        sphere(offsetB);
 
-        // The straight section: the ray against the infinite cylinder about the axis, kept
-        // only where the hit lies between the two ends.
-        const float axisLength = std::sqrt(axisLengthSquared);
-        const glm::vec3 unit = axis / axisLength;
-        const glm::vec3 offset = origin - endA;
-        const float offsetAlong = glm::dot(offset, unit);
+        // The straight section: the ray against the infinite cylinder about the axis, kept only where the hit lies between the two ends.
         const float directionAlong = glm::dot(direction, unit);
-        const glm::vec3 offsetAcross = offset - unit * offsetAlong;
         const glm::vec3 directionAcross = direction - unit * directionAlong;
 
         const float a = glm::dot(directionAcross, directionAcross);
         const float b = glm::dot(offsetAcross, directionAcross);
-        const float c = glm::dot(offsetAcross, offsetAcross) - radiusSquared;
         // A ray along the axis never meets the side; the end spheres have it.
         if (a > 1e-12f) {
-            const float discriminant = b * b - a * c;
+            // The perpendicular form again: the cylinder's discriminant is a times (the radius squared less the squared distance of the
+            // line from the axis), and the line's nearest point to the axis is the foot of the projection of offsetAcross onto the
+            // direction across it.
+            const glm::vec3 perpendicular = offsetAcross - directionAcross * (b / a);
+            const float discriminant = a * (radiusSquared - glm::dot(perpendicular, perpendicular));
             if (discriminant >= 0.0f) {
                 const float root = std::sqrt(discriminant);
-                // The near root, in the form that does not cancel when the ray nearly
-                // follows the axis: (-b - root) / a for a ray moving away from the axis
-                // (it is behind us then), c / (-b + root) for one moving toward it.
-                const float t = b < 0.0f ? c / (-b + root) : (-b - root) / a;
+                // The near root, in the form that does not cancel when the ray nearly follows the axis: (-b - root) / a for a ray
+                // moving away from the axis (it is behind us then), c / (-b + root) for one moving toward it.
+                const float t = b < 0.0f ? cylinderC / (-b + root) : (-b - root) / a;
                 if (t >= 0.0f && t <= best && !(found && t == best)) {
                     const float along = offsetAlong + t * directionAlong;
                     if (along >= 0.0f && along <= axisLength) {

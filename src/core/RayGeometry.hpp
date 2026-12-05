@@ -27,7 +27,9 @@ namespace Supersonic {
 //     for every shape. The registry layer can then skip such a hit (QueryFilter::hitFromInside).
 //   * Any non-finite input (an origin, a direction, a centre, a radius, a maxDistance) is a
 //     miss, so a caller needs no check of its own, and a collider that a script sent to NaN
-//     cannot be hit by a ray that was fine.
+//     cannot be hit by a ray that was fine. A shape so far off that the SQUARE of its distance
+//     is not a float (about 1e19 units) is a miss too, and never a hit at a NaN distance, which
+//     would be the nearest hit of every later collider.
 //   * Only + - * / sqrt and fabs, and no libm transcendental, so the answer is the same bits
 //     on every machine (the build turns floating-point contraction off).
 namespace RayGeometry {
