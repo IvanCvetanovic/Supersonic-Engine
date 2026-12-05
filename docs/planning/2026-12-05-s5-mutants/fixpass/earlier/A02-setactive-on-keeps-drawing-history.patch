@@ -1,0 +1,13 @@
+diff --git a/src/core/Activation.cpp b/src/core/Activation.cpp
+index f61d552..bd8fcd3 100644
+--- a/src/core/Activation.cpp
++++ b/src/core/Activation.cpp
+@@ -63,7 +63,7 @@ void forgetDrawingHistory(entt::registry& registry, entt::entity root) {
+         // are active after it are exactly the ones this call switched on: a member with a flag of its own, or under an ancestor that
+         // still has one, stays off, keeps its history, and forgets it when it is switched on in its turn.
+         if (!IsActive(registry, member)) return;
+-        if (auto* interp = registry.try_get<InterpolatedTransformComponent>(member)) interp->captured = false;
++        
+         if (auto* interp = registry.try_get<InterpolatedCameraComponent>(member)) interp->captured = false;
+     };
+ 

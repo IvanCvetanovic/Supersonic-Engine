@@ -24,8 +24,9 @@ import time
 CHECKOUT = "/home/user/w1c"
 SWEEP = os.environ.get("SWEEP_DIR", "/tmp/w1-sweep")
 TREE = SWEEP + "/tree"
-LIB = CHECKOUT + "/build-wc/release/libSupersonicCore.a"
-GLFW = CHECKOUT + "/build-wc/release/third_party/glfw-3.4/src/libglfw3.a"
+# The unmutated archive of the tree the snapshot is of (the fix pass pointed these at build-w, the Release tree of the checkout).
+LIB = os.environ.get("SWEEP_LIB", CHECKOUT + "/build-wc/release/libSupersonicCore.a")
+GLFW = os.environ.get("SWEEP_GLFW", CHECKOUT + "/build-wc/release/third_party/glfw-3.4/src/libglfw3.a")
 OUT = os.environ.get("SWEEP_OUT", "/home/user/w1-evidence/S5/sweep/out")
 DEFS = "-DGLFW_INCLUDE_NONE -DGLM_ENABLE_EXPERIMENTAL -DGLM_FORCE_DEPTH_ZERO_TO_ONE -DGLM_FORCE_RADIANS -DSUPERSONIC_AUDIO_ALSA=1 -DSUPERSONIC_PLATFORM_LINUX=1".split()
 INC = ["-I%s/%s" % (TREE, d) for d in (

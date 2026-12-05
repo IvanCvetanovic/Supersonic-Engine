@@ -1,0 +1,13 @@
+diff --git a/src/core/Activation.cpp b/src/core/Activation.cpp
+index f61d552..c1d6d07 100644
+--- a/src/core/Activation.cpp
++++ b/src/core/Activation.cpp
+@@ -56,7 +56,7 @@ void forgetDrawingHistory(entt::registry& registry, entt::entity root) {
+     const entt::registry& view = registry;
+     const auto* transforms = view.storage<InterpolatedTransformComponent>();
+     const auto* cameras = view.storage<InterpolatedCameraComponent>();
+-    if ((transforms == nullptr || transforms->empty()) && (cameras == nullptr || cameras->empty())) return;
++    (void)transforms; (void)cameras;
+ 
+     const auto forget = [&registry](entt::entity member) {
+         // Only what is ON now. The root's flag was the one that went, so every member was inactive a moment ago and the ones that

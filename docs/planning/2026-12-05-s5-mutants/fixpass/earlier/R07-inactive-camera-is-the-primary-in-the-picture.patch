@@ -1,0 +1,14 @@
+diff --git a/src/core/EcsUtils.hpp b/src/core/EcsUtils.hpp
+index fe174b1..f47ae61 100644
+--- a/src/core/EcsUtils.hpp
++++ b/src/core/EcsUtils.hpp
+@@ -38,8 +38,7 @@ inline entt::entity FindPrimaryCamera(entt::registry& registry) {
+     entt::entity fallback = entt::null;
+     const bool anyInactive = Activation::Any(registry);
+     for (auto entity : registry.view<CameraComponent>()) {
+-        if (anyInactive && !Activation::IsActive(registry, entity)) continue;
+-        if (registry.get<CameraComponent>(entity).isPrimary) return entity;
++        (void)anyInactive; if (registry.get<CameraComponent>(entity).isPrimary) return entity;
+         if (fallback == entt::null) fallback = entity;
+     }
+     return fallback;

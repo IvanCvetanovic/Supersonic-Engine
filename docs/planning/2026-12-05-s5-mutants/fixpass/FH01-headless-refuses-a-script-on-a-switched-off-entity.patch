@@ -1,0 +1,13 @@
+diff --git a/src/core/SimulationHost.cpp b/src/core/SimulationHost.cpp
+index a5bb622..9e4fc62 100644
+--- a/src/core/SimulationHost.cpp
++++ b/src/core/SimulationHost.cpp
+@@ -159,7 +159,7 @@ SimulationHost::SimulationHost(const LaunchOptions& options, const GameManifest*
+         for (const auto entity : m_registry.view<ScriptComponent>()) {
+             const ScriptComponent& script = m_registry.get<ScriptComponent>(entity);
+             if (!script.isEnabled) continue;
+-            if (!Activation::IsActive(m_registry, entity)) continue;
++            
+             if (script.scriptName != "LightFlickerScript" && ScriptRegistry::Get().Find(script.scriptName) == nullptr) unresolved.insert(script.scriptName);
+         }
+         if (!unresolved.empty()) {

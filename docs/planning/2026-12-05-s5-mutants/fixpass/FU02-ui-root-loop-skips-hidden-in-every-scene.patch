@@ -1,0 +1,13 @@
+diff --git a/src/core/UISystem.cpp b/src/core/UISystem.cpp
+index 4d807c1..e43d820 100644
+--- a/src/core/UISystem.cpp
++++ b/src/core/UISystem.cpp
+@@ -446,7 +446,7 @@ UICanvas::StackedLayout layoutStacksImpl(entt::registry& registry, const UIRect&
+     for (auto [stackEntity, stack] : stacks.each()) {
+         if (!stack.visible) continue;
+         // A stack that is switched off, or hangs under something that is, is not laid out (see `measure`: only when something is).
+-        if (anyInactive && stacked.Hidden(stackEntity)) continue;
++        if (stacked.Hidden(stackEntity)) continue;
+ 
+         const auto* hierarchy = registry.try_get<HierarchyComponent>(stackEntity);
+         if (hierarchy != nullptr && hierarchy->parent != entt::null &&

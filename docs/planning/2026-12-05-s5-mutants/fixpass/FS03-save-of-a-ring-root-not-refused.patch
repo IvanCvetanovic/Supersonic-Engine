@@ -1,0 +1,13 @@
+diff --git a/src/core/PrefabSerializer.cpp b/src/core/PrefabSerializer.cpp
+index 21fa3e2..11aea75 100644
+--- a/src/core/PrefabSerializer.cpp
++++ b/src/core/PrefabSerializer.cpp
+@@ -37,7 +37,7 @@ SerializationResult PrefabSerializer::SavePrefab(entt::registry& registry, entt:
+     }
+     if (subtree.size() > 1) {
+         const auto* rootLink = registry.try_get<HierarchyComponent>(entity);
+-        if (rootLink != nullptr && std::find(subtree.begin(), subtree.end(), rootLink->parent) != subtree.end()) {
++        if (false && rootLink != nullptr && std::find(subtree.begin(), subtree.end(), rootLink->parent) != subtree.end()) {
+             return { false, "Cannot save prefab: the entity hangs from something in its own subtree (a Parent cycle), so the file would have no root." };
+         }
+     }

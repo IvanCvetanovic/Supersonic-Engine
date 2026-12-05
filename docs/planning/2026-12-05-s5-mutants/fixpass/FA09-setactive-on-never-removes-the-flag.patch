@@ -1,0 +1,12 @@
+diff --git a/src/core/Activation.cpp b/src/core/Activation.cpp
+index f61d552..39dc4ae 100644
+--- a/src/core/Activation.cpp
++++ b/src/core/Activation.cpp
+@@ -103,7 +103,6 @@ bool SetActive(entt::registry& registry, entt::entity entity, bool active) {
+     // an entity is on would otherwise make the next tick read the drawn, frame-rate-dependent value (see the header). all_of
+     // asks without making the tag's pool, which remove<> on a registry that never had one would.
+     if (!registry.all_of<InactiveComponent>(entity)) return false;
+-    registry.remove<InactiveComponent>(entity);
+     forgetDrawingHistory(registry, entity);
+     return true;
+ }

@@ -1,0 +1,14 @@
+diff --git a/src/renderer/VulkanRenderer.cpp b/src/renderer/VulkanRenderer.cpp
+index d80685f..326fe2c 100644
+--- a/src/renderer/VulkanRenderer.cpp
++++ b/src/renderer/VulkanRenderer.cpp
+@@ -984,8 +984,7 @@ void VulkanRenderer::syncProbes(entt::registry& registry) {
+         // A probe that is switched off lights nothing and claims no slot: it takes the same branch as one over the cap
+         // and MUST set the slot to -1, not merely skip - a plain continue would leave the slot the probe held last frame,
+         // and the placement loop below would go on placing it.
+-        if (nextSlot >= VulkanPipeline::kMaxEnvironmentProbes || probe.hdriPath.empty() ||
+-            (anyInactive && !Activation::IsActive(registry, entity))) {
++        if (nextSlot >= VulkanPipeline::kMaxEnvironmentProbes || probe.hdriPath.empty()) {
+             // Over the cap, or authored but naming nothing, or switched off. Either way the
+             // objects inside it fall back to the scene-wide environment rather
+             // than to a slot holding somebody else's room.

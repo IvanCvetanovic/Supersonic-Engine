@@ -1,0 +1,5 @@
+28-28	NOFIT-compile		std::vector<entt::entity> subtree;
+29-29	KILLED	test_prefabtree (exit 1, again 1)	TransformSystem::CollectSubtree(registry, entity, subtree);
+39-39	NOFIT-compile		const auto* rootLink = registry.try_get<HierarchyComponent>(entity);
+191-191	NOFIT-compile		const Json::Value& root = cached->second;
+196-196	KILLED	test_prefabtree (exit 1, again 1)	report(false, filepath + " is not a usable prefab tree: Entities is not an array (nothing was created).");

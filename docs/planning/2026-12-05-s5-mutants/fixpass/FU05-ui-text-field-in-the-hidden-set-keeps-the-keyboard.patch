@@ -1,0 +1,13 @@
+diff --git a/src/core/UIInput.cpp b/src/core/UIInput.cpp
+index fb8e8d8..7ca84b6 100644
+--- a/src/core/UIInput.cpp
++++ b/src/core/UIInput.cpp
+@@ -167,7 +167,7 @@ void updateTextFields(entt::registry& registry, const UIRect& gameRect, float sc
+         auto& field = view.get<UITextFieldComponent>(entity);
+         const DrawPosition at{layerOf(registry, entity), kFieldType, index++};
+ 
+-        const bool live = field.visible && field.enabled && !stacked.Hidden(entity) &&
++        const bool live = field.visible && field.enabled &&
+                           !stacked.Clipped(entity);
+         if (!live) {
+             // A field hidden or disabled while focused gives it up. A menu

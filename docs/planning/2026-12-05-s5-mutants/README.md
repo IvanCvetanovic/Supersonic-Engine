@@ -186,3 +186,121 @@ registry nobody had put in use, no registry behind the pointer, ids that have ru
 
 **What the sweep does not cover**, so that nobody reads more into it: the editor's own code (the Inspector's checkbox, the hierarchy's dimming, `EditorLayer`'s Delete, Ctrl+D and Save as Prefab, which no suite can drive: the handoff's L5 is a person's walk), the audit's one-line skips (those are the 107 mutants above, each a skip removed),
 `tools/verify-activation.sh` (it has its own `--selftest`) and `spawn_bench` (a measurement).
+
+---
+
+# The review fix pass (5 December 2026)
+
+Four independent reviewers read the card and reported 18 findings; the fix pass (commits `f114bb7` to `9e180db` of the first version of its history, the record in
+the card's "As built (running)") changed the code of `Activation::SetActive`, the subtree collector, `CloneSubtree`, `SavePrefab`, `InstantiatePrefab`, the UI layout's two gated
+tests and the headless host's script check, and added cases and a picture gate. Everything here was made against the tip of the code at `9e180db` in a scratch worktree
+(`/tmp/w1-mut-s5fix`, removed); `mutants_fixpass.py` is the specification, `mutate.py` the runner as before, and the patches and `results.tsv` of this pass are in
+[fixpass/](fixpass/). Replay one the way the first section says (`git apply fixpass/FA01-....patch`), with `tools/verify-activation.sh --exe build/SupersonicEngine` for the FR patches.
+
+**Six of the first pass's mutants no longer apply** (their anchors moved when the code they mutated was rewritten, so `mutate.py` reports "anchor matched 0 times"): T05 (no depth guard
+to remove: the collector has none, FT01 puts one back), A03, A04, A05 and A07 (`Activation::SetActive` was rewritten: FA10, FA11, FA07, FA12 and FA13 are the same defects against the new
+text) and U03 (the UI's `Hidden()` test is now gated: FU03). Their old patches stay in this directory as the record of the first pass.
+
+## The mutants of the fix pass
+
+39 of 40 CAUGHT by a gate (the one that is not is equivalent, and says why). Targets and suites are in `mutants_fixpass.py`. FA03 to FA06 and FA14 are the leaf shortcut and the
+"nothing is interpolated" early-out: FA05, FA14 and FT02 change no result, only the cost, and are caught ONLY by `test_speed`'s allocation counts, which count in a Release build and not
+in the sweep's -O0 one (a mutant that only costs is the reason that case exists).
+
+| Id | The defect | File | Result | Caught by |
+|---|---|---|---|---|
+| FA01 | redundant switch on clears drawing history | `core/Activation.cpp` | CAUGHT | test_activation (exit 1, 242 checks, 17 failures) |
+| FA02 | members that stay off forget too | `core/Activation.cpp` | CAUGHT | test_activation (exit 1, 242 checks, 3 failures) |
+| FA03 | nothing interpolated test is an or | `core/Activation.cpp` | CAUGHT | test_activation (exit 1, 242 checks, 5 failures); test_scriptabi (exit 1, 588 checks, 1 failures) |
+| FA14 | nothing interpolated early out removed | `core/Activation.cpp` | CAUGHT | test_speed (exit 1, 477 checks, 1 failures) |
+| FA04 | leaf shortcut always taken | `core/Activation.cpp` | CAUGHT | test_activation (exit 1, 242 checks, 5 failures) |
+| FA05 | leaf shortcut never taken | `core/Activation.cpp` | CAUGHT | test_speed (exit 1, 477 checks, 1 failures) |
+| FA06 | leaf scan compares the child not the parent | `core/Activation.cpp` | CAUGHT | test_activation (exit 1, 242 checks, 4 failures) |
+| FA07 | setactive off twice emplaces twice | `core/Activation.cpp` | CAUGHT | test_activation (exit 1, 242 checks, 2 failures) |
+| FA08 | setactive on of an entity that is on reports a change | `core/Activation.cpp` | CAUGHT | test_activation (exit 1, 242 checks, 5 failures) |
+| FA09 | setactive on never removes the flag | `core/Activation.cpp` | CAUGHT | test_activation (exit 1, 237 checks, 24 failures); test_scriptabi (exit 1, 588 checks, 5 failures) |
+| FA10 | setactive on forgets only the root | `core/Activation.cpp` | CAUGHT | test_activation (exit 1, 242 checks, 5 failures) |
+| FA11 | setactive off clears drawing history | `core/Activation.cpp` | CAUGHT | test_activation (exit 1, 242 checks, 6 failures); test_scriptabi (exit 1, 588 checks, 1 failures) |
+| FA12 | setactive on reports no change | `core/Activation.cpp` | CAUGHT | test_activation (exit 1, 242 checks, 5 failures) |
+| FA13 | setactive off reports no change | `core/Activation.cpp` | CAUGHT | test_activation (exit 1, 242 checks, 2 failures) |
+| FT01 | collector stops at 4096 again | `core/TransformSystem.cpp` | CAUGHT | test_prefabtree (exit 1, 290 checks, 4 failures) |
+| FT02 | collect subtrees builds the map for no roots | `core/TransformSystem.cpp` | CAUGHT | test_speed (exit 1, 477 checks, 1 failures) |
+| FC01 | clone of a ring parents the copy twice | `core/EntityListCodec.cpp` | CAUGHT | test_prefabtree (exit 1, 290 checks, 3 failures) |
+| FC02 | clone size limit not applied | `core/EntityListCodec.cpp` | CAUGHT | test_prefabtree (exit 1, 290 checks, 2 failures) |
+| FC03 | clone size limit off by one | `core/EntityListCodec.cpp` | CAUGHT | test_prefabtree (exit 1, 290 checks, 1 failures) |
+| FS01 | save size limit not applied | `core/PrefabSerializer.cpp` | CAUGHT | test_prefabtree (exit 1, 290 checks, 3 failures) |
+| FS02 | save size limit off by one | `core/PrefabSerializer.cpp` | CAUGHT | test_prefabtree (exit 1, 290 checks, 2 failures) |
+| FS03 | save of a ring root not refused | `core/PrefabSerializer.cpp` | CAUGHT | test_prefabtree (exit 1, 290 checks, 2 failures) |
+| FS04 | save ring refusal reaches the flat layout | `core/PrefabSerializer.cpp` | CAUGHT | test_prefabtree (exit 1, 290 checks, 2 failures) |
+| FI01 | entities key that is not an array is a flat prefab | `core/PrefabSerializer.cpp` | CAUGHT | test_prefabtree (exit 1, 290 checks, 15 failures) |
+| FI02 | a prefab with no entities key is refused | `core/PrefabSerializer.cpp` | CAUGHT | test_prefabtree (exit -11); test_serialize (exit -11); test_scriptabi (exit 1, 588 checks, 9 failures) |
+| FU01 | ui measure skips hidden in every scene | `core/UISystem.cpp` | CAUGHT | test_uicanvas (exit 1, 337 checks, 2 failures) |
+| FU02 | ui root loop skips hidden in every scene | `core/UISystem.cpp` | CAUGHT | test_uicanvas (exit 1, 337 checks, 2 failures) |
+| FU03 | ui hidden element takes a row | `core/UISystem.cpp` | CAUGHT | test_activation (exit 1, 242 checks, 2 failures) |
+| FU04 | ui hidden stack is laid out | `core/UISystem.cpp` | EQUIVALENT | equivalent: every descendant of a switched-off stack is in the hidden set, so `place` would give none of them a row (`measure` returns false for each, FU03 is the line that holds that); the root-loop line only spares the empty walk |
+| FU05 | ui text field in the hidden set keeps the keyboard | `core/UIInput.cpp` | CAUGHT | test_activation (exit 1, 242 checks, 3 failures) |
+| FH01 | headless refuses a script on a switched off entity | `core/SimulationHost.cpp` | CAUGHT | test_simdriver (exit 1, 1794 checks, 3 failures) |
+| FH02 | headless skips only an entity with its own flag | `core/SimulationHost.cpp` | CAUGHT | test_simdriver (exit 1, 1794 checks, 2 failures) |
+| FY01 | audio update ignores activation | `core/AudioSystem.cpp` | CAUGHT | test_activation (exit 1, 242 checks, 2 failures) |
+| FY02 | audio update stops the voice and keeps the handle | `core/AudioSystem.cpp` | CAUGHT | test_activation (exit 1, 242 checks, 3 failures) |
+| FQ01 | activations applied in call order | `core/ScriptEngine.cpp` | CAUGHT | test_scriptabi (exit 1, 588 checks, 4 failures) |
+| FR01 | inactive sun is the sky in the picture | `core/EcsUtils.hpp` | CAUGHT | bash (exit 1) |
+| FR02 | ui inactive entities not seeded in the picture | `core/UISystem.cpp` | CAUGHT | bash (exit 1) |
+| FR03 | draw gather draws inactive | `core/RenderSystem.cpp` | CAUGHT | bash (exit 1) |
+| FR04 | inactive camera is the primary in the picture | `core/EcsUtils.hpp` | CAUGHT | bash (exit 1) |
+| FR05 | scene bounds include inactive | `core/RenderSystem.cpp` | CAUGHT | bash (exit 1) |
+
+## The first pass's mutants that touch code the fix pass changed, run again against the new tip
+
+`mutants.py` with the ids below, results in [fixpass/earlier/](fixpass/earlier/). R01 and R03 did not build as first spelled (the code around them gained a use of `anyInactive`
+that the removed line no longer shares; the same defect respelled with `(void)anyInactive;` is FR03 and FR05, CAUGHT). R04 is the first pass's own MISSED: an inactive entity's resources
+are resolved (an upload that no picture shows), which is a cost.
+
+| Id | The defect | Result | Caught by |
+|---|---|---|---|
+| E14 | clone outside joint partner lost | CAUGHT | test_prefabtree (exit 1, 290 checks, 1 failures) |
+| E15 | clone root not parented | CAUGHT | test_prefabtree (exit -11) |
+| T01 | collect siblings in reverse pool order | CAUGHT | test_prefabtree (exit 1, 290 checks, 1 failures) |
+| T02 | destroy root first | CAUGHT | test_prefabtree (exit 1, 290 checks, 1 failures) |
+| T03 | fast path destroys nothing | CAUGHT | test_prefabtree (exit 1, 290 checks, 2 failures); test_scriptabi (exit 1, 588 checks, 3 failures) |
+| T04 | collect no cycle guard | CAUGHT | test_prefabtree (exit -6) |
+| T07 | destroy skips subtree of later roots | CAUGHT | test_prefabtree (exit 1, 290 checks, 9 failures); test_scriptabi (exit 1, 588 checks, 5 failures); test_hierarchy (exit 1, 136 checks, 4 failures) |
+| T08 | collect fast path keeps dead roots | CAUGHT | test_prefabtree (exit 1, 290 checks, 1 failures) |
+| A01 | isactive ignores ancestors | CAUGHT | test_activation (exit 1, 242 checks, 16 failures); test_undo (exit 1, 175 checks, 1 failures) |
+| A02 | setactive on keeps drawing history | CAUGHT | test_activation (exit 1, 242 checks, 6 failures); test_scriptabi (exit 1, 588 checks, 1 failures) |
+| A06 | inactivecount always zero | CAUGHT | test_activation (exit 1, 242 checks, 1 failures) |
+| U01 | ui inactive entities not seeded | CAUGHT | test_activation (exit 1, 242 checks, 8 failures) |
+| U02 | ui hidden set seeded after the early return | CAUGHT | test_activation (exit 1, 242 checks, 6 failures) |
+| U04 | ui hidden descendants not seeded | CAUGHT | test_activation (exit 1, 242 checks, 1 failures) |
+| R01 | draw gather draws inactive | NOBUILD as first spelled (-Werror: unused variable); respelled as FR03 and FR05, CAUGHT | cc1plus: all warnings being treated as errors / [2/4] Building CXX object CMakeFiles/SupersonicCore.dir/src/core/UISystem.cpp.o / ninja: build stopped: subcommand failed. |
+| R02 | shadow casters include inactive | CAUGHT | bash (exit 1) |
+| R03 | scene bounds include inactive | NOBUILD as first spelled (-Werror: unused variable); respelled as FR03 and FR05, CAUGHT |       /                ^~~~~~~~~~~ / cc1plus: all warnings being treated as errors / ninja: build stopped: subcommand failed. |
+| R04 | sync resources resolves inactive | MISSED, as in the first pass (a cost, not a picture: see the table above) |  |
+| R05 | particles of inactive emitters drawn | CAUGHT | test_activation (exit 1, 242 checks, 1 failures) |
+| R06 | inactive probe claims a slot | CAUGHT | bash (exit 1) |
+| R07 | inactive camera is the primary in the picture | CAUGHT | bash (exit 1) |
+| R08 | inactive sun is the sky in the picture | CAUGHT | bash (exit 1) |
+| R09 | inactive light lights the picture | CAUGHT | bash (exit 1) |
+
+## The statement-deletion sweep of the fix pass
+
+`sweep.py` (its archive and the unmutated library now come from the environment, `SWEEP_LIB` and `SWEEP_GLFW`, so that it runs against any tree) over the statements the pass created
+or changed: `Activation.cpp` 48-110 (all of `forgetDrawingHistory` and `SetActive`), `TransformSystem.cpp` 290-360 (the collector's walk and `CollectSubtrees`), `EntityListCodec.cpp` 203-265
+(`CloneSubtree`) and the two statement-shaped new lines of `PrefabSerializer.cpp`. Results in [fixpass/sweep/](fixpass/sweep/). The sweep deletes simple statements; the `if` blocks of the pass
+(the refusals, the gates) are mutated by the table above instead.
+
+| File | Statements | KILLED | SURVIVED | Not mutants (a declaration, or it would not build) |
+|---|---|---|---|---|
+| `Activation.cpp` | 20 | 12 | 3 | 5 |
+| `TransformSystem.cpp` | 21 | 12 | 1 | 8 |
+| `EntityListCodec.cpp` | 23 | 10 | 3 | 10 |
+| `PrefabSerializer.cpp` | 5 | 2 | 0 | 3 |
+
+The seven survivors, each classified:
+
+- `Activation.cpp:59` (the "nothing interpolated" early-out) and `:78` (the `break` of the leaf scan) and `TransformSystem.cpp:344` (`CollectSubtrees` returns for no roots): **cost only**, no result changes. The sweep builds
+  at -O0 and cannot count allocations, so it cannot see them; FA14, FT02 and (for the scan, which has no allocation to count) nothing can: the `break` only saves the rest of a pass over the parent links, and no case can
+  tell a scan that stopped from one that did not, short of timing. The early-out and the empty-roots return are held in Release by `test_speed` (FA14, FT02 CAUGHT).
+- `Activation.cpp:75` `(void)child;`: a cast that exists to silence an unused-variable warning. Equivalent.
+- `EntityListCodec.cpp:210-211` and `:226`: log lines (the refusal that goes with the first is held by the case that asserts the clone is empty and creates nothing, and the second is an old line).
+- `EntityListCodec.cpp:235` `if (copies.size() != source.size()) return copies;`: an old guard that cannot be reached (every element of the text just written is an object).

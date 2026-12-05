@@ -57,6 +57,13 @@ off (S5, steps 5 and 6)", "Every system honours the flag (S5, step 7)", "Script 
   checkbox, dimmed rows, "Entities: N (M inactive)".
 - **No `PrefabPool`**: `spawn_bench` measured reuse at 1.21x, the gate is 2x.
 
+**The review fix pass** (a second set of commits on the same branch, 5 December 2026, after four independent reviewers read the card; the UPGRADING entry "S5 review fix pass" and the card's "As built (running)" say what and why):
+`SetActive(true)` on an entity that was already on cleared its drawing history and made the next tick read the frame-rate-dependent drawn value (now it changes nothing), a subtree is collected to
+its tip however deep (a chain of 5000 was destroyed to 4097), `SavePrefab` and `CloneSubtree` refuse what `InstantiatePrefab` would refuse (more than 16384 entities, a Parent ring), a prefab
+whose `Entities` key is not an array is refused, the UI layout of a scene that switches nothing off is as it was, and `SupersonicHeadless` does not refuse an unregistered script on a switched-off
+entity. The tree picture check gained a sun and a HUD. Docs now say that one script's own off-then-on ends OFF, and that bodies switched off make contact Exits arrive in an unordered container's
+order unless `sortedContactExits` is set. None of it moves a hash, a replay or a picture of a scene that switches nothing off.
+
 **Values that moved on purpose: none in any engine hash, replay, golden or benchmark checksum.** `MainScene` records `4b4f6070b2b09b25
 d6a63d7ced40b341 a2a03d74d31e2069 146038be260a03e0` before and after, with the eleven pins of `tools/check.sh replay`;
 `test_determinism`'s `kCanonical` 9336017844395371136; `physics_bench` `d4249878ec95c880 cbcced82187a528c 1742f35dae6322aa`. What moved is
@@ -102,7 +109,8 @@ the decision that leg watches (`AudioSystem::ShouldSound`) is held without a dev
 | `test_serialize` on MSVC | the three literals (scene text with and without ids, a flat prefab) pass | captured from the unmodified GCC writer; every number in them is written with `%g` precision that MSVC prints the same way. A difference is a finding about the number formatting, never a value to re-capture |
 | `MainScene` and the ten other pins of `tools/check.sh replay` | unchanged | S5 moves no hash |
 | `physics_bench`, built at `c877307` and at this tip on the same machine and compiler | the same three checksums at both (they are not GCC's on MSVC: compare the two builds with each other) | an inactive entity costs one branch per system and no skip changes an order |
-| `tools/verify-activation.sh` on a real GPU | identical; repeatable; the control differs | both runs share one device |
+| `tools/verify-activation.sh` on a real GPU | three triples (subtree, sun, HUD), each: inactive and deleted identical; repeatable; the control differs; the last line says `a switched-off subtree, sun and HUD draw exactly what the scene without them draws; switched on, they do not.` | both runs share one device; the HUD is compared through `--screenshot-ui`. The byte counts printed on the cloud box (37218 / 38562, 18643 / 18116, 19728 / 21621) are lavapipe's and mean nothing elsewhere |
+| `test_prefabtree`, `test_speed`, `test_activation`, `test_simdriver` on MSVC Release, after the fix pass | no failure; `test_speed` PRINTS no "nothing-to-do allocations not counted" line in Release (the counter counts there) and holds exact zeros | the exact zeros are the claim: `CollectSubtrees` of no roots and `SetActive(true)` of an entity that is on allocate nothing; a count above zero on MSVC is a finding about its containers, not a number to loosen |
 | `tools/fixtures.py diff --base <engine at c877307> --new <engine at the tip>` | **0 differing pixels** on all eleven entries | nothing is switched off, and a hidden material's slot moves no picture |
 | `tools/verify-activation.sh` against the engine at `c877307` | FAILS at step 1 | `"Active"` is an unknown key there: the control that shows the check can fail |
 | both games' own suites | the same verdicts and counts as against the engine they pin | neither uses the changed API; the four Penumbra suites and the Magic Portals list below are where a hidden quad's slot would show |
@@ -138,6 +146,11 @@ is Skipped on a laptop with working speakers, that is a finding about how the en
 holds one wall-clock check from S4 (the depth of `getWorldPosition`); if it fails, run it again before calling it a finding and say what
 the two times were. Build the plugin with warnings as errors: `cmake --build build --config Release --target GameScripts` (no
 warning under `/W4 /we4244 /we4267`; it is built against 14.5 now, and `test_hotreload` loads it).
+
+**The fix pass's cases, in the same run.** `test_prefabtree` now saves, instantiates and clones a 16384-entity tree (a second on the cloud box in Release; on MSVC Debug it is the slowest case: say how long the suite took, and that it
+stayed under the 300-second limit); `test_speed` holds exact zeros where it can count allocations (Release, no sanitizer: MSVC Release counts, Debug prints "not counted" and asserts nothing, which is not a pass either way);
+`test_activation` has a case that needs no audio device (a made-up voice handle, `failedToLoad` telling the two branches apart) and must PASS on every machine, beside the leg that watches a real voice stop, which still must RUN
+where there is a device; `test_simdriver` makes 1794 checks in a tree with the plugin beside it (1780 without), and `test_uicanvas` has a case that holds the layout of a scene with nothing switched off.
 
 **A failure means:** a suite that fails only on MSVC is a finding about the compiler, not a flake: report the first failing assertion verbatim. `test_serialize`'s three literals
 are the likeliest (number formatting); `test_prefabtree`'s bit comparisons of a copied transform are the next (MSVC's float printing at `max_digits10`).
@@ -188,8 +201,7 @@ bash tools/verify-activation.sh --exe build/Release/SupersonicEngine.exe --selft
 python tools/fixtures.py diff --base ../s5-base/build/Release/SupersonicEngine.exe --new build/Release/SupersonicEngine.exe
 ```
 
-(There is no PowerShell twin of `verify-activation.sh`; Git Bash runs it.) Expect `verify-activation: the switched-off subtree draws exactly
-what the scene without it draws; switched on, it does not.` on BOTH laptops (the AMD 780M and the RTX 3060), and `fixtures.py diff` to
+(There is no PowerShell twin of `verify-activation.sh`; Git Bash runs it.) Expect `verify-activation: a switched-off subtree, sun and HUD draw exactly what the scene without them draws; switched on, they do not.` (three triples: `[subtree]`, `[sun]`, `[hud]`, each `identical`, `identical`, `different`) on BOTH laptops (the AMD 780M and the RTX 3060), and `fixtures.py diff` to
 report every entry `identical` (0 differing pixels): nothing in those scenes is switched off and none holds a hidden scrolling material. Also render
 `MainScene` (120 frames, 1280x720) and `AllPasses` (40 frames) with the old and the new engine on the same machine and compare the PNGs
 byte for byte, as the card's verification says. **The control, once**: run the same script against the engine built at `c877307`
@@ -294,6 +306,12 @@ or the UV slot change reaching the GPU wrongly: report the message and the frame
    on a real machine says at least 2x.
 5. **Lookups still find inactive entities** (by name and by group), so a script can find a pooled entity to switch it on. Unity's `Find` does not.
 6. **A scene whose only camera or only sun is switched off renders as a scene without one** (the editor camera; no ambient from a sun).
+7. **One script's own `setActive(e, 0)` then `setActive(e, 1)` ends OFF** (the review fix pass found it: the queue's order-independence applies to a single script's calls too, and "the last call wins" is not the rule).
+   Default: kept and documented (header, README, ARCHITECTURE; `test_scriptabi` pins both orders), because per-script order needs the ABI function to know which script is calling, which it does not today (`opaque` is the
+   registry): a current-caller id set around each script's `update` would make the rule "ordered by script id, then by call", still order-independent. A pool that hands a just-released entity out again in the same pass
+   is the case that bites, and the README says to hold it to the next pass. Owner's call.
+8. **A tree prefab may be deeper than 4096.** The collector no longer stops there (a destroy that did left the tail of a chain alive), and `ValidateTree` limits the COUNT only, as it did. `IsActive` and `IsDescendantOf` still
+   stop at 4096 steps up, so an entity deeper than that under a switched-off ancestor reads as active. Default: leave it (nothing builds such a chain); the alternative is a depth check in `ValidateTree` and the scene loader.
 
 ## Outcome
 

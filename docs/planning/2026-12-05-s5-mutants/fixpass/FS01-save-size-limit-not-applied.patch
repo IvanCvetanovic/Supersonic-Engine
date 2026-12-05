@@ -1,0 +1,13 @@
+diff --git a/src/core/PrefabSerializer.cpp b/src/core/PrefabSerializer.cpp
+index 21fa3e2..a2c29b5 100644
+--- a/src/core/PrefabSerializer.cpp
++++ b/src/core/PrefabSerializer.cpp
+@@ -31,7 +31,7 @@ SerializationResult PrefabSerializer::SavePrefab(entt::registry& registry, entt:
+     // A file SavePrefab writes is one InstantiatePrefab accepts, or it is not written: "Saved prefab (17001 entities)" over a file
+     // every later spawn refuses is worse than a refusal at the save. The two rules a registry can break (ValidateTree's others
+     // cannot be, by how the subtree is collected): a tree holds at most kMaxTreeEntities, and its root hangs from nothing inside it.
+-    if (subtree.size() > EntityListCodec::kMaxTreeEntities) {
++    if (false && subtree.size() > EntityListCodec::kMaxTreeEntities) {
+         return { false, "Cannot save prefab: the subtree holds " + std::to_string(subtree.size()) + " entities, more than the " +
+                             std::to_string(EntityListCodec::kMaxTreeEntities) + " a prefab tree may hold." };
+     }

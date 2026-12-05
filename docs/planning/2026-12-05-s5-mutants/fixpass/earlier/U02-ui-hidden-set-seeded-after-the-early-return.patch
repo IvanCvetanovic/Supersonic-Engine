@@ -1,0 +1,13 @@
+diff --git a/src/core/UISystem.cpp b/src/core/UISystem.cpp
+index 4d807c1..d9bc92b 100644
+--- a/src/core/UISystem.cpp
++++ b/src/core/UISystem.cpp
+@@ -232,7 +232,7 @@ UICanvas::StackedLayout layoutStacksImpl(entt::registry& registry, const UIRect&
+     // entity in the scene, the 3D ones included - a map node and a vector per
+     // parent, per frame - and a scene with no stack and no clipping panel
+     // built it to hand to a pass that returned without reading it.
+-    if (!anyStacks && !anyPanelClips(registry) && !anyInactive) return stacked;
++    if (!anyStacks && !anyPanelClips(registry)) return stacked;
+ 
+     // Children by parent, gathered ONCE and needed by both halves below.
+     std::unordered_map<entt::entity, std::vector<entt::entity>> childrenOf;

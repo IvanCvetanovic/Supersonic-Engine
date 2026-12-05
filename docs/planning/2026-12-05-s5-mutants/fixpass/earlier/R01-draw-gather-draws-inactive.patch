@@ -1,0 +1,12 @@
+diff --git a/src/core/RenderSystem.cpp b/src/core/RenderSystem.cpp
+index cbd10c2..5291e87 100644
+--- a/src/core/RenderSystem.cpp
++++ b/src/core/RenderSystem.cpp
+@@ -1319,7 +1319,6 @@ void RenderSystem::Render(
+         const auto& renderable = view.get<RenderableComponent>(entity);
+ 
+         if (!renderable.isVisible) continue;
+-        if (anyInactive && !Activation::IsActive(registry, entity)) continue;
+ 
+         const GpuMesh* mesh = meshes.Get(renderable.meshID);
+         if (!mesh || mesh->indexCount == 0) continue;
