@@ -593,13 +593,21 @@ static void testCollectSubtreesOrdersSiblingsByThePoolAndSurvivesAMalformedHiera
     CHECK_EQ(TransformSystem::DestroySubtree(ring, a), size_t{3});
     CHECK(!ring.valid(a) && !ring.valid(b) && !ring.valid(c));
 
-    // The depth bound IsDescendantOf has: a chain of 5000 lists the root and 4096 levels under it and no more.
+    // NO DEPTH BOUND on the collection. It had IsDescendantOf's 4096, and a chain of 5000 (which a tree prefab or a scene may
+    // legally hold: ValidateTree limits the COUNT, not the depth) was listed to 4097 deep and no further, so DestroySubtree
+    // destroyed the first 4097 and left 903 alive, one of them with a Parent that was now a destroyed handle (the review finding).
+    // Termination does not need a depth: each entity is listed once, so a ring ends, and the walk is a loop, not a recursion.
     entt::registry deep;
     entt::entity top = makeEntity(deep, "Top", glm::vec3(0.0f));
     entt::entity tip = top;
     for (int i = 0; i < 5000; ++i) tip = makeChild(deep, tip, "Link", glm::vec3(0.0f));
     TransformSystem::CollectSubtree(deep, top, out);
-    CHECK_MSG(out.size() == 4097, "the root and 4096 levels: " + std::to_string(out.size()));
+    CHECK_MSG(out.size() == 5001, "the root and every one of the 5000 levels under it: " + std::to_string(out.size()));
+    CHECK_MSG(out.front() == top && out.back() == tip, "parents before children, down to the tip");
+    CHECK_EQ(TransformSystem::DestroySubtree(deep, top), size_t{5001});
+    size_t survivors = 0;
+    for (const entt::entity entity : deep.view<TagComponent>()) { (void)entity; ++survivors; }
+    CHECK_MSG(survivors == 0, "nothing of the chain is left alive, with or without a Parent that names a destroyed handle: " + std::to_string(survivors));
 }
 
 static void testCollectSubtreesWithNoHierarchyWalksNothing() {

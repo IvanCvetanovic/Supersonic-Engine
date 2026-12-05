@@ -62,8 +62,9 @@ public:
     // stable id by its index, and EnTT hands a freed index to the next entity made, so the order things are
     // taken apart in decides what the next spawn is called). Built from ONE pass over the hierarchy for all the
     // roots. A root that does not exist is skipped. A root that is a descendant of an earlier root is listed
-    // again under it, and a caller that cares removes the repeat. The walk is bounded like IsDescendantOf (4096
-    // deep) and lists an entity once however a malformed hierarchy loops.
+    // again under it, and a caller that cares removes the repeat. The walk has NO depth bound (a chain of any depth
+    // is listed to its tip: a destroy that stopped short would leave the rest alive, one of them with a parent
+    // that names a destroyed handle) and lists an entity once however a malformed hierarchy loops.
     //
     // FAST PATH: when nothing in the registry has a parent (both live games build no hierarchy) it returns the
     // roots and walks nothing, so a tick that destroys fifty bullets costs what it did before.

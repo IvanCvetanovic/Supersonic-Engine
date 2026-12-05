@@ -291,39 +291,37 @@ public:
 
     // Appends `root` and then its descendants, parents before children, the children of a parent in pool order.
     // An entity that no longer exists (destroyed earlier in the same call) is neither listed nor descended into.
-    // Bounded like IsDescendantOf, and an entity is listed once however a malformed hierarchy loops.
+    //
+    // NO DEPTH BOUND, and an entity is listed once however a malformed hierarchy loops: the `seen` set is what ends a ring, and the
+    // walk is a loop over a stack, so a chain of any depth is listed to its tip. It had IsDescendantOf's 4096 and a legal chain
+    // deeper than that (ValidateTree limits a tree prefab's COUNT, not its depth) was destroyed down to level 4096 and the rest left
+    // alive, the first of them with a Parent that named a destroyed handle.
     void Collect(const entt::registry& registry, entt::entity root, std::vector<entt::entity>& out) const {
         if (root == entt::null || !registry.valid(root)) return;
 
-        struct Frame {
-            entt::entity entity;
-            int depth;
-        };
-        std::vector<Frame> stack;
+        std::vector<entt::entity> stack;
         std::unordered_set<entt::entity> seen;   // membership only: never walked
-        stack.push_back({root, 0});
+        stack.push_back(root);
         seen.insert(root);
         while (!stack.empty()) {
-            const Frame frame = stack.back();
+            const entt::entity entity = stack.back();
             stack.pop_back();
-            out.push_back(frame.entity);
-            if (frame.depth >= kMaxDepth) continue;
+            out.push_back(entity);
 
             const auto range = std::equal_range(
-                m_pairs.begin(), m_pairs.end(), std::pair<entt::entity, entt::entity>{frame.entity, entt::null},
+                m_pairs.begin(), m_pairs.end(), std::pair<entt::entity, entt::entity>{entity, entt::null},
                 [](const auto& a, const auto& b) { return entt::to_integral(a.first) < entt::to_integral(b.first); });
             // Pushed back to front, so the first child is popped, and listed, first.
             for (auto it = range.second; it != range.first;) {
                 --it;
                 const entt::entity child = it->second;
                 if (!registry.valid(child) || !seen.insert(child).second) continue;
-                stack.push_back({child, frame.depth + 1});
+                stack.push_back(child);
             }
         }
     }
 
 private:
-    static constexpr int kMaxDepth = 4096;
     std::vector<std::pair<entt::entity, entt::entity>> m_pairs;
 };
 
