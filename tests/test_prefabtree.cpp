@@ -334,6 +334,7 @@ static void testMalformedPrefabTreesAreRefusedBeforeAnythingIsCreated() {
     struct Case {
         const char* name;
         std::string text;
+        const char* mention;   // what the refusal has to say, so that it says WHY and not only no
     };
     const auto tree = [](const std::string& entities) {
         return "{ \"Version\": 3, \"Entities\": [" + entities + "] }";
@@ -343,17 +344,17 @@ static void testMalformedPrefabTreesAreRefusedBeforeAnythingIsCreated() {
         oversize += i == 0 ? "{}" : ",{\"Parent\": 0}";
     }
     const std::vector<Case> cases = {
-        {"an out-of-range Parent", tree("{}, {\"Parent\": 7}")},
-        {"a negative Parent", tree("{}, {\"Parent\": -1}")},
-        {"a Parent on entity 0", tree("{\"Parent\": 1}, {\"Parent\": 0}")},
-        {"a second root", tree("{}, {\"Parent\": 0}, {}")},
-        {"a cycle", tree("{}, {\"Parent\": 2}, {\"Parent\": 1}")},
-        {"an entity that is its own parent", tree("{}, {\"Parent\": 1}")},
-        {"an unreachable entity", tree("{}, {\"Parent\": 0}, {\"Parent\": 3}, {\"Parent\": 2}")},
-        {"an out-of-range joint partner", tree("{}, {\"Parent\": 0, \"JointConnectedBody\": 9}")},
-        {"an oversize array", tree(oversize)},
-        {"a non-object element", tree("{}, 5")},
-        {"an empty array", tree("")},
+        {"an out-of-range Parent", tree("{}, {\"Parent\": 7}"), "out-of-range Parent"},
+        {"a negative Parent", tree("{}, {\"Parent\": -1}"), "out-of-range Parent"},
+        {"a Parent on entity 0", tree("{\"Parent\": 1}, {\"Parent\": 0}"), "the root, has a Parent"},
+        {"a second root", tree("{}, {\"Parent\": 0}, {}"), "has no Parent"},
+        {"a cycle", tree("{}, {\"Parent\": 2}, {\"Parent\": 1}"), "Parent cycle"},
+        {"an entity that is its own parent", tree("{}, {\"Parent\": 1}"), "Parent cycle"},
+        {"an unreachable entity", tree("{}, {\"Parent\": 0}, {\"Parent\": 3}, {\"Parent\": 2}"), "Parent cycle"},
+        {"an out-of-range joint partner", tree("{}, {\"Parent\": 0, \"JointConnectedBody\": 9}"), "out-of-range JointConnectedBody"},
+        {"an oversize array", tree(oversize), "more than"},
+        {"a non-object element", tree("{}, 5"), "is not an object"},
+        {"an empty array", tree(""), "is empty"},
     };
 
     for (const Case& c : cases) {
@@ -372,6 +373,15 @@ static void testMalformedPrefabTreesAreRefusedBeforeAnythingIsCreated() {
         CHECK_MSG(!result.ok && !result.message.empty(), std::string(c.name) + " must say why");
         CHECK_MSG(liveEntities(registry) == before, std::string(c.name) + " must create nothing");
         CHECK_MSG(created.empty(), std::string(c.name) + " must leave the out list empty");
+
+        // The words themselves: the validator is what says why, and a refusal with no reason is a refusal nobody can act on.
+        Json::Value parsed;
+        std::string parseError;
+        std::string why;
+        if (Json::Parse(c.text, parsed, parseError)) {
+            CHECK_MSG(!EntityListCodec::ValidateTree(parsed["Entities"].AsArray(), why), std::string(c.name) + " is refused by the validator itself");
+            CHECK_MSG(why.find(c.mention) != std::string::npos, std::string(c.name) + " must say '" + c.mention + "', not: " + why);
+        }
     }
     PrefabSerializer::ClearCache();
 
@@ -751,6 +761,35 @@ static void testWriteArrayThenReadArrayRebuildsTheLinks() {
     CHECK(none.str().empty());
 }
 
+static void testANonObjectElementIsSkippedByTheSceneStyleReaders() {
+    // A hand-edited scene can hold a stray number or null among its entities; the scene loader has always stepped over it. The codec's
+    // two walks do the same: Validate calls its check once per OBJECT, counting objects only, and ReadArray makes an entity per object
+    // and resolves a Parent index against the objects.
+    Json::Value document;
+    std::string error;
+    CHECK_MSG(Json::Parse("{ \"Entities\": [ {\"Tag\": \"A\"}, 5, null, {\"Tag\": \"B\", \"Parent\": 0}, \"x\", {\"Tag\": \"C\", \"Parent\": 1} ] }", document, error), error);
+    const Json::Array& array = document["Entities"].AsArray();
+
+    std::vector<size_t> seen;
+    const bool ok = EntityListCodec::Validate(array, error, [&seen](const Json::Value&, size_t index, std::string&) {
+        seen.push_back(index);
+        return true;
+    });
+    CHECK_MSG(ok, error);
+    CHECK_MSG(seen == (std::vector<size_t>{0, 1, 2}), "the check is called once per object, numbered among the objects");
+
+    entt::registry registry;
+    const std::vector<entt::entity> made = EntityListCodec::ReadArray(registry, array);
+    CHECK_EQ(made.size(), size_t{3});
+    CHECK_EQ(liveEntities(registry), size_t{3});
+    if (made.size() != 3) return;
+    CHECK_MSG(registry.get<TagComponent>(made[1]).tag == "B" && registry.get<TagComponent>(made[2]).tag == "C", "in the order of the file");
+    const auto* b = registry.try_get<HierarchyComponent>(made[1]);
+    const auto* c = registry.try_get<HierarchyComponent>(made[2]);
+    CHECK_MSG(b != nullptr && b->parent == made[0], "a Parent index counts objects: 0 is the first");
+    CHECK_MSG(c != nullptr && c->parent == made[1], "and 1 is the second object, not the stray element");
+}
+
 static void testValidateRefusesWhatTheSceneLoaderRefused() {
     const auto parse = [](const std::string& text) {
         Json::Value document;
@@ -798,6 +837,7 @@ static void runTests() {
     testDestroyOrderIsAFunctionOfTheRegistryAndGivesTheSameIndices();
     testDecomposeWorldIsTheInverseOfAModelMatrix();
     testWriteArrayThenReadArrayRebuildsTheLinks();
+    testANonObjectElementIsSkippedByTheSceneStyleReaders();
     testValidateRefusesWhatTheSceneLoaderRefused();
 }
 
