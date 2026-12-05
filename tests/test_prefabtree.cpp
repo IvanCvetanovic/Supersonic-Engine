@@ -613,6 +613,17 @@ static void testARootThatHangsFromItsOwnSubtreeIsNotSavedAsAPrefabNoOneCouldInst
     const SerializationResult refused = PrefabSerializer::SavePrefab(ring, a, file.path);
     CHECK_MSG(!refused.ok && refused.message.find("cycle") != std::string::npos, "a ring is refused, and says so: " + refused.message);
     CHECK_MSG(!std::filesystem::exists(file.path), "and nothing is written");
+
+    // A SINGLE entity that is its own parent is malformed too, but its file is the flat layout, which carries no Parent at all: it saves
+    // and instantiates as the one entity it is (the refusal is the tree layout's, for a root that would be written with a Parent).
+    entt::registry selfish;
+    const entt::entity loop = makeEntity(selfish, "Loop", glm::vec3(0.0f));
+    selfish.emplace<HierarchyComponent>(loop, loop);
+    CHECK_MSG(PrefabSerializer::SavePrefab(selfish, loop, file.path).ok, "an entity that is its own parent is saved as the one entity it is");
+    PrefabSerializer::ClearCache();
+    entt::registry world;
+    CHECK_MSG(PrefabSerializer::InstantiatePrefab(world, file.path) != entt::null, "and the file instantiates");
+    PrefabSerializer::ClearCache();
 }
 
 // --- the subtree primitives ----------------------------------------------------------------------------------
