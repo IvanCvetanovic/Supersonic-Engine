@@ -1,13 +1,13 @@
 diff --git a/src/core/SceneSerializer.cpp b/src/core/SceneSerializer.cpp
-index 3c4ca08..51cd167 100644
+index 206d2a8..2b92276 100644
 --- a/src/core/SceneSerializer.cpp
 +++ b/src/core/SceneSerializer.cpp
-@@ -39,7 +39,7 @@ namespace {
+@@ -41,7 +41,7 @@ namespace {
  // value like 0.0123456789 does not survive the six digits the stream writes by default (the Gravity keys keep their six: changing them would change
  // the text of every scene). The values are the SANITISED ones, which is what the solver used and what the state hash folds.
  void writeSolverSettings(std::ostream& file, const SolverSettings& solver) {
 -    const SolverSettings used = solver.Sanitised();
 +    const SolverSettings used = solver;
-     if (used.IsDefault()) return;
      const SolverSettings defaults;
      const std::streamsize precision = file.precision(std::numeric_limits<float>::max_digits10);
+     for (const SolverField& field : kSolverFields) {

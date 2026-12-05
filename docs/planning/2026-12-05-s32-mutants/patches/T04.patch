@@ -1,5 +1,5 @@
 diff --git a/src/core/SolverSettingsFields.hpp b/src/core/SolverSettingsFields.hpp
-index 7ab35a2..5fe7d91 100644
+index 046cd04..3d683cb 100644
 --- a/src/core/SolverSettingsFields.hpp
 +++ b/src/core/SolverSettingsFields.hpp
 @@ -55,7 +55,7 @@ inline constexpr std::array<SolverField, 13> kSolverFields = {{
@@ -10,4 +10,4 @@ index 7ab35a2..5fe7d91 100644
 +     nullptr, &SolverSettings::stepHz, 1.0f, 1.0f, 480.0f, "%.1f", true},
  }};
  
- // The value of a row as a float, whichever kind it is (a count is exact in a float up to 2^24).
+ // One row per field and no more: every field of SolverSettings is a four-byte count or float with no padding (PhysicsSettings.hpp holds that), so the table covers the block

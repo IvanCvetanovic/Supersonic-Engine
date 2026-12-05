@@ -1,0 +1,13 @@
+diff --git a/src/core/SimulationDriver.cpp b/src/core/SimulationDriver.cpp
+index 8030c76..dc24f21 100644
+--- a/src/core/SimulationDriver.cpp
++++ b/src/core/SimulationDriver.cpp
+@@ -160,7 +160,7 @@ void SimulationDriver::Simulate(const FrameInput& in) {
+             // physics step's own block: a held tick runs no solver and needs none. The settings are looked up afresh every tick and no pointer
+             // to them is kept across one: a layer or a script may have assigned a whole new PhysicsSettings since the last.
+             const auto* physicsSettings = m_p.registry.ctx().find<PhysicsSettings>();
+-            const SolverSettings::Substep solverPlan = (physicsSettings != nullptr ? physicsSettings->solver : SolverSettings{}).Substeps(gameTick);
++            const SolverSettings::Substep solverPlan = (physicsSettings != nullptr ? SolverSettings{} : SolverSettings{}).Substeps(gameTick);
+             const int physicsSubsteps = solverPlan.count;
+             const float physicsStep = solverPlan.step;
+             for (int sub = 0; sub < physicsSubsteps; ++sub) {

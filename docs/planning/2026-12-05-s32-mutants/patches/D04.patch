@@ -1,13 +1,13 @@
 diff --git a/src/core/SimulationDriver.cpp b/src/core/SimulationDriver.cpp
-index 37c7fc8..caca27a 100644
+index 8030c76..28968cf 100644
 --- a/src/core/SimulationDriver.cpp
 +++ b/src/core/SimulationDriver.cpp
-@@ -69,7 +69,7 @@ void SimulationDriver::Simulate(const FrameInput& in) {
- 
-     const auto* physicsSettings = m_p.registry.ctx().find<PhysicsSettings>();
-     const SolverSettings::Substep solverPlan = (physicsSettings != nullptr ? physicsSettings->solver : SolverSettings{}).Substeps(gameTick);
--    const int physicsSubsteps = solverPlan.count;
-+    const int physicsSubsteps = 1;
-     const float physicsStep = solverPlan.step;
- 
-     // The frame's real time becomes ticks owed, through the dial: scaled, with a hit-stop taken out
+@@ -161,7 +161,7 @@ void SimulationDriver::Simulate(const FrameInput& in) {
+             // to them is kept across one: a layer or a script may have assigned a whole new PhysicsSettings since the last.
+             const auto* physicsSettings = m_p.registry.ctx().find<PhysicsSettings>();
+             const SolverSettings::Substep solverPlan = (physicsSettings != nullptr ? physicsSettings->solver : SolverSettings{}).Substeps(gameTick);
+-            const int physicsSubsteps = solverPlan.count;
++            const int physicsSubsteps = 1;
+             const float physicsStep = solverPlan.step;
+             for (int sub = 0; sub < physicsSubsteps; ++sub) {
+                 SUPERSONIC_PROFILE(Physics);

@@ -1,13 +1,13 @@
 diff --git a/src/core/SimulationDriver.cpp b/src/core/SimulationDriver.cpp
-index 37c7fc8..f1c202b 100644
+index 8030c76..c520b55 100644
 --- a/src/core/SimulationDriver.cpp
 +++ b/src/core/SimulationDriver.cpp
-@@ -70,7 +70,7 @@ void SimulationDriver::Simulate(const FrameInput& in) {
-     const auto* physicsSettings = m_p.registry.ctx().find<PhysicsSettings>();
-     const SolverSettings::Substep solverPlan = (physicsSettings != nullptr ? physicsSettings->solver : SolverSettings{}).Substeps(gameTick);
-     const int physicsSubsteps = solverPlan.count;
--    const float physicsStep = solverPlan.step;
-+    const float physicsStep = gameTick;
- 
-     // The frame's real time becomes ticks owed, through the dial: scaled, with a hit-stop taken out
-     // of it, and nothing while paused (core/TickPacer.hpp). At its defaults that is `deltaTime`, to the
+@@ -162,7 +162,7 @@ void SimulationDriver::Simulate(const FrameInput& in) {
+             const auto* physicsSettings = m_p.registry.ctx().find<PhysicsSettings>();
+             const SolverSettings::Substep solverPlan = (physicsSettings != nullptr ? physicsSettings->solver : SolverSettings{}).Substeps(gameTick);
+             const int physicsSubsteps = solverPlan.count;
+-            const float physicsStep = solverPlan.step;
++            const float physicsStep = gameTick;
+             for (int sub = 0; sub < physicsSubsteps; ++sub) {
+                 SUPERSONIC_PROFILE(Physics);
+                 PhysicsSystem::Update(m_p.registry, physicsStep, &m_stepContacts);

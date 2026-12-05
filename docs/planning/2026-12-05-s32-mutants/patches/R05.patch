@@ -1,0 +1,24 @@
+diff --git a/src/core/StateHash.cpp b/src/core/StateHash.cpp
+index c44d733..71f8ad6 100644
+--- a/src/core/StateHash.cpp
++++ b/src/core/StateHash.cpp
+@@ -428,7 +428,7 @@ uint64_t Compute(const entt::registry& registry) {
+         // on is a different simulation from the same scene with it off. Folded in
+         // ONLY when on: with both off the hash is byte for byte what it was, which
+         // is what every recording and kCanonical were made against.
+-        if (physics->stableContactOrder || physics->sortedContactExits) {
++        if (false) {
+             const unsigned char switches = static_cast<unsigned char>(
+                 (physics->stableContactOrder ? 1u : 0u) | (physics->sortedContactExits ? 2u : 0u));
+             hash = mix(hash, &switches, 1);
+@@ -459,6 +459,10 @@ uint64_t Compute(const entt::registry& registry) {
+             hash = mixFloat(hash, solver.defaultRestitution);
+             hash = mixFloat(hash, solver.stepHz);
+         }
++        if (physics->stableContactOrder || physics->sortedContactExits) {
++            const unsigned char switchesLate = static_cast<unsigned char>((physics->stableContactOrder ? 1u : 0u) | (physics->sortedContactExits ? 2u : 0u));
++            hash = mix(hash, &switchesLate, 1);
++        }
+     }
+ 
+     // THE WORLD HOLD (core/TimeControl.hpp), which is the one piece of the pacing dial that is state: it
