@@ -157,7 +157,7 @@ glm::vec4 readVec4(const Json::Value& value, const glm::vec4& fallback) {
 namespace ComponentCodec {
 
 void Write(entt::registry& registry, entt::entity entity, std::ostream& out,
-           const std::string& indent) {
+           const std::string& indent, const TransformComponent* transformOverride) {
     // The backstop under jsonSafe: about a hundred fields below write straight to
     // the stream, and a NaN or infinity in any of them made the file unreadable.
     // A no-op when writeScene has already installed it.
@@ -185,7 +185,8 @@ void Write(entt::registry& registry, entt::entity entity, std::ostream& out,
         }
     }
 
-    if (const auto* transform = registry.try_get<TransformComponent>(entity)) {
+    if (const auto* transform =
+            transformOverride != nullptr ? transformOverride : registry.try_get<TransformComponent>(entity)) {
         out << indent << "\"Transform\": {\n";
         out << indent << "  \"Position\": "; writeVec3(out, transform->position); out << ",\n";
         out << indent << "  \"Rotation\": "; writeVec3(out, transform->rotation); out << ",\n";

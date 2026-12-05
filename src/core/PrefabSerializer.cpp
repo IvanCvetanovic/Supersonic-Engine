@@ -6,7 +6,9 @@
 #include "core/ComponentCodec.hpp"
 #include "core/Components.hpp"
 #include "core/EntityIds.hpp"
+#include "core/EntityListCodec.hpp"
 #include "core/Json.hpp"
+#include "core/TransformSystem.hpp"
 
 #include <filesystem>
 #include <fstream>
@@ -35,15 +37,48 @@ SerializationResult PrefabSerializer::SavePrefab(entt::registry& registry, entt:
         return { false, "Failed to open " + filepath + " for writing." };
     }
 
+    // The entity and everything under it, the root first.
+    std::vector<entt::entity> subtree;
+    TransformSystem::CollectSubtree(registry, entity, subtree);
+
+    // THE ROOT TRANSFORM RULE, stated once. A root that hangs from a parent with a transform stands where its
+    // WORLD matrix says, and the file carries no parent, so it is written there: a COPY of its transform is
+    // overwritten with the decomposed world matrix and handed to the codec as the override. A root with no such
+    // parent writes its stored local transform verbatim, which is what makes an unparented prefab byte for byte
+    // what it was: the decomposition re-derives Euler angles with asin and atan2 and is NOT an identity on every
+    // triple (rotation.y beyond a quarter turn does not come back), so it must never touch a root that needs
+    // nothing. A single parented entity therefore changes from its parent-relative placement to its world one,
+    // deliberately: it used to come back unparented and land somewhere else.
+    TransformComponent placement;
+    const TransformComponent* placed = nullptr;
+    if (const auto* hierarchy = registry.try_get<HierarchyComponent>(entity);
+        hierarchy != nullptr && hierarchy->parent != entt::null && registry.valid(hierarchy->parent) &&
+        registry.all_of<TransformComponent>(hierarchy->parent)) {
+        if (const auto* local = registry.try_get<TransformComponent>(entity)) {
+            placement = *local;
+            TransformSystem::DecomposeWorld(TransformSystem::GetWorldMatrix(registry, entity), placement);
+            placed = &placement;
+        }
+    }
+
     // The same writer the scene uses, so a prefab carries everything an entity
     // has rather than the five components this file used to know about. A
     // prefab of a scripted, lit, animated entity used to come back as a bare
     // mesh, and nothing said so.
     std::ostream& out = file.Stream();
     out << "{\n";
-    out << "  \"Version\": " << AssetVersion::kPrefab << ",\n";
-    ComponentCodec::Write(registry, entity, out, "  ");
-    out << "}\n";
+    if (subtree.size() <= 1) {
+        // One entity: the flat layout, exactly as it has always been written.
+        out << "  \"Version\": " << AssetVersion::kPrefab << ",\n";
+        ComponentCodec::Write(registry, entity, out, "  ", placed);
+        out << "}\n";
+    } else {
+        // More than one: a tree. Its own version, so an older build refuses it rather than instantiating the root alone.
+        out << "  \"Version\": " << AssetVersion::kPrefabTree << ",\n";
+        out << "  \"Entities\": [\n";
+        EntityListCodec::WriteArray(registry, subtree, out, "    ", placed);
+        out << "  ]\n}\n";
+    }
 
     if (!file.Commit()) {
         return { false, "Write to " + filepath + " failed." };
@@ -53,6 +88,9 @@ SerializationResult PrefabSerializer::SavePrefab(entt::registry& registry, entt:
     // it back into the scene gives you what it used to be.
     ClearCache();
 
+    if (subtree.size() > 1) {
+        return { true, "Saved prefab to " + filepath + " (" + std::to_string(subtree.size()) + " entities)." };
+    }
     return { true, "Saved prefab to " + filepath + "." };
 }
 
@@ -85,10 +123,12 @@ std::size_t PrefabSerializer::CachedPrefabCount() { return prefabCache().size();
 
 entt::entity PrefabSerializer::InstantiatePrefab(entt::registry& registry, const std::string& filepath,
                                                  SerializationResult* outResult,
-                                                 EntityIds::Id reservedId) {
+                                                 EntityIds::Id reservedId,
+                                                 std::vector<entt::entity>* created) {
     auto report = [outResult](bool ok, const std::string& message) {
         if (outResult) *outResult = { ok, message };
     };
+    if (created != nullptr) created->clear();
 
     auto& cache = prefabCache();
     auto cached = cache.find(filepath);
@@ -117,9 +157,12 @@ entt::entity PrefabSerializer::InstantiatePrefab(entt::registry& registry, const
         // a newer build is refused with a message rather than instantiated
         // without the parts this build does not know. Not cached, for the
         // reason a parse failure is not.
+        //
+        // THE PREFAB READER'S OWN NEWEST: a tree prefab is version 3, a flat one 2. The scene and the material
+        // readers pass theirs and are not told that a prefab learnt something.
         const int version = AssetVersion::Read(parsed);
-        if (!AssetVersion::IsReadable(version, AssetVersion::kPrefab)) {
-            report(false, AssetVersion::TooNewMessage(filepath, version, AssetVersion::kPrefab));
+        if (!AssetVersion::IsReadable(version, AssetVersion::kPrefabTree)) {
+            report(false, AssetVersion::TooNewMessage(filepath, version, AssetVersion::kPrefabTree));
             return entt::null;
         }
 
@@ -130,6 +173,41 @@ entt::entity PrefabSerializer::InstantiatePrefab(entt::registry& registry, const
     }
 
     const Json::Value& root = cached->second;
+
+    // A TREE: an "Entities" array, each element an entity, with its links as indices into the array. Checked as a
+    // whole BEFORE anything exists, so a bad file creates nothing and a registry that was fine stays fine.
+    if (root["Entities"].IsArray()) {
+        const Json::Array& array = root["Entities"].AsArray();
+        std::string error;
+        if (!EntityListCodec::ValidateTree(array, error)) {
+            report(false, filepath + " is not a usable prefab tree: " + error + " (nothing was created).");
+            return entt::null;
+        }
+
+        // Created in file order, which is part of determinism (see the header), and every entity given its own
+        // id in that order: the root the one a queued spawn promised if it did, the others fresh. Nothing is
+        // read from the file: it carries none.
+        std::size_t index = 0;
+        const std::vector<entt::entity> made = EntityListCodec::ReadArray(
+            registry, array, [&](entt::entity member, const Json::Value&) {
+                if (index++ == 0 && reservedId != EntityIds::kNone &&
+                    EntityIds::AssignExact(registry, member, reservedId)) {
+                    return;
+                }
+                EntityIds::AssignIfInUse(registry, member);
+            });
+
+        const entt::entity top = made.front();
+        if (!registry.all_of<TransformComponent>(top)) {
+            registry.emplace<TransformComponent>(top).position = glm::vec3(0.0f, 2.0f, 0.0f);
+        }
+        if (!registry.all_of<TagComponent>(top)) {
+            registry.emplace<TagComponent>(top, "Prefab Entity");
+        }
+        if (created != nullptr) *created = made;
+        report(true, "Instantiated " + filepath + " (" + std::to_string(made.size()) + " entities).");
+        return top;
+    }
 
     const entt::entity entity = registry.create();
 
@@ -153,6 +231,7 @@ entt::entity PrefabSerializer::InstantiatePrefab(entt::registry& registry, const
         registry.emplace<TagComponent>(entity, "Prefab Entity");
     }
 
+    if (created != nullptr) created->push_back(entity);
     report(true, "Instantiated " + filepath + ".");
     return entity;
 }

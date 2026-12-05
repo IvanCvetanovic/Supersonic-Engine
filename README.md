@@ -9,7 +9,7 @@ Data-oriented ECS core · physically based renderer · dockable editor · hot-re
 [![C++20](https://img.shields.io/badge/C%2B%2B-20-14171C?style=flat-square&labelColor=14171C&color=FF7A3D)](#requirements)
 [![Vulkan 1.2](https://img.shields.io/badge/Vulkan-1.2-14171C?style=flat-square&labelColor=14171C&color=FF7A3D)](#renderer)
 [![CMake 3.20+](https://img.shields.io/badge/CMake-3.20%2B-14171C?style=flat-square&labelColor=14171C&color=35D6E8)](#build)
-[![Tests](https://img.shields.io/badge/tests-77%20suites-14171C?style=flat-square&labelColor=14171C&color=35D6E8)](#testing)
+[![Tests](https://img.shields.io/badge/tests-78%20suites-14171C?style=flat-square&labelColor=14171C&color=35D6E8)](#testing)
 [![Warnings](https://img.shields.io/badge/%2FW4-zero%20warnings-14171C?style=flat-square&labelColor=14171C&color=6B7A85)](#code-standards)
 [![License: MIT](https://img.shields.io/badge/license-MIT-14171C?style=flat-square&labelColor=14171C&color=FF7A3D)](LICENSE)
 [![Free to use](https://img.shields.io/badge/price-free-14171C?style=flat-square&labelColor=14171C&color=FF7A3D)](#license)
@@ -594,7 +594,7 @@ units that exist only to compile VMA, tinygltf, stb_vorbis and stb_image.
 ctest --test-dir build -C Release --output-on-failure
 ```
 
-Seventy-seven suites, each a plain executable with no test framework behind it —
+Seventy-eight suites, each a plain executable with no test framework behind it —
 pulling one in for pure-logic checks would cost more than it returns.
 
 Two of them, `test_device` and `test_gpupass`, run the renderer's own code against a real Vulkan
@@ -663,6 +663,7 @@ verified by a screenshot of geometry it never touched.
 |---|---|
 | `test_transform` | Matrix and projection conventions |
 | `test_hierarchy` | Parenting, world-transform caching, play/stop snapshots. Also that Play then Stop restores the ids and the counter, and that Play numbers an id-less entity before it snapshots |
+| `test_prefabtree` | Entity subtrees (card S5): the one codec that turns an entity's parent and joint links into array indices and back (a scene, a tree prefab and the editor's duplicate share it), the subtree primitives (collect each root's subtree in an order that is a function of the registry, destroy it children first, decompose a world matrix), tree prefabs (a root with a child and a grandchild saved and instantiated twice keeps every link inside each instance; a joint's partner is remapped, an outside one left on its world anchor; malformed trees are refused before anything is created), a parented root saved at its world placement, the version per file kind (a tree prefab 3, a flat one 2, the scene and material readers keep theirs), and that a flat prefab is the file it always was |
 | `test_frustum` | Plane extraction, AABB transforms, the zero-to-one near-plane convention |
 | `test_cascades` | Split distribution, slice fitting, texel snapping, depth range |
 | `test_skeletal` | glTF skin import, joint reordering, all three interpolation modes, palette packing, and re-reading a re-exported rig |

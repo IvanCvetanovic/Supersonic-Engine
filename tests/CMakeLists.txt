@@ -136,6 +136,10 @@ add_engine_test(test_scripts)
 # entity's position. Reads src/core/ScriptPluginApi.h, so it runs from the repository root.
 add_engine_test(test_scriptabi)
 add_engine_test(test_hierarchy)
+# Entity subtrees (card S5): the one codec that turns an entity's links into array indices, the subtree primitives
+# (collect, destroy in a state-derived order, decompose), tree prefabs with their per-kind version, the world placement of
+# a parented root, and what the editor's duplicate copies. Writes small prefab files into the working directory.
+add_engine_test(test_prefabtree)
 add_engine_test(test_gltf)
 add_engine_test(test_blending)
 add_engine_test(test_skeletal)

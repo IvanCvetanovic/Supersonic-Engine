@@ -50,6 +50,7 @@ namespace AssetVersion {
 //
 //   scene    3   per-entity "Id", header "NextEntityId" (stable entity ids)
 //   prefab   2   a prefab file carries no id, so it did not change shape
+//   prefab   3   a TREE prefab (below): an "Entities" array with parent and joint links between its elements
 //   material 2   nor did a material
 //
 // Which kind a version belongs to is the caller's to say: IsReadable and TooNewMessage take
@@ -57,6 +58,15 @@ namespace AssetVersion {
 inline constexpr int kScene = 3;
 inline constexpr int kPrefab = 2;
 inline constexpr int kMaterial = 2;
+
+// A prefab of more than one entity (card S5). A flat prefab - one entity, no children, the file every engine has
+// written - keeps kPrefab, so an unparented childless prefab is the file it always was and an older build reads it;
+// a TREE prefab writes this, and it is what the PREFAB READER accepts as its newest (PrefabSerializer passes it to
+// IsReadable and TooNewMessage). An older build refuses a tree prefab with a "written by a newer build" message
+// instead of instantiating one empty entity and dropping the rest, which is the failure this header exists to
+// prevent. The constant is the prefab reader's and nobody else's: the scene and material readers pass their own,
+// so a material marked 3 is refused (kMaterial is 2) whatever the prefab reader has learnt to read.
+inline constexpr int kPrefabTree = 3;
 
 // Absent means 0: everything written before this existed.
 inline int Read(const Json::Value& root) {

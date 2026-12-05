@@ -1807,20 +1807,22 @@ static void testSavedScenesCarryVersion3AndPrefabsAndMaterialsStayAt2() {
     CHECK_MSG(!migrated.ctx().get<PhysicsSettings>().hasGroundPlane,
               "the 1-to-2 plane migration did not run on a Version 2 file");
 
-    // A prefab this build writes at 2 is read by this build; one that says 3 is the
-    // future's, and is refused as newer.
+    // A prefab this build writes at 2 (one entity) or at 3 (a TREE of them, card S5) is read by this build; one that
+    // says 4 is the future's, and is refused as newer. (This case said 3 before a tree prefab was version 3: the
+    // number moved with the format, and only the prefab reader's own maximum did, which test_prefabtree holds against
+    // the scene and material readers.)
     const std::string newerPrefab = "test_v3_prefab_tmp.prefab";
     {
         std::ofstream file(newerPrefab, std::ios::binary);
-        file << "{\"Version\": 3, \"Tag\": \"Future\"}\n";
+        file << "{\"Version\": 4, \"Tag\": \"Future\"}\n";
     }
     entt::registry spawnInto;
     SerializationResult prefabResult;
     CHECK_MSG(PrefabSerializer::InstantiatePrefab(spawnInto, newerPrefab, &prefabResult) == entt::null,
-              "a Version 3 prefab is newer than a prefab can be, and is refused");
+              "a Version 4 prefab is newer than a prefab can be, and is refused");
     std::filesystem::remove(newerPrefab);
     CHECK_MSG(prefabResult.message.find("newer build") != std::string::npos &&
-                  prefabResult.message.find("reads up to 2") != std::string::npos,
+                  prefabResult.message.find("reads up to 3") != std::string::npos,
               prefabResult.message);
     PrefabSerializer::ClearCache();
 }
