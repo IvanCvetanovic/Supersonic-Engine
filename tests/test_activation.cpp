@@ -44,6 +44,7 @@
 #include "core/InterpolationSystem.hpp"
 #include "core/Json.hpp"
 #include "core/PrefabSerializer.hpp"
+#include "core/RenderSystem.hpp"
 #include "core/SceneSerializer.hpp"
 #include "core/StateHash.hpp"
 #include "core/TransformSystem.hpp"
@@ -918,6 +919,40 @@ static void testNavigationStopsBeingBlockedByAnInactiveSphere() {
     CHECK_MSG(!freed.Blocked(5, 5), "and the cell under it is open");
 }
 
+static void testAnInactiveEmittersParticlesAreFrozenAndNotGathered() {
+    // What the particle pass draws is gathered by one function: a switched-off emitter keeps its pool (frozen, so it resumes where
+    // it was) and shows none of it, and a particle that is not live is never drawn.
+    entt::registry registry;
+    const auto emitter = [&registry](const char* tag, float x) {
+        const entt::entity entity = makeEntity(registry, tag);
+        auto& component = registry.emplace<ParticleEmitterComponent>(entity);
+        Particle live;
+        live.active = true;
+        live.position = glm::vec3(x, 0.0f, 0.0f);
+        live.lifetime = 0.5f;
+        live.maxLifetime = 1.0f;
+        Particle dead;
+        dead.position = glm::vec3(x + 100.0f, 0.0f, 0.0f);
+        component.particles = {live, dead};
+        return entity;
+    };
+    const entt::entity frozen = emitter("Frozen", 1.0f);
+    emitter("Running", 2.0f);
+
+    std::vector<RenderSystem::ParticleDraw> drawn;
+    RenderSystem::GatherParticleDraws(registry, glm::vec3(0.0f), glm::vec3(0.0f, 0.0f, -1.0f), drawn);
+    CHECK_EQ(drawn.size(), size_t{2});
+
+    Activation::SetActive(registry, frozen, false);
+    RenderSystem::GatherParticleDraws(registry, glm::vec3(0.0f), glm::vec3(0.0f, 0.0f, -1.0f), drawn);
+    CHECK_MSG(drawn.size() == 1 && drawn[0].position.x == 2.0f, "a switched-off emitter's particles are not drawn, and the other emitter's are");
+    CHECK_EQ(registry.get<ParticleEmitterComponent>(frozen).particles.size(), size_t{2});
+
+    Activation::SetActive(registry, frozen, true);
+    RenderSystem::GatherParticleDraws(registry, glm::vec3(0.0f), glm::vec3(0.0f, 0.0f, -1.0f), drawn);
+    CHECK_MSG(drawn.size() == 2, "switched back on, its live particle is drawn again");
+}
+
 // --- audio: the one system that REACTS ----------------------------------------------------------------------------------
 
 static void testAnInactiveEntitysAudioSourceShouldNotSound() {
@@ -1094,6 +1129,7 @@ static void runTests() {
     testScriptsSpriteAnimationParticlesAndLightsSkipInactive();
     testNavigationStopsBeingBlockedByAnInactiveCollider();
     testNavigationStopsBeingBlockedByAnInactiveSphere();
+    testAnInactiveEmittersParticlesAreFrozenAndNotGathered();
     testAnInactiveEntitysAudioSourceShouldNotSound();
     testAnAudioSourceOnAnInactiveEntityFallsSilent();
     testInactiveUiSubtreeIsNeitherDrawnNorClicked();

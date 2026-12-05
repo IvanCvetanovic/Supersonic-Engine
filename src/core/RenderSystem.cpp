@@ -271,6 +271,44 @@ void RenderSystem::ApplySprite2D(const MaterialComponent& material, PushConstant
     }
 }
 
+void RenderSystem::GatherParticleDraws(const entt::registry& registry, const glm::vec3& viewPosition,
+                                        const glm::vec3& viewDirection, std::vector<ParticleDraw>& particles) {
+    particles.clear();
+
+    // Reserved against every emitter's POOL, not against the live count. A pool
+    // is what the emitter has already paid for, so the upper bound is free to
+    // read and the alternative is a second pass over the same memory. Twenty
+    // thousand of these is 640 KB that would otherwise be reallocated and
+    // recopied about fifteen times on the way up.
+    {
+        size_t pooled = 0;
+        for (auto entity : registry.view<ParticleEmitterComponent>()) {
+            pooled += registry.get<ParticleEmitterComponent>(entity).particles.size();
+        }
+        particles.reserve(pooled);
+    }
+
+    const bool anyInactive = Activation::Any(registry);
+    for (auto entity : registry.view<ParticleEmitterComponent>()) {
+        // A switched-off emitter draws nothing: its particles are frozen, not shown.
+        if (anyInactive && !Activation::IsActive(registry, entity)) continue;
+        const auto& emitter = registry.get<ParticleEmitterComponent>(entity);
+
+        for (const auto& particle : emitter.particles) {
+            if (!particle.active) continue;
+
+            const float age = particle.maxLifetime > 0.0f ? particle.lifetime / particle.maxLifetime : 0.0f;
+
+            particles.push_back(ParticleDraw{
+                particle.position,
+                particle.color,
+                emitter.particleSize * glm::clamp(age, 0.15f, 1.0f),
+                glm::dot(particle.position - viewPosition, viewDirection),
+                static_cast<uint32_t>(particles.size())});
+        }
+    }
+}
+
 void RenderSystem::SortParticleDraws(std::vector<ParticleDraw>& draws) {
     std::sort(draws.begin(), draws.end(),
               [](const ParticleDraw& lhs, const ParticleDraw& rhs) {
@@ -1599,40 +1637,7 @@ void RenderSystem::Render(
     if (!particleMesh || particleMesh->indexCount == 0) return;
 
     static thread_local std::vector<ParticleDraw> particles;
-    particles.clear();
-
-    // Reserved against every emitter's POOL, not against the live count. A pool
-    // is what the emitter has already paid for, so the upper bound is free to
-    // read and the alternative is a second pass over the same memory. Twenty
-    // thousand of these is 640 KB that would otherwise be reallocated and
-    // recopied about fifteen times on the way up.
-    {
-        size_t pooled = 0;
-        for (auto entity : registry.view<ParticleEmitterComponent>()) {
-            pooled += registry.get<ParticleEmitterComponent>(entity).particles.size();
-        }
-        particles.reserve(pooled);
-    }
-
-    // (anyInactive: read once for the whole pass, above.)
-    for (auto entity : registry.view<ParticleEmitterComponent>()) {
-        // A switched-off emitter draws nothing: its particles are frozen, not shown.
-        if (anyInactive && !Activation::IsActive(registry, entity)) continue;
-        const auto& emitter = registry.get<ParticleEmitterComponent>(entity);
-
-        for (const auto& particle : emitter.particles) {
-            if (!particle.active) continue;
-
-            const float age = particle.maxLifetime > 0.0f ? particle.lifetime / particle.maxLifetime : 0.0f;
-
-            particles.push_back(ParticleDraw{
-                particle.position,
-                particle.color,
-                emitter.particleSize * glm::clamp(age, 0.15f, 1.0f),
-                glm::dot(particle.position - viewPosition, viewDirection),
-                static_cast<uint32_t>(particles.size())});
-        }
-    }
+    GatherParticleDraws(registry, viewPosition, viewDirection, particles);
 
     if (particles.empty()) return;
 

@@ -478,6 +478,12 @@ public:
         uint32_t gathered{0};
     };
 
+    // Every live particle of every emitter that is in the world (a switched-off emitter's particles are frozen, not shown:
+    // core/Activation.hpp), in emitter order and pool order, with the depth along the view direction and the gather index
+    // the tie-break needs. Out here, and static, so that what is gathered can be held without a device.
+    static void GatherParticleDraws(const entt::registry& registry, const glm::vec3& viewPosition,
+                                    const glm::vec3& viewDirection, std::vector<ParticleDraw>& out);
+
     // Orders particles back to front, then by gather order. Total, static and
     // pure, for the reason SortTransparentDraws is.
     static void SortParticleDraws(std::vector<ParticleDraw>& draws);
