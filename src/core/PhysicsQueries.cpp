@@ -182,11 +182,12 @@ struct QueryShape {
     // The EXACT outputs, from the solver's own arithmetic. For a box: the frame (axes: unit, orthonormal columns)
     // and the half extents along it, scale included. For a capsule: the same frame, `radius` (the capsule's own,
     // which the legacy body never reads for a Box) and the half length of the straight section along axes[1].
-    // False for a placement with a non-finite number in it, which the exact path does not see.
+    // False for a placement the exact path cannot see: one with a non-finite number in it, or a box with a negative
+    // size or a sphere or capsule with a negative radius (not a solid: a ray, a point and a probe of any size agree it is empty).
     glm::mat3 axes{1.0f};
     glm::vec3 localHalfExtent{0.5f};
     float halfSegment{0.0f};
-    bool finite{true};
+    bool placeable{true};
 
     // A hull: its decomposition (fetched on every visit, never memoised: a pointer into the cache is good until
     // the next Trim, which only the solver's gather calls for hulls), the basis that carries rotation AND scale,
@@ -218,7 +219,7 @@ struct Placed {
     glm::mat3 hullNormalBasis{1.0f};
     glm::vec3 hullOrigin{0.0f};
     bool hullUsable{false};
-    bool finite{false};
+    bool placeable{false};
 };
 
 // The placement, every output at once, so a slot first filled by an old-shape query is complete for an
@@ -298,8 +299,14 @@ Placed place(QueryShape::Kind kind, const glm::vec3& localHalfExtent, const glm:
 
     // Finite in everything the exact tests read. A NaN transform makes every comparison false, which the old
     // slab test read as a hit at distance 0 and the solver's broadphase reads as overlapping nothing; the exact
-    // path follows the solver and does not see the collider.
-    placed.finite = finite(placed.centre) && finite(placed.halfExtent) && finite(placed.bounds) && std::isfinite(placed.radius) &&
+    // path follows the solver and does not see the collider. A negative extent is no solid either: RayObb and RayCapsule
+    // refuse it, and the narrowphase would add it to the other shape's reach (a probe big enough found a box of size -2
+    // that every ray, point and small probe agreed was not there), so the exact path does not see it.
+    const bool negative = kind == QueryShape::Kind::Box ? (placed.localHalfExtent.x < 0.0f || placed.localHalfExtent.y < 0.0f ||
+                                                          placed.localHalfExtent.z < 0.0f)
+                                                       : ((kind == QueryShape::Kind::Sphere || kind == QueryShape::Kind::Capsule) &&
+                                                          placed.radius < 0.0f);
+    placed.placeable = !negative && finite(placed.centre) && finite(placed.halfExtent) && finite(placed.bounds) && std::isfinite(placed.radius) &&
                     finite(placed.axes) && finite(placed.localHalfExtent) && std::isfinite(placed.halfSegment) &&
                     (kind != QueryShape::Kind::Hull ||
                      (finite(placed.hullBasis) && finite(placed.hullNormalBasis) && finite(placed.hullOrigin)));
@@ -442,7 +449,7 @@ void forEachShape(entt::registry& registry, Wanted&& wanted, Visit&& visit) {
         shape.hullNormalBasis = placed.hullNormalBasis;
         shape.hullOrigin = placed.hullOrigin;
         shape.hullUsable = placed.hullUsable;
-        shape.finite = placed.finite;
+        shape.placeable = placed.placeable;
         visit(shape);
     };
 
@@ -532,7 +539,7 @@ void forEachShape(entt::registry& registry, Wanted&& wanted, Visit&& visit) {
         shape.centre += glm::vec3(world * glm::vec4((localMin + localMax) * 0.5f, 0.0f));
 
         shape.bounds = shape.halfExtent;
-        shape.finite = finite(shape.fieldOrigin) && finite(shape.fieldAxes) && std::isfinite(shape.fieldScale) &&
+        shape.placeable = finite(shape.fieldOrigin) && finite(shape.fieldAxes) && std::isfinite(shape.fieldScale) &&
                        finite(shape.centre) && finite(shape.halfExtent);
 
         visit(shape);
@@ -898,8 +905,13 @@ bool pointInPlaced(const QueryShape& target, const glm::vec3& point) {
     case QueryShape::Kind::Sphere:
     case QueryShape::Kind::Capsule: {
         const glm::vec3 half = target.axes[1] * (target.kind == QueryShape::Kind::Capsule ? target.halfSegment : 0.0f);
-        const glm::vec3 closest = CollisionSAT::ClosestPointOnSegment(target.centre - half, target.centre + half, point);
-        const glm::vec3 delta = point - closest;
+        // Not CollisionSAT::ClosestPointOnSegment, which calls a segment under 1e-5 SQUARED length (3.2 mm) a point at its first end, so
+        // the far end of a short capsule was out by up to 1.6 mm.
+        const glm::vec3 from = target.centre - half;
+        const glm::vec3 along = (target.centre + half) - from;
+        const float lengthSquared = glm::dot(along, along);
+        const float t = lengthSquared > 0.0f ? std::min(std::max(glm::dot(point - from, along) / lengthSquared, 0.0f), 1.0f) : 0.0f;
+        const glm::vec3 delta = point - (from + along * t);
         return glm::dot(delta, delta) <= target.radius * target.radius;
     }
     case QueryShape::Kind::Hull: {
@@ -1137,7 +1149,7 @@ PhysicsSystem::RayHit PhysicsSystem::Raycast(entt::registry& registry, const glm
     // The nearest hit so far, which is also the range a later shape is asked to beat.
     float nearest = maxDistance;
     forEachShape(registry, Wanted{filter}, [&](const QueryShape& shape) {
-        if (!shape.finite) return;
+        if (!shape.placeable) return;
         const ShapeRay test = exactShapeRay(shape, origin, ray, nearest);
         if (!test.hit) return;
         if (test.startsInside && !filter.hitFromInside) return;
@@ -1173,7 +1185,7 @@ void PhysicsSystem::RaycastAll(entt::registry& registry, const glm::vec3& origin
     size_t order = 0;
     forEachShape(registry, Wanted{filter}, [&](const QueryShape& shape) {
         const size_t index = order++;
-        if (!filter.approximateShapes && !shape.finite) return;
+        if (!filter.approximateShapes && !shape.placeable) return;
         const ShapeRay test = filter.approximateShapes ? legacyShapeRay(shape, origin, ray, maxDistance)
                                                        : exactShapeRay(shape, origin, ray, maxDistance);
         if (!test.hit) return;
@@ -1237,7 +1249,7 @@ void PhysicsSystem::OverlapShape(entt::registry& registry, const PhysicsShape& s
     if (!makeProbe(shape, probe)) return;
 
     forEachShape(registry, Wanted{filter}, [&](const QueryShape& target) {
-        if (!target.finite) return;
+        if (!target.placeable) return;
         OverlapHit hit;
         if (overlapAgainstPlaced(target, probe, hit)) outEntities.push_back(target.entity);
     });
@@ -1249,7 +1261,7 @@ void PhysicsSystem::OverlapShapeHits(entt::registry& registry, const PhysicsShap
     if (!makeProbe(shape, probe)) return;
 
     forEachShape(registry, Wanted{filter}, [&](const QueryShape& target) {
-        if (!target.finite) return;
+        if (!target.placeable) return;
         OverlapHit hit;
         if (!overlapAgainstPlaced(target, probe, hit)) return;
         hit.entity = target.entity;
@@ -1263,7 +1275,7 @@ void PhysicsSystem::OverlapPoint(entt::registry& registry, const glm::vec3& poin
     if (!finite(point)) return;
 
     forEachShape(registry, Wanted{filter}, [&](const QueryShape& target) {
-        if (!target.finite) return;
+        if (!target.placeable) return;
         // The same pre-reject as the shape overlaps, for the same reason, and the same NaN-safe spelling.
         const glm::vec3 min = target.centre - target.bounds;
         const glm::vec3 max = target.centre + target.bounds;

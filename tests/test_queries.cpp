@@ -2317,6 +2317,61 @@ void testARayFromAFarStillFindsARoundShapeItClearlyHitsAndPutsTheHitWhereItIs() 
     if (pillMissed != 0) std::printf("  %d of %d capsule rays missed\n", pillMissed, pillTried);
 }
 
+// A box collider with a negative size, and a sphere or a capsule with a negative radius, are empty to a ray and to a point and to a small
+// probe, and a big enough probe used to find them anyway: the narrowphase adds the radii and the extents, so a negative one was the same
+// as a small positive one that happened to be nearby. One rule: a collider that is not a solid is not there, for every query.
+void testAnInvalidColliderIsEmptyToOverlapsAsToRays() {
+    entt::registry registry;
+    const entt::entity negativeBox = makeBox(registry, glm::vec3(0.0f, 0.0f, 0.0f), glm::vec3(-2.0f, 2.0f, 2.0f));
+    const entt::entity negativeSphere = makeSphere(registry, glm::vec3(10.0f, 0.0f, 0.0f), -1.0f);
+    const entt::entity negativeCapsule = makeCapsule(registry, glm::vec3(20.0f, 0.0f, 0.0f), -0.5f, 2.0f);
+    const entt::entity flatPlate = makeBox(registry, glm::vec3(30.0f, 0.0f, 0.0f), glm::vec3(2.0f, 0.0f, 2.0f));
+    const entt::entity good = makeBox(registry, glm::vec3(40.0f, 0.0f, 0.0f), glm::vec3(2.0f));
+
+    for (const float x : {0.0f, 10.0f, 20.0f}) {
+        CHECK(!PhysicsSystem::Raycast(registry, glm::vec3(x, 0.0f, -5.0f), kPlusZ, 100.0f).hit);
+        std::vector<entt::entity> found;
+        PhysicsSystem::OverlapPoint(registry, glm::vec3(x, 0.0f, 0.0f), found, QueryFilter{});
+        CHECK(found.empty());
+        found.clear();
+        PhysicsSystem::OverlapShape(registry, PhysicsShape::MakeSphere(glm::vec3(x, 0.0f, 0.0f), 0.1f), found, QueryFilter{});
+        CHECK(found.empty());
+        found.clear();
+        PhysicsSystem::OverlapShape(registry, PhysicsShape::MakeSphere(glm::vec3(x, 0.0f, 0.0f), 3.0f), found, QueryFilter{});
+        CHECK_MSG(!contains(found, negativeBox) && !contains(found, negativeSphere) && !contains(found, negativeCapsule),
+                  "a probe big enough to reach what a negative size would have been does not find it");
+        found.clear();
+        PhysicsSystem::OverlapShape(registry, PhysicsShape::MakeBox(glm::vec3(x, 0.0f, 0.0f), glm::mat3(1.0f), glm::vec3(3.0f)), found, QueryFilter{});
+        CHECK(!contains(found, negativeBox) && !contains(found, negativeSphere) && !contains(found, negativeCapsule));
+    }
+    // A plate (zero thickness) is a solid, as it always was: a ray from above hits it and a big probe finds it.
+    CHECK(PhysicsSystem::Raycast(registry, glm::vec3(30.0f, 5.0f, 0.0f), kMinusY, 100.0f).hit);
+    std::vector<entt::entity> found;
+    PhysicsSystem::OverlapShape(registry, PhysicsShape::MakeSphere(glm::vec3(30.0f, 0.0f, 0.0f), 0.5f), found, QueryFilter{});
+    CHECK(contains(found, flatPlate));
+    found.clear();
+    PhysicsSystem::OverlapShape(registry, PhysicsShape::MakeSphere(glm::vec3(40.0f, 0.0f, 0.0f), 0.5f), found, QueryFilter{});
+    CHECK(contains(found, good));
+}
+
+// A capsule whose straight section is a few millimetres long is a capsule, and a point near its far end is in it. The point test asked
+// CollisionSAT::ClosestPointOnSegment, which calls any segment under 1e-5 SQUARED length (3.2 mm) a point at its first end, so the far end
+// of such a capsule was missing by up to 1.6 mm.
+void testAPointInTheFarEndOfAVeryShortCapsuleIsInIt() {
+    entt::registry registry;
+    // radius 2 mm, total height 2 * (1 mm + 2 mm): a straight section of 2 mm along y.
+    const entt::entity pill = makeCapsule(registry, glm::vec3(0.0f), 0.002f, 0.006f);
+    std::vector<entt::entity> found;
+    PhysicsSystem::OverlapPoint(registry, glm::vec3(0.0f, 0.0029f, 0.0f), found, QueryFilter{});
+    CHECK_MSG(contains(found, pill), "1.9 mm from the top end of the segment, inside the 2 mm radius");
+    found.clear();
+    PhysicsSystem::OverlapPoint(registry, glm::vec3(0.0f, -0.0029f, 0.0f), found, QueryFilter{});
+    CHECK_MSG(contains(found, pill), "and from the bottom");
+    found.clear();
+    PhysicsSystem::OverlapPoint(registry, glm::vec3(0.0f, 0.0031f, 0.0f), found, QueryFilter{});
+    CHECK_MSG(found.empty(), "past the cap is out");
+}
+
 // ================================================================================================
 // 3. The oracle
 // ================================================================================================
@@ -3733,6 +3788,8 @@ static void runTests() {
     testAShapeBeyondWhatAFloatCanSquareIsAMissAndNeverANaNHit();
     testACapsuleHitFromWithinARoundingErrorOfItsSurfaceIsNeverAMissOrAnInteriorPoint();
     testARayFromAFarStillFindsARoundShapeItClearlyHitsAndPutsTheHitWhereItIs();
+    testAnInvalidColliderIsEmptyToOverlapsAsToRays();
+    testAPointInTheFarEndOfAVeryShortCapsuleIsInIt();
 
     // 3 to 5. The oracle, the solver, the memo, a read, the same bits
     testQueriesEqualABruteForceLoopOverRandomScenes();
