@@ -7,6 +7,8 @@
 
 #pragma once
 
+#include "core/SimCounts.hpp"
+
 namespace s1 {
 
 constexpr float kStep = 1.0f / 60.0f;
@@ -17,6 +19,55 @@ inline const PhysicsSystem::Contact* findContact(const std::vector<PhysicsSystem
         if ((contact.a == x && contact.b == y) || (contact.a == y && contact.b == x)) return &contact;
     }
     return nullptr;
+}
+
+// Every body that has a rigid body, as the bits of everything the solver writes: position, rotation, velocity, spin and the sleep flag. The bench's checksum, field by
+// field, so a test can say WHICH body differs.
+struct BodyBits {
+    glm::vec3 position, rotation, velocity, angularVelocity;
+    bool asleep;
+    bool operator==(const BodyBits& other) const {
+        return std::memcmp(this, &other, sizeof(glm::vec3) * 4) == 0 && asleep == other.asleep;
+    }
+};
+
+inline std::vector<BodyBits> bodiesOf(entt::registry& registry) {
+    std::vector<BodyBits> bits;
+    for (auto [entity, transform, body] : registry.view<TransformComponent, RigidBodyComponent>().each()) {
+        (void)entity;
+        bits.push_back({transform.position, transform.rotation, body.velocity, body.angularVelocity, body.isSleeping});
+    }
+    return bits;
+}
+
+// A world that exercises the broadphase and the solver at once: boxes dropped in two stacks onto a floor, a static trigger zone they fall through, and a kinematic platform
+// that slides across the zone (position and velocity written before every step, as a game that owns a mover does). `kinematicThroughZone` makes the platform cross the zone.
+inline void buildPlayground(entt::registry& registry, bool withTrigger) {
+    PhysicsSettings settings;
+    settings.hasGroundPlane = true;
+    registry.ctx().insert_or_assign<PhysicsSettings>(std::move(settings));
+    for (int i = 0; i < 2; ++i) {
+        for (int k = 0; k < 4; ++k) makeBox(registry, glm::vec3(static_cast<float>(i) * 1.3f, 0.6f + static_cast<float>(k) * 1.1f, 0.0f));
+    }
+    const auto platform = makeBox(registry, glm::vec3(-3.0f, 6.0f, 0.0f), 1.0f, glm::vec3(1.5f, 0.4f, 1.5f));
+    registry.get<RigidBodyComponent>(platform).isKinematic = true;
+    if (withTrigger) {
+        const auto zone = makeStaticBox(registry, glm::vec3(0.0f, 6.0f, 0.0f), glm::vec3(3.0f, 2.0f, 3.0f));
+        registry.get<BoxColliderComponent>(zone).isTrigger = true;
+        const auto high = makeStaticBox(registry, glm::vec3(0.6f, 3.0f, 0.0f), glm::vec3(2.0f));
+        registry.get<BoxColliderComponent>(high).isTrigger = true;
+    }
+}
+
+inline void movePlatform(entt::registry& registry, int tick) {
+    for (auto [entity, transform, body] : registry.view<TransformComponent, RigidBodyComponent>().each()) {
+        (void)entity;
+        if (!body.isKinematic) continue;
+        const int phase = tick % 240;
+        const bool forward = phase < 120;
+        transform.position.x = -3.0f + static_cast<float>(forward ? phase : 240 - phase) * 0.05f;
+        body.velocity = glm::vec3(forward ? 3.0f : -3.0f, 0.0f, 0.0f);
+    }
 }
 
 } // namespace s1
@@ -100,7 +151,154 @@ static void testATriggerAndASleeperReportNoImpulse() {
     }
 }
 
+
+// ---- steps 1 and 3: the pairs the solver saw coming, and the trigger pairs nobody asked about ------------------------------------------------------------------------
+
+static void testTheApproachingListHoldsThePairsAboutToTouchAndOnlyThose() {
+    // A restitution-0 ball dropped on a restitution-0 floor. In the steps before it touches, the pair is SPECULATIVE (apart, and inside the step's reach): outContacts does not
+    // have it (an overlap list is for overlaps, as it always was) and outApproaching does, with a negative penetration and the closing speed the solver is about to brake.
+    entt::registry registry;
+    const auto floor = makeStaticBox(registry, glm::vec3(0.0f, -0.5f, 0.0f), glm::vec3(40.0f, 1.0f, 40.0f));
+    registry.emplace<PhysicsMaterialComponent>(floor).restitution = 0.0f;
+    const auto ball = registry.create();
+    registry.emplace<TransformComponent>(ball).position = glm::vec3(0.0f, 3.5f, 0.0f);
+    auto& body = registry.emplace<RigidBodyComponent>(ball);
+    body.mass = 1.0f;
+    body.restitution = 0.0f;
+    body.allowSleep = false;
+    registry.emplace<SphereColliderComponent>(ball).radius = 0.5f;
+
+    std::vector<PhysicsSystem::Contact> contacts;
+    std::vector<PhysicsSystem::Contact> approaching;
+    int approachingSteps = 0;
+    float peakApproach = 0.0f;
+    int firstOverlap = -1;
+    for (int i = 0; i < 120 && firstOverlap < 0; ++i) {
+        PhysicsSystem::Update(registry, s1::kStep, &contacts, &approaching);
+        for (const auto& contact : approaching) {
+            CHECK_MSG(contact.penetration < 0.0f, "an approaching record is a gap: its penetration is negative");
+            CHECK_MSG(contact.approachSpeed >= 0.0f && !contact.isTrigger, "a solid pair, with a closing speed that is never negative");
+            CHECK_MSG(s1::findContact(contacts, ball, floor) == nullptr, "a pair is on one list or the other in a step, never both");
+        }
+        if (s1::findContact(approaching, ball, floor) != nullptr) {
+            ++approachingSteps;
+            // The brake takes the speed down step by step (the pair is still speculative on the step after the big one, with a gap of nearly nothing), so the
+            // pre-brake speed is the MAX over the records, which is what the tracker keeps.
+            peakApproach = std::max(peakApproach, s1::findContact(approaching, ball, floor)->approachSpeed);
+        }
+        if (s1::findContact(contacts, ball, floor) != nullptr) firstOverlap = i;
+    }
+    CHECK_MSG(firstOverlap > 0, "the ball landed");
+    CHECK_MSG(approachingSteps >= 1, "the pair was on the approaching list before it was an overlap");
+    const float truth = std::sqrt(2.0f * 9.81f * 3.0f);
+    CHECK_MSG(std::fabs(peakApproach - truth) < 0.05f * truth, "the largest record carries the speed before the brake: " + std::to_string(peakApproach) + " against " + std::to_string(truth));
+
+    // The list is cleared by every call, whatever the call finds, and a call with no list for it is not an error.
+    PhysicsSystem::Update(registry, s1::kStep, &contacts, &approaching);
+    for (int i = 0; i < 20; ++i) PhysicsSystem::Update(registry, s1::kStep, &contacts, &approaching);
+    CHECK_MSG(approaching.empty(), "a resting ball is not about to touch anything: the list is empty again");
+    approaching.push_back(PhysicsSystem::Contact{});
+    PhysicsSystem::Update(registry, 0.0f, &contacts, &approaching);
+    CHECK_MSG(approaching.empty() && contacts.empty(), "a step of no time still clears both lists, as outContacts always was");
+}
+
+static void testATriggersApproachIsOnTheApproachingListToo() {
+    // The record is pushed before a trigger leaves the pair loop, so a volume that something is about to enter has it, flagged, and the overlap list does not.
+    entt::registry registry;
+    const auto zone = makeStaticBox(registry, glm::vec3(0.0f, 0.0f, 0.0f), glm::vec3(2.0f));
+    registry.get<BoxColliderComponent>(zone).isTrigger = true;
+    const auto mover = makeBox(registry, glm::vec3(-4.0f, 0.0f, 0.0f));
+    auto& body = registry.get<RigidBodyComponent>(mover);
+    body.useGravity = false;
+    body.velocity = glm::vec3(30.0f, 0.0f, 0.0f);   // half a metre a step: it is inside the margin a step or two before it touches
+    body.allowSleep = false;
+
+    std::vector<PhysicsSystem::Contact> contacts;
+    std::vector<PhysicsSystem::Contact> approaching;
+    bool sawApproach = false;
+    bool sawOverlap = false;
+    for (int i = 0; i < 20 && !sawOverlap; ++i) {
+        PhysicsSystem::Update(registry, s1::kStep, &contacts, &approaching);
+        if (const auto* record = s1::findContact(approaching, mover, zone)) {
+            sawApproach = true;
+            CHECK_MSG(record->isTrigger, "the record says it is a trigger");
+            CHECK_MSG(record->approachSpeed > 25.0f, "and how fast: " + std::to_string(record->approachSpeed));
+            CHECK_MSG(s1::findContact(contacts, mover, zone) == nullptr, "and the overlap list does not have it yet");
+        }
+        sawOverlap = s1::findContact(contacts, mover, zone) != nullptr;
+    }
+    CHECK_MSG(sawApproach, "the trigger's approach was reported");
+    CHECK_MSG(sawOverlap, "and then its overlap");
+}
+
+static void testAskingForTheApproachingListMovesNothing() {
+    // The list is an output. A world stepped with both lists, with the overlap list alone and with neither is the same world to the bit after 240 steps (the playground has
+    // a stack settling, a trigger zone and a kinematic platform that crosses it).
+    std::vector<std::vector<s1::BodyBits>> results;
+    for (int variant = 0; variant < 3; ++variant) {
+        entt::registry registry;
+        s1::buildPlayground(registry, true);
+        std::vector<PhysicsSystem::Contact> contacts;
+        std::vector<PhysicsSystem::Contact> approaching;
+        for (int tick = 0; tick < 240; ++tick) {
+            s1::movePlatform(registry, tick);
+            PhysicsSystem::Update(registry, s1::kStep, variant >= 1 ? &contacts : nullptr, variant == 2 ? &approaching : nullptr);
+        }
+        results.push_back(s1::bodiesOf(registry));
+    }
+    CHECK_MSG(!results[0].empty(), "the playground has bodies");
+    CHECK_MSG(results[0] == results[1], "an overlap list changes nothing the solver wrote");
+    CHECK_MSG(results[0] == results[2], "and neither does an approaching list");
+}
+
+static void testATriggerPairNobodyAskedAboutIsSkippedAndCountsTheSame() {
+    // The early skip: with no list and no SimCounts a trigger pair is not worked out at all. It must be unobservable: the bodies are the same to the bit, and where a
+    // SimCounts IS in the context (so the step must count) the number of trigger overlaps it counts is the number of trigger contacts a list holds.
+    std::vector<s1::BodyBits> withList;
+    std::vector<s1::BodyBits> withoutList;
+    size_t triggerContacts = 0;
+    {
+        entt::registry registry;
+        s1::buildPlayground(registry, true);
+        std::vector<PhysicsSystem::Contact> contacts;
+        for (int tick = 0; tick < 240; ++tick) {
+            s1::movePlatform(registry, tick);
+            PhysicsSystem::Update(registry, s1::kStep, &contacts);
+            for (const auto& contact : contacts) triggerContacts += contact.isTrigger ? 1u : 0u;
+        }
+        withList = s1::bodiesOf(registry);
+    }
+    {
+        entt::registry registry;
+        s1::buildPlayground(registry, true);
+        for (int tick = 0; tick < 240; ++tick) {
+            s1::movePlatform(registry, tick);
+            PhysicsSystem::Update(registry, s1::kStep);
+        }
+        withoutList = s1::bodiesOf(registry);
+    }
+    CHECK_MSG(!withList.empty() && withList == withoutList, "skipping the trigger pairs nobody asked about writes nothing the solver would have written");
+    CHECK_MSG(triggerContacts > 0, "the playground does have trigger overlaps (a dynamic box falls through the zone at y = 3)");
+
+    // With a SimCounts and no list the pairs are NOT skipped, so the count is complete.
+    entt::registry registry;
+    s1::buildPlayground(registry, true);
+    registry.ctx().emplace<SimCounts>();
+    uint64_t counted = 0;
+    for (int tick = 0; tick < 240; ++tick) {
+        s1::movePlatform(registry, tick);
+        registry.ctx().get<SimCounts>() = SimCounts{};
+        PhysicsSystem::Update(registry, s1::kStep);
+        counted += registry.ctx().get<SimCounts>().triggerOverlaps;
+    }
+    CHECK_EQ(counted, static_cast<uint64_t>(triggerContacts));
+}
+
 static void runS1PhysicsCases() {
     testAContactCarriesWhereItTouchedAndHowHard();
     testATriggerAndASleeperReportNoImpulse();
+    testTheApproachingListHoldsThePairsAboutToTouchAndOnlyThose();
+    testATriggersApproachIsOnTheApproachingListToo();
+    testAskingForTheApproachingListMovesNothing();
+    testATriggerPairNobodyAskedAboutIsSkippedAndCountsTheSame();
 }

@@ -48,8 +48,17 @@ public:
     // Advances one fixed step. outContacts, when given, is cleared and filled
     // with this step's overlaps - the editor uses it to show that collision is
     // actually happening rather than requiring you to infer it from motion.
+    //
+    // outApproaching (S1), when given, is cleared and filled with the pairs the solver SAW but did not report: each SPECULATIVE pair, one that is apart
+    // and could meet inside this step (its penetration is negative, minus the gap). Triggers are included. outContacts is unchanged by it (a speculative
+    // pair is still not an overlap, and the editor's count and every existing reader see the list they always saw), and it is a second list so no consumer
+    // has to learn to filter. It exists for ONE reason: a pair the solver brakes (a combined restitution of 0, or an approach slower than the rest
+    // threshold) is held to gap / dt in the speculative step, so the first step it really overlaps reads the BRAKED speed (Contact::approachSpeed) and not
+    // the impact's; this list carries the pre-brake speed of the step before. ContactTracker keeps it for one tick and puts the larger on the Enter event.
+    // Nothing is read back from it.
     static void Update(entt::registry& registry, float deltaTime,
-                       std::vector<Contact>* outContacts = nullptr);
+                       std::vector<Contact>* outContacts = nullptr,
+                       std::vector<Contact>* outApproaching = nullptr);
 
     // Broadphase, exposed for testing. Returns candidate pairs by index into
     // the proxy list; a pair here has overlapping bounds and nothing more.

@@ -468,8 +468,9 @@ float PhysicsSystem::CombineRestitution(float a, float b) { return combineRestit
 float PhysicsSystem::CombineFriction(float a, float b) { return combineFriction(a, b); }
 
 void PhysicsSystem::Update(entt::registry& registry, float deltaTime,
-                           std::vector<Contact>* outContacts) {
+                           std::vector<Contact>* outContacts, std::vector<Contact>* outApproaching) {
     if (outContacts) outContacts->clear();
+    if (outApproaching) outApproaching->clear();
     if (deltaTime <= 0.0f) return;
 
     // What this step did, for whoever asked (core/SimCounts.hpp). Absent for a game that never asked, which then pays
@@ -1254,6 +1255,11 @@ void PhysicsSystem::Update(entt::registry& registry, float deltaTime,
             continue;
         }
 
+        // A trigger pair that nobody asked about. A trigger is REPORTED and never resolved: it leaves this loop at the `continue` below the report before it wakes
+        // anything, corrects anything or makes a constraint, and the loop only reads bodies, so a trigger pair writes nothing but the lists and the step's counts.
+        // With neither list given and no SimCounts to feed (`sim`: its triggerOverlaps counts the same overlaps) the narrowphase would be work with no reader.
+        if ((a.isTrigger || b.isTrigger) && !outContacts && !outApproaching && !sim) continue;
+
         glm::vec3 normal(0.0f, 1.0f, 0.0f);
         float penetration = 0.0f;
         glm::vec3 point = (a.centre + b.centre) * 0.5f;
@@ -1657,6 +1663,20 @@ void PhysicsSystem::Update(entt::registry& registry, float deltaTime,
             outContacts->push_back(contact);
         }
         if (isTrigger && !speculative) ++triggerOverlaps;
+
+        // A pair that is apart and about to touch, for whoever asked (Update's outApproaching), pushed BEFORE the trigger exit below so a trigger's approach
+        // is in it too. Its penetration is the negative gap, and its approach speed is the pre-brake one: this is the step the solver is about to brake it in.
+        if (outApproaching && speculative) {
+            Contact contact;
+            contact.a = a.entity;
+            contact.b = b.entity;
+            contact.normal = normal;
+            contact.penetration = penetration;
+            contact.isTrigger = isTrigger;
+            contact.point = point;
+            contact.approachSpeed = closingSpeed(a, b, point, normal);
+            outApproaching->push_back(contact);
+        }
 
         // A trigger reports the overlap and lets the body pass through, which is
         // the entire point of marking a collider as one.
