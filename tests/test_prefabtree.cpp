@@ -193,8 +193,11 @@ static void testPrefabTreeKeepsParentLinksInsideEachInstance() {
 
     std::vector<entt::entity> first;
     std::vector<entt::entity> second;
-    const entt::entity firstRoot = PrefabSerializer::InstantiatePrefab(world, file.path, nullptr, EntityIds::kNone, &first);
+    SerializationResult firstResult;
+    const entt::entity firstRoot = PrefabSerializer::InstantiatePrefab(world, file.path, &firstResult, EntityIds::kNone, &first);
     const entt::entity secondRoot = PrefabSerializer::InstantiatePrefab(world, file.path, nullptr, EntityIds::kNone, &second);
+    CHECK_MSG(firstResult.ok && firstResult.message.find("(3 entities)") != std::string::npos,
+              "a tree says how many entities it made: " + firstResult.message);
 
     CHECK_EQ(first.size(), size_t{3});
     CHECK_EQ(second.size(), size_t{3});
