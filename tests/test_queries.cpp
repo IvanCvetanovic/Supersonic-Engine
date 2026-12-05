@@ -963,6 +963,11 @@ void testRaycastAllIsSortedOneHitPerEntityAndTruncatedToTheNearest() {
     hits.clear();
     PhysicsSystem::RaycastAll(line.registry, origin, glm::vec3(0.0f), 100.0f, QueryFilter{}, hits);
     CHECK(hits.empty());
+    // A direction too short to mean anything (under 1e-8 long) is refused as a zero one always was, though it would normalise to a fine ray.
+    PhysicsSystem::RaycastAll(line.registry, origin, glm::vec3(1e-9f, 0.0f, 0.0f), 100.0f, QueryFilter{}, hits);
+    CHECK(hits.empty());
+    CHECK(!PhysicsSystem::Raycast(line.registry, origin, glm::vec3(1e-9f, 0.0f, 0.0f), 100.0f).hit);
+    CHECK(PhysicsSystem::Raycast(line.registry, origin, glm::vec3(1e-7f, 0.0f, 0.0f), 100.0f).hit);
     PhysicsSystem::RaycastAll(line.registry, origin, glm::vec3(kNaN, 0.0f, 0.0f), 100.0f, QueryFilter{}, hits);
     CHECK(hits.empty());
     PhysicsSystem::RaycastAll(line.registry, glm::vec3(kNaN, 0.5f, 0.0f), kPlusX, 100.0f, QueryFilter{}, hits);
@@ -1502,6 +1507,187 @@ void testAnUnaskableShapeFindsNothing() {
     CHECK_EQ(found.size(), size_t{1});
 }
 
+
+// What the mutation sweep found nothing to stop (docs/planning/2026-12-05-s3-mutants/README.md): each of these is a behaviour of the
+// exact path that no oracle scene, differential pose or earlier hand case happened to need.
+
+// Terrain at NaN, and a ray that cannot be asked of terrain. The finite check on a placement is the only thing between the cell march
+// and a NaN grid origin, and a zero direction or a NaN range the only thing between it and a NaN ray (the box and the capsule tests
+// refuse non-finite input themselves, which is why the rest of this file could not tell).
+void testATerrainAtNaNIsInvisibleAndABadRayFindsNoTerrain() {
+    entt::registry registry;
+    const entt::entity good = registry.create();
+    registry.emplace<TransformComponent>(good);
+    registry.emplace<HeightfieldColliderComponent>(good);
+    const entt::entity bad = registry.create();
+    registry.emplace<TransformComponent>(bad).position.x = kNaN;
+    registry.emplace<HeightfieldColliderComponent>(bad);
+    const float surface = terrainHeightAt(registry, good, 0.0f, 0.0f);
+
+    std::vector<PhysicsSystem::RayHit> hits;
+    PhysicsSystem::RaycastAll(registry, glm::vec3(0.0f, 50.0f, 0.0f), kMinusY, 100.0f, QueryFilter{}, hits);
+    CHECK_EQ(hits.size(), size_t{1});
+    if (hits.size() == 1) CHECK(hits[0].entity == good);
+    const PhysicsSystem::RayHit single = PhysicsSystem::Raycast(registry, glm::vec3(0.0f, 50.0f, 0.0f), kMinusY, 100.0f);
+    CHECK(single.hit && single.entity == good);
+    CHECK_NEAR(single.distance, 50.0f - surface);
+
+    std::vector<entt::entity> found;
+    PhysicsSystem::OverlapShape(registry, PhysicsShape::MakeSphere(glm::vec3(0.0f, surface - 0.3f, 0.0f), 0.2f), found, QueryFilter{});
+    CHECK_EQ(found.size(), size_t{1});
+    std::vector<PhysicsSystem::OverlapHit> overlaps;
+    PhysicsSystem::OverlapShapeHits(registry, PhysicsShape::MakeSphere(glm::vec3(0.0f, surface - 0.3f, 0.0f), 0.2f), overlaps, QueryFilter{});
+    CHECK_EQ(overlaps.size(), size_t{1});
+    found.clear();
+    PhysicsSystem::OverlapPoint(registry, glm::vec3(0.0f, surface - 0.3f, 0.0f), found, QueryFilter{});
+    CHECK_EQ(found.size(), size_t{1});
+
+    // Over a healthy terrain a ray with no direction, a NaN direction, a NaN origin or a NaN or zero range finds nothing.
+    const glm::vec3 above(0.0f, 50.0f, 0.0f);
+    CHECK(!PhysicsSystem::Raycast(registry, above, glm::vec3(0.0f), 100.0f).hit);
+    CHECK(!PhysicsSystem::Raycast(registry, above, glm::vec3(0.0f, kNaN, 0.0f), 100.0f).hit);
+    CHECK(!PhysicsSystem::Raycast(registry, glm::vec3(kNaN, 50.0f, 0.0f), kMinusY, 100.0f).hit);
+    CHECK(!PhysicsSystem::Raycast(registry, above, kMinusY, kNaN).hit);
+    CHECK(!PhysicsSystem::Raycast(registry, above, kMinusY, 0.0f).hit);
+    hits.clear();
+    PhysicsSystem::RaycastAll(registry, above, glm::vec3(0.0f), 100.0f, QueryFilter{}, hits);
+    PhysicsSystem::RaycastAll(registry, above, kMinusY, kNaN, QueryFilter{}, hits);
+    CHECK(hits.empty());
+}
+
+// A capsule shorter than its diameter is a sphere to EVERY query, and the box that holds it is shorter than the sphere: radius 0.5,
+// height 0.6 is 0.3 tall about its middle as a box and 0.5 as the sphere it is. A probe or a point in the cap's pole is outside that box.
+void testASquatCapsuleIsASphereToEveryQuery() {
+    entt::registry registry;
+    const entt::entity squat = makeCapsule(registry, glm::vec3(0.0f), 0.5f, 0.6f);
+
+    const PhysicsSystem::RayHit down = PhysicsSystem::Raycast(registry, glm::vec3(0.0f, 5.0f, 0.0f), kMinusY, 100.0f);
+    CHECK(down.hit && down.entity == squat);
+    CHECK_NEAR(down.distance, 4.5f);   // the sphere's top; its box would say 4.7
+
+    // A sphere probe and a box probe that touch only the pole (the capsule's top is y = 0.5, its box's is 0.3).
+    CHECK(contains(sphereOverlaps(registry, glm::vec3(0.0f, 0.55f, 0.0f), 0.1f), squat));
+    std::vector<entt::entity> found;
+    PhysicsSystem::OverlapShape(registry, PhysicsShape::MakeBox(glm::vec3(0.0f, 0.55f, 0.0f), glm::mat3(1.0f), glm::vec3(0.1f)), found, QueryFilter{});
+    CHECK(contains(found, squat));
+    found.clear();
+    PhysicsSystem::OverlapShape(registry, PhysicsShape::MakeCapsule(glm::vec3(0.0f, 0.75f, 0.0f), glm::mat3(1.0f), 0.3f, 0.7f), found, QueryFilter{});
+    CHECK(contains(found, squat));
+    // A point inside the sphere and outside the box, and one outside both.
+    found.clear();
+    PhysicsSystem::OverlapPoint(registry, glm::vec3(0.0f, 0.45f, 0.0f), found, QueryFilter{});
+    CHECK(contains(found, squat));
+    found.clear();
+    PhysicsSystem::OverlapPoint(registry, glm::vec3(0.0f, 0.55f, 0.0f), found, QueryFilter{});
+    CHECK(found.empty());
+    // And the same as OfEntity says it: a sphere's worth of capsule.
+    PhysicsShape shape;
+    CHECK(PhysicsShape::OfEntity(registry, squat, shape));
+    CHECK_NEAR(shape.radius, 0.5f);
+    CHECK_NEAR(shape.height, 1.0f);   // the straight part is nothing: two caps
+}
+
+// A capsule has one radius, so two lateral scales collapse to the larger (the solver's rule): radius 0.5 scaled (2, 1, 1) is 1.0 across.
+void testACapsuleWithUnevenLateralScaleTakesTheLargerRadius() {
+    entt::registry registry;
+    const entt::entity wide = makeCapsule(registry, glm::vec3(0.0f), 0.5f, 4.0f);
+    registry.get<TransformComponent>(wide).scale = glm::vec3(2.0f, 1.0f, 1.0f);
+
+    // From -x at z = 0.8: a radius of 1.0 is met at x = -sqrt(1 - 0.64) = -0.6, 4.4 away; a radius of 0.5 would be missed.
+    const PhysicsSystem::RayHit hit = PhysicsSystem::Raycast(registry, glm::vec3(-5.0f, 0.0f, 0.8f), kPlusX, 100.0f);
+    CHECK(hit.hit);
+    CHECK_NEAR(hit.distance, 4.4f);
+    PhysicsShape shape;
+    CHECK(PhysicsShape::OfEntity(registry, wide, shape));
+    CHECK_NEAR(shape.radius, 1.0f);
+    CHECK_NEAR(shape.height, 4.0f);   // half the height is 2 (the y scale is 1): the straight part is 2 and the caps 1 each
+}
+
+// An L is two pieces and a point query asks every one of them; and a hull whose basis is flattened to nothing has no outside, as the
+// solver's MakeInstance has it, so it is not there to any query.
+void testAPointIsInAHullIfItIsInAnyPieceAndAFlattenedHullIsNotThere() {
+    const std::string ell = writePrism("ell", kL, 1.0f);
+    entt::registry registry;
+    const entt::entity entity = makeHull(registry, ell, glm::vec3(11.0f, 0.0f, 0.0f));
+
+    const struct { glm::vec3 point; bool inside; const char* what; } cases[] = {
+        {glm::vec3(11.5f, 0.5f, 0.0f), true, "the corner both arms share"},
+        {glm::vec3(12.5f, 0.5f, 0.0f), true, "the lower arm's end"},
+        {glm::vec3(11.5f, 1.5f, 0.0f), true, "the vertical arm's top"},
+        {glm::vec3(12.5f, 1.5f, 0.0f), false, "the notch"},
+    };
+    for (const auto& c : cases) {
+        std::vector<entt::entity> found;
+        PhysicsSystem::OverlapPoint(registry, c.point, found, QueryFilter{});
+        CHECK_MSG(contains(found, entity) == c.inside, c.what);
+    }
+
+    entt::registry flat;
+    const std::string triangle = writePrism("triangle", kTriangle, 2.0f);
+    makeHull(flat, triangle, glm::vec3(0.0f), glm::vec3(0.0f), glm::vec3(0.0f, 1.0f, 1.0f));
+    CHECK(!PhysicsSystem::Raycast(flat, glm::vec3(-5.0f, 0.0f, 0.0f), kPlusX, 100.0f).hit);
+    CHECK(!PhysicsSystem::Raycast(flat, glm::vec3(0.0f, 5.0f, 0.0f), kMinusY, 100.0f).hit);
+    std::vector<entt::entity> found;
+    PhysicsSystem::OverlapPoint(flat, glm::vec3(0.0f), found, QueryFilter{});
+    PhysicsSystem::OverlapShape(flat, PhysicsShape::MakeBox(glm::vec3(0.0f), glm::mat3(1.0f), glm::vec3(2.0f)), found, QueryFilter{});
+    PhysicsSystem::OverlapShape(flat, PhysicsShape::MakeSphere(glm::vec3(0.0f), 2.0f), found, QueryFilter{});
+    CHECK(found.empty());
+}
+
+// WHICH WAY OUT. The oracle checks that the normals are unit length and that a ray's normal is the outward one; a probe's way out of each
+// kind of collider is held here, one pair at a time, by the direction and the depth the narrowphase's own geometry gives by hand.
+void testTheWayOutOfEveryKindOfColliderIsTheWayTheProbeLeaves() {
+    const std::string triangle = writePrism("triangle", kTriangle, 2.0f);
+    entt::registry registry;
+    const entt::entity sphere = makeSphere(registry, glm::vec3(0.0f), 1.0f);
+    const entt::entity pill = makeCapsule(registry, glm::vec3(20.0f, 0.0f, 0.0f), 0.5f, 2.0f);
+    const entt::entity box = makeBox(registry, glm::vec3(40.0f, 0.0f, 0.0f), glm::vec3(1.0f));
+    const entt::entity prism = makeHull(registry, triangle, glm::vec3(60.0f, 0.0f, 0.0f));
+
+    const auto wayOut = [&](const PhysicsShape& probe, entt::entity target, glm::vec3& normal, float& depth) {
+        std::vector<PhysicsSystem::OverlapHit> hits;
+        PhysicsSystem::OverlapShapeHits(registry, probe, hits, QueryFilter{});
+        for (const auto& h : hits) {
+            if (h.entity == target) { normal = h.normal; depth = h.depth; return true; }
+        }
+        return false;
+    };
+    glm::vec3 normal(0.0f);
+    float depth = 0.0f;
+
+    // Sphere against sphere: along the line between the centres, 1 + 0.5 - 1.2 deep.
+    CHECK(wayOut(PhysicsShape::MakeSphere(glm::vec3(1.2f, 0.0f, 0.0f), 0.5f), sphere, normal, depth));
+    CHECK(nearVec(normal, glm::vec3(1.0f, 0.0f, 0.0f), 1e-4f));
+    CHECK_NEAR(depth, 0.3f);
+    CHECK(wayOut(PhysicsShape::MakeSphere(glm::vec3(0.0f, -1.2f, 0.0f), 0.5f), sphere, normal, depth));
+    CHECK(nearVec(normal, glm::vec3(0.0f, -1.0f, 0.0f), 1e-4f));
+
+    // Capsule against capsule, standing side by side: the axes 0.7 apart against radii of 0.8 together.
+    CHECK(wayOut(PhysicsShape::MakeCapsule(glm::vec3(20.7f, 0.0f, 0.0f), glm::mat3(1.0f), 0.3f, 1.0f), pill, normal, depth));
+    CHECK(nearVec(normal, glm::vec3(1.0f, 0.0f, 0.0f), 1e-4f));
+    CHECK_NEAR(depth, 0.1f);
+    CHECK(wayOut(PhysicsShape::MakeCapsule(glm::vec3(19.3f, 0.0f, 0.0f), glm::mat3(1.0f), 0.3f, 1.0f), pill, normal, depth));
+    CHECK(nearVec(normal, glm::vec3(-1.0f, 0.0f, 0.0f), 1e-4f));
+
+    // A round probe against a box, from the +x face and from below; and a box probe against a capsule, on top of it.
+    CHECK(wayOut(PhysicsShape::MakeSphere(glm::vec3(40.7f, 0.0f, 0.0f), 0.3f), box, normal, depth));
+    CHECK(nearVec(normal, glm::vec3(1.0f, 0.0f, 0.0f), 1e-4f));
+    CHECK_NEAR(depth, 0.1f);
+    CHECK(wayOut(PhysicsShape::MakeCapsule(glm::vec3(40.0f, -1.0f, 0.0f), glm::mat3(1.0f), 0.3f, 1.0f), box, normal, depth));
+    CHECK(nearVec(normal, glm::vec3(0.0f, -1.0f, 0.0f), 1e-4f));
+    CHECK(wayOut(PhysicsShape::MakeBox(glm::vec3(20.0f, 1.2f, 0.0f), glm::mat3(1.0f), glm::vec3(0.5f)), pill, normal, depth));
+    CHECK(normal.y > 0.9f);
+    CHECK(wayOut(PhysicsShape::MakeBox(glm::vec3(20.0f, -1.2f, 0.0f), glm::mat3(1.0f), glm::vec3(0.5f)), pill, normal, depth));
+    CHECK(normal.y < -0.9f);
+
+    // Against a hull: a sphere and a box on the triangle prism's flat +x face (x = 1).
+    CHECK(wayOut(PhysicsShape::MakeSphere(glm::vec3(61.2f, -0.5f, 0.0f), 0.3f), prism, normal, depth));
+    CHECK(nearVec(normal, glm::vec3(1.0f, 0.0f, 0.0f), 1e-3f));
+    CHECK_NEAR(depth, 0.1f);
+    CHECK(wayOut(PhysicsShape::MakeBox(glm::vec3(61.1f, -0.5f, 0.0f), glm::mat3(1.0f), glm::vec3(0.2f)), prism, normal, depth));
+    CHECK(nearVec(normal, glm::vec3(1.0f, 0.0f, 0.0f), 1e-3f));
+    CHECK_NEAR(depth, 0.1f);
+}
 
 // ================================================================================================
 // 3. The oracle
@@ -2164,6 +2350,14 @@ void checkOneRay(oracle::Scene& scene, Lcg& rng, oracle::Counters& counters) {
                 if (named->edges.innerHit && hit.distance > named->edges.tInner + oracle::kTolerance) fail("farther than the entity's own surface");
             }
             if (named->edges.innerInside && !(hit.startsInside && hit.distance == 0.0f)) fail("begins inside the shape and is not reported so");
+            // The normal of a surface hit faces the ray, and it is the OUTWARD one: moving a little along it leaves the shape's
+            // distance function larger than moving the same way back (the oracle's own f, not the engine's normal).
+            if (!hit.startsInside) {
+                if (glm::dot(hit.normal, ray) > 1e-3f) fail("the normal of a hit faces away from the ray");
+                const V3 point(hit.point);
+                const V3 n(hit.normal);
+                if (!(oracle::fOf(*named->obj, point + n * 5e-3) > oracle::fOf(*named->obj, point - n * 5e-3))) fail("the normal of a hit is not outward");
+            }
             if (hit.startsInside && !named->edges.outerInside) fail("reports starting inside a shape the origin is outside of");
             // The normal is the negated unit direction; compared as a vector because the engine normalises the one it was handed.
             if (hit.startsInside && !(hit.distance == 0.0f && nearVec(hit.normal, -ray, 1e-5f))) {
@@ -2378,7 +2572,7 @@ void testQueriesEqualABruteForceLoopOverRandomScenes() {
 // dynamic body (two immovable bodies are never paired), the target static - and the two have to agree
 // except within a millimetre of the boundary, where one float may round either way.
 
-enum class TargetKind { Box, RotatedBox, Capsule, Sphere, Hull, Terrain };
+enum class TargetKind { Box, RotatedBox, Capsule, Sphere, Hull, Terrain, ScaledTerrain };
 
 struct Differential {
     int compared{0};
@@ -2397,6 +2591,16 @@ entt::entity makeTarget(entt::registry& registry, TargetKind kind, const std::st
     case TargetKind::Terrain: {
         const entt::entity ground = registry.create();
         registry.emplace<TransformComponent>(ground);
+        registry.emplace<HeightfieldColliderComponent>(ground);
+        return ground;
+    }
+    case TargetKind::ScaledTerrain: {
+        // Twice the size, turned about y and not at the origin: the grid's frame is nothing like the world's.
+        const entt::entity ground = registry.create();
+        auto& transform = registry.emplace<TransformComponent>(ground);
+        transform.position = glm::vec3(3.0f, -1.0f, 2.0f);
+        transform.rotation = glm::vec3(0.0f, 0.5f, 0.0f);
+        transform.scale = glm::vec3(2.0f);
         registry.emplace<HeightfieldColliderComponent>(ground);
         return ground;
     }
@@ -2462,6 +2666,9 @@ Differential runDifferential(PhysicsShape::Kind probe, TargetKind target, int po
             const float x = static_cast<float>(rng.range(-8.0, 8.0));
             const float z = static_cast<float>(rng.range(-8.0, 8.0));
             position = glm::vec3(x, terrainHeightAt(registry, targetEntity, x, z) + static_cast<float>(rng.range(-0.6, 1.3)), z);
+        } else if (target == TargetKind::ScaledTerrain) {
+            // The surface here is within about 2.4 of the entity's height, whichever way it is turned.
+            position = glm::vec3(static_cast<float>(rng.range(-8.0, 12.0)), static_cast<float>(rng.range(-3.8, 2.0)), static_cast<float>(rng.range(-8.0, 12.0)));
         }
         const glm::vec3 rotation(static_cast<float>(rng.range(-3.1, 3.1)), static_cast<float>(rng.range(-3.1, 3.1)), static_cast<float>(rng.range(-3.1, 3.1)));
         const float radius = static_cast<float>(rng.range(0.2, 0.8));
@@ -2508,17 +2715,19 @@ const char* targetName(TargetKind kind) {
     case TargetKind::Sphere: return "sphere";
     case TargetKind::Hull: return "hull";
     case TargetKind::Terrain: return "terrain";
+    case TargetKind::ScaledTerrain: return "scaled terrain";
     }
     return "?";
 }
 
 void testQueriesAgreeWithTheSolverAboutWhatTouches() {
     const PhysicsShape::Kind probes[] = {PhysicsShape::Kind::Sphere, PhysicsShape::Kind::Capsule, PhysicsShape::Kind::Box};
-    const TargetKind targets[] = {TargetKind::Box, TargetKind::RotatedBox, TargetKind::Capsule, TargetKind::Sphere, TargetKind::Hull, TargetKind::Terrain};
+    const TargetKind targets[] = {TargetKind::Box, TargetKind::RotatedBox, TargetKind::Capsule, TargetKind::Sphere, TargetKind::Hull, TargetKind::Terrain,
+                                  TargetKind::ScaledTerrain};
     uint64_t seed = 11;
     for (const PhysicsShape::Kind probe : probes) {
         for (const TargetKind target : targets) {
-            const int poses = target == TargetKind::Terrain ? 90 : 150;
+            const int poses = (target == TargetKind::Terrain || target == TargetKind::ScaledTerrain) ? 90 : 150;
             const Differential d = runDifferential(probe, target, poses, seed += 101, /*approximateSphere=*/false);
             std::printf("  differential: %-7s probe against %-11s: %3d compared, %3d touching, %2d in the band, %d mismatch(es)\n",
                         probeName(probe), targetName(target), d.compared, d.touching, d.banded, d.mismatches);
@@ -2858,6 +3067,11 @@ static void runTests() {
     testOldSignaturesKeepTheirDefaults();
     testPhysicsShapeOfEntityIsTheEntitysPlacedCollider();
     testAnUnaskableShapeFindsNothing();
+    testATerrainAtNaNIsInvisibleAndABadRayFindsNoTerrain();
+    testASquatCapsuleIsASphereToEveryQuery();
+    testACapsuleWithUnevenLateralScaleTakesTheLargerRadius();
+    testAPointIsInAHullIfItIsInAnyPieceAndAFlattenedHullIsNotThere();
+    testTheWayOutOfEveryKindOfColliderIsTheWayTheProbeLeaves();
 
     // 3 to 5. The oracle, the solver, the memo, a read, the same bits
     testQueriesEqualABruteForceLoopOverRandomScenes();
