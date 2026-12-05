@@ -1,4 +1,4 @@
-// Physics step timings on three synthetic scenes, with a bitwise checksum of the
+// Physics step timings on four synthetic scenes, with a bitwise checksum of the
 // result.
 //
 // The checksum is the point of the file as much as the timing: a speed-up is only
@@ -10,6 +10,16 @@
 //     cmake -B build -DCMAKE_BUILD_TYPE=Release -DSUPERSONIC_BUILD_BENCHMARKS=ON
 //     cmake --build build --target physics_bench && ./build/tools/bench/physics_bench
 //
+// Scenes A, B and C are the solver and the queries beside it: their checksums are of the BODIES, so they prove the solver was
+// not touched by a change to the queries (queries are reads). Scene B's printed "hits" count is NOT such a proof and may
+// move when the queries' answers do - S3 made them exact, so a ray or an overlap that the old bounding-box tests decided one
+// way can be decided the other, and that is a change in the answer and not a regression. Its checksum may not.
+//
+// Scene D (S3) times the exact queries alone, on rotated boxes, capsules and prisms - the shapes the old queries answered as
+// the box that holds them - and times the same sphere overlaps against the old body (QueryFilter::approximateShapes) and the
+// exact one, which is the cost the exact narrowphase adds. Its checksum is over every bit the queries return. A card that
+// moves the query layer adds a scene of its own (X1 adds scene E), so two cards never edit the same lines.
+//
 // Release only: a Debug timing measures the checks, not the engine.
 #include "core/PhysicsSystem.hpp"
 #include "core/PhysicsSettings.hpp"
@@ -18,7 +28,10 @@
 #include <chrono>
 #include <cstdio>
 #include <cstring>
+#include <filesystem>
+#include <fstream>
 #include <random>
+#include <string>
 #include <vector>
 
 using namespace Supersonic;
@@ -55,6 +68,15 @@ static uint64_t checksum(entt::registry& r) {
         mix(&rb.isSleeping, sizeof(rb.isSleeping));
     }
     return h;
+}
+
+// A triangular prism as an OBJ, which is what a hull collider is built from: scene D's hulls.
+static std::string writePrism(const char* name) {
+    const std::string path = (std::filesystem::temp_directory_path() / name).string();
+    std::ofstream out(path);
+    out << "v -1 -1 1\nv 1 -1 1\nv 1 1 1\nv -1 -1 -1\nv 1 -1 -1\nv 1 1 -1\n"
+           "f 1 2 3\nf 4 6 5\nf 1 4 5\nf 1 5 2\nf 2 5 6\nf 2 6 3\nf 3 6 4\nf 3 4 1\n";
+    return path;
 }
 
 template <typename Step>
@@ -113,6 +135,86 @@ int main() {
         for (int i = 0; i < 60; ++i) box(r, glm::vec3((i % 10) * 3.0f + 0.4f, 0.5f + (i / 10) * 1.1f, 0.3f), 1.0f);
         const double ms = timeSteps(60, 600, [&] { PhysicsSystem::Update(r, dt); });
         std::printf("chains   %7.3f ms/step  checksum %016llx\n", ms, (unsigned long long)checksum(r));
+    }
+    // D: the exact queries on 120 colliders (rotated boxes, capsules, prisms), 200 rays, 50 RaycastAll, 50 box and 50 capsule
+    // overlaps, and the same 50 sphere overlaps put to the old body and to the exact one. The world is not stepped.
+    {
+        entt::registry r;
+        const std::string prism = writePrism("supersonic_bench_prism.obj");
+        std::mt19937 rng(11); std::uniform_real_distribution<float> u(0.0f, 1.0f);
+        const auto pick = [&](float lo, float hi) { return lo + (hi - lo) * u(rng); };
+        for (int i = 0; i < 120; ++i) {
+            const auto e = r.create();
+            auto& t = r.emplace<TransformComponent>(e);
+            t.position = glm::vec3(pick(0.0f, 40.0f), pick(0.0f, 6.0f), pick(0.0f, 40.0f));
+            t.rotation = glm::vec3(pick(-3.1f, 3.1f), pick(-3.1f, 3.1f), pick(-3.1f, 3.1f));
+            switch (i % 3) {
+            case 0: t.scale = glm::vec3(pick(0.8f, 2.0f), pick(0.8f, 2.0f), pick(0.8f, 2.0f)); r.emplace<BoxColliderComponent>(e); break;
+            case 1: { auto& c = r.emplace<CapsuleColliderComponent>(e); c.radius = pick(0.3f, 0.7f); c.height = pick(1.0f, 2.5f); break; }
+            default: t.scale = glm::vec3(pick(0.8f, 1.6f)); r.emplace<ConvexHullColliderComponent>(e).sourcePath = prism; break;
+            }
+        }
+        std::vector<glm::vec3> origins, targets;
+        for (int i = 0; i < 200; ++i) {
+            origins.push_back(glm::vec3(pick(0.0f, 40.0f), 15.0f, pick(0.0f, 40.0f)));
+            targets.push_back(glm::vec3(pick(0.0f, 40.0f), pick(0.0f, 4.0f), pick(0.0f, 40.0f)));
+        }
+        std::vector<PhysicsShape> boxes, capsules;
+        for (int i = 0; i < 50; ++i) {
+            const glm::vec3 centre(pick(0.0f, 40.0f), pick(0.0f, 5.0f), pick(0.0f, 40.0f));
+            boxes.push_back(PhysicsShape::MakeBox(centre, glm::mat3(1.0f), glm::vec3(pick(0.4f, 1.2f))));
+            capsules.push_back(PhysicsShape::MakeCapsule(centre, glm::mat3(1.0f), pick(0.3f, 0.6f), pick(1.0f, 2.5f)));
+        }
+        QueryFilter all; all.includeTriggers = true;
+        size_t hits = 0;
+        const auto queries = [&](bool hash, uint64_t& h) {
+            const auto mix = [&](const void* p, size_t n) {
+                const auto* b = static_cast<const unsigned char*>(p);
+                for (size_t k = 0; k < n; ++k) { h ^= b[k]; h *= 1099511628211ull; }
+            };
+            std::vector<PhysicsSystem::RayHit> all_hits;
+            for (size_t i = 0; i < origins.size(); ++i) {
+                const glm::vec3 d = targets[i] - origins[i];
+                const auto hit = PhysicsSystem::Raycast(r, origins[i], d, 100.0f, all);
+                hits += hit.hit ? 1 : 0;
+                if (hash) { mix(&hit.hit, sizeof(hit.hit)); mix(&hit.distance, sizeof(float)); mix(&hit.normal, sizeof(glm::vec3)); mix(&hit.entity, sizeof(hit.entity)); }
+                if (i < 50) {
+                    all_hits.clear();
+                    PhysicsSystem::RaycastAll(r, origins[i], d, 100.0f, all, all_hits, 8);
+                    hits += all_hits.size();
+                    if (hash) for (const auto& a : all_hits) { mix(&a.distance, sizeof(float)); mix(&a.entity, sizeof(a.entity)); mix(&a.startsInside, 1); }
+                }
+            }
+            std::vector<entt::entity> found;
+            std::vector<PhysicsSystem::OverlapHit> overlaps;
+            for (int i = 0; i < 50; ++i) {
+                found.clear(); overlaps.clear();
+                PhysicsSystem::OverlapShape(r, boxes[i], found, all);
+                PhysicsSystem::OverlapShapeHits(r, capsules[i], overlaps, all);
+                hits += found.size() + overlaps.size();
+                if (hash) {
+                    for (const auto e : found) mix(&e, sizeof(e));
+                    for (const auto& o : overlaps) { mix(&o.entity, sizeof(o.entity)); mix(&o.depth, sizeof(float)); mix(&o.normal, sizeof(glm::vec3)); }
+                }
+            }
+        };
+        uint64_t sum = 1469598103934665603ull;
+        queries(true, sum);                       // one pass, hashed (and the memo is warm for the timing below)
+        const size_t oneIteration = hits;
+        const double ms = timeSteps(5, 40, [&] { uint64_t ignored = 0; queries(false, ignored); });
+
+        // The same 50 sphere overlaps: the old body (the closest-point test of each collider's bounding box) against the exact one.
+        QueryFilter old = all; old.approximateShapes = true;
+        size_t found = 0;
+        std::vector<entt::entity> out;
+        const auto spheres = [&](const QueryFilter& filter) {
+            for (int i = 0; i < 50; ++i) { out.clear(); PhysicsSystem::OverlapSphere(r, boxes[i].centre, 3.0f, out, filter); found += out.size(); }
+        };
+        const double oldMs = timeSteps(5, 100, [&] { spheres(old); });
+        const double exactMs = timeSteps(5, 100, [&] { spheres(all); });
+        std::printf("exact    %7.3f ms/iter  checksum %016llx  hits %zu\n", ms, (unsigned long long)sum, oneIteration);
+        std::printf("spheres  old %7.3f ms  exact %7.3f ms per 50 overlaps of radius 3 (%zu found in all)\n", oldMs, exactMs, found);
+        std::remove((std::filesystem::temp_directory_path() / "supersonic_bench_prism.obj").string().c_str());
     }
     return 0;
 }

@@ -1,0 +1,1276 @@
+// The query layer of PhysicsSystem: Raycast, RaycastAll, the overlaps, the point query and IsGrounded.
+//
+// These used to sit at the end of PhysicsSystem.cpp, which is the solver. They are a different job - they
+// READ the world and never move a thing in it - and S3 made them a good deal bigger, so they have a file of
+// their own. Nothing here is shared with the solver but the narrowphase functions (CollisionSAT,
+// CollisionHull, Heightfield), which is the point: a query that asks "do these touch?" asks it of the very
+// function that decides whether the solver makes a contact.
+//
+// THE ONE PLACE THE TWO COULD DRIFT is where a collider is placed in the world. The solver's gather
+// (PhysicsSystem.cpp, `collect` and the hull and terrain loops of Update) builds a body's centre, its
+// frame, its scaled extents, a capsule's segment and a hull's basis and origin; `place` below repeats that
+// arithmetic, expression for expression, because an edit to the solver's gather risks the pinned state hash
+// (tests/test_determinism.cpp's kCanonical) and a shared function would be exactly that edit. The
+// differential test in tests/test_queries.cpp holds the two to the same answer about what touches.
+//
+// ORDER. A walk visits colliders in the solver's gather order: boxes, capsules, spheres, hulls, terrain.
+// An entity with several colliders is visited once, as the first of Box, Capsule, Sphere, Heightfield, Hull -
+// the hull loop skips an entity that has any of the others, the heightfield loop skips only a Box, a
+// Capsule or a Sphere, so an entity with a hull AND a terrain is the terrain. Every result that is a
+// list is in that order (the overlaps), or sorted by distance with the gather index as the tie-break
+// (RaycastAll), so it is the same on every machine and library for a given registry history.
+//
+// QUERIES ARE NOT THREAD-SAFE. A walk writes the placement memo into registry.ctx() and fills the hull and
+// terrain caches, so two calls on one registry from two threads race. forEachShape also Trims the terrain cache
+// before its terrain loop (a Trim invalidates every pointer the cache has handed out), so it must never
+// be NESTED: a visit callback that calls another query would free a grid the outer walk still holds. A
+// caller that wants a placed-shape test inside a walk (a shape cast, S3's X1) calls overlapAgainstPlaced.
+
+#include "core/PhysicsSystem.hpp"
+
+#include "core/CollisionHull.hpp"
+#include "core/CollisionSAT.hpp"
+#include "core/Components.hpp"
+#include "core/ConvexDecomposition.hpp"
+#include "core/ConvexHullCache.hpp"
+#include "core/FloatOrdering.hpp"
+#include "core/Heightfield.hpp"
+#include "core/HeightfieldCache.hpp"
+#include "core/PhysicsSettings.hpp"
+#include "core/RayGeometry.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <cstring>
+#include <limits>
+
+namespace Supersonic {
+
+// This header does not include Components.hpp (it includes only <vector>, EnTT and GLM), so the number its
+// filter defaults to is written there and held here.
+static_assert(kQueryAllLayers == CollisionLayer::kAll, "QueryFilter's default mask is CollisionLayer::kAll");
+
+namespace {
+
+// ---- Copies of the solver's two placement helpers (PhysicsSystem.cpp, anonymous namespace) -------------
+
+// Parent's world matrix, or identity. Read from the cache TransformSystem fills once per frame.
+glm::mat4 parentWorldMatrix(const entt::registry& registry, entt::entity entity) {
+    const auto* hierarchy = registry.try_get<HierarchyComponent>(entity);
+    if (!hierarchy || hierarchy->parent == entt::null) return glm::mat4(1.0f);
+    if (!registry.valid(hierarchy->parent)) return glm::mat4(1.0f);
+
+    if (const auto* world = registry.try_get<WorldTransformComponent>(hierarchy->parent)) {
+        return world->matrix;
+    }
+    return glm::mat4(1.0f);
+}
+
+// Axis-aligned world bounds of a local box under a transform: the centre through the matrix, the extent
+// through its absolute basis. Conservative for rotation, which is what a broadphase bound wants.
+void worldBounds(const glm::mat4& transform, const glm::vec3& localHalfExtent,
+                 glm::vec3& outCentre, glm::vec3& outHalfExtent) {
+    outCentre = glm::vec3(transform[3]);
+
+    const glm::mat3 basis(transform);
+    outHalfExtent = glm::vec3(
+        std::abs(basis[0].x) * localHalfExtent.x + std::abs(basis[1].x) * localHalfExtent.y + std::abs(basis[2].x) * localHalfExtent.z,
+        std::abs(basis[0].y) * localHalfExtent.x + std::abs(basis[1].y) * localHalfExtent.y + std::abs(basis[2].y) * localHalfExtent.z,
+        std::abs(basis[0].z) * localHalfExtent.x + std::abs(basis[1].z) * localHalfExtent.y + std::abs(basis[2].z) * localHalfExtent.z);
+}
+
+bool finite(const glm::vec3& v) { return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z); }
+bool finite(const glm::mat3& m) { return finite(m[0]) && finite(m[1]) && finite(m[2]); }
+
+// ---- The OLD query bodies, kept for QueryFilter::approximateShapes -------------------------------------
+//
+// Moved here unchanged from PhysicsSystem.cpp. They test a box as its world AABB, a capsule and a hull as the
+// box that holds them, and a sphere with the far root when the origin is inside it; a tie goes to the LATER
+// collider; a NaN collider is hit at distance 0. A game that holds goldens made with them keeps them while
+// it moves, one call at a time.
+
+// Slab test against a world-space AABB. Returns the entry distance, which is
+// what a ray hit means - the exit is behind the surface.
+bool rayHitsAabb(const glm::vec3& origin, const glm::vec3& direction,
+                 const glm::vec3& boxMin, const glm::vec3& boxMax,
+                 float maxDistance, float& outDistance, glm::vec3& outNormal) {
+    float tMin = 0.0f;
+    float tMax = maxDistance;
+    int entryAxis = 0;
+    float entrySign = 1.0f;
+
+    for (int axis = 0; axis < 3; ++axis) {
+        // A ray parallel to a slab either misses entirely or is unconstrained
+        // by it; dividing would produce an infinity that poisons the compare.
+        if (std::fabs(direction[axis]) < 1e-8f) {
+            if (origin[axis] < boxMin[axis] || origin[axis] > boxMax[axis]) return false;
+            continue;
+        }
+
+        const float inverse = 1.0f / direction[axis];
+        float near = (boxMin[axis] - origin[axis]) * inverse;
+        float far = (boxMax[axis] - origin[axis]) * inverse;
+        float sign = -1.0f;
+        if (near > far) { std::swap(near, far); sign = 1.0f; }
+
+        if (near > tMin) {
+            tMin = near;
+            entryAxis = axis;
+            entrySign = sign;
+        }
+        tMax = std::min(tMax, far);
+        if (tMin > tMax) return false;
+    }
+
+    outDistance = tMin;
+    outNormal = glm::vec3(0.0f);
+    outNormal[entryAxis] = entrySign;
+    return true;
+}
+
+bool rayHitsSphere(const glm::vec3& origin, const glm::vec3& direction,
+                   const glm::vec3& centre, float radius,
+                   float maxDistance, float& outDistance, glm::vec3& outNormal) {
+    const glm::vec3 toCentre = centre - origin;
+    const float projection = glm::dot(toCentre, direction);
+    const float distanceSquared = glm::dot(toCentre, toCentre) - projection * projection;
+    const float radiusSquared = radius * radius;
+    if (distanceSquared > radiusSquared) return false;
+
+    const float half = std::sqrt(radiusSquared - distanceSquared);
+    float distance = projection - half;
+    // Origin inside the sphere: the near root is behind us, so use the far one.
+    if (distance < 0.0f) distance = projection + half;
+    if (distance < 0.0f || distance > maxDistance) return false;
+
+    outDistance = distance;
+    const glm::vec3 point = origin + direction * distance;
+    const glm::vec3 offset = point - centre;
+    const float length = glm::length(offset);
+    outNormal = length > 1e-6f ? offset / length : glm::vec3(0.0f, 1.0f, 0.0f);
+    return true;
+}
+
+// ---- A collider, placed ---------------------------------------------------------------------------------
+
+// The world-space shape of one collider, shared by every query.
+struct QueryShape {
+    // This was a bool called isSphere, which was fine while there were two answers. Terrain is a third and
+    // cannot be either: its bounding box is the box the hills fit inside, and answering a query with that
+    // would report solid ground for anything anywhere above the landscape. Capsule and Hull are S3's: the old
+    // queries answered both as a Box, and the legacy bodies below still do. The first three keep their numbers
+    // because the memo keys on them.
+    enum class Kind { Box, Sphere, Heightfield, Capsule, Hull };
+
+    entt::entity entity{entt::null};
+    Kind kind{Kind::Box};
+    bool isTrigger{false};
+
+    // The legacy outputs. centre is the collider's centre in the world (a hull's is the middle of its bounds);
+    // halfExtent is the world AABB of the shape, or of the BOX that holds a capsule or a hull, which makes it
+    // a superset of every kind's shape and what the overlaps pre-reject on; radius is a sphere's, from the scale.
+    glm::vec3 centre{0.0f};
+    glm::vec3 halfExtent{0.5f};
+    float radius{0.5f};
+
+    // A bound on the EXACT shape, as the half extent of its world AABB about `centre`: what the overlaps
+    // reject on. It is not halfExtent for a capsule - the box that holds a capsule is shorter than the capsule
+    // when the height is under twice the radius, and then it is not a superset of the shape.
+    glm::vec3 bounds{0.5f};
+
+    // Queries filter on the same mask the solver does, so "what can a bullet hit" and "what does a bullet
+    // collide with" cannot disagree.
+    uint32_t layer{1u};
+
+    // The EXACT outputs, from the solver's own arithmetic. For a box: the frame (axes: unit, orthonormal columns)
+    // and the half extents along it, scale included. For a capsule: the same frame, `radius` (the capsule's own,
+    // which the legacy body never reads for a Box) and the half length of the straight section along axes[1].
+    // False for a placement with a non-finite number in it, which the exact path does not see.
+    glm::mat3 axes{1.0f};
+    glm::vec3 localHalfExtent{0.5f};
+    float halfSegment{0.0f};
+    bool finite{true};
+
+    // A hull: its decomposition (fetched on every visit, never memoised: a pointer into the cache is good until
+    // the next Trim, which only the solver's gather calls for hulls), the basis that carries rotation AND scale,
+    // its inverse transpose, where the hull's own origin lands in the world, and whether the basis can be
+    // inverted (the solver skips a hull whose basis it cannot).
+    const ConvexDecomposition* hull{nullptr};
+    glm::mat3 hullBasis{1.0f};
+    glm::mat3 hullNormalBasis{1.0f};
+    glm::vec3 hullOrigin{0.0f};
+    bool hullUsable{false};
+
+    // Terrain only: the grid, and the frame a query has to be taken into.
+    const Heightfield* field{nullptr};
+    glm::vec3 fieldOrigin{0.0f};
+    glm::mat3 fieldAxes{1.0f};
+    float fieldScale{1.0f};
+};
+
+// Everything the placement of a Box, Sphere, Capsule or Hull produces: what a memo slot holds.
+struct Placed {
+    glm::vec3 centre{0.0f};
+    glm::vec3 halfExtent{0.0f};
+    glm::vec3 bounds{0.0f};
+    float radius{0.0f};
+    glm::mat3 axes{1.0f};
+    glm::vec3 localHalfExtent{0.0f};
+    float halfSegment{0.0f};
+    glm::mat3 hullBasis{1.0f};
+    glm::mat3 hullNormalBasis{1.0f};
+    glm::vec3 hullOrigin{0.0f};
+    bool hullUsable{false};
+    bool finite{false};
+};
+
+// The placement, every output at once, so a slot first filled by an old-shape query is complete for an
+// exact one. `localHalfExtent` and `localCenter` are what the collector hands over, as the legacy walk
+// did: a box's size / 2, a capsule's (radius, height / 2, radius), a sphere's radius three times, a hull's
+// (bounds max - bounds min) / 2 with the bounds' middle as the centre.
+//
+// Each expression is the solver's, in the solver's order (PhysicsSystem.cpp):
+//   axes, scaled extents                : `collect`'s loop over the world matrix's columns
+//   capsule radius / halfSegment        : `collect`, the Shape::Capsule branch
+//   centre                              : worldBounds, then `body.centre += world * (localCenter, 0)`
+//   hull basis, origin, normal basis    : the hull loop's `mat3(world)` and `centre - basis * wholeCentroid`,
+//                                         and MakeInstance's `transpose(inverse(basis))` with its 1e-12 test
+Placed place(QueryShape::Kind kind, const glm::vec3& localHalfExtent, const glm::vec3& localCenter,
+             const glm::mat4& world) {
+    Placed placed;
+    worldBounds(world, localHalfExtent, placed.centre, placed.halfExtent);
+    placed.bounds = placed.halfExtent;
+
+    // The box's own frame. The columns of the world matrix carry rotation AND scale, so the length of each is
+    // that axis's scale, and it comes out into the half extent or a scaled crate would be queried at its
+    // unscaled size.
+    for (int axis = 0; axis < 3; ++axis) {
+        const glm::vec3 column = glm::vec3(world[axis]);
+        const float length = glm::length(column);
+        placed.axes[axis] = length > 1e-6f ? column / length : glm::vec3(axis == 0, axis == 1, axis == 2);
+        placed.localHalfExtent[axis] = localHalfExtent[axis] * length;
+    }
+
+    // A hull's centre always takes the offset (the solver's loop adds it unconditionally); the others only
+    // when there is one, as the legacy walk did, so a collider with no offset keeps its centre's exact bits.
+    if (kind == QueryShape::Kind::Hull || localCenter != glm::vec3(0.0f)) {
+        placed.centre += glm::vec3(world * glm::vec4(localCenter, 0.0f));
+    }
+
+    switch (kind) {
+    case QueryShape::Kind::Sphere: {
+        // From the SCALE, the third and last place that had to be told: a sphere's rotation-dependence is not
+        // conservatism, it is the same object being a different size depending on which way it is facing.
+        const glm::mat3 basis(world);
+        const float scale = std::max({glm::length(basis[0]), glm::length(basis[1]), glm::length(basis[2])});
+        placed.radius = localHalfExtent.x * scale;
+        placed.halfExtent = glm::vec3(placed.radius);
+        break;
+    }
+    case QueryShape::Kind::Capsule: {
+        // localHalfExtent arrives as (radius, height / 2, radius) and is already through the per-axis scale:
+        // a capsule has one radius, so the two lateral scales collapse to the larger, and one shorter than
+        // twice its radius is a sphere (a segment of no length).
+        placed.radius = std::max(placed.localHalfExtent.x, placed.localHalfExtent.z);
+        const float halfHeight = std::max(placed.localHalfExtent.y, placed.radius);
+        placed.halfSegment = std::max(halfHeight - placed.radius, 0.0f);
+        // The exact bound of a capsule: the two end spheres, swept along the axis (the solver's own).
+        placed.bounds = glm::abs(placed.axes[1]) * placed.halfSegment + glm::vec3(placed.radius);
+        break;
+    }
+    case QueryShape::Kind::Hull: {
+        placed.hullBasis = glm::mat3(world);
+        // The whole decomposition's middle is where the hull-local origin must be measured from: every piece
+        // shares one origin, so subtracting each piece's own centroid would stack them on top of each other.
+        placed.hullOrigin = glm::vec3(placed.centre) - placed.hullBasis * localCenter;
+        // CollisionHull::MakeInstance's own test: a basis flattened to nothing on some axis has no outside.
+        placed.hullUsable = !(std::fabs(glm::determinant(placed.hullBasis)) < 1.0e-12f);
+        if (placed.hullUsable) placed.hullNormalBasis = glm::transpose(glm::inverse(placed.hullBasis));
+        break;
+    }
+    default: break;
+    }
+
+    // Finite in everything the exact tests read. A NaN transform makes every comparison false, which the old
+    // slab test read as a hit at distance 0 and the solver's broadphase reads as overlapping nothing; the exact
+    // path follows the solver and does not see the collider.
+    placed.finite = finite(placed.centre) && finite(placed.halfExtent) && finite(placed.bounds) && std::isfinite(placed.radius) &&
+                    finite(placed.axes) && finite(placed.localHalfExtent) && std::isfinite(placed.halfSegment) &&
+                    (kind != QueryShape::Kind::Hull ||
+                     (finite(placed.hullBasis) && finite(placed.hullNormalBasis) && finite(placed.hullOrigin)));
+    return placed;
+}
+
+// What each collider's world-space shape was last computed FROM, and what it came to, so a query that finds
+// the same inputs skips the work.
+//
+// Placing a shape is three DetMath sincos and a 4x4 product, and every query placed every collider again: a
+// scene of three hundred colliders and two hundred and fifty queries a tick was seventy-five thousand
+// placements a tick, nearly all of them of a body that had not moved since the query before. Keyed on
+// EVERYTHING the placement reads - the collider's kind and extents, the transform's three triples, and the
+// parent's world matrix as parentWorldMatrix hands it over - and compared byte for byte, so a slot is reused
+// only when recomputing would give the same bits; a script that moves a transform between two queries, or
+// edits a collider's size, misses and recomputes, which is what a cache keyed on the tick could not promise.
+// Indexed by entity index, with the owner's handle checked, so a recycled index is a miss rather than
+// somebody else's shape. Lives in the registry's context beside the hull and terrain caches, and like them is
+// never part of the state hash: it holds nothing a tick could not recompute.
+//
+// S3 added OUTPUTS to the slot (the frame, the extents, a capsule's segment, a hull's basis and origin), not
+// inputs: a hit or a miss is decided by exactly what it was, and every miss fills every output.
+struct QueryShapeMemo {
+    struct Inputs {
+        uint32_t kind{0};
+        glm::vec3 localHalfExtent{0.0f};
+        glm::vec3 localCenter{0.0f};
+        glm::vec3 position{0.0f};
+        glm::vec3 rotation{0.0f};
+        glm::vec3 scale{0.0f};
+        glm::mat4 parentWorld{0.0f};
+    };
+    // Every member is four-byte aligned and the sizes add up, so there is no
+    // padding for a byte compare to read garbage from.
+    static_assert(sizeof(Inputs) == sizeof(uint32_t) + 5 * sizeof(glm::vec3) + sizeof(glm::mat4),
+                  "QueryShapeMemo::Inputs must have no padding: it is compared with memcmp");
+
+    struct Slot {
+        entt::entity owner{entt::null};
+        Inputs inputs;
+        Placed placed;
+    };
+    std::vector<Slot> slots;
+
+    Slot& SlotFor(entt::entity entity) {
+        const auto index = static_cast<size_t>(entt::to_entity(entity));
+        if (index >= slots.size()) slots.resize(index + 1);
+        return slots[index];
+    }
+
+    static QueryShapeMemo& For(entt::registry& registry) {
+        if (auto* existing = registry.ctx().find<QueryShapeMemo>()) return *existing;
+        return registry.ctx().emplace<QueryShapeMemo>();
+    }
+};
+
+// A ray against terrain, marched over the grid's cells in its own space.
+//
+// The alternative - the bounding box, which is what a box collider gets here and is right for it - is not an
+// approximation of a landscape, it is the sky above it. PhysicsSystem::IsGrounded fires a ray downwards, so a
+// bounding-box answer is a character reporting that it is standing on the ground while it falls past a mountain.
+bool rayHitsHeightfield(const QueryShape& shape, const glm::vec3& origin, const glm::vec3& ray,
+                        float maxDistance, float& outDistance, glm::vec3& outNormal) {
+    if (!shape.field || maxDistance <= 0.0f) return false;
+
+    const glm::mat3 intoField = glm::transpose(shape.fieldAxes);
+    const float inverseScale = 1.0f / shape.fieldScale;
+
+    const glm::vec3 localOrigin = intoField * (origin - shape.fieldOrigin) * inverseScale;
+    // Rotation only, so the direction stays unit length and what comes back is
+    // a distance in the grid's units.
+    const glm::vec3 localRay = intoField * ray;
+
+    float localDistance = 0.0f;
+    glm::vec3 localNormal(0.0f, 1.0f, 0.0f);
+    if (!shape.field->Raycast(localOrigin, localRay, maxDistance * inverseScale,
+                              localDistance, localNormal)) {
+        return false;
+    }
+
+    outDistance = localDistance * shape.fieldScale;
+    outNormal = shape.fieldAxes * localNormal;
+    return true;
+}
+
+// Walks every collider in the solver's gather order and hands each to `visit` as a QueryShape - once
+// `wanted(entity, isTrigger, layer, collidesWith)` has said so, which is where a query's ignore, trigger
+// and layer filters go: BEFORE the matrix work rather than after it.
+//
+// It used to build the whole list for every call, so a script's IsGrounded was one allocation and one
+// placement per collider in the scene, per query, per tick, most of them for shapes the query then skipped and
+// the rest for shapes nothing had moved. Same order, same shapes: a query that keeps its nearest hit as it
+// goes sees exactly the sequence it saw, and the cache lookups a hull and a terrain make on the way are made
+// as they were.
+template <typename Wanted, typename Visit>
+void forEachShape(entt::registry& registry, Wanted&& wanted, Visit&& visit) {
+    QueryShapeMemo& memo = QueryShapeMemo::For(registry);
+
+    const auto collect = [&](entt::entity entity, QueryShape::Kind kind,
+                             const glm::vec3& localHalfExtent, bool isTrigger,
+                             const glm::vec3& localCenter, uint32_t layer, uint32_t collidesWith,
+                             const ConvexDecomposition* hull) {
+        if (!wanted(entity, isTrigger, layer, collidesWith)) return;
+        const auto* transform = registry.try_get<TransformComponent>(entity);
+        if (!transform) return;
+
+        QueryShape shape;
+        shape.entity = entity;
+        shape.kind = kind;
+        shape.isTrigger = isTrigger;
+        shape.layer = layer;
+        shape.hull = hull;
+
+        const glm::mat4 parentWorld = parentWorldMatrix(registry, entity);
+
+        QueryShapeMemo::Inputs inputs;
+        inputs.kind = static_cast<uint32_t>(kind);
+        inputs.localHalfExtent = localHalfExtent;
+        inputs.localCenter = localCenter;
+        inputs.position = transform->position;
+        inputs.rotation = transform->rotation;
+        inputs.scale = transform->scale;
+        inputs.parentWorld = parentWorld;
+
+        QueryShapeMemo::Slot& slot = memo.SlotFor(entity);
+        if (!(slot.owner == entity && std::memcmp(&slot.inputs, &inputs, sizeof(inputs)) == 0)) {
+            slot.placed = place(kind, localHalfExtent, localCenter, parentWorld * transform->getModelMatrix());
+            slot.owner = entity;
+            slot.inputs = inputs;
+        }
+
+        const Placed& placed = slot.placed;
+        shape.centre = placed.centre;
+        shape.halfExtent = placed.halfExtent;
+        shape.bounds = placed.bounds;
+        shape.radius = placed.radius;
+        shape.axes = placed.axes;
+        shape.localHalfExtent = placed.localHalfExtent;
+        shape.halfSegment = placed.halfSegment;
+        shape.hullBasis = placed.hullBasis;
+        shape.hullNormalBasis = placed.hullNormalBasis;
+        shape.hullOrigin = placed.hullOrigin;
+        shape.hullUsable = placed.hullUsable;
+        shape.finite = placed.finite;
+        visit(shape);
+    };
+
+    for (auto entity : registry.view<BoxColliderComponent>()) {
+        const auto& box = registry.get<BoxColliderComponent>(entity);
+        collect(entity, QueryShape::Kind::Box, box.size * 0.5f, box.isTrigger, box.center,
+                box.layer, box.collidesWith, nullptr);
+    }
+    for (auto entity : registry.view<CapsuleColliderComponent>()) {
+        if (registry.all_of<BoxColliderComponent>(entity)) continue;
+        const auto& capsule = registry.get<CapsuleColliderComponent>(entity);
+        collect(entity, QueryShape::Kind::Capsule,
+                glm::vec3(capsule.radius, capsule.height * 0.5f, capsule.radius),
+                capsule.isTrigger, capsule.center, capsule.layer, capsule.collidesWith, nullptr);
+    }
+    for (auto entity : registry.view<SphereColliderComponent>()) {
+        // Matching the solver, in the same order: an entity with more than one
+        // collider is gathered once, or a query would report it against itself.
+        if (registry.any_of<BoxColliderComponent, CapsuleColliderComponent>(entity)) continue;
+        const auto& sphere = registry.get<SphereColliderComponent>(entity);
+        collect(entity, QueryShape::Kind::Sphere, glm::vec3(sphere.radius), sphere.isTrigger,
+                sphere.center, sphere.layer, sphere.collidesWith, nullptr);
+    }
+
+    // Hulls. They were missing from the queries altogether until the Magic Portals spike found a body at rest on
+    // one that IsGrounded said was standing on nothing; a hull is solid to the narrowphase, so it is solid here.
+    for (auto entity : registry.view<ConvexHullColliderComponent>()) {
+        if (registry.any_of<BoxColliderComponent, CapsuleColliderComponent, SphereColliderComponent,
+                            HeightfieldColliderComponent>(entity)) {
+            continue;
+        }
+        const auto& authored = registry.get<ConvexHullColliderComponent>(entity);
+        // A pointer into the cache, valid until the next Trim and fetched on EVERY visit, as it always was.
+        const ConvexDecomposition* hull = ConvexHullCache::For(registry).Get(registry, entity, authored);
+        if (!hull) continue;
+        const glm::vec3 localMin = hull->boundsMin();
+        const glm::vec3 localMax = hull->boundsMax();
+        collect(entity, QueryShape::Kind::Hull, (localMax - localMin) * 0.5f, authored.isTrigger,
+                (localMin + localMax) * 0.5f, authored.layer, authored.collidesWith, hull);
+    }
+
+    // Terrain last, which is the order the solver gathers in.
+    //
+    // Same rule as the solver's gather: trimmed before the loop, because the shapes below hold pointers into
+    // the cache for as long as the query runs.
+    HeightfieldCache::For(registry).Trim();
+
+    for (auto entity : registry.view<HeightfieldColliderComponent>()) {
+        if (registry.any_of<BoxColliderComponent, CapsuleColliderComponent,
+                            SphereColliderComponent>(entity)) continue;
+
+        const auto* transform = registry.try_get<TransformComponent>(entity);
+        if (!transform) continue;
+
+        const auto& terrain = registry.get<HeightfieldColliderComponent>(entity);
+        const Heightfield* field = HeightfieldCache::For(registry).Get(terrain);
+        if (!field) continue;
+        if (!wanted(entity, terrain.isTrigger, terrain.layer, terrain.collidesWith)) continue;
+
+        const glm::mat4 world = parentWorldMatrix(registry, entity) * transform->getModelMatrix();
+
+        QueryShape shape;
+        shape.entity = entity;
+        shape.kind = QueryShape::Kind::Heightfield;
+        shape.isTrigger = terrain.isTrigger;
+        shape.layer = terrain.layer;
+        shape.field = field;
+        shape.fieldOrigin = glm::vec3(world[3]);
+
+        float largestScale = 0.0f;
+        for (int axis = 0; axis < 3; ++axis) {
+            const glm::vec3 column = glm::vec3(world[axis]);
+            const float length = glm::length(column);
+            shape.fieldAxes[axis] = length > 1e-6f ? column / length
+                                                   : glm::vec3(axis == 0, axis == 1, axis == 2);
+            largestScale = std::max(largestScale, length);
+        }
+        shape.fieldScale = largestScale > 1e-6f ? largestScale : 1.0f;
+
+        // The bounds are filled in anyway, because they are what anything else reading this list - an editor
+        // gizmo, a debug draw - expects to find, and what the overlaps pre-reject on.
+        const glm::vec3 localMin = field->LocalMin();
+        const glm::vec3 localMax = field->LocalMax();
+        worldBounds(world, (localMax - localMin) * 0.5f, shape.centre, shape.halfExtent);
+        shape.centre += glm::vec3(world * glm::vec4((localMin + localMax) * 0.5f, 0.0f));
+
+        shape.bounds = shape.halfExtent;
+        shape.finite = finite(shape.fieldOrigin) && finite(shape.fieldAxes) && std::isfinite(shape.fieldScale) &&
+                       finite(shape.centre) && finite(shape.halfExtent);
+
+        visit(shape);
+    }
+}
+
+// ---- The legacy shape tests, as one switch ------------------------------------------------------------------
+
+struct ShapeRay {
+    bool hit{false};
+    float distance{0.0f};
+    glm::vec3 normal{0.0f};
+    bool startsInside{false};
+};
+
+// The old per-shape tests: a Box, a Capsule and a Hull are the world AABB (the box that holds them, for the last
+// two), a sphere is exact, terrain is the cell march. Nothing here marks an origin that is inside.
+ShapeRay legacyShapeRay(const QueryShape& shape, const glm::vec3& origin, const glm::vec3& ray, float maxDistance) {
+    ShapeRay out;
+    switch (shape.kind) {
+    case QueryShape::Kind::Sphere:
+        out.hit = rayHitsSphere(origin, ray, shape.centre, shape.radius, maxDistance, out.distance, out.normal);
+        break;
+    case QueryShape::Kind::Heightfield:
+        out.hit = rayHitsHeightfield(shape, origin, ray, maxDistance, out.distance, out.normal);
+        break;
+    case QueryShape::Kind::Box:
+    case QueryShape::Kind::Capsule:
+    case QueryShape::Kind::Hull:
+        out.hit = rayHitsAabb(origin, ray, shape.centre - shape.halfExtent,
+                              shape.centre + shape.halfExtent, maxDistance, out.distance, out.normal);
+        break;
+    }
+    return out;
+}
+
+// The exact tests. Every shape here is a solid with an inside, except terrain, which is a surface.
+ShapeRay exactShapeRay(const QueryShape& shape, const glm::vec3& origin, const glm::vec3& ray, float maxDistance) {
+    ShapeRay out;
+    RayGeometry::Hit hit;
+    switch (shape.kind) {
+    case QueryShape::Kind::Box:
+        hit = RayGeometry::RayObb(origin, ray, maxDistance, shape.centre, shape.axes, shape.localHalfExtent);
+        break;
+    case QueryShape::Kind::Sphere:
+        hit = RayGeometry::RayCapsule(origin, ray, maxDistance, shape.centre, shape.centre, shape.radius);
+        break;
+    case QueryShape::Kind::Capsule: {
+        const glm::vec3 half = shape.axes[1] * shape.halfSegment;
+        hit = RayGeometry::RayCapsule(origin, ray, maxDistance, shape.centre - half, shape.centre + half, shape.radius);
+        break;
+    }
+    case QueryShape::Kind::Hull: {
+        if (!shape.hull || !shape.hullUsable) return out;
+        // One hit for the whole decomposition: its nearest piece. A ray that begins inside ANY piece begins
+        // inside the collider (the boundaries between touching pieces are not surfaces).
+        for (const ConvexHull& piece : shape.hull->pieces()) {
+            CollisionHull::Instance placed;
+            placed.hull = &piece;
+            placed.origin = shape.hullOrigin;
+            placed.basis = shape.hullBasis;
+            placed.normalBasis = shape.hullNormalBasis;
+            const RayGeometry::Hit pieceHit = RayGeometry::RayConvexPiece(origin, ray, maxDistance, placed);
+            if (!pieceHit.hit) continue;
+            if (pieceHit.startsInside) { hit = pieceHit; break; }
+            if (!hit.hit || pieceHit.t < hit.t) hit = pieceHit;
+        }
+        break;
+    }
+    case QueryShape::Kind::Heightfield:
+        out.hit = rayHitsHeightfield(shape, origin, ray, maxDistance, out.distance, out.normal);
+        return out;
+    }
+    out.hit = hit.hit;
+    out.distance = hit.t;
+    out.normal = hit.normal;
+    out.startsInside = hit.startsInside;
+    return out;
+}
+
+// What a ray's inputs have to be for there to be an answer, and the unit direction. +infinity is an unbounded ray.
+bool prepareRay(const glm::vec3& origin, const glm::vec3& direction, float& maxDistance, glm::vec3& ray) {
+    if (!finite(origin) || !finite(direction)) return false;
+    // A NaN or a non-positive range is no range at all.
+    if (!(maxDistance > 0.0f)) return false;
+    if (std::isinf(maxDistance)) maxDistance = 1e30f;
+
+    const float length = glm::length(direction);
+    // A zero-length direction has no meaning; normalising it would be a NaN that silently reports a hit at an
+    // impossible distance. (A direction so large its length overflows is no direction either.)
+    if (!(length >= 1e-8f) || !std::isfinite(length)) return false;
+    ray = direction / length;
+    return true;
+}
+
+// ---- Overlap: a probe against a placed collider -------------------------------------------------------------
+
+// A PhysicsShape, placed: the solver's frame for it, its segment, and its world AABB.
+struct Probe {
+    PhysicsShape::Kind kind{PhysicsShape::Kind::Sphere};
+    glm::vec3 centre{0.0f};
+    glm::mat3 axes{1.0f};
+    float radius{0.0f};
+    float halfSegment{0.0f};
+    glm::vec3 halfExtent{0.0f};
+    glm::vec3 endA{0.0f};
+    glm::vec3 endB{0.0f};
+    glm::vec3 boundsMin{0.0f};
+    glm::vec3 boundsMax{0.0f};
+};
+
+// False for a shape nobody can ask about: a non-finite number, a radius that is not positive, an extent below zero.
+bool makeProbe(const PhysicsShape& shape, Probe& out) {
+    if (!finite(shape.centre) || !finite(shape.orientation)) return false;
+    out.kind = shape.kind;
+    out.centre = shape.centre;
+    for (int axis = 0; axis < 3; ++axis) {
+        const glm::vec3 column = shape.orientation[axis];
+        const float length = glm::length(column);
+        out.axes[axis] = length > 1e-6f ? column / length : glm::vec3(axis == 0, axis == 1, axis == 2);
+    }
+
+    switch (shape.kind) {
+    case PhysicsShape::Kind::Sphere:
+        if (!(shape.radius > 0.0f) || !std::isfinite(shape.radius)) return false;
+        out.radius = shape.radius;
+        out.endA = out.endB = out.centre;
+        out.boundsMin = out.centre - glm::vec3(out.radius);
+        out.boundsMax = out.centre + glm::vec3(out.radius);
+        return true;
+    case PhysicsShape::Kind::Capsule: {
+        if (!(shape.radius > 0.0f) || !std::isfinite(shape.radius)) return false;
+        if (!(shape.height >= 0.0f) || !std::isfinite(shape.height)) return false;
+        out.radius = shape.radius;
+        // As the solver's capsule: a total height below twice the radius is a segment of no length.
+        out.halfSegment = std::max(std::max(shape.height * 0.5f, out.radius) - out.radius, 0.0f);
+        const glm::vec3 half = out.axes[1] * out.halfSegment;
+        out.endA = out.centre - half;
+        out.endB = out.centre + half;
+        const glm::vec3 reach = glm::abs(out.axes[1]) * out.halfSegment + glm::vec3(out.radius);
+        out.boundsMin = out.centre - reach;
+        out.boundsMax = out.centre + reach;
+        return true;
+    }
+    case PhysicsShape::Kind::Box: {
+        if (!finite(shape.halfExtent)) return false;
+        if (shape.halfExtent.x < 0.0f || shape.halfExtent.y < 0.0f || shape.halfExtent.z < 0.0f) return false;
+        out.halfExtent = shape.halfExtent;
+        glm::vec3 reach(0.0f);
+        for (int axis = 0; axis < 3; ++axis) reach += glm::abs(out.axes[axis]) * out.halfExtent[axis];
+        out.boundsMin = out.centre - reach;
+        out.boundsMax = out.centre + reach;
+        return true;
+    }
+    }
+    return false;
+}
+
+CollisionSAT::Obb obbOf(const Probe& probe) {
+    CollisionSAT::Obb obb;
+    obb.centre = probe.centre;
+    obb.halfExtent = probe.halfExtent;
+    obb.axes = probe.axes;
+    return obb;
+}
+
+CollisionSAT::Obb obbOf(const QueryShape& shape) {
+    CollisionSAT::Obb obb;
+    obb.centre = shape.centre;
+    obb.halfExtent = shape.localHalfExtent;
+    obb.axes = shape.axes;
+    return obb;
+}
+
+// The deepest of a manifold's points, which is what the solver calls the penetration.
+float depthOf(const CollisionSAT::Manifold& manifold) {
+    float deepest = manifold.points[0].penetration;
+    for (int i = 1; i < manifold.pointCount; ++i) deepest = std::max(deepest, manifold.points[i].penetration);
+    return std::max(deepest, 0.0f);
+}
+
+// Does `probe` overlap the already-placed `target`, and which way out? The narrowphase function the solver picks
+// for the pair of kinds, with margin 0: a touch counts, a gap does not, a speculative contact is not an overlap.
+// `out.normal` moves the PROBE out of the target; `out.depth` is how far the narrowphase says.
+//
+// This is the function a shape CAST calls (X1), directly and never through forEachShape: forEachShape Trims the
+// terrain cache, and a nested walk would free a grid the outer one holds.
+bool overlapAgainstPlaced(const QueryShape& target, const Probe& probe, PhysicsSystem::OverlapHit& out) {
+    // Reject by the probe's AABB against the target's bounds (a superset of its shape, whatever the kind). The
+    // narrowphase below is not free - a capsule against a hull is eight passes over every face - and most
+    // colliders in a scene are nowhere near a probe. Written as the negation of the overlap so that a NaN
+    // bound rejects, as the solver's broadphase does.
+    const glm::vec3 targetMin = target.centre - target.bounds;
+    const glm::vec3 targetMax = target.centre + target.bounds;
+    if (!(probe.boundsMax.x >= targetMin.x && targetMax.x >= probe.boundsMin.x &&
+          probe.boundsMax.y >= targetMin.y && targetMax.y >= probe.boundsMin.y &&
+          probe.boundsMax.z >= targetMin.z && targetMax.z >= probe.boundsMin.z)) {
+        return false;
+    }
+
+    const bool probeIsBox = probe.kind == PhysicsShape::Kind::Box;
+
+    switch (target.kind) {
+    case QueryShape::Kind::Box: {
+        if (probeIsBox) {
+            // From the probe (a) toward the target (b): the probe leaves the other way.
+            const CollisionSAT::Manifold manifold = CollisionSAT::CollideObbObb(obbOf(probe), obbOf(target), 0.0f);
+            if (!manifold.colliding || manifold.pointCount == 0 || manifold.speculative) return false;
+            out.normal = -manifold.normal;
+            out.depth = depthOf(manifold);
+            return true;
+        }
+        // The normal points from the BOX toward the capsule: the way the probe leaves.
+        const CollisionSAT::Manifold manifold =
+            CollisionSAT::CollideCapsuleObb(probe.endA, probe.endB, probe.radius, obbOf(target), 0.0f);
+        if (!manifold.colliding || manifold.pointCount == 0 || manifold.speculative) return false;
+        out.normal = manifold.normal;
+        out.depth = depthOf(manifold);
+        return true;
+    }
+
+    case QueryShape::Kind::Sphere:
+    case QueryShape::Kind::Capsule: {
+        const glm::vec3 half = target.axes[1] * (target.kind == QueryShape::Kind::Capsule ? target.halfSegment : 0.0f);
+        const glm::vec3 targetA = target.centre - half;
+        const glm::vec3 targetB = target.centre + half;
+        if (probeIsBox) {
+            // The target is the capsule and the probe the box: the normal points from the box (the probe) to it.
+            const CollisionSAT::Manifold manifold =
+                CollisionSAT::CollideCapsuleObb(targetA, targetB, target.radius, obbOf(probe), 0.0f);
+            if (!manifold.colliding || manifold.pointCount == 0 || manifold.speculative) return false;
+            out.normal = -manifold.normal;
+            out.depth = depthOf(manifold);
+            return true;
+        }
+        glm::vec3 normal(0.0f, 1.0f, 0.0f);
+        float penetration = 0.0f;
+        glm::vec3 point(0.0f);
+        if (!CollisionSAT::CollideCapsuleCapsule(probe.endA, probe.endB, probe.radius, targetA, targetB, target.radius,
+                                                  normal, penetration, point, 0.0f)) {
+            return false;
+        }
+        if (penetration < 0.0f) return false;   // within the margin only: not an overlap
+        out.normal = -normal;                   // a (the probe) toward b: the probe leaves the other way
+        out.depth = penetration;
+        return true;
+    }
+
+    case QueryShape::Kind::Hull: {
+        if (!target.hull || !target.hullUsable) return false;
+        bool found = false;
+        float deepest = -std::numeric_limits<float>::max();
+        glm::vec3 normal(0.0f, 1.0f, 0.0f);
+        const CollisionHull::Instance probeBox = probeIsBox ? CollisionHull::InstanceFromObb(obbOf(probe)) : CollisionHull::Instance{};
+        for (const ConvexHull& piece : target.hull->pieces()) {
+            CollisionHull::Instance placed;
+            if (!piece.valid()) continue;
+            placed.hull = &piece;
+            placed.origin = target.hullOrigin;
+            placed.basis = target.hullBasis;
+            placed.normalBasis = target.hullNormalBasis;
+
+            CollisionSAT::Manifold manifold;
+            if (probeIsBox) {
+                if (!probeBox.hull) continue;
+                // From the hull (a) toward the probe (b): the probe leaves along it.
+                manifold = CollisionHull::CollideHullHull(placed, probeBox, 0.0f, false);
+            } else {
+                // From the hull toward the capsule: the probe leaves along it.
+                manifold = CollisionHull::CollideCapsuleHull(probe.endA, probe.endB, probe.radius, placed, 0.0f);
+            }
+            if (!manifold.colliding || manifold.pointCount == 0 || manifold.speculative) continue;
+            const float depth = depthOf(manifold);
+            if (!found || depth > deepest) {
+                found = true;
+                deepest = depth;
+                normal = manifold.normal;
+            }
+        }
+        if (!found) return false;
+        out.normal = normal;
+        out.depth = deepest;
+        return true;
+    }
+
+    case QueryShape::Kind::Heightfield: {
+        if (!target.field) return false;
+        // Into the grid's own space, where a cell is one unit across and the surface is the function Heightfield
+        // knows how to answer for. The axes are orthonormal, so the transpose is the inverse.
+        const glm::mat3 intoField = glm::transpose(target.fieldAxes);
+        const float inverseScale = 1.0f / target.fieldScale;
+        const auto toField = [&](const glm::vec3& position) {
+            return intoField * (position - target.fieldOrigin) * inverseScale;
+        };
+
+        Heightfield::Manifold local;
+        if (probeIsBox) {
+            CollisionSAT::Obb box;
+            box.centre = toField(probe.centre);
+            box.halfExtent = probe.halfExtent * inverseScale;
+            box.axes = intoField * probe.axes;
+            local = target.field->CollideObb(box, 0.0f);
+        } else {
+            local = target.field->CollideCapsule(toField(probe.endA), toField(probe.endB),
+                                                 probe.radius * inverseScale, 0.0f);
+        }
+        if (local.count == 0 || local.speculative) return false;
+
+        // Out of the SURFACE toward the shape: the way the probe leaves. The deepest point speaks for the whole.
+        int deepest = 0;
+        for (int i = 1; i < local.count; ++i) {
+            if (local.points[i].penetration > local.points[deepest].penetration) deepest = i;
+        }
+        out.normal = target.fieldAxes * local.points[deepest].normal;
+        out.depth = std::max(local.points[deepest].penetration * target.fieldScale, 0.0f);
+        return true;
+    }
+    }
+    return false;
+}
+
+// Whether a point is in the placed collider. On the surface is in.
+bool pointInPlaced(const QueryShape& target, const glm::vec3& point) {
+    switch (target.kind) {
+    case QueryShape::Kind::Box: {
+        const glm::vec3 relative = point - target.centre;
+        for (int axis = 0; axis < 3; ++axis) {
+            if (!(std::fabs(glm::dot(relative, target.axes[axis])) <= target.localHalfExtent[axis])) return false;
+        }
+        return true;
+    }
+    case QueryShape::Kind::Sphere:
+    case QueryShape::Kind::Capsule: {
+        const glm::vec3 half = target.axes[1] * (target.kind == QueryShape::Kind::Capsule ? target.halfSegment : 0.0f);
+        const glm::vec3 closest = CollisionSAT::ClosestPointOnSegment(target.centre - half, target.centre + half, point);
+        const glm::vec3 delta = point - closest;
+        return glm::dot(delta, delta) <= target.radius * target.radius;
+    }
+    case QueryShape::Kind::Hull: {
+        if (!target.hull || !target.hullUsable) return false;
+        // Into the hull's own space by the inverse of the basis: then it is behind every face of one piece or it is not.
+        const glm::vec3 local = glm::transpose(target.hullNormalBasis) * (point - target.hullOrigin);
+        for (const ConvexHull& piece : target.hull->pieces()) {
+            if (!piece.valid()) continue;
+            bool behindEvery = true;
+            for (const ConvexHull::Face& face : piece.faces()) {
+                if (!(glm::dot(face.normal, local) <= face.offset)) { behindEvery = false; break; }
+            }
+            if (behindEvery) return true;
+        }
+        return false;
+    }
+    case QueryShape::Kind::Heightfield: {
+        if (!target.field) return false;
+        const glm::mat3 intoField = glm::transpose(target.fieldAxes);
+        const float inverseScale = 1.0f / target.fieldScale;
+        // Under the surface and within the slab's thickness - which is what the sphere test of radius zero asks.
+        return target.field->CollideSphere(intoField * (point - target.fieldOrigin) * inverseScale, 0.0f).count > 0;
+    }
+    }
+    return false;
+}
+
+// The filter, as the walk's `wanted` callback.
+struct Wanted {
+    const QueryFilter& filter;
+    bool operator()(entt::entity entity, bool isTrigger, uint32_t layer, uint32_t collidesWith) const {
+        if (entity == filter.ignore) return false;
+        if (isTrigger && !filter.includeTriggers) return false;
+        if ((filter.layerMask & layer) == 0) return false;
+        // The other half of the solver's two-sided rule: the target must collide with the mover's layer too.
+        if (filter.moverLayer != 0 && (collidesWith & filter.moverLayer) == 0) return false;
+        return true;
+    }
+};
+
+// ---- The old Raycast and OverlapSphere, with the filter's name for each argument ----------------------------
+
+PhysicsSystem::RayHit legacyRaycast(entt::registry& registry, const glm::vec3& origin, const glm::vec3& direction,
+                                    float maxDistance, const QueryFilter& filter) {
+    PhysicsSystem::RayHit result;
+
+    const float length = glm::length(direction);
+    // A zero-length direction has no meaning; normalising it would be a NaN
+    // that silently reports a hit at an impossible distance.
+    if (length < 1e-8f || maxDistance <= 0.0f) return result;
+    const glm::vec3 ray = direction / length;
+
+    float nearest = maxDistance;
+    forEachShape(registry, Wanted{filter}, [&](const QueryShape& shape) {
+        const ShapeRay test = legacyShapeRay(shape, origin, ray, nearest);
+        if (!test.hit || test.distance > nearest) return;
+
+        nearest = test.distance;
+        result.hit = true;
+        result.entity = shape.entity;
+        result.distance = test.distance;
+        result.point = origin + ray * test.distance;
+        result.normal = test.normal;
+        result.isTrigger = shape.isTrigger;
+    });
+    return result;
+}
+
+void legacyOverlapSphere(entt::registry& registry, const glm::vec3& centre, float radius,
+                         std::vector<entt::entity>& outEntities, const QueryFilter& filter) {
+    if (radius <= 0.0f) return;
+
+    forEachShape(registry, Wanted{filter}, [&](const QueryShape& shape) {
+        if (shape.kind == QueryShape::Kind::Sphere) {
+            const float reach = radius + shape.radius;
+            if (glm::dot(shape.centre - centre, shape.centre - centre) <= reach * reach) {
+                outEntities.push_back(shape.entity);
+            }
+            return;
+        }
+
+        if (shape.kind == QueryShape::Kind::Heightfield) {
+            // Against the SURFACE, for the same reason the ray is: an overlap
+            // against a landscape's bounding box reports the whole sky above it.
+            if (!shape.field) return;
+            const glm::mat3 intoField = glm::transpose(shape.fieldAxes);
+            const float inverseScale = 1.0f / shape.fieldScale;
+            const glm::vec3 local = intoField * (centre - shape.fieldOrigin) * inverseScale;
+            if (shape.field->CollideSphere(local, radius * inverseScale).count > 0) {
+                outEntities.push_back(shape.entity);
+            }
+            return;
+        }
+
+        // Closest point on the box to the sphere's centre - exact, unlike
+        // treating the sphere as its own box, which over-reports at corners.
+        const glm::vec3 closest = glm::clamp(centre, shape.centre - shape.halfExtent,
+                                             shape.centre + shape.halfExtent);
+        const glm::vec3 delta = centre - closest;
+        if (glm::dot(delta, delta) <= radius * radius) {
+            outEntities.push_back(shape.entity);
+        }
+    });
+}
+
+} // namespace
+
+// ---- QueryFilter and PhysicsShape ---------------------------------------------------------------------------
+
+QueryFilter QueryFilter::ForMover(const entt::registry& registry, entt::entity mover) {
+    QueryFilter filter;
+    filter.ignore = mover;
+    if (!registry.valid(mover)) return filter;
+
+    // The mover's collider, as the solver gathers it: Box, Capsule, Sphere, then Heightfield and Hull.
+    uint32_t layer = 0;
+    uint32_t collidesWith = 0;
+    bool found = true;
+    if (const auto* box = registry.try_get<BoxColliderComponent>(mover)) { layer = box->layer; collidesWith = box->collidesWith; }
+    else if (const auto* capsule = registry.try_get<CapsuleColliderComponent>(mover)) { layer = capsule->layer; collidesWith = capsule->collidesWith; }
+    else if (const auto* sphere = registry.try_get<SphereColliderComponent>(mover)) { layer = sphere->layer; collidesWith = sphere->collidesWith; }
+    else if (const auto* terrain = registry.try_get<HeightfieldColliderComponent>(mover)) { layer = terrain->layer; collidesWith = terrain->collidesWith; }
+    else if (const auto* hull = registry.try_get<ConvexHullColliderComponent>(mover)) { layer = hull->layer; collidesWith = hull->collidesWith; }
+    else found = false;
+
+    if (found) {
+        filter.layerMask = collidesWith;
+        filter.moverLayer = layer;
+    }
+    return filter;
+}
+
+PhysicsShape PhysicsShape::MakeSphere(glm::vec3 centre, float radius) {
+    PhysicsShape shape;
+    shape.kind = Kind::Sphere;
+    shape.centre = centre;
+    shape.radius = radius;
+    return shape;
+}
+
+PhysicsShape PhysicsShape::MakeCapsule(glm::vec3 centre, const glm::mat3& orientation, float radius, float height) {
+    PhysicsShape shape;
+    shape.kind = Kind::Capsule;
+    shape.centre = centre;
+    shape.orientation = orientation;
+    shape.radius = radius;
+    shape.height = height;
+    return shape;
+}
+
+PhysicsShape PhysicsShape::MakeBox(glm::vec3 centre, const glm::mat3& orientation, glm::vec3 halfExtent) {
+    PhysicsShape shape;
+    shape.kind = Kind::Box;
+    shape.centre = centre;
+    shape.orientation = orientation;
+    shape.halfExtent = halfExtent;
+    return shape;
+}
+
+bool PhysicsShape::OfEntity(const entt::registry& registry, entt::entity entity, PhysicsShape& out) {
+    if (!registry.valid(entity)) return false;
+    const auto* transform = registry.try_get<TransformComponent>(entity);
+    if (!transform) return false;
+
+    // Box, then Capsule, then Sphere: the precedence of the solver's gather.
+    QueryShape::Kind kind = QueryShape::Kind::Box;
+    glm::vec3 localHalfExtent(0.0f);
+    glm::vec3 localCenter(0.0f);
+    if (const auto* box = registry.try_get<BoxColliderComponent>(entity)) {
+        localHalfExtent = box->size * 0.5f;
+        localCenter = box->center;
+    } else if (const auto* capsule = registry.try_get<CapsuleColliderComponent>(entity)) {
+        kind = QueryShape::Kind::Capsule;
+        localHalfExtent = glm::vec3(capsule->radius, capsule->height * 0.5f, capsule->radius);
+        localCenter = capsule->center;
+    } else if (const auto* sphere = registry.try_get<SphereColliderComponent>(entity)) {
+        kind = QueryShape::Kind::Sphere;
+        localHalfExtent = glm::vec3(sphere->radius);
+        localCenter = sphere->center;
+    } else {
+        return false;
+    }
+
+    const Placed placed = place(kind, localHalfExtent, localCenter,
+                                parentWorldMatrix(registry, entity) * transform->getModelMatrix());
+    PhysicsShape shape;
+    shape.centre = placed.centre;
+    shape.orientation = placed.axes;
+    switch (kind) {
+    case QueryShape::Kind::Box:
+        shape.kind = Kind::Box;
+        shape.halfExtent = placed.localHalfExtent;
+        break;
+    case QueryShape::Kind::Capsule:
+        shape.kind = Kind::Capsule;
+        shape.radius = placed.radius;
+        shape.height = 2.0f * (placed.halfSegment + placed.radius);
+        break;
+    default:
+        shape.kind = Kind::Sphere;
+        shape.radius = placed.radius;
+        break;
+    }
+    out = shape;
+    return true;
+}
+
+// ---- Raycast ------------------------------------------------------------------------------------------------
+
+PhysicsSystem::RayHit PhysicsSystem::Raycast(entt::registry& registry, const glm::vec3& origin,
+                                             const glm::vec3& direction, float maxDistance,
+                                             entt::entity ignore, bool includeTriggers,
+                                             uint32_t layerMask) {
+    QueryFilter filter;
+    filter.layerMask = layerMask;
+    filter.ignore = ignore;
+    filter.includeTriggers = includeTriggers;
+    return Raycast(registry, origin, direction, maxDistance, filter);
+}
+
+PhysicsSystem::RayHit PhysicsSystem::Raycast(entt::registry& registry, const glm::vec3& origin,
+                                             const glm::vec3& direction, float maxDistance, entt::null_t) {
+    return Raycast(registry, origin, direction, maxDistance, entt::entity{entt::null});
+}
+
+PhysicsSystem::RayHit PhysicsSystem::Raycast(entt::registry& registry, const glm::vec3& origin,
+                                             const glm::vec3& direction, float maxDistance,
+                                             const QueryFilter& filter) {
+    if (filter.approximateShapes) return legacyRaycast(registry, origin, direction, maxDistance, filter);
+
+    RayHit result;
+    glm::vec3 ray(0.0f);
+    if (!prepareRay(origin, direction, maxDistance, ray)) return result;
+
+    // The nearest hit so far, which is also the range a later shape is asked to beat.
+    float nearest = maxDistance;
+    forEachShape(registry, Wanted{filter}, [&](const QueryShape& shape) {
+        if (!shape.finite) return;
+        const ShapeRay test = exactShapeRay(shape, origin, ray, nearest);
+        if (!test.hit) return;
+        if (test.startsInside && !filter.hitFromInside) return;
+
+        // A tie goes to the collider gathered FIRST, so a later one at exactly the same distance does not
+        // replace it. (A hit exactly AT maxDistance still counts: `nearest` starts there and only `>` rejects.)
+        if (test.distance > nearest || (test.distance == nearest && result.hit)) return;
+
+        nearest = test.distance;
+        result.hit = true;
+        result.entity = shape.entity;
+        result.distance = test.distance;
+        result.point = origin + ray * test.distance;
+        result.normal = test.normal;
+        result.startsInside = test.startsInside;
+        result.isTrigger = shape.isTrigger;
+    });
+    return result;
+}
+
+void PhysicsSystem::RaycastAll(entt::registry& registry, const glm::vec3& origin, const glm::vec3& direction,
+                               float maxDistance, const QueryFilter& filter, std::vector<RayHit>& out,
+                               size_t maxHits) {
+    glm::vec3 ray(0.0f);
+    if (!prepareRay(origin, direction, maxDistance, ray)) return;
+
+    struct Candidate {
+        RayHit hit;
+        size_t order{0};   // the position in the walk: the tie-break
+    };
+    std::vector<Candidate> candidates;
+
+    size_t order = 0;
+    forEachShape(registry, Wanted{filter}, [&](const QueryShape& shape) {
+        const size_t index = order++;
+        if (!filter.approximateShapes && !shape.finite) return;
+        const ShapeRay test = filter.approximateShapes ? legacyShapeRay(shape, origin, ray, maxDistance)
+                                                       : exactShapeRay(shape, origin, ray, maxDistance);
+        if (!test.hit) return;
+        if (test.startsInside && !filter.hitFromInside) return;
+
+        Candidate candidate;
+        candidate.order = index;
+        candidate.hit.hit = true;
+        candidate.hit.entity = shape.entity;
+        candidate.hit.distance = test.distance;
+        candidate.hit.point = origin + ray * test.distance;
+        candidate.hit.normal = test.normal;
+        candidate.hit.startsInside = test.startsInside;
+        candidate.hit.isTrigger = shape.isTrigger;
+        candidates.push_back(candidate);
+    });
+
+    // A STRICT TOTAL ORDER: ascending distance with a NaN last, and the position in the walk to break a tie. Not
+    // std::sort's stability, which it does not have (the cautionary tale is SweepAndPrune's comment).
+    std::sort(candidates.begin(), candidates.end(), [](const Candidate& a, const Candidate& b) {
+        if (AscendingNaNLast(a.hit.distance, b.hit.distance)) return true;
+        if (AscendingNaNLast(b.hit.distance, a.hit.distance)) return false;
+        return a.order < b.order;
+    });
+
+    const size_t keep = maxHits != 0 ? std::min(maxHits, candidates.size()) : candidates.size();
+    out.reserve(out.size() + keep);
+    for (size_t i = 0; i < keep; ++i) out.push_back(candidates[i].hit);
+}
+
+// ---- The overlaps -------------------------------------------------------------------------------------------
+
+void PhysicsSystem::OverlapSphere(entt::registry& registry, const glm::vec3& centre, float radius,
+                                  std::vector<entt::entity>& outEntities, entt::entity ignore,
+                                  bool includeTriggers, uint32_t layerMask) {
+    QueryFilter filter;
+    filter.layerMask = layerMask;
+    filter.ignore = ignore;
+    filter.includeTriggers = includeTriggers;
+    OverlapSphere(registry, centre, radius, outEntities, filter);
+}
+
+void PhysicsSystem::OverlapSphere(entt::registry& registry, const glm::vec3& centre, float radius,
+                                  std::vector<entt::entity>& outEntities, entt::null_t) {
+    OverlapSphere(registry, centre, radius, outEntities, entt::entity{entt::null});
+}
+
+void PhysicsSystem::OverlapSphere(entt::registry& registry, const glm::vec3& centre, float radius,
+                                  std::vector<entt::entity>& outEntities, const QueryFilter& filter) {
+    if (filter.approximateShapes) {
+        legacyOverlapSphere(registry, centre, radius, outEntities, filter);
+        return;
+    }
+    // A sphere is a capsule of no length, so this is the same walk as any other probe.
+    OverlapShape(registry, PhysicsShape::MakeSphere(centre, radius), outEntities, filter);
+}
+
+void PhysicsSystem::OverlapShape(entt::registry& registry, const PhysicsShape& shape,
+                                 std::vector<entt::entity>& outEntities, const QueryFilter& filter) {
+    Probe probe;
+    if (!makeProbe(shape, probe)) return;
+
+    forEachShape(registry, Wanted{filter}, [&](const QueryShape& target) {
+        if (!target.finite) return;
+        OverlapHit hit;
+        if (overlapAgainstPlaced(target, probe, hit)) outEntities.push_back(target.entity);
+    });
+}
+
+void PhysicsSystem::OverlapShapeHits(entt::registry& registry, const PhysicsShape& shape,
+                                     std::vector<OverlapHit>& out, const QueryFilter& filter) {
+    Probe probe;
+    if (!makeProbe(shape, probe)) return;
+
+    forEachShape(registry, Wanted{filter}, [&](const QueryShape& target) {
+        if (!target.finite) return;
+        OverlapHit hit;
+        if (!overlapAgainstPlaced(target, probe, hit)) return;
+        hit.entity = target.entity;
+        hit.isTrigger = target.isTrigger;
+        out.push_back(hit);
+    });
+}
+
+void PhysicsSystem::OverlapPoint(entt::registry& registry, const glm::vec3& point,
+                                 std::vector<entt::entity>& outEntities, const QueryFilter& filter) {
+    if (!finite(point)) return;
+
+    forEachShape(registry, Wanted{filter}, [&](const QueryShape& target) {
+        if (!target.finite) return;
+        // The same pre-reject as the shape overlaps, for the same reason, and the same NaN-safe spelling.
+        const glm::vec3 min = target.centre - target.bounds;
+        const glm::vec3 max = target.centre + target.bounds;
+        if (!(point.x >= min.x && point.x <= max.x && point.y >= min.y && point.y <= max.y &&
+              point.z >= min.z && point.z <= max.z)) {
+            return;
+        }
+        if (pointInPlaced(target, point)) outEntities.push_back(target.entity);
+    });
+}
+
+// ---- IsGrounded ---------------------------------------------------------------------------------------------
+
+bool PhysicsSystem::IsGrounded(entt::registry& registry, const glm::vec3& footPosition,
+                               float distance, entt::entity ignore, uint32_t layerMask) {
+    QueryFilter filter;
+    filter.layerMask = layerMask;
+    filter.ignore = ignore;
+    return IsGrounded(registry, footPosition, distance, filter);
+}
+
+bool PhysicsSystem::IsGrounded(entt::registry& registry, const glm::vec3& footPosition,
+                               float distance, entt::null_t) {
+    return IsGrounded(registry, footPosition, distance, entt::entity{entt::null});
+}
+
+bool PhysicsSystem::IsGrounded(entt::registry& registry, const glm::vec3& footPosition,
+                               float distance, const QueryFilter& filter) {
+    // The world ground plane counts when the scene has one, since the solver
+    // treats it as solid even though no entity represents it. It must be asked
+    // about rather than assumed: reporting solid ground on a plane that is
+    // switched off is a character standing on nothing, and this check lives two
+    // hundred lines from the clamp it has to agree with.
+    if (const auto* settings = registry.ctx().find<PhysicsSettings>()) {
+        if (settings->hasGroundPlane && footPosition.y - distance <= settings->groundPlaneY) {
+            return true;
+        }
+    }
+
+    // A foot the solver left a few millimetres inside the ground (its slop) is standing on it, whatever the
+    // caller's filter says about rays that begin inside a solid.
+    QueryFilter down = filter;
+    down.hitFromInside = true;
+    return Raycast(registry, footPosition, glm::vec3(0.0f, -1.0f, 0.0f), distance, down).hit;
+}
+
+} // namespace Supersonic

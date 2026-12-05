@@ -1192,7 +1192,7 @@ passes, and unregisters the plugin's scripts *before* freeing the module.
 answers changes: versions 11, 12 and 13 left every struct byte-identical and
 moved one more input channel from the frame onto the tick, which is the one kind
 of change a plugin cannot detect for itself. The *minor*
-(`SUPERSONIC_SCRIPT_API_MINOR`, 0) is every addition. Inside a major, a member is
+(`SUPERSONIC_SCRIPT_API_MINOR`) is every addition. Inside a major, a member is
 only appended to the end of a block (a new block only after the context's last
 pointer), no slot changes signature or meaning, and every append bumps the minor
 and extends the pins, so every block is a *prefix* of the engine's. That is what
@@ -2505,10 +2505,13 @@ inspector checkbox:
 
 ### 7l. World queries
 
-`Raycast`, `OverlapSphere` and `IsGrounded` answer questions about the world
-against **colliders**, which is what physics means by solid. Gameplay previously
-had no way to ask at all: no ground check, no "what am I looking at", no trigger
-radius.
+`Raycast`, `RaycastAll`, `OverlapSphere`, `OverlapShape`, `OverlapShapeHits`,
+`OverlapPoint` and `IsGrounded` answer questions about the world against
+**colliders**, which is what physics means by solid. Gameplay previously had no
+way to ask at all: no ground check, no "what am I looking at", no trigger radius.
+They live in `src/core/PhysicsQueries.cpp` (they used to be the tail of
+`PhysicsSystem.cpp`, which is the solver; they read the world and never move a
+thing in it), with the pure ray geometry in `src/core/RayGeometry.cpp`.
 
 The distinction from the editor's picking ray is real and worth keeping straight,
 because a character's visual mesh and its collider are routinely different sizes:
@@ -2516,59 +2519,166 @@ because a character's visual mesh and its collider are routinely different sizes
 | | `Raycast::PickEntity` | `PhysicsSystem::Raycast` |
 |---|---|---|
 | Iterates | entities with a world transform and a visible `RenderableComponent` | entities with a collider |
-| Shape | local-space AABB — the collider if there is one, otherwise the mesh bounds | world-space AABB, or a sphere |
-| Rotation | exact; the ray is transformed into local space | lost; a box is its world bounding box, and so is a capsule |
+| Shape | local-space AABB — the collider if there is one, otherwise the mesh bounds | the shape the solver collides: an oriented box, a true capsule, a sphere, a hull's faces, terrain's surface |
+| Rotation | exact; the ray is transformed into local space | exact; the ray is taken into each shape's own frame |
 | Triggers | no distinction | skipped unless asked for |
 | For | editor picking | gameplay |
 
-The queries do not share the solver's narrowphase. A rotated box is queried as
-the box that holds it, and so are a capsule and a convex hull, which
-over-reports: a ray can graze a capsule's shoulder, or a chamfered hull's cut
-corner, and be told it hit. Hulls were missing from the queries altogether until
-the Magic Portals spike found a body at rest on one that `IsGrounded` said was
-standing on nothing. That is the right direction to be wrong in
-for "what am I looking at" and the wrong one for a bullet that has to be fair,
-and it is the same approximation the solver itself used before SAT landed.
+**The shapes are the solver's.** Until S3 the queries kept a cruder model of the
+world than the narrowphase did: a rotated box was the world AABB that holds it,
+and a capsule and a hull were the box that holds *them*, so a ray could graze a
+capsule's shoulder or a chamfered hull's cut corner and be told it hit. That is
+the right direction to be wrong in for "what am I looking at" and the wrong one
+for a bullet that has to be fair. They now ask the same narrowphase functions
+the solver does, with the same placement arithmetic (below), so "does this ray
+hit it" and "does this body touch it" are one geometry. `QueryFilter` carries
+what a query may see (`layerMask`, `ignore`, `includeTriggers`, `moverLayer` for
+the solver's two-sided mask, which `QueryFilter::ForMover` fills) and how
+(`approximateShapes`, `hitFromInside`); every old signature is a wrapper that
+builds one.
 
-`Raycast` returns the nearest hit with point, normal and distance, and skips
-triggers by default because a bullet should not stop at a checkpoint volume. The
-slab test returns the entry distance and takes the normal from the entry axis; a
-ray parallel to a slab either misses outright or is treated as unconstrained by
-it, rather than divided into an infinity that poisons the comparison. A
-zero-length direction returns no hit instead of normalising into a NaN that
-reports a hit at an impossible distance. The sphere test uses the far root when
-the origin is inside the sphere.
+**Rays.** `RayGeometry` is registry-free like `CollisionSAT`: `RayObb` is the
+slab test in the box's own frame, `RayCapsule` a cylinder and two end spheres
+(a sphere is a capsule of no length), `RayConvexPiece` Cyrus-Beck over a hull
+piece's faces in the hull's own space, with the ray carried there by the inverse
+of the scale-carrying basis so that `t` is still a world distance and the normal
+carried back by the inverse transpose and renormalised. All three share one set
+of conventions, and the old tests did not:
 
-`OverlapSphere` appends rather than clearing, so a caller can accumulate across
-several queries, and includes triggers by default — the opposite default to
-`Raycast`, because a trigger radius is usually exactly what is being asked about.
-Boxes are tested by the closest point to the sphere's centre, which is exact
-against the box's world bounds.
+- **A ray that begins inside a solid** reports distance 0 and the normal
+  opposite the ray, flagged `RayHit::startsInside`, for every shape. (A sphere
+  used to answer its far surface and a box a +x normal.) `hitFromInside = false`
+  skips such a solid and goes on to the next, which is Box2D's rule; `IsGrounded`
+  forces the default because a foot the solver left a few millimetres inside the
+  floor is exactly what it asks about. Terrain is a surface and has no inside.
+- **A shape is a closed solid.** An origin on its surface is inside it, and a hit
+  at exactly `maxDistance` counts.
+- **Ties** (two hits at exactly one distance) go to the collider **gathered
+  first**; they used to go to the later one.
+- **Non-finite input is a miss**: a NaN or infinite origin or direction, a zero
+  direction, a NaN or non-positive range (+infinity is an unbounded ray). A
+  collider whose placement is NaN or infinite is not seen by the exact path
+  (the old slab test hit it at distance 0, from every ray, and a NaN sphere at
+  a NaN distance); the solver's broadphase pairs it with nothing, and now so do
+  these.
+- Only `+ - * /`, `sqrt` and `fabs`, no libm transcendental and no contraction
+  (the build turns it off), so an answer is the same bits on every machine.
 
-`IsGrounded` returns true immediately when the point is no more than `distance`
-above y = 0, since the solver treats that plane as solid even though no entity
-represents it, and otherwise casts a short ray downward ignoring triggers.
+`Raycast` returns the nearest hit with point, normal, distance and whether it
+began inside or hit a trigger, and skips triggers by default because a bullet
+should not stop at a checkpoint volume. A zero-length direction returns no hit
+instead of normalising into a NaN. `RaycastAll` returns every collider the ray
+meets, **one hit per entity** (a hull's nearest piece), appended to the caller's
+vector in ascending order of `(distance, gather index)` with a NaN distance last
+(`FloatOrdering.hpp`): a strict total order, so the result does not depend on
+what `std::sort` happens to do with equal elements. The gather index is the
+position in the solver's own walk, which is deterministic for a given registry
+history and is not history-independent: two registries that reached one scene by
+different creation orders can order a tie differently (distances never differ).
+`maxHits` cuts to the nearest n.
 
-Scripts reach `raycast` and `isGrounded` through the POD-only C ABI
-(`SupersonicScriptPhysics`), with the live registry passed as the opaque pointer
-so a script queries the world it is running in rather than a snapshot of it.
-`OverlapSphere` is C++ only.
+**Overlaps.** `OverlapShape` takes a `PhysicsShape` (a sphere, a capsule with a
+TOTAL height, or a box, by value and with no registry) and returns the entities
+it overlaps, in the gather order and once per entity, calling the narrowphase
+function the solver picks for the pair of kinds with margin 0: `CollideObbObb`,
+`CollideCapsuleObb`, `CollideCapsuleCapsule`, `CollideHullHull` and
+`CollideCapsuleHull` per piece, and `Heightfield::CollideObb` and
+`CollideCapsule` for terrain. A touch counts, as it does for the solver, and a
+speculative contact is not an overlap. A probe's AABB is tested against the
+collider's bound first, because a capsule against a hull is eight passes over
+every face and most colliders in a scene are nowhere near a probe.
+`OverlapShapeHits` adds the normal that moves the *probe* out and how far
+(S2's depenetration and X1's initial-overlap case read it). `OverlapSphere` is a
+wrapper over a sphere probe (a sphere is a zero-length capsule) and appends
+rather than clearing, so a caller can accumulate across several queries; its old
+signature includes triggers by default, the opposite default to `Raycast`,
+because a trigger radius is usually exactly what is being asked about; a filter
+says what it wants. `OverlapPoint` is containment per kind: the box's own frame,
+the distance to the capsule's segment, behind every face of a hull piece, and for
+terrain what a sphere of radius zero asks (below the surface within the slab's
+thickness). On the surface is inside. The output of the overlaps stays in gather
+order and is never sorted (Magic Portals takes the first candidate in that order).
+
+**One gather per entity, with the solver's precedence.** An entity with several
+colliders is one shape: Box, else Capsule, else Sphere, else Heightfield, else
+Hull. The hull loop skips an entity that has any of the others and the terrain
+loop skips only a Box, a Capsule or a Sphere, so an entity with a hull *and* a
+terrain is terrain. The walk is in the solver's gather order: boxes, capsules,
+spheres, hulls, then terrain.
+
+**Placement is copied, and held by a differential.** Placing a collider (the
+frame from the world matrix's columns, the scaled extents, a capsule's segment, a
+hull's basis and its origin as `centre - basis * wholeCentroid`) is repeated in
+`PhysicsQueries.cpp`, expression for expression, because the solver's gather is
+deliberately not refactored: an edit there risks the pinned state hash
+(`kCanonical`). Two implementations of placement drifted once already (the old
+query path ignored a box's axes), so `test_queries` puts a probe of every kind
+against a collider of every kind on a pose grid and requires `OverlapShape` and
+a real `PhysicsSystem::Update` contact list to agree about touching, outside a
+millimetre of the boundary. The placement is memoised in the registry's context
+(`QueryShapeMemo`), keyed on everything it reads (the collider's kind and extents,
+the transform's three triples and the parent world matrix as `parentWorldMatrix`
+hands it over) and compared byte for byte, so a slot is reused only when
+recomputing would give the same bits; the S3 outputs were added to the slot and
+not to its inputs, every miss fills every output, and a slot first filled by an
+old-shape query is complete for an exact one. It is never part of the state hash.
+A decomposition's pointer is NOT in the slot: it is fetched on every visit, as it
+always was, and is valid until the next `Trim`, which only the solver's gather
+calls for hulls.
+
+**`IsGrounded`** returns true immediately when the scene has a ground plane
+(`PhysicsSettings::hasGroundPlane`, off by default) and the point is no more than
+`distance` above `groundPlaneY`, since the solver treats that plane as solid even
+though no entity represents it, and otherwise casts a short ray downward. An
+earlier version of this paragraph said the plane was always asked about; the
+code never did, and the plane is **not a target of any other query**: a scene
+that relies on `hasGroundPlane` for a floor gets different answers from
+`IsGrounded` and from a ray.
+
+**`approximateShapes` is the migration switch.** On a filter overload of
+`Raycast`, `OverlapSphere` or `IsGrounded` it runs the old bodies unchanged: a
+box is its world AABB, a capsule and a hull are the box that holds them, a sphere
+that holds the origin answers the far root and a box a +x normal, a tie goes to
+the later collider and a NaN collider is hit at distance 0. `RaycastAll` with it
+uses the old per-shape tests and its own ordering and one-hit-per-entity rule.
+`hitFromInside` and the non-finite rules belong to the exact path. The switch is
+removed one pin after the games confirm.
+
+Scripts reach `raycast`, `isGrounded`, `raycastAll` and `overlap` through the
+POD-only C ABI (`SupersonicScriptPhysics`; the last two are 14.5), with the live
+registry passed as the opaque pointer so a script queries the world it is running
+in rather than a snapshot of it. `raycastAll` fills a caller-owned array of
+40-byte `SupersonicScriptRayHit` records (the nearest `capacity`, entities as
+tokens, flags for a hit that began inside and for a trigger) and `overlap` an
+array of tokens, for a `SupersonicScriptShape` (48 bytes: kind, centre, Euler
+rotation by the context's own convention, radius, total height, half extent); both
+take a layer mask, an ignored token and `SUPERSONIC_QUERY_*` flags, and the glue
+builds a filter with the exact shapes (the ABI has no switch for the old ones: a
+plugin is rebuilt against the header it is loaded with).
 
 Every query walks every collider in the registry, in the solver's gather order.
 There is no acceleration structure, so a script that raycasts once per entity
 per tick walks every collider in the scene once per entity per tick. What a
-walk no longer does is place every collider again. Placing one - the parent's
-world matrix times the entity's model matrix, three `DetMath` sincos and a 4x4
-product - is memoised in the registry's context, keyed on everything the
-placement reads (the collider's kind and extents, the transform's three triples
-and the parent world matrix as `parentWorldMatrix` hands it over) and compared
-byte for byte, so a slot is reused only when recomputing would give the same
-bits; a transform a script moved between two queries, or a collider whose size
-changed, misses and is placed again, and `test_physics` holds the memo to that.
-The ignore, trigger and layer filters run before the placement too. Measured on
-three hundred spheres and two hundred and fifty queries a tick, the queries went
-from 7.6 ms to 2.9 ms a tick with the results unchanged; what remains is the
-walk itself.
+walk no longer does is place every collider again: the memo above, and the
+ignore, trigger, layer and mover-mask filters run before the placement too.
+Measured on three hundred spheres and two hundred and fifty queries a tick, the
+queries went from 7.6 ms to 2.9 ms a tick with the results unchanged; what remains
+is the walk itself. A persistent broadphase is a separate piece of work.
+
+**Queries are reads, and not thread-safe.** They change no component, no
+transform and nothing the state hash covers, and a query used inside a tick
+answers the same at every cadence. They do write the registry's context (the memo
+is emplaced on first use) and fill the hull and terrain caches, so two calls on
+one registry from two threads race. `forEachShape` also trims the terrain cache
+before its terrain loop, and a trim invalidates every grid the cache handed out,
+so **it must never be nested**: a shape cast (X1) calls `overlapAgainstPlaced`
+inside its own walk, never `forEachShape`.
+
+**A new collider kind is a four-place change**, and nothing enforces it: the
+solver's gather (`PhysicsSystem.cpp`), `forEachShape`, `overlapAgainstPlaced` (with
+`pointInPlaced` and the ray test) and the shape cast. The differential test
+covers the kinds that exist; the tile map (S35), if it adds one, must do all four
+in the same change.
 
 ### 7m. Documented departures
 
