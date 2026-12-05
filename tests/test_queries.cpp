@@ -2116,6 +2116,59 @@ glm::vec3 unitDirection(Lcg& rng) {
     }
 }
 
+// Terrain is the surface at the LARGEST axis scale, as the old bodies always took it, and a bound is not allowed to cut that surface off.
+// A terrain scaled (1, 3, 1) lies far outside the world AABB of its own non-uniform matrix, and the exact path's pre-reject answered for the
+// AABB: 3683 of 4000 vertical rays the old body hit were rejected before the surface was asked (reviewers' probe). Rays, overlaps, points and
+// IsGrounded must all answer as the old bodies did, for every scale.
+void testATerrainUnderAnUnevenScaleIsAnsweredAsTheOldBodiesAnsweredIt() {
+    int rays = 0;
+    int spheres = 0;
+    int points = 0;
+    for (const glm::vec3& scale : {glm::vec3(1.0f, 3.0f, 1.0f), glm::vec3(2.0f, 1.0f, 0.5f), glm::vec3(1.0f, 0.5f, 1.0f), glm::vec3(1.5f)}) {
+        entt::registry registry;
+        const entt::entity ground = registry.create();
+        auto& transform = registry.emplace<TransformComponent>(ground);
+        transform.position = glm::vec3(3.0f, -2.0f, -1.0f);
+        transform.rotation = glm::vec3(0.1f, 0.6f, -0.2f);
+        transform.scale = scale;
+        registry.emplace<HeightfieldColliderComponent>(ground);
+
+        Lcg rng(77);
+        for (int i = 0; i < 400; ++i) {
+            const glm::vec3 origin = rng.vec3(-100.0, 100.0, -10.0, 80.0, -100.0, 100.0);
+            const glm::vec3 direction = unitDirection(rng);
+            const PhysicsSystem::RayHit exact = PhysicsSystem::Raycast(registry, origin, direction, 400.0f);
+            const PhysicsSystem::RayHit approximate = PhysicsSystem::Raycast(registry, origin, direction, 400.0f, old());
+            CHECK_EQ(exact.hit, approximate.hit);
+            if (exact.hit && approximate.hit) {
+                CHECK_MSG(bitsOf(exact.distance) == bitsOf(approximate.distance), "the same surface, the same distance");
+                ++rays;
+                // A point just under what the ray hit is in the terrain (inside its slab).
+                std::vector<entt::entity> found;
+                PhysicsSystem::OverlapPoint(registry, exact.point - exact.normal * 0.01f, found, QueryFilter{});
+                CHECK_MSG(contains(found, ground), "a point just under the surface the old ray hit");
+                ++points;
+                // And a sphere resting on it overlaps it, as the old sphere test said.
+                const glm::vec3 centre = exact.point + exact.normal * 0.1f;
+                const std::vector<entt::entity> oldSphere = sphereOverlaps(registry, centre, 0.3f, old());
+                const std::vector<entt::entity> newSphere = sphereOverlaps(registry, centre, 0.3f);
+                CHECK_MSG(contains(oldSphere, ground), "the old sphere test finds the terrain it rests on");
+                CHECK_MSG(contains(newSphere, ground), "so does the exact one");
+                ++spheres;
+            }
+        }
+        // A foot 0.05 above the surface under a ray from above is grounded, both ways.
+        const PhysicsSystem::RayHit below = PhysicsSystem::Raycast(registry, glm::vec3(3.0f, 80.0f, -1.0f), kMinusY, 400.0f, old());
+        if (below.hit) {
+            const glm::vec3 foot = below.point + glm::vec3(0.0f, 0.05f, 0.0f);
+            CHECK(PhysicsSystem::IsGrounded(registry, foot, 0.15f, old()));
+            CHECK(PhysicsSystem::IsGrounded(registry, foot, 0.15f, QueryFilter{}));
+        }
+    }
+    CHECK_MSG(rays > 150 && spheres == rays && points == rays, "the scenes were not empty (the equalities above say nothing otherwise)");
+    if (!(rays > 150 && spheres == rays && points == rays)) std::printf("  rays %d, spheres %d, points %d\n", rays, spheres, points);
+}
+
 // A round shape beyond what a float can square. A sphere or a capsule twenty billion billion units away has a squared distance past the
 // largest float, and the discriminant of the quadratic was inf - inf = NaN: not less than zero, so no early out, and a NaN `t` is neither
 // below zero nor above the best, so it was ACCEPTED as the nearest hit. Through the registry it shadowed every collider gathered after it
@@ -3676,6 +3729,7 @@ static void runTests() {
     testTheOldBodiesKeepTheirOldRefusals();
     testForMoverOfNothingIsTheDefaultFilter();
     testAFlatBoxProbeAgainstAHullFindsNothing();
+    testATerrainUnderAnUnevenScaleIsAnsweredAsTheOldBodiesAnsweredIt();
     testAShapeBeyondWhatAFloatCanSquareIsAMissAndNeverANaNHit();
     testACapsuleHitFromWithinARoundingErrorOfItsSurfaceIsNeverAMissOrAnInteriorPoint();
     testARayFromAFarStillFindsARoundShapeItClearlyHitsAndPutsTheHitWhereItIs();

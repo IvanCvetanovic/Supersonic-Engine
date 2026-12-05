@@ -173,8 +173,9 @@ struct QueryShape {
     glm::vec3 halfExtent{0.5f};
     float radius{0.5f};
 
-    // A bound on the EXACT shape, as the half extent of its world AABB about `centre`: what the overlaps
-    // reject on. It is not halfExtent for a capsule - the box that holds a capsule is shorter than the capsule
+    // A bound on the EXACT shape, as the half extent of its world AABB about `centre`: what the rays and the overlaps
+    // reject on, for every kind but terrain (whose surface is not inside the world box of its matrix when the scale is
+    // uneven). It is not halfExtent for a capsule - the box that holds a capsule is shorter than the capsule
     // when the height is under twice the radius, and then it is not a superset of the shape.
     glm::vec3 bounds{0.5f};
 
@@ -520,8 +521,11 @@ void forEachShape(entt::registry& registry, Wanted&& wanted, Visit&& visit) {
         }
         shape.fieldScale = largestScale > 1e-6f ? largestScale : 1.0f;
 
-        // The bounds are filled in anyway, because they are what anything else reading this list - an editor
-        // gizmo, a debug draw - expects to find, and what the overlaps pre-reject on.
+        // The bounds are filled in because they are what anything else reading this list - an editor gizmo, a debug
+        // draw - expects to find. They are NOT what a query rejects on, for terrain: the surface a query asks about is
+        // the grid at the LARGEST axis scale (`fieldScale`, uniform), while these are the world box of the true matrix, and
+        // under an uneven scale (1, 3, 1) the first is far outside the second - 3683 of 4000 rays the old bodies hit were cut
+        // off by it. The solver's own broadphase has that mismatch; the queries answer as they always did.
         const glm::vec3 localMin = field->LocalMin();
         const glm::vec3 localMax = field->LocalMax();
         worldBounds(world, (localMax - localMin) * 0.5f, shape.centre, shape.halfExtent);
@@ -595,7 +599,8 @@ bool rayMissesBounds(const QueryShape& shape, const glm::vec3& origin, const glm
 // The exact tests. Every shape here is a solid with an inside, except terrain, which is a surface.
 ShapeRay exactShapeRay(const QueryShape& shape, const glm::vec3& origin, const glm::vec3& ray, float maxDistance) {
     ShapeRay out;
-    if (rayMissesBounds(shape, origin, ray, maxDistance)) return out;
+    // Terrain is not pruned by its bounds (see where they are filled in): they are not a superset of its surface.
+    if (shape.kind != QueryShape::Kind::Heightfield && rayMissesBounds(shape, origin, ray, maxDistance)) return out;
     RayGeometry::Hit hit;
     switch (shape.kind) {
     case QueryShape::Kind::Box:
@@ -749,9 +754,11 @@ bool overlapAgainstPlaced(const QueryShape& target, const Probe& probe, PhysicsS
     // narrowphase below is not free - a capsule against a hull is eight passes over every face - and most
     // colliders in a scene are nowhere near a probe. Written as the negation of the overlap so that a NaN
     // bound rejects, as the solver's broadphase does.
+    // Not for terrain, whose bounds are not a superset of the surface a query asks about (QueryShape::bounds, where they are filled in).
     const glm::vec3 targetMin = target.centre - target.bounds;
     const glm::vec3 targetMax = target.centre + target.bounds;
-    if (!(probe.boundsMax.x >= targetMin.x && targetMax.x >= probe.boundsMin.x &&
+    if (target.kind != QueryShape::Kind::Heightfield &&
+        !(probe.boundsMax.x >= targetMin.x && targetMax.x >= probe.boundsMin.x &&
           probe.boundsMax.y >= targetMin.y && targetMax.y >= probe.boundsMin.y &&
           probe.boundsMax.z >= targetMin.z && targetMax.z >= probe.boundsMin.z)) {
         return false;
@@ -1260,7 +1267,8 @@ void PhysicsSystem::OverlapPoint(entt::registry& registry, const glm::vec3& poin
         // The same pre-reject as the shape overlaps, for the same reason, and the same NaN-safe spelling.
         const glm::vec3 min = target.centre - target.bounds;
         const glm::vec3 max = target.centre + target.bounds;
-        if (!(point.x >= min.x && point.x <= max.x && point.y >= min.y && point.y <= max.y &&
+        if (target.kind != QueryShape::Kind::Heightfield &&
+            !(point.x >= min.x && point.x <= max.x && point.y >= min.y && point.y <= max.y &&
               point.z >= min.z && point.z <= max.z)) {
             return;
         }
