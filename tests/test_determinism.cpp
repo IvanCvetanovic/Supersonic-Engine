@@ -2312,6 +2312,24 @@ static const SolverFieldMove kSolverFieldMoves[] = {
     {"stepHz", [](SolverSettings& s) { s.stepHz = 120.0f; }},
 };
 
+// A SECOND value for each field, in range, not the default and not the first: two blocks that differ in this one field only must hash differently, or the
+// field is not in the hash at all (the marker byte alone already separates any non-default block from the default one).
+static const SolverFieldMove kSolverFieldAlternatives[] = {
+    {"velocityIterations", [](SolverSettings& s) { s.velocityIterations = 10; }},
+    {"jointIterations", [](SolverSettings& s) { s.jointIterations = 6; }},
+    {"slop", [](SolverSettings& s) { s.slop = 0.007f; }},
+    {"correction", [](SolverSettings& s) { s.correction = 0.6f; }},
+    {"restVelocity", [](SolverSettings& s) { s.restVelocity = 0.3f; }},
+    {"bounceBurial", [](SolverSettings& s) { s.bounceBurial = 0.2f; }},
+    {"sleepLinearVelocity", [](SolverSettings& s) { s.sleepLinearVelocity = 0.07f; }},
+    {"sleepAngularVelocity", [](SolverSettings& s) { s.sleepAngularVelocity = 0.03f; }},
+    {"sleepTime", [](SolverSettings& s) { s.sleepTime = 0.7f; }},
+    {"sleepWakeDistance", [](SolverSettings& s) { s.sleepWakeDistance = 3e-4f; }},
+    {"defaultFriction", [](SolverSettings& s) { s.defaultFriction = 0.6f; }},
+    {"defaultRestitution", [](SolverSettings& s) { s.defaultRestitution = 0.1f; }},
+    {"stepHz", [](SolverSettings& s) { s.stepHz = 90.0f; }},
+};
+
 static uint64_t hashWithSolver(const SolverSettings& solver) {
     entt::registry registry;
     buildScene(registry);
@@ -2342,7 +2360,28 @@ static void testNonDefaultSolverSettingsAreInTheHashOnlyWhenSet() {
         CHECK_MSG(std::find(seen.begin(), seen.end(), hash) == seen.end(), std::string(move.name) + " hashes differently from every other field's change");
         seen.push_back(hash);
     }
-    CHECK_MSG(std::size(kSolverFieldMoves) == 13, "all thirteen fields are in the table");
+    CHECK_MSG(std::size(kSolverFieldMoves) == 13 && std::size(kSolverFieldAlternatives) == 13, "all thirteen fields are in the tables");
+
+    // Each field is IN the hash: the same block with only that field at another value hashes differently.
+    for (size_t i = 0; i < std::size(kSolverFieldMoves) && i < std::size(kSolverFieldAlternatives); ++i) {
+        SolverSettings first;
+        kSolverFieldMoves[i].set(first);
+        SolverSettings second;
+        kSolverFieldAlternatives[i].set(second);
+        CHECK_MSG(std::string(kSolverFieldMoves[i].name) == kSolverFieldAlternatives[i].name && !second.IsDefault() && !(first == second),
+                  std::string(kSolverFieldMoves[i].name) + ": the premise, a second value that is not the default and not the first");
+        CHECK_MSG(hashWithSolver(first) != hashWithSolver(second), std::string(kSolverFieldMoves[i].name) + " is IN the hash: another value of it alone is another world");
+    }
+
+    // The ORDER the fields are folded in, and the width of each, are pinned by the hash of the block with every field moved: the number is what this
+    // build's fold makes of it, and was checked against an independent computation (FNV-1a over the documented layout in Python, started from the default
+    // hash above: marker 0x53, the two counts as four bytes each, the eleven floats by their bits, in declaration order). Adding a pin is not re-pinning
+    // one. Any swap of two fields, a field dropped or a count folded at another width moves it, and it reads no float a simulation made, so it does not
+    // depend on the machine.
+    SolverSettings everything;
+    for (const SolverFieldMove& move : kSolverFieldMoves) move.set(everything);
+    constexpr uint64_t kEveryFieldMoved = 6751758342330531339ull;
+    CHECK_MSG(hashWithSolver(everything) == kEveryFieldMoved, "the fold order is pinned: " + std::to_string(hashWithSolver(everything)) + " against " + std::to_string(kEveryFieldMoved));
 
     // Two worlds that differ only in the order the fields were assigned are one world.
     SolverSettings forward;

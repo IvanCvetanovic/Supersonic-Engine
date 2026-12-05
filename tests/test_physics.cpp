@@ -4759,24 +4759,28 @@ static void testSleepSettings() {
     CHECK_MSG(!spinner(SolverSettings{}) && spinner(spinTolerant), "a body turning at 0.08 rad/s sleeps with an angular threshold of 0.1 and not with 0.05");
 
     // A sleeper that something else moves wakes when it has moved further than the wake distance: 5e-4 is past the default 1e-4 and inside 1e-3.
-    const auto moved = [](const SolverSettings& solver) {
+    // (Along each axis in turn: the test of the three is three comparisons, and a copy of one of them is a plausible slip.)
+    const auto moved = [](const SolverSettings& solver, int axis) {
         entt::registry registry;
         setSolver(registry, solver);
         const auto body = makeBox(registry, glm::vec3(0.0f, 5.0f, 0.0f));
         registry.get<RigidBodyComponent>(body).useGravity = false;
         for (int i = 0; i < 40; ++i) PhysicsSystem::Update(registry, 1.0f / 60.0f);
         const bool asleep = registry.get<RigidBodyComponent>(body).isSleeping;
-        registry.get<TransformComponent>(body).position.x += 5e-4f;
+        registry.get<TransformComponent>(body).position[axis] += 5e-4f;
         PhysicsSystem::Update(registry, 1.0f / 60.0f);
         return std::make_pair(asleep, registry.get<RigidBodyComponent>(body).isSleeping);
     };
     SolverSettings loose;
     loose.sleepWakeDistance = 1e-3f;
-    const auto atDefault = moved(SolverSettings{});
-    const auto atLoose = moved(loose);
-    CHECK_MSG(atDefault.first && atLoose.first, "both sleepers were asleep before they were moved (the premise)");
-    CHECK_MSG(!atDefault.second, "a sleeper moved by 5e-4 wakes at the default wake distance");
-    CHECK_MSG(atLoose.second, "and stays asleep with a wake distance of 1e-3");
+    for (int axis = 0; axis < 3; ++axis) {
+        const std::string name = std::string(1, "xyz"[axis]);
+        const auto atDefault = moved(SolverSettings{}, axis);
+        const auto atLoose = moved(loose, axis);
+        CHECK_MSG(atDefault.first && atLoose.first, "both sleepers were asleep before they were moved along " + name + " (the premise)");
+        CHECK_MSG(!atDefault.second, "a sleeper moved by 5e-4 along " + name + " wakes at the default wake distance");
+        CHECK_MSG(atLoose.second, "and stays asleep with a wake distance of 1e-3, along " + name);
+    }
 }
 
 // A ball of restitution 0.9 dropped so that it lands at `speed` on a bare floor; how fast it leaves.
@@ -5024,12 +5028,14 @@ static void testStepSettingSplitsATickIntoSubsteps() {
         const int count = std::max(1, static_cast<int>(std::lround(tick / (1.0f / 60.0f))));
         return SolverSettings::Substep{count, tick / static_cast<float>(count)};
     };
-    for (const float tick : {1.0f / 60.0f, 1.0f / 20.0f, 1.0f / 30.0f, 1.0f / 240.0f, 1.0f / 45.0f, 0.1f, 0.0001f}) {
+    // (0.125, 0.175 and 0.225 are where dividing the tick by the step and multiplying it by the rate round differently: 7 steps and not 8 for an 8 Hz tick.)
+    for (const float tick : {1.0f / 60.0f, 1.0f / 20.0f, 1.0f / 30.0f, 1.0f / 240.0f, 1.0f / 45.0f, 0.1f, 0.0001f, 0.125f, 0.175f, 0.225f}) {
         const SolverSettings::Substep now = at60.Substeps(tick);
         const SolverSettings::Substep then = legacy(tick);
         CHECK_MSG(now.count == then.count && bitsOf(now.step) == bitsOf(then.step), "at 60 Hz a tick of " + std::to_string(tick) + " s splits as it always did");
     }
 
+    CHECK_MSG(at60.Substeps(0.125f).count == 7, "an 8 Hz tick at 60 Hz is seven steps, as dividing the tick by the step has always rounded it");
     const auto one = at60.Substeps(sixtieth);
     CHECK_MSG(one.count == 1 && bitsOf(one.step) == bitsOf(1.0f / 60.0f), "a 1/60 tick at 60 Hz is one step of 1/60, bit for bit");
     const auto three = at60.Substeps(1.0f / 20.0f);
@@ -5238,6 +5244,99 @@ static void testAJointedSleeperWakesWhenItsNeighbourMovesFasterThanTheSleepThres
     CHECK_MSG(angularDeaf.second, "and does not at a threshold of 1");
 }
 
+// How far a box with no gravity and no velocity, overlapping what is under it by 0.1 m, is moved by ONE step, for a correction. With `ceiling` it is
+// wedged: a second plate overlaps it by 0.1 m from above as well.
+static float correctedBy(float correction, bool ceiling) {
+    entt::registry registry;
+    SolverSettings solver;
+    solver.correction = correction;
+    setSolver(registry, solver);
+    makeStaticBox(registry, glm::vec3(0.0f, -0.9f, 0.0f), glm::vec3(10.0f, 1.0f, 10.0f));   // its top is at -0.4
+    if (ceiling) makeStaticBox(registry, glm::vec3(0.0f, 0.9f, 0.0f), glm::vec3(10.0f, 1.0f, 10.0f));   // its underside is at +0.4
+    const auto box = makeBox(registry, glm::vec3(0.0f));
+    auto& body = registry.get<RigidBodyComponent>(box);
+    body.useGravity = false;
+    body.allowSleep = false;
+    body.restitution = 0.0f;
+    PhysicsSystem::Update(registry, 1.0f / 60.0f);
+    return registry.get<TransformComponent>(box).position.y;
+}
+
+static void testCorrectionSetsHowMuchOfTheOverlapAStepRemoves() {
+    // The position is pushed out by `correction` of what is beyond the slop: a box 0.1 m into its floor is 0.095 beyond, so it moves 0.095 at 1, 0.076 at
+    // the default 0.8, 0.038 at 0.4 and not at all at 0.
+    const float whole = correctedBy(1.0f, false);
+    const float normal = correctedBy(0.8f, false);
+    const float partial = correctedBy(0.4f, false);
+    const float none = correctedBy(0.0f, false);
+    std::printf("  a box 0.1 m into its floor moves %.5f (correction 1), %.5f (0.8), %.5f (0.4), %.5f (0) in one step\n", whole, normal, partial, none);
+    CHECK_MSG(test::nearly(whole, 0.095f, 0.002f), "a correction of 1 removes all that is beyond the slop: " + std::to_string(whole));
+    CHECK_MSG(test::nearly(normal, 0.076f, 0.002f) && correctedBy(0.8f, false) == normal, "the default 0.8 removes four fifths of it: " + std::to_string(normal));
+    CHECK_MSG(test::nearly(partial, 0.038f, 0.002f), "0.4 removes two fifths of it: " + std::to_string(partial));
+    CHECK_MSG(none == 0.0f, "and 0 removes none: " + std::to_string(none));
+
+    // WEDGED between two plates, the second pair is resolved from where the first left the box (the cached bounds are moved with it, or a body between
+    // two others is pushed twice as far as it should be): the second push is c * (0.1 + c * 0.095 - slop), and the net of the two is c squared
+    // times what is beyond the slop, whichever plate came first: 0.095 at 1, 0.0608 at 0.8, 0.0238 at 0.5. A correction that reaches the position but
+    // not the bounds (or the bounds but not the position) is a different number.
+    for (const auto& [correction, expected] : {std::pair{1.0f, 0.095f}, std::pair{0.8f, 0.0608f}, std::pair{0.5f, 0.02375f}}) {
+        const float net = std::fabs(correctedBy(correction, true));
+        CHECK_MSG(test::nearly(net, expected, 0.002f),
+                  "wedged, a correction of " + std::to_string(correction) + " moves the box " + std::to_string(net) + " m net, " + std::to_string(expected) + " expected");
+    }
+}
+
+// The bare collider as the SECOND body of its pair: a pair is ordered by where each body begins along x, so a slab wider than the block under it comes
+// first and the block (a collider with no body and no material) is the second. `slide` shoots the slab along the block at 1.5 m/s and returns how far it
+// goes in 2 s; otherwise it drops the slab (its own restitution 0) 0.5 m onto the block and returns the fastest it leaves at.
+static float onABareBlock(const SolverSettings& solver, bool slide) {
+    entt::registry registry;
+    setSolver(registry, solver);
+    makeStaticBox(registry, glm::vec3(0.0f, -0.5f, 0.0f), glm::vec3(2.0f, 1.0f, 2.0f));   // x from -1 to 1, its top at 0
+    const auto slab = makeBox(registry, glm::vec3(0.0f, slide ? 0.5f : 1.0f, 0.0f), 1.0f, glm::vec3(10.0f, 1.0f, 4.0f));
+    auto& body = registry.get<RigidBodyComponent>(slab);
+    body.friction = 0.4f;
+    body.restitution = 0.0f;
+    body.freezeRotation = true;
+    body.allowSleep = false;
+    if (slide) {
+        stepFor(registry, 0.3f);
+        const float start = registry.get<TransformComponent>(slab).position.x;
+        body.velocity.x = 1.5f;
+        stepFor(registry, 2.0f);
+        return registry.get<TransformComponent>(slab).position.x - start;
+    }
+    float best = 0.0f;
+    for (int i = 0; i < 90; ++i) {
+        PhysicsSystem::Update(registry, 1.0f / 60.0f);
+        best = std::max(best, body.velocity.y);
+    }
+    return best;
+}
+
+static void testTheDefaultMaterialIsTheMissingSideOfEitherSideOfAPair() {
+    // The same two checks as the bare floor's, with the bare collider second in its pair (a slab on a block), so that the two sides of the material code are
+    // each read: friction stops the slab where mu = 0.4 says (1.5 m/s: 0.287 m), and with a default friction of 0 it slides on; a landing returns 0.3 of its
+    // approach, and nothing at a default restitution of 0.
+    SolverSettings ice;
+    ice.defaultFriction = 0.0f;
+    SolverSettings dead;
+    dead.defaultRestitution = 0.0f;
+    SolverSettings lively;
+    lively.defaultRestitution = 0.9f;
+    const float stopped = onABareBlock(SolverSettings{}, true);
+    const float slid = onABareBlock(ice, true);
+    std::printf("  a slab shot along a bare block at 1.5 m/s slides %.3f m (defaultFriction 0.4) and %.3f m (0)\n", stopped, slid);
+    CHECK_MSG(test::nearly(stopped, 2.25f / (2.0f * 0.4f * 9.81f), 0.06f), "at the default it stops where mu = 0.4 says: " + std::to_string(stopped));
+    CHECK_MSG(slid > 3.0f * stopped, "with a default friction of 0 it slides on: " + std::to_string(slid));
+    const float atDefault = onABareBlock(SolverSettings{}, false);
+    const float withDead = onABareBlock(dead, false);
+    const float withLively = onABareBlock(lively, false);
+    std::printf("  a restitution 0 slab landing on a bare block from 0.5 m leaves at %.3f (default 0.3), %.3f (0) and %.3f (0.9) m/s\n", atDefault, withDead, withLively);
+    CHECK_MSG(test::nearly(atDefault, 0.3f * std::sqrt(2.0f * 9.81f * 0.5f), 0.3f), "at the default about 0.3 of the approach: " + std::to_string(atDefault));
+    CHECK_MSG(withDead < 0.1f && withLively > 2.0f * atDefault, "none at 0 and clearly more at 0.9: " + std::to_string(withDead) + " and " + std::to_string(withLively));
+}
+
 // ---- S32: the table the scene writer and the Inspector share, and the pure pieces of the Inspector's group ----------------------------------
 
 static void testTheSolverTableNamesEveryFieldOnceInDeclarationOrder() {
@@ -5378,6 +5477,11 @@ static void testTheEffectiveSolverRateIsWhatTheTickAndTheStepMake() {
     SolverSettings broken;
     broken.stepHz = std::numeric_limits<float>::quiet_NaN();
     CHECK_MSG(FormatSolverRate(broken, sixtieth) == FormatSolverRate(at60, sixtieth), "an unsafe rate is shown as the 60 Hz the solver uses");
+    SolverSettings absurd;
+    absurd.stepHz = 1000.0f;
+    CHECK_MSG(FormatSolverRate(absurd, sixtieth) == "Game tick 60.0 Hz. Solver: 8 steps a tick, 480.0 Hz.",
+              "a rate above the ceiling is shown as the ceiling it is held to, and asks for nothing more: " + FormatSolverRate(absurd, sixtieth));
+    CHECK_MSG(FormatSolverRate(absurd, sixtieth).find("1000") == std::string::npos, "and never shows the 1000 that was typed");
 }
 
 static void runTests() {
@@ -5544,6 +5648,8 @@ static void runTests() {
     testStepSettingSplitsATickIntoSubsteps();
     testSettingsSetFromCodeAreSanitisedBeforeTheSolverReadsThem();
     testRestVelocityAlsoStopsALandingOnTheWorldGroundPlane();
+    testCorrectionSetsHowMuchOfTheOverlapAStepRemoves();
+    testTheDefaultMaterialIsTheMissingSideOfEitherSideOfAPair();
     testAJointedSleeperWakesWhenItsNeighbourMovesFasterThanTheSleepThresholds();
     testTheSolverTableNamesEveryFieldOnceInDeclarationOrder();
     testTheInspectorsRowsReadResetAndMarkTheirOwnFieldOnly();
