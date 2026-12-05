@@ -649,12 +649,15 @@ ShapeRay exactShapeRay(const QueryShape& shape, const glm::vec3& origin, const g
     return out;
 }
 
+// What +infinity is taken to be, as a range or a radius: past any distance a float world holds, and a number whose square is still a float.
+constexpr float kUnbounded = 1e30f;
+
 // What a ray's inputs have to be for there to be an answer, and the unit direction. +infinity is an unbounded ray.
 bool prepareRay(const glm::vec3& origin, const glm::vec3& direction, float& maxDistance, glm::vec3& ray) {
     if (!finite(origin) || !finite(direction)) return false;
     // A NaN or a non-positive range is no range at all.
     if (!(maxDistance > 0.0f)) return false;
-    if (std::isinf(maxDistance)) maxDistance = 1e30f;
+    if (std::isinf(maxDistance)) maxDistance = kUnbounded;
 
     const float length = glm::length(direction);
     // A zero-length direction has no meaning; normalising it would be a NaN that silently reports a hit at an
@@ -1058,7 +1061,9 @@ QueryFilter QueryFilter::ForMover(const entt::registry& registry, entt::entity m
     else found = false;
 
     if (found) {
-        filter.layerMask = collidesWith;
+        // The solver pairs two bodies only when each one's collidesWith meets the other's layer, and no mask meets layer 0: a mover on it
+        // touches nothing, so its filter sees nothing. (moverLayer = 0 cannot say so: the filter reads it as "no restriction".)
+        filter.layerMask = layer != 0u ? collidesWith : 0u;
         filter.moverLayer = layer;
     }
     return filter;
@@ -1259,6 +1264,10 @@ void PhysicsSystem::OverlapSphere(entt::registry& registry, const glm::vec3& cen
         legacyOverlapSphere(registry, centre, radius, outEntities, filter);
         return;
     }
+    // +infinity is an unbounded sphere, as it is an unbounded ray, and as it was before S3 (`inf * inf` is inf, so everything was within
+    // reach); a shape probe refuses a non-finite radius, so it is turned into the number that stands for it here. A NaN and -infinity are
+    // still nothing.
+    if (radius > 0.0f && std::isinf(radius)) radius = kUnbounded;
     // A sphere is a capsule of no length, so this is the same walk as any other probe.
     OverlapShape(registry, PhysicsShape::MakeSphere(centre, radius), outEntities, filter);
 }

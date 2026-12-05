@@ -2305,6 +2305,54 @@ void testARayFromAFarStillFindsARoundShapeItClearlyHitsAndPutsTheHitWhereItIs() 
     if (pillMissed != 0) std::printf("  %d of %d capsule rays missed\n", pillMissed, pillTried);
 }
 
+// OverlapSphere with an infinite radius found nothing since S3 (the probe refuses a non-finite radius), where the old signature found
+// everything (`radius <= 0` was its only refusal, and inf * inf is inf). +infinity is an unbounded sphere as it is an unbounded ray; a NaN
+// radius and -infinity are still nothing.
+void testAnOverlapSphereOfInfiniteRadiusFindsEverythingAsItDid() {
+    entt::registry registry;
+    makeBox(registry, glm::vec3(0.0f), glm::vec3(1.0f));
+    makeSphere(registry, glm::vec3(1000.0f, 0.0f, 0.0f), 1.0f);
+    makeCapsule(registry, glm::vec3(0.0f, -500.0f, 0.0f), 0.5f, 2.0f);
+    makeBox(registry, glm::vec3(0.0f, 0.0f, 1.0e6f), glm::vec3(1.0f));
+    CHECK_EQ(sphereOverlaps(registry, glm::vec3(0.0f), kInf).size(), size_t{4});
+    CHECK_EQ(sphereOverlaps(registry, glm::vec3(0.0f), kInf, old()).size(), size_t{4});
+    CHECK_EQ(sphereOverlaps(registry, glm::vec3(0.0f), 1.0e30f).size(), size_t{4});
+    CHECK(sphereOverlaps(registry, glm::vec3(0.0f), -kInf).empty());
+    CHECK(sphereOverlaps(registry, glm::vec3(0.0f), kNaN).empty());
+    CHECK(sphereOverlaps(registry, glm::vec3(kNaN, 0.0f, 0.0f), kInf).empty());
+    // A shape probe is as strict as it was: a non-finite radius there is a probe nobody can ask about.
+    std::vector<entt::entity> found;
+    PhysicsSystem::OverlapShape(registry, PhysicsShape::MakeSphere(glm::vec3(0.0f), kInf), found, QueryFilter{});
+    CHECK(found.empty());
+}
+
+// A mover on layer 0 collides with nothing: the solver pairs two bodies only when each one's collidesWith meets the other's layer, and
+// nothing meets layer 0. ForMover wrote moverLayer = 0, which the filter reads as "no restriction", so the filter of a body that touches
+// nothing saw everything.
+void testAMoverOnLayerZeroSeesNothing() {
+    entt::registry registry;
+    const entt::entity mover = makeBox(registry, glm::vec3(0.0f), glm::vec3(1.0f));
+    {
+        auto& collider = registry.get<BoxColliderComponent>(mover);
+        collider.layer = 0u;
+        collider.collidesWith = kQueryAllLayers;
+    }
+    makeBox(registry, glm::vec3(5.0f, 0.0f, 0.0f), glm::vec3(1.0f));
+    const QueryFilter filter = QueryFilter::ForMover(registry, mover);
+    CHECK(filter.ignore == mover);
+    CHECK_MSG(!PhysicsSystem::Raycast(registry, glm::vec3(0.0f, 0.0f, 0.0f), kPlusX, 100.0f, filter).hit, "a ray from a body that collides with nothing hits nothing");
+    std::vector<PhysicsSystem::RayHit> all;
+    PhysicsSystem::RaycastAll(registry, glm::vec3(0.0f), kPlusX, 100.0f, filter, all);
+    CHECK(all.empty());
+    std::vector<entt::entity> found;
+    PhysicsSystem::OverlapShape(registry, PhysicsShape::MakeSphere(glm::vec3(5.0f, 0.0f, 0.0f), 2.0f), found, filter);
+    CHECK(found.empty());
+
+    // And the same body on layer 1 sees what the solver would let it touch.
+    registry.get<BoxColliderComponent>(mover).layer = 1u;
+    CHECK(PhysicsSystem::Raycast(registry, glm::vec3(0.0f), kPlusX, 100.0f, QueryFilter::ForMover(registry, mover)).hit);
+}
+
 // A box probe with no thickness, or less than a ten-thousandth of a unit of it, found a box and a capsule and a sphere and never a hull:
 // CollisionHull::MakeInstance refuses a basis whose determinant is under 1e-12, so the probe could not be placed as a hull and the hull
 // branch skipped it. (This case used to say a flat probe finds nothing against a hull, which pinned the hole and not the rule.) A box probe's
@@ -3860,6 +3908,8 @@ static void runTests() {
     testAShapeBeyondWhatAFloatCanSquareIsAMissAndNeverANaNHit();
     testACapsuleHitFromWithinARoundingErrorOfItsSurfaceIsNeverAMissOrAnInteriorPoint();
     testARayFromAFarStillFindsARoundShapeItClearlyHitsAndPutsTheHitWhereItIs();
+    testAnOverlapSphereOfInfiniteRadiusFindsEverythingAsItDid();
+    testAMoverOnLayerZeroSeesNothing();
     testAFlatOrTinyBoxProbeFindsAHullAsItFindsABox();
     testAnInvalidColliderIsEmptyToOverlapsAsToRays();
     testAPointInTheFarEndOfAVeryShortCapsuleIsInIt();
