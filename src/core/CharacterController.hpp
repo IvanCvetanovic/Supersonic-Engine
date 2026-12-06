@@ -84,8 +84,12 @@ public:
     // that crouches between two ticks of its platform is still carried by the platform's move of the tick.
     static bool TrySetHeight(entt::registry& registry, entt::entity entity, float newHeight);
 
-    // How many warnings have been LOGGED, process-wide (each entity and reason once: a refusal that is a mistake of the game's, a parented floor): for the test that holds "logs once".
+    // How many warnings have been LOGGED, process-wide (each entity, reason and scene once: a refusal that is a mistake of the game's, a parented floor): for the test that holds "logs once".
     static int LoggedWarnings();
+
+    // Forgets which warnings were logged, so that the next of each says itself again. The memory is bounded (64 keys, forgotten when full) and keyed by the scene, so a game has no need of this;
+    // a test that counts the lines of a bound needs to start from an empty memory.
+    static void ForgetWarnings();
 };
 
 } // namespace Supersonic

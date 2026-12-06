@@ -2204,6 +2204,7 @@ void testAnOverflowingOrNonFiniteMoveIsRefusedAndChangesNothing() {
 // The log of a refusal is once per entity, reason AND SCENE: a handle is reused by the next load of the same scene, so a second Play of a scene with the same mistake logged nothing and a
 // parented character just stopped moving without a word. And the memory is bounded: past 64 distinct (entity, reason, scene) the oldest are forgotten and say it again.
 void testTheWarningsAreOncePerSceneAndTheMemoryOfThemIsBounded() {
+    CharacterController::ForgetWarnings();   // the memory is the process's: start from an empty one, so that the bound is counted from 0
     entt::registry registry;
     SceneGeneration& generation = registry.ctx().emplace<SceneGeneration>();
     generation.value = 9000;
@@ -2218,20 +2219,26 @@ void testTheWarningsAreOncePerSceneAndTheMemoryOfThemIsBounded() {
     generation.value = 9001;   // the scene was loaded again (Stop, undo, a load): the same handle, another scene
     for (int i = 0; i < 5; ++i) CharacterController::Move(registry, who, glm::vec3(1.0f, 0.0f, 0.0f), kTick);
     CHECK_MSG(CharacterController::LoggedWarnings() - start == 2, "and says so again in the next scene, once");
-    // The bound: seventy parented characters of one scene say it once each, then the first of them is no longer remembered and the last is.
+    // The bound: the memory holds 64 (entity, reason, scene) keys. Sixty-four parented characters of one scene say it once each and are all remembered; the sixty-fifth empties the memory
+    // (a repeat is better than silence, and a set that never shrinks is a leak), so the first of them says it again and the newest does not.
     generation.value = 9002;
+    CharacterController::ForgetWarnings();
     std::vector<entt::entity> crowd;
-    for (int i = 0; i < 70; ++i) {
+    for (int i = 0; i < 65; ++i) {
         crowd.push_back(hero(registry, glm::vec3(static_cast<float>(i) * 3.0f, 0.92f, 10.0f)));
         registry.emplace<HierarchyComponent>(crowd.back()).parent = mother;
     }
     const int crowded = CharacterController::LoggedWarnings();
-    for (const entt::entity one : crowd) CharacterController::Move(registry, one, glm::vec3(1.0f, 0.0f, 0.0f), kTick);
-    CHECK_MSG(CharacterController::LoggedWarnings() - crowded == 70, "seventy characters, seventy lines");
-    CharacterController::Move(registry, crowd.back(), glm::vec3(1.0f, 0.0f, 0.0f), kTick);
-    CHECK_MSG(CharacterController::LoggedWarnings() - crowded == 70, "the newest is still remembered");
+    for (int i = 0; i < 64; ++i) CharacterController::Move(registry, crowd[static_cast<size_t>(i)], glm::vec3(1.0f, 0.0f, 0.0f), kTick);
+    CHECK_MSG(CharacterController::LoggedWarnings() - crowded == 64, "sixty-four characters, sixty-four lines");
     CharacterController::Move(registry, crowd.front(), glm::vec3(1.0f, 0.0f, 0.0f), kTick);
-    CHECK_MSG(CharacterController::LoggedWarnings() - crowded == 71, "the oldest was forgotten when the memory was full, and says it again (the memory does not grow without limit)");
+    CHECK_MSG(CharacterController::LoggedWarnings() - crowded == 64, "and all sixty-four are remembered (the first says nothing again)");
+    CharacterController::Move(registry, crowd.back(), glm::vec3(1.0f, 0.0f, 0.0f), kTick);
+    CHECK_MSG(CharacterController::LoggedWarnings() - crowded == 65, "the sixty-fifth is a line of its own, and empties the memory");
+    CharacterController::Move(registry, crowd.back(), glm::vec3(1.0f, 0.0f, 0.0f), kTick);
+    CHECK_MSG(CharacterController::LoggedWarnings() - crowded == 65, "the newest is remembered");
+    CharacterController::Move(registry, crowd.front(), glm::vec3(1.0f, 0.0f, 0.0f), kTick);
+    CHECK_MSG(CharacterController::LoggedWarnings() - crowded == 66, "and the oldest was forgotten, and says it again (the memory does not grow without limit)");
 }
 
 // THE CARRY IS A MOTION OF ITS OWN. A platform that RISES into its rider by more than the skin and a millimetre in a tick had that rider's start reported as an overlap, pushed out by the full

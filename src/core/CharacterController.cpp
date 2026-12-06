@@ -254,6 +254,8 @@ struct Touched {
 
 int CharacterController::LoggedWarnings() { return g_warnings; }
 
+void CharacterController::ForgetWarnings() { warned().clear(); }
+
 CharacterMoveResult CharacterController::Move(entt::registry& registry, entt::entity entity, const glm::vec3& desiredVelocity, float dt, const CharacterMoveOptions& options) {
     CharacterMoveResult result;
     const auto refuse = [&result]() {
@@ -534,12 +536,6 @@ CharacterMoveResult CharacterController::Move(entt::registry& registry, entt::en
         if (glm::dot(remaining, original) <= 0.0f) remaining = glm::vec3(0.0f);
         ++slides;
         if (slides >= maxSlides) break;
-    }
-
-    // A sum that overflowed past every check above (a start near the largest float plus a motion) is not a place to stand either: refused, with nothing written.
-    if (!finite3(position)) {
-        warnOnce(registry, entity, 5, "A character's velocity, tick, position or collider overflows or is not a number: it is not moved.");
-        return refuse();
     }
 
     // ---- 4. The floor ----
