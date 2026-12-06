@@ -480,6 +480,18 @@ bool PhysicsSystem::IgnoreCollision(entt::registry& registry, entt::entity a, en
     const bool present = at != pairs.end() && *at == key;
     if (ignore && !present) pairs.insert(at, key);
     if (!ignore && present) pairs.erase(at);
+    if (ignore == present) return true;   // already as asked: nothing changed, so nothing is woken (a script may ask every tick)
+
+    // The pair's rule just changed, and a sleeper is woken only by pair processing: an ignored pair is dropped before the pair loop, so a body asleep on its ignored support
+    // (a crate on a trapdoor a script then opens) would hang in the air for ever, and a lifted exception between two sleepers that overlap would leave them inside each
+    // other, because nobody pushes a sleeping pair apart. The same two statements as the step's own "something wrote to a sleeper" wake; a body resting on the woken one
+    // is woken by the pair that is still there, a step or two later, as in any stack.
+    for (const entt::entity entity : {a, b}) {
+        if (auto* rigid = registry.try_get<RigidBodyComponent>(entity)) {
+            rigid->isSleeping = false;
+            rigid->sleepTimer = 0.0f;
+        }
+    }
     return true;
 }
 

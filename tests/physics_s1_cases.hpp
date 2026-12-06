@@ -489,6 +489,82 @@ static void testIgnoreCollisionLetsTwoBodiesPassAndOnlyThose() {
 }
 
 
+// A review pass found that IgnoreCollision changed what the next step reads and woke nobody: a body asleep on (or inside) its ignored partner stayed asleep, because a
+// sleeper is woken by pair processing and an ignored pair is dropped before the pair loop, so it hung in the air for ever (probe: y 0.4948, asleep 1, after 300 more steps).
+static void testIgnoringAPairWakesTheSleepersOfIt() {
+    const auto settle = [](entt::registry& registry, entt::entity watched) {
+        for (int i = 0; i < 240; ++i) PhysicsSystem::Update(registry, s1::kStep);
+        return registry.get<RigidBodyComponent>(watched).isSleeping;
+    };
+    // A box asleep on a static floor, whose floor is then ignored: it wakes at the call and falls through.
+    {
+        entt::registry registry;
+        const auto floor = makeStaticBox(registry, glm::vec3(0.0f, -0.5f, 0.0f), glm::vec3(40.0f, 1.0f, 40.0f));
+        const auto box = makeBox(registry, glm::vec3(0.0f, 1.0f, 0.0f));
+        CHECK_MSG(settle(registry, box), "the premise: the box came to rest and went to sleep");
+        const float restingY = registry.get<TransformComponent>(box).position.y;
+        CHECK(PhysicsSystem::IgnoreCollision(registry, box, floor));
+        CHECK_MSG(!registry.get<RigidBodyComponent>(box).isSleeping, "ignoring the support of a sleeper wakes it, at the call");
+        for (int i = 0; i < 120; ++i) PhysicsSystem::Update(registry, s1::kStep);
+        CHECK_MSG(registry.get<TransformComponent>(box).position.y < restingY - 5.0f, "and it falls through the floor it no longer collides with: " + std::to_string(registry.get<TransformComponent>(box).position.y));
+    }
+    // Two sleepers, one on the other, and the lower one's support ignored: the lower falls, and the upper (asleep on it) is woken by the pair that is still there and drops to the floor.
+    {
+        entt::registry registry;
+        const auto floor = makeStaticBox(registry, glm::vec3(0.0f, -0.5f, 0.0f), glm::vec3(40.0f, 1.0f, 40.0f));
+        const auto lower = makeBox(registry, glm::vec3(0.0f, 1.0f, 0.0f));
+        const auto upper = makeBox(registry, glm::vec3(0.0f, 2.2f, 0.0f));
+        CHECK_MSG(settle(registry, upper) && registry.get<RigidBodyComponent>(lower).isSleeping, "the premise: both boxes are asleep");
+        CHECK(PhysicsSystem::IgnoreCollision(registry, lower, floor));
+        for (int i = 0; i < 180; ++i) PhysicsSystem::Update(registry, s1::kStep);
+        CHECK_MSG(registry.get<TransformComponent>(lower).position.y < -5.0f, "the lower box falls through the floor it ignores: " + std::to_string(registry.get<TransformComponent>(lower).position.y));
+        // The upper box was asleep on the lower one and is NOT in the exception: it follows the lower one down until the floor (which it still collides with) takes it.
+        CHECK_MSG(std::fabs(registry.get<TransformComponent>(upper).position.y - 0.5f) < 0.03f,
+                  "the box that rested on it was woken and lands on the floor, 1 m lower than it slept: " + std::to_string(registry.get<TransformComponent>(upper).position.y));
+    }
+    // LIFTING an exception between two sleepers that overlap wakes them too: two asleep bodies inside each other are not pushed apart by anyone.
+    {
+        entt::registry registry;
+        PhysicsSettings settings;
+        settings.gravity = glm::vec3(0.0f);
+        registry.ctx().insert_or_assign<PhysicsSettings>(std::move(settings));
+        const auto first = makeBox(registry, glm::vec3(0.0f, 0.0f, 0.0f));
+        const auto second = makeBox(registry, glm::vec3(0.5f, 0.0f, 0.0f));
+        CHECK(PhysicsSystem::IgnoreCollision(registry, first, second));
+        CHECK_MSG(settle(registry, first) && registry.get<RigidBodyComponent>(second).isSleeping, "the premise: two ignored, overlapping boxes went to sleep");
+        CHECK(PhysicsSystem::IgnoreCollision(registry, first, second, false));
+        CHECK_MSG(!registry.get<RigidBodyComponent>(first).isSleeping && !registry.get<RigidBodyComponent>(second).isSleeping, "lifting the exception wakes both");
+        for (int i = 0; i < 60; ++i) PhysicsSystem::Update(registry, s1::kStep);
+        CHECK_MSG(std::fabs(registry.get<TransformComponent>(first).position.x - registry.get<TransformComponent>(second).position.x) > 0.95f, "and they are pushed apart");
+    }
+    // A call that CHANGES NOTHING wakes nobody: a script that asks every tick ("ignore while I duck") must not hold a body awake for ever.
+    {
+        entt::registry registry;
+        const auto floor = makeStaticBox(registry, glm::vec3(0.0f, -0.5f, 0.0f), glm::vec3(40.0f, 1.0f, 40.0f));
+        const auto box = makeBox(registry, glm::vec3(0.0f, 1.0f, 0.0f));
+        const auto other = makeBox(registry, glm::vec3(10.0f, 1.0f, 0.0f));
+        CHECK(PhysicsSystem::IgnoreCollision(registry, box, other));
+        CHECK_MSG(settle(registry, box), "the premise: the box is asleep with an exception to a far body in force");
+        CHECK(PhysicsSystem::IgnoreCollision(registry, other, box));
+        CHECK_MSG(registry.get<RigidBodyComponent>(box).isSleeping, "ignoring a pair that is already ignored changes nothing, and wakes nothing");
+        CHECK(PhysicsSystem::IgnoreCollision(registry, box, floor, false));
+        CHECK_MSG(registry.get<RigidBodyComponent>(box).isSleeping, "and neither does lifting an exception that was never there");
+    }
+    // An entity with no rigid body (a static collider) has nothing to wake, and a refused call wakes nothing.
+    {
+        entt::registry registry;
+        const auto floor = makeStaticBox(registry, glm::vec3(0.0f, -0.5f, 0.0f), glm::vec3(40.0f, 1.0f, 40.0f));
+        const auto box = makeBox(registry, glm::vec3(0.0f, 1.0f, 0.0f));
+        CHECK_MSG(settle(registry, box), "the premise: asleep");
+        CHECK_MSG(!PhysicsSystem::IgnoreCollision(registry, box, box) && registry.get<RigidBodyComponent>(box).isSleeping, "a refused call (an entity with itself) leaves the sleeper asleep");
+        const auto gone = registry.create();
+        registry.destroy(gone);
+        CHECK_MSG(!PhysicsSystem::IgnoreCollision(registry, box, gone) && registry.get<RigidBodyComponent>(box).isSleeping, "so does a destroyed partner");
+        CHECK(PhysicsSystem::IgnoreCollision(registry, floor, box));
+        CHECK_MSG(!registry.get<RigidBodyComponent>(box).isSleeping, "and the argument order does not matter");
+    }
+}
+
 // ---- step 1: a trigger is reported for a body that is moved by code ------------------------------------------------------------------------------------------------
 
 static void testAStaticTriggerReportsAKinematicBody() {
@@ -836,6 +912,7 @@ static void runS1PhysicsCases() {
     testApproachSpeedSurvivesTheBrakingStep();
     testLayerNamesResolveToMasks();
     testIgnoreCollisionLetsTwoBodiesPassAndOnlyThose();
+    testIgnoringAPairWakesTheSleepersOfIt();
     testAStaticTriggerReportsAKinematicBody();
     testAKinematicTriggerReportsAgainstAStaticWall();
     testTwoStaticsAndASolidKinematicPairStayUnreported();
