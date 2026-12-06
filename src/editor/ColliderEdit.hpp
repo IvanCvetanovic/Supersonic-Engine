@@ -110,6 +110,10 @@ struct DragState {
     float startParam{0.0f};
     glm::vec3 planeNormal{0.0f};
     glm::vec3 startPoint{0.0f};
+    // A capsule's radius handle: the unit direction across the capsule, in the plane, that the radius is measured along (zero for a sphere,
+    // whose radius is the distance from its centre). Measured along it and not as the distance from the axis, because in a view that is
+    // tilted toward the capsule's axis the distance from the axis grows with a movement along the axis's picture too.
+    glm::vec3 radialDir{0.0f};
 };
 
 // Takes the state at the start of a drag. `valid` is false when `handle` is not one this entity's collider has, or the mouse ray cannot
@@ -125,7 +129,7 @@ DragState BeginDrag(const entt::registry& registry, entt::entity entity, const H
 //           along that local axis (axisScale is the world matrix's column length, the number the solver multiplies by).
 //   Corner  two Face drags, one per axis, by the two components of the move.
 //   Sphere radius   the distance from the centre / the LARGEST column length (the solver's rule), the move taken from where the grab began.
-//   Capsule radius  the distance from the capsule's axis / the larger of the X and Z column lengths.
+//   Capsule radius  the distance from the capsule's axis across the view (along the handle's direction) / the larger of the X and Z column lengths.
 //   CapEnd  height (TOTAL, caps included) += delta / (Y column length), center.y += delta / (2 Y column length): the other end stays.
 // Everything is clamped to kMinSize, and a clamped drag moves the centre by what the size actually did, so the opposite face stays put.
 bool ApplyDrag(entt::registry& registry, entt::entity entity, const DragState& state, const Ray& mouse, float snap = 0.0f);

@@ -412,6 +412,9 @@ uint32_t EmitColliderOf(entt::registry& registry, WorldShapes& shapes, entt::ent
     if (entity == entt::null || !registry.valid(entity) || !registry.all_of<WorldTransformComponent>(entity)) return 0;
     const Kind kind = kindOf(registry, entity);
     if (kind == Kind::None) return 0;
+    // As EmitColliders does, and for the same reason: the terrain cache is keyed by descriptor, so a tool that draws the selected field every
+    // frame while a height slider is dragged would otherwise grow it without a bound in edit mode, where no solver step trims it.
+    HeightfieldCache::For(registry).Trim();
     emitColliderLines(registry, shapes, entity, kind, settings, palette);
     return linesSince(shapes, before);
 }

@@ -194,10 +194,9 @@ bool Raycast::IntersectRayCapsule(const glm::vec3& origin, const glm::vec3& dire
             const float root = std::sqrt(discriminant);
             include(std::max((-halfB - root) / quadratic, slabLow), std::min((-halfB + root) / quadratic, slabHigh));
         }
-    } else if (c <= 0.0f) {
-        // Parallel to the axis and inside the cylinder's radius: inside it for as long as it is between the end planes.
-        include(slabLow, slabHigh);
     }
+    // A ray parallel to the axis has no side to enter or leave, and needs none: it goes in through one end ball and out through the other, which
+    // the two balls above have already given, so the earliest entry and the latest exit are the whole interval.
 
     if (!any || last < 0.0f) return false;
     outTNear = first;

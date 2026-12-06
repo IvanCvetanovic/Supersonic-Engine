@@ -64,10 +64,12 @@ float largestOf(const glm::vec3& v) { return std::max({v.x, v.y, v.z}); }
 // The axes of the box a corner handle is on that are not the corner's two: the one the view looks along.
 int thirdAxis(int a, int b) { return 3 - a - b; }
 
-// The distance of a point from a sphere's centre, or from a capsule's axis: what a radius handle measures.
+// What a radius handle measures: a sphere's is the distance from its centre; a capsule's is how far the point is from its axis ACROSS the view
+// (along the handle's own direction), which is the same distance when the capsule is seen side on and does not grow when the pointer moves along
+// the axis's picture in a view that is tilted toward it.
 float radialDistance(const DragState& state, const glm::vec3& point) {
-    glm::vec3 v = point - state.centre;
-    if (state.kind == Kind::Capsule) v -= state.axes[1] * glm::dot(v, state.axes[1]);
+    const glm::vec3 v = point - state.centre;
+    if (state.kind == Kind::Capsule) return glm::dot(v, state.radialDir);
     return glm::length(v);
 }
 
@@ -279,6 +281,9 @@ DragState BeginDrag(const entt::registry& registry, entt::entity entity, const H
         // The plane through the handle that faces the camera, which holds the centre (the handle is across the view from it).
         state.planeNormal = unitOr(handle.normal, unitOr(mouse.direction, glm::vec3(0.0f, 0.0f, -1.0f)));
         state.lineOrigin = handle.position;
+        if (shape.kind == Kind::Capsule) {
+            state.radialDir = unitOr(handle.direction, unitOr(glm::cross(shape.axes[1], state.planeNormal), shape.axes[0]));
+        }
         if (!planeHit(handle.position, state.planeNormal, mouse, state.startPoint)) return state;
         break;
     }

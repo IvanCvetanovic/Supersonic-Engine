@@ -370,6 +370,18 @@ along its normal from about the middle of where the two colliders' bounds overla
 between ticks, and `tools/check.sh validation` requires N of at least M minus 2 on it.
 
 ```bash
+# The editor's Collider tool (key C, S22b) on the REAL window, with nobody at the mouse: a program that runs the editor with the tool on and one of four colliders
+# it adds selected, so that --screenshot-ui shows the outline and the handles through ImGui's own Vulkan backend. A hidden window has no pointer, so this shows
+# the tool at rest; dragging is a person's (docs/planning/2026-12-06-s22b-local-handoff.md has the checklist).
+SUPERSONIC_COLLIDER_HOST_SELECT=capsule xvfb-run -a -s "-screen 0 1600x900x24" build/tests/collider_tool_host \
+    --hidden --frames 12 --fixed-step --window 1600x900 --screenshot-ui shot_ui.png
+# SUPERSONIC_COLLIDER_HOST_SELECT=box|sphere|capsule|volume|none, SUPERSONIC_COLLIDER_HOST_TOOL=collider|transform (the control), SUPERSONIC_COLLIDER_HOST_ORTHOGRAPHIC=1
+```
+
+`tests/collider_tool_host.cpp` is built with the suites and is not one. The tool's arithmetic and its ImGui layer are `tests/test_collideredit.cpp`, which needs no window and no
+device; the host is for the one thing that suite cannot say, that the tool draws on the real window.
+
+```bash
 # How frames reach the screen, a ceiling on the frame rate, and the pointer a run starts asking for.
 ./build/Debug/SupersonicEngine.exe --hidden --fixed-step --frames 60 --present auto,vsync   # one switch mid-run
 ./build/Debug/SupersonicEngine.exe --hidden --window 640x360 --frames 601 --max-fps 60
