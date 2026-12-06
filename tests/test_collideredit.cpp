@@ -503,6 +503,25 @@ void testTheWorldDescriptionIsTheSolversPlacement() {
     CHECK_NEAR(other.radius, 0.5f * std::max(shape.scale.x, shape.scale.z));
     CHECK(!ColliderGeometry::Describe(registry, entity, Kind::Hull, other));
     CHECK(!ColliderGeometry::Describe(registry, entity, Kind::None, other));
+    // A sphere is the same extent on every axis; a capsule's is (radius, half height, radius).
+    ColliderGeometry::World ball;
+    CHECK(ColliderGeometry::Describe(registry, entity, Kind::Sphere, ball));
+    CHECK_MSG(ball.halfExtent == glm::vec3(ball.radius), "a sphere's half extent is its radius on every axis");
+    ColliderGeometry::World pill;
+    CHECK(ColliderGeometry::Describe(registry, entity, Kind::Capsule, pill));
+    CHECK_MSG(pill.halfExtent == glm::vec3(pill.radius, pill.halfHeight, pill.radius), "a capsule's is (radius, half height, radius)");
+    CHECK_NEAR(pill.halfHeight, std::max(2.0f * 0.5f * shape.scale.y, pill.radius));
+    // A kind the entity does not carry has no description: not a read through a null component.
+    const entt::entity onlyASphere = addTransformed(registry, glm::vec3(0.0f));
+    registry.emplace<SphereColliderComponent>(onlyASphere);
+    TransformSystem::UpdateWorldTransforms(registry);
+    ColliderGeometry::World absent;
+    CHECK_MSG(!ColliderGeometry::Describe(registry, onlyASphere, Kind::Box, absent) && !ColliderGeometry::Describe(registry, onlyASphere, Kind::Capsule, absent),
+              "an entity with only a sphere has no box and no capsule description");
+    const entt::entity onlyABox = addTransformed(registry, glm::vec3(0.0f));
+    registry.emplace<BoxColliderComponent>(onlyABox);
+    TransformSystem::UpdateWorldTransforms(registry);
+    CHECK_MSG(!ColliderGeometry::Describe(registry, onlyABox, Kind::Sphere, absent), "nor an entity with only a box a sphere");
 
     // A zero-length column has the identity axis, as the solver has it, and a scale of zero.
     registry.get<TransformComponent>(entity).scale = glm::vec3(1.0f, 0.0f, 1.0f);
@@ -1429,17 +1448,23 @@ struct HeadlessImGui {
 struct Frame {
     std::vector<ImDrawVert> vertices;
     std::vector<uint32_t> indices;   // into `vertices`, three to a triangle
+    std::vector<ImVec4> clipRects;   // of every draw command that draws something
 };
 
 // One frame with the gizmo drawing into a window that covers the viewport rectangle, as the editor's Viewport window does.
-Frame runFrame(ColliderGizmo& gizmo, entt::registry& registry, entt::entity selected, const CameraComponent& camera, bool editing, bool hovered) {
+Frame runFrame(ColliderGizmo& gizmo, entt::registry& registry, entt::entity selected, const CameraComponent& camera, bool editing, bool hovered,
+               bool windowCoversTheDisplay = false) {
     ImGui::NewFrame();
-    ImGui::SetNextWindowPos(ImVec2(kViewPos.x, kViewPos.y));
-    ImGui::SetNextWindowSize(ImVec2(kViewSize.x, kViewSize.y));
+    // Normally the window IS the viewport, as the editor's is (the image fills it). `windowCoversTheDisplay` makes the window larger than the
+    // viewport, so that what the gizmo itself restricts to the viewport can be told from what the window restricts.
+    ImGui::SetNextWindowPos(windowCoversTheDisplay ? ImVec2(0.0f, 0.0f) : ImVec2(kViewPos.x, kViewPos.y));
+    ImGui::SetNextWindowSize(windowCoversTheDisplay ? ImVec2(1280.0f, 720.0f) : ImVec2(kViewSize.x, kViewSize.y));
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
     ImGui::Begin("Viewport", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoMove |
                      ImGuiWindowFlags_NoBackground);   // the editor's viewport is covered by the image: no window colour is seen
+    const int clipStackBefore = ImGui::GetWindowDrawList()->_ClipRectStack.Size;
     gizmo.Draw(registry, selected, camera, ImVec2(kViewPos.x, kViewPos.y), ImVec2(kViewSize.x, kViewSize.y), editing, hovered);
+    CHECK_MSG(ImGui::GetWindowDrawList()->_ClipRectStack.Size == clipStackBefore, "the gizmo leaves the draw list's clip rectangles as it found them");
     ImGui::End();
     ImGui::PopStyleVar();
     ImGui::Render();
@@ -1448,6 +1473,9 @@ Frame runFrame(ColliderGizmo& gizmo, entt::registry& registry, entt::entity sele
     const ImDrawData* data = ImGui::GetDrawData();
     for (int n = 0; n < data->CmdListsCount; ++n) {
         const ImDrawList* list = data->CmdLists[n];
+        for (const ImDrawCmd& command : list->CmdBuffer) {
+            if (command.ElemCount > 0) frame.clipRects.push_back(command.ClipRect);
+        }
         const uint32_t base = static_cast<uint32_t>(frame.vertices.size());
         frame.vertices.insert(frame.vertices.end(), list->VtxBuffer.Data, list->VtxBuffer.Data + list->VtxBuffer.Size);
         for (int i = 0; i < list->IdxBuffer.Size; ++i) frame.indices.push_back(base + list->IdxBuffer.Data[i]);
@@ -1863,6 +1891,118 @@ void writeOverlay(const Frame& frame, const std::string& path) {
     for (const float value : rgba) file.put(static_cast<char>(static_cast<int>(std::lround(std::clamp(value, 0.0f, 1.0f) * 255.0f))));
 }
 
+void testTheGizmoKeepsToItsViewportAndDrawsWhatItHas() {
+    HeadlessImGui imgui;
+    ImGui::GetIO().AddMousePosEvent(5.0f, 5.0f);
+    entt::registry registry;
+    const entt::entity box = addGizmoBox(registry);
+    const CameraComponent camera = cameraAt(glm::vec3(1.5f, 2.2f, 14.0f), glm::vec3(1.5f, 2.2f, 0.0f), false);
+    ColliderGizmo gizmo;
+
+    // In a window bigger than the viewport (the editor's has a title and a tab bar, and docks beside other panels), what the gizmo draws is
+    // still cut to the viewport: every draw command's clip rectangle is inside it.
+    const Frame wide = runFrame(gizmo, registry, box, camera, true, false, true);
+    CHECK(!wide.clipRects.empty());
+    for (const ImVec4& clip : wide.clipRects) {
+        CHECK_MSG(clip.x >= kViewPos.x - 0.01f && clip.y >= kViewPos.y - 0.01f && clip.z <= kViewPos.x + kViewSize.x + 0.01f && clip.w <= kViewPos.y + kViewSize.y + 0.01f,
+                  "a draw command's clip rectangle is inside the viewport");
+    }
+
+    // Handles are squares with a dark border; a sphere's is a circle with one.
+    CHECK_MSG(countColour(wide, Brand::Bg0) > 0, "the squares have a border");
+    entt::registry spheres;
+    const entt::entity ball = addTransformed(spheres, glm::vec3(1.5f, 2.2f, 0.0f));
+    spheres.emplace<SphereColliderComponent>(ball).radius = 1.0f;
+    TransformSystem::UpdateWorldTransforms(spheres);
+    const Frame round = runFrame(gizmo, spheres, ball, camera, true, false);
+    CHECK_MSG(gizmo.Handles().size() == 1 && gizmo.Handles()[0].role == ColliderEdit::Handle::Role::Radius, "a sphere has one handle");
+    CHECK_MSG(countColour(round, Brand::Text) > 0 && countColour(round, Brand::Bg0) > 0, "a circle with a border");
+    // A radius handle is a circle: its fill has more than the four corners of a square (a filled circle of 16 segments is a fan of 16).
+    size_t fillVertices = 0;
+    for (const ImDrawVert& vertex : round.vertices) {
+        if ((vertex.col & 0x00FFFFFFu) == (ImGui::ColorConvertFloat4ToU32(Brand::Text) & 0x00FFFFFFu) && ((vertex.col >> IM_COL32_A_SHIFT) & 0xFF) == 255) ++fillVertices;
+    }
+    CHECK_MSG(fillVertices > 8, "filled as a circle and not a square (" + std::to_string(fillVertices) + " vertices)");
+
+    // The collider the solver ignores are drawn once each, dimmed, and the one that collides is not drawn again with them: with a sphere AND a capsule
+    // under a box, the bright outline is the box's alone, whatever the shadowed ones are.
+    const Frame solo = runFrame(gizmo, registry, box, camera, true, false);
+    const size_t brightAlone = countColour(solo, Brand::Good);
+    SphereColliderComponent& underSphere = registry.emplace<SphereColliderComponent>(box);
+    underSphere.radius = 0.6f;
+    const Frame withSphere = runFrame(gizmo, registry, box, camera, true, false);
+    CHECK_MSG(countColour(withSphere, Brand::Good) == brightAlone, "the dim sphere's lines are dim, and the bright count is the box's alone");
+    const size_t dimSphere = countColour(withSphere, Brand::Good, 40, 120);
+    registry.remove<SphereColliderComponent>(box);
+    registry.emplace<CapsuleColliderComponent>(box).radius = 0.3f;
+    const Frame withCapsule = runFrame(gizmo, registry, box, camera, true, false);
+    const size_t dimCapsule = countColour(withCapsule, Brand::Good, 40, 120);
+    registry.emplace<SphereColliderComponent>(box).radius = 0.6f;
+    const Frame withBoth = runFrame(gizmo, registry, box, camera, true, false);
+    CHECK_MSG(dimSphere > 0 && dimCapsule > 0, "each shadowed collider is drawn");
+    CHECK_MSG(countColour(withBoth, Brand::Good, 40, 120) == dimSphere + dimCapsule, "and two of them are drawn once each, not one of them twice");
+    CHECK_MSG(countColour(withBoth, Brand::Good) == brightAlone, "with the bright count still the box's alone");
+}
+
+void testADragLetsGoOfAHandleThatIsNoLongerThere() {
+    HeadlessImGui imgui;
+    ImGuiIO& io = ImGui::GetIO();
+    entt::registry registry;
+    const entt::entity box = addGizmoBox(registry);
+    BoxColliderComponent& collider = registry.get<BoxColliderComponent>(box);
+    const CameraComponent camera = cameraAt(glm::vec3(1.5f, 2.2f, 14.0f), glm::vec3(1.5f, 2.2f, 0.0f), false);
+    ColliderGizmo gizmo;
+
+    io.AddMousePosEvent(5.0f, 5.0f);
+    runFrame(gizmo, registry, box, camera, true, true);
+    ColliderEdit::Handle plus;
+    for (const ColliderEdit::Handle& handle : gizmo.Handles()) {
+        if (handle.role == ColliderEdit::Handle::Role::Face && handle.axis == 0 && handle.sign == 1) plus = handle;
+    }
+    const glm::vec2 at = screenOf(camera, plus.position);
+    io.AddMousePosEvent(at.x, at.y);
+    runFrame(gizmo, registry, box, camera, true, true);
+    io.AddMouseButtonEvent(0, true);
+    runFrame(gizmo, registry, box, camera, true, true);
+    CHECK(gizmo.Dragging() && gizmo.HoveredHandle() >= 0);
+
+    // The handles are current: after a drag frame they are where the collider is NOW, not where it was a frame ago.
+    const glm::vec2 farther = screenOf(camera, plus.position + plus.direction * 0.6f);
+    io.AddMousePosEvent(farther.x, farther.y);
+    runFrame(gizmo, registry, box, camera, true, true);
+    const std::vector<ColliderEdit::Handle> fresh = ColliderEdit::HandlesFor(registry, box, camera, false);
+    CHECK_MSG(fresh.size() == gizmo.Handles().size(), "as many handles as the collider has");
+    for (size_t i = 0; i < fresh.size() && i < gizmo.Handles().size(); ++i) {
+        CHECK_MSG(near3(fresh[i].position, gizmo.Handles()[i].position, 1e-5f), "a handle is drawn where the collider's face is after this frame's drag");
+    }
+
+    // The camera swings round until the dragged handle's axis points along the view: the handle is gone, the drag is still the tool's, and no handle is lit.
+    const CameraComponent along = cameraAt(plus.position + plus.direction * 12.0f, plus.position, false);
+    runFrame(gizmo, registry, box, along, true, true);
+    CHECK_MSG(gizmo.Dragging() && gizmo.OwnsPointer(), "a drag goes on when its handle is no longer offered");
+    CHECK_MSG(gizmo.HoveredHandle() == -1, "and no handle is lit (the one it holds is not among those drawn)");
+
+    // And a collider that stops being editable under the drag (the Box replaced by a Hull) ends it.
+    io.AddMouseButtonEvent(0, false);
+    runFrame(gizmo, registry, box, camera, true, true);
+    CHECK(!gizmo.Dragging());
+    runFrame(gizmo, registry, box, camera, true, true);
+    for (const ColliderEdit::Handle& handle : gizmo.Handles()) {
+        if (handle.role == ColliderEdit::Handle::Role::Face && handle.axis == 0 && handle.sign == 1) plus = handle;
+    }
+    const glm::vec2 again = screenOf(camera, plus.position);
+    io.AddMousePosEvent(again.x, again.y);
+    runFrame(gizmo, registry, box, camera, true, true);
+    io.AddMouseButtonEvent(0, true);
+    runFrame(gizmo, registry, box, camera, true, true);
+    CHECK(gizmo.Dragging());
+    registry.remove<BoxColliderComponent>(box);
+    registry.emplace<ConvexHullColliderComponent>(box).sourcePath = "assets/models/monument.gltf";
+    runFrame(gizmo, registry, box, camera, true, true);
+    CHECK_MSG(!gizmo.Dragging(), "a drag ends when the collider it was on is no longer one with handles");
+    (void)collider;
+}
+
 void testTheEditorsDecisionsAboutTheTool() {
     // The keys: W, E and R are the transform gizmo (whatever tool it was), C is the collider tool, nothing changes nothing, and C wins in a frame that has both.
     using ViewportToolRules::AfterKeys;
@@ -1994,6 +2134,8 @@ void runTests() {
     testTheGizmoDragsAHandleAndOwnsThePointer();
     testAGizmoDragIsOneUndoStepOnTheRealStack();
     testTheGizmoOffersCornersInA2DViewAndDragsThem();
+    testTheGizmoKeepsToItsViewportAndDrawsWhatItHas();
+    testADragLetsGoOfAHandleThatIsNoLongerThere();
     testTheEditorsDecisionsAboutTheTool();
     testAPictureOfTheGizmoIfAskedFor();
 }

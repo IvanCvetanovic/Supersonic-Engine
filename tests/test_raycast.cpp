@@ -509,6 +509,11 @@ static void testRaySphereAndCapsuleAreExact() {
     CHECK(Raycast::IntersectRayCapsule(glm::vec3(0.0f), glm::vec3(1.0f, 0.0f, 0.0f), a, b, 0.5f, tNear, tFar));
     CHECK_NEAR(tNear, -0.5f);
     CHECK_NEAR(tFar, 0.5f);
+    // A ray across the capsule's axis and BEYOND its end passes through the infinite cylinder the side belongs to and not through the capsule:
+    // at y = 3 the ball on the top (up to 1.5) is far below. From inside that cylinder's radius, so that the cylinder's roots straddle the origin.
+    CHECK_MSG(!Raycast::IntersectRayCapsule(glm::vec3(0.2f, 3.0f, 0.0f), glm::vec3(1.0f, 0.0f, 0.0f), a, b, 0.5f, tNear, tFar), "across the axis, past the end: a miss");
+    CHECK_MSG(!Raycast::IntersectRayCapsule(glm::vec3(0.2f, -3.0f, 0.0f), glm::vec3(-1.0f, 0.0f, 0.0f), a, b, 0.5f, tNear, tFar), "and past the other end");
+    CHECK_MSG(Raycast::IntersectRayCapsule(glm::vec3(0.2f, 0.5f, 0.0f), glm::vec3(1.0f, 0.0f, 0.0f), a, b, 0.5f, tNear, tFar), "while the same ray between the ends is a hit");
     // A capsule of no length is a sphere.
     CHECK(Raycast::IntersectRayCapsule(glm::vec3(0.0f, 0.0f, 5.0f), glm::vec3(0.0f, 0.0f, -1.0f), glm::vec3(0.0f), glm::vec3(0.0f), 1.0f, tNear, tFar));
     CHECK_NEAR(tNear, 4.0f);
