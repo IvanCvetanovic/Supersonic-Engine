@@ -16,6 +16,7 @@
 #include "core/OneWay.hpp"
 #include "core/PhysicsSettings.hpp"
 #include "core/PhysicsSystem.hpp"
+#include "core/RayGeometry.hpp"
 #include "core/SceneSerializer.hpp"
 #include "core/StateHash.hpp"
 #include "core/TileGrid.hpp"
@@ -1578,6 +1579,374 @@ static uint64_t tileWorldHash(std::vector<uint64_t>* trail) {
     return last;
 }
 
+// ---- What the statement-deletion sweep found unobserved (docs/planning/2026-12-06-s35-mutants/README.md, "The sweep"): the pure module at its edges ----------------------------------------
+
+static int distinctPoints(const TileGrid::Manifold& manifold) {
+    int distinct = 0;
+    for (int i = 0; i < manifold.count; ++i) {
+        bool seen = false;
+        for (int j = 0; j < i; ++j) seen = seen || manifold.points[i].position == manifold.points[j].position;
+        if (!seen) ++distinct;
+    }
+    return distinct;
+}
+
+static void testTheSpreadRepeatsNoPointAndDoesNotDependOnTheOrderTheCellsWereWalkedIn() {
+    // A run along one line (a capsule lying on a floor): there is no width to be wide in, and the four kept are four DIFFERENT points, the two ends among them, whichever end was met first.
+    for (const bool ascending : {true, false}) {
+        TileGrid::Manifold manifold;
+        for (int i = 0; i < 6; ++i) manifold.Add(contactAt(static_cast<float>(ascending ? i : 5 - i), 0.0f, 0.0f, 0.01f));
+        manifold.Finish();
+        CHECK_EQ(manifold.count, 4);
+        CHECK_MSG(distinctPoints(manifold) == 4, std::string("four different points of a line, walked ") + (ascending ? "up" : "down"));
+        CHECK_MSG(hasPoint(manifold, 0.0f, 0.0f) && hasPoint(manifold, 5.0f, 0.0f), "with both ends");
+    }
+    // A fourth point that makes the biggest area is found among the four-point hulls where one point is INSIDE the triangle of the others: p0 (the deepest) at the origin, p1 and p2 at
+    // 6 along each axis, then qA inside their triangle and qC beyond the origin, which has p0 inside ITS triangle with p1 and p2 and so the bigger area. qA is added first.
+    {
+        TileGrid::Manifold manifold;
+        manifold.Add(contactAt(0.0f, 0.0f, 0.0f, 0.02f));
+        manifold.Add(contactAt(6.0f, 0.0f, 0.0f, 0.01f));
+        manifold.Add(contactAt(0.0f, 0.0f, 6.0f, 0.01f));
+        manifold.Add(contactAt(1.0f, 0.0f, 1.0f, 0.01f));      // qA
+        manifold.Add(contactAt(-3.0f, 0.0f, -3.0f, 0.01f));    // qC
+        manifold.Finish();
+        CHECK_EQ(manifold.count, 4);
+        CHECK_MSG(hasPoint(manifold, -3.0f, -3.0f) && !hasPoint(manifold, 1.0f, 1.0f), "the fourth point is the one that makes the biggest hull, which here has the first point inside it");
+    }
+    // The same set of equally deep points in any order gives the same four, when the points do not tie in a distance (a tie goes to the earlier candidate, which is the walk's order and
+    // is the contract): a scatter whose x is one of four columns (so that the FIRST point, "the lowest position: x, then y, then z", is decided by y among several) and whose y is
+    // random, a hundred of them, three orders each (as added, reversed, and rotated by a third), compared as sets, on a plane whose normal is z.
+    uint32_t seed = 12345u;
+    const auto next = [&seed]() { seed = seed * 1664525u + 1013904223u; return (seed >> 16) & 0x7FFFu; };
+    int compared = 0, differing = 0;
+    for (int round = 0; round < 100; ++round) {
+        std::vector<glm::vec3> points;
+        const int count = 6 + static_cast<int>(next() % 7u);
+        while (static_cast<int>(points.size()) < count) {
+            const glm::vec3 candidate(static_cast<float>(next() % 4u), static_cast<float>(next() % 4000u) / 1000.0f, 0.0f);
+            if (std::find(points.begin(), points.end(), candidate) == points.end()) points.push_back(candidate);
+        }
+        std::vector<std::vector<glm::vec3>> orders(3, points);
+        std::reverse(orders[1].begin(), orders[1].end());
+        std::rotate(orders[2].begin(), orders[2].begin() + count / 3, orders[2].end());
+        std::vector<std::vector<glm::vec3>> chosen;
+        for (const auto& order : orders) {
+            TileGrid::Manifold manifold;
+            for (const glm::vec3& point : order) manifold.Add(contactAt(point.x, point.y, point.z, 0.01f, glm::vec3(0.0f, 0.0f, 1.0f)));
+            manifold.Finish();
+            std::vector<glm::vec3> kept;
+            for (int i = 0; i < manifold.count; ++i) kept.push_back(manifold.points[i].position);
+            std::sort(kept.begin(), kept.end(), [](const glm::vec3& a, const glm::vec3& b) { return a.x != b.x ? a.x < b.x : a.y < b.y; });
+            chosen.push_back(kept);
+        }
+        ++compared;
+        if (!(chosen[0] == chosen[1] && chosen[1] == chosen[2])) ++differing;
+    }
+    // Not none: when the fourth point is one of several INSIDE the triangle of the first three they all make the same area and the earlier candidate wins, which is the contract (3 of 100
+    // here). The first point chosen by the lowest position and not the first met is what keeps it that few: with y out of that comparison 64 of the 100 differ.
+    CHECK_MSG(differing * 20 <= compared, std::to_string(differing) + " of " + std::to_string(compared) + " scatters kept other points when the cells were walked in another order (interior ties are 3 of 100)");
+}
+
+static void testTheManifoldKeepsTheDeeperOfOnePointAndLosesTheShallowestWhenFull() {
+    // Two cells that report one point: the deeper depth is kept, whichever came first.
+    for (const bool deepFirst : {true, false}) {
+        TileGrid::Manifold manifold;
+        manifold.Add(contactAt(1.0f, 0.0f, 0.0f, deepFirst ? 0.05f : 0.01f));
+        manifold.Add(contactAt(1.0f, 0.0f, 0.0f, deepFirst ? 0.01f : 0.05f));
+        manifold.Finish();
+        CHECK_MSG(manifold.count == 1 && std::fabs(manifold.points[0].penetration - 0.05f) < 1.0e-6f, "the deeper of one point is the one kept: " + std::to_string(manifold.points[0].penetration));
+    }
+    // A full list loses its SHALLOWEST, wherever that is: the first entry is the deepest of thirty-two, and a deeper one arrives, and takes the place of a shallow one, not the deep first.
+    {
+        TileGrid::Manifold manifold;
+        manifold.Add(contactAt(0.0f, 0.0f, 0.0f, 0.03f));
+        for (int i = 1; i < 32; ++i) manifold.Add(contactAt(static_cast<float>(i), 0.0f, 0.0f, 0.01f));
+        manifold.Add(contactAt(100.0f, 0.0f, 0.0f, 0.04f));
+        manifold.Finish();
+        CHECK_MSG(hasPoint(manifold, 0.0f, 0.0f) || hasPoint(manifold, 100.0f, 0.0f), "the deep first point is among the kept (it is a hull vertex of the run: the lowest)");
+        CHECK_MSG(hasPoint(manifold, 0.0f, 0.0f) && hasPoint(manifold, 100.0f, 0.0f), "and so is the one that arrived: the shallowest was lost, not the first");
+    }
+    // A manifold that is finished, added to and finished again is the second set, not a mixture: a speculative one that gains a touching candidate stops being speculative.
+    {
+        TileGrid::Manifold manifold;
+        manifold.Add(contactAt(0.0f, 0.0f, 0.0f, -0.1f));
+        manifold.Finish();
+        CHECK_MSG(manifold.speculative && manifold.count == 1, "one gap is one speculative contact");
+        manifold.Add(contactAt(2.0f, 0.0f, 0.0f, 0.01f));
+        manifold.Finish();
+        CHECK_MSG(!manifold.speculative && manifold.count == 1 && manifold.points[0].position.x == 2.0f, "and a touching one after it is the contact, no longer speculative");
+    }
+    // A speculative contact with no reference point is at the MEAN of the candidates that are as near as the nearest and face the same way: the shallower one, and the one that faces
+    // elsewhere, are not in it.
+    {
+        TileGrid::Manifold manifold;
+        manifold.Add(contactAt(0.0f, 0.0f, 0.0f, -0.1f));
+        manifold.Add(contactAt(2.0f, 0.0f, 0.0f, -0.1f));
+        manifold.Add(contactAt(10.0f, 0.0f, 0.0f, -0.5f));                                   // farther: not as near as the nearest
+        manifold.Add(contactAt(20.0f, 0.0f, 0.0f, -0.1f, glm::vec3(1.0f, 0.0f, 0.0f)));     // as near, facing elsewhere
+        manifold.Finish();
+        CHECK_MSG(manifold.speculative && manifold.count == 1 && std::fabs(manifold.points[0].position.x - 1.0f) < 1.0e-5f,
+                  "the one speculative contact is at the mean of the two that agree: x = " + std::to_string(manifold.points[0].position.x));
+    }
+}
+
+static void testTheModuleRefusesAMapItCannotCollideAndTheInputsThatAreNotNumbers() {
+    TilemapComponent solid = mapFrom({"##"});
+    const TilemapColliderComponent collider = colliderFor(false);
+    const float nan = std::nanf("");
+    // A thickness that is not a positive number, or a map with no cells, is not a collider: no box, no range, no point, no contact, no reference point, no ray.
+    for (const int which : {0, 1, 2}) {
+        TilemapComponent map = solid;
+        TilemapColliderComponent bad = collider;
+        if (which == 0) bad.thickness = 0.0f;
+        if (which == 1) bad.thickness = nan;
+        if (which == 2) { map.width = 0; map.height = 0; }
+        CHECK_MSG(!TileGrid::Valid(map, bad), "not valid");
+        CHECK_MSG(TileGrid::LocalMin(map, bad) == glm::vec3(0.0f) && TileGrid::LocalMax(map, bad) == glm::vec3(0.0f), "no box");
+        uint32_t c0 = 7, r0 = 7, c1 = 7, r1 = 7;
+        if (which == 2) CHECK_MSG(!TileGrid::CellRange(map, glm::vec2(0.0f, -1.0f), glm::vec2(1.0f, 0.0f), c0, r0, c1, r1), "no cells under anything in a map with none");
+        CHECK_MSG(!TileGrid::ContainsPoint(map, bad, glm::vec3(0.5f, -0.5f, 0.0f)), "no point inside");
+        TileGrid::Manifold manifold;
+        CollisionSAT::Obb box;
+        box.centre = glm::vec3(0.5f, -0.5f, 0.0f);
+        box.halfExtent = glm::vec3(0.4f);
+        TileGrid::CollideObb(map, bad, box, TileGrid::Options{}, manifold);
+        TileGrid::CollideCapsule(map, bad, glm::vec3(0.5f, -0.5f, 0.0f), glm::vec3(0.5f, -0.5f, 0.0f), 0.3f, TileGrid::Options{}, manifold);
+        manifold.Finish();
+        CHECK_MSG(manifold.count == 0 && !manifold.hasReference, "no contact and no reference point set on a manifold that was never asked");
+        float distance = 0.0f;
+        glm::vec3 normal(0.0f);
+        CHECK_MSG(!TileGrid::Raycast(map, bad, glm::vec3(0.5f, 3.0f, 0.0f), glm::vec3(0.0f, -1.0f, 0.0f), 10.0f, distance, normal), "no ray hit");
+    }
+    // A shape that is not a number is not collided, and does not leave a reference point of NaN on the manifold.
+    {
+        TileGrid::Manifold manifold;
+        TileGrid::CollideCapsule(solid, collider, glm::vec3(nan, 0.0f, 0.0f), glm::vec3(0.0f), 0.3f, TileGrid::Options{}, manifold);
+        TileGrid::CollideCapsule(solid, collider, glm::vec3(0.5f, 0.0f, 0.0f), glm::vec3(0.5f, 0.0f, 0.0f), nan, TileGrid::Options{}, manifold);
+        TileGrid::CollideCapsule(solid, collider, glm::vec3(0.5f, 0.0f, 0.0f), glm::vec3(0.5f, 0.0f, 0.0f), -1.0f, TileGrid::Options{}, manifold);
+        CHECK_MSG(!manifold.hasReference && manifold.candidates() == 0, "a capsule with a NaN end, a NaN radius or a negative one asks nothing");
+        TileGrid::CollideHull(solid, collider, CollisionHull::Instance{}, TileGrid::Options{}, manifold);
+        CHECK_MSG(!manifold.hasReference && manifold.candidates() == 0, "a hull that is not there asks nothing");
+        float distance = 0.0f;
+        glm::vec3 normal(0.0f);
+        CHECK(!TileGrid::Raycast(solid, collider, glm::vec3(nan, 3.0f, 0.0f), glm::vec3(0.0f, -1.0f, 0.0f), 10.0f, distance, normal));
+        CHECK(!TileGrid::Raycast(solid, collider, glm::vec3(0.5f, 3.0f, 0.0f), glm::vec3(0.0f, nan, 0.0f), 10.0f, distance, normal));
+        CHECK(!TileGrid::Raycast(solid, collider, glm::vec3(0.5f, 3.0f, 0.0f), glm::vec3(0.0f, -1.0f, 0.0f), -1.0f, distance, normal));
+        CHECK_MSG(!TileGrid::ContainsPoint(solid, collider, glm::vec3(nan, -0.5f, 0.0f)), "a point that is not a number is nowhere");
+    }
+    // The margin is a distance and not a number that can be taken as one: a NaN or a negative margin is no margin, so that the cells under the shape are still the cells it touches
+    // (a negative one used to be able to empty the range of a shape that is inside a cell).
+    {
+        for (const float margin : {nan, -5.0f}) {
+            TileGrid::Options options;
+            options.margin = margin;
+            TileGrid::Manifold manifold;
+            TileGrid::CollideCapsule(solid, collider, glm::vec3(0.5f, -0.4f, 0.0f), glm::vec3(0.5f, -0.4f, 0.0f), 0.3f, options, manifold);
+            manifold.Finish();
+            CHECK_MSG(manifold.count >= 1, "a ball resting in a cell is held by it whatever the margin says: " + std::to_string(margin));
+        }
+    }
+    // A point is inside the slab, not past its thickness, and on the edge it belongs to the cell to its right and below (the range of a point is one cell: documented).
+    CHECK_MSG(TileGrid::ContainsPoint(solid, collider, glm::vec3(0.5f, -0.5f, 0.99f)), "inside the slab in z");
+    CHECK_MSG(!TileGrid::ContainsPoint(solid, collider, glm::vec3(0.5f, -0.5f, 1.01f)), "and not past half the thickness");
+    {
+        const TilemapComponent holes = mapFrom({"#."});
+        uint32_t cell = 99;
+        CHECK_MSG(TileGrid::ContainsPoint(holes, collider, glm::vec3(0.5f, -0.5f, 0.0f), &cell) && cell == 0u, "a point names its cell");
+        CHECK_MSG(!TileGrid::ContainsPoint(holes, collider, glm::vec3(1.0f, -0.5f, 0.0f)), "on the edge between a solid cell and an empty one on its right the point is the right-hand cell's: outside");
+        CHECK_MSG(TileGrid::ContainsPoint(holes, collider, glm::vec3(0.0f, -0.5f, 0.0f)), "and at the map's own left edge it is in the first cell");
+        CHECK_MSG(!TileGrid::ContainsPoint(holes, collider, glm::vec3(-0.01f, -0.5f, 0.0f)) && !TileGrid::ContainsPoint(holes, collider, glm::vec3(2.01f, -0.5f, 0.0f)), "outside the map");
+    }
+    // A table entry of Empty is a hole whatever the cell's flip bits say, and carries none of them.
+    {
+        TilemapComponent map;
+        map.atlasColumns = 2;
+        map.atlasRows = 1;
+        map.Resize(1, 1);
+        map.Set(0, 0, TilemapComponent::MakeCell(1, true, true));
+        TilemapColliderComponent table;
+        table.shapes = {static_cast<uint8_t>(TileShape::Solid), static_cast<uint8_t>(TileShape::Empty)};
+        const TileGrid::ShapeInfo info = TileGrid::ShapeAt(map, table, 0, 0);
+        CHECK_MSG(info.shape == TileShape::Empty && !info.flipH && !info.flipV, "an Empty entry is an empty cell with no flips");
+    }
+}
+
+// The speculative margin reaches a cell on EVERY side of the shape: a ball a third of a metre short of a wall on its right, and on its left, is given the wall's contact (a gap), and with no
+// margin it is given none.
+static void testTheMarginReachesTheCellsOnBothSides() {
+    const TilemapColliderComponent collider = colliderFor(false);
+    for (const bool wallOnTheRight : {true, false}) {
+        const TilemapComponent map = mapFrom({wallOnTheRight ? ".#" : "#."});
+        const glm::vec3 centre = wallOnTheRight ? glm::vec3(0.4f, -0.5f, 0.0f) : glm::vec3(1.6f, -0.5f, 0.0f);
+        for (const float margin : {0.5f, 0.0f}) {
+            TileGrid::Options options;
+            options.margin = margin;
+            TileGrid::Manifold manifold;
+            TileGrid::CollideCapsule(map, collider, centre, centre, 0.3f, options, manifold);
+            manifold.Finish();
+            if (margin > 0.0f) CHECK_MSG(manifold.count == 1 && manifold.speculative && manifold.points[0].penetration < 0.0f, std::string("the wall on the ") + (wallOnTheRight ? "right" : "left") + " is a speculative contact");
+            else CHECK_MSG(manifold.count == 0, std::string("and with no margin the wall on the ") + (wallOnTheRight ? "right" : "left") + " is not asked");
+        }
+    }
+    // The other axis, and a box: the cell above and the cell below, a third of a metre away, with the margin of a half.
+    for (const bool wallAbove : {true, false}) {
+        const TilemapComponent map = mapFrom(wallAbove ? std::vector<std::string>{"#", ".", "."} : std::vector<std::string>{".", ".", "#"});
+        const glm::vec3 centre = wallAbove ? glm::vec3(0.5f, -1.7f, 0.0f) : glm::vec3(0.5f, -1.3f, 0.0f);   // a wall's face at y = -1 (above) or at y = -2 (below), a gap of 0.4 from the box
+        CollisionSAT::Obb box;
+        box.centre = centre;
+        box.halfExtent = glm::vec3(0.3f);
+        TileGrid::Options options;
+        options.margin = 0.5f;
+        TileGrid::Manifold manifold;
+        TileGrid::CollideObb(map, collider, box, options, manifold);
+        manifold.Finish();
+        CHECK_MSG(manifold.count >= 1, std::string("a box a gap from the wall ") + (wallAbove ? "above" : "below") + " it has the wall's contact");
+    }
+    // A run of equally deep points whose DEEPEST is not the lowest in position keeps the deepest: the centre of a 5 x 5 run that is deeper by a hundredth is among the four kept (the lowest
+    // position wins only among points that are as deep as the deepest, to a ten-thousandth).
+    {
+        TileGrid::Manifold manifold;
+        for (int x = 0; x < 5; ++x) {
+            for (int z = 0; z < 5; ++z) manifold.Add(contactAt(static_cast<float>(x), 0.0f, static_cast<float>(z), (x == 2 && z == 2) ? 0.02f : 0.01f));
+        }
+        manifold.Finish();
+        CHECK_MSG(manifold.count == 4 && hasPoint(manifold, 2.0f, 2.0f), "the deepest point of a run is where the choice begins, wherever it is");
+    }
+}
+
+// The seam rule at its three edges, by hand (ApplySeamRule): a normal that points INTO a covered face is left alone, a contact that is not ON the face is left alone, and what is
+// projected is left a unit normal. The cell is (1, 0) of a row of two solids: its left face is covered by the cell beside it.
+static void testTheSeamRuleLeavesWhatIsNotOnTheFaceAndWhatPointsInward() {
+    const TilemapComponent map = mapFrom({"##"});
+    const TilemapColliderComponent collider = colliderFor(false);
+    const TileGrid::ShapeInfo info = TileGrid::ShapeAt(map, collider, 1, 0);
+    // On the face (x = 1) with a normal that leans out of it (-0.6, 0.8): the part out of the face goes, what is left is (0, 1), unit.
+    {
+        glm::vec3 normal(-0.6f, 0.8f, 0.0f);
+        CHECK(TileGrid::ApplySeamRule(map, collider, 1, 0, info, glm::vec3(1.0f, -0.4f, 0.0f), normal));
+        CHECK_MSG(std::fabs(normal.x) < 1.0e-6f && std::fabs(normal.y - 1.0f) < 1.0e-6f && std::fabs(glm::length(normal) - 1.0f) < 1.0e-6f, "projected and unit: " + std::to_string(normal.x) + ", " + std::to_string(normal.y));
+    }
+    // A normal that leans the OTHER way (into the cell: (+0.6, 0.8)) points out of no covered face: unchanged.
+    {
+        glm::vec3 normal(0.6f, 0.8f, 0.0f);
+        CHECK(TileGrid::ApplySeamRule(map, collider, 1, 0, info, glm::vec3(1.0f, -0.4f, 0.0f), normal));
+        CHECK_MSG(normal == glm::vec3(0.6f, 0.8f, 0.0f), "a normal that points into the cell is the shape's own: unchanged");
+    }
+    // The same leaning normal at a position a tenth of a cell from the face is not ON it: unchanged.
+    {
+        glm::vec3 normal(-0.6f, 0.8f, 0.0f);
+        CHECK(TileGrid::ApplySeamRule(map, collider, 1, 0, info, glm::vec3(1.1f, -0.4f, 0.0f), normal));
+        CHECK_MSG(normal == glm::vec3(-0.6f, 0.8f, 0.0f), "a contact off the face keeps the normal it has");
+        glm::vec3 above(-0.6f, 0.8f, 0.0f);
+        CHECK(TileGrid::ApplySeamRule(map, collider, 1, 0, info, glm::vec3(1.0f, 0.5f, 0.0f), above));
+        CHECK_MSG(above == glm::vec3(-0.6f, 0.8f, 0.0f), "nor is one level with the face but a half cell above the cell");
+    }
+    // A normal straight out of the covered face is no contact at all, on the face or in front of it (a speculative contact is placed between the shapes, a tenth from the face).
+    {
+        glm::vec3 onFace(-1.0f, 0.0f, 0.0f);
+        CHECK(!TileGrid::ApplySeamRule(map, collider, 1, 0, info, glm::vec3(1.0f, -0.4f, 0.0f), onFace));
+        glm::vec3 apart(-1.0f, 0.0f, 0.0f);
+        CHECK_MSG(!TileGrid::ApplySeamRule(map, collider, 1, 0, info, glm::vec3(0.9f, -0.4f, 0.0f), apart), "a face's own normal is not a contact where the shape is a tenth of a cell short of it either");
+    }
+}
+
+// The walk of a ray over the cells agrees with an exhaustive search: every non-empty cell is asked the same exact question the walk asks, and the nearest answer taken. Seeded maps of
+// the four shapes with flips, rays from inside, outside, along an axis and through corners; the DISTANCE must agree to 1e-4, and where the nearest is not tied the cell, the normal and
+// whether the ray began inside must agree too. This is the test of the walk (its boundaries, its ties, its limit), as the cell tests are of the shapes.
+static void testTheRayWalkAgreesWithAnExhaustiveSearchOverSeededMaps() {
+    uint32_t seed = 987654321u;
+    const auto next = [&seed]() { seed ^= seed << 13; seed ^= seed >> 17; seed ^= seed << 5; return seed; };
+    const auto unit = [&next]() { return static_cast<float>(next() & 0xFFFFu) / 65535.0f; };
+    int rays = 0, hits = 0, disagreements = 0, compared = 0, grazes = 0;
+    std::string firstProblem;
+    for (int round = 0; round < 80; ++round) {
+        TilemapComponent map;
+        map.atlasColumns = 4;
+        map.atlasRows = 1;
+        const uint32_t width = 1 + next() % 12u, height = 1 + next() % 9u;
+        map.Resize(width, height);
+        for (uint32_t row = 0; row < height; ++row) {
+            for (uint32_t column = 0; column < width; ++column) {
+                const uint32_t pick = next() % 6u;
+                if (pick < 2) continue;   // a third of them are empty
+                map.Set(column, row, TilemapComponent::MakeCell(pick - 2, (next() & 1u) != 0u, (next() & 1u) != 0u));
+            }
+        }
+        TilemapColliderComponent collider;
+        collider.thickness = round % 3 == 0 ? 1.0f : 2.0f;
+        collider.shapes = {static_cast<uint8_t>(TileShape::Solid), static_cast<uint8_t>(TileShape::OneWayTop), static_cast<uint8_t>(TileShape::Slope45), static_cast<uint8_t>(TileShape::Solid)};
+        for (int i = 0; i < 40; ++i) {
+            glm::vec3 origin(unit() * (static_cast<float>(width) + 6.0f) - 3.0f, -(unit() * (static_cast<float>(height) + 6.0f) - 3.0f), unit() * 3.0f - 1.5f);
+            glm::vec3 direction;
+            switch (next() % 7u) {
+            case 0: direction = glm::vec3(next() % 2u ? 1.0f : -1.0f, 0.0f, 0.0f); origin.y = -std::floor(unit() * height) - 0.5f; break;
+            case 1: direction = glm::vec3(0.0f, next() % 2u ? 1.0f : -1.0f, 0.0f); origin.x = std::floor(unit() * width) + 0.5f; break;
+            case 2: direction = glm::normalize(glm::vec3(next() % 2u ? 1.0f : -1.0f, next() % 2u ? 1.0f : -1.0f, 0.0f)); origin = glm::vec3(std::floor(origin.x) + 0.5f, std::floor(origin.y) - 0.5f, 0.0f); break;   // through corners
+            case 3: direction = glm::vec3(0.0f, 0.0f, next() % 2u ? 1.0f : -1.0f); origin = glm::vec3(unit() * static_cast<float>(width), -unit() * static_cast<float>(height), direction.z > 0.0f ? -3.0f : 3.0f); break;   // along z, from outside the slab
+            default: direction = glm::normalize(glm::vec3(unit() * 2.0f - 1.0f, unit() * 2.0f - 1.0f, (unit() * 2.0f - 1.0f) * 0.4f)); break;
+            }
+            // A quarter of the axis-parallel rays begin outside the map's box on an axis they never leave (they miss), and a quarter of the rest on the far side of the map going away from it.
+            if (direction.z == 0.0f && direction.y == 0.0f && (next() & 3u) == 0u) origin.y = (next() & 1u) ? 1.5f : -static_cast<float>(height) - 1.5f;
+            if (direction.z == 0.0f && direction.x == 0.0f && (next() & 3u) == 0u) origin.x = (next() & 1u) ? -1.5f : static_cast<float>(width) + 1.5f;
+            const float maxDistance = 1.0f + unit() * 30.0f;
+            float distance = 0.0f;
+            glm::vec3 normal(0.0f);
+            bool startsInside = false;
+            uint32_t cell = TileGrid::kNoCell;
+            const bool walked = TileGrid::Raycast(map, collider, origin, direction, maxDistance, distance, normal, &startsInside, &cell);
+            // The exhaustive search.
+            bool found = false;
+            float best = 0.0f;
+            int ties = 0;
+            glm::vec3 bestNormal(0.0f);
+            bool bestInside = false;
+            uint32_t bestCell = TileGrid::kNoCell;
+            for (uint32_t row = 0; row < height; ++row) {
+                for (uint32_t column = 0; column < width; ++column) {
+                    const TileGrid::ShapeInfo info = TileGrid::ShapeAt(map, collider, column, row);
+                    if (info.shape == TileShape::Empty) continue;
+                    TileGrid::CellShape shape;
+                    if (!TileGrid::CellShapeOf(collider, column, row, info, shape)) continue;
+                    const RayGeometry::Hit hit = shape.box ? RayGeometry::RayObb(origin, direction, maxDistance, shape.obb.centre, shape.obb.axes, shape.obb.halfExtent)
+                                                           : RayGeometry::RayConvexPiece(origin, direction, maxDistance, shape.hull);
+                    if (!hit.hit) continue;
+                    if (!found || hit.t < best - 1.0e-5f) { found = true; best = hit.t; ties = 1; bestNormal = hit.normal; bestInside = hit.startsInside; bestCell = row * map.width + column; }
+                    else if (hit.t <= best + 1.0e-5f) ++ties;
+                }
+            }
+            ++rays;
+            if (found) ++hits;
+            bool agrees = walked == found;
+            if (agrees && found) {
+                agrees = std::fabs(distance - best) < 1.0e-4f;
+                if (agrees && ties == 1) agrees = cell == bestCell && startsInside == bestInside && glm::length(normal - bestNormal) < 1.0e-3f;
+                ++compared;
+            }
+            if (!agrees && found && (!walked || distance > best)) {
+                // The one disagreement that is allowed: the search found a cell the ray touches only at a corner of the lattice (a ray through the corner of four cells visits the two
+                // the walk goes through, and the tie rule of ARCHITECTURE.md 7q says which of the other two is not visited: a graze, no part of the ray is inside it).
+                const glm::vec3 where = origin + direction * best;
+                const bool onCorner = std::fabs(where.x - std::round(where.x)) < 2.0e-3f && std::fabs(where.y - std::round(where.y)) < 2.0e-3f;
+                if (onCorner) { agrees = true; ++grazes; }
+            }
+            if (!agrees) {
+                ++disagreements;
+                if (firstProblem.empty()) {
+                    char text[320];
+                    std::snprintf(text, sizeof(text), "round %d ray %d: origin (%.3f %.3f %.3f) direction (%.3f %.3f %.3f) max %.2f on a %ux%u map: walked %d at %.5f cell %u, searched %d at %.5f cell %u",
+                                  round, i, origin.x, origin.y, origin.z, direction.x, direction.y, direction.z, maxDistance, width, height, walked ? 1 : 0, distance, cell, found ? 1 : 0, best, bestCell);
+                    firstProblem = text;
+                }
+            }
+        }
+    }
+    CHECK_MSG(disagreements == 0, std::to_string(disagreements) + " of " + std::to_string(rays) + " rays disagree with the search; the first: " + firstProblem);
+    CHECK_MSG(hits > rays / 5 && compared > rays / 5, "and the rays are not all misses: " + std::to_string(hits) + " hits of " + std::to_string(rays));
+    CHECK_MSG(grazes < rays / 50, "and the corner grazes the walk passes are few: " + std::to_string(grazes) + " of " + std::to_string(rays));
+    std::printf("ray walk against exhaustive search: %d rays, %d hits, %d compared cell by cell, %d corner grazes the walk does not visit\n", rays, hits, compared, grazes);
+}
+
 // The scene the replay scripts run (tests/smoke/tile_world.scene: a floor, two walls, a mound, a ramp, a one-way slab of four cells, a lift on a path, a stack, a ball and two crates that
 // meet the slab from below and above): it loads through the codec with all three components, runs through the tick as the driver runs it, and every body ends where the geometry says.
 // The numbers are the cloud's and are loose on purpose (a body settles within a few centimetres); what is held is the ORDER of the world, which a tile branch that was wrong anywhere shows.
@@ -1678,6 +2047,12 @@ static void runTests() {
     testAMovingPlatformPingPongsDeterministically();
     testASettledBodyOnTilesIsTouchingToACast();
     testAMovingPlatformThatIsOffOrNotKinematicStaysWhereItIs();
+    testTheSpreadRepeatsNoPointAndDoesNotDependOnTheOrderTheCellsWereWalkedIn();
+    testTheManifoldKeepsTheDeeperOfOnePointAndLosesTheShallowestWhenFull();
+    testTheModuleRefusesAMapItCannotCollideAndTheInputsThatAreNotNumbers();
+    testTheSeamRuleLeavesWhatIsNotOnTheFaceAndWhatPointsInward();
+    testTheRayWalkAgreesWithAnExhaustiveSearchOverSeededMaps();
+    testTheMarginReachesTheCellsOnBothSides();
     testTheSmokeSceneOfTheTileWorldRunsAsItsGeometrySays();
     testATileWorldHashesTheSameTwiceAndToThePinnedNumber();
     testAnEntityWithAnotherColliderIsThatColliderAndNotAMap();
@@ -1685,4 +2060,4 @@ static void runTests() {
     testAMapIsAMoverToTheQueriesToo();
 }
 
-TEST_MAIN("test_tilecollision", 555)
+TEST_MAIN("test_tilecollision", 610)
