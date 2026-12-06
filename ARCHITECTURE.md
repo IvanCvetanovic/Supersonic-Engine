@@ -2798,7 +2798,9 @@ the columns of the world matrix as axes and their lengths as scales, the offset 
 radius, a capsule's larger lateral scale and Y length), written once outside the solver and shared by the debug view, the tool and
 picking; `editor/ColliderEdit.hpp` is everything the tool does that is a number (the handles, the drag, the projection and its
 clipping at the camera, Fit to mesh bounds, the outline); `editor/ColliderGizmo.cpp` only draws them into the viewport window's draw
-list, reads the mouse and the Ctrl key and keeps the one drag in progress, and `editor/ViewportTool.hpp` is the editor's own decisions about it (which key chooses which tool, whether a click picks or begins a drag, what a pick may look at) as functions of their inputs, so that `EditorLayer::BuildUI`, which runs in no suite, only calls them. `tests/test_collideredit.cpp` holds the first two
+list, reads the mouse and the Ctrl key and keeps the one drag in progress, and `editor/ViewportTool.hpp` is the editor's own decisions about it (which key chooses which tool, whether a click picks or begins a drag, what a pick may look at) as functions of their inputs, so that `EditorLayer::BuildUI`, which runs in no suite, only calls them. That file also holds the one thing that touches ImGuizmo:
+`ReleaseTransformGizmo`, called on every frame the transform gizmo is not the tool, because ImGuizmo clears its "in use" state only inside
+`Manipulate` and a `C` pressed with the left button down on the gizmo would otherwise leave it in use for good (the undo history waits for it). `tests/test_collideredit.cpp` holds the first two
 exhaustively and drives the third through a headless ImGui context, and `tests/collider_tool_host.cpp` runs the real editor with the
 tool on so that `--screenshot-ui` shows it through the Vulkan backend. Nothing in a scene, a hash or a replay changes: the tool edits the
 components the inspector edits.
@@ -2808,11 +2810,16 @@ shows). A sphere: one radius handle. A capsule: its radius and its two ends. A f
 fixed in the world: `size += delta / axisScale`, `center += delta / (2 axisScale)` along that local axis, `axisScale` being the world
 matrix's column length (the number the solver multiplies by), so it is exact under rotation, non-uniform scale and parenting. A sphere's
 radius is the distance from the centre over the LARGEST column length, a capsule's radius the distance from its axis over the larger of
-the X and Z lengths, its height the TOTAL (caps included) and an end drag keeps the other end where it is. A handle whose direction is
+the X and Z lengths, its height the TOTAL (caps included) and an end drag keeps the other end where it is, all the way: an end dragged
+inward stops where the capsule becomes a ball (two radii in the world), because the solver sees nothing under that and a stored height that
+kept falling would move the centre, and the ball with it, while nothing the solver collides with had changed. A handle whose direction is
 within 15 degrees of the line of sight is not offered (its motion is depth, which a mouse cannot drag), nor is one behind the near
 plane; a mouse ray within a degree and a half of parallel to a handle's line writes nothing (no NaN). A drag is stateless between frames
 (a function of the mouse ray and the state taken at the press), so any number of `ApplyDrag` calls leave the component where the last
-leaves it, and the editor's history, which compares the scene's text once the left button is up, records ONE step; Ctrl rounds the
+leaves it, and the editor's history, which compares the scene's text once the left button is up, records ONE step - and NONE for a click
+that did not move, which writes every number back to the bit (a radius is the one the component had plus the move, not the world radius
+divided by the scale again, and a capsule that is a ball gets its authored height back; a size that began under the 0.01 floor is held where it
+began, not pulled up to it; a size that is not a number, which a finite pointer a very long way off asks for, is refused and nothing is written); Ctrl rounds the
 distance moved to 0.25 until the editor has a snap setting. The outline is drawn with no depth test (a draw list over the finished
 picture), every segment through `ProjectSegment`, which clips at the camera in homogeneous coordinates before the divide: a trigger the
 camera is inside, or a circle that passes behind the eye, is drawn as the part in front and never as a mirrored image. Brand::Good is a
