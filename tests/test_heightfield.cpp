@@ -872,4 +872,4 @@ void runTests() {
 
 } // namespace
 
-TEST_MAIN("test_heightfield", 70)
+TEST_MAIN("test_heightfield", 168)
