@@ -2999,6 +2999,65 @@ void testTheTickHandsTheTrackerThePairsTheSolverSawComing() {
     }
 }
 
+// A layer that puts the mover back at the start of a slow approach once the fast one is over (a teleport and a velocity, written from the layers' own step).
+struct SlowSecondApproach final : EngineLayer {
+    entt::entity mover{entt::null};
+    uint64_t at{0};
+    const char* Name() const override { return "SlowSecondApproach"; }
+    void OnFixedUpdate(entt::registry& registry, float) override {
+        if (clockTick(registry) != at) return;
+        registry.get<TransformComponent>(mover).position = glm::vec3(8.2f, 0.0f, 0.0f);
+        registry.get<RigidBodyComponent>(mover).velocity = glm::vec3(1.0f, 0.0f, 0.0f);
+    }
+};
+
+// S1: the approaching list is the TICK's, cleared with the physics step, and not the run's. A body passes through a trigger at 30 m/s (it is on the approaching list for a
+// tick on the way in); long after it has gone, it is put back at the start of a slow approach and enters again at 1 m/s. The second Enter must say about 1, not the 30
+// of the first: a list that kept the old records would renew the first approach's memory for ever.
+void testTheApproachingListBelongsToTheTickThatMadeIt() {
+    restInput();
+    DriverWorld w;
+    w.registry.ctx().insert_or_assign<ContactTracker*>(&w.contactTracker);
+    w.registry.ctx().insert_or_assign<SceneManager*>(&w.sceneManager);
+    EntityIds::Attach(w.registry);
+    const entt::entity zone = w.registry.create();
+    w.registry.emplace<TransformComponent>(zone).position = glm::vec3(10.0f, 0.0f, 0.0f);
+    w.registry.get<TransformComponent>(zone).scale = glm::vec3(2.0f);
+    w.registry.emplace<BoxColliderComponent>(zone).isTrigger = true;
+    const entt::entity mover = w.registry.create();
+    w.registry.emplace<TransformComponent>(mover).position = glm::vec3(7.6f, 0.0f, 0.0f);
+    {
+        auto& body = w.registry.emplace<RigidBodyComponent>(mover);
+        body.useGravity = false;
+        body.allowSleep = false;
+        body.velocity = glm::vec3(30.0f, 0.0f, 0.0f);
+    }
+    w.registry.emplace<BoxColliderComponent>(mover);
+    EntityIds::Assign(w.registry, zone);
+    EntityIds::Assign(w.registry, mover);
+    auto layerOwner = std::make_unique<SlowSecondApproach>();
+    layerOwner->mover = mover;
+    layerOwner->at = 30;
+    w.layers.Push(std::move(layerOwner), w.registry);
+
+    legacy::FrameIn in;
+    in.deltaTime = 1.0f / 60.0f;
+    std::vector<float> enters;
+    for (int frame = 0; frame < 120; ++frame) {
+        appFrame(w, in);
+        if (const auto* events = w.contactTracker.For(mover)) {
+            for (const auto& event : *events) {
+                if (event.phase == ContactTracker::Phase::Enter && event.other == zone) enters.push_back(event.approachSpeed);
+            }
+        }
+    }
+    restInput();
+    CHECK_MSG(enters.size() == 2, "the mover enters the zone twice, fast and then slowly: " + std::to_string(enters.size()));
+    if (enters.size() != 2) return;
+    CHECK_MSG(enters[0] > 20.0f, "the first Enter reads the speed it came at: " + std::to_string(enters[0]));
+    CHECK_MSG(enters[1] < 5.0f, "the second reads its own slow approach, not the first's memory: " + std::to_string(enters[1]));
+}
+
 void testTheTrackerSeesOneTicksContactsWhateverTheFrameRan() {
     // The comment above the tick's first statement records the bug: the contact list was cleared per FRAME while the tracker ran per
     // tick, so the second tick of a frame was handed the first one's contacts as well, and a pair that touched on one tick and came
@@ -7302,6 +7361,7 @@ static void runTests() {
     testAChildUnderAnInterpolatedParentReadsTheDrawnPoseOfTheLastFrame();
     testTheTrackerSeesOneTicksContactsWhateverTheFrameRan();
     testTheTickHandsTheTrackerThePairsTheSolverSawComing();
+    testTheApproachingListBelongsToTheTickThatMadeIt();
     testAHeldTickTellsTheTrackerNothingStartedAndNothingStopped();
     testTheScenesChoiceOfExitOrderReachesTheTrackerEveryTick();
     testAReplayThatRunsOutAbandonsTheTickCleanly();

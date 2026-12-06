@@ -134,7 +134,7 @@ void ContactTracker::Update(const std::vector<PhysicsSystem::Contact>& contacts,
     // never read it. Built from a walk of the old memory and of the list, and every entry depends on its own key alone, so no library's hash order shows.
     std::unordered_map<PairKey, Approach> next;
     for (const auto& [key, remembered] : m_pending) {
-        if (m_current.count(key) || approachNow.count(key)) continue;
+        if (m_current.count(key)) continue;   // spent by its Enter. (A pair that is on this tick's list is renewed by the walk below, which overwrites this entry.)
         if (remembered.silentTicks + 1 > kApproachMemoryTicks) continue;
         next[key] = Approach{remembered.speed, remembered.silentTicks + 1};
     }

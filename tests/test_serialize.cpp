@@ -2885,6 +2885,16 @@ static void testLayerNamesRoundTripAndDefaultsWriteNothing() {
         CHECK_NEAR(back->gravity.y, -9.81f);
     }
 
+    // Forty names set from code are written as thirty-two: there are no more layers, and a file that carried the rest would read back as thirty-two anyway.
+    {
+        entt::registry big;
+        PhysicsSettings many;
+        for (int i = 0; i < 40; ++i) many.layerNames.push_back("L" + std::to_string(i));
+        big.ctx().insert_or_assign<PhysicsSettings>(std::move(many));
+        const std::string bigText = SceneSerializer::SerializeToString(big);
+        CHECK_MSG(bigText.find("\"L31\"") != std::string::npos && bigText.find("\"L32\"") == std::string::npos, "the writer writes the first thirty-two names and not the rest");
+    }
+
     // A hand-edited array of 40 names loads 32; a non-string element is an empty name; a value that is not an array is none; a scene with no key has none. The scenes are
     // the engine's own default text with the Physics block's closing brace replaced.
     entt::registry blank;

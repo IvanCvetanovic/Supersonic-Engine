@@ -2434,6 +2434,48 @@ static void testIgnoredPairsAreInTheHashOnlyWhenPresent() {
     CHECK_MSG(three(true, false) == plain, "and in a registry whose handles carry other versions, so the stored vector sorts differently");
     CHECK_MSG(three(true, true) == plain, "both at once");
 
+    // THE BYTES OF THE FOLD, pinned against an independent computation (a few lines of Python over the layout the comment in StateHash.cpp states: FNV-1a over the entity seeds,
+    // the per-pair hash seeded and domain-tagged, their SUM, then the marker and the sum). One pair of buildScene's world (the entities at slots 1 and 2), and four pairs,
+    // given by slot so that the view's order does not matter. A moved byte of the marker, the domain, the seeds or the sum moves these.
+    {
+        auto one = base();
+        CHECK(PhysicsSystem::IgnoreCollision(*one, entt::entity{1}, entt::entity{2}));
+        CHECK_MSG(StateHash::Compute(*one) == 9638767098357283481ull, "one exception hashes as an independent FNV-1a over the documented layout says: " + std::to_string(StateHash::Compute(*one)));
+        auto four = base();
+        for (const auto& [x, y] : std::vector<std::pair<uint32_t, uint32_t>>{{1, 2}, {3, 5}, {2, 7}, {6, 4}}) {
+            CHECK(PhysicsSystem::IgnoreCollision(*four, entt::entity{x}, entt::entity{y}));
+        }
+        CHECK_MSG(StateHash::Compute(*four) == 13772031513322851614ull, "and four of them: " + std::to_string(StateHash::Compute(*four)));
+    }
+
+    // A pair of entities that HAVE stable ids is seeded by them and not by where they sit: the same world built twice with its entities at other slots (three live
+    // dummies first, freed afterwards) and the same exceptions between the same entities hashes alike.
+    {
+        const auto world = [](uint32_t shift) {
+            auto registry = std::make_unique<entt::registry>();
+            EntityIds::Attach(*registry);
+            std::vector<entt::entity> dummies;
+            for (uint32_t i = 0; i < shift; ++i) dummies.push_back(registry->create());
+            buildScene(*registry);
+            std::vector<entt::entity> made = entitiesOf(*registry);
+            std::reverse(made.begin(), made.end());   // creation order
+            for (const entt::entity entity : made) EntityIds::Assign(*registry, entity);
+            for (const entt::entity dummy : dummies) registry->destroy(dummy);
+            registry->ctx().insert_or_assign<PhysicsSettings>(PhysicsSettings{});
+            return std::make_pair(std::move(registry), made);
+        };
+        auto [plainWorld, plainMade] = world(0);
+        auto [shiftedWorld, shiftedMade] = world(5);
+        CHECK_MSG(StateHash::Compute(*plainWorld) == StateHash::Compute(*shiftedWorld), "the premise: the two worlds, with ids and no exceptions, hash alike though their slots differ");
+        CHECK_MSG(entt::to_entity(plainMade[1]) != entt::to_entity(shiftedMade[1]), "and the entities really are at other slots");
+        for (const auto& [x, y] : std::vector<std::pair<size_t, size_t>>{{1, 2}, {3, 5}}) {
+            CHECK(PhysicsSystem::IgnoreCollision(*plainWorld, plainMade[x], plainMade[y]));
+            CHECK(PhysicsSystem::IgnoreCollision(*shiftedWorld, shiftedMade[x], shiftedMade[y]));
+        }
+        CHECK_MSG(StateHash::Compute(*plainWorld) == StateHash::Compute(*shiftedWorld), "and the same exceptions between the same entities hash alike: a pair is seeded by the stable ids");
+        CHECK_MSG(StateHash::Compute(*plainWorld) != StateHash::Compute(*base()), "(and are not nothing)");
+    }
+
     // A pair that holds a destroyed handle is not folded, even before any Update has pruned it, and a recycled slot is not the old entity.
     {
         auto registry = base();

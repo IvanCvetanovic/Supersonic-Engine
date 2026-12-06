@@ -623,6 +623,160 @@ static void testTheNewTriggerPairsLeaveTheSolveBitIdentical() {
     CHECK_MSG(triggerContacts[4] > withoutPlatform, "the kinematic platform crossing the static zone adds trigger contacts: " + std::to_string(triggerContacts[4]) + " against " + std::to_string(withoutPlatform));
 }
 
+
+static void testAHullAndATriggerFollowTheSamePairRule() {
+    // A hull collider has its own proxy in the gather, and its hasBody is set there: a kinematic hull is reported by a static trigger, and a static hull is not (nobody moves it).
+    entt::registry registry;
+    const auto zone = makeStaticBox(registry, glm::vec3(0.0f), glm::vec3(4.0f));
+    registry.get<BoxColliderComponent>(zone).isTrigger = true;
+    const auto kinematicHull = makeHullBody(registry, glm::vec3(0.5f, 0.0f, 0.0f), "Cube", 1.0f);
+    registry.get<RigidBodyComponent>(kinematicHull).isKinematic = true;
+    const auto staticHull = makeHullBody(registry, glm::vec3(30.0f, 0.0f, 0.0f), "Cube", 0.0f);
+    const auto zoneForStatic = makeStaticBox(registry, glm::vec3(30.0f, 0.0f, 0.0f), glm::vec3(4.0f));
+    registry.get<BoxColliderComponent>(zoneForStatic).isTrigger = true;
+
+    std::vector<PhysicsSystem::Contact> contacts;
+    PhysicsSystem::Update(registry, s1::kStep, &contacts);
+    CHECK_MSG(s1::findContact(contacts, zone, kinematicHull) != nullptr, "a static trigger reports a kinematic HULL");
+    CHECK_MSG(s1::findContact(contacts, zoneForStatic, staticHull) == nullptr, "and does not report a static one: neither has a body");
+}
+
+static void testATriggersApproachNeedsOnlyTheApproachingList() {
+    // The same approach as above, asked for with the approaching list alone (no contact list, no SimCounts): the early skip must not drop a trigger pair that somebody asked
+    // the approach of.
+    entt::registry registry;
+    const auto zone = makeStaticBox(registry, glm::vec3(0.0f), glm::vec3(2.0f));
+    registry.get<BoxColliderComponent>(zone).isTrigger = true;
+    const auto mover = makeBox(registry, glm::vec3(-4.0f, 0.0f, 0.0f));
+    auto& body = registry.get<RigidBodyComponent>(mover);
+    body.useGravity = false;
+    body.velocity = glm::vec3(30.0f, 0.0f, 0.0f);
+    body.allowSleep = false;
+
+    std::vector<PhysicsSystem::Contact> approaching;
+    bool sawApproach = false;
+    for (int i = 0; i < 20 && !sawApproach; ++i) {
+        PhysicsSystem::Update(registry, s1::kStep, nullptr, &approaching);
+        sawApproach = s1::findContact(approaching, mover, zone) != nullptr;
+    }
+    CHECK_MSG(sawApproach, "a trigger's approach is reported to a caller that asked for the approaching list alone");
+
+    // And the contact list alone reports the overlap, for the same reason.
+    entt::registry second;
+    const auto zone2 = makeStaticBox(second, glm::vec3(0.0f), glm::vec3(2.0f));
+    second.get<BoxColliderComponent>(zone2).isTrigger = true;
+    const auto overlapping = makeBox(second, glm::vec3(0.5f, 0.0f, 0.0f));
+    second.get<RigidBodyComponent>(overlapping).isKinematic = true;
+    std::vector<PhysicsSystem::Contact> contacts;
+    PhysicsSystem::Update(second, s1::kStep, &contacts, nullptr);
+    CHECK_MSG(s1::findContact(contacts, zone2, overlapping) != nullptr, "and the contact list alone reports the overlap");
+}
+
+
+static void testAClosingSpeedReadsAKinematicBodysVelocityAndASpinningBodysPoint() {
+    // The closing speed is -(vB - vA) . n with each body's velocity AT THE CONTACT POINT, and a kinematic body's own velocity is part of it (its owner writes it, and
+    // the solver reads it without ever pushing the body).
+    {
+        entt::registry registry;
+        const auto zone = makeStaticBox(registry, glm::vec3(0.0f), glm::vec3(4.0f));
+        registry.get<BoxColliderComponent>(zone).isTrigger = true;
+        const auto platform = makeBox(registry, glm::vec3(0.0f, 2.1f, 0.0f));   // its bottom is 0.1 inside the zone's top face
+        auto& body = registry.get<RigidBodyComponent>(platform);
+        body.isKinematic = true;
+        body.velocity = glm::vec3(0.0f, -3.0f, 0.0f);
+        std::vector<PhysicsSystem::Contact> contacts;
+        PhysicsSystem::Update(registry, s1::kStep, &contacts);
+        const auto* contact = s1::findContact(contacts, zone, platform);
+        CHECK_MSG(contact != nullptr, "the platform overlaps the zone");
+        CHECK_MSG(contact != nullptr && std::fabs(contact->approachSpeed - 3.0f) < 0.01f,
+                  "a kinematic platform going down at 3 m/s closes on the zone at 3 m/s: " + std::to_string(contact != nullptr ? contact->approachSpeed : -1.0f));
+    }
+    {
+        // A long box spinning about z with nothing else moving: the end that overlaps the trigger under it is going down at omega x 1.6 = 4.8 m/s, which only the
+        // spin says (the body's centre is not moving at all, and gravity is off).
+        entt::registry registry;
+        const auto zone = makeStaticBox(registry, glm::vec3(1.7f, -0.3f, 0.0f), glm::vec3(1.0f, 0.5f, 2.0f));
+        registry.get<BoxColliderComponent>(zone).isTrigger = true;
+        const auto bar = makeBox(registry, glm::vec3(0.0f), 1.0f, glm::vec3(4.0f, 0.4f, 1.0f));
+        auto& body = registry.get<RigidBodyComponent>(bar);
+        body.useGravity = false;
+        body.allowSleep = false;
+        body.angularVelocity = glm::vec3(0.0f, 0.0f, -3.0f);
+        std::vector<PhysicsSystem::Contact> contacts;
+        PhysicsSystem::Update(registry, s1::kStep, &contacts);
+        const auto* contact = s1::findContact(contacts, zone, bar);
+        CHECK_MSG(contact != nullptr, "the bar's end overlaps the zone");
+        CHECK_MSG(contact != nullptr && contact->approachSpeed > 4.0f && contact->approachSpeed < 5.6f,
+                  "the end of a bar turning at 3 rad/s closes on what is under it at about 4.8 m/s: " + std::to_string(contact != nullptr ? contact->approachSpeed : -1.0f));
+        CHECK_MSG(contact != nullptr && contact->point.x > 1.2f && contact->point.x < 2.1f, "and the point is at that end, not at the bar's middle");
+    }
+    {
+        // Never negative: two bodies moving APART read 0, not minus their speed.
+        entt::registry registry;
+        const auto zone = makeStaticBox(registry, glm::vec3(0.0f), glm::vec3(4.0f));
+        registry.get<BoxColliderComponent>(zone).isTrigger = true;
+        const auto leaving = makeBox(registry, glm::vec3(0.0f, 2.1f, 0.0f));
+        auto& body = registry.get<RigidBodyComponent>(leaving);
+        body.isKinematic = true;
+        body.velocity = glm::vec3(0.0f, 3.0f, 0.0f);
+        std::vector<PhysicsSystem::Contact> contacts;
+        PhysicsSystem::Update(registry, s1::kStep, &contacts);
+        const auto* contact = s1::findContact(contacts, zone, leaving);
+        CHECK_MSG(contact != nullptr && contact->approachSpeed == 0.0f, "a body leaving the zone closes at 0, not at minus its speed");
+    }
+}
+
+
+static void testTheExceptionsListIsSortedUniqueAndSurvivesHandWrittenState() {
+    entt::registry registry;
+    std::vector<entt::entity> made;
+    for (int i = 0; i < 6; ++i) {
+        made.push_back(makeBox(registry, glm::vec3(static_cast<float>(i) * 10.0f, 0.0f, 0.0f)));
+        registry.get<RigidBodyComponent>(made.back()).useGravity = false;
+    }
+    // Added in a scrambled order, one of them twice the other way round: the stored keys are sorted and unique.
+    CHECK(PhysicsSystem::IgnoreCollision(registry, made[4], made[1]));
+    CHECK(PhysicsSystem::IgnoreCollision(registry, made[0], made[5]));
+    CHECK(PhysicsSystem::IgnoreCollision(registry, made[3], made[2]));
+    CHECK(PhysicsSystem::IgnoreCollision(registry, made[1], made[4]));
+    CHECK(PhysicsSystem::IgnoreCollision(registry, made[2], made[0]));
+    const auto& stored = s1::storedPairs(registry);
+    CHECK_MSG(stored.size() == 4 && std::is_sorted(stored.begin(), stored.end()) && std::adjacent_find(stored.begin(), stored.end()) == stored.end(), "four pairs, sorted, none twice");
+
+    // IsCollisionIgnored asks about live entities only: a destroyed one is not ignored, whatever the vector still says.
+    CHECK(PhysicsSystem::IsCollisionIgnored(registry, made[3], made[2]));
+    const entt::entity doomed = made[3];
+    registry.destroy(doomed);
+    CHECK_MSG(!PhysicsSystem::IsCollisionIgnored(registry, doomed, made[2]) && !PhysicsSystem::IsCollisionIgnored(registry, made[2], doomed),
+              "a destroyed entity is not ignored, before any Update has pruned its pair (the vector still holds it)");
+    CHECK_MSG(stored.size() == 4, "the premise: nothing pruned yet");
+
+    // A game that wrote the vector by hand, UNSORTED and with a pair twice, still gets every pair skipped: Update sorts what it is handed, which is what makes the
+    // binary search it does over the skipped pairs sound. Two bodies overlapping each, two pairs, listed high to low.
+    entt::registry written;
+    PhysicsSettings settings;
+    settings.gravity = glm::vec3(0.0f);
+    written.ctx().insert_or_assign<PhysicsSettings>(std::move(settings));
+    std::vector<entt::entity> bodies;
+    for (int pair = 0; pair < 2; ++pair) {
+        for (int side = 0; side < 2; ++side) {
+            bodies.push_back(makeBox(written, glm::vec3(static_cast<float>(pair) * 20.0f + static_cast<float>(side) * 0.5f, 0.0f, 0.0f)));
+            written.get<RigidBodyComponent>(bodies.back()).allowSleep = false;
+        }
+    }
+    auto& held = written.ctx().emplace<CollisionExceptions>();
+    held.pairs = {CollisionExceptions::KeyFor(bodies[2], bodies[3]), CollisionExceptions::KeyFor(bodies[0], bodies[1]), CollisionExceptions::KeyFor(bodies[2], bodies[3])};
+    CHECK_MSG(!std::is_sorted(held.pairs.begin(), held.pairs.end()) || held.pairs.size() == 3, "the premise: a vector that is not what IgnoreCollision keeps");
+    std::vector<PhysicsSystem::Contact> contacts;
+    for (int i = 0; i < 30; ++i) PhysicsSystem::Update(written, s1::kStep, &contacts);
+    CHECK_MSG(contacts.empty(), "every pair of a hand-written vector is skipped, whatever order it was written in");
+    CHECK_MSG(std::fabs(written.get<TransformComponent>(bodies[0]).position.x - written.get<TransformComponent>(bodies[1]).position.x) == 0.5f &&
+                  std::fabs(written.get<TransformComponent>(bodies[2]).position.x - written.get<TransformComponent>(bodies[3]).position.x) == 0.5f,
+              "and the bodies passed through each other");
+    const auto& cleaned = written.ctx().get<CollisionExceptions>().pairs;
+    CHECK_MSG(cleaned.size() == 2 && std::is_sorted(cleaned.begin(), cleaned.end()), "and the vector was left sorted and unique");
+}
+
 static void runS1PhysicsCases() {
     testAContactCarriesWhereItTouchedAndHowHard();
     testATriggerAndASleeperReportNoImpulse();
@@ -637,4 +791,8 @@ static void runS1PhysicsCases() {
     testAKinematicTriggerReportsAgainstAStaticWall();
     testTwoStaticsAndASolidKinematicPairStayUnreported();
     testTheNewTriggerPairsLeaveTheSolveBitIdentical();
+    testAHullAndATriggerFollowTheSamePairRule();
+    testATriggersApproachNeedsOnlyTheApproachingList();
+    testAClosingSpeedReadsAKinematicBodysVelocityAndASpinningBodysPoint();
+    testTheExceptionsListIsSortedUniqueAndSurvivesHandWrittenState();
 }

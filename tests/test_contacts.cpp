@@ -387,8 +387,9 @@ static void testEventsCarryPointImpulseAndApproach() {
 
     // One pair, reported by two physics substeps of the tick (the app concatenates them): the FIRST record decides the phase, the normal and the point; the impulses are
     // SUMMED (what was pushed with over the tick); the approach speed is the LARGEST.
-    tracker.Update({ makeDetailed(a, b, glm::vec3(0.0f, 1.0f, 0.0f), glm::vec3(1.0f, 2.0f, 3.0f), 2.0f, 5.0f),
-                     makeDetailed(a, b, glm::vec3(1.0f, 0.0f, 0.0f), glm::vec3(9.0f, 9.0f, 9.0f), 3.0f, 7.0f) });
+    // (The larger closing speed is the FIRST record's, so a tracker that took the last one, or the first one, or the sum, is told apart by it: 7 against 5.)
+    tracker.Update({ makeDetailed(a, b, glm::vec3(0.0f, 1.0f, 0.0f), glm::vec3(1.0f, 2.0f, 3.0f), 2.0f, 7.0f),
+                     makeDetailed(a, b, glm::vec3(1.0f, 0.0f, 0.0f), glm::vec3(9.0f, 9.0f, 9.0f), 3.0f, 5.0f) });
     const auto* first = eventOf(tracker, a, b);
     const auto* second = eventOf(tracker, b, a);
     CHECK(first != nullptr && second != nullptr);
@@ -402,6 +403,12 @@ static void testEventsCarryPointImpulseAndApproach() {
     CHECK_MSG(second->normal.y == -1.0f && second->normal.x == 0.0f, "the partner reads the flipped normal");
     CHECK_MSG(second->point == first->point && second->impulse == first->impulse && second->approachSpeed == first->approachSpeed,
               "and the same point, impulse and approach");
+
+    // And the larger one may come later: three records of another pair, 2, 9, 4, report 9 (not the first, the last or the sum).
+    ContactTracker peaks;
+    peaks.Update({ makeDetailed(a, b, glm::vec3(0.0f, 1.0f, 0.0f), glm::vec3(0.0f), 1.0f, 2.0f), makeDetailed(a, b, glm::vec3(0.0f, 1.0f, 0.0f), glm::vec3(0.0f), 1.0f, 9.0f),
+                   makeDetailed(a, b, glm::vec3(0.0f, 1.0f, 0.0f), glm::vec3(0.0f), 1.0f, 4.0f) });
+    CHECK_MSG(eventOf(peaks, a, b) != nullptr && eventOf(peaks, a, b)->approachSpeed == 9.0f && eventOf(peaks, a, b)->impulse == 3.0f, "the peak of three records is 9 and their impulses sum to 3");
 
     // A later Stay carries its own tick's values and none of the Enter's.
     tracker.Update({ makeDetailed(a, b, glm::vec3(0.0f, 1.0f, 0.0f), glm::vec3(4.0f, 5.0f, 6.0f), 1.5f, 0.25f) });
@@ -532,8 +539,8 @@ static void testApproachMemoryIsHeldWhileClosingAndForgottenOnLeaving() {
     held.Update({}, { makeApproach(c, d, 8.0f) });
     held.HoldTick();
     held.HoldTick();
-    held.Update({ makeDetailed(c, d, glm::vec3(0.0f, 1.0f, 0.0f), glm::vec3(0.0f), 0.0f, 1.0f) });
-    CHECK_MSG(eventOf(held, c, d)->approachSpeed == 8.0f, "a world hold does not age the approach memory");
+    held.Update({ makeDetailed(c, d, glm::vec3(0.0f, 1.0f, 0.0f), glm::vec3(0.0f), 2.5f, 1.0f) });
+    CHECK_MSG(eventOf(held, c, d)->approachSpeed == 8.0f && eventOf(held, c, d)->impulse == 2.5f, "a world hold does not age the approach memory (and the Enter has an impulse to lose)");
     held.HoldTick();
     const auto* heldStay = eventOf(held, c, d);
     CHECK(heldStay != nullptr);

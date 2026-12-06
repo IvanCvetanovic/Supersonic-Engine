@@ -644,6 +644,7 @@ struct AbiFiveSeen {
     float impulse{-1.0f};
     float approach{-1.0f};
     int oldContact{-1};
+    int oldNormalMatches{-1};
     int nullOutputsOk{-1};
     // raycast and raycastEx from above the stack
     int oldHit{-1};
@@ -685,7 +686,10 @@ void abiFiveProbe(SupersonicScriptContext* ctx) {
     AbiFiveSeen& seen = g_five;
 
     seen.contact = world->contactAtEx(world->opaque, ctx->entityId, 0, &seen.other, seen.normal, &seen.phase, &seen.isTrigger, seen.point, &seen.impulse, &seen.approach);
-    seen.oldContact = world->contactAt(world->opaque, ctx->entityId, 0, nullptr, nullptr, nullptr, nullptr);
+    float oldNormal[3] = {9.0f, 9.0f, 9.0f};
+    int oldPhase = -1;
+    seen.oldContact = world->contactAt(world->opaque, ctx->entityId, 0, nullptr, oldNormal, &oldPhase, nullptr);
+    seen.oldNormalMatches = oldNormal[0] == seen.normal[0] && oldNormal[1] == seen.normal[1] && oldNormal[2] == seen.normal[2] && oldPhase == seen.phase ? 1 : 0;
     seen.nullOutputsOk = world->contactAtEx(world->opaque, ctx->entityId, 0, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr);
 
     const float origin[3] = {0.0f, 6.0f, 0.0f};
@@ -783,6 +787,7 @@ static void testAScriptReadsContactDetailAndFiltersRays() {
 
     // contactAtEx: every field the tracker holds, and the old contactAt still answers.
     CHECK_MSG(seen.contact == 1 && seen.oldContact == 1 && seen.nullOutputsOk == 1, "the contact is there for contactAt and contactAtEx, and every out pointer is optional");
+    CHECK_MSG(seen.oldNormalMatches == 1, "and the old contactAt answers the normal and the phase contactAtEx does (it is the same function, and its normal is not overwritten by a point)");
     CHECK_MSG(seen.other == ScriptEngine::TokenOf(registry, crate), "the partner is a token");
     CHECK_MSG(seen.phase == 0 && seen.isTrigger == 1, "an Enter, and a trigger");
     CHECK_MSG(seen.normal[0] == 0.0f && seen.normal[1] == 1.0f && seen.normal[2] == 0.0f, "the normal is the contact's (the asker is the first half of the pair; the second half reads it flipped)");
