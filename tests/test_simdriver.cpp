@@ -3154,6 +3154,179 @@ void testALoadAskedForOnATickWithAPairTouchingKeepsThatTicksEventsAndClearsTheRe
     restInput();
 }
 
+// A layer whose state is a function of EVERY field of EVERY event the tracker holds: it folds the phase, the partner, the normal, the trigger flag, the point, the impulse and
+// the approach speed of each into a running digest, and writes the digest into a marker entity's position (so the state hash reads it), and it moves a kinematic body across a
+// trigger by position and velocity, as a game that owns a mover does. The point of it is a recording that depends on what S1 put in the events.
+struct EventDigestLayer final : EngineLayer {
+    entt::entity marker{entt::null};
+    entt::entity mover{entt::null};
+    uint64_t digest{14695981039346656037ull};
+    int events{0};
+    int withApproach{0};
+    int withImpulse{0};
+    int triggerExits{0};
+    int triggerEnters{0};
+    std::vector<uint64_t> hashAtTick;   // the world's state hash at the end of each tick's layer step, index tick - 1
+    const char* Name() const override { return "EventDigestLayer"; }
+    void fold(uint32_t value) {
+        digest ^= value;
+        digest *= 1099511628211ull;
+    }
+    void foldFloat(float value) {
+        uint32_t bits = 0;
+        std::memcpy(&bits, &value, sizeof(bits));
+        fold(bits);
+    }
+    void OnFixedUpdate(entt::registry& registry, float step) override {
+        if (const auto* found = registry.ctx().find<ContactTracker*>(); found != nullptr && *found != nullptr) {
+            for (const entt::entity entity : registry.view<TransformComponent>()) {
+                const auto* list = (*found)->For(entity);
+                if (list == nullptr) continue;
+                for (const ContactTracker::Event& event : *list) {
+                    ++events;
+                    fold(static_cast<uint32_t>(entt::to_entity(entity)));
+                    fold(static_cast<uint32_t>(entt::to_entity(event.other)));
+                    fold(static_cast<uint32_t>(event.phase));
+                    fold(event.isTrigger ? 1u : 0u);
+                    for (int axis = 0; axis < 3; ++axis) foldFloat(event.normal[axis]);
+                    for (int axis = 0; axis < 3; ++axis) foldFloat(event.point[axis]);
+                    foldFloat(event.impulse);
+                    foldFloat(event.approachSpeed);
+                    withApproach += event.approachSpeed > 0.0f ? 1 : 0;
+                    withImpulse += event.impulse > 0.0f ? 1 : 0;
+                    triggerEnters += event.isTrigger && event.phase == ContactTracker::Phase::Enter ? 1 : 0;
+                    triggerExits += event.isTrigger && event.phase == ContactTracker::Phase::Exit ? 1 : 0;
+                }
+            }
+        }
+        // The mover crosses the zone at 4 m/s: its position and its velocity written each tick, so a closing speed exists on the Enter.
+        auto& transform = registry.get<TransformComponent>(mover);
+        transform.position.x += 4.0f * step;
+        registry.get<RigidBodyComponent>(mover).velocity = glm::vec3(4.0f, 0.0f, 0.0f);
+        // 20 bits of the digest in each coordinate: exact as a float, so the state hash reads what the events were.
+        glm::vec3& at = registry.get<TransformComponent>(marker).position;
+        at = glm::vec3(static_cast<float>(digest & 0xFFFFFu), static_cast<float>((digest >> 20) & 0xFFFFFu), static_cast<float>((digest >> 40) & 0xFFFFFu));
+        hashAtTick.push_back(StateHash::Compute(registry));
+    }
+};
+
+// S1 (review): no committed gate held a run whose HASHED state depends on the events' new fields. The trace's `trk` column digests the phase and the partners and nothing
+// else, and the pinned scenes' layers and scripts read no tracker, so a change to the point, the impulse, the closing speed, the normal or the trigger flag of an event, or
+// to what a kinematic mover reports, or to those at another frame cadence, would have moved no pin. This runs one world (a restitution-0 ball landing, a kinematic mover
+// crossing a static trigger, a layer that folds every field of every event into the hash) at four frame steps, one to three ticks a frame and a tick and a half, and in the
+// app's wiring and in the driver's own frame: the digest and the world's state hash must be the same for all eight, and the run must have held what it is for.
+void testAWorldWhoseHashDependsOnEveryFieldOfTheEventsIsTheSameAtAnyCadenceInBothWirings() {
+    struct Outcome {
+        std::vector<uint64_t> hashAtTick;
+        int events{0};
+        int withApproach{0};
+        int withImpulse{0};
+        int triggerEnters{0};
+        int triggerExits{0};
+        uint64_t digest{0};
+    };
+    const auto run = [](float frameStep, int frames, FrameFn frame) {
+        restInput();
+        DriverWorld w;
+        w.registry.ctx().insert_or_assign<ContactTracker*>(&w.contactTracker);
+        w.registry.ctx().insert_or_assign<SceneManager*>(&w.sceneManager);
+        EntityIds::Attach(w.registry);
+        const entt::entity floor = w.registry.create();
+        w.registry.emplace<TransformComponent>(floor).position = glm::vec3(0.0f, -0.5f, 0.0f);
+        w.registry.get<TransformComponent>(floor).scale = glm::vec3(40.0f, 1.0f, 40.0f);
+        w.registry.emplace<BoxColliderComponent>(floor);
+        w.registry.emplace<PhysicsMaterialComponent>(floor).restitution = 0.0f;
+        const entt::entity ball = w.registry.create();
+        w.registry.emplace<TransformComponent>(ball).position = glm::vec3(0.0f, 3.0f, 0.0f);
+        {
+            auto& body = w.registry.emplace<RigidBodyComponent>(ball);
+            body.restitution = 0.0f;
+            body.allowSleep = false;
+        }
+        w.registry.emplace<SphereColliderComponent>(ball).radius = 0.5f;
+        const entt::entity zone = w.registry.create();
+        w.registry.emplace<TransformComponent>(zone).position = glm::vec3(6.0f, 6.0f, 0.0f);
+        w.registry.get<TransformComponent>(zone).scale = glm::vec3(2.0f);
+        w.registry.emplace<BoxColliderComponent>(zone).isTrigger = true;
+        const entt::entity mover = w.registry.create();
+        w.registry.emplace<TransformComponent>(mover).position = glm::vec3(1.0f, 6.0f, 0.0f);
+        {
+            auto& body = w.registry.emplace<RigidBodyComponent>(mover);
+            body.isKinematic = true;
+            body.useGravity = false;
+            body.allowSleep = false;
+        }
+        w.registry.emplace<BoxColliderComponent>(mover);
+        const entt::entity marker = w.registry.create();
+        w.registry.emplace<TransformComponent>(marker).position = glm::vec3(0.0f, 20.0f, 50.0f);
+        for (const entt::entity entity : {floor, ball, zone, mover, marker}) EntityIds::Assign(w.registry, entity);
+        auto layerOwner = std::make_unique<EventDigestLayer>();
+        EventDigestLayer* layer = layerOwner.get();
+        layer->marker = marker;
+        layer->mover = mover;
+        w.layers.Push(std::move(layerOwner), w.registry);
+
+        legacy::FrameIn in;
+        in.deltaTime = frameStep;
+        for (int i = 0; i < frames; ++i) frame(w, in);
+        Outcome out;
+        out.hashAtTick = layer->hashAtTick;
+        out.digest = layer->digest;
+        out.events = layer->events;
+        out.withApproach = layer->withApproach;
+        out.withImpulse = layer->withImpulse;
+        out.triggerEnters = layer->triggerEnters;
+        out.triggerExits = layer->triggerExits;
+        restInput();
+        return out;
+    };
+    // About 2.5 s of ticks however the frames are cut: the pacer's accumulator rounds, so a frame of 0.05 s runs 149 ticks in 50 frames and not 150, and what is compared is
+    // the state hash at the end of EVERY tick the runs have in common, not the last.
+    struct Cadence {
+        float step;
+        int frames;
+    };
+    std::vector<Outcome> outcomes;
+    std::vector<std::string> names;
+    for (const Cadence cadence : {Cadence{1.0f / 60.0f, 150}, Cadence{1.0f / 30.0f, 75}, Cadence{0.05f, 50}, Cadence{0.025f, 100}}) {
+        for (const bool viaRunFrame : {false, true}) {
+            outcomes.push_back(run(cadence.step, cadence.frames, viaRunFrame ? runFrame : appFrame));
+            names.push_back("a frame of " + std::to_string(cadence.step) + " s through " + (viaRunFrame ? "RunFrame" : "the app's wiring"));
+        }
+    }
+    const Outcome& first = outcomes.front();
+    CHECK_MSG(first.hashAtTick.size() == 150, "the premise: the first run was 150 ticks long (" + std::to_string(first.hashAtTick.size()) + ")");
+    CHECK_MSG(first.events >= 20 && first.withApproach >= 2 && first.withImpulse >= 1 && first.triggerEnters >= 1 && first.triggerExits >= 1,
+              "and held what it is for: events " + std::to_string(first.events) + ", with a closing speed " + std::to_string(first.withApproach) + ", with an impulse " +
+                  std::to_string(first.withImpulse) + ", trigger Enters " + std::to_string(first.triggerEnters) + " and Exits " + std::to_string(first.triggerExits));
+    // THE PINS: the digest of the events and the world's state hash at the end of tick 150, recorded at this commit by GCC 13.3 and AGREED by Clang 18.1.3 (the fields are
+    // plain float arithmetic with no libm, which is what the card claims). They are NEW pins, so ADDING them is not re-pinning one; a value that moves with a change that
+    // means to move what a contact carries goes in UPGRADING.md with the old and the new, and MSVC, a second CPU and libc++ have not run it: a difference there is a
+    // cross-compiler finding, never a value to move.
+    constexpr uint64_t kRecordedDigest = 0x0d6c0d7392358dedull;
+    constexpr uint64_t kRecordedHashAtTick150 = 0x11022f846c5e53dbull;
+    CHECK_MSG(first.digest == kRecordedDigest, "the events' digest is the recorded one: " + Trace::Hex16(first.digest) + " against " + Trace::Hex16(kRecordedDigest));
+    CHECK_MSG(first.hashAtTick.size() == 150 && first.hashAtTick.back() == kRecordedHashAtTick150,
+              "and so is the world's state hash at the end of tick 150: " + (first.hashAtTick.empty() ? std::string("no ticks") : Trace::Hex16(first.hashAtTick.back())) + " against " + Trace::Hex16(kRecordedHashAtTick150));
+    for (size_t i = 1; i < outcomes.size(); ++i) {
+        const size_t common = std::min(outcomes[i].hashAtTick.size(), first.hashAtTick.size());
+        CHECK_MSG(common >= 140, names[i] + " ran " + std::to_string(outcomes[i].hashAtTick.size()) + " ticks, which is not about 150");
+        size_t firstDifferent = common;
+        for (size_t tick = 0; tick < common; ++tick) {
+            if (outcomes[i].hashAtTick[tick] != first.hashAtTick[tick]) {
+                firstDifferent = tick;
+                break;
+            }
+        }
+        CHECK_MSG(firstDifferent == common,
+                  names[i] + ": the world's state hash, which reads every field of every event through the marker, is the first run's at the end of every tick; it first differs at tick " + std::to_string(firstDifferent + 1));
+        if (outcomes[i].hashAtTick.size() == first.hashAtTick.size()) {
+            CHECK_MSG(outcomes[i].digest == first.digest && outcomes[i].events == first.events, names[i] + ": and so is the digest of the events and their number");
+        }
+    }
+    CHECK_MSG(first.digest != 14695981039346656037ull, "the digest moved off its start: the layer read events");
+}
+
 void testTheTrackerSeesOneTicksContactsWhateverTheFrameRan() {
     // The comment above the tick's first statement records the bug: the contact list was cleared per FRAME while the tracker ran per
     // tick, so the second tick of a frame was handed the first one's contacts as well, and a pair that touched on one tick and came
@@ -7459,6 +7632,7 @@ static void runTests() {
     testTheTickHandsTheTrackerThePairsTheSolverSawComing();
     testTheApproachingListBelongsToTheTickThatMadeIt();
     testALoadAskedForOnATickWithAPairTouchingKeepsThatTicksEventsAndClearsTheRestAfter();
+    testAWorldWhoseHashDependsOnEveryFieldOfTheEventsIsTheSameAtAnyCadenceInBothWirings();
     testAHeldTickTellsTheTrackerNothingStartedAndNothingStopped();
     testTheScenesChoiceOfExitOrderReachesTheTrackerEveryTick();
     testAReplayThatRunsOutAbandonsTheTickCleanly();
@@ -7515,4 +7689,4 @@ static void runTests() {
 
 // The floor is the harness's guard against a suite that quietly ran less. It was 40 while the suite was 163 checks, 650 of 685 after C3, 870 of 919 after the phases, 1310 of 1389 after RunFrame, 1330 of 1400 after the stage's mutants, 1370 of 1453 after C4's fix pass, and was 1440 of 1526 after C5 (the startup cases; the same number in every tree since the fix pass, where it was 1529 in a tree with no plugin beside the test binary), was 1660 of 1746 after C6 (the headless cases and the cases its statement sweep asked for; 1732 in a tree with no plugin beside the test binary, where the two plugin cases and the guard's expectation of them are the difference), and is 1774 after C6's fix pass: the count in a tree with NO plugin beside the binary (1788 where there is one), the number every tree makes at least, with the five cases of the pass (a throwing OnDetach, the hash before the detach, a disabled script, a step the parser would refuse, a latched quit) in it: the
 // worlds, the driver-only cases and the source-text cases each have a count of their own above, and this one catches the rest.
-TEST_MAIN("test_simdriver", 1826)
+TEST_MAIN("test_simdriver", 1845)
