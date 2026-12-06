@@ -1935,6 +1935,7 @@ void testTwoRunsOfTheDemoSceneAgreeToTheBit() {
     const DemoRun second = runDemo();
     CHECK_MSG(first.loaded && first.hadController, "the demo scene loads and its character has a controller");
     CHECK_MSG(first.hash == second.hash && first.trail == second.trail && first.trail.size() == 6, "two 600-tick runs hash the same at every hundredth tick and at the end");
+    if (first.trail.size() != 6) return;   // the scene did not load (the suite is run from the repository root): nothing below is a number, and indexing it is not an assertion
     CHECK_MSG(sameBits(first.heroAt, second.heroAt) && sameBits(first.liftAt, second.liftAt), "and the hero and the lift are where they were, to the bit");
     CHECK_MSG(first.groundedTicks > 300, "the hero stood on something for most of it (" + std::to_string(first.groundedTicks) + " of 600 ticks)");
     CHECK_MSG(std::fabs(first.heroAt.x) > 1.0f || first.heroAt.y > 1.0f, "and went somewhere: " + str(first.heroAt));
@@ -2542,7 +2543,80 @@ void testTheDemoScenesLiftScriptRunsBeforeTheCharactersScript() {
     CHECK_MSG(order.size() == 2 && order[0] == "Lift" && order[1] == "Character", "in the demo scene the lift's script is walked before the character's (the later entity of the file runs first: " + (order.empty() ? std::string("none") : order[0]) + " then " + (order.size() > 1 ? order[1] : std::string("none")) + ")");
 }
 
+// THE TRANSCRIPTIONS ARE THE PLUGIN'S. The demo run above registers two functions written out in this file under the plugin's names, because this suite loads no library, and its pin
+// (and the determinism claim) is a claim about THEM: nothing tied them to the plugin's own, whose copy has one more guard line. Held here by their text: the two bodies of the plugin, read
+// from the source, less their comments, their whitespace and the guard (a null block), are the two bodies of this file, character for character.
+std::string readWholeFile(const char* path) {
+    std::ifstream in(path, std::ios::binary);
+    return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+}
+
+// The text between the braces of the function whose signature starts at `signature`, with line comments, whitespace and the given guard statement removed.
+std::string bodyOf(const std::string& text, const std::string& signature, const std::string& guard) {
+    const size_t at = text.find(signature);
+    if (at == std::string::npos) return "(no such function: " + signature + ")";
+    size_t open = text.find('{', at);
+    int depth = 0;
+    size_t i = open;
+    std::string body;
+    for (; i < text.size(); ++i) {
+        const char c = text[i];
+        if (c == '/' && i + 1 < text.size() && text[i + 1] == '/') {
+            while (i < text.size() && text[i] != '\n') ++i;
+            continue;
+        }
+        if (c == '{') { if (depth++ == 0) continue; }
+        if (c == '}') { if (--depth == 0) break; }
+        if (c != ' ' && c != '\n' && c != '\r' && c != '\t') body += c;
+    }
+    std::string stripped;
+    std::string compactGuard;
+    for (const char c : guard) { if (c != ' ') compactGuard += c; }
+    const size_t where = compactGuard.empty() ? std::string::npos : body.find(compactGuard);
+    if (where != std::string::npos) body.erase(where, compactGuard.size());
+    return body;
+}
+
+void testTheDemoRunsTranscriptionsAreTheSamplePluginsOwnScripts() {
+    const std::string plugin = readWholeFile("plugins/sample_scripts/SampleScripts.cpp");
+    const std::string mine = readWholeFile("tests/test_character.cpp");
+    CHECK_MSG(!plugin.empty() && !mine.empty(), "the plugin's source and this suite's are read from the repository root");
+    const std::string pluginCharacter = bodyOf(plugin, "void platformerCharacterScript(SupersonicScriptContext* ctx)", "if (!ctx->input || !ctx->character || !ctx->data) return;");
+    const std::string myCharacter = bodyOf(mine, "void demoCharacter(SupersonicScriptContext* ctx)", "");
+    CHECK_MSG(pluginCharacter.size() > 500 && pluginCharacter == myCharacter, "demoCharacter is platformerCharacterScript, less its comments and its guard (" + std::to_string(pluginCharacter.size()) + " and " + std::to_string(myCharacter.size()) + " characters)");
+    const std::string pluginLift = bodyOf(plugin, "void platformLiftScript(SupersonicScriptContext* ctx)", "if (!ctx->character || !ctx->data) return;");
+    const std::string myLift = bodyOf(mine, "void demoLift(SupersonicScriptContext* ctx)", "");
+    CHECK_MSG(pluginLift.size() > 400 && pluginLift == myLift, "demoLift is platformLiftScript, less its comments and its guard (" + std::to_string(pluginLift.size()) + " and " + std::to_string(myLift.size()) + " characters)");
+}
+
+// maxSlides: "the floor is one of the slides: a walker whose velocity presses it into the floor every tick (gravity added by the game) spends one on the floor each Move, so 1 leaves it none for
+// a wall and 2 is the least that walks" is written at the field and was held by nothing. It holds with constantSpeedOnSlope OFF (the vertical wish is the game's, and the floor takes
+// it every tick); with it ON (the default) a grounded walker does not press into its floor any more (the downward wish is not part of the walk: the slope-speed fix of this pass), so 1 walks
+// there, a tick late. The saturated numbers a scene can say (1e10, -1e10) are held to 1..16 by Move.
+void testMaxSlidesIsHeldToOneToSixteenAndTheFloorTakesOneOfThem() {
+    const auto walkedWith = [](int maxSlides, bool constantSpeed) {
+        entt::registry registry;
+        ground(registry);
+        Pilot pilot;
+        pilot.entity = hero(registry, glm::vec3(0.0f, 0.92f, 0.0f));
+        controllerOf(registry, pilot.entity).maxSlides = maxSlides;
+        controllerOf(registry, pilot.entity).constantSpeedOnSlope = constantSpeed;
+        for (int i = 0; i < 60; ++i) step(registry, pilot, glm::vec3(3.0f, 0.0f, 0.0f));
+        return positionOf(registry, pilot.entity).x;
+    };
+    CHECK_MSG(closeTo(walkedWith(1, false), 0.0f, 1.0e-3f), "with constantSpeedOnSlope off, maxSlides 1 walks nowhere under gravity: the floor takes the only slide (x " + std::to_string(walkedWith(1, false)) + ")");
+    CHECK_MSG(closeTo(walkedWith(2, false), 3.0f, 1.0e-2f) && closeTo(walkedWith(4, false), 3.0f, 1.0e-2f), "2 is the least that walks, and the default 4 walks as well (" + std::to_string(walkedWith(2, false)) + ", " + std::to_string(walkedWith(4, false)) + ")");
+    CHECK_MSG(closeTo(walkedWith(1, true), 2.95f, 1.0e-2f), "with it on, 1 walks and loses the first tick, which settles it onto the floor (x " + std::to_string(walkedWith(1, true)) + ")");
+    for (const bool constantSpeed : {false, true}) {
+        CHECK_MSG(walkedWith(std::numeric_limits<int>::max(), constantSpeed) == walkedWith(16, constantSpeed) && walkedWith(std::numeric_limits<int>::min(), constantSpeed) == walkedWith(1, constantSpeed) &&
+                      walkedWith(0, constantSpeed) == walkedWith(1, constantSpeed) && walkedWith(-7, constantSpeed) == walkedWith(1, constantSpeed),
+                  "a number of slides past 16 is 16, and one under 1 is 1 (what a scene saying 1e10 or -1e10 reads as)");
+    }
+}
+
 void runTests() {
+    testTheDemoRunsTranscriptionsAreTheSamplePluginsOwnScripts();
+    testMaxSlidesIsHeldToOneToSixteenAndTheFloorTakesOneOfThem();
     testTheDemoScenesLiftScriptRunsBeforeTheCharactersScript();
     testAFlushRampIsWalkedByACapsuleAtEveryAngleAndByABoxWithAStepHeight();
     testABoxAndACapsuleWalkAcrossTheSeamsOfATiledFloorWhateverHeightTheyCameToRestAt();
@@ -2607,4 +2681,4 @@ void runTests() {
 
 } // namespace
 
-TEST_MAIN("test_character", 1800)
+TEST_MAIN("test_character", 2000)

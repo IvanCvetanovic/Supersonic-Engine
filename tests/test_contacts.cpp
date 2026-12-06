@@ -938,4 +938,4 @@ static void runTests() {
     testAContactWithNoEntityIsIgnoredAndTheRestAreNot();
 }
 
-TEST_MAIN("test_contacts", 265)
+TEST_MAIN("test_contacts", 275)

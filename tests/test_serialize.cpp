@@ -2735,10 +2735,13 @@ static void testTheOptInBodyKeysAndTheControllerBlockRoundTrip() {
     // A scene from before the keys reads the defaults; a controller object with a wrong value reads the default for that key and keeps the rest.
     entt::registry older;
     CHECK(SceneSerializer::DeserializeFromString(older, plain).ok);
+    int olderBodies = 0;
     for (auto e : older.view<RigidBodyComponent>()) {
+        ++olderBodies;
         CHECK_MSG(older.get<RigidBodyComponent>(e).gravityScale == 1.0f && older.get<RigidBodyComponent>(e).maxLinearSpeed == 0.0f && older.get<RigidBodyComponent>(e).maxFallSpeed == 0.0f,
                   "a body with no new keys reads the defaults");
     }
+    CHECK_MSG(olderBodies > 0, "and the scene without the keys had bodies to read them from (the loop above ran)");
     // A controller object with NO keys reads every field as its default: the hero's block emptied.
     {
         std::string emptied = text;
@@ -2750,13 +2753,16 @@ static void testTheOptInBodyKeysAndTheControllerBlockRoundTrip() {
             emptied.replace(open, close - open + 1, "\"CharacterController\": { }");
             entt::registry empty;
             CHECK(SceneSerializer::DeserializeFromString(empty, emptied).ok);
+            bool sawEmptyHero = false;
             for (auto e : empty.view<CharacterControllerComponent>()) {
                 if (empty.get<TagComponent>(e).tag != "Hero") continue;
+                sawEmptyHero = true;
                 const auto& c = empty.get<CharacterControllerComponent>(e);
                 CHECK_MSG(c.up == glm::vec3(0.0f, 1.0f, 0.0f) && c.maxSlopeDegrees == 46.0f && c.stepHeight == 0.0f && c.skinWidth == 0.02f && c.snapDistance == 0.1f && c.maxSlides == 4 &&
                               c.stopOnSlope && c.constantSpeedOnSlope && c.inheritPlatformVelocity && c.pushImpulse == 0.0f,
                           "an empty controller object reads every field as its default");
             }
+            CHECK_MSG(sawEmptyHero, "the hero came back with an empty controller object (a lost entity checks nothing)");
         }
     }
     std::string wrong = text;
@@ -2765,10 +2771,13 @@ static void testTheOptInBodyKeysAndTheControllerBlockRoundTrip() {
     if (at != std::string::npos) wrong.replace(at, std::string("\"MaxSlides\": 9").size(), "\"MaxSlides\": \"many\"");
     entt::registry bad;
     CHECK(SceneSerializer::DeserializeFromString(bad, wrong).ok);
+    bool sawBadHero = false;
     for (auto e : bad.view<CharacterControllerComponent>()) {
         if (bad.get<TagComponent>(e).tag != "Hero") continue;
+        sawBadHero = true;
         CHECK_MSG(bad.get<CharacterControllerComponent>(e).maxSlides == 4 && bad.get<CharacterControllerComponent>(e).stepHeight == 0.35f, "a value of the wrong kind is the default for that key, and the others are read");
     }
+    CHECK_MSG(sawBadHero, "the hero came back with its wrong-kinded key (a lost entity checks nothing)");
 
     // A number that no int holds is converted by the defined rule of core/JsonInts.hpp (saturate), never by a cast that is undefined behaviour and gives -2147483648 on one machine and
     // 2147483647 on another: "MaxSlides": 1e10 means "a lot" and is read as a lot.
@@ -3548,4 +3557,4 @@ static void runTests() {
     testFlatPrefabFileBytesAreUnchangedByTreePrefabs();
 }
 
-TEST_MAIN("test_serialize", 860)
+TEST_MAIN("test_serialize", 895)

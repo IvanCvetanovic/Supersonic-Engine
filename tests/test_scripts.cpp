@@ -1305,7 +1305,7 @@ static void testTheCharacterBlocksOtherCallsAndTheirRefusals() {
         ScriptEngine::Update(registry, 1.0f / 60.0f);
         for (int i = 0; i < 8; ++i) CHECK_MSG(g_plan.bad[i] == 0, "bad call " + std::to_string(i) + " is refused");
         CHECK_MSG(registry.get<TransformComponent>(hero).position == before, "and nothing moved");
-        CHECK_MSG(registry.get<RigidBodyComponent>(dynamicOther).velocity == glm::vec3(0.0f, 0.0f, 0.0f) || registry.get<RigidBodyComponent>(dynamicOther).velocity.x == 0.0f, "nor was a body pushed by a refused impulse");
+        CHECK_MSG(registry.get<RigidBodyComponent>(dynamicOther).velocity == glm::vec3(0.0f, 0.0f, 0.0f), "nor was a body pushed by a refused impulse");
     });
 }
 
@@ -1380,6 +1380,43 @@ static void testTheSamplePluginLoadsAndItsCharacterScriptMovesACharacter() {
         Input::EndReplayedTick();
     }
     CHECK_MSG(tapApex > 0.1f && tapApex < apex * 0.7f, "a tap is a lower jump than a held press (tap " + std::to_string(tapApex) + ", held " + std::to_string(apex) + ")");
+    ScriptRegistry::Get().UnregisterPluginScripts();
+}
+
+// The default of `cut` (0.5) and what it does: Jump released while rising multiplies the upward speed by it. The tap case above releases on EVERY tick (which cuts again each tick) and asserts
+// only "under 0.7 of the held apex", which a default of 0.6 passes (a mutant of the review pass); this releases ONCE, the tick after the press, and holds the default to the explicit 0.5.
+static void testTheDefaultCutOfAReleasedJumpIsHalf() {
+    HotReloadEngine plugin;
+    if (!plugin.LoadInPlace(SUPERSONIC_TEST_SAMPLE_PLUGIN) || ScriptRegistry::Get().Find("PlatformerCharacter") == nullptr) {
+        CHECK_MSG(false, "the sample plugin loads with the character script");
+        return;
+    }
+    constexpr float kTick = 1.0f / 60.0f;
+    const auto apexWith = [&](float cut) {
+        entt::registry registry;
+        SimulationClock& clock = registry.ctx().emplace<SimulationClock>();
+        theFloor(registry);
+        const entt::entity hero = scriptedCharacter(registry, glm::vec3(0.0f, 0.92f, 0.0f), "PlatformerCharacter");
+        RigidBodyComponent::LockToPlane(registry.get<RigidBodyComponent>(hero));
+        if (cut >= 0.0f) registry.get<ScriptComponent>(hero).parameters.emplace_back("cut", cut);
+        float apex = 0.0f;
+        float rest = 0.0f;
+        for (int t = 0; t < 80; ++t) {
+            clock.tick = static_cast<uint64_t>(t);
+            Input::TickInput input;
+            if (t == 20) { input.pressed = {"Jump"}; input.down = {"Jump"}; }
+            if (t == 21) input.released = {"Jump"};
+            Input::BeginReplayedTick(input);
+            ScriptEngine::Update(registry, kTick);
+            Input::EndReplayedTick();
+            if (t == 19) rest = registry.get<TransformComponent>(hero).position.y;
+            if (t >= 20) apex = std::max(apex, registry.get<TransformComponent>(hero).position.y - rest);
+        }
+        return apex;
+    };
+    const float byDefault = apexWith(-1.0f);
+    CHECK_MSG(byDefault == apexWith(0.5f), "the default cut is the explicit 0.5, to the bit (" + std::to_string(byDefault) + ")");
+    CHECK_MSG(apexWith(0.25f) < byDefault - 0.1f && apexWith(1.0f) > byDefault + 0.8f, "a smaller cut is a lower hop and none at all the full jump (" + std::to_string(apexWith(0.25f)) + ", " + std::to_string(byDefault) + ", " + std::to_string(apexWith(1.0f)) + ")");
     ScriptRegistry::Get().UnregisterPluginScripts();
 }
 
@@ -1600,6 +1637,7 @@ static void testTheSamplePluginLoadsAndItsCharacterScriptMovesACharacter() {
 }
 static void testTheSamplePluginsCoyoteBufferFallLimitAndLift() {}
 static void testTheLaterScriptRunsFirstAndASelfMovingLiftCarriesItsRiderExactlyOnlyWhenItRunsFirst() {}
+static void testTheDefaultCutOfAReleasedJumpIsHalf() {}
 #endif
 
 static void runTests() {
@@ -1610,6 +1648,7 @@ static void runTests() {
     testTheCharacterBlockWithNoBindingAnswersNothing();
     testTheSamplePluginLoadsAndItsCharacterScriptMovesACharacter();
     testTheSamplePluginsCoyoteBufferFallLimitAndLift();
+    testTheDefaultCutOfAReleasedJumpIsHalf();
     testParametersAreAuthoredPerEntityAndStateSurvives();
     testParametersRoundTripAndStateDoesNot();
     testRegisterAndFind();
@@ -1629,4 +1668,12 @@ static void runTests() {
     testLoadSceneWithoutAManagerIsHarmless();
 }
 
-TEST_MAIN("test_scripts", 220)
+// THE FLOOR FOLLOWS WHAT CAN RUN. With GameScripts beside the suite its sample-plugin cases run (239 checks); a tree with tests ON and the plugin OFF (SUPERSONIC_BUILD_SCRIPT_PLUGIN=OFF, a
+// game's subproject) has no SUPERSONIC_TEST_SAMPLE_PLUGIN, those cases say NOT CHECKED and the rest is 205 checks: a floor of 220 for both ended that tree in a FAILURE ("the suite skipped
+// work") before the Skipped (77) that its CMake comment, UPGRADING.md and the card promise could be reached. The plugin-less floor is the base's 125 plus what the character block's own
+// cases added, and still catches a wholesale skip.
+#ifdef SUPERSONIC_TEST_SAMPLE_PLUGIN
+TEST_MAIN("test_scripts", 230)
+#else
+TEST_MAIN("test_scripts", 200)
+#endif

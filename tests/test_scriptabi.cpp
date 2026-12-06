@@ -2745,4 +2745,4 @@ static void runTests() {
     testShapeCastThroughTheScriptAbi();
 }
 
-TEST_MAIN("test_scriptabi", 760)
+TEST_MAIN("test_scriptabi", 775)
