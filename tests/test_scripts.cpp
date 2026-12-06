@@ -674,6 +674,8 @@ struct AbiFiveSeen {
     int ignoredNone{-1};
     int ignoredStale{-1};
     int lifted{-1};
+    int liftedAgain{-1};
+    SupersonicEntity liveC{0};
     SupersonicEntity liveA{0};
     SupersonicEntity liveB{0};
     SupersonicEntity stale{0};
@@ -716,6 +718,10 @@ void abiFiveProbe(SupersonicScriptContext* ctx) {
     seen.nullName = physics->layerMask(physics->opaque, nullptr);
 
     seen.ignoredLive = physics->ignoreCollision(physics->opaque, seen.liveA, seen.liveB, 1);
+    // A pair asked for and then lifted again (ignore = 0): the flag is honoured, and the call answers 1 for a pair that was already apart too.
+    physics->ignoreCollision(physics->opaque, seen.liveB, seen.liveC, 1);
+    seen.lifted = physics->ignoreCollision(physics->opaque, seen.liveC, seen.liveB, 0);
+    seen.liftedAgain = physics->ignoreCollision(physics->opaque, seen.liveC, seen.liveB, 0);
     seen.ignoredSelf = physics->ignoreCollision(physics->opaque, seen.liveA, seen.liveA, 1);
     seen.ignoredNone = physics->ignoreCollision(physics->opaque, 0, seen.liveB, 1);
     seen.ignoredStale = physics->ignoreCollision(physics->opaque, seen.stale, seen.liveB, 1);
@@ -757,14 +763,16 @@ static void testAScriptReadsContactDetailAndFiltersRays() {
 
     const auto liveA = registry.create();
     const auto liveB = registry.create();
+    const auto liveC = registry.create();
     const auto gone = registry.create();
-    for (const auto entity : {liveA, liveB, gone}) {
+    for (const auto entity : {liveA, liveB, liveC, gone}) {
         registry.emplace<TransformComponent>(entity);
         EntityIds::Assign(registry, entity);
     }
     g_five = AbiFiveSeen{};
     g_five.liveA = ScriptEngine::TokenOf(registry, liveA);
     g_five.liveB = ScriptEngine::TokenOf(registry, liveB);
+    g_five.liveC = ScriptEngine::TokenOf(registry, liveC);
     g_five.stale = ScriptEngine::TokenOf(registry, gone);
     registry.destroy(gone);
     CHECK_MSG(g_five.liveA != 0 && g_five.liveB != 0 && g_five.stale != 0, "the premise: three tokens");
@@ -821,6 +829,7 @@ static void testAScriptReadsContactDetailAndFiltersRays() {
     // ignoreCollision.
     CHECK_MSG(seen.ignoredLive == 1 && PhysicsSystem::IsCollisionIgnored(registry, liveA, liveB), "two live entities are ignored: 1");
     CHECK_MSG(seen.ignoredSelf == 0 && seen.ignoredNone == 0 && seen.ignoredStale == 0, "an entity with itself, the token 0 and a stale token are refused: 0");
+    CHECK_MSG(seen.lifted == 1 && seen.liftedAgain == 1 && !PhysicsSystem::IsCollisionIgnored(registry, liveB, liveC), "ignore = 0 lifts a pair (and lifting it again is still 1)");
     const auto* held = registry.ctx().find<CollisionExceptions>();
     CHECK_MSG(held != nullptr && held->pairs.size() == 1, "and the refused calls changed nothing: exactly one exception");
 }
