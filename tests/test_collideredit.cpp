@@ -885,13 +885,19 @@ void testCapsuleHeightIsTotalAndTheOtherCapStaysPut() {
                   "the radius respects the larger lateral scale: " + std::to_string(collider.radius));
         CHECK_MSG(sameBits(collider.height, 2.0f), "and the height is left alone");
 
-        // The height is clamped at 0.01, and the other end stays: the top taken to far below the bottom.
+        // The top taken to far below the bottom: the capsule stops at the ball it becomes (the solver never sees a height below the two caps,
+        // so a stored height below that is a number that moves nothing), and the bottom cap stays where it was IN THE WORLD - asked of the
+        // described shape, not of the arithmetic that was meant to put it there.
         collider.height = 2.0f;
         collider.center = glm::vec3(0.1f, 0.2f, 0.0f);
         const ColliderEdit::DragState crush = ColliderEdit::BeginDrag(registry, capsule, *top, rayThrough(camera, top->position));
         CHECK(ColliderEdit::ApplyDrag(registry, capsule, crush, rayThrough(camera, top->position - top->direction * 9.0f)));
-        CHECK_MSG(sameBits(collider.height, ColliderEdit::kMinSize), "dragged past the other end, the height stops at 0.01");
-        CHECK_MSG(std::fabs(collider.center.y - (0.2f - (2.0f - ColliderEdit::kMinSize) * 0.5f)) < 1e-4f, "and the centre has moved by what the height did, so that the bottom stays");
+        const ColliderGeometry::World crushed = describe(registry, capsule);
+        CHECK_MSG(std::fabs(collider.height - 2.0f * crushed.radius / lengthY) < 1e-4f,
+                  "dragged past the other end, the height stops where the capsule becomes a ball: " + std::to_string(collider.height));
+        CHECK_MSG(crushed.halfSegment < 1e-4f, "and what is left is the ball");
+        const float bottomMoved = glm::length((crushed.centre - crushed.axes[1] * crushed.halfHeight) - bottomBefore);
+        CHECK_MSG(bottomMoved < 1e-4f, "and the bottom cap has not moved in the world: " + std::to_string(bottomMoved));
     }
 
     // A capsule shorter than twice its radius is a sphere: its ends sit on the radius, and a drag from there takes the TOTAL height
@@ -916,6 +922,170 @@ void testCapsuleHeightIsTotalAndTheOtherCapStaysPut() {
     CHECK_MSG(near3(describe(registry, ball).centre - describe(registry, ball).axes[1] * describe(registry, ball).halfHeight,
                     glm::vec3(0.0f, -0.5f, 0.0f), 1e-4f),
               "and the bottom has not moved");
+}
+
+void testACapEndDraggedInwardPastTheBallStopsAtTheBallAndTheOtherCapStays() {
+    // Radius 0.5 and height 3 at unit scale: the caps are at y = -1.5 and +1.5, and the capsule is a ball (the solver never sees a height under
+    // two radii) once they are 1 apart, with the grabbed end at 2 in from where it began. The fixed cap stays where it is IN THE WORLD the whole way,
+    // the grabbed end follows the pointer to the ball and stops there, and the stored height is never under the ball's: a stored height that went on
+    // falling moved the centre at half the pointer's speed, the ball slid away from the pointer, and the inspector showed a number the solver ignores.
+    for (const int sign : {1, -1}) {
+        entt::registry registry;
+        const entt::entity entity = addTransformed(registry, glm::vec3(0.0f));
+        CapsuleColliderComponent& capsule = registry.emplace<CapsuleColliderComponent>(entity);
+        capsule.radius = 0.5f;
+        capsule.height = 3.0f;
+        capsule.center = glm::vec3(0.0f, 0.25f, 0.0f);
+        TransformSystem::UpdateWorldTransforms(registry);
+        const CameraComponent camera = cameraAt(glm::vec3(2.0f, 0.5f, 12.0f), glm::vec3(0.0f), false);
+        const std::vector<ColliderEdit::Handle> handles = ColliderEdit::HandlesFor(registry, entity, camera, false);
+        const ColliderEdit::Handle* grabbed = findHandle(handles, ColliderEdit::Handle::Role::CapEnd, 1, sign);
+        CHECK(grabbed != nullptr);
+        if (grabbed == nullptr) continue;
+        const ColliderGeometry::World before = describe(registry, entity);
+        const glm::vec3 fixedEnd = before.centre - before.axes[1] * (static_cast<float>(sign) * before.halfHeight);
+        const ColliderEdit::DragState state = ColliderEdit::BeginDrag(registry, entity, *grabbed, rayThrough(camera, grabbed->position));
+        CHECK(state.valid);
+
+        for (const float inward : {0.5f, 1.5f, 2.0f, 2.2f, 2.5f, 2.9f, 9.0f}) {
+            const std::string at = (sign > 0 ? "the top, in by " : "the bottom, in by ") + std::to_string(inward);
+            CHECK(ColliderEdit::ApplyDrag(registry, entity, state, rayThrough(camera, grabbed->position - grabbed->direction * inward)));
+            const ColliderGeometry::World shape = describe(registry, entity);
+            const float otherMoved = glm::length((shape.centre - shape.axes[1] * (static_cast<float>(sign) * shape.halfHeight)) - fixedEnd);
+            CHECK_MSG(otherMoved < 1e-4f, at + ": the other cap has not moved in the world (" + std::to_string(otherMoved) + ")");
+            // The grabbed end is where the pointer took it, until the capsule is a ball (2 in), and not past that.
+            const glm::vec3 reached = shape.centre + shape.axes[1] * (static_cast<float>(sign) * shape.halfHeight);
+            const glm::vec3 wanted = grabbed->position - grabbed->direction * std::min(inward, 2.0f);
+            CHECK_MSG(near3(reached, wanted, 1e-4f), at + ": the grabbed end is at " + std::to_string(glm::length(reached - wanted)) + " from where it should be");
+            CHECK_MSG(capsule.height >= 1.0f - 1e-4f, at + ": the stored height is not under the two caps' (" + std::to_string(capsule.height) + ")");
+        }
+        // The pointer comes back to where it began: the component is as it was, to the bit.
+        CHECK(ColliderEdit::ApplyDrag(registry, entity, state, rayThrough(camera, grabbed->position)));
+        CHECK_MSG(sameBits(capsule.height, 3.0f) && sameBits(capsule.center.y, 0.25f), "the pointer back where it began, the component is as it was");
+    }
+
+    // A capsule that is already a ball (stored height 0.2 under radius 0.5, a ball of 1): an inward drag has nowhere to go, nothing about the
+    // shape changes, and the numbers it found are the numbers it leaves.
+    entt::registry registry;
+    const entt::entity ball = addTransformed(registry, glm::vec3(0.0f));
+    CapsuleColliderComponent& stub = registry.emplace<CapsuleColliderComponent>(ball);
+    stub.radius = 0.5f;
+    stub.height = 0.2f;
+    TransformSystem::UpdateWorldTransforms(registry);
+    const CameraComponent camera = cameraAt(glm::vec3(3.0f, 0.0f, 10.0f), glm::vec3(0.0f), false);
+    const std::vector<ColliderEdit::Handle> handles = ColliderEdit::HandlesFor(registry, ball, camera, false);
+    const ColliderEdit::Handle* top = findHandle(handles, ColliderEdit::Handle::Role::CapEnd, 1, 1);
+    CHECK(top != nullptr);
+    if (top == nullptr) return;
+    const ColliderEdit::DragState state = ColliderEdit::BeginDrag(registry, ball, *top, rayThrough(camera, top->position));
+    CHECK(ColliderEdit::ApplyDrag(registry, ball, state, rayThrough(camera, top->position - top->direction * 0.3f)));
+    CHECK_MSG(sameBits(stub.height, 0.2f) && sameBits(stub.center.y, 0.0f), "a ball dragged inward is left as it was: " + std::to_string(stub.height));
+    CHECK(near3(describe(registry, ball).centre, glm::vec3(0.0f), 1e-6f));
+}
+
+// The numbers of a collider that a drag can write, to compare to the bit.
+struct ColliderNumbers {
+    float value[7]{};
+    int count{0};
+    bool operator==(const ColliderNumbers& other) const {
+        return count == other.count && std::memcmp(value, other.value, sizeof(float) * static_cast<size_t>(count)) == 0;
+    }
+};
+
+ColliderNumbers numbersOf(const entt::registry& registry, entt::entity entity) {
+    ColliderNumbers numbers;
+    auto push = [&numbers](float v) { numbers.value[numbers.count++] = v; };
+    if (const auto* box = registry.try_get<BoxColliderComponent>(entity)) {
+        push(box->size.x); push(box->size.y); push(box->size.z);
+        push(box->center.x); push(box->center.y); push(box->center.z);
+    } else if (const auto* sphere = registry.try_get<SphereColliderComponent>(entity)) {
+        push(sphere->radius);
+        push(sphere->center.x); push(sphere->center.y); push(sphere->center.z);
+    } else if (const auto* capsule = registry.try_get<CapsuleColliderComponent>(entity)) {
+        push(capsule->radius); push(capsule->height);
+        push(capsule->center.x); push(capsule->center.y); push(capsule->center.z);
+    }
+    return numbers;
+}
+
+void testAClickOnAHandleIsNotAnEdit() {
+    // A press and a release with no movement between them leave every number of the collider exactly as it was. A drag is a function of the
+    // mouse, and a mouse that has not moved is no edit: otherwise the scene is dirty and the undo stack has a step for a click that changed
+    // nothing visible (a sphere's radius came back through (radius x scale) / scale, which is not the radius in about one case in thirty).
+    Lcg rng;
+    int clicks = 0;
+    int clicksByKind[4] = {0, 0, 0, 0};
+    for (int round = 0; round < 80; ++round) {
+        for (int shape = 0; shape < 4; ++shape) {   // a box, a sphere, a capsule, and a capsule that is a ball
+            entt::registry registry;
+            const glm::vec3 position = rng.vec3(-2.0f, 2.0f);
+            const glm::vec3 rotation = rng.vec3(-1.5f, 1.5f);
+            const glm::vec3 scale = shape == 3 ? rng.vec3(0.8f, 1.6f) : rng.vec3(0.4f, 2.5f);
+            const entt::entity entity = addTransformed(registry, position, rotation, scale);
+            if (shape == 0) {
+                BoxColliderComponent& box = registry.emplace<BoxColliderComponent>(entity);
+                box.size = rng.vec3(0.5f, 3.0f);
+                box.center = rng.vec3(-0.5f, 0.5f);
+            } else if (shape == 1) {
+                SphereColliderComponent& sphere = registry.emplace<SphereColliderComponent>(entity);
+                sphere.radius = rng.range(0.2f, 1.5f);
+                sphere.center = rng.vec3(-0.5f, 0.5f);
+            } else {
+                CapsuleColliderComponent& capsule = registry.emplace<CapsuleColliderComponent>(entity);
+                capsule.radius = rng.range(0.2f, 0.8f);
+                capsule.height = shape == 3 ? capsule.radius * 0.4f : rng.range(1.0f, 3.0f);
+                capsule.center = rng.vec3(-0.5f, 0.5f);
+            }
+            TransformSystem::UpdateWorldTransforms(registry);
+            if (shape == 3) CHECK_MSG(describe(registry, entity).halfSegment == 0.0f, "the fourth shape is a ball");
+
+            const CameraComponent perspective = cameraAt(glm::vec3(0.5f, 1.0f, 11.0f), position, false);
+            const CameraComponent flat = cameraAt(glm::vec3(position.x, position.y, 11.0f), position, true);
+            for (const bool twoD : {false, true}) {
+                const CameraComponent& camera = twoD ? flat : perspective;
+                for (const ColliderEdit::Handle& handle : ColliderEdit::HandlesFor(registry, entity, camera, twoD)) {
+                    const Ray ray = rayThrough(camera, handle.position);
+                    const ColliderEdit::DragState state = ColliderEdit::BeginDrag(registry, entity, handle, ray);
+                    if (!state.valid) continue;
+                    const ColliderNumbers before = numbersOf(registry, entity);
+                    ColliderEdit::ApplyDrag(registry, entity, state, ray);
+                    ++clicks;
+                    ++clicksByKind[shape];
+                    CHECK_MSG(numbersOf(registry, entity) == before,
+                              "a click on a handle changed the collider: shape " + std::to_string(shape) + ", round " + std::to_string(round));
+                }
+            }
+        }
+    }
+    CHECK_MSG(clicks > 1000 && clicksByKind[0] > 100 && clicksByKind[1] > 100 && clicksByKind[2] > 100 && clicksByKind[3] > 50,
+              "the cases clicked enough handles of every kind for the claim to mean something (" + std::to_string(clicks) + ")");
+
+    // A shape thinner than the smallest a drag writes (a hand-authored 0.005) is left as it is by a click, and is not pulled UP to 0.01 by a
+    // drag inward either: the floor is for a drag that makes something small, and not a size to bring what it found to. An outward drag
+    // grows it from where it was.
+    entt::registry registry;
+    const entt::entity thin = addTransformed(registry, glm::vec3(0.0f));
+    BoxColliderComponent& box = registry.emplace<BoxColliderComponent>(thin);
+    box.size = glm::vec3(1.0f, 0.005f, 2.0f);
+    TransformSystem::UpdateWorldTransforms(registry);
+    const CameraComponent camera = cameraAt(glm::vec3(4.0f, 5.0f, 10.0f), glm::vec3(0.0f), false);
+    const std::vector<ColliderEdit::Handle> handles = ColliderEdit::HandlesFor(registry, thin, camera, false);
+    const ColliderEdit::Handle* top = findHandle(handles, ColliderEdit::Handle::Role::Face, 1, 1);
+    CHECK(top != nullptr);
+    if (top == nullptr) return;
+    const ColliderEdit::DragState state = ColliderEdit::BeginDrag(registry, thin, *top, rayThrough(camera, top->position));
+    CHECK(ColliderEdit::ApplyDrag(registry, thin, state, rayThrough(camera, top->position)));
+    CHECK_MSG(sameBits(box.size.y, 0.005f) && sameBits(box.center.y, 0.0f), "a click on a face of a box 0.005 thick leaves it 0.005: " + std::to_string(box.size.y));
+    CHECK(ColliderEdit::ApplyDrag(registry, thin, state, rayThrough(camera, top->position - top->direction * 0.3f)));
+    CHECK_MSG(sameBits(box.size.y, 0.005f) && sameBits(box.center.y, 0.0f), "dragged inward it stays 0.005, not 0.01: " + std::to_string(box.size.y));
+    CHECK(ColliderEdit::ApplyDrag(registry, thin, state, rayThrough(camera, top->position + top->direction * 0.3f)));
+    CHECK_MSG(std::fabs(box.size.y - 0.305f) < 1e-4f, "dragged outward it grows from where it was: " + std::to_string(box.size.y));
+    // And a size that began at 0.5 is still held at 0.01 by a drag that crushes it, as before.
+    box.size.y = 0.5f;
+    box.center.y = 0.0f;
+    const ColliderEdit::DragState fat = ColliderEdit::BeginDrag(registry, thin, *top, rayThrough(camera, top->position));
+    CHECK(ColliderEdit::ApplyDrag(registry, thin, fat, rayThrough(camera, top->position - top->direction * 3.0f)));
+    CHECK_MSG(sameBits(box.size.y, ColliderEdit::kMinSize), "a face of a box 0.5 thick, crushed, is held at 0.01: " + std::to_string(box.size.y));
 }
 
 void testSnapRoundsTheDistanceTheHandleMoved() {
@@ -1750,6 +1920,35 @@ void testAHandleDragIsOneUndoStep() {
     CHECK_EQ(history.UndoDepth(), size_t{0});
 }
 
+void testAClickOnAHandleIsNoUndoStep() {
+    // The history compares the scene as text after a drag, so a click that rewrote a radius by one bit would be an undo step and a dirty scene
+    // for nothing. The radii are ones for which (radius x scale) / scale is not the radius, which is about one in seven at this scale.
+    int steps = 0;
+    int clicked = 0;
+    for (int i = 1; i <= 60; ++i) {
+        entt::registry registry;
+        const entt::entity ball = addTransformed(registry, glm::vec3(0.0f), glm::vec3(0.0f), glm::vec3(1.56512f, 1.0f, 1.0f));
+        registry.emplace<TagComponent>(ball, "Ball");
+        registry.emplace<SphereColliderComponent>(ball).radius = static_cast<float>(i) * 0.013f;
+        TransformSystem::UpdateWorldTransforms(registry);
+        EditHistory history;
+        history.Reset(registry);
+        const CameraComponent camera = cameraAt(glm::vec3(1.0f, 0.5f, 12.0f), glm::vec3(0.0f), false);
+        const std::vector<ColliderEdit::Handle> handles = ColliderEdit::HandlesFor(registry, ball, camera, false);
+        const ColliderEdit::Handle* radius = findRadius(handles);
+        CHECK(radius != nullptr);
+        if (radius == nullptr) continue;
+        const Ray ray = rayThrough(camera, radius->position);
+        const ColliderEdit::DragState state = ColliderEdit::BeginDrag(registry, ball, *radius, ray);
+        CHECK(state.valid);
+        CHECK(ColliderEdit::ApplyDrag(registry, ball, state, ray));
+        ++clicked;
+        if (history.CommitIfChanged(registry)) ++steps;
+    }
+    CHECK_EQ(clicked, 60);
+    CHECK_MSG(steps == 0, "a click on a sphere's radius handle is no undo step (" + std::to_string(steps) + " of 60 were)");
+}
+
 // ---- The ImGui layer, through a headless context ----
 //
 // ColliderGizmo submits no ImGui item and writes into the window's draw list, so what it drew is what is in ImDrawData after the frame,
@@ -2445,6 +2644,8 @@ void runTests() {
     testSphereRadiusDragUsesTheSolversScaleRule();
     testARadiusDragStartsWhereTheHandleWasGrabbedNotWhereTheHandleIs();
     testCapsuleHeightIsTotalAndTheOtherCapStaysPut();
+    testACapEndDraggedInwardPastTheBallStopsAtTheBallAndTheOtherCapStays();
+    testAClickOnAHandleIsNotAnEdit();
     testACapsuleRadiusIsMeasuredAcrossTheViewNotAlongTheAxis();
     testAFlatEntityHasNoHandleOnItsFlatAxis();
     testSnapRoundsTheDistanceTheHandleMoved();
@@ -2466,6 +2667,7 @@ void runTests() {
     testAShadowedHullHasNoOutline();
     testFitToBoundsClampsThinAxesAndKeepsDepthIn2D();
     testAHandleDragIsOneUndoStep();
+    testAClickOnAHandleIsNoUndoStep();
     testTheGizmoDrawsTheOutlineInTheCollidersColour();
     testTheGizmoNeverDrawsMirroredGarbageOrOffTheViewport();
     testTheGizmoDragsAHandleAndOwnsThePointer();

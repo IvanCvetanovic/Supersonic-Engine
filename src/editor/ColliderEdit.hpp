@@ -94,6 +94,8 @@ struct DragState {
     glm::vec3 startSize{0.0f};    // Box
     glm::vec3 startCenter{0.0f};   // Box, Capsule
     float startHeight{0.0f};      // Capsule: the TOTAL height as the solver sees it, never below the two caps' (2 x the radius, in local units)
+    float startRadius{0.0f};      // Sphere, Capsule: the component's own radius (the move is added to it, so that no move writes it back to the bit)
+    float authoredHeight{0.0f};   // Capsule: the component's own height, which is not `startHeight` for a capsule that is a ball
 
     // The world description at the start.
     glm::vec3 centre{0.0f};
@@ -130,7 +132,14 @@ DragState BeginDrag(const entt::registry& registry, entt::entity entity, const H
 //   Sphere radius   the distance from the centre / the LARGEST column length (the solver's rule), the move taken from where the grab began.
 //   Capsule radius  the distance from the capsule's axis across the view (along the handle's direction) / the larger of the X and Z column lengths.
 //   CapEnd  height (TOTAL, caps included) += delta / (Y column length), center.y += delta / (2 Y column length): the other end stays.
+//           The height is held at the two caps' (2 x the radius in the world, which is all the solver sees below it), so a drag inward stops at the
+//           ball and the other end is where it was the whole way.
 // Everything is clamped to kMinSize, and a clamped drag moves the centre by what the size actually did, so the opposite face stays put.
+// A number that began under kMinSize (a hand-authored 0.005, or a zero) is held at where it began and not pulled up to it.
+//
+// A drag with the mouse where the drag began (a click that did not move) writes every number as it was, to the bit: the radius is the radius
+// the component had plus the move, the height of a capsule that is a ball is the height it was authored with, and the clamp never moves what
+// the drag found. The editor's history compares the whole scene as text, and a click that changed one bit would be a step of its own.
 bool ApplyDrag(entt::registry& registry, entt::entity entity, const DragState& state, const Ray& mouse, float snap = 0.0f);
 
 // The index of the handle nearest to `mouse` (screen pixels, in the same space as `viewportPos`) within `radiusPixels`, or -1. A handle

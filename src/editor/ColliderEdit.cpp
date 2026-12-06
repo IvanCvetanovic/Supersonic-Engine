@@ -61,6 +61,11 @@ float snapped(float distance, float snap) {
 
 float largestOf(const glm::vec3& v) { return std::max({v.x, v.y, v.z}); }
 
+// A value a drag writes, held at `minimum` - except that a number which BEGAN under it (a hand-authored 0.005, or a zero) is not pulled up to
+// it: a click, or a drag inward, is not a reason to make that thicker, and a drag outward grows it from where it was. A negative start is no
+// such number (nothing authored means it), and is held at `minimum` as before.
+float heldAt(float value, float start, float minimum) { return std::max(value, start >= 0.0f && start < minimum ? start : minimum); }
+
 // The axes of the box a corner handle is on that are not the corner's two: the one the view looks along.
 int thirdAxis(int a, int b) { return 3 - a - b; }
 
@@ -230,10 +235,15 @@ DragState BeginDrag(const entt::registry& registry, entt::entity entity, const H
         break;
     }
     case Kind::Sphere:
-        break;   // a sphere's radius is worked out from the world radius and the scale; there is nothing else of it to remember
+        // The radius as the component has it, to which the move is added: the world radius divided by the scale is the radius only to within a
+        // rounding, and a click that wrote it back would change the number by a bit and the scene with it.
+        state.startRadius = registry.get<SphereColliderComponent>(entity).radius;
+        break;
     case Kind::Capsule: {
         const auto& capsule = registry.get<CapsuleColliderComponent>(entity);
         state.startCenter = capsule.center;
+        state.startRadius = capsule.radius;
+        state.authoredHeight = capsule.height;
         // The height the solver sees: never below the two caps, so a capsule that is a ball starts from the ball's height and the end
         // handle then follows the mouse from where it is drawn.
         state.startHeight = capsule.height * 0.5f * shape.scale.y >= shape.radius || !(shape.scale.y > kEpsilonLength)
@@ -304,7 +314,7 @@ bool ApplyDrag(entt::registry& registry, entt::entity entity, const DragState& s
         const int axis = handle.axis;
         float size = state.startSize[axis] + delta / state.scale[axis];
         if (!std::isfinite(size)) return false;
-        size = std::max(size, kMinSize);
+        size = heldAt(size, state.startSize[axis], kMinSize);
         box->size[axis] = size;
         box->center[axis] = state.startCenter[axis] + static_cast<float>(handle.sign) * (size - state.startSize[axis]) * 0.5f;
         return true;
@@ -321,7 +331,7 @@ bool ApplyDrag(entt::registry& registry, entt::entity entity, const DragState& s
             const float delta = snapped(glm::dot(moved, state.axes[axes[i]] * static_cast<float>(signs[i])), snap);
             sizes[i] = state.startSize[axes[i]] + delta / state.scale[axes[i]];
             if (!std::isfinite(sizes[i])) return false;
-            sizes[i] = std::max(sizes[i], kMinSize);
+            sizes[i] = heldAt(sizes[i], state.startSize[axes[i]], kMinSize);
         }
         for (int i = 0; i < 2; ++i) {
             box->size[axes[i]] = sizes[i];
@@ -337,16 +347,16 @@ bool ApplyDrag(entt::registry& registry, entt::entity entity, const DragState& s
         if (state.kind == Kind::Sphere) {
             auto* sphere = registry.try_get<SphereColliderComponent>(entity);
             if (sphere == nullptr) return false;
-            const float radius = (state.radiusWorld + moved) / largestOf(state.scale);
+            const float radius = state.startRadius + moved / largestOf(state.scale);
             if (!std::isfinite(radius)) return false;
-            sphere->radius = std::max(radius, kMinSize);
+            sphere->radius = heldAt(radius, state.startRadius, kMinSize);
             return true;
         }
         auto* capsule = registry.try_get<CapsuleColliderComponent>(entity);
         if (capsule == nullptr) return false;
-        const float radius = (state.radiusWorld + moved) / std::max(state.scale.x, state.scale.z);
+        const float radius = state.startRadius + moved / std::max(state.scale.x, state.scale.z);
         if (!std::isfinite(radius)) return false;
-        capsule->radius = std::max(radius, kMinSize);
+        capsule->radius = heldAt(radius, state.startRadius, kMinSize);
         return true;
     }
     case Handle::Role::CapEnd: {
@@ -356,8 +366,13 @@ bool ApplyDrag(entt::registry& registry, entt::entity entity, const DragState& s
         const float delta = snapped(param - state.startParam, snap);
         float height = state.startHeight + delta / state.scale.y;
         if (!std::isfinite(height)) return false;
-        height = std::max(height, kMinSize);
-        capsule->height = height;
+        // Not under the two caps' own height: the solver sees max(height, two radii), so below that a smaller number moves nothing in the
+        // world while the centre goes on moving with it - the other end would leave where it was and the ball would slide at half the
+        // pointer's speed. The end that is dragged stops at the ball, and the other stays.
+        height = heldAt(height, state.startHeight, std::max(kMinSize, 2.0f * state.radiusWorld / state.scale.y));
+        // Back where the drag began (a click, or a ball pushed inward): the number the capsule was authored with, which for a ball is not the
+        // height the solver sees and the drag started from.
+        capsule->height = height == state.startHeight ? state.authoredHeight : height;
         capsule->center.y = state.startCenter.y + static_cast<float>(handle.sign) * (height - state.startHeight) * 0.5f;
         return true;
     }
