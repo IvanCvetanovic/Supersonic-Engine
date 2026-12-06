@@ -44,6 +44,9 @@ using namespace Supersonic;
 namespace {
 
 constexpr float kStep = 1.0f / 60.0f;
+
+// The tile world's hash after 600 ticks (testATileWorldHashesTheSameTwiceAndToThePinnedNumber): recorded below.
+constexpr uint64_t kTileWorldHash = 0x52b866576c32a77aull;
 const float kRoot2 = std::sqrt(2.0f);
 
 // ---- The worlds ----------------------------------------------------------------------------------------------------------------------------------
@@ -1207,6 +1210,114 @@ static void testAMovingPlatformPingPongsDeterministically() {
     }
 }
 
+// S2's step 0 meets S35: a body at rest on a map is TOUCHING it to a shape cast and not overlapping it, at the default settings and at a slop that rests it deeper, and a cast along
+// the floor it rests on goes the length of the floor.
+static void testASettledBodyOnTilesIsTouchingToACast() {
+    for (const float slop : {0.005f, 0.02f}) {
+        entt::registry registry;
+        PhysicsSettings settings;
+        settings.solver.slop = slop;
+        registry.ctx().insert_or_assign<PhysicsSettings>(std::move(settings));
+        const auto floor = makeMap(registry, {"##########"});
+        const auto crate = makeCrate(registry, glm::vec3(4.5f, 0.52f, 0.0f));
+        step(registry, 240);
+        PhysicsShape shape;
+        CHECK(PhysicsShape::OfEntity(registry, crate, shape));
+        const std::string which = " (slop " + std::to_string(slop) + ")";
+        const ShapeCastHit into = PhysicsSystem::ShapeCast(registry, shape, glm::vec3(0.0f, -0.5f, 0.0f), QueryFilter::ForMover(registry, crate));
+        CHECK_MSG(into.hit && into.entity == floor && !into.startsOverlapping && into.fraction == 0.0f, "cast into the floor it rests on, it touches it at fraction 0 and does not overlap it" + which);
+        const ShapeCastHit along = PhysicsSystem::ShapeCast(registry, shape, glm::vec3(4.0f, 0.0f, 0.0f), QueryFilter::ForMover(registry, crate));
+        CHECK_MSG(!along.hit, "cast along it, it meets nothing: the seams of the cells are not walls" + which);
+        const ShapeCastHit away = PhysicsSystem::ShapeCast(registry, shape, glm::vec3(0.0f, 0.5f, 0.0f), QueryFilter::ForMover(registry, crate));
+        CHECK_MSG(!away.hit, "and cast away from it, nothing" + which);
+    }
+}
+
+// What a MovingPlatform does when it is switched off, when it is not a kinematic body, and when nothing was told to it; and the hash of the world it is in.
+static void testAMovingPlatformThatIsOffOrNotKinematicStaysWhereItIs() {
+    entt::registry registry;
+    const auto off = makePlatform(registry, {glm::vec3(0.0f), glm::vec3(10.0f, 0.0f, 0.0f)}, 2.0f, true);
+    registry.emplace<InactiveComponent>(off);
+    const auto notKinematic = makePlatform(registry, {glm::vec3(0.0f, 5.0f, 0.0f), glm::vec3(10.0f, 5.0f, 0.0f)}, 2.0f, true);
+    registry.get<RigidBodyComponent>(notKinematic).isKinematic = false;
+    registry.get<RigidBodyComponent>(notKinematic).useGravity = false;
+    const auto alone = registry.create();
+    registry.emplace<TransformComponent>(alone).position = glm::vec3(0.0f, 9.0f, 0.0f);
+    registry.emplace<MovingPlatformComponent>(alone);   // no body, no waypoints
+    for (int i = 0; i < 60; ++i) MovingPlatformSystem::Update(registry, kStep);
+    CHECK_MSG(at(registry, off) == glm::vec3(0.0f) && registry.get<MovingPlatformComponent>(off).along == 0.0f, "a switched-off platform is not in the world: it does not move and does not count");
+    CHECK_MSG(at(registry, notKinematic) == glm::vec3(0.0f, 5.0f, 0.0f), "a platform that is not kinematic is left where it is (MoveKinematic refuses it)");
+    CHECK_MSG(at(registry, alone) == glm::vec3(0.0f, 9.0f, 0.0f), "and one with nothing to follow stays");
+    // And switched on again it goes.
+    registry.remove<InactiveComponent>(off);
+    for (int i = 0; i < 30; ++i) MovingPlatformSystem::Update(registry, kStep);
+    CHECK_MSG(at(registry, off).x > 0.9f && at(registry, off).x < 1.1f, "switched on again it goes at its speed: x = " + std::to_string(at(registry, off).x));
+}
+
+// The card's determinism claim for a world with tiles in it: a map with a floor, a slope, a one-way ledge and a hull on it, crates, a ball and a platform that carries a
+// crate, stepped for 600 ticks of 1/60 (the platform first, as the driver runs a tick), hashes the same twice at every checkpoint, and to the number PINNED above (recorded on
+// GCC 13.3 and held on Clang 18.1.3, both Release with -ffp-contract=off: a same-machine value, printed for the laptops to compare, never re-pinned to get green).
+static uint64_t tileWorldHash(std::vector<uint64_t>* trail) {
+    entt::registry registry;
+    const auto build = [&](int which) {
+        switch (which) {
+        case 0: makeMap(registry, {"..........", "..=====...", ".......//.", "##########"}); break;
+        case 1: makeCrate(registry, glm::vec3(2.5f, 5.0f, 0.0f), glm::vec3(1.0f, 0.5f, 1.0f)); break;
+        case 2: makeBall(registry, glm::vec3(8.2f, 6.0f, 0.0f), 0.4f); break;
+        case 3: makeCrate(registry, glm::vec3(3.2f, 6.5f, 0.0f), glm::vec3(1.5f, 1.0f, 1.0f)); break;
+        case 4: makeHull(registry, glm::vec3(5.5f, 7.0f, 0.0f), "Cube", glm::vec3(2.0f, 0.5f, 1.0f), 1.0f); break;
+        case 5: {
+            const auto platform = makePlatform(registry, {glm::vec3(0.0f, 8.0f, 0.0f), glm::vec3(9.0f, 8.0f, 0.0f)}, 1.5f, true, 10);
+            makeCrate(registry, glm::vec3(0.0f, 8.0f + 0.25f + 0.5f + 0.02f, 0.0f));
+            (void)platform;
+            break;
+        }
+        default: break;
+        }
+    };
+    for (int which = 0; which <= 5; ++which) build(which);
+    // The map's top row is y = 0 at the entity's origin; put it at y = 4 so that its floor row's top is at y = 1 (row 3) and the platforms above are at heights the crates fall to.
+    for (auto entity : registry.view<TilemapComponent>()) registry.get<TransformComponent>(entity).position = glm::vec3(0.0f, 4.0f, 0.0f);
+    uint64_t last = 0;
+    for (int i = 1; i <= 600; ++i) {
+        tick(registry, kStep);
+        if (trail != nullptr && (i == 1 || i == 60 || i == 300 || i == 600)) trail->push_back(StateHash::Compute(registry));
+        last = StateHash::Compute(registry);
+    }
+    return last;
+}
+
+static void testATileWorldHashesTheSameTwiceAndToThePinnedNumber() {
+    std::vector<uint64_t> trail;
+    const uint64_t forward = tileWorldHash(&trail);
+    std::vector<uint64_t> again;
+    const uint64_t second = tileWorldHash(&again);
+    CHECK_MSG(forward == second && trail == again, "two runs of one world hash the same at every checkpoint");
+    CHECK_MSG(forward != 0 && trail.size() == 4 && trail[0] != trail[3] && trail[1] != trail[2], "and the hash is not blind: it moves between the checkpoints");
+    std::printf("tile world hash after 600 ticks: %016llx (checkpoints %016llx %016llx %016llx %016llx)\n", static_cast<unsigned long long>(forward), static_cast<unsigned long long>(trail[0]),
+                static_cast<unsigned long long>(trail[1]), static_cast<unsigned long long>(trail[2]), static_cast<unsigned long long>(trail[3]));
+    CHECK_MSG(forward == kTileWorldHash, "the pinned hash of the tile world after 600 ticks");
+}
+
+// One collider per entity, in the solver's precedence: a box, a capsule, a sphere, a hull and a heightfield all come before a tile map, so a map on an entity that has any of them is
+// not collided as a map (and is not what a query finds). Without it the entity would be two colliders and collide with itself.
+static void testAnEntityWithAnotherColliderIsThatColliderAndNotAMap() {
+    entt::registry registry;
+    const auto both = makeMap(registry, {"########"});
+    registry.emplace<BoxColliderComponent>(both).size = glm::vec3(1.0f, 1.0f, 1.0f);   // a unit box at the entity's origin (x = 0, y = 0): one cell's worth, not eight
+    const auto ball = makeBall(registry, glm::vec3(5.5f, 3.0f, 0.0f), 0.4f);
+    step(registry, 120);
+    CHECK_MSG(at(registry, ball).y < -5.0f, "the cells of a map whose entity has a box are not solid: a ball over the sixth cell falls past it: y = " + std::to_string(at(registry, ball).y));
+    std::vector<entt::entity> found;
+    PhysicsSystem::OverlapSphere(registry, glm::vec3(5.5f, 0.2f, 0.0f), 0.5f, found);
+    CHECK_MSG(found.empty(), "and a query does not find it there");
+    CHECK_MSG(!PhysicsSystem::Raycast(registry, glm::vec3(5.5f, 5.0f, 0.0f), glm::vec3(0.0f, -1.0f, 0.0f), 50.0f, ball).hit, "nor a ray (the falling ball itself is ignored)");
+    const auto onTheBox = makeBall(registry, glm::vec3(0.0f, 3.0f, 0.0f), 0.4f);
+    step(registry, 120);
+    CHECK_MSG(at(registry, onTheBox).y > 0.5f && at(registry, onTheBox).y < 1.0f, "while the box itself is what it was: y = " + std::to_string(at(registry, onTheBox).y));
+    (void)both;
+}
+
 } // namespace
 
 static void runTests() {
@@ -1229,6 +1340,10 @@ static void runTests() {
     testTheColliderTableIsNotHashedAndTheCellsAre();
     testThePathOfAMovingPlatform();
     testAMovingPlatformPingPongsDeterministically();
+    testASettledBodyOnTilesIsTouchingToACast();
+    testAMovingPlatformThatIsOffOrNotKinematicStaysWhereItIs();
+    testATileWorldHashesTheSameTwiceAndToThePinnedNumber();
+    testAnEntityWithAnotherColliderIsThatColliderAndNotAMap();
 }
 
 TEST_MAIN("test_tilecollision", 300)

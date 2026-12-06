@@ -2952,6 +2952,23 @@ void testAWalkerJumpsThroughAOneWayAndDropsThroughItOnRequest() {
     }
 }
 
+// The card's known limit (1), for a map: the controller does not stop at a partner the solver was told to ignore, and a tile map is one such partner, whole. The queries still see it.
+void testTheControllerWalksThroughATileMapTheSolverIsToldToIgnore() {
+    entt::registry registry;
+    const entt::entity map = tileMap(registry, {"##########"}, glm::vec3(0.0f, 0.0f, 0.0f));
+    Pilot pilot;
+    pilot.entity = hero(registry, glm::vec3(5.0f, -0.08f, 0.0f));   // standing on the cells (their top is y = 0): the hero's feet are 0.9 below its centre
+    registry.get<TransformComponent>(pilot.entity).position.y = 0.92f;
+    settle(registry, pilot, 30);
+    CHECK_MSG(groundedOf(registry, pilot.entity) && closeTo(positionOf(registry, pilot.entity).y, 0.92f, 0.01f), "it stands on the map");
+    PhysicsSystem::IgnoreCollision(registry, pilot.entity, map, true);
+    settle(registry, pilot, 90);
+    CHECK_MSG(positionOf(registry, pilot.entity).y < -3.0f, "told to ignore the map it falls through it: y = " + std::to_string(positionOf(registry, pilot.entity).y));
+    std::vector<entt::entity> found;
+    PhysicsSystem::OverlapSphere(registry, glm::vec3(5.5f, 0.2f, 0.0f), 0.5f, found);
+    CHECK_MSG(found.size() == 1 && found[0] == map, "while the queries are not told, and still find it");
+}
+
 void runTests() {
     testACrouchOnATurnedAndScaledPlatformKeepsTheRidersPlaceAndANaNScaleIsRefused();
     testABoxInAZUpWorldCrossesTheSeamsOfTiles();
@@ -2960,6 +2977,7 @@ void runTests() {
     testTheDemoRunsTranscriptionsAreTheSamplePluginsOwnScripts();
     testAWalkerOnATileMapAndAMovingPlatform();
     testAWalkerJumpsThroughAOneWayAndDropsThroughItOnRequest();
+    testTheControllerWalksThroughATileMapTheSolverIsToldToIgnore();
     testMaxSlidesIsHeldToOneToSixteenAndTheFloorTakesOneOfThem();
     testTheDemoScenesLiftScriptRunsBeforeTheCharactersScript();
     testAFlushRampIsWalkedByACapsuleAtEveryAngleAndByABoxWithAStepHeight();
