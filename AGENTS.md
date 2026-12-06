@@ -66,7 +66,7 @@ CI passes explicitly.
 | `SUPERSONIC_BUILD_SCRIPT_PLUGIN` | same | `GameScripts`, the sample hot-reload plugin |
 | `SUPERSONIC_BUILD_TESTS` | same | The engine's own suites |
 | `SUPERSONIC_BUILD_HEADLESS` | same | `SupersonicHeadless`, the engine's run with no window, device or audio (`--headless`, `core/HeadlessRun.hpp`). It links `SupersonicCore` and, on Linux, `-Wl,--as-needed`, so its dynamic dependencies are the C and C++ runtimes and nothing of Vulkan, X11 or ALSA (`SupersonicEngine --headless` still needs the Vulkan loader to start: it names a `SupersonicApp`). A game that builds the engine as a subproject gets neither the option nor the target unless it asks |
-| `SUPERSONIC_BUILD_BENCHMARKS` | OFF everywhere | `tools/bench`: `physics_bench` (three scenes, ms/step and a bitwise checksum of the result) and `dedupe_bench` (hull deduplication, grid against all-pairs) and `speed_bench` (the four speed scenes of `tests/SpeedScenes.hpp` timed with a checksum, and the writer of the `.scene` files `tools/speed.py` runs: `--write-scenes`, `--print-cpu-counts`, `--print-allocations`). Not in ctest - a timing has no pass or fail. Build Release, run before and after a change: the timings may move, the checksums must not |
+| `SUPERSONIC_BUILD_BENCHMARKS` | OFF everywhere | `tools/bench`: `physics_bench` (four scenes: a stack, queries, joint chains and kinematic platforms across static triggers; ms/step and a bitwise checksum of the result, the checksums held by `tools/check.sh bench`) and `dedupe_bench` (hull deduplication, grid against all-pairs) and `speed_bench` (the four speed scenes of `tests/SpeedScenes.hpp` timed with a checksum, and the writer of the `.scene` files `tools/speed.py` runs: `--write-scenes`, `--print-cpu-counts`, `--print-allocations`). Not in ctest - a timing has no pass or fail. Build Release, run before and after a change: the timings may move, the checksums must not |
 | `SUPERSONIC_WERROR` | OFF | Warnings in the engine's own code and suites are errors (vendored code is compiled with its warnings off, so it is not held to this). PRIVATE where applied, so it costs a game nothing. `tools/check.sh build` turns it on |
 | `SUPERSONIC_PRECOMPILE_HEADERS` | ON | Precompiles `vulkan.hpp`, EnTT, GLM and the standard headers for the engine's own translation units. PRIVATE to `SupersonicCore`, so a game's targets compile exactly as before; off if a build tool of yours dislikes a precompiled header (ccache caches nothing behind one without its `pch_defines,time_macros` sloppiness) |
 | `SUPERSONIC_ENABLE_VALIDATION` | `AUTO` | `ON`, `OFF` or `AUTO`. `AUTO` requests the validation layers on Debug only; `ON` validates in every configuration (CI's Release validation leg), `OFF` in none. A missing layer is a loud warning, not an error |
@@ -524,6 +524,7 @@ tools/check.sh device         # the suites that need a Vulkan device (ctest -L d
 tools/check.sh validation     # the same, and a rendered scene, with the validation layers PROVEN on
 tools/check.sh fixtures       # the nine fixture scenes and the two reference scenes, twice each, against this GPU's md5s
 tools/check.sh speed          # the four speed scenes: [Counts] and [Sim] held exactly to tools/speed/counts.json; ms only warned about
+tools/check.sh bench          # physics_bench's four checksums (stacks, queries, chains, triggers) equal to the recorded ones, with controls that must fail; no display needed
 tools/install-hooks.sh        # run docs + shaders before every push (tools/git-hooks/pre-push)
 ```
 
@@ -660,6 +661,23 @@ the baseline and over 0.3 ms more; they never fail a run. A move in a count is r
 and in `UPGRADING.md`: a counts file edited to make a failing run pass defeats the suite, as a re-pinned replay golden
 would. Measured on the cloud box (lavapipe under Xvfb, JOBS=2, tree built): `check` 3 minutes 5 seconds for the four scenes
 at 300 frames, `selftest` with its engine leg 2 minutes 23 seconds.
+
+#### `bench`: the solver's four checksums, held (S1's review pass)
+
+```bash
+tools/check.sh bench                                                   # builds physics_bench in the speed tree and checks it, with its controls
+bash tools/verify-bench-checksums.sh --exe build-w/tools/bench/physics_bench   # the check alone, against any Release build with the benchmarks on
+```
+
+`physics_bench` steps four worlds and prints a bitwise checksum of every body the solver left (position, rotation, velocity, spin and the sleep flag):
+`stacks d4249878ec95c880`, `queries cbcced82187a528c`, `chains 1742f35dae6322aa` and `triggers 3c82297a7731e98e` (a kinematic platform crossing a static
+trigger over dynamic boxes: the one world in which the pair rule of S1 has anything to change). The timings move with a change and are never read; the
+checksums may not, unless the change is meant to move the solver, and then the old and the new value go in `UPGRADING.md` and in `tools/verify-bench-checksums.sh`
+in the same commit. Until the review pass of S1 they lived in prose only, so the one before-and-after oracle for the pair rule (a kinematic body against a static
+trigger) was a test that compared the new code with itself. The step needs no display, and its tool runs controls first (a changed digit, a missing scene, no
+output and a crash must each FAIL) because a gate that cannot fail is the failure this repository has shipped before. GCC 13.3 and Clang 18.1.3 print the same four
+values since the review pass (`queries` was `8e644dd8cb1f3060` under Clang: the bench's own scene took three random numbers in one argument list, which the two
+compilers evaluate in opposite orders, so they built two worlds); MSVC has not run it, and a difference there is a finding to read, not a value to move.
 
 #### `validation`: the layers on, proven loaded, and a control that must fail
 

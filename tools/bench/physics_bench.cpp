@@ -86,8 +86,21 @@ int main() {
     {
         entt::registry r; groundPlane(r);
         std::mt19937 rng(7); std::uniform_real_distribution<float> u(0.0f, 30.0f);
-        for (int i = 0; i < 300; ++i) sphere(r, glm::vec3(u(rng), 0.5f + u(rng) * 0.3f, u(rng)), 0.5f);
-        std::vector<glm::vec3> origins; for (int i = 0; i < 200; ++i) origins.push_back(glm::vec3(u(rng), 20.0f, u(rng)));
+        // The numbers are drawn into locals, z first and x last: the arguments of one call are evaluated in an UNSPECIFIED order, and GCC evaluates them right to left
+        // where Clang goes left to right, so `glm::vec3(u(rng), ..., u(rng))` built a different scene under each (the checksum below was cbcced82187a528c under GCC and
+        // 8e644dd8cb1f3060 under Clang, hits 181952 and 181548: two worlds, not a difference in the engine). GCC's order is kept, so the recorded checksum is the same.
+        for (int i = 0; i < 300; ++i) {
+            const float z = u(rng);
+            const float y = 0.5f + u(rng) * 0.3f;
+            const float x = u(rng);
+            sphere(r, glm::vec3(x, y, z), 0.5f);
+        }
+        std::vector<glm::vec3> origins;
+        for (int i = 0; i < 200; ++i) {
+            const float z = u(rng);
+            const float x = u(rng);
+            origins.push_back(glm::vec3(x, 20.0f, z));
+        }
         size_t hits = 0;
         const double ms = timeSteps(30, 300, [&] {
             PhysicsSystem::Update(r, dt);
