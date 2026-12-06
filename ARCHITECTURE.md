@@ -3382,7 +3382,7 @@ once (a log line per entity). Nor is a PARENTED CHARACTER moved at all in v1: `M
 (`PhysicsSystem::AddImpulseAtPoint`, with the inertia of the body AS THE SOLVER WOULD HAVE IT AWAKE: a sleeper takes the spin the woken body would), once per body per Move. 0 leaves a crate a wall. A pushed
 body is still an obstacle for the rest of this Move.
 
-**Whom it walks through** is decided in 7l (a partner the solver was told to ignore, and a body a joint holds apart, are not obstacles). **What a hit is** is `ContactSurface` (`core/ContactSurface.hpp`): pure
+**Whom it walks through** is decided in 7l (a partner the solver was told to ignore, and a body a joint holds apart, are not obstacles), and **anything that hangs under the character in the hierarchy is its own part, not an obstacle** (a hitbox, a held item, a hat: the cast ignored only the mover's own collider, so a solid child that overlapped the capsule was pushed out of every tick, shoving the character along at ten times its speed or freezing it; it is still a collider to everyone else, and standing up is not refused by it). **What a hit is** is `ContactSurface` (`core/ContactSurface.hpp`): pure
 functions over a contact list that name floor, wall and ceiling by the rule above, for a `PhysicsSystem::Contact` list (the exact one) and for the events of `ContactTracker` (a layer reads them a tick old).
 The sign is the whole difficulty: a contact points from a to b, an event already points away from its reader, so the surface normal is `-normal` for self as a, `+normal` for self as b and `-event.normal`
 for every event; `testContactSurfaceClassifiesFloorWallCeiling` runs the same scene through both and holds them equal.

@@ -28,7 +28,8 @@ namespace Supersonic {
 // entity: the lower stable id, the index only between entities with none), every loop bounded. It reads colliders only through PhysicsSystem's shape casts, so S3's exactness and S5's switched-off rule come with it. dt is THE GAME TICK, the
 // number MoveKinematic takes: displacement over the tick is the velocity a rider is carried by.
 //
-// WHO IT WALKS THROUGH. The solver drops a pair before the narrowphase when S1's IgnoreCollision names it and when a joint holds the two apart; no QUERY reads either (ARCHITECTURE.md 7l).
+// WHO IT WALKS THROUGH. Its own parts first: whatever hangs under the character in the hierarchy (a hitbox, a held item) is not an obstacle to it, and is one to everyone else.
+// The solver drops a pair before the narrowphase when S1's IgnoreCollision names it and when a joint holds the two apart; no QUERY reads either (ARCHITECTURE.md 7l).
 // The controller does: a partner it was told to ignore is not an obstacle, because the solver would let the character through it and the one thing in the scene that stopped at a crate
 // the game said to ignore would be the controller. The queries are unchanged; this is the controller's own filter (PhysicsSystem::CollectIgnoredPartners).
 //

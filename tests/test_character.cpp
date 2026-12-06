@@ -2361,7 +2361,74 @@ void testConstantSpeedOnASlopeIsTheWalkingSpeedUpAndDownForAGameThatCarriesTheRe
     }
 }
 
+// A SOLID CHILD OF THE CHARACTER (a hitbox, a held item, a hat) is part of the character and not an obstacle to it: the cast ignored only the mover's own collider, so a child that
+// overlapped the capsule was pushed out of every tick (a child at the centre shoved the character along at 30 m/s; one 1 m above it, overlapping the head region, froze it where it stood).
+void testASolidChildOfTheCharacterIsNotInItsWay() {
+    for (const float offset : {0.0f, 0.5f, 1.0f}) {
+        entt::registry registry;
+        ground(registry);
+        Pilot pilot;
+        pilot.entity = hero(registry, glm::vec3(0.0f, 0.92f, 0.0f));
+        const entt::entity child = registry.create();
+        registry.emplace<TransformComponent>(child).position = glm::vec3(0.0f, offset, 0.0f);   // local to the character
+        registry.emplace<BoxColliderComponent>(child).size = glm::vec3(0.3f);
+        registry.emplace<HierarchyComponent>(child).parent = pilot.entity;
+        const entt::entity grandchild = registry.create();   // and a grandchild of it is the character's too
+        registry.emplace<TransformComponent>(grandchild).position = glm::vec3(0.1f, 0.0f, 0.0f);
+        registry.emplace<BoxColliderComponent>(grandchild).size = glm::vec3(0.3f);
+        registry.emplace<HierarchyComponent>(grandchild).parent = child;
+        TransformSystem::UpdateWorldTransforms(registry);
+        for (int i = 0; i < 20; ++i) {
+            step(registry, pilot, glm::vec3(0.0f));
+            TransformSystem::UpdateWorldTransforms(registry);
+        }
+        const float x0 = positionOf(registry, pilot.entity).x;
+        for (int i = 0; i < 120; ++i) {
+            step(registry, pilot, glm::vec3(3.0f, 0.0f, 0.0f));
+            TransformSystem::UpdateWorldTransforms(registry);
+        }
+        const float walked = positionOf(registry, pilot.entity).x - x0;
+        const std::string name = "a solid child " + std::to_string(offset) + " m above the centre";
+        CHECK_MSG(closeTo(walked, 6.0f, 0.05f), name + ": the character walks 6 m in 2 s (" + std::to_string(walked) + ")");
+        CHECK_MSG(groundedOf(registry, pilot.entity) && closeTo(positionOf(registry, pilot.entity).y, 0.92f, 5.0e-3f), name + ": and stands on the floor");
+    }
+    // The child is still a collider for everyone else: another character walks into it.
+    {
+        entt::registry registry;
+        ground(registry);
+        const entt::entity owner = hero(registry, glm::vec3(10.0f, 0.92f, 0.0f));
+        const entt::entity hat = registry.create();
+        registry.emplace<TransformComponent>(hat).position = glm::vec3(0.0f, 0.0f, 0.0f);
+        registry.emplace<BoxColliderComponent>(hat).size = glm::vec3(0.6f, 1.8f, 0.6f);
+        registry.emplace<HierarchyComponent>(hat).parent = owner;
+        TransformSystem::UpdateWorldTransforms(registry);
+        Pilot walker;
+        walker.entity = hero(registry, glm::vec3(5.0f, 0.92f, 0.0f));
+        settle(registry, walker, 10);
+        for (int i = 0; i < 240; ++i) step(registry, walker, glm::vec3(3.0f, 0.0f, 0.0f));
+        CHECK_MSG(positionOf(registry, walker.entity).x < 10.0f - 0.3f - 0.4f + 0.01f, "a collider under another character is that character's body to everyone else (the walker stopped at x " + std::to_string(positionOf(registry, walker.entity).x) + ")");
+    }
+    // And standing up is not refused by the character's own hat.
+    {
+        entt::registry registry;
+        ground(registry);
+        Pilot pilot;
+        pilot.entity = hero(registry, glm::vec3(0.0f, 0.92f, 0.0f));
+        const entt::entity hat = registry.create();
+        registry.emplace<TransformComponent>(hat).position = glm::vec3(0.0f, 1.0f, 0.0f);   // local: above the head of the crouched capsule, inside the standing one
+        registry.emplace<BoxColliderComponent>(hat).size = glm::vec3(0.5f);
+        registry.emplace<HierarchyComponent>(hat).parent = pilot.entity;
+        TransformSystem::UpdateWorldTransforms(registry);
+        settle(registry, pilot, 10);
+        CHECK(CharacterController::TrySetHeight(registry, pilot.entity, 1.0f));
+        settle(registry, pilot, 10);
+        TransformSystem::UpdateWorldTransforms(registry);
+        CHECK_MSG(CharacterController::TrySetHeight(registry, pilot.entity, 1.8f), "a solid child of the character is not in the way of its standing up");
+    }
+}
+
 void runTests() {
+    testASolidChildOfTheCharacterIsNotInItsWay();
     testConstantSpeedOnASlopeIsTheWalkingSpeedUpAndDownForAGameThatCarriesTheReturnedVelocity();
     testARiderOnALiftThatRisesOrFallsIsCarriedExactlyAtAnySpeed();
     testAPlatformCannotCarryItsRiderThroughAWall();

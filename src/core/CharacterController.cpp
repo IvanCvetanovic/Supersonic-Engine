@@ -116,8 +116,22 @@ PhysicsShape fattened(PhysicsShape shape, float skin) {
     return shape;
 }
 
-// The hook the casts are given: a partner the solver does not pair the character with is no obstacle, then the caller's own hook.
+// Whether `entity` hangs under `ancestor` in the hierarchy (a child, a grandchild...). Bounded, so a cycle a game wrote by hand ends.
+bool isDescendantOf(const entt::registry& registry, entt::entity entity, entt::entity ancestor) {
+    for (int depth = 0; depth < 64; ++depth) {
+        const auto* hierarchy = registry.try_get<HierarchyComponent>(entity);
+        if (hierarchy == nullptr || hierarchy->parent == entt::null || !registry.valid(hierarchy->parent)) return false;
+        if (hierarchy->parent == ancestor) return true;
+        entity = hierarchy->parent;
+    }
+    return false;
+}
+
+// The hook the casts are given: a partner the solver does not pair the character with is no obstacle, nor is anything that hangs under the character (a hitbox, a held item: its own parts),
+// then the caller's own hook.
 struct AcceptState {
+    const entt::registry* registry{nullptr};
+    entt::entity mover{entt::null};
     const std::vector<entt::entity>* partners{nullptr};
     entt::entity ignored{entt::null};   // the floor the carry is being cast without (see the carry stage of Move); null otherwise
     bool (*chained)(void*, const ShapeCastHit&){nullptr};
@@ -128,6 +142,7 @@ bool acceptHit(void* user, const ShapeCastHit& candidate) {
     const auto* state = static_cast<const AcceptState*>(user);
     if (state->partners != nullptr && std::binary_search(state->partners->begin(), state->partners->end(), candidate.entity)) return false;
     if (state->ignored != entt::null && candidate.entity == state->ignored) return false;
+    if (state->registry != nullptr && isDescendantOf(*state->registry, candidate.entity, state->mover)) return false;
     return state->chained == nullptr || state->chained(state->chainedUser, candidate);
 }
 
@@ -283,6 +298,8 @@ CharacterMoveResult CharacterController::Move(entt::registry& registry, entt::en
     caster.options.reportInitialOverlap = true;
     // Its own band: the fattened collider touching a surface is a distance of 0, and a start inside by up to the skin and a millimetre is the character standing a skin's width from it, not an overlap.
     caster.options.initialOverlapDepth = skin + kRestSlack;
+    caster.accept.registry = &registry;
+    caster.accept.mover = entity;
     caster.accept.partners = caster.partners.empty() ? nullptr : &caster.partners;
     caster.accept.chained = options.accept;
     caster.accept.chainedUser = options.acceptUser;
@@ -604,7 +621,7 @@ bool CharacterController::TrySetHeight(entt::registry& registry, entt::entity en
         if (PhysicsShape::OfEntity(registry, entity, taller)) PhysicsSystem::OverlapShapeHits(registry, taller, found, QueryFilter::ForMover(registry, entity));
         for (const PhysicsSystem::OverlapHit& hit : found) {
             // A touch is not an overlap: a character that stands with its feet ON the floor (put there, within its skin, which Move leaves alone) would otherwise never stand up.
-            if (hit.depth <= kRestSlack || std::binary_search(partners.begin(), partners.end(), hit.entity)) continue;
+            if (hit.depth <= kRestSlack || std::binary_search(partners.begin(), partners.end(), hit.entity) || isDescendantOf(registry, hit.entity, entity)) continue;
             capsule->height = old;
             transform->position = oldPosition;
             return false;
