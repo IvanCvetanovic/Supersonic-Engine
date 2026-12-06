@@ -57,6 +57,8 @@ add_engine_test(test_tilemap)
 # Tile collision, one-way platforms and moving platforms (S35): the shape table and the seam rule, a body on, across and against a grid of cells held to the
 # same colliders made of boxes, hulls and slopes, the queries and the shape cast over the cells, one-way contacts, and a platform that carries what stands on it.
 add_engine_test(test_tilecollision)
+# WORKING_DIRECTORY: it loads tests/smoke/tile_world.scene (the scene of tools/verify-replay.sh's tile run), which resolves against the repository root.
+set_tests_properties(test_tilecollision PROPERTIES WORKING_DIRECTORY "${SUPERSONIC_SRC}")
 add_engine_test(test_uilayer)
 
 # The simulation's own sin, cos, asin, atan2 and pow, pinned bit for bit so the

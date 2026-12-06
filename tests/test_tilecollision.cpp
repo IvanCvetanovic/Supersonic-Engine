@@ -16,6 +16,7 @@
 #include "core/OneWay.hpp"
 #include "core/PhysicsSettings.hpp"
 #include "core/PhysicsSystem.hpp"
+#include "core/SceneSerializer.hpp"
 #include "core/StateHash.hpp"
 #include "core/TileGrid.hpp"
 
@@ -1577,6 +1578,37 @@ static uint64_t tileWorldHash(std::vector<uint64_t>* trail) {
     return last;
 }
 
+// The scene the replay scripts run (tests/smoke/tile_world.scene: a floor, two walls, a mound, a ramp, a one-way slab of four cells, a lift on a path, a stack, a ball and two crates that
+// meet the slab from below and above): it loads through the codec with all three components, runs through the tick as the driver runs it, and every body ends where the geometry says.
+// The numbers are the cloud's and are loose on purpose (a body settles within a few centimetres); what is held is the ORDER of the world, which a tile branch that was wrong anywhere shows.
+static void testTheSmokeSceneOfTheTileWorldRunsAsItsGeometrySays() {
+    entt::registry registry;
+    const auto loaded = SceneSerializer::Deserialize(registry, "tests/smoke/tile_world.scene");
+    CHECK_MSG(loaded.ok, "the scene loads: " + loaded.message);
+    if (!loaded.ok) return;
+    const auto named = [&](const char* name) {
+        for (auto e : registry.view<TagComponent>()) {
+            if (registry.get<TagComponent>(e).tag == name) return e;
+        }
+        return entt::entity{entt::null};
+    };
+    const auto tiles = named("Tiles");
+    const bool mapHasItsCollider = tiles != entt::null && registry.all_of<TilemapComponent, TilemapColliderComponent>(tiles);
+    CHECK_MSG(mapHasItsCollider, "the map has its collider");
+    CHECK_MSG(registry.all_of<MovingPlatformComponent>(named("Lift")) && registry.get<MovingPlatformComponent>(named("Lift")).waypoints.size() == 2, "the lift has its path");
+    for (int i = 0; i < 600; ++i) tick(registry, 1.0f / 60.0f);
+    const auto pos = [&](const char* name) { return registry.get<TransformComponent>(named(name)).position; };
+    // The floor's top is y = 1, the mound's y = 2 and the slab's y = 3; a unit crate rests half a metre above its surface.
+    CHECK_MSG(std::fabs(pos("Riser").y - 3.5f) < 0.06f && std::fabs(pos("Riser").x - 7.5f) < 0.6f, "the crate thrown up through the slab from below lands on it: " + std::to_string(pos("Riser").y));
+    CHECK_MSG(std::fabs(pos("Faller").y - 3.5f) < 0.06f, "the crate dropped onto it from above rests on it: " + std::to_string(pos("Faller").y));
+    CHECK_MSG(std::fabs(pos("Stack Low").y - 2.5f) < 0.06f && std::fabs(pos("Stack High").y - 3.5f) < 0.08f, "the stack rests on the mound: " + std::to_string(pos("Stack Low").y) + ", " + std::to_string(pos("Stack High").y));
+    CHECK_MSG(pos("Ball").x < 11.0f && std::fabs(pos("Ball").y - 1.4f) < 0.05f, "the ball (radius 0.4) rolled down the ramp onto the floor: " + std::to_string(pos("Ball").x) + ", " + std::to_string(pos("Ball").y));
+    CHECK_MSG(std::fabs(pos("Rider").y - 2.5f) < 0.1f, "the crate on the lift is on the lift: " + std::to_string(pos("Rider").y));
+    const float lift = pos("Lift").x, rider = pos("Rider").x;
+    CHECK_MSG(lift > 2.5f && lift < 5.0f && std::fabs(rider - lift) < 1.0f, "and has gone along with it: lift " + std::to_string(lift) + ", crate " + std::to_string(rider));
+    for (const char* name : {"Riser", "Faller", "Stack Low", "Stack High", "Ball", "Rider"}) CHECK_MSG(pos(name).x > 1.0f && pos(name).x < 15.0f && pos(name).y > 0.0f, std::string(name) + " is inside the walls and above the floor");
+}
+
 static void testATileWorldHashesTheSameTwiceAndToThePinnedNumber() {
     std::vector<uint64_t> trail;
     const uint64_t forward = tileWorldHash(&trail);
@@ -1646,10 +1678,11 @@ static void runTests() {
     testAMovingPlatformPingPongsDeterministically();
     testASettledBodyOnTilesIsTouchingToACast();
     testAMovingPlatformThatIsOffOrNotKinematicStaysWhereItIs();
+    testTheSmokeSceneOfTheTileWorldRunsAsItsGeometrySays();
     testATileWorldHashesTheSameTwiceAndToThePinnedNumber();
     testAnEntityWithAnotherColliderIsThatColliderAndNotAMap();
     testTheManifoldKeepsTheCornersOfAFlatRunAndTheDeepestOfAMixedOne();
     testAMapIsAMoverToTheQueriesToo();
 }
 
-TEST_MAIN("test_tilecollision", 540)
+TEST_MAIN("test_tilecollision", 555)

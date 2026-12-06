@@ -1,0 +1,1121 @@
+{
+  "Version": 3,
+  "Scene": "TileWorld",
+  "NextEntityId": 11,
+  "Physics": {
+    "Gravity": [
+      0,
+      -9.81,
+      0
+    ],
+    "GroundPlane": false,
+    "GroundPlaneY": 0
+  },
+  "Simulation": {
+    "TickRate": 60
+  },
+  "Environment": {
+    "Hdri": "",
+    "Intensity": 1
+  },
+  "Rendering": {
+    "BloomThreshold": 1,
+    "BloomSoftKnee": 0.5,
+    "BloomIntensity": 0.55,
+    "Exposure": 1,
+    "FogDensity": 0,
+    "FogColor": [
+      0.55,
+      0.6,
+      0.68
+    ],
+    "Background": "Sky",
+    "BackgroundColor": [
+      0.086,
+      0.102,
+      0.133
+    ]
+  },
+  "Entities": [
+    {
+      "Id": 1,
+      "Tag": "Sun (Directional)",
+      "Transform": {
+        "Position": [
+          0,
+          0,
+          0
+        ],
+        "Rotation": [
+          0,
+          0,
+          0
+        ],
+        "Scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "Light": {
+        "Type": 0,
+        "Direction": [
+          0.35,
+          0.82,
+          0.45
+        ],
+        "Color": [
+          1,
+          0.96,
+          0.88
+        ],
+        "Ambient": [
+          0.07,
+          0.075,
+          0.09
+        ],
+        "AmbientGround": [
+          0.1,
+          0.09,
+          0.08
+        ],
+        "Intensity": 1.6,
+        "Range": 25,
+        "InnerAngle": 0.35,
+        "OuterAngle": 0.52,
+        "CastsShadow": true
+      },
+      "HasRenderable": false
+    },
+    {
+      "Id": 2,
+      "Tag": "Main Camera",
+      "Transform": {
+        "Position": [
+          8,
+          3.5,
+          18
+        ],
+        "Rotation": [
+          0,
+          0,
+          0
+        ],
+        "Scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "Camera": {
+        "Orthographic": false,
+        "OrthoHeight": 10,
+        "FOV": 50,
+        "NearPlane": 0.1,
+        "FarPlane": 100,
+        "Position": [
+          8,
+          3.5,
+          18
+        ],
+        "Yaw": -90,
+        "Pitch": 0,
+        "MovementSpeed": 3.5,
+        "MouseSensitivity": 0.1,
+        "FlyControls": false,
+        "IsPrimary": true
+      },
+      "HasRenderable": false
+    },
+    {
+      "Tag": "Tiles",
+      "Transform": {
+        "Position": [
+          0,
+          7,
+          0
+        ],
+        "Rotation": [
+          0,
+          0,
+          0
+        ],
+        "Scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "Tilemap": {
+        "AtlasColumns": 3,
+        "AtlasRows": 1,
+        "Width": 16,
+        "Height": 7,
+        "Cells": [
+          -1,
+          -1,
+          -1,
+          -1,
+          -1,
+          -1,
+          -1,
+          -1,
+          -1,
+          -1,
+          -1,
+          -1,
+          -1,
+          -1,
+          -1,
+          -1,
+          -1,
+          -1,
+          -1,
+          -1,
+          -1,
+          -1,
+          -1,
+          -1,
+          -1,
+          -1,
+          -1,
+          -1,
+          -1,
+          -1,
+          -1,
+          -1,
+          -1,
+          -1,
+          -1,
+          -1,
+          -1,
+          -1,
+          -1,
+          -1,
+          -1,
+          -1,
+          -1,
+          -1,
+          -1,
+          -1,
+          -1,
+          -1,
+          0,
+          -1,
+          -1,
+          -1,
+          -1,
+          -1,
+          -1,
+          -1,
+          -1,
+          -1,
+          -1,
+          -1,
+          -1,
+          -1,
+          -1,
+          0,
+          0,
+          -1,
+          -1,
+          -1,
+          -1,
+          -1,
+          1,
+          1,
+          1,
+          1,
+          -1,
+          -1,
+          -1,
+          -1,
+          -1,
+          0,
+          0,
+          -1,
+          -1,
+          -1,
+          -1,
+          -1,
+          -1,
+          -1,
+          -1,
+          -1,
+          -1,
+          2,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      "TilemapCollider": {
+        "IsTrigger": false,
+        "Layer": 1,
+        "CollidesWith": 4294967295,
+        "Thickness": 2,
+        "Shapes": [
+          1,
+          2,
+          3
+        ]
+      },
+      "Material": {
+        "Unlit": false,
+        "Albedo": [
+          0.8,
+          0.8,
+          0.8,
+          1
+        ],
+        "AlbedoTexture": "assets/textures/floor_tiles.png",
+        "NormalTexture": "",
+        "OrmTexture": "",
+        "OcclusionStrength": 1,
+        "Roughness": 0.55,
+        "Metallic": 0.05,
+        "AO": 1,
+        "Emissive": [
+          0,
+          0,
+          0
+        ],
+        "EmissiveStrength": 0,
+        "Transparent": false,
+        "Blend": "Alpha",
+        "AlphaCutoff": 0,
+        "UvScale": [
+          1,
+          1
+        ],
+        "UvRotation": 0,
+        "UvOffset": [
+          0,
+          0
+        ],
+        "Asset": ""
+      },
+      "Renderable": {
+        "Visible": true,
+        "CastsShadow": true,
+        "SortKey": 0
+      },
+      "HasRenderable": true,
+      "Id": 3
+    },
+    {
+      "Tag": "Riser",
+      "Transform": {
+        "Position": [
+          7.5,
+          1.6,
+          0
+        ],
+        "Rotation": [
+          0,
+          0,
+          0
+        ],
+        "Scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "Mesh": {
+        "Primitive": "Cube",
+        "Path": ""
+      },
+      "Material": {
+        "Unlit": false,
+        "Albedo": [
+          0.9,
+          0.3,
+          0.25,
+          1
+        ],
+        "AlbedoTexture": "",
+        "NormalTexture": "",
+        "OrmTexture": "",
+        "OcclusionStrength": 1,
+        "Roughness": 0.55,
+        "Metallic": 0.05,
+        "AO": 1,
+        "Emissive": [
+          0,
+          0,
+          0
+        ],
+        "EmissiveStrength": 0,
+        "Transparent": false,
+        "Blend": "Alpha",
+        "AlphaCutoff": 0,
+        "UvScale": [
+          1,
+          1
+        ],
+        "UvRotation": 0,
+        "UvOffset": [
+          0,
+          0
+        ],
+        "Asset": ""
+      },
+      "RigidBody": {
+        "Velocity": [
+          0,
+          9,
+          0
+        ],
+        "Mass": 2.0,
+        "UseGravity": true,
+        "Restitution": 0.0,
+        "Friction": 0.6,
+        "LinearDamping": 0,
+        "AngularVelocity": [
+          0,
+          0,
+          0
+        ],
+        "AngularDamping": 0.05,
+        "FreezeRotation": false,
+        "LockPosition": [
+          false,
+          false,
+          true
+        ],
+        "LockRotation": [
+          true,
+          true,
+          false
+        ],
+        "AllowSleep": true,
+        "IsKinematic": false
+      },
+      "Renderable": {
+        "Visible": true,
+        "CastsShadow": true,
+        "SortKey": 0
+      },
+      "HasRenderable": true,
+      "BoxCollider": {
+        "Size": [
+          1,
+          1,
+          1
+        ],
+        "Center": [
+          0,
+          0,
+          0
+        ],
+        "IsTrigger": false,
+        "Layer": 1,
+        "CollidesWith": 4294967295
+      },
+      "Id": 4
+    },
+    {
+      "Tag": "Faller",
+      "Transform": {
+        "Position": [
+          9.2,
+          6.5,
+          0
+        ],
+        "Rotation": [
+          0,
+          0,
+          0
+        ],
+        "Scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "Mesh": {
+        "Primitive": "Cube",
+        "Path": ""
+      },
+      "Material": {
+        "Unlit": false,
+        "Albedo": [
+          0.9,
+          0.55,
+          0.25,
+          1
+        ],
+        "AlbedoTexture": "",
+        "NormalTexture": "",
+        "OrmTexture": "",
+        "OcclusionStrength": 1,
+        "Roughness": 0.55,
+        "Metallic": 0.05,
+        "AO": 1,
+        "Emissive": [
+          0,
+          0,
+          0
+        ],
+        "EmissiveStrength": 0,
+        "Transparent": false,
+        "Blend": "Alpha",
+        "AlphaCutoff": 0,
+        "UvScale": [
+          1,
+          1
+        ],
+        "UvRotation": 0,
+        "UvOffset": [
+          0,
+          0
+        ],
+        "Asset": ""
+      },
+      "RigidBody": {
+        "Velocity": [
+          0,
+          0,
+          0
+        ],
+        "Mass": 2.0,
+        "UseGravity": true,
+        "Restitution": 0.0,
+        "Friction": 0.6,
+        "LinearDamping": 0,
+        "AngularVelocity": [
+          0,
+          0,
+          0
+        ],
+        "AngularDamping": 0.05,
+        "FreezeRotation": false,
+        "LockPosition": [
+          false,
+          false,
+          true
+        ],
+        "LockRotation": [
+          true,
+          true,
+          false
+        ],
+        "AllowSleep": true,
+        "IsKinematic": false
+      },
+      "Renderable": {
+        "Visible": true,
+        "CastsShadow": true,
+        "SortKey": 0
+      },
+      "HasRenderable": true,
+      "BoxCollider": {
+        "Size": [
+          1,
+          1,
+          1
+        ],
+        "Center": [
+          0,
+          0,
+          0
+        ],
+        "IsTrigger": false,
+        "Layer": 1,
+        "CollidesWith": 4294967295
+      },
+      "Id": 5
+    },
+    {
+      "Tag": "Stack Low",
+      "Transform": {
+        "Position": [
+          13.5,
+          3.2,
+          0
+        ],
+        "Rotation": [
+          0,
+          0,
+          0
+        ],
+        "Scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "Mesh": {
+        "Primitive": "Cube",
+        "Path": ""
+      },
+      "Material": {
+        "Unlit": false,
+        "Albedo": [
+          0.3,
+          0.7,
+          0.4,
+          1
+        ],
+        "AlbedoTexture": "",
+        "NormalTexture": "",
+        "OrmTexture": "",
+        "OcclusionStrength": 1,
+        "Roughness": 0.55,
+        "Metallic": 0.05,
+        "AO": 1,
+        "Emissive": [
+          0,
+          0,
+          0
+        ],
+        "EmissiveStrength": 0,
+        "Transparent": false,
+        "Blend": "Alpha",
+        "AlphaCutoff": 0,
+        "UvScale": [
+          1,
+          1
+        ],
+        "UvRotation": 0,
+        "UvOffset": [
+          0,
+          0
+        ],
+        "Asset": ""
+      },
+      "RigidBody": {
+        "Velocity": [
+          0,
+          0,
+          0
+        ],
+        "Mass": 2.0,
+        "UseGravity": true,
+        "Restitution": 0.0,
+        "Friction": 0.6,
+        "LinearDamping": 0,
+        "AngularVelocity": [
+          0,
+          0,
+          0
+        ],
+        "AngularDamping": 0.05,
+        "FreezeRotation": false,
+        "LockPosition": [
+          false,
+          false,
+          true
+        ],
+        "LockRotation": [
+          true,
+          true,
+          false
+        ],
+        "AllowSleep": true,
+        "IsKinematic": false
+      },
+      "Renderable": {
+        "Visible": true,
+        "CastsShadow": true,
+        "SortKey": 0
+      },
+      "HasRenderable": true,
+      "BoxCollider": {
+        "Size": [
+          1,
+          1,
+          1
+        ],
+        "Center": [
+          0,
+          0,
+          0
+        ],
+        "IsTrigger": false,
+        "Layer": 1,
+        "CollidesWith": 4294967295
+      },
+      "Id": 6
+    },
+    {
+      "Tag": "Stack High",
+      "Transform": {
+        "Position": [
+          13.5,
+          4.4,
+          0
+        ],
+        "Rotation": [
+          0,
+          0,
+          0
+        ],
+        "Scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "Mesh": {
+        "Primitive": "Cube",
+        "Path": ""
+      },
+      "Material": {
+        "Unlit": false,
+        "Albedo": [
+          0.35,
+          0.8,
+          0.45,
+          1
+        ],
+        "AlbedoTexture": "",
+        "NormalTexture": "",
+        "OrmTexture": "",
+        "OcclusionStrength": 1,
+        "Roughness": 0.55,
+        "Metallic": 0.05,
+        "AO": 1,
+        "Emissive": [
+          0,
+          0,
+          0
+        ],
+        "EmissiveStrength": 0,
+        "Transparent": false,
+        "Blend": "Alpha",
+        "AlphaCutoff": 0,
+        "UvScale": [
+          1,
+          1
+        ],
+        "UvRotation": 0,
+        "UvOffset": [
+          0,
+          0
+        ],
+        "Asset": ""
+      },
+      "RigidBody": {
+        "Velocity": [
+          0,
+          0,
+          0
+        ],
+        "Mass": 2.0,
+        "UseGravity": true,
+        "Restitution": 0.0,
+        "Friction": 0.6,
+        "LinearDamping": 0,
+        "AngularVelocity": [
+          0,
+          0,
+          0
+        ],
+        "AngularDamping": 0.05,
+        "FreezeRotation": false,
+        "LockPosition": [
+          false,
+          false,
+          true
+        ],
+        "LockRotation": [
+          true,
+          true,
+          false
+        ],
+        "AllowSleep": true,
+        "IsKinematic": false
+      },
+      "Renderable": {
+        "Visible": true,
+        "CastsShadow": true,
+        "SortKey": 0
+      },
+      "HasRenderable": true,
+      "BoxCollider": {
+        "Size": [
+          1,
+          1,
+          1
+        ],
+        "Center": [
+          0,
+          0,
+          0
+        ],
+        "IsTrigger": false,
+        "Layer": 1,
+        "CollidesWith": 4294967295
+      },
+      "Id": 7
+    },
+    {
+      "Tag": "Ball",
+      "Transform": {
+        "Position": [
+          11.3,
+          5.0,
+          0
+        ],
+        "Rotation": [
+          0,
+          0,
+          0
+        ],
+        "Scale": [
+          0.8,
+          0.8,
+          0.8
+        ]
+      },
+      "Mesh": {
+        "Primitive": "Sphere",
+        "Path": ""
+      },
+      "Material": {
+        "Unlit": false,
+        "Albedo": [
+          0.85,
+          0.85,
+          0.3,
+          1
+        ],
+        "AlbedoTexture": "",
+        "NormalTexture": "",
+        "OrmTexture": "",
+        "OcclusionStrength": 1,
+        "Roughness": 0.55,
+        "Metallic": 0.05,
+        "AO": 1,
+        "Emissive": [
+          0,
+          0,
+          0
+        ],
+        "EmissiveStrength": 0,
+        "Transparent": false,
+        "Blend": "Alpha",
+        "AlphaCutoff": 0,
+        "UvScale": [
+          1,
+          1
+        ],
+        "UvRotation": 0,
+        "UvOffset": [
+          0,
+          0
+        ],
+        "Asset": ""
+      },
+      "RigidBody": {
+        "Velocity": [
+          0,
+          0,
+          0
+        ],
+        "Mass": 1.0,
+        "UseGravity": true,
+        "Restitution": 0.0,
+        "Friction": 0.6,
+        "LinearDamping": 0,
+        "AngularVelocity": [
+          0,
+          0,
+          0
+        ],
+        "AngularDamping": 0.05,
+        "FreezeRotation": false,
+        "LockPosition": [
+          false,
+          false,
+          true
+        ],
+        "LockRotation": [
+          false,
+          false,
+          false
+        ],
+        "AllowSleep": true,
+        "IsKinematic": false
+      },
+      "Renderable": {
+        "Visible": true,
+        "CastsShadow": true,
+        "SortKey": 0
+      },
+      "HasRenderable": true,
+      "SphereCollider": {
+        "Radius": 0.5,
+        "Center": [
+          0,
+          0,
+          0
+        ],
+        "IsTrigger": false,
+        "Layer": 1,
+        "CollidesWith": 4294967295
+      },
+      "Id": 8
+    },
+    {
+      "Tag": "Rider",
+      "Transform": {
+        "Position": [
+          2.0,
+          2.7,
+          0
+        ],
+        "Rotation": [
+          0,
+          0,
+          0
+        ],
+        "Scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "Mesh": {
+        "Primitive": "Cube",
+        "Path": ""
+      },
+      "Material": {
+        "Unlit": false,
+        "Albedo": [
+          0.3,
+          0.5,
+          0.85,
+          1
+        ],
+        "AlbedoTexture": "",
+        "NormalTexture": "",
+        "OrmTexture": "",
+        "OcclusionStrength": 1,
+        "Roughness": 0.55,
+        "Metallic": 0.05,
+        "AO": 1,
+        "Emissive": [
+          0,
+          0,
+          0
+        ],
+        "EmissiveStrength": 0,
+        "Transparent": false,
+        "Blend": "Alpha",
+        "AlphaCutoff": 0,
+        "UvScale": [
+          1,
+          1
+        ],
+        "UvRotation": 0,
+        "UvOffset": [
+          0,
+          0
+        ],
+        "Asset": ""
+      },
+      "RigidBody": {
+        "Velocity": [
+          0,
+          0,
+          0
+        ],
+        "Mass": 2.0,
+        "UseGravity": true,
+        "Restitution": 0.0,
+        "Friction": 0.6,
+        "LinearDamping": 0,
+        "AngularVelocity": [
+          0,
+          0,
+          0
+        ],
+        "AngularDamping": 0.05,
+        "FreezeRotation": false,
+        "LockPosition": [
+          false,
+          false,
+          true
+        ],
+        "LockRotation": [
+          true,
+          true,
+          false
+        ],
+        "AllowSleep": true,
+        "IsKinematic": false
+      },
+      "Renderable": {
+        "Visible": true,
+        "CastsShadow": true,
+        "SortKey": 0
+      },
+      "HasRenderable": true,
+      "BoxCollider": {
+        "Size": [
+          1,
+          1,
+          1
+        ],
+        "Center": [
+          0,
+          0,
+          0
+        ],
+        "IsTrigger": false,
+        "Layer": 1,
+        "CollidesWith": 4294967295
+      },
+      "Id": 9
+    },
+    {
+      "Tag": "Lift",
+      "Transform": {
+        "Position": [
+          2.0,
+          1.75,
+          0
+        ],
+        "Rotation": [
+          0,
+          0,
+          0
+        ],
+        "Scale": [
+          2.5,
+          0.5,
+          2
+        ]
+      },
+      "Mesh": {
+        "Primitive": "Cube",
+        "Path": ""
+      },
+      "Material": {
+        "Unlit": false,
+        "Albedo": [
+          0.4,
+          0.4,
+          0.7,
+          1
+        ],
+        "AlbedoTexture": "",
+        "NormalTexture": "",
+        "OrmTexture": "",
+        "OcclusionStrength": 1,
+        "Roughness": 0.55,
+        "Metallic": 0.05,
+        "AO": 1,
+        "Emissive": [
+          0,
+          0,
+          0
+        ],
+        "EmissiveStrength": 0,
+        "Transparent": false,
+        "Blend": "Alpha",
+        "AlphaCutoff": 0,
+        "UvScale": [
+          1,
+          1
+        ],
+        "UvRotation": 0,
+        "UvOffset": [
+          0,
+          0
+        ],
+        "Asset": ""
+      },
+      "RigidBody": {
+        "Velocity": [
+          0,
+          0,
+          0
+        ],
+        "Mass": 1.0,
+        "UseGravity": false,
+        "Restitution": 0.0,
+        "Friction": 0.6,
+        "LinearDamping": 0,
+        "AngularVelocity": [
+          0,
+          0,
+          0
+        ],
+        "AngularDamping": 0.05,
+        "FreezeRotation": false,
+        "LockPosition": [
+          false,
+          false,
+          true
+        ],
+        "LockRotation": [
+          true,
+          true,
+          false
+        ],
+        "AllowSleep": true,
+        "IsKinematic": true
+      },
+      "Renderable": {
+        "Visible": true,
+        "CastsShadow": true,
+        "SortKey": 0
+      },
+      "HasRenderable": true,
+      "BoxCollider": {
+        "Size": [
+          1,
+          1,
+          1
+        ],
+        "Center": [
+          0,
+          0,
+          0
+        ],
+        "IsTrigger": false,
+        "Layer": 1,
+        "CollidesWith": 4294967295
+      },
+      "MovingPlatform": {
+        "Waypoints": [
+          [
+            2.0,
+            1.75,
+            0
+          ],
+          [
+            5.0,
+            1.75,
+            0
+          ]
+        ],
+        "Speed": 1.0,
+        "PingPong": true,
+        "PauseTicks": 30
+      },
+      "Id": 10
+    }
+  ]
+}
