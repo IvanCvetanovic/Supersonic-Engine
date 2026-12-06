@@ -3011,11 +3011,19 @@ is within `initialOverlapDepth` (default `kShapeCastRestDepth`, 0.012 m, twice t
 settled-body test measures, rounded up) is *resting*: the motion is swept, a cast into the surface hits at
 distance 0 without `startsOverlapping`, and one along it or away does not hit it. A start deeper
 is reported at fraction 0 with `startsOverlapping`, the depth and the push-out normal, or skipped
-(`reportInitialOverlap = false`) and the cast goes on to the next collider. S2 passes its own skin through the
-same option. **The band is a constant and does not follow the scene's settings**: 0.012 m was measured at the default slop, step rate and
-gravity, S32 made all three scene settings, and a scene whose slop is above about 11 mm rests deeper than the band, so a cast with the default
-options from a body at rest there reports an overlap at fraction 0. A C++ caller passes its own `initialOverlapDepth`; the script ABI's `shapeCast`
-cannot, and takes the default. Making the default follow the scene is open (S2's controller stands on it). A motion within `kGrazingCos` of the surface's tangent is sliding, not approaching, which is what stops
+(`reportInitialOverlap = false`) and the cast goes on to the next collider.
+**The band follows the scene's settings (S2, step 0).** 0.012 m was measured at the default slop, step rate and gravity, and S32 made all
+three scene settings, so a constant called a body resting 2 cm deep in a scene with a slop of 2 cm an overlap on every call, and the script ABI's
+`shapeCast`, which has no argument for a band, had no way out. What the solver leaves is a closed form: a resting body sinks `g dt^2` into its
+support in a step's integration, the correction takes back `correction` of what is past the slop, and the depth it settles at is
+`slop + ((1 - correction) / correction) |g| dt^2` (5.681 mm at the defaults, which is the 5.68 mm the settled-body case measured; 20.68 mm at a slop of 2 cm,
+7.73 mm at 30 steps a second, 7.05 mm at three times the gravity: every measured depth of `testTheRestingBandFollowsTheScenesSettings` is that
+number to the micrometre). `PhysicsSystem::RestingBand(registry)` is twice that and **never less than `kShapeCastRestDepth`**, so a scene at its defaults,
+or with a smaller slop, gets the constant to the bit and only a scene whose settings rest a body deeper widens it. `ShapeCastOptions::initialOverlapDepth` says
+"the scene's" by being negative (`kShapeCastSceneRestDepth`, its default); a number >= 0 is the caller's own, and S2's character controller passes its skin.
+Not covered: a body with a `gravityScale` above 1 rests deeper by that factor on the second term, a loaded body deeper still (below), and a tick that does
+not divide the step rate runs a step other than `1 / stepHz` (`SolverSettings::Substeps`): the band is for the lone body at the rate the scene names, and a caller
+that stands anything else passes its own. A motion within `kGrazingCos` of the surface's tangent is sliding, not approaching, which is what stops
 a character walking along a tilted floor from being blocked by float noise.
 
 **Terrain is swept in the solver's own model**, so that a cast can never report contact the solver and

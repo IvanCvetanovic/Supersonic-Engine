@@ -120,12 +120,21 @@ inline constexpr float kShapeCastTolerance = 1.0e-4f;
 // the deepest it measured is 5.68 mm (the solver works off only what is past the slop, 5 mm, and a body rests a step's sinking beyond it), and this is
 // the smallest round number at or above twice that.
 //
-// THE BAND IS FIXED, AND DOES NOT FOLLOW THE SCENE'S SETTINGS. 0.012 m was measured at the DEFAULT solver settings (slop 5 mm, 60 steps a second,
-// the default gravity); S32 made all three scene settings and nothing here reads them. A scene whose slop is above about 11 mm rests deeper than
-// the band, and a cast with the default options from a body at rest then reports an overlap at fraction 0 on every call. A C++ caller says what it counts
-// as resting through ShapeCastOptions::initialOverlapDepth; the script ABI's shapeCast takes the default options and has no argument for it.
-// Making the default follow the scene's settings is open and belongs to S2's character controller, which stands on exactly this.
+// THE BAND FOLLOWS THE SCENE'S SETTINGS (S2, step 0). 0.012 m was measured at the DEFAULT solver settings (slop 5 mm, 60 steps a second, the
+// default gravity), and S32 made all three of those scene settings, so a constant would call a body resting 2 cm deep in a scene with a slop of 2 cm an
+// overlap on every call. What the solver leaves is a closed form: a resting body sinks g dt^2 into its support in a step's integration, the correction
+// takes back `correction` of what is past the slop, and the depth it settles at is slop + ((1 - correction) / correction) g dt^2 (5.681 mm at the defaults,
+// the 5.68 mm the settled-body case measured, and 7.04 mm at three times the gravity). RestingBand() is twice that, as the constant was, and NEVER LESS than
+// kShapeCastRestDepth: a scene at its defaults, or with a smaller slop, gets the constant to the bit, and only a scene whose settings rest a body deeper
+// widens it. ShapeCastOptions::initialOverlapDepth says "the scene's" by being negative, which is its default; the script ABI's shapeCast takes the default
+// options and follows the scene with no change of signature. A caller who wants a band of its own sets a number >= 0 (the character controller does:
+// its band is its skin, which is the controller's and not the scene's).
 //
+// What the formula does not know: a body with a gravityScale above 1 (RigidBodyComponent) rests deeper by that factor on the second term, a loaded body deeper
+// still (below), and a tick that does not divide into the step rate runs a step other than 1 / stepHz (SolverSettings::Substeps): the band is for the lone body
+// at the rate the scene names, which is what the test holds it to at 30, 60, 120 and 240 steps a second, and a caller who stands such a body passes its own.
+inline constexpr float kShapeCastSceneRestDepth = -1.0f;
+
 // THE BAND IS A LONE BODY'S. A body that carries a load rests deeper: tests/test_shapecast.cpp's loaded-stack case settles stacks of one to
 // five unit boxes of mass 1 and measures the lowest at 5.7, 9.0, 14.1, 5.7 and 9.6 mm, so the stack of three is past the band and a default cast from
 // it reports an overlap at fraction 0 (penetration 14 mm, the way out up), exactly as for any depth the band does not cover. It is not a hole of the cast:
@@ -179,8 +188,10 @@ struct ShapeCastOptions {
     bool reportInitialOverlap{true};
 
     // Depths up to this are RESTING contact: not an overlap, the motion is swept. A cast that moves into the surface it rests on
-    // hits at distance 0 with startsOverlapping false; one that moves along it or away does not hit it. S2 passes its own skin here.
-    float initialOverlapDepth{kShapeCastRestDepth};
+    // hits at distance 0 with startsOverlapping false; one that moves along it or away does not hit it. NEGATIVE, the default
+    // (kShapeCastSceneRestDepth), means the band of the registry's scene settings (PhysicsSystem::RestingBand: kShapeCastRestDepth at the
+    // defaults, wider where the settings rest a body deeper); a number >= 0 is the caller's own, and S2's character controller passes its skin.
+    float initialOverlapDepth{kShapeCastSceneRestDepth};
 
     // Asked about every candidate hit, nearest first (ascending fraction, then gather order). Returning false rejects that hit
     // and the cast goes on to the next candidate: a one-way platform, a trigger the caller wants to walk through, the first of two
@@ -494,6 +505,13 @@ public:
     // live in the registry's context, as for the other queries), and not re-entrant: ShapeCastOptions::accept must not call a query.
     static ShapeCastHit ShapeCast(entt::registry& registry, const PhysicsShape& shape, const glm::vec3& motion,
                                   const QueryFilter& filter, const ShapeCastOptions& options);
+
+    // The depth a cast with the default options calls resting for THIS scene (S2, step 0): the larger of kShapeCastRestDepth and twice the depth the
+    // solver's settings (PhysicsSettings in the registry's context: slop, correction, stepHz and the gravity) settle a lone body at, which is
+    // slop + ((1 - correction) / correction) |g| dt^2 with dt = 1 / stepHz. A registry with no settings, and every scene at the defaults, is
+    // kShapeCastRestDepth to the bit. Sanitised as the solver does (a NaN is the default), the correction held to at least 0.05 (a correction of 0
+    // never works a sunk body out, and its depth has no limit) and the result to at most 1 m. A read: it changes nothing.
+    static float RestingBand(const entt::registry& registry);
     static ShapeCastHit ShapeCast(entt::registry& registry, const PhysicsShape& shape, const glm::vec3& motion,
                                   const QueryFilter& filter) {
         return ShapeCast(registry, shape, motion, filter, ShapeCastOptions{});

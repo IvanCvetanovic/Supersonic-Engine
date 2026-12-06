@@ -1484,6 +1484,10 @@ void PhysicsSystem::ShapeCastAll(entt::registry& registry, const PhysicsShape& s
 
     const ShapeSweep::Caster caster = casterOf(probe);
 
+    // The band the scene's settings call resting, unless the caller named its own (a negative default is "the scene's").
+    ShapeCastOptions effective = options;
+    if (effective.initialOverlapDepth < 0.0f) effective.initialOverlapDepth = RestingBand(registry);
+
     struct Candidate {
         ShapeCastHit hit;
         size_t order{0};   // the position in the walk: the tie-break
@@ -1496,7 +1500,7 @@ void PhysicsSystem::ShapeCastAll(entt::registry& registry, const PhysicsShape& s
         if (!target.placeable) return;
         Candidate candidate;
         candidate.order = index;
-        if (!castAgainst(target, probe, caster, motion, length, options, candidate.hit)) return;
+        if (!castAgainst(target, probe, caster, motion, length, effective, candidate.hit)) return;
         candidates.push_back(candidate);
     });
 
@@ -1515,6 +1519,23 @@ void PhysicsSystem::ShapeCastAll(entt::registry& registry, const PhysicsShape& s
         out.push_back(candidate.hit);
         ++kept;
     }
+}
+
+float PhysicsSystem::RestingBand(const entt::registry& registry) {
+    const PhysicsSettings* stored = registry.ctx().find<const PhysicsSettings>();
+    if (stored == nullptr) return kShapeCastRestDepth;
+
+    const SolverSettings solver = stored->solver.Sanitised();
+    // The gravity the solver would use, with a value that is not a number read as the default's: the solver does not sanitise it, and a band that is NaN
+    // would be a cast that is never an overlap.
+    const float gravity = std::isfinite(glm::length(stored->gravity)) ? glm::length(stored->gravity) : 9.81f;
+    const float step = 1.0f / solver.stepHz;
+    // A correction of 0 works nothing out, and a sunk body goes on sinking: the factor is capped (at 0.05 it is 19).
+    const float correction = std::max(solver.correction, 0.05f);
+    const float resting = solver.slop + ((1.0f - correction) / correction) * gravity * step * step;
+    const float band = 2.0f * resting;
+    if (!std::isfinite(band)) return kShapeCastRestDepth;
+    return std::min(std::max(kShapeCastRestDepth, band), 1.0f);
 }
 
 ShapeCastHit PhysicsSystem::ShapeCast(entt::registry& registry, const PhysicsShape& shape, const glm::vec3& motion, const QueryFilter& filter,
