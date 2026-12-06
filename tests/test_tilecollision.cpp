@@ -10,8 +10,10 @@
 #include "TestHarness.hpp"
 
 #include "core/CharacterController.hpp"
+#include "core/EntityIds.hpp"
 #include "core/CollisionHull.hpp"
 #include "core/Components.hpp"
+#include "core/Log.hpp"
 #include "core/MovingPlatformSystem.hpp"
 #include "core/OneWay.hpp"
 #include "core/PhysicsSettings.hpp"
@@ -1947,6 +1949,102 @@ static void testTheRayWalkAgreesWithAnExhaustiveSearchOverSeededMaps() {
     std::printf("ray walk against exhaustive search: %d rays, %d hits, %d compared cell by cell, %d corner grazes the walk does not visit\n", rays, hits, compared, grazes);
 }
 
+// What the platform system is asked to do with a state it must not trust, and what it says when it cannot do its job: found by the statement-deletion sweep.
+static size_t platformWarnings() {
+    size_t count = 0;
+    for (const Log::Entry& entry : Log::Snapshot()) count += entry.level == Log::Level::Warning && entry.category == "MovingPlatform" ? 1u : 0u;
+    return count;
+}
+
+static void testAPlatformSaysOnceWhyItDoesNotMoveAndTrustsNoState() {
+    // A platform that is not kinematic is skipped, and says so ONCE per entity and scene; a new scene says it again; the memory of what has been said is bounded.
+    {
+        Log::Clear();
+        entt::registry registry;
+        const auto platform = makePlatform(registry, {glm::vec3(0.0f), glm::vec3(4.0f, 0.0f, 0.0f)}, 1.0f, true);
+        registry.get<RigidBodyComponent>(platform).isKinematic = false;
+        registry.ctx().emplace<SceneGeneration>();
+        for (int i = 0; i < 5; ++i) MovingPlatformSystem::Update(registry, 0.1f);
+        CHECK_MSG(platformWarnings() == 1u, "five ticks of a platform that cannot move say so once: " + std::to_string(platformWarnings()));
+        CHECK_MSG(registry.get<TransformComponent>(platform).position == glm::vec3(0.0f), "and it has not moved");
+        registry.ctx().get<SceneGeneration>().value += 1;
+        MovingPlatformSystem::Update(registry, 0.1f);
+        CHECK_MSG(platformWarnings() == 2u, "a new scene says it again: " + std::to_string(platformWarnings()));
+        Log::Clear();
+        entt::registry crowd;
+        for (int i = 0; i < 70; ++i) (void)makePlatform(crowd, {glm::vec3(0.0f), glm::vec3(1.0f, 0.0f, 0.0f)}, 1.0f, true);
+        for (auto e : crowd.view<RigidBodyComponent>()) crowd.get<RigidBodyComponent>(e).isKinematic = false;
+        MovingPlatformSystem::Update(crowd, 0.1f);
+        MovingPlatformSystem::Update(crowd, 0.1f);
+        CHECK_MSG(platformWarnings() > 70u, "seventy that cannot move each say so, and the memory is forgotten when it is full (64), so they say it again on the next tick (140 here): " + std::to_string(platformWarnings()));
+        Log::Clear();
+    }
+    // The pure functions with a path that has no segment, and a segment past the end.
+    {
+        const std::vector<glm::vec3> one = {glm::vec3(5.0f)};
+        glm::vec3 from(7.0f), to(7.0f);
+        MovingPlatformSystem::SegmentEnds(one, false, 3, from, to);
+        CHECK_MSG(from == glm::vec3(0.0f) && to == glm::vec3(0.0f), "a path of one point has no segment: both ends zero");
+        CHECK_EQ(MovingPlatformSystem::SegmentCount(1, false), 0u);
+        const std::vector<glm::vec3> path = {glm::vec3(0.0f), glm::vec3(4.0f, 0.0f, 0.0f), glm::vec3(4.0f, 3.0f, 0.0f)};
+        glm::vec3 wrapped(0.0f), direct(0.0f), other(0.0f);
+        MovingPlatformSystem::SegmentEnds(path, true, 4 + 1, wrapped, other);
+        MovingPlatformSystem::SegmentEnds(path, true, 1, direct, other);
+        CHECK_MSG(wrapped == direct, "a segment past the end is the one it wraps to");
+        // A state past the end of the segments is stored wrapped, and a speed or a tick that is not a positive number moves nothing, even two negatives, or a product that overflows.
+        MovingPlatformComponent state;
+        state.waypoints = path;
+        state.segment = 5;
+        MovingPlatformSystem::Advance(state, 0.0f);
+        CHECK_MSG(state.segment == 1u, "a segment of 5 in a path of 4 is stored as 1: " + std::to_string(state.segment));
+        MovingPlatformComponent odd;
+        odd.waypoints = path;
+        odd.speed = -2.0f;
+        MovingPlatformSystem::Advance(odd, -1.0f);
+        CHECK_MSG(odd.segment == 0u && odd.along == 0.0f, "a negative speed and a negative tick do not make a positive move");
+        odd.speed = 1.0e30f;
+        MovingPlatformSystem::Advance(odd, 1.0e30f);
+        CHECK_MSG(odd.segment == 0u && odd.along == 0.0f, "nor does a product that is not a number of metres");
+        odd.speed = std::nanf("");
+        MovingPlatformSystem::Advance(odd, 1.0f);
+        CHECK_MSG(odd.segment == 0u && odd.along == 0.0f, "nor a speed that is NaN");
+        // A zero-length segment is left at distance 0, not at the distance the state said: B and C coincide, so segment 1 is no length at all.
+        MovingPlatformComponent flat;
+        flat.waypoints = {glm::vec3(0.0f), glm::vec3(1.0f, 0.0f, 0.0f), glm::vec3(1.0f, 0.0f, 0.0f), glm::vec3(3.0f, 0.0f, 0.0f)};
+        flat.pingPong = false;
+        flat.speed = 1.0f;
+        flat.segment = 1;
+        flat.along = 0.7f;   // the state of a hand-written file: 0.7 along a segment that has no length
+        MovingPlatformSystem::Advance(flat, 0.5f);
+        CHECK_MSG(flat.segment == 2u && std::fabs(flat.along - 0.5f) < 1.0e-6f, "a zero-length segment is passed at distance 0: the next one has 0.5 of the step, not the 0.7 the state held: " + std::to_string(flat.along));
+    }
+    // Update trusts no path: one waypoint is not a path (the platform stays where it is, and does not go to the origin), a waypoint that is NaN does not put NaN in the transform, a parent
+    // that has no world matrix is no parent, and a parent that has one carries the waypoints into the world.
+    {
+        entt::registry registry;
+        const auto single = makePlatform(registry, {glm::vec3(5.0f, 1.0f, 2.0f)}, 1.0f, true);
+        const auto broken = makePlatform(registry, {glm::vec3(std::nanf(""), 0.0f, 0.0f), glm::vec3(1.0f, 0.0f, 0.0f)}, 1.0f, true);
+        registry.get<TransformComponent>(broken).position = glm::vec3(2.0f, 2.0f, 2.0f);
+        const auto parentless = registry.create();
+        registry.emplace<TransformComponent>(parentless);
+        const auto orphan = makePlatform(registry, {glm::vec3(0.0f), glm::vec3(4.0f, 0.0f, 0.0f)}, 1.0f, false);
+        registry.emplace<HierarchyComponent>(orphan).parent = parentless;
+        const auto carrier = registry.create();
+        registry.emplace<TransformComponent>(carrier);
+        registry.emplace<WorldTransformComponent>(carrier).matrix = glm::translate(glm::mat4(1.0f), glm::vec3(10.0f, 0.0f, 0.0f));
+        const auto child = makePlatform(registry, {glm::vec3(0.0f), glm::vec3(4.0f, 0.0f, 0.0f)}, 1.0f, false);
+        registry.emplace<HierarchyComponent>(child).parent = carrier;
+        for (int i = 0; i < 10; ++i) MovingPlatformSystem::Update(registry, 0.1f);
+        CHECK_MSG(registry.get<TransformComponent>(single).position == glm::vec3(5.0f, 1.0f, 2.0f), "a platform with one waypoint stays where it is");
+        const glm::vec3 b = registry.get<TransformComponent>(broken).position;
+        CHECK_MSG(std::isfinite(b.x) && std::isfinite(b.y) && std::isfinite(b.z), "a waypoint that is NaN never reaches the transform");
+        CHECK_MSG(std::fabs(registry.get<TransformComponent>(orphan).position.x - 1.0f) < 1.0e-4f, "a parent with no world matrix is no parent: the platform has moved 1 m along its own path: " + std::to_string(registry.get<TransformComponent>(orphan).position.x));
+        // The child's waypoints are in its PARENT's frame, which sits 10 m to the +x: the child ends where the path says in that frame (1 m along) and its own position is the local one.
+        const float childX = registry.get<TransformComponent>(child).position.x;
+        CHECK_MSG(std::fabs(childX - 1.0f) < 1.0e-3f, "a platform under a parent that carries a world matrix has moved 1 m along its path in the parent's frame: local x = " + std::to_string(childX));
+    }
+}
+
 // The scene the replay scripts run (tests/smoke/tile_world.scene: a floor, two walls, a mound, a ramp, a one-way slab of four cells, a lift on a path, a stack, a ball and two crates that
 // meet the slab from below and above): it loads through the codec with all three components, runs through the tick as the driver runs it, and every body ends where the geometry says.
 // The numbers are the cloud's and are loose on purpose (a body settles within a few centimetres); what is held is the ORDER of the world, which a tile branch that was wrong anywhere shows.
@@ -2053,6 +2151,7 @@ static void runTests() {
     testTheSeamRuleLeavesWhatIsNotOnTheFaceAndWhatPointsInward();
     testTheRayWalkAgreesWithAnExhaustiveSearchOverSeededMaps();
     testTheMarginReachesTheCellsOnBothSides();
+    testAPlatformSaysOnceWhyItDoesNotMoveAndTrustsNoState();
     testTheSmokeSceneOfTheTileWorldRunsAsItsGeometrySays();
     testATileWorldHashesTheSameTwiceAndToThePinnedNumber();
     testAnEntityWithAnotherColliderIsThatColliderAndNotAMap();
@@ -2060,4 +2159,4 @@ static void runTests() {
     testAMapIsAMoverToTheQueriesToo();
 }
 
-TEST_MAIN("test_tilecollision", 610)
+TEST_MAIN("test_tilecollision", 635)
