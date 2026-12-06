@@ -1111,6 +1111,15 @@ void testDegenerateMouseRaysWriteNothing() {
     const std::vector<ColliderEdit::Handle> radii = ColliderEdit::HandlesFor(registry, ball, camera, true);
     CHECK(!radii.empty());
     if (!radii.empty()) {
+        // A ray that grazes the plane without being parallel to it meets it a very long way off: not a number that overflows, a number that is
+        // not a place the pointer is, which is no better. Its angle to the plane is 0.0005 and the cut-off is 0.001.
+        const Ray grazing{radii[0].position - camera.front * 14.0f, glm::normalize(camera.right + camera.front * 0.0005f)};
+        CHECK_MSG(!ColliderEdit::BeginDrag(registry, ball, radii[0], grazing).valid, "a ray that grazes a radius handle's plane begins nothing");
+        const ColliderEdit::DragState grazed = ColliderEdit::BeginDrag(registry, ball, radii[0], rayThrough(camera, radii[0].position));
+        const SphereColliderComponent kept = sphere;
+        CHECK_MSG(!ColliderEdit::ApplyDrag(registry, ball, grazed, grazing) && std::memcmp(&kept, &sphere, sizeof(kept)) == 0, "and writes nothing");
+        const Ray grazingCorner{corner != nullptr ? corner->position - glm::vec3(0.0f, 0.0f, 14.0f) : glm::vec3(0.0f), glm::normalize(glm::vec3(1.0f, 0.0f, 0.0005f))};
+        if (corner != nullptr) CHECK_MSG(!ColliderEdit::BeginDrag(registry, box, *corner, grazingCorner).valid, "nor does one that grazes a corner's");
         const ColliderEdit::DragState state = ColliderEdit::BeginDrag(registry, ball, radii[0], rayThrough(camera, radii[0].position));
         const Ray along{radii[0].position + camera.up * 3.0f, camera.up};
         CHECK_MSG(!ColliderEdit::ApplyDrag(registry, ball, state, along), "a ray along a radius handle's plane writes nothing");
@@ -1194,7 +1203,9 @@ void testHandlesAndDragsOnShapesThatHaveNoSize() {
     corner.axis = 0;
     corner.axisB = 1;
     corner.position = glm::vec3(1.0f, 0.0f, 0.0f);
-    CHECK_MSG(!ColliderEdit::BeginDrag(registry, flat, corner, rayThrough(down, corner.position)).valid, "and a corner that spans the flat axis does not begin");
+    const CameraComponent alongZ = cameraAt(glm::vec3(0.001f, 0.001f, 12.0f), glm::vec3(0.0f), true);
+    CHECK_MSG(!ColliderEdit::BeginDrag(registry, flat, corner, rayThrough(alongZ, corner.position)).valid,
+              "and a corner that spans the flat axis does not begin, seen from where its plane IS met");
     ColliderEdit::Handle sameTwice = corner;
     sameTwice.axisB = 0;
     CHECK_MSG(!ColliderEdit::BeginDrag(registry, flat, sameTwice, rayThrough(down, corner.position)).valid, "nor a corner of one axis twice");

@@ -52,7 +52,7 @@ Like the other records in this directory this is a dated snapshot: append your r
 
 GCC 13.3, Release, `-Werror`, Mesa lavapipe 25.2.8 under Xvfb, one box (no MSVC, no real GPU, nobody at the mouse):
 
-- **`test_collideredit`** (a new suite; 10 886 checks, the same on GCC and on Clang 18) holds everything the tool does
+- **`test_collideredit`** (a new suite; 11 433 checks, the same on GCC and on Clang 18) holds everything the tool does
   that is arithmetic, under rotation, non-uniform scale and parenting, in perspective and orthographic: a face drag moves ONE face by the distance the mouse
   moved and the opposite face stays (within 1e-4), a sphere's radius follows the solver's largest-column rule, a capsule's height is the TOTAL and its other cap
   stays, a drag whose ray is parallel to the axis writes nothing and makes no NaN, the projection round-trips with `Raycast::ScreenPointToRay` and clips at the camera
@@ -73,7 +73,7 @@ GCC 13.3, Release, `-Werror`, Mesa lavapipe 25.2.8 under Xvfb, one box (no MSVC,
 
 MSVC; a real GPU (lavapipe is a software rasteriser: thin lines, the handle squares and the colours were seen through it only); **any click**: a hidden window has no pointer, so hover, press and drag
 ran only in the headless ImGui context (which floors the pointer to a pixel, as the real one does) and never in the editor's own `BuildUI`, whose wiring (`colliderOwnsClick`, the order of the tool and
-the pick, the key `C`, the inspector's buttons) **no suite runs** (the mutation pass shows it: six defects in those lines, none caught; the card's checklist is the gate); how a drag FEELS at several
+the pick, the key `C`, the inspector's buttons) **no suite runs** (the mutation pass shows it: of eight defects in those lines, six are now held by pure functions in `editor/ViewportTool.hpp` and two - Fit's `keepDepth` argument and Play's `editing` flag - are held by nothing; items 14 and 15 of the checklist are their gate); how a drag FEELS at several
 zoom levels, handle size and hit radius, the colours over real art; the second laptop; either game (neither is in the cloud).
 
 ## The steps
@@ -95,7 +95,7 @@ foreach ($t in "test_collideredit","test_raycast","test_debugdraw") { Push-Locat
 (Git Bash: the same commands with `/` and `./build-msvc/tests/Release/$t.exe`, run from the repository root: `test_collideredit` and `test_debugdraw` read assets from the working directory.)
 
 **Expect:** both builds with 0 warnings; 82 ctest entries (80 suites, `test_reporttext` and `test_shaderlock`), the device ones running and not Skipped on a machine with a GPU;
-the three lines `test_collideredit: <N> checks, 0 failures` (**N = 10886 on GCC and on Clang; a lower count is the suite having skipped work, and a different count is a data-dependent branch in a case, which is a finding**), `test_raycast: 544 checks, 0 failures`
+the three lines `test_collideredit: <N> checks, 0 failures` (**N = 11433 on GCC and on Clang; a lower count is the suite having skipped work, and a different count is a data-dependent branch in a case, which is a finding**), `test_raycast: 547 checks, 0 failures`
 (it was 28 before S22b), `test_debugdraw: 346 checks, 0 failures` (**unchanged by S22b**: the debug view's placement code moved to `core/ColliderGeometry.cpp` without a change; a failure there on
 MSVC and not on the cloud is the first measurement of whether the three copies of the solver's rules, the solver's, `ColliderGeometry`'s and the debug view's, agree across compilers: stop and report it).
 **If `test_collideredit`'s equivalence case fails on MSVC and passes on the cloud** (a probe 0.01 outside an outline touching, or 0.01 inside not touching), that is the same finding: report the shape, the trial and the numbers; do not loosen the 0.01.

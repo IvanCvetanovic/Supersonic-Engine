@@ -120,6 +120,11 @@ MUTANTS = [
     dict(id="E32", name="a-handle-of-the-wrong-kind-begins-a-drag", file=EDITC, tests=EDIT,
          old="if (shape.kind != Kind::Capsule || !(shape.scale.y > kEpsilonLength)) return state;", new="if (!(shape.scale.y > kEpsilonLength)) return state;"),
 
+    dict(id="E33", name="a-grazing-ray-meets-the-plane-a-long-way-off", file=EDITC, tests=EDIT,
+         old="if (!(std::fabs(facing) > 1e-3f)) return false;", new="if (!(std::fabs(facing) > 0.0f)) return false;"),
+    dict(id="E34", name="a-corner-across-a-flat-axis-begins", file=EDITC, tests=EDIT,
+         old="if (!(shape.scale[handle.axis] > kEpsilonLength) || !(shape.scale[handle.axisB] > kEpsilonLength)) return state;", new=""),
+
     # ---- ColliderEdit: projection ----
     dict(id="E40", name="screen-y-mirrored", file=EDITC, tests=EDIT,
          old="out = glm::vec2(viewportPos.x + (ndcX * 0.5f + 0.5f) * viewportSize.x, viewportPos.y + (ndcY * 0.5f + 0.5f) * viewportSize.y);",
