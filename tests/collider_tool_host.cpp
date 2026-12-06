@@ -29,9 +29,20 @@
 
 namespace {
 
+// The value of an environment variable, or `fallback` when it is unset or empty. getenv is what MSVC calls unsafe (C4996, an error under /WX, which
+// SUPERSONIC_WERROR gives this target), so the Windows branch asks the CRT for a copy, as tests/DeviceFixture.hpp and the other hosts do.
 std::string envText(const char* name, const char* fallback) {
+#ifdef _WIN32
+    std::string out;
+    char* text = nullptr;
+    size_t length = 0;
+    if (_dupenv_s(&text, &length, name) == 0 && text != nullptr) out = text;
+    std::free(text);
+    return out.empty() ? std::string(fallback) : out;
+#else
     const char* value = std::getenv(name);
     return value != nullptr && *value != '\0' ? std::string(value) : std::string(fallback);
+#endif
 }
 
 } // namespace

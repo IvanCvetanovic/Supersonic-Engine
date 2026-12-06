@@ -47,6 +47,22 @@ using ColliderGeometry::Kind;
 
 namespace {
 
+// The value of an environment variable, or empty. getenv is what MSVC calls unsafe (C4996, an error under /WX), so the Windows branch asks the
+// CRT for a copy, as tests/DeviceFixture.hpp does for its switches.
+std::string envText(const char* name) {
+#ifdef _WIN32
+    std::string out;
+    char* text = nullptr;
+    size_t length = 0;
+    if (_dupenv_s(&text, &length, name) == 0 && text != nullptr) out = text;
+    std::free(text);
+    return out;
+#else
+    const char* text = std::getenv(name);
+    return text != nullptr ? text : "";
+#endif
+}
+
 // ---- A world to build things in ----
 
 const glm::vec2 kViewPos(100.0f, 50.0f);
@@ -2666,15 +2682,14 @@ void testAPictureOfTheGizmoIfAskedFor() {
     // SUPERSONIC_S22B_PICTURE_SCENE (a scene file) and SUPERSONIC_S22B_PICTURE_ENTITIES (tags, comma separated) the overlays are of those
     // entities of that scene, through the scene's own primary camera at the viewport's aspect, which is the picture a packaged run of the
     // scene at 800 x 600 makes; otherwise of three made-up shapes.
-    const char* directory = std::getenv("SUPERSONIC_S22B_PICTURE_DIR");
-    if (directory == nullptr || *directory == '\0') return;
+    const std::string base = envText("SUPERSONIC_S22B_PICTURE_DIR");
+    if (base.empty()) return;
     HeadlessImGui imgui;
     ImGui::GetIO().AddMousePosEvent(5.0f, 5.0f);
-    const std::string base(directory);
     ColliderGizmo gizmo;
 
-    const char* scenePath = std::getenv("SUPERSONIC_S22B_PICTURE_SCENE");
-    if (scenePath != nullptr && *scenePath != '\0') {
+    const std::string scenePath = envText("SUPERSONIC_S22B_PICTURE_SCENE");
+    if (!scenePath.empty()) {
         entt::registry registry;
         const SerializationResult loaded = SceneSerializer::Deserialize(registry, scenePath);
         CHECK_MSG(loaded.ok, std::string("the scene loads: ") + loaded.message);
@@ -2685,8 +2700,7 @@ void testAPictureOfTheGizmoIfAskedFor() {
         }
         camera.aspect = kViewSize.x / kViewSize.y;
         camera.updateCameraVectors();
-        const char* names = std::getenv("SUPERSONIC_S22B_PICTURE_ENTITIES");
-        std::string list = names != nullptr ? names : "";
+        const std::string list = envText("SUPERSONIC_S22B_PICTURE_ENTITIES");
         size_t from = 0;
         while (from <= list.size() && !list.empty()) {
             const size_t comma = list.find(',', from);
