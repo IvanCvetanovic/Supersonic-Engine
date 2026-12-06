@@ -2350,12 +2350,17 @@ void testABigCarryDoesNotTunnelAThinWallAndATiltedPlatformCarriesItsRiderExactly
         CHECK_MSG(groundedOf(registry, pilot.entity) && controllerOf(registry, pilot.entity).state.floorEntity == platform, "it stands on the tilted platform");
         const glm::vec3 local0 = local();
         float worst = 0.0f;
-        for (int t = 0; t < 120; ++t) {
+        for (int t = 0; t < 60; ++t) {   // 3 m/s: the rider's old pose is within the skin's band of the platform in its new place
             PhysicsSystem::MoveKinematic(registry, platform, registry.get<TransformComponent>(platform).position + glm::vec3(3.0f * kTick, 0.0f, 0.0f), kTick);
             step(registry, pilot, glm::vec3(0.0f));
             worst = std::max(worst, glm::length(local() - local0));
         }
-        CHECK_MSG(worst < 2.0e-3f && groundedOf(registry, pilot.entity), "carried sideways on a 20 degree platform at 3 m/s the rider keeps its place on it to 2 mm over 120 ticks (worst " + std::to_string(worst) + ")");
+        for (int t = 0; t < 60; ++t) {   // 8 m/s: it is DEEPER than the band (0.133 m x sin 20 degrees = 4.5 cm), so a carry cast against the platform itself starts overlapping it and is dropped
+            PhysicsSystem::MoveKinematic(registry, platform, registry.get<TransformComponent>(platform).position + glm::vec3(8.0f * kTick, 0.0f, 0.0f), kTick);
+            step(registry, pilot, glm::vec3(0.0f));
+            worst = std::max(worst, glm::length(local() - local0));
+        }
+        CHECK_MSG(worst < 2.0e-3f && groundedOf(registry, pilot.entity), "carried sideways on a 20 degree platform at 3 and at 8 m/s the rider keeps its place on it to 2 mm over 120 ticks (worst " + std::to_string(worst) + ")");
     }
 }
 
