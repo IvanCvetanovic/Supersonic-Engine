@@ -19,6 +19,9 @@
 #include "core/TimeControl.hpp"
 #include "core/RandomService.hpp"
 #include "core/StateHash.hpp"
+#include "core/ContactTracker.hpp"
+#include "core/PhysicsSettings.hpp"
+#include "core/PhysicsSystem.hpp"
 
 #include <algorithm>
 #include <limits>
@@ -213,14 +216,16 @@ static void testApiVersionIsPinned() {
     // went onto the tick (the mouse delta and a text field's submit). From here the version is a
     // major and a minor: appends are minors, and test_scriptabi holds the pins for each.
     CHECK_EQ(SUPERSONIC_SCRIPT_API_VERSION, 14);
-    CHECK_EQ(SUPERSONIC_SCRIPT_API_MINOR, 4);   // 14.4: S9's cursor constant, after S8's random block (14.3), S7's time block (14.2) and S6's lookup and events (14.1)
+    CHECK_EQ(SUPERSONIC_SCRIPT_API_MINOR, 5);   // 14.5: S1's physics and world slots, after S9's cursor constant (14.4), S8's random block (14.3), S7's time block (14.2) and S6's lookup and events (14.1)
 
     // The world block grew, so its size is pinned here too. This is the struct
     // most likely to be widened next, and a plugin whose copy is shorter than
     // the engine's is the exact failure the version gate exists to prevent.
     // Nine slots through 13; 14.0 appended entityValid, getPosition, getWorldPosition and
-    // setPosition.
-    CHECK_EQ(sizeof(SupersonicScriptWorld), 13 * sizeof(void*));
+    // setPosition; 14.5 appended contactAtEx (S1).
+    CHECK_EQ(sizeof(SupersonicScriptWorld), 14 * sizeof(void*));
+    // The physics block (14.5): raycast and isGrounded as they were, and S1's four after them.
+    CHECK_EQ(sizeof(SupersonicScriptPhysics), 7 * sizeof(void*));
 
     // The time block (14.2): three requests and the opaque, nothing a script could read pacing state from.
     CHECK_EQ(sizeof(SupersonicScriptTime), 4 * sizeof(void*));
@@ -627,6 +632,194 @@ static void testAScriptCanAskForTheConfinedPointer() {
     ScriptRegistry::Get().UnregisterPluginScripts();
 }
 
+// What the 14.5 probe script saw, filled by the script and read by the test: every answer of every new slot, beside the same question put to the C++ query.
+struct AbiFiveSeen {
+    // contactAtEx
+    int contact{-1};
+    SupersonicEntity other{0};
+    float normal[3]{9.0f, 9.0f, 9.0f};
+    int phase{-1};
+    int isTrigger{-1};
+    float point[3]{9.0f, 9.0f, 9.0f};
+    float impulse{-1.0f};
+    float approach{-1.0f};
+    int oldContact{-1};
+    int nullOutputsOk{-1};
+    // raycast and raycastEx from above the stack
+    int oldHit{-1};
+    SupersonicEntity oldEntity{0};
+    int allHit{-1};
+    SupersonicEntity allEntity{0};
+    int maskedHit{-1};
+    SupersonicEntity maskedEntity{0};
+    int noneHit{-1};
+    int triggerHit{-1};
+    SupersonicEntity triggerEntity{0};
+    float triggerDistance{-1.0f};
+    // isGrounded
+    int oldGrounded{-1};
+    int maskedGrounded{-1};
+    int noneGrounded{-1};
+    // layerMask
+    unsigned int player{99};
+    unsigned int enemy{99};
+    unsigned int unknown{99};
+    unsigned int unknownAgain{99};
+    unsigned int empty{99};
+    unsigned int nullName{99};
+    // ignoreCollision
+    int ignoredLive{-1};
+    int ignoredSelf{-1};
+    int ignoredNone{-1};
+    int ignoredStale{-1};
+    int lifted{-1};
+    SupersonicEntity liveA{0};
+    SupersonicEntity liveB{0};
+    SupersonicEntity stale{0};
+};
+AbiFiveSeen g_five;
+
+void abiFiveProbe(SupersonicScriptContext* ctx) {
+    const SupersonicScriptWorld* world = ctx->world;
+    const SupersonicScriptPhysics* physics = ctx->physics;
+    AbiFiveSeen& seen = g_five;
+
+    seen.contact = world->contactAtEx(world->opaque, ctx->entityId, 0, &seen.other, seen.normal, &seen.phase, &seen.isTrigger, seen.point, &seen.impulse, &seen.approach);
+    seen.oldContact = world->contactAt(world->opaque, ctx->entityId, 0, nullptr, nullptr, nullptr, nullptr);
+    seen.nullOutputsOk = world->contactAtEx(world->opaque, ctx->entityId, 0, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr);
+
+    const float origin[3] = {0.0f, 6.0f, 0.0f};
+    const float down[3] = {0.0f, -1.0f, 0.0f};
+    float point[3];
+    float normal[3];
+    float distance = 0.0f;
+    seen.oldHit = physics->raycast(physics->opaque, origin, down, 50.0f, ctx->entityId, point, normal, &distance, &seen.oldEntity);
+    seen.allHit = physics->raycastEx(physics->opaque, origin, down, 50.0f, ctx->entityId, 0xFFFFFFFFu, 0, point, normal, &distance, &seen.allEntity);
+    seen.maskedHit = physics->raycastEx(physics->opaque, origin, down, 50.0f, ctx->entityId, ~4u, 0, point, normal, &distance, &seen.maskedEntity);
+    seen.noneHit = physics->raycastEx(physics->opaque, origin, down, 50.0f, ctx->entityId, 0u, 1, point, normal, &distance, nullptr);
+    seen.triggerHit = physics->raycastEx(physics->opaque, origin, down, 50.0f, ctx->entityId, 0xFFFFFFFFu, 1, point, normal, &seen.triggerDistance, &seen.triggerEntity);
+
+    const float feet[3] = {0.0f, 3.6f, 0.0f};   // 0.1 above the solid box's top face
+    seen.oldGrounded = physics->isGrounded(physics->opaque, feet, 0.3f, ctx->entityId);
+    seen.maskedGrounded = physics->isGroundedEx(physics->opaque, feet, 0.3f, ctx->entityId, ~4u);
+    seen.noneGrounded = physics->isGroundedEx(physics->opaque, feet, 0.3f, ctx->entityId, 0u);
+
+    seen.player = physics->layerMask(physics->opaque, "Player");
+    seen.enemy = physics->layerMask(physics->opaque, "Enemy");
+    seen.unknown = physics->layerMask(physics->opaque, "Nobody");
+    seen.unknownAgain = physics->layerMask(physics->opaque, "Nobody");
+    seen.empty = physics->layerMask(physics->opaque, "");
+    seen.nullName = physics->layerMask(physics->opaque, nullptr);
+
+    seen.ignoredLive = physics->ignoreCollision(physics->opaque, seen.liveA, seen.liveB, 1);
+    seen.ignoredSelf = physics->ignoreCollision(physics->opaque, seen.liveA, seen.liveA, 1);
+    seen.ignoredNone = physics->ignoreCollision(physics->opaque, 0, seen.liveB, 1);
+    seen.ignoredStale = physics->ignoreCollision(physics->opaque, seen.stale, seen.liveB, 1);
+}
+
+// 14.5 (S1): the new slots, driven the way a plugin drives them, and held to the C++ queries they stand for.
+static void testAScriptReadsContactDetailAndFiltersRays() {
+    CHECK_EQ(SUPERSONIC_SCRIPT_API_VERSION, 14);
+    ScriptRegistry::Get().Register("AbiFiveProbe", abiFiveProbe, ScriptRegistry::Origin::Plugin);
+
+    entt::registry registry;
+    EntityIds::Attach(registry);
+    PhysicsSettings settings;
+    settings.layerNames = {"Default", "Player", "", "Enemy"};
+    registry.ctx().insert_or_assign<PhysicsSettings>(std::move(settings));
+
+    const auto makeStatic = [&](glm::vec3 position, glm::vec3 scale, uint32_t layer, bool trigger) {
+        const auto entity = registry.create();
+        registry.emplace<TransformComponent>(entity).position = position;
+        registry.get<TransformComponent>(entity).scale = scale;
+        auto& box = registry.emplace<BoxColliderComponent>(entity);
+        box.layer = layer;
+        box.isTrigger = trigger;
+        EntityIds::Assign(registry, entity);
+        return entity;
+    };
+    // Down the ray from y = 6: a trigger volume at y = 5 (top 5.5), a solid box of layer bit 2 (mask 4) at y = 3 (top 3.5), the floor (layer 1) at y = -0.5 (top 0).
+    const auto zone = makeStatic(glm::vec3(0.0f, 5.0f, 0.0f), glm::vec3(2.0f, 1.0f, 2.0f), 1u, true);
+    const auto crate = makeStatic(glm::vec3(0.0f, 3.0f, 0.0f), glm::vec3(2.0f, 1.0f, 2.0f), 4u, false);
+    const auto floor = makeStatic(glm::vec3(0.0f, -0.5f, 0.0f), glm::vec3(20.0f, 1.0f, 20.0f), 1u, false);
+
+    // The scripted entity: far from the ray, with a contact of its own handed to the tracker (a trigger overlap with the crate, with every field of the detail set).
+    const auto probe = registry.create();
+    registry.emplace<TransformComponent>(probe).position = glm::vec3(50.0f, 0.0f, 0.0f);
+    auto& scripted = registry.emplace<ScriptComponent>(probe);
+    scripted.scriptName = "AbiFiveProbe";
+    scripted.isEnabled = true;
+    EntityIds::Assign(registry, probe);
+
+    const auto liveA = registry.create();
+    const auto liveB = registry.create();
+    const auto gone = registry.create();
+    for (const auto entity : {liveA, liveB, gone}) {
+        registry.emplace<TransformComponent>(entity);
+        EntityIds::Assign(registry, entity);
+    }
+    g_five = AbiFiveSeen{};
+    g_five.liveA = ScriptEngine::TokenOf(registry, liveA);
+    g_five.liveB = ScriptEngine::TokenOf(registry, liveB);
+    g_five.stale = ScriptEngine::TokenOf(registry, gone);
+    registry.destroy(gone);
+    CHECK_MSG(g_five.liveA != 0 && g_five.liveB != 0 && g_five.stale != 0, "the premise: three tokens");
+
+    ContactTracker tracker;
+    registry.ctx().insert_or_assign<ContactTracker*>(&tracker);
+    PhysicsSystem::Contact contact;
+    contact.a = probe;
+    contact.b = crate;
+    contact.normal = glm::vec3(0.0f, 1.0f, 0.0f);
+    contact.isTrigger = true;
+    contact.point = glm::vec3(1.0f, 2.0f, 3.0f);
+    contact.impulse = 4.5f;
+    contact.approachSpeed = 6.5f;
+    tracker.Update({contact});
+
+    ScriptEngine::Update(registry, 1.0f / 60.0f);
+    ScriptRegistry::Get().UnregisterPluginScripts();
+    const AbiFiveSeen& seen = g_five;
+
+    // contactAtEx: every field the tracker holds, and the old contactAt still answers.
+    CHECK_MSG(seen.contact == 1 && seen.oldContact == 1 && seen.nullOutputsOk == 1, "the contact is there for contactAt and contactAtEx, and every out pointer is optional");
+    CHECK_MSG(seen.other == ScriptEngine::TokenOf(registry, crate), "the partner is a token");
+    CHECK_MSG(seen.phase == 0 && seen.isTrigger == 1, "an Enter, and a trigger");
+    CHECK_MSG(seen.normal[0] == 0.0f && seen.normal[1] == 1.0f && seen.normal[2] == 0.0f, "the normal is the contact's (the asker is the first half of the pair; the second half reads it flipped)");
+    CHECK_MSG(seen.point[0] == 1.0f && seen.point[1] == 2.0f && seen.point[2] == 3.0f, "where it touched");
+    CHECK_MSG(seen.impulse == 4.5f && seen.approach == 6.5f, "how hard and how fast");
+
+    // Rays: raycastEx with every layer and triggers off is raycast, to the entity; a mask that leaves out the crate's layer skips it; a mask of 0 hits nothing; triggers on
+    // hits the volume first. Each matches the C++ query.
+    const PhysicsSystem::RayHit viaCpp = PhysicsSystem::Raycast(registry, glm::vec3(0.0f, 6.0f, 0.0f), glm::vec3(0.0f, -1.0f, 0.0f), 50.0f, probe, false, 0xFFFFFFFFu);
+    const PhysicsSystem::RayHit viaCppMasked = PhysicsSystem::Raycast(registry, glm::vec3(0.0f, 6.0f, 0.0f), glm::vec3(0.0f, -1.0f, 0.0f), 50.0f, probe, false, ~4u);
+    const PhysicsSystem::RayHit viaCppTriggers = PhysicsSystem::Raycast(registry, glm::vec3(0.0f, 6.0f, 0.0f), glm::vec3(0.0f, -1.0f, 0.0f), 50.0f, probe, true, 0xFFFFFFFFu);
+    CHECK_MSG(viaCpp.hit && viaCpp.entity == crate && viaCppMasked.hit && viaCppMasked.entity == floor && viaCppTriggers.hit && viaCppTriggers.entity == zone,
+              "the premise: the C++ queries see the crate, then the floor under a mask, then the trigger first");
+    CHECK_MSG(seen.oldHit == 1 && seen.oldEntity == ScriptEngine::TokenOf(registry, crate), "raycast hits the crate, as it always did");
+    CHECK_MSG(seen.allHit == 1 && seen.allEntity == seen.oldEntity, "raycastEx with every layer and no triggers is raycast");
+    CHECK_MSG(seen.maskedHit == 1 && seen.maskedEntity == ScriptEngine::TokenOf(registry, floor), "a mask that excludes the crate's layer sees the floor behind it");
+    CHECK_MSG(seen.noneHit == 0, "a mask of 0 matches nothing");
+    CHECK_MSG(seen.triggerHit == 1 && seen.triggerEntity == ScriptEngine::TokenOf(registry, zone) && std::fabs(seen.triggerDistance - viaCppTriggers.distance) < 1e-5f,
+              "includeTriggers 1 hits the volume first, at the distance the C++ query says");
+
+    // isGrounded: a solid box 0.1 below the feet is ground; the mask that leaves it out is not; 0 matches nothing.
+    CHECK_MSG(seen.oldGrounded == 1 && seen.oldGrounded == (PhysicsSystem::IsGrounded(registry, glm::vec3(0.0f, 3.6f, 0.0f), 0.3f, probe) ? 1 : 0), "isGrounded sees the crate");
+    CHECK_MSG(seen.maskedGrounded == (PhysicsSystem::IsGrounded(registry, glm::vec3(0.0f, 3.6f, 0.0f), 0.3f, probe, ~4u) ? 1 : 0) && seen.maskedGrounded == 0,
+              "isGroundedEx with a mask that leaves the crate out is not grounded, as the C++ query says");
+    CHECK_MSG(seen.noneGrounded == 0, "and a mask of 0 is never grounded");
+
+    // layerMask.
+    CHECK_MSG(seen.player == 2u && seen.enemy == 8u, "layerMask finds a layer by the name the scene gave it: Player is layer 1 (2), Enemy layer 3 (8)");
+    CHECK_MSG(seen.unknown == 0u && seen.unknownAgain == 0u && seen.empty == 0u && seen.nullName == 0u, "an unknown, empty or null name is the mask 0, every time");
+
+    // ignoreCollision.
+    CHECK_MSG(seen.ignoredLive == 1 && PhysicsSystem::IsCollisionIgnored(registry, liveA, liveB), "two live entities are ignored: 1");
+    CHECK_MSG(seen.ignoredSelf == 0 && seen.ignoredNone == 0 && seen.ignoredStale == 0, "an entity with itself, the token 0 and a stale token are refused: 0");
+    const auto* held = registry.ctx().find<CollisionExceptions>();
+    CHECK_MSG(held != nullptr && held->pairs.size() == 1, "and the refused calls changed nothing: exactly one exception");
+}
+
 static void runTests() {
     testParametersAreAuthoredPerEntityAndStateSurvives();
     testParametersRoundTripAndStateDoesNot();
@@ -641,6 +834,7 @@ static void runTests() {
     testAScriptDrawsThroughTheAbiAndTheHashSeesIt();
     testAScriptCanAskForAnotherScene();
     testAScriptCanAskForTheConfinedPointer();
+    testAScriptReadsContactDetailAndFiltersRays();
     testLoadSceneWithoutAManagerIsHarmless();
 }
 
