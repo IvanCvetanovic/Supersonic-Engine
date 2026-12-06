@@ -1610,14 +1610,17 @@ void testASettledBodyIsAtRestNotInsideWhatItStandsOn() {
             }
             deepest = std::max(deepest, deepestHere);
             ++cases;
+            const std::string what = std::string(bodyKind == 0 ? "a box" : bodyKind == 1 ? "a capsule" : "a sphere") + " settled on " +
+                                     (floorKind == 0 ? "a box" : floorKind == 1 ? "a rotated box" : floorKind == 2 ? "a hull" : "terrain");
             std::printf("    settled on %s: %s, deepest %.6f m\n", floorKind == 0 ? "a box" : floorKind == 1 ? "a rotated box" : floorKind == 2 ? "a hull" : "terrain",
                         bodyKind == 0 ? "a box" : bodyKind == 1 ? "a capsule" : "a sphere", deepestHere);
+            // The case holds something only if the body is really in the floor: a body that came to rest above it, or a floor that
+            // OverlapShapeHits does not report, would leave deepestHere 0 and the "twice the deepest" check below true of anything.
+            CHECK_MSG(deepestHere > 0.0025f, what + ": the settled body was measured inside the floor (the case is not vacuous)");
 
             PhysicsShape settled;
             CHECK(PhysicsShape::OfEntity(registry, body, settled));
             const ShapeCastHit down = cast(registry, settled, glm::vec3(0.0f, -1.0f, 0.0f), self);
-            const std::string what = std::string(bodyKind == 0 ? "a box" : bodyKind == 1 ? "a capsule" : "a sphere") + " settled on " +
-                                     (floorKind == 0 ? "a box" : floorKind == 1 ? "a rotated box" : floorKind == 2 ? "a hull" : "terrain");
             CHECK_MSG(down.hit && down.entity == floor, what + ": cast down, it meets the floor");
             CHECK_MSG(!down.startsOverlapping, what + ": as touching, not as overlapping");
             CHECK_MSG(down.distance < 2.0e-3f, what + ": at distance 0 (to a tolerance and a hair)");
@@ -1639,6 +1642,90 @@ void testASettledBodyIsAtRestNotInsideWhatItStandsOn() {
                 cases, deepest, highest, kShapeCastRestDepth);
     CHECK_EQ(cases, 12);
     CHECK_MSG(kShapeCastRestDepth >= 2.0f * deepest, "the resting band is at least twice the deepest depth a settled body was measured at");
+}
+
+// The band is the depth a LONE body rests at. A body that carries a load sinks deeper (the solver works off only what is past kSlop, one
+// step at a time, and a stack of equal masses is the worst case: three unit boxes of mass 1 settle with the lowest 14 mm into the floor,
+// two of them 9 mm, four 5.7 mm), and a cast from it with the default options reports an overlap, as it must for a depth the band does
+// not cover. The caller who stands a body under load (S2's character controller on a moving platform with a crate on it) passes its own
+// skin in ShapeCastOptions::initialOverlapDepth, and the same cast is then touching. Held for stacks of one to five boxes: the verdict is
+// "overlapping" exactly when the settled depth is past the band, and at least one stack is.
+void testALoadedBodyRestsDeeperThanTheBandAndTheOptionMovesIt() {
+    int deeperThanTheBand = 0;
+    for (int height = 1; height <= 5; ++height) {
+        entt::registry registry;
+        const entt::entity floor = makeBox(registry, glm::vec3(0.0f, -0.5f, 0.0f), glm::vec3(20.0f, 1.0f, 20.0f));
+        entt::entity lowest = entt::null;
+        for (int i = 0; i < height; ++i) {
+            const entt::entity crate = makeBox(registry, glm::vec3(0.0f, 0.5f + 1.1f * static_cast<float>(i), 0.0f));
+            registry.emplace<RigidBodyComponent>(crate);
+            if (i == 0) lowest = crate;
+        }
+        QueryFilter self;
+        self.ignore = lowest;
+        float depth = 0.0f;
+        for (int tick = 0; tick < 900; ++tick) {
+            PhysicsSystem::Update(registry, 1.0f / 60.0f);
+        }
+        PhysicsShape settled;
+        CHECK(PhysicsShape::OfEntity(registry, lowest, settled));
+        std::vector<PhysicsSystem::OverlapHit> overlaps;
+        PhysicsSystem::OverlapShapeHits(registry, settled, overlaps, self);
+        for (const PhysicsSystem::OverlapHit& overlap : overlaps) {
+            if (overlap.entity == floor) depth = std::max(depth, overlap.depth);
+        }
+        std::printf("    a stack of %d unit boxes: the lowest rests %.5f m in the floor (the band is %.3f)\n", height, depth, kShapeCastRestDepth);
+        const std::string what = "a stack of " + std::to_string(height);
+        CHECK_MSG(depth > 0.0025f, what + ": the lowest box is in the floor (the case is not vacuous)");
+        CHECK_MSG(depth < 0.03f, what + ": and the solver still holds it well short of 3 cm");
+        const ShapeCastHit plain = cast(registry, settled, glm::vec3(0.0f, -1.0f, 0.0f), self);
+        CHECK_MSG(plain.hit && plain.entity == floor, what + ": the default cast meets the floor");
+        CHECK_EQ(plain.startsOverlapping, depth > kShapeCastRestDepth);
+        if (depth > kShapeCastRestDepth) {
+            ++deeperThanTheBand;
+            CHECK_MSG(plain.penetration > kShapeCastRestDepth, what + ": an overlap reports the depth it found");
+        }
+        ShapeCastOptions skin;
+        skin.initialOverlapDepth = 0.03f;
+        const ShapeCastHit skinned = PhysicsSystem::ShapeCast(registry, settled, glm::vec3(0.0f, -1.0f, 0.0f), self, skin);
+        CHECK_MSG(skinned.hit && skinned.entity == floor && !skinned.startsOverlapping, what + ": with a skin of 3 cm it is touching the floor");
+        CHECK_MSG(skinned.distance < 2.0e-3f, what + ": at distance 0 (to a tolerance and a hair)");
+        // Away from the floor it is the crate above that is touched (a stack's boxes rest on each other), never the floor.
+        const ShapeCastHit up = PhysicsSystem::ShapeCast(registry, settled, glm::vec3(0.0f, 1.0f, 0.0f), self, skin);
+        CHECK_MSG(!up.hit || up.entity != floor, what + ": and away from the floor it is not the floor that is hit");
+    }
+    CHECK_MSG(deeperThanTheBand >= 1, "at least one stack rests past the band, or this case no longer shows the band's limit (and its comment can lose the caveat)");
+}
+
+// The band has an upper edge, and the default options are asked on both sides of it: buried 11.5 mm is resting, 12.5 mm and 3 cm are an overlap, for
+// a sphere, a capsule and a box alike. (The settled bodies above sit at 5.7 mm; nothing else held the 12 mm line itself.)
+void testTheRestingBandEndsWhereItSays() {
+    struct Shape {
+        const char* name;
+        PhysicsShape (*make)(float);
+    };
+    // Each shape stands with its lowest point `bury` below the top face (y = 0) of a floor slab, 20 m across.
+    const Shape shapes[] = {
+        {"a sphere", [](float bury) { return sphere(glm::vec3(0.0f, 0.5f - bury, 0.0f), 0.5f); }},
+        {"a capsule", [](float bury) { return capsule(glm::vec3(0.0f, 0.9f - bury, 0.0f), 0.4f, 1.8f); }},
+        {"a box", [](float bury) { return box(glm::vec3(0.0f, 0.5f - bury, 0.0f), glm::vec3(0.5f)); }},
+    };
+    for (const Shape& shape : shapes) {
+        entt::registry registry;
+        makeBox(registry, glm::vec3(0.0f, -0.5f, 0.0f), glm::vec3(20.0f, 1.0f, 20.0f));
+        const std::string name = shape.name;
+        const ShapeCastHit resting = cast(registry, shape.make(0.0115f), glm::vec3(0.0f, -1.0f, 0.0f));
+        CHECK_MSG(resting.hit && !resting.startsOverlapping, name + " buried 11.5 mm is resting: a hit at distance 0, not an overlap");
+        CHECK_MSG(resting.distance < 2.0e-3f, name + " buried 11.5 mm is hit at distance 0");
+        CHECK_MSG(!cast(registry, shape.make(0.0115f), glm::vec3(0.0f, 1.0f, 0.0f)).hit, name + " buried 11.5 mm moving away: nothing");
+        for (const float bury : {0.0125f, 0.03f}) {
+            const ShapeCastHit overlapping = cast(registry, shape.make(bury), glm::vec3(0.0f, 1.0f, 0.0f));
+            CHECK_MSG(overlapping.hit && overlapping.startsOverlapping, name + " buried past the band, even moving away from the floor, is an overlap");
+            CHECK_MSG(overlapping.fraction == 0.0f && overlapping.distance == 0.0f, name + ": reported at fraction 0");
+            CHECK_CLOSE(overlapping.penetration, bury, 2.0e-3f);
+            CHECK_MSG(overlapping.normal.y > 0.99f, name + ": with the way out, up");
+        }
+    }
 }
 
 // ================================================================================================
@@ -3437,6 +3524,8 @@ static void runTests() {
     testACastIsAReadAndLeavesTheWorldBitIdentical();
     testCastsAreReproducibleAndRejectBadInput();
     testASettledBodyIsAtRestNotInsideWhatItStandsOn();
+    testALoadedBodyRestsDeeperThanTheBandAndTheOptionMovesIt();
+    testTheRestingBandEndsWhereItSays();
     testAxisOverlapIsAValidSeparationWherePointDepthIsNot();
     testTheAdvanceBisectsBackWhenAnOracleOverestimates();
     testAResultCarriesTheOraclesPoseAtTheFractionItReports();

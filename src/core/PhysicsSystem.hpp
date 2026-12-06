@@ -110,8 +110,13 @@ inline constexpr float kShapeCastTolerance = 1.0e-4f;
 // that is standing on the floor. Fixed by tests/test_shapecast.cpp's settled-body case, which settles a box, a capsule and a
 // sphere on a box, a rotated box, a hull and terrain, measures the deepest depth of the last 100 of 300 ticks and prints it;
 // the deepest it measured is 5.68 mm (the solver works off only what is past kSlop, 5 mm, and a body rests a step's sinking beyond it), and this is
-// the smallest round number at or above twice that. S2's character controller passes its own skin through
-// ShapeCastOptions::initialOverlapDepth.
+// the smallest round number at or above twice that.
+//
+// THE BAND IS A LONE BODY'S. A body that carries a load rests deeper: tests/test_shapecast.cpp's loaded-stack case settles stacks of one to
+// five unit boxes of mass 1 and measures the lowest at 5.7, 9.0, 14.1, 5.7 and 9.6 mm, so the stack of three is past the band and a default cast from
+// it reports an overlap at fraction 0 (penetration 14 mm, the way out up), exactly as for any depth the band does not cover. It is not a hole of the cast:
+// the depth is what the solver left, and it is the caller's to say what it counts as resting. S2's character controller, and anything that stands a
+// body under load, passes its own skin through ShapeCastOptions::initialOverlapDepth (3 cm holds every stack measured).
 inline constexpr float kShapeCastRestDepth = 0.012f;
 
 // What a cast reports. Defined before ShapeCastOptions, whose accept hook is handed one.
@@ -380,7 +385,10 @@ public:
     // touches along the way (ShapeCastAll): where in the motion (a fraction), where on the target, and which way the target faces.
     // It is conservative advancement over the narrowphase functions the solver collides each pair with, and over the solver's own
     // terrain model, so a cast and the solver agree about what TOUCHING is (below). A read: the registry, the state hash and every
-    // transform are bit-for-bit as they were, and the same inputs give the same bits on every machine (+ - * / and sqrt only).
+    // transform are bit-for-bit as they were, and the same inputs give the same bits on every machine (+ - * / and sqrt only) - with ONE
+    // exception that is not the cast's: a terrain collider's grid is built by TerrainGenerator, whose heights are the C library's sin and cos
+    // (SampleHeight), so a cast over a GENERATED grid has the bits of that library's last place in its heights, and so in its fraction, point and
+    // normal, on a machine with another libm. The cast adds no transcendental of its own: a grid whose heights are given (a heightmap) agrees everywhere.
     //
     // WHAT IS SWEPT. Translation only: a shape does not turn along its motion. Targets are STATIC at their current pose, however fast
     // they are moving (a kinematic platform that moves later in the tick is not predicted) and a sleeping body is a target.
