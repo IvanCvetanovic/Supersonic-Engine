@@ -13,6 +13,7 @@
 // absent rather than reported as gone.
 
 #include "TestHarness.hpp"
+#include "core/Components.hpp"
 #include "core/ContactSurface.hpp"
 #include "core/ContactTracker.hpp"
 #include "core/DetMath.hpp"
@@ -695,6 +696,13 @@ static ContactSurface::Surfaces throughTracker(const std::vector<PhysicsSystem::
     return events != nullptr ? ContactSurface::Classify(*events, glm::vec3(0.0f, 1.0f, 0.0f), limit) : ContactSurface::Surfaces{};
 }
 
+static ContactSurface::Surfaces throughTrackerWith(const std::vector<PhysicsSystem::Contact>& contacts, entt::entity self, float limit, const entt::registry* ids) {
+    ContactTracker tracker;
+    tracker.Update(contacts);
+    const auto* events = tracker.For(self);
+    return events != nullptr ? ContactSurface::Classify(*events, glm::vec3(0.0f, 1.0f, 0.0f), limit, ids) : ContactSurface::Surfaces{};
+}
+
 static bool sameSurfaces(const ContactSurface::Surfaces& a, const ContactSurface::Surfaces& b) {
     return a.floor == b.floor && a.wall == b.wall && a.ceiling == b.ceiling && a.floorEntity == b.floorEntity &&
            glm::length(a.floorNormal - b.floorNormal) < 1.0e-6f && glm::length(a.wallNormal - b.wallNormal) < 1.0e-6f;
@@ -867,7 +875,46 @@ static void testContactSurfaceClassifiesFloorWallCeiling() {
     CHECK_MSG(ContactSurface::Classify({makeContact(self, wall, glm::vec3(1.0f, 0.0f, 0.0f))}, self, glm::vec3(-1.0f, 0.0f, 0.0f), limit).floor, "with up = -x the wall at +x is the floor");
 }
 
+// Review pass of S2: the index is a SLOT, and slots are reused, so two registries that hold the same world (the same stable ids on the same data) in different slots chose another floor
+// and another wall by the index rule. Given the registry, a tie is ordered by EntityIds::Before: an id first, the index only between entities with none.
+static void testATieBetweenTwoSurfacesFollowsTheStableIdWhenTheRegistryIsGiven() {
+    const glm::vec3 up(0.0f, 1.0f, 0.0f);
+    const float limit = 46.0f;
+    entt::registry registry;
+    const entt::entity self = registry.create();
+    const entt::entity slotOne = registry.create();    // the lower index, the HIGHER id
+    const entt::entity slotTwo = registry.create();    // the higher index, the LOWER id
+    const entt::entity slotThree = registry.create();  // no id at all
+    registry.emplace<IdComponent>(slotOne).value = 20u;
+    registry.emplace<IdComponent>(slotTwo).value = 10u;
+
+    // Two equal floors, both orders of the list, every overload.
+    std::vector<PhysicsSystem::Contact> floors = {makeContact(slotOne, self, up), makeContact(slotTwo, self, up)};
+    CHECK_MSG(ContactSurface::Classify(floors, self, up, limit).floorEntity == slotOne, "without a registry two equal floors go to the lower index, as they always did");
+    CHECK_MSG(ContactSurface::Classify(floors, self, up, limit, &registry).floorEntity == slotTwo, "with the registry they go to the lower id, which is the entity in the HIGHER slot");
+    std::swap(floors[0], floors[1]);
+    CHECK_MSG(ContactSurface::Classify(floors, self, up, limit, &registry).floorEntity == slotTwo, "in either order of the list");
+    CHECK_MSG(throughTrackerWith(floors, self, limit, &registry).floorEntity == slotTwo, "and through the tracker's events");
+    CHECK_MSG(throughTrackerWith(floors, self, limit, nullptr).floorEntity == slotOne, "which without the registry are the index's");
+
+    // An entity with an id comes before one without, whatever the slots; two without are by index.
+    std::vector<PhysicsSystem::Contact> mixed = {makeContact(slotThree, self, up), makeContact(slotOne, self, up)};
+    CHECK_MSG(ContactSurface::Classify(mixed, self, up, limit, &registry).floorEntity == slotOne, "an id before none (slot three has none and the highest index; slot one has an id)");
+    const entt::entity bare = registry.create();
+    std::vector<PhysicsSystem::Contact> bareOnes = {makeContact(bare, self, up), makeContact(slotThree, self, up)};
+    CHECK_MSG(ContactSurface::Classify(bareOnes, self, up, limit, &registry).floorEntity == slotThree, "and between two with none the lower index");
+
+    // Two equally vertical walls.
+    std::vector<PhysicsSystem::Contact> walls = {makeContact(slotOne, self, glm::vec3(-1.0f, 0.0f, 0.0f)), makeContact(slotTwo, self, glm::vec3(0.0f, 0.0f, -1.0f))};
+    const glm::vec3 byIndex(-1.0f, 0.0f, 0.0f), byId(0.0f, 0.0f, -1.0f);
+    CHECK_MSG(glm::length(ContactSurface::Classify(walls, self, up, limit).wallNormal - byIndex) < 1.0e-6f, "two equally vertical walls without the registry: the lower index's");
+    CHECK_MSG(glm::length(ContactSurface::Classify(walls, self, up, limit, &registry).wallNormal - byId) < 1.0e-6f, "with it: the lower id's");
+    std::swap(walls[0], walls[1]);
+    CHECK_MSG(glm::length(ContactSurface::Classify(walls, self, up, limit, &registry).wallNormal - byId) < 1.0e-6f, "in either order of the list");
+}
+
 static void runTests() {
+    testATieBetweenTwoSurfacesFollowsTheStableIdWhenTheRegistryIsGiven();
     testContactSurfaceClassifiesFloorWallCeiling();
     testAHeldTickReportsNoEdgesAndKeepsThePairsForTheNextRealTick();
     testATicksContactsAreThatTicksAlone();

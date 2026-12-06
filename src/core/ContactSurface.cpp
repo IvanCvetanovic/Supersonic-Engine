@@ -4,6 +4,7 @@
 #include <cmath>
 
 #include "core/DetMath.hpp"
+#include "core/EntityIds.hpp"
 
 namespace Supersonic {
 
@@ -27,13 +28,18 @@ struct Candidate {
 struct Collector {
     glm::vec3 up;
     float cosLimit;
+    const entt::registry* ids{nullptr};   // read for a tie and for nothing else; null is the order of the index
     ContactSurface::Surfaces out;
     float floorDot{-2.0f};
     float wallDot{2.0f};
     entt::entity wallEntity{entt::null};
 
-    // The null entity's index is the largest there is: anything real is lower than it, and it is lower than nothing.
-    static bool lower(entt::entity a, entt::entity b) { return entt::to_entity(a) < entt::to_entity(b); }
+    // The null entity's index is the largest there is: anything real is lower than it, and it is lower than nothing. With the registry, an id is lower than none and two ids by number
+    // (EntityIds::Before): the index is a slot, and two registries holding one world have other slots.
+    bool lower(entt::entity a, entt::entity b) const {
+        if (ids != nullptr) return EntityIds::Before(*ids, a, b);
+        return entt::to_entity(a) < entt::to_entity(b);
+    }
 
     void add(const Candidate& candidate) {
         const glm::vec3& n = candidate.normal;
@@ -81,10 +87,12 @@ ContactSurface::Kind ContactSurface::KindOf(const glm::vec3& normal, const glm::
     return Kind::Wall;
 }
 
-ContactSurface::Surfaces ContactSurface::Classify(const std::vector<PhysicsSystem::Contact>& contacts, entt::entity self, const glm::vec3& up, float maxSlopeDegrees) {
+ContactSurface::Surfaces ContactSurface::Classify(const std::vector<PhysicsSystem::Contact>& contacts, entt::entity self, const glm::vec3& up, float maxSlopeDegrees,
+                                                  const entt::registry* ids) {
     Collector collector;
     collector.up = unitUp(up);
     collector.cosLimit = SlopeCosine(maxSlopeDegrees);
+    collector.ids = ids;
     for (const PhysicsSystem::Contact& contact : contacts) {
         if (contact.isTrigger) continue;
         // The normal runs from a toward b: for self as a the obstacle is b and the surface normal is -normal, for self as b it is +normal.
@@ -94,10 +102,11 @@ ContactSurface::Surfaces ContactSurface::Classify(const std::vector<PhysicsSyste
     return collector.out;
 }
 
-ContactSurface::Surfaces ContactSurface::Classify(const std::vector<ContactTracker::Event>& events, const glm::vec3& up, float maxSlopeDegrees) {
+ContactSurface::Surfaces ContactSurface::Classify(const std::vector<ContactTracker::Event>& events, const glm::vec3& up, float maxSlopeDegrees, const entt::registry* ids) {
     Collector collector;
     collector.up = unitUp(up);
     collector.cosLimit = SlopeCosine(maxSlopeDegrees);
+    collector.ids = ids;
     for (const ContactTracker::Event& event : events) {
         if (event.isTrigger || event.phase == ContactTracker::Phase::Exit) continue;
         // An event's normal already points away from its reader, toward the obstacle: the surface normal is -normal for every event, whichever side the reader was.

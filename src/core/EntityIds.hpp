@@ -117,6 +117,13 @@ entt::entity Find(const entt::registry& registry, Id id);
 // The id the next Assign or Reserve will hand out. 1 for a registry that is not in use.
 Id NextToAllocate(const entt::registry& registry);
 
+// A STRICT TOTAL ORDER on entities, for a tie-break that must not depend on where an entity sits in the registry (S2's review pass). Two entities that both have an id are ordered by
+// it; one with an id comes before one without; two without are ordered by their index, which is all there is for them (a registry that is not in use, a game's own bare
+// registry.create()). So a world in which every entity has an id is ordered the same in every registry that holds it, whatever slots and history gave it, which an index is
+// not (StateHash seeds an entity by its id for the same reason), and a world with none is ordered as it always was. entt::null is after everything, as its index is the largest.
+// Reads the IdComponent itself, as StateHash does, so it needs no Attach.
+bool Before(const entt::registry& registry, entt::entity a, entt::entity b);
+
 // Gives every entity that has no id one, and returns how many it gave one to. A no-op (0) in a
 // registry that is not in use. Two passes, the loader's rule: first every id already on an
 // entity (see Assign) is placed, so a minted id is never one that an entity later in the walk

@@ -3329,7 +3329,11 @@ A character is an **unparented entity with a kinematic `RigidBodyComponent`, a c
 the world, collide-and-slide, on the shape casts of 7l. The solver never moves it (a kinematic body is nobody's to push); it only reads the velocity `Move` writes, which is the displacement over the
 tick, so crates and riders feel the character exactly as they feel a platform moved by `MoveKinematic` (7m). `dt` is the game tick, the same number `MoveKinematic` takes. It is a pure function of
 the registry, the velocity and `dt`: float arithmetic in a fixed order under `-ffp-contract=off`, `sqrt`, `DetMath` and glm only, every hit ordered by (distance, then what the character is inside,
-then the lower entity index), every loop bounded; it reads colliders only through `ShapeCastAll` and the overlap query, so S3's exactness and S5's switched-off rule come with it.
+then the lower entity: `EntityIds::Before`, the lower STABLE ID, the index only between two entities that have none), every loop bounded; it reads colliders only through `ShapeCastAll` and the
+overlap query, so S3's exactness and S5's switched-off rule come with it. The tie rule is the id and not the slot because an index is a slot and slots are reused, so two registries that hold
+one world (a save resumed in another process, a rollback, a scene rebuilt in another order) give a character on the seam of two floors the same floor and the same `StateHash` only when the tie
+is not decided by where the colliders happen to sit (the review pass of S2 found it by building one world in two creation orders); the cast's nearest eight are cut in the walk's order, so a
+tie of more than eight is asked for again in full.
 
 **What a Move does, in order.**
 1. *The carry.* If the character stood on an unparented floor last tick and the floor has moved or turned since, the carry is where the floor point it stood on is now, minus where it is: the

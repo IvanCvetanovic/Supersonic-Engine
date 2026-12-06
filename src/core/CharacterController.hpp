@@ -24,7 +24,7 @@ namespace Supersonic {
 //   5. the state (grounded, walls, the floor it stands on and where on it) and the write: position and velocity = displacement / dt, by MoveKinematic.
 //
 // IT IS A PURE FUNCTION of the registry, the velocity and dt: float arithmetic in a fixed order (-ffp-contract=off), sqrt, DetMath and glm only, every hit ordered by (fraction,
-// entity index), every loop bounded. It reads colliders only through PhysicsSystem's shape casts, so S3's exactness and S5's switched-off rule come with it. dt is THE GAME TICK, the
+// entity: the lower stable id, the index only between entities with none), every loop bounded. It reads colliders only through PhysicsSystem's shape casts, so S3's exactness and S5's switched-off rule come with it. dt is THE GAME TICK, the
 // number MoveKinematic takes: displacement over the tick is the velocity a rider is carried by.
 //
 // WHO IT WALKS THROUGH. The solver drops a pair before the narrowphase when S1's IgnoreCollision names it and when a joint holds the two apart; no QUERY reads either (ARCHITECTURE.md 7l).

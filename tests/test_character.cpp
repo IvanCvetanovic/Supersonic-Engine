@@ -19,6 +19,7 @@
 #include "core/CharacterController.hpp"
 #include "core/Components.hpp"
 #include "core/DetMath.hpp"
+#include "core/EntityIds.hpp"
 #include "core/PhysicsSettings.hpp"
 #include "core/Input.hpp"
 #include "core/PhysicsSystem.hpp"
@@ -1948,7 +1949,92 @@ void testTwoRunsOfTheDemoSceneAgreeToTheBit() {
     CHECK_MSG(first.hash == kDemoRunHash, "and it is the number this build recorded");
 }
 
+// ================================================================================================
+// 6. The review pass of S2
+// ================================================================================================
+
+// An entity of `registry` that carries a stable id, as a scene load would give it.
+entt::entity withId(entt::registry& registry, entt::entity entity, uint64_t id) {
+    registry.emplace<IdComponent>(entity).value = id;
+    return entity;
+}
+
+uint64_t idOf(entt::registry& registry, entt::entity entity) { return entity == entt::null ? 0u : EntityIds::Of(registry, entity); }
+
+// THE SAME WORLD IN TWO REGISTRIES (same stable ids, same data, the colliders created in the other order, so in the other slots) is the same state. StateHash seeds an entity by its id for exactly
+// this reason (an index is a slot, slots are reused), and the controller broke ties by the index: a character on the seam of two floors at equal height chose the floor of the lower slot, and
+// floorEntity, floorLocalPoint and floorPosition are hashed. A save resumed in another process, a rollback, a registry rebuilt in another order: each would disagree from that tick on.
+void testATieBetweenTwoFloorsIsBrokenByStableIdNotBySlot() {
+    struct Outcome {
+        uint64_t floorId{0};
+        uint64_t hash{0};
+        std::vector<uint64_t> trail;
+    };
+    const auto run = [](bool leftFirst, bool exactTie) {
+        entt::registry registry;
+        const auto makeLeft = [&] { return withId(registry, slab(registry, glm::vec3(-1.0f, -0.5f, 0.0f), glm::vec3(2.0f, 1.0f, 4.0f)), 101u); };
+        const auto makeRight = [&] { return withId(registry, slab(registry, glm::vec3(1.0f, -0.5f, 0.0f), glm::vec3(2.0f, 1.0f, 4.0f)), 102u); };
+        if (leftFirst) { makeLeft(); makeRight(); } else { makeRight(); makeLeft(); }
+        const entt::entity who = withId(registry, hero(registry, glm::vec3(exactTie ? 0.0f : -1.5f, 0.915f, 0.0f)), 7u);
+        Outcome outcome;
+        const int ticks = exactTie ? 1 : 120;
+        for (int t = 0; t < ticks; ++t) {
+            // Across the seam, pressed into the floor: one Move per tick, as a game steps it.
+            CharacterController::Move(registry, who, exactTie ? glm::vec3(0.0f, -1.0f, 0.0f) : glm::vec3(3.0f, -2.0f, 0.0f), kTick);
+            outcome.trail.push_back(StateHash::Compute(registry));
+        }
+        outcome.floorId = idOf(registry, controllerOf(registry, who).state.floorEntity);
+        outcome.hash = outcome.trail.back();
+        return outcome;
+    };
+    // A character standing exactly over the seam: the two floors are at the same distance to the last bit.
+    const Outcome leftFirst = run(true, true);
+    const Outcome rightFirst = run(false, true);
+    CHECK_MSG(leftFirst.floorId == 101u && rightFirst.floorId == 101u, "over the seam of two floors it stands on the lower id whichever was created first (" + std::to_string(leftFirst.floorId) + " and " + std::to_string(rightFirst.floorId) + ")");
+    CHECK_MSG(leftFirst.hash == rightFirst.hash, "and the two registries hash the same");
+    // A walk across it, hashed at every tick.
+    const Outcome walkA = run(true, false);
+    const Outcome walkB = run(false, false);
+    CHECK_MSG(walkA.trail == walkB.trail, "walking across the seam, the hash agrees at every one of 120 ticks in both creation orders");
+}
+
+// Two equally vertical walls: the lower id's normal is the wall the Move reports, in either creation order.
+void testTwoEquallyVerticalWallsAreOrderedByStableIdNotBySlot() {
+    for (const bool xWallFirst : {true, false}) {
+        entt::registry registry;
+        ground(registry);
+        const auto makeX = [&] { withId(registry, slab(registry, glm::vec3(3.5f, 3.0f, 0.0f), glm::vec3(1.0f, 6.0f, 40.0f)), 5u); };
+        const auto makeZ = [&] { withId(registry, slab(registry, glm::vec3(0.0f, 3.0f, 3.5f), glm::vec3(40.0f, 6.0f, 1.0f)), 9u); };
+        if (xWallFirst) { makeX(); makeZ(); } else { makeZ(); makeX(); }
+        const entt::entity who = hero(registry, glm::vec3(0.0f, 0.92f, 0.0f));
+        CharacterController::Move(registry, who, glm::vec3(6.0f, 0.0f, 3.0f), 1.0f);
+        const auto& state = controllerOf(registry, who).state;
+        CHECK_MSG(state.onWall && nearVec(state.wallNormal, glm::vec3(-1.0f, 0.0f, 0.0f), 1.0e-3f),
+                  std::string(xWallFirst ? "x wall created first" : "z wall created first") + ": the wall reported is the one with the lower id, the x wall's (" + str(state.wallNormal) + ")");
+    }
+}
+
+// MORE THAN EIGHT HITS AT ONE DISTANCE. The controller asks the cast for its nearest eight and breaks a tie among them, and the eight are cut in the order the walk gathered the colliders (the
+// pool's, which is creation history): a ninth collider at the same distance, the one with the lowest id, could be cut, and then the lowest id of the eight was chosen instead.
+void testMoreThanEightTiedHitsAreAllConsideredBeforeTheLowestIdIsChosen() {
+    for (const bool lowestCreatedLast : {true, false}) {
+        entt::registry registry;
+        // Twelve coincident floors, 1 m of them under the character, created with ids 12..1 or 1..12.
+        for (int i = 0; i < 12; ++i) {
+            const uint64_t id = lowestCreatedLast ? static_cast<uint64_t>(12 - i) : static_cast<uint64_t>(1 + i);
+            withId(registry, slab(registry, glm::vec3(0.0f, -0.5f, 0.0f), glm::vec3(8.0f, 1.0f, 8.0f)), id);
+        }
+        const entt::entity who = hero(registry, glm::vec3(0.0f, 0.915f, 0.0f));
+        CharacterController::Move(registry, who, glm::vec3(0.0f, -1.0f, 0.0f), kTick);
+        const uint64_t chosen = idOf(registry, controllerOf(registry, who).state.floorEntity);
+        CHECK_MSG(chosen == 1u, std::string(lowestCreatedLast ? "the lowest id created last" : "the lowest id created first") + ": of twelve floors at one distance the lowest id is the floor (chose " + std::to_string(chosen) + ")");
+    }
+}
+
 void runTests() {
+    testATieBetweenTwoFloorsIsBrokenByStableIdNotBySlot();
+    testTwoEquallyVerticalWallsAreOrderedByStableIdNotBySlot();
+    testMoreThanEightTiedHitsAreAllConsideredBeforeTheLowestIdIsChosen();
     testAWalkerStandsOnAFloorAndStopsAtAWall();
     testAHeadHitsTheCeilingAndKeepsSliding();
     testAFortyFiveDegreeTileIsWalkableAtTheDefaultLimit();

@@ -9,6 +9,7 @@
 #include "core/Activation.hpp"
 #include "core/Components.hpp"
 #include "core/ContactSurface.hpp"
+#include "core/EntityIds.hpp"
 #include "core/Log.hpp"
 
 namespace Supersonic {
@@ -39,10 +40,11 @@ constexpr float kRiseSpeed = 1.0e-3f;
 // The hard cap on casts in one Move: the slide limit, the depenetration passes and a margin.
 constexpr int kMaxCasts = 40;
 
-// Two hits whose distances are within this tie, and the lower entity index wins.
+// Two hits whose distances are within this tie, and the lower entity wins (EntityIds::Before: the lower stable id, the index only between entities that have none).
 constexpr float kTieDistance = 1.0e-5f;
 
-// How many nearest hits a cast asks for so that a tie can be broken by entity index.
+// How many nearest hits a cast asks for so that a tie can be broken. Eight is plenty for a floor; when the eighth still ties with the first, the cut was made in the order the walk
+// gathered the colliders (creation history) and could have dropped the lowest id, so the cast is asked again for every hit.
 constexpr size_t kTieCandidates = 8;
 
 // The warnings logged, once per (entity, reason).
@@ -123,15 +125,20 @@ struct Caster {
     std::vector<entt::entity> partners;
     std::vector<ShapeCastHit> scratch;
 
-    // The nearest hit of the fattened collider, standing at `position`, along `motion`: a tie within kTieDistance goes to the lower entity index (the walk's own order is the registry's history).
+    // The nearest hit of the fattened collider, standing at `position`, along `motion`: a tie within kTieDistance goes to the lower entity (EntityIds::Before; the walk's own order is the
+    // registry's history, and so is an index).
     ShapeCastHit cast(const glm::vec3& position, const glm::vec3& motion) {
         PhysicsShape at = fat;
         at.centre = fat.centre + (position - anchor);
         scratch.clear();
         PhysicsSystem::ShapeCastAll(registry, at, motion, filter, options, scratch, kTieCandidates);
         if (scratch.empty()) return ShapeCastHit{};
+        if (scratch.size() == kTieCandidates && scratch.back().distance <= scratch.front().distance + kTieDistance) {
+            scratch.clear();
+            PhysicsSystem::ShapeCastAll(registry, at, motion, filter, options, scratch, 0);
+        }
         // Among the hits that tie (they are sorted by distance, and a start inside something and a touch of something else are both at 0), what the character is INSIDE comes first and the deepest of it:
-        // it has to be pushed out before anything else is asked of it. Then the lower entity index.
+        // it has to be pushed out before anything else is asked of it. Then the lower entity.
         size_t best = 0;
         for (size_t i = 1; i < scratch.size(); ++i) {
             if (!(scratch[i].distance <= scratch[0].distance + kTieDistance)) break;   // sorted: nothing later ties either
@@ -141,7 +148,7 @@ struct Caster {
                 if (a.startsOverlapping) best = i;
             } else if (a.startsOverlapping && a.penetration != b.penetration) {
                 if (a.penetration > b.penetration) best = i;
-            } else if (entt::to_entity(a.entity) < entt::to_entity(b.entity)) {
+            } else if (EntityIds::Before(registry, a.entity, b.entity)) {
                 best = i;
             }
         }
@@ -151,6 +158,7 @@ struct Caster {
 
 // What the character touched, collected over a Move: the best floor (the flattest, then the lower entity), the most vertical wall, a ceiling.
 struct Touched {
+    const entt::registry* registry{nullptr};   // for the order of two entities, and for nothing else
     bool floor{false};
     bool wall{false};
     bool ceiling{false};
@@ -161,8 +169,8 @@ struct Touched {
     entt::entity floorEntity{entt::null};
     entt::entity wallEntity{entt::null};
 
-    // The null entity's index is the largest there is, so anything real is lower than it (a surface with no entity yet) and it is lower than nothing.
-    static bool lower(entt::entity a, entt::entity b) { return entt::to_entity(a) < entt::to_entity(b); }
+    // The null entity's index is the largest there is, so anything real is lower than it (a surface with no entity yet) and it is lower than nothing; an id is lower than none.
+    bool lower(entt::entity a, entt::entity b) const { return EntityIds::Before(*registry, a, b); }
 
     void note(ContactSurface::Kind kind, const glm::vec3& normal, entt::entity entity, const glm::vec3& up) {
         const float along = glm::dot(normal, up);
@@ -310,6 +318,7 @@ CharacterMoveResult CharacterController::Move(entt::registry& registry, entt::en
 
     // ---- 3. The slide loop ----
     Touched touched;
+    touched.registry = &registry;
     std::vector<entt::entity> pushed;
     int depenetrations = 0;
     float depenetrated = 0.0f;
