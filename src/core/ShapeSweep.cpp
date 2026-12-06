@@ -676,12 +676,10 @@ Result SweepTerrain(const Caster& caster, const glm::vec3& motion, const Heightf
             inside.hit = true;
             inside.t = 0.0f;
             inside.iterations = 1;
-            inside.pose.found = true;
             inside.pose.gap = -(features[i].radius + below * up.y);
             inside.pose.normal = -up;
             inside.pose.contact = glm::vec3(where.x, surface, where.z);
-            inside.pose.front = true;
-            inside.pose.face = true;
+            inside.pose.face = true;   // (found and front are not read once the pair is chosen; front is true by default)
             consider(inside);
         }
     }
