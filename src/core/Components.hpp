@@ -1472,7 +1472,9 @@ struct CharacterControllerComponent {
     // An idle walker (no horizontal input) on a floor within the limit is held where it stands and gets no downhill component.
     bool stopOnSlope{true};
 
-    // On a floor within the limit the horizontal input is carried along the floor, at the same speed as on the flat.
+    // On a floor within the limit the horizontal input is carried along the floor, at the same speed as on the flat, up a slope and down it. A downward vertical wish (the game's gravity,
+    // pressing the character into the floor) is taken out of the walk and not added to it: the floor takes it out, and the fall along a downhill slope comes back in the velocity a game
+    // carries as its vertical speed, so adding it counted it twice.
     bool constantSpeedOnSlope{true};
 
     // A rider is carried by the unparented floor it stands on (a moving or turning platform), tracked in the floor's own frame.

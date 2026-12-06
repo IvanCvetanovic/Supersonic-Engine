@@ -1944,7 +1944,9 @@ void testTwoRunsOfTheDemoSceneAgreeToTheBit() {
     const DemoRun tampered = runDemo(true);
     CHECK_MSG(tampered.hashAtTamper != first.hashAtTamper, "and a change of the controller's state alone (ticksSinceGrounded, at tick 300) is another hash in that tick: the hash is not blind to it");
     // The number to compare on another machine, printed, and held to on this one.
-    constexpr uint64_t kDemoRunHash = 0xfc66785622e987b2ull;
+    // The card's own pin (made by S2, never merged): fc66785622e987b2 until the review pass's fix of the speed on a slope, which the demo's walk crosses, moved it to this; UPGRADING.md ("S2, review
+    // pass") has the old and the new. The hero's and the lift's end positions printed above are what they were to five places.
+    constexpr uint64_t kDemoRunHash = 0xe03d10ca9062094cull;
     std::printf("    the demo scene's hash after 600 ticks: %016llx (hero %s, lift %s, crate x %.4f)\n", static_cast<unsigned long long>(first.hash), str(first.heroAt).c_str(), str(first.liftAt).c_str(), first.crateAt);
     CHECK_MSG(first.hash == kDemoRunHash, "and it is the number this build recorded");
 }
@@ -2318,7 +2320,49 @@ void testFloorVelocityIsTheCarryOnTheTickTheCharacterLeavesTheFloor() {
     CHECK_MSG(state.floorVelocity == glm::vec3(0.0f), "and the tick after, in the air, it is zero again");
 }
 
+// constantSpeedOnSlope HOLDS the speed a character walks at, up a slope and down it, for a game that does what the contract tells it and the sample script does: carry the velocity Move gives
+// back (its vertical part is the game's vertical speed next tick), add gravity, set the horizontal wish. The first version projected the horizontal wish into the floor's plane and then
+// ADDED the vertical speed of the game on top of it, so the slope-following fall that came back as the next tick's vertical speed was counted twice: on a 30 degree hull ramp a wish of 6 m/s
+// walked at 8.3 m/s downhill, at 12.6 on 45 degrees (1 / cos^2 of the slope), and uphill the gravity of the game bit 0.25 m/s off it (5.75).
+void testConstantSpeedOnASlopeIsTheWalkingSpeedUpAndDownForAGameThatCarriesTheReturnedVelocity() {
+    for (const float degrees : {15.0f, 30.0f, 40.0f, 45.0f}) {
+        for (const float direction : {1.0f, -1.0f}) {
+            entt::registry registry;
+            ground(registry);
+            const float run = 14.0f;
+            ramp(registry, degrees, run);   // y = x tan(degrees) from x = 0 to x = run
+            const float slope = std::tan(glm::radians(degrees));
+            const float startX = direction > 0.0f ? -2.0f : run - 1.0f;
+            const float startY = direction > 0.0f ? 0.92f : slope * startX + 0.92f / std::cos(glm::radians(degrees)) + 0.05f;
+            Pilot pilot;
+            pilot.entity = hero(registry, glm::vec3(startX, startY, 0.0f));
+            pilot.gravity = 30.0f;
+            controllerOf(registry, pilot.entity).stepHeight = 0.3f;
+            for (int i = 0; i < 20; ++i) step(registry, pilot, glm::vec3(0.0f));
+            float total = 0.0f, fastest = 0.0f;
+            int counted = 0, lost = 0;
+            glm::vec3 previous = positionOf(registry, pilot.entity);
+            for (int i = 0; i < 90; ++i) {
+                step(registry, pilot, glm::vec3(6.0f * direction, 0.0f, 0.0f));
+                const glm::vec3 now = positionOf(registry, pilot.entity);
+                const float speed = glm::length(now - previous) / kTick;
+                previous = now;
+                if (now.x > 0.5f && now.x < run - 0.5f) {
+                    total += speed;
+                    fastest = std::max(fastest, speed);
+                    ++counted;
+                    if (!groundedOf(registry, pilot.entity)) ++lost;
+                }
+            }
+            const std::string name = std::to_string(static_cast<int>(degrees)) + " degrees " + (direction > 0.0f ? "uphill" : "downhill");
+            CHECK_MSG(counted > 40 && lost == 0, name + ": it was on the slope and grounded for a while (" + std::to_string(counted) + " ticks, " + std::to_string(lost) + " not grounded)");
+            CHECK_MSG(counted > 0 && closeTo(total / static_cast<float>(std::max(counted, 1)), 6.0f, 0.05f) && fastest < 6.1f, name + ": the ground speed is the wish, 6 m/s (mean " + std::to_string(total / static_cast<float>(std::max(counted, 1))) + ", fastest " + std::to_string(fastest) + ")");
+        }
+    }
+}
+
 void runTests() {
+    testConstantSpeedOnASlopeIsTheWalkingSpeedUpAndDownForAGameThatCarriesTheReturnedVelocity();
     testARiderOnALiftThatRisesOrFallsIsCarriedExactlyAtAnySpeed();
     testAPlatformCannotCarryItsRiderThroughAWall();
     testFloorVelocityIsTheCarryOnTheTickTheCharacterLeavesTheFloor();
