@@ -394,6 +394,29 @@ void SceneHierarchyPanel::drawCreateMenu() {
         registry.emplace<BoxColliderComponent>(entity);
     }
 
+    // A character is solid and movable on creation, the terrain's precedent: a capsule, a kinematic body and the controller, so that a script that calls the character block has
+    // something to move. The 2D one is locked to the z plane and its rotation to z; the 3D one steps up 0.3 m.
+    if (ImGui::MenuItem("Create 2D Character")) {
+        // A cube for a body (there is no capsule mesh), 0.8 x 1.8 x 0.8, and a capsule collider of radius 0.5 and height 1.0 under that scale: a capsule 0.8 wide and 1.8 tall.
+        const auto entity = spawn("Character 2D", "Cube", glm::vec3(0.0f, 1.0f, 0.0f), glm::vec3(0.8f, 1.8f, 0.8f));
+        auto& body = registry.emplace<RigidBodyComponent>(entity);
+        body.isKinematic = true;
+        RigidBodyComponent::LockToPlane(body);
+        auto& capsule = registry.emplace<CapsuleColliderComponent>(entity);
+        capsule.radius = 0.5f;
+        capsule.height = 1.0f;
+        registry.emplace<CharacterControllerComponent>(entity);
+    }
+    if (ImGui::MenuItem("Create 3D Character")) {
+        const auto entity = spawn("Character 3D", "Cube", glm::vec3(0.0f, 1.0f, 0.0f), glm::vec3(0.8f, 1.8f, 0.8f));
+        registry.emplace<RigidBodyComponent>(entity).isKinematic = true;
+        auto& capsule = registry.emplace<CapsuleColliderComponent>(entity);
+        capsule.radius = 0.5f;
+        capsule.height = 1.0f;
+        auto& controller = registry.emplace<CharacterControllerComponent>(entity);
+        controller.stepHeight = 0.3f;
+    }
+
     ImGui::Separator();
 
     if (ImGui::MenuItem("Create Audio Source")) {

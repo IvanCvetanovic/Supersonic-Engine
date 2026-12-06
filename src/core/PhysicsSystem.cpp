@@ -184,6 +184,24 @@ void worldBounds(const glm::mat4& transform, const glm::vec3& localHalfExtent,
         std::abs(basis[0].z) * localHalfExtent.x + std::abs(basis[1].z) * localHalfExtent.y + std::abs(basis[2].z) * localHalfExtent.z);
 }
 
+// A body's two speed limits (RigidBodyComponent::maxFallSpeed and maxLinearSpeed, 0 = off), applied to its velocity. The fall limit holds the component ALONG the scene's gravity
+// (towards where it pulls: a body that is rising is not held by it, and with no gravity there is no fall to hold); the linear limit then holds the length of the vector. Called only for
+// a body that set one, so a body at the defaults runs no arithmetic of it.
+void clampSpeeds(RigidBodyComponent& body, const glm::vec3& gravity) {
+    if (body.maxFallSpeed > 0.0f) {
+        const float pull = glm::length(gravity);
+        if (pull > 0.0f && std::isfinite(pull)) {
+            const glm::vec3 down = gravity / pull;
+            const float along = glm::dot(body.velocity, down);
+            if (along > body.maxFallSpeed) body.velocity -= down * (along - body.maxFallSpeed);
+        }
+    }
+    if (body.maxLinearSpeed > 0.0f) {
+        const float squared = glm::dot(body.velocity, body.velocity);
+        if (squared > body.maxLinearSpeed * body.maxLinearSpeed) body.velocity *= body.maxLinearSpeed / std::sqrt(squared);
+    }
+}
+
 float inverseMassOf(const RigidBodyComponent* rigidBody) {
     // No rigid body at all means a static obstacle, which is how the ground and
     // level geometry participate without needing to be simulated.
@@ -505,6 +523,202 @@ bool PhysicsSystem::IsCollisionIgnored(const entt::registry& registry, entt::ent
     return std::find(exceptions->pairs.begin(), exceptions->pairs.end(), key) != exceptions->pairs.end();
 }
 
+// ---- Impulses and kinematic moves (S2) ----------------------------------------------------------------------------------------------------------------------
+//
+// What the declarations in PhysicsSystem.hpp say, in the solver's own terms: the inverse mass and the lock factors of `inverseMassOf` and `linearFactorOf`, and the inverse inertia of
+// `inverseInertiaLocal`, `worldInverseInertia` and `withLocks`, built from the same extents `collect` builds them from, but as if the body were awake. Nothing here is a copy of a
+// formula: the one thing mirrored is the extent arithmetic of the gather (the transform's matrix columns and the collider's size), because collect is the hot path and is not refactored.
+
+namespace {
+
+bool finite3(const glm::vec3& v) { return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z); }
+
+// The rigid body that can take an impulse, or null: a live, switched-on entity with a transform and a dynamic body of mass above 0.
+RigidBodyComponent* dynamicBodyOf(entt::registry& registry, entt::entity entity) {
+    if (entity == entt::null || !registry.valid(entity)) return nullptr;
+    if (!registry.all_of<TransformComponent>(entity)) return nullptr;
+    auto* body = registry.try_get<RigidBodyComponent>(entity);
+    if (body == nullptr || body->isKinematic || !(body->mass > 0.0f)) return nullptr;
+    if (Activation::Any(registry) && !Activation::IsActive(registry, entity)) return nullptr;
+    return body;
+}
+
+} // namespace
+
+bool PhysicsSystem::WorldInverseInertia(entt::registry& registry, entt::entity entity, glm::mat3& outInverseInertia, glm::vec3& outCentre) {
+    outInverseInertia = glm::mat3(0.0f);
+    outCentre = glm::vec3(0.0f);
+    if (entity == entt::null || !registry.valid(entity)) return false;
+    auto* transform = registry.try_get<TransformComponent>(entity);
+    auto* rigid = registry.try_get<RigidBodyComponent>(entity);
+    if (transform == nullptr || rigid == nullptr) return false;
+
+    // The collider the solver gathers for this entity, in its precedence: a box, else a capsule, else a sphere; a hull only when it has none of those and no terrain.
+    Shape shape = Shape::Box;
+    glm::vec3 half(0.5f);
+    glm::vec3 localCenter(0.0f);
+    const ConvexDecomposition* hull = nullptr;
+    if (const auto* box = registry.try_get<BoxColliderComponent>(entity)) {
+        shape = Shape::Box;
+        half = box->size * 0.5f;
+        localCenter = box->center;
+    } else if (const auto* capsule = registry.try_get<CapsuleColliderComponent>(entity)) {
+        shape = Shape::Capsule;
+        half = glm::vec3(capsule->radius, capsule->height * 0.5f, capsule->radius);
+        localCenter = capsule->center;
+    } else if (const auto* sphere = registry.try_get<SphereColliderComponent>(entity)) {
+        shape = Shape::Sphere;
+        half = glm::vec3(sphere->radius);
+        localCenter = sphere->center;
+    } else if (const auto* authored = registry.try_get<ConvexHullColliderComponent>(entity); authored != nullptr && !registry.all_of<HeightfieldColliderComponent>(entity)) {
+        hull = ConvexHullCache::For(registry).Get(registry, entity, *authored);
+        if (hull == nullptr) return false;
+        shape = Shape::Hull;
+    } else {
+        return false;
+    }
+
+    const glm::mat4 parentWorld = parentWorldMatrix(registry, entity);
+    const glm::mat4 world = parentWorld * transform->getModelMatrix();
+
+    glm::vec3 axes[3];
+    glm::vec3 localHalfExtent(0.5f);
+    float radius = 0.5f;
+    glm::vec3 centre(world[3]);
+    glm::mat3 basis(1.0f);
+    for (int axis = 0; axis < 3; ++axis) {
+        const glm::vec3 column = glm::vec3(world[axis]);
+        const float length = glm::length(column);
+        axes[axis] = length > 1e-6f ? column / length : glm::vec3(axis == 0, axis == 1, axis == 2);
+        basis[axis] = axes[axis];
+        if (shape != Shape::Hull) localHalfExtent[axis] = half[axis] * length;
+    }
+    if (shape == Shape::Hull) {
+        const glm::vec3 localMin = hull->boundsMin();
+        const glm::vec3 localMax = hull->boundsMax();
+        for (int axis = 0; axis < 3; ++axis) localHalfExtent[axis] = (localMax[axis] - localMin[axis]) * 0.5f * glm::length(glm::vec3(world[axis]));
+        centre = glm::vec3(world[3]) + glm::vec3(world * glm::vec4((localMin + localMax) * 0.5f, 0.0f));
+    } else if (localCenter != glm::vec3(0.0f)) {
+        centre += glm::vec3(world * glm::vec4(localCenter, 0.0f));
+    }
+    if (shape == Shape::Sphere) {
+        radius = std::max({localHalfExtent.x, localHalfExtent.y, localHalfExtent.z});
+    } else if (shape == Shape::Capsule) {
+        radius = std::max(localHalfExtent.x, localHalfExtent.z);
+        localHalfExtent = glm::vec3(radius, std::max(localHalfExtent.y, radius), radius);
+    }
+
+    // A sleeper's tensor is stored as zero while it sleeps and recomputed on the step that wakes it: this is the one it will have.
+    RigidBodyComponent awake = *rigid;
+    awake.isSleeping = false;
+    Body locks;
+    setLocks(locks, rigid);
+    outInverseInertia = withLocks(locks, worldInverseInertia(inverseInertiaLocal(&awake, shape == Shape::Hull ? Shape::Box : shape, localHalfExtent, radius), basis));
+    outCentre = centre;
+    return true;
+}
+
+bool PhysicsSystem::AddImpulse(entt::registry& registry, entt::entity entity, const glm::vec3& impulse) {
+    RigidBodyComponent* body = dynamicBodyOf(registry, entity);
+    if (body == nullptr || !finite3(impulse)) return false;
+    body->velocity += impulse * inverseMassOf(body) * linearFactorOf(body);
+    return true;
+}
+
+bool PhysicsSystem::AddImpulseAtPoint(entt::registry& registry, entt::entity entity, const glm::vec3& impulse, const glm::vec3& worldPoint) {
+    RigidBodyComponent* body = dynamicBodyOf(registry, entity);
+    if (body == nullptr || !finite3(impulse) || !finite3(worldPoint)) return false;
+    glm::mat3 inverseInertia(0.0f);
+    glm::vec3 centre(0.0f);
+    const bool hasInertia = WorldInverseInertia(registry, entity, inverseInertia, centre);
+    body->velocity += impulse * inverseMassOf(body) * linearFactorOf(body);
+    if (hasInertia) body->angularVelocity += inverseInertia * glm::cross(worldPoint - centre, impulse);
+    return true;
+}
+
+bool PhysicsSystem::AddAngularImpulse(entt::registry& registry, entt::entity entity, const glm::vec3& impulse) {
+    RigidBodyComponent* body = dynamicBodyOf(registry, entity);
+    if (body == nullptr || !finite3(impulse)) return false;
+    glm::mat3 inverseInertia(0.0f);
+    glm::vec3 centre(0.0f);
+    if (WorldInverseInertia(registry, entity, inverseInertia, centre)) body->angularVelocity += inverseInertia * impulse;
+    return true;
+}
+
+int PhysicsSystem::AddRadialImpulse(entt::registry& registry, const glm::vec3& centre, float radius, float impulseAtCentre, float falloff, uint32_t layerMask) {
+    if (!finite3(centre) || !std::isfinite(radius) || !(radius > 0.0f) || !std::isfinite(impulseAtCentre)) return 0;
+    const float fall = std::isfinite(falloff) ? std::min(std::max(falloff, 0.0f), 1.0f) : 0.0f;
+    QueryFilter filter;
+    filter.layerMask = layerMask;
+    filter.includeTriggers = false;
+    std::vector<entt::entity> found;
+    OverlapSphere(registry, centre, radius, found, filter);
+    int pushed = 0;
+    for (const entt::entity entity : found) {
+        if (dynamicBodyOf(registry, entity) == nullptr) continue;
+        PhysicsShape shape;
+        const glm::vec3 where = PhysicsShape::OfEntity(registry, entity, shape)
+                                    ? shape.centre
+                                    : glm::vec3((parentWorldMatrix(registry, entity) * registry.get<TransformComponent>(entity).getModelMatrix())[3]);
+        const glm::vec3 offset = where - centre;
+        const float distance = glm::length(offset);
+        const glm::vec3 direction = distance > 1.0e-6f ? offset / distance : glm::vec3(0.0f, 1.0f, 0.0f);
+        const float weight = std::min(std::max(1.0f - fall * (distance / radius), 0.0f), 1.0f);
+        if (!(weight > 0.0f)) continue;
+        if (AddImpulse(registry, entity, direction * (impulseAtCentre * weight))) ++pushed;
+    }
+    return pushed;
+}
+
+bool PhysicsSystem::MoveKinematic(entt::registry& registry, entt::entity entity, const glm::vec3& worldTarget, float dt) {
+    if (entity == entt::null || !registry.valid(entity)) return false;
+    auto* transform = registry.try_get<TransformComponent>(entity);
+    auto* rigid = registry.try_get<RigidBodyComponent>(entity);
+    if (transform == nullptr || rigid == nullptr || !rigid->isKinematic) return false;
+    if (!finite3(worldTarget) || !std::isfinite(dt)) return false;
+
+    const auto* hierarchy = registry.try_get<HierarchyComponent>(entity);
+    if (hierarchy == nullptr || hierarchy->parent == entt::null || !registry.valid(hierarchy->parent)) {
+        // Unparented: the expression a game that moves its platforms by hand writes, on float vec3, in this order, with the `dt <= 0` guard.
+        rigid->velocity = dt > 0.0f ? (worldTarget - transform->position) / dt : glm::vec3(0.0f);
+        transform->position = worldTarget;
+        return true;
+    }
+    // Parented: the world delta, carried into the parent's space the way the solver carries a velocity (the parent's matrix is the per-frame cache, one step stale).
+    const glm::mat4 parentWorld = parentWorldMatrix(registry, entity);
+    const glm::vec3 worldPosition = glm::vec3(parentWorld * glm::vec4(transform->position, 1.0f));
+    const glm::vec3 delta = worldTarget - worldPosition;
+    rigid->velocity = dt > 0.0f ? delta / dt : glm::vec3(0.0f);
+    transform->position += glm::inverse(glm::mat3(parentWorld)) * delta;
+    return true;
+}
+
+void PhysicsSystem::CollectIgnoredPartners(const entt::registry& registry, entt::entity entity, std::vector<entt::entity>& out) {
+    if (entity == entt::null || !registry.valid(entity)) return;
+    const size_t first = out.size();
+    if (const auto* exceptions = registry.ctx().find<const CollisionExceptions>()) {
+        for (const uint64_t key : exceptions->pairs) {
+            const auto low = static_cast<entt::entity>(static_cast<uint32_t>(key & 0xFFFFFFFFull));
+            const auto high = static_cast<entt::entity>(static_cast<uint32_t>(key >> 32));
+            if (low == high) continue;
+            const entt::entity other = low == entity ? high : (high == entity ? low : static_cast<entt::entity>(entt::null));
+            if (other != entt::null && registry.valid(other)) out.push_back(other);
+        }
+    }
+    // The solver's joint rule: an enabled, unbroken joint that does not let its bodies collide holds the pair apart, unless either end is switched off (then the joint is ignored).
+    const bool anyInactive = Activation::Any(registry);
+    for (const entt::entity jointEntity : registry.view<const JointComponent>()) {
+        const auto& joint = registry.get<const JointComponent>(jointEntity);
+        if (!joint.enabled || joint.broken || joint.collideConnected) continue;
+        if (joint.connectedBody == entt::null || !registry.valid(joint.connectedBody)) continue;
+        if (anyInactive && (!Activation::IsActive(registry, jointEntity) || !Activation::IsActive(registry, joint.connectedBody))) continue;
+        if (jointEntity == entity) out.push_back(joint.connectedBody);
+        else if (joint.connectedBody == entity) out.push_back(jointEntity);
+    }
+    std::sort(out.begin() + static_cast<std::ptrdiff_t>(first), out.end());
+    out.erase(std::unique(out.begin() + static_cast<std::ptrdiff_t>(first), out.end()), out.end());
+}
+
 float PhysicsSystem::CombineRestitution(float a, float b) { return combineRestitution(a, b); }
 float PhysicsSystem::CombineFriction(float a, float b) { return combineFriction(a, b); }
 
@@ -622,6 +836,8 @@ void PhysicsSystem::Update(entt::registry& registry, float deltaTime,
             auto* transform = registry.try_get<TransformComponent>(move.entity);
             auto* rigidBody = registry.try_get<RigidBodyComponent>(move.entity);
             if (!transform || !rigidBody) continue;
+            // The speed limits of a body moved after the solve act on the velocity the solve left it (Box2D's order); the integrate loop leaves them to here.
+            if (rigidBody->maxLinearSpeed > 0.0f || rigidBody->maxFallSpeed > 0.0f) clampSpeeds(*rigidBody, settings.gravity);
             if (!rigidBody->freezeRotation) advanceRotation(*transform, *rigidBody, deltaTime);
             transform->position += move.worldToLocal * (rigidBody->velocity * deltaTime);
         }
@@ -693,7 +909,13 @@ void PhysicsSystem::Update(entt::registry& registry, float deltaTime,
         }
 
         if (rigidBody.useGravity) {
-            rigidBody.velocity += settings.gravity * deltaTime;
+            if (rigidBody.gravityScale != 1.0f) {
+                // This body's own pull (S2): the scene's gravity times its scale. A scale that is not a number is the default, and the default runs the line below.
+                const float scale = std::isfinite(rigidBody.gravityScale) ? rigidBody.gravityScale : 1.0f;
+                rigidBody.velocity += settings.gravity * deltaTime * scale;
+            } else {
+                rigidBody.velocity += settings.gravity * deltaTime;
+            }
         }
 
         // Not under the ground plane: that is resolved just below, against the
@@ -718,6 +940,9 @@ void PhysicsSystem::Update(entt::registry& registry, float deltaTime,
         // Skipped outright for a body with no lock, which is every body in every
         // scene written before they existed.
         if (glm::any(rigidBody.lockPosition)) rigidBody.velocity *= linearFactorOf(&rigidBody);
+
+        // The speed limits (S2), after gravity and the locks and before the body is moved. A body that moves after the solve is clamped there, on the velocity the solve leaves it.
+        if (!moveAfterSolve && (rigidBody.maxLinearSpeed > 0.0f || rigidBody.maxFallSpeed > 0.0f)) clampSpeeds(rigidBody, settings.gravity);
 
         if (rigidBody.freezeRotation) {
             rigidBody.angularVelocity = glm::vec3(0.0f);
@@ -791,7 +1016,10 @@ void PhysicsSystem::Update(entt::registry& registry, float deltaTime,
             if (rigidBody.velocity.y < 0.0f) {
                 rigidBody.velocity.y = -rigidBody.velocity.y *
                     std::clamp(rigidBody.restitution, 0.0f, 0.99f);
-                if (std::fabs(rigidBody.velocity.y) < solver.restVelocity) {
+                // The rest speed of a body with a stronger pull than the scene's is that much larger (S2): its own approach per step is gravityScale times as fast, and a bounce
+                // of 0.3 of it must still be under the speed that is called rest. A scale of 1 or less leaves the number as it was.
+                const float restSpeed = rigidBody.gravityScale > 1.0f ? solver.restVelocity * rigidBody.gravityScale : solver.restVelocity;
+                if (std::fabs(rigidBody.velocity.y) < restSpeed) {
                     rigidBody.velocity.y = 0.0f;
                 }
             }
@@ -1883,7 +2111,14 @@ void PhysicsSystem::Update(entt::registry& registry, float deltaTime,
             // step, twice over (Box2D's own threshold is a fixed 1 m/s, which is the same idea for its 1/60 s step): a body lying on a floor is
             // pulled into it by g * dt every step, 0.16 m/s at 9.81 and 60 Hz and 1.3 m/s where a game carries a stronger gravity, and a
             // fixed 0.1 m/s let that look like an impact, so every resting body with a restitution bounced in place for ever.
-            const float restThreshold = std::max(solver.restVelocity, 2.0f * glm::length(settings.gravity) * deltaTime);
+            float restThreshold = std::max(solver.restVelocity, 2.0f * glm::length(settings.gravity) * deltaTime);
+            // A body with a stronger pull than the scene's (RigidBodyComponent::gravityScale above 1) presses into its support by that much more a step, so what is "near rest" is that
+            // much faster: the larger scale of the pair multiplies the threshold, or the body hops in place for ever (0.3 of an approach of 0.49 m/s is over the 0.05 sleep speed). A pair
+            // of bodies at the default scale executes no multiply: the number is the one it always was.
+            float pull = 1.0f;
+            if (rigidA && rigidA->gravityScale > pull) pull = rigidA->gravityScale;
+            if (rigidB && rigidB->gravityScale > pull) pull = rigidB->gravityScale;
+            if (pull > 1.0f) restThreshold *= pull;
             const float restitution = (std::abs(alongNormal) < restThreshold)
                                     ? 0.0f
                                     : combineRestitution(bounceA, bounceB);

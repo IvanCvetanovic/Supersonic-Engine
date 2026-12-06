@@ -107,7 +107,7 @@ void probeScript(SupersonicScriptContext* ctx) {
     g_seen.entityId = ctx->entityId;
     g_seen.reserved0 = ctx->reserved0;
     g_seen.everyBlockPresent = ctx->input && ctx->physics && ctx->animation && ctx->ui && ctx->data &&
-                               ctx->world && ctx->log && ctx->lookup && ctx->events && ctx->timeControl && ctx->rng;
+                               ctx->world && ctx->log && ctx->lookup && ctx->events && ctx->timeControl && ctx->rng && ctx->character;
 }
 
 void moverScript(SupersonicScriptContext* ctx) { ctx->position[0] += 10.0f; }
@@ -208,7 +208,9 @@ static void testEverySlotOfEveryBlockTheEngineBuildsIsWired() {
     entt::registry registry;
     // The random block draws through a binding (this world and the entity being updated), which is its opaque.
     ScriptEngine::RandomBinding binding{&registry, entt::null};
-    const ScriptEngine::Blocks blocks = ScriptEngine::MakeBlocks(registry, &binding);
+    // The character block acts through a binding of its own (this world, the script's context and the entity it runs as): its opaque.
+    ScriptEngine::CharacterBinding characterBinding{&registry, nullptr, entt::null};
+    const ScriptEngine::Blocks blocks = ScriptEngine::MakeBlocks(registry, &binding, &characterBinding);
 
     // `opaque` is the registry for the blocks that read it, and nothing for input and the log,
     // which have no state to reach.
@@ -227,6 +229,8 @@ static void testEverySlotOfEveryBlockTheEngineBuildsIsWired() {
     // 14.3: the random block S8 appended. Its opaque is the binding, not the registry: the entity whose own stream
     // a perEntity draw reads is part of what a block is built for.
     checkEverySlotIsWired("rng", blocks.rng, &binding);
+    // 14.8: the character block S2 appended. Its opaque is the binding too.
+    checkEverySlotIsWired("character", blocks.character, &characterBinding);
 
     // And the same blocks are what a script is handed.
     registerProbes();
@@ -234,7 +238,7 @@ static void testEverySlotOfEveryBlockTheEngineBuildsIsWired() {
     addScripted(world, "AbiProbe", glm::vec3(0.0f));
     g_seen = Seen{};
     ScriptEngine::Update(world, 1.0f / 60.0f);
-    CHECK_MSG(g_seen.everyBlockPresent, "a script is handed all eleven blocks, none of them null");
+    CHECK_MSG(g_seen.everyBlockPresent, "a script is handed all twelve blocks, none of them null");
     forgetProbes();
 }
 
@@ -244,16 +248,17 @@ namespace {
 
 // How many pointer-sized slots each block has as of one minor. A minor that lands adds its row,
 // and a row may only ever be wider than the one before: blocks are append-only inside a major.
-struct SlotCounts { size_t input, physics, animation, ui, data, world, log, lookup, events, time, random; };
+struct SlotCounts { size_t input, physics, animation, ui, data, world, log, lookup, events, time, random, character; };
 constexpr SlotCounts kSlotsByMinor[] = {
-    /* 14.0 */ {8, 3, 3, 8, 4, 13, 2, 0, 0, 0, 0},
-    /* 14.1 */ {8, 3, 3, 8, 4, 13, 2, 8, 5, 0, 0},   // S6: the lookup and events blocks, after the log block
-    /* 14.2 */ {8, 3, 3, 8, 4, 13, 2, 8, 5, 4, 0},   // S7: the time block, after the events block
-    /* 14.3 */ {8, 3, 3, 8, 4, 13, 2, 8, 5, 4, 5},   // S8: the random block, after the time block
-    /* 14.4 */ {8, 3, 3, 8, 4, 13, 2, 8, 5, 4, 5},   // S9: no block grew: the cursor mode answer 3 (SUPERSONIC_CURSOR_CONFINED)
-    /* 14.5 */ {8, 7, 3, 8, 4, 14, 2, 8, 5, 4, 5},   // S1: physics gained raycastEx, isGroundedEx, layerMask and ignoreCollision; world gained contactAtEx
-    /* 14.6 */ {8, 7, 3, 8, 4, 17, 2, 8, 5, 4, 5},   // S5: the world block grew by three after S1's contactAtEx: spawnPrefabEx, setActive and isActive
-    /* 14.7 */ {8, 10, 3, 8, 4, 17, 2, 8, 5, 4, 5},  // S3: raycastAll and overlap, X1: shapeCast, appended to the physics block after S1's four (S2 follows)
+    /* 14.0 */ {8, 3, 3, 8, 4, 13, 2, 0, 0, 0, 0, 0},
+    /* 14.1 */ {8, 3, 3, 8, 4, 13, 2, 8, 5, 0, 0, 0},   // S6: the lookup and events blocks, after the log block
+    /* 14.2 */ {8, 3, 3, 8, 4, 13, 2, 8, 5, 4, 0, 0},   // S7: the time block, after the events block
+    /* 14.3 */ {8, 3, 3, 8, 4, 13, 2, 8, 5, 4, 5, 0},   // S8: the random block, after the time block
+    /* 14.4 */ {8, 3, 3, 8, 4, 13, 2, 8, 5, 4, 5, 0},   // S9: no block grew: the cursor mode answer 3 (SUPERSONIC_CURSOR_CONFINED)
+    /* 14.5 */ {8, 7, 3, 8, 4, 14, 2, 8, 5, 4, 5, 0},   // S1: physics gained raycastEx, isGroundedEx, layerMask and ignoreCollision; world gained contactAtEx
+    /* 14.6 */ {8, 7, 3, 8, 4, 17, 2, 8, 5, 4, 5, 0},   // S5: the world block grew by three after S1's contactAtEx: spawnPrefabEx, setActive and isActive
+    /* 14.7 */ {8, 10, 3, 8, 4, 17, 2, 8, 5, 4, 5, 0},  // S3: raycastAll and overlap, X1: shapeCast, appended to the physics block after S1's four
+    /* 14.8 */ {8, 10, 3, 8, 4, 17, 2, 8, 5, 4, 5, 6},  // S2: the character block, a new block after the random block: opaque and five calls
 };
 
 std::string readFile(const char* path) {
@@ -317,7 +322,7 @@ std::vector<std::string> pinGuardProblems(std::string text) {
 
 static void testThePinsAreUnconditionalAndHoldForEveryMinor() {
     CHECK_EQ(SUPERSONIC_SCRIPT_API_VERSION, 14);
-    CHECK_EQ(SUPERSONIC_SCRIPT_API_MINOR, 7);
+    CHECK_EQ(SUPERSONIC_SCRIPT_API_MINOR, 8);
 
     constexpr size_t kPointer = sizeof(void*);
     constexpr size_t kRows = sizeof(kSlotsByMinor) / sizeof(kSlotsByMinor[0]);
@@ -333,7 +338,7 @@ static void testThePinsAreUnconditionalAndHoldForEveryMinor() {
                       before.animation <= after.animation && before.ui <= after.ui &&
                       before.data <= after.data && before.world <= after.world && before.log <= after.log &&
                       before.lookup <= after.lookup && before.events <= after.events && before.time <= after.time &&
-                      before.random <= after.random,
+                      before.random <= after.random && before.character <= after.character,
                   "a block shrank between minor " + std::to_string(minor - 1) + " and " + std::to_string(minor));
     }
 
@@ -350,6 +355,7 @@ static void testThePinsAreUnconditionalAndHoldForEveryMinor() {
     CHECK_EQ(sizeof(SupersonicScriptEvents), now.events * kPointer);
     CHECK_EQ(sizeof(SupersonicScriptTime), now.time * kPointer);
     CHECK_EQ(sizeof(SupersonicScriptRandom), now.random * kPointer);
+    CHECK_EQ(sizeof(SupersonicScriptCharacter), now.character * kPointer);
 
     // 14.0's last member of each block, frozen: these offsets never move, whatever is appended.
     CHECK_EQ(offsetof(SupersonicScriptInput, cursorMode), size_t{7} * kPointer);
@@ -417,6 +423,24 @@ static void testThePinsAreUnconditionalAndHoldForEveryMinor() {
     CHECK_EQ(offsetof(SupersonicScriptPhysics, overlap), size_t{8} * kPointer);
     CHECK_EQ(offsetof(SupersonicScriptPhysics, shapeCast), size_t{9} * kPointer);
 
+    // 14.8's (S2): the character block, a block of its own after the random block: its calls, and the record move fills, which a plugin reads by offset and which is 72 bytes on every ABI (the
+    // 64-bit token last, at 64, so there is no padding to disagree about).
+    CHECK_EQ(offsetof(SupersonicScriptCharacter, move), size_t{1} * kPointer);
+    CHECK_EQ(offsetof(SupersonicScriptCharacter, moveKinematic), size_t{2} * kPointer);
+    CHECK_EQ(offsetof(SupersonicScriptCharacter, addImpulse), size_t{3} * kPointer);
+    CHECK_EQ(offsetof(SupersonicScriptCharacter, addImpulseAtPoint), size_t{4} * kPointer);
+    CHECK_EQ(offsetof(SupersonicScriptCharacter, trySetHeight), size_t{5} * kPointer);
+    CHECK_EQ(sizeof(SupersonicCharacterState), size_t{72});
+    CHECK_EQ(offsetof(SupersonicCharacterState, grounded), size_t{0});
+    CHECK_EQ(offsetof(SupersonicCharacterState, onWall), size_t{4});
+    CHECK_EQ(offsetof(SupersonicCharacterState, onCeiling), size_t{8});
+    CHECK_EQ(offsetof(SupersonicCharacterState, ticksSinceGrounded), size_t{12});
+    CHECK_EQ(offsetof(SupersonicCharacterState, floorNormal), size_t{16});
+    CHECK_EQ(offsetof(SupersonicCharacterState, wallNormal), size_t{28});
+    CHECK_EQ(offsetof(SupersonicCharacterState, floorVelocity), size_t{40});
+    CHECK_EQ(offsetof(SupersonicCharacterState, velocity), size_t{52});
+    CHECK_EQ(offsetof(SupersonicCharacterState, floorEntity), size_t{64});
+
     // The host: the minor is appended after the 13 layout's last member, which is the pointer.
     CHECK_EQ(offsetof(SupersonicScriptHost, apiMinor), size_t{3} * kPointer);
     CHECK_EQ(sizeof(SupersonicScriptHost), size_t{4} * kPointer);
@@ -442,9 +466,10 @@ static void testThePinsAreUnconditionalAndHoldForEveryMinor() {
     CHECK_EQ(offsetof(SupersonicScriptContext, events), size_t{56} + 8 * kPointer);
     CHECK_EQ(offsetof(SupersonicScriptContext, timeControl), size_t{56} + 9 * kPointer);
     CHECK_EQ(offsetof(SupersonicScriptContext, rng), size_t{56} + 10 * kPointer);
-    // 14.3 puts the context at 56 plus eleven pointers, rounded to its own alignment: 144 bytes on a 64-bit
-    // build (136 at 14.2), 100 rounded to 104 on a 32-bit one that aligns a 64-bit integer to 8.
-    CHECK_EQ(sizeof(SupersonicScriptContext), (size_t{56} + 11 * kPointer + alignof(SupersonicScriptContext) - 1) /
+    CHECK_EQ(offsetof(SupersonicScriptContext, character), size_t{56} + 11 * kPointer);
+    // 14.8 puts the context at 56 plus twelve pointers, rounded to its own alignment: 152 bytes on a 64-bit
+    // build (144 at 14.3), 104 on a 32-bit one that aligns a 64-bit integer to 8.
+    CHECK_EQ(sizeof(SupersonicScriptContext), (size_t{56} + 12 * kPointer + alignof(SupersonicScriptContext) - 1) /
                                                   alignof(SupersonicScriptContext) * alignof(SupersonicScriptContext));
     CHECK_EQ(sizeof(SupersonicEntity), size_t{8});
 
@@ -503,7 +528,7 @@ static void testTheGuardAgainstConditionalPinsCatchesEverySpellingOfOne() {
     // A conditional on the version that does not wrap a pin is still refused: it may wrap whatever
     // the pins depend on.
     std::string elsewhere = header;
-    const size_t marker = elsewhere.find("#define SUPERSONIC_SCRIPT_API_MINOR 7");
+    const size_t marker = elsewhere.find("#define SUPERSONIC_SCRIPT_API_MINOR 8");
     CHECK(marker != std::string::npos);
     elsewhere.insert(marker, "#elif SUPERSONIC_SCRIPT_API_VERSION == 10\n#endif\n");
     CHECK(!pinGuardProblems(elsewhere).empty());

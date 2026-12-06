@@ -2652,6 +2652,105 @@ static void testATextLabelsAlignmentIsWrittenOnlyWhenChosen() {
               "an unknown alignment loads as Center");
 }
 
+// S2: the three opt-in RigidBody keys are written only when one is not its default (a body that sets none writes the block it always did, byte for byte, which the case above compares), a body that
+// sets them writes exactly the ones that are not default, and every one reads back to the bit; a scene written before the keys existed reads as the defaults. And the controller: its authored fields
+// under "CharacterController", none of its state, a default controller writes a block of defaults, and a scene with no such object has no component.
+static void testTheOptInBodyKeysAndTheControllerBlockRoundTrip() {
+    entt::registry registry;
+    const auto plainEntity = registry.create();
+    registry.emplace<TagComponent>(plainEntity, "Plain");
+    registry.emplace<TransformComponent>(plainEntity);
+    registry.emplace<RigidBodyComponent>(plainEntity);
+    const std::string plain = SceneSerializer::SerializeToString(registry);
+    CHECK_MSG(plain.find("GravityScale") == std::string::npos && plain.find("MaxLinearSpeed") == std::string::npos && plain.find("MaxFallSpeed") == std::string::npos,
+              "a body at the defaults writes none of the three keys");
+    CHECK_MSG(plain.find("CharacterController") == std::string::npos, "and a scene with no controller writes none");
+
+    registry.get<RigidBodyComponent>(plainEntity).gravityScale = 2.25f;
+    const std::string onlyScale = SceneSerializer::SerializeToString(registry);
+    CHECK_MSG(onlyScale.find("\"GravityScale\": 2.25") != std::string::npos && onlyScale.find("MaxLinearSpeed") == std::string::npos && onlyScale.find("MaxFallSpeed") == std::string::npos,
+              "one non-default field writes that key and not the other two");
+    registry.get<RigidBodyComponent>(plainEntity).maxLinearSpeed = 40.5f;
+    registry.get<RigidBodyComponent>(plainEntity).maxFallSpeed = 0.3f;
+
+    const auto hero = registry.create();
+    registry.emplace<TagComponent>(hero, "Hero");
+    registry.emplace<TransformComponent>(hero);
+    registry.emplace<RigidBodyComponent>(hero).isKinematic = true;
+    {
+        auto& controller = registry.emplace<CharacterControllerComponent>(hero);
+        controller.up = glm::vec3(0.0f, 0.0f, -1.0f);
+        controller.maxSlopeDegrees = 33.25f;
+        controller.stepHeight = 0.35f;
+        controller.skinWidth = 0.0123f;
+        controller.snapDistance = 0.4f;
+        controller.maxSlides = 9;
+        controller.stopOnSlope = false;
+        controller.constantSpeedOnSlope = false;
+        controller.inheritPlatformVelocity = false;
+        controller.pushImpulse = 12.5f;
+        controller.state.grounded = true;
+        controller.state.ticksSinceGrounded = 5;
+    }
+    const auto defaultsOnly = registry.create();
+    registry.emplace<TagComponent>(defaultsOnly, "Defaults");
+    registry.emplace<CharacterControllerComponent>(defaultsOnly);
+
+    const std::string text = SceneSerializer::SerializeToString(registry);
+    CHECK_MSG(text.find("\"CharacterController\"") != std::string::npos, "the controller is written");
+    CHECK_MSG(text.find("Grounded") == std::string::npos && text.find("FloorNormal") == std::string::npos && text.find("TicksSinceGrounded") == std::string::npos,
+              "and none of its runtime state");
+
+    entt::registry loaded;
+    CHECK(SceneSerializer::DeserializeFromString(loaded, text).ok);
+    bool sawPlain = false, sawHero = false, sawDefaults = false;
+    for (auto e : loaded.view<TagComponent>()) {
+        const std::string& name = loaded.get<TagComponent>(e).tag;
+        if (name == "Plain") {
+            sawPlain = true;
+            const auto& body = loaded.get<RigidBodyComponent>(e);
+            CHECK_MSG(body.gravityScale == 2.25f && body.maxLinearSpeed == 40.5f && body.maxFallSpeed == 0.3f, "the three keys read back to the bit");
+            CHECK_MSG(!loaded.all_of<CharacterControllerComponent>(e), "a body with no controller object has no controller");
+        } else if (name == "Hero") {
+            sawHero = true;
+            const auto* controller = loaded.try_get<CharacterControllerComponent>(e);
+            CHECK_MSG(controller != nullptr, "the controller is read");
+            if (controller != nullptr) {
+                CHECK_MSG(controller->up == glm::vec3(0.0f, 0.0f, -1.0f) && controller->maxSlopeDegrees == 33.25f && controller->stepHeight == 0.35f && controller->skinWidth == 0.0123f &&
+                              controller->snapDistance == 0.4f && controller->maxSlides == 9 && !controller->stopOnSlope && !controller->constantSpeedOnSlope &&
+                              !controller->inheritPlatformVelocity && controller->pushImpulse == 12.5f,
+                          "every authored field reads back to the bit");
+                CHECK_MSG(!controller->state.grounded && controller->state.ticksSinceGrounded == 0u && controller->state.floorEntity == entt::null, "and the state is the reset one");
+            }
+        } else if (name == "Defaults") {
+            sawDefaults = true;
+            const auto* controller = loaded.try_get<CharacterControllerComponent>(e);
+            CHECK_MSG(controller != nullptr && controller->maxSlopeDegrees == 46.0f && controller->skinWidth == 0.02f && controller->maxSlides == 4 && controller->stopOnSlope &&
+                          controller->constantSpeedOnSlope && controller->inheritPlatformVelocity && controller->up == glm::vec3(0.0f, 1.0f, 0.0f),
+                      "a default controller comes back as the defaults");
+        }
+    }
+    CHECK_MSG(sawPlain && sawHero && sawDefaults, "all three entities came back");
+
+    // A scene from before the keys reads the defaults; a controller object with a wrong value reads the default for that key and keeps the rest.
+    entt::registry older;
+    CHECK(SceneSerializer::DeserializeFromString(older, plain).ok);
+    for (auto e : older.view<RigidBodyComponent>()) {
+        CHECK_MSG(older.get<RigidBodyComponent>(e).gravityScale == 1.0f && older.get<RigidBodyComponent>(e).maxLinearSpeed == 0.0f && older.get<RigidBodyComponent>(e).maxFallSpeed == 0.0f,
+                  "a body with no new keys reads the defaults");
+    }
+    std::string wrong = text;
+    const size_t at = wrong.find("\"MaxSlides\": 9");
+    CHECK_MSG(at != std::string::npos, "the key the next check spells wrongly is written");
+    if (at != std::string::npos) wrong.replace(at, std::string("\"MaxSlides\": 9").size(), "\"MaxSlides\": \"many\"");
+    entt::registry bad;
+    CHECK(SceneSerializer::DeserializeFromString(bad, wrong).ok);
+    for (auto e : bad.view<CharacterControllerComponent>()) {
+        if (bad.get<TagComponent>(e).tag != "Hero") continue;
+        CHECK_MSG(bad.get<CharacterControllerComponent>(e).maxSlides == 4 && bad.get<CharacterControllerComponent>(e).stepHeight == 0.35f, "a value of the wrong kind is the default for that key, and the others are read");
+    }
+}
+
 static void testIntegrateAfterSolveIsWrittenOnlyWhenSet() {
     // RigidBodyComponent::integrateAfterSolve is Box2D's order of a step for one
     // body, and a body that never asks for it has nothing to say. A scene saved
@@ -3344,6 +3443,7 @@ static void testFlatPrefabFileBytesAreUnchangedByTreePrefabs() {
 static void runTests() {
     testGroupsAreWrittenSortedAfterTheTagAndOnlyWhenThereAreAny();
     testIntegrateAfterSolveIsWrittenOnlyWhenSet();
+    testTheOptInBodyKeysAndTheControllerBlockRoundTrip();
     testInstantiatingAPrefabTwiceParsesItOnce();
     testSavingAPrefabInvalidatesWhatWasParsedFromIt();
     testABrokenPrefabIsNotCached();

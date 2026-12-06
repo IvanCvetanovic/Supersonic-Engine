@@ -13,7 +13,9 @@
 // absent rather than reported as gone.
 
 #include "TestHarness.hpp"
+#include "core/ContactSurface.hpp"
 #include "core/ContactTracker.hpp"
+#include "core/DetMath.hpp"
 
 #include <algorithm>
 #include <unordered_set>
@@ -676,7 +678,159 @@ static void testDefaultExitOrderIsUnchanged() {
     CHECK_MSG(got == expected, "again, on the third tick");
 }
 
+// ---- S2: floor, wall, ceiling ----------------------------------------------------------------------------------------------------------------------------------
+
+// The same scene through the two sources a game can hold: the contact list of the tick (the exact one) and the events the tracker builds from it for the entity (one tick old for a layer).
+// The surface normal points from the obstacle toward the body: -normal of a contact where the body is `a`, +normal where it is `b`, and -event.normal for EVERY event, which already points
+// away from its reader. Applied twice, the sign would flip twice, which is the mistake this holds the two overloads against each other for.
+static glm::vec3 slopeNormal(float degrees) {
+    const float radians = glm::radians(degrees);
+    return glm::vec3(std::sin(radians), std::cos(radians), 0.0f);   // tilted from up toward +x
+}
+
+static ContactSurface::Surfaces throughTracker(const std::vector<PhysicsSystem::Contact>& contacts, entt::entity self, float limit) {
+    ContactTracker tracker;
+    tracker.Update(contacts);
+    const auto* events = tracker.For(self);
+    return events != nullptr ? ContactSurface::Classify(*events, glm::vec3(0.0f, 1.0f, 0.0f), limit) : ContactSurface::Surfaces{};
+}
+
+static bool sameSurfaces(const ContactSurface::Surfaces& a, const ContactSurface::Surfaces& b) {
+    return a.floor == b.floor && a.wall == b.wall && a.ceiling == b.ceiling && a.floorEntity == b.floorEntity &&
+           glm::length(a.floorNormal - b.floorNormal) < 1.0e-6f && glm::length(a.wallNormal - b.wallNormal) < 1.0e-6f;
+}
+
+static void testContactSurfaceClassifiesFloorWallCeiling() {
+    entt::registry registry;
+    const entt::entity self = registry.create();
+    const entt::entity floorA = registry.create();
+    const entt::entity floorB = registry.create();
+    const entt::entity wall = registry.create();
+    const entt::entity ceiling = registry.create();
+    const entt::entity other = registry.create();
+    const glm::vec3 up(0.0f, 1.0f, 0.0f);
+    const float limit = 46.0f;
+
+    // A box on a floor, self as `a` (the floor is above `a`'s -y, so the normal a -> b is -y) and self as `b`.
+    {
+        const auto asA = ContactSurface::Classify({makeContact(self, floorA, glm::vec3(0.0f, -1.0f, 0.0f))}, self, up, limit);
+        CHECK_MSG(asA.floor && !asA.wall && !asA.ceiling, "a floor under self as a: floor only");
+        CHECK_MSG(glm::length(asA.floorNormal - up) < 1.0e-6f && asA.floorEntity == floorA, "its normal points up, from the floor toward self, and it names the floor");
+        const auto asB = ContactSurface::Classify({makeContact(floorA, self, up)}, self, up, limit);
+        CHECK_MSG(sameSurfaces(asA, asB) || (asB.floor && glm::length(asB.floorNormal - up) < 1.0e-6f && asB.floorEntity == floorA), "the same floor with self as b: the same answer");
+    }
+    // A wall on +x: the normal a -> b is +x for self as a, and the surface normal is -x.
+    {
+        const auto result = ContactSurface::Classify({makeContact(self, wall, glm::vec3(1.0f, 0.0f, 0.0f))}, self, up, limit);
+        CHECK_MSG(!result.floor && result.wall && !result.ceiling, "a wall on the right: wall only");
+        CHECK_MSG(glm::length(result.wallNormal - glm::vec3(-1.0f, 0.0f, 0.0f)) < 1.0e-6f, "its normal points back at self (-x)");
+        CHECK_MSG(result.floorEntity == entt::null && result.floorNormal == glm::vec3(0.0f), "and there is no floor to name");
+    }
+    // A ceiling: a -> b is +y, so the surface normal is -y.
+    {
+        const auto result = ContactSurface::Classify({makeContact(self, ceiling, up)}, self, up, limit);
+        CHECK_MSG(!result.floor && !result.wall && result.ceiling, "a ceiling over self: ceiling only");
+    }
+    // A 30 degree slope under self is a floor, a 60 degree one is a wall, at the 46 degree limit; a slope of 46 + a hair is a wall.
+    {
+        const auto gentle = ContactSurface::Classify({makeContact(floorA, self, slopeNormal(30.0f))}, self, up, limit);
+        CHECK_MSG(gentle.floor && !gentle.wall, "30 degrees is a floor at the 46 degree limit");
+        const auto steep = ContactSurface::Classify({makeContact(floorA, self, slopeNormal(60.0f))}, self, up, limit);
+        CHECK_MSG(!steep.floor && steep.wall, "60 degrees is a wall");
+        CHECK_MSG(ContactSurface::Classify({makeContact(floorA, self, slopeNormal(45.0f))}, self, up, 46.0f).floor, "a 45 degree tile is walkable at the default 46 (the reason it is not 45)");
+        CHECK_MSG(ContactSurface::Classify({makeContact(floorA, self, slopeNormal(47.0f))}, self, up, 46.0f).wall, "47 degrees is a wall at 46");
+        CHECK_MSG(ContactSurface::Classify({makeContact(floorA, self, slopeNormal(60.0f))}, self, up, 70.0f).floor, "and 60 is a floor when the limit is 70");
+        CHECK_MSG(ContactSurface::Classify({makeContact(self, floorA, -glm::vec3(0.0f, 0.8660254f, 0.5f))}, self, up, limit).floor, "a normal a -> b tilted 30 degrees off straight down is a floor for self as a");
+    }
+    // Triggers, other pairs and nothing: no surfaces.
+    {
+        CHECK_MSG(!ContactSurface::Classify({makeContact(self, floorA, glm::vec3(0.0f, -1.0f, 0.0f), true)}, self, up, limit).floor, "a trigger is not a surface");
+        CHECK_MSG(!ContactSurface::Classify({makeContact(other, floorA, up)}, self, up, limit).floor, "a contact between two other entities is not self's");
+        const auto none = ContactSurface::Classify(std::vector<PhysicsSystem::Contact>{}, self, up, limit);
+        CHECK_MSG(!none.floor && !none.wall && !none.ceiling && none.floorEntity == entt::null, "no contacts, no surfaces");
+        CHECK_MSG(!ContactSurface::Classify({makeContact(self, floorA, glm::vec3(0.0f))}, self, up, limit).floor, "a zero normal is skipped");
+        CHECK_MSG(!ContactSurface::Classify({makeContact(self, floorA, glm::vec3(std::numeric_limits<float>::quiet_NaN(), 1.0f, 0.0f))}, self, up, limit).floor, "a NaN normal is skipped");
+    }
+
+    // Everything at once, in every order of the list: the floor chosen is the one with the largest dot (the flatter), the wall the most vertical; two equal floors go to the lower entity.
+    {
+        std::vector<PhysicsSystem::Contact> all = {
+            makeContact(floorA, self, slopeNormal(20.0f)),
+            makeContact(floorB, self, up),
+            makeContact(wall, self, glm::vec3(-1.0f, 0.0f, 0.0f)),
+            makeContact(self, ceiling, up),
+            makeContact(other, self, glm::vec3(-0.9f, 0.43588987f, 0.0f)),   // a steep slope, 64 degrees from up: a wall, but not the most vertical
+        };
+        const auto reference = ContactSurface::Classify(all, self, up, limit);
+        CHECK_MSG(reference.floor && reference.wall && reference.ceiling, "a floor, a wall and a ceiling together set all three flags");
+        CHECK_MSG(reference.floorEntity == floorB && glm::length(reference.floorNormal - up) < 1.0e-6f, "the flattest floor is the floor");
+        CHECK_MSG(glm::length(reference.wallNormal - glm::vec3(-1.0f, 0.0f, 0.0f)) < 1.0e-6f, "and the most vertical wall is the wall");
+        bool everyOrderAgrees = true;
+        std::vector<size_t> order = {0, 1, 2, 3, 4};
+        do {
+            std::vector<PhysicsSystem::Contact> shuffled;
+            for (const size_t i : order) shuffled.push_back(all[i]);
+            everyOrderAgrees = everyOrderAgrees && sameSurfaces(ContactSurface::Classify(shuffled, self, up, limit), reference);
+        } while (std::next_permutation(order.begin(), order.end()));
+        CHECK_MSG(everyOrderAgrees, "the answer is the same for all 120 orders of the list");
+
+        std::vector<PhysicsSystem::Contact> equal = {makeContact(floorB, self, up), makeContact(floorA, self, up)};
+        const entt::entity lower = floorA < floorB ? floorA : floorB;
+        CHECK_MSG(ContactSurface::Classify(equal, self, up, limit).floorEntity == lower, "two equal floors: the lower entity index");
+        std::swap(equal[0], equal[1]);
+        CHECK_MSG(ContactSurface::Classify(equal, self, up, limit).floorEntity == lower, "in either order");
+    }
+
+    // THE TRACKER'S EVENTS say the same through the other overload, for self as a and as b, every scene above.
+    {
+        const std::vector<std::vector<PhysicsSystem::Contact>> scenes = {
+            {makeContact(self, floorA, glm::vec3(0.0f, -1.0f, 0.0f))},
+            {makeContact(floorA, self, up)},
+            {makeContact(self, wall, glm::vec3(1.0f, 0.0f, 0.0f))},
+            {makeContact(wall, self, glm::vec3(-1.0f, 0.0f, 0.0f))},
+            {makeContact(self, ceiling, up)},
+            {makeContact(floorA, self, slopeNormal(30.0f))},
+            {makeContact(floorA, self, slopeNormal(60.0f))},
+            {makeContact(floorA, self, slopeNormal(20.0f)), makeContact(floorB, self, up), makeContact(wall, self, glm::vec3(-1.0f, 0.0f, 0.0f)), makeContact(self, ceiling, up)},
+            {makeContact(self, floorA, glm::vec3(0.0f, -1.0f, 0.0f), true)},
+        };
+        for (size_t i = 0; i < scenes.size(); ++i) {
+            const auto exact = ContactSurface::Classify(scenes[i], self, up, limit);
+            const auto viaTracker = throughTracker(scenes[i], self, limit);
+            CHECK_MSG(sameSurfaces(exact, viaTracker), "scene " + std::to_string(i) + ": the events built from the same contacts give the same flags, normals and floor");
+        }
+        // The point of the cases: a sign applied twice would call the floor a ceiling.
+        const auto floorOnly = throughTracker(scenes[0], self, limit);
+        CHECK_MSG(floorOnly.floor && !floorOnly.ceiling, "a floor under self is a floor through the tracker, not a ceiling");
+    }
+
+    // An Exit event is apart and has no normal: skipped. A tracker tick with nothing after one that touched.
+    {
+        ContactTracker tracker;
+        tracker.Update({makeContact(self, floorA, glm::vec3(0.0f, -1.0f, 0.0f))});
+        tracker.Update({});
+        const auto* events = tracker.For(self);
+        CHECK_MSG(events != nullptr && events->size() == 1 && (*events)[0].phase == ContactTracker::Phase::Exit, "the control: the second tick reports an Exit");
+        if (events != nullptr) {
+            const auto result = ContactSurface::Classify(*events, up, limit);
+            CHECK_MSG(!result.floor && !result.wall && !result.ceiling, "an Exit event is not a surface");
+        }
+    }
+
+    // The limit is cosine-d ONCE by DetMath, with 0..89 degrees, and a NaN is the default.
+    CHECK_MSG(ContactSurface::SlopeCosine(46.0f) == DetMath::cos(glm::radians(46.0f)), "the slope limit is DetMath::cos of the limit in radians");
+    CHECK_MSG(ContactSurface::SlopeCosine(120.0f) == ContactSurface::SlopeCosine(89.0f) && ContactSurface::SlopeCosine(-5.0f) == ContactSurface::SlopeCosine(0.0f), "held to 0..89");
+    CHECK_MSG(ContactSurface::SlopeCosine(std::numeric_limits<float>::quiet_NaN()) == ContactSurface::SlopeCosine(46.0f), "a NaN limit is 46");
+    const float cosine = ContactSurface::SlopeCosine(46.0f);
+    CHECK_MSG(ContactSurface::KindOf(slopeNormal(30.0f), up, cosine) == ContactSurface::Kind::Floor && ContactSurface::KindOf(slopeNormal(80.0f), up, cosine) == ContactSurface::Kind::Wall &&
+              ContactSurface::KindOf(-up, up, cosine) == ContactSurface::Kind::Ceiling, "KindOf names a single normal");
+    CHECK_MSG(ContactSurface::KindOf(up, glm::vec3(0.0f), cosine) == ContactSurface::Kind::Floor, "a zero up is +y");
+    // A different up: a game that walks on a wall.
+    CHECK_MSG(ContactSurface::Classify({makeContact(self, wall, glm::vec3(1.0f, 0.0f, 0.0f))}, self, glm::vec3(-1.0f, 0.0f, 0.0f), limit).floor, "with up = -x the wall at +x is the floor");
+}
+
 static void runTests() {
+    testContactSurfaceClassifiesFloorWallCeiling();
     testAHeldTickReportsNoEdgesAndKeepsThePairsForTheNextRealTick();
     testATicksContactsAreThatTicksAlone();
     testFirstTouchIsEnterAndThenStay();
@@ -699,4 +853,4 @@ static void runTests() {
     testAContactWithNoEntityIsIgnoredAndTheRestAreNot();
 }
 
-TEST_MAIN("test_contacts", 215)
+TEST_MAIN("test_contacts", 240)

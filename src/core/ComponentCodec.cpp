@@ -410,7 +410,27 @@ void Write(entt::registry& registry, entt::entity entity, std::ostream& out,
         if (body->integrateAfterSolve) {
             out << ",\n" << indent << "  \"IntegrateAfterSolve\": true";
         }
+        // The three opt-in fields of S2, each only when it is not its default: a body that sets none writes the block it always did, byte for byte.
+        if (body->gravityScale != 1.0f) out << ",\n" << indent << "  \"GravityScale\": " << jsonSafe(body->gravityScale, "RigidBody GravityScale");
+        if (body->maxLinearSpeed != 0.0f) out << ",\n" << indent << "  \"MaxLinearSpeed\": " << jsonSafe(body->maxLinearSpeed, "RigidBody MaxLinearSpeed");
+        if (body->maxFallSpeed != 0.0f) out << ",\n" << indent << "  \"MaxFallSpeed\": " << jsonSafe(body->maxFallSpeed, "RigidBody MaxFallSpeed");
         out << "\n";
+        out << indent << "},\n";
+    }
+
+    // The character controller's AUTHORED fields (S2). Its runtime state is not scene data: Stop, load and undo reset it, like a sleeping flag.
+    if (const auto* controller = registry.try_get<CharacterControllerComponent>(entity)) {
+        out << indent << "\"CharacterController\": {\n";
+        out << indent << "  \"Up\": "; writeVec3(out, controller->up, "CharacterController Up"); out << ",\n";
+        out << indent << "  \"MaxSlopeDegrees\": " << jsonSafe(controller->maxSlopeDegrees, "CharacterController MaxSlopeDegrees") << ",\n";
+        out << indent << "  \"StepHeight\": " << jsonSafe(controller->stepHeight, "CharacterController StepHeight") << ",\n";
+        out << indent << "  \"SkinWidth\": " << jsonSafe(controller->skinWidth, "CharacterController SkinWidth") << ",\n";
+        out << indent << "  \"SnapDistance\": " << jsonSafe(controller->snapDistance, "CharacterController SnapDistance") << ",\n";
+        out << indent << "  \"MaxSlides\": " << controller->maxSlides << ",\n";
+        out << indent << "  \"StopOnSlope\": " << (controller->stopOnSlope ? "true" : "false") << ",\n";
+        out << indent << "  \"ConstantSpeedOnSlope\": " << (controller->constantSpeedOnSlope ? "true" : "false") << ",\n";
+        out << indent << "  \"InheritPlatformVelocity\": " << (controller->inheritPlatformVelocity ? "true" : "false") << ",\n";
+        out << indent << "  \"PushImpulse\": " << jsonSafe(controller->pushImpulse, "CharacterController PushImpulse") << "\n";
         out << indent << "},\n";
     }
 
@@ -1071,6 +1091,25 @@ void Read(entt::registry& registry, entt::entity entity, const Json::Value& node
         body.allowSleep = r["AllowSleep"].AsBool(true);
         // Absent is false: the order every scene on disk was written against.
         body.integrateAfterSolve = r["IntegrateAfterSolve"].AsBool(false);
+        // S2's three, absent in every scene written before them and in every body that leaves them alone.
+        body.gravityScale = r["GravityScale"].AsFloat(1.0f);
+        body.maxLinearSpeed = r["MaxLinearSpeed"].AsFloat(0.0f);
+        body.maxFallSpeed = r["MaxFallSpeed"].AsFloat(0.0f);
+    }
+
+    if (node.Has("CharacterController")) {
+        const auto& c = node["CharacterController"];
+        auto& controller = registry.emplace_or_replace<CharacterControllerComponent>(entity);
+        controller.up = readVec3(c["Up"], glm::vec3(0.0f, 1.0f, 0.0f));
+        controller.maxSlopeDegrees = c["MaxSlopeDegrees"].AsFloat(46.0f);
+        controller.stepHeight = c["StepHeight"].AsFloat(0.0f);
+        controller.skinWidth = c["SkinWidth"].AsFloat(0.02f);
+        controller.snapDistance = c["SnapDistance"].AsFloat(0.1f);
+        controller.maxSlides = static_cast<int>(c["MaxSlides"].AsFloat(4.0f));
+        controller.stopOnSlope = c["StopOnSlope"].AsBool(true);
+        controller.constantSpeedOnSlope = c["ConstantSpeedOnSlope"].AsBool(true);
+        controller.inheritPlatformVelocity = c["InheritPlatformVelocity"].AsBool(true);
+        controller.pushImpulse = c["PushImpulse"].AsFloat(0.0f);
     }
 
     if (node.Has("PhysicsMaterial")) {

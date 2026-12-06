@@ -5537,6 +5537,7 @@ static void testTheInspectorsRowsMarkWhatIsStoredAndNotWhatIsUsed() {
 
 // S1's cases (the pair rule, the contact's fields, the approaching list, per-pair exceptions): in a header of their own, included here so they share the helpers above.
 #include "physics_s1_cases.hpp"
+#include "physics_s2_cases.hpp"
 
 static void runTests() {
     testABodyThatTouchesNothingIsMovedTheSameWhetherOrNotItMovesAfterTheSolve();
@@ -5712,6 +5713,9 @@ static void runTests() {
 
     // S1: filtering, triggers and the collision event surface (physics_s1_cases.hpp).
     runS1PhysicsCases();
+
+    // S2 Phase A: gravity scale and speed limits, the impulse API, MoveKinematic, the planar preset, the solver's ignored partners (physics_s2_cases.hpp).
+    s2::runS2PhysicsCases();
 }
 
-TEST_MAIN("test_physics", 1330)
+TEST_MAIN("test_physics", 1360)

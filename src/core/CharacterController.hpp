@@ -1,0 +1,81 @@
+#pragma once
+
+#include <cstdint>
+
+#include <entt/entt.hpp>
+#include <glm/glm.hpp>
+
+#include "core/PhysicsSystem.hpp"
+
+namespace Supersonic {
+
+// The kinematic character controller (S2): move-and-slide on the shape casts of X1.
+//
+// A character is an UNPARENTED entity with a kinematic RigidBodyComponent, a capsule, box or sphere collider and a CharacterControllerComponent (core/Components.hpp), and it is
+// MOVED, once per game tick, by Move(): the caller says the velocity it wants, the controller walks the collider along it through the world and reports what it met. The solver
+// never moves it (a kinematic body is nobody's to push); it only reads the velocity Move writes, so crates and riders feel the character as they feel MoveKinematic.
+//
+// WHAT Move DOES, in order (ARCHITECTURE.md 7p has the long form):
+//   1. the carry: if the character stood on an unparented floor last tick and the floor has moved or turned since, the floor point it stood on is where it starts from;
+//   2. the wanted motion = velocity x dt, with the locked axes taken out, along the floor if it is on one (constantSpeedOnSlope), held where it is if it is idle on a slope;
+//   3. the slide loop: cast the collider, fattened by skinWidth, along the motion; advance to the contact; take the into-surface part of the motion and of the velocity out; at
+//      most maxSlides times. A wall hit while grounded tries a step (stepHeight); a dynamic body hit is pushed (pushImpulse); a start inside something is pushed out, bounded;
+//   4. the floor: grounded if it touched a floor within the slope limit, or one lies within snapDistance below it (and it is not moving up), in which case it is dropped onto it;
+//   5. the state (grounded, walls, the floor it stands on and where on it) and the write: position and velocity = displacement / dt, by MoveKinematic.
+//
+// IT IS A PURE FUNCTION of the registry, the velocity and dt: float arithmetic in a fixed order (-ffp-contract=off), sqrt, DetMath and glm only, every hit ordered by (fraction,
+// entity index), every loop bounded. It reads colliders only through PhysicsSystem's shape casts, so S3's exactness and S5's switched-off rule come with it. dt is THE GAME TICK, the
+// number MoveKinematic takes: displacement over the tick is the velocity a rider is carried by.
+//
+// WHO IT WALKS THROUGH. The solver drops a pair before the narrowphase when S1's IgnoreCollision names it and when a joint holds the two apart; no QUERY reads either (ARCHITECTURE.md 7l).
+// The controller does: a partner it was told to ignore is not an obstacle, because the solver would let the character through it and the one thing in the scene that stopped at a crate
+// the game said to ignore would be the controller. The queries are unchanged; this is the controller's own filter (PhysicsSystem::CollectIgnoredPartners).
+//
+// ORDER IN A TICK. The carry is exact when the platform moved BEFORE Move in the same tick (a layer's OnFixedUpdate before its own controller call, or S35's platform system, which runs before
+// physics); a platform moved after is followed one tick late, by at most its own move of a tick (0.033 m at 2 m/s and 60 Hz) and never more. Two scripts have no defined order
+// (ScriptEngine::Update walks its view in pool order), so a script-driven platform under a script-driven character must not rely on either.
+
+// What a call can be asked, beyond the velocity. Namespace-scope, as ShapeCastOptions is, for Clang's default-argument rule.
+struct CharacterMoveOptions {
+    // Reserved for S35's one-way platforms (a collider a character may drop through when asked): it has no effect until such a collider exists.
+    bool dropThrough{false};
+
+    // Asked about every candidate hit, nearest first, AFTER the controller's own filter (a partner the solver ignores is never offered): false rejects it and the cast goes on.
+    // Pure, and it must not call a query (the cast's walk is not re-entrant). S35's one-way platforms are this hook.
+    bool (*accept)(void* user, const ShapeCastHit& candidate){nullptr};
+    void* acceptUser{nullptr};
+};
+
+struct CharacterMoveResult {
+    // The displacement of the call, in the world, carry included: what position moved by.
+    glm::vec3 moved{0.0f};
+
+    // The velocity asked for with every surface it ran into taken out of it (a ceiling kills the upward part, a floor the downward one), in the sense of Godot's move_and_slide:
+    // what a game carries to its next tick. NOT what was written to the body (that is moved / dt, the carry included).
+    glm::vec3 velocity{0.0f};
+
+    // True when the entity is not a character (see Move) or the velocity or tick is not a finite number. Nothing was changed.
+    bool refused{false};
+
+    // How many times the motion was re-aimed along a surface.
+    int slides{0};
+};
+
+class CharacterController {
+public:
+    // Moves the character `entity` by `desiredVelocity` (metres per second, in the world) for one game tick of `dt` seconds. REFUSED (refused = true, nothing changed) for: an entity that
+    // is not valid or not switched on; one without a TransformComponent, a RigidBodyComponent that is kinematic, a CharacterControllerComponent, or a capsule, box or sphere collider; a
+    // PARENTED entity (v1; logged once per entity); a velocity or tick that is not a finite number. A dt of 0 or less is a call that moves nothing and zeroes the body's velocity.
+    static CharacterMoveResult Move(entt::registry& registry, entt::entity entity, const glm::vec3& desiredVelocity, float dt,
+                                    const CharacterMoveOptions& options = CharacterMoveOptions{});
+
+    // Changes the capsule's total height keeping its feet where they are (along the controller's up). Growing is refused, and nothing changes, if the taller capsule would overlap anything
+    // that is not a trigger, an ignored partner or the character itself (a crouching character that stands up under a low ceiling). Shrinking always succeeds. False for an entity
+    // that is not a capsule character, a height that is not finite or is less than twice the radius.
+    static bool TrySetHeight(entt::registry& registry, entt::entity entity, float newHeight);
+
+    // How many warnings have been LOGGED, process-wide (each entity and reason once: a refusal that is a mistake of the game's, a parented floor): for the test that holds "logs once".
+    static int LoggedWarnings();
+};
+
+} // namespace Supersonic

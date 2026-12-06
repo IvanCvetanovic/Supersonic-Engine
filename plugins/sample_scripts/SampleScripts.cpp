@@ -19,6 +19,11 @@
  *    nothing about a narrowing to one is an error to the compiler by default, which is why this
  *    target builds with -Wconversion (see plugins/CMakeLists.txt) and why you should too.
  *  - Mouse movement is per TICK now: read it, apply it, do not scale it by deltaTime.
+ *  - A character is moved by ctx->character->move (14.8): the engine's collide-and-slide, slopes, steps and platform carry. For the entity the script is
+ *    running as, the engine pushes ctx->position into the transform before the call and pulls the moved transform back into it after, so a script may
+ *    read ctx->position after move (and may teleport by writing it first). PlatformerCharacter and PlatformLiftScript below are the two examples, over
+ *    assets/scenes/PlatformerDemo.scene; the platform must move BEFORE the character in the same tick (an earlier entity of the scene: the pool's order is
+ *    the scene file's), or the carry lags a tick.
  */
 
 #include "core/ScriptPluginApi.h"
@@ -489,6 +494,89 @@ void randomWalkScript(SupersonicScriptContext* ctx) {
     data->setState(data->opaque, self, "ticks", data->getState(data->opaque, self, "ticks", 0.0f) + 1.0f);
 }
 
+
+// A platformer character on the kinematic controller (S2): walks on the MoveX axis, jumps on the Jump action, and is moved by character->move, the engine's collide-and-slide.
+//
+// What a person feels in it, and where it lives: VARIABLE JUMP HEIGHT (Jump released while rising cuts the upward speed by `cut`), COYOTE TIME (a jump is still allowed for
+// `coyoteTicks` ticks after the character walks off a ledge) and JUMP BUFFERING (a press up to `bufferTicks` ticks before landing jumps on landing). The counters are TICK counters kept in the
+// script's per-entity state through data->setState, NOT in a plugin-local variable: state is in the hash, so a replay sees it, and it survives a hot reload of this very library, which
+// a file-static map (ClickCounterScript's) does not. The vertical speed is state too.
+//
+// Parameters (data->param): speed 6 m/s, jumpSpeed 11, gravity 30 (a jump of 11 m/s under 30 m/s^2 is 2.0 m high, a fall multiplier of a game that likes a snappy arc), maxFall 24, coyoteTicks 6,
+// bufferTicks 6, cut 0.5. The entity needs a kinematic RigidBody, a collider and a CharacterControllerComponent; a character locked to a plane (RigidBodyComponent::LockToPlane) is a 2D one.
+// The engine keeps ctx->position the position of the character after the call (the own-entity rule of ScriptPluginApi.h 14.8), so a script may read it after move.
+void platformerCharacterScript(SupersonicScriptContext* ctx) {
+    if (!ctx->input || !ctx->character || !ctx->data) return;
+    const SupersonicScriptInput* input = ctx->input;
+    const SupersonicScriptData* data = ctx->data;
+    const SupersonicEntity self = ctx->entityId;
+
+    const float speed = data->param(data->opaque, self, "speed", 6.0f);
+    const float jumpSpeed = data->param(data->opaque, self, "jumpSpeed", 11.0f);
+    const float gravity = data->param(data->opaque, self, "gravity", 30.0f);
+    const float maxFall = data->param(data->opaque, self, "maxFall", 24.0f);
+    const float coyoteTicks = data->param(data->opaque, self, "coyoteTicks", 6.0f);
+    const float bufferTicks = data->param(data->opaque, self, "bufferTicks", 6.0f);
+    const float cut = data->param(data->opaque, self, "cut", 0.5f);
+
+    float vy = data->getState(data->opaque, self, "vy", 0.0f);
+    float coyote = data->getState(data->opaque, self, "coyote", 0.0f);
+    float buffer = data->getState(data->opaque, self, "buffer", 0.0f);
+    const bool grounded = data->getState(data->opaque, self, "grounded", 0.0f) > 0.5f;
+
+    // The tick counters: a press fills the buffer, standing fills the coyote window, and both drain by one a tick.
+    if (input->wasPressed(input->opaque, "Jump")) buffer = bufferTicks;
+    else if (buffer > 0.0f) buffer -= 1.0f;
+    if (grounded) coyote = coyoteTicks;
+    else if (coyote > 0.0f) coyote -= 1.0f;
+
+    if (buffer > 0.0f && coyote > 0.0f) {
+        vy = jumpSpeed;
+        buffer = 0.0f;
+        coyote = 0.0f;
+    }
+    // Let go of Jump while rising: the rest of the rise is cut.
+    if (input->wasReleased(input->opaque, "Jump") && vy > 0.0f) vy *= cut;
+
+    vy -= gravity * ctx->deltaTime;
+    if (vy < -maxFall) vy = -maxFall;
+
+    const float velocity[3] = {input->axis(input->opaque, "MoveX") * speed, vy, 0.0f};
+    SupersonicCharacterState state;
+    if (ctx->character->move(ctx->character->opaque, self, velocity, ctx->deltaTime, &state)) {
+        vy = state.velocity[1];   // a floor takes the fall out of it, a ceiling the rise
+        data->setState(data->opaque, self, "grounded", state.grounded ? 1.0f : 0.0f);
+    }
+    data->setState(data->opaque, self, "vy", vy);
+    data->setState(data->opaque, self, "coyote", coyote);
+    data->setState(data->opaque, self, "buffer", buffer);
+}
+
+// A platform that moves itself between two places, by moveKinematic on its own entity (S2): the controller's rider is carried by exactly what it moves, because the platform moves BEFORE
+// the character's script in the pool when it is the earlier entity of the scene (a scene file's order is the pool's; two scripts have no defined order otherwise, ScriptPluginApi.h 14.8).
+// A triangle wave of `amplitude` metres along `axis` (0 x, 1 y, 2 z) at `speed` m/s from where the scene put it, taken from the script's own clock so a reload does not move it.
+//
+// Parameters: amplitude 3, axis 1, speed 1.2.
+void platformLiftScript(SupersonicScriptContext* ctx) {
+    if (!ctx->character || !ctx->data) return;
+    const SupersonicScriptData* data = ctx->data;
+    const SupersonicEntity self = ctx->entityId;
+    if (data->getState(data->opaque, self, "started", 0.0f) < 0.5f) {
+        data->setState(data->opaque, self, "started", 1.0f);
+        data->setState(data->opaque, self, "homeX", ctx->position[0]);
+        data->setState(data->opaque, self, "homeY", ctx->position[1]);
+        data->setState(data->opaque, self, "homeZ", ctx->position[2]);
+    }
+    const float amplitude = data->param(data->opaque, self, "amplitude", 3.0f);
+    const int axis = static_cast<int>(data->param(data->opaque, self, "axis", 1.0f));
+    const float speed = data->param(data->opaque, self, "speed", 1.2f);
+    const float travelled = std::fmod(speed * ctx->elapsed, 2.0f * amplitude);
+    const float offset = travelled < amplitude ? travelled : 2.0f * amplitude - travelled;
+    float target[3] = {data->getState(data->opaque, self, "homeX", 0.0f), data->getState(data->opaque, self, "homeY", 0.0f), data->getState(data->opaque, self, "homeZ", 0.0f)};
+    if (axis >= 0 && axis < 3) target[axis] += offset;
+    ctx->character->moveKinematic(ctx->character->opaque, self, target, ctx->deltaTime);
+}
+
 } // namespace
 
 // SupersonicScriptPluginVersion and SupersonicScriptPluginMinor, from this file's own header.
@@ -516,6 +604,8 @@ SUPERSONIC_SCRIPT_EXPORT void SupersonicScriptPluginRegister(SupersonicScriptHos
     host->registerScript(host->opaque, "EventListenScript", &eventListenScript);
     host->registerScript(host->opaque, "TimeStutterScript", &timeStutterScript);
     host->registerScript(host->opaque, "RandomWalkScript", &randomWalkScript);
+    host->registerScript(host->opaque, "PlatformerCharacter", &platformerCharacterScript);
+    host->registerScript(host->opaque, "PlatformLiftScript", &platformLiftScript);
 }
 
 } // extern "C"

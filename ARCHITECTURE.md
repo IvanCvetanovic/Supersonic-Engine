@@ -1704,7 +1704,8 @@ count or the debug view.
 for each non-kinematic RigidBodyComponent:
     wake it if it was moved or given a velocity from outside
     sleep it if it has been below the sleep thresholds for long enough
-    gravity, linear damping, angular damping
+    gravity (times the body's gravityScale), linear damping, angular damping
+    the body's speed limits, after the locks                      (*) (after the solve, for a flagged body)
     integrate rotation as a quaternion, write it back as Euler    (*)
     position += worldToLocal * (velocity * dt)                    (*)
     resolve against the world ground plane, if the scene has one
@@ -1729,6 +1730,17 @@ the right question to ask, and it is also the only place the decision can live:
 `Update` returns early when there is nothing to solve (no constraint and no
 joint), and a lone body resting on the world plane is exactly the case that has
 to be able to sleep.
+
+**A body can have its own gravity and speed limits (S2).** `RigidBodyComponent::gravityScale` multiplies the scene's gravity for one body (0.5 floats, 0 hovers, a negative one rises,
+3 is a fast fall), `maxFallSpeed` holds the component of its velocity ALONG the scene's gravity (a rising body is not held, and with no gravity there is no fall), and `maxLinearSpeed`
+holds the length of the vector, in that order, after gravity and the axis locks and before the body is moved; a body that integrates after the solve is clamped on the velocity the
+solve left it, Box2D's order, and not before. All three are opt-in and arithmetic-free at their defaults: the gravity line is `if (gravityScale != 1.0f)` around the old statement,
+the clamps run only for a body that set a limit, and the three are written to a scene file and folded into the state hash only when one is not its default (so `kCanonical`, the eleven
+replay pins and `physics_bench` are unmoved). **A stronger pull needs larger rest thresholds**, or the body hops in place for ever: a body at rest on a floor is pressed into it by
+`gravityScale x g x dt` a step (0.49 m/s at a scale of 3 and 60 Hz), which is past the bounce threshold `max(restVelocity, 2 |g| dt)` (0.327 m/s) for any scale above 2, restitution then applies
+on every step, and a bounce of 0.3 of it (0.147 m/s) is over the 0.05 m/s sleep speed. So the larger `gravityScale` of the pair, when it is above 1, multiplies the bounce threshold, and the
+ground plane's rest speed with it (`testAGravityScaledBodyComesToRestAndSleeps`); a scale of 1 or less executes no multiply. A body that is moved by code does not read any of this: a
+kinematic body is neither pulled nor clamped.
 
 **A body can ask to be moved after the solve.** The order above - move, then
 solve - is the engine's for every body, and it is not Box2D's, which solves the
@@ -2649,7 +2661,7 @@ whole point of the flag. Either side being a trigger makes the contact one.
 **What the broadphase admits (S1).** It used to skip every pair whose two inverse
 masses are 0, so a trigger volume (usually a bare collider with no rigid body)
 never reported a kinematic body (inverse mass 0 because code moves it): a platform, a
-lift or a character controller moved by code never entered it. The pair is now kept
+lift or a character controller moved by code never entered it (the controller of 7p is such a body, and its triggers are reported). The pair is now kept
 when it has a trigger AND a body (`Proxy::hasBody`: the entity carries a
 `RigidBodyComponent`, whatever its mass or its kinematic flag, and never terrain).
 Not admitted, on purpose (decision Q1): a kinematic body against static solid
@@ -2749,15 +2761,18 @@ the solver's two-sided mask, which `QueryFilter::ForMover` fills) and how
 (`approximateShapes`, `hitFromInside`); every old signature is a wrapper that
 builds one.
 
-**What the queries do NOT read: the pair exceptions and the joints.** The solver drops a pair before the narrowphase when S1's per-pair
+**What the queries do NOT read: the pair exceptions and the joints, and what the character controller does about it (S2).** The solver drops a pair before the narrowphase when S1's per-pair
 exception names it (`PhysicsSystem::IgnoreCollision`, §7k) and when a joint holds the two apart. No query reads either: `Wanted`
 sees the entity, its trigger flag, its layer and its mask, the filter's ignored entity and the switched-off rule of S5, and nothing else. So
 after `ignoreCollision(player, platform)` a ray, `IsGrounded`, an overlap or a shape cast cast by or for the player still finds the platform,
-while the solver lets the player through it, and `QueryFilter::ForMover` ("what would this body run into") is a statement about layers and masks only.
-That is blind on purpose for a kinematic character, which the solver never pairs with anything it is not asked to, and it is a
-decision for the card that builds the character controller on these queries (S2) whether a query asked for a mover should skip the mover's
-excepted partners; the script ABI has neither an accept hook nor a second ignored entity to say it with. Until then a game that passes through a
-platform with `ignoreCollision` and asks whether it is grounded on it has the answer above.
+while the solver lets the player through it, and `QueryFilter::ForMover` ("what would this body run into") is a statement about layers and masks only. **That is unchanged**, and held
+unchanged by `testTheControllerWalksThroughWhatTheSolverIsToldToIgnore`, which finds the same crate by `OverlapShape` and by a shape cast while the controller walks through it.
+**The character controller decided** (its decision, and one the owner may overrule: a query option that reads the exceptions would serve every other caller too): a partner the solver was
+told to ignore is NOT AN OBSTACLE TO THE CONTROLLER, because the solver would let the character through it, and the one thing in the scene that stopped at a crate the game said to ignore would
+be the controller. It builds the list once per Move (`PhysicsSystem::CollectIgnoredPartners`: S1's exceptions with the entity in them, and the joints that hold a pair apart, by the solver's own rule:
+enabled, not broken, `collideConnected` false, neither end switched off) and rejects those hits through the cast's accept hook; a rejected target is not swept again. A test holds the helper to the
+solver (the pair drops out of the contact list exactly when the helper names it, for exceptions, joints, `collideConnected`, a disabled or broken joint and a switched-off end). The script ABI has
+neither an accept hook nor a second ignored entity on its queries; its character block does not need them.
 
 **Rays.** `RayGeometry` is registry-free like `CollisionSAT`: `RayObb` is the
 slab test in the box's own frame, `RayCapsule` a cylinder and two end spheres
@@ -3168,6 +3183,12 @@ Listed rather than hidden, in the same spirit as the rest of this document.
   it meets through the positional correction and carries nothing, which is how
   every kinematic body behaved before this was fixed (the Magic Portals spike,
   F1). Joints are unchanged: a joint's end reads no kinematic velocity.
+  `PhysicsSystem::MoveKinematic(registry, entity, worldTarget, dt)` (S2) is the two halves in one call, and **`dt` IS THE GAME TICK, never the solver's step**: a tick of 1/20 runs
+  three steps of 1/60, a rider takes the platform's velocity in every one of them, and so it covers velocity x step x 3 = velocity x tick: a velocity of displacement over the
+  tick carries it by exactly the displacement, and one of displacement over the step carries it three times too far (`testARiderOnALiftIsCarriedByTheTickNotTheSubstep`,
+  which holds both, the second as the known-wrong control). For an unparented body it is the expression a game that moves its platforms by hand writes, `(target - position) / dt`
+  on float vec3 in that order with `dt <= 0` giving the zero vector, so adopting it moves no bit; a parented body is moved by the world delta carried through its parent's matrix, which is the
+  per-frame cache and one step stale, and its velocity is the world one.
 - **Single-threaded, on purpose.** Contacts are resolved in sequence and each one
   writes the velocity the next one reads; splitting that across workers changes
   the answer rather than speeding it up. The job system is spent where the work
@@ -3300,6 +3321,80 @@ draw: the oriented box, the exact sphere and capsule, nearest first, a switched-
 (no handles, no collider-only pick). `PickOptions` is a struct of its own at namespace scope: a default argument `= {}` for a struct
 nested in its own class fails on GCC and Clang. The editor turns collider-only picking on while Debug Draw > Colliders is on, so that a
 volume is selectable exactly when it is visible.
+
+### 7p. The character controller (S2)
+
+A character is an **unparented entity with a kinematic `RigidBodyComponent`, a capsule, box or sphere collider and a `CharacterControllerComponent`**, and it is MOVED, once per game tick, by
+`CharacterController::Move(registry, entity, desiredVelocity, dt)` (`core/CharacterController.hpp`): the caller says the velocity it wants and the controller walks the collider along it through
+the world, collide-and-slide, on the shape casts of 7l. The solver never moves it (a kinematic body is nobody's to push); it only reads the velocity `Move` writes, which is the displacement over the
+tick, so crates and riders feel the character exactly as they feel a platform moved by `MoveKinematic` (7m). `dt` is the game tick, the same number `MoveKinematic` takes. It is a pure function of
+the registry, the velocity and `dt`: float arithmetic in a fixed order under `-ffp-contract=off`, `sqrt`, `DetMath` and glm only, every hit ordered by (distance, then what the character is inside,
+then the lower entity index), every loop bounded; it reads colliders only through `ShapeCastAll` and the overlap query, so S3's exactness and S5's switched-off rule come with it.
+
+**What a Move does, in order.**
+1. *The carry.* If the character stood on an unparented floor last tick and the floor has moved or turned since, the carry is where the floor point it stood on is now, minus where it is: the
+   floor's WHOLE matrix is used (`getModelMatrix`, live, never the per-frame world-matrix cache, which a tick-time move does not update), so a turning platform carries exactly and no angular
+   velocity or `RotateKinematic` is needed. A floor whose position, rotation and scale are bit for bit what they were carries nothing, exactly (a round trip through its inverse matrix would
+   give other bits back, and an idle character on a standing platform must be bit-stable). A character found anywhere but where the last Move left it (a teleport, an edit) is not carried.
+2. *The wanted motion* = velocity x dt with the locked axes of the body taken out (a kinematic body reads none, so the controller applies them), plus the carry, so a platform cannot carry a
+   walker through a wall. A grounded character that is not jumping and has no horizontal input is **idle**: with `stopOnSlope` it gets no downhill component and is held where it stands (it
+   cannot creep on a slope; 1000 idle ticks on 30 degrees are bit-stable, where the same character with the flag off slides). One that walks, with `constantSpeedOnSlope`, has its horizontal
+   input carried into the floor's plane along `up` and rescaled to its own length, so it climbs at the speed it walks on the flat.
+3. *The slide loop.* The collider is cast FATTER by `skinWidth` (the radius and the capsule's height, a box's half extents, a sphere's radius), so the character floats a skin above its floor and
+   a skin from its walls and a cast never starts touching; the cast's own resting band is the skin plus a millimetre (the controller's, not the scene's, 7l). It advances to the contact of the fat
+   collider, takes the into-surface part of the motion and of the velocity out (`slideAlong`), and stops when the motion is shorter than a micron, when a slide would turn back against
+   the motion asked for (a corner), or after `maxSlides` hits. A surface is a FLOOR when its normal is within `maxSlopeDegrees` of `up` (46, not 45: a 45 degree tile's normal has dot 0.7071 and
+   `cos 45` is the same number to the last bit or not, so a limit of exactly 45 would let rounding decide), a CEILING within it of `-up`, a wall otherwise (`ContactSurface`, below). **A wall is
+   not a ramp**: while it has a floor under it (it was grounded, or touched one this Move) a character does not climb a wall by sliding up its face, so a 60 degree ramp is a wall to a walker and a
+   slide to a character that falls onto it. **A start inside something** (a cast reports it at fraction 0 with the way out) is pushed out along the returned normal, at most 0.5 m and four passes
+   in a Move, and a character asked to move nowhere is still checked; one buried deep in a wall is walked out of the NEARER face over several ticks and never thrown across.
+4. *A step* (`stepHeight` above 0): a wall hit whose contact is no higher above the character's feet than the step height, while it is grounded, is tried as up (by the height, or less if something is
+   overhead), forward (as far as the room allows), and down onto what is there; it is taken if the landing is a floor, within the slope limit, no more than the height up, and the real collider fits
+   (an overlap query without the skin: a ceiling the skin misses is not a ceiling it fits under). A collider with a ROUND BOTTOM meets the EDGE of a step before its face, a contact whose normal leans
+   over the slope limit however low the step is, so the floor beyond the edge is looked for a reach ahead (how far the collider reaches sideways), and the motion made is only the tick's own: a step
+   is climbed over the ticks it takes the collider's centre to pass the edge, riding on it. A 0.25 m step is climbed with a height of 0.3 and is a wall (at its edge: x 2.616 for the capsule of the
+   tests, a capsule of radius 0.4 and a skin of 0.02 stopping 0.384 short of it) with 0.2 or 0; a step under a ceiling that leaves the collider no room above it is refused.
+5. *The floor.* Grounded if the loop touched a floor, else (unless it is moving up: a jump is not snapped) a cast down by `snapDistance` if it WAS grounded, by 4 mm if it was not: a floor found within
+   the slope limit is stood on, and a character that was standing is dropped onto it unless it is already there within the cast's tolerance (a millimetre, wider far from the origin, which is what makes an
+   idle character bit-stable: nothing is moved by rounding). `Move` returns the velocity it was given with every surface taken out, for the game to carry to its next tick (`move_and_slide`'s
+   `velocity`), and a grounded character that is not jumping gives back no upward part, so the lift of a slope it was carried up is not mistaken for a jump.
+6. *The state and the write.* `CharacterControllerComponent::state` (grounded, onWall, onCeiling, the floor and wall normals, `floorVelocity` = the carry over the tick (an OUTPUT, for a launch that
+   inherits it or a camera), the floor entity, the character's position in its frame and the frame's pose, the position it ended at, `ticksSinceGrounded` for coyote time), then `MoveKinematic(registry, entity, position, dt)`.
+   `onWall` and `onCeiling` say what THIS Move touched (a character idle against a wall is not touching it by a cast that moved nowhere); `grounded` is probed, so it holds while standing.
+
+**The platform ordering convention.** The carry is the platform's whole move of THIS tick, exactly, if the platform moved BEFORE `Move` was called in the same tick: S35's platform system (before physics),
+or a layer's `OnFixedUpdate` before its own controller call, or a scripted platform earlier in the pool than the scripted character (a scene file's order is the pool's). A platform moved after the
+character is followed one tick late, by at most the platform's own move of a tick (0.033 m at 2 m/s and 60 Hz) and never more (`testAPlatformMovedAfterTheCharacterLagsOneTickAndNoMore`).
+Two scripts have no defined order (`ScriptEngine::Update` walks its view in pool order, and EnTT's order depends on how components were added), so a script-driven platform and a script-driven
+character must not rely on either.
+**The parented-floor limit.** A platform under a parent is not carried: the world-matrix cache is per frame and a parent's matrix is a step stale (7a), so the character tracks nothing and the controller says so
+once (a log line per entity). Nor is a PARENTED CHARACTER moved at all in v1: `Move` refuses it, logs once and changes nothing.
+
+**Pushing.** `pushImpulse` above 0 is a mass, in kilograms: a dynamic body the character runs into receives `pushImpulse x (the speed it closes at)` of impulse along minus the hit normal, at the contact point
+(`PhysicsSystem::AddImpulseAtPoint`, with the inertia of the body AS THE SOLVER WOULD HAVE IT AWAKE: a sleeper takes the spin the woken body would), once per body per Move. 0 leaves a crate a wall. A pushed
+body is still an obstacle for the rest of this Move.
+
+**Whom it walks through** is decided in 7l (a partner the solver was told to ignore, and a body a joint holds apart, are not obstacles). **What a hit is** is `ContactSurface` (`core/ContactSurface.hpp`): pure
+functions over a contact list that name floor, wall and ceiling by the rule above, for a `PhysicsSystem::Contact` list (the exact one) and for the events of `ContactTracker` (a layer reads them a tick old).
+The sign is the whole difficulty: a contact points from a to b, an event already points away from its reader, so the surface normal is `-normal` for self as a, `+normal` for self as b and `-event.normal`
+for every event; `testContactSurfaceClassifiesFloorWallCeiling` runs the same scene through both and holds them equal.
+
+**Script ABI 14.8.** `SupersonicScriptCharacter`: `move`, `moveKinematic`, `addImpulse`, `addImpulseAtPoint`, `trySetHeight` and the record `SupersonicCharacterState` (`ScriptPluginApi.h`). **The own-entity
+rule**: `ScriptEngine` copies a script's transform into its context before the call and writes the context back over it after the LAST script of the pass, so a move the engine makes to the script's own
+entity would be overwritten by the stale position. For the entity the script runs as, a character call pushes the context's position, rotation and scale into the transform first and pulls the transform
+back after, so `ctx->position` is always where the character is and a teleport the script just made is where the controller starts. A call on another entity writes the registry at once.
+
+**The hash.** The controller's `state` is hashed, only for an entity that has the component, and all of it (game code reads `grounded` and `floorVelocity` on a later tick); its authored fields are not state.
+The three RigidBody fields of 7b are folded only when one is not its default. So every existing scene, recording and `kCanonical` hash as they did.
+
+**What it does not do (v1).** Rotate with a turning platform (it keeps its own heading); follow a platform that is parented; move a parented character; one-way platforms and drop-through (`CharacterMoveOptions::accept`
+is the hook S35 plugs into, `dropThrough` is reserved); crouch automatically (`TrySetHeight` is the call, and grows only where there is room); report a wall it is idle against; step up onto a hull's
+slanted facet that is not a floor. Its feel (the defaults 46, 0.02, 0.1; the sample script's numbers) is reasoned, not measured, and wants a person (the handoff of this card names the session).
+
+**Measured** (`tests/test_character.cpp`): the controller agrees with an independent double-precision collide-and-slide over an analytic sphere-against-box sweep on 269 seeded scenes, 243 of them with a
+hit and 88 with a slide, to 3.4 mm at worst (the cast's tolerance is 0.1 mm per contact, and a grazing contact amplifies it: scenes within 0.1 of tangent are excluded as degenerate and counted); capsules and
+boxes, 262 scenes, never end inside what they walked into (deepest real overlap afterwards 0) and walk a clear path in full to 0.2 mm; the idle walker on 30 degrees for 1000 ticks is bit-stable; platform
+offsets stay within 1e-3 over 300 ticks at 60 Hz and at 20 Hz for a constant, a ping-pong and a spinning platform.
 
 ### 8. Concurrency
 

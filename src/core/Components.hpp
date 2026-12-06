@@ -1401,6 +1401,114 @@ struct RigidBodyComponent {
     // gravity (0.16 m/s at 60 Hz, over the 0.05 m/s threshold) is in the velocity, so a body at rest looked like a moving one, and two
     // bodies in contact - a stack, two crates side by side - held each other awake for ever. Runtime state, not serialised, not hashed.
     bool stirringAtStepStart{false};
+
+    // ---- Gravity scale and speed limits (S2) ----
+    //
+    // OPT-IN, all three at the value that does nothing, and a scene that never sets one steps, saves and hashes exactly as it did: the arithmetic
+    // is guarded by the default (`!= 1.0f`, `> 0`), so a body at the defaults executes no multiply and no clamp, and the three are folded into
+    // the state hash, and written to a scene file, only when one of them is not the default.
+    //
+    // gravityScale multiplies the scene's gravity for THIS body: 0.5 floats, 0 hovers, negative rises, 3 is a fast fall. It is the whole of a
+    // "fall multiplier": game code that switches it at the apex writes it at run time, which is why it is hashed. A body whose scale is above 1 is
+    // also given the larger rest thresholds a stronger pull needs (the bounce threshold and the ground plane's rest speed are scaled by the
+    // larger of the pair's scales when it is above 1), or it would hop in place for ever: its own approach per step, s |g| dt, passes the
+    // threshold, 2 |g| dt, for s above 2 (PhysicsSystem.cpp, and ARCHITECTURE.md 7b). A scale of 0 or below leaves the thresholds as they are.
+    float gravityScale{1.0f};
+
+    // Metres per second, 0 = off. The length of the velocity vector is held to this after gravity and the axis locks and before the body is
+    // moved (and, for a body that integrates after the solve, on the velocity the solve left it, Box2D's order). Not a physical law, a game's
+    // tuning: terminal speed of a bullet, of a thrown crate.
+    float maxLinearSpeed{0.0f};
+
+    // Metres per second, 0 = off. The component of the velocity ALONG the scene's gravity (towards where it pulls) is held to this: a terminal
+    // velocity that leaves the sideways speed alone, and does not touch a body that is rising (a negative gravityScale, or thrown up). Measured
+    // along the normalised scene gravity; with no gravity there is no fall and no clamp.
+    float maxFallSpeed{0.0f};
+
+    // The preset a 2D game on this 3D solver wants (Magic Portals' kPlaneLockPosition and kPlaneLockRotation): the body neither moves along `axis`
+    // nor turns about the other two. axis 2 (z, the default) is the usual side-on plane, axis 1 a top-down one. An axis outside 0..2 changes nothing and
+    // returns false. A lock holds a body where it IS: it does not return a body to the plane it has left, so apply it at creation.
+    static bool LockToPlane(RigidBodyComponent& body, int axis = 2) {
+        if (axis < 0 || axis > 2) return false;
+        for (int i = 0; i < 3; ++i) {
+            body.lockPosition[i] = (i == axis);
+            body.lockRotation[i] = (i != axis);
+        }
+        return true;
+    }
+};
+
+// ---- The kinematic character controller (S2) ----
+//
+// The authored half of a character that is MOVED, not simulated: an unparented entity with a kinematic RigidBodyComponent and a capsule, box or sphere
+// collider, moved once per game tick by CharacterController::Move (core/CharacterController.hpp), which collides and slides it against the world through
+// the shape-cast layer (X1) and writes its velocity as displacement over the tick so riders and crates feel it as they feel MoveKinematic. The fields
+// below are scene data (the codec's "CharacterController" object); `state` is runtime, never serialised, and reset by Stop, load and undo like a
+// sleeping flag, and it IS hashed (core/StateHash.cpp, only for an entity that carries the component) because game code reads it on a later tick.
+struct CharacterControllerComponent {
+    // The direction "up" is, unit-ish (normalised where it is used; a zero or non-finite vector is +Y). A 2D side-on game leaves it +Y.
+    glm::vec3 up{0.0f, 1.0f, 0.0f};
+
+    // A surface whose normal is within this angle of up is a FLOOR (walkable); steeper is a wall, and a normal facing down within it is a ceiling.
+    // 46 and not 45: a 45 degree tile's normal has dot 0.7071 and cos(45) is the same number to the last bit or not, so a limit of exactly 45 lets
+    // rounding decide whether a 45 degree tile is walkable. Held to 0..89 where it is used (the inspector clamps it too).
+    float maxSlopeDegrees{46.0f};
+
+    // The tallest step it walks up, metres. 0 = off (the 2D default); the 3D creation preset sets 0.3.
+    float stepHeight{0.0f};
+
+    // The gap kept between the collider and what it touches, metres: the shape is cast `skinWidth` fatter than it is, so the character floats this far
+    // above its floor and from its walls and the cast never starts in contact. Also the band the controller calls resting (its own, not the scene's).
+    float skinWidth{0.02f};
+
+    // How far below the feet a grounded character looks for floor to stay on when it walks off a slope or a lip: it is dropped onto a floor within it (and
+    // within the slope limit) instead of leaving the ground for a tick. Not applied while the character is moving up (a jump).
+    float snapDistance{0.1f};
+
+    // The most times one Move re-aims its motion along a surface it has hit (1..16).
+    int maxSlides{4};
+
+    // An idle walker (no horizontal input) on a floor within the limit is held where it stands and gets no downhill component.
+    bool stopOnSlope{true};
+
+    // On a floor within the limit the horizontal input is carried along the floor, at the same speed as on the flat.
+    bool constantSpeedOnSlope{true};
+
+    // A rider is carried by the unparented floor it stands on (a moving or turning platform), tracked in the floor's own frame.
+    bool inheritPlatformVelocity{true};
+
+    // > 0: a dynamic body the walker runs into receives an impulse of pushImpulse x (the speed it closes at) along minus the hit normal, once per hit, at the
+    // contact point. The unit is a mass, kilograms: the weight of the shove. 0 = crates are plain obstacles.
+    float pushImpulse{0.0f};
+
+    struct State {
+        bool grounded{false};
+        bool onWall{false};
+        bool onCeiling{false};
+
+        // The surface normals of the last Move (a floor's within the slope limit, the most vertical wall touched), zero where there was none.
+        glm::vec3 floorNormal{0.0f};
+        glm::vec3 wallNormal{0.0f};
+
+        // OUTPUT: how the floor moved under the character over the last Move, as a velocity (the carry / the tick). For a launch that inherits it, a camera.
+        glm::vec3 floorVelocity{0.0f};
+
+        // What it stands on, and where: the character's position in the unparented floor's own frame at the end of the last Move, and the floor's pose (position,
+        // rotation, scale) at that time, so that a floor that did not move carries nothing, exactly. entt::null when not grounded on something that can carry.
+        entt::entity floorEntity{entt::null};
+        glm::vec3 floorLocalPoint{0.0f};
+        glm::vec3 floorPosition{0.0f};
+        glm::vec3 floorRotation{0.0f};
+        glm::vec3 floorScale{1.0f};
+
+        // Where the character was at the end of the last Move: a character found anywhere else at the start of the next (a teleport, an edit) is not carried to where the floor point
+        // it remembers has gone.
+        glm::vec3 lastPosition{0.0f};
+
+        // Moves since it last stood on a floor: 0 while grounded, counting up while it is not (saturating), for coyote time.
+        uint32_t ticksSinceGrounded{0};
+    };
+    State state;
 };
 
 // The surface a collider presents when it has no rigid body: level geometry.

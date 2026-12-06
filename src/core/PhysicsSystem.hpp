@@ -519,6 +519,53 @@ public:
     static void ShapeCastAll(entt::registry& registry, const PhysicsShape& shape, const glm::vec3& motion,
                              const QueryFilter& filter, const ShapeCastOptions& options,
                              std::vector<ShapeCastHit>& out, size_t maxHits = 0);
+
+    // ---- Impulses and kinematic moves (S2) ----------------------------------------------------------
+    //
+    // The first way to push a body that is not a script's addForce (which divides by mass and feeds even a kinematic body a velocity nothing integrates, and is
+    // left as it is). An impulse is a change of momentum, in kilogram metres per second: velocity += impulse / mass. All of them are refused (false, or 0) for an
+    // entity that is not a live, switched-on entity with a transform and a RigidBodyComponent that is dynamic (not kinematic, mass above 0), and for an argument that
+    // is not a finite number; a refusal changes nothing. The per-axis locks apply (a locked axis takes none), and a sleeping body is woken by the next Update through
+    // the rule that already woke a body whose velocity was written from outside, with no new wake code.
+    static bool AddImpulse(entt::registry& registry, entt::entity entity, const glm::vec3& impulse);
+
+    // An impulse at a world point: the linear part of AddImpulse, and the spin inverseInertia * cross(point - centre, impulse), with the inverse inertia of the
+    // body AS THE SOLVER WOULD HAVE IT AWAKE (a sleeping body's tensor is stored as zero while it sleeps, and the solver recomputes it on the step that wakes it, so
+    // a sleeper's spin is what the woken body gets and not nothing), the angular lock mask, and `centre` the collider's world centre, which is where the solver's
+    // arms start. A body with no collider has no inertia to turn it: the linear part only.
+    static bool AddImpulseAtPoint(entt::registry& registry, entt::entity entity, const glm::vec3& impulse, const glm::vec3& worldPoint);
+
+    // A change of angular momentum: spin += inverseInertia * impulse, the same tensor. A frozen or locked rotation takes none.
+    static bool AddAngularImpulse(entt::registry& registry, entt::entity entity, const glm::vec3& impulse);
+
+    // An impulse of `impulseAtCentre` along the direction from `centre` to each dynamic body whose collider overlaps the sphere (OverlapSphere's rules: the layer
+    // mask, no triggers), scaled by 1 - falloff * (distance / radius): falloff 0 is the same push everywhere inside, 1 is none at the edge, and a value between
+    // blends (held to 0..1). Distance is from `centre` to the body's collider centre; a body at the centre is pushed along +Y. Returns how many bodies were pushed.
+    // Each is a plain AddImpulse (the centre of mass, no spin), so the order the bodies are visited in cannot matter. A radius or an impulse that is not a finite
+    // number, or a radius that is not positive, pushes nothing.
+    static int AddRadialImpulse(entt::registry& registry, const glm::vec3& centre, float radius, float impulseAtCentre, float falloff,
+                                uint32_t layerMask = kQueryAllLayers);
+
+    // THE WORLD INVERSE INERTIA the three calls above use, exposed so a test can hold it against the solver's: false for an entity with no collider or no body.
+    // Computed from the same extents the solver's gather uses and the same functions, but as if the body were awake. `outCentre` is the collider's world centre. (Not const: a hull's decomposition is built on demand into the registry's cache.)
+    static bool WorldInverseInertia(entt::registry& registry, entt::entity entity, glm::mat3& outInverseInertia, glm::vec3& outCentre);
+
+    // Moves a KINEMATIC body to `worldTarget` and gives it the velocity that did it: velocity = (target - position) / dt, then position = target, for an
+    // unparented body exactly the expression a game that moves its platforms by hand writes (Magic Portals' Mover: the same float arithmetic in the same order, and
+    // `dt <= 0` writes the zero vector), so adopting it moves no bit. A parented body is moved by the world delta carried through its parent's matrix the way the solver
+    // carries a velocity, and its velocity is the world one.
+    //
+    // `dt` IS THE TIME UNTIL THIS BODY'S NEXT MOVE, WHICH IS THE GAME TICK (EngineLayer::OnFixedUpdate's fixedDelta, a script's ctx->deltaTime), NOT THE PHYSICS STEP.
+    // A tick runs N = lround(tick / step) solver steps of tick / N, and a rider on the body takes its velocity in every one of them and travels velocity x step x N =
+    // velocity x tick, so a velocity of displacement / tick carries it by exactly the displacement. Passing the step at a 20 Hz tick (three steps) carries a rider three
+    // times too far. Returns false, changing nothing, for an entity that is not kinematic or a target that is not a finite number; true otherwise.
+    static bool MoveKinematic(entt::registry& registry, entt::entity entity, const glm::vec3& worldTarget, float dt);
+
+    // The entities the solver will not pair `entity` with, which no query reads: the partners S1's IgnoreCollision named and the bodies a joint holds apart
+    // (an enabled, unbroken joint whose collideConnected is false, to or from `entity`; a joint is ignored when either end is switched off, as the solver does).
+    // APPENDED to `out`, sorted and without repeats. The character controller casts around them (core/CharacterController.cpp): the solver would let it through, and a
+    // controller that stopped at a crate the game said to ignore would be the one thing in the scene that did not.
+    static void CollectIgnoredPartners(const entt::registry& registry, entt::entity entity, std::vector<entt::entity>& out);
 };
 
 } // namespace Supersonic

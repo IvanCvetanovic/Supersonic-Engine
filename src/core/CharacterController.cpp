@@ -1,0 +1,559 @@
+#include "core/CharacterController.hpp"
+
+#include <algorithm>
+#include <cfloat>
+#include <cmath>
+#include <cstdint>
+#include <unordered_set>
+
+#include "core/Activation.hpp"
+#include "core/Components.hpp"
+#include "core/ContactSurface.hpp"
+#include "core/Log.hpp"
+
+namespace Supersonic {
+
+namespace {
+
+// Every number below is a decision, and each says what it is for. None is a setting: the settings are the component's.
+
+// A motion shorter than this is no motion (the slide loop ends, a step is not tried).
+constexpr float kMinMotion = 1.0e-6f;
+
+// A cast from where the character stands is asked about the collider fattened by the skin; the collider itself may be this much INSIDE what it touches (the cast's resting band is
+// the skin plus this) before the controller calls it an overlap and pushes it out. A millimetre: what a cast leaves at a contact is a tolerance of 0.1 mm.
+constexpr float kRestSlack = 1.0e-3f;
+
+// The most a Move pushes a character out of what it starts inside, metres, and the most passes of that: a character put 10 cm into a wall is out in a tick or two, one put deep into a
+// thick wall is walked out over several ticks and never thrown across it.
+constexpr float kMaxDepenetration = 0.5f;
+constexpr int kMaxDepenetrationPasses = 4;
+
+// How far below it a character that was not grounded looks for ground to say it is standing (it is not moved there: only a grounded one is snapped).
+constexpr float kGroundProbe = 0.004f;
+
+// A horizontal speed under this is no walking (an idle character on a slope is held), and a rise slower than this is no jump.
+constexpr float kIdleSpeed = 1.0e-4f;
+constexpr float kRiseSpeed = 1.0e-3f;
+
+// The hard cap on casts in one Move: the slide limit, the depenetration passes and a margin.
+constexpr int kMaxCasts = 40;
+
+// Two hits whose distances are within this tie, and the lower entity index wins.
+constexpr float kTieDistance = 1.0e-5f;
+
+// How many nearest hits a cast asks for so that a tie can be broken by entity index.
+constexpr size_t kTieCandidates = 8;
+
+// The warnings logged, once per (entity, reason).
+std::unordered_set<uint64_t>& warned() {
+    static std::unordered_set<uint64_t> keys;
+    return keys;
+}
+int g_warnings = 0;
+
+void warnOnce(entt::entity entity, int reason, const char* text) {
+    const uint64_t key = (static_cast<uint64_t>(static_cast<uint32_t>(entity)) << 8) | static_cast<uint64_t>(reason);
+    if (!warned().insert(key).second) return;
+    ++g_warnings;
+    SUPERSONIC_LOG_WARN("CharacterController") << text << std::endl;
+}
+
+bool finite3(const glm::vec3& v) { return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z); }
+
+glm::vec3 unitUp(const glm::vec3& up) {
+    const float length = glm::length(up);
+    if (!std::isfinite(length) || length < 1.0e-6f) return glm::vec3(0.0f, 1.0f, 0.0f);
+    return up / length;
+}
+
+bool hasParent(const entt::registry& registry, entt::entity entity) {
+    const auto* hierarchy = registry.try_get<HierarchyComponent>(entity);
+    return hierarchy != nullptr && hierarchy->parent != entt::null && registry.valid(hierarchy->parent);
+}
+
+// How far below its centre a shape reaches along -up: a sphere its radius, a capsule its radius and the tilt of its segment, a box the sum of its half extents along its own axes.
+float reachDown(const PhysicsShape& shape, const glm::vec3& up) {
+    switch (shape.kind) {
+    case PhysicsShape::Kind::Sphere: return shape.radius;
+    case PhysicsShape::Kind::Capsule: {
+        const float halfSegment = std::max(shape.height * 0.5f - shape.radius, 0.0f);
+        return shape.radius + halfSegment * std::fabs(glm::dot(shape.orientation[1], up));
+    }
+    case PhysicsShape::Kind::Box: {
+        float reach = 0.0f;
+        for (int axis = 0; axis < 3; ++axis) reach += std::fabs(glm::dot(shape.orientation[axis], up)) * shape.halfExtent[axis];
+        return reach;
+    }
+    }
+    return 0.0f;
+}
+
+PhysicsShape fattened(PhysicsShape shape, float skin) {
+    switch (shape.kind) {
+    case PhysicsShape::Kind::Sphere: shape.radius += skin; break;
+    case PhysicsShape::Kind::Capsule: shape.radius += skin; shape.height += 2.0f * skin; break;
+    case PhysicsShape::Kind::Box: shape.halfExtent += glm::vec3(skin); break;
+    }
+    return shape;
+}
+
+// The hook the casts are given: a partner the solver does not pair the character with is no obstacle, then the caller's own hook.
+struct AcceptState {
+    const std::vector<entt::entity>* partners{nullptr};
+    bool (*chained)(void*, const ShapeCastHit&){nullptr};
+    void* chainedUser{nullptr};
+};
+
+bool acceptHit(void* user, const ShapeCastHit& candidate) {
+    const auto* state = static_cast<const AcceptState*>(user);
+    if (state->partners != nullptr && std::binary_search(state->partners->begin(), state->partners->end(), candidate.entity)) return false;
+    return state->chained == nullptr || state->chained(state->chainedUser, candidate);
+}
+
+// Everything a cast of the character needs, built once per Move.
+struct Caster {
+    entt::registry& registry;
+    PhysicsShape fat;                  // the collider fattened by the skin, centre = where the character is now
+    glm::vec3 anchor;                  // the transform position that centre belongs to
+    float reach{0.0f};                 // how far the fattened collider reaches sideways from its centre: how far ahead a step has to look to see the top it is going onto
+    QueryFilter filter;
+    ShapeCastOptions options;
+    AcceptState accept;
+    std::vector<entt::entity> partners;
+    std::vector<ShapeCastHit> scratch;
+
+    // The nearest hit of the fattened collider, standing at `position`, along `motion`: a tie within kTieDistance goes to the lower entity index (the walk's own order is the registry's history).
+    ShapeCastHit cast(const glm::vec3& position, const glm::vec3& motion) {
+        PhysicsShape at = fat;
+        at.centre = fat.centre + (position - anchor);
+        scratch.clear();
+        PhysicsSystem::ShapeCastAll(registry, at, motion, filter, options, scratch, kTieCandidates);
+        if (scratch.empty()) return ShapeCastHit{};
+        // Among the hits that tie (they are sorted by distance, and a start inside something and a touch of something else are both at 0), what the character is INSIDE comes first and the deepest of it:
+        // it has to be pushed out before anything else is asked of it. Then the lower entity index.
+        size_t best = 0;
+        for (size_t i = 1; i < scratch.size(); ++i) {
+            if (!(scratch[i].distance <= scratch[0].distance + kTieDistance)) break;   // sorted: nothing later ties either
+            const ShapeCastHit& a = scratch[i];
+            const ShapeCastHit& b = scratch[best];
+            if (a.startsOverlapping != b.startsOverlapping) {
+                if (a.startsOverlapping) best = i;
+            } else if (a.startsOverlapping && a.penetration != b.penetration) {
+                if (a.penetration > b.penetration) best = i;
+            } else if (entt::to_entity(a.entity) < entt::to_entity(b.entity)) {
+                best = i;
+            }
+        }
+        return scratch[best];
+    }
+};
+
+// What the character touched, collected over a Move: the best floor (the flattest, then the lower entity), the most vertical wall, a ceiling.
+struct Touched {
+    bool floor{false};
+    bool wall{false};
+    bool ceiling{false};
+    float floorDot{-2.0f};
+    float wallDot{2.0f};
+    glm::vec3 floorNormal{0.0f};
+    glm::vec3 wallNormal{0.0f};
+    entt::entity floorEntity{entt::null};
+    entt::entity wallEntity{entt::null};
+
+    static bool lower(entt::entity a, entt::entity b) {
+        if (b == entt::null) return true;
+        if (a == entt::null) return false;
+        return entt::to_entity(a) < entt::to_entity(b);
+    }
+
+    void note(ContactSurface::Kind kind, const glm::vec3& normal, entt::entity entity, const glm::vec3& up) {
+        const float along = glm::dot(normal, up);
+        switch (kind) {
+        case ContactSurface::Kind::Floor:
+            if (along > floorDot || (along == floorDot && lower(entity, floorEntity))) {
+                floorDot = along;
+                floorNormal = normal;
+                floorEntity = entity;
+            }
+            floor = true;
+            break;
+        case ContactSurface::Kind::Ceiling: ceiling = true; break;
+        case ContactSurface::Kind::Wall: {
+            const float vertical = std::fabs(along);
+            if (vertical < wallDot || (vertical == wallDot && lower(entity, wallEntity))) {
+                wallDot = vertical;
+                wallNormal = normal;
+                wallEntity = entity;
+            }
+            wall = true;
+            break;
+        }
+        }
+    }
+};
+
+} // namespace
+
+int CharacterController::LoggedWarnings() { return g_warnings; }
+
+CharacterMoveResult CharacterController::Move(entt::registry& registry, entt::entity entity, const glm::vec3& desiredVelocity, float dt, const CharacterMoveOptions& options) {
+    CharacterMoveResult result;
+    const auto refuse = [&result]() {
+        result = CharacterMoveResult{};
+        result.refused = true;
+        return result;
+    };
+
+    if (entity == entt::null || !registry.valid(entity)) return refuse();
+    if (!finite3(desiredVelocity) || !std::isfinite(dt)) return refuse();
+    auto* transform = registry.try_get<TransformComponent>(entity);
+    auto* rigid = registry.try_get<RigidBodyComponent>(entity);
+    auto* controller = registry.try_get<CharacterControllerComponent>(entity);
+    if (transform == nullptr || rigid == nullptr || controller == nullptr || !rigid->isKinematic) {
+        warnOnce(entity, 1, "Move was called on an entity that is not a character: it needs a TransformComponent, a kinematic RigidBodyComponent and a CharacterControllerComponent.");
+        return refuse();
+    }
+    // A switched-off entity is not in the world (core/Activation.hpp): it is not moved, and that is no mistake of the game's.
+    if (Activation::Any(registry) && !Activation::IsActive(registry, entity)) return refuse();
+    if (hasParent(registry, entity)) {
+        warnOnce(entity, 2, "A parented character is not supported (v1): it is not moved. Unparent it, or move its parent.");
+        return refuse();
+    }
+    PhysicsShape shape;
+    if (!PhysicsShape::OfEntity(registry, entity, shape)) {
+        warnOnce(entity, 3, "A character needs a capsule, box or sphere collider: it is not moved.");
+        return refuse();
+    }
+
+    CharacterControllerComponent::State& state = controller->state;
+    const glm::vec3 start = transform->position;
+
+    // dt <= 0: a call that moves nothing and says so to the solver (a zero velocity), as MoveKinematic does.
+    if (!(dt > 0.0f)) {
+        rigid->velocity = glm::vec3(0.0f);
+        result.velocity = desiredVelocity;
+        return result;
+    }
+
+    // ---- The numbers of this Move, made safe ----
+    const glm::vec3 up = unitUp(controller->up);
+    const float cosSlope = ContactSurface::SlopeCosine(controller->maxSlopeDegrees);
+    const float skin = std::isfinite(controller->skinWidth) ? std::min(std::max(controller->skinWidth, 0.0005f), 0.5f) : 0.02f;
+    const int maxSlides = std::min(std::max(controller->maxSlides, 1), 16);
+    const float snap = std::isfinite(controller->snapDistance) ? std::min(std::max(controller->snapDistance, 0.0f), 10.0f) : 0.1f;
+    const float stepHeight = std::isfinite(controller->stepHeight) ? std::min(std::max(controller->stepHeight, 0.0f), 10.0f) : 0.0f;
+    const float pushImpulse = std::isfinite(controller->pushImpulse) ? std::max(controller->pushImpulse, 0.0f) : 0.0f;
+    const bool lockX = rigid->lockPosition.x, lockY = rigid->lockPosition.y, lockZ = rigid->lockPosition.z;
+    const auto lockOut = [lockX, lockY, lockZ](glm::vec3 v) {
+        if (lockX) v.x = 0.0f;
+        if (lockY) v.y = 0.0f;
+        if (lockZ) v.z = 0.0f;
+        return v;
+    };
+    // Where the cast may leave a character from a point at rest: scale aware, like the cast's own tolerance, so a character far from the origin is not snapped back and forth by rounding.
+    const float coordinate = std::max(std::fabs(start.x), std::max(std::fabs(start.y), std::fabs(start.z)));
+    const float deadband = std::max(1.0e-3f, 32.0f * FLT_EPSILON * coordinate);
+
+    Caster caster{registry, fattened(shape, skin), start, 0.0f, QueryFilter::ForMover(registry, entity), ShapeCastOptions{}, AcceptState{}, {}, {}};
+    caster.reach = caster.fat.kind == PhysicsShape::Kind::Box ? std::max(caster.fat.halfExtent.x, std::max(caster.fat.halfExtent.y, caster.fat.halfExtent.z)) : caster.fat.radius;
+    PhysicsSystem::CollectIgnoredPartners(registry, entity, caster.partners);
+    caster.options.reportInitialOverlap = true;
+    // Its own band: the fattened collider touching a surface is a distance of 0, and a start inside by up to the skin and a millimetre is the character standing a skin's width from it, not an overlap.
+    caster.options.initialOverlapDepth = skin + kRestSlack;
+    caster.accept.partners = caster.partners.empty() ? nullptr : &caster.partners;
+    caster.accept.chained = options.accept;
+    caster.accept.chainedUser = options.acceptUser;
+    if (caster.accept.partners != nullptr || caster.accept.chained != nullptr) {
+        caster.options.accept = &acceptHit;
+        caster.options.acceptUser = &caster.accept;
+    }
+
+    // ---- 1. The carry: where the floor point the character stood on is now ----
+    glm::vec3 carry(0.0f);
+    const bool wasGrounded = state.grounded;
+    if (controller->inheritPlatformVelocity && wasGrounded && state.floorEntity != entt::null && registry.valid(state.floorEntity) && start == state.lastPosition &&
+        !(Activation::Any(registry) && !Activation::IsActive(registry, state.floorEntity)) && !hasParent(registry, state.floorEntity)) {
+        if (const auto* floor = registry.try_get<TransformComponent>(state.floorEntity)) {
+            // A floor that has not moved since the end of the last Move carries nothing, EXACTLY: a round trip through its inverse matrix would not give the same bits back.
+            const bool unchanged = floor->position == state.floorPosition && floor->rotation == state.floorRotation && floor->scale == state.floorScale;
+            if (!unchanged) {
+                const glm::vec3 now = glm::vec3(floor->getModelMatrix() * glm::vec4(state.floorLocalPoint, 1.0f));
+                if (finite3(now)) carry = lockOut(now - start);
+            }
+        }
+    }
+
+    // ---- 2. The wanted motion ----
+    glm::vec3 wanted = lockOut(desiredVelocity);
+    const float rise = glm::dot(wanted, up);
+    const bool jumping = rise > kRiseSpeed;
+    const glm::vec3 horizontal = wanted - up * rise;
+    const float walking = glm::length(horizontal);
+    if (wasGrounded && !jumping) {
+        if (walking <= kIdleSpeed) {
+            // Idle on a floor within the limit: no downhill component, held where it stands (the floor snap keeps it on the floor if the floor moves).
+            if (controller->stopOnSlope) wanted = lockOut(horizontal);
+        } else if (controller->constantSpeedOnSlope) {
+            // Along the floor, at the speed it walks on the flat: the horizontal wish carried into the floor's plane along `up`, then rescaled to its own length.
+            glm::vec3 normal = state.floorNormal;
+            if (!(glm::length(normal) > 0.5f)) normal = up;
+            const float facing = glm::dot(up, normal);
+            if (facing > 1.0e-3f) {
+                glm::vec3 along = horizontal - up * (glm::dot(horizontal, normal) / facing);
+                const float alongLength = glm::length(along);
+                if (alongLength > 1.0e-6f) along *= walking / alongLength;
+                wanted = lockOut(along + up * rise);
+            }
+        }
+    }
+
+    glm::vec3 remaining = lockOut(wanted * dt + carry);
+    const glm::vec3 original = remaining;
+    glm::vec3 velocity = wanted;   // what it carries to the next tick: the same, with every surface taken out
+    glm::vec3 position = start;
+
+    // ---- 3. The slide loop ----
+    Touched touched;
+    std::vector<entt::entity> pushed;
+    int depenetrations = 0;
+    float depenetrated = 0.0f;
+    int slides = 0;
+    int casts = 0;
+
+    // The surface a hit or a push-out reports: recorded, and for a hit the motion and the velocity lose what goes into it.
+    const auto slideAlong = [&](glm::vec3& vector, const glm::vec3& normal) {
+        const float into = glm::dot(vector, normal);
+        if (into < 0.0f) vector -= normal * into;
+    };
+
+    // A character that is asked to move nowhere is still pushed out of what it was put inside: a cast of a hair's length says whether it starts inside anything.
+    if (!(glm::length(remaining) >= kMinMotion)) {
+        while (depenetrations < kMaxDepenetrationPasses && depenetrated < kMaxDepenetration && casts < kMaxCasts) {
+            ++casts;
+            const ShapeCastHit inside = caster.cast(position, -up * 1.0e-3f);
+            if (!(inside.hit && inside.startsOverlapping)) break;
+            const float push = std::min(inside.penetration, kMaxDepenetration - depenetrated);
+            position += lockOut(inside.normal * push);
+            depenetrated += push;
+            ++depenetrations;
+            touched.note(ContactSurface::KindOf(inside.normal, up, cosSlope), inside.normal, inside.entity, up);
+        }
+    }
+
+    while (casts < kMaxCasts) {
+        const float length = glm::length(remaining);
+        if (!(length >= kMinMotion)) break;
+        ++casts;
+        const ShapeCastHit hit = caster.cast(position, remaining);
+        if (!hit.hit) {
+            position += remaining;
+            remaining = glm::vec3(0.0f);
+            break;
+        }
+
+        const glm::vec3 raw = hit.normal;
+        // The plane this surface constrains the character to, in the world it can move in: a locked axis is taken out of the normal (a surface across a plane-locked world blocks
+        // along the plane's own part of its normal only), and a normal that is wholly along a locked axis constrains nothing.
+        glm::vec3 normal = lockOut(raw);
+        const float normalLength = glm::length(normal);
+        normal = normalLength > 1.0e-3f ? normal / normalLength : glm::vec3(0.0f);
+
+        if (hit.startsOverlapping) {
+            // Started inside: the way out, bounded. The surface it is pushed off is a surface it touches.
+            if (depenetrations < kMaxDepenetrationPasses && depenetrated < kMaxDepenetration) {
+                const float push = std::min(hit.penetration, kMaxDepenetration - depenetrated);
+                position += lockOut(raw * push);
+                depenetrated += push;
+                ++depenetrations;
+                touched.note(ContactSurface::KindOf(raw, up, cosSlope), raw, hit.entity, up);
+                continue;
+            }
+            // Out of passes and still inside: it cannot be moved out this tick, and what it is inside blocks the motion that goes into it, as a hit at distance 0.
+        }
+
+        const float travel = hit.startsOverlapping ? 0.0f : std::min(hit.distance, length);
+        const glm::vec3 direction = remaining / length;
+        position += direction * travel;
+        remaining = direction * (length - travel);
+
+        const ContactSurface::Kind kind = ContactSurface::KindOf(raw, up, cosSlope);
+        touched.note(kind, raw, hit.entity, up);
+
+        // A dynamic body in the way is pushed, once per Move, along the way the character is going, by what it is closing at.
+        if (pushImpulse > 0.0f && hit.entity != entt::null && std::find(pushed.begin(), pushed.end(), hit.entity) == pushed.end()) {
+            const auto* body = registry.try_get<RigidBodyComponent>(hit.entity);
+            if (body != nullptr && !body->isKinematic && body->mass > 0.0f) {
+                const float approach = -glm::dot(velocity, raw);
+                if (approach > 0.0f) {
+                    pushed.push_back(hit.entity);
+                    PhysicsSystem::AddImpulseAtPoint(registry, hit.entity, -raw * (pushImpulse * approach), hit.point);
+                }
+            }
+        }
+
+        // A wall in the way of a grounded character may be a step. Up by the step height (less if something is overhead), forward at that height, and down onto what is there. A collider with
+        // a round bottom (a capsule, a sphere) meets the EDGE of a step first, a contact whose normal leans over the slope limit however low the step is, so the floor beyond the edge is looked for
+        // by a reach ahead (how far the collider reaches sideways), and only then is the motion made, as far as the tick's own motion goes: a step is climbed over the ticks it takes the
+        // collider's centre to pass the edge, riding on it, and a ramp too steep to walk (whose plane has no flat top beyond it) is not.
+        if (kind == ContactSurface::Kind::Wall && stepHeight > 0.0f && (wasGrounded || touched.floor) && !hit.startsOverlapping &&
+            // The thing it ran into is no higher above its feet than it can step (a round bottom would otherwise ride a step a little taller than the height asked for).
+            glm::dot(hit.point - (caster.fat.centre + (position - caster.anchor)), up) + reachDown(caster.fat, up) <= stepHeight + 1.0e-3f) {
+            const glm::vec3 across = remaining - up * glm::dot(remaining, up);
+            const float acrossLength = glm::length(across);
+            if (acrossLength >= 1.0e-4f) {
+                const glm::vec3 forwardDirection = across / acrossLength;
+                const ShapeCastHit overhead = caster.cast(position, up * stepHeight);
+                const float lift = overhead.hit ? (overhead.startsOverlapping ? 0.0f : overhead.distance) : stepHeight;
+                if (lift >= 1.0e-3f) {
+                    const glm::vec3 raised = position + up * lift;
+                    const float look = std::max(acrossLength, caster.reach);
+                    const ShapeCastHit ahead = caster.cast(raised, forwardDirection * look);
+                    const float room = ahead.hit ? (ahead.startsOverlapping ? 0.0f : std::min(ahead.distance, look)) : look;
+                    const float forward = std::min(room, acrossLength);
+                    if (forward >= 1.0e-3f) {
+                        const glm::vec3 beyond = raised + forwardDirection * room;
+                        const ShapeCastHit top = caster.cast(beyond, -up * (lift + 0.005f));
+                        if (top.hit && !top.startsOverlapping && ContactSurface::KindOf(top.normal, up, cosSlope) == ContactSurface::Kind::Floor) {
+                            const glm::vec3 moved = raised + forwardDirection * forward;
+                            const ShapeCastHit land = caster.cast(moved, -up * (lift + 0.005f));
+                            const glm::vec3 landed = (land.hit && !land.startsOverlapping) ? moved - up * land.distance : moved;
+                            const float climbed = glm::dot(landed - position, up);
+                            if (climbed >= 1.0e-3f && climbed <= stepHeight + 1.0e-3f) {
+                                // The real collider must fit where it lands (the fattened one was cast, and a ceiling the skin misses is not a ceiling it fits under).
+                                PhysicsShape there = shape;
+                                there.centre = shape.centre + (landed - start);
+                                std::vector<PhysicsSystem::OverlapHit> inside;
+                                PhysicsSystem::OverlapShapeHits(registry, there, inside, caster.filter);
+                                bool fits = true;
+                                for (const auto& overlap : inside) {
+                                    if (overlap.depth > kRestSlack && !std::binary_search(caster.partners.begin(), caster.partners.end(), overlap.entity)) fits = false;
+                                }
+                                if (fits) {
+                                    position = landed;
+                                    remaining -= forwardDirection * forward;
+                                    // It stands on the floor it is climbing onto, though it rests on the edge for now.
+                                    touched.note(ContactSurface::Kind::Floor, top.normal, top.entity, up);
+                                    ++slides;
+                                    if (slides >= maxSlides) break;
+                                    continue;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Slide: the part of the motion and of the velocity that goes into the surface is taken out.
+        if (normal != glm::vec3(0.0f)) {
+            slideAlong(remaining, normal);
+            slideAlong(velocity, normal);
+            // A wall is not a ramp: while it has a floor under it a character does not climb one by sliding up its face.
+            if (kind == ContactSurface::Kind::Wall && (wasGrounded || touched.floor)) {
+                const float upward = glm::dot(remaining, up);
+                if (upward > 0.0f) remaining -= up * upward;
+                const float upwardVelocity = glm::dot(velocity, up);
+                if (upwardVelocity > 0.0f) velocity -= up * upwardVelocity;
+            }
+        }
+        // A slide that turns back against the motion asked for is a corner: it stops there.
+        if (glm::dot(remaining, original) <= 0.0f) remaining = glm::vec3(0.0f);
+        ++slides;
+        if (slides >= maxSlides) break;
+    }
+
+    // ---- 4. The floor ----
+    bool grounded = touched.floor;
+    glm::vec3 floorNormal = touched.floorNormal;
+    entt::entity floorEntity = touched.floorEntity;
+    if (!grounded && !jumping) {
+        const float reach = (wasGrounded && snap > 0.0f) ? snap : kGroundProbe;
+        const ShapeCastHit below = caster.cast(position, -up * reach);
+        if (below.hit && ContactSurface::KindOf(below.normal, up, cosSlope) == ContactSurface::Kind::Floor) {
+            grounded = true;
+            floorNormal = below.normal;
+            floorEntity = below.entity;
+            // A character that was standing is dropped onto the floor it walked off the edge of a slope to, unless it is already there within the cast's tolerance.
+            if (wasGrounded && !below.startsOverlapping && below.distance > deadband) position -= lockOut(up * below.distance);
+        }
+    }
+
+    // A character that is standing is not rising: a slope it was carried up along must not come back to the game as a jump, and a floor has already taken the fall out of the velocity.
+    if (grounded && !jumping) {
+        const float upward = glm::dot(velocity, up);
+        if (upward > 0.0f) velocity -= up * upward;
+    }
+
+    // ---- 5. The state, and the write ----
+    state.grounded = grounded;
+    state.onWall = touched.wall;
+    state.onCeiling = touched.ceiling;
+    state.floorNormal = grounded ? floorNormal : glm::vec3(0.0f);
+    state.wallNormal = touched.wall ? touched.wallNormal : glm::vec3(0.0f);
+    state.ticksSinceGrounded = grounded ? 0u : (state.ticksSinceGrounded < 0xFFFFFFFFu ? state.ticksSinceGrounded + 1u : state.ticksSinceGrounded);
+
+    // What it stands on, in the floor's own frame: the next Move starts from where this point is then.
+    state.floorEntity = entt::null;
+    state.floorVelocity = glm::vec3(0.0f);
+    if (grounded && floorEntity != entt::null && registry.valid(floorEntity)) {
+        if (const auto* floor = registry.try_get<TransformComponent>(floorEntity)) {
+            if (hasParent(registry, floorEntity)) {
+                warnOnce(floorEntity, 4, "The floor a character stands on is parented: it is not carried (v1). Move a floor that is not under a parent to carry a character.");
+            } else {
+                const glm::vec3 local = glm::vec3(glm::inverse(floor->getModelMatrix()) * glm::vec4(position, 1.0f));
+                if (finite3(local)) {
+                    state.floorEntity = floorEntity;
+                    state.floorLocalPoint = local;
+                    state.floorPosition = floor->position;
+                    state.floorRotation = floor->rotation;
+                    state.floorScale = floor->scale;
+                    state.floorVelocity = carry / dt;
+                }
+            }
+        }
+    }
+    state.lastPosition = position;
+
+    // The position and the velocity that carries a rider the same way: displacement over the tick, written by the call every kinematic body is moved by.
+    PhysicsSystem::MoveKinematic(registry, entity, position, dt);
+
+    result.moved = position - start;
+    result.velocity = velocity;
+    result.slides = slides;
+    return result;
+}
+
+bool CharacterController::TrySetHeight(entt::registry& registry, entt::entity entity, float newHeight) {
+    if (entity == entt::null || !registry.valid(entity)) return false;
+    auto* capsule = registry.try_get<CapsuleColliderComponent>(entity);
+    auto* controller = registry.try_get<CharacterControllerComponent>(entity);
+    auto* transform = registry.try_get<TransformComponent>(entity);
+    if (capsule == nullptr || controller == nullptr || transform == nullptr || registry.any_of<BoxColliderComponent>(entity)) return false;
+    if (!std::isfinite(newHeight) || newHeight < 2.0f * capsule->radius) return false;
+    const float old = capsule->height;
+    if (newHeight == old) return true;
+
+    // The feet stay where they are: the centre moves by half the change, along up.
+    const glm::vec3 up = unitUp(controller->up);
+    const glm::vec3 oldPosition = transform->position;
+    capsule->height = newHeight;
+    transform->position = oldPosition + up * ((newHeight - old) * 0.5f);
+    if (newHeight > old) {
+        PhysicsShape grown;
+        std::vector<entt::entity> partners;
+        PhysicsSystem::CollectIgnoredPartners(registry, entity, partners);
+        std::vector<entt::entity> found;
+        if (PhysicsShape::OfEntity(registry, entity, grown)) PhysicsSystem::OverlapShape(registry, grown, found, QueryFilter::ForMover(registry, entity));
+        for (const entt::entity other : found) {
+            if (!std::binary_search(partners.begin(), partners.end(), other)) {
+                capsule->height = old;
+                transform->position = oldPosition;
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
+} // namespace Supersonic

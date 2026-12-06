@@ -40,6 +40,7 @@ public:
         SupersonicScriptEvents events;   // 14.1
         SupersonicScriptTime timeControl;   // 14.2
         SupersonicScriptRandom rng;   // 14.3
+        SupersonicScriptCharacter character;   // 14.8
     };
 
     // What the random block draws through (ScriptPluginApi.h, SupersonicScriptRandom): the world and the entity
@@ -52,9 +53,20 @@ public:
         entt::entity entity{entt::null};
     };
 
+    // What the character block acts through (ScriptPluginApi.h, SupersonicScriptCharacter): the world, the script's own context and the entity it is running as, so that a call on
+    // THAT entity can keep the context and the transform coherent (the own-entity rule of the 14.8 entry): the context's position, rotation and scale are pushed into the transform
+    // before the call, and the transform is pulled back after it. A call on any other entity writes the registry. Update makes one per scripted entity, on the stack, beside the
+    // blocks; a binding with no context (a test that calls the block directly) writes the registry for every entity.
+    struct CharacterBinding {
+        entt::registry* registry{nullptr};
+        SupersonicScriptContext* context{nullptr};
+        entt::entity self{entt::null};
+    };
+
     // `random` is the binding the rng block draws through. Omitted, the block is still wired, and answers 0 for every
     // draw (there is no world to draw in): the other blocks carry only the registry and need nothing of the kind.
-    static Blocks MakeBlocks(entt::registry& registry, RandomBinding* random = nullptr);
+    // `character` is the binding the character block acts through. Omitted, the block is wired to nothing and every call answers 0: the other blocks carry only the registry and need nothing of the kind.
+    static Blocks MakeBlocks(entt::registry& registry, RandomBinding* random = nullptr, CharacterBinding* character = nullptr);
 
     // The entity token a script holds (ScriptPluginApi.h, SupersonicEntity): the entity's
     // stable id in bits 0-52 and the scene's generation in bits 53-62. 0 is none.

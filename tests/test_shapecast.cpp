@@ -4217,4 +4217,4 @@ static void runTests() {
     for (const std::string& path : g_tempFiles) std::remove(path.c_str());
 }
 
-TEST_MAIN("test_shapecast", 17900)
+TEST_MAIN("test_shapecast", 25000)

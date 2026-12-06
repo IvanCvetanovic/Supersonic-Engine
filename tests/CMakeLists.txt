@@ -144,8 +144,21 @@ add_engine_test(test_audiowake)
 add_engine_test(test_undo)
 add_engine_test(test_materials)
 add_engine_test(test_physics)
+# The kinematic character controller (S2): move-and-slide on the shape casts, slopes, snap, step, platform carry, push; the hand scenes, the platform cases, the controller's refusals and
+# whom it walks through, an independent double-precision reference on seeded random scenes, and the hash of its state.
+add_engine_test(test_character)
+# WORKING_DIRECTORY: it loads assets/scenes/PlatformerDemo.scene, which resolves against the repository root.
+set_tests_properties(test_character PROPERTIES WORKING_DIRECTORY "${SUPERSONIC_SRC}")
 add_engine_test(test_audio)
 add_engine_test(test_scripts)
+set_tests_properties(test_scripts PROPERTIES SKIP_RETURN_CODE 77)
+# THE HARNESS THAT REALLY LOADS THE SAMPLE PLUGIN (S2): test_scripts loads GameScripts, in place, and runs its PlatformerCharacter script over a floor and a character. No other suite loaded
+# the sample plugin (test_hotreload loads stubs). Without GameScripts in the tree (SUPERSONIC_BUILD_SCRIPT_PLUGIN=OFF, a game's subproject) the definition is absent and the case ends the suite
+# Skipped, never as a pass.
+if (TARGET GameScripts)
+    target_compile_definitions(test_scripts PRIVATE SUPERSONIC_TEST_SAMPLE_PLUGIN="$<TARGET_FILE:GameScripts>")
+    add_dependencies(test_scripts GameScripts)
+endif()
 # The script plugin ABI as a contract: every slot of every block wired, the layout pins and the
 # version gate unconditional, the 64-bit entity token, and what a script can read and write of another
 # entity's position. Reads src/core/ScriptPluginApi.h, so it runs from the repository root.

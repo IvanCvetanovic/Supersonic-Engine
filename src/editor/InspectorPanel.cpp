@@ -1063,6 +1063,44 @@ void InspectorPanel::drawComponents(entt::registry& registry, entt::entity entit
                                 "world ground plane.");
             ImGui::DragFloat("Mass", &rb.mass, 0.1f, 0.01f, 1000.0f);
             Theme::DrawVec3Control("Velocity", rb.velocity, 0.0f);
+
+            // S2: this body's own gravity and its speed limits. Left at 1, 0 and 0 they are not in the scene file and not in the hash.
+            ImGui::DragFloat("Gravity Scale", &rb.gravityScale, 0.05f, -10.0f, 10.0f);
+            ImGui::TextDisabled("Times the scene's gravity for this body: 0 hovers, negative rises, 3 falls fast.");
+            ImGui::DragFloat("Max Linear Speed", &rb.maxLinearSpeed, 0.1f, 0.0f, 1000.0f);
+            ImGui::DragFloat("Max Fall Speed", &rb.maxFallSpeed, 0.1f, 0.0f, 1000.0f);
+            rb.maxLinearSpeed = std::max(rb.maxLinearSpeed, 0.0f);
+            rb.maxFallSpeed = std::max(rb.maxFallSpeed, 0.0f);
+            ImGui::TextDisabled("Metres per second, 0 = no limit. The fall limit is along the scene's gravity.");
+            // The preset a side-on 2D game wants: no motion along z, turning about z only (Magic Portals' plane lock).
+            if (ImGui::Button("Planar 2D")) RigidBodyComponent::LockToPlane(rb);
+            ImGui::SameLine();
+            ImGui::TextDisabled("lock position Z, rotation X and Y");
+        }
+    }
+
+    // 3c. CharacterControllerComponent (S2): the kinematic controller, moved by code once a tick.
+    if (registry.all_of<CharacterControllerComponent>(entity)) {
+        if (removableHeader<CharacterControllerComponent>("Character Controller", registry, entity)) {
+            auto& cc = registry.get<CharacterControllerComponent>(entity);
+            Theme::DrawVec3Control("Up", cc.up, 0.0f);
+            ImGui::SliderFloat("Max Slope (degrees)", &cc.maxSlopeDegrees, 0.0f, 89.0f);
+            ImGui::TextDisabled("A surface flatter than this is a floor. 46, not 45: a 45 degree tile must be walkable.");
+            ImGui::DragFloat("Step Height", &cc.stepHeight, 0.01f, 0.0f, 2.0f);
+            ImGui::DragFloat("Skin Width", &cc.skinWidth, 0.001f, 0.001f, 0.5f);
+            ImGui::DragFloat("Snap Distance", &cc.snapDistance, 0.01f, 0.0f, 2.0f);
+            ImGui::SliderInt("Max Slides", &cc.maxSlides, 1, 16);
+            ImGui::Checkbox("Stop On Slope", &cc.stopOnSlope);
+            ImGui::Checkbox("Constant Speed On Slope", &cc.constantSpeedOnSlope);
+            ImGui::Checkbox("Inherit Platform Velocity", &cc.inheritPlatformVelocity);
+            ImGui::DragFloat("Push Impulse", &cc.pushImpulse, 0.1f, 0.0f, 1000.0f);
+            ImGui::TextDisabled("Kilograms of shove on a dynamic body it walks into; 0 = crates are walls.");
+            if (!registry.all_of<RigidBodyComponent>(entity) || !registry.get<RigidBodyComponent>(entity).isKinematic) {
+                ImGui::TextColored(ImVec4(1.0f, 0.7f, 0.2f, 1.0f), "Needs a kinematic RigidBody and a capsule, box or sphere collider.");
+            }
+            const auto& state = cc.state;
+            ImGui::TextDisabled("%s%s%s  ticks since grounded: %u", state.grounded ? "grounded " : "airborne ", state.onWall ? "wall " : "", state.onCeiling ? "ceiling" : "",
+                                static_cast<unsigned>(state.ticksSinceGrounded));
         }
     }
 
@@ -2215,6 +2253,10 @@ void InspectorPanel::drawComponents(entt::registry& registry, entt::entity entit
 
         if (!registry.all_of<RigidBodyComponent>(entity) && ImGui::MenuItem("RigidBody Physics")) {
             registry.emplace<RigidBodyComponent>(entity);
+            ImGui::CloseCurrentPopup();
+        }
+        if (!registry.all_of<CharacterControllerComponent>(entity) && ImGui::MenuItem("Character Controller")) {
+            registry.emplace<CharacterControllerComponent>(entity);
             ImGui::CloseCurrentPopup();
         }
         if (!registry.all_of<PhysicsMaterialComponent>(entity) && ImGui::MenuItem("Physics Material")) {

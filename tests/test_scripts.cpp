@@ -23,8 +23,10 @@
 #include "core/ContactTracker.hpp"
 #include "core/PhysicsSettings.hpp"
 #include "core/PhysicsSystem.hpp"
+#include "core/HotReloadEngine.hpp"
 
 #include <algorithm>
+#include <functional>
 #include <limits>
 #include <string>
 #include <vector>
@@ -217,7 +219,7 @@ static void testApiVersionIsPinned() {
     // went onto the tick (the mouse delta and a text field's submit). From here the version is a
     // major and a minor: appends are minors, and test_scriptabi holds the pins for each.
     CHECK_EQ(SUPERSONIC_SCRIPT_API_VERSION, 14);
-    CHECK_EQ(SUPERSONIC_SCRIPT_API_MINOR, 7);   // 14.7: S3's raycastAll and overlap and X1's shapeCast, after S5's three world slots (14.6), S1's physics and world slots (14.5), S9's cursor constant (14.4), S8's random block (14.3), S7's time block (14.2) and S6's lookup and events (14.1)
+    CHECK_EQ(SUPERSONIC_SCRIPT_API_MINOR, 8);   // 14.8: S2's character block, after 14.7: S3's raycastAll and overlap and X1's shapeCast, after S5's three world slots (14.6), S1's physics and world slots (14.5), S9's cursor constant (14.4), S8's random block (14.3), S7's time block (14.2) and S6's lookup and events (14.1)
 
     // The world block grew, so its size is pinned here too. This is the struct
     // most likely to be widened next, and a plugin whose copy is shorter than
@@ -984,7 +986,283 @@ static void testLayerMaskWarnsOncePerUnknownNameAndRemembersAtMost64() {
     ScriptRegistry::Get().UnregisterPluginScripts();
 }
 
+// ---- S2: the character block, and the rule that keeps a script's own entity coherent -------------------------------------------------------------------------------
+
+namespace {
+
+// What a probe script is asked to do and what it saw, reset by each case. One script function, switched by `action`, so the cases read as scenes and not as a dozen near-identical callbacks.
+enum CharacterAction { MoveOwn = 0, TeleportThenMoveOwn = 1, MoveOther = 2, MoveKinematicOwn = 3, ImpulseOther = 4, ImpulseAtPointOther = 5, SetHeightOwn = 6, BadCalls = 7 };
+struct CharacterPlan {
+    int action{MoveOwn};
+    float velocity[3]{3.0f, -1.0f, 0.0f};
+    float target[3]{0.0f, 0.0f, 0.0f};
+    float impulse[3]{0.0f, 0.0f, 0.0f};
+    float height{1.2f};
+    int result{-1};
+    SupersonicCharacterState state{};
+    float seenX{0.0f}, seenY{0.0f}, seenZ{0.0f};   // ctx->position after the call, as the script itself reads it
+    int bad[8]{};
+};
+CharacterPlan g_plan;
+
+void characterProbe(SupersonicScriptContext* ctx) {
+    const SupersonicScriptCharacter* c = ctx->character;
+    const SupersonicEntity self = ctx->entityId;
+    const SupersonicEntity other = ctx->lookup->findByName(ctx->lookup->opaque, "Other");
+    switch (g_plan.action) {
+    case MoveOwn: g_plan.result = c->move(c->opaque, self, g_plan.velocity, ctx->deltaTime, &g_plan.state); break;
+    case TeleportThenMoveOwn:
+        ctx->position[0] = 10.0f;
+        ctx->position[2] = 0.0f;
+        g_plan.result = c->move(c->opaque, self, g_plan.velocity, ctx->deltaTime, &g_plan.state);
+        break;
+    case MoveOther: g_plan.result = c->move(c->opaque, other, g_plan.velocity, ctx->deltaTime, &g_plan.state); break;
+    case MoveKinematicOwn: g_plan.result = c->moveKinematic(c->opaque, self, g_plan.target, ctx->deltaTime); break;
+    case ImpulseOther: g_plan.result = c->addImpulse(c->opaque, other, g_plan.impulse); break;
+    case ImpulseAtPointOther: g_plan.result = c->addImpulseAtPoint(c->opaque, other, g_plan.impulse, g_plan.target); break;
+    case SetHeightOwn: g_plan.result = c->trySetHeight(c->opaque, self, g_plan.height); break;
+    case BadCalls: {
+        const float nan = std::numeric_limits<float>::quiet_NaN();
+        const float bad[3] = {nan, 0.0f, 0.0f};
+        const float fine[3] = {1.0f, 0.0f, 0.0f};
+        g_plan.bad[0] = c->move(c->opaque, 0u, fine, ctx->deltaTime, nullptr);                        // no entity
+        g_plan.bad[1] = c->move(c->opaque, self, bad, ctx->deltaTime, nullptr);                       // a NaN velocity
+        g_plan.bad[2] = c->move(c->opaque, self, fine, nan, nullptr);                                 // a NaN tick
+        g_plan.bad[3] = c->move(c->opaque, self, nullptr, ctx->deltaTime, nullptr);                   // no velocity
+        g_plan.bad[4] = c->addImpulse(c->opaque, self, fine);                                         // the character is kinematic
+        g_plan.bad[5] = c->addImpulse(c->opaque, other, bad);                                         // a NaN impulse
+        g_plan.bad[6] = c->moveKinematic(c->opaque, other, fine, ctx->deltaTime);                     // a dynamic body
+        g_plan.bad[7] = c->trySetHeight(c->opaque, self, nan);
+        break;
+    }
+    }
+    g_plan.seenX = ctx->position[0];
+    g_plan.seenY = ctx->position[1];
+    g_plan.seenZ = ctx->position[2];
+}
+
+entt::entity scriptedCharacter(entt::registry& registry, const glm::vec3& position, const char* script) {
+    const entt::entity entity = registry.create();
+    registry.emplace<TransformComponent>(entity).position = position;
+    registry.emplace<RigidBodyComponent>(entity).isKinematic = true;
+    auto& capsule = registry.emplace<CapsuleColliderComponent>(entity);
+    capsule.radius = 0.4f;
+    capsule.height = 1.8f;
+    registry.emplace<CharacterControllerComponent>(entity);
+    if (script != nullptr) registry.emplace<ScriptComponent>(entity).scriptName = script;
+    return entity;
+}
+
+entt::entity theFloor(entt::registry& registry) {
+    const entt::entity entity = registry.create();
+    registry.emplace<TransformComponent>(entity).position = glm::vec3(0.0f, -0.5f, 0.0f);
+    registry.emplace<BoxColliderComponent>(entity).size = glm::vec3(100.0f, 1.0f, 100.0f);
+    return entity;
+}
+
+void withProbeRegistered(const std::function<void()>& body) {
+    ScriptRegistry::Get().Register("CharacterProbe", &characterProbe, ScriptRegistry::Origin::Plugin);
+    body();
+    ScriptRegistry::Get().UnregisterPluginScripts();
+}
+
+} // namespace
+
+// A script that calls character->move on ITS OWN entity changes the entity's transform as seen after ScriptEngine::Update: the engine copies the transform into the context before the call and
+// writes the context back over it after the LAST script of the pass, so without the own-entity sync (push the context in, pull the transform out) the stale position overwrites the move. A
+// script that first edits ctx->position (a teleport) has the controller start from the edited position; one that moves ANOTHER entity writes the registry directly; and what the script itself
+// reads of ctx->position after the call is the moved value.
+static void testAScriptMovesItsOwnEntityThroughTheCharacterBlock() {
+    withProbeRegistered([] {
+        // 1. Its own entity.
+        entt::registry registry;
+        theFloor(registry);
+        const entt::entity hero = scriptedCharacter(registry, glm::vec3(0.0f, 0.92f, 0.0f), "CharacterProbe");
+        g_plan = CharacterPlan{};
+        g_plan.velocity[0] = 3.0f; g_plan.velocity[1] = -1.0f; g_plan.velocity[2] = 0.0f;
+        const float x0 = registry.get<TransformComponent>(hero).position.x;
+        ScriptEngine::Update(registry, 1.0f / 60.0f);
+        CHECK_MSG(g_plan.result == 1, "the move was accepted");
+        CHECK_NEAR(registry.get<TransformComponent>(hero).position.x, x0 + 3.0f / 60.0f);
+        CHECK_MSG(registry.get<TransformComponent>(hero).position.x > x0 + 0.04f, "the transform after the pass holds the move: the stale context did not overwrite it");
+        CHECK_NEAR(g_plan.seenX, registry.get<TransformComponent>(hero).position.x);
+        CHECK_MSG(g_plan.state.grounded == 1 && g_plan.state.onWall == 0, "and the state came back: standing on the floor");
+        CHECK_MSG(g_plan.state.floorNormal[1] > 0.99f, "with its normal");
+        CHECK_NEAR(registry.get<RigidBodyComponent>(hero).velocity.x, 3.0f);
+
+        // 2. A teleport the script made before the call is where the controller starts.
+        g_plan.action = TeleportThenMoveOwn;
+        ScriptEngine::Update(registry, 1.0f / 60.0f);
+        CHECK_NEAR(registry.get<TransformComponent>(hero).position.x, 10.0f + 3.0f / 60.0f);
+        CHECK_NEAR(g_plan.seenX, 10.0f + 3.0f / 60.0f);
+
+        // 3. ANOTHER entity is written directly (and a script on it would copy its transform in at its own turn).
+        const entt::entity other = scriptedCharacter(registry, glm::vec3(30.0f, 0.92f, 0.0f), nullptr);
+        registry.emplace<TagComponent>(other, "Other");
+        g_plan.action = MoveOther;
+        const float ownBefore = registry.get<TransformComponent>(hero).position.x;
+        ScriptEngine::Update(registry, 1.0f / 60.0f);
+        CHECK_MSG(g_plan.result == 1, "another entity can be moved");
+        CHECK_NEAR(registry.get<TransformComponent>(other).position.x, 30.0f + 3.0f / 60.0f);
+        CHECK_NEAR(registry.get<TransformComponent>(hero).position.x, ownBefore);
+    });
+}
+
+// The other calls of the block: moveKinematic on the script's own platform (the same coherence rule), the two impulses on a body, a crouch, and what each refuses.
+static void testTheCharacterBlocksOtherCallsAndTheirRefusals() {
+    withProbeRegistered([] {
+        entt::registry registry;
+        theFloor(registry);
+        // A scripted platform: moveKinematic on its own entity moves it, gives it the velocity that did it, and the context follows.
+        const entt::entity platform = registry.create();
+        registry.emplace<TransformComponent>(platform).position = glm::vec3(0.0f, 5.0f, 0.0f);
+        registry.emplace<BoxColliderComponent>(platform);
+        registry.emplace<RigidBodyComponent>(platform).isKinematic = true;
+        registry.emplace<ScriptComponent>(platform).scriptName = "CharacterProbe";
+        g_plan = CharacterPlan{};
+        g_plan.action = MoveKinematicOwn;
+        g_plan.target[0] = 2.0f; g_plan.target[1] = 5.0f; g_plan.target[2] = 0.0f;
+        ScriptEngine::Update(registry, 1.0f / 20.0f);
+        CHECK_MSG(g_plan.result == 1, "moveKinematic on a kinematic body is accepted");
+        CHECK_NEAR(registry.get<TransformComponent>(platform).position.x, 2.0f);
+        CHECK_NEAR(g_plan.seenX, 2.0f);
+        CHECK_NEAR(registry.get<RigidBodyComponent>(platform).velocity.x, 2.0f / (1.0f / 20.0f));
+        registry.destroy(platform);
+
+        // Impulses on another body: dv = J / m, and the spin of an off-centre one.
+        const entt::entity prober = registry.create();
+        registry.emplace<TransformComponent>(prober).position = glm::vec3(0.0f, 20.0f, 0.0f);
+        registry.emplace<ScriptComponent>(prober).scriptName = "CharacterProbe";
+        const entt::entity crate = registry.create();
+        registry.emplace<TransformComponent>(crate).position = glm::vec3(5.0f, 20.0f, 0.0f);
+        registry.emplace<BoxColliderComponent>(crate);
+        registry.emplace<RigidBodyComponent>(crate).mass = 2.0f;
+        registry.emplace<TagComponent>(crate, "Other");
+        g_plan = CharacterPlan{};
+        g_plan.action = ImpulseOther;
+        g_plan.impulse[0] = 4.0f;
+        ScriptEngine::Update(registry, 1.0f / 60.0f);
+        CHECK_MSG(g_plan.result == 1 && registry.get<RigidBodyComponent>(crate).velocity.x == 2.0f, "addImpulse: dv = J / m");
+        g_plan.action = ImpulseAtPointOther;
+        g_plan.impulse[0] = 0.0f; g_plan.impulse[2] = 1.0f;
+        g_plan.target[0] = 6.0f; g_plan.target[1] = 20.0f; g_plan.target[2] = 0.0f;
+        ScriptEngine::Update(registry, 1.0f / 60.0f);
+        CHECK_MSG(g_plan.result == 1 && registry.get<RigidBodyComponent>(crate).velocity.z == 0.5f, "addImpulseAtPoint: the push");
+        CHECK_MSG(std::fabs(registry.get<RigidBodyComponent>(crate).angularVelocity.y + 3.0f) < 1.0e-3f, "and the spin of the arm: I^-1 (r x J) = (0, -3, 0)");
+        registry.destroy(prober);
+        registry.destroy(crate);
+
+        // A crouch on its own entity.
+        const entt::entity hero = scriptedCharacter(registry, glm::vec3(0.0f, 0.92f, 0.0f), "CharacterProbe");
+        g_plan = CharacterPlan{};
+        g_plan.action = SetHeightOwn;
+        g_plan.height = 1.0f;
+        ScriptEngine::Update(registry, 1.0f / 60.0f);
+        CHECK_MSG(g_plan.result == 1 && std::fabs(registry.get<CapsuleColliderComponent>(hero).height - 1.0f) < 1.0e-6f, "trySetHeight shrinks the capsule");
+        CHECK_NEAR(registry.get<TransformComponent>(hero).position.y, 0.52f);
+        CHECK_NEAR(g_plan.seenY, 0.52f);
+
+        // Refusals: every one answers 0 and changes nothing.
+        registry.emplace<TagComponent>(hero, "Hero");
+        const entt::entity dynamicOther = registry.create();
+        registry.emplace<TransformComponent>(dynamicOther).position = glm::vec3(40.0f, 5.0f, 0.0f);
+        registry.emplace<RigidBodyComponent>(dynamicOther);
+        registry.emplace<BoxColliderComponent>(dynamicOther);
+        registry.emplace<TagComponent>(dynamicOther, "Other");
+        g_plan = CharacterPlan{};
+        g_plan.action = BadCalls;
+        const glm::vec3 before = registry.get<TransformComponent>(hero).position;
+        ScriptEngine::Update(registry, 1.0f / 60.0f);
+        for (int i = 0; i < 8; ++i) CHECK_MSG(g_plan.bad[i] == 0, "bad call " + std::to_string(i) + " is refused");
+        CHECK_MSG(registry.get<TransformComponent>(hero).position == before, "and nothing moved");
+        CHECK_MSG(registry.get<RigidBodyComponent>(dynamicOther).velocity == glm::vec3(0.0f, 0.0f, 0.0f) || registry.get<RigidBodyComponent>(dynamicOther).velocity.x == 0.0f, "nor was a body pushed by a refused impulse");
+    });
+}
+
+// The block is wired for a script of any entity and unwired (every call 0) when a test builds the blocks with no binding.
+static void testTheCharacterBlockWithNoBindingAnswersNothing() {
+    entt::registry registry;
+    const ScriptEngine::Blocks blocks = ScriptEngine::MakeBlocks(registry);
+    const float v[3] = {1.0f, 0.0f, 0.0f};
+    SupersonicCharacterState state{};
+    CHECK_MSG(blocks.character.opaque == nullptr, "no binding, no opaque");
+    CHECK_MSG(blocks.character.move(blocks.character.opaque, 1u, v, 0.016f, &state) == 0, "move answers 0");
+    CHECK_MSG(blocks.character.moveKinematic(blocks.character.opaque, 1u, v, 0.016f) == 0, "moveKinematic answers 0");
+    CHECK_MSG(blocks.character.addImpulse(blocks.character.opaque, 1u, v) == 0, "addImpulse answers 0");
+    CHECK_MSG(blocks.character.addImpulseAtPoint(blocks.character.opaque, 1u, v, v) == 0, "addImpulseAtPoint answers 0");
+    CHECK_MSG(blocks.character.trySetHeight(blocks.character.opaque, 1u, 1.0f) == 0, "trySetHeight answers 0");
+}
+
+#ifdef SUPERSONIC_TEST_SAMPLE_PLUGIN
+// THE HARNESS THAT REALLY LOADS THE SAMPLE PLUGIN (no test did before: test_hotreload loads a stub with none of the entry points). GameScripts is built beside the suite and loaded in place
+// (HotReloadEngine::LoadInPlace, which writes nothing: WatchPlugin would put a `.loaded` copy beside it); its PlatformerCharacter script is run through ScriptEngine::Update over a scene of a
+// floor and a character, fed scripted input through Input::BeginReplayedTick as test_replay does: MoveX held, then Jump pressed. It walks and it jumps, and its coyote and buffer counters
+// are in the script's per-entity state, which the state hash reads.
+static void testTheSamplePluginLoadsAndItsCharacterScriptMovesACharacter() {
+    HotReloadEngine plugin;
+    CHECK_MSG(plugin.LoadInPlace(SUPERSONIC_TEST_SAMPLE_PLUGIN), "the sample plugin loads at the current ABI version");
+    CHECK_MSG(plugin.IsLoaded(), "and is loaded");
+    if (!plugin.IsLoaded()) return;
+    CHECK_MSG(ScriptRegistry::Get().Find("PlatformerCharacter") != nullptr, "it registers PlatformerCharacter");
+    if (ScriptRegistry::Get().Find("PlatformerCharacter") == nullptr) return;
+
+    entt::registry registry;
+    theFloor(registry);
+    const entt::entity hero = scriptedCharacter(registry, glm::vec3(0.0f, 0.92f, 0.0f), "PlatformerCharacter");
+    RigidBodyComponent::LockToPlane(registry.get<RigidBodyComponent>(hero));
+    const auto tick = [&](float moveX, bool jumpPressed, bool jumpHeld) {
+        Input::TickInput input;
+        input.axes = {{"MoveX", moveX}};
+        if (jumpHeld) input.down = {"Jump"};
+        if (jumpPressed) input.pressed = {"Jump"};
+        Input::BeginReplayedTick(input);
+        ScriptEngine::Update(registry, 1.0f / 60.0f);
+        Input::EndReplayedTick();
+    };
+    for (int i = 0; i < 20; ++i) tick(0.0f, false, false);
+    const glm::vec3 settled = registry.get<TransformComponent>(hero).position;
+    CHECK_MSG(registry.get<CharacterControllerComponent>(hero).state.grounded, "it stands on the floor");
+    for (int i = 0; i < 60; ++i) tick(1.0f, false, false);
+    const float walked = registry.get<TransformComponent>(hero).position.x - settled.x;
+    CHECK_MSG(walked > 3.0f, "holding MoveX it walks (" + std::to_string(walked) + " m in a second)");
+    CHECK_MSG(registry.get<TransformComponent>(hero).position.z == 0.0f, "and stays in its plane");
+    float apex = 0.0f;
+    tick(1.0f, true, true);
+    for (int i = 0; i < 40; ++i) {
+        apex = std::max(apex, registry.get<TransformComponent>(hero).position.y - settled.y);
+        tick(1.0f, false, true);
+    }
+    CHECK_MSG(apex > 1.0f, "pressing Jump it jumps (apex " + std::to_string(apex) + " m)");
+    for (int i = 0; i < 90; ++i) tick(0.0f, false, false);
+    CHECK_MSG(registry.get<CharacterControllerComponent>(hero).state.grounded && std::fabs(registry.get<TransformComponent>(hero).position.y - settled.y) < 5.0e-3f, "and lands");
+    const auto* script = registry.try_get<ScriptComponent>(hero);
+    CHECK_MSG(script != nullptr && std::any_of(script->state.begin(), script->state.end(), [](const auto& entry) { return entry.first == "vy"; }), "its vertical speed is in the script's per-entity state, which the hash reads");
+    // A tap cuts the jump short (variable height): the same jump with Jump released at once is lower.
+    const float x1 = registry.get<TransformComponent>(hero).position.y;
+    float tapApex = 0.0f;
+    tick(0.0f, true, true);
+    for (int i = 0; i < 40; ++i) {
+        tapApex = std::max(tapApex, registry.get<TransformComponent>(hero).position.y - x1);
+        Input::TickInput released;
+        released.released = {"Jump"};
+        Input::BeginReplayedTick(released);
+        ScriptEngine::Update(registry, 1.0f / 60.0f);
+        Input::EndReplayedTick();
+    }
+    CHECK_MSG(tapApex > 0.1f && tapApex < apex * 0.7f, "a tap is a lower jump than a held press (tap " + std::to_string(tapApex) + ", held " + std::to_string(apex) + ")");
+    ScriptRegistry::Get().UnregisterPluginScripts();
+}
+#else
+static void testTheSamplePluginLoadsAndItsCharacterScriptMovesACharacter() {
+    ::test::notChecked("test_scripts's sample-plugin case needs GameScripts (SUPERSONIC_TEST_SAMPLE_PLUGIN: a build with SUPERSONIC_BUILD_SCRIPT_PLUGIN=OFF, or a game's subproject, has none)");
+}
+#endif
+
 static void runTests() {
+    testAScriptMovesItsOwnEntityThroughTheCharacterBlock();
+    testTheCharacterBlocksOtherCallsAndTheirRefusals();
+    testTheCharacterBlockWithNoBindingAnswersNothing();
+    testTheSamplePluginLoadsAndItsCharacterScriptMovesACharacter();
     testParametersAreAuthoredPerEntityAndStateSurvives();
     testParametersRoundTripAndStateDoesNot();
     testRegisterAndFind();
@@ -1004,4 +1282,4 @@ static void runTests() {
     testLoadSceneWithoutAManagerIsHarmless();
 }
 
-TEST_MAIN("test_scripts", 125)
+TEST_MAIN("test_scripts", 150)

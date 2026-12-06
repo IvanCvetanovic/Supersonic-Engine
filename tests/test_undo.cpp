@@ -701,6 +701,101 @@ static void testASolverSettingEditIsOneUndoStepAndSurvivesPlayAndStop() {
               "Stop restores the settings the scene had at Play, and discards the ones tuned during it");
 }
 
+// S2: the RigidBody's three opt-in fields and the character controller's authored fields survive an undo, a redo and a Play/Stop (which all work by serialising the registry), and the
+// controller's runtime State does not: it is reset by each, like a sleeping flag, because a scene saved with a character "grounded on" an entity that no longer exists would be wrong.
+static void testTheBodyFieldsAndTheControllerSurviveAnUndoAndPlayStop() {
+    entt::registry registry;
+    const auto hero = addEntity(registry, "Hero", glm::vec3(1.0f, 2.0f, 3.0f));
+    {
+        auto& body = registry.emplace<RigidBodyComponent>(hero);
+        body.isKinematic = true;
+        body.gravityScale = 2.5f;
+        body.maxLinearSpeed = 33.0f;
+        body.maxFallSpeed = 17.5f;
+        auto& controller = registry.emplace<CharacterControllerComponent>(hero);
+        controller.up = glm::vec3(0.0f, 0.0f, 1.0f);
+        controller.maxSlopeDegrees = 52.5f;
+        controller.stepHeight = 0.3f;
+        controller.skinWidth = 0.031f;
+        controller.snapDistance = 0.25f;
+        controller.maxSlides = 6;
+        controller.stopOnSlope = false;
+        controller.constantSpeedOnSlope = false;
+        controller.inheritPlatformVelocity = false;
+        controller.pushImpulse = 40.0f;
+        controller.state.grounded = true;
+        controller.state.onWall = true;
+        controller.state.floorNormal = glm::vec3(0.0f, 1.0f, 0.0f);
+        controller.state.floorVelocity = glm::vec3(2.0f, 0.0f, 0.0f);
+        controller.state.ticksSinceGrounded = 9;
+    }
+    const auto plain = addEntity(registry, "Plain");
+    registry.emplace<RigidBodyComponent>(plain);
+
+    EditHistory history;
+    history.Reset(registry);
+    addEntity(registry, "Something Else");
+    CHECK(history.CommitIfChanged(registry));
+
+    const auto find = [&](const char* name) {
+        for (auto e : registry.view<TagComponent>()) {
+            if (registry.get<TagComponent>(e).tag == name) return e;
+        }
+        return entt::entity{entt::null};
+    };
+    const auto checkHero = [&](const std::string& when, bool stateKept) {
+        const auto e = find("Hero");
+        CHECK_MSG(e != entt::null, when + ": the hero is there");
+        if (e == entt::null) return;
+        const auto* body = registry.try_get<RigidBodyComponent>(e);
+        CHECK_MSG(body != nullptr && body->gravityScale == 2.5f && body->maxLinearSpeed == 33.0f && body->maxFallSpeed == 17.5f, when + ": the three opt-in body fields survive, to the bit");
+        const auto* controller = registry.try_get<CharacterControllerComponent>(e);
+        CHECK_MSG(controller != nullptr, when + ": the controller survives");
+        if (controller == nullptr) return;
+        CHECK_MSG(controller->up == glm::vec3(0.0f, 0.0f, 1.0f) && controller->maxSlopeDegrees == 52.5f && controller->stepHeight == 0.3f && controller->skinWidth == 0.031f &&
+                      controller->snapDistance == 0.25f && controller->maxSlides == 6 && !controller->stopOnSlope && !controller->constantSpeedOnSlope &&
+                      !controller->inheritPlatformVelocity && controller->pushImpulse == 40.0f,
+                  when + ": every authored field survives, to the bit");
+        CHECK_MSG(stateKept == controller->state.grounded, when + ": the runtime state is " + (stateKept ? "kept" : "reset"));
+        if (!stateKept) {
+            CHECK_MSG(!controller->state.onWall && controller->state.floorNormal == glm::vec3(0.0f) && controller->state.floorVelocity == glm::vec3(0.0f) &&
+                          controller->state.floorEntity == entt::null && controller->state.ticksSinceGrounded == 0u,
+                      when + ": all of it");
+        }
+    };
+    checkHero("before the undo", true);
+    CHECK(history.Undo(registry));
+    checkHero("after undo", false);
+    CHECK(history.Redo(registry));
+    checkHero("after redo", false);
+    const auto plainBody = registry.try_get<RigidBodyComponent>(find("Plain"));
+    CHECK_MSG(plainBody != nullptr && plainBody->gravityScale == 1.0f && plainBody->maxLinearSpeed == 0.0f && plainBody->maxFallSpeed == 0.0f, "a body that set none of them reads the defaults back");
+    CHECK_MSG(registry.try_get<CharacterControllerComponent>(find("Plain")) == nullptr, "and has no controller");
+
+    // An edit of one of the new fields is a step of its own.
+    auto* plainBodyAgain = registry.try_get<RigidBodyComponent>(find("Plain"));
+    auto* heroController = registry.try_get<CharacterControllerComponent>(find("Hero"));
+    CHECK_MSG(plainBodyAgain != nullptr && heroController != nullptr, "the entities the edits are made on are there");
+    if (plainBodyAgain == nullptr || heroController == nullptr) return;
+    plainBodyAgain->gravityScale = 0.5f;
+    CHECK_MSG(history.CommitIfChanged(registry), "an edit of gravityScale is a step");
+    plainBodyAgain->gravityScale = 1.0f;
+    heroController->stepHeight = 0.4f;
+    CHECK_MSG(history.CommitIfChanged(registry), "so is an edit of the controller's step height");
+
+    // Play snapshots the scene and Stop restores it: the controller comes back as authored, the state of the run is gone.
+    heroController->stepHeight = 0.3f;
+    heroController->state.grounded = true;
+    PlayMode play;
+    CHECK(play.Play(registry).ok);
+    if (auto* playing = registry.try_get<CharacterControllerComponent>(find("Hero"))) {
+        playing->state.grounded = true;
+        playing->skinWidth = 0.5f;   // live tuning, discarded at Stop
+    }
+    CHECK(play.Stop(registry).ok);
+    checkHero("after Play and Stop", false);
+}
+
 static void testALayerNameEditIsOneUndoStepAndSurvivesPlayAndStop() {
     // S1: the Inspector edits the layers' names in the scene's own PhysicsSettings, in place. They are a step of undo only if the scene text carries them (the Physics block
     // does), and Play and Stop restore them the same way.
@@ -768,6 +863,7 @@ static void runTests() {
     testCommitBeforeResetSelfInitialises();
     testASolverSettingEditIsOneUndoStepAndSurvivesPlayAndStop();
     testALayerNameEditIsOneUndoStepAndSurvivesPlayAndStop();
+    testTheBodyFieldsAndTheControllerSurviveAnUndoAndPlayStop();
 }
 
-TEST_MAIN("test_undo", 200)
+TEST_MAIN("test_undo", 225)
