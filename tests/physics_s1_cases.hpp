@@ -777,6 +777,55 @@ static void testTheExceptionsListIsSortedUniqueAndSurvivesHandWrittenState() {
     CHECK_MSG(cleaned.size() == 2 && std::is_sorted(cleaned.begin(), cleaned.end()), "and the vector was left sorted and unique");
 }
 
+
+static void testAContactAndAnApproachSayWhichWayAndHowDeep() {
+    // Against a vertical wall the normal is along x (every other test of this file has its normal along y, which is also the field's default, so a record that forgot to
+    // copy it would pass them). The reported contact says how far in (the penetration) and where; the approaching record, a sphere still 0.05 short of the wall and closing
+    // at 6 m/s, says how far short (a negative penetration), which way and where.
+    const auto wallAndSphere = [](float sphereX, float speed, entt::registry& registry) {
+        PhysicsSettings settings;
+        settings.gravity = glm::vec3(0.0f);
+        registry.ctx().insert_or_assign<PhysicsSettings>(std::move(settings));
+        const auto wall = makeStaticBox(registry, glm::vec3(0.0f), glm::vec3(1.0f, 10.0f, 10.0f));   // its right face is at x = 0.5
+        const auto ball = registry.create();
+        registry.emplace<TransformComponent>(ball).position = glm::vec3(sphereX, 0.0f, 0.0f);
+        auto& body = registry.emplace<RigidBodyComponent>(ball);
+        body.allowSleep = false;
+        body.velocity = glm::vec3(-speed, 0.0f, 0.0f);
+        registry.emplace<SphereColliderComponent>(ball).radius = 0.5f;
+        return std::make_pair(wall, ball);
+    };
+    {
+        entt::registry registry;
+        const auto [wall, ball] = wallAndSphere(0.95f, 0.0f, registry);   // 0.05 inside the wall's face
+        std::vector<PhysicsSystem::Contact> contacts;
+        PhysicsSystem::Update(registry, s1::kStep, &contacts);
+        const auto* contact = s1::findContact(contacts, wall, ball);
+        CHECK_MSG(contact != nullptr, "the sphere overlaps the wall");
+        if (contact != nullptr) {
+            CHECK_MSG(std::fabs(std::fabs(contact->normal.x) - 1.0f) < 1e-4f && std::fabs(contact->normal.y) < 1e-4f, "the normal is along x");
+            CHECK_MSG(std::fabs(contact->penetration - 0.05f) < 0.01f, "the sphere is 0.05 into the wall: " + std::to_string(contact->penetration));
+            CHECK_MSG(std::fabs(contact->point.x - 0.5f) < 0.06f, "and the point is at the wall's face: " + std::to_string(contact->point.x));
+        }
+    }
+    {
+        entt::registry registry;
+        const auto [wall, ball] = wallAndSphere(1.15f, 6.0f, registry);   // closing at 0.1 m a step: the step moves it to 1.05, which is 0.05 short of the wall's face
+        std::vector<PhysicsSystem::Contact> contacts;
+        std::vector<PhysicsSystem::Contact> approaching;
+        PhysicsSystem::Update(registry, s1::kStep, &contacts, &approaching);
+        CHECK_MSG(s1::findContact(contacts, wall, ball) == nullptr, "the sphere has not touched yet");
+        const auto* record = s1::findContact(approaching, wall, ball);
+        CHECK_MSG(record != nullptr, "but it is on the approaching list");
+        if (record != nullptr) {
+            CHECK_MSG(std::fabs(std::fabs(record->normal.x) - 1.0f) < 1e-4f && std::fabs(record->normal.y) < 1e-4f, "with the wall's normal");
+            CHECK_MSG(record->penetration < -0.01f && record->penetration > -0.1f, "a negative penetration, the gap: " + std::to_string(record->penetration));
+            CHECK_MSG(std::fabs(record->point.x - 0.5f) < 0.06f, "a point at the face: " + std::to_string(record->point.x));
+            CHECK_MSG(std::fabs(record->approachSpeed - 6.0f) < 0.01f, "and the speed it was closing at: " + std::to_string(record->approachSpeed));
+        }
+    }
+}
+
 static void runS1PhysicsCases() {
     testAContactCarriesWhereItTouchedAndHowHard();
     testATriggerAndASleeperReportNoImpulse();
@@ -795,4 +844,5 @@ static void runS1PhysicsCases() {
     testATriggersApproachNeedsOnlyTheApproachingList();
     testAClosingSpeedReadsAKinematicBodysVelocityAndASpinningBodysPoint();
     testTheExceptionsListIsSortedUniqueAndSurvivesHandWrittenState();
+    testAContactAndAnApproachSayWhichWayAndHowDeep();
 }

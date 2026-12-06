@@ -591,6 +591,18 @@ static void testAnExitRemembersThatTheTouchWasATrigger() {
     CHECK_MSG(eventOf(held, player, zone) != nullptr && !eventOf(held, player, zone)->isTrigger, "a pair that touches again as a solid exits as one");
 }
 
+static void testAContactWithNoEntityIsIgnoredAndTheRestAreNot() {
+    // A contact (or an approaching record) naming no entity is skipped whole: no event for anybody, no entry in any set, and the contacts beside it are as they were.
+    entt::registry registry;
+    const auto a = registry.create();
+    const auto b = registry.create();
+    ContactTracker tracker;
+    tracker.Update({ makeContact(entt::null, a), makeContact(a, b), makeContact(b, entt::null) }, { makeApproach(entt::null, b, 5.0f) });
+    CHECK_MSG(tracker.CountFor(a) == 1 && tracker.CountFor(b) == 1 && tracker.TrackedEntityCount() == 2, "only the pair of two real entities is an event");
+    tracker.Update({});
+    CHECK_MSG(tracker.CountFor(a) == 1 && tracker.CountFor(b) == 1 && phaseOf(tracker, a, b) == static_cast<int>(ContactTracker::Phase::Exit), "and only it exits");
+}
+
 static void testDefaultExitOrderIsUnchanged() {
     // THE ORDER RECORDINGS DEPEND ON. With sortedContactExits off, Exit events come out in the iteration order of the SET of last tick's pairs, which differs between C++
     // libraries and is the order every recording on disk was made against. So the reference here is the same operations on a plain unordered_set<uint64_t> of the same keys,
@@ -684,6 +696,7 @@ static void runTests() {
     testApproachMemoryIsHeldWhileClosingAndForgottenOnLeaving();
     testDefaultExitOrderIsUnchanged();
     testAnExitRemembersThatTheTouchWasATrigger();
+    testAContactWithNoEntityIsIgnoredAndTheRestAreNot();
 }
 
 TEST_MAIN("test_contacts", 215)

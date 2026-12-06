@@ -645,6 +645,14 @@ struct AbiFiveSeen {
     float approach{-1.0f};
     int oldContact{-1};
     int oldNormalMatches{-1};
+    float hitNormal[3]{9.0f, 9.0f, 9.0f};
+    int nullOriginHit{-1};
+    int nullDirectionHit{-1};
+    int nullPositionGrounded{-1};
+    int pastTheEnd{-1};
+    int negativeIndex{-1};
+    int noEntity{-1};
+    int staleEntity{-1};
     int nullOutputsOk{-1};
     // raycast and raycastEx from above the stack
     int oldHit{-1};
@@ -709,6 +717,16 @@ void abiFiveProbe(SupersonicScriptContext* ctx) {
     seen.oldGrounded = physics->isGrounded(physics->opaque, feet, 0.3f, ctx->entityId);
     seen.maskedGrounded = physics->isGroundedEx(physics->opaque, feet, 0.3f, ctx->entityId, ~4u);
     seen.noneGrounded = physics->isGroundedEx(physics->opaque, feet, 0.3f, ctx->entityId, 0u);
+
+    // The hit's normal and the refusals: a null origin or position, an index out of range, a negative one, the token 0 and a token that names nothing answer 0 and write nothing.
+    seen.hitNormal[0] = normal[0]; seen.hitNormal[1] = normal[1]; seen.hitNormal[2] = normal[2];
+    seen.nullOriginHit = physics->raycastEx(physics->opaque, nullptr, down, 50.0f, 0, 0xFFFFFFFFu, 0, nullptr, nullptr, nullptr, nullptr);
+    seen.nullDirectionHit = physics->raycastEx(physics->opaque, origin, nullptr, 50.0f, 0, 0xFFFFFFFFu, 0, nullptr, nullptr, nullptr, nullptr);
+    seen.nullPositionGrounded = physics->isGroundedEx(physics->opaque, nullptr, 0.3f, 0, 0xFFFFFFFFu);
+    seen.pastTheEnd = world->contactAtEx(world->opaque, ctx->entityId, 7, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr);
+    seen.negativeIndex = world->contactAtEx(world->opaque, ctx->entityId, -1, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr);
+    seen.noEntity = world->contactAtEx(world->opaque, 0, 0, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr);
+    seen.staleEntity = world->contactAtEx(world->opaque, seen.stale, 0, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr);
 
     seen.player = physics->layerMask(physics->opaque, "Player");
     seen.enemy = physics->layerMask(physics->opaque, "Enemy");
@@ -790,8 +808,17 @@ static void testAScriptReadsContactDetailAndFiltersRays() {
     tracker.Update({contact});
 
     ScriptEngine::Update(registry, 1.0f / 60.0f);
+    const AbiFiveSeen first = g_five;
+    // The same script a second time with no tracker in the registry at all: contactAtEx answers 0 and writes nothing (the last field read below).
+    registry.ctx().erase<ContactTracker*>();
+    g_five = AbiFiveSeen{};
+    g_five.liveA = first.liveA; g_five.liveB = first.liveB; g_five.liveC = first.liveC; g_five.stale = first.stale;
+    ScriptEngine::Update(registry, 1.0f / 60.0f);
+    const int withoutTracker = g_five.contact;
+    g_five = first;
     ScriptRegistry::Get().UnregisterPluginScripts();
     const AbiFiveSeen& seen = g_five;
+    CHECK_MSG(withoutTracker == 0, "with no tracker in the registry contactAtEx answers 0: " + std::to_string(withoutTracker));
 
     // contactAtEx: every field the tracker holds, and the old contactAt still answers.
     CHECK_MSG(seen.contact == 1 && seen.oldContact == 1 && seen.nullOutputsOk == 1, "the contact is there for contactAt and contactAtEx, and every out pointer is optional");
@@ -815,6 +842,11 @@ static void testAScriptReadsContactDetailAndFiltersRays() {
     CHECK_MSG(seen.noneHit == 0, "a mask of 0 matches nothing");
     CHECK_MSG(seen.triggerHit == 1 && seen.triggerEntity == ScriptEngine::TokenOf(registry, zone) && std::fabs(seen.triggerDistance - viaCppTriggers.distance) < 1e-5f,
               "includeTriggers 1 hits the volume first, at the distance the C++ query says");
+
+    CHECK_MSG(seen.hitNormal[0] == viaCpp.normal.x && seen.hitNormal[1] == viaCpp.normal.y && seen.hitNormal[2] == viaCpp.normal.z && seen.hitNormal[1] == 1.0f,
+              "the ray's normal is the C++ query's (the crate's top face, straight up)");
+    CHECK_MSG(seen.nullOriginHit == 0 && seen.nullDirectionHit == 0 && seen.nullPositionGrounded == 0, "a null origin, direction or position is a miss and not a crash");
+    CHECK_MSG(seen.pastTheEnd == 0 && seen.negativeIndex == 0 && seen.noEntity == 0 && seen.staleEntity == 0, "contactAtEx answers 0 for an index past the events, a negative one, the token 0 and a stale token");
 
     // isGrounded: a solid box 0.1 below the feet is ground; the mask that leaves it out is not; 0 matches nothing.
     CHECK_MSG(seen.oldGrounded == 1 && seen.oldGrounded == (PhysicsSystem::IsGrounded(registry, glm::vec3(0.0f, 3.6f, 0.0f), 0.3f, probe) ? 1 : 0), "isGrounded sees the crate");
