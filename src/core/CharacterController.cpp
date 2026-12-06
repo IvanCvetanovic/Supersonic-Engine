@@ -288,6 +288,8 @@ CharacterMoveResult CharacterController::Move(entt::registry& registry, entt::en
         if (lockZ) v.z = 0.0f;
         return v;
     };
+    // A step lifts the character along `up`, and a locked axis that `up` has a part along is not the step's to break (a top-down plane lock on y with the default up): such a character does not step.
+    const bool canStep = stepHeight > 0.0f && lockOut(up) == up;
     // Where the cast may leave a character from a point at rest: scale aware, like the cast's own tolerance, so a character far from the origin is not snapped back and forth by rounding.
     const float coordinate = std::max(std::fabs(start.x), std::max(std::fabs(start.y), std::fabs(start.z)));
     const float deadband = std::max(1.0e-3f, 32.0f * FLT_EPSILON * coordinate);
@@ -458,7 +460,7 @@ CharacterMoveResult CharacterController::Move(entt::registry& registry, entt::en
         // a round bottom (a capsule, a sphere) meets the EDGE of a step first, a contact whose normal leans over the slope limit however low the step is, so the floor beyond the edge is looked for
         // by a reach ahead (how far the collider reaches sideways), and only then is the motion made, as far as the tick's own motion goes: a step is climbed over the ticks it takes the
         // collider's centre to pass the edge, riding on it, and a ramp too steep to walk (whose plane has no flat top beyond it) is not.
-        if (kind == ContactSurface::Kind::Wall && stepHeight > 0.0f && (wasGrounded || touched.floor) && !hit.startsOverlapping &&
+        if (kind == ContactSurface::Kind::Wall && canStep && (wasGrounded || touched.floor) && !hit.startsOverlapping &&
             // The thing it ran into is no higher above its feet than it can step (a round bottom would otherwise ride a step a little taller than the height asked for).
             glm::dot(hit.point - (caster.fat.centre + (position - caster.anchor)), up) + reachDown(caster.fat, up) <= stepHeight + 1.0e-3f) {
             const glm::vec3 across = remaining - up * glm::dot(remaining, up);

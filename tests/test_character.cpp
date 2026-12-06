@@ -2427,7 +2427,44 @@ void testASolidChildOfTheCharacterIsNotInItsWay() {
     }
 }
 
+// A character whose position is LOCKED on an axis `up` points along (a top-down plane lock on y with the default up) cannot step: the step lifts it along `up`, and a lock is not the
+// step's to break. The first version lifted, moved forward and dropped without the lock: 88 of 120 ticks of a walk into a 0.2 m step ended with y off its locked value (1.0055 for 1).
+// A lock on an axis that is not along `up` (the 2D character, z) steps as before.
+void testAStepIsNotTakenAlongALockedAxisAndIsTakenAlongAnyOther() {
+    for (const int lockedAxis : {1, 2, 0}) {
+        entt::registry registry;
+        ground(registry);
+        slab(registry, glm::vec3(3.0f, 0.1f, 0.0f), glm::vec3(2.0f, 0.2f, 8.0f));   // a step of 0.2 m, its face at x = 2
+        Pilot pilot;
+        pilot.entity = hero(registry, glm::vec3(0.0f, 0.92f, 0.0f));
+        auto& body = registry.get<RigidBodyComponent>(pilot.entity);
+        body.lockPosition = glm::bvec3(lockedAxis == 0, lockedAxis == 1, lockedAxis == 2);
+        controllerOf(registry, pilot.entity).stepHeight = 0.3f;
+        pilot.gravity = lockedAxis == 1 ? 0.0f : 9.81f;
+        const float y0 = positionOf(registry, pilot.entity).y;
+        int broken = 0;
+        float climbedTo = y0;
+        for (int i = 0; i < 120; ++i) {
+            step(registry, pilot, glm::vec3(lockedAxis == 0 ? 0.0f : 3.0f, 0.0f, 0.0f));
+            if (lockedAxis == 1 && positionOf(registry, pilot.entity).y != y0) ++broken;
+            if (lockedAxis == 0 && positionOf(registry, pilot.entity).x != 0.0f) ++broken;
+            climbedTo = std::max(climbedTo, positionOf(registry, pilot.entity).y);
+        }
+        const std::string name = lockedAxis == 1 ? "locked on y (along up)" : (lockedAxis == 2 ? "locked on z (the 2D character)" : "locked on x");
+        if (lockedAxis == 1) {
+            CHECK_MSG(broken == 0, name + ": the position never leaves its locked value, to the bit (" + std::to_string(broken) + " ticks did)");
+            // The capsule's round bottom meets the step's EDGE, 0.2 up, 0.358 m from its centre in x (the fattened radius is 0.42): 1.642.
+            CHECK_MSG(closeTo(positionOf(registry, pilot.entity).x, 1.642f, 0.01f), name + ": and the step is a wall to it, met at its edge (x " + std::to_string(positionOf(registry, pilot.entity).x) + ")");
+        } else if (lockedAxis == 2) {
+            CHECK_MSG(closeTo(climbedTo, y0 + 0.2f, 0.01f) && positionOf(registry, pilot.entity).z == 0.0f, name + ": it climbs the step and stays in its plane (top y " + std::to_string(climbedTo) + ")");
+        } else {
+            CHECK_MSG(broken == 0, name + ": it is held where it is");
+        }
+    }
+}
+
 void runTests() {
+    testAStepIsNotTakenAlongALockedAxisAndIsTakenAlongAnyOther();
     testASolidChildOfTheCharacterIsNotInItsWay();
     testConstantSpeedOnASlopeIsTheWalkingSpeedUpAndDownForAGameThatCarriesTheReturnedVelocity();
     testARiderOnALiftThatRisesOrFallsIsCarriedExactlyAtAnySpeed();
