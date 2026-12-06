@@ -25,7 +25,10 @@
 #include "editor/Theme.hpp"
 #include "editor/ViewportTool.hpp"
 
+#include <glm/gtc/type_ptr.hpp>
 #include <imgui.h>
+
+#include "ImGuizmo.h"
 
 #include <algorithm>
 #include <cctype>
@@ -2571,6 +2574,92 @@ void testTheEditorsDecisionsAboutTheTool() {
     CHECK(!ViewportToolRules::PickOptionsFor(registry).includeColliderOnly);
 }
 
+// One frame of the viewport window as the editor builds it around the transform gizmo (EditorLayer::BuildUI, RenderGizmo): the gizmo is
+// manipulated on a frame it is the tool, and on a frame the collider tool is the tool the editor calls ViewportToolRules::ReleaseTransformGizmo
+// (or, for the control that shows why, does not).
+void transformGizmoFrame(const CameraComponent& camera, glm::mat4& model, bool transformIsTheTool, bool releaseWhenItIsNot) {
+    ImGui::NewFrame();
+    ImGuizmo::BeginFrame();
+    ImGui::SetNextWindowPos(ImVec2(kViewPos.x, kViewPos.y));
+    ImGui::SetNextWindowSize(ImVec2(kViewSize.x, kViewSize.y));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
+    ImGui::Begin("Viewport", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoBackground);
+    if (transformIsTheTool) {
+        glm::mat4 view = camera.getViewMatrix();
+        glm::mat4 projection = camera.getProjectionMatrix();
+        projection[1][1] *= -1.0f;   // as InspectorPanel::RenderGizmo does
+        ImGuizmo::SetOrthographic(false);
+        ImGuizmo::SetDrawlist(ImGui::GetWindowDrawList());
+        ImGuizmo::SetRect(kViewPos.x, kViewPos.y, kViewSize.x, kViewSize.y);
+        ImGuizmo::Manipulate(glm::value_ptr(view), glm::value_ptr(projection), ImGuizmo::TRANSLATE, ImGuizmo::LOCAL, glm::value_ptr(model));
+    } else if (releaseWhenItIsNot) {
+        ViewportToolRules::ReleaseTransformGizmo();
+    }
+    ImGui::End();
+    ImGui::PopStyleVar();
+    ImGui::Render();
+}
+
+// The left button goes down on the transform gizmo and is dragged, and then the tool is taken away (C) with the button still down, and let go of.
+// Returns ImGuizmo's answers on the last frame: whether it is still "in use", and whether it is "over".
+struct GizmoAnswers {
+    bool usedBeforeLeaving{false};
+    bool movedByTheDrag{false};
+    bool usingAfter{false};
+    bool overAfter{false};
+};
+
+GizmoAnswers dragTheTransformGizmoThenTakeTheToolAway(bool release) {
+    HeadlessImGui imgui;
+    ImGuiIO& io = ImGui::GetIO();
+    const CameraComponent camera = cameraAt(glm::vec3(0.0f, 0.0f, 10.0f), glm::vec3(0.0f), false);
+    glm::mat4 model(1.0f);
+    const glm::vec2 centre = kViewPos + kViewSize * 0.5f;   // the gizmo is at the origin, which this camera looks at
+
+    io.AddMousePosEvent(centre.x, centre.y);
+    for (int i = 0; i < 3; ++i) transformGizmoFrame(camera, model, true, release);
+    io.AddMouseButtonEvent(0, true);
+    transformGizmoFrame(camera, model, true, release);
+    io.AddMousePosEvent(centre.x + 30.0f, centre.y + 12.0f);
+    transformGizmoFrame(camera, model, true, release);
+    transformGizmoFrame(camera, model, true, release);
+
+    GizmoAnswers answers;
+    answers.usedBeforeLeaving = ImGuizmo::IsUsing();
+    answers.movedByTheDrag = model != glm::mat4(1.0f);
+    // C: the transform gizmo is no longer called. The button is let go of a frame later, which nothing that Manipulate runs ever sees.
+    transformGizmoFrame(camera, model, false, release);
+    io.AddMouseButtonEvent(0, false);
+    transformGizmoFrame(camera, model, false, release);
+    transformGizmoFrame(camera, model, false, release);
+    answers.usingAfter = ImGuizmo::IsUsing();
+    answers.overAfter = ImGuizmo::IsOver();
+    // Leave nothing "in use" behind for the next case: ImGuizmo's state is the process's.
+    glm::mat4 scratch(1.0f);
+    transformGizmoFrame(camera, scratch, true, false);
+    return answers;
+}
+
+void testTakingTheToolAwayEndsTheTransformGizmosDrag() {
+    // C pressed with the left button down on the transform gizmo. ImGuizmo's "in use" is cleared only by the handle code Manipulate runs, and the
+    // editor stops calling it: the history then waits for a drag that never ends (handleUndoRedo returns while IsUsing), and every edit that follows
+    // is one step. The control is the same sequence without the release, which shows the answer the release is for.
+    const GizmoAnswers without = dragTheTransformGizmoThenTakeTheToolAway(false);
+    CHECK_MSG(without.usedBeforeLeaving && without.movedByTheDrag, "the drag really was on the gizmo before the tool left (or the case proves nothing)");
+    CHECK_MSG(without.usingAfter, "the control: nothing releases it, and ImGuizmo goes on saying it is in use after the button is up");
+    CHECK_MSG(without.overAfter, "and that the pointer is over it");
+
+    const GizmoAnswers with = dragTheTransformGizmoThenTakeTheToolAway(true);
+    CHECK_MSG(with.usedBeforeLeaving && with.movedByTheDrag, "the same drag on the same gizmo");
+    CHECK_MSG(!with.usingAfter, "released, ImGuizmo is not in use once the tool is away, button up or not");
+    CHECK_MSG(!with.overAfter, "and does not claim the pointer, so a click can pick again");
+
+    // With nothing in use the release does nothing at all: it is called every frame of the collider tool.
+    HeadlessImGui imgui;
+    ViewportToolRules::ReleaseTransformGizmo();
+    CHECK(!ImGuizmo::IsUsing());
+}
+
 void testAPictureOfTheGizmoIfAskedFor() {
     // Not a check: with SUPERSONIC_S22B_PICTURE_DIR set, writes the overlay of the gizmo over a transparent viewport (a PAM file per case) for a
     // person to composite over an engine screenshot of the same camera and look at. Without it the case does nothing. With
@@ -2676,6 +2765,7 @@ void runTests() {
     testTheGizmoKeepsToItsViewportAndDrawsWhatItHas();
     testADragLetsGoOfAHandleThatIsNoLongerThere();
     testTheEditorsDecisionsAboutTheTool();
+    testTakingTheToolAwayEndsTheTransformGizmosDrag();
     testAPictureOfTheGizmoIfAskedFor();
 }
 

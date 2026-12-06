@@ -33,6 +33,13 @@ PickOptions PickOptionsFor(const entt::registry& registry);
 // Whether the transform gizmo is called this frame: only when it is the tool.
 bool DrawsTransformGizmo(ViewportTool tool);
 
+// Called on a frame the transform gizmo is NOT called (the collider tool is the tool): ends whatever ImGuizmo was in the middle of. ImGuizmo
+// clears "in use" only in the handle code that Manipulate runs, so a key pressed with the left button down on the gizmo (C, taking the tool
+// away) left it in use for good: the undo history waits for it ("mid-drag"), the game UI's pointer and the brush are refused by it, and every
+// edit that followed was one step, until the transform gizmo was the tool again. The one function here that touches ImGuizmo, and no-op when
+// nothing is in use.
+void ReleaseTransformGizmo();
+
 } // namespace ViewportToolRules
 
 } // namespace Supersonic

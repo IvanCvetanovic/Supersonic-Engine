@@ -1,5 +1,8 @@
 #include "editor/ViewportTool.hpp"
 
+#include <imgui.h>
+
+#include "ImGuizmo.h"
 #include "core/DebugDraw.hpp"
 
 namespace Supersonic::ViewportToolRules {
@@ -22,5 +25,13 @@ PickOptions PickOptionsFor(const entt::registry& registry) {
 }
 
 bool DrawsTransformGizmo(ViewportTool tool) { return tool == ViewportTool::Transform; }
+
+void ReleaseTransformGizmo() {
+    // Enable(false) is ImGuizmo's one public way to end an interaction it is in the middle of (it clears "using" for the gizmo being edited, which
+    // is every gizmo here: the editor never pushes an ImGuizmo id), and Enable(true) puts the switch back where it is when nobody has touched it.
+    if (!ImGuizmo::IsUsingAny()) return;
+    ImGuizmo::Enable(false);
+    ImGuizmo::Enable(true);
+}
 
 } // namespace Supersonic::ViewportToolRules

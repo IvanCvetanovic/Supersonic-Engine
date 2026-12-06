@@ -1118,6 +1118,9 @@ void EditorLayer::BuildUI(entt::registry& registry, Window& window) {
         if (ViewportToolRules::DrawsTransformGizmo(m_tool)) {
             const CameraComponent& camera = viewportCamera(registry);
             m_inspectorPanel.RenderGizmo(registry, selectedEntity, camera, viewportPos, viewportPanelSize);
+        } else {
+            // Not called, so ImGuizmo would never see the button of a drag it was in the middle of let go of (C pressed with it down).
+            ViewportToolRules::ReleaseTransformGizmo();
         }
     }
 
