@@ -1,7 +1,7 @@
 diff --git a/src/editor/ColliderEdit.cpp b/src/editor/ColliderEdit.cpp
 --- a/src/editor/ColliderEdit.cpp
 +++ b/src/editor/ColliderEdit.cpp
-@@ -500,7 +500,7 @@
+@@ -515,7 +515,7 @@
          auto* capsule = registry.try_get<CapsuleColliderComponent>(entity);
          if (capsule == nullptr) return false;
          capsule->radius = std::max(0.5f * std::max(extent.x, keepDepth ? 0.0f : extent.z), kMinSize);

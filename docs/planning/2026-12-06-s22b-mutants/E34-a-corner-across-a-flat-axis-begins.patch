@@ -1,7 +1,7 @@
 diff --git a/src/editor/ColliderEdit.cpp b/src/editor/ColliderEdit.cpp
 --- a/src/editor/ColliderEdit.cpp
 +++ b/src/editor/ColliderEdit.cpp
-@@ -262,7 +262,7 @@
+@@ -272,7 +272,7 @@
      }
      case Handle::Role::Corner: {
          if (shape.kind != Kind::Box || handle.axis < 0 || handle.axis > 2 || handle.axisB < 0 || handle.axisB > 2 || handle.axis == handle.axisB) return state;

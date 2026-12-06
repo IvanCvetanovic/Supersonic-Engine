@@ -1,7 +1,7 @@
 diff --git a/src/editor/ColliderEdit.cpp b/src/editor/ColliderEdit.cpp
 --- a/src/editor/ColliderEdit.cpp
 +++ b/src/editor/ColliderEdit.cpp
-@@ -447,7 +447,7 @@
+@@ -462,7 +462,7 @@
          const float t = q[edge] / p[edge];
          if (p[edge] < 0.0f) {
              if (t > t1) return false;

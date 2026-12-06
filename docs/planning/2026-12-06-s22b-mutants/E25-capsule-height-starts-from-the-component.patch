@@ -1,8 +1,8 @@
 diff --git a/src/editor/ColliderEdit.cpp b/src/editor/ColliderEdit.cpp
 --- a/src/editor/ColliderEdit.cpp
 +++ b/src/editor/ColliderEdit.cpp
-@@ -236,9 +236,7 @@
-         state.startCenter = capsule.center;
+@@ -246,9 +246,7 @@
+         state.authoredHeight = capsule.height;
          // The height the solver sees: never below the two caps, so a capsule that is a ball starts from the ball's height and the end
          // handle then follows the mouse from where it is drawn.
 -        state.startHeight = capsule.height * 0.5f * shape.scale.y >= shape.radius || !(shape.scale.y > kEpsilonLength)

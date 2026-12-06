@@ -1,7 +1,7 @@
 diff --git a/src/editor/ColliderEdit.cpp b/src/editor/ColliderEdit.cpp
 --- a/src/editor/ColliderEdit.cpp
 +++ b/src/editor/ColliderEdit.cpp
-@@ -526,7 +526,6 @@
+@@ -541,7 +541,6 @@
          return false;
      case Kind::Capsule:
          if (auto* capsule = registry.try_get<CapsuleColliderComponent>(entity)) {

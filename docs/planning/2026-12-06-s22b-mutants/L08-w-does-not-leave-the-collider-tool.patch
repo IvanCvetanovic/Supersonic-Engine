@@ -1,7 +1,7 @@
 diff --git a/src/editor/ViewportTool.cpp b/src/editor/ViewportTool.cpp
 --- a/src/editor/ViewportTool.cpp
 +++ b/src/editor/ViewportTool.cpp
-@@ -5,7 +5,7 @@
+@@ -8,7 +8,7 @@
  namespace Supersonic::ViewportToolRules {
  
  ViewportTool AfterKeys(ViewportTool current, bool translate, bool rotate, bool scale, bool collider) {

@@ -1,12 +1,12 @@
 diff --git a/src/editor/ColliderEdit.cpp b/src/editor/ColliderEdit.cpp
 --- a/src/editor/ColliderEdit.cpp
 +++ b/src/editor/ColliderEdit.cpp
-@@ -302,7 +302,7 @@
+@@ -312,7 +312,7 @@
          if (box == nullptr || !lineParam(state.lineOrigin, state.lineDir, mouse, param)) return false;
          const float delta = snapped(param - state.startParam, snap);
          const int axis = handle.axis;
 -        float size = state.startSize[axis] + delta / state.scale[axis];
 +        float size = state.startSize[axis] + delta;
          if (!std::isfinite(size)) return false;
-         size = std::max(size, kMinSize);
+         size = heldAt(size, state.startSize[axis], kMinSize);
          box->size[axis] = size;

@@ -1,7 +1,7 @@
 diff --git a/src/editor/ColliderEdit.cpp b/src/editor/ColliderEdit.cpp
 --- a/src/editor/ColliderEdit.cpp
 +++ b/src/editor/ColliderEdit.cpp
-@@ -185,7 +185,7 @@
+@@ -190,7 +190,7 @@
                  handle.axis = 1;
                  handle.sign = sign;
                  handle.direction = shape.axes[1] * static_cast<float>(sign);

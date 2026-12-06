@@ -1,7 +1,7 @@
 diff --git a/src/editor/ColliderEdit.cpp b/src/editor/ColliderEdit.cpp
 --- a/src/editor/ColliderEdit.cpp
 +++ b/src/editor/ColliderEdit.cpp
-@@ -254,7 +254,7 @@
+@@ -264,7 +264,7 @@
          break;
      }
      case Handle::Role::CapEnd: {

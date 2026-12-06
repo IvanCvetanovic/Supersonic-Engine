@@ -1,7 +1,7 @@
 diff --git a/src/editor/ColliderEdit.cpp b/src/editor/ColliderEdit.cpp
 --- a/src/editor/ColliderEdit.cpp
 +++ b/src/editor/ColliderEdit.cpp
-@@ -115,7 +115,7 @@
+@@ -120,7 +120,7 @@
      // is then depth, which a mouse cannot drag.
      const auto offer = [&](const Handle& handle) {
          if (!finite3(handle.position)) return;

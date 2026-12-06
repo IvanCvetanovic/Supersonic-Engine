@@ -1,7 +1,7 @@
 diff --git a/src/editor/ColliderEdit.cpp b/src/editor/ColliderEdit.cpp
 --- a/src/editor/ColliderEdit.cpp
 +++ b/src/editor/ColliderEdit.cpp
-@@ -69,7 +69,7 @@
+@@ -74,7 +74,7 @@
  // the axis's picture in a view that is tilted toward it.
  float radialDistance(const DragState& state, const glm::vec3& point) {
      const glm::vec3 v = point - state.centre;

@@ -1,0 +1,12 @@
+diff --git a/src/editor/ColliderEdit.cpp b/src/editor/ColliderEdit.cpp
+--- a/src/editor/ColliderEdit.cpp
++++ b/src/editor/ColliderEdit.cpp
+@@ -64,7 +64,7 @@
+ // A value a drag writes, held at `minimum` - except that a number which BEGAN under it (a hand-authored 0.005, or a zero) is not pulled up to
+ // it: a click, or a drag inward, is not a reason to make that thicker, and a drag outward grows it from where it was. A negative start is no
+ // such number (nothing authored means it), and is held at `minimum` as before.
+-float heldAt(float value, float start, float minimum) { return std::max(value, start >= 0.0f && start < minimum ? start : minimum); }
++float heldAt(float value, float start, float minimum) { return std::max(value, start < minimum ? start : minimum); }
+ 
+ // The axes of the box a corner handle is on that are not the corner's two: the one the view looks along.
+ int thirdAxis(int a, int b) { return 3 - a - b; }

@@ -1,7 +1,7 @@
 diff --git a/src/editor/ViewportTool.cpp b/src/editor/ViewportTool.cpp
 --- a/src/editor/ViewportTool.cpp
 +++ b/src/editor/ViewportTool.cpp
-@@ -17,7 +17,7 @@
+@@ -20,7 +20,7 @@
  
  PickOptions PickOptionsFor(const entt::registry& registry) {
      PickOptions options;

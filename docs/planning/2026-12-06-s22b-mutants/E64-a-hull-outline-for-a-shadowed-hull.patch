@@ -1,7 +1,7 @@
 diff --git a/src/editor/ColliderEdit.cpp b/src/editor/ColliderEdit.cpp
 --- a/src/editor/ColliderEdit.cpp
 +++ b/src/editor/ColliderEdit.cpp
-@@ -626,7 +626,6 @@
+@@ -641,7 +641,6 @@
  
      // A hull and a heightfield are the debug view's own lines for the entity (the net of a field included), and only for the collider the
      // solver uses: a shadowed one is not the shape that collides.

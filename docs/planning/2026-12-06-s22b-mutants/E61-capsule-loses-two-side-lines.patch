@@ -1,7 +1,7 @@
 diff --git a/src/editor/ColliderEdit.cpp b/src/editor/ColliderEdit.cpp
 --- a/src/editor/ColliderEdit.cpp
 +++ b/src/editor/ColliderEdit.cpp
-@@ -601,7 +601,7 @@
+@@ -616,7 +616,7 @@
          circle(out, low, u, v, shape.radius, ring);
          if (shape.halfSegment > 1e-5f) circle(out, high, u, v, shape.radius, ring);
          if (shape.halfSegment > 1e-5f) {

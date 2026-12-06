@@ -1,7 +1,7 @@
 diff --git a/src/editor/ViewportTool.cpp b/src/editor/ViewportTool.cpp
 --- a/src/editor/ViewportTool.cpp
 +++ b/src/editor/ViewportTool.cpp
-@@ -11,7 +11,7 @@
+@@ -14,7 +14,7 @@
  }
  
  bool ClickPicks(bool brushOwnsClick, bool toolOwnsPointer, bool imageClicked, ViewportTool tool, bool transformGizmoOver) {

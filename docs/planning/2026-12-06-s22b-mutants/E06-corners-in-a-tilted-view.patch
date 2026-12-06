@@ -1,7 +1,7 @@
 diff --git a/src/editor/ColliderEdit.cpp b/src/editor/ColliderEdit.cpp
 --- a/src/editor/ColliderEdit.cpp
 +++ b/src/editor/ColliderEdit.cpp
-@@ -144,7 +144,7 @@
+@@ -149,7 +149,7 @@
              for (int axis = 1; axis < 3; ++axis) {
                  if (std::fabs(glm::dot(shape.axes[axis], front)) > std::fabs(glm::dot(shape.axes[depthAxis], front))) depthAxis = axis;
              }

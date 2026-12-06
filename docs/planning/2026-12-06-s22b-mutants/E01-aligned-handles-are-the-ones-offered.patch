@@ -1,7 +1,7 @@
 diff --git a/src/editor/ColliderEdit.cpp b/src/editor/ColliderEdit.cpp
 --- a/src/editor/ColliderEdit.cpp
 +++ b/src/editor/ColliderEdit.cpp
-@@ -118,7 +118,7 @@
+@@ -123,7 +123,7 @@
          if (!orthographic && !(glm::dot(handle.position - camera.position, front) > camera.nearPlane)) return;
          if (glm::length(handle.direction) > 0.5f) {
              const glm::vec3 view = orthographic ? front : unitOr(handle.position - camera.position, front);
