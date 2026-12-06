@@ -945,15 +945,34 @@ static void testAnOneWayTileBlocksFromAboveAndNotFromBelow() {
         }
     }
 
-    // A stack of three crates on a one-way platform rests on it (the embed limit is not the solver's slop: a loaded stack sinks deeper).
-    {
+    // A stack of three crates on a one-way platform rests on it (the embed limit is not the solver's slop: a loaded stack sinks deeper), whichever form it takes.
+    for (const bool tiles : {true, false}) {
         entt::registry registry;
-        makeOneWay(registry, true);
+        makeOneWay(registry, tiles);
         for (int i = 0; i < 3; ++i) makeCrate(registry, glm::vec3(3.5f, 0.52f + 1.02f * static_cast<float>(i), 0.0f));
         step(registry, 300);
         float lowest = 100.0f;
         for (auto entity : registry.view<RigidBodyComponent>()) lowest = std::min(lowest, at(registry, entity).y);
-        CHECK_MSG(lowest > 0.45f, "a stack of three crates stays on a one-way platform: lowest y = " + std::to_string(lowest));
+        CHECK_MSG(lowest > 0.45f, std::string("a stack of three crates stays on a one-way platform") + (tiles ? " (tiles)" : " (a component)") + ": lowest y = " + std::to_string(lowest));
+    }
+
+    // A one-way TRIGGER reports what rises through it from below as well as what falls onto it: which side a mover came from is no part of a rule that resolves nothing.
+    {
+        entt::registry registry;
+        const entt::entity zone = makeStaticFloor(registry, 0.0f, 8.0f, 0.0f);
+        registry.emplace<OneWayPlatformComponent>(zone);
+        // (the floor box is solid: make it a trigger)
+        registry.get<BoxColliderComponent>(zone).isTrigger = true;
+        const auto rising = makeCrate(registry, glm::vec3(3.5f, -3.0f, 0.0f));
+        body(registry, rising).velocity = glm::vec3(0.0f, 9.0f, 0.0f);
+        body(registry, rising).useGravity = false;
+        bool reported = false;
+        for (int i = 0; i < 60; ++i) {
+            std::vector<PhysicsSystem::Contact> contacts;
+            step(registry, 1, &contacts);
+            for (const auto& contact : contacts) reported = reported || ((contact.a == zone || contact.b == zone) && contact.isTrigger);
+        }
+        CHECK_MSG(reported, "a crate rising through a one-way trigger from below is reported by it");
     }
 
     // A one-way platform tipped over (its normal is a local direction carried by the entity's rotation): turned 90 degrees about z its surface faces -x, and a
@@ -1043,6 +1062,123 @@ static void testTheColliderTableIsNotHashedAndTheCellsAre() {
     }
     withCollider.emplace<TilemapColliderComponent>(*withCollider.view<TilemapComponent>().begin());
     CHECK_MSG(StateHash::Compute(withCollider) == StateHash::Compute(without), "the component adds nothing to the hash");
+}
+
+// ---- THE MANIFOLD, BY HAND -------------------------------------------------------------------------------------------------------------------------------
+
+static TileGrid::Contact contactAt(float x, float y, float z, float depth, glm::vec3 normal = glm::vec3(0.0f, 1.0f, 0.0f)) {
+    TileGrid::Contact contact;
+    contact.position = glm::vec3(x, y, z);
+    contact.normal = normal;
+    contact.penetration = depth;
+    return contact;
+}
+
+static bool hasPoint(const TileGrid::Manifold& manifold, float x, float z) {
+    for (int i = 0; i < manifold.count; ++i) {
+        if (std::fabs(manifold.points[i].position.x - x) < 1.0e-6f && std::fabs(manifold.points[i].position.z - z) < 1.0e-6f) return true;
+    }
+    return false;
+}
+
+static void testTheManifoldKeepsTheCornersOfAFlatRunAndTheDeepestOfAMixedOne() {
+    // A 5 x 5 run of equally deep points on one plane: the four that are kept are its corners, whatever noise the depths carry (the deepest "wins" only by a tie that a tenth of a
+    // millimetre of a cell does not break), and in an order that goes round them.
+    for (const float noise : {0.0f, 1.0e-6f, 5.0e-5f}) {
+        TileGrid::Manifold manifold;
+        float wobble = 0.0f;
+        for (int x = 0; x < 5; ++x) {
+            for (int z = 0; z < 5; ++z) {
+                manifold.Add(contactAt(static_cast<float>(x), 0.0f, static_cast<float>(z), 0.01f + noise * std::fmod(wobble, 7.0f) / 7.0f));
+                wobble += 3.0f;
+            }
+        }
+        CHECK_EQ(manifold.candidates(), 25);
+        manifold.Finish();
+        CHECK_EQ(manifold.count, 4);
+        CHECK_MSG(!manifold.speculative && hasPoint(manifold, 0.0f, 0.0f) && hasPoint(manifold, 4.0f, 0.0f) && hasPoint(manifold, 0.0f, 4.0f) && hasPoint(manifold, 4.0f, 4.0f),
+                  "the four kept are the corners of the run (noise " + std::to_string(noise) + ")");
+        // Round the perimeter: consecutive points share an edge of the square.
+        bool goesRound = manifold.count == 4;
+        for (int i = 0; i < manifold.count && goesRound; ++i) {
+            const glm::vec3 a = manifold.points[i].position, b = manifold.points[(i + 1) % manifold.count].position;
+            goesRound = std::fabs(a.x - b.x) < 1.0e-6f || std::fabs(a.z - b.z) < 1.0e-6f;
+        }
+        CHECK_MSG(goesRound, "and in the order of the perimeter");
+    }
+
+    // A run whose normals differ by a hair (a resting body's tilt) is still flat; one whose normals differ by a tenth is not, and keeps the DEEPEST four.
+    for (const float lean : {0.01f, 0.1f}) {
+        TileGrid::Manifold manifold;
+        for (int i = 0; i < 6; ++i) {
+            const glm::vec3 normal = glm::normalize(glm::vec3(i % 2 == 0 ? 0.0f : lean, 1.0f, 0.0f));
+            manifold.Add(contactAt(static_cast<float>(i), 0.0f, 0.0f, 0.01f * static_cast<float>(i + 1), normal));
+        }
+        manifold.Finish();
+        CHECK_EQ(manifold.count, 4);
+        if (lean < 0.05f) {
+            CHECK_MSG(hasPoint(manifold, 0.0f, 0.0f) && hasPoint(manifold, 5.0f, 0.0f), "a hair of difference in the normals is a flat run: its ends are kept, not its deepest");
+        } else {
+            CHECK_MSG(hasPoint(manifold, 5.0f, 0.0f) && hasPoint(manifold, 4.0f, 0.0f) && hasPoint(manifold, 3.0f, 0.0f) && hasPoint(manifold, 2.0f, 0.0f) && !hasPoint(manifold, 0.0f, 0.0f),
+                      "a tenth of difference is a mixed run: the deepest four are kept");
+        }
+    }
+
+    // What the candidates mean: touching ones drop the gaps; nothing touching keeps ONE, the nearest, as a speculative contact, placed at the shape's own reference point if there is one.
+    {
+        TileGrid::Manifold manifold;
+        manifold.Add(contactAt(0.0f, 0.0f, 0.0f, -0.1f));
+        manifold.Add(contactAt(1.0f, 0.0f, 0.0f, 0.02f));
+        manifold.Add(contactAt(2.0f, 0.0f, 0.0f, -0.5f));
+        manifold.Finish();
+        CHECK_MSG(manifold.count == 1 && !manifold.speculative && manifold.points[0].penetration == 0.02f, "a touching point drops the gaps");
+        TileGrid::Manifold apart;
+        apart.Add(contactAt(0.0f, 0.0f, 0.0f, -0.1f));
+        apart.Add(contactAt(2.0f, 0.0f, 0.0f, -0.02f));
+        apart.Add(contactAt(4.0f, 0.0f, 0.0f, -0.5f));
+        apart.Finish();
+        CHECK_MSG(apart.count == 1 && apart.speculative && apart.points[0].penetration == -0.02f, "nothing touching keeps the nearest gap, once");
+        CHECK_CLOSE(apart.points[0].position.x, 2.0f, 1.0e-6f);
+        TileGrid::Manifold referenced;
+        referenced.reference = glm::vec3(7.0f, 8.0f, 9.0f);
+        referenced.hasReference = true;
+        referenced.Add(contactAt(0.0f, 0.0f, 0.0f, -0.1f));
+        referenced.Add(contactAt(2.0f, 0.0f, 0.0f, -0.02f));
+        referenced.Finish();
+        CHECK_MSG(referenced.count == 1 && referenced.points[0].position == glm::vec3(7.0f, 8.0f, 9.0f), "and at the shape's reference point when it has one");
+        TileGrid::Manifold none;
+        none.Finish();
+        CHECK_MSG(none.count == 0 && !none.speculative, "no candidates, no contact");
+    }
+
+    // The merge: one point reported twice (same place, same way) is one contact and the deeper stays; the same place with another normal is two (the faces of a corner).
+    {
+        TileGrid::Manifold manifold;
+        manifold.Add(contactAt(1.0f, 0.0f, 0.0f, 0.01f));
+        manifold.Add(contactAt(1.0f, 0.0f, 0.0f, 0.03f));
+        manifold.Add(contactAt(1.0f, 0.0f, 0.0f, 0.02f));
+        CHECK_EQ(manifold.candidates(), 1);
+        manifold.Add(contactAt(1.0f, 0.0f, 0.0f, 0.02f, glm::vec3(1.0f, 0.0f, 0.0f)));
+        CHECK_EQ(manifold.candidates(), 2);
+        manifold.Add(contactAt(1.00005f, 0.0f, 0.0f, 0.5f));
+        CHECK_MSG(manifold.candidates() == 2, "a point a hundredth of a millimetre away is the same point");
+        manifold.Add(contactAt(1.01f, 0.0f, 0.0f, 0.01f));
+        CHECK_MSG(manifold.candidates() == 3, "and one a centimetre away is another");
+        manifold.Finish();
+        CHECK_MSG(manifold.count == 3, "three contacts of two normals are all kept (three is under four)");
+    }
+
+    // The cap: 32 candidates; a full list takes a STRICTLY deeper one in place of its shallowest, and an equal one is not taken.
+    {
+        TileGrid::Manifold manifold;
+        for (int i = 0; i < 40; ++i) manifold.Add(contactAt(static_cast<float>(i), 0.0f, 0.0f, 0.01f));
+        CHECK_EQ(manifold.candidates(), 32);
+        manifold.Add(contactAt(100.0f, 0.0f, 0.0f, 0.01f));
+        manifold.Add(contactAt(101.0f, 0.0f, 0.0f, 0.02f));
+        manifold.Finish();
+        CHECK_MSG(manifold.count == 4 && hasPoint(manifold, 101.0f, 0.0f), "a deeper point displaces a shallower one in a full list");
+        CHECK_MSG(!hasPoint(manifold, 100.0f, 0.0f) && !hasPoint(manifold, 39.0f, 0.0f), "and an equal one, or one past the first thirty-two, does not");
+    }
 }
 
 // ---- MOVING PLATFORMS ------------------------------------------------------------------------------------------------------------------------------
@@ -1247,6 +1383,7 @@ static void testAMovingPlatformThatIsOffOrNotKinematicStaysWhereItIs() {
     for (int i = 0; i < 60; ++i) MovingPlatformSystem::Update(registry, kStep);
     CHECK_MSG(at(registry, off) == glm::vec3(0.0f) && registry.get<MovingPlatformComponent>(off).along == 0.0f, "a switched-off platform is not in the world: it does not move and does not count");
     CHECK_MSG(at(registry, notKinematic) == glm::vec3(0.0f, 5.0f, 0.0f), "a platform that is not kinematic is left where it is (MoveKinematic refuses it)");
+    CHECK_MSG(registry.get<MovingPlatformComponent>(notKinematic).along == 0.0f && registry.get<MovingPlatformComponent>(notKinematic).segment == 0u, "and its path does not advance either: it is not on it");
     CHECK_MSG(at(registry, alone) == glm::vec3(0.0f, 9.0f, 0.0f), "and one with nothing to follow stays");
     // And switched on again it goes.
     registry.remove<InactiveComponent>(off);
@@ -1301,6 +1438,16 @@ static void testATileWorldHashesTheSameTwiceAndToThePinnedNumber() {
 
 // One collider per entity, in the solver's precedence: a box, a capsule, a sphere, a hull and a heightfield all come before a tile map, so a map on an entity that has any of them is
 // not collided as a map (and is not what a query finds). Without it the entity would be two colliders and collide with itself.
+static void testAMapIsAMoverToTheQueriesToo() {
+    // QueryFilter::ForMover reads the collider the solver gathers for an entity, a map's included: its layer, and the layers it collides with.
+    entt::registry registry;
+    const auto map = makeMap(registry, {"##"});
+    registry.get<TilemapColliderComponent>(map).layer = 4u;
+    registry.get<TilemapColliderComponent>(map).collidesWith = 0x6u;
+    const QueryFilter filter = QueryFilter::ForMover(registry, map);
+    CHECK_MSG(filter.layerMask == 0x6u && filter.moverLayer == 4u && filter.ignore == map, "the mover filter of a map is its own layer and mask and ignores itself");
+}
+
 static void testAnEntityWithAnotherColliderIsThatColliderAndNotAMap() {
     entt::registry registry;
     const auto both = makeMap(registry, {"########"});
@@ -1344,6 +1491,8 @@ static void runTests() {
     testAMovingPlatformThatIsOffOrNotKinematicStaysWhereItIs();
     testATileWorldHashesTheSameTwiceAndToThePinnedNumber();
     testAnEntityWithAnotherColliderIsThatColliderAndNotAMap();
+    testTheManifoldKeepsTheCornersOfAFlatRunAndTheDeepestOfAMixedOne();
+    testAMapIsAMoverToTheQueriesToo();
 }
 
 TEST_MAIN("test_tilecollision", 300)

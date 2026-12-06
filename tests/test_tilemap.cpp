@@ -1062,6 +1062,11 @@ static void testTiledBase64ZlibLayerDecodesToTheSameCells() {
     // Dimensions are held to a cap before anything is allocated from them.
     CHECK_MSG(mentions(parseError(mapJson(layerJson("Huge", 2000000000, 2000000000, "\"data\":[]"), small, 4, 2)), "Huge"), "a layer of four quintillion cells is refused naming it, and nothing is allocated for it");
     CHECK_MSG(mentions(parseError(mapJson(layerJson("Big", 100000, 100000, "\"data\":[]"), small, 4, 2)), "Big"), "so is one of ten billion cells, which each side alone allows");
+    for (const char* compression : {"", "zlib"}) {
+        // The same ten billion cells in a layer that is base64: what it would take to hold them is 40 GB, which must never be asked of the allocator.
+        const std::string text = std::string("\"encoding\":\"base64\",") + (compression[0] != '\0' ? "\"compression\":\"zlib\"," : "") + "\"data\":\"AAAAAAAA\"";
+        CHECK_MSG(mentions(parseError(mapJson(layerJson("Giant", 100000, 100000, text), small, 4, 2)), "Giant"), std::string("and in base64 ") + compression);
+    }
     CHECK_MSG(mentions(parseError(mapJson(layerJson("Huge", 2000000000, 2000000000, "\"data\":[]"), small, 2000000000, 2000000000)), "width"), "and a map that says it is as wide");
     CHECK_MSG(!parseError(std::string(TiledImport::kMaxJsonBytes + 1, ' ')).empty(), "a text over the cap is refused");
     CHECK_MSG(!parseError("{not json").empty() && !parseError("[1,2]").empty() && !parseError("{}").empty(), "text that is not a map is refused");

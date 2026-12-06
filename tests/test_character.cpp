@@ -2969,6 +2969,30 @@ void testTheControllerWalksThroughATileMapTheSolverIsToldToIgnore() {
     CHECK_MSG(found.size() == 1 && found[0] == map, "while the queries are not told, and still find it");
 }
 
+// A one-way platform turned upside down (its normal is a LOCAL direction, carried to the world by the entity's rotation): it is solid to a walker rising into it from below, as a ceiling, and a
+// walker falling onto it from above passes through.
+void testATurnedOneWayPlatformIsSolidFromItsOwnSideOnly() {
+    for (const bool rising : {true, false}) {
+        entt::registry registry;
+        const entt::entity ledge = slab(registry, glm::vec3(0.0f, 3.0f, 0.0f), glm::vec3(8.0f, 0.5f, 4.0f), glm::vec3(0.0f, 0.0f, glm::pi<float>()));
+        registry.emplace<OneWayPlatformComponent>(ledge);   // local up, which the half turn makes the world's down
+        slab(registry, glm::vec3(0.0f, -0.5f, 0.0f), glm::vec3(40.0f, 1.0f, 40.0f));
+        Pilot pilot;
+        pilot.entity = hero(registry, rising ? glm::vec3(0.0f, 0.92f, 0.0f) : glm::vec3(0.0f, 6.0f, 0.0f));
+        if (rising) {
+            settle(registry, pilot, 20);
+            pilot.velocity.y = 12.0f;
+        }
+        float highest = -100.0f;
+        for (int i = 0; i < 60; ++i) {
+            step(registry, pilot, glm::vec3(0.0f));
+            highest = std::max(highest, positionOf(registry, pilot.entity).y);
+        }
+        if (rising) CHECK_MSG(highest < 3.0f - 0.25f - 0.9f + 0.05f, "rising into a turned one-way platform from below, the walker's head is stopped by it: highest y = " + std::to_string(highest));
+        else CHECK_MSG(positionOf(registry, pilot.entity).y < 1.5f, "falling onto a turned one-way platform from above, it passes and lands on the ground: y = " + std::to_string(positionOf(registry, pilot.entity).y));
+    }
+}
+
 void runTests() {
     testACrouchOnATurnedAndScaledPlatformKeepsTheRidersPlaceAndANaNScaleIsRefused();
     testABoxInAZUpWorldCrossesTheSeamsOfTiles();
@@ -2978,6 +3002,7 @@ void runTests() {
     testAWalkerOnATileMapAndAMovingPlatform();
     testAWalkerJumpsThroughAOneWayAndDropsThroughItOnRequest();
     testTheControllerWalksThroughATileMapTheSolverIsToldToIgnore();
+    testATurnedOneWayPlatformIsSolidFromItsOwnSideOnly();
     testMaxSlidesIsHeldToOneToSixteenAndTheFloorTakesOneOfThem();
     testTheDemoScenesLiftScriptRunsBeforeTheCharactersScript();
     testAFlushRampIsWalkedByACapsuleAtEveryAngleAndByABoxWithAStepHeight();
