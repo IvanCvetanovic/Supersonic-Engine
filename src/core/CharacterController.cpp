@@ -520,27 +520,60 @@ bool CharacterController::TrySetHeight(entt::registry& registry, entt::entity en
     auto* controller = registry.try_get<CharacterControllerComponent>(entity);
     auto* transform = registry.try_get<TransformComponent>(entity);
     if (capsule == nullptr || controller == nullptr || transform == nullptr || registry.any_of<BoxColliderComponent>(entity)) return false;
-    if (!std::isfinite(newHeight) || newHeight < 2.0f * capsule->radius) return false;
+    // A parented capsule is not a character (Move refuses it, v1): its world scale is its parent's as well, and nothing here reads the parent.
+    if (hasParent(registry, entity)) return false;
+    if (!std::isfinite(newHeight)) return false;
+    // The capsule has to stay a capsule IN THE WORLD: under the entity's scale its half height is height / 2 x the y scale and its radius the radius x the larger lateral scale, and a
+    // half height under the radius is a sphere. At unit scale that is the component's own rule, height >= 2 x radius.
+    const glm::mat4 model = transform->getModelMatrix();
+    const float scaleLateral = std::max(glm::length(glm::vec3(model[0])), glm::length(glm::vec3(model[2])));
+    const float scaleUp = glm::length(glm::vec3(model[1]));
+    if (!std::isfinite(scaleLateral) || !std::isfinite(scaleUp)) return false;
+    if (newHeight * scaleUp < 2.0f * capsule->radius * scaleLateral) return false;
     const float old = capsule->height;
     if (newHeight == old) return true;
 
-    // The feet stay where they are: the centre moves by half the change, along up.
+    // The feet stay where they are: the centre moves, along up, by the change in how far the world capsule reaches below it (its reach in the collider's units times the scale, and
+    // through the tilt of its axis), which is not half the change in the collider's own units unless the scale is 1.
     const glm::vec3 up = unitUp(controller->up);
     const glm::vec3 oldPosition = transform->position;
+    PhysicsShape before;
+    if (!PhysicsShape::OfEntity(registry, entity, before)) return false;
     capsule->height = newHeight;
-    transform->position = oldPosition + up * ((newHeight - old) * 0.5f);
+    PhysicsShape grown;
+    if (!PhysicsShape::OfEntity(registry, entity, grown)) {
+        capsule->height = old;
+        return false;
+    }
+    transform->position = oldPosition + up * (reachDown(grown, up) - reachDown(before, up));
     if (newHeight > old) {
-        PhysicsShape grown;
+        PhysicsShape taller;
         std::vector<entt::entity> partners;
         PhysicsSystem::CollectIgnoredPartners(registry, entity, partners);
-        std::vector<entt::entity> found;
-        if (PhysicsShape::OfEntity(registry, entity, grown)) PhysicsSystem::OverlapShape(registry, grown, found, QueryFilter::ForMover(registry, entity));
-        for (const entt::entity other : found) {
-            if (!std::binary_search(partners.begin(), partners.end(), other)) {
-                capsule->height = old;
-                transform->position = oldPosition;
-                return false;
-            }
+        std::vector<PhysicsSystem::OverlapHit> found;
+        if (PhysicsShape::OfEntity(registry, entity, taller)) PhysicsSystem::OverlapShapeHits(registry, taller, found, QueryFilter::ForMover(registry, entity));
+        for (const PhysicsSystem::OverlapHit& hit : found) {
+            // A touch is not an overlap: a character that stands with its feet ON the floor (put there, within its skin, which Move leaves alone) would otherwise never stand up.
+            if (hit.depth <= kRestSlack || std::binary_search(partners.begin(), partners.end(), hit.entity)) continue;
+            capsule->height = old;
+            transform->position = oldPosition;
+            return false;
+        }
+    }
+
+    // This is the controller's own edit and not a teleport: a character found where the last Move left it is still found there (or the next Move would see another start and carry
+    // nothing, and a rider that crouched between two ticks of its platform would slip back by the platform's move of the tick), and the floor point the carry starts from moves with it.
+    CharacterControllerComponent::State& state = controller->state;
+    if (state.lastPosition == oldPosition) {
+        state.lastPosition = transform->position;
+        if (state.floorEntity != entt::null && registry.valid(state.floorEntity)) {
+            // In the floor's frame as it was at the end of the last Move (the pose the state kept), because the floor may have moved since and that move is still the carry's to make.
+            TransformComponent floorThen;
+            floorThen.position = state.floorPosition;
+            floorThen.rotation = state.floorRotation;
+            floorThen.scale = state.floorScale;
+            const glm::vec3 shifted = glm::vec3(glm::inverse(floorThen.getModelMatrix()) * glm::vec4(transform->position - oldPosition, 0.0f));
+            if (finite3(shifted)) state.floorLocalPoint += shifted;
         }
     }
     return true;

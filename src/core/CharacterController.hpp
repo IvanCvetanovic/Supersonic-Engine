@@ -69,9 +69,13 @@ public:
     static CharacterMoveResult Move(entt::registry& registry, entt::entity entity, const glm::vec3& desiredVelocity, float dt,
                                     const CharacterMoveOptions& options = CharacterMoveOptions{});
 
-    // Changes the capsule's total height, in the collider's own units (CapsuleColliderComponent::height, under the entity's scale as it always is), keeping its feet where they are (along the controller's up). Growing is refused, and nothing changes, if the taller capsule would overlap anything
-    // that is not a trigger, an ignored partner or the character itself (a crouching character that stands up under a low ceiling). Shrinking always succeeds. False for an entity
-    // that is not a capsule character, a height that is not finite or is less than twice the radius.
+    // Changes the capsule's total height, in the collider's own units (CapsuleColliderComponent::height, under the entity's scale as it always is), keeping its FEET where they are along the
+    // controller's up (the centre moves by the change in how far the WORLD capsule reaches below it: the scale and the tilt of the entity are in it, so a character scaled 1.8 keeps its feet as
+    // one at scale 1 does). Growing is refused, and nothing changes, if the taller capsule would overlap anything that is not a trigger, an ignored partner or the character itself, by more than
+    // a millimetre (a touch is not an overlap: a character standing ON its floor must be able to stand up; a crouching one that stands up under a low ceiling cannot). Shrinking always
+    // succeeds. False for an entity that is not a capsule character, one that is parented (Move refuses it too: v1), a height that is not finite, and one whose WORLD capsule would be shorter than it
+    // is wide (height x the y scale under twice the radius x the larger lateral scale; at unit scale, a height under twice the radius). The edit is the controller's own, not a teleport: a rider
+    // that crouches between two ticks of its platform is still carried by the platform's move of the tick.
     static bool TrySetHeight(entt::registry& registry, entt::entity entity, float newHeight);
 
     // How many warnings have been LOGGED, process-wide (each entity and reason once: a refusal that is a mistake of the game's, a parented floor): for the test that holds "logs once".

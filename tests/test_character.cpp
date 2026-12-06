@@ -2031,7 +2031,120 @@ void testMoreThanEightTiedHitsAreAllConsideredBeforeTheLowestIdIsChosen() {
     }
 }
 
+// How far below its centre the world capsule of `entity` reaches along -y, and where its lowest point is: the feet.
+float feetOf(entt::registry& registry, entt::entity entity) {
+    PhysicsShape shape;
+    CHECK(PhysicsShape::OfEntity(registry, entity, shape));
+    const float halfSegment = std::max(shape.height * 0.5f - shape.radius, 0.0f);
+    return shape.centre.y - (shape.radius + halfSegment * std::fabs(shape.orientation[1].y));
+}
+
+// TrySetHeight keeps the FEET where they are, whatever the entity's scale or tilt: the first version moved the centre by half the change in the collider's own units, and the capsule's world
+// height changes by that times the scale, so a character scaled 1.8 (the one the editor's Create menu makes) floated 0.16 m above the floor after crouching to 0.6 and then could not stand up
+// (the feet sank into the floor and the overlap test refused). The refusal of a height too short for the radius is the world capsule's too (a capsule shorter than it is wide is a sphere).
+void testTrySetHeightKeepsTheFeetUnderAScaleAndATilt() {
+    struct Case {
+        const char* name;
+        glm::vec3 scale;
+        glm::vec3 rotation;
+    };
+    const Case cases[] = {
+        {"unit scale", glm::vec3(1.0f), glm::vec3(0.0f)},
+        {"scale 1.8 in y", glm::vec3(1.0f, 1.8f, 1.0f), glm::vec3(0.0f)},
+        {"the editor's character, 0.8 x 1.8 x 0.8", glm::vec3(0.8f, 1.8f, 0.8f), glm::vec3(0.0f)},
+        {"uniform scale 2", glm::vec3(2.0f), glm::vec3(0.0f)},
+        {"tilted 0.3 rad about z", glm::vec3(1.0f), glm::vec3(0.0f, 0.0f, 0.3f)},
+    };
+    for (const Case& c : cases) {
+        entt::registry registry;
+        ground(registry);
+        const entt::entity who = registry.create();
+        auto& transform = registry.emplace<TransformComponent>(who);
+        transform.scale = c.scale;
+        transform.rotation = c.rotation;
+        transform.position = glm::vec3(0.0f, 3.0f, 0.0f);
+        registry.emplace<RigidBodyComponent>(who).isKinematic = true;
+        auto& capsule = registry.emplace<CapsuleColliderComponent>(who);
+        capsule.radius = 0.25f;
+        capsule.height = 1.0f;
+        registry.emplace<CharacterControllerComponent>(who);
+        Pilot pilot;
+        pilot.entity = who;
+        settle(registry, pilot, 90);   // dropped onto the floor
+        const std::string name = c.name;
+        CHECK_MSG(groundedOf(registry, who), name + ": it stands on the floor");
+        const float feet = feetOf(registry, who);
+        CHECK_MSG(CharacterController::TrySetHeight(registry, who, 0.6f), name + ": crouching to 0.6 succeeds");
+        CHECK_MSG(closeTo(feetOf(registry, who), feet, 1.0e-5f), name + ": with its feet where they were (" + std::to_string(feetOf(registry, who)) + " from " + std::to_string(feet) + ")");
+        settle(registry, pilot, 20);
+        CHECK_MSG(groundedOf(registry, who) && closeTo(feetOf(registry, who), feet, 1.0e-3f), name + ": and it stays on the floor, a skin above it (feet " + std::to_string(feetOf(registry, who)) + ")");
+        CHECK_MSG(CharacterController::TrySetHeight(registry, who, 1.0f), name + ": and stands up again in the open");
+        CHECK_MSG(closeTo(feetOf(registry, who), feet, 1.0e-3f), name + ": with its feet where they were (" + std::to_string(feetOf(registry, who)) + " from " + std::to_string(feet) + ")");
+    }
+    // The height a capsule can have is the WORLD capsule's: radius 0.5 under the editor's scale is 0.4 wide and, at a height of 0.5, 0.45 half-tall, which is a capsule; at 0.4 it is not.
+    {
+        entt::registry registry;
+        ground(registry);
+        const entt::entity who = registry.create();
+        auto& transform = registry.emplace<TransformComponent>(who);
+        transform.scale = glm::vec3(0.8f, 1.8f, 0.8f);
+        transform.position = glm::vec3(0.0f, 0.9f, 0.0f);
+        registry.emplace<RigidBodyComponent>(who).isKinematic = true;
+        auto& capsule = registry.emplace<CapsuleColliderComponent>(who);
+        capsule.radius = 0.5f;
+        capsule.height = 1.0f;
+        registry.emplace<CharacterControllerComponent>(who);
+        Pilot pilot;
+        pilot.entity = who;
+        settle(registry, pilot, 30);
+        CHECK_MSG(CharacterController::TrySetHeight(registry, who, 0.8f), "the editor's character, whose collider is as tall as it is wide in its own units, can crouch to 0.8");
+        CHECK_MSG(!CharacterController::TrySetHeight(registry, who, 0.4f), "but not to a height whose world capsule is shorter than it is wide (0.4 x 1.8 / 2 = 0.36 under a radius of 0.4)");
+        CHECK_MSG(closeTo(registry.get<CapsuleColliderComponent>(who).height, 0.8f, 1.0e-6f), "and a refusal changes nothing");
+        CHECK_MSG(CharacterController::TrySetHeight(registry, who, 1.2f), "and it stands up past the height it had");
+    }
+    // A PARENTED capsule is not a character (Move refuses it, v1): nothing is changed.
+    {
+        entt::registry registry;
+        const entt::entity parent = registry.create();
+        registry.emplace<TransformComponent>(parent);
+        const entt::entity who = hero(registry, glm::vec3(0.0f, 5.0f, 0.0f));
+        registry.emplace<HierarchyComponent>(who).parent = parent;
+        const float before = registry.get<CapsuleColliderComponent>(who).height;
+        CHECK_MSG(!CharacterController::TrySetHeight(registry, who, 1.0f) && registry.get<CapsuleColliderComponent>(who).height == before, "a parented capsule is refused, and nothing changes");
+    }
+}
+
+// The crouch is the controller's own edit and not a teleport: a rider that crouches between two ticks is still carried by the tick's move of its platform.
+void testACrouchOnAMovingPlatformDoesNotLoseThePlatformsMove() {
+    entt::registry registry;
+    Lift lift = makeLift(registry);
+    registry.get<BoxColliderComponent>(lift.entity).size = glm::vec3(40.0f, 0.5f, 4.0f);
+    const entt::entity who = registry.create();
+    registry.emplace<TransformComponent>(who).position = glm::vec3(0.0f, 0.52f, 0.0f);
+    registry.emplace<RigidBodyComponent>(who).isKinematic = true;
+    auto& capsule = registry.emplace<CapsuleColliderComponent>(who);
+    capsule.radius = 0.25f;
+    capsule.height = 1.0f;
+    registry.emplace<CharacterControllerComponent>(who);
+    Pilot pilot;
+    pilot.entity = who;
+    for (int i = 0; i < 30; ++i) step(registry, pilot, glm::vec3(0.0f));
+    const glm::vec3 local0 = localOf(registry, lift, who);
+    float worst = 0.0f;
+    for (int t = 0; t < 12; ++t) {
+        movePlatform(registry, lift, Motion::Constant, t, kTick);
+        if (t == 4) CHECK(CharacterController::TrySetHeight(registry, who, 0.7f));   // between the platform's move and the character's
+        if (t == 8) CHECK(CharacterController::TrySetHeight(registry, who, 1.0f));
+        step(registry, pilot, glm::vec3(0.0f));
+        const glm::vec3 local = localOf(registry, lift, who);
+        worst = std::max(worst, std::fabs(local.x - local0.x));
+    }
+    CHECK_MSG(worst < 1.0e-3f, "crouching and standing between two ticks of a platform moving 2 m/s leaves the rider where it was on it, along the platform (worst " + std::to_string(worst) + " m, a lost tick is 0.033)");
+}
+
 void runTests() {
+    testTrySetHeightKeepsTheFeetUnderAScaleAndATilt();
+    testACrouchOnAMovingPlatformDoesNotLoseThePlatformsMove();
     testATieBetweenTwoFloorsIsBrokenByStableIdNotBySlot();
     testTwoEquallyVerticalWallsAreOrderedByStableIdNotBySlot();
     testMoreThanEightTiedHitsAreAllConsideredBeforeTheLowestIdIsChosen();

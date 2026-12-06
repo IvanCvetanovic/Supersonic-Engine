@@ -1103,8 +1103,8 @@ typedef struct SupersonicScriptRandom {
  * inertia the solver would give the body awake (a sleeper takes the spin the woken body would). Both return 1 on success and 0, changing nothing, for a kinematic body,
  * a mass of 0, an entity with no body, a switched-off entity, a token that names nothing and any argument that is not finite. A locked axis takes none.
  *
- * trySetHeight changes a capsule character's total height (the collider's own units, CapsuleColliderComponent::height) keeping its feet where they are: 1 on success, 0 if it is not a capsule character, the height is not finite or is
- * under twice the radius, or growing would overlap something.
+ * trySetHeight changes a capsule character's total height (the collider's own units, CapsuleColliderComponent::height) keeping its feet where they are, under whatever scale and tilt the entity has: 1 on success, 0 if it is
+ * not a capsule character (or is parented), the height is not finite or would make the WORLD capsule shorter than it is wide (under twice the radius at unit scale), or growing would overlap something by more than a millimetre.
  *
  * Scope: tick (immediate: they act at once on state the next physics step reads; two calls on one entity in one pass are decided by the order the scripts ran in). */
 typedef struct SupersonicCharacterState {
