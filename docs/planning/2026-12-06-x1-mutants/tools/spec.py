@@ -5,7 +5,7 @@ usage: spec.py <out.json> [--check]     writes the spec mut.py reads; --check on
 """
 import json, os, sys
 
-R = os.environ.get('MUT_ROOT', '/home/user/w1b')
+R = os.environ.get('MUT_ROOT', os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', '..', '..')))
 SRC = R + '/src/core/'
 
 M = []

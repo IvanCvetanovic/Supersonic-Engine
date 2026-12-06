@@ -193,3 +193,11 @@ does nothing a test could see):
 | PhysicsQueries, the wrappers | `out.reserve(...)`; a factory's `shape.kind = Kind::Sphere;` (the default); `registry.valid(...)` before a `try_get` that answers null for an invalid entity | performance, a default, and a second line of defence |
 | PhysicsQueries, `rayMissesBounds` | `continue;` after a parallel axis is inside its slab; `if (near > tEnter) tEnter = near;`; `if (far < tExit) tExit = far;`; `if (tEnter > tExit) return true;` | the function only ever SKIPS an exact test of a collider the ray cannot reach, so a statement whose deletion makes it skip less (the parallel axis falls through to a division whose infinities lose every comparison; an entry or exit never narrowed; the rejection itself gone) changes how many exact tests run and never an answer. Only a clock sees it, and no gate holds a time: `physics_bench` scene B is the instrument (the handoff's step 4), and mutants M77 and M78 above hold the other direction, a pre-reject that skips too much, which IS an answer |
 | ScriptEngine glue | `if (written >= capacity) break;` | `RaycastAll` already cuts to `capacity`, so the loop never runs past it; the line is the glue's own bound on a buffer it does not own |
+
+## A note added by X1's review pass
+
+`tests/test_queries.cpp` wrote its hull fixtures to `<temp>/supersonic_test_queries_<name>.obj`, one name for every process. The harness in `tools/` runs several copies of the suite at once, and each deletes
+its files when it ends, so one copy's `remove` could take a hull away from another that was still reading it: X1's harness (`docs/planning/2026-12-06-x1-mutants/README.md`, "temp-file race") found that
+five of its first run's kills were that and nothing else. The suite now names its files with a per-process tag (`processTag()`, as `test_shapecast` does) in the X1 review pass. **The kills this folder's
+README reports for S3's mutants were taken before that change**: none of them was re-run, and a kill listed here whose only failing line is a hull that "did not load" (the harness's temp files)
+should be read as unproven until it is run again with the tagged names. The S3 harness itself (`tools/mut.py`) is unchanged.

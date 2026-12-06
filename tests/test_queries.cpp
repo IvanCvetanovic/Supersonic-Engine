@@ -38,6 +38,7 @@
 #include "core/TransformSystem.hpp"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -173,9 +174,17 @@ std::string prismObj(const std::vector<glm::vec2>& ring, float depth) {
 
 std::vector<std::string> g_tempFiles;
 
+// A tag no other process shares: two copies of this suite running at once (a mutation harness runs several: S3's and X1's, which found that two of them
+// writing, reading and deleting one file name each other's hulls out from under them and killed mutants for the wrong reason) must not touch the same
+// files. The clock's ticks at the first call, which two processes do not start in the same nanosecond. (test_shapecast has the same function.)
+const std::string& processTag() {
+    static const std::string tag = std::to_string(static_cast<unsigned long long>(std::chrono::steady_clock::now().time_since_epoch().count()));
+    return tag;
+}
+
 std::string writePrism(const std::string& name, const std::vector<glm::vec2>& ring, float depth) {
     const std::string path =
-        (std::filesystem::temp_directory_path() / ("supersonic_test_queries_" + name + ".obj")).string();
+        (std::filesystem::temp_directory_path() / ("supersonic_test_queries_" + processTag() + "_" + name + ".obj")).string();
     std::ofstream out(path);
     out << prismObj(ring, depth);
     out.close();

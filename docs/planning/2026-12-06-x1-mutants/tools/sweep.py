@@ -9,9 +9,11 @@ NOFIT (the mutant did not compile or did not link, so it is not a mutant).  Resu
 """
 import os, re, subprocess, sys, shutil, concurrent.futures, time
 
-SP = os.environ.get('X1_SCRATCH', '/tmp/claude-0/s/275387555669/scratchpad/x1/mut')   # the harness's scratch directory (the cloud box's); set X1_SCRATCH to run elsewhere
-R = os.environ.get('SWEEP_ROOT', '/home/user/w1b')
-B = '/home/user/w1b/build-bench'
+import tempfile
+HERE = os.path.dirname(os.path.abspath(__file__))
+SP = os.environ.get('X1_SCRATCH', os.path.join(tempfile.gettempdir(), 'x1-mutants'))   # as mut.py's: a folder under the system's temp one; X1_SCRATCH moves it
+R = os.environ.get('SWEEP_ROOT', os.path.abspath(os.path.join(HERE, '..', '..', '..', '..')))   # the checkout this file is in, or SWEEP_ROOT
+B = os.environ.get('MUT_BUILD', R + '/build-bench')    # as mut.py's
 OUT = SP + '/sweep/out'
 os.makedirs(OUT, exist_ok=True)
 DEFS = "-DGLFW_INCLUDE_NONE -DGLM_ENABLE_EXPERIMENTAL -DGLM_FORCE_DEPTH_ZERO_TO_ONE -DGLM_FORCE_RADIANS -DSUPERSONIC_AUDIO_ALSA=1 -DSUPERSONIC_PLATFORM_LINUX=1".split()

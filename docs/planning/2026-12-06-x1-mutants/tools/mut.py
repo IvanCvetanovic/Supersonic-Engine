@@ -7,9 +7,11 @@ pristine library with the gates' own objects; a gate that exits non-zero KILLED 
 """
 import os, re, subprocess, sys, shutil, difflib, json, concurrent.futures, time
 
-SP = os.environ.get('X1_SCRATCH', '/tmp/claude-0/s/275387555669/scratchpad/x1/mut')   # the harness's scratch directory (the cloud box's); set X1_SCRATCH to run elsewhere
-R = os.environ.get('MUT_ROOT', '/home/user/w1b')       # the sources the mutants are made from (a scratch worktree)
-B = '/home/user/w1b/build-bench'
+import tempfile
+HERE = os.path.dirname(os.path.abspath(__file__))
+SP = os.environ.get('X1_SCRATCH', os.path.join(tempfile.gettempdir(), 'x1-mutants'))   # the harness's scratch directory: a folder under the system's temp one, not a session's; X1_SCRATCH moves it
+R = os.environ.get('MUT_ROOT', os.path.abspath(os.path.join(HERE, '..', '..', '..', '..')))   # the sources the mutants are made from: the checkout this file is in (a scratch worktree), or MUT_ROOT
+B = os.environ.get('MUT_BUILD', R + '/build-bench')    # the tree whose libSupersonicCore.a is linked behind the mutated unit (built from the same sources, SUPERSONIC_BUILD_BENCHMARKS on or off); MUT_BUILD names another
 W = SP + '/mut/work'
 os.makedirs(W, exist_ok=True)
 DEFS = "-DGLFW_INCLUDE_NONE -DGLM_ENABLE_EXPERIMENTAL -DGLM_FORCE_DEPTH_ZERO_TO_ONE -DGLM_FORCE_RADIANS -DSUPERSONIC_AUDIO_ALSA=1 -DSUPERSONIC_PLATFORM_LINUX=1".split()

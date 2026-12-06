@@ -156,9 +156,10 @@ One kill is a timeout and reads as one: **H06** (a NaN edge reaches the integer 
 
 A suite that writes files with fixed names in the temp directory makes a parallel mutation run lie: two copies of it write, read and delete the same files, so a mutant is "killed" (or a
 survivor "passes") by the race. The first run of this folder's harness had five false kills for that reason (X32, X43, Q14, Q18 and Q24), found by asking why a survivor of the second run had been
-a kill in the first. `test_shapecast` writes its OBJ files under a per-process tag (`processTag()`) for exactly that reason, and the run in this folder is the clean one. S3's `test_queries` still
-writes fixed names (`supersonic_test_queries_<name>.obj`) and the S3 mutation run used two jobs: its kill counts were not re-run here, and a survivor or a kill of S3's that depended on a file in
-`/tmp` is possible. It is not changed here (S3's suite is not X1's to edit); the fix is the same `processTag()`.
+a kill in the first. `test_shapecast` writes its OBJ files under a per-process tag (`processTag()`) for exactly that reason, and the run in this folder is the clean one. S3's `test_queries`
+wrote fixed names (`supersonic_test_queries_<name>.obj`) and the S3 mutation run used two jobs: its kill counts were not re-run here, and a survivor or a kill of S3's that depended on a file in
+`/tmp` is possible. X1's review pass gave `test_queries` the same `processTag()` (so a rerun of S3's harness is now clean), and left a pointer in S3's README
+(`docs/planning/2026-12-05-s3-mutants/README.md`, the last section); S3's own kill counts have still not been re-run.
 
 ## The statement-deletion sweep
 

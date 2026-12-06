@@ -106,6 +106,14 @@
  *       normal toward the shape, and whether it began inside. It uses the engine's default resting band (a start within the solver's slop is
  *       touching, not overlapping; SUPERSONIC_QUERY_SKIP_INITIAL_OVERLAP skips the targets it began inside) and takes no accept hook.
  *       (S1 and S2 append to this same minor: the physics block gains their slots after these.)
+ *       WHAT THE MINOR DOES NOT TELL APART. 14.5 has not shipped, so the cards that append to it did not bump it, and an engine built from S3's
+ *       tip (five physics slots) and one built with shapeCast (six) both answer "14.5". A plugin built against THIS header and loaded into the
+ *       first reads the sixth pointer past the end of a block that has five: the gate cannot see it (the blocks carry no size) and a call of
+ *       shapeCast there is undefined. The other direction is safe (a plugin of five slots in an engine of six reads five). So until 14.5
+ *       ships, a plugin is rebuilt with the engine that loads it: GameScripts is built beside it in this tree, so nothing here can meet the first
+ *       case, and a game that carries a prebuilt plugin across the S3 to X1 window rebuilds it. The owner's reading of whether a card that
+ *       appends a slot to an unreleased minor should bump it is the same open question as 14.4's cursor constant; if it is a bump, shapeCast
+ *       is 14.6's and the gate then refuses the first case by name.
  *  14.4 - the Confined cursor (S9): SUPERSONIC_CURSOR_CONFINED, 3, a value cursorMode may now answer and setCursorMode
  *       accept, for a visible pointer fenced inside the window (a strategy game's edge scroll that must not lose the
  *       pointer to the title bar or a second monitor). No struct and no slot changed: only the numbers a mode call may
