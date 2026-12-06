@@ -2001,7 +2001,7 @@ struct Frame {
 
 // One frame with the gizmo drawing into a window that covers the viewport rectangle, as the editor's Viewport window does.
 Frame runFrame(ColliderGizmo& gizmo, entt::registry& registry, entt::entity selected, const CameraComponent& camera, bool editing, bool hovered,
-               bool windowCoversTheDisplay = false) {
+               bool windowCoversTheDisplay = false, const glm::vec2* itemAt = nullptr) {
     ImGui::NewFrame();
     // Normally the window IS the viewport, as the editor's is (the image fills it). `windowCoversTheDisplay` makes the window larger than the
     // viewport, so that what the gizmo itself restricts to the viewport can be told from what the window restricts.
@@ -2011,6 +2011,11 @@ Frame runFrame(ColliderGizmo& gizmo, entt::registry& registry, entt::entity sele
     ImGui::Begin("Viewport", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoMove |
                      ImGuiWindowFlags_NoBackground);   // the editor's viewport is covered by the image: no window colour is seen
     const int clipStackBefore = ImGui::GetWindowDrawList()->_ClipRectStack.Size;
+    // An item of the window under the pointer, submitted before the gizmo as a floating widget over the viewport is: a press on it makes it the active item.
+    if (itemAt != nullptr) {
+        ImGui::SetCursorScreenPos(ImVec2(itemAt->x - 20.0f, itemAt->y - 20.0f));
+        ImGui::InvisibleButton("widget over the viewport", ImVec2(40.0f, 40.0f));
+    }
     gizmo.Draw(registry, selected, camera, ImVec2(kViewPos.x, kViewPos.y), ImVec2(kViewSize.x, kViewSize.y), editing, hovered);
     CHECK_MSG(ImGui::GetWindowDrawList()->_ClipRectStack.Size == clipStackBefore, "the gizmo leaves the draw list's clip rectangles as it found them");
     ImGui::End();
@@ -2303,6 +2308,44 @@ void testTheGizmoDragsAHandleAndOwnsThePointer() {
         runFrame(gizmo, registry, other, camera, true, true);
         if (registry.valid(subject)) registry.destroy(subject);
     }
+}
+
+void testAnItemThatTookThePressHasThePointerNotTheTool() {
+    // A widget of the window that is under the pointer and took the press (it is the ACTIVE item) has the click: a press on a handle behind it does
+    // not begin a drag. ImGui's own hover test says the same while the viewport is hovered, but this is the gizmo's second line of defence and
+    // the one that says so for an item that became active on this very frame.
+    HeadlessImGui imgui;
+    ImGuiIO& io = ImGui::GetIO();
+    entt::registry registry;
+    const entt::entity box = addGizmoBox(registry);
+    const CameraComponent camera = cameraAt(glm::vec3(1.5f, 2.2f, 14.0f), glm::vec3(1.5f, 2.2f, 0.0f), false);
+    ColliderGizmo gizmo;
+
+    io.AddMousePosEvent(5.0f, 5.0f);
+    runFrame(gizmo, registry, box, camera, true, false);
+    const ColliderEdit::Handle* found = nullptr;
+    for (const ColliderEdit::Handle& handle : gizmo.Handles()) {
+        if (handle.role == ColliderEdit::Handle::Role::Face && handle.axis == 0 && handle.sign == 1) found = &handle;
+    }
+    CHECK(found != nullptr);
+    if (found == nullptr) return;
+    const glm::vec2 over = screenOf(camera, found->position);
+    io.AddMousePosEvent(over.x, over.y);
+    runFrame(gizmo, registry, box, camera, true, true, false, &over);
+    CHECK_MSG(!ImGui::IsAnyItemActive() && gizmo.OwnsPointer(), "over the handle with the widget there and nothing pressed yet, the tool has the pointer");
+
+    io.AddMouseButtonEvent(0, true);
+    runFrame(gizmo, registry, box, camera, true, true, false, &over);
+    CHECK_MSG(ImGui::IsAnyItemActive(), "the widget took the press (or the case proves nothing)");
+    CHECK_MSG(!gizmo.Dragging(), "and a handle behind a widget that took the press is not grabbed");
+    io.AddMouseButtonEvent(0, false);
+    runFrame(gizmo, registry, box, camera, true, true, false, &over);
+
+    // The control: the same press with no widget there is a drag.
+    runFrame(gizmo, registry, box, camera, true, true);
+    io.AddMouseButtonEvent(0, true);
+    runFrame(gizmo, registry, box, camera, true, true);
+    CHECK_MSG(gizmo.OwnsPointer() && gizmo.Dragging(), "with no widget there the same press begins a drag");
 }
 
 void testAGizmoDragIsOneUndoStepOnTheRealStack() {
@@ -2774,6 +2817,7 @@ void runTests() {
     testTheGizmoDrawsTheOutlineInTheCollidersColour();
     testTheGizmoNeverDrawsMirroredGarbageOrOffTheViewport();
     testTheGizmoDragsAHandleAndOwnsThePointer();
+    testAnItemThatTookThePressHasThePointerNotTheTool();
     testAGizmoDragIsOneUndoStepOnTheRealStack();
     testTheGizmoOffersCornersInA2DViewAndDragsThem();
     testTheGizmoKeepsToItsViewportAndDrawsWhatItHas();
