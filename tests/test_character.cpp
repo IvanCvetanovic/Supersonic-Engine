@@ -2177,6 +2177,21 @@ void testAnOverflowingOrNonFiniteMoveIsRefusedAndChangesNothing() {
         CHECK_MSG(std::isfinite(refused.velocity.x) && std::isfinite(refused.moved.x), name + ": and what it gives back is a number");
         CHECK_MSG(!CharacterController::Move(registry, pilot.entity, glm::vec3(1.0f, 0.0f, 0.0f), kTick).refused, name + ": the next, sane Move is not refused (nothing was poisoned)");
     }
+    // A platform teleported so far that the carry's LENGTH overflows (1e30 m is a finite number; its square is not): refused, nothing changed, and the next sane Move is not poisoned.
+    {
+        entt::registry registry;
+        registry.ctx().emplace<SceneGeneration>().value = 9101;
+        Lift lift = makeLift(registry);
+        Pilot pilot;
+        pilot.entity = hero(registry, glm::vec3(0.0f, 0.92f, 0.0f));
+        for (int i = 0; i < 10; ++i) step(registry, pilot, glm::vec3(0.0f));
+        registry.get<TransformComponent>(lift.entity).position.x = 1.0e30f;
+        const uint64_t before = StateHash::Compute(registry);
+        const CharacterMoveResult refused = CharacterController::Move(registry, pilot.entity, glm::vec3(0.0f), kTick);
+        CHECK_MSG(refused.refused && StateHash::Compute(registry) == before && std::isfinite(refused.velocity.x), "a carry whose length overflows is refused, and changes nothing");
+        registry.get<TransformComponent>(lift.entity).position.x = 0.0f;
+        CHECK_MSG(!CharacterController::Move(registry, pilot.entity, glm::vec3(0.0f), kTick).refused, "and the platform back, the rider is a rider again");
+    }
     // A collider or a position that is not a number: refused, said once. (A scene of its own: the log remembers an entity's number per scene, and a fresh registry hands the low numbers out again.)
     {
         entt::registry registry;
@@ -2188,16 +2203,17 @@ void testAnOverflowingOrNonFiniteMoveIsRefusedAndChangesNothing() {
         registry.get<CapsuleColliderComponent>(nanRadius).radius = std::numeric_limits<float>::infinity();
         const entt::entity nanPosition = hero(registry, glm::vec3(20.0f, 0.92f, 0.0f));
         registry.get<TransformComponent>(nanPosition).position.y = std::numeric_limits<float>::quiet_NaN();
+        const entt::entity farAway = hero(registry, glm::vec3(1.0e30f, 0.92f, 0.0f));   // a finite number whose length (the square inside it) is not
         const int logged = CharacterController::LoggedWarnings();
-        for (const entt::entity who : {nanScale, nanRadius, nanPosition}) {
+        for (const entt::entity who : {nanScale, nanRadius, nanPosition, farAway}) {
             const glm::vec3 where = positionOf(registry, who);
             for (int i = 0; i < 5; ++i) {
                 const CharacterMoveResult result = CharacterController::Move(registry, who, glm::vec3(3.0f, -2.0f, 0.0f), kTick);
-                CHECK_MSG(result.refused, "a character whose scale, radius or position is not a number is refused");
+                CHECK_MSG(result.refused, "a character whose scale, radius or position is not a number (or is 1e30 m from the origin) is refused");
             }
             CHECK_MSG(std::memcmp(&where, &registry.get<TransformComponent>(who).position, sizeof(glm::vec3)) == 0, "and not moved");
         }
-        CHECK_MSG(CharacterController::LoggedWarnings() - logged == 3, "each said once, however often it is asked (" + std::to_string(CharacterController::LoggedWarnings() - logged) + " lines)");
+        CHECK_MSG(CharacterController::LoggedWarnings() - logged == 4, "each said once, however often it is asked (" + std::to_string(CharacterController::LoggedWarnings() - logged) + " lines)");
     }
 }
 
@@ -2300,6 +2316,46 @@ void testAPlatformCannotCarryItsRiderThroughAWall() {
         CHECK_MSG(!crossed && positionOf(registry, pilot.entity).x > 3.9f, "a platform moving into a wall stops its rider at the wall's face, a skin away (x " + std::to_string(positionOf(registry, pilot.entity).x) + ")");
         CHECK_MSG(deepest < 2.0e-3f, "and never puts it into the wall (deepest " + std::to_string(deepest) + ")");
         CHECK_MSG(controllerOf(registry, pilot.entity).state.onWall, "and it reports the wall");
+    }
+}
+
+// A carry that is a big move cannot tunnel a thin wall: it is cast, and stops at the wall's face (the push-out alone, which the mutant of the review pass left in its place, takes a rider
+// that has already gone through a 10 cm wall out of its far side). And a TILTED platform moved sideways: the rider's start is not a rest pose on the platform in its new place, the
+// carry is cast without the floor it comes from and lands it in the rest pose, where a carry cast against the floor itself meets it first and stops short (the rider slides back).
+void testABigCarryDoesNotTunnelAThinWallAndATiltedPlatformCarriesItsRiderExactly() {
+    {
+        entt::registry registry;
+        Lift lift = makeLift(registry);
+        registry.get<BoxColliderComponent>(lift.entity).size = glm::vec3(40.0f, 0.5f, 8.0f);
+        slab(registry, glm::vec3(2.5f, 3.0f, 0.0f), glm::vec3(0.1f, 6.0f, 20.0f));   // a thin wall, its near face at x = 2.45
+        Pilot pilot;
+        pilot.entity = hero(registry, glm::vec3(0.0f, 0.92f, 0.0f));
+        for (int i = 0; i < 10; ++i) step(registry, pilot, glm::vec3(0.0f));
+        PhysicsSystem::MoveKinematic(registry, lift.entity, registry.get<TransformComponent>(lift.entity).position + glm::vec3(6.0f, 0.0f, 0.0f), kTick);   // 6 m in one tick
+        step(registry, pilot, glm::vec3(0.0f));
+        CHECK_MSG(positionOf(registry, pilot.entity).x < 2.45f - 0.4f + 0.005f, "a platform that jumps 6 m through a 10 cm wall does not take its rider through it (x " + std::to_string(positionOf(registry, pilot.entity).x) + ")");
+    }
+    {
+        entt::registry registry;
+        const entt::entity platform = registry.create();
+        auto& transform = registry.emplace<TransformComponent>(platform);
+        transform.position = glm::vec3(0.0f, -0.25f, 0.0f);
+        transform.rotation = glm::vec3(0.0f, 0.0f, 0.35f);   // tilted 20 degrees about z, inside the walkable limit
+        registry.emplace<BoxColliderComponent>(platform).size = glm::vec3(40.0f, 0.5f, 8.0f);
+        registry.emplace<RigidBodyComponent>(platform).isKinematic = true;
+        Pilot pilot;
+        pilot.entity = hero(registry, glm::vec3(0.0f, 1.2f, 0.0f));
+        for (int i = 0; i < 30; ++i) step(registry, pilot, glm::vec3(0.0f));
+        const auto local = [&] { return glm::vec3(glm::inverse(registry.get<TransformComponent>(platform).getModelMatrix()) * glm::vec4(positionOf(registry, pilot.entity), 1.0f)); };
+        CHECK_MSG(groundedOf(registry, pilot.entity) && controllerOf(registry, pilot.entity).state.floorEntity == platform, "it stands on the tilted platform");
+        const glm::vec3 local0 = local();
+        float worst = 0.0f;
+        for (int t = 0; t < 120; ++t) {
+            PhysicsSystem::MoveKinematic(registry, platform, registry.get<TransformComponent>(platform).position + glm::vec3(3.0f * kTick, 0.0f, 0.0f), kTick);
+            step(registry, pilot, glm::vec3(0.0f));
+            worst = std::max(worst, glm::length(local() - local0));
+        }
+        CHECK_MSG(worst < 2.0e-3f && groundedOf(registry, pilot.entity), "carried sideways on a 20 degree platform at 3 m/s the rider keeps its place on it to 2 mm over 120 ticks (worst " + std::to_string(worst) + ")");
     }
 }
 
@@ -2651,6 +2707,7 @@ void testADeepEmbeddingInAWallOnTheFloorStaysBoundedAndNeverCrossesTheWall() {
 }
 
 void runTests() {
+    testABigCarryDoesNotTunnelAThinWallAndATiltedPlatformCarriesItsRiderExactly();
     testADeepEmbeddingInAWallOnTheFloorStaysBoundedAndNeverCrossesTheWall();
     testTheDemoRunsTranscriptionsAreTheSamplePluginsOwnScripts();
     testMaxSlidesIsHeldToOneToSixteenAndTheFloorTakesOneOfThem();

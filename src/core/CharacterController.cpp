@@ -357,16 +357,16 @@ CharacterMoveResult CharacterController::Move(entt::registry& registry, entt::en
             if (controller->stopOnSlope) wanted = lockOut(horizontal);
         } else if (controller->constantSpeedOnSlope) {
             // Along the floor, at the speed it walks on the flat: the horizontal wish carried into the floor's plane along `up`, then rescaled to its own length. The vertical part of the wish
-            // is NOT added when it is downward: a grounded character that is not jumping is pressed into its floor by it (the game's gravity), and the floor takes that out. Added on top of
-            // the slope-following motion it was counted twice, because the fall along a downhill slope comes back in the velocity the game carries into its next tick as its vertical speed:
-            // 8.3 m/s for a wish of 6 on 30 degrees downhill, 12.6 on 45 (1 / cos^2), and uphill the game's gravity bit 0.25 m/s off it.
+            // is NOT added: a grounded character that is not jumping (a rise of under a millimetre a second is no jump) is pressed into its floor by it (the game's gravity), and the floor takes
+            // that out. Added on top of the slope-following motion it was counted twice, because the fall along a downhill slope comes back in the velocity the game carries into its next tick as
+            // its vertical speed: 8.3 m/s for a wish of 6 on 30 degrees downhill, 12.6 on 45 (1 / cos^2), and uphill the game's gravity bit 0.25 m/s off it.
             const glm::vec3 normal = state.floorNormal;   // zero where there was no floor: `facing` is then 0 and the wish is left as it is
             const float facing = glm::dot(up, normal);
             if (facing > 1.0e-3f) {
                 glm::vec3 along = horizontal - up * (glm::dot(horizontal, normal) / facing);
                 const float alongLength = glm::length(along);
                 if (alongLength > 1.0e-6f) along *= walking / alongLength;
-                wanted = lockOut(along + up * std::max(rise, 0.0f));
+                wanted = lockOut(along);
             }
         }
     }
