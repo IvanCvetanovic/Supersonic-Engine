@@ -3167,4 +3167,4 @@ static void runTests() {
     testAHandEditedSolverBlockLoadsClampedOrDefaulted();
 }
 
-TEST_MAIN("test_serialize", 634)
+TEST_MAIN("test_serialize", 860)

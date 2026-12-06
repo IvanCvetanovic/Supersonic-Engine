@@ -731,4 +731,4 @@ static void runTests() {
     testALayerNameEditIsOneUndoStepAndSurvivesPlayAndStop();
 }
 
-TEST_MAIN("test_undo", 95)
+TEST_MAIN("test_undo", 200)

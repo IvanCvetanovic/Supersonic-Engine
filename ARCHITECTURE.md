@@ -1607,11 +1607,14 @@ collision in a project feel different": it is quiet no longer,
 because a non-default rate is in the scene file, in the state hash and so at the first
 checkpoint of any replay recorded under another one, and in the Inspector's title.
 
-`Update` clears the contact vector it is handed, so the app appends each step's
-contacts into a second, frame-wide list: the editor is shown the frame's contacts
-rather than the last step's, and reports the count and how many of them were
-triggers. That is the only consumer outside the tests — nothing dispatches them
-to gameplay.
+`Update` clears the contact vector it is handed, so the tick appends each step's
+contacts into a per-tick list and the frame's ticks into a frame-wide one: the editor is
+shown the frame's contacts rather than the last step's, and reports the count and how
+many of them were triggers. The per-tick list is also what `ContactTracker` turns into
+Enter, Stay and Exit for layers and scripts (7k). `Update` takes a second list, the
+pairs the solver saw coming (`outApproaching`: apart, and inside this step's reach), which the tick accumulates over its
+substeps and hands to the tracker beside the contacts; it never reaches the editor's
+count or the debug view.
 
 ### 7b. What one step does
 
@@ -2497,7 +2500,7 @@ doing.
 
 **Sleeping removes the response, not the report.** The pair is still found and
 the contact still published. Handing the broadphase the pretence would have been
-cheaper — it drops a pair where both sides are immovable — but every settled body
+cheaper — it drops a pair where both sides are immovable (still true, but for a trigger and a body: 7k) — but every settled body
 would then fire a spurious *exit* at anything diffing the contact list, and a
 trigger volume would forget about whatever fell asleep inside it. The saving is
 the integrate-and-solve, not the sweep.
@@ -2552,27 +2555,66 @@ point, where the distance it sinks under gravity in one step and the distance th
 positional correction pushes it back cancel to the same float, so a sleeping body
 is not frozen *near* where an awake one hovers — it is frozen exactly there.
 
-### 7k. Triggers
+### 7k. Triggers, contact events and who ignores whom
 
 A collider with `isTrigger` set is detected and deliberately not resolved: the
 overlap is reported in the contact list and the body passes through, which is the
 whole point of the flag. Either side being a trigger makes the contact one.
 
-Two limits follow from where that is tested, and neither is visible from the
-inspector checkbox:
+**What the broadphase admits (S1).** It used to skip every pair whose two inverse
+masses are 0, so a trigger volume (usually a bare collider with no rigid body)
+never reported a kinematic body (inverse mass 0 because code moves it): a platform, a
+lift or a character controller moved by code never entered it. The pair is now kept
+when it has a trigger AND a body (`Proxy::hasBody`: the entity carries a
+`RigidBodyComponent`, whatever its mass or its kinematic flag, and never terrain).
+Not admitted, on purpose (decision Q1): a kinematic body against static solid
+geometry, two kinematic solids, two statics with a trigger between them, a static
+trigger against terrain. A trigger pair leaves the pair loop at the `continue` after
+its report, before anything is woken, corrected or solved, so the admitted pairs
+add entries to the lists and move no body (`testTheNewTriggerPairsLeaveTheSolveBitIdentical`);
+and a trigger pair nobody asked about (no list given, no `SimCounts` to feed) is not
+worked out at all.
 
-- The broadphase skips pairs where both sides have zero inverse mass, so **a
-  trigger volume only reports against a body with mass.** A trigger volume is
-  usually a bare collider with no rigid body, and a character controller is
-  usually kinematic — that pairing produces nothing at all.
+**What a contact carries (S1).** `Contact::point` (the manifold's centroid),
+`impulse` (the normal impulse of the step, summed over the manifold's constraints;
+0 for a trigger and for a body asleep, because sleeping removes the response and not
+the report: 7j) and `approachSpeed` (the closing speed along the normal, each
+velocity at the point, read before the solve and after this step's gravity, so a body
+at rest on a floor reads about g x dt; it is the speed the engine saw and not an impact
+speed). A pair the solver brakes in the step before it touches (a combined restitution
+of 0 stops it dead short of the surface, and gravity walks it the rest of the way)
+reads the braked speed on its first overlap: a restitution-0 ball dropped 3 m reads 0.16 to 1.3 m/s against 7.7. So
+`Update` hands back the speculative pairs in `outApproaching`, and the tracker keeps
+the largest closing speed of a pair for as long as it keeps appearing and for
+`ContactTracker::kApproachMemoryTicks` (32) silent ticks after: a stopped body has no
+reach (its margin is its own speed) and creeps in unseen for up to 15 ticks measured
+(the card's first design, one tick, read the braked speed at 11 of 12 sweep heights).
+An Enter reads the larger of its own tick and the memory; a Stay never reads it.
+
 - Contacts are dispatched per tick by `ContactTracker`
   (`src/core/ContactTracker.hpp`): both entities of a pair get an Enter, Stay or
-  Exit event naming the other, with the normal pointing away from the reader and
-  whether a trigger was involved. A layer finds it in `registry.ctx()` as a
-  `ContactTracker*`, which `SupersonicApp` inserts (through `SimulationDriver::PublishContext`, and again every frame); a script reaches it through
-  the ABI's `contactCount` and `contactAt`. This bullet used to say there was no
-  dispatch at all, which stopped being true when the tracker landed - the limit
-  above is the one that still bites.
+  Exit event naming the other, with the normal pointing away from the reader, whether a
+  trigger was involved (**on an Exit too, since S1: it was always false there**), and
+  the point, impulse and approach speed (all 0 on an Exit). The tick's records of a pair
+  are merged: the first decides the phase, normal, point and trigger flag, impulses are
+  summed, the closing speed is the largest, and events come out in first-seen order;
+  the default Exit order is the unordered set's own, the order recordings were made against.
+- A layer finds the tracker in `registry.ctx()` as a `ContactTracker*`, which `SimulationDriver::PublishContext`
+  inserts; a script reaches it through the ABI's `contactCount`, `contactAt` and
+  (14.5) `contactAtEx`. **Since S1 a layer's `FixedUpdate` reads THIS tick's events**: the contact
+  fold, the debug view's copy and the tracker stand above the layers in the tick (8f),
+  where they used to stand below and a layer read the tick before's.
+- **Layer names and exceptions.** The scene may name the 32 collision layers
+  (`Physics.LayerNames`, `PhysicsSettings::LayerMask(name)`: labels, never hashed), and a
+  game may tell two entities to pass through each other with
+  `PhysicsSystem::IgnoreCollision(registry, a, b)`. An exception is run-time state in the
+  registry's context (`CollisionExceptions`), never saved, reset by every load, snapshot
+  restore and New Scene, pruned by `Update` of pairs that hold an invalid handle, joined to the
+  jointed pairs the solver already skips (so it applies to trigger pairs too), and folded
+  into the state hash only while a pair has both handles valid, as an added sum over the
+  entities' stable ids. The time-travel debugger restores transforms and velocities only: a rewind does
+  not restore exceptions. A game that mirrors the broadphase's mask rule in its own code mirrors
+  this one too.
 
 ### 7l. World queries
 
@@ -2623,7 +2665,10 @@ represents it, and otherwise casts a short ray downward ignoring triggers.
 Scripts reach `raycast` and `isGrounded` through the POD-only C ABI
 (`SupersonicScriptPhysics`), with the live registry passed as the opaque pointer
 so a script queries the world it is running in rather than a snapshot of it.
-`OverlapSphere` is C++ only.
+`OverlapSphere` is C++ only. From 14.5 (S1) the block also has `raycastEx` (a layer mask and a
+triggers flag), `isGroundedEx` (a layer mask: a trigger is never ground), `layerMask(name)`
+(the mask of the layer the scene gave that name; 0 matches nothing, so an unknown name hits nothing)
+and `ignoreCollision(a, b, ignore)`; the old two slots are what they were (every layer, triggers off).
 
 Every query walks every collider in the registry, in the solver's gather order.
 There is no acceleration structure, so a script that raycasts once per entity

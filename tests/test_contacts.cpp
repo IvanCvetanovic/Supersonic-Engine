@@ -686,4 +686,4 @@ static void runTests() {
     testAnExitRemembersThatTheTouchWasATrigger();
 }
 
-TEST_MAIN("test_contacts", 16)
+TEST_MAIN("test_contacts", 215)

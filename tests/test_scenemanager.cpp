@@ -383,4 +383,4 @@ static void runTests() {
     testNewSceneAndALoadReplaceTheSolverSettings();
 }
 
-TEST_MAIN("test_scenemanager", 44)
+TEST_MAIN("test_scenemanager", 72)
