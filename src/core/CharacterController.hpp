@@ -65,7 +65,9 @@ class CharacterController {
 public:
     // Moves the character `entity` by `desiredVelocity` (metres per second, in the world) for one game tick of `dt` seconds. REFUSED (refused = true, nothing changed) for: an entity that
     // is not valid or not switched on; one without a TransformComponent, a RigidBodyComponent that is kinematic, a CharacterControllerComponent, or a capsule, box or sphere collider; a
-    // PARENTED entity (v1; logged once per entity); a velocity or tick that is not a finite number. A dt of 0 or less is a call that moves nothing and zeroes the body's velocity.
+    // PARENTED entity (v1; logged once per entity); a velocity or tick that is not a finite number, or that MAKES something that is not (a velocity x a tick or the length of either
+    // overflowing a float: 1e20 m/s over a tick), a start position or a collider that is not a number (logged once per entity and scene, the memory of them bounded). A dt of 0 or less is a
+    // call that moves nothing and zeroes the body's velocity.
     static CharacterMoveResult Move(entt::registry& registry, entt::entity entity, const glm::vec3& desiredVelocity, float dt,
                                     const CharacterMoveOptions& options = CharacterMoveOptions{});
 

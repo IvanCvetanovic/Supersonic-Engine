@@ -2142,7 +2142,98 @@ void testACrouchOnAMovingPlatformDoesNotLoseThePlatformsMove() {
     CHECK_MSG(worst < 1.0e-3f, "crouching and standing between two ticks of a platform moving 2 m/s leaves the rider where it was on it, along the platform (worst " + std::to_string(worst) + " m, a lost tick is 0.033)");
 }
 
+// A velocity, a tick, a position or a collider whose arithmetic overflows (or is not a number) is no motion: the call is REFUSED before it changes anything. The first version checked the
+// velocity and the tick but not what they make: 1e20 m/s over a tick squares past the largest float inside the length of the motion, the cast got a NaN, and Move returned a NaN velocity
+// with `refused` false, which a game that feeds `result.velocity` back (the sample script does for its vertical speed) is then refused on every later tick; a NaN scale or radius was not
+// refused at all, and the character walked through every wall and floor.
+void testAnOverflowingOrNonFiniteMoveIsRefusedAndChangesNothing() {
+    struct Ask {
+        const char* name;
+        glm::vec3 velocity;
+        float tick;
+    };
+    const Ask asks[] = {
+        {"3e38 m/s over a second", glm::vec3(3.0e38f, 0.0f, 0.0f), 1.0f},
+        {"1e20 m/s over a tick", glm::vec3(1.0e20f, 0.0f, 0.0f), kTick},
+        {"1e30 m/s over a tick", glm::vec3(1.0e30f, 0.0f, 0.0f), kTick},
+        {"1 m/s over 3e38 seconds", glm::vec3(1.0f, 0.0f, 0.0f), 3.0e38f},
+        {"a velocity whose length overflows with a tiny tick", glm::vec3(3.0e38f, 3.0e38f, 0.0f), 1.0e-30f},
+    };
+    for (const Ask& ask : asks) {
+        entt::registry registry;
+        ground(registry);
+        Pilot pilot;
+        pilot.entity = hero(registry, glm::vec3(0.0f, 0.92f, 0.0f));
+        settle(registry, pilot, 10);
+        const uint64_t before = StateHash::Compute(registry);
+        const glm::vec3 where = positionOf(registry, pilot.entity);
+        const CharacterMoveResult refused = CharacterController::Move(registry, pilot.entity, ask.velocity, ask.tick);
+        const std::string name = ask.name;
+        CHECK_MSG(refused.refused, name + ": refused (not moved by an arithmetic that overflowed)");
+        CHECK_MSG(sameBits(positionOf(registry, pilot.entity), where) && StateHash::Compute(registry) == before, name + ": and nothing changed, to the bit, the state hash included");
+        CHECK_MSG(std::isfinite(refused.velocity.x) && std::isfinite(refused.moved.x), name + ": and what it gives back is a number");
+        CHECK_MSG(!CharacterController::Move(registry, pilot.entity, glm::vec3(1.0f, 0.0f, 0.0f), kTick).refused, name + ": the next, sane Move is not refused (nothing was poisoned)");
+    }
+    // A collider or a position that is not a number: refused, said once. (A scene of its own: the log remembers an entity's number per scene, and a fresh registry hands the low numbers out again.)
+    {
+        entt::registry registry;
+        registry.ctx().emplace<SceneGeneration>().value = 9100;
+        ground(registry);
+        const entt::entity nanScale = hero(registry, glm::vec3(0.0f, 0.92f, 0.0f));
+        registry.get<TransformComponent>(nanScale).scale = glm::vec3(std::numeric_limits<float>::quiet_NaN());
+        const entt::entity nanRadius = hero(registry, glm::vec3(10.0f, 0.92f, 0.0f));
+        registry.get<CapsuleColliderComponent>(nanRadius).radius = std::numeric_limits<float>::infinity();
+        const entt::entity nanPosition = hero(registry, glm::vec3(20.0f, 0.92f, 0.0f));
+        registry.get<TransformComponent>(nanPosition).position.y = std::numeric_limits<float>::quiet_NaN();
+        const int logged = CharacterController::LoggedWarnings();
+        for (const entt::entity who : {nanScale, nanRadius, nanPosition}) {
+            const glm::vec3 where = positionOf(registry, who);
+            for (int i = 0; i < 5; ++i) {
+                const CharacterMoveResult result = CharacterController::Move(registry, who, glm::vec3(3.0f, -2.0f, 0.0f), kTick);
+                CHECK_MSG(result.refused, "a character whose scale, radius or position is not a number is refused");
+            }
+            CHECK_MSG(std::memcmp(&where, &registry.get<TransformComponent>(who).position, sizeof(glm::vec3)) == 0, "and not moved");
+        }
+        CHECK_MSG(CharacterController::LoggedWarnings() - logged == 3, "each said once, however often it is asked (" + std::to_string(CharacterController::LoggedWarnings() - logged) + " lines)");
+    }
+}
+
+// The log of a refusal is once per entity, reason AND SCENE: a handle is reused by the next load of the same scene, so a second Play of a scene with the same mistake logged nothing and a
+// parented character just stopped moving without a word. And the memory is bounded: past 64 distinct (entity, reason, scene) the oldest are forgotten and say it again.
+void testTheWarningsAreOncePerSceneAndTheMemoryOfThemIsBounded() {
+    entt::registry registry;
+    SceneGeneration& generation = registry.ctx().emplace<SceneGeneration>();
+    generation.value = 9000;
+    const entt::entity mother = registry.create();
+    registry.emplace<TransformComponent>(mother);
+    ground(registry);
+    const entt::entity who = hero(registry, glm::vec3(0.0f, 0.92f, 0.0f));
+    registry.emplace<HierarchyComponent>(who).parent = mother;
+    const int start = CharacterController::LoggedWarnings();
+    for (int i = 0; i < 5; ++i) CharacterController::Move(registry, who, glm::vec3(1.0f, 0.0f, 0.0f), kTick);
+    CHECK_MSG(CharacterController::LoggedWarnings() - start == 1, "a parented character says so once");
+    generation.value = 9001;   // the scene was loaded again (Stop, undo, a load): the same handle, another scene
+    for (int i = 0; i < 5; ++i) CharacterController::Move(registry, who, glm::vec3(1.0f, 0.0f, 0.0f), kTick);
+    CHECK_MSG(CharacterController::LoggedWarnings() - start == 2, "and says so again in the next scene, once");
+    // The bound: seventy parented characters of one scene say it once each, then the first of them is no longer remembered and the last is.
+    generation.value = 9002;
+    std::vector<entt::entity> crowd;
+    for (int i = 0; i < 70; ++i) {
+        crowd.push_back(hero(registry, glm::vec3(static_cast<float>(i) * 3.0f, 0.92f, 10.0f)));
+        registry.emplace<HierarchyComponent>(crowd.back()).parent = mother;
+    }
+    const int crowded = CharacterController::LoggedWarnings();
+    for (const entt::entity one : crowd) CharacterController::Move(registry, one, glm::vec3(1.0f, 0.0f, 0.0f), kTick);
+    CHECK_MSG(CharacterController::LoggedWarnings() - crowded == 70, "seventy characters, seventy lines");
+    CharacterController::Move(registry, crowd.back(), glm::vec3(1.0f, 0.0f, 0.0f), kTick);
+    CHECK_MSG(CharacterController::LoggedWarnings() - crowded == 70, "the newest is still remembered");
+    CharacterController::Move(registry, crowd.front(), glm::vec3(1.0f, 0.0f, 0.0f), kTick);
+    CHECK_MSG(CharacterController::LoggedWarnings() - crowded == 71, "the oldest was forgotten when the memory was full, and says it again (the memory does not grow without limit)");
+}
+
 void runTests() {
+    testAnOverflowingOrNonFiniteMoveIsRefusedAndChangesNothing();
+    testTheWarningsAreOncePerSceneAndTheMemoryOfThemIsBounded();
     testTrySetHeightKeepsTheFeetUnderAScaleAndATilt();
     testACrouchOnAMovingPlatformDoesNotLoseThePlatformsMove();
     testATieBetweenTwoFloorsIsBrokenByStableIdNotBySlot();

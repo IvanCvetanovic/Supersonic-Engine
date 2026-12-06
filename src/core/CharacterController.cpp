@@ -47,21 +47,37 @@ constexpr float kTieDistance = 1.0e-5f;
 // gathered the colliders (creation history) and could have dropped the lowest id, so the cast is asked again for every hit.
 constexpr size_t kTieCandidates = 8;
 
-// The warnings logged, once per (entity, reason).
+// The warnings logged, once per (entity, reason, scene). The scene is the registry's SceneGeneration (a load, a Stop, an undo bump it): a handle is reused by the next load of the same
+// scene, so a memory of the entity alone said nothing the second time the same mistake was made. The memory is BOUNDED, as ScriptEngine's scriptLayerMask set is: when it is full it is
+// forgotten, so that a game that makes a thousand mistakes costs a bounded set and some repeats, and not a set that grows with the run. Not thread-safe, and nothing here runs on a worker.
+constexpr size_t kMaxWarned = 64;
+
 std::unordered_set<uint64_t>& warned() {
     static std::unordered_set<uint64_t> keys;
     return keys;
 }
 int g_warnings = 0;
 
-void warnOnce(entt::entity entity, int reason, const char* text) {
-    const uint64_t key = (static_cast<uint64_t>(static_cast<uint32_t>(entity)) << 8) | static_cast<uint64_t>(reason);
-    if (!warned().insert(key).second) return;
+void warnOnce(const entt::registry& registry, entt::entity entity, int reason, const char* text) {
+    const auto* scene = registry.ctx().find<SceneGeneration>();
+    const uint64_t generation = scene != nullptr ? (scene->value & 0xFFFFFFull) : 0ull;
+    const uint64_t key = (static_cast<uint64_t>(static_cast<uint32_t>(entity)) << 32) | (generation << 8) | static_cast<uint64_t>(reason);
+    if (warned().count(key) != 0) return;
+    if (warned().size() >= kMaxWarned) warned().clear();
+    warned().insert(key);
     ++g_warnings;
     SUPERSONIC_LOG_WARN("CharacterController") << text << std::endl;
 }
 
 bool finite3(const glm::vec3& v) { return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z); }
+
+bool finiteShape(const PhysicsShape& shape) {
+    if (!finite3(shape.centre) || !std::isfinite(shape.radius) || !std::isfinite(shape.height) || !finite3(shape.halfExtent)) return false;
+    for (int axis = 0; axis < 3; ++axis) {
+        if (!finite3(shape.orientation[axis])) return false;
+    }
+    return true;
+}
 
 glm::vec3 unitUp(const glm::vec3& up) {
     const float length = glm::length(up);
@@ -215,18 +231,18 @@ CharacterMoveResult CharacterController::Move(entt::registry& registry, entt::en
     auto* rigid = registry.try_get<RigidBodyComponent>(entity);
     auto* controller = registry.try_get<CharacterControllerComponent>(entity);
     if (transform == nullptr || rigid == nullptr || controller == nullptr || !rigid->isKinematic) {
-        warnOnce(entity, 1, "Move was called on an entity that is not a character: it needs a TransformComponent, a kinematic RigidBodyComponent and a CharacterControllerComponent.");
+        warnOnce(registry, entity, 1, "Move was called on an entity that is not a character: it needs a TransformComponent, a kinematic RigidBodyComponent and a CharacterControllerComponent.");
         return refuse();
     }
     // A switched-off entity is not in the world (core/Activation.hpp): it is not moved, and that is no mistake of the game's.
     if (Activation::Any(registry) && !Activation::IsActive(registry, entity)) return refuse();
     if (hasParent(registry, entity)) {
-        warnOnce(entity, 2, "A parented character is not supported (v1): it is not moved. Unparent it, or move its parent.");
+        warnOnce(registry, entity, 2, "A parented character is not supported (v1): it is not moved. Unparent it, or move its parent.");
         return refuse();
     }
     PhysicsShape shape;
     if (!PhysicsShape::OfEntity(registry, entity, shape)) {
-        warnOnce(entity, 3, "A character needs a capsule, box or sphere collider: it is not moved.");
+        warnOnce(registry, entity, 3, "A character needs a capsule, box or sphere collider: it is not moved.");
         return refuse();
     }
 
@@ -312,6 +328,12 @@ CharacterMoveResult CharacterController::Move(entt::registry& registry, entt::en
     }
 
     glm::vec3 remaining = wanted * dt + carry;   // both terms are already free of the locked axes
+    // What the velocity and the tick MAKE has to be a number too: 1e20 m/s over a tick is finite and its length (the square inside it) is not, and the cast got a NaN out of it. A start or
+    // a collider that is not a number is no place to cast from. Refused before anything is written, said once.
+    if (!std::isfinite(glm::length(wanted)) || !std::isfinite(glm::length(remaining)) || !std::isfinite(glm::length(start)) || !finiteShape(shape)) {
+        warnOnce(registry, entity, 5, "A character's velocity, tick, position or collider overflows or is not a number: it is not moved.");
+        return refuse();
+    }
     const glm::vec3 original = remaining;
     glm::vec3 velocity = wanted;   // what it carries to the next tick: the same, with every surface taken out
     glm::vec3 position = start;
@@ -454,6 +476,12 @@ CharacterMoveResult CharacterController::Move(entt::registry& registry, entt::en
         if (slides >= maxSlides) break;
     }
 
+    // A sum that overflowed past every check above (a start near the largest float plus a motion) is not a place to stand either: refused, with nothing written.
+    if (!finite3(position)) {
+        warnOnce(registry, entity, 5, "A character's velocity, tick, position or collider overflows or is not a number: it is not moved.");
+        return refuse();
+    }
+
     // ---- 4. The floor ----
     bool grounded = touched.floor;
     glm::vec3 floorNormal = touched.floorNormal;
@@ -490,7 +518,7 @@ CharacterMoveResult CharacterController::Move(entt::registry& registry, entt::en
     if (grounded && floorEntity != entt::null && registry.valid(floorEntity)) {
         if (const auto* floor = registry.try_get<TransformComponent>(floorEntity)) {
             if (hasParent(registry, floorEntity)) {
-                warnOnce(floorEntity, 4, "The floor a character stands on is parented: it is not carried (v1). Move a floor that is not under a parent to carry a character.");
+                warnOnce(registry, floorEntity, 4, "The floor a character stands on is parented: it is not carried (v1). Move a floor that is not under a parent to carry a character.");
             } else {
                 const glm::vec3 local = glm::vec3(glm::inverse(floor->getModelMatrix()) * glm::vec4(position, 1.0f));
                 if (finite3(local)) {
