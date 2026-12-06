@@ -1105,6 +1105,61 @@ void testAClickOnAHandleIsNotAnEdit() {
     const ColliderEdit::DragState fat = ColliderEdit::BeginDrag(registry, thin, *top, rayThrough(camera, top->position));
     CHECK(ColliderEdit::ApplyDrag(registry, thin, fat, rayThrough(camera, top->position - top->direction * 3.0f)));
     CHECK_MSG(sameBits(box.size.y, ColliderEdit::kMinSize), "a face of a box 0.5 thick, crushed, is held at 0.01: " + std::to_string(box.size.y));
+
+    // The same for a corner of the same thin box, seen from along its Z axis in the 2D view, for a sphere's radius and for a capsule's.
+    box.size = glm::vec3(1.0f, 0.005f, 2.0f);
+    box.center = glm::vec3(0.0f);
+    const CameraComponent flat = cameraAt(glm::vec3(0.0f, 0.0f, 10.0f), glm::vec3(0.0f), true);
+    const ColliderEdit::Handle* corner = nullptr;
+    const std::vector<ColliderEdit::Handle> corners = ColliderEdit::HandlesFor(registry, thin, flat, true);
+    for (const ColliderEdit::Handle& handle : corners) {
+        if (handle.role == ColliderEdit::Handle::Role::Corner && handle.axis == 0 && handle.axisB == 1) corner = &handle;
+    }
+    CHECK(corner != nullptr);
+    if (corner != nullptr) {
+        const ColliderEdit::DragState grab = ColliderEdit::BeginDrag(registry, thin, *corner, rayThrough(flat, corner->position));
+        CHECK(grab.valid);
+        CHECK(ColliderEdit::ApplyDrag(registry, thin, grab, rayThrough(flat, corner->position)));
+        CHECK_MSG(sameBits(box.size.y, 0.005f) && sameBits(box.size.x, 1.0f) && sameBits(box.center.y, 0.0f),
+                  "a click on a corner of a box 0.005 thick leaves it 0.005: " + std::to_string(box.size.y));
+        // Out along the corner's own diagonal by 0.3 in both axes, then back past where it began: grown from 0.005, then still not 0.01.
+        const glm::vec3 diagonal = glm::vec3(0.3f * static_cast<float>(corner->sign), 0.3f * static_cast<float>(corner->signB), 0.0f);
+        CHECK(ColliderEdit::ApplyDrag(registry, thin, grab, rayThrough(flat, corner->position + diagonal)));
+        CHECK_MSG(std::fabs(box.size.y - 0.305f) < 1e-3f, "out it grows from 0.005: " + std::to_string(box.size.y));
+        CHECK(ColliderEdit::ApplyDrag(registry, thin, grab, rayThrough(flat, corner->position - diagonal)));
+        CHECK_MSG(sameBits(box.size.y, 0.005f), "and in it stays 0.005, not 0.01: " + std::to_string(box.size.y));
+    }
+
+    const entt::entity tiny = addTransformed(registry, glm::vec3(0.0f));
+    SphereColliderComponent& dot = registry.emplace<SphereColliderComponent>(tiny);
+    dot.radius = 0.005f;
+    const entt::entity pencil = addTransformed(registry, glm::vec3(0.0f));
+    CapsuleColliderComponent& lead = registry.emplace<CapsuleColliderComponent>(pencil);
+    lead.radius = 0.005f;
+    lead.height = 2.0f;
+    TransformSystem::UpdateWorldTransforms(registry);
+    for (const entt::entity thing : {tiny, pencil}) {
+        const std::vector<ColliderEdit::Handle> around = ColliderEdit::HandlesFor(registry, thing, camera, false);
+        const ColliderEdit::Handle* radius = findRadius(around);
+        CHECK(radius != nullptr);
+        if (radius == nullptr) continue;
+        const ColliderEdit::DragState hold = ColliderEdit::BeginDrag(registry, thing, *radius, rayThrough(camera, radius->position));
+        CHECK(hold.valid);
+        CHECK(ColliderEdit::ApplyDrag(registry, thing, hold, rayThrough(camera, radius->position)));
+        const float radiusNow = thing == tiny ? dot.radius : lead.radius;
+        CHECK_MSG(sameBits(radiusNow, 0.005f), "a click on the radius handle of a radius 0.005 leaves it 0.005: " + std::to_string(radiusNow));
+        CHECK(ColliderEdit::ApplyDrag(registry, thing, hold, rayThrough(camera, radius->position - radius->direction * 0.002f)));
+        const float shrunk = thing == tiny ? dot.radius : lead.radius;
+        CHECK_MSG(sameBits(shrunk, 0.005f), "and in it stays 0.005, not 0.01: " + std::to_string(shrunk));
+    }
+
+    // A size that began NEGATIVE (nothing authored means it) is not left where it was: the drag, and a click, hold it at 0.01 as they always did.
+    box.size = glm::vec3(1.0f, -0.5f, 2.0f);
+    box.center = glm::vec3(0.0f);
+    const ColliderEdit::DragState below = ColliderEdit::BeginDrag(registry, thin, *top, rayThrough(camera, top->position));
+    CHECK(below.valid);
+    CHECK(ColliderEdit::ApplyDrag(registry, thin, below, rayThrough(camera, top->position)));
+    CHECK_MSG(sameBits(box.size.y, ColliderEdit::kMinSize), "a click on a face of a box with a size of -0.5 holds it at 0.01: " + std::to_string(box.size.y));
 }
 
 void testSnapRoundsTheDistanceTheHandleMoved() {
@@ -2636,7 +2691,7 @@ void testTheEditorsDecisionsAboutTheTool() {
 // One frame of the viewport window as the editor builds it around the transform gizmo (EditorLayer::BuildUI, RenderGizmo): the gizmo is
 // manipulated on a frame it is the tool, and on a frame the collider tool is the tool the editor calls ViewportToolRules::ReleaseTransformGizmo
 // (or, for the control that shows why, does not).
-void transformGizmoFrame(const CameraComponent& camera, glm::mat4& model, bool transformIsTheTool, bool releaseWhenItIsNot) {
+size_t transformGizmoFrame(const CameraComponent& camera, glm::mat4& model, bool transformIsTheTool, bool releaseWhenItIsNot) {
     ImGui::NewFrame();
     ImGuizmo::BeginFrame();
     ImGui::SetNextWindowPos(ImVec2(kViewPos.x, kViewPos.y));
@@ -2657,6 +2712,19 @@ void transformGizmoFrame(const CameraComponent& camera, glm::mat4& model, bool t
     ImGui::End();
     ImGui::PopStyleVar();
     ImGui::Render();
+
+    // The vertices drawn in the X axis's colour: ImGuizmo draws every handle in the inactive grey while it is disabled (Enable(false)), so a gizmo
+    // that was released and not switched back on is the one that draws none.
+    const ImU32 axisColour = ImGui::ColorConvertFloat4ToU32(ImGuizmo::GetStyle().Colors[ImGuizmo::DIRECTION_X]);
+    size_t drawn = 0;
+    const ImDrawData* data = ImGui::GetDrawData();
+    for (int n = 0; n < data->CmdListsCount; ++n) {
+        const ImDrawList* list = data->CmdLists[n];
+        for (int v = 0; v < list->VtxBuffer.Size; ++v) {
+            if (list->VtxBuffer.Data[v].col == axisColour) ++drawn;
+        }
+    }
+    return drawn;
 }
 
 // The left button goes down on the transform gizmo and is dragged, and then the tool is taken away (C) with the button still down, and let go of.
@@ -2666,6 +2734,7 @@ struct GizmoAnswers {
     bool movedByTheDrag{false};
     bool usingAfter{false};
     bool overAfter{false};
+    size_t axisVerticesWhenItIsTheToolAgain{0};
 };
 
 GizmoAnswers dragTheTransformGizmoThenTakeTheToolAway(bool release) {
@@ -2695,7 +2764,7 @@ GizmoAnswers dragTheTransformGizmoThenTakeTheToolAway(bool release) {
     answers.overAfter = ImGuizmo::IsOver();
     // Leave nothing "in use" behind for the next case: ImGuizmo's state is the process's.
     glm::mat4 scratch(1.0f);
-    transformGizmoFrame(camera, scratch, true, false);
+    answers.axisVerticesWhenItIsTheToolAgain = transformGizmoFrame(camera, scratch, true, false);
     return answers;
 }
 
@@ -2712,6 +2781,8 @@ void testTakingTheToolAwayEndsTheTransformGizmosDrag() {
     CHECK_MSG(with.usedBeforeLeaving && with.movedByTheDrag, "the same drag on the same gizmo");
     CHECK_MSG(!with.usingAfter, "released, ImGuizmo is not in use once the tool is away, button up or not");
     CHECK_MSG(!with.overAfter, "and does not claim the pointer, so a click can pick again");
+    CHECK_MSG(without.axisVerticesWhenItIsTheToolAgain > 0, "the gizmo draws its axes in their own colour when nothing has touched its switch");
+    CHECK_MSG(with.axisVerticesWhenItIsTheToolAgain > 0, "and still does once it was released and the transform tool is the tool again (the release puts the switch back)");
 
     // With nothing in use the release does nothing at all: it is called every frame of the collider tool.
     HeadlessImGui imgui;
