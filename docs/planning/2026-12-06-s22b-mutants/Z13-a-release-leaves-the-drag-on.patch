@@ -1,0 +1,13 @@
+diff --git a/src/editor/ColliderGizmo.cpp b/src/editor/ColliderGizmo.cpp
+--- a/src/editor/ColliderGizmo.cpp
++++ b/src/editor/ColliderGizmo.cpp
+@@ -79,9 +79,6 @@
+                     handles = ColliderEdit::HandlesFor(registry, selected, camera, twoD);
+                 }
+             } else {
+-                m_dragging = false;
+-                m_drag = ColliderEdit::DragState{};
+-                m_dragEntity = entt::null;
+             }
+         }
+         // Not "else": the frame a drag ends on is also a frame the pointer may be over a handle, and the tool owns the pointer then.

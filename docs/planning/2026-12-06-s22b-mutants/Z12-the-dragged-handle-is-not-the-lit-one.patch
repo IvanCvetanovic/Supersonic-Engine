@@ -1,0 +1,12 @@
+diff --git a/src/editor/ColliderGizmo.cpp b/src/editor/ColliderGizmo.cpp
+--- a/src/editor/ColliderGizmo.cpp
++++ b/src/editor/ColliderGizmo.cpp
+@@ -103,7 +103,7 @@
+             // The handle being dragged is the lit one, wherever the mouse is.
+             m_hovered = -1;
+             for (size_t i = 0; i < handles.size(); ++i) {
+-                if (ColliderEdit::SameHandle(handles[i], m_drag.handle)) m_hovered = static_cast<int>(i);
++                
+             }
+         }
+     } else if (m_dragging) {

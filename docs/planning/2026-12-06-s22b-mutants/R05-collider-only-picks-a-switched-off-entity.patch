@@ -1,0 +1,11 @@
+diff --git a/src/core/Raycast.cpp b/src/core/Raycast.cpp
+--- a/src/core/Raycast.cpp
++++ b/src/core/Raycast.cpp
+@@ -284,7 +284,6 @@
+         for (auto entity : volumes) {
+             const ColliderGeometry::Kind kind = ColliderGeometry::KindOf(registry, entity);
+             if (kind != ColliderGeometry::Kind::Box && kind != ColliderGeometry::Kind::Capsule && kind != ColliderGeometry::Kind::Sphere) continue;
+-            if (anyInactive && !Activation::IsActive(registry, entity)) continue;
+ 
+             const glm::mat4& model = volumes.get<WorldTransformComponent>(entity).matrix;
+             float tNear = 0.0f;

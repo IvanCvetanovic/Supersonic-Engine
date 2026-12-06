@@ -1,0 +1,12 @@
+diff --git a/src/core/ColliderGeometry.cpp b/src/core/ColliderGeometry.cpp
+--- a/src/core/ColliderGeometry.cpp
++++ b/src/core/ColliderGeometry.cpp
+@@ -137,7 +137,7 @@
+         shape.isTrigger = sphere->isTrigger;
+         shape.centre = ColliderCentre(world, sphere->center);
+         const SpherePlacement placedSphere = PlaceSphere(world, *sphere);
+-        shape.radius = placedSphere.radius;
++        shape.radius = sphere->radius * shape.scale.x;
+         shape.halfExtent = glm::vec3(shape.radius);
+         break;
+     }

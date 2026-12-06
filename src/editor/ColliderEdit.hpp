@@ -92,8 +92,7 @@ struct DragState {
 
     // The component's values at the start.
     glm::vec3 startSize{0.0f};    // Box
-    glm::vec3 startCenter{0.0f};
-    float startRadius{0.0f};      // Sphere, Capsule
+    glm::vec3 startCenter{0.0f};   // Box, Capsule
     float startHeight{0.0f};      // Capsule: the TOTAL height as the solver sees it, never below the two caps' (2 x the radius, in local units)
 
     // The world description at the start.

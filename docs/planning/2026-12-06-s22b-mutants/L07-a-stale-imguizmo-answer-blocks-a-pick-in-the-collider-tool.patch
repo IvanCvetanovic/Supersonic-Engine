@@ -1,0 +1,12 @@
+diff --git a/src/editor/ViewportTool.cpp b/src/editor/ViewportTool.cpp
+--- a/src/editor/ViewportTool.cpp
++++ b/src/editor/ViewportTool.cpp
+@@ -12,7 +12,7 @@
+ 
+ bool ClickPicks(bool brushOwnsClick, bool toolOwnsPointer, bool imageClicked, ViewportTool tool, bool transformGizmoOver) {
+     if (brushOwnsClick || toolOwnsPointer || !imageClicked) return false;
+-    return !(tool == ViewportTool::Transform && transformGizmoOver);
++    return !transformGizmoOver;
+ }
+ 
+ PickOptions PickOptionsFor(const entt::registry& registry) {

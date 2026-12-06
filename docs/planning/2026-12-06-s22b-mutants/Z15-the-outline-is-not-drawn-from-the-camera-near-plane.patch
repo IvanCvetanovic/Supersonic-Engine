@@ -1,0 +1,12 @@
+diff --git a/src/editor/ColliderGizmo.cpp b/src/editor/ColliderGizmo.cpp
+--- a/src/editor/ColliderGizmo.cpp
++++ b/src/editor/ColliderGizmo.cpp
+@@ -57,7 +57,7 @@
+     const glm::vec2 size = toGlm(viewportSize);
+     const glm::mat4 viewProj = camera.getProjectionMatrix() * camera.getViewMatrix();
+     // A perspective camera draws nothing nearer than its near plane, so neither does the outline.
+-    const float minW = camera.isOrthographic() ? ColliderEdit::kMinW : std::max(ColliderEdit::kMinW, camera.nearPlane);
++    const float minW = 0.0f;
+     const float ui = std::clamp(ImGui::GetFontSize() / 15.0f, 1.0f, 3.0f);
+ 
+     ImDrawList* list = ImGui::GetWindowDrawList();

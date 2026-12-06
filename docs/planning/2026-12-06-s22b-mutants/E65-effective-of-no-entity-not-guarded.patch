@@ -1,0 +1,11 @@
+diff --git a/src/editor/ColliderEdit.cpp b/src/editor/ColliderEdit.cpp
+--- a/src/editor/ColliderEdit.cpp
++++ b/src/editor/ColliderEdit.cpp
+@@ -78,7 +78,6 @@
+ // ---- Which collider ----
+ 
+ Kind Effective(const entt::registry& registry, entt::entity entity) {
+-    if (!validEntity(registry, entity)) return Kind::None;
+     return ColliderGeometry::KindOf(registry, entity);
+ }
+ 

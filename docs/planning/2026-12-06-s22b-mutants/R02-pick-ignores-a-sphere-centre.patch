@@ -1,0 +1,14 @@
+diff --git a/src/core/Raycast.cpp b/src/core/Raycast.cpp
+--- a/src/core/Raycast.cpp
++++ b/src/core/Raycast.cpp
+@@ -267,8 +267,8 @@
+             boundsMin = capsule->center - half;
+             boundsMax = capsule->center + half;
+         } else if (const auto* sphere = registry.try_get<SphereColliderComponent>(entity)) {
+-            boundsMin = sphere->center - glm::vec3(sphere->radius);
+-            boundsMax = sphere->center + glm::vec3(sphere->radius);
++            boundsMin = -glm::vec3(sphere->radius);
++            boundsMax = glm::vec3(sphere->radius);
+         }
+ 
+         float tNear = 0.0f;

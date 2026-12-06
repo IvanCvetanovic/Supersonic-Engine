@@ -1,0 +1,12 @@
+diff --git a/src/editor/ColliderGizmo.cpp b/src/editor/ColliderGizmo.cpp
+--- a/src/editor/ColliderGizmo.cpp
++++ b/src/editor/ColliderGizmo.cpp
+@@ -124,7 +124,7 @@
+         segments.clear();
+         if (ColliderEdit::Outline(registry, selected, shadowed, segments)) {
+             const ImVec4 shadowedColour = ColliderGeometry::IsTrigger(registry, selected, shadowed) ? Brand::Warn : Brand::Good;
+-            drawSegments(list, segments, viewProj, pos, size, minW, colour(shadowedColour, 0.30f), 1.0f * ui);
++            drawSegments(list, segments, viewProj, pos, size, minW, colour(shadowedColour, 1.0f), 1.0f * ui);
+         }
+     }
+     segments.clear();

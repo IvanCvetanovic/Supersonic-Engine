@@ -1,0 +1,12 @@
+diff --git a/src/editor/ColliderEdit.cpp b/src/editor/ColliderEdit.cpp
+--- a/src/editor/ColliderEdit.cpp
++++ b/src/editor/ColliderEdit.cpp
+@@ -336,7 +336,7 @@
+         glm::vec3 point(0.0f);
+         if (!planeHit(state.lineOrigin, state.planeNormal, mouse, point)) return false;
+         // From where the grab began, so that the radius does not jump to wherever the mouse happens to be inside the handle's square.
+-        const float moved = snapped(radialDistance(state, point) - radialDistance(state, state.startPoint), snap);
++        const float moved = snapped(radialDistance(state, point) - state.radiusWorld, snap);
+         if (state.kind == Kind::Sphere) {
+             auto* sphere = registry.try_get<SphereColliderComponent>(entity);
+             if (sphere == nullptr) return false;

@@ -1,0 +1,12 @@
+diff --git a/src/core/ColliderGeometry.cpp b/src/core/ColliderGeometry.cpp
+--- a/src/core/ColliderGeometry.cpp
++++ b/src/core/ColliderGeometry.cpp
+@@ -127,7 +127,7 @@
+         const auto* box = registry.try_get<BoxColliderComponent>(entity);
+         if (box == nullptr) return false;
+         shape.isTrigger = box->isTrigger;
+-        shape.centre = ColliderCentre(world, box->center);
++        shape.centre = glm::vec3(world[3]);
+         for (int axis = 0; axis < 3; ++axis) shape.halfExtent[axis] = box->size[axis] * 0.5f * shape.scale[axis];
+         break;
+     }

@@ -1,0 +1,12 @@
+diff --git a/src/editor/ColliderGizmo.cpp b/src/editor/ColliderGizmo.cpp
+--- a/src/editor/ColliderGizmo.cpp
++++ b/src/editor/ColliderGizmo.cpp
+@@ -75,7 +75,7 @@
+ 
+         if (m_dragging) {
+             if (ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
+-                if (ColliderEdit::ApplyDrag(registry, selected, m_drag, ray, io.KeyCtrl ? kCtrlSnap : 0.0f)) {
++                if (false) {
+                     handles = ColliderEdit::HandlesFor(registry, selected, camera, twoD);
+                 }
+             } else {

@@ -1,0 +1,11 @@
+diff --git a/src/core/Raycast.cpp b/src/core/Raycast.cpp
+--- a/src/core/Raycast.cpp
++++ b/src/core/Raycast.cpp
+@@ -163,7 +163,6 @@
+     float low = 0.0f;
+     float high = 0.0f;
+     if (IntersectRaySphere(origin, direction, a, radius, low, high)) include(low, high);
+-    if (IntersectRaySphere(origin, direction, b, radius, low, high)) include(low, high);
+ 
+     // The cylinder between the end planes: split the ray into the part along the axis and the part across it.
+     const glm::vec3 axis = segment / length;

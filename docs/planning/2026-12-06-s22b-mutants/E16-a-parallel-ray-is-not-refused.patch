@@ -1,0 +1,12 @@
+diff --git a/src/editor/ColliderEdit.cpp b/src/editor/ColliderEdit.cpp
+--- a/src/editor/ColliderEdit.cpp
++++ b/src/editor/ColliderEdit.cpp
+@@ -32,7 +32,7 @@
+     const glm::vec3 r = mouse.direction / rayLength;
+     const float b = glm::dot(dir, r);
+     const float denominator = 1.0f - b * b;
+-    if (!(denominator >= kParallelEpsilon)) return false;
++    if (!(denominator > 0.0f)) return false;
+     const glm::vec3 w0 = origin - mouse.origin;
+     const float s = (b * glm::dot(r, w0) - glm::dot(dir, w0)) / denominator;
+     if (!std::isfinite(s)) return false;

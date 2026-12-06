@@ -1,0 +1,12 @@
+diff --git a/src/core/Raycast.cpp b/src/core/Raycast.cpp
+--- a/src/core/Raycast.cpp
++++ b/src/core/Raycast.cpp
+@@ -279,7 +279,7 @@
+ 
+     // The entities with a collider and nothing to draw (an invisible trigger volume): the shape the solver collides as, not the box
+     // around it. Asked for by the editor while it shows colliders, so that a volume is selectable exactly when it is visible.
+-    if (options.includeColliderOnly) {
++    if (true) {
+         auto volumes = registry.view<WorldTransformComponent>(entt::exclude<RenderableComponent>);
+         for (auto entity : volumes) {
+             const ColliderGeometry::Kind kind = ColliderGeometry::KindOf(registry, entity);

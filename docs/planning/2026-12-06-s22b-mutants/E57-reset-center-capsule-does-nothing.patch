@@ -1,0 +1,11 @@
+diff --git a/src/editor/ColliderEdit.cpp b/src/editor/ColliderEdit.cpp
+--- a/src/editor/ColliderEdit.cpp
++++ b/src/editor/ColliderEdit.cpp
+@@ -529,7 +529,6 @@
+         return false;
+     case Kind::Capsule:
+         if (auto* capsule = registry.try_get<CapsuleColliderComponent>(entity)) {
+-            capsule->center = glm::vec3(0.0f);
+             return true;
+         }
+         return false;

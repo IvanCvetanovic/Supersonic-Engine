@@ -1,0 +1,12 @@
+diff --git a/src/editor/ColliderEdit.cpp b/src/editor/ColliderEdit.cpp
+--- a/src/editor/ColliderEdit.cpp
++++ b/src/editor/ColliderEdit.cpp
+@@ -253,7 +253,7 @@
+         if (shape.kind != Kind::Box || handle.axis < 0 || handle.axis > 2 || !(shape.scale[handle.axis] > kEpsilonLength)) return state;
+         state.lineDir = shape.axes[handle.axis] * static_cast<float>(handle.sign);
+         state.lineOrigin = shape.centre + state.lineDir * shape.halfExtent[handle.axis];
+-        if (!lineParam(state.lineOrigin, state.lineDir, mouse, state.startParam)) return state;
++        state.startParam = 0.0f;
+         break;
+     }
+     case Handle::Role::CapEnd: {

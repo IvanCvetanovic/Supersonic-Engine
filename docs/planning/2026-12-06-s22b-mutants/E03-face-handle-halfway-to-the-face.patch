@@ -1,0 +1,12 @@
+diff --git a/src/editor/ColliderEdit.cpp b/src/editor/ColliderEdit.cpp
+--- a/src/editor/ColliderEdit.cpp
++++ b/src/editor/ColliderEdit.cpp
+@@ -133,7 +133,7 @@
+                 handle.axis = axis;
+                 handle.sign = sign;
+                 handle.direction = shape.axes[axis] * static_cast<float>(sign);
+-                handle.position = shape.centre + handle.direction * shape.halfExtent[axis];
++                handle.position = shape.centre + handle.direction * (shape.halfExtent[axis] * 0.5f);
+                 offer(handle);
+             }
+         }

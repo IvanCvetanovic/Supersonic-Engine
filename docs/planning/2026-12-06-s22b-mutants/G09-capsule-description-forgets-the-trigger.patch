@@ -1,0 +1,12 @@
+diff --git a/src/core/ColliderGeometry.cpp b/src/core/ColliderGeometry.cpp
+--- a/src/core/ColliderGeometry.cpp
++++ b/src/core/ColliderGeometry.cpp
+@@ -144,7 +144,7 @@
+     case Kind::Capsule: {
+         const auto* capsule = registry.try_get<CapsuleColliderComponent>(entity);
+         if (capsule == nullptr) return false;
+-        shape.isTrigger = capsule->isTrigger;
++        shape.isTrigger = false;
+         shape.centre = ColliderCentre(world, capsule->center);
+         // PlaceCapsule's own arithmetic, so that the two cannot differ by a bit.
+         shape.radius = std::max(capsule->radius * shape.scale.x, capsule->radius * shape.scale.z);

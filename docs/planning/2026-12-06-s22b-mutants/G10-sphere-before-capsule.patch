@@ -1,0 +1,13 @@
+diff --git a/src/core/ColliderGeometry.cpp b/src/core/ColliderGeometry.cpp
+--- a/src/core/ColliderGeometry.cpp
++++ b/src/core/ColliderGeometry.cpp
+@@ -13,8 +13,8 @@
+ // (PhysicsSystem.cpp, the gather; and the same order in the queries).
+ Kind KindOf(const entt::registry& registry, entt::entity entity) {
+     if (registry.all_of<BoxColliderComponent>(entity)) return Kind::Box;
++    if (registry.all_of<SphereColliderComponent>(entity)) return Kind::Sphere;
+     if (registry.all_of<CapsuleColliderComponent>(entity)) return Kind::Capsule;
+-    if (registry.all_of<SphereColliderComponent>(entity)) return Kind::Sphere;
+     const bool field = registry.all_of<HeightfieldColliderComponent>(entity);
+     if (!field && registry.all_of<ConvexHullColliderComponent>(entity)) return Kind::Hull;
+     if (field) return Kind::Heightfield;

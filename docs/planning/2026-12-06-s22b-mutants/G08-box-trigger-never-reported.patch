@@ -1,0 +1,12 @@
+diff --git a/src/core/ColliderGeometry.cpp b/src/core/ColliderGeometry.cpp
+--- a/src/core/ColliderGeometry.cpp
++++ b/src/core/ColliderGeometry.cpp
+@@ -25,7 +25,7 @@
+     switch (kind) {
+     case Kind::Box: {
+         const auto* component = registry.try_get<BoxColliderComponent>(entity);
+-        return component != nullptr && component->isTrigger;
++        return component != nullptr && false;
+     }
+     case Kind::Capsule: {
+         const auto* component = registry.try_get<CapsuleColliderComponent>(entity);

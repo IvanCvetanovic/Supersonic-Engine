@@ -1,0 +1,12 @@
+diff --git a/src/editor/ColliderEdit.cpp b/src/editor/ColliderEdit.cpp
+--- a/src/editor/ColliderEdit.cpp
++++ b/src/editor/ColliderEdit.cpp
+@@ -371,7 +371,7 @@
+ int NearestHandle(const std::vector<Handle>& handles, const glm::mat4& viewProj, const glm::vec2& viewportPos, const glm::vec2& viewportSize,
+                   const glm::vec2& mouse, float radiusPixels) {
+     int best = -1;
+-    float bestDistance = radiusPixels * radiusPixels;
++    float bestDistance = 1e30f;
+     for (size_t i = 0; i < handles.size(); ++i) {
+         glm::vec2 screen(0.0f);
+         if (!ProjectPoint(viewProj, viewportPos, viewportSize, handles[i].position, screen)) continue;

@@ -1,0 +1,12 @@
+diff --git a/src/core/ColliderGeometry.cpp b/src/core/ColliderGeometry.cpp
+--- a/src/core/ColliderGeometry.cpp
++++ b/src/core/ColliderGeometry.cpp
+@@ -128,7 +128,7 @@
+         if (box == nullptr) return false;
+         shape.isTrigger = box->isTrigger;
+         shape.centre = ColliderCentre(world, box->center);
+-        for (int axis = 0; axis < 3; ++axis) shape.halfExtent[axis] = box->size[axis] * 0.5f * shape.scale[axis];
++        for (int axis = 0; axis < 3; ++axis) shape.halfExtent[axis] = box->size[axis] * 0.5f;
+         break;
+     }
+     case Kind::Sphere: {

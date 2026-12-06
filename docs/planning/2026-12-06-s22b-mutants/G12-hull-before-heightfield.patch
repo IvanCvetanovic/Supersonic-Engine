@@ -1,0 +1,12 @@
+diff --git a/src/core/ColliderGeometry.cpp b/src/core/ColliderGeometry.cpp
+--- a/src/core/ColliderGeometry.cpp
++++ b/src/core/ColliderGeometry.cpp
+@@ -16,7 +16,7 @@
+     if (registry.all_of<CapsuleColliderComponent>(entity)) return Kind::Capsule;
+     if (registry.all_of<SphereColliderComponent>(entity)) return Kind::Sphere;
+     const bool field = registry.all_of<HeightfieldColliderComponent>(entity);
+-    if (!field && registry.all_of<ConvexHullColliderComponent>(entity)) return Kind::Hull;
++    if (registry.all_of<ConvexHullColliderComponent>(entity)) return Kind::Hull;
+     if (field) return Kind::Heightfield;
+     return Kind::None;
+ }

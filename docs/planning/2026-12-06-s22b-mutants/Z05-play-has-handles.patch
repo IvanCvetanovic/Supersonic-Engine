@@ -1,0 +1,12 @@
+diff --git a/src/editor/ColliderGizmo.cpp b/src/editor/ColliderGizmo.cpp
+--- a/src/editor/ColliderGizmo.cpp
++++ b/src/editor/ColliderGizmo.cpp
+@@ -66,7 +66,7 @@
+     // ---- The mouse first, so that what is drawn is the collider as this frame's drag leaves it ----
+ 
+     std::vector<Handle> handles;
+-    if (editing && ColliderEdit::Editable(effective)) {
++    if (ColliderEdit::Editable(effective)) {
+         const ImGuiIO& io = ImGui::GetIO();
+         const glm::vec2 mouse = toGlm(io.MousePos);
+         const bool twoD = camera.isOrthographic();

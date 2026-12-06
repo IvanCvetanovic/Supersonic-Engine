@@ -1,0 +1,12 @@
+diff --git a/src/editor/ColliderGizmo.cpp b/src/editor/ColliderGizmo.cpp
+--- a/src/editor/ColliderGizmo.cpp
++++ b/src/editor/ColliderGizmo.cpp
+@@ -51,7 +51,7 @@
+         return;
+     }
+     // A drag belongs to the entity it began on, and to the edit mode: a selection that moved on, or a Play that started, ends it.
+-    if (m_dragging && (selected != m_dragEntity || !editing)) Cancel();
++    
+ 
+     const glm::vec2 pos = toGlm(viewportPos);
+     const glm::vec2 size = toGlm(viewportSize);

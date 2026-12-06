@@ -1,0 +1,12 @@
+diff --git a/src/core/ColliderGeometry.cpp b/src/core/ColliderGeometry.cpp
+--- a/src/core/ColliderGeometry.cpp
++++ b/src/core/ColliderGeometry.cpp
+@@ -148,7 +148,7 @@
+         shape.centre = ColliderCentre(world, capsule->center);
+         // PlaceCapsule's own arithmetic, so that the two cannot differ by a bit.
+         shape.radius = std::max(capsule->radius * shape.scale.x, capsule->radius * shape.scale.z);
+-        shape.halfHeight = std::max(capsule->height * 0.5f * shape.scale.y, shape.radius);
++        shape.halfHeight = capsule->height * 0.5f * shape.scale.y;
+         shape.halfSegment = std::max(shape.halfHeight - shape.radius, 0.0f);
+         shape.halfExtent = glm::vec3(shape.radius, shape.halfHeight, shape.radius);
+         break;

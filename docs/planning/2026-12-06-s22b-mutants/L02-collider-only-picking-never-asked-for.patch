@@ -1,0 +1,12 @@
+diff --git a/src/editor/ViewportTool.cpp b/src/editor/ViewportTool.cpp
+--- a/src/editor/ViewportTool.cpp
++++ b/src/editor/ViewportTool.cpp
+@@ -17,7 +17,7 @@
+ 
+ PickOptions PickOptionsFor(const entt::registry& registry) {
+     PickOptions options;
+-    if (const auto* debugView = registry.ctx().find<DebugDrawSettings>()) options.includeColliderOnly = debugView->colliders;
++    if (const auto* debugView = registry.ctx().find<DebugDrawSettings>()) options.includeColliderOnly = false;
+     return options;
+ }
+ 

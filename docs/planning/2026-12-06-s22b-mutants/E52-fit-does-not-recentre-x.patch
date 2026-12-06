@@ -1,0 +1,11 @@
+diff --git a/src/editor/ColliderEdit.cpp b/src/editor/ColliderEdit.cpp
+--- a/src/editor/ColliderEdit.cpp
++++ b/src/editor/ColliderEdit.cpp
+@@ -477,7 +477,6 @@
+ 
+     // Where the 2D view leaves the depth alone, the depth is neither measured nor written.
+     const auto recentre = [&](glm::vec3& center) {
+-        center.x = centre.x;
+         center.y = centre.y;
+         if (!keepDepth) center.z = centre.z;
+     };

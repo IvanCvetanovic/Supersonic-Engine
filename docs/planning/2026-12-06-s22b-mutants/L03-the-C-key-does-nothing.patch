@@ -1,0 +1,11 @@
+diff --git a/src/editor/ViewportTool.cpp b/src/editor/ViewportTool.cpp
+--- a/src/editor/ViewportTool.cpp
++++ b/src/editor/ViewportTool.cpp
+@@ -6,7 +6,6 @@
+ 
+ ViewportTool AfterKeys(ViewportTool current, bool translate, bool rotate, bool scale, bool collider) {
+     if (translate || rotate || scale) current = ViewportTool::Transform;
+-    if (collider) current = ViewportTool::Collider;
+     return current;
+ }
+ 

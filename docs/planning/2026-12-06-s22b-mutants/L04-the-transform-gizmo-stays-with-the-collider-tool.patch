@@ -1,0 +1,11 @@
+diff --git a/src/editor/ViewportTool.cpp b/src/editor/ViewportTool.cpp
+--- a/src/editor/ViewportTool.cpp
++++ b/src/editor/ViewportTool.cpp
+@@ -21,6 +21,6 @@
+     return options;
+ }
+ 
+-bool DrawsTransformGizmo(ViewportTool tool) { return tool == ViewportTool::Transform; }
++bool DrawsTransformGizmo(ViewportTool tool) { (void)tool; return true; }
+ 
+ } // namespace Supersonic::ViewportToolRules

@@ -1,0 +1,12 @@
+diff --git a/src/editor/ColliderEdit.cpp b/src/editor/ColliderEdit.cpp
+--- a/src/editor/ColliderEdit.cpp
++++ b/src/editor/ColliderEdit.cpp
+@@ -126,7 +126,7 @@
+     switch (shape.kind) {
+     case Kind::Box: {
+         for (int axis = 0; axis < 3; ++axis) {
+-            if (!(shape.scale[axis] > kEpsilonLength)) continue;   // an axis with no length in the world cannot be dragged
++            
+             for (const int sign : {1, -1}) {
+                 Handle handle;
+                 handle.role = Handle::Role::Face;

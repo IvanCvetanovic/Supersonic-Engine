@@ -1,0 +1,12 @@
+diff --git a/src/editor/ColliderEdit.cpp b/src/editor/ColliderEdit.cpp
+--- a/src/editor/ColliderEdit.cpp
++++ b/src/editor/ColliderEdit.cpp
+@@ -479,7 +479,7 @@
+     const auto recentre = [&](glm::vec3& center) {
+         center.x = centre.x;
+         center.y = centre.y;
+-        if (!keepDepth) center.z = centre.z;
++        center.z = centre.z;
+     };
+ 
+     switch (kind) {

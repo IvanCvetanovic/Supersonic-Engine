@@ -1,0 +1,12 @@
+diff --git a/src/editor/ColliderGizmo.cpp b/src/editor/ColliderGizmo.cpp
+--- a/src/editor/ColliderGizmo.cpp
++++ b/src/editor/ColliderGizmo.cpp
+@@ -138,7 +138,7 @@
+         glm::vec2 at(0.0f);
+         if (!ColliderEdit::ProjectPoint(viewProj, pos, size, handles[i].position, at)) continue;
+         const bool lit = static_cast<int>(i) == m_hovered;
+-        const ImU32 fill = colour(lit ? Brand::Amber : Brand::Text);
++        const ImU32 fill = colour(Brand::Text);
+         const ImU32 edge = colour(Brand::Bg0);
+         const float half = (lit ? kHandleHalfPixels + 1.0f : kHandleHalfPixels) * ui;
+         if (handles[i].role == Handle::Role::Radius) {

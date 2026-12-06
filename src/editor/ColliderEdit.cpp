@@ -88,7 +88,7 @@ std::vector<Kind> Shadowed(const entt::registry& registry, entt::entity entity) 
     std::vector<Kind> shadowed;
     const Kind effective = Effective(registry, entity);
     if (effective == Kind::None) return shadowed;
-    if (registry.all_of<BoxColliderComponent>(entity) && effective != Kind::Box) shadowed.push_back(Kind::Box);
+    // (A Box is never shadowed: it is the first the solver looks for.)
     if (registry.all_of<CapsuleColliderComponent>(entity) && effective != Kind::Capsule) shadowed.push_back(Kind::Capsule);
     if (registry.all_of<SphereColliderComponent>(entity) && effective != Kind::Sphere) shadowed.push_back(Kind::Sphere);
     if (registry.all_of<ConvexHullColliderComponent>(entity) && effective != Kind::Hull) shadowed.push_back(Kind::Hull);
@@ -230,12 +230,9 @@ DragState BeginDrag(const entt::registry& registry, entt::entity entity, const H
         break;
     }
     case Kind::Sphere:
-        state.startRadius = registry.get<SphereColliderComponent>(entity).radius;
-        state.startCenter = registry.get<SphereColliderComponent>(entity).center;
-        break;
+        break;   // a sphere's radius is worked out from the world radius and the scale; there is nothing else of it to remember
     case Kind::Capsule: {
         const auto& capsule = registry.get<CapsuleColliderComponent>(entity);
-        state.startRadius = capsule.radius;
         state.startCenter = capsule.center;
         // The height the solver sees: never below the two caps, so a capsule that is a ball starts from the ball's height and the end
         // handle then follows the mouse from where it is drawn.
@@ -632,8 +629,7 @@ bool Outline(entt::registry& registry, entt::entity entity, Kind kind, std::vect
     if (Effective(registry, entity) != kind) return false;
     WorldShapes scratch;
     DebugDrawSettings settings;
-    settings.colliders = true;
-    settings.throughGeometry = true;
+    settings.throughGeometry = true;   // the overlay list, which is what is read below (EmitColliderOf does its own work whatever the switches say)
     DebugDraw::EmitColliderOf(registry, scratch, entity, settings);
     const std::vector<WorldShapes::Vertex>& vertices = scratch.OverlayVertices();
     if (vertices.size() < 2) return false;

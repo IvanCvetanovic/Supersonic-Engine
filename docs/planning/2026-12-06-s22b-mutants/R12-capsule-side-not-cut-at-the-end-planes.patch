@@ -1,0 +1,12 @@
+diff --git a/src/core/Raycast.cpp b/src/core/Raycast.cpp
+--- a/src/core/Raycast.cpp
++++ b/src/core/Raycast.cpp
+@@ -192,7 +192,7 @@
+         const float discriminant = halfB * halfB - quadratic * c;
+         if (discriminant >= 0.0f) {
+             const float root = std::sqrt(discriminant);
+-            include(std::max((-halfB - root) / quadratic, slabLow), std::min((-halfB + root) / quadratic, slabHigh));
++            include((-halfB - root) / quadratic, (-halfB + root) / quadratic);
+         }
+     }
+     // A ray parallel to the axis has no side to enter or leave, and needs none: it goes in through one end ball and out through the other, which

@@ -1,0 +1,12 @@
+diff --git a/src/editor/ColliderEdit.cpp b/src/editor/ColliderEdit.cpp
+--- a/src/editor/ColliderEdit.cpp
++++ b/src/editor/ColliderEdit.cpp
+@@ -137,7 +137,7 @@
+                 offer(handle);
+             }
+         }
+-        if (twoD) {
++        if (false) {
+             // The section the view shows: when the view looks along one of the box's axes, the other two make a rectangle, and its four
+             // corners are handles. A view along none of them shows no section of the box, and so offers no corner.
+             int depthAxis = 0;
