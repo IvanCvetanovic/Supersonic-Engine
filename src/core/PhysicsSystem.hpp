@@ -474,7 +474,7 @@ public:
     //
     // WHAT IS A HIT. The shape's pose at the returned fraction is inside the target by at most the tolerance and apart by at most a few
     // times it (kShapeCastTolerance, scale-aware). A shape that starts within the solver's resting band (ShapeCastOptions::
-    // initialOverlapDepth, default kShapeCastRestDepth) is TOUCHING, not overlapping: moving into the surface hits at fraction 0, moving
+    // initialOverlapDepth, default: the scene's band, kShapeCastSceneRestDepth, which RestingBand makes kShapeCastRestDepth at the default settings) is TOUCHING, not overlapping: moving into the surface hits at fraction 0, moving
     // along it or away does not hit it. A motion within kGrazingCos (1e-4) of the surface's tangent is sliding, not approaching. A shape that
     // starts deeper is reported at fraction 0 with startsOverlapping, its depth and the push-out normal (or skipped). A hit exactly
     // at the end of the motion counts (fraction 1). Zero, non-finite or sub-1e-8 motion, and a shape OverlapShape cannot ask about

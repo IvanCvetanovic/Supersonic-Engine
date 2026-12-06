@@ -3024,8 +3024,8 @@ changes the solver's capsule functions.
 **Touching, resting, overlapping.** The solver lets a resting body sink up to its slop
 (`PhysicsSettings::solver.slop`, 5 mm by default) into what it stands on before it pushes anything apart, so a cast from a body at rest has to
 call that touching: a start whose depth (S3's `overlapAgainstPlaced`, the solver's own function)
-is within `initialOverlapDepth` (default `kShapeCastRestDepth`, 0.012 m, twice the 5.68 mm the
-settled-body test measures, rounded up) is *resting*: the motion is swept, a cast into the surface hits at
+is within `initialOverlapDepth` (default: the SCENE's band, `kShapeCastSceneRestDepth`, which `RestingBand` makes `kShapeCastRestDepth`, 0.012 m, twice the 5.68 mm the
+settled-body test measures rounded up, at the default settings and wider where the settings rest a body deeper than about 6 mm: S2 step 0, below) is *resting*: the motion is swept, a cast into the surface hits at
 distance 0 without `startsOverlapping`, and one along it or away does not hit it. A start deeper
 is reported at fraction 0 with `startsOverlapping`, the depth and the push-out normal, or skipped
 (`reportInitialOverlap = false`) and the cast goes on to the next collider.
