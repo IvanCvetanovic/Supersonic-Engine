@@ -32,7 +32,7 @@ This is a dated snapshot: append your results to the Outcome at the foot, on a b
 
 A review of the branch (four reviewers, one of them an independent oracle written without reading the tests) found real defects, each fixed with a failing test first; the list is the "review and fix pass"
 paragraph of the card's As built and the UPGRADING entry "S2, review pass" (11 items). What a laptop session needs of it: **the demo scene's pin moved once, `fc66785622e987b2` to `e03d10ca9062094c`** (the walk's
-slope speed; the card's own pin, never merged), and the numbers `test_character` prints are the review pass's (2070 checks); the scene file has the Lift after the Character; the controller's ties are by stable id;
+slope speed; the card's own pin, never merged), and the numbers `test_character` prints are the review pass's (2108 checks); the scene file has the Lift after the Character; the controller's ties are by stable id;
 the carry is cast without its floor; `constantSpeedOnSlope` holds 6 m/s up and down a slope; `TrySetHeight` keeps the feet under a scale; a solid child is not an obstacle; a box crosses the seams of a floor of
 tiles. **Left and written** (ARCHITECTURE.md 7p, "Limits the review pass found, and left"): a deep embedding in a wall that stands on a floor swings by the half-metre cap, a box with `stepHeight` 0 can stop at a ramp
 foot that lies exactly in the floor's plane, a crush has no answer. The eyes session (step 4) is the one that judges whether the feel is right: the review pass tested numbers, not feel.
@@ -46,14 +46,15 @@ GCC 13.3 on glibc 2.39, x64, Release, `SUPERSONIC_WERROR=ON`, Mesa lavapipe unde
 |---|---|
 | `SUPERSONIC_WERROR=ON` Release build of every target, GCC 13.3 | no warning |
 | `ctest` over the whole tree (`SUPERSONIC_REQUIRE_DEVICE=1` under `xvfb-run`) | see the Outcome of the closing run in the tracker row; 85 entries (83 suites, `test_shaderlock`, `test_reporttext`); `test_hotreload` Skipped (root), `test_activation` Skipped (no audio voice) |
-| `test_character` (new) | 2070 checks, 0 failures; the numbers it prints are in step 2 |
+| `test_character` (new) | 2108 checks, 0 failures; the numbers it prints are in step 2 |
 | `test_physics` 1552 (1351 before), `test_contacts` 285 (225), `test_determinism` 388 (373), `test_undo` 250 (217), `test_serialize` 920 (885), `test_scripts` 241 (133, the sample plugin REALLY loaded: its two scripts' coyote time, buffer, cut, fall limit and lift are held, and a scripted lift under a scripted rider in both component orders), `test_scriptabi` 788 (764), `test_shapecast` 27868 (19928) | 0 failures |
 | `tools/check.sh docs` | the documented counts (83 suites), the badge, the table, the registrations, every path a document names, the tick's step names, the shader pin and the golden tables agree; every control held |
 | `SUPERSONIC_REQUIRE_DISPLAY=1 tools/check.sh replay` | exit 0: the eleven pinned recordings reproduce and a one-byte change in each is caught at the right tick; the seed, stall and hold probes pass |
 | `tools/verify-replay.sh --scene assets/scenes/PlatformerDemo.scene` (with the plugin beside the engine) | reproduces 180 of 180 ticks; the corrupted checkpoint is caught at tick 180 and at 60 (an IDLE character: the scene reads no input in a tick, so this proves nothing more) |
 | The corpus, 29 lines, against `/home/user/corpus-base-w1` | `trace`, `recording.replay` and `exit` identical on all 29 lines (70 files), twice. The full-file form (stdout and stderr too) differs on every line in the same three places and no other: two `[ScriptRegistry] Registered plugin script` lines (`PlatformerCharacter`, `PlatformLiftScript`) and `[HotReload] loaded GameScripts.so with 17 script(s)` where the base said 15 (the sample plugin has two more scripts), and the matching `Dropped 17`; a moved value would be in the trace |
 | `physics_bench`, six lines | `d4249878ec95c880 cbcced82187a528c 1742f35dae6322aa 3c82297a7731e98e` and the two printed ones `16b9f2fe6af13f97`, `7ba98c5d509342f9`, equal to the base (`128323f`) built in a scratch tree there |
-| Mutants and statement-deletion sweeps | `docs/planning/2026-12-06-s2-mutants/README.md` |
+| The review pass (6 December), on the tip | every target builds with no warning (GCC 13.3, `SUPERSONIC_WERROR`; the touched targets on Clang 18.1.3 too, with the same printed numbers); `ctest` 85 of 85 with `test_hotreload` and `test_activation` Skipped; `tools/check.sh docs`; `replay`; `verify-replay.sh` on the demo scene; the corpus against the base identical on `trace`, `recording.replay` and `exit`; the six `physics_bench` checksums equal to the base. NOT run: `options`, `frames`, `fixtures`, `validation`, `speed`, `asan` (see the tracker row) |
+| Mutants and statement-deletion sweeps | `docs/planning/2026-12-06-s2-mutants/README.md` (the first pass, and "The review pass") |
 
 What the cloud did not run is in the tracker row (`frames`, `fixtures`, `validation`, `speed`, `asan`, and why).
 
@@ -97,12 +98,12 @@ its sample-plugin case loads `GameScripts.dll` through `HotReloadEngine::LoadInP
 ```
     the reference: 264 scenes compared (236 with a hit, 76 with a slide), 54 skipped as degenerate, 282 started too near a box; largest difference 0.001612 m (scene 174)
     capsules and boxes: 259 scenes (139 with a clear path, 120 blocked), deepest real overlap afterwards 0.000000 m
-    the walk's hash trail: 216ef5eae7630213 e8925ad350635113 699e58436dfec7fb 651c45255083d8be ad7c67bee8d51c73 640f86935b77378f
+    the walk's hash trail: 216ef5eae7630213 e8925ad350635113 699e58436dfec7fb 199c1faf5d97a5ff ad7c67bee8d51c73 640f86935b77378f
     the demo scene's hash after 600 ticks: e03d10ca9062094c (hero (-9.23990, 0.92000, 0.00000), lift (33.00000, 0.27000, 0.00000), crate x -13.7725)
-test_character: 2070 checks, 0 failures
+test_character: 2108 checks, 0 failures
   shape cast corpus hash: 429f5a7e8e997a7f
 ```
-`e03d10ca9062094c` is a pin this card made (it was `fc66785622e987b2` until the review pass's fix of the speed on a slope: both are in UPGRADING.md, "S2, review pass", item 6) and holds on GCC 13.3 and on Clang 18.1.3, which print the same trail and the same scene counts (the controller is `-ffp-contract=off`, `sqrt`, `DetMath` and glm only, and the demo scene is data); on MSVC and on both CPUs it is a PREDICTION. **A different hash with
+`e03d10ca9062094c` is a pin this card made (it was `fc66785622e987b2` until the review pass's fix of the speed on a slope: both are in UPGRADING.md, "S2, review pass", item 6; the walk's trail printed above moved in its fourth number, `651c45255083d8be` before, for the same reason: a number the suite prints for comparison and does not pin) and holds on GCC 13.3 and on Clang 18.1.3, which print the same trail and the same scene counts (the controller is `-ffp-contract=off`, `sqrt`, `DetMath` and glm only, and the demo scene is data); on MSVC and on both CPUs it is a PREDICTION. **A different hash with
 the same counts is a different last bit somewhere in the controller or the solver: the finding the pin exists to make** (say which tick: `runDemo` in `tests/test_character.cpp` prints the trail every hundredth tick; never re-pin).
 The `reference` counts come from double-precision geometry and float poses that depend on `+ - * / sqrt` only: a difference of one or two is a scene that fell on the other side of a degenerate-skip threshold
 (0.1 of tangent, a gap within 2 mm, a face within 0.005 of the slope limit): name the scene.
