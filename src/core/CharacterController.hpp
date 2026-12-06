@@ -41,11 +41,12 @@ namespace Supersonic {
 
 // What a call can be asked, beyond the velocity. Namespace-scope, as ShapeCastOptions is, for Clang's default-argument rule.
 struct CharacterMoveOptions {
-    // Reserved for S35's one-way platforms (a collider a character may drop through when asked): it has no effect until such a collider exists.
+    // True: every one-way platform (an OneWayPlatformComponent, a tile map's OneWayTop cell) is passed, from whatever side it is met, for this call: the character standing on one falls through it. A
+    // call that does not say so lands on them from above and passes them from below, from the side and from inside (core/OneWay.hpp, which is the solver's rule asked of the cast).
     bool dropThrough{false};
 
     // Asked about every candidate hit, nearest first, AFTER the controller's own filter (a partner the solver ignores is never offered): false rejects it and the cast goes on.
-    // Pure, and it must not call a query (the cast's walk is not re-entrant). S35's one-way platforms are this hook.
+    // Pure, and it must not call a query (the cast's walk is not re-entrant). (S35's one-way platforms are not this hook: the controller's own filter does them, so that every cast it makes asks them.)
     bool (*accept)(void* user, const ShapeCastHit& candidate){nullptr};
     void* acceptUser{nullptr};
 };

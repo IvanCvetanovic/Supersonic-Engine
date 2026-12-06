@@ -27,6 +27,7 @@
 #include "core/EntityLookup.hpp"
 #include "core/ConvexHullCache.hpp"
 #include "core/Joints.hpp"
+#include "core/Log.hpp"
 #include "core/TerrainGenerator.hpp"
 
 #include <algorithm>
@@ -1705,6 +1706,130 @@ void InspectorPanel::drawComponents(entt::registry& registry, entt::entity entit
 
     ImGui::Spacing();
 
+    // 7d. TilemapColliderComponent (S35): makes the map beside it solid.
+    if (registry.all_of<TilemapColliderComponent>(entity)) {
+        if (removableHeader<TilemapColliderComponent>("Tilemap Collider", registry, entity)) {
+            auto& grid = registry.get<TilemapColliderComponent>(entity);
+            const auto* map = registry.try_get<TilemapComponent>(entity);
+            if (map == nullptr) {
+                ImGui::TextColored(ImVec4(1.0f, 0.6f, 0.2f, 1.0f), "No Tilemap on this entity, so there are no cells to be solid.");
+            }
+            if (registry.any_of<BoxColliderComponent, CapsuleColliderComponent, SphereColliderComponent, ConvexHullColliderComponent, HeightfieldColliderComponent>(entity)) {
+                ImGui::TextColored(ImVec4(1.0f, 0.6f, 0.2f, 1.0f), "Another collider on this entity wins: one collider per entity, and the map comes last.");
+            }
+            ImGui::Checkbox("Is Trigger##tilegrid", &grid.isTrigger);
+            ImGui::DragFloat("Thickness##tilegrid", &grid.thickness, 0.05f, 0.01f, 100.0f);
+            ImGui::TextDisabled("How deep the cells are along z, centred on the map's plane, in the map's own units.");
+            if (const auto* transform = registry.try_get<TransformComponent>(entity)) {
+                const glm::vec3 scale = glm::abs(transform->scale);
+                const float largest = std::max(scale.x, std::max(scale.y, scale.z));
+                const float smallest = std::min(scale.x, std::min(scale.y, scale.z));
+                if (largest > 0.0f && (largest - smallest) > 1.0e-3f * largest) {
+                    ImGui::TextColored(ImVec4(1.0f, 0.6f, 0.2f, 1.0f), "A non-uniform scale is collided as its largest axis, so the cells are squares: use one number.");
+                }
+            }
+            drawCollisionLayers(registry, grid.layer, grid.collidesWith);
+
+            // The table: what each ATLAS INDEX is. An empty table is every painted cell solid; a click cycles Solid, One-way top, 45 degree slope, Empty.
+            ImGui::Separator();
+            ImGui::TextDisabled("Shape of each tile (by atlas index)");
+            const uint32_t columns = map != nullptr ? std::max<uint32_t>(map->atlasColumns, 1u) : 8u;
+            const uint32_t rows = map != nullptr ? std::max<uint32_t>(map->atlasRows, 1u) : 1u;
+            // A table is capped at 64 x 64 visible tiles: past that it is a text file's job.
+            const uint32_t shownColumns = std::min<uint32_t>(columns, 64u);
+            const uint32_t shownRows = std::min<uint32_t>(rows, 64u);
+            if (columns > 64u || rows > 64u) ImGui::TextDisabled("The first 64 x 64 tiles of the atlas.");
+            if (grid.shapes.empty()) {
+                ImGui::TextDisabled("No table: every painted cell is Solid.");
+                if (ImGui::Button("Write a Table##tilegrid")) grid.shapes.assign(static_cast<size_t>(shownColumns) * shownRows, static_cast<uint8_t>(TileShape::Solid));
+            } else {
+                static const char* const kLabels[] = {"-", "#", "=", "/"};
+                static const char* const kNames[] = {"Empty", "Solid", "One-way top", "45 degree slope (rises to the right; Flip H and Flip V turn it)"};
+                for (uint32_t row = 0; row < shownRows; ++row) {
+                    for (uint32_t column = 0; column < shownColumns; ++column) {
+                        const size_t index = static_cast<size_t>(row) * columns + column;
+                        // An index past the table is Solid, and is shown so; a click writes the table out to it.
+                        const uint8_t value = index < grid.shapes.size() ? grid.shapes[index] : static_cast<uint8_t>(TileShape::Solid);
+                        const int shape = value <= static_cast<uint8_t>(TileShape::Slope45) ? value : static_cast<int>(TileShape::Solid);
+                        ImGui::PushID(static_cast<int>(index));
+                        if (column > 0) ImGui::SameLine();
+                        const ImVec4 tint = shape == 0 ? ImVec4(0.25f, 0.25f, 0.25f, 1.0f) : shape == 1 ? ImVec4(0.2f, 0.45f, 0.75f, 1.0f)
+                                          : shape == 2 ? ImVec4(0.2f, 0.65f, 0.35f, 1.0f) : ImVec4(0.75f, 0.5f, 0.2f, 1.0f);
+                        ImGui::PushStyleColor(ImGuiCol_Button, tint);
+                        if (ImGui::Button(kLabels[shape], ImVec2(24.0f, 24.0f))) {
+                            if (grid.shapes.size() <= index) grid.shapes.resize(index + 1, static_cast<uint8_t>(TileShape::Solid));
+                            // Solid, one-way, slope, empty, solid: the order an author reaches for them.
+                            static const uint8_t kNext[] = {static_cast<uint8_t>(TileShape::Solid), static_cast<uint8_t>(TileShape::OneWayTop),
+                                                            static_cast<uint8_t>(TileShape::Slope45), static_cast<uint8_t>(TileShape::Empty)};
+                            grid.shapes[index] = kNext[shape];
+                        }
+                        ImGui::PopStyleColor();
+                        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Atlas index %zu: %s", index, kNames[shape]);
+                        ImGui::PopID();
+                    }
+                }
+                if (ImGui::Button("All Solid##tilegrid")) std::fill(grid.shapes.begin(), grid.shapes.end(), static_cast<uint8_t>(TileShape::Solid));
+                ImGui::SameLine();
+                if (ImGui::Button("Remove the Table##tilegrid")) grid.shapes.clear();
+            }
+        }
+    }
+
+    ImGui::Spacing();
+
+    // 7e. OneWayPlatformComponent (S35)
+    if (registry.all_of<OneWayPlatformComponent>(entity)) {
+        if (removableHeader<OneWayPlatformComponent>("One-Way Platform", registry, entity)) {
+            auto& oneWay = registry.get<OneWayPlatformComponent>(entity);
+            Theme::DrawVec3Control("Normal##oneway", oneWay.normal, 0.0f);
+            ImGui::TextDisabled("The side a mover may stand on, in this entity's own frame (up is +Y). From below, and from the sides, it passes through.");
+            if (!registry.any_of<BoxColliderComponent, CapsuleColliderComponent, SphereColliderComponent, ConvexHullColliderComponent, HeightfieldColliderComponent>(entity)) {
+                ImGui::TextColored(ImVec4(1.0f, 0.6f, 0.2f, 1.0f), "No collider on this entity: a one-way platform is a rule for a collider that is there.");
+            }
+        }
+    }
+
+    ImGui::Spacing();
+
+    // 7f. MovingPlatformComponent (S35). Its own list widget: ComponentFields describes numbers and short vectors, not a list.
+    if (registry.all_of<MovingPlatformComponent>(entity)) {
+        if (removableHeader<MovingPlatformComponent>("Moving Platform", registry, entity)) {
+            auto& platform = registry.get<MovingPlatformComponent>(entity);
+            const auto* body = registry.try_get<RigidBodyComponent>(entity);
+            if (body == nullptr || !body->isKinematic) {
+                ImGui::TextColored(ImVec4(1.0f, 0.6f, 0.2f, 1.0f), "Needs a Rigid Body that is Kinematic: nothing else can be moved along a path.");
+                if (ImGui::Button("Make it Kinematic##platform")) registry.get_or_emplace<RigidBodyComponent>(entity).isKinematic = true;
+            }
+            if (!registry.any_of<BoxColliderComponent, CapsuleColliderComponent, SphereColliderComponent, ConvexHullColliderComponent, HeightfieldColliderComponent>(entity)) {
+                ImGui::TextColored(ImVec4(1.0f, 0.6f, 0.2f, 1.0f), "No collider on this entity: a platform nothing can stand on.");
+            }
+            ImGui::TextDisabled("Waypoints, in the parent's frame. The entity starts at the first. The parent must not move.");
+            int remove = -1;
+            for (size_t i = 0; i < platform.waypoints.size(); ++i) {
+                ImGui::PushID(static_cast<int>(i));
+                ImGui::SetNextItemWidth(-60.0f);
+                ImGui::DragFloat3("##waypoint", &platform.waypoints[i].x, 0.05f);
+                ImGui::SameLine();
+                if (ImGui::SmallButton("Remove")) remove = static_cast<int>(i);
+                ImGui::PopID();
+            }
+            if (remove >= 0) platform.waypoints.erase(platform.waypoints.begin() + remove);
+            if (ImGui::Button("Add Waypoint##platform")) {
+                platform.waypoints.push_back(platform.waypoints.empty() ? glm::vec3(0.0f) : platform.waypoints.back() + glm::vec3(2.0f, 0.0f, 0.0f));
+            }
+            ImGui::SameLine();
+            if (const auto* transform = registry.try_get<TransformComponent>(entity); transform != nullptr && ImGui::Button("Use Current Position##platform")) {
+                platform.waypoints.push_back(transform->position);
+            }
+            ImGui::DragFloat("Speed##platform", &platform.speed, 0.05f, 0.0f, 1000.0f);
+            ImGui::Checkbox("Ping-Pong##platform", &platform.pingPong);
+            ImGui::TextDisabled(platform.pingPong ? "Turns round at each end." : "Goes round: the last waypoint to the first.");
+            ImGui::DragInt("Pause Ticks##platform", &platform.pauseTicks, 0.5f, 0, 100000);
+            ImGui::TextDisabled("Moved once per game tick, before physics: what stands on it is carried. It is a minimal stand-in for a general path follower.");
+            if (platform.waypoints.size() < 2) ImGui::TextDisabled("Fewer than two waypoints: it does not move.");
+        }
+    }
+
     // 8. LightComponent
     if (registry.all_of<LightComponent>(entity)) {
         if (removableHeader<LightComponent>("Light", registry, entity)) {
@@ -2332,6 +2457,27 @@ void InspectorPanel::drawComponents(entt::registry& registry, entt::entity entit
             }
             if (!registry.all_of<RenderableComponent>(entity)) {
                 registry.emplace<RenderableComponent>(entity);
+            }
+            ImGui::CloseCurrentPopup();
+        }
+        if (!registry.all_of<TilemapColliderComponent>(entity) && ImGui::MenuItem("Tilemap Collider")) {
+            // Makes the map beside it solid. Without a map it does nothing, and the section says so.
+            registry.emplace<TilemapColliderComponent>(entity);
+            ImGui::CloseCurrentPopup();
+        }
+        if (!registry.all_of<OneWayPlatformComponent>(entity) && ImGui::MenuItem("One-Way Platform")) {
+            registry.emplace<OneWayPlatformComponent>(entity);
+            ImGui::CloseCurrentPopup();
+        }
+        if (!registry.all_of<MovingPlatformComponent>(entity) && ImGui::MenuItem("Moving Platform")) {
+            // A platform that is moved is a kinematic body: MoveKinematic refuses anything else, so the body is made here, and the collider it needs is said (not made:
+            // what shape the platform is, is the author's).
+            auto& platform = registry.emplace<MovingPlatformComponent>(entity);
+            const glm::vec3 here = registry.all_of<TransformComponent>(entity) ? registry.get<TransformComponent>(entity).position : glm::vec3(0.0f);
+            platform.waypoints = {here, here + glm::vec3(4.0f, 0.0f, 0.0f)};
+            registry.get_or_emplace<RigidBodyComponent>(entity).isKinematic = true;
+            if (!registry.any_of<BoxColliderComponent, CapsuleColliderComponent, SphereColliderComponent, ConvexHullColliderComponent, HeightfieldColliderComponent>(entity)) {
+                SUPERSONIC_LOG_WARN("Inspector") << "A Moving Platform was added to an entity with no collider: nothing can stand on it until it has one." << std::endl;
             }
             ImGui::CloseCurrentPopup();
         }

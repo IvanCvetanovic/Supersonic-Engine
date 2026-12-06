@@ -11,6 +11,8 @@
 #include "core/ContactSurface.hpp"
 #include "core/EntityIds.hpp"
 #include "core/Log.hpp"
+#include "core/OneWay.hpp"
+#include "core/TileGrid.hpp"
 
 namespace Supersonic {
 
@@ -133,10 +135,11 @@ bool isDescendantOf(const entt::registry& registry, entt::entity entity, entt::e
 }
 
 // The hook the casts are given: a partner the solver does not pair the character with is no obstacle, nor is anything that hangs under the character (a hitbox, a held item: its own parts),
-// then the caller's own hook.
+// nor is a one-way platform the character is passing (core/OneWay.hpp: the rule is the solver's, asked of the cast's own motion), then the caller's own hook.
 struct AcceptState {
     const entt::registry* registry{nullptr};
     entt::entity mover{entt::null};
+    bool dropThrough{false};            // CharacterMoveOptions::dropThrough: every one-way platform is passed, whatever side it is met from
     glm::vec3 up{0.0f, 1.0f, 0.0f};
     PhysicsShape castShape;                  // the shape of the cast being made, where it starts
     glm::vec3 castDirection{0.0f};           // the unit direction of its motion
@@ -146,11 +149,50 @@ struct AcceptState {
     void* chainedUser{nullptr};
 };
 
+// The unit direction an entity's own local direction points in the world: the columns of its world matrix, normalised (the solver's body axes), through its parent's cached matrix as the
+// solver reads it.
+glm::vec3 worldDirectionOf(const entt::registry& registry, entt::entity entity, const glm::vec3& local) {
+    const auto* transform = registry.try_get<TransformComponent>(entity);
+    if (transform == nullptr) return local;
+    glm::mat4 world = transform->getModelMatrix();
+    if (const auto* hierarchy = registry.try_get<HierarchyComponent>(entity); hierarchy != nullptr && hierarchy->parent != entt::null && registry.valid(hierarchy->parent)) {
+        if (const auto* parent = registry.try_get<WorldTransformComponent>(hierarchy->parent)) world = parent->matrix * world;
+    }
+    glm::vec3 direction(0.0f);
+    for (int axis = 0; axis < 3; ++axis) {
+        const glm::vec3 column = glm::vec3(world[axis]);
+        const float length = glm::length(column);
+        direction += (length > 1e-6f ? column / length : glm::vec3(axis == 0, axis == 1, axis == 2)) * local[axis];
+    }
+    const float length = glm::length(direction);
+    return length > 1e-6f ? direction / length : local;
+}
+
+// Whether the candidate is a ONE-WAY surface the character passes: an entity with an OneWayPlatformComponent, or a cell of a tile map whose shape is OneWayTop (the hit names its cell: ShapeCastHit::part).
+// Passed when the rule says so (OneWay::AcceptsCast: not met from its face, not moving into it, started overlapping it, or the game asked to drop through).
+bool passesOneWay(const AcceptState& state, const ShapeCastHit& candidate) {
+    const entt::registry& registry = *state.registry;
+    glm::vec3 platformNormal(0.0f);
+    if (const auto* oneWay = registry.try_get<OneWayPlatformComponent>(candidate.entity)) {
+        platformNormal = worldDirectionOf(registry, candidate.entity, oneWay->normal);
+    } else if (candidate.part != kNoPart) {
+        const auto* map = registry.try_get<TilemapComponent>(candidate.entity);
+        const auto* collider = registry.try_get<TilemapColliderComponent>(candidate.entity);
+        if (map == nullptr || collider == nullptr || map->width == 0) return false;
+        if (TileGrid::ShapeAt(*map, *collider, candidate.part % map->width, candidate.part / map->width).shape != TileShape::OneWayTop) return false;
+        platformNormal = worldDirectionOf(registry, candidate.entity, glm::vec3(0.0f, 1.0f, 0.0f));
+    } else {
+        return false;
+    }
+    return !OneWay::AcceptsCast(platformNormal, candidate.normal, state.castDirection, candidate.startsOverlapping, state.dropThrough);
+}
+
 bool acceptHit(void* user, const ShapeCastHit& candidate) {
     const auto* state = static_cast<const AcceptState*>(user);
     if (state->partners != nullptr && std::binary_search(state->partners->begin(), state->partners->end(), candidate.entity)) return false;
     if (state->ignored != entt::null && candidate.entity == state->ignored) return false;
     if (state->registry != nullptr && isDescendantOf(*state->registry, candidate.entity, state->mover)) return false;
+    if (state->registry != nullptr && passesOneWay(*state, candidate)) return false;
     if (!candidate.startsOverlapping && std::fabs(glm::dot(candidate.normal, state->up)) <= kVerticalFace) {
         const glm::vec3 centreAtHit = state->castShape.centre + state->castDirection * candidate.distance;
         const float lowest = glm::dot(centreAtHit, state->up) - reachDown(state->castShape, state->up);
@@ -320,6 +362,7 @@ CharacterMoveResult CharacterController::Move(entt::registry& registry, entt::en
     caster.options.initialOverlapDepth = skin + kRestSlack;
     caster.accept.registry = &registry;
     caster.accept.mover = entity;
+    caster.accept.dropThrough = options.dropThrough;
     caster.accept.up = up;
     caster.accept.partners = caster.partners.empty() ? nullptr : &caster.partners;
     caster.accept.chained = options.accept;

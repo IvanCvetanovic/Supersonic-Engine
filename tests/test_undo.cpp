@@ -796,6 +796,95 @@ static void testTheBodyFieldsAndTheControllerSurviveAnUndoAndPlayStop() {
     checkHero("after Play and Stop", false);
 }
 
+// S35: the tile collider, the one-way platform and the moving platform survive an undo, a redo and a Play/Stop (which all work by serialising the registry), and the
+// platform's runtime state does not: it is reset by each, like a sleeping flag. An edit of each is a step of its own.
+static void testTheTileColliderAndThePlatformsSurviveAnUndoAndPlayStop() {
+    entt::registry registry;
+    const auto map = addEntity(registry, "Map", glm::vec3(1.0f, 2.0f, 3.0f));
+    registry.emplace<TilemapComponent>(map).Resize(4, 3);
+    {
+        auto& collider = registry.emplace<TilemapColliderComponent>(map);
+        collider.isTrigger = true;
+        collider.layer = 8u;
+        collider.collidesWith = 0x3u;
+        collider.thickness = 1.75f;
+        collider.shapes = {1, 2, 3, 0};
+    }
+    const auto ledge = addEntity(registry, "Ledge");
+    registry.emplace<OneWayPlatformComponent>(ledge).normal = glm::vec3(0.0f, 0.0f, 1.0f);
+    const auto lift = addEntity(registry, "Lift");
+    registry.emplace<RigidBodyComponent>(lift).isKinematic = true;
+    {
+        auto& platform = registry.emplace<MovingPlatformComponent>(lift);
+        platform.waypoints = {glm::vec3(0.0f), glm::vec3(0.0f, 5.0f, 0.0f), glm::vec3(2.0f, 5.0f, 1.0f)};
+        platform.speed = 1.5f;
+        platform.pingPong = false;
+        platform.pauseTicks = 30;
+        platform.segment = 1;
+        platform.along = 2.5f;
+        platform.pauseLeft = 4;
+    }
+
+    EditHistory history;
+    history.Reset(registry);
+    addEntity(registry, "Something Else");
+    CHECK(history.CommitIfChanged(registry));
+
+    const auto find = [&](const char* name) {
+        for (auto e : registry.view<TagComponent>()) {
+            if (registry.get<TagComponent>(e).tag == name) return e;
+        }
+        return entt::entity{entt::null};
+    };
+    const auto check = [&](const std::string& when, bool stateKept) {
+        const auto* collider = registry.try_get<TilemapColliderComponent>(find("Map"));
+        CHECK_MSG(collider != nullptr && collider->isTrigger && collider->layer == 8u && collider->collidesWith == 0x3u && collider->thickness == 1.75f &&
+                      collider->shapes == std::vector<uint8_t>({1, 2, 3, 0}),
+                  when + ": the tile collider survives, to the bit");
+        const auto* oneWay = registry.try_get<OneWayPlatformComponent>(find("Ledge"));
+        CHECK_MSG(oneWay != nullptr && oneWay->normal == glm::vec3(0.0f, 0.0f, 1.0f), when + ": the one-way normal survives");
+        const auto* platform = registry.try_get<MovingPlatformComponent>(find("Lift"));
+        CHECK_MSG(platform != nullptr && platform->waypoints.size() == 3 && platform->waypoints[2] == glm::vec3(2.0f, 5.0f, 1.0f) && platform->speed == 1.5f && !platform->pingPong &&
+                      platform->pauseTicks == 30,
+                  when + ": the platform's path and authored fields survive");
+        if (platform == nullptr) return;
+        if (stateKept) CHECK_MSG(platform->segment == 1u && platform->along == 2.5f && platform->pauseLeft == 4, when + ": the runtime state is kept");
+        else CHECK_MSG(platform->segment == 0u && platform->along == 0.0f && platform->pauseLeft == 0, when + ": the runtime state is reset");
+    };
+    check("before the undo", true);
+    CHECK(history.Undo(registry));
+    check("after undo", false);
+    CHECK(history.Redo(registry));
+    check("after redo", false);
+
+    // Each edit is a step of its own. (try_get and not get: a component the codec had not read is a failed assertion here and not a crash.)
+    auto* editedCollider = registry.try_get<TilemapColliderComponent>(find("Map"));
+    auto* editedOneWay = registry.try_get<OneWayPlatformComponent>(find("Ledge"));
+    auto* editedPlatform = registry.try_get<MovingPlatformComponent>(find("Lift"));
+    CHECK_MSG(editedCollider != nullptr && editedCollider->shapes.size() == 4 && editedOneWay != nullptr && editedPlatform != nullptr, "the three components are there to be edited");
+    if (editedCollider == nullptr || editedCollider->shapes.size() != 4 || editedOneWay == nullptr || editedPlatform == nullptr) return;
+    editedCollider->shapes[2] = 1;
+    CHECK_MSG(history.CommitIfChanged(registry), "an edit of the shape table is a step");
+    editedOneWay->normal = glm::vec3(1.0f, 0.0f, 0.0f);
+    CHECK_MSG(history.CommitIfChanged(registry), "so is an edit of a one-way normal");
+    editedPlatform->waypoints.push_back(glm::vec3(9.0f));
+    CHECK_MSG(history.CommitIfChanged(registry), "so is a new waypoint");
+    editedPlatform->waypoints.pop_back();
+    editedCollider->shapes[2] = 3;
+    editedOneWay->normal = glm::vec3(0.0f, 0.0f, 1.0f);
+
+    // Play snapshots the scene and Stop restores it: the platform comes back as authored at the start of its path, whatever the run did.
+    PlayMode play;
+    CHECK(play.Play(registry).ok);
+    if (auto* playing = registry.try_get<MovingPlatformComponent>(find("Lift"))) {
+        playing->segment = 2;
+        playing->along = 0.75f;
+        playing->speed = 99.0f;   // live tuning, discarded at Stop
+    }
+    CHECK(play.Stop(registry).ok);
+    check("after Play and Stop", false);
+}
+
 static void testALayerNameEditIsOneUndoStepAndSurvivesPlayAndStop() {
     // S1: the Inspector edits the layers' names in the scene's own PhysicsSettings, in place. They are a step of undo only if the scene text carries them (the Physics block
     // does), and Play and Stop restore them the same way.
@@ -864,6 +953,7 @@ static void runTests() {
     testASolverSettingEditIsOneUndoStepAndSurvivesPlayAndStop();
     testALayerNameEditIsOneUndoStepAndSurvivesPlayAndStop();
     testTheBodyFieldsAndTheControllerSurviveAnUndoAndPlayStop();
+    testTheTileColliderAndThePlatformsSurviveAnUndoAndPlayStop();
 }
 
 TEST_MAIN("test_undo", 225)

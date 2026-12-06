@@ -22,6 +22,7 @@
 #include "core/EntityIds.hpp"
 #include "core/PhysicsSettings.hpp"
 #include "core/Input.hpp"
+#include "core/MovingPlatformSystem.hpp"
 #include "core/PhysicsSystem.hpp"
 #include "core/SceneSerializer.hpp"
 #include "core/ScriptEngine.hpp"
@@ -2780,12 +2781,185 @@ void testADeepEmbeddingInAWallOnTheFloorStaysBoundedAndNeverCrossesTheWall() {
     }
 }
 
+// ---- Tile maps, one-way platforms and a moving platform under a walker (S35) ------------------------------------------------------------------------------------
+
+// A map from rows of characters, the top row first: '.' empty, '#' Solid (atlas index 0), '=' OneWayTop (1), '/' a slope that rises to the right (2). The collider's table says what the indices are.
+entt::entity tileMap(entt::registry& registry, const std::vector<std::string>& rows, const glm::vec3& position) {
+    const entt::entity entity = registry.create();
+    registry.emplace<TransformComponent>(entity).position = position;
+    auto& map = registry.emplace<TilemapComponent>(entity);
+    map.atlasColumns = 3;
+    uint32_t width = 0;
+    for (const std::string& row : rows) width = std::max<uint32_t>(width, static_cast<uint32_t>(row.size()));
+    map.Resize(width, static_cast<uint32_t>(rows.size()));
+    for (uint32_t row = 0; row < rows.size(); ++row) {
+        for (uint32_t column = 0; column < rows[row].size(); ++column) {
+            const char c = rows[row][column];
+            map.Set(column, row, c == '#' ? TilemapComponent::MakeCell(0) : c == '=' ? TilemapComponent::MakeCell(1) : c == '/' ? TilemapComponent::MakeCell(2) : TilemapComponent::kEmpty);
+        }
+    }
+    auto& collider = registry.emplace<TilemapColliderComponent>(entity);
+    collider.shapes = {static_cast<uint8_t>(TileShape::Solid), static_cast<uint8_t>(TileShape::OneWayTop), static_cast<uint8_t>(TileShape::Slope45)};
+    return entity;
+}
+
+// The controller walks a floor of tiles without catching a seam, climbs a 45 degree slope tile by tile, stops at a wall and is not shaken for a thousand idle ticks; and what is under it
+// moves: a MovingPlatform, moved before it by the system the tick runs, carries it to within a millimetre of its steady place at a 60 Hz and a 20 Hz tick.
+void testAWalkerOnATileMapAndAMovingPlatform() {
+    // A floor of twelve cells (top at y = 0), a hero walking along it at 3 m/s across eleven seams, a wall of cells at the end.
+    {
+        entt::registry registry;
+        tileMap(registry, {"..........#", "..........#", "############"}, glm::vec3(0.0f, 2.0f, 0.0f));
+        Pilot pilot;
+        pilot.entity = hero(registry, glm::vec3(0.5f, 0.92f, 0.0f));
+        settle(registry, pilot, 30);
+        const float standing = positionOf(registry, pilot.entity).y;
+        CHECK_MSG(groundedOf(registry, pilot.entity) && closeTo(standing, 0.92f, 0.01f), "a walker stands on a tile floor, a skin above it: y = " + std::to_string(standing));
+        float lowest = 100.0f, highest = -100.0f;
+        for (int i = 0; i < 240; ++i) {
+            step(registry, pilot, glm::vec3(3.0f, 0.0f, 0.0f));
+            lowest = std::min(lowest, positionOf(registry, pilot.entity).y);
+            highest = std::max(highest, positionOf(registry, pilot.entity).y);
+            if (positionOf(registry, pilot.entity).x > 9.0f) break;
+        }
+        CHECK_MSG(highest - lowest < 2.0e-3f, "across eleven seams it neither rises nor sinks: from " + std::to_string(lowest) + " to " + std::to_string(highest));
+        CHECK_MSG(groundedOf(registry, pilot.entity) && positionOf(registry, pilot.entity).x > 8.5f, "and it is grounded and well along: x = " + std::to_string(positionOf(registry, pilot.entity).x));
+        for (int i = 0; i < 60; ++i) step(registry, pilot, glm::vec3(3.0f, 0.0f, 0.0f));
+        CHECK_MSG(positionOf(registry, pilot.entity).x > 10.0f - 0.4f - 0.05f && positionOf(registry, pilot.entity).x < 10.0f - 0.4f + 0.01f,
+                  "it stops at the wall, a skin from it: x = " + std::to_string(positionOf(registry, pilot.entity).x));
+        CHECK_MSG(controllerOf(registry, pilot.entity).state.onWall, "and says it is on a wall");
+
+        // A thousand idle ticks: nothing moves.
+        for (int i = 0; i < 200; ++i) step(registry, pilot, glm::vec3(0.0f));
+        const glm::vec3 rest = positionOf(registry, pilot.entity);
+        float drift = 0.0f;
+        for (int i = 0; i < 1000; ++i) {
+            step(registry, pilot, glm::vec3(0.0f));
+            drift = std::max(drift, glm::length(positionOf(registry, pilot.entity) - rest));
+        }
+        CHECK_MSG(drift < 1.0e-4f, "no jitter over 1000 idle ticks on tiles: " + std::to_string(drift));
+    }
+
+    // A slope: six 45 degree cells, the line y = x - 10 from the floor at x = 4. The walker climbs it at 3 m/s and stays on its surface.
+    {
+        entt::registry registry;
+        std::vector<std::string> rows;
+        for (int row = 0; row < 6; ++row) {
+            std::string line(10, '.');
+            line[static_cast<size_t>(9 - row)] = '/';
+            rows.push_back(line);
+        }
+        rows.push_back(std::string(10, '#'));
+        tileMap(registry, rows, glm::vec3(0.0f, 6.0f, 0.0f));   // the floor's top is y = 0, the ramp rises from (4, 0) to (10, 6)
+        Pilot pilot;
+        pilot.entity = hero(registry, glm::vec3(1.0f, 0.92f, 0.0f));
+        settle(registry, pilot, 30);
+        for (int i = 0; i < 400; ++i) {
+            step(registry, pilot, glm::vec3(3.0f, 0.0f, 0.0f));
+            if (positionOf(registry, pilot.entity).x > 8.0f) break;
+        }
+        const glm::vec3 p = positionOf(registry, pilot.entity);
+        const glm::vec3 normal(-1.0f / std::sqrt(2.0f), 1.0f / std::sqrt(2.0f), 0.0f);
+        const float distance = glm::dot(p - glm::vec3(4.0f, 0.0f, 0.0f), normal);
+        CHECK_MSG(groundedOf(registry, pilot.entity) && p.x > 7.5f, "the walker climbs the slope tiles and is grounded on them: x = " + std::to_string(p.x));
+        CHECK_MSG(p.y > 3.0f, "it has gone up: y = " + std::to_string(p.y));
+        // The capsule's lower sphere (radius 0.4, centre 0.5 above the feet) rests a skin from the line: its centre is that far plus the radius from it.
+        CHECK_MSG(closeTo(distance - 0.5f * normal.y, 0.4f + 0.02f, 0.012f), "and stays on the surface, a skin from it: " + std::to_string(distance - 0.5f * normal.y));
+    }
+
+    // A platform that moves: a MovingPlatform along +x at 2 m/s, a walker standing on it. The system runs before the controller in the tick, as the driver runs it.
+    for (const float tick : {1.0f / 60.0f, 1.0f / 20.0f}) {
+        entt::registry registry;
+        const entt::entity platform = registry.create();
+        registry.emplace<TransformComponent>(platform).position = glm::vec3(0.0f, -0.25f, 0.0f);
+        registry.emplace<RigidBodyComponent>(platform).isKinematic = true;
+        registry.emplace<BoxColliderComponent>(platform).size = glm::vec3(8.0f, 0.5f, 8.0f);
+        auto& path = registry.emplace<MovingPlatformComponent>(platform);
+        path.waypoints = {glm::vec3(0.0f, -0.25f, 0.0f), glm::vec3(40.0f, -0.25f, 0.0f)};
+        path.speed = 2.0f;
+        Pilot pilot;
+        pilot.entity = hero(registry, glm::vec3(0.0f, 0.92f, 0.0f));
+        const auto oneTick = [&]() {
+            MovingPlatformSystem::Update(registry, tick);
+            return step(registry, pilot, glm::vec3(0.0f), tick);
+        };
+        const int perSecond = static_cast<int>(std::lround(1.0f / tick));
+        for (int i = 0; i < perSecond; ++i) oneTick();
+        const float offset = positionOf(registry, pilot.entity).x - positionOf(registry, platform).x;
+        float worst = 0.0f;
+        for (int i = 0; i < 4 * perSecond; ++i) {
+            oneTick();
+            worst = std::max(worst, std::fabs((positionOf(registry, pilot.entity).x - positionOf(registry, platform).x) - offset));
+        }
+        const std::string which = tick > 0.03f ? " (20 Hz)" : " (60 Hz)";
+        CHECK_MSG(groundedOf(registry, pilot.entity), "a walker rides a MovingPlatform and is grounded on it" + which);
+        CHECK_MSG(worst < 1.0e-3f, "moved before the walker in the tick, the platform carries it to within a millimetre of its place: " + std::to_string(worst) + which);
+        CHECK_MSG(positionOf(registry, platform).x > 9.0f, "and it went somewhere: x = " + std::to_string(positionOf(registry, platform).x) + which);
+        CHECK_MSG(closeTo(controllerOf(registry, pilot.entity).state.floorVelocity.x, 2.0f, 0.01f), "its floor velocity is the platform's" + which);
+    }
+}
+
+// A one-way tile row and a one-way component: the walker lands on them from above, rises through them from below and from inside, and falls through when asked to.
+void testAWalkerJumpsThroughAOneWayAndDropsThroughItOnRequest() {
+    for (const bool tiles : {true, false}) {
+        entt::registry registry;
+        // The ground at y = 0 and a one-way surface at y = 2.5 above it, eight cells wide.
+        slab(registry, glm::vec3(0.0f, -0.5f, 0.0f), glm::vec3(40.0f, 1.0f, 40.0f));
+        if (tiles) {
+            // Row 0 hangs from the origin, so the slab's top (the cell's top) is at y = 2.5 with the map at y = 2.5.
+            tileMap(registry, {"========"}, glm::vec3(-4.0f, 2.5f, 0.0f));
+        } else {
+            const entt::entity ledge = slab(registry, glm::vec3(0.0f, 2.25f, 0.0f), glm::vec3(8.0f, 0.5f, 4.0f));
+            registry.emplace<OneWayPlatformComponent>(ledge);
+        }
+        const std::string which = tiles ? " (OneWayTop tiles)" : " (an OneWayPlatformComponent)";
+
+        Pilot pilot;
+        pilot.entity = hero(registry, glm::vec3(0.0f, 0.92f, 0.0f));
+        settle(registry, pilot, 30);
+        CHECK_MSG(groundedOf(registry, pilot.entity) && positionOf(registry, pilot.entity).y < 1.0f, "the walker starts on the ground under the platform" + which);
+
+        // Jump: 8 m/s up. It rises through the platform (the surface is 2.5 up, its head 1.8 above the centre), comes down on it and stands on it.
+        pilot.velocity.y = 8.0f;
+        float highest = 0.0f;
+        for (int i = 0; i < 120; ++i) {
+            step(registry, pilot, glm::vec3(0.0f));
+            highest = std::max(highest, positionOf(registry, pilot.entity).y);
+        }
+        CHECK_MSG(highest > 3.5f, "rising from below, a one-way platform is passed: highest y = " + std::to_string(highest) + which);
+        CHECK_MSG(groundedOf(registry, pilot.entity) && closeTo(positionOf(registry, pilot.entity).y, 2.5f + 0.92f, 0.03f),
+                  "and it lands on top of it and stands there: y = " + std::to_string(positionOf(registry, pilot.entity).y) + which);
+
+        // Standing there for a while changes nothing.
+        const glm::vec3 rest = positionOf(registry, pilot.entity);
+        settle(registry, pilot, 120);
+        CHECK_MSG(glm::length(positionOf(registry, pilot.entity) - rest) < 1.0e-4f, "no jitter on a one-way platform" + which);
+
+        // Walking off the edge sideways is no obstacle either: a walk along it at 3 m/s from x = -3 to x = 3 stays on it.
+        for (int i = 0; i < 60; ++i) step(registry, pilot, glm::vec3(2.0f, 0.0f, 0.0f));
+        CHECK_MSG(groundedOf(registry, pilot.entity) && closeTo(positionOf(registry, pilot.entity).y, 2.5f + 0.92f, 0.03f), "walking along it is walking on a floor" + which);
+
+        // Asked to drop through, it falls to the ground.
+        CharacterMoveOptions drop;
+        drop.dropThrough = true;
+        pilot.velocity = glm::vec3(0.0f);
+        for (int i = 0; i < 90; ++i) {
+            pilot.velocity.y -= pilot.gravity * kTick;
+            pilot.last = CharacterController::Move(registry, pilot.entity, pilot.velocity, kTick, i < 8 ? drop : CharacterMoveOptions{});
+            pilot.velocity = pilot.last.velocity;
+        }
+        CHECK_MSG(groundedOf(registry, pilot.entity) && positionOf(registry, pilot.entity).y < 1.0f, "dropped through on request, it ends on the ground: y = " + std::to_string(positionOf(registry, pilot.entity).y) + which);
+    }
+}
+
 void runTests() {
     testACrouchOnATurnedAndScaledPlatformKeepsTheRidersPlaceAndANaNScaleIsRefused();
     testABoxInAZUpWorldCrossesTheSeamsOfTiles();
     testABigCarryDoesNotTunnelAThinWallAndATiltedPlatformCarriesItsRiderExactly();
     testADeepEmbeddingInAWallOnTheFloorStaysBoundedAndNeverCrossesTheWall();
     testTheDemoRunsTranscriptionsAreTheSamplePluginsOwnScripts();
+    testAWalkerOnATileMapAndAMovingPlatform();
+    testAWalkerJumpsThroughAOneWayAndDropsThroughItOnRequest();
     testMaxSlidesIsHeldToOneToSixteenAndTheFloorTakesOneOfThem();
     testTheDemoScenesLiftScriptRunsBeforeTheCharactersScript();
     testAFlushRampIsWalkedByACapsuleAtEveryAngleAndByABoxWithAStepHeight();

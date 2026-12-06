@@ -3488,10 +3488,123 @@ static void testFlatPrefabFileBytesAreUnchangedByTreePrefabs() {
     CHECK_MSG(text.str() == expected, "the flat prefab's bytes moved:\n" + text.str());
 }
 
+// S35: the three components of tile collision round trip with their authored fields, write nothing when absent, write only what they hold (an empty shape table is no
+// key), keep their runtime state out of the file, and a file can say anything: a table or a path longer than any a game wants is cut, a shape that is not a byte is Solid,
+// and a platform with no waypoints is a platform that goes nowhere.
+static void testTheTileColliderTheOneWayPlatformAndTheMovingPlatformRoundTrip() {
+    entt::registry registry;
+    const auto plain = registry.create();
+    registry.emplace<TagComponent>(plain, "Plain");
+    registry.emplace<TransformComponent>(plain);
+    registry.emplace<TilemapComponent>(plain);
+    const std::string before = SceneSerializer::SerializeToString(registry);
+    CHECK_MSG(before.find("TilemapCollider") == std::string::npos && before.find("OneWayPlatform") == std::string::npos && before.find("MovingPlatform") == std::string::npos,
+              "a scene with none of them writes none of the three keys");
+
+    const auto grid = registry.create();
+    registry.emplace<TagComponent>(grid, "Grid");
+    registry.emplace<TransformComponent>(grid);
+    registry.emplace<TilemapComponent>(grid).Resize(3, 2);
+    {
+        auto& collider = registry.emplace<TilemapColliderComponent>(grid);
+        collider.isTrigger = true;
+        collider.layer = 4u;
+        collider.collidesWith = 0xF0u;
+        collider.thickness = 3.5f;
+        collider.shapes = {1, 0, 3, 2, 1};
+    }
+    const auto bare = registry.create();
+    registry.emplace<TagComponent>(bare, "Bare");
+    registry.emplace<TransformComponent>(bare);
+    registry.emplace<TilemapComponent>(bare);
+    registry.emplace<TilemapColliderComponent>(bare);
+    const auto ledge = registry.create();
+    registry.emplace<TagComponent>(ledge, "Ledge");
+    registry.emplace<TransformComponent>(ledge);
+    registry.emplace<OneWayPlatformComponent>(ledge).normal = glm::vec3(0.0f, 0.0f, -1.0f);
+    const auto lift = registry.create();
+    registry.emplace<TagComponent>(lift, "Lift");
+    registry.emplace<TransformComponent>(lift);
+    {
+        auto& platform = registry.emplace<MovingPlatformComponent>(lift);
+        platform.waypoints = {glm::vec3(0.0f, 1.0f, 0.0f), glm::vec3(4.5f, 1.0f, -2.0f), glm::vec3(4.5f, 6.0f, 0.125f)};
+        platform.speed = 3.25f;
+        platform.pingPong = false;
+        platform.pauseTicks = 45;
+        platform.segment = 2;
+        platform.along = 1.5f;
+        platform.pauseLeft = 7;
+    }
+    const auto still = registry.create();
+    registry.emplace<TagComponent>(still, "Still");
+    registry.emplace<TransformComponent>(still);
+    registry.emplace<MovingPlatformComponent>(still);
+
+    const std::string text = SceneSerializer::SerializeToString(registry);
+    CHECK_MSG(text.find("\"TilemapCollider\"") != std::string::npos && text.find("\"OneWayPlatform\"") != std::string::npos && text.find("\"MovingPlatform\"") != std::string::npos,
+              "the three keys are written");
+    CHECK_MSG(text.find("Segment") == std::string::npos && text.find("Along") == std::string::npos && text.find("PauseLeft") == std::string::npos, "and none of the platform's runtime state");
+    CHECK_MSG(text.find("\"Shapes\": [1, 0, 3, 2, 1]") != std::string::npos, "the table is an integer array");
+    const size_t bareAt = text.find("\"Bare\"");
+    const size_t bareCollider = bareAt == std::string::npos ? std::string::npos : text.find("\"TilemapCollider\"", bareAt);
+    CHECK_MSG(bareCollider != std::string::npos && text.find("\"Shapes\"", bareCollider) > text.find("}", bareCollider) , "an empty table writes no Shapes key");
+
+    entt::registry loaded;
+    CHECK(SceneSerializer::DeserializeFromString(loaded, text).ok);
+    const auto named = [&](const char* name) {
+        for (auto e : loaded.view<TagComponent>()) {
+            if (loaded.get<TagComponent>(e).tag == name) return e;
+        }
+        return entt::entity{entt::null};
+    };
+    const auto* g = loaded.try_get<TilemapColliderComponent>(named("Grid"));
+    CHECK_MSG(g != nullptr && g->isTrigger && g->layer == 4u && g->collidesWith == 0xF0u && g->thickness == 3.5f && g->shapes == std::vector<uint8_t>({1, 0, 3, 2, 1}),
+              "the collider reads back to the bit");
+    const auto* b = loaded.try_get<TilemapColliderComponent>(named("Bare"));
+    CHECK_MSG(b != nullptr && !b->isTrigger && b->layer == CollisionLayer::kDefault && b->collidesWith == CollisionLayer::kAll && b->thickness == 2.0f && b->shapes.empty(),
+              "a default collider comes back as the defaults");
+    CHECK_MSG(!loaded.all_of<TilemapColliderComponent>(named("Plain")), "a map with no collider object has none");
+    const auto* o = loaded.try_get<OneWayPlatformComponent>(named("Ledge"));
+    CHECK_MSG(o != nullptr && o->normal == glm::vec3(0.0f, 0.0f, -1.0f), "the one-way normal reads back");
+    const auto* m = loaded.try_get<MovingPlatformComponent>(named("Lift"));
+    CHECK_MSG(m != nullptr && m->waypoints.size() == 3 && m->waypoints[1] == glm::vec3(4.5f, 1.0f, -2.0f) && m->waypoints[2] == glm::vec3(4.5f, 6.0f, 0.125f) && m->speed == 3.25f &&
+                  !m->pingPong && m->pauseTicks == 45,
+              "the platform's path and its authored fields read back to the bit");
+    CHECK_MSG(m != nullptr && m->segment == 0u && m->along == 0.0f && m->pauseLeft == 0, "and the runtime state is the reset one");
+    const auto* s = loaded.try_get<MovingPlatformComponent>(named("Still"));
+    CHECK_MSG(s != nullptr && s->waypoints.empty() && s->speed == 2.0f && s->pingPong && s->pauseTicks == 0, "a default platform comes back as the defaults");
+
+    // Written again, the same bytes.
+    CHECK_MSG(SceneSerializer::SerializeToString(loaded) == text, "a second write of what was read is the same text");
+
+    // A file can say anything: a value past a byte is Solid (255, not a wrap into another shape), an object with no keys is the defaults, and a path or a table longer
+    // than any game wants is cut.
+    std::string many = "[";
+    for (int i = 0; i < 70000; ++i) many += (i == 0 ? "" : ",") + std::string(i == 0 ? "300" : "2");
+    many += "]";
+    std::string points = "[";
+    for (int i = 0; i < 5000; ++i) points += (i == 0 ? "" : ",") + std::string("[0,0,0]");
+    points += "]";
+    const std::string hostile = std::string("{\"Entities\": [{\"Tag\": \"A\", \"Transform\": {}, \"TilemapCollider\": {\"Thickness\": 1.0, \"Shapes\": ") + many +
+                                "}, \"OneWayPlatform\": {}, \"MovingPlatform\": {\"Waypoints\": " + points + ", \"PauseTicks\": 1e30}}]}";
+    entt::registry odd;
+    const auto result = SceneSerializer::DeserializeFromString(odd, hostile);
+    CHECK_MSG(result.ok, "a scene with an oversized table and path loads: " + result.message);
+    for (auto e : odd.view<TilemapColliderComponent>()) {
+        const auto& collider = odd.get<TilemapColliderComponent>(e);
+        CHECK_MSG(collider.shapes.size() == TilemapComponent::kMaxCells, "the table is cut at the most cells a map has: " + std::to_string(collider.shapes.size()));
+        CHECK_MSG(collider.shapes[0] == 255u && collider.shapes[1] == 2u, "a shape past a byte is 255 (Solid), and the rest are as written");
+        CHECK_MSG(odd.get<OneWayPlatformComponent>(e).normal == glm::vec3(0.0f, 1.0f, 0.0f), "an empty one-way object has the default normal");
+        CHECK_MSG(odd.get<MovingPlatformComponent>(e).waypoints.size() == 4096u, "a path is cut at 4096 waypoints");
+        CHECK_MSG(odd.get<MovingPlatformComponent>(e).pauseTicks == 2147483647, "and a pause that does not fit saturates");
+    }
+}
+
 static void runTests() {
     testGroupsAreWrittenSortedAfterTheTagAndOnlyWhenThereAreAny();
     testIntegrateAfterSolveIsWrittenOnlyWhenSet();
     testTheOptInBodyKeysAndTheControllerBlockRoundTrip();
+    testTheTileColliderTheOneWayPlatformAndTheMovingPlatformRoundTrip();
     testInstantiatingAPrefabTwiceParsesItOnce();
     testSavingAPrefabInvalidatesWhatWasParsedFromIt();
     testABrokenPrefabIsNotCached();
