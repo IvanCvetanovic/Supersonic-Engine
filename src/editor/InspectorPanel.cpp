@@ -246,10 +246,6 @@ void drawSolverGroup(entt::registry& registry, SolverSettings& solver) {
 
 namespace {
 
-// The names of the collision layers (PhysicsSettings::layerNames), as a group under World Physics. Closed until asked for. One text field per layer for the first eight
-// (the ones a collider's checkboxes always show), then as many more as the scene has named plus one empty one, so a ninth name can be typed and the 32 are not a wall of
-// fields. An empty field is a layer with no name. Edited in place in the scene's own PhysicsSettings, which is what puts a rename inside undo, redo and the snapshot Play
-// restores on Stop (all of which serialise the registry): the writer drops the empty names after the last one.
 // The field grows with the text (ImGui's CallbackResize, as the field visitor's String does): a fixed buffer cut a name at 63 bytes the moment its field was edited, and
 // the cut version was written back for good (a scene file may carry a name of any length, which the reader accepts), and could split a UTF-8 character.
 int resizeLayerName(ImGuiInputTextCallbackData* data) {
@@ -261,6 +257,10 @@ int resizeLayerName(ImGuiInputTextCallbackData* data) {
     return 0;
 }
 
+// The names of the collision layers (PhysicsSettings::layerNames), as a group under World Physics. Closed until asked for. One text field per layer for the first eight
+// (the ones a collider's checkboxes always show), then as many more as the scene has named plus one empty one, so a ninth name can be typed and the 32 are not a wall of
+// fields. An empty field is a layer with no name. Edited in place in the scene's own PhysicsSettings, which is what puts a rename inside undo, redo and the snapshot Play
+// restores on Stop (all of which serialise the registry): the writer drops the empty names after the last one.
 void drawLayerNamesGroup(PhysicsSettings& physics) {
     int named = 0;
     for (int bit = 0; bit < 32; ++bit) named += physics.LayerName(bit).empty() ? 0 : 1;
