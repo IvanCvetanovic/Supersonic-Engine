@@ -597,4 +597,4 @@ static void runTests() {
     testRaySphereAndCapsuleAreExact();
 }
 
-TEST_MAIN("test_raycast", 450)
+TEST_MAIN("test_raycast", 530)

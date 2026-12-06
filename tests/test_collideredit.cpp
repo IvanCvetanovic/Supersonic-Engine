@@ -1371,6 +1371,52 @@ void testDegenerateMouseRaysWriteNothing() {
     }
 }
 
+void testASizeThatOverflowsIsRefusedAndNothingIsWritten() {
+    // A mouse ray that is finite, and whose point on the handle's line or plane is finite, can still ask for a size that is not: the pointer's
+    // distance along the axis, divided by a scale of a hundredth, is past the largest float. Each role has its own test for that, after the
+    // ray's (the ray cases above never get this far), and nothing else catches it: a size of infinity would be written into the component and
+    // the next save would put "inf" into the scene file. The five tests are one each: a face, a corner, a sphere's radius, a capsule's radius
+    // and a capsule's end.
+    const float huge = 1.0e37f;
+    entt::registry registry;
+    const entt::entity box = addTransformed(registry, glm::vec3(0.0f), glm::vec3(0.0f), glm::vec3(0.01f));
+    BoxColliderComponent& boxCollider = registry.emplace<BoxColliderComponent>(box);
+    boxCollider.size = glm::vec3(1.0f, 2.0f, 1.0f);
+    const entt::entity ball = addTransformed(registry, glm::vec3(6.0f, 0.0f, 0.0f), glm::vec3(0.0f), glm::vec3(0.01f));
+    SphereColliderComponent& sphere = registry.emplace<SphereColliderComponent>(ball);
+    const entt::entity pill = addTransformed(registry, glm::vec3(-6.0f, 0.0f, 0.0f), glm::vec3(0.0f), glm::vec3(0.01f));
+    CapsuleColliderComponent& capsule = registry.emplace<CapsuleColliderComponent>(pill);
+    TransformSystem::UpdateWorldTransforms(registry);
+    const CameraComponent camera = cameraAt(glm::vec3(1.0f, 1.0f, 14.0f), glm::vec3(0.0f), true);
+
+    const auto hold = [&](entt::entity entity, ColliderEdit::Handle::Role role, int axis, int sign, const Ray& distant, const std::string& what) {
+        const std::vector<ColliderEdit::Handle> handles = ColliderEdit::HandlesFor(registry, entity, camera, true);
+        const ColliderEdit::Handle* handle = nullptr;
+        for (const ColliderEdit::Handle& candidate : handles) {
+            if (candidate.role == role && (role == ColliderEdit::Handle::Role::Radius || role == ColliderEdit::Handle::Role::Corner || (candidate.axis == axis && candidate.sign == sign))) handle = &candidate;
+        }
+        CHECK_MSG(handle != nullptr, what + ": the handle exists");
+        if (handle == nullptr) return;
+        const ColliderEdit::DragState state = ColliderEdit::BeginDrag(registry, entity, *handle, rayThrough(camera, handle->position));
+        CHECK_MSG(state.valid, what + ": the drag begins");
+        // The control: the same drag by a pointer that is somewhere, answers, so that the refusal below is the size's and not the handle's.
+        CHECK_MSG(ColliderEdit::ApplyDrag(registry, entity, state, rayThrough(camera, handle->position + glm::vec3(0.003f))), what + ": a pointer nearby is answered");
+        const BoxColliderComponent boxBefore = boxCollider;
+        const SphereColliderComponent sphereBefore = sphere;
+        const CapsuleColliderComponent capsuleBefore = capsule;
+        CHECK_MSG(!ColliderEdit::ApplyDrag(registry, entity, state, distant), what + ": a size that overflows is refused");
+        CHECK_MSG(std::memcmp(&boxBefore, &boxCollider, sizeof(boxBefore)) == 0 && std::memcmp(&sphereBefore, &sphere, sizeof(sphereBefore)) == 0 &&
+                      std::memcmp(&capsuleBefore, &capsule, sizeof(capsuleBefore)) == 0,
+                  what + ": and the component is bit for bit what it was");
+    };
+    hold(box, ColliderEdit::Handle::Role::Face, 0, 1, Ray{glm::vec3(huge, 0.0f, 10.0f), glm::vec3(0.0f, 0.0f, -1.0f)}, "a face");
+    hold(box, ColliderEdit::Handle::Role::Corner, 0, 1, Ray{glm::vec3(huge, huge, 10.0f), glm::vec3(0.0f, 0.0f, -1.0f)}, "a corner");
+    // The radius of a sphere is read as a length, whose square is past the float at 1e20: the distance is infinite before it is divided.
+    hold(ball, ColliderEdit::Handle::Role::Radius, 0, 1, Ray{glm::vec3(1.0e25f, 0.0f, 10.0f), glm::vec3(0.0f, 0.0f, -1.0f)}, "a sphere's radius");
+    hold(pill, ColliderEdit::Handle::Role::Radius, 0, 1, Ray{glm::vec3(huge, 0.0f, 10.0f), glm::vec3(0.0f, 0.0f, -1.0f)}, "a capsule's radius");
+    hold(pill, ColliderEdit::Handle::Role::CapEnd, 1, 1, Ray{glm::vec3(0.0f, huge, 10.0f), glm::vec3(0.0f, 0.0f, -1.0f)}, "a capsule's end");
+}
+
 void testCornersOnABoxThatTheViewLooksIntoAlongAnotherAxis() {
     // The box turned a quarter about Y, so that the view down -Z is along its X axis: the section it shows is spanned by its Y and Z axes, and its
     // four corners are on those (axes 1 and 2, not the 0 and 1 of an unturned box).
@@ -2869,6 +2915,7 @@ void runTests() {
     testADragWritesNothingOnceTheEntityCollidesAsSomethingElse();
     testTheOutlineHasTheLinesItIsDescribedAs();
     testDegenerateMouseRaysWriteNothing();
+    testASizeThatOverflowsIsRefusedAndNothingIsWritten();
     testCornersOnABoxThatTheViewLooksIntoAlongAnotherAxis();
     testHandlesAndDragsOnShapesThatHaveNoSize();
     testNearestHandleIsTheNearer();
@@ -2900,4 +2947,4 @@ void runTests() {
 
 } // namespace
 
-TEST_MAIN("test_collideredit", 5000)
+TEST_MAIN("test_collideredit", 15500)
