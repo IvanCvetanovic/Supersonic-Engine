@@ -28,6 +28,15 @@ EQUIVALENT = {
     "R16": "equivalent: with the guard gone a zero-volume matrix inverts to infinities and NaN, which fall out of `IntersectRayAABB`'s and the distance's comparisons, so the entity is still not picked; the guard (the first pass's own, moved) stays as the cheap way to say it",
 }
 NO_SUITE = {"L05", "L06"}
+NOTES = [
+    "**Guards that overlap**, each caught by another when one is deleted, and asked together by `testDegenerateMouseRaysWriteNothing` (with all of them gone it would write): `lineParam`'s and `planeHit`'s no-direction and non-finite tests, `planeHit`'s overflow test, `ApplyDrag`'s four `std::isfinite` tests, `ProjectSegment`'s `isfinite` on the two clip distances (the screen test behind it).",
+    "**`valid()` guards that EnTT 3.13 makes redundant** (`try_get` and `all_of` on a null or destroyed entity answer null and false): `Effective`, `FitToBounds`, `ResetCenter`, `Outline`, `ColliderGeometry::Describe`, and the null checks of the sphere and the capsule in `ApplyDrag` after the kind check. The same finding S22a recorded for `ContactPoint`.",
+    "**`break` at the end of a switch** whose next label is `default: break;` (nine): falling through does nothing.",
+    "**Early-outs that only save work**: `Shadowed` for an entity with no collider (it has none to shadow), `EmitColliders`' and `EmitColliderOf`'s `kind == None` (the switch does nothing for it), `IntersectRayCapsule`'s degenerate-segment return (the maths gives the same interval).",
+    "**State reset when a drag ends** (`m_drag`, `m_dragEntity`, twice each): nothing reads either until the next begin sets both. `m_hovered = -1` inside the dragging branch: reset at the top of `Draw` already.",
+    "**`handle.role = Face`** (the default), **`settings.throughGeometry = true`** (the default), **`clipA.w = minW`** (exact to 1e-7 without it: a rounding-level statement), **the terrain cache trims** (`HeightfieldCache::Trim` drops only past the cache's cap), **the corner's plane point** (in an orthographic view both hits move by the same shift, which a drag measured from where it began cannot see), **`ColliderGizmo`'s shadowed `Editable` test and its `ProjectPoint` guard** (`Outline` refuses a shadowed hull; `HandlesFor` has already refused a handle that does not project).",
+]
+
 lines = []
 lines.append("# S22b mutants\n")
 lines.append("Each `.patch` here is one deliberate defect in `src/`, made against the code of card S22b (`git apply` them at the root of a scratch worktree of the tip the card's \"As built (running)\" names), so that "
@@ -60,17 +69,32 @@ for mid, m in spec.items():
     lines.append("| %s | %s | %s | %s | %s |" % (mid, m["name"].replace("-", " "), verdict_first, verdict_final, held))
 lines.append("")
 lines.append("## The statement-deletion sweep\n")
-for name in sorted(os.listdir(sweep_dir)):
-    if not name.endswith(".tsv"):
+lines.append("`sweep.py` (S5's runner with S22b's paths) replaces ONE statement at a time with `;` in the functions the card created, compiles that one translation unit alone and links it FIRST against "
+             "the Release archive, and runs the suites that read it; a suite that fails, crashes or times out KILLS the statement, one that passes lets it SURVIVE, and a statement whose removal does not compile "
+             "or link (a declaration, mostly) is not a mutant. `run-sweeps.sh` is the first look; `run-sweeps-second.sh` the second, after the cases the first asked for (the survivors of the first, "
+             "and ColliderEdit.cpp whole, since its lines moved). The rows are in `sweep-first/` and `sweep-second/`.\n")
+lines.append("| File | First look: statements | killed | survived | not mutants | Second look: re-run | killed now | still survive |\n|---|---|---|---|---|---|---|---|")
+def counts(path):
+    if not os.path.exists(path):
+        return None
+    rows = [l.rstrip("\n").split("\t") for l in open(path)]
+    return (len(rows), sum(1 for r in rows if r[1] == "KILLED"), sum(1 for r in rows if r[1] == "SURVIVED"), sum(1 for r in rows if r[1].startswith("NOFIT")))
+names = [("geometry", "src/core/ColliderGeometry.cpp"), ("viewporttool", "src/editor/ViewportTool.cpp"), ("raycast", "src/core/Raycast.cpp (the new functions and PickEntity)"),
+         ("gizmo", "src/editor/ColliderGizmo.cpp"), ("debugdraw", "src/core/DebugDraw.cpp (EmitColliderOf and the loop it was split from)"), ("edit", "src/editor/ColliderEdit.cpp")]
+total_first = [0, 0, 0, 0]
+for label, title in names:
+    f = counts(os.path.join(sweep_dir, "sweep-first", label + ".tsv"))
+    g = counts(os.path.join(sweep_dir, "sweep-second", label + ".tsv"))
+    if f is None:
         continue
-    rows = [l.rstrip("\n").split("\t") for l in open(os.path.join(sweep_dir, name))]
-    killed = sum(1 for r in rows if r[1] == "KILLED")
-    survived = [r for r in rows if r[1] == "SURVIVED"]
-    nofit = sum(1 for r in rows if r[1].startswith("NOFIT"))
-    lines.append("### %s: %d statements, %d killed, %d survived, %d not mutants (they did not compile or link)\n" % (name[:-4], len(rows), killed, len(survived), nofit))
-    if survived:
-        lines.append("Survivors (lines of the file the sweep was run against, and the statement):\n")
-        for r in survived:
-            lines.append("- `%s`: `%s`" % (r[0], r[4][:130] if len(r) > 4 else ""))
-        lines.append("")
+    for i in range(4):
+        total_first[i] += f[i]
+    second = "%d | %d | %d" % (g[0], g[1], g[2]) if g else "- | - | -"
+    lines.append("| %s | %d | %d | %d | %d | %s |" % (title, f[0], f[1], f[2], f[3], second))
+lines.append("| **all** | %d | %d | %d | %d | | | |" % tuple(total_first))
+lines.append("")
+lines.append("**What still survives, and why each is unobservable** (read in the code, not assumed; each survivor of the second look is one of these):\n")
+for note in NOTES:
+    lines.append("- " + note)
+lines.append("")
 open(out_path, "w").write("\n".join(lines) + "\n")

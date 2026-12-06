@@ -1,0 +1,12 @@
+diff --git a/src/editor/ColliderEdit.cpp b/src/editor/ColliderEdit.cpp
+--- a/src/editor/ColliderEdit.cpp
++++ b/src/editor/ColliderEdit.cpp
+@@ -46,7 +46,7 @@
+     if (!(rayLength > kEpsilonLength) || !std::isfinite(rayLength) || !finite3(mouse.origin)) return false;
+     const glm::vec3 r = mouse.direction / rayLength;
+     const float facing = glm::dot(r, normal);
+-    if (!(std::fabs(facing) > 1e-3f)) return false;
++    if (!(std::fabs(facing) > 0.0f)) return false;
+     const float t = glm::dot(point - mouse.origin, normal) / facing;
+     const glm::vec3 hit = mouse.origin + r * t;
+     if (!finite3(hit)) return false;

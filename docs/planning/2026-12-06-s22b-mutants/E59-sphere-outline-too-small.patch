@@ -1,7 +1,7 @@
 diff --git a/src/editor/ColliderEdit.cpp b/src/editor/ColliderEdit.cpp
 --- a/src/editor/ColliderEdit.cpp
 +++ b/src/editor/ColliderEdit.cpp
-@@ -588,7 +588,7 @@
+@@ -585,7 +585,7 @@
          break;
      }
      case Kind::Sphere: {

@@ -1,7 +1,7 @@
 diff --git a/src/editor/ColliderEdit.cpp b/src/editor/ColliderEdit.cpp
 --- a/src/editor/ColliderEdit.cpp
 +++ b/src/editor/ColliderEdit.cpp
-@@ -307,7 +307,6 @@
+@@ -304,7 +304,6 @@
          const int axis = handle.axis;
          float size = state.startSize[axis] + delta / state.scale[axis];
          if (!std::isfinite(size)) return false;

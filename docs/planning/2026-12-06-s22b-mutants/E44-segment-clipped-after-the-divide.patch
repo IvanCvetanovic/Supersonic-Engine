@@ -1,7 +1,7 @@
 diff --git a/src/editor/ColliderEdit.cpp b/src/editor/ColliderEdit.cpp
 --- a/src/editor/ColliderEdit.cpp
 +++ b/src/editor/ColliderEdit.cpp
-@@ -410,7 +410,7 @@
+@@ -407,7 +407,7 @@
  
      // The part with w >= minW, cut in homogeneous coordinates (where the segment is still straight) and before the divide.
      const bool aInFront = clipA.w >= minW;

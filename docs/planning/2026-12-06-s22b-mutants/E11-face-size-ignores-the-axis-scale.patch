@@ -1,7 +1,7 @@
 diff --git a/src/editor/ColliderEdit.cpp b/src/editor/ColliderEdit.cpp
 --- a/src/editor/ColliderEdit.cpp
 +++ b/src/editor/ColliderEdit.cpp
-@@ -305,7 +305,7 @@
+@@ -302,7 +302,7 @@
          if (box == nullptr || !lineParam(state.lineOrigin, state.lineDir, mouse, param)) return false;
          const float delta = snapped(param - state.startParam, snap);
          const int axis = handle.axis;

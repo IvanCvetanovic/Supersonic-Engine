@@ -1,0 +1,2 @@
+144-144	SURVIVED		if (!(length > 1e-6f)) return IntersectRaySphere(origin, direction, a, radius, outTNear, outTFar);
+184-184	KILLED	test_raycast (exit 1, again 1)	slabLow = 1.0f;   // parallel to the end planes and outside them: no part of the ray is between

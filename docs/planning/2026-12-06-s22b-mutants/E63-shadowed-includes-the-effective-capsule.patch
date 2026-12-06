@@ -1,12 +1,12 @@
 diff --git a/src/editor/ColliderEdit.cpp b/src/editor/ColliderEdit.cpp
 --- a/src/editor/ColliderEdit.cpp
 +++ b/src/editor/ColliderEdit.cpp
-@@ -88,7 +88,7 @@
-     std::vector<Kind> shadowed;
+@@ -89,7 +89,7 @@
      const Kind effective = Effective(registry, entity);
      if (effective == Kind::None) return shadowed;
--    if (registry.all_of<BoxColliderComponent>(entity) && effective != Kind::Box) shadowed.push_back(Kind::Box);
-+    if (registry.all_of<BoxColliderComponent>(entity)) shadowed.push_back(Kind::Box);
-     if (registry.all_of<CapsuleColliderComponent>(entity) && effective != Kind::Capsule) shadowed.push_back(Kind::Capsule);
+     // (A Box is never shadowed: it is the first the solver looks for.)
+-    if (registry.all_of<CapsuleColliderComponent>(entity) && effective != Kind::Capsule) shadowed.push_back(Kind::Capsule);
++    if (registry.all_of<CapsuleColliderComponent>(entity)) shadowed.push_back(Kind::Capsule);
      if (registry.all_of<SphereColliderComponent>(entity) && effective != Kind::Sphere) shadowed.push_back(Kind::Sphere);
      if (registry.all_of<ConvexHullColliderComponent>(entity) && effective != Kind::Hull) shadowed.push_back(Kind::Hull);
+     if (registry.all_of<HeightfieldColliderComponent>(entity) && effective != Kind::Heightfield) shadowed.push_back(Kind::Heightfield);

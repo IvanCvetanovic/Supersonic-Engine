@@ -1,7 +1,7 @@
 diff --git a/src/editor/ColliderEdit.cpp b/src/editor/ColliderEdit.cpp
 --- a/src/editor/ColliderEdit.cpp
 +++ b/src/editor/ColliderEdit.cpp
-@@ -321,7 +321,7 @@
+@@ -318,7 +318,7 @@
          const int signs[2] = {handle.sign, handle.signB};
          float sizes[2];
          for (int i = 0; i < 2; ++i) {

@@ -1,0 +1,16 @@
+38-38	SURVIVED		m_drag = ColliderEdit::DragState{};
+39-39	SURVIVED		m_dragEntity = entt::null;
+64-64	KILLED	test_collideredit (exit 1, again 1)	list->PushClipRect(viewportPos, ImVec2(viewportPos.x + viewportSize.x, viewportPos.y + viewportSize.y), true);
+79-79	KILLED	test_collideredit (exit 1, again 1)	handles = ColliderEdit::HandlesFor(registry, selected, camera, twoD);
+83-83	SURVIVED		m_drag = ColliderEdit::DragState{};
+84-84	SURVIVED		m_dragEntity = entt::null;
+104-104	SURVIVED		m_hovered = -1;
+111-111	KILLED	test_collideredit (exit 1, again 1)	Cancel();
+123-123	SURVIVED		if (!ColliderEdit::Editable(shadowed)) continue;
+124-124	KILLED	test_collideredit (exit 1, again 1)	segments.clear();
+130-130	KILLED	test_collideredit (exit 1, again 1)	segments.clear();
+139-139	SURVIVED		if (!ColliderEdit::ProjectPoint(viewProj, pos, size, handles[i].position, at)) continue;
+145-145	KILLED	test_collideredit (exit 1, again 1)	list->AddCircleFilled(ImVec2(at.x, at.y), half, fill, 16);
+146-146	KILLED	test_collideredit (exit 1, again 1)	list->AddCircle(ImVec2(at.x, at.y), half, edge, 16, 1.0f);
+149-149	KILLED	test_collideredit (exit 1, again 1)	list->AddRect(ImVec2(at.x - half, at.y - half), ImVec2(at.x + half, at.y + half), edge, 0.0f, 0, 1.0f);
+154-154	KILLED	test_collideredit (exit 1, again 1)	list->PopClipRect();

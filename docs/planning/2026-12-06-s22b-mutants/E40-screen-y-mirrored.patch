@@ -1,7 +1,7 @@
 diff --git a/src/editor/ColliderEdit.cpp b/src/editor/ColliderEdit.cpp
 --- a/src/editor/ColliderEdit.cpp
 +++ b/src/editor/ColliderEdit.cpp
-@@ -397,7 +397,7 @@
+@@ -394,7 +394,7 @@
      const float ndcX = clip.x / clip.w;
      const float ndcY = clip.y / clip.w;
      if (!std::isfinite(ndcX) || !std::isfinite(ndcY)) return false;

@@ -1,0 +1,7 @@
+378-378	SURVIVED		break;
+381-381	SURVIVED		break;
+395-395	SURVIVED		HeightfieldCache::For(registry).Trim();
+402-402	SURVIVED		if (kind == Kind::None) continue;
+412-412	KILLED	test_collideredit (exit -6, again -6)	if (entity == entt::null || !registry.valid(entity) || !registry.all_of<WorldTransformComponent>(entity)) return 0;
+414-414	SURVIVED		if (kind == Kind::None) return 0;
+417-417	SURVIVED		HeightfieldCache::For(registry).Trim();

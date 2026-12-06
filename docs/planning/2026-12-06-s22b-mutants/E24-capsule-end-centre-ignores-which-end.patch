@@ -1,7 +1,7 @@
 diff --git a/src/editor/ColliderEdit.cpp b/src/editor/ColliderEdit.cpp
 --- a/src/editor/ColliderEdit.cpp
 +++ b/src/editor/ColliderEdit.cpp
-@@ -361,7 +361,7 @@
+@@ -358,7 +358,7 @@
          if (!std::isfinite(height)) return false;
          height = std::max(height, kMinSize);
          capsule->height = height;

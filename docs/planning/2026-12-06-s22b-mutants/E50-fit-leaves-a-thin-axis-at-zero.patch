@@ -1,7 +1,7 @@
 diff --git a/src/editor/ColliderEdit.cpp b/src/editor/ColliderEdit.cpp
 --- a/src/editor/ColliderEdit.cpp
 +++ b/src/editor/ColliderEdit.cpp
-@@ -488,7 +488,7 @@
+@@ -485,7 +485,7 @@
          if (box == nullptr) return false;
          box->size.x = std::max(extent.x, kMinSize);
          box->size.y = std::max(extent.y, kMinSize);

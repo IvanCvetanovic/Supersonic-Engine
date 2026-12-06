@@ -1,7 +1,7 @@
 diff --git a/src/editor/ColliderEdit.cpp b/src/editor/ColliderEdit.cpp
 --- a/src/editor/ColliderEdit.cpp
 +++ b/src/editor/ColliderEdit.cpp
-@@ -359,7 +359,6 @@
+@@ -356,7 +356,6 @@
          const float delta = snapped(param - state.startParam, snap);
          float height = state.startHeight + delta / state.scale.y;
          if (!std::isfinite(height)) return false;

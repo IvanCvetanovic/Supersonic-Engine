@@ -1,7 +1,7 @@
 diff --git a/src/editor/ColliderEdit.cpp b/src/editor/ColliderEdit.cpp
 --- a/src/editor/ColliderEdit.cpp
 +++ b/src/editor/ColliderEdit.cpp
-@@ -413,7 +413,7 @@
+@@ -410,7 +410,7 @@
      const bool bInFront = clipB.w >= minW;
      if (!aInFront && !bInFront) return false;
      if (!aInFront) {

@@ -1,0 +1,6 @@
+47-47	SURVIVED		break;
+110-110	SURVIVED		if (entity == entt::null || !registry.valid(entity)) return false;
+136-136	KILLED	test_collideredit (exit -11, again -11)	if (sphere == nullptr) return false;
+141-141	KILLED	test_collideredit (exit 1, again 1)	shape.halfExtent = glm::vec3(shape.radius);
+146-146	KILLED	test_collideredit (exit -11, again -11)	if (capsule == nullptr) return false;
+153-153	KILLED	test_collideredit (exit 1, again 1)	shape.halfExtent = glm::vec3(shape.radius, shape.halfHeight, shape.radius);

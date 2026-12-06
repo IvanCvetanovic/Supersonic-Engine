@@ -1,7 +1,7 @@
 diff --git a/src/editor/ColliderEdit.cpp b/src/editor/ColliderEdit.cpp
 --- a/src/editor/ColliderEdit.cpp
 +++ b/src/editor/ColliderEdit.cpp
-@@ -392,7 +392,7 @@
+@@ -389,7 +389,7 @@
      if (!(viewportSize.x > 0.0f) || !(viewportSize.y > 0.0f)) return false;
      const glm::vec4 clip = viewProj * glm::vec4(point, 1.0f);
      // NaN fails this too. A perspective w is the distance in front of the eye, so at or behind it the divide below would mirror the point.

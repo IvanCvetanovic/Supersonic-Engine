@@ -1,7 +1,7 @@
 diff --git a/src/editor/ColliderEdit.cpp b/src/editor/ColliderEdit.cpp
 --- a/src/editor/ColliderEdit.cpp
 +++ b/src/editor/ColliderEdit.cpp
-@@ -347,7 +347,7 @@
+@@ -344,7 +344,7 @@
          }
          auto* capsule = registry.try_get<CapsuleColliderComponent>(entity);
          if (capsule == nullptr) return false;

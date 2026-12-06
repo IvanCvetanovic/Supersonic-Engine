@@ -1,7 +1,7 @@
 diff --git a/src/editor/ColliderEdit.cpp b/src/editor/ColliderEdit.cpp
 --- a/src/editor/ColliderEdit.cpp
 +++ b/src/editor/ColliderEdit.cpp
-@@ -495,7 +495,7 @@
+@@ -492,7 +492,7 @@
      case Kind::Sphere: {
          auto* sphere = registry.try_get<SphereColliderComponent>(entity);
          if (sphere == nullptr) return false;
