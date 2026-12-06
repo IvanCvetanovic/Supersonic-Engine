@@ -1,0 +1,12 @@
+diff --git a/src/core/PhysicsSystem.cpp b/src/core/PhysicsSystem.cpp
+index 4f6e973..2c6cbd1 100644
+--- a/src/core/PhysicsSystem.cpp
++++ b/src/core/PhysicsSystem.cpp
+@@ -1006,7 +1006,6 @@ void PhysicsSystem::Update(entt::registry& registry, float deltaTime,
+                             SphereColliderComponent, HeightfieldColliderComponent>(entity)) {
+             continue;
+         }
+-        if (inactive(entity)) continue;
+ 
+         auto* transform = registry.try_get<TransformComponent>(entity);
+         if (!transform) continue;

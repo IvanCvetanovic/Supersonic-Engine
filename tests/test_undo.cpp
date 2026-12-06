@@ -7,6 +7,7 @@
 
 #include "TestHarness.hpp"
 #include "editor/EditHistory.hpp"
+#include "core/Activation.hpp"
 #include "core/Components.hpp"
 #include "core/EntityIds.hpp"
 #include "core/EntityLookup.hpp"
@@ -498,6 +499,43 @@ static void testAnEntitysGroupsAreAStepAndSurviveUndoRedoAndPlayStop() {
               "Stop restores the groups the scene had at Play");
 }
 
+static void testAnEntitysActiveFlagIsAStepAndSurvivesUndoRedoAndPlayStop() {
+    // InactiveComponent is authored data (card S5), so it is in the codec and must be in the history: a component the
+    // codec does not write is silently destroyed by every undo and every Stop (CONTRIBUTING.md, Serialization).
+    // Switching an entity off is an edit like any other and has to be a step, and a flag a game flips during Play
+    // must not leak out of it.
+    entt::registry registry;
+    EntityIds::Attach(registry);
+    const auto crate = addEntity(registry, "Crate");
+    EntityIds::Assign(registry, crate);
+
+    EditHistory history;
+    history.Reset(registry);
+    Activation::SetActive(registry, crate, false);
+    CHECK_MSG(history.CommitIfChanged(registry), "switching an entity off is a step");
+    CHECK(history.Undo(registry));
+    CHECK_MSG(!registry.all_of<InactiveComponent>(EntityIds::Find(registry, 1)), "undo switches it back on");
+    CHECK(history.Redo(registry));
+    CHECK_MSG(registry.all_of<InactiveComponent>(EntityIds::Find(registry, 1)), "redo switches it off again");
+
+    // A subtree: the flag is on the root and the child answers through the parent.
+    const auto child = addEntity(registry, "Child");
+    EntityIds::Assign(registry, child);
+    registry.emplace<HierarchyComponent>(child, EntityIds::Find(registry, 1));
+    CHECK(history.CommitIfChanged(registry));
+    CHECK(history.Undo(registry));
+    CHECK(history.Redo(registry));
+    CHECK_MSG(!Activation::IsActive(registry, EntityIds::Find(registry, 2)),
+              "the child of an inactive entity is still inactive after an undo and a redo");
+
+    PlayMode play;
+    CHECK(play.Play(registry).ok);
+    Activation::SetActive(registry, EntityIds::Find(registry, 1), true);
+    CHECK(play.Stop(registry).ok);
+    CHECK_MSG(registry.all_of<InactiveComponent>(EntityIds::Find(registry, 1)),
+              "Stop restores the flag the scene had at Play");
+}
+
 static void testEmitterSettingsSurviveAnUndo() {
     // The emitter was written as a bare `true`, so every authored setting was
     // reset by the next undo - and, because the text never changed when those
@@ -711,6 +749,7 @@ static void runTests() {
     testACounterOnlyChangeIsNotAStep();
     testUndoRestoresADeletedEntityWithItsId();
     testAnEntitysGroupsAreAStepAndSurviveUndoRedoAndPlayStop();
+    testAnEntitysActiveFlagIsAStepAndSurvivesUndoRedoAndPlayStop();
     testEmitterSettingsSurviveAnUndo();
     testEmitterEditIsItselfUndoable();
     testColliderAndCameraFlagsSurviveAnUndo();

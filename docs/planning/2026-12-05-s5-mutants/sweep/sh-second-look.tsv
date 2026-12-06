@@ -1,0 +1,2 @@
+398-398	KILLED	test_activation (exit 1, again 1)	hash = mix(hash, &kInactiveDomain, sizeof(kInactiveDomain));
+400-400	KILLED	test_activation (exit 1, again 1)	hash = mix(hash, &off, 1);

@@ -1,0 +1,13 @@
+diff --git a/src/core/ComponentCodec.cpp b/src/core/ComponentCodec.cpp
+index 9faf736..0943504 100644
+--- a/src/core/ComponentCodec.cpp
++++ b/src/core/ComponentCodec.cpp
+@@ -861,7 +861,7 @@ void Read(entt::registry& registry, entt::entity entity, const Json::Value& node
+     if (node.Has("Active") && node["Active"].IsBool()) {
+         if (node["Active"].AsBool(true)) {
+             registry.remove<InactiveComponent>(entity);
+-        } else if (!registry.all_of<InactiveComponent>(entity)) {
++        } else if (false) {
+             registry.emplace<InactiveComponent>(entity);
+         }
+     }

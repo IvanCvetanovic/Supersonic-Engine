@@ -1,0 +1,14 @@
+diff --git a/src/core/Raycast.cpp b/src/core/Raycast.cpp
+--- a/src/core/Raycast.cpp
++++ b/src/core/Raycast.cpp
+@@ -260,8 +260,8 @@
+         // A capsule is tested by its local bounding box here, as a sphere is by its cube: the pick volume of a drawable, which stays
+         // a little generous; the exact shapes are what a collider-only entity is tested against, below.
+         if (const auto* box = registry.try_get<BoxColliderComponent>(entity)) {
+-            boundsMin = box->center - box->size * 0.5f;
+-            boundsMax = box->center + box->size * 0.5f;
++            boundsMin = -box->size * 0.5f;
++            boundsMax = box->size * 0.5f;
+         } else if (const auto* capsule = registry.try_get<CapsuleColliderComponent>(entity)) {
+             const glm::vec3 half(capsule->radius, std::max(capsule->height * 0.5f, capsule->radius), capsule->radius);
+             boundsMin = capsule->center - half;

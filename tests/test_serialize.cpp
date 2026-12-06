@@ -16,6 +16,7 @@
 #include "core/FiniteNumbers.hpp"
 #include "core/Log.hpp"
 #include "core/Components.hpp"
+#include "core/EntityIds.hpp"
 #include "core/PhysicsSettings.hpp"
 #include "core/RenderSettings.hpp"
 
@@ -456,6 +457,9 @@ static entt::entity makeFullyLoadedEntity(entt::registry& registry) {
     emitter.emitRate = 33.0f;
     emitter.particleSize = 0.5f;
 
+    // Switched off (card S5): an authored tag that the scene, a prefab and an undo step must all carry ("Active": false).
+    registry.emplace<InactiveComponent>(entity);
+
     return entity;
 }
 
@@ -760,6 +764,8 @@ static void testPrefabRoundTripsEveryField() {
         const auto* transform = registry.try_get<TransformComponent>(clone);
         CHECK(transform != nullptr);
         if (transform) CHECK_NEAR(transform->scale.x, 2.0f);
+
+        CHECK_MSG(registry.all_of<InactiveComponent>(clone), "an instance of a prefab saved from a switched-off entity starts switched off");
 
         const auto* material = registry.try_get<MaterialComponent>(clone);
         CHECK(material != nullptr);
@@ -1808,20 +1814,22 @@ static void testSavedScenesCarryVersion3AndPrefabsAndMaterialsStayAt2() {
     CHECK_MSG(!migrated.ctx().get<PhysicsSettings>().hasGroundPlane,
               "the 1-to-2 plane migration did not run on a Version 2 file");
 
-    // A prefab this build writes at 2 is read by this build; one that says 3 is the
-    // future's, and is refused as newer.
+    // A prefab this build writes at 2 (one entity) or at 3 (a TREE of them, card S5) is read by this build; one that
+    // says 4 is the future's, and is refused as newer. (This case said 3 before a tree prefab was version 3: the
+    // number moved with the format, and only the prefab reader's own maximum did, which test_prefabtree holds against
+    // the scene and material readers.)
     const std::string newerPrefab = "test_v3_prefab_tmp.prefab";
     {
         std::ofstream file(newerPrefab, std::ios::binary);
-        file << "{\"Version\": 3, \"Tag\": \"Future\"}\n";
+        file << "{\"Version\": 4, \"Tag\": \"Future\"}\n";
     }
     entt::registry spawnInto;
     SerializationResult prefabResult;
     CHECK_MSG(PrefabSerializer::InstantiatePrefab(spawnInto, newerPrefab, &prefabResult) == entt::null,
-              "a Version 3 prefab is newer than a prefab can be, and is refused");
+              "a Version 4 prefab is newer than a prefab can be, and is refused");
     std::filesystem::remove(newerPrefab);
     CHECK_MSG(prefabResult.message.find("newer build") != std::string::npos &&
-                  prefabResult.message.find("reads up to 2") != std::string::npos,
+                  prefabResult.message.find("reads up to 3") != std::string::npos,
               prefabResult.message);
     PrefabSerializer::ClearCache();
 }
@@ -3101,6 +3109,238 @@ static void testAHandEditedSolverBlockLoadsClampedOrDefaulted() {
     CHECK_MSG(settingsAfterLoad(third).solver.IsDefault(), "and one with no Physics block at all resets them too");
 }
 
+// --- S5 step 0a: pin today's bytes before the writer moves --------------------------------------------------------
+//
+// The scene writer is about to give its Parent / JointConnectedBody mapping to EntityListCodec, and every scene
+// anyone has saved goes through it. No test compared a scene's TEXT with anything but a re-read of itself (searched
+// tests/ for a literal: MainScene.scene appears only as a path), so a change that reordered a key or moved a comma
+// would have passed every suite and rewritten every committed scene. This text was captured from the writer BEFORE
+// that change and is held against the writer after it: a three-deep parent chain, a joint hung from another entity,
+// a game component, an entity with no transform, and the world-level blocks around them.
+//
+// A prefab with no parent and no children is held the same way, with the rotated root whose Euler angles a
+// decompose would not give back: the flat layout is the file it always was.
+
+namespace {
+
+// Captured from the unmodified tree (c877307) by building this suite against that tree's headers and library.
+const std::string kCharSceneText = R"SCENE({
+  "Version": 3,
+  "Scene": "MainScene",
+  "Physics": { "Gravity": [0, -9.81, 0], "GroundPlane": false, "GroundPlaneY": 0 },
+  "Simulation": { "TickRate": 60 },
+  "Environment": { "Hdri": "", "Intensity": 1 },
+  "Rendering": { "BloomThreshold": 1, "BloomSoftKnee": 0.5, "BloomIntensity": 0.55, "Exposure": 1, "FogDensity": 0, "FogColor": [0.55, 0.6, 0.68], "Background": "Sky", "BackgroundColor": [0.086, 0.102, 0.133] },
+  "Entities": [
+    {
+      "Tag": "Root",
+      "Transform": {
+        "Position": [1, 2, 3],
+        "Rotation": [0, 0, 0],
+        "Scale": [1, 1, 1]
+      },
+      "Game": {
+        "CharMarker": { "Level": 3 }
+      },
+      "HasRenderable": false
+    },
+    {
+      "Parent": 0,
+      "Tag": "Middle",
+      "Transform": {
+        "Position": [0.5, 0, 0],
+        "Rotation": [0, 0, 0],
+        "Scale": [1, 1, 1]
+      },
+      "HasRenderable": false
+    },
+    {
+      "Parent": 1,
+      "JointConnectedBody": 0,
+      "Tag": "Leaf",
+      "Transform": {
+        "Position": [0, 0.25, 0],
+        "Rotation": [0, 0.5, 0],
+        "Scale": [1, 1, 1]
+      },
+      "Joint": { "Type": 2, "Anchor": [0, 1, 0], "ConnectedAnchor": [0, 0, 0], "Axis": [0, 1, 0], "ConnectedAxis": [0, 1, 0], "Distance": 2, "Rope": false, "UseLimit": false, "MinAngle": -1.5708, "MaxAngle": 1.5708, "UseSpring": false, "SpringFrequency": 0, "SpringDamping": 1, "SpringRestAngle": 0, "UseMotor": false, "MotorSpeed": 0, "MaxMotorTorque": 10, "BreakForce": 0, "BreakTorque": 0, "SolveOrder": 0, "Stiffness": 0.8, "Enabled": true },
+      "HasRenderable": false
+    },
+    {
+      "Tag": "Bare",
+      "HasRenderable": false
+    }
+  ]
+}
+)SCENE";
+const std::string kCharFlatPrefabText = R"PREFAB({
+  "Version": 2,
+  "Tag": "Lone",
+  "Transform": {
+    "Position": [1, 2, 3],
+    "Rotation": [0.3, 2, -0.4],
+    "Scale": [1, 2, 1]
+  },
+  "Mesh": {
+    "Primitive": "Cube",
+    "Path": ""
+  },
+  "Renderable": { "Visible": true, "CastsShadow": true, "SortKey": 0 },
+  "HasRenderable": true
+}
+)PREFAB";
+const std::string kCharSceneWithIdsText = R"SCENE({
+  "Version": 3,
+  "Scene": "MainScene",
+  "NextEntityId": 5,
+  "Physics": { "Gravity": [0, -9.81, 0], "GroundPlane": false, "GroundPlaneY": 0 },
+  "Simulation": { "TickRate": 60 },
+  "Environment": { "Hdri": "", "Intensity": 1 },
+  "Rendering": { "BloomThreshold": 1, "BloomSoftKnee": 0.5, "BloomIntensity": 0.55, "Exposure": 1, "FogDensity": 0, "FogColor": [0.55, 0.6, 0.68], "Background": "Sky", "BackgroundColor": [0.086, 0.102, 0.133] },
+  "Entities": [
+    {
+      "Id": 1,
+      "Tag": "Root",
+      "Transform": {
+        "Position": [1, 2, 3],
+        "Rotation": [0, 0, 0],
+        "Scale": [1, 1, 1]
+      },
+      "Game": {
+        "CharMarker": { "Level": 3 }
+      },
+      "HasRenderable": false
+    },
+    {
+      "Id": 2,
+      "Parent": 0,
+      "Tag": "Middle",
+      "Transform": {
+        "Position": [0.5, 0, 0],
+        "Rotation": [0, 0, 0],
+        "Scale": [1, 1, 1]
+      },
+      "HasRenderable": false
+    },
+    {
+      "Id": 3,
+      "Parent": 1,
+      "JointConnectedBody": 0,
+      "Tag": "Leaf",
+      "Transform": {
+        "Position": [0, 0.25, 0],
+        "Rotation": [0, 0.5, 0],
+        "Scale": [1, 1, 1]
+      },
+      "Joint": { "Type": 2, "Anchor": [0, 1, 0], "ConnectedAnchor": [0, 0, 0], "Axis": [0, 1, 0], "ConnectedAxis": [0, 1, 0], "Distance": 2, "Rope": false, "UseLimit": false, "MinAngle": -1.5708, "MaxAngle": 1.5708, "UseSpring": false, "SpringFrequency": 0, "SpringDamping": 1, "SpringRestAngle": 0, "UseMotor": false, "MotorSpeed": 0, "MaxMotorTorque": 10, "BreakForce": 0, "BreakTorque": 0, "SolveOrder": 0, "Stiffness": 0.8, "Enabled": true },
+      "HasRenderable": false
+    },
+    {
+      "Id": 4,
+      "Tag": "Bare",
+      "HasRenderable": false
+    }
+  ]
+}
+)SCENE";
+
+struct CharMarker {
+    int level{0};
+};
+
+struct ScopedCharMarker {
+    ScopedCharMarker() {
+        ComponentCodec::RegisterComponent(
+            "CharMarker",
+            [](const entt::registry& registry, entt::entity entity, std::ostream& out) -> bool {
+                const auto* marker = registry.try_get<CharMarker>(entity);
+                if (!marker) return false;
+                out << "{ \"Level\": " << marker->level << " }";
+                return true;
+            },
+            [](entt::registry& registry, entt::entity entity, const Json::Value& value) {
+                registry.emplace_or_replace<CharMarker>(entity, CharMarker{static_cast<int>(value["Level"].AsNumber(0.0))});
+            });
+    }
+    ~ScopedCharMarker() { ComponentCodec::ClearRegisteredComponents(); }
+};
+
+} // namespace
+
+static void testSceneTextIsUnchangedByTheEntityListCodec() {
+    ScopedCharMarker marker;
+
+    entt::registry registry;
+    const entt::entity root = registry.create();
+    registry.emplace<TagComponent>(root, "Root");
+    registry.emplace<TransformComponent>(root).position = glm::vec3(1.0f, 2.0f, 3.0f);
+    registry.emplace<CharMarker>(root).level = 3;
+
+    const entt::entity middle = registry.create();
+    registry.emplace<TagComponent>(middle, "Middle");
+    registry.emplace<TransformComponent>(middle).position = glm::vec3(0.5f, 0.0f, 0.0f);
+    registry.emplace<HierarchyComponent>(middle, root);
+
+    const entt::entity leaf = registry.create();
+    registry.emplace<TagComponent>(leaf, "Leaf");
+    auto& leafTransform = registry.emplace<TransformComponent>(leaf);
+    leafTransform.position = glm::vec3(0.0f, 0.25f, 0.0f);
+    leafTransform.rotation = glm::vec3(0.0f, 0.5f, 0.0f);
+    registry.emplace<HierarchyComponent>(leaf, middle);
+
+    // The joint on the leaf hangs from the root, which is earlier in the array than the leaf is.
+    auto& joint = registry.emplace<JointComponent>(leaf);
+    joint.type = JointComponent::Type::Hinge;
+    joint.connectedBody = root;
+    joint.anchor = glm::vec3(0.0f, 1.0f, 0.0f);
+
+    // An entity that is neither parented nor placed, and a root created last.
+    const entt::entity bare = registry.create();
+    registry.emplace<TagComponent>(bare, "Bare");
+
+    const std::string text = SceneSerializer::SerializeToString(registry);
+    const std::string expected = kCharSceneText;
+    CHECK_MSG(text == expected, "the scene writer's bytes moved:\n" + text);
+
+    // And it still reads back as the same world, written again byte for byte.
+    entt::registry again;
+    CHECK(SceneSerializer::DeserializeFromString(again, text).ok);
+    CHECK_MSG(SceneSerializer::SerializeToString(again) == text, "write, read, write is a fixed point");
+
+    // The same world once it is in use for stable ids: "Id" comes ahead of the links, and the header says where the
+    // counter stands. Pinned for the same reason, and for this one in particular: the id is the one member of an
+    // element that is NOT the codec's.
+    EntityIds::Attach(registry);
+    EntityIds::AssignAll(registry);
+    const std::string numbered = SceneSerializer::SerializeToString(registry);
+    const std::string expectedNumbered = kCharSceneWithIdsText;
+    CHECK_MSG(numbered == expectedNumbered, "the numbered scene writer's bytes moved:\n" + numbered);
+}
+
+static void testFlatPrefabFileBytesAreUnchangedByTreePrefabs() {
+    entt::registry registry;
+    const entt::entity entity = registry.create();
+    registry.emplace<TagComponent>(entity, "Lone");
+    auto& transform = registry.emplace<TransformComponent>(entity);
+    transform.position = glm::vec3(1.0f, 2.0f, 3.0f);
+    transform.rotation = glm::vec3(0.3f, 2.0f, -0.4f);
+    transform.scale = glm::vec3(1.0f, 2.0f, 1.0f);
+    registry.emplace<MeshComponent>(entity, "Cube", "", 24u, 36u);
+    registry.emplace<RenderableComponent>(entity);
+
+    const std::string path = "test_char_flat_prefab_tmp.prefab";
+    std::remove(path.c_str());
+    CHECK(PrefabSerializer::SavePrefab(registry, entity, path).ok);
+    std::ifstream file(path, std::ios::binary);
+    std::stringstream text;
+    text << file.rdbuf();
+    file.close();
+    std::remove(path.c_str());
+
+    const std::string expected = kCharFlatPrefabText;
+    CHECK_MSG(text.str() == expected, "the flat prefab's bytes moved:\n" + text.str());
+}
+
 static void runTests() {
     testGroupsAreWrittenSortedAfterTheTagAndOnlyWhenThereAreAny();
     testIntegrateAfterSolveIsWrittenOnlyWhenSet();
@@ -3165,6 +3405,8 @@ static void runTests() {
     // S32: the solver's settings are scene data.
     testSolverSettingsRoundTripAndDefaultsWriteNothing();
     testAHandEditedSolverBlockLoadsClampedOrDefaulted();
+    testSceneTextIsUnchangedByTheEntityListCodec();
+    testFlatPrefabFileBytesAreUnchangedByTreePrefabs();
 }
 
 TEST_MAIN("test_serialize", 860)

@@ -1,5 +1,6 @@
 #include "core/SimulationHost.hpp"
 
+#include "core/Activation.hpp"
 #include "core/Application.hpp"
 #include "core/AssetDatabase.hpp"
 #include "core/Components.hpp"
@@ -150,12 +151,15 @@ SimulationHost::SimulationHost(const LaunchOptions& options, const GameManifest*
     // A scene that names a script nobody registered runs without it, and the app only warns, once, when its tick reaches it: a run nobody watches would read
     // clean about a different world. Checked once, after the load, against the registry, with the words verify-replay.sh greps for (which it maps to NOT CHECKED).
     // LightFlickerScript is the one script the engine drives by name and never through the registry (ScriptEngine.cpp). A DISABLED script is skipped: ScriptEngine looks a name up
-    // only for an enabled one, so the app says nothing about it either, and a refusal where the app is silent would stop a scene the windowed app runs without a word.
+    // only for an enabled one, so the app says nothing about it either, and a refusal where the app is silent would stop a scene the windowed app runs without a word. So is a
+    // script on an entity that is SWITCHED OFF (core/Activation.hpp): ScriptEngine::Update skips it before the lookup too. One switched on later and then reaching the lookup warns
+    // once in the app, as any missing script does.
     {
         std::set<std::string> unresolved;
         for (const auto entity : m_registry.view<ScriptComponent>()) {
             const ScriptComponent& script = m_registry.get<ScriptComponent>(entity);
             if (!script.isEnabled) continue;
+            if (!Activation::IsActive(m_registry, entity)) continue;
             if (script.scriptName != "LightFlickerScript" && ScriptRegistry::Get().Find(script.scriptName) == nullptr) unresolved.insert(script.scriptName);
         }
         if (!unresolved.empty()) {

@@ -1,0 +1,13 @@
+diff --git a/src/core/EntityListCodec.cpp b/src/core/EntityListCodec.cpp
+index 8a326c7..dff57ab 100644
+--- a/src/core/EntityListCodec.cpp
++++ b/src/core/EntityListCodec.cpp
+@@ -225,7 +225,7 @@ std::vector<entt::entity> CloneSubtree(entt::registry& registry, entt::entity ro
+     // share its identity with its copy. Inert in a registry that is not in use.
+     std::vector<entt::entity> copies = ReadArray(
+         registry, document["Entities"].AsArray(),
+-        [&registry](entt::entity entity, const Json::Value&) { EntityIds::AssignIfInUse(registry, entity); });
++        [](entt::entity, const Json::Value&) {});
+     if (copies.size() != source.size()) return copies;   // cannot happen: every element is an object
+ 
+     // The root's copy sits beside the original: same parent, same local transform (the codec wrote the

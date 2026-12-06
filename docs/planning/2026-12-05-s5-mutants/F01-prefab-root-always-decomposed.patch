@@ -1,0 +1,14 @@
+diff --git a/src/core/PrefabSerializer.cpp b/src/core/PrefabSerializer.cpp
+index dbb103b..259d6ec 100644
+--- a/src/core/PrefabSerializer.cpp
++++ b/src/core/PrefabSerializer.cpp
+@@ -52,8 +52,7 @@ SerializationResult PrefabSerializer::SavePrefab(entt::registry& registry, entt:
+     TransformComponent placement;
+     const TransformComponent* placed = nullptr;
+     if (const auto* hierarchy = registry.try_get<HierarchyComponent>(entity);
+-        hierarchy != nullptr && hierarchy->parent != entt::null && registry.valid(hierarchy->parent) &&
+-        registry.all_of<TransformComponent>(hierarchy->parent)) {
++        true || hierarchy != nullptr) {
+         if (const auto* local = registry.try_get<TransformComponent>(entity)) {
+             placement = *local;
+             TransformSystem::DecomposeWorld(TransformSystem::GetWorldMatrix(registry, entity), placement);

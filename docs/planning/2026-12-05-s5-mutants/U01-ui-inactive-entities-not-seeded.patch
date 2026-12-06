@@ -1,0 +1,13 @@
+diff --git a/src/core/UISystem.cpp b/src/core/UISystem.cpp
+index df69203..86845ec 100644
+--- a/src/core/UISystem.cpp
++++ b/src/core/UISystem.cpp
+@@ -245,7 +245,7 @@ UICanvas::StackedLayout layoutStacksImpl(entt::registry& registry, const UIRect&
+         // Each switched-off entity and all its descendants. The insert doubles as the cycle guard, and the set is only
+         // ever asked about, never walked, so the order the pool yields them in cannot reach anything.
+         std::vector<entt::entity> pending;
+-        for (const entt::entity root : registry.view<const InactiveComponent>()) {
++        for (const entt::entity root : std::vector<entt::entity>{}) {
+             if (!stacked.hidden.insert(root).second) continue;
+             pending.push_back(root);
+             while (!pending.empty()) {

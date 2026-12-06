@@ -1,0 +1,11 @@
+diff --git a/src/editor/ColliderEdit.cpp b/src/editor/ColliderEdit.cpp
+--- a/src/editor/ColliderEdit.cpp
++++ b/src/editor/ColliderEdit.cpp
+@@ -242,7 +242,6 @@
+     case Kind::Capsule: {
+         const auto& capsule = registry.get<CapsuleColliderComponent>(entity);
+         state.startCenter = capsule.center;
+-        state.startRadius = capsule.radius;
+         state.authoredHeight = capsule.height;
+         // The height the solver sees: never below the two caps, so a capsule that is a ball starts from the ball's height and the end
+         // handle then follows the mouse from where it is drawn.

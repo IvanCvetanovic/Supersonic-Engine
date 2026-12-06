@@ -1,0 +1,8 @@
+11-11	KILLED	test_collideredit (exit 1, again 1)	if (translate || rotate || scale) current = ViewportTool::Transform;
+12-12	KILLED	test_collideredit (exit 1, again 1)	if (collider) current = ViewportTool::Collider;
+17-17	KILLED	test_collideredit (exit 1, again 1)	if (brushOwnsClick || toolOwnsPointer || !imageClicked) return false;
+22-22	NOFIT-compile		PickOptions options;
+23-23	KILLED	test_collideredit (exit 1, again 1)	if (const auto* debugView = registry.ctx().find<DebugDrawSettings>()) options.includeColliderOnly = debugView->colliders;
+32-32	SURVIVED		if (!ImGuizmo::IsUsingAny()) return;
+33-33	KILLED	test_collideredit (exit 1, again 1)	ImGuizmo::Enable(false);
+34-34	KILLED	test_collideredit (exit 1, again 1)	ImGuizmo::Enable(true);

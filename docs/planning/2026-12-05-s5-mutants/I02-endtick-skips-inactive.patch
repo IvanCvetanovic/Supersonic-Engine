@@ -1,0 +1,12 @@
+diff --git a/src/core/InterpolationSystem.cpp b/src/core/InterpolationSystem.cpp
+index 9d7f3bd..08ce116 100644
+--- a/src/core/InterpolationSystem.cpp
++++ b/src/core/InterpolationSystem.cpp
+@@ -110,6 +110,7 @@ void InterpolationSystem::EndTick(entt::registry& registry) {
+     for (auto entity : registry.view<InterpolatedTransformComponent, TransformComponent>()) {
+         auto& interp = registry.get<InterpolatedTransformComponent>(entity);
+         const auto& transform = registry.get<TransformComponent>(entity);
++        if (registry.all_of<InactiveComponent>(entity)) continue;
+ 
+         interp.currentPosition = transform.position;
+         interp.currentRotation = transform.rotation;

@@ -1,0 +1,14 @@
+diff --git a/src/core/DebugDraw.cpp b/src/core/DebugDraw.cpp
+index 4b70a61..e5c1b2d 100644
+--- a/src/core/DebugDraw.cpp
++++ b/src/core/DebugDraw.cpp
+@@ -450,8 +450,7 @@ uint32_t EmitColliders(entt::registry& registry, WorldShapes& shapes, const Debu
+ 
+     for (const entt::entity entity : registry.view<WorldTransformComponent>()) {
+         const Kind kind = kindOf(registry, entity);
+-        if (kind == Kind::None) continue;
+-        if (anyInactive && !Activation::IsActive(registry, entity)) continue;
++        (void)anyInactive; if (kind == Kind::None) continue;
+ 
+         const glm::mat4& world = registry.get<WorldTransformComponent>(entity).matrix;
+         const glm::vec4 colour = classColour(registry, entity, isTriggerOf(registry, entity, kind), palette);

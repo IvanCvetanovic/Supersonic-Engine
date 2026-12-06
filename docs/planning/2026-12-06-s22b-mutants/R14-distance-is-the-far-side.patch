@@ -1,0 +1,12 @@
+diff --git a/src/core/Raycast.cpp b/src/core/Raycast.cpp
+--- a/src/core/Raycast.cpp
++++ b/src/core/Raycast.cpp
+@@ -232,7 +232,7 @@
+     // When the ray enters the shape ahead of the origin the entry is the distance; when the origin is inside it, the entry is
+     // negative and the first surface ahead of the viewer is the exit.
+     const auto consider = [&](entt::entity entity, float tNear, float tFar) {
+-        const float hitDistance = tNear >= 0.0f ? tNear : tFar;
++        const float hitDistance = tFar;
+         if (hitDistance >= 0.0f && hitDistance < minDistance) {
+             minDistance = hitDistance;
+             closestEntity = entity;

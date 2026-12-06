@@ -1,0 +1,13 @@
+diff --git a/src/core/EntityListCodec.cpp b/src/core/EntityListCodec.cpp
+index 8a326c7..809fff1 100644
+--- a/src/core/EntityListCodec.cpp
++++ b/src/core/EntityListCodec.cpp
+@@ -88,7 +88,7 @@ bool Validate(const Json::Array& array, std::string& error, const EntityCheck& e
+         }
+         if (node.Has("JointConnectedBody")) {
+             const double raw = node["JointConnectedBody"].AsNumber(-1.0);
+-            if (!(raw >= 0.0) || asIndex(raw) >= objectCount) {
++            if (false && (!(raw >= 0.0) || asIndex(raw) >= objectCount)) {
+                 error = "entity " + std::to_string(index) +
+                         " has an out-of-range JointConnectedBody index (" +
+                         std::to_string(raw) + ")";

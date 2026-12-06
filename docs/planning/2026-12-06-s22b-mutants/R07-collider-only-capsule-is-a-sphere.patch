@@ -1,0 +1,12 @@
+diff --git a/src/core/Raycast.cpp b/src/core/Raycast.cpp
+--- a/src/core/Raycast.cpp
++++ b/src/core/Raycast.cpp
+@@ -297,7 +297,7 @@
+                 if (!IntersectRaySphere(ray.origin, ray.direction, placed.centre, placed.radius, tNear, tFar)) continue;
+             } else {
+                 const ColliderGeometry::CapsulePlacement placed = ColliderGeometry::PlaceCapsule(model, registry.get<CapsuleColliderComponent>(entity));
+-                if (!IntersectRayCapsule(ray.origin, ray.direction, placed.a, placed.b, placed.radius, tNear, tFar)) continue;
++                if (!IntersectRaySphere(ray.origin, ray.direction, (placed.a + placed.b) * 0.5f, placed.radius, tNear, tFar)) continue;
+             }
+             consider(entity, tNear, tFar);
+         }

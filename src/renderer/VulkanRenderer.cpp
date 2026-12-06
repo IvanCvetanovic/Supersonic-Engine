@@ -1,4 +1,5 @@
 #include "renderer/VulkanRenderer.hpp"
+#include "core/Activation.hpp"
 #include "core/Profiler.hpp"
 #include "core/RenderSettings.hpp"
 #include "core/EnvironmentSettings.hpp"
@@ -974,12 +975,18 @@ void VulkanRenderer::syncProbes(entt::registry& registry) {
     // same way every frame or the object between them flickers. entt's view
     // order is stable within a run, which is enough: the answer only has to be
     // consistent, not meaningful.
+    const bool anyInactive = Activation::Any(registry);
+
     auto probes = registry.view<ReflectionProbeComponent, TransformComponent>();
     for (auto entity : probes) {
         auto& probe = registry.get<ReflectionProbeComponent>(entity);
 
-        if (nextSlot >= VulkanPipeline::kMaxEnvironmentProbes || probe.hdriPath.empty()) {
-            // Over the cap, or authored but naming nothing. Either way the
+        // A probe that is switched off lights nothing and claims no slot: it takes the same branch as one over the cap
+        // and MUST set the slot to -1, not merely skip - a plain continue would leave the slot the probe held last frame,
+        // and the placement loop below would go on placing it.
+        if (nextSlot >= VulkanPipeline::kMaxEnvironmentProbes || probe.hdriPath.empty() ||
+            (anyInactive && !Activation::IsActive(registry, entity))) {
+            // Over the cap, or authored but naming nothing, or switched off. Either way the
             // objects inside it fall back to the scene-wide environment rather
             // than to a slot holding somebody else's room.
             probe.resolvedSlot = -1;
@@ -1036,6 +1043,8 @@ void VulkanRenderer::syncProbes(entt::registry& registry) {
         auto& renderable = registry.get<RenderableComponent>(entity);
         renderable.probeSlot = 0;
         if (placedCount == 0) continue;
+        // Not drawn, so it needs no probe: this is the per-object loop, and the work worth skipping.
+        if (anyInactive && !Activation::IsActive(registry, entity)) continue;
 
         const glm::vec3 centre = renderableCentre(registry, entity, renderable);
 
@@ -1264,7 +1273,14 @@ glm::vec3 VulkanRenderer::gatherLights(entt::registry& registry, UniformBufferOb
 
     // Said once per change rather than once per frame. Silence is what made
     // the old behaviour so hard to account for.
-    const size_t authored = registry.view<LightComponent>().size();
+    // Lights that exist for the scene: a switched-off one is neither selected nor counted in the over-cap message.
+    size_t authored = registry.view<LightComponent>().size();
+    if (Activation::Any(registry)) {
+        authored = 0;
+        for (const auto entity : registry.view<LightComponent>()) {
+            if (Activation::IsActive(registry, entity)) ++authored;
+        }
+    }
     if (authored > static_cast<size_t>(kMaxLights)) {
         if (m_lightCapReportedFor != authored) {
             m_lightCapReportedFor = authored;

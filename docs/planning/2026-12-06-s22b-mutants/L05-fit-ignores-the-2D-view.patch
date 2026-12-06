@@ -1,0 +1,12 @@
+diff --git a/src/editor/InspectorPanel.cpp b/src/editor/InspectorPanel.cpp
+--- a/src/editor/InspectorPanel.cpp
++++ b/src/editor/InspectorPanel.cpp
+@@ -2227,7 +2227,7 @@
+     const auto* renderable = registry.try_get<RenderableComponent>(entity);
+     ImGui::BeginDisabled(renderable == nullptr);
+     if (ImGui::Button((std::string("Fit to mesh bounds") + idSuffix).c_str()) && renderable != nullptr) {
+-        ColliderEdit::FitToBounds(registry, entity, kind, renderable->localBoundsMin, renderable->localBoundsMax, m_viewIs2D);
++        ColliderEdit::FitToBounds(registry, entity, kind, renderable->localBoundsMin, renderable->localBoundsMax, false);
+     }
+     ImGui::EndDisabled();
+     if (renderable == nullptr && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {

@@ -1,0 +1,14 @@
+diff --git a/src/core/RenderSystem.cpp b/src/core/RenderSystem.cpp
+index cbd10c2..6705b52 100644
+--- a/src/core/RenderSystem.cpp
++++ b/src/core/RenderSystem.cpp
+@@ -436,8 +436,7 @@ void RenderSystem::SyncResources(entt::registry& registry, MeshRegistry& meshes,
+ 
+     auto view = registry.view<RenderableComponent>();
+     for (auto entity : view) {
+-        auto& renderable = view.get<RenderableComponent>(entity);
+-        if (anyInactive && !Activation::IsActive(registry, entity)) continue;
++        (void)anyInactive; auto& renderable = view.get<RenderableComponent>(entity);
+ 
+         auto* meshComponent = registry.try_get<MeshComponent>(entity);
+         const auto* materialComponent = registry.try_get<MaterialComponent>(entity);

@@ -66,7 +66,7 @@ CI passes explicitly.
 | `SUPERSONIC_BUILD_SCRIPT_PLUGIN` | same | `GameScripts`, the sample hot-reload plugin |
 | `SUPERSONIC_BUILD_TESTS` | same | The engine's own suites |
 | `SUPERSONIC_BUILD_HEADLESS` | same | `SupersonicHeadless`, the engine's run with no window, device or audio (`--headless`, `core/HeadlessRun.hpp`). It links `SupersonicCore` and, on Linux, `-Wl,--as-needed`, so its dynamic dependencies are the C and C++ runtimes and nothing of Vulkan, X11 or ALSA (`SupersonicEngine --headless` still needs the Vulkan loader to start: it names a `SupersonicApp`). A game that builds the engine as a subproject gets neither the option nor the target unless it asks |
-| `SUPERSONIC_BUILD_BENCHMARKS` | OFF everywhere | `tools/bench`: `physics_bench` (four scenes: a stack, queries, joint chains and kinematic platforms across static triggers; ms/step and a bitwise checksum of the result, the checksums held by `tools/check.sh bench`) and `dedupe_bench` (hull deduplication, grid against all-pairs) and `speed_bench` (the four speed scenes of `tests/SpeedScenes.hpp` timed with a checksum, and the writer of the `.scene` files `tools/speed.py` runs: `--write-scenes`, `--print-cpu-counts`, `--print-allocations`). Not in ctest - a timing has no pass or fail. Build Release, run before and after a change: the timings may move, the checksums must not |
+| `SUPERSONIC_BUILD_BENCHMARKS` | OFF everywhere | `tools/bench`: `physics_bench` (four scenes: a stack, queries, joint chains and kinematic platforms across static triggers; ms/step and a bitwise checksum of the result, the checksums held by `tools/check.sh bench`) and `spawn_bench` (a four-entity prefab instantiated and destroyed 10,000 times against the same instance switched off and on, and fifty subtree destroys in a 5,000-entity world with and without a hierarchy: the measurement the card's pool is gated on) and `dedupe_bench` (hull deduplication, grid against all-pairs) and `speed_bench` (the four speed scenes of `tests/SpeedScenes.hpp` timed with a checksum, and the writer of the `.scene` files `tools/speed.py` runs: `--write-scenes`, `--print-cpu-counts`, `--print-allocations`). Not in ctest - a timing has no pass or fail. Build Release, run before and after a change: the timings may move, the checksums must not |
 | `SUPERSONIC_WERROR` | OFF | Warnings in the engine's own code and suites are errors (vendored code is compiled with its warnings off, so it is not held to this). PRIVATE where applied, so it costs a game nothing. `tools/check.sh build` turns it on |
 | `SUPERSONIC_PRECOMPILE_HEADERS` | ON | Precompiles `vulkan.hpp`, EnTT, GLM and the standard headers for the engine's own translation units. PRIVATE to `SupersonicCore`, so a game's targets compile exactly as before; off if a build tool of yours dislikes a precompiled header (ccache caches nothing behind one without its `pch_defines,time_macros` sloppiness) |
 | `SUPERSONIC_ENABLE_VALIDATION` | `AUTO` | `ON`, `OFF` or `AUTO`. `AUTO` requests the validation layers on Debug only; `ON` validates in every configuration (CI's Release validation leg), `OFF` in none. A missing layer is a loud warning, not an error |
@@ -132,7 +132,7 @@ The probe's suite runs with `ctest --no-tests=error`, so a suite that was no lon
 ctest --test-dir build -C Debug --output-on-failure
 ```
 
-Seventy-seven suites. Rather than repeat the list here - the copy that used to
+Eighty suites. Rather than repeat the list here - the copy that used to
 live in this file had fallen thirteen entries behind - see the table in
 [README.md](README.md#testing), or read it from the build, which is where CI
 gets it:
@@ -164,7 +164,7 @@ not use `TEST_MAIN` (the editor, a game's own `main`) still shows the dialog. Th
 sanitizer build compiles with `-D_GLIBCXX_ASSERTIONS` for the same reason: an out-of-range
 subscript is an abort there too, not silence.
 
-Beside those, `test_simdriver` and `test_hotreload` can end **Skipped** (exit 77, a `SKIPPED:` line, `SKIP_RETURN_CODE 77`), because a leg each holds cannot run in every tree: `test_simdriver` without `GameScripts` beside the test binary (the build copies the plugin there when the plugin is built: `SUPERSONIC_BUILD_SCRIPT_PLUGIN=OFF` trees have none) and `test_hotreload` as a privileged user (root writes into the read-only plugin folder the contrast needs). Everything else they check passed; the line says what did not run. A suite does it through `::test::notChecked(what)` in `tests/TestHarness.hpp`.
+Beside those, `test_simdriver`, `test_hotreload` and `test_activation` can end **Skipped** (exit 77, a `SKIPPED:` line, `SKIP_RETURN_CODE 77`), because a leg each holds cannot run in every tree: `test_activation` on a machine that cannot start an audio voice (no device: its leg that watches a switched-off source's voice stop says NOT CHECKED, and the decision it watches is held without one), `test_simdriver` without `GameScripts` beside the test binary (the build copies the plugin there when the plugin is built: `SUPERSONIC_BUILD_SCRIPT_PLUGIN=OFF` trees have none) and `test_hotreload` as a privileged user (root writes into the read-only plugin folder the contrast needs). Everything else they check passed; the line says what did not run. A suite does it through `::test::notChecked(what)` in `tests/TestHarness.hpp`.
 
 Two more tests are listed beside them and are not suites. `test_shaderlock` holds the shader build path's tool to what it
 promises (see Shaders below): a `cmake -P` script, `tests/shaderlock/run_shaderlock_test.cmake`, that needs neither a GPU
@@ -370,6 +370,18 @@ along its normal from about the middle of where the two colliders' bounds overla
 between ticks, and `tools/check.sh validation` requires N of at least M minus 2 on it.
 
 ```bash
+# The editor's Collider tool (key C, S22b) on the REAL window, with nobody at the mouse: a program that runs the editor with the tool on and one of four colliders
+# it adds selected, so that --screenshot-ui shows the outline and the handles through ImGui's own Vulkan backend. A hidden window has no pointer, so this shows
+# the tool at rest; dragging is a person's (docs/planning/2026-12-06-s22b-local-handoff.md has the checklist).
+SUPERSONIC_COLLIDER_HOST_SELECT=capsule xvfb-run -a -s "-screen 0 1600x900x24" build/tests/collider_tool_host \
+    --hidden --frames 12 --fixed-step --window 1600x900 --screenshot-ui shot_ui.png
+# SUPERSONIC_COLLIDER_HOST_SELECT=box|sphere|capsule|volume|none, SUPERSONIC_COLLIDER_HOST_TOOL=collider|transform (the control), SUPERSONIC_COLLIDER_HOST_ORTHOGRAPHIC=1
+```
+
+`tests/collider_tool_host.cpp` is built with the suites and is not one. The tool's arithmetic and its ImGui layer are `tests/test_collideredit.cpp`, which needs no window and no
+device; the host is for the one thing that suite cannot say, that the tool draws on the real window.
+
+```bash
 # How frames reach the screen, a ceiling on the frame rate, and the pointer a run starts asking for.
 ./build/Debug/SupersonicEngine.exe --hidden --fixed-step --frames 60 --present auto,vsync   # one switch mid-run
 ./build/Debug/SupersonicEngine.exe --hidden --window 640x360 --frames 601 --max-fps 60
@@ -516,7 +528,7 @@ tools/check.sh                # docs, shaders, build + every suite
 tools/check.sh docs           # the documented counts, the badge, the Testing table, every path a doc names, the shader pin, the golden tables and the tick's twenty step names (tools/verify-tick-steps.sh)
 tools/check.sh asan           # ASan + UBSan + LSan over every suite
 tools/check.sh --help         # all of them: tsan, tidy, options, all
-tools/check.sh frames         # a scene rendered twice: the same picture, and a later frame differs; and a start that cannot succeed exits with its error (tools/verify-failed-start.sh), and the two startup paths no corpus line runs held to what the unmodified app printed (`tools/verify-startup-paths.sh`, below), and `--headless` handed straight to a `SupersonicApp` is refused with its sentence, exit 1, no hang (its `--forward-host` leg)
+tools/check.sh frames         # a scene rendered twice: the same picture, and a later frame differs; a subtree switched off (`"Active": false`) drawn byte for byte as the scene without it, and the control with it on differing (`tools/verify-activation.sh`); and a start that cannot succeed exits with its error (tools/verify-failed-start.sh), and the two startup paths no corpus line runs held to what the unmodified app printed (`tools/verify-startup-paths.sh`, below), and `--headless` handed straight to a `SupersonicApp` is refused with its sentence, exit 1, no hang (its `--forward-host` leg)
 tools/check.sh corpus         # the 29 corpus lines run by the windowed trace host AND the headless one on one tree, every trace column but vp and asp equal, and every recording replayed across the two modes (the windowed half needs a display)
 tools/check.sh options        # tests and plugin OFF, SupersonicHeadless there (MainScene's pin), and a game's view of the engine: tests/subproject
 tools/check.sh headless       # the window-less run held by real processes, NO display needed (one control, (b) of the two-process leg, opens a window where it can: NOT CHECKED without one, a failure under SUPERSONIC_REQUIRE_DISPLAY=1): the four pins and K9 to K12 through SupersonicHeadless, two processes beside one plugin, the exit-code table, the link check (about fifteen seconds with the tree built)

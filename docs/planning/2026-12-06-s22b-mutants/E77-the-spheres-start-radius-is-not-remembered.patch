@@ -1,0 +1,11 @@
+diff --git a/src/editor/ColliderEdit.cpp b/src/editor/ColliderEdit.cpp
+--- a/src/editor/ColliderEdit.cpp
++++ b/src/editor/ColliderEdit.cpp
+@@ -237,7 +237,6 @@
+     case Kind::Sphere:
+         // The radius as the component has it, to which the move is added: the world radius divided by the scale is the radius only to within a
+         // rounding, and a click that wrote it back would change the number by a bit and the scene with it.
+-        state.startRadius = registry.get<SphereColliderComponent>(entity).radius;
+         break;
+     case Kind::Capsule: {
+         const auto& capsule = registry.get<CapsuleColliderComponent>(entity);

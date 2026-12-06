@@ -1,3 +1,4 @@
+#include "core/Activation.hpp"
 #include "core/ParticleSystem.hpp"
 #include "core/JobSystem.hpp"
 #include "core/Log.hpp"
@@ -43,8 +44,13 @@ void ParticleSystem::Update(entt::registry& registry, float deltaTime) {
     const RandomService* random = RandomService::Find(static_cast<const entt::registry&>(registry));
     const uint64_t rootSeed = random != nullptr ? random->RootSeed() : 0u;
 
+    const bool anyInactive = Activation::Any(registry);
+
     auto view = registry.view<TransformComponent, ParticleEmitterComponent>();
     for (auto entity : view) {
+        // A switched-off emitter neither emits nor moves what it has: its particles freeze where they were, and they
+        // are not drawn either (RenderSystem). Skipped BEFORE it joins the list the integration pass walks.
+        if (anyInactive && !Activation::IsActive(registry, entity)) continue;
         const auto& transform = view.get<TransformComponent>(entity);
         auto& emitter = view.get<ParticleEmitterComponent>(entity);
         emitters.push_back(&emitter);

@@ -1,0 +1,14 @@
+diff --git a/src/core/TransformSystem.cpp b/src/core/TransformSystem.cpp
+index 1a22c8e..bd41103 100644
+--- a/src/core/TransformSystem.cpp
++++ b/src/core/TransformSystem.cpp
+@@ -312,8 +312,7 @@ public:
+                 m_pairs.begin(), m_pairs.end(), std::pair<entt::entity, entt::entity>{entity, entt::null},
+                 [](const auto& a, const auto& b) { return entt::to_integral(a.first) < entt::to_integral(b.first); });
+             // Pushed back to front, so the first child is popped, and listed, first.
+-            for (auto it = range.second; it != range.first;) {
+-                --it;
++            for (auto it = range.first; it != range.second; ++it) {
+                 const entt::entity child = it->second;
+                 if (!registry.valid(child) || !seen.insert(child).second) continue;
+                 stack.push_back(child);

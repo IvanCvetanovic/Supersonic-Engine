@@ -1,0 +1,12 @@
+diff --git a/src/core/TransformSystem.cpp b/src/core/TransformSystem.cpp
+index 1a22c8e..923fd32 100644
+--- a/src/core/TransformSystem.cpp
++++ b/src/core/TransformSystem.cpp
+@@ -365,7 +365,6 @@ std::size_t TransformSystem::DestroySubtrees(entt::registry& registry, const std
+     if (hierarchyIsEmpty(registry)) {
+         for (const entt::entity root : roots) {
+             if (root == entt::null || !registry.valid(root)) continue;
+-            registry.destroy(root);
+             ++destroyed;
+         }
+         return destroyed;

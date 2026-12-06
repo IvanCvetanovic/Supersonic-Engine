@@ -1,3 +1,4 @@
+#include "core/Activation.hpp"
 #include "core/AudioSystem.hpp"
 #include "core/Components.hpp"
 #include "core/EcsUtils.hpp"
@@ -79,6 +80,12 @@ size_t AudioSystem::ReloadClip(entt::registry& registry, AudioEngine& audio,
     return interrupted;
 }
 
+bool AudioSystem::ShouldSound(const entt::registry& registry, entt::entity entity, const AudioSourceComponent& source,
+                              bool anyInactive) {
+    if (!source.isPlaying) return false;
+    return !anyInactive || Activation::IsActive(registry, entity);
+}
+
 void AudioSystem::Update(entt::registry& registry, AudioEngine& audio, float deltaTime) {
     (void)deltaTime;
 
@@ -88,7 +95,9 @@ void AudioSystem::Update(entt::registry& registry, AudioEngine& audio, float del
     glm::vec3 listenerRight(1.0f, 0.0f, 0.0f);
     glm::vec3 listenerForward(0.0f, 0.0f, -1.0f);
 
-    if (const auto camEntity = FirstEntityOf(registry.view<CameraComponent>());
+    // The first ACTIVE camera: a camera that is switched off does not hear (core/Activation.hpp). It is not the primary
+    // camera today and that stays the audio card's question.
+    if (const auto camEntity = FirstActiveEntityOf(registry, registry.view<CameraComponent>());
         camEntity != entt::null) {
         const auto& camera = registry.get<CameraComponent>(camEntity);
         listenerPos = camera.position;
@@ -97,11 +106,16 @@ void AudioSystem::Update(entt::registry& registry, AudioEngine& audio, float del
     }
     (void)listenerForward; // reserved for cone attenuation / doppler
 
+    const bool anyInactive = Activation::Any(registry);
+
     for (auto entity : registry.view<TransformComponent, AudioSourceComponent>()) {
         const auto& transform = registry.get<TransformComponent>(entity);
         auto& source = registry.get<AudioSourceComponent>(entity);
 
-        if (!source.isPlaying) {
+        // AUDIO IS A REACTION, NOT A SKIP: a source on a switched-off entity is treated as not playing, so the branch
+        // below stops its voice and forgets it. A plain skip would leave it sounding. The authored `isPlaying` is not
+        // touched, so the source starts again when the entity does.
+        if (!ShouldSound(registry, entity, source, anyInactive)) {
             if (source.voice != AudioEngine::kInvalidVoice) {
                 audio.Stop(source.voice);
                 source.voice = AudioEngine::kInvalidVoice;

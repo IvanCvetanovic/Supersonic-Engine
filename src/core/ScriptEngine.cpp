@@ -1,3 +1,4 @@
+#include "core/Activation.hpp"
 #include "core/ScriptEngine.hpp"
 #include "core/EntityLookup.hpp"
 #include "core/EventQueue.hpp"
@@ -534,27 +535,78 @@ int scriptContactAtEx(void* opaque, SupersonicEntity entity, int index,
     return contactAtDetail(opaque, entity, index, outOther, outNormal, outPhase, outIsTrigger, outPoint, outImpulse, outApproachSpeed);
 }
 
+// Bounded. A script spawning every frame without meaning to would otherwise
+// fill memory before anyone noticed, and the symptom would be an
+// out-of-memory crash rather than a scene full of crates.
+constexpr size_t kMaxSpawnsPerFrame = 256;
+
 void scriptSpawnPrefab(void* opaque, const char* prefabPath, const float position[3]) {
     auto* registry = static_cast<entt::registry*>(opaque);
     if (!registry || !prefabPath) return;
 
     ScriptEngine::PendingCommands& queue = commandsFor(*registry);
-
-    // Bounded. A script spawning every frame without meaning to would otherwise
-    // fill memory before anyone noticed, and the symptom would be an
-    // out-of-memory crash rather than a scene full of crates.
-    constexpr size_t kMaxSpawnsPerFrame = 256;
     if (queue.spawns.size() >= kMaxSpawnsPerFrame) return;
 
     ScriptEngine::PendingCommands::Spawn spawn;
     spawn.prefabPath = prefabPath;
     if (position) spawn.position = glm::vec3(position[0], position[1], position[2]);
     // Reserved now, applied later: the entity does not exist until the frame boundary, but
-    // its identity can already be decided. kNone in a registry that is not in use. Inert
-    // until the script ABI has a way to hand it back (S4); here it makes the id the spawn
-    // will have a property of the queue and not of whichever spawn happens to be applied first.
+    // its identity can already be decided. kNone in a registry that is not in use. This slot hands
+    // it to nobody (spawnPrefabEx below does); here it makes the id the spawn will have a property
+    // of the queue and not of whichever spawn happens to be applied first.
     spawn.reservedId = EntityIds::Reserve(*registry);
     queue.spawns.push_back(std::move(spawn));
+}
+
+// 14.5. The same queue, the same cap, the same id reserved when the spawn is queued, and the token for that id handed back: a
+// script can name the thing it spawned before it exists (setActive it, setPosition it). The token names nothing until the
+// boundary - EntityOf finds no entity with that id yet - and the entity that is created there takes exactly that id
+// (InstantiatePrefab's reservedId). A refusal is 0: no path, the cap, or ids that have run out; a spawn that is accepted and
+// then fails (a prefab that is missing) leaves its token naming nothing for good.
+//
+// Handing a script a token for an entity-to-be puts the registry in use for stable ids, as handing it any other token does
+// (TokenOf): a registry that was never in use would reserve nothing, and the answer would be a 0 that is not a refusal.
+SupersonicEntity scriptSpawnPrefabEx(void* opaque, const char* prefabPath, const float position[3]) {
+    auto* registry = static_cast<entt::registry*>(opaque);
+    if (!registry || !prefabPath || !*prefabPath) return SUPERSONIC_ENTITY_NONE;
+
+    ScriptEngine::PendingCommands& queue = commandsFor(*registry);
+    if (queue.spawns.size() >= kMaxSpawnsPerFrame) return SUPERSONIC_ENTITY_NONE;
+
+    EntityIds::Attach(*registry);
+    const EntityIds::Id reserved = EntityIds::Reserve(*registry);
+    if (reserved == EntityIds::kNone) return SUPERSONIC_ENTITY_NONE;   // the ids ran out: it cannot be named, so it is not queued
+
+    ScriptEngine::PendingCommands::Spawn spawn;
+    spawn.prefabPath = prefabPath;
+    if (position) spawn.position = glm::vec3(position[0], position[1], position[2]);
+    spawn.reservedId = reserved;
+    queue.spawns.push_back(std::move(spawn));
+    return ScriptEngine::TokenFromId(*registry, reserved);
+}
+
+// 14.5. Queued, for the reason spawn, destroy and setPosition are: applied the moment it was asked, the first switch-off of a pass
+// would be invisible to the systems that have already looked and visible to the scripts that run after it. The target is kept as
+// an ID, not a handle, so a token returned by spawnPrefabEx in this very pass reaches the entity the same boundary creates; the
+// scene the token belongs to is checked now (IdFromToken refuses another scene's) and the id is resolved when the op is applied.
+void scriptSetActive(void* opaque, SupersonicEntity entity, int active) {
+    auto* registry = static_cast<entt::registry*>(opaque);
+    if (!registry) return;
+    const EntityIds::Id id = ScriptEngine::IdFromToken(*registry, entity);
+    if (id == EntityIds::kNone) return;
+    ScriptEngine::PendingCommands::ActivationOp op;
+    op.id = id;
+    op.active = active != 0;
+    commandsFor(*registry).activations.push_back(op);
+}
+
+// 14.5. What the pass began with: nothing a script of this pass queued has been applied.
+int scriptIsActive(void* opaque, SupersonicEntity entity) {
+    auto* registry = static_cast<entt::registry*>(opaque);
+    if (!registry) return 0;
+    const entt::entity handle = ScriptEngine::EntityOf(*registry, entity);
+    if (handle == entt::null) return 0;
+    return Activation::IsActive(*registry, handle) ? 1 : 0;
 }
 
 void scriptLoadScene(void* opaque, const char* scenePath) {
@@ -1064,7 +1116,8 @@ ScriptEngine::Blocks ScriptEngine::MakeBlocks(entt::registry& registry, RandomBi
                               scriptAddForce, scriptLoadScene,
                               scriptEntityValid, scriptGetPosition,
                               scriptGetWorldPosition, scriptSetPosition,
-                              scriptContactAtEx},
+                              scriptContactAtEx,
+                              scriptSpawnPrefabEx, scriptSetActive, scriptIsActive},
         SupersonicScriptLog{nullptr, scriptLogMessage},
         SupersonicScriptLookup{&registry, scriptFindByName, scriptFindAllByName, scriptGetName,
                                scriptIsInGroup, scriptFindInGroup, scriptAddToGroup,
@@ -1176,11 +1229,16 @@ void ScriptEngine::Update(entt::registry& registry, float deltaTime) {
     std::vector<Result> results;
     results.reserve(view.size());
 
+    // A script on a switched-off entity does not run (core/Activation.hpp), exactly as one that is not enabled: the
+    // script clock keeps running with the simulation and is not restarted when the entity comes back.
+    const bool anyInactive = Activation::Any(registry);
+
     for (auto entity : view) {
         auto* transform = registry.try_get<TransformComponent>(entity);
         auto& script = view.get<ScriptComponent>(entity);
 
         if (!script.isEnabled) continue;
+        if (anyInactive && !Activation::IsActive(registry, entity)) continue;
 
         // Per-entity clock, so oscillators can be rewound and phase-offset from
         // one another. A single file-static made that impossible.
@@ -1398,13 +1456,35 @@ void ScriptEngine::ApplyPendingCommands(entt::registry& registry, size_t* outSpa
         }
     }
 
-    // Children first, or they are left pointing at a released handle - and
-    // EnTT recycles handles, so a stale parent link does not dangle, it
-    // silently resolves to a different entity later. For every destroy of the
-    // tick in one walk of the hierarchy: this used to be a walk per destroy,
-    // and a tick that destroyed fifty bullets walked every parented entity in
-    // the scene fifty times over.
-    TransformSystem::OnParentsDestroyed(registry, work.destroys);
+    // The activation changes the scripts of this tick asked for (14.5): after the spawns, so a token a script was handed for a spawn
+    // names an entity by now, and after setPosition, so a script that places an entity and switches it on is placed first (and
+    // SetActive(true) then forgets that the entity was drawn where it was, so it appears where it was put); before the destroys, so
+    // an entity that is about to go is still there to be skipped for the right reason.
+    //
+    // CANONICAL ORDER, so the outcome does not depend on the order the scripts ran in (pool order, which depends on how components
+    // were added): every switch-ON first and then every switch-OFF, each by the target's id. Two scripts that disagree about one
+    // entity leave it inactive whichever asked first, and a pass that asks for both ends on different entities applies each.
+    // Targets are resolved by id, here, and not by the handle the script's token named: an entity that is gone is skipped, and one
+    // that a spawn above has just created is found.
+    if (!work.activations.empty()) {
+        std::sort(work.activations.begin(), work.activations.end(),
+                  [](const PendingCommands::ActivationOp& a, const PendingCommands::ActivationOp& b) {
+                      if (a.active != b.active) return a.active;   // switch-ons before switch-offs
+                      return a.id < b.id;
+                  });
+        for (const PendingCommands::ActivationOp& op : work.activations) {
+            const entt::entity target = EntityIds::Find(registry, op.id);
+            if (target == entt::null || !registry.valid(target)) continue;
+            Activation::SetActive(registry, target, op.active);
+        }
+    }
+
+    // A destroy takes the SUBTREE (14.5): the entity and everything under it, children first, each entity once however the roots
+    // are listed - a child and its parent, the same entity twice, a descendant queued before its root. It used to promote the
+    // children to roots where they stood (the editor still does, as "Delete (keep children)"). One walk of the hierarchy for every
+    // destroy of the tick, as the per-destroy walk it replaced was, and none at all when nothing in the registry has a parent.
+    std::vector<entt::entity> doomed;
+    TransformSystem::CollectSubtrees(registry, work.destroys, doomed);
 
     // Only INSIDE a tick: this is the engine emitting from tick code, which is legal, and a call from
     // anywhere else (a suite, a game driving its own loop) is not an author's refused emit and must not
@@ -1420,10 +1500,10 @@ void ScriptEngine::ApplyPendingCommands(entt::registry& registry, size_t* outSpa
     // order, which is pool order, which depends on how components were added; and the queue's bound keeps
     // the FIRST 4096 events emitted, so with more destroys than that in one tick the events that survived
     // would depend on it, and so would the state hash - from an emit the author never wrote.
-    if (EventQueue::InTick(registry) && !work.destroys.empty()) {
+    if (EventQueue::InTick(registry) && !doomed.empty()) {
         std::vector<EntityIds::Id> named;
-        named.reserve(work.destroys.size());
-        for (const entt::entity entity : work.destroys) {
+        named.reserve(doomed.size());
+        for (const entt::entity entity : doomed) {
             if (!registry.valid(entity)) continue;
             if (const EntityIds::Id id = EntityIds::Of(registry, entity); id != EntityIds::kNone) named.push_back(id);
         }
@@ -1438,14 +1518,7 @@ void ScriptEngine::ApplyPendingCommands(entt::registry& registry, size_t* outSpa
         }
     }
 
-    size_t destroyed = 0;
-    for (const entt::entity entity : work.destroys) {
-        // Re-checked, because a script can queue the same entity twice and two
-        // scripts can destroy the same entity in one frame.
-        if (!registry.valid(entity)) continue;
-        registry.destroy(entity);
-        ++destroyed;
-    }
+    const size_t destroyed = TransformSystem::DestroySubtrees(registry, work.destroys);
 
     if (outSpawned) *outSpawned = spawned;
     if (outDestroyed) *outDestroyed = destroyed;

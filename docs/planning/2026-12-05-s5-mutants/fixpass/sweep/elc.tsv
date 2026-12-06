@@ -1,0 +1,23 @@
+204-204	KILLED	test_prefabtree (exit -11, again -11)	if (root == entt::null || !registry.valid(root)) return {};
+206-206	NOFIT-compile		std::vector<entt::entity> source;
+207-207	KILLED	test_prefabtree (exit -11, again -11)	TransformSystem::CollectSubtree(registry, root, source);
+210-211	SURVIVED		SUPERSONIC_LOG_WARN("EntityListCodec") << "Could not copy a subtree of " << source.size() << " entities: more than the " << kMaxTreeEntities << " a tr
+217-217	NOFIT-compile		std::ostringstream text;
+218-218	KILLED	test_prefabtree (exit 1, again 1)	text.precision(std::numeric_limits<float>::max_digits10);
+219-219	KILLED	test_prefabtree (exit 1, again 1)	text << "{\n  \"Entities\": [\n";
+220-220	KILLED	test_prefabtree (exit 1, again 1)	WriteArray(registry, source, text, "    ");
+221-221	KILLED	test_prefabtree (exit 1, again 1)	text << "  ]\n}\n";
+223-223	NOFIT-compile		Json::Value document;
+224-224	NOFIT-compile		std::string error;
+226-226	SURVIVED		SUPERSONIC_LOG_WARN("EntityListCodec") << "Could not copy a subtree: " << error << std::endl;
+232-234	NOFIT-compile		std::vector<entt::entity> copies = ReadArray( registry, document["Entities"].AsArray(), [&registry](entt::entity entity, const Json::Value&) { EntityI
+235-235	SURVIVED		if (copies.size() != source.size()) return copies;   // cannot happen: every element is an object
+237-237	NOFIT-compile		std::unordered_set<entt::entity> inside(source.begin(), source.end());   // membership only
+244-244	NOFIT-compile		entt::entity originalParent = entt::null;
+245-245	KILLED	test_prefabtree (exit -6, again -6)	if (const auto* hierarchy = registry.try_get<HierarchyComponent>(source.front())) originalParent = hierarchy->parent;
+247-247	KILLED	test_prefabtree (exit -6, again -6)	registry.emplace<HierarchyComponent>(copies.front(), originalParent);
+254-254	NOFIT-compile		const auto* sourceJoint = registry.try_get<JointComponent>(source[i]);
+255-255	NOFIT-compile		auto* copyJoint = registry.try_get<JointComponent>(copies[i]);
+256-256	KILLED	test_prefabtree (exit -11, again -11)	if (sourceJoint == nullptr || copyJoint == nullptr) continue;
+257-257	NOFIT-compile		const entt::entity partner = sourceJoint->connectedBody;
+259-259	KILLED	test_prefabtree (exit 1, again 1)	copyJoint->connectedBody = partner;

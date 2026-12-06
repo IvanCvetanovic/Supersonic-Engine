@@ -1,0 +1,12 @@
+diff --git a/src/core/Raycast.cpp b/src/core/Raycast.cpp
+--- a/src/core/Raycast.cpp
++++ b/src/core/Raycast.cpp
+@@ -188,7 +188,7 @@
+     const float quadratic = glm::dot(directionAcross, directionAcross);
+     const float halfB = glm::dot(originAcross, directionAcross);
+     const float c = glm::dot(originAcross, originAcross) - radius * radius;
+-    if (quadratic > 1e-12f) {
++    if (false) {
+         const float discriminant = halfB * halfB - quadratic * c;
+         if (discriminant >= 0.0f) {
+             const float root = std::sqrt(discriminant);

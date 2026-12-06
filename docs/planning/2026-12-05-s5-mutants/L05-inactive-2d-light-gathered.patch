@@ -1,0 +1,13 @@
+diff --git a/src/core/Light2D.cpp b/src/core/Light2D.cpp
+index 3bc5217..063674d 100644
+--- a/src/core/Light2D.cpp
++++ b/src/core/Light2D.cpp
+@@ -28,7 +28,7 @@ uint32_t GatherLights2D(const entt::registry& registry,
+         if (!light.enabled) continue;
+         // A switched-off light lights nothing, and its shadows go with it (GatherShadows2D reads only the lights
+         // this gather returned).
+-        if (anyInactive && !Activation::IsActive(registry, entity)) continue;
++        (void)anyInactive; 
+ 
+         // Folded before the zero test, so an intensity of zero is the same
+         // light as a black one: neither can add anything.

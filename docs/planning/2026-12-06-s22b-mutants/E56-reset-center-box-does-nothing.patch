@@ -1,0 +1,11 @@
+diff --git a/src/editor/ColliderEdit.cpp b/src/editor/ColliderEdit.cpp
+--- a/src/editor/ColliderEdit.cpp
++++ b/src/editor/ColliderEdit.cpp
+@@ -529,7 +529,6 @@
+     switch (kind) {
+     case Kind::Box:
+         if (auto* box = registry.try_get<BoxColliderComponent>(entity)) {
+-            box->center = glm::vec3(0.0f);
+             return true;
+         }
+         return false;

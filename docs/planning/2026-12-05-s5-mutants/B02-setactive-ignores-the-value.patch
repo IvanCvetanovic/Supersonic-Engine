@@ -1,0 +1,13 @@
+diff --git a/src/core/ScriptEngine.cpp b/src/core/ScriptEngine.cpp
+index 9047fd2..ffa87c1 100644
+--- a/src/core/ScriptEngine.cpp
++++ b/src/core/ScriptEngine.cpp
+@@ -501,7 +501,7 @@ void scriptSetActive(void* opaque, SupersonicEntity entity, int active) {
+     if (id == EntityIds::kNone) return;
+     ScriptEngine::PendingCommands::ActivationOp op;
+     op.id = id;
+-    op.active = active != 0;
++    op.active = false; (void)active;
+     commandsFor(*registry).activations.push_back(op);
+ }
+ 

@@ -6,6 +6,7 @@
 #include "imgui.h"
 #include "ImGuizmo.h"
 #include "core/Components.hpp"
+#include "editor/ColliderEdit.hpp"
 
 namespace Supersonic {
 
@@ -32,6 +33,10 @@ public:
         const ImVec2& viewportPos,
         const ImVec2& viewportSize
     );
+
+    // Whether the viewport is the 2D (orthographic) view, set by the editor each frame before OnImGuiRender. A collider's "Fit to mesh
+    // bounds" leaves the depth alone in it: a 2D level's depth is draw order, not geometry.
+    void SetViewIs2D(bool twoD) { m_viewIs2D = twoD; }
 
     ImGuizmo::OPERATION GetGizmoOperation() const { return m_gizmoOperation; }
     void SetGizmoOperation(ImGuizmo::OPERATION op) { m_gizmoOperation = op; }
@@ -86,6 +91,12 @@ private:
     static void decomposeToTransform(const glm::mat4& model, TransformComponent& transform);
 
     ImGuizmo::OPERATION m_gizmoOperation{ImGuizmo::TRANSLATE};
+    bool m_viewIs2D{false};
+
+    // The one-line note under a collider that the solver does not use because the entity carries a stronger one, and, for a box, a sphere
+    // and a capsule, the "Fit to mesh bounds" and "Reset center" buttons (card S22b).
+    void drawColliderNote(entt::registry& registry, entt::entity entity, ColliderEdit::Kind kind);
+    void drawColliderButtons(entt::registry& registry, entt::entity entity, ColliderEdit::Kind kind, const char* idSuffix);
 };
 
 } // namespace Supersonic

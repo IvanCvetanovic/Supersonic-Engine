@@ -1,0 +1,12 @@
+diff --git a/src/core/Activation.cpp b/src/core/Activation.cpp
+index 78e224e..b120567 100644
+--- a/src/core/Activation.cpp
++++ b/src/core/Activation.cpp
+@@ -65,6 +65,7 @@ bool SetActive(entt::registry& registry, entt::entity entity, bool active) {
+     } else if (!registry.all_of<InactiveComponent>(entity)) {
+         // Guarded: EnTT asserts when a component is emplaced on an entity that already has it.
+         registry.emplace<InactiveComponent>(entity);
++        if (auto* interp = registry.try_get<InterpolatedTransformComponent>(entity)) interp->captured = false;
+         changed = true;
+     }
+     return changed;

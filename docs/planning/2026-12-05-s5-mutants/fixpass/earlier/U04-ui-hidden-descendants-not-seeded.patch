@@ -1,0 +1,13 @@
+diff --git a/src/core/UISystem.cpp b/src/core/UISystem.cpp
+index 4d807c1..ac53bbe 100644
+--- a/src/core/UISystem.cpp
++++ b/src/core/UISystem.cpp
+@@ -254,7 +254,7 @@ UICanvas::StackedLayout layoutStacksImpl(entt::registry& registry, const UIRect&
+                 const auto it = childrenOf.find(parent);
+                 if (it == childrenOf.end()) continue;
+                 for (const entt::entity child : it->second) {
+-                    if (stacked.hidden.insert(child).second) pending.push_back(child);
++                    stacked.hidden.insert(child);
+                 }
+             }
+         }

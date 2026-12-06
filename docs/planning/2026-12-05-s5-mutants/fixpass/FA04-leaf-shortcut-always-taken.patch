@@ -1,0 +1,13 @@
+diff --git a/src/core/Activation.cpp b/src/core/Activation.cpp
+index f61d552..c32bd6b 100644
+--- a/src/core/Activation.cpp
++++ b/src/core/Activation.cpp
+@@ -78,7 +78,7 @@ void forgetDrawingHistory(entt::registry& registry, entt::entity root) {
+             break;
+         }
+     }
+-    if (!hasChildren) {
++    if (!hasChildren || hasChildren) {
+         forget(root);
+         return;
+     }

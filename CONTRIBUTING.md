@@ -7,7 +7,7 @@ why it is like that".
 ## Before you start
 
 - **Build and run the tests first.** `ctest --test-dir build -C Debug` should be
-  seventy-seven green suites before you change anything (plus `test_shaderlock`, which needs
+  eighty green suites before you change anything (plus `test_shaderlock`, which needs
   only CMake, and `test_reporttext`, which is green, or Skipped when there is no JDK; see
   [AGENTS.md](AGENTS.md)). The two
   labelled `device` (`test_device` and `test_gpupass`) are Skipped, not green, where there is no
@@ -74,6 +74,15 @@ project's own code never is.
 - **Serialization.** A component that is not written by `SceneSerializer` is
   silently destroyed by Play/Stop and by undo. If you add a component with
   authored data, add it to the serializer and to `test_undo` in the same change.
+- **Activation.** Anything that simulates or draws entities tests
+  `Activation::IsActive` (ARCHITECTURE.md 3d): an entity that is switched off, or
+  hangs under one that is, is absent to it - skipped, or reacted to where a skip
+  would leave something running (a sounding voice), and never one of the systems
+  that must see it (the transform pass, the hash, the scene writer). Read
+  `Activation::Any(registry)` ONCE before the loop, not per entity. A system added
+  without the test is caught only by the next person who switches something off,
+  by a body that still collides or a quad that is still drawn; `test_activation`
+  holds a census, and `tools/verify-activation.sh` holds the picture.
 
 ## Style
 

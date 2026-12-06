@@ -1,0 +1,13 @@
+diff --git a/src/core/ComponentCodec.cpp b/src/core/ComponentCodec.cpp
+index 9faf736..6940f45 100644
+--- a/src/core/ComponentCodec.cpp
++++ b/src/core/ComponentCodec.cpp
+@@ -171,7 +171,7 @@ void Write(entt::registry& registry, entt::entity entity, std::ostream& out,
+     // entity of every scene, prefab and snapshot that existed before the flag - writes no key and so the bytes it always
+     // did. The flag is authored data and travels with a scene, a prefab (an instance spawned from an inactive prefab
+     // starts inactive), a duplicate and every undo step. A trailing comma like every member above HasRenderable.
+-    if (registry.all_of<InactiveComponent>(entity)) {
++    if (true) {
+         out << indent << "\"Active\": false,\n";
+     }
+ 

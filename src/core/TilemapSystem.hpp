@@ -6,6 +6,7 @@
 #include <entt/entt.hpp>
 #include <glm/glm.hpp>
 
+#include "core/Activation.hpp"
 #include "core/Components.hpp"
 #include "core/MeshData.hpp"
 #include "core/Raycast.hpp"
@@ -109,8 +110,13 @@ public:
     // that clears a map on a tick would do that for ever.
     template <class Meshes>
     static void Sync(entt::registry& registry, Meshes& meshes) {
+        // A switched-off map is not drawn (the draw gather skips it), so it is not baked or uploaded either: this only
+        // saves the work, and the first frame it is drawn pays for it.
+        const bool anyInactive = Activation::Any(registry);
+
         auto view = registry.view<TilemapComponent, RenderableComponent>();
         for (auto entity : view) {
+            if (anyInactive && !Activation::IsActive(registry, entity)) continue;
             auto& map = view.get<TilemapComponent>(entity);
             auto& renderable = view.get<RenderableComponent>(entity);
 

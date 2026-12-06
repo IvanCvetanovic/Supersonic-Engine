@@ -1,0 +1,11 @@
+diff --git a/src/editor/ColliderEdit.cpp b/src/editor/ColliderEdit.cpp
+--- a/src/editor/ColliderEdit.cpp
++++ b/src/editor/ColliderEdit.cpp
+@@ -641,7 +641,6 @@
+ 
+     // A hull and a heightfield are the debug view's own lines for the entity (the net of a field included), and only for the collider the
+     // solver uses: a shadowed one is not the shape that collides.
+-    if (Effective(registry, entity) != kind) return false;
+     WorldShapes scratch;
+     DebugDrawSettings settings;
+     settings.throughGeometry = true;   // the overlay list, which is what is read below (EmitColliderOf does its own work whatever the switches say)

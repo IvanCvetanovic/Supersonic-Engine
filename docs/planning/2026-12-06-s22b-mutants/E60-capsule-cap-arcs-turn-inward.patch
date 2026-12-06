@@ -1,0 +1,12 @@
+diff --git a/src/editor/ColliderEdit.cpp b/src/editor/ColliderEdit.cpp
+--- a/src/editor/ColliderEdit.cpp
++++ b/src/editor/ColliderEdit.cpp
+@@ -619,7 +619,7 @@
+             for (const glm::vec3& across : {u, v, -u, -v}) out.push_back({low + across * shape.radius, high + across * shape.radius});
+         }
+         for (const glm::vec3& across : {u, v}) {
+-            halfCircle(out, high, across, axis, shape.radius, ring / 2);
++            halfCircle(out, high, across, -axis, shape.radius, ring / 2);
+             halfCircle(out, low, across, -axis, shape.radius, ring / 2);
+         }
+         break;

@@ -1,0 +1,12 @@
+diff --git a/src/editor/ColliderEdit.cpp b/src/editor/ColliderEdit.cpp
+--- a/src/editor/ColliderEdit.cpp
++++ b/src/editor/ColliderEdit.cpp
+@@ -176,7 +176,7 @@
+         if (!(largestOf(shape.scale) > kEpsilonLength)) break;
+         Handle handle;
+         handle.role = Handle::Role::Radius;
+-        handle.direction = right;
++        handle.direction = shape.axes[0];
+         handle.normal = front;
+         handle.position = shape.centre + right * shape.radius;
+         offer(handle);

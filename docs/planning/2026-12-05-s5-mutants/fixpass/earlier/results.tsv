@@ -1,0 +1,23 @@
+E14	clone-outside-joint-partner-lost	CAUGHT	test_prefabtree (exit 1, 290 checks, 1 failures)	78s
+E15	clone-root-not-parented	CAUGHT	test_prefabtree (exit -11)	8s
+T01	collect-siblings-in-reverse-pool-order	CAUGHT	test_prefabtree (exit 1, 290 checks, 1 failures)	11s
+T02	destroy-root-first	CAUGHT	test_prefabtree (exit 1, 290 checks, 1 failures)	7s
+T03	fast-path-destroys-nothing	CAUGHT	test_prefabtree (exit 1, 290 checks, 2 failures); test_scriptabi (exit 1, 588 checks, 3 failures)	7s
+T04	collect-no-cycle-guard	CAUGHT	test_prefabtree (exit -6)	35s
+T07	destroy-skips-subtree-of-later-roots	CAUGHT	test_prefabtree (exit 1, 290 checks, 9 failures); test_scriptabi (exit 1, 588 checks, 5 failures); test_hierarchy (exit 1, 136 checks, 4 failures)	7s
+T08	collect-fast-path-keeps-dead-roots	CAUGHT	test_prefabtree (exit 1, 290 checks, 1 failures)	6s
+A01	isactive-ignores-ancestors	CAUGHT	test_activation (exit 1, 242 checks, 16 failures); test_undo (exit 1, 175 checks, 1 failures)	8s
+A02	setactive-on-keeps-drawing-history	CAUGHT	test_activation (exit 1, 242 checks, 6 failures); test_scriptabi (exit 1, 588 checks, 1 failures)	5s
+A06	inactivecount-always-zero	CAUGHT	test_activation (exit 1, 242 checks, 1 failures)	5s
+U01	ui-inactive-entities-not-seeded	CAUGHT	test_activation (exit 1, 242 checks, 8 failures)	13s
+U02	ui-hidden-set-seeded-after-the-early-return	CAUGHT	test_activation (exit 1, 242 checks, 6 failures)	10s
+U04	ui-hidden-descendants-not-seeded	CAUGHT	test_activation (exit 1, 242 checks, 1 failures)	9s
+R01	draw-gather-draws-inactive	NOBUILD	cc1plus: all warnings being treated as errors | [2/4] Building CXX object CMakeFiles/SupersonicCore.dir/src/core/UISystem.cpp.o | ninja: build stopped: subcommand failed.	
+R02	shadow-casters-include-inactive	CAUGHT	bash (exit 1)	10s
+R03	scene-bounds-include-inactive	NOBUILD	      |                ^~~~~~~~~~~ | cc1plus: all warnings being treated as errors | ninja: build stopped: subcommand failed.	
+R04	sync-resources-resolves-inactive	MISSED		39s
+R05	particles-of-inactive-emitters-drawn	CAUGHT	test_activation (exit 1, 242 checks, 1 failures)	7s
+R06	inactive-probe-claims-a-slot	CAUGHT	bash (exit 1)	28s
+R07	inactive-camera-is-the-primary-in-the-picture	CAUGHT	bash (exit 1)	40s
+R08	inactive-sun-is-the-sky-in-the-picture	CAUGHT	bash (exit 1)	45s
+R09	inactive-light-lights-the-picture	CAUGHT	bash (exit 1)	42s

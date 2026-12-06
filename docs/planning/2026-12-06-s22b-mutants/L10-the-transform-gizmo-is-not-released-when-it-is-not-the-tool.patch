@@ -1,0 +1,11 @@
+diff --git a/src/editor/EditorLayer.cpp b/src/editor/EditorLayer.cpp
+--- a/src/editor/EditorLayer.cpp
++++ b/src/editor/EditorLayer.cpp
+@@ -1120,7 +1120,6 @@
+             m_inspectorPanel.RenderGizmo(registry, selectedEntity, camera, viewportPos, viewportPanelSize);
+         } else {
+             // Not called, so ImGuizmo would never see the button of a drag it was in the middle of let go of (C pressed with it down).
+-            ViewportToolRules::ReleaseTransformGizmo();
+         }
+     }
+ 

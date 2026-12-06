@@ -1,0 +1,12 @@
+diff --git a/src/editor/ColliderEdit.cpp b/src/editor/ColliderEdit.cpp
+--- a/src/editor/ColliderEdit.cpp
++++ b/src/editor/ColliderEdit.cpp
+@@ -354,7 +354,7 @@
+         }
+         auto* capsule = registry.try_get<CapsuleColliderComponent>(entity);
+         if (capsule == nullptr) return false;
+-        const float radius = state.startRadius + moved / std::max(state.scale.x, state.scale.z);
++        const float radius = state.startRadius + moved / state.scale.x;
+         if (!std::isfinite(radius)) return false;
+         capsule->radius = heldAt(radius, state.startRadius, kMinSize);
+         return true;

@@ -1,4 +1,5 @@
 #include "editor/InspectorPanel.hpp"
+#include "core/Activation.hpp"
 #include "core/PhysicsSettings.hpp"
 #include "core/RenderSettings.hpp"
 #include "core/SimulationClock.hpp"
@@ -569,6 +570,20 @@ void InspectorPanel::drawComponents(entt::registry& registry, entt::entity entit
         }
     }
 
+    // Active (core/Activation.hpp): the entity's own flag, and with it everything under it. An unticked box takes the entity out
+    // of the world - no collider, no script, no drawing, no sound - without deleting it; the note says so when it is a PARENT's
+    // flag that does it. SetActive, not the tag directly: switching on forgets that the subtree was ever drawn.
+    {
+        bool active = Activation::IsActiveSelf(registry, entity);
+        if (ImGui::Checkbox("Active", &active)) {
+            Activation::SetActive(registry, entity, active);
+        }
+        if (active && !Activation::IsActive(registry, entity)) {
+            ImGui::SameLine();
+            ImGui::TextDisabled("(off: a parent is switched off)");
+        }
+    }
+
     // The stable id (core/EntityIds.hpp), read-only: it is an identity, and editing one
     // would turn every reference to it into a reference to something else. Absent in a
     // registry that is not in use, and for an entity a game made by hand.
@@ -1072,9 +1087,11 @@ void InspectorPanel::drawComponents(entt::registry& registry, entt::entity entit
         if (removableHeader<BoxColliderComponent>("Box Collider", registry, entity)) {
             auto& box = registry.get<BoxColliderComponent>(entity);
 
+            drawColliderNote(registry, entity, ColliderEdit::Kind::Box);
             Theme::DrawVec3Control("Size", box.size, 1.0f);
             Theme::DrawVec3Control("Center", box.center, 0.0f);
             ImGui::Checkbox("Is Trigger", &box.isTrigger);
+            drawColliderButtons(registry, entity, ColliderEdit::Kind::Box, "##box");
             drawCollisionLayers(registry, box.layer, box.collidesWith);
         }
     }
@@ -1088,9 +1105,11 @@ void InspectorPanel::drawComponents(entt::registry& registry, entt::entity entit
     if (registry.all_of<SphereColliderComponent>(entity)) {
         if (removableHeader<SphereColliderComponent>("Sphere Collider", registry, entity)) {
             auto& sphere = registry.get<SphereColliderComponent>(entity);
+            drawColliderNote(registry, entity, ColliderEdit::Kind::Sphere);
             ImGui::DragFloat("Radius", &sphere.radius, 0.01f, 0.01f, 100.0f);
             Theme::DrawVec3Control("Center##sphere", sphere.center, 0.0f);
             ImGui::Checkbox("Is Trigger##sphere", &sphere.isTrigger);
+            drawColliderButtons(registry, entity, ColliderEdit::Kind::Sphere, "##sphere");
             drawCollisionLayers(registry, sphere.layer, sphere.collidesWith);
         }
     }
@@ -1101,6 +1120,7 @@ void InspectorPanel::drawComponents(entt::registry& registry, entt::entity entit
     if (registry.all_of<CapsuleColliderComponent>(entity)) {
         if (removableHeader<CapsuleColliderComponent>("Capsule Collider", registry, entity)) {
             auto& capsule = registry.get<CapsuleColliderComponent>(entity);
+            drawColliderNote(registry, entity, ColliderEdit::Kind::Capsule);
             ImGui::DragFloat("Radius##capsule", &capsule.radius, 0.01f, 0.01f, 100.0f);
             ImGui::DragFloat("Height##capsule", &capsule.height, 0.01f, 0.01f, 100.0f);
             // Total, caps included, because that is the number an author
@@ -1111,6 +1131,7 @@ void InspectorPanel::drawComponents(entt::registry& registry, entt::entity entit
                                 "the radius it is simply a sphere.");
             Theme::DrawVec3Control("Center##capsule", capsule.center, 0.0f);
             ImGui::Checkbox("Is Trigger##capsule", &capsule.isTrigger);
+            drawColliderButtons(registry, entity, ColliderEdit::Kind::Capsule, "##capsule");
             drawCollisionLayers(registry, capsule.layer, capsule.collidesWith);
         }
     }
@@ -1121,6 +1142,7 @@ void InspectorPanel::drawComponents(entt::registry& registry, entt::entity entit
     if (registry.all_of<ConvexHullColliderComponent>(entity)) {
         if (removableHeader<ConvexHullColliderComponent>("Convex Hull Collider", registry, entity)) {
             auto& hull = registry.get<ConvexHullColliderComponent>(entity);
+            drawColliderNote(registry, entity, ColliderEdit::Kind::Hull);
 
             const bool followsMesh = hull.sourcePath.empty() && hull.sourcePrimitive.empty();
             if (followsMesh) {
@@ -1199,6 +1221,7 @@ void InspectorPanel::drawComponents(entt::registry& registry, entt::entity entit
     if (registry.all_of<HeightfieldColliderComponent>(entity)) {
         if (removableHeader<HeightfieldColliderComponent>("Heightfield Collider", registry, entity)) {
             auto& terrain = registry.get<HeightfieldColliderComponent>(entity);
+            drawColliderNote(registry, entity, ColliderEdit::Kind::Heightfield);
 
             int width = static_cast<int>(terrain.width);
             int depth = static_cast<int>(terrain.depth);
@@ -2333,6 +2356,38 @@ void InspectorPanel::drawComponents(entt::registry& registry, entt::entity entit
         }
         ImGui::EndPopup();
     }
+}
+
+void InspectorPanel::drawColliderNote(entt::registry& registry, entt::entity entity, ColliderEdit::Kind kind) {
+    const ColliderEdit::Kind effective = ColliderEdit::Effective(registry, entity);
+    if (effective == kind || effective == ColliderEdit::Kind::None) return;
+    // The solver collides an entity as ONE collider, in the order Box, Capsule, Sphere, Hull, Heightfield (the stronger hides the others
+    // from it), and says so here because the component is otherwise indistinguishable from one that works.
+    const char* name = "Box";
+    switch (effective) {
+    case ColliderEdit::Kind::Capsule: name = "Capsule"; break;
+    case ColliderEdit::Kind::Sphere: name = "Sphere"; break;
+    case ColliderEdit::Kind::Hull: name = "Convex Hull"; break;
+    case ColliderEdit::Kind::Heightfield: name = "Heightfield"; break;
+    default: break;
+    }
+    ImGui::TextColored(Brand::Warn, "Not used: the solver collides this entity as its %s collider.", name);
+}
+
+void InspectorPanel::drawColliderButtons(entt::registry& registry, entt::entity entity, ColliderEdit::Kind kind, const char* idSuffix) {
+    // From the mesh's own bounds (RenderSystem keeps them current), so an entity with no drawable has nothing to fit to. In the 2D view the
+    // depth is left alone. Each is an edit like any other: the history takes the one step when the button is released.
+    const auto* renderable = registry.try_get<RenderableComponent>(entity);
+    ImGui::BeginDisabled(renderable == nullptr);
+    if (ImGui::Button((std::string("Fit to mesh bounds") + idSuffix).c_str()) && renderable != nullptr) {
+        ColliderEdit::FitToBounds(registry, entity, kind, renderable->localBoundsMin, renderable->localBoundsMax, m_viewIs2D);
+    }
+    ImGui::EndDisabled();
+    if (renderable == nullptr && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+        ImGui::SetTooltip("This entity has no mesh to take bounds from.");
+    }
+    ImGui::SameLine();
+    if (ImGui::Button((std::string("Reset center") + idSuffix).c_str())) ColliderEdit::ResetCenter(registry, entity, kind);
 }
 
 void InspectorPanel::RenderGizmo(

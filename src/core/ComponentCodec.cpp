@@ -157,7 +157,7 @@ glm::vec4 readVec4(const Json::Value& value, const glm::vec4& fallback) {
 namespace ComponentCodec {
 
 void Write(entt::registry& registry, entt::entity entity, std::ostream& out,
-           const std::string& indent) {
+           const std::string& indent, const TransformComponent* transformOverride) {
     // The backstop under jsonSafe: about a hundred fields below write straight to
     // the stream, and a NaN or infinity in any of them made the file unreadable.
     // A no-op when writeScene has already installed it.
@@ -165,6 +165,14 @@ void Write(entt::registry& registry, entt::entity entity, std::ostream& out,
 
     if (const auto* tag = registry.try_get<TagComponent>(entity)) {
         out << indent << "\"Tag\": \"" << Json::Escape(tag->tag) << "\",\n";
+    }
+
+    // SWITCHED OFF (InactiveComponent, core/Activation.hpp), written ONLY WHEN SET: an entity that is switched on - every
+    // entity of every scene, prefab and snapshot that existed before the flag - writes no key and so the bytes it always
+    // did. The flag is authored data and travels with a scene, a prefab (an instance spawned from an inactive prefab
+    // starts inactive), a duplicate and every undo step. A trailing comma like every member above HasRenderable.
+    if (registry.all_of<InactiveComponent>(entity)) {
+        out << indent << "\"Active\": false,\n";
     }
 
     // The groups, written only when there are any: a scene whose entities have none is the file it
@@ -185,7 +193,8 @@ void Write(entt::registry& registry, entt::entity entity, std::ostream& out,
         }
     }
 
-    if (const auto* transform = registry.try_get<TransformComponent>(entity)) {
+    if (const auto* transform =
+            transformOverride != nullptr ? transformOverride : registry.try_get<TransformComponent>(entity)) {
         out << indent << "\"Transform\": {\n";
         out << indent << "  \"Position\": "; writeVec3(out, transform->position); out << ",\n";
         out << indent << "  \"Rotation\": "; writeVec3(out, transform->rotation); out << ",\n";
@@ -843,6 +852,18 @@ void Read(entt::registry& registry, entt::entity entity, const Json::Value& node
 
     if (node.Has("Tag")) {
         registry.emplace_or_replace<TagComponent>(entity, node["Tag"].AsString("Entity"));
+    }
+
+    // The flag, by the layering contract (ComponentCodec.hpp): an absent key leaves the entity as it is, so an instance
+    // can be read over defaults and a scene written before the flag existed reads as switched on; a `false` switches the
+    // entity off (never a second emplace, which EnTT asserts on); an explicit `true` switches it back on. A value that is
+    // not a boolean is not an answer and is left alone, like a field the reader cannot read.
+    if (node.Has("Active") && node["Active"].IsBool()) {
+        if (node["Active"].AsBool(true)) {
+            registry.remove<InactiveComponent>(entity);
+        } else if (!registry.all_of<InactiveComponent>(entity)) {
+            registry.emplace<InactiveComponent>(entity);
+        }
     }
 
     // The groups, NORMALISED on the way in. The reader uses emplace_or_replace and checks nothing, so

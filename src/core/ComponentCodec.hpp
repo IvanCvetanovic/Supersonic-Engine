@@ -11,6 +11,8 @@
 
 namespace Supersonic {
 
+struct TransformComponent;
+
 // The single reader and writer for an entity's components.
 //
 // Scenes and prefabs each had their own, in different formats, covering
@@ -30,8 +32,13 @@ namespace ComponentCodec {
 //
 // The final member is emitted without a trailing comma, so the caller can close
 // the object immediately.
+//
+// `transformOverride`, when given, is written as the entity's "Transform" in place of the one it has: the one
+// place a caller needs to say "this entity, but placed there" without touching the registry (a prefab whose root
+// hangs from a parent that is not saved with it is written where it STANDS, see PrefabSerializer). Every other
+// component is the entity's own, and every existing call writes the bytes it always did.
 void Write(entt::registry& registry, entt::entity entity, std::ostream& out,
-           const std::string& indent);
+           const std::string& indent, const TransformComponent* transformOverride = nullptr);
 
 // Applies whatever the node describes onto an existing entity. Components the
 // node does not mention are left alone, so this can be layered over defaults.

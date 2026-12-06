@@ -1,0 +1,40 @@
+FA01	redundant-switch-on-clears-drawing-history	CAUGHT	test_activation (exit 1, 242 checks, 17 failures)	5s
+FA02	members-that-stay-off-forget-too	CAUGHT	test_activation (exit 1, 242 checks, 3 failures)	5s
+FA03	nothing-interpolated-test-is-an-or	CAUGHT	test_activation (exit 1, 242 checks, 5 failures); test_scriptabi (exit 1, 588 checks, 1 failures)	5s
+FA14	nothing-interpolated-early-out-removed	CAUGHT	test_speed (exit 1, 477 checks, 1 failures)	7s
+FA04	leaf-shortcut-always-taken	CAUGHT	test_activation (exit 1, 242 checks, 5 failures)	5s
+FA05	leaf-shortcut-never-taken	CAUGHT	test_speed (exit 1, 477 checks, 1 failures)	7s
+FA06	leaf-scan-compares-the-child-not-the-parent	CAUGHT	test_activation (exit 1, 242 checks, 4 failures)	6s
+FA07	setactive-off-twice-emplaces-twice	CAUGHT	test_activation (exit 1, 242 checks, 2 failures)	5s
+FA08	setactive-on-of-an-entity-that-is-on-reports-a-change	CAUGHT	test_activation (exit 1, 242 checks, 5 failures)	4s
+FA09	setactive-on-never-removes-the-flag	CAUGHT	test_activation (exit 1, 237 checks, 24 failures); test_scriptabi (exit 1, 588 checks, 5 failures)	5s
+FA10	setactive-on-forgets-only-the-root	CAUGHT	test_activation (exit 1, 242 checks, 5 failures)	5s
+FA11	setactive-off-clears-drawing-history	CAUGHT	test_activation (exit 1, 242 checks, 6 failures); test_scriptabi (exit 1, 588 checks, 1 failures)	5s
+FA12	setactive-on-reports-no-change	CAUGHT	test_activation (exit 1, 242 checks, 5 failures)	5s
+FA13	setactive-off-reports-no-change	CAUGHT	test_activation (exit 1, 242 checks, 2 failures)	5s
+FT01	collector-stops-at-4096-again	CAUGHT	test_prefabtree (exit 1, 290 checks, 4 failures)	12s
+FT02	collect-subtrees-builds-the-map-for-no-roots	CAUGHT	test_speed (exit 1, 477 checks, 1 failures)	10s
+FC01	clone-of-a-ring-parents-the-copy-twice	CAUGHT	test_prefabtree (exit 1, 290 checks, 3 failures)	13s
+FC02	clone-size-limit-not-applied	CAUGHT	test_prefabtree (exit 1, 290 checks, 2 failures)	8s
+FC03	clone-size-limit-off-by-one	CAUGHT	test_prefabtree (exit 1, 290 checks, 1 failures)	7s
+FS01	save-size-limit-not-applied	CAUGHT	test_prefabtree (exit 1, 290 checks, 3 failures)	13s
+FS02	save-size-limit-off-by-one	CAUGHT	test_prefabtree (exit 1, 290 checks, 2 failures)	8s
+FS03	save-of-a-ring-root-not-refused	CAUGHT	test_prefabtree (exit 1, 290 checks, 2 failures)	7s
+FS04	save-ring-refusal-reaches-the-flat-layout	CAUGHT	test_prefabtree (exit 1, 290 checks, 2 failures)	8s
+FI01	entities-key-that-is-not-an-array-is-a-flat-prefab	CAUGHT	test_prefabtree (exit 1, 290 checks, 15 failures)	9s
+FI02	a-prefab-with-no-entities-key-is-refused	CAUGHT	test_prefabtree (exit -11); test_serialize (exit -11); test_scriptabi (exit 1, 588 checks, 9 failures)	7s
+FU01	ui-measure-skips-hidden-in-every-scene	CAUGHT	test_uicanvas (exit 1, 337 checks, 2 failures)	17s
+FU02	ui-root-loop-skips-hidden-in-every-scene	CAUGHT	test_uicanvas (exit 1, 337 checks, 2 failures)	11s
+FU03	ui-hidden-element-takes-a-row	CAUGHT	test_activation (exit 1, 242 checks, 2 failures)	11s
+FU04	ui-hidden-stack-is-laid-out	MISSED		12s
+FU05	ui-text-field-in-the-hidden-set-keeps-the-keyboard	CAUGHT	test_activation (exit 1, 242 checks, 3 failures)	18s
+FH01	headless-refuses-a-script-on-a-switched-off-entity	CAUGHT	test_simdriver (exit 1, 1794 checks, 3 failures)	15s
+FH02	headless-skips-only-an-entity-with-its-own-flag	CAUGHT	test_simdriver (exit 1, 1794 checks, 2 failures)	10s
+FY01	audio-update-ignores-activation	CAUGHT	test_activation (exit 1, 242 checks, 2 failures)	13s
+FY02	audio-update-stops-the-voice-and-keeps-the-handle	CAUGHT	test_activation (exit 1, 242 checks, 3 failures)	7s
+FQ01	activations-applied-in-call-order	CAUGHT	test_scriptabi (exit 1, 588 checks, 4 failures)	14s
+FR01	inactive-sun-is-the-sky-in-the-picture	CAUGHT	bash (exit 1)	112s
+FR02	ui-inactive-entities-not-seeded-in-the-picture	CAUGHT	bash (exit 1)	126s
+FR03	draw-gather-draws-inactive	CAUGHT	bash (exit 1)	26s
+FR04	inactive-camera-is-the-primary-in-the-picture	CAUGHT	bash (exit 1)	67s
+FR05	scene-bounds-include-inactive	CAUGHT	bash (exit 1)	8s

@@ -2642,6 +2642,47 @@ static void testNonDefaultSolverSettingsAreInTheHashOnlyWhenSet() {
     CHECK_MSG(hashWithSwitches(true, true, slopOnly) == kBothThenSlop, "and under both: " + std::to_string(hashWithSwitches(true, true, slopOnly)));
 }
 
+// --- S5 step 0c: the rule that decides where an interpolated entity may be written -----------------------------------
+//
+// TransformComponent holds the DRAWN value between ticks (Apply writes the lerp every frame) and the simulated one only
+// while a tick runs (BeginTick puts it back). So for an entity that interpolates, today and for every entity whatever
+// its state:
+//
+//  - a write OUTSIDE a tick - a layer's per-frame code, an editor drag, a pool placing a quad - is draw-only: the next
+//    BeginTick puts interp.current back over it and the write is lost;
+//  - a write INSIDE a tick, between BeginTick and EndTick, is simulation state: it is kept and becomes current.
+//
+// S5's activation flag does not change either half (InterpolationSystem keeps running for an inactive entity, so a tick
+// reads the simulated transform however the entity became inactive), and the pooling recipe it documents - write the
+// transform, then SetActive(true) in the same step - exists because of the first half. Pinned here first, on an entity
+// that is simply active, so that the later cases can say "exactly as for an active entity".
+
+static void testInterpolationRuleIsPinnedBeforeActivation() {
+    entt::registry registry;
+    const entt::entity entity = registry.create();
+    registry.emplace<TransformComponent>(entity).position = glm::vec3(0.0f);
+    registry.emplace<InterpolatedTransformComponent>(entity);
+
+    tickOnce(registry, glm::vec3(0.0f));
+    tickOnce(registry, glm::vec3(10.0f, 0.0f, 0.0f));
+    CHECK(registry.get<InterpolatedTransformComponent>(entity).captured);
+
+    // Outside a tick: moved to 50 after the last tick and drawn there. The next BeginTick puts 10 back.
+    registry.get<TransformComponent>(entity).position = glm::vec3(50.0f, 0.0f, 0.0f);
+    InterpolationSystem::BeginTick(registry);
+    CHECK_NEAR(registry.get<TransformComponent>(entity).position.x, 10.0f);
+    InterpolationSystem::EndTick(registry);
+    CHECK_NEAR(registry.get<InterpolatedTransformComponent>(entity).currentPosition.x, 10.0f);
+
+    // Inside a tick: a write between BeginTick and EndTick is the simulation's and becomes current.
+    InterpolationSystem::BeginTick(registry);
+    registry.get<TransformComponent>(entity).position = glm::vec3(30.0f, 0.0f, 0.0f);
+    InterpolationSystem::EndTick(registry);
+    CHECK_NEAR(registry.get<InterpolatedTransformComponent>(entity).currentPosition.x, 30.0f);
+    InterpolationSystem::BeginTick(registry);
+    CHECK_NEAR(registry.get<TransformComponent>(entity).position.x, 30.0f);
+}
+
 static void runTests() {
     testACameraMovedOnTheTickIsDrawnBetweenTicks();
     testTheDrawnCameraNeverReachesTheTick();
@@ -2697,6 +2738,7 @@ static void runTests() {
     testTheClockIsDerivedRatherThanAccumulated();
     testNonDefaultSolverSettingsAreInTheHashOnlyWhenSet();
     testIgnoredPairsAreInTheHashOnlyWhenPresent();
+    testInterpolationRuleIsPinnedBeforeActivation();
 }
 
 TEST_MAIN("test_determinism", 355)

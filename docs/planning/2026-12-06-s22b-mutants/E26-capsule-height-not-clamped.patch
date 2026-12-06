@@ -1,0 +1,12 @@
+diff --git a/src/editor/ColliderEdit.cpp b/src/editor/ColliderEdit.cpp
+--- a/src/editor/ColliderEdit.cpp
++++ b/src/editor/ColliderEdit.cpp
+@@ -369,7 +369,7 @@
+         // Not under the two caps' own height: the solver sees max(height, two radii), so below that a smaller number moves nothing in the
+         // world while the centre goes on moving with it - the other end would leave where it was and the ball would slide at half the
+         // pointer's speed. The end that is dragged stops at the ball, and the other stays.
+-        height = heldAt(height, state.startHeight, std::max(kMinSize, 2.0f * state.radiusWorld / state.scale.y));
++        
+         // Back where the drag began (a click, or a ball pushed inward): the number the capsule was authored with, which for a ball is not the
+         // height the solver sees and the drag started from.
+         capsule->height = height == state.startHeight ? state.authoredHeight : height;

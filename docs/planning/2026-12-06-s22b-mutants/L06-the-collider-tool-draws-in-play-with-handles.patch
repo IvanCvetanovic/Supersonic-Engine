@@ -1,0 +1,12 @@
+diff --git a/src/editor/EditorLayer.cpp b/src/editor/EditorLayer.cpp
+--- a/src/editor/EditorLayer.cpp
++++ b/src/editor/EditorLayer.cpp
+@@ -1078,7 +1078,7 @@
+         // handles (Stop would revert what they wrote). It submits no ImGui item, so the image is still the last item here.
+         bool colliderOwnsClick = false;
+         if (m_tool == ViewportTool::Collider) {
+-            const bool editingNow = !m_playMode || m_playMode->IsEditing();
++            const bool editingNow = true;
+             m_colliderGizmo.Draw(registry, selectedEntity, viewportCamera(registry), viewportPos, viewportPanelSize, editingNow,
+                                  imageHovered);
+             colliderOwnsClick = m_colliderGizmo.OwnsPointer();

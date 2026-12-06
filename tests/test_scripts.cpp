@@ -217,14 +217,14 @@ static void testApiVersionIsPinned() {
     // went onto the tick (the mouse delta and a text field's submit). From here the version is a
     // major and a minor: appends are minors, and test_scriptabi holds the pins for each.
     CHECK_EQ(SUPERSONIC_SCRIPT_API_VERSION, 14);
-    CHECK_EQ(SUPERSONIC_SCRIPT_API_MINOR, 5);   // 14.5: S1's physics and world slots, after S9's cursor constant (14.4), S8's random block (14.3), S7's time block (14.2) and S6's lookup and events (14.1)
+    CHECK_EQ(SUPERSONIC_SCRIPT_API_MINOR, 6);   // 14.6: S5's three world slots, after S1's physics and world slots (14.5), S9's cursor constant (14.4), S8's random block (14.3), S7's time block (14.2) and S6's lookup and events (14.1)
 
     // The world block grew, so its size is pinned here too. This is the struct
     // most likely to be widened next, and a plugin whose copy is shorter than
     // the engine's is the exact failure the version gate exists to prevent.
     // Nine slots through 13; 14.0 appended entityValid, getPosition, getWorldPosition and
-    // setPosition; 14.5 appended contactAtEx (S1).
-    CHECK_EQ(sizeof(SupersonicScriptWorld), 14 * sizeof(void*));
+    // setPosition; 14.5 appended contactAtEx (S1); 14.6 appended spawnPrefabEx, setActive and isActive (S5).
+    CHECK_EQ(sizeof(SupersonicScriptWorld), 17 * sizeof(void*));
     // The physics block (14.5): raycast and isGrounded as they were, and S1's four after them.
     CHECK_EQ(sizeof(SupersonicScriptPhysics), 7 * sizeof(void*));
 

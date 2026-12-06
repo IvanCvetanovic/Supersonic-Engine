@@ -50,6 +50,43 @@ public:
 
     // Decomposes a world matrix into a local transform under the given parent.
     static void SetWorldMatrix(entt::registry& registry, entt::entity entity, const glm::mat4& world);
+
+    // ---- Subtrees (card S5) --------------------------------------------------------------------------------
+    //
+    // A prefab, a duplicate and a destroy used to be about ONE entity, and destroying a parent promoted its
+    // children to roots. These make the subtree a thing that can be asked for and taken apart.
+
+    // The entities of the subtrees under `roots`: for each root in the order given, the root first and then its
+    // descendants, parents before children, the children of a parent in the order view<HierarchyComponent>
+    // yields them (registry state, never an unordered container's order: StateHash seeds an entity that has no
+    // stable id by its index, and EnTT hands a freed index to the next entity made, so the order things are
+    // taken apart in decides what the next spawn is called). Built from ONE pass over the hierarchy for all the
+    // roots. A root that does not exist is skipped. A root that is a descendant of an earlier root is listed
+    // again under it, and a caller that cares removes the repeat. The walk has NO depth bound (a chain of any depth
+    // is listed to its tip: a destroy that stopped short would leave the rest alive, one of them with a parent
+    // that names a destroyed handle) and lists an entity once however a malformed hierarchy loops.
+    //
+    // FAST PATHS: no roots at all returns at once and builds nothing; and when nothing in the registry has a
+    // parent (both live games build no hierarchy) it returns the roots and walks nothing, so a tick that destroys
+    // fifty bullets costs what it did before.
+    static void CollectSubtrees(const entt::registry& registry, const std::vector<entt::entity>& roots,
+                                std::vector<entt::entity>& out);
+    static void CollectSubtree(const entt::registry& registry, entt::entity root, std::vector<entt::entity>& out);
+
+    // Destroys each root and everything under it. For each root in order: skipped if it no longer exists (an
+    // ancestor queued before it took it), otherwise its subtree is destroyed in the REVERSE of the collected
+    // order - children first, the root last - so a descendant queued before its own root is destroyed with its
+    // own subtree and is gone from the root's. Returns how many entities were destroyed, each once. The same
+    // fast path, and the same one pass over the hierarchy for every root of the call, as CollectSubtrees: the
+    // per-destroy walk OnParentsDestroyed replaced does not come back.
+    static std::size_t DestroySubtrees(entt::registry& registry, const std::vector<entt::entity>& roots);
+    static std::size_t DestroySubtree(entt::registry& registry, entt::entity root);
+
+    // A world matrix as a local transform (the decomposition SetWorldMatrix uses: DetMath-based, the Euler
+    // convention getModelMatrix composes with). A matrix with no area leaves rotation and scale as they were.
+    // NOT an identity on every triple - it re-derives the Euler angles with asin and atan2 - so a caller that
+    // already HAS a local transform must never run it through here to write it.
+    static void DecomposeWorld(const glm::mat4& world, TransformComponent& out);
 };
 
 } // namespace Supersonic

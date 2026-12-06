@@ -1,0 +1,13 @@
+diff --git a/src/core/Activation.cpp b/src/core/Activation.cpp
+index 78e224e..58295e5 100644
+--- a/src/core/Activation.cpp
++++ b/src/core/Activation.cpp
+@@ -59,7 +59,7 @@ bool SetActive(entt::registry& registry, entt::entity entity, bool active) {
+         std::vector<entt::entity> subtree;
+         TransformSystem::CollectSubtree(registry, entity, subtree);
+         for (const entt::entity member : subtree) {
+-            if (auto* interp = registry.try_get<InterpolatedTransformComponent>(member)) interp->captured = false;
++            
+             if (auto* interp = registry.try_get<InterpolatedCameraComponent>(member)) interp->captured = false;
+         }
+     } else if (!registry.all_of<InactiveComponent>(entity)) {

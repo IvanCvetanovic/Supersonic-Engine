@@ -1,0 +1,13 @@
+diff --git a/src/core/EntityListCodec.cpp b/src/core/EntityListCodec.cpp
+index 8a326c7..9066538 100644
+--- a/src/core/EntityListCodec.cpp
++++ b/src/core/EntityListCodec.cpp
+@@ -246,7 +246,7 @@ std::vector<entt::entity> CloneSubtree(entt::registry& registry, entt::entity ro
+         if (sourceJoint == nullptr || copyJoint == nullptr) continue;
+         const entt::entity partner = sourceJoint->connectedBody;
+         if (partner != entt::null && registry.valid(partner) && inside.count(partner) == 0) {
+-            copyJoint->connectedBody = partner;
++            (void)partner;
+         }
+     }
+     return copies;

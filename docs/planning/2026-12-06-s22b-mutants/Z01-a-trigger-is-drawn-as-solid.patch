@@ -1,0 +1,12 @@
+diff --git a/src/editor/ColliderGizmo.cpp b/src/editor/ColliderGizmo.cpp
+--- a/src/editor/ColliderGizmo.cpp
++++ b/src/editor/ColliderGizmo.cpp
+@@ -116,7 +116,7 @@
+     // Brand::Good for a solid collider, Warn for a trigger, TextDim for a collider that is switched off (card S5).
+     const bool switchedOff = !Activation::IsActive(registry, selected);
+     const ImVec4 outlineColour = switchedOff ? Brand::TextDim
+-                                             : (ColliderGeometry::IsTrigger(registry, selected, effective) ? Brand::Warn : Brand::Good);
++                                             : Brand::Good;
+     std::vector<Segment> segments;
+     for (const Kind shadowed : ColliderEdit::Shadowed(registry, selected)) {
+         // The solver ignores a collider the entity has a stronger one over: shown dim, because it is there and does nothing.

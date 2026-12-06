@@ -1,0 +1,12 @@
+diff --git a/src/editor/ColliderEdit.cpp b/src/editor/ColliderEdit.cpp
+--- a/src/editor/ColliderEdit.cpp
++++ b/src/editor/ColliderEdit.cpp
+@@ -348,7 +348,7 @@
+             auto* sphere = registry.try_get<SphereColliderComponent>(entity);
+             if (sphere == nullptr) return false;
+             const float radius = state.startRadius + moved / largestOf(state.scale);
+-            if (!std::isfinite(radius)) return false;
++            ;
+             sphere->radius = heldAt(radius, state.startRadius, kMinSize);
+             return true;
+         }

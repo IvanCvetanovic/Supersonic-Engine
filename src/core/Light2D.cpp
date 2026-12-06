@@ -1,3 +1,4 @@
+#include "core/Activation.hpp"
 #include "core/Light2D.hpp"
 
 #include <algorithm>
@@ -20,9 +21,14 @@ uint32_t GatherLights2D(const entt::registry& registry,
     if (outEntities != nullptr) outEntities->clear();
     uint32_t dropped = 0;
 
+    const bool anyInactive = Activation::Any(registry);
+
     for (const auto entity : registry.view<Light2DComponent>()) {
         const Light2DComponent& light = registry.get<Light2DComponent>(entity);
         if (!light.enabled) continue;
+        // A switched-off light lights nothing, and its shadows go with it (GatherShadows2D reads only the lights
+        // this gather returned).
+        if (anyInactive && !Activation::IsActive(registry, entity)) continue;
 
         // Folded before the zero test, so an intensity of zero is the same
         // light as a black one: neither can add anything.

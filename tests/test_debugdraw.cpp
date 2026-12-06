@@ -20,6 +20,7 @@
 #include "TestHarness.hpp"
 #include "renderer/VulkanPipeline.hpp"
 
+#include "core/Activation.hpp"
 #include "core/Components.hpp"
 #include "core/ConvexDecomposition.hpp"
 #include "core/ConvexHullCache.hpp"
@@ -1657,6 +1658,32 @@ void testTheDebugDrawBlockPrintsMedianWorstAndTheFramesWithContacts() {
 
 } // namespace
 
+static void testAnInactiveColliderAndJointAreNotDrawn() {
+    // The debug view shows what the solver collides as, and an inactive collider is not in the world (core/Activation.hpp); a joint
+    // with an end switched off is ignored by the solver, so it is not drawn either.
+    entt::registry registry;
+    freeSpace(registry);
+    const entt::entity box = addTransformed(registry, glm::vec3(0.0f), glm::vec3(0.0f), glm::vec3(1.0f));
+    registry.emplace<BoxColliderComponent>(box);
+    const entt::entity hanging = addTransformed(registry, glm::vec3(4.0f, 0.0f, 0.0f), glm::vec3(0.0f), glm::vec3(1.0f));
+    registry.emplace<RigidBodyComponent>(hanging);
+    registry.emplace<JointComponent>(hanging);   // to a point in the world
+    TransformSystem::UpdateWorldTransforms(registry);
+
+    DebugDrawSettings settings = collidersOnly();
+    settings.joints = true;
+    WorldShapes shapes;
+    const DebugDrawStats on = DebugDraw::Emit(registry, shapes, settings, nullptr);
+    CHECK_MSG(on.colliderLines > 0 && on.jointLines > 0, "both are drawn while they are in the world");
+
+    Activation::SetActive(registry, box, false);
+    Activation::SetActive(registry, hanging, false);
+    WorldShapes again;
+    const DebugDrawStats off = DebugDraw::Emit(registry, again, settings, nullptr);
+    CHECK_EQ(off.colliderLines, 0u);
+    CHECK_EQ(off.jointLines, 0u);
+}
+
 static void runTests() {
     testTheTwoShapePipelinesDifferInTheDepthTestAlone();
     testEveryOtherPipelineKeepsTheDepthTestItHad();
@@ -1687,6 +1714,7 @@ static void runTests() {
     testTheGroundPlaneHasNoEntityAndIsNotDrawn();
     testAnEntityWithoutAWorldMatrixIsSkippedAndNothingIsWritten();
     testTheDebugDrawBlockPrintsMedianWorstAndTheFramesWithContacts();
+    testAnInactiveColliderAndJointAreNotDrawn();
 }
 
 TEST_MAIN("test_debugdraw", 40)

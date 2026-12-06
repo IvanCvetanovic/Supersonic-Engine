@@ -1,0 +1,12 @@
+diff --git a/src/editor/ColliderGizmo.cpp b/src/editor/ColliderGizmo.cpp
+--- a/src/editor/ColliderGizmo.cpp
++++ b/src/editor/ColliderGizmo.cpp
+@@ -89,7 +89,7 @@
+             const int index = ColliderEdit::NearestHandle(handles, viewProj, pos, size, mouse, kHitRadiusPixels * ui);
+             if (index >= 0) {
+                 m_hovered = index;
+-                if (ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
++                if (ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
+                     const ColliderEdit::DragState state = ColliderEdit::BeginDrag(registry, selected, handles[static_cast<size_t>(index)], ray);
+                     if (state.valid) {
+                         m_dragging = true;

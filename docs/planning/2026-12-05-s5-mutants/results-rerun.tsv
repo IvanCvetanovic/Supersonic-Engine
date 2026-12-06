@@ -1,0 +1,36 @@
+E12	readarray-no-joint-remap	CAUGHT	test_prefabtree (exit 1, 222 checks, 5 failures); test_serialize (exit 1, 695 checks, 2 failures)	10s
+T08	collect-fast-path-keeps-dead-roots	CAUGHT	test_prefabtree (exit 1, 222 checks, 1 failures)	19s
+A06	inactivecount-always-zero	CAUGHT	test_activation (exit 1, 186 checks, 1 failures)	16s
+H01	hash-folds-the-flag-for-every-entity	CAUGHT	test_activation (exit 1, 186 checks, 3 failures); test_determinism (exit 1, 247 checks, 67 failures)	13s
+H02	hash-ignores-the-flag	CAUGHT	test_activation (exit 1, 186 checks, 2 failures)	9s
+F10	prefab-tree-root-gets-no-default-tag	CAUGHT	test_prefabtree (exit 1, 222 checks, 1 failures)	17s
+B02	setactive-ignores-the-value	CAUGHT	test_scriptabi (exit 1, 574 checks, 5 failures)	22s
+B10	setactive-token-of-another-scene-accepted	CAUGHT	test_scriptabi (exit 1, 574 checks, 1 failures)	14s
+P09	joint-ignores-an-inactive-partner	CAUGHT	test_activation (exit 1, 186 checks, 4 failures)	33s
+N02	nav-sphere-stamped-while-inactive	CAUGHT	test_activation (exit 1, 186 checks, 2 failures)	24s
+G01	uv-slot-spent-on-inactive	CAUGHT	test_activation (exit 1, 186 checks, 1 failures)	13s
+G02	uv-slot-spent-on-hidden	CAUGHT	test_activation (exit 1, 186 checks, 1 failures)	10s
+G04	palette-spent-on-inactive-skin	CAUGHT	test_activation (exit 1, 186 checks, 4 failures)	18s
+G05	inactive-skin-keeps-its-palette-base	CAUGHT	test_activation (exit 1, 186 checks, 1 failures)	11s
+L01	inactive-camera-is-the-primary	CAUGHT	test_activation (exit 1, 186 checks, 4 failures)	121s
+L02	inactive-sun-is-the-ambient-light	CAUGHT	test_activation (exit 1, 186 checks, 3 failures)	114s
+L03	inactive-camera-is-the-listener	CAUGHT	test_activation (exit 1, 186 checks, 2 failures)	114s
+L04	inactive-light-selected	CAUGHT	test_activation (exit 1, 186 checks, 2 failures)	122s
+L05	inactive-2d-light-gathered	CAUGHT	test_activation (exit 1, 186 checks, 2 failures)	8s
+S01	inactive-script-runs	CAUGHT	test_activation (exit 1, 186 checks, 1 failures); test_scriptabi (exit 1, 574 checks, 6 failures)	15s
+S02	inactive-flipbook-clock-runs	CAUGHT	test_activation (exit 1, 186 checks, 1 failures)	17s
+S03	inactive-flipbook-material-rewritten	CAUGHT	test_activation (exit 1, 186 checks, 1 failures)	8s
+S04	inactive-emitter-emits	CAUGHT	test_activation (exit 1, 186 checks, 1 failures)	15s
+S05	audio-source-keeps-sounding-when-inactive	NOBUILD	      |                                                               ~~~~~~~~~~~~~^~~~~~ | cc1plus: all warnings being treated as errors | ninja: build stopped: subcommand failed.	
+S06	inactive-skeleton-clock-runs	MISSED		16s
+S07	inactive-tilemap-baked	MISSED		34s
+S08	debug-draw-draws-inactive-colliders	CAUGHT	test_debugdraw (exit 1, 346 checks, 1 failures)	33s
+R02	shadow-casters-include-inactive	CAUGHT	bash (exit 1)	26s
+R04	sync-resources-resolves-inactive	MISSED		30s
+R05	particles-of-inactive-emitters-drawn	CAUGHT	test_activation (exit 1, 186 checks, 1 failures)	10s
+R07	inactive-camera-is-the-primary-in-the-picture	CAUGHT	bash (exit 1)	86s
+R08	inactive-sun-is-the-sky-in-the-picture	MISSED		88s
+R09	inactive-light-lights-the-picture	CAUGHT	bash (exit 1)	81s
+S05	audio-source-keeps-sounding-when-inactive	CAUGHT	test_activation (exit 1, 197 checks, 2 failures)	9s
+S06	inactive-skeleton-clock-runs	CAUGHT	test_activation (exit 1, 197 checks, 1 failures)	15s
+S07	inactive-tilemap-baked	CAUGHT	test_tilemap (exit 1, 216 checks, 1 failures)	50s

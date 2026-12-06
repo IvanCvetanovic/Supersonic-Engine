@@ -1,0 +1,11 @@
+diff --git a/src/core/Raycast.cpp b/src/core/Raycast.cpp
+--- a/src/core/Raycast.cpp
++++ b/src/core/Raycast.cpp
+@@ -212,7 +212,6 @@
+ // of different scales. False for a matrix with no volume (zero scale).
+ bool hitLocalBox(const glm::mat4& model, const Ray& ray, const glm::vec3& boundsMin, const glm::vec3& boundsMax, float& tNear, float& tFar) {
+     const float det = glm::determinant(model);
+-    if (std::fabs(det) < 1e-12f) return false;   // degenerate (zero scale)
+ 
+     const glm::mat4 invModel = glm::inverse(model);
+     const glm::vec3 localOrigin = glm::vec3(invModel * glm::vec4(ray.origin, 1.0f));

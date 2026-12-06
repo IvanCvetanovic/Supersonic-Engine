@@ -1,0 +1,12 @@
+diff --git a/src/core/PhysicsSystem.cpp b/src/core/PhysicsSystem.cpp
+index 4f6e973..fe1bbe8 100644
+--- a/src/core/PhysicsSystem.cpp
++++ b/src/core/PhysicsSystem.cpp
+@@ -2779,7 +2779,6 @@ void forEachShape(entt::registry& registry, Wanted&& wanted, Visit&& visit) {
+     for (auto entity : registry.view<HeightfieldColliderComponent>()) {
+         if (registry.any_of<BoxColliderComponent, CapsuleColliderComponent,
+                             SphereColliderComponent>(entity)) continue;
+-        if (inactive(entity)) continue;
+ 
+         const auto* transform = registry.try_get<TransformComponent>(entity);
+         if (!transform) continue;

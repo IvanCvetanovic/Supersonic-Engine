@@ -1,0 +1,12 @@
+diff --git a/src/editor/ColliderEdit.cpp b/src/editor/ColliderEdit.cpp
+--- a/src/editor/ColliderEdit.cpp
++++ b/src/editor/ColliderEdit.cpp
+@@ -316,7 +316,7 @@
+         if (!std::isfinite(size)) return false;
+         size = heldAt(size, state.startSize[axis], kMinSize);
+         box->size[axis] = size;
+-        box->center[axis] = state.startCenter[axis] + static_cast<float>(handle.sign) * (size - state.startSize[axis]) * 0.5f;
++        box->center[axis] = state.startCenter[axis] + static_cast<float>(handle.sign) * (delta / state.scale[axis]) * 0.5f;
+         return true;
+     }
+     case Handle::Role::Corner: {

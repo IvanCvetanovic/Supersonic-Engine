@@ -1,0 +1,14 @@
+diff --git a/src/core/AudioSystem.cpp b/src/core/AudioSystem.cpp
+index c9f9d64..f90550d 100644
+--- a/src/core/AudioSystem.cpp
++++ b/src/core/AudioSystem.cpp
+@@ -118,8 +118,7 @@ void AudioSystem::Update(entt::registry& registry, AudioEngine& audio, float del
+         if (!ShouldSound(registry, entity, source, anyInactive)) {
+             if (source.voice != AudioEngine::kInvalidVoice) {
+                 audio.Stop(source.voice);
+-                source.voice = AudioEngine::kInvalidVoice;
+-            }
++                }
+             continue;
+         }
+ 

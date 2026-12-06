@@ -1,0 +1,12 @@
+diff --git a/src/editor/ColliderGizmo.cpp b/src/editor/ColliderGizmo.cpp
+--- a/src/editor/ColliderGizmo.cpp
++++ b/src/editor/ColliderGizmo.cpp
+@@ -26,7 +26,7 @@
+         glm::vec2 a(0.0f);
+         glm::vec2 b(0.0f);
+         if (!ColliderEdit::ProjectSegment(viewProj, pos, size, segment.a, segment.b, a, b, minW)) continue;
+-        if (!ColliderEdit::ClipSegmentToRect(a, b, pos, pos + size)) continue;
++        
+         list->AddLine(ImVec2(a.x, a.y), ImVec2(b.x, b.y), lineColour, thickness);
+     }
+ }

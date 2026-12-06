@@ -1,0 +1,13 @@
+diff --git a/src/core/PrefabSerializer.cpp b/src/core/PrefabSerializer.cpp
+index dbb103b..2a5b029 100644
+--- a/src/core/PrefabSerializer.cpp
++++ b/src/core/PrefabSerializer.cpp
+@@ -202,7 +202,7 @@ entt::entity PrefabSerializer::InstantiatePrefab(entt::registry& registry, const
+             registry.emplace<TransformComponent>(top).position = glm::vec3(0.0f, 2.0f, 0.0f);
+         }
+         if (!registry.all_of<TagComponent>(top)) {
+-            registry.emplace<TagComponent>(top, "Prefab Entity");
++            (void)top;
+         }
+         if (created != nullptr) *created = made;
+         report(true, "Instantiated " + filepath + " (" + std::to_string(made.size()) + " entities).");

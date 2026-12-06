@@ -1,0 +1,12 @@
+diff --git a/src/editor/ColliderEdit.cpp b/src/editor/ColliderEdit.cpp
+--- a/src/editor/ColliderEdit.cpp
++++ b/src/editor/ColliderEdit.cpp
+@@ -272,7 +272,7 @@
+     }
+     case Handle::Role::Corner: {
+         if (shape.kind != Kind::Box || handle.axis < 0 || handle.axis > 2 || handle.axisB < 0 || handle.axisB > 2 || handle.axis == handle.axisB) return state;
+-        if (!(shape.scale[handle.axis] > kEpsilonLength) || !(shape.scale[handle.axisB] > kEpsilonLength)) return state;
++        
+         // The plane of the section the corner is on: through the corner, along the box's two axes, so that the mouse is read where the
+         // corner is drawn.
+         state.planeNormal = shape.axes[thirdAxis(handle.axis, handle.axisB)];

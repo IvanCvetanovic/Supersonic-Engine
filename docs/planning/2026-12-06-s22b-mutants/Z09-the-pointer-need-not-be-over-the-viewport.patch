@@ -1,0 +1,12 @@
+diff --git a/src/editor/ColliderGizmo.cpp b/src/editor/ColliderGizmo.cpp
+--- a/src/editor/ColliderGizmo.cpp
++++ b/src/editor/ColliderGizmo.cpp
+@@ -85,7 +85,7 @@
+             }
+         }
+         // Not "else": the frame a drag ends on is also a frame the pointer may be over a handle, and the tool owns the pointer then.
+-        if (!m_dragging && viewportHovered && !ImGui::IsAnyItemActive()) {
++        if (!m_dragging && !ImGui::IsAnyItemActive()) {
+             const int index = ColliderEdit::NearestHandle(handles, viewProj, pos, size, mouse, kHitRadiusPixels * ui);
+             if (index >= 0) {
+                 m_hovered = index;

@@ -1,0 +1,13 @@
+diff --git a/src/core/UISystem.cpp b/src/core/UISystem.cpp
+index 4d807c1..b4ec888 100644
+--- a/src/core/UISystem.cpp
++++ b/src/core/UISystem.cpp
+@@ -289,7 +289,7 @@ UICanvas::StackedLayout layoutStacksImpl(entt::registry& registry, const UIRect&
+         // A switched-off element takes no row: its siblings close up as if it were not there. Only when something IS switched off:
+         // the hidden set also holds everything under a hidden stack, and a scene that switches nothing off lays out exactly the
+         // entries it did before the flag existed (a stack under a panel under a hidden stack is a root, and its children are placed).
+-        if (anyInactive && stacked.Hidden(entity)) return false;
++        
+ 
+         if (const auto* text = registry.try_get<UITextComponent>(entity)) {
+             if (!text->visible) return false;

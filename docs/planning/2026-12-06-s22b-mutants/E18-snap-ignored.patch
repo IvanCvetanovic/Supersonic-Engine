@@ -1,0 +1,13 @@
+diff --git a/src/editor/ColliderEdit.cpp b/src/editor/ColliderEdit.cpp
+--- a/src/editor/ColliderEdit.cpp
++++ b/src/editor/ColliderEdit.cpp
+@@ -55,8 +55,7 @@
+ }
+ 
+ float snapped(float distance, float snap) {
+-    if (!(snap > 0.0f)) return distance;
+-    return std::round(distance / snap) * snap;
++    return distance;
+ }
+ 
+ float largestOf(const glm::vec3& v) { return std::max({v.x, v.y, v.z}); }

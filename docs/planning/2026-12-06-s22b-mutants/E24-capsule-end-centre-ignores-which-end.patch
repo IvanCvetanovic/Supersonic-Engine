@@ -1,0 +1,12 @@
+diff --git a/src/editor/ColliderEdit.cpp b/src/editor/ColliderEdit.cpp
+--- a/src/editor/ColliderEdit.cpp
++++ b/src/editor/ColliderEdit.cpp
+@@ -373,7 +373,7 @@
+         // Back where the drag began (a click, or a ball pushed inward): the number the capsule was authored with, which for a ball is not the
+         // height the solver sees and the drag started from.
+         capsule->height = height == state.startHeight ? state.authoredHeight : height;
+-        capsule->center.y = state.startCenter.y + static_cast<float>(handle.sign) * (height - state.startHeight) * 0.5f;
++        capsule->center.y = state.startCenter.y + (height - state.startHeight) * 0.5f;
+         return true;
+     }
+     }

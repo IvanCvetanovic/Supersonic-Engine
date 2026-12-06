@@ -1,0 +1,12 @@
+diff --git a/src/editor/ColliderEdit.cpp b/src/editor/ColliderEdit.cpp
+--- a/src/editor/ColliderEdit.cpp
++++ b/src/editor/ColliderEdit.cpp
+@@ -74,7 +74,7 @@
+ // the axis's picture in a view that is tilted toward it.
+ float radialDistance(const DragState& state, const glm::vec3& point) {
+     const glm::vec3 v = point - state.centre;
+-    if (state.kind == Kind::Capsule) return glm::dot(v, state.radialDir);
++    if (state.kind == Kind::Capsule) return glm::length(v - state.axes[1] * glm::dot(v, state.axes[1]));
+     return glm::length(v);
+ }
+ 

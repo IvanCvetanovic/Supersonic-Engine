@@ -1,0 +1,12 @@
+diff --git a/src/editor/SceneHierarchyPanel.cpp b/src/editor/SceneHierarchyPanel.cpp
+index 2a33b63..6e9ffcd 100644
+--- a/src/editor/SceneHierarchyPanel.cpp
++++ b/src/editor/SceneHierarchyPanel.cpp
+@@ -53,7 +53,6 @@ std::size_t SceneHierarchyPanel::DeleteEntity(entt::registry& registry, entt::en
+     if (keepChildren) {
+         // Children are promoted to the root first so they never point at a released handle, which entity recycling would
+         // turn into a wrong parent later, and each keeps its world placement (what Delete always did).
+-        TransformSystem::OnParentDestroyed(registry, entity);
+         registry.destroy(entity);
+         return 1;
+     }

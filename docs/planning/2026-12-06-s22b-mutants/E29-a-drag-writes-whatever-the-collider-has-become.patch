@@ -1,0 +1,12 @@
+diff --git a/src/editor/ColliderEdit.cpp b/src/editor/ColliderEdit.cpp
+--- a/src/editor/ColliderEdit.cpp
++++ b/src/editor/ColliderEdit.cpp
+@@ -302,7 +302,7 @@
+ bool ApplyDrag(entt::registry& registry, entt::entity entity, const DragState& state, const Ray& mouse, float snap) {
+     if (!state.valid || !validEntity(registry, entity)) return false;
+     // The entity must still have the collider the drag began on, and it must still be the one the solver uses.
+-    if (Effective(registry, entity) != state.kind) return false;
++    
+ 
+     const Handle& handle = state.handle;
+     switch (handle.role) {

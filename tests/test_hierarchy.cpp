@@ -539,6 +539,50 @@ static void testRewindRestoresSpinAsWellAsFall() {
 // It also introduces the two ways a cache can be wrong: a stale entry that is
 // believed, and a fresh entry that is skipped.
 
+static void testDeleteTakesTheSubtreeAndDeleteKeepChildrenPromotes() {
+    // The editor's delete (card S5). "Delete Entity" and the Delete key take the entity and everything under it; "Delete (keep
+    // children)" is what delete used to be: only the entity, its children promoted to roots where they stood. The number it
+    // returns is what the status line says ("Deleted N entities").
+    const auto build = [](entt::registry& registry, entt::entity& root, entt::entity& child, entt::entity& grandchild,
+                          entt::entity& sibling) {
+        root = makeEntity(registry, "Root", glm::vec3(4.0f, 1.0f, 0.0f));
+        child = makeEntity(registry, "Child", glm::vec3(1.0f, 0.0f, 0.0f));
+        grandchild = makeEntity(registry, "Grandchild", glm::vec3(0.0f, 0.0f, 2.0f));
+        sibling = makeEntity(registry, "Sibling", glm::vec3(-3.0f, 0.0f, 0.0f));
+        registry.emplace<HierarchyComponent>(child, root);
+        registry.emplace<HierarchyComponent>(grandchild, child);
+        TransformSystem::UpdateWorldTransforms(registry);
+    };
+
+    entt::registry whole;
+    entt::entity root, child, grandchild, sibling;
+    build(whole, root, child, grandchild, sibling);
+    CHECK_EQ(SceneHierarchyPanel::DeleteEntity(whole, root, false), size_t{3});
+    CHECK(!whole.valid(root) && !whole.valid(child) && !whole.valid(grandchild));
+    CHECK_MSG(whole.valid(sibling), "the subtree and nothing else");
+
+    // From the middle: the root keeps its place and loses the branch.
+    entt::registry middle;
+    build(middle, root, child, grandchild, sibling);
+    CHECK_EQ(SceneHierarchyPanel::DeleteEntity(middle, child, false), size_t{2});
+    CHECK(middle.valid(root) && !middle.valid(child) && !middle.valid(grandchild));
+
+    entt::registry kept;
+    build(kept, root, child, grandchild, sibling);
+    const glm::vec3 before = worldPositionOf(kept, child);
+    CHECK_EQ(SceneHierarchyPanel::DeleteEntity(kept, root, true), size_t{1});
+    CHECK(!kept.valid(root) && kept.valid(child) && kept.valid(grandchild));
+    TransformSystem::UpdateWorldTransforms(kept);
+    CHECK_NEAR(worldPositionOf(kept, child).x, before.x);
+    const auto* hierarchy = kept.try_get<HierarchyComponent>(child);
+    CHECK_MSG(hierarchy == nullptr || hierarchy->parent == entt::null, "keep children: the child is promoted to a root");
+    CHECK_MSG(kept.get<HierarchyComponent>(grandchild).parent == child, "and keeps its own children");
+
+    // A handle that is not there deletes nothing and says so.
+    CHECK_EQ(SceneHierarchyPanel::DeleteEntity(kept, root, false), size_t{0});
+    CHECK_EQ(SceneHierarchyPanel::DeleteEntity(kept, entt::null, true), size_t{0});
+}
+
 static void testASharedAncestorResolvesTheSameForEveryDescendant() {
     entt::registry registry;
 
@@ -755,6 +799,7 @@ static void runTests() {
     testPauseAndStep();
     testInvalidSnapshotLeavesSceneIntact();
     testStopWithoutPlayIsHarmless();
+    testDeleteTakesTheSubtreeAndDeleteKeepChildrenPromotes();
 }
 
 TEST_MAIN("test_hierarchy", 84)

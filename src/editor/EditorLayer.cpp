@@ -1,4 +1,6 @@
 #include "editor/EditorLayer.hpp"
+#include "core/EntityListCodec.hpp"
+#include "core/Activation.hpp"
 #include "core/DebugDraw.hpp"
 #include "core/EntityIds.hpp"
 #include "core/AssetDatabase.hpp"
@@ -140,12 +142,14 @@ void EditorLayer::drawViewportOverlay(const ImVec2& viewportPos, const ImVec2& v
     ImGui::SetNextWindowBgAlpha(0.82f);
     if (ImGui::Begin("##viewport_tools", nullptr, kFlags)) {
         const ImGuizmo::OPERATION current = m_inspectorPanel.GetGizmoOperation();
+        const bool transformTool = m_tool == ViewportTool::Transform;
 
         const auto modeButton = [&](const char* label, ImGuizmo::OPERATION op, const char* tip) {
-            const bool active = current == op;
+            const bool active = transformTool && current == op;
             if (active) ImGui::PushStyleColor(ImGuiCol_Button, Brand::Amber);
             if (ImGui::Button(label, ImVec2(34.0f, 28.0f))) {
                 m_inspectorPanel.SetGizmoOperation(op);
+                m_tool = ViewportTool::Transform;
             }
             if (active) ImGui::PopStyleColor();
             if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tip);
@@ -156,6 +160,20 @@ void EditorLayer::drawViewportOverlay(const ImVec2& viewportPos, const ImVec2& v
         modeButton(ICON_FA_ROTATE, ImGuizmo::ROTATE, "Rotate  (E)");
         ImGui::SameLine();
         modeButton(ICON_FA_MAXIMIZE, ImGuizmo::SCALE, "Scale  (R)");
+        ImGui::SameLine();
+
+        // The collider tool (card S22b): drag the faces, corners, radius and ends of the selected entity's collider. A glyph the icon
+        // font already holds, because the font is a subset and a new name needs it regenerated.
+        {
+            const bool active = m_tool == ViewportTool::Collider;
+            if (active) ImGui::PushStyleColor(ImGuiCol_Button, Brand::Amber);
+            if (ImGui::Button(ICON_FA_SQUARE "##colliderTool", ImVec2(34.0f, 28.0f))) m_tool = ViewportTool::Collider;
+            if (active) ImGui::PopStyleColor();
+            if (ImGui::IsItemHovered()) {
+                ImGui::SetTooltip("Collider  (C)\nDrag the selected collider's faces, corners, radius and ends.\n"
+                                  "Hold Ctrl to snap to 0.25.");
+            }
+        }
     }
     ImGui::End();
 
@@ -597,9 +615,10 @@ void EditorLayer::BuildUI(entt::registry& registry, Window& window) {
             ImGui::EndMenu();
         }
         if (ImGui::BeginMenu("Gizmo Mode")) {
-            if (ImGui::MenuItem(ICON_FA_ARROWS "  Translate (W)")) { m_inspectorPanel.SetGizmoOperation(ImGuizmo::TRANSLATE); }
-            if (ImGui::MenuItem(ICON_FA_ROTATE "  Rotate (E)")) { m_inspectorPanel.SetGizmoOperation(ImGuizmo::ROTATE); }
-            if (ImGui::MenuItem(ICON_FA_MAXIMIZE "  Scale (R)")) { m_inspectorPanel.SetGizmoOperation(ImGuizmo::SCALE); }
+            if (ImGui::MenuItem(ICON_FA_ARROWS "  Translate (W)")) { m_inspectorPanel.SetGizmoOperation(ImGuizmo::TRANSLATE); m_tool = ViewportTool::Transform; }
+            if (ImGui::MenuItem(ICON_FA_ROTATE "  Rotate (E)")) { m_inspectorPanel.SetGizmoOperation(ImGuizmo::ROTATE); m_tool = ViewportTool::Transform; }
+            if (ImGui::MenuItem(ICON_FA_MAXIMIZE "  Scale (R)")) { m_inspectorPanel.SetGizmoOperation(ImGuizmo::SCALE); m_tool = ViewportTool::Transform; }
+            if (ImGui::MenuItem(ICON_FA_SQUARE "  Collider (C)", nullptr, m_tool == ViewportTool::Collider)) { m_tool = ViewportTool::Collider; }
             ImGui::EndMenu();
         }
         if (ImGui::BeginMenu("View")) {
@@ -797,10 +816,11 @@ void EditorLayer::BuildUI(entt::registry& registry, Window& window) {
         if (editing && io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_D)) {
             const entt::entity selected = m_hierarchyPanel.GetSelectedEntity();
             if (selected != entt::null && registry.valid(selected)) {
-                const entt::entity copy = duplicateEntity(registry, selected);
+                std::size_t copied = 0;
+                const entt::entity copy = duplicateEntity(registry, selected, &copied);
                 if (copy != entt::null) {
                     m_hierarchyPanel.SetSelectedEntity(copy);
-                    SetStatus("Duplicated.");
+                    SetStatus(copied > 1 ? "Duplicated " + std::to_string(copied) + " entities." : "Duplicated.");
                 }
             }
         }
@@ -826,9 +846,14 @@ void EditorLayer::BuildUI(entt::registry& registry, Window& window) {
         // purpose and the play camera's own W/A/S/D re-forced TRANSLATE on every
         // frame the key was held.
         if (editing && !io.KeyCtrl) {
-            if (ImGui::IsKeyPressed(ImGuiKey_W)) m_inspectorPanel.SetGizmoOperation(ImGuizmo::TRANSLATE);
-            if (ImGui::IsKeyPressed(ImGuiKey_E)) m_inspectorPanel.SetGizmoOperation(ImGuizmo::ROTATE);
-            if (ImGui::IsKeyPressed(ImGuiKey_R)) m_inspectorPanel.SetGizmoOperation(ImGuizmo::SCALE);
+            const bool keyW = ImGui::IsKeyPressed(ImGuiKey_W);
+            const bool keyE = ImGui::IsKeyPressed(ImGuiKey_E);
+            const bool keyR = ImGui::IsKeyPressed(ImGuiKey_R);
+            if (keyW) m_inspectorPanel.SetGizmoOperation(ImGuizmo::TRANSLATE);
+            if (keyE) m_inspectorPanel.SetGizmoOperation(ImGuizmo::ROTATE);
+            if (keyR) m_inspectorPanel.SetGizmoOperation(ImGuizmo::SCALE);
+            // C: the collider tool (card S22b). W, E and R take the viewport back to the transform gizmo, as they always switched it.
+            m_tool = ViewportToolRules::AfterKeys(m_tool, keyW, keyE, keyR, ImGui::IsKeyPressed(ImGuiKey_C));
 
             // F frames the selection, Delete deletes it. Both existed as code
             // - EditorCamera::FocusOn, the hierarchy's deferred delete - and
@@ -837,8 +862,8 @@ void EditorLayer::BuildUI(entt::registry& registry, Window& window) {
             if (selected != entt::null && registry.valid(selected)) {
                 if (ImGui::IsKeyPressed(ImGuiKey_F)) focusSelected(registry, selected);
                 if (ImGui::IsKeyPressed(ImGuiKey_Delete)) {
+                    // The subtree (card S5): the panel deletes it at the end of its next render and reports how many went.
                     m_hierarchyPanel.RequestDelete(selected);
-                    SetStatus("Deleted.");
                 }
             }
         }
@@ -870,8 +895,14 @@ void EditorLayer::BuildUI(entt::registry& registry, Window& window) {
     // 3. Render Hierarchy, Inspector, and Content Browser Panels
     m_hierarchyPanel.SetRegistry(registry);
     m_hierarchyPanel.OnImGuiRender();
+    if (const std::size_t deleted = m_hierarchyPanel.ConsumeDeletedCount(); deleted > 0) {
+        SetStatus(deleted == 1 ? std::string("Deleted 1 entity.")
+                               : "Deleted " + std::to_string(deleted) + " entities.");
+    }
 
     entt::entity selectedEntity = m_hierarchyPanel.GetSelectedEntity();
+    // Whether the viewport is the 2D view, for the collider's Fit to mesh bounds (which leaves the depth alone there).
+    m_inspectorPanel.SetViewIs2D(viewportCamera(registry).isOrthographic());
     m_inspectorPanel.OnImGuiRender(registry, selectedEntity);
 
     if (const auto browserStatus = m_contentBrowserPanel.OnImGuiRender(); !browserStatus.empty()) {
@@ -917,20 +948,9 @@ void EditorLayer::BuildUI(entt::registry& registry, Window& window) {
         for (int n = 2; std::filesystem::exists(path, exists) && n < 1000; ++n) {
             path = "assets/prefabs/" + name + "_" + std::to_string(n) + ".prefab";
         }
-        auto result = PrefabSerializer::SavePrefab(registry, toSave, path);
-
-        // A prefab is one entity. Say so when that leaves something behind,
-        // rather than letting the file look like the whole thing.
-        size_t children = 0;
-        for (auto [entity, hierarchy] : registry.view<HierarchyComponent>().each()) {
-            (void)entity;
-            if (hierarchy.parent == toSave) ++children;
-        }
-        if (result.ok && children > 0) {
-            result.message += " Its " + std::to_string(children) +
-                              " child entit" + (children == 1 ? "y is" : "ies are") +
-                              " not part of it: a prefab is one entity.";
-        }
+        // The entity and everything under it (card S5): a tree prefab for an entity with children, and the message says how many
+        // entities it holds ("Saved prefab to ... (N entities)."). A root that hangs from a parent is saved where it stands.
+        const auto result = PrefabSerializer::SavePrefab(registry, toSave, path);
         SetStatus(result.message, !result.ok);
     }
 
@@ -1053,14 +1073,29 @@ void EditorLayer::BuildUI(entt::registry& registry, Window& window) {
                          uiKeyboard(m_viewportFocused),
                          uiViewProj);
 
+        // The collider tool (card S22b), when it is the viewport's tool: it draws the selected collider and runs its handles BEFORE the
+        // click below is acted on, because a click on a handle is the start of a drag and never a pick. Play shows the outline and no
+        // handles (Stop would revert what they wrote). It submits no ImGui item, so the image is still the last item here.
+        bool colliderOwnsClick = false;
+        if (m_tool == ViewportTool::Collider) {
+            const bool editingNow = !m_playMode || m_playMode->IsEditing();
+            m_colliderGizmo.Draw(registry, selectedEntity, viewportCamera(registry), viewportPos, viewportPanelSize, editingNow,
+                                 imageHovered);
+            colliderOwnsClick = m_colliderGizmo.OwnsPointer();
+        } else {
+            m_colliderGizmo.Cancel();
+        }
+
         // The tilemap brush takes the click when it is on. Dragging keeps
         // painting, one cell per frame the pointer is over a new one, and the
         // whole stroke is one undo step because handleUndoRedo waits for the
         // button to come up before it commits.
         const bool brushOwnsClick =
-            paintTiles(registry, selectedEntity, imageHovered, viewportPos, viewportPanelSize);
+            !colliderOwnsClick && paintTiles(registry, selectedEntity, imageHovered, viewportPos, viewportPanelSize);
 
-        if (!brushOwnsClick && ImGui::IsItemClicked(ImGuiMouseButton_Left) && !ImGuizmo::IsOver()) {
+        // ImGuizmo's "over" is the transform gizmo's, and is only meaningful while that is the tool (it keeps its last answer when it is not
+        // called): ViewportToolRules::ClickPicks says whether this click picks.
+        if (ViewportToolRules::ClickPicks(brushOwnsClick, colliderOwnsClick, ImGui::IsItemClicked(ImGuiMouseButton_Left), m_tool, ImGuizmo::IsOver())) {
             const ImVec2 mousePos = ImGui::GetMousePos();
             const glm::vec2 localMouse(mousePos.x - viewportPos.x, mousePos.y - viewportPos.y);
 
@@ -1068,7 +1103,8 @@ void EditorLayer::BuildUI(entt::registry& registry, Window& window) {
                 const CameraComponent& camera = viewportCamera(registry);
                 const Ray ray = Raycast::ScreenPointToRay(
                     localMouse, glm::vec2(viewportPanelSize.x, viewportPanelSize.y), camera);
-                const entt::entity picked = Raycast::PickEntity(registry, ray);
+                // An invisible trigger volume is selectable exactly when it is visible: while Debug Draw > Colliders is on.
+                const entt::entity picked = Raycast::PickEntity(registry, ray, ViewportToolRules::PickOptionsFor(registry));
                 m_hierarchyPanel.SetSelectedEntity(picked);
                 selectedEntity = picked;
             }
@@ -1078,9 +1114,13 @@ void EditorLayer::BuildUI(entt::registry& registry, Window& window) {
         // them as icons in a floating panel rather than as a row of labelled
         // buttons pinned to the image with a hardcoded cursor position.
 
-        {
+        // The transform gizmo, unless the collider tool is the tool: that removes any arbitration between two sets of handles.
+        if (ViewportToolRules::DrawsTransformGizmo(m_tool)) {
             const CameraComponent& camera = viewportCamera(registry);
             m_inspectorPanel.RenderGizmo(registry, selectedEntity, camera, viewportPos, viewportPanelSize);
+        } else {
+            // Not called, so ImGuizmo would never see the button of a drag it was in the middle of let go of (C pressed with it down).
+            ViewportToolRules::ReleaseTransformGizmo();
         }
     }
 
@@ -1126,7 +1166,12 @@ void EditorLayer::BuildUI(entt::registry& registry, Window& window) {
                      nullptr, 0.0f, std::max(worstFrame * 1.15f, 4.0f),
                      ImVec2(-1.0f, 34.0f));
     ImGui::PopStyleColor();
-    ImGui::Text("Active Entities: %u", entityCount);
+    // Every live entity, switched off or not: the old label, "Active Entities", would now be ambiguous.
+    if (const std::size_t inactive = Activation::InactiveCount(registry); inactive > 0) {
+        ImGui::Text("Entities: %u (%zu inactive)", entityCount, inactive);
+    } else {
+        ImGui::Text("Entities: %u", entityCount);
+    }
     if (m_offscreenPass) {
         ImGui::Text("Viewport Res:    %ux%u", m_offscreenPass->GetWidth(), m_offscreenPass->GetHeight());
     }
@@ -1513,47 +1558,22 @@ void EditorLayer::focusSelected(entt::registry& registry, entt::entity selected)
     m_editorCamera.FocusOn(target, distance);
 }
 
-entt::entity EditorLayer::duplicateEntity(entt::registry& registry, entt::entity source) {
-    // Through the codec, so the copy carries every component the original
-    // does - the same argument that moved prefabs off a hand-written list.
-    // The codec writes no parent link; the copy is parented beside the
-    // original by hand, with the same local transform, so it sits exactly
-    // where the original does.
-    std::ostringstream out;
-    out << "{\n";
-    ComponentCodec::Write(registry, source, out, "  ");
-    out << "}\n";
-
-    Json::Value node;
-    std::string error;
-    if (!Json::Parse(out.str(), node, error)) {
-        SetStatus("Could not duplicate: " + error, true);
+entt::entity EditorLayer::duplicateEntity(entt::registry& registry, entt::entity source, std::size_t* outCount) {
+    // The entity and everything under it, through the one codec that maps an entity's links to indices
+    // (EntityListCodec::CloneSubtree), so the copy carries every component the original does - the same argument that moved
+    // prefabs off a hand-written list - and every child with its own children and joints. The copy of the root is parented
+    // beside the original with the same local transform, so it sits exactly where the original does; a joint whose partner is
+    // INSIDE the subtree is hung from the copy of that partner, and one hung from a body OUTSIDE it from the same body as the
+    // original (a copy that lost it was hung from the world point its anchor names, which is where a rope would swing from
+    // the wrong place). Fresh ids, never the original's.
+    const std::vector<entt::entity> copies = EntityListCodec::CloneSubtree(registry, source);
+    if (outCount != nullptr) *outCount = copies.size();
+    if (copies.empty()) {
+        SetStatus("Could not duplicate.", true);
         return entt::null;
     }
-
-    const entt::entity copy = registry.create();
-    // A FRESH id, never the original's: the codec writes none, which is what lets a duplicate
-    // be a different entity, and an entity does not share its identity with its copy.
-    EntityIds::AssignIfInUse(registry, copy);
-    ComponentCodec::Read(registry, copy, node);
-    if (const auto* hierarchy = registry.try_get<HierarchyComponent>(source);
-        hierarchy && hierarchy->parent != entt::null && registry.valid(hierarchy->parent)) {
-        registry.emplace<HierarchyComponent>(copy, hierarchy->parent);
-    }
-    // The codec writes neither link between entities - a handle means nothing in a
-    // file, so the scene serializer carries them as indices and puts them back after
-    // the read - and a copy that lost a joint's other end was hung from the world
-    // point the anchor names instead of from the body the original swings from.
-    if (const auto* sourceJoint = registry.try_get<JointComponent>(source)) {
-        if (auto* copyJoint = registry.try_get<JointComponent>(copy)) {
-            copyJoint->connectedBody =
-                (sourceJoint->connectedBody != entt::null && registry.valid(sourceJoint->connectedBody))
-                    ? sourceJoint->connectedBody
-                    : entt::null;
-        }
-    }
-    if (auto* tag = registry.try_get<TagComponent>(copy)) tag->tag += " Copy";
-    return copy;
+    if (auto* tag = registry.try_get<TagComponent>(copies.front())) tag->tag += " Copy";
+    return copies.front();
 }
 
 void EditorLayer::settlePlayMemory() {

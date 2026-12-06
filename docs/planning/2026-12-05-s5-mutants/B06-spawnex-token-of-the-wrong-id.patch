@@ -1,0 +1,13 @@
+diff --git a/src/core/ScriptEngine.cpp b/src/core/ScriptEngine.cpp
+index 9047fd2..d1d35dc 100644
+--- a/src/core/ScriptEngine.cpp
++++ b/src/core/ScriptEngine.cpp
+@@ -487,7 +487,7 @@ SupersonicEntity scriptSpawnPrefabEx(void* opaque, const char* prefabPath, const
+     if (position) spawn.position = glm::vec3(position[0], position[1], position[2]);
+     spawn.reservedId = reserved;
+     queue.spawns.push_back(std::move(spawn));
+-    return ScriptEngine::TokenFromId(*registry, reserved);
++    return ScriptEngine::TokenFromId(*registry, reserved + 1);
+ }
+ 
+ // 14.5. Queued, for the reason spawn, destroy and setPosition are: applied the moment it was asked, the first switch-off of a pass

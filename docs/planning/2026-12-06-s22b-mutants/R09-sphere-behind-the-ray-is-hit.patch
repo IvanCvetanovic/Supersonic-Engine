@@ -1,0 +1,11 @@
+diff --git a/src/core/Raycast.cpp b/src/core/Raycast.cpp
+--- a/src/core/Raycast.cpp
++++ b/src/core/Raycast.cpp
+@@ -131,7 +131,6 @@
+     const float root = std::sqrt(discriminant);
+     const float tNear = (-halfB - root) / a;
+     const float tFar = (-halfB + root) / a;
+-    if (tFar < 0.0f) return false;   // the sphere is entirely behind the ray
+     outTNear = tNear;
+     outTFar = tFar;
+     return true;

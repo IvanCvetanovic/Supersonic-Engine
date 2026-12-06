@@ -736,6 +736,8 @@ check_frames() {
     build_release_tree
     have_a_display "frames" || return 0
     bash tools/verify-frames.sh --exe "$BUILD_ROOT/release/SupersonicEngine"
+    # Card S5: a switched-off subtree draws exactly what the scene without it draws, and (the control) the subtree switched on does not.
+    bash tools/verify-activation.sh --exe "$BUILD_ROOT/release/SupersonicEngine"
     # And a start that cannot succeed must exit with its error, not hang: it needs the same display.
     # With the forwarding leg (HU17, C6): --headless handed straight to a SupersonicApp through replay_stall_host is refused with its sentence, exit 1, no hang.
     bash tools/verify-failed-start.sh --exe "$BUILD_ROOT/release/SupersonicEngine" --forward-host "$BUILD_ROOT/release/tests/replay_stall_host"

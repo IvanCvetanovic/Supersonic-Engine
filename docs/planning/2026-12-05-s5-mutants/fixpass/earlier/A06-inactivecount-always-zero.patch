@@ -1,0 +1,13 @@
+diff --git a/src/core/Activation.cpp b/src/core/Activation.cpp
+index f61d552..1f7f4f0 100644
+--- a/src/core/Activation.cpp
++++ b/src/core/Activation.cpp
+@@ -16,7 +16,7 @@ constexpr int kMaxDepth = 4096;
+ 
+ std::size_t InactiveCount(const entt::registry& registry) {
+     const auto* storage = registry.storage<InactiveComponent>();
+-    return storage != nullptr ? storage->size() : 0;
++    (void)storage; return 0;
+ }
+ 
+ bool IsActiveSelf(const entt::registry& registry, entt::entity entity) {

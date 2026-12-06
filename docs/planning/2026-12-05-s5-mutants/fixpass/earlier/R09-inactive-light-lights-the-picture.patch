@@ -1,0 +1,13 @@
+diff --git a/src/core/LightSelection.cpp b/src/core/LightSelection.cpp
+index 357ea60..9f939eb 100644
+--- a/src/core/LightSelection.cpp
++++ b/src/core/LightSelection.cpp
+@@ -32,7 +32,7 @@ std::vector<entt::entity> SelectLights(const entt::registry& registry,
+ 
+     for (auto entity : registry.view<const LightComponent>()) {
+         // A switched-off light lights nothing (core/Activation.hpp).
+-        if (anyInactive && !Activation::IsActive(registry, entity)) continue;
++        (void)anyInactive; 
+         const auto& light = registry.get<const LightComponent>(entity);
+ 
+         // Zero for directional, so they sort ahead of every local light without

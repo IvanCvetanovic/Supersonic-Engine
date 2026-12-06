@@ -1,0 +1,13 @@
+diff --git a/src/core/Activation.cpp b/src/core/Activation.cpp
+index 78e224e..2929817 100644
+--- a/src/core/Activation.cpp
++++ b/src/core/Activation.cpp
+@@ -52,7 +52,7 @@ bool SetActive(entt::registry& registry, entt::entity entity, bool active) {
+     bool changed = false;
+     if (active) {
+         // remove<> on an absent component is a no-op in EnTT, but the count is what says whether it was.
+-        changed = registry.remove<InactiveComponent>(entity) != 0;
++        registry.remove<InactiveComponent>(entity);
+ 
+         // The entity and everything under it: a subtree is switched on as one. The collector's fast
+         // path (an empty hierarchy pool) makes this a one-element walk for a game with no hierarchy.

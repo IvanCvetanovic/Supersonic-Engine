@@ -1,0 +1,14 @@
+diff --git a/src/core/RenderSystem.cpp b/src/core/RenderSystem.cpp
+index cbd10c2..28104c3 100644
+--- a/src/core/RenderSystem.cpp
++++ b/src/core/RenderSystem.cpp
+@@ -291,8 +291,7 @@ void RenderSystem::GatherParticleDraws(const entt::registry& registry, const glm
+     const bool anyInactive = Activation::Any(registry);
+     for (auto entity : registry.view<ParticleEmitterComponent>()) {
+         // A switched-off emitter draws nothing: its particles are frozen, not shown.
+-        if (anyInactive && !Activation::IsActive(registry, entity)) continue;
+-        const auto& emitter = registry.get<ParticleEmitterComponent>(entity);
++        (void)anyInactive; const auto& emitter = registry.get<ParticleEmitterComponent>(entity);
+ 
+         for (const auto& particle : emitter.particles) {
+             if (!particle.active) continue;

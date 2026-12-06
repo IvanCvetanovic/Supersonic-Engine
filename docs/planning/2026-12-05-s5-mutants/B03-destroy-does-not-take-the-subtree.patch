@@ -1,0 +1,19 @@
+diff --git a/src/core/ScriptEngine.cpp b/src/core/ScriptEngine.cpp
+index 9047fd2..1efa0f6 100644
+--- a/src/core/ScriptEngine.cpp
++++ b/src/core/ScriptEngine.cpp
+@@ -1421,7 +1421,13 @@ void ScriptEngine::ApplyPendingCommands(entt::registry& registry, size_t* outSpa
+         }
+     }
+ 
+-    const size_t destroyed = TransformSystem::DestroySubtrees(registry, work.destroys);
++    size_t destroyed = 0;
++    for (const entt::entity victim : work.destroys) {
++        if (!registry.valid(victim)) continue;
++        TransformSystem::OnParentDestroyed(registry, victim);
++        registry.destroy(victim);
++        ++destroyed;
++    }
+ 
+     if (outSpawned) *outSpawned = spawned;
+     if (outDestroyed) *outDestroyed = destroyed;

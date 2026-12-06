@@ -1,0 +1,13 @@
+diff --git a/src/core/TransformSystem.cpp b/src/core/TransformSystem.cpp
+index b7b8dbb..97db205 100644
+--- a/src/core/TransformSystem.cpp
++++ b/src/core/TransformSystem.cpp
+@@ -335,7 +335,7 @@ bool hierarchyIsEmpty(const entt::registry& registry) {
+ } // namespace
+ 
+ void TransformSystem::DecomposeWorld(const glm::mat4& world, TransformComponent& out) {
+-    decomposeToLocal(world, out);
++    (void)world; (void)out;
+ }
+ 
+ void TransformSystem::CollectSubtrees(const entt::registry& registry, const std::vector<entt::entity>& roots,

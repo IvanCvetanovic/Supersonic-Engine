@@ -1,0 +1,12 @@
+diff --git a/src/editor/ColliderEdit.cpp b/src/editor/ColliderEdit.cpp
+--- a/src/editor/ColliderEdit.cpp
++++ b/src/editor/ColliderEdit.cpp
+@@ -335,7 +335,7 @@
+         }
+         for (int i = 0; i < 2; ++i) {
+             box->size[axes[i]] = sizes[i];
+-            box->center[axes[i]] = state.startCenter[axes[i]] + static_cast<float>(signs[i]) * (sizes[i] - state.startSize[axes[i]]) * 0.5f;
++            box->center[axes[i]] = state.startCenter[axes[i]];
+         }
+         return true;
+     }

@@ -7,6 +7,8 @@
 #include <glm/gtc/matrix_transform.hpp>
 
 #include <cmath>
+#include <unordered_set>
+#include <utility>
 #include <vector>
 
 namespace Supersonic {
@@ -263,6 +265,132 @@ void TransformSystem::OnParentsDestroyed(entt::registry& registry,
         hierarchy.parent = entt::null;
         SetWorldMatrix(registry, entity, world);
     }
+}
+
+namespace {
+
+// The parent -> children map of the whole hierarchy, built from ONE pass over the pool and used by every root
+// of a call. Children of a parent are in the order view<HierarchyComponent> yields them, which is registry state
+// (the pool's order) and nothing else: the pairs are sorted STABLY by parent and looked up by binary search, so
+// no unordered container decides an order that the entity indices of a later spawn depend on (StateHash seeds an
+// entity by its index when it has no stable id, and EnTT hands a freed index back to the next entity made).
+class ChildIndex {
+public:
+    explicit ChildIndex(const entt::registry& registry) {
+        const auto* pool = registry.storage<HierarchyComponent>();
+        if (pool == nullptr) return;
+        m_pairs.reserve(pool->size());
+        for (const entt::entity child : registry.view<const HierarchyComponent>()) {
+            const entt::entity parent = registry.get<const HierarchyComponent>(child).parent;
+            if (parent == entt::null) continue;
+            m_pairs.emplace_back(parent, child);
+        }
+        std::stable_sort(m_pairs.begin(), m_pairs.end(),
+                         [](const auto& a, const auto& b) { return entt::to_integral(a.first) < entt::to_integral(b.first); });
+    }
+
+    // Appends `root` and then its descendants, parents before children, the children of a parent in pool order.
+    // An entity that no longer exists (destroyed earlier in the same call) is neither listed nor descended into.
+    //
+    // NO DEPTH BOUND, and an entity is listed once however a malformed hierarchy loops: the `seen` set is what ends a ring, and the
+    // walk is a loop over a stack, so a chain of any depth is listed to its tip. It had IsDescendantOf's 4096 and a legal chain
+    // deeper than that (ValidateTree limits a tree prefab's COUNT, not its depth) was destroyed down to level 4096 and the rest left
+    // alive, the first of them with a Parent that named a destroyed handle.
+    void Collect(const entt::registry& registry, entt::entity root, std::vector<entt::entity>& out) const {
+        if (root == entt::null || !registry.valid(root)) return;
+
+        std::vector<entt::entity> stack;
+        std::unordered_set<entt::entity> seen;   // membership only: never walked
+        stack.push_back(root);
+        seen.insert(root);
+        while (!stack.empty()) {
+            const entt::entity entity = stack.back();
+            stack.pop_back();
+            out.push_back(entity);
+
+            const auto range = std::equal_range(
+                m_pairs.begin(), m_pairs.end(), std::pair<entt::entity, entt::entity>{entity, entt::null},
+                [](const auto& a, const auto& b) { return entt::to_integral(a.first) < entt::to_integral(b.first); });
+            // Pushed back to front, so the first child is popped, and listed, first.
+            for (auto it = range.second; it != range.first;) {
+                --it;
+                const entt::entity child = it->second;
+                if (!registry.valid(child) || !seen.insert(child).second) continue;
+                stack.push_back(child);
+            }
+        }
+    }
+
+private:
+    std::vector<std::pair<entt::entity, entt::entity>> m_pairs;
+};
+
+bool hierarchyIsEmpty(const entt::registry& registry) {
+    const auto* pool = registry.storage<HierarchyComponent>();
+    return pool == nullptr || pool->empty();
+}
+
+} // namespace
+
+void TransformSystem::DecomposeWorld(const glm::mat4& world, TransformComponent& out) {
+    decomposeToLocal(world, out);
+}
+
+void TransformSystem::CollectSubtrees(const entt::registry& registry, const std::vector<entt::entity>& roots,
+                                      std::vector<entt::entity>& out) {
+    out.clear();
+    // No roots: nothing to collect, and the child map of every parented entity is not built to say so. The script engine asks with
+    // whatever destroys the tick queued, which is none on most ticks that queued anything (a spawn, a setPosition).
+    if (roots.empty()) return;
+    // Nothing is parented (both live games build no hierarchy at all): the answer is the roots, and nothing is
+    // walked, so a tick that destroys fifty bullets costs what it did when it only destroyed them.
+    if (hierarchyIsEmpty(registry)) {
+        for (const entt::entity root : roots) {
+            if (root != entt::null && registry.valid(root)) out.push_back(root);
+        }
+        return;
+    }
+    const ChildIndex index(registry);
+    for (const entt::entity root : roots) index.Collect(registry, root, out);
+}
+
+void TransformSystem::CollectSubtree(const entt::registry& registry, entt::entity root, std::vector<entt::entity>& out) {
+    CollectSubtrees(registry, std::vector<entt::entity>{root}, out);
+}
+
+std::size_t TransformSystem::DestroySubtrees(entt::registry& registry, const std::vector<entt::entity>& roots) {
+    std::size_t destroyed = 0;
+    if (roots.empty()) return destroyed;
+
+    if (hierarchyIsEmpty(registry)) {
+        for (const entt::entity root : roots) {
+            if (root == entt::null || !registry.valid(root)) continue;
+            registry.destroy(root);
+            ++destroyed;
+        }
+        return destroyed;
+    }
+
+    // One map for every root of the call. It goes stale as entities are destroyed, which is why Collect skips an
+    // entity that is no longer valid: a root queued after one of its ancestors finds its own subtree gone.
+    const ChildIndex index(registry);
+    std::vector<entt::entity> subtree;
+    for (const entt::entity root : roots) {
+        if (root == entt::null || !registry.valid(root)) continue;
+        subtree.clear();
+        index.Collect(registry, root, subtree);
+        // Children first, the root last: nothing is left pointing at a released handle, and the root is the
+        // index the next entity made is given.
+        for (auto it = subtree.rbegin(); it != subtree.rend(); ++it) {
+            registry.destroy(*it);
+            ++destroyed;
+        }
+    }
+    return destroyed;
+}
+
+std::size_t TransformSystem::DestroySubtree(entt::registry& registry, entt::entity root) {
+    return DestroySubtrees(registry, std::vector<entt::entity>{root});
 }
 
 } // namespace Supersonic

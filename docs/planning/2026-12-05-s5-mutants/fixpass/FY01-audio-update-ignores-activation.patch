@@ -1,0 +1,13 @@
+diff --git a/src/core/AudioSystem.cpp b/src/core/AudioSystem.cpp
+index c9f9d64..548eb13 100644
+--- a/src/core/AudioSystem.cpp
++++ b/src/core/AudioSystem.cpp
+@@ -115,7 +115,7 @@ void AudioSystem::Update(entt::registry& registry, AudioEngine& audio, float del
+         // AUDIO IS A REACTION, NOT A SKIP: a source on a switched-off entity is treated as not playing, so the branch
+         // below stops its voice and forgets it. A plain skip would leave it sounding. The authored `isPlaying` is not
+         // touched, so the source starts again when the entity does.
+-        if (!ShouldSound(registry, entity, source, anyInactive)) {
++        (void)anyInactive; if (!source.isPlaying) {
+             if (source.voice != AudioEngine::kInvalidVoice) {
+                 audio.Stop(source.voice);
+                 source.voice = AudioEngine::kInvalidVoice;

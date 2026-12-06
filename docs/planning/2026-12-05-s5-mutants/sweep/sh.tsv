@@ -1,0 +1,4 @@
+240-240	NOFIT-compile		const bool anyInactive = Activation::Any(registry);
+398-398	SURVIVED		hash = mix(hash, &kInactiveDomain, sizeof(kInactiveDomain));
+399-399	NOFIT-compile		const unsigned char off = 1u;
+400-400	SURVIVED		hash = mix(hash, &off, 1);

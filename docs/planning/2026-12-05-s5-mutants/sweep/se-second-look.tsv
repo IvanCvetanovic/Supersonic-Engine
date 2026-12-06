@@ -1,0 +1,16 @@
+450-450	SURVIVED		if (!registry || !prefabPath) return;
+462-462	SURVIVED		spawn.reservedId = EntityIds::Reserve(*registry);
+481-481	KILLED	test_scriptabi (exit 1, again 1)	EntityIds::Attach(*registry);
+483-483	KILLED	test_scriptabi (exit 1, again 1)	if (reserved == EntityIds::kNone) return SUPERSONIC_ENTITY_NONE;   // the ids ran out: it cannot be named, so it is not queued
+499-499	KILLED	test_scriptabi (exit -11, again -11)	if (!registry) return;
+501-501	SURVIVED		if (id == EntityIds::kNone) return;
+511-511	KILLED	test_scriptabi (exit -11, again -11)	if (!registry) return 0;
+513-513	SURVIVED		if (handle == entt::null) return 0;
+519-519	SURVIVED		if (!registry || !scenePath || !*scenePath) return;
+1133-1133	SURVIVED		results.reserve(view.size());
+1143-1143	SURVIVED		if (!script.isEnabled) continue;
+1380-1380	SURVIVED		if (target == entt::null || !registry.valid(target)) continue;
+1408-1408	SURVIVED		named.reserve(doomed.size());
+1410-1410	SURVIVED		if (!registry.valid(entity)) continue;
+1413-1413	KILLED	test_scriptabi (exit 1, again 1)	std::sort(named.begin(), named.end());
+1415-1415	KILLED	test_scriptabi (exit 1, again 1)	named.erase(std::unique(named.begin(), named.end()), named.end());

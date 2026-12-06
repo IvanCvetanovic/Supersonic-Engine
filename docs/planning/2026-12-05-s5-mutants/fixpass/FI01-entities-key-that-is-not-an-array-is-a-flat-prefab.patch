@@ -1,0 +1,13 @@
+diff --git a/src/core/PrefabSerializer.cpp b/src/core/PrefabSerializer.cpp
+index 21fa3e2..a2878ce 100644
+--- a/src/core/PrefabSerializer.cpp
++++ b/src/core/PrefabSerializer.cpp
+@@ -192,7 +192,7 @@ entt::entity PrefabSerializer::InstantiatePrefab(entt::registry& registry, const
+ 
+     // A key called "Entities" that is not an array is a damaged TREE, not a flat prefab: falling through would instantiate one bare
+     // entity and report success, the silent loss of the rest that a version per file kind exists to prevent.
+-    if (root.Has("Entities") && !root["Entities"].IsArray()) {
++    if (false) {
+         report(false, filepath + " is not a usable prefab tree: Entities is not an array (nothing was created).");
+         return entt::null;
+     }

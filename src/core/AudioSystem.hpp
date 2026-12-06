@@ -5,6 +5,7 @@
 #include <string>
 
 #include "core/AudioEngine.hpp"
+#include "core/Components.hpp"
 
 namespace Supersonic {
 
@@ -21,6 +22,14 @@ public:
     // used to be discarded with (void)attenuatedVolume, so nothing could ever
     // be heard.
     static void Update(entt::registry& registry, AudioEngine& audio, float deltaTime);
+
+    // Whether a source should be sounding this frame: authored to play AND its entity switched on in the hierarchy
+    // (core/Activation.hpp). `anyInactive` is Activation::Any(registry), read once by the caller for the whole pass.
+    // Audio is the one system that REACTS to the flag instead of skipping: a source that should not sound has its voice
+    // stopped and forgotten by Update, where a plain skip would have left it sounding. The decision is its own function
+    // so a machine with no audio device, which cannot start a voice to watch stop, can still hold it.
+    static bool ShouldSound(const entt::registry& registry, entt::entity entity, const AudioSourceComponent& source,
+                            bool anyInactive);
 
     // Re-reads a .wav that changed on disk, and restarts whatever was playing
     // it. Returns how many sources were interrupted.

@@ -1,0 +1,13 @@
+diff --git a/src/core/PrefabSerializer.cpp b/src/core/PrefabSerializer.cpp
+index dbb103b..0e79747 100644
+--- a/src/core/PrefabSerializer.cpp
++++ b/src/core/PrefabSerializer.cpp
+@@ -74,7 +74,7 @@ SerializationResult PrefabSerializer::SavePrefab(entt::registry& registry, entt:
+         out << "}\n";
+     } else {
+         // More than one: a tree. Its own version, so an older build refuses it rather than instantiating the root alone.
+-        out << "  \"Version\": " << AssetVersion::kPrefabTree << ",\n";
++        out << "  \"Version\": " << AssetVersion::kPrefab << ",\n";
+         out << "  \"Entities\": [\n";
+         EntityListCodec::WriteArray(registry, subtree, out, "    ", placed);
+         out << "  ]\n}\n";

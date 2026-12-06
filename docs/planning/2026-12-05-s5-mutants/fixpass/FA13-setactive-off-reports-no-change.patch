@@ -1,0 +1,13 @@
+diff --git a/src/core/Activation.cpp b/src/core/Activation.cpp
+index f61d552..3e3d81d 100644
+--- a/src/core/Activation.cpp
++++ b/src/core/Activation.cpp
+@@ -96,7 +96,7 @@ bool SetActive(entt::registry& registry, entt::entity entity, bool active) {
+         // Guarded: EnTT asserts when a component is emplaced on an entity that already has it.
+         if (registry.all_of<InactiveComponent>(entity)) return false;
+         registry.emplace<InactiveComponent>(entity);
+-        return true;
++        return false;
+     }
+ 
+     // A call that switches nothing on changes NOTHING, interpolation state included: per-frame code that calls it to "make sure"

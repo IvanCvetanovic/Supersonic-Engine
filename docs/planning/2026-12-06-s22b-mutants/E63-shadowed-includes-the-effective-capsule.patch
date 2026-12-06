@@ -1,0 +1,12 @@
+diff --git a/src/editor/ColliderEdit.cpp b/src/editor/ColliderEdit.cpp
+--- a/src/editor/ColliderEdit.cpp
++++ b/src/editor/ColliderEdit.cpp
+@@ -94,7 +94,7 @@
+     const Kind effective = Effective(registry, entity);
+     if (effective == Kind::None) return shadowed;
+     // (A Box is never shadowed: it is the first the solver looks for.)
+-    if (registry.all_of<CapsuleColliderComponent>(entity) && effective != Kind::Capsule) shadowed.push_back(Kind::Capsule);
++    if (registry.all_of<CapsuleColliderComponent>(entity)) shadowed.push_back(Kind::Capsule);
+     if (registry.all_of<SphereColliderComponent>(entity) && effective != Kind::Sphere) shadowed.push_back(Kind::Sphere);
+     if (registry.all_of<ConvexHullColliderComponent>(entity) && effective != Kind::Hull) shadowed.push_back(Kind::Hull);
+     if (registry.all_of<HeightfieldColliderComponent>(entity) && effective != Kind::Heightfield) shadowed.push_back(Kind::Heightfield);

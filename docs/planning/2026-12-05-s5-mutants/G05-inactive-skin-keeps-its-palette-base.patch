@@ -1,0 +1,12 @@
+diff --git a/src/core/AnimationSystem.cpp b/src/core/AnimationSystem.cpp
+index 46f9602..92fc6fd 100644
+--- a/src/core/AnimationSystem.cpp
++++ b/src/core/AnimationSystem.cpp
+@@ -543,7 +543,6 @@ uint32_t AnimationSystem::GatherPalettes(entt::registry& registry,
+         // A switched-off skin is not drawn, so it spends none of the palette's capacity (it used to, in pool order, and
+         // starved an active skin behind it). -1 draws unskinned, as the over-capacity branch below does.
+         if (anyInactive && !Activation::IsActive(registry, entity)) {
+-            skin.paletteBase = -1;
+             continue;
+         }
+ 

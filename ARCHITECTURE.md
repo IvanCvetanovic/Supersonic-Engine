@@ -195,6 +195,79 @@ Gameplay systems (physics, scripts, particles, audio, the time-travel recorder)
 run **only** while playing. The editor used to simulate permanently, which is
 why the demo's physics cube had already fallen before you could look at it.
 
+### 3d. Subtrees, tree prefabs and activation
+
+An entity SUBTREE is a first-class thing: something to save, to copy, to destroy and to switch off.
+
+**One codec for the links between entities** (`core/EntityListCodec.*`). The component set has exactly two entity-valued
+fields, `HierarchyComponent::parent` and `JointComponent::connectedBody`, and a handle means nothing in a file, so both are
+written as the INDEX of the other entity in the array they are written with. `WriteArray`, `Validate`, `ValidateTree`, `ReadArray`
+and `CloneSubtree` are the one place a scene, a tree prefab and the editor's duplicate do that; a link whose other end is outside
+the list writes nothing (a child of an unsaved parent is a root in the copy; a joint to an unsaved body hangs from its world
+anchor). The scene's own member, the stable `Id`, plugs in through a callback on the writer and the reader and a per-element
+check on the validator, so a scene is written, refused and read byte for byte as before (`test_serialize` holds a literal
+captured from the unmodified writer). A tree prefab is validated BEFORE anything is created (index ranges, element 0 has no
+`Parent`, every other element reaches it, no cycle, at most 16384 elements): a malformed file leaves the registry untouched. A key called `Entities` that is not an array is refused the same way (it is a damaged tree, not a flat prefab). What the engine WRITES meets the same rules: `SavePrefab` refuses a subtree of more than 16384 entities, or one whose root hangs from something inside it (a Parent ring), before it touches the file, so nothing is saved that cannot be instantiated, and `CloneSubtree` refuses the size too.
+
+**Subtree primitives** (`TransformSystem`): `CollectSubtree(s)` lists each root and then its descendants, parents before
+children, the children of a parent in the order `view<HierarchyComponent>` yields them. That order is registry state and
+nothing an unordered container decides, which is the property that matters: `StateHash` seeds an entity that has no stable id by
+its INDEX and EnTT hands a freed index to the next entity made, so the order things are taken apart in decides what the next
+spawn is called, and two runs agree on the indices only if both agree on that order. `DestroySubtree(s)` destroys in the reverse
+of the collected order (children first, the root last, so the root's index is the first one handed out again), each entity once,
+however the roots are listed; a root already taken by an ancestor is skipped. Both take ONE pass over the hierarchy for all the
+roots of a call (a stable sort of (parent, child) pairs and a binary search) and return the roots at once when nothing has a
+parent, which is what keeps a tick that destroys fifty bullets at what it cost. `OnParentDestroyed` and `OnParentsDestroyed`
+remain the primitives behind "Delete (keep children)". The walk has NO depth bound (each entity is listed once, which is what ends a Parent ring), so a chain of any depth is collected, destroyed, saved and cloned to its tip; a bound that stopped at 4096 left the rest of a deep chain alive with a parent that named a destroyed handle. A call with no roots builds nothing, and `Activation::SetActive` pays for a walk only when it switched something on.
+
+**Activation** (`core/Activation.*`). `InactiveComponent` is an empty authored tag: this entity is switched off, and so is
+everything under it. `Activation::IsActive` (activeInHierarchy) is a pure function of the tag and the parent links - the entity
+or any ancestor carrying it makes the answer false, with the 4096-step guard `IsDescendantOf` has - and there is no cached copy and
+no resolve pass, so it is right after `SetParent`, a codec read, a scene load, the editor's direct writes to `HierarchyComponent`
+and the promotion of a deleted parent's children. The consequence, meant: reparenting an entity under an inactive parent makes it
+inactive, and promoting a child out of a deleted inactive parent makes it active. `Any()` is two pointer reads, tested ONCE by a
+system before its loop, so a scene that never switches anything off pays one branch per system. Nothing writes the tag while a
+system's loop runs (the editor, a layer outside the other systems' loops, and the script ABI's queued `setActive`, applied at the
+frame boundary), which is what makes "once per loop" sound. The tag is written as `"Active": false` only when set, hashed (a
+domain word and one byte) only when set, and undone and snapshotted like any component. THE RULE FOR A NEW SYSTEM: anything that
+simulates or draws entities tests `Activation::IsActive`; CONTRIBUTING.md says so beside the Serialization rule.
+
+What each system does with an inactive entity - it is the audit of card S5, every `view` and `each` of `src/` outside the editor:
+
+| | Systems | Why |
+|---|---|---|
+| **Skip** | the physics integrate loop, the solver's collider gather and the query gather (a ray, an overlap, a grounding check), the wake-by-joint pass, joint building; the draw gather, the shadow casters, the scene bounds, `SyncResources`, the particle draw, the viewport pick (both passes of `Raycast::PickEntity`, the collider-only one included); `ParticleSystem`, the skeletal animation sync, clock and poses, `GatherPalettes`, `SpriteAnimationSystem` (clock and write), `ScriptEngine::Update`, `SelectLights`, `GatherLights2D`, `NavSystem::StampColliders`, `TilemapSystem::Sync`, the debug draw | absent: a deleted entity does none of it. A body's contacts end and `ContactTracker` reports Exit on the next tick (in an unordered container's order, which differs between standard libraries and which a replay cannot see, unless `PhysicsSettings::sortedContactExits` is set: a game that reads contact events by index while it deactivates bodies that touch something should set it; that opt-in is the existing one, not a new hazard). A flipbook's clock is hashed state and stops, resuming where it was; a script's clock keeps running as for `isEnabled == false` |
+| **Either end** | a joint | ignored when its own entity OR its `connectedBody` is inactive, as the existing "destroyed partner" branch ignores one: a body hung from an inactive partner falls |
+| **React** | the editor's collider tool | the outline of an inactive selection is drawn dimmed (Brand::TextDim) and its handles still work: the entity stays selectable in the hierarchy and an author may be placing a collider on something that is not switched on yet (card S22b) |
+| **React** | audio | an inactive source is treated as not playing (`AudioSystem::ShouldSound`), so the branch that already stops a voice and forgets it runs; a plain skip would leave it sounding |
+| **Seed** | the UI, `VulkanRenderer::syncProbes` | `layoutStacksImpl` puts every inactive entity and all its descendants into the hidden set both passes already test, before its early return (and a switched-off child of a stack takes no row); an inactive probe takes the branch of a probe over the cap and sets its slot to -1, because a plain `continue` would leave the slot it held |
+| **Choose** | `FindPrimaryCamera`, `FindAmbientLight`, the audio listener | only active entities are candidates; a scene whose only camera or only sun is off is a scene without one |
+| **Slots** | `MaterialSystem::GatherUvTransforms`, `AnimationSystem::GatherPalettes` | a material nothing draws (an inactive entity, or a renderable with `isVisible == false`, which every pass already skips) spends no UV slot and has its slot reset to 0, so a hidden pooled quad no longer holds one of the 4095; an inactive skin spends none of the palette |
+| **Not touched** | the transform pass, `StateHash`'s walk, the scene writer, the asset repointer, material sync, the audio unload walk, the time-travel debugger, the warm-up and asset-watch registrations, the by-name and by-group lookups, `InterpolationSystem` | they must see inactive entities (an inactive entity keeps a world matrix, so the gizmo and reactivation work; a script finds a pooled entity in order to switch it on) |
+| **Read and left alone** | `UIInput::AnyTextFieldFocused`, the size reserve in `RenderSystem::GatherParticleDraws`, the editor-demo self-check in `SupersonicApp` | the first reads the field's own `focused` flag and asks nothing about activation: the next UI update clears `focused` on a field in the hidden set (a switched-off one included), so the keyboard is released one frame after, as for `visible = false` (`test_activation` holds it); the second sums the pools of every emitter, a switched-off one's too, which only over-reserves (capacity, nothing drawn); the third is the engine's own `--frames` run marking the first materials of whatever scene it was given transparent and emissive to drive both pipelines, and may pick a switched-off one: it exercises code, not content, and a packaged game never runs it |
+
+**Interpolation keeps running for an inactive entity, and the reason is determinism.** `TransformComponent` holds the DRAWN value
+between ticks (`Apply` writes the lerp every frame) and the simulated one only while a tick runs (`BeginTick` puts it back, before
+the tick and before the state hash read it). If an inactive entity were skipped by `BeginTick` it would carry the drawn value, which
+depends on the frame rate, into the hash, and every way an entity can become inactive (per-frame code, a reparent under an inactive
+parent, a scene load) would have to remember to repair that. Left running, it repairs itself on every tick. The cost is a rule that
+already held for an active entity: a write to an interpolated entity's `TransformComponent` OUTSIDE a tick is draw-only and the next
+`BeginTick` puts it back, a write INSIDE a tick is simulation state. To place a pooled entity from per-frame code, write the
+transform and then call `SetActive(true)` in the same step, while it is off: the switch-on clears `captured` on what it switched on (a member that stays off keeps its history), the next `BeginTick` does not
+restore, and `EndTick` snaps the previous value to the current one, so the entity appears where it was put. From a script,
+`setPosition` and then `setActive` (queued, applied in that order). A `SetActive(true)` on an entity that is already on changes nothing, so per-frame code may call it to make sure (were it to clear `captured`, the next tick would read the DRAWN value, which depends on the frame's alpha). Pooling needs no engine type beyond that: activation plus a
+free list of the game's own, which is what both games do. A `PrefabPool` was measured (`tools/bench/spawn_bench.cpp`) and not
+built: re-applying a prefab's document to a reused instance is 1.21x faster than instantiating and destroying one, and the plan's
+gate for building a pool is 2x.
+
+**What the picture checks.** Most of the render sites above need a renderer to reach (the draw gather, the shadow casters, the
+bounds, the probe slots, the primary camera), so `tools/verify-activation.sh` renders `tests/smoke/activation_inactive.scene` (a
+lit scene whose subtree root carries `"Active": false`) and `activation_deleted.scene` (the same scene with the subtree not there)
+as a packaged game and requires byte-equal PNGs, the same scene twice to agree, and the control with the subtree switched ON to
+differ; `tools/check.sh frames` runs it. Two more triples of the same shape hold what the first cannot reach: a second sun that casts a
+shadow and has a strong sky of its own (an inactive sun must not be the ambient light), and a UI panel with a label and a button under it,
+compared through `--screenshot-ui` because the HUD is not in `--screenshot` at all.
+
 ### 4. Ownership
 
 ```
@@ -1219,12 +1292,19 @@ compiled to nothing, while this file said they made a change impossible to forge
 version or the minor (in whatever spelling), or if a pin stands inside a conditional other
 than the include guard; it is held against a dozen spellings of the mistake, so the guard
 is known to be able to fail. 14.1, 14.2, 14.3 and 14.4 have landed (the lookup and events blocks, the
-time block and the random block, below), and 14.5 has landed in part (S1's slots: `raycastEx`,
+time block and the random block, below), 14.5 has landed in part (S1's slots: `raycastEx`,
 `isGroundedEx`, `layerMask` and `ignoreCollision` on the physics block and `contactAtEx` on the world
-block; S3, X1 and S2 append theirs after them); the minors that are planned after them, by owning card, are
-the table in the header's history comment (14.5 S3, X1 and S2 through 14.9 S19 and S20, each
+block; S3 and X1 append theirs after them) and 14.6 is S5's (below); the minors that are planned after them, by owning card, are
+the table in the header's history comment (14.7 S2 through 14.11 S19 and S20, each
 renumbered as the one before it lands). 14.4 is S9's, which the plan's table gave no minor: the Confined
 cursor constant, `SUPERSONIC_CURSOR_CONFINED` (3), no slot and no struct, only a number a mode call may carry.
+14.6 is S5's, and the world block is where it appends (after S1's `contactAtEx`, which is slot 13): `spawnPrefabEx` (the token the spawned root will have, from the id
+the engine reserved when the spawn was queued, so a script can name what it spawned before it exists), `setActive` (queued,
+applied after the spawns and the `setPosition` calls and before the destroys, switch-ons before switch-offs so two scripts
+that disagree leave the entity inactive in every pool order) and `isActive` (activeInHierarchy, as the pass began). 14.6
+also changes what `destroyEntity` does, which the header's own rule calls a major's business: it takes the entity and
+everything under it, as the editor's Delete now does. It is recorded in the header as the second deliberate exception (after
+14.4's cursor value) and left to the owner, with the alternative written next to it (a new slot for the cascade).
 
 **An entity is a 64-bit token.** `SupersonicEntity` is the entity's stable id
 (`core/EntityIds.hpp`) in bits 0-52 and the scene's generation in bits 53-62; 0 is
@@ -2214,8 +2294,10 @@ Four things that are load-bearing and fail quietly:
   occupies that slot next time the scene loads. `SceneSerializer` writes it the
   way it already writes parent links; `ComponentCodec` carries everything else.
   The consequence is deliberate: a **prefab** with a joint keeps its shape and
-  loses its other end, because the entity it pointed at is not part of the
-  prefab.
+  loses its other end when the entity it pointed at is not part of the prefab; a
+  tree prefab (section 3d) keeps it when the partner is inside the saved subtree,
+  rebuilt inside each instance. The editor's duplicate does the same and, for a
+  partner OUTSIDE the subtree, keeps the joint hung from that partner.
 - **A hinge needs an axis at each end.** One axis, taken through both bodies,
   compares the door to itself and measures nothing — so it would let it flop in
   any direction while looking exactly like a working hinge.
@@ -2644,10 +2726,10 @@ because a character's visual mesh and its collider are routinely different sizes
 
 | | `Raycast::PickEntity` | `PhysicsSystem::Raycast` |
 |---|---|---|
-| Iterates | entities with a world transform and a visible `RenderableComponent` | entities with a collider |
-| Shape | local-space AABB — the collider if there is one, otherwise the mesh bounds | world-space AABB, or a sphere |
+| Iterates | entities with a world transform and a visible, switched-on `RenderableComponent`; with `PickOptions::includeColliderOnly` also the switched-on ones with a Box, Capsule or Sphere collider and NO `RenderableComponent` (an invisible trigger volume) | entities with a collider |
+| Shape | local-space AABB — the collider if there is one (Box, then Capsule, then Sphere, the solver's order; at its `center` offset, which the test used to leave at the origin; a capsule by its local bounding box, a sphere by its cube), otherwise the mesh bounds. A collider-only entity: the oriented box, the exact sphere (the longest scale's radius) and the exact capsule the solver collides as | world-space AABB, or a sphere |
 | Rotation | exact; the ray is transformed into local space | lost; a box is its world bounding box, and so is a capsule |
-| Triggers | no distinction | skipped unless asked for |
+| Triggers | no distinction (a collider-only trigger is picked only on request: the editor asks while Debug Draw > Colliders is on) | skipped unless asked for |
 | For | editor picking | gameplay |
 
 The queries do not share the solver's narrowphase. A rotated box is queried as
@@ -2795,7 +2877,7 @@ their lines (`WorldShapes::ReserveLines`) and are refused whole, and counted, wh
 they were emitted for: a `DrawFrame` that returns before drawing (the window was resized, the swapchain was out of date, the
 surface was lost) clears them too, where it used to leave them for the next frame to append its own on top of.
 
-**The picture is held to the solver, not to the component.** The emitter repeats the solver's placement rules (which collider an
+**The picture is held to the solver, not to the component.** The emitter repeats the solver's placement rules (they live in `core/ColliderGeometry.hpp`, one copy for the debug view, the editor's Collider tool (7o) and picking; which collider an
 entity collides as when it carries several; which columns of the world matrix are axes; the collider's `center` going through the
 whole matrix; a sphere taking the LONGEST scale; a capsule's radius from the larger lateral scale and its length along the rotated Y
 column; a hull at the world origin; a heightfield with ONE uniform scale and the normalised columns as axes) rather than sharing a
@@ -2838,6 +2920,62 @@ and `tools/check.sh validation` hold that the app draws contact lines on the fra
 Two defects found on the way: `WorldShapes::Clear()` never reset `DroppedVertices()`, and the editor's `Contacts: N` kept the last
 Play frame's number after Stop. The script plugin ABI's debug block (shapes drawn from a script, into a tick layer the app owns and
 appends to the frame) is designed and not built: it waits for the ABI minor that carries it.
+
+### 7o. Editing a collider: the Collider tool
+
+The editor could show a collider (7n) and edit it only through numbers in the inspector: a trigger volume with no mesh could not
+be clicked, a box's `size` and `center` had to be typed and checked by eye against the outline, and picking tested a collider at the
+entity's origin and ignored its `center`. The viewport's Collider tool (key `C`, the fourth button beside the transform gizmo's
+three, Gizmo Mode > Collider) draws the selected entity's collider and gives it handles.
+
+**What is arithmetic is not ImGui.** `core/ColliderGeometry.hpp` is the solver's placement (which collider an entity collides as,
+the columns of the world matrix as axes and their lengths as scales, the offset through the whole matrix, a sphere's longest-column
+radius, a capsule's larger lateral scale and Y length), written once outside the solver and shared by the debug view, the tool and
+picking; `editor/ColliderEdit.hpp` is everything the tool does that is a number (the handles, the drag, the projection and its
+clipping at the camera, Fit to mesh bounds, the outline); `editor/ColliderGizmo.cpp` only draws them into the viewport window's draw
+list, reads the mouse and the Ctrl key and keeps the one drag in progress, and `editor/ViewportTool.hpp` is the editor's own decisions about it (which key chooses which tool, whether a click picks or begins a drag, what a pick may look at) as functions of their inputs, so that `EditorLayer::BuildUI`, which runs in no suite, only calls them. That file also holds the one thing that touches ImGuizmo:
+`ReleaseTransformGizmo`, called on every frame the transform gizmo is not the tool, because ImGuizmo clears its "in use" state only inside
+`Manipulate` and a `C` pressed with the left button down on the gizmo would otherwise leave it in use for good (the undo history waits for it). `tests/test_collideredit.cpp` holds the first two
+exhaustively and drives the third through a headless ImGui context, and `tests/collider_tool_host.cpp` runs the real editor with the
+tool on so that `--screenshot-ui` shows it through the Vulkan backend. Nothing in a scene, a hash or a replay changes: the tool edits the
+components the inspector edits.
+
+**The handles.** A box: six face handles (and, in the 2D view looking down one of its axes, the four corners of the section the view
+shows). A sphere: one radius handle. A capsule: its radius and its two ends. A face drag moves ONE face and keeps the opposite face
+fixed in the world: `size += delta / axisScale`, `center += delta / (2 axisScale)` along that local axis, `axisScale` being the world
+matrix's column length (the number the solver multiplies by), so it is exact under rotation, non-uniform scale and parenting. A sphere's
+radius is the distance from the centre over the LARGEST column length, a capsule's radius the distance from its axis over the larger of
+the X and Z lengths, its height the TOTAL (caps included) and an end drag keeps the other end where it is, all the way: an end dragged
+inward stops where the capsule becomes a ball (two radii in the world), because the solver sees nothing under that and a stored height that
+kept falling would move the centre, and the ball with it, while nothing the solver collides with had changed. A handle whose direction is
+within 15 degrees of the line of sight is not offered (its motion is depth, which a mouse cannot drag), nor is one behind the near
+plane; a mouse ray within a degree and a half of parallel to a handle's line writes nothing (no NaN). A drag is stateless between frames
+(a function of the mouse ray and the state taken at the press), so any number of `ApplyDrag` calls leave the component where the last
+leaves it, and the editor's history, which compares the scene's text once the left button is up, records ONE step - and NONE for a click
+that did not move, which writes every number back to the bit (a radius is the one the component had plus the move, not the world radius
+divided by the scale again, and a capsule that is a ball gets its authored height back; a size that began under the 0.01 floor is held where it
+began, not pulled up to it; a size that is not a number, which a finite pointer a very long way off asks for, is refused and nothing is written); Ctrl rounds the
+distance moved to 0.25 until the editor has a snap setting. The outline is drawn with no depth test (a draw list over the finished
+picture), every segment through `ProjectSegment`, which clips at the camera in homogeneous coordinates before the divide: a trigger the
+camera is inside, or a circle that passes behind the eye, is drawn as the part in front and never as a mirrored image. Brand::Good is a
+solid collider, Warn a trigger, TextDim one that is switched off, and a collider the entity carries that the solver ignores (a Sphere
+under a Box) is the same colour dimmed, with a one-line note in its inspector section. Play shows the outline and no handles.
+
+**The outline is the shape the solver collides with, asked of the solver.** `test_collideredit` takes every vertex of the outline of a
+box, a sphere and a capsule (solid and as a trigger, over random transforms and parents), checks it is on the surface the description
+gives, and places a small dynamic trigger probe 0.01 outside it and 0.01 inside along the outward normal: in ONE real
+`PhysicsSystem::Update` (no time to fall asleep; two immovable proxies would be skipped by the broad phase, so the probe has a body)
+the first touches nothing and the second does. It also holds this tool's outline to the debug view's (both on one surface), so that the
+three twins (the solver, `DebugDraw`, `ColliderGeometry`) cannot drift one at a time. Known: a rotated parent with a non-uniform scale
+gives a sheared matrix; the solver takes unit axes from its columns and assumes they are orthogonal, and the handles follow the same
+columns, so they match the solver and not a sheared mesh.
+
+**Picking.** `Raycast::PickEntity` honours a collider's `center` and covers a capsule (a drawable is tested by the collider's local
+bounds, in the entity's space), and with `PickOptions::includeColliderOnly` also tests entities that have a collider and nothing to
+draw: the oriented box, the exact sphere and capsule, nearest first, a switched-off one never. A hull and a heightfield are outline-only
+(no handles, no collider-only pick). `PickOptions` is a struct of its own at namespace scope: a default argument `= {}` for a struct
+nested in its own class fails on GCC and Clang. The editor turns collider-only picking on while Debug Draw > Colliders is on, so that a
+volume is selectable exactly when it is visible.
 
 ### 8. Concurrency
 
@@ -3829,7 +3967,16 @@ read it and run the whole parser to produce a document identical to the last
 one. Saving a prefab drops it from the cache, a prefab that failed to parse is
 never cached — remembering a failure would make it stay broken until the editor
 restarts — and prefab files are watched from startup so an external edit
-invalidates them.
+invalidates them. A prefab is one of two layouts, told apart by an `Entities`
+array: the FLAT layout (one entity's components at the top level, `"Version": 2`),
+and a TREE (`{ "Version": 3, "Entities": [...] }`, section 3d). Both are cached as
+the parsed document; a tree is validated, whole, on every instantiate, before
+anything is created. Saving writes the root of a prefab at its world placement
+when it hangs from a parent that has a transform, because the file carries no
+parent: the resolved world matrix is decomposed back into a position, a rotation
+and a scale and written in place of the local transform (a root with no parent is
+written as stored, byte for byte, because the decomposition re-derives the Euler
+angles and is not an identity on every triple).
 
 ### 9. Game runtime and packaging
 

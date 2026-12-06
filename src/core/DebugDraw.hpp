@@ -138,6 +138,11 @@ DebugDrawStats Emit(entt::registry& registry, WorldShapes& shapes, const DebugDr
 // own work whatever the settings' switches say (only throughGeometry, heightfieldStride and contactScale are read).
 uint32_t EmitColliders(entt::registry& registry, WorldShapes& shapes, const DebugDrawSettings& settings,
                        const DebugDrawPalette& palette = {});
+// The lines of ONE entity's effective collider (the solver's precedence), whatever its activation: for a caller that draws one chosen
+// entity, as the editor's Collider tool does for a Hull or a Heightfield, whose outline is the debug view's. Returns the lines added;
+// zero for an entity that is gone, has no world transform or has no collider.
+uint32_t EmitColliderOf(entt::registry& registry, WorldShapes& shapes, entt::entity entity, const DebugDrawSettings& settings = {},
+                        const DebugDrawPalette& palette = {});
 uint32_t EmitJoints(entt::registry& registry, WorldShapes& shapes, const DebugDrawSettings& settings,
                     const DebugDrawPalette& palette = {});
 uint32_t EmitContacts(entt::registry& registry, WorldShapes& shapes, const DebugDrawSettings& settings,

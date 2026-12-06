@@ -1096,6 +1096,54 @@ void testACycleIsUnreachableRatherThanGuardedAgainst() {
     CHECK_MSG(layout.rects.count(leaf) == 0, "including a leaf hanging off one");
 }
 
+void testASceneWithNothingSwitchedOffLaysOutAStackUnderAHiddenStackAsItAlwaysDid() {
+    // The layout of a scene that switches nothing off is the layout it was before card S5, entry for entry: a VISIBLE stack that hangs
+    // from a panel that hangs from a HIDDEN stack is not a root-by-parent (its direct parent is a panel, not a stack), so it is laid
+    // out against the screen and its children are given rectangles - rectangles nothing reads, since the whole chain is in the hidden
+    // set, but the map is a result and a scene that never switches anything off must not see it change (the review of S5 found the
+    // two new Hidden() tests, which exist for the inactive case, were not gated on there being one).
+    entt::registry registry;
+    const UIRect screen{{0.0f, 0.0f}, {1920.0f, 1080.0f}};
+
+    const entt::entity hiddenStack = registry.create();
+    registry.emplace<UIStackComponent>(hiddenStack).visible = false;
+    const entt::entity panel = registry.create();
+    registry.emplace<UIPanelComponent>(panel).size = glm::vec2(200.0f, 50.0f);
+    registry.emplace<HierarchyComponent>(panel).parent = hiddenStack;
+    const entt::entity underPanel = registry.create();
+    registry.emplace<UIStackComponent>(underPanel);
+    registry.emplace<HierarchyComponent>(underPanel).parent = panel;
+    entt::entity buttons[2];
+    for (int i = 0; i < 2; ++i) {
+        buttons[i] = registry.create();
+        registry.emplace<UIButtonComponent>(buttons[i]).size = glm::vec2(100.0f, 30.0f);
+        registry.emplace<HierarchyComponent>(buttons[i]).parent = underPanel;
+    }
+    const entt::entity plainStack = registry.create();
+    registry.emplace<UIStackComponent>(plainStack);
+    const entt::entity plainButton = registry.create();
+    registry.emplace<UIButtonComponent>(plainButton).size = glm::vec2(100.0f, 30.0f);
+    registry.emplace<HierarchyComponent>(plainButton).parent = plainStack;
+
+    const UICanvas::StackedLayout layout = UISystem::LayoutStacks(registry, screen, nullptr, 1.0f);
+    CHECK_MSG(layout.rects.count(plainButton) == 1, "the ordinary stack is laid out");
+    CHECK_MSG(layout.rects.count(buttons[0]) == 1 && layout.rects.count(buttons[1]) == 1,
+              "and so is the stack under the panel under the hidden stack: it is a root, as it was before the flag existed");
+    CHECK_EQ(layout.rects.size(), size_t{3});
+    CHECK_MSG(layout.Hidden(panel) && layout.Hidden(underPanel) && layout.Hidden(buttons[0]) && layout.Hidden(buttons[1]) && !layout.Hidden(plainButton),
+              "the hidden set is what it was: everything under the hidden stack, nothing else");
+
+    // With something switched off ELSEWHERE the same structure is skipped as a whole (it is all hidden, and nothing reads a hidden
+    // element's rectangle), and the visible stack is laid out exactly as before.
+    const entt::entity elsewhere = registry.create();
+    registry.emplace<UIPanelComponent>(elsewhere).size = glm::vec2(10.0f, 10.0f);
+    registry.emplace<InactiveComponent>(elsewhere);
+    const UICanvas::StackedLayout withOne = UISystem::LayoutStacks(registry, screen, nullptr, 1.0f);
+    CHECK_MSG(withOne.rects.count(plainButton) == 1 && withOne.rects.at(plainButton).min == layout.rects.at(plainButton).min,
+              "a switched-off panel elsewhere moves nothing in the ordinary stack");
+    CHECK_MSG(withOne.Hidden(elsewhere) && withOne.Hidden(buttons[0]) && !withOne.Hidden(plainButton), "and joins the hidden set");
+}
+
 // --- Images are first-class UI elements ----------------------------------
 //
 // The widget set was text, panel, button and field. None of them can show a
@@ -1542,6 +1590,7 @@ static void runTests() {
     testAStackInsideAStackIsPlacedInsideItsParent();
     testANestedStackIsNotAlsoPlacedAgainstTheScreen();
     testACycleIsUnreachableRatherThanGuardedAgainst();
+    testASceneWithNothingSwitchedOffLaysOutAStackUnderAHiddenStackAsItAlwaysDid();
     testScaleIsOneAtTheReferenceHeight();
     testScaleSurvivesADegenerateScreen();
     testTopLeftOffsetsInwardFromTheCorner();

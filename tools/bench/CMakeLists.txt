@@ -22,3 +22,9 @@ supersonic_add_benchmark(dedupe_bench)
 # supersonic_add_benchmark links SupersonicCore only, and the harness is defined whether or not the engine's own suites are built.
 supersonic_add_benchmark(speed_bench)
 target_link_libraries(speed_bench PRIVATE Supersonic::TestHarness)
+
+# Spawn and destroy of a four-entity prefab, with and without reuse, and fifty subtree destroys in a 5,000-entity world with and
+# without a hierarchy (card S5, step 10): the measurement that decides whether a PrefabPool is built at all. Includes
+# tests/AllocationCounter.hpp for the allocations, so it takes the harness target for the include path like speed_bench.
+supersonic_add_benchmark(spawn_bench)
+target_link_libraries(spawn_bench PRIVATE Supersonic::TestHarness)

@@ -1,0 +1,11 @@
+diff --git a/src/editor/ViewportTool.cpp b/src/editor/ViewportTool.cpp
+--- a/src/editor/ViewportTool.cpp
++++ b/src/editor/ViewportTool.cpp
+@@ -30,7 +30,6 @@
+     // Enable(false) is ImGuizmo's one public way to end an interaction it is in the middle of (it clears "using" for the gizmo being edited, which
+     // is every gizmo here: the editor never pushes an ImGuizmo id), and Enable(true) puts the switch back where it is when nobody has touched it.
+     if (!ImGuizmo::IsUsingAny()) return;
+-    ImGuizmo::Enable(false);
+     ImGuizmo::Enable(true);
+ }
+ 

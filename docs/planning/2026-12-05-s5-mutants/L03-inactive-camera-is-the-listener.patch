@@ -1,0 +1,13 @@
+diff --git a/src/core/EcsUtils.hpp b/src/core/EcsUtils.hpp
+index fe174b1..73847da 100644
+--- a/src/core/EcsUtils.hpp
++++ b/src/core/EcsUtils.hpp
+@@ -24,7 +24,7 @@ template <typename View>
+ entt::entity FirstActiveEntityOf(const entt::registry& registry, View&& view) {
+     const bool anyInactive = Activation::Any(registry);
+     for (const entt::entity entity : view) {
+-        if (!anyInactive || Activation::IsActive(registry, entity)) return entity;
++        (void)anyInactive; return entity;
+     }
+     return entt::null;
+ }

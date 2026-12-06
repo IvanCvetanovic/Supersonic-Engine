@@ -1,0 +1,13 @@
+diff --git a/src/core/EntityListCodec.cpp b/src/core/EntityListCodec.cpp
+index a0a1d28..8d3757b 100644
+--- a/src/core/EntityListCodec.cpp
++++ b/src/core/EntityListCodec.cpp
+@@ -244,7 +244,7 @@ std::vector<entt::entity> CloneSubtree(entt::registry& registry, entt::entity ro
+     entt::entity originalParent = entt::null;
+     if (const auto* hierarchy = registry.try_get<HierarchyComponent>(source.front())) originalParent = hierarchy->parent;
+     if (originalParent != entt::null && registry.valid(originalParent) && inside.count(originalParent) == 0) {
+-        registry.emplace<HierarchyComponent>(copies.front(), originalParent);
++        (void)originalParent;
+     }
+ 
+     // A joint whose partner is OUTSIDE the subtree is still hung from that partner: the array held no

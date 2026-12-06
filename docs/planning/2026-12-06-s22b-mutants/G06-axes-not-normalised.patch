@@ -1,0 +1,12 @@
+diff --git a/src/core/ColliderGeometry.cpp b/src/core/ColliderGeometry.cpp
+--- a/src/core/ColliderGeometry.cpp
++++ b/src/core/ColliderGeometry.cpp
+@@ -119,7 +119,7 @@
+         const glm::vec3 column(world[axis]);
+         const float length = glm::length(column);
+         shape.scale[axis] = length;
+-        shape.axes[axis] = length > 1e-6f ? column / length : glm::vec3(axis == 0, axis == 1, axis == 2);
++        shape.axes[axis] = column;
+     }
+ 
+     switch (kind) {

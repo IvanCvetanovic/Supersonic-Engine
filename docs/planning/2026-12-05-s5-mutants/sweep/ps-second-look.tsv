@@ -1,0 +1,2 @@
+58-58	SURVIVED		placement = *local;
+208-208	KILLED	test_prefabtree (exit 1, again 1)	report(true, "Instantiated " + filepath + " (" + std::to_string(made.size()) + " entities).");

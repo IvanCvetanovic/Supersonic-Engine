@@ -1,0 +1,13 @@
+diff --git a/src/core/ScriptEngine.cpp b/src/core/ScriptEngine.cpp
+index 9047fd2..075237a 100644
+--- a/src/core/ScriptEngine.cpp
++++ b/src/core/ScriptEngine.cpp
+@@ -1372,7 +1372,7 @@ void ScriptEngine::ApplyPendingCommands(entt::registry& registry, size_t* outSpa
+     if (!work.activations.empty()) {
+         std::sort(work.activations.begin(), work.activations.end(),
+                   [](const PendingCommands::ActivationOp& a, const PendingCommands::ActivationOp& b) {
+-                      if (a.active != b.active) return a.active;   // switch-ons before switch-offs
++                      if (a.active != b.active) return b.active;
+                       return a.id < b.id;
+                   });
+         for (const PendingCommands::ActivationOp& op : work.activations) {

@@ -1,0 +1,12 @@
+diff --git a/src/editor/ColliderEdit.cpp b/src/editor/ColliderEdit.cpp
+--- a/src/editor/ColliderEdit.cpp
++++ b/src/editor/ColliderEdit.cpp
+@@ -591,7 +591,7 @@
+             const int other1 = (axis + 1) % 3;
+             const int other2 = (axis + 2) % 3;
+             for (const float s1 : {-1.0f, 1.0f}) {
+-                for (const float s2 : {-1.0f, 1.0f}) {
++                for (const float s2 : {1.0f}) {
+                     const glm::vec3 base = shape.centre + half[other1] * s1 + half[other2] * s2;
+                     out.push_back({base - half[axis], base + half[axis]});
+                 }

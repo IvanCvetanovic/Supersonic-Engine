@@ -1,0 +1,12 @@
+diff --git a/src/editor/ViewportTool.cpp b/src/editor/ViewportTool.cpp
+--- a/src/editor/ViewportTool.cpp
++++ b/src/editor/ViewportTool.cpp
+@@ -24,7 +24,7 @@
+     return options;
+ }
+ 
+-bool DrawsTransformGizmo(ViewportTool tool) { return tool == ViewportTool::Transform; }
++bool DrawsTransformGizmo(ViewportTool tool) { (void)tool; return true; }
+ 
+ void ReleaseTransformGizmo() {
+     // Enable(false) is ImGuizmo's one public way to end an interaction it is in the middle of (it clears "using" for the gizmo being edited, which

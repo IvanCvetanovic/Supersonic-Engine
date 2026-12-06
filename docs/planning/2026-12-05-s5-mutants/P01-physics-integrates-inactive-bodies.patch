@@ -1,0 +1,13 @@
+diff --git a/src/core/PhysicsSystem.cpp b/src/core/PhysicsSystem.cpp
+index 4f6e973..63ddd0a 100644
+--- a/src/core/PhysicsSystem.cpp
++++ b/src/core/PhysicsSystem.cpp
+@@ -639,7 +639,7 @@ void PhysicsSystem::Update(entt::registry& registry, float deltaTime,
+         auto& rigidBody = dynamics.get<RigidBodyComponent>(entity);
+ 
+         // An inactive body is not integrated: it is not in the world.
+-        if (inactive(entity)) continue;
++        
+ 
+         // Kinematic bodies are moved by whatever owns them and never sleep.
+         if (rigidBody.isKinematic) continue;

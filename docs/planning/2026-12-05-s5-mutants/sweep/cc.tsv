@@ -1,0 +1,12 @@
+164-164	KILLED	test_serialize (exit 1, again 1)	FiniteNumbersOnly finiteOnly(out);
+167-167	KILLED	test_serialize (exit -6, again -6)	out << indent << "\"Tag\": \"" << Json::Escape(tag->tag) << "\",\n";
+175-175	KILLED	test_serialize (exit 1, again 1)	out << indent << "\"Active\": false,\n";
+184-184	NOFIT-compile		GroupsComponent canonical = *groups;
+185-185	KILLED	test_serialize (exit 1, again 1)	canonical.normalise();
+187-187	KILLED	test_serialize (exit 1, again 1)	out << indent << "\"Groups\": [";
+189-189	KILLED	test_serialize (exit 1, again 1)	if (i > 0) out << ", ";
+190-190	KILLED	test_serialize (exit 1, again 1)	out << "\"" << Json::Escape(canonical.names[i]) << "\"";
+192-192	KILLED	test_serialize (exit 1, again 1)	out << "],\n";
+198-198	KILLED	test_serialize (exit -6, again -6)	out << indent << "\"Transform\": {\n";
+863-863	KILLED	test_activation (exit 1, again 1)	registry.remove<InactiveComponent>(entity);
+865-865	KILLED	test_serialize (exit 1, again 1)	registry.emplace<InactiveComponent>(entity);

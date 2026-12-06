@@ -19,6 +19,11 @@
 
 #include "TestHarness.hpp"
 
+#include "core/TransformSystem.hpp"
+#include "core/PrefabSerializer.hpp"
+#include "core/Activation.hpp"
+#include "core/EventQueue.hpp"
+#include "core/InterpolationSystem.hpp"
 #include "core/Components.hpp"
 #include "core/ContactTracker.hpp"
 #include "core/EntityIds.hpp"
@@ -246,6 +251,7 @@ constexpr SlotCounts kSlotsByMinor[] = {
     /* 14.3 */ {8, 3, 3, 8, 4, 13, 2, 8, 5, 4, 5},   // S8: the random block, after the time block
     /* 14.4 */ {8, 3, 3, 8, 4, 13, 2, 8, 5, 4, 5},   // S9: no block grew: the cursor mode answer 3 (SUPERSONIC_CURSOR_CONFINED)
     /* 14.5 */ {8, 7, 3, 8, 4, 14, 2, 8, 5, 4, 5},   // S1: physics gained raycastEx, isGroundedEx, layerMask and ignoreCollision; world gained contactAtEx
+    /* 14.6 */ {8, 7, 3, 8, 4, 17, 2, 8, 5, 4, 5},   // S5: the world block grew by three after S1's contactAtEx: spawnPrefabEx, setActive and isActive
 };
 
 std::string readFile(const char* path) {
@@ -365,6 +371,11 @@ static void testThePinsAreUnconditionalAndHoldForEveryMinor() {
     CHECK_EQ(offsetof(SupersonicScriptLookup, findInGroup), size_t{5} * kPointer);
     CHECK_EQ(offsetof(SupersonicScriptLookup, addToGroup), size_t{6} * kPointer);
     CHECK_EQ(offsetof(SupersonicScriptLookup, removeFromGroup), size_t{7} * kPointer);
+    // 14.6's (S5): the three slots appended to the world block, after S1's contactAtEx (14.5, slot 13), which did not move.
+    CHECK_EQ(offsetof(SupersonicScriptWorld, spawnPrefabEx), size_t{14} * kPointer);
+    CHECK_EQ(offsetof(SupersonicScriptWorld, setActive), size_t{15} * kPointer);
+    CHECK_EQ(offsetof(SupersonicScriptWorld, isActive), size_t{16} * kPointer);
+    CHECK_EQ(offsetof(SupersonicScriptWorld, setPosition), size_t{12} * kPointer);
     CHECK_EQ(offsetof(SupersonicScriptEvents, nameId), size_t{1} * kPointer);
     CHECK_EQ(offsetof(SupersonicScriptEvents, emit), size_t{2} * kPointer);
     CHECK_EQ(offsetof(SupersonicScriptEvents, count), size_t{3} * kPointer);
@@ -547,6 +558,14 @@ static void testThePluginGate() {
     CHECK_MSG(!needsPhysics.accepted && needsPhysics.message.find("14.5") != std::string::npos &&
                   needsPhysics.message.find("14.4") != std::string::npos,
               "a 14.5 plugin is refused by a 14.4 engine, naming both: " + needsPhysics.message);
+
+    // And S5's: 14.6 appended three slots to the world block, so a plugin of 14.5 loads in an engine of 14.6 (it reads a prefix of the
+    // block) and one of 14.6 is refused by an engine that is still 14.5, which has no setActive to hand it.
+    CHECK_MSG(gate(14, 5, true, 14, 6).accepted, "a 14.5 plugin loads in a 14.6 engine");
+    const V needsActivation = gate(14, 6, true, 14, 5);
+    CHECK_MSG(!needsActivation.accepted && needsActivation.message.find("14.6") != std::string::npos &&
+                  needsActivation.message.find("14.5") != std::string::npos,
+              "a 14.6 plugin is refused by a 14.5 engine, naming both: " + needsActivation.message);
 
     // A newer minor may call a slot this engine does not have. (The default engine of `gate` is the made-up 14.3 above, not the
     // header's, so this case does not move with the header.)
@@ -1525,6 +1544,652 @@ static void testAPerEntityDrawIsKeyedByTheEntitysIdentityAndNotByTheTokenOrTheHa
     CHECK_MSG(StateHash::Compute(a) == StateHash::Compute(b), "and the two worlds hash the same");
 }
 
+// --- S5 step 0b: the ABI's spawn and destroy as they are before subtrees --------------------------------------------
+//
+// Nothing tested the script plugin's spawn or destroy path (searched tests/ and plugins/ for spawnPrefab, destroyEntity and
+// ApplyPendingCommands: hits only in src/ and in the event suites, which destroy one entity). Both are queued by the script
+// pass and applied inside the tick, and four properties of today's behaviour are about to be touched by S5, so they are pinned
+// first, against the code as it is:
+//
+//  - at most 256 spawns are applied in a tick (a script spawning every frame by mistake must not fill memory);
+//  - the root's position is overwritten with the one the script asked for, whatever the prefab was saved at;
+//  - destroying a parent PROMOTES its children to roots, at the place they stood (S5 changes this one on purpose, and the
+//    case that pins it is the one edited in that commit, with the reason beside it);
+//  - the same entity queued twice, by two scripts, is destroyed and counted once.
+
+namespace {
+
+const char* g_spawnPath = "";
+int g_spawnCount = 0;
+float g_spawnAt[3] = {0.0f, 0.0f, 0.0f};
+
+void spawnerScript(SupersonicScriptContext* ctx) {
+    for (int i = 0; i < g_spawnCount; ++i) {
+        ctx->world->spawnPrefab(ctx->world->opaque, g_spawnPath, g_spawnAt);
+    }
+}
+
+size_t countTagged(entt::registry& registry, const char* tag) {
+    size_t count = 0;
+    for (const auto entity : registry.view<TagComponent>()) {
+        if (registry.get<TagComponent>(entity).tag == tag) ++count;
+    }
+    return count;
+}
+
+} // namespace
+
+static void testScriptSpawnAndDestroyThroughTheAbiAsItIsBeforeSubtrees() {
+    registerProbes();
+    ScriptRegistry::Get().Register("AbiSpawner", &spawnerScript, ScriptRegistry::Origin::Plugin);
+
+    // A prefab saved at one place, to be spawned at another.
+    const std::string prefab = "test_scriptabi_char_spawn_tmp.prefab";
+    {
+        entt::registry maker;
+        const entt::entity crate = maker.create();
+        maker.emplace<TagComponent>(crate, "CharCrate");
+        maker.emplace<TransformComponent>(crate).position = glm::vec3(1.0f, 1.0f, 1.0f);
+        CHECK(PrefabSerializer::SavePrefab(maker, crate, prefab).ok);
+    }
+    PrefabSerializer::ClearCache();
+
+    // 300 spawn calls in one pass: 256 are applied, and each is where the script put it.
+    {
+        entt::registry registry;
+        addScripted(registry, "AbiSpawner", glm::vec3(0.0f));
+        g_spawnPath = prefab.c_str();
+        g_spawnCount = 300;
+        g_spawnAt[0] = 7.0f; g_spawnAt[1] = 8.0f; g_spawnAt[2] = 9.0f;
+
+        size_t spawned = 0;
+        ScriptEngine::Update(registry, 1.0f / 60.0f);
+        ScriptEngine::ApplyPendingCommands(registry, &spawned);
+        CHECK_EQ(spawned, size_t{256});
+        CHECK_EQ(countTagged(registry, "CharCrate"), size_t{256});
+        bool everyOneThere = true;
+        for (const auto entity : registry.view<TagComponent>()) {
+            if (registry.get<TagComponent>(entity).tag != "CharCrate") continue;
+            const glm::vec3 at = registry.get<TransformComponent>(entity).position;
+            everyOneThere = everyOneThere && at.x == 7.0f && at.y == 8.0f && at.z == 9.0f;
+        }
+        CHECK_MSG(everyOneThere, "the root's position is the one the script asked for, not the prefab's (1, 1, 1)");
+    }
+
+    // Destroying a parent promotes its children where they stood, and two scripts destroying one entity apply it once.
+    {
+        entt::registry registry;
+        const entt::entity parent = registry.create();
+        registry.emplace<TagComponent>(parent, "CharParent");
+        registry.emplace<TransformComponent>(parent).position = glm::vec3(4.0f, 0.0f, 0.0f);
+        const entt::entity child = registry.create();
+        registry.emplace<TagComponent>(child, "CharChild");
+        registry.emplace<TransformComponent>(child).position = glm::vec3(1.0f, 0.0f, 0.0f);
+        registry.emplace<HierarchyComponent>(child, parent);
+        TransformSystem::UpdateWorldTransforms(registry);
+
+        g_target = ScriptEngine::TokenOf(registry, parent);
+        addScripted(registry, "AbiDestroyer", glm::vec3(0.0f));
+        addScripted(registry, "AbiDestroyer", glm::vec3(0.0f));
+
+        size_t destroyed = 0;
+        ScriptEngine::Update(registry, 1.0f / 60.0f);
+        ScriptEngine::ApplyPendingCommands(registry, nullptr, &destroyed);
+        CHECK_EQ(destroyed, size_t{2});   // the parent and its child, each once, however many scripts asked for the parent
+        CHECK(!registry.valid(parent));
+        // MOVED ON PURPOSE by card S5 (ABI 14.6), and the only assertion of this case that did. Before it the child survived its
+        // parent, promoted to a root where it stood (and "world position 5" below said so); a destroy now takes the subtree, which
+        // is what Unity and Godot do, and the old behaviour is the editor's "Delete (keep children)". The count of ONE entity the
+        // destroy reports above is a count of scripts' targets only because this parent had no children it was told about.
+        CHECK_MSG(!registry.valid(child), "a destroy takes the subtree: the child goes with its parent (it used to survive as a root)");
+    }
+
+    std::remove(prefab.c_str());
+    PrefabSerializer::ClearCache();
+    forgetProbes();
+}
+
+
+// --- S5 (ABI 14.6): spawn that answers, activation, a destroy that takes the subtree -------------------------------------------
+
+namespace {
+
+int g_activeValue = 0;
+int g_activeSeen = -1;
+SupersonicEntity g_spawnedToken = 0;
+SupersonicEntity g_tokens[300];
+int g_tokenCount = 0;
+
+void activatorScript(SupersonicScriptContext* ctx) { ctx->world->setActive(ctx->world->opaque, g_target, g_activeValue); }
+void switchOnScript(SupersonicScriptContext* ctx) { ctx->world->setActive(ctx->world->opaque, g_target, 1); }
+void switchOffScript(SupersonicScriptContext* ctx) { ctx->world->setActive(ctx->world->opaque, g_target, 0); }
+// ONE script's own two calls about one entity, in both orders (the queue's rule is order-independence across scripts, and it applies to one script's
+// calls too: every switch-on before every switch-off, so neither order is "the last call wins").
+void offThenOnScript(SupersonicScriptContext* ctx) {
+    ctx->world->setActive(ctx->world->opaque, g_target, 0);
+    ctx->world->setActive(ctx->world->opaque, g_target, 1);
+}
+void onThenOffScript(SupersonicScriptContext* ctx) {
+    ctx->world->setActive(ctx->world->opaque, g_target, 1);
+    ctx->world->setActive(ctx->world->opaque, g_target, 0);
+}
+void activeReaderScript(SupersonicScriptContext* ctx) { g_activeSeen = ctx->world->isActive(ctx->world->opaque, g_target); }
+void switchOffAndDestroyScript(SupersonicScriptContext* ctx) {
+    ctx->world->setActive(ctx->world->opaque, g_target, 0);
+    ctx->world->destroyEntity(ctx->world->opaque, g_target);
+}
+void spawnExScript(SupersonicScriptContext* ctx) {
+    g_spawnedToken = ctx->world->spawnPrefabEx(ctx->world->opaque, g_spawnPath, g_spawnAt);
+}
+void spawnManyExScript(SupersonicScriptContext* ctx) {
+    g_tokenCount = 0;
+    for (int i = 0; i < g_spawnCount && i < 300; ++i) {
+        g_tokens[g_tokenCount++] = ctx->world->spawnPrefabEx(ctx->world->opaque, g_spawnPath, g_spawnAt);
+    }
+}
+void spawnThenSwitchScript(SupersonicScriptContext* ctx) {
+    g_spawnedToken = ctx->world->spawnPrefabEx(ctx->world->opaque, g_spawnPath, g_spawnAt);
+    ctx->world->setActive(ctx->world->opaque, g_spawnedToken, 0);
+}
+
+void registerActivationProbes() {
+    auto& scripts = ScriptRegistry::Get();
+    scripts.Register("AbiActivator", &activatorScript, ScriptRegistry::Origin::Plugin);
+    scripts.Register("AbiSwitchOn", &switchOnScript, ScriptRegistry::Origin::Plugin);
+    scripts.Register("AbiSwitchOff", &switchOffScript, ScriptRegistry::Origin::Plugin);
+    scripts.Register("AbiOffThenOn", &offThenOnScript, ScriptRegistry::Origin::Plugin);
+    scripts.Register("AbiOnThenOff", &onThenOffScript, ScriptRegistry::Origin::Plugin);
+    scripts.Register("AbiActiveReader", &activeReaderScript, ScriptRegistry::Origin::Plugin);
+    scripts.Register("AbiSwitchOffAndDestroy", &switchOffAndDestroyScript, ScriptRegistry::Origin::Plugin);
+    scripts.Register("AbiSpawnEx", &spawnExScript, ScriptRegistry::Origin::Plugin);
+    scripts.Register("AbiSpawnManyEx", &spawnManyExScript, ScriptRegistry::Origin::Plugin);
+    scripts.Register("AbiSpawnThenSwitch", &spawnThenSwitchScript, ScriptRegistry::Origin::Plugin);
+}
+
+std::string writePrefab(const char* name, entt::registry& maker, entt::entity root) {
+    const std::string path = name;
+    PrefabSerializer::SavePrefab(maker, root, path);
+    PrefabSerializer::ClearCache();
+    return path;
+}
+
+} // namespace
+
+static void testSetActiveIsAppliedAtTheFrameBoundary() {
+    registerProbes();
+    registerActivationProbes();
+
+    // Two scripts in one pass: A switches B off, B moves. Whichever runs first (pool order depends on how components were added),
+    // B runs THIS pass - the request is queued, so no script sees a world another script changed - and is skipped from the next.
+    for (const bool activatorFirst : {true, false}) {
+        entt::registry registry;
+        entt::entity target = entt::null;
+        if (activatorFirst) {
+            addScripted(registry, "AbiActivator", glm::vec3(0.0f));
+            target = addScripted(registry, "AbiMover", glm::vec3(0.0f));
+        } else {
+            target = addScripted(registry, "AbiMover", glm::vec3(0.0f));
+            addScripted(registry, "AbiActivator", glm::vec3(0.0f));
+        }
+        g_target = ScriptEngine::TokenOf(registry, target);
+        g_activeValue = 0;
+
+        tick(registry);
+        CHECK_MSG(registry.get<TransformComponent>(target).position.x == 10.0f,
+                  "the target still ran in the pass that switched it off: the request is applied at the boundary");
+        CHECK_MSG(!Activation::IsActive(registry, target), "and is inactive after it");
+        tick(registry);
+        CHECK_MSG(registry.get<TransformComponent>(target).position.x == 10.0f, "and is skipped from the next pass");
+
+        g_activeValue = 1;
+        tick(registry);
+        CHECK_MSG(Activation::IsActive(registry, target), "switched back on at the next boundary");
+        CHECK_MSG(registry.get<TransformComponent>(target).position.x == 10.0f, "(it did not run in the pass that switched it on)");
+        tick(registry);
+        CHECK_MSG(registry.get<TransformComponent>(target).position.x == 20.0f, "and runs from the one after");
+    }
+
+    // isActive answers about the world as the pass began, whatever setActive calls the pass made.
+    {
+        entt::registry registry;
+        addScripted(registry, "AbiActivator", glm::vec3(0.0f));
+        addScripted(registry, "AbiActiveReader", glm::vec3(0.0f));
+        const entt::entity target = addScripted(registry, "AbiMover", glm::vec3(0.0f));
+        g_target = ScriptEngine::TokenOf(registry, target);
+        g_activeValue = 0;
+        g_activeSeen = -1;
+        tick(registry);
+        CHECK_MSG(g_activeSeen == 1, "isActive in the pass that queued the switch-off still reports active");
+        tick(registry);
+        CHECK_MSG(g_activeSeen == 0, "and reports inactive in the next");
+        // A token that names nothing is not active.
+        g_target = 0;
+        tick(registry);
+        CHECK_MSG(g_activeSeen == 0, "isActive of 0 is 0");
+    }
+
+    // Two scripts that DISAGREE about one entity resolve the same way in every pool order: every switch-on before every
+    // switch-off, so the entity ends inactive (and neither asserts on a second emplace).
+    for (const bool onFirst : {true, false}) {
+        entt::registry registry;
+        const entt::entity target = addScripted(registry, "AbiMover", glm::vec3(0.0f));
+        if (onFirst) {
+            addScripted(registry, "AbiSwitchOn", glm::vec3(0.0f));
+            addScripted(registry, "AbiSwitchOff", glm::vec3(0.0f));
+        } else {
+            addScripted(registry, "AbiSwitchOff", glm::vec3(0.0f));
+            addScripted(registry, "AbiSwitchOn", glm::vec3(0.0f));
+        }
+        g_target = ScriptEngine::TokenOf(registry, target);
+        tick(registry);
+        CHECK_MSG(!Activation::IsActive(registry, target), "two scripts disagreeing leave the entity inactive, whichever ran first");
+        tick(registry);
+        CHECK_MSG(!Activation::IsActive(registry, target), "and again the next pass, without asserting");
+    }
+
+    // The same rule holds for ONE script's own calls, and it is not "the last call wins": a script that releases a pooled entity and takes it
+    // again in one pass (setActive(e, 0) then setActive(e, 1)) leaves it OFF, as does the reverse order. Pinned because it is a trap for a pool
+    // that hands a just-released entity out again in the same pass (the header and the README say to hold it until the next pass).
+    for (const char* script : {"AbiOffThenOn", "AbiOnThenOff"}) {
+        for (const bool startOn : {true, false}) {
+            entt::registry registry;
+            const entt::entity target = addScripted(registry, "AbiMover", glm::vec3(0.0f));
+            if (!startOn) Activation::SetActive(registry, target, false);
+            addScripted(registry, script, glm::vec3(0.0f));
+            g_target = ScriptEngine::TokenOf(registry, target);
+            tick(registry);
+            CHECK_MSG(!Activation::IsActive(registry, target),
+                      std::string(script) + " on an entity that was " + (startOn ? "on" : "off") + ": every switch-on is applied before every switch-off, so it ends off");
+        }
+    }
+
+    // A request for an entity that is destroyed in the same batch is harmless.
+    {
+        entt::registry registry;
+        const entt::entity target = addScripted(registry, "AbiMover", glm::vec3(0.0f));
+        addScripted(registry, "AbiSwitchOffAndDestroy", glm::vec3(0.0f));
+        g_target = ScriptEngine::TokenOf(registry, target);
+        tick(registry);
+        CHECK(!registry.valid(target));
+    }
+
+    // setPosition then setActive in one pass places an interpolated entity and then switches it on: no slide in from the old place.
+    {
+        entt::registry registry;
+        const entt::entity target = addScripted(registry, "AbiMover", glm::vec3(0.0f));
+        registry.emplace<InterpolatedTransformComponent>(target);
+        InterpolationSystem::BeginTick(registry);
+        InterpolationSystem::EndTick(registry);
+        InterpolationSystem::BeginTick(registry);
+        InterpolationSystem::EndTick(registry);
+        Activation::SetActive(registry, target, false);
+        CHECK(registry.get<InterpolatedTransformComponent>(target).captured);
+        g_target = ScriptEngine::TokenOf(registry, target);
+        g_activeValue = 1;
+        addScripted(registry, "AbiActivator", glm::vec3(0.0f));
+        ScriptEngine::Update(registry, 1.0f / 60.0f);
+        ScriptEngine::ApplyPendingCommands(registry);
+        CHECK_MSG(!registry.get<InterpolatedTransformComponent>(target).captured,
+                  "a script switching an entity on forgets that it was drawn where it was");
+    }
+    forgetProbes();
+}
+
+static void testSetActiveWithATokenOfAnotherSceneNamesNothing() {
+    // A token is an id AND the scene's generation. Two registries that loaded the same numbered scene a different number of times
+    // hold entities with the same ids and tokens that differ: a token of the one used on the other must not reach its entity.
+    const std::string text = numberedScene();
+    entt::registry a;
+    entt::registry b;
+    CHECK_MSG(SceneSerializer::DeserializeFromString(a, text).ok, "A loads");
+    for (int i = 0; i < 3; ++i) CHECK_MSG(SceneSerializer::DeserializeFromString(b, text).ok, "B loads");
+    const entt::entity inA = EntityIds::Find(a, 1);
+    const entt::entity inB = EntityIds::Find(b, 1);
+    CHECK_MSG(inA != entt::null && inB != entt::null, "the entity with id 1 is in both");
+    if (inA == entt::null || inB == entt::null) return;
+    const SupersonicEntity tokenA = ScriptEngine::TokenOf(a, inA);
+    const SupersonicEntity tokenB = ScriptEngine::TokenOf(b, inB);
+    CHECK_MSG(tokenA != tokenB && (tokenA & EntityIds::kMax) == (tokenB & EntityIds::kMax), "the premise: the same id under another generation");
+
+    const ScriptEngine::Blocks blocksA = ScriptEngine::MakeBlocks(a);
+    blocksA.world.setActive(blocksA.world.opaque, tokenB, 0);
+    ScriptEngine::ApplyPendingCommands(a);
+    CHECK_MSG(Activation::IsActive(a, inA), "another scene's token switched nothing off");
+    blocksA.world.setActive(blocksA.world.opaque, tokenA, 0);
+    ScriptEngine::ApplyPendingCommands(a);
+    CHECK_MSG(!Activation::IsActive(a, inA), "its own token does (the control)");
+}
+
+static void testSpawnPrefabExReturnsTheTokenTheRootWillHave() {
+    registerProbes();
+    registerActivationProbes();
+
+    entt::registry maker;
+    const entt::entity crate = maker.create();
+    maker.emplace<TagComponent>(crate, "ExCrate");
+    maker.emplace<TransformComponent>(maker.create()).position = glm::vec3(0.0f);   // an unrelated entity: only `crate` is saved
+    maker.emplace<TransformComponent>(crate).position = glm::vec3(1.0f, 1.0f, 1.0f);
+    const std::string prefab = writePrefab("test_scriptabi_ex_spawn_tmp.prefab", maker, crate);
+
+    g_spawnPath = prefab.c_str();
+    g_spawnAt[0] = 4.0f; g_spawnAt[1] = 5.0f; g_spawnAt[2] = 6.0f;
+
+    // One spawn: a token now, naming nothing until the boundary, then the root.
+    {
+        entt::registry registry;
+        addScripted(registry, "AbiSpawnEx", glm::vec3(0.0f));
+        g_spawnedToken = 0;
+        ScriptEngine::Update(registry, 1.0f / 60.0f);
+        CHECK_MSG(g_spawnedToken != 0, "spawnPrefabEx hands back a token");
+        CHECK_MSG(ScriptEngine::EntityOf(registry, g_spawnedToken) == entt::null,
+                  "which names nothing before the boundary: the entity does not exist yet");
+        size_t spawned = 0;
+        ScriptEngine::ApplyPendingCommands(registry, &spawned);
+        CHECK_EQ(spawned, size_t{1});
+        const entt::entity root = ScriptEngine::EntityOf(registry, g_spawnedToken);
+        CHECK_MSG(root != entt::null && registry.get<TagComponent>(root).tag == "ExCrate",
+                  "and names the spawned root after it");
+        CHECK_MSG(root != entt::null && registry.get<TransformComponent>(root).position == glm::vec3(4.0f, 5.0f, 6.0f),
+                  "placed where the script asked");
+        CHECK_MSG(ScriptEngine::TokenOf(registry, root) == g_spawnedToken, "and the token is the one the entity has now");
+    }
+
+    // 300 calls: 256 are accepted and distinct, the rest answer 0 (a refusal, never a promise).
+    {
+        entt::registry registry;
+        addScripted(registry, "AbiSpawnManyEx", glm::vec3(0.0f));
+        g_spawnCount = 300;
+        ScriptEngine::Update(registry, 1.0f / 60.0f);
+        int accepted = 0;
+        bool distinct = true;
+        for (int i = 0; i < g_tokenCount; ++i) {
+            if (g_tokens[i] != 0) ++accepted;
+            for (int j = 0; j < i; ++j) distinct = distinct && (g_tokens[i] == 0 || g_tokens[i] != g_tokens[j]);
+        }
+        CHECK_EQ(accepted, 256);
+        CHECK_MSG(distinct, "every token is its own");
+        CHECK_MSG(g_tokens[256] == 0 && g_tokens[299] == 0, "past the cap the answer is 0");
+        size_t spawned = 0;
+        ScriptEngine::ApplyPendingCommands(registry, &spawned);
+        CHECK_EQ(spawned, size_t{256});
+        bool all = true;
+        for (int i = 0; i < 256; ++i) all = all && ScriptEngine::EntityOf(registry, g_tokens[i]) != entt::null;
+        CHECK_MSG(all, "and every token that was given names its entity afterwards");
+    }
+
+    // Reproducible: two fresh registries running the same script hand out the same tokens, in the same order.
+    {
+        SupersonicEntity first[5]{};
+        for (int run = 0; run < 2; ++run) {
+            entt::registry registry;
+            addScripted(registry, "AbiSpawnManyEx", glm::vec3(0.0f));
+            g_spawnCount = 5;
+            ScriptEngine::Update(registry, 1.0f / 60.0f);
+            ScriptEngine::ApplyPendingCommands(registry);
+            for (int i = 0; i < 5; ++i) {
+                if (run == 0) first[i] = g_tokens[i];
+                else CHECK_MSG(g_tokens[i] == first[i], "a second run of the same script is given the same tokens");
+            }
+        }
+    }
+
+    // A spawn whose prefab is missing was promised a token and delivers nothing: it names nothing for good.
+    {
+        entt::registry registry;
+        addScripted(registry, "AbiSpawnEx", glm::vec3(0.0f));
+        g_spawnPath = "no_such_prefab_for_s5.prefab";
+        ScriptEngine::Update(registry, 1.0f / 60.0f);
+        const SupersonicEntity promised = g_spawnedToken;
+        size_t spawned = 7;
+        ScriptEngine::ApplyPendingCommands(registry, &spawned);
+        CHECK_EQ(spawned, size_t{0});
+        CHECK_MSG(promised != 0 && ScriptEngine::EntityOf(registry, promised) == entt::null, "the token of a failed spawn names nothing");
+        g_spawnPath = prefab.c_str();
+    }
+
+    // No path: refused with 0.
+    {
+        entt::registry registry;
+        addScripted(registry, "AbiSpawnEx", glm::vec3(0.0f));
+        g_spawnPath = nullptr;
+        g_spawnedToken = 99;
+        ScriptEngine::Update(registry, 1.0f / 60.0f);
+        CHECK_MSG(g_spawnedToken == 0, "a null path is refused with 0");
+        g_spawnPath = prefab.c_str();
+    }
+
+    // The token of a spawn can be handed straight to setActive in the same pass: the entity is created switched ON and then off,
+    // in call order of the queue (spawns first, then activations), so what the script sees next tick is an inactive entity.
+    {
+        entt::registry registry;
+        addScripted(registry, "AbiSpawnThenSwitch", glm::vec3(0.0f));
+        ScriptEngine::Update(registry, 1.0f / 60.0f);
+        ScriptEngine::ApplyPendingCommands(registry);
+        const entt::entity root = ScriptEngine::EntityOf(registry, g_spawnedToken);
+        CHECK_MSG(root != entt::null && !Activation::IsActive(registry, root),
+                  "a token returned by spawnPrefabEx names the entity the same boundary creates, so setActive reaches it");
+    }
+
+    // A TREE prefab: the token is the root's, and the children follow it.
+    {
+        entt::registry tree;
+        const entt::entity root = tree.create();
+        tree.emplace<TagComponent>(root, "ExRoot");
+        tree.emplace<TransformComponent>(root);
+        const entt::entity arm = tree.create();
+        tree.emplace<TagComponent>(arm, "ExArm");
+        tree.emplace<TransformComponent>(arm);
+        tree.emplace<HierarchyComponent>(arm, root);
+        const std::string treePrefab = writePrefab("test_scriptabi_ex_tree_tmp.prefab", tree, root);
+        g_spawnPath = treePrefab.c_str();
+        entt::registry registry;
+        addScripted(registry, "AbiSpawnEx", glm::vec3(0.0f));
+        ScriptEngine::Update(registry, 1.0f / 60.0f);
+        ScriptEngine::ApplyPendingCommands(registry);
+        const entt::entity top = ScriptEngine::EntityOf(registry, g_spawnedToken);
+        CHECK_MSG(top != entt::null && registry.get<TagComponent>(top).tag == "ExRoot", "the token names the root of a tree");
+        size_t arms = 0;
+        for (const entt::entity e : registry.view<HierarchyComponent>()) {
+            if (registry.get<HierarchyComponent>(e).parent == top) ++arms;
+        }
+        CHECK_EQ(arms, size_t{1});
+        std::remove(treePrefab.c_str());
+    }
+
+    std::remove(prefab.c_str());
+    PrefabSerializer::ClearCache();
+    forgetProbes();
+}
+
+static void testDestroyEntityRemovesTheWholeSubtree() {
+    registerProbes();
+    registerActivationProbes();
+
+    // A root with two children and a grandchild, and a bystander: destroying the root takes the four of them and not the bystander.
+    {
+        entt::registry registry;
+        const auto make = [&registry](const char* tag, entt::entity parent) {
+            const entt::entity e = registry.create();
+            registry.emplace<TagComponent>(e, tag);
+            registry.emplace<TransformComponent>(e);
+            if (parent != entt::null) registry.emplace<HierarchyComponent>(e, parent);
+            return e;
+        };
+        const entt::entity root = make("Root", entt::null);
+        const entt::entity left = make("Left", root);
+        make("Right", root);
+        make("Leaf", left);
+        const entt::entity bystander = make("Bystander", entt::null);
+        g_target = ScriptEngine::TokenOf(registry, root);
+        addScripted(registry, "AbiDestroyer", glm::vec3(0.0f));
+        size_t destroyed = 0;
+        ScriptEngine::Update(registry, 1.0f / 60.0f);
+        ScriptEngine::ApplyPendingCommands(registry, nullptr, &destroyed);
+        CHECK_EQ(destroyed, size_t{4});
+        CHECK(!registry.valid(root) && !registry.valid(left));
+        CHECK(registry.valid(bystander));
+        size_t left_over = 0;
+        for (const entt::entity e : registry.view<TagComponent>()) {
+            const std::string& tag = registry.get<TagComponent>(e).tag;
+            if (tag == "Root" || tag == "Left" || tag == "Right" || tag == "Leaf") ++left_over;
+        }
+        CHECK_MSG(left_over == 0, "no entity of the subtree is left, as a root or otherwise");
+    }
+
+    // Two roots and a descendant of one, queued together and the descendant BEFORE its root: each entity goes once.
+    {
+        entt::registry registry;
+        const entt::entity a = registry.create();
+        registry.emplace<TransformComponent>(a);
+        const entt::entity a1 = registry.create();
+        registry.emplace<TransformComponent>(a1);
+        registry.emplace<HierarchyComponent>(a1, a);
+        const entt::entity b = registry.create();
+        registry.emplace<TransformComponent>(b);
+        ScriptEngine::PendingCommands& queue = registry.ctx().emplace<ScriptEngine::PendingCommands>();
+        queue.destroys = {a1, b, a, b};
+        size_t destroyed = 0;
+        ScriptEngine::ApplyPendingCommands(registry, nullptr, &destroyed);
+        CHECK_EQ(destroyed, size_t{3});
+        CHECK(!registry.valid(a) && !registry.valid(a1) && !registry.valid(b));
+    }
+
+    // Every entity of the subtree that has an id gets its ENTITY_DESTROYED event, in id order, once.
+    {
+        entt::registry registry;
+        EntityIds::Attach(registry);
+        const entt::entity root = registry.create();
+        registry.emplace<TransformComponent>(root);
+        const entt::entity child = registry.create();
+        registry.emplace<TransformComponent>(child);
+        registry.emplace<HierarchyComponent>(child, root);
+        EntityIds::Assign(registry, root);
+        EntityIds::Assign(registry, child);
+        const EntityIds::Id rootId = EntityIds::Of(registry, root);
+        const EntityIds::Id childId = EntityIds::Of(registry, child);
+        g_target = ScriptEngine::TokenOf(registry, root);
+        addScripted(registry, "AbiDestroyer", glm::vec3(0.0f));
+        EventQueue::BeginTick(registry);
+        ScriptEngine::Update(registry, 1.0f / 60.0f);
+        ScriptEngine::ApplyPendingCommands(registry);
+        const auto& pending = EventQueue::Pending(registry);
+        CHECK_EQ(pending.size(), size_t{2});
+        if (pending.size() == 2) {
+            CHECK(pending[0].kind == EventQueue::kEntityDestroyed && pending[1].kind == EventQueue::kEntityDestroyed);
+            const std::vector<EntityIds::Id> ids = {pending[0].source, pending[1].source};
+            CHECK_MSG((ids[0] == std::min(rootId, childId) && ids[1] == std::max(rootId, childId)),
+                      "one event per destroyed entity, the child's too, in id order");
+        }
+        EventQueue::EndTick(registry);
+    }
+
+    // Ids in the OTHER order from the walk's (the child holds the lower id, the walk lists the root first) and the same entity queued
+    // three ways: still one event for each, ascending by id. Without the sort the events follow the walk, and without the dedupe
+    // the root's is emitted twice.
+    {
+        entt::registry registry;
+        EntityIds::Attach(registry);
+        const entt::entity root = registry.create();
+        registry.emplace<TransformComponent>(root);
+        const entt::entity child = registry.create();
+        registry.emplace<TransformComponent>(child);
+        registry.emplace<HierarchyComponent>(child, root);
+        EntityIds::Assign(registry, child);
+        EntityIds::Assign(registry, root);
+        const EntityIds::Id rootId = EntityIds::Of(registry, root);
+        const EntityIds::Id childId = EntityIds::Of(registry, child);
+        CHECK_MSG(childId < rootId, "the premise: the child holds the lower id");
+        ScriptEngine::PendingCommands& queue = registry.ctx().emplace<ScriptEngine::PendingCommands>();
+        queue.destroys = {root, child, root};
+        EventQueue::BeginTick(registry);
+        ScriptEngine::ApplyPendingCommands(registry);
+        const auto& pending = EventQueue::Pending(registry);
+        CHECK_EQ(pending.size(), size_t{2});
+        if (pending.size() == 2) {
+            CHECK_MSG(pending[0].source == childId && pending[1].source == rootId, "ascending by id, whatever order they were queued or walked in");
+        }
+        EventQueue::EndTick(registry);
+    }
+    forgetProbes();
+}
+
+static void testTheNewWorldSlotsRefuseWhatTheyCannotName() {
+    entt::registry registry;
+    const ScriptEngine::Blocks blocks = ScriptEngine::MakeBlocks(registry);
+    const float at[3] = {0.0f, 0.0f, 0.0f};
+
+    // A registry nothing has put in use for ids: handing out a token for a spawn puts it in use, and the token is not the 0 of a refusal.
+    CHECK_MSG(!EntityIds::InUse(registry), "the premise: no id has been handed out here");
+    const SupersonicEntity token = blocks.world.spawnPrefabEx(blocks.world.opaque, "nothing.prefab", at);
+    CHECK_MSG(token != 0 && EntityIds::InUse(registry), "a spawn can be named in a registry that was not in use, and now is");
+
+    // No registry behind the pointer: refused quietly.
+    CHECK_MSG(blocks.world.spawnPrefabEx(nullptr, "nothing.prefab", at) == 0, "spawnPrefabEx with no registry is a refusal");
+    blocks.world.setActive(nullptr, token, 0);
+    CHECK_MSG(blocks.world.isActive(nullptr, token) == 0, "isActive with no registry says no");
+
+    // The ids have run out: the spawn cannot be named, so it is not queued.
+    entt::registry spent;
+    EntityIds::Attach(spent);
+    const entt::entity last = spent.create();
+    CHECK_MSG(EntityIds::AssignExact(spent, last, EntityIds::kMax), "the premise: kMax is taken, so none is left");
+    const ScriptEngine::Blocks spentBlocks = ScriptEngine::MakeBlocks(spent);
+    CHECK_MSG(spentBlocks.world.spawnPrefabEx(spentBlocks.world.opaque, "nothing.prefab", at) == 0, "with no id left a spawn is refused");
+    const auto* queue = spent.ctx().find<ScriptEngine::PendingCommands>();
+    CHECK_MSG(queue == nullptr || queue->spawns.empty(), "and nothing is queued for it");
+}
+
+static void testDestroyOrderGivesTheSameEntityIndicesInTwoRuns() {
+    // The state hash is seeded by an entity's index when it has no stable id, and EnTT hands a freed index to the next entity
+    // made, so the ORDER a script's destroys are applied in decides what the next spawn is called. Two fresh registries run
+    // the same script of spawns and subtree destroys and must hash the same at every tick, spawns that reuse freed indices
+    // included. (Not a pin of a value: a function of the registry's state, which two runs share.)
+    registerProbes();
+    registerActivationProbes();
+
+    entt::registry maker;
+    const entt::entity root = maker.create();
+    maker.emplace<TagComponent>(root, "Crate");
+    maker.emplace<TransformComponent>(root);
+    const entt::entity kid = maker.create();
+    maker.emplace<TagComponent>(kid, "CrateKid");
+    maker.emplace<TransformComponent>(kid);
+    maker.emplace<HierarchyComponent>(kid, root);
+    const std::string prefab = writePrefab("test_scriptabi_order_tmp.prefab", maker, root);
+
+    const auto run = [&prefab](std::vector<uint64_t>& hashes) {
+        entt::registry registry;
+        for (int i = 0; i < 3; ++i) {
+            const entt::entity e = registry.create();
+            registry.emplace<TransformComponent>(e).position = glm::vec3(static_cast<float>(i), 0.0f, 0.0f);
+        }
+        g_spawnPath = prefab.c_str();
+        g_spawnAt[0] = g_spawnAt[1] = g_spawnAt[2] = 1.0f;
+        g_spawnCount = 3;
+        addScripted(registry, "AbiSpawnManyEx", glm::vec3(0.0f));
+        for (int tickNumber = 0; tickNumber < 4; ++tickNumber) {
+            tick(registry);
+            hashes.push_back(StateHash::Compute(registry));
+            if (tickNumber == 1) {
+                // Destroy the first spawned crate with its child, then the next tick's spawns reuse the freed indices.
+                g_target = g_tokens[0];
+                auto* existing = registry.ctx().find<ScriptEngine::PendingCommands>();
+                ScriptEngine::PendingCommands& queue = existing != nullptr ? *existing : registry.ctx().emplace<ScriptEngine::PendingCommands>();
+                queue.destroys.push_back(ScriptEngine::EntityOf(registry, g_target));
+            }
+        }
+    };
+    std::vector<uint64_t> first;
+    std::vector<uint64_t> second;
+    run(first);
+    run(second);
+    CHECK_EQ(first.size(), size_t{4});
+    CHECK_MSG(first == second, "the same script from a fresh registry hashes the same at every tick, after the freed indices are reused");
+    std::remove(prefab.c_str());
+    PrefabSerializer::ClearCache();
+    forgetProbes();
+}
+
 static void runTests() {
     testEverySlotOfEveryBlockTheEngineBuildsIsWired();
     testThePinsAreUnconditionalAndHoldForEveryMinor();
@@ -1545,6 +2210,13 @@ static void runTests() {
     testTheContextCarriesTheTokenAndTheLogReachesTheEnginesLog();
     testTheRandomBlockDrawsFromTheEnginesStreamsAndKeysTheEntityItself();
     testAPerEntityDrawIsKeyedByTheEntitysIdentityAndNotByTheTokenOrTheHandle();
+    testScriptSpawnAndDestroyThroughTheAbiAsItIsBeforeSubtrees();
+    testSetActiveIsAppliedAtTheFrameBoundary();
+    testSetActiveWithATokenOfAnotherSceneNamesNothing();
+    testTheNewWorldSlotsRefuseWhatTheyCannotName();
+    testSpawnPrefabExReturnsTheTokenTheRootWillHave();
+    testDestroyEntityRemovesTheWholeSubtree();
+    testDestroyOrderGivesTheSameEntityIndicesInTwoRuns();
 }
 
 TEST_MAIN("test_scriptabi", 490)

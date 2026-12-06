@@ -6109,6 +6109,7 @@ void testTheHostsConstructorIsTheAppsInTheAppsOrderMinusWhatNeedsAWindow() {
         {"if (!world.loaded.ok) { throw HeadlessRefusal(", "a scene that did not load is a refusal"},
         {"if (!world.started.ok) { throw HeadlessRefusal(", "a Play that failed is a refusal"},
         {"if (!script.isEnabled) continue;", "a disabled script is skipped, as ScriptEngine skips it before the lookup (the app is silent about it)"},
+        {"if (!Activation::IsActive(m_registry, entity)) continue;", "so is one on a switched-off entity, which ScriptEngine::Update skips before the lookup as well"},
         {"ScriptRegistry::Get().Find(script.scriptName) == nullptr", "a scene that names a script nobody registered is looked for AFTER the load"},
         {"m_session.SetUp(m_registry, {m_options.replayPath, m_options.recordPath}, m_startupScene)", "the recording session, last of the world's start"},
         {"m_session.Replaying() && m_session.ReplayTickCount() == 0", "a replay with no tick is a refusal"},
@@ -7127,6 +7128,39 @@ void testADisabledScriptNobodyRegisteredIsNotRefusedBecauseTheAppDoesNotWarnAbou
     restHeadlessProcess();
 }
 
+void testAScriptOnASwitchedOffEntityNobodyRegisteredIsNotRefusedEither() {
+    // The same rule as a disabled script, for the same reason (card S5, review finding): ScriptEngine::Update skips an entity that is switched off
+    // BEFORE it looks the script's name up, so the windowed app says nothing about an unregistered script on one, and a headless refusal where the app is
+    // silent would stop a scene the app runs without a word. The entity is inactive by its own flag, and (the second scene) by its parent's.
+    restHeadlessProcess();
+    const auto sceneWith = [&](const char* file, bool parentOff, bool childOff, bool sceneNamesIt) {
+        entt::registry authored;
+        const entt::entity parent = authored.create();
+        authored.emplace<TransformComponent>(parent);
+        if (parentOff) authored.emplace<InactiveComponent>(parent);
+        const entt::entity entity = authored.create();
+        authored.emplace<TransformComponent>(entity);
+        authored.emplace<HierarchyComponent>(entity, parent);
+        auto& script = authored.emplace<ScriptComponent>(entity);
+        script.scriptName = sceneNamesIt ? "HeadlessNoSuchScriptSwitchedOff" : "";
+        if (childOff) authored.emplace<InactiveComponent>(entity);
+        const fs::path scene = scratchDirectory() / file;
+        CHECK_MSG(SceneSerializer::Serialize(authored, scene.string()).ok, std::string("the scene ") + file + " is written");
+        return scene.string();
+    };
+    const HeadlessOutcome ownFlag = runHeadlessCapturing(headlessOptions(sceneWith("headless_inactive_unregistered.scene", false, true, true), 5));
+    CHECK_MSG(ownFlag.code == 0 && ownFlag.err.empty() && ownFlag.out.find("[Headless] scene=") != std::string::npos,
+              "an unregistered script on an entity that is switched off does not stop the run\n    stdout: " + ownFlag.out + "\n    stderr: " + ownFlag.err);
+    const HeadlessOutcome parentFlag = runHeadlessCapturing(headlessOptions(sceneWith("headless_inactive_parent_unregistered.scene", true, false, true), 5));
+    CHECK_MSG(parentFlag.code == 0 && parentFlag.err.empty() && parentFlag.out.find("[Headless] scene=") != std::string::npos,
+              "nor does one on an entity that hangs from a switched-off parent\n    stdout: " + parentFlag.out + "\n    stderr: " + parentFlag.err);
+    // The control: the same entity with nothing switched off IS refused, so the two passes above prove the skip and not a scene that never reached the check.
+    const HeadlessOutcome active = runHeadlessCapturing(headlessOptions(sceneWith("headless_active_unregistered.scene", false, false, true), 5));
+    CHECK_MSG(active.code == 2 && active.err.find("No script named 'HeadlessNoSuchScriptSwitchedOff'") != std::string::npos,
+              "(the control) the same script on an entity that is on is refused, as ever\n    stdout: " + active.out + "\n    stderr: " + active.err);
+    restHeadlessProcess();
+}
+
 void testAStepThatTheParserWouldRefuseIsRefusedByTheHost() {
     // A caller that builds LaunchOptions without the parser gets the parser's rule from the host: a step that is set is in (0, 1] seconds, and 0 is "none given" (1/60). An
     // infinite step is fed to a frame as 0 s (RunFrame says so), so no tick ever runs: with a replay and no --frames the run never ends, and nothing is paused for the stall guard
@@ -7571,8 +7605,10 @@ namespace {
 // S1 (the tracker above the layers, the approaching list, the pair rule's driver cases) took the suite to 1818 checks with no plugin beside the binary (1832 with one) and left its floor at 1808; its review pass
 // (the approach memory's tick length, the load boundary, the world whose hash reads every field of every event) makes it 1859 with none (1873 with one) and the floor is that: 1808 to 1859. The driver-only and source-text floors
 // are unmoved (the new cases stand before the driver-only ones in runTests, and the one marker that changed is a changed string, not a new check).
+// S5's fix pass raised the driver-only floor from 813 to 819 on its own branch (and so the integrated one from 845 to 851): the case of a script on a switched-off entity that nobody registered (three scenes written, three
+// outcomes read) adds six, and the source-text floor stays 226 (its row joins the constructor's order list, which is one case).
 void testTheDriverOnlyCasesWereRun(int checks) {
-    constexpr int kDriverOnlyChecks = 845;
+    constexpr int kDriverOnlyChecks = 851;
     CHECK_MSG(checks >= kDriverOnlyChecks, "the driver-only cases made " + std::to_string(checks) + " checks (at least " + std::to_string(kDriverOnlyChecks) +
                                                " are expected: a case was dropped from the list, or lost checks)");
 }
@@ -7669,6 +7705,7 @@ static void runTests() {
     testALayerWhoseDetachThrowsIsExitTwoAndNeverATerminate();
     testTheHashOnTheResultLineIsTheWorldBeforeTheLayersDetach();
     testADisabledScriptNobodyRegisteredIsNotRefusedBecauseTheAppDoesNotWarnAboutIt();
+    testAScriptOnASwitchedOffEntityNobodyRegisteredIsNotRefusedEither();
     testAStepThatTheParserWouldRefuseIsRefusedByTheHost();
     testRunHeadlessResetsNoProcessGlobalAndAQuitLatchedBeforeItIsHonoured();
     testAGameManifestStartsItsOwnSceneAndAnchorsItsAssetsAndTheBuiltInsAreRegistered();
@@ -7692,4 +7729,5 @@ static void runTests() {
 
 // The floor is the harness's guard against a suite that quietly ran less. It was 40 while the suite was 163 checks, 650 of 685 after C3, 870 of 919 after the phases, 1310 of 1389 after RunFrame, 1330 of 1400 after the stage's mutants, 1370 of 1453 after C4's fix pass, and was 1440 of 1526 after C5 (the startup cases; the same number in every tree since the fix pass, where it was 1529 in a tree with no plugin beside the test binary), was 1660 of 1746 after C6 (the headless cases and the cases its statement sweep asked for; 1732 in a tree with no plugin beside the test binary, where the two plugin cases and the guard's expectation of them are the difference), and is 1774 after C6's fix pass: the count in a tree with NO plugin beside the binary (1788 where there is one), the number every tree makes at least, with the five cases of the pass (a throwing OnDetach, the hash before the detach, a disabled script, a step the parser would refuse, a latched quit) in it: the
 // worlds, the driver-only cases and the source-text cases each have a count of their own above, and this one catches the rest.
-TEST_MAIN("test_simdriver", 1859)
+// S5's fix pass: 1780, the six checks above (the count in a tree with NO plugin beside the binary; 1794 where there is one).
+TEST_MAIN("test_simdriver", 1865)

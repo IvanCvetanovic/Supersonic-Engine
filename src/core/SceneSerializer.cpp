@@ -5,6 +5,7 @@
 #include "core/JsonInts.hpp"
 #include "core/Components.hpp"
 #include "core/EntityIds.hpp"
+#include "core/EntityListCodec.hpp"
 #include "core/EventQueue.hpp"
 #include "core/Json.hpp"
 #include "core/Log.hpp"
@@ -149,15 +150,6 @@ size_t writeScene(entt::registry& registry, std::ostream& file) {
     // every undo and left redo permanently dead.
     std::reverse(entities.begin(), entities.end());
 
-    // Parent links are written as an index into this array, not as a raw
-    // entt::entity: handles are recycled and carry a version, so persisting
-    // them would reattach to whatever occupied that slot on load.
-    std::unordered_map<entt::entity, size_t> indexOf;
-    indexOf.reserve(entities.size());
-    for (size_t i = 0; i < entities.size(); ++i) {
-        indexOf.emplace(entities[i], i);
-    }
-
     file << "{\n  \"Version\": " << AssetVersion::kScene
          << ",\n  \"Scene\": \"MainScene\",\n";
 
@@ -274,57 +266,29 @@ size_t writeScene(entt::registry& registry, std::ostream& file) {
     std::unordered_set<uint64_t> writtenIds;
     size_t idsLeftOut = 0;
 
-    for (size_t i = 0; i < entities.size(); ++i) {
-        const entt::entity entity = entities[i];
-        file << "    {\n";
-
-        // The entity's stable id, ahead of the links to other entities. Only for an entity
-        // that has one, so an entity the engine never numbered (any entity in a registry that
-        // is not in use) is written as it always was.
-        //
-        // Only an id the loader will take. IdComponent is a public struct, so an entity can hold
-        // a value that is past 2^53 - 1 or that another entity in this very file holds, and the
-        // loader refuses a file with either, whole: one bad entity would make every snapshot of
-        // the scene (an undo step, Stop) something nobody can load. Such an id is left out and
-        // the entity is numbered afresh by the load, as an entity with no Id is. The first
-        // holder, in the order written, keeps a repeated value, which is the order AssignAll
-        // and Attach decide it in as well.
+    // The links between entities - Parent and JointConnectedBody, written as indices into this array and for exactly
+    // the reasons a handle must not be persisted - are EntityListCodec's, the one place a scene, a prefab tree and the
+    // editor's duplicate map an entity to an index. What is the scene's own is the entity's stable id, which goes ahead
+    // of them. Only for an entity that has one, so an entity the engine never numbered (any entity in a registry that
+    // is not in use) is written as it always was.
+    //
+    // Only an id the loader will take. IdComponent is a public struct, so an entity can hold
+    // a value that is past 2^53 - 1 or that another entity in this very file holds, and the
+    // loader refuses a file with either, whole: one bad entity would make every snapshot of
+    // the scene (an undo step, Stop) something nobody can load. Such an id is left out and
+    // the entity is numbered afresh by the load, as an entity with no Id is. The first
+    // holder, in the order written, keeps a repeated value, which is the order AssignAll
+    // and Attach decide it in as well.
+    EntityListCodec::WriteArray(registry, entities, file, "    ", nullptr,
+                                [&](entt::entity entity, std::ostream& out, const std::string& members) {
         if (const auto* id = registry.try_get<IdComponent>(entity); id != nullptr && id->value != 0) {
             if (id->value <= EntityIds::kMax && writtenIds.insert(id->value).second) {
-                file << "      \"Id\": " << id->value << ",\n";
+                out << members << "\"Id\": " << id->value << ",\n";
             } else {
                 ++idsLeftOut;
             }
         }
-
-        if (const auto* hierarchy = registry.try_get<HierarchyComponent>(entity)) {
-            if (hierarchy->parent != entt::null) {
-                if (const auto it = indexOf.find(hierarchy->parent); it != indexOf.end()) {
-                    file << "      \"Parent\": " << it->second << ",\n";
-                }
-            }
-        }
-
-        // The other end of a joint, as an index for exactly the reason a parent
-        // link is one: a handle carries a version and is recycled, so writing
-        // it down reattaches the joint to whatever occupies that slot next time
-        // the scene is loaded - which would be a rope tied to a lamp.
-        //
-        // A joint with no connected body is anchored to a point in the WORLD
-        // and needs nothing written; that is what the absence of this key means
-        // on the way back in.
-        if (const auto* joint = registry.try_get<JointComponent>(entity)) {
-            if (joint->connectedBody != entt::null) {
-                if (const auto it = indexOf.find(joint->connectedBody); it != indexOf.end()) {
-                    file << "      \"JointConnectedBody\": " << it->second << ",\n";
-                }
-            }
-        }
-
-        ComponentCodec::Write(registry, entity, file, "      ");
-
-        file << "    }" << (i + 1 < entities.size() ? "," : "") << "\n";
-    }
+    });
 
     file << "  ]\n}\n";
 
@@ -349,12 +313,6 @@ size_t writeScene(entt::registry& registry, std::ostream& file) {
 // the same principle that made Deserialize non-destructive on a parse failure,
 // extended to a document that parses but is not a usable scene.
 bool validateScene(const Json::Value& root, const Json::Array& entities, std::string& error) {
-    size_t objectCount = 0;
-    for (const auto& node : entities) {
-        if (!node.IsObject()) continue;
-        ++objectCount;
-    }
-
     // The counter first, because it is the header's and the cheapest to refuse. Absent is
     // fine - every scene written before ids existed - and anything else must be an integer
     // from 1 to 2^53 inclusive, which is what a file holding the last id writes.
@@ -369,10 +327,12 @@ bool validateScene(const Json::Value& root, const Json::Array& entities, std::st
     // Membership only: an id seen twice refuses the load, and the set is never walked.
     std::unordered_set<uint64_t> seenIds;
 
-    size_t index = 0;
-    for (const auto& node : entities) {
-        if (!node.IsObject()) continue;
-        if (node.Has("Id")) {
+    // The links are EntityListCodec's to check (an index that names an element of the array); the scene's own
+    // check, on each element before its links, is the stable id.
+    return EntityListCodec::Validate(
+        entities, error,
+        [&seenIds](const Json::Value& node, size_t index, std::string& message) {
+            if (!node.Has("Id")) return true;
             // A stable id is a whole number a JSON double holds exactly. Zero is "none",
             // a fraction or a negative is not an id, and 2^53 and beyond is where doubles
             // stop being able to tell neighbouring integers apart - which would let two
@@ -380,39 +340,17 @@ bool validateScene(const Json::Value& root, const Json::Array& entities, std::st
             const Json::Value& id = node["Id"];
             const uint64_t value = id.IsNumber() ? asId(id.AsNumber(0.0)) : 0;
             if (value == 0) {
-                error = "entity " + std::to_string(index) +
-                        " has an Id that is not an integer from 1 to 9007199254740991";
+                message = "entity " + std::to_string(index) +
+                          " has an Id that is not an integer from 1 to 9007199254740991";
                 return false;
             }
             if (!seenIds.insert(value).second) {
-                error = "entity " + std::to_string(index) + " repeats the Id " +
-                        std::to_string(value) + ", which another entity already has";
+                message = "entity " + std::to_string(index) + " repeats the Id " +
+                          std::to_string(value) + ", which another entity already has";
                 return false;
             }
-        }
-        if (node.Has("Parent")) {
-            const double raw = node["Parent"].AsNumber(-1.0);
-            // asIndex, and `!(raw >= 0)` so NaN fails it too. The cast this replaced was
-            // undefined for anything past 64 bits and gave 0 for 1e20 on x86 GCC - which
-            // is "in range", so a Parent of 1e20 was accepted as entity 0.
-            if (!(raw >= 0.0) || asIndex(raw) >= objectCount) {
-                error = "entity " + std::to_string(index) +
-                        " has an out-of-range Parent index (" + std::to_string(raw) + ")";
-                return false;
-            }
-        }
-        if (node.Has("JointConnectedBody")) {
-            const double raw = node["JointConnectedBody"].AsNumber(-1.0);
-            if (!(raw >= 0.0) || asIndex(raw) >= objectCount) {
-                error = "entity " + std::to_string(index) +
-                        " has an out-of-range JointConnectedBody index (" +
-                        std::to_string(raw) + ")";
-                return false;
-            }
-        }
-        ++index;
-    }
-    return true;
+            return true;
+        });
 }
 
 // The world-level half, applied AFTER applyScene, because applyScene clears the
@@ -622,53 +560,17 @@ SerializationResult applyScene(entt::registry& registry, const Json::Value& root
     // told once, by a SCENE_LOADED derived from the scene generation bumped below (EventQueue.hpp).
     EventQueue::Clear(registry);
 
-    // Created up front so a Parent reference resolves even when the parent
-    // appears later in the array.
-    std::vector<entt::entity> created;
-    created.reserve(entities.size());
-    for (const auto& node : entities) {
-        if (!node.IsObject()) continue;
-        created.push_back(registry.create());
-    }
-
-    size_t cursor = 0;
-    for (const auto& node : entities) {
-        if (!node.IsObject()) continue;
-        const entt::entity entity = created[cursor++];
-
-        // Every id the file carries is placed before any is minted, so an entity without one
-        // can never take an id that a later entity in the file asks for. Validated already:
-        // in range and unique, and the lookup was emptied above, so this cannot be refused.
-        if (mint && node.Has("Id")) {
-            EntityIds::AssignExact(registry, entity, asId(node["Id"].AsNumber(0.0)));
-        }
-
-        if (node.Has("Parent")) {
-            // asIndex: -1, NaN and anything past the array are all "no parent", which is
-            // what the cast to size_t used to give by being undefined behaviour.
-            const auto parentIndex = asIndex(node["Parent"].AsNumber(-1.0));
-            if (parentIndex < created.size() && created[parentIndex] != entity) {
-                registry.emplace<HierarchyComponent>(entity, created[parentIndex]);
+    // Created up front, so a Parent reference resolves even when the parent appears later in the array, and linked
+    // by EntityListCodec (the one reader of Parent and JointConnectedBody). What the scene adds is the id: every id
+    // the file carries is placed before any is minted, so an entity without one can never take an id that a later
+    // entity in the file asks for. Validated already: in range and unique, and the lookup was emptied above, so
+    // this cannot be refused.
+    const std::vector<entt::entity> created = EntityListCodec::ReadArray(
+        registry, entities, [&](entt::entity entity, const Json::Value& node) {
+            if (mint && node.Has("Id")) {
+                EntityIds::AssignExact(registry, entity, asId(node["Id"].AsNumber(0.0)));
             }
-        }
-
-        // Tag included: the codec owns every component, so there is exactly
-        // one place that knows how an entity is written and read.
-        ComponentCodec::Read(registry, entity, node);
-
-        // After the read, because the component has to exist before its other
-        // end can be filled in. `created` is populated up front, so a joint may
-        // point forwards in the array as well as backwards.
-        if (node.Has("JointConnectedBody")) {
-            if (auto* joint = registry.try_get<JointComponent>(entity)) {
-                const auto index = static_cast<size_t>(
-                    node["JointConnectedBody"].AsNumber(-1.0));
-                if (index < created.size() && created[index] != entity) {
-                    joint->connectedBody = created[index];
-                }
-            }
-        }
-    }
+        });
 
     if (mint) {
         // The counter is what the file says it was, or one past its highest id if the file
@@ -693,7 +595,7 @@ SerializationResult applyScene(entt::registry& registry, const Json::Value& root
         registry.ctx().emplace<SceneGeneration>(SceneGeneration{1});
     }
 
-    return { true, "Loaded " + std::to_string(cursor) + " entities from " + source + "." };
+    return { true, "Loaded " + std::to_string(created.size()) + " entities from " + source + "." };
 }
 
 } // namespace

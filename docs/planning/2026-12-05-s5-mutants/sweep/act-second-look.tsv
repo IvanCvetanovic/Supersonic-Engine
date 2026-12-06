@@ -1,0 +1,1 @@
+43-43	SURVIVED		if (hierarchy->parent == entt::null || !registry.valid(hierarchy->parent)) return true;

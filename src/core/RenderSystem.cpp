@@ -1,3 +1,4 @@
+#include "core/Activation.hpp"
 #include "core/Log.hpp"
 #include "core/FloatOrdering.hpp"
 #include "core/RenderSystem.hpp"
@@ -270,6 +271,44 @@ void RenderSystem::ApplySprite2D(const MaterialComponent& material, PushConstant
     }
 }
 
+void RenderSystem::GatherParticleDraws(const entt::registry& registry, const glm::vec3& viewPosition,
+                                        const glm::vec3& viewDirection, std::vector<ParticleDraw>& particles) {
+    particles.clear();
+
+    // Reserved against every emitter's POOL, not against the live count. A pool
+    // is what the emitter has already paid for, so the upper bound is free to
+    // read and the alternative is a second pass over the same memory. Twenty
+    // thousand of these is 640 KB that would otherwise be reallocated and
+    // recopied about fifteen times on the way up.
+    {
+        size_t pooled = 0;
+        for (auto entity : registry.view<ParticleEmitterComponent>()) {
+            pooled += registry.get<ParticleEmitterComponent>(entity).particles.size();
+        }
+        particles.reserve(pooled);
+    }
+
+    const bool anyInactive = Activation::Any(registry);
+    for (auto entity : registry.view<ParticleEmitterComponent>()) {
+        // A switched-off emitter draws nothing: its particles are frozen, not shown.
+        if (anyInactive && !Activation::IsActive(registry, entity)) continue;
+        const auto& emitter = registry.get<ParticleEmitterComponent>(entity);
+
+        for (const auto& particle : emitter.particles) {
+            if (!particle.active) continue;
+
+            const float age = particle.maxLifetime > 0.0f ? particle.lifetime / particle.maxLifetime : 0.0f;
+
+            particles.push_back(ParticleDraw{
+                particle.position,
+                particle.color,
+                emitter.particleSize * glm::clamp(age, 0.15f, 1.0f),
+                glm::dot(particle.position - viewPosition, viewDirection),
+                static_cast<uint32_t>(particles.size())});
+        }
+    }
+}
+
 void RenderSystem::SortParticleDraws(std::vector<ParticleDraw>& draws) {
     std::sort(draws.begin(), draws.end(),
               [](const ParticleDraw& lhs, const ParticleDraw& rhs) {
@@ -390,9 +429,15 @@ void RenderSystem::SyncResources(entt::registry& registry, MeshRegistry& meshes,
     const RenderSettings* renderSettings = registry.ctx().find<RenderSettings>();
     const bool decodeColour = renderSettings == nullptr || renderSettings->decodesColourTextures();
 
+    // A switched-off entity resolves nothing (core/Activation.hpp): it is not drawn, so its mesh and textures are not
+    // uploaded, and the first frame it is drawn pays for them - which is also the frame it is resolved in, because this
+    // runs before the draw gather.
+    const bool anyInactive = Activation::Any(registry);
+
     auto view = registry.view<RenderableComponent>();
     for (auto entity : view) {
         auto& renderable = view.get<RenderableComponent>(entity);
+        if (anyInactive && !Activation::IsActive(registry, entity)) continue;
 
         auto* meshComponent = registry.try_get<MeshComponent>(entity);
         const auto* materialComponent = registry.try_get<MaterialComponent>(entity);
@@ -607,12 +652,15 @@ void RenderSystem::GatherShadowCasters(entt::registry& registry, MeshRegistry& m
                                        std::vector<ShadowCaster>& out) {
     out.clear();
 
+    const bool anyInactive = Activation::Any(registry);
+
     auto view = registry.view<WorldTransformComponent, RenderableComponent>();
     for (auto entity : view) {
         const auto& world = view.get<WorldTransformComponent>(entity);
         const auto& renderable = view.get<RenderableComponent>(entity);
 
         if (!renderable.isVisible || !renderable.castsShadow) continue;
+        if (anyInactive && !Activation::IsActive(registry, entity)) continue;
 
         // Before the mesh lookup and the eight-corner transform, so a pane of
         // glass costs one try_get rather than the whole caster.
@@ -939,10 +987,12 @@ bool RenderSystem::ComputeSceneBounds(entt::registry& registry, MeshRegistry& me
     outMax = glm::vec3(-big);
 
     bool any = false;
+    const bool anyInactive = Activation::Any(registry);
     auto view = registry.view<WorldTransformComponent, RenderableComponent>();
     for (auto entity : view) {
         const auto& renderable = view.get<RenderableComponent>(entity);
         if (!renderable.isVisible) continue;
+        if (anyInactive && !Activation::IsActive(registry, entity)) continue;
 
         const GpuMesh* mesh = meshes.Get(renderable.meshID);
         if (!mesh || mesh->indexCount == 0) continue;
@@ -1261,12 +1311,15 @@ void RenderSystem::Render(
     static thread_local std::vector<OpaqueDraw> opaque;
     opaque.clear();
 
+    const bool anyInactive = Activation::Any(registry);
+
     auto view = registry.view<WorldTransformComponent, RenderableComponent>();
     for (auto entity : view) {
         const auto& world = view.get<WorldTransformComponent>(entity);
         const auto& renderable = view.get<RenderableComponent>(entity);
 
         if (!renderable.isVisible) continue;
+        if (anyInactive && !Activation::IsActive(registry, entity)) continue;
 
         const GpuMesh* mesh = meshes.Get(renderable.meshID);
         if (!mesh || mesh->indexCount == 0) continue;
@@ -1584,37 +1637,7 @@ void RenderSystem::Render(
     if (!particleMesh || particleMesh->indexCount == 0) return;
 
     static thread_local std::vector<ParticleDraw> particles;
-    particles.clear();
-
-    // Reserved against every emitter's POOL, not against the live count. A pool
-    // is what the emitter has already paid for, so the upper bound is free to
-    // read and the alternative is a second pass over the same memory. Twenty
-    // thousand of these is 640 KB that would otherwise be reallocated and
-    // recopied about fifteen times on the way up.
-    {
-        size_t pooled = 0;
-        for (auto entity : registry.view<ParticleEmitterComponent>()) {
-            pooled += registry.get<ParticleEmitterComponent>(entity).particles.size();
-        }
-        particles.reserve(pooled);
-    }
-
-    for (auto entity : registry.view<ParticleEmitterComponent>()) {
-        const auto& emitter = registry.get<ParticleEmitterComponent>(entity);
-
-        for (const auto& particle : emitter.particles) {
-            if (!particle.active) continue;
-
-            const float age = particle.maxLifetime > 0.0f ? particle.lifetime / particle.maxLifetime : 0.0f;
-
-            particles.push_back(ParticleDraw{
-                particle.position,
-                particle.color,
-                emitter.particleSize * glm::clamp(age, 0.15f, 1.0f),
-                glm::dot(particle.position - viewPosition, viewDirection),
-                static_cast<uint32_t>(particles.size())});
-        }
-    }
+    GatherParticleDraws(registry, viewPosition, viewDirection, particles);
 
     if (particles.empty()) return;
 

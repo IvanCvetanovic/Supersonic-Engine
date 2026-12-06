@@ -1,0 +1,13 @@
+diff --git a/src/core/Activation.cpp b/src/core/Activation.cpp
+index f61d552..c36e2a5 100644
+--- a/src/core/Activation.cpp
++++ b/src/core/Activation.cpp
+@@ -83,7 +83,7 @@ void forgetDrawingHistory(entt::registry& registry, entt::entity root) {
+         return;
+     }
+     std::vector<entt::entity> subtree;
+-    TransformSystem::CollectSubtree(registry, root, subtree);
++    subtree.push_back(root);
+     for (const entt::entity member : subtree) forget(member);
+ }
+ 

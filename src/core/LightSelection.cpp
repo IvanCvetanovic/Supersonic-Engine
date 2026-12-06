@@ -1,3 +1,4 @@
+#include "core/Activation.hpp"
 #include "core/LightSelection.hpp"
 
 #include "core/Components.hpp"
@@ -27,7 +28,11 @@ std::vector<entt::entity> SelectLights(const entt::registry& registry,
 
     std::vector<Candidate> candidates;
 
+    const bool anyInactive = Activation::Any(registry);
+
     for (auto entity : registry.view<const LightComponent>()) {
+        // A switched-off light lights nothing (core/Activation.hpp).
+        if (anyInactive && !Activation::IsActive(registry, entity)) continue;
         const auto& light = registry.get<const LightComponent>(entity);
 
         // Zero for directional, so they sort ahead of every local light without

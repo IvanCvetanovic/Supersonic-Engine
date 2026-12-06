@@ -1,3 +1,5 @@
+#include "core/Activation.hpp"
+#include "core/ColliderGeometry.hpp"
 #include "core/Raycast.hpp"
 #include "core/TransformSystem.hpp"
 
@@ -116,55 +118,188 @@ bool Raycast::IntersectRayAABB(const glm::vec3& origin,
     return true;
 }
 
-entt::entity Raycast::PickEntity(entt::registry& registry, const Ray& ray) {
+bool Raycast::IntersectRaySphere(const glm::vec3& origin, const glm::vec3& direction, const glm::vec3& centre, float radius,
+                                 float& outTNear, float& outTFar) {
+    // |origin + t direction - centre|^2 = radius^2, a quadratic in t with the half-b form.
+    const float a = glm::dot(direction, direction);
+    if (!(a > 1e-16f)) return false;   // no direction (or not a number)
+    const glm::vec3 toOrigin = origin - centre;
+    const float halfB = glm::dot(toOrigin, direction);
+    const float c = glm::dot(toOrigin, toOrigin) - radius * radius;
+    const float discriminant = halfB * halfB - a * c;
+    if (!(discriminant >= 0.0f)) return false;
+    const float root = std::sqrt(discriminant);
+    const float tNear = (-halfB - root) / a;
+    const float tFar = (-halfB + root) / a;
+    if (tFar < 0.0f) return false;   // the sphere is entirely behind the ray
+    outTNear = tNear;
+    outTFar = tFar;
+    return true;
+}
+
+bool Raycast::IntersectRayCapsule(const glm::vec3& origin, const glm::vec3& direction, const glm::vec3& a, const glm::vec3& b,
+                                  float radius, float& outTNear, float& outTFar) {
+    const glm::vec3 segment = b - a;
+    const float length = glm::length(segment);
+    if (!(length > 1e-6f)) return IntersectRaySphere(origin, direction, a, radius, outTNear, outTFar);
+
+    // A capsule is the union of a finite cylinder and two balls, and a convex solid meets a line in one interval, so the interval of
+    // the whole is from the earliest entry of the three pieces to the latest exit: they overlap, and each lies inside the whole.
+    bool any = false;
+    float first = 0.0f;
+    float last = 0.0f;
+    const auto include = [&](float low, float high) {
+        if (low > high) return;
+        if (!any) {
+            first = low;
+            last = high;
+            any = true;
+        } else {
+            first = std::min(first, low);
+            last = std::max(last, high);
+        }
+    };
+
+    float low = 0.0f;
+    float high = 0.0f;
+    if (IntersectRaySphere(origin, direction, a, radius, low, high)) include(low, high);
+    if (IntersectRaySphere(origin, direction, b, radius, low, high)) include(low, high);
+
+    // The cylinder between the end planes: split the ray into the part along the axis and the part across it.
+    const glm::vec3 axis = segment / length;
+    const glm::vec3 toOrigin = origin - a;
+    const float directionAlong = glm::dot(direction, axis);
+    const float originAlong = glm::dot(toOrigin, axis);
+    const glm::vec3 directionAcross = direction - axis * directionAlong;
+    const glm::vec3 originAcross = toOrigin - axis * originAlong;
+
+    // The interval of t for which the point is between the two end planes.
+    float slabLow = -std::numeric_limits<float>::infinity();
+    float slabHigh = std::numeric_limits<float>::infinity();
+    if (std::fabs(directionAlong) > 1e-12f) {
+        slabLow = (0.0f - originAlong) / directionAlong;
+        slabHigh = (length - originAlong) / directionAlong;
+        if (slabLow > slabHigh) std::swap(slabLow, slabHigh);
+    } else if (originAlong < 0.0f || originAlong > length) {
+        slabLow = 1.0f;   // parallel to the end planes and outside them: no part of the ray is between
+        slabHigh = 0.0f;
+    }
+
+    const float quadratic = glm::dot(directionAcross, directionAcross);
+    const float halfB = glm::dot(originAcross, directionAcross);
+    const float c = glm::dot(originAcross, originAcross) - radius * radius;
+    if (quadratic > 1e-12f) {
+        const float discriminant = halfB * halfB - quadratic * c;
+        if (discriminant >= 0.0f) {
+            const float root = std::sqrt(discriminant);
+            include(std::max((-halfB - root) / quadratic, slabLow), std::min((-halfB + root) / quadratic, slabHigh));
+        }
+    }
+    // A ray parallel to the axis has no side to enter or leave, and needs none: it goes in through one end ball and out through the other, which
+    // the two balls above have already given, so the earliest entry and the latest exit are the whole interval.
+
+    if (!any || last < 0.0f) return false;
+    outTNear = first;
+    outTFar = last;
+    return true;
+}
+
+namespace {
+
+// The ray against a local-space box under the entity's world matrix, the way a renderable is tested: in the entity's own space, so that
+// rotation, non-uniform scale and parenting are exact and not an approximation by a world-space AABB. The ray's direction is not
+// renormalised in local space, so the parameters stay measured along the original world-space ray and are comparable between entities
+// of different scales. False for a matrix with no volume (zero scale).
+bool hitLocalBox(const glm::mat4& model, const Ray& ray, const glm::vec3& boundsMin, const glm::vec3& boundsMax, float& tNear, float& tFar) {
+    const float det = glm::determinant(model);
+    if (std::fabs(det) < 1e-12f) return false;   // degenerate (zero scale)
+
+    const glm::mat4 invModel = glm::inverse(model);
+    const glm::vec3 localOrigin = glm::vec3(invModel * glm::vec4(ray.origin, 1.0f));
+    const glm::vec3 localDir = glm::vec3(invModel * glm::vec4(ray.direction, 0.0f));
+    return Raycast::IntersectRayAABB(localOrigin, localDir, boundsMin, boundsMax, tNear, tFar);
+}
+
+} // namespace
+
+entt::entity Raycast::PickEntity(entt::registry& registry, const Ray& ray, const PickOptions& options) {
     entt::entity closestEntity = entt::null;
     float minDistance = std::numeric_limits<float>::max();
+
+    // An inactive entity is not drawn, so it is not picked in the viewport; it stays selectable in the hierarchy.
+    const bool anyInactive = Activation::Any(registry);
+
+    // When the ray enters the shape ahead of the origin the entry is the distance; when the origin is inside it, the entry is
+    // negative and the first surface ahead of the viewer is the exit.
+    const auto consider = [&](entt::entity entity, float tNear, float tFar) {
+        const float hitDistance = tNear >= 0.0f ? tNear : tFar;
+        if (hitDistance >= 0.0f && hitDistance < minDistance) {
+            minDistance = hitDistance;
+            closestEntity = entity;
+        }
+    };
 
     auto view = registry.view<WorldTransformComponent, RenderableComponent>();
     for (auto entity : view) {
         const auto& renderable = view.get<RenderableComponent>(entity);
 
         if (!renderable.isVisible) continue;
+        if (anyInactive && !Activation::IsActive(registry, entity)) continue;
 
         // Test in the entity's local space so rotation and non-uniform scale
         // are handled exactly, instead of approximating with a world-space AABB
         // that ignores both.
         // World matrix, so picking follows parenting.
         const glm::mat4 model = view.get<WorldTransformComponent>(entity).matrix;
-        const float det = glm::determinant(model);
-        if (std::fabs(det) < 1e-12f) continue; // degenerate (zero scale)
-
-        const glm::mat4 invModel = glm::inverse(model);
-        const glm::vec3 localOrigin = glm::vec3(invModel * glm::vec4(ray.origin, 1.0f));
-        // Not renormalised: keeping the transformed length means the returned
-        // t stays measured along the original world-space ray, so distances
-        // remain comparable between entities with different scales.
-        const glm::vec3 localDir = glm::vec3(invModel * glm::vec4(ray.direction, 0.0f));
 
         glm::vec3 boundsMin = renderable.localBoundsMin;
         glm::vec3 boundsMax = renderable.localBoundsMax;
 
-        // An explicit collider overrides the mesh bounds.
+        // An explicit collider overrides the mesh bounds, the one the solver collides as (Box, then Capsule, then Sphere), at its
+        // centre offset: the offset is in the entity's local space, so it moves the bounds there and the entity's matrix does the rest.
+        // A capsule is tested by its local bounding box here, as a sphere is by its cube: the pick volume of a drawable, which stays
+        // a little generous; the exact shapes are what a collider-only entity is tested against, below.
         if (const auto* box = registry.try_get<BoxColliderComponent>(entity)) {
-            boundsMin = -box->size * 0.5f;
-            boundsMax = box->size * 0.5f;
+            boundsMin = box->center - box->size * 0.5f;
+            boundsMax = box->center + box->size * 0.5f;
+        } else if (const auto* capsule = registry.try_get<CapsuleColliderComponent>(entity)) {
+            const glm::vec3 half(capsule->radius, std::max(capsule->height * 0.5f, capsule->radius), capsule->radius);
+            boundsMin = capsule->center - half;
+            boundsMax = capsule->center + half;
         } else if (const auto* sphere = registry.try_get<SphereColliderComponent>(entity)) {
-            boundsMin = glm::vec3(-sphere->radius);
-            boundsMax = glm::vec3(sphere->radius);
+            boundsMin = sphere->center - glm::vec3(sphere->radius);
+            boundsMax = sphere->center + glm::vec3(sphere->radius);
         }
 
         float tNear = 0.0f;
         float tFar = 0.0f;
-        if (!IntersectRayAABB(localOrigin, localDir, boundsMin, boundsMax, tNear, tFar)) {
-            continue;
-        }
+        if (!hitLocalBox(model, ray, boundsMin, boundsMax, tNear, tFar)) continue;
+        consider(entity, tNear, tFar);
+    }
 
-        // When the origin is inside the box, tNear is negative; the first
-        // surface ahead of the viewer is tFar.
-        const float hitDistance = tNear >= 0.0f ? tNear : tFar;
-        if (hitDistance >= 0.0f && hitDistance < minDistance) {
-            minDistance = hitDistance;
-            closestEntity = entity;
+    // The entities with a collider and nothing to draw (an invisible trigger volume): the shape the solver collides as, not the box
+    // around it. Asked for by the editor while it shows colliders, so that a volume is selectable exactly when it is visible.
+    if (options.includeColliderOnly) {
+        auto volumes = registry.view<WorldTransformComponent>(entt::exclude<RenderableComponent>);
+        for (auto entity : volumes) {
+            const ColliderGeometry::Kind kind = ColliderGeometry::KindOf(registry, entity);
+            if (kind != ColliderGeometry::Kind::Box && kind != ColliderGeometry::Kind::Capsule && kind != ColliderGeometry::Kind::Sphere) continue;
+            if (anyInactive && !Activation::IsActive(registry, entity)) continue;
+
+            const glm::mat4& model = volumes.get<WorldTransformComponent>(entity).matrix;
+            float tNear = 0.0f;
+            float tFar = 0.0f;
+            if (kind == ColliderGeometry::Kind::Box) {
+                const auto& box = registry.get<BoxColliderComponent>(entity);
+                if (!hitLocalBox(model, ray, box.center - box.size * 0.5f, box.center + box.size * 0.5f, tNear, tFar)) continue;
+            } else if (kind == ColliderGeometry::Kind::Sphere) {
+                const ColliderGeometry::SpherePlacement placed = ColliderGeometry::PlaceSphere(model, registry.get<SphereColliderComponent>(entity));
+                if (!IntersectRaySphere(ray.origin, ray.direction, placed.centre, placed.radius, tNear, tFar)) continue;
+            } else {
+                const ColliderGeometry::CapsulePlacement placed = ColliderGeometry::PlaceCapsule(model, registry.get<CapsuleColliderComponent>(entity));
+                if (!IntersectRayCapsule(ray.origin, ray.direction, placed.a, placed.b, placed.radius, tNear, tFar)) continue;
+            }
+            consider(entity, tNear, tFar);
         }
     }
 

@@ -101,6 +101,13 @@ add_engine_test(test_worldshapes)
 # and loads assets/models/monument.gltf for a hull collider, which resolve against the repository root.
 add_engine_test(test_debugdraw)
 set_tests_properties(test_debugdraw PROPERTIES WORKING_DIRECTORY "${SUPERSONIC_SRC}")
+# The editor's Collider tool without its UI (core/ColliderGeometry.hpp, editor/ColliderEdit.hpp, editor/ColliderGizmo.hpp; card S22b): the world
+# description of a collider, the handles on it and what a drag turns into, the projection and its clipping at the camera, the outline held
+# to what the solver collides with (a probe 0.01 outside and inside it, in a real physics step), Fit to bounds, one undo step, and the ImGui
+# layer driven through a headless context. WORKING_DIRECTORY: it loads assets/models/monument.gltf for a hull collider, which resolves
+# against the repository root.
+add_engine_test(test_collideredit)
+set_tests_properties(test_collideredit PROPERTIES WORKING_DIRECTORY "${SUPERSONIC_SRC}")
 # The simulation driver's suite (HU17): created in C0 with what needs no driver - LegacyFrame, a verbatim transcription of the old
 # frame that must reproduce the checkpoints the real app recorded, its own negative control, the corpus fixtures' claims, and
 # source-text cases on what SupersonicApp::Run hands its phases and the order it calls them in; and, from C2 and C3, the frame delta's
@@ -136,6 +143,17 @@ add_engine_test(test_scripts)
 # entity's position. Reads src/core/ScriptPluginApi.h, so it runs from the repository root.
 add_engine_test(test_scriptabi)
 add_engine_test(test_hierarchy)
+# Entity subtrees (card S5): the one codec that turns an entity's links into array indices, the subtree primitives
+# (collect, destroy in a state-derived order, decompose), tree prefabs with their per-kind version, the world placement of
+# a parented root, and what the editor's duplicate copies. Writes small prefab files into the working directory.
+add_engine_test(test_prefabtree)
+# Switching an entity or a subtree off (card S5): the flag and its inheritance, its persistence (scene, snapshot, prefab, hash),
+# the interpolation rule that makes pooling safe, and what physics, scripts, flipbooks, particles, lights, the camera, audio,
+# navigation, the UI and the slot gathers do with an inactive entity: the same as if it were deleted.
+add_engine_test(test_activation)
+# SKIP_RETURN_CODE 77: the audio leg needs a voice to start, and a machine with no audio device cannot start one, so it says NOT CHECKED (tests/TestHarness.hpp
+# notChecked) and the suite ends Skipped with everything else passed; the decision that leg observes (AudioSystem::ShouldSound) is held without a device.
+set_tests_properties(test_activation PROPERTIES SKIP_RETURN_CODE 77)
 add_engine_test(test_gltf)
 add_engine_test(test_blending)
 add_engine_test(test_skeletal)
@@ -207,6 +225,25 @@ if (SUPERSONIC_WERROR)
         target_compile_options(replay_stall_host PRIVATE /WX)
     else()
         target_compile_options(replay_stall_host PRIVATE -Werror)
+    endif()
+endif()
+
+# NOT a suite: a host that runs the real SupersonicApp in edit mode with the editor's COLLIDER TOOL on and one of four colliders it adds
+# selected (card S22b), so that a scripted run (--hidden --frames N --screenshot-ui) shows the tool through ImGui's own Vulkan backend. The
+# tool's arithmetic and its ImGui layer are held by test_collideredit; whether it draws on the real window is not something a suite can see.
+# Run by hand and by the handoff (docs/planning/*-s22b-local-handoff.md); needs a window and a device like the hosts above.
+add_executable(collider_tool_host collider_tool_host.cpp)
+target_link_libraries(collider_tool_host PRIVATE SupersonicCore)
+if (MSVC)
+    target_compile_options(collider_tool_host PRIVATE /W4)
+else()
+    target_compile_options(collider_tool_host PRIVATE -Wall -Wextra)
+endif()
+if (SUPERSONIC_WERROR)
+    if (MSVC)
+        target_compile_options(collider_tool_host PRIVATE /WX)
+    else()
+        target_compile_options(collider_tool_host PRIVATE -Werror)
     endif()
 endif()
 
@@ -304,6 +341,7 @@ set_tests_properties(
     test_gltf       # assets/models/monument.gltf
     test_blending   # assets/models/bender.gltf
     test_skeletal   # assets/models/bender.gltf
+    test_activation # assets/models/bender.gltf, the rig the switched-off model case drives
     test_audio      # the shipped ambient clip
     test_convexhull # assets/models/monument.gltf, for the hull cache
     test_physics    # assets/scenes/MainScene.scene, to prove it has a floor

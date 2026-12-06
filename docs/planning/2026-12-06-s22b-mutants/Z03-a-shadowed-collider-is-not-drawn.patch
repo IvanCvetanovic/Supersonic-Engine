@@ -1,0 +1,12 @@
+diff --git a/src/editor/ColliderGizmo.cpp b/src/editor/ColliderGizmo.cpp
+--- a/src/editor/ColliderGizmo.cpp
++++ b/src/editor/ColliderGizmo.cpp
+@@ -120,7 +120,7 @@
+     std::vector<Segment> segments;
+     for (const Kind shadowed : ColliderEdit::Shadowed(registry, selected)) {
+         // The solver ignores a collider the entity has a stronger one over: shown dim, because it is there and does nothing.
+-        if (!ColliderEdit::Editable(shadowed)) continue;
++        continue;
+         segments.clear();
+         if (ColliderEdit::Outline(registry, selected, shadowed, segments)) {
+             const ImVec4 shadowedColour = ColliderGeometry::IsTrigger(registry, selected, shadowed) ? Brand::Warn : Brand::Good;

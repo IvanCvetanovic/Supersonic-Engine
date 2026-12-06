@@ -1,0 +1,13 @@
+diff --git a/src/core/Activation.cpp b/src/core/Activation.cpp
+index f61d552..4d8442b 100644
+--- a/src/core/Activation.cpp
++++ b/src/core/Activation.cpp
+@@ -105,7 +105,7 @@ bool SetActive(entt::registry& registry, entt::entity entity, bool active) {
+     if (!registry.all_of<InactiveComponent>(entity)) return false;
+     registry.remove<InactiveComponent>(entity);
+     forgetDrawingHistory(registry, entity);
+-    return true;
++    return false;
+ }
+ 
+ } // namespace Supersonic::Activation

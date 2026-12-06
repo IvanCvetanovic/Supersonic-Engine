@@ -1,0 +1,21 @@
+300-300	KILLED	test_prefabtree (exit 1, again 1)	if (root == entt::null || !registry.valid(root)) return;
+302-302	NOFIT-compile		std::vector<entt::entity> stack;
+303-303	NOFIT-compile		std::unordered_set<entt::entity> seen;   // membership only: never walked
+304-304	KILLED	test_prefabtree (exit -11, again -11)	stack.push_back(root);
+305-305	KILLED	test_prefabtree (exit -6, again -6)	seen.insert(root);
+307-307	NOFIT-compile		const entt::entity entity = stack.back();
+308-308	KILLED	test_prefabtree (exit -99, again -99)	stack.pop_back();
+309-309	KILLED	test_prefabtree (exit -11, again -11)	out.push_back(entity);
+311-313	NOFIT-compile		const auto range = std::equal_range( m_pairs.begin(), m_pairs.end(), std::pair<entt::entity, entt::entity>{entity, entt::null}, [](const auto& a, cons
+316-316	KILLED	test_prefabtree (exit -99, again -99)	--it;
+317-317	NOFIT-compile		const entt::entity child = it->second;
+318-318	KILLED	test_prefabtree (exit -99, again -99)	if (!registry.valid(child) || !seen.insert(child).second) continue;
+319-319	KILLED	test_prefabtree (exit 1, again 1)	stack.push_back(child);
+325-325	NOFIT-compile		std::vector<std::pair<entt::entity, entt::entity>> m_pairs;
+329-329	NOFIT-compile		const auto* pool = registry.storage<HierarchyComponent>();
+336-336	KILLED	test_prefabtree (exit 1, again 1)	decomposeToLocal(world, out);
+341-341	KILLED	test_prefabtree (exit 1, again 1)	out.clear();
+344-344	SURVIVED	test_scriptabi: only its wall-clock check failed	if (roots.empty()) return;
+349-349	KILLED	test_prefabtree (exit 1, again 1)	if (root != entt::null && registry.valid(root)) out.push_back(root);
+353-353	NOFIT-compile		const ChildIndex index(registry);
+358-358	KILLED	test_prefabtree (exit -11, again -11)	CollectSubtrees(registry, std::vector<entt::entity>{root}, out);

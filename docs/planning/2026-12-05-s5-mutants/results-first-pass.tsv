@@ -1,0 +1,107 @@
+E01	writearray-parent-index-off-by-one	CAUGHT	test_prefabtree (exit -11); test_serialize (exit 1, 695 checks, 4 failures); test_scriptabi (exit 1, 566 checks, 2 failures); test_hierarchy (exit 1, 136 checks, 1 failures); test_undo (exit 1, 175 checks, 3 failures)	9s
+E02	writearray-joint-partner-not-written	CAUGHT	test_prefabtree (exit 1, 216 checks, 5 failures); test_serialize (exit 1, 695 checks, 4 failures)	7s
+E03	writearray-root-transform-on-every-element	CAUGHT	test_prefabtree (exit 1, 216 checks, 2 failures)	7s
+E04	writearray-leading-members-skipped	CAUGHT	test_serialize (exit 1, 695 checks, 1 failures); test_scriptabi (exit 1, 566 checks, 3 failures); test_hierarchy (exit 1, 136 checks, 5 failures); test_undo (exit 1, 175 checks, 11 failures); test_determinism (exit 1, 247 checks, 2 failures)	8s
+E05	validate-joint-range-unchecked	CAUGHT	test_prefabtree (exit 1, 216 checks, 6 failures)	7s
+E06	validatetree-cycle-accepted	CAUGHT	test_prefabtree (exit 1, 216 checks, 12 failures)	6s
+E07	validatetree-root-may-have-a-parent	CAUGHT	test_prefabtree (exit 1, 216 checks, 4 failures)	6s
+E08	validatetree-no-size-cap	CAUGHT	test_prefabtree (exit 1, 216 checks, 4 failures)	7s
+E09	validatetree-second-root-accepted	CAUGHT	test_prefabtree (exit -6)	7s
+E10	validatetree-empty-accepted	CAUGHT	test_prefabtree (exit -11)	7s
+E11	readarray-no-parent-links	CAUGHT	test_prefabtree (exit -11); test_serialize (exit 1, 695 checks, 2 failures); test_scriptabi (exit 1, 566 checks, 1 failures); test_hierarchy (exit 1, 136 checks, 1 failures); test_undo (exit 1, 175 checks, 3 failures)	7s
+E12	readarray-no-joint-remap	NOBUILD	      |                       ^~~~~ | cc1plus: all warnings being treated as errors | ninja: build stopped: subcommand failed.	
+E13	readarray-before-each-skipped	CAUGHT	test_prefabtree (exit 1, 216 checks, 2 failures); test_scriptabi (exit 1, 566 checks, 8 failures); test_hierarchy (exit 1, 136 checks, 5 failures); test_undo (exit 1, 175 checks, 14 failures); test_determinism (exit 1, 247 checks, 2 failures)	6s
+E14	clone-outside-joint-partner-lost	CAUGHT	test_prefabtree (exit 1, 216 checks, 1 failures)	6s
+E15	clone-root-not-parented	CAUGHT	test_prefabtree (exit -11)	7s
+E16	clone-copies-get-no-ids	CAUGHT	test_prefabtree (exit 1, 216 checks, 2 failures)	7s
+E17	clone-rounds-floats-to-six-digits	CAUGHT	test_prefabtree (exit 1, 216 checks, 2 failures)	6s
+T01	collect-siblings-in-reverse-pool-order	CAUGHT	test_prefabtree (exit 1, 216 checks, 1 failures)	11s
+T02	destroy-root-first	CAUGHT	test_prefabtree (exit 1, 216 checks, 1 failures)	6s
+T03	fast-path-destroys-nothing	CAUGHT	test_prefabtree (exit 1, 216 checks, 2 failures); test_scriptabi (exit 1, 566 checks, 3 failures)	8s
+T04	collect-no-cycle-guard	CAUGHT	test_prefabtree (exit 1, 216 checks, 2 failures)	8s
+T05	collect-no-depth-guard	CAUGHT	test_prefabtree (exit 1, 216 checks, 1 failures)	8s
+T06	decompose-world-does-nothing	CAUGHT	test_prefabtree (exit 1, 216 checks, 13 failures)	8s
+T07	destroy-skips-subtree-of-later-roots	CAUGHT	test_prefabtree (exit 1, 216 checks, 7 failures); test_scriptabi (exit 1, 566 checks, 5 failures); test_hierarchy (exit 1, 136 checks, 4 failures)	10s
+T08	collect-fast-path-keeps-dead-roots	MISSED		8s
+A01	isactive-ignores-ancestors	CAUGHT	test_activation (exit 1, 175 checks, 12 failures); test_undo (exit 1, 175 checks, 1 failures)	12s
+A02	setactive-on-keeps-drawing-history	CAUGHT	test_activation (exit 1, 175 checks, 3 failures); test_scriptabi (exit 1, 566 checks, 1 failures)	5s
+A03	setactive-on-forgets-only-the-root	CAUGHT	test_activation (exit 1, 175 checks, 2 failures)	5s
+A04	setactive-off-clears-drawing-history	CAUGHT	test_activation (exit 1, 175 checks, 3 failures); test_scriptabi (exit 1, 566 checks, 1 failures)	5s
+A05	setactive-off-twice-emplaces-twice	CAUGHT	test_activation (exit 1, 175 checks, 2 failures)	5s
+A06	inactivecount-always-zero	NOBUILD	      |                 ^~~~~~~ | cc1plus: all warnings being treated as errors | ninja: build stopped: subcommand failed.	
+A07	setactive-reports-no-change	CAUGHT	test_activation (exit 1, 175 checks, 1 failures)	6s
+C01	codec-writes-active-for-every-entity	CAUGHT	test_activation (exit 1, 175 checks, 5 failures); test_serialize (exit 1, 695 checks, 4 failures); test_hierarchy (exit 1, 136 checks, 1 failures); test_undo (exit 1, 175 checks, 4 failures); test_determinism (exit 1, 247 checks, 6 failures)	33s
+C02	codec-explicit-true-ignored	CAUGHT	test_activation (exit 1, 175 checks, 2 failures)	32s
+C03	codec-non-boolean-active-honoured	CAUGHT	test_activation (exit 1, 175 checks, 1 failures)	28s
+C04	codec-false-never-switches-off	CAUGHT	test_activation (exit 1, 175 checks, 4 failures); test_serialize (exit 1, 695 checks, 1 failures); test_undo (exit 1, 175 checks, 3 failures)	28s
+H01	hash-folds-the-flag-for-every-entity	NOBUILD	cc1plus: all warnings being treated as errors | [2/10] Building CXX object CMakeFiles/SupersonicCore.dir/src/core/ComponentCodec.cpp.o | ninja: build stopped: subcommand failed.	
+H02	hash-ignores-the-flag	NOBUILD	      |                ^~~~~~~~~~~ | cc1plus: all warnings being treated as errors | ninja: build stopped: subcommand failed.	
+I01	begintick-skips-inactive	CAUGHT	test_activation (exit 1, 175 checks, 4 failures)	11s
+I02	endtick-skips-inactive	CAUGHT	test_activation (exit 1, 175 checks, 3 failures)	8s
+I03	apply-skips-inactive	CAUGHT	test_activation (exit 1, 175 checks, 3 failures)	8s
+F01	prefab-root-always-decomposed	CAUGHT	test_prefabtree (exit 1, 216 checks, 4 failures); test_serialize (exit 1, 695 checks, 1 failures)	15s
+F02	prefab-root-never-decomposed	CAUGHT	test_prefabtree (exit 1, 216 checks, 3 failures)	11s
+F03	tree-prefab-written-as-version-2	CAUGHT	test_prefabtree (exit 1, 216 checks, 2 failures)	10s
+F04	prefab-reader-stops-at-version-2	CAUGHT	test_prefabtree (exit 1, 191 checks, 7 failures); test_scriptabi (exit 1, 566 checks, 2 failures)	9s
+F05	prefab-tree-not-validated	CAUGHT	test_prefabtree (exit -11)	7s
+F06	prefab-tree-created-list-not-filled	CAUGHT	test_prefabtree (exit 1, 191 checks, 5 failures)	7s
+F07	prefab-save-never-writes-a-tree	CAUGHT	test_prefabtree (exit 1, 188 checks, 9 failures); test_scriptabi (exit 1, 566 checks, 1 failures)	7s
+F08	prefab-tree-root-ignores-reserved-id	CAUGHT	test_scriptabi (exit 1, 566 checks, 2 failures)	7s
+F09	prefab-flat-created-list-not-filled	CAUGHT	test_prefabtree (exit 1, 216 checks, 2 failures)	6s
+F10	prefab-tree-root-gets-no-default-tag	MISSED		7s
+B01	activation-ops-switch-offs-first	CAUGHT	test_scriptabi (exit 1, 566 checks, 4 failures)	16s
+B02	setactive-ignores-the-value	NOBUILD	      |                                                             ~~~~^~~~~~ | cc1plus: all warnings being treated as errors | ninja: build stopped: subcommand failed.	
+B03	destroy-does-not-take-the-subtree	CAUGHT	test_scriptabi (exit 1, 566 checks, 5 failures)	9s
+B04	destroyed-events-only-for-the-named-roots	CAUGHT	test_scriptabi (exit 1, 564 checks, 1 failures)	10s
+B05	spawnex-cap-not-applied	CAUGHT	test_scriptabi (exit 1, 566 checks, 3 failures)	9s
+B06	spawnex-token-of-the-wrong-id	CAUGHT	test_scriptabi (exit 1, 566 checks, 7 failures)	8s
+B07	isactive-always-one	CAUGHT	test_scriptabi (exit 1, 566 checks, 1 failures)	8s
+B08	spawnex-does-not-reserve-the-id-it-returns	CAUGHT	test_scriptabi (exit 1, 566 checks, 7 failures)	10s
+B09	activations-applied-after-the-destroys-skipped	CAUGHT	test_scriptabi (exit 1, 566 checks, 16 failures)	9s
+B10	setactive-token-of-another-scene-accepted	MISSED		10s
+D01	delete-keeps-the-children	CAUGHT	test_hierarchy (exit 1, 136 checks, 4 failures)	24s
+D02	delete-keep-children-leaves-dangling-parents	CAUGHT	test_hierarchy (exit 1, 136 checks, 2 failures)	18s
+P01	physics-integrates-inactive-bodies	CAUGHT	test_activation (exit 1, 175 checks, 1 failures)	33s
+P02	physics-solver-gathers-inactive-colliders	CAUGHT	test_activation (exit 1, 175 checks, 13 failures)	17s
+P03	physics-solver-gathers-inactive-hulls	CAUGHT	test_activation (exit 1, 175 checks, 1 failures)	16s
+P04	physics-solver-gathers-inactive-heightfields	CAUGHT	test_activation (exit 1, 175 checks, 1 failures)	16s
+P05	physics-queries-see-inactive-colliders	CAUGHT	test_activation (exit 1, 175 checks, 5 failures)	17s
+P06	physics-queries-see-inactive-hulls	CAUGHT	test_scriptabi (exit 1, 566 checks, 1 failures)	17s
+P07	physics-queries-see-inactive-heightfields	CAUGHT	test_activation (exit 1, 175 checks, 1 failures)	17s
+P08	joint-with-inactive-partner-still-built	CAUGHT	test_activation (exit 1, 175 checks, 5 failures)	15s
+P09	joint-ignores-an-inactive-partner	NOBUILD	      |                                                                              ~~~~~~~~~~~~~~~~~~~~~~^~~~~ | cc1plus: all warnings being treated as errors | ninja: build stopped: subcommand fail	
+P10	jointed-apart-lists-an-off-joint	MISSED		14s
+P11	wake-by-joint-through-an-off-joint	CAUGHT	test_scriptabi (exit 1, 566 checks, 1 failures)	13s
+N01	nav-box-stamped-while-inactive	CAUGHT	test_activation (exit 1, 175 checks, 2 failures)	15s
+N02	nav-sphere-stamped-while-inactive	MISSED		4s
+G01	uv-slot-spent-on-inactive	NOBUILD	      |                ^~~~~~~~~~~ | cc1plus: all warnings being treated as errors | ninja: build stopped: subcommand failed.	
+G02	uv-slot-spent-on-hidden	NOBUILD	      |                         ^~~~~~~~~~ | cc1plus: all warnings being treated as errors | ninja: build stopped: subcommand failed.	
+G03	uv-slot-of-skipped-not-reset	CAUGHT	test_activation (exit 1, 175 checks, 2 failures)	5s
+G04	palette-spent-on-inactive-skin	NOBUILD	      |                ^~~~~~~~~~~ | cc1plus: all warnings being treated as errors | ninja: build stopped: subcommand failed.	
+G05	inactive-skin-keeps-its-palette-base	MISSED		7s
+L01	inactive-camera-is-the-primary	NOBUILD	cc1plus: all warnings being treated as errors | [2/17] Building CXX object CMakeFiles/SupersonicCore.dir/src/core/AnimationSystem.cpp.o | ninja: build stopped: subcommand failed.	
+L02	inactive-sun-is-the-ambient-light	NOBUILD	      |                ^~~~~~~~~~~ | cc1plus: all warnings being treated as errors | ninja: build stopped: subcommand failed.	
+L03	inactive-camera-is-the-listener	NOBUILD	cc1plus: all warnings being treated as errors | [3/16] Building CXX object CMakeFiles/SupersonicCore.dir/src/core/RecordingSession.cpp.o | ninja: build stopped: subcommand failed.	
+L04	inactive-light-selected	NOBUILD	cc1plus: all warnings being treated as errors | [4/17] Building CXX object CMakeFiles/SupersonicCore.dir/src/core/RecordingSession.cpp.o | ninja: build stopped: subcommand failed.	
+L05	inactive-2d-light-gathered	NOBUILD	cc1plus: all warnings being treated as errors | [3/15] Building CXX object CMakeFiles/SupersonicCore.dir/src/core/SimulationDriver.cpp.o | ninja: build stopped: subcommand failed.	
+S01	inactive-script-runs	NOBUILD	cc1plus: all warnings being treated as errors | [3/14] Building CXX object CMakeFiles/SupersonicCore.dir/src/core/SupersonicApp.cpp.o | ninja: build stopped: subcommand failed.	
+S02	inactive-flipbook-clock-runs	NOBUILD	cc1plus: all warnings being treated as errors | [2/13] Building CXX object CMakeFiles/SupersonicCore.dir/src/core/ScriptEngine.cpp.o | ninja: build stopped: subcommand failed.	
+S03	inactive-flipbook-material-rewritten	NOBUILD	cc1plus: all warnings being treated as errors | [2/12] Building CXX object CMakeFiles/SupersonicCore.dir/src/editor/EditorLayer.cpp.o | ninja: build stopped: subcommand failed.	
+S04	inactive-emitter-emits	NOBUILD	cc1plus: all warnings being treated as errors | [2/12] Building CXX object CMakeFiles/SupersonicCore.dir/src/core/SpriteAnimationSystem.cpp.o | ninja: build stopped: subcommand failed.	
+S05	audio-source-keeps-sounding-when-inactive	NOBUILD	cc1plus: all warnings being treated as errors | [3/12] Building CXX object CMakeFiles/SupersonicCore.dir/src/renderer/VulkanRenderer.cpp.o | ninja: build stopped: subcommand failed.	
+S06	inactive-skeleton-clock-runs	NOBUILD	cc1plus: all warnings being treated as errors | [3/11] Building CXX object tests/CMakeFiles/test_activation.dir/test_activation.cpp.o | ninja: build stopped: subcommand failed.	
+S07	inactive-tilemap-baked	NOBUILD	cc1plus: all warnings being treated as errors | [3/12] Building CXX object CMakeFiles/SupersonicCore.dir/src/core/TilemapSystem.cpp.o | ninja: build stopped: subcommand failed.	
+S08	debug-draw-draws-inactive-colliders	NOBUILD	cc1plus: all warnings being treated as errors | [2/13] Building CXX object CMakeFiles/SupersonicCore.dir/src/core/RenderSystem.cpp.o | ninja: build stopped: subcommand failed.	
+U01	ui-inactive-entities-not-seeded	CAUGHT	test_activation (exit 1, 175 checks, 5 failures)	35s
+U02	ui-hidden-set-seeded-after-the-early-return	CAUGHT	test_activation (exit 1, 175 checks, 3 failures)	13s
+U03	ui-hidden-element-takes-a-row	CAUGHT	test_activation (exit 1, 175 checks, 2 failures)	12s
+U04	ui-hidden-descendants-not-seeded	CAUGHT	test_activation (exit 1, 175 checks, 1 failures)	12s
+R01	draw-gather-draws-inactive	CAUGHT	bash (exit 1)	34s
+R02	shadow-casters-include-inactive	NOBUILD	      |                ^~~~~~~~~~~ | cc1plus: all warnings being treated as errors | ninja: build stopped: subcommand failed.	
+R03	scene-bounds-include-inactive	CAUGHT	bash (exit 1)	20s
+R04	sync-resources-resolves-inactive	NOBUILD	      |                ^~~~~~~~~~~ | cc1plus: all warnings being treated as errors | ninja: build stopped: subcommand failed.	
+R05	particles-of-inactive-emitters-drawn	MISSED		34s
+R06	inactive-probe-claims-a-slot	CAUGHT	bash (exit 1)	63s
+R07	inactive-camera-is-the-primary-in-the-picture	NOBUILD	      |                ^~~~~~~~~~~ | cc1plus: all warnings being treated as errors | ninja: build stopped: subcommand failed.	
+R08	inactive-sun-is-the-sky-in-the-picture	NOBUILD	      |                ^~~~~~~~~~~ | cc1plus: all warnings being treated as errors | ninja: build stopped: subcommand failed.	
+R09	inactive-light-lights-the-picture	NOBUILD	cc1plus: all warnings being treated as errors | [4/10] Building CXX object CMakeFiles/SupersonicCore.dir/src/core/RecordingSession.cpp.o | ninja: build stopped: subcommand failed.	

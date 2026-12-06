@@ -1,0 +1,13 @@
+diff --git a/src/core/Activation.cpp b/src/core/Activation.cpp
+index f61d552..43b1c14 100644
+--- a/src/core/Activation.cpp
++++ b/src/core/Activation.cpp
+@@ -73,7 +73,7 @@ void forgetDrawingHistory(entt::registry& registry, entt::entity root) {
+     bool hasChildren = false;
+     for (const auto [child, hierarchy] : registry.view<const HierarchyComponent>().each()) {
+         (void)child;
+-        if (hierarchy.parent == root) {
++        if (child == root) {
+             hasChildren = true;
+             break;
+         }

@@ -1,0 +1,13 @@
+diff --git a/src/core/PhysicsSystem.cpp b/src/core/PhysicsSystem.cpp
+index 4f6e973..6773428 100644
+--- a/src/core/PhysicsSystem.cpp
++++ b/src/core/PhysicsSystem.cpp
+@@ -1989,7 +1989,7 @@ void PhysicsSystem::Update(entt::registry& registry, float deltaTime,
+             if (!authored.enabled) continue;
+             // A joint with an end that is switched off is ignored, as one whose partner was destroyed is: a body that
+             // hung from an inactive partner falls.
+-            if (jointIsOff(entity, authored)) continue;
++            
+             // A joint that has already let go stays let go until something
+             // clears the flag - a script, the inspector, or reloading the
+             // scene, which does not carry it.

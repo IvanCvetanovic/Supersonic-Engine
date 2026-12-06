@@ -2157,6 +2157,8 @@ void SupersonicApp::writeUiScreenshot(const std::string& path) {
     }
 }
 
+EditorLayer* SupersonicApp::Editor() { return m_editorLayer.get(); }
+
 bool SupersonicApp::ReplayDiverged() const { return m_recordingSession.Diverged(); }
 
 bool SupersonicApp::ReplayStalled() const { return m_recordingSession.Stalled(); }

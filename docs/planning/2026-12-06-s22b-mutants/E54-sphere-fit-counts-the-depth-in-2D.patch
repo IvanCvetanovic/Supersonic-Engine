@@ -1,0 +1,12 @@
+diff --git a/src/editor/ColliderEdit.cpp b/src/editor/ColliderEdit.cpp
+--- a/src/editor/ColliderEdit.cpp
++++ b/src/editor/ColliderEdit.cpp
+@@ -507,7 +507,7 @@
+     case Kind::Sphere: {
+         auto* sphere = registry.try_get<SphereColliderComponent>(entity);
+         if (sphere == nullptr) return false;
+-        sphere->radius = std::max(0.5f * std::max({extent.x, extent.y, keepDepth ? 0.0f : extent.z}), kMinSize);
++        sphere->radius = std::max(0.5f * std::max({extent.x, extent.y, extent.z}), kMinSize);
+         recentre(sphere->center);
+         return true;
+     }

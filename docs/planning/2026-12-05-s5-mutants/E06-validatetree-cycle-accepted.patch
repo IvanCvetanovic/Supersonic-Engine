@@ -1,0 +1,14 @@
+diff --git a/src/core/EntityListCodec.cpp b/src/core/EntityListCodec.cpp
+index 8a326c7..4730756 100644
+--- a/src/core/EntityListCodec.cpp
++++ b/src/core/EntityListCodec.cpp
+@@ -138,8 +138,7 @@ bool ValidateTree(const Json::Array& array, std::string& error) {
+         std::size_t current = start;
+         while (state[current] != 2) {
+             if (state[current] == 1) {
+-                error = "entity " + std::to_string(current) + " is in a Parent cycle that never reaches entity 0";
+-                return false;
++                break;
+             }
+             if (!array[current].Has("Parent")) {
+                 error = "entity " + std::to_string(current) +

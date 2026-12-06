@@ -1,0 +1,12 @@
+diff --git a/src/core/PhysicsSystem.cpp b/src/core/PhysicsSystem.cpp
+index 4f6e973..5f88aae 100644
+--- a/src/core/PhysicsSystem.cpp
++++ b/src/core/PhysicsSystem.cpp
+@@ -585,7 +585,6 @@ void PhysicsSystem::Update(entt::registry& registry, float deltaTime,
+         for (auto entity : registry.view<JointComponent>()) {
+             const auto& joint = registry.get<JointComponent>(entity);
+             if (!joint.enabled) continue;
+-            if (jointIsOff(entity, joint)) continue;
+             if (joint.connectedBody == entt::null) continue;   // the world never stirs
+             if (!registry.valid(joint.connectedBody)) continue;
+ 

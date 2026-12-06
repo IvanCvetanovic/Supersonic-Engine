@@ -1,0 +1,12 @@
+diff --git a/src/editor/ColliderEdit.cpp b/src/editor/ColliderEdit.cpp
+--- a/src/editor/ColliderEdit.cpp
++++ b/src/editor/ColliderEdit.cpp
+@@ -356,7 +356,7 @@
+         if (capsule == nullptr) return false;
+         const float radius = state.startRadius + moved / std::max(state.scale.x, state.scale.z);
+         if (!std::isfinite(radius)) return false;
+-        capsule->radius = heldAt(radius, state.startRadius, kMinSize);
++        capsule->radius = std::max(radius, kMinSize);
+         return true;
+     }
+     case Handle::Role::CapEnd: {
