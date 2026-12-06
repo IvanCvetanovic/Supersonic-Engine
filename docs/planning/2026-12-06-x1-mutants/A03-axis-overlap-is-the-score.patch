@@ -1,0 +1,11 @@
+--- a/src/core/CollisionSAT.cpp
++++ b/src/core/CollisionSAT.cpp
+@@ -159,7 +159,7 @@
+     if (!best.valid) return manifold;
+ 
+     manifold.colliding = true;
+-    manifold.axisOverlap = best.overlap;
++    manifold.axisOverlap = best.score;
+ 
+     // Recover the winning axis and orient it from a toward b.
+     glm::vec3 normal;

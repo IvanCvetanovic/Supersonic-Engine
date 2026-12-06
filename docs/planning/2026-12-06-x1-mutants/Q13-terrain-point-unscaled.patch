@@ -1,0 +1,11 @@
+--- a/src/core/PhysicsQueries.cpp
++++ b/src/core/PhysicsQueries.cpp
+@@ -1442,7 +1442,7 @@
+         if (local_result.hit) {
+             result = local_result;
+             result.normal = target.fieldAxes * local_result.normal;
+-            result.point = target.fieldOrigin + target.fieldAxes * (local_result.point * target.fieldScale);
++            result.point = target.fieldOrigin + target.fieldAxes * local_result.point;
+         }
+         break;
+     }

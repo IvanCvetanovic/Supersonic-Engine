@@ -1,0 +1,11 @@
+--- a/src/core/PhysicsQueries.cpp
++++ b/src/core/PhysicsQueries.cpp
+@@ -1492,7 +1492,7 @@
+     std::sort(candidates.begin(), candidates.end(), [](const Candidate& a, const Candidate& b) {
+         if (AscendingNaNLast(a.hit.fraction, b.hit.fraction)) return true;
+         if (AscendingNaNLast(b.hit.fraction, a.hit.fraction)) return false;
+-        return a.order < b.order;
++        return a.order > b.order;
+     });
+ 
+     // The accept hook is asked nearest first; a rejected candidate is skipped, and each target is one candidate, so it is not swept again.

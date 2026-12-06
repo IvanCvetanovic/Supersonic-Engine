@@ -1,0 +1,11 @@
+--- a/src/core/ShapeSweep.cpp
++++ b/src/core/ShapeSweep.cpp
+@@ -425,7 +425,7 @@
+             if (!manifold.colliding) return pose;
+             pose.found = true;
+             pose.normal = manifold.normal;
+-            pose.gap = -manifold.axisOverlap;
++            pose.gap = -manifold.points[0].penetration;
+             return pose;
+         }
+         return segmentSolidPose(caster.endA + delta, caster.endB + delta, caster.radius, margin,

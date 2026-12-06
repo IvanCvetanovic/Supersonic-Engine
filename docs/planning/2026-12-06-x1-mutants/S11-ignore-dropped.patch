@@ -1,0 +1,11 @@
+--- a/src/core/ScriptEngine.cpp
++++ b/src/core/ScriptEngine.cpp
+@@ -241,7 +241,7 @@
+     ShapeCastOptions options;
+     options.reportInitialOverlap = (flags & SUPERSONIC_QUERY_SKIP_INITIAL_OVERLAP) == 0u;
+     const ShapeCastHit hit = PhysicsSystem::ShapeCast(*registry, cast, glm::vec3(motion[0], motion[1], motion[2]),
+-                                                      scriptFilter(*registry, ignoreEntity, layerMask, flags), options);
++                                                      scriptFilter(*registry, 0, layerMask, flags), options);
+     if (!hit.hit) return 0;
+ 
+     outHit->point[0] = hit.point.x; outHit->point[1] = hit.point.y; outHit->point[2] = hit.point.z;

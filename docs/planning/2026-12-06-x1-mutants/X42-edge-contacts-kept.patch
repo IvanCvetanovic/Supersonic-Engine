@@ -1,0 +1,11 @@
+--- a/src/core/ShapeSweep.cpp
++++ b/src/core/ShapeSweep.cpp
+@@ -590,7 +590,7 @@
+     };
+     const auto consider = [&](const Outcome& candidate, const Feature* feature) {
+         if (!candidate.hit) return;
+-        if (feature != nullptr && !candidate.pose.face && faceContactAt(*feature, candidate.t)) return;
++
+         if (!best.hit || candidate.t < best.t) best = candidate;
+     };
+     // Once something is found, a pair has only to beat it to matter.

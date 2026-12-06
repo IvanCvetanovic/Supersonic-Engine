@@ -1,0 +1,11 @@
+--- a/src/core/PhysicsQueries.cpp
++++ b/src/core/PhysicsQueries.cpp
+@@ -1464,7 +1464,7 @@
+ void PhysicsSystem::ShapeCastAll(entt::registry& registry, const PhysicsShape& shape, const glm::vec3& motion, const QueryFilter& filter,
+                                  const ShapeCastOptions& options, std::vector<ShapeCastHit>& out, size_t maxHits) {
+     Probe probe;
+-    if (!makeProbe(shape, probe)) return;
++    makeProbe(shape, probe);
+     // Raycast's degenerate rule: a motion that is not finite, or shorter than 1e-8, is no motion.
+     if (!finite(motion)) return;
+     const float length = glm::length(motion);

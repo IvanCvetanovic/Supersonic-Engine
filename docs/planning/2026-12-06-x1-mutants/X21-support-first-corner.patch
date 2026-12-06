@@ -1,0 +1,11 @@
+--- a/src/core/ShapeSweep.cpp
++++ b/src/core/ShapeSweep.cpp
+@@ -311,7 +311,7 @@
+             ++count;
+         }
+     }
+-    return support / static_cast<float>(count);
++    return corners[0];
+ }
+ 
+ glm::vec3 ContactPoint(const Caster& caster, const glm::vec3& delta, const glm::vec3& normal, float gap, float tolerance) {

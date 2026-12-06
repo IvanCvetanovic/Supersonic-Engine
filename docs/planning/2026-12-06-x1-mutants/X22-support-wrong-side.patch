@@ -1,0 +1,11 @@
+--- a/src/core/ShapeSweep.cpp
++++ b/src/core/ShapeSweep.cpp
+@@ -292,7 +292,7 @@
+         const float da = glm::dot(a, -normal);
+         const float db = glm::dot(b, -normal);
+         const glm::vec3 base = std::fabs(da - db) <= tolerance ? (a + b) * 0.5f : (da > db ? a : b);
+-        return base - normal * caster.radius;
++        return base + normal * caster.radius;
+     }
+     glm::vec3 corners[8];
+     float best = -FLT_MAX;

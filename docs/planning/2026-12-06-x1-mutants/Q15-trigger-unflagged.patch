@@ -1,0 +1,10 @@
+--- a/src/core/PhysicsQueries.cpp
++++ b/src/core/PhysicsQueries.cpp
+@@ -1375,7 +1375,6 @@
+ 
+     out = ShapeCastHit{};
+     out.entity = target.entity;
+-    out.isTrigger = target.isTrigger;
+ 
+     // A shape that starts deeper in the target than the resting band is OVERLAPPING it: reported at fraction 0 with the way out, or skipped. A shape
+     // within the band is resting on it, and its motion is swept (a cast into the surface hits at distance 0, along it or away from it does not).

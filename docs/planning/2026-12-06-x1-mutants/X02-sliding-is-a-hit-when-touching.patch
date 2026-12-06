@@ -1,0 +1,11 @@
+--- a/src/core/ShapeSweep.cpp
++++ b/src/core/ShapeSweep.cpp
+@@ -109,7 +109,7 @@
+         }
+ 
+         const float approach = glm::dot(direction, pose.normal);
+-        if (!(approach > kGrazingCos)) return out;   // sliding along it, or leaving it: this axis says the pair never meets
++        if (!(approach > kGrazingCos) && pose.gap > tolerance) return out;   // sliding along it, or leaving it: this axis says the pair never meets
+         if (pose.gap <= tolerance) {
+             out.hit = true;
+             out.t = t;

@@ -1,0 +1,12 @@
+--- a/src/core/ShapeSweep.cpp
++++ b/src/core/ShapeSweep.cpp
+@@ -124,8 +124,7 @@
+         safePose = pose;
+         haveSafe = true;
+         if (!(next < maxFraction)) {
+-            if (t >= maxFraction) return out;   // the pose at the very end of the motion was asked, and is apart
+-            next = maxFraction;
++            return out;
+         }
+         t = next;
+     }

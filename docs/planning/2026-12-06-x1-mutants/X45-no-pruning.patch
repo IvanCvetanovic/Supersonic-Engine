@@ -1,0 +1,11 @@
+--- a/src/core/ShapeSweep.cpp
++++ b/src/core/ShapeSweep.cpp
+@@ -594,7 +594,7 @@
+         if (!best.hit || candidate.t < best.t) best = candidate;
+     };
+     // Once something is found, a pair has only to beat it to matter.
+-    const auto limit = [&]() { return best.hit ? std::min(maxFraction, best.t) : maxFraction; };
++    const auto limit = [&]() { return maxFraction; };
+ 
+     field.ForEachTriangle(low, high, [&](const glm::vec3* triangle, uint32_t, uint32_t, int) {
+         glm::vec3 normal = glm::cross(triangle[1] - triangle[0], triangle[2] - triangle[0]);

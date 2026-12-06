@@ -1,0 +1,11 @@
+--- a/src/core/PhysicsQueries.cpp
++++ b/src/core/PhysicsQueries.cpp
+@@ -1490,8 +1490,6 @@
+ 
+     // A STRICT TOTAL ORDER, as RaycastAll's: ascending fraction with a NaN last, and the position in the walk to break a tie.
+     std::sort(candidates.begin(), candidates.end(), [](const Candidate& a, const Candidate& b) {
+-        if (AscendingNaNLast(a.hit.fraction, b.hit.fraction)) return true;
+-        if (AscendingNaNLast(b.hit.fraction, a.hit.fraction)) return false;
+         return a.order < b.order;
+     });
+ 

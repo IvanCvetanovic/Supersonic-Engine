@@ -1,0 +1,11 @@
+--- a/src/core/ShapeSweep.cpp
++++ b/src/core/ShapeSweep.cpp
+@@ -544,7 +544,7 @@
+                                            caster.obb.axes[0] * ((corner & 1) ? caster.obb.halfExtent.x : -caster.obb.halfExtent.x) +
+                                            caster.obb.axes[1] * ((corner & 2) ? caster.obb.halfExtent.y : -caster.obb.halfExtent.y) +
+                                            caster.obb.axes[2] * ((corner & 4) ? caster.obb.halfExtent.z : -caster.obb.halfExtent.z);
+-            features[featureCount].radius = 0.0f;
++            features[featureCount].radius = 0.1f;
+             ++featureCount;
+         }
+     } else {

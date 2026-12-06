@@ -1,0 +1,11 @@
+--- a/src/core/ShapeSweep.cpp
++++ b/src/core/ShapeSweep.cpp
+@@ -539,7 +539,7 @@
+     Feature features[8];
+     int featureCount = 0;
+     if (caster.box) {
+-        for (int corner = 0; corner < 8; ++corner) {
++        for (int corner = 0; corner < 0; ++corner) {
+             features[featureCount].point = caster.obb.centre +
+                                            caster.obb.axes[0] * ((corner & 1) ? caster.obb.halfExtent.x : -caster.obb.halfExtent.x) +
+                                            caster.obb.axes[1] * ((corner & 2) ? caster.obb.halfExtent.y : -caster.obb.halfExtent.y) +

@@ -1,0 +1,11 @@
+--- a/src/core/ShapeSweep.cpp
++++ b/src/core/ShapeSweep.cpp
+@@ -118,7 +118,7 @@
+         }
+ 
+         // Apart: the support point along the normal has to travel `gap` before they can touch, at `approach * length` a unit of fraction.
+-        float next = t + pose.gap / (approach * length);
++        float next = t + pose.gap / (approach * length) * 1.5f;
+         if (!std::isfinite(next)) return out;
+         safeT = t;
+         safePose = pose;

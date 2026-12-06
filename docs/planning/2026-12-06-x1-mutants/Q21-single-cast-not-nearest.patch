@@ -1,0 +1,13 @@
+--- a/src/core/PhysicsQueries.cpp
++++ b/src/core/PhysicsQueries.cpp
+@@ -1508,8 +1508,8 @@
+ ShapeCastHit PhysicsSystem::ShapeCast(entt::registry& registry, const PhysicsShape& shape, const glm::vec3& motion, const QueryFilter& filter,
+                                       const ShapeCastOptions& options) {
+     std::vector<ShapeCastHit> hits;
+-    ShapeCastAll(registry, shape, motion, filter, options, hits, 1);
+-    return hits.empty() ? ShapeCastHit{} : hits.front();
++    ShapeCastAll(registry, shape, motion, filter, options, hits);
++    return hits.empty() ? ShapeCastHit{} : hits.back();
+ }
+ 
+ // ---- IsGrounded ---------------------------------------------------------------------------------------------

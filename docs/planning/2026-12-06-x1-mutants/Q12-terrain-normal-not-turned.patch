@@ -1,0 +1,11 @@
+--- a/src/core/PhysicsQueries.cpp
++++ b/src/core/PhysicsQueries.cpp
+@@ -1441,7 +1441,7 @@
+         ShapeSweep::Result local_result = ShapeSweep::SweepTerrain(local, localMotion, *target.field, tolerance * inverseScale);
+         if (local_result.hit) {
+             result = local_result;
+-            result.normal = target.fieldAxes * local_result.normal;
++            result.normal = local_result.normal;
+             result.point = target.fieldOrigin + target.fieldAxes * (local_result.point * target.fieldScale);
+         }
+         break;

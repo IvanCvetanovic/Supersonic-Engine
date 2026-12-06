@@ -1,0 +1,127 @@
+--- a/src/core/ShapeSweep.cpp
++++ b/src/core/ShapeSweep.cpp
+@@ -340,120 +340,10 @@
+ 
+ // ---- Against an oriented box ----------------------------------------------------------------------------------
+ 
+-Result SweepObb(const Caster& caster, const glm::vec3& motion, const CollisionSAT::Obb& target, float tolerance, float maxFraction) {
+-    const float length = glm::length(motion);
+-    const auto oracle = [&](const glm::vec3& delta, float margin) {
+-        if (caster.box) {
+-            Pose pose;
+-            CollisionSAT::Obb moved = caster.obb;
+-            moved.centre += delta;
+-            // The winning axis' overlap as measured, which is a separation (and a valid axis) where it is negative: points[0].penetration is the
+-            // deepest CLIPPED contact for an overlapping pair and is not.
+-            const CollisionSAT::Manifold manifold = CollisionSAT::CollideObbObb(moved, target, margin);
+-            if (!manifold.colliding) return pose;
+-            pose.found = true;
+-            pose.normal = manifold.normal;
+-            pose.gap = -manifold.axisOverlap;
+-            return pose;
+-        }
+-        return segmentSolidPose(caster.endA + delta, caster.endB + delta, caster.radius, margin,
+-                                [&](const glm::vec3& p) { return nearestOnObb(target, p); });
+-    };
+-    Outcome outcome = advance(motion, length, tolerance, maxFraction, oracle);
+-    if (outcome.hit && caster.box) {
+-        // The SAT answer has no contact of its own: the point of the target's surface nearest the support of the box (the centroid of the face or edge
+-        // that ties), which for a face on a face is the face's foot and for an edge across an edge is on the target, not on the caster's edge.
+-        const glm::vec3 support = SupportPoint(caster, motion * outcome.t, -outcome.pose.normal, tolerance);
+-        outcome.pose.contact = surfacePointNear(nearestOnObb(target, support), support);
+-        outcome.pose.hasContact = true;
+-    }
+-    return assemble(outcome, caster, motion, tolerance);
+-}
+-
+-// ---- Against a sphere or a capsule --------------------------------------------------------------------------
+-
+-Result SweepRound(const Caster& caster, const glm::vec3& motion, const glm::vec3& a, const glm::vec3& b, float radius, float tolerance,
+-                  float maxFraction) {
+-    const float length = glm::length(motion);
+-    const auto oracle = [&](const glm::vec3& delta, float margin) {
+-        if (caster.box) {
+-            // The target's segment against the box that moves: the segment's pose is toward the box, so the normal from the box to the target is the
+-            // other way.
+-            CollisionSAT::Obb moved = caster.obb;
+-            moved.centre += delta;
+-            Pose pose = segmentSolidPose(a, b, radius, margin, [&](const glm::vec3& p) { return nearestOnObb(moved, p); });
+-            if (pose.found) {
+-                // The contact the oracle found is on the box (the cast shape); the target is the capsule, whose surface is a radius from its segment toward
+-                // the box. The segment's own nearest point is the box's minus the normal times the distance, but the pose carries only the box's
+-                // point and the gap: the capsule's surface point is the box's point moved along the normal (to the box) by the gap.
+-                pose.contact = pose.contact - pose.normal * pose.gap;
+-                pose.normal = -pose.normal;
+-            }
+-            return pose;
+-        }
+-        Pose pose;
+-        glm::vec3 normal(0.0f, 1.0f, 0.0f);
+-        float penetration = 0.0f;
+-        glm::vec3 point(0.0f);
+-        if (!CollisionSAT::CollideCapsuleCapsule(caster.endA + delta, caster.endB + delta, caster.radius, a, b, radius, normal, penetration,
+-                                                 point, margin)) {
+-            return pose;
+-        }
+-        pose.found = true;
+-        pose.normal = normal;   // from the first (the cast shape) toward the second
+-        pose.gap = -penetration;
+-        // CollideCapsuleCapsule's point is midway between the two surfaces along the normal: the target's near surface is half the penetration back toward the shape.
+-        pose.contact = point - normal * (penetration * 0.5f);
+-        pose.hasContact = true;
+-        return pose;
+-    };
+-    return assemble(advance(motion, length, tolerance, maxFraction, oracle), caster, motion, tolerance);
+-}
+-
+-// ---- Against one convex piece of a hull ---------------------------------------------------------------------
+-
+-Result SweepHullPiece(const Caster& caster, const glm::vec3& motion, const CollisionHull::Instance& piece, float tolerance, float maxFraction) {
+-    const float length = glm::length(motion);
+-    const auto oracle = [&](const glm::vec3& delta, float margin) {
+-        if (caster.box) {
+-            Pose pose;
+-            CollisionSAT::Obb moved = caster.obb;
+-            moved.centre += delta;
+-            const CollisionHull::Instance placed = CollisionHull::InstanceFromObb(moved);
+-            if (!placed.hull) return pose;   // a box too thin to place as a hull
+-            const CollisionSAT::Manifold manifold = CollisionHull::CollideHullHull(placed, piece, margin, false);
+-            if (!manifold.colliding) return pose;
+-            pose.found = true;
+-            pose.normal = manifold.normal;
+-            pose.gap = -manifold.axisOverlap;
+-            return pose;
+-        }
+-        return segmentSolidPose(caster.endA + delta, caster.endB + delta, caster.radius, margin,
+-                                [&](const glm::vec3& p) { return nearestOnHull(piece, p); });
+-    };
+-    Outcome outcome = advance(motion, length, tolerance, maxFraction, oracle);
+-    if (outcome.hit && caster.box) {
+-        const glm::vec3 support = SupportPoint(caster, motion * outcome.t, -outcome.pose.normal, tolerance);
+-        outcome.pose.contact = surfacePointNear(nearestOnHull(piece, support), support);
+-        outcome.pose.hasContact = true;
+-    }
+-    return assemble(outcome, caster, motion, tolerance);
+-}
+-
+-// ---- An oracle of the caller's own -------------------------------------------------------------------------
+-
+-Result SweepOracle(const Caster& caster, const glm::vec3& motion, OracleFunction oracle, void* user, float tolerance, float maxFraction) {
+-    const float length = glm::length(motion);
+-    const auto wrapped = [&](const glm::vec3& delta, float margin) {
+-        Pose pose;
+-        const OraclePose answer = oracle(user, delta, margin);
+-        pose.found = answer.found;
+-        pose.normal = answer.normal;
+-        pose.gap = answer.gap;
+-        return pose;
+-    };
+-    return assemble(advance(motion, length, tolerance, maxFraction, wrapped), caster, motion, tolerance);
+-}
++Result SweepObb(const Caster&, const glm::vec3&, const CollisionSAT::Obb&, float, float) { return Result{}; }
++Result SweepRound(const Caster&, const glm::vec3&, const glm::vec3&, const glm::vec3&, float, float, float) { return Result{}; }
++Result SweepHullPiece(const Caster&, const glm::vec3&, const CollisionHull::Instance&, float, float) { return Result{}; }
++Result SweepOracle(const Caster&, const glm::vec3&, OracleFunction, void*, float, float) { return Result{}; }
+ 
+ // ---- Terrain, in the solver's model --------------------------------------------------------------------------
+ 

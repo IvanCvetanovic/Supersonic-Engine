@@ -1,0 +1,13 @@
+--- a/src/core/PhysicsQueries.cpp
++++ b/src/core/PhysicsQueries.cpp
+@@ -1363,8 +1363,8 @@
+     // The shape's swept bounds against the target's: a collider the motion cannot reach costs this and nothing else. Not for terrain, whose bounds
+     // are not a superset of the surface a query asks about (QueryShape::bounds), and which bounds its own work by the cell range.
+     if (target.kind != QueryShape::Kind::Heightfield) {
+-        const glm::vec3 sweptMin = glm::min(probe.boundsMin, endMin) - glm::vec3(tolerance);
+-        const glm::vec3 sweptMax = glm::max(probe.boundsMax, endMax) + glm::vec3(tolerance);
++        const glm::vec3 sweptMin = probe.boundsMin - glm::vec3(tolerance);
++        const glm::vec3 sweptMax = probe.boundsMax + glm::vec3(tolerance);
+         const glm::vec3 targetMin = target.centre - target.bounds;
+         const glm::vec3 targetMax = target.centre + target.bounds;
+         if (!(sweptMax.x >= targetMin.x && targetMax.x >= sweptMin.x && sweptMax.y >= targetMin.y && targetMax.y >= sweptMin.y &&

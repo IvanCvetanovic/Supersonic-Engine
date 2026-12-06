@@ -1,0 +1,11 @@
+--- a/src/core/Heightfield.cpp
++++ b/src/core/Heightfield.cpp
+@@ -247,7 +247,7 @@
+         std::floor(high.y) < 0.0f || std::floor(low.y) > static_cast<float>(lastCellZ)) {
+         return false;
+     }
+-    outMinX = clampedIndex(std::floor(low.x), 0, lastCellX);
++    outMinX = clampedIndex(std::ceil(low.x), 0, lastCellX);
+     outMaxX = clampedIndex(std::floor(high.x), 0, lastCellX);
+     outMinZ = clampedIndex(std::floor(low.y), 0, lastCellZ);
+     outMaxZ = clampedIndex(std::floor(high.y), 0, lastCellZ);

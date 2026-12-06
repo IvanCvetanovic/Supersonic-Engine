@@ -1,0 +1,11 @@
+--- a/src/core/ScriptEngine.cpp
++++ b/src/core/ScriptEngine.cpp
+@@ -245,7 +245,7 @@
+     if (!hit.hit) return 0;
+ 
+     outHit->point[0] = hit.point.x; outHit->point[1] = hit.point.y; outHit->point[2] = hit.point.z;
+-    outHit->normal[0] = hit.normal.x; outHit->normal[1] = hit.normal.y; outHit->normal[2] = hit.normal.z;
++    outHit->normal[0] = hit.normal.x; outHit->normal[1] = hit.normal.x; outHit->normal[2] = hit.normal.z;
+     outHit->distance = hit.distance;
+     outHit->fraction = hit.fraction;
+     outHit->penetration = hit.penetration;

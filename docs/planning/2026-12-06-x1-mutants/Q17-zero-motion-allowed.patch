@@ -1,0 +1,11 @@
+--- a/src/core/PhysicsQueries.cpp
++++ b/src/core/PhysicsQueries.cpp
+@@ -1468,7 +1468,7 @@
+     // Raycast's degenerate rule: a motion that is not finite, or shorter than 1e-8, is no motion.
+     if (!finite(motion)) return;
+     const float length = glm::length(motion);
+-    if (!(length >= 1e-8f) || !std::isfinite(length)) return;
++    if (!std::isfinite(length)) return;
+ 
+     const ShapeSweep::Caster caster = casterOf(probe);
+ 

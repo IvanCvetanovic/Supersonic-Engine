@@ -1,0 +1,11 @@
+--- a/src/core/ShapeSweep.cpp
++++ b/src/core/ShapeSweep.cpp
+@@ -291,7 +291,7 @@
+         const glm::vec3 b = caster.endB + delta;
+         const float da = glm::dot(a, -normal);
+         const float db = glm::dot(b, -normal);
+-        const glm::vec3 base = std::fabs(da - db) <= tolerance ? (a + b) * 0.5f : (da > db ? a : b);
++        const glm::vec3 base = (da > db ? a : b);
+         return base - normal * caster.radius;
+     }
+     glm::vec3 corners[8];

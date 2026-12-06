@@ -1,0 +1,11 @@
+--- a/src/core/ShapeSweep.cpp
++++ b/src/core/ShapeSweep.cpp
+@@ -259,7 +259,7 @@
+     const SegmentNearest nearest = nearestOnSegment(a, b, closest);
+     pose.found = true;
+     if (nearest.onSolid.inside) {
+-        pose.gap = -(radius + nearest.onSolid.exitDepth);
++        pose.gap = -radius;
+         // The segment has to leave the way the solid's nearest face is: the solid is the other way from that.
+         pose.normal = -nearest.onSolid.exitDirection;
+         pose.contact = nearest.onSegment + nearest.onSolid.exitDirection * nearest.onSolid.exitDepth;

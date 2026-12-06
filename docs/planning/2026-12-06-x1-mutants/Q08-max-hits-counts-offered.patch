@@ -1,0 +1,11 @@
+--- a/src/core/PhysicsQueries.cpp
++++ b/src/core/PhysicsQueries.cpp
+@@ -1499,7 +1499,7 @@
+     size_t kept = 0;
+     for (const Candidate& candidate : candidates) {
+         if (maxHits != 0 && kept >= maxHits) break;
+-        if (options.accept != nullptr && !options.accept(options.acceptUser, candidate.hit)) continue;
++        if (options.accept != nullptr && !options.accept(options.acceptUser, candidate.hit)) { ++kept; continue; }
+         out.push_back(candidate.hit);
+         ++kept;
+     }

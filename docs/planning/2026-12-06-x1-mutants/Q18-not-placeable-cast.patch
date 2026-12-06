@@ -1,0 +1,10 @@
+--- a/src/core/PhysicsQueries.cpp
++++ b/src/core/PhysicsQueries.cpp
+@@ -1481,7 +1481,6 @@
+     size_t order = 0;
+     forEachShape(registry, Wanted{filter}, [&](const QueryShape& target) {
+         const size_t index = order++;
+-        if (!target.placeable) return;
+         Candidate candidate;
+         candidate.order = index;
+         if (!castAgainst(target, probe, caster, motion, length, options, candidate.hit)) return;

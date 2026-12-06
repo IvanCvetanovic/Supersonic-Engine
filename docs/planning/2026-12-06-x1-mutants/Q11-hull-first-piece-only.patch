@@ -1,0 +1,11 @@
+--- a/src/core/PhysicsQueries.cpp
++++ b/src/core/PhysicsQueries.cpp
+@@ -1414,7 +1414,7 @@
+             placed.basis = target.hullBasis;
+             placed.normalBasis = target.hullNormalBasis;
+             const ShapeSweep::Result pieceResult = ShapeSweep::SweepHullPiece(caster, motion, placed, tolerance);
+-            if (pieceResult.hit && (!result.hit || pieceResult.t < result.t)) result = pieceResult;
++            if (pieceResult.hit) { result = pieceResult; break; }
+         }
+         break;
+     }

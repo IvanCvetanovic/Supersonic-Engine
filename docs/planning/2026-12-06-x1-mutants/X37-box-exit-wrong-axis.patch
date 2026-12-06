@@ -1,0 +1,11 @@
+--- a/src/core/ShapeSweep.cpp
++++ b/src/core/ShapeSweep.cpp
+@@ -160,8 +160,6 @@
+         // The face it is nearest to leaving through, as CollideSphereObb picks it.
+         const glm::vec3 toFace = box.halfExtent - glm::abs(local);
+         int axis = 0;
+-        if (toFace.y < toFace[axis]) axis = 1;
+-        if (toFace.z < toFace[axis]) axis = 2;
+         nearest.exitDirection = box.axes[axis] * (local[axis] < 0.0f ? -1.0f : 1.0f);
+         nearest.exitDepth = toFace[axis];
+     }

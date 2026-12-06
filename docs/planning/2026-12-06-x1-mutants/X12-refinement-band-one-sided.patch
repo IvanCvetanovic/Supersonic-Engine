@@ -1,0 +1,11 @@
+--- a/src/core/ShapeSweep.cpp
++++ b/src/core/ShapeSweep.cpp
+@@ -62,7 +62,7 @@
+ 
+         const float askMargin = (maxFraction - mid) * length + tolerance;
+         const Pose pose = oracle(motion * mid, askMargin);
+-        if (!pose.found || !std::isfinite(pose.gap) || pose.gap > tolerance) {
++        if (!pose.found || !std::isfinite(pose.gap) || pose.gap > 0.0f) {
+             // Apart (by more than the margin, or by more than the tolerance): safe.
+             lo = mid;
+             if (pose.found && std::isfinite(pose.gap)) loPose = pose;

@@ -1,0 +1,11 @@
+--- a/src/core/PhysicsQueries.cpp
++++ b/src/core/PhysicsQueries.cpp
+@@ -1399,7 +1399,7 @@
+         break;
+     case QueryShape::Kind::Sphere:
+     case QueryShape::Kind::Capsule: {
+-        const glm::vec3 half = target.axes[1] * (target.kind == QueryShape::Kind::Capsule ? target.halfSegment : 0.0f);
++        const glm::vec3 half = glm::vec3(0.0f);
+         result = ShapeSweep::SweepRound(caster, motion, target.centre - half, target.centre + half, target.radius, tolerance);
+         break;
+     }

@@ -1,0 +1,11 @@
+--- a/src/core/ShapeSweep.cpp
++++ b/src/core/ShapeSweep.cpp
+@@ -531,7 +531,7 @@
+ 
+ Result SweepTerrain(const Caster& caster, const glm::vec3& motion, const Heightfield& field, float tolerance, float maxFraction) {
+     Result none;
+-    if (!field.valid()) return none;
++    return none;
+     const float length = glm::length(motion);
+ 
+     // The features the solver collides: a sphere is its centre; a capsule is its two end spheres (and one when the ends are the same place, as

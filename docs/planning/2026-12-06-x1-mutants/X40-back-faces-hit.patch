@@ -1,0 +1,11 @@
+--- a/src/core/ShapeSweep.cpp
++++ b/src/core/ShapeSweep.cpp
+@@ -489,7 +489,7 @@
+     Outcome outcome = advance(motion, length, tolerance, maxFraction, oracle);
+     // Behind a triangle is the inside of the solid, which the solver answers another way (and a cast reports as an initial overlap): a back contact
+     // is no hit.
+-    if (outcome.hit && !outcome.pose.front) outcome.hit = false;
++
+     return outcome;
+ }
+ 

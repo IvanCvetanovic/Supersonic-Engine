@@ -1,0 +1,11 @@
+--- a/src/core/PhysicsQueries.cpp
++++ b/src/core/PhysicsQueries.cpp
+@@ -1404,7 +1404,7 @@
+         break;
+     }
+     case QueryShape::Kind::Hull: {
+-        if (!target.hull || !target.hullUsable) return false;
++        if (!target.hull) return false;
+         // One hit for the whole decomposition: its nearest piece, the first of two that tie.
+         for (const ConvexHull& piece : target.hull->pieces()) {
+             if (!piece.valid()) continue;

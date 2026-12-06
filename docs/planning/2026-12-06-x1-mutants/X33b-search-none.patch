@@ -1,0 +1,11 @@
+--- a/src/core/ShapeSweep.cpp
++++ b/src/core/ShapeSweep.cpp
+@@ -211,7 +211,7 @@
+     float x2 = lo + kGolden * (hi - lo);
+     SegmentNearest f1 = evaluate(x1);
+     SegmentNearest f2 = evaluate(x2);
+-    for (int i = 0; i < 32; ++i) {
++    for (int i = 0; i < 0; ++i) {
+         if (f1.distance <= f2.distance) {
+             hi = x2;
+             x2 = x1;

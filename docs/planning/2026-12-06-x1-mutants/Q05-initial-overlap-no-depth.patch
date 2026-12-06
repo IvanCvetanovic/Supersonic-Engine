@@ -1,0 +1,10 @@
+--- a/src/core/PhysicsQueries.cpp
++++ b/src/core/PhysicsQueries.cpp
+@@ -1386,7 +1386,6 @@
+         out.startsOverlapping = true;
+         out.fraction = 0.0f;
+         out.distance = 0.0f;
+-        out.penetration = overlap.depth;
+         out.normal = overlap.normal;
+         out.point = ShapeSweep::ContactPoint(caster, glm::vec3(0.0f), overlap.normal, -overlap.depth, tolerance);
+         return true;

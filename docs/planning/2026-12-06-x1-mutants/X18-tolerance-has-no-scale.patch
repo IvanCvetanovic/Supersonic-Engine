@@ -1,0 +1,11 @@
+--- a/src/core/ShapeSweep.cpp
++++ b/src/core/ShapeSweep.cpp
+@@ -281,7 +281,7 @@
+ } // namespace
+ 
+ float Tolerance(float largestCoordinate) {
+-    return std::max(kToleranceFloor, 16.0f * FLT_EPSILON * largestCoordinate);
++    return kToleranceFloor;
+ }
+ 
+ glm::vec3 SupportPoint(const Caster& caster, const glm::vec3& delta, const glm::vec3& normal, float tolerance) {

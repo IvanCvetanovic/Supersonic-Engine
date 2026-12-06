@@ -1,0 +1,11 @@
+--- a/src/core/ShapeSweep.cpp
++++ b/src/core/ShapeSweep.cpp
+@@ -228,7 +228,7 @@
+     }
+     // The minimum can be at an end of the segment, which the search only approaches: the ends and the middle compete with what it found.
+     SegmentNearest best = f1.distance <= f2.distance ? f1 : f2;
+-    for (const float s : {0.0f, 1.0f}) {
++    for (const float s : {0.5f, 0.5f}) {
+         const SegmentNearest end = evaluate(s);
+         if (end.distance < best.distance) best = end;
+     }
