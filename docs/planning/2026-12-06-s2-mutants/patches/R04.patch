@@ -1,0 +1,11 @@
+--- a/src/core/CharacterController.cpp
++++ b/src/core/CharacterController.cpp
+@@ -185,7 +185,7 @@
+         scratch.clear();
+         PhysicsSystem::ShapeCastAll(registry, at, motion, filter, options, scratch, kTieCandidates);
+         if (scratch.empty()) return ShapeCastHit{};
+-        if (scratch.size() == kTieCandidates && scratch.back().distance <= scratch.front().distance + kTieDistance) {
++        if (false && scratch.size() == kTieCandidates && scratch.back().distance <= scratch.front().distance + kTieDistance) {
+             scratch.clear();
+             PhysicsSystem::ShapeCastAll(registry, at, motion, filter, options, scratch, 0);
+         }

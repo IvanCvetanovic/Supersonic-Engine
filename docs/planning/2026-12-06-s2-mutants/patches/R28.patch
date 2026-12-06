@@ -1,0 +1,11 @@
+--- a/src/core/CharacterController.cpp
++++ b/src/core/CharacterController.cpp
+@@ -126,7 +126,7 @@
+ 
+ // Whether `entity` hangs under `ancestor` in the hierarchy (a child, a grandchild...). Bounded, so a cycle a game wrote by hand ends.
+ bool isDescendantOf(const entt::registry& registry, entt::entity entity, entt::entity ancestor) {
+-    for (int depth = 0; depth < 64; ++depth) {
++    for (int depth = 0; depth < 1; ++depth) {
+         const auto* hierarchy = registry.try_get<HierarchyComponent>(entity);
+         if (hierarchy == nullptr || hierarchy->parent == entt::null || !registry.valid(hierarchy->parent)) return false;
+         if (hierarchy->parent == ancestor) return true;

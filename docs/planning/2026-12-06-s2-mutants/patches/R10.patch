@@ -1,0 +1,11 @@
+--- a/src/core/CharacterController.cpp
++++ b/src/core/CharacterController.cpp
+@@ -630,7 +630,7 @@
+         capsule->height = old;
+         return false;
+     }
+-    transform->position = oldPosition + up * (reachDown(grown, up) - reachDown(before, up));
++    transform->position = oldPosition + up * ((newHeight - old) * 0.5f);
+     if (newHeight > old) {
+         PhysicsShape taller;
+         std::vector<entt::entity> partners;

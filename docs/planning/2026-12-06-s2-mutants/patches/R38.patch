@@ -1,0 +1,10 @@
+--- a/src/core/CharacterController.cpp
++++ b/src/core/CharacterController.cpp
+@@ -418,7 +418,6 @@
+     if (glm::length(carry) >= kMinMotion) {
+         caster.accept.ignored = state.floorEntity;
+         const ShapeCastHit blocked = caster.cast(position, carry);
+-        caster.accept.ignored = entt::null;
+         if (!blocked.hit) {
+             position += carry;
+         } else if (!blocked.startsOverlapping) {

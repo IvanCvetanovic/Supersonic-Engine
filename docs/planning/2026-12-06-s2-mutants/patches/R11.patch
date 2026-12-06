@@ -1,0 +1,10 @@
+--- a/src/core/CharacterController.cpp
++++ b/src/core/CharacterController.cpp
+@@ -650,7 +650,6 @@
+     // nothing, and a rider that crouched between two ticks of its platform would slip back by the platform's move of the tick), and the floor point the carry starts from moves with it.
+     CharacterControllerComponent::State& state = controller->state;
+     if (state.lastPosition == oldPosition) {
+-        state.lastPosition = transform->position;
+         if (state.floorEntity != entt::null && registry.valid(state.floorEntity)) {
+             // In the floor's frame as it was at the end of the last Move (the pose the state kept), because the floor may have moved since and that move is still the carry's to make.
+             TransformComponent floorThen;

@@ -1,0 +1,11 @@
+--- a/src/core/CharacterController.cpp
++++ b/src/core/CharacterController.cpp
+@@ -572,7 +572,7 @@
+     state.floorEntity = entt::null;
+     // How the floor it stood on moved under it over this Move, whether it still stands on it or has just left (a jump, a walk off the edge): the tick a game that gives a jump the platform's
+     // speed reads it. Zero for a character that had no floor to carry it.
+-    state.floorVelocity = carry / dt;
++    state.floorVelocity = glm::vec3(0.0f);
+     if (grounded && floorEntity != entt::null && registry.valid(floorEntity)) {
+         if (const auto* floor = registry.try_get<TransformComponent>(floorEntity)) {
+             if (hasParent(registry, floorEntity)) {

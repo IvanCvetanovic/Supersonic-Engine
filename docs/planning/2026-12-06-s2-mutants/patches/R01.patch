@@ -1,0 +1,11 @@
+--- a/src/core/EntityIds.cpp
++++ b/src/core/EntityIds.cpp
+@@ -203,7 +203,7 @@
+ bool Before(const entt::registry& registry, entt::entity a, entt::entity b) {
+     const Id first = Of(registry, a);
+     const Id second = Of(registry, b);
+-    if (first != kNone && second != kNone) return first < second;
++    if (first != kNone && second != kNone) return first > second;
+     if (first != kNone || second != kNone) return first != kNone;   // an id comes before none
+     return entt::to_entity(a) < entt::to_entity(b);
+ }

@@ -2117,6 +2117,73 @@ void testTrySetHeightKeepsTheFeetUnderAScaleAndATilt() {
     }
 }
 
+// A crouch on a platform that is TURNED and SCALED: the floor point the carry starts from is moved in the floor's own frame as the last Move left it, which takes its rotation and its scale
+// (a displacement along world up is 1 / scale of a displacement in a frame scaled 2 along y, and turned with the platform); and a NaN scale is no capsule to resize.
+void testACrouchOnATurnedAndScaledPlatformKeepsTheRidersPlaceAndANaNScaleIsRefused() {
+    entt::registry registry;
+    const entt::entity platform = registry.create();
+    auto& transform = registry.emplace<TransformComponent>(platform);
+    transform.position = glm::vec3(0.0f, -0.25f, 0.0f);
+    transform.rotation = glm::vec3(0.0f, 0.0f, 0.3f);
+    transform.scale = glm::vec3(1.0f, 2.0f, 1.0f);
+    registry.emplace<BoxColliderComponent>(platform).size = glm::vec3(40.0f, 0.25f, 8.0f);
+    registry.emplace<RigidBodyComponent>(platform).isKinematic = true;
+    const entt::entity who = registry.create();
+    registry.emplace<TransformComponent>(who).position = glm::vec3(0.0f, 1.2f, 0.0f);
+    registry.emplace<RigidBodyComponent>(who).isKinematic = true;
+    auto& capsule = registry.emplace<CapsuleColliderComponent>(who);
+    capsule.radius = 0.25f;
+    capsule.height = 1.0f;
+    registry.emplace<CharacterControllerComponent>(who);
+    Pilot pilot;
+    pilot.entity = who;
+    for (int i = 0; i < 40; ++i) step(registry, pilot, glm::vec3(0.0f));
+    CHECK_MSG(groundedOf(registry, who) && controllerOf(registry, who).state.floorEntity == platform, "it stands on the turned, scaled platform");
+    // The rider's FEET in the platform's frame (a crouch moves the centre, and not the feet).
+    const auto local = [&] {
+        const glm::vec3 feet(positionOf(registry, who).x, feetOf(registry, who), positionOf(registry, who).z);
+        return glm::vec3(glm::inverse(registry.get<TransformComponent>(platform).getModelMatrix()) * glm::vec4(feet, 1.0f));
+    };
+    const glm::vec3 local0 = local();
+    float worst = 0.0f;
+    for (int t = 0; t < 12; ++t) {
+        PhysicsSystem::MoveKinematic(registry, platform, registry.get<TransformComponent>(platform).position + glm::vec3(2.0f * kTick, 0.0f, 0.0f), kTick);
+        if (t == 4) CHECK(CharacterController::TrySetHeight(registry, who, 0.7f));
+        if (t == 8) CHECK(CharacterController::TrySetHeight(registry, who, 1.0f));
+        step(registry, pilot, glm::vec3(0.0f));
+        worst = std::max(worst, glm::length(local() - local0));
+    }
+    CHECK_MSG(worst < 2.0e-3f && groundedOf(registry, who), "crouching and standing between a turned, scaled platform's move and the rider's keeps its place on it (worst " + std::to_string(worst) + ")");
+    registry.get<TransformComponent>(who).scale = glm::vec3(std::numeric_limits<float>::quiet_NaN());
+    const float before = registry.get<CapsuleColliderComponent>(who).height;
+    CHECK_MSG(!CharacterController::TrySetHeight(registry, who, 0.8f) && registry.get<CapsuleColliderComponent>(who).height == before, "a capsule under a scale that is not a number is not resized");
+}
+
+// THE UP OF THE WORLD IS ITS OWN, for the edge of the floor too: a box in a world laid on its back (up = +z) walks across the seams of tiles whose tops are the plane z = 0. The rule reads
+// `up` of the controller (the first version of the review pass read the default), and with the wrong one the lowest plane is the wrong plane and the box stops dead at every seam.
+void testABoxInAZUpWorldCrossesTheSeamsOfTiles() {
+    for (const float drop : {1.0f, 2.0f, 3.0f}) {
+        entt::registry registry;
+        for (int i = -2; i < 30; ++i) slab(registry, glm::vec3(static_cast<float>(i) + 0.5f, 0.0f, -0.5f), glm::vec3(1.0f, 4.0f, 1.0f));   // tiles, their tops in the plane z = 0
+        const entt::entity who = registry.create();
+        registry.emplace<TransformComponent>(who).position = glm::vec3(0.2f, 0.0f, drop);
+        registry.emplace<RigidBodyComponent>(who).isKinematic = true;
+        registry.emplace<BoxColliderComponent>(who).size = glm::vec3(0.8f, 0.8f, 1.8f);
+        auto& controller = registry.emplace<CharacterControllerComponent>(who);
+        controller.up = glm::vec3(0.0f, 0.0f, 1.0f);
+        glm::vec3 velocity(0.0f);
+        const auto stepZ = [&](float wishX) {
+            velocity.x = wishX;
+            velocity.z -= 9.81f * kTick;
+            velocity = CharacterController::Move(registry, who, velocity, kTick).velocity;
+        };
+        for (int i = 0; i < 90; ++i) stepZ(0.0f);
+        const float x0 = positionOf(registry, who).x;
+        for (int i = 0; i < 180; ++i) stepZ(4.0f);
+        CHECK_MSG(positionOf(registry, who).x - x0 > 11.9f, "a box in a world with up = +z, dropped from " + std::to_string(drop) + ", walks 12 m over the tiles (" + std::to_string(positionOf(registry, who).x - x0) + ")");
+    }
+}
+
 // The crouch is the controller's own edit and not a teleport: a rider that crouches between two ticks is still carried by the tick's move of its platform.
 void testACrouchOnAMovingPlatformDoesNotLoseThePlatformsMove() {
     entt::registry registry;
@@ -2204,8 +2271,10 @@ void testAnOverflowingOrNonFiniteMoveIsRefusedAndChangesNothing() {
         const entt::entity nanPosition = hero(registry, glm::vec3(20.0f, 0.92f, 0.0f));
         registry.get<TransformComponent>(nanPosition).position.y = std::numeric_limits<float>::quiet_NaN();
         const entt::entity farAway = hero(registry, glm::vec3(1.0e30f, 0.92f, 0.0f));   // a finite number whose length (the square inside it) is not
+        const entt::entity nanTurn = hero(registry, glm::vec3(30.0f, 0.92f, 0.0f));
+        registry.get<TransformComponent>(nanTurn).rotation.y = std::numeric_limits<float>::quiet_NaN();   // the collider's axes are then not numbers, its centre is
         const int logged = CharacterController::LoggedWarnings();
-        for (const entt::entity who : {nanScale, nanRadius, nanPosition, farAway}) {
+        for (const entt::entity who : {nanScale, nanRadius, nanPosition, farAway, nanTurn}) {
             const glm::vec3 where = positionOf(registry, who);
             for (int i = 0; i < 5; ++i) {
                 const CharacterMoveResult result = CharacterController::Move(registry, who, glm::vec3(3.0f, -2.0f, 0.0f), kTick);
@@ -2213,7 +2282,7 @@ void testAnOverflowingOrNonFiniteMoveIsRefusedAndChangesNothing() {
             }
             CHECK_MSG(std::memcmp(&where, &registry.get<TransformComponent>(who).position, sizeof(glm::vec3)) == 0, "and not moved");
         }
-        CHECK_MSG(CharacterController::LoggedWarnings() - logged == 4, "each said once, however often it is asked (" + std::to_string(CharacterController::LoggedWarnings() - logged) + " lines)");
+        CHECK_MSG(CharacterController::LoggedWarnings() - logged == 5, "each said once, however often it is asked (" + std::to_string(CharacterController::LoggedWarnings() - logged) + " lines)");
     }
 }
 
@@ -2313,7 +2382,7 @@ void testAPlatformCannotCarryItsRiderThroughAWall() {
             crossed = crossed || positionOf(registry, pilot.entity).x > 4.5f - 0.4f + 0.005f;
             deepest = std::max(deepest, penetrationOf(registry, pilot.entity));
         }
-        CHECK_MSG(!crossed && positionOf(registry, pilot.entity).x > 3.9f, "a platform moving into a wall stops its rider at the wall's face, a skin away (x " + std::to_string(positionOf(registry, pilot.entity).x) + ")");
+        CHECK_MSG(!crossed && closeTo(positionOf(registry, pilot.entity).x, 4.5f - 0.4f - 0.02f, 3.0e-3f), "a platform moving into a wall stops its rider at the wall's face, a skin away (x " + std::to_string(positionOf(registry, pilot.entity).x) + ")");
         CHECK_MSG(deepest < 2.0e-3f, "and never puts it into the wall (deepest " + std::to_string(deepest) + ")");
         CHECK_MSG(controllerOf(registry, pilot.entity).state.onWall, "and it reports the wall");
     }
@@ -2333,7 +2402,7 @@ void testABigCarryDoesNotTunnelAThinWallAndATiltedPlatformCarriesItsRiderExactly
         for (int i = 0; i < 10; ++i) step(registry, pilot, glm::vec3(0.0f));
         PhysicsSystem::MoveKinematic(registry, lift.entity, registry.get<TransformComponent>(lift.entity).position + glm::vec3(6.0f, 0.0f, 0.0f), kTick);   // 6 m in one tick
         step(registry, pilot, glm::vec3(0.0f));
-        CHECK_MSG(positionOf(registry, pilot.entity).x < 2.45f - 0.4f + 0.005f, "a platform that jumps 6 m through a 10 cm wall does not take its rider through it (x " + std::to_string(positionOf(registry, pilot.entity).x) + ")");
+        CHECK_MSG(closeTo(positionOf(registry, pilot.entity).x, 2.45f - 0.4f - 0.02f, 3.0e-3f), "a platform that jumps 6 m through a 10 cm wall carries its rider up to the wall and not through it (x " + std::to_string(positionOf(registry, pilot.entity).x) + ")");
     }
     {
         entt::registry registry;
@@ -2712,6 +2781,8 @@ void testADeepEmbeddingInAWallOnTheFloorStaysBoundedAndNeverCrossesTheWall() {
 }
 
 void runTests() {
+    testACrouchOnATurnedAndScaledPlatformKeepsTheRidersPlaceAndANaNScaleIsRefused();
+    testABoxInAZUpWorldCrossesTheSeamsOfTiles();
     testABigCarryDoesNotTunnelAThinWallAndATiltedPlatformCarriesItsRiderExactly();
     testADeepEmbeddingInAWallOnTheFloorStaysBoundedAndNeverCrossesTheWall();
     testTheDemoRunsTranscriptionsAreTheSamplePluginsOwnScripts();

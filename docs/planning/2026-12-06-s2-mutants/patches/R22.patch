@@ -1,0 +1,11 @@
+--- a/src/core/CharacterController.cpp
++++ b/src/core/CharacterController.cpp
+@@ -375,7 +375,7 @@
+     glm::vec3 remaining = wanted * dt;
+     // What the velocity and the tick MAKE has to be a number too: 1e20 m/s over a tick is finite and its length (the square inside it) is not, and the cast got a NaN out of it. A start or
+     // a collider that is not a number is no place to cast from. Refused before anything is written, said once.
+-    if (!std::isfinite(glm::length(wanted)) || !std::isfinite(glm::length(remaining)) || !std::isfinite(glm::length(carry)) || !std::isfinite(glm::length(start)) || !finiteShape(shape)) {
++    if (!std::isfinite(glm::length(wanted)) || !std::isfinite(glm::length(remaining)) || !std::isfinite(glm::length(carry)) || !finiteShape(shape)) {
+         warnOnce(registry, entity, 5, "A character's velocity, tick, position or collider overflows or is not a number: it is not moved.");
+         return refuse();
+     }

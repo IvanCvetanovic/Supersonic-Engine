@@ -1,0 +1,10 @@
+--- a/src/core/CharacterController.cpp
++++ b/src/core/CharacterController.cpp
+@@ -416,7 +416,6 @@
+     // the next (0.1 m peak to peak at 6 m/s, lost altogether at 20 Hz). Everything else is still an obstacle: a carry that meets a wall stops at it, a skin away, and the platform goes on
+     // under the rider. A carry that starts INSIDE something else is left to the push-out below.
+     if (glm::length(carry) >= kMinMotion) {
+-        caster.accept.ignored = state.floorEntity;
+         const ShapeCastHit blocked = caster.cast(position, carry);
+         caster.accept.ignored = entt::null;
+         if (!blocked.hit) {

@@ -1,0 +1,11 @@
+--- a/src/core/CharacterController.cpp
++++ b/src/core/CharacterController.cpp
+@@ -69,7 +69,7 @@
+ void warnOnce(const entt::registry& registry, entt::entity entity, int reason, const char* text) {
+     const auto* scene = registry.ctx().find<SceneGeneration>();
+     const uint64_t generation = scene != nullptr ? (scene->value & 0xFFFFFFull) : 0ull;
+-    const uint64_t key = (static_cast<uint64_t>(static_cast<uint32_t>(entity)) << 32) | (generation << 8) | static_cast<uint64_t>(reason);
++    const uint64_t key = (static_cast<uint64_t>(static_cast<uint32_t>(entity)) << 32) | ((generation * 0ull) << 8) | static_cast<uint64_t>(reason);
+     if (warned().count(key) != 0) return;
+     if (warned().size() >= kMaxWarned) warned().clear();
+     warned().insert(key);

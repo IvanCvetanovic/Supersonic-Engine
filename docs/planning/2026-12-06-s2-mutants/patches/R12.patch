@@ -1,0 +1,11 @@
+--- a/src/core/CharacterController.cpp
++++ b/src/core/CharacterController.cpp
+@@ -658,7 +658,7 @@
+             floorThen.rotation = state.floorRotation;
+             floorThen.scale = state.floorScale;
+             const glm::vec3 shifted = glm::vec3(glm::inverse(floorThen.getModelMatrix()) * glm::vec4(transform->position - oldPosition, 0.0f));
+-            if (finite3(shifted)) state.floorLocalPoint += shifted;
++            if (finite3(shifted)) { static_cast<void>(shifted); }
+         }
+     }
+     return true;

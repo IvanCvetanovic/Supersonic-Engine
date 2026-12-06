@@ -1,0 +1,11 @@
+--- a/src/core/CharacterController.cpp
++++ b/src/core/CharacterController.cpp
+@@ -187,7 +187,7 @@
+         if (scratch.empty()) return ShapeCastHit{};
+         if (scratch.size() == kTieCandidates && scratch.back().distance <= scratch.front().distance + kTieDistance) {
+             scratch.clear();
+-            PhysicsSystem::ShapeCastAll(registry, at, motion, filter, options, scratch, 0);
++            PhysicsSystem::ShapeCastAll(registry, at, motion, filter, options, scratch, kTieCandidates);
+         }
+         // Among the hits that tie (they are sorted by distance, and a start inside something and a touch of something else are both at 0), what the character is INSIDE comes first and the deepest of it:
+         // it has to be pushed out before anything else is asked of it. Then the lower entity.

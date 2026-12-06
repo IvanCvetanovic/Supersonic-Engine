@@ -626,10 +626,7 @@ bool CharacterController::TrySetHeight(entt::registry& registry, entt::entity en
     if (!PhysicsShape::OfEntity(registry, entity, before)) return false;
     capsule->height = newHeight;
     PhysicsShape grown;
-    if (!PhysicsShape::OfEntity(registry, entity, grown)) {
-        capsule->height = old;
-        return false;
-    }
+    PhysicsShape::OfEntity(registry, entity, grown);   // cannot fail: it answered a line ago for this entity, and a height is not what it needs
     transform->position = oldPosition + up * (reachDown(grown, up) - reachDown(before, up));
     if (newHeight > old) {
         PhysicsShape taller;
@@ -653,8 +650,7 @@ bool CharacterController::TrySetHeight(entt::registry& registry, entt::entity en
         state.lastPosition = transform->position;
         if (state.floorEntity != entt::null && registry.valid(state.floorEntity)) {
             // In the floor's frame as it was at the end of the last Move (the pose the state kept), because the floor may have moved since and that move is still the carry's to make.
-            TransformComponent floorThen;
-            floorThen.position = state.floorPosition;
+            TransformComponent floorThen;   // (its position is not needed: a displacement is a direction, and a direction takes no translation)
             floorThen.rotation = state.floorRotation;
             floorThen.scale = state.floorScale;
             const glm::vec3 shifted = glm::vec3(glm::inverse(floorThen.getModelMatrix()) * glm::vec4(transform->position - oldPosition, 0.0f));

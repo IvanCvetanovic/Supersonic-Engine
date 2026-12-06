@@ -1,0 +1,11 @@
+--- a/src/core/CharacterController.cpp
++++ b/src/core/CharacterController.cpp
+@@ -129,7 +129,7 @@
+     for (int depth = 0; depth < 64; ++depth) {
+         const auto* hierarchy = registry.try_get<HierarchyComponent>(entity);
+         if (hierarchy == nullptr || hierarchy->parent == entt::null || !registry.valid(hierarchy->parent)) return false;
+-        if (hierarchy->parent == ancestor) return true;
++        if (hierarchy->parent == ancestor && depth == 0) return true;
+         entity = hierarchy->parent;
+     }
+     return false;

@@ -1,0 +1,11 @@
+--- a/src/core/CharacterController.cpp
++++ b/src/core/CharacterController.cpp
+@@ -310,7 +310,7 @@
+         return v;
+     };
+     // A step lifts the character along `up`, and a locked axis that `up` has a part along is not the step's to break (a top-down plane lock on y with the default up): such a character does not step.
+-    const bool canStep = stepHeight > 0.0f && lockOut(up) == up;
++    const bool canStep = stepHeight > 0.0f;
+     // Where the cast may leave a character from a point at rest: scale aware, like the cast's own tolerance, so a character far from the origin is not snapped back and forth by rounding.
+     const float coordinate = std::max(std::fabs(start.x), std::max(std::fabs(start.y), std::fabs(start.z)));
+     const float deadband = std::max(1.0e-3f, 32.0f * FLT_EPSILON * coordinate);
