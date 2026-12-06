@@ -1,0 +1,11 @@
+--- a/src/core/ContactSurface.cpp
++++ b/src/core/ContactSurface.cpp
+@@ -76,7 +76,7 @@
+ 
+ ContactSurface::Kind ContactSurface::KindOf(const glm::vec3& normal, const glm::vec3& up, float cosLimit) {
+     const float along = glm::dot(normal, unitUp(up));
+-    if (along >= cosLimit) return Kind::Floor;
++    if (along > cosLimit) return Kind::Floor;
+     if (along <= -cosLimit) return Kind::Ceiling;
+     return Kind::Wall;
+ }

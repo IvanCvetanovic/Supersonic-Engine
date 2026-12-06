@@ -1,0 +1,11 @@
+--- a/src/core/CharacterController.cpp
++++ b/src/core/CharacterController.cpp
+@@ -473,7 +473,7 @@
+     state.onCeiling = touched.ceiling;
+     state.floorNormal = grounded ? floorNormal : glm::vec3(0.0f);
+     state.wallNormal = touched.wall ? touched.wallNormal : glm::vec3(0.0f);
+-    state.ticksSinceGrounded = grounded ? 0u : (state.ticksSinceGrounded < 0xFFFFFFFFu ? state.ticksSinceGrounded + 1u : state.ticksSinceGrounded);
++    state.ticksSinceGrounded = 0u;
+ 
+     // What it stands on, in the floor's own frame: the next Move starts from where this point is then.
+     state.floorEntity = entt::null;

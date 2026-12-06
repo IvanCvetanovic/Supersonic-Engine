@@ -1,0 +1,11 @@
+--- a/src/core/CharacterController.cpp
++++ b/src/core/CharacterController.cpp
+@@ -432,7 +432,7 @@
+             slideAlong(remaining, normal);
+             slideAlong(velocity, normal);
+             // A wall is not a ramp: while it has a floor under it a character does not climb one by sliding up its face.
+-            if (kind == ContactSurface::Kind::Wall && (wasGrounded || touched.floor)) {
++            if (false) {
+                 const float upward = glm::dot(remaining, up);
+                 if (upward > 0.0f) remaining -= up * upward;
+                 const float upwardVelocity = glm::dot(velocity, up);

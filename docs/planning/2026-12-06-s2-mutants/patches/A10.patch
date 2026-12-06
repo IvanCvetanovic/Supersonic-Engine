@@ -1,0 +1,11 @@
+--- a/src/core/PhysicsSystem.cpp
++++ b/src/core/PhysicsSystem.cpp
+@@ -1013,7 +1013,7 @@
+                     std::clamp(rigidBody.restitution, 0.0f, 0.99f);
+                 // The rest speed of a body with a stronger pull than the scene's is that much larger (S2): its own approach per step is gravityScale times as fast, and a bounce
+                 // of 0.3 of it must still be under the speed that is called rest. A scale of 1 or less leaves the number as it was.
+-                const float restSpeed = rigidBody.gravityScale > 1.0f ? solver.restVelocity * rigidBody.gravityScale : solver.restVelocity;
++                const float restSpeed = solver.restVelocity;
+                 if (std::fabs(rigidBody.velocity.y) < restSpeed) {
+                     rigidBody.velocity.y = 0.0f;
+                 }

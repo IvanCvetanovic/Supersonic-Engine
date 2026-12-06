@@ -1,0 +1,11 @@
+--- a/src/core/ScriptEngine.cpp
++++ b/src/core/ScriptEngine.cpp
+@@ -1510,7 +1510,7 @@
+         // The random block's binding: this world and this entity, on the stack for the call.
+         RandomBinding randomBinding{&registry, entity};
+         // The character block acts on this world, through THIS context for this entity (the own-entity rule of the 14.8 entry).
+-        CharacterBinding characterBinding{&registry, &ctx, entity};
++        CharacterBinding characterBinding{&registry, &ctx, entt::null};
+         const Blocks blocks = MakeBlocks(registry, &randomBinding, &characterBinding);
+         ctx.input = &blocks.input;
+         ctx.physics = &blocks.physics;

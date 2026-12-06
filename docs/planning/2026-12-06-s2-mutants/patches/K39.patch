@@ -1,0 +1,11 @@
+--- a/src/core/CharacterController.cpp
++++ b/src/core/CharacterController.cpp
+@@ -327,7 +327,7 @@
+     const auto pushOut = [&](const ShapeCastHit& inside) {
+         if (depenetrations >= kMaxDepenetrationPasses || depenetrated >= kMaxDepenetration) return false;
+         const float push = std::min(inside.penetration, kMaxDepenetration - depenetrated);
+-        position += lockOut(inside.normal * push);
++        position += inside.normal * push;
+         depenetrated += push;
+         ++depenetrations;
+         touched.note(ContactSurface::KindOf(inside.normal, up, cosSlope), inside.normal, inside.entity, up);

@@ -1,0 +1,11 @@
+--- a/src/core/CharacterController.cpp
++++ b/src/core/CharacterController.cpp
+@@ -138,7 +138,7 @@
+             const ShapeCastHit& a = scratch[i];
+             const ShapeCastHit& b = scratch[best];
+             if (a.startsOverlapping != b.startsOverlapping) {
+-                if (a.startsOverlapping) best = i;
++                if (!a.startsOverlapping) best = i;
+             } else if (a.startsOverlapping && a.penetration != b.penetration) {
+                 if (a.penetration > b.penetration) best = i;
+             } else if (entt::to_entity(a.entity) < entt::to_entity(b.entity)) {

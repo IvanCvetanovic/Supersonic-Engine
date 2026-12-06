@@ -1,0 +1,14 @@
+--- a/src/core/CharacterController.cpp
++++ b/src/core/CharacterController.cpp
+@@ -462,10 +462,7 @@
+     }
+ 
+     // A character that is standing is not rising: a slope it was carried up along must not come back to the game as a jump, and a floor has already taken the fall out of the velocity.
+-    if (grounded && !jumping) {
+-        const float upward = glm::dot(velocity, up);
+-        if (upward > 0.0f) velocity -= up * upward;
+-    }
++
+ 
+     // ---- 5. The state, and the write ----
+     state.grounded = grounded;

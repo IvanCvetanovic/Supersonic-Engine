@@ -1,0 +1,11 @@
+--- a/src/core/CharacterController.cpp
++++ b/src/core/CharacterController.cpp
+@@ -274,7 +274,7 @@
+             // A floor that has not moved since the end of the last Move carries nothing, EXACTLY: a round trip through its inverse matrix would not give the same bits back.
+             const bool unchanged = floor->position == state.floorPosition && floor->rotation == state.floorRotation && floor->scale == state.floorScale;
+             if (!unchanged) {
+-                const glm::vec3 now = glm::vec3(floor->getModelMatrix() * glm::vec4(state.floorLocalPoint, 1.0f));
++                const glm::vec3 now = start + (floor->position - state.floorPosition);
+                 if (finite3(now)) carry = lockOut(now - start);
+             }
+         }

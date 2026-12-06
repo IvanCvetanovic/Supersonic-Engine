@@ -1,0 +1,11 @@
+--- a/src/core/StateHash.cpp
++++ b/src/core/StateHash.cpp
+@@ -327,7 +327,7 @@
+                 const uint64_t stable = stableIdOf(registry, state.floorEntity);
+                 floor = stable != 0 ? (kIdSeedDomain ^ stable) : static_cast<uint64_t>(entt::to_entity(state.floorEntity));
+             }
+-            hash = mix(hash, &floor, sizeof(floor));
++            (void)floor;
+             const uint32_t since = state.ticksSinceGrounded;
+             hash = mix(hash, &since, sizeof(since));
+         }

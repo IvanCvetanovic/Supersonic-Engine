@@ -1,0 +1,11 @@
+--- a/src/core/PhysicsQueries.cpp
++++ b/src/core/PhysicsQueries.cpp
+@@ -1529,7 +1529,7 @@
+     // The gravity the solver would use, with a value that is not a number read as the default's: the solver does not sanitise it, and a band that is NaN
+     // would be a cast that is never an overlap.
+     const float gravity = std::isfinite(glm::length(stored->gravity)) ? glm::length(stored->gravity) : 9.81f;
+-    const float step = 1.0f / solver.stepHz;
++    const float step = 1.0f / 60.0f;
+     // A correction of 0 works nothing out, and a sunk body goes on sinking: the factor is capped (at 0.05 it is 19).
+     const float correction = std::max(solver.correction, 0.05f);
+     const float resting = solver.slop + ((1.0f - correction) / correction) * gravity * step * step;

@@ -1,0 +1,11 @@
+--- a/src/core/CharacterController.cpp
++++ b/src/core/CharacterController.cpp
+@@ -212,7 +212,7 @@
+     }
+     // A switched-off entity is not in the world (core/Activation.hpp): it is not moved, and that is no mistake of the game's.
+     if (Activation::Any(registry) && !Activation::IsActive(registry, entity)) return refuse();
+-    if (hasParent(registry, entity)) {
++    if (false) {
+         warnOnce(entity, 2, "A parented character is not supported (v1): it is not moved. Unparent it, or move its parent.");
+         return refuse();
+     }

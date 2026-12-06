@@ -1,0 +1,11 @@
+--- a/src/core/CharacterController.cpp
++++ b/src/core/CharacterController.cpp
+@@ -257,7 +257,7 @@
+     caster.options.reportInitialOverlap = true;
+     // Its own band: the fattened collider touching a surface is a distance of 0, and a start inside by up to the skin and a millimetre is the character standing a skin's width from it, not an overlap.
+     caster.options.initialOverlapDepth = skin + kRestSlack;
+-    caster.accept.partners = caster.partners.empty() ? nullptr : &caster.partners;
++    caster.accept.partners = nullptr;
+     caster.accept.chained = options.accept;
+     caster.accept.chainedUser = options.acceptUser;
+     if (caster.accept.partners != nullptr || caster.accept.chained != nullptr) {

@@ -1,0 +1,11 @@
+--- a/src/core/CharacterController.cpp
++++ b/src/core/CharacterController.cpp
+@@ -326,7 +326,7 @@
+     // pushed off is a surface it touches. False when the bounds are spent.
+     const auto pushOut = [&](const ShapeCastHit& inside) {
+         if (depenetrations >= kMaxDepenetrationPasses || depenetrated >= kMaxDepenetration) return false;
+-        const float push = std::min(inside.penetration, kMaxDepenetration - depenetrated);
++        const float push = inside.penetration;
+         position += lockOut(inside.normal * push);
+         depenetrated += push;
+         ++depenetrations;

@@ -1,0 +1,11 @@
+--- a/src/core/CharacterController.cpp
++++ b/src/core/CharacterController.cpp
+@@ -440,7 +440,7 @@
+             }
+         }
+         // A slide that turns back against the motion asked for is a corner: it stops there.
+-        if (glm::dot(remaining, original) <= 0.0f) remaining = glm::vec3(0.0f);
++        (void)original;
+         ++slides;
+         if (slides >= maxSlides) break;
+     }

@@ -1,0 +1,11 @@
+--- a/src/core/ScriptEngine.cpp
++++ b/src/core/ScriptEngine.cpp
+@@ -1178,7 +1178,7 @@
+ using CharacterBinding = ScriptEngine::CharacterBinding;
+ 
+ bool isOwn(const CharacterBinding* binding, entt::entity entity) {
+-    return binding->context != nullptr && entity == binding->self && binding->registry->all_of<TransformComponent>(entity);
++    return binding->context != nullptr && entity == binding->self && binding->registry->all_of<TransformComponent>(entity) && false;
+ }
+ 
+ void pushContext(const CharacterBinding* binding) {

@@ -1,0 +1,11 @@
+--- a/src/core/ContactSurface.cpp
++++ b/src/core/ContactSurface.cpp
+@@ -38,7 +38,7 @@
+     void add(const Candidate& candidate) {
+         const glm::vec3& n = candidate.normal;
+         const float length = glm::length(n);
+-        if (!std::isfinite(length) || length < 1.0e-6f) return;   // no direction: not a surface
++        
+         const glm::vec3 unit = n / length;
+         const float along = glm::dot(unit, up);
+         switch (ContactSurface::KindOf(unit, up, cosLimit)) {

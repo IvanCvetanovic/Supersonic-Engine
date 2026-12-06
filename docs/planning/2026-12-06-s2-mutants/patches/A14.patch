@@ -1,0 +1,11 @@
+--- a/src/core/PhysicsSystem.cpp
++++ b/src/core/PhysicsSystem.cpp
+@@ -934,8 +934,6 @@
+         // out what gravity, damping and anything written from outside put there.
+         // Skipped outright for a body with no lock, which is every body in every
+         // scene written before they existed.
+-        if (glm::any(rigidBody.lockPosition)) rigidBody.velocity *= linearFactorOf(&rigidBody);
+-
+         // The speed limits (S2), after gravity and the locks and before the body is moved. A body that moves after the solve is clamped there, on the velocity the solve leaves it.
+         if (!moveAfterSolve && (rigidBody.maxLinearSpeed > 0.0f || rigidBody.maxFallSpeed > 0.0f)) clampSpeeds(rigidBody, settings.gravity);
+ 

@@ -1,0 +1,11 @@
+--- a/src/core/PhysicsSystem.cpp
++++ b/src/core/PhysicsSystem.cpp
+@@ -696,7 +696,7 @@
+             const auto low = static_cast<entt::entity>(static_cast<uint32_t>(key & 0xFFFFFFFFull));
+             const auto high = static_cast<entt::entity>(static_cast<uint32_t>(key >> 32));
+             if (low == high) continue;
+-            const entt::entity other = low == entity ? high : (high == entity ? low : static_cast<entt::entity>(entt::null));
++            const entt::entity other = low == entity ? high : static_cast<entt::entity>(entt::null);
+             if (other != entt::null && registry.valid(other)) out.push_back(other);
+         }
+     }

@@ -1,0 +1,11 @@
+--- a/src/core/PhysicsSystem.cpp
++++ b/src/core/PhysicsSystem.cpp
+@@ -538,7 +538,7 @@
+     // No entity, a destroyed one or a stale handle fails the first test below: the pools answer for a handle they do not hold (EnTT's `contains` compares the version too).
+     if (!registry.all_of<TransformComponent>(entity)) return nullptr;
+     auto* body = registry.try_get<RigidBodyComponent>(entity);
+-    if (body == nullptr || body->isKinematic || !(body->mass > 0.0f)) return nullptr;
++    if (body == nullptr || body->isKinematic) return nullptr;
+     if (Activation::Any(registry) && !Activation::IsActive(registry, entity)) return nullptr;
+     return body;
+ }

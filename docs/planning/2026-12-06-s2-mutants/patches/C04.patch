@@ -1,0 +1,11 @@
+--- a/src/core/ContactSurface.cpp
++++ b/src/core/ContactSurface.cpp
+@@ -86,7 +86,7 @@
+     collector.up = unitUp(up);
+     collector.cosLimit = SlopeCosine(maxSlopeDegrees);
+     for (const PhysicsSystem::Contact& contact : contacts) {
+-        if (contact.isTrigger) continue;
++        
+         // The normal runs from a toward b: for self as a the obstacle is b and the surface normal is -normal, for self as b it is +normal.
+         if (contact.a == self && contact.b != self) collector.add({-contact.normal, contact.b});
+         else if (contact.b == self && contact.a != self) collector.add({contact.normal, contact.a});

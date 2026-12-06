@@ -3343,7 +3343,7 @@ then the lower entity index), every loop bounded; it reads colliders only throug
 3. *The slide loop.* The collider is cast FATTER by `skinWidth` (the radius and the capsule's height, a box's half extents, a sphere's radius), so the character floats a skin above its floor and
    a skin from its walls and a cast never starts touching; the cast's own resting band is the skin plus a millimetre (the controller's, not the scene's, 7l). It advances to the contact of the fat
    collider, takes the into-surface part of the motion and of the velocity out (`slideAlong`), and stops when the motion is shorter than a micron, when a slide would turn back against
-   the motion asked for (a corner), or after `maxSlides` hits. A surface is a FLOOR when its normal is within `maxSlopeDegrees` of `up` (46, not 45: a 45 degree tile's normal has dot 0.7071 and
+   the motion asked for (a corner), or after `maxSlides` hits (the floor a game presses it into every tick with its gravity is one of them, so a `maxSlides` of 1 leaves a walker nothing for a wall; 2 is the least that walks, and a step is a slide too). A surface is a FLOOR when its normal is within `maxSlopeDegrees` of `up` (46, not 45: a 45 degree tile's normal has dot 0.7071 and
    `cos 45` is the same number to the last bit or not, so a limit of exactly 45 would let rounding decide), a CEILING within it of `-up`, a wall otherwise (`ContactSurface`, below). **A wall is
    not a ramp**: while it has a floor under it (it was grounded, or touched one this Move) a character does not climb a wall by sliding up its face, so a 60 degree ramp is a wall to a walker and a
    slide to a character that falls onto it. **A start inside something** (a cast reports it at fraction 0 with the way out) is pushed out along the returned normal, at most 0.5 m and four passes
@@ -3380,8 +3380,8 @@ for every event; `testContactSurfaceClassifiesFloorWallCeiling` runs the same sc
 
 **Script ABI 14.8.** `SupersonicScriptCharacter`: `move`, `moveKinematic`, `addImpulse`, `addImpulseAtPoint`, `trySetHeight` and the record `SupersonicCharacterState` (`ScriptPluginApi.h`). **The own-entity
 rule**: `ScriptEngine` copies a script's transform into its context before the call and writes the context back over it after the LAST script of the pass, so a move the engine makes to the script's own
-entity would be overwritten by the stale position. For the entity the script runs as, a character call pushes the context's position, rotation and scale into the transform first and pulls the transform
-back after, so `ctx->position` is always where the character is and a teleport the script just made is where the controller starts. A call on another entity writes the registry at once.
+entity would be overwritten by the stale position. For the entity the script runs as, a character call pushes the context's position, rotation and scale into the transform first (the collider is the one the script just set) and pulls the position
+back after (a call moves nothing else), so `ctx->position` is always where the character is and a teleport the script just made is where the controller starts. A call on another entity writes the registry at once.
 
 **The hash.** The controller's `state` is hashed, only for an entity that has the component, and all of it (game code reads `grounded` and `floorVelocity` on a later tick); its authored fields are not state.
 The three RigidBody fields of 7b are folded only when one is not its default. So every existing scene, recording and `kCanonical` hash as they did.
@@ -3390,9 +3390,9 @@ The three RigidBody fields of 7b are folded only when one is not its default. So
 is the hook S35 plugs into, `dropThrough` is reserved); crouch automatically (`TrySetHeight` is the call, and grows only where there is room); report a wall it is idle against; step up onto a hull's
 slanted facet that is not a floor. Its feel (the defaults 46, 0.02, 0.1; the sample script's numbers) is reasoned, not measured, and wants a person (the handoff of this card names the session).
 
-**Measured** (`tests/test_character.cpp`): the controller agrees with an independent double-precision collide-and-slide over an analytic sphere-against-box sweep on 269 seeded scenes, 243 of them with a
-hit and 88 with a slide, to 3.4 mm at worst (the cast's tolerance is 0.1 mm per contact, and a grazing contact amplifies it: scenes within 0.1 of tangent are excluded as degenerate and counted); capsules and
-boxes, 262 scenes, never end inside what they walked into (deepest real overlap afterwards 0) and walk a clear path in full to 0.2 mm; the idle walker on 30 degrees for 1000 ticks is bit-stable; platform
+**Measured** (`tests/test_character.cpp`): the controller agrees with an independent double-precision collide-and-slide over an analytic sphere-against-box sweep on 264 seeded scenes, 236 of them with a
+hit and 76 with a slide, to 1.6 mm at worst (the cast's tolerance is 0.1 mm per contact, and a grazing contact amplifies it: scenes within 0.1 of tangent are excluded as degenerate and counted); capsules and
+boxes, 259 scenes, never end inside what they walked into (deepest real overlap afterwards 0) and walk a clear path in full to 0.2 mm; the idle walker on 30 degrees for 1000 ticks is bit-stable; platform
 offsets stay within 1e-3 over 300 ticks at 60 Hz and at 20 Hz for a constant, a ping-pong and a spinning platform.
 
 ### 8. Concurrency

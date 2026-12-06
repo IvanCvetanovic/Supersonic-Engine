@@ -1,0 +1,11 @@
+--- a/src/core/ContactSurface.cpp
++++ b/src/core/ContactSurface.cpp
+@@ -43,7 +43,7 @@
+         const float along = glm::dot(unit, up);
+         switch (ContactSurface::KindOf(unit, up, cosLimit)) {
+         case ContactSurface::Kind::Floor:
+-            if (along > floorDot || (along == floorDot && lower(candidate.entity, out.floorEntity))) {
++            if (along > floorDot || (along == floorDot && !lower(candidate.entity, out.floorEntity))) {
+                 floorDot = along;
+                 out.floorNormal = unit;
+                 out.floorEntity = candidate.entity;

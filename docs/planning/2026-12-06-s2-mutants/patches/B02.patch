@@ -1,0 +1,11 @@
+--- a/src/core/PhysicsQueries.cpp
++++ b/src/core/PhysicsQueries.cpp
+@@ -1534,7 +1534,7 @@
+     const float correction = std::max(solver.correction, 0.05f);
+     const float resting = solver.slop + ((1.0f - correction) / correction) * gravity * step * step;
+     const float band = 2.0f * resting;   // every input is finite and bounded by now, so is this; and a NaN would lose to the constant in the max
+-    return std::min(std::max(kShapeCastRestDepth, band), 1.0f);
++    return std::min(band, 1.0f);
+ }
+ 
+ ShapeCastHit PhysicsSystem::ShapeCast(entt::registry& registry, const PhysicsShape& shape, const glm::vec3& motion, const QueryFilter& filter,

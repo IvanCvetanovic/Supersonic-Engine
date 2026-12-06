@@ -1,0 +1,11 @@
+--- a/src/core/ComponentCodec.cpp
++++ b/src/core/ComponentCodec.cpp
+@@ -1094,7 +1094,7 @@
+         // S2's three, absent in every scene written before them and in every body that leaves them alone.
+         body.gravityScale = r["GravityScale"].AsFloat(1.0f);
+         body.maxLinearSpeed = r["MaxLinearSpeed"].AsFloat(0.0f);
+-        body.maxFallSpeed = r["MaxFallSpeed"].AsFloat(0.0f);
++        
+     }
+ 
+     if (node.Has("CharacterController")) {

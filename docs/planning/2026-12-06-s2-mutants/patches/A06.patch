@@ -1,0 +1,11 @@
+--- a/src/core/PhysicsSystem.cpp
++++ b/src/core/PhysicsSystem.cpp
+@@ -198,7 +198,7 @@
+     }
+     if (body.maxLinearSpeed > 0.0f) {
+         const float squared = glm::dot(body.velocity, body.velocity);
+-        if (squared > body.maxLinearSpeed * body.maxLinearSpeed) body.velocity *= body.maxLinearSpeed / std::sqrt(squared);
++        if (squared > body.maxLinearSpeed * body.maxLinearSpeed) body.velocity = glm::vec3(0.0f);
+     }
+ }
+ 

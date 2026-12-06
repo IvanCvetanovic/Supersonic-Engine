@@ -1,0 +1,11 @@
+--- a/src/core/CharacterController.cpp
++++ b/src/core/CharacterController.cpp
+@@ -490,7 +490,7 @@
+                     state.floorPosition = floor->position;
+                     state.floorRotation = floor->rotation;
+                     state.floorScale = floor->scale;
+-                    state.floorVelocity = carry / dt;
++                    state.floorVelocity = glm::vec3(0.0f);
+                 }
+             }
+         }

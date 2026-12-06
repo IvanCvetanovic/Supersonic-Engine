@@ -1,0 +1,11 @@
+--- a/src/core/CharacterController.cpp
++++ b/src/core/CharacterController.cpp
+@@ -457,7 +457,7 @@
+             floorNormal = below.normal;
+             floorEntity = below.entity;
+             // A character that was standing is dropped onto the floor it walked off the edge of a slope to, unless it is already there within the cast's tolerance.
+-            if (wasGrounded && !below.startsOverlapping && below.distance > deadband) position -= lockOut(up * below.distance);
++            (void)deadband; if (wasGrounded && !below.startsOverlapping && below.distance > 0.0f) position -= lockOut(up * below.distance);
+         }
+     }
+ 

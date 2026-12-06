@@ -1,0 +1,11 @@
+--- a/src/core/CharacterController.cpp
++++ b/src/core/CharacterController.cpp
+@@ -380,7 +380,7 @@
+                 const float approach = -glm::dot(velocity, raw);
+                 if (approach > 0.0f) {
+                     pushed.push_back(hit.entity);
+-                    PhysicsSystem::AddImpulseAtPoint(registry, hit.entity, -raw * (pushImpulse * approach), hit.point);
++                    PhysicsSystem::AddImpulseAtPoint(registry, hit.entity, raw * (pushImpulse * approach), hit.point);
+                 }
+             }
+         }

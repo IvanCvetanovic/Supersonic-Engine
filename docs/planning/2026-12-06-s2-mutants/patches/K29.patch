@@ -1,0 +1,11 @@
+--- a/src/core/CharacterController.cpp
++++ b/src/core/CharacterController.cpp
+@@ -202,7 +202,7 @@
+     };
+ 
+     if (entity == entt::null || !registry.valid(entity)) return refuse();
+-    if (!finite3(desiredVelocity) || !std::isfinite(dt)) return refuse();
++    if (!finite3(desiredVelocity)) return refuse();
+     auto* transform = registry.try_get<TransformComponent>(entity);
+     auto* rigid = registry.try_get<RigidBodyComponent>(entity);
+     auto* controller = registry.try_get<CharacterControllerComponent>(entity);

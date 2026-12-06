@@ -1,0 +1,11 @@
+--- a/src/core/PhysicsSystem.cpp
++++ b/src/core/PhysicsSystem.cpp
+@@ -659,7 +659,7 @@
+         const glm::vec3 offset = where - centre;
+         const float distance = glm::length(offset);
+         const glm::vec3 direction = distance > 1.0e-6f ? offset / distance : glm::vec3(0.0f, 1.0f, 0.0f);
+-        const float weight = std::min(std::max(1.0f - fall * (distance / radius), 0.0f), 1.0f);
++        const float weight = std::min(std::max(1.0f + fall * (distance / radius), 0.0f), 1.0f);
+         if (!(weight > 0.0f)) continue;
+         if (AddImpulse(registry, entity, direction * (impulseAtCentre * weight))) ++pushed;
+     }

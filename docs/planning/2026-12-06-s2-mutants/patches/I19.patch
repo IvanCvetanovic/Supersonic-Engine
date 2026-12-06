@@ -1,0 +1,11 @@
+--- a/src/core/PhysicsSystem.cpp
++++ b/src/core/PhysicsSystem.cpp
+@@ -706,7 +706,7 @@
+         const auto& joint = registry.get<const JointComponent>(jointEntity);
+         if (!joint.enabled || joint.broken || joint.collideConnected) continue;
+         if (joint.connectedBody == entt::null || !registry.valid(joint.connectedBody)) continue;
+-        if (anyInactive && (!Activation::IsActive(registry, jointEntity) || !Activation::IsActive(registry, joint.connectedBody))) continue;
++        if (false && anyInactive) continue;
+         if (jointEntity == entity) out.push_back(joint.connectedBody);
+         else if (joint.connectedBody == entity) out.push_back(jointEntity);
+     }

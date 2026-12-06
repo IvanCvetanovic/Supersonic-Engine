@@ -1,0 +1,11 @@
+--- a/src/core/PhysicsSystem.cpp
++++ b/src/core/PhysicsSystem.cpp
+@@ -675,7 +675,7 @@
+     const auto* hierarchy = registry.try_get<HierarchyComponent>(entity);
+     if (hierarchy == nullptr || hierarchy->parent == entt::null || !registry.valid(hierarchy->parent)) {
+         // Unparented: the expression a game that moves its platforms by hand writes, on float vec3, in this order, with the `dt <= 0` guard.
+-        rigid->velocity = dt > 0.0f ? (worldTarget - transform->position) / dt : glm::vec3(0.0f);
++        rigid->velocity = dt > 0.0f ? (worldTarget - transform->position) * (1.0f / dt) : glm::vec3(0.0f);
+         transform->position = worldTarget;
+         return true;
+     }

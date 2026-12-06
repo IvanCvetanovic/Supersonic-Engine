@@ -1,0 +1,12 @@
+--- a/src/core/PhysicsSystem.cpp
++++ b/src/core/PhysicsSystem.cpp
+@@ -710,8 +710,7 @@
+         if (jointEntity == entity) out.push_back(joint.connectedBody);
+         else if (joint.connectedBody == entity) out.push_back(jointEntity);
+     }
+-    std::sort(out.begin() + static_cast<std::ptrdiff_t>(first), out.end());
+-    out.erase(std::unique(out.begin() + static_cast<std::ptrdiff_t>(first), out.end()), out.end());
++    (void)first;
+ }
+ 
+ float PhysicsSystem::CombineRestitution(float a, float b) { return combineRestitution(a, b); }

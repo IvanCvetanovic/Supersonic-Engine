@@ -1,0 +1,11 @@
+--- a/src/core/PhysicsSystem.cpp
++++ b/src/core/PhysicsSystem.cpp
+@@ -192,7 +192,7 @@
+         const float pull = glm::length(gravity);
+         if (pull > 0.0f && std::isfinite(pull)) {
+             const glm::vec3 down = gravity / pull;
+-            const float along = glm::dot(body.velocity, down);
++            const float along = std::fabs(glm::dot(body.velocity, down));
+             if (along > body.maxFallSpeed) body.velocity -= down * (along - body.maxFallSpeed);
+         }
+     }

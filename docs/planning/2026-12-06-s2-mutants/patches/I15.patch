@@ -1,0 +1,11 @@
+--- a/src/core/PhysicsSystem.cpp
++++ b/src/core/PhysicsSystem.cpp
+@@ -684,7 +684,7 @@
+     const glm::vec3 worldPosition = glm::vec3(parentWorld * glm::vec4(transform->position, 1.0f));
+     const glm::vec3 delta = worldTarget - worldPosition;
+     rigid->velocity = dt > 0.0f ? delta / dt : glm::vec3(0.0f);
+-    transform->position += glm::inverse(glm::mat3(parentWorld)) * delta;
++    transform->position += delta;
+     return true;
+ }
+ 

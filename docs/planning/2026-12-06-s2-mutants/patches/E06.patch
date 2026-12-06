@@ -1,0 +1,11 @@
+--- a/src/core/ScriptEngine.cpp
++++ b/src/core/ScriptEngine.cpp
+@@ -1220,7 +1220,7 @@
+         out->wallNormal[0] = state.wallNormal.x; out->wallNormal[1] = state.wallNormal.y; out->wallNormal[2] = state.wallNormal.z;
+         out->floorVelocity[0] = state.floorVelocity.x; out->floorVelocity[1] = state.floorVelocity.y; out->floorVelocity[2] = state.floorVelocity.z;
+         out->velocity[0] = result.velocity.x; out->velocity[1] = result.velocity.y; out->velocity[2] = result.velocity.z;
+-        out->floorEntity = ScriptEngine::TokenOf(*binding->registry, state.floorEntity);
++        out->floorEntity = 0;
+     }
+     return 1;
+ }
