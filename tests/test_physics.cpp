@@ -5718,4 +5718,4 @@ static void runTests() {
     s2::runS2PhysicsCases();
 }
 
-TEST_MAIN("test_physics", 1360)
+TEST_MAIN("test_physics", 1500)

@@ -1465,7 +1465,8 @@ struct CharacterControllerComponent {
     // within the slope limit) instead of leaving the ground for a tick. Not applied while the character is moving up (a jump).
     float snapDistance{0.1f};
 
-    // The most times one Move re-aims its motion along a surface it has hit (1..16).
+    // The most times one Move re-aims its motion along a surface it has hit (1..16). The floor is one of them: a walker whose velocity presses it into the floor every tick (gravity added by
+    // the game) spends a slide on the floor each Move, so 1 leaves it none for a wall and 2 is the least that walks; the default 4 leaves room for a wall, a corner and a step.
     int maxSlides{4};
 
     // An idle walker (no horizontal input) on a floor within the limit is held where it stands and gets no downhill component.

@@ -32,11 +32,8 @@ struct Collector {
     float wallDot{2.0f};
     entt::entity wallEntity{entt::null};
 
-    static bool lower(entt::entity a, entt::entity b) {
-        if (b == entt::null) return true;
-        if (a == entt::null) return false;
-        return entt::to_entity(a) < entt::to_entity(b);
-    }
+    // The null entity's index is the largest there is: anything real is lower than it, and it is lower than nothing.
+    static bool lower(entt::entity a, entt::entity b) { return entt::to_entity(a) < entt::to_entity(b); }
 
     void add(const Candidate& candidate) {
         const glm::vec3& n = candidate.normal;

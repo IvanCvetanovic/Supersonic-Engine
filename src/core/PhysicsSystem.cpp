@@ -535,7 +535,7 @@ bool finite3(const glm::vec3& v) { return std::isfinite(v.x) && std::isfinite(v.
 
 // The rigid body that can take an impulse, or null: a live, switched-on entity with a transform and a dynamic body of mass above 0.
 RigidBodyComponent* dynamicBodyOf(entt::registry& registry, entt::entity entity) {
-    if (entity == entt::null || !registry.valid(entity)) return nullptr;
+    // No entity, a destroyed one or a stale handle fails the first test below: the pools answer for a handle they do not hold (EnTT's `contains` compares the version too).
     if (!registry.all_of<TransformComponent>(entity)) return nullptr;
     auto* body = registry.try_get<RigidBodyComponent>(entity);
     if (body == nullptr || body->isKinematic || !(body->mass > 0.0f)) return nullptr;
@@ -548,7 +548,6 @@ RigidBodyComponent* dynamicBodyOf(entt::registry& registry, entt::entity entity)
 bool PhysicsSystem::WorldInverseInertia(entt::registry& registry, entt::entity entity, glm::mat3& outInverseInertia, glm::vec3& outCentre) {
     outInverseInertia = glm::mat3(0.0f);
     outCentre = glm::vec3(0.0f);
-    if (entity == entt::null || !registry.valid(entity)) return false;
     auto* transform = registry.try_get<TransformComponent>(entity);
     auto* rigid = registry.try_get<RigidBodyComponent>(entity);
     if (transform == nullptr || rigid == nullptr) return false;
@@ -559,7 +558,6 @@ bool PhysicsSystem::WorldInverseInertia(entt::registry& registry, entt::entity e
     glm::vec3 localCenter(0.0f);
     const ConvexDecomposition* hull = nullptr;
     if (const auto* box = registry.try_get<BoxColliderComponent>(entity)) {
-        shape = Shape::Box;
         half = box->size * 0.5f;
         localCenter = box->center;
     } else if (const auto* capsule = registry.try_get<CapsuleColliderComponent>(entity)) {
@@ -604,8 +602,7 @@ bool PhysicsSystem::WorldInverseInertia(entt::registry& registry, entt::entity e
     if (shape == Shape::Sphere) {
         radius = std::max({localHalfExtent.x, localHalfExtent.y, localHalfExtent.z});
     } else if (shape == Shape::Capsule) {
-        radius = std::max(localHalfExtent.x, localHalfExtent.z);
-        localHalfExtent = glm::vec3(radius, std::max(localHalfExtent.y, radius), radius);
+        radius = std::max(localHalfExtent.x, localHalfExtent.z);   // (the tensor takes the larger of the half height and the radius itself)
     }
 
     // A sleeper's tensor is stored as zero while it sleeps and recomputed on the step that wakes it: this is the one it will have.
@@ -670,7 +667,6 @@ int PhysicsSystem::AddRadialImpulse(entt::registry& registry, const glm::vec3& c
 }
 
 bool PhysicsSystem::MoveKinematic(entt::registry& registry, entt::entity entity, const glm::vec3& worldTarget, float dt) {
-    if (entity == entt::null || !registry.valid(entity)) return false;
     auto* transform = registry.try_get<TransformComponent>(entity);
     auto* rigid = registry.try_get<RigidBodyComponent>(entity);
     if (transform == nullptr || rigid == nullptr || !rigid->isKinematic) return false;

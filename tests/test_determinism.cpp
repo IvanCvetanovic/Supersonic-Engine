@@ -2703,6 +2703,19 @@ static void testTheOptInBodyFieldsAreInTheHashOnlyWhenSet() {
     CHECK_MSG(StateHash::Compute(registry) != falling, "12 as a speed limit is not 12 as a fall limit");
     rigid.maxLinearSpeed = 0.0f;
 
+    // A pin, because "moves the hash" cannot see the framing: this world of one body, with all three set, hashes to this number on every machine. It holds the domain tag, the order of the
+    // three and the width of each (a block that kept the numbers and lost its tag would still move the hash, and would not be this one). Made by this card, with GCC 13.3 and Clang 18.
+    rigid.gravityScale = 2.5f;
+    rigid.maxLinearSpeed = 7.0f;
+    rigid.maxFallSpeed = 3.0f;
+    const uint64_t pinned = StateHash::Compute(registry);
+    std::printf("    the one-body world with all three limits set: %016llx\n", static_cast<unsigned long long>(pinned));
+    CHECK_MSG(pinned == 0xe2f0307762ac5271ull, "the one-body world with a gravity scale of 2.5, a speed limit of 7 and a fall limit of 3 is the number this build recorded");
+    rigid.gravityScale = 1.0f;
+    rigid.maxLinearSpeed = 0.0f;
+    rigid.maxFallSpeed = 0.0f;
+    CHECK_MSG(StateHash::Compute(registry) == plain, "and unset again it is the plain world's");
+
     // Another body is not the one that was set (the seed carries the entity).
     const entt::entity other = registry.create();
     registry.emplace<TransformComponent>(other).position = glm::vec3(1.0f, 2.0f, 3.0f);
@@ -2797,4 +2810,4 @@ static void runTests() {
     testInterpolationRuleIsPinnedBeforeActivation();
 }
 
-TEST_MAIN("test_determinism", 355)
+TEST_MAIN("test_determinism", 380)

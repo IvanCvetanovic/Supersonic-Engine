@@ -24,6 +24,7 @@
 #include "core/PhysicsSettings.hpp"
 #include "core/PhysicsSystem.hpp"
 #include "core/HotReloadEngine.hpp"
+#include "core/SimulationClock.hpp"
 
 #include <algorithm>
 #include <functional>
@@ -991,7 +992,8 @@ static void testLayerMaskWarnsOncePerUnknownNameAndRemembersAtMost64() {
 namespace {
 
 // What a probe script is asked to do and what it saw, reset by each case. One script function, switched by `action`, so the cases read as scenes and not as a dozen near-identical callbacks.
-enum CharacterAction { MoveOwn = 0, TeleportThenMoveOwn = 1, MoveOther = 2, MoveKinematicOwn = 3, ImpulseOther = 4, ImpulseAtPointOther = 5, SetHeightOwn = 6, BadCalls = 7, TeleportThenMoveKinematicOwn = 8 };
+enum CharacterAction { MoveOwn = 0, TeleportThenMoveOwn = 1, MoveOther = 2, MoveKinematicOwn = 3, ImpulseOther = 4, ImpulseAtPointOther = 5, SetHeightOwn = 6, BadCalls = 7, TeleportThenMoveKinematicOwn = 8,
+                       TurnThenMoveOwn = 9, GrowThenMoveOwn = 10, TeleportThenSetHeightOwn = 11 };
 struct CharacterPlan {
     int action{MoveOwn};
     float velocity[3]{3.0f, -1.0f, 0.0f};
@@ -1024,6 +1026,18 @@ void characterProbe(SupersonicScriptContext* ctx) {
     case TeleportThenMoveKinematicOwn:
         ctx->position[0] = 5.0f;
         g_plan.result = c->moveKinematic(c->opaque, self, g_plan.target, ctx->deltaTime);
+        break;
+    case TurnThenMoveOwn:   // a quarter turn about z lays a standing capsule on its side
+        ctx->rotation[2] = 1.5707964f;
+        g_plan.result = c->move(c->opaque, self, g_plan.velocity, ctx->deltaTime, &g_plan.state);
+        break;
+    case GrowThenMoveOwn:   // half as big again, which a floor under it has to be told of
+        ctx->scale[0] = ctx->scale[1] = ctx->scale[2] = 1.5f;
+        g_plan.result = c->move(c->opaque, self, g_plan.velocity, ctx->deltaTime, &g_plan.state);
+        break;
+    case TeleportThenSetHeightOwn:
+        ctx->position[0] = 10.0f;
+        g_plan.result = c->trySetHeight(c->opaque, self, g_plan.height);
         break;
     case BadCalls: {
         const float nan = std::numeric_limits<float>::quiet_NaN();
@@ -1111,6 +1125,110 @@ static void testAScriptMovesItsOwnEntityThroughTheCharacterBlock() {
         CHECK_MSG(g_plan.result == 1, "another entity can be moved");
         CHECK_NEAR(registry.get<TransformComponent>(other).position.x, 30.0f + 3.0f / 60.0f);
         CHECK_NEAR(registry.get<TransformComponent>(hero).position.x, ownBefore);
+    });
+}
+
+// The own-entity rule for what is not the position: the rotation and the scale a script set before the call are what the controller moves the collider by (a character turned on its side
+// is shorter and wider; one made half as big again is under the floor), a crouch on a teleported character is at the place it was teleported to, and every field of the state the call
+// gives back is what the controller's own state says.
+static void testTheCharacterCallsSeeWhatTheScriptJustSetAndTheStateIsWhole() {
+    withProbeRegistered([] {
+        // A quarter turn about z: the capsule lies along x, reaches 0.9 either side instead of 0.4, and meets the wall at x = 1.2 at 0.28 and not at 0.78.
+        entt::registry registry;
+        theFloor(registry);
+        const entt::entity wall = registry.create();
+        registry.emplace<TransformComponent>(wall).position = glm::vec3(1.7f, 2.0f, 0.0f);
+        registry.emplace<BoxColliderComponent>(wall).size = glm::vec3(1.0f, 4.0f, 10.0f);
+        const entt::entity hero = scriptedCharacter(registry, glm::vec3(0.0f, 0.92f, 0.0f), "CharacterProbe");
+        g_plan = CharacterPlan{};
+        g_plan.action = TurnThenMoveOwn;
+        g_plan.velocity[0] = 3.0f; g_plan.velocity[1] = 0.0f; g_plan.velocity[2] = 0.0f;
+        ScriptEngine::Update(registry, 1.0f);
+        CHECK_MSG(g_plan.result == 1 && std::fabs(registry.get<TransformComponent>(hero).position.x - (1.2f - 0.9f - 0.02f)) < 5.0e-3f, "turned on its side before the call it stops 0.9 short of the wall: x " + std::to_string(registry.get<TransformComponent>(hero).position.x));
+        CHECK_NEAR(registry.get<TransformComponent>(hero).rotation.z, 1.5707964f);
+        registry.destroy(hero);
+
+        // Half as big again: a capsule 2.7 tall under a floor it was 0.92 above is pushed up out of it, to 1.35 and a skin.
+        const entt::entity grown = scriptedCharacter(registry, glm::vec3(0.0f, 0.92f, 4.0f), "CharacterProbe");
+        g_plan.action = GrowThenMoveOwn;
+        g_plan.velocity[0] = 0.0f;
+        ScriptEngine::Update(registry, 1.0f / 60.0f);
+        CHECK_MSG(g_plan.result == 1 && std::fabs(registry.get<TransformComponent>(grown).position.y - (1.35f + 0.02f)) < 5.0e-3f, "made half as big again before the call, the collider is the bigger one: y " + std::to_string(registry.get<TransformComponent>(grown).position.y));
+        CHECK_NEAR(registry.get<TransformComponent>(grown).scale.y, 1.5f);
+        registry.destroy(grown);
+
+        // A teleport and then a crouch: the feet stay where the teleport put them.
+        const entt::entity crouched = scriptedCharacter(registry, glm::vec3(0.0f, 0.92f, 8.0f), "CharacterProbe");
+        g_plan.action = TeleportThenSetHeightOwn;
+        g_plan.height = 1.0f;
+        ScriptEngine::Update(registry, 1.0f / 60.0f);
+        CHECK_MSG(g_plan.result == 1 && std::fabs(registry.get<TransformComponent>(crouched).position.x - 10.0f) < 1.0e-5f && std::fabs(registry.get<TransformComponent>(crouched).position.y - 0.52f) < 1.0e-4f,
+                  "a crouch after a teleport is made where the script was: " + std::to_string(registry.get<TransformComponent>(crouched).position.x) + ", " + std::to_string(registry.get<TransformComponent>(crouched).position.y));
+        registry.destroy(crouched);
+    });
+
+    // The whole state: against a wall, in the air, under a ceiling, on a platform that moves.
+    withProbeRegistered([] {
+        const auto run = [](entt::registry& registry, entt::entity hero, int ticks, const std::function<void(int)>& beforeTick) {
+            for (int i = 0; i < ticks; ++i) {
+                beforeTick(i);
+                ScriptEngine::Update(registry, 1.0f / 60.0f);
+            }
+            const auto& state = registry.get<CharacterControllerComponent>(hero).state;
+            CHECK_MSG(g_plan.state.grounded == (state.grounded ? 1 : 0) && g_plan.state.onWall == (state.onWall ? 1 : 0) && g_plan.state.onCeiling == (state.onCeiling ? 1 : 0), "the three flags are the controller's");
+            CHECK_MSG(g_plan.state.ticksSinceGrounded == state.ticksSinceGrounded, "ticksSinceGrounded is the controller's");
+            for (int k = 0; k < 3; ++k) {
+                CHECK_MSG(g_plan.state.floorNormal[k] == state.floorNormal[k] && g_plan.state.wallNormal[k] == state.wallNormal[k] && g_plan.state.floorVelocity[k] == state.floorVelocity[k], "and so are the two normals and the floor's velocity");
+            }
+        };
+        {   // against a wall on a floor
+            entt::registry registry;
+            theFloor(registry);
+            const entt::entity wall = registry.create();
+            registry.emplace<TransformComponent>(wall).position = glm::vec3(3.5f, 2.0f, 0.0f);
+            registry.emplace<BoxColliderComponent>(wall).size = glm::vec3(1.0f, 4.0f, 10.0f);
+            const entt::entity hero = scriptedCharacter(registry, glm::vec3(2.0f, 0.92f, 0.0f), "CharacterProbe");
+            g_plan = CharacterPlan{};
+            g_plan.velocity[0] = 3.0f; g_plan.velocity[1] = -1.0f; g_plan.velocity[2] = 0.0f;
+            run(registry, hero, 90, [](int) {});
+            CHECK_MSG(g_plan.state.onWall == 1 && g_plan.state.wallNormal[0] < -0.99f && g_plan.state.grounded == 1, "against the wall: onWall, its normal -x, and still on the floor");
+            (void)hero;
+        }
+        {   // in the air, no floor
+            entt::registry registry;
+            const entt::entity hero = scriptedCharacter(registry, glm::vec3(0.0f, 50.0f, 0.0f), "CharacterProbe");
+            g_plan = CharacterPlan{};
+            g_plan.velocity[0] = 0.0f; g_plan.velocity[1] = -1.0f; g_plan.velocity[2] = 0.0f;
+            run(registry, hero, 5, [](int) {});
+            CHECK_MSG(g_plan.state.grounded == 0 && g_plan.state.ticksSinceGrounded == 5u, "five ticks in the air: not grounded, ticksSinceGrounded 5 (" + std::to_string(g_plan.state.ticksSinceGrounded) + ")");
+        }
+        {   // under a ceiling
+            entt::registry registry;
+            theFloor(registry);
+            const entt::entity ceiling = registry.create();
+            registry.emplace<TransformComponent>(ceiling).position = glm::vec3(0.0f, 2.4f, 0.0f);
+            registry.emplace<BoxColliderComponent>(ceiling).size = glm::vec3(10.0f, 1.0f, 10.0f);   // its underside at 1.9
+            const entt::entity hero = scriptedCharacter(registry, glm::vec3(0.0f, 0.92f, 0.0f), "CharacterProbe");
+            g_plan = CharacterPlan{};
+            g_plan.velocity[0] = 0.0f; g_plan.velocity[1] = 6.0f; g_plan.velocity[2] = 0.0f;
+            run(registry, hero, 10, [](int) {});
+            CHECK_MSG(g_plan.state.onCeiling == 1, "head against a ceiling: onCeiling");
+        }
+        {   // on a platform that moves 2 m/s along x
+            entt::registry registry;
+            const entt::entity lift = registry.create();
+            registry.emplace<TransformComponent>(lift).position = glm::vec3(0.0f, -0.5f, 0.0f);
+            registry.emplace<BoxColliderComponent>(lift).size = glm::vec3(100.0f, 1.0f, 100.0f);
+            registry.emplace<RigidBodyComponent>(lift).isKinematic = true;
+            const entt::entity hero = scriptedCharacter(registry, glm::vec3(0.0f, 0.92f, 0.0f), "CharacterProbe");
+            g_plan = CharacterPlan{};
+            g_plan.velocity[0] = 0.0f; g_plan.velocity[1] = -1.0f; g_plan.velocity[2] = 0.0f;
+            run(registry, hero, 20, [&](int) {
+                const glm::vec3 now = registry.get<TransformComponent>(lift).position;
+                PhysicsSystem::MoveKinematic(registry, lift, now + glm::vec3(2.0f / 60.0f, 0.0f, 0.0f), 1.0f / 60.0f);
+            });
+            CHECK_MSG(g_plan.state.grounded == 1 && std::fabs(g_plan.state.floorVelocity[0] - 2.0f) < 0.05f, "on a platform moving 2 m/s along x: floorVelocity.x is 2 (" + std::to_string(g_plan.state.floorVelocity[0]) + ")");
+        }
     });
 }
 
@@ -1264,17 +1382,177 @@ static void testTheSamplePluginLoadsAndItsCharacterScriptMovesACharacter() {
     CHECK_MSG(tapApex > 0.1f && tapApex < apex * 0.7f, "a tap is a lower jump than a held press (tap " + std::to_string(tapApex) + ", held " + std::to_string(apex) + ")");
     ScriptRegistry::Get().UnregisterPluginScripts();
 }
+
+static float scriptStateOf(entt::registry& registry, entt::entity entity, const char* name) {
+    const auto* script = registry.try_get<ScriptComponent>(entity);
+    if (script == nullptr) return 0.0f;
+    for (const auto& entry : script->state) {
+        if (entry.first == name) return entry.second;
+    }
+    return 0.0f;
+}
+
+// What the two sample scripts promise that the case above does not reach (found by deleting their statements one at a time, docs/planning/2026-12-06-s2-mutants): COYOTE TIME (a jump is
+// still allowed for coyoteTicks ticks after the ledge, and not after, and not twice), JUMP BUFFERING (a press up to bufferTicks before landing jumps on landing, and a press before that
+// does not, and a short hop is one hop), the fall limit, and the lift that moves itself by moveKinematic from where the scene put it.
+static void testTheSamplePluginsCoyoteBufferFallLimitAndLift() {
+    HotReloadEngine plugin;
+    if (!plugin.LoadInPlace(SUPERSONIC_TEST_SAMPLE_PLUGIN) || ScriptRegistry::Get().Find("PlatformerCharacter") == nullptr || ScriptRegistry::Get().Find("PlatformLiftScript") == nullptr) {
+        CHECK_MSG(false, "the sample plugin loads with both scripts");
+        return;
+    }
+    constexpr float kTick = 1.0f / 60.0f;
+
+    // ---- Coyote: a ledge at x = 2 and a void beyond it, a character that walks off it at 6 m/s. Jump is pressed in the Nth tick after the one that left the floor.
+    struct Outcome {
+        bool jumped{false};
+        float apexAbovePress{0.0f};
+        float fallSpeedState{0.0f};
+        int takeoffs{0};
+    };
+    const auto ledge = [&](const std::vector<int>& presses, int totalTicks) {
+        entt::registry registry;
+        SimulationClock& clock = registry.ctx().emplace<SimulationClock>();
+        const entt::entity slab = registry.create();
+        registry.emplace<TransformComponent>(slab).position = glm::vec3(-24.0f, -0.5f, 0.0f);
+        registry.emplace<BoxColliderComponent>(slab).size = glm::vec3(52.0f, 1.0f, 10.0f);   // its top at y = 0, from x = -50 to x = 2
+        const entt::entity hero = scriptedCharacter(registry, glm::vec3(0.0f, 0.92f, 0.0f), "PlatformerCharacter");
+        RigidBodyComponent::LockToPlane(registry.get<RigidBodyComponent>(hero));
+        Outcome outcome;
+        int airTicks = -1;   // -1 on the floor; ticks completed since the one that left it otherwise
+        float pressY = 0.0f;
+        int firstPress = -1;
+        float best = -1.0e9f;
+        for (int t = 0; t < totalTicks; ++t) {
+            clock.tick = static_cast<uint64_t>(t);
+            Input::TickInput input;
+            input.axes = {{"MoveX", 1.0f}};
+            for (const int at : presses) {
+                if (airTicks >= 0 && airTicks + 1 == at) {
+                    input.pressed = {"Jump"};
+                    input.down = {"Jump"};
+                    if (firstPress < 0) { firstPress = t; pressY = registry.get<TransformComponent>(hero).position.y; }
+                }
+            }
+            Input::BeginReplayedTick(input);
+            ScriptEngine::Update(registry, kTick);
+            Input::EndReplayedTick();
+            if (airTicks < 0) {
+                if (!registry.get<CharacterControllerComponent>(hero).state.grounded) airTicks = 0;
+            } else {
+                ++airTicks;
+            }
+            if (firstPress >= 0 && t >= firstPress) best = std::max(best, registry.get<TransformComponent>(hero).position.y);
+        }
+        outcome.apexAbovePress = firstPress >= 0 ? best - pressY : -1.0e9f;
+        outcome.jumped = firstPress >= 0 && outcome.apexAbovePress > 0.3f;
+        outcome.fallSpeedState = scriptStateOf(registry, hero, "vy");
+        return outcome;
+    };
+    CHECK_MSG(ledge({3}, 40).jumped, "coyote: three ticks after the ledge Jump still jumps");
+    CHECK_MSG(ledge({5}, 40).jumped, "coyote: and so does the fifth (six ticks of grace, the first of them the one that left)");
+    CHECK_MSG(!ledge({6}, 40).jumped, "coyote: the sixth does not");
+    CHECK_MSG(!ledge({12}, 40).jumped, "coyote: nor the twelfth (the window is not left open)");
+    const Outcome once = ledge({2}, 50);
+    const Outcome twice = ledge({2, 5}, 50);
+    CHECK_MSG(once.jumped && twice.jumped && std::fabs(twice.apexAbovePress - once.apexAbovePress) < 0.05f, "a jump uses the window up: a second press three ticks later does not jump again (apexes " + std::to_string(once.apexAbovePress) + " and " + std::to_string(twice.apexAbovePress) + ")");
+    CHECK_MSG(once.apexAbovePress > 1.7f && once.apexAbovePress < 2.1f, "and the jump is jumpSpeed 11 under gravity 30: 2.0 m up (" + std::to_string(once.apexAbovePress) + ")");
+    const Outcome falling = ledge({}, 150);
+    CHECK_MSG(std::fabs(falling.fallSpeedState + 24.0f) < 0.01f, "a long fall is held at maxFall 24 m/s (" + std::to_string(falling.fallSpeedState) + ")");
+
+    // ---- Buffer: a character dropped 1.5 m onto a floor, Jump pressed some ticks before it lands.
+    struct Dropped {
+        bool jumped{false};
+        int landed{-1};
+        int takeoffs{0};
+    };
+    const auto drop = [&](int pressAt, int landedAt, float jumpSpeed) {
+        entt::registry registry;
+        SimulationClock& clock = registry.ctx().emplace<SimulationClock>();
+        const entt::entity slab = registry.create();
+        registry.emplace<TransformComponent>(slab).position = glm::vec3(0.0f, -0.5f, 0.0f);
+        registry.emplace<BoxColliderComponent>(slab).size = glm::vec3(60.0f, 1.0f, 10.0f);
+        const entt::entity hero = scriptedCharacter(registry, glm::vec3(0.0f, 0.92f + 1.5f, 0.0f), "PlatformerCharacter");
+        RigidBodyComponent::LockToPlane(registry.get<RigidBodyComponent>(hero));
+        if (jumpSpeed > 0.0f) registry.get<ScriptComponent>(hero).parameters.emplace_back("jumpSpeed", jumpSpeed);
+        Dropped dropped;
+        float highest = 0.0f;
+        bool wasGrounded = false;
+        for (int t = 0; t < 70; ++t) {
+            clock.tick = static_cast<uint64_t>(t);
+            Input::TickInput input;
+            if (t == pressAt) { input.pressed = {"Jump"}; input.down = {"Jump"}; }
+            Input::BeginReplayedTick(input);
+            ScriptEngine::Update(registry, kTick);
+            Input::EndReplayedTick();
+            const bool grounded = registry.get<CharacterControllerComponent>(hero).state.grounded;
+            if (grounded && dropped.landed < 0) dropped.landed = t;
+            if (wasGrounded && !grounded) ++dropped.takeoffs;
+            wasGrounded = grounded;
+            if (landedAt >= 0 && t > landedAt) highest = std::max(highest, registry.get<TransformComponent>(hero).position.y);
+        }
+        dropped.jumped = highest > 1.4f;   // standing it is at 0.92; a jump of 11 m/s goes past 2.5
+        return dropped;
+    };
+    const int landing = drop(-1, -1, 0.0f).landed;
+    CHECK_MSG(landing > 8 && landing < 40, "the dry drop lands (tick " + std::to_string(landing) + ")");
+    CHECK_MSG(drop(landing - 3, landing, 0.0f).jumped, "buffer: pressed three ticks before landing, it jumps on landing");
+    CHECK_MSG(drop(landing - 4, landing, 0.0f).jumped, "buffer: and four ticks before");
+    CHECK_MSG(!drop(landing - 5, landing, 0.0f).jumped, "buffer: five before is too early (six ticks of buffer, the press itself the first)");
+    CHECK_MSG(!drop(landing - 9, landing, 0.0f).jumped, "buffer: and nine is far too early (a press in the air is not remembered for ever)");
+    const int hopLanding = drop(30, 30, 1.0f).landed;
+    CHECK_MSG(hopLanding >= 0, "the dry hop lands");
+    const Dropped hop = drop(hopLanding + 10, hopLanding, 1.0f);
+    CHECK_MSG(hop.takeoffs == 1, "a hop shorter than the buffer is one hop, not a run of them: a press is used up by the jump it makes (takeoffs " + std::to_string(hop.takeoffs) + ")");
+
+    // ---- The lift: moved by moveKinematic from where the scene put it, a triangle wave of 3 m at 1.2 m/s along y.
+    entt::registry registry;
+    SimulationClock& clock = registry.ctx().emplace<SimulationClock>();
+    const entt::entity lift = registry.create();
+    registry.emplace<TransformComponent>(lift).position = glm::vec3(3.0f, 5.0f, -2.0f);
+    registry.emplace<BoxColliderComponent>(lift);
+    registry.emplace<RigidBodyComponent>(lift).isKinematic = true;
+    registry.emplace<ScriptComponent>(lift).scriptName = "PlatformLiftScript";
+    const entt::entity sideways = registry.create();
+    registry.emplace<TransformComponent>(sideways).position = glm::vec3(-4.0f, 7.0f, 1.0f);
+    registry.emplace<BoxColliderComponent>(sideways);
+    registry.emplace<RigidBodyComponent>(sideways).isKinematic = true;
+    registry.emplace<ScriptComponent>(sideways).scriptName = "PlatformLiftScript";
+    registry.get<ScriptComponent>(sideways).parameters = {{"axis", 0.0f}, {"amplitude", 2.0f}, {"speed", 2.0f}};
+    float peak = -1.0e9f, atOneSecond = 0.0f, velocityAtOneSecond = 0.0f, sidewaysPeak = -1.0e9f;
+    bool offTheLine = false;
+    for (int t = 0; t <= 300; ++t) {
+        clock.tick = static_cast<uint64_t>(t);
+        ScriptEngine::Update(registry, kTick);
+        const glm::vec3 at = registry.get<TransformComponent>(lift).position;
+        peak = std::max(peak, at.y);
+        if (t == 60) { atOneSecond = at.y; velocityAtOneSecond = registry.get<RigidBodyComponent>(lift).velocity.y; }
+        offTheLine = offTheLine || at.x != 3.0f || at.z != -2.0f;
+        const glm::vec3 side = registry.get<TransformComponent>(sideways).position;
+        sidewaysPeak = std::max(sidewaysPeak, side.x);
+        offTheLine = offTheLine || side.y != 7.0f || side.z != 1.0f;
+    }
+    CHECK_MSG(std::fabs(atOneSecond - (5.0f + 1.2f)) < 0.05f && std::fabs(velocityAtOneSecond - 1.2f) < 0.05f, "the lift rises from where the scene put it, 1.2 m in the first second at 1.2 m/s (y " + std::to_string(atOneSecond) + ", " + std::to_string(velocityAtOneSecond) + " m/s)");
+    CHECK_MSG(std::fabs(peak - 8.0f) < 0.05f, "to the top of its triangle, 3 m up (peak " + std::to_string(peak) + ")");
+    CHECK_MSG(std::fabs(registry.get<TransformComponent>(lift).position.y - 5.0f) < 0.05f, "and back where it started after 5 s (y " + std::to_string(registry.get<TransformComponent>(lift).position.y) + ")");
+    CHECK_MSG(!offTheLine, "the other two axes are never touched (the scene's x and z, to the bit)");
+    CHECK_MSG(std::fabs(sidewaysPeak - (-4.0f + 2.0f)) < 0.05f, "a lift told axis 0, amplitude 2 and speed 2 moves along x by 2 m (peak x " + std::to_string(sidewaysPeak) + ")");
+    ScriptRegistry::Get().UnregisterPluginScripts();
+}
 #else
 static void testTheSamplePluginLoadsAndItsCharacterScriptMovesACharacter() {
     ::test::notChecked("test_scripts's sample-plugin case needs GameScripts (SUPERSONIC_TEST_SAMPLE_PLUGIN: a build with SUPERSONIC_BUILD_SCRIPT_PLUGIN=OFF, or a game's subproject, has none)");
 }
+static void testTheSamplePluginsCoyoteBufferFallLimitAndLift() {}
 #endif
 
 static void runTests() {
     testAScriptMovesItsOwnEntityThroughTheCharacterBlock();
     testTheCharacterBlocksOtherCallsAndTheirRefusals();
+    testTheCharacterCallsSeeWhatTheScriptJustSetAndTheStateIsWhole();
     testTheCharacterBlockWithNoBindingAnswersNothing();
     testTheSamplePluginLoadsAndItsCharacterScriptMovesACharacter();
+    testTheSamplePluginsCoyoteBufferFallLimitAndLift();
     testParametersAreAuthoredPerEntityAndStateSurvives();
     testParametersRoundTripAndStateDoesNot();
     testRegisterAndFind();
@@ -1294,4 +1572,4 @@ static void runTests() {
     testLoadSceneWithoutAManagerIsHarmless();
 }
 
-TEST_MAIN("test_scripts", 150)
+TEST_MAIN("test_scripts", 220)

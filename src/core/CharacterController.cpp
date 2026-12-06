@@ -161,11 +161,8 @@ struct Touched {
     entt::entity floorEntity{entt::null};
     entt::entity wallEntity{entt::null};
 
-    static bool lower(entt::entity a, entt::entity b) {
-        if (b == entt::null) return true;
-        if (a == entt::null) return false;
-        return entt::to_entity(a) < entt::to_entity(b);
-    }
+    // The null entity's index is the largest there is, so anything real is lower than it (a surface with no entity yet) and it is lower than nothing.
+    static bool lower(entt::entity a, entt::entity b) { return entt::to_entity(a) < entt::to_entity(b); }
 
     void note(ContactSurface::Kind kind, const glm::vec3& normal, entt::entity entity, const glm::vec3& up) {
         const float along = glm::dot(normal, up);
@@ -200,7 +197,6 @@ int CharacterController::LoggedWarnings() { return g_warnings; }
 CharacterMoveResult CharacterController::Move(entt::registry& registry, entt::entity entity, const glm::vec3& desiredVelocity, float dt, const CharacterMoveOptions& options) {
     CharacterMoveResult result;
     const auto refuse = [&result]() {
-        result = CharacterMoveResult{};
         result.refused = true;
         return result;
     };
@@ -296,8 +292,7 @@ CharacterMoveResult CharacterController::Move(entt::registry& registry, entt::en
             if (controller->stopOnSlope) wanted = lockOut(horizontal);
         } else if (controller->constantSpeedOnSlope) {
             // Along the floor, at the speed it walks on the flat: the horizontal wish carried into the floor's plane along `up`, then rescaled to its own length.
-            glm::vec3 normal = state.floorNormal;
-            if (!(glm::length(normal) > 0.5f)) normal = up;
+            const glm::vec3 normal = state.floorNormal;   // zero where there was no floor: `facing` is then 0 and the wish is left as it is
             const float facing = glm::dot(up, normal);
             if (facing > 1.0e-3f) {
                 glm::vec3 along = horizontal - up * (glm::dot(horizontal, normal) / facing);
@@ -355,7 +350,6 @@ CharacterMoveResult CharacterController::Move(entt::registry& registry, entt::en
         const ShapeCastHit hit = caster.cast(position, remaining);
         if (!hit.hit) {
             position += remaining;
-            remaining = glm::vec3(0.0f);
             break;
         }
 
@@ -513,7 +507,6 @@ CharacterMoveResult CharacterController::Move(entt::registry& registry, entt::en
 }
 
 bool CharacterController::TrySetHeight(entt::registry& registry, entt::entity entity, float newHeight) {
-    if (entity == entt::null || !registry.valid(entity)) return false;
     auto* capsule = registry.try_get<CapsuleColliderComponent>(entity);
     auto* controller = registry.try_get<CharacterControllerComponent>(entity);
     auto* transform = registry.try_get<TransformComponent>(entity);

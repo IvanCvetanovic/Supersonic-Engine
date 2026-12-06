@@ -1171,7 +1171,8 @@ int scriptRngChance(void* opaque, const char* stream, int perEntity, float proba
 // THE OWN-ENTITY RULE. Update copies a script's transform into its context before the call and writes the context back over the transform after the LAST script of the pass, so a
 // move the engine makes to the script's OWN entity inside the call would be overwritten by the position the context still held. For the entity the script is running as, the call
 // therefore PUSHES the context's position, rotation and scale into the transform first (a script that just edited ctx->position, a teleport, is where the controller starts from) and
-// PULLS the transform back into the context after (so the write-back at the end of the pass stores the moved value). For any other entity the registry is written and nothing else
+// PULLS the position back into the context after (so the write-back at the end of the pass stores the moved value; the rotation and the scale are what the script left them, a call moves
+// only the position). For any other entity the registry is written and nothing else
 // is done; if that entity has a script of its own it copies its transform in at its own turn, which is pool order, and a script must not rely on it.
 
 using CharacterBinding = ScriptEngine::CharacterBinding;
@@ -1192,8 +1193,6 @@ void pullContext(const CharacterBinding* binding) {
     const auto& transform = binding->registry->get<TransformComponent>(binding->self);
     SupersonicScriptContext& ctx = *binding->context;
     ctx.position[0] = transform.position.x; ctx.position[1] = transform.position.y; ctx.position[2] = transform.position.z;
-    ctx.rotation[0] = transform.rotation.x; ctx.rotation[1] = transform.rotation.y; ctx.rotation[2] = transform.rotation.z;
-    ctx.scale[0] = transform.scale.x; ctx.scale[1] = transform.scale.y; ctx.scale[2] = transform.scale.z;
 }
 
 // The entity a character call is about, or null: the binding is whole, and the token names a live entity of this scene.

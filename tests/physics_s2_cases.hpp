@@ -726,6 +726,172 @@ inline void testLockToPlaneSetsTheLocksOfASideOnGame() {
     CHECK_MSG(body.lockPosition.y && !body.lockRotation.y, "and changes nothing");
 }
 
+// ---- What the sweep found the inertia helper and the impulse calls had not been asked ------------------------------------------------------------------------------
+
+inline std::string wideObj() {
+    // A hull 2 wide, 1 tall and 1 deep whose bounds are not centred on its origin (x from 0 to 2, y from 0 to 1, z from -0.5 to 0.5): its centre is (1, 0.5, 0).
+    static std::string path;
+    if (path.empty()) {
+        const auto tag = std::chrono::steady_clock::now().time_since_epoch().count();
+        path = (std::filesystem::temp_directory_path() / ("supersonic_test_physics_s2_wide_" + std::to_string(tag) + ".obj")).string();
+        std::ofstream out(path);
+        out << prismObj({glm::vec2(0.0f, 0.0f), glm::vec2(2.0f, 0.0f), glm::vec2(2.0f, 1.0f), glm::vec2(0.0f, 1.0f)}, 1.0f);
+    }
+    return path;
+}
+
+// Every collider the solver gathers has a centre of its own and a size of its own, and the arm of an impulse at a point and the tensor it turns by are those, not the transform's origin
+// and a unit box. Closed forms, with a mass of 2 and an impulse of 1 along one axis at a point one metre from the collider's centre along another.
+inline void testTheImpulseArmAndTensorAreThoseOfEachKindOfCollider() {
+    entt::registry registry;
+    setGravity(registry, glm::vec3(0.0f));
+
+    // A capsule whose collider is offset 0.5 along x, radius 0.4, 1.6 tall: the arm is from x = 20.5, the tensor about its axis 0.5 m r^2 = 0.16 (inverse 6.25).
+    const auto capsule = registry.create();
+    registry.emplace<TransformComponent>(capsule).position = glm::vec3(20.0f, 0.0f, 0.0f);
+    {
+        auto& collider = registry.emplace<CapsuleColliderComponent>(capsule);
+        collider.radius = 0.4f;
+        collider.height = 1.6f;
+        collider.center = glm::vec3(0.5f, 0.0f, 0.0f);
+    }
+    registry.emplace<RigidBodyComponent>(capsule).mass = 2.0f;
+    CHECK(PhysicsSystem::AddImpulseAtPoint(registry, capsule, glm::vec3(0.0f, 0.0f, 1.0f), glm::vec3(21.5f, 0.0f, 0.0f)));
+    CHECK_MSG(std::fabs(registry.get<RigidBodyComponent>(capsule).angularVelocity.y + 6.25f) < 1.0e-3f, "a capsule with an offset collider: the arm starts at the collider (spin -6.25 about y, not -9.375)");
+
+    // A sphere of radius 0.7 (not the default 0.5) with its collider offset 0.5 along x, mass 2: 0.4 m r^2 = 0.392, inverse 2.5510.
+    const auto sphere = registry.create();
+    registry.emplace<TransformComponent>(sphere).position = glm::vec3(30.0f, 0.0f, 0.0f);
+    {
+        auto& collider = registry.emplace<SphereColliderComponent>(sphere);
+        collider.radius = 0.7f;
+        collider.center = glm::vec3(0.5f, 0.0f, 0.0f);
+    }
+    registry.emplace<RigidBodyComponent>(sphere).mass = 2.0f;
+    CHECK(PhysicsSystem::AddImpulseAtPoint(registry, sphere, glm::vec3(0.0f, 1.0f, 0.0f), glm::vec3(31.5f, 0.0f, 0.0f)));
+    CHECK_MSG(std::fabs(registry.get<RigidBodyComponent>(sphere).angularVelocity.z - 1.0f / 0.392f) < 1.0e-3f, "a sphere of radius 0.7 with an offset collider: 1 / (0.4 m r^2) = 2.551 about z (not 5, not 3.83)");
+    const auto scaled = registry.create();
+    registry.emplace<TransformComponent>(scaled).position = glm::vec3(35.0f, 0.0f, 0.0f);
+    registry.get<TransformComponent>(scaled).scale = glm::vec3(2.0f);
+    registry.emplace<SphereColliderComponent>(scaled).radius = 0.5f;
+    registry.emplace<RigidBodyComponent>(scaled).mass = 2.0f;
+    CHECK(PhysicsSystem::AddAngularImpulse(registry, scaled, glm::vec3(0.0f, 0.0f, 1.0f)));
+    CHECK_MSG(std::fabs(registry.get<RigidBodyComponent>(scaled).angularVelocity.z - 1.0f / 0.8f) < 1.0e-3f, "a sphere of radius 0.5 under a scale of 2 is a sphere of radius 1: 1 / (0.4 m r^2) = 1.25");
+
+    // A hull whose bounds are 2 x 1 x 1 and centred at (1, 0.5, 0) from its origin: the box of its bounds, about its own centre. About y a box of 2 by 1 has m/12 (4 + 1) = 0.8333 (inverse 1.2).
+    const auto hull = registry.create();
+    registry.emplace<TransformComponent>(hull).position = glm::vec3(100.0f, 0.0f, 0.0f);
+    registry.emplace<ConvexHullColliderComponent>(hull).sourcePath = wideObj();
+    registry.emplace<RigidBodyComponent>(hull).mass = 2.0f;
+    glm::mat3 inverse(0.0f);
+    glm::vec3 centre(0.0f);
+    CHECK_MSG(PhysicsSystem::WorldInverseInertia(registry, hull, inverse, centre), "the helper answers for the hull");
+    CHECK_MSG(glm::length(centre - glm::vec3(101.0f, 0.5f, 0.0f)) < 1.0e-4f, "and its centre is the centre of the hull's bounds, (101, 0.5, 0)");
+    CHECK_MSG(std::fabs(inverse[1][1] - 1.2f) < 1.0e-3f && std::fabs(inverse[0][0] - 1.0f / (2.0f / 12.0f * 2.0f)) < 1.0e-3f, "with the tensor of the box of its bounds (1.2 about y, 3 about x)");
+    CHECK(PhysicsSystem::AddImpulseAtPoint(registry, hull, glm::vec3(0.0f, 0.0f, 1.0f), glm::vec3(102.0f, 0.5f, 0.0f)));
+    CHECK_MSG(std::fabs(registry.get<RigidBodyComponent>(hull).angularVelocity.y + 1.2f) < 1.0e-3f, "a push 1 m along x from that centre spins it -1.2 about y");
+
+    // A hull whose file is not there has no collider the solver would gather: no inertia, the push alone.
+    const auto lost = registry.create();
+    registry.emplace<TransformComponent>(lost).position = glm::vec3(110.0f, 0.0f, 0.0f);
+    registry.emplace<ConvexHullColliderComponent>(lost).sourcePath = "no/such/hull.obj";
+    registry.emplace<RigidBodyComponent>(lost).mass = 2.0f;
+    inverse = glm::mat3(5.0f);
+    centre = glm::vec3(5.0f);
+    CHECK_MSG(!PhysicsSystem::WorldInverseInertia(registry, lost, inverse, centre), "a hull that did not load has no inertia");
+    CHECK_MSG(inverse == glm::mat3(0.0f) && centre == glm::vec3(0.0f), "and the outputs say so, whatever they held");
+    CHECK(PhysicsSystem::AddImpulseAtPoint(registry, lost, glm::vec3(0.0f, 0.0f, 1.0f), glm::vec3(111.0f, 0.0f, 0.0f)));
+    CHECK_MSG(registry.get<RigidBodyComponent>(lost).velocity.z == 0.5f && registry.get<RigidBodyComponent>(lost).angularVelocity == glm::vec3(0.0f), "the push is made and nothing spins");
+}
+
+// What is not a body that can take an impulse takes none, says so, and leaves the outputs of the inertia helper zero (not what they held).
+inline void testWhatCannotTakeAnImpulseIsRefusedAndTheOutputsAreZero() {
+    entt::registry registry;
+    setGravity(registry, glm::vec3(0.0f));
+    glm::mat3 inverse(5.0f);
+    glm::vec3 centre(5.0f);
+    const auto zeroed = [&] { return inverse == glm::mat3(0.0f) && centre == glm::vec3(0.0f); };
+    const auto garbage = [&] { inverse = glm::mat3(5.0f); centre = glm::vec3(5.0f); };
+
+    CHECK_MSG(!PhysicsSystem::WorldInverseInertia(registry, entt::null, inverse, centre) && zeroed(), "no entity: false, outputs zero");
+    const auto gone = registry.create();
+    registry.destroy(gone);
+    garbage();
+    CHECK_MSG(!PhysicsSystem::WorldInverseInertia(registry, gone, inverse, centre) && zeroed(), "a destroyed entity: false, outputs zero");
+    CHECK_MSG(!PhysicsSystem::AddImpulse(registry, gone, glm::vec3(1.0f)) && !PhysicsSystem::AddImpulseAtPoint(registry, gone, glm::vec3(1.0f), glm::vec3(0.0f)) &&
+                  !PhysicsSystem::AddAngularImpulse(registry, gone, glm::vec3(1.0f)) && !PhysicsSystem::AddImpulse(registry, entt::null, glm::vec3(1.0f)),
+              "and none of the three impulses is taken by it");
+
+    // A rigid body with a collider and no transform has no place in the world.
+    const auto placeless = registry.create();
+    registry.emplace<BoxColliderComponent>(placeless);
+    registry.emplace<RigidBodyComponent>(placeless);
+    garbage();
+    CHECK_MSG(!PhysicsSystem::WorldInverseInertia(registry, placeless, inverse, centre) && zeroed(), "no transform: false, outputs zero");
+    CHECK_MSG(!PhysicsSystem::AddImpulse(registry, placeless, glm::vec3(1.0f)) && registry.get<RigidBodyComponent>(placeless).velocity == glm::vec3(0.0f), "and it is not pushed");
+    // A collider that is no body.
+    const auto scenery = registry.create();
+    registry.emplace<TransformComponent>(scenery);
+    registry.emplace<BoxColliderComponent>(scenery);
+    garbage();
+    CHECK_MSG(!PhysicsSystem::WorldInverseInertia(registry, scenery, inverse, centre) && zeroed(), "no rigid body: false, outputs zero");
+    // A body with no collider has a place and a mass and no inertia: false for the helper.
+    const auto bare = freeBody(registry, glm::vec3(5.0f, 0.0f, 0.0f));
+    garbage();
+    CHECK_MSG(!PhysicsSystem::WorldInverseInertia(registry, bare, inverse, centre) && zeroed(), "a body with no collider: false, outputs zero");
+
+    // MoveKinematic and the radial impulse take nothing that is not what they ask for.
+    CHECK_MSG(!PhysicsSystem::MoveKinematic(registry, entt::null, glm::vec3(1.0f), kStep) && !PhysicsSystem::MoveKinematic(registry, gone, glm::vec3(1.0f), kStep), "MoveKinematic: no entity, a destroyed one: false");
+    const auto crate = dynamicBox(registry, glm::vec3(0.0f, 0.0f, 20.0f));
+    CHECK_MSG(PhysicsSystem::AddRadialImpulse(registry, glm::vec3(0.0f, 0.0f, 20.0f), std::numeric_limits<float>::infinity(), 10.0f, 0.0f) == 0 && registry.get<RigidBodyComponent>(crate).velocity == glm::vec3(0.0f),
+              "a radius that is not finite pushes nothing (it would be everything in the scene)");
+    CHECK_MSG(PhysicsSystem::AddRadialImpulse(registry, glm::vec3(0.0f, 0.0f, 20.0f), 3.0f, 10.0f, 0.0f) == 1, "the same crate in a sphere of 3 is pushed (the control)");
+    const auto trigger = dynamicBox(registry, glm::vec3(0.0f, 0.0f, 40.0f));
+    registry.get<BoxColliderComponent>(trigger).isTrigger = true;
+    CHECK_MSG(PhysicsSystem::AddRadialImpulse(registry, glm::vec3(0.0f, 0.0f, 40.0f), 3.0f, 10.0f, 0.0f) == 0 && registry.get<RigidBodyComponent>(trigger).velocity == glm::vec3(0.0f), "a trigger is not pushed by a blast");
+}
+
+// The partners list: no entity, no list; a pair of an entity with itself is no partner; a joint with nothing on its other end holds nothing apart.
+inline void testIgnoredPartnersOfWhatIsNotThere() {
+    entt::registry registry;
+    setGravity(registry, glm::vec3(0.0f));
+    const auto a = dynamicBox(registry, glm::vec3(0.0f));
+    const auto b = dynamicBox(registry, glm::vec3(5.0f, 0.0f, 0.0f));
+    std::vector<entt::entity> out{b};
+    PhysicsSystem::CollectIgnoredPartners(registry, entt::null, out);
+    const auto gone = registry.create();
+    registry.destroy(gone);
+    PhysicsSystem::CollectIgnoredPartners(registry, gone, out);
+    CHECK_MSG(out == std::vector<entt::entity>{b}, "no entity and a destroyed one add nothing (and take nothing away)");
+
+    // An exception that names an entity which is then destroyed: asked about the dead handle, nothing comes back (and the live partner is not told about a ghost).
+    const auto doomed = dynamicBox(registry, glm::vec3(9.0f, 0.0f, 0.0f));
+    PhysicsSystem::IgnoreCollision(registry, doomed, b);
+    out.assign(1, b);
+    registry.destroy(doomed);
+    PhysicsSystem::CollectIgnoredPartners(registry, doomed, out);
+    CHECK_MSG(out == std::vector<entt::entity>{b}, "a destroyed entity has no partners, though an exception still names its handle");
+    registry.ctx().get<CollisionExceptions>().pairs.clear();
+
+    // A stale exception of an entity with itself, as a hand-edited context could hold.
+    registry.ctx().emplace<CollisionExceptions>().pairs.push_back(CollisionExceptions::KeyFor(a, a));
+    out.clear();
+    PhysicsSystem::CollectIgnoredPartners(registry, a, out);
+    CHECK_MSG(out.empty(), "an entity is not its own partner");
+
+    // A joint to nothing, and to something that is gone.
+    auto& joint = registry.emplace<JointComponent>(a);
+    joint.connectedBody = entt::null;
+    PhysicsSystem::CollectIgnoredPartners(registry, a, out);
+    CHECK_MSG(out.empty(), "a joint with no other end holds nothing apart (and the null entity is not a partner)");
+    const auto other = registry.create();
+    registry.emplace<TransformComponent>(other);
+    registry.get<JointComponent>(a).connectedBody = other;
+    registry.destroy(other);
+    PhysicsSystem::CollectIgnoredPartners(registry, a, out);
+    CHECK_MSG(out.empty(), "nor does one to something that has been destroyed");
+}
+
 // ---- Who the solver will not pair --------------------------------------------------------------------------------------------------------------------------------
 
 inline void testIgnoredPartnersAreWhatTheSolverDrops() {
@@ -802,6 +968,10 @@ inline void runS2PhysicsCases() {
     testARiderOnALiftIsCarriedByTheTickNotTheSubstep();
     testLockToPlaneSetsTheLocksOfASideOnGame();
     testIgnoredPartnersAreWhatTheSolverDrops();
+    testTheImpulseArmAndTensorAreThoseOfEachKindOfCollider();
+    testWhatCannotTakeAnImpulseIsRefusedAndTheOutputsAreZero();
+    testIgnoredPartnersOfWhatIsNotThere();
+    if (!wideObj().empty()) std::remove(wideObj().c_str());
     if (!cubeObj().empty()) std::remove(cubeObj().c_str());
 }
 

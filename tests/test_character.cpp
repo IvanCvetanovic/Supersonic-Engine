@@ -447,7 +447,9 @@ void testAPlaneLockedWalkerNeverLeavesItsPlane() {
         return static_cast<float>(seed >> 8) / 16777216.0f;
     };
     for (int i = 0; i < 600; ++i) {
-        const glm::vec3 wish(8.0f * next() - 4.0f, 0.0f, 8.0f * next() - 4.0f);
+        const float wishX = 8.0f * next() - 4.0f;
+        const float wishZ = 8.0f * next() - 4.0f;
+        const glm::vec3 wish(wishX, 0.0f, wishZ);
         if (i % 90 == 45) pilot.velocity.y = 7.0f;
         step(registry, pilot, wish);
         const float z = positionOf(registry, pilot.entity).z;
@@ -634,9 +636,9 @@ struct Lift {
 };
 
 // A kinematic platform, 8 x 0.5 x 8, its top at y = 0.
-Lift makeLift(entt::registry& registry) {
+Lift makeLift(entt::registry& registry, entt::entity hint = entt::null) {
     Lift lift;
-    lift.entity = registry.create();
+    lift.entity = hint == entt::null ? registry.create() : registry.create(hint);
     registry.emplace<TransformComponent>(lift.entity).position = glm::vec3(0.0f, -0.25f, 0.0f);
     registry.emplace<BoxColliderComponent>(lift.entity).size = glm::vec3(8.0f, 0.5f, 8.0f);
     registry.emplace<RigidBodyComponent>(lift.entity).isKinematic = true;
@@ -795,12 +797,14 @@ void testAParentedFloorIsNotCarriedAndSaysSoOnce() {
     entt::registry registry;
     const entt::entity parent = registry.create();
     registry.emplace<TransformComponent>(parent);
-    Lift lift = makeLift(registry);
+    Lift lift = makeLift(registry, static_cast<entt::entity>(70002));   // a number no other case of this process has used: the log remembers numbers
     registry.emplace<HierarchyComponent>(lift.entity).parent = parent;
     Pilot pilot;
     pilot.entity = hero(registry, glm::vec3(0.0f, 0.92f, 0.0f));
+    const int atStart = CharacterController::LoggedWarnings();
     for (int i = 0; i < 10; ++i) step(registry, pilot, glm::vec3(0.0f));
     const int before = CharacterController::LoggedWarnings();
+    CHECK_MSG(before - atStart == 1, "standing on a parented floor logs one line, when it is first found (" + std::to_string(before - atStart) + ")");
     CHECK_MSG(groundedOf(registry, pilot.entity), "it is grounded on the parented platform (the floor is a floor)");
     CHECK_MSG(controllerOf(registry, pilot.entity).state.floorEntity == entt::null, "but it does not track it");
     for (int t = 0; t < 60; ++t) {
@@ -808,7 +812,7 @@ void testAParentedFloorIsNotCarriedAndSaysSoOnce() {
         step(registry, pilot, glm::vec3(0.0f));
     }
     CHECK_MSG(closeTo(positionOf(registry, pilot.entity).x, 0.0f, 1.0e-3f), "so the platform leaves from under it");
-    CHECK_MSG(CharacterController::LoggedWarnings() - before <= 1, "and the warning is logged at most once for the character, however many ticks it stands there");
+    CHECK_MSG(CharacterController::LoggedWarnings() == before, "and not again, however many ticks it stands there");
 
     entt::registry family;
     const entt::entity mother = family.create();
@@ -948,10 +952,79 @@ void testWhatIsNotACharacterIsRefusedAndNothingChanges() {
     CHECK_MSG(!still.refused && still.moved == glm::vec3(0.0f) && registry.get<RigidBodyComponent>(good).velocity == glm::vec3(0.0f), "a tick of 0 moves nothing and writes a zero velocity");
     CHECK_MSG(!CharacterController::Move(registry, good, glm::vec3(0.0f), kTick).refused, "and the character is a character");
 
-    // The log: a refusal for a reason that is a mistake of the game's is logged once per entity and reason, not on every tick.
+    // The log: a refusal for a reason that is a mistake of the game's is logged once per entity and reason, not on every tick. The entity is one no other case of this process has used (the
+    // log remembers an entity's number, and a fresh registry hands the low numbers out again), so that the count is exactly the lines this entity is owed.
+    const entt::entity unlucky = registry.create(static_cast<entt::entity>(70001));
+    registry.emplace<TransformComponent>(unlucky);
+    registry.emplace<RigidBodyComponent>(unlucky).isKinematic = true;
+    registry.emplace<CharacterControllerComponent>(unlucky);
     const int logged = CharacterController::LoggedWarnings();
-    for (int i = 0; i < 20; ++i) CharacterController::Move(registry, noCollider, glm::vec3(1.0f, 0.0f, 0.0f), kTick);
-    CHECK_MSG(CharacterController::LoggedWarnings() - logged <= 1, "twenty refusals of one entity log at most one line");
+    for (int i = 0; i < 20; ++i) CharacterController::Move(registry, unlucky, glm::vec3(1.0f, 0.0f, 0.0f), kTick);
+    CHECK_MSG(CharacterController::LoggedWarnings() - logged == 1, "twenty refusals of one entity, for having no collider, log one line");
+    const entt::entity mother = registry.create();
+    registry.emplace<TransformComponent>(mother);
+    registry.emplace<HierarchyComponent>(unlucky).parent = mother;
+    for (int i = 0; i < 20; ++i) CharacterController::Move(registry, unlucky, glm::vec3(1.0f, 0.0f, 0.0f), kTick);
+    CHECK_MSG(CharacterController::LoggedWarnings() - logged == 2, "and a second reason for the same entity is a second line (the reason is part of what is remembered)");
+}
+
+// "Up" is the controller's own: a character whose up is +z, in a world laid on its back, stands on a slab whose top is z = 0 and stops at a wall across x, and an up that is not a unit
+// vector is the same direction (the length is taken out); one that is zero or not finite is the world's +y (the field says so), and the ordinary scene is then the same scene.
+void testTheUpOfACharacterIsItsOwn() {
+    entt::registry registry;
+    slab(registry, glm::vec3(0.0f, 0.0f, -0.5f), glm::vec3(60.0f, 60.0f, 1.0f));   // a floor, its top at z = 0
+    slab(registry, glm::vec3(6.0f, 0.0f, 3.0f), glm::vec3(1.0f, 60.0f, 8.0f));     // a wall, its face at x = 5.5
+    const entt::entity who = hero(registry, glm::vec3(0.0f, 0.0f, 3.0f), Kind::Sphere);
+    controllerOf(registry, who).up = glm::vec3(0.0f, 0.0f, 2.0f);
+    glm::vec3 velocity(0.0f);
+    const auto tick = [&](float walk) {
+        velocity.x = walk;
+        velocity.z -= 9.81f * kTick;
+        const CharacterMoveResult result = CharacterController::Move(registry, who, velocity, kTick);
+        velocity = result.velocity;
+    };
+    for (int i = 0; i < 60; ++i) tick(0.0f);
+    CHECK_MSG(groundedOf(registry, who) && closeTo(positionOf(registry, who).z, 0.5f + 0.02f, 3.0e-3f), "up (0, 0, 2): it lands on the slab under it and stands a skin's width above it: at " + str(positionOf(registry, who)));
+    CHECK_MSG(nearVec(controllerOf(registry, who).state.floorNormal, glm::vec3(0.0f, 0.0f, 1.0f), 1.0e-4f), "and the floor it stands on is the slab, whose normal is +z");
+    for (int i = 0; i < 120; ++i) tick(4.0f);
+    CHECK_MSG(controllerOf(registry, who).state.onWall && closeTo(positionOf(registry, who).x, 5.5f - 0.5f - 0.02f, 3.0e-3f), "it walks to the wall and stops a skin's width from it: at " + str(positionOf(registry, who)));
+    CHECK_MSG(nearVec(controllerOf(registry, who).state.wallNormal, glm::vec3(-1.0f, 0.0f, 0.0f), 1.0e-4f) && groundedOf(registry, who), "the wall's normal is -x, and the floor is still under it");
+
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    const float infinity = std::numeric_limits<float>::infinity();
+    for (const glm::vec3& degenerate : {glm::vec3(0.0f), glm::vec3(nan, 1.0f, 0.0f), glm::vec3(infinity, 0.0f, 0.0f), glm::vec3(0.0f, 5.0e-7f, 0.0f)}) {
+        entt::registry open;
+        ground(open);
+        Pilot pilot;
+        pilot.entity = hero(open, glm::vec3(0.0f, 0.92f, 0.0f));
+        controllerOf(open, pilot.entity).up = degenerate;
+        settle(open, pilot, 20);
+        CHECK_MSG(groundedOf(open, pilot.entity) && closeTo(positionOf(open, pilot.entity).y, 0.92f, 2.0e-3f), "an up of " + str(degenerate) + " is the world's +y: the walker stands on the ground at " + str(positionOf(open, pilot.entity)));
+        CHECK_MSG(CharacterController::TrySetHeight(open, pilot.entity, 1.0f) && closeTo(positionOf(open, pilot.entity).y, 0.52f, 2.0e-3f) && closeTo(positionOf(open, pilot.entity).x, 0.0f, 1.0e-6f),
+                  "and a crouch keeps its feet where they were along it (" + str(positionOf(open, pilot.entity)) + ")");
+    }
+}
+
+// A box has a flat bottom and no round edge to ride up on, so it meets a step with its face and the climb is the controller's own: a step within the offset is climbed, one a little above
+// it and one a metre high are walls, and the box stops a skin's width from the face (the half of its width, 0.4, and the skin).
+void testABoxClimbsTheStepsWithinTheOffsetAndNoOther() {
+    for (const float height : {0.25f, 0.35f, 1.0f}) {
+        entt::registry registry;
+        ground(registry);
+        slab(registry, glm::vec3(6.5f, height * 0.5f, 0.0f), glm::vec3(7.0f, height, 20.0f));   // the step: its face at x = 3
+        Pilot pilot;
+        pilot.entity = hero(registry, glm::vec3(0.0f, 0.92f, 0.0f), Kind::Box);
+        controllerOf(registry, pilot.entity).stepHeight = 0.3f;
+        settle(registry, pilot, 10);
+        for (int i = 0; i < 120; ++i) step(registry, pilot, glm::vec3(3.0f, 0.0f, 0.0f));
+        const glm::vec3 at = positionOf(registry, pilot.entity);
+        if (height < 0.3f) {
+            CHECK_MSG(at.x > 5.0f && closeTo(at.y, height + 0.92f, 3.0e-3f), "a box climbs a step of " + std::to_string(height) + " with stepHeight 0.3: at " + str(at));
+        } else {
+            CHECK_MSG(closeTo(at.x, 3.0f - 0.4f - 0.02f, 4.0e-3f) && closeTo(at.y, 0.92f, 3.0e-3f) && controllerOf(registry, pilot.entity).state.onWall,
+                      "a box meets a step of " + std::to_string(height) + " as a wall, a skin's width from its face: at " + str(at));
+        }
+    }
 }
 
 // The kinds of character: a box and a sphere stand, walk and stop at walls as the capsule does.
@@ -998,6 +1071,372 @@ void testTrySetHeightKeepsTheFeetAndRefusesWhereThereIsNoRoom() {
     CHECK_MSG(!CharacterController::TrySetHeight(registry, entt::null, 1.0f), "and so is no entity");
     const entt::entity box = hero(registry, glm::vec3(30.0f, 0.92f, 0.0f), Kind::Box);
     CHECK_MSG(!CharacterController::TrySetHeight(registry, box, 1.0f), "only a capsule has a height to set");
+}
+
+// A seeded generator of numbers the same on every compiler, for the scenes made by seed.
+struct Rng {
+    uint64_t state;
+    explicit Rng(uint64_t seed) : state(seed * 6364136223846793005ull + 1442695040888963407ull) { next(); next(); }
+    uint32_t next() {
+        state = state * 6364136223846793005ull + 1442695040888963407ull;
+        return static_cast<uint32_t>(state >> 33);
+    }
+    double unit() { return static_cast<double>(next()) / 2147483648.0; }
+    double range(double lo, double hi) { return lo + (hi - lo) * unit(); }
+    int integer(int lo, int hi) { return lo + static_cast<int>(next() % static_cast<uint32_t>(hi - lo + 1)); }
+    // Three draws in a fixed order. The arguments of a call are evaluated in whatever order the compiler likes (GCC from the right, Clang from the left), so a generator that draws inside one
+    // would make other scenes on another compiler: the numbers a run prints would not be the numbers of the machine next to it.
+    glm::vec3 vector(double lo, double hi) {
+        const float x = static_cast<float>(range(lo, hi));
+        const float y = static_cast<float>(range(lo, hi));
+        const float z = static_cast<float>(range(lo, hi));
+        return glm::vec3(x, y, z);
+    }
+};
+
+// ================================================================================================
+// 4b. What the statement-deletion sweep found nobody had asked (ARCHITECTURE.md 7p; docs/planning/2026-12-06-s2-mutants)
+// ================================================================================================
+
+// What is not an entity at all is refused and logs nothing (it is no mistake of the game's that can be told from the call); what is an entity and not a character logs one line, however often.
+void testWhatIsNoEntityIsRefusedWithoutALogLine() {
+    entt::registry registry;
+    const int logged = CharacterController::LoggedWarnings();
+    CHECK_MSG(CharacterController::Move(registry, entt::null, glm::vec3(1.0f, 0.0f, 0.0f), kTick).refused, "no entity is refused");
+    const entt::entity gone = registry.create();
+    registry.destroy(gone);
+    CHECK_MSG(CharacterController::Move(registry, gone, glm::vec3(1.0f, 0.0f, 0.0f), kTick).refused, "a destroyed entity is refused");
+    CHECK_MSG(!CharacterController::TrySetHeight(registry, gone, 1.0f), "and has no height");
+    CHECK_MSG(CharacterController::LoggedWarnings() == logged, "and neither is a line in the log");
+    const entt::entity plain = registry.create(static_cast<entt::entity>(70010));
+    registry.emplace<TransformComponent>(plain);
+    for (int i = 0; i < 5; ++i) CHECK_MSG(CharacterController::Move(registry, plain, glm::vec3(1.0f, 0.0f, 0.0f), kTick).refused, "an entity that is not a character is refused every time");
+    CHECK_MSG(CharacterController::LoggedWarnings() - logged == 1, "and says so once (" + std::to_string(CharacterController::LoggedWarnings() - logged) + " lines)");
+}
+
+// A tick of 0 is a call that moves nothing: the velocity comes back exactly as it went in (no surface is taken out of it), and what the last real Move found is left as it was.
+void testATickOfNothingChangesNothingAndHandsTheVelocityBack() {
+    entt::registry registry;
+    ground(registry);
+    slab(registry, glm::vec3(5.0f, 2.0f, 0.0f), glm::vec3(1.0f, 4.0f, 30.0f));
+    Pilot pilot;
+    pilot.entity = hero(registry, glm::vec3(3.0f, 0.92f, 0.0f));
+    settle(registry, pilot, 5);
+    for (int i = 0; i < 30; ++i) step(registry, pilot, glm::vec3(4.0f, 0.0f, 0.0f));
+    const CharacterControllerComponent::State before = controllerOf(registry, pilot.entity).state;
+    CHECK_MSG(before.onWall && before.grounded, "against the wall on the floor");
+    const glm::vec3 at = positionOf(registry, pilot.entity);
+    const glm::vec3 asked(3.0f, -5.0f, 0.25f);
+    const CharacterMoveResult nothing = CharacterController::Move(registry, pilot.entity, asked, 0.0f);
+    CHECK_MSG(!nothing.refused && nothing.slides == 0 && nothing.moved == glm::vec3(0.0f), "a tick of 0 is not refused, moves nothing and slides nowhere");
+    CHECK_MSG(sameBits(nothing.velocity, asked), "and hands the velocity back exactly as it was asked (the wall and the floor take none of it out)");
+    const CharacterControllerComponent::State after = controllerOf(registry, pilot.entity).state;
+    CHECK_MSG(after.onWall == before.onWall && after.grounded == before.grounded && sameBits(after.wallNormal, before.wallNormal) && sameBits(after.floorNormal, before.floorNormal) &&
+                  after.ticksSinceGrounded == before.ticksSinceGrounded && sameBits(after.lastPosition, before.lastPosition) && positionOf(registry, pilot.entity) == at,
+              "and what it knew of the world is what it was");
+
+    entt::registry air;
+    const entt::entity flyer = hero(air, glm::vec3(0.0f, 10.0f, 0.0f));
+    for (int i = 0; i < 3; ++i) CharacterController::Move(air, flyer, glm::vec3(0.0f, -1.0f, 0.0f), kTick);
+    CHECK_MSG(controllerOf(air, flyer).state.ticksSinceGrounded == 3u, "three ticks in the air");
+    CharacterController::Move(air, flyer, glm::vec3(0.0f, -1.0f, 0.0f), 0.0f);
+    CHECK_MSG(controllerOf(air, flyer).state.ticksSinceGrounded == 3u, "a tick of 0 is not one of them");
+}
+
+// A position lock on x or y holds that axis as one on z does (the plane-locked walker of 2D games is z; a top-down game locks y).
+void testALockedAxisIsNotMovedOnAnyOfTheThree() {
+    for (int axis = 0; axis < 3; ++axis) {
+        entt::registry registry;
+        const entt::entity who = hero(registry, glm::vec3(0.0f, 10.0f, 0.0f));
+        registry.get<RigidBodyComponent>(who).lockPosition[axis] = true;
+        for (int i = 0; i < 12; ++i) CharacterController::Move(registry, who, glm::vec3(3.0f, 2.0f, 1.0f), kTick);
+        const glm::vec3 at = positionOf(registry, who);
+        const glm::vec3 started(0.0f, 10.0f, 0.0f);
+        const std::string name = std::string("lock on ") + "xyz"[axis];
+        CHECK_MSG(at[axis] == started[axis], name + ": that axis is where it was, to the bit (" + str(at) + ")");
+        CHECK_MSG(registry.get<RigidBodyComponent>(who).velocity[axis] == 0.0f, name + ": and the body has no velocity along it");
+        for (int other = 0; other < 3; ++other) {
+            if (other == axis) continue;
+            CHECK_MSG(std::fabs(at[other] - started[other]) > 0.02f, name + ": the others move (" + str(at) + ")");
+        }
+    }
+}
+
+// The controller's own band, not the scene's: a collider 5 mm off the floor has a collider fattened by the skin that is 15 mm into it, which is the character standing a skin's width
+// above the floor (rounded a little), not an overlap to be pushed out of, though the scene's own band for a cast is 12 mm.
+void testTheSkinIsAContactNotAnOverlapForAnyGapUpToTheSkin() {
+    for (const float gap : {0.020f, 0.012f, 0.005f}) {
+        entt::registry registry;
+        ground(registry);
+        const entt::entity who = hero(registry, glm::vec3(0.0f, 0.9f + gap, 0.0f));
+        const glm::vec3 at = positionOf(registry, who);
+        const CharacterMoveResult idle = CharacterController::Move(registry, who, glm::vec3(0.0f), kTick);
+        CHECK_MSG(!idle.refused && positionOf(registry, who) == at && idle.moved == glm::vec3(0.0f), "a gap of " + std::to_string(gap * 1000.0f) + " mm: idle, it is left where it is (" + str(positionOf(registry, who)) + ")");
+        CHECK_MSG(groundedOf(registry, who), "and it is grounded");
+    }
+}
+
+// The hook a game gives Move (S35's one-way platforms are this): it is asked about every candidate after the controller's own filter, with the user pointer it was given, and a hit it
+// rejects is walked through. The wall at 4.5 is rejected here and the one at 8 is not.
+struct RejectOne {
+    entt::entity entity{entt::null};
+    int asked{0};
+};
+bool rejectOne(void* user, const ShapeCastHit& candidate) {
+    auto* reject = static_cast<RejectOne*>(user);
+    ++reject->asked;
+    return candidate.entity != reject->entity;
+}
+
+void testTheGamesOwnHookDecidesWhatIsAnObstacle() {
+    entt::registry registry;
+    ground(registry);
+    const entt::entity first = slab(registry, glm::vec3(5.0f, 2.0f, 0.0f), glm::vec3(1.0f, 4.0f, 30.0f));
+    slab(registry, glm::vec3(8.5f, 2.0f, 0.0f), glm::vec3(1.0f, 4.0f, 30.0f));
+    Pilot pilot;
+    pilot.entity = hero(registry, glm::vec3(0.0f, 0.92f, 0.0f));
+    settle(registry, pilot, 10);
+    RejectOne reject;
+    reject.entity = first;
+    CharacterMoveOptions options;
+    options.accept = &rejectOne;
+    options.acceptUser = &reject;
+    for (int i = 0; i < 180; ++i) {
+        pilot.velocity.x = 4.0f;
+        pilot.velocity.y -= pilot.gravity * kTick;
+        pilot.last = CharacterController::Move(registry, pilot.entity, pilot.velocity, kTick, options);
+        pilot.velocity = pilot.last.velocity;
+    }
+    CHECK_MSG(reject.asked > 0, "the hook was asked");
+    CHECK_MSG(closeTo(positionOf(registry, pilot.entity).x, 8.0f - 0.4f - 0.02f, 3.0e-3f), "the wall it rejected is walked through and the next one stops it: x " + std::to_string(positionOf(registry, pilot.entity).x));
+    CHECK_MSG(groundedOf(registry, pilot.entity), "and it is standing");
+}
+
+// Two walls in one Move: the one reported is the most vertical, and of two equally vertical walls the one with the lower entity index, whichever was met first.
+void testTheWallItReportsIsTheMostVerticalThenTheLowerEntity() {
+    for (const bool xWallFirst : {true, false}) {
+        entt::registry registry;
+        ground(registry);
+        entt::entity xWall = entt::null, zWall = entt::null;
+        const auto makeX = [&] { xWall = slab(registry, glm::vec3(3.5f, 3.0f, 0.0f), glm::vec3(1.0f, 6.0f, 40.0f)); };   // its face at x = 3
+        const auto makeZ = [&] { zWall = slab(registry, glm::vec3(0.0f, 3.0f, 3.5f), glm::vec3(40.0f, 6.0f, 1.0f)); };   // its face at z = 3
+        if (xWallFirst) { makeX(); makeZ(); } else { makeZ(); makeX(); }
+        const entt::entity who = hero(registry, glm::vec3(0.0f, 0.92f, 0.0f));
+        const glm::vec3 start = positionOf(registry, who);
+        // One long Move (a second of it at 6 m/s along x and 3 along z): it meets the wall across x at x = 2.58 with z at 1.3, slides along it, and meets the wall across z.
+        const CharacterMoveResult result = CharacterController::Move(registry, who, glm::vec3(6.0f, 0.0f, 3.0f), 1.0f);
+        const auto& state = controllerOf(registry, who).state;
+        const std::string name = xWallFirst ? "the lower entity is the one met first" : "the lower entity is the one met second";
+        CHECK_MSG(result.slides == 2, name + ": it slid twice (" + std::to_string(result.slides) + ")");
+        CHECK_MSG(sameBits(result.moved, positionOf(registry, who) - start), name + ": and moved is what the position moved by");
+        CHECK_MSG(closeTo(positionOf(registry, who).x, 3.0f - 0.4f - 0.02f, 3.0e-3f) && closeTo(positionOf(registry, who).z, 3.0f - 0.4f - 0.02f, 3.0e-3f), name + ": in the corner of the two: " + str(positionOf(registry, who)));
+        const glm::vec3 expected = xWallFirst ? glm::vec3(-1.0f, 0.0f, 0.0f) : glm::vec3(0.0f, 0.0f, -1.0f);
+        CHECK_MSG(state.onWall && nearVec(state.wallNormal, expected, 1.0e-3f), name + ": the wall it reports is the lower one's, " + str(expected) + " (" + str(state.wallNormal) + ")");
+    }
+    // A leaning wall is less vertical than a straight one: met after the straight one it does not take its place. The straight wall's face is at x = 3; the leaning one, across z, leans away
+    // over the floor by 0.6 rad (its normal looks up by 0.565, under the limit's 0.69, so it is a wall of 56 degrees), with its face at z = 3 at a height of 1.
+    entt::registry registry;
+    ground(registry);
+    slab(registry, glm::vec3(3.5f, 3.0f, 0.0f), glm::vec3(1.0f, 6.0f, 40.0f));
+    slab(registry, glm::vec3(0.0f, 3.0f, 4.976f), glm::vec3(40.0f, 6.0f, 1.0f), glm::vec3(0.6f, 0.0f, 0.0f));
+    const entt::entity who = hero(registry, glm::vec3(0.0f, 0.92f, 0.0f));
+    const CharacterMoveResult result = CharacterController::Move(registry, who, glm::vec3(6.0f, 0.0f, 3.0f), 1.0f);
+    const auto& state = controllerOf(registry, who).state;
+    CHECK_MSG(result.slides >= 2 && closeTo(positionOf(registry, who).x, 3.0f - 0.4f - 0.02f, 3.0e-3f) && positionOf(registry, who).z > 2.0f, "it met both: " + str(positionOf(registry, who)) + ", " + std::to_string(result.slides) + " slides");
+    CHECK_MSG(state.onWall && nearVec(state.wallNormal, glm::vec3(-1.0f, 0.0f, 0.0f), 1.0e-3f), "the wall reported is the straight one it met first, not the leaning one it met after (" + str(state.wallNormal) + ")");
+}
+
+// What a character is put into more than it can be pushed out of in one Move: 0.5 m of it is pushed out (and no more), and what is left is a hit at distance 0 that the Move reports as a
+// surface it slid on. And several colliders at once, the shallowest of the lowest index: the deepest is pushed out of first, which gets the character out of all of them in one pass.
+void testWhatIsTooDeepIsPushedOutByHalfAMetrePerMove() {
+    entt::registry registry;
+    slab(registry, glm::vec3(20.0f, 0.0f, 0.0f), glm::vec3(40.0f, 10.0f, 40.0f));   // a block of rock, x from 0 to 40
+    const entt::entity who = hero(registry, glm::vec3(1.0f, 0.0f, 0.0f));
+    const CharacterMoveResult first = CharacterController::Move(registry, who, glm::vec3(0.0f, 0.0f, 6.0f), kTick);
+    CHECK_MSG(closeTo(positionOf(registry, who).x, 0.5f, 2.0e-3f), "half a metre out in one Move, no more: x " + std::to_string(positionOf(registry, who).x));
+    CHECK_MSG(first.slides >= 1 && controllerOf(registry, who).state.onWall, "and what is left of it is a surface it is against, not a silent giving up");
+    CharacterController::Move(registry, who, glm::vec3(0.0f), kTick);
+    CHECK_MSG(closeTo(positionOf(registry, who).x, 0.0f, 2.0e-3f), "another half metre in the next: x " + std::to_string(positionOf(registry, who).x));
+    CharacterController::Move(registry, who, glm::vec3(0.0f), kTick);
+    CHECK_MSG(closeTo(positionOf(registry, who).x, -0.42f, 2.0e-3f) && penetrationOf(registry, who) < 1.0e-3f, "and the third takes it the rest of the way, a skin's width from the rock: x " + std::to_string(positionOf(registry, who).x));
+
+    // Asked to walk INTO the rock from deep inside it: the bound is spent, what is left is a surface the motion goes into, the motion is taken out of it, and the end is a place, not a NaN.
+    entt::registry deeper;
+    slab(deeper, glm::vec3(20.0f, 0.0f, 0.0f), glm::vec3(40.0f, 10.0f, 40.0f));
+    const entt::entity pushed = hero(deeper, glm::vec3(1.0f, 0.0f, 0.0f));
+    const CharacterMoveResult into = CharacterController::Move(deeper, pushed, glm::vec3(6.0f, 0.0f, 0.0f), kTick);
+    const glm::vec3 where = positionOf(deeper, pushed);
+    CHECK_MSG(!into.refused && std::isfinite(where.x) && std::isfinite(where.y) && std::isfinite(where.z) && closeTo(where.x, 0.5f, 2.0e-3f), "walking into the rock from deep inside it: pushed out by the bound and not further in, at " + str(where));
+    CHECK_MSG(std::isfinite(into.velocity.x) && into.velocity.x <= 1.0e-4f, "and none of the walk is left in the velocity it is given back (" + str(into.velocity) + ")");
+}
+
+void testTheDeepestOfSeveralOverlapsIsLeftFirst() {
+    // Six boxes whose faces across x are 4 to 14 cm into a sphere's fattened collider at the origin (radius 0.5 and the skin 0.02). The casts list what ties in the walk's order, which is the
+    // LAST entity made first, so the deepest is made first of them: if the deepest were not chosen the shallowest of the overlaps would be, and it takes a pass to leave each.
+    entt::registry registry;
+    for (int i = 0; i < 6; ++i) {
+        const float depth = 0.14f - 0.02f * static_cast<float>(i);
+        slab(registry, glm::vec3(0.52f - depth + 5.0f, 0.0f, 0.0f), glm::vec3(10.0f, 10.0f, 10.0f));
+    }
+    const entt::entity who = hero(registry, glm::vec3(0.0f), Kind::Sphere);
+    CharacterController::Move(registry, who, glm::vec3(0.0f), kTick);
+    CHECK_MSG(closeTo(positionOf(registry, who).x, -0.14f, 1.5e-3f), "pushed out of the deepest of them (14 cm), which is out of all six: x " + std::to_string(positionOf(registry, who).x));
+    CHECK_MSG(penetrationOf(registry, who) < 1.0e-3f, "and outside every one of them");
+}
+
+// What the character is inside comes before what it only touches, whichever the walk meets first: a wall made first (met last) with a floor made after it (met first) at the same distance 0.
+void testWhatItIsInsideComesBeforeWhatItOnlyTouches() {
+    entt::registry registry;
+    slab(registry, glm::vec3(0.35f + 0.5f, 3.0f, 0.0f), glm::vec3(1.0f, 6.0f, 20.0f));   // the wall, its face at x = 0.35: a capsule of radius 0.4 at the origin is 5 cm into it, and 7 with its skin
+    ground(registry);
+    const entt::entity who = hero(registry, glm::vec3(0.0f, 0.92f, 0.0f));
+    CharacterController::Move(registry, who, glm::vec3(0.0f), kTick);
+    CHECK_MSG(closeTo(positionOf(registry, who).x, -0.07f, 3.0e-3f) && penetrationOf(registry, who) < 1.0e-3f, "idle, standing on the floor, it is pushed out of the wall it is in: x " + std::to_string(positionOf(registry, who).x));
+}
+
+// A dynamic body is pushed once per Move however many times the slide meets it. A wedge of a turned wall and a turned crate sends a capsule that is walking into both back and forth between
+// them, so that it meets the crate again after the wall (found by a search over seeded scenes: 36 of 1056 met a crate twice in one Move, and this is the smallest of them, written out
+// by hand). The expected velocity is the one push of the first meeting, 5 kg given pushImpulse 10 times the speed it closed at, and is a number this build recorded: a second push of
+// the same crate in the same Move would make it 4.57 m/s and not 3.65.
+void testACrateIsPushedOncePerMoveHoweverOftenItIsMet() {
+    entt::registry registry;
+    ground(registry);
+    slab(registry, glm::vec3(-0.94f, 1.0f, 0.389f), glm::vec3(0.717f, 1.284f, 0.810f), glm::vec3(0.0f, -0.645f, -0.045f));
+    const entt::entity crate = slab(registry, glm::vec3(-0.496f, 0.5f, -0.813f), glm::vec3(0.6f, 0.6f, 0.6f), glm::vec3(0.0f, 0.4f, 0.0f));
+    registry.emplace<RigidBodyComponent>(crate).mass = 5.0f;
+    const entt::entity who = hero(registry, glm::vec3(0.0f, 0.92f, 0.0f));
+    controllerOf(registry, who).pushImpulse = 10.0f;
+    const CharacterMoveResult result = CharacterController::Move(registry, who, glm::vec3(-1.92f, 0.0f, -0.96f), 1.0f);
+    const glm::vec3 pushed = registry.get<RigidBodyComponent>(crate).velocity;
+    CHECK_MSG(result.slides >= 3, "the Move slid three times or more, between the wall and the crate (" + std::to_string(result.slides) + ")");
+    CHECK_MSG(closeTo(pushed.x, -1.42233f, 3.0e-3f) && closeTo(pushed.z, -3.36412f, 3.0e-3f) && pushed.y == 0.0f, "the crate took one push: " + str(pushed));
+}
+
+// A clutter of overlaps (three to seven turned boxes through the origin, a character in the middle of them) is left in four passes, not in as many as it takes: the passes are bounded, and
+// what is left of the clutter after them is what the next Move deals with. Found by a search over seeded scenes (33 of 5974 end elsewhere with the bound removed, by 3 to 9 cm); two of them
+// are written out here by their seed and their end is a number this build recorded.
+void testAClutterOfOverlapsIsLeftInFourPasses() {
+    struct Case {
+        int scene;
+        glm::vec3 expected;
+    };
+    for (const Case& c : {Case{305, glm::vec3(-0.12475f, -0.12101f, -0.03049f)}, Case{326, glm::vec3(-0.13281f, 0.04876f, 0.05008f)}}) {
+        Rng rng(static_cast<uint64_t>(c.scene) * 7777u + 11u);
+        entt::registry registry;
+        const int boxes = rng.integer(3, 7);
+        for (int i = 0; i < boxes; ++i) {
+            const glm::vec3 centre = rng.vector(-0.9, 0.9);
+            const glm::vec3 size = rng.vector(0.3, 1.5);
+            const glm::vec3 rotation = rng.vector(-1.5, 1.5);
+            slab(registry, centre, size, rotation);
+        }
+        const entt::entity who = hero(registry, glm::vec3(0.0f), c.scene % 2 == 0 ? Kind::Sphere : Kind::Capsule);
+        CHECK_MSG(penetrationOf(registry, who) > 0.03f, "scene " + std::to_string(c.scene) + ": it starts inside the clutter");
+        CharacterController::Move(registry, who, glm::vec3(0.0f), kTick);
+        CHECK_MSG(nearVec(positionOf(registry, who), c.expected, 3.0e-3f), "scene " + std::to_string(c.scene) + ": four passes and no more leave it at " + str(c.expected) + " (" + str(positionOf(registry, who)) + ")");
+    }
+}
+
+// A step counts as a slide (it is one of the times a Move re-aimed its motion), and with a single slide allowed the step is the last thing the Move does. A box climbs it in one Move.
+void testAStepIsASlideAndTheLastOneWhenOnlyOneIsAllowed() {
+    for (const int allowed : {4, 1}) {
+        entt::registry registry;
+        ground(registry);
+        slab(registry, glm::vec3(6.5f, 0.125f, 0.0f), glm::vec3(7.0f, 0.25f, 20.0f));   // the step: its face at x = 3, top 0.25
+        Pilot walker;
+        walker.gravity = 0.0f;   // a floor under a falling character is a slide of its own: with one allowed, a walker pressed into it by gravity would never get a slide to walk with
+        walker.entity = hero(registry, glm::vec3(2.0f, 0.92f, 0.0f), Kind::Box);
+        controllerOf(registry, walker.entity).stepHeight = 0.3f;
+        controllerOf(registry, walker.entity).maxSlides = allowed;
+        settle(registry, walker, 10);
+        int climbs = 0, withoutASlide = 0, most = 0;
+        for (int i = 0; i < 60; ++i) {
+            const float y = positionOf(registry, walker.entity).y;
+            const CharacterMoveResult result = step(registry, walker, glm::vec3(3.0f, 0.0f, 0.0f));
+            most = std::max(most, result.slides);
+            if (positionOf(registry, walker.entity).y > y + 0.2f) {
+                ++climbs;
+                if (result.slides < 1) ++withoutASlide;
+            }
+        }
+        const std::string name = "with " + std::to_string(allowed) + " slides allowed";
+        CHECK_MSG(climbs == 1 && withoutASlide == 0, name + ": the Move that climbed the step re-aimed its motion (" + std::to_string(climbs) + " climbs, " + std::to_string(withoutASlide) + " without a slide)");
+        CHECK_MSG(most == 1 && closeTo(positionOf(registry, walker.entity).y, 0.25f + 0.92f, 3.0e-3f), name + ": the climb is one slide and nothing else slid (" + std::to_string(most) + "), and it is up on the step");
+    }
+    // A step with a wall 0.25 m behind its edge, taken at 30 m/s (half a metre a tick): the Move that climbs has more motion left than the step has room for, and with one slide allowed the
+    // step is the slide it was given and the wall is not a second one.
+    entt::registry walled;
+    ground(walled);
+    slab(walled, glm::vec3(6.5f, 0.125f, 0.0f), glm::vec3(7.0f, 0.25f, 20.0f));
+    slab(walled, glm::vec3(3.75f, 1.5f, 0.0f), glm::vec3(1.0f, 2.0f, 20.0f));   // its face at x = 3.25, 0.25 m past the step's edge
+    Pilot sprinter;
+    sprinter.gravity = 0.0f;
+    sprinter.entity = hero(walled, glm::vec3(2.0f, 0.92f, 0.0f), Kind::Box);
+    controllerOf(walled, sprinter.entity).stepHeight = 0.3f;
+    controllerOf(walled, sprinter.entity).maxSlides = 1;
+    settle(walled, sprinter, 5);
+    int stepped = 0, mostSlides = 0;
+    for (int i = 0; i < 10; ++i) {
+        const float y = positionOf(walled, sprinter.entity).y;
+        const CharacterMoveResult result = step(walled, sprinter, glm::vec3(30.0f, 0.0f, 0.0f));
+        mostSlides = std::max(mostSlides, result.slides);
+        if (positionOf(walled, sprinter.entity).y > y + 0.2f) ++stepped;
+    }
+    CHECK_MSG(stepped == 1 && mostSlides == 1, "with one slide allowed and a wall behind the step it climbs once and no Move slides twice (" + std::to_string(stepped) + " climbs, at most " + std::to_string(mostSlides) + " slides)");
+    CHECK_MSG(closeTo(positionOf(walled, sprinter.entity).x, 3.25f - 0.4f - 0.02f, 4.0e-3f) && closeTo(positionOf(walled, sprinter.entity).y, 0.25f + 0.92f, 3.0e-3f), "and it ends on the step against the wall: " + str(positionOf(walled, sprinter.entity)));
+}
+
+// Leaving the floor takes what it knew of it: no floor, no velocity of a floor, and a floor that is not moving gives nothing, not a rounding error.
+void testTheFloorIsForgottenInTheAirAndAFloorThatStaysCarriesNothing() {
+    entt::registry registry;
+    Lift lift = makeLift(registry);
+    Pilot pilot;
+    pilot.entity = hero(registry, glm::vec3(0.0f, 0.92f, 0.0f));
+    for (int t = 0; t < 30; ++t) {
+        PhysicsSystem::MoveKinematic(registry, lift.entity, registry.get<TransformComponent>(lift.entity).position + glm::vec3(2.0f * kTick, 0.0f, 0.0f), kTick);
+        step(registry, pilot, glm::vec3(0.0f));
+    }
+    CHECK_MSG(controllerOf(registry, pilot.entity).state.floorEntity == lift.entity && closeTo(controllerOf(registry, pilot.entity).state.floorVelocity.x, 2.0f, 0.05f), "riding the lift: it is the floor and it moves at 2 m/s");
+    pilot.velocity.y = 7.0f;
+    step(registry, pilot, glm::vec3(0.0f));
+    CHECK_MSG(!groundedOf(registry, pilot.entity), "a jump leaves it");
+    CHECK_MSG(controllerOf(registry, pilot.entity).state.floorEntity == entt::null && controllerOf(registry, pilot.entity).state.floorVelocity == glm::vec3(0.0f), "and in the air there is no floor and no velocity of one");
+
+    // A floor that has been turned and is now still: the character on it is carried by nothing, to the bit, for as long as it stays.
+    entt::registry still;
+    Lift turned = makeLift(still);
+    still.get<TransformComponent>(turned.entity).rotation = glm::vec3(0.0f, 0.7f, 0.0f);
+    Pilot rider;
+    rider.entity = hero(still, glm::vec3(1.3f, 0.92f, 0.4f));
+    settle(still, rider, 20);
+    const glm::vec3 where = positionOf(still, rider.entity);
+    bool exact = true;
+    for (int i = 0; i < 120; ++i) {
+        step(still, rider, glm::vec3(0.0f));
+        exact = exact && sameBits(positionOf(still, rider.entity), where) && controllerOf(still, rider.entity).state.floorVelocity == glm::vec3(0.0f);
+    }
+    CHECK_MSG(controllerOf(still, rider.entity).state.floorEntity == turned.entity, "it stands on the turned floor");
+    CHECK_MSG(exact, "and 120 ticks later it is exactly where it was: a floor that does not move carries nothing, a turn of it included");
+}
+
+// TrySetHeight: an ignored partner is not in the way of standing up, and a refusal gives the position back.
+void testStandingUpIgnoresTheIgnoredAndARefusalChangesNothing() {
+    entt::registry registry;
+    ground(registry);
+    const entt::entity roof = slab(registry, glm::vec3(0.0f, 1.9f, 0.0f), glm::vec3(4.0f, 0.4f, 4.0f));   // underside y = 1.7
+    Pilot pilot;
+    pilot.entity = hero(registry, glm::vec3(0.0f, 0.92f, 0.0f));
+    settle(registry, pilot, 10);
+    CHECK(CharacterController::TrySetHeight(registry, pilot.entity, 1.0f));
+    const glm::vec3 crouched = positionOf(registry, pilot.entity);
+    CHECK_MSG(!CharacterController::TrySetHeight(registry, pilot.entity, 1.8f), "under the roof it cannot stand up");
+    CHECK_MSG(sameBits(positionOf(registry, pilot.entity), crouched) && closeTo(registry.get<CapsuleColliderComponent>(pilot.entity).height, 1.0f, 1.0e-7f), "and the refusal left the position and the height as they were, to the bit");
+    PhysicsSystem::IgnoreCollision(registry, pilot.entity, roof);
+    CHECK_MSG(CharacterController::TrySetHeight(registry, pilot.entity, 1.8f), "a roof the game told the solver to ignore is not in the way");
+    CHECK_MSG(CharacterController::TrySetHeight(registry, pilot.entity, 1.8f), "and standing at the height it already has is a success");
+    registry.get<TransformComponent>(pilot.entity).position.x = -0.0f;
+    const glm::vec3 before = positionOf(registry, pilot.entity);
+    CHECK_MSG(CharacterController::TrySetHeight(registry, pilot.entity, 1.8f) && sameBits(positionOf(registry, pilot.entity), before), "and it changes nothing, to the bit (a hash folds the sign of a zero)");
 }
 
 // ================================================================================================
@@ -1129,18 +1568,6 @@ Outcome collideAndSlide(D3 position, D3 motion, double R, const std::vector<Obb>
 
 } // namespace ref
 
-struct Rng {
-    uint64_t state;
-    explicit Rng(uint64_t seed) : state(seed * 6364136223846793005ull + 1442695040888963407ull) { next(); next(); }
-    uint32_t next() {
-        state = state * 6364136223846793005ull + 1442695040888963407ull;
-        return static_cast<uint32_t>(state >> 33);
-    }
-    double unit() { return static_cast<double>(next()) / 2147483648.0; }
-    double range(double lo, double hi) { return lo + (hi - lo) * unit(); }
-    int integer(int lo, int hi) { return lo + static_cast<int>(next() % static_cast<uint32_t>(hi - lo + 1)); }
-};
-
 ref::Obb obbOfEntity(entt::registry& registry, entt::entity entity) {
     ref::Obb box;
     PhysicsShape shape;
@@ -1162,19 +1589,24 @@ struct GeneratedScene {
 
 GeneratedScene generate(entt::registry& registry, Rng& rng, bool keepOffThePath = false) {
     GeneratedScene scene;
-    glm::vec3 direction(static_cast<float>(rng.range(-1.0, 1.0)), static_cast<float>(rng.range(-1.0, 1.0)), static_cast<float>(rng.range(-1.0, 1.0)));
+    glm::vec3 direction = rng.vector(-1.0, 1.0);
     if (glm::length(direction) < 0.1f) direction = glm::vec3(1.0f, 0.0f, 0.0f);
     scene.direction = glm::normalize(direction);
     scene.distance = static_cast<float>(rng.range(0.3, 8.0));
     const int count = rng.integer(2, 6);
     for (int i = 0; i < count; ++i) {
         const float along = static_cast<float>(rng.range(0.2, 1.1)) * scene.distance;
-        glm::vec3 lateral(static_cast<float>(rng.range(-1.6, 1.6)), static_cast<float>(rng.range(-1.6, 1.6)), static_cast<float>(rng.range(-1.6, 1.6)));
+        glm::vec3 lateral = rng.vector(-1.6, 1.6);
         // Some scenes keep every box well off the path (3 to 5 m to one side), so that there are clear paths among the blocked ones.
-        if (keepOffThePath) lateral = glm::normalize(glm::cross(scene.direction, glm::vec3(static_cast<float>(rng.range(-1.0, 1.0)), 1.0f, static_cast<float>(rng.range(-1.0, 1.0))))) * static_cast<float>(rng.range(3.0, 5.0));
+        if (keepOffThePath) {
+            const float sideX = static_cast<float>(rng.range(-1.0, 1.0));
+            const float sideZ = static_cast<float>(rng.range(-1.0, 1.0));
+            const float away = static_cast<float>(rng.range(3.0, 5.0));
+            lateral = glm::normalize(glm::cross(scene.direction, glm::vec3(sideX, 1.0f, sideZ))) * away;
+        }
         const glm::vec3 centre = scene.direction * along + lateral;
-        const glm::vec3 size(static_cast<float>(rng.range(0.2, 3.0)), static_cast<float>(rng.range(0.2, 3.0)), static_cast<float>(rng.range(0.2, 3.0)));
-        const glm::vec3 rotation(static_cast<float>(rng.range(-1.5, 1.5)), static_cast<float>(rng.range(-1.5, 1.5)), static_cast<float>(rng.range(-1.5, 1.5)));
+        const glm::vec3 size = rng.vector(0.2, 3.0);
+        const glm::vec3 rotation = rng.vector(-1.5, 1.5);
         scene.boxes.push_back(obbOfEntity(registry, slab(registry, centre, size, rotation)));
     }
     return scene;
@@ -1537,8 +1969,24 @@ void runTests() {
     testAParentedFloorIsNotCarriedAndSaysSoOnce();
     testTheControllerWalksThroughWhatTheSolverIsToldToIgnore();
     testWhatIsNotACharacterIsRefusedAndNothingChanges();
+    testTheUpOfACharacterIsItsOwn();
+    testABoxClimbsTheStepsWithinTheOffsetAndNoOther();
     testABoxAndASphereAreCharactersToo();
     testTrySetHeightKeepsTheFeetAndRefusesWhereThereIsNoRoom();
+    testWhatIsNoEntityIsRefusedWithoutALogLine();
+    testATickOfNothingChangesNothingAndHandsTheVelocityBack();
+    testALockedAxisIsNotMovedOnAnyOfTheThree();
+    testTheSkinIsAContactNotAnOverlapForAnyGapUpToTheSkin();
+    testTheGamesOwnHookDecidesWhatIsAnObstacle();
+    testTheWallItReportsIsTheMostVerticalThenTheLowerEntity();
+    testWhatIsTooDeepIsPushedOutByHalfAMetrePerMove();
+    testTheDeepestOfSeveralOverlapsIsLeftFirst();
+    testWhatItIsInsideComesBeforeWhatItOnlyTouches();
+    testAClutterOfOverlapsIsLeftInFourPasses();
+    testACrateIsPushedOncePerMoveHoweverOftenItIsMet();
+    testAStepIsASlideAndTheLastOneWhenOnlyOneIsAllowed();
+    testTheFloorIsForgottenInTheAirAndAFloorThatStaysCarriesNothing();
+    testStandingUpIgnoresTheIgnoredAndARefusalChangesNothing();
     testTheControllerAgreesWithAnIndependentReferenceOnRandomScenes();
     testCapsulesAndBoxesNeverEndInsideAndReachTheEndOfAClearPath();
     testTheControllersStateIsInTheHashOnlyForAnEntityThatHasIt();
@@ -1549,4 +1997,4 @@ void runTests() {
 
 } // namespace
 
-TEST_MAIN("test_character", 1560)
+TEST_MAIN("test_character", 1800)

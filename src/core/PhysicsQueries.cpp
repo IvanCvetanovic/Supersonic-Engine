@@ -1533,8 +1533,7 @@ float PhysicsSystem::RestingBand(const entt::registry& registry) {
     // A correction of 0 works nothing out, and a sunk body goes on sinking: the factor is capped (at 0.05 it is 19).
     const float correction = std::max(solver.correction, 0.05f);
     const float resting = solver.slop + ((1.0f - correction) / correction) * gravity * step * step;
-    const float band = 2.0f * resting;
-    if (!std::isfinite(band)) return kShapeCastRestDepth;
+    const float band = 2.0f * resting;   // every input is finite and bounded by now, so is this; and a NaN would lose to the constant in the max
     return std::min(std::max(kShapeCastRestDepth, band), 1.0f);
 }
 

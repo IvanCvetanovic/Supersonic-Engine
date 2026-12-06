@@ -779,6 +779,13 @@ static void testContactSurfaceClassifiesFloorWallCeiling() {
         CHECK_MSG(ContactSurface::Classify(equal, self, up, limit).floorEntity == lower, "two equal floors: the lower entity index");
         std::swap(equal[0], equal[1]);
         CHECK_MSG(ContactSurface::Classify(equal, self, up, limit).floorEntity == lower, "in either order");
+
+        // Two equally vertical walls: the lower entity's, whichever the list names first.
+        std::vector<PhysicsSystem::Contact> walls = {makeContact(wall, self, glm::vec3(-1.0f, 0.0f, 0.0f)), makeContact(other, self, glm::vec3(0.0f, 0.0f, -1.0f))};
+        const glm::vec3 lowerWallNormal = wall < other ? glm::vec3(-1.0f, 0.0f, 0.0f) : glm::vec3(0.0f, 0.0f, -1.0f);
+        CHECK_MSG(glm::length(ContactSurface::Classify(walls, self, up, limit).wallNormal - lowerWallNormal) < 1.0e-6f, "two equally vertical walls: the lower entity's normal");
+        std::swap(walls[0], walls[1]);
+        CHECK_MSG(glm::length(ContactSurface::Classify(walls, self, up, limit).wallNormal - lowerWallNormal) < 1.0e-6f, "in either order");
     }
 
     // THE TRACKER'S EVENTS say the same through the other overload, for self as a and as b, every scene above.
@@ -884,4 +891,4 @@ static void runTests() {
     testAContactWithNoEntityIsIgnoredAndTheRestAreNot();
 }
 
-TEST_MAIN("test_contacts", 240)
+TEST_MAIN("test_contacts", 265)
