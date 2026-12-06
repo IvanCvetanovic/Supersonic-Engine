@@ -84,6 +84,7 @@ constexpr uint64_t kRandomDomain = 0x52414e444f4dull;         // "RANDOM"
 constexpr uint64_t kExceptionsDomain = 0x49474e4f5245ull;     // "IGNORE"
 constexpr uint64_t kBodyLimitsDomain = 0x4c494d4954534247ull;   // "LIMITSBG": a body's gravity scale and speed limits, when any is set (S2)
 constexpr uint64_t kCharacterDomain = 0x4348415241435452ull;   // "CHARACTR": a character controller's state (S2)
+constexpr uint64_t kPlatformDomain = 0x504c4154464f524dull;    // "PLATFORM": a moving platform's place on its path (S35)
 
 // The entity's group names folded as the names SORTED AND UNIQUE, whatever order the component holds
 // them in. GroupsComponent keeps that invariant in every mutator and the codec's reader restores it,
@@ -330,6 +331,18 @@ uint64_t Compute(const entt::registry& registry) {
             hash = mix(hash, &floor, sizeof(floor));
             const uint32_t since = state.ticksSinceGrounded;
             hash = mix(hash, &since, sizeof(since));
+        }
+
+        // WHERE A MOVING PLATFORM IS ON ITS PATH (S35), only for an entity that has the component: a tick writes the segment, the distance along it and the wait that is
+        // left, and the next tick reads them, so they are state by the rule at the top of StateHash.hpp. The path, the speed and the pause are authored and are not
+        // (the table of a tile collider and a character controller's slope limit are not either); the platform's transform and velocity are hashed above, as any
+        // body's. A scene with none contributes nothing, so no pinned value moves.
+        if (const auto* platform = registry.try_get<const MovingPlatformComponent>(entity)) {
+            hash = mix(hash, &kPlatformDomain, sizeof(kPlatformDomain));
+            hash = mix(hash, &platform->segment, sizeof(platform->segment));
+            hash = mixFloat(hash, platform->along);
+            const int32_t waiting = platform->pauseLeft;
+            hash = mix(hash, &waiting, sizeof(waiting));
         }
 
         // WHERE A SCRIPT IS, which is the rule at the top of the header applied

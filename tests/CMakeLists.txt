@@ -54,6 +54,9 @@ add_engine_test(test_nav)
 add_engine_test(test_renderplan)
 add_engine_test(test_sprite)
 add_engine_test(test_tilemap)
+# Tile collision, one-way platforms and moving platforms (S35): the shape table and the seam rule, a body on, across and against a grid of cells held to the
+# same colliders made of boxes, hulls and slopes, the queries and the shape cast over the cells, one-way contacts, and a platform that carries what stands on it.
+add_engine_test(test_tilecollision)
 add_engine_test(test_uilayer)
 
 # The simulation's own sin, cos, asin, atan2 and pow, pinned bit for bit so the

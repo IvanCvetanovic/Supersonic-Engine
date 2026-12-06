@@ -13,10 +13,11 @@
 // (tests/test_determinism.cpp's kCanonical) and a shared function would be exactly that edit. The
 // differential test in tests/test_queries.cpp holds the two to the same answer about what touches.
 //
-// ORDER. A walk visits colliders in the solver's gather order: boxes, capsules, spheres, hulls, terrain.
-// An entity with several colliders is visited once, as the first of Box, Capsule, Sphere, Heightfield, Hull -
+// ORDER. A walk visits colliders in the solver's gather order: boxes, capsules, spheres, hulls, terrain, tile maps.
+// An entity with several colliders is visited once, as the first of Box, Capsule, Sphere, Heightfield, Hull, TileGrid -
 // the hull loop skips an entity that has any of the others, the heightfield loop skips only a Box, a
-// Capsule or a Sphere, so an entity with a hull AND a terrain is the terrain. Every result that is a
+// Capsule or a Sphere, so an entity with a hull AND a terrain is the terrain, and the tile loop (S35) skips an
+// entity that has any collider of the rest, so a map is a map only when nothing else on its entity is solid. Every result that is a
 // list is in that order (the overlaps), or sorted by distance with the gather index as the tie-break
 // (RaycastAll), so it is the same on every machine and library for a given registry history.
 //
@@ -40,6 +41,7 @@
 #include "core/PhysicsSettings.hpp"
 #include "core/RayGeometry.hpp"
 #include "core/ShapeSweep.hpp"
+#include "core/TileGrid.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -162,7 +164,7 @@ struct QueryShape {
     // would report solid ground for anything anywhere above the landscape. Capsule and Hull are S3's: the old
     // queries answered both as a Box, and the legacy bodies below still do. The first three keep their numbers
     // because the memo keys on them.
-    enum class Kind { Box, Sphere, Heightfield, Capsule, Hull };
+    enum class Kind { Box, Sphere, Heightfield, Capsule, Hull, TileGrid };
 
     entt::entity entity{entt::null};
     Kind kind{Kind::Box};
@@ -201,11 +203,14 @@ struct QueryShape {
     glm::vec3 hullOrigin{0.0f};
     bool hullUsable{false};
 
-    // Terrain only: the grid, and the frame a query has to be taken into.
+    // Terrain and tile maps: the grid, and the frame a query has to be taken into. A tile map (S35) has the map and its collider in place of the heightfield,
+    // and the same frame: the entity's unit axes and its largest axis scale, so that a cell is a unit square.
     const Heightfield* field{nullptr};
     glm::vec3 fieldOrigin{0.0f};
     glm::mat3 fieldAxes{1.0f};
     float fieldScale{1.0f};
+    const TilemapComponent* tiles{nullptr};
+    const TilemapColliderComponent* tileCollider{nullptr};
 };
 
 // Everything the placement of a Box, Sphere, Capsule or Hull produces: what a memo slot holds.
@@ -394,6 +399,23 @@ bool rayHitsHeightfield(const QueryShape& shape, const glm::vec3& origin, const 
     return true;
 }
 
+// A ray against a tile map, in the map's own space (core/TileGrid.hpp): the cells are walked in the order the ray crosses them and tested exactly, so a ray over a
+// gap falls through it, a ray along a floor meets the cell that ends it, and a slope is hit at its hypotenuse. A ray that begins inside a solid cell is at distance 0.
+bool rayHitsTileGrid(const QueryShape& shape, const glm::vec3& origin, const glm::vec3& ray, float maxDistance, float& outDistance, glm::vec3& outNormal,
+                     bool* outStartsInside) {
+    if (!shape.tiles || !shape.tileCollider) return false;
+    const glm::mat3 intoField = glm::transpose(shape.fieldAxes);
+    const float inverseScale = 1.0f / shape.fieldScale;
+    const glm::vec3 localOrigin = intoField * (origin - shape.fieldOrigin) * inverseScale;
+    const glm::vec3 localRay = intoField * ray;
+    float localDistance = 0.0f;
+    glm::vec3 localNormal(0.0f, 1.0f, 0.0f);
+    if (!TileGrid::Raycast(*shape.tiles, *shape.tileCollider, localOrigin, localRay, maxDistance * inverseScale, localDistance, localNormal, outStartsInside)) return false;
+    outDistance = localDistance * shape.fieldScale;
+    outNormal = shape.fieldAxes * localNormal;
+    return true;
+}
+
 // Walks every collider in the solver's gather order and hands each to `visit` as a QueryShape - once
 // `wanted(entity, isTrigger, layer, collidesWith)` has said so, which is where a query's ignore, trigger
 // and layer filters go: BEFORE the matrix work rather than after it.
@@ -557,6 +579,53 @@ void forEachShape(entt::registry& registry, Wanted&& wanted, Visit&& visit) {
 
         visit(shape);
     }
+
+    // Tile maps last (S35), as the solver gathers them: an entity with any other collider is that and not a map. The bounds are the grid the narrowphase works in (the
+    // world box of the uniform-scale frame), which IS a superset of what a query asks about, so the walks may reject on them, unlike terrain's.
+    for (auto entity : registry.view<TilemapColliderComponent>()) {
+        if (registry.any_of<BoxColliderComponent, CapsuleColliderComponent, SphereColliderComponent, ConvexHullColliderComponent,
+                            HeightfieldColliderComponent>(entity)) continue;
+        if (inactive(entity)) continue;
+
+        const auto* transform = registry.try_get<TransformComponent>(entity);
+        const auto* tiles = registry.try_get<TilemapComponent>(entity);
+        if (!transform || !tiles) continue;
+
+        const auto& collider = registry.get<TilemapColliderComponent>(entity);
+        if (!TileGrid::Valid(*tiles, collider)) continue;
+        if (!wanted(entity, collider.isTrigger, collider.layer, collider.collidesWith)) continue;
+
+        const glm::mat4 world = parentWorldMatrix(registry, entity) * transform->getModelMatrix();
+
+        QueryShape shape;
+        shape.entity = entity;
+        shape.kind = QueryShape::Kind::TileGrid;
+        shape.isTrigger = collider.isTrigger;
+        shape.tiles = tiles;
+        shape.tileCollider = &collider;
+        shape.fieldOrigin = glm::vec3(world[3]);
+
+        float largestScale = 0.0f;
+        for (int axis = 0; axis < 3; ++axis) {
+            const glm::vec3 column = glm::vec3(world[axis]);
+            const float length = glm::length(column);
+            shape.fieldAxes[axis] = length > 1e-6f ? column / length : glm::vec3(axis == 0, axis == 1, axis == 2);
+            largestScale = std::max(largestScale, length);
+        }
+        shape.fieldScale = largestScale > 1e-6f ? largestScale : 1.0f;
+
+        // The solver's own arithmetic (PhysicsSystem.cpp, the tile gather): the box of the grid in the uniform-scale frame.
+        const glm::vec3 localMin = TileGrid::LocalMin(*tiles, collider);
+        const glm::vec3 localMax = TileGrid::LocalMax(*tiles, collider);
+        const glm::vec3 localCentre = (localMin + localMax) * 0.5f;
+        const glm::vec3 localHalf = (localMax - localMin) * 0.5f * shape.fieldScale;
+        shape.centre = shape.fieldOrigin + shape.fieldAxes * (localCentre * shape.fieldScale);
+        shape.halfExtent = glm::abs(shape.fieldAxes[0]) * localHalf.x + glm::abs(shape.fieldAxes[1]) * localHalf.y + glm::abs(shape.fieldAxes[2]) * localHalf.z;
+        shape.bounds = shape.halfExtent;
+        shape.placeable = finite(shape.fieldOrigin) && finite(shape.fieldAxes) && std::isfinite(shape.fieldScale) && finite(shape.centre) && finite(shape.halfExtent);
+
+        visit(shape);
+    }
 }
 
 // ---- The legacy shape tests, as one switch ------------------------------------------------------------------
@@ -578,6 +647,10 @@ ShapeRay legacyShapeRay(const QueryShape& shape, const glm::vec3& origin, const 
         break;
     case QueryShape::Kind::Heightfield:
         out.hit = rayHitsHeightfield(shape, origin, ray, maxDistance, out.distance, out.normal);
+        break;
+    case QueryShape::Kind::TileGrid:
+        // A kind that did not exist before S35 has no old answer to keep: it is the cells, as every other query asks them.
+        out.hit = rayHitsTileGrid(shape, origin, ray, maxDistance, out.distance, out.normal, &out.startsInside);
         break;
     case QueryShape::Kind::Box:
     case QueryShape::Kind::Capsule:
@@ -653,6 +726,9 @@ ShapeRay exactShapeRay(const QueryShape& shape, const glm::vec3& origin, const g
     }
     case QueryShape::Kind::Heightfield:
         out.hit = rayHitsHeightfield(shape, origin, ray, maxDistance, out.distance, out.normal);
+        return out;
+    case QueryShape::Kind::TileGrid:
+        out.hit = rayHitsTileGrid(shape, origin, ray, maxDistance, out.distance, out.normal, &out.startsInside);
         return out;
     }
     out.hit = hit.hit;
@@ -924,6 +1000,40 @@ bool overlapAgainstPlaced(const QueryShape& target, const Probe& probe, PhysicsS
         out.depth = std::max(local.points[deepest].penetration * target.fieldScale, 0.0f);
         return true;
     }
+
+    case QueryShape::Kind::TileGrid: {
+        if (!target.tiles || !target.tileCollider) return false;
+        // The same frame change as terrain's, and the same narrowphase the solver collides the pair with, seam rule included, with no margin and no one-way rule: a query
+        // is about the shapes, and a one-way tile is a slab to it.
+        const glm::mat3 intoField = glm::transpose(target.fieldAxes);
+        const float inverseScale = 1.0f / target.fieldScale;
+        const auto toField = [&](const glm::vec3& position) {
+            return intoField * (position - target.fieldOrigin) * inverseScale;
+        };
+
+        TileGrid::Manifold local;
+        const TileGrid::Options options;
+        if (probeIsBox) {
+            CollisionSAT::Obb box;
+            box.centre = toField(probe.centre);
+            box.halfExtent = probe.halfExtent * inverseScale;
+            box.axes = intoField * probe.axes;
+            TileGrid::CollideObb(*target.tiles, *target.tileCollider, box, options, local);
+        } else {
+            TileGrid::CollideCapsule(*target.tiles, *target.tileCollider, toField(probe.endA), toField(probe.endB), probe.radius * inverseScale, options, local);
+        }
+        local.Finish();
+        if (local.count == 0 || local.speculative) return false;
+
+        int deepest = 0;
+        for (int i = 1; i < local.count; ++i) {
+            if (local.points[i].penetration > local.points[deepest].penetration) deepest = i;
+        }
+        out.normal = target.fieldAxes * local.points[deepest].normal;
+        out.depth = std::max(local.points[deepest].penetration * target.fieldScale, 0.0f);
+        out.part = local.points[deepest].cell;
+        return true;
+    }
     }
     return false;
 }
@@ -970,6 +1080,12 @@ bool pointInPlaced(const QueryShape& target, const glm::vec3& point) {
         const float inverseScale = 1.0f / target.fieldScale;
         // Under the surface and within the slab's thickness - which is what the sphere test of radius zero asks.
         return target.field->CollideSphere(intoField * (point - target.fieldOrigin) * inverseScale, 0.0f).count > 0;
+    }
+    case QueryShape::Kind::TileGrid: {
+        if (!target.tiles || !target.tileCollider) return false;
+        const glm::mat3 intoField = glm::transpose(target.fieldAxes);
+        const float inverseScale = 1.0f / target.fieldScale;
+        return TileGrid::ContainsPoint(*target.tiles, *target.tileCollider, intoField * (point - target.fieldOrigin) * inverseScale);
     }
     }
     return false;
@@ -1071,6 +1187,7 @@ QueryFilter QueryFilter::ForMover(const entt::registry& registry, entt::entity m
     else if (const auto* sphere = registry.try_get<SphereColliderComponent>(mover)) { layer = sphere->layer; collidesWith = sphere->collidesWith; }
     else if (const auto* terrain = registry.try_get<HeightfieldColliderComponent>(mover)) { layer = terrain->layer; collidesWith = terrain->collidesWith; }
     else if (const auto* hull = registry.try_get<ConvexHullColliderComponent>(mover)) { layer = hull->layer; collidesWith = hull->collidesWith; }
+    else if (const auto* grid = registry.try_get<TilemapColliderComponent>(mover)) { layer = grid->layer; collidesWith = grid->collidesWith; }
     else found = false;
 
     if (found) {
@@ -1399,12 +1516,14 @@ bool castAgainst(const QueryShape& target, const Probe& probe, const ShapeSweep:
         out.fraction = 0.0f;
         out.distance = 0.0f;
         out.penetration = overlap.depth;
+        out.part = overlap.part;
         out.normal = ShapeSweep::UnitNormal(overlap.normal);
         out.point = ShapeSweep::ContactPoint(caster, glm::vec3(0.0f), out.normal, -overlap.depth, tolerance);
         return true;
     }
 
     ShapeSweep::Result result;
+    uint32_t part = kNoPart;
     switch (target.kind) {
     case QueryShape::Kind::Box:
         result = ShapeSweep::SweepObb(caster, motion, obbOf(target), tolerance);
@@ -1458,10 +1577,70 @@ bool castAgainst(const QueryShape& target, const Probe& probe, const ShapeSweep:
         }
         break;
     }
+    case QueryShape::Kind::TileGrid: {
+        if (!target.tiles || !target.tileCollider) return false;
+        // Into the map's own space, as terrain's is, and swept cell by cell: the cells under the swept box (TileGrid::ForEachCandidate, row-major, the order the solver
+        // collides them in), each against the exact shape the solver collides (a box, a slab, a slope's prism). A hit on a face that a solid neighbour covers is no hit (the
+        // seam rule: a shape resting on one cell and cast along the floor would otherwise meet the next cell's near face at the seam and stop); it is not the nearest hit
+        // of the map in any case, because the shape touching that interior face is already touching the surface in front of it.
+        const glm::mat3 intoField = glm::transpose(target.fieldAxes);
+        const float inverseScale = 1.0f / target.fieldScale;
+        const auto toField = [&](const glm::vec3& position) { return intoField * (position - target.fieldOrigin) * inverseScale; };
+        ShapeSweep::Caster local;
+        local.box = caster.box;
+        glm::vec3 low(0.0f), high(0.0f);
+        if (caster.box) {
+            local.obb.centre = toField(caster.obb.centre);
+            local.obb.halfExtent = caster.obb.halfExtent * inverseScale;
+            local.obb.axes = intoField * caster.obb.axes;
+            const glm::vec3 reach = glm::abs(local.obb.axes[0]) * local.obb.halfExtent.x + glm::abs(local.obb.axes[1]) * local.obb.halfExtent.y +
+                                    glm::abs(local.obb.axes[2]) * local.obb.halfExtent.z;
+            low = local.obb.centre - reach;
+            high = local.obb.centre + reach;
+        } else {
+            local.endA = toField(caster.endA);
+            local.endB = toField(caster.endB);
+            local.radius = caster.radius * inverseScale;
+            low = glm::min(local.endA, local.endB) - glm::vec3(local.radius);
+            high = glm::max(local.endA, local.endB) + glm::vec3(local.radius);
+        }
+        const glm::vec3 localMotion = intoField * motion * inverseScale;
+        if (!(glm::length(localMotion) >= 1.0e-8f)) return false;
+        const float localTolerance = tolerance * inverseScale;
+        const glm::vec3 sweptLow = glm::min(low, low + localMotion) - glm::vec3(localTolerance);
+        const glm::vec3 sweptHigh = glm::max(high, high + localMotion) + glm::vec3(localTolerance);
+
+        ShapeSweep::Result nearest;
+        TileGrid::ForEachCandidate(*target.tiles, *target.tileCollider, sweptLow, sweptHigh, [&](uint32_t column, uint32_t row, const TileGrid::ShapeInfo& info) {
+            TileGrid::CellShape cell;
+            if (!TileGrid::CellShapeOf(*target.tileCollider, column, row, info, cell)) return;
+            ShapeSweep::Result swept = cell.box ? ShapeSweep::SweepObb(local, localMotion, cell.obb, localTolerance)
+                                                : ShapeSweep::SweepHullPiece(local, localMotion, cell.hull, localTolerance);
+            if (!swept.hit) return;
+            // The seam rule on the hit: a hit on a covered face is no hit, and a hit at a covered face's corner leans no way the floor does not (a round shape resting on
+            // one cell and cast along the floor touches the next cell's corner with a normal tilted by a sinking's worth of x). The motion then slides along what is left of it.
+            glm::vec3 hitNormal = swept.normal;
+            if (!TileGrid::ApplySeamRule(*target.tiles, *target.tileCollider, column, row, info, swept.point, hitNormal)) return;
+            if (glm::dot(localMotion, hitNormal) >= -ShapeSweep::kGrazingCos * glm::length(localMotion)) return;
+            swept.normal = hitNormal;
+            // The nearest, the earlier cell on a tie (a strict compare, in row-major order).
+            if (!nearest.hit || swept.t < nearest.t) {
+                nearest = swept;
+                part = row * target.tiles->width + column;
+            }
+        });
+        if (nearest.hit) {
+            result = nearest;
+            result.normal = target.fieldAxes * nearest.normal;
+            result.point = target.fieldOrigin + target.fieldAxes * (nearest.point * target.fieldScale);
+        }
+        break;
+    }
     }
     if (!result.hit) return false;
 
     out.hit = true;
+    out.part = part;
     out.fraction = result.t;
     out.distance = result.t * length;
     out.point = result.point;

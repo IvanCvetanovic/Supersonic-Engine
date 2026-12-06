@@ -142,6 +142,11 @@ inline constexpr float kShapeCastSceneRestDepth = -1.0f;
 // body under load, passes its own skin through ShapeCastOptions::initialOverlapDepth (3 cm holds every stack measured).
 inline constexpr float kShapeCastRestDepth = 0.012f;
 
+// Which PART of a collider a hit or an overlap was with, for a collider that is made of parts: the cell of a tilemap collider (row * width + column,
+// TileGrid::kNoCell), kNoPart for every collider that is one shape. Added in S35 so that a controller can tell a one-way cell of a map from its
+// solid ones; every reader that existed ignores it.
+inline constexpr uint32_t kNoPart = 0xFFFFFFFFu;
+
 // What a cast reports. Defined before ShapeCastOptions, whose accept hook is handed one.
 struct ShapeCastHit {
     entt::entity entity{entt::null};
@@ -180,6 +185,9 @@ struct ShapeCastHit {
 
     // Advance steps the winning sweep took (for the tests and the speed suite's counts).
     uint8_t iterations{0};
+
+    // The part of the target the hit is with (S35): a tilemap's cell, as row * width + column; kNoPart for a target that is one shape.
+    uint32_t part{kNoPart};
 };
 
 struct ShapeCastOptions {
@@ -343,6 +351,9 @@ public:
         // that needs a true separation has to iterate.)
         float depth{0.0f};
         bool isTrigger{false};
+
+        // The part of the collider the deepest point is on (S35): a tilemap's cell, as row * width + column; kNoPart for a collider that is one shape.
+        uint32_t part{kNoPart};
     };
 
     // ---- The three queries every game has had, and how exact they are -----------------

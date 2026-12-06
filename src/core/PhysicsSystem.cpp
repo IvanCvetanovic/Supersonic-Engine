@@ -8,8 +8,10 @@
 #include "core/HeightfieldCache.hpp"
 #include "core/Joints.hpp"
 #include "core/Log.hpp"
+#include "core/OneWay.hpp"
 #include "core/PhysicsSettings.hpp"
 #include "core/SimCounts.hpp"
+#include "core/TileGrid.hpp"
 
 #include <glm/gtc/quaternion.hpp>
 #include <glm/gtx/quaternion.hpp>
@@ -65,7 +67,11 @@ float combineFriction(float a, float b) {
 // immovable, it is the only shape whose collision lives outside CollisionSAT,
 // and it is a SURFACE rather than a volume. Folding it in with the others would
 // mean every one of those three facts becoming a branch somewhere.
-enum class Shape { Box, Sphere, Capsule, Heightfield, Hull };
+//
+// TileGrid (S35) is the heightfield's sibling: a tilemap's cells, one static proxy for the whole map whose narrowphase asks only the cells under the other
+// shape (core/TileGrid.hpp). It is entered FIRST in the pair chain (below), because the hull branch takes every partner that is not a box for a capsule: a hull body
+// against a grid has to be collided as the hull it is.
+enum class Shape { Box, Sphere, Capsule, Heightfield, Hull, TileGrid };
 
 struct Body {
     entt::entity entity{entt::null};
@@ -103,6 +109,13 @@ struct Body {
     // The grid itself, owned by the registry's HeightfieldCache and valid for
     // as long as the step is.
     const Heightfield* field{nullptr};
+
+    // ---- Tile grids only (S35) ----
+    //
+    // The map and its collider, valid for the step as every other pointer here is (nothing in a step adds or removes a component). The frame is the
+    // heightfield's: fieldOrigin, fieldScale (the largest axis scale, one number, so that a cell stays a unit square) and the unit axes.
+    const TilemapComponent* tiles{nullptr};
+    const TilemapColliderComponent* tileCollider{nullptr};
 
     // The entity's world ORIGIN, which for a heightfield is not `centre`: the
     // grid is not centred on it, so `centre` carries the offset to the middle
@@ -757,6 +770,8 @@ void PhysicsSystem::Update(entt::registry& registry, float deltaTime,
     const auto inactive = [&registry, anyInactive](entt::entity entity) {
         return anyInactive && !Activation::IsActive(registry, entity);
     };
+    // Whether any collider is a one-way platform (S35), read once: a scene with none pays this one lookup and nothing per pair.
+    const bool anyOneWay = registry.storage<OneWayPlatformComponent>().size() > 0;
     const auto jointIsOff = [&registry, &inactive](entt::entity jointEntity, const JointComponent& joint) {
         if (inactive(jointEntity)) return true;
         return joint.connectedBody != entt::null && registry.valid(joint.connectedBody) && inactive(joint.connectedBody);
@@ -1036,7 +1051,8 @@ void PhysicsSystem::Update(entt::registry& registry, float deltaTime,
                                  registry.storage<CapsuleColliderComponent>().size() +
                                  registry.storage<SphereColliderComponent>().size() +
                                  registry.storage<ConvexHullColliderComponent>().size() +
-                                 registry.storage<HeightfieldColliderComponent>().size();
+                                 registry.storage<HeightfieldColliderComponent>().size() +
+                                 registry.storage<TilemapColliderComponent>().size();
         bodies.reserve(colliders);
         proxies.reserve(colliders);
     }
@@ -1375,6 +1391,75 @@ void PhysicsSystem::Update(entt::registry& registry, float deltaTime,
         proxies.push_back(proxy);
     }
 
+    // Tilemap colliders (S35). One proxy for a whole map, the bounds of the grid the narrowphase collides: a map of 65,536 cells is one entry here, and what a
+    // body costs is the cells under it (TileGrid). The last of the one-collider precedence: an entity with a box, capsule, sphere, hull or heightfield collider
+    // is that and not a grid. The frame is the heightfield's and so is the scale rule (the largest axis, one number, so that a cell stays a unit square), but the
+    // bounds are the grid's own: the world box of the uniform-scale frame the narrowphase works in, which is also what the queries use, so that a non-uniformly scaled
+    // map is where it collides and the broadphase does not lose a pair at one edge.
+    for (auto entity : registry.view<TilemapColliderComponent>()) {
+        if (registry.any_of<BoxColliderComponent, CapsuleColliderComponent, SphereColliderComponent, ConvexHullColliderComponent,
+                            HeightfieldColliderComponent>(entity)) continue;
+        if (inactive(entity)) continue;
+
+        auto* transform = registry.try_get<TransformComponent>(entity);
+        const auto* tiles = registry.try_get<TilemapComponent>(entity);
+        if (!transform || !tiles) continue;
+
+        const auto& tileCollider = registry.get<TilemapColliderComponent>(entity);
+        if (!TileGrid::Valid(*tiles, tileCollider)) continue;
+
+        const glm::mat4 parentWorld = parentWorldMatrix(registry, entity);
+        const glm::mat4 world = parentWorld * transform->getModelMatrix();
+
+        Body body;
+        body.entity = entity;
+        body.shape = Shape::TileGrid;
+        body.transform = transform;
+        body.rigid = registry.try_get<RigidBodyComponent>(entity);
+        body.isTrigger = tileCollider.isTrigger;
+        body.tiles = tiles;
+        body.tileCollider = &tileCollider;
+        body.fieldOrigin = glm::vec3(world[3]);
+        body.worldToLocal = glm::inverse(glm::mat3(parentWorld));
+
+        // Immovable whatever else is on the entity, as terrain is.
+        body.inverseMass = 0.0f;
+        body.inverseInertia = glm::mat3(0.0f);
+
+        float largestScale = 0.0f;
+        for (int axis = 0; axis < 3; ++axis) {
+            const glm::vec3 column = glm::vec3(world[axis]);
+            const float length = glm::length(column);
+            body.axes[axis] = length > 1e-6f ? column / length : glm::vec3(axis == 0, axis == 1, axis == 2);
+            largestScale = std::max(largestScale, length);
+        }
+        body.fieldScale = largestScale > 1e-6f ? largestScale : 1.0f;
+
+        const glm::vec3 localMin = TileGrid::LocalMin(*tiles, tileCollider);
+        const glm::vec3 localMax = TileGrid::LocalMax(*tiles, tileCollider);
+        const glm::vec3 localCentre = (localMin + localMax) * 0.5f;
+        const glm::vec3 localHalf = (localMax - localMin) * 0.5f * body.fieldScale;
+        body.centre = body.fieldOrigin + body.axes * (localCentre * body.fieldScale);
+        body.halfExtent = glm::abs(body.axes[0]) * localHalf.x + glm::abs(body.axes[1]) * localHalf.y + glm::abs(body.axes[2]) * localHalf.z;
+
+        body.min = body.centre - body.halfExtent;
+        body.max = body.centre + body.halfExtent;
+
+        Proxy proxy;
+        proxy.entity = entity;
+        proxy.index = bodies.size();
+        proxy.min = body.min;
+        proxy.max = body.max;
+        proxy.inverseMass = 0.0f;
+        proxy.isTrigger = tileCollider.isTrigger;
+        proxy.layer = tileCollider.layer;
+        proxy.collidesWith = tileCollider.collidesWith;
+        // hasBody stays false, as for terrain: a map is level geometry whatever else is on its entity.
+
+        bodies.push_back(body);
+        proxies.push_back(proxy);
+    }
+
     // The gather is complete: what the step has to work with, by kind. Gauges, assigned (SimCounts).
     if (sim) {
         sim->colliders = static_cast<uint32_t>(bodies.size());
@@ -1599,7 +1684,94 @@ void PhysicsSystem::Update(entt::registry& registry, float deltaTime,
         // make the solver brake for something it will never reach.
         const float pairMargin = glm::length(a.sweep) + glm::length(b.sweep);
 
-        if ((a.shape == Shape::Hull || b.shape == Shape::Hull) &&
+        if (a.shape == Shape::TileGrid || b.shape == Shape::TileGrid) {
+            // A TILE GRID against anything (S35), and FIRST in the chain on purpose: the hull branch below is entered by any pair with a hull that is not a
+            // heightfield pair and takes every partner that is not a box for a default capsule, so a hull body against a map collided there would be a ball of
+            // radius 0.5. Here the hull is the hull. Two surfaces (a grid and a grid, or a grid and terrain) are both immovable and never collide: the broadphase
+            // has dropped them already, and this is the guard.
+            const bool aSurface = a.shape == Shape::TileGrid || a.shape == Shape::Heightfield;
+            const bool bSurface = b.shape == Shape::TileGrid || b.shape == Shape::Heightfield;
+            if (aSurface && bSurface) continue;
+
+            const Body& grid = (a.shape == Shape::TileGrid) ? a : b;
+            const Body& shape = (a.shape == Shape::TileGrid) ? b : a;
+            if (!grid.tiles || !grid.tileCollider) continue;
+
+            // Into the map's own space, where a cell is one unit across, as the heightfield does it.
+            const glm::mat3 intoGrid = glm::transpose(grid.axes);
+            const float scale = grid.fieldScale;
+            const float inverseScale = 1.0f / scale;
+            const auto toGrid = [&](const glm::vec3& position) {
+                return intoGrid * (position - grid.fieldOrigin) * inverseScale;
+            };
+
+            TileGrid::Options tileOptions;
+            tileOptions.margin = pairMargin * inverseScale;
+            tileOptions.stableContactOrder = settings.stableContactOrder;
+            // What a OneWayTop cell asks of the mover (core/OneWay.hpp): its velocity relative to the map, in the map's own units, and how deep it may begin the step.
+            tileOptions.oneWay.active = true;
+            tileOptions.oneWay.relativeVelocity = presentsVelocity(shape.rigid, shape) ? intoGrid * shape.rigid->velocity * inverseScale : glm::vec3(0.0f);
+            tileOptions.oneWay.angularVelocity = presentsVelocity(shape.rigid, shape) ? intoGrid * shape.rigid->angularVelocity : glm::vec3(0.0f);
+            tileOptions.oneWay.centre = toGrid(shape.centre);
+            tileOptions.oneWay.dt = deltaTime;
+            tileOptions.oneWay.embedLimit = std::max(solver.slop, OneWay::kEmbedLimit) * inverseScale;
+
+            TileGrid::Manifold local;
+            // Where a speculative contact is placed: the shape's own centre, so that the brake of a body about to land on several cells passes through it.
+            local.reference = toGrid(shape.centre);
+            local.hasReference = true;
+            if (shape.shape == Shape::Hull) {
+                // Every piece of the hull against the cells, merged into one manifold, as the heightfield does it.
+                const glm::vec3 worldOrigin = glm::vec3(shape.centre) - shape.hullBasis * ((shape.pieces->boundsMin() + shape.pieces->boundsMax()) * 0.5f);
+                for (const ConvexHull& piece : shape.pieces->pieces()) {
+                    CollisionHull::Instance instance;
+                    if (!CollisionHull::MakeInstance(piece, toGrid(worldOrigin), intoGrid * shape.hullBasis * inverseScale, instance)) continue;
+                    TileGrid::CollideHull(*grid.tiles, *grid.tileCollider, instance, tileOptions, local);
+                }
+            } else if (shape.shape == Shape::Box) {
+                CollisionSAT::Obb box;
+                box.centre = toGrid(shape.centre);
+                box.halfExtent = shape.localHalfExtent * inverseScale;
+                box.axes = intoGrid * shape.axes;
+                TileGrid::CollideObb(*grid.tiles, *grid.tileCollider, box, tileOptions, local);
+            } else {
+                glm::vec3 endA(0.0f);
+                glm::vec3 endB(0.0f);
+                capsuleEnds(shape, endA, endB);
+                TileGrid::CollideCapsule(*grid.tiles, *grid.tileCollider, toGrid(endA), toGrid(endB), shape.radius * inverseScale, tileOptions, local);
+            }
+            local.Finish();
+
+            if (local.count > 0) {
+                hit = true;
+                speculative = local.speculative;
+                perPointNormals = true;
+
+                // The contact normal comes out of the SURFACE toward the shape: a-toward-b when the grid is a, and the reverse when it is b.
+                const float facing = (a.shape == Shape::TileGrid) ? 1.0f : -1.0f;
+
+                glm::vec3 centroid(0.0f);
+                float deepest = -std::numeric_limits<float>::max();
+                for (int i = 0; i < local.count && manifoldCount < CollisionSAT::kMaxContactPoints; ++i) {
+                    const glm::vec3 worldPoint = grid.fieldOrigin + grid.axes * (local.points[i].position * scale);
+
+                    manifoldNormals[manifoldCount] = grid.axes * local.points[i].normal * facing;
+                    manifoldPoints[manifoldCount] = worldPoint;
+                    ++manifoldCount;
+
+                    centroid += worldPoint;
+
+                    // The deepest point says how far to push and along what; the centroid says where.
+                    const float depth = local.points[i].penetration * scale;
+                    if (depth > deepest) {
+                        deepest = depth;
+                        normal = manifoldNormals[manifoldCount - 1];
+                    }
+                }
+                penetration = deepest;
+                point = centroid / static_cast<float>(manifoldCount);
+            }
+        } else if ((a.shape == Shape::Hull || b.shape == Shape::Hull) &&
             a.shape != Shape::Heightfield && b.shape != Shape::Heightfield) {
             // A hull against anything that is not terrain.
             //
@@ -1955,6 +2127,29 @@ void PhysicsSystem::Update(entt::registry& registry, float deltaTime,
         if (!hit) continue;
 
         const bool isTrigger = a.isTrigger || b.isTrigger;
+
+        // A ONE-WAY PLATFORM (S35: any collider with an OneWayPlatformComponent; a tile's OneWayTop cell was asked inside the grid's own narrowphase) keeps or drops the
+        // contact it has just been found in, BEFORE it is reported or resolved, so that a body passing through it emits no contact. The predicate is
+        // core/OneWay.hpp's, the one the character controller asks of its casts. Not for a trigger: a trigger reports and resolves nothing, and which side a
+        // mover came from is no part of it. Read only when the scene has one.
+        if (anyOneWay && !isTrigger) {
+            const auto rejects = [&](const Body& platform, const Body& mover, const glm::vec3& towardMover) {
+                const auto* one = registry.try_get<OneWayPlatformComponent>(platform.entity);
+                if (one == nullptr) return false;
+                const glm::vec3 side = platform.axes * one->normal;
+                const float sideLength = glm::length(side);
+                if (!(sideLength > 1e-6f)) return false;   // a platform with no side to stand on has no rule
+                // Each body's velocity AT THE CONTACT, its spin included: a crate that lands off-centre has a centre that rises and a corner that is still sinking, and it is
+                // the corner that is in the platform.
+                const auto velocityAt = [&point](const Body& body) {
+                    if (!presentsVelocity(body.rigid, body)) return glm::vec3(0.0f);
+                    return body.rigid->velocity + glm::cross(body.rigid->angularVelocity, point - body.centre);
+                };
+                return !OneWay::AcceptsContact(side / sideLength, towardMover, velocityAt(mover) - velocityAt(platform), penetration, deltaTime,
+                                               std::max(solver.slop, OneWay::kEmbedLimit));
+            };
+            if (rejects(a, b, normal) || rejects(b, a, -normal)) continue;
+        }
 
         // Only real overlaps are reported. A speculative pair has not touched,
         // so announcing it would fire a trigger volume for something that is

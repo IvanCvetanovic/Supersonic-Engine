@@ -2271,6 +2271,71 @@ struct TilemapComponent {
 };
 
 // ---------------------------------------------------------------------------
+// Tile collision, one-way platforms and moving platforms (card S35).
+// ---------------------------------------------------------------------------
+
+// What a cell of a tilemap is to the solver. The collider's table is indexed by the cell's ATLAS INDEX (not by position), so the picture
+// that is drawn and the shape that is solid are one authored fact per tile type and need no tileset asset.
+//   Empty      passes everything.
+//   Solid      a full unit cube, thickness deep along z, centred on the map's plane.
+//   OneWayTop  a slab of a quarter of a cell at the top of the cell, solid from above only (core/OneWay.hpp).
+//   Slope45    a triangular prism with its legs on two sides of the cell: unflipped it is the lower-right half of the cell (it rises to
+//              the right), FlipH mirrors it to the lower-left, FlipV to the upper-right (a ceiling), both to the upper-left. The cell's flip
+//              bits (TilemapComponent::kFlipH, kFlipV) are the same bits that mirror its picture, so a mirrored slope tile is a mirrored slope.
+enum class TileShape : uint8_t { Empty = 0, Solid = 1, OneWayTop = 2, Slope45 = 3 };
+
+// Makes a TilemapComponent solid: ONE static collider, whose narrowphase asks only the cells under a body (core/TileGrid.hpp). A tilemap
+// entity with no TilemapColliderComponent stays what it was, decoration. A collider on an entity that also has a box, capsule, sphere,
+// hull or heightfield collider is not gathered (one collider per entity, in the solver's precedence: this is the last of them).
+//
+// The table is AUTHORED and not hashed, as the atlas grid is: a game that changes what is solid at run time writes cells, which are.
+struct TilemapColliderComponent {
+    bool isTrigger{false};
+    uint32_t layer{CollisionLayer::kDefault};
+    uint32_t collidesWith{CollisionLayer::kAll};
+
+    // How deep the cells are along the map plane's normal (z), centred on the plane, in the map's own units (the entity's scale multiplies
+    // it, as it multiplies a cell's width). A body is held within +-thickness / 2 of the plane.
+    float thickness{2.0f};
+
+    // The shape of each atlas index (TileShape as a byte). EMPTY means every non-empty cell is Solid; an index past the end of the table is
+    // Solid too, so a table that was cut short never makes a painted cell something a body falls through by accident.
+    std::vector<uint8_t> shapes;
+};
+
+// A collider, ANY collider, that a mover may pass through from one side: it is solid when the mover is on the `normal` side and moving
+// towards it, and not when the mover is below it, rising through it, or inside it by more than the solver's embed limit (core/OneWay.hpp is
+// the one predicate, used by the solver and by the character controller). A tile's OneWayTop shape needs no component.
+struct OneWayPlatformComponent {
+    // The local direction a mover may stand on the platform from, carried to the world by the entity's rotation.
+    glm::vec3 normal{0.0f, 1.0f, 0.0f};
+};
+
+// A kinematic body that follows a path, once per game tick, before physics (core/MovingPlatformSystem.hpp). A MINIMAL stand-in for a
+// general path-following item: it is the first thing to cut when one exists.
+struct MovingPlatformComponent {
+    // The path, in the entity's PARENT frame (the world frame when it has no parent). The entity is expected to start at waypoint 0: the
+    // first tick moves it onto the path, and a body riding it feels that jump. A parent must not move (its world matrix is a per-frame cache).
+    std::vector<glm::vec3> waypoints;
+
+    // Metres per second along the path, in the parent frame. A speed that is not positive holds the platform where it is.
+    float speed{2.0f};
+
+    // True turns round at each end (0, 1, 2, 1, 0, ...); false goes round (0, 1, 2, 0, 1, ...).
+    bool pingPong{true};
+
+    // How many ticks it waits at each waypoint.
+    int pauseTicks{0};
+
+    // RUNTIME, written by the system. Hashed for an entity that has the component and never serialised: Stop and a scene load reset them.
+    // `segment` indexes the path's unrolled segments (a ping-pong over n points has 2 (n - 1) of them, a loop has n), `along` is how far
+    // along it the platform is, in metres, and `pauseLeft` the ticks of its wait that remain.
+    uint32_t segment{0};
+    float along{0.0f};
+    int pauseLeft{0};
+};
+
+// ---------------------------------------------------------------------------
 // In-game UI.
 //
 // ImGui is the editor's UI and only the editor's: a running game had no way to
