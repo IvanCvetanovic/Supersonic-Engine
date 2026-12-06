@@ -84,8 +84,9 @@ public:
 
     // The editor's UI layer, for a host that drives it: the viewport tool and the selection a scripted run starts with
     // (tests/collider_tool_host.cpp, which makes the editor's collider tool visible to --screenshot-ui). The app always owns one, in a
-    // game too (it draws the game view), so this is never null.
-    EditorLayer* Editor() { return m_editorLayer.get(); }
+    // game too (it draws the game view), so this is never null. Defined in SupersonicApp.cpp, not here: test_simdriver reads this header as
+    // text and holds that nothing in it takes the editor layer's pointer early (the scene-loaded hook must read it when it is called).
+    EditorLayer* Editor();
 
     // How many layers are attached, for the editor and for tests.
     std::size_t LayerCount() const { return m_layers.Size(); }
