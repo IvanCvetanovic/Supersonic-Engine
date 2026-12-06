@@ -1626,7 +1626,9 @@ static void testTheSpreadRepeatsNoPointAndDoesNotDependOnTheOrderTheCellsWereWal
         std::vector<glm::vec3> points;
         const int count = 6 + static_cast<int>(next() % 7u);
         while (static_cast<int>(points.size()) < count) {
-            const glm::vec3 candidate(static_cast<float>(next() % 4u), static_cast<float>(next() % 4000u) / 1000.0f, 0.0f);
+            const float cx = static_cast<float>(next() % 4u);   // drawn in this order: the arguments of a constructor are evaluated in an order the compilers choose
+            const float cy = static_cast<float>(next() % 4000u) / 1000.0f;
+            const glm::vec3 candidate(cx, cy, 0.0f);
             if (std::find(points.begin(), points.end(), candidate) == points.end()) points.push_back(candidate);
         }
         std::vector<std::vector<glm::vec3>> orders(3, points);
@@ -1872,21 +1874,46 @@ static void testTheRayWalkAgreesWithAnExhaustiveSearchOverSeededMaps() {
             for (uint32_t column = 0; column < width; ++column) {
                 const uint32_t pick = next() % 6u;
                 if (pick < 2) continue;   // a third of them are empty
-                map.Set(column, row, TilemapComponent::MakeCell(pick - 2, (next() & 1u) != 0u, (next() & 1u) != 0u));
+                const bool flipH = (next() & 1u) != 0u;
+                const bool flipV = (next() & 1u) != 0u;
+                map.Set(column, row, TilemapComponent::MakeCell(pick - 2, flipH, flipV));
             }
         }
         TilemapColliderComponent collider;
         collider.thickness = round % 3 == 0 ? 1.0f : 2.0f;
         collider.shapes = {static_cast<uint8_t>(TileShape::Solid), static_cast<uint8_t>(TileShape::OneWayTop), static_cast<uint8_t>(TileShape::Slope45), static_cast<uint8_t>(TileShape::Solid)};
         for (int i = 0; i < 40; ++i) {
-            glm::vec3 origin(unit() * (static_cast<float>(width) + 6.0f) - 3.0f, -(unit() * (static_cast<float>(height) + 6.0f) - 3.0f), unit() * 3.0f - 1.5f);
+            // Every draw is its own statement: the arguments of a call are evaluated in an order the compiler chooses, and this test's rays are the same on GCC and on Clang.
+            const float ox = unit() * (static_cast<float>(width) + 6.0f) - 3.0f;
+            const float oy = -(unit() * (static_cast<float>(height) + 6.0f) - 3.0f);
+            const float oz = unit() * 3.0f - 1.5f;
+            glm::vec3 origin(ox, oy, oz);
             glm::vec3 direction;
             switch (next() % 7u) {
-            case 0: direction = glm::vec3(next() % 2u ? 1.0f : -1.0f, 0.0f, 0.0f); origin.y = -std::floor(unit() * height) - 0.5f; break;
-            case 1: direction = glm::vec3(0.0f, next() % 2u ? 1.0f : -1.0f, 0.0f); origin.x = std::floor(unit() * width) + 0.5f; break;
-            case 2: direction = glm::normalize(glm::vec3(next() % 2u ? 1.0f : -1.0f, next() % 2u ? 1.0f : -1.0f, 0.0f)); origin = glm::vec3(std::floor(origin.x) + 0.5f, std::floor(origin.y) - 0.5f, 0.0f); break;   // through corners
-            case 3: direction = glm::vec3(0.0f, 0.0f, next() % 2u ? 1.0f : -1.0f); origin = glm::vec3(unit() * static_cast<float>(width), -unit() * static_cast<float>(height), direction.z > 0.0f ? -3.0f : 3.0f); break;   // along z, from outside the slab
-            default: direction = glm::normalize(glm::vec3(unit() * 2.0f - 1.0f, unit() * 2.0f - 1.0f, (unit() * 2.0f - 1.0f) * 0.4f)); break;
+            case 0: { const float sign = next() % 2u ? 1.0f : -1.0f; direction = glm::vec3(sign, 0.0f, 0.0f); origin.y = -std::floor(unit() * height) - 0.5f; break; }
+            case 1: { const float sign = next() % 2u ? 1.0f : -1.0f; direction = glm::vec3(0.0f, sign, 0.0f); origin.x = std::floor(unit() * width) + 0.5f; break; }
+            case 2: {   // through corners
+                const float sx = next() % 2u ? 1.0f : -1.0f;
+                const float sy = next() % 2u ? 1.0f : -1.0f;
+                direction = glm::normalize(glm::vec3(sx, sy, 0.0f));
+                origin = glm::vec3(std::floor(origin.x) + 0.5f, std::floor(origin.y) - 0.5f, 0.0f);
+                break;
+            }
+            case 3: {   // along z, from outside the slab
+                const float sign = next() % 2u ? 1.0f : -1.0f;
+                const float ax = unit() * static_cast<float>(width);
+                const float ay = -unit() * static_cast<float>(height);
+                direction = glm::vec3(0.0f, 0.0f, sign);
+                origin = glm::vec3(ax, ay, sign > 0.0f ? -3.0f : 3.0f);
+                break;
+            }
+            default: {
+                const float dx = unit() * 2.0f - 1.0f;
+                const float dy = unit() * 2.0f - 1.0f;
+                const float dz = (unit() * 2.0f - 1.0f) * 0.4f;
+                direction = glm::normalize(glm::vec3(dx, dy, dz));
+                break;
+            }
             }
             // A quarter of the axis-parallel rays begin outside the map's box on an axis they never leave (they miss), and a quarter of the rest on the far side of the map going away from it.
             if (direction.z == 0.0f && direction.y == 0.0f && (next() & 3u) == 0u) origin.y = (next() & 1u) ? 1.5f : -static_cast<float>(height) - 1.5f;
