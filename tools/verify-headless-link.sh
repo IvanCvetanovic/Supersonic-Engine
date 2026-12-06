@@ -124,6 +124,11 @@ needed_of()    { readelf -d "$(path_of "$1")" 2>/dev/null | sed -n 's/.*Shared l
 undefined_of() { nm -u "$(path_of "$1")" 2>/dev/null; }
 defined_of()   { nm -C --defined-only "$(path_of "$1")" 2>/dev/null; }
 
+# Whether stdin has a line matching the extended regular expression. NOT `grep -q`: that leaves at the first match, and the `printf` writing a long text
+# into it (the 1.2 MB of `nm -C --defined-only` of a headless program) is then killed by SIGPIPE, which `pipefail` reads as a failure of the pipeline: a
+# match reported as no match, a different victim on each run (measured at about one run in two). This reads all of its input.
+has() { grep -E "$1" >/dev/null; }
+
 # The include path the engine's own translation units were built with, from the compile database (the precompiled header is left out: it holds
 # vulkan.hpp, which would put the loader's header into every closure). One path per line.
 compile_flags() {
@@ -142,7 +147,7 @@ closure_of() {   # <header relative to src/>: its closure, from the repository r
     [ "${#flags[@]}" -gt 0 ] || { echo "no include path read from the compile database" >&2; return 1; }
     text="$("$CXX" -std=c++20 "${flags[@]}" -M -x c++-header "$SRC_ROOT/src/$1" 2>/dev/null \
         | sed -e 's/\\$//' | tr -s ' ' '\n' | grep -v ':$' | grep . | sed -e "s#^$SRC_ROOT/##" -e "s#^$physical/##")" || return 1
-    printf '%s\n' "$text" | grep -q '^src/core/' || { echo "the closure of $1 names no path under src/core/ from $SRC_ROOT: its paths were not normalised" >&2; return 1; }
+    printf '%s\n' "$text" | has '^src/core/' || { echo "the closure of $1 names no path under src/core/ from $SRC_ROOT: its paths were not normalised" >&2; return 1; }
     printf '%s\n' "$text"
 }
 
@@ -155,7 +160,7 @@ sub2() {
 }
 sub3() {
     local text; text="$(defined_of "$1")"
-    printf '%s\n' "$text" | grep -qE '^[0-9a-fA-F]* +[Tt] main$' || { echo "nm lists no defined \`main\` for $1: it is stripped (or nm cannot read it), so there is nothing for sub-check (3) to look at"; return 2; }
+    printf '%s\n' "$text" | has '^[0-9a-fA-F]* +[Tt] main$' || { echo "nm lists no defined \`main\` for $1: it is stripped (or nm cannot read it), so there is nothing for sub-check (3) to look at"; return 2; }
     printf '%s\n' "$text" | check_defined
 }
 sub4() { local text; text="$(closure_of "$1")" || return 2; [ -n "$text" ] || { echo "the compiler listed nothing for $1" >&2; return 2; }; printf '%s\n' "$text" | check_headers; }
@@ -197,7 +202,7 @@ broken() { echo "CONTROL BROKEN: $*" >&2; BROKEN=1; }
 if out="$(sub1 "$CONTROL_PROGRAM")"; then broken "(1) passed $CONTROL_PROGRAM, which NEEDS $(needed_of "$CONTROL_PROGRAM" | tr '\n' ' ')"
 else
     for lib in libvulkan libasound; do
-        printf '%s\n' "$out" | grep -q "^$lib" || broken "(1) failed $CONTROL_PROGRAM without naming $lib (it named: $(printf '%s' "$out" | tr '\n' ' '))"
+        printf '%s\n' "$out" | has "^$lib" || broken "(1) failed $CONTROL_PROGRAM without naming $lib (it named: $(printf '%s' "$out" | tr '\n' ' '))"
     done
     echo "  (1) held: $CONTROL_PROGRAM NEEDS $(printf '%s' "$out" | tr '\n' ' ')"
 fi
@@ -211,8 +216,8 @@ out="$(sub2 "$CONTROL_PROGRAM")"; code=$?
 if [ "$code" -eq 0 ]; then broken "(2) passed $CONTROL_PROGRAM, which has undefined vk and snd_ symbols"
 elif [ "$code" -eq 2 ]; then broken "(2) could not read the symbols of $CONTROL_PROGRAM: $out"
 else
-    printf '%s\n' "$out" | grep -qE '(^| )vk[A-Z]' || broken "(2) failed $CONTROL_PROGRAM without naming a vk symbol"
-    printf '%s\n' "$out" | grep -qE '(^| )snd_' || broken "(2) failed $CONTROL_PROGRAM without naming a snd_ symbol"
+    printf '%s\n' "$out" | has '(^| )vk[A-Z]' || broken "(2) failed $CONTROL_PROGRAM without naming a vk symbol"
+    printf '%s\n' "$out" | has '(^| )snd_' || broken "(2) failed $CONTROL_PROGRAM without naming a snd_ symbol"
     echo "  (2) held: $CONTROL_PROGRAM has $(undefined_of "$CONTROL_PROGRAM" | grep -cE "$UNDEF_BAD") undefined vk/snd_ symbols ($(printf '%s' "$out" | head -2 | tr '\n' ' ')...)"
 fi
 if printf '%s\n' "                 w vkGetInstanceProcAddr" | check_undefined >/dev/null; then broken "(2) did not fail a WEAK undefined vk symbol"
@@ -255,9 +260,9 @@ out="$(sub4 "$CONTROL_HEADER")"; code=$?
 if [ "$code" -eq 0 ]; then broken "(4) passed $CONTROL_HEADER, which includes the window, the renderer and the editor"
 elif [ "$code" -eq 2 ]; then broken "(4) the closure of $CONTROL_HEADER could not be read: $out"
 else
-    printf '%s\n' "$out" | grep -qE '^src/renderer/' || broken "(4) failed $CONTROL_HEADER without naming a src/renderer/ header"
-    printf '%s\n' "$out" | grep -qE '^src/platform/' || broken "(4) failed $CONTROL_HEADER without naming a src/platform/ header"
-    printf '%s\n' "$out" | grep -qE '^src/editor/' || broken "(4) failed $CONTROL_HEADER without naming a src/editor/ header"
+    printf '%s\n' "$out" | has '^src/renderer/' || broken "(4) failed $CONTROL_HEADER without naming a src/renderer/ header"
+    printf '%s\n' "$out" | has '^src/platform/' || broken "(4) failed $CONTROL_HEADER without naming a src/platform/ header"
+    printf '%s\n' "$out" | has '^src/editor/' || broken "(4) failed $CONTROL_HEADER without naming a src/editor/ header"
     echo "  (4) held: the closure of $CONTROL_HEADER reaches $(printf '%s\n' "$out" | grep -cE '^src/(renderer|platform|editor)/') headers of src/renderer, src/platform and src/editor (and $(printf '%s\n' "$out" | grep -ciE "$HEADER_BAD_NAME") named imgui, vulkan or glfw)"
 fi
 # the closure of a public header contains EnTT's entt/platform/ and GLM's simd/platform.h, which must NOT trip the check
