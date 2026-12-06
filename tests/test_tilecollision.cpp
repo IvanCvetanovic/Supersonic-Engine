@@ -700,6 +700,51 @@ static void testAMovedRotatedScaledMapStillHoldsThings() {
     CHECK_MSG(at(registry, beyond).x > 12.0f, "a ball past the strip's end flies on: x = " + std::to_string(at(registry, beyond).x));
 }
 
+// The leg of a slope covers the face of the solid cell beside it: a ball that rolls UP a slope onto the flat at its top is not stopped by the solid's left face, which is the slope's own
+// vertical leg and not a wall (the mutant in which a slope covers nothing gave the ball a wall at the top of the slope: its speed was gone). Row 1 holds the slope at
+// column 1 (low on the left, high on the right) and the solid cells after it; row 2 is the floor under the whole strip.
+static void testABallRollsUpASlopeOntoTheFlatWithNoWallAtTheTop() {
+    entt::registry registry;
+    makeMap(registry, {"..............", "./############", "##############"});
+    // The surface: the floor of row 2 at y = -2 for x < 1, the slope from (1, -2) up to (2, -1), then the solid cells' tops of row 1 at y = -1.
+    const float radius = 0.3f;
+    const auto ball = makeBall(registry, glm::vec3(0.4f, -2.0f + radius + 0.01f, 0.0f), radius, 0.0f);
+    body(registry, ball).velocity = glm::vec3(9.0f, 0.0f, 0.0f);
+    float fastestOnTheFlat = 0.0f;
+    for (int i = 0; i < 120; ++i) {
+        step(registry, 1);
+        if (at(registry, ball).x > 3.0f) fastestOnTheFlat = std::max(fastestOnTheFlat, body(registry, ball).velocity.x);
+    }
+    CHECK_MSG(at(registry, ball).x > 7.0f, "the ball rolls up the slope and along the flat beyond it: x = " + std::to_string(at(registry, ball).x));
+    CHECK_MSG(fastestOnTheFlat > 3.0f, "at a speed a wall at the top would have taken: " + std::to_string(fastestOnTheFlat) + " m/s");
+    CHECK_MSG(std::fabs(at(registry, ball).y - (-1.0f + radius)) < 0.03f, "on the flat's top: y = " + std::to_string(at(registry, ball).y));
+}
+
+// The same covering, by hand, with no solver in the way (a ball that rolls over the join is a small effect; the contact normals are an exact one): a ball whose centre is above the
+// join of a slope and the solid cell beside it, 0.14 up and 0.2 short of the solid's top-left corner, touches the slope's face and the solid's CORNER, whose normal leans toward the
+// slope by the corner's direction. The corner is ON the face the slope's leg covers, so its normal loses the part that points out of that face and is the floor's, straight up: no
+// contact leans further than the slope's own 45 degrees. (A slope that covered nothing left the corner's normal (-0.82, 0.57): a push backwards at the top of every ramp.)
+static void testTheCornerOfTheSolidAtTheTopOfASlopeLeansNoFurtherThanTheSlope() {
+    const TilemapComponent map = mapFrom({"/#"});
+    const TilemapColliderComponent collider = colliderFor(true);
+    TileGrid::Manifold manifold;
+    TileGrid::CollideCapsule(map, collider, glm::vec3(0.8f, 0.14f, 0.0f), glm::vec3(0.8f, 0.14f, 0.0f), 0.3f, TileGrid::Options{}, manifold);
+    manifold.Finish();
+    CHECK_MSG(manifold.count >= 1, "the ball touches the join");
+    float leanest = 1.0f;
+    for (int i = 0; i < manifold.count; ++i) leanest = std::min(leanest, manifold.points[i].normal.x);
+    CHECK_MSG(leanest > -0.71f, "no contact leans past the slope's own 45 degrees: the leanest normal.x is " + std::to_string(leanest));
+    // The control: the same ball with the seam rule off DOES have the leaning corner normal, so that the number above is the rule's and not the geometry's.
+    TileGrid::Options raw;
+    raw.seamRule = false;
+    TileGrid::Manifold unruled;
+    TileGrid::CollideCapsule(map, collider, glm::vec3(0.8f, 0.14f, 0.0f), glm::vec3(0.8f, 0.14f, 0.0f), 0.3f, raw, unruled);
+    unruled.Finish();
+    float rawLeanest = 1.0f;
+    for (int i = 0; i < unruled.count; ++i) rawLeanest = std::min(rawLeanest, unruled.points[i].normal.x);
+    CHECK_MSG(rawLeanest < -0.75f, "without the rule the corner's normal leans: " + std::to_string(rawLeanest));
+}
+
 // What the first tile tests did not hold (the mutants of docs/planning/2026-12-06-s35-mutants): a map's queries carry the map's SCALE and ROTATION (a ray's normal, a point's cell), a map is
 // one collider to the filters of a query (its layer, its trigger flag, its ignore), and a scaled map is where it is to the broadphase far from its origin (a box of half the map's size
 // would pair only the near end).
@@ -1259,8 +1304,8 @@ static void testTheManifoldKeepsTheCornersOfAFlatRunAndTheDeepestOfAMixedOne() {
         TileGrid::Manifold manifold;
         for (int i = 0; i < 40; ++i) manifold.Add(contactAt(static_cast<float>(i), 0.0f, 0.0f, 0.01f));
         CHECK_EQ(manifold.candidates(), 32);
-        manifold.Add(contactAt(-100.0f, 0.0f, 0.0f, 0.01f));
         manifold.Add(contactAt(101.0f, 0.0f, 0.0f, 0.02f));
+        manifold.Add(contactAt(-100.0f, 0.0f, 0.0f, 0.01f));   // after the deep one: an equal point that displaced the shallowest would otherwise be displaced again by it
         manifold.Finish();
         CHECK_MSG(manifold.count == 4 && hasPoint(manifold, 101.0f, 0.0f), "a deeper point displaces a shallower one in a full list");
         // The equal point is the FARTHEST from the deepest one, so the spread would take it for its second point if the list had admitted it (an equal point that displaced
@@ -1589,6 +1634,8 @@ static void runTests() {
     testQueriesSeeTheGrid();
     testARayThroughACellCornerTakesTheTieTheWayItIsDocumented();
     testTheQueriesCarryTheMapsFrameAndHonourTheFilters();
+    testABallRollsUpASlopeOntoTheFlatWithNoWallAtTheTop();
+    testTheCornerOfTheSolidAtTheTopOfASlopeLeansNoFurtherThanTheSlope();
     testAShapeCastSeesTheGridAndNotItsSeams();
     testATriggerLayerReportsAndLayersFilter();
     testTheOneWayPredicate();
@@ -1605,4 +1652,4 @@ static void runTests() {
     testAMapIsAMoverToTheQueriesToo();
 }
 
-TEST_MAIN("test_tilecollision", 500)
+TEST_MAIN("test_tilecollision", 540)
