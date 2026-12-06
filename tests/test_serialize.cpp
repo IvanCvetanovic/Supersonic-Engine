@@ -2769,6 +2769,25 @@ static void testTheOptInBodyKeysAndTheControllerBlockRoundTrip() {
         if (bad.get<TagComponent>(e).tag != "Hero") continue;
         CHECK_MSG(bad.get<CharacterControllerComponent>(e).maxSlides == 4 && bad.get<CharacterControllerComponent>(e).stepHeight == 0.35f, "a value of the wrong kind is the default for that key, and the others are read");
     }
+
+    // A number that no int holds is converted by the defined rule of core/JsonInts.hpp (saturate), never by a cast that is undefined behaviour and gives -2147483648 on one machine and
+    // 2147483647 on another: "MaxSlides": 1e10 means "a lot" and is read as a lot.
+    const auto maxSlidesOf = [&](const char* number) {
+        std::string edited = text;
+        const size_t where = edited.find("\"MaxSlides\": 9");
+        if (where != std::string::npos) edited.replace(where, std::string("\"MaxSlides\": 9").size(), std::string("\"MaxSlides\": ") + number);
+        entt::registry registry2;
+        CHECK(SceneSerializer::DeserializeFromString(registry2, edited).ok);
+        for (auto e : registry2.view<CharacterControllerComponent>()) {
+            if (registry2.get<TagComponent>(e).tag == "Hero") return registry2.get<CharacterControllerComponent>(e).maxSlides;
+        }
+        return -1;
+    };
+    CHECK_MSG(maxSlidesOf("1e10") == std::numeric_limits<int>::max() && maxSlidesOf("3000000000") == std::numeric_limits<int>::max() && maxSlidesOf("2147483648") == std::numeric_limits<int>::max(),
+              "a MaxSlides past the int range saturates high on every machine (1e10, 3e9 and 2^31)");
+    CHECK_MSG(maxSlidesOf("-1e10") == std::numeric_limits<int>::min() && maxSlidesOf("-2147483649") == std::numeric_limits<int>::min(), "and low");
+    CHECK_MSG(maxSlidesOf("5.9") == 5 && maxSlidesOf("0") == 0 && maxSlidesOf("-3") == -3, "an in-range number truncates toward zero as it always did");
+    // What Move makes of a saturated one: held to 1..16 (a scene that says 1e10 walks, a scene that says -1e10 gets one slide), checked in test_character.
 }
 
 static void testIntegrateAfterSolveIsWrittenOnlyWhenSet() {
