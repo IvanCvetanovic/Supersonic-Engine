@@ -2955,9 +2955,17 @@ struct TrackerProbe final : EngineLayer {
 // S1: the tick hands the tracker the pairs the solver saw coming, so an Enter says how fast the pair was closing BEFORE the solver braked it.
 // A restitution-0 ball dropped on a restitution-0 floor is braked to the gap in the step before it touches, so the first overlap reads a speed of a few
 // tenths of a metre a second against an impact of 7.7; the tracker keeps the larger. At a tick of 1/60 (one solver step a tick) and at 1/20 (three: the
-// approaching list of every substep is kept, the last included, which the contacts' last substep is not until the fold).
+// approaching list of every substep is kept, the last included, which the contacts' last substep is not until the fold). And at 1/240 and 1/480 from the heights where
+// the memory of a fixed 32 ticks was forgotten before the ball landed (the review's probe, test_physics's sweep): the driver tells the tracker the tick's length, so the
+// window is half a second and not 32 ticks (SetTickSeconds, the same place as SetSortedExits).
 void testTheTickHandsTheTrackerThePairsTheSolverSawComing() {
-    for (const float tickLength : {1.0f / 60.0f, 1.0f / 20.0f}) {
+    struct Drop {
+        float tickLength;
+        float height;
+        int memoryTicks;
+    };
+    for (const Drop drop : {Drop{1.0f / 60.0f, 3.0f, 32}, Drop{1.0f / 20.0f, 3.0f, 32}, Drop{1.0f / 240.0f, 40.6f, 120}, Drop{1.0f / 480.0f, 20.8f, 240}, Drop{1.0f / 480.0f, 11.8f, 240}}) {
+        const float tickLength = drop.tickLength;
         restInput();
         DriverWorld w;
         w.registry.ctx().insert_or_assign<ContactTracker*>(&w.contactTracker);
@@ -2969,7 +2977,7 @@ void testTheTickHandsTheTrackerThePairsTheSolverSawComing() {
         w.registry.emplace<BoxColliderComponent>(floor);
         w.registry.emplace<PhysicsMaterialComponent>(floor).restitution = 0.0f;
         const entt::entity ball = w.registry.create();
-        w.registry.emplace<TransformComponent>(ball).position = glm::vec3(0.0f, 3.5f, 0.0f);
+        w.registry.emplace<TransformComponent>(ball).position = glm::vec3(0.0f, 0.5f + drop.height, 0.0f);
         {
             auto& body = w.registry.emplace<RigidBodyComponent>(ball);
             body.restitution = 0.0f;
@@ -2983,7 +2991,7 @@ void testTheTickHandsTheTrackerThePairsTheSolverSawComing() {
         legacy::FrameIn in;
         in.deltaTime = tickLength;
         float entered = -1.0f;
-        for (int frame = 0; frame < 200 && entered < 0.0f; ++frame) {
+        for (int frame = 0; frame < static_cast<int>(4.0f / tickLength) && entered < 0.0f; ++frame) {
             appFrame(w, in);
             if (const auto* events = w.contactTracker.For(ball)) {
                 for (const auto& event : *events) {
@@ -2992,10 +3000,14 @@ void testTheTickHandsTheTrackerThePairsTheSolverSawComing() {
             }
         }
         restInput();
-        const float truth = std::sqrt(2.0f * 9.81f * 3.0f);
+        const float truth = std::sqrt(2.0f * 9.81f * drop.height);
         CHECK_MSG(entered > 0.0f, "the ball landed and the tracker reported its Enter (tick " + std::to_string(tickLength) + ")");
         CHECK_MSG(std::fabs(entered - truth) < 0.06f * truth,
-                  "the Enter carries the speed from before the brake: " + std::to_string(entered) + " against " + std::to_string(truth) + " (tick " + std::to_string(tickLength) + ")");
+                  "the Enter carries the speed from before the brake: " + std::to_string(entered) + " against " + std::to_string(truth) + " (tick " + std::to_string(tickLength) + ", from " +
+                      std::to_string(drop.height) + " m)");
+        CHECK_MSG(w.contactTracker.ApproachMemoryTicks() == drop.memoryTicks,
+                  "the driver told the tracker the tick's length: a window of " + std::to_string(w.contactTracker.ApproachMemoryTicks()) + " ticks, not " + std::to_string(drop.memoryTicks) +
+                      " (tick " + std::to_string(tickLength) + ")");
     }
 }
 
@@ -5351,9 +5363,9 @@ void testRunHandsThePhasesWhatTheyAreMeantToGet() {
     CHECK_MSG(simulate.find("kFixedPhysicsStep") == std::string::npos, "and the driver does not divide by the constant any more: the default rate is the settings' own (S32)");
     has(simulate,
         "if (tickPlan.updateContacts) { const auto* physics = m_p.registry.ctx().find<PhysicsSettings>(); "
-        "m_p.contactTracker.SetSortedExits(physics != nullptr && physics->sortedContactExits); m_p.contactTracker.Update(m_contacts, m_approaching); } "
-        "else { m_p.contactTracker.HoldTick(); }",
-        "the tracker is fed the tick's contacts, under the scene's choice of exit order, when the tick ran the engine's physics, and told it is held when not (X53, X54, X55)");
+        "m_p.contactTracker.SetSortedExits(physics != nullptr && physics->sortedContactExits); m_p.contactTracker.SetTickSeconds(gameTick); "
+        "m_p.contactTracker.Update(m_contacts, m_approaching); } else { m_p.contactTracker.HoldTick(); }",
+        "the tracker is fed the tick's contacts, under the scene's choice of exit order and told the tick's length (its approach memory is a time), when the tick ran the engine's physics, and told it is held when not (X53, X54, X55, review)");
     CHECK_MSG(simulate.find("m_options") == std::string::npos && simulate.find("m_registry") == std::string::npos && simulate.find("m_pacer") == std::string::npos,
               "no member of the app is named in the driver's tick: the app's options and registry are reached through what it was handed");
     CHECK_MSG(countOf(simulate, "break;") == 2, "and the tick still has its two breaks");

@@ -2586,9 +2586,14 @@ of 0 stops it dead short of the surface, and gravity walks it the rest of the wa
 reads the braked speed on its first overlap: a restitution-0 ball dropped 3 m reads 0.16 to 1.3 m/s against 7.7. So
 `Update` hands back the speculative pairs in `outApproaching`, and the tracker keeps
 the largest closing speed of a pair for as long as it keeps appearing and for
-`ContactTracker::kApproachMemoryTicks` (32) silent ticks after: a stopped body has no
-reach (its margin is its own speed) and creeps in unseen for up to 15 ticks measured
-(the card's first design, one tick, read the braked speed at 11 of 12 sweep heights).
+`ContactTracker::ApproachMemoryTicks()` silent ticks after (a TIME: half a second of
+the tick the driver tells it through `SetTickSeconds`, and never fewer than
+`kApproachMemoryTicks` = 32, so 32 at 64 Hz and below and 240 at 480 Hz): a stopped body has no
+reach (its margin is its own speed) and creeps in unseen for up to 15 ticks measured at
+60 Hz, and for as many as 44 and more at 480 Hz, because the silence is about
+sqrt(2 v dt / g) seconds and grows as a count of ticks as the tick shrinks (the first
+version of the memory was a fixed 32 ticks and read the braked speed on 43 of 119 drops
+at 480 Hz; the card's first design, one tick, read it at 11 of 12 sweep heights).
 An Enter reads the larger of its own tick and the memory; a Stay never reads it.
 
 - Contacts are dispatched per tick by `ContactTracker`

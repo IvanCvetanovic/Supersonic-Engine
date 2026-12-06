@@ -359,6 +359,106 @@ static void testApproachSpeedSurvivesTheBrakingStep() {
 }
 
 
+// A restitution-0 ball launched at (or dropped on) a restitution-0 floor, fed to a ContactTracker the way the tick feeds it (one Update per tick, both lists), the tracker
+// told the tick's length. Returns what the Enter said, what the speed really was when it landed and the LONGEST run of ticks the ball was in neither list (and not
+// touching) after it had first been on the approaching one: the silence the tracker's memory has to bridge, which is what its own count of silent ticks counts.
+struct BrakedDrop {
+    float entered;
+    float truth;
+    int silence;
+};
+
+inline BrakedDrop dropBrakedBall(int hz, float height, float launchSpeed) {
+    entt::registry registry;
+    const auto floor = makeStaticBox(registry, glm::vec3(0.0f, -0.5f, 0.0f), glm::vec3(80.0f, 1.0f, 80.0f));
+    registry.emplace<PhysicsMaterialComponent>(floor).restitution = 0.0f;
+    const auto ball = registry.create();
+    registry.emplace<TransformComponent>(ball).position = glm::vec3(0.0f, 0.5f + height, 0.0f);
+    auto& body = registry.emplace<RigidBodyComponent>(ball);
+    body.mass = 1.0f;
+    body.restitution = 0.0f;
+    body.allowSleep = false;
+    body.velocity = glm::vec3(0.0f, -launchSpeed, 0.0f);
+    registry.emplace<SphereColliderComponent>(ball).radius = 0.5f;
+
+    const float step = 1.0f / static_cast<float>(hz);
+    ContactTracker tracker;
+    tracker.SetTickSeconds(step);
+    std::vector<PhysicsSystem::Contact> contacts;
+    std::vector<PhysicsSystem::Contact> approaching;
+    BrakedDrop result{-1.0f, std::sqrt(launchSpeed * launchSpeed + 2.0f * 9.81f * height), 0};
+    bool seen = false;
+    int run = 0;
+    for (int tick = 0; tick < 4 * hz && result.entered < 0.0f; ++tick) {
+        PhysicsSystem::Update(registry, step, &contacts, &approaching);
+        tracker.Update(contacts, approaching);
+        if (contacts.empty()) {
+            if (!approaching.empty()) {
+                seen = true;
+                run = 0;
+            } else if (seen) {
+                result.silence = std::max(result.silence, ++run);
+            }
+        }
+        if (const auto* events = tracker.For(ball)) {
+            for (const auto& event : *events) {
+                if (event.phase == ContactTracker::Phase::Enter && event.other == floor) result.entered = event.approachSpeed;
+            }
+        }
+    }
+    return result;
+}
+
+static void testTheApproachMemoryIsATimeAndNotACountOfTicks() {
+    // THE REVIEW'S FINDING, held. The memory was 32 TICKS, measured at 60 Hz, but the silence it has to bridge is not a number of ticks: a restitution-0 ball is stopped
+    // short of the surface and creeps in under gravity for about sqrt(2 v / (g dt)) ticks, which grows as the tick shrinks (a 20 m drop: 21 ticks at 60 Hz, 44 at 480).
+    // At 240 Hz and above scenes (TickRate is held to 1..480) the Enter read the braked speed again: 4 of 119 drops at 240 Hz and 43 of 119 at 480 (probe). The window is
+    // now half a second as well, whichever is more, so it stays what it was at 60 Hz and below and grows as the tick shortens.
+    ContactTracker tracker;
+    CHECK_MSG(tracker.ApproachMemoryTicks() == ContactTracker::kApproachMemoryTicks, "a tracker nobody told the tick's length has the 32 ticks it always had");
+    for (const auto& [seconds, ticks] : std::vector<std::pair<float, int>>{{1.0f / 15.0f, 32}, {1.0f / 20.0f, 32}, {1.0f / 60.0f, 32}, {1.0f / 64.0f, 32}, {1.0f / 90.0f, 45},
+                                                                          {1.0f / 120.0f, 60}, {1.0f / 240.0f, 120}, {1.0f / 480.0f, 240}}) {
+        tracker.SetTickSeconds(seconds);
+        CHECK_MSG(tracker.ApproachMemoryTicks() == ticks, "a tick of " + std::to_string(seconds) + " s keeps the memory " + std::to_string(ticks) + " ticks, not " + std::to_string(tracker.ApproachMemoryTicks()));
+    }
+    for (const float nonsense : {0.0f, -1.0f, std::numeric_limits<float>::quiet_NaN(), std::numeric_limits<float>::infinity()}) {
+        tracker.SetTickSeconds(nonsense);
+        CHECK_MSG(tracker.ApproachMemoryTicks() == ContactTracker::kApproachMemoryTicks, "a tick that is not a length is the default window: " + std::to_string(nonsense));
+    }
+    tracker.SetTickSeconds(1.0e-9f);
+    CHECK_MSG(tracker.ApproachMemoryTicks() == ContactTracker::kMaxApproachMemoryTicks, "and a tick of a nanosecond is held to the cap, not an int that overflows");
+
+    // The sweep: restitution-0 drops from heights across 1 to 45 m (speeds to 30 m/s), at 60, 120, 240 and 480 Hz. At every one the Enter is the speed it landed at.
+    int worstSilence = 0;
+    for (const int hz : {60, 120, 240, 480}) {
+        int checked = 0;
+        for (float height = 1.0f; height <= 45.0f; height += 0.9f) {
+            const BrakedDrop drop = dropBrakedBall(hz, height, 0.0f);
+            ++checked;
+            CHECK_MSG(drop.entered > 0.0f && std::fabs(drop.entered - drop.truth) < 0.05f * drop.truth,
+                      "at " + std::to_string(hz) + " Hz, from " + std::to_string(height) + " m, the Enter reads " + std::to_string(drop.entered) + " against " + std::to_string(drop.truth));
+            if (hz == 480) worstSilence = std::max(worstSilence, drop.silence);
+        }
+        CHECK_MSG(checked > 20, "the sweep ran");
+    }
+    CHECK_MSG(worstSilence > ContactTracker::kApproachMemoryTicks, "the premise: at 480 Hz some ball was out of both lists for more ticks than the 60 Hz window (" + std::to_string(worstSilence) + ")");
+
+    // At 60 Hz the window is the 32 ticks, and what holds that number is a ball that is FAST: the silence follows sqrt(2 v / (g dt)), 31 ticks at 80 m/s, so a ball shot
+    // down at 70 m/s and stopped at the surface sits out 20 ticks and more. The sweep is the launch speed against the phase of the landing; a window shortened to 16, or to
+    // 8, fails it, and the guard says the sweep really contains a silence that long, so that a shorter window cannot hide behind a sweep that never gets there.
+    int fastestSilence = 0;
+    int fast = 0;
+    for (float height = 3.0f; height < 4.2f; height += 0.03f) {
+        const BrakedDrop drop = dropBrakedBall(60, height, 70.0f);
+        ++fast;
+        fastestSilence = std::max(fastestSilence, drop.silence);
+        CHECK_MSG(drop.entered > 0.0f && std::fabs(drop.entered - drop.truth) < 0.05f * drop.truth,
+                  "at 60 Hz and 70 m/s, from " + std::to_string(height) + " m, the Enter reads " + std::to_string(drop.entered) + " against " + std::to_string(drop.truth) +
+                      " (silent for " + std::to_string(drop.silence) + " ticks)");
+    }
+    CHECK_MSG(fast > 30 && fastestSilence >= 20, "the premise: a fast ball is out of both lists for 20 ticks or more at some phase: " + std::to_string(fastestSilence));
+}
+
 // ---- step 6: named layers and per-pair exceptions -------------------------------------------------------------------------------------------------------------------
 
 static void testLayerNamesResolveToMasks() {
@@ -912,6 +1012,7 @@ static void runS1PhysicsCases() {
     testAskingForTheApproachingListMovesNothing();
     testATriggerPairNobodyAskedAboutIsSkippedAndCountsTheSame();
     testApproachSpeedSurvivesTheBrakingStep();
+    testTheApproachMemoryIsATimeAndNotACountOfTicks();
     testLayerNamesResolveToMasks();
     testIgnoreCollisionLetsTwoBodiesPassAndOnlyThose();
     testIgnoringAPairWakesTheSleepersOfIt();

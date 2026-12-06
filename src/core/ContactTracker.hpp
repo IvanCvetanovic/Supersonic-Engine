@@ -70,11 +70,27 @@ public:
         float approachSpeed{0.0f};
     };
 
-    // How many consecutive ticks a pair may be in neither list and not touching before its approach memory is forgotten (S1). Measured, not chosen by feel: the
-    // longest silence between a restitution-0 ball's last record and its first overlap over 700 drops of 0.3 to 26 m (speeds to 22 m/s, 60 Hz) is 15 ticks, and the
-    // bound it follows is sqrt(2 v / (g dt)) ticks (the gap a stopped body is left at is at most its speed x dt, and gravity closes it as a fall from rest), 19
-    // ticks at 30 m/s and 31 at 80 m/s. 32 covers those with room and is half a second at the default tick.
+    // How many consecutive ticks a pair may be in neither list and not touching before its approach memory is forgotten (S1), AT LEAST: the window is a time (below), and
+    // this is what it is at every tick of 1/64 s or longer. Measured, not chosen by feel: the longest silence between a restitution-0 ball's last record and its first
+    // overlap over 700 drops of 0.3 to 26 m (speeds to 22 m/s, 60 Hz) is 15 ticks, and the bound it follows is sqrt(2 v / (g dt)) ticks (the gap a stopped body is left at
+    // is at most its speed x dt, and gravity closes it as a fall from rest), 19 ticks at 30 m/s and 31 at 80 m/s. 32 covers those with room and is half a second at 64 Hz.
+    // test_physics holds it from both sides (a ball shot down at 70 m/s sits out more than 20 ticks and the window must bridge it).
     static constexpr int kApproachMemoryTicks = 32;
+
+    // A tick is shorter than 1/60 s on a scene that sets a TickRate (held to 1..480), and the silence is NOT a number of ticks: it is about sqrt(2 v dt / g) SECONDS, which
+    // shrinks as the tick does, so as a count of ticks it grows (a 20 m drop is silent for 21 ticks at 60 Hz and 44 at 480; the review's probe: the 32-tick memory read the
+    // braked speed on 4 of 119 drops at 240 Hz and 43 of 119 at 480). The window is therefore the larger of kApproachMemoryTicks and this many seconds (half a second:
+    // 80 m/s is 0.52 s at 60 Hz, which the 32 ticks cover, and 0.18 s at 480 Hz), held to kMaxApproachMemoryTicks so that a nonsense tick cannot make it an int that
+    // overflows. A tracker nobody told the tick's length (SetTickSeconds) has the 32.
+    static constexpr float kApproachMemorySeconds = 0.5f;
+    static constexpr int kMaxApproachMemoryTicks = 1024;
+
+    // The length of the tick, in seconds, as the driver applies it before each Update (the same statement that applies SetSortedExits). A value that is not a length
+    // (zero, negative, NaN, an infinity) is the default window. Not state of the world: a configuration of this tracker, kept by Clear().
+    void SetTickSeconds(float seconds) { m_tickSeconds = seconds; }
+
+    // How many silent ticks the memory outlives a pair's last record by, for the tick length given: max(kApproachMemoryTicks, ceil(kApproachMemorySeconds / tick)).
+    int ApproachMemoryTicks() const;
 
     // Call once per TICK with everything that touched during that tick, and
     // nothing from any other. Both halves of each pair get an event, with the
@@ -85,13 +101,14 @@ public:
     // `contacts` is), and is only ever read for ONE thing: the closing speed of a pair that ENTERS. A pair the solver brakes before it touches (a combined
     // restitution of 0 stops it dead short of the surface, and gravity then walks it the rest of the way) reads the braked speed when it first overlaps; this keeps the
     // speed from before the brake. The memory of a pair is the largest speed seen while it kept appearing in the list, and it outlives its last record by
-    // kApproachMemoryTicks ticks of the pair being in NEITHER list: a stopped body has no reach any more (its margin is its own speed), so it can be out of
-    // sight for several ticks while it creeps in, and a memory that forgot it after one tick (the first design) read the braked speed on about four drops in ten
-    // (the sweep of test_physics: silences of up to 15 ticks at speeds up to 22 m/s, a restitution-0 ball). The Enter spends it; a Stay, a Clear and a pair that
-    // is touching in the same tick do not read it; and it never decides a phase, a normal or whether an event exists.
+    // ApproachMemoryTicks() ticks of the pair being in NEITHER list (half a second of the tick set by SetTickSeconds, and never fewer than kApproachMemoryTicks): a
+    // stopped body has no reach any more (its margin is its own speed), so it can be out of sight for several ticks while it creeps in, and a memory that forgot it
+    // after one tick (the first design) read the braked speed on about four drops in ten (the sweep of test_physics: silences of up to 15 ticks at speeds up to 22 m/s,
+    // a restitution-0 ball, at 60 Hz). The Enter spends it; a Stay, a Clear and a pair that is touching in the same tick do not read it; and it never decides a
+    // phase, a normal or whether an event exists.
     //
     // THE LIMIT, stated: the memory is a heuristic about ONE approach. A body that stopped approaching for good (it was held, it was moved away) and touches the same
-    // other body within kApproachMemoryTicks ticks reads the speed it had before it stopped. That is the price of not knowing why a pair went quiet, and it is bounded.
+    // other body within ApproachMemoryTicks() ticks reads the speed it had before it stopped. That is the price of not knowing why a pair went quiet, and it is bounded.
     void Update(const std::vector<PhysicsSystem::Contact>& contacts,
                 const std::vector<PhysicsSystem::Contact>& approaching = {});
 
@@ -146,6 +163,7 @@ private:
     std::unordered_map<PairKey, Approach> m_pending;
 
     bool m_sortedExits{false};
+    float m_tickSeconds{0.0f};   // 0: not told, which is the 32-tick window
 };
 
 } // namespace Supersonic

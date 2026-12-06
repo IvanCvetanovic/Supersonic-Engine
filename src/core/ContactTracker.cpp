@@ -1,6 +1,7 @@
 #include "core/ContactTracker.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <iterator>
 
 namespace Supersonic {
@@ -15,6 +16,15 @@ ContactTracker::PairKey ContactTracker::keyFor(entt::entity a, entt::entity b) {
     // swaps their order in every pair they appear in.
     if (lo > hi) std::swap(lo, hi);
     return (lo << 32) | hi;
+}
+
+int ContactTracker::ApproachMemoryTicks() const {
+    // std::ceil, a division and a comparison: exact on every C++ library (none of them is libm's approximation), and the answer decides which events a script is
+    // handed, so it must not differ between machines. (`!(x > 0)` is true for NaN, and an infinite tick makes the quotient 0, which the floor of 32 takes.)
+    if (!(m_tickSeconds > 0.0f)) return kApproachMemoryTicks;
+    const float wanted = std::ceil(kApproachMemorySeconds / m_tickSeconds);
+    if (!(wanted < static_cast<float>(kMaxApproachMemoryTicks))) return kMaxApproachMemoryTicks;
+    return std::max(kApproachMemoryTicks, static_cast<int>(wanted));
 }
 
 void ContactTracker::Update(const std::vector<PhysicsSystem::Contact>& contacts,
@@ -130,12 +140,13 @@ void ContactTracker::Update(const std::vector<PhysicsSystem::Contact>& contacts,
 
     // (e) What the next tick remembers. A pair that was on the approaching list this tick and did not touch in it is remembered at the larger of what it is closing at
     // now and what it was remembered at, with no silent tick behind it. A remembered pair that was in NEITHER list (and did not touch) is remembered a tick longer, and
-    // forgotten once it has been quiet for kApproachMemoryTicks. Everything else is forgotten: a pair that touched had its Enter, which spent the memory, and a Stay
+    // forgotten once it has been quiet for ApproachMemoryTicks() ticks (a time, half a second, and never fewer than 32). Everything else is forgotten: a pair that touched had its Enter, which spent the memory, and a Stay
     // never read it. Built from a walk of the old memory and of the list, and every entry depends on its own key alone, so no library's hash order shows.
     std::unordered_map<PairKey, Approach> next;
+    const int window = ApproachMemoryTicks();
     for (const auto& [key, remembered] : m_pending) {
         if (m_current.count(key)) continue;   // spent by its Enter. (A pair that is on this tick's list is renewed by the walk below, which overwrites this entry.)
-        if (remembered.silentTicks + 1 > kApproachMemoryTicks) continue;
+        if (remembered.silentTicks + 1 > window) continue;
         next[key] = Approach{remembered.speed, remembered.silentTicks + 1};
     }
     for (const auto& seen : approaching) {

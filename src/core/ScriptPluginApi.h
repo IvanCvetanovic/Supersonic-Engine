@@ -572,7 +572,7 @@ typedef struct SupersonicScriptWorld {
      *                     report) and on an Exit;
      *   outApproachSpeed  how fast the two were closing along the normal, metres per second, never negative: the LARGEST closing speed of the tick, and on an ENTER
      *                     the larger of that and the speed the pair was seen closing at before the solver braked it (a restitution-0 pair is stopped short of the
-     *                     surface, so its first overlap alone reads a few tenths of a metre a second; the engine remembers the real approach for up to 32 ticks).
+     *                     surface, so its first overlap alone reads a few tenths of a metre a second; the engine remembers the real approach for half a second, and never fewer than 32 ticks).
      *                     It is a closing speed on the step the engine saw and NOT a physical impact speed: a body resting on a floor reads about g x deltaTime
      *                     (0.16 at 9.81 and 60 Hz), so a threshold is the plugin's to choose. 0 on an Exit.
      * Scope: tick. */
