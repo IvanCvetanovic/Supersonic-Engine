@@ -272,8 +272,14 @@ int main() {
         for (int i = 0; i < 200; ++i) {
             const glm::vec3 from = pick3(2.0f, 38.0f, 6.0f, 10.0f, 2.0f, 38.0f);
             const glm::vec3 motion = pick3(-4.0f, 4.0f, -9.0f, -4.0f, -4.0f, 4.0f);
-            if (i % 2 == 0) shapes.push_back(PhysicsShape::MakeCapsule(from, glm::mat3(1.0f), pick(0.3f, 0.5f), pick(1.2f, 2.0f)));
-            else shapes.push_back(PhysicsShape::MakeBox(from, glm::mat3(1.0f), pick3(0.3f, 0.6f, 0.3f, 0.6f, 0.3f, 0.6f)));
+            if (i % 2 == 0) {
+                // Two draws in one call's arguments would be evaluated in the compiler's order (GCC's last first, Clang's first first): named, they are in this one.
+                const float radius = pick(0.3f, 0.5f);
+                const float height = pick(1.2f, 2.0f);
+                shapes.push_back(PhysicsShape::MakeCapsule(from, glm::mat3(1.0f), radius, height));
+            } else {
+                shapes.push_back(PhysicsShape::MakeBox(from, glm::mat3(1.0f), pick3(0.3f, 0.6f, 0.3f, 0.6f, 0.3f, 0.6f)));
+            }
             motions.push_back(motion);
         }
         QueryFilter all; all.includeTriggers = true;

@@ -48,7 +48,7 @@ little. The evidence (logs, outside git) is in `/home/user/w1-evidence/X1/` on t
 | `tools/check.sh docs` | the documented counts (79 suites), the badge, the table, the registrations, every path a document names, the tick's step names, the shader pin and the golden tables agree; every control held |
 | `SUPERSONIC_REQUIRE_DISPLAY=1 tools/check.sh replay` (eleven pins, the corrupted-checkpoint controls, the seed probe, the stall and the hold probes) | exit 0: the eleven pinned recordings reproduce and a one-byte change in each is caught at the right tick |
 | The corpus, 29 lines, against the HU17 base (`/home/user/hu17-base/corpus-base`) | identical to the base on every file of every line (29 lines, 128 files), twice: the run of this build is byte-identical to itself as well |
-| `physics_bench`, scenes A to C | `d4249878ec95c880 cbcced82187a528c 1742f35dae6322aa`, equal to the base; scene D equals S3's tip (`16b9f2fe6af13f97`, 134 hits); scene E: `80621d9a86a6ddef` (107 hits) |
+| `physics_bench`, scenes A to C | `d4249878ec95c880 cbcced82187a528c 1742f35dae6322aa` on GCC 13.3 with libstdc++, equal to the base built there (scene B's world is drawn through `std::uniform_real_distribution` and a three-argument `glm::vec3(u(rng), ..., u(rng))`, so it is a different world on another compiler or library: A to C are SAME-MACHINE values, step 3); scene D equals S3's tip (`16b9f2fe6af13f97`, 134 hits); scene E: `7ba98c5d509342f9` (106 hits; re-recorded in the review pass, UPGRADING.md has the old number and why) |
 | Mutants: 99, each a deliberate defect of the new code through the gates (`docs/planning/2026-12-06-x1-mutants/README.md`) | 95 killed, 4 survive, each with its reason (X32 the search's ends, X45 a speed-up, Q24 a cap no exact oracle reaches, H04 a redundant guard); the 6 `R` mutants are the first red run's stubs, put back under the final tests |
 | The statement-deletion sweep over every function this card created | 466 statements, 263 killed, 182 not mutants (a declaration, a member), 21 survive and each is accounted for in the README (equivalent, a speed-up, or a defence of a state that cannot be built); the first pass left 50 and the cases written for them are in the suite |
 | `tools/check.sh options` (X1 adds a suite and a source file to the glob, so the CMake legs were asked; run before the closing commit, and nothing in CMake changed after it) | exit 0: the tests-and-plugin-off tree, `SupersonicHeadless` there, and a game's view of the engine (`tests/subproject`) |
@@ -131,11 +131,16 @@ cmake -S . -B build-bench -DCMAKE_BUILD_TYPE=Release -DSUPERSONIC_BUILD_BENCHMAR
 cmake -S . -B build-bench -DSUPERSONIC_BUILD_BENCHMARKS=ON; cmake --build build-bench --config Release --target physics_bench
 .\build-bench\tools\bench\Release\physics_bench.exe
 ```
-**Expect:** scenes A to C equal to the base, which is the equality that matters: `stacks d4249878ec95c880`, `queries cbcced82187a528c`, `chains 1742f35dae6322aa` (the same on the cloud for GCC and Clang;
-the Wave 0 handoff E6 asks the same of both laptops and a laptop that already ran it need not repeat it). Scenes D and E are PRINTED numbers to compare between the two laptops (and with the cloud's,
-where the compiler is the same): `exact ... checksum 16b9f2fe6af13f97  hits 134` (S3's scene D) and `casts ... checksum 80621d9a86a6ddef  hits 107` (scene E: 100 capsule casts and 100 box casts through 120
-colliders, a few tens of microseconds each on the cloud box under load). **A scene A to C that moved is a defect of this change**; a D or E that differs between two machines of one compiler is a finding about
-float arithmetic on one of them.
+**Expect:** scenes A to C equal to the BASE BUILT ON THE SAME MACHINE WITH THE SAME COMPILER AND LIBRARY, which is the equality that matters: build the commit before this branch there (`git worktree add ../base 491864f`,
+configure and build `physics_bench` the same way) and compare its three checksums with this branch's. On the cloud's GCC 13.3 with libstdc++ they are `stacks d4249878ec95c880`, `queries cbcced82187a528c`,
+`chains 1742f35dae6322aa`; **they are not numbers to expect on another compiler or library**: scene B draws its world through `std::uniform_real_distribution` (implementation-defined) and builds
+`glm::vec3(u(rng), 0.5f + u(rng) * 0.3f, u(rng))` (an argument order the language leaves open: GCC's is last first, Clang's first first), and scene A to C keep that generator because their pinned checksums
+were made with it. A laptop on MSVC, or on Clang with libc++, may print other numbers for B and equal numbers between its own base and its own branch: that is the pass. (The Wave 0 handoff E6 asks the same
+of both laptops; a laptop that already ran it against its own base need not repeat it.) Scenes D and E are the scenes whose draws are in a stated order, so their checksums are PRINTED numbers to compare between
+the two laptops and with the cloud's: `exact ... checksum 16b9f2fe6af13f97  hits 134` (S3's scene D) and `casts ... checksum 7ba98c5d509342f9  hits 106` (scene E: 100 capsule casts and 100 box casts through 120
+colliders, a few tens of microseconds each on the cloud box under load; the review pass named a capsule's two draws, which had been left to the compiler, and re-recorded it from `80621d9a86a6ddef`, 107 hits:
+UPGRADING.md). **A scene A to C that moved against its own base is a defect of this change**; a D or E that differs between two machines is a finding about float arithmetic on one of them (the draws are the
+same everywhere now).
 
 ### 4. The plugin ABI with a real library
 
