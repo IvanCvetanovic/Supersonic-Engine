@@ -1819,6 +1819,26 @@ static void testTheMarginReachesTheCellsOnBothSides() {
     }
 }
 
+// The faces a cell can have covered are the faces it HAS: a one-way slab has no underside to the cell below, a slope has two legs and no more (the bits are left, right, top, bottom).
+static void testACellCanOnlyHaveCoveredTheFacesItHas() {
+    const TilemapColliderComponent collider = colliderFor(true);
+    const auto mask = [&](const TilemapComponent& map, uint32_t column, uint32_t row) { return TileGrid::CoveredFaces(map, collider, column, row, TileGrid::ShapeAt(map, collider, column, row)); };
+    // A one-way slab on a solid: the solid does not cover its underside (the slab is the top quarter of its cell, the underside faces the air of its own cell).
+    CHECK_MSG(mask(mapFrom({"=", "#"}), 0, 0) == 0u, "a one-way tile over a solid has nothing covered");
+    // Between two solids it has its two sides covered, and the solid above it covers its top.
+    CHECK_MSG(mask(mapFrom({"#=#"}), 1, 0) == 3u, "a one-way tile between solids has its left and right faces covered (bits 0 and 1)");
+    CHECK_MSG(mask(mapFrom({"#", "=", "#"}), 0, 1) == 4u, "and with a solid above it, its top (bit 2) and nothing below it");
+    // A solid has all four.
+    CHECK_MSG(mask(mapFrom({".#.", "###", ".#."}), 1, 1) == 15u, "a solid among solids has all four");
+    // An unflipped slope (high on the right) has its right and its bottom legs: the solid to its right and the one below cover them; the one to its left covers nothing of it.
+    CHECK_MSG(mask(mapFrom({"..", "#/", ".#"}), 1, 1) == 8u, "a slope's bottom leg is covered by the solid below it, and the solid on its left (which would be its low end) covers nothing: " + std::to_string(mask(mapFrom({"..", "#/", ".#"}), 1, 1)));
+    CHECK_MSG(mask(mapFrom({"/#", "##"}), 0, 0) == 10u, "and with a solid on its right as well, both legs (bits 1 and 3)");
+    // Mirrored left to right, the vertical leg is on the left; hung from the ceiling, the horizontal one is on top.
+    CHECK_MSG(mask(mapFrom({"#\\", ".#"}), 1, 0) == 9u, "a flipped slope has its LEFT leg and its bottom leg (bits 0 and 3)");
+    CHECK_MSG(mask(mapFrom({".", "r"}), 0, 1) == 0u, "a ceiling slope with nothing above it and nothing beside it has none covered");
+    CHECK_MSG(mask(mapFrom({"##", "#r"}), 1, 1) == 4u, "a ceiling slope has its TOP leg (bit 2) covered by the solid above it; its other leg is on the right, where the map ends");
+}
+
 // The seam rule at its three edges, by hand (ApplySeamRule): a normal that points INTO a covered face is left alone, a contact that is not ON the face is left alone, and what is
 // projected is left a unit normal. The cell is (1, 0) of a row of two solids: its left face is covered by the cell beside it.
 static void testTheSeamRuleLeavesWhatIsNotOnTheFaceAndWhatPointsInward() {
@@ -2175,6 +2195,7 @@ static void runTests() {
     testTheSpreadRepeatsNoPointAndDoesNotDependOnTheOrderTheCellsWereWalkedIn();
     testTheManifoldKeepsTheDeeperOfOnePointAndLosesTheShallowestWhenFull();
     testTheModuleRefusesAMapItCannotCollideAndTheInputsThatAreNotNumbers();
+    testACellCanOnlyHaveCoveredTheFacesItHas();
     testTheSeamRuleLeavesWhatIsNotOnTheFaceAndWhatPointsInward();
     testTheRayWalkAgreesWithAnExhaustiveSearchOverSeededMaps();
     testTheMarginReachesTheCellsOnBothSides();
