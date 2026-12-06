@@ -2779,9 +2779,8 @@ its eight corners as radius-0 points against the triangles **and** the surface's
 box (`CollideObb`'s two halves: a box sliding on terrain meets every grid vertex that enters its side,
 in the solver and in the cast). Each (feature, triangle) and (vertex, box) pair is a target of its own and the
 hit is the nearest, because a farther triangle can be reached first; triangles count from their **front
-side only**; among pairs within a tolerance of one another a face contact wins over an edge contact, and an
-edge contact is dropped wherever the same feature has a face contact (`CollectSphere`'s rule, so flat
-ground gives vertical normals); and the slab under the surface (`thickness`) is **not swept**: a shape that starts
+side only**; an edge contact is dropped wherever the same feature has a face contact at that pose
+(`CollectSphere`'s rule, so flat ground gives vertical normals); and the slab under the surface (`thickness`) is **not swept**: a shape that starts
 inside it is reported as overlapping, and one below the surface moving up passes through. `Heightfield::ForEachTriangle` and
 `ForEachVertex` hand the cast the solver's own triangles, in its own winding and order.
 

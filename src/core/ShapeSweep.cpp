@@ -564,11 +564,8 @@ Result SweepTerrain(const Caster& caster, const glm::vec3& motion, const Heightf
     }
 
     // Each (feature, triangle) and (vertex, box) pair is a target of its own: a farther triangle that faces the motion can be reached first, so the
-    // answer is the minimum over all of them. Among pairs that meet within a tolerance of one another a FACE contact wins (CollectSphere's rule: an
-    // edge contact is the artefact of a seam where there is a face to be had), then the earlier fraction, then the earlier in the walk.
+    // answer is the minimum over all of them, the earlier in the walk on an exact tie.
     Outcome best;
-    bool bestFace = false;
-    const float tie = tolerance / length;
     // An EDGE contact is dropped wherever the same feature has a FACE contact at that pose (CollectSphere's rule, per query point: on flat ground a
     // sphere over one triangle is also within reach of its neighbour's shared edge, whose normal leans sideways out of a surface that is not bent). Looking
     // at the pose of the candidate rather than at every pose of the pair is the price of treating each pair as a target of its own: a pair whose first
@@ -594,22 +591,10 @@ Result SweepTerrain(const Caster& caster, const glm::vec3& motion, const Heightf
     const auto consider = [&](const Outcome& candidate, const Feature* feature) {
         if (!candidate.hit) return;
         if (feature != nullptr && !candidate.pose.face && faceContactAt(*feature, candidate.t)) return;
-        bool take = false;
-        if (!best.hit) {
-            take = true;
-        } else if (candidate.t < best.t - tie) {
-            take = true;
-        } else if (candidate.t <= best.t + tie) {
-            if (candidate.pose.face && !bestFace) take = true;
-            else if (candidate.pose.face == bestFace && candidate.t < best.t) take = true;
-        }
-        if (take) {
-            best = candidate;
-            bestFace = candidate.pose.face;
-        }
+        if (!best.hit || candidate.t < best.t) best = candidate;
     };
-    // Once something is found, a pair has only to beat it (give or take the tie) to matter.
-    const auto limit = [&]() { return best.hit ? std::min(maxFraction, best.t + tie) : maxFraction; };
+    // Once something is found, a pair has only to beat it to matter.
+    const auto limit = [&]() { return best.hit ? std::min(maxFraction, best.t) : maxFraction; };
 
     field.ForEachTriangle(low, high, [&](const glm::vec3* triangle, uint32_t, uint32_t, int) {
         glm::vec3 normal = glm::cross(triangle[1] - triangle[0], triangle[2] - triangle[0]);

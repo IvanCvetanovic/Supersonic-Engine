@@ -4,8 +4,8 @@
 //
 //  1. Hand numbers (closed forms) through the registry: a sphere, a capsule and a box cast at a sphere, a box, a capsule and a hull, the
 //     hit's fraction, normal and point; touching, grazing and separating; a thin wall in a fan of directions; initial overlap and the resting
-//     band; ShapeCastAll's order and filters; the accept hook; the 2D platformer scenario; terrain in the solver's model; a world 500 m from
-//     the origin; the terrain cache's lifetime; bad input; and that a cast is a READ.
+//     band; ShapeCastAll's order and filters; the accept hook; the 2D platformer scenario; terrain in the solver's model, and its tolerance
+//     following a grid's scale; a world 500 m from the origin; the terrain cache's lifetime; bad input; and that a cast is a READ.
 //  2. THE SETTLED-BODY CASE: a box, a capsule and a sphere settled for 300 ticks by PhysicsSystem::Update on a box, a rotated box, a hull and
 //     terrain. It measures how deep the solver lets a body rest in what it stands on (kSlop is 5 mm) and prints it; kShapeCastRestDepth is
 //     held to be at least twice that, and a cast from the settled pose must call it touching and not overlapping.
@@ -41,6 +41,7 @@
 #include <algorithm>
 #include <array>
 #include <cfloat>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -181,8 +182,16 @@ std::string prismObj(const std::vector<glm::vec2>& ring, float depth) {
 
 std::vector<std::string> g_tempFiles;
 
+// A tag no other process shares: two copies of this suite running at once (a mutation harness runs several) must not write, read and delete the same
+// files. (The clock's ticks at the first call, which two processes do not start in the same nanosecond; the address of a function would do on a system
+// that randomises them and not on one that does not.)
+const std::string& processTag() {
+    static const std::string tag = std::to_string(static_cast<unsigned long long>(std::chrono::steady_clock::now().time_since_epoch().count()));
+    return tag;
+}
+
 std::string writePrism(const std::string& name, const std::vector<glm::vec2>& ring, float depth) {
-    const std::string path = (std::filesystem::temp_directory_path() / ("supersonic_test_shapecast_" + name + ".obj")).string();
+    const std::string path = (std::filesystem::temp_directory_path() / ("supersonic_test_shapecast_" + processTag() + "_" + name + ".obj")).string();
     std::ofstream out(path);
     out << prismObj(ring, depth);
     out.close();
@@ -1009,6 +1018,131 @@ void testSweepAgainstTerrain() {
     }
 }
 
+// What the vertex half of a box's terrain sweep reports when the vertex meets an EDGE of the box and when it starts INSIDE the box, which the
+// sphere and corner cases above do not reach. peakField's vertex is at (-0.5, 1, -0.5), the triangles around it fall away at 45 degrees.
+void testABoxMeetsASurfaceVertexByAnEdgeAndStartsAroundOne() {
+    const float tolerance = ShapeSweep::Tolerance(4.0f);
+    const Heightfield field = peakField();
+    {
+        // A unit cube whose lower right EDGE (along z, the peak in the middle of it) starts 3 cm to the left of the peak and 3 cm above it, moving down and
+        // to the right at it, at a tolerance of 5 cm: the vertex is outside the box in x AND in y, 4.2 cm from it, within the tolerance, so it is hit at
+        // once in the pose it started in, and the normal leans both ways (the box is up and to the left of the vertex), where a vertex ON or INSIDE the box
+        // has one face's normal. (Landed on exactly, a vertex at an edge is on the box and takes the face the tie falls to: the diagonal is the case of a
+        // pose that is hit while still outside, and a coarse tolerance is how a test gets one.)
+        const ShapeSweep::Result hit = ShapeSweep::SweepTerrain(casterOf(box(glm::vec3(-1.03f, 1.53f, -0.5f), glm::vec3(0.5f))), glm::vec3(2.0f, -1.5f, 0.0f), field, 0.05f);
+        CHECK(hit.hit);
+        CHECK_CLOSE(hit.t, 0.0f, 1.0e-6f);
+        CHECK_MSG(nearVec(hit.normal, glm::vec3(-0.70710678f, 0.70710678f, 0.0f), 1.0e-3f), "leaning both ways: the edge meets the vertex, a face does not");
+        CHECK_CLOSE(hit.gap, 0.03f * 1.41421356f, 1.0e-4f);
+        CHECK(nearVec(hit.point, glm::vec3(-0.5f, 1.0f, -0.5f), 1.0e-3f));
+        CHECK_MSG(hit.iterations >= 1 && hit.iterations <= ShapeSweep::kMaxIterations, "the sweep says how many oracle calls it made");
+    }
+    {
+        // The vertex starts INSIDE the box, 0.1 from its +z face (and 0.25 from the bottom, 0.5 from the sides): it leaves that way, so a box moving +z
+        // is moving the way the vertex would be pushed out (toward the vertex), which is a hit at 0, 0.1 deep, with the normal from the vertex toward
+        // the box, -z. Moving along x it is a slide.
+        const glm::vec3 centre(-0.5f, 1.25f, -0.9f);
+        const ShapeSweep::Result into = ShapeSweep::SweepTerrain(casterOf(box(centre, glm::vec3(0.5f))), glm::vec3(0.0f, 0.0f, 0.05f), field, tolerance);
+        CHECK(into.hit);
+        CHECK_CLOSE(into.t, 0.0f, 1.0e-6f);
+        CHECK_CLOSE(into.gap, -0.1f, 1.0e-4f);
+        CHECK_MSG(nearVec(into.normal, glm::vec3(0.0f, 0.0f, -1.0f), 1.0e-4f), "the face the vertex is nearest to leaving by, z, and not the nearer-looking x or y");
+        CHECK(into.iterations >= 1);
+        const ShapeSweep::Result along = ShapeSweep::SweepTerrain(casterOf(box(centre, glm::vec3(0.5f))), glm::vec3(0.05f, 0.0f, 0.0f), field, tolerance);
+        CHECK_MSG(!along.hit, "the vertex is leaving through z: moving along x is a slide, not a hit");
+        // And through the x and y faces, each of the three axes the choice is made between: the vertex 0.1 from the -x face, from the +y face.
+        const ShapeSweep::Result sideways = ShapeSweep::SweepTerrain(casterOf(box(glm::vec3(-0.1f, 1.25f, -0.5f), glm::vec3(0.5f))), glm::vec3(-0.05f, 0.0f, 0.0f), field, tolerance);
+        CHECK(sideways.hit);
+        CHECK_CLOSE(sideways.gap, -0.1f, 1.0e-4f);
+        CHECK_MSG(nearVec(sideways.normal, glm::vec3(1.0f, 0.0f, 0.0f), 1.0e-4f), "x: from the vertex toward the box, which is on the +x side of it");
+        const ShapeSweep::Result below = ShapeSweep::SweepTerrain(casterOf(box(glm::vec3(-0.5f, 0.6f, -0.5f), glm::vec3(0.5f))), glm::vec3(0.0f, 0.05f, 0.0f), field, tolerance);
+        CHECK(below.hit);
+        CHECK_CLOSE(below.gap, -0.1f, 1.0e-4f);
+        CHECK_MSG(nearVec(below.normal, glm::vec3(0.0f, -1.0f, 0.0f), 1.0e-4f), "y: the vertex is 0.1 under the box's top, so the box is below it");
+    }
+    {
+        // A grid that was never built has no surface: nothing is hit and nothing is read.
+        const Heightfield none;
+        CHECK(!none.valid());
+        CHECK(!ShapeSweep::SweepTerrain(casterOf(sphere(glm::vec3(0.0f, 1.0f, 0.0f), 0.3f)), glm::vec3(0.0f, -2.0f, 0.0f), none, tolerance).hit);
+    }
+}
+
+// The point a hit reports is on the TARGET's surface, and is so whatever the tolerance: at a coarse one the pose is up to that far from touching, and
+// the point is the target's surface nearest the shape's support and not the shape's own (which is the tolerance away from it). Cast at a tolerance of 5 cm
+// every kind of cast shape at the box, the round shape and the hull piece, from directions that meet an edge or a curve, and measure the distance from the
+// point to the target with a clamp and a segment distance that share nothing with the sweep.
+void testTheContactPointIsOnTheTargetsSurfaceWhateverTheTolerance() {
+    const float tolerance = 0.05f;
+    CollisionSAT::Obb boxTarget;
+    boxTarget.centre = glm::vec3(4.2f, 0.6f, 0.3f);
+    boxTarget.halfExtent = glm::vec3(0.5f, 0.6f, 0.4f);
+    boxTarget.axes = aboutZ(0.5f);
+    const CollisionHull::Instance hullTarget = CollisionHull::InstanceFromObb(boxTarget);
+    CHECK(hullTarget.hull != nullptr);
+    const glm::vec3 segA(4.0f, -1.0f, 0.2f);
+    const glm::vec3 segB(4.3f, 1.2f, 0.4f);
+    const float segRadius = 0.4f;
+
+    const auto distanceToBox = [&](const glm::vec3& p) {
+        const glm::dvec3 relative = glm::dvec3(p) - glm::dvec3(boxTarget.centre);
+        const glm::dvec3 local(glm::dot(relative, glm::dvec3(boxTarget.axes[0])), glm::dot(relative, glm::dvec3(boxTarget.axes[1])), glm::dot(relative, glm::dvec3(boxTarget.axes[2])));
+        const glm::dvec3 outside = local - glm::clamp(local, -glm::dvec3(boxTarget.halfExtent), glm::dvec3(boxTarget.halfExtent));
+        return glm::length(outside);
+    };
+    const auto distanceToRound = [&](const glm::vec3& p) {
+        const glm::dvec3 a(segA), b(segB), q(p);
+        const glm::dvec3 along = b - a;
+        const double s = std::min(std::max(glm::dot(q - a, along) / glm::dot(along, along), 0.0), 1.0);
+        return std::fabs(glm::length(q - (a + along * s)) - static_cast<double>(segRadius));
+    };
+
+    std::vector<ShapeSweep::Caster> casters;
+    casters.push_back(casterOf(sphere(glm::vec3(0.0f, 0.0f, 0.0f), 0.3f)));
+    casters.push_back(casterOf(capsule(glm::vec3(0.0f, 0.1f, 0.0f), 0.25f, 1.0f, aboutZ(0.4f))));
+    casters.push_back(casterOf(box(glm::vec3(0.0f, 0.0f, 0.0f), glm::vec3(0.3f, 0.2f, 0.25f), aboutZ(0.7f))));
+    const glm::vec3 motions[] = {glm::vec3(6.0f, 1.0f, 0.5f), glm::vec3(6.0f, 0.2f, -0.3f), glm::vec3(6.0f, 1.8f, 0.9f), glm::vec3(6.0f, -0.4f, 0.2f)};
+
+    int compared = 0;
+    int coarse = 0;   // hits that stopped more than a millimetre from touching: the cases in which the shape's own point and the target's differ
+    for (const ShapeSweep::Caster& caster : casters) {
+        for (const glm::vec3& motion : motions) {
+            for (int kind = 0; kind < 3; ++kind) {
+                ShapeSweep::Result hit;
+                if (kind == 0) hit = ShapeSweep::SweepObb(caster, motion, boxTarget, tolerance);
+                if (kind == 1) hit = ShapeSweep::SweepRound(caster, motion, segA, segB, segRadius, tolerance);
+                if (kind == 2) hit = ShapeSweep::SweepHullPiece(caster, motion, hullTarget, tolerance);
+                if (!hit.hit) continue;
+                ++compared;
+                if (hit.gap > 1.0e-3f) ++coarse;
+                const double off = kind == 1 ? distanceToRound(hit.point) : distanceToBox(hit.point);
+                CHECK_MSG(off < 2.0e-4, "the contact point is on the target's surface, not on the shape that is up to the tolerance away from it");
+            }
+        }
+    }
+    CHECK_MSG(compared >= 24, "enough casts hit for the case to mean something");
+    CHECK_MSG(coarse >= 8, "and enough of them stopped short of touching (a plane is landed on exactly at any tolerance)");
+    std::printf("  contact at a coarse tolerance: %d hits, %d of them stopped more than 1 mm from touching\n", compared, coarse);
+}
+
+// A box with no thickness (half extent 0 on an axis) cannot be placed as a hull: the hull piece's oracle answers nothing for it and does not read a hull
+// that is not there.
+void testAFlatBoxIsNotCastAtAHullPiece() {
+    CollisionSAT::Obb target;
+    target.centre = glm::vec3(3.0f, 0.0f, 0.0f);
+    target.halfExtent = glm::vec3(0.5f);
+    target.axes = glm::mat3(1.0f);
+    const CollisionHull::Instance piece = CollisionHull::InstanceFromObb(target);
+    CHECK(piece.hull != nullptr);
+    ShapeSweep::Caster flat;
+    flat.box = true;
+    flat.obb.centre = glm::vec3(0.0f);
+    flat.obb.halfExtent = glm::vec3(0.5f, 0.0f, 0.5f);
+    flat.obb.axes = glm::mat3(1.0f);
+    CHECK_MSG(CollisionHull::InstanceFromObb(flat.obb).hull == nullptr, "the premise: a box of no thickness is not a hull");
+    CHECK(!ShapeSweep::SweepHullPiece(flat, glm::vec3(6.0f, 0.0f, 0.0f), piece, 1.0e-4f).hit);
+}
+
 // A terrain that is moved, turned about y and doubled is swept in ITS OWN space and the answer taken back out: the fraction is the same in both, the
 // normal is turned, the point is scaled. Worked here from the grid's own HeightAt and TriangleAt, mapped by hand.
 void testATerrainUnderATransformIsSweptInItsOwnSpace() {
@@ -1060,6 +1194,140 @@ void testATerrainUnderATransformIsSweptInItsOwnSpace() {
         ++checked;
     }
     CHECK_MSG(checked >= 4, "enough of the spots put the foot in the triangle to be worth the case");
+}
+
+// The tolerance is in WORLD metres and a scaled grid is swept in its own units, so the registry divides it by the scale: a grid of scale 4 stops a sphere
+// within 1e-4 / 4 of the grid's own surface, which is 1e-4 of the world's. Held by the pure sweep: the same pose handed to SweepTerrain in the grid's
+// units (every number divided by a power of two, so exactly) must come back at the same fraction, and at the tolerance undivided (what an unscaled
+// tolerance would be) it must not, on enough of the poses for the case to be able to tell. A plane is landed on in one step whatever the tolerance, so
+// the poses are the ones where the first contact is curved (a vertex or an edge), which is why there are many of them and only some tell.
+void testTheTerrainToleranceFollowsTheGridsScale() {
+    entt::registry registry;
+    const entt::entity ground = registry.create();
+    auto& transform = registry.emplace<TransformComponent>(ground);
+    transform.scale = glm::vec3(4.0f);
+    auto& collider = registry.emplace<HeightfieldColliderComponent>(ground);
+    collider.width = 9;
+    collider.depth = 9;
+    collider.heightScale = 2.0f;
+    collider.thickness = 1.0f;
+    const Heightfield* field = HeightfieldCache::For(registry).Get(collider);
+    CHECK(field != nullptr);
+    if (field == nullptr) return;
+
+    const float radius = 1.5f;
+    const float tolerance = ShapeSweep::kToleranceFloor;   // the grid is 32 m across: its largest coordinate is far below the 52 m where 16 ulps pass 1e-4
+    Lcg rng(0x7e44a1u);
+    int compared = 0;
+    int curved = 0;
+    int sensitive = 0;
+    for (int i = 0; i < 400; ++i) {
+        const glm::vec3 start = rng.vec3(-10.0, 10.0, 12.0, 16.0, -10.0, 10.0);
+        const glm::vec3 motion = rng.vec3(-4.0, 4.0, -26.0, -20.0, -4.0, 4.0);
+        const ShapeCastHit hit = cast(registry, sphere(start, radius), motion);
+        const ShapeSweep::Caster inGrid = casterOf(sphere(start * 0.25f, radius * 0.25f));
+        const ShapeSweep::Result right = ShapeSweep::SweepTerrain(inGrid, motion * 0.25f, *field, tolerance * 0.25f);
+        const ShapeSweep::Result unscaled = ShapeSweep::SweepTerrain(inGrid, motion * 0.25f, *field, tolerance);
+        CHECK_MSG(hit.hit == right.hit, "the registry and the pure sweep agree that the sphere reaches the terrain");
+        if (!right.hit || !hit.hit) continue;
+        ++compared;
+        CHECK_CLOSE(hit.fraction, right.t, 1.0e-6f);
+        if (!right.faceContact) ++curved;
+        if (std::fabs(unscaled.t - right.t) * glm::length(motion) > 1.0e-5f) ++sensitive;
+    }
+    CHECK_MSG(compared >= 300, "enough of the poses reach the terrain");
+    CHECK_MSG(sensitive >= 6, "enough of them stop at a place a tolerance four times too large would move: the case can tell");
+    std::printf("  terrain tolerance: %d of 400 poses reach a grid of scale 4, %d of them on an edge or a vertex, %d stop where an unscaled tolerance would not\n", compared, curved, sensitive);
+}
+
+// The same grid, moved, turned and doubled, with the other two kinds of cast shape: a capsule's two ends and a box's centre, orientation and extents are all
+// taken into the grid's space (a sphere has only a centre). The expected answer is the pure sweep, in the grid's own units, of the pose mapped by hand
+// (the inverse of the transform, written out here and not taken from the engine's own code), the fraction the same and the normal and the point taken back.
+void testACapsuleAndABoxOverATransformedTerrainAreSweptInItsOwnSpaceToo() {
+    entt::registry registry;
+    const entt::entity ground = registry.create();
+    auto& transform = registry.emplace<TransformComponent>(ground);
+    transform.position = glm::vec3(3.0f, -1.0f, 2.0f);
+    transform.rotation = glm::vec3(0.0f, 0.5f, 0.0f);
+    transform.scale = glm::vec3(2.0f);
+    const auto& collider = registry.emplace<HeightfieldColliderComponent>(ground);
+    const Heightfield* field = HeightfieldCache::For(registry).Get(collider);
+    CHECK(field != nullptr);
+    if (field == nullptr) return;
+
+    const float c = std::cos(0.5f);
+    const float s = std::sin(0.5f);
+    const auto toWorld = [&](const glm::vec3& local) {
+        const glm::vec3 scaled = local * 2.0f;
+        return glm::vec3(3.0f + scaled.x * c + scaled.z * s, -1.0f + scaled.y, 2.0f - scaled.x * s + scaled.z * c);
+    };
+    const auto turnOut = [&](const glm::vec3& v) { return glm::vec3(v.x * c + v.z * s, v.y, -v.x * s + v.z * c); };
+    const auto turnIn = [&](const glm::vec3& v) { return glm::vec3(v.x * c - v.z * s, v.y, v.x * s + v.z * c); };
+    const auto intoGrid = [&](const glm::vec3& world) { return turnIn(world - glm::vec3(3.0f, -1.0f, 2.0f)) * 0.5f; };
+    const glm::mat3 gridOfWorld(turnIn(glm::vec3(1.0f, 0.0f, 0.0f)), turnIn(glm::vec3(0.0f, 1.0f, 0.0f)), turnIn(glm::vec3(0.0f, 0.0f, 1.0f)));
+    const float tolerance = ShapeSweep::kToleranceFloor * 0.5f;
+
+    int checked = 0;
+    for (const glm::vec2 xz : {glm::vec2(0.31f, 0.27f), glm::vec2(4.4f, -3.1f), glm::vec2(-6.2f, 7.4f), glm::vec2(10.1f, 2.3f), glm::vec2(-12.7f, -9.6f),
+                               glm::vec2(15.3f, 11.2f)}) {
+        float height = 0.0f;
+        if (!field->HeightAt(xz.x, xz.y, height)) continue;
+        const glm::vec3 start = toWorld(glm::vec3(xz.x, height + 4.0f, xz.y));
+        const glm::vec3 motion(0.6f, -12.0f, 0.4f);
+        const glm::vec3 gridMotion = turnIn(motion) * 0.5f;
+        // A capsule nearly upright (its lower end meets the ground first), one turned over (its OTHER end is the lower one, so a second end that was not
+        // taken into the grid's space would show), and a tilted box.
+        const glm::mat3 tilts[3] = {aboutZ(0.3f), aboutZ(1.74f), aboutZ(0.3f)};
+        for (int kind = 0; kind < 3; ++kind) {
+            const glm::mat3 tilt = tilts[kind];
+            const PhysicsShape world = kind < 2 ? capsule(start, 0.4f, 1.6f, tilt) : box(start, glm::vec3(0.5f, 0.3f, 0.4f), tilt);
+            const PhysicsShape grid = kind < 2 ? capsule(intoGrid(start), 0.2f, 0.8f, gridOfWorld * tilt)
+                                               : box(intoGrid(start), glm::vec3(0.25f, 0.15f, 0.2f), gridOfWorld * tilt);
+            const ShapeCastHit hit = cast(registry, world, motion);
+            const ShapeSweep::Result expected = ShapeSweep::SweepTerrain(casterOf(grid), gridMotion, *field, tolerance);
+            CHECK_MSG(hit.hit == expected.hit, kind < 2 ? "a capsule over the moved terrain" : "a box over the moved terrain");
+            if (!hit.hit || !expected.hit) continue;
+            ++checked;
+            CHECK_CLOSE(hit.fraction, expected.t, 3.0e-5f);
+            CHECK_MSG(nearVec(hit.normal, turnOut(expected.normal), 1.0e-3f), "the grid's normal, turned with it");
+            CHECK_MSG(nearVec(hit.point, toWorld(expected.point), 4.0e-3f), "the contact in the grid, doubled and turned");
+        }
+    }
+    CHECK_MSG(checked >= 14, "enough of the poses reach the terrain");
+}
+
+// The two refusals that are arithmetic, not input: a cast whose end overflows the float (the tolerance is scaled by the largest coordinate and an infinite
+// one would call everything touching), and a motion that is a real length in the world but under 1e-8 in a terrain's own units (a grid of scale 100 divides
+// it by 100) and so is no motion for the sweep.
+void testArithmeticThatOverflowsOrVanishesIsRefused() {
+    {
+        entt::registry registry;
+        makeBox(registry, glm::vec3(0.0f), glm::vec3(2.0f));
+        // A sphere at 3e38 moving 3e38 further: both finite, the end of the motion is not. A box at the origin is 3e38 away.
+        const ShapeCastHit hit = cast(registry, sphere(glm::vec3(3.0e38f, 0.0f, 0.0f), 0.5f), glm::vec3(3.0e38f, 0.0f, 0.0f));
+        CHECK_MSG(!hit.hit, "an end that is not a finite coordinate has no tolerance, and is not touching everything");
+        // A motion this long is refused before any target is asked (its length is not a float).
+        CHECK(!cast(registry, sphere(glm::vec3(3.0e38f, 0.0f, 0.0f), 0.5f), glm::vec3(-3.0e38f, 0.0f, 0.0f)).hit);
+    }
+    {
+        // The overflow that does reach a target: a box at 3e38 that reaches 1e38 either side of it has a far edge that is not a float, so the tolerance
+        // for the pair (16 ulps of the largest coordinate) is not either. A sphere at its centre is inside it and, with a tolerance of infinity, would be
+        // touching everything: the pair is refused instead, and it is not reported as an overlap of a size no float holds.
+        entt::registry registry;
+        makeBox(registry, glm::vec3(3.0e38f, 0.0f, 0.0f), glm::vec3(2.0e38f));
+        const ShapeCastHit hit = cast(registry, sphere(glm::vec3(3.0e38f, 0.0f, 0.0f), 0.5f), glm::vec3(1.0f, 0.0f, 0.0f));
+        CHECK_MSG(!hit.hit, "a pair whose coordinates overflow the tolerance is not cast");
+    }
+    {
+        entt::registry registry;
+        const entt::entity ground = registry.create();
+        registry.emplace<TransformComponent>(ground).scale = glm::vec3(100.0f);
+        auto& collider = registry.emplace<HeightfieldColliderComponent>(ground);
+        collider.heightScale = 0.0f;   // flat at y = 0
+        const PhysicsShape resting = sphere(glm::vec3(0.0f, 0.50001f, 0.0f), 0.5f);
+        CHECK_MSG(cast(registry, resting, glm::vec3(0.0f, -1.0f, 0.0f)).hit, "the premise: a real motion into the surface is a hit");
+        CHECK_MSG(!cast(registry, resting, glm::vec3(0.0f, -5.0e-7f, 0.0f)).hit, "5e-7 m is 5e-9 in the grid's units: under 1e-8, so no motion");
+    }
 }
 
 // ---- The terrain cache's lifetime ----------------------------------------------------------
@@ -1255,6 +1523,15 @@ void testCastsAreReproducibleAndRejectBadInput() {
         makeHull(odd, prism, glm::vec3(0.0f), glm::vec3(0.0f), glm::vec3(1.0f, 1.0e-13f, 1.0f));
         CHECK_MSG(!cast(odd, good, glm::vec3(10.0f, 0.0f, 0.0f)).hit, "a negative box and a hull flattened below what can be placed (a determinant under 1e-12) are nothing");
         CHECK_MSG(!cast(odd, sphere(glm::vec3(-5.0f, 0.0f, 0.0f), 0.3f), glm::vec3(10.0f, 0.0f, 0.0f)).hit, "...whatever the shape that is cast at the sheet");
+        // The narrowphase would ADD a negative extent to the cast shape's reach, so it is a shape big enough to reach into the mirrored box that tells a
+        // collider that is refused from one that is merely missed: a sphere of radius 3 and a box of half 3 cast through the middle of a box of size -2.
+        CHECK_MSG(!cast(odd, sphere(glm::vec3(-5.0f, 0.0f, 0.0f), 3.0f), glm::vec3(10.0f, 0.0f, 0.0f)).hit,
+                  "a sphere big enough to reach the mirrored box still finds nothing: the collider is refused, not missed");
+        CHECK(!cast(odd, box(glm::vec3(-5.0f, 0.0f, 0.0f), glm::vec3(3.0f)), glm::vec3(10.0f, 0.0f, 0.0f)).hit);
+        CHECK(!cast(odd, capsule(glm::vec3(-5.0f, 0.0f, 0.0f), 3.0f, 8.0f), glm::vec3(10.0f, 0.0f, 0.0f)).hit);
+        std::vector<ShapeCastHit> every;
+        PhysicsSystem::ShapeCastAll(odd, sphere(glm::vec3(-5.0f, 0.0f, 0.0f), 3.0f), glm::vec3(10.0f, 0.0f, 0.0f), everything(), ShapeCastOptions{}, every);
+        CHECK(every.empty());
     }
     // A trigger a shape starts inside is reported as one.
     {
@@ -2511,6 +2788,227 @@ void testTheAdvanceBisectsBackWhenAnOracleOverestimates() {
     }
 }
 
+// The gap a sweep reports is the distance at the pose it reports, to float precision, for a capsule against a box and a hull piece: the segment-to-solid distance
+// is a search along the segment (golden section, then the ends, then a projection back), and its accuracy is what the advance and the hit pose stand on, so it
+// is held to a double-precision GJK distance at the pose the result names, at a coarse tolerance (3 cm) so that the pose is not one the advance
+// landed on exactly and so every poses's gap is a real distance. Capsules of every orientation above a box turned about z, an edge across the segment more
+// often than not.
+void testTheGapOfACapsuleIsTheDistanceAtThePoseItReports() {
+    using namespace oracle;
+    CollisionSAT::Obb target;
+    target.centre = glm::vec3(0.0f);
+    target.halfExtent = glm::vec3(1.0f, 0.6f, 0.8f);
+    target.axes = aboutZ(0.35f);
+    const CollisionHull::Instance piece = CollisionHull::InstanceFromObb(target);
+    CHECK(piece.hull != nullptr);
+    Core boxCore;
+    for (int i = 0; i < 8; ++i) {
+        const V3 corner((i & 1) ? target.halfExtent.x : -target.halfExtent.x, (i & 2) ? target.halfExtent.y : -target.halfExtent.y,
+                        (i & 4) ? target.halfExtent.z : -target.halfExtent.z);
+        boxCore.points.push_back(V3(target.centre) + M3(target.axes) * corner);
+    }
+    const float tolerance = 0.03f;
+    const float radius = 0.15f;
+    Lcg rng(0x6a9e11u);
+    int compared = 0;
+    double worst = 0.0;
+    for (int i = 0; i < 120; ++i) {
+        glm::vec3 axis = rng.vec3(-1.0, 1.0, -1.0, 1.0, -1.0, 1.0);
+        if (glm::length(axis) < 0.2f) continue;
+        axis = glm::normalize(axis);
+        const glm::vec3 centre = rng.vec3(-1.6, 1.6, 1.9, 2.5, -1.2, 1.2);
+        const glm::vec3 motion = rng.vec3(-0.6, 0.6, -1.9, -1.4, -0.6, 0.6);
+        ShapeSweep::Caster caster;
+        caster.endA = centre - axis * 0.8f;
+        caster.endB = centre + axis * 0.8f;
+        caster.radius = radius;
+        Core capsule;
+        capsule.points = {V3(caster.endA), V3(caster.endB)};
+        capsule.radius = radius;
+        for (int kind = 0; kind < 2; ++kind) {
+            const ShapeSweep::Result hit = kind == 0 ? ShapeSweep::SweepObb(caster, motion, target, tolerance) : ShapeSweep::SweepHullPiece(caster, motion, piece, tolerance);
+            if (!hit.hit) continue;
+            ++compared;
+            const double distance = separation(capsule, V3(motion * hit.t), boxCore);
+            worst = std::max(worst, std::fabs(distance - static_cast<double>(hit.gap)));
+            CHECK_MSG(std::fabs(distance - static_cast<double>(hit.gap)) < 2.0e-5, kind == 0 ? "a capsule against a box: the gap is the distance at the pose" : "a capsule against a hull piece: the gap is the distance at the pose");
+        }
+    }
+    CHECK_MSG(compared >= 100, "enough of the capsules reach the box");
+    std::printf("  capsule gap against GJK at the reported pose: %d hits, the worst difference %.1e m\n", compared, worst);
+}
+
+// ---- What a result says about the pose it stopped at ---------------------------------------------------------------------------------
+//
+// A scripted oracle with a LEANING normal, so that the pose it answers differs from a default-constructed one in every field and a result that took
+// its pose from the wrong place shows: the cast sphere meets a plane at x = 3.5 whose normal leans away from the motion. `lie` is the factor on a
+// positive gap, `inside` the factor on a negative one, `bend` makes the lean grow with x (so that two poses have two normals), `zeno` a gap that
+// never closes and `step` one that jumps from 0.5 apart to 0.5 inside at the plane and so never lands in the band.
+struct Leaning {
+    float lie{1.0f};
+    float inside{1.0f};
+    bool bend{false};
+    bool zeno{false};
+    bool step{false};
+    std::vector<float> asked;   // the x of every delta it was asked about
+    glm::vec3 normalAt(float x) const { return glm::normalize(glm::vec3(1.0f, bend ? 0.05f * x * x : 0.2f, -0.1f)); }
+    float truth(const glm::vec3& delta) const {   // the gap before it is made to lie
+        if (zeno) return 1.0e-3f + 1.0e-5f * delta.x;
+        if (step) return delta.x < 3.5f ? 0.5f + 0.01f * delta.x : -0.5f;
+        return (3.5f - delta.x) * normalAt(delta.x).x;
+    }
+    ShapeSweep::OraclePose at(const glm::vec3& delta) const {
+        ShapeSweep::OraclePose pose;
+        pose.found = true;
+        pose.normal = normalAt(delta.x);
+        const float gap = truth(delta);
+        pose.gap = gap > 0.0f ? gap * lie : gap * inside;
+        return pose;
+    }
+    static ShapeSweep::OraclePose ask(void* user, const glm::vec3& delta, float margin) {
+        auto* self = static_cast<Leaning*>(user);
+        self->asked.push_back(delta.x);
+        if (self->truth(delta) > margin) return ShapeSweep::OraclePose{};   // the margin is asked of the true distance, as the engine's own are
+        return self->at(delta);
+    }
+};
+
+// The result's normal and gap are the oracle's AT THE FRACTION THE RESULT REPORTS, whichever way the sweep ended (in the band at once, found again
+// by the refinement, a conservative stop at either cap): a result that kept a pose from another step of the walk would report a normal and a gap of a place
+// it is not.
+void expectTheOraclesPoseAtTheReportedFraction(const Leaning& oracle, const ShapeSweep::Result& hit, const glm::vec3& motion, const char* what) {
+    const ShapeSweep::OraclePose pose = oracle.at(motion * hit.t);
+    CHECK_MSG(nearVec(hit.normal, -pose.normal, 1.0e-6f), what);
+    CHECK_MSG(std::fabs(hit.gap - pose.gap) <= 1.0e-6f, what);
+}
+
+void testAResultCarriesTheOraclesPoseAtTheFractionItReports() {
+    const ShapeSweep::Caster caster = casterOf(sphere(glm::vec3(0.0f), 0.5f));
+    const glm::vec3 motion(10.0f, 0.0f, 0.0f);
+    const float tolerance = 1.0e-4f;
+    {
+        Leaning honest;
+        const ShapeSweep::Result hit = ShapeSweep::SweepOracle(caster, motion, &Leaning::ask, &honest, tolerance);
+        CHECK(hit.hit && hit.converged);
+        CHECK_CLOSE(hit.t, 0.35f, 2.0e-5f);
+        CHECK_MSG(std::fabs(hit.normal.y + 0.2f) < 0.01f, "the leaning normal, turned: the scripted pose is what the result carries");
+        expectTheOraclesPoseAtTheReportedFraction(honest, hit, motion, "an honest oracle, landed in one step");
+    }
+    for (const float lie : {1.1f, 1.5f, 3.0f}) {
+        Leaning liar;
+        liar.lie = lie;
+        const ShapeSweep::Result hit = ShapeSweep::SweepOracle(caster, motion, &Leaning::ask, &liar, tolerance);
+        CHECK(hit.hit && hit.converged);
+        CHECK_MSG(hit.bisections >= 1, "an overshoot, found again");
+        CHECK_CLOSE(hit.t, 0.35f, 2.0e-5f);
+        expectTheOraclesPoseAtTheReportedFraction(liar, hit, motion, "found again by the refinement");
+    }
+    {
+        // Wrong on both sides: the refinement's own inside poses move its far end, the depth there and how squarely the motion meets it. With the lean
+        // growing in x each of the three differs from the last, so a refinement that forgot to take one of them from the pose it just asked about
+        // finds its way in a different number of steps. The count is the scripted oracle's own arithmetic (it is not derived here: it is pinned from the run that
+        // the three statements were deleted from one at a time, and a change of it is a change of the refinement's steps).
+        Leaning wrong;
+        wrong.lie = 2.0f;
+        wrong.inside = 0.5f;
+        wrong.bend = true;
+        const ShapeSweep::Result hit = ShapeSweep::SweepOracle(caster, motion, &Leaning::ask, &wrong, tolerance);
+        CHECK(hit.hit);
+        CHECK_CLOSE(hit.t, 0.35f, 2.0e-4f);
+        expectTheOraclesPoseAtTheReportedFraction(wrong, hit, motion, "wrong on both sides");
+        CHECK_EQ(static_cast<int>(hit.bisections), 4);
+        CHECK(hit.converged);
+    }
+    {
+        Leaning flat;
+        flat.lie = 2.0f;
+        flat.inside = 0.5f;
+        const ShapeSweep::Result hit = ShapeSweep::SweepOracle(caster, motion, &Leaning::ask, &flat, tolerance);
+        CHECK(hit.hit && hit.converged);
+        CHECK_MSG(hit.bisections == 4, "a constant lean: 0.7 is inside, the step back by the depth lands at 0.525 (still inside), the halving at 0.2625 is apart, the step back at 0.4375 is inside and the halving at 0.35 is in the band");
+        expectTheOraclesPoseAtTheReportedFraction(flat, hit, motion, "a constant lean, wrong on both sides");
+    }
+    {
+        // The iteration cap: the answer is the LAST pose asked, which is the last pose known to be apart, with the pose that was answered there.
+        Leaning zeno;
+        zeno.zeno = true;
+        const ShapeSweep::Result hit = ShapeSweep::SweepOracle(caster, motion, &Leaning::ask, &zeno, tolerance);
+        CHECK(hit.hit);
+        CHECK(!hit.converged);
+        CHECK_EQ(static_cast<int>(hit.iterations), ShapeSweep::kMaxIterations);
+        CHECK_EQ(static_cast<int>(zeno.asked.size()), ShapeSweep::kMaxIterations);
+        CHECK_MSG(std::fabs(hit.t * 10.0f - zeno.asked.back()) < 1.0e-5f, "the fraction is the last one asked, not the first or one from before it");
+        expectTheOraclesPoseAtTheReportedFraction(zeno, hit, motion, "the iteration cap");
+    }
+    {
+        // The refinement's cap: the answer is the last pose known to be apart, with the pose answered THERE (the gap leans on x, so the first pose
+        // asked is not that one).
+        Leaning step;
+        step.step = true;
+        const ShapeSweep::Result hit = ShapeSweep::SweepOracle(caster, motion, &Leaning::ask, &step, tolerance);
+        CHECK(hit.hit);
+        CHECK(!hit.converged);
+        CHECK_EQ(static_cast<int>(hit.bisections), ShapeSweep::kMaxBisections);
+        CHECK_MSG(hit.gap > 0.5f + 0.01f * 3.0f, "the gap of a pose near the plane, not the first one's");
+        expectTheOraclesPoseAtTheReportedFraction(step, hit, motion, "the refinement cap");
+    }
+}
+
+// An oracle's contract is that a pose it finds is within the margin it was given, and the loop does not rely on it: one that breaks it (a caller's
+// own, through SweepOracle) must not make a hit out of nothing.
+void testAnOracleThatBreaksItsContractDoesNotMakeAHit() {
+    const ShapeSweep::Caster caster = casterOf(sphere(glm::vec3(0.0f), 0.5f));
+    const glm::vec3 motion(10.0f, 0.0f, 0.0f);
+    {
+        // It answers 0.5 apart wherever it is asked and whatever the margin: the end of the motion is asked once, found apart, and that is a miss,
+        // not a loop that goes on asking until the cap and reports the last pose as a conservative stop.
+        struct Stubborn {
+            static ShapeSweep::OraclePose ask(void*, const glm::vec3&, float) {
+                ShapeSweep::OraclePose pose;
+                pose.found = true;
+                pose.normal = kPlusX;
+                pose.gap = 0.5f;
+                return pose;
+            }
+        };
+        const ShapeSweep::Result miss = ShapeSweep::SweepOracle(caster, motion, &Stubborn::ask, nullptr, 1.0e-4f);
+        CHECK_MSG(!miss.hit, "apart at the end of the motion, whatever the oracle says about its margin");
+        CHECK_MSG(miss.iterations < ShapeSweep::kMaxIterations, "and it stopped there, not at the cap");
+    }
+    {
+        // A gap too big to advance by (the step is not a number a fraction can take) is a miss, not a jump to the end of the motion that asks there:
+        // this oracle is touching at the end and 3e38 apart anywhere else.
+        struct Enormous {
+            static ShapeSweep::OraclePose ask(void*, const glm::vec3& delta, float) {
+                ShapeSweep::OraclePose pose;
+                pose.found = true;
+                pose.normal = glm::normalize(glm::vec3(1.0f, 4.0e3f, 0.0f));   // a cosine of 2.5e-4: over the grazing limit, so the motion approaches it
+                pose.gap = delta.x >= 9.99f ? 0.0f : 3.0e38f;
+                return pose;
+            }
+        };
+        const ShapeSweep::Result miss = ShapeSweep::SweepOracle(caster, motion, &Enormous::ask, nullptr, 1.0e-4f);
+        CHECK_MSG(!miss.hit, "a step of infinity is no step: the pair is a miss");
+    }
+    {
+        // The refinement does not call a grazing pose a hit either: this oracle overshoots (so the refinement runs), and answers a normal at right angles
+        // to the motion wherever the shapes are within the band.
+        struct GrazesAtTheContact {
+            static ShapeSweep::OraclePose ask(void*, const glm::vec3& delta, float) {
+                ShapeSweep::OraclePose pose;
+                pose.found = true;
+                const float truth = 3.5f - delta.x;
+                pose.normal = std::fabs(truth) <= 2.0e-4f ? kPlusY : kPlusX;
+                pose.gap = truth > 0.0f ? truth * 3.0f : truth;
+                return pose;
+            }
+        };
+        const ShapeSweep::Result miss = ShapeSweep::SweepOracle(caster, motion, &GrazesAtTheContact::ask, nullptr, 1.0e-4f);
+        CHECK_MSG(!miss.hit, "the contact the refinement found is a slide: not a hit");
+        CHECK_MSG(miss.bisections >= 1, "and the refinement did run");
+    }
+}
+
 // maxFraction: a touch AT it counts, one beyond it is a miss.
 void testMaxFractionStopsASweepAndATouchAtItCounts() {
     CollisionSAT::Obb wall;
@@ -2685,13 +3183,22 @@ static void runTests() {
     testACastAtFiveHundredMetresStillConverges();
     testSweepAgainstTerrainThroughTheRegistry();
     testSweepAgainstTerrain();
+    testABoxMeetsASurfaceVertexByAnEdgeAndStartsAroundOne();
+    testTheContactPointIsOnTheTargetsSurfaceWhateverTheTolerance();
+    testAFlatBoxIsNotCastAtAHullPiece();
+    testTheGapOfACapsuleIsTheDistanceAtThePoseItReports();
     testATerrainUnderATransformIsSweptInItsOwnSpace();
+    testTheTerrainToleranceFollowsTheGridsScale();
+    testACapsuleAndABoxOverATransformedTerrainAreSweptInItsOwnSpaceToo();
+    testArithmeticThatOverflowsOrVanishesIsRefused();
     testManyTerrainDescriptorsDoNotInvalidateACastInFlight();
     testACastIsAReadAndLeavesTheWorldBitIdentical();
     testCastsAreReproducibleAndRejectBadInput();
     testASettledBodyIsAtRestNotInsideWhatItStandsOn();
     testAxisOverlapIsAValidSeparationWherePointDepthIsNot();
     testTheAdvanceBisectsBackWhenAnOracleOverestimates();
+    testAResultCarriesTheOraclesPoseAtTheFractionItReports();
+    testAnOracleThatBreaksItsContractDoesNotMakeAHit();
     testMaxFractionStopsASweepAndATouchAtItCounts();
     testACapsuleLyingAlongAFaceHasTheFacesNormal();
     testTheSolversCapsuleBoxGapIsTooLargeForALongCapsule();

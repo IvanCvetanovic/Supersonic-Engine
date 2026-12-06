@@ -1443,7 +1443,6 @@ bool castAgainst(const QueryShape& target, const Probe& probe, const ShapeSweep:
             result = local_result;
             result.normal = target.fieldAxes * local_result.normal;
             result.point = target.fieldOrigin + target.fieldAxes * (local_result.point * target.fieldScale);
-            result.gap = local_result.gap * target.fieldScale;
         }
         break;
     }

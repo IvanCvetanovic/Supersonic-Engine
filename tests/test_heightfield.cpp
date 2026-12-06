@@ -782,7 +782,7 @@ void testIterationHandsOverTheSolversTrianglesAndVertices() {
         }
     }
     // A triangle from the iteration is the one TriangleAt finds at a point inside it.
-    {
+    if (seen.size() > 9) {
         glm::vec3 corners[3];
         glm::vec3 normal(0.0f);
         const glm::vec3 inside = (seen[9][0] + seen[9][1] + seen[9][2]) / 3.0f;
@@ -827,6 +827,13 @@ void testIterationHandsOverTheSolversTrianglesAndVertices() {
     int lost = 0;
     field.ForEachVertex(glm::vec3(std::numeric_limits<float>::quiet_NaN()), glm::vec3(1.0f), [&](uint32_t, uint32_t, const glm::vec3&) { ++lost; });
     CHECK_EQ(lost, 0);
+
+    // A grid that was never built has no triangle and no vertex to hand over, whatever the box (and the visitors are not called with a width of zero).
+    const Heightfield unbuilt;
+    int nothing = 0;
+    unbuilt.ForEachTriangle(glm::vec3(-100.0f), glm::vec3(100.0f), [&](const glm::vec3*, uint32_t, uint32_t, int) { ++nothing; });
+    unbuilt.ForEachVertex(glm::vec3(-100.0f), glm::vec3(100.0f), [&](uint32_t, uint32_t, const glm::vec3&) { ++nothing; });
+    CHECK_EQ(nothing, 0);
 }
 
 void runTests() {
