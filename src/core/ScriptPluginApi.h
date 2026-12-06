@@ -685,7 +685,8 @@ typedef struct SupersonicScriptData {
  * AFTER THE LAST SCRIPT of the pass, not after each, so everything a script reads during
  * the pass - getPosition and getWorldPosition here, and what raycast and isGrounded see -
  * is the world as it stood when the pass began, whatever order the scripts ran in (which
- * is pool order and depends on how components were added). getPosition and
+ * is pool order and depends on how components were added), EXCEPT what the character block (14.8) moves: move and moveKinematic act at once, so a script that runs after
+ * a moved entity's script reads it where it moved to (a rider's carry is exact only then; of two scripts the one whose component was added LATER runs first). getPosition and
  * getWorldPosition are scope tick; setPosition is queued.
  *
  * ENTITIES. Every entity parameter is a SupersonicEntity; see its typedef. */

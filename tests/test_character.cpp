@@ -2529,7 +2529,21 @@ void testAFlushRampIsWalkedByACapsuleAtEveryAngleAndByABoxWithAStepHeight() {
     }
 }
 
+// THE ORDER OF THE DEMO'S TWO SCRIPTS. ScriptEngine::Update walks view<ScriptComponent>, and EnTT walks a view NEWEST FIRST, so of two scripts the one whose component was added LATER runs first
+// (a scene file creates its entities in file order: the one later in the file runs first). The sample lift moves itself by moveKinematic, and the character reads the floor's live transform in
+// its own script, so the carry is exact only when the lift's script runs before the character's: the lift is the LATER entity of the scene. The first version of the demo scene had them the
+// other way round (and four sentences saying that the earlier entity runs first), which carried its rider one tick late: the rider sank 2 cm into the lift rising and floated 2 cm above it
+// falling. test_scripts (with the real plugin) holds the consequence; this holds the scene.
+void testTheDemoScenesLiftScriptRunsBeforeTheCharactersScript() {
+    entt::registry registry;
+    CHECK(SceneSerializer::Deserialize(registry, "assets/scenes/PlatformerDemo.scene").ok);
+    std::vector<std::string> order;
+    for (const entt::entity entity : registry.view<ScriptComponent>()) order.push_back(registry.get<TagComponent>(entity).tag);
+    CHECK_MSG(order.size() == 2 && order[0] == "Lift" && order[1] == "Character", "in the demo scene the lift's script is walked before the character's (the later entity of the file runs first: " + (order.empty() ? std::string("none") : order[0]) + " then " + (order.size() > 1 ? order[1] : std::string("none")) + ")");
+}
+
 void runTests() {
+    testTheDemoScenesLiftScriptRunsBeforeTheCharactersScript();
     testAFlushRampIsWalkedByACapsuleAtEveryAngleAndByABoxWithAStepHeight();
     testABoxAndACapsuleWalkAcrossTheSeamsOfATiledFloorWhateverHeightTheyCameToRestAt();
     testAStepIsNotTakenAlongALockedAxisAndIsTakenAlongAnyOther();

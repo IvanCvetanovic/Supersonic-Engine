@@ -34,8 +34,10 @@ namespace Supersonic {
 // the game said to ignore would be the controller. The queries are unchanged; this is the controller's own filter (PhysicsSystem::CollectIgnoredPartners).
 //
 // ORDER IN A TICK. The carry is exact when the platform moved BEFORE Move in the same tick (a layer's OnFixedUpdate before its own controller call, or S35's platform system, which runs before
-// physics); a platform moved after is followed one tick late, by at most its own move of a tick (0.033 m at 2 m/s and 60 Hz) and never more. Two scripts have no defined order
-// (ScriptEngine::Update walks its view in pool order), so a script-driven platform under a script-driven character must not rely on either.
+// physics); a platform moved after is followed one tick late, by at most its own move of a tick (0.033 m at 2 m/s and 60 Hz) and never more. Two scripts have no ORDER THE ENGINE DEFINES:
+// ScriptEngine::Update walks its view in pool order, which EnTT makes NEWEST FIRST (the script whose component was added LATER runs first; a scene file adds in file order, so the later entity
+// of the file runs first), and which depends on how components were added; so a script-driven platform under a script-driven character is exact only if the platform's component is the later
+// one (PlatformerDemo.scene has the Lift after the Character for that), and a world rebuilt by adding components in another order lags by a tick.
 
 // What a call can be asked, beyond the velocity. Namespace-scope, as ShapeCastOptions is, for Clang's default-argument rule.
 struct CharacterMoveOptions {

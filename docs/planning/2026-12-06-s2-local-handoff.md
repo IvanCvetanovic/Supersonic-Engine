@@ -119,7 +119,7 @@ with the same compiler (`git worktree add ../base 128323f`, the same two command
 Build the editor and the plugin (`cmake --build build-msvc --config Release --target SupersonicEngine GameScripts`), run `build-msvc\Release\SupersonicEngine.exe` from the repository root, open the scene
 (File > Open, `assets/scenes/PlatformerDemo.scene`), press Play. The keys are the default bindings: **MoveX** (A and D, or the left stick), **Jump** (Space or pad A). The character is the yellow box at the origin
 (a cube drawn at the size of its capsule: 0.8 wide, 1.8 tall); the playground runs left to right: a crate to push (-3), a head-bump ceiling (-8), steps of 0.1, 0.25 and 0.5 m (2.5, 6, 10), slopes of 30, 45 and
-60 degrees (16, 22, 27), a lift (33) that rises 6 m and falls (it is `PlatformLiftScript`, which moves BEFORE the character in the pool), a ledge to ride it to (37). View > Debug Draw > colliders shows what the
+60 degrees (16, 22, 27), a lift (33) that rises 3 m and falls (it is `PlatformLiftScript`; it is the LATER entity of the scene file, so its script runs BEFORE the character's: EnTT walks a view newest first), a ledge to ride it to (37). View > Debug Draw > colliders shows what the
 solver and the controller collide.
 
 Judge, and write one line each in the Outcome (a number where there is one): **the jump** (an 11 m/s jump under 30 m/s^2 is 2.0 m high and 0.73 s long: too floaty, too heavy, right; the fall cap of 24 m/s; whether a

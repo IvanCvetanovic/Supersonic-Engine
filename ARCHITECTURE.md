@@ -1384,7 +1384,9 @@ whether that entity's script ran first - and the order is pool order, which depe
 on how components were added, so a world restored from a file could resolve a tick
 differently from the live one it was saved from. Held and written together, every
 script, and every raycast a script makes, sees the world as it stood when the pass
-began. `getPosition` is the local position as of then; `getWorldPosition` composes
+began, **with one exception made on purpose by the character block (14.8)**: `character->move` and
+`moveKinematic` act at once (they move the entity and write the velocity the solver reads), so a script that runs after a lift's script reads the lift where it moved to, and the carry of a
+rider is exact only then. `getPosition` is the local position as of then; `getWorldPosition` composes
 the locals of the entity and its ancestors with `TransformComponent::getModelMatrix`
 (built with `DetMath::sincos`), the same walk and cycle guard as the transform pass,
 and never the once-per-frame world-matrix cache; `setPosition` is queued and applied
@@ -3376,10 +3378,13 @@ tie of more than eight is asked for again in full.
    `onWall` and `onCeiling` say what THIS Move touched (a character idle against a wall is not touching it by a cast that moved nowhere); `grounded` is probed, so it holds while standing.
 
 **The platform ordering convention.** The carry is the platform's whole move of THIS tick, exactly, if the platform moved BEFORE `Move` was called in the same tick: S35's platform system (before physics),
-or a layer's `OnFixedUpdate` before its own controller call, or a scripted platform earlier in the pool than the scripted character (a scene file's order is the pool's). A platform moved after the
+or a layer's `OnFixedUpdate` before its own controller call, or a scripted platform whose script runs before the scripted character's. **Of two scripts the one whose component was added LATER runs
+first**: `ScriptEngine::Update` walks `view<ScriptComponent>` and EnTT walks a view newest first, and a scene file adds its entities in file order, so the platform is the LATER entity of the scene (the
+first S2 commit wrote this backwards in four places, and its demo scene had the lift earlier in the file: the rider sank 2 cm into the rising lift and floated 2 cm above the falling one;
+`testTheLaterScriptRunsFirstAndASelfMovingLiftCarriesItsRiderExactlyOnlyWhenItRunsFirst` holds both orders with the real plugin, `testTheDemoScenesLiftScriptRunsBeforeTheCharactersScript` the scene). A platform moved after the
 character is followed one tick late, by at most the platform's own move of a tick (0.033 m at 2 m/s and 60 Hz) and never more (`testAPlatformMovedAfterTheCharacterLagsOneTickAndNoMore`).
-Two scripts have no defined order (`ScriptEngine::Update` walks its view in pool order, and EnTT's order depends on how components were added), so a script-driven platform and a script-driven
-character must not rely on either.
+That order is the pool's, not a rule the engine states, and it depends on how components were added (a world rebuilt by adding them in another order lags by a tick), so a game that needs the
+platform first moves it from a layer or a platform system, which run before the scripts; the engine adds no script priority.
 **The parented-floor limit.** A platform under a parent is not carried: the world-matrix cache is per frame and a parent's matrix is a step stale (7a), so the character tracks nothing and the controller says so
 once (a log line per entity). Nor is a PARENTED CHARACTER moved at all in v1: `Move` refuses it, logs once and changes nothing.
 

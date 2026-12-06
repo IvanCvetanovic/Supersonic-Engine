@@ -1428,7 +1428,8 @@ void ScriptEngine::Update(entt::registry& registry, float deltaTime) {
     // whether that entity's script ran first - and the order is pool order, which depends on
     // how components were added, so a world restored from a file could resolve a tick
     // differently from the live one it was saved from. Held and written together, every script
-    // in the pass sees the world as it stood when the pass began.
+    // in the pass sees the world as it stood when the pass began - except what the character
+    // block moves (14.8: move and moveKinematic act at once, on purpose: the rider reads the lift).
     struct Result {
         entt::entity entity;
         glm::vec3 position;

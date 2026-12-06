@@ -22,8 +22,9 @@
  *  - A character is moved by ctx->character->move (14.8): the engine's collide-and-slide, slopes, steps and platform carry. For the entity the script is
  *    running as, the engine pushes ctx->position into the transform before the call and pulls the moved transform back into it after, so a script may
  *    read ctx->position after move (and may teleport by writing it first). PlatformerCharacter and PlatformLiftScript below are the two examples, over
- *    assets/scenes/PlatformerDemo.scene; the platform must move BEFORE the character in the same tick (an earlier entity of the scene: the pool's order is
- *    the scene file's), or the carry lags a tick.
+ *    assets/scenes/PlatformerDemo.scene; the platform must move BEFORE the character in the same tick, or the carry lags a tick. Of two scripts the one
+ *    whose component was ADDED LATER runs first (EnTT walks a view newest first; a scene file creates its entities in file order), so the platform is the LATER entity
+ *    of the scene, as the Lift is in PlatformerDemo.scene (and the carry is exact; test_scripts holds both orders).
  */
 
 #include "core/ScriptPluginApi.h"
@@ -553,7 +554,8 @@ void platformerCharacterScript(SupersonicScriptContext* ctx) {
 }
 
 // A platform that moves itself between two places, by moveKinematic on its own entity (S2): the controller's rider is carried by exactly what it moves, because the platform moves BEFORE
-// the character's script in the pool when it is the earlier entity of the scene (a scene file's order is the pool's; two scripts have no defined order otherwise, ScriptPluginApi.h 14.8).
+// the character's script when it is the LATER entity of the scene: EnTT walks a view of components newest first, so of two scripts the one added later runs first, and a scene file adds in file order
+// (the Lift is after the Character in PlatformerDemo.scene; the other way round the rider follows one move of the lift late, 2 cm each way at 1.2 m/s; otherwise two scripts have no defined order, ScriptPluginApi.h 14.8).
 // A triangle wave of `amplitude` metres along `axis` (0 x, 1 y, 2 z) at `speed` m/s from where the scene put it, taken from the script's own clock so a reload does not move it.
 //
 // Parameters: amplitude 3, axis 1, speed 1.2.

@@ -1539,14 +1539,71 @@ static void testTheSamplePluginsCoyoteBufferFallLimitAndLift() {
     CHECK_MSG(std::fabs(sidewaysPeak - (-4.0f + 2.0f)) < 0.05f, "a lift told axis 0, amplitude 2 and speed 2 moves along x by 2 m (peak x " + std::to_string(sidewaysPeak) + ")");
     ScriptRegistry::Get().UnregisterPluginScripts();
 }
+// THE ORDER OF TWO SCRIPTS DECIDES WHETHER A RIDER LAGS, with the real plugin: a scripted lift (PlatformLiftScript, moveKinematic on its own entity) under a scripted character
+// (PlatformerCharacter). ScriptEngine::Update walks view<ScriptComponent> and EnTT walks a view NEWEST FIRST, so the script whose component was added LATER runs first. Lift first: the
+// character's Move reads the floor where it already is and carries exactly (its height above the lift is constant to a millimetre, the turnarounds included). Character first: it reads the lift
+// where it was a tick ago and follows one move of the lift late (0.02 m at 1.2 m/s: it sinks 2 cm into the rising lift and floats 2 cm above the falling one). The convention was written
+// the other way round in four places, and the shipped demo scene had its lift first in the file, which is the lagging order.
+static void testTheLaterScriptRunsFirstAndASelfMovingLiftCarriesItsRiderExactlyOnlyWhenItRunsFirst() {
+    HotReloadEngine plugin;
+    if (!plugin.LoadInPlace(SUPERSONIC_TEST_SAMPLE_PLUGIN) || ScriptRegistry::Get().Find("PlatformerCharacter") == nullptr || ScriptRegistry::Get().Find("PlatformLiftScript") == nullptr) {
+        CHECK_MSG(false, "the sample plugin loads with both scripts");
+        return;
+    }
+    constexpr float kTick = 1.0f / 60.0f;
+    for (const bool liftAddedLast : {true, false}) {
+        entt::registry registry;
+        SimulationClock& clock = registry.ctx().emplace<SimulationClock>();
+        const entt::entity lift = registry.create();
+        registry.emplace<TransformComponent>(lift).position = glm::vec3(0.0f, 5.0f, 0.0f);
+        registry.emplace<BoxColliderComponent>(lift).size = glm::vec3(4.0f, 0.5f, 4.0f);
+        registry.emplace<RigidBodyComponent>(lift).isKinematic = true;
+        const entt::entity rider = scriptedCharacter(registry, glm::vec3(0.0f, 5.0f + 0.25f + 0.9f + 0.02f, 0.0f), nullptr);
+        RigidBodyComponent::LockToPlane(registry.get<RigidBodyComponent>(rider));
+        if (liftAddedLast) {
+            registry.emplace<ScriptComponent>(rider).scriptName = "PlatformerCharacter";
+            registry.emplace<ScriptComponent>(lift).scriptName = "PlatformLiftScript";
+        } else {
+            registry.emplace<ScriptComponent>(lift).scriptName = "PlatformLiftScript";
+            registry.emplace<ScriptComponent>(rider).scriptName = "PlatformerCharacter";
+        }
+        const std::string name = liftAddedLast ? "the lift's script added last" : "the character's script added last";
+        std::vector<entt::entity> order;
+        for (const entt::entity entity : registry.view<ScriptComponent>()) order.push_back(entity);
+        CHECK_MSG(order.size() == 2 && order[0] == (liftAddedLast ? lift : rider), name + ": the script added last is walked first");
+        float lowest = 1.0e9f, highest = -1.0e9f;
+        for (int t = 0; t < 420; ++t) {   // up 3 m in 2.5 s, the turnaround, and most of the way down
+            clock.tick = static_cast<uint64_t>(t);
+            Input::TickInput idle;
+            Input::BeginReplayedTick(idle);
+            ScriptEngine::Update(registry, kTick);
+            Input::EndReplayedTick();
+            if (t >= 20) {
+                const float above = registry.get<TransformComponent>(rider).position.y - registry.get<TransformComponent>(lift).position.y;
+                lowest = std::min(lowest, above);
+                highest = std::max(highest, above);
+            }
+        }
+        CHECK_MSG(registry.get<CharacterControllerComponent>(rider).state.grounded, name + ": the rider is still on the lift");
+        if (liftAddedLast) {
+            CHECK_MSG(highest - lowest < 1.0e-3f, name + ": the rider's height above the lift does not move (" + std::to_string(lowest) + " to " + std::to_string(highest) + ")");
+        } else {
+            CHECK_MSG(highest - lowest > 0.02f && highest - lowest < 0.045f, name + ": the rider lags by one move of the lift, a tick of 1.2 m/s each way (" + std::to_string(lowest) + " to " + std::to_string(highest) + ")");
+        }
+    }
+    ScriptRegistry::Get().UnregisterPluginScripts();
+}
+
 #else
 static void testTheSamplePluginLoadsAndItsCharacterScriptMovesACharacter() {
     ::test::notChecked("test_scripts's sample-plugin case needs GameScripts (SUPERSONIC_TEST_SAMPLE_PLUGIN: a build with SUPERSONIC_BUILD_SCRIPT_PLUGIN=OFF, or a game's subproject, has none)");
 }
 static void testTheSamplePluginsCoyoteBufferFallLimitAndLift() {}
+static void testTheLaterScriptRunsFirstAndASelfMovingLiftCarriesItsRiderExactlyOnlyWhenItRunsFirst() {}
 #endif
 
 static void runTests() {
+    testTheLaterScriptRunsFirstAndASelfMovingLiftCarriesItsRiderExactlyOnlyWhenItRunsFirst();
     testAScriptMovesItsOwnEntityThroughTheCharacterBlock();
     testTheCharacterBlocksOtherCallsAndTheirRefusals();
     testTheCharacterCallsSeeWhatTheScriptJustSetAndTheStateIsWhole();

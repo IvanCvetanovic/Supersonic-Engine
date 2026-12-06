@@ -857,127 +857,6 @@
       "HasRenderable": true
     },
     {
-      "Id": 12,
-      "Tag": "Lift",
-      "Transform": {
-        "Position": [
-          33.0,
-          0.25,
-          0
-        ],
-        "Rotation": [
-          0,
-          0,
-          0
-        ],
-        "Scale": [
-          4,
-          0.5,
-          4
-        ]
-      },
-      "Mesh": {
-        "Primitive": "Cube",
-        "Path": ""
-      },
-      "Material": {
-        "Unlit": false,
-        "Albedo": [
-          0.3,
-          0.5,
-          0.85,
-          1
-        ],
-        "AlbedoTexture": "",
-        "NormalTexture": "",
-        "OrmTexture": "",
-        "OcclusionStrength": 1,
-        "Roughness": 0.55,
-        "Metallic": 0.05,
-        "AO": 1,
-        "Emissive": [
-          0,
-          0,
-          0
-        ],
-        "EmissiveStrength": 0,
-        "Transparent": false,
-        "Blend": "Alpha",
-        "AlphaCutoff": 0,
-        "UvScale": [
-          1,
-          1
-        ],
-        "UvRotation": 0,
-        "UvOffset": [
-          0,
-          0
-        ],
-        "Asset": ""
-      },
-      "BoxCollider": {
-        "Size": [
-          1,
-          1,
-          1
-        ],
-        "Center": [
-          0,
-          0,
-          0
-        ],
-        "IsTrigger": false,
-        "Layer": 1,
-        "CollidesWith": 4294967295
-      },
-      "RigidBody": {
-        "Velocity": [
-          0,
-          0,
-          0
-        ],
-        "Mass": 1.0,
-        "UseGravity": false,
-        "Restitution": 0.1,
-        "Friction": 0.4,
-        "LinearDamping": 0,
-        "AngularVelocity": [
-          0,
-          0,
-          0
-        ],
-        "AngularDamping": 0.05,
-        "FreezeRotation": false,
-        "LockPosition": [
-          false,
-          false,
-          false
-        ],
-        "LockRotation": [
-          false,
-          false,
-          false
-        ],
-        "AllowSleep": true,
-        "IsKinematic": true
-      },
-      "Script": {
-        "Name": "PlatformLiftScript",
-        "Enabled": true,
-        "Parameters": {
-          "amplitude": 3.0,
-          "axis": 1.0,
-          "speed": 1.2
-        }
-      },
-      "Renderable": {
-        "Visible": true,
-        "CastsShadow": true,
-        "SortKey": 0
-      },
-      "HasRenderable": true
-    },
-    {
       "Id": 13,
       "Tag": "Ledge",
       "Transform": {
@@ -1380,6 +1259,127 @@
           "coyoteTicks": 6,
           "bufferTicks": 6,
           "cut": 0.5
+        }
+      },
+      "Renderable": {
+        "Visible": true,
+        "CastsShadow": true,
+        "SortKey": 0
+      },
+      "HasRenderable": true
+    },
+    {
+      "Id": 12,
+      "Tag": "Lift",
+      "Transform": {
+        "Position": [
+          33.0,
+          0.25,
+          0
+        ],
+        "Rotation": [
+          0,
+          0,
+          0
+        ],
+        "Scale": [
+          4,
+          0.5,
+          4
+        ]
+      },
+      "Mesh": {
+        "Primitive": "Cube",
+        "Path": ""
+      },
+      "Material": {
+        "Unlit": false,
+        "Albedo": [
+          0.3,
+          0.5,
+          0.85,
+          1
+        ],
+        "AlbedoTexture": "",
+        "NormalTexture": "",
+        "OrmTexture": "",
+        "OcclusionStrength": 1,
+        "Roughness": 0.55,
+        "Metallic": 0.05,
+        "AO": 1,
+        "Emissive": [
+          0,
+          0,
+          0
+        ],
+        "EmissiveStrength": 0,
+        "Transparent": false,
+        "Blend": "Alpha",
+        "AlphaCutoff": 0,
+        "UvScale": [
+          1,
+          1
+        ],
+        "UvRotation": 0,
+        "UvOffset": [
+          0,
+          0
+        ],
+        "Asset": ""
+      },
+      "BoxCollider": {
+        "Size": [
+          1,
+          1,
+          1
+        ],
+        "Center": [
+          0,
+          0,
+          0
+        ],
+        "IsTrigger": false,
+        "Layer": 1,
+        "CollidesWith": 4294967295
+      },
+      "RigidBody": {
+        "Velocity": [
+          0,
+          0,
+          0
+        ],
+        "Mass": 1.0,
+        "UseGravity": false,
+        "Restitution": 0.1,
+        "Friction": 0.4,
+        "LinearDamping": 0,
+        "AngularVelocity": [
+          0,
+          0,
+          0
+        ],
+        "AngularDamping": 0.05,
+        "FreezeRotation": false,
+        "LockPosition": [
+          false,
+          false,
+          false
+        ],
+        "LockRotation": [
+          false,
+          false,
+          false
+        ],
+        "AllowSleep": true,
+        "IsKinematic": true
+      },
+      "Script": {
+        "Name": "PlatformLiftScript",
+        "Enabled": true,
+        "Parameters": {
+          "amplitude": 3.0,
+          "axis": 1.0,
+          "speed": 1.2
         }
       },
       "Renderable": {
