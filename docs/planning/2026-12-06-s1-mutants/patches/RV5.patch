@@ -1,0 +1,12 @@
+diff --git a/src/core/PhysicsSystem.cpp b/src/core/PhysicsSystem.cpp
+index 2f297f5..2308248 100644
+--- a/src/core/PhysicsSystem.cpp
++++ b/src/core/PhysicsSystem.cpp
+@@ -489,7 +489,6 @@ bool PhysicsSystem::IgnoreCollision(entt::registry& registry, entt::entity a, en
+     for (const entt::entity entity : {a, b}) {
+         if (auto* rigid = registry.try_get<RigidBodyComponent>(entity)) {
+             rigid->isSleeping = false;
+-            rigid->sleepTimer = 0.0f;
+         }
+     }
+     return true;

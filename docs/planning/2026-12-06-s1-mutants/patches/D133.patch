@@ -1,0 +1,13 @@
+diff --git a/src/core/SimulationDriver.cpp b/src/core/SimulationDriver.cpp
+index 6b8e234..e2c448e 100644
+--- a/src/core/SimulationDriver.cpp
++++ b/src/core/SimulationDriver.cpp
+@@ -180,7 +180,7 @@ void SimulationDriver::Simulate(const FrameInput& in) {
+             // last step's contacts would be appended to this tick's below as if they had just
+             // happened. A held tick touched nothing, and nothing was about to.
+             m_stepContacts.clear();
+-            m_stepApproaching.clear();
++
+             m_approaching.clear();
+         }
+ 

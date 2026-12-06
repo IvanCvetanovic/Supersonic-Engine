@@ -1,0 +1,12 @@
+diff --git a/src/core/PhysicsSettings.cpp b/src/core/PhysicsSettings.cpp
+index 2acc888..d165a3d 100644
+--- a/src/core/PhysicsSettings.cpp
++++ b/src/core/PhysicsSettings.cpp
+@@ -44,7 +44,6 @@ SolverSettings SolverSettings::Sanitised() const {
+     safe.sleepWakeDistance = nonNegative(sleepWakeDistance, defaults.sleepWakeDistance);
+     safe.defaultFriction = nonNegative(defaultFriction, defaults.defaultFriction);
+     safe.defaultRestitution = nonNegative(defaultRestitution, defaults.defaultRestitution);
+-    safe.stepHz = rate(stepHz);
+     return safe;
+ }
+ 

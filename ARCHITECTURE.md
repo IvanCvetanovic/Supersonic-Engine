@@ -1219,8 +1219,10 @@ compiled to nothing, while this file said they made a change impossible to forge
 version or the minor (in whatever spelling), or if a pin stands inside a conditional other
 than the include guard; it is held against a dozen spellings of the mistake, so the guard
 is known to be able to fail. 14.1, 14.2, 14.3 and 14.4 have landed (the lookup and events blocks, the
-time block and the random block, below); the minors that are planned after them, by owning card, are
-the table in the header's history comment (14.5 S1, S3, X1 and S2 through 14.9 S19 and S20, each
+time block and the random block, below), and 14.5 has landed in part (S1's slots: `raycastEx`,
+`isGroundedEx`, `layerMask` and `ignoreCollision` on the physics block and `contactAtEx` on the world
+block; S3, X1 and S2 append theirs after them); the minors that are planned after them, by owning card, are
+the table in the header's history comment (14.5 S3, X1 and S2 through 14.9 S19 and S20, each
 renumbered as the one before it lands). 14.4 is S9's, which the plan's table gave no minor: the Confined
 cursor constant, `SUPERSONIC_CURSOR_CONFINED` (3), no slot and no struct, only a number a mode call may carry.
 
@@ -1567,9 +1569,9 @@ which look at nothing it computes, and by no pin, replay, trace, picture or spee
 run (every one of those is `--fixed-step`), so `Run`'s call of the function is held
 by a source-text case.
 
-The step is fixed at 1/60 s so the same scene behaves the same way on a fast
-machine and a slow one. Two separate guards protect it, and both discard time on
-purpose:
+The step is 1/60 s unless the scene says otherwise (below), and fixed
+for the run, so the same scene behaves the same way on a fast machine and a slow
+one. Two separate guards protect it, and both discard time on purpose:
 
 - **The frame delta is clamped to 100 ms before it reaches the accumulator.**
   Dragging the title bar on Win32 blocks `glfwPollEvents` inside the modal
@@ -1582,11 +1584,39 @@ purpose:
   therefore runs in slow motion instead, and simulated time and wall-clock time
   genuinely diverge under load.
 
-`Update` clears the contact vector it is handed, so the app appends each step's
-contacts into a second, frame-wide list: the editor is shown the frame's contacts
-rather than the last step's, and reports the count and how many of them were
-triggers. That is the only consumer outside the tests — nothing dispatches them
-to gameplay.
+**The solver's step is a setting of the scene** (S32): `PhysicsSettings::solver.stepHz`,
+60 unless a scene's Physics block says `StepHz`, held to 15..480. A game tick runs
+`SolverSettings::Substeps(tick)` solver steps: the tick over `1 / stepHz`, rounded to
+the nearest whole number, never fewer than one and never more than 1024, each of
+`tick / count` seconds (a tick that is not a length, NaN or zero, is the default tick,
+and a rate that is not a number is 60). It is computed in `SimulationDriver::Simulate`,
+EVERY TICK, right before the solver (the tick's length is read once a frame, the rate
+is not: a rate that game code assigns from inside a tick applies from the next TICK,
+whatever number of ticks the frame holds; read once a frame it would have been the
+next frame's, and a replay, which records ticks and not frames, at another cadence
+would have diverged), so the windowed app and the headless host
+both apply it; a driver that calls `PhysicsSystem::Update` itself (a game's own test
+driver) chooses its own step and never sees it. **The count is rounded, so the rate
+asked for is not always the rate that runs**: 90 Hz under a 60 Hz tick is two steps of
+1/120 s, which is 120 Hz, and a rate below the tick's own is the tick's own, one step
+(a world that never moves is not a setting). The Inspector shows the rate that
+results. At the defaults the arithmetic is the expression the app computed before
+there was a setting, to the bit (`test_physics` compares them for ten ticks), so a
+scene that says nothing steps exactly as it did. This is the deliberate answer to
+the warning in `SimulationDriver::Simulate`'s own comment on the substep count, that a
+solver rate under the game's control "would be a very quiet way to make every
+collision in a project feel different": it is quiet no longer,
+because a non-default rate is in the scene file, in the state hash and so at the first
+checkpoint of any replay recorded under another one, and in the Inspector's title.
+
+`Update` clears the contact vector it is handed, so the tick appends each step's
+contacts into a per-tick list and the frame's ticks into a frame-wide one: the editor is
+shown the frame's contacts rather than the last step's, and reports the count and how
+many of them were triggers. The per-tick list is also what `ContactTracker` turns into
+Enter, Stay and Exit for layers and scripts (7k). `Update` takes a second list, the
+pairs the solver saw coming (`outApproaching`: apart, and inside this step's reach), which the tick accumulates over its
+substeps and hands to the tracker beside the contacts; it never reaches the editor's
+count or the debug view.
 
 ### 7b. What one step does
 
@@ -1605,9 +1635,9 @@ for each pair: narrowphase -> a manifold of up to four points
                positional correction, once, at the centroid
                one velocity constraint per contact point
 build the joint list, including bodies that have no collider at all
-four sweeps of joint positional correction, re-reading as it goes
-eight passes over every constraint: normal impulse, then friction,
-                                    then every joint
+jointIterations (4) sweeps of joint positional correction, re-reading as it goes
+velocityIterations (8) passes over every constraint: normal impulse, then
+                                    friction, then every joint
 (*) for a body with integrateAfterSolve, the two lines marked wait until here,
     and run on the velocity and spin the passes left it
 check which joints broke
@@ -1691,29 +1721,73 @@ triple the transform stores. Adding angular velocity into Euler angles directly
 is only correct for spin about one axis at a time, and a body tumbling about two
 at once wanders off in a way that looks like the physics is broken.
 
-| Constant | Value | Meaning |
+| Setting | Default | Meaning |
 |---|---|---|
-| Fixed step | 1/60 s | one `PhysicsSystem::Update` |
-| Steps per frame | 5 max | past this, time is dropped |
-| Gravity | −9.81 on Y | the **default**; per scene, and per body via `useGravity` |
-| Ground plane | off | the **default**; per scene, and no entity represents it |
-| Penetration slop | 0.005 | overlap left uncorrected |
-| Correction factor | 0.8 | fraction of the rest removed per step |
-| Rest velocity | 0.1 | below this, bounce is zeroed |
-| Static defaults | restitution 0.3, friction 0.4 | used when a side has no `RigidBodyComponent` |
+| Solver step, `solver.stepHz` | 60 Hz (1/60 s) | one `PhysicsSystem::Update`; the tick is shared out in whole steps (§7a), 15..480 |
+| Ticks per frame | 5 max (`ceil(5 * scale)` under a time scale) | past this, time is dropped; frame policy, not a setting |
+| Gravity | −9.81 on Y | per scene, and per body via `useGravity` |
+| Ground plane | off | per scene, and no entity represents it |
+| Velocity iterations, `solver.velocityIterations` | 8 | passes of the velocity solve over every contact; 1..64 |
+| Joint iterations, `solver.jointIterations` | 4 | sweeps of the joint position pass; 1..64 |
+| Penetration slop, `solver.slop` | 0.005 m | overlap left uncorrected: a resting body sits about this deep |
+| Correction factor, `solver.correction` | 0.8 | fraction of the rest removed per step; 0..1 |
+| Rest velocity, `solver.restVelocity` | 0.1 m/s | an approach slower than this, **or than twice what gravity adds in a step (`2·|g|·dt`), whichever is larger**, is not a bounce: restitution is zeroed (§7e). It also stops a body that lands on the world ground plane |
+| Bounce burial, `solver.bounceBurial` | 0.15 m | how far a bouncing body may go into what it meets in the one step that carries it there; a pair closing inside it is left alone and bounces at the touch, not before (§7e) |
+| Sleep, `solver.sleepLinearVelocity`, `sleepAngularVelocity`, `sleepTime` | 0.05 m/s, 0.05 rad/s, 0.5 s | below both for this long and a body sleeps (§7j) |
+| Wake distance, `solver.sleepWakeDistance` | 1e-4 m | how far a sleeper may be moved by something else before it wakes (§7j) |
+| Default material, `solver.defaultFriction`, `defaultRestitution` | 0.4, 0.3 | a collider with no rigid body and no `PhysicsMaterialComponent`; the combine rules (§7e) clamp restitution to 0..0.99 and friction to 0..4 whatever is set here |
 
 Slop and the 0.8 factor exist together: correcting overlap to exactly zero makes
 resting stacks vibrate, because floating-point error re-creates the overlap on
 the next step and the correction fires again forever.
 
-The first two are not constants. `PhysicsSettings`, held in the registry's
-**context** because there is exactly one per scene and no entity owns it, carries
-gravity as a vector and the ground plane as a switch and a height. `Update` reads
-it if it is there and uses these defaults if it is not, so a scene that has never
-heard of it behaves as the table says. It is written into the scene file next to
-the entity array and edited in the Inspector, which shows it where the panel
-would otherwise be empty — there is no entity to select in order to reach
-something the whole world shares.
+**None of the rows is a constant any more** (S32; before it only gravity and the
+ground plane were, and the rest were file-static numbers in `PhysicsSystem.cpp`).
+`PhysicsSettings`, held in the registry's **context** because there is exactly one
+per scene and no entity owns it, carries gravity as a vector, the ground plane as a
+switch and a height, the two opt-in switches (`StableContactOrder` and `SortedContactExits`, which README.md's cross-platform notes explain) and, in a nested plain block
+`PhysicsSettings::solver` (`SolverSettings`, 52 bytes, no allocation), every row
+above that has a `solver.` name. `Update` reads it if it is there and uses these
+defaults if it is not, so a scene that has never heard of it behaves as the table
+says, to the bit. Each field's header comment says what it is, in what unit and
+what scale of world it assumes: **the lengths (slop, burial, wake distance) are
+metres and assume a world at the size of a person and a crate**, and the engine does
+not rescale them for a game that is not.
+
+The settings arrive from three places that do not agree about what a safe value is,
+so they are made safe where they are USED and where they are READ, not once: a scene
+file (a hand-edited zero, a string where a number belongs, `1e999`), game code (a game
+that assigns a whole fresh `PhysicsSettings` every tick overwrites the block with
+its defaults, which is the same as having set none, and discards anything a scene
+authored) and the Inspector, which edits the object in the context in place, through
+zero. `SolverSettings::Sanitised()` holds counts to 1..64, lengths, times and speeds
+to zero or more (a -0 is +0), the correction to 0..1, the step rate to 15..480 and
+sends any value that is not a finite number back to its own default; `Update` takes
+that copy once a step and reads nothing else, the scene writer and reader and the
+state hash see the sanitised value too, and what is stored, saved and hashed is
+therefore what was used. A scene file carries a key (`VelocityIterations`,
+`JointIterations`, `Slop`, `Correction`, `RestVelocity`, `BounceBurial`,
+`SleepLinearVelocity`, `SleepAngularVelocity`, `SleepTime`, `SleepWakeDistance`,
+`DefaultFriction`, `DefaultRestitution`, `StepHz`) **only when its value is not the
+default**, at `max_digits10` so a tuned value survives a save (the Gravity keys keep
+their six digits, so no scene's text moves), and one warning is logged per load when
+sanitising changed a value read from a file. The state hash folds the block only
+when it is not the defaults (one marker byte, then each field in declaration order),
+so every existing recording, `kCanonical` and the pinned replays are what they were
+and a replay recorded under one setting and played under another fails at its first
+checkpoint. Settings are scene data and are **not in the replay file**: a replay is
+valid against the scene it names.
+
+Not settings, on purpose: the slide-axis epsilon (`kSlideAxisSpeed`, 1e-3: a numeric
+epsilon), the factor 2 in the rest threshold (part of the formula), the restitution
+clamp 0.99 and the friction clamp 4 in the combine rules, and the frame policy (five
+ticks a frame, the 0.10 s clamp). The Inspector's **World Physics** section has a
+**Solver** group (closed by default; its title counts the rows that are not the
+defaults, each non-default row is marked, each has a Reset, bounce burial, wake
+distance and the step rate are under an Advanced fold) and one read-only line: the
+game's tick, the solver steps in it and the rate they make. The game's tick itself
+(`Simulation.TickRate`) is not edited there. An edit made while playing is live
+tuning: Stop restores the scene's, and it is never recorded.
 
 ### 7c. Broadphase: sweep and prune on one fixed axis
 
@@ -1955,7 +2029,7 @@ far too large for a glancing hit near a corner — and a target velocity, comput
 **once**, from the velocities as they are before any impulse:
 
 ```
-restitution   = |approach| < kRestVelocity ? 0 : max(bounceA, bounceB)
+restitution   = |approach| < max(restVelocity, 2|g|dt) ? 0 : max(bounceA, bounceB)
 allowance     = speculative ? gap / dt : 0
 targetVelocity = max(-restitution * approach, -allowance)
 ```
@@ -2019,8 +2093,8 @@ applied at a distance also spins.
 
 Each side's number comes from one place. A rigid body carries its own
 `restitution` and `friction`. A collider with no rigid body - level geometry -
-takes them from its `PhysicsMaterialComponent`, and from `kRestitution` (0.3)
-and `kFriction` (0.4) when it has none; on an entity with a rigid body the
+takes them from its `PhysicsMaterialComponent`, and from `solver.defaultRestitution` (0.3)
+and `solver.defaultFriction` (0.4) when it has none; on an entity with a rigid body the
 component is ignored, so the two never compete. Until the component existed
 every floor bounced at 0.3 and gripped at 0.4 with no way to say otherwise, and
 a port whose original's floors do not bounce could not be matched. Its defaults
@@ -2413,20 +2487,22 @@ under the plane is therefore the unflagged one to the bit, and
 
 ### 7j. Sleeping
 
-A body that has stayed below `kSleepLinearVelocity` (0.05 m/s) and
-`kSleepAngularVelocity` (0.05 rad/s) for `kSleepTime` (half a second) stops being
+A body that has stayed below `solver.sleepLinearVelocity` (0.05 m/s) and
+`solver.sleepAngularVelocity` (0.05 rad/s) for `solver.sleepTime` (half a second) stops being
 simulated: no gravity, no integration, no impulses. Its velocity and spin are
 zeroed, its position is recorded, and from then until something wakes it, it
 stands in as an immovable obstacle for whatever is still awake.
 
-The thresholds sit well under `kRestVelocity`, the speed at which bounce is
-killed, on purpose. A body that has only just stopped bouncing has not settled,
+The thresholds sit well under `solver.restVelocity`, the speed at which bounce is
+killed, on purpose (they are all `PhysicsSettings::solver` fields, §7b; the defaults
+are what they were as constants, and a body is moved awake again by anything that
+displaces it by more than `solver.sleepWakeDistance`, 1e-4 m). A body that has only just stopped bouncing has not settled,
 and putting it to sleep there would freeze it one step into whatever it was still
 doing.
 
 **Sleeping removes the response, not the report.** The pair is still found and
 the contact still published. Handing the broadphase the pretence would have been
-cheaper — it drops a pair where both sides are immovable — but every settled body
+cheaper — it drops a pair where both sides are immovable (still true, but for a trigger and a body: 7k) — but every settled body
 would then fire a spurious *exit* at anything diffing the contact list, and a
 trigger volume would forget about whatever fell asleep inside it. The saving is
 the integrate-and-solve, not the sweep.
@@ -2481,27 +2557,80 @@ point, where the distance it sinks under gravity in one step and the distance th
 positional correction pushes it back cancel to the same float, so a sleeping body
 is not frozen *near* where an awake one hovers — it is frozen exactly there.
 
-### 7k. Triggers
+### 7k. Triggers, contact events and who ignores whom
 
 A collider with `isTrigger` set is detected and deliberately not resolved: the
 overlap is reported in the contact list and the body passes through, which is the
 whole point of the flag. Either side being a trigger makes the contact one.
 
-Two limits follow from where that is tested, and neither is visible from the
-inspector checkbox:
+**What the broadphase admits (S1).** It used to skip every pair whose two inverse
+masses are 0, so a trigger volume (usually a bare collider with no rigid body)
+never reported a kinematic body (inverse mass 0 because code moves it): a platform, a
+lift or a character controller moved by code never entered it. The pair is now kept
+when it has a trigger AND a body (`Proxy::hasBody`: the entity carries a
+`RigidBodyComponent`, whatever its mass or its kinematic flag, and never terrain).
+Not admitted, on purpose (decision Q1): a kinematic body against static solid
+geometry, two kinematic solids, two statics with a trigger between them, a static
+trigger against terrain. A trigger pair leaves the pair loop at the `continue` after
+its report, before anything is woken, corrected or solved, so the admitted pairs
+add entries to the lists and move no body (`testTheNewTriggerPairsLeaveTheSolveBitIdentical`);
+and a trigger pair nobody asked about (no list given, no `SimCounts` to feed) is not
+worked out at all.
 
-- The broadphase skips pairs where both sides have zero inverse mass, so **a
-  trigger volume only reports against a body with mass.** A trigger volume is
-  usually a bare collider with no rigid body, and a character controller is
-  usually kinematic — that pairing produces nothing at all.
+**What a contact carries (S1).** `Contact::point` (the manifold's centroid),
+`impulse` (the normal impulse of the step, summed over the manifold's constraints;
+0 for a trigger and for a body asleep, because sleeping removes the response and not
+the report: 7j) and `approachSpeed` (the closing speed along the normal, each
+velocity at the point, read before the solve and after this step's gravity, so a body
+at rest on a floor reads about g x dt; it is the speed the engine saw and not an impact
+speed). A pair the solver brakes in the step before it touches (a combined restitution
+of 0 stops it dead short of the surface, and gravity walks it the rest of the way)
+reads the braked speed on its first overlap: a restitution-0 ball dropped 3 m reads 0.16 to 1.3 m/s against 7.7. So
+`Update` hands back the speculative pairs in `outApproaching`, and the tracker keeps
+the largest closing speed of a pair for as long as it keeps appearing and for
+`ContactTracker::ApproachMemoryTicks()` silent ticks after (a TIME: half a second of
+the tick the driver tells it through `SetTickSeconds`, and never fewer than
+`kApproachMemoryTicks` = 32, so 32 at 64 Hz and below and 240 at 480 Hz): a stopped body has no
+reach (its margin is its own speed) and creeps in unseen for up to 15 ticks measured at
+60 Hz, and for as many as 44 and more at 480 Hz, because the silence is about
+sqrt(2 v dt / g) seconds and grows as a count of ticks as the tick shrinks (the first
+version of the memory was a fixed 32 ticks and read the braked speed on 43 of 119 drops
+at 480 Hz; the card's first design, one tick, read it at 11 of 12 sweep heights).
+An Enter reads the larger of its own tick and the memory; a Stay never reads it. **A
+kinematic body's closing speed is its `RigidBodyComponent::velocity` and nothing else**: a
+mover that is only put somewhere new each tick (a script's `setPosition`, a layer's write to its
+transform) and never given a velocity enters at 0 (`testAClosingSpeedReadsAKinematicBody...`),
+so a mover that wants a closing speed on its Enters writes its velocity every tick, as the
+solver's own kinematic contacts already ask.
+
 - Contacts are dispatched per tick by `ContactTracker`
   (`src/core/ContactTracker.hpp`): both entities of a pair get an Enter, Stay or
-  Exit event naming the other, with the normal pointing away from the reader and
-  whether a trigger was involved. A layer finds it in `registry.ctx()` as a
-  `ContactTracker*`, which `SupersonicApp` inserts (through `SimulationDriver::PublishContext`, and again every frame); a script reaches it through
-  the ABI's `contactCount` and `contactAt`. This bullet used to say there was no
-  dispatch at all, which stopped being true when the tracker landed - the limit
-  above is the one that still bites.
+  Exit event naming the other, with the normal pointing away from the reader, whether a
+  trigger was involved (**on an Exit too, since S1: it was always false there**), and
+  the point, impulse and approach speed (all 0 on an Exit). The tick's records of a pair
+  are merged: the first decides the phase, normal, point and trigger flag, impulses are
+  summed, the closing speed is the largest, and events come out in first-seen order;
+  the default Exit order is the unordered set's own, the order recordings were made against.
+- A layer finds the tracker in `registry.ctx()` as a `ContactTracker*`, which `SimulationDriver::PublishContext`
+  inserts; a script reaches it through the ABI's `contactCount`, `contactAt` and
+  (14.5) `contactAtEx`. **Since S1 a layer's `FixedUpdate` reads THIS tick's events**: the contact
+  fold, the debug view's copy and the tracker stand above the layers in the tick (8f),
+  where they used to stand below and a layer read the tick before's.
+- **Layer names and exceptions.** The scene may name the 32 collision layers
+  (`Physics.LayerNames`, `PhysicsSettings::LayerMask(name)`: labels, never hashed), and a
+  game may tell two entities to pass through each other with
+  `PhysicsSystem::IgnoreCollision(registry, a, b)`. An exception is run-time state in the
+  registry's context (`CollisionExceptions`), never saved, reset by every load, snapshot
+  restore and New Scene, pruned by `Update` of pairs that hold an invalid handle, joined to the
+  jointed pairs the solver already skips (so it applies to trigger pairs too), and folded
+  into the state hash only while a pair has both handles valid, as an added sum over the
+  entities' stable ids. The time-travel debugger restores transforms and velocities only: a rewind does
+  not restore exceptions. A game that mirrors the broadphase's mask rule in its own code mirrors
+  this one too. `IgnoreCollision` WAKES the two entities when it changes the pair (a sleeper is
+  woken only by pair processing, and an ignored pair never reaches the pair loop), and a call that
+  changes nothing wakes nobody. An ignored pair is in no contact list, so it gets no Enter or
+  Stay; a pair that was touching reports ONE Exit on the next tick, and lifting the exception
+  while the two still overlap reports a new Enter (`testAnIgnoredPairReportsOneExit...`).
 
 ### 7l. World queries
 
@@ -2546,13 +2675,19 @@ Boxes are tested by the closest point to the sphere's centre, which is exact
 against the box's world bounds.
 
 `IsGrounded` returns true immediately when the point is no more than `distance`
-above y = 0, since the solver treats that plane as solid even though no entity
-represents it, and otherwise casts a short ray downward ignoring triggers.
+above the world's ground plane (when the scene has one), since the solver treats that plane as
+solid even though no entity represents it, and otherwise casts a short ray downward ignoring
+triggers. **The plane has no layer, so no layer mask selects it: it is ground under every mask,
+0 included** (a mask of 0 matches no COLLIDER; `testTheWorldGroundPlaneIsGroundWhateverTheMask`).
 
 Scripts reach `raycast` and `isGrounded` through the POD-only C ABI
 (`SupersonicScriptPhysics`), with the live registry passed as the opaque pointer
 so a script queries the world it is running in rather than a snapshot of it.
-`OverlapSphere` is C++ only.
+`OverlapSphere` is C++ only. From 14.5 (S1) the block also has `raycastEx` (a layer mask and a
+triggers flag), `isGroundedEx` (a layer mask: a trigger is never ground, and the world's ground
+plane is ground whatever the mask), `layerMask(name)`
+(the mask of the layer the scene gave that name; 0 matches nothing, so an unknown name hits nothing)
+and `ignoreCollision(a, b, ignore)`; the old two slots are what they were (every layer, triggers off).
 
 Every query walks every collider in the registry, in the solver's gather order.
 There is no acceleration structure, so a script that raycasts once per entity
@@ -2899,8 +3034,9 @@ held (`ContactTracker::HoldTick`): every pair that was touching reads as a Stay,
 delivered a second time to a layer that reads it on every held tick, and the first real tick after
 diffs against the pairs the hold began with. The order inside a tick is then: `RecordingSession::Step`, the
 dial's `BeginTick` (what the tick runs, and `inTick`), the event queue's `BeginTick`, physics, the
-clock (which counts a held tick and counts it as held), flipbooks, the layers' `OnFixedUpdate`, the
-contact tracker, scripts, the queued commands, the event queue's `EndTick`, interpolation's
+clock (which counts a held tick and counts it as held), flipbooks, the contact fold, the debug view's
+copy and the contact tracker (above the layers since S1: a layer reads THIS tick's events), the layers'
+`OnFixedUpdate`, scripts, the queued commands, the event queue's `EndTick`, interpolation's
 `EndTick`, and the dial's `EndTick`. A hold asked for in tick k takes effect on tick k+1.
 
 **Names, groups and events.** Three things a game needs to say "every enemy" and "the door was
@@ -2962,10 +3098,11 @@ display string, and the only event source was the per-entity contact list).
   `SCENE_LOADED` - the first tick after any scene replacement is told, once, by an event derived
   from `SceneGeneration` - is in neither the queue nor the hash. A scene replacement (a load, an
   undo restore, Stop) clears what is pending.
-- *Ordering note.* Native layers run before `ContactTracker::Update` in a tick and scripts
-  after, so a layer reading the tracker sees the previous tick's contacts and a script the
-  current one. Events do not change that: a layer and a script read the same list. The order of
-  the tracker is S1's to move.
+- *Ordering note.* Since S1 `ContactTracker::Update` runs BEFORE the native layers in a tick (the
+  `tracker` step stands above `layers` in 8f, with the contact fold and the debug view's copy),
+  so a layer reading the tracker and a script, which runs after the layers, read the SAME tick's
+  contacts; before S1 the layer read the previous tick's and the script the current one. Events do
+  not change that: a layer and a script read the same list.
 
 What a layer can read from the registry's context, besides the registry itself, is listed
 on `EngineLayer`: `ContactTracker*`, `SceneManager*`, `WindowControl*`,
@@ -3540,9 +3677,9 @@ A replay without `--frames` is a person's to resume and is never failed.
 HU17 moved the tick out of `SupersonicApp::Run` into `SimulationDriver::Simulate` (`src/core/SimulationDriver.cpp`), statement for statement and in the order it had.
 The tick is **twenty named steps in a fixed order** (a step may be two or three statements), and the NAMES are the hook points: a card or a change that must say where
 in the tick it acts names the step, and never a line of `SupersonicApp.cpp` (the tick is not there any more, and every line number older than HU17 describes nothing).
-S1's "tracker before layers" is an edit that moves `tracker` above `layers` AND `contacts-fold` with it (the tracker reads `m_contacts`, which holds only the substeps before the last until `contacts-fold` has
-appended the last one, and `layers` runs between them: `tracker` moved alone is fed a list without the last substep, an empty one at one substep a tick; `debug-contacts` goes with them if the debug view is to keep seeing the
-whole list); S19's replay lines and S26's other input source edit `input-phase`
+S1's "tracker before layers" was an edit that moved `tracker` above `layers` AND `contacts-fold` with it (the tracker reads `m_contacts`, which holds only the substeps before the last until `contacts-fold` has
+appended the last one: `tracker` moved alone is fed a list without the last substep, an empty one at one substep a tick; `debug-contacts` went with them so the debug view keeps seeing the
+whole list), made in the commit that says so; S19's replay lines and S26's other input source edit `input-phase`
 (`RecordingSession::Step`, whose end-of-replay rule is one function, `RecordingSession::ReplayExhausted`); S6's events are `events-begin` and `events-end`; S7's dial is
 `plan` and `pace`; S11 and S22a name theirs the same way. The table is held to the code by `tools/verify-tick-steps.sh` (run by `tools/check.sh docs`, with its own
 controls): every row of THIS section has to be the only row of its name, each statement it quotes has to be on exactly one line of `SimulationDriver::Simulate` once its
@@ -3560,13 +3697,13 @@ with `input-latch` counted as its two statements, and the frame's five around th
 | `input-phase` | `RecordingSession::Step` | Writes this tick's input down, or feeds a recording back and compares its checkpoints. It returns false for a replay that has run out of ticks, and that is the tick's FIRST exit (`break`): after `contacts-clear`, `interp-begin` and `input-latch`, before `plan`, so an abandoned tick is never charged to the pacer. | `if (!m_p.recording.Step(m_p.registry, clock.tick)) break;` |
 | `plan` | `TickPacer::BeginTick` | The dial's tick begins: it marks the tick as running and returns what the tick runs (`TimeControl::TickPlan`: physics, sprites, contacts, scripts, `held`). The plan is the dial as the tick began, so a hold asked for during tick k takes effect on tick k+1. | `m_p.pacer.BeginTick();` |
 | `events-begin` | `EventQueue::BeginTick` | Moves the pending events to the list this tick's layers and scripts read, sorted by a total key, and makes `Emit` legal. After `input-phase` (the checkpoint must see what the last tick left pending); a held tick delivers nothing and keeps what is pending. | `EventQueue::BeginTick(m_p.registry, tickPlan.held);` |
-| `physics` | `PhysicsSystem::Update`, once per substep | The solver at `physicsStep` (a 20 Hz tick runs three 1/60 substeps, a 60 Hz tick runs one); every substep but the last appends its contacts to `m_contacts`. Not run when the plan holds the world, and the step's contact list is then cleared. | `PhysicsSystem::Update(m_p.registry, physicsStep, &m_stepContacts);` |
+| `physics` | `PhysicsSystem::Update`, once per substep | The solver at `physicsStep` (the tick shared out at the scene's `solver.stepHz`, §7a, READ HERE, every tick, right before the solver and not once a frame: at the default 60 Hz a 20 Hz tick runs three 1/60 substeps and a 60 Hz tick runs one); every substep but the last appends its contacts to `m_contacts` (the last waits for `contacts-fold`), and EVERY substep appends the pairs the solver saw coming (`outApproaching`, S1) to `m_approaching`, which this step clears (inside its own block, so no statement of the tick's loop is a step of its own for it). Not run when the plan holds the world, and the step's contact lists are then cleared. | `PhysicsSystem::Update(m_p.registry, physicsStep, &m_stepContacts, &m_stepApproaching);` |
 | `clock` | `SimulationClock` | `++clock.tick`, advanced once per tick and never from the frame delta, and a held tick is counted again as held (the world's own time does not advance for it). | `++clock.tick;` and `if (tickPlan.held) ++clock.heldTicks;` |
 | `sprites` | `SpriteAnimationSystem::Update` | Sprite flipbooks on the tick, before the layers, so a game that reads a sprite's frame in its own `FixedUpdate` reads this tick's. | `SpriteAnimationSystem::Update(m_p.registry, gameTick);` |
-| `layers` | `LayerStack::FixedUpdate` | A game's simulation, on the game's tick, after physics. They run under a hold too (they read the tracker through the registry). | `m_p.layers.FixedUpdate(m_p.registry, gameTick);` |
-| `contacts-fold` | `m_contacts`, `m_frameContacts` | Adds the last substep's contacts to this tick's list, then folds the whole tick into the frame's running total (the editor's contact count). One place decides what a tick's contacts are, and `debug-contacts` and `tracker` read the list this step completes, so they stand after it (S1's edit moves this step above `layers` together with `tracker`). | `m_contacts.insert(m_contacts.end(), m_stepContacts.begin(), m_stepContacts.end());` and `m_frameContacts.insert(m_frameContacts.end(),` |
+| `contacts-fold` | `m_contacts`, `m_frameContacts` | Adds the last substep's contacts to this tick's list, then folds the whole tick into the frame's running total (the editor's contact count). One place decides what a tick's contacts are, and `debug-contacts` and `tracker` read the list this step completes, so they stand after it. Since S1 this step, `debug-contacts` and `tracker` stand ABOVE `layers` (they were below it, and a layer read the previous tick's events while a script read this one's). | `m_contacts.insert(m_contacts.end(), m_stepContacts.begin(), m_stepContacts.end());` and `m_frameContacts.insert(m_frameContacts.end(),` |
 | `debug-contacts` | `DebugContactMemory::OnTick` | The physics debug view's own copy of this tick's contacts, EVERY tick whatever the view's switch says (`tests/test_debugdraw.cpp` reads this statement's place in `src/core/SimulationDriver.cpp`). | `m_debugContacts.OnTick(m_contacts);` |
-| `tracker` | `ContactTracker::Update` (`HoldTick` under a hold) | Turns the tick's contacts into Enter, Stay and Exit. Held, it is told so and fed nothing, or it would report Exit for every pair that is touching. It is fed `m_contacts` as `contacts-fold` leaves it (that step appends the LAST substep's contacts, after `layers`): moved above `layers` without `contacts-fold` it would read a list without them, which at one substep a tick is an empty one. | `m_p.contactTracker.Update(m_contacts);` |
+| `tracker` | `ContactTracker::Update` (`HoldTick` under a hold) | Turns the tick's contacts into Enter, Stay and Exit, and hands it the tick's approaching pairs for the closing speed of a pair the solver braked before it touched (S1). Held, it is told so and fed nothing, or it would report Exit for every pair that is touching. It is fed `m_contacts` as `contacts-fold` leaves it (that step appends the LAST substep's contacts), which is why the two moved above `layers` together in S1: `tracker` moved alone would read a list without the last substep, an empty one at one substep a tick. A layer's `FixedUpdate` therefore reads THIS tick's Enter, Stay and Exit, as a script does. | `m_p.contactTracker.Update(m_contacts, m_approaching);` |
+| `layers` | `LayerStack::FixedUpdate` | A game's simulation, on the game's tick, after physics and after the tracker (S1: a layer reads this tick's contact events). They run under a hold too (they read the tracker through the registry). | `m_p.layers.FixedUpdate(m_p.registry, gameTick);` |
 | `scripts` | `ScriptEngine::Update` | The built-in and plugin scripts, on the game tick; not run under a hold. | `ScriptEngine::Update(m_p.registry, gameTick);` |
 | `commands` | `ScriptEngine::ApplyPendingCommands` | The spawns and destroys the script pass queued, applied inside the same tick, so a spawn exists before the next tick runs. | `ScriptEngine::ApplyPendingCommands(m_p.registry);` |
 | `events-end` | `EventQueue::EndTick` | The tick's events end after the last thing that can emit (the commands just applied emit `ENTITY_DESTROYED`): what was delivered is cleared and `Emit` is refused until the next `events-begin`. | `EventQueue::EndTick(m_p.registry);` |

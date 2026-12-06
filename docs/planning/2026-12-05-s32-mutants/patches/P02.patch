@@ -1,0 +1,13 @@
+diff --git a/src/core/PhysicsSystem.cpp b/src/core/PhysicsSystem.cpp
+index 9827d95..2259c05 100644
+--- a/src/core/PhysicsSystem.cpp
++++ b/src/core/PhysicsSystem.cpp
+@@ -2204,7 +2204,7 @@ void PhysicsSystem::Update(entt::registry& registry, float deltaTime,
+     // and clamped so it can never pull. Without the accumulator, eight passes
+     // apply eight full impulses and the scene launches; without the passes,
+     // every contact is resolved as though it were alone and a stack sinks.
+-    for (int iteration = 0; iteration < solver.velocityIterations; ++iteration) {
++    for (int iteration = 0; iteration < 8; ++iteration) {
+         for (auto& constraint : constraints) {
+             Body& bodyA = bodies[constraint.bodyA];
+             Body& bodyB = bodies[constraint.bodyB];

@@ -1,0 +1,13 @@
+diff --git a/src/core/PhysicsSystem.cpp b/src/core/PhysicsSystem.cpp
+index 38f0f68..930f638 100644
+--- a/src/core/PhysicsSystem.cpp
++++ b/src/core/PhysicsSystem.cpp
+@@ -1031,7 +1031,7 @@ void PhysicsSystem::Update(entt::registry& registry, float deltaTime,
+         proxy.isTrigger = authored.isTrigger;
+         proxy.layer = authored.layer;
+         proxy.collidesWith = authored.collidesWith;
+-        proxy.hasBody = rigid != nullptr;
++        proxy.hasBody = false;
+ 
+         bodies.push_back(body);
+         proxies.push_back(proxy);

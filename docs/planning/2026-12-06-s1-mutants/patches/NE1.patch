@@ -1,0 +1,18 @@
+diff --git a/src/core/PhysicsSettings.cpp b/src/core/PhysicsSettings.cpp
+index 9cd16a6..d95622b 100644
+--- a/src/core/PhysicsSettings.cpp
++++ b/src/core/PhysicsSettings.cpp
+@@ -61,10 +61,11 @@ SolverSettings::Substep SolverSettings::Substeps(float gameTick) const {
+ uint32_t PhysicsSettings::LayerMask(std::string_view name) const {
+     if (name.empty()) return 0;
+     const size_t layers = std::min<size_t>(layerNames.size(), 32);
++    uint32_t found = 0;
+     for (size_t bit = 0; bit < layers; ++bit) {
+-        if (layerNames[bit] == name) return 1u << bit;
++        if (layerNames[bit] == name) found = 1u << bit;
+     }
+-    return 0;
++    return found;
+ }
+ 
+ std::string_view PhysicsSettings::LayerName(int bit) const {

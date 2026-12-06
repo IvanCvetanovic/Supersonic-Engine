@@ -1,0 +1,13 @@
+diff --git a/src/core/PhysicsSystem.cpp b/src/core/PhysicsSystem.cpp
+index 38f0f68..d1126bb 100644
+--- a/src/core/PhysicsSystem.cpp
++++ b/src/core/PhysicsSystem.cpp
+@@ -1304,7 +1304,7 @@ void PhysicsSystem::Update(entt::registry& registry, float deltaTime,
+         // A trigger pair that nobody asked about. A trigger is REPORTED and never resolved: it leaves this loop at the `continue` below the report before it wakes
+         // anything, corrects anything or makes a constraint, and the loop only reads bodies, so a trigger pair writes nothing but the lists and the step's counts.
+         // With neither list given and no SimCounts to feed (`sim`: its triggerOverlaps counts the same overlaps) the narrowphase would be work with no reader.
+-        if ((a.isTrigger || b.isTrigger) && !outContacts && !outApproaching && !sim) continue;
++        if (!outContacts && !outApproaching && !sim) continue;
+ 
+         glm::vec3 normal(0.0f, 1.0f, 0.0f);
+         float penetration = 0.0f;

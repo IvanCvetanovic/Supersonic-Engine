@@ -1,6 +1,8 @@
 #include "editor/InspectorPanel.hpp"
 #include "core/PhysicsSettings.hpp"
 #include "core/RenderSettings.hpp"
+#include "core/SimulationClock.hpp"
+#include "core/SolverSettingsFields.hpp"
 #include <string>
 
 #include "renderer/PointShadow.hpp"
@@ -78,36 +80,53 @@ float hingeAngleOf(entt::registry& registry, entt::entity entity, const JointCom
     return Joints::HingeAngle(probe);
 }
 
-void drawCollisionLayers(uint32_t& layer, uint32_t& collidesWith) {
+// The layers a collider's checkboxes show: bits 0 to 7, as they always were, and any layer above them that the scene has given a name (a name for layer 20 is no use if
+// its box is hidden). Returns the highest bit to draw, plus one.
+int shownLayerCount(const PhysicsSettings* physics) {
+    int shown = 8;
+    if (physics == nullptr) return shown;
+    for (int bit = 8; bit < 32; ++bit) {
+        if (!physics->LayerName(bit).empty()) shown = bit + 1;
+    }
+    return shown;
+}
+
+// One row of layer checkboxes. With no names in the scene it is the row it always was (a checkbox and the bit's number, eight to a line); with any, each layer is a
+// checkbox labelled with its number and its name (S1), one to a line, because a name does not fit eight to a line, and the layers above 7 that have a name are listed too.
+void drawLayerBits(const char* idPrefix, uint32_t& bits, const PhysicsSettings* physics) {
+    const int shown = shownLayerCount(physics);
+    bool named = false;
+    for (int bit = 0; bit < shown && !named; ++bit) named = physics != nullptr && !physics->LayerName(bit).empty();
+    for (int bit = 0; bit < shown; ++bit) {
+        const uint32_t flag = 1u << bit;
+        bool on = (bits & flag) != 0;
+        ImGui::PushID(idPrefix);
+        ImGui::PushID(bit);
+        if (named) {
+            const std::string_view name = physics->LayerName(bit);
+            const std::string label = std::to_string(bit) + (name.empty() ? std::string() : "  " + std::string(name));
+            if (ImGui::Checkbox(label.c_str(), &on)) bits = on ? (bits | flag) : (bits & ~flag);
+        } else {
+            if (ImGui::Checkbox("##bit", &on)) bits = on ? (bits | flag) : (bits & ~flag);
+            ImGui::SameLine();
+            ImGui::Text("%d", bit);
+            if (bit < shown - 1) ImGui::SameLine();
+        }
+        ImGui::PopID();
+        ImGui::PopID();
+    }
+}
+
+void drawCollisionLayers(const entt::registry& registry, uint32_t& layer, uint32_t& collidesWith) {
     if (!ImGui::TreeNode("Collision Layers")) return;
 
+    const PhysicsSettings* physics = registry.ctx().find<const PhysicsSettings>();
+
     ImGui::TextDisabled("This collider is:");
-    for (int bit = 0; bit < 8; ++bit) {
-        const uint32_t flag = 1u << bit;
-        bool on = (layer & flag) != 0;
-        ImGui::PushID(bit);
-        if (ImGui::Checkbox("##layer", &on)) {
-            layer = on ? (layer | flag) : (layer & ~flag);
-        }
-        ImGui::PopID();
-        ImGui::SameLine();
-        ImGui::Text("%d", bit);
-        if (bit < 7) ImGui::SameLine();
-    }
+    drawLayerBits("layer", layer, physics);
 
     ImGui::TextDisabled("and collides with:");
-    for (int bit = 0; bit < 8; ++bit) {
-        const uint32_t flag = 1u << bit;
-        bool on = (collidesWith & flag) != 0;
-        ImGui::PushID(100 + bit);
-        if (ImGui::Checkbox("##mask", &on)) {
-            collidesWith = on ? (collidesWith | flag) : (collidesWith & ~flag);
-        }
-        ImGui::PopID();
-        ImGui::SameLine();
-        ImGui::Text("%d", bit);
-        if (bit < 7) ImGui::SameLine();
-    }
+    drawLayerBits("mask", collidesWith, physics);
 
     // Both sides have to agree for a pair to be tested, so a collider that
     // talks to nothing is almost always a mistake rather than an intention.
@@ -142,6 +161,134 @@ bool acceptAssetDrop(const char* payloadType, std::string& out) {
 
 } // namespace
 
+namespace {
+
+// Disabled-looking text that WRAPS at the panel's edge. ImGui::TextDisabled does not wrap: a sentence longer than the panel is clipped at its edge (the solver group's
+// footnote ended at "A changed numbe" in a 1900-pixel window, the first time it was looked at), and an inspector is a docked panel that is dragged narrower than that.
+void textDisabledWrapped(const std::string& text) {
+    ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+    ImGui::TextWrapped("%s", text.c_str());
+    ImGui::PopStyleColor();
+}
+
+// One row of the solver group: the drag (held to the row's range, typed values too), a mark in front of it when it is not the default, a Reset
+// beside it that is off at the default, and a tooltip that says what it is, in what unit and what it was. It edits the value IN PLACE, in the
+// registry's context, like the rows above it: undo and Play/Stop work through the scene text (core/SceneSerializer.cpp writes every solver key that
+// is not a default), and the solver reads the block sanitised. Returns whether the row changed.
+bool drawSolverRow(const SolverField& field, SolverSettings& solver) {
+    const SolverSettings defaults;
+    const bool atDefault = SolverFieldIsDefault(field, solver);
+    bool changed = false;
+    ImGui::PushID(field.key);
+
+    // The mark takes the same width on every row (invisible when there is nothing to mark) so that turning one on does not shift the others.
+    ImGui::TextColored(atDefault ? ImVec4(0.0f, 0.0f, 0.0f, 0.0f) : ImVec4(1.0f, 0.6f, 0.2f, 1.0f), "*");
+    ImGui::SameLine(0.0f, 4.0f);
+    if (field.integer != nullptr) {
+        changed = ImGui::DragInt(field.label, &(solver.*field.integer), field.dragSpeed, static_cast<int>(field.minValue),
+                                 static_cast<int>(field.maxValue), field.format, ImGuiSliderFlags_AlwaysClamp);
+    } else {
+        changed = ImGui::DragFloat(field.label, &(solver.*field.real), field.dragSpeed, field.minValue, field.maxValue, field.format,
+                                   ImGuiSliderFlags_AlwaysClamp);
+    }
+    if (field.integer != nullptr) {
+        ImGui::SetItemTooltip("%s\nUnit: %s. Default: %d.%s", field.tip, field.unit, defaults.*field.integer, atDefault ? "" : "  (changed)");
+    } else {
+        ImGui::SetItemTooltip("%s\nUnit: %s. Default: %g.%s", field.tip, field.unit, static_cast<double>(defaults.*field.real),
+                              atDefault ? "" : "  (changed)");
+    }
+
+    ImGui::SameLine();
+    ImGui::BeginDisabled(atDefault);
+    if (ImGui::SmallButton("Reset")) {
+        ResetSolverField(field, solver);
+        changed = true;
+    }
+    ImGui::EndDisabled();
+    ImGui::PopID();
+    return changed;
+}
+
+// The solver's tuning numbers (PhysicsSettings::solver), as a group under World Physics. Closed until asked for, and its title says how many rows
+// are not their defaults, so a setting edited and forgotten is visible from outside the group: a changed number is a different simulation (it is
+// in the state hash, and a replay recorded under another fails at its first checkpoint).
+void drawSolverGroup(entt::registry& registry, SolverSettings& solver) {
+    if (!ImGui::TreeNode((SolverGroupTitle(solver) + "###SolverGroup").c_str())) return;
+
+    // The game's tick is the scene's Simulation.TickRate and is NOT editable here (SimulationClock is constant for the run and is re-created whole
+    // on every load); what is shown is the solver's rate inside it, which is not always the rate that was asked for.
+    const SimulationClock* clock = registry.ctx().find<SimulationClock>();
+    const float tick = (clock != nullptr && clock->fixedDelta > 0.0f) ? clock->fixedDelta : kDefaultGameTick;
+    textDisabledWrapped(FormatSolverRate(solver, tick));
+
+    for (const SolverField& field : kSolverFields) {
+        if (!field.advanced) drawSolverRow(field, solver);
+    }
+
+    const size_t advancedChanged = SolverFieldsChanged(solver, /*advancedOnly=*/true);
+    const std::string advancedTitle = advancedChanged == 0 ? std::string("Advanced") : "Advanced (" + std::to_string(advancedChanged) + " changed)";
+    if (ImGui::TreeNode((advancedTitle + "###SolverAdvanced").c_str())) {
+        for (const SolverField& field : kSolverFields) {
+            if (field.advanced) drawSolverRow(field, solver);
+        }
+        ImGui::TreePop();
+    }
+
+    ImGui::BeginDisabled(solver.IsDefault());
+    if (ImGui::SmallButton("Reset all solver settings")) solver = SolverSettings{};
+    ImGui::EndDisabled();
+    textDisabledWrapped("Metres, seconds and hertz, for a world about the size of a person and a crate. Edited while playing is live tuning: it is "
+                        "discarded at Stop, and never recorded. A changed number is a different simulation.");
+    ImGui::TreePop();
+}
+
+} // namespace
+
+namespace {
+
+// The field grows with the text (ImGui's CallbackResize, as the field visitor's String does): a fixed buffer cut a name at 63 bytes the moment its field was edited, and
+// the cut version was written back for good (a scene file may carry a name of any length, which the reader accepts), and could split a UTF-8 character.
+int resizeLayerName(ImGuiInputTextCallbackData* data) {
+    if (data->EventFlag == ImGuiInputTextFlags_CallbackResize) {
+        auto* text = static_cast<std::string*>(data->UserData);
+        text->resize(static_cast<size_t>(data->BufTextLen));
+        data->Buf = text->data();
+    }
+    return 0;
+}
+
+// The names of the collision layers (PhysicsSettings::layerNames), as a group under World Physics. Closed until asked for. One text field per layer for the first eight
+// (the ones a collider's checkboxes always show), then as many more as the scene has named plus one empty one, so a ninth name can be typed and the 32 are not a wall of
+// fields. An empty field is a layer with no name. Edited in place in the scene's own PhysicsSettings, which is what puts a rename inside undo, redo and the snapshot Play
+// restores on Stop (all of which serialise the registry): the writer drops the empty names after the last one.
+void drawLayerNamesGroup(PhysicsSettings& physics) {
+    int named = 0;
+    for (int bit = 0; bit < 32; ++bit) named += physics.LayerName(bit).empty() ? 0 : 1;
+    const std::string title = named == 0 ? std::string("Collision Layer Names")
+                                         : "Collision Layer Names (" + std::to_string(named) + ")";
+    if (!ImGui::TreeNode((title + "###LayerNames").c_str())) return;
+
+    int highest = 7;
+    for (int bit = 8; bit < 32; ++bit) {
+        if (!physics.LayerName(bit).empty()) highest = bit;
+    }
+    const int rows = std::min(32, highest + (highest < 31 ? 2 : 1));
+    if (physics.layerNames.size() < static_cast<size_t>(rows)) physics.layerNames.resize(static_cast<size_t>(rows));
+
+    for (int bit = 0; bit < rows; ++bit) {
+        std::string& name = physics.layerNames[static_cast<size_t>(bit)];
+        ImGui::PushID(bit);
+        ImGui::SetNextItemWidth(-60.0f);
+        ImGui::InputText(std::to_string(bit).c_str(), name.data(), name.capacity() + 1, ImGuiInputTextFlags_CallbackResize, &resizeLayerName, &name);
+        ImGui::PopID();
+    }
+    ImGui::TextDisabled("Labels for the 32 collision layers: the Collision Layers boxes of a collider show them, and a script finds a layer by name "
+                        "(layerMask). Nothing here changes how bodies collide.");
+    ImGui::TreePop();
+}
+
+} // namespace
+
 // Scene-level physics, shown where the inspector would otherwise be empty.
 //
 // It belongs to the scene rather than to any entity, so there is nothing to
@@ -170,6 +317,12 @@ void InspectorPanel::drawWorldSettings(entt::registry& registry) {
                         "default: it has no friction, nothing can fall below it, "
                         "and there is nothing to select when it catches something "
                         "unexpectedly.");
+
+    ImGui::Spacing();
+    drawSolverGroup(registry, physics.solver);
+
+    ImGui::Spacing();
+    drawLayerNamesGroup(physics);
 
     ImGui::Spacing();
     if (!ImGui::CollapsingHeader("Bloom", ImGuiTreeNodeFlags_DefaultOpen)) return;
@@ -922,7 +1075,7 @@ void InspectorPanel::drawComponents(entt::registry& registry, entt::entity entit
             Theme::DrawVec3Control("Size", box.size, 1.0f);
             Theme::DrawVec3Control("Center", box.center, 0.0f);
             ImGui::Checkbox("Is Trigger", &box.isTrigger);
-            drawCollisionLayers(box.layer, box.collidesWith);
+            drawCollisionLayers(registry, box.layer, box.collidesWith);
         }
     }
 
@@ -938,7 +1091,7 @@ void InspectorPanel::drawComponents(entt::registry& registry, entt::entity entit
             ImGui::DragFloat("Radius", &sphere.radius, 0.01f, 0.01f, 100.0f);
             Theme::DrawVec3Control("Center##sphere", sphere.center, 0.0f);
             ImGui::Checkbox("Is Trigger##sphere", &sphere.isTrigger);
-            drawCollisionLayers(sphere.layer, sphere.collidesWith);
+            drawCollisionLayers(registry, sphere.layer, sphere.collidesWith);
         }
     }
 
@@ -958,7 +1111,7 @@ void InspectorPanel::drawComponents(entt::registry& registry, entt::entity entit
                                 "the radius it is simply a sphere.");
             Theme::DrawVec3Control("Center##capsule", capsule.center, 0.0f);
             ImGui::Checkbox("Is Trigger##capsule", &capsule.isTrigger);
-            drawCollisionLayers(capsule.layer, capsule.collidesWith);
+            drawCollisionLayers(registry, capsule.layer, capsule.collidesWith);
         }
     }
 
@@ -1036,7 +1189,7 @@ void InspectorPanel::drawComponents(entt::registry& registry, entt::entity entit
 
             ImGui::TextDisabled("A hull is CONVEX: a doughnut collides as a disc.");
             ImGui::Checkbox("Is Trigger##hull", &hull.isTrigger);
-            drawCollisionLayers(hull.layer, hull.collidesWith);
+            drawCollisionLayers(registry, hull.layer, hull.collidesWith);
         }
     }
 
@@ -1081,7 +1234,7 @@ void InspectorPanel::drawComponents(entt::registry& registry, entt::entity entit
             ImGui::TextDisabled("Thickness is how far the solid reaches BELOW the "
                                 "surface, which is how a buried body gets out.");
             ImGui::Checkbox("Is Trigger##heightfield", &terrain.isTrigger);
-            drawCollisionLayers(terrain.layer, terrain.collidesWith);
+            drawCollisionLayers(registry, terrain.layer, terrain.collidesWith);
         }
     }
 

@@ -1,0 +1,12 @@
+diff --git a/src/core/PhysicsSettings.hpp b/src/core/PhysicsSettings.hpp
+index 0d30593..f081f7d 100644
+--- a/src/core/PhysicsSettings.hpp
++++ b/src/core/PhysicsSettings.hpp
+@@ -82,6 +82,7 @@ struct SolverSettings {
+     // shows the rate that results), and a rate under the tick's own is the tick's own, one step. Only the app's loop applies it (the windowed app
+     // and the headless host share it); a driver that calls PhysicsSystem::Update itself chooses its own step. Held to 15..480.
+     float stepHz{60.0f};
++    float extra{0.0f};
+ 
+     // The same block with every value made safe to USE: counts held to 1..64, lengths, times, speeds and the two material numbers to >= 0 (a -0 is
+     // +0, which the state hash, reading bits, needs), the correction to 0..1, the step rate to 15..480, and ANY value that is not a finite number

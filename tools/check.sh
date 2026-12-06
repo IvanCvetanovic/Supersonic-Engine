@@ -57,6 +57,9 @@
 #   tools/check.sh speed          the four speed scenes (tests/SpeedScenes.hpp) run as a packaged game and their [Counts] and
 #                                 [Sim] blocks held EXACTLY to tools/speed/counts.json; milliseconds are warned about, never
 #                                 failed (tools/speed.py). One extra build tree of its own, with the benchmarks on
+#   tools/check.sh bench          tools/bench/physics_bench's four checksums (stacks, queries, chains, triggers: a bitwise hash of what the solver left) equal to the
+#                                 recorded ones (tools/verify-bench-checksums.sh, with controls that must fail); needs no display. Timings are never read. One build tree
+#                                 (the speed step's, with the benchmarks on)
 #   tools/check.sh all            everything above
 #
 # frames and device need a Vulkan device and somewhere to open a window, which a Linux
@@ -1174,6 +1177,18 @@ check_speed() {
     "$python" -B tools/speed.py check --exe "$tree/SupersonicEngine" --bench "$tree/tools/bench/speed_bench"
 }
 
+check_bench() {
+    step "bench: physics_bench's four checksums, held to the recorded ones"
+    # The speed step's tree and arguments, so after `speed` (or before it) this is no second configure: the benchmarks are off in every other tree. The solver is the
+    # only thing the checksums read, so neither the suites, the plugin nor a display is needed.
+    local tree="$BUILD_ROOT/speed"
+    configure_and_build "$tree" physics_bench \
+        -DCMAKE_BUILD_TYPE=Release -DSUPERSONIC_WERROR=ON -DSUPERSONIC_BUILD_BENCHMARKS=ON \
+        -DSUPERSONIC_BUILD_TESTS=OFF -DSUPERSONIC_BUILD_SCRIPT_PLUGIN=OFF
+    # The tool's controls first (a changed digit, a missing scene, no output and a crash must each fail), then the real program.
+    bash tools/verify-bench-checksums.sh --selftest --exe "$tree/tools/bench/physics_bench"
+}
+
 check_replay() {
     step "replay: record a run, replay it, corrupt one checkpoint"
 
@@ -1346,9 +1361,10 @@ run() {
         validation) check_validation ;;
         fixtures)   check_fixtures ;;
         speed)      check_speed ;;
-        all)     local s; for s in docs shaders build options asan tsan tidy replay headless corpus frames device validation fixtures speed; do run "$s"; done ;;
+        bench)      check_bench ;;
+        all)     local s; for s in docs shaders build options asan tsan tidy replay headless corpus frames device validation fixtures speed bench; do run "$s"; done ;;
         -h|--help|help) usage ;;
-        *)       echo "unknown step: $name (try: docs shaders build options asan tsan tidy replay headless corpus frames device validation fixtures speed all)" >&2; return 2 ;;
+        *)       echo "unknown step: $name (try: docs shaders build options asan tsan tidy replay headless corpus frames device validation fixtures speed bench all)" >&2; return 2 ;;
     esac
 }
 

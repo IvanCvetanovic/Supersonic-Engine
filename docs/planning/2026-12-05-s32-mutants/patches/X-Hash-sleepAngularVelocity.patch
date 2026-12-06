@@ -1,0 +1,12 @@
+diff --git a/src/core/StateHash.cpp b/src/core/StateHash.cpp
+index c44d733..d8a8ccf 100644
+--- a/src/core/StateHash.cpp
++++ b/src/core/StateHash.cpp
+@@ -452,7 +452,6 @@ uint64_t Compute(const entt::registry& registry) {
+             hash = mixFloat(hash, solver.restVelocity);
+             hash = mixFloat(hash, solver.bounceBurial);
+             hash = mixFloat(hash, solver.sleepLinearVelocity);
+-            hash = mixFloat(hash, solver.sleepAngularVelocity);
+             hash = mixFloat(hash, solver.sleepTime);
+             hash = mixFloat(hash, solver.sleepWakeDistance);
+             hash = mixFloat(hash, solver.defaultFriction);

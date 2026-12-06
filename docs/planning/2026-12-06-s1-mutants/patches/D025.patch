@@ -1,0 +1,12 @@
+diff --git a/src/core/PhysicsSystem.cpp b/src/core/PhysicsSystem.cpp
+index 38f0f68..b57c053 100644
+--- a/src/core/PhysicsSystem.cpp
++++ b/src/core/PhysicsSystem.cpp
+@@ -1719,7 +1719,6 @@ void PhysicsSystem::Update(entt::registry& registry, float deltaTime,
+             contact.normal = normal;
+             contact.penetration = penetration;
+             contact.isTrigger = isTrigger;
+-            contact.point = point;
+             contact.approachSpeed = closingSpeed(a, b, point, normal);
+             outApproaching->push_back(contact);
+         }

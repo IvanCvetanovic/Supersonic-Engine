@@ -1,0 +1,13 @@
+diff --git a/src/core/StateHash.cpp b/src/core/StateHash.cpp
+index c44d733..0575dff 100644
+--- a/src/core/StateHash.cpp
++++ b/src/core/StateHash.cpp
+@@ -445,7 +445,7 @@ uint64_t Compute(const entt::registry& registry) {
+             hash = mix(hash, &kSolverMarker, 1);
+             const int32_t velocityIterations = solver.velocityIterations;
+             const int32_t jointIterations = solver.jointIterations;
+-            hash = mix(hash, &velocityIterations, sizeof(velocityIterations));
++            (void)velocityIterations;
+             hash = mix(hash, &jointIterations, sizeof(jointIterations));
+             hash = mixFloat(hash, solver.slop);
+             hash = mixFloat(hash, solver.correction);

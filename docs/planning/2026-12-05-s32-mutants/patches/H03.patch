@@ -1,0 +1,13 @@
+diff --git a/src/core/StateHash.cpp b/src/core/StateHash.cpp
+index c44d733..3053696 100644
+--- a/src/core/StateHash.cpp
++++ b/src/core/StateHash.cpp
+@@ -439,7 +439,7 @@ uint64_t Compute(const entt::registry& registry) {
+         // of what the solver used (a NaN slop hashes as the default it becomes), and ONLY when it is not the defaults: nothing is mixed at the
+         // defaults, which is what every recording, kCanonical and every game's baseline were made against. One marker byte, so that the block can be
+         // told from the switch byte before it, then each field's bytes in declaration order (a count as its four bytes, a float by its bits).
+-        const SolverSettings solver = physics->solver.Sanitised();
++        const SolverSettings solver = physics->solver;
+         if (!solver.IsDefault()) {
+             constexpr unsigned char kSolverMarker = 0x53;   // 'S'
+             hash = mix(hash, &kSolverMarker, 1);

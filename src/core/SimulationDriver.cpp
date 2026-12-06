@@ -57,14 +57,21 @@ void SimulationDriver::Simulate(const FrameInput& in) {
     // 60 Hz tick runs one - so changing the game rate does not change
     // how physics behaves, which would be a very quiet way to make
     // every collision in a project feel different.
+    //
+    // THE SOLVER'S RATE IS THE SCENE'S (PhysicsSettings::solver.stepHz, 60 unless a scene says otherwise, held to 15..480), applied HERE and so
+    // by every caller of the tick: the windowed app and the headless host. It is read from the registry's context (a world with none is the
+    // defaults) and shared out by SolverSettings::Substeps, which reads it sanitised and rounds: a rate that does not divide the tick is not
+    // honoured, 90 Hz under a 60 Hz tick is two steps and really 120 Hz, and one under the tick's own is the tick's.
+    //
+    // The LENGTH of the tick is read once a frame, here (the pacer is handed it and counts its ticks in it); the RATE is read every tick, below,
+    // right before the solver, because it is what a layer or a script may write from inside a tick (a game that assigns a whole fresh
+    // PhysicsSettings does), and a plan read once a frame would apply it at the next FRAME: tick k+1 would be stepped at the old rate when it
+    // fell in the same frame as k and at the new one when it opened the next, so the physics of a tick would depend on how many ticks the
+    // frame happened to hold, and a replay (which records ticks, not frames) at another cadence would diverge.
     auto& clock = m_p.registry.ctx().contains<SimulationClock>()
                       ? m_p.registry.ctx().get<SimulationClock>()
                       : m_p.registry.ctx().emplace<SimulationClock>();
     const float gameTick = clock.fixedDelta > 0.0f ? clock.fixedDelta : kDefaultGameTick;
-
-    const int physicsSubsteps = std::max(
-        1, static_cast<int>(std::lround(gameTick / kFixedPhysicsStep)));
-    const float physicsStep = gameTick / static_cast<float>(physicsSubsteps);
 
     // The frame's real time becomes ticks owed, through the dial: scaled, with a hit-stop taken out
     // of it, and nothing while paused (core/TickPacer.hpp). At its defaults that is `deltaTime`, to the
@@ -149,19 +156,32 @@ void SimulationDriver::Simulate(const FrameInput& in) {
         EventQueue::BeginTick(m_p.registry, tickPlan.held);
 
         if (tickPlan.runPhysics) {
+            // THIS TICK'S SOLVER PLAN, from the settings as the tick finds them (see the note above on why not once a frame). Inside the
+            // physics step's own block: a held tick runs no solver and needs none. The settings are looked up afresh every tick and no pointer
+            // to them is kept across one: a layer or a script may have assigned a whole new PhysicsSettings since the last.
+            const auto* physicsSettings = m_p.registry.ctx().find<PhysicsSettings>();
+            const SolverSettings::Substep solverPlan = (physicsSettings != nullptr ? physicsSettings->solver : SolverSettings{}).Substeps(gameTick);
+            const int physicsSubsteps = solverPlan.count;
+            const float physicsStep = solverPlan.step;
+            // The approaching pairs of every substep, the last included (the contacts' last substep waits for the fold below; nothing needs that of these), cleared
+            // here and not at the top of the tick: every tick passes through one branch of this block, and a statement of its own up there would be a step of its own.
+            m_approaching.clear();
             for (int sub = 0; sub < physicsSubsteps; ++sub) {
                 SUPERSONIC_PROFILE(Physics);
-                PhysicsSystem::Update(m_p.registry, physicsStep, &m_stepContacts);
+                PhysicsSystem::Update(m_p.registry, physicsStep, &m_stepContacts, &m_stepApproaching);
                 if (sub + 1 < physicsSubsteps) {
                     m_contacts.insert(m_contacts.end(),
                                       m_stepContacts.begin(), m_stepContacts.end());
                 }
+                m_approaching.insert(m_approaching.end(), m_stepApproaching.begin(), m_stepApproaching.end());
             }
         } else {
             // HELD: the solver does not run, and it is the solver that clears this list, so the
             // last step's contacts would be appended to this tick's below as if they had just
-            // happened. A held tick touched nothing.
+            // happened. A held tick touched nothing, and nothing was about to.
             m_stepContacts.clear();
+            m_stepApproaching.clear();
+            m_approaching.clear();
         }
 
         // The simulation's own clock, advanced once per TICK and never
@@ -186,14 +206,6 @@ void SimulationDriver::Simulate(const FrameInput& in) {
         if (tickPlan.runSprites) {
             SUPERSONIC_PROFILE(Sprites);
             SpriteAnimationSystem::Update(m_p.registry, gameTick);
-        }
-
-        // A game's simulation, on the game's tick. AFTER physics, so a
-        // tick reads the positions this step just produced rather than
-        // the previous one's.
-        {
-            SUPERSONIC_PROFILE(GameLayers);
-            m_p.layers.FixedUpdate(m_p.registry, gameTick);
         }
 
         m_contacts.insert(m_contacts.end(), m_stepContacts.begin(), m_stepContacts.end());
@@ -240,9 +252,31 @@ void SimulationDriver::Simulate(const FrameInput& in) {
         if (tickPlan.updateContacts) {
             const auto* physics = m_p.registry.ctx().find<PhysicsSettings>();
             m_p.contactTracker.SetSortedExits(physics != nullptr && physics->sortedContactExits);
-            m_p.contactTracker.Update(m_contacts);
+            // The approach memory is a time, not a count of ticks (ContactTracker::kApproachMemorySeconds): a scene on a 480 Hz tick needs 240 of them.
+            m_p.contactTracker.SetTickSeconds(gameTick);
+            m_p.contactTracker.Update(m_contacts, m_approaching);
         } else {
             m_p.contactTracker.HoldTick();
+        }
+
+        // A game's simulation, on the game's tick. AFTER physics, so a
+        // tick reads the positions this step just produced rather than
+        // the previous one's - and, since S1, AFTER the contact tracker
+        // as well: what a layer reads of "what touched me" is THIS tick's
+        // Enter, Stay and Exit, as a script's always was. The tracker (and
+        // the contact fold it is fed from, and the debug view's copy of the
+        // list) used to stand below the layers, so a layer read the tick
+        // before's and a script, later in the same tick, read this one's:
+        // two readers of one fact, a tick apart. The tracker is fed by the
+        // physics step alone, so the move changes WHEN a layer sees an event
+        // and nothing the engine computes: a layer that reads the tracker
+        // reacts a tick sooner, and whatever that reaction writes (a game's
+        // own state, hashed through a contributor) moves with it. No scene,
+        // script or recording of the engine's own reads the tracker from a
+        // layer, so none of their hashes moves.
+        {
+            SUPERSONIC_PROFILE(GameLayers);
+            m_p.layers.FixedUpdate(m_p.registry, gameTick);
         }
 
         if (tickPlan.runScripts) { SUPERSONIC_PROFILE(Scripts); ScriptEngine::Update(m_p.registry, gameTick); }

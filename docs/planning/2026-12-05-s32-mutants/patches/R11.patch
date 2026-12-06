@@ -1,0 +1,13 @@
+diff --git a/src/core/PhysicsSettings.hpp b/src/core/PhysicsSettings.hpp
+index 0d30593..5626ffc 100644
+--- a/src/core/PhysicsSettings.hpp
++++ b/src/core/PhysicsSettings.hpp
+@@ -66,7 +66,7 @@ struct SolverSettings {
+ 
+     // Metres. How far a sleeping body may be moved before it counts as having been moved by something else (and wakes). Nothing in the solver
+     // touches a sleeping body's transform, so this only has to be above the noise of reading the value back. A length. >= 0.
+-    float sleepWakeDistance{1e-4f};
++    float sleepWakeDistance{1.1e-4f};
+ 
+     // The grip and the bounce of a collider that has NO rigid body and NO PhysicsMaterialComponent: level geometry that never said what it is made
+     // of. A rigid body carries its own, and a collider with a material uses that, so this is only ever the missing side of a pair. Friction combines

@@ -1,0 +1,13 @@
+diff --git a/src/core/PhysicsSystem.cpp b/src/core/PhysicsSystem.cpp
+index 38f0f68..aaae471 100644
+--- a/src/core/PhysicsSystem.cpp
++++ b/src/core/PhysicsSystem.cpp
+@@ -2433,7 +2433,7 @@ void PhysicsSystem::Update(entt::registry& registry, float deltaTime,
+     // solve above already owns and written to nothing the next step reads: the list is an output.
+     if (outContacts) {
+         for (const Constraint& constraint : constraints) {
+-            if (constraint.contactIndex != kNoContact) (*outContacts)[constraint.contactIndex].impulse += constraint.normalImpulse;
++            if (constraint.contactIndex != kNoContact) (*outContacts)[constraint.contactIndex].impulse = constraint.normalImpulse;
+         }
+     }
+ 

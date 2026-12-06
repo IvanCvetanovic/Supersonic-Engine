@@ -1,0 +1,13 @@
+diff --git a/src/core/PhysicsSystem.cpp b/src/core/PhysicsSystem.cpp
+index 9827d95..0793d4d 100644
+--- a/src/core/PhysicsSystem.cpp
++++ b/src/core/PhysicsSystem.cpp
+@@ -1696,7 +1696,7 @@ void PhysicsSystem::Update(entt::registry& registry, float deltaTime,
+         const float bounceA = rigidA ? rigidA->restitution : (materialA ? materialA->restitution : solver.defaultRestitution);
+         const float bounceB = rigidB ? rigidB->restitution : (materialB ? materialB->restitution : solver.defaultRestitution);
+         const float gripA = rigidA ? rigidA->friction : (materialA ? materialA->friction : solver.defaultFriction);
+-        const float gripB = rigidB ? rigidB->friction : (materialB ? materialB->friction : solver.defaultFriction);
++        const float gripB = rigidB ? rigidB->friction : (materialB ? materialB->friction : 0.4f);
+         const float grip = combineFriction(gripA, gripB);
+ 
+         // A speculative pair is apart; the allowance is how fast it may still

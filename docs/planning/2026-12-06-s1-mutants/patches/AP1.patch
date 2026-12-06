@@ -1,0 +1,13 @@
+diff --git a/src/core/PhysicsSystem.cpp b/src/core/PhysicsSystem.cpp
+index 38f0f68..1d06965 100644
+--- a/src/core/PhysicsSystem.cpp
++++ b/src/core/PhysicsSystem.cpp
+@@ -1712,7 +1712,7 @@ void PhysicsSystem::Update(entt::registry& registry, float deltaTime,
+ 
+         // A pair that is apart and about to touch, for whoever asked (Update's outApproaching), pushed BEFORE the trigger exit below so a trigger's approach
+         // is in it too. Its penetration is the negative gap, and its approach speed is the pre-brake one: this is the step the solver is about to brake it in.
+-        if (outApproaching && speculative) {
++        if (outApproaching && !speculative) {
+             Contact contact;
+             contact.a = a.entity;
+             contact.b = b.entity;

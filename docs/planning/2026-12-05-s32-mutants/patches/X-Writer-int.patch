@@ -1,0 +1,12 @@
+diff --git a/src/core/SceneSerializer.cpp b/src/core/SceneSerializer.cpp
+index 30a0e68..9e3ba72 100644
+--- a/src/core/SceneSerializer.cpp
++++ b/src/core/SceneSerializer.cpp
+@@ -46,7 +46,6 @@ void writeSolverSettings(std::ostream& file, const SolverSettings& solver) {
+         if (SolverFieldValue(field, used) == SolverFieldValue(field, defaults)) continue;
+         file << ", \"" << field.key << "\": ";
+         if (field.integer != nullptr) {
+-            file << used.*field.integer;
+         } else {
+             file << used.*field.real;
+         }

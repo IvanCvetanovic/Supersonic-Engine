@@ -1,0 +1,13 @@
+diff --git a/src/core/PhysicsSystem.cpp b/src/core/PhysicsSystem.cpp
+index 2f297f5..498c3fe 100644
+--- a/src/core/PhysicsSystem.cpp
++++ b/src/core/PhysicsSystem.cpp
+@@ -2944,7 +2944,7 @@ bool PhysicsSystem::IsGrounded(entt::registry& registry, const glm::vec3& footPo
+     // switched off is a character standing on nothing, and this check lives two
+     // hundred lines from the clamp it has to agree with.
+     if (const auto* settings = registry.ctx().find<PhysicsSettings>()) {
+-        if (settings->hasGroundPlane && footPosition.y - distance <= settings->groundPlaneY) {
++        if (settings->hasGroundPlane && layerMask != 0u && footPosition.y - distance <= settings->groundPlaneY) {
+             return true;
+         }
+     }

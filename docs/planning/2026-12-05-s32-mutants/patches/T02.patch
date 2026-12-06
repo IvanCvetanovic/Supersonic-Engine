@@ -1,0 +1,13 @@
+diff --git a/src/core/SolverSettingsFields.hpp b/src/core/SolverSettingsFields.hpp
+index 7ab35a2..8cf77af 100644
+--- a/src/core/SolverSettingsFields.hpp
++++ b/src/core/SolverSettingsFields.hpp
+@@ -46,7 +46,7 @@ inline constexpr std::array<SolverField, 13> kSolverFields = {{
+      nullptr, &SolverSettings::sleepLinearVelocity, 0.001f, 0.0f, 10.0f, "%.3f", false},
+     {"SleepAngularVelocity", "Sleep Spin", "radians per second", "A body turning slower than this and moving slower than the linear threshold is still.",
+      nullptr, &SolverSettings::sleepAngularVelocity, 0.001f, 0.0f, 10.0f, "%.3f", false},
+-    {"SleepTime", "Sleep Time", "seconds", "How long a body must be still before it stops being simulated.",
++    {"SleepTimes", "Sleep Time", "seconds", "How long a body must be still before it stops being simulated.",
+      nullptr, &SolverSettings::sleepTime, 0.01f, 0.0f, 60.0f, "%.2f", false},
+     {"SleepWakeDistance", "Wake Distance", "metres", "How far a sleeping body may be moved by something else before it wakes.",
+      nullptr, &SolverSettings::sleepWakeDistance, 0.00001f, 0.0f, 1.0f, "%.5f", true},

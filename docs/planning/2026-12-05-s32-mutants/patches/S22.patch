@@ -1,0 +1,13 @@
+diff --git a/src/core/PhysicsSettings.cpp b/src/core/PhysicsSettings.cpp
+index 2acc888..df29cf5 100644
+--- a/src/core/PhysicsSettings.cpp
++++ b/src/core/PhysicsSettings.cpp
+@@ -48,7 +48,7 @@ SolverSettings SolverSettings::Sanitised() const {
+     return safe;
+ }
+ 
+-bool SolverSettings::IsDefault() const { return *this == SolverSettings{}; }
++bool SolverSettings::IsDefault() const { return false; }
+ 
+ SolverSettings::Substep SolverSettings::Substeps(float gameTick) const {
+     constexpr float kFallbackTick = 1.0f / 60.0f;

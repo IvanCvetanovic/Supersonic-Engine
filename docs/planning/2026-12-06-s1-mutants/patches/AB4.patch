@@ -1,0 +1,13 @@
+diff --git a/src/core/ScriptEngine.cpp b/src/core/ScriptEngine.cpp
+index b20af3e..264972f 100644
+--- a/src/core/ScriptEngine.cpp
++++ b/src/core/ScriptEngine.cpp
+@@ -198,7 +198,7 @@ unsigned int scriptLayerMask(void* opaque, const char* name) {
+ 
+     const auto* settings = registry->ctx().find<PhysicsSettings>();
+     const uint32_t mask = settings != nullptr ? settings->LayerMask(name) : 0u;
+-    if (mask != 0u) return mask;
++    if (mask != 0u) return static_cast<unsigned int>(mask >> 1);
+ 
+     constexpr size_t kMaxWarnedNames = 64;
+     static std::unordered_set<std::string> warned;

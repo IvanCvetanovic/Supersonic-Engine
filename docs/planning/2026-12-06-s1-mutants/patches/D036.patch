@@ -1,0 +1,13 @@
+diff --git a/src/core/ContactTracker.cpp b/src/core/ContactTracker.cpp
+index cd03c7a..8e65c25 100644
+--- a/src/core/ContactTracker.cpp
++++ b/src/core/ContactTracker.cpp
+@@ -25,7 +25,7 @@ void ContactTracker::Update(const std::vector<PhysicsSystem::Contact>& contacts,
+ 
+     const auto record = [this](entt::entity self, entt::entity other, const glm::vec3& normal, bool isTrigger, Phase phase,
+                                const glm::vec3& point, float impulse, float approachSpeed) {
+-        if (self == entt::null) return;
++
+         m_events[self].push_back(Event{other, normal, isTrigger, phase, point, impulse, approachSpeed});
+     };
+ 

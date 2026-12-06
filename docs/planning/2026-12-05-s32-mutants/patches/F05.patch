@@ -1,0 +1,13 @@
+diff --git a/src/core/SceneSerializer.cpp b/src/core/SceneSerializer.cpp
+index e56988c..367f3bb 100644
+--- a/src/core/SceneSerializer.cpp
++++ b/src/core/SceneSerializer.cpp
+@@ -53,7 +53,7 @@ void writeSolverSettings(std::ostream& file, const SolverSettings& solver) {
+             file << used.*field.real;
+         }
+     }
+-    file.precision(precision);
++    (void)precision;
+ }
+ 
+ // The collision layers' names (PhysicsSettings::layerNames) as `"LayerNames": [...]` in the scene's Physics object, written ONLY when any name is not empty, so a scene

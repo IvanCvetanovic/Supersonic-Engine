@@ -1,0 +1,12 @@
+diff --git a/src/core/SimulationDriver.cpp b/src/core/SimulationDriver.cpp
+index 6b8e234..7ba3bd8 100644
+--- a/src/core/SimulationDriver.cpp
++++ b/src/core/SimulationDriver.cpp
+@@ -165,7 +165,6 @@ void SimulationDriver::Simulate(const FrameInput& in) {
+             const float physicsStep = solverPlan.step;
+             // The approaching pairs of every substep, the last included (the contacts' last substep waits for the fold below; nothing needs that of these), cleared
+             // here and not at the top of the tick: every tick passes through one branch of this block, and a statement of its own up there would be a step of its own.
+-            m_approaching.clear();
+             for (int sub = 0; sub < physicsSubsteps; ++sub) {
+                 SUPERSONIC_PROFILE(Physics);
+                 PhysicsSystem::Update(m_p.registry, physicsStep, &m_stepContacts, &m_stepApproaching);

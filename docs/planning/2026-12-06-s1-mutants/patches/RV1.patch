@@ -1,0 +1,17 @@
+diff --git a/src/core/PhysicsSystem.cpp b/src/core/PhysicsSystem.cpp
+index 2f297f5..148e561 100644
+--- a/src/core/PhysicsSystem.cpp
++++ b/src/core/PhysicsSystem.cpp
+@@ -486,12 +486,6 @@ bool PhysicsSystem::IgnoreCollision(entt::registry& registry, entt::entity a, en
+     // (a crate on a trapdoor a script then opens) would hang in the air for ever, and a lifted exception between two sleepers that overlap would leave them inside each
+     // other, because nobody pushes a sleeping pair apart. The same two statements as the step's own "something wrote to a sleeper" wake; a body resting on the woken one
+     // is woken by the pair that is still there, a step or two later, as in any stack.
+-    for (const entt::entity entity : {a, b}) {
+-        if (auto* rigid = registry.try_get<RigidBodyComponent>(entity)) {
+-            rigid->isSleeping = false;
+-            rigid->sleepTimer = 0.0f;
+-        }
+-    }
+     return true;
+ }
+ 

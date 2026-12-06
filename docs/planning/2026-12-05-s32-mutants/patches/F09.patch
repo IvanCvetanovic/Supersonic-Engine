@@ -1,0 +1,13 @@
+diff --git a/src/core/SceneSerializer.cpp b/src/core/SceneSerializer.cpp
+index 3c4ca08..94566b1 100644
+--- a/src/core/SceneSerializer.cpp
++++ b/src/core/SceneSerializer.cpp
+@@ -81,7 +81,7 @@ SolverSettings readSolverSettings(const Json::Value& node) {
+         changed += field.key;
+         ++count;
+     }
+-    if (count > 0) {
++    if (false) {
+         SUPERSONIC_LOG_WARN("SceneSerializer") << count << " solver setting(s) in the scene's Physics block were out of range and were clamped or "
+                                                   "set to their defaults: " << changed << ".";
+     }

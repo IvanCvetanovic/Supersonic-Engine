@@ -1,0 +1,13 @@
+diff --git a/src/core/PhysicsSettings.cpp b/src/core/PhysicsSettings.cpp
+index 2acc888..e79ca20 100644
+--- a/src/core/PhysicsSettings.cpp
++++ b/src/core/PhysicsSettings.cpp
+@@ -19,7 +19,7 @@ float nonNegative(float value, float fallback) {
+ // 0 to 1, with the same +0 for a -0.
+ float fraction(float value, float fallback) {
+     const float finite = finiteOr(value, fallback);
+-    return finite > 0.0f ? (finite < 1.0f ? finite : 1.0f) : 0.0f;
++    return finite >= 0.0f ? (finite < 1.0f ? finite : 1.0f) : 0.0f;
+ }
+ 
+ // The solver's step rate: 15 to 480 Hz, and 60 where it is not a number.

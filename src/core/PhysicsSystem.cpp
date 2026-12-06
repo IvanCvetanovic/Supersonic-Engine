@@ -25,83 +25,17 @@ namespace Supersonic {
 
 namespace {
 
-// Defaults for a body that has no RigidBodyComponent at all - a static
-// collider. A body that has one carries its own.
-constexpr float kRestitution = 0.3f;
-constexpr float kRestVelocity = 0.1f;
-
-// How far a BOUNCING body (a pair with a restitution) may go into what it meets in the one step that carries it there (0.15 m, 7.5 pixels at 50 a metre). A pair that is apart
-// but closing inside this step is a speculative contact, and its restitution used to be applied at once, turning the body round up to a whole
-// step's travel BEFORE it touched (a stone of restitution 0.15 dropped 100 pixels turned round 5 pixels over the floor): Box2D has no contact
-// until the shapes meet and bounces at the touch. Now such a pair is left alone for the step that closes it, the next step finds a real
-// overlap and bounces from the velocity the body arrived with, and the positional correction takes the burial out. Deeper than this the
-// old rule stands, because a body that fast could go through what it meets.
-constexpr float kBounceBurial = 0.15f;
+// THE SOLVER'S TUNING NUMBERS are fields of PhysicsSettings::solver (core/PhysicsSettings.hpp, which says what each is, in what unit, why it is what it
+// is and what scale of world it assumes): the two iteration counts, the slop and the correction, the rest velocity, the bounce burial, the three sleep
+// numbers, the wake distance, the friction and the restitution of a collider with neither a body nor a material, and the step rate (which is the app's:
+// SimulationDriver::Simulate). They were file-static constants here. Update takes a sanitised copy of them once a step and reads only that, so a value a
+// game assigned from code or the Inspector edited in place cannot reach a loop bound or a division unclamped. Their defaults are those constants, to
+// the bit: a scene that says nothing about them steps as it always did.
 
 // Slower than this along a contact's surface and the contact is taken to be at rest, so
 // its first friction axis is chosen from the normal alone and not from a direction that
-// is noise (the step's friction axes: PhysicsSystem's velocity solve).
+// is noise (the step's friction axes: PhysicsSystem's velocity solve). A numeric epsilon, not a setting.
 constexpr float kSlideAxisSpeed = 1e-3f;
-
-// Positional correction. Bodies are allowed to interpenetrate by kSlop before
-// anything is pushed apart, and only kCorrection of the remaining overlap is
-// removed per step: correcting to exactly zero makes resting stacks vibrate,
-// because floating-point error re-creates the overlap every step.
-// How many times the velocity solver revisits every contact.
-//
-// One pass resolves each contact as though it were the only one in the world,
-// so a box in a stack is pushed out of the box below it and straight into the
-// box above, and the stack sinks and shivers. Revisiting lets the contacts
-// reach an arrangement that satisfies all of them at once - which is the whole
-// reason a stack settles rather than merely stops.
-//
-// Eight is the usual default and is well past the point of visible improvement
-// here; the cost is eight cheap passes over a list that is already built.
-constexpr int kSolverIterations = 8;
-
-// How many times the joint position pass sweeps the list.
-//
-// One is enough for a single joint and nowhere near enough for a CHAIN. Each
-// link carries the weight of everything below it, so the errors are coupled:
-// correcting every link once, from the positions they all had at the start,
-// is a Jacobi sweep and it converges about as slowly as one. Measured on a
-// five-link rope at 60Hz, one pass left every link stretched by three to five
-// per cent - a rope visibly longer than it was built - and four passes,
-// re-reading where each body has just been PUT, brings it under half a per
-// cent.
-//
-// Four rather than eight because the returns fall off a cliff after three and
-// the pass is not free: it re-derives a world matrix per body per sweep.
-constexpr int kJointPositionIterations = 4;
-
-constexpr float kSlop = 0.005f;
-constexpr float kCorrection = 0.8f;
-
-// Coulomb friction. Without it a box landing on a slope slides forever and a
-// stack of boxes never settles laterally.
-constexpr float kFriction = 0.4f;
-
-// ---- Sleeping ---------------------------------------------------------------
-//
-// Below both thresholds for kSleepTime and a body stops being simulated.
-//
-// The thresholds are well under kRestVelocity on purpose: a body that is merely
-// at the point where its bounce is being killed has not settled, and putting it
-// to sleep there would freeze it one step into whatever it was still doing. By
-// the time it is this slow it has already stopped.
-constexpr float kSleepLinearVelocity = 0.05f;
-constexpr float kSleepAngularVelocity = 0.05f;
-
-// Half a second. Long enough that nothing sleeps at the apex of a bounce - a
-// body thrown up is below the linear threshold for about ten milliseconds -
-// and short enough that a settled scene goes quiet while you are still looking
-// at it.
-constexpr float kSleepTime = 0.5f;
-
-// How far a sleeping body may be moved before it counts as having been moved by
-// something else. Nothing in the solver touches a sleeping body's transform, so
-// this only has to be above the noise of reading the value back.
-constexpr float kSleepWakeDistance = 1e-4f;
 
 // How two surfaces combine.
 //
@@ -322,6 +256,19 @@ bool presentsVelocity(const RigidBodyComponent* rigidBody, const Body& body) {
     return rigidBody && (body.inverseMass > 0.0f || rigidBody->isKinematic);
 }
 
+// How fast two bodies are closing along a contact's normal, for Contact::approachSpeed: -(vB - vA) . normal, never negative, each body's velocity taken AT the
+// contact point the way the constraints take it (its velocity where it presents one, plus its spin crossed with the arm from its centre to the point). Read where the
+// pair loop is, before any impulse of this step and after this step's gravity, so it is the speed the solve is about to be handed. A function of its inputs alone and
+// fed into nothing: only the contact list reads it. A NaN velocity reads as 0 (std::max keeps its first argument when the comparison is false).
+float closingSpeed(const Body& a, const Body& b, const glm::vec3& point, const glm::vec3& normal) {
+    const auto velocityAt = [&point](const Body& body) {
+        const bool surface = presentsVelocity(body.rigid, body);
+        const glm::vec3 spin = surface ? body.rigid->angularVelocity : glm::vec3(0.0f);
+        return (surface ? body.rigid->velocity : glm::vec3(0.0f)) + glm::cross(spin, point - body.centre);
+    };
+    return std::max(0.0f, -glm::dot(velocityAt(b) - velocityAt(a), normal));
+}
+
 
 // Inverse inertia, in the body's own axes, as a diagonal.
 //
@@ -501,8 +448,15 @@ void PhysicsSystem::SweepAndPrune(std::vector<Proxy>& proxies,
             const Proxy& b = proxies[j];
             if (!(b.min.x <= a.max.x)) break;
 
-            // Two immovable things can overlap all they like.
-            if (a.inverseMass == 0.0f && b.inverseMass == 0.0f) continue;
+            // Two immovable things can overlap all they like - with ONE exception (S1): a TRIGGER, and a BODY that something moves. A kinematic body (and a body of
+            // mass 0) has an inverse mass of 0 like level geometry, and used to be dropped here, so a platform, a lift or a player moved by code never entered a
+            // static trigger and a kinematic sensor never saw a wall. A trigger is only ever REPORTED: the pair leaves the pair loop before anything is woken, corrected
+            // or solved, so admitting it cannot move a body. A solid kinematic body against solid level geometry stays dropped (it would have nothing to report but
+            // contacts the game's own controller already knows), and so do two statics with a trigger between them: neither has a body, and terrain is never one.
+            if (a.inverseMass == 0.0f && b.inverseMass == 0.0f &&
+                !((a.isTrigger || b.isTrigger) && (a.hasBody || b.hasBody))) {
+                continue;
+            }
 
             // BOTH sides must agree. One-way filtering would let A push B while
             // B ignored A, which the solver resolves as a one-sided impulse -
@@ -517,12 +471,46 @@ void PhysicsSystem::SweepAndPrune(std::vector<Proxy>& proxies,
     }
 }
 
+bool PhysicsSystem::IgnoreCollision(entt::registry& registry, entt::entity a, entt::entity b, bool ignore) {
+    if (a == b || !registry.valid(a) || !registry.valid(b)) return false;
+
+    const uint64_t key = CollisionExceptions::KeyFor(a, b);
+    auto& pairs = (registry.ctx().find<CollisionExceptions>() ? registry.ctx().get<CollisionExceptions>() : registry.ctx().emplace<CollisionExceptions>()).pairs;
+    const auto at = std::lower_bound(pairs.begin(), pairs.end(), key);
+    const bool present = at != pairs.end() && *at == key;
+    if (ignore && !present) pairs.insert(at, key);
+    if (!ignore && present) pairs.erase(at);
+    if (ignore == present) return true;   // already as asked: nothing changed, so nothing is woken (a script may ask every tick)
+
+    // The pair's rule just changed, and a sleeper is woken only by pair processing: an ignored pair is dropped before the pair loop, so a body asleep on its ignored support
+    // (a crate on a trapdoor a script then opens) would hang in the air for ever, and a lifted exception between two sleepers that overlap would leave them inside each
+    // other, because nobody pushes a sleeping pair apart. The same two statements as the step's own "something wrote to a sleeper" wake; a body resting on the woken one
+    // is woken by the pair that is still there, a step or two later, as in any stack.
+    for (const entt::entity entity : {a, b}) {
+        if (auto* rigid = registry.try_get<RigidBodyComponent>(entity)) {
+            rigid->isSleeping = false;
+            rigid->sleepTimer = 0.0f;
+        }
+    }
+    return true;
+}
+
+bool PhysicsSystem::IsCollisionIgnored(const entt::registry& registry, entt::entity a, entt::entity b) {
+    if (a == b || !registry.valid(a) || !registry.valid(b)) return false;
+    const auto* exceptions = registry.ctx().find<const CollisionExceptions>();
+    if (exceptions == nullptr) return false;
+    // A linear find and not a binary search: the vector is a game's few pairs, and one a game wrote to directly without sorting it must not make the answer wrong.
+    const uint64_t key = CollisionExceptions::KeyFor(a, b);
+    return std::find(exceptions->pairs.begin(), exceptions->pairs.end(), key) != exceptions->pairs.end();
+}
+
 float PhysicsSystem::CombineRestitution(float a, float b) { return combineRestitution(a, b); }
 float PhysicsSystem::CombineFriction(float a, float b) { return combineFriction(a, b); }
 
 void PhysicsSystem::Update(entt::registry& registry, float deltaTime,
-                           std::vector<Contact>* outContacts) {
+                           std::vector<Contact>* outContacts, std::vector<Contact>* outApproaching) {
     if (outContacts) outContacts->clear();
+    if (outApproaching) outApproaching->clear();
     if (deltaTime <= 0.0f) return;
 
     // What this step did, for whoever asked (core/SimCounts.hpp). Absent for a game that never asked, which then pays
@@ -537,6 +525,15 @@ void PhysicsSystem::Update(entt::registry& registry, float deltaTime,
     static const PhysicsSettings kDefaults;
     const PhysicsSettings* stored = registry.ctx().find<PhysicsSettings>();
     const PhysicsSettings& settings = stored ? *stored : kDefaults;
+
+    // The solver's tuning numbers, made safe to use ONCE for the step and read only through this copy (52 bytes, never an allocation): the
+    // settings come from a scene file, from game code that assigns a whole PhysicsSettings every tick and from the Inspector, which edits the
+    // object in place mid-drag, so what is stored here is not known to be a count of at least one or a number at all. At the defaults it is
+    // the constants these were, field for field. The sleep speeds are compared squared, as they always were: the same single float product the
+    // compiler used to fold, made once a step.
+    const SolverSettings solver = settings.solver.Sanitised();
+    const float sleepLinearSquared = solver.sleepLinearVelocity * solver.sleepLinearVelocity;
+    const float sleepAngularSquared = solver.sleepAngularVelocity * solver.sleepAngularVelocity;
 
     // ---- Joints reach across sleep ----
     //
@@ -554,14 +551,12 @@ void PhysicsSystem::Update(entt::registry& registry, float deltaTime,
         // must not for a contact: two settled links either side of a joint
         // would otherwise hold each other awake forever, which is the usual way
         // a sleep implementation ends up never sleeping at all.
-        const auto stirring = [](const RigidBodyComponent* rigid) {
+        const auto stirring = [&](const RigidBodyComponent* rigid) {
             if (!rigid) return false;
             if (rigid->isKinematic) return true;   // moved by code the solver cannot see
             if (rigid->isSleeping) return false;
-            return glm::dot(rigid->velocity, rigid->velocity) >=
-                       kSleepLinearVelocity * kSleepLinearVelocity ||
-                   glm::dot(rigid->angularVelocity, rigid->angularVelocity) >=
-                       kSleepAngularVelocity * kSleepAngularVelocity;
+            return glm::dot(rigid->velocity, rigid->velocity) >= sleepLinearSquared ||
+                   glm::dot(rigid->angularVelocity, rigid->angularVelocity) >= sleepAngularSquared;
         };
 
         for (auto entity : registry.view<JointComponent>()) {
@@ -635,8 +630,8 @@ void PhysicsSystem::Update(entt::registry& registry, float deltaTime,
             // so if it is somewhere else it was put there. Without this an editor
             // gizmo drags a settled crate into the air and it hangs.
             const glm::vec3 drift = glm::abs(transform.position - rigidBody.sleepPosition);
-            const bool moved = drift.x > kSleepWakeDistance || drift.y > kSleepWakeDistance ||
-                               drift.z > kSleepWakeDistance;
+            const bool moved = drift.x > solver.sleepWakeDistance || drift.y > solver.sleepWakeDistance ||
+                               drift.z > solver.sleepWakeDistance;
 
             if (!pushed && !moved) continue;
 
@@ -653,10 +648,8 @@ void PhysicsSystem::Update(entt::registry& registry, float deltaTime,
         // resting on the floor is exactly the case that must still be able to
         // sleep.
         const bool still =
-            glm::dot(rigidBody.velocity, rigidBody.velocity) <
-                kSleepLinearVelocity * kSleepLinearVelocity &&
-            glm::dot(rigidBody.angularVelocity, rigidBody.angularVelocity) <
-                kSleepAngularVelocity * kSleepAngularVelocity;
+            glm::dot(rigidBody.velocity, rigidBody.velocity) < sleepLinearSquared &&
+            glm::dot(rigidBody.angularVelocity, rigidBody.angularVelocity) < sleepAngularSquared;
         // What a neighbour's contact is told about this body (the wake rule below), judged here, before gravity is added.
         rigidBody.stirringAtStepStart = !still;
 
@@ -665,7 +658,7 @@ void PhysicsSystem::Update(entt::registry& registry, float deltaTime,
                 rigidBody.sleepTimer = 0.0f;
             } else {
                 rigidBody.sleepTimer += deltaTime;
-                if (rigidBody.sleepTimer >= kSleepTime) {
+                if (rigidBody.sleepTimer >= solver.sleepTime) {
                     rigidBody.isSleeping = true;
                     rigidBody.velocity = glm::vec3(0.0f);
                     rigidBody.angularVelocity = glm::vec3(0.0f);
@@ -776,7 +769,7 @@ void PhysicsSystem::Update(entt::registry& registry, float deltaTime,
             if (rigidBody.velocity.y < 0.0f) {
                 rigidBody.velocity.y = -rigidBody.velocity.y *
                     std::clamp(rigidBody.restitution, 0.0f, 0.99f);
-                if (std::fabs(rigidBody.velocity.y) < kRestVelocity) {
+                if (std::fabs(rigidBody.velocity.y) < solver.restVelocity) {
                     rigidBody.velocity.y = 0.0f;
                 }
             }
@@ -946,6 +939,7 @@ void PhysicsSystem::Update(entt::registry& registry, float deltaTime,
         proxy.isTrigger = isTrigger;
         proxy.layer = layer;
         proxy.collidesWith = collidesWith;
+        proxy.hasBody = rigid != nullptr;
 
         bodies.push_back(body);
         proxies.push_back(proxy);
@@ -1049,6 +1043,7 @@ void PhysicsSystem::Update(entt::registry& registry, float deltaTime,
         proxy.isTrigger = authored.isTrigger;
         proxy.layer = authored.layer;
         proxy.collidesWith = authored.collidesWith;
+        proxy.hasBody = rigid != nullptr;
 
         bodies.push_back(body);
         proxies.push_back(proxy);
@@ -1126,6 +1121,7 @@ void PhysicsSystem::Update(entt::registry& registry, float deltaTime,
         proxy.isTrigger = terrain.isTrigger;
         proxy.layer = terrain.layer;
         proxy.collidesWith = terrain.collidesWith;
+        // hasBody stays false: terrain is immovable whatever else is on its entity (see the body's inverse mass above), and never a body in the sense the broadphase asks.
 
         bodies.push_back(body);
         proxies.push_back(proxy);
@@ -1162,6 +1158,7 @@ void PhysicsSystem::Update(entt::registry& registry, float deltaTime,
     // footprint, free to rotate about it. The SAT narrowphase has been
     // producing these points since it landed; this is the first thing to
     // consume them.
+    constexpr size_t kNoContact = static_cast<size_t>(-1);
     struct Constraint {
         size_t bodyA{0};
         size_t bodyB{0};
@@ -1201,6 +1198,10 @@ void PhysicsSystem::Update(entt::registry& registry, float deltaTime,
         float tangentImpulse2{0.0f};
 
         float friction{0.0f};
+
+        // Which entry of the caller's contact list this constraint's normal impulse is added into once the solve is done (Contact::impulse), or kNoContact for a
+        // constraint made from a contact that was not reported: a speculative pair, or any pair when the caller asked for no list.
+        size_t contactIndex{kNoContact};
     };
     std::vector<Constraint> constraints;
     constraints.reserve(pairs.size() * 2);
@@ -1223,6 +1224,27 @@ void PhysicsSystem::Update(entt::registry& registry, float deltaTime,
         if (!joint.enabled || joint.broken || joint.collideConnected) continue;
         if (joint.connectedBody == entt::null || !registry.valid(joint.connectedBody)) continue;
         jointedApart.push_back(pairKey(entity, joint.connectedBody));
+    }
+
+    // The pairs a game told to pass through each other (PhysicsSystem::IgnoreCollision) join them, and are skipped the same way, before anything is worked out for them.
+    // The context survives registry.clear(), so first drop every pair that holds a handle that is no longer valid: a destroyed entity's exception must not outlive it, and
+    // the entity that recycles its slot has another version and is not in it. What is left keeps its sorted, unique order (a game that wrote the vector by hand is
+    // sorted here rather than trusted: this is what makes the binary search below sound).
+    if (auto* exceptions = registry.ctx().find<CollisionExceptions>(); exceptions != nullptr && !exceptions->pairs.empty()) {
+        auto& ignored = exceptions->pairs;   // not `pairs`: the broad phase's list of that name is in scope here, and a name that hides another is a warning on MSVC (C4456)
+        // A pair of an entity with ITSELF is dropped with the stale ones: IgnoreCollision refuses it and the solver can never meet a body with itself, but a game that wrote
+        // the vector by hand can leave one, and it would otherwise be kept (and hashed) as state that means nothing.
+        ignored.erase(std::remove_if(ignored.begin(), ignored.end(), [&registry](uint64_t key) {
+                          const auto low = static_cast<uint32_t>(key & 0xFFFFFFFFull);
+                          const auto high = static_cast<uint32_t>(key >> 32);
+                          return low == high || !registry.valid(static_cast<entt::entity>(high)) || !registry.valid(static_cast<entt::entity>(low));
+                      }),
+                      ignored.end());
+        if (!std::is_sorted(ignored.begin(), ignored.end()) || std::adjacent_find(ignored.begin(), ignored.end()) != ignored.end()) {
+            std::sort(ignored.begin(), ignored.end());
+            ignored.erase(std::unique(ignored.begin(), ignored.end()), ignored.end());
+        }
+        jointedApart.insert(jointedApart.end(), ignored.begin(), ignored.end());
     }
     std::sort(jointedApart.begin(), jointedApart.end());
 
@@ -1293,6 +1315,11 @@ void PhysicsSystem::Update(entt::registry& registry, float deltaTime,
             std::binary_search(jointedApart.begin(), jointedApart.end(), pairKey(a.entity, b.entity))) {
             continue;
         }
+
+        // A trigger pair that nobody asked about. A trigger is REPORTED and never resolved: it leaves this loop at the `continue` below the report before it wakes
+        // anything, corrects anything or makes a constraint, and the loop only reads bodies, so a trigger pair writes nothing but the lists and the step's counts.
+        // With neither list given and no SimCounts to feed (`sim`: its triggerOverlaps counts the same overlaps) the narrowphase would be work with no reader.
+        if ((a.isTrigger || b.isTrigger) && !outContacts && !outApproaching && !sim) continue;
 
         glm::vec3 normal(0.0f, 1.0f, 0.0f);
         float penetration = 0.0f;
@@ -1683,10 +1710,34 @@ void PhysicsSystem::Update(entt::registry& registry, float deltaTime,
         // Only real overlaps are reported. A speculative pair has not touched,
         // so announcing it would fire a trigger volume for something that is
         // still on its way and may yet be stopped by something else.
+        size_t reported = kNoContact;
         if (outContacts && !speculative) {
-            outContacts->push_back(Contact{a.entity, b.entity, normal, penetration, isTrigger});
+            Contact contact;
+            contact.a = a.entity;
+            contact.b = b.entity;
+            contact.normal = normal;
+            contact.penetration = penetration;
+            contact.isTrigger = isTrigger;
+            contact.point = point;
+            contact.approachSpeed = closingSpeed(a, b, point, normal);
+            reported = outContacts->size();
+            outContacts->push_back(contact);
         }
         if (isTrigger && !speculative) ++triggerOverlaps;
+
+        // A pair that is apart and about to touch, for whoever asked (Update's outApproaching), pushed BEFORE the trigger exit below so a trigger's approach
+        // is in it too. Its penetration is the negative gap, and its approach speed is the pre-brake one: this is the step the solver is about to brake it in.
+        if (outApproaching && speculative) {
+            Contact contact;
+            contact.a = a.entity;
+            contact.b = b.entity;
+            contact.normal = normal;
+            contact.penetration = penetration;
+            contact.isTrigger = isTrigger;
+            contact.point = point;
+            contact.approachSpeed = closingSpeed(a, b, point, normal);
+            outApproaching->push_back(contact);
+        }
 
         // A trigger reports the overlap and lets the body pass through, which is
         // the entire point of marking a collider as one.
@@ -1719,17 +1770,17 @@ void PhysicsSystem::Update(entt::registry& registry, float deltaTime,
         // cached centre both, or the bounds disagree with the body.
         const float alongSum = linearInverseMass(a, normal) + linearInverseMass(b, normal);
         const float correctable =
-            (speculative || alongSum <= 0.0f) ? 0.0f : std::max(penetration - kSlop, 0.0f);
+            (speculative || alongSum <= 0.0f) ? 0.0f : std::max(penetration - solver.slop, 0.0f);
         if (correctable > 0.0f) {
-            const glm::vec3 push = normal * (correctable * kCorrection / alongSum);
+            const glm::vec3 push = normal * (correctable * solver.correction / alongSum);
             transformA->position -= a.worldToLocal * (push * a.inverseMass * a.linearFactor);
             transformB->position += b.worldToLocal * (push * b.inverseMass * b.linearFactor);
 
             // Keep the cached bounds honest for the pairs still to be resolved
             // this step, or a body wedged between two others gets pushed twice
             // as far as it should be.
-            const glm::vec3 shiftA = -normal * (correctable * kCorrection / alongSum) * a.inverseMass * a.linearFactor;
-            const glm::vec3 shiftB = normal * (correctable * kCorrection / alongSum) * b.inverseMass * b.linearFactor;
+            const glm::vec3 shiftA = -normal * (correctable * solver.correction / alongSum) * a.inverseMass * a.linearFactor;
+            const glm::vec3 shiftB = normal * (correctable * solver.correction / alongSum) * b.inverseMass * b.linearFactor;
             a.centre += shiftA;
             b.centre += shiftB;
         }
@@ -1754,10 +1805,10 @@ void PhysicsSystem::Update(entt::registry& registry, float deltaTime,
         // neither - so a scene that uses none steps exactly as it did.
         const auto* materialA = rigidA ? nullptr : registry.try_get<PhysicsMaterialComponent>(a.entity);
         const auto* materialB = rigidB ? nullptr : registry.try_get<PhysicsMaterialComponent>(b.entity);
-        const float bounceA = rigidA ? rigidA->restitution : (materialA ? materialA->restitution : kRestitution);
-        const float bounceB = rigidB ? rigidB->restitution : (materialB ? materialB->restitution : kRestitution);
-        const float gripA = rigidA ? rigidA->friction : (materialA ? materialA->friction : kFriction);
-        const float gripB = rigidB ? rigidB->friction : (materialB ? materialB->friction : kFriction);
+        const float bounceA = rigidA ? rigidA->restitution : (materialA ? materialA->restitution : solver.defaultRestitution);
+        const float bounceB = rigidB ? rigidB->restitution : (materialB ? materialB->restitution : solver.defaultRestitution);
+        const float gripA = rigidA ? rigidA->friction : (materialA ? materialA->friction : solver.defaultFriction);
+        const float gripB = rigidB ? rigidB->friction : (materialB ? materialB->friction : solver.defaultFriction);
         const float grip = combineFriction(gripA, gripB);
 
         // A speculative pair is apart; the allowance is how fast it may still
@@ -1768,6 +1819,7 @@ void PhysicsSystem::Update(entt::registry& registry, float deltaTime,
             Constraint constraint;
             constraint.bodyA = proxies[pi].index;
             constraint.bodyB = proxies[pj].index;
+            constraint.contactIndex = reported;
             constraint.normal = manifoldNormals[pointIndex];
             constraint.armA = manifoldPoints[pointIndex] - a.centre;
             constraint.armB = manifoldPoints[pointIndex] - b.centre;
@@ -1805,7 +1857,7 @@ void PhysicsSystem::Update(entt::registry& registry, float deltaTime,
             // step, twice over (Box2D's own threshold is a fixed 1 m/s, which is the same idea for its 1/60 s step): a body lying on a floor is
             // pulled into it by g * dt every step, 0.16 m/s at 9.81 and 60 Hz and 1.3 m/s where a game carries a stronger gravity, and a
             // fixed 0.1 m/s let that look like an impact, so every resting body with a restitution bounced in place for ever.
-            const float restThreshold = std::max(kRestVelocity, 2.0f * glm::length(settings.gravity) * deltaTime);
+            const float restThreshold = std::max(solver.restVelocity, 2.0f * glm::length(settings.gravity) * deltaTime);
             const float restitution = (std::abs(alongNormal) < restThreshold)
                                     ? 0.0f
                                     : combineRestitution(bounceA, bounceB);
@@ -1819,7 +1871,7 @@ void PhysicsSystem::Update(entt::registry& registry, float deltaTime,
                 !(rigidB && rigidB->integrateAfterSolve && !settings.hasGroundPlane)) {
                 const float gap = -penetration;
                 const float travel = -alongNormal * deltaTime;
-                if (travel >= gap && travel - gap <= kBounceBurial) continue;
+                if (travel >= gap && travel - gap <= solver.bounceBurial) continue;
             }
 
             // The bounce says how fast the body should be leaving; the
@@ -2182,7 +2234,7 @@ void PhysicsSystem::Update(entt::registry& registry, float deltaTime,
     };
 
     if (!joints.empty()) {
-        for (int pass = 0; pass < kJointPositionIterations; ++pass) {
+        for (int pass = 0; pass < solver.jointIterations; ++pass) {
             for (JointRuntime& joint : joints) {
                 // Where the bodies ACTUALLY are now. The pass above may have
                 // moved either of them, and on the first pass this is what the
@@ -2265,7 +2317,7 @@ void PhysicsSystem::Update(entt::registry& registry, float deltaTime,
     // and clamped so it can never pull. Without the accumulator, eight passes
     // apply eight full impulses and the scene launches; without the passes,
     // every contact is resolved as though it were alone and a stack sinks.
-    for (int iteration = 0; iteration < kSolverIterations; ++iteration) {
+    for (int iteration = 0; iteration < solver.velocityIterations; ++iteration) {
         for (auto& constraint : constraints) {
             Body& bodyA = bodies[constraint.bodyA];
             Body& bodyB = bodies[constraint.bodyB];
@@ -2389,6 +2441,14 @@ void PhysicsSystem::Update(entt::registry& registry, float deltaTime,
                 joint.b.rigid->velocity = b.velocity;
                 joint.b.rigid->angularVelocity = b.angularVelocity;
             }
+        }
+    }
+
+    // What each REPORTED contact's constraints finally pushed with, added into it in constraint order (a contact has up to four points). Read from the accumulators the
+    // solve above already owns and written to nothing the next step reads: the list is an output.
+    if (outContacts) {
+        for (const Constraint& constraint : constraints) {
+            if (constraint.contactIndex != kNoContact) (*outContacts)[constraint.contactIndex].impulse += constraint.normalImpulse;
         }
     }
 

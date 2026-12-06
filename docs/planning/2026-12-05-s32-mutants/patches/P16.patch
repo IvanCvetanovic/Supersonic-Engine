@@ -1,0 +1,13 @@
+diff --git a/src/core/PhysicsSystem.cpp b/src/core/PhysicsSystem.cpp
+index 9827d95..46ac65d 100644
+--- a/src/core/PhysicsSystem.cpp
++++ b/src/core/PhysicsSystem.cpp
+@@ -604,7 +604,7 @@ void PhysicsSystem::Update(entt::registry& registry, float deltaTime,
+                 rigidBody.sleepTimer = 0.0f;
+             } else {
+                 rigidBody.sleepTimer += deltaTime;
+-                if (rigidBody.sleepTimer >= solver.sleepTime) {
++                if (rigidBody.sleepTimer >= 0.5f) {
+                     rigidBody.isSleeping = true;
+                     rigidBody.velocity = glm::vec3(0.0f);
+                     rigidBody.angularVelocity = glm::vec3(0.0f);

@@ -1,0 +1,15 @@
+diff --git a/src/core/StateHash.cpp b/src/core/StateHash.cpp
+index 50796e2..3d6c034 100644
+--- a/src/core/StateHash.cpp
++++ b/src/core/StateHash.cpp
+@@ -479,8 +479,8 @@ uint64_t Compute(const entt::registry& registry) {
+             const auto high = static_cast<entt::entity>(static_cast<uint32_t>(key >> 32));
+             // An entity paired with itself is no exception (IgnoreCollision refuses it; a vector written by hand can hold one) and is not state.
+             if (low == high || !registry.valid(low) || !registry.valid(high)) continue;
+-            uint64_t first = seedFor(registry, low);
+-            uint64_t second = seedFor(registry, high);
++            uint64_t first = static_cast<uint32_t>(entt::to_entity(low));
++            uint64_t second = static_cast<uint32_t>(entt::to_entity(high));
+             if (first > second) std::swap(first, second);
+             uint64_t one = mix(kSeed, &kExceptionsDomain, sizeof(kExceptionsDomain));
+             one = mix(one, &first, sizeof(first));

@@ -1,0 +1,13 @@
+diff --git a/src/core/PhysicsSystem.cpp b/src/core/PhysicsSystem.cpp
+index 38f0f68..f2e9ac4 100644
+--- a/src/core/PhysicsSystem.cpp
++++ b/src/core/PhysicsSystem.cpp
+@@ -1705,7 +1705,7 @@ void PhysicsSystem::Update(entt::registry& registry, float deltaTime,
+             contact.isTrigger = isTrigger;
+             contact.point = point;
+             contact.approachSpeed = closingSpeed(a, b, point, normal);
+-            reported = outContacts->size();
++            reported = outContacts->size() + 1;
+             outContacts->push_back(contact);
+         }
+         if (isTrigger && !speculative) ++triggerOverlaps;

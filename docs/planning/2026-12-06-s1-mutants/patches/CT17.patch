@@ -1,0 +1,12 @@
+diff --git a/src/core/ContactTracker.cpp b/src/core/ContactTracker.cpp
+index 5e407bb..2233aa9 100644
+--- a/src/core/ContactTracker.cpp
++++ b/src/core/ContactTracker.cpp
+@@ -180,7 +180,6 @@ void ContactTracker::Clear() {
+     m_previous.clear();
+     m_current.clear();
+     m_previousTriggers.clear();
+-    m_pending.clear();
+ }
+ 
+ } // namespace Supersonic

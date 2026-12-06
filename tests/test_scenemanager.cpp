@@ -12,6 +12,9 @@
 
 #include "TestHarness.hpp"
 #include "core/PhysicsSettings.hpp"
+#include "core/PhysicsSystem.hpp"
+#include "core/SceneSerializer.hpp"
+#include "core/StateHash.hpp"
 #include "core/SceneManager.hpp"
 #include "core/Components.hpp"
 
@@ -177,6 +180,70 @@ static void testNewSceneEmptiesAndResets() {
               "a new scene starts from the default world settings, not the last scene's");
 }
 
+static void testNamesAndExceptionsAreResetByANewSceneALoadAndASnapshotRestore() {
+    // S1. The layers' names are scene data and the per-pair exceptions are run-time state in the registry's CONTEXT, which survives registry.clear(): a scene that was left
+    // must not leak either into the one that is opening, whichever way that opens - New Scene, a file, a snapshot restore (Play and Stop, undo and redo) - and a hash taken
+    // right after the load, before any Update has pruned anything, must not count the old pairs.
+    const auto populate = [](entt::registry& registry) {
+        PhysicsSettings previous;
+        previous.layerNames = {"Old", "Layers"};
+        registry.ctx().insert_or_assign<PhysicsSettings>(std::move(previous));
+        const auto a = makeTagged(registry, "A");
+        const auto b = makeTagged(registry, "B");
+        CHECK(PhysicsSystem::IgnoreCollision(registry, a, b));
+        const auto* held = registry.ctx().find<CollisionExceptions>();
+        CHECK_MSG(held != nullptr && held->pairs.size() == 1, "the premise: one exception");
+    };
+    const auto clean = [](entt::registry& registry, const char* how) {
+        const auto* settings = registry.ctx().find<PhysicsSettings>();
+        CHECK_MSG(settings != nullptr && settings->layerNames.empty(), std::string(how) + ": the last scene's layer names are gone");
+        const auto* exceptions = registry.ctx().find<CollisionExceptions>();
+        CHECK_MSG(exceptions != nullptr && exceptions->pairs.empty(), std::string(how) + ": and so are its exceptions");
+    };
+
+    {   // New Scene
+        entt::registry registry;
+        populate(registry);
+        SceneManager scenes;
+        scenes.RequestNew();
+        SerializationResult result{};
+        CHECK(scenes.ApplyPending(registry, result));
+        clean(registry, "New Scene");
+    }
+    {   // A file load
+        const std::string path = "test_s1_names_tmp.scene";
+        {
+            entt::registry empty;
+            empty.ctx().insert_or_assign<PhysicsSettings>(PhysicsSettings{});
+            CHECK(SceneSerializer::Serialize(empty, path).ok);
+        }
+        entt::registry registry;
+        populate(registry);
+        const uint64_t hashBefore = StateHash::Compute(registry);
+        SceneManager scenes;
+        scenes.RequestLoad(path);
+        SerializationResult result{};
+        CHECK(scenes.ApplyPending(registry, result));
+        std::remove(path.c_str());
+        CHECK(result.ok);
+        clean(registry, "a file load");
+        entt::registry fresh;
+        fresh.ctx().insert_or_assign<PhysicsSettings>(PhysicsSettings{});
+        CHECK_MSG(StateHash::Compute(registry) == StateHash::Compute(fresh) && StateHash::Compute(registry) != hashBefore,
+                  "and a hash taken right after the load, before any Update, is the empty scene's: it does not count the old pairs");
+    }
+    {   // A snapshot restore: the snapshot is a scene as text and a restore is a load of it.
+        entt::registry source;
+        source.ctx().insert_or_assign<PhysicsSettings>(PhysicsSettings{});
+        makeTagged(source, "Snapshot");
+        const std::string snapshot = SceneSerializer::SerializeSnapshot(source);
+        entt::registry registry;
+        populate(registry);
+        CHECK(SceneSerializer::DeserializeFromString(registry, snapshot).ok);
+        clean(registry, "a snapshot restore");
+    }
+}
+
 static void testApplyPendingIsANoOpWhenNothingIsQueued() {
     entt::registry registry;
     makeTagged(registry, "Untouched");
@@ -238,6 +305,70 @@ static void testThePublishedManagerSurvivesTheLoadItPerforms() {
     CHECK(scenes.HasPending());
 }
 
+// The settings a load left in the registry's context: FAILS by name when there are none and hands back the defaults, because `get` of a context variable that is not there is
+// undefined behaviour (in Release a segmentation fault with no FAIL line at all).
+static const PhysicsSettings& settingsAfterLoad(entt::registry& registry) {
+    static const PhysicsSettings none;
+    const auto* settings = registry.ctx().find<PhysicsSettings>();
+    CHECK_MSG(settings != nullptr, "the load left PhysicsSettings in the context");
+    return settings != nullptr ? *settings : none;
+}
+
+static void testNewSceneAndALoadReplaceTheSolverSettings() {
+    // S32: the solver's settings live in the context beside gravity, and a cleared registry keeps its context. A previous scene's slop and
+    // iteration counts must be gone after New Scene (back to the defaults) and after a file load (the file's, or the defaults when it has none).
+    entt::registry registry;
+    makeTagged(registry, "A");
+    PhysicsSettings previous;
+    previous.solver.slop = 0.05f;
+    previous.solver.velocityIterations = 3;
+    previous.solver.stepHz = 120.0f;
+    registry.ctx().insert_or_assign<PhysicsSettings>(std::move(previous));
+
+    SceneManager scenes;
+    scenes.RequestNew();
+    SerializationResult result{};
+    CHECK(scenes.ApplyPending(registry, result) && result.ok);
+    const auto* settings = registry.ctx().find<PhysicsSettings>();
+    CHECK_MSG(settings != nullptr && settings->solver.IsDefault() && settings->solver == SolverSettings{},
+              "a new scene starts from the default solver settings, not the last scene's");
+
+    // A file that sets some, loaded over a scene that has others: the file's, and nothing of the other scene's.
+    const std::string path = "test_sm_solver_tmp.scene";
+    {
+        entt::registry source;
+        makeTagged(source, "OnDisk");
+        PhysicsSettings authored;
+        authored.solver.slop = 0.02f;
+        authored.solver.stepHz = 90.0f;
+        source.ctx().insert_or_assign<PhysicsSettings>(std::move(authored));
+        CHECK(SceneSerializer::Serialize(source, path).ok);
+    }
+    PhysicsSettings earlier;
+    earlier.solver.velocityIterations = 3;
+    earlier.solver.sleepTime = 2.0f;
+    registry.ctx().insert_or_assign<PhysicsSettings>(std::move(earlier));
+    scenes.RequestLoad(path);
+    CHECK(scenes.ApplyPending(registry, result));
+    std::remove(path.c_str());
+    CHECK_MSG(result.ok, "the file loads: " + result.message);
+    const SolverSettings& loaded = settingsAfterLoad(registry).solver;
+    CHECK_MSG(loaded.slop == 0.02f && loaded.stepHz == 90.0f, "the file's settings are read");
+    CHECK_MSG(loaded.velocityIterations == 8 && loaded.sleepTime == 0.5f, "and the earlier scene's iterations and sleep time are gone, not inherited");
+
+    // And one with no solver keys at all resets what the last one set.
+    const std::string plain = "test_sm_solver_plain_tmp.scene";
+    {
+        entt::registry source;
+        makeTagged(source, "OnDisk");
+        CHECK(SceneSerializer::Serialize(source, plain).ok);
+    }
+    scenes.RequestLoad(plain);
+    CHECK(scenes.ApplyPending(registry, result));
+    std::remove(plain.c_str());
+    CHECK_MSG(result.ok && settingsAfterLoad(registry).solver.IsDefault(), "a scene saved with default settings is back to the defaults");
+}
+
 static void runTests() {
     testStartsOnTheDefaultAndCleanly();
     testRequestLoadDoesNotTouchTheRegistryUntilApplied();
@@ -245,9 +376,11 @@ static void runTests() {
     testSaveAsMovesTheCurrentPath();
     testAFailedSaveLeavesTheSceneDirty();
     testNewSceneEmptiesAndResets();
+    testNamesAndExceptionsAreResetByANewSceneALoadAndASnapshotRestore();
     testApplyPendingIsANoOpWhenNothingIsQueued();
     testAdoptLoadedNamesTheSceneStartupOpened();
     testThePublishedManagerSurvivesTheLoadItPerforms();
+    testNewSceneAndALoadReplaceTheSolverSettings();
 }
 
-TEST_MAIN("test_scenemanager", 33)
+TEST_MAIN("test_scenemanager", 72)

@@ -1374,8 +1374,8 @@ struct RigidBodyComponent {
     bool integrateAfterSolve{false};
 
     // Runtime state, deliberately not serialised. A scene loads with everything
-    // awake and settles again within kSleepTime; storing the flag would mean a
-    // scene could be saved with a body asleep in mid-air.
+    // awake and settles again within the sleep time (PhysicsSettings::solver.sleepTime);
+    // storing the flag would mean a scene could be saved with a body asleep in mid-air.
     bool isSleeping{false};
 
     // How long this body has been below the sleep thresholds.
@@ -1399,7 +1399,8 @@ struct RigidBodyComponent {
 // A RigidBodyComponent carries its own friction and restitution, and on an
 // entity that has one THAT is the material - this component is then ignored,
 // so there is never a question of which of the two applies. A collider with no
-// rigid body used to take kFriction and kRestitution with no way to say
+// rigid body used to take the solver's default friction and restitution (solver.defaultFriction
+// and solver.defaultRestitution, 0.4 and 0.3) with no way to say
 // otherwise, so every floor in a level returned 0.3 of each landing (restitution
 // combines as the larger of the two) and gripped at the geometric mean with 0.4.
 // A game whose floors do not bounce could not be built.

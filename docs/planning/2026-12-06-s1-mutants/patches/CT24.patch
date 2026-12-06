@@ -1,0 +1,13 @@
+diff --git a/src/core/ContactTracker.cpp b/src/core/ContactTracker.cpp
+index 5e407bb..9112e78 100644
+--- a/src/core/ContactTracker.cpp
++++ b/src/core/ContactTracker.cpp
+@@ -101,7 +101,7 @@ void ContactTracker::Update(const std::vector<PhysicsSystem::Contact>& contacts,
+         // What the pair WAS is not invented, and is remembered: it was a trigger if the last tick it touched in said so. (It used to be reported as a solid
+         // whatever it was, so a script could not tell a volume's Exit from a wall's.)
+         const bool wasTrigger = m_previousTriggers.count(key) != 0;
+-        record(a, b, glm::vec3(0.0f), wasTrigger, Phase::Exit, glm::vec3(0.0f), 0.0f, 0.0f);
++        record(a, b, glm::vec3(0.0f), wasTrigger, Phase::Exit, glm::vec3(1.0f), 0.0f, 0.0f);
+         record(b, a, glm::vec3(0.0f), wasTrigger, Phase::Exit, glm::vec3(0.0f), 0.0f, 0.0f);
+     };
+ 

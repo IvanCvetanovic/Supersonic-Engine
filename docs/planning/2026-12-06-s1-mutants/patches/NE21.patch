@@ -1,0 +1,13 @@
+diff --git a/src/core/PhysicsSystem.cpp b/src/core/PhysicsSystem.cpp
+index 38f0f68..b6b6d0a 100644
+--- a/src/core/PhysicsSystem.cpp
++++ b/src/core/PhysicsSystem.cpp
+@@ -489,7 +489,7 @@ bool PhysicsSystem::IsCollisionIgnored(const entt::registry& registry, entt::ent
+     if (exceptions == nullptr) return false;
+     // A linear find and not a binary search: the vector is a game's few pairs, and one a game wrote to directly without sorting it must not make the answer wrong.
+     const uint64_t key = CollisionExceptions::KeyFor(a, b);
+-    return std::find(exceptions->pairs.begin(), exceptions->pairs.end(), key) != exceptions->pairs.end();
++    return std::find(exceptions->pairs.begin(), exceptions->pairs.end(), key) != exceptions->pairs.end() && a < b;
+ }
+ 
+ float PhysicsSystem::CombineRestitution(float a, float b) { return combineRestitution(a, b); }

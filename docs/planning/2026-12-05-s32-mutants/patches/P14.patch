@@ -1,0 +1,13 @@
+diff --git a/src/core/PhysicsSystem.cpp b/src/core/PhysicsSystem.cpp
+index 9827d95..204557c 100644
+--- a/src/core/PhysicsSystem.cpp
++++ b/src/core/PhysicsSystem.cpp
+@@ -502,7 +502,7 @@ void PhysicsSystem::Update(entt::registry& registry, float deltaTime,
+             if (rigid->isKinematic) return true;   // moved by code the solver cannot see
+             if (rigid->isSleeping) return false;
+             return glm::dot(rigid->velocity, rigid->velocity) >= sleepLinearSquared ||
+-                   glm::dot(rigid->angularVelocity, rigid->angularVelocity) >= sleepAngularSquared;
++                   glm::dot(rigid->angularVelocity, rigid->angularVelocity) >= 0.05f * 0.05f;
+         };
+ 
+         for (auto entity : registry.view<JointComponent>()) {

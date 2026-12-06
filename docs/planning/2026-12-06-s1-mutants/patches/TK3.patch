@@ -1,0 +1,13 @@
+diff --git a/src/core/SimulationDriver.cpp b/src/core/SimulationDriver.cpp
+index 6b8e234..c0dbc90 100644
+--- a/src/core/SimulationDriver.cpp
++++ b/src/core/SimulationDriver.cpp
+@@ -173,7 +173,7 @@ void SimulationDriver::Simulate(const FrameInput& in) {
+                     m_contacts.insert(m_contacts.end(),
+                                       m_stepContacts.begin(), m_stepContacts.end());
+                 }
+-                m_approaching.insert(m_approaching.end(), m_stepApproaching.begin(), m_stepApproaching.end());
++                if (sub + 1 < physicsSubsteps) m_approaching.insert(m_approaching.end(), m_stepApproaching.begin(), m_stepApproaching.end());
+             }
+         } else {
+             // HELD: the solver does not run, and it is the solver that clears this list, so the

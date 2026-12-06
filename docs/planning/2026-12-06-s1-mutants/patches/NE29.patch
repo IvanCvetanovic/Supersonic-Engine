@@ -1,0 +1,12 @@
+diff --git a/src/core/StateHash.cpp b/src/core/StateHash.cpp
+index 50796e2..b4ae876 100644
+--- a/src/core/StateHash.cpp
++++ b/src/core/StateHash.cpp
+@@ -481,7 +481,6 @@ uint64_t Compute(const entt::registry& registry) {
+             if (low == high || !registry.valid(low) || !registry.valid(high)) continue;
+             uint64_t first = seedFor(registry, low);
+             uint64_t second = seedFor(registry, high);
+-            if (first > second) std::swap(first, second);
+             uint64_t one = mix(kSeed, &kExceptionsDomain, sizeof(kExceptionsDomain));
+             one = mix(one, &first, sizeof(first));
+             one = mix(one, &second, sizeof(second));

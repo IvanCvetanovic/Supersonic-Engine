@@ -1,0 +1,13 @@
+diff --git a/src/core/SceneSerializer.cpp b/src/core/SceneSerializer.cpp
+index e56988c..41e6c9b 100644
+--- a/src/core/SceneSerializer.cpp
++++ b/src/core/SceneSerializer.cpp
+@@ -62,7 +62,7 @@ void writeSolverSettings(std::ostream& file, const SolverSettings& solver) {
+ // is held, less the empty names after the last one.
+ void writeLayerNames(std::ostream& file, const std::vector<std::string>& names) {
+     size_t used = std::min<size_t>(names.size(), 32);
+-    while (used > 0 && names[used - 1].empty()) --used;
++
+     if (used == 0) return;
+     file << ", \"LayerNames\": [";
+     for (size_t bit = 0; bit < used; ++bit) {

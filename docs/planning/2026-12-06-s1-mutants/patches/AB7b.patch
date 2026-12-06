@@ -1,0 +1,13 @@
+diff --git a/src/core/ScriptEngine.cpp b/src/core/ScriptEngine.cpp
+index b20af3e..91b11a9 100644
+--- a/src/core/ScriptEngine.cpp
++++ b/src/core/ScriptEngine.cpp
+@@ -217,7 +217,7 @@ int scriptIgnoreCollision(void* opaque, SupersonicEntity a, SupersonicEntity b,
+     const entt::entity first = ScriptEngine::EntityOf(*registry, a);
+     const entt::entity second = ScriptEngine::EntityOf(*registry, b);
+     if (first == entt::null || second == entt::null) return 0;
+-    return PhysicsSystem::IgnoreCollision(*registry, first, second, ignore != 0) ? 1 : 0;
++    return PhysicsSystem::IgnoreCollision(*registry, first, second, (void(ignore), true)) ? 1 : 0;
+ }
+ 
+ 

@@ -1,0 +1,14 @@
+diff --git a/src/core/StateHash.cpp b/src/core/StateHash.cpp
+index 8676904..7bdea2f 100644
+--- a/src/core/StateHash.cpp
++++ b/src/core/StateHash.cpp
+@@ -470,6 +470,9 @@ uint64_t Compute(const entt::registry& registry) {
+     // in (it is sorted by FULL handle, and the version is in the high bits: it depends on how many scenes the process loaded), which way round a pair was given and
+     // the order pairs were added in are none of them state, and with none the hash is byte for byte what it was. After PhysicsSettings and before the world hold:
+     // the shared fold order.
++    if (const auto* names = registry.ctx().find<const PhysicsSettings>(); names != nullptr && !names->layerNames.empty()) {
++        for (const std::string& name : names->layerNames) hash = mix(hash, name.data(), name.size());
++    }
+     if (const auto* exceptions = registry.ctx().find<const CollisionExceptions>(); exceptions != nullptr && !exceptions->pairs.empty()) {
+         // Per-pair hashes, collected and made unique before they are added: a vector a game wrote to by hand may name one pair twice, and a pair is state once.
+         std::vector<uint64_t> ones;

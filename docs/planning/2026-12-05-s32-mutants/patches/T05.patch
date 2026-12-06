@@ -1,0 +1,13 @@
+diff --git a/src/core/SolverSettingsFields.hpp b/src/core/SolverSettingsFields.hpp
+index 7ab35a2..fab8a1b 100644
+--- a/src/core/SolverSettingsFields.hpp
++++ b/src/core/SolverSettingsFields.hpp
+@@ -31,7 +31,7 @@ struct SolverField {
+ 
+ inline constexpr std::array<SolverField, 13> kSolverFields = {{
+     {"VelocityIterations", "Velocity Iterations", "passes", "How many times the velocity solve revisits every contact. More settles a stack further and costs that many passes.",
+-     &SolverSettings::velocityIterations, nullptr, 0.1f, 1.0f, 64.0f, "%d", false},
++     &SolverSettings::velocityIterations, nullptr, 0.1f, 0.0f, 64.0f, "%d", false},
+     {"JointIterations", "Joint Iterations", "passes", "How many times the joint position pass sweeps every joint. A chain needs more than a single hinge.",
+      &SolverSettings::jointIterations, nullptr, 0.1f, 1.0f, 64.0f, "%d", false},
+     {"Slop", "Slop", "metres", "How far two bodies may overlap before anything is pushed apart. A resting body sits about this deep.",

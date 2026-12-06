@@ -2288,6 +2288,360 @@ static void testACameraWithoutTheComponentIsLeftAlone() {
     CHECK_NEAR(registry.get<CameraComponent>(camera).yaw, -45.0f);
 }
 
+// ---- S32: the solver's settings are in the hash only when they are not the defaults ------------------------------------------------------
+
+// Each of the thirteen fields moved off its default to a value that is in range, so that Sanitised() leaves it alone.
+struct SolverFieldMove {
+    const char* name;
+    void (*set)(SolverSettings&);
+};
+
+static const SolverFieldMove kSolverFieldMoves[] = {
+    {"velocityIterations", [](SolverSettings& s) { s.velocityIterations = 9; }},
+    {"jointIterations", [](SolverSettings& s) { s.jointIterations = 5; }},
+    {"slop", [](SolverSettings& s) { s.slop = 0.006f; }},
+    {"correction", [](SolverSettings& s) { s.correction = 0.7f; }},
+    {"restVelocity", [](SolverSettings& s) { s.restVelocity = 0.2f; }},
+    {"bounceBurial", [](SolverSettings& s) { s.bounceBurial = 0.1f; }},
+    {"sleepLinearVelocity", [](SolverSettings& s) { s.sleepLinearVelocity = 0.06f; }},
+    {"sleepAngularVelocity", [](SolverSettings& s) { s.sleepAngularVelocity = 0.04f; }},
+    {"sleepTime", [](SolverSettings& s) { s.sleepTime = 0.6f; }},
+    {"sleepWakeDistance", [](SolverSettings& s) { s.sleepWakeDistance = 2e-4f; }},
+    {"defaultFriction", [](SolverSettings& s) { s.defaultFriction = 0.5f; }},
+    {"defaultRestitution", [](SolverSettings& s) { s.defaultRestitution = 0.2f; }},
+    {"stepHz", [](SolverSettings& s) { s.stepHz = 120.0f; }},
+};
+
+// A SECOND value for each field, in range, not the default and not the first: two blocks that differ in this one field only must hash differently, or the
+// field is not in the hash at all (the marker byte alone already separates any non-default block from the default one).
+static const SolverFieldMove kSolverFieldAlternatives[] = {
+    {"velocityIterations", [](SolverSettings& s) { s.velocityIterations = 10; }},
+    {"jointIterations", [](SolverSettings& s) { s.jointIterations = 6; }},
+    {"slop", [](SolverSettings& s) { s.slop = 0.007f; }},
+    {"correction", [](SolverSettings& s) { s.correction = 0.6f; }},
+    {"restVelocity", [](SolverSettings& s) { s.restVelocity = 0.3f; }},
+    {"bounceBurial", [](SolverSettings& s) { s.bounceBurial = 0.2f; }},
+    {"sleepLinearVelocity", [](SolverSettings& s) { s.sleepLinearVelocity = 0.07f; }},
+    {"sleepAngularVelocity", [](SolverSettings& s) { s.sleepAngularVelocity = 0.03f; }},
+    {"sleepTime", [](SolverSettings& s) { s.sleepTime = 0.7f; }},
+    {"sleepWakeDistance", [](SolverSettings& s) { s.sleepWakeDistance = 3e-4f; }},
+    {"defaultFriction", [](SolverSettings& s) { s.defaultFriction = 0.6f; }},
+    {"defaultRestitution", [](SolverSettings& s) { s.defaultRestitution = 0.1f; }},
+    {"stepHz", [](SolverSettings& s) { s.stepHz = 90.0f; }},
+};
+
+static uint64_t hashWithSolver(const SolverSettings& solver) {
+    entt::registry registry;
+    buildScene(registry);
+    PhysicsSettings settings;
+    settings.solver = solver;
+    registry.ctx().insert_or_assign<PhysicsSettings>(std::move(settings));
+    return StateHash::Compute(registry);
+}
+
+// Which entities of buildScene's world (in creation order: the floor, six boxes and the ball), for the exceptions below.
+static std::vector<entt::entity> entitiesOf(entt::registry& registry) {
+    std::vector<entt::entity> all;
+    for (const auto entity : registry.view<TransformComponent>()) all.push_back(entity);
+    return all;
+}
+
+static void testIgnoredPairsAreInTheHashOnlyWhenPresent() {
+    // S1: a per-pair collision exception (PhysicsSystem::IgnoreCollision) is simulation state, so a world with one and the same world without are two simulations; but with
+    // none the hash is byte for byte what it was (the pin below is the hash of buildScene with a default PhysicsSettings, measured at c877307 and unmoved by S32).
+    StateHash::ClearContributors();
+    constexpr uint64_t kDefaultSettingsHash = 1412746410774041804ull;
+
+    const auto base = [] {
+        auto registry = std::make_unique<entt::registry>();
+        buildScene(*registry);
+        registry->ctx().insert_or_assign<PhysicsSettings>(PhysicsSettings{});
+        return registry;
+    };
+
+    {
+        auto registry = base();
+        CHECK_MSG(StateHash::Compute(*registry) == kDefaultSettingsHash, "with no exceptions the hash is what it was");
+        registry->ctx().insert_or_assign<CollisionExceptions>(CollisionExceptions{});
+        CHECK_MSG(StateHash::Compute(*registry) == kDefaultSettingsHash, "and an empty list in the context is no exception");
+    }
+
+    // One exception changes it, and the same pair given the other way round hashes alike.
+    uint64_t one = 0;
+    {
+        auto registry = base();
+        const auto all = entitiesOf(*registry);
+        CHECK(PhysicsSystem::IgnoreCollision(*registry, all[1], all[2]));
+        one = StateHash::Compute(*registry);
+        CHECK_MSG(one != kDefaultSettingsHash, "one exception is a different world");
+        auto swapped = base();
+        const auto others = entitiesOf(*swapped);
+        CHECK(PhysicsSystem::IgnoreCollision(*swapped, others[2], others[1]));
+        CHECK_MSG(StateHash::Compute(*swapped) == one, "the pair given as (b, a) hashes as (a, b)");
+        auto different = base();
+        const auto third = entitiesOf(*different);
+        CHECK(PhysicsSystem::IgnoreCollision(*different, third[1], third[3]));
+        CHECK_MSG(StateHash::Compute(*different) != one, "and another pair is another world");
+        // Lifting it puts the hash back.
+        CHECK(PhysicsSystem::IgnoreCollision(*registry, all[2], all[1], false));
+        CHECK_MSG(StateHash::Compute(*registry) == kDefaultSettingsHash, "lifting the only exception is the old hash again");
+    }
+
+    // THREE OR MORE PAIRS hash alike however the pairs were added and however the registry's handles came to be: the same world built after another one (so every handle
+    // has a different version and the stored vector sorts differently) and with the pairs given in another order and the other way round.
+    const auto three = [](bool afterAnotherWorld, bool reversed, std::vector<std::pair<uint32_t, uint32_t>>* storedOrder = nullptr) {
+        entt::registry registry;
+        if (afterAnotherWorld) {
+            // Churn the allocator so that the world below gets the SAME slots (indices 0 to 7, in order: the hash seeds an entity that has no id by its index) and a different
+            // VERSION in each: make eight, give each of them a different number of lives by destroying and re-making it in place, then free them all in reverse so that the
+            // next eight creations pop slot 0 first. The pairs' stored keys (version in the high bits) then sort in another order than in a fresh registry.
+            std::vector<entt::entity> scratch;
+            for (int i = 0; i < 8; ++i) scratch.push_back(registry.create());
+            for (size_t i = 0; i < scratch.size(); ++i) {
+                for (size_t life = 0; life < (i * 5) % 7; ++life) {
+                    registry.destroy(scratch[i]);
+                    scratch[i] = registry.create();
+                }
+            }
+            for (size_t i = scratch.size(); i-- > 0;) registry.destroy(scratch[i]);
+        }
+        buildScene(registry);
+        registry.ctx().insert_or_assign<PhysicsSettings>(PhysicsSettings{});
+        const auto all = entitiesOf(registry);
+        std::vector<std::pair<size_t, size_t>> pairs = {{1, 2}, {3, 5}, {2, 7}, {6, 4}};
+        if (reversed) std::reverse(pairs.begin(), pairs.end());
+        for (const auto& [x, y] : pairs) {
+            if (reversed) PhysicsSystem::IgnoreCollision(registry, all[y], all[x]);
+            else PhysicsSystem::IgnoreCollision(registry, all[x], all[y]);
+        }
+        if (storedOrder != nullptr) {
+            // The pairs as the vector holds them, by the slots they name: the premise that the version history changed the stored order.
+            const auto* held = registry.ctx().find<CollisionExceptions>();
+            for (const uint64_t key : held != nullptr ? held->pairs : std::vector<uint64_t>()) {
+                storedOrder->emplace_back(static_cast<uint32_t>(entt::to_entity(static_cast<entt::entity>(static_cast<uint32_t>(key & 0xFFFFFFFFull)))),
+                                          static_cast<uint32_t>(entt::to_entity(static_cast<entt::entity>(static_cast<uint32_t>(key >> 32)))));
+            }
+        }
+        return StateHash::Compute(registry);
+    };
+    std::vector<std::pair<uint32_t, uint32_t>> freshOrder;
+    std::vector<std::pair<uint32_t, uint32_t>> churnedOrder;
+    const uint64_t plain = three(false, false, &freshOrder);
+    (void)three(true, false, &churnedOrder);
+    CHECK_MSG(!freshOrder.empty() && freshOrder != churnedOrder, "the premise: the version history changed the order the pairs are stored in");
+    CHECK_MSG(plain != kDefaultSettingsHash && plain != one, "four pairs are a world of their own");
+    CHECK_MSG(three(false, true) == plain, "added in the other order and the other way round, four pairs hash alike");
+    CHECK_MSG(three(true, false) == plain, "and in a registry whose handles carry other versions, so the stored vector sorts differently");
+    CHECK_MSG(three(true, true) == plain, "both at once");
+
+    // THE BYTES OF THE FOLD, pinned against an independent computation (a few lines of Python over the layout the comment in StateHash.cpp states: FNV-1a over the entity seeds,
+    // the per-pair hash seeded and domain-tagged, their SUM, then the marker and the sum). One pair of buildScene's world (the entities at slots 1 and 2), and four pairs,
+    // given by slot so that the view's order does not matter. A moved byte of the marker, the domain, the seeds or the sum moves these.
+    {
+        auto single = base();
+        CHECK(PhysicsSystem::IgnoreCollision(*single, entt::entity{1}, entt::entity{2}));
+        CHECK_MSG(StateHash::Compute(*single) == 9638767098357283481ull, "one exception hashes as an independent FNV-1a over the documented layout says: " + std::to_string(StateHash::Compute(*single)));
+        auto four = base();
+        for (const auto& [x, y] : std::vector<std::pair<uint32_t, uint32_t>>{{1, 2}, {3, 5}, {2, 7}, {6, 4}}) {
+            CHECK(PhysicsSystem::IgnoreCollision(*four, entt::entity{x}, entt::entity{y}));
+        }
+        CHECK_MSG(StateHash::Compute(*four) == 13772031513322851614ull, "and four of them: " + std::to_string(StateHash::Compute(*four)));
+    }
+
+    // A pair of entities that HAVE stable ids is seeded by them and not by where they sit: the same world built twice with its entities at other slots (three live
+    // dummies first, freed afterwards) and the same exceptions between the same entities hashes alike.
+    {
+        const auto world = [](uint32_t shift) {
+            auto registry = std::make_unique<entt::registry>();
+            EntityIds::Attach(*registry);
+            std::vector<entt::entity> dummies;
+            for (uint32_t i = 0; i < shift; ++i) dummies.push_back(registry->create());
+            buildScene(*registry);
+            std::vector<entt::entity> made = entitiesOf(*registry);
+            std::reverse(made.begin(), made.end());   // creation order
+            for (const entt::entity entity : made) EntityIds::Assign(*registry, entity);
+            for (const entt::entity dummy : dummies) registry->destroy(dummy);
+            registry->ctx().insert_or_assign<PhysicsSettings>(PhysicsSettings{});
+            return std::make_pair(std::move(registry), made);
+        };
+        auto [plainWorld, plainMade] = world(0);
+        auto [shiftedWorld, shiftedMade] = world(5);
+        CHECK_MSG(StateHash::Compute(*plainWorld) == StateHash::Compute(*shiftedWorld), "the premise: the two worlds, with ids and no exceptions, hash alike though their slots differ");
+        CHECK_MSG(entt::to_entity(plainMade[1]) != entt::to_entity(shiftedMade[1]), "and the entities really are at other slots");
+        for (const auto& [x, y] : std::vector<std::pair<size_t, size_t>>{{1, 2}, {3, 5}}) {
+            CHECK(PhysicsSystem::IgnoreCollision(*plainWorld, plainMade[x], plainMade[y]));
+            CHECK(PhysicsSystem::IgnoreCollision(*shiftedWorld, shiftedMade[x], shiftedMade[y]));
+        }
+        CHECK_MSG(StateHash::Compute(*plainWorld) == StateHash::Compute(*shiftedWorld), "and the same exceptions between the same entities hash alike: a pair is seeded by the stable ids");
+        CHECK_MSG(StateHash::Compute(*plainWorld) != StateHash::Compute(*base()), "(and are not nothing)");
+    }
+
+    // A pair that holds a destroyed handle is not folded, even before any Update has pruned it, and a recycled slot is not the old entity.
+    {
+        auto registry = base();
+        auto all = entitiesOf(*registry);
+        CHECK(PhysicsSystem::IgnoreCollision(*registry, all[1], all[2]));
+        CHECK(PhysicsSystem::IgnoreCollision(*registry, all[3], all[4]));
+        const uint64_t both = StateHash::Compute(*registry);
+        registry->destroy(all[4]);
+        CHECK_MSG(registry->ctx().find<CollisionExceptions>() != nullptr && registry->ctx().find<CollisionExceptions>()->pairs.size() == 2, "the premise: nothing has pruned the vector");
+        auto without = base();
+        auto others = entitiesOf(*without);
+        CHECK(PhysicsSystem::IgnoreCollision(*without, others[1], others[2]));
+        without->destroy(others[4]);
+        // The same two worlds, one with a stale pair in its vector and one without it, hash alike.
+        CHECK_MSG(StateHash::Compute(*registry) == StateHash::Compute(*without), "a pair with a destroyed half is not state");
+        CHECK_MSG(StateHash::Compute(*registry) != both, "and the world changed");
+        // A recycled slot does not revive it: the new entity has the old one's index and another version.
+        const auto recycled = registry->create();
+        registry->emplace<TransformComponent>(recycled);
+        CHECK_MSG(entt::to_entity(recycled) == entt::to_entity(all[4]), "the premise: the new entity took the destroyed one's slot");
+        auto cleanTwin = base();
+        auto twinEntities = entitiesOf(*cleanTwin);
+        CHECK(PhysicsSystem::IgnoreCollision(*cleanTwin, twinEntities[1], twinEntities[2]));
+        cleanTwin->destroy(twinEntities[4]);
+        const auto twinRecycled = cleanTwin->create();
+        cleanTwin->emplace<TransformComponent>(twinRecycled);
+        CHECK_MSG(StateHash::Compute(*registry) == StateHash::Compute(*cleanTwin), "a recycled handle is not folded as the entity that was ignored");
+    }
+
+    // A vector written by hand that names a pair twice counts it once.
+    {
+        auto registry = base();
+        const auto all = entitiesOf(*registry);
+        CHECK(PhysicsSystem::IgnoreCollision(*registry, all[1], all[2]));
+        const uint64_t once = StateHash::Compute(*registry);
+        auto* held = registry->ctx().find<CollisionExceptions>();
+        CHECK_MSG(held != nullptr && !held->pairs.empty(), "the premise: the exception is stored");
+        if (held != nullptr && !held->pairs.empty()) {
+            held->pairs.push_back(held->pairs.front());
+            CHECK_MSG(StateHash::Compute(*registry) == once, "a duplicate is not a second exception");
+        }
+    }
+
+    // An entity paired with ITSELF is no exception (IgnoreCollision refuses it, and the solver can never meet a body with itself), but a vector written by hand can hold
+    // one: it must not be state either, alone or beside a real pair.
+    {
+        auto registry = base();
+        const auto all = entitiesOf(*registry);
+        registry->ctx().insert_or_assign<CollisionExceptions>(CollisionExceptions{{CollisionExceptions::KeyFor(all[1], all[1])}});
+        CHECK_MSG(StateHash::Compute(*registry) == kDefaultSettingsHash, "a hand-written self-pair alone is the old hash: it is not an exception");
+        CHECK(PhysicsSystem::IgnoreCollision(*registry, all[1], all[2]));
+        CHECK_MSG(registry->ctx().get<CollisionExceptions>().pairs.size() == 2, "the premise: the self-pair is still in the vector beside the real one");
+        CHECK_MSG(StateHash::Compute(*registry) == one, "and beside a real pair the hash is the real pair's alone");
+    }
+
+    // Layer names are labels: they are not in the hash.
+    {
+        auto registry = base();
+        registry->ctx().get<PhysicsSettings>().layerNames = {"Default", "Player"};
+        CHECK_MSG(StateHash::Compute(*registry) == kDefaultSettingsHash, "layer names are labels and are not hashed");
+    }
+}
+
+static void testNonDefaultSolverSettingsAreInTheHashOnlyWhenSet() {
+    StateHash::ClearContributors();
+
+    // THE DEFAULT IS WHAT IT WAS. The number is the hash of buildScene's world with a default PhysicsSettings in the context, measured on the
+    // unmodified tree (c877307, GCC 13.3) before the block existed: nothing is mixed at the defaults, so it does not move. It reads no float
+    // that a simulation produced, so it does not depend on the machine.
+    constexpr uint64_t kDefaultSettingsHash = 1412746410774041804ull;
+    const uint64_t standing = hashWithSolver(SolverSettings{});
+    CHECK_MSG(standing == kDefaultSettingsHash, "default settings hash as they did before the block existed: " + std::to_string(standing) + " against " + std::to_string(kDefaultSettingsHash));
+
+    // Any one field moved is a different simulation, and no two fields are the same one.
+    std::vector<uint64_t> seen;
+    for (const SolverFieldMove& move : kSolverFieldMoves) {
+        SolverSettings changed;
+        move.set(changed);
+        CHECK_MSG(!changed.IsDefault(), std::string(move.name) + ": the premise, a value that is not the default");
+        const uint64_t hash = hashWithSolver(changed);
+        CHECK_MSG(hash != standing, std::string(move.name) + " is part of the hash");
+        CHECK_MSG(std::find(seen.begin(), seen.end(), hash) == seen.end(), std::string(move.name) + " hashes differently from every other field's change");
+        seen.push_back(hash);
+    }
+    CHECK_MSG(std::size(kSolverFieldMoves) == 13 && std::size(kSolverFieldAlternatives) == 13, "all thirteen fields are in the tables");
+
+    // Each field is IN the hash: the same block with only that field at another value hashes differently.
+    for (size_t i = 0; i < std::size(kSolverFieldMoves) && i < std::size(kSolverFieldAlternatives); ++i) {
+        SolverSettings first;
+        kSolverFieldMoves[i].set(first);
+        SolverSettings second;
+        kSolverFieldAlternatives[i].set(second);
+        CHECK_MSG(std::string(kSolverFieldMoves[i].name) == kSolverFieldAlternatives[i].name && !second.IsDefault() && !(first == second),
+                  std::string(kSolverFieldMoves[i].name) + ": the premise, a second value that is not the default and not the first");
+        CHECK_MSG(hashWithSolver(first) != hashWithSolver(second), std::string(kSolverFieldMoves[i].name) + " is IN the hash: another value of it alone is another world");
+    }
+
+    // The ORDER the fields are folded in, and the width of each, are pinned by the hash of the block with every field moved: the number is what this
+    // build's fold makes of it, and was checked against an independent computation (FNV-1a over the documented layout in Python, started from the default
+    // hash above: marker 0x53, the two counts as four bytes each, the eleven floats by their bits, in declaration order). Adding a pin is not re-pinning
+    // one. Any swap of two fields, a field dropped or a count folded at another width moves it, and it reads no float a simulation made, so it does not
+    // depend on the machine.
+    SolverSettings everything;
+    for (const SolverFieldMove& move : kSolverFieldMoves) move.set(everything);
+    constexpr uint64_t kEveryFieldMoved = 6751758342330531339ull;
+    CHECK_MSG(hashWithSolver(everything) == kEveryFieldMoved, "the fold order is pinned: " + std::to_string(hashWithSolver(everything)) + " against " + std::to_string(kEveryFieldMoved));
+
+    // (An earlier version of this case compared the block of all thirteen moved forward with the same moved backward and called that "the order the fields were set in is
+    // not state". The thirteen setters touch thirteen different fields, so the two blocks are equal by construction and the check could not fail: it is gone.)
+    CHECK_MSG(hashWithSolver(everything) != standing, "(and all of them moved is not the default)");
+
+    // The hash is a function of what the solver USES: a value that sanitises to the default hashes as the default, and one that sanitises to
+    // another value hashes as that.
+    SolverSettings nan;
+    nan.slop = std::numeric_limits<float>::quiet_NaN();
+    nan.stepHz = std::numeric_limits<float>::infinity();
+    CHECK_MSG(hashWithSolver(nan) == standing, "a NaN slop and an infinite rate hash as the defaults they become");
+    SolverSettings tooMany;
+    tooMany.velocityIterations = 1000;
+    SolverSettings atTheCeiling;
+    atTheCeiling.velocityIterations = 64;
+    CHECK_MSG(hashWithSolver(tooMany) == hashWithSolver(atTheCeiling) && hashWithSolver(tooMany) != standing, "a count of 1000 hashes as the 64 it is used as");
+    SolverSettings none;
+    none.velocityIterations = 0;
+    SolverSettings one;
+    one.velocityIterations = 1;
+    CHECK_MSG(hashWithSolver(none) == hashWithSolver(one), "and 0 as 1");
+    SolverSettings negativeZero;
+    negativeZero.sleepTime = -0.0f;
+    SolverSettings positiveZero;
+    positiveZero.sleepTime = 0.0f;
+    CHECK_MSG(hashWithSolver(negativeZero) == hashWithSolver(positiveZero), "-0 hashes as +0 (the hash reads bits, and Sanitised() makes them the same)");
+
+    // IT FOLDS AFTER THE TWO SWITCHES AND TOUCHES NEITHER (UPGRADING 4). Two sets of pins, and the second is what holds the ORDER.
+    //  (1) buildScene's world with a switch on (the opt-in byte: stable contact order is bit 1, sorted exits bit 2) and the DEFAULT solver is the hash it had before the solver
+    //      block existed. These three numbers were measured on the unmodified tree (c877307, GCC 13.3) in the S32 review, by a probe built against that tree's own library:
+    //      nothing is mixed at the default solver, so none of them moved. They read no float a simulation made.
+    //  (2) the same worlds with slop 0.006 are the switch hash CONTINUED by the solver's fold (marker 0x53, the two counts, the eleven floats), which was computed
+    //      independently, in Python, as FNV-1a started from the values of (1). A fold that came BEFORE the switch byte, or that replaced it, or a block folded under another
+    //      marker, is another number. (A test that only compared the hash with and without the solver change could not tell the orders apart.)
+    constexpr uint64_t kStableOnly = 3862434114686834775ull;
+    constexpr uint64_t kSortedOnly = 3862435214198462986ull;
+    constexpr uint64_t kBothSwitches = 3862436313710091197ull;
+    constexpr uint64_t kStableThenSlop = 432635006967452367ull;
+    constexpr uint64_t kSortedThenSlop = 7687336679525475588ull;
+    constexpr uint64_t kBothThenSlop = 15273173620154279441ull;
+    const auto hashWithSwitches = [](bool stable, bool sorted, const SolverSettings& solver) {
+        entt::registry registry;
+        buildScene(registry);
+        PhysicsSettings settings;
+        settings.stableContactOrder = stable;
+        settings.sortedContactExits = sorted;
+        settings.solver = solver;
+        registry.ctx().insert_or_assign<PhysicsSettings>(std::move(settings));
+        return StateHash::Compute(registry);
+    };
+    SolverSettings slopOnly;
+    slopOnly.slop = 0.006f;
+    CHECK_MSG(hashWithSwitches(true, false, SolverSettings{}) == kStableOnly, "stable contact order alone hashes as it did before the solver block existed");
+    CHECK_MSG(hashWithSwitches(false, true, SolverSettings{}) == kSortedOnly, "sorted contact exits alone hash as they did before the solver block existed");
+    CHECK_MSG(hashWithSwitches(true, true, SolverSettings{}) == kBothSwitches, "both switches hash as they did before the solver block existed");
+    CHECK_MSG(hashWithSwitches(true, false, slopOnly) == kStableThenSlop, "a solver change under stable contact order is the switch's hash continued by the solver's fold: " + std::to_string(hashWithSwitches(true, false, slopOnly)));
+    CHECK_MSG(hashWithSwitches(false, true, slopOnly) == kSortedThenSlop, "under sorted contact exits too: " + std::to_string(hashWithSwitches(false, true, slopOnly)));
+    CHECK_MSG(hashWithSwitches(true, true, slopOnly) == kBothThenSlop, "and under both: " + std::to_string(hashWithSwitches(true, true, slopOnly)));
+}
+
 static void runTests() {
     testACameraMovedOnTheTickIsDrawnBetweenTicks();
     testTheDrawnCameraNeverReachesTheTick();
@@ -2341,6 +2695,8 @@ static void runTests() {
     testAContributorNameIsClaimedOnce();
     testSleepStateIsPartOfTheState();
     testTheClockIsDerivedRatherThanAccumulated();
+    testNonDefaultSolverSettingsAreInTheHashOnlyWhenSet();
+    testIgnoredPairsAreInTheHashOnlyWhenPresent();
 }
 
-TEST_MAIN("test_determinism", 144)
+TEST_MAIN("test_determinism", 355)

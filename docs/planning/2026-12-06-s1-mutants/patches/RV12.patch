@@ -1,0 +1,13 @@
+diff --git a/src/core/ContactTracker.hpp b/src/core/ContactTracker.hpp
+index d70b083..feb0b78 100644
+--- a/src/core/ContactTracker.hpp
++++ b/src/core/ContactTracker.hpp
+@@ -87,7 +87,7 @@ public:
+ 
+     // The length of the tick, in seconds, as the driver applies it before each Update (the same statement that applies SetSortedExits). A value that is not a length
+     // (zero, negative, NaN, an infinity) is the default window. Not state of the world: a configuration of this tracker, kept by Clear().
+-    void SetTickSeconds(float seconds) { m_tickSeconds = seconds; }
++    void SetTickSeconds(float seconds) { (void)seconds; }
+ 
+     // How many silent ticks the memory outlives a pair's last record by, for the tick length given: max(kApproachMemoryTicks, ceil(kApproachMemorySeconds / tick)).
+     int ApproachMemoryTicks() const;

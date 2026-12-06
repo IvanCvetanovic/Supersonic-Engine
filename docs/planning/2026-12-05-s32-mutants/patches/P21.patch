@@ -1,0 +1,13 @@
+diff --git a/src/core/PhysicsSystem.cpp b/src/core/PhysicsSystem.cpp
+index 9827d95..3712716 100644
+--- a/src/core/PhysicsSystem.cpp
++++ b/src/core/PhysicsSystem.cpp
+@@ -1695,7 +1695,7 @@ void PhysicsSystem::Update(entt::registry& registry, float deltaTime,
+         const auto* materialB = rigidB ? nullptr : registry.try_get<PhysicsMaterialComponent>(b.entity);
+         const float bounceA = rigidA ? rigidA->restitution : (materialA ? materialA->restitution : solver.defaultRestitution);
+         const float bounceB = rigidB ? rigidB->restitution : (materialB ? materialB->restitution : solver.defaultRestitution);
+-        const float gripA = rigidA ? rigidA->friction : (materialA ? materialA->friction : solver.defaultFriction);
++        const float gripA = rigidA ? rigidA->friction : (materialA ? materialA->friction : 0.4f);
+         const float gripB = rigidB ? rigidB->friction : (materialB ? materialB->friction : solver.defaultFriction);
+         const float grip = combineFriction(gripA, gripB);
+ 

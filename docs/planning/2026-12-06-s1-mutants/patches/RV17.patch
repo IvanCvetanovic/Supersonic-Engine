@@ -1,0 +1,12 @@
+diff --git a/src/core/SimulationDriver.cpp b/src/core/SimulationDriver.cpp
+index 9769fe1..ecde023 100644
+--- a/src/core/SimulationDriver.cpp
++++ b/src/core/SimulationDriver.cpp
+@@ -253,7 +253,6 @@ void SimulationDriver::Simulate(const FrameInput& in) {
+             const auto* physics = m_p.registry.ctx().find<PhysicsSettings>();
+             m_p.contactTracker.SetSortedExits(physics != nullptr && physics->sortedContactExits);
+             // The approach memory is a time, not a count of ticks (ContactTracker::kApproachMemorySeconds): a scene on a 480 Hz tick needs 240 of them.
+-            m_p.contactTracker.SetTickSeconds(gameTick);
+             m_p.contactTracker.Update(m_contacts, m_approaching);
+         } else {
+             m_p.contactTracker.HoldTick();

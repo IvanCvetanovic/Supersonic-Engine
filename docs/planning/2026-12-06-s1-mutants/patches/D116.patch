@@ -1,0 +1,13 @@
+diff --git a/src/core/ScriptEngine.cpp b/src/core/ScriptEngine.cpp
+index b20af3e..a025a88 100644
+--- a/src/core/ScriptEngine.cpp
++++ b/src/core/ScriptEngine.cpp
+@@ -493,7 +493,7 @@ int contactAtDetail(void* opaque, SupersonicEntity entity, int index,
+     if (handle == entt::null) return 0;
+ 
+     const auto* events = tracker->For(handle);
+-    if (!events || static_cast<size_t>(index) >= events->size()) return 0;
++
+ 
+     const auto& event = (*events)[static_cast<size_t>(index)];
+     // Every out pointer is optional, matching raycast: a script that only wants

@@ -14,6 +14,7 @@
 #include "core/MaterialLibrary.hpp"
 #include "core/AtomicFile.hpp"
 #include "core/FiniteNumbers.hpp"
+#include "core/Log.hpp"
 #include "core/Components.hpp"
 #include "core/PhysicsSettings.hpp"
 #include "core/RenderSettings.hpp"
@@ -21,6 +22,7 @@
 #include <array>
 #include <limits>
 #include <cmath>
+#include <cstdint>
 #include <cstdio>
 #include <cstring>
 #include <locale>
@@ -2775,6 +2777,330 @@ static void testGroupsAreWrittenSortedAfterTheTagAndOnlyWhenThereAreAny() {
     CHECK_MSG(found, "and it loads back");
 }
 
+// ---- S32: the solver's settings are scene data -----------------------------------------------------------------------------------------
+
+namespace {
+// The thirteen fields of SolverSettings, by the key each is written under, with a value in range that is not the default and not representable in six
+// significant digits (the stream's default precision), and the way to read it back. Half of what a round trip can get wrong is a digit.
+struct SolverKeyCase {
+    const char* key;
+    void (*set)(SolverSettings&);
+    bool (*is)(const SolverSettings&);
+};
+
+const SolverKeyCase kSolverKeyCases[] = {
+    {"VelocityIterations", [](SolverSettings& s) { s.velocityIterations = 12; }, [](const SolverSettings& s) { return s.velocityIterations == 12; }},
+    {"JointIterations", [](SolverSettings& s) { s.jointIterations = 9; }, [](const SolverSettings& s) { return s.jointIterations == 9; }},
+    {"Slop", [](SolverSettings& s) { s.slop = 0.0123456789f; }, [](const SolverSettings& s) { return s.slop == 0.0123456789f; }},
+    {"Correction", [](SolverSettings& s) { s.correction = 0.3333333f; }, [](const SolverSettings& s) { return s.correction == 0.3333333f; }},
+    {"RestVelocity", [](SolverSettings& s) { s.restVelocity = 0.123456789f; }, [](const SolverSettings& s) { return s.restVelocity == 0.123456789f; }},
+    {"BounceBurial", [](SolverSettings& s) { s.bounceBurial = 0.0987654321f; }, [](const SolverSettings& s) { return s.bounceBurial == 0.0987654321f; }},
+    {"SleepLinearVelocity", [](SolverSettings& s) { s.sleepLinearVelocity = 0.0711111f; }, [](const SolverSettings& s) { return s.sleepLinearVelocity == 0.0711111f; }},
+    {"SleepAngularVelocity", [](SolverSettings& s) { s.sleepAngularVelocity = 0.0377777f; }, [](const SolverSettings& s) { return s.sleepAngularVelocity == 0.0377777f; }},
+    {"SleepTime", [](SolverSettings& s) { s.sleepTime = 0.733333f; }, [](const SolverSettings& s) { return s.sleepTime == 0.733333f; }},
+    {"SleepWakeDistance", [](SolverSettings& s) { s.sleepWakeDistance = 3.3333e-4f; }, [](const SolverSettings& s) { return s.sleepWakeDistance == 3.3333e-4f; }},
+    {"DefaultFriction", [](SolverSettings& s) { s.defaultFriction = 0.6180339f; }, [](const SolverSettings& s) { return s.defaultFriction == 0.6180339f; }},
+    {"DefaultRestitution", [](SolverSettings& s) { s.defaultRestitution = 0.1234567f; }, [](const SolverSettings& s) { return s.defaultRestitution == 0.1234567f; }},
+    {"StepHz", [](SolverSettings& s) { s.stepHz = 77.123456f; }, [](const SolverSettings& s) { return s.stepHz == 77.123456f; }},
+};
+
+SolverSettings everyFieldTuned() {
+    SolverSettings tuned;
+    for (const SolverKeyCase& field : kSolverKeyCases) field.set(tuned);
+    return tuned;
+}
+
+size_t countOf(const std::string& haystack, const std::string& needle) {
+    size_t count = 0;
+    for (size_t at = haystack.find(needle); at != std::string::npos; at = haystack.find(needle, at + needle.size())) ++count;
+    return count;
+}
+
+uint32_t bitsOfFloat(float value) {
+    uint32_t bits = 0;
+    std::memcpy(&bits, &value, sizeof(bits));
+    return bits;
+}
+
+// The settings a load left in the registry's context. A load that failed (a writer that regressed and wrote text the reader refuses) leaves none, and `get` of a context
+// variable that is not there is undefined behaviour: in Release a segmentation fault with no FAIL line at all (found by a deliberate defect of the writer, in S32's review).
+// This one FAILS by name and hands back the defaults, so the checks after it fail by name too.
+const PhysicsSettings& settingsAfterLoad(entt::registry& registry) {
+    static const PhysicsSettings none;
+    const auto* settings = registry.ctx().find<PhysicsSettings>();
+    CHECK_MSG(settings != nullptr, "the load left PhysicsSettings in the context");
+    return settings != nullptr ? *settings : none;
+}
+
+size_t solverWarnings(std::string* text = nullptr) {
+    size_t count = 0;
+    for (const auto& entry : Log::Snapshot()) {
+        if (entry.level == Log::Level::Warning && entry.category == "SceneSerializer" && entry.message.find("solver setting") != std::string::npos) {
+            ++count;
+            if (text != nullptr) *text = entry.message;
+        }
+    }
+    return count;
+}
+
+std::string sceneWithPhysics(const std::string& physicsKeys) {
+    return std::string(R"({"Version": )") + std::to_string(AssetVersion::kScene) +
+           R"(, "Scene": "t", "Physics": {"Gravity": [0, -9.81, 0], "GroundPlane": false, "GroundPlaneY": 0)" + physicsKeys + R"(}, "Entities": []})";
+}
+} // namespace
+
+static void testLayerNamesRoundTripAndDefaultsWriteNothing() {
+    // S1: the collision layers' names are labels in the scene's Physics block, written ONLY when one is not empty.
+    const std::string kLine = "  \"Physics\": { \"Gravity\": [0, -9.81, 0], \"GroundPlane\": false, \"GroundPlaneY\": 0 },\n";
+
+    // All empty (or none) writes the line it always wrote, in the file and in the snapshot.
+    {
+        entt::registry registry;
+        PhysicsSettings settings;
+        settings.layerNames = {"", "", ""};
+        registry.ctx().insert_or_assign<PhysicsSettings>(std::move(settings));
+        CHECK_MSG(SceneSerializer::SerializeToString(registry).find(kLine) != std::string::npos, "names that are all empty write the old Physics line");
+        CHECK_MSG(SceneSerializer::SerializeToString(registry).find("LayerNames") == std::string::npos, "and no key");
+        CHECK_MSG(SceneSerializer::SerializeSnapshot(registry).find("LayerNames") == std::string::npos, "nor does the snapshot");
+    }
+
+    // Names survive a file and a snapshot, one with a quote and a backslash in it, an empty one in the middle, and trailing empties are not written.
+    entt::registry registry;
+    PhysicsSettings settings;
+    settings.layerNames = {"Default", "Player \"One\"", "", "back\\slash", "", ""};
+    registry.ctx().insert_or_assign<PhysicsSettings>(std::move(settings));
+    const std::string text = SceneSerializer::SerializeToString(registry);
+    const std::string expected = "\"LayerNames\": [\"Default\", \"Player \\\"One\\\"\", \"\", \"back\\\\slash\"]";
+    CHECK_MSG(text.find(expected) != std::string::npos, "the array runs to the last named layer, each name escaped: " + text);
+    for (const bool snapshot : {false, true}) {
+        entt::registry loaded;
+        const std::string source = snapshot ? SceneSerializer::SerializeSnapshot(registry) : text;
+        CHECK(SceneSerializer::DeserializeFromString(loaded, source).ok);
+        const auto* back = loaded.ctx().find<PhysicsSettings>();
+        CHECK_MSG(back != nullptr, "the load leaves PhysicsSettings in the context");
+        if (back == nullptr) continue;
+        CHECK_MSG(back->layerNames.size() == 4 && back->layerNames[0] == "Default" && back->layerNames[1] == "Player \"One\"" && back->layerNames[2].empty() && back->layerNames[3] == "back\\slash",
+                  std::string("the names read back as written (") + (snapshot ? "snapshot" : "file") + ")");
+        CHECK_MSG(back->LayerMask("back\\slash") == 8u, "and a lookup finds the escaped name");
+        CHECK_NEAR(back->gravity.y, -9.81f);
+    }
+
+    // Forty names set from code are written as thirty-two: there are no more layers, and a file that carried the rest would read back as thirty-two anyway.
+    {
+        entt::registry big;
+        PhysicsSettings many;
+        for (int i = 0; i < 40; ++i) many.layerNames.push_back("L" + std::to_string(i));
+        big.ctx().insert_or_assign<PhysicsSettings>(std::move(many));
+        const std::string bigText = SceneSerializer::SerializeToString(big);
+        CHECK_MSG(bigText.find("\"L31\"") != std::string::npos && bigText.find("\"L32\"") == std::string::npos, "the writer writes the first thirty-two names and not the rest");
+    }
+
+    // A hand-edited array of 40 names loads 32; a non-string element is an empty name; a value that is not an array is none; a scene with no key has none. The scenes are
+    // the engine's own default text with the Physics block's closing brace replaced.
+    entt::registry blank;
+    blank.ctx().insert_or_assign<PhysicsSettings>(PhysicsSettings{});
+    const std::string base = SceneSerializer::SerializeToString(blank);
+    const std::string kTail = "\"GroundPlaneY\": 0 },\n";
+    CHECK_MSG(base.find(kTail) != std::string::npos, "the premise: the default scene text ends its Physics block here");
+    const auto withKeys = [&](const std::string& keys) {
+        std::string edited = base;
+        edited.replace(edited.find(kTail), kTail.size(), "\"GroundPlaneY\": 0, " + keys + " },\n");
+        return edited;
+    };
+    {
+        std::string names;
+        for (int i = 0; i < 40; ++i) names += (i ? ", " : "") + std::string("\"L") + std::to_string(i) + "\"";
+        entt::registry loaded;
+        CHECK(SceneSerializer::DeserializeFromString(loaded, withKeys("\"LayerNames\": [" + names + "]")).ok);
+        const auto& back = loaded.ctx().get<PhysicsSettings>();
+        CHECK_MSG(back.layerNames.size() == 32 && back.layerNames[31] == "L31", "forty names load thirty-two");
+        CHECK_MSG(back.LayerMask("L31") == 0x80000000u && back.LayerMask("L32") == 0, "layer 31 is the last");
+    }
+    {
+        entt::registry loaded;
+        CHECK(SceneSerializer::DeserializeFromString(loaded, withKeys("\"LayerNames\": [\"A\", 7, null, true, \"E\", \"\"]")).ok);
+        const auto& back = loaded.ctx().get<PhysicsSettings>();
+        CHECK_MSG(back.layerNames.size() == 5 && back.layerNames[0] == "A" && back.layerNames[1].empty() && back.layerNames[2].empty() && back.layerNames[3].empty() && back.layerNames[4] == "E",
+                  "a name that is not a string is an empty one, and the empties after the last name are dropped");
+        for (const char* bad : {"\"LayerNames\": \"Player\"", "\"LayerNames\": 3", "\"LayerNames\": { \"0\": \"A\" }", "\"LayerNames\": null"}) {
+            entt::registry other;
+            PhysicsSettings previous;
+            previous.layerNames = {"Inherited"};
+            other.ctx().insert_or_assign<PhysicsSettings>(std::move(previous));
+            CHECK(SceneSerializer::DeserializeFromString(other, withKeys(bad)).ok);
+            CHECK_MSG(other.ctx().get<PhysicsSettings>().layerNames.empty(), std::string("a value that is not an array is no names, and the last scene's are not inherited: ") + bad);
+        }
+        entt::registry bare;
+        PhysicsSettings previous;
+        previous.layerNames = {"Inherited"};
+        bare.ctx().insert_or_assign<PhysicsSettings>(std::move(previous));
+        CHECK(SceneSerializer::DeserializeFromString(bare, base).ok);
+        CHECK_MSG(bare.ctx().get<PhysicsSettings>().layerNames.empty(), "a scene with no key has no names, whatever the one before it had");
+    }
+}
+
+static void testSolverSettingsRoundTripAndDefaultsWriteNothing() {
+    // DEFAULTS WRITE NOTHING. The Physics line of a scene whose solver settings are all default is, byte for byte, what it was before the settings
+    // existed (and the probe that diffed the whole text and snapshot of six worlds against the unmodified tree said the same): a committed scene
+    // file and a game's baselines do not move.
+    const std::string kLine = "  \"Physics\": { \"Gravity\": [0, -9.81, 0], \"GroundPlane\": false, \"GroundPlaneY\": 0 },\n";
+    entt::registry plain;
+    plain.ctx().insert_or_assign<PhysicsSettings>(PhysicsSettings{});
+    const std::string text = SceneSerializer::SerializeToString(plain);
+    CHECK_MSG(text.find(kLine) != std::string::npos, "a default Physics block is the line it always was: " + text);
+    for (const SolverKeyCase& field : kSolverKeyCases) {
+        CHECK_MSG(text.find(field.key) == std::string::npos, std::string("and carries no ") + field.key);
+    }
+    entt::registry absent;
+    CHECK_MSG(SceneSerializer::SerializeToString(absent).find(kLine) != std::string::npos, "nor does a registry with no PhysicsSettings at all");
+    // The snapshot writes every float at nine digits, gravity's included (the line as the unmodified tree wrote it).
+    const std::string kSnapshotLine = "  \"Physics\": { \"Gravity\": [0, -9.81000042, 0], \"GroundPlane\": false, \"GroundPlaneY\": 0 },\n";
+    CHECK_MSG(SceneSerializer::SerializeSnapshot(plain).find(kSnapshotLine) != std::string::npos, "nor does the snapshot Play and undo take");
+
+    // A value that Sanitised() turns into the default is no setting, and nothing is written for it; one that it turns into something else is written
+    // as that (a count of 1000 is the 64 the solver uses).
+    PhysicsSettings nan;
+    nan.solver.slop = std::numeric_limits<float>::quiet_NaN();
+    nan.solver.stepHz = std::numeric_limits<float>::infinity();
+    entt::registry sick;
+    sick.ctx().insert_or_assign<PhysicsSettings>(std::move(nan));
+    CHECK_MSG(SceneSerializer::SerializeToString(sick).find(kLine) != std::string::npos, "a NaN slop and an infinite rate sanitise to the defaults and write nothing");
+    PhysicsSettings huge;
+    huge.solver.velocityIterations = 1000;
+    entt::registry big;
+    big.ctx().insert_or_assign<PhysicsSettings>(std::move(huge));
+    const std::string bigText = SceneSerializer::SerializeToString(big);
+    CHECK_MSG(bigText.find("\"VelocityIterations\": 64") != std::string::npos, "while 1000 iterations are written as the 64 the solver uses");
+    CHECK_MSG(countOf(bigText, "Iterations") == 1, "and only that key");
+
+    // Each field is written under its own key, alone, and nothing else is.
+    for (const SolverKeyCase& field : kSolverKeyCases) {
+        PhysicsSettings one;
+        field.set(one.solver);
+        entt::registry registry;
+        registry.ctx().insert_or_assign<PhysicsSettings>(std::move(one));
+        const std::string written = SceneSerializer::SerializeToString(registry);
+        CHECK_MSG(written.find(std::string("\"") + field.key + "\": ") != std::string::npos, std::string("a changed ") + field.key + " is written");
+        size_t keys = 0;
+        for (const SolverKeyCase& other : kSolverKeyCases) keys += written.find(std::string("\"") + other.key + "\"") != std::string::npos ? 1u : 0u;
+        CHECK_MSG(keys == 1, std::string(field.key) + " is the only solver key written (" + std::to_string(keys) + ")");
+        entt::registry loaded;
+        CHECK(SceneSerializer::DeserializeFromString(loaded, written).ok);
+        const SolverSettings& readBack = settingsAfterLoad(loaded).solver;
+        CHECK_MSG(field.is(readBack), std::string(field.key) + " reads back exactly, bit for bit");
+        CHECK_MSG(readBack.Sanitised() == readBack, std::string(field.key) + " is stored sanitised");
+    }
+
+    // ALL THIRTEEN through the file, through the snapshot, and written again: the text of a load is the text of the save.
+    PhysicsSettings settings;
+    settings.gravity = glm::vec3(0.0f, -1.62f, 0.0f);
+    settings.hasGroundPlane = true;
+    settings.groundPlaneY = -12.5f;
+    settings.solver = everyFieldTuned();
+    entt::registry source;
+    source.ctx().insert_or_assign<PhysicsSettings>(PhysicsSettings(settings));
+    CHECK_MSG(SceneSerializer::Serialize(source, kScene).ok, "the scene saves");
+    entt::registry fromFile;
+    const auto loaded = SceneSerializer::Deserialize(fromFile, kScene);
+    std::string onDisk;
+    {
+        std::ifstream in(kScene);
+        std::stringstream ss;
+        ss << in.rdbuf();
+        onDisk = ss.str();
+    }
+    std::remove(kScene.c_str());
+    CHECK_MSG(loaded.ok, "and loads: " + loaded.message);
+    const SolverSettings& back = settingsAfterLoad(fromFile).solver;
+    for (const SolverKeyCase& field : kSolverKeyCases) CHECK_MSG(field.is(back), std::string(field.key) + " survives a save and a load of the FILE (six digits would not do)");
+    CHECK_MSG(back == settings.solver, "every field at once");
+    CHECK_NEAR(settingsAfterLoad(fromFile).gravity.y, -1.62f);
+    CHECK_MSG(SceneSerializer::SerializeToString(fromFile) == onDisk, "a scene written, loaded and written again is the same bytes");
+
+    const std::string snapshot = SceneSerializer::SerializeSnapshot(source);
+    entt::registry fromSnapshot;
+    CHECK(SceneSerializer::DeserializeFromString(fromSnapshot, snapshot).ok);
+    CHECK_MSG(settingsAfterLoad(fromSnapshot).solver == settings.solver, "and through the snapshot");
+    CHECK_MSG(SceneSerializer::SerializeSnapshot(fromSnapshot) == snapshot, "whose text is stable too");
+
+    // The Gravity keys are NOT changed: six digits, as they always were, so no scene's text moves.
+    PhysicsSettings oddGravity;
+    oddGravity.gravity = glm::vec3(0.1234567f, -9.81f, 0.0f);
+    oddGravity.solver = everyFieldTuned();
+    entt::registry odd;
+    odd.ctx().insert_or_assign<PhysicsSettings>(std::move(oddGravity));
+    const std::string oddText = SceneSerializer::SerializeToString(odd);
+    CHECK_MSG(oddText.find("[0.123457, -9.81, 0]") != std::string::npos, "gravity still has six digits beside the solver keys: " + oddText);
+    CHECK_MSG(oddText.find("\"Slop\": 0.0123456791") != std::string::npos, "while a solver key carries the nine a float needs: " + oddText);
+    CHECK_MSG(oddText.find("\"Slop\": 0.0123457") == std::string::npos, "and the six-digit form of it is not written");
+    CHECK_MSG(oddText.find("\"TickRate\": 60") != std::string::npos, "the next block is written at six digits again");
+}
+
+static void testAHandEditedSolverBlockLoadsClampedOrDefaulted() {
+    Log::Clear();
+    entt::registry registry;
+    const auto result = SceneSerializer::DeserializeFromString(
+        registry, sceneWithPhysics(R"(, "VelocityIterations": 0, "JointIterations": 1000, "Slop": "fast", "Correction": 7, "StepHz": 1e999, )"
+                                   R"("SleepTime": -2, "RestVelocity": true, "BounceBurial": 0.2, "DefaultFriction": null)"));
+    CHECK_MSG(result.ok, "a scene with nonsense in its solver keys still loads: " + result.message);
+    const SolverSettings& solver = settingsAfterLoad(registry).solver;
+    CHECK_MSG(solver.velocityIterations == 1, "0 iterations load as 1");
+    CHECK_MSG(solver.jointIterations == 64, "1000 load as 64");
+    CHECK_MSG(solver.slop == SolverSettings{}.slop, "a string where a number belongs is the default");
+    CHECK_MSG(solver.correction == 1.0f, "a correction of 7 is 1");
+    CHECK_MSG(solver.stepHz == 60.0f, "a number too big for a float (an infinity) is the default");
+    CHECK_MSG(solver.sleepTime == 0.0f && bitsOfFloat(solver.sleepTime) == 0u, "a negative time is +0");
+    CHECK_MSG(solver.restVelocity == SolverSettings{}.restVelocity, "a boolean is not a number: the default");
+    CHECK_MSG(solver.bounceBurial == 0.2f, "and what is fine is kept");
+    CHECK_MSG(solver.defaultFriction == SolverSettings{}.defaultFriction, "null is the default");
+    CHECK_MSG(solver.Sanitised() == solver, "the stored block is sanitised");
+    std::string warning;
+    CHECK_MSG(solverWarnings(&warning) == 1, "ONE warning for the load, however many keys were out of range (" + std::to_string(solverWarnings()) + ")");
+    // It names the keys that changed, in the table's order, and not the ones that merely fell back to their defaults (a string where a number belongs).
+    const std::string named = ": VelocityIterations, JointIterations, Correction, SleepTime, StepHz.";
+    CHECK_MSG(warning.rfind("5 solver setting(s)", 0) == 0 && warning.size() > named.size() && warning.compare(warning.size() - named.size(), named.size(), named) == 0,
+              "and says which: " + warning);
+
+    // ONE key out of range is warned about too: a warning that waited for two would be silent for the commonest case, a single typo (a deliberate defect of the
+    // S32 review, `count > 1`, was missed by every gate until this case).
+    Log::Clear();
+    entt::registry single;
+    CHECK(SceneSerializer::DeserializeFromString(single, sceneWithPhysics(R"(, "Slop": -1)")).ok);
+    std::string singleWarning;
+    const std::string singleNamed = ": Slop.";
+    CHECK_MSG(solverWarnings(&singleWarning) == 1, "a single key out of range is one warning (" + std::to_string(solverWarnings()) + ")");
+    CHECK_MSG(singleWarning.rfind("1 solver setting(s)", 0) == 0 && singleWarning.size() > singleNamed.size() &&
+                  singleWarning.compare(singleWarning.size() - singleNamed.size(), singleNamed.size(), singleNamed) == 0,
+              "that says 1 and names the key: " + singleWarning);
+    CHECK_MSG(settingsAfterLoad(single).solver.slop == 0.0f, "and the value is clamped (-1 is 0)");
+
+    // A scene with nothing wrong says nothing, including one that sets a solver key to a value in range, and one that sets a key to its default.
+    Log::Clear();
+    entt::registry clean;
+    CHECK(SceneSerializer::DeserializeFromString(clean, sceneWithPhysics(R"(, "Slop": 0.02, "VelocityIterations": 8, "StepHz": 60)")).ok);
+    CHECK_MSG(solverWarnings() == 0, "nothing in range is warned about");
+    CHECK_MSG(settingsAfterLoad(clean).solver.slop == 0.02f && settingsAfterLoad(clean).solver.velocityIterations == 8, "and is read");
+
+    // An iteration count is an integer: a fraction is cut, and a hand-typed 8.9 is 8.
+    entt::registry fractional;
+    CHECK(SceneSerializer::DeserializeFromString(fractional, sceneWithPhysics(R"(, "VelocityIterations": 8.9, "JointIterations": -3)")).ok);
+    CHECK_MSG(settingsAfterLoad(fractional).solver.velocityIterations == 8 && settingsAfterLoad(fractional).solver.jointIterations == 1,
+              "a fractional count is cut and a negative one is 1");
+
+    // A scene with no solver keys loaded over one that has them: assigned, never inherited.
+    entt::registry second;
+    PhysicsSettings tuned;
+    tuned.solver = everyFieldTuned();
+    second.ctx().insert_or_assign<PhysicsSettings>(std::move(tuned));
+    CHECK(SceneSerializer::DeserializeFromString(second, sceneWithPhysics("")).ok);
+    CHECK_MSG(settingsAfterLoad(second).solver.IsDefault(), "a scene that does not mention the solver does not inherit the last one's");
+    entt::registry third;
+    third.ctx().insert_or_assign<PhysicsSettings>(PhysicsSettings{});
+    third.ctx().get<PhysicsSettings>().solver = everyFieldTuned();
+    CHECK(SceneSerializer::DeserializeFromString(third, R"({"Version": )" + std::to_string(AssetVersion::kScene) + R"(, "Scene": "t", "Entities": []})").ok);
+    CHECK_MSG(settingsAfterLoad(third).solver.IsDefault(), "and one with no Physics block at all resets them too");
+}
+
 static void runTests() {
     testGroupsAreWrittenSortedAfterTheTagAndOnlyWhenThereAreAny();
     testIntegrateAfterSolveIsWrittenOnlyWhenSet();
@@ -2786,6 +3112,7 @@ static void runTests() {
     testTheScenesLookSurvivesARoundTrip();
     testASceneWithNoLookGetsTheDefaultOne();
     testWorldPhysicsSurvivesARoundTrip();
+    testLayerNamesRoundTripAndDefaultsWriteNothing();
     testASceneIsWrittenTheSameWhateverTheProgramsLocaleIs();
     testTheOptInPhysicsSwitchesAreWrittenOnlyWhenOn();
     testASnapshotKeepsEveryFloatAndAFileKeepsItsSixDigits();
@@ -2834,6 +3161,10 @@ static void runTests() {
     testAWorldAnchoredJointWritesNoReference();
     testMissingPrefabReturnsNull();
     testAPrefabFromANewerBuildIsRefused();
+
+    // S32: the solver's settings are scene data.
+    testSolverSettingsRoundTripAndDefaultsWriteNothing();
+    testAHandEditedSolverBlockLoadsClampedOrDefaulted();
 }
 
-TEST_MAIN("test_serialize", 491)
+TEST_MAIN("test_serialize", 860)

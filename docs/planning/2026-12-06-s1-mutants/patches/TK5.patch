@@ -1,0 +1,12 @@
+diff --git a/src/core/SimulationDriver.cpp b/src/core/SimulationDriver.cpp
+index 6b8e234..f551e57 100644
+--- a/src/core/SimulationDriver.cpp
++++ b/src/core/SimulationDriver.cpp
+@@ -181,7 +181,6 @@ void SimulationDriver::Simulate(const FrameInput& in) {
+             // happened. A held tick touched nothing, and nothing was about to.
+             m_stepContacts.clear();
+             m_stepApproaching.clear();
+-            m_approaching.clear();
+         }
+ 
+         // The simulation's own clock, advanced once per TICK and never

@@ -1,0 +1,13 @@
+diff --git a/src/core/SceneSerializer.cpp b/src/core/SceneSerializer.cpp
+index 3c4ca08..6bd6b82 100644
+--- a/src/core/SceneSerializer.cpp
++++ b/src/core/SceneSerializer.cpp
+@@ -70,7 +70,7 @@ SolverSettings readSolverSettings(const Json::Value& node) {
+             raw.*field.real = value.AsFloat(defaults.*field.real);
+         }
+     }
+-    const SolverSettings safe = raw.Sanitised();
++    const SolverSettings safe = raw;
+     std::string changed;
+     size_t count = 0;
+     for (const SolverField& field : kSolverFields) {

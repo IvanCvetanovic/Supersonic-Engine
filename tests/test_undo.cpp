@@ -10,6 +10,7 @@
 #include "core/Components.hpp"
 #include "core/EntityIds.hpp"
 #include "core/EntityLookup.hpp"
+#include "core/PhysicsSettings.hpp"
 #include "core/PlayMode.hpp"
 #include "core/SceneSerializer.hpp"
 
@@ -609,6 +610,99 @@ static void testColliderAndCameraFlagsSurviveAnUndo() {
     CHECK_MSG(sawListener, "the audio listener must survive");
 }
 
+// The solver settings the registry holds NOW: FAILS by name when the context has none (an undo or a Stop that dropped them) and hands back the defaults, because `get` of a
+// context variable that is not there is undefined behaviour (in Release a segmentation fault with no FAIL line at all).
+static const SolverSettings& solverNow(entt::registry& registry) {
+    static const SolverSettings none;
+    const auto* settings = registry.ctx().find<PhysicsSettings>();
+    CHECK_MSG(settings != nullptr, "the registry holds PhysicsSettings");
+    return settings != nullptr ? settings->solver : none;
+}
+
+static void testASolverSettingEditIsOneUndoStepAndSurvivesPlayAndStop() {
+    // S32: the Inspector edits PhysicsSettings in place. Undo, redo and Play/Stop all work by serialising the registry, so a setting the scene
+    // text does not carry is silently reset by the next undo and never recorded as a step: what is held here is that it IS carried.
+    entt::registry registry;
+    addEntity(registry, "Cube");
+    registry.ctx().insert_or_assign<PhysicsSettings>(PhysicsSettings{});
+
+    EditHistory history;
+    history.Reset(registry);
+    CHECK_MSG(!history.CommitIfChanged(registry), "the default settings are no change");
+
+    registry.ctx().get<PhysicsSettings>().solver.slop = 0.0123456789f;
+    CHECK_MSG(history.CommitIfChanged(registry), "an edit of solver.slop is a step");
+    CHECK_MSG(!history.CommitIfChanged(registry), "and one step, however often it is asked");
+    CHECK_EQ(history.UndoDepth(), size_t{1});
+
+    // A drag that passes through an unsafe value is the value the solver uses: iterations 0 is recorded as 1, and so is a later 1.
+    registry.ctx().get<PhysicsSettings>().solver.velocityIterations = 0;
+    CHECK_MSG(history.CommitIfChanged(registry), "a mid-drag zero in the iteration count is recorded as the 1 it is used as");
+    registry.ctx().get<PhysicsSettings>().solver.velocityIterations = 1;
+    CHECK_MSG(!history.CommitIfChanged(registry), "and the 1 that follows it is the same state, not a second step");
+
+    CHECK(history.Undo(registry));
+    CHECK_MSG(solverNow(registry).velocityIterations == 8, "undo gives the iteration count back");
+    CHECK_MSG(solverNow(registry).slop == 0.0123456789f, "and leaves the slop, to the bit");
+    CHECK(history.Undo(registry));
+    CHECK_MSG(solverNow(registry).IsDefault(), "a second undo is back to the defaults");
+    CHECK(history.Redo(registry));
+    CHECK_MSG(solverNow(registry).slop == 0.0123456789f, "and redo puts the slop back, to the bit");
+
+    // Play snapshots the scene and Stop restores it: a setting edited while playing is live tuning, discarded at Stop.
+    PlayMode play;
+    CHECK(play.Play(registry).ok);
+    auto* playing = registry.ctx().find<PhysicsSettings>();
+    CHECK_MSG(playing != nullptr, "Play leaves the settings in the context");
+    if (playing != nullptr) {
+        playing->solver.sleepTime = 3.0f;
+        playing->solver.slop = 0.5f;
+    }
+    CHECK(play.Stop(registry).ok);
+    CHECK_MSG(solverNow(registry).sleepTime == 0.5f && solverNow(registry).slop == 0.0123456789f,
+              "Stop restores the settings the scene had at Play, and discards the ones tuned during it");
+}
+
+static void testALayerNameEditIsOneUndoStepAndSurvivesPlayAndStop() {
+    // S1: the Inspector edits the layers' names in the scene's own PhysicsSettings, in place. They are a step of undo only if the scene text carries them (the Physics block
+    // does), and Play and Stop restore them the same way.
+    entt::registry registry;
+    addEntity(registry, "Cube");
+    registry.ctx().insert_or_assign<PhysicsSettings>(PhysicsSettings{});
+    const auto namesNow = [&registry]() {
+        const auto* settings = registry.ctx().find<PhysicsSettings>();
+        CHECK_MSG(settings != nullptr, "the registry holds PhysicsSettings");
+        return settings != nullptr ? settings->layerNames : std::vector<std::string>();
+    };
+
+    EditHistory history;
+    history.Reset(registry);
+    CHECK_MSG(!history.CommitIfChanged(registry), "no names is no change");
+
+    registry.ctx().get<PhysicsSettings>().layerNames = {"Default", "Player"};
+    CHECK_MSG(history.CommitIfChanged(registry), "naming layers is a step");
+    CHECK_MSG(!history.CommitIfChanged(registry), "and one step, however often it is asked");
+    registry.ctx().get<PhysicsSettings>().layerNames[1] = "Hero";
+    CHECK_MSG(history.CommitIfChanged(registry), "renaming one is another");
+    // The editor leaves the vector longer than the last name while a field is being edited: the empty tail is no change.
+    registry.ctx().get<PhysicsSettings>().layerNames.resize(9);
+    CHECK_MSG(!history.CommitIfChanged(registry), "empty names after the last one are not state");
+
+    CHECK(history.Undo(registry));
+    CHECK_MSG(namesNow() == std::vector<std::string>({"Default", "Player"}), "undo gives the old name back");
+    CHECK(history.Undo(registry));
+    CHECK_MSG(namesNow().empty(), "a second undo is back to no names");
+    CHECK(history.Redo(registry));
+    CHECK(history.Redo(registry));
+    CHECK_MSG(namesNow() == std::vector<std::string>({"Default", "Hero"}), "and redo walks forward again");
+
+    PlayMode play;
+    CHECK(play.Play(registry).ok);
+    registry.ctx().get<PhysicsSettings>().layerNames = {"Tuned while playing"};
+    CHECK(play.Stop(registry).ok);
+    CHECK_MSG(namesNow() == std::vector<std::string>({"Default", "Hero"}), "Stop restores the names the scene had at Play");
+}
+
 static void runTests() {
     testCommitAfterUndoRecordsNothing();
     testUndoWalksBackSeveralStepsThroughFrameCommits();
@@ -633,6 +727,8 @@ static void runTests() {
     testResetClearsBothStacks();
     testLabelsDescribeTheStep();
     testCommitBeforeResetSelfInitialises();
+    testASolverSettingEditIsOneUndoStepAndSurvivesPlayAndStop();
+    testALayerNameEditIsOneUndoStepAndSurvivesPlayAndStop();
 }
 
-TEST_MAIN("test_undo", 75)
+TEST_MAIN("test_undo", 200)

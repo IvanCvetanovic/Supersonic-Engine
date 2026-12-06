@@ -1,0 +1,13 @@
+diff --git a/src/core/SimulationDriver.cpp b/src/core/SimulationDriver.cpp
+index 9769fe1..6e2607e 100644
+--- a/src/core/SimulationDriver.cpp
++++ b/src/core/SimulationDriver.cpp
+@@ -161,7 +161,7 @@ void SimulationDriver::Simulate(const FrameInput& in) {
+             // to them is kept across one: a layer or a script may have assigned a whole new PhysicsSettings since the last.
+             const auto* physicsSettings = m_p.registry.ctx().find<PhysicsSettings>();
+             const SolverSettings::Substep solverPlan = (physicsSettings != nullptr ? physicsSettings->solver : SolverSettings{}).Substeps(gameTick);
+-            const int physicsSubsteps = solverPlan.count;
++            const int physicsSubsteps = 1;
+             const float physicsStep = solverPlan.step;
+             // The approaching pairs of every substep, the last included (the contacts' last substep waits for the fold below; nothing needs that of these), cleared
+             // here and not at the top of the tick: every tick passes through one branch of this block, and a statement of its own up there would be a step of its own.

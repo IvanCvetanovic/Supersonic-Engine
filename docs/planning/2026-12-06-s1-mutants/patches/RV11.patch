@@ -1,0 +1,12 @@
+diff --git a/src/core/ContactTracker.cpp b/src/core/ContactTracker.cpp
+index e75dacd..f25eb66 100644
+--- a/src/core/ContactTracker.cpp
++++ b/src/core/ContactTracker.cpp
+@@ -21,7 +21,6 @@ ContactTracker::PairKey ContactTracker::keyFor(entt::entity a, entt::entity b) {
+ int ContactTracker::ApproachMemoryTicks() const {
+     // std::ceil, a division and a comparison: exact on every C++ library (none of them is libm's approximation), and the answer decides which events a script is
+     // handed, so it must not differ between machines. (`!(x > 0)` is true for NaN, and an infinite tick makes the quotient 0, which the floor of 32 takes.)
+-    if (!(m_tickSeconds > 0.0f)) return kApproachMemoryTicks;
+     const float wanted = std::ceil(kApproachMemorySeconds / m_tickSeconds);
+     if (!(wanted < static_cast<float>(kMaxApproachMemoryTicks))) return kMaxApproachMemoryTicks;
+     return std::max(kApproachMemoryTicks, static_cast<int>(wanted));

@@ -1,0 +1,13 @@
+diff --git a/src/core/PhysicsSystem.cpp b/src/core/PhysicsSystem.cpp
+index 38f0f68..78763f5 100644
+--- a/src/core/PhysicsSystem.cpp
++++ b/src/core/PhysicsSystem.cpp
+@@ -266,7 +266,7 @@ float closingSpeed(const Body& a, const Body& b, const glm::vec3& point, const g
+         const glm::vec3 spin = surface ? body.rigid->angularVelocity : glm::vec3(0.0f);
+         return (surface ? body.rigid->velocity : glm::vec3(0.0f)) + glm::cross(spin, point - body.centre);
+     };
+-    return std::max(0.0f, -glm::dot(velocityAt(b) - velocityAt(a), normal));
++    return std::max(0.0f, -glm::dot(velocityAt(b) - velocityAt(a) * 0.0f, normal));
+ }
+ 
+ 

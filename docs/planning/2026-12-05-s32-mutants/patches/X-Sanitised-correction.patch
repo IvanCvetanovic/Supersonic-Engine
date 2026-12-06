@@ -1,0 +1,12 @@
+diff --git a/src/core/PhysicsSettings.cpp b/src/core/PhysicsSettings.cpp
+index 2acc888..424513d 100644
+--- a/src/core/PhysicsSettings.cpp
++++ b/src/core/PhysicsSettings.cpp
+@@ -35,7 +35,6 @@ SolverSettings SolverSettings::Sanitised() const {
+     safe.velocityIterations = std::clamp(velocityIterations, 1, 64);
+     safe.jointIterations = std::clamp(jointIterations, 1, 64);
+     safe.slop = nonNegative(slop, defaults.slop);
+-    safe.correction = fraction(correction, defaults.correction);
+     safe.restVelocity = nonNegative(restVelocity, defaults.restVelocity);
+     safe.bounceBurial = nonNegative(bounceBurial, defaults.bounceBurial);
+     safe.sleepLinearVelocity = nonNegative(sleepLinearVelocity, defaults.sleepLinearVelocity);

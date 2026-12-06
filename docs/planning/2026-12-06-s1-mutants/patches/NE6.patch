@@ -1,0 +1,13 @@
+diff --git a/src/core/PhysicsSettings.cpp b/src/core/PhysicsSettings.cpp
+index 9cd16a6..a741615 100644
+--- a/src/core/PhysicsSettings.cpp
++++ b/src/core/PhysicsSettings.cpp
+@@ -68,7 +68,7 @@ uint32_t PhysicsSettings::LayerMask(std::string_view name) const {
+ }
+ 
+ std::string_view PhysicsSettings::LayerName(int bit) const {
+-    if (bit < 0 || bit >= 32 || static_cast<size_t>(bit) >= layerNames.size()) return {};
++    if (bit < 0 || static_cast<size_t>(bit) >= layerNames.size()) return {};
+     return layerNames[static_cast<size_t>(bit)];
+ }
+ 

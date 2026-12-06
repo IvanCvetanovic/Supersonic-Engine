@@ -245,6 +245,7 @@ constexpr SlotCounts kSlotsByMinor[] = {
     /* 14.2 */ {8, 3, 3, 8, 4, 13, 2, 8, 5, 4, 0},   // S7: the time block, after the events block
     /* 14.3 */ {8, 3, 3, 8, 4, 13, 2, 8, 5, 4, 5},   // S8: the random block, after the time block
     /* 14.4 */ {8, 3, 3, 8, 4, 13, 2, 8, 5, 4, 5},   // S9: no block grew: the cursor mode answer 3 (SUPERSONIC_CURSOR_CONFINED)
+    /* 14.5 */ {8, 7, 3, 8, 4, 14, 2, 8, 5, 4, 5},   // S1: physics gained raycastEx, isGroundedEx, layerMask and ignoreCollision; world gained contactAtEx
 };
 
 std::string readFile(const char* path) {
@@ -308,7 +309,7 @@ std::vector<std::string> pinGuardProblems(std::string text) {
 
 static void testThePinsAreUnconditionalAndHoldForEveryMinor() {
     CHECK_EQ(SUPERSONIC_SCRIPT_API_VERSION, 14);
-    CHECK_EQ(SUPERSONIC_SCRIPT_API_MINOR, 4);
+    CHECK_EQ(SUPERSONIC_SCRIPT_API_MINOR, 5);
 
     constexpr size_t kPointer = sizeof(void*);
     constexpr size_t kRows = sizeof(kSlotsByMinor) / sizeof(kSlotsByMinor[0]);
@@ -389,6 +390,13 @@ static void testThePinsAreUnconditionalAndHoldForEveryMinor() {
     CHECK_EQ(offsetof(SupersonicScriptRandom, range), size_t{2} * kPointer);
     CHECK_EQ(offsetof(SupersonicScriptRandom, intRange), size_t{3} * kPointer);
     CHECK_EQ(offsetof(SupersonicScriptRandom, chance), size_t{4} * kPointer);
+
+    // 14.5's: S1's four physics slots, after isGrounded, and the one world slot, after setPosition. The old slots above did not move.
+    CHECK_EQ(offsetof(SupersonicScriptPhysics, raycastEx), size_t{3} * kPointer);
+    CHECK_EQ(offsetof(SupersonicScriptPhysics, isGroundedEx), size_t{4} * kPointer);
+    CHECK_EQ(offsetof(SupersonicScriptPhysics, layerMask), size_t{5} * kPointer);
+    CHECK_EQ(offsetof(SupersonicScriptPhysics, ignoreCollision), size_t{6} * kPointer);
+    CHECK_EQ(offsetof(SupersonicScriptWorld, contactAtEx), size_t{13} * kPointer);
 
     // The host: the minor is appended after the 13 layout's last member, which is the pointer.
     CHECK_EQ(offsetof(SupersonicScriptHost, apiMinor), size_t{3} * kPointer);
@@ -476,7 +484,7 @@ static void testTheGuardAgainstConditionalPinsCatchesEverySpellingOfOne() {
     // A conditional on the version that does not wrap a pin is still refused: it may wrap whatever
     // the pins depend on.
     std::string elsewhere = header;
-    const size_t marker = elsewhere.find("#define SUPERSONIC_SCRIPT_API_MINOR 4");
+    const size_t marker = elsewhere.find("#define SUPERSONIC_SCRIPT_API_MINOR 5");
     CHECK(marker != std::string::npos);
     elsewhere.insert(marker, "#elif SUPERSONIC_SCRIPT_API_VERSION == 10\n#endif\n");
     CHECK(!pinGuardProblems(elsewhere).empty());
@@ -531,6 +539,14 @@ static void testThePluginGate() {
     CHECK_MSG(!needsConfined.accepted && needsConfined.message.find("14.4") != std::string::npos &&
                   needsConfined.message.find("14.3") != std::string::npos,
               "a 14.4 plugin is refused by a 14.3 engine, naming both: " + needsConfined.message);
+
+    // And S1's: a plugin of 14.4 loads in an engine of 14.5, whose blocks are longer by five slots it never calls, and a plugin of 14.5 is refused by an engine that is
+    // still 14.4 and has no raycastEx, layerMask or ignoreCollision to hand it.
+    CHECK_MSG(gate(14, 4, true, 14, 5).accepted, "a 14.4 plugin loads in a 14.5 engine");
+    const V needsPhysics = gate(14, 5, true, 14, 4);
+    CHECK_MSG(!needsPhysics.accepted && needsPhysics.message.find("14.5") != std::string::npos &&
+                  needsPhysics.message.find("14.4") != std::string::npos,
+              "a 14.5 plugin is refused by a 14.4 engine, naming both: " + needsPhysics.message);
 
     // A newer minor may call a slot this engine does not have. (The default engine of `gate` is the made-up 14.3 above, not the
     // header's, so this case does not move with the header.)
@@ -1531,4 +1547,4 @@ static void runTests() {
     testAPerEntityDrawIsKeyedByTheEntitysIdentityAndNotByTheTokenOrTheHandle();
 }
 
-TEST_MAIN("test_scriptabi", 150)
+TEST_MAIN("test_scriptabi", 490)

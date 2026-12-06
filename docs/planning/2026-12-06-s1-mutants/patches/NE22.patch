@@ -1,0 +1,13 @@
+diff --git a/src/core/PhysicsSystem.cpp b/src/core/PhysicsSystem.cpp
+index 38f0f68..017bf0d 100644
+--- a/src/core/PhysicsSystem.cpp
++++ b/src/core/PhysicsSystem.cpp
+@@ -484,7 +484,7 @@ bool PhysicsSystem::IgnoreCollision(entt::registry& registry, entt::entity a, en
+ }
+ 
+ bool PhysicsSystem::IsCollisionIgnored(const entt::registry& registry, entt::entity a, entt::entity b) {
+-    if (a == b || !registry.valid(a) || !registry.valid(b)) return false;
++    if (a == b) return false;
+     const auto* exceptions = registry.ctx().find<const CollisionExceptions>();
+     if (exceptions == nullptr) return false;
+     // A linear find and not a binary search: the vector is a game's few pairs, and one a game wrote to directly without sorting it must not make the answer wrong.

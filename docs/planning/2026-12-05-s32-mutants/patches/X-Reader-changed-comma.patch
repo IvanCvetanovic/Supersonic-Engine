@@ -1,0 +1,12 @@
+diff --git a/src/core/SceneSerializer.cpp b/src/core/SceneSerializer.cpp
+index 30a0e68..50216ce 100644
+--- a/src/core/SceneSerializer.cpp
++++ b/src/core/SceneSerializer.cpp
+@@ -76,7 +76,6 @@ SolverSettings readSolverSettings(const Json::Value& node) {
+         // A float that is not equal to itself is NaN: not a number, and changed. (-0 equals +0 and reads as unchanged: it is the same setting.)
+         const float was = SolverFieldValue(field, raw);
+         if (was == SolverFieldValue(field, safe)) continue;
+-        if (!changed.empty()) changed += ", ";
+         changed += field.key;
+         ++count;
+     }

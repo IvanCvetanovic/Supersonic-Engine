@@ -1,0 +1,12 @@
+diff --git a/src/core/ContactTracker.cpp b/src/core/ContactTracker.cpp
+index 5e407bb..e75ae84 100644
+--- a/src/core/ContactTracker.cpp
++++ b/src/core/ContactTracker.cpp
+@@ -74,7 +74,6 @@ void ContactTracker::Update(const std::vector<PhysicsSystem::Contact>& contacts,
+         }
+ 
+         const Phase phase = m_previous.count(key) ? Phase::Stay : Phase::Enter;
+-        if (contact.isTrigger) currentTriggers.insert(key);
+         slot.emplace(key, merged.size());
+         merged.push_back(Merged{contact.a, contact.b, key, contact.normal, contact.point, contact.isTrigger, phase,
+                                 contact.impulse, contact.approachSpeed});

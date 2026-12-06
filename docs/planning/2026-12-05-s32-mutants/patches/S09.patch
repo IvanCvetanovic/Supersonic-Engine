@@ -1,0 +1,13 @@
+diff --git a/src/core/PhysicsSettings.cpp b/src/core/PhysicsSettings.cpp
+index 2acc888..22c024b 100644
+--- a/src/core/PhysicsSettings.cpp
++++ b/src/core/PhysicsSettings.cpp
+@@ -8,7 +8,7 @@ namespace Supersonic {
+ namespace {
+ 
+ // A finite float, or the fallback for a NaN or an infinity. std::isfinite is a classification, not libm maths: it reads the exponent bits.
+-float finiteOr(float value, float fallback) { return std::isfinite(value) ? value : fallback; }
++float finiteOr(float value, float fallback) { return std::isfinite(value) ? value : 0.0f * fallback; }
+ 
+ // A float that is not below zero: a negative is +0 and so is a -0 (the state hash reads bits, and -0 is not +0 there).
+ float nonNegative(float value, float fallback) {

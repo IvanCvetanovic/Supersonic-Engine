@@ -1,0 +1,12 @@
+diff --git a/src/core/StateHash.cpp b/src/core/StateHash.cpp
+index 8676904..a33e7cf 100644
+--- a/src/core/StateHash.cpp
++++ b/src/core/StateHash.cpp
+@@ -487,7 +487,6 @@ uint64_t Compute(const entt::registry& registry) {
+             ones.push_back(one);
+         }
+         std::sort(ones.begin(), ones.end());
+-        ones.erase(std::unique(ones.begin(), ones.end()), ones.end());
+         if (!ones.empty()) {
+             uint64_t pairTotal = 0;
+             for (const uint64_t one : ones) pairTotal += one;

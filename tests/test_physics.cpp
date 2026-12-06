@@ -12,6 +12,7 @@
 #include "TestHarness.hpp"
 #include "core/PhysicsSystem.hpp"
 #include "core/PhysicsSettings.hpp"
+#include "core/SolverSettingsFields.hpp"
 #include "core/Components.hpp"
 #include "core/TransformSystem.hpp"
 #include "core/Heightfield.hpp"
@@ -24,6 +25,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
+#include <cstring>
 #include <limits>
 #include <glm/gtc/quaternion.hpp>
 #include <glm/gtc/constants.hpp>
@@ -229,7 +232,7 @@ static void testABallLandsOnTheTerrainInsteadOfFallingThroughIt() {
     // not that it is on one particular square metre of it.
     const float under = terrainHeightAt(registry, terrain, transform.position.x,
                                         transform.position.z);
-    // kSlop is the overlap the solver deliberately leaves; anything more than a
+    // the slop (SolverSettings::slop, once kSlop) is the overlap the solver deliberately leaves; anything more than a
     // few times that is resting on the wrong thing.
     CHECK_MSG(test::nearly(transform.position.y, under + 0.5f, 0.05f),
               "and resting exactly one radius above the surface beneath it");
@@ -3329,7 +3332,7 @@ static void testACapsuleRestsOnItsOwnBottom() {
     stepFor(registry, 3.0f);
 
     // Within the solver's resting slop of 6.5, not exactly on it: a body resting
-    // on a COLLIDER settles kSlop deep, which is what stops the correction
+    // on a COLLIDER settles the slop (once kSlop) deep, which is what stops the correction
     // firing forever against floating-point noise. The world ground plane is a
     // hard clamp and lands exactly, which is why the older rest-height tests
     // above can use CHECK_NEAR and this one cannot.
@@ -4485,6 +4488,1056 @@ static void testAFlaggedAndAnUnflaggedBodyStillMeet() {
     }
 }
 
+// ---- S32: the solver's tuning numbers are settings (PhysicsSettings::solver) -----------------------------------------------------------
+//
+// Every default is the constant the solver always had, so a scene that says nothing steps bit for bit as before; the old-versus-new proof of that is
+// not in this file but in the records taken BEFORE the change (physics_bench's three checksums, kCanonical and the two recorded trails in
+// test_determinism, the replays' pins). What is here is that each setting is READ, that it is read SANITISED, and what the pure functions return.
+
+// What a bit pattern says, so that "the same" is the same to the last bit and -0 is not +0.
+static uint32_t bitsOf(float value) {
+    uint32_t bits = 0;
+    std::memcpy(&bits, &value, sizeof(bits));
+    return bits;
+}
+
+static void setSolver(entt::registry& registry, const SolverSettings& solver) {
+    PhysicsSettings settings;
+    settings.solver = solver;
+    registry.ctx().insert_or_assign<PhysicsSettings>(std::move(settings));
+}
+
+// Every transform and velocity in the registry, in creation order, as bit patterns. A float that is -0 here and +0 there is a difference.
+static std::vector<uint32_t> worldBits(entt::registry& registry) {
+    std::vector<uint32_t> bits;
+    const auto push = [&](const glm::vec3& v) {
+        bits.push_back(bitsOf(v.x));
+        bits.push_back(bitsOf(v.y));
+        bits.push_back(bitsOf(v.z));
+    };
+    for (const auto entity : registry.view<TransformComponent>()) {
+        const auto& transform = registry.get<TransformComponent>(entity);
+        push(transform.position);
+        push(transform.rotation);
+        if (const auto* body = registry.try_get<RigidBodyComponent>(entity)) {
+            push(body->velocity);
+            push(body->angularVelocity);
+            bits.push_back(body->isSleeping ? 1u : 0u);
+        }
+    }
+    return bits;
+}
+
+// A world that runs every part of the solver the settings reach: a stack, a ball that bounces, a capsule, a hull, a kinematic platform with a
+// crate riding it, a rope with a bob, a crate that has come to rest (and goes to sleep), a bare static floor and a floor with a material.
+static void buildMixedWorld(entt::registry& registry) {
+    makeStaticBox(registry, glm::vec3(0.0f, -0.5f, 0.0f), glm::vec3(60.0f, 1.0f, 30.0f));
+    for (int i = 0; i < 3; ++i) {
+        makeBox(registry, glm::vec3(-9.0f, 0.5f + 1.02f * static_cast<float>(i), 0.0f));
+    }
+    const auto ball = makeSphere(registry, glm::vec3(-6.0f, 3.0f, 0.0f));
+    registry.get<RigidBodyComponent>(ball).restitution = 0.7f;
+    makeCapsule(registry, glm::vec3(-3.0f, 3.0f, 1.0f));
+    makeHullBody(registry, glm::vec3(0.0f, 2.0f, 0.0f), "Cube");
+
+    const auto platform = makeBox(registry, glm::vec3(3.0f, 0.5f, -4.0f), 1.0f, glm::vec3(3.0f, 0.4f, 3.0f));
+    auto& platformBody = registry.get<RigidBodyComponent>(platform);
+    platformBody.isKinematic = true;
+    platformBody.velocity = glm::vec3(0.5f, 0.0f, 0.0f);
+    makeBox(registry, glm::vec3(3.0f, 1.2f, -4.0f));
+
+    const auto bob = makeJointBody(registry, glm::vec3(6.0f, 4.6f, 0.0f));
+    hangFrom(registry, bob, glm::vec3(6.0f, 6.0f, 0.0f), 1.4f).rope = true;
+
+    const auto sleeper = makeBox(registry, glm::vec3(9.0f, 0.5f, 0.0f));
+    registry.get<RigidBodyComponent>(sleeper).allowSleep = true;
+
+    PhysicsMaterialComponent slick;
+    slick.friction = 0.1f;
+    slick.restitution = 0.0f;
+    const auto ice = makeStaticBox(registry, glm::vec3(12.0f, -0.4f, 0.0f), glm::vec3(4.0f, 1.0f, 4.0f));
+    registry.emplace<PhysicsMaterialComponent>(ice, slick);
+    makeBox(registry, glm::vec3(12.0f, 0.8f, 0.0f));
+}
+
+static void testDefaultSolverSettingsAreTheConstantsTheEngineAlwaysHad() {
+    // THE PIN. Each value is the literal of the file-static constant it replaced in PhysicsSystem.cpp (kSolverIterations, kJointPositionIterations,
+    // kSlop, kCorrection, kRestVelocity, kBounceBurial, kSleepLinearVelocity, kSleepAngularVelocity, kSleepTime, kSleepWakeDistance, kFriction,
+    // kRestitution) and of kFixedPhysicsStep's 60 Hz. A default that moves is a behaviour change for every scene that says nothing: it needs an
+    // UPGRADING entry, and this is where it shows. Floats are compared with ==, which for a literal and the same literal is the bit pattern.
+    const SolverSettings defaults;
+    CHECK_EQ(defaults.velocityIterations, 8);
+    CHECK_EQ(defaults.jointIterations, 4);
+    CHECK(defaults.slop == 0.005f);
+    CHECK(defaults.correction == 0.8f);
+    CHECK(defaults.restVelocity == 0.1f);
+    CHECK(defaults.bounceBurial == 0.15f);
+    CHECK(defaults.sleepLinearVelocity == 0.05f);
+    CHECK(defaults.sleepAngularVelocity == 0.05f);
+    CHECK(defaults.sleepTime == 0.5f);
+    CHECK(defaults.sleepWakeDistance == 1e-4f);
+    CHECK(defaults.defaultFriction == 0.4f);
+    CHECK(defaults.defaultRestitution == 0.3f);
+    CHECK(defaults.stepHz == 60.0f);
+
+    const SolverSettings sane = defaults.Sanitised();
+    CHECK_MSG(sane == defaults, "Sanitised() of the defaults is the defaults, field for field");
+    CHECK_MSG(bitsOf(sane.slop) == bitsOf(defaults.slop) && bitsOf(sane.sleepWakeDistance) == bitsOf(defaults.sleepWakeDistance) &&
+                  bitsOf(sane.stepHz) == bitsOf(defaults.stepHz),
+              "and bit for bit");
+    CHECK_MSG(defaults.IsDefault() && PhysicsSettings{}.solver.IsDefault(), "a default-constructed block is default, and so is the one inside PhysicsSettings");
+
+    SolverSettings changed;
+    changed.sleepTime = 0.25f;
+    CHECK_MSG(!changed.IsDefault() && !(changed == defaults), "one field away from the default is not default");
+}
+
+static void testDefaultSettingsStepTheSameWhetherOrNotTheContextHoldsThem() {
+    // A CONSISTENCY CONTROL, not the old-versus-new proof: after S32 both arms read the same struct's defaults, so this passes before and after by
+    // construction, and it would not catch a mistyped default. What proves the change moved nothing is the set of records taken on the unmodified
+    // tree (the bench's checksums, kCanonical and the recorded trails, the pinned replays). What it does hold is that a context that carries the
+    // block and one that carries none are one world, bit for bit, through every path the settings reach.
+    entt::registry bare;
+    buildMixedWorld(bare);
+    entt::registry held;
+    buildMixedWorld(held);
+    held.ctx().insert_or_assign<PhysicsSettings>(PhysicsSettings{});
+    for (int step = 0; step < 300; ++step) {
+        PhysicsSystem::Update(bare, 1.0f / 60.0f);
+        PhysicsSystem::Update(held, 1.0f / 60.0f);
+    }
+    const std::vector<uint32_t> a = worldBits(bare);
+    const std::vector<uint32_t> b = worldBits(held);
+    CHECK_MSG(!a.empty() && a == b, "a mixed world stepped 300 times is the same in every bit with no PhysicsSettings in the context and with the defaults");
+
+    // And the premise, the one this case asserts: a body of the mixed world went to sleep, so the sleep rule (its thresholds, its time and its wake distance) is
+    // on the path the two arms were compared over. (Whether the rest of the world moved is held by the world's own bits above, which are not all one number.)
+    bool anySleeping = false;
+    for (const auto entity : bare.view<RigidBodyComponent>()) anySleeping = anySleeping || bare.get<RigidBodyComponent>(entity).isSleeping;
+    CHECK_MSG(anySleeping, "the mixed world has a body that went to sleep (the premise)");
+}
+
+// The depth to which the boxes of a stack sit in what is below them, summed, after two seconds. Six unit boxes on a floor whose top is at 0.
+static float stackInterpenetration(int iterations) {
+    entt::registry registry;
+    SolverSettings solver;
+    solver.velocityIterations = iterations;
+    setSolver(registry, solver);
+    makeStaticBox(registry, glm::vec3(0.0f, -0.5f, 0.0f), glm::vec3(20.0f, 1.0f, 20.0f));
+    std::vector<entt::entity> boxes;
+    for (int i = 0; i < 6; ++i) {
+        const auto box = makeBox(registry, glm::vec3(0.0f, 0.5f + static_cast<float>(i), 0.0f));
+        auto& body = registry.get<RigidBodyComponent>(box);
+        body.restitution = 0.0f;
+        body.allowSleep = false;
+        boxes.push_back(box);
+    }
+    stepFor(registry, 2.0f);
+    float below = 0.0f;   // the top of what is under the lowest box
+    float sum = 0.0f;
+    for (const auto box : boxes) {
+        const float bottom = registry.get<TransformComponent>(box).position.y - 0.5f;
+        sum += std::max(below - bottom, 0.0f);
+        below = registry.get<TransformComponent>(box).position.y + 0.5f;
+    }
+    return sum;
+}
+
+static void testMoreVelocityIterationsSettleAStackFurther() {
+    // The setting is READ: a stack of six boxes sinks into itself less the more times the solver revisits every contact. (Before S32 the count was a
+    // constant of eight, so the three arms below were one.)
+    const float one = stackInterpenetration(1);
+    const float eight = stackInterpenetration(8);
+    const float sixteen = stackInterpenetration(16);
+    std::printf("  six boxes, summed interpenetration after 2 s: 1 iteration %.5f m, 8 iterations %.5f m, 16 iterations %.5f m\n", one, eight, sixteen);
+    CHECK_MSG(one > eight, "one iteration leaves the stack more buried than eight: " + std::to_string(one) + " against " + std::to_string(eight));
+    CHECK_MSG(eight >= sixteen, "and eight no less than sixteen: " + std::to_string(eight) + " against " + std::to_string(sixteen));
+    CHECK_MSG(stackInterpenetration(8) == eight, "the number is reproducible");
+}
+
+// How deep a lone box sits in a static floor once it has settled, for a slop.
+static float restingOverlap(float slop, bool settingsInContext = true) {
+    entt::registry registry;
+    SolverSettings solver;
+    solver.slop = slop;
+    if (settingsInContext) setSolver(registry, solver);
+    makeStaticBox(registry, glm::vec3(0.0f, -0.5f, 0.0f), glm::vec3(20.0f, 1.0f, 20.0f));
+    const auto box = makeBox(registry, glm::vec3(0.0f, 0.55f, 0.0f));
+    auto& body = registry.get<RigidBodyComponent>(box);
+    body.restitution = 0.0f;
+    body.allowSleep = false;
+    stepFor(registry, 2.0f);
+    return 0.5f - registry.get<TransformComponent>(box).position.y;
+}
+
+// How far the tip of a five-link rope hangs below its anchor beyond its own length, for a number of joint passes.
+static float chainStretch(int jointIterations) {
+    entt::registry registry;
+    SolverSettings solver;
+    solver.jointIterations = jointIterations;
+    setSolver(registry, solver);
+    const glm::vec3 anchor(0.0f, 10.0f, 0.0f);
+    std::vector<entt::entity> chain;
+    for (int i = 0; i < 5; ++i) chain.push_back(makeJointBody(registry, glm::vec3(0.0f, anchor.y - 0.5f * static_cast<float>(i + 1), 0.0f)));
+    for (int i = 0; i < 5; ++i) {
+        auto& joint = (i == 0) ? hangFrom(registry, chain[0], anchor, 0.5f) : registry.emplace<JointComponent>(chain[static_cast<size_t>(i)]);
+        if (i > 0) {
+            joint.type = JointComponent::Type::Distance;
+            joint.connectedBody = chain[static_cast<size_t>(i - 1)];
+            joint.connectedAnchor = glm::vec3(0.0f);
+            joint.distance = 0.5f;
+        }
+    }
+    registry.get<RigidBodyComponent>(chain.back()).mass = 4.0f;
+    stepFor(registry, 1.5f);
+    return anchor.y - registry.get<TransformComponent>(chain.back()).position.y - 2.5f;
+}
+
+static void testSlopSetsHowDeepARestingBodySits() {
+    const float wide = restingOverlap(0.05f);
+    const float normal = restingOverlap(0.005f);
+    const float none = restingOverlap(0.0f);
+    std::printf("  a box resting on a floor sits in it by: slop 0.05 -> %.5f m, slop 0.005 -> %.5f m, slop 0 -> %.5f m\n", wide, normal, none);
+    CHECK_MSG(test::nearly(wide, 0.05f, 0.01f), "with a slop of 0.05 the box rests about 0.05 into the floor: " + std::to_string(wide));
+    CHECK_MSG(test::nearly(normal, 0.005f, 0.01f) && wide > normal + 0.02f, "and at the default about 0.005, a clear step shallower: " + std::to_string(normal));
+    CHECK_MSG(none < normal, "and with none the positional correction takes all it can: " + std::to_string(none));
+    CHECK_MSG(restingOverlap(0.005f, /*settingsInContext=*/false) == normal, "a world with no PhysicsSettings at all (the engine's own default) and an explicit 0.005 are one number");
+    CHECK_MSG(restingOverlap(0.005f) == normal, "(and the explicit 0.005 is reproducible)");
+
+    // The joint passes: a rope's links are coupled, so one sweep from the positions they all had at the start leaves it longer than it was built
+    // (the comment at the setting's old constant), and four, re-reading where each body has just been put, holds it.
+    const float oneSweep = chainStretch(1);
+    const float fourSweeps = chainStretch(4);
+    std::printf("  a five-link rope with a heavy tip hangs beyond its length by: 1 joint pass %.5f m, 4 passes %.5f m\n", oneSweep, fourSweeps);
+    CHECK_MSG(oneSweep > fourSweeps + 1e-4f, "one joint pass leaves the chain longer than four do: " + std::to_string(oneSweep) + " against " + std::to_string(fourSweeps));
+}
+
+static void testSleepSettings() {
+    // A body with nothing acting on it is still from the first step, so it sleeps when the sleep time has run. sleepTime is READ.
+    const auto stillBody = [](const SolverSettings& solver, int steps) {
+        entt::registry registry;
+        setSolver(registry, solver);
+        const auto body = makeBox(registry, glm::vec3(0.0f, 5.0f, 0.0f));
+        registry.get<RigidBodyComponent>(body).useGravity = false;
+        for (int i = 0; i < steps; ++i) PhysicsSystem::Update(registry, 1.0f / 60.0f);
+        return registry.get<RigidBodyComponent>(body).isSleeping;
+    };
+    SolverSettings quick;
+    quick.sleepTime = 0.1f;
+    CHECK_MSG(stillBody(quick, 12), "with a sleep time of 0.1 s a still body is asleep within 0.2 s");
+    CHECK_MSG(!stillBody(SolverSettings{}, 24), "and with the default 0.5 s it is not at 0.4 s");
+    CHECK_MSG(stillBody(SolverSettings{}, 36), "but is by 0.6 s (the premise: this body does sleep)");
+
+    // A body creeping at 0.08 m/s is not still at the default threshold of 0.05 and is at 0.1. (Sleeping zeroes its velocity.)
+    const auto creeper = [](const SolverSettings& solver) {
+        entt::registry registry;
+        setSolver(registry, solver);
+        const auto body = makeBox(registry, glm::vec3(0.0f, 5.0f, 0.0f));
+        auto& rigid = registry.get<RigidBodyComponent>(body);
+        rigid.useGravity = false;
+        rigid.velocity = glm::vec3(0.08f, 0.0f, 0.0f);
+        for (int i = 0; i < 90; ++i) PhysicsSystem::Update(registry, 1.0f / 60.0f);
+        return rigid.isSleeping;
+    };
+    SolverSettings tolerant;
+    tolerant.sleepLinearVelocity = 0.1f;
+    CHECK_MSG(!creeper(SolverSettings{}), "a body creeping at 0.08 m/s never sleeps at the default linear threshold");
+    CHECK_MSG(creeper(tolerant), "and sleeps with a threshold of 0.1");
+
+    // And the same for spin, the other threshold.
+    const auto spinner = [](const SolverSettings& solver) {
+        entt::registry registry;
+        setSolver(registry, solver);
+        const auto body = makeBox(registry, glm::vec3(0.0f, 5.0f, 0.0f));
+        auto& rigid = registry.get<RigidBodyComponent>(body);
+        rigid.useGravity = false;
+        rigid.angularDamping = 0.0f;
+        rigid.angularVelocity = glm::vec3(0.0f, 0.08f, 0.0f);
+        for (int i = 0; i < 90; ++i) PhysicsSystem::Update(registry, 1.0f / 60.0f);
+        return rigid.isSleeping;
+    };
+    SolverSettings spinTolerant;
+    spinTolerant.sleepAngularVelocity = 0.1f;
+    CHECK_MSG(!spinner(SolverSettings{}) && spinner(spinTolerant), "a body turning at 0.08 rad/s sleeps with an angular threshold of 0.1 and not with 0.05");
+
+    // A sleeper that something else moves wakes when it has moved further than the wake distance: 5e-4 is past the default 1e-4 and inside 1e-3.
+    // (Along each axis in turn: the test of the three is three comparisons, and a copy of one of them is a plausible slip.)
+    const auto moved = [](const SolverSettings& solver, int axis, float distance = 5e-4f) {
+        entt::registry registry;
+        setSolver(registry, solver);
+        const auto body = makeBox(registry, glm::vec3(0.0f, 5.0f, 0.0f));
+        registry.get<RigidBodyComponent>(body).useGravity = false;
+        for (int i = 0; i < 40; ++i) PhysicsSystem::Update(registry, 1.0f / 60.0f);
+        const bool asleep = registry.get<RigidBodyComponent>(body).isSleeping;
+        registry.get<TransformComponent>(body).position[axis] += distance;
+        PhysicsSystem::Update(registry, 1.0f / 60.0f);
+        return std::make_pair(asleep, registry.get<RigidBodyComponent>(body).isSleeping);
+    };
+    SolverSettings loose;
+    loose.sleepWakeDistance = 1e-3f;
+    for (int axis = 0; axis < 3; ++axis) {
+        const std::string name = std::string(1, "xyz"[axis]);
+        const auto atDefault = moved(SolverSettings{}, axis);
+        const auto atLoose = moved(loose, axis);
+        CHECK_MSG(atDefault.first && atLoose.first, "both sleepers were asleep before they were moved along " + name + " (the premise)");
+        CHECK_MSG(!atDefault.second, "a sleeper moved by 5e-4 along " + name + " wakes at the default wake distance");
+        CHECK_MSG(atLoose.second, "and stays asleep with a wake distance of 1e-3, along " + name);
+        // THE DEFAULT, held by what it does and not only by its literal (testDefaultSolverSettingsAreTheConstantsTheEngineAlwaysHad): the pre-change record of this
+        // card (the bench's three checksums, kCanonical, the trails) cannot see a mistyped wake distance, because none of those worlds nudges a lone sleeper by a
+        // hair; the S32 review raised the default by 10% and every one of them stood. So: 0.9e-4 is inside the 1e-4 and leaves the sleeper asleep, 1.1e-4 is past it.
+        const auto inside = moved(SolverSettings{}, axis, 0.9e-4f);
+        const auto past = moved(SolverSettings{}, axis, 1.1e-4f);
+        CHECK_MSG(inside.first && inside.second, "a sleeper moved by 0.9e-4 along " + name + " stays asleep at the default wake distance (1e-4)");
+        CHECK_MSG(past.first && !past.second, "and one moved by 1.1e-4 wakes");
+    }
+}
+
+// A ball of restitution 0.9 dropped so that it lands at `speed` on a bare floor; how fast it leaves.
+static float reboundOf(const SolverSettings& solver, float speed, float restitution = 0.9f) {
+    entt::registry registry;
+    setSolver(registry, solver);
+    makeStaticBox(registry, glm::vec3(0.0f, -0.5f, 0.0f), glm::vec3(20.0f, 1.0f, 20.0f));
+    const auto ball = makeSphere(registry, glm::vec3(0.0f, 0.5f + speed * speed / (2.0f * 9.81f), 0.0f));
+    auto& body = registry.get<RigidBodyComponent>(ball);
+    body.restitution = restitution;
+    body.allowSleep = false;
+    float best = 0.0f;
+    for (int i = 0; i < 90; ++i) {
+        PhysicsSystem::Update(registry, 1.0f / 60.0f);
+        best = std::max(best, body.velocity.y);
+    }
+    return best;
+}
+
+// The height above the floor at which a bouncing box turns round, for a burial; the friction branch's own dropped-1-m case.
+static float turnRoundGap(float bounceBurial) {
+    PhysicsMaterialComponent surface;
+    surface.restitution = 0.5f;
+    surface.friction = 0.4f;
+    entt::registry registry;
+    SolverSettings solver;
+    solver.bounceBurial = bounceBurial;
+    setSolver(registry, solver);
+    makeFloorWithMaterial(registry, &surface);
+    const auto box = makeBox(registry, glm::vec3(0.0f, 2.0f, 0.0f));
+    auto& body = registry.get<RigidBodyComponent>(box);
+    body.restitution = 0.5f;
+    body.freezeRotation = true;
+    body.allowSleep = false;
+    float previous = 0.0f;
+    for (int tick = 0; tick < 240; ++tick) {
+        PhysicsSystem::Update(registry, 1.0f / 60.0f);
+        const float velocity = body.velocity.y;
+        if (previous < -1.0f && velocity > 0.0f) return registry.get<TransformComponent>(box).position.y - 0.5f - 0.5f;
+        previous = velocity;
+    }
+    return -1.0f;
+}
+
+static void testRestVelocityAndBounceBurialSettings() {
+    // A ball of restitution 0.9 landing at 2 m/s bounces: the approach is above the larger of restVelocity and what gravity adds in two steps.
+    // With a rest velocity of 3 it is below it, and the landing is killed.
+    SolverSettings numb;
+    numb.restVelocity = 3.0f;
+    const float atDefault = reboundOf(SolverSettings{}, 2.0f);
+    const float withHighRest = reboundOf(numb, 2.0f);
+    std::printf("  a restitution 0.9 ball landing at 2 m/s leaves at %.4f m/s (default), %.4f m/s (restVelocity 3)\n", atDefault, withHighRest);
+    CHECK_MSG(atDefault > 1.0f, "a ball landing at 2 m/s bounces at the default rest velocity: " + std::to_string(atDefault));
+    CHECK_MSG(withHighRest < 0.1f, "and does not with a rest velocity of 3: " + std::to_string(withHighRest));
+
+    // The bounce at the touch and not before it (the friction branch's rule): the box turns round at the floor, and with no burial allowed the
+    // speculative contact gets its bounce at once, a step's travel above the floor, as it did before the rule.
+    const float buried = turnRoundGap(0.15f);
+    const float none = turnRoundGap(0.0f);
+    std::printf("  a restitution 0.5 box dropped 1 m turns round %.4f m above the floor (burial 0.15) and %.4f m above it (burial 0)\n", buried, none);
+    CHECK_MSG(buried < 0.02f, "with the default burial it turns round at the floor (a centimetre into it, as the touch's own bounce does): " + std::to_string(buried));
+    CHECK_MSG(none > 0.03f && none > buried + 0.04f, "with a burial of 0 it turns round above it, the behaviour the rule removed: " + std::to_string(none));
+}
+
+// How far a box shot along a floor at 3 m/s slides in 2 s. `floorKind` 0 is a bare static collider, 1 one with a PhysicsMaterialComponent of
+// friction 0.4, 2 a kinematic body of friction 0.4.
+static float slideOver(const SolverSettings& solver, int floorKind) {
+    entt::registry registry;
+    setSolver(registry, solver);
+    const auto floorBody = makeStaticBox(registry, glm::vec3(0.0f, -0.5f, 0.0f), glm::vec3(40.0f, 1.0f, 20.0f));
+    if (floorKind == 1) {
+        PhysicsMaterialComponent surface;
+        surface.friction = 0.4f;
+        surface.restitution = 0.0f;
+        registry.emplace<PhysicsMaterialComponent>(floorBody, surface);
+    } else if (floorKind == 2) {
+        auto& body = registry.emplace<RigidBodyComponent>(floorBody);
+        body.isKinematic = true;
+        body.friction = 0.4f;
+        body.restitution = 0.0f;
+    }
+    const auto box = makeBox(registry, glm::vec3(-10.0f, 0.5f, 0.0f), 1.0f, glm::vec3(1.0f, 1.0f, 1.0f));
+    auto& body = registry.get<RigidBodyComponent>(box);
+    body.friction = 0.4f;
+    body.restitution = 0.0f;
+    body.freezeRotation = true;
+    body.allowSleep = false;
+    stepFor(registry, 0.3f);
+    const float start = registry.get<TransformComponent>(box).position.x;
+    body.velocity.x = 3.0f;
+    stepFor(registry, 2.0f);
+    return registry.get<TransformComponent>(box).position.x - start;
+}
+
+// The fastest the ball leaves a floor it lands on from 0.5 m, when the ball's own restitution is 0 (so the floor decides): floorKind 0 is a bare
+// static collider, 1 a floor with a PhysicsMaterialComponent of restitution 0.
+static float reboundOffFloor(const SolverSettings& solver, int floorKind) {
+    entt::registry registry;
+    setSolver(registry, solver);
+    const auto floorBody = makeStaticBox(registry, glm::vec3(0.0f, -0.5f, 0.0f), glm::vec3(20.0f, 1.0f, 20.0f));
+    if (floorKind == 1) {
+        PhysicsMaterialComponent surface;
+        surface.friction = 0.4f;
+        surface.restitution = 0.0f;
+        registry.emplace<PhysicsMaterialComponent>(floorBody, surface);
+    }
+    const auto ball = makeSphere(registry, glm::vec3(0.0f, 1.0f, 0.0f));
+    auto& body = registry.get<RigidBodyComponent>(ball);
+    body.restitution = 0.0f;
+    body.allowSleep = false;
+    float best = 0.0f;
+    for (int i = 0; i < 90; ++i) {
+        PhysicsSystem::Update(registry, 1.0f / 60.0f);
+        best = std::max(best, body.velocity.y);
+    }
+    return best;
+}
+
+static void testDefaultMaterialAppliesOnlyToCollidersWithNoBodyAndNoMaterial() {
+    // FRICTION. The default is the geometric mean's other side for a collider that has neither a rigid body nor a material: with a default of 0 the
+    // mean is 0 and a box slides on. A floor that carries a PhysicsMaterialComponent, and a kinematic floor (a rigid body: its own friction), do
+    // not read the default at all.
+    SolverSettings ice;
+    ice.defaultFriction = 0.0f;
+    const float stopped = slideOver(SolverSettings{}, 0);
+    const float slid = slideOver(ice, 0);
+    std::printf("  a box shot along a bare floor at 3 m/s slides %.3f m (defaultFriction 0.4) and %.3f m (defaultFriction 0)\n", stopped, slid);
+    CHECK_MSG(test::nearly(stopped, 9.0f / (2.0f * 0.4f * 9.81f), 0.12f), "at the default it stops where mu = 0.4 says, about 1.15 m: " + std::to_string(stopped));
+    CHECK_MSG(slid > 3.0f * stopped, "with a default friction of 0 it slides on, " + std::to_string(slid) + " m");
+    CHECK_MSG(slideOver(ice, 1) == slideOver(SolverSettings{}, 1), "a floor with a material is not touched by it");
+    CHECK_MSG(slideOver(ice, 2) == slideOver(SolverSettings{}, 2), "nor is a kinematic floor");
+    CHECK_MSG(test::nearly(slideOver(SolverSettings{}, 1), stopped, 0.02f), "(and a material of 0.4 is the default's own 0.4: the control that the arms above differ by the setting)");
+
+    // RESTITUTION. The ball's own is 0 and lands above the rest threshold (0.5 m, 3.1 m/s against 2|g|dt = 0.327), and the floor's restitution is the
+    // larger side: 0.3 at the default, which returns 0.3 of the approach.
+    SolverSettings dead;
+    dead.defaultRestitution = 0.0f;
+    SolverSettings lively;
+    lively.defaultRestitution = 0.9f;
+    const float atDefault = reboundOffFloor(SolverSettings{}, 0);
+    const float withDead = reboundOffFloor(dead, 0);
+    const float withLively = reboundOffFloor(lively, 0);
+    std::printf("  a restitution 0 ball landing on a bare floor from 0.5 m leaves at %.3f (default 0.3), %.3f (0) and %.3f (0.9) m/s\n", atDefault, withDead, withLively);
+    CHECK_MSG(test::nearly(atDefault, 0.3f * std::sqrt(2.0f * 9.81f * 0.5f), 0.25f), "at the default the rebound is about 0.3 of the approach: " + std::to_string(atDefault));
+    CHECK_MSG(withDead < 0.1f, "at 0 there is none: " + std::to_string(withDead));
+    CHECK_MSG(withLively > 2.0f * atDefault, "and at 0.9 it is clearly larger: " + std::to_string(withLively));
+    CHECK_MSG(reboundOffFloor(dead, 1) == reboundOffFloor(SolverSettings{}, 1) && reboundOffFloor(lively, 1) == reboundOffFloor(SolverSettings{}, 1),
+              "a floor with a PhysicsMaterialComponent is unaffected by all three");
+}
+
+static void testOutOfRangeSettingsAreClamped() {
+    // Sanitised() is where a value from code, a scene or the Inspector is made safe to use as a loop bound, a divisor and an argument of lround.
+    constexpr float kNaN = std::numeric_limits<float>::quiet_NaN();
+    constexpr float kInf = std::numeric_limits<float>::infinity();
+    const SolverSettings defaults;
+
+    SolverSettings wild;
+    wild.velocityIterations = 0;
+    wild.jointIterations = 1000;
+    const SolverSettings first = wild.Sanitised();
+    CHECK_MSG(first.velocityIterations == 1 && first.jointIterations == 64, "iterations are held to 1 to 64: 0 is 1 and 1000 is 64");
+    wild.velocityIterations = -5;
+    wild.jointIterations = 64;
+    CHECK_MSG(wild.Sanitised().velocityIterations == 1 && wild.Sanitised().jointIterations == 64, "a negative count is 1, and 64 is 64");
+    wild.velocityIterations = std::numeric_limits<int>::min();
+    wild.jointIterations = std::numeric_limits<int>::max();
+    CHECK_MSG(wild.Sanitised().velocityIterations == 1 && wild.Sanitised().jointIterations == 64, "and so are the ends of an int");
+
+    SolverSettings negative;
+    negative.slop = -0.5f;
+    negative.restVelocity = -1.0f;
+    negative.bounceBurial = -2.0f;
+    negative.sleepLinearVelocity = -3.0f;
+    negative.sleepAngularVelocity = -4.0f;
+    negative.sleepTime = -5.0f;
+    negative.sleepWakeDistance = -6.0f;
+    negative.defaultFriction = -7.0f;
+    negative.defaultRestitution = -8.0f;
+    const SolverSettings floored = negative.Sanitised();
+    const float zeros[] = {floored.slop, floored.restVelocity, floored.bounceBurial, floored.sleepLinearVelocity, floored.sleepAngularVelocity,
+                           floored.sleepTime, floored.sleepWakeDistance, floored.defaultFriction, floored.defaultRestitution};
+    bool allPositiveZero = true;
+    for (const float z : zeros) allPositiveZero = allPositiveZero && bitsOf(z) == bitsOf(0.0f);
+    CHECK_MSG(allPositiveZero, "every length, time, speed and material number below zero is +0, bit for bit");
+
+    SolverSettings minusZero;
+    minusZero.slop = -0.0f;
+    minusZero.sleepTime = -0.0f;
+    minusZero.defaultFriction = -0.0f;
+    minusZero.correction = -0.0f;
+    CHECK_MSG(bitsOf(minusZero.Sanitised().slop) == bitsOf(0.0f) && bitsOf(minusZero.Sanitised().sleepTime) == bitsOf(0.0f) &&
+                  bitsOf(minusZero.Sanitised().defaultFriction) == bitsOf(0.0f) && bitsOf(minusZero.Sanitised().correction) == bitsOf(0.0f),
+              "a -0 is +0 (the hash reads bits), the correction's too");
+
+    SolverSettings ranges;
+    ranges.correction = 7.0f;
+    ranges.stepHz = 1.0f;
+    CHECK_MSG(ranges.Sanitised().correction == 1.0f && ranges.Sanitised().stepHz == 15.0f, "correction is held to 0 to 1 and the step rate to 15 to 480: 7 is 1, a step rate of 1 is 15");
+    ranges.correction = -1.0f;
+    ranges.stepHz = 9000.0f;
+    CHECK_MSG(ranges.Sanitised().correction == 0.0f && ranges.Sanitised().stepHz == 480.0f, "-1 is 0 and 9000 is 480");
+
+    // Anything that is not a finite number goes back to its OWN default, field by field.
+    for (const float bad : {kNaN, kInf, -kInf}) {
+        SolverSettings broken;
+        broken.slop = bad;
+        broken.correction = bad;
+        broken.restVelocity = bad;
+        broken.bounceBurial = bad;
+        broken.sleepLinearVelocity = bad;
+        broken.sleepAngularVelocity = bad;
+        broken.sleepTime = bad;
+        broken.sleepWakeDistance = bad;
+        broken.defaultFriction = bad;
+        broken.defaultRestitution = bad;
+        broken.stepHz = bad;
+        const SolverSettings healed = broken.Sanitised();
+        CHECK_MSG(healed == defaults && healed.IsDefault(), "a NaN or an infinity in any float field is that field's default (" + std::to_string(bad) + ")");
+    }
+
+    // IsDefault() is the block AS STORED, and Sanitised().IsDefault() is the block as used: a NaN assigned from code is not the default block (it is not even equal to
+    // itself), and it is what the solver, the scene text and the hash treat as one. Which of the two a caller asks is its choice, and the Inspector asks the first so that a
+    // bad number shows as changed and its Reset repairs it (see testTheInspectorsRowsMarkWhatIsStoredAndNotWhatIsUsed).
+    SolverSettings stored;
+    stored.slop = kNaN;
+    CHECK_MSG(!stored.IsDefault() && stored.Sanitised().IsDefault(), "a block holding a NaN is not default as stored and is default as used");
+    CHECK_MSG(!(stored == stored), "(and it is not even equal to itself: a NaN is never equal to anything)");
+
+    // A value in range is left exactly as it is, however odd.
+    SolverSettings tuned;
+    tuned.velocityIterations = 12;
+    tuned.jointIterations = 7;
+    tuned.slop = 0.0123456789f;
+    tuned.correction = 0.35f;
+    tuned.stepHz = 77.123456f;
+    CHECK_MSG(tuned.Sanitised() == tuned && !tuned.Sanitised().IsDefault(), "a value in range survives Sanitised() untouched");
+    CHECK_MSG(tuned.Sanitised().Sanitised() == tuned.Sanitised(), "and Sanitised() is idempotent");
+}
+
+static void testStepSettingSplitsATickIntoSubsteps() {
+    constexpr float kNaN = std::numeric_limits<float>::quiet_NaN();
+    constexpr float kInf = std::numeric_limits<float>::infinity();
+    const float sixtieth = 1.0f / 60.0f;
+    const SolverSettings at60;
+    SolverSettings at120;
+    at120.stepHz = 120.0f;
+    SolverSettings at90;
+    at90.stepHz = 90.0f;
+
+    // At the default rate the answer is the expression the app computed before there was a setting: max(1, lround(tick / (1/60))) steps of
+    // tick / count.
+    const auto legacy = [](float tick) {
+        const int count = std::max(1, static_cast<int>(std::lround(tick / (1.0f / 60.0f))));
+        return SolverSettings::Substep{count, tick / static_cast<float>(count)};
+    };
+    // (0.125, 0.175 and 0.225 are where dividing the tick by the step and multiplying it by the rate round differently: 7 steps and not 8 for an 8 Hz tick.)
+    for (const float tick : {1.0f / 60.0f, 1.0f / 20.0f, 1.0f / 30.0f, 1.0f / 240.0f, 1.0f / 45.0f, 0.1f, 0.0001f, 0.125f, 0.175f, 0.225f}) {
+        const SolverSettings::Substep now = at60.Substeps(tick);
+        const SolverSettings::Substep then = legacy(tick);
+        CHECK_MSG(now.count == then.count && bitsOf(now.step) == bitsOf(then.step), "at 60 Hz a tick of " + std::to_string(tick) + " s splits as it always did");
+    }
+
+    CHECK_MSG(at60.Substeps(0.125f).count == 7, "an 8 Hz tick at 60 Hz is seven steps, as dividing the tick by the step has always rounded it");
+    const auto one = at60.Substeps(sixtieth);
+    CHECK_MSG(one.count == 1 && bitsOf(one.step) == bitsOf(1.0f / 60.0f), "a 1/60 tick at 60 Hz is one step of 1/60, bit for bit");
+    const auto three = at60.Substeps(1.0f / 20.0f);
+    CHECK_MSG(three.count == 3 && bitsOf(three.step) == bitsOf(1.0f / 60.0f), "a 1/20 tick at 60 Hz is three steps of 1/60");
+    const auto two = at120.Substeps(sixtieth);
+    CHECK_MSG(two.count == 2 && bitsOf(two.step) == bitsOf(1.0f / 120.0f), "a 1/60 tick at 120 Hz is two steps of 1/120");
+    const auto rounded = at90.Substeps(sixtieth);
+    CHECK_MSG(rounded.count == 2 && bitsOf(rounded.step) == bitsOf(1.0f / 120.0f), "90 Hz under a 60 Hz tick is rounded to two steps, which is really 120 Hz");
+
+    // A tick shorter than a step is still one step (a world that never moves is not a setting), at the tick's own length.
+    const auto fine = at60.Substeps(1.0f / 240.0f);
+    CHECK_MSG(fine.count == 1 && bitsOf(fine.step) == bitsOf(1.0f / 240.0f), "a tick shorter than the step is one step of its own length");
+    SolverSettings slow;
+    slow.stepHz = 15.0f;
+    CHECK_MSG(slow.Substeps(sixtieth).count == 1 && bitsOf(slow.Substeps(sixtieth).step) == bitsOf(sixtieth), "a rate below the tick's own cannot slow the step: 15 Hz under a 60 Hz tick is one 1/60 step");
+
+    // A tick that is not a length is the default tick; one that is enormous is capped.
+    for (const float bad : {kNaN, kInf, -kInf, 0.0f, -1.0f}) {
+        const auto fallback = at60.Substeps(bad);
+        CHECK_MSG(fallback.count == 1 && bitsOf(fallback.step) == bitsOf(sixtieth), "a tick of " + std::to_string(bad) + " falls back to 1/60");
+    }
+    const auto huge = at60.Substeps(1.0e9f);
+    CHECK_MSG(huge.count == 1024 && std::isfinite(huge.step) && huge.step > 0.0f, "a huge tick is 1024 steps and no more");
+
+    // The step rate is read sanitised by Substeps itself, so a NaN there is 60 Hz and not whatever lround does with it.
+    SolverSettings broken;
+    broken.stepHz = kNaN;
+    CHECK_MSG(broken.Substeps(1.0f / 20.0f).count == 3 && bitsOf(broken.Substeps(1.0f / 20.0f).step) == bitsOf(1.0f / 60.0f), "a NaN step rate is 60 Hz");
+    broken.stepHz = kInf;
+    CHECK_MSG(broken.Substeps(1.0f / 20.0f).count == 3, "and so is an infinite one");
+    broken.stepHz = 1.0e6f;
+    CHECK_MSG(broken.Substeps(sixtieth).count == 8, "an absurd one is the ceiling, 480 Hz: eight steps of a 60 Hz tick");
+}
+
+static void testSettingsSetFromCodeAreSanitisedBeforeTheSolverReadsThem() {
+    // THE CONTEXT OBJECT IS WRITTEN BY CODE: a game assigns a whole PhysicsSettings every tick and the Inspector edits it in place, neither through the
+    // scene reader. So the solver reads it through Sanitised(). Each arm below puts an unsafe value straight into the context, steps a mixed world
+    // 120 times, and must be the world stepped with the corresponding Sanitised() values, bit for bit, with every number finite.
+    constexpr float kNaN = std::numeric_limits<float>::quiet_NaN();
+    constexpr float kInf = std::numeric_limits<float>::infinity();
+    struct Arm {
+        const char* what;
+        SolverSettings raw;
+        bool read;   // Update reads this setting (stepHz is the app's, so its arm only shows that nothing breaks)
+    };
+    std::vector<Arm> arms;
+    {
+        Arm arm{"velocityIterations 0", {}, true};
+        arm.raw.velocityIterations = 0;
+        arms.push_back(arm);
+    }
+    {
+        Arm arm{"velocityIterations -5", {}, true};
+        arm.raw.velocityIterations = -5;
+        arms.push_back(arm);
+    }
+    {
+        Arm arm{"jointIterations 0", {}, true};
+        arm.raw.jointIterations = 0;
+        arms.push_back(arm);
+    }
+    {
+        Arm arm{"slop NaN", {}, false};
+        arm.raw.slop = kNaN;
+        arms.push_back(arm);
+    }
+    {
+        Arm arm{"slop -1", {}, true};
+        arm.raw.slop = -1.0f;
+        arms.push_back(arm);
+    }
+    {
+        Arm arm{"correction 7", {}, true};
+        arm.raw.correction = 7.0f;
+        arms.push_back(arm);
+    }
+    {
+        Arm arm{"stepHz NaN", {}, false};
+        arm.raw.stepHz = kNaN;
+        arms.push_back(arm);
+    }
+    {
+        Arm arm{"sleepTime NaN, restVelocity -inf, bounceBurial inf", {}, false};
+        arm.raw.sleepTime = kNaN;
+        arm.raw.restVelocity = -kInf;
+        arm.raw.bounceBurial = kInf;
+        arms.push_back(arm);
+    }
+    {
+        Arm arm{"defaultFriction -3 and defaultRestitution 40", {}, true};
+        arm.raw.defaultFriction = -3.0f;
+        arm.raw.defaultRestitution = 40.0f;
+        arms.push_back(arm);
+    }
+
+    const auto run = [](const SolverSettings& solver) {
+        entt::registry registry;
+        buildMixedWorld(registry);
+        setSolver(registry, solver);
+        for (int step = 0; step < 120; ++step) PhysicsSystem::Update(registry, 1.0f / 60.0f);
+        return registry;
+    };
+    const std::vector<uint32_t> defaultWorld = [&] {
+        entt::registry registry = run(SolverSettings{});
+        return worldBits(registry);
+    }();
+
+    for (const Arm& arm : arms) {
+        entt::registry raw = run(arm.raw);
+        entt::registry sane = run(arm.raw.Sanitised());
+        const std::vector<uint32_t> rawBits = worldBits(raw);
+        bool finite = true;
+        for (const auto entity : raw.view<TransformComponent>()) {
+            const auto& transform = raw.get<TransformComponent>(entity);
+            finite = finite && std::isfinite(transform.position.x) && std::isfinite(transform.position.y) && std::isfinite(transform.position.z);
+            if (const auto* body = raw.try_get<RigidBodyComponent>(entity)) {
+                finite = finite && std::isfinite(body->velocity.x) && std::isfinite(body->velocity.y) && std::isfinite(body->velocity.z);
+            }
+        }
+        CHECK_MSG(finite, std::string(arm.what) + ": every body stays finite");
+        CHECK_MSG(rawBits == worldBits(sane), std::string(arm.what) + ": the world is the one stepped with the Sanitised() values, in every bit");
+        if (arm.read) {
+            CHECK_MSG(rawBits != defaultWorld,
+                      std::string(arm.what) + ": and it is not the default world (the premise: the setting reaches the solver, sanitised)");
+        } else {
+            CHECK_MSG(rawBits == defaultWorld, std::string(arm.what) + ": a value that sanitises to the defaults steps as the defaults do");
+        }
+    }
+
+    SolverSettings noRate;
+    noRate.stepHz = kNaN;
+    CHECK_MSG(noRate.Substeps(1.0f / 60.0f).count == 1 && noRate.Substeps(1.0f / 20.0f).count == 3, "and a NaN step rate does not reach std::lround");
+}
+
+// How fast a ball of restitution 0.9 leaves the world ground plane when it lands on it from `drop` metres.
+static float planeRebound(const SolverSettings& solver, float drop) {
+    entt::registry registry;
+    PhysicsSettings settings;
+    settings.hasGroundPlane = true;
+    settings.groundPlaneY = 0.0f;
+    settings.solver = solver;
+    registry.ctx().insert_or_assign<PhysicsSettings>(std::move(settings));
+    const auto ball = makeSphere(registry, glm::vec3(0.0f, 0.5f + drop, 0.0f));
+    auto& body = registry.get<RigidBodyComponent>(ball);
+    body.restitution = 0.9f;
+    body.allowSleep = false;
+    float best = 0.0f;
+    for (int i = 0; i < 120; ++i) {
+        PhysicsSystem::Update(registry, 1.0f / 60.0f);
+        best = std::max(best, body.velocity.y);
+    }
+    return best;
+}
+
+static void testRestVelocityAlsoStopsALandingOnTheWorldGroundPlane() {
+    // The rest velocity has a second use site, away from the contacts: a body that lands on the world ground plane is reflected, and stops dead if what
+    // is left is slower than this. A ball of 0.9 landing at 2 m/s leaves at 1.8: it is under a rest velocity of 3 and over the default 0.1.
+    SolverSettings numb;
+    numb.restVelocity = 3.0f;
+    const float drop = 2.0f * 2.0f / (2.0f * 9.81f);   // 2 m/s
+    const float atDefault = planeRebound(SolverSettings{}, drop);
+    const float withHighRest = planeRebound(numb, drop);
+    std::printf("  a restitution 0.9 ball landing at 2 m/s on the world plane leaves at %.4f m/s (default), %.4f m/s (restVelocity 3)\n", atDefault, withHighRest);
+    CHECK_MSG(atDefault > 1.0f, "on the ground plane a landing at 2 m/s bounces at the default rest velocity: " + std::to_string(atDefault));
+    CHECK_MSG(withHighRest < 0.1f, "and is stopped dead by a rest velocity of 3: " + std::to_string(withHighRest));
+}
+
+static void testAJointedSleeperWakesWhenItsNeighbourMovesFasterThanTheSleepThresholds() {
+    // The joint wake rule (a sleeper wakes when the body it is jointed to is stirring) has its own use sites of the two sleep speeds, separate from the
+    // still test's: a neighbour counts as stirring when it moves or turns at or above them. A slack rope is the joint, so that no impulse passes and the
+    // wake is the only thing that differs.
+    const auto sleeperAfter = [](const SolverSettings& solver, bool turn) {
+        entt::registry registry;
+        setSolver(registry, solver);
+        const auto sleeper = makeJointBody(registry, glm::vec3(0.0f, 5.0f, 0.0f));
+        const auto neighbour = makeJointBody(registry, glm::vec3(1.0f, 5.0f, 0.0f));
+        registry.get<RigidBodyComponent>(sleeper).useGravity = false;
+        registry.get<RigidBodyComponent>(sleeper).allowSleep = true;
+        registry.get<RigidBodyComponent>(neighbour).useGravity = false;   // allowSleep stays false: the neighbour is always awake
+        auto& joint = registry.emplace<JointComponent>(sleeper);
+        joint.type = JointComponent::Type::Distance;
+        joint.connectedBody = neighbour;
+        joint.distance = 10.0f;
+        joint.rope = true;
+        for (int i = 0; i < 40; ++i) PhysicsSystem::Update(registry, 1.0f / 60.0f);
+        const bool wasAsleep = registry.get<RigidBodyComponent>(sleeper).isSleeping;
+        if (turn) {
+            registry.get<RigidBodyComponent>(neighbour).angularVelocity = glm::vec3(0.0f, 0.3f, 0.0f);
+        } else {
+            registry.get<RigidBodyComponent>(neighbour).velocity = glm::vec3(0.3f, 0.0f, 0.0f);
+        }
+        PhysicsSystem::Update(registry, 1.0f / 60.0f);
+        return std::make_pair(wasAsleep, registry.get<RigidBodyComponent>(sleeper).isSleeping);
+    };
+    SolverSettings deaf;
+    deaf.sleepLinearVelocity = 1.0f;
+    deaf.sleepAngularVelocity = 1.0f;
+    const auto linearDefault = sleeperAfter(SolverSettings{}, false);
+    const auto linearDeaf = sleeperAfter(deaf, false);
+    const auto angularDefault = sleeperAfter(SolverSettings{}, true);
+    const auto angularDeaf = sleeperAfter(deaf, true);
+    CHECK_MSG(linearDefault.first && linearDeaf.first && angularDefault.first && angularDeaf.first, "the sleeper was asleep before the neighbour moved (the premise)");
+    CHECK_MSG(!linearDefault.second, "a neighbour moving at 0.3 m/s wakes the sleeper at the default linear threshold");
+    CHECK_MSG(linearDeaf.second, "and does not at a threshold of 1: it is not stirring");
+    CHECK_MSG(!angularDefault.second, "a neighbour turning at 0.3 rad/s wakes it at the default angular threshold");
+    CHECK_MSG(angularDeaf.second, "and does not at a threshold of 1");
+}
+
+// How far a box with no gravity and no velocity, overlapping what is under it by 0.1 m, is moved by ONE step, for a correction. With `ceiling` it is
+// wedged: a second plate overlaps it by 0.1 m from above as well. A pair is ordered by where each body begins along x: with `boxFirst` the box is wider than
+// the plates and so comes first in each pair (it is "body A" and the plate "body B"), and otherwise the plates are wide and the box is second.
+static float correctedBy(float correction, bool ceiling, bool boxFirst) {
+    entt::registry registry;
+    SolverSettings solver;
+    solver.correction = correction;
+    setSolver(registry, solver);
+    const glm::vec3 plate = boxFirst ? glm::vec3(1.0f, 1.0f, 1.0f) : glm::vec3(10.0f, 1.0f, 10.0f);
+    makeStaticBox(registry, glm::vec3(0.0f, -0.9f, 0.0f), plate);   // its top is at -0.4
+    if (ceiling) makeStaticBox(registry, glm::vec3(0.0f, 0.9f, 0.0f), plate);   // its underside is at +0.4
+    const auto box = makeBox(registry, glm::vec3(0.0f), 1.0f, boxFirst ? glm::vec3(3.0f, 1.0f, 1.0f) : glm::vec3(1.0f));
+    auto& body = registry.get<RigidBodyComponent>(box);
+    body.useGravity = false;
+    body.allowSleep = false;
+    body.restitution = 0.0f;
+    PhysicsSystem::Update(registry, 1.0f / 60.0f);
+    return registry.get<TransformComponent>(box).position.y;
+}
+
+static void testCorrectionSetsHowMuchOfTheOverlapAStepRemoves() {
+    // The position is pushed out by `correction` of what is beyond the slop: a box 0.1 m into its floor is 0.095 beyond, so it moves 0.095 at 1, 0.076 at
+    // the default 0.8, 0.038 at 0.4 and not at all at 0. Both ways round in the pair (see correctedBy): the two sides are two lines of the solver.
+    for (const bool boxFirst : {false, true}) {
+        const std::string which = boxFirst ? "box first: " : "box second: ";
+        const float whole = correctedBy(1.0f, false, boxFirst);
+        const float normal = correctedBy(0.8f, false, boxFirst);
+        const float partial = correctedBy(0.4f, false, boxFirst);
+        const float none = correctedBy(0.0f, false, boxFirst);
+        std::printf("  %sa box 0.1 m into its floor moves %.5f (correction 1), %.5f (0.8), %.5f (0.4), %.5f (0) in one step\n", which.c_str(), whole, normal, partial, none);
+        CHECK_MSG(test::nearly(whole, 0.095f, 0.002f), which + "a correction of 1 removes all that is beyond the slop: " + std::to_string(whole));
+        CHECK_MSG(test::nearly(normal, 0.076f, 0.002f) && correctedBy(0.8f, false, boxFirst) == normal, which + "the default 0.8 removes four fifths of it: " + std::to_string(normal));
+        CHECK_MSG(test::nearly(partial, 0.038f, 0.002f), which + "0.4 removes two fifths of it: " + std::to_string(partial));
+        CHECK_MSG(none == 0.0f, which + "and 0 removes none: " + std::to_string(none));
+
+        // WEDGED between two plates, the second pair is resolved from where the first left the box (the cached bounds are moved with it, or a body between
+        // two others is pushed twice as far as it should be): the second push is c * (0.1 + c * 0.095 - slop), and the net of the two is c squared
+        // times what is beyond the slop, whichever plate came first: 0.095 at 1, 0.0608 at 0.8, 0.0238 at 0.5. A correction that reaches the position but
+        // not the bounds (or the bounds but not the position) is a different number.
+        for (const auto& [correction, expected] : {std::pair{1.0f, 0.095f}, std::pair{0.8f, 0.0608f}, std::pair{0.5f, 0.02375f}}) {
+            const float net = std::fabs(correctedBy(correction, true, boxFirst));
+            CHECK_MSG(test::nearly(net, expected, 0.002f),
+                      which + "wedged, a correction of " + std::to_string(correction) + " moves the box " + std::to_string(net) + " m net, " + std::to_string(expected) + " expected");
+        }
+    }
+}
+
+// The bare collider as the SECOND body of its pair: a pair is ordered by where each body begins along x, so a slab wider than the block under it comes
+// first and the block (a collider with no body and no material) is the second. `slide` shoots the slab along the block at 1.5 m/s and returns how far it
+// goes in 2 s; otherwise it drops the slab (its own restitution 0) 0.5 m onto the block and returns the fastest it leaves at.
+static float onABareBlock(const SolverSettings& solver, bool slide) {
+    entt::registry registry;
+    setSolver(registry, solver);
+    makeStaticBox(registry, glm::vec3(0.0f, -0.5f, 0.0f), glm::vec3(2.0f, 1.0f, 2.0f));   // x from -1 to 1, its top at 0
+    const auto slab = makeBox(registry, glm::vec3(0.0f, slide ? 0.5f : 1.0f, 0.0f), 1.0f, glm::vec3(10.0f, 1.0f, 4.0f));
+    auto& body = registry.get<RigidBodyComponent>(slab);
+    body.friction = 0.4f;
+    body.restitution = 0.0f;
+    body.freezeRotation = true;
+    body.allowSleep = false;
+    if (slide) {
+        stepFor(registry, 0.3f);
+        const float start = registry.get<TransformComponent>(slab).position.x;
+        body.velocity.x = 1.5f;
+        stepFor(registry, 2.0f);
+        return registry.get<TransformComponent>(slab).position.x - start;
+    }
+    float best = 0.0f;
+    for (int i = 0; i < 90; ++i) {
+        PhysicsSystem::Update(registry, 1.0f / 60.0f);
+        best = std::max(best, body.velocity.y);
+    }
+    return best;
+}
+
+static void testTheDefaultMaterialIsTheMissingSideOfEitherSideOfAPair() {
+    // The same two checks as the bare floor's, with the bare collider second in its pair (a slab on a block), so that the two sides of the material code are
+    // each read: friction stops the slab where mu = 0.4 says (1.5 m/s: 0.287 m), and with a default friction of 0 it slides on; a landing returns 0.3 of its
+    // approach, and nothing at a default restitution of 0.
+    SolverSettings ice;
+    ice.defaultFriction = 0.0f;
+    SolverSettings dead;
+    dead.defaultRestitution = 0.0f;
+    SolverSettings lively;
+    lively.defaultRestitution = 0.9f;
+    const float stopped = onABareBlock(SolverSettings{}, true);
+    const float slid = onABareBlock(ice, true);
+    std::printf("  a slab shot along a bare block at 1.5 m/s slides %.3f m (defaultFriction 0.4) and %.3f m (0)\n", stopped, slid);
+    CHECK_MSG(test::nearly(stopped, 2.25f / (2.0f * 0.4f * 9.81f), 0.06f), "at the default it stops where mu = 0.4 says: " + std::to_string(stopped));
+    CHECK_MSG(slid > 3.0f * stopped, "with a default friction of 0 it slides on: " + std::to_string(slid));
+    const float atDefault = onABareBlock(SolverSettings{}, false);
+    const float withDead = onABareBlock(dead, false);
+    const float withLively = onABareBlock(lively, false);
+    std::printf("  a restitution 0 slab landing on a bare block from 0.5 m leaves at %.3f (default 0.3), %.3f (0) and %.3f (0.9) m/s\n", atDefault, withDead, withLively);
+    CHECK_MSG(test::nearly(atDefault, 0.3f * std::sqrt(2.0f * 9.81f * 0.5f), 0.3f), "at the default about 0.3 of the approach: " + std::to_string(atDefault));
+    CHECK_MSG(withDead < 0.1f && withLively > 2.0f * atDefault, "none at 0 and clearly more at 0.9: " + std::to_string(withDead) + " and " + std::to_string(withLively));
+}
+
+// ---- S32: the table the scene writer and the Inspector share, and the pure pieces of the Inspector's group ----------------------------------
+
+static void testTheSolverTableNamesEveryFieldOnceInDeclarationOrder() {
+    // THE TABLE IS THE SCENE'S KEYS AND THE INSPECTOR'S ROWS. It is held against an independent typing of the thirteen names and members, so that a row
+    // that points at the wrong field, a name that is spelled differently from the file format's, a duplicate or a missing row is a failure here and
+    // not a setting that edits another one.
+    struct Expected {
+        const char* key;
+        bool integer;
+        int SolverSettings::* count;
+        float SolverSettings::* real;
+    };
+    const Expected expected[] = {
+        {"VelocityIterations", true, &SolverSettings::velocityIterations, nullptr},
+        {"JointIterations", true, &SolverSettings::jointIterations, nullptr},
+        {"Slop", false, nullptr, &SolverSettings::slop},
+        {"Correction", false, nullptr, &SolverSettings::correction},
+        {"RestVelocity", false, nullptr, &SolverSettings::restVelocity},
+        {"BounceBurial", false, nullptr, &SolverSettings::bounceBurial},
+        {"SleepLinearVelocity", false, nullptr, &SolverSettings::sleepLinearVelocity},
+        {"SleepAngularVelocity", false, nullptr, &SolverSettings::sleepAngularVelocity},
+        {"SleepTime", false, nullptr, &SolverSettings::sleepTime},
+        {"SleepWakeDistance", false, nullptr, &SolverSettings::sleepWakeDistance},
+        {"DefaultFriction", false, nullptr, &SolverSettings::defaultFriction},
+        {"DefaultRestitution", false, nullptr, &SolverSettings::defaultRestitution},
+        {"StepHz", false, nullptr, &SolverSettings::stepHz},
+    };
+    CHECK_EQ(kSolverFields.size(), std::size(expected));
+    const SolverSettings defaults;
+    for (size_t i = 0; i < std::size(expected) && i < kSolverFields.size(); ++i) {
+        const SolverField& row = kSolverFields[i];
+        const std::string key = expected[i].key;
+        CHECK_MSG(key == row.key, "row " + std::to_string(i) + " is " + key + ", the table says " + row.key);
+        CHECK_MSG((row.integer != nullptr) == expected[i].integer && (row.real != nullptr) != expected[i].integer, key + ": exactly one of the two kinds is set, and it is the right one");
+        CHECK_MSG(row.integer == expected[i].count && row.real == expected[i].real, key + ": the row addresses the field of that name");
+        CHECK_MSG(row.label != nullptr && row.label[0] != '\0' && row.unit != nullptr && row.tip != nullptr && row.tip[0] != '\0' && row.format != nullptr, key + ": it has a label, a unit, a tip and a format");
+        CHECK_MSG(row.minValue <= SolverFieldValue(row, defaults) && SolverFieldValue(row, defaults) <= row.maxValue, key + ": the default is inside the row's range");
+        CHECK_MSG(row.dragSpeed > 0.0f, key + ": the drag moves");
+        for (size_t j = 0; j < i; ++j) CHECK_MSG(std::string(kSolverFields[j].key) != key && std::string(kSolverFields[j].label) != row.label, key + ": no two rows share a key or a label");
+    }
+
+    // The three the Inspector keeps behind its Advanced fold are the three the card names: burial, wake distance and the step rate.
+    std::string advanced;
+    for (const SolverField& row : kSolverFields) advanced += row.advanced ? std::string(row.key) + " " : std::string();
+    CHECK_MSG(advanced == "BounceBurial SleepWakeDistance StepHz ", "Advanced holds bounce burial, wake distance and the step rate: " + advanced);
+
+    // The range the Inspector holds a row to is the range the solver holds the value to, where the solver has a range: a count is 1 to 64, the
+    // correction 0 to 1 and the step rate 15 to 480 (the rest are open at the top, and the Inspector's ceiling is a convenience).
+    for (const SolverField& row : kSolverFields) {
+        const std::string key = row.key;
+        if (key != "VelocityIterations" && key != "JointIterations" && key != "Correction" && key != "StepHz") continue;
+        const auto pushed = [&](float value) {
+            SolverSettings settings;
+            if (row.integer != nullptr) {
+                settings.*row.integer = static_cast<int>(value);
+            } else {
+                settings.*row.real = value;
+            }
+            return SolverFieldValue(row, settings.Sanitised());
+        };
+        CHECK_MSG(pushed(row.minValue) == row.minValue && pushed(row.maxValue) == row.maxValue, key + ": the row's ends are values the solver keeps as they are");
+        CHECK_MSG(pushed(row.minValue - 1.0f) == row.minValue && pushed(row.maxValue + 1.0f) == row.maxValue, key + ": and one step past either end is held to it");
+    }
+}
+
+static void testTheInspectorsRowsReadResetAndMarkTheirOwnFieldOnly() {
+    const SolverSettings defaults;
+    // Every row, changed alone: it is not the default, no other row is, it reads back what was put in, and a reset gives back the default and
+    // touches nothing else (so a Reset button cannot reset its neighbour).
+    for (const SolverField& row : kSolverFields) {
+        const std::string key = row.key;
+        SolverSettings settings;
+        if (row.integer != nullptr) {
+            settings.*row.integer = 11;
+        } else {
+            settings.*row.real = 0.3125f;   // a number every float row can hold and none defaults to
+        }
+        CHECK_MSG(!SolverFieldIsDefault(row, settings), key + ": a changed row is not at its default");
+        CHECK_MSG(SolverFieldValue(row, settings) == (row.integer != nullptr ? 11.0f : 0.3125f), key + ": the row reads the field it addresses");
+        size_t others = 0;
+        for (const SolverField& other : kSolverFields) others += (&other != &row && !SolverFieldIsDefault(other, settings)) ? 1u : 0u;
+        CHECK_MSG(others == 0, key + ": and no other row changed");
+        CHECK_MSG(SolverFieldsChanged(settings) == 1 && SolverFieldsChanged(settings, true) == (row.advanced ? 1u : 0u), key + ": the count of changed rows is one, and of advanced ones as the row says");
+        CHECK_MSG(SolverGroupTitle(settings) == "Solver (1 changed)", key + ": the title says so: " + SolverGroupTitle(settings));
+
+        ResetSolverField(row, settings);
+        CHECK_MSG(settings == defaults && SolverFieldIsDefault(row, settings), key + ": a reset puts back the default and nothing else");
+    }
+
+    // A reset of one row leaves the others as they were.
+    SolverSettings tuned;
+    for (const SolverField& row : kSolverFields) {
+        if (row.integer != nullptr) {
+            tuned.*row.integer = 9;
+        } else {
+            tuned.*row.real = 0.3125f;
+        }
+    }
+    CHECK_EQ(SolverFieldsChanged(tuned), size_t{13});
+    CHECK_EQ(SolverFieldsChanged(tuned, true), size_t{3});
+    CHECK_MSG(SolverGroupTitle(tuned) == "Solver (13 changed)" && SolverGroupTitle(defaults) == "Solver", "the title counts them, and is plain at the defaults");
+    const SolverSettings before = tuned;
+    ResetSolverField(kSolverFields[2], tuned);   // Slop
+    CHECK_MSG(tuned.slop == defaults.slop && tuned.velocityIterations == before.velocityIterations && tuned.correction == before.correction && tuned.stepHz == before.stepHz &&
+                  tuned.defaultRestitution == before.defaultRestitution && SolverFieldsChanged(tuned) == 12,
+              "resetting the slop alone leaves the other twelve rows as they were");
+}
+
+static void testTheEffectiveSolverRateIsWhatTheTickAndTheStepMake() {
+    const float sixtieth = 1.0f / 60.0f;
+    SolverSettings at60;
+    SolverSettings at90;
+    at90.stepHz = 90.0f;
+    SolverSettings at120;
+    at120.stepHz = 120.0f;
+    SolverSettings at30;
+    at30.stepHz = 30.0f;
+
+    const SolverRate plain = EffectiveSolverRate(at60, sixtieth);
+    CHECK_MSG(plain.steps == 1 && test::nearly(plain.tickHz, 60.0f, 1e-3f) && test::nearly(plain.stepHz, 60.0f, 1e-3f), "the defaults under a 60 Hz tick: one step, 60 Hz");
+    const SolverRate doubled = EffectiveSolverRate(at120, sixtieth);
+    CHECK_MSG(doubled.steps == 2 && test::nearly(doubled.stepHz, 120.0f, 1e-2f) && test::nearly(doubled.tickHz, 60.0f, 1e-3f), "120 Hz under a 60 Hz tick: two steps, 120 Hz");
+    const SolverRate rounded = EffectiveSolverRate(at90, sixtieth);
+    CHECK_MSG(rounded.steps == 2 && test::nearly(rounded.stepHz, 120.0f, 1e-2f), "90 Hz under a 60 Hz tick is two steps and really 120 Hz");
+    const SolverRate floored = EffectiveSolverRate(at30, sixtieth);
+    CHECK_MSG(floored.steps == 1 && test::nearly(floored.stepHz, 60.0f, 1e-3f), "30 Hz under a 60 Hz tick is the tick's one step, 60 Hz");
+    const SolverRate slowTick = EffectiveSolverRate(at60, 0.05f);
+    CHECK_MSG(slowTick.steps == 3 && test::nearly(slowTick.tickHz, 20.0f, 1e-2f) && test::nearly(slowTick.stepHz, 60.0f, 1e-2f), "a 20 Hz tick at the default: three steps, 60 Hz");
+    const SolverRate notALength = EffectiveSolverRate(at60, std::numeric_limits<float>::quiet_NaN());
+    CHECK_MSG(notALength.steps == 1 && test::nearly(notALength.tickHz, 60.0f, 1e-3f), "a tick that is not a length is the default tick's, as in the step");
+
+    // The line the Inspector shows, as text.
+    CHECK_MSG(FormatSolverRate(at60, sixtieth) == "Game tick 60.0 Hz. Solver: 1 step a tick, 60.0 Hz.", "the default line: " + FormatSolverRate(at60, sixtieth));
+    CHECK_MSG(FormatSolverRate(at120, sixtieth) == "Game tick 60.0 Hz. Solver: 2 steps a tick, 120.0 Hz.", "120 Hz agrees with what was asked, so it says nothing more: " + FormatSolverRate(at120, sixtieth));
+    CHECK_MSG(FormatSolverRate(at90, sixtieth) == "Game tick 60.0 Hz. Solver: 2 steps a tick, 120.0 Hz (asked for 90.0 Hz: the tick is shared out in whole steps).",
+              "90 Hz says what it is asked for and what it gets: " + FormatSolverRate(at90, sixtieth));
+    CHECK_MSG(FormatSolverRate(at30, sixtieth).find("asked for 30.0 Hz") != std::string::npos, "and so does a rate below the tick's own");
+    // The line says what was asked when the asking is not what runs, and nothing when it is, with a tolerance between float noise and a real difference: half a hertz is a
+    // difference (60.5 under a 60 Hz tick is one step of 60), two hundredths is not (the 0.05 of the rule; a deliberate defect that made it 5 was missed until this case).
+    SolverSettings halfHertz;
+    halfHertz.stepHz = 60.5f;
+    SolverSettings hair;
+    hair.stepHz = 60.02f;
+    CHECK_MSG(FormatSolverRate(halfHertz, sixtieth) == "Game tick 60.0 Hz. Solver: 1 step a tick, 60.0 Hz (asked for 60.5 Hz: the tick is shared out in whole steps).",
+              "60.5 Hz asked is not 60.0 Hz run, and says so: " + FormatSolverRate(halfHertz, sixtieth));
+    CHECK_MSG(FormatSolverRate(hair, sixtieth) == FormatSolverRate(at60, sixtieth), "while 60.02 Hz is within the noise and says nothing: " + FormatSolverRate(hair, sixtieth));
+    SolverSettings broken;
+    broken.stepHz = std::numeric_limits<float>::quiet_NaN();
+    CHECK_MSG(FormatSolverRate(broken, sixtieth) == FormatSolverRate(at60, sixtieth), "an unsafe rate is shown as the 60 Hz the solver uses");
+    SolverSettings absurd;
+    absurd.stepHz = 1000.0f;
+    CHECK_MSG(FormatSolverRate(absurd, sixtieth) == "Game tick 60.0 Hz. Solver: 8 steps a tick, 480.0 Hz.",
+              "a rate above the ceiling is shown as the ceiling it is held to, and asks for nothing more: " + FormatSolverRate(absurd, sixtieth));
+    CHECK_MSG(FormatSolverRate(absurd, sixtieth).find("1000") == std::string::npos, "and never shows the 1000 that was typed");
+}
+
+static void testTheInspectorsRowsMarkWhatIsStoredAndNotWhatIsUsed() {
+    // The Inspector edits the block in the registry's context IN PLACE, so its marks, its Reset and the title's count read the block as it is STORED, not as the solver
+    // uses it (the S32 review asked whether they should read Sanitised()). They do not, on purpose: a NaN that game code assigned shows as a changed row with a lit Reset, and
+    // the Reset puts back the default that is really there. Marking from the sanitised copy would show a clean group over a block that holds a NaN, with no row to repair
+    // it from. (What is SAVED and HASHED is the sanitised block: the scene text and the hash of such a block are the default's, which test_serialize and test_determinism hold.)
+    SolverSettings sick;
+    sick.slop = std::numeric_limits<float>::quiet_NaN();
+    const SolverField* slop = nullptr;
+    for (const SolverField& row : kSolverFields) {
+        if (std::string(row.key) == "Slop") slop = &row;
+    }
+    CHECK_MSG(slop != nullptr, "the table has a Slop row (the premise)");
+    if (slop == nullptr) return;
+    CHECK_MSG(!SolverFieldIsDefault(*slop, sick), "a NaN slop is a changed row: it is not what the default is, as stored");
+    CHECK_MSG(SolverFieldsChanged(sick) == 1 && SolverGroupTitle(sick) == "Solver (1 changed)", "and the group's title counts it: " + SolverGroupTitle(sick));
+    CHECK_MSG(sick.Sanitised().IsDefault(), "though the solver would use the default (the premise: this is the case the marks disagree with the use on)");
+    ResetSolverField(*slop, sick);
+    CHECK_MSG(sick.IsDefault() && SolverGroupTitle(sick) == "Solver", "and the row's Reset repairs it: the block is the default as stored, and the title is plain");
+}
+
+// S1's cases (the pair rule, the contact's fields, the approaching list, per-pair exceptions): in a header of their own, included here so they share the helpers above.
+#include "physics_s1_cases.hpp"
+
 static void runTests() {
     testABodyThatTouchesNothingIsMovedTheSameWhetherOrNotItMovesAfterTheSolve();
     testAParentedSpinningBodyIsMovedTheSameWhetherOrNotItMovesAfterTheSolve();
@@ -4636,6 +5689,29 @@ static void runTests() {
     testASpringLeftOffChangesNothing();
     testSolveOrderChangesHowWellAChainHolds();
     testEqualSolveOrdersKeepTheOrderTheyHad();
+
+    // S32: the solver's tuning numbers are settings.
+    testDefaultSolverSettingsAreTheConstantsTheEngineAlwaysHad();
+    testDefaultSettingsStepTheSameWhetherOrNotTheContextHoldsThem();
+    testMoreVelocityIterationsSettleAStackFurther();
+    testSlopSetsHowDeepARestingBodySits();
+    testSleepSettings();
+    testRestVelocityAndBounceBurialSettings();
+    testDefaultMaterialAppliesOnlyToCollidersWithNoBodyAndNoMaterial();
+    testOutOfRangeSettingsAreClamped();
+    testStepSettingSplitsATickIntoSubsteps();
+    testSettingsSetFromCodeAreSanitisedBeforeTheSolverReadsThem();
+    testRestVelocityAlsoStopsALandingOnTheWorldGroundPlane();
+    testCorrectionSetsHowMuchOfTheOverlapAStepRemoves();
+    testTheDefaultMaterialIsTheMissingSideOfEitherSideOfAPair();
+    testAJointedSleeperWakesWhenItsNeighbourMovesFasterThanTheSleepThresholds();
+    testTheSolverTableNamesEveryFieldOnceInDeclarationOrder();
+    testTheInspectorsRowsReadResetAndMarkTheirOwnFieldOnly();
+    testTheEffectiveSolverRateIsWhatTheTickAndTheStepMake();
+    testTheInspectorsRowsMarkWhatIsStoredAndNotWhatIsUsed();
+
+    // S1: filtering, triggers and the collision event surface (physics_s1_cases.hpp).
+    runS1PhysicsCases();
 }
 
-TEST_MAIN("test_physics", 278)
+TEST_MAIN("test_physics", 1330)

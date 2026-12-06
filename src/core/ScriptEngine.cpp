@@ -13,6 +13,7 @@
 
 #include <algorithm>
 #include "core/Input.hpp"
+#include "core/PhysicsSettings.hpp"
 #include "core/PhysicsSystem.hpp"
 #include "core/Components.hpp"
 #include "core/DetMath.hpp"
@@ -145,6 +146,78 @@ int scriptIsGrounded(void* opaque, const float position[3], float distance,
     return PhysicsSystem::IsGrounded(*registry,
                                      glm::vec3(position[0], position[1], position[2]),
                                      distance, ignore) ? 1 : 0;
+}
+
+// 14.5 (S1). The old raycast, with the two arguments it could not take: the layers the ray may hit (0xFFFFFFFF every layer, 0 none) and whether it hits trigger volumes.
+// The old function answers for every layer and triggers off, so it and this one agree where they overlap, and the same hit is the same in both.
+int scriptRaycastEx(void* opaque, const float origin[3], const float direction[3],
+                    float maxDistance, SupersonicEntity ignoreEntity,
+                    unsigned int layerMask, int includeTriggers,
+                    float outPoint[3], float outNormal[3], float* outDistance,
+                    SupersonicEntity* outEntity) {
+    auto* registry = static_cast<entt::registry*>(opaque);
+    if (!registry || !origin || !direction) return 0;
+
+    const entt::entity ignore = ScriptEngine::EntityOf(*registry, ignoreEntity);
+
+    const PhysicsSystem::RayHit hit = PhysicsSystem::Raycast(
+        *registry, glm::vec3(origin[0], origin[1], origin[2]),
+        glm::vec3(direction[0], direction[1], direction[2]), maxDistance, ignore,
+        includeTriggers != 0, layerMask);
+
+    if (!hit.hit) return 0;
+
+    if (outPoint) {
+        outPoint[0] = hit.point.x; outPoint[1] = hit.point.y; outPoint[2] = hit.point.z;
+    }
+    if (outNormal) {
+        outNormal[0] = hit.normal.x; outNormal[1] = hit.normal.y; outNormal[2] = hit.normal.z;
+    }
+    if (outDistance) *outDistance = hit.distance;
+    if (outEntity) *outEntity = ScriptEngine::TokenOf(*registry, hit.entity);
+    return 1;
+}
+
+int scriptIsGroundedEx(void* opaque, const float position[3], float distance,
+                       SupersonicEntity ignoreEntity, unsigned int layerMask) {
+    auto* registry = static_cast<entt::registry*>(opaque);
+    if (!registry || !position) return 0;
+
+    const entt::entity ignore = ScriptEngine::EntityOf(*registry, ignoreEntity);
+
+    return PhysicsSystem::IsGrounded(*registry,
+                                     glm::vec3(position[0], position[1], position[2]),
+                                     distance, ignore, layerMask) ? 1 : 0;
+}
+
+// The mask of the layer the scene calls `name`, or 0. An unknown name is warned about ONCE per distinct name (a script asks every tick, and a flood would hide the line that
+// matters); the set is bounded, so a script that builds names from a counter cannot grow it without limit - past the bound a name is simply not warned about again.
+unsigned int scriptLayerMask(void* opaque, const char* name) {
+    auto* registry = static_cast<entt::registry*>(opaque);
+    if (!registry || !name || name[0] == '\0') return 0;
+
+    const auto* settings = registry->ctx().find<PhysicsSettings>();
+    const uint32_t mask = settings != nullptr ? settings->LayerMask(name) : 0u;
+    if (mask != 0u) return mask;
+
+    constexpr size_t kMaxWarnedNames = 64;
+    static std::unordered_set<std::string> warned;
+    if (warned.size() < kMaxWarnedNames && warned.insert(name).second) {
+        SUPERSONIC_LOG_WARN("ScriptEngine") << "layerMask: no collision layer is called '" << name
+                                            << "' in this scene (Physics.LayerNames); the mask is 0, which matches nothing. Said once for this name." << std::endl;
+    }
+    return 0;
+}
+
+// Two entities that pass through each other. The tokens are a script's and are not trusted: a token that names nothing is a null entity, which IgnoreCollision refuses
+// (as it refuses a == b), and nothing changes.
+int scriptIgnoreCollision(void* opaque, SupersonicEntity a, SupersonicEntity b, int ignore) {
+    auto* registry = static_cast<entt::registry*>(opaque);
+    if (!registry) return 0;
+    const entt::entity first = ScriptEngine::EntityOf(*registry, a);
+    const entt::entity second = ScriptEngine::EntityOf(*registry, b);
+    if (first == entt::null || second == entt::null) return 0;
+    return PhysicsSystem::IgnoreCollision(*registry, first, second, ignore != 0) ? 1 : 0;
 }
 
 
@@ -405,9 +478,11 @@ int scriptContactCount(void* opaque, SupersonicEntity entity) {
     return static_cast<int>(tracker->CountFor(handle));
 }
 
-int scriptContactAt(void* opaque, SupersonicEntity entity, int index,
+// contactAt and contactAtEx are one function: the extra three out pointers are the 14.5 detail, and contactAt passes none.
+int contactAtDetail(void* opaque, SupersonicEntity entity, int index,
                     SupersonicEntity* outOther, float outNormal[3],
-                    int* outPhase, int* outIsTrigger) {
+                    int* outPhase, int* outIsTrigger,
+                    float outPoint[3], float* outImpulse, float* outApproachSpeed) {
     auto* registry = static_cast<entt::registry*>(opaque);
     if (!registry || index < 0) return 0;
 
@@ -436,7 +511,27 @@ int scriptContactAt(void* opaque, SupersonicEntity entity, int index,
     }
     if (outPhase) *outPhase = static_cast<int>(event.phase);
     if (outIsTrigger) *outIsTrigger = event.isTrigger ? 1 : 0;
+    if (outPoint) {
+        outPoint[0] = event.point.x;
+        outPoint[1] = event.point.y;
+        outPoint[2] = event.point.z;
+    }
+    if (outImpulse) *outImpulse = event.impulse;
+    if (outApproachSpeed) *outApproachSpeed = event.approachSpeed;
     return 1;
+}
+
+int scriptContactAt(void* opaque, SupersonicEntity entity, int index,
+                    SupersonicEntity* outOther, float outNormal[3],
+                    int* outPhase, int* outIsTrigger) {
+    return contactAtDetail(opaque, entity, index, outOther, outNormal, outPhase, outIsTrigger, nullptr, nullptr, nullptr);
+}
+
+int scriptContactAtEx(void* opaque, SupersonicEntity entity, int index,
+                      SupersonicEntity* outOther, float outNormal[3],
+                      int* outPhase, int* outIsTrigger,
+                      float outPoint[3], float* outImpulse, float* outApproachSpeed) {
+    return contactAtDetail(opaque, entity, index, outOther, outNormal, outPhase, outIsTrigger, outPoint, outImpulse, outApproachSpeed);
 }
 
 void scriptSpawnPrefab(void* opaque, const char* prefabPath, const float position[3]) {
@@ -955,7 +1050,8 @@ ScriptEngine::Blocks ScriptEngine::MakeBlocks(entt::registry& registry, RandomBi
     return Blocks{
         SupersonicScriptInput{nullptr, scriptIsDown, scriptWasPressed, scriptWasReleased, scriptAxis,
                               scriptMouseDelta, scriptSetCursorMode, scriptCursorMode},
-        SupersonicScriptPhysics{&registry, scriptRaycast, scriptIsGrounded},
+        SupersonicScriptPhysics{&registry, scriptRaycast, scriptIsGrounded,
+                                scriptRaycastEx, scriptIsGroundedEx, scriptLayerMask, scriptIgnoreCollision},
         SupersonicScriptAnimation{&registry, scriptPlayClip, scriptIsPlayingClip},
         SupersonicScriptUI{&registry, scriptUiWasClicked, scriptUiIsHovered,
                            scriptUiSetText, scriptUiSetVisible, scriptUiSetFill,
@@ -967,7 +1063,8 @@ ScriptEngine::Blocks ScriptEngine::MakeBlocks(entt::registry& registry, RandomBi
                               scriptGetVelocity, scriptSetVelocity,
                               scriptAddForce, scriptLoadScene,
                               scriptEntityValid, scriptGetPosition,
-                              scriptGetWorldPosition, scriptSetPosition},
+                              scriptGetWorldPosition, scriptSetPosition,
+                              scriptContactAtEx},
         SupersonicScriptLog{nullptr, scriptLogMessage},
         SupersonicScriptLookup{&registry, scriptFindByName, scriptFindAllByName, scriptGetName,
                                scriptIsInGroup, scriptFindInGroup, scriptAddToGroup,

@@ -1,0 +1,13 @@
+diff --git a/src/core/PhysicsSystem.cpp b/src/core/PhysicsSystem.cpp
+index 9827d95..68971e8 100644
+--- a/src/core/PhysicsSystem.cpp
++++ b/src/core/PhysicsSystem.cpp
+@@ -477,7 +477,7 @@ void PhysicsSystem::Update(entt::registry& registry, float deltaTime,
+     // object in place mid-drag, so what is stored here is not known to be a count of at least one or a number at all. At the defaults it is
+     // the constants these were, field for field. The sleep speeds are compared squared, as they always were: the same single float product the
+     // compiler used to fold, made once a step.
+-    const SolverSettings solver = settings.solver.Sanitised();
++    const SolverSettings solver = settings.solver;
+     const float sleepLinearSquared = solver.sleepLinearVelocity * solver.sleepLinearVelocity;
+     const float sleepAngularSquared = solver.sleepAngularVelocity * solver.sleepAngularVelocity;
+ 

@@ -1,0 +1,12 @@
+diff --git a/src/core/ContactTracker.cpp b/src/core/ContactTracker.cpp
+index 5e407bb..a3dc8d2 100644
+--- a/src/core/ContactTracker.cpp
++++ b/src/core/ContactTracker.cpp
+@@ -159,7 +159,6 @@ void ContactTracker::HoldTick() {
+         for (Event& event : events) {
+             event.phase = Phase::Stay;
+             event.impulse = 0.0f;
+-            event.approachSpeed = 0.0f;
+         }
+         it = events.empty() ? m_events.erase(it) : std::next(it);
+     }

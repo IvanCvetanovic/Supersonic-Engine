@@ -1,0 +1,13 @@
+diff --git a/src/core/PhysicsSystem.cpp b/src/core/PhysicsSystem.cpp
+index 9827d95..7687f93 100644
+--- a/src/core/PhysicsSystem.cpp
++++ b/src/core/PhysicsSystem.cpp
+@@ -1667,7 +1667,7 @@ void PhysicsSystem::Update(entt::registry& registry, float deltaTime,
+             // Keep the cached bounds honest for the pairs still to be resolved
+             // this step, or a body wedged between two others gets pushed twice
+             // as far as it should be.
+-            const glm::vec3 shiftA = -normal * (correctable * solver.correction / alongSum) * a.inverseMass * a.linearFactor;
++            const glm::vec3 shiftA = -normal * (correctable * 0.8f / alongSum) * a.inverseMass * a.linearFactor;
+             const glm::vec3 shiftB = normal * (correctable * solver.correction / alongSum) * b.inverseMass * b.linearFactor;
+             a.centre += shiftA;
+             b.centre += shiftB;

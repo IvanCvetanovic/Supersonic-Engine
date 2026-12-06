@@ -15,8 +15,9 @@
 # and asks for a 5-tick hold at tick T and reads what it is delivered on the ticks after. It prints `[Probe] PASS` and exits 0, or
 # prints `[Probe] FAIL: ...` and exits 1; this script runs it and requires BOTH the exit status and the PASS line (a run that
 # never reached the tick would exit 0 and say nothing). T=46 is a tick of assets/scenes/MainScene.scene at which the tracker has just
-# produced an Enter: the probe says NOTHING TO CHECK, and fails, if the first held tick read no edge, because a tracker that
-# repeated one would then pass. If MainScene or the physics changes and the probe says so, list the ticks that have edges with
+# produced an Enter, and since S1 the tracker stands above the layers, so the layer that asks for the hold reads that Enter in the
+# very tick it asks (it used to read it in the first held tick, after the tracker had been told nothing yet): the probe says NOTHING
+# TO CHECK, and fails, if the asking tick read no edge, because a tracker that repeated one on a held tick would then pass. If MainScene or the physics changes and the probe says so, list the ticks that have edges with
 # SUPERSONIC_HOLD_PROBE_AT=0 and move AT.
 #
 #   tools/verify-hold-probe.sh --host build-check/release/tests/replay_stall_host

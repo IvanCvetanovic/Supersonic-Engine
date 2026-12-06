@@ -1,0 +1,12 @@
+diff --git a/src/core/ContactTracker.cpp b/src/core/ContactTracker.cpp
+index 5e407bb..324f553 100644
+--- a/src/core/ContactTracker.cpp
++++ b/src/core/ContactTracker.cpp
+@@ -39,7 +39,6 @@ void ContactTracker::Update(const std::vector<PhysicsSystem::Contact>& contacts,
+     }
+     const auto effectiveApproach = [&](PairKey key) {
+         float speed = 0.0f;
+-        if (const auto now = approachNow.find(key); now != approachNow.end()) speed = std::max(speed, now->second);
+         if (const auto before = m_pending.find(key); before != m_pending.end()) speed = std::max(speed, before->second.speed);
+         return speed;
+     };

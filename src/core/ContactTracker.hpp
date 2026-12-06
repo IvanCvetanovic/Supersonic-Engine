@@ -53,15 +53,66 @@ public:
     struct Event {
         entt::entity other{entt::null};
         glm::vec3 normal{0.0f, 1.0f, 0.0f};
+        // Whether the pair is a trigger (one of its colliders is a volume that reports and does not resolve). On an EXIT, what the last tick the pair touched said:
+        // it used to be false there whatever the pair was (S1).
         bool isTrigger{false};
         Phase phase{Phase::Enter};
+
+        // Appended in S1, and ZERO on an Exit, like its normal: the bodies are apart, so there is no place, no push and no closing speed to report.
+        //   point         where the pair touched, from the FIRST record of the pair this tick (the same on both halves).
+        //   impulse       the sum of every record's impulse for the pair this tick, which is the sum over the tick's physics substeps (a pair is a record per
+        //                 substep it touches in). Mass x speed, not a force: divide by the tick's length for a mean force. 0 for a trigger and for a sleeper.
+        //   approachSpeed the largest closing speed of any record this tick, and on an ENTER the larger of that and the speed the pair was seen closing at
+        //                 just before it touched (see Update's `approaching`). A closing speed on the step the engine saw, never negative, about g x dt for a
+        //                 resting pair: not an impact speed, and not a filter for one.
+        glm::vec3 point{0.0f};
+        float impulse{0.0f};
+        float approachSpeed{0.0f};
     };
+
+    // How many consecutive ticks a pair may be in neither list and not touching before its approach memory is forgotten (S1), AT LEAST: the window is a time (below), and
+    // this is what it is at every tick of 1/64 s or longer. Measured, not chosen by feel (by a probe kept outside the repository, not by test_physics's sweep, which has twelve heights around 3 m): the longest silence between a
+    // restitution-0 ball's last record and its first overlap over 700 drops of 0.3 to 26 m (speeds to 22 m/s, 60 Hz) is 15 ticks, and the bound it follows is sqrt(2 v / (g dt)) ticks (the gap a stopped body is left at
+    // is at most its speed x dt, and gravity closes it as a fall from rest), 19 ticks at 30 m/s and 31 at 80 m/s. 32 covers those with room and is half a second at 64 Hz.
+    // test_physics holds the window: its arithmetic (32 at 64 Hz and slower, 60 at 120 Hz, 240 at 480 Hz) and a sweep that must bridge the silence of a ball shot down at 70 m/s
+    // (20 ticks and more at 60 Hz) and of drops at 480 Hz (more than 32 ticks), so neither a shorter window nor a window in ticks only passes it.
+    static constexpr int kApproachMemoryTicks = 32;
+
+    // A tick is shorter than 1/60 s on a scene that sets a TickRate (held to 1..480), and the silence is NOT a number of ticks: it is about sqrt(2 v dt / g) SECONDS, which
+    // shrinks as the tick does, so as a count of ticks it grows (a 20 m drop is silent for 21 ticks at 60 Hz and 44 at 480; the review's probe: the 32-tick memory read the
+    // braked speed on 4 of 119 drops at 240 Hz and 43 of 119 at 480). The window is therefore the larger of kApproachMemoryTicks and this many seconds (half a second:
+    // 80 m/s is 0.52 s at 60 Hz, which the 32 ticks cover, and 0.18 s at 480 Hz), held to kMaxApproachMemoryTicks so that a nonsense tick cannot make it an int that
+    // overflows. A tracker nobody told the tick's length (SetTickSeconds) has the 32.
+    static constexpr float kApproachMemorySeconds = 0.5f;
+    static constexpr int kMaxApproachMemoryTicks = 1024;
+
+    // The length of the tick, in seconds, as the driver applies it before each Update (the same statement that applies SetSortedExits). A value that is not a length
+    // (zero, negative, NaN, an infinity) is the default window. Not state of the world: a configuration of this tracker, kept by Clear().
+    void SetTickSeconds(float seconds) { m_tickSeconds = seconds; }
+
+    // How many silent ticks the memory outlives a pair's last record by, for the tick length given: max(kApproachMemoryTicks, ceil(kApproachMemorySeconds / tick)).
+    int ApproachMemoryTicks() const;
 
     // Call once per TICK with everything that touched during that tick, and
     // nothing from any other. Both halves of each pair get an event, with the
     // normal flipped for the second, so a script always reads a normal pointing
     // away from itself.
-    void Update(const std::vector<PhysicsSystem::Contact>& contacts);
+    //
+    // `approaching` (S1) is the same tick's list of pairs the solver saw coming (PhysicsSystem::Update's outApproaching, accumulated over the tick's substeps as
+    // `contacts` is), and is only ever read for ONE thing: the closing speed of a pair that ENTERS. A pair the solver brakes before it touches (a combined
+    // restitution of 0 stops it dead short of the surface, and gravity then walks it the rest of the way) reads the braked speed when it first overlaps; this keeps the
+    // speed from before the brake. The memory of a pair is the largest speed seen while it kept appearing in the list, and it outlives its last record by
+    // ApproachMemoryTicks() ticks of the pair being in NEITHER list (half a second of the tick set by SetTickSeconds, and never fewer than kApproachMemoryTicks): a
+    // stopped body has no reach any more (its margin is its own speed), so it can be out of sight for several ticks while it creeps in, and a memory that forgot it
+    // after one tick (the first design) read the braked speed on about four drops in ten (a probe of 700 drops, kept outside the repository with the card's evidence: silences of
+    // up to 15 ticks at speeds up to 22 m/s, a restitution-0 ball, at 60 Hz; what test_physics holds is the window itself, over 12 landing phases, at 60 to 480 Hz and for a ball
+    // shot down at 70 m/s). The Enter spends it; a Stay, a Clear and a pair that is touching in the same tick do not read it; and it never decides a
+    // phase, a normal or whether an event exists.
+    //
+    // THE LIMIT, stated: the memory is a heuristic about ONE approach. A body that stopped approaching for good (it was held, it was moved away) and touches the same
+    // other body within ApproachMemoryTicks() ticks reads the speed it had before it stopped. That is the price of not knowing why a pair went quiet, and it is bounded.
+    void Update(const std::vector<PhysicsSystem::Contact>& contacts,
+                const std::vector<PhysicsSystem::Contact>& approaching = {});
 
     // A tick on which NOTHING MOVED: the world is held (TimeControl), so the engine's physics did not run and the
     // tracker is not fed - an empty list would report Exit for every pair that is merely held. Layers still tick
@@ -100,7 +151,21 @@ private:
     std::unordered_map<entt::entity, std::vector<Event>> m_events;
     std::unordered_set<PairKey> m_previous;
     std::unordered_set<PairKey> m_current;
+
+    // Lookup only: the pairs of last tick that were triggers (the flag of the first record of the pair that tick), so an Exit can say what the pair was.
+    std::unordered_set<PairKey> m_previousTriggers;
+
+    // Lookup only, and never walked to produce an event (it is walked once an Update, to age it, and what that builds does not depend on the order): the largest
+    // closing speed of each pair that was on the approaching list and has not touched since, and for how many ticks it has now been in neither list. m_previous and
+    // m_current above are exactly what they were, because the Exit walk iterates m_previous and the recordings on disk were made against that order.
+    struct Approach {
+        float speed{0.0f};
+        int silentTicks{0};
+    };
+    std::unordered_map<PairKey, Approach> m_pending;
+
     bool m_sortedExits{false};
+    float m_tickSeconds{0.0f};   // 0: not told, which is the 32-tick window
 };
 
 } // namespace Supersonic

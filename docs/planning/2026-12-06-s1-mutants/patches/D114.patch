@@ -1,0 +1,12 @@
+diff --git a/src/core/ScriptEngine.cpp b/src/core/ScriptEngine.cpp
+index b20af3e..07c7ec1 100644
+--- a/src/core/ScriptEngine.cpp
++++ b/src/core/ScriptEngine.cpp
+@@ -487,7 +487,6 @@ int contactAtDetail(void* opaque, SupersonicEntity entity, int index,
+     if (!registry || index < 0) return 0;
+ 
+     auto* tracker = trackerFor(*registry);
+-    if (!tracker) return 0;
+ 
+     const entt::entity handle = ScriptEngine::EntityOf(*registry, entity);
+     if (handle == entt::null) return 0;

@@ -1,0 +1,12 @@
+diff --git a/src/core/SceneSerializer.cpp b/src/core/SceneSerializer.cpp
+index e56988c..46fbecb 100644
+--- a/src/core/SceneSerializer.cpp
++++ b/src/core/SceneSerializer.cpp
+@@ -512,7 +512,6 @@ void applyPhysicsSettings(entt::registry& registry, const Json::Value& root) {
+         physics.groundPlaneY = node["GroundPlaneY"].AsFloat(0.0f);
+         physics.stableContactOrder = node["StableContactOrder"].AsBool(false);
+         physics.sortedContactExits = node["SortedContactExits"].AsBool(false);
+-        physics.solver = readSolverSettings(node);
+         physics.layerNames = readLayerNames(node);
+     }
+ 

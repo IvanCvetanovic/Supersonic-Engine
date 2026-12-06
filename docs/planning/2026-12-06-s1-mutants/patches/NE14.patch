@@ -1,0 +1,12 @@
+diff --git a/src/core/SceneSerializer.cpp b/src/core/SceneSerializer.cpp
+index e56988c..a723d41 100644
+--- a/src/core/SceneSerializer.cpp
++++ b/src/core/SceneSerializer.cpp
+@@ -78,6 +78,7 @@ void writeLayerNames(std::ostream& file, const std::vector<std::string>& names)
+ std::vector<std::string> readLayerNames(const Json::Value& node) {
+     std::vector<std::string> names;
+     const Json::Value& value = node["LayerNames"];
++    if (value.IsString()) { names.push_back(value.AsString("")); return names; }
+     if (!value.IsArray()) return names;
+     for (const auto& element : value.AsArray()) {
+         if (names.size() >= 32) break;

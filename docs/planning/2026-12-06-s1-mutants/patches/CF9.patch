@@ -1,0 +1,12 @@
+diff --git a/src/core/PhysicsSystem.cpp b/src/core/PhysicsSystem.cpp
+index 38f0f68..01d4aa1 100644
+--- a/src/core/PhysicsSystem.cpp
++++ b/src/core/PhysicsSystem.cpp
+@@ -1804,7 +1804,6 @@ void PhysicsSystem::Update(entt::registry& registry, float deltaTime,
+             Constraint constraint;
+             constraint.bodyA = proxies[pi].index;
+             constraint.bodyB = proxies[pj].index;
+-            constraint.contactIndex = reported;
+             constraint.normal = manifoldNormals[pointIndex];
+             constraint.armA = manifoldPoints[pointIndex] - a.centre;
+             constraint.armB = manifoldPoints[pointIndex] - b.centre;

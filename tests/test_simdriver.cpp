@@ -1887,10 +1887,102 @@ size_t g_worldsCompared = 0;
 size_t g_worldsComparedViaRunFrame = 0;
 size_t g_worldsRunFrameCannotTake = 0;
 
+// THE ONE NAMED EXCEPTION TO "THE DRIVER EQUALS THE ORACLE" (S1): the contact tracker, and the contact fold and the debug view's copy it is fed from, stand ABOVE the layers in
+// the driver's tick and below them in the frozen transcription (`LegacyFrame`, which is the OLD behaviour and is not edited). A layer's FixedUpdate therefore reads THIS
+// tick's Enter, Stay and Exit where the oracle's read the tick before's, and the trace layer writes what it reads into the `trk` column of every T row. That column is the
+// ONLY thing the move can change in a trace (the tracker is outside the state hash, the scripts that read it stand after it either way, and every other column, every
+// frame's state, the run's end and the recording are compared exactly as before). So:
+//   * in a world with nothing but its scene and its layers (no editor operand, no live input, no scene replacement: the tracker is only ever fed by a tick), the driver's
+//     `trk` of a tick must be the oracle's of the NEXT tick of its frame, and for the last tick of a frame what the frame left in the tracker (the frame's own `tracker`
+//     text, which both programs write): the moved behaviour, to the digit;
+//   * in any other world (a frame that clears the tracker, a scene replaced between ticks) the column is not compared, and every other column is.
+std::vector<std::string> splitFields(const std::string& line) {
+    std::vector<std::string> fields;
+    std::istringstream in(line);
+    for (std::string field; in >> field;) fields.push_back(field);
+    return fields;
+}
+
+std::vector<std::string> splitLines(const std::string& text) {
+    std::vector<std::string> lines;
+    std::istringstream in(text);
+    for (std::string line; std::getline(in, line);) lines.push_back(line);
+    return lines;
+}
+
+std::string trackerOfFrameText(const std::string& frameText) {
+    const size_t at = frameText.find(" | tracker ");
+    const size_t end = frameText.find(" exits ", at == std::string::npos ? 0 : at);
+    if (at == std::string::npos || end == std::string::npos) return "?";
+    return frameText.substr(at + std::string(" | tracker ").size(), end - at - std::string(" | tracker ").size());
+}
+
+// `trace` with the `trk` field of each T row replaced: by `*` where nothing is compared, or by the expected one.
+std::string withTrackerColumn(const std::string& trace, const std::vector<std::string>& column) {
+    std::vector<std::string> lines = splitLines(trace);
+    size_t row = 0;
+    for (std::string& line : lines) {
+        if (line.rfind("T ", 0) != 0) continue;
+        std::vector<std::string> fields = splitFields(line);
+        if (fields.size() >= 7 && row < column.size()) fields[6] = column[row];
+        ++row;
+        std::string joined;
+        for (const std::string& field : fields) joined += (joined.empty() ? "" : " ") + field;
+        line = joined;
+    }
+    std::string text;
+    for (const std::string& line : lines) text += line + "\n";
+    return text;
+}
+
+// What the driver's `trk` column must read in this world, row by row, or empty for a world where it is not compared.
+std::vector<std::string> movedTrackerColumn(const Plan& plan, const Ran& oracle) {
+    if (plan.beforeFrame || plan.rigLayers || plan.stagesLiveInput || plan.blindnessGuard) return {};
+    const std::vector<std::string> lines = splitLines(oracle.trace);
+    std::vector<std::vector<std::string>> rows;
+    for (const std::string& line : lines) {
+        if (line.rfind("S ", 0) == 0) return {};   // a scene was replaced mid-run: the tracker was cleared between ticks
+        if (line.rfind("T ", 0) != 0) continue;
+        std::vector<std::string> fields = splitFields(line);
+        if (fields.size() < 7) return {};
+        rows.push_back(std::move(fields));
+    }
+    std::vector<std::string> column;
+    for (size_t i = 0; i < rows.size(); ++i) {
+        if (i + 1 < rows.size() && rows[i + 1][1] == rows[i][1]) {
+            column.push_back(rows[i + 1][6]);   // the next tick of the same frame read what this tick's fold left
+        } else {
+            const size_t frame = static_cast<size_t>(std::strtoull(rows[i][1].c_str(), nullptr, 10));
+            if (frame >= oracle.frames.size()) return {};
+            column.push_back(trackerOfFrameText(oracle.frames[frame]));
+        }
+    }
+    return column;
+}
+
+// How many comparisons held the moved tracker column to the shifted expectation (and how many of its rows said something was touching), and how many could not: floors,
+// checked after the worlds ran, so that an exception that quietly became "never compared" (a blanket mask) fails by count.
+size_t g_trackerColumnsCompared = 0;
+size_t g_trackerColumnsNotCompared = 0;
+size_t g_trackerRowsWithContacts = 0;
+
 // One run of the driver against the oracle's.
 void compareRuns(const Plan& plan, const Ran& oracle, const Ran& other, const char* who) {
     const std::string label = plan.name + " [" + who + "]";
-    CHECK_MSG(oracle.trace == other.trace, label + ": the trace (H, S, T, F and K lines) is the oracle's, first difference at " + firstDifference(oracle.trace, other.trace));
+    const std::vector<std::string> moved = movedTrackerColumn(plan, oracle);
+    if (moved.empty()) {
+        ++g_trackerColumnsNotCompared;
+    } else {
+        ++g_trackerColumnsCompared;
+        for (const std::string& column : moved) g_trackerRowsWithContacts += column.rfind("0/0/0/", 0) == 0 ? 0 : 1;
+    }
+    size_t tRows = 0;
+    for (const std::string& line : splitLines(oracle.trace)) tRows += line.rfind("T ", 0) == 0 ? 1 : 0;
+    const std::vector<std::string> masked(tRows, "*");
+    const std::string oracleTrace = withTrackerColumn(oracle.trace, moved.empty() ? masked : moved);
+    const std::string driverTrace = withTrackerColumn(other.trace, moved.empty() ? masked : std::vector<std::string>());
+    CHECK_MSG(oracleTrace == driverTrace, label + ": the trace (H, S, T, F and K lines) is the oracle's, with the tracker column of the T rows moved as S1 moved it" +
+                                              (moved.empty() ? " (not compared in this world)" : " (compared, one tick earlier)") + ", first difference at " + firstDifference(oracleTrace, driverTrace));
     CHECK_MSG(oracle.frames == other.frames, label + ": what every frame left in the owners is the oracle's, first difference at " + firstDifference(oracle.frames, other.frames));
     CHECK_MSG(oracle.end == other.end, label + ": the run's end is the oracle's\n    oracle: " + oracle.end + "\n    driver: " + other.end);
     CHECK_MSG(oracle.file == other.file, label + ": the recording the run wrote is the oracle's, byte for byte, first difference at " + firstDifference(oracle.file, other.file));
@@ -2437,6 +2529,15 @@ void testRunFrameWasComparedInEveryWorldItCouldTake() {
     CHECK_MSG(g_worldsRunFrameCannotTake >= 9, "worlds RunFrame could not take (an editor operand): " + std::to_string(g_worldsRunFrameCannotTake) + " (at least 9 are expected)");
 }
 
+void testTheMovedTrackerColumnWasHeldToTheShiftedExpectation() {
+    // Read after the cases above (S1). compareRuns holds the `trk` column of the T rows to what the oracle's NEXT tick read (the moved behaviour, to the digit) in every
+    // world that has only a scene and layers, and does not compare it in the others; both counts are floors, and the rows that said something was touching are too, so
+    // that a world set that never touches anything, or a predicate that stopped being met, fails here by name.
+    CHECK_MSG(g_trackerColumnsCompared >= 70, "comparisons that held the tracker column to the shifted expectation: " + std::to_string(g_trackerColumnsCompared) + " (at least 70 are expected)");
+    CHECK_MSG(g_trackerRowsWithContacts >= 6000, "of whose rows some said something was touching: " + std::to_string(g_trackerRowsWithContacts) + " (at least 6000 are expected)");
+    CHECK_MSG(g_trackerColumnsNotCompared >= 20, "and the worlds that clear the tracker or replace the scene between ticks are the ones that do not: " + std::to_string(g_trackerColumnsNotCompared));
+}
+
 void testTheDriverWasComparedInEveryWorld() {
     // Read after the cases above. The count is the number of worlds that were run through the transcription AND the driver; it is a
     // floor, so a world added later raises it, and a case that stops running its worlds fails here by name.
@@ -2581,7 +2682,7 @@ struct OrderProbe final : EngineLayer {
 void testATickRunsItsStepsInTheAppsOrder() {
     // The tick's order, as the layer and a script read it. Physics comes first: the layer sees the ball where k solver steps put
     // it (a reference registry stepped by the solver alone), and the clock has already counted the tick. The layer reads the
-    // tracker as of the PREVIOUS tick (the fold of the contacts into it comes after the layers), the script as of THIS one. Events
+    // tracker as of THIS tick, as the script does (S1: the fold of the contacts into it comes before the layers). Events
     // emitted in tick k are delivered in tick k+1, and the layer may emit (the queue is open). A script's queued destroy is applied
     // inside the tick that asked and its ENTITY_DESTROYED reaches the NEXT tick's layer. After the tick, the queue is closed: Emit
     // from OnUpdate is refused and the dial is not in a tick. (S6 recorded that "EndTick removed" was caught by no gate; the K
@@ -2651,19 +2752,20 @@ void testATickRunsItsStepsInTheAppsOrder() {
     CHECK_MSG(spritesFirst, "the sprite flipbooks run BEFORE the layer too (a game that reads a sprite's frame in its own FixedUpdate reads this tick's): the layer sees the frame and the carried time k updates give, bit for bit (M1)");
     CHECK_MSG(scriptSawTheLayersWorld, "and the script, later in the same tick, reads the same position");
 
-    // The tracker: the layer reads what the PREVIOUS tick's fold left, the script what THIS tick's did.
+    // The tracker: since S1 the layer and the script read the SAME tick's fold. The contact fold, the debug view's copy and the tracker stand above the layers; before it
+    // the layer read what the PREVIOUS tick's fold left (a tick behind the script of its own tick), which the frozen transcription still does (see compareRuns).
     size_t firstContact = 0;
     for (size_t k = 0; k < 40 && firstContact == 0; ++k) {
         if (g_scriptRows[k].contacts > 0) firstContact = k + 1;
     }
     CHECK_MSG(firstContact > 1, "the ball reaches the volume during the run (the script sees its first contact at tick " + std::to_string(firstContact) + ")");
     if (firstContact > 1) {
-        CHECK_MSG(probe->rows[firstContact - 1].tracked == 0,
-                  "the layer does NOT see this tick's contact: the tracker is updated after the layers (the fold)");
-        CHECK_MSG(probe->rows[firstContact].tracked > 0, "it sees it one tick later");
-        bool lag = true;
-        for (size_t k = 1; k < 40; ++k) lag = lag && probe->rows[k].tracked == static_cast<size_t>(g_scriptRows[k - 1].contacts);
-        CHECK_MSG(lag, "for every tick, the layer's tracker is the script's of the tick before");
+        CHECK_MSG(probe->rows[firstContact - 2].tracked == 0, "the layer sees nothing the tick before the first contact");
+        CHECK_MSG(probe->rows[firstContact - 1].tracked > 0,
+                  "the layer SEES this tick's contact: the tracker is updated before the layers (S1: it was a tick later, after them, by the fold)");
+        bool sameTick = true;
+        for (size_t k = 0; k < 40; ++k) sameTick = sameTick && probe->rows[k].tracked == static_cast<size_t>(g_scriptRows[k].contacts);
+        CHECK_MSG(sameTick, "for every tick, the layer's tracker is the script's of the same tick");
     }
 
     // The event queue: opened before the layers, closed after the commands.
@@ -2850,6 +2952,381 @@ struct TrackerProbe final : EngineLayer {
     void OnFixedUpdate(entt::registry& registry, float) override { before.push_back(trackerPhases(registry, ball)); }
 };
 
+// S1: the tick hands the tracker the pairs the solver saw coming, so an Enter says how fast the pair was closing BEFORE the solver braked it.
+// A restitution-0 ball dropped on a restitution-0 floor is braked to the gap in the step before it touches, so the first overlap reads a speed of a few
+// tenths of a metre a second against an impact of 7.7; the tracker keeps the larger. At a tick of 1/60 (one solver step a tick) and at 1/20 (three: the
+// approaching list of every substep is kept, the last included, which the contacts' last substep is not until the fold). And at 1/240 and 1/480 from the heights where
+// the memory of a fixed 32 ticks was forgotten before the ball landed (the review's probe, test_physics's sweep): the driver tells the tracker the tick's length, so the
+// window is half a second and not 32 ticks (SetTickSeconds, the same place as SetSortedExits).
+void testTheTickHandsTheTrackerThePairsTheSolverSawComing() {
+    struct Drop {
+        float tickLength;
+        float height;
+        int memoryTicks;
+    };
+    for (const Drop drop : {Drop{1.0f / 60.0f, 3.0f, 32}, Drop{1.0f / 20.0f, 3.0f, 32}, Drop{1.0f / 240.0f, 40.6f, 120}, Drop{1.0f / 480.0f, 20.8f, 240}, Drop{1.0f / 480.0f, 11.8f, 240}}) {
+        const float tickLength = drop.tickLength;
+        restInput();
+        DriverWorld w;
+        w.registry.ctx().insert_or_assign<ContactTracker*>(&w.contactTracker);
+        w.registry.ctx().insert_or_assign<SceneManager*>(&w.sceneManager);
+        EntityIds::Attach(w.registry);
+        const entt::entity floor = w.registry.create();
+        w.registry.emplace<TransformComponent>(floor).position = glm::vec3(0.0f, -0.5f, 0.0f);
+        w.registry.get<TransformComponent>(floor).scale = glm::vec3(40.0f, 1.0f, 40.0f);
+        w.registry.emplace<BoxColliderComponent>(floor);
+        w.registry.emplace<PhysicsMaterialComponent>(floor).restitution = 0.0f;
+        const entt::entity ball = w.registry.create();
+        w.registry.emplace<TransformComponent>(ball).position = glm::vec3(0.0f, 0.5f + drop.height, 0.0f);
+        {
+            auto& body = w.registry.emplace<RigidBodyComponent>(ball);
+            body.restitution = 0.0f;
+            body.allowSleep = false;
+        }
+        w.registry.emplace<SphereColliderComponent>(ball).radius = 0.5f;
+        EntityIds::Assign(w.registry, floor);
+        EntityIds::Assign(w.registry, ball);
+        w.registry.ctx().emplace<SimulationClock>().fixedDelta = tickLength;
+
+        legacy::FrameIn in;
+        in.deltaTime = tickLength;
+        float entered = -1.0f;
+        for (int frame = 0; frame < static_cast<int>(4.0f / tickLength) && entered < 0.0f; ++frame) {
+            appFrame(w, in);
+            if (const auto* events = w.contactTracker.For(ball)) {
+                for (const auto& event : *events) {
+                    if (event.phase == ContactTracker::Phase::Enter && event.other == floor) entered = event.approachSpeed;
+                }
+            }
+        }
+        restInput();
+        const float truth = std::sqrt(2.0f * 9.81f * drop.height);
+        CHECK_MSG(entered > 0.0f, "the ball landed and the tracker reported its Enter (tick " + std::to_string(tickLength) + ")");
+        CHECK_MSG(std::fabs(entered - truth) < 0.06f * truth,
+                  "the Enter carries the speed from before the brake: " + std::to_string(entered) + " against " + std::to_string(truth) + " (tick " + std::to_string(tickLength) + ", from " +
+                      std::to_string(drop.height) + " m)");
+        CHECK_MSG(w.contactTracker.ApproachMemoryTicks() == drop.memoryTicks,
+                  "the driver told the tracker the tick's length: a window of " + std::to_string(w.contactTracker.ApproachMemoryTicks()) + " ticks, not " + std::to_string(drop.memoryTicks) +
+                      " (tick " + std::to_string(tickLength) + ")");
+    }
+}
+
+// A layer that puts the mover back at the start of a slow approach once the fast one is over (a teleport and a velocity, written from the layers' own step).
+struct SlowSecondApproach final : EngineLayer {
+    entt::entity mover{entt::null};
+    uint64_t at{0};
+    const char* Name() const override { return "SlowSecondApproach"; }
+    void OnFixedUpdate(entt::registry& registry, float) override {
+        if (clockTick(registry) != at) return;
+        registry.get<TransformComponent>(mover).position = glm::vec3(8.2f, 0.0f, 0.0f);
+        registry.get<RigidBodyComponent>(mover).velocity = glm::vec3(1.0f, 0.0f, 0.0f);
+    }
+};
+
+// S1: the approaching list is the TICK's, cleared with the physics step, and not the run's. A body passes through a trigger at 30 m/s (it is on the approaching list for a
+// tick on the way in); long after it has gone, it is put back at the start of a slow approach and enters again at 1 m/s. The second Enter must say about 1, not the 30
+// of the first: a list that kept the old records would renew the first approach's memory for ever.
+void testTheApproachingListBelongsToTheTickThatMadeIt() {
+    restInput();
+    DriverWorld w;
+    w.registry.ctx().insert_or_assign<ContactTracker*>(&w.contactTracker);
+    w.registry.ctx().insert_or_assign<SceneManager*>(&w.sceneManager);
+    EntityIds::Attach(w.registry);
+    const entt::entity zone = w.registry.create();
+    w.registry.emplace<TransformComponent>(zone).position = glm::vec3(10.0f, 0.0f, 0.0f);
+    w.registry.get<TransformComponent>(zone).scale = glm::vec3(2.0f);
+    w.registry.emplace<BoxColliderComponent>(zone).isTrigger = true;
+    const entt::entity mover = w.registry.create();
+    w.registry.emplace<TransformComponent>(mover).position = glm::vec3(7.6f, 0.0f, 0.0f);
+    {
+        auto& body = w.registry.emplace<RigidBodyComponent>(mover);
+        body.useGravity = false;
+        body.allowSleep = false;
+        body.velocity = glm::vec3(30.0f, 0.0f, 0.0f);
+    }
+    w.registry.emplace<BoxColliderComponent>(mover);
+    EntityIds::Assign(w.registry, zone);
+    EntityIds::Assign(w.registry, mover);
+    auto layerOwner = std::make_unique<SlowSecondApproach>();
+    layerOwner->mover = mover;
+    layerOwner->at = 30;
+    w.layers.Push(std::move(layerOwner), w.registry);
+
+    legacy::FrameIn in;
+    in.deltaTime = 1.0f / 60.0f;
+    std::vector<float> enters;
+    for (int frame = 0; frame < 120; ++frame) {
+        appFrame(w, in);
+        if (const auto* events = w.contactTracker.For(mover)) {
+            for (const auto& event : *events) {
+                if (event.phase == ContactTracker::Phase::Enter && event.other == zone) enters.push_back(event.approachSpeed);
+            }
+        }
+    }
+    restInput();
+    CHECK_MSG(enters.size() == 2, "the mover enters the zone twice, fast and then slowly: " + std::to_string(enters.size()));
+    if (enters.size() != 2) return;
+    CHECK_MSG(enters[0] > 20.0f, "the first Enter reads the speed it came at: " + std::to_string(enters[0]));
+    CHECK_MSG(enters[1] < 5.0f, "the second reads its own slow approach, not the first's memory: " + std::to_string(enters[1]));
+}
+
+// A layer that records, every tick, what the tracker says of one entity and how many Stay and Exit events it holds for ANY entity, and asks for another scene on one tick.
+struct LoadOnATick final : EngineLayer {
+    struct Row {
+        uint64_t tick{0};
+        std::array<int, 3> ball{0, 0, 0};
+        int stayOrExitAnywhere{0};
+        size_t trackedEntities{0};
+    };
+    entt::entity ball{entt::null};
+    uint64_t at{0};
+    std::string scene;
+    std::vector<Row> rows;
+    const char* Name() const override { return "LoadOnATick"; }
+    void OnFixedUpdate(entt::registry& registry, float) override {
+        Row row;
+        row.tick = clockTick(registry);
+        row.ball = trackerPhases(registry, ball);
+        if (const auto* tracker = registry.ctx().find<ContactTracker*>(); tracker != nullptr && *tracker != nullptr) {
+            row.trackedEntities = (*tracker)->TrackedEntityCount();
+            for (const entt::entity entity : registry.view<TransformComponent>()) {
+                if (const auto* events = (*tracker)->For(entity)) {
+                    for (const ContactTracker::Event& event : *events) row.stayOrExitAnywhere += event.phase == ContactTracker::Phase::Enter ? 0 : 1;
+                }
+            }
+        }
+        rows.push_back(row);
+        if (row.tick == at) registry.ctx().get<SceneManager*>()->RequestLoad(scene);
+    }
+};
+
+// S1 (review): the tracker moved above the layers, and a load is applied at the end of the frame the tick asked for it in. The boundary between the two was held only by worlds
+// in which nothing touched at the load (the corpus's K13 and K22 read 0/0/0/0 on the last tick before theirs, and compareRuns does not compare the tracker column in a world
+// that replaces its scene). Here a pair IS touching on the tick that asks for the load: the layer that asks reads that tick's events (a Stay, the pair having entered three
+// ticks before), the load clears the tracker after the frame, and the first tick of the new scene delivers no Stay and no Exit for anything the old scene had: what was
+// touching in the level just left is not touching in this one.
+void testALoadAskedForOnATickWithAPairTouchingKeepsThatTicksEventsAndClearsTheRestAfter() {
+    restInput();
+    DriverWorld w;
+    w.registry.ctx().insert_or_assign<ContactTracker*>(&w.contactTracker);
+    w.registry.ctx().insert_or_assign<SceneManager*>(&w.sceneManager);
+    EntityIds::Attach(w.registry);
+    const entt::entity floor = w.registry.create();
+    w.registry.emplace<TransformComponent>(floor).position = glm::vec3(0.0f, -0.5f, 0.0f);
+    w.registry.get<TransformComponent>(floor).scale = glm::vec3(40.0f, 1.0f, 40.0f);
+    w.registry.emplace<BoxColliderComponent>(floor);
+    const entt::entity ball = w.registry.create();
+    w.registry.emplace<TransformComponent>(ball).position = glm::vec3(0.0f, 0.48f, 0.0f);   // 0.02 into the floor: touching from the first step
+    w.registry.emplace<RigidBodyComponent>(ball).allowSleep = false;
+    w.registry.emplace<SphereColliderComponent>(ball).radius = 0.5f;
+    EntityIds::Assign(w.registry, floor);
+    EntityIds::Assign(w.registry, ball);
+    auto probeOwner = std::make_unique<LoadOnATick>();
+    LoadOnATick* probe = probeOwner.get();
+    probe->ball = ball;
+    probe->at = 4;
+    probe->scene = kParented;
+    w.layers.Push(std::move(probeOwner), w.registry);
+
+    legacy::FrameIn in;
+    in.deltaTime = 1.0f / 60.0f;
+    for (int frame = 0; frame < 4; ++frame) appFrame(w, in);
+    CHECK_MSG(probe->rows.size() == 4, "the premise: four ticks ran, one a frame: " + std::to_string(probe->rows.size()));
+    if (probe->rows.size() != 4) {
+        restInput();
+        return;
+    }
+    const std::array<int, 3> kEnterOnly{1, 0, 0};
+    const std::array<int, 3> kStayOnly{0, 1, 0};
+    const std::array<int, 3> kNothing{0, 0, 0};
+    CHECK_MSG(probe->rows[0].ball == kEnterOnly, "the pair enters on the first tick");
+    CHECK_MSG(probe->rows[3].tick == 4 && probe->rows[3].ball == kStayOnly,
+              "and on the tick that asks for the load, the layer that asks reads THAT tick's events: a Stay (the tracker is above the layers)");
+    CHECK_MSG(!w.sceneManager.HasPending() && findByTag(w.registry, "parent") != entt::null,
+              "the load was applied at the end of that frame: the new scene is in and nothing is pending");
+    CHECK_MSG(w.contactTracker.TrackedEntityCount() == 0, "and the tracker was cleared by it, after the layer had read: " + std::to_string(w.contactTracker.TrackedEntityCount()) + " entities tracked");
+    appFrame(w, in);
+    CHECK_MSG(probe->rows.size() == 5, "the new scene's first tick ran");
+    if (probe->rows.size() == 5) {
+        CHECK_MSG(probe->rows[4].ball == kNothing, "the first tick of the new scene says nothing of the old scene's pair (not an Exit for the ball that was touching)");
+        CHECK_MSG(probe->rows[4].stayOrExitAnywhere == 0, "and no entity of the new scene reads a Stay or an Exit: nothing was touching before this tick (" + std::to_string(probe->rows[4].stayOrExitAnywhere) + ")");
+    }
+    restInput();
+}
+
+// A layer whose state is a function of EVERY field of EVERY event the tracker holds: it folds the phase, the partner, the normal, the trigger flag, the point, the impulse and
+// the approach speed of each into a running digest, and writes the digest into a marker entity's position (so the state hash reads it), and it moves a kinematic body across a
+// trigger by position and velocity, as a game that owns a mover does. The point of it is a recording that depends on what S1 put in the events.
+struct EventDigestLayer final : EngineLayer {
+    entt::entity marker{entt::null};
+    entt::entity mover{entt::null};
+    uint64_t digest{14695981039346656037ull};
+    int events{0};
+    int withApproach{0};
+    int withImpulse{0};
+    int triggerExits{0};
+    int triggerEnters{0};
+    std::vector<uint64_t> hashAtTick;   // the world's state hash at the end of each tick's layer step, index tick - 1
+    const char* Name() const override { return "EventDigestLayer"; }
+    void fold(uint32_t value) {
+        digest ^= value;
+        digest *= 1099511628211ull;
+    }
+    void foldFloat(float value) {
+        uint32_t bits = 0;
+        std::memcpy(&bits, &value, sizeof(bits));
+        fold(bits);
+    }
+    void OnFixedUpdate(entt::registry& registry, float step) override {
+        if (const auto* found = registry.ctx().find<ContactTracker*>(); found != nullptr && *found != nullptr) {
+            for (const entt::entity entity : registry.view<TransformComponent>()) {
+                const auto* list = (*found)->For(entity);
+                if (list == nullptr) continue;
+                for (const ContactTracker::Event& event : *list) {
+                    ++events;
+                    fold(static_cast<uint32_t>(entt::to_entity(entity)));
+                    fold(static_cast<uint32_t>(entt::to_entity(event.other)));
+                    fold(static_cast<uint32_t>(event.phase));
+                    fold(event.isTrigger ? 1u : 0u);
+                    for (int axis = 0; axis < 3; ++axis) foldFloat(event.normal[axis]);
+                    for (int axis = 0; axis < 3; ++axis) foldFloat(event.point[axis]);
+                    foldFloat(event.impulse);
+                    foldFloat(event.approachSpeed);
+                    withApproach += event.approachSpeed > 0.0f ? 1 : 0;
+                    withImpulse += event.impulse > 0.0f ? 1 : 0;
+                    triggerEnters += event.isTrigger && event.phase == ContactTracker::Phase::Enter ? 1 : 0;
+                    triggerExits += event.isTrigger && event.phase == ContactTracker::Phase::Exit ? 1 : 0;
+                }
+            }
+        }
+        // The mover crosses the zone at 4 m/s: its position and its velocity written each tick, so a closing speed exists on the Enter.
+        auto& transform = registry.get<TransformComponent>(mover);
+        transform.position.x += 4.0f * step;
+        registry.get<RigidBodyComponent>(mover).velocity = glm::vec3(4.0f, 0.0f, 0.0f);
+        // 20 bits of the digest in each coordinate: exact as a float, so the state hash reads what the events were.
+        glm::vec3& at = registry.get<TransformComponent>(marker).position;
+        at = glm::vec3(static_cast<float>(digest & 0xFFFFFu), static_cast<float>((digest >> 20) & 0xFFFFFu), static_cast<float>((digest >> 40) & 0xFFFFFu));
+        hashAtTick.push_back(StateHash::Compute(registry));
+    }
+};
+
+// S1 (review): no committed gate held a run whose HASHED state depends on the events' new fields. The trace's `trk` column digests the phase and the partners and nothing
+// else, and the pinned scenes' layers and scripts read no tracker, so a change to the point, the impulse, the closing speed, the normal or the trigger flag of an event, or
+// to what a kinematic mover reports, or to those at another frame cadence, would have moved no pin. This runs one world (a restitution-0 ball landing, a kinematic mover
+// crossing a static trigger, a layer that folds every field of every event into the hash) at four frame steps, one to three ticks a frame and a tick and a half, and in the
+// app's wiring and in the driver's own frame: the digest and the world's state hash must be the same for all eight, and the run must have held what it is for.
+void testAWorldWhoseHashDependsOnEveryFieldOfTheEventsIsTheSameAtAnyCadenceInBothWirings() {
+    struct Outcome {
+        std::vector<uint64_t> hashAtTick;
+        int events{0};
+        int withApproach{0};
+        int withImpulse{0};
+        int triggerEnters{0};
+        int triggerExits{0};
+        uint64_t digest{0};
+    };
+    const auto run = [](float frameStep, int frames, FrameFn frame) {
+        restInput();
+        DriverWorld w;
+        w.registry.ctx().insert_or_assign<ContactTracker*>(&w.contactTracker);
+        w.registry.ctx().insert_or_assign<SceneManager*>(&w.sceneManager);
+        EntityIds::Attach(w.registry);
+        const entt::entity floor = w.registry.create();
+        w.registry.emplace<TransformComponent>(floor).position = glm::vec3(0.0f, -0.5f, 0.0f);
+        w.registry.get<TransformComponent>(floor).scale = glm::vec3(40.0f, 1.0f, 40.0f);
+        w.registry.emplace<BoxColliderComponent>(floor);
+        w.registry.emplace<PhysicsMaterialComponent>(floor).restitution = 0.0f;
+        const entt::entity ball = w.registry.create();
+        w.registry.emplace<TransformComponent>(ball).position = glm::vec3(0.0f, 3.0f, 0.0f);
+        {
+            auto& body = w.registry.emplace<RigidBodyComponent>(ball);
+            body.restitution = 0.0f;
+            body.allowSleep = false;
+        }
+        w.registry.emplace<SphereColliderComponent>(ball).radius = 0.5f;
+        const entt::entity zone = w.registry.create();
+        w.registry.emplace<TransformComponent>(zone).position = glm::vec3(6.0f, 6.0f, 0.0f);
+        w.registry.get<TransformComponent>(zone).scale = glm::vec3(2.0f);
+        w.registry.emplace<BoxColliderComponent>(zone).isTrigger = true;
+        const entt::entity mover = w.registry.create();
+        w.registry.emplace<TransformComponent>(mover).position = glm::vec3(1.0f, 6.0f, 0.0f);
+        {
+            auto& body = w.registry.emplace<RigidBodyComponent>(mover);
+            body.isKinematic = true;
+            body.useGravity = false;
+            body.allowSleep = false;
+        }
+        w.registry.emplace<BoxColliderComponent>(mover);
+        const entt::entity marker = w.registry.create();
+        w.registry.emplace<TransformComponent>(marker).position = glm::vec3(0.0f, 20.0f, 50.0f);
+        for (const entt::entity entity : {floor, ball, zone, mover, marker}) EntityIds::Assign(w.registry, entity);
+        auto layerOwner = std::make_unique<EventDigestLayer>();
+        EventDigestLayer* layer = layerOwner.get();
+        layer->marker = marker;
+        layer->mover = mover;
+        w.layers.Push(std::move(layerOwner), w.registry);
+
+        legacy::FrameIn in;
+        in.deltaTime = frameStep;
+        for (int i = 0; i < frames; ++i) frame(w, in);
+        Outcome out;
+        out.hashAtTick = layer->hashAtTick;
+        out.digest = layer->digest;
+        out.events = layer->events;
+        out.withApproach = layer->withApproach;
+        out.withImpulse = layer->withImpulse;
+        out.triggerEnters = layer->triggerEnters;
+        out.triggerExits = layer->triggerExits;
+        restInput();
+        return out;
+    };
+    // About 2.5 s of ticks however the frames are cut: the pacer's accumulator rounds, so a frame of 0.05 s runs 149 ticks in 50 frames and not 150, and what is compared is
+    // the state hash at the end of EVERY tick the runs have in common, not the last.
+    struct Cadence {
+        float step;
+        int frames;
+    };
+    std::vector<Outcome> outcomes;
+    std::vector<std::string> names;
+    for (const Cadence cadence : {Cadence{1.0f / 60.0f, 150}, Cadence{1.0f / 30.0f, 75}, Cadence{0.05f, 50}, Cadence{0.025f, 100}}) {
+        for (const bool viaRunFrame : {false, true}) {
+            outcomes.push_back(run(cadence.step, cadence.frames, viaRunFrame ? runFrame : appFrame));
+            names.push_back("a frame of " + std::to_string(cadence.step) + " s through " + (viaRunFrame ? "RunFrame" : "the app's wiring"));
+        }
+    }
+    const Outcome& first = outcomes.front();
+    CHECK_MSG(first.hashAtTick.size() == 150, "the premise: the first run was 150 ticks long (" + std::to_string(first.hashAtTick.size()) + ")");
+    CHECK_MSG(first.events >= 20 && first.withApproach >= 2 && first.withImpulse >= 1 && first.triggerEnters >= 1 && first.triggerExits >= 1,
+              "and held what it is for: events " + std::to_string(first.events) + ", with a closing speed " + std::to_string(first.withApproach) + ", with an impulse " +
+                  std::to_string(first.withImpulse) + ", trigger Enters " + std::to_string(first.triggerEnters) + " and Exits " + std::to_string(first.triggerExits));
+    // THE PINS: the digest of the events and the world's state hash at the end of tick 150, recorded at this commit by GCC 13.3 and AGREED by Clang 18.1.3 (the fields are
+    // plain float arithmetic with no libm, which is what the card claims). They are NEW pins, so ADDING them is not re-pinning one; a value that moves with a change that
+    // means to move what a contact carries goes in UPGRADING.md with the old and the new, and MSVC, a second CPU and libc++ have not run it: a difference there is a
+    // cross-compiler finding, never a value to move.
+    constexpr uint64_t kRecordedDigest = 0x0d6c0d7392358dedull;
+    constexpr uint64_t kRecordedHashAtTick150 = 0x11022f846c5e53dbull;
+    CHECK_MSG(first.digest == kRecordedDigest, "the events' digest is the recorded one: " + Trace::Hex16(first.digest) + " against " + Trace::Hex16(kRecordedDigest));
+    CHECK_MSG(first.hashAtTick.size() == 150 && first.hashAtTick.back() == kRecordedHashAtTick150,
+              "and so is the world's state hash at the end of tick 150: " + (first.hashAtTick.empty() ? std::string("no ticks") : Trace::Hex16(first.hashAtTick.back())) + " against " + Trace::Hex16(kRecordedHashAtTick150));
+    for (size_t i = 1; i < outcomes.size(); ++i) {
+        const size_t common = std::min(outcomes[i].hashAtTick.size(), first.hashAtTick.size());
+        CHECK_MSG(common >= 140, names[i] + " ran " + std::to_string(outcomes[i].hashAtTick.size()) + " ticks, which is not about 150");
+        size_t firstDifferent = common;
+        for (size_t tick = 0; tick < common; ++tick) {
+            if (outcomes[i].hashAtTick[tick] != first.hashAtTick[tick]) {
+                firstDifferent = tick;
+                break;
+            }
+        }
+        CHECK_MSG(firstDifferent == common,
+                  names[i] + ": the world's state hash, which reads every field of every event through the marker, is the first run's at the end of every tick; it first differs at tick " + std::to_string(firstDifferent + 1));
+        if (outcomes[i].hashAtTick.size() == first.hashAtTick.size()) {
+            CHECK_MSG(outcomes[i].digest == first.digest && outcomes[i].events == first.events, names[i] + ": and so is the digest of the events and their number");
+        }
+    }
+    CHECK_MSG(first.digest != 14695981039346656037ull, "the digest moved off its start: the layer read events");
+}
+
 void testTheTrackerSeesOneTicksContactsWhateverTheFrameRan() {
     // The comment above the tick's first statement records the bug: the contact list was cleared per FRAME while the tracker ran per
     // tick, so the second tick of a frame was handed the first one's contacts as well, and a pair that touched on one tick and came
@@ -2889,7 +3366,7 @@ void testTheTrackerSeesOneTicksContactsWhateverTheFrameRan() {
     }
 }
 
-// A layer that reads the ball's tracker events at the start of every tick (the fold of the tick before it: the layers run first) and asks
+// A layer that reads the ball's tracker events in every tick (THIS tick's fold since S1: the tracker stands above the layers) and asks
 // for one world hold: the tick `holdFrom` asks (so the next one is the first held tick), the tick `holdTo` releases it (and is held itself).
 struct HoldingTrackerProbe final : EngineLayer {
     entt::entity ball{entt::null};
@@ -2909,11 +3386,12 @@ void testAHeldTickTellsTheTrackerNothingStartedAndNothingStopped() {
     // The tracker is fed a tick's contacts; a HELD tick (a world hold) ran no physics, and an empty list handed to it would report an Exit
     // for every pair that is merely held (the statement's own comment). It is told it is held instead (HoldTick): every pair that was touching
     // is a Stay, an Exit already delivered is not delivered again, and an Enter is not either. The ball passes through a trigger volume
-    // (one Enter, a run of Stays, one Exit); the same run is made three times, with no hold, with one that covers the tick the Enter is
-    // READ at, and with one that covers the tick the Exit is read at. A layer reads the tracker at the top of each tick, so what it reads
-    // in a held tick is what the tick before it left, and the tick after a held one reads what the HELD tick left. (X53: the tracker is
-    // fed the empty list of a held tick; X55: it is told nothing.) The hold is asked for by the tick before the first held one, so the
-    // world's history up to there is the unheld run's, and the ticks read below are numbered as that run numbers them.
+    // (one Enter, a run of Stays, one Exit); the same run is made three times, with no hold, with one that starts the tick AFTER the layer reads the Enter
+    // and with one that starts the tick after it reads the Exit. A layer reads the tracker in each tick, after that tick's fold (S1: before it the
+    // fold came after the layers and a layer read the tick before's), so it reads the Enter in the tick that found it, and a held tick tells the
+    // tracker before the layers run: it reads the Stay a held Enter became, or nothing where an Exit was. (X53: the tracker is fed the empty list
+    // of a held tick; X55: it is told nothing.) The hold is asked for by the tick that reads the edge, so the world's history up to there is the
+    // unheld run's, and the ticks read below are numbered as that run numbers them.
     constexpr size_t kTicks = 160;
     const auto run = [](uint64_t holdFrom, uint64_t holdTo) {
         restInput();
@@ -2954,14 +3432,14 @@ void testAHeldTickTellsTheTrackerNothingStartedAndNothingStopped() {
                   std::to_string(exitRead) + ")");
     if (enterRead < 3 || exitRead <= enterRead + 20) return;
 
-    // A hold over the two ticks that read the Enter and the one after it: asked for by the tick before, released in the second held tick.
-    const std::vector<std::array<int, 3>> overTheEnter = run(enterRead - 1, enterRead + 1);
+    // A hold asked for by the tick that reads the Enter: the two ticks after it are held, and the second releases it.
+    const std::vector<std::array<int, 3>> overTheEnter = run(enterRead, enterRead + 2);
     const std::array<int, 3> enter{1, 0, 0};
     const std::array<int, 3> stay{0, 1, 0};
     const std::array<int, 3> nothing{0, 0, 0};
-    CHECK_MSG(at(overTheEnter, enterRead) == enter, "the tick that reads the Enter is already held, and reads it: the Enter is the real tick's before it");
+    CHECK_MSG(at(overTheEnter, enterRead) == enter, "the tick that finds the Enter reads it, and asks for the hold (the held ticks are the two after it)");
     CHECK_MSG(at(overTheEnter, enterRead + 1) == stay,
-              "a held tick turns a pair that is touching into a Stay: the layer of the next tick reads a Stay, not the Enter again (X55) and not an Exit (X53)");
+              "a held tick turns a pair that is touching into a Stay, before the layer runs: it reads a Stay, not the Enter again (X55) and not an Exit (X53)");
     CHECK_MSG(at(overTheEnter, enterRead + 2) == stay, "and the second held tick leaves the same (X53: nothing, the empty list wiped the pair)");
     CHECK_MSG(at(overTheEnter, enterRead + 3) == stay,
               "the first real tick after the hold diffs against the pairs the hold began with: still touching, so a Stay and not a second Enter (X53)");
@@ -2969,10 +3447,10 @@ void testAHeldTickTellsTheTrackerNothingStartedAndNothingStopped() {
               "across the hold the pair enters once and leaves once: an edge is delivered by the tick that found it and by no held one (" +
                   std::to_string(total(overTheEnter, 0)) + " enter(s), " + std::to_string(total(overTheEnter, 2)) + " exit(s))");
 
-    // A hold over the tick that reads the Exit and the one after it.
-    const std::vector<std::array<int, 3>> overTheExit = run(exitRead - 1, exitRead + 1);
+    // A hold asked for by the tick that reads the Exit.
+    const std::vector<std::array<int, 3>> overTheExit = run(exitRead, exitRead + 2);
     const std::array<int, 3> exitOnly{0, 0, 1};
-    CHECK_MSG(at(overTheExit, exitRead) == exitOnly, "the tick that reads the Exit is already held, and reads it");
+    CHECK_MSG(at(overTheExit, exitRead) == exitOnly, "the tick that finds the Exit reads it, and asks for the hold");
     CHECK_MSG(at(overTheExit, exitRead + 1) == nothing, "a held tick does not deliver an Exit again: the pair is gone and nothing says so twice (X55)");
     CHECK_MSG(at(overTheExit, exitRead + 2) == nothing, "nor does the second one");
     CHECK_MSG(total(overTheExit, 0) == 1 && total(overTheExit, 2) == 1,
@@ -5132,14 +5610,19 @@ void testRunHandsThePhasesWhatTheyAreMeantToGet() {
     // and rounds to nearest, and the tracker is fed on a tick that runs the engine's physics and told it is held on one that does not.
     has(simulate, "const float gameTick = clock.fixedDelta > 0.0f ? clock.fixedDelta : kDefaultGameTick;",
         "a clock step that is not above zero is no tick length: the default is used (X56, X57)");
-    has(simulate, "const int physicsSubsteps = std::max( 1, static_cast<int>(std::lround(gameTick / kFixedPhysicsStep)));",
-        "the solver's substeps are the tick over its step, rounded, and never fewer than one (X51, X58)");
-    has(simulate, "const float physicsStep = gameTick / static_cast<float>(physicsSubsteps);", "and the step each substep takes is the tick shared out");
+    // S32: the solver's rate is the scene's (PhysicsSettings::solver.stepHz), so the substep count is SolverSettings::Substeps of the tick, which holds the
+    // old expression for the default rate (test_physics: testStepSettingSplitsATickIntoSubsteps compares it to the old statement for ten ticks, bit for bit, and
+    // the cases of this suite hold the meaning: testTheTickLengthDecidesTheSolversSteps and testTheScenesSolverRateSplitsTheTickInTheDriverAndInTheHeadlessHost).
+    has(simulate, "const SolverSettings::Substep solverPlan = (physicsSettings != nullptr ? physicsSettings->solver : SolverSettings{}).Substeps(gameTick);",
+        "the solver's substeps are the tick shared out at the scene's rate, rounded, and never fewer than one (X51, X58, S32); a world with no settings in its context is the defaults");
+    has(simulate, "const int physicsSubsteps = solverPlan.count;", "the count the plan says");
+    has(simulate, "const float physicsStep = solverPlan.step;", "and the step each substep takes is the tick shared out");
+    CHECK_MSG(simulate.find("kFixedPhysicsStep") == std::string::npos, "and the driver does not divide by the constant any more: the default rate is the settings' own (S32)");
     has(simulate,
         "if (tickPlan.updateContacts) { const auto* physics = m_p.registry.ctx().find<PhysicsSettings>(); "
-        "m_p.contactTracker.SetSortedExits(physics != nullptr && physics->sortedContactExits); m_p.contactTracker.Update(m_contacts); } "
-        "else { m_p.contactTracker.HoldTick(); }",
-        "the tracker is fed the tick's contacts, under the scene's choice of exit order, when the tick ran the engine's physics, and told it is held when not (X53, X54, X55)");
+        "m_p.contactTracker.SetSortedExits(physics != nullptr && physics->sortedContactExits); m_p.contactTracker.SetTickSeconds(gameTick); "
+        "m_p.contactTracker.Update(m_contacts, m_approaching); } else { m_p.contactTracker.HoldTick(); }",
+        "the tracker is fed the tick's contacts, under the scene's choice of exit order and told the tick's length (its approach memory is a time), when the tick ran the engine's physics, and told it is held when not (X53, X54, X55, review)");
     CHECK_MSG(simulate.find("m_options") == std::string::npos && simulate.find("m_registry") == std::string::npos && simulate.find("m_pacer") == std::string::npos,
               "no member of the app is named in the driver's tick: the app's options and registry are reached through what it was handed");
     CHECK_MSG(countOf(simulate, "break;") == 2, "and the tick still has its two breaks");
@@ -5256,13 +5739,13 @@ const std::vector<Phase>& driverPhases() {
         {"if (!m_p.recording.Step(m_p.registry, clock.tick)) break;", "tick: input-phase (RecordingSession::Step)"},
         {"m_p.pacer.BeginTick();", "tick: pacer BeginTick (plan)"},
         {"EventQueue::BeginTick(m_p.registry, tickPlan.held);", "tick: events-begin"},
-        {"PhysicsSystem::Update(m_p.registry, physicsStep, &m_stepContacts);", "tick: physics"},
+        {"PhysicsSystem::Update(m_p.registry, physicsStep, &m_stepContacts, &m_stepApproaching);", "tick: physics"},
         {"++clock.tick;", "tick: clock"},
         {"SpriteAnimationSystem::Update(m_p.registry, gameTick);", "tick: sprites"},
-        {"m_p.layers.FixedUpdate(m_p.registry, gameTick);", "tick: layers"},
         {"m_frameContacts.insert(", "tick: contacts-fold"},
         {"m_debugContacts.OnTick(m_contacts);", "tick: debug-contacts"},
-        {"m_p.contactTracker.Update(m_contacts);", "tick: tracker"},
+        {"m_p.contactTracker.Update(m_contacts, m_approaching);", "tick: tracker"},
+        {"m_p.layers.FixedUpdate(m_p.registry, gameTick);", "tick: layers"},
         {"ScriptEngine::Update(m_p.registry, gameTick);", "tick: scripts"},
         {"ScriptEngine::ApplyPendingCommands(m_p.registry);", "tick: commands"},
         {"EventQueue::EndTick(m_p.registry);", "tick: events-end"},
@@ -5282,7 +5765,7 @@ const std::vector<Phase>& driverPhases() {
 // not in driverPhases(): that list is the tick's twenty steps and the frame's markers around them (26 in all), which the card counts.
 const std::vector<Phase>& driverScopes() {
     static const std::vector<Phase> phases = {
-        {"SUPERSONIC_PROFILE(Physics); PhysicsSystem::Update(m_p.registry, physicsStep, &m_stepContacts);", "scope: Physics around the solver"},
+        {"SUPERSONIC_PROFILE(Physics); PhysicsSystem::Update(m_p.registry, physicsStep, &m_stepContacts, &m_stepApproaching);", "scope: Physics around the solver"},
         {"SUPERSONIC_PROFILE(Sprites); SpriteAnimationSystem::Update(m_p.registry, gameTick);", "scope: Sprites around the flipbooks"},
         {"SUPERSONIC_PROFILE(GameLayers); m_p.layers.FixedUpdate(m_p.registry, gameTick); }", "scope: GameLayers around the layers' tick"},
         {"{ SUPERSONIC_PROFILE(Scripts); ScriptEngine::Update(m_p.registry, gameTick); }", "scope: Scripts around the script pass"},
@@ -6877,6 +7360,193 @@ void testThePluginCasesRanWhereAPluginIsBesideTheTest() {
                   " are expected in this tree: a case was dropped from the list)");
 }
 
+void testTheScenesSolverRateSplitsTheTickInTheDriverAndInTheHeadlessHost() {
+    // S32: the solver's step rate is a setting of the scene (PhysicsSettings::solver.stepHz), applied where the physics step is computed, in
+    // SimulationDriver::Simulate, so that the windowed app and the headless host (which share it) both get it. A falling ball with nothing to hit
+    // is where `substeps` solver steps of tick / substeps put it whatever else happens, and a reference registry stepped by the solver alone says
+    // where it must be: bit for bit. (Gravity makes the substep count visible: two half-steps do not fall as one step does.)
+    struct Result {
+        uint64_t ticks{0};
+        std::vector<uint32_t> world;
+        std::vector<uint32_t> reference;
+        float y{0.0f};
+    };
+    const auto bits = [](entt::registry& registry, entt::entity ball) {
+        const auto& transform = registry.get<TransformComponent>(ball);
+        const auto& body = registry.get<RigidBodyComponent>(ball);
+        return std::vector<uint32_t>{Trace::FloatBits(transform.position.x), Trace::FloatBits(transform.position.y), Trace::FloatBits(body.velocity.y)};
+    };
+    // `substeps` is the solver steps the tick must take, of tickLength / substeps each.
+    const auto run = [&](float stepHz, float clockStep, float tickLength, int substeps, int frames) {
+        restInput();
+        Result result;
+        DriverWorld w;
+        const PassingWorld world = startPassingWorld(w, -3.0f, 3.0f);
+        w.registry.get<RigidBodyComponent>(world.ball).useGravity = true;
+        PhysicsSettings settings;
+        settings.solver.stepHz = stepHz;
+        w.registry.ctx().insert_or_assign<PhysicsSettings>(std::move(settings));
+        auto& clock = w.registry.ctx().contains<SimulationClock>() ? w.registry.ctx().get<SimulationClock>() : w.registry.ctx().emplace<SimulationClock>();
+        clock.fixedDelta = clockStep;
+        legacy::FrameIn in;
+        in.deltaTime = clockStep;
+        for (int frame = 0; frame < frames; ++frame) appFrame(w, in);
+        result.ticks = clockTick(w.registry);
+        result.world = bits(w.registry, world.ball);
+        result.y = w.registry.get<TransformComponent>(world.ball).position.y;
+        entt::registry reference;
+        const PassingWorld referenceWorld = buildPassingWorld(reference, -3.0f, 3.0f);
+        reference.get<RigidBodyComponent>(referenceWorld.ball).useGravity = true;
+        const float solverStep = tickLength / static_cast<float>(substeps);
+        for (uint64_t tick = 0; tick < result.ticks; ++tick) {
+            for (int step = 0; step < substeps; ++step) PhysicsSystem::Update(reference, solverStep);
+        }
+        result.reference = bits(reference, referenceWorld.ball);
+        restInput();
+        return result;
+    };
+    const float sixtieth = 1.0f / 60.0f;
+
+    const Result at60 = run(60.0f, sixtieth, sixtieth, 1, 30);
+    CHECK_MSG(at60.ticks == 30 && at60.world == at60.reference, "at the default 60 Hz a 60 Hz tick is one solver step of 1/60 (the world is the reference's, every bit)");
+    const Result at120 = run(120.0f, sixtieth, sixtieth, 2, 30);
+    CHECK_MSG(at120.ticks == 30 && at120.world == at120.reference, "at 120 Hz it is two steps of 1/120");
+    CHECK_MSG(at120.world != at60.world, "and that is not the world of one step of 1/60 (the premise: the rate reaches the solver)");
+    const Result at90 = run(90.0f, sixtieth, sixtieth, 2, 30);
+    CHECK_MSG(at90.world == at90.reference && at90.world == at120.world, "90 Hz under a 60 Hz tick rounds to two steps and is the 120 Hz world");
+    const Result slow = run(30.0f, sixtieth, sixtieth, 1, 30);
+    CHECK_MSG(slow.world == at60.world, "a rate below the tick's own is still one step of the tick: it cannot make the solver slower than the game");
+    const Result twenty = run(120.0f, 0.05f, 0.05f, 6, 30);
+    CHECK_MSG(twenty.ticks == 30 && twenty.world == twenty.reference, "a 20 Hz tick at 120 Hz is six steps of 1/120");
+    const Result twentyDefault = run(60.0f, 0.05f, 0.05f, 3, 30);
+    CHECK_MSG(twentyDefault.world == twentyDefault.reference && twentyDefault.world != twenty.world, "and at the default it is the three 1/60 steps it always was");
+    const Result broken = run(std::numeric_limits<float>::quiet_NaN(), sixtieth, sixtieth, 1, 30);
+    CHECK_MSG(broken.ticks == 30 && broken.world == at60.world, "a NaN rate is 60 Hz");
+    const Result absurd = run(1.0e9f, sixtieth, sixtieth, 8, 30);
+    CHECK_MSG(absurd.world == absurd.reference, "and an absurd one is the 480 Hz ceiling: eight steps");
+
+    // THE HEADLESS HOST. A scene file carries the rate (the key is StepHz), the host loads it and runs the same tick, and the ball is where the
+    // reference registry loaded from the same file and stepped by the solver alone puts it.
+    restHeadlessProcess();
+    const fs::path scenePath = scratchDirectory() / "solver_rate.scene";
+    const auto write = [&](float stepHz) {
+        entt::registry source;
+        const auto ball = source.create();
+        source.emplace<TagComponent>(ball, "ball");
+        source.emplace<TransformComponent>(ball).position = glm::vec3(0.0f, 20.0f, 0.0f);
+        source.emplace<RigidBodyComponent>(ball).allowSleep = false;
+        PhysicsSettings settings;
+        settings.solver.stepHz = stepHz;
+        source.ctx().insert_or_assign<PhysicsSettings>(std::move(settings));
+        return SceneSerializer::Serialize(source, scenePath.string()).ok;
+    };
+    const auto hostRun = [&](float stepHz, int substeps) {
+        Result result;
+        CHECK_MSG(write(stepHz), "the scene is written");
+        const GameManifest manifest = editorManifest();
+        SimulationHost host(headlessOptions(scenePath.string(), 30), &manifest);
+        CHECK_EQ(host.RunFrames(30), 30);
+        result.ticks = host.Tick();
+        entt::entity ball = entt::null;
+        for (const auto entity : host.Registry().view<RigidBodyComponent>()) ball = entity;
+        if (ball != entt::null) result.world = bits(host.Registry(), ball);
+        entt::registry reference;
+        CHECK(SceneSerializer::Deserialize(reference, scenePath.string()).ok);
+        entt::entity referenceBall = entt::null;
+        for (const auto entity : reference.view<RigidBodyComponent>()) referenceBall = entity;
+        const float solverStep = sixtieth / static_cast<float>(substeps);
+        for (uint64_t tick = 0; tick < result.ticks; ++tick) {
+            for (int step = 0; step < substeps; ++step) PhysicsSystem::Update(reference, solverStep);
+        }
+        if (referenceBall != entt::null) result.reference = bits(reference, referenceBall);
+        return result;
+    };
+    const Result headless60 = hostRun(60.0f, 1);
+    const Result headless120 = hostRun(120.0f, 2);
+    restHeadlessProcess();
+    std::error_code ec;
+    fs::remove(scenePath, ec);
+    CHECK_MSG(!headless60.world.empty() && headless60.ticks == 30 && headless60.world == headless60.reference, "headless at the default: one 1/60 step a tick, the reference's world");
+    CHECK_MSG(!headless120.world.empty() && headless120.world == headless120.reference, "headless with StepHz 120 in the scene: two 1/120 steps a tick, the reference's world");
+    CHECK_MSG(headless120.world != headless60.world, "and that is not the 60 Hz world (the scene's rate reached the host's physics step)");
+}
+
+// Game code assigning the solver's rate from inside a tick, as a layer's OnFixedUpdate does: the clock is already advanced when a layer runs, so
+// the tick it names is the one that has just been simulated.
+struct RateFromTick final : EngineLayer {
+    uint64_t at;
+    float hz;
+    RateFromTick(uint64_t tick, float rate) : at(tick), hz(rate) {}
+    const char* Name() const override { return "RateFromTick"; }
+    void OnFixedUpdate(entt::registry& registry, float) override {
+        const auto* clock = registry.ctx().find<SimulationClock>();
+        auto* settings = registry.ctx().find<PhysicsSettings>();
+        if (clock != nullptr && settings != nullptr && clock->tick == at) settings->solver.stepHz = hz;
+    }
+};
+
+void testASolverRateSetInsideATickAppliesFromTheNextTickWhateverTheFrameHolds() {
+    // S32 REVIEW. The solver's plan (how many steps a tick takes, and how long each is) is read from the settings in the registry's context
+    // EVERY TICK, right before the solver, and not once at the top of the frame. Read once a frame, a rate that game code assigned in tick k took
+    // effect at the next FRAME, so tick k+1 was stepped at the old rate when it fell in the same frame as k and at the new one when it opened the
+    // next: the physics of a tick was a function of how many ticks the frame happened to hold, which is the leak this repository treats as a
+    // bug (a replay records ticks and not frames, so a replay at another cadence would diverge). The same six ticks, grouped into frames of 1, 2
+    // and 3 (a frame runs five ticks at most, so six in one frame is not a grouping the pacer allows), must be one world, and it must be the world of a reference registry stepped by the solver alone: ticks up to the one that wrote
+    // the rate at 60 Hz (one step of 1/60) and the ticks after it at 120 Hz (two steps of 1/120). Two ticks (1 and 3) are written from, one
+    // at the end of a frame of two and one at its start.
+    const float sixtieth = 1.0f / 60.0f;
+    const auto bits = [](entt::registry& registry, entt::entity ball) {
+        const auto& transform = registry.get<TransformComponent>(ball);
+        const auto& body = registry.get<RigidBodyComponent>(ball);
+        return std::vector<uint32_t>{Trace::FloatBits(transform.position.x), Trace::FloatBits(transform.position.y), Trace::FloatBits(body.velocity.y)};
+    };
+    constexpr int kTicks = 6;
+    struct Result {
+        uint64_t ticks{0};
+        std::vector<uint32_t> world;
+    };
+    const auto run = [&](int ticksPerFrame, uint64_t writeAt) {
+        restInput();
+        Result result;
+        DriverWorld w;
+        const PassingWorld world = startPassingWorld(w, -3.0f, 3.0f);
+        w.registry.get<RigidBodyComponent>(world.ball).useGravity = true;
+        w.registry.ctx().insert_or_assign<PhysicsSettings>(PhysicsSettings{});
+        auto& clock = w.registry.ctx().contains<SimulationClock>() ? w.registry.ctx().get<SimulationClock>() : w.registry.ctx().emplace<SimulationClock>();
+        clock.fixedDelta = sixtieth;
+        w.layers.Push(std::make_unique<RateFromTick>(writeAt, 120.0f), w.registry);
+        legacy::FrameIn in;
+        in.deltaTime = sixtieth * static_cast<float>(ticksPerFrame);
+        for (int frame = 0; frame < kTicks / ticksPerFrame; ++frame) appFrame(w, in);
+        result.ticks = clockTick(w.registry);
+        result.world = bits(w.registry, world.ball);
+        restInput();
+        return result;
+    };
+    // Where six ticks put the ball when the rate is 60 Hz up to tick `writeAt` and 120 Hz after it (kTicks: 60 Hz throughout).
+    const auto reference = [&](uint64_t writeAt) {
+        entt::registry registry;
+        const PassingWorld world = buildPassingWorld(registry, -3.0f, 3.0f);
+        registry.get<RigidBodyComponent>(world.ball).useGravity = true;
+        for (uint64_t tick = 1; tick <= kTicks; ++tick) {
+            const int steps = tick <= writeAt ? 1 : 2;
+            for (int step = 0; step < steps; ++step) PhysicsSystem::Update(registry, sixtieth / static_cast<float>(steps));
+        }
+        return bits(registry, world.ball);
+    };
+    const std::vector<uint32_t> never = reference(kTicks);
+    for (const uint64_t writeAt : {uint64_t{1}, uint64_t{3}}) {
+        const std::vector<uint32_t> expected = reference(writeAt);
+        CHECK_MSG(expected != never, "(the premise) a rate written in tick " + std::to_string(writeAt) + " changes the world: two steps of 1/120 do not fall as one of 1/60 does");
+        for (const int ticksPerFrame : {1, 2, 3}) {
+            const Result result = run(ticksPerFrame, writeAt);
+            CHECK_MSG(result.ticks == kTicks, "(the premise) " + std::to_string(ticksPerFrame) + " tick(s) a frame is " + std::to_string(kTicks) + " ticks in all (" + std::to_string(result.ticks) + ")");
+            CHECK_MSG(result.world == expected, "a rate written in tick " + std::to_string(writeAt) + " applies from the next tick whether the frame holds " + std::to_string(ticksPerFrame) +
+                                                    " tick(s) or not: the world is the reference's, every bit");
+        }
+    }
+}
+
 } // namespace
 
 namespace {
@@ -6894,14 +7564,21 @@ namespace {
 // C6 raises the source-text floor to 190 with its first commit (the app's refusal as the constructor's first statement, 6 checks, and the end-of-replay rule's one site, 7), and the
 // driver-only floor to 734 (740 with the stalled-replay case, C6's third commit, and 750 with the case of RunFrames and RunUntil and the died-leaves-no-recording leg, C6's fourth) and the source-text floor to 225 with the host: the headless cases add 118 driver-only checks (the two that need the plugin are outside it, whose counts
 // depend on the tree, and testThePluginCasesRanWhereAPluginIsBesideTheTest holds that each ran where it could) and the constructor's order, the loop's shape, the destructor and PushLayer add 35. The statement sweep of the host's own functions then showed five statements that nothing held, and the cases that hold them raise the driver-only floor to 772 (the other floor stays 225: none is a source-text case): the default input bindings and the built-in scripts being there after the constructor, a record path in folders that are not there yet, two scripts that are not registered named once each and in order, the layers detaching while the registry still holds the world, and a game manifest starting its own scene with the asset root anchored once and said once, and a recording that cannot be written when the run ends (exit 2, no result line). C6's fix pass raises them to 813 and 226 (both still EXACT: a floor of one more fails each, as the pass's control showed): a layer whose OnDetach throws, a disabled script nobody registered, a step the parser would refuse, a quit latched before the run and the hash read before the layers detach add 36 to the first, and the checks the statement sweep of the new statements asked for (what the destructor logs, the number in the step's refusal and the locale it is said in) 5 more, and the destructor's pin, now two (the destructor and Detach), 1 to the second.
+// S32 raises the driver-only floor from 813 to 831 (the case of the scene's solver rate in the driver and in the headless host: 18 checks) and the source-text floor from 226 to 228 (the substep
+// statements are three `has` lines where they were two, and one check that the driver no longer divides by the constant), and the suite's own floor from 1774 to 1794: the count in a tree with no plugin
+// beside the binary (1808 where there is one).
+// The S32 review raises the driver-only floor from 831 to 845 (the case of a solver rate written from inside a tick: 14 checks) and the suite's own from 1794 to 1808 (1822 where there is a plugin).
+// S1 (the tracker above the layers, the approaching list, the pair rule's driver cases) took the suite to 1818 checks with no plugin beside the binary (1832 with one) and left its floor at 1808; its review pass
+// (the approach memory's tick length, the load boundary, the world whose hash reads every field of every event) makes it 1859 with none (1873 with one) and the floor is that: 1808 to 1859. The driver-only and source-text floors
+// are unmoved (the new cases stand before the driver-only ones in runTests, and the one marker that changed is a changed string, not a new check).
 void testTheDriverOnlyCasesWereRun(int checks) {
-    constexpr int kDriverOnlyChecks = 813;
+    constexpr int kDriverOnlyChecks = 845;
     CHECK_MSG(checks >= kDriverOnlyChecks, "the driver-only cases made " + std::to_string(checks) + " checks (at least " + std::to_string(kDriverOnlyChecks) +
                                                " are expected: a case was dropped from the list, or lost checks)");
 }
 
 void testTheSourceTextCasesWereRun(int checks) {
-    constexpr int kSourceTextChecks = 226;
+    constexpr int kSourceTextChecks = 228;
     CHECK_MSG(checks >= kSourceTextChecks, "the source-text cases made " + std::to_string(checks) + " checks (at least " + std::to_string(kSourceTextChecks) +
                                                " are expected: a case was dropped from the list, or lost checks)");
 }
@@ -6930,6 +7607,7 @@ static void runTests() {
     testTheDriverEqualsTheFrozenLegacyFrameWhenAViewHoldsContacts();
     testTheDriverEqualsTheFrozenLegacyFrameOnTheHullAndALoad();
     testTheDriverEqualsTheFrozenLegacyFrameOnAReplay();
+    testTheMovedTrackerColumnWasHeldToTheShiftedExpectation();
     testTheDriverWasComparedInEveryWorld();
     testRunFrameWasComparedInEveryWorldItCouldTake();
     testHeadlessReproducesThePinsOfTheScenesThatNeedThePlugin();
@@ -6954,6 +7632,10 @@ static void runTests() {
     testRunFrameFeedsAFrameThatCannotBeFedNothing();
     testAChildUnderAnInterpolatedParentReadsTheDrawnPoseOfTheLastFrame();
     testTheTrackerSeesOneTicksContactsWhateverTheFrameRan();
+    testTheTickHandsTheTrackerThePairsTheSolverSawComing();
+    testTheApproachingListBelongsToTheTickThatMadeIt();
+    testALoadAskedForOnATickWithAPairTouchingKeepsThatTicksEventsAndClearsTheRestAfter();
+    testAWorldWhoseHashDependsOnEveryFieldOfTheEventsIsTheSameAtAnyCadenceInBothWirings();
     testAHeldTickTellsTheTrackerNothingStartedAndNothingStopped();
     testTheScenesChoiceOfExitOrderReachesTheTrackerEveryTick();
     testAReplayThatRunsOutAbandonsTheTickCleanly();
@@ -6992,6 +7674,8 @@ static void runTests() {
     testAGameManifestStartsItsOwnSceneAndAnchorsItsAssetsAndTheBuiltInsAreRegistered();
     testTheAnimationAbiIsAbsentHeadless();
     testTheHullColliderLoadsTheSameHeadless();
+    testTheScenesSolverRateSplitsTheTickInTheDriverAndInTheHeadlessHost();
+    testASolverRateSetInsideATickAppliesFromTheNextTickWhateverTheFrameHolds();
     testThePluginCasesRanWhereAPluginIsBesideTheTest();
     testTheDriverOnlyCasesWereRun(::test::g_checks - checksBeforeTheDriverOnlyCases);
     const int checksBeforeTheSourceTextCases = ::test::g_checks;
@@ -7008,4 +7692,4 @@ static void runTests() {
 
 // The floor is the harness's guard against a suite that quietly ran less. It was 40 while the suite was 163 checks, 650 of 685 after C3, 870 of 919 after the phases, 1310 of 1389 after RunFrame, 1330 of 1400 after the stage's mutants, 1370 of 1453 after C4's fix pass, and was 1440 of 1526 after C5 (the startup cases; the same number in every tree since the fix pass, where it was 1529 in a tree with no plugin beside the test binary), was 1660 of 1746 after C6 (the headless cases and the cases its statement sweep asked for; 1732 in a tree with no plugin beside the test binary, where the two plugin cases and the guard's expectation of them are the difference), and is 1774 after C6's fix pass: the count in a tree with NO plugin beside the binary (1788 where there is one), the number every tree makes at least, with the five cases of the pass (a throwing OnDetach, the hash before the detach, a disabled script, a step the parser would refuse, a latched quit) in it: the
 // worlds, the driver-only cases and the source-text cases each have a count of their own above, and this one catches the rest.
-TEST_MAIN("test_simdriver", 1774)
+TEST_MAIN("test_simdriver", 1859)

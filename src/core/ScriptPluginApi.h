@@ -78,6 +78,14 @@
 
 /* Version history. A plugin built against a different MAJOR is refused; a plugin
  * built against a higher MINOR than the engine is refused.
+ *  14.5 - S1's physics and world appends (the other cards of 14.5, S3, X1 and S2, append their own slots after these when they land). Physics gains FOUR slots:
+ *       raycastEx (raycast with a layer mask and a triggers flag), isGroundedEx (isGrounded with a layer mask), layerMask (a collision layer's mask by the name
+ *       the scene gave it) and ignoreCollision (two entities pass through each other). World gains contactAtEx (contactAt with where the pair touched, how hard
+ *       and how fast it was closing). The old raycast, isGrounded and contactAt keep their meaning exactly (every layer, triggers off for the two queries, no
+ *       point): no slot changes signature inside a major, so the new arguments are NEW slots and a plugin built against 14.4 loads in an engine of 14.5. Two
+ *       numbers a plugin can read changed meaning without a slot changing, and each is a behaviour of the ENGINE (UPGRADING.md has both): a trigger's Exit
+ *       event reports isTrigger = 1 (it said 0), and the contacts a script reads include a kinematic body against a static trigger. Nothing that 14.4
+ *       declares moved: a plugin built against 14.4 loads in an engine of 14.5, and one built against 14.5 is refused by an engine of 14.4.
  *  14.4 - the Confined cursor (S9): SUPERSONIC_CURSOR_CONFINED, 3, a value cursorMode may now answer and setCursorMode
  *       accept, for a visible pointer fenced inside the window (a strategy game's edge scroll that must not lose the
  *       pointer to the title bar or a second monitor). No struct and no slot changed: only the numbers a mode call may
@@ -139,7 +147,7 @@
  */
 
 /* THE MINORS THAT FOLLOW 14.0, by owning card: the plan's contract for who appends what, and
- * in what order. 14.1, 14.2, 14.3 and 14.4 have landed (they are filed in the history above); the rest
+ * in what order. 14.1, 14.2, 14.3 and 14.4 have landed, and 14.5 in part (S1's slots; they are filed in the history above); the rest
  * have not. The rules every one obeys are the ones at the top of this file: entity-valued parameters
  * are SupersonicEntity, no existing slot changes signature or meaning, members are only appended. The
  * final number of a minor is assigned when its card merges; the function names, signatures and
@@ -157,11 +165,12 @@
  *  14.4 [S9]  LANDED    the Confined cursor: SUPERSONIC_CURSOR_CONFINED, 3. The table assigned S9 no minor; its constant
  *                       changes what an existing call may answer, so it took the next free one, and every row below
  *                       moved down by one, as each does when the one before it lands.
- *  14.5 [S1, S3, X1, S2] physics and world appends. S1: new slots raycastEx, isGroundedEx and
- *                       contactAtEx, a layer lookup and ignoreCollision (raycast, isGrounded and
- *                       contactAt stay as they are). S3 and X1: multi-hit, overlap and shape-cast
- *                       slots. S2: the character block. Corrects README.md's sphere-overlap claim
- *                       when it lands.
+ *  14.5 [S1, S3, X1, S2] physics and world appends. S1 LANDED (filed in the history above): new slots
+ *                       raycastEx, isGroundedEx, layerMask, ignoreCollision and contactAtEx (raycast,
+ *                       isGrounded and contactAt stay as they are). S3 and X1: multi-hit, overlap and
+ *                       shape-cast slots, after S1's. S2: the character block. Corrects README.md's
+ *                       sphere-overlap claim when it lands. (Not landed: the minor stays 5 while the
+ *                       other cards add their slots, as 14.1 held S6's two blocks.)
  *  14.6 [S5, S6]        world appends: spawnPrefabEx returning an X2-reserved SupersonicEntity,
  *                       setActive, isActive and setParent (queued); lookup appends parentOf and
  *                       childrenOf.
@@ -178,7 +187,7 @@
  * S18 animation events (event kinds), sockets and tween; S27 emitter control; S22a debug draw;
  * S9 window and fullscreen; S24 path queries. */
 #define SUPERSONIC_SCRIPT_API_VERSION 14
-#define SUPERSONIC_SCRIPT_API_MINOR 4
+#define SUPERSONIC_SCRIPT_API_MINOR 5
 
 /* An entity, as a script holds one: 64 bits, and OPAQUE. Bits 0-52 are the entity's
  * stable id (core/EntityIds.hpp), bits 53-62 are which scene it belongs to, and bit 63
@@ -321,6 +330,47 @@ typedef struct SupersonicScriptPhysics {
                    SupersonicEntity* outEntity);
     int (*isGrounded)(void* opaque, const float position[3], float distance,
                       SupersonicEntity ignoreEntity);
+
+    /* --- appended in 14.5 (S1) ------------------------------------------- */
+
+    /* raycast with the two arguments the old one cannot take: which layers the ray may hit and whether it hits triggers. A LAYER MASK is a bit set of the 32
+     * collision layers a collider's `layer` is one bit of: 0xFFFFFFFF means every layer, which is what raycast always meant, and 0 matches NOTHING (so a ray with
+     * the mask layerMask() answers for a name that does not exist hits nothing, never everything). A collider is hit when (layerMask & its layer) != 0.
+     * includeTriggers 0 skips trigger volumes (raycast's behaviour, because a bullet should not stop at a checkpoint), 1 hits them. Everything else, the out
+     * pointers (all optional) and the ignore entity included, is raycast's. Scope: tick. */
+    int (*raycastEx)(void* opaque,
+                     const float origin[3], const float direction[3], float maxDistance,
+                     SupersonicEntity ignoreEntity,
+                     unsigned int layerMask, int includeTriggers,
+                     float outPoint[3], float outNormal[3], float* outDistance,
+                     SupersonicEntity* outEntity);
+
+    /* isGrounded that looks only at the COLLIDER layers in the mask (0xFFFFFFFF: every layer, as isGrounded always did; 0: no collider, so a collider is never ground).
+     * There is deliberately no triggers argument: a trigger volume is never ground. THE WORLD'S GROUND PLANE (the scene's Physics.HasGroundPlane, which the solver treats as
+     * solid though no entity is it) has no layer and is not selected by any mask: with a plane, feet within `distance` of it are grounded under EVERY mask, 0 included.
+     * Scope: tick. */
+    int (*isGroundedEx)(void* opaque, const float position[3], float distance,
+                        SupersonicEntity ignoreEntity, unsigned int layerMask);
+
+    /* The mask of the collision layer the SCENE called `name` (Physics.LayerNames in the scene file): 1 << its bit. 0 for a name no layer has, for an empty or null
+     * name and for a layer of the scene that has no name; 0 matches nothing, so it is also what a mask built from a misspelt name does. The comparison is exact (case
+     * and spaces count) and the first layer of that name wins. An unknown name is logged ONCE per distinct name (a warning, so a typo is found without a flood from a
+     * script that asks every tick); the answer is the same every time. Scope: tick (it reads the scene's settings). */
+    unsigned int (*layerMask)(void* opaque, const char* name);
+
+    /* Two entities pass through each other (ignore != 0) or collide again (ignore == 0), in either argument order, and every other pair is as it was. It covers
+     * every collider of both entities, trigger pairs included. An ignored pair is in no contact list, so it gets no Enter or Stay; a pair that was TOUCHING when it was
+     * ignored reports ONE Exit on the next tick (a door must see its Exit), and lifting the exception while the two still overlap reports a new Enter. A call that CHANGES
+     * the pair also wakes the two entities (a sleeper rests on its support until something wakes it, and nothing would); one that changes nothing wakes nobody. Returns 1
+     * if it was applied (also when the pair was already in the state asked for) and 0, changing nothing, for a == b, for 0 and for a token that names nothing (a
+     * destroyed entity, one of another scene): a number a script made up is never trusted.
+     *
+     * The exceptions are RUN-TIME state: they are not in the scene file or a replay file, they are reset by every scene load, snapshot restore (Play, Stop, undo) and
+     * New Scene, and a script that wants one after a load asks again (from its scene-loaded event). They are in the state hash while they exist, so a replay that
+     * asks at another tick fails at the next checkpoint. Scope: IMMEDIATE, with the caveat the word carries: it acts at once on state the next physics step reads,
+     * so two calls about the SAME pair with opposite answers in one script pass are decided by the order the scripts ran in, which is pool order. Do not issue
+     * conflicting calls; calls about different pairs commute. */
+    int (*ignoreCollision)(void* opaque, SupersonicEntity a, SupersonicEntity b, int ignore);
 } SupersonicScriptPhysics;
 
 /* Animation control.
@@ -515,6 +565,27 @@ typedef struct SupersonicScriptWorld {
      *
      * Scope: queued. */
     void (*setPosition)(void* opaque, SupersonicEntity entity, const float position[3]);
+
+    /* --- appended in 14.5 (S1) ------------------------------------------- */
+
+    /* contactAt with the detail of the touch. Everything contactAt answers, and in the same way (the same index, the same phase, the same normal, the same 0 for a
+     * destroyed partner), plus, all optional:
+     *   outPoint          where the pair touched, world space (zero on an Exit);
+     *   outImpulse        the normal impulse the solver pushed the pair apart with over this tick, summed over the tick's physics steps and the manifold's points:
+     *                     mass x speed, not a force (divide by deltaTime for a mean force). 0 for a trigger, for a body asleep (sleeping removes the response, not the
+     *                     report) and on an Exit;
+     *   outApproachSpeed  how fast the two were closing along the normal, metres per second, never negative: the LARGEST closing speed of the tick, and on an ENTER
+     *                     the larger of that and the speed the pair was seen closing at before the solver braked it (a restitution-0 pair is stopped short of the
+     *                     surface, so its first overlap alone reads a few tenths of a metre a second; the engine remembers the real approach for half a second, and never fewer than 32 ticks).
+     *                     It is a closing speed on the step the engine saw and NOT a physical impact speed: a body resting on a floor reads about g x deltaTime
+     *                     (0.16 at 9.81 and 60 Hz), so a threshold is the plugin's to choose. 0 on an Exit. A KINEMATIC body's part of it is its velocity field
+     *                     (setVelocity) and nothing else: a mover that is only given a new position each tick (setPosition) and no velocity reads 0 on its Enters, so a
+     *                     mover whose plugin wants the speed writes its velocity every tick.
+     * Scope: tick. */
+    int  (*contactAtEx)(void* opaque, SupersonicEntity entity, int index,
+                        SupersonicEntity* outOther, float outNormal[3],
+                        int* outPhase, int* outIsTrigger,
+                        float outPoint[3], float* outImpulse, float* outApproachSpeed);
 } SupersonicScriptWorld;
 
 /* The engine's log, so a plugin stops using printf and a console or a log file sees what
@@ -891,7 +962,7 @@ SUPERSONIC_ABI_ASSERT(sizeof(SupersonicEntity) == 8, "SupersonicEntity is 64 bit
 /* The blocks as of the current minor: their size, in pointers. */
 SUPERSONIC_ABI_ASSERT(sizeof(SupersonicScriptInput) == 8 * sizeof(void*),
     "SupersonicScriptInput changed; bump SUPERSONIC_SCRIPT_API_VERSION, or the minor for an append");
-SUPERSONIC_ABI_ASSERT(sizeof(SupersonicScriptPhysics) == 3 * sizeof(void*),
+SUPERSONIC_ABI_ASSERT(sizeof(SupersonicScriptPhysics) == 7 * sizeof(void*),
     "SupersonicScriptPhysics changed; bump SUPERSONIC_SCRIPT_API_VERSION, or the minor for an append");
 SUPERSONIC_ABI_ASSERT(sizeof(SupersonicScriptAnimation) == 3 * sizeof(void*),
     "SupersonicScriptAnimation changed; bump SUPERSONIC_SCRIPT_API_VERSION, or the minor for an append");
@@ -899,7 +970,7 @@ SUPERSONIC_ABI_ASSERT(sizeof(SupersonicScriptUI) == 8 * sizeof(void*),
     "SupersonicScriptUI changed; bump SUPERSONIC_SCRIPT_API_VERSION, or the minor for an append");
 SUPERSONIC_ABI_ASSERT(sizeof(SupersonicScriptData) == 4 * sizeof(void*),
     "SupersonicScriptData changed; bump SUPERSONIC_SCRIPT_API_VERSION, or the minor for an append");
-SUPERSONIC_ABI_ASSERT(sizeof(SupersonicScriptWorld) == 13 * sizeof(void*),
+SUPERSONIC_ABI_ASSERT(sizeof(SupersonicScriptWorld) == 14 * sizeof(void*),
     "SupersonicScriptWorld changed; bump SUPERSONIC_SCRIPT_API_VERSION, or the minor for an append");
 SUPERSONIC_ABI_ASSERT(sizeof(SupersonicScriptLog) == 2 * sizeof(void*),
     "SupersonicScriptLog changed; bump SUPERSONIC_SCRIPT_API_VERSION, or the minor for an append");
@@ -942,6 +1013,11 @@ SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptTime, requestWorldHold) == 3 * si
 
 /* 14.3, frozen: the last member of the block the minor added. */
 SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptRandom, chance) == 4 * sizeof(void*), "14.3 random layout changed");
+SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptPhysics, raycastEx) == 3 * sizeof(void*), "14.5 physics layout changed");
+SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptPhysics, isGroundedEx) == 4 * sizeof(void*), "14.5 physics layout changed");
+SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptPhysics, layerMask) == 5 * sizeof(void*), "14.5 physics layout changed");
+SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptPhysics, ignoreCollision) == 6 * sizeof(void*), "14.5 physics layout changed");
+SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptWorld, contactAtEx) == 13 * sizeof(void*), "14.5 world layout changed");
 
 /* The context is pinned member by member, not just by total size: reordering
  * two float[3] fields leaves sizeof unchanged and swaps rotation with scale.

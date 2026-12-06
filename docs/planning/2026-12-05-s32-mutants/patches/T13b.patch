@@ -1,0 +1,13 @@
+diff --git a/src/core/SolverSettingsFields.cpp b/src/core/SolverSettingsFields.cpp
+index 817b075..47d3252 100644
+--- a/src/core/SolverSettingsFields.cpp
++++ b/src/core/SolverSettingsFields.cpp
+@@ -34,7 +34,7 @@ size_t SolverFieldsChanged(const SolverSettings& settings, bool advancedOnly) {
+ SolverRate EffectiveSolverRate(const SolverSettings& settings, float gameTick) {
+     const SolverSettings::Substep plan = settings.Substeps(gameTick);
+     const float tick = plan.step * static_cast<float>(plan.count);
+-    return {1.0f / tick, plan.count, 1.0f / plan.step};
++    return {1.0f / plan.step + 0.0f * tick, plan.count, 1.0f / plan.step};
+ }
+ 
+ std::string FormatSolverRate(const SolverSettings& settings, float gameTick) {

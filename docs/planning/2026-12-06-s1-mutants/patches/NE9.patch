@@ -1,0 +1,13 @@
+diff --git a/src/core/SceneSerializer.cpp b/src/core/SceneSerializer.cpp
+index e56988c..4bd743a 100644
+--- a/src/core/SceneSerializer.cpp
++++ b/src/core/SceneSerializer.cpp
+@@ -61,7 +61,7 @@ void writeSolverSettings(std::ostream& file, const SolverSettings& solver) {
+ // Json::Escape: a name with a quote or a backslash in it survives a save. A name is a label (the solver and the state hash do not read it), so what is written is what
+ // is held, less the empty names after the last one.
+ void writeLayerNames(std::ostream& file, const std::vector<std::string>& names) {
+-    size_t used = std::min<size_t>(names.size(), 32);
++    size_t used = names.size();
+     while (used > 0 && names[used - 1].empty()) --used;
+     if (used == 0) return;
+     file << ", \"LayerNames\": [";

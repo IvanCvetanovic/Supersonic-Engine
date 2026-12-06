@@ -13,6 +13,7 @@
 #include "core/AssetDatabase.hpp"
 #include "core/EnvironmentSettings.hpp"
 #include "core/PhysicsSettings.hpp"
+#include "core/SolverSettingsFields.hpp"
 #include "core/RandomService.hpp"
 #include "core/SimulationClock.hpp"
 #include "core/TimeControl.hpp"
@@ -31,6 +32,93 @@
 namespace Supersonic {
 
 namespace {
+
+// The solver's tuning numbers (PhysicsSettings::solver) as keys of the scene's Physics object, written ONLY for a value of the sanitised block that is
+// not its default (so for a block that is all defaults, nothing is written): a scene that never touched them is written byte for byte as
+// it always was, and one that set one carries that one. At max_digits10, for these keys alone: the stream's precision is raised on entry and put back on the way
+// out, EVEN when nothing is written (it is touched and restored, so what the stream writes after this function is what it wrote before, which is what keeps
+// every scene's text, the Gravity keys' six digits included, as it was). A saved file has to reproduce the simulation its author tuned, and a
+// value like 0.0123456789 does not survive the six digits the stream writes by default (the Gravity keys keep their six: changing them would change
+// the text of every scene). The values are the SANITISED ones, which is what the solver used and what the state hash folds.
+void writeSolverSettings(std::ostream& file, const SolverSettings& solver) {
+    const SolverSettings used = solver.Sanitised();
+    const SolverSettings defaults;
+    const std::streamsize precision = file.precision(std::numeric_limits<float>::max_digits10);
+    for (const SolverField& field : kSolverFields) {
+        if (SolverFieldValue(field, used) == SolverFieldValue(field, defaults)) continue;
+        file << ", \"" << field.key << "\": ";
+        if (field.integer != nullptr) {
+            file << used.*field.integer;
+        } else {
+            file << used.*field.real;
+        }
+    }
+    file.precision(precision);
+}
+
+// The collision layers' names (PhysicsSettings::layerNames) as `"LayerNames": [...]` in the scene's Physics object, written ONLY when any name is not empty, so a scene
+// that names nothing is written byte for byte as it always was. The array runs up to the last named layer and at most 32 (the layers there are), each name through
+// Json::Escape: a name with a quote or a backslash in it survives a save. A name is a label (the solver and the state hash do not read it), so what is written is what
+// is held, less the empty names after the last one.
+void writeLayerNames(std::ostream& file, const std::vector<std::string>& names) {
+    size_t used = std::min<size_t>(names.size(), 32);
+    while (used > 0 && names[used - 1].empty()) --used;
+    if (used == 0) return;
+    file << ", \"LayerNames\": [";
+    for (size_t bit = 0; bit < used; ++bit) {
+        if (bit > 0) file << ", ";
+        file << '"' << Json::Escape(names[bit]) << '"';
+    }
+    file << "]";
+}
+
+// The layer names of a Physics object. An absent key is no names, and so is a value that is not an array; an element that is not a string is a layer with no name; an array
+// longer than 32 is read as its first 32 (there are no more layers); the empty names after the last named layer are dropped, as the writer drops them. A hand-edited file is
+// a place to put anything.
+std::vector<std::string> readLayerNames(const Json::Value& node) {
+    std::vector<std::string> names;
+    const Json::Value& value = node["LayerNames"];
+    if (!value.IsArray()) return names;
+    for (const auto& element : value.AsArray()) {
+        if (names.size() >= 32) break;
+        names.push_back(element.IsString() ? element.AsString("") : std::string());
+    }
+    while (!names.empty() && names.back().empty()) names.pop_back();
+    return names;
+}
+
+// The solver keys of a Physics object, each read with its default as the fallback (an absent key, a key that is not a number) and then
+// sanitised: counts held to 1..64, lengths and times to zero or more, a value that is not a finite number its default. A hand-edited file is a place
+// people put 0 and 1e999. ONE warning per load when sanitising changed anything, naming the keys (Q4 of the card: a file's out-of-range value
+// is said once; a value set from code is clamped without a word).
+SolverSettings readSolverSettings(const Json::Value& node) {
+    const SolverSettings defaults;
+    SolverSettings raw;
+    for (const SolverField& field : kSolverFields) {
+        const Json::Value& value = node[field.key];
+        if (field.integer != nullptr) {
+            raw.*field.integer = asI32(value.AsNumber(static_cast<double>(defaults.*field.integer)));
+        } else {
+            raw.*field.real = value.AsFloat(defaults.*field.real);
+        }
+    }
+    const SolverSettings safe = raw.Sanitised();
+    std::string changed;
+    size_t count = 0;
+    for (const SolverField& field : kSolverFields) {
+        // A float that is not equal to itself is NaN: not a number, and changed. (-0 equals +0 and reads as unchanged: it is the same setting.)
+        const float was = SolverFieldValue(field, raw);
+        if (was == SolverFieldValue(field, safe)) continue;
+        if (!changed.empty()) changed += ", ";
+        changed += field.key;
+        ++count;
+    }
+    if (count > 0) {
+        SUPERSONIC_LOG_WARN("SceneSerializer") << count << " solver setting(s) in the scene's Physics block were out of range and were clamped or "
+                                                  "set to their defaults: " << changed << ".";
+    }
+    return safe;
+}
 
 // The per-entity component format lives in ComponentCodec, so scenes and
 // prefabs cannot describe the same entity differently.
@@ -101,6 +189,8 @@ size_t writeScene(entt::registry& registry, std::ostream& file) {
         // committed scene file do not move; a reader treats an absent key as off.
         if (physics.stableContactOrder) file << ", \"StableContactOrder\": true";
         if (physics.sortedContactExits) file << ", \"SortedContactExits\": true";
+        writeSolverSettings(file, physics.solver);
+        writeLayerNames(file, physics.layerNames);
         file << " },\n";
     }
 
@@ -422,9 +512,16 @@ void applyPhysicsSettings(entt::registry& registry, const Json::Value& root) {
         physics.groundPlaneY = node["GroundPlaneY"].AsFloat(0.0f);
         physics.stableContactOrder = node["StableContactOrder"].AsBool(false);
         physics.sortedContactExits = node["SortedContactExits"].AsBool(false);
+        physics.solver = readSolverSettings(node);
+        physics.layerNames = readLayerNames(node);
     }
 
     registry.ctx().insert_or_assign<PhysicsSettings>(std::move(physics));
+
+    // THE PER-PAIR COLLISION EXCEPTIONS ARE NEVER INHERITED (PhysicsSystem::IgnoreCollision, core/PhysicsSettings.hpp). They live in the context, which registry.clear()
+    // leaves alone, and every file load, snapshot restore (Play and Stop, undo and redo) and New Scene comes through here: the list is emptied whatever the scene says,
+    // so a pair a game set in the scene that was left cannot reach the one that is opening, and a handle that was recycled cannot be the pair's other half.
+    registry.ctx().insert_or_assign<CollisionExceptions>(CollisionExceptions{});
 
     // Same shape, same reasoning: always assigned so a scene loaded over
     // another cannot inherit its look, and absent keys read as the defaults so

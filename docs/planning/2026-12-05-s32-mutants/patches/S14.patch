@@ -1,0 +1,13 @@
+diff --git a/src/core/PhysicsSettings.cpp b/src/core/PhysicsSettings.cpp
+index 2acc888..12275de 100644
+--- a/src/core/PhysicsSettings.cpp
++++ b/src/core/PhysicsSettings.cpp
+@@ -23,7 +23,7 @@ float fraction(float value, float fallback) {
+ }
+ 
+ // The solver's step rate: 15 to 480 Hz, and 60 where it is not a number.
+-float rate(float hz) { return std::clamp(finiteOr(hz, 60.0f), 15.0f, 480.0f); }
++float rate(float hz) { return std::clamp(finiteOr(hz, 0.0f), 15.0f, 480.0f); }
+ 
+ } // namespace
+ 

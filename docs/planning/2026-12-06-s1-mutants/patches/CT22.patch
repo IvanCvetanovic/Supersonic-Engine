@@ -1,0 +1,13 @@
+diff --git a/src/core/ContactTracker.cpp b/src/core/ContactTracker.cpp
+index 5e407bb..e9eb64c 100644
+--- a/src/core/ContactTracker.cpp
++++ b/src/core/ContactTracker.cpp
+@@ -126,7 +126,7 @@ void ContactTracker::Update(const std::vector<PhysicsSystem::Contact>& contacts,
+     }
+ 
+     m_previous = m_current;
+-    m_previousTriggers = std::move(currentTriggers);
++    for (const PairKey key : currentTriggers) m_previousTriggers.insert(key);
+ 
+     // (e) What the next tick remembers. A pair that was on the approaching list this tick and did not touch in it is remembered at the larger of what it is closing at
+     // now and what it was remembered at, with no silent tick behind it. A remembered pair that was in NEITHER list (and did not touch) is remembered a tick longer, and
