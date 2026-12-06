@@ -9,7 +9,7 @@ repeated: a failing check is a finding and never a number to re-pin; a moved val
 find; run each executable once (Smart App Control); absolute paths for screenshots; record each machine's OS, CPU, GPU, driver,
 compiler, CMake and SDK versions; report on a branch, not `main`.
 
-**This file was revised by the review pass of S1** (commits `S1 review 1` to `S1 review N` after `38c9d93`; the card's "As built" has a
+**This file was revised by the review pass of S1** (commits `S1 review 1` to `S1 review 15` after `38c9d93`; the card's "As built" has a
 "review and fix pass" note): the approach memory is now a time, `IgnoreCollision` wakes sleepers, the bench's `queries` scene no longer depends on the
 compiler, and there are new pins and a new `bench` step. Counts and values below are the ones at the tip, not at `38c9d93`.
 
