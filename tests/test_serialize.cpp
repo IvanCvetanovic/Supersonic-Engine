@@ -3588,7 +3588,18 @@ static void testTheTileColliderTheOneWayPlatformAndTheMovingPlatformRoundTrip() 
     const std::string hostile = std::string("{\"Entities\": [{\"Tag\": \"A\", \"Transform\": {}, \"TilemapCollider\": {\"Thickness\": 1.0, \"Shapes\": ") + many +
                                 "}, \"OneWayPlatform\": {}, \"MovingPlatform\": {\"Waypoints\": " + points + ", \"PauseTicks\": 1e30}}]}";
     entt::registry odd;
+    Log::Clear();
     const auto result = SceneSerializer::DeserializeFromString(odd, hostile);
+    // The cut says so, once for each: a game that loses half its table is told how many entries there were and how many it kept.
+    {
+        int tableSaid = 0, pathSaid = 0;
+        for (const Log::Entry& entry : Log::Snapshot()) {
+            if (entry.level != Log::Level::Warning || entry.category != "ComponentCodec") continue;
+            tableSaid += entry.message.find("shape table has 70000 entries; keeping the first 65536") != std::string::npos ? 1 : 0;
+            pathSaid += entry.message.find("moving platform has 5000 waypoints; keeping the first 4096") != std::string::npos ? 1 : 0;
+        }
+        CHECK_MSG(tableSaid == 1 && pathSaid == 1, "the cut of a table and of a path is a warning that says the sizes: " + std::to_string(tableSaid) + ", " + std::to_string(pathSaid));
+    }
     CHECK_MSG(result.ok, "a scene with an oversized table and path loads: " + result.message);
     for (auto e : odd.view<TilemapColliderComponent>()) {
         const auto& collider = odd.get<TilemapColliderComponent>(e);

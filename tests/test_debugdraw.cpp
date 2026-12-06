@@ -1686,6 +1686,88 @@ static void testAnInactiveColliderAndJointAreNotDrawn() {
 
 // S35: a tile map is drawn as what the solver collides, its EXPOSED edges: the outline of a block, not the grid; a slope as its hypotenuse and its uncovered legs; a one-way
 // slab as its four edges; a map that another collider on its entity overrules not at all; and it is drawn where its entity's matrix puts it.
+// What the first tile outline test did not hold: a slope's legs when nothing covers them (the covered ones were all it saw), the selected map the collider tool draws (EmitColliderOf), a
+// map that is switched off, a map that does not fit the room that is left (whole or not at all, as a hull is) and a map with nothing in it.
+static void testATileMapsOutlineIsEachOrientationsLegsAndIsWholeOrNotAtAll() {
+    const auto mapWith = [](entt::registry& registry, const std::vector<int32_t>& cells, uint32_t width, uint32_t height) {
+        const auto map = registry.create();
+        registry.emplace<TransformComponent>(map);
+        auto& tiles = registry.emplace<TilemapComponent>(map);
+        tiles.atlasColumns = 3;
+        tiles.Resize(width, height);
+        for (uint32_t i = 0; i < cells.size(); ++i) tiles.Set(i % width, i / width, cells[i]);
+        registry.emplace<TilemapColliderComponent>(map).shapes = {static_cast<uint8_t>(TileShape::Solid), static_cast<uint8_t>(TileShape::OneWayTop), static_cast<uint8_t>(TileShape::Slope45)};
+        TransformSystem::UpdateWorldTransforms(registry);
+        return map;
+    };
+    const int32_t E = TilemapComponent::kEmpty;
+    // Four lone slopes, one of each orientation, with a gap between them: each is its two legs and its hypotenuse, 3 lines, whichever way it faces.
+    {
+        entt::registry registry;
+        const auto map = mapWith(registry, {TilemapComponent::MakeCell(2), E, TilemapComponent::MakeCell(2, true, false), E, TilemapComponent::MakeCell(2, false, true), E, TilemapComponent::MakeCell(2, true, true)}, 7, 1);
+        WorldShapes shapes;
+        const DebugDrawStats stats = DebugDraw::Emit(registry, shapes, collidersOnly(), nullptr);
+        CHECK_MSG(stats.colliderLines == 12u, "four lone slopes of the four orientations are three lines each: " + std::to_string(stats.colliderLines));
+        // The selected map, as the collider tool draws it: the same lines, and nothing for an entity that is not a collider.
+        WorldShapes selected;
+        CHECK_EQ(DebugDraw::EmitColliderOf(registry, selected, map, collidersOnly()), 12u);
+        const auto plain = registry.create();
+        registry.emplace<TransformComponent>(plain);
+        TransformSystem::UpdateWorldTransforms(registry);
+        WorldShapes nothing;
+        CHECK_MSG(DebugDraw::EmitColliderOf(registry, nothing, plain, collidersOnly()) == 0u && nothing.LineCount() == 0u, "an entity with no collider has no outline");
+        // Switched off, it is not in the world and not in the picture.
+        Activation::SetActive(registry, map, false);
+        WorldShapes off;
+        CHECK_MSG(DebugDraw::Emit(registry, off, collidersOnly(), nullptr).colliderLines == 0u, "a switched-off map is not drawn");
+        Activation::SetActive(registry, map, true);
+    }
+    // A map with no solid cell has nothing to draw and is not an error.
+    {
+        entt::registry registry;
+        mapWith(registry, {E, E, E, E}, 2, 2);
+        WorldShapes shapes;
+        CHECK_EQ(DebugDraw::Emit(registry, shapes, collidersOnly(), nullptr).colliderLines, 0u);
+    }
+    // Whole or not at all: room for all but one of its lines draws none of it (and counts the refusal), room for exactly its lines draws it.
+    {
+        entt::registry registry;
+        mapWith(registry, {TilemapComponent::MakeCell(0), TilemapComponent::MakeCell(0), TilemapComponent::MakeCell(2)}, 3, 1);
+        WorldShapes empty;
+        const size_t lines = DebugDraw::Emit(registry, empty, collidersOnly(), nullptr).colliderLines;
+        CHECK_MSG(lines == 9u, "two solid cells side by side are six unit edges, the slope beside them three: " + std::to_string(lines));
+        const auto crowdedTo = [](size_t room) {
+            WorldShapes crowded;
+            while (crowded.Vertices().size() + 2 * room + 2 <= WorldShapes::kMaxVertices) crowded.AddLine(glm::vec3(0.0f), glm::vec3(1.0f), glm::vec4(1.0f));
+            return crowded;
+        };
+        WorldShapes tight = crowdedTo(lines - 1);
+        const size_t before = tight.Vertices().size();
+        const DebugDrawStats refused = DebugDraw::Emit(registry, tight, collidersOnly(), nullptr);
+        CHECK_MSG(refused.colliderLines == 0 && tight.OverlayVertices().empty() && tight.Vertices().size() == before && refused.droppedVertices == 2 * lines,
+                  "a map with room for all but one of its lines draws none of itself and is counted whole: " + std::to_string(refused.droppedVertices));
+        WorldShapes exact = crowdedTo(lines);
+        const DebugDrawStats fits = DebugDraw::Emit(registry, exact, collidersOnly(), nullptr);
+        CHECK_MSG(fits.colliderLines == lines && fits.droppedVertices == 0, "and with room for exactly its lines it is drawn: " + std::to_string(fits.colliderLines));
+    }
+    // A contact with a map that cannot collide (no cells) has no arrow: the map has no bounds to take the middle of.
+    {
+        entt::registry registry;
+        const auto map = mapWith(registry, {E}, 1, 1);
+        registry.get<TilemapColliderComponent>(map).thickness = 0.0f;
+        const auto crate = registry.create();
+        registry.emplace<TransformComponent>(crate);
+        registry.emplace<BoxColliderComponent>(crate);
+        registry.emplace<RigidBodyComponent>(crate);
+        TransformSystem::UpdateWorldTransforms(registry);
+        PhysicsSystem::Contact contact;
+        contact.a = map;
+        contact.b = crate;
+        glm::vec3 where(0.0f);
+        CHECK_MSG(!DebugDraw::ContactPoint(registry, contact, where), "a map of no thickness has no bounds, and a contact with it no arrow");
+    }
+}
+
 static void testATileMapIsDrawnAsItsExposedEdges() {
     entt::registry registry;
     const auto map = registry.create();
@@ -1747,6 +1829,7 @@ static void runTests() {
     testAHeightfieldIsDrawnWithOneUniformScale();
     testAHeightfieldIsHeldToTheSolverInExtentAndInHeight();
     testATileMapIsDrawnAsItsExposedEdges();
+    testATileMapsOutlineIsEachOrientationsLegsAndIsWholeOrNotAtAll();
     testOnlyTheColliderThatCollidesIsDrawn();
     testTheClassColoursAndThePass();
     testJointAnchorsAreWhereTheSolverHoldsThem();

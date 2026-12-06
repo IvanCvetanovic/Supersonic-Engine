@@ -2971,6 +2971,34 @@ void testTheControllerWalksThroughATileMapTheSolverIsToldToIgnore() {
 
 // A one-way platform turned upside down (its normal is a LOCAL direction, carried to the world by the entity's rotation): it is solid to a walker rising into it from below, as a ceiling, and a
 // walker falling onto it from above passes through.
+// The same, with the half turn on the PARENT: the platform's own transform is not turned, its world matrix is (a one-way platform's side is the world's, whatever put it there).
+void testAOneWayPlatformUnderATurnedParentIsSolidFromItsWorldSideOnly() {
+    for (const bool rising : {true, false}) {
+        entt::registry registry;
+        const entt::entity parent = registry.create();
+        registry.emplace<TransformComponent>(parent).position = glm::vec3(0.0f, 3.0f, 0.0f);
+        registry.get<TransformComponent>(parent).rotation = glm::vec3(0.0f, 0.0f, glm::pi<float>());
+        const entt::entity ledge = slab(registry, glm::vec3(0.0f), glm::vec3(8.0f, 0.5f, 4.0f));
+        registry.emplace<HierarchyComponent>(ledge).parent = parent;
+        registry.emplace<OneWayPlatformComponent>(ledge);   // local up, which the parent's half turn makes the world's down
+        slab(registry, glm::vec3(0.0f, -0.5f, 0.0f), glm::vec3(40.0f, 1.0f, 40.0f));
+        TransformSystem::UpdateWorldTransforms(registry);
+        Pilot pilot;
+        pilot.entity = hero(registry, rising ? glm::vec3(0.0f, 0.92f, 0.0f) : glm::vec3(0.0f, 6.0f, 0.0f));
+        if (rising) {
+            settle(registry, pilot, 20);
+            pilot.velocity.y = 12.0f;
+        }
+        float highest = -100.0f;
+        for (int i = 0; i < 60; ++i) {
+            step(registry, pilot, glm::vec3(0.0f));
+            highest = std::max(highest, positionOf(registry, pilot.entity).y);
+        }
+        if (rising) CHECK_MSG(highest < 3.0f - 0.25f - 0.9f + 0.05f, "rising into a platform that a turned parent made solid from above only, the head is stopped by it: highest y = " + std::to_string(highest));
+        else CHECK_MSG(positionOf(registry, pilot.entity).y < 1.5f, "falling onto it from above, it passes and lands on the ground: y = " + std::to_string(positionOf(registry, pilot.entity).y));
+    }
+}
+
 void testATurnedOneWayPlatformIsSolidFromItsOwnSideOnly() {
     for (const bool rising : {true, false}) {
         entt::registry registry;
@@ -3003,6 +3031,7 @@ void runTests() {
     testAWalkerJumpsThroughAOneWayAndDropsThroughItOnRequest();
     testTheControllerWalksThroughATileMapTheSolverIsToldToIgnore();
     testATurnedOneWayPlatformIsSolidFromItsOwnSideOnly();
+    testAOneWayPlatformUnderATurnedParentIsSolidFromItsWorldSideOnly();
     testMaxSlidesIsHeldToOneToSixteenAndTheFloorTakesOneOfThem();
     testTheDemoScenesLiftScriptRunsBeforeTheCharactersScript();
     testAFlushRampIsWalkedByACapsuleAtEveryAngleAndByABoxWithAStepHeight();
