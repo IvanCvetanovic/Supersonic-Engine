@@ -3409,10 +3409,26 @@ The three RigidBody fields of 7b are folded only when one is not its default. So
 is the hook S35 plugs into, `dropThrough` is reserved); crouch automatically (`TrySetHeight` is the call, and grows only where there is room); report a wall it is idle against; step up onto a hull's
 slanted facet that is not a floor. Its feel (the defaults 46, 0.02, 0.1; the sample script's numbers) is reasoned, not measured, and wants a person (the handoff of this card names the session).
 
+**Limits the review pass of S2 found, and left** (each is held in `tests/test_character.cpp` as what it is, not as a defect fixed):
+(1) *A deep embedding is not walked out of the nearer face.* A character put 1 m or more inside a thick wall that stands on a floor is pushed along the normal the cast gives, and for a capsule
+buried that deep that is chosen by the nearest face to its CENTRE (here the wall's bottom, 0.92 away against 1.0 to the near face), so it is pushed down into the floor, the floor pushes it
+back up, and it swings by the cap (half a metre a Move) without leaving. The guarantees are the cap, no crossing to the far side and no number that is not one
+(`testADeepEmbeddingInAWallOnTheFloorStaysBoundedAndNeverCrossesTheWall`); an embedding of 0.2 to 0.8 m is out in a tick or two. The cure is the narrowphase's push-out direction (X1's cast
+reports what the solver's capsule functions give: 7l), not the controller's; a game that puts a character that deep teleports it.
+(2) *A box with `stepHeight` 0 can stop at the foot of a ramp whose foot edge lies exactly in the floor's plane* (10 degrees measured, a rotated slab): the cast ties the box's own face with the
+ramp's at that pose and the face wins, with the contact point on the ramp's surface 28 mm up and not at the shape's lowest plane, so the floor-edge rule above does not reach it. A step height of a
+few centimetres walks it at every angle from 10 to 45, so does a foot 0.5 mm under the floor, and a capsule is not affected
+(`testAFlushRampIsWalkedByACapsuleAtEveryAngleAndByABoxWithAStepHeight`).
+(3) *A crush has no answer*: a platform that rises into a rider with a ceiling over it takes the rider into the ceiling by what the platform rose (bounded), and the game decides what a crush is.
+(4) *The carry of a platform whose script runs second is a tick late* (the order of two scripts, above): exact when the platform's component was added later.
+
 **Measured** (`tests/test_character.cpp`): the controller agrees with an independent double-precision collide-and-slide over an analytic sphere-against-box sweep on 264 seeded scenes, 236 of them with a
 hit and 76 with a slide, to 1.6 mm at worst (the cast's tolerance is 0.1 mm per contact, and a grazing contact amplifies it: scenes within 0.1 of tangent are excluded as degenerate and counted); capsules and
 boxes, 259 scenes, never end inside what they walked into (deepest real overlap afterwards 0) and walk a clear path in full to 0.2 mm; the idle walker on 30 degrees for 1000 ticks is bit-stable; platform
-offsets stay within 1e-3 over 300 ticks at 60 Hz and at 20 Hz for a constant, a ping-pong and a spinning platform.
+offsets stay within 1e-3 over 300 ticks at 60 Hz and at 20 Hz for a constant, a ping-pong and a spinning platform. The review pass added: a rider on a lift rising or falling at 0.5 to 6 m/s keeps its
+height above it to 1e-3 at 60 Hz and 20 Hz (it swung by 0.1 m at 6 m/s); the ground speed of a 6 m/s wish on a hull ramp of 15, 30, 40 and 45 degrees is 6.00 +- 0.05 up and down for a game that carries
+the returned velocity (it was 8.3 and 12.6 downhill); 84 settings of drop height, skin and step height walk 12 m over a floor of 1 m tiles, a box and a capsule alike (40 of the 42 box settings
+stopped at the first seam); one world built in two creation orders hashes alike at every tick of a walk over a seam.
 
 ### 8. Concurrency
 

@@ -2614,7 +2614,37 @@ void testMaxSlidesIsHeldToOneToSixteenAndTheFloorTakesOneOfThem() {
     }
 }
 
+// WHAT IS LEFT OF A DEEP EMBEDDING (a limit, written in ARCHITECTURE.md 7p, held here as what it IS, not as what it was said to be). A character put 1 m inside a thick wall that stands
+// on the floor is NOT walked out of the nearer face over a few ticks, as the first account said: the narrowphase's push-out direction for a capsule buried that deep is chosen by the nearest
+// face to the capsule's CENTRE, which here is the wall's bottom, so the controller is pushed down into the floor, the floor pushes it back up, and it goes on swinging by half a metre a
+// Move (the cap) without ever leaving. What the controller guarantees is what is held: no Move goes further than the cap, it never ends on the far side of the wall, it never produces a
+// number that is not one. (Shallow embeddings, 0.2 to 0.8 m, are out in one or two ticks: testStartingInsideAWallIsDepenetrated.) A game that puts a character that deep teleports it.
+void testADeepEmbeddingInAWallOnTheFloorStaysBoundedAndNeverCrossesTheWall() {
+    for (const float depth : {1.0f, 1.5f, 1.8f}) {
+        entt::registry registry;
+        ground(registry);
+        slab(registry, glm::vec3(8.0f, 2.0f, 0.0f), glm::vec3(4.0f, 4.0f, 10.0f));   // x from 6 to 10, standing on the floor, 4 m tall
+        Pilot pilot;
+        pilot.entity = hero(registry, glm::vec3(6.0f + depth, 0.92f, 0.0f));
+        glm::vec3 previous = positionOf(registry, pilot.entity);
+        float longest = 0.0f;
+        bool crossed = false, finite = true;
+        for (int i = 0; i < 60; ++i) {
+            step(registry, pilot, glm::vec3(0.0f));
+            const glm::vec3 now = positionOf(registry, pilot.entity);
+            longest = std::max(longest, glm::length(now - previous));
+            previous = now;
+            crossed = crossed || now.x > 10.0f || now.x < 5.0f;
+            finite = finite && std::isfinite(now.x) && std::isfinite(now.y) && std::isfinite(now.z);
+        }
+        const std::string name = "buried " + std::to_string(depth) + " m in a wall on the floor";
+        CHECK_MSG(longest <= 0.5f + 1.0e-3f, name + ": no Move goes further than the cap of half a metre (longest " + std::to_string(longest) + ")");
+        CHECK_MSG(!crossed && finite, name + ": it never ends on the far side of the wall, and every number is a number");
+    }
+}
+
 void runTests() {
+    testADeepEmbeddingInAWallOnTheFloorStaysBoundedAndNeverCrossesTheWall();
     testTheDemoRunsTranscriptionsAreTheSamplePluginsOwnScripts();
     testMaxSlidesIsHeldToOneToSixteenAndTheFloorTakesOneOfThem();
     testTheDemoScenesLiftScriptRunsBeforeTheCharactersScript();
