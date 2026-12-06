@@ -54,7 +54,8 @@ public:
     // pair is still not an overlap, and the editor's count and every existing reader see the list they always saw), and it is a second list so no consumer
     // has to learn to filter. It exists for ONE reason: a pair the solver brakes (a combined restitution of 0, or an approach slower than the rest
     // threshold) is held to gap / dt in the speculative step, so the first step it really overlaps reads the BRAKED speed (Contact::approachSpeed) and not
-    // the impact's; this list carries the pre-brake speed of the step before. ContactTracker keeps it for one tick and puts the larger on the Enter event.
+    // the impact's; this list carries the pre-brake speed of the step before. ContactTracker keeps the largest speed of a pair for as long as it keeps appearing and
+    // for ContactTracker::ApproachMemoryTicks() quiet ticks after (half a second of the tick, never fewer than 32), and puts the larger on the Enter event.
     // Nothing is read back from it.
     static void Update(entt::registry& registry, float deltaTime,
                        std::vector<Contact>* outContacts = nullptr,
@@ -66,7 +67,9 @@ public:
     // a pair of it is valid. An ignored pair is dropped before the narrowphase: it appears in neither list, as a trigger pair or as a solid one.
     //
     // Returns false and changes nothing for a == b and for a handle that is not a live entity; true otherwise (also when the pair was already in the state asked
-    // for). A game that mirrors the broadphase's rules in code of its own (Magic Portals' Impacts.cpp copies the mask rule) mirrors this one too.
+    // for, which also wakes nobody). A call that CHANGES the pair wakes its two entities (isSleeping and the sleep timer of each that has a rigid body): a sleeper is
+    // woken only by pair processing and an ignored pair never reaches it, so a body asleep on its ignored support would otherwise hang in the air, and two sleepers
+    // that overlap when an exception is lifted would stay inside each other. A game that mirrors the broadphase's rules in code of its own (Magic Portals' Impacts.cpp copies the mask rule) mirrors this one too.
     static bool IgnoreCollision(entt::registry& registry, entt::entity a, entt::entity b, bool ignore = true);
     static bool IsCollisionIgnored(const entt::registry& registry, entt::entity a, entt::entity b);
 
