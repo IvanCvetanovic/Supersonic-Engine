@@ -2730,7 +2730,12 @@ either cap the answer is the last pose known to be apart, `converged = false`: a
 largest absolute coordinate of the shape, the end of its motion and the target's bounds, about 1 mm
 at 500 m (where one float step is 6e-5 m and an absolute 1e-4 would stop converging) and about 2 mm at 1000 m, which is
 the documented limit of the supported world: a game with a larger one recentres. Only `+ - * /`,
-`sqrt`, `fabs`, `min` and `max`, no contraction, no libm: the same bits on every machine.
+`sqrt`, `fabs`, `min` and `max`, no contraction, no libm: the same bits on every machine **for the cast's own
+arithmetic**. The one transcendental near it is not the cast's: a terrain collider's grid is built by
+`TerrainGenerator::SampleHeight`, whose heights are the C library's `sin` and `cos`, so a cast over a GENERATED grid
+carries that library's last place in its fraction, point and normal, and two machines with another libm (MSVC's
+against glibc's) can differ there by a few ulps. A grid whose heights are given (a heightmap) agrees everywhere,
+and so does every cast against a box, a sphere, a capsule or a hull (the placement is `DetMath`'s pinned trig).
 
 | Cast shape | Target | Oracle | Gap |
 |---|---|---|---|
@@ -2788,8 +2793,12 @@ box (`CollideObb`'s two halves: a box sliding on terrain meets every grid vertex
 in the solver and in the cast). Each (feature, triangle) and (vertex, box) pair is a target of its own and the
 hit is the nearest, because a farther triangle can be reached first; triangles count from their **front
 side only**; an edge contact is dropped wherever the same feature has a face contact at that pose
-(`CollectSphere`'s rule, so flat ground gives vertical normals); and the slab under the surface (`thickness`) is **not swept**: a shape that starts
-inside it is reported as overlapping, and one below the surface moving up passes through. `Heightfield::ForEachTriangle` and
+(`CollectSphere`'s rule, so flat ground gives vertical normals; a pair whose first contact is dropped is not over, it resumes where the
+feature's foot reaches the triangle); a feature that STARTS behind the surface within the slab (`0 < below <= thickness`, the solver's
+"inside the solid" branch, answered first and alone by a contact straight up) is a hit at fraction 0 with the face's normal when the motion closes on the surface,
+and none when it slides along it or leaves (a box's corners and a thin capsule's ends are points of almost no radius, and a body at rest has settled
+5.7 mm into the ground, so this is the ordinary state of a shape in the resting band); and the slab under the surface (`thickness`) is **not swept**: a shape that starts
+inside it more than the band is reported as overlapping, and one below the surface moving up passes through. `Heightfield::ForEachTriangle` and
 `ForEachVertex` hand the cast the solver's own triangles, in its own winding and order.
 
 **What it does not do.** Translation only (a shape does not turn along its motion). Targets are
@@ -2814,6 +2823,14 @@ terrain fuzzes of 40000 scenes per seed).** None is a defect that was left: each
   a sphere 1.5 m from a wall is already within it and is reported touching at distance 0. A cast of that size is outside the documented world (a game with one recentres) and is not refused or clamped.
 - *A normal is as exact as the coordinates it comes from.* For a shape a few millimetres thick at 500 to 900 m (a float step there is 6e-5 m) the oracle measured a normal off by up to 9.5 degrees; for shapes of
   ordinary size at ordinary coordinates the worst was 0.6 degrees. The fraction is held to the tolerance either way.
+- *A shape sunk into the ground that enters a new column in the middle of its motion is not swept.* The start is answered (above); a feature that is behind the surface at the START is in
+  contact at fraction 0. One that is above the surface (or outside the grid) at the start and gets behind a triangle's plane by sliding, a box sunk 4 mm that slides into the foot of a ramp, meets the ramp's
+  triangle from behind and the sweep takes a back contact for no hit, where the solver pushes it up. Held against the solver's own `CollideObb`, `CollideCapsule` and `CollideSphere` depth along the motion over 31804 random
+  starts in the resting band (the review's battery, the box casts of which fell through the ground before the start was answered: 371 of them), 9 still tunnel: boxes sunk at one corner beside a ridge or a step.
+- *The cast mirrors the solver's own face rule, including where it is generous.* `CollectSphere` takes a contact for a FACE contact when the offset leans less than 0.01 from the normal (`along * along >= distance * distance * (1 - 1e-4)`),
+  and the cast takes the same: a shape floating within the tolerance of flat ground, or resting in it, can report a hit at a seam whose normal is under 0.6 degrees off vertical (about 40 percent of the floating probe
+  motions measured, 2 of 240 for a sunk sphere), and a ramp is met up to 1 percent of the radius before the foot of the shape is over its triangle (the solver's near-face rule starts that much earlier), so
+  a hit on a gentle ramp is early by at most 0.01 * radius and never late. Both are the solver's numbers, which is what the cast is held to.
 - *The slab under a terrain's surface is not swept from any side*: the one terrain case left in the fuzz (the seed 2 capsule, scene 35260) is a capsule that enters the slab from the side at the edge of the grid.
 - *A hull is cast as the solver builds it.* `ConvexHull` merges near-coplanar triangles into one face, and in 18 of the oracle's random hulls a merged face's vertices lie off one plane by more than 2e-5 m. The cast (like
   the solver) uses the merged polygon's plane, the oracle skips those 25 targets (it cannot hold a non-planar face to anything), and nothing here repairs the builder.

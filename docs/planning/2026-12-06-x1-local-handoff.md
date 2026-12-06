@@ -42,15 +42,16 @@ little. The evidence (logs, outside git) is in `/home/user/w1-evidence/X1/` on t
 | `SUPERSONIC_WERROR=ON` Release build of every target, GCC 13.3 | no warning |
 | The same on Clang 18.1.3 (`-DCMAKE_CXX_COMPILER=clang++-18`) | no warning (it found an unused constant in the new suite, fixed, and a corpus generator whose two multi-draw expressions built different poses on the two compilers, fixed: GCC and Clang now print the same corpus, hash included) |
 | `ctest` over the whole tree, GCC and Clang (`SUPERSONIC_REQUIRE_DEVICE=1` under `xvfb-run` for the two device suites) | 81 of 81 entries pass on both; `test_hotreload` Skipped (the cloud runs as root: its read-only-folder leg cannot run), `test_device` and `test_gpupass` ran on lavapipe |
-| `test_shapecast` (new) | 13656 checks, 0 failures on both; the numbers it prints are in step 2 (identical on GCC and Clang) |
-| `test_heightfield` 187 checks (125 before), `test_scriptabi` 655 (588), `test_queries` 3405, `test_scripts`, `test_physics`, `test_determinism` (`kCanonical`, both trails unchanged), `test_replay`, `test_simdriver` | 0 failures each |
+| `test_shapecast` (new) | 19928 checks (13656 at the first close; the review pass added the rest), 0 failures on both; the numbers it prints are in step 2 (identical on GCC and Clang, and unchanged by the pass but for the one line it added) |
+| `test_heightfield` 187 checks (125 before), `test_scriptabi` 655 (588), `test_convexhull` 257 (194: the review pass's mirrored-hull case), `test_queries` 3405, `test_scripts`, `test_physics`, `test_determinism` (`kCanonical`, both trails unchanged), `test_replay`, `test_simdriver` | 0 failures each |
 | `git diff 9614317 --stat -- src/core/PhysicsSystem.cpp` | empty: the solver is untouched |
 | `tools/check.sh docs` | the documented counts (79 suites), the badge, the table, the registrations, every path a document names, the tick's step names, the shader pin and the golden tables agree; every control held |
 | `SUPERSONIC_REQUIRE_DISPLAY=1 tools/check.sh replay` (eleven pins, the corrupted-checkpoint controls, the seed probe, the stall and the hold probes) | exit 0: the eleven pinned recordings reproduce and a one-byte change in each is caught at the right tick |
 | The corpus, 29 lines, against the HU17 base (`/home/user/hu17-base/corpus-base`) | identical to the base on every file of every line (29 lines, 128 files), twice: the run of this build is byte-identical to itself as well |
-| `physics_bench`, scenes A to C | `d4249878ec95c880 cbcced82187a528c 1742f35dae6322aa` on GCC 13.3 with libstdc++, equal to the base built there (scene B's world is drawn through `std::uniform_real_distribution` and a three-argument `glm::vec3(u(rng), ..., u(rng))`, so it is a different world on another compiler or library: A to C are SAME-MACHINE values, step 3); scene D equals S3's tip (`16b9f2fe6af13f97`, 134 hits); scene E: `7ba98c5d509342f9` (106 hits; re-recorded in the review pass, UPGRADING.md has the old number and why) |
-| Mutants: 99, each a deliberate defect of the new code through the gates (`docs/planning/2026-12-06-x1-mutants/README.md`) | 95 killed, 4 survive, each with its reason (X32 the search's ends, X45 a speed-up, Q24 a cap no exact oracle reaches, H04 a redundant guard); the 6 `R` mutants are the first red run's stubs, put back under the final tests |
-| The statement-deletion sweep over every function this card created | 466 statements, 263 killed, 182 not mutants (a declaration, a member), 21 survive and each is accounted for in the README (equivalent, a speed-up, or a defence of a state that cannot be built); the first pass left 50 and the cases written for them are in the suite |
+| `physics_bench`, scenes A to C | `d4249878ec95c880 cbcced82187a528c 1742f35dae6322aa` on GCC 13.3 with libstdc++, equal to the base built there (scene B's world is drawn through `std::uniform_real_distribution` and a three-argument `glm::vec3(u(rng), ..., u(rng))`, so it is a different world on another compiler or library: A to C are SAME-MACHINE values, step 3); scene D equals S3's tip (`16b9f2fe6af13f97`, 134 hits); scene E: `7ba98c5d509342f9` (106 hits; re-recorded in the review pass, UPGRADING.md has the old number and why), the same on Clang 18.1.3, whose scene D is the same too and whose scene B prints `8e644dd8cb1f3060` (A, C and B are compared with a base built on the same machine; the sunk-start fix did not move any of the five) |
+| Mutants: 163, each a deliberate defect of the new code through the gates (`docs/planning/2026-12-06-x1-mutants/README.md`) | 152 killed, 11 survive, each with its reason: X32 the search's ends, X45 a speed-up, Q24 and N70 a cap no exact oracle reaches, H04 a redundant guard, and N23, N27, N28, N31, N33 and N83 of the review pass, each MEASURED by a differential probe over 6,000,000 random terrain casts (N23 changes 44 of them within the tolerance contract, N83 changes which of several tied contacts at fraction 0 is named; the rest change none); the 6 `R` mutants are the first red run's stubs, put back under the final tests |
+| The statement-deletion sweeps: every function the card created (466 statements at the first close) and what the review pass changed (280 statements) | first close: 263 killed, 182 not mutants, 21 survive; review pass: 146 killed, 103 not mutants, 31 survive (`sweep-results-review.tsv`); every survivor is accounted for in the README (equivalent, a speed-up, a defence of a state that cannot be built, or measured: 0 of 6,000,000 casts differ for every `ShapeSweep.cpp` row but one, which differs only on starts deeper than the resting band, 6 of 6,000,000) |
+| The review pass (`X1 review fix (1 of n)` to `(11 of n)`; the card's As built and UPGRADING's first X1 entry list what each fixed) | its gates re-run at the tip: every target with `SUPERSONIC_WERROR` on GCC and Clang, 81 of 81 ctest entries on both, `tools/check.sh docs`, `SUPERSONIC_REQUIRE_DISPLAY=1 tools/check.sh replay`, the corpus (29 lines, 128 files identical to the base) and `physics_bench` (above) |
 | `tools/check.sh options` (X1 adds a suite and a source file to the glob, so the CMake legs were asked; run before the closing commit, and nothing in CMake changed after it) | exit 0: the tests-and-plugin-off tree, `SupersonicHeadless` there, and a game's view of the engine (`tests/subproject`) |
 | `git status -- assets/shaders` | empty: the cloud writes no `.spv` |
 
@@ -91,10 +92,10 @@ and `Heightfield::ForEachTriangle`'s lambdas in `tests/test_heightfield.cpp` (`s
 ### 2. `test_shapecast` on both CPUs, and the numbers to compare
 
 ```bash
-./build-msvc/tests/Release/test_shapecast.exe | grep -E "^  (settled bodies|axisOverlap|the solver's|shape cast corpus|brute force|worst|inherited|terrain corpus|terrain tolerance|contact at a coarse|capsule gap)|test_shapecast:"
+./build-msvc/tests/Release/test_shapecast.exe | grep -E "^  (settled bodies|axisOverlap|the solver's|shape cast corpus|brute force|worst|inherited|terrain corpus|terrain tolerance|contact at a coarse|capsule gap|mirrored hulls)|test_shapecast:"
 ```
 ```powershell
-.\build-msvc\tests\Release\test_shapecast.exe | Select-String "^  (settled bodies|axisOverlap|the solver's|shape cast corpus|brute force|worst|inherited|terrain corpus|terrain tolerance|contact at a coarse|capsule gap)|test_shapecast:"
+.\build-msvc\tests\Release\test_shapecast.exe | Select-String "^  (settled bodies|axisOverlap|the solver's|shape cast corpus|brute force|worst|inherited|terrain corpus|terrain tolerance|contact at a coarse|capsule gap|mirrored hulls)|test_shapecast:"
 ```
 **Expect** the cloud's lines (GCC 13.3 and Clang 18.1.3 print the same, byte for byte):
 
@@ -105,13 +106,14 @@ and `Heightfield::ForEachTriangle`'s lambdas in `tests/test_heightfield.cpp` (`s
   settled bodies: 12 cases (a box, a capsule and a sphere on a box, a rotated box, a hull and terrain); deepest resting depth over the last 100 of 300 ticks: 0.005681 m (kSlop 0.005); furthest above the floor: 0.000000 m; kShapeCastRestDepth 0.0120 m
   axisOverlap: 2557 random box pairs apart (the gap was 0.704 of the distance at worst) and 443 overlapping, 20 of which have clipped contact points shallower than the axis' overlap by over a millimetre
   the solver's CollideCapsuleObb reports a gap up to 0.1083 m too large for a capsule 3 long lying along a unit box's face; the cast's own is exact
+  mirrored hulls: 600 casts of a sphere, a capsule and a box against five placements, 283 of them hit
   shape cast corpus: 864 poses (549 hit, 315 missed); 445 the oracle says must hit, of which 0 were missed (all 0 of them in a pair whose solver narrowphase cannot see the overlap at any of 2048 samples); 315 missed poses graze either way; 6 hits earlier than the solver's own overlap sees them (inexact pairs only)
   brute force: 216 poses sub-stepped at 2048 samples through OverlapShape, 148 of them overlapped; 0 hits flagged converged = false
   worst iterations 6; hit pose deepest inside the target by 0.000009 m (549 checked; 343 head-on hits tight, 14 of them where the solver's narrowphase has its documented hole); contact point at most 0.000000 m off the target's surface (549 checked)
   inherited holes by cell (cast shape x target): (none listed means none)
   shape cast corpus hash: 429f5a7e8e997a7f
   terrain corpus: 90 poses on random grids (52 hit, 38 missed, 52 the solver's own contact functions touch); worst iterations 4, bisections 0, 0 not converged
-test_shapecast: 13656 checks, 0 failures
+test_shapecast: 19928 checks, 0 failures
 ```
 
 The corpus is built from the engine's own `DetMath` trig, the engine's own `TransformComponent` rotation and a generator whose every draw is in a stated order, so **every number above should be
@@ -120,6 +122,8 @@ corpus (864 poses, 549 hit, 445 the oracle says must hit and none missed) come f
 depend only on `+ - * / sqrt`; **a difference of one or two in a count is a pose that fell on the other side of its sandwich on that machine: say which pose** (the suite names it
 in its own failure message when it fails; run with a debugger or add a `std::printf` of `label` in `checkPose`) **and never re-pin or widen a margin**. A different corpus HASH
 with the same counts is a different last bit of some hit's fraction, point or normal: the finding the hash exists to make. **A failure means:** read the label in the first FAIL line: the pose names its cast shape, its target and its mode.
+
+**What the review pass added to the suite, and what a laptop could disagree with.** Three groups. (a) The cases that SETTLE bodies (the twelve settled-body cases: a body rests 5.68 mm in; the stacks of one to five unit boxes, which rest 5.7, 9.0, 14.1, 5.7 and 9.6 mm in, so a stack of three is past the 12 mm band and a cast from it is an overlap unless the caller passes a skin): these step the solver for 300 ticks, so a laptop that prints other depths has moved the solver and the physics pins will say so first (a larger finding than X1's). (b) The cases built from the engine's own `DetMath` and a stated-order generator (the mirrored-hull casts, the crease and seam cases, the ramp, the hit that a pair ending without one must not take from another, the sunk-start cases, `UnitNormal`'s branches): bit-identical wherever `+ - * / sqrt` are, which is every machine. (c) Anything that casts over a GENERATED terrain grid (`TerrainGenerator::SampleHeight` has the C library's `sin` and `cos` in its heights): its bits follow the libm, the cast adds no libm of its own, and a difference there is a libm difference to report with the libm's name and not an X1 defect; none of the printed numbers above is of that kind. **One new thing the suite pins that is a limit and not a feature:** a shape sunk into the ground that ENTERS a new column in the middle of its motion is not swept (ARCHITECTURE.md 7l: 9 of 31,804 random casts disagree with the solver); a laptop's run does not test it, the number is the cloud's.
 
 ### 3. `physics_bench` on each laptop
 
@@ -145,7 +149,7 @@ same everywhere now).
 ### 4. The plugin ABI with a real library
 
 The S4 handoff's hot-reload step S3 (a real `GameScripts` DLL loaded, reloaded and refused by hand) repeated on this tip: the minor is still 5, the physics block is six pointers now, and the
-header gained `shapeCast`. **Expect:** the sample plugin built against this header loads; one built against S3's header alone (five slots) loads too (it reads five of six); nothing else changes.
+header gained `shapeCast`. **Expect:** the sample plugin built against this header loads; one built against S3's header alone (five slots) loads too (it reads five of six); nothing else changes. **And the other direction, which the version gate cannot see** (the review pass's finding: S3's tip and this one both answer minor 5, the blocks carry no size): the sample plugin built against THIS header and loaded by an engine built from S3's tip (`491864f`, five slots) loads without a refusal, and is safe only while no script reads `shapeCast` (the sample has none; a script that did would read a sixth pointer past the end of its block). `ScriptPluginApi.h` says so and says plugins are rebuilt with their engine until 14.5 ships; the bump of the minor is the owner's, with 14.4's cursor constant's open question. **Expect:** the sample plugin loads and runs MainScene's scripts under either engine.
 No sample script calls `shapeCast`; a one-off script that does (`ctx->physics->shapeCast(...)`, a sphere moving at a box in the scene) is the way to see it through a real library: its first
 call should return 1 with a `fraction` and a `point`. (Optional: the cloud holds it through `ScriptEngine::Update`, in `test_scriptabi`.)
 
