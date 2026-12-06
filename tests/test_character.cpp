@@ -2463,7 +2463,75 @@ void testAStepIsNotTakenAlongALockedAxisAndIsTakenAlongAnyOther() {
     }
 }
 
+// A FLOOR MADE OF TILES. The collider is cast fattened by the skin, so a character resting on its floor has the bottom plane of its FAT collider exactly in the floor's plane (to 1e-7), and
+// the edge where the next tile begins lies in it: the cast reports that edge as a hit at distance 0 with a horizontal normal (the tile's side face, 1e-7 below the fat box's bottom, within
+// the cast's tolerance), which is classified as a wall. A capsule or a sphere never meets that edge with a horizontal normal; a BOX did, at every seam, whether it stalled depending on one
+// ulp of the height it came to rest at (a drop from 1.0 walked, from 3.0 stopped dead at x = 1.38). A contact with a vertical face at the very bottom of the shape is the floor's own edge.
+void testABoxAndACapsuleWalkAcrossTheSeamsOfATiledFloorWhateverHeightTheyCameToRestAt() {
+    int boxStalls = 0, capsuleStalls = 0, boxRuns = 0, capsuleRuns = 0;
+    float worst = 12.0f;
+    for (const Kind kind : {Kind::Box, Kind::Capsule}) {
+        for (const float drop : {1.0f, 1.2f, 1.5f, 2.0f, 3.0f, 3.7f, 5.0f}) {
+            for (const float skin : {0.005f, 0.02f, 0.05f}) {
+                for (const float stepHeight : {0.0f, 0.3f}) {
+                    entt::registry registry;
+                    for (int i = -2; i < 30; ++i) slab(registry, glm::vec3(static_cast<float>(i) + 0.5f, -0.5f, 0.0f), glm::vec3(1.0f, 1.0f, 4.0f));   // 1 m tiles, their tops in one plane
+                    Pilot pilot;
+                    pilot.entity = hero(registry, glm::vec3(0.2f, drop, 0.0f), kind);
+                    controllerOf(registry, pilot.entity).skinWidth = skin;
+                    controllerOf(registry, pilot.entity).stepHeight = stepHeight;
+                    settle(registry, pilot, 90);
+                    const float x0 = positionOf(registry, pilot.entity).x;
+                    for (int i = 0; i < 180; ++i) step(registry, pilot, glm::vec3(4.0f, 0.0f, 0.0f));
+                    const float walked = positionOf(registry, pilot.entity).x - x0;
+                    const bool stalled = walked < 11.9f;
+                    (kind == Kind::Box ? boxRuns : capsuleRuns) += 1;
+                    (kind == Kind::Box ? boxStalls : capsuleStalls) += stalled ? 1 : 0;
+                    if (stalled) worst = std::min(worst, walked);
+                }
+            }
+        }
+    }
+    CHECK_MSG(capsuleStalls == 0, "a capsule walks 12 m over the tiles in all " + std::to_string(capsuleRuns) + " settings (" + std::to_string(capsuleStalls) + " stalled)");
+    CHECK_MSG(boxStalls == 0, "and so does a box, in every one of " + std::to_string(boxRuns) + " settings of skin, step height and the height it came to rest at (" + std::to_string(boxStalls) + " stalled, the worst after " + std::to_string(worst) + " m)");
+    // Sliding along a wall built of the same tiles: a box pressed into it at 45 degrees slides along it the whole way.
+    for (const Kind kind : {Kind::Box, Kind::Capsule}) {
+        entt::registry registry;
+        ground(registry);
+        for (int i = -4; i < 30; ++i) slab(registry, glm::vec3(5.5f, 3.0f, static_cast<float>(i) + 0.5f), glm::vec3(1.0f, 6.0f, 1.0f));   // a wall of 1 m boxes, its face at x = 5
+        Pilot pilot;
+        pilot.entity = hero(registry, glm::vec3(0.0f, 0.92f, 0.0f), kind);
+        settle(registry, pilot, 30);
+        for (int i = 0; i < 180; ++i) step(registry, pilot, glm::vec3(3.0f, 0.0f, 3.0f));
+        CHECK_MSG(positionOf(registry, pilot.entity).z > 8.5f, std::string(kind == Kind::Box ? "a box" : "a capsule") + " pressed into a wall of tiles slides along it the whole way (z " + std::to_string(positionOf(registry, pilot.entity).z) + " of 9)");
+    }
+}
+
+// THE LIMIT THAT IS LEFT (measured by the review pass of S2, written in ARCHITECTURE.md 7p): a ramp whose foot edge lies EXACTLY in the floor's plane. A capsule walks it at every angle; a
+// BOX with stepHeight 0 meets the foot as a tie between its own front face and the ramp's, which the cast decides for the face at some angles (10 degrees here: it stops with its face at the
+// foot), and walks it with a step height of a few centimetres or with the foot 0.5 mm under the floor. That is held here as what works, not as what stops.
+void testAFlushRampIsWalkedByACapsuleAtEveryAngleAndByABoxWithAStepHeight() {
+    for (const Kind kind : {Kind::Capsule, Kind::Box}) {
+        for (const float degrees : {10.0f, 15.0f, 20.0f, 25.0f, 30.0f, 35.0f, 40.0f, 45.0f}) {
+            entt::registry registry;
+            ground(registry);
+            const float a = glm::radians(degrees), length = 30.0f;
+            const glm::vec3 along(std::cos(a), std::sin(a), 0.0f), normal(-std::sin(a), std::cos(a), 0.0f);
+            slab(registry, along * (length * 0.5f) - normal * 0.5f, glm::vec3(length, 1.0f, 8.0f), glm::vec3(0.0f, 0.0f, a));   // its top face passes through (0, 0): the foot is flush
+            Pilot pilot;
+            pilot.entity = hero(registry, glm::vec3(-2.0f, 0.92f, 0.0f), kind);
+            controllerOf(registry, pilot.entity).stepHeight = kind == Kind::Box ? 0.3f : 0.0f;
+            settle(registry, pilot, 30);
+            for (int i = 0; i < 150; ++i) step(registry, pilot, glm::vec3(4.0f, 0.0f, 0.0f));
+            CHECK_MSG(positionOf(registry, pilot.entity).x > 5.0f && groundedOf(registry, pilot.entity),
+                      std::string(kind == Kind::Box ? "a box with a step height" : "a capsule") + " walks a ramp of " + std::to_string(static_cast<int>(degrees)) + " degrees whose foot is flush with the floor (x " + std::to_string(positionOf(registry, pilot.entity).x) + ")");
+        }
+    }
+}
+
 void runTests() {
+    testAFlushRampIsWalkedByACapsuleAtEveryAngleAndByABoxWithAStepHeight();
+    testABoxAndACapsuleWalkAcrossTheSeamsOfATiledFloorWhateverHeightTheyCameToRestAt();
     testAStepIsNotTakenAlongALockedAxisAndIsTakenAlongAnyOther();
     testASolidChildOfTheCharacterIsNotInItsWay();
     testConstantSpeedOnASlopeIsTheWalkingSpeedUpAndDownForAGameThatCarriesTheReturnedVelocity();

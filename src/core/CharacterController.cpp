@@ -40,6 +40,14 @@ constexpr float kRiseSpeed = 1.0e-3f;
 // The hard cap on casts in one Move: the slide limit, the depenetration passes and a margin.
 constexpr int kMaxCasts = 40;
 
+// A contact with a vertical face (a normal within this of horizontal, as a cosine against `up`) whose point lies no higher than this above the lowest plane of the cast shape is the edge of
+// the floor the character stands on and not a wall: the next tile's side face, the lip of a platform. The fattened collider of a character at rest has its bottom plane IN the floor's plane
+// (to a ten-millionth: the skin is what holds it a skin above the floor, and the fat shape reaches the floor), the edge where the next tile begins lies in it, and the cast's tolerance (0.1 mm
+// and up) calls a shape a ten-millionth above an edge touching: a box met that edge as a wall at every seam of a floor of tiles and stopped dead, where a capsule's round bottom met it with
+// an upward normal. Two millimetres, twice the controller's own resting slack.
+constexpr float kVerticalFace = 0.02f;
+constexpr float kFootBand = 2.0e-3f;
+
 // Two hits whose distances are within this tie, and the lower entity wins (EntityIds::Before: the lower stable id, the index only between entities that have none).
 constexpr float kTieDistance = 1.0e-5f;
 
@@ -132,6 +140,9 @@ bool isDescendantOf(const entt::registry& registry, entt::entity entity, entt::e
 struct AcceptState {
     const entt::registry* registry{nullptr};
     entt::entity mover{entt::null};
+    glm::vec3 up{0.0f, 1.0f, 0.0f};
+    PhysicsShape castShape;                  // the shape of the cast being made, where it starts
+    glm::vec3 castDirection{0.0f};           // the unit direction of its motion
     const std::vector<entt::entity>* partners{nullptr};
     entt::entity ignored{entt::null};   // the floor the carry is being cast without (see the carry stage of Move); null otherwise
     bool (*chained)(void*, const ShapeCastHit&){nullptr};
@@ -143,6 +154,11 @@ bool acceptHit(void* user, const ShapeCastHit& candidate) {
     if (state->partners != nullptr && std::binary_search(state->partners->begin(), state->partners->end(), candidate.entity)) return false;
     if (state->ignored != entt::null && candidate.entity == state->ignored) return false;
     if (state->registry != nullptr && isDescendantOf(*state->registry, candidate.entity, state->mover)) return false;
+    if (!candidate.startsOverlapping && std::fabs(glm::dot(candidate.normal, state->up)) <= kVerticalFace) {
+        const glm::vec3 centreAtHit = state->castShape.centre + state->castDirection * candidate.distance;
+        const float lowest = glm::dot(centreAtHit, state->up) - reachDown(state->castShape, state->up);
+        if (glm::dot(candidate.point, state->up) - lowest <= kFootBand) return false;
+    }
     return state->chained == nullptr || state->chained(state->chainedUser, candidate);
 }
 
@@ -163,6 +179,9 @@ struct Caster {
     ShapeCastHit cast(const glm::vec3& position, const glm::vec3& motion) {
         PhysicsShape at = fat;
         at.centre = fat.centre + (position - anchor);
+        const float length = glm::length(motion);
+        accept.castShape = at;
+        accept.castDirection = length > 0.0f ? motion / length : glm::vec3(0.0f);
         scratch.clear();
         PhysicsSystem::ShapeCastAll(registry, at, motion, filter, options, scratch, kTieCandidates);
         if (scratch.empty()) return ShapeCastHit{};
@@ -302,6 +321,7 @@ CharacterMoveResult CharacterController::Move(entt::registry& registry, entt::en
     caster.options.initialOverlapDepth = skin + kRestSlack;
     caster.accept.registry = &registry;
     caster.accept.mover = entity;
+    caster.accept.up = up;
     caster.accept.partners = caster.partners.empty() ? nullptr : &caster.partners;
     caster.accept.chained = options.accept;
     caster.accept.chainedUser = options.acceptUser;

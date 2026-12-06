@@ -3356,7 +3356,12 @@ tie of more than eight is asked for again in full.
    `cos 45` is the same number to the last bit or not, so a limit of exactly 45 would let rounding decide), a CEILING within it of `-up`, a wall otherwise (`ContactSurface`, below). **A wall is
    not a ramp**: while it has a floor under it (it was grounded, or touched one this Move) a character does not climb a wall by sliding up its face, so a 60 degree ramp is a wall to a walker and a
    slide to a character that falls onto it. **A start inside something** (a cast reports it at fraction 0 with the way out) is pushed out along the returned normal, at most 0.5 m and four passes
-   in a Move, and a character asked to move nowhere is still checked; one buried deep in a wall is walked out of the NEARER face over several ticks and never thrown across.
+   in a Move, and a character asked to move nowhere is still checked; one buried deep in a wall is pushed out along the normal the cast gives (see "Limits the review pass found" below: that is
+   not always the nearer face) and is never thrown across. **The edge of the floor is not a wall**: the fattened collider of a character at rest has its bottom plane IN the floor's plane (to a
+   ten-millionth: the skin holds the true collider above it, and the fat one reaches the floor), the edge where the next tile begins lies in that plane, and the cast calls a shape a
+   ten-millionth above an edge touching. A contact with a VERTICAL face (a normal within 0.02 of horizontal) whose point is within 2 mm of the shape's lowest plane at the hit is that edge and
+   is not offered to the slide: a box met it as a wall at every seam of a floor of tiles and stopped dead (40 of 42 settings, the review pass of S2), where a capsule's round bottom meets the
+   same edge with an upward normal.
 4. *A step* (`stepHeight` above 0): a wall hit whose contact is no higher above the character's feet than the step height, while it is grounded, is tried as up (by the height, or less if something is
    overhead), forward (as far as the room allows), and down onto what is there; it is taken if the floor beyond the edge is a floor within the slope limit and the climb is no more than the height (a ceiling that leaves the collider no room above the step blocks the forward cast, so the step is refused). A collider with a ROUND BOTTOM meets the EDGE of a step before its face, a contact whose normal leans
    over the slope limit however low the step is, so the floor beyond the edge is looked for a reach ahead (how far the collider reaches sideways), and the motion made is only the tick's own: a step
