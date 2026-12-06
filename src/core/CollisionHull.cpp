@@ -325,6 +325,7 @@ CollisionSAT::Manifold CollideHullHull(const Instance& a, const Instance& b,
 
     manifold.colliding = true;
     manifold.normal = best.normal;
+    manifold.axisOverlap = best.overlap;
     manifold.speculative = best.overlap < 0.0f;
 
     // ---- Edge against edge: one point, where the two lines pass ------------

@@ -156,6 +156,51 @@ public:
     bool Raycast(const glm::vec3& origin, const glm::vec3& direction, float maxDistance,
                  float& outDistance, glm::vec3& outNormal) const;
 
+    // ---- Iteration (X1) -----------------------------------------------------
+    //
+    // The triangles and the vertices a shape swept through the box
+    // [localMin, localMax] (LOCAL space; only x and z are read, since the surface is a
+    // function of them) can reach: the raw material of a shape cast, which has to treat
+    // each triangle and each vertex as a target of its own. Public because the surface
+    // the solver collides is exactly these triangles, in exactly this winding and order,
+    // and a second description of them in another file would be the drift SampleHeight
+    // exists to stop.
+    //
+    // ForEachTriangle visits the cells z-OUTER, x-INNER (the order CollectSphere and
+    // CellTriangles use) and within a cell the two triangles in the mesh's winding order
+    // (TL, BL, TR) then (TR, BL, BR), as visit(corners, cellX, cellZ, which). Its range is
+    // CollectSphere's: every cell the box overlaps in x and z, clamped to the grid; a box
+    // wholly off the grid visits none. ForEachVertex visits the grid VERTICES inside the
+    // box in x and z, z-outer and x-inner (the loop CollideObb's second half runs), as
+    // visit(x, z, vertex). A box with a NaN edge visits nothing.
+    template <typename Visitor>
+    void ForEachTriangle(const glm::vec3& localMin, const glm::vec3& localMax, Visitor&& visit) const {
+        int minX = 0, maxX = -1, minZ = 0, maxZ = -1;
+        if (!CellRange(localMin, localMax, minX, maxX, minZ, maxZ)) return;
+        for (int cellZ = minZ; cellZ <= maxZ; ++cellZ) {
+            for (int cellX = minX; cellX <= maxX; ++cellX) {
+                glm::vec3 triangles[2][3];
+                CellTriangles(static_cast<uint32_t>(cellX), static_cast<uint32_t>(cellZ), triangles);
+                for (int which = 0; which < 2; ++which) {
+                    visit(static_cast<const glm::vec3*>(triangles[which]), static_cast<uint32_t>(cellX),
+                          static_cast<uint32_t>(cellZ), which);
+                }
+            }
+        }
+    }
+
+    template <typename Visitor>
+    void ForEachVertex(const glm::vec3& localMin, const glm::vec3& localMax, Visitor&& visit) const {
+        int minX = 0, maxX = -1, minZ = 0, maxZ = -1;
+        if (!VertexRange(localMin, localMax, minX, maxX, minZ, maxZ)) return;
+        for (int z = minZ; z <= maxZ; ++z) {
+            for (int x = minX; x <= maxX; ++x) {
+                visit(static_cast<uint32_t>(x), static_cast<uint32_t>(z),
+                      VertexAt(static_cast<uint32_t>(x), static_cast<uint32_t>(z)));
+            }
+        }
+    }
+
 private:
     // Grid coordinates of a local point: local x plus half the width, so
     // (0, 0) is the corner vertex rather than the centre.
@@ -170,6 +215,13 @@ private:
 
     // The two triangles of one cell, in the mesh's winding order.
     void CellTriangles(uint32_t cellX, uint32_t cellZ, glm::vec3 out[2][3]) const;
+
+    // The cells and the vertices a local x/z box covers, clamped to the grid (X1's iteration helpers). False when
+    // there are none, or when an edge is not a number.
+    bool CellRange(const glm::vec3& localMin, const glm::vec3& localMax,
+                   int& outMinX, int& outMaxX, int& outMinZ, int& outMaxZ) const;
+    bool VertexRange(const glm::vec3& localMin, const glm::vec3& localMax,
+                     int& outMinX, int& outMaxX, int& outMinZ, int& outMaxZ) const;
 
     // One sphere against the cells its reach overlaps. The whole contact model
     // lives here; the capsule and box paths are callers.

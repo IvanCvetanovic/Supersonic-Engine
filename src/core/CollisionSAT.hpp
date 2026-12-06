@@ -70,6 +70,22 @@ struct Manifold {
     int pointCount{0};
     ContactPoint points[kMaxContactPoints];
 
+    // The overlap along the SAT axis that won, as MEASURED (before the face bias), set by CollideObbObb and by
+    // CollisionHull::CollideHullHull for every pair they answer: positive is how deep the shapes overlap along that
+    // axis, NEGATIVE IS THE GAP between them along it. Nothing in the solver reads it.
+    //
+    // Why a second number when points[0].penetration is there. For two boxes (or hulls) that are APART, points[0]
+    // is the winning axis' gap and the two agree. For two that OVERLAP it is not: points[0].penetration is the
+    // deepest of the CLIPPED contact candidates, and clipping can drop the incident vertex that is nearest the
+    // reference face, so a hull pair can report a depth smaller than the true overlap along the same axis - and a
+    // separation computed from it is a number a swept test (X1's ShapeSweep) must not advance by, or it tunnels.
+    // The axis' own overlap is the unclipped measurement along an axis that really is separating when it is
+    // negative, which is the only thing conservative advancement may rely on. Anyone who "simplifies" a caller back
+    // to points[0].penetration brings the tunnelling back; tests/test_shapecast.cpp's corpus is the guard.
+    //
+    // Zero for a manifold no function filled it in for (a round shape's, and an empty one).
+    float axisOverlap{0.0f};
+
     // The deepest point, for callers that still want exactly one contact.
     float MaxPenetration() const {
         float deepest = 0.0f;

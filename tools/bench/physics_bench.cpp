@@ -20,6 +20,10 @@
 // exact one, which is the cost the exact narrowphase adds. Its checksum is over every bit the queries return. A card that
 // moves the query layer adds a scene of its own (X1 adds scene E), so two cards never edit the same lines.
 //
+// Scene E (X1) times the shape casts alone: 100 capsule casts and 100 box casts per iteration over a mixed scene (boxes, capsules,
+// prisms), each a few metres long, the world not stepped. Its checksum is over every bit the casts return (fraction, point, normal,
+// entity, flags). It has its own generator and its own scene, so that it and scene D never share a line.
+//
 // Release only: a Debug timing measures the checks, not the engine.
 #include "core/PhysicsSystem.hpp"
 #include "core/PhysicsSettings.hpp"
@@ -234,6 +238,67 @@ int main() {
         std::printf("exact    %7.3f ms/iter  checksum %016llx  hits %zu\n", ms, (unsigned long long)sum, oneIteration);
         std::printf("spheres  old %7.3f ms  exact %7.3f ms per 50 overlaps of radius 3 (%zu found in all)\n", oldMs, exactMs, found);
         std::remove((std::filesystem::temp_directory_path() / "supersonic_bench_prism.obj").string().c_str());
+    }
+    // E: 100 capsule casts and 100 box casts through the same kind of world as D (rotated boxes, capsules and prisms: 120 colliders), each from a point
+    // above the scene a few metres along a motion that goes down and across it. The world is not stepped; the checksum is over every bit of every hit.
+    {
+        entt::registry r;
+        const std::string prism = writePrism("supersonic_bench_prism_e.obj");
+        uint64_t lcg = 13ull * 6364136223846793005ull + 1442695040888963407ull;
+        const auto pick = [&](float lo, float hi) {
+            lcg = lcg * 6364136223846793005ull + 1442695040888963407ull;
+            const float unit = static_cast<float>(static_cast<uint32_t>(lcg >> 40)) / 16777216.0f;
+            return lo + (hi - lo) * unit;
+        };
+        const auto pick3 = [&](float loX, float hiX, float loY, float hiY, float loZ, float hiZ) {
+            const float x = pick(loX, hiX);
+            const float y = pick(loY, hiY);
+            const float z = pick(loZ, hiZ);
+            return glm::vec3(x, y, z);
+        };
+        for (int i = 0; i < 120; ++i) {
+            const auto e = r.create();
+            auto& t = r.emplace<TransformComponent>(e);
+            t.position = pick3(0.0f, 40.0f, 0.0f, 6.0f, 0.0f, 40.0f);
+            t.rotation = pick3(-3.1f, 3.1f, -3.1f, 3.1f, -3.1f, 3.1f);
+            switch (i % 3) {
+            case 0: t.scale = pick3(0.8f, 2.0f, 0.8f, 2.0f, 0.8f, 2.0f); r.emplace<BoxColliderComponent>(e); break;
+            case 1: { auto& c = r.emplace<CapsuleColliderComponent>(e); c.radius = pick(0.3f, 0.7f); c.height = pick(1.0f, 2.5f); break; }
+            default: t.scale = glm::vec3(pick(0.8f, 1.6f)); r.emplace<ConvexHullColliderComponent>(e).sourcePath = prism; break;
+            }
+        }
+        std::vector<PhysicsShape> shapes;
+        std::vector<glm::vec3> motions;
+        for (int i = 0; i < 200; ++i) {
+            const glm::vec3 from = pick3(2.0f, 38.0f, 6.0f, 10.0f, 2.0f, 38.0f);
+            const glm::vec3 motion = pick3(-4.0f, 4.0f, -9.0f, -4.0f, -4.0f, 4.0f);
+            if (i % 2 == 0) shapes.push_back(PhysicsShape::MakeCapsule(from, glm::mat3(1.0f), pick(0.3f, 0.5f), pick(1.2f, 2.0f)));
+            else shapes.push_back(PhysicsShape::MakeBox(from, glm::mat3(1.0f), pick3(0.3f, 0.6f, 0.3f, 0.6f, 0.3f, 0.6f)));
+            motions.push_back(motion);
+        }
+        QueryFilter all; all.includeTriggers = true;
+        size_t hits = 0;
+        const auto casts = [&](bool hash, uint64_t& h) {
+            const auto mix = [&](const void* p, size_t n) {
+                const auto* b = static_cast<const unsigned char*>(p);
+                for (size_t k = 0; k < n; ++k) { h ^= b[k]; h *= 1099511628211ull; }
+            };
+            for (size_t i = 0; i < shapes.size(); ++i) {
+                const ShapeCastHit hit = PhysicsSystem::ShapeCast(r, shapes[i], motions[i], all);
+                hits += hit.hit ? 1 : 0;
+                if (hash) {
+                    mix(&hit.hit, sizeof(hit.hit)); mix(&hit.fraction, sizeof(float)); mix(&hit.point, sizeof(glm::vec3));
+                    mix(&hit.normal, sizeof(glm::vec3)); mix(&hit.entity, sizeof(hit.entity)); mix(&hit.startsOverlapping, 1);
+                    mix(&hit.iterations, 1);
+                }
+            }
+        };
+        uint64_t sum = 1469598103934665603ull;
+        casts(true, sum);
+        const size_t oneIteration = hits;
+        const double ms = timeSteps(5, 40, [&] { uint64_t ignored = 0; casts(false, ignored); });
+        std::printf("casts    %7.3f ms/iter  checksum %016llx  hits %zu  (100 capsule casts and 100 box casts, 120 colliders)\n", ms, (unsigned long long)sum, oneIteration);
+        std::remove((std::filesystem::temp_directory_path() / "supersonic_bench_prism_e.obj").string().c_str());
     }
     return 0;
 }

@@ -38,6 +38,7 @@
 #include "core/HeightfieldCache.hpp"
 #include "core/PhysicsSettings.hpp"
 #include "core/RayGeometry.hpp"
+#include "core/ShapeSweep.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -1315,6 +1316,201 @@ void PhysicsSystem::OverlapPoint(entt::registry& registry, const glm::vec3& poin
         }
         if (pointInPlaced(target, point)) outEntities.push_back(target.entity);
     });
+}
+
+// ---- Shape casts (X1) ---------------------------------------------------------------------------------------
+//
+// ShapeCast and ShapeCastAll walk the same placement the other queries do (forEachShape: the solver's order, the memo, the filter), reject a
+// collider the swept bounds of the shape cannot reach, and hand each survivor to the pure module (core/ShapeSweep) piece by piece. The shape
+// of the walk is S3's, and so is its one hazard: forEachShape Trims the terrain cache before its terrain loop, which invalidates every
+// grid pointer a walk in progress holds, so NOTHING IN A VISIT MAY START ANOTHER WALK. The initial-overlap test is therefore
+// overlapAgainstPlaced on the target the visit already has, and the accept hook is documented as unable to call a query. A cast against 40
+// terrains of distinct descriptors (tests/test_shapecast.cpp) is the guard, under ASan.
+
+static_assert(ShapeSweep::kToleranceFloor == kShapeCastTolerance, "PhysicsSystem.hpp's tolerance floor and the sweep module's are one number");
+
+namespace {
+
+ShapeSweep::Caster casterOf(const Probe& probe) {
+    ShapeSweep::Caster caster;
+    if (probe.kind == PhysicsShape::Kind::Box) {
+        caster.box = true;
+        caster.obb = obbOf(probe);
+    } else {
+        caster.endA = probe.endA;
+        caster.endB = probe.endB;
+        caster.radius = probe.radius;
+    }
+    return caster;
+}
+
+float largestAbsolute(const glm::vec3& v) {
+    return std::max(std::fabs(v.x), std::max(std::fabs(v.y), std::fabs(v.z)));
+}
+
+// What one target of a cast says: false for no hit (and for an overlapped target a caller asked not to see).
+bool castAgainst(const QueryShape& target, const Probe& probe, const ShapeSweep::Caster& caster, const glm::vec3& motion, float length,
+                 const ShapeCastOptions& options, ShapeCastHit& out) {
+    // The scale-aware tolerance: the largest coordinate the pair can have, the shape's bounds at both ends of the motion and the target's.
+    const glm::vec3 endMin = probe.boundsMin + motion;
+    const glm::vec3 endMax = probe.boundsMax + motion;
+    const float largest = std::max(std::max(std::max(largestAbsolute(probe.boundsMin), largestAbsolute(probe.boundsMax)),
+                                            std::max(largestAbsolute(endMin), largestAbsolute(endMax))),
+                                   largestAbsolute(target.centre) + largestAbsolute(target.bounds));
+    const float tolerance = ShapeSweep::Tolerance(largest);
+    if (!std::isfinite(tolerance)) return false;
+
+    // The shape's swept bounds against the target's: a collider the motion cannot reach costs this and nothing else. Not for terrain, whose bounds
+    // are not a superset of the surface a query asks about (QueryShape::bounds), and which bounds its own work by the cell range.
+    if (target.kind != QueryShape::Kind::Heightfield) {
+        const glm::vec3 sweptMin = glm::min(probe.boundsMin, endMin) - glm::vec3(tolerance);
+        const glm::vec3 sweptMax = glm::max(probe.boundsMax, endMax) + glm::vec3(tolerance);
+        const glm::vec3 targetMin = target.centre - target.bounds;
+        const glm::vec3 targetMax = target.centre + target.bounds;
+        if (!(sweptMax.x >= targetMin.x && targetMax.x >= sweptMin.x && sweptMax.y >= targetMin.y && targetMax.y >= sweptMin.y &&
+              sweptMax.z >= targetMin.z && targetMax.z >= sweptMin.z)) {
+            return false;
+        }
+    }
+
+    out = ShapeCastHit{};
+    out.entity = target.entity;
+    out.isTrigger = target.isTrigger;
+
+    // A shape that starts deeper in the target than the resting band is OVERLAPPING it: reported at fraction 0 with the way out, or skipped. A shape
+    // within the band is resting on it, and its motion is swept (a cast into the surface hits at distance 0, along it or away from it does not).
+    PhysicsSystem::OverlapHit overlap;
+    if (overlapAgainstPlaced(target, probe, overlap) && overlap.depth > options.initialOverlapDepth) {
+        if (!options.reportInitialOverlap) return false;
+        out.hit = true;
+        out.startsOverlapping = true;
+        out.fraction = 0.0f;
+        out.distance = 0.0f;
+        out.penetration = overlap.depth;
+        out.normal = overlap.normal;
+        out.point = ShapeSweep::ContactPoint(caster, glm::vec3(0.0f), overlap.normal, -overlap.depth, tolerance);
+        return true;
+    }
+
+    ShapeSweep::Result result;
+    switch (target.kind) {
+    case QueryShape::Kind::Box:
+        result = ShapeSweep::SweepObb(caster, motion, obbOf(target), tolerance);
+        break;
+    case QueryShape::Kind::Sphere:
+    case QueryShape::Kind::Capsule: {
+        const glm::vec3 half = target.axes[1] * (target.kind == QueryShape::Kind::Capsule ? target.halfSegment : 0.0f);
+        result = ShapeSweep::SweepRound(caster, motion, target.centre - half, target.centre + half, target.radius, tolerance);
+        break;
+    }
+    case QueryShape::Kind::Hull: {
+        if (!target.hull || !target.hullUsable) return false;
+        // One hit for the whole decomposition: its nearest piece, the first of two that tie.
+        for (const ConvexHull& piece : target.hull->pieces()) {
+            if (!piece.valid()) continue;
+            CollisionHull::Instance placed;
+            placed.hull = &piece;
+            placed.origin = target.hullOrigin;
+            placed.basis = target.hullBasis;
+            placed.normalBasis = target.hullNormalBasis;
+            const ShapeSweep::Result pieceResult = ShapeSweep::SweepHullPiece(caster, motion, placed, tolerance);
+            if (pieceResult.hit && (!result.hit || pieceResult.t < result.t)) result = pieceResult;
+        }
+        break;
+    }
+    case QueryShape::Kind::Heightfield: {
+        if (!target.field) return false;
+        // Into the grid's own space, where the surface is the function Heightfield knows, as every terrain query does it; the fraction is the same
+        // there and the rest is taken back out.
+        const glm::mat3 intoField = glm::transpose(target.fieldAxes);
+        const float inverseScale = 1.0f / target.fieldScale;
+        const auto toField = [&](const glm::vec3& position) { return intoField * (position - target.fieldOrigin) * inverseScale; };
+        ShapeSweep::Caster local;
+        local.box = caster.box;
+        if (caster.box) {
+            local.obb.centre = toField(caster.obb.centre);
+            local.obb.halfExtent = caster.obb.halfExtent * inverseScale;
+            local.obb.axes = intoField * caster.obb.axes;
+        } else {
+            local.endA = toField(caster.endA);
+            local.endB = toField(caster.endB);
+            local.radius = caster.radius * inverseScale;
+        }
+        const glm::vec3 localMotion = intoField * motion * inverseScale;
+        if (!(glm::length(localMotion) >= 1.0e-8f)) return false;
+        ShapeSweep::Result local_result = ShapeSweep::SweepTerrain(local, localMotion, *target.field, tolerance * inverseScale);
+        if (local_result.hit) {
+            result = local_result;
+            result.normal = target.fieldAxes * local_result.normal;
+            result.point = target.fieldOrigin + target.fieldAxes * (local_result.point * target.fieldScale);
+            result.gap = local_result.gap * target.fieldScale;
+        }
+        break;
+    }
+    }
+    if (!result.hit) return false;
+
+    out.hit = true;
+    out.fraction = result.t;
+    out.distance = result.t * length;
+    out.point = result.point;
+    out.normal = result.normal;
+    out.converged = result.converged;
+    out.iterations = result.iterations;
+    return true;
+}
+
+} // namespace
+
+void PhysicsSystem::ShapeCastAll(entt::registry& registry, const PhysicsShape& shape, const glm::vec3& motion, const QueryFilter& filter,
+                                 const ShapeCastOptions& options, std::vector<ShapeCastHit>& out, size_t maxHits) {
+    Probe probe;
+    if (!makeProbe(shape, probe)) return;
+    // Raycast's degenerate rule: a motion that is not finite, or shorter than 1e-8, is no motion.
+    if (!finite(motion)) return;
+    const float length = glm::length(motion);
+    if (!(length >= 1e-8f) || !std::isfinite(length)) return;
+
+    const ShapeSweep::Caster caster = casterOf(probe);
+
+    struct Candidate {
+        ShapeCastHit hit;
+        size_t order{0};   // the position in the walk: the tie-break
+    };
+    std::vector<Candidate> candidates;
+
+    size_t order = 0;
+    forEachShape(registry, Wanted{filter}, [&](const QueryShape& target) {
+        const size_t index = order++;
+        if (!target.placeable) return;
+        Candidate candidate;
+        candidate.order = index;
+        if (!castAgainst(target, probe, caster, motion, length, options, candidate.hit)) return;
+        candidates.push_back(candidate);
+    });
+
+    // A STRICT TOTAL ORDER, as RaycastAll's: ascending fraction with a NaN last, and the position in the walk to break a tie.
+    std::sort(candidates.begin(), candidates.end(), [](const Candidate& a, const Candidate& b) {
+        if (AscendingNaNLast(a.hit.fraction, b.hit.fraction)) return true;
+        if (AscendingNaNLast(b.hit.fraction, a.hit.fraction)) return false;
+        return a.order < b.order;
+    });
+
+    // The accept hook is asked nearest first; a rejected candidate is skipped, and each target is one candidate, so it is not swept again.
+    size_t kept = 0;
+    for (const Candidate& candidate : candidates) {
+        if (maxHits != 0 && kept >= maxHits) break;
+        if (options.accept != nullptr && !options.accept(options.acceptUser, candidate.hit)) continue;
+        out.push_back(candidate.hit);
+        ++kept;
+    }
+}
+
+ShapeCastHit PhysicsSystem::ShapeCast(entt::registry& registry, const PhysicsShape& shape, const glm::vec3& motion, const QueryFilter& filter,
+                                      const ShapeCastOptions& options) {
+    std::vector<ShapeCastHit> hits;
+    ShapeCastAll(registry, shape, motion, filter, options, hits, 1);
+    return hits.empty() ? ShapeCastHit{} : hits.front();
 }
 
 // ---- IsGrounded ---------------------------------------------------------------------------------------------
