@@ -9,6 +9,7 @@
 
 #include "TestHarness.hpp"
 
+#include "core/Activation.hpp"
 #include "core/CharacterController.hpp"
 #include "core/EntityIds.hpp"
 #include "core/CollisionHull.hpp"
@@ -22,8 +23,10 @@
 #include "core/SceneSerializer.hpp"
 #include "core/StateHash.hpp"
 #include "core/TileGrid.hpp"
+#include "core/TransformSystem.hpp"
 
 #include <glm/gtc/constants.hpp>
+#include <glm/gtc/matrix_transform.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -747,6 +750,103 @@ static void testTheCornerOfTheSolidAtTheTopOfASlopeLeansNoFurtherThanTheSlope() 
     float rawLeanest = 1.0f;
     for (int i = 0; i < unruled.count; ++i) rawLeanest = std::min(rawLeanest, unruled.points[i].normal.x);
     CHECK_MSG(rawLeanest < -0.75f, "without the rule the corner's normal leans: " + std::to_string(rawLeanest));
+}
+
+// The overlaps and casts of the queries over a map that is scaled and turned, the old-shapes switch, a trigger map's flag on the hit, and every kind of map the gather has to skip:
+// found by the statement-deletion sweep of the queries (a box probe's size and axes, the deepest of its points, a box cast's size, the normal of a hit on a turned map, ...).
+static void testTheOverlapsAndCastsOfAScaledAndTurnedMapAndTheMapsThatAreSkipped() {
+    // A strip of four cells scaled by 2 (cells of 2 m, the top at y = 0): a box probe 0.1 into it, then the same probe turned a quarter of a quarter turn, then tilted by 10 degrees.
+    {
+        entt::registry registry;
+        MapOptions options;
+        options.scale = 2.0f;
+        makeMap(registry, {"####"}, options);
+        const auto depthOf = [&](const glm::mat3& orientation, const glm::vec3& half, float y, glm::vec3* normal = nullptr) {
+            std::vector<PhysicsSystem::OverlapHit> hits;
+            PhysicsSystem::OverlapShapeHits(registry, PhysicsShape::MakeBox(glm::vec3(3.0f, y, 0.0f), orientation, half), hits, QueryFilter{});
+            if (hits.size() != 1u) return -1.0f;
+            if (normal != nullptr) *normal = hits[0].normal;
+            return hits[0].depth;
+        };
+        glm::vec3 normal(0.0f);
+        CHECK_CLOSE(depthOf(glm::mat3(1.0f), glm::vec3(0.4f), 0.3f, &normal), 0.1f, 0.01f);
+        CHECK_CLOSE(normal.y, 1.0f, 1.0e-3f);
+        CHECK_CLOSE(depthOf(glm::mat3(1.0f), glm::vec3(0.4f, 0.2f, 0.4f), 0.15f), 0.05f, 0.01f);
+        // Turned 45 degrees about z, a half-extent of 0.3 has its lowest corner 0.424 below the centre: at y = 0.3 it is 0.124 into the floor.
+        const glm::mat3 turned = glm::mat3(glm::rotate(glm::mat4(1.0f), glm::quarter_pi<float>(), glm::vec3(0.0f, 0.0f, 1.0f)));
+        CHECK_CLOSE(depthOf(turned, glm::vec3(0.3f), 0.3f), 0.124f, 0.012f);
+        // Tilted by 10 degrees: two bottom corners at different depths (0.1635 and 0.0246); the one reported is the DEEPEST.
+        const glm::mat3 tilted = glm::mat3(glm::rotate(glm::mat4(1.0f), 0.1745329f, glm::vec3(0.0f, 0.0f, 1.0f)));
+        CHECK_CLOSE(depthOf(tilted, glm::vec3(0.4f), 0.3f), 0.1635f, 0.015f);
+        // A box cast down onto it: from 3 m up with a half-extent of 0.5, the bottom is 2.5 above the floor.
+        const auto cast = PhysicsSystem::ShapeCast(registry, PhysicsShape::MakeBox(glm::vec3(3.0f, 3.0f, 0.0f), glm::mat3(1.0f), glm::vec3(0.5f)), glm::vec3(0.0f, -5.0f, 0.0f), QueryFilter{});
+        CHECK_MSG(cast.hit, "a box cast onto a scaled map hits it");
+        CHECK_CLOSE(cast.distance, 2.5f, 0.02f);
+        CHECK_CLOSE(cast.normal.y, 1.0f, 1.0e-3f);
+    }
+    // A map turned a quarter turn about z (its up is the world's -x) and scaled by 2: a ball cast along +x at it meets its face from the -x side with the normal of that face; and a box
+    // cast the same way, which is the other body of the cast's code.
+    {
+        entt::registry registry;
+        MapOptions options;
+        options.rotation = glm::vec3(0.0f, 0.0f, glm::half_pi<float>());
+        options.position = glm::vec3(10.0f, 0.0f, 0.0f);
+        options.scale = 2.0f;
+        makeMap(registry, {"####"}, options);
+        for (const bool box : {false, true}) {
+            const PhysicsShape shape = box ? PhysicsShape::MakeBox(glm::vec3(5.0f, 3.0f, 0.0f), glm::mat3(1.0f), glm::vec3(0.5f)) : PhysicsShape::MakeSphere(glm::vec3(5.0f, 3.0f, 0.0f), 0.5f);
+            const auto cast = PhysicsSystem::ShapeCast(registry, shape, glm::vec3(10.0f, 0.0f, 0.0f), QueryFilter{});
+            CHECK_MSG(cast.hit && std::fabs(cast.normal.x + 1.0f) < 1.0e-3f && std::fabs(cast.normal.y) < 1.0e-3f, std::string("a ") + (box ? "box" : "ball") + " cast at a turned map is stopped by the face that faces it, and its normal is that face's: " + std::to_string(cast.normal.x) + ", " + std::to_string(cast.normal.y));
+            CHECK_MSG(cast.hit && std::fabs(cast.distance - 4.5f) < 0.02f, "at the distance the scaled, turned face is: " + std::to_string(cast.distance));
+        }
+    }
+    // The old shapes (the migration switch of S3) have no old answer for a map: it is still the cells.
+    {
+        entt::registry registry;
+        makeMap(registry, {"####"});
+        QueryFilter old;
+        old.approximateShapes = true;
+        const auto hit = PhysicsSystem::Raycast(registry, glm::vec3(1.5f, 5.0f, 0.0f), glm::vec3(0.0f, -1.0f, 0.0f), 100.0f, old);
+        CHECK_MSG(hit.hit && std::fabs(hit.distance - 5.0f) < 1.0e-3f, "a ray with the old shapes still finds a map's cells");
+    }
+    // A trigger map says so on what it reports.
+    {
+        entt::registry registry;
+        const auto map = makeMap(registry, {"####"});
+        registry.get<TilemapColliderComponent>(map).isTrigger = true;
+        QueryFilter withTriggers;
+        withTriggers.includeTriggers = true;
+        const auto cast = PhysicsSystem::ShapeCast(registry, PhysicsShape::MakeSphere(glm::vec3(1.5f, 2.0f, 0.0f), 0.4f), glm::vec3(0.0f, -3.0f, 0.0f), withTriggers);
+        CHECK_MSG(cast.hit && cast.isTrigger, "a cast that meets a trigger map says it is one");
+        std::vector<PhysicsSystem::OverlapHit> hits;
+        PhysicsSystem::OverlapShapeHits(registry, PhysicsShape::MakeSphere(glm::vec3(1.5f, 0.3f, 0.0f), 0.4f), hits, withTriggers);
+        CHECK_MSG(hits.size() == 1 && hits[0].isTrigger, "and so does an overlap");
+    }
+    // The maps the gather skips: switched off, with no transform, with no cells, with a collider that cannot collide, at a position that is not a number. None is hit and none is a crash.
+    {
+        entt::registry registry;
+        const auto off = makeMap(registry, {"####"});
+        Activation::SetActive(registry, off, false);
+        const auto bare = registry.create();                                  // a collider and no map, no transform
+        registry.emplace<TilemapColliderComponent>(bare);
+        const auto noTransform = registry.create();                           // a map and a collider, no transform
+        registry.emplace<TilemapComponent>(noTransform).Resize(4, 1);
+        registry.get<TilemapComponent>(noTransform).Fill(TilemapComponent::MakeCell(0));
+        registry.emplace<TilemapColliderComponent>(noTransform);
+        const auto flat = makeMap(registry, {"####"});                         // thickness 0: not a collider
+        registry.get<TilemapColliderComponent>(flat).thickness = 0.0f;
+        const auto lost = makeMap(registry, {"####"});                         // at NaN
+        registry.get<TransformComponent>(lost).position = glm::vec3(std::nanf(""), 0.0f, 0.0f);
+        TransformSystem::UpdateWorldTransforms(registry);
+        const auto hit = PhysicsSystem::Raycast(registry, glm::vec3(1.5f, 5.0f, 0.0f), glm::vec3(0.0f, -1.0f, 0.0f), 100.0f);
+        CHECK_MSG(!hit.hit, "a map that is off, bare, without a place, without thickness or at NaN is not hit");
+        std::vector<entt::entity> found;
+        PhysicsSystem::OverlapSphere(registry, glm::vec3(1.5f, 0.0f, 0.0f), 1.0f, found);
+        CHECK_MSG(found.empty(), "and not overlapped");
+        Activation::SetActive(registry, off, true);
+        const auto back = PhysicsSystem::Raycast(registry, glm::vec3(1.5f, 5.0f, 0.0f), glm::vec3(0.0f, -1.0f, 0.0f), 100.0f);
+        CHECK_MSG(back.hit && back.entity == off, "switched on, the first of them is the one hit");
+    }
 }
 
 // What the first tile tests did not hold (the mutants of docs/planning/2026-12-06-s35-mutants): a map's queries carry the map's SCALE and ROTATION (a ray's normal, a point's cell), a map is
@@ -2180,6 +2280,7 @@ static void runTests() {
     testQueriesSeeTheGrid();
     testARayThroughACellCornerTakesTheTieTheWayItIsDocumented();
     testTheQueriesCarryTheMapsFrameAndHonourTheFilters();
+    testTheOverlapsAndCastsOfAScaledAndTurnedMapAndTheMapsThatAreSkipped();
     testABallRollsUpASlopeOntoTheFlatWithNoWallAtTheTop();
     testTheCornerOfTheSolidAtTheTopOfASlopeLeansNoFurtherThanTheSlope();
     testAShapeCastSeesTheGridAndNotItsSeams();
@@ -2207,4 +2308,4 @@ static void runTests() {
     testAMapIsAMoverToTheQueriesToo();
 }
 
-TEST_MAIN("test_tilecollision", 635)
+TEST_MAIN("test_tilecollision", 660)
