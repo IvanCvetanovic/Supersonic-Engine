@@ -12,6 +12,7 @@
 #include "core/ComponentCodec.hpp"
 
 #include <cstddef>
+#include "core/Log.hpp"
 #include "core/ScriptRegistry.hpp"
 #include "core/Input.hpp"
 #include "core/ScriptEngine.hpp"
@@ -868,6 +869,118 @@ static void testAScriptReadsContactDetailAndFiltersRays() {
     CHECK_MSG(held != nullptr && held->pairs.size() == 1, "and the refused calls changed nothing: exactly one exception");
 }
 
+// ---- the two review cases of 14.5: the world's ground plane under isGroundedEx, and layerMask's warning ------------------------------------------------------------
+
+struct GroundProbeSeen {
+    int everyLayer{-1};
+    int oneLayer{-1};
+    int noLayer{-1};
+    int farAbove{-1};
+};
+GroundProbeSeen g_ground;
+
+void groundProbe(SupersonicScriptContext* ctx) {
+    const SupersonicScriptPhysics* physics = ctx->physics;
+    const float feet[3] = {0.0f, 0.1f, 0.0f};
+    const float high[3] = {0.0f, 5.0f, 0.0f};
+    g_ground.everyLayer = physics->isGroundedEx(physics->opaque, feet, 0.3f, ctx->entityId, 0xFFFFFFFFu);
+    g_ground.oneLayer = physics->isGroundedEx(physics->opaque, feet, 0.3f, ctx->entityId, 4u);
+    g_ground.noLayer = physics->isGroundedEx(physics->opaque, feet, 0.3f, ctx->entityId, 0u);
+    g_ground.farAbove = physics->isGroundedEx(physics->opaque, high, 0.3f, ctx->entityId, 0xFFFFFFFFu);
+}
+
+// The header said a mask of 0 matches nothing "so never grounded"; the world's ground plane has no layer and no mask selects it (the review's probe). The slot answers what
+// the C++ query does, and the header says so now: with a plane, grounded under EVERY mask; without one, only a collider the mask names.
+static void testIsGroundedExCountsTheWorldGroundPlaneUnderEveryMask() {
+    ScriptRegistry::Get().Register("GroundProbe", groundProbe, ScriptRegistry::Origin::Plugin);
+    for (const bool plane : {true, false}) {
+        entt::registry registry;
+        EntityIds::Attach(registry);
+        PhysicsSettings settings;
+        settings.hasGroundPlane = plane;
+        registry.ctx().insert_or_assign<PhysicsSettings>(std::move(settings));
+        const auto probe = registry.create();
+        registry.emplace<TransformComponent>(probe).position = glm::vec3(50.0f, 20.0f, 0.0f);
+        auto& scripted = registry.emplace<ScriptComponent>(probe);
+        scripted.scriptName = "GroundProbe";
+        scripted.isEnabled = true;
+        EntityIds::Assign(registry, probe);
+        g_ground = GroundProbeSeen{};
+        ScriptEngine::Update(registry, 1.0f / 60.0f);
+        if (plane) {
+            CHECK_MSG(g_ground.everyLayer == 1 && g_ground.oneLayer == 1 && g_ground.noLayer == 1,
+                      "with a ground plane, feet just above it are grounded under every mask, 0 included (the plane is no collider and has no layer)");
+        } else {
+            CHECK_MSG(g_ground.everyLayer == 0 && g_ground.oneLayer == 0 && g_ground.noLayer == 0, "without one, and with no collider, nothing is ground");
+        }
+        CHECK_MSG(g_ground.farAbove == 0, "and feet far above the plane are not");
+    }
+    ScriptRegistry::Get().UnregisterPluginScripts();
+}
+
+std::vector<std::string> g_namesToAsk;
+
+void layerMaskAsker(SupersonicScriptContext* ctx) {
+    const SupersonicScriptPhysics* physics = ctx->physics;
+    for (const std::string& name : g_namesToAsk) physics->layerMask(physics->opaque, name.c_str());
+}
+
+// UPGRADING says layerMask "logs ONE warning per distinct unknown name (at most 64 names are remembered)", and nothing held it: a warning on every call, none at all, and a
+// bound of a hundred thousand each passed every suite (the review's mutants). A script asks every tick, so the line is said once per name; a script that builds names from a
+// counter must not grow the set without limit, so past 64 names nothing more is said.
+static void testLayerMaskWarnsOncePerUnknownNameAndRemembersAtMost64() {
+    ScriptRegistry::Get().Register("LayerMaskAsker", layerMaskAsker, ScriptRegistry::Origin::Plugin);
+    entt::registry registry;
+    EntityIds::Attach(registry);
+    PhysicsSettings settings;
+    settings.layerNames = {"Default", "Player"};
+    registry.ctx().insert_or_assign<PhysicsSettings>(std::move(settings));
+    const auto asker = registry.create();
+    registry.emplace<TransformComponent>(asker);
+    auto& scripted = registry.emplace<ScriptComponent>(asker);
+    scripted.scriptName = "LayerMaskAsker";
+    scripted.isEnabled = true;
+    EntityIds::Assign(registry, asker);
+
+    const auto warnings = [] {
+        std::vector<std::string> said;
+        for (const Log::Entry& entry : Log::Snapshot()) {
+            if (entry.category == "ScriptEngine" && entry.message.find("layerMask: no collision layer is called '") != std::string::npos) said.push_back(entry.message);
+        }
+        return said;
+    };
+
+    // One unknown name, asked on three ticks and twice a tick: one line. A known name says nothing.
+    Log::Clear();
+    g_namesToAsk = {"ReviewNobodyOne", "ReviewNobodyOne", "Player"};
+    for (int tick = 0; tick < 3; ++tick) ScriptEngine::Update(registry, 1.0f / 60.0f);
+    CHECK_MSG(warnings().size() == 1 && warnings().front().find("'ReviewNobodyOne'") != std::string::npos,
+              "an unknown name asked six times is said once, and a layer the scene has says nothing: " + std::to_string(warnings().size()));
+
+    // A hundred distinct unknown names, twice each: each is said at most once, and the set stops growing at 64 (this process has said some already, so the first batch
+    // fills what is left of it and a second batch of new names says nothing at all).
+    Log::Clear();
+    g_namesToAsk.clear();
+    for (int i = 0; i < 100; ++i) {
+        g_namesToAsk.push_back("ReviewBatchOne" + std::to_string(i));
+        g_namesToAsk.push_back("ReviewBatchOne" + std::to_string(i));
+    }
+    ScriptEngine::Update(registry, 1.0f / 60.0f);
+    const std::vector<std::string> firstBatch = warnings();
+    std::vector<std::string> sorted = firstBatch;
+    std::sort(sorted.begin(), sorted.end());
+    CHECK_MSG(std::adjacent_find(sorted.begin(), sorted.end()) == sorted.end(), "no name is said twice");
+    CHECK_MSG(firstBatch.size() >= 60 && firstBatch.size() <= 63, "the set remembers 64 names in all, a few already taken by the line above and the ABI case: " + std::to_string(firstBatch.size()));
+    Log::Clear();
+    g_namesToAsk.clear();
+    for (int i = 0; i < 100; ++i) g_namesToAsk.push_back("ReviewBatchTwo" + std::to_string(i));
+    ScriptEngine::Update(registry, 1.0f / 60.0f);
+    CHECK_MSG(warnings().empty(), "and once it holds 64 names, new ones are not said: " + std::to_string(warnings().size()));
+
+    g_namesToAsk.clear();
+    ScriptRegistry::Get().UnregisterPluginScripts();
+}
+
 static void runTests() {
     testParametersAreAuthoredPerEntityAndStateSurvives();
     testParametersRoundTripAndStateDoesNot();
@@ -883,6 +996,8 @@ static void runTests() {
     testAScriptCanAskForAnotherScene();
     testAScriptCanAskForTheConfinedPointer();
     testAScriptReadsContactDetailAndFiltersRays();
+    testIsGroundedExCountsTheWorldGroundPlaneUnderEveryMask();
+    testLayerMaskWarnsOncePerUnknownNameAndRemembersAtMost64();
     testLoadSceneWithoutAManagerIsHarmless();
 }
 

@@ -2594,7 +2594,12 @@ reach (its margin is its own speed) and creeps in unseen for up to 15 ticks meas
 sqrt(2 v dt / g) seconds and grows as a count of ticks as the tick shrinks (the first
 version of the memory was a fixed 32 ticks and read the braked speed on 43 of 119 drops
 at 480 Hz; the card's first design, one tick, read it at 11 of 12 sweep heights).
-An Enter reads the larger of its own tick and the memory; a Stay never reads it.
+An Enter reads the larger of its own tick and the memory; a Stay never reads it. **A
+kinematic body's closing speed is its `RigidBodyComponent::velocity` and nothing else**: a
+mover that is only put somewhere new each tick (a script's `setPosition`, a layer's write to its
+transform) and never given a velocity enters at 0 (`testAClosingSpeedReadsAKinematicBody...`),
+so a mover that wants a closing speed on its Enters writes its velocity every tick, as the
+solver's own kinematic contacts already ask.
 
 - Contacts are dispatched per tick by `ContactTracker`
   (`src/core/ContactTracker.hpp`): both entities of a pair get an Enter, Stay or
@@ -2619,7 +2624,11 @@ An Enter reads the larger of its own tick and the memory; a Stay never reads it.
   into the state hash only while a pair has both handles valid, as an added sum over the
   entities' stable ids. The time-travel debugger restores transforms and velocities only: a rewind does
   not restore exceptions. A game that mirrors the broadphase's mask rule in its own code mirrors
-  this one too.
+  this one too. `IgnoreCollision` WAKES the two entities when it changes the pair (a sleeper is
+  woken only by pair processing, and an ignored pair never reaches the pair loop), and a call that
+  changes nothing wakes nobody. An ignored pair is in no contact list, so it gets no Enter or
+  Stay; a pair that was touching reports ONE Exit on the next tick, and lifting the exception
+  while the two still overlap reports a new Enter (`testAnIgnoredPairReportsOneExit...`).
 
 ### 7l. World queries
 
@@ -2664,14 +2673,17 @@ Boxes are tested by the closest point to the sphere's centre, which is exact
 against the box's world bounds.
 
 `IsGrounded` returns true immediately when the point is no more than `distance`
-above y = 0, since the solver treats that plane as solid even though no entity
-represents it, and otherwise casts a short ray downward ignoring triggers.
+above the world's ground plane (when the scene has one), since the solver treats that plane as
+solid even though no entity represents it, and otherwise casts a short ray downward ignoring
+triggers. **The plane has no layer, so no layer mask selects it: it is ground under every mask,
+0 included** (a mask of 0 matches no COLLIDER; `testTheWorldGroundPlaneIsGroundWhateverTheMask`).
 
 Scripts reach `raycast` and `isGrounded` through the POD-only C ABI
 (`SupersonicScriptPhysics`), with the live registry passed as the opaque pointer
 so a script queries the world it is running in rather than a snapshot of it.
 `OverlapSphere` is C++ only. From 14.5 (S1) the block also has `raycastEx` (a layer mask and a
-triggers flag), `isGroundedEx` (a layer mask: a trigger is never ground), `layerMask(name)`
+triggers flag), `isGroundedEx` (a layer mask: a trigger is never ground, and the world's ground
+plane is ground whatever the mask), `layerMask(name)`
 (the mask of the layer the scene gave that name; 0 matches nothing, so an unknown name hits nothing)
 and `ignoreCollision(a, b, ignore)`; the old two slots are what they were (every layer, triggers off).
 

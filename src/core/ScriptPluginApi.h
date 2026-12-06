@@ -345,8 +345,10 @@ typedef struct SupersonicScriptPhysics {
                      float outPoint[3], float outNormal[3], float* outDistance,
                      SupersonicEntity* outEntity);
 
-    /* isGrounded that looks only at the layers in the mask (0xFFFFFFFF: every layer, as isGrounded always did; 0: nothing, so never grounded). There is deliberately no
-     * triggers argument: a trigger volume is never ground. Scope: tick. */
+    /* isGrounded that looks only at the COLLIDER layers in the mask (0xFFFFFFFF: every layer, as isGrounded always did; 0: no collider, so a collider is never ground).
+     * There is deliberately no triggers argument: a trigger volume is never ground. THE WORLD'S GROUND PLANE (the scene's Physics.HasGroundPlane, which the solver treats as
+     * solid though no entity is it) has no layer and is not selected by any mask: with a plane, feet within `distance` of it are grounded under EVERY mask, 0 included.
+     * Scope: tick. */
     int (*isGroundedEx)(void* opaque, const float position[3], float distance,
                         SupersonicEntity ignoreEntity, unsigned int layerMask);
 
@@ -357,7 +359,9 @@ typedef struct SupersonicScriptPhysics {
     unsigned int (*layerMask)(void* opaque, const char* name);
 
     /* Two entities pass through each other (ignore != 0) or collide again (ignore == 0), in either argument order, and every other pair is as it was. It covers
-     * every collider of both entities, trigger pairs included (an ignored pair is in no contact list, so neither entity ever gets an event for the other). Returns 1
+     * every collider of both entities, trigger pairs included. An ignored pair is in no contact list, so it gets no Enter or Stay; a pair that was TOUCHING when it was
+     * ignored reports ONE Exit on the next tick (a door must see its Exit), and lifting the exception while the two still overlap reports a new Enter. A call that CHANGES
+     * the pair also wakes the two entities (a sleeper rests on its support until something wakes it, and nothing would); one that changes nothing wakes nobody. Returns 1
      * if it was applied (also when the pair was already in the state asked for) and 0, changing nothing, for a == b, for 0 and for a token that names nothing (a
      * destroyed entity, one of another scene): a number a script made up is never trusted.
      *
@@ -574,7 +578,9 @@ typedef struct SupersonicScriptWorld {
      *                     the larger of that and the speed the pair was seen closing at before the solver braked it (a restitution-0 pair is stopped short of the
      *                     surface, so its first overlap alone reads a few tenths of a metre a second; the engine remembers the real approach for half a second, and never fewer than 32 ticks).
      *                     It is a closing speed on the step the engine saw and NOT a physical impact speed: a body resting on a floor reads about g x deltaTime
-     *                     (0.16 at 9.81 and 60 Hz), so a threshold is the plugin's to choose. 0 on an Exit.
+     *                     (0.16 at 9.81 and 60 Hz), so a threshold is the plugin's to choose. 0 on an Exit. A KINEMATIC body's part of it is its velocity field
+     *                     (setVelocity) and nothing else: a mover that is only given a new position each tick (setPosition) and no velocity reads 0 on its Enters, so a
+     *                     mover whose plugin wants the speed writes its velocity every tick.
      * Scope: tick. */
     int  (*contactAtEx)(void* opaque, SupersonicEntity entity, int index,
                         SupersonicEntity* outOther, float outNormal[3],

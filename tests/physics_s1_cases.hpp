@@ -900,6 +900,95 @@ static void testAClosingSpeedReadsAKinematicBodysVelocityAndASpinningBodysPoint(
         const auto* contact = s1::findContact(contacts, zone, leaving);
         CHECK_MSG(contact != nullptr && contact->approachSpeed == 0.0f, "a body leaving the zone closes at 0, not at minus its speed");
     }
+    {
+        // THE LIMIT, stated in the ABI header and ARCHITECTURE 7k since the review found it unsaid: a kinematic body's closing speed is its RigidBodyComponent velocity
+        // and nothing else. A mover that is only put somewhere new each tick (a script's position, a layer's) and never writes its velocity closes at 0, whatever it moved.
+        entt::registry registry;
+        const auto zone = makeStaticBox(registry, glm::vec3(0.0f), glm::vec3(4.0f));
+        registry.get<BoxColliderComponent>(zone).isTrigger = true;
+        const auto mover = makeBox(registry, glm::vec3(0.0f, 2.35f, 0.0f));   // 0.15 above the overlap it is about to make
+        registry.get<RigidBodyComponent>(mover).isKinematic = true;
+        std::vector<PhysicsSystem::Contact> contacts;
+        float closing = -1.0f;
+        for (int tick = 0; tick < 4 && closing < 0.0f; ++tick) {
+            registry.get<TransformComponent>(mover).position.y -= 0.1f;   // 6 m/s of travel, written as a position and never as a velocity
+            PhysicsSystem::Update(registry, s1::kStep, &contacts);
+            if (const auto* contact = s1::findContact(contacts, zone, mover)) closing = contact->approachSpeed;
+        }
+        CHECK_MSG(closing == 0.0f, "a mover that is placed and not given a velocity enters at a closing speed of 0 (it must write its velocity): " + std::to_string(closing));
+    }
+}
+
+// What an ignored pair does to the tracker, which the ABI header used to say was "no event ever" and is not: the pair leaves the contact list, so a pair that was
+// touching reports ONE Exit on the next tick (a door must see its Exit), nothing while it stays ignored, and a pair that still overlaps when the exception is lifted
+// reports a new Enter.
+static void testAnIgnoredPairReportsOneExitAndALiftedOneANewEnter() {
+    entt::registry registry;
+    PhysicsSettings settings;
+    settings.gravity = glm::vec3(0.0f);
+    registry.ctx().insert_or_assign<PhysicsSettings>(std::move(settings));
+    const auto first = makeBox(registry, glm::vec3(0.0f));
+    const auto second = makeBox(registry, glm::vec3(0.9f, 0.0f, 0.0f));   // 0.1 inside the first
+    for (const auto entity : {first, second}) registry.get<RigidBodyComponent>(entity).allowSleep = false;
+
+    ContactTracker tracker;
+    std::vector<PhysicsSystem::Contact> contacts;
+    const auto phaseOf = [&](entt::entity self, entt::entity other) {
+        if (const auto* events = tracker.For(self)) {
+            for (const auto& event : *events) {
+                if (event.other == other) return static_cast<int>(event.phase);
+            }
+        }
+        return -1;
+    };
+    const auto tick = [&] {
+        PhysicsSystem::Update(registry, s1::kStep, &contacts);
+        tracker.Update(contacts);
+    };
+    tick();
+    CHECK_MSG(phaseOf(first, second) == static_cast<int>(ContactTracker::Phase::Enter) && phaseOf(second, first) == static_cast<int>(ContactTracker::Phase::Enter), "the premise: the overlapping boxes Enter");
+
+    // Ignored while touching: one Exit, to both, on the next tick; then nothing at all, however many ticks they stay overlapped.
+    CHECK(PhysicsSystem::IgnoreCollision(registry, first, second));
+    tick();
+    CHECK_MSG(phaseOf(first, second) == static_cast<int>(ContactTracker::Phase::Exit) && phaseOf(second, first) == static_cast<int>(ContactTracker::Phase::Exit),
+              "a pair that was touching when it was ignored reports one Exit, to both halves, on the next tick");
+    for (int i = 0; i < 5; ++i) {
+        tick();
+        CHECK_MSG(phaseOf(first, second) == -1 && phaseOf(second, first) == -1 && tracker.CountFor(first) == 0, "and then no event for the pair while it is ignored (tick " + std::to_string(i) + ")");
+    }
+
+    // Lifted while they still overlap: the solver sees the pair again, so it is a NEW Enter.
+    CHECK_MSG(std::fabs(registry.get<TransformComponent>(first).position.x - registry.get<TransformComponent>(second).position.x) < 1.0f, "the premise: they still overlap");
+    CHECK(PhysicsSystem::IgnoreCollision(registry, first, second, false));
+    tick();
+    CHECK_MSG(phaseOf(first, second) == static_cast<int>(ContactTracker::Phase::Enter), "lifting the exception while they overlap reports a new Enter");
+}
+
+// The world's ground plane is no entity and has no layer, so no mask selects it: IsGrounded (and the ABI's isGroundedEx) is true on it under EVERY mask, 0 included. The
+// ABI header said 0 matches nothing and so never grounds; that is true of colliders and was not of the plane (the review's probe). Held here as what it is.
+static void testTheWorldGroundPlaneIsGroundWhateverTheMask() {
+    const glm::vec3 feet(0.0f, 0.1f, 0.0f);
+    {
+        entt::registry registry;
+        PhysicsSettings settings;
+        settings.hasGroundPlane = true;
+        settings.groundPlaneY = 0.0f;
+        registry.ctx().insert_or_assign<PhysicsSettings>(std::move(settings));
+        CHECK_MSG(PhysicsSystem::IsGrounded(registry, feet, 0.3f, entt::null, 0xFFFFFFFFu), "feet 0.1 above the plane are grounded under every layer");
+        CHECK_MSG(PhysicsSystem::IsGrounded(registry, feet, 0.3f, entt::null, 4u), "and under a mask of one layer, which the plane has none of");
+        CHECK_MSG(PhysicsSystem::IsGrounded(registry, feet, 0.3f, entt::null, 0u), "and under a mask of 0, which matches no collider (the plane is the world's, not a collider's)");
+        CHECK_MSG(!PhysicsSystem::IsGrounded(registry, glm::vec3(0.0f, 5.0f, 0.0f), 0.3f, entt::null, 0xFFFFFFFFu), "but not from 5 m above it");
+    }
+    {
+        entt::registry registry;
+        registry.ctx().insert_or_assign<PhysicsSettings>(PhysicsSettings{});
+        const auto floor = makeStaticBox(registry, glm::vec3(0.0f, -0.5f, 0.0f), glm::vec3(10.0f, 1.0f, 10.0f));
+        registry.get<BoxColliderComponent>(floor).layer = 2u;
+        CHECK_MSG(PhysicsSystem::IsGrounded(registry, feet, 0.3f, entt::null, 2u) && !PhysicsSystem::IsGrounded(registry, feet, 0.3f, entt::null, 0u) &&
+                      !PhysicsSystem::IsGrounded(registry, feet, 0.3f, entt::null, ~2u),
+                  "with no plane, only a collider the mask names is ground: 0 and the other layers are not");
+    }
 }
 
 
@@ -1023,6 +1112,8 @@ static void runS1PhysicsCases() {
     testAHullAndATriggerFollowTheSamePairRule();
     testATriggersApproachNeedsOnlyTheApproachingList();
     testAClosingSpeedReadsAKinematicBodysVelocityAndASpinningBodysPoint();
+    testAnIgnoredPairReportsOneExitAndALiftedOneANewEnter();
+    testTheWorldGroundPlaneIsGroundWhateverTheMask();
     testTheExceptionsListIsSortedUniqueAndSurvivesHandWrittenState();
     testAContactAndAnApproachSayWhichWayAndHowDeep();
 }
