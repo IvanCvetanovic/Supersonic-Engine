@@ -1,0 +1,12 @@
+diff --git a/src/core/ContactTracker.cpp b/src/core/ContactTracker.cpp
+index cd03c7a..7e84749 100644
+--- a/src/core/ContactTracker.cpp
++++ b/src/core/ContactTracker.cpp
+@@ -179,7 +179,6 @@ void ContactTracker::Clear() {
+     m_events.clear();
+     m_previous.clear();
+     m_current.clear();
+-    m_previousTriggers.clear();
+     m_pending.clear();
+ }
+ 

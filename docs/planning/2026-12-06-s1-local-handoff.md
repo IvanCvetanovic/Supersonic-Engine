@@ -51,6 +51,7 @@ Measured in the cloud (GCC 13.3, Release, `SUPERSONIC_WERROR=ON`, lavapipe under
 | Value | Before | After | Meant to move? |
 |---|---|---|---|
 | `physics_bench` `stacks`, `queries`, `chains` | `d4249878ec95c880`, `cbcced82187a528c`, `1742f35dae6322aa` | the same | no |
+| `physics_bench` `queries` under Clang 18.1.3 (cloud, not GCC) | `8e644dd8cb1f3060` on a Clang build of `22db242` (the card's first commit, the engine code unedited) | the same | no: a difference between the two compilers that was there before S1; the other three scenes' checksums are the same under both compilers |
 | `physics_bench` `triggers` (the new fourth scene), the checksum | `3c82297a7731e98e` (recorded on the unmodified solver by the commit that adds the scene) | the same | no |
 | `physics_bench` `triggers`, trigger contacts over the 600 timed steps | 0 | 14000 | **yes**: the one number meant to move |
 | the corpus's `trk` column (T rows), 29 lines against the old binary's traces | | 382 of 4808 T rows differ, on 23 lines; every one is the old trace's NEXT tick | **yes**: the tracker moved above the layers |
@@ -63,7 +64,7 @@ Measured in the cloud (GCC 13.3, Release, `SUPERSONIC_WERROR=ON`, lavapipe under
 | `physics_bench` on MSVC, Release, at commit `22db242` (the bench's fourth scene on the UNMODIFIED solver) | four checksums of its own; **write them down** | not a cross-platform golden |
 | `physics_bench` on MSVC at the tip | the same four checksums; `trigger contacts` 14000 | the new pairs are trigger pairs, which write nothing |
 | ctest, MSVC, Debug and Release | every entry passes, `test_hotreload` as the machine decides | no platform-conditional code |
-| the suites S1 touches, last line (GCC; the cloud's numbers, which MSVC must equal) | `test_physics` 1025, `test_contacts` 222, `test_scripts` 119, `test_scriptabi` 507, `test_serialize` 876, `test_determinism` 349, `test_scenemanager` 75, `test_undo` 205, `test_simdriver` 1829 (with the plugin beside the binary: 1815 without it, and exit 77) | |
+| the suites S1 touches, last line (GCC; the cloud's numbers, which MSVC must equal) | `test_physics` 1054, `test_contacts` 225, `test_scripts` 125, `test_scriptabi` 507, `test_serialize` 877, `test_determinism` 364, `test_scenemanager` 75, `test_undo` 205, `test_simdriver` 1832 (with the plugin beside the binary: 1818 without it, and exit 77) | |
 | `kCanonical`, both recorded trails, the id-seeded constant, the eleven replay pins | unchanged | nothing S1 adds is folded at the defaults |
 | `testDefaultExitOrderIsUnchanged` (`test_contacts`) on MSVC | passes | it builds a reference `unordered_set` the way the tracker does and reads the order of THIS library |
 | `testApproachSpeedSurvivesTheBrakingStep` (`test_physics`) on MSVC | passes: the Enter's approach speed within 5 percent of `sqrt(2 g h)` at 12 landing phases for a restitution-0 ball, and the plain first-overlap speed below a quarter of it at some phase | the physics is bit for bit the same |

@@ -1,0 +1,12 @@
+diff --git a/src/core/ScriptEngine.cpp b/src/core/ScriptEngine.cpp
+index b20af3e..09d3478 100644
+--- a/src/core/ScriptEngine.cpp
++++ b/src/core/ScriptEngine.cpp
+@@ -171,7 +171,6 @@ int scriptRaycastEx(void* opaque, const float origin[3], const float direction[3
+         outPoint[0] = hit.point.x; outPoint[1] = hit.point.y; outPoint[2] = hit.point.z;
+     }
+     if (outNormal) {
+-        outNormal[0] = hit.normal.x; outNormal[1] = hit.normal.y; outNormal[2] = hit.normal.z;
+     }
+     if (outDistance) *outDistance = hit.distance;
+     if (outEntity) *outEntity = ScriptEngine::TokenOf(*registry, hit.entity);

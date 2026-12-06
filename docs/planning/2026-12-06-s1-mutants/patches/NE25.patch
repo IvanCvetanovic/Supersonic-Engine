@@ -1,0 +1,12 @@
+diff --git a/src/core/PhysicsSystem.cpp b/src/core/PhysicsSystem.cpp
+index 38f0f68..fe7888d 100644
+--- a/src/core/PhysicsSystem.cpp
++++ b/src/core/PhysicsSystem.cpp
+@@ -1229,7 +1229,6 @@ void PhysicsSystem::Update(entt::registry& registry, float deltaTime,
+             std::sort(pairs.begin(), pairs.end());
+             pairs.erase(std::unique(pairs.begin(), pairs.end()), pairs.end());
+         }
+-        jointedApart.insert(jointedApart.end(), pairs.begin(), pairs.end());
+     }
+     std::sort(jointedApart.begin(), jointedApart.end());
+ 

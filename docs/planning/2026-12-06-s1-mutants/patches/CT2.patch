@@ -1,0 +1,13 @@
+diff --git a/src/core/ContactTracker.cpp b/src/core/ContactTracker.cpp
+index cd03c7a..70e085d 100644
+--- a/src/core/ContactTracker.cpp
++++ b/src/core/ContactTracker.cpp
+@@ -69,7 +69,7 @@ void ContactTracker::Update(const std::vector<PhysicsSystem::Contact>& contacts,
+         if (!m_current.insert(key).second) {
+             Merged& first = merged[slot.at(key)];
+             first.impulse += contact.impulse;
+-            first.approachSpeed = std::max(first.approachSpeed, contact.approachSpeed);
++            first.approachSpeed = contact.approachSpeed;
+             continue;
+         }
+ 

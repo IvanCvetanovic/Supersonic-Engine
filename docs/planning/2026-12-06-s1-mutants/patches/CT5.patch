@@ -1,0 +1,13 @@
+diff --git a/src/core/ContactTracker.cpp b/src/core/ContactTracker.cpp
+index 5e407bb..f781455 100644
+--- a/src/core/ContactTracker.cpp
++++ b/src/core/ContactTracker.cpp
+@@ -86,7 +86,7 @@ void ContactTracker::Update(const std::vector<PhysicsSystem::Contact>& contacts,
+     for (const Merged& pair : merged) {
+         const float approachSpeed = pair.phase == Phase::Enter ? std::max(pair.approachSpeed, effectiveApproach(pair.key)) : pair.approachSpeed;
+         record(pair.a, pair.b, pair.normal, pair.isTrigger, pair.phase, pair.point, pair.impulse, approachSpeed);
+-        record(pair.b, pair.a, -pair.normal, pair.isTrigger, pair.phase, pair.point, pair.impulse, approachSpeed);
++        record(pair.b, pair.a, pair.normal, pair.isTrigger, pair.phase, pair.point, pair.impulse, approachSpeed);
+     }
+ 
+     // (d) Anything that was touching last frame and is not now has stopped.

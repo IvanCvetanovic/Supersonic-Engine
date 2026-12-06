@@ -1,0 +1,13 @@
+diff --git a/src/core/ContactTracker.cpp b/src/core/ContactTracker.cpp
+index cd03c7a..4577ce1 100644
+--- a/src/core/ContactTracker.cpp
++++ b/src/core/ContactTracker.cpp
+@@ -62,7 +62,7 @@ void ContactTracker::Update(const std::vector<PhysicsSystem::Contact>& contacts,
+     merged.reserve(contacts.size());
+     std::unordered_map<PairKey, size_t> slot;   // looked up only
+     for (const auto& contact : contacts) {
+-        if (contact.a == entt::null || contact.b == entt::null) continue;
++
+ 
+         const PairKey key = keyFor(contact.a, contact.b);
+ 

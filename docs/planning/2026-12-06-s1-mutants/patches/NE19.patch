@@ -1,0 +1,13 @@
+diff --git a/src/core/PhysicsSystem.cpp b/src/core/PhysicsSystem.cpp
+index 38f0f68..29335c1 100644
+--- a/src/core/PhysicsSystem.cpp
++++ b/src/core/PhysicsSystem.cpp
+@@ -478,7 +478,7 @@ bool PhysicsSystem::IgnoreCollision(entt::registry& registry, entt::entity a, en
+     auto& pairs = (registry.ctx().find<CollisionExceptions>() ? registry.ctx().get<CollisionExceptions>() : registry.ctx().emplace<CollisionExceptions>()).pairs;
+     const auto at = std::lower_bound(pairs.begin(), pairs.end(), key);
+     const bool present = at != pairs.end() && *at == key;
+-    if (ignore && !present) pairs.insert(at, key);
++    if (ignore) pairs.insert(at, key);
+     if (!ignore && present) pairs.erase(at);
+     return true;
+ }

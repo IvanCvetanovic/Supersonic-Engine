@@ -1,0 +1,12 @@
+diff --git a/src/core/ContactTracker.cpp b/src/core/ContactTracker.cpp
+index cd03c7a..98cd7d4 100644
+--- a/src/core/ContactTracker.cpp
++++ b/src/core/ContactTracker.cpp
+@@ -178,7 +178,6 @@ size_t ContactTracker::CountFor(entt::entity entity) const {
+ void ContactTracker::Clear() {
+     m_events.clear();
+     m_previous.clear();
+-    m_current.clear();
+     m_previousTriggers.clear();
+     m_pending.clear();
+ }

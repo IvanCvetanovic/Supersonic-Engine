@@ -1,0 +1,13 @@
+diff --git a/src/core/PhysicsSystem.cpp b/src/core/PhysicsSystem.cpp
+index 38f0f68..16a99c2 100644
+--- a/src/core/PhysicsSystem.cpp
++++ b/src/core/PhysicsSystem.cpp
+@@ -472,7 +472,7 @@ void PhysicsSystem::SweepAndPrune(std::vector<Proxy>& proxies,
+ }
+ 
+ bool PhysicsSystem::IgnoreCollision(entt::registry& registry, entt::entity a, entt::entity b, bool ignore) {
+-    if (a == b || !registry.valid(a) || !registry.valid(b)) return false;
++    if (a == b) return false;
+ 
+     const uint64_t key = CollisionExceptions::KeyFor(a, b);
+     auto& pairs = (registry.ctx().find<CollisionExceptions>() ? registry.ctx().get<CollisionExceptions>() : registry.ctx().emplace<CollisionExceptions>()).pairs;

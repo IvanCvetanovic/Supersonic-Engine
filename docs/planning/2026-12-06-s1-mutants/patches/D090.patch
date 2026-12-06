@@ -1,0 +1,13 @@
+diff --git a/src/core/StateHash.cpp b/src/core/StateHash.cpp
+index 8676904..5ba8e7b 100644
+--- a/src/core/StateHash.cpp
++++ b/src/core/StateHash.cpp
+@@ -473,7 +473,7 @@ uint64_t Compute(const entt::registry& registry) {
+     if (const auto* exceptions = registry.ctx().find<const CollisionExceptions>(); exceptions != nullptr && !exceptions->pairs.empty()) {
+         // Per-pair hashes, collected and made unique before they are added: a vector a game wrote to by hand may name one pair twice, and a pair is state once.
+         std::vector<uint64_t> ones;
+-        ones.reserve(exceptions->pairs.size());
++
+         for (const uint64_t key : exceptions->pairs) {
+             const auto low = static_cast<entt::entity>(static_cast<uint32_t>(key & 0xFFFFFFFFull));
+             const auto high = static_cast<entt::entity>(static_cast<uint32_t>(key >> 32));

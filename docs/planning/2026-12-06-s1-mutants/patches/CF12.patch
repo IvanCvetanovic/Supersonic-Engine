@@ -1,0 +1,13 @@
+diff --git a/src/core/PhysicsSystem.cpp b/src/core/PhysicsSystem.cpp
+index 38f0f68..b9fd028 100644
+--- a/src/core/PhysicsSystem.cpp
++++ b/src/core/PhysicsSystem.cpp
+@@ -1696,7 +1696,7 @@ void PhysicsSystem::Update(entt::registry& registry, float deltaTime,
+         // so announcing it would fire a trigger volume for something that is
+         // still on its way and may yet be stopped by something else.
+         size_t reported = kNoContact;
+-        if (outContacts && !speculative) {
++        if (outContacts) {
+             Contact contact;
+             contact.a = a.entity;
+             contact.b = b.entity;

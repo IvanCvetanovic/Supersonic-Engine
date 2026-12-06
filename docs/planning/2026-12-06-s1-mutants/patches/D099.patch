@@ -1,0 +1,12 @@
+diff --git a/src/core/ScriptEngine.cpp b/src/core/ScriptEngine.cpp
+index b20af3e..0161048 100644
+--- a/src/core/ScriptEngine.cpp
++++ b/src/core/ScriptEngine.cpp
+@@ -156,7 +156,6 @@ int scriptRaycastEx(void* opaque, const float origin[3], const float direction[3
+                     float outPoint[3], float outNormal[3], float* outDistance,
+                     SupersonicEntity* outEntity) {
+     auto* registry = static_cast<entt::registry*>(opaque);
+-    if (!registry || !origin || !direction) return 0;
+ 
+     const entt::entity ignore = ScriptEngine::EntityOf(*registry, ignoreEntity);
+ 

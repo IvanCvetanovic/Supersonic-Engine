@@ -1,0 +1,12 @@
+diff --git a/src/core/PhysicsSystem.cpp b/src/core/PhysicsSystem.cpp
+index 38f0f68..6c8a3d4 100644
+--- a/src/core/PhysicsSystem.cpp
++++ b/src/core/PhysicsSystem.cpp
+@@ -1700,7 +1700,6 @@ void PhysicsSystem::Update(entt::registry& registry, float deltaTime,
+             Contact contact;
+             contact.a = a.entity;
+             contact.b = b.entity;
+-            contact.normal = normal;
+             contact.penetration = penetration;
+             contact.isTrigger = isTrigger;
+             contact.point = point;

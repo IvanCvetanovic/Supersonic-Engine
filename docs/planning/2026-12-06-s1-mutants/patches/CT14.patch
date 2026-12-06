@@ -1,0 +1,12 @@
+diff --git a/src/core/ContactTracker.cpp b/src/core/ContactTracker.cpp
+index 5e407bb..6880542 100644
+--- a/src/core/ContactTracker.cpp
++++ b/src/core/ContactTracker.cpp
+@@ -135,7 +135,6 @@ void ContactTracker::Update(const std::vector<PhysicsSystem::Contact>& contacts,
+     std::unordered_map<PairKey, Approach> next;
+     for (const auto& [key, remembered] : m_pending) {
+         if (m_current.count(key) || approachNow.count(key)) continue;
+-        if (remembered.silentTicks + 1 > kApproachMemoryTicks) continue;
+         next[key] = Approach{remembered.speed, remembered.silentTicks + 1};
+     }
+     for (const auto& seen : approaching) {

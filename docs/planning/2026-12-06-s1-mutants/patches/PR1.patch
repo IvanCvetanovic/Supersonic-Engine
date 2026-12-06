@@ -1,0 +1,13 @@
+diff --git a/src/core/PhysicsSystem.cpp b/src/core/PhysicsSystem.cpp
+index 38f0f68..42ca10e 100644
+--- a/src/core/PhysicsSystem.cpp
++++ b/src/core/PhysicsSystem.cpp
+@@ -454,7 +454,7 @@ void PhysicsSystem::SweepAndPrune(std::vector<Proxy>& proxies,
+             // or solved, so admitting it cannot move a body. A solid kinematic body against solid level geometry stays dropped (it would have nothing to report but
+             // contacts the game's own controller already knows), and so do two statics with a trigger between them: neither has a body, and terrain is never one.
+             if (a.inverseMass == 0.0f && b.inverseMass == 0.0f &&
+-                !((a.isTrigger || b.isTrigger) && (a.hasBody || b.hasBody))) {
++                !((a.isTrigger || b.isTrigger))) {
+                 continue;
+             }
+ 

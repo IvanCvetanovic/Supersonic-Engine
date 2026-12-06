@@ -1,0 +1,12 @@
+diff --git a/src/core/ScriptEngine.cpp b/src/core/ScriptEngine.cpp
+index b20af3e..70040b8 100644
+--- a/src/core/ScriptEngine.cpp
++++ b/src/core/ScriptEngine.cpp
+@@ -213,7 +213,6 @@ unsigned int scriptLayerMask(void* opaque, const char* name) {
+ // (as it refuses a == b), and nothing changes.
+ int scriptIgnoreCollision(void* opaque, SupersonicEntity a, SupersonicEntity b, int ignore) {
+     auto* registry = static_cast<entt::registry*>(opaque);
+-    if (!registry) return 0;
+     const entt::entity first = ScriptEngine::EntityOf(*registry, a);
+     const entt::entity second = ScriptEngine::EntityOf(*registry, b);
+     if (first == entt::null || second == entt::null) return 0;

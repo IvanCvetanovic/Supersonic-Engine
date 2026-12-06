@@ -1,0 +1,12 @@
+diff --git a/src/core/ContactTracker.cpp b/src/core/ContactTracker.cpp
+index cd03c7a..502a48d 100644
+--- a/src/core/ContactTracker.cpp
++++ b/src/core/ContactTracker.cpp
+@@ -158,7 +158,6 @@ void ContactTracker::HoldTick() {
+         // closed: the impulse and the closing speed of the Enter are not a held tick's to repeat (the point and the normal are where the pair still is).
+         for (Event& event : events) {
+             event.phase = Phase::Stay;
+-            event.impulse = 0.0f;
+             event.approachSpeed = 0.0f;
+         }
+         it = events.empty() ? m_events.erase(it) : std::next(it);

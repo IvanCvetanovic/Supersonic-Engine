@@ -1,0 +1,12 @@
+diff --git a/src/core/SceneSerializer.cpp b/src/core/SceneSerializer.cpp
+index e56988c..cc3a6a1 100644
+--- a/src/core/SceneSerializer.cpp
++++ b/src/core/SceneSerializer.cpp
+@@ -521,7 +521,6 @@ void applyPhysicsSettings(entt::registry& registry, const Json::Value& root) {
+     // THE PER-PAIR COLLISION EXCEPTIONS ARE NEVER INHERITED (PhysicsSystem::IgnoreCollision, core/PhysicsSettings.hpp). They live in the context, which registry.clear()
+     // leaves alone, and every file load, snapshot restore (Play and Stop, undo and redo) and New Scene comes through here: the list is emptied whatever the scene says,
+     // so a pair a game set in the scene that was left cannot reach the one that is opening, and a handle that was recycled cannot be the pair's other half.
+-    registry.ctx().insert_or_assign<CollisionExceptions>(CollisionExceptions{});
+ 
+     // Same shape, same reasoning: always assigned so a scene loaded over
+     // another cannot inherit its look, and absent keys read as the defaults so

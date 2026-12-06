@@ -1,0 +1,12 @@
+diff --git a/src/core/PhysicsSystem.cpp b/src/core/PhysicsSystem.cpp
+index 38f0f68..ac1e6a6 100644
+--- a/src/core/PhysicsSystem.cpp
++++ b/src/core/PhysicsSystem.cpp
+@@ -1109,6 +1109,7 @@ void PhysicsSystem::Update(entt::registry& registry, float deltaTime,
+         proxy.isTrigger = terrain.isTrigger;
+         proxy.layer = terrain.layer;
+         proxy.collidesWith = terrain.collidesWith;
++        proxy.hasBody = true;
+         // hasBody stays false: terrain is immovable whatever else is on its entity (see the body's inverse mass above), and never a body in the sense the broadphase asks.
+ 
+         bodies.push_back(body);

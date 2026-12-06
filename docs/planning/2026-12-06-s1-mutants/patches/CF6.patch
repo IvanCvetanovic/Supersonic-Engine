@@ -1,0 +1,13 @@
+diff --git a/src/core/PhysicsSystem.cpp b/src/core/PhysicsSystem.cpp
+index 38f0f68..6eae89a 100644
+--- a/src/core/PhysicsSystem.cpp
++++ b/src/core/PhysicsSystem.cpp
+@@ -262,7 +262,7 @@ bool presentsVelocity(const RigidBodyComponent* rigidBody, const Body& body) {
+ // fed into nothing: only the contact list reads it. A NaN velocity reads as 0 (std::max keeps its first argument when the comparison is false).
+ float closingSpeed(const Body& a, const Body& b, const glm::vec3& point, const glm::vec3& normal) {
+     const auto velocityAt = [&point](const Body& body) {
+-        const bool surface = presentsVelocity(body.rigid, body);
++        const bool surface = body.rigid != nullptr && body.inverseMass > 0.0f;
+         const glm::vec3 spin = surface ? body.rigid->angularVelocity : glm::vec3(0.0f);
+         return (surface ? body.rigid->velocity : glm::vec3(0.0f)) + glm::cross(spin, point - body.centre);
+     };

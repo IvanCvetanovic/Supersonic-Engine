@@ -1,0 +1,12 @@
+diff --git a/src/core/StateHash.cpp b/src/core/StateHash.cpp
+index 8676904..3c8e39c 100644
+--- a/src/core/StateHash.cpp
++++ b/src/core/StateHash.cpp
+@@ -491,7 +491,6 @@ uint64_t Compute(const entt::registry& registry) {
+         if (!ones.empty()) {
+             uint64_t pairTotal = 0;
+             for (const uint64_t one : ones) pairTotal += one;
+-            hash = mix(hash, &kExceptionsDomain, sizeof(kExceptionsDomain));
+             hash = mix(hash, &pairTotal, sizeof(pairTotal));
+         }
+     }

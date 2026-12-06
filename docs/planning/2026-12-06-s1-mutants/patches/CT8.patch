@@ -1,0 +1,13 @@
+diff --git a/src/core/ContactTracker.cpp b/src/core/ContactTracker.cpp
+index 5e407bb..d0be71e 100644
+--- a/src/core/ContactTracker.cpp
++++ b/src/core/ContactTracker.cpp
+@@ -84,7 +84,7 @@ void ContactTracker::Update(const std::vector<PhysicsSystem::Contact>& contacts,
+     // normal pointing away from itself, which is what "which way did I get hit from" needs. An ENTER reads the larger of what its own tick said and what the pair was seen
+     // closing at before it touched; a Stay reads its own tick alone.
+     for (const Merged& pair : merged) {
+-        const float approachSpeed = pair.phase == Phase::Enter ? std::max(pair.approachSpeed, effectiveApproach(pair.key)) : pair.approachSpeed;
++        const float approachSpeed = pair.approachSpeed;
+         record(pair.a, pair.b, pair.normal, pair.isTrigger, pair.phase, pair.point, pair.impulse, approachSpeed);
+         record(pair.b, pair.a, -pair.normal, pair.isTrigger, pair.phase, pair.point, pair.impulse, approachSpeed);
+     }

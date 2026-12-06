@@ -1,0 +1,14 @@
+diff --git a/src/core/PhysicsSystem.cpp b/src/core/PhysicsSystem.cpp
+index 38f0f68..b60869b 100644
+--- a/src/core/PhysicsSystem.cpp
++++ b/src/core/PhysicsSystem.cpp
+@@ -498,8 +498,8 @@ float PhysicsSystem::CombineFriction(float a, float b) { return combineFriction(
+ void PhysicsSystem::Update(entt::registry& registry, float deltaTime,
+                            std::vector<Contact>* outContacts, std::vector<Contact>* outApproaching) {
+     if (outContacts) outContacts->clear();
+-    if (outApproaching) outApproaching->clear();
+     if (deltaTime <= 0.0f) return;
++    if (outApproaching) outApproaching->clear();
+ 
+     // What this step did, for whoever asked (core/SimCounts.hpp). Absent for a game that never asked, which then pays
+     // this one lookup and nothing else; written AT THE POINT each number is known, so the early return further down

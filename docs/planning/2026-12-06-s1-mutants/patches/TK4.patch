@@ -1,0 +1,13 @@
+diff --git a/src/core/SimulationDriver.cpp b/src/core/SimulationDriver.cpp
+index 6b8e234..63ad7cd 100644
+--- a/src/core/SimulationDriver.cpp
++++ b/src/core/SimulationDriver.cpp
+@@ -252,7 +252,7 @@ void SimulationDriver::Simulate(const FrameInput& in) {
+         if (tickPlan.updateContacts) {
+             const auto* physics = m_p.registry.ctx().find<PhysicsSettings>();
+             m_p.contactTracker.SetSortedExits(physics != nullptr && physics->sortedContactExits);
+-            m_p.contactTracker.Update(m_contacts, m_approaching);
++            m_p.contactTracker.Update(m_contacts);
+         } else {
+             m_p.contactTracker.HoldTick();
+         }

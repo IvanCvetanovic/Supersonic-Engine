@@ -1,0 +1,12 @@
+diff --git a/src/core/SceneSerializer.cpp b/src/core/SceneSerializer.cpp
+index e56988c..2a028bd 100644
+--- a/src/core/SceneSerializer.cpp
++++ b/src/core/SceneSerializer.cpp
+@@ -83,7 +83,6 @@ std::vector<std::string> readLayerNames(const Json::Value& node) {
+         if (names.size() >= 32) break;
+         names.push_back(element.IsString() ? element.AsString("") : std::string());
+     }
+-    while (!names.empty() && names.back().empty()) names.pop_back();
+     return names;
+ }
+ 
