@@ -2340,7 +2340,7 @@ void testABigCarryDoesNotTunnelAThinWallAndATiltedPlatformCarriesItsRiderExactly
         const entt::entity platform = registry.create();
         auto& transform = registry.emplace<TransformComponent>(platform);
         transform.position = glm::vec3(0.0f, -0.25f, 0.0f);
-        transform.rotation = glm::vec3(0.0f, 0.0f, 0.35f);   // tilted 20 degrees about z, inside the walkable limit
+        transform.rotation = glm::vec3(0.0f, 0.0f, -0.35f);   // tilted 20 degrees about z, falling towards +x, inside the walkable limit: moved towards +x its surface comes UP under the rider
         registry.emplace<BoxColliderComponent>(platform).size = glm::vec3(40.0f, 0.5f, 8.0f);
         registry.emplace<RigidBodyComponent>(platform).isKinematic = true;
         Pilot pilot;
