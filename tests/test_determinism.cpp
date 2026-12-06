@@ -2690,8 +2690,13 @@ static void testTheOptInBodyFieldsAreInTheHashOnlyWhenSet() {
     rigid.maxFallSpeed = 12.0f;
     const uint64_t falling = StateHash::Compute(registry);
     CHECK_MSG(falling != plain && falling != limited, "a fall limit moves it too, to another number than the speed limit does");
+    rigid.maxFallSpeed = 13.0f;
+    CHECK_MSG(StateHash::Compute(registry) != falling, "a fall limit of 13 is another state than 12: the value is folded");
     rigid.maxFallSpeed = 0.0f;
     CHECK_MSG(StateHash::Compute(registry) == plain, "and set back to 0 restores it");
+    rigid.maxLinearSpeed = 21.0f;
+    CHECK_MSG(StateHash::Compute(registry) != limited, "a speed limit of 21 is another state than 20");
+    rigid.maxLinearSpeed = 0.0f;
 
     // The three are three terms: the same number in another field is another state.
     rigid.maxLinearSpeed = 12.0f;

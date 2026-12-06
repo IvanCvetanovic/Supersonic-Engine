@@ -1832,7 +1832,62 @@ void testTheRestingBandFollowsTheScenesSettings() {
             }
         }
         std::printf("    %-58s deepest resting depth %.6f m\n", row.name, deepestOfRow);
+
+        // The number itself, which the touching test cannot pin where the 12 mm floor covers the depth: twice what was measured, and never less than the constant, to a tenth of a millimetre
+        // (the closed form is the measured depth to a few micrometres).
+        entt::registry scene;
+        scene.ctx().emplace<PhysicsSettings>(settings);
+        const float band = PhysicsSystem::RestingBand(scene);
+        const float expected = std::max(kShapeCastRestDepth, 2.0f * deepestOfRow);
+        CHECK_MSG(std::fabs(band - expected) < 1.0e-4f, std::string(row.name) + ": the band is twice the deepest rest, never less than the constant (" + std::to_string(band) + " against " + std::to_string(expected) + ")");
+        CHECK_MSG(band >= 1.99f * deepestOfRow, std::string(row.name) + ": and it covers (all but a few micrometres of) twice what was measured");
     }
+
+    // At the defaults, in a registry with no settings at all, and with a SMALLER slop (a body rests shallower than the constant): the constant, to the bit.
+    entt::registry none;
+    CHECK_MSG(PhysicsSystem::RestingBand(none) == kShapeCastRestDepth, "a registry with no settings: the constant, to the bit");
+    entt::registry defaults;
+    defaults.ctx().emplace<PhysicsSettings>();
+    CHECK_MSG(PhysicsSystem::RestingBand(defaults) == kShapeCastRestDepth, "the default settings: the constant, to the bit");
+    entt::registry tight;
+    PhysicsSettings smaller;
+    smaller.solver.slop = 0.001f;
+    tight.ctx().emplace<PhysicsSettings>(smaller);
+    CHECK_MSG(PhysicsSystem::RestingBand(tight) == kShapeCastRestDepth, "a smaller slop does not narrow it below the constant");
+
+    // Unsafe numbers: a NaN gravity is the default's, a correction of 0 is held (the depth has no limit there), a huge slop is capped at a metre, and a NaN slop is the default slop.
+    entt::registry odd;
+    PhysicsSettings strange;
+    strange.gravity = glm::vec3(std::numeric_limits<float>::quiet_NaN(), 0.0f, 0.0f);
+    odd.ctx().emplace<PhysicsSettings>(strange);
+    CHECK_MSG(PhysicsSystem::RestingBand(odd) == kShapeCastRestDepth, "a gravity that is not a number reads as the default");
+    PhysicsSettings noCorrection;
+    noCorrection.solver.correction = 0.0f;
+    odd.ctx().insert_or_assign<PhysicsSettings>(PhysicsSettings(noCorrection));
+    CHECK_MSG(PhysicsSystem::RestingBand(odd) > kShapeCastRestDepth && std::isfinite(PhysicsSystem::RestingBand(odd)), "a correction of 0 widens the band by a bounded factor");
+    PhysicsSettings huge;
+    huge.solver.slop = 50.0f;
+    odd.ctx().insert_or_assign<PhysicsSettings>(PhysicsSettings(huge));
+    CHECK_MSG(PhysicsSystem::RestingBand(odd) == 1.0f, "a slop of 50 m is a band of 1 m");
+    PhysicsSettings notANumber;
+    notANumber.solver.slop = std::numeric_limits<float>::quiet_NaN();
+    odd.ctx().insert_or_assign<PhysicsSettings>(PhysicsSettings(notANumber));
+    CHECK_MSG(PhysicsSystem::RestingBand(odd) == kShapeCastRestDepth, "a slop that is not a number is the default slop");
+
+    // A band of the caller's own is used as it is, at any settings: 0 is a band of nothing (every start is an overlap) and 0.012 is the old constant.
+    entt::registry wide;
+    PhysicsSettings twoCentimetres;
+    twoCentimetres.solver.slop = 0.02f;
+    wide.ctx().emplace<PhysicsSettings>(twoCentimetres);
+    makeBox(wide, glm::vec3(0.0f, -0.5f, 0.0f), glm::vec3(20.0f, 1.0f, 20.0f));
+    const PhysicsShape buried = sphere(glm::vec3(0.0f, 0.5f - 0.015f, 0.0f), 0.5f);
+    ShapeCastOptions own;
+    own.initialOverlapDepth = 0.012f;
+    CHECK_MSG(PhysicsSystem::ShapeCast(wide, buried, glm::vec3(0.0f, -1.0f, 0.0f), QueryFilter{}, own).startsOverlapping, "a band of 0.012 of the caller's own: 15 mm deep is an overlap at a slop of 2 cm, as it always was");
+    CHECK_MSG(!PhysicsSystem::ShapeCast(wide, buried, glm::vec3(0.0f, -1.0f, 0.0f), QueryFilter{}).startsOverlapping, "and the default, which is the scene's, calls it touching");
+    ShapeCastOptions nothing;
+    nothing.initialOverlapDepth = 0.0f;
+    CHECK_MSG(PhysicsSystem::ShapeCast(wide, buried, glm::vec3(0.0f, -1.0f, 0.0f), QueryFilter{}, nothing).startsOverlapping, "and a band of 0 is the caller's: every start deeper than nothing is an overlap");
 }
 
 // A sphere that falls on flat ground beside a ridge hits the ground, whichever order the grid hands the triangles over in. Every (feature, triangle) pair is a target of its

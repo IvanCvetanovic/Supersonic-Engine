@@ -817,6 +817,37 @@ static void testContactSurfaceClassifiesFloorWallCeiling() {
         }
     }
 
+    // An Exit event that carries a normal (a hand-built one: the tracker gives a zero normal) is still not a surface, and neither is a zero or NaN normal of a LIVE event: no floor, no wall.
+    {
+        ContactTracker::Event exiting;
+        exiting.other = floorA;
+        exiting.normal = glm::vec3(0.0f, -1.0f, 0.0f);
+        exiting.phase = ContactTracker::Phase::Exit;
+        const auto result = ContactSurface::Classify(std::vector<ContactTracker::Event>{exiting}, up, limit);
+        CHECK_MSG(!result.floor && !result.wall && !result.ceiling, "an Exit event with a normal is not a surface");
+        ContactTracker::Event nothing;
+        nothing.other = floorA;
+        nothing.normal = glm::vec3(0.0f);
+        nothing.phase = ContactTracker::Phase::Stay;
+        ContactTracker::Event broken = nothing;
+        broken.normal = glm::vec3(std::numeric_limits<float>::quiet_NaN(), 1.0f, 0.0f);
+        const auto neither = ContactSurface::Classify(std::vector<ContactTracker::Event>{nothing, broken}, up, limit);
+        CHECK_MSG(!neither.floor && !neither.wall && !neither.ceiling, "a live event with a zero or a NaN normal is not a surface of any kind");
+        const auto zeroContact = ContactSurface::Classify({makeContact(self, floorA, glm::vec3(0.0f))}, self, up, limit);
+        CHECK_MSG(!zeroContact.wall, "a zero normal of a contact is not a wall either");
+    }
+
+    // A surface EXACTLY at the limit is a floor (>=): the normal whose dot with up is the cosine, to the bit, and the one a float below it is a wall.
+    {
+        const float cosine = ContactSurface::SlopeCosine(46.0f);
+        const glm::vec3 atTheLimit(std::sqrt(1.0f - cosine * cosine), cosine, 0.0f);
+        CHECK_MSG(ContactSurface::KindOf(atTheLimit, up, cosine) == ContactSurface::Kind::Floor, "a normal exactly at the limit is a floor");
+        const glm::vec3 justSteeper(atTheLimit.x, std::nextafter(cosine, 0.0f), 0.0f);
+        CHECK_MSG(ContactSurface::KindOf(justSteeper, up, cosine) == ContactSurface::Kind::Wall, "and one float steeper is a wall");
+        const glm::vec3 ceilingAtTheLimit(atTheLimit.x, -cosine, 0.0f);
+        CHECK_MSG(ContactSurface::KindOf(ceilingAtTheLimit, up, cosine) == ContactSurface::Kind::Ceiling, "the same on the ceiling side");
+    }
+
     // The limit is cosine-d ONCE by DetMath, with 0..89 degrees, and a NaN is the default.
     CHECK_MSG(ContactSurface::SlopeCosine(46.0f) == DetMath::cos(glm::radians(46.0f)), "the slope limit is DetMath::cos of the limit in radians");
     CHECK_MSG(ContactSurface::SlopeCosine(120.0f) == ContactSurface::SlopeCosine(89.0f) && ContactSurface::SlopeCosine(-5.0f) == ContactSurface::SlopeCosine(0.0f), "held to 0..89");

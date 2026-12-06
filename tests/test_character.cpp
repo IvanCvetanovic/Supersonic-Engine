@@ -227,6 +227,10 @@ void testAWalkerStandsOnAFloorAndStopsAtAWall() {
     for (int i = 0; i < 60; ++i) step(registry, pilot, glm::vec3(4.0f, 0.0f, 3.0f));
     CHECK_MSG(closeTo(positionOf(registry, pilot.entity).z - z0, 3.0f, 0.02f), "walking diagonally into it, the along-wall part is kept: 3 m in a second");
     CHECK_MSG(closeTo(positionOf(registry, pilot.entity).x, 4.5f - 0.4f - 0.02f, 2.0e-3f), "and x stays where the wall stopped it");
+
+    // Idle against it, a move that goes nowhere touches nothing: onWall says what THIS Move touched (ARCHITECTURE.md 7p), and grounded is probed so it holds.
+    step(registry, pilot, glm::vec3(0.0f));
+    CHECK_MSG(!state.onWall && state.grounded, "idle against the wall: onWall is false (nothing was touched), grounded is still true");
 }
 
 void testAHeadHitsTheCeilingAndKeepsSliding() {
@@ -487,6 +491,38 @@ void testStartingInsideAWallIsDepenetrated() {
     CHECK_MSG(penetrationOf(deep, buried.entity) < 1.0e-3f, "and is out of it");
 }
 
+// Put inside a wall and WALKING (a motion that goes on into it): the in-loop way out, bounded just as the idle one is.
+void testAWalkerPutInsideAWallIsPushedOutWhileItWalks() {
+    entt::registry registry;
+    ground(registry);
+    slab(registry, glm::vec3(2.5f, 2.0f, 0.0f), glm::vec3(1.0f, 4.0f, 20.0f));
+    Pilot pilot;
+    pilot.entity = hero(registry, glm::vec3(2.3f, 0.92f, 0.0f));
+    pilot.gravity = 0.0f;
+    float biggest = 0.0f;
+    float previousX = positionOf(registry, pilot.entity).x;
+    for (int i = 0; i < 10; ++i) {
+        step(registry, pilot, glm::vec3(3.0f, 0.0f, 0.0f));
+        biggest = std::max(biggest, std::fabs(positionOf(registry, pilot.entity).x - previousX));
+        previousX = positionOf(registry, pilot.entity).x;
+    }
+    CHECK_MSG(biggest <= 0.5f + 1.0e-3f, "pushed out by no more than the bound in one tick even with a motion to make (" + std::to_string(biggest) + ")");
+    CHECK_MSG(positionOf(registry, pilot.entity).x < 2.0f && penetrationOf(registry, pilot.entity) < 1.0e-3f, "and out of the nearer face, not through the wall: x " + std::to_string(positionOf(registry, pilot.entity).x));
+}
+
+// A character that is FALLING and a few centimetres above a floor is not snapped onto it: the snap is for one that was standing. (It would otherwise be pulled down 6 cm in a tick.)
+void testAFallingCharacterIsNotSnappedToTheFloorBelowIt() {
+    entt::registry registry;
+    ground(registry);
+    Pilot pilot;
+    pilot.entity = hero(registry, glm::vec3(0.0f, 0.98f, 0.0f));   // 6 cm above where it would stand
+    step(registry, pilot, glm::vec3(0.0f));
+    CHECK_MSG(positionOf(registry, pilot.entity).y > 0.97f, "one tick of falling moves it by the fall, not by the snap distance (y " + std::to_string(positionOf(registry, pilot.entity).y) + ")");
+    CHECK_MSG(!groundedOf(registry, pilot.entity), "and it is not grounded yet");
+    for (int i = 0; i < 20; ++i) step(registry, pilot, glm::vec3(0.0f));
+    CHECK_MSG(groundedOf(registry, pilot.entity) && closeTo(positionOf(registry, pilot.entity).y, 0.92f, 2.0e-3f), "it lands, and then it stands");
+}
+
 // A crate is a plain obstacle with pushImpulse 0; with pushImpulse above 0 it takes pushImpulse x (the speed it is run into at) of impulse along the way the walker is going, once per hit.
 void testAWalkerPushesACrateOnlyWhenAsked() {
     const auto run = [](float pushImpulse, float& crateVelocityAtFirstHit, float& crateX, float& heroX) {
@@ -518,6 +554,20 @@ void testAWalkerPushesACrateOnlyWhenAsked() {
     CHECK_MSG(closeTo(v, 3.0f, 0.05f), "pushImpulse 2: the crate's first velocity is 2 kg x 3 m/s / its 2 kg mass = 3 m/s (" + std::to_string(v) + ")");
     CHECK_MSG(crateX > 6.0f, "it is carried well away (x " + std::to_string(crateX) + ")");
     CHECK_MSG(heroX > 3.0f, "and the walker follows it (x " + std::to_string(heroX) + ")");
+}
+
+// A character put closer to the floor than its skin is left where it was put: its REAL collider is clear of it, and the cast's own band (the skin plus a millimetre) calls the fattened one
+// touching and not overlapping. One put a centimetre INSIDE the floor is pushed out (the depenetration test above). Idle, with gravity off so that nothing but the band decides.
+void testACharacterWithinItsSkinOfTheFloorIsLeftWhereItIsPut() {
+    entt::registry registry;
+    ground(registry);
+    Pilot pilot;
+    pilot.entity = hero(registry, glm::vec3(0.0f, 0.9f + 0.01f, 0.0f));   // a gap of 1 cm: half the skin
+    pilot.gravity = 0.0f;
+    const glm::vec3 put = positionOf(registry, pilot.entity);
+    for (int i = 0; i < 5; ++i) step(registry, pilot, glm::vec3(0.0f));
+    CHECK_MSG(sameBits(positionOf(registry, pilot.entity), put), "within the skin of the floor and idle: not moved (" + str(positionOf(registry, pilot.entity)) + ")");
+    CHECK_MSG(groundedOf(registry, pilot.entity), "and grounded on it");
 }
 
 // ================================================================================================
@@ -643,6 +693,27 @@ void testAWalkerRidesAMovingAndARotatingPlatform() {
         }
         CHECK_MSG(closeTo(positionOf(registry, pilot.entity).x, 0.0f, 1.0e-3f), "with inheritPlatformVelocity off the walker is left behind (x " + std::to_string(positionOf(registry, pilot.entity).x) + ")");
     }
+}
+
+// A character moved by something else between two ticks (a teleport) is not carried back to the floor point it remembers: the carry applies only to a character found where the last Move left it.
+void testATeleportedRiderIsNotPulledBackToItsFloorPoint() {
+    entt::registry registry;
+    Lift lift = makeLift(registry);
+    Pilot pilot;
+    pilot.entity = hero(registry, glm::vec3(0.0f, 0.92f, 0.0f));
+    for (int i = 0; i < 10; ++i) step(registry, pilot, glm::vec3(0.0f));
+    for (int t = 0; t < 5; ++t) {
+        movePlatform(registry, lift, Motion::Constant, t, kTick);
+        step(registry, pilot, glm::vec3(0.0f));
+    }
+    registry.get<TransformComponent>(pilot.entity).position.x += 2.0f;   // moved by the game, between ticks
+    const float put = positionOf(registry, pilot.entity).x;
+    movePlatform(registry, lift, Motion::Constant, 5, kTick);
+    step(registry, pilot, glm::vec3(0.0f));
+    CHECK_MSG(positionOf(registry, pilot.entity).x > put - 0.01f && positionOf(registry, pilot.entity).x < put + 0.01f, "the teleported rider stays where it was put (x " + std::to_string(positionOf(registry, pilot.entity).x) + " from " + std::to_string(put) + ")");
+    movePlatform(registry, lift, Motion::Constant, 6, kTick);
+    step(registry, pilot, glm::vec3(0.0f));
+    CHECK_MSG(closeTo(positionOf(registry, pilot.entity).x, put + 2.0f * kTick, 5.0e-3f), "and is carried again from the next tick: the platform's move is the rider's");
 }
 
 // A platform moved AFTER the character's Move in a tick is followed one tick late: the offset deviates by at most one platform move (v x dt, 0.033 m at 2 m/s and 60 Hz) and never accumulates.
@@ -1399,9 +1470,13 @@ void runTests() {
     testAFastWalkerCannotTunnelAThinWall();
     testAPlaneLockedWalkerNeverLeavesItsPlane();
     testStartingInsideAWallIsDepenetrated();
+    testACharacterWithinItsSkinOfTheFloorIsLeftWhereItIsPut();
+    testAWalkerPutInsideAWallIsPushedOutWhileItWalks();
+    testAFallingCharacterIsNotSnappedToTheFloorBelowIt();
     testAWalkerPushesACrateOnlyWhenAsked();
     testAWalkerRidesAMovingAndARotatingPlatform();
     testAPlatformMovedAfterTheCharacterLagsOneTickAndNoMore();
+    testATeleportedRiderIsNotPulledBackToItsFloorPoint();
     testAParentedFloorIsNotCarriedAndSaysSoOnce();
     testTheControllerWalksThroughWhatTheSolverIsToldToIgnore();
     testWhatIsNotACharacterIsRefusedAndNothingChanges();

@@ -991,7 +991,7 @@ static void testLayerMaskWarnsOncePerUnknownNameAndRemembersAtMost64() {
 namespace {
 
 // What a probe script is asked to do and what it saw, reset by each case. One script function, switched by `action`, so the cases read as scenes and not as a dozen near-identical callbacks.
-enum CharacterAction { MoveOwn = 0, TeleportThenMoveOwn = 1, MoveOther = 2, MoveKinematicOwn = 3, ImpulseOther = 4, ImpulseAtPointOther = 5, SetHeightOwn = 6, BadCalls = 7 };
+enum CharacterAction { MoveOwn = 0, TeleportThenMoveOwn = 1, MoveOther = 2, MoveKinematicOwn = 3, ImpulseOther = 4, ImpulseAtPointOther = 5, SetHeightOwn = 6, BadCalls = 7, TeleportThenMoveKinematicOwn = 8 };
 struct CharacterPlan {
     int action{MoveOwn};
     float velocity[3]{3.0f, -1.0f, 0.0f};
@@ -1021,6 +1021,10 @@ void characterProbe(SupersonicScriptContext* ctx) {
     case ImpulseOther: g_plan.result = c->addImpulse(c->opaque, other, g_plan.impulse); break;
     case ImpulseAtPointOther: g_plan.result = c->addImpulseAtPoint(c->opaque, other, g_plan.impulse, g_plan.target); break;
     case SetHeightOwn: g_plan.result = c->trySetHeight(c->opaque, self, g_plan.height); break;
+    case TeleportThenMoveKinematicOwn:
+        ctx->position[0] = 5.0f;
+        g_plan.result = c->moveKinematic(c->opaque, self, g_plan.target, ctx->deltaTime);
+        break;
     case BadCalls: {
         const float nan = std::numeric_limits<float>::quiet_NaN();
         const float bad[3] = {nan, 0.0f, 0.0f};
@@ -1076,7 +1080,7 @@ static void testAScriptMovesItsOwnEntityThroughTheCharacterBlock() {
     withProbeRegistered([] {
         // 1. Its own entity.
         entt::registry registry;
-        theFloor(registry);
+        const entt::entity floorEntity = theFloor(registry);
         const entt::entity hero = scriptedCharacter(registry, glm::vec3(0.0f, 0.92f, 0.0f), "CharacterProbe");
         g_plan = CharacterPlan{};
         g_plan.velocity[0] = 3.0f; g_plan.velocity[1] = -1.0f; g_plan.velocity[2] = 0.0f;
@@ -1088,6 +1092,8 @@ static void testAScriptMovesItsOwnEntityThroughTheCharacterBlock() {
         CHECK_NEAR(g_plan.seenX, registry.get<TransformComponent>(hero).position.x);
         CHECK_MSG(g_plan.state.grounded == 1 && g_plan.state.onWall == 0, "and the state came back: standing on the floor");
         CHECK_MSG(g_plan.state.floorNormal[1] > 0.99f, "with its normal");
+        CHECK_MSG(g_plan.state.floorEntity != 0u && g_plan.state.floorEntity == ScriptEngine::TokenOf(registry, floorEntity), "and the floor it stands on, as a token");
+        CHECK_MSG(g_plan.state.velocity[0] > 2.9f && g_plan.state.velocity[1] > -0.5f, "and the velocity to carry (the walk kept, the fall taken out by the floor)");
         CHECK_NEAR(registry.get<RigidBodyComponent>(hero).velocity.x, 3.0f);
 
         // 2. A teleport the script made before the call is where the controller starts.
@@ -1127,6 +1133,12 @@ static void testTheCharacterBlocksOtherCallsAndTheirRefusals() {
         CHECK_NEAR(registry.get<TransformComponent>(platform).position.x, 2.0f);
         CHECK_NEAR(g_plan.seenX, 2.0f);
         CHECK_NEAR(registry.get<RigidBodyComponent>(platform).velocity.x, 2.0f / (1.0f / 20.0f));
+        // A teleport the script made before the call is where the move starts from: the velocity is (target - the edited position) / dt.
+        g_plan.action = TeleportThenMoveKinematicOwn;
+        g_plan.target[0] = 7.0f;
+        ScriptEngine::Update(registry, 1.0f / 20.0f);
+        CHECK_NEAR(registry.get<RigidBodyComponent>(platform).velocity.x, 2.0f / (1.0f / 20.0f));
+        CHECK_NEAR(registry.get<TransformComponent>(platform).position.x, 7.0f);
         registry.destroy(platform);
 
         // Impulses on another body: dv = J / m, and the spin of an off-centre one.

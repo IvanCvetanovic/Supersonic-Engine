@@ -655,7 +655,6 @@ int PhysicsSystem::AddRadialImpulse(entt::registry& registry, const glm::vec3& c
     OverlapSphere(registry, centre, radius, found, filter);
     int pushed = 0;
     for (const entt::entity entity : found) {
-        if (dynamicBodyOf(registry, entity) == nullptr) continue;
         PhysicsShape shape;
         const glm::vec3 where = PhysicsShape::OfEntity(registry, entity, shape)
                                     ? shape.centre

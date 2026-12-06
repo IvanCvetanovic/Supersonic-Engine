@@ -2739,6 +2739,26 @@ static void testTheOptInBodyKeysAndTheControllerBlockRoundTrip() {
         CHECK_MSG(older.get<RigidBodyComponent>(e).gravityScale == 1.0f && older.get<RigidBodyComponent>(e).maxLinearSpeed == 0.0f && older.get<RigidBodyComponent>(e).maxFallSpeed == 0.0f,
                   "a body with no new keys reads the defaults");
     }
+    // A controller object with NO keys reads every field as its default: the hero's block emptied.
+    {
+        std::string emptied = text;
+        const size_t heroAt = emptied.find("\"Tag\": \"Hero\"");
+        const size_t open = heroAt == std::string::npos ? std::string::npos : emptied.find("\"CharacterController\": {", heroAt);
+        const size_t close = open == std::string::npos ? std::string::npos : emptied.find("}", open);
+        CHECK_MSG(close != std::string::npos, "the hero's controller block is in the text");
+        if (close != std::string::npos) {
+            emptied.replace(open, close - open + 1, "\"CharacterController\": { }");
+            entt::registry empty;
+            CHECK(SceneSerializer::DeserializeFromString(empty, emptied).ok);
+            for (auto e : empty.view<CharacterControllerComponent>()) {
+                if (empty.get<TagComponent>(e).tag != "Hero") continue;
+                const auto& c = empty.get<CharacterControllerComponent>(e);
+                CHECK_MSG(c.up == glm::vec3(0.0f, 1.0f, 0.0f) && c.maxSlopeDegrees == 46.0f && c.stepHeight == 0.0f && c.skinWidth == 0.02f && c.snapDistance == 0.1f && c.maxSlides == 4 &&
+                              c.stopOnSlope && c.constantSpeedOnSlope && c.inheritPlatformVelocity && c.pushImpulse == 0.0f,
+                          "an empty controller object reads every field as its default");
+            }
+        }
+    }
     std::string wrong = text;
     const size_t at = wrong.find("\"MaxSlides\": 9");
     CHECK_MSG(at != std::string::npos, "the key the next check spells wrongly is written");

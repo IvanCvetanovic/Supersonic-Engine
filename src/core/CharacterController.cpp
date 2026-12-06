@@ -308,7 +308,7 @@ CharacterMoveResult CharacterController::Move(entt::registry& registry, entt::en
         }
     }
 
-    glm::vec3 remaining = lockOut(wanted * dt + carry);
+    glm::vec3 remaining = wanted * dt + carry;   // both terms are already free of the locked axes
     const glm::vec3 original = remaining;
     glm::vec3 velocity = wanted;   // what it carries to the next tick: the same, with every surface taken out
     glm::vec3 position = start;
@@ -327,17 +327,24 @@ CharacterMoveResult CharacterController::Move(entt::registry& registry, entt::en
         if (into < 0.0f) vector -= normal * into;
     };
 
+    // Pushed out of what it starts inside: along the normal the cast returns, bounded (at most kMaxDepenetration in a Move and kMaxDepenetrationPasses passes), and the surface it is
+    // pushed off is a surface it touches. False when the bounds are spent.
+    const auto pushOut = [&](const ShapeCastHit& inside) {
+        if (depenetrations >= kMaxDepenetrationPasses || depenetrated >= kMaxDepenetration) return false;
+        const float push = std::min(inside.penetration, kMaxDepenetration - depenetrated);
+        position += lockOut(inside.normal * push);
+        depenetrated += push;
+        ++depenetrations;
+        touched.note(ContactSurface::KindOf(inside.normal, up, cosSlope), inside.normal, inside.entity, up);
+        return true;
+    };
+
     // A character that is asked to move nowhere is still pushed out of what it was put inside: a cast of a hair's length says whether it starts inside anything.
     if (!(glm::length(remaining) >= kMinMotion)) {
-        while (depenetrations < kMaxDepenetrationPasses && depenetrated < kMaxDepenetration && casts < kMaxCasts) {
+        while (casts < kMaxCasts) {
             ++casts;
             const ShapeCastHit inside = caster.cast(position, -up * 1.0e-3f);
-            if (!(inside.hit && inside.startsOverlapping)) break;
-            const float push = std::min(inside.penetration, kMaxDepenetration - depenetrated);
-            position += lockOut(inside.normal * push);
-            depenetrated += push;
-            ++depenetrations;
-            touched.note(ContactSurface::KindOf(inside.normal, up, cosSlope), inside.normal, inside.entity, up);
+            if (!(inside.hit && inside.startsOverlapping) || !pushOut(inside)) break;
         }
     }
 
@@ -360,16 +367,8 @@ CharacterMoveResult CharacterController::Move(entt::registry& registry, entt::en
         normal = normalLength > 1.0e-3f ? normal / normalLength : glm::vec3(0.0f);
 
         if (hit.startsOverlapping) {
-            // Started inside: the way out, bounded. The surface it is pushed off is a surface it touches.
-            if (depenetrations < kMaxDepenetrationPasses && depenetrated < kMaxDepenetration) {
-                const float push = std::min(hit.penetration, kMaxDepenetration - depenetrated);
-                position += lockOut(raw * push);
-                depenetrated += push;
-                ++depenetrations;
-                touched.note(ContactSurface::KindOf(raw, up, cosSlope), raw, hit.entity, up);
-                continue;
-            }
-            // Out of passes and still inside: it cannot be moved out this tick, and what it is inside blocks the motion that goes into it, as a hit at distance 0.
+            // Started inside: the way out. Out of passes and still inside, it cannot be moved out this tick, and what it is inside blocks the motion that goes into it, as a hit at distance 0.
+            if (pushOut(hit)) continue;
         }
 
         const float travel = hit.startsOverlapping ? 0.0f : std::min(hit.distance, length);

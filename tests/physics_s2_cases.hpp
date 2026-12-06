@@ -95,9 +95,16 @@ inline void testGravityScaleScalesTheFall() {
 // always had, 2 |g| dt = 0.327 m/s: restitution then applies on every step, the body hops in place at 0.3 x 0.49 = 0.147 m/s (above the 0.05 sleep speed) and never sleeps. The
 // threshold is scaled by the larger gravityScale of the pair when it is above 1, and the ground plane's rest speed with it, and the body settles and sleeps. Dropped from 0.5 mm
 // above its support so that nothing about it is an IMPACT: this is the body at rest.
-inline void restAndSleep(bool groundPlane, float scale, float& maxUp, int& asleepAtStep) {
+inline void restAndSleep(bool groundPlane, float scale, float& maxUp, int& asleepAtStep, bool bodyFirst = false) {
     entt::registry registry;
-    if (groundPlane) {
+    if (bodyFirst) {
+        // The floor starts to the right of the body's left face, so the broad phase orders the pair body first: the threshold reads the scale from side a.
+        const auto floor = registry.create();
+        auto& placed = registry.emplace<TransformComponent>(floor);
+        placed.position = glm::vec3(5.2f, -0.5f, 0.0f);
+        placed.scale = glm::vec3(10.0f, 1.0f, 60.0f);
+        registry.emplace<BoxColliderComponent>(floor);
+    } else if (groundPlane) {
         PhysicsSettings settings;
         settings.hasGroundPlane = true;
         registry.ctx().insert_or_assign<PhysicsSettings>(std::move(settings));
@@ -105,7 +112,7 @@ inline void restAndSleep(bool groundPlane, float scale, float& maxUp, int& aslee
         floorOf(registry);
     }
     const auto box = registry.create();
-    registry.emplace<TransformComponent>(box).position = glm::vec3(0.0f, 0.5005f, 0.0f);
+    registry.emplace<TransformComponent>(box).position = glm::vec3(bodyFirst ? 0.5f : 0.0f, 0.5005f, 0.0f);
     registry.emplace<BoxColliderComponent>(box);
     auto& body = registry.emplace<RigidBodyComponent>(box);
     body.gravityScale = scale;
@@ -132,6 +139,13 @@ inline void testAGravityScaledBodyComesToRestAndSleeps() {
         // The scale is real: it pulls the body three times as hard in the step before it rests.
         restAndSleep(plane, 6.0f, maxUp, asleepAt);
         CHECK_MSG(maxUp < 0.05f + 1.0e-4f && asleepAt >= 0 && asleepAt < 90, "gravityScale 6 " + where + ": still rests and sleeps (the threshold grows with the scale)");
+    }
+    // The same with the body first in the pair (the threshold takes the larger scale of the two sides, and the body is side a here).
+    {
+        float maxUp = 0.0f;
+        int asleepAt = -1;
+        restAndSleep(false, 3.0f, maxUp, asleepAt, true);
+        CHECK_MSG(maxUp < 0.05f + 1.0e-4f && asleepAt >= 0 && asleepAt < 90, "gravityScale 3, the body first in the pair: rests and sleeps too (hop " + std::to_string(maxUp) + ", asleep at " + std::to_string(asleepAt) + ")");
     }
     // A negative or zero scale leaves the thresholds alone: a body that floats does not rest on anything.
     entt::registry registry;
@@ -196,7 +210,7 @@ inline void testMaxLinearSpeedAndMaxFallSpeedClampAfterGravity() {
         rigid.gravityScale = -1.0f;
         rigid.maxFallSpeed = 5.0f;
         for (int i = 0; i < 120; ++i) PhysicsSystem::Update(registry, kStep);
-        CHECK_MSG(registry.get<RigidBodyComponent>(body).velocity.y > 15.0f, "maxFallSpeed does not hold a body that is rising");
+        CHECK_MSG(std::fabs(registry.get<RigidBodyComponent>(body).velocity.y - 19.62f) < 0.05f, "maxFallSpeed does not hold, or touch, a body that is rising: two seconds at a scale of -1 is 19.62 m/s (" + std::to_string(registry.get<RigidBodyComponent>(body).velocity.y) + ")");
     }
     {
         // No gravity, no fall direction: the fall limit has nothing to measure along and clamps nothing.
@@ -595,6 +609,17 @@ inline void testMoveKinematicIsTheHandWrittenExpressionToTheBit() {
     CHECK(PhysicsSystem::MoveKinematic(registry, platform, target, tick));
     CHECK_MSG(sameBits(registry.get<RigidBodyComponent>(platform).velocity, expected), "velocity = (target - position) / dt, bit for bit");
     CHECK_MSG(sameBits(registry.get<TransformComponent>(platform).position, target), "and the position is the target, bit for bit");
+
+    // The division, not a multiplication by the reciprocal: at a tick of 1/120 and a displacement of 1.5159297 the two differ in the last bit of the velocity.
+    {
+        const auto hand = dynamicBox(registry, glm::vec3(0.0f));
+        registry.get<RigidBodyComponent>(hand).isKinematic = true;
+        const glm::vec3 there(1.5159297f, 0.7f, -2.3f);
+        const float fine = 1.0f / 120.0f;
+        CHECK(PhysicsSystem::MoveKinematic(registry, hand, there, fine));
+        CHECK_MSG(sameBits(registry.get<RigidBodyComponent>(hand).velocity, (there - glm::vec3(0.0f)) / fine), "(target - position) / dt at 1/120, bit for bit (not times the reciprocal)");
+        CHECK_MSG(registry.get<RigidBodyComponent>(hand).velocity.x != there.x * (1.0f / fine), "the case would tell: the reciprocal gives another bit here");
+    }
 
     // A -0 survives: (-0 - +0) / dt is -0, and the hash reads bytes.
     const auto still = dynamicBox(registry, glm::vec3(0.0f));
