@@ -1,0 +1,11 @@
+--- a/src/core/ShapeSweep.cpp
++++ b/src/core/ShapeSweep.cpp
+@@ -649,7 +649,7 @@
+     };
+     const auto consider = [&](const Outcome& candidate) {
+         if (!candidate.hit) return;
+-        if (!best.hit || candidate.t < best.t) best = candidate;
++        if (!best.hit || candidate.t > best.t) best = candidate;
+     };
+     // Once something is found, a pair has only to beat it to matter.
+     const auto limit = [&]() { return best.hit ? std::min(maxFraction, best.t) : maxFraction; };

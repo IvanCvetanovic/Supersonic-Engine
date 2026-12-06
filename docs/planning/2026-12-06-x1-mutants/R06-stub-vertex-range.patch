@@ -1,0 +1,10 @@
+--- a/src/core/Heightfield.cpp
++++ b/src/core/Heightfield.cpp
+@@ -256,6 +256,7 @@
+ 
+ bool Heightfield::VertexRange(const glm::vec3& localMin, const glm::vec3& localMax,
+                               int& outMinX, int& outMaxX, int& outMinZ, int& outMaxZ) const {
++    return false;
+     if (!valid()) return false;
+     const glm::vec2 low = ToGrid(localMin.x, localMin.z);
+     const glm::vec2 high = ToGrid(localMax.x, localMax.z);

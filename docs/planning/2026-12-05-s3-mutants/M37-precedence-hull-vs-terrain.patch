@@ -1,0 +1,12 @@
+--- a/src/core/PhysicsQueries.cpp
++++ b/src/core/PhysicsQueries.cpp
+@@ -469,8 +469,7 @@
+     // Hulls. They were missing from the queries altogether until the Magic Portals spike found a body at rest on
+     // one that IsGrounded said was standing on nothing; a hull is solid to the narrowphase, so it is solid here.
+     for (auto entity : registry.view<ConvexHullColliderComponent>()) {
+-        if (registry.any_of<BoxColliderComponent, CapsuleColliderComponent, SphereColliderComponent,
+-                            HeightfieldColliderComponent>(entity)) {
++        if (registry.any_of<BoxColliderComponent, CapsuleColliderComponent, SphereColliderComponent>(entity)) {
+             continue;
+         }
+         const auto& authored = registry.get<ConvexHullColliderComponent>(entity);

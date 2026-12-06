@@ -1,0 +1,10 @@
+--- a/src/core/ShapeSweep.cpp
++++ b/src/core/ShapeSweep.cpp
+@@ -521,7 +521,6 @@
+     float from = 0.0f;
+     for (int attempt = 0; attempt < kMaxEdgeResumes; ++attempt) {
+         Outcome outcome = advance(motion, length, tolerance, maxFraction, oracle, from);
+-        iterations += outcome.iterations;
+         bisections += outcome.bisections;
+         outcome.iterations = iterations;
+         outcome.bisections = bisections;

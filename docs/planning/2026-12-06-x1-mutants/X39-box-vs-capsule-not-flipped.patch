@@ -1,0 +1,11 @@
+--- a/src/core/ShapeSweep.cpp
++++ b/src/core/ShapeSweep.cpp
+@@ -392,7 +392,7 @@
+             CollisionSAT::Obb moved = caster.obb;
+             moved.centre += delta;
+             Pose pose = segmentSolidPose(a, b, radius, margin, [&](const glm::vec3& p) { return nearestOnObb(moved, p); });
+-            if (pose.found) {
++            if (false) {
+                 // The contact the oracle found is on the box (the cast shape); the target is the capsule, whose surface is a radius from its segment toward
+                 // the box. The segment's own nearest point is the box's minus the normal times the distance, but the pose carries only the box's
+                 // point and the gap: the capsule's surface point is the box's point moved along the normal (to the box) by the gap.

@@ -1,0 +1,11 @@
+--- a/src/core/PhysicsQueries.cpp
++++ b/src/core/PhysicsQueries.cpp
+@@ -487,8 +487,6 @@
+     //
+     // Same rule as the solver's gather: trimmed before the loop, because the shapes below hold pointers into
+     // the cache for as long as the query runs.
+-    HeightfieldCache::For(registry).Trim();
+-
+     for (auto entity : registry.view<HeightfieldColliderComponent>()) {
+         if (registry.any_of<BoxColliderComponent, CapsuleColliderComponent,
+                             SphereColliderComponent>(entity)) continue;

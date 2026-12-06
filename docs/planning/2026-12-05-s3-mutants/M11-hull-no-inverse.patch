@@ -1,0 +1,13 @@
+--- a/src/core/RayGeometry.cpp
++++ b/src/core/RayGeometry.cpp
+@@ -197,8 +197,8 @@
+     // is still the world distance along the unit direction even though the carried direction
+     // is not unit length.
+     const glm::mat3 inverse = glm::transpose(piece.normalBasis);
+-    const glm::vec3 localOrigin = inverse * (origin - piece.origin);
+-    const glm::vec3 localDirection = inverse * direction;
++    const glm::vec3 localOrigin = (origin - piece.origin);
++    const glm::vec3 localDirection = direction;
+     const float directionLength = glm::length(localDirection);
+     if (!std::isfinite(directionLength) || directionLength <= 0.0f) return miss;
+ 

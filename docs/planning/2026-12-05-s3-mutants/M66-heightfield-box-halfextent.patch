@@ -1,0 +1,11 @@
+--- a/src/core/PhysicsQueries.cpp
++++ b/src/core/PhysicsQueries.cpp
+@@ -856,7 +856,7 @@
+         if (probeIsBox) {
+             CollisionSAT::Obb box;
+             box.centre = toField(probe.centre);
+-            box.halfExtent = probe.halfExtent * inverseScale;
++            box.halfExtent = probe.halfExtent;
+             box.axes = intoField * probe.axes;
+             local = target.field->CollideObb(box, 0.0f);
+         } else {

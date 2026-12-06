@@ -1,0 +1,10 @@
+--- a/src/core/PhysicsQueries.cpp
++++ b/src/core/PhysicsQueries.cpp
+@@ -420,7 +420,6 @@
+         inputs.position = transform->position;
+         inputs.rotation = transform->rotation;
+         inputs.scale = transform->scale;
+-        inputs.parentWorld = parentWorld;
+ 
+         QueryShapeMemo::Slot& slot = memo.SlotFor(entity);
+         if (!(slot.owner == entity && std::memcmp(&slot.inputs, &inputs, sizeof(inputs)) == 0)) {

@@ -1,0 +1,11 @@
+--- a/src/core/PhysicsQueries.cpp
++++ b/src/core/PhysicsQueries.cpp
+@@ -582,7 +582,7 @@
+             continue;
+         }
+         const float inverse = 1.0f / ray[axis];
+-        float near = (lo - origin[axis]) * inverse;
++        float near = (lo - origin[axis]) * inverse + 0.01f;
+         float far = (hi - origin[axis]) * inverse;
+         if (near > far) std::swap(near, far);
+         if (near > tEnter) tEnter = near;

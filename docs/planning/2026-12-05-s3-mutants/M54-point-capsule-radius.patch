@@ -1,0 +1,11 @@
+--- a/src/core/PhysicsQueries.cpp
++++ b/src/core/PhysicsQueries.cpp
+@@ -893,7 +893,7 @@
+         const glm::vec3 half = target.axes[1] * (target.kind == QueryShape::Kind::Capsule ? target.halfSegment : 0.0f);
+         const glm::vec3 closest = CollisionSAT::ClosestPointOnSegment(target.centre - half, target.centre + half, point);
+         const glm::vec3 delta = point - closest;
+-        return glm::dot(delta, delta) <= target.radius * target.radius;
++        return glm::dot(delta, delta) <= target.radius;
+     }
+     case QueryShape::Kind::Hull: {
+         if (!target.hull || !target.hullUsable) return false;

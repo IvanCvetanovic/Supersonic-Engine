@@ -787,6 +787,63 @@ void testTheGridDeduplicationKeepsTheSamePointsInTheSameOrder() {
               "coordinates beyond the grid's range take the all-pairs path and agree with it");
 }
 
+void testAMirroredHullIsTheSameSolidSeenInAMirror() {
+    // A collider scaled by a NEGATIVE amount on one axis (or three) is its own mirror image. Its corners then wind the other way round the
+    // face normal, which the inverse transpose keeps pointing out of the solid, and the test of whether a point over a face is inside that
+    // face's polygon read the winding to say which side of each edge is "in": a mirrored face had no interior, every point over it was
+    // "outside" and its nearest point was on an edge. A sphere or a capsule against a mirrored hull then found the surface late (X1's shape
+    // casts tunnelled through one), and a body buried in it was pushed out along an edge. The property held here is the plain one: the mirror
+    // image of a hull answers every query as the hull does, mirrored.
+    std::vector<glm::vec3> wedge = {
+        glm::vec3(-1, 0, -1), glm::vec3(1, 0, -1), glm::vec3(1, 0, 1), glm::vec3(-1, 0, 1),
+        glm::vec3(-1, 1, -1), glm::vec3(-1, 1, 1),
+    };
+    ConvexHull hull;
+    CHECK(hull.Build(wedge));
+
+    const glm::vec3 origin(0.3f, -0.2f, 0.5f);
+    const glm::mat3 basis(glm::vec3(1.2f, 0.1f, 0.0f), glm::vec3(0.0f, 0.9f, 0.2f), glm::vec3(-0.1f, 0.0f, 1.4f));
+    CollisionHull::Instance plain;
+    CHECK(CollisionHull::MakeInstance(hull, origin, basis, plain));
+    CHECK(glm::determinant(plain.basis) > 0.0f);
+
+    int checked = 0;
+    const glm::mat3 mirrors[] = {glm::mat3(glm::vec3(-1, 0, 0), glm::vec3(0, 1, 0), glm::vec3(0, 0, 1)),
+                                 glm::mat3(glm::vec3(1, 0, 0), glm::vec3(0, -1, 0), glm::vec3(0, 0, 1)),
+                                 glm::mat3(glm::vec3(-1, 0, 0), glm::vec3(0, -1, 0), glm::vec3(0, 0, -1))};
+    for (const glm::mat3& mirror : mirrors) {
+        CollisionHull::Instance mirrored;
+        CHECK(CollisionHull::MakeInstance(hull, mirror * origin, mirror * basis, mirrored));
+        CHECK_MSG(glm::determinant(mirrored.basis) < 0.0f, "the placement really is a mirror image");
+
+        // Points over the faces' interiors, over edges, beside corners and buried, each asked of the hull and of its mirror image.
+        const glm::vec3 probes[] = {glm::vec3(0.4f, 2.5f, 0.3f), glm::vec3(0.5f, 1.4f, 1.1f), glm::vec3(-2.0f, 0.6f, 0.4f),
+                                    glm::vec3(2.4f, -0.3f, 0.1f), glm::vec3(0.2f, -1.5f, 0.2f), glm::vec3(0.6f, 0.15f, 0.4f),
+                                    glm::vec3(0.45f, 0.35f, 0.5f), glm::vec3(3.0f, 3.0f, 3.0f)};
+        for (const glm::vec3& probe : probes) {
+            bool insidePlain = false;
+            bool insideMirrored = false;
+            const glm::vec3 expected = mirror * CollisionHull::ClosestPointOnHull(plain, mirror * probe, insidePlain);
+            // The mirror is its own inverse (a diagonal of plus and minus ones), so mirroring the probe asks the mirrored hull the plain hull's question.
+            const glm::vec3 got = CollisionHull::ClosestPointOnHull(mirrored, probe, insideMirrored);
+            CHECK_MSG(insidePlain == insideMirrored, "inside is inside in a mirror");
+            CHECK_MSG(nearlyVec(got, expected, 1e-4f), "the nearest point of the mirror image is the mirror image of the nearest point");
+            ++checked;
+        }
+    }
+    CHECK_EQ(checked, 24);
+
+    // And the consequence a solid body meets: a ball on the top of a mirrored cube is held up by its face, not by an edge of it.
+    ConvexHull cube;
+    CHECK(cube.Build(cubeCorners(1.0f)));
+    CollisionHull::Instance flipped;
+    CHECK(CollisionHull::MakeInstance(cube, glm::vec3(0.0f), glm::mat3(glm::vec3(-1, 0, 0), glm::vec3(0, 1, 0), glm::vec3(0, 0, 1)), flipped));
+    const CollisionSAT::Manifold hit = CollisionHull::CollideCapsuleHull(glm::vec3(0.2f, 1.3f, 0.1f), glm::vec3(0.2f, 1.3f, 0.1f), 0.5f, flipped);
+    CHECK(hit.colliding);
+    CHECK_MSG(nearlyVec(hit.normal, glm::vec3(0.0f, 1.0f, 0.0f)), "it is pushed straight up, as it is off the unmirrored cube");
+    CHECK_NEAR(hit.MaxPenetration(), 0.2f);
+}
+
 void runTests() {
     testTooFewPointsIsNotAHull();
     testInvalidateDropsOnlyTheHullsBuiltFromThatFile();
@@ -811,6 +868,7 @@ void runTests() {
     testAHullSquashedOnOneAxisCollidesAsWhatItLooksLike();
     testACapsuleLyingOnAFaceIsHeldAtBothEnds();
     testABodyInsideAHullIsPushedOut();
+    testAMirroredHullIsTheSameSolidSeenInAMirror();
     testCollidingAgainstNothingIsNotACrash();
 
     testTheVertexCapIsHonestAboutWhatItCost();
@@ -821,4 +879,4 @@ void runTests() {
 
 } // namespace
 
-TEST_MAIN("test_convexhull", 92)
+TEST_MAIN("test_convexhull", 230)

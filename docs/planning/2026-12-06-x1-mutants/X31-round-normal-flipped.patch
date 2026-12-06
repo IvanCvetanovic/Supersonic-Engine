@@ -1,0 +1,11 @@
+--- a/src/core/ShapeSweep.cpp
++++ b/src/core/ShapeSweep.cpp
+@@ -410,7 +410,7 @@
+             return pose;
+         }
+         pose.found = true;
+-        pose.normal = normal;   // from the first (the cast shape) toward the second
++        pose.normal = -normal;   // from the first (the cast shape) toward the second
+         pose.gap = -penetration;
+         // CollideCapsuleCapsule's point is midway between the two surfaces along the normal: the target's near surface is half the penetration back toward the shape.
+         pose.contact = point - normal * (penetration * 0.5f);

@@ -1,0 +1,10 @@
+--- a/src/core/PhysicsQueries.cpp
++++ b/src/core/PhysicsQueries.cpp
+@@ -451,7 +451,6 @@
+                 box.layer, box.collidesWith, nullptr);
+     }
+     for (auto entity : registry.view<CapsuleColliderComponent>()) {
+-        if (registry.all_of<BoxColliderComponent>(entity)) continue;
+         const auto& capsule = registry.get<CapsuleColliderComponent>(entity);
+         collect(entity, QueryShape::Kind::Capsule,
+                 glm::vec3(capsule.radius, capsule.height * 0.5f, capsule.radius),

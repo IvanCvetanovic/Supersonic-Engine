@@ -225,6 +225,52 @@ void Heightfield::CellTriangles(uint32_t cellX, uint32_t cellZ, glm::vec3 out[2]
     out[1][2] = bottomRight;
 }
 
+// A grid coordinate as a cell or vertex index, clamped in FLOAT first: a conversion of a float outside the range of int is
+// undefined, and a cast that reaches a terrain from a world of 1e30 would be exactly that.
+namespace {
+int clampedIndex(float value, int lowest, int highest) {
+    return static_cast<int>(std::clamp(value, static_cast<float>(lowest), static_cast<float>(highest)));
+}
+} // namespace
+
+bool Heightfield::CellRange(const glm::vec3& localMin, const glm::vec3& localMax,
+                            int& outMinX, int& outMaxX, int& outMinZ, int& outMaxZ) const {
+    if (!valid()) return false;
+    const glm::vec2 low = ToGrid(localMin.x, localMin.z);
+    const glm::vec2 high = ToGrid(localMax.x, localMax.z);
+    if (!(std::isfinite(low.x) && std::isfinite(low.y) && std::isfinite(high.x) && std::isfinite(high.y))) return false;
+
+    const int lastCellX = static_cast<int>(m_width) - 2;
+    const int lastCellZ = static_cast<int>(m_depth) - 2;
+    // CollectSphere's own test and clamp: a box wholly beside the grid has no cell, one that overhangs it is stopped by the last row.
+    if (std::floor(high.x) < 0.0f || std::floor(low.x) > static_cast<float>(lastCellX) ||
+        std::floor(high.y) < 0.0f || std::floor(low.y) > static_cast<float>(lastCellZ)) {
+        return false;
+    }
+    outMinX = clampedIndex(std::floor(low.x), 0, lastCellX);
+    outMaxX = clampedIndex(std::floor(high.x), 0, lastCellX);
+    outMinZ = clampedIndex(std::floor(low.y), 0, lastCellZ);
+    outMaxZ = clampedIndex(std::floor(high.y), 0, lastCellZ);
+    return true;
+}
+
+bool Heightfield::VertexRange(const glm::vec3& localMin, const glm::vec3& localMax,
+                              int& outMinX, int& outMaxX, int& outMinZ, int& outMaxZ) const {
+    if (!valid()) return false;
+    const glm::vec2 low = ToGrid(localMin.x, localMin.z);
+    const glm::vec2 high = ToGrid(localMax.x, localMax.z);
+    if (!(std::isfinite(low.x) && std::isfinite(low.y) && std::isfinite(high.x) && std::isfinite(high.y))) return false;
+
+    const int lastVertexX = static_cast<int>(m_width) - 1;
+    const int lastVertexZ = static_cast<int>(m_depth) - 1;
+    // CollideObb's second half: the vertices whose grid coordinate lies inside the box's extent.
+    outMinX = clampedIndex(std::ceil(low.x), 0, lastVertexX + 1);
+    outMaxX = clampedIndex(std::floor(high.x), -1, lastVertexX);
+    outMinZ = clampedIndex(std::ceil(low.y), 0, lastVertexZ + 1);
+    outMaxZ = clampedIndex(std::floor(high.y), -1, lastVertexZ);
+    return outMinX <= outMaxX && outMinZ <= outMaxZ;
+}
+
 bool Heightfield::HeightAt(float x, float z, float& outHeight) const {
     if (!valid()) return false;
 

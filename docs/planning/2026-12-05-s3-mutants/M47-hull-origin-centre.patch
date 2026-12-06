@@ -1,0 +1,11 @@
+--- a/src/core/PhysicsQueries.cpp
++++ b/src/core/PhysicsQueries.cpp
+@@ -283,7 +283,7 @@
+         placed.hullBasis = glm::mat3(world);
+         // The whole decomposition's middle is where the hull-local origin must be measured from: every piece
+         // shares one origin, so subtracting each piece's own centroid would stack them on top of each other.
+-        placed.hullOrigin = glm::vec3(placed.centre) - placed.hullBasis * localCenter;
++        placed.hullOrigin = glm::vec3(placed.centre);
+         // CollisionHull::MakeInstance's own test: a basis flattened to nothing on some axis has no outside. And one whose determinant
+         // overflows a float (a scale of 1e13 on every axis): its inverse underflows to nothing, and a hull no query can take a ray or a
+         // point into is not there, which is what the solver's NaN would have made of it.

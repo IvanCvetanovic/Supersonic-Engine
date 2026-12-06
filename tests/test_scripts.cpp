@@ -217,7 +217,7 @@ static void testApiVersionIsPinned() {
     // went onto the tick (the mouse delta and a text field's submit). From here the version is a
     // major and a minor: appends are minors, and test_scriptabi holds the pins for each.
     CHECK_EQ(SUPERSONIC_SCRIPT_API_VERSION, 14);
-    CHECK_EQ(SUPERSONIC_SCRIPT_API_MINOR, 6);   // 14.6: S5's three world slots, after S1's physics and world slots (14.5), S9's cursor constant (14.4), S8's random block (14.3), S7's time block (14.2) and S6's lookup and events (14.1)
+    CHECK_EQ(SUPERSONIC_SCRIPT_API_MINOR, 7);   // 14.7: S3's raycastAll and overlap and X1's shapeCast, after S5's three world slots (14.6), S1's physics and world slots (14.5), S9's cursor constant (14.4), S8's random block (14.3), S7's time block (14.2) and S6's lookup and events (14.1)
 
     // The world block grew, so its size is pinned here too. This is the struct
     // most likely to be widened next, and a plugin whose copy is shorter than
@@ -225,8 +225,8 @@ static void testApiVersionIsPinned() {
     // Nine slots through 13; 14.0 appended entityValid, getPosition, getWorldPosition and
     // setPosition; 14.5 appended contactAtEx (S1); 14.6 appended spawnPrefabEx, setActive and isActive (S5).
     CHECK_EQ(sizeof(SupersonicScriptWorld), 17 * sizeof(void*));
-    // The physics block (14.5): raycast and isGrounded as they were, and S1's four after them.
-    CHECK_EQ(sizeof(SupersonicScriptPhysics), 7 * sizeof(void*));
+    // The physics block (14.7): raycast and isGrounded as they were, S1's four after them (14.5), and S3's raycastAll and overlap and X1's shapeCast after those.
+    CHECK_EQ(sizeof(SupersonicScriptPhysics), 10 * sizeof(void*));
 
     // The time block (14.2): three requests and the opaque, nothing a script could read pacing state from.
     CHECK_EQ(sizeof(SupersonicScriptTime), 4 * sizeof(void*));
@@ -268,7 +268,10 @@ static void testApiVersionIsPinned() {
     CHECK_EQ(SUPERSONIC_CURSOR_CONFINED, 3);   // 14.4 (S9): the visible, fenced pointer
 
     SupersonicScriptPhysics physics{};
-    CHECK_MSG(physics.raycast == nullptr && physics.isGrounded == nullptr,
+    CHECK_MSG(physics.raycast == nullptr && physics.isGrounded == nullptr &&
+                  physics.raycastEx == nullptr && physics.isGroundedEx == nullptr &&
+                  physics.layerMask == nullptr && physics.ignoreCollision == nullptr &&
+                  physics.raycastAll == nullptr && physics.overlap == nullptr && physics.shapeCast == nullptr,
               "and so must the physics block");
 
     SupersonicScriptAnimation animation{};

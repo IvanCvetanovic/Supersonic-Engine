@@ -1,0 +1,12 @@
+--- a/src/core/ScriptEngine.cpp
++++ b/src/core/ScriptEngine.cpp
+@@ -210,8 +210,7 @@
+         probe = PhysicsShape::MakeCapsule(centre, orientation, shape->radius, shape->height);
+         break;
+     case SUPERSONIC_SHAPE_BOX:
+-        probe = PhysicsShape::MakeBox(centre, orientation,
+-                                      glm::vec3(shape->halfExtent[0], shape->halfExtent[1], shape->halfExtent[2]));
++        probe = PhysicsShape::MakeSphere(centre, shape->halfExtent[0]);
+         break;
+     default:
+         return 0;   // a kind this engine does not know: nothing, never a guess

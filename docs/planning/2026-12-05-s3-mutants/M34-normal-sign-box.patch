@@ -1,0 +1,11 @@
+--- a/src/core/PhysicsQueries.cpp
++++ b/src/core/PhysicsQueries.cpp
+@@ -765,7 +765,7 @@
+             // From the probe (a) toward the target (b): the probe leaves the other way.
+             const CollisionSAT::Manifold manifold = CollisionSAT::CollideObbObb(obbOf(probe), obbOf(target), 0.0f);
+             if (!manifold.colliding || manifold.pointCount == 0 || manifold.speculative) return false;
+-            out.normal = -manifold.normal;
++            out.normal = manifold.normal;
+             out.depth = depthOf(manifold);
+             return true;
+         }

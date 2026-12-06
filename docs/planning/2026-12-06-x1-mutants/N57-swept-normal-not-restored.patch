@@ -1,0 +1,11 @@
+--- a/src/core/PhysicsQueries.cpp
++++ b/src/core/PhysicsQueries.cpp
+@@ -1453,7 +1453,7 @@
+     out.fraction = result.t;
+     out.distance = result.t * length;
+     out.point = result.point;
+-    out.normal = ShapeSweep::UnitNormal(result.normal);
++    out.normal = result.normal;
+     out.converged = result.converged;
+     out.iterations = result.iterations;
+     return true;

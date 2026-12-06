@@ -1,0 +1,11 @@
+--- a/src/core/PhysicsQueries.cpp
++++ b/src/core/PhysicsQueries.cpp
+@@ -274,7 +274,7 @@
+         // twice its radius is a sphere (a segment of no length).
+         placed.radius = std::max(placed.localHalfExtent.x, placed.localHalfExtent.z);
+         const float halfHeight = std::max(placed.localHalfExtent.y, placed.radius);
+-        placed.halfSegment = std::max(halfHeight - placed.radius, 0.0f);
++        placed.halfSegment = halfHeight;
+         // The exact bound of a capsule: the two end spheres, swept along the axis (the solver's own).
+         placed.bounds = glm::abs(placed.axes[1]) * placed.halfSegment + glm::vec3(placed.radius);
+         break;

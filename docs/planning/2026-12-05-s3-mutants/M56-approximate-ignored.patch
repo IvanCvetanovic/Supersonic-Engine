@@ -1,0 +1,10 @@
+--- a/src/core/PhysicsQueries.cpp
++++ b/src/core/PhysicsQueries.cpp
+@@ -1121,7 +1121,6 @@
+ PhysicsSystem::RayHit PhysicsSystem::Raycast(entt::registry& registry, const glm::vec3& origin,
+                                              const glm::vec3& direction, float maxDistance,
+                                              const QueryFilter& filter) {
+-    if (filter.approximateShapes) return legacyRaycast(registry, origin, direction, maxDistance, filter);
+ 
+     RayHit result;
+     glm::vec3 ray(0.0f);

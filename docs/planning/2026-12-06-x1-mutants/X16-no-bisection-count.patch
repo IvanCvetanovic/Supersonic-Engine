@@ -1,0 +1,11 @@
+--- a/src/core/ShapeSweep.cpp
++++ b/src/core/ShapeSweep.cpp
+@@ -53,7 +53,7 @@
+     float hiApproach = glm::dot(direction, deepPose.normal);
+     Pose loPose = safePose;
+     for (int k = 0; k < kMaxBisections; ++k) {
+-        ++out.bisections;
++
+         float mid = 0.5f * (lo + hi);
+         if (k % 2 == 0 && hiApproach > kGrazingCos) mid = hi + hiGap / (hiApproach * length);   // hiGap is negative: back along the motion
+         // Strictly inside the bracket, or no progress is made: a step that lands on an end (or past it) is a halving instead.

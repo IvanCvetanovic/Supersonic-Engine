@@ -1,0 +1,13 @@
+--- a/src/core/ShapeSweep.cpp
++++ b/src/core/ShapeSweep.cpp
+@@ -607,9 +607,7 @@
+             ++featureCount;
+         }
+     } else {
+-        features[featureCount++] = {caster.endA, caster.radius};
+-        const glm::vec3 along = caster.endB - caster.endA;
+-        if (glm::dot(along, along) > kEpsilon) features[featureCount++] = {caster.endB, caster.radius};
++        features[featureCount++] = {caster.endB, caster.radius};
+     }
+ 
+     // The region of the grid the motion can reach: every feature's path, grown by its radius and a margin.

@@ -1,0 +1,11 @@
+--- a/src/core/PhysicsQueries.cpp
++++ b/src/core/PhysicsQueries.cpp
+@@ -272,7 +272,7 @@
+         // localHalfExtent arrives as (radius, height / 2, radius) and is already through the per-axis scale:
+         // a capsule has one radius, so the two lateral scales collapse to the larger, and one shorter than
+         // twice its radius is a sphere (a segment of no length).
+-        placed.radius = std::max(placed.localHalfExtent.x, placed.localHalfExtent.z);
++        placed.radius = std::min(placed.localHalfExtent.x, placed.localHalfExtent.z);
+         const float halfHeight = std::max(placed.localHalfExtent.y, placed.radius);
+         placed.halfSegment = std::max(halfHeight - placed.radius, 0.0f);
+         // The exact bound of a capsule: the two end spheres, swept along the axis (the solver's own).

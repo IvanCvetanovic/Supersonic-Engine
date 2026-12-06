@@ -1,0 +1,11 @@
+--- a/src/core/ShapeSweep.cpp
++++ b/src/core/ShapeSweep.cpp
+@@ -706,7 +706,7 @@
+         }
+     });
+ 
+-    if (caster.box) {
++    if (false) {
+         // The surface's vertices inside the swept footprint of the box, against the box.
+         field.ForEachVertex(low, high, [&](uint32_t, uint32_t, const glm::vec3& vertex) {
+             if (!(vertex.y >= low.y && vertex.y <= high.y)) return;

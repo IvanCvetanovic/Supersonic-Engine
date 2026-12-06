@@ -1,0 +1,13 @@
+--- a/src/core/ShapeSweep.cpp
++++ b/src/core/ShapeSweep.cpp
+@@ -96,8 +96,8 @@
+ Outcome advance(const glm::vec3& motion, float length, float tolerance, float maxFraction, Oracle&& oracle, float startT = 0.0f) {
+     Outcome out;
+     const glm::vec3 direction = motion / length;
+-    float t = startT;
+-    float safeT = startT;
++    float t = 0.0f;
++    float safeT = 0.0f;
+     Pose safePose;
+     bool haveSafe = false;
+     for (int step = 0; step < kMaxIterations; ++step) {

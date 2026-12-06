@@ -1,0 +1,13 @@
+--- a/src/core/PhysicsQueries.cpp
++++ b/src/core/PhysicsQueries.cpp
+@@ -1365,8 +1365,8 @@
+     if (target.kind != QueryShape::Kind::Heightfield) {
+         const glm::vec3 sweptMin = glm::min(probe.boundsMin, endMin) - glm::vec3(tolerance);
+         const glm::vec3 sweptMax = glm::max(probe.boundsMax, endMax) + glm::vec3(tolerance);
+-        const glm::vec3 targetMin = target.centre - target.bounds;
+-        const glm::vec3 targetMax = target.centre + target.bounds;
++        const glm::vec3 targetMin = target.centre;
++        const glm::vec3 targetMax = target.centre;
+         if (!(sweptMax.x >= targetMin.x && targetMax.x >= sweptMin.x && sweptMax.y >= targetMin.y && targetMax.y >= sweptMin.y &&
+               sweptMax.z >= targetMin.z && targetMax.z >= sweptMin.z)) {
+             return false;

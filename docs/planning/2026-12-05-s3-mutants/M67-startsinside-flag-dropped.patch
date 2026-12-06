@@ -1,0 +1,10 @@
+--- a/src/core/PhysicsQueries.cpp
++++ b/src/core/PhysicsQueries.cpp
+@@ -1145,7 +1145,6 @@
+         result.distance = test.distance;
+         result.point = origin + ray * test.distance;
+         result.normal = test.normal;
+-        result.startsInside = test.startsInside;
+         result.isTrigger = shape.isTrigger;
+     });
+     return result;

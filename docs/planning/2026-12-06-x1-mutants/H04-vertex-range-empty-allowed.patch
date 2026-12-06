@@ -1,0 +1,11 @@
+--- a/src/core/Heightfield.cpp
++++ b/src/core/Heightfield.cpp
+@@ -268,7 +268,7 @@
+     outMaxX = clampedIndex(std::floor(high.x), -1, lastVertexX);
+     outMinZ = clampedIndex(std::ceil(low.y), 0, lastVertexZ + 1);
+     outMaxZ = clampedIndex(std::floor(high.y), -1, lastVertexZ);
+-    return outMinX <= outMaxX && outMinZ <= outMaxZ;
++    return true;
+ }
+ 
+ bool Heightfield::HeightAt(float x, float z, float& outHeight) const {

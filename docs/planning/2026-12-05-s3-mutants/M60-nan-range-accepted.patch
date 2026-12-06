@@ -1,0 +1,11 @@
+--- a/src/core/PhysicsQueries.cpp
++++ b/src/core/PhysicsQueries.cpp
+@@ -641,7 +641,7 @@
+ bool prepareRay(const glm::vec3& origin, const glm::vec3& direction, float& maxDistance, glm::vec3& ray) {
+     if (!finite(origin) || !finite(direction)) return false;
+     // A NaN or a non-positive range is no range at all.
+-    if (!(maxDistance > 0.0f)) return false;
++    if (maxDistance <= 0.0f) return false;
+     if (std::isinf(maxDistance)) maxDistance = 1e30f;
+ 
+     const float length = glm::length(direction);

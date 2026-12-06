@@ -1,0 +1,11 @@
+--- a/src/core/ShapeSweep.cpp
++++ b/src/core/ShapeSweep.cpp
+@@ -84,7 +84,7 @@
+     out.hit = true;
+     out.t = lo;
+     out.pose = loPose;
+-    out.converged = false;
++    out.converged = true;
+ }
+ 
+ // Conservative advancement of one pair. `oracle(delta, margin)` answers a Pose for the cast shape translated by `delta`, asked with `margin`:

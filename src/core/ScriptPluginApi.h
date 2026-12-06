@@ -30,11 +30,21 @@
  *   - a member is only ever appended to the END of a block, and a new block only
  *     after the last pointer of the context;
  *   - no slot ever changes signature or meaning (a meaning change is a new
- *     major) - with ONE deliberate exception so far, 14.4 below: a new number
- *     (SUPERSONIC_CURSOR_CONFINED, 3) that an existing call may answer, taken as
- *     a minor and not a major. Whether that reading stands is the owner's
- *     decision and is open (card S9): the alternative is that the engine answers
- *     NORMAL for it to a plugin built against an older minor;
+ *     major) - with THREE deliberate exceptions so far, each taken as a minor and
+ *     not a major, and each the owner's decision to confirm, and open:
+ *       14.4 (card S9): a new number (SUPERSONIC_CURSOR_CONFINED, 3) that an
+ *       existing call may answer; the alternative is that the engine answers
+ *       NORMAL for it to a plugin built against an older minor;
+ *       14.6 (card S5): destroyEntity destroys the entity AND EVERYTHING UNDER IT
+ *       where it used to promote the children to roots (the 14.6 entry below);
+ *       14.7 (card S3): raycast and isGrounded answer about the shapes the
+ *       solver collides and no longer about the world box of each, so what an
+ *       existing call answers moved for a ray near a rotated box, a capsule or a
+ *       hull, for a ray that begins inside a solid, for a tie and for a collider
+ *       at NaN (the 14.7 entry below lists them). No signature and no layout
+ *       moved, and a plugin has no switch for the old answers. The alternative
+ *       is a major bump, which refuses every plugin built before it; UPGRADING.md
+ *       says what that would take;
  *   - every append bumps the minor and extends the pins at the foot of this
  *     file.
  * Every block is therefore a PREFIX of the engine's, which is what lets the
@@ -78,6 +88,30 @@
 
 /* Version history. A plugin built against a different MAJOR is refused; a plugin
  * built against a higher MINOR than the engine is refused.
+ *  14.7 - the query layer (S3) and the shape cast (X1): three calls appended to the physics block after S1's four (slots 7, 8 and 9),
+ *       S3's raycastAll and overlap with the two POD records
+ *       they fill (SupersonicScriptRayHit, 40 bytes, and SupersonicScriptShape, 48) and their constants. raycastAll is every
+ *       collider a ray meets, ONE hit per entity, nearest first (ties in the engine's gather order), cut to the nearest
+ *       `capacity`; overlap is the entities a sphere, a capsule or a box overlaps, in the gather order, cut to `capacity`.
+ *       Both take a layer mask, an entity to ignore and SUPERSONIC_QUERY_* flags, and write into arrays the plugin owns. Nothing
+ *       that 14.4 declares moved. WHAT TWO EXISTING CALLS ANSWER MOVED, and this entry says so rather than leave it to be
+ *       found: raycast and isGrounded answer about the shapes the SOLVER collides (an oriented box, a true capsule, a hull's
+ *       faces) where they answered about the world bounding box of each, so a ray that passes the empty corner of a rotated
+ *       box or the chamfer of a hull no longer hits it; a ray that begins INSIDE a solid reports distance 0 with the normal
+ *       opposite the ray for every shape (a sphere used to answer its far surface and a box a +x normal); two hits at exactly
+ *       the same distance go to the collider gathered first; and a collider at NaN is no longer hit by every ray. The card
+ *       took that as a minor and not a major (the header's own rule above says a change to what a call answers is a major):
+ *       the calls mean what they always said, nearest solid along a ray and solid under a foot, and answer it truthfully now.
+ *       WHETHER THAT READING STANDS IS THE OWNER'S, the same open question as 14.4's cursor constant. A plugin built against
+ *       14.6 or earlier loads in an engine of 14.7 and sees the exact answers; one built against 14.7 is refused by an older engine.
+ *       X1 (shape casts) appends the third, shapeCast, and its record SupersonicScriptShapeHit (48 bytes, the 64-bit token at offset 40):
+ *       translate a sphere, a capsule or a box along a motion and get the first thing it touches - the fraction, the point ON the target, the
+ *       normal toward the shape, and whether it began inside. It uses the engine's default resting band (a start within the solver's slop is
+ *       touching, not overlapping; SUPERSONIC_QUERY_SKIP_INITIAL_OVERLAP skips the targets it began inside) and takes no accept hook.
+ *       S3 and X1 were written on one branch as 14.5 with the sixth pointer added after the fifth without a bump, which left a window in which
+ *       an engine with five physics slots and one with six both answered "14.5" and the gate could not tell them apart. They landed here together
+ *       and behind S1's and S5's numbers, so the window is closed: an engine of 14.7 has all ten physics slots, and one of 14.6 or earlier is the
+ *       only other thing a plugin meets, which the gate refuses by name.
  *  14.6 - [S5] spawn that answers, activation, and a destroy that takes the subtree. (Written as 14.5, and renumbered when it was merged
  *       after S1's 14.5: this entry was its own block so that the merge was a renumbering and not a rewrite.)
  *       NEW, appended to the END of the world block (SupersonicScriptWorld, 14 slots to 17, after S1's contactAtEx): spawnPrefabEx, which returns the TOKEN
@@ -95,7 +129,7 @@
  *       destroy with destroyEntity left as it was. Neither game uses either call. A plugin built against 14.5 or earlier loads in an
  *       engine of 14.6 and reads a prefix of the world block; one built against 14.6 is refused by an older engine, which has
  *       not the three slots.
- *  14.5 - S1's physics and world appends (the other cards of 14.5, S3, X1 and S2, append their own slots after these when they land). Physics gains FOUR slots:
+ *  14.5 - S1's physics and world appends (S3 and X1 took 14.7 and S2 will take 14.8; this minor is S1's alone). Physics gains FOUR slots:
  *       raycastEx (raycast with a layer mask and a triggers flag), isGroundedEx (isGrounded with a layer mask), layerMask (a collision layer's mask by the name
  *       the scene gave it) and ignoreCollision (two entities pass through each other). World gains contactAtEx (contactAt with where the pair touched, how hard
  *       and how fast it was closing). The old raycast, isGrounded and contactAt keep their meaning exactly (every layer, triggers off for the two queries, no
@@ -164,7 +198,7 @@
  */
 
 /* THE MINORS THAT FOLLOW 14.0, by owning card: the plan's contract for who appends what, and
- * in what order. 14.1 to 14.4 have landed, and 14.5 in part (S1's slots) and 14.6 (S5's); they are filed in the history above; the rest
+ * in what order. 14.1 to 14.4 have landed, and 14.5 (S1's slots), 14.6 (S5's) and 14.7 (S3's and X1's); they are filed in the history above; the rest
  * have not. The rules every one obeys are the ones at the top of this file: entity-valued parameters
  * are SupersonicEntity, no existing slot changes signature or meaning, members are only appended. The
  * final number of a minor is assigned when its card merges; the function names, signatures and
@@ -182,20 +216,21 @@
  *  14.4 [S9]  LANDED    the Confined cursor: SUPERSONIC_CURSOR_CONFINED, 3. The table assigned S9 no minor; its constant
  *                       changes what an existing call may answer, so it took the next free one, and every row below
  *                       moved down by one, as each does when the one before it lands.
- *  14.5 [S1, S3, X1] physics and world appends. S1 LANDED (filed in the history above): new slots
- *                       raycastEx, isGroundedEx, layerMask, ignoreCollision and contactAtEx (raycast,
- *                       isGrounded and contactAt stay as they are). S3 and X1: multi-hit, overlap and
- *                       shape-cast slots, after S1's. (Not landed: the minor stays 5 while the cards of it
- *                       add their slots, as 14.1 held S6's two blocks. The plan filed S2's character block
- *                       here too; it takes the next free number when it merges, below.)
+ *  14.5 [S1]  LANDED    physics and world appends: new slots raycastEx, isGroundedEx, layerMask, ignoreCollision and
+ *                       contactAtEx (raycast, isGrounded and contactAt stay as they are). The plan filed S1, S3, X1
+ *                       and S2 under one minor; each took its own number as it merged, S1 first.
  *  14.6 [S5]  LANDED    the world block's spawnPrefabEx (the token of the spawned root), setActive (queued) and isActive,
  *                       and destroyEntity taking the subtree (a meaning change taken as a minor, see its entry). The
  *                       table assigned S5 and S6 one minor for these and for setParent, parentOf and childrenOf; S5
  *                       landed first, and S6's remainder is below. S5 wrote its entry as 14.5 and became 14.6 when it
  *                       was merged after S1's: only the number changed.
- *  14.7 [S2]            the character block. Corrects README.md's sphere-overlap claim when it lands.
- *  14.8 [S6]            world append setParent (queued); lookup appends parentOf and childrenOf.
- *  14.9 [S10, S11]      the audio block, owned by S11 (handles come from the AudioLedger, never a
+ *  14.7 [S3, X1] LANDED the query layer and the shape cast: raycastAll, overlap and shapeCast, appended to the physics block
+ *                       after S1's four (slots 7, 8 and 9), and what raycast and isGrounded answer (a meaning change taken as a
+ *                       minor, see its entry). S3 and X1 landed together, so they share the number; both wrote their entries as
+ *                       14.5 on their own branch and became 14.7 when they were merged after S1's and S5's.
+ *  14.8 [S2]            the character block. Corrects README.md's sphere-overlap claim when it lands.
+ *  14.9 [S6]            world append setParent (queued); lookup appends parentOf and childrenOf.
+ *  14.10 [S10, S11]     the audio block, owned by S11 (handles come from the AudioLedger, never a
  *                       device voice id; wasFinished is a one-tick edge), and the AUDIO_FINISHED
  *                       event kind.
  *  14.10 [S12, S13, S14] input appends (padConnected; rumble and vibrate, outputs that return
@@ -208,7 +243,7 @@
  * S18 animation events (event kinds), sockets and tween; S27 emitter control; S22a debug draw;
  * S9 window and fullscreen; S24 path queries. */
 #define SUPERSONIC_SCRIPT_API_VERSION 14
-#define SUPERSONIC_SCRIPT_API_MINOR 6
+#define SUPERSONIC_SCRIPT_API_MINOR 7
 
 /* An entity, as a script holds one: 64 bits, and OPAQUE. Bits 0-52 are the entity's
  * stable id (core/EntityIds.hpp), bits 53-62 are which scene it belongs to, and bit 63
@@ -327,6 +362,70 @@ typedef struct SupersonicScriptInput {
     int   (*cursorMode)(void* opaque);
 } SupersonicScriptInput;
 
+/* The query layer's constants and records (14.7, S3 and X1). */
+
+/* Every layer: the layerMask of a query that should see all of them. A mask of 0 sees none. */
+#define SUPERSONIC_LAYERS_ALL 0xFFFFFFFFu
+
+/* raycastAll and overlap: `flags`. Unknown bits are ignored. */
+#define SUPERSONIC_QUERY_TRIGGERS 1u   /* also see trigger volumes (they are skipped otherwise) */
+
+/* SupersonicScriptRayHit::flags. */
+#define SUPERSONIC_HIT_STARTS_INSIDE 1u   /* the ray began inside this solid: distance 0, normal opposite the ray */
+#define SUPERSONIC_HIT_TRIGGER 2u         /* the collider hit is a trigger volume */
+
+/* SupersonicScriptShape::kind. */
+#define SUPERSONIC_SHAPE_SPHERE 0
+#define SUPERSONIC_SHAPE_CAPSULE 1
+#define SUPERSONIC_SHAPE_BOX 2
+
+/* shapeCast: `flags`. Unknown bits are ignored. SUPERSONIC_QUERY_TRIGGERS (above) also sees trigger volumes. */
+#define SUPERSONIC_QUERY_SKIP_INITIAL_OVERLAP 2u   /* a target the shape begins inside is skipped, not reported at fraction 0 */
+
+/* SupersonicScriptShapeHit::flags. */
+#define SUPERSONIC_SHAPE_HIT_STARTS_OVERLAPPING 1u   /* the shape began deeper in this target than the solver's resting band: fraction 0, the push-out normal */
+#define SUPERSONIC_SHAPE_HIT_TRIGGER 2u              /* the collider hit is a trigger volume */
+#define SUPERSONIC_SHAPE_HIT_NOT_CONVERGED 4u        /* the search stopped at a cap, and fraction is the last pose known to be apart (a conservative stop) */
+
+/* One hit of raycastAll. 40 bytes on every ABI: the 64-bit token sits at offset 32, a multiple of 8, so a 32-bit plugin
+ * and a 64-bit engine agree where it is, and there is no padding to read. */
+typedef struct SupersonicScriptRayHit {
+    float point[3];            /* offset 0:  where the ray met it, in world space */
+    float normal[3];           /* offset 12: outward and unit length (opposite the ray when it began inside) */
+    float distance;            /* offset 24: along the ray, in world units, as raycast's outDistance */
+    unsigned int flags;        /* offset 28: SUPERSONIC_HIT_* */
+    SupersonicEntity entity;   /* offset 32: the collider, as a token */
+} SupersonicScriptRayHit;
+
+/* The hit of shapeCast. 48 bytes on every ABI, no padding: the flags precede the 64-bit token, which sits at offset 40, a multiple of 8, so a 32-bit
+ * plugin and a 64-bit engine agree where it is. (The plan's first sketch put the token before the flags and made the record 56 bytes with padding.) */
+typedef struct SupersonicScriptShapeHit {
+    float point[3];            /* offset 0:  where the shape touches the TARGET, in world space: on its surface, not the solver's contact centroid */
+    float normal[3];           /* offset 12: unit, from the target toward the shape (the direction it would be pushed); the push-out normal when it began inside */
+    float distance;            /* offset 24: fraction * |motion|, in world units */
+    float fraction;            /* offset 28: 0..1 of the motion travelled at first contact (0: touching and moving into it, or inside it) */
+    float penetration;         /* offset 32: how deep the shape began inside the target (SUPERSONIC_SHAPE_HIT_STARTS_OVERLAPPING), else 0 */
+    unsigned int flags;        /* offset 36: SUPERSONIC_SHAPE_HIT_* */
+    SupersonicEntity entity;   /* offset 40: the collider, as a token */
+} SupersonicScriptShapeHit;
+
+/* A shape to overlap with. 48 bytes, every member four-byte aligned, no padding.
+ *   sphere : centre, radius.
+ *   capsule: centre, rotation, radius, height - TOTAL height, caps included, standing along its local y axis, and a
+ *            height under twice the radius is a sphere.
+ *   box    : centre, rotation, halfExtent - along the box's own axes.
+ * `rotation` is Euler angles in radians, in the order and by the maths of the context's own `rotation` (x then y then z,
+ * through the engine's DetMath), so a script can hand its own transform's rotation straight in. Members a kind does not
+ * use are ignored. */
+typedef struct SupersonicScriptShape {
+    int kind;                  /* offset 0:  SUPERSONIC_SHAPE_* */
+    float centre[3];           /* offset 4 */
+    float rotation[3];         /* offset 16 */
+    float radius;              /* offset 28 */
+    float height;              /* offset 32 */
+    float halfExtent[3];       /* offset 36 */
+} SupersonicScriptShape;
+
 /* World queries, so a script can ask what is in front of it or whether it is
  * standing on anything.
  *
@@ -392,6 +491,43 @@ typedef struct SupersonicScriptPhysics {
      * so two calls about the SAME pair with opposite answers in one script pass are decided by the order the scripts ran in, which is pool order. Do not issue
      * conflicting calls; calls about different pairs commute. */
     int (*ignoreCollision)(void* opaque, SupersonicEntity a, SupersonicEntity b, int ignore);
+
+    /* --- appended in 14.7 (S3, X1), after 14.5's four --------------------------------------------- */
+
+    /* 14.7 (S3). EVERY collider a ray meets, one hit per entity, nearest first. The ray is the same as raycast's
+     * (a direction of any length but zero, a range that is positive or infinite; NaN anywhere answers 0 hits).
+     * `layerMask` is the layers the ray may hit (SUPERSONIC_LAYERS_ALL for every one: a mask of 0 hits nothing);
+     * `flags` is SUPERSONIC_QUERY_* (0 for none); `ignoreEntity` as for raycast. Fills outHits[0 .. n) and returns n,
+     * which is never more than `capacity` and is the NEAREST n when more were met. A null outHits or a capacity that
+     * is not positive writes nothing and returns 0. A trigger volume is skipped unless SUPERSONIC_QUERY_TRIGGERS is set,
+     * and is then flagged SUPERSONIC_HIT_TRIGGER; a ray that begins inside a solid reports it first, at distance 0,
+     * flagged SUPERSONIC_HIT_STARTS_INSIDE. Entities come back as tokens, numbered in the order the hits come as raycast's
+     * outEntity is. Scope: tick. */
+    int (*raycastAll)(void* opaque,
+                      const float origin[3], const float direction[3], float maxDistance,
+                      SupersonicEntity ignoreEntity, unsigned int layerMask, unsigned int flags,
+                      SupersonicScriptRayHit* outHits, int capacity);
+
+    /* 14.7 (S3). The colliders a shape overlaps (a touch counts, as it does for the solver), in the engine's gather order
+     * and once per entity, the first `capacity` of them. `shape` is read, never kept; an unknown kind, a non-positive
+     * radius, a negative extent or a NaN answers 0. The other arguments are raycastAll's. Fills outEntities[0 .. n) and
+     * returns n. Scope: tick. */
+    int (*overlap)(void* opaque, const SupersonicScriptShape* shape,
+                   SupersonicEntity ignoreEntity, unsigned int layerMask, unsigned int flags,
+                   SupersonicEntity* outEntities, int capacity);
+
+    /* 14.7 (X1). Translate `shape` along `motion` (world space, any length but zero) and report the FIRST collider it touches: returns 1 and fills
+     * *outHit, or returns 0 for no hit. `shape` is overlap's (centre is where it starts) and is read, never kept. The shape is swept as a
+     * translation: it does not turn, and targets are taken as they stand at this moment. It is the same cast as PhysicsSystem::ShapeCast with the
+     * engine's defaults: a start within the solver's resting band is touching (a cast into the surface hits at distance 0, along it or away from
+     * it does not), a start deeper is reported at fraction 0 with the way out (SUPERSONIC_SHAPE_HIT_STARTS_OVERLAPPING) unless
+     * SUPERSONIC_QUERY_SKIP_INITIAL_OVERLAP says to skip that collider and go on. `layerMask`, `flags` (SUPERSONIC_QUERY_TRIGGERS also sees trigger volumes)
+     * and `ignoreEntity` are overlap's. An unknown kind, a non-positive radius, a negative extent, a NaN or infinite number anywhere, or a motion
+     * shorter than 1e-8 answers 0, as does a null shape, motion or outHit. The accept hook of the C++ API is not exposed. The entity comes back as a
+     * token, numbered as raycast's is. Scope: tick. */
+    int (*shapeCast)(void* opaque, const SupersonicScriptShape* shape, const float motion[3],
+                     SupersonicEntity ignoreEntity, unsigned int layerMask, unsigned int flags,
+                     SupersonicScriptShapeHit* outHit);
 } SupersonicScriptPhysics;
 
 /* Animation control.
@@ -1051,7 +1187,7 @@ SUPERSONIC_ABI_ASSERT(sizeof(SupersonicEntity) == 8, "SupersonicEntity is 64 bit
 /* The blocks as of the current minor: their size, in pointers. */
 SUPERSONIC_ABI_ASSERT(sizeof(SupersonicScriptInput) == 8 * sizeof(void*),
     "SupersonicScriptInput changed; bump SUPERSONIC_SCRIPT_API_VERSION, or the minor for an append");
-SUPERSONIC_ABI_ASSERT(sizeof(SupersonicScriptPhysics) == 7 * sizeof(void*),
+SUPERSONIC_ABI_ASSERT(sizeof(SupersonicScriptPhysics) == 10 * sizeof(void*),
     "SupersonicScriptPhysics changed; bump SUPERSONIC_SCRIPT_API_VERSION, or the minor for an append");
 SUPERSONIC_ABI_ASSERT(sizeof(SupersonicScriptAnimation) == 3 * sizeof(void*),
     "SupersonicScriptAnimation changed; bump SUPERSONIC_SCRIPT_API_VERSION, or the minor for an append");
@@ -1112,6 +1248,26 @@ SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptWorld, contactAtEx) == 13 * sizeo
 SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptWorld, spawnPrefabEx) == 14 * sizeof(void*), "14.6 world layout changed");
 SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptWorld, setActive) == 15 * sizeof(void*), "14.6 world layout changed");
 SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptWorld, isActive) == 16 * sizeof(void*), "14.6 world layout changed");
+
+/* 14.7, frozen: the members the minor added to the physics block (S3's raycastAll and overlap, X1's shapeCast: slots 7, 8 and 9, after 14.5's four at
+ * 3 to 6; the cards of later minors append after them and add their own pins), and the records, which a plugin reads and writes by offset. */
+SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptPhysics, raycastAll) == 7 * sizeof(void*), "14.7 physics layout changed");
+SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptPhysics, overlap) == 8 * sizeof(void*), "14.7 physics layout changed");
+SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptPhysics, shapeCast) == 9 * sizeof(void*), "14.7 physics layout changed");
+SUPERSONIC_ABI_ASSERT(sizeof(SupersonicScriptShapeHit) == 48, "SupersonicScriptShapeHit changed size");
+SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptShapeHit, point) == 0 && offsetof(SupersonicScriptShapeHit, normal) == 12 &&
+                      offsetof(SupersonicScriptShapeHit, distance) == 24 && offsetof(SupersonicScriptShapeHit, fraction) == 28 &&
+                      offsetof(SupersonicScriptShapeHit, penetration) == 32 && offsetof(SupersonicScriptShapeHit, flags) == 36 &&
+                      offsetof(SupersonicScriptShapeHit, entity) == 40, "14.7 shape hit layout changed");
+SUPERSONIC_ABI_ASSERT(sizeof(SupersonicScriptRayHit) == 40, "SupersonicScriptRayHit changed size");
+SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptRayHit, point) == 0 && offsetof(SupersonicScriptRayHit, normal) == 12 &&
+                      offsetof(SupersonicScriptRayHit, distance) == 24 && offsetof(SupersonicScriptRayHit, flags) == 28 &&
+                      offsetof(SupersonicScriptRayHit, entity) == 32, "14.7 ray hit layout changed");
+SUPERSONIC_ABI_ASSERT(sizeof(SupersonicScriptShape) == 48, "SupersonicScriptShape changed size");
+SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptShape, kind) == 0 && offsetof(SupersonicScriptShape, centre) == 4 &&
+                      offsetof(SupersonicScriptShape, rotation) == 16 && offsetof(SupersonicScriptShape, radius) == 28 &&
+                      offsetof(SupersonicScriptShape, height) == 32 && offsetof(SupersonicScriptShape, halfExtent) == 36,
+                      "14.7 shape layout changed");
 
 /* The context is pinned member by member, not just by total size: reordering
  * two float[3] fields leaves sizeof unchanged and swaps rotation with scale.

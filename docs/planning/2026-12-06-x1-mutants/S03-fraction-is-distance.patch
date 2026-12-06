@@ -1,0 +1,11 @@
+--- a/src/core/ScriptEngine.cpp
++++ b/src/core/ScriptEngine.cpp
+@@ -247,7 +247,7 @@
+     outHit->point[0] = hit.point.x; outHit->point[1] = hit.point.y; outHit->point[2] = hit.point.z;
+     outHit->normal[0] = hit.normal.x; outHit->normal[1] = hit.normal.y; outHit->normal[2] = hit.normal.z;
+     outHit->distance = hit.distance;
+-    outHit->fraction = hit.fraction;
++    outHit->fraction = hit.distance;
+     outHit->penetration = hit.penetration;
+     outHit->flags = (hit.startsOverlapping ? SUPERSONIC_SHAPE_HIT_STARTS_OVERLAPPING : 0u) | (hit.isTrigger ? SUPERSONIC_SHAPE_HIT_TRIGGER : 0u) |
+                     (hit.converged ? 0u : SUPERSONIC_SHAPE_HIT_NOT_CONVERGED);

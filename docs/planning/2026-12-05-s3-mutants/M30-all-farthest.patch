@@ -1,0 +1,11 @@
+--- a/src/core/PhysicsQueries.cpp
++++ b/src/core/PhysicsQueries.cpp
+@@ -1194,7 +1194,7 @@
+ 
+     const size_t keep = maxHits != 0 ? std::min(maxHits, candidates.size()) : candidates.size();
+     out.reserve(out.size() + keep);
+-    for (size_t i = 0; i < keep; ++i) out.push_back(candidates[i].hit);
++    for (size_t i = candidates.size() - keep; i < candidates.size(); ++i) out.push_back(candidates[i].hit);
+ }
+ 
+ // ---- The overlaps -------------------------------------------------------------------------------------------

@@ -1,0 +1,11 @@
+--- a/src/core/ShapeSweep.cpp
++++ b/src/core/ShapeSweep.cpp
+@@ -158,7 +158,7 @@
+     const glm::vec3 clamped = glm::clamp(local, -box.halfExtent, box.halfExtent);
+     Nearest nearest;
+     nearest.point = box.centre + box.axes * clamped;
+-    nearest.inside = local == clamped;
++    nearest.inside = false;
+     if (nearest.inside) {
+         // The face it is nearest to leaving through, as CollideSphereObb picks it.
+         const glm::vec3 toFace = box.halfExtent - glm::abs(local);

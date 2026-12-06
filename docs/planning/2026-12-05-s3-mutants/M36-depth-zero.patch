@@ -1,0 +1,11 @@
+--- a/src/core/PhysicsQueries.cpp
++++ b/src/core/PhysicsQueries.cpp
+@@ -735,7 +735,7 @@
+ float depthOf(const CollisionSAT::Manifold& manifold) {
+     float deepest = manifold.points[0].penetration;
+     for (int i = 1; i < manifold.pointCount; ++i) deepest = std::max(deepest, manifold.points[i].penetration);
+-    return std::max(deepest, 0.0f);
++    return std::max(deepest, 0.0f) * 0.0f;
+ }
+ 
+ // Does `probe` overlap the already-placed `target`, and which way out? The narrowphase function the solver picks

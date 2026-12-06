@@ -1,0 +1,11 @@
+--- a/src/core/PhysicsQueries.cpp
++++ b/src/core/PhysicsQueries.cpp
+@@ -423,7 +423,7 @@
+         inputs.parentWorld = parentWorld;
+ 
+         QueryShapeMemo::Slot& slot = memo.SlotFor(entity);
+-        if (!(slot.owner == entity && std::memcmp(&slot.inputs, &inputs, sizeof(inputs)) == 0)) {
++        if (!(std::memcmp(&slot.inputs, &inputs, sizeof(inputs)) == 0)) {
+             slot.placed = place(kind, localHalfExtent, localCenter, parentWorld * transform->getModelMatrix());
+             slot.owner = entity;
+             slot.inputs = inputs;

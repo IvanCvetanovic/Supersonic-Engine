@@ -1,0 +1,14 @@
+--- a/src/core/RayGeometry.cpp
++++ b/src/core/RayGeometry.cpp
+@@ -134,10 +134,9 @@
+         best = t;
+         bestNormal = length > 0.0f ? surface / length : -direction;
+     };
+-    sphere(endA);
++    if (axisLengthSquared <= 0.0f) sphere(endA);
+ 
+     if (axisLengthSquared > 0.0f) {
+-        sphere(endB);
+ 
+         // The straight section: the ray against the infinite cylinder about the axis, kept
+         // only where the hit lies between the two ends.

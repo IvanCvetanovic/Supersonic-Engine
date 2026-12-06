@@ -713,6 +713,92 @@ static void testInactiveHullsAndTerrainAreAbsentToTheSolverAndTheQueries() {
     }
 }
 
+// The query layer S3 added and the shape cast X1 added gather colliders through ONE walk (`forEachShape` in core/PhysicsQueries.cpp), which is where
+// the switched-off rule of card S5 lives for every query. Each of them is asked here, for each collider kind (the walk's five gathers each have their
+// own skip), with a control that must SEE the collider first, so a query that answered nothing for another reason cannot pass for one that skipped it:
+// on, off, and on again.
+static void testEveryQueryAndTheShapeCastSeeNothingThatIsSwitchedOff() {
+    enum class Kind { Box, Capsule, Sphere, Hull, Terrain };
+    for (const Kind kind : {Kind::Box, Kind::Capsule, Kind::Sphere, Kind::Hull, Kind::Terrain}) {
+        const char* const name = kind == Kind::Box ? "box" : kind == Kind::Capsule ? "capsule" : kind == Kind::Sphere ? "sphere"
+                                 : kind == Kind::Hull ? "hull" : "terrain";
+        entt::registry registry;
+        const entt::entity target = makeEntity(registry, "Target", glm::vec3(0.0f));
+        switch (kind) {
+            case Kind::Box:
+                registry.get<TransformComponent>(target).scale = glm::vec3(8.0f, 1.0f, 8.0f);
+                registry.emplace<BoxColliderComponent>(target);
+                break;
+            case Kind::Capsule: registry.emplace<CapsuleColliderComponent>(target); break;
+            case Kind::Sphere: registry.emplace<SphereColliderComponent>(target).radius = 1.0f; break;
+            case Kind::Hull:
+                registry.get<TransformComponent>(target).scale = glm::vec3(8.0f, 1.0f, 8.0f);
+                registry.emplace<MeshComponent>(target, std::string("Cube"), std::string(), 0u, 0u);
+                registry.emplace<ConvexHullColliderComponent>(target);
+                break;
+            case Kind::Terrain: registry.emplace<HeightfieldColliderComponent>(target); break;
+        }
+
+        const QueryFilter filter;
+        const glm::vec3 above(0.0f, 5.0f, 0.0f);
+        const glm::vec3 down(0.0f, -1.0f, 0.0f);
+        // What each query finds of the one collider, as a count: 1 when it sees it.
+        const auto seen = [&]() {
+            struct Seen { int ray, rayAll, sphere, shape, shapeHits, point, cast, castAll; } out{};
+            out.ray = PhysicsSystem::Raycast(registry, above, down, 20.0f, filter).hit ? 1 : 0;
+            std::vector<PhysicsSystem::RayHit> rays;
+            PhysicsSystem::RaycastAll(registry, above, down, 20.0f, filter, rays);
+            out.rayAll = static_cast<int>(rays.size());
+            std::vector<entt::entity> entities;
+            PhysicsSystem::OverlapSphere(registry, glm::vec3(0.0f), 1.5f, entities, filter);
+            out.sphere = static_cast<int>(entities.size());
+            entities.clear();
+            PhysicsSystem::OverlapShape(registry, PhysicsShape::MakeSphere(glm::vec3(0.0f), 1.5f), entities, filter);
+            out.shape = static_cast<int>(entities.size());
+            std::vector<PhysicsSystem::OverlapHit> hits;
+            PhysicsSystem::OverlapShapeHits(registry, PhysicsShape::MakeSphere(glm::vec3(0.0f), 1.5f), hits, filter);
+            out.shapeHits = static_cast<int>(hits.size());
+            entities.clear();
+            // A point inside a solid. A terrain is a surface with a slab under it, which this point is not asked to be in.
+            if (kind != Kind::Terrain) {
+                PhysicsSystem::OverlapPoint(registry, glm::vec3(0.0f), entities, filter);
+                out.point = static_cast<int>(entities.size());
+            } else {
+                out.point = 1;
+            }
+            out.cast = PhysicsSystem::ShapeCast(registry, PhysicsShape::MakeSphere(above, 0.3f), glm::vec3(0.0f, -10.0f, 0.0f), filter).hit ? 1 : 0;
+            std::vector<ShapeCastHit> casts;
+            PhysicsSystem::ShapeCastAll(registry, PhysicsShape::MakeSphere(above, 0.3f), glm::vec3(0.0f, -10.0f, 0.0f), filter,
+                                        ShapeCastOptions{}, casts);
+            out.castAll = static_cast<int>(casts.size());
+            return out;
+        };
+        const auto allSeen = [&](const auto& result, int want) {
+            return result.ray == want && result.rayAll == want && result.sphere == want && result.shape == want &&
+                   result.shapeHits == want && result.point == want && result.cast == want && result.castAll == want;
+        };
+        const auto describe = [&](const auto& r) {
+            return std::string(name) + ": ray " + std::to_string(r.ray) + ", rayAll " + std::to_string(r.rayAll) + ", sphere " + std::to_string(r.sphere) +
+                   ", shape " + std::to_string(r.shape) + ", shapeHits " + std::to_string(r.shapeHits) + ", point " + std::to_string(r.point) +
+                   ", cast " + std::to_string(r.cast) + ", castAll " + std::to_string(r.castAll);
+        };
+
+        const auto control = seen();
+        CHECK_MSG(allSeen(control, 1), "the control: every query sees the switched-on " + describe(control));
+
+        Activation::SetActive(registry, target, false);
+        const auto off = seen();
+        // The terrain's point answer is 1 by construction, so it is left out of the off-check for it.
+        CHECK_MSG(off.ray == 0 && off.rayAll == 0 && off.sphere == 0 && off.shape == 0 && off.shapeHits == 0 &&
+                      (kind == Kind::Terrain || off.point == 0) && off.cast == 0 && off.castAll == 0,
+                  "no query sees it once it is switched off: " + describe(off));
+
+        Activation::SetActive(registry, target, true);
+        const auto again = seen();
+        CHECK_MSG(allSeen(again, 1), "and every query sees it again when it is switched back on: " + describe(again));
+    }
+}
+
 static void testDeactivatingABodyInsideATriggerEndsItsContact() {
     // "An inactive body is not in the world, so its contacts end and ContactTracker reports Exit on the next tick."
     entt::registry registry;
@@ -1355,6 +1441,7 @@ static void runTests() {
     testASwitchOnForgetsTheDrawingHistoryOfOnlyWhatItSwitchesOn();
     testInactiveBodyIsAbsentToThePhysicsStep();
     testInactiveHullsAndTerrainAreAbsentToTheSolverAndTheQueries();
+    testEveryQueryAndTheShapeCastSeeNothingThatIsSwitchedOff();
     testDeactivatingABodyInsideATriggerEndsItsContact();
     testGatherUvTransformsSkipsHiddenAndInactiveRenderables();
     testGatherPalettesSkipsInactiveSkins();

@@ -1,0 +1,11 @@
+--- a/src/core/PhysicsQueries.cpp
++++ b/src/core/PhysicsQueries.cpp
+@@ -1133,8 +1133,6 @@
+         if (!shape.finite) return;
+         const ShapeRay test = exactShapeRay(shape, origin, ray, nearest);
+         if (!test.hit) return;
+-        if (test.startsInside && !filter.hitFromInside) return;
+-
+         // A tie goes to the collider gathered FIRST, so a later one at exactly the same distance does not
+         // replace it. (A hit exactly AT maxDistance still counts: `nearest` starts there and only `>` rejects.)
+         if (test.distance > nearest || (test.distance == nearest && result.hit)) return;

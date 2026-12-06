@@ -1,0 +1,11 @@
+--- a/src/core/ShapeSweep.cpp
++++ b/src/core/ShapeSweep.cpp
+@@ -509,7 +509,7 @@
+         // triangle's own normal is the direction (the solver's is the same below a micrometre, Heightfield.cpp; the tolerance is how far this sweep's
+         // own positions can be trusted), and a point that close to the triangle is on its face for the purposes of the face-over-edge rule.
+         const bool onSurface = distance <= tolerance;
+-        pose.normal = !onSurface ? -(offset / distance) : -normal;
++        pose.normal = distance > 0.0f ? -(offset / distance) : -normal;
+         const float along = glm::dot(offset, normal);
+         pose.front = along > 0.0f || distanceSquared <= kEpsilon;
+         pose.face = onSurface || along * along >= distanceSquared * (1.0f - 1.0e-4f);

@@ -1,0 +1,10 @@
+--- a/src/core/ShapeSweep.cpp
++++ b/src/core/ShapeSweep.cpp
+@@ -522,7 +522,6 @@
+     for (int attempt = 0; attempt < kMaxEdgeResumes; ++attempt) {
+         Outcome outcome = advance(motion, length, tolerance, maxFraction, oracle, from);
+         iterations += outcome.iterations;
+-        bisections += outcome.bisections;
+         outcome.iterations = iterations;
+         outcome.bisections = bisections;
+         // Behind a triangle is the inside of the solid, which the solver answers another way (and a cast reports as an initial overlap): a back contact

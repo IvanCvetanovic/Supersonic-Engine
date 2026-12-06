@@ -148,9 +148,13 @@ void gatherFace(const Instance& instance, uint32_t faceIndex, glm::vec3* out, in
     }
 }
 
-// The closest point on one convex polygon to `point`.
+// The closest point on one convex polygon to `point`. `mirrored` is whether the instance's basis turns a right hand into a left one (a negative
+// determinant: a collider scaled by a negative amount on one axis or three). The face NORMAL comes through the inverse transpose and still points
+// out of the solid, but the polygon's corners come through the basis itself and wind the other way round it, so "the inner side of an edge" is the
+// other side of cross(edge, normal): without the flip a mirrored face has no interior, every point over it reads as outside and its nearest point
+// is on an edge (a sphere found such a hull late, and a body buried in one was pushed out along an edge).
 glm::vec3 closestPointOnFace(const Instance& instance, uint32_t faceIndex,
-                             const glm::vec3& point) {
+                             const glm::vec3& point, bool mirrored) {
     glm::vec3 corners[kClipCapacity];
     int count = 0;
     gatherFace(instance, faceIndex, corners, count);
@@ -166,7 +170,8 @@ glm::vec3 closestPointOnFace(const Instance& instance, uint32_t faceIndex,
         const glm::vec3& current = corners[i];
         const glm::vec3& next = corners[(i + 1) % count];
         const glm::vec3 outward = glm::cross(next - current, normal);
-        if (glm::dot(outward, onPlane - current) > 0.0f) {
+        const float side = glm::dot(outward, onPlane - current);
+        if (mirrored ? side < 0.0f : side > 0.0f) {
             inside = false;
             break;
         }
@@ -325,6 +330,7 @@ CollisionSAT::Manifold CollideHullHull(const Instance& a, const Instance& b,
 
     manifold.colliding = true;
     manifold.normal = best.normal;
+    manifold.axisOverlap = best.overlap;
     manifold.speculative = best.overlap < 0.0f;
 
     // ---- Edge against edge: one point, where the two lines pass ------------
@@ -431,6 +437,7 @@ CollisionSAT::Manifold CollideHullHull(const Instance& a, const Instance& b,
 glm::vec3 ClosestPointOnHull(const Instance& hull, const glm::vec3& point, bool& outInside) {
     outInside = false;
     if (!hull.hull || !hull.hull->valid()) return point;
+    const bool mirrored = glm::determinant(hull.basis) < 0.0f;
 
     // Inside when it is behind every face. The face it is LEAST behind is the
     // one it is nearest to leaving through, which is the way out.
@@ -458,13 +465,13 @@ glm::vec3 ClosestPointOnHull(const Instance& hull, const glm::vec3& point, bool&
 
     if (inside) {
         outInside = true;
-        return closestPointOnFace(hull, exitFace, point);
+        return closestPointOnFace(hull, exitFace, point, mirrored);
     }
 
     glm::vec3 best = point;
     float nearest = std::numeric_limits<float>::max();
     for (uint32_t i = 0; i < hull.hull->faces().size(); ++i) {
-        const glm::vec3 candidate = closestPointOnFace(hull, i, point);
+        const glm::vec3 candidate = closestPointOnFace(hull, i, point, mirrored);
         const float distance = glm::dot(candidate - point, candidate - point);
         if (distance < nearest) {
             nearest = distance;

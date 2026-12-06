@@ -1,0 +1,11 @@
+--- a/src/core/RayGeometry.cpp
++++ b/src/core/RayGeometry.cpp
+@@ -79,7 +79,7 @@
+     }
+ 
+     // No slab was entered after the start: the origin is inside (or on) the box.
+-    if (entryAxis < 0) return insideHit(direction);
++    if (entryAxis < 0) { Hit old = insideHit(direction); old.normal = axes[0]; return old; }
+ 
+     Hit hit;
+     hit.hit = true;

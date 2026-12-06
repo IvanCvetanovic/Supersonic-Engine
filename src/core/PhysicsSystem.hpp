@@ -1,11 +1,183 @@
 #pragma once
 
+#include <cstdint>
 #include <vector>
 
 #include <entt/entt.hpp>
 #include <glm/glm.hpp>
 
 namespace Supersonic {
+
+// ---- Query types (S3) ----------------------------------------------------------------
+//
+// Defined at NAMESPACE scope and not inside PhysicsSystem, which is a conformance rule and
+// not taste: a nested class with default member initialisers cannot be the type of a
+// default argument inside its enclosing class (the same rule, and the same finding by
+// Clang 18, as core/ConvexDecomposition.hpp's Options). Every filter overload below takes
+// the filter WITHOUT a default, so a call with the old arguments can never be ambiguous.
+
+// Every layer, which is CollisionLayer::kAll (Components.hpp). Spelled here because this
+// header includes neither that one nor anything of the engine's; PhysicsQueries.cpp holds
+// the two equal with a static_assert.
+inline constexpr uint32_t kQueryAllLayers = 0xFFFFFFFFu;
+
+// What a query is allowed to see, and how exactly it looks. An aggregate: designated
+// initialisers work (in declaration order), and a call that passes an entt::entity where a
+// filter is wanted does not compile, which is what keeps the old overloads unambiguous.
+struct QueryFilter {
+    // Which target layers: a collider is seen when (layerMask & its layer) != 0, the test
+    // the queries have always made.
+    uint32_t layerMask{kQueryAllLayers};
+
+    // A collider that is never seen: the caster, so that a character's own body does not
+    // absorb every shot it fires.
+    entt::entity ignore{entt::null};
+
+    // Whether trigger volumes are seen. A filter makes the choice itself; the old
+    // OverlapSphere signature passes true (its default always was) and the old Raycast and
+    // IsGrounded signatures pass false.
+    bool includeTriggers{false};
+
+    // Non-zero: ALSO require (target.collidesWith & moverLayer) != 0 - the second half of
+    // the solver's two-sided rule ((a.collidesWith & b.layer) and (b.collidesWith & a.layer)
+    // must both be non-zero; layerMask is the first half). ForMover fills both.
+    uint32_t moverLayer{0};
+
+    // The migration switch. True runs the queries as they were before S3, unchanged: a
+    // rotated box is its world AABB, a capsule and a hull are the box that holds them, a
+    // sphere that holds the origin answers the far surface and a box a +X normal, a tie goes
+    // to the LATER collider, and a collider at NaN is hit at distance 0. It is for a game
+    // that has goldens to hold while it moves, one call at a time, and it is removed one
+    // pin after the games confirm.
+    bool approximateShapes{false};
+
+    // A ray that begins inside a solid: true (the default) reports it at distance 0 with the
+    // normal opposite the ray, false skips that solid and goes on to the next (Box2D's rule).
+    // IsGrounded forces true, because a foot the solver left a few millimetres inside the
+    // ground is exactly what it is asked about.
+    bool hitFromInside{true};
+
+    // layerMask = what the mover collides with, moverLayer = the layer it is on, ignore = the
+    // mover itself: the filter for "what would this body run into". A mover with no collider
+    // sees every layer (and ignores itself). A mover on layer 0 collides with nothing (the solver
+    // pairs two bodies only when each one's collidesWith meets the other's layer, and nothing
+    // meets 0), so its filter sees nothing.
+    static QueryFilter ForMover(const entt::registry& registry, entt::entity mover);
+};
+
+// A shape to ask about, without a registry: a value type. EVERY member has an initialiser,
+// because glm::vec3 does not zero-initialise in this build (no GLM_FORCE_CTOR_INIT).
+struct PhysicsShape {
+    enum class Kind : uint8_t { Sphere, Capsule, Box };
+
+    Kind kind{Kind::Sphere};
+    glm::vec3 centre{0.0f};
+
+    // The columns are the shape's unit, orthonormal world axes: for a capsule the second
+    // column is its axis, for a box they carry halfExtent.
+    glm::mat3 orientation{1.0f};
+
+    float radius{0.5f};          // sphere and capsule; CapsuleColliderComponent's default
+    float height{2.0f};          // capsule: TOTAL height, caps included, as CapsuleColliderComponent
+    glm::vec3 halfExtent{0.5f};  // box, along the orientation's columns
+
+    static PhysicsShape MakeSphere(glm::vec3 centre, float radius);
+    static PhysicsShape MakeCapsule(glm::vec3 centre, const glm::mat3& orientation, float radius, float height);
+    static PhysicsShape MakeBox(glm::vec3 centre, const glm::mat3& orientation, glm::vec3 halfExtent);
+
+    // The entity's own collider in its current world pose, placed exactly as the solver and
+    // the queries place it (parent included): Box, else Capsule, else Sphere, the precedence
+    // the solver's gather has. False for an entity with none of those (a hull and a terrain
+    // are not a PhysicsShape) or with no transform.
+    static bool OfEntity(const entt::registry& registry, entt::entity entity, PhysicsShape& out);
+};
+
+// ---- Shape casts (X1) ----------------------------------------------------------------
+//
+// Defined at namespace scope for the reason QueryFilter is (a nested class with default member initialisers cannot be a
+// default argument in its enclosing class under Clang): ShapeCastOptions is the argument of an overload below.
+
+// The floor of a cast's hit tolerance, in metres: a cast reports the shape's pose when it is within this of touching (inside by
+// at most it, apart by at most a few times it). The tolerance a cast actually uses is SCALE-AWARE:
+// max(kShapeCastTolerance, 16 * FLT_EPSILON * M) with M the largest absolute coordinate among the cast shape, the end of its
+// motion and the target's bounds, so it is about 1 mm at 500 m (where one float step is 6e-5 m and an absolute 1e-4 would
+// stop converging) and about 2 mm at 1000 m, the documented limit of the supported world. A game with a larger world recentres: the
+// tolerance is 0.2 m at 1e5 m and 1.9 m at 1e6 m, where a target that near the start is touching at distance 0 (not refused, not clamped;
+// ARCHITECTURE.md 7l, "Measured limits", has this and the other sizes the review pass's oracle found).
+inline constexpr float kShapeCastTolerance = 1.0e-4f;
+
+// How deep a shape may sit in what it stands on and still be RESTING on it rather than overlapping it, in metres. The solver lets
+// a resting body sink up to kSlop (5 mm) before it pushes anything apart (PhysicsSystem.cpp), so a cast from a body at rest has to
+// call a start inside that band touching: a cast that does not would report a fraction-0 "overlap" on every call from a character
+// that is standing on the floor. Fixed by tests/test_shapecast.cpp's settled-body case, which settles a box, a capsule and a
+// sphere on a box, a rotated box, a hull and terrain, measures the deepest depth of the last 100 of 300 ticks and prints it;
+// the deepest it measured is 5.68 mm (the solver works off only what is past kSlop, 5 mm, and a body rests a step's sinking beyond it), and this is
+// the smallest round number at or above twice that.
+//
+// THE BAND IS A LONE BODY'S. A body that carries a load rests deeper: tests/test_shapecast.cpp's loaded-stack case settles stacks of one to
+// five unit boxes of mass 1 and measures the lowest at 5.7, 9.0, 14.1, 5.7 and 9.6 mm, so the stack of three is past the band and a default cast from
+// it reports an overlap at fraction 0 (penetration 14 mm, the way out up), exactly as for any depth the band does not cover. It is not a hole of the cast:
+// the depth is what the solver left, and it is the caller's to say what it counts as resting. S2's character controller, and anything that stands a
+// body under load, passes its own skin through ShapeCastOptions::initialOverlapDepth (3 cm holds every stack measured).
+inline constexpr float kShapeCastRestDepth = 0.012f;
+
+// What a cast reports. Defined before ShapeCastOptions, whose accept hook is handed one.
+struct ShapeCastHit {
+    entt::entity entity{entt::null};
+
+    // 0..1 of the motion travelled when the shape first touches (0 for a shape that starts touching and moves into the surface or
+    // starts inside it); 1 is a touch at the very end of the motion.
+    float fraction{1.0f};
+
+    // fraction * |motion|, in metres.
+    float distance{0.0f};
+
+    // ON THE TARGET, at the contact: the shape's support point along -normal moved onto the target's surface (the centroid of the
+    // support set when a face or an edge ties within the tolerance); for terrain, the nearest point of the triangle or the surface
+    // vertex. It is NOT the solver's manifold centroid, which for several pairs is not on the target at all. For a shape that
+    // starts overlapping, the deepest point of the shape moved out onto the target's surface.
+    glm::vec3 point{0.0f};
+
+    // Unit, from the TARGET toward the cast shape (RayHit::normal's convention): the direction the shape would be pushed. When
+    // startsOverlapping it is the push-out direction (the narrowphase's, as OverlapShapeHits gives it).
+    glm::vec3 normal{0.0f};
+
+    bool hit{false};
+
+    // The shape began deeper in the target than ShapeCastOptions::initialOverlapDepth. The hit is then at fraction 0 and says
+    // how to get out; the motion was not swept.
+    bool startsOverlapping{false};
+
+    // How deep, in metres, when startsOverlapping; 0 otherwise.
+    float penetration{0.0f};
+
+    bool isTrigger{false};
+
+    // False only when the advance or the bisection reached its cap (64 steps, 10 halvings) and the fraction is the last one known
+    // to be safe: still a conservative answer (the shape does not reach the target before it), possibly short of the contact.
+    bool converged{true};
+
+    // Advance steps the winning sweep took (for the tests and the speed suite's counts).
+    uint8_t iterations{0};
+};
+
+struct ShapeCastOptions {
+    // True (the default) reports a shape that starts inside a target as a hit at fraction 0; false skips that target, as Unity's
+    // casts do, and the cast goes on to the next one.
+    bool reportInitialOverlap{true};
+
+    // Depths up to this are RESTING contact: not an overlap, the motion is swept. A cast that moves into the surface it rests on
+    // hits at distance 0 with startsOverlapping false; one that moves along it or away does not hit it. S2 passes its own skin here.
+    float initialOverlapDepth{kShapeCastRestDepth};
+
+    // Asked about every candidate hit, nearest first (ascending fraction, then gather order). Returning false rejects that hit
+    // and the cast goes on to the next candidate: a one-way platform, a trigger the caller wants to walk through, the first of two
+    // overlapping walls. A rejected TARGET is not swept again at a later fraction. Must be a pure function of its arguments and
+    // must not touch the registry or call another query: the cast has to stay deterministic and its walk is not re-entrant.
+    // Not exposed to scripts.
+    bool (*accept)(void* user, const ShapeCastHit& candidate){nullptr};
+    void* acceptUser{nullptr};
+};
 
 class PhysicsSystem {
 public:
@@ -122,10 +294,53 @@ public:
         glm::vec3 normal{0.0f};
         float distance{0.0f};
         bool hit{false};
+
+        // The ray began inside this solid (distance 0, normal opposite the ray).
+        bool startsInside{false};
+
+        // The collider hit is a trigger volume (only seen when the filter asks for them).
+        bool isTrigger{false};
     };
 
-    // Nearest collider along the ray. Triggers are skipped unless asked for,
-    // because a bullet should not stop at a checkpoint volume.
+    // One shape overlapping another, as OverlapShapeHits reports it.
+    struct OverlapHit {
+        entt::entity entity{entt::null};
+
+        // The way to move the PROBE to get it out of this collider, unit length.
+        glm::vec3 normal{0.0f};
+
+        // The narrowphase's penetration at the deepest point of its manifold (0 for a touch; 0 too for a
+        // pair it found overlapping and gave no points for, which only a box probe against a hull can be).
+        // It is NOT a promise that moving the probe by `depth` along `normal` separates it: it is what the
+        // solver would call the penetration, which it then works off over several iterations, and the normal
+        // is the solver's contact normal, not always the minimum-translation direction. (Measured on 24317
+        // random overlaps of a probe with a box or a capsule: a sphere probe, and a capsule against a capsule,
+        // always separates; a box against a box fails to in 1 percent, a box against a capsule in a quarter, and
+        // a capsule against a box in a little over a third, after moving by depth and a millimetre. A shape cast
+        // that needs a true separation has to iterate.)
+        float depth{0.0f};
+        bool isTrigger{false};
+    };
+
+    // ---- The three queries every game has had, and how exact they are -----------------
+    //
+    // They answer about the shapes the SOLVER collides - an oriented box, a true capsule,
+    // a sphere, a hull's faces, terrain - and no longer about the world bounding box of
+    // each (a rotated box, a capsule and a hull used to be the box that holds them, so a
+    // ray could graze a shoulder or a cut corner and be told it hit). The old signatures
+    // below are kept and are wrappers over the filter overloads; QueryFilter::approximateShapes
+    // runs the old bodies for a game that needs the old answers while it moves.
+    //
+    // Raycast: the nearest collider along the ray. Triggers are skipped unless asked for,
+    // because a bullet should not stop at a checkpoint volume. A ray that begins INSIDE a
+    // solid hits it at distance 0 with the normal opposite the ray (QueryFilter::
+    // hitFromInside = false skips it instead). Two hits at exactly the same distance go to
+    // the collider gathered first. A hit at exactly maxDistance counts. A non-finite origin
+    // or direction, a zero direction and a NaN or non-positive range return no hit; +infinity
+    // is an unbounded ray. A collider whose placement is NaN or infinite, or whose size or radius is
+    // negative, is never hit; neither is one so far away that its squared distance is not a float
+    // (past about 1e19 units). Terrain is the surface of the grid at the largest axis scale, exactly
+    // as before S3, whatever its (uneven) scale does to the world box of its matrix.
     static RayHit Raycast(entt::registry& registry, const glm::vec3& origin,
                           const glm::vec3& direction, float maxDistance = 1000.0f,
                           entt::entity ignore = entt::null,
@@ -133,20 +348,146 @@ public:
                           // Which layers this ray can hit. Defaults to all, so
                           // every existing call behaves exactly as before.
                           uint32_t layerMask = 0xFFFFFFFFu);
+    static RayHit Raycast(entt::registry& registry, const glm::vec3& origin,
+                          const glm::vec3& direction, float maxDistance, const QueryFilter& filter);
+    // The LITERAL entt::null as the fourth argument. EnTT's null_t converts to ANY type (its conversion operator is a
+    // template with no constraint), so without this overload `Raycast(r, o, d, 100.0f, entt::null)` - five arguments, a
+    // call that has always compiled - would be ambiguous between the entity and the filter. An entt::entity VALUE needs
+    // nothing: it converts to the entity and to nothing else. (Same for the two below.)
+    static RayHit Raycast(entt::registry& registry, const glm::vec3& origin,
+                          const glm::vec3& direction, float maxDistance, entt::null_t);
 
     // Every collider overlapping a sphere. Appends, so a caller can accumulate
-    // across several queries without clearing between them.
+    // across several queries without clearing between them. In the solver's gather order,
+    // once per entity. A radius of +infinity is every collider (as it was before S3); NaN, -infinity
+    // and zero are none.
     static void OverlapSphere(entt::registry& registry, const glm::vec3& centre, float radius,
                               std::vector<entt::entity>& outEntities,
                               entt::entity ignore = entt::null,
                               bool includeTriggers = true,
                               uint32_t layerMask = 0xFFFFFFFFu);
+    static void OverlapSphere(entt::registry& registry, const glm::vec3& centre, float radius,
+                              std::vector<entt::entity>& outEntities, const QueryFilter& filter);
+    static void OverlapSphere(entt::registry& registry, const glm::vec3& centre, float radius,
+                              std::vector<entt::entity>& outEntities, entt::null_t);
 
     // Whether anything solid sits within `distance` below a point. The check
-    // every character controller needs and nobody wants to write twice.
+    // every character controller needs and nobody wants to write twice. The world ground plane
+    // counts when the scene has one (PhysicsSettings::hasGroundPlane); no other query sees it. A foot the
+    // solver left a few millimetres inside a SOLID is standing on it (the ray is asked with hitFromInside);
+    // terrain has no inside, so a foot slightly under a heightfield's surface is not grounded by it, as
+    // before S3.
     static bool IsGrounded(entt::registry& registry, const glm::vec3& footPosition,
                            float distance = 0.15f, entt::entity ignore = entt::null,
                            uint32_t layerMask = 0xFFFFFFFFu);
+    static bool IsGrounded(entt::registry& registry, const glm::vec3& footPosition,
+                           float distance, const QueryFilter& filter);
+    static bool IsGrounded(entt::registry& registry, const glm::vec3& footPosition,
+                           float distance, entt::null_t);
+
+    // ---- What S3 adds ---------------------------------------------------------------------
+    //
+    // RaycastAll: every collider the ray meets, ONE hit per entity (its nearest entry; a
+    // hull's nearest piece), APPENDED to `out` in ascending order of (distance, gather index)
+    // - a strict total order, so the result is the same on every machine and library - and
+    // cut to the nearest `maxHits` when that is non-zero. The gather index is the position in
+    // the solver's own walk (boxes, capsules, spheres, hulls, then terrain; an entity with
+    // several colliders once, as the solver gathers it), which is deterministic for a given
+    // registry history and is not history-independent: two registries that reached the same
+    // scene by different creation orders can order a TIE differently. Distances never are.
+    // includeTriggers adds trigger volumes, flagged in RayHit::isTrigger; hitFromInside =
+    // false drops an enclosing solid. With approximateShapes the shapes are the old ones and
+    // the ordering and the one-hit-per-entity rule are these.
+    static void RaycastAll(entt::registry& registry, const glm::vec3& origin,
+                           const glm::vec3& direction, float maxDistance,
+                           const QueryFilter& filter, std::vector<RayHit>& out,
+                           size_t maxHits = 0);
+
+    // The colliders a shape overlaps, in the solver's gather order and once per entity,
+    // appended. Overlap is the narrowphase's own (the very functions the solver collides
+    // each pair with, margin 0): a touch counts, as it does for the solver. OverlapShapeHits
+    // adds the way out and how far, for the shape as the PROBE, for each collider found.
+    // A shape with a non-finite member, a non-positive radius or a negative extent finds
+    // nothing; a box probe's half extents are held to at least 1e-4 on every axis (a plate is
+    // a thin box, and a hull cannot be asked about a box that is thinner).
+    //
+    // HOW EXACT. As exact as the narrowphase, and no more: a sphere probe is exact against every kind,
+    // and the other pairs inherit the solver's own holes. CollideCapsuleObb and CollideCapsuleHull
+    // (and so a capsule probe against a box or a hull, and a box probe against a capsule) miss about
+    // one overlapping pair in a thousand on random placements - a capsule through a box at a shallow
+    // angle, where its eight-step alternating projection has not converged - and the solver misses
+    // the same contacts. A probe finds what the solver would collide with; for a pair where the
+    // narrowphase has no answer and the shapes truly overlap, it finds nothing. (A box probe against
+    // a hull whose faces are exactly parallel to it, which the narrowphase answers with no contact
+    // points, is found: the pair is asked the other way round.) A collider with a negative size is
+    // no solid, to a probe as to a ray.
+    static void OverlapShape(entt::registry& registry, const PhysicsShape& shape,
+                             std::vector<entt::entity>& outEntities, const QueryFilter& filter);
+    static void OverlapShapeHits(entt::registry& registry, const PhysicsShape& shape,
+                                 std::vector<OverlapHit>& out, const QueryFilter& filter);
+
+    // The colliders that contain a point (on the surface counts), in gather order, appended.
+    // Terrain contains the points under its surface and within its thickness.
+    static void OverlapPoint(entt::registry& registry, const glm::vec3& point,
+                             std::vector<entt::entity>& outEntities, const QueryFilter& filter);
+
+    // ---- Shape casts (X1) -------------------------------------------------------------------
+    //
+    // Translate a sphere, a capsule or a box along `motion` and report the first thing it touches (ShapeCast) or everything it
+    // touches along the way (ShapeCastAll): where in the motion (a fraction), where on the target, and which way the target faces.
+    // It is conservative advancement over the narrowphase functions the solver collides each pair with, and over the solver's own
+    // terrain model, so a cast and the solver agree about what TOUCHING is (below). A read: the registry, the state hash and every
+    // transform are bit-for-bit as they were, and the same inputs give the same bits on every machine (+ - * / and sqrt only) - with ONE
+    // exception that is not the cast's: a terrain collider's grid is built by TerrainGenerator, whose heights are the C library's sin and cos
+    // (SampleHeight), so a cast over a GENERATED grid has the bits of that library's last place in its heights, and so in its fraction, point and
+    // normal, on a machine with another libm. The cast adds no transcendental of its own: a grid whose heights are given (a heightmap) agrees everywhere.
+    //
+    // WHAT IS SWEPT. Translation only: a shape does not turn along its motion. Targets are STATIC at their current pose, however fast
+    // they are moving (a kinematic platform that moves later in the tick is not predicted) and a sleeping body is a target.
+    // The world ground plane (PhysicsSettings::hasGroundPlane) is not a target, as for every other query. A collider with no solid
+    // shape (a NaN placement, a negative size) is not there. QueryFilter's layerMask, ignore, includeTriggers and moverLayer apply
+    // as to a ray; approximateShapes and hitFromInside do not (ShapeCastOptions::reportInitialOverlap is the second).
+    //
+    // WHAT IS A HIT. The shape's pose at the returned fraction is inside the target by at most the tolerance and apart by at most a few
+    // times it (kShapeCastTolerance, scale-aware). A shape that starts within the solver's resting band (ShapeCastOptions::
+    // initialOverlapDepth, default kShapeCastRestDepth) is TOUCHING, not overlapping: moving into the surface hits at fraction 0, moving
+    // along it or away does not hit it. A motion within kGrazingCos (1e-4) of the surface's tangent is sliding, not approaching. A shape that
+    // starts deeper is reported at fraction 0 with startsOverlapping, its depth and the push-out normal (or skipped). A hit exactly
+    // at the end of the motion counts (fraction 1). Zero, non-finite or sub-1e-8 motion, and a shape OverlapShape cannot ask about
+    // (a non-finite number, a non-positive radius, a negative extent), find nothing; a box's half extents are held to at least 1e-4.
+    //
+    // WHAT IT INHERITS. Whether a shape STARTS overlapping a target is the solver's own question (the function OverlapShapeHits asks), and a hole of
+    // the solver's narrowphase there (OverlapShape's header: a capsule against a box or a hull misses about one overlapping pair in a thousand, where
+    // its eight-pass projection has not converged) is a hole of the cast's: a shape buried in such a pair is not reported as overlapping, and its motion is swept from
+    // inside it (a motion into the target hits at fraction 0, one away from it finds nothing). How often, for a cast: the X1 review pass's independent oracle
+    // (3000 random scenes, a capsule started deeper than 16 mm inside its target) found the solver's function not reporting it in 12 of 279 starts inside a box (8 as no
+    // hit at all, 4 as a hit at fraction 0 whose depth the solver put within the band) and 4 of 267 inside a hull piece, and a box started inside a capsule in 1 of 247
+    // (a hit at 0 with no flag); the other nine pairs (2138 starts) had none. The thousandth of OverlapShape's header is for a random placement, and a capsule that
+    // starts DEEP in a box is likelier to be one. A capsule whose axis crosses a plate 1 cm to 1 m thick was found in every one of 9835. It is the solver's hole and is
+    // left as it is: the exact test the sweep owns could answer it, and would make a cast disagree with OverlapShapeHits and with what the solver pushes apart.
+    // The SWEEP itself does not inherit them: capsule against box, capsule
+    // against hull and box against capsule use an exact segment-to-solid distance, because the solver's functions report too large a gap for a capsule lying along a
+    // face (ARCHITECTURE.md 7l). TERRAIN is swept in the solver's model: a sphere by its centre, a capsule by its TWO END SPHERES (a capsule lying across a ridge
+    // touching neither end is not hit), a box by its eight corners as points against the triangles AND the surface's vertices against the box (a box sliding
+    // on terrain meets every grid vertex that enters its side); triangles count from their front side only; the slab under the surface (thickness) is NOT swept - a
+    // shape that starts inside it is reported as overlapping, and one below the surface moving up passes through. CONCAVE LEVEL GEOMETRY is not exact until the
+    // triangle-mesh collider (HP11) exists: a ConvexHullColliderComponent is cast as the pieces the solver collides (the convex decomposition, at most eight),
+    // which is the shape the solver stands on and not the mesh it was made from; there is no collider kind that is a concave mesh to refuse.
+    // Cost: still a linear walk over every collider with a swept-bounds reject; no persistent broadphase.
+    //
+    // ShapeCast returns the nearest accepted hit; ShapeCastAll APPENDS every target the shape touches, ONE hit per entity (its
+    // nearest; a hull's nearest piece), in ascending order of (fraction, gather index) - a strict total order, NaN last - cut to the nearest
+    // `maxHits` when that is non-zero. `shape.centre` is where the shape starts. Not thread-safe (the placement and shape caches
+    // live in the registry's context, as for the other queries), and not re-entrant: ShapeCastOptions::accept must not call a query.
+    static ShapeCastHit ShapeCast(entt::registry& registry, const PhysicsShape& shape, const glm::vec3& motion,
+                                  const QueryFilter& filter, const ShapeCastOptions& options);
+    static ShapeCastHit ShapeCast(entt::registry& registry, const PhysicsShape& shape, const glm::vec3& motion,
+                                  const QueryFilter& filter) {
+        return ShapeCast(registry, shape, motion, filter, ShapeCastOptions{});
+    }
+    static void ShapeCastAll(entt::registry& registry, const PhysicsShape& shape, const glm::vec3& motion,
+                             const QueryFilter& filter, const ShapeCastOptions& options,
+                             std::vector<ShapeCastHit>& out, size_t maxHits = 0);
 };
 
 } // namespace Supersonic

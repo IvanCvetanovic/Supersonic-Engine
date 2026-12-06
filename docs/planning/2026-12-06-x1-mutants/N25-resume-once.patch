@@ -1,0 +1,11 @@
+--- a/src/core/ShapeSweep.cpp
++++ b/src/core/ShapeSweep.cpp
+@@ -476,7 +476,7 @@
+ 
+ // How many times one (feature, triangle) pair may have its first contact dropped by the face-over-edge rule and be resumed before it is given up. Each
+ // resume lands the feature's foot on the triangle (or on the line it is moving along), so two or three is what a real crease takes; this is the net.
+-constexpr int kMaxEdgeResumes = 16;
++constexpr int kMaxEdgeResumes = 1;
+ 
+ // One feature (a point and a radius) against one triangle, from its front. `dropped(point)` says whether an EDGE or VERTEX contact of this feature at
+ // `point` is one the solver would not keep, because the feature has a face contact on some triangle there (CollectSphere's rule, per query point).

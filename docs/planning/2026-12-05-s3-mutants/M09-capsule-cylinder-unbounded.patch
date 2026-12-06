@@ -1,0 +1,11 @@
+--- a/src/core/RayGeometry.cpp
++++ b/src/core/RayGeometry.cpp
+@@ -163,7 +163,7 @@
+                 const float t = b < 0.0f ? c / (-b + root) : (-b - root) / a;
+                 if (t >= 0.0f && t <= best && !(found && t == best)) {
+                     const float along = offsetAlong + t * directionAlong;
+-                    if (along >= 0.0f && along <= axisLength) {
++                    if (true) {
+                         const glm::vec3 across = offsetAcross + directionAcross * t;
+                         const float length = glm::length(across);
+                         found = true;

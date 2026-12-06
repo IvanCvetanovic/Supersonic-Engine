@@ -32,6 +32,14 @@ add_engine_test(test_assetwatcher)
 add_engine_test(test_contacts)
 add_engine_test(test_sat)
 add_engine_test(test_raycast)
+# The query layer (S3): the pure ray geometry by hand, every query against an independent brute-force oracle over seeded random
+# scenes, the solver differential (what OverlapShape says touches against what PhysicsSystem::Update makes a contact of), and the
+# properties of a read (nothing moves, warm equals cold, the same bits every run).
+add_engine_test(test_queries)
+# Shape casts (X1): ShapeCast and ShapeCastAll by hand numbers, the settled-body rest depth, and a seeded corpus of every cast shape against every
+# collider kind held against two references that share nothing with the sweep (the solver's own narrowphase sub-stepped at 2048 samples, and
+# a double-precision GJK oracle), terrain in the solver's model against an independent oracle, and the properties of a read.
+add_engine_test(test_shapecast)
 add_engine_test(test_meshgen)
 # The BMFont reader: a .fnt into glyph quads, so a game can draw text IN THE
 # WORLD. ImGui's atlas is the engine's only other text and it draws in screen

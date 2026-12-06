@@ -1,0 +1,11 @@
+--- a/src/core/ScriptEngine.cpp
++++ b/src/core/ScriptEngine.cpp
+@@ -202,7 +202,7 @@
+         out = PhysicsShape::MakeSphere(centre, shape.radius);
+         return true;
+     case SUPERSONIC_SHAPE_CAPSULE:
+-        out = PhysicsShape::MakeCapsule(centre, orientation, shape.radius, shape.height);
++        out = PhysicsShape::MakeSphere(centre, shape.radius);
+         return true;
+     case SUPERSONIC_SHAPE_BOX:
+         out = PhysicsShape::MakeBox(centre, orientation, glm::vec3(shape.halfExtent[0], shape.halfExtent[1], shape.halfExtent[2]));

@@ -1,0 +1,10 @@
+--- a/src/core/PhysicsQueries.cpp
++++ b/src/core/PhysicsQueries.cpp
+@@ -1381,7 +1381,6 @@
+     // within the band is resting on it, and its motion is swept (a cast into the surface hits at distance 0, along it or away from it does not).
+     PhysicsSystem::OverlapHit overlap;
+     if (overlapAgainstPlaced(target, probe, overlap) && overlap.depth > options.initialOverlapDepth) {
+-        if (!options.reportInitialOverlap) return false;
+         out.hit = true;
+         out.startsOverlapping = true;
+         out.fraction = 0.0f;

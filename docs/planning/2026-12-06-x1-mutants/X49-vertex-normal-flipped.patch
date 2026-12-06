@@ -1,0 +1,11 @@
+--- a/src/core/ShapeSweep.cpp
++++ b/src/core/ShapeSweep.cpp
+@@ -569,7 +569,7 @@
+             pose.found = true;
+             pose.gap = distance;
+             // From the box toward the vertex.
+-            pose.normal = box.axes * (outside / distance);
++            pose.normal = -(box.axes * (outside / distance));
+             return pose;
+         }
+         // On the box or inside it: the face the vertex is nearest to leaving through, as the solver's contact has it (the vertex leaves along

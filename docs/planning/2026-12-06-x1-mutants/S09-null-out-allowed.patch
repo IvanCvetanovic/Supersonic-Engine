@@ -1,0 +1,11 @@
+--- a/src/core/ScriptEngine.cpp
++++ b/src/core/ScriptEngine.cpp
+@@ -233,7 +233,7 @@
+ int scriptShapeCast(void* opaque, const SupersonicScriptShape* shape, const float motion[3], SupersonicEntity ignoreEntity,
+                     unsigned int layerMask, unsigned int flags, SupersonicScriptShapeHit* outHit) {
+     auto* registry = static_cast<entt::registry*>(opaque);
+-    if (!registry || !shape || !motion || !outHit) return 0;
++    if (!registry || !shape || !motion) return 0;
+ 
+     PhysicsShape cast;
+     if (!shapeOfScript(*shape, cast)) return 0;

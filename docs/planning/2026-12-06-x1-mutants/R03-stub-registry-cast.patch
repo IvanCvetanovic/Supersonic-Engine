@@ -1,0 +1,62 @@
+--- a/src/core/PhysicsQueries.cpp
++++ b/src/core/PhysicsQueries.cpp
+@@ -1461,56 +1461,9 @@
+ 
+ } // namespace
+ 
+-void PhysicsSystem::ShapeCastAll(entt::registry& registry, const PhysicsShape& shape, const glm::vec3& motion, const QueryFilter& filter,
+-                                 const ShapeCastOptions& options, std::vector<ShapeCastHit>& out, size_t maxHits) {
+-    Probe probe;
+-    if (!makeProbe(shape, probe)) return;
+-    // Raycast's degenerate rule: a motion that is not finite, or shorter than 1e-8, is no motion.
+-    if (!finite(motion)) return;
+-    const float length = glm::length(motion);
+-    if (!(length >= 1e-8f) || !std::isfinite(length)) return;
+-
+-    const ShapeSweep::Caster caster = casterOf(probe);
+-
+-    struct Candidate {
+-        ShapeCastHit hit;
+-        size_t order{0};   // the position in the walk: the tie-break
+-    };
+-    std::vector<Candidate> candidates;
+-
+-    size_t order = 0;
+-    forEachShape(registry, Wanted{filter}, [&](const QueryShape& target) {
+-        const size_t index = order++;
+-        if (!target.placeable) return;
+-        Candidate candidate;
+-        candidate.order = index;
+-        if (!castAgainst(target, probe, caster, motion, length, options, candidate.hit)) return;
+-        candidates.push_back(candidate);
+-    });
+-
+-    // A STRICT TOTAL ORDER, as RaycastAll's: ascending fraction with a NaN last, and the position in the walk to break a tie.
+-    std::sort(candidates.begin(), candidates.end(), [](const Candidate& a, const Candidate& b) {
+-        if (AscendingNaNLast(a.hit.fraction, b.hit.fraction)) return true;
+-        if (AscendingNaNLast(b.hit.fraction, a.hit.fraction)) return false;
+-        return a.order < b.order;
+-    });
+-
+-    // The accept hook is asked nearest first; a rejected candidate is skipped, and each target is one candidate, so it is not swept again.
+-    size_t kept = 0;
+-    for (const Candidate& candidate : candidates) {
+-        if (maxHits != 0 && kept >= maxHits) break;
+-        if (options.accept != nullptr && !options.accept(options.acceptUser, candidate.hit)) continue;
+-        out.push_back(candidate.hit);
+-        ++kept;
+-    }
+-}
+-
+-ShapeCastHit PhysicsSystem::ShapeCast(entt::registry& registry, const PhysicsShape& shape, const glm::vec3& motion, const QueryFilter& filter,
+-                                      const ShapeCastOptions& options) {
+-    std::vector<ShapeCastHit> hits;
+-    ShapeCastAll(registry, shape, motion, filter, options, hits, 1);
+-    return hits.empty() ? ShapeCastHit{} : hits.front();
+-}
++void PhysicsSystem::ShapeCastAll(entt::registry&, const PhysicsShape&, const glm::vec3&, const QueryFilter&, const ShapeCastOptions&, std::vector<ShapeCastHit>&, size_t) {}
++
++ShapeCastHit PhysicsSystem::ShapeCast(entt::registry&, const PhysicsShape&, const glm::vec3&, const QueryFilter&, const ShapeCastOptions&) { return ShapeCastHit{}; }
+ 
+ // ---- IsGrounded ---------------------------------------------------------------------------------------------
+ 

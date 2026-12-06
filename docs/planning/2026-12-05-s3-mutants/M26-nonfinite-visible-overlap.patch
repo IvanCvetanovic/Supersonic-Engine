@@ -1,0 +1,10 @@
+--- a/src/core/PhysicsQueries.cpp
++++ b/src/core/PhysicsQueries.cpp
+@@ -1242,7 +1242,6 @@
+     if (!makeProbe(shape, probe)) return;
+ 
+     forEachShape(registry, Wanted{filter}, [&](const QueryShape& target) {
+-        if (!target.finite) return;
+         OverlapHit hit;
+         if (!overlapAgainstPlaced(target, probe, hit)) return;
+         hit.entity = target.entity;

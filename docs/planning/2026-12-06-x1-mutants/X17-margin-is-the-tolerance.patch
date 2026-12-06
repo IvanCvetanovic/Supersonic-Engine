@@ -1,0 +1,11 @@
+--- a/src/core/ShapeSweep.cpp
++++ b/src/core/ShapeSweep.cpp
+@@ -102,7 +102,7 @@
+     bool haveSafe = false;
+     for (int step = 0; step < kMaxIterations; ++step) {
+         ++out.iterations;
+-        const Pose pose = oracle(motion * t, (maxFraction - t) * length + tolerance);
++        const Pose pose = oracle(motion * t, tolerance);
+         if (!pose.found || !std::isfinite(pose.gap)) return out;   // further apart than the travel left (or not a number): a miss
+ 
+         // A pose deeper than the tolerance after an advance is an overshoot, possible only where the oracle overestimated the distance.

@@ -1,0 +1,10 @@
+--- a/src/core/RayGeometry.cpp
++++ b/src/core/RayGeometry.cpp
+@@ -200,7 +200,6 @@
+     const glm::vec3 localOrigin = inverse * (origin - piece.origin);
+     const glm::vec3 localDirection = inverse * direction;
+     const float directionLength = glm::length(localDirection);
+-    if (!std::isfinite(directionLength) || directionLength <= 0.0f) return miss;
+ 
+     float tEnter = 0.0f;
+     float tExit = maxDistance;

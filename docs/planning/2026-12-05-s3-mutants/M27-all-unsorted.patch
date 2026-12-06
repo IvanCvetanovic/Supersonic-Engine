@@ -1,0 +1,11 @@
+--- a/src/core/PhysicsQueries.cpp
++++ b/src/core/PhysicsQueries.cpp
+@@ -1186,7 +1186,7 @@
+ 
+     // A STRICT TOTAL ORDER: ascending distance with a NaN last, and the position in the walk to break a tie. Not
+     // std::sort's stability, which it does not have (the cautionary tale is SweepAndPrune's comment).
+-    std::sort(candidates.begin(), candidates.end(), [](const Candidate& a, const Candidate& b) {
++    if (false) std::sort(candidates.begin(), candidates.end(), [](const Candidate& a, const Candidate& b) {
+         if (AscendingNaNLast(a.hit.distance, b.hit.distance)) return true;
+         if (AscendingNaNLast(b.hit.distance, a.hit.distance)) return false;
+         return a.order < b.order;

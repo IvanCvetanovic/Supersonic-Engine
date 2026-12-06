@@ -1,0 +1,10 @@
+--- a/src/core/RayGeometry.cpp
++++ b/src/core/RayGeometry.cpp
+@@ -59,7 +59,6 @@
+     for (int axis = 0; axis < 3; ++axis) {
+         // A ray parallel to a slab either misses entirely or is unconstrained by it.
+         if (std::fabs(localDirection[axis]) < kParallel) {
+-            if (std::fabs(localOrigin[axis]) > halfExtent[axis]) return miss;
+             continue;
+         }
+ 

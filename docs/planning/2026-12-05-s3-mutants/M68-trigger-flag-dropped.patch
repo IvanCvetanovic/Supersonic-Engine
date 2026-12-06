@@ -1,0 +1,10 @@
+--- a/src/core/PhysicsQueries.cpp
++++ b/src/core/PhysicsQueries.cpp
+@@ -1180,7 +1180,6 @@
+         candidate.hit.point = origin + ray * test.distance;
+         candidate.hit.normal = test.normal;
+         candidate.hit.startsInside = test.startsInside;
+-        candidate.hit.isTrigger = shape.isTrigger;
+         candidates.push_back(candidate);
+     });
+ 

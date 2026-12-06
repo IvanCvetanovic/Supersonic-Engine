@@ -1,0 +1,10 @@
+--- a/src/core/PhysicsQueries.cpp
++++ b/src/core/PhysicsQueries.cpp
+@@ -1170,7 +1170,6 @@
+         const ShapeRay test = filter.approximateShapes ? legacyShapeRay(shape, origin, ray, maxDistance)
+                                                        : exactShapeRay(shape, origin, ray, maxDistance);
+         if (!test.hit) return;
+-        if (test.startsInside && !filter.hitFromInside) return;
+ 
+         Candidate candidate;
+         candidate.order = index;

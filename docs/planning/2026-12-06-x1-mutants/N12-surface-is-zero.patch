@@ -1,0 +1,11 @@
+--- a/src/core/ShapeSweep.cpp
++++ b/src/core/ShapeSweep.cpp
+@@ -508,7 +508,7 @@
+         // gap, and what is left is an offset of a few ulps of the coordinates, which can point anywhere and fail the approach test as a graze. There the
+         // triangle's own normal is the direction (the solver's is the same below a micrometre, Heightfield.cpp; the tolerance is how far this sweep's
+         // own positions can be trusted), and a point that close to the triangle is on its face for the purposes of the face-over-edge rule.
+-        const bool onSurface = distance <= tolerance;
++        const bool onSurface = distanceSquared <= kEpsilon;
+         pose.normal = !onSurface ? -(offset / distance) : -normal;
+         const float along = glm::dot(offset, normal);
+         pose.front = along > 0.0f || distanceSquared <= kEpsilon;

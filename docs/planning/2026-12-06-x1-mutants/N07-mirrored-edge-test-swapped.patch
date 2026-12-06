@@ -1,0 +1,11 @@
+--- a/src/core/CollisionHull.cpp
++++ b/src/core/CollisionHull.cpp
+@@ -171,7 +171,7 @@
+         const glm::vec3& next = corners[(i + 1) % count];
+         const glm::vec3 outward = glm::cross(next - current, normal);
+         const float side = glm::dot(outward, onPlane - current);
+-        if (mirrored ? side < 0.0f : side > 0.0f) {
++        if (mirrored ? side > 0.0f : side < 0.0f) {
+             inside = false;
+             break;
+         }

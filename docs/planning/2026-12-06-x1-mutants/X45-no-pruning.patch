@@ -1,0 +1,11 @@
+--- a/src/core/ShapeSweep.cpp
++++ b/src/core/ShapeSweep.cpp
+@@ -652,7 +652,7 @@
+         if (!best.hit || candidate.t < best.t) best = candidate;
+     };
+     // Once something is found, a pair has only to beat it to matter.
+-    const auto limit = [&]() { return best.hit ? std::min(maxFraction, best.t) : maxFraction; };
++    const auto limit = [&]() { return maxFraction; };
+ 
+     // A feature that STARTS behind the surface, within the slab, is in the solver's first branch ("inside the solid", CollectSphere): answered first and alone,
+     // by a contact straight up through the top, with the depth the feature is under it. No triangle sees it from the front, so the pairs below cannot hit it,

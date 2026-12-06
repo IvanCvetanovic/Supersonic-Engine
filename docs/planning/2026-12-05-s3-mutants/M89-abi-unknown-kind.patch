@@ -1,0 +1,12 @@
+--- a/src/core/ScriptEngine.cpp
++++ b/src/core/ScriptEngine.cpp
+@@ -214,7 +214,8 @@
+                                       glm::vec3(shape->halfExtent[0], shape->halfExtent[1], shape->halfExtent[2]));
+         break;
+     default:
+-        return 0;   // a kind this engine does not know: nothing, never a guess
++        probe = PhysicsShape::MakeSphere(centre, shape->radius);
++        break;
+     }
+ 
+     std::vector<entt::entity> found;

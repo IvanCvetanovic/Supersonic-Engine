@@ -1,0 +1,11 @@
+--- a/src/core/ShapeSweep.cpp
++++ b/src/core/ShapeSweep.cpp
+@@ -326,7 +326,7 @@
+ 
+ glm::vec3 ContactPoint(const Caster& caster, const glm::vec3& delta, const glm::vec3& normal, float gap, float tolerance) {
+     // From the shape's surface, along the way to the target, by the gap: onto the target's.
+-    return SupportPoint(caster, delta, normal, tolerance) - normal * gap;
++    return SupportPoint(caster, delta, normal, tolerance);
+ }
+ 
+ namespace {

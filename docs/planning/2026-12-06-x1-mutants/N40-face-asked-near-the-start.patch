@@ -1,0 +1,11 @@
+--- a/src/core/ShapeSweep.cpp
++++ b/src/core/ShapeSweep.cpp
+@@ -633,7 +633,7 @@
+     const auto faceContactAt = [&](const Feature& feature, const glm::vec3& at) {
+         const glm::vec3 reach(feature.radius + tolerance * 2.0f);
+         bool found = false;
+-        field.ForEachTriangle(at - reach, at + reach, [&](const glm::vec3* triangle, uint32_t, uint32_t, int) {
++        field.ForEachTriangle(feature.point - reach, feature.point + reach, [&](const glm::vec3* triangle, uint32_t, uint32_t, int) {
+             if (found) return;
+             glm::vec3 normal = glm::cross(triangle[1] - triangle[0], triangle[2] - triangle[0]);
+             const float normalLength = glm::length(normal);

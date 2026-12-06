@@ -1265,7 +1265,7 @@ passes, and unregisters the plugin's scripts *before* freeing the module.
 answers changes: versions 11, 12 and 13 left every struct byte-identical and
 moved one more input channel from the frame onto the tick, which is the one kind
 of change a plugin cannot detect for itself. The *minor*
-(`SUPERSONIC_SCRIPT_API_MINOR`, 0) is every addition. Inside a major, a member is
+(`SUPERSONIC_SCRIPT_API_MINOR`) is every addition. Inside a major, a member is
 only appended to the end of a block (a new block only after the context's last
 pointer), no slot changes signature or meaning, and every append bumps the minor
 and extends the pins, so every block is a *prefix* of the engine's. That is what
@@ -1292,10 +1292,10 @@ compiled to nothing, while this file said they made a change impossible to forge
 version or the minor (in whatever spelling), or if a pin stands inside a conditional other
 than the include guard; it is held against a dozen spellings of the mistake, so the guard
 is known to be able to fail. 14.1, 14.2, 14.3 and 14.4 have landed (the lookup and events blocks, the
-time block and the random block, below), 14.5 has landed in part (S1's slots: `raycastEx`,
+time block and the random block, below), 14.5 has landed (S1's slots: `raycastEx`,
 `isGroundedEx`, `layerMask` and `ignoreCollision` on the physics block and `contactAtEx` on the world
-block; S3 and X1 append theirs after them) and 14.6 is S5's (below); the minors that are planned after them, by owning card, are
-the table in the header's history comment (14.7 S2 through 14.11 S19 and S20, each
+block), 14.6 is S5's (below) and 14.7 is S3's and X1's (`raycastAll`, `overlap` and `shapeCast`, appended to the physics block after S1's four, §7l); the minors that are planned after them, by owning card, are
+the table in the header's history comment (14.8 S2 through 14.12 S19 and S20, each
 renumbered as the one before it lands). 14.4 is S9's, which the plan's table gave no minor: the Confined
 cursor constant, `SUPERSONIC_CURSOR_CONFINED` (3), no slot and no struct, only a number a mode call may carry.
 14.6 is S5's, and the world block is where it appends (after S1's `contactAtEx`, which is slot 13): `spawnPrefabEx` (the token the spawned root will have, from the id
@@ -2557,8 +2557,9 @@ collider is treated as a unit cube for this test, and at unit scale comes to res
 with its origin half a unit above the plane.
 
 `PhysicsSystem::IsGrounded` asks the same setting before counting the plane as
-solid. The two live two hundred lines apart and have to agree, or a character
-stands on a floor that is switched off.
+solid. The two live in different files (the clamp in `src/core/PhysicsSystem.cpp`'s
+integrate loop, `IsGrounded` in `src/core/PhysicsQueries.cpp`) and have to agree, or a
+character stands on a floor that is switched off.
 
 A body's `integrateAfterSolve` (§7b) is **ignored while the plane is on**. The
 plane is resolved here, in the integrate loop, against the position the loop has
@@ -2716,76 +2717,376 @@ solver's own kinematic contacts already ask.
 
 ### 7l. World queries
 
-`Raycast`, `OverlapSphere` and `IsGrounded` answer questions about the world
-against **colliders**, which is what physics means by solid. Gameplay previously
-had no way to ask at all: no ground check, no "what am I looking at", no trigger
-radius.
+`Raycast`, `RaycastAll`, `OverlapSphere`, `OverlapShape`, `OverlapShapeHits`,
+`OverlapPoint` and `IsGrounded` answer questions about the world against
+**colliders**, which is what physics means by solid. Gameplay previously had no
+way to ask at all: no ground check, no "what am I looking at", no trigger radius.
+They live in `src/core/PhysicsQueries.cpp` (they used to be the tail of
+`PhysicsSystem.cpp`, which is the solver; they read the world and never move a
+thing in it), with the pure ray geometry in `src/core/RayGeometry.cpp`.
 
 The distinction from the editor's picking ray is real and worth keeping straight,
 because a character's visual mesh and its collider are routinely different sizes:
 
 | | `Raycast::PickEntity` | `PhysicsSystem::Raycast` |
 |---|---|---|
-| Iterates | entities with a world transform and a visible, switched-on `RenderableComponent`; with `PickOptions::includeColliderOnly` also the switched-on ones with a Box, Capsule or Sphere collider and NO `RenderableComponent` (an invisible trigger volume) | entities with a collider |
-| Shape | local-space AABB — the collider if there is one (Box, then Capsule, then Sphere, the solver's order; at its `center` offset, which the test used to leave at the origin; a capsule by its local bounding box, a sphere by its cube), otherwise the mesh bounds. A collider-only entity: the oriented box, the exact sphere (the longest scale's radius) and the exact capsule the solver collides as | world-space AABB, or a sphere |
-| Rotation | exact; the ray is transformed into local space | lost; a box is its world bounding box, and so is a capsule |
+| Iterates | entities with a world transform and a visible, switched-on `RenderableComponent`; with `PickOptions::includeColliderOnly` also the switched-on ones with a Box, Capsule or Sphere collider and NO `RenderableComponent` (an invisible trigger volume) | entities with a collider; a switched-off one (S5) is not in the world and no query sees it |
+| Shape | local-space AABB — the collider if there is one (Box, then Capsule, then Sphere, the solver's order; at its `center` offset, which the test used to leave at the origin; a capsule by its local bounding box, a sphere by its cube), otherwise the mesh bounds. A collider-only entity: the oriented box, the exact sphere (the longest scale's radius) and the exact capsule the solver collides as | the shape the solver collides: an oriented box, a true capsule, a sphere, a hull's faces, terrain's surface |
+| Rotation | exact; the ray is transformed into local space | exact; the ray is taken into each shape's own frame |
 | Triggers | no distinction (a collider-only trigger is picked only on request: the editor asks while Debug Draw > Colliders is on) | skipped unless asked for |
 | For | editor picking | gameplay |
 
-The queries do not share the solver's narrowphase. A rotated box is queried as
-the box that holds it, and so are a capsule and a convex hull, which
-over-reports: a ray can graze a capsule's shoulder, or a chamfered hull's cut
-corner, and be told it hit. Hulls were missing from the queries altogether until
-the Magic Portals spike found a body at rest on one that `IsGrounded` said was
-standing on nothing. That is the right direction to be wrong in
-for "what am I looking at" and the wrong one for a bullet that has to be fair,
-and it is the same approximation the solver itself used before SAT landed.
+**The shapes are the solver's.** Until S3 the queries kept a cruder model of the
+world than the narrowphase did: a rotated box was the world AABB that holds it,
+and a capsule and a hull were the box that holds *them*, so a ray could graze a
+capsule's shoulder or a chamfered hull's cut corner and be told it hit. That is
+the right direction to be wrong in for "what am I looking at" and the wrong one
+for a bullet that has to be fair. They now ask the same narrowphase functions
+the solver does, with the same placement arithmetic (below), so "does this ray
+hit it" and "does this body touch it" are one geometry. `QueryFilter` carries
+what a query may see (`layerMask`, `ignore`, `includeTriggers`, `moverLayer` for
+the solver's two-sided mask, which `QueryFilter::ForMover` fills) and how
+(`approximateShapes`, `hitFromInside`); every old signature is a wrapper that
+builds one.
 
-`Raycast` returns the nearest hit with point, normal and distance, and skips
-triggers by default because a bullet should not stop at a checkpoint volume. The
-slab test returns the entry distance and takes the normal from the entry axis; a
-ray parallel to a slab either misses outright or is treated as unconstrained by
-it, rather than divided into an infinity that poisons the comparison. A
-zero-length direction returns no hit instead of normalising into a NaN that
-reports a hit at an impossible distance. The sphere test uses the far root when
-the origin is inside the sphere.
+**Rays.** `RayGeometry` is registry-free like `CollisionSAT`: `RayObb` is the
+slab test in the box's own frame, `RayCapsule` a cylinder and two end spheres
+(a sphere is a capsule of no length), `RayConvexPiece` Cyrus-Beck over a hull
+piece's faces in the hull's own space, with the ray carried there by the inverse
+of the scale-carrying basis so that `t` is still a world distance and the normal
+carried back by the inverse transpose and renormalised. All three share one set
+of conventions, and the old tests did not:
 
-`OverlapSphere` appends rather than clearing, so a caller can accumulate across
-several queries, and includes triggers by default — the opposite default to
-`Raycast`, because a trigger radius is usually exactly what is being asked about.
-Boxes are tested by the closest point to the sphere's centre, which is exact
-against the box's world bounds.
+- **A ray that begins inside a solid** reports distance 0 and the normal
+  opposite the ray, flagged `RayHit::startsInside`, for every shape. (A sphere
+  used to answer its far surface and a box a +x normal.) `hitFromInside = false`
+  skips such a solid and goes on to the next, which is Box2D's rule; `IsGrounded`
+  forces the default because a foot the solver left a few millimetres inside the
+  floor is exactly what it asks about. Terrain is a surface and has no inside.
+- **A shape is a closed solid.** An origin on its surface is inside it, and a hit
+  at exactly `maxDistance` counts.
+- **Ties** (two hits at exactly one distance) go to the collider **gathered
+  first**; they used to go to the later one.
+- **Non-finite input is a miss**: a NaN or infinite origin or direction, a zero
+  direction, a NaN or non-positive range (+infinity is an unbounded ray). A
+  collider whose placement is NaN or infinite is not seen by the exact path
+  (the old slab test hit it at distance 0, from every ray, and a NaN sphere at
+  a NaN distance); the solver's broadphase pairs it with nothing, and now so do
+  these. Nor is one with a negative size or radius, which is no solid (a ray and
+  a point always agreed, and a big enough probe used to find it anyway). A shape
+  so far off that the square of its distance is not a float (about 1e19 units) is
+  a miss and never a hit at a NaN distance, which would have been the nearest hit
+  of every collider gathered after it.
+- **Round shapes are solved from the perpendicular distance.** A sphere or a
+  capsule's discriminant is the radius less the distance of the ray's line from
+  the centre or the axis, not `b*b - c`, whose two near-equal terms a float cannot
+  tell apart at a range of a thousand radii (a ray aimed well inside a sphere of
+  radius 0.1 from 1000 units missed 18 times in 100), and "inside" and the roots
+  read the same squared distances, so an origin within a rounding error of the
+  surface is a hit at about distance 0 and never a miss.
+- Only `+ - * /`, `sqrt` and `fabs`, no libm transcendental and no contraction
+  (the build turns it off), so an answer is the same bits on every machine.
 
-`IsGrounded` returns true immediately when the point is no more than `distance`
-above the world's ground plane (when the scene has one), since the solver treats that plane as
-solid even though no entity represents it, and otherwise casts a short ray downward ignoring
-triggers. **The plane has no layer, so no layer mask selects it: it is ground under every mask,
-0 included** (a mask of 0 matches no COLLIDER; `testTheWorldGroundPlaneIsGroundWhateverTheMask`).
+`Raycast` returns the nearest hit with point, normal, distance and whether it
+began inside or hit a trigger, and skips triggers by default because a bullet
+should not stop at a checkpoint volume. A zero-length direction returns no hit
+instead of normalising into a NaN. `RaycastAll` returns every collider the ray
+meets, **one hit per entity** (a hull's nearest piece), appended to the caller's
+vector in ascending order of `(distance, gather index)` with a NaN distance last
+(`FloatOrdering.hpp`): a strict total order, so the result does not depend on
+what `std::sort` happens to do with equal elements. The gather index is the
+position in the solver's own walk, which is deterministic for a given registry
+history and is not history-independent: two registries that reached one scene by
+different creation orders can order a tie differently (distances never differ).
+`maxHits` cuts to the nearest n.
 
-Scripts reach `raycast` and `isGrounded` through the POD-only C ABI
-(`SupersonicScriptPhysics`), with the live registry passed as the opaque pointer
-so a script queries the world it is running in rather than a snapshot of it.
-`OverlapSphere` is C++ only. From 14.5 (S1) the block also has `raycastEx` (a layer mask and a
+**Overlaps.** `OverlapShape` takes a `PhysicsShape` (a sphere, a capsule with a
+TOTAL height, or a box, by value and with no registry) and returns the entities
+it overlaps, in the gather order and once per entity, calling the narrowphase
+function the solver picks for the pair of kinds with margin 0: `CollideObbObb`,
+`CollideCapsuleObb`, `CollideCapsuleCapsule`, `CollideHullHull` and
+`CollideCapsuleHull` per piece, and `Heightfield::CollideObb` and
+`CollideCapsule` for terrain. A touch counts, as it does for the solver, and a
+speculative contact is not an overlap. A probe's AABB is tested against the
+collider's bound first, because a capsule against a hull is eight passes over
+every face and most colliders in a scene are nowhere near a probe (not for terrain,
+whose surface is taken at its largest axis scale and is not inside the world box of
+an unevenly scaled matrix: its bounds are filled in and nothing prunes on them).
+A box probe's half extents are held to at least 1e-4 on every axis, because a hull
+cannot be asked about a box that is thinner (`MakeInstance` refuses a basis whose
+determinant is under 1e-12) and a plate must find what a thin box finds. **An
+overlap is as exact as the narrowphase function it calls, and no more**: a sphere
+probe is exact against every kind, and a capsule probe against a box or a hull and a
+box against a capsule inherit the solver's holes (`CollideCapsuleObb`'s eight
+alternating projections have not always converged: about one overlapping pair in a
+thousand on random placements, which the solver misses as well and which is not
+touched here). One hole S3 does close for itself: `CollideHullHull` answers
+`colliding` with no contact points for faces that are exactly parallel (an
+axis-aligned box against a prism), and the query asks the pair the other way
+round, where the points are.
+`OverlapShapeHits` adds the normal that moves the *probe* out and how far
+(S2's depenetration and X1's initial-overlap case read it): the narrowphase's
+penetration, which is **not** a promise that moving by it separates the probe (about
+a third of capsule-against-box overlaps and a quarter of box-against-capsule ones
+still overlap after the move and a millimetre; a sphere probe's always separates),
+so a consumer that needs a true separation iterates. `OverlapSphere` is a
+wrapper over a sphere probe (a sphere is a zero-length capsule) and appends
+rather than clearing, so a caller can accumulate across several queries; its old
+signature includes triggers by default, the opposite default to `Raycast`,
+because a trigger radius is usually exactly what is being asked about; a filter
+says what it wants (and `QueryFilter{}` is false for all three, so a call site that
+relied on the old default says `includeTriggers = true`). A radius of +infinity is
+every collider, as it was before S3. `QueryFilter::ForMover` fills a mover's mask,
+layer and ignore, and a mover on layer 0, which collides with nothing, gets a filter
+that sees nothing. `OverlapPoint` is containment per kind: the box's own frame,
+the distance to the capsule's segment, behind every face of a hull piece, and for
+terrain what a sphere of radius zero asks (below the surface within the slab's
+thickness). On the surface is inside. The output of the overlaps stays in gather
+order and is never sorted (Magic Portals takes the first candidate in that order).
+
+**One gather per entity, with the solver's precedence.** An entity with several
+colliders is one shape: Box, else Capsule, else Sphere, else Heightfield, else
+Hull. The hull loop skips an entity that has any of the others and the terrain
+loop skips only a Box, a Capsule or a Sphere, so an entity with a hull *and* a
+terrain is terrain. The walk is in the solver's gather order: boxes, capsules,
+spheres, hulls, then terrain.
+
+**Placement is copied, and held by a differential.** Placing a collider (the
+frame from the world matrix's columns, the scaled extents, a capsule's segment, a
+hull's basis and its origin as `centre - basis * wholeCentroid`) is repeated in
+`PhysicsQueries.cpp`, expression for expression, because the solver's gather is
+deliberately not refactored: an edit there risks the pinned state hash
+(`kCanonical`). Two implementations of placement drifted once already (the old
+query path ignored a box's axes), so `test_queries` puts a probe of every kind
+against a collider of every kind on a pose grid and requires `OverlapShape` and
+a real `PhysicsSystem::Update` contact list to agree about touching, outside a
+millimetre of the boundary. The placement is memoised in the registry's context
+(`QueryShapeMemo`), keyed on everything it reads (the collider's kind and extents,
+the transform's three triples and the parent world matrix as `parentWorldMatrix`
+hands it over) and compared byte for byte, so a slot is reused only when
+recomputing would give the same bits; the S3 outputs were added to the slot and
+not to its inputs, every miss fills every output, and a slot first filled by an
+old-shape query is complete for an exact one. It is never part of the state hash.
+A decomposition's pointer is NOT in the slot: it is fetched on every visit, as it
+always was, and is valid until the next `Trim`, which only the solver's gather
+calls for hulls.
+
+**`IsGrounded`** returns true immediately when the scene has a ground plane
+(`PhysicsSettings::hasGroundPlane`, off by default) and the point is no more than
+`distance` above `groundPlaneY` (closed: a foot whose reach ends exactly on it is
+standing on it), since the solver treats that plane as solid even though no entity
+represents it, and otherwise casts a short ray downward, asked with
+`hitFromInside` so that a foot the solver left a few millimetres inside a solid
+stands on it. Terrain has no inside: a foot a few millimetres under a heightfield's
+surface is not grounded by it, as before S3. An
+earlier version of this paragraph said the plane was always asked about; the
+code never did, and the plane is **not a target of any other query**: a scene
+that relies on `hasGroundPlane` for a floor gets different answers from
+`IsGrounded` and from a ray.
+**The plane has no layer, so no layer mask selects it: it is ground under every mask, 0 included**
+(a mask of 0 matches no COLLIDER; `testTheWorldGroundPlaneIsGroundWhateverTheMask`, S1's `isGroundedEx` says the same through the ABI).
+
+**`approximateShapes` is the migration switch.** On a filter overload of
+`Raycast`, `OverlapSphere` or `IsGrounded` it runs the old bodies unchanged: a
+box is its world AABB, a capsule and a hull are the box that holds them, a sphere
+that holds the origin answers the far root and a box a +x normal, a tie goes to
+the later collider and a NaN collider is hit at distance 0. `RaycastAll` with it
+uses the old per-shape tests and its own ordering and one-hit-per-entity rule.
+`hitFromInside` and the non-finite rules belong to the exact path. The switch is
+removed one pin after the games confirm.
+
+Scripts reach `raycast`, `isGrounded`, S1's four (below), `raycastAll`, `overlap` and `shapeCast` through the
+POD-only C ABI (`SupersonicScriptPhysics`; the last three are 14.7, after S1's four of 14.5), with the live
+registry passed as the opaque pointer so a script queries the world it is running
+in rather than a snapshot of it. `raycastAll` fills a caller-owned array of
+40-byte `SupersonicScriptRayHit` records (the nearest `capacity`, entities as
+tokens, flags for a hit that began inside and for a trigger) and `overlap` an
+array of tokens, for a `SupersonicScriptShape` (48 bytes: kind, centre, Euler
+rotation by the context's own convention, radius, total height, half extent); both
+take a layer mask, an ignored token and `SUPERSONIC_QUERY_*` flags, and the glue
+builds a filter with the exact shapes (the ABI has no switch for the old ones: a
+plugin is rebuilt against the header it is loaded with). `shapeCast` takes the same shape,
+a motion, the same mask, token and flags (and `SUPERSONIC_QUERY_SKIP_INITIAL_OVERLAP`) and fills one 48-byte
+`SupersonicScriptShapeHit` (point, normal, distance, fraction, penetration, flags, then the 64-bit token at offset
+40: flags before the token so that nothing is padded on any ABI); the default resting band applies and the accept hook is not exposed.
+
+From 14.5 (S1) the physics block also has `raycastEx` (a layer mask and a
 triggers flag), `isGroundedEx` (a layer mask: a trigger is never ground, and the world's ground
 plane is ground whatever the mask), `layerMask(name)`
 (the mask of the layer the scene gave that name; 0 matches nothing, so an unknown name hits nothing)
 and `ignoreCollision(a, b, ignore)`; the old two slots are what they were (every layer, triggers off).
+They are slots 3 to 6, and `raycastAll`, `overlap` and `shapeCast` come after them (7, 8 and 9).
+
+**Shape casts (X1): `ShapeCast` and `ShapeCastAll`.** Translate a sphere, a capsule or a box
+(a `PhysicsShape`, `centre` where it starts) along a motion and report the first collider it
+touches, or every one, as a `ShapeCastHit`: the fraction of the motion at first contact, the
+distance, the point **on the target** (not the solver's manifold centroid, which for several pairs
+is not on the target at all), the unit normal **from the target toward the shape**
+(`RayHit`'s convention: the direction it would be pushed), whether it began overlapping and how
+deep, a trigger flag, whether the search converged and how many advance steps it took.
+`ShapeCastAll` appends one hit per entity (a hull's nearest piece) in ascending (fraction, gather
+index) with NaN last, cut to the nearest `maxHits`; `ShapeCast` is its first accepted hit.
+`ShapeCastOptions` carries `reportInitialOverlap`, `initialOverlapDepth` (below) and an `accept`
+hook that is asked nearest first and may reject a candidate (a one-way platform, a trigger the
+caller walks through; a rejected target is not swept again; it must be pure and call no query).
+The filter's `layerMask`, `ignore`, `includeTriggers` and `moverLayer` apply as to a ray;
+`approximateShapes` and `hitFromInside` do not.
+
+*The method* is **conservative advancement** (`core/ShapeSweep`, the pure module under the registry
+layer; the walk, the filter and the placement are `forEachShape`'s, in `PhysicsQueries.cpp`). At
+fraction `t` a pair's oracle gives a unit normal `n` from the shape toward the target and a signed
+gap `g` along it, asked with a margin of the travel left plus the tolerance (an empty answer is "they
+cannot meet in what is left": a miss). `n` is a separating axis when `g > 0`, so the shape's support
+point has to move `g` along it before they touch, and it moves at most `dot(direction, n) * |motion|`
+a unit of fraction: `t` may grow by `g / (c |motion|)` and no contact is skipped (Bullet's convex-cast
+rule; it needs a valid axis and not the closest one, which is why an SAT answer will do). `c` at or
+below `kGrazingCos` (1e-4) is a slide or a departure and the pair is a miss; `g` within the
+tolerance is a hit; past the end of the motion the pose AT the end is asked once more, so a touch at
+fraction 1 counts. Sixty-four steps at most, and a pose deeper than the tolerance after an advance
+(an oracle that overestimated) is refined back between the last pose known to be apart and the deep one
+in at most ten steps (a step back by the depth, a halving, in turn); on
+either cap the answer is the last pose known to be apart, `converged = false`: a conservative stop.
+**The tolerance is scale-aware**: `max(kShapeCastTolerance, 16 * FLT_EPSILON * M)` with `M` the
+largest absolute coordinate of the shape, the end of its motion and the target's bounds, about 1 mm
+at 500 m (where one float step is 6e-5 m and an absolute 1e-4 would stop converging) and about 2 mm at 1000 m, which is
+the documented limit of the supported world: a game with a larger one recentres. Only `+ - * /`,
+`sqrt`, `fabs`, `min` and `max`, no contraction, no libm: the same bits on every machine **for the cast's own
+arithmetic**. The one transcendental near it is not the cast's: a terrain collider's grid is built by
+`TerrainGenerator::SampleHeight`, whose heights are the C library's `sin` and `cos`, so a cast over a GENERATED grid
+carries that library's last place in its fraction, point and normal, and two machines with another libm (MSVC's
+against glibc's) can differ there by a few ulps. A grid whose heights are given (a heightmap) agrees everywhere,
+and so does every cast against a box, a sphere, a capsule or a hull (the placement is `DetMath`'s pinned trig).
+
+| Cast shape | Target | Oracle | Gap |
+|---|---|---|---|
+| box | box | `CollideObbObb` | `-axisOverlap` |
+| box | hull piece | `CollideHullHull(InstanceFromObb(box), piece)` | `-axisOverlap` |
+| sphere, capsule | sphere, capsule | `CollideCapsuleCapsule` | `-penetration` |
+| sphere, capsule | box, hull piece | an exact segment-to-solid distance (below) | distance less the radius |
+| box | sphere, capsule | the same, the solid being the moving box | distance less the radius |
+| sphere, capsule, box | terrain | closest point on each front-facing triangle per feature, and each surface vertex against the box | per pair |
+
+**Why the SAT pairs read `Manifold::axisOverlap` and not `points[0].penetration`.** For two
+shapes that overlap, `points[0].penetration` is the deepest of the CLIPPED contact candidates,
+and clipping can drop the incident vertex that is deepest along the axis, so it can be shallower than
+the axis' overlap (20 of 443 random overlapping box pairs in `test_shapecast` differ by over a
+millimetre); `axisOverlap` is the winning SAT axis' overlap as measured, before the face bias and
+before any clip, a separation where it is negative, and the one number an advance may be taken from.
+Nothing in the solver reads it. **Why the round-against-polytope pairs do not ask the solver's functions.**
+`CollideCapsuleObb` and `CollideCapsuleHull` find the nearest points by eight alternating projections
+and, for a capsule lying along a surface, replace the middle contact with the two END contacts, so
+the gap they report is too large wherever the capsule is longer than the face it lies on (up to 0.108 m
+for a capsule 3 long beside a unit box, measured by `test_shapecast`, and gone as they touch). An
+advance by it lands inside the target. The cast computes the distance itself: a golden-section
+search along the segment of its distance to the solid (a convex function of the parameter; the box's
+clamp, or `ClosestPointOnHull`, is the solid), polished by a projection back onto the segment so that
+a capsule lying along a face has the face's normal and not one a millimetre off it. It is the quantity
+the solver's functions approximate, so a cast agrees with the solver wherever the solver is right and does
+not inherit its holes (OverlapShape's header says about one overlapping pair in a thousand; `test_shapecast`'s
+corpus finds none of them in a cast). The solver's functions are still what asks whether a shape STARTS
+overlapping, and **that hole is the cast's**: the review pass's independent double-precision oracle (3000
+random scenes, a shape started deeper than 16 mm inside its target) found the start not reported as an overlap
+in 12 of 279 for a capsule inside a box (8 as no hit at all, 4 as a hit at fraction 0 with no flag because the
+solver put its depth inside the band), 4 of 267 for a capsule inside a hull piece, and 1 of 247 for a box started
+inside a capsule, and in none of the other nine pairs (2138 starts). It is not a thin-shape problem (a capsule
+whose axis crosses a plate 1 cm to 1 m thick was found in every one of 9835). The exact segment-to-solid
+distance the sweep owns would answer these starts too, and is not used for them, because the cast would then
+disagree with `OverlapShapeHits` and with what the solver pushes apart; closing it is a decision for whoever
+changes the solver's capsule functions.
+
+**Touching, resting, overlapping.** The solver lets a resting body sink up to `kSlop`
+(5 mm) into what it stands on before it pushes anything apart, so a cast from a body at rest has to
+call that touching: a start whose depth (S3's `overlapAgainstPlaced`, the solver's own function)
+is within `initialOverlapDepth` (default `kShapeCastRestDepth`, 0.012 m, twice the 5.68 mm the
+settled-body test measures, rounded up) is *resting*: the motion is swept, a cast into the surface hits at
+distance 0 without `startsOverlapping`, and one along it or away does not hit it. A start deeper
+is reported at fraction 0 with `startsOverlapping`, the depth and the push-out normal, or skipped
+(`reportInitialOverlap = false`) and the cast goes on to the next collider. S2 passes its own skin through the
+same option. A motion within `kGrazingCos` of the surface's tangent is sliding, not approaching, which is what stops
+a character walking along a tilted floor from being blocked by float noise.
+
+**Terrain is swept in the solver's own model**, so that a cast can never report contact the solver and
+`OverlapShapeHits` never do: a sphere by its centre, a capsule by its **two end spheres** (a capsule lying
+across a ridge touching neither end is not hit, which is `Heightfield.hpp`'s documented limit), a box by
+its eight corners as radius-0 points against the triangles **and** the surface's vertices against the
+box (`CollideObb`'s two halves: a box sliding on terrain meets every grid vertex that enters its side,
+in the solver and in the cast). Each (feature, triangle) and (vertex, box) pair is a target of its own and the
+hit is the nearest, because a farther triangle can be reached first; triangles count from their **front
+side only**; an edge contact is dropped wherever the same feature has a face contact at that pose
+(`CollectSphere`'s rule, so flat ground gives vertical normals; a pair whose first contact is dropped is not over, it resumes where the
+feature's foot reaches the triangle); a feature that STARTS behind the surface within the slab (`0 < below <= thickness`, the solver's
+"inside the solid" branch, answered first and alone by a contact straight up) is a hit at fraction 0 with the face's normal when the motion closes on the surface,
+and none when it slides along it or leaves (a box's corners and a thin capsule's ends are points of almost no radius, and a body at rest has settled
+5.7 mm into the ground, so this is the ordinary state of a shape in the resting band); and the slab under the surface (`thickness`) is **not swept**: a shape that starts
+inside it more than the band is reported as overlapping, and one below the surface moving up passes through. `Heightfield::ForEachTriangle` and
+`ForEachVertex` hand the cast the solver's own triangles, in its own winding and order.
+
+**What it does not do.** Translation only (a shape does not turn along its motion). Targets are
+static at their pose now: a kinematic platform that moves later in the tick is not predicted. A sleeping body is a
+target. Terrain costs the cells of the swept BOX of the motion, not of its path (a long diagonal cast over a large
+grid visits most of it; the swept-bounds test of each triangle keeps the sweeps themselves to the few it can reach), and nothing
+else prunes: a cell walk along the path is the obvious next piece of work. The ground plane (`PhysicsSettings::hasGroundPlane`) is not a target, as for every other query. A collider whose
+placement is NaN or infinite, or whose size is negative, is not there. It is not wired into the solver, which has no
+swept collision (§7m). **Concave level geometry is not exact until the triangle-mesh collider (HP11) exists**: a
+`ConvexHullColliderComponent` is cast as the pieces the solver collides (its convex decomposition, at most eight), which is the
+shape the solver stands on and not the mesh it was made from, and there is no collider kind that is a concave mesh to refuse; when HP11 lands the cast needs
+a path for it (the four-place change below). Not thread-safe, and not re-entrant (below).
+
+**Measured limits (the review pass's independent oracle: double precision, GJK distances, nothing shared with the engine; 3000 random scenes, 58285 targets, and
+terrain fuzzes of 40000 scenes per seed).** None is a defect that was left: each is the stated model, with the size it was measured at.
+
+- *The grazing cut is an angle and not a distance.* A motion within `kGrazingCos` (1e-4 rad) of a surface's tangent is sliding, so a shape that flies 40 m along a floor 2 mm above it with a
+  downward slope of 9e-5 rad is not stopped (the truth is a touch at 22 m); at 1.1e-4 it is, at fraction 0.45454. The most a cast can pass into a surface this way is `|motion| * 1e-4`: 4 mm over 40 m,
+  0.1 m over 1000 m. A cut by distance instead (a hit whenever the gap is within the tolerance, however grazing) was considered and refused: a character that rests on a floor and walks along it is
+  always within the tolerance of it, and `testTouchingGrazingAndSeparatingAreNotHits` holds that it is not stopped.
+- *The tolerance grows with the coordinates, and beyond the supported world it is large.* It is `max(1e-4, 16 * FLT_EPSILON * M)` with M the largest coordinate in the cast: 2 mm at the 1000 m limit, 0.2 m at 1e5 m, 1.9 m at 1e6 m, where
+  a sphere 1.5 m from a wall is already within it and is reported touching at distance 0. A cast of that size is outside the documented world (a game with one recentres) and is not refused or clamped.
+- *A normal is as exact as the coordinates it comes from.* For a shape a few millimetres thick at 500 to 900 m (a float step there is 6e-5 m) the oracle measured a normal off by up to 9.5 degrees; for shapes of
+  ordinary size at ordinary coordinates the worst was 0.6 degrees. The fraction is held to the tolerance either way.
+- *A shape sunk into the ground that enters a new column in the middle of its motion is not swept.* The start is answered (above); a feature that is behind the surface at the START is in
+  contact at fraction 0. One that is above the surface (or outside the grid) at the start and gets behind a triangle's plane by sliding, a box sunk 4 mm that slides into the foot of a ramp, meets the ramp's
+  triangle from behind and the sweep takes a back contact for no hit, where the solver pushes it up. Held against the solver's own `CollideObb`, `CollideCapsule` and `CollideSphere` depth along the motion over 31804 random
+  starts in the resting band (the review's battery, the box casts of which fell through the ground before the start was answered: 371 of them), 9 still tunnel: boxes sunk at one corner beside a ridge or a step.
+- *The cast mirrors the solver's own face rule, including where it is generous.* `CollectSphere` takes a contact for a FACE contact when the offset leans less than 0.01 from the normal (`along * along >= distance * distance * (1 - 1e-4)`),
+  and the cast takes the same: a shape floating within the tolerance of flat ground, or resting in it, can report a hit at a seam whose normal is under 0.6 degrees off vertical (about 40 percent of the floating probe
+  motions measured, 2 of 240 for a sunk sphere), and a ramp is met up to 1 percent of the radius before the foot of the shape is over its triangle (the solver's near-face rule starts that much earlier), so
+  a hit on a gentle ramp is early by at most 0.01 * radius and never late. Both are the solver's numbers, which is what the cast is held to.
+- *The slab under a terrain's surface is not swept from any side*: the one terrain case left in the fuzz (the seed 2 capsule, scene 35260) is a capsule that enters the slab from the side at the edge of the grid.
+- *A hull is cast as the solver builds it.* `ConvexHull` merges near-coplanar triangles into one face, and in 18 of the oracle's random hulls a merged face's vertices lie off one plane by more than 2e-5 m. The cast (like
+  the solver) uses the merged polygon's plane, the oracle skips those 25 targets (it cannot hold a non-planar face to anything), and nothing here repairs the builder.
+- *Start-overlap holes are the solver's* (above): 12 of 279 for a capsule inside a box, 4 of 267 inside a hull piece, 1 of 247 for a box inside a capsule; none in the other nine pairs.
 
 Every query walks every collider in the registry, in the solver's gather order.
 There is no acceleration structure, so a script that raycasts once per entity
 per tick walks every collider in the scene once per entity per tick. What a
-walk no longer does is place every collider again. Placing one - the parent's
-world matrix times the entity's model matrix, three `DetMath` sincos and a 4x4
-product - is memoised in the registry's context, keyed on everything the
-placement reads (the collider's kind and extents, the transform's three triples
-and the parent world matrix as `parentWorldMatrix` hands it over) and compared
-byte for byte, so a slot is reused only when recomputing would give the same
-bits; a transform a script moved between two queries, or a collider whose size
-changed, misses and is placed again, and `test_physics` holds the memo to that.
-The ignore, trigger and layer filters run before the placement too. Measured on
-three hundred spheres and two hundred and fifty queries a tick, the queries went
-from 7.6 ms to 2.9 ms a tick with the results unchanged; what remains is the
-walk itself.
+walk no longer does is place every collider again: the memo above, and the
+ignore, trigger, layer and mover-mask filters run before the placement too.
+Measured on three hundred spheres and two hundred and fifty queries a tick, the
+queries went from 7.6 ms to 2.9 ms a tick with the results unchanged; what remains
+is the walk itself. A ray also runs one slab pass against each collider's bound
+(`rayMissesBounds`, grown by an absolute 1e-4, a non-finite number rejecting
+nothing) before its exact test, which is what the old queries paid for every
+collider: `physics_bench`'s scene B (three hundred resting spheres, two hundred rays
+and fifty overlaps a step, same machine, interleaved) takes 2.9 to 4.2 ms a step on
+the base commit and 4.3 to 6.1 on the exact queries (two interleaved sets, a shared
+box), from 6.9 to 9.0 without that pass, with every checksum equal. An exact answer costs more than the old one and
+this is how much. A persistent broadphase is a separate piece of work.
+
+**Queries are reads, and not thread-safe.** They change no component, no
+transform and nothing the state hash covers, and a query used inside a tick
+answers the same at every cadence. They do write the registry's context (the memo
+is emplaced on first use) and fill the hull and terrain caches, so two calls on
+one registry from two threads race. `forEachShape` also trims the terrain cache
+before its terrain loop, and a trim invalidates every grid the cache handed out,
+so **it must never be nested**: the shape cast calls `overlapAgainstPlaced`
+inside its own walk, never `forEachShape` (`testManyTerrainDescriptorsDoNotInvalidateACastInFlight`
+casts at forty terrains of distinct descriptors, which is what the ASan run holds).
+
+**A new collider kind is a four-place change**, and nothing enforces it: the
+solver's gather (`PhysicsSystem.cpp`), `forEachShape`, `overlapAgainstPlaced` (with
+`pointInPlaced` and the ray test) and the shape cast (`castAgainst` in `PhysicsQueries.cpp`, with a sweep in `core/ShapeSweep`). The differential test
+covers the kinds that exist; the tile map (S35), if it adds one, must do all four
+in the same change.
 
 ### 7m. Documented departures
 
@@ -2804,7 +3105,9 @@ Listed rather than hidden, in the same spirit as the rest of this document.
   face of what it is approaching. And the margin is the distance the pair could
   close in any direction, not the volume it actually sweeps, so two bodies
   passing diagonally near each other are reported and slowed for a collision
-  that would never have happened.
+  that would never have happened. Gameplay code can sweep a shape with
+  `PhysicsSystem::ShapeCast` (§7l), which is a read and is **not wired into the solver**: nothing in
+  `Update` calls it, and a recording does not change because a game casts.
 - **Integrate first, solve second.** A body is moved by the velocity it brought
   into the step and the solver then takes the approach out of what it found,
   where Box2D solves the velocity and moves by the result. A contact therefore

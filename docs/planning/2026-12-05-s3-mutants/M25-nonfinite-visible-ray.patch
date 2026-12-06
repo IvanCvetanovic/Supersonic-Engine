@@ -1,0 +1,10 @@
+--- a/src/core/PhysicsQueries.cpp
++++ b/src/core/PhysicsQueries.cpp
+@@ -1130,7 +1130,6 @@
+     // The nearest hit so far, which is also the range a later shape is asked to beat.
+     float nearest = maxDistance;
+     forEachShape(registry, Wanted{filter}, [&](const QueryShape& shape) {
+-        if (!shape.finite) return;
+         const ShapeRay test = exactShapeRay(shape, origin, ray, nearest);
+         if (!test.hit) return;
+         if (test.startsInside && !filter.hitFromInside) return;

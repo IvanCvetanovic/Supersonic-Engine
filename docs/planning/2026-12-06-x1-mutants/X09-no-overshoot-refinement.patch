@@ -1,0 +1,11 @@
+--- a/src/core/ShapeSweep.cpp
++++ b/src/core/ShapeSweep.cpp
+@@ -106,7 +106,7 @@
+         if (!pose.found || !std::isfinite(pose.gap)) return out;   // further apart than the travel left (or not a number): a miss
+ 
+         // A pose deeper than the tolerance after an advance is an overshoot, possible only where the oracle overestimated the distance.
+-        if (pose.gap < -tolerance && haveSafe) {
++        if (false) {
+             bisectBack(out, motion, length, tolerance, maxFraction, oracle, safeT, safePose, t, pose);
+             return out;
+         }

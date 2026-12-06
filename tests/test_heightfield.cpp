@@ -16,8 +16,10 @@
 #include "TestHarness.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <exception>
+#include <limits>
 #include <vector>
 
 using namespace Supersonic;
@@ -745,6 +747,95 @@ void testAGridTooBigToBuildIsRefusedBeforeItIsAllocated() {
               "an ordinary grid still builds");
 }
 
+// --- the iteration a shape cast reads (X1) ---------------------------------
+
+// ForEachTriangle and ForEachVertex hand a swept shape the solver's own triangles and vertices: the same corners bit for bit, in the order
+// CollectSphere walks them (cells z outer, x inner, and within a cell (TL, BL, TR) then (TR, BL, BR)), over the cells and the vertices a local x/z
+// box covers, clamped to the grid.
+void testIterationHandsOverTheSolversTrianglesAndVertices() {
+    // An uneven 6 x 5 grid, so that a triangle that is the wrong one is a wrong number.
+    std::vector<float> heights(30);
+    for (size_t i = 0; i < heights.size(); ++i) heights[i] = 0.1f * static_cast<float>((i * 7) % 11);
+    Heightfield field;
+    CHECK(field.Build(6, 5, 4.0f, heights));
+
+    // Every triangle of the grid, in order.
+    std::vector<std::array<glm::vec3, 3>> seen;
+    std::vector<std::array<uint32_t, 3>> where;
+    field.ForEachTriangle(field.LocalMin() - glm::vec3(1.0f), field.LocalMax() + glm::vec3(1.0f),
+                          [&](const glm::vec3* corners, uint32_t cellX, uint32_t cellZ, int which) {
+                              seen.push_back({corners[0], corners[1], corners[2]});
+                              where.push_back({cellX, cellZ, static_cast<uint32_t>(which)});
+                          });
+    CHECK_EQ(seen.size(), static_cast<size_t>(5 * 4 * 2));
+    size_t index = 0;
+    for (uint32_t z = 0; z + 1 < field.depth(); ++z) {
+        for (uint32_t x = 0; x + 1 < field.width(); ++x) {
+            const glm::vec3 tl = field.VertexAt(x, z), tr = field.VertexAt(x + 1, z), bl = field.VertexAt(x, z + 1), br = field.VertexAt(x + 1, z + 1);
+            const std::array<glm::vec3, 3> first = {tl, bl, tr};
+            const std::array<glm::vec3, 3> second = {tr, bl, br};
+            if (index + 1 < seen.size()) {
+                CHECK_MSG(seen[index] == first && seen[index + 1] == second, "the cell's two triangles in the mesh's winding, bit for bit");
+                CHECK_MSG(where[index][0] == x && where[index][1] == z && where[index][2] == 0u && where[index + 1][2] == 1u, "z outer, x inner, first then second");
+            }
+            index += 2;
+        }
+    }
+    // A triangle from the iteration is the one TriangleAt finds at a point inside it.
+    if (seen.size() > 9) {
+        glm::vec3 corners[3];
+        glm::vec3 normal(0.0f);
+        const glm::vec3 inside = (seen[9][0] + seen[9][1] + seen[9][2]) / 3.0f;
+        CHECK(field.TriangleAt(inside.x, inside.z, corners, normal));
+        CHECK_MSG(corners[0] == seen[9][0] && corners[1] == seen[9][1] && corners[2] == seen[9][2], "the same triangle as TriangleAt, found from its middle");
+    }
+
+    // A box inside one cell visits that cell's two triangles; one across a seam visits both cells; one off the grid visits none; an overhang is
+    // clamped to the edge cells; a NaN edge is nothing.
+    const auto count = [&](const glm::vec3& low, const glm::vec3& high) {
+        int n = 0;
+        field.ForEachTriangle(low, high, [&](const glm::vec3*, uint32_t, uint32_t, int) { ++n; });
+        return n;
+    };
+    const glm::vec3 origin = field.VertexAt(2, 2);   // grid vertex (2, 2): x = 2 - 3 = -1 and z = 2 - 2.5 = -0.5 for a width of 6 and a depth of 5
+    CHECK_EQ(count(origin + glm::vec3(0.2f, -1.0f, 0.2f), origin + glm::vec3(0.7f, 1.0f, 0.7f)), 2);
+    CHECK_EQ(count(origin + glm::vec3(-0.2f, -1.0f, 0.2f), origin + glm::vec3(0.4f, 1.0f, 0.7f)), 4);
+    CHECK_EQ(count(glm::vec3(100.0f, 0.0f, 0.0f), glm::vec3(101.0f, 1.0f, 1.0f)), 0);
+    CHECK_EQ(count(glm::vec3(-100.0f, 0.0f, -100.0f), glm::vec3(-90.0f, 1.0f, 100.0f)), 0);
+    CHECK_EQ(count(glm::vec3(-100.0f), glm::vec3(100.0f)), 40);
+    CHECK_EQ(count(glm::vec3(std::numeric_limits<float>::quiet_NaN(), 0.0f, 0.0f), glm::vec3(1.0f)), 0);
+    CHECK_EQ(count(glm::vec3(-1.0e30f), glm::vec3(1.0e30f)), 40);
+
+    // The vertices inside a box, the loop CollideObb's second half runs: ceil to floor, z outer.
+    std::vector<std::array<uint32_t, 2>> vertices;
+    field.ForEachVertex(glm::vec3(-1.2f, 0.0f, -0.8f), glm::vec3(0.6f, 1.0f, 1.4f), [&](uint32_t x, uint32_t z, const glm::vec3& vertex) {
+        vertices.push_back({x, z});
+        CHECK_MSG(vertex == field.VertexAt(x, z), "the vertex is the grid's");
+    });
+    // x grid coordinates 1.8 to 3.6: vertices 2 and 3; z grid coordinates 1.7 to 3.9: vertices 2 and 3.
+    CHECK_EQ(vertices.size(), size_t{4});
+    if (vertices.size() == 4) {
+        CHECK(vertices[0][0] == 2u && vertices[0][1] == 2u && vertices[1][0] == 3u && vertices[1][1] == 2u);
+        CHECK(vertices[2][0] == 2u && vertices[2][1] == 3u && vertices[3][0] == 3u && vertices[3][1] == 3u);
+    }
+    int none = 0;
+    field.ForEachVertex(glm::vec3(0.1f, 0.0f, 0.1f), glm::vec3(0.9f, 1.0f, 0.9f), [&](uint32_t, uint32_t, const glm::vec3&) { ++none; });
+    CHECK_MSG(none == 0, "a box that holds no vertex visits none");
+    int every = 0;
+    field.ForEachVertex(glm::vec3(-100.0f), glm::vec3(100.0f), [&](uint32_t, uint32_t, const glm::vec3&) { ++every; });
+    CHECK_EQ(every, 30);
+    int lost = 0;
+    field.ForEachVertex(glm::vec3(std::numeric_limits<float>::quiet_NaN()), glm::vec3(1.0f), [&](uint32_t, uint32_t, const glm::vec3&) { ++lost; });
+    CHECK_EQ(lost, 0);
+
+    // A grid that was never built has no triangle and no vertex to hand over, whatever the box (and the visitors are not called with a width of zero).
+    const Heightfield unbuilt;
+    int nothing = 0;
+    unbuilt.ForEachTriangle(glm::vec3(-100.0f), glm::vec3(100.0f), [&](const glm::vec3*, uint32_t, uint32_t, int) { ++nothing; });
+    unbuilt.ForEachVertex(glm::vec3(-100.0f), glm::vec3(100.0f), [&](uint32_t, uint32_t, const glm::vec3&) { ++nothing; });
+    CHECK_EQ(nothing, 0);
+}
+
 void runTests() {
     testBuildRejectsWhatCannotBeACell();
     testAGridTooBigToBuildIsRefusedBeforeItIsAllocated();
@@ -775,8 +866,10 @@ void runTests() {
     testTheDualIsWhatCatchesARidge();
     testAHullClearOfTheGroundReportsNothing();
     testAPointedHullFitsWhereItsBoundingBoxCannot();
+
+    testIterationHandsOverTheSolversTrianglesAndVertices();
 }
 
 } // namespace
 
-TEST_MAIN("test_heightfield", 70)
+TEST_MAIN("test_heightfield", 168)

@@ -1,0 +1,11 @@
+--- a/src/core/PhysicsQueries.cpp
++++ b/src/core/PhysicsQueries.cpp
+@@ -647,7 +647,7 @@
+     const float length = glm::length(direction);
+     // A zero-length direction has no meaning; normalising it would be a NaN that silently reports a hit at an
+     // impossible distance. (A direction so large its length overflows is no direction either.)
+-    if (!(length >= 1e-8f) || !std::isfinite(length)) return false;
++    if (!std::isfinite(length)) return false;
+     ray = direction / length;
+     return true;
+ }

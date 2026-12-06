@@ -159,6 +159,7 @@ Manifold CollideObbObb(const Obb& a, const Obb& b, float speculativeMargin) {
     if (!best.valid) return manifold;
 
     manifold.colliding = true;
+    manifold.axisOverlap = best.overlap;
 
     // Recover the winning axis and orient it from a toward b.
     glm::vec3 normal;

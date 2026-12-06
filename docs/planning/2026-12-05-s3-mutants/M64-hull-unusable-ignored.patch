@@ -1,0 +1,11 @@
+--- a/src/core/PhysicsQueries.cpp
++++ b/src/core/PhysicsQueries.cpp
+@@ -610,7 +610,7 @@
+         break;
+     }
+     case QueryShape::Kind::Hull: {
+-        if (!shape.hull || !shape.hullUsable) return out;
++        if (!shape.hull) return out;
+         // One hit for the whole decomposition: its nearest piece. A ray that begins inside ANY piece begins
+         // inside the collider (the boundaries between touching pieces are not surfaces).
+         for (const ConvexHull& piece : shape.hull->pieces()) {

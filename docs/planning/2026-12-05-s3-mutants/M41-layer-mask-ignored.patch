@@ -1,0 +1,11 @@
+--- a/src/core/PhysicsQueries.cpp
++++ b/src/core/PhysicsQueries.cpp
+@@ -926,7 +926,7 @@
+     bool operator()(entt::entity entity, bool isTrigger, uint32_t layer, uint32_t collidesWith) const {
+         if (entity == filter.ignore) return false;
+         if (isTrigger && !filter.includeTriggers) return false;
+-        if ((filter.layerMask & layer) == 0) return false;
++
+         // The other half of the solver's two-sided rule: the target must collide with the mover's layer too.
+         if (filter.moverLayer != 0 && (collidesWith & filter.moverLayer) == 0) return false;
+         return true;

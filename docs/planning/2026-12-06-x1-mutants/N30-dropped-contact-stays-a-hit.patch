@@ -1,0 +1,10 @@
+--- a/src/core/ShapeSweep.cpp
++++ b/src/core/ShapeSweep.cpp
+@@ -538,7 +538,6 @@
+         const float along = glm::dot(point - outcome.pose.contact, normal);
+         const glm::vec3 toTriangle = outcome.pose.contact - (point - normal * along);   // in the triangle's plane, from the foot to the edge's point
+         const float inPlane = glm::length(toTriangle);
+-        outcome.hit = false;
+         if (!(inPlane > 0.0f) || !(outcome.t < maxFraction)) return outcome;
+         const float approach = glm::dot(direction, toTriangle / inPlane);
+         if (!(approach > kGrazingCos)) return outcome;

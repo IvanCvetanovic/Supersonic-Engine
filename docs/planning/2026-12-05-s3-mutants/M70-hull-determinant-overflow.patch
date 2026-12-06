@@ -1,0 +1,11 @@
+--- a/src/core/PhysicsQueries.cpp
++++ b/src/core/PhysicsQueries.cpp
+@@ -288,7 +288,7 @@
+         // overflows a float (a scale of 1e13 on every axis): its inverse underflows to nothing, and a hull no query can take a ray or a
+         // point into is not there, which is what the solver's NaN would have made of it.
+         const float determinant = glm::determinant(placed.hullBasis);
+-        placed.hullUsable = std::isfinite(determinant) && !(std::fabs(determinant) < 1.0e-12f);
++        placed.hullUsable = !(std::fabs(determinant) < 1.0e-12f);
+         if (placed.hullUsable) placed.hullNormalBasis = glm::transpose(glm::inverse(placed.hullBasis));
+         break;
+     }

@@ -1,0 +1,10 @@
+--- a/src/core/RayGeometry.cpp
++++ b/src/core/RayGeometry.cpp
+@@ -213,7 +213,6 @@
+         // Parallel to the face, to within the number the box uses (scaled by how long the
+         // carried direction is, so a hull squashed to a tenth does not move the threshold).
+         if (std::fabs(toward) < kParallel * directionLength) {
+-            if (room < 0.0f) return miss;
+             continue;
+         }
+ 

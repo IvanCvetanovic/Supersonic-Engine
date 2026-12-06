@@ -1,0 +1,11 @@
+--- a/src/core/PhysicsQueries.cpp
++++ b/src/core/PhysicsQueries.cpp
+@@ -1438,7 +1438,7 @@
+         }
+         const glm::vec3 localMotion = intoField * motion * inverseScale;
+         if (!(glm::length(localMotion) >= 1.0e-8f)) return false;
+-        ShapeSweep::Result local_result = ShapeSweep::SweepTerrain(local, localMotion, *target.field, tolerance * inverseScale);
++        ShapeSweep::Result local_result = ShapeSweep::SweepTerrain(local, localMotion, *target.field, tolerance);
+         if (local_result.hit) {
+             result = local_result;
+             result.normal = target.fieldAxes * local_result.normal;

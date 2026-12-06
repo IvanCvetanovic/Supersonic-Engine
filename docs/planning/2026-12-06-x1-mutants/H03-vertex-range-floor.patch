@@ -1,0 +1,11 @@
+--- a/src/core/Heightfield.cpp
++++ b/src/core/Heightfield.cpp
+@@ -264,7 +264,7 @@
+     const int lastVertexX = static_cast<int>(m_width) - 1;
+     const int lastVertexZ = static_cast<int>(m_depth) - 1;
+     // CollideObb's second half: the vertices whose grid coordinate lies inside the box's extent.
+-    outMinX = clampedIndex(std::ceil(low.x), 0, lastVertexX + 1);
++    outMinX = clampedIndex(std::floor(low.x), 0, lastVertexX + 1);
+     outMaxX = clampedIndex(std::floor(high.x), -1, lastVertexX);
+     outMinZ = clampedIndex(std::ceil(low.y), 0, lastVertexZ + 1);
+     outMaxZ = clampedIndex(std::floor(high.y), -1, lastVertexZ);

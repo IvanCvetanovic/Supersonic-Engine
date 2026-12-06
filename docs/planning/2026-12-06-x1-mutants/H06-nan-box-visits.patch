@@ -1,0 +1,10 @@
+--- a/src/core/Heightfield.cpp
++++ b/src/core/Heightfield.cpp
+@@ -238,7 +238,6 @@
+     if (!valid()) return false;
+     const glm::vec2 low = ToGrid(localMin.x, localMin.z);
+     const glm::vec2 high = ToGrid(localMax.x, localMax.z);
+-    if (!(std::isfinite(low.x) && std::isfinite(low.y) && std::isfinite(high.x) && std::isfinite(high.y))) return false;
+ 
+     const int lastCellX = static_cast<int>(m_width) - 2;
+     const int lastCellZ = static_cast<int>(m_depth) - 2;

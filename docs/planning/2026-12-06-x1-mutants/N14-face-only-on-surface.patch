@@ -1,0 +1,11 @@
+--- a/src/core/ShapeSweep.cpp
++++ b/src/core/ShapeSweep.cpp
+@@ -512,7 +512,7 @@
+         pose.normal = !onSurface ? -(offset / distance) : -normal;
+         const float along = glm::dot(offset, normal);
+         pose.front = along > 0.0f || distanceSquared <= kEpsilon;
+-        pose.face = onSurface || along * along >= distanceSquared * (1.0f - 1.0e-4f);
++        pose.face = onSurface;
+         return pose;
+     };
+     const glm::vec3 direction = motion / length;

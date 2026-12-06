@@ -1,0 +1,11 @@
+--- a/src/core/ScriptEngine.cpp
++++ b/src/core/ScriptEngine.cpp
+@@ -249,7 +249,7 @@
+     outHit->distance = hit.distance;
+     outHit->fraction = hit.fraction;
+     outHit->penetration = hit.penetration;
+-    outHit->flags = (hit.startsOverlapping ? SUPERSONIC_SHAPE_HIT_STARTS_OVERLAPPING : 0u) | (hit.isTrigger ? SUPERSONIC_SHAPE_HIT_TRIGGER : 0u) |
++    outHit->flags = 0u | (hit.isTrigger ? SUPERSONIC_SHAPE_HIT_TRIGGER : 0u) |
+                     (hit.converged ? 0u : SUPERSONIC_SHAPE_HIT_NOT_CONVERGED);
+     outHit->entity = ScriptEngine::TokenOf(*registry, hit.entity);
+     return 1;
