@@ -23,8 +23,7 @@ its own copy.
 
 ## The result
 
-**105 named defects, 102 caught and 3 survived** (the three are below, with the reason each cannot be told from the code it replaces). This is ONE COMPLETE RUN of all 105 on the final sources
-and the final tests (`/home/user/w1-evidence/S2/mutants/out4.tsv`, outside git, and the table). Earlier passes, on the way: the first (104 defects) caught 70, missed 20, 13 did not compile under `-Werror` and 1 matched nothing; the second (108) caught 96, missed 9, 2 did not
+**105 named defects, 102 caught and 3 survived** (the three are below, with the reason each cannot be told from the code it replaces). This is ONE COMPLETE RUN of all 105 on the sources and the tests of the closing commit's parent (seven suites were edited after it ended: the review pass found it and says so below; it re-ran the mutants of the code it changed, not these 105 again) (`/home/user/w1-evidence/S2/mutants/out4.tsv`, outside git, and the table). Earlier passes, on the way: the first (104 defects) caught 70, missed 20, 13 did not compile under `-Werror` and 1 matched nothing; the second (108) caught 96, missed 9, 2 did not
 compile and 1 was stale; the third (105) caught 100, missed 4 and 1 did not compile. Every miss of the first three was read, and each was answered by a test
 (the band's number and its edges, an Exit event with a normal, a surface exactly at the limit, a zero normal, a fall limit that must not touch a rising body, a pair threshold read from the second
 body, the division of `MoveKinematic`, the first body of a pair, a missing controller key, a teleported rider, the skin, a locked axis, depenetration bounded per tick, a falling character that must not be
@@ -215,3 +214,91 @@ codec, `K` (37) the controller and `E` (8) the script glue.
 | K41 | a character asked to move nowhere is not pushed out (the pre-pass is gone) | `CharacterController.cpp` | `test_character`, `test_scripts`: out within two ticks |
 
 The statement-deletion verdicts are in [sweep-results.tsv](sweep-results.tsv) and the harness in `tools/`.
+
+
+## The review pass (6 December 2026)
+
+A review of the branch (`128323f..bc42853`) found real defects; each was fixed with a failing case first (the commits are in the tracker row; the UPGRADING entry "S2, review pass" has the eleven items). The
+fixes are code, and code earns the same discipline: **45 defects were named for what the pass wrote or changed** (`tools/mutants_review.py`, run by `tools/run_review_mutants.py`; the patches are
+`patches/R*.patch`, 44 of them: R42 was withdrawn when its statement was removed as an equivalent), and **the statements of that code were deleted one at a time** (`tools/sweeps_review.sh`, results in
+`sweep-results-review.tsv`). Same box and harness as above (Release, GCC 13.3, `SUPERSONIC_WERROR`, the ten suites that can see S2, `test_scripts` loading the real plugin); the sources of the run are the tip
+the pass ended on, less the cases answered below.
+
+**44 named defects: 41 killed, 3 survive as equivalents** (R31, R33, R44, below). The first run (45 entries) killed 37, left 8 alive and built 3 not at all under `-Werror`; each was read:
+the three that did not build were given variants that do (R12, R18, R24: killed); R20 and R22 (a carry or a start whose length overflows) were answered by a platform teleported to 1e30 m and a character
+standing there; R34 and R35 (the carry cast with its own floor; a blocked carry applied whole) by a tilted platform carried at 8 m/s, deeper than the skin's band, and a platform that jumps 6 m through a 10 cm
+wall; R42 (`up * max(rise, 0)`) was an equivalent of dropping the term in a branch where the character is not jumping, and the term was removed. The table is the second run, on the sources and cases the answers left,
+with R34, R35, R37 and R38 re-run after the tilted case was turned the way that brings its surface up under the rider.
+
+- **R31, an overlapping hit is taken for the floor's edge too.** An overlap whose normal is vertical and whose point is within 2 mm of the lowest plane needs a vertical overlap of under 2 mm, which the skin's band (2.1 cm)
+  forgives: it cannot be reported as an overlap.
+- **R33, the point may not lie below the lowest plane (`fabs`).** The contact point is on the cast shape's own surface at the hit, so it is never meaningfully below the shape's lowest plane: the signed test and the
+  absolute one answer alike.
+- **R44, a step height of 0 does not switch the step off.** With a step height of 0 the step branch refuses after one wasted cast (`lift >= 1 mm` fails); `canStep` without the height is the same answer for the price of that cast.
+
+**The statement-deletion sweep: 252 single-line statements of the new or changed code, 113 killed, 112 do not compile without the statement, 27 survived.** The survivors, each read:
+
+- **16 are not S2's** (`SampleScripts.cpp` 591 to 608: the host guard and the registrations of the plugin's older scripts, which the range took in by accident; `PlatformerCharacter` and `PlatformLiftScript` are 609 and 610, killed).
+- **2 are equivalents, kept.** `caster.options.reportInitialOverlap = true` (the option's default; the same entry as the first pass's) and the `scratch.clear()` before the second ask for every hit (the first eight stay
+  in the list ahead of the same hits again: a duplicate changes no tie).
+- **9 were answered**: `caster.accept.up = up` (a box in a world with up = +z crosses the seams of tiles: `testABoxInAZUpWorldCrossesTheSeamsOfTiles`); the carry's partial move to a wall (the case now holds the rider
+  to the wall's skin to 3 mm, for the platform that walks into it and the one that jumps 6 m through it); the NaN scale of `TrySetHeight` (returns false, changes nothing); the floor's saved rotation and scale
+  in the crouch's carry bookkeeping (a crouch between a turned, scaled platform's move and the rider's keeps its feet in the platform's frame to 2 mm); and four statements that could not matter and are
+  **removed**: `TrySetHeight`'s second `OfEntity` guard (the entity answered a line before), the floor's saved position (a displacement is a direction), and `finiteShape`'s orientation loop (the placement is refused
+  upstream when its axes are not numbers). The re-run of the answered statements is at the end of `sweep-results-review.tsv` (RR rows).
+
+**The lines the first pass's sweeps stopped short of** (a finding of the review: `StateHash.cpp` 295 to 335, `ComponentCodec.cpp` 413 to 435 and 1106 to 1110, `PhysicsQueries.cpp` 1486 to 1504 (the effective options),
+`ScriptEngine.cpp` 1510 to 1530 and the plugin's 609 and 610) were swept too: 14 + 14 + 4 + 3 + 12 + 2 killed and 11 + 0 + 0 + 8 + 3 that do not compile, none survived (rows X4 to X8 of `sweep-results-review.tsv`).
+
+**Two things the pass learned about its own work.** A test that edits a file by `python` replace must count the functions it expects afterwards: a replacement whose end marker was the NEXT `runTests` deleted the nine
+cases written after it, and the suite compiled to a shorter run that still passed; it was found by the compile error of the calls that remained. And the first version of the maxSlides case asserted a behaviour the
+slope-speed fix had changed (with `constantSpeedOnSlope` on, a grounded walker is no longer pressed into the floor by its walk, so 1 slide walks, a tick late); the sentence at the field was wrong, and now says both.
+
+### The review's named defects
+
+| Id | What it breaks | File | Result |
+|---|---|---|---|
+| R01 | two ids are ordered the wrong way round | `EntityIds.cpp` | `test_character`, `test_contacts`: over the seam of two floors it stands on the lower id whichever was created first (102 and 102) |
+| R02 | an entity with no id comes before one with an id | `EntityIds.cpp` | `test_contacts`: an id before none (slot three has none and the highest index; slot one has an id) |
+| R03 | two entities with no id are ordered by the higher index | `EntityIds.cpp` | `test_character`, `test_contacts`: a 60 degree ramp is not climbed (y 7.860778) |
+| R04 | a tie of more than eight is never asked for in full | `CharacterController.cpp` | `test_character`: the lowest id created first: of twelve floors at one distance the lowest id is the floor (chose 5) |
+| R05 | the second ask is the same eight | `CharacterController.cpp` | `test_character`: the lowest id created first: of twelve floors at one distance the lowest id is the floor (chose 5) |
+| R06 | the tie of the cast goes to the HIGHER entity | `CharacterController.cpp` | `test_character`: over the seam of two floors it stands on the lower id whichever was created first (102 and 102) |
+| R07 | the floor and wall ties of the Move are the index again | `CharacterController.cpp` | `test_character`: z wall created first: the wall reported is the one with the lower id, the x wall's ((-0.00000, -0.00000, -1.00 |
+| R08 | Classify ignores the registry it was given | `ContactSurface.cpp` | `test_contacts`: with the registry they go to the lower id, which is the entity in the HIGHER slot |
+| R09 | MaxSlides is a float-to-int cast again | `ComponentCodec.cpp` | `test_serialize`: a MaxSlides past the int range saturates high on every machine (1e10, 3e9 and 2^31) |
+| R10 | the feet move by half the change in the collider's own units (wrong under a scale) | `CharacterController.cpp` | `test_character`: scale 1.8 in y: with its feet where they were (0.180000 from 0.020000) |
+| R11 | a crouch is a teleport: the next Move carries nothing | `CharacterController.cpp` | `test_character`: crouching and standing between two ticks of a platform moving 2 m/s leaves the rider where it was on it, along |
+| R12 | the floor point the carry starts from stays where the character WAS | `CharacterController.cpp` | `test_character`: crouching and standing between two ticks of a platform moving 2 m/s leaves the rider where it was on it, along |
+| R13 | a touch is an overlap: a character on its floor cannot stand up | `CharacterController.cpp` | `test_character`: and it stands up past the height it had |
+| R14 | the refusal of a short height is the collider's own units, not the world capsule's | `CharacterController.cpp` | `test_character`: the editor's character, whose collider is as tall as it is wide in its own units, can crouch to 0.8 |
+| R15 | a parented capsule is resized | `CharacterController.cpp` | `test_character`: a parented capsule is refused, and nothing changes |
+| R16 | any overlap under half a metre is a touch: a low roof does not refuse standing up | `CharacterController.cpp` | `test_character`: standing up under a roof 1.7 above the floor, with a body 1.8 tall, is refused |
+| R17 | a hat child refuses standing up | `CharacterController.cpp` | `test_character`: a solid child of the character is not in the way of its standing up |
+| R18 | a collider that is not a number is not refused | `CharacterController.cpp` | `test_character`: a character whose scale, radius or position is not a number (or is 1e30 m from the origin) is refused |
+| R19 | a motion whose length overflows is not refused | `CharacterController.cpp` | `test_character`: 1 m/s over 3e38 seconds: refused (not moved by an arithmetic that overflowed) |
+| R20 | a carry whose length overflows is not refused | `CharacterController.cpp` | `test_character`: a carry whose length overflows is refused, and changes nothing |
+| R21 | a velocity whose length overflows with a tiny tick is not refused | `CharacterController.cpp` | `test_character`: a velocity whose length overflows with a tiny tick: refused (not moved by an arithmetic that overflowed) |
+| R22 | a start position whose length overflows is not refused | `CharacterController.cpp` | `test_character`: a character whose scale, radius or position is not a number (or is 1e30 m from the origin) is refused |
+| R23 | the memory of warnings holds 65, not 64 | `CharacterController.cpp` | `test_character`: and the oldest was forgotten, and says it again (the memory does not grow without limit) |
+| R24 | the memory of warnings is not keyed by the scene | `CharacterController.cpp` | `test_character`: each said once, however often it is asked (3 lines) |
+| R25 | the memory of warnings is not bounded | `CharacterController.cpp` | `test_character`: and the oldest was forgotten, and says it again (the memory does not grow without limit) |
+| R26 | a solid child of the character is an obstacle to it | `CharacterController.cpp` | `test_character`: a solid child 0.000000 m above the centre: the character walks 6 m in 2 s (60.000000) |
+| R27 | a grandchild of the character is an obstacle to it | `CharacterController.cpp` | `test_character`: a solid child 0.000000 m above the centre: the character walks 6 m in 2 s (-56.400055) |
+| R28 | the walk up the parents stops at the first | `CharacterController.cpp` | `test_character`: a solid child 0.000000 m above the centre: the character walks 6 m in 2 s (-56.400055) |
+| R29 | the edge of the floor is a wall again (a box stops at every seam) | `CharacterController.cpp` | `test_character`: and so does a box, in every one of 42 settings of skin, step height and the height it came to rest at (40 stal |
+| R30 | any contact at the bottom plane is the floor's edge (a ramp's foot, a lip) | `CharacterController.cpp` | `test_character`, `test_scripts`: with constantSpeedOnSlope off, maxSlides 1 walks nowhere under gravity: the floor takes the only slide (x 0.05 |
+| R31 | an overlap at the bottom plane is the floor's edge too | `CharacterController.cpp` | EQUIVALENT: a start-overlapping hit whose normal is vertical and whose point is within 2 mm of the lowest plane needs a vertical overlap under 2 mm, which the skin band (2.1 cm) forgives: it cannot be reported as an overlap. |
+| R32 | the lowest plane is taken where the cast started, not where it hit | `CharacterController.cpp` | `test_character`: scene 137: the controller ends within 4 mm of the reference (it is 0.339366 away; reference hits 1) |
+| R33 | a contact below the lowest plane is not the floor's edge | `CharacterController.cpp` | EQUIVALENT: the contact point lies on the cast shape's own surface at the hit, so it is never meaningfully below the shape's lowest plane: the signed test and the absolute one answer alike. |
+| R34 | the carry is cast with the floor it comes from (the rider overshoots on a rising lift) | `CharacterController.cpp` | `test_character`: carried sideways on a 20 degree platform at 3 and at 8 m/s the rider keeps its place on it to 2 mm over 120 ticks |
+| R35 | a carry that meets a wall goes through it | `CharacterController.cpp` | `test_character`: a platform that jumps 6 m through a 10 cm wall does not take its rider through it |
+| R36 | a carry that meets a wall does not report it | `CharacterController.cpp` | `test_character`: and it reports the wall |
+| R37 | a carry under a metre is not applied | `CharacterController.cpp` | `test_character`, `test_scripts`: carried sideways on a 20 degree platform at 3 and at 8 m/s the rider keeps its place on it to 2 mm over 120 ticks |
+| R38 | the carry's floor stays ignored for the character's own motion (it falls through the floor) | `CharacterController.cpp` | `test_character`, `test_scripts`: carried sideways on a 20 degree platform at 3 and at 8 m/s the rider keeps its place on it to 2 mm over 120 ticks |
+| R39 | floorVelocity is a displacement, not a velocity | `CharacterController.cpp` | `test_character`, `test_scripts`: riding: floorVelocity is the platform's 2 m/s |
+| R40 | floorVelocity is zero (on the tick it leaves the floor, and while riding) | `CharacterController.cpp` | `test_character`, `test_scripts`: riding: floorVelocity is the platform's 2 m/s |
+| R41 | the downward vertical wish is counted twice on a slope | `CharacterController.cpp` | `test_character`: with it on, 1 walks and loses the first tick, which settles it onto the floor (x 0.000000) |
+| R43 | a character locked along up steps | `CharacterController.cpp` | `test_character`: locked on y (along up): the position never leaves its locked value, to the bit (88 ticks did) |
+| R44 | a step height of 0 does not switch the step off | `CharacterController.cpp` | EQUIVALENT: with a step height of 0 the step branch refuses after one wasted cast (no room to lift: `lift >= 1 mm` fails); `canStep` without the height is the same answer for the price of that cast. |
+| R45 | the default cut of a released jump is 0.6 | `SampleScripts.cpp` | `test_character`, `test_scripts`: demoCharacter is platformerCharacterScript, less its comments and its guard (1590 and 1590 characters) |

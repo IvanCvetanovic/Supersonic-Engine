@@ -79,12 +79,9 @@ void warnOnce(const entt::registry& registry, entt::entity entity, int reason, c
 
 bool finite3(const glm::vec3& v) { return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z); }
 
+// The numbers of a collider that PhysicsShape::OfEntity placed: its axes are numbers whenever it answers (it refuses a placement whose axes are not), its centre, radius and extents may not be.
 bool finiteShape(const PhysicsShape& shape) {
-    if (!finite3(shape.centre) || !std::isfinite(shape.radius) || !std::isfinite(shape.height) || !finite3(shape.halfExtent)) return false;
-    for (int axis = 0; axis < 3; ++axis) {
-        if (!finite3(shape.orientation[axis])) return false;
-    }
-    return true;
+    return finite3(shape.centre) && std::isfinite(shape.radius) && std::isfinite(shape.height) && finite3(shape.halfExtent);
 }
 
 glm::vec3 unitUp(const glm::vec3& up) {

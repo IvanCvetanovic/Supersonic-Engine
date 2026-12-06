@@ -1,0 +1,286 @@
+# The statement-deletion sweeps of the REVIEW PASS of S2 (tools/sweeps_review.sh): each statement of the code the pass wrote or changed, on the sources of the commit before the answers below; row = tag:line, verdict, suites that failed, the statement, the first failing check, seconds.
+# The 27 survivors and their answers are in README.md ("The review pass"); RR rows (at the end) are the re-run of the survivors after the answers (line numbers of the then tip).
+# W1 src/core/CharacterController.cpp lines 41-64: 1 candidate statements; suites test_character,test_scripts,test_contacts
+W1:64	NOT-A-MUTANT (does not build)	static std::unordered_set<uint64_t> keys;
+# W10 src/core/CharacterController.cpp lines 255-260: 1 candidate statements; suites test_character,test_scripts,test_contacts
+W10:260	NOT-A-MUTANT (does not build)	CharacterMoveResult result;
+# W11 src/core/CharacterController.cpp lines 270-285: 9 candidate statements; suites test_character,test_scripts,test_contacts
+W11:270	NOT-A-MUTANT (does not build)	auto* controller = registry.try_get<CharacterControllerComponent>(entity);
+W11:272	KILLED	test_character	warnOnce(registry, entity, 1, "Move was called on an entity that is not a character: it needs a Tran | and says so once (0 lines) | 4s
+W11:273	KILLED	test_character	return refuse(); | exit 139 | 3s
+W11:276	KILLED	test_character	if (Activation::Any(registry) && !Activation::IsActive(registry, entity)) return refuse(); | a switched-off entity: refused | 3s
+W11:278	KILLED	test_character	warnOnce(registry, entity, 2, "A parented character is not supported (v1): it is not moved. Unparent | a parented character says so once | 2s
+W11:279	KILLED	test_character	return refuse(); | a parented character is refused | 3s
+W11:281	NOT-A-MUTANT (does not build)	PhysicsShape shape;
+W11:283	KILLED	test_character	warnOnce(registry, entity, 3, "A character needs a capsule, box or sphere collider: it is not moved. | twenty refusals of one entity, for having no collider, log one line | 3s
+W11:284	KILLED	test_character	return refuse(); | no collider: refused | 2s
+# W12 src/core/CharacterController.cpp lines 310-333: 17 candidate statements; suites test_character,test_scripts,test_contacts
+W12:310	NOT-A-MUTANT (does not build)	return v;
+W12:313	NOT-A-MUTANT (does not build)	const bool canStep = stepHeight > 0.0f && lockOut(up) == up;
+W12:315	NOT-A-MUTANT (does not build)	const float coordinate = std::max(std::fabs(start.x), std::max(std::fabs(start.y), std::fabs(start.z
+W12:316	NOT-A-MUTANT (does not build)	const float deadband = std::max(1.0e-3f, 32.0f * FLT_EPSILON * coordinate);
+W12:318	NOT-A-MUTANT (does not build)	Caster caster{registry, fattened(shape, skin), start, 0.0f, QueryFilter::ForMover(registry, entity),
+W12:319	KILLED	test_character	caster.reach = caster.fat.kind == PhysicsShape::Kind::Box ? std::max(caster.fat.halfExtent.x, std::m | locked on z (the 2D character): it climbs the step and stays in its plane (top y 0.920000) | 2s
+W12:320	KILLED	test_character	PhysicsSystem::CollectIgnoredPartners(registry, entity, caster.partners); | a crate the game told the solver to ignore is walked through | 3s
+W12:321	SURVIVED		caster.options.reportInitialOverlap = true; |  | 3s
+W12:323	KILLED	test_character	caster.options.initialOverlapDepth = skin + kRestSlack; | a gap of 5.000000 mm: idle, it is left where it is ((0.00000, 0.92000, 0.00000)) | 3s
+W12:324	KILLED	test_character	caster.accept.registry = &registry; | a solid child 0.000000 m above the centre: the character walks 6 m in 2 s (60.000000) | 3s
+W12:325	KILLED	test_character	caster.accept.mover = entity; | a solid child 0.000000 m above the centre: the character walks 6 m in 2 s (60.000000) | 3s
+W12:326	SURVIVED		caster.accept.up = up; |  | 3s
+W12:327	KILLED	test_character	caster.accept.partners = caster.partners.empty() ? nullptr : &caster.partners; | a crate the game told the solver to ignore is walked through | 2s
+W12:328	KILLED	test_character	caster.accept.chained = options.accept; | the hook was asked | 3s
+W12:329	KILLED	test_character	caster.accept.chainedUser = options.acceptUser; | exit 139 | 2s
+W12:330	NOT-A-MUTANT (does not build)	caster.options.accept = &acceptHit;
+W12:331	KILLED	test_character,test_scripts	caster.options.acceptUser = &caster.accept; | exit 139 | 3s
+# W13 src/core/CharacterController.cpp lines 357-390: 15 candidate statements; suites test_character,test_scripts,test_contacts
+W13:357	KILLED	test_character	if (controller->stopOnSlope) wanted = lockOut(horizontal); | carried sideways on a 20 degree platform at 3 and at 8 m/s the rider keeps its place on it to 2 mm o | 3s
+W13:364	NOT-A-MUTANT (does not build)	const float facing = glm::dot(up, normal);
+W13:366	NOT-A-MUTANT (does not build)	glm::vec3 along = horizontal - up * (glm::dot(horizontal, normal) / facing);
+W13:367	NOT-A-MUTANT (does not build)	const float alongLength = glm::length(along);
+W13:368	NOT-A-MUTANT (does not build)	if (alongLength > 1.0e-6f) along *= walking / alongLength;
+W13:369	KILLED	test_character	wanted = lockOut(along); | with it on, 1 walks and loses the first tick, which settles it onto the floor (x 0.000000) | 3s
+W13:375	NOT-A-MUTANT (does not build)	glm::vec3 remaining = wanted * dt;
+W13:379	KILLED	test_character	warnOnce(registry, entity, 5, "A character's velocity, tick, position or collider overflows or is no | each said once, however often it is asked (0 lines) | 3s
+W13:380	KILLED	test_character	return refuse(); | 3e38 m/s over a second: refused (not moved by an arithmetic that overflowed) | 3s
+W13:382	NOT-A-MUTANT (does not build)	const glm::vec3 original = remaining;
+W13:384	NOT-A-MUTANT (does not build)	glm::vec3 position = start;
+W13:387	NOT-A-MUTANT (does not build)	Touched touched;
+W13:388	KILLED	test_character	touched.registry = &registry; | exit 139 | 2s
+W13:389	NOT-A-MUTANT (does not build)	std::vector<entt::entity> pushed;
+W13:390	NOT-A-MUTANT (does not build)	int depenetrations = 0;
+# W14 src/core/CharacterController.cpp lines 411-431: 6 candidate statements; suites test_character,test_scripts,test_contacts
+W14:419	KILLED	test_character	caster.accept.ignored = state.floorEntity; | carried sideways on a 20 degree platform at 3 and at 8 m/s the rider keeps its place on it to 2 mm o | 3s
+W14:420	NOT-A-MUTANT (does not build)	const ShapeCastHit blocked = caster.cast(position, carry);
+W14:421	KILLED	test_character,test_scripts	caster.accept.ignored = entt::null; | carried sideways on a 20 degree platform at 3 and at 8 m/s the rider keeps its place on it to 2 mm o | 3s
+W14:423	KILLED	test_character,test_scripts	position += carry; | carried sideways on a 20 degree platform at 3 and at 8 m/s the rider keeps its place on it to 2 mm o | 3s
+W14:425	SURVIVED		position += carry * (std::min(blocked.distance, glm::length(carry)) / glm::length(carry)); |  | 3s
+W14:426	KILLED	test_character	touched.note(ContactSurface::KindOf(blocked.normal, up, cosSlope), blocked.normal, blocked.entity, u | and it reports the wall | 3s
+# W15 src/core/CharacterController.cpp lines 483-487: 0 candidate statements; suites test_character,test_scripts,test_contacts
+# W16 src/core/CharacterController.cpp lines 571-581: 4 candidate statements; suites test_character,test_scripts,test_contacts
+W16:572	KILLED	test_character	state.floorEntity = entt::null; | the tick it jumps it is off the floor and tracks none | 4s
+W16:575	KILLED	test_character,test_scripts	state.floorVelocity = carry / dt; | riding: floorVelocity is the platform's 2 m/s | 3s
+W16:579	KILLED	test_character	warnOnce(registry, floorEntity, 4, "The floor a character stands on is parented: it is not carried ( | standing on a parented floor logs one line, when it is first found (0) | 3s
+W16:581	NOT-A-MUTANT (does not build)	const glm::vec3 local = glm::vec3(glm::inverse(floor->getModelMatrix()) * glm::vec4(position, 1.0f))
+# W17 src/core/CharacterController.cpp lines 606-663: 37 candidate statements; suites test_character,test_scripts,test_contacts
+W17:606	NOT-A-MUTANT (does not build)	auto* transform = registry.try_get<TransformComponent>(entity);
+W17:607	KILLED	test_character	if (capsule == nullptr || controller == nullptr || transform == nullptr || registry.any_of<BoxCollid | exit 139 | 2s
+W17:609	KILLED	test_character	if (hasParent(registry, entity)) return false; | a parented capsule is refused, and nothing changes | 3s
+W17:610	KILLED	test_character,test_scripts	if (!std::isfinite(newHeight)) return false; | NaN and a height under twice the radius are refused | 3s
+W17:613	NOT-A-MUTANT (does not build)	const glm::mat4 model = transform->getModelMatrix();
+W17:614	NOT-A-MUTANT (does not build)	const float scaleLateral = std::max(glm::length(glm::vec3(model[0])), glm::length(glm::vec3(model[2]
+W17:615	NOT-A-MUTANT (does not build)	const float scaleUp = glm::length(glm::vec3(model[1]));
+W17:616	SURVIVED		if (!std::isfinite(scaleLateral) || !std::isfinite(scaleUp)) return false; |  | 3s
+W17:617	KILLED	test_character	if (newHeight * scaleUp < 2.0f * capsule->radius * scaleLateral) return false; | but not to a height whose world capsule is shorter than it is wide (0.4 x 1.8 / 2 = 0.36 under a rad | 3s
+W17:618	NOT-A-MUTANT (does not build)	const float old = capsule->height;
+W17:619	KILLED	test_character	if (newHeight == old) return true; | and it changes nothing, to the bit (a hash folds the sign of a zero) | 2s
+W17:623	NOT-A-MUTANT (does not build)	const glm::vec3 up = unitUp(controller->up);
+W17:624	NOT-A-MUTANT (does not build)	const glm::vec3 oldPosition = transform->position;
+W17:625	NOT-A-MUTANT (does not build)	PhysicsShape before;
+W17:626	KILLED	test_character,test_scripts	if (!PhysicsShape::OfEntity(registry, entity, before)) return false; | unit scale: and stands up again in the open | 3s
+W17:627	KILLED	test_character,test_scripts	capsule->height = newHeight; | and a refusal changes nothing | 3s
+W17:628	NOT-A-MUTANT (does not build)	PhysicsShape grown;
+W17:630	SURVIVED		capsule->height = old; |  | 3s
+W17:631	SURVIVED		return false; |  | 2s
+W17:633	NOT-A-MUTANT (does not build)	transform->position = oldPosition + up * (reachDown(grown, up) - reachDown(before, up));
+W17:635	NOT-A-MUTANT (does not build)	PhysicsShape taller;
+W17:636	NOT-A-MUTANT (does not build)	std::vector<entt::entity> partners;
+W17:637	KILLED	test_character	PhysicsSystem::CollectIgnoredPartners(registry, entity, partners); | a roof the game told the solver to ignore is not in the way | 2s
+W17:638	NOT-A-MUTANT (does not build)	std::vector<PhysicsSystem::OverlapHit> found;
+W17:639	KILLED	test_character	if (PhysicsShape::OfEntity(registry, entity, taller)) PhysicsSystem::OverlapShapeHits(registry, tall | standing up under a roof 1.7 above the floor, with a body 1.8 tall, is refused | 3s
+W17:642	NOT-A-MUTANT (does not build)	if (hit.depth <= kRestSlack || std::binary_search(partners.begin(), partners.end(), hit.entity) || i
+W17:643	KILLED	test_character	capsule->height = old; | and nothing changed | 2s
+W17:644	KILLED	test_character	transform->position = oldPosition; | and the refusal left the position and the height as they were, to the bit | 3s
+W17:645	KILLED	test_character	return false; | standing up under a roof 1.7 above the floor, with a body 1.8 tall, is refused | 3s
+W17:651	NOT-A-MUTANT (does not build)	CharacterControllerComponent::State& state = controller->state;
+W17:653	KILLED	test_character	state.lastPosition = transform->position; | crouching and standing between two ticks of a platform moving 2 m/s leaves the rider where it was on | 3s
+W17:656	NOT-A-MUTANT (does not build)	TransformComponent floorThen;
+W17:657	SURVIVED		floorThen.position = state.floorPosition; |  | 2s
+W17:658	SURVIVED		floorThen.rotation = state.floorRotation; |  | 3s
+W17:659	SURVIVED		floorThen.scale = state.floorScale; |  | 3s
+W17:660	NOT-A-MUTANT (does not build)	const glm::vec3 shifted = glm::vec3(glm::inverse(floorThen.getModelMatrix()) * glm::vec4(transform->
+W17:661	NOT-A-MUTANT (does not build)	if (finite3(shifted)) state.floorLocalPoint += shifted;
+# W2 src/core/CharacterController.cpp lines 67-77: 9 candidate statements; suites test_character,test_scripts,test_contacts
+W2:67	NOT-A-MUTANT (does not build)	int g_warnings = 0;
+W2:70	NOT-A-MUTANT (does not build)	const auto* scene = registry.ctx().find<SceneGeneration>();
+W2:71	NOT-A-MUTANT (does not build)	const uint64_t generation = scene != nullptr ? (scene->value & 0xFFFFFFull) : 0ull;
+W2:72	NOT-A-MUTANT (does not build)	const uint64_t key = (static_cast<uint64_t>(static_cast<uint32_t>(entity)) << 32) | (generation << 8
+W2:73	KILLED	test_character	if (warned().count(key) != 0) return; | each said once, however often it is asked (20 lines) | 3s
+W2:74	KILLED	test_character	if (warned().size() >= kMaxWarned) warned().clear(); | and the oldest was forgotten, and says it again (the memory does not grow without limit) | 2s
+W2:75	KILLED	test_character	warned().insert(key); | each said once, however often it is asked (20 lines) | 3s
+W2:76	KILLED	test_character	++g_warnings; | each said once, however often it is asked (0 lines) | 3s
+W2:77	NOT-A-MUTANT (does not build)	SUPERSONIC_LOG_WARN("CharacterController") << text << std::endl;
+# W3 src/core/CharacterController.cpp lines 80-91: 4 candidate statements; suites test_character,test_scripts,test_contacts
+W3:83	KILLED	test_character	if (!finite3(shape.centre) || !std::isfinite(shape.radius) || !std::isfinite(shape.height) || !finit | a character whose scale, radius or position is not a number (or is 1e30 m from the origin) is refuse | 3s
+W3:85	SURVIVED		if (!finite3(shape.orientation[axis])) return false; |  | 3s
+W3:87	NOT-A-MUTANT (does not build)	return true;
+W3:91	NOT-A-MUTANT (does not build)	const float length = glm::length(up);
+# W4 src/core/CharacterController.cpp lines 125-149: 11 candidate statements; suites test_character,test_scripts,test_contacts
+W4:130	NOT-A-MUTANT (does not build)	const auto* hierarchy = registry.try_get<HierarchyComponent>(entity);
+W4:131	KILLED	test_character,test_scripts	if (hierarchy == nullptr || hierarchy->parent == entt::null || !registry.valid(hierarchy->parent)) r | exit 139 | 3s
+W4:132	NOT-A-MUTANT (does not build)	if (hierarchy->parent == ancestor) return true;
+W4:133	KILLED	test_character	entity = hierarchy->parent; | a solid child 0.000000 m above the centre: the character walks 6 m in 2 s (-56.400055) | 3s
+W4:135	NOT-A-MUTANT (does not build)	return false;
+W4:141	NOT-A-MUTANT (does not build)	const entt::registry* registry{nullptr};
+W4:142	NOT-A-MUTANT (does not build)	entt::entity mover{entt::null};
+W4:143	NOT-A-MUTANT (does not build)	glm::vec3 up{0.0f, 1.0f, 0.0f};
+W4:146	NOT-A-MUTANT (does not build)	const std::vector<entt::entity>* partners{nullptr};
+W4:148	NOT-A-MUTANT (does not build)	bool (*chained)(void*, const ShapeCastHit&){nullptr};
+W4:149	NOT-A-MUTANT (does not build)	void* chainedUser{nullptr};
+# W5 src/core/CharacterController.cpp lines 153-163: 8 candidate statements; suites test_character,test_scripts,test_contacts
+W5:153	NOT-A-MUTANT (does not build)	const auto* state = static_cast<const AcceptState*>(user);
+W5:154	KILLED	test_character	if (state->partners != nullptr && std::binary_search(state->partners->begin(), state->partners->end( | a crate the game told the solver to ignore is walked through | 3s
+W5:155	KILLED	test_character	if (state->ignored != entt::null && candidate.entity == state->ignored) return false; | carried sideways on a 20 degree platform at 3 and at 8 m/s the rider keeps its place on it to 2 mm o | 3s
+W5:156	KILLED	test_character	if (state->registry != nullptr && isDescendantOf(*state->registry, candidate.entity, state->mover))  | a solid child 0.000000 m above the centre: the character walks 6 m in 2 s (60.000000) | 3s
+W5:158	NOT-A-MUTANT (does not build)	const glm::vec3 centreAtHit = state->castShape.centre + state->castDirection * candidate.distance;
+W5:159	NOT-A-MUTANT (does not build)	const float lowest = glm::dot(centreAtHit, state->up) - reachDown(state->castShape, state->up);
+W5:160	NOT-A-MUTANT (does not build)	if (glm::dot(candidate.point, state->up) - lowest <= kFootBand) return false;
+W5:162	NOT-A-MUTANT (does not build)	return state->chained == nullptr || state->chained(state->chainedUser, candidate);
+# W6 src/core/CharacterController.cpp lines 175-195: 12 candidate statements; suites test_character,test_scripts,test_contacts
+W6:175	NOT-A-MUTANT (does not build)	std::vector<ShapeCastHit> scratch;
+W6:180	NOT-A-MUTANT (does not build)	PhysicsShape at = fat;
+W6:181	NOT-A-MUTANT (does not build)	at.centre = fat.centre + (position - anchor);
+W6:182	NOT-A-MUTANT (does not build)	const float length = glm::length(motion);
+W6:183	KILLED	test_character	accept.castShape = at; | and so does a box, in every one of 42 settings of skin, step height and the height it came to rest a | 3s
+W6:184	NOT-A-MUTANT (does not build)	accept.castDirection = length > 0.0f ? motion / length : glm::vec3(0.0f);
+W6:185	KILLED	test_character,test_scripts	scratch.clear(); | 2 is the least that walks, and the default 4 walks as well (0.000000, 0.000000) | 4s
+W6:186	KILLED	test_character,test_scripts	PhysicsSystem::ShapeCastAll(registry, at, motion, filter, options, scratch, kTieCandidates); | it stands on the tilted platform | 2s
+W6:187	KILLED	test_character,test_scripts	if (scratch.empty()) return ShapeCastHit{}; | exit 139 | 3s
+W6:189	SURVIVED		scratch.clear(); |  | 3s
+W6:190	KILLED	test_character	PhysicsSystem::ShapeCastAll(registry, at, motion, filter, options, scratch, 0); | the lowest id created first: of twelve floors at one distance the lowest id is the floor (chose 12) | 3s
+W6:194	NOT-A-MUTANT (does not build)	size_t best = 0;
+# W7 src/core/CharacterController.cpp lines 201-205: 2 candidate statements; suites test_character,test_scripts,test_contacts
+W7:202	KILLED	test_character	if (a.penetration > b.penetration) best = i; | pushed out of the deepest of them (14 cm), which is out of all six: x -0.120000 | 3s
+W7:204	KILLED	test_character	best = i; | over the seam of two floors it stands on the lower id whichever was created first (102 and 101) | 3s
+# W8 src/core/CharacterController.cpp lines 211-215: 2 candidate statements; suites test_character,test_scripts,test_contacts
+W8:214	NOT-A-MUTANT (does not build)	bool floor{false};
+W8:215	NOT-A-MUTANT (does not build)	bool wall{false};
+# W9 src/core/CharacterController.cpp lines 222-227: 1 candidate statements; suites test_character,test_scripts,test_contacts
+W9:222	NOT-A-MUTANT (does not build)	entt::entity wallEntity{entt::null};
+# X1 src/core/ContactSurface.cpp lines 29-44: 8 candidate statements; suites test_contacts,test_character,test_scripts
+X1:29	NOT-A-MUTANT (does not build)	glm::vec3 up;
+X1:30	NOT-A-MUTANT (does not build)	float cosLimit;
+X1:32	NOT-A-MUTANT (does not build)	ContactSurface::Surfaces out;
+X1:33	NOT-A-MUTANT (does not build)	float floorDot{-2.0f};
+X1:34	NOT-A-MUTANT (does not build)	float wallDot{2.0f};
+X1:35	NOT-A-MUTANT (does not build)	entt::entity wallEntity{entt::null};
+X1:40	KILLED	test_contacts	if (ids != nullptr) return EntityIds::Before(*ids, a, b); | with the registry they go to the lower id, which is the entity in the HIGHER slot | 2s
+X1:41	NOT-A-MUTANT (does not build)	return entt::to_entity(a) < entt::to_entity(b);
+# X2 src/core/ContactSurface.cpp lines 88-111: 13 candidate statements; suites test_contacts,test_character,test_scripts
+X2:92	NOT-A-MUTANT (does not build)	Collector collector;
+X2:93	NOT-A-MUTANT (does not build)	collector.up = unitUp(up);
+X2:94	NOT-A-MUTANT (does not build)	collector.cosLimit = SlopeCosine(maxSlopeDegrees);
+X2:95	NOT-A-MUTANT (does not build)	collector.ids = ids;
+X2:97	KILLED	test_contacts	if (contact.isTrigger) continue; | a trigger is not a surface | 1s
+X2:99	KILLED	test_contacts	if (contact.a == self && contact.b != self) collector.add({-contact.normal, contact.b}); | a floor under self as a: floor only | 2s
+X2:100	KILLED	test_contacts	else if (contact.b == self && contact.a != self) collector.add({contact.normal, contact.a}); | without a registry two equal floors go to the lower index, as they always did | 1s
+X2:102	NOT-A-MUTANT (does not build)	return collector.out;
+X2:106	NOT-A-MUTANT (does not build)	Collector collector;
+X2:107	NOT-A-MUTANT (does not build)	collector.up = unitUp(up);
+X2:108	NOT-A-MUTANT (does not build)	collector.cosLimit = SlopeCosine(maxSlopeDegrees);
+X2:109	NOT-A-MUTANT (does not build)	collector.ids = ids;
+X2:111	KILLED	test_contacts	if (event.isTrigger || event.phase == ContactTracker::Phase::Exit) continue; | scene 8: the events built from the same contacts give the same flags, normals and floor | 1s
+# X3 src/core/EntityIds.cpp lines 201-212: 5 candidate statements; suites test_contacts,test_character,test_scripts,test_serialize
+X3:204	NOT-A-MUTANT (does not build)	const Id first = Of(registry, a);
+X3:205	NOT-A-MUTANT (does not build)	const Id second = Of(registry, b);
+X3:206	KILLED	test_contacts,test_character	if (first != kNone && second != kNone) return first < second; | in either order of the list | 3s
+X3:208	NOT-A-MUTANT (does not build)	return entt::to_entity(a) < entt::to_entity(b);
+X3:212	NOT-A-MUTANT (does not build)	const AllocatorState* state = stateOf(registry);
+# X6 src/core/ComponentCodec.cpp lines 413-435: 14 candidate statements; suites test_serialize,test_undo,test_character
+X6:414	KILLED	test_serialize,test_undo	if (body->gravityScale != 1.0f) out << ",\n" << indent << "  \"GravityScale\": " << jsonSafe(body->g | one non-default field writes that key and not the other two | 20s
+X6:415	KILLED	test_serialize,test_undo	if (body->maxLinearSpeed != 0.0f) out << ",\n" << indent << "  \"MaxLinearSpeed\": " << jsonSafe(bod | the three keys read back to the bit | 18s
+X6:416	KILLED	test_serialize,test_undo	if (body->maxFallSpeed != 0.0f) out << ",\n" << indent << "  \"MaxFallSpeed\": " << jsonSafe(body->m | the three keys read back to the bit | 18s
+X6:417	KILLED	test_serialize	out << "\n"; | the text is what the engine wrote before ids existed, apart from the version number | 20s
+X6:424	KILLED	test_serialize,test_undo	out << indent << "  \"Up\": "; writeVec3(out, controller->up, "CharacterController Up"); out << ",\n | every authored field reads back to the bit | 16s
+X6:425	KILLED	test_serialize,test_undo	out << indent << "  \"MaxSlopeDegrees\": " << jsonSafe(controller->maxSlopeDegrees, "CharacterContro | every authored field reads back to the bit | 22s
+X6:426	KILLED	test_serialize,test_undo	out << indent << "  \"StepHeight\": " << jsonSafe(controller->stepHeight, "CharacterController StepH | every authored field reads back to the bit | 22s
+X6:427	KILLED	test_serialize,test_undo	out << indent << "  \"SkinWidth\": " << jsonSafe(controller->skinWidth, "CharacterController SkinWid | every authored field reads back to the bit | 21s
+X6:428	KILLED	test_serialize,test_undo	out << indent << "  \"SnapDistance\": " << jsonSafe(controller->snapDistance, "CharacterController S | every authored field reads back to the bit | 19s
+X6:429	KILLED	test_serialize,test_undo	out << indent << "  \"MaxSlides\": " << controller->maxSlides << ",\n"; | every authored field reads back to the bit | 19s
+X6:430	KILLED	test_serialize,test_undo	out << indent << "  \"StopOnSlope\": " << (controller->stopOnSlope ? "true" : "false") << ",\n"; | every authored field reads back to the bit | 18s
+X6:431	KILLED	test_serialize,test_undo	out << indent << "  \"ConstantSpeedOnSlope\": " << (controller->constantSpeedOnSlope ? "true" : "fal | every authored field reads back to the bit | 19s
+X6:432	KILLED	test_serialize,test_undo	out << indent << "  \"InheritPlatformVelocity\": " << (controller->inheritPlatformVelocity ? "true"  | every authored field reads back to the bit | 18s
+X6:433	KILLED	test_serialize,test_undo	out << indent << "  \"PushImpulse\": " << jsonSafe(controller->pushImpulse, "CharacterController Pus | FAIL /tmp/w1-mut-s2r/tests/test_serialize.cpp:2733 | 18s
+# X4 src/core/ComponentCodec.cpp lines 1106-1110: 4 candidate statements; suites test_serialize,test_undo,test_character
+X4:1106	KILLED	test_serialize,test_undo	controller.skinWidth = c["SkinWidth"].AsFloat(0.02f); | every authored field reads back to the bit | 17s
+X4:1107	KILLED	test_serialize,test_undo	controller.snapDistance = c["SnapDistance"].AsFloat(0.1f); | every authored field reads back to the bit | 17s
+X4:1109	KILLED	test_serialize,test_undo	controller.stopOnSlope = c["StopOnSlope"].AsBool(true); | every authored field reads back to the bit | 17s
+X4:1110	KILLED	test_serialize,test_undo	controller.constantSpeedOnSlope = c["ConstantSpeedOnSlope"].AsBool(true); | every authored field reads back to the bit | 17s
+# X5 src/core/StateHash.cpp lines 295-335: 25 candidate statements; suites test_determinism,test_character
+X5:295	NOT-A-MUTANT (does not build)	const unsigned char sleeping = body->isSleeping ? 1u : 0u;
+X5:296	NOT-A-MUTANT (does not build)	hash = mix(hash, &sleeping, 1);
+X5:297	KILLED	test_determinism,test_character	hash = mixFloat(hash, body->sleepTimer); | the canonical scene hashed to 5355544655797926856, and this build expects 9336017844395371136 | 4s
+X5:302	KILLED	test_determinism	hash = mix(hash, &kBodyLimitsDomain, sizeof(kBodyLimitsDomain)); | the one-body world with a gravity scale of 2.5, a speed limit of 7 and a fall limit of 3 is the numb | 3s
+X5:303	KILLED	test_determinism	hash = mixFloat(hash, body->gravityScale); | and a gravity scale of 3 is another state, not the same flag | 3s
+X5:304	KILLED	test_determinism	hash = mixFloat(hash, body->maxLinearSpeed); | a speed limit of 21 is another state than 20 | 3s
+X5:305	KILLED	test_determinism	hash = mixFloat(hash, body->maxFallSpeed); | a fall limit of 13 is another state than 12: the value is folded | 3s
+X5:313	NOT-A-MUTANT (does not build)	const auto& state = controller->state;
+X5:314	KILLED	test_character	hash = mix(hash, &kCharacterDomain, sizeof(kCharacterDomain)); | and it is the number this build recorded | 3s
+X5:315	NOT-A-MUTANT (does not build)	const unsigned char flags[3] = {static_cast<unsigned char>(state.grounded ? 1 : 0), static_cast<unsi
+X5:316	NOT-A-MUTANT (does not build)	hash = mix(hash, flags, sizeof(flags));
+X5:317	KILLED	test_character	hash = mixVec3(hash, state.floorNormal); | floorNormal moves the hash | 4s
+X5:318	KILLED	test_character	hash = mixVec3(hash, state.wallNormal); | wallNormal moves the hash | 3s
+X5:319	KILLED	test_character	hash = mixVec3(hash, state.floorVelocity); | floorVelocity moves the hash | 4s
+X5:320	KILLED	test_character	hash = mixVec3(hash, state.floorLocalPoint); | floorLocalPoint moves the hash | 4s
+X5:321	KILLED	test_character	hash = mixVec3(hash, state.floorPosition); | the floor's recorded pose (position) moves the hash | 3s
+X5:322	KILLED	test_character	hash = mixVec3(hash, state.floorRotation); | the floor's recorded pose (rotation) moves the hash | 4s
+X5:323	KILLED	test_character	hash = mixVec3(hash, state.floorScale); | the floor's recorded pose (scale) moves the hash | 3s
+X5:324	KILLED	test_character	hash = mixVec3(hash, state.lastPosition); | the position at the end of the last move moves the hash | 4s
+X5:325	NOT-A-MUTANT (does not build)	uint64_t floor = ~0ull;
+X5:327	NOT-A-MUTANT (does not build)	const uint64_t stable = stableIdOf(registry, state.floorEntity);
+X5:328	NOT-A-MUTANT (does not build)	floor = stable != 0 ? (kIdSeedDomain ^ stable) : static_cast<uint64_t>(entt::to_entity(state.floorEn
+X5:330	NOT-A-MUTANT (does not build)	hash = mix(hash, &floor, sizeof(floor));
+X5:331	NOT-A-MUTANT (does not build)	const uint32_t since = state.ticksSinceGrounded;
+X5:332	NOT-A-MUTANT (does not build)	hash = mix(hash, &since, sizeof(since));
+# X7 src/core/PhysicsQueries.cpp lines 1486-1504: 11 candidate statements; suites test_shapecast
+X7:1488	NOT-A-MUTANT (does not build)	ShapeCastOptions effective = options;
+X7:1489	KILLED	test_shapecast	if (effective.initialOverlapDepth < 0.0f) effective.initialOverlapDepth = RestingBand(registry); | casting along a surface it touches is not a hit | 9s
+X7:1492	NOT-A-MUTANT (does not build)	ShapeCastHit hit;
+X7:1495	NOT-A-MUTANT (does not build)	std::vector<Candidate> candidates;
+X7:1497	NOT-A-MUTANT (does not build)	size_t order = 0;
+X7:1499	NOT-A-MUTANT (does not build)	const size_t index = order++;
+X7:1500	KILLED	test_shapecast	if (!target.placeable) return; | a sphere big enough to reach the mirrored box still finds nothing: the collider is refused, not miss | 9s
+X7:1501	NOT-A-MUTANT (does not build)	Candidate candidate;
+X7:1502	NOT-A-MUTANT (does not build)	candidate.order = index;
+X7:1503	NOT-A-MUTANT (does not build)	if (!castAgainst(target, probe, caster, motion, length, effective, candidate.hit)) return;
+X7:1504	KILLED	test_shapecast	candidates.push_back(candidate); | FAIL /tmp/w1-mut-s2r/tests/test_shapecast.cpp:281 | 9s
+# X8 src/core/ScriptEngine.cpp lines 1510-1530: 15 candidate statements; suites test_scripts,test_scriptabi,test_character
+X8:1512	NOT-A-MUTANT (does not build)	RandomBinding randomBinding{&registry, entity};
+X8:1514	NOT-A-MUTANT (does not build)	CharacterBinding characterBinding{&registry, &ctx, entity};
+X8:1515	NOT-A-MUTANT (does not build)	const Blocks blocks = MakeBlocks(registry, &randomBinding, &characterBinding);
+X8:1516	KILLED	test_scripts,test_scriptabi,test_character	ctx.input = &blocks.input; | the lift's script added last: the rider is still on the lift | 6s
+X8:1517	KILLED	test_scripts,test_scriptabi	ctx.physics = &blocks.physics; | exit 139 | 6s
+X8:1518	KILLED	test_scriptabi	ctx.animation = &blocks.animation; | a script is handed all twelve blocks, none of them null | 6s
+X8:1519	KILLED	test_scriptabi	ctx.ui = &blocks.ui; | a script is handed all twelve blocks, none of them null | 6s
+X8:1520	KILLED	test_scripts,test_scriptabi,test_character	ctx.data = &blocks.data; | the lift's script added last: the rider is still on the lift | 6s
+X8:1521	KILLED	test_scripts,test_scriptabi	ctx.world = &blocks.world; | loadScene must queue a load | 6s
+X8:1522	KILLED	test_scriptabi	ctx.log = &blocks.log; | a script is handed all twelve blocks, none of them null | 6s
+X8:1523	KILLED	test_scripts,test_scriptabi	ctx.lookup = &blocks.lookup; | exit 139 | 6s
+X8:1524	KILLED	test_scriptabi	ctx.events = &blocks.events; | a script is handed all twelve blocks, none of them null | 7s
+X8:1525	KILLED	test_scripts,test_scriptabi	ctx.timeControl = &blocks.timeControl; | exit 139 | 6s
+X8:1526	KILLED	test_scripts,test_scriptabi	ctx.rng = &blocks.rng; | exit 139 | 6s
+X8:1527	KILLED	test_scripts,test_scriptabi,test_character	ctx.character = &blocks.character; | the lift's script added last: the rider is still on the lift | 6s
+# X9 plugins/sample_scripts/SampleScripts.cpp lines 590-620: 18 candidate statements; suites test_character,test_scripts
+X9:591	SURVIVED		return; |  | 6s
+X9:594	SURVIVED		host->registerScript(host->opaque, "OrbitScript", &orbitScript); |  | 1s
+X9:595	SURVIVED		host->registerScript(host->opaque, "BobScript", &bobScript); |  | 1s
+X9:596	SURVIVED		host->registerScript(host->opaque, "TumbleScript", &tumbleScript); |  | 1s
+X9:597	SURVIVED		host->registerScript(host->opaque, "BreatheScript", &breatheScript); |  | 1s
+X9:598	SURVIVED		host->registerScript(host->opaque, "PlayerScript", &playerScript); |  | 1s
+X9:599	SURVIVED		host->registerScript(host->opaque, "AnimatedPlayerScript", &animatedPlayerScript); |  | 1s
+X9:600	SURVIVED		host->registerScript(host->opaque, "ClickCounterScript", &ClickCounterScript); |  | 1s
+X9:601	SURVIVED		host->registerScript(host->opaque, "PatrolScript", &patrolScript); |  | 1s
+X9:602	SURVIVED		host->registerScript(host->opaque, "MouseLookScript", &mouseLookScript); |  | 1s
+X9:603	SURVIVED		host->registerScript(host->opaque, "MouseTurnScript", &mouseTurnScript); |  | 1s
+X9:604	SURVIVED		host->registerScript(host->opaque, "NameEntryScript", &nameEntryScript); |  | 1s
+X9:605	SURVIVED		host->registerScript(host->opaque, "EventEmitScript", &eventEmitScript); |  | 1s
+X9:606	SURVIVED		host->registerScript(host->opaque, "EventListenScript", &eventListenScript); |  | 1s
+X9:607	SURVIVED		host->registerScript(host->opaque, "TimeStutterScript", &timeStutterScript); |  | 1s
+X9:608	SURVIVED		host->registerScript(host->opaque, "RandomWalkScript", &randomWalkScript); |  | 1s
+X9:609	KILLED	test_scripts	host->registerScript(host->opaque, "PlatformerCharacter", &platformerCharacterScript); | the sample plugin loads with both scripts | 1s
+X9:610	KILLED	test_scripts	host->registerScript(host->opaque, "PlatformLiftScript", &platformLiftScript); | the sample plugin loads with both scripts | 1s
+RR85:85	SURVIVED		if (!finite3(shape.orientation[axis])) return false; |  | 3s	(removed afterwards: PhysicsShape::OfEntity refuses a placement whose axes are not numbers, so the loop could not fire)
+RR326:326	KILLED	test_character	caster.accept.up = up; | a box in a world with up = +z, dropped from 2.000000, walks 12 m over the tiles (0.380000) | 3s
+RR425:425	KILLED	test_character	position += carry * (std::min(blocked.distance, glm::length(carry)) / glm::length(carry)); | a platform that jumps 6 m through a 10 cm wall carries its rider up to the wall and not through it | 3s
+RR616:616	KILLED	test_character	if (!std::isfinite(scaleLateral) || !std::isfinite(scaleUp)) return false; | a capsule under a scale that is not a number is not resized | 3s
+RR654:654	KILLED	test_character	floorThen.rotation = state.floorRotation; | crouching and standing between a turned, scaled platform's move and the rider's keeps its place on it | 2s
+RR655:655	KILLED	test_character	floorThen.scale = state.floorScale; | crouching and standing between a turned, scaled platform's move and the rider's keeps its place on it | 2s
