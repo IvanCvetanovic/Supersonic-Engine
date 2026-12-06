@@ -7,6 +7,7 @@
 #include "TestHarness.hpp"
 #include <cmath>
 
+#include "core/Activation.hpp"
 #include "core/Raycast.hpp"
 #include "core/TransformSystem.hpp"
 
@@ -282,6 +283,264 @@ static void testPerspectiveProjectionIsUnchanged() {
     CHECK_MSG(differing == 0, "the perspective matrix must not have moved by one bit");
 }
 
+
+// --- the collider's own place: its centre offset, capsules, and collider-only entities (card S22b) ---------------
+
+static Ray downZAt(float x, float y = 0.0f) { return Ray{glm::vec3(x, y, 20.0f), glm::vec3(0.0f, 0.0f, -1.0f)}; }
+
+static void testPickHonoursAColliderCentreOffset() {
+    // A box collider tested at the entity's origin ignored `center`: a door whose collider sits on its hinge side was selectable where
+    // the collider was NOT and not where it was.
+    entt::registry registry;
+    const auto entity = registry.create();
+    registry.emplace<TransformComponent>(entity);
+    registry.emplace<RenderableComponent>(entity);
+    BoxColliderComponent& box = registry.emplace<BoxColliderComponent>(entity);
+    box.size = glm::vec3(1.0f);
+    box.center = glm::vec3(3.0f, 0.0f, 0.0f);
+    TransformSystem::UpdateWorldTransforms(registry);
+
+    CHECK_MSG(Raycast::PickEntity(registry, downZAt(3.0f)) == entity, "a ray at x = 3 picks the entity: the collider is there");
+    CHECK_MSG(Raycast::PickEntity(registry, downZAt(0.0f)) == entt::null, "a ray at x = 0 does not: the collider is not");
+
+    // The offset is in the entity's LOCAL space and goes through the whole world matrix: rotated a quarter turn about Z and scaled, the
+    // collider swings to +Y and its centre stretches with the scale.
+    registry.get<TransformComponent>(entity).rotation = glm::vec3(0.0f, 0.0f, glm::radians(90.0f));
+    registry.get<TransformComponent>(entity).scale = glm::vec3(2.0f);
+    TransformSystem::UpdateWorldTransforms(registry);
+    CHECK_MSG(Raycast::PickEntity(registry, downZAt(0.0f, 6.0f)) == entity, "turned and doubled, the collider is at y = 6");
+    CHECK_MSG(Raycast::PickEntity(registry, downZAt(6.0f, 0.0f)) == entt::null, "and no longer at x = 6");
+
+    // A sphere collider's centre counts too.
+    entt::registry spheres;
+    const auto ball = spheres.create();
+    spheres.emplace<TransformComponent>(ball);
+    spheres.emplace<RenderableComponent>(ball);
+    SphereColliderComponent& sphere = spheres.emplace<SphereColliderComponent>(ball);
+    sphere.radius = 0.5f;
+    sphere.center = glm::vec3(0.0f, -4.0f, 0.0f);
+    TransformSystem::UpdateWorldTransforms(spheres);
+    CHECK(Raycast::PickEntity(spheres, downZAt(0.0f, -4.0f)) == ball);
+    CHECK(Raycast::PickEntity(spheres, downZAt(0.0f, 0.0f)) == entt::null);
+}
+
+static void testPickCoversCapsuleColliders() {
+    // A capsule used to fall back to the mesh bounds (a unit cube for a quad), so a tall capsule could not be picked above the cube.
+    entt::registry registry;
+    const auto entity = registry.create();
+    registry.emplace<TransformComponent>(entity);
+    registry.emplace<RenderableComponent>(entity);
+    CapsuleColliderComponent& capsule = registry.emplace<CapsuleColliderComponent>(entity);
+    capsule.radius = 0.5f;
+    capsule.height = 4.0f;
+    capsule.center = glm::vec3(0.0f, 1.0f, 0.0f);
+    TransformSystem::UpdateWorldTransforms(registry);
+
+    CHECK_MSG(Raycast::PickEntity(registry, downZAt(0.0f, 2.8f)) == entity, "the capsule's top cap is pickable, 3 above the origin (centre 1, half height 2)");
+    CHECK_MSG(Raycast::PickEntity(registry, downZAt(0.0f, -0.9f)) == entity, "and its bottom, which is 1 below it");
+    CHECK_MSG(Raycast::PickEntity(registry, downZAt(0.0f, 3.6f)) == entt::null, "nothing above the cap");
+    CHECK_MSG(Raycast::PickEntity(registry, downZAt(0.8f, 1.0f)) == entt::null, "and nothing beside it");
+
+    // The solver's order: a capsule beats a sphere on the same entity, and a box beats both.
+    registry.emplace<SphereColliderComponent>(entity).radius = 9.0f;
+    CHECK_MSG(Raycast::PickEntity(registry, downZAt(5.0f, 0.0f)) == entt::null, "a sphere of 9 is shadowed by the capsule");
+    registry.emplace<BoxColliderComponent>(entity).size = glm::vec3(0.5f);
+    CHECK_MSG(Raycast::PickEntity(registry, downZAt(0.0f, 2.8f)) == entt::null, "and the capsule by a box");
+}
+
+static void testPickCanSeeAColliderOnlyTrigger() {
+    entt::registry registry;
+    const auto trigger = registry.create();
+    registry.emplace<TransformComponent>(trigger, glm::vec3(2.0f, 0.0f, 0.0f));
+    BoxColliderComponent& box = registry.emplace<BoxColliderComponent>(trigger);
+    box.size = glm::vec3(2.0f);
+    box.isTrigger = true;
+    TransformSystem::UpdateWorldTransforms(registry);
+
+    PickOptions withVolumes;
+    withVolumes.includeColliderOnly = true;
+    CHECK_MSG(Raycast::PickEntity(registry, downZAt(2.0f)) == entt::null, "an invisible trigger is not picked by default");
+    CHECK_MSG(Raycast::PickEntity(registry, downZAt(2.0f), PickOptions{}) == entt::null, "nor with the options spelled out");
+    CHECK_MSG(Raycast::PickEntity(registry, downZAt(2.0f), withVolumes) == trigger, "and is picked when volumes are asked for");
+    CHECK_MSG(Raycast::PickEntity(registry, downZAt(4.5f), withVolumes) == entt::null, "but only where it is");
+
+    // Rotated and non-uniformly scaled: the oriented box, not an axis-aligned one around it.
+    registry.get<TransformComponent>(trigger).rotation = glm::vec3(0.0f, 0.0f, glm::radians(45.0f));
+    registry.get<TransformComponent>(trigger).scale = glm::vec3(3.0f, 0.5f, 1.0f);
+    TransformSystem::UpdateWorldTransforms(registry);
+    // Local half sizes (3, 0.5): a long thin bar turned 45 degrees. A point 1.5 along its long axis from the centre is in it; the
+    // same distance along world X is outside it (it is 1.06 from the bar's axis, past its half width of 0.5).
+    const glm::vec3 along = glm::vec3(std::cos(glm::radians(45.0f)), std::sin(glm::radians(45.0f)), 0.0f) * 1.5f;
+    CHECK(Raycast::PickEntity(registry, downZAt(2.0f + along.x, along.y), withVolumes) == trigger);
+    CHECK(Raycast::PickEntity(registry, downZAt(2.0f + 1.5f, 0.0f), withVolumes) == entt::null);
+
+    // A sphere and a capsule are tested as the shapes they are, not as the box around them: a ray through the corner of the bounding
+    // box misses a sphere, and clips only the cap of a capsule.
+    entt::registry shapes;
+    const auto ball = shapes.create();
+    shapes.emplace<TransformComponent>(ball);
+    shapes.emplace<SphereColliderComponent>(ball).radius = 1.0f;
+    const auto pill = shapes.create();
+    shapes.emplace<TransformComponent>(pill, glm::vec3(10.0f, 0.0f, 0.0f));
+    CapsuleColliderComponent& capsule = shapes.emplace<CapsuleColliderComponent>(pill);
+    capsule.radius = 0.5f;
+    capsule.height = 3.0f;
+    TransformSystem::UpdateWorldTransforms(shapes);
+    CHECK(Raycast::PickEntity(shapes, downZAt(0.0f, 0.0f), withVolumes) == ball);
+    CHECK_MSG(Raycast::PickEntity(shapes, downZAt(0.9f, 0.9f), withVolumes) == entt::null, "the corner of a sphere's bounding box is not the sphere");
+    CHECK(Raycast::PickEntity(shapes, downZAt(10.0f, 1.4f), withVolumes) == pill);
+    CHECK_MSG(Raycast::PickEntity(shapes, downZAt(10.4f, 1.4f), withVolumes) == entt::null, "the corner of the capsule's box is not the capsule");
+    CHECK(Raycast::PickEntity(shapes, downZAt(10.4f, 0.0f), withVolumes) == pill);
+
+    // A sphere under a non-uniform scale is the sphere the solver collides as: the longest column's radius, round.
+    shapes.get<TransformComponent>(ball).scale = glm::vec3(1.0f, 3.0f, 2.0f);
+    TransformSystem::UpdateWorldTransforms(shapes);
+    CHECK_MSG(Raycast::PickEntity(shapes, downZAt(0.0f, 2.9f), withVolumes) == ball, "radius 1 under scale (1, 3, 2) is 3 across every axis");
+    CHECK_MSG(Raycast::PickEntity(shapes, downZAt(2.9f, 0.0f), withVolumes) == ball, "and so reaches 3 along X, past the 1 the entity's own X scale gives");
+}
+
+static void testColliderOnlyCompetesByDistanceAndSkipsWhatIsSwitchedOff() {
+    entt::registry registry;
+    // A visible crate at z = -5 and an invisible trigger in front of it, at z = 5, on the same line of sight.
+    const auto crate = registry.create();
+    registry.emplace<TransformComponent>(crate, glm::vec3(0.0f, 0.0f, -5.0f));
+    registry.emplace<RenderableComponent>(crate);
+    const auto trigger = registry.create();
+    registry.emplace<TransformComponent>(trigger, glm::vec3(0.0f, 0.0f, 5.0f));
+    registry.emplace<BoxColliderComponent>(trigger).size = glm::vec3(2.0f);
+    TransformSystem::UpdateWorldTransforms(registry);
+
+    PickOptions withVolumes;
+    withVolumes.includeColliderOnly = true;
+    CHECK_MSG(Raycast::PickEntity(registry, downZAt(0.0f)) == crate, "without volumes the crate is what is under the ray");
+    CHECK_MSG(Raycast::PickEntity(registry, downZAt(0.0f), withVolumes) == trigger, "with volumes the nearer one is");
+    registry.get<TransformComponent>(trigger).position.z = -9.0f;
+    TransformSystem::UpdateWorldTransforms(registry);
+    CHECK_MSG(Raycast::PickEntity(registry, downZAt(0.0f), withVolumes) == crate, "and the crate when it is the nearer");
+
+    // Switched off (card S5), the volume is not in the world and is not picked: neither itself nor under an inactive parent.
+    registry.get<TransformComponent>(trigger).position.z = 5.0f;
+    TransformSystem::UpdateWorldTransforms(registry);
+    CHECK(Raycast::PickEntity(registry, downZAt(0.0f), withVolumes) == trigger);
+    Activation::SetActive(registry, trigger, false);
+    CHECK_MSG(Raycast::PickEntity(registry, downZAt(0.0f), withVolumes) == crate, "a switched-off trigger is not picked");
+    Activation::SetActive(registry, trigger, true);
+
+    const auto holder = registry.create();
+    registry.emplace<TransformComponent>(holder);
+    registry.emplace<HierarchyComponent>(trigger).parent = holder;
+    TransformSystem::UpdateWorldTransforms(registry);
+    CHECK(Raycast::PickEntity(registry, downZAt(0.0f), withVolumes) == trigger);
+    Activation::SetActive(registry, holder, false);
+    CHECK_MSG(Raycast::PickEntity(registry, downZAt(0.0f), withVolumes) == crate, "nor one whose parent is switched off");
+
+    // An entity with a renderable that is hidden is not picked as collider-only (it is not collider-only), and an entity with no world
+    // transform has nothing to be picked at.
+    entt::registry hidden;
+    const auto ghost = hidden.create();
+    hidden.emplace<TransformComponent>(ghost);
+    hidden.emplace<RenderableComponent>(ghost).isVisible = false;
+    hidden.emplace<BoxColliderComponent>(ghost);
+    TransformSystem::UpdateWorldTransforms(hidden);
+    CHECK_MSG(Raycast::PickEntity(hidden, downZAt(0.0f), withVolumes) == entt::null, "an invisible renderable is not made pickable by its collider");
+    const auto bare = hidden.create();
+    hidden.emplace<BoxColliderComponent>(bare);
+    CHECK(Raycast::PickEntity(hidden, downZAt(0.0f), withVolumes) == entt::null);
+}
+
+static float markSdfCapsule(const glm::vec3& p, const glm::vec3& a, const glm::vec3& b, float radius) {
+    const glm::vec3 ab = b - a;
+    const float len2 = glm::dot(ab, ab);
+    const float t = len2 > 0.0f ? glm::clamp(glm::dot(p - a, ab) / len2, 0.0f, 1.0f) : 0.0f;
+    return glm::length(p - (a + ab * t)) - radius;
+}
+
+static void testRaySphereAndCapsuleAreExact() {
+    float tNear = 0.0f;
+    float tFar = 0.0f;
+    // Head on at a sphere of radius 1 at the origin, from 5 away.
+    CHECK(Raycast::IntersectRaySphere(glm::vec3(0.0f, 0.0f, 5.0f), glm::vec3(0.0f, 0.0f, -1.0f), glm::vec3(0.0f), 1.0f, tNear, tFar));
+    CHECK_NEAR(tNear, 4.0f);
+    CHECK_NEAR(tFar, 6.0f);
+    // The parameters scale with the direction's length.
+    CHECK(Raycast::IntersectRaySphere(glm::vec3(0.0f, 0.0f, 5.0f), glm::vec3(0.0f, 0.0f, -2.0f), glm::vec3(0.0f), 1.0f, tNear, tFar));
+    CHECK_NEAR(tNear, 2.0f);
+    CHECK_NEAR(tFar, 3.0f);
+    // From inside: a negative entry, the exit ahead.
+    CHECK(Raycast::IntersectRaySphere(glm::vec3(0.0f), glm::vec3(0.0f, 1.0f, 0.0f), glm::vec3(0.0f), 2.0f, tNear, tFar));
+    CHECK_NEAR(tNear, -2.0f);
+    CHECK_NEAR(tFar, 2.0f);
+    CHECK_MSG(!Raycast::IntersectRaySphere(glm::vec3(0.0f, 3.0f, 5.0f), glm::vec3(0.0f, 0.0f, -1.0f), glm::vec3(0.0f), 1.0f, tNear, tFar), "a miss");
+    CHECK_MSG(!Raycast::IntersectRaySphere(glm::vec3(0.0f, 0.0f, 5.0f), glm::vec3(0.0f, 0.0f, 1.0f), glm::vec3(0.0f), 1.0f, tNear, tFar), "a sphere behind the ray");
+    CHECK_MSG(!Raycast::IntersectRaySphere(glm::vec3(0.0f, 0.0f, 5.0f), glm::vec3(0.0f), glm::vec3(0.0f), 1.0f, tNear, tFar), "a ray with no direction");
+
+    // A capsule from (0,-1,0) to (0,1,0), radius 0.5: side, cap, end on, from inside, a miss.
+    const glm::vec3 a(0.0f, -1.0f, 0.0f);
+    const glm::vec3 b(0.0f, 1.0f, 0.0f);
+    CHECK(Raycast::IntersectRayCapsule(glm::vec3(0.0f, 0.0f, 5.0f), glm::vec3(0.0f, 0.0f, -1.0f), a, b, 0.5f, tNear, tFar));
+    CHECK_NEAR(tNear, 4.5f);
+    CHECK_NEAR(tFar, 5.5f);
+    CHECK(Raycast::IntersectRayCapsule(glm::vec3(0.0f, 5.0f, 0.0f), glm::vec3(0.0f, -1.0f, 0.0f), a, b, 0.5f, tNear, tFar));
+    CHECK_NEAR(tNear, 3.5f);
+    CHECK_NEAR(tFar, 6.5f);
+    // Through the top cap's shoulder: at y = 1.3 the cap's circle has half width sqrt(0.25 - 0.09) = 0.4.
+    CHECK(Raycast::IntersectRayCapsule(glm::vec3(0.0f, 1.3f, 5.0f), glm::vec3(0.0f, 0.0f, -1.0f), a, b, 0.5f, tNear, tFar));
+    CHECK_NEAR(tNear, 4.6f);
+    CHECK_MSG(!Raycast::IntersectRayCapsule(glm::vec3(0.0f, 1.6f, 5.0f), glm::vec3(0.0f, 0.0f, -1.0f), a, b, 0.5f, tNear, tFar), "past the cap");
+    CHECK(Raycast::IntersectRayCapsule(glm::vec3(0.0f), glm::vec3(1.0f, 0.0f, 0.0f), a, b, 0.5f, tNear, tFar));
+    CHECK_NEAR(tNear, -0.5f);
+    CHECK_NEAR(tFar, 0.5f);
+    // A capsule of no length is a sphere.
+    CHECK(Raycast::IntersectRayCapsule(glm::vec3(0.0f, 0.0f, 5.0f), glm::vec3(0.0f, 0.0f, -1.0f), glm::vec3(0.0f), glm::vec3(0.0f), 1.0f, tNear, tFar));
+    CHECK_NEAR(tNear, 4.0f);
+    // Along the axis, off the axis, parallel to it: no divide by zero.
+    CHECK(Raycast::IntersectRayCapsule(glm::vec3(0.2f, -5.0f, 0.0f), glm::vec3(0.0f, 1.0f, 0.0f), a, b, 0.5f, tNear, tFar));
+    CHECK_NEAR(tFar, 5.0f + 1.0f + std::sqrt(0.25f - 0.04f));
+    CHECK(!Raycast::IntersectRayCapsule(glm::vec3(0.7f, -5.0f, 0.0f), glm::vec3(0.0f, 1.0f, 0.0f), a, b, 0.5f, tNear, tFar));
+
+    // The analytic answer against a march along the ray, for rays from all around: the first and last t at which the signed distance to
+    // the capsule is not positive. The march's step bounds the difference.
+    unsigned state = 7u;
+    const auto random = [&state](float low, float high) {
+        state = state * 1664525u + 1013904223u;
+        return low + (high - low) * (static_cast<float>((state >> 8) & 0xFFFFFFu) / 16777216.0f);
+    };
+    int hits = 0;
+    int misses = 0;
+    for (int i = 0; i < 300; ++i) {
+        const glm::vec3 p(random(-1.0f, 1.0f), random(-2.0f, 2.0f), random(-1.0f, 1.0f));
+        const glm::vec3 q(random(-1.0f, 1.0f), random(-2.0f, 2.0f), random(-1.0f, 1.0f));
+        const float radius = random(0.2f, 0.8f);
+        const glm::vec3 origin(random(-4.0f, 4.0f), random(-4.0f, 4.0f), random(-4.0f, 4.0f));
+        // Aimed at a point near the capsule, so that about half of the rays meet it and the other half graze or miss.
+        const glm::vec3 aim = (p + q) * 0.5f + glm::vec3(random(-1.0f, 1.0f), random(-1.0f, 1.0f), random(-1.0f, 1.0f));
+        const glm::vec3 direction = glm::normalize(aim - origin);
+        float first = 1e30f;
+        float last = -1e30f;
+        const float step = 0.002f;
+        for (float t = -12.0f; t <= 12.0f; t += step) {
+            if (markSdfCapsule(origin + direction * t, p, q, radius) <= 0.0f) {
+                first = std::min(first, t);
+                last = std::max(last, t);
+            }
+        }
+        float enter = 0.0f;
+        float leave = 0.0f;
+        const bool hit = Raycast::IntersectRayCapsule(origin, direction, p, q, radius, enter, leave);
+        const bool marched = last >= first && last >= 0.0f;
+        CHECK_MSG(hit == marched, "the analytic test and the march agree on whether the ray meets the capsule");
+        if (hit && marched) {
+            ++hits;
+            CHECK_MSG(std::fabs(enter - first) < 0.02f && std::fabs(leave - last) < 0.02f,
+                      "and where: entry " + std::to_string(enter) + " against " + std::to_string(first) + ", exit " + std::to_string(leave) +
+                          " against " + std::to_string(last));
+        } else {
+            ++misses;
+        }
+    }
+    CHECK_MSG(hits > 30 && misses > 30, "the random rays both hit and miss: " + std::to_string(hits) + " and " + std::to_string(misses));
+}
+
 static void runTests() {
     testRayCentreIsForward();
     testRayIsNotVerticallyMirrored();
@@ -298,6 +557,11 @@ static void runTests() {
     testPerspectiveRaysAreNotParallel();
     testOrthographicSpanIsTheAuthoredHeight();
     testPerspectiveProjectionIsUnchanged();
+    testPickHonoursAColliderCentreOffset();
+    testPickCoversCapsuleColliders();
+    testPickCanSeeAColliderOnlyTrigger();
+    testColliderOnlyCompetesByDistanceAndSkipsWhatIsSwitchedOff();
+    testRaySphereAndCapsuleAreExact();
 }
 
-TEST_MAIN("test_raycast", 28)
+TEST_MAIN("test_raycast", 450)

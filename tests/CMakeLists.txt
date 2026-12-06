@@ -101,6 +101,13 @@ add_engine_test(test_worldshapes)
 # and loads assets/models/monument.gltf for a hull collider, which resolve against the repository root.
 add_engine_test(test_debugdraw)
 set_tests_properties(test_debugdraw PROPERTIES WORKING_DIRECTORY "${SUPERSONIC_SRC}")
+# The editor's Collider tool without its UI (core/ColliderGeometry.hpp, editor/ColliderEdit.hpp, editor/ColliderGizmo.hpp; card S22b): the world
+# description of a collider, the handles on it and what a drag turns into, the projection and its clipping at the camera, the outline held
+# to what the solver collides with (a probe 0.01 outside and inside it, in a real physics step), Fit to bounds, one undo step, and the ImGui
+# layer driven through a headless context. WORKING_DIRECTORY: it loads assets/models/monument.gltf for a hull collider, which resolves
+# against the repository root.
+add_engine_test(test_collideredit)
+set_tests_properties(test_collideredit PROPERTIES WORKING_DIRECTORY "${SUPERSONIC_SRC}")
 # The simulation driver's suite (HU17): created in C0 with what needs no driver - LegacyFrame, a verbatim transcription of the old
 # frame that must reproduce the checkpoints the real app recorded, its own negative control, the corpus fixtures' claims, and
 # source-text cases on what SupersonicApp::Run hands its phases and the order it calls them in; and, from C2 and C3, the frame delta's

@@ -6,6 +6,7 @@
 #include <locale>
 #include <sstream>
 
+#include "core/ColliderGeometry.hpp"
 #include "core/Components.hpp"
 #include "core/ConvexDecomposition.hpp"
 #include "core/ConvexHullCache.hpp"
@@ -17,40 +18,25 @@ namespace Supersonic::DebugDraw {
 
 namespace {
 
-// ---- Which collider an entity has, by the solver's own precedence ----
-//
-// PhysicsSystem gathers Box, then Capsule (not with a Box), then Sphere (not with either), then a Hull (only with none of
-// those and no Heightfield), then a Heightfield (not with Box, Capsule or Sphere): an entity carrying two collides as the
-// first of these and never as the second, so a picture that drew both would show a shape nothing collides with
-// (PhysicsSystem.cpp, the gather; and the same order in the queries).
-enum class Kind { None, Box, Capsule, Sphere, Hull, Heightfield };
+// ---- Which collider an entity has, and where the solver puts it: core/ColliderGeometry.hpp (S22b moved it there unchanged, so that the
+// editor's Collider tool and picking read the same rules) ----
+using ColliderGeometry::BoxPlacement;
+using ColliderGeometry::CapsulePlacement;
+using ColliderGeometry::FieldPlacement;
+using ColliderGeometry::Kind;
+using ColliderGeometry::SpherePlacement;
 
-Kind kindOf(const entt::registry& registry, entt::entity entity) {
-    if (registry.all_of<BoxColliderComponent>(entity)) return Kind::Box;
-    if (registry.all_of<CapsuleColliderComponent>(entity)) return Kind::Capsule;
-    if (registry.all_of<SphereColliderComponent>(entity)) return Kind::Sphere;
-    const bool field = registry.all_of<HeightfieldColliderComponent>(entity);
-    if (!field && registry.all_of<ConvexHullColliderComponent>(entity)) return Kind::Hull;
-    if (field) return Kind::Heightfield;
-    return Kind::None;
-}
+Kind kindOf(const entt::registry& registry, entt::entity entity) { return ColliderGeometry::KindOf(registry, entity); }
+bool isTriggerOf(const entt::registry& registry, entt::entity entity, Kind kind) { return ColliderGeometry::IsTrigger(registry, entity, kind); }
+BoxPlacement placeBox(const glm::mat4& world, const BoxColliderComponent& box) { return ColliderGeometry::PlaceBox(world, box); }
+SpherePlacement placeSphere(const glm::mat4& world, const SphereColliderComponent& sphere) { return ColliderGeometry::PlaceSphere(world, sphere); }
+CapsulePlacement placeCapsule(const glm::mat4& world, const CapsuleColliderComponent& capsule) { return ColliderGeometry::PlaceCapsule(world, capsule); }
+FieldPlacement placeField(const glm::mat4& world) { return ColliderGeometry::PlaceField(world); }
 
 const glm::mat4* worldOf(const entt::registry& registry, entt::entity entity) {
     if (entity == entt::null || !registry.valid(entity)) return nullptr;
     const auto* world = registry.try_get<WorldTransformComponent>(entity);
     return world != nullptr ? &world->matrix : nullptr;
-}
-
-bool isTriggerOf(const entt::registry& registry, entt::entity entity, Kind kind) {
-    switch (kind) {
-    case Kind::Box:         return registry.get<BoxColliderComponent>(entity).isTrigger;
-    case Kind::Capsule:     return registry.get<CapsuleColliderComponent>(entity).isTrigger;
-    case Kind::Sphere:      return registry.get<SphereColliderComponent>(entity).isTrigger;
-    case Kind::Hull:        return registry.get<ConvexHullColliderComponent>(entity).isTrigger;
-    case Kind::Heightfield: return registry.get<HeightfieldColliderComponent>(entity).isTrigger;
-    case Kind::None:        break;
-    }
-    return false;
 }
 
 // The class colour: a trigger is a trigger whatever else it is; then no rigid body is level geometry; then kinematic, asleep,
@@ -70,90 +56,6 @@ WorldShapePass passOf(const DebugDrawSettings& settings) {
 
 uint32_t linesSince(const WorldShapes& shapes, size_t before) {
     return static_cast<uint32_t>(shapes.LineCount() - before);
-}
-
-// ---- Placement: the solver's rules, written out again (PhysicsSystem.cpp, the gather) ----
-
-// The collider's offset from the entity's origin is in the entity's LOCAL space and goes through the whole world matrix as a
-// direction (w = 0), so rotating or scaling the entity swings and stretches it with it.
-glm::vec3 colliderCentre(const glm::mat4& world, const glm::vec3& localCenter) {
-    glm::vec3 centre(world[3]);
-    if (localCenter != glm::vec3(0.0f)) centre += glm::vec3(world * glm::vec4(localCenter, 0.0f));
-    return centre;
-}
-
-struct BoxPlacement {
-    glm::vec3 centre{0.0f};
-    glm::mat3 halfAxes{0.0f};   // column i: world column i times half the size along it
-};
-
-BoxPlacement placeBox(const glm::mat4& world, const BoxColliderComponent& box) {
-    // The world matrix's columns carry rotation AND scale, so a column times a half size is that half extent in the world;
-    // the solver gets there as (column / length) x (half x length), the same vector.
-    const glm::vec3 half = box.size * 0.5f;
-    BoxPlacement placed;
-    placed.centre = colliderCentre(world, box.center);
-    for (int axis = 0; axis < 3; ++axis) placed.halfAxes[axis] = glm::vec3(world[axis]) * half[axis];
-    return placed;
-}
-
-struct SpherePlacement {
-    glm::vec3 centre{0.0f};
-    float radius{0.0f};
-};
-
-SpherePlacement placeSphere(const glm::mat4& world, const SphereColliderComponent& sphere) {
-    // One radius out of three scales: the largest column, as the solver takes it (a non-uniform scale on a sphere errs by
-    // over-reporting).
-    float largest = 0.0f;
-    for (int axis = 0; axis < 3; ++axis) largest = std::max(largest, glm::length(glm::vec3(world[axis])));
-    return SpherePlacement{colliderCentre(world, sphere.center), sphere.radius * largest};
-}
-
-struct CapsulePlacement {
-    glm::vec3 a{0.0f};
-    glm::vec3 b{0.0f};
-    float radius{0.0f};
-};
-
-CapsulePlacement placeCapsule(const glm::mat4& world, const CapsuleColliderComponent& capsule) {
-    // Radius from the larger of the two lateral scales, half the height from the Y one, the straight section whatever of
-    // that is left after the two caps (a capsule shorter than its width is a ball), along the normalised Y column.
-    const float lengthX = glm::length(glm::vec3(world[0]));
-    const float lengthY = glm::length(glm::vec3(world[1]));
-    const float lengthZ = glm::length(glm::vec3(world[2]));
-    const float radius = std::max(capsule.radius * lengthX, capsule.radius * lengthZ);
-    const float halfHeight = std::max(capsule.height * 0.5f * lengthY, radius);
-    const float halfSegment = std::max(halfHeight - radius, 0.0f);
-    const glm::vec3 axis = lengthY > 1e-6f ? glm::vec3(world[1]) / lengthY : glm::vec3(0.0f, 1.0f, 0.0f);
-
-    const glm::vec3 centre = colliderCentre(world, capsule.center);
-    return CapsulePlacement{centre - axis * halfSegment, centre + axis * halfSegment, radius};
-}
-
-// A heightfield is NOT placed like a box: its origin is the world origin, its axes are the NORMALISED columns, and there is
-// ONE scale, the largest column's, so that the local space stays a heightfield (a non-uniform scale would turn a sphere
-// asked of it into an ellipsoid). A vertex is at origin + axes * (VertexAt(x, z) * scale).
-struct FieldPlacement {
-    glm::vec3 origin{0.0f};
-    glm::mat3 axes{1.0f};
-    float scale{1.0f};
-
-    glm::vec3 at(const glm::vec3& local) const { return origin + axes * (local * scale); }
-};
-
-FieldPlacement placeField(const glm::mat4& world) {
-    FieldPlacement placed;
-    placed.origin = glm::vec3(world[3]);
-    float largest = 0.0f;
-    for (int axis = 0; axis < 3; ++axis) {
-        const glm::vec3 column(world[axis]);
-        const float length = glm::length(column);
-        placed.axes[axis] = length > 1e-6f ? column / length : glm::vec3(axis == 0, axis == 1, axis == 2);
-        largest = std::max(largest, length);
-    }
-    placed.scale = largest > 1e-6f ? largest : 1.0f;
-    return placed;
 }
 
 // ---- Drawing one collider ----
@@ -434,10 +336,57 @@ bool ContactPoint(entt::registry& registry, const PhysicsSystem::Contact& contac
     return true;
 }
 
+namespace {
+
+// One collider's lines: the switch of EmitColliders' loop, by the entity's own effective kind. No activation test here: the loop asks
+// it once for every entity, and a caller that draws one chosen entity (the editor's Collider tool, which shows an inactive selection
+// dimmed) decides for itself.
+void emitColliderLines(entt::registry& registry, WorldShapes& shapes, entt::entity entity, Kind kind,
+                       const DebugDrawSettings& settings, const DebugDrawPalette& palette) {
+    const WorldShapePass pass = passOf(settings);
+    const glm::mat4& world = registry.get<WorldTransformComponent>(entity).matrix;
+    const glm::vec4 colour = classColour(registry, entity, isTriggerOf(registry, entity, kind), palette);
+
+    switch (kind) {
+    case Kind::Box: {
+        const BoxPlacement placed = placeBox(world, registry.get<BoxColliderComponent>(entity));
+        shapes.AddOrientedBox(placed.centre, placed.halfAxes, colour, pass);
+        break;
+    }
+    case Kind::Sphere: {
+        const SpherePlacement placed = placeSphere(world, registry.get<SphereColliderComponent>(entity));
+        shapes.AddSphere(placed.centre, placed.radius, colour, 24, pass);
+        break;
+    }
+    case Kind::Capsule: {
+        const CapsulePlacement placed = placeCapsule(world, registry.get<CapsuleColliderComponent>(entity));
+        shapes.AddCapsule(placed.a, placed.b, placed.radius, colour, 24, pass);
+        break;
+    }
+    case Kind::Hull: {
+        const auto& authored = registry.get<ConvexHullColliderComponent>(entity);
+        if (const ConvexDecomposition* hull = ConvexHullCache::For(registry).Get(registry, entity, authored)) {
+            drawHull(shapes, *hull, world, colour, pass);
+        }
+        break;
+    }
+    case Kind::Heightfield: {
+        const auto& authored = registry.get<HeightfieldColliderComponent>(entity);
+        if (const Heightfield* field = HeightfieldCache::For(registry).Get(authored)) {
+            drawHeightfield(shapes, *field, world, settings.heightfieldStride, colour, pass);
+        }
+        break;
+    }
+    case Kind::None:
+        break;
+    }
+}
+
+} // namespace
+
 uint32_t EmitColliders(entt::registry& registry, WorldShapes& shapes, const DebugDrawSettings& settings,
                        const DebugDrawPalette& palette) {
     const size_t before = shapes.LineCount();
-    const WorldShapePass pass = passOf(settings);
 
     // Nothing is held across the loops below: the hull and terrain caches' pointers are valid until the next Trim, which the
     // solver calls at the top of a step, and this runs between steps. The terrain cache is trimmed here as well, because it is
@@ -452,44 +401,18 @@ uint32_t EmitColliders(entt::registry& registry, WorldShapes& shapes, const Debu
         const Kind kind = kindOf(registry, entity);
         if (kind == Kind::None) continue;
         if (anyInactive && !Activation::IsActive(registry, entity)) continue;
-
-        const glm::mat4& world = registry.get<WorldTransformComponent>(entity).matrix;
-        const glm::vec4 colour = classColour(registry, entity, isTriggerOf(registry, entity, kind), palette);
-
-        switch (kind) {
-        case Kind::Box: {
-            const BoxPlacement placed = placeBox(world, registry.get<BoxColliderComponent>(entity));
-            shapes.AddOrientedBox(placed.centre, placed.halfAxes, colour, pass);
-            break;
-        }
-        case Kind::Sphere: {
-            const SpherePlacement placed = placeSphere(world, registry.get<SphereColliderComponent>(entity));
-            shapes.AddSphere(placed.centre, placed.radius, colour, 24, pass);
-            break;
-        }
-        case Kind::Capsule: {
-            const CapsulePlacement placed = placeCapsule(world, registry.get<CapsuleColliderComponent>(entity));
-            shapes.AddCapsule(placed.a, placed.b, placed.radius, colour, 24, pass);
-            break;
-        }
-        case Kind::Hull: {
-            const auto& authored = registry.get<ConvexHullColliderComponent>(entity);
-            if (const ConvexDecomposition* hull = ConvexHullCache::For(registry).Get(registry, entity, authored)) {
-                drawHull(shapes, *hull, world, colour, pass);
-            }
-            break;
-        }
-        case Kind::Heightfield: {
-            const auto& authored = registry.get<HeightfieldColliderComponent>(entity);
-            if (const Heightfield* field = HeightfieldCache::For(registry).Get(authored)) {
-                drawHeightfield(shapes, *field, world, settings.heightfieldStride, colour, pass);
-            }
-            break;
-        }
-        case Kind::None:
-            break;
-        }
+        emitColliderLines(registry, shapes, entity, kind, settings, palette);
     }
+    return linesSince(shapes, before);
+}
+
+uint32_t EmitColliderOf(entt::registry& registry, WorldShapes& shapes, entt::entity entity, const DebugDrawSettings& settings,
+                        const DebugDrawPalette& palette) {
+    const size_t before = shapes.LineCount();
+    if (entity == entt::null || !registry.valid(entity) || !registry.all_of<WorldTransformComponent>(entity)) return 0;
+    const Kind kind = kindOf(registry, entity);
+    if (kind == Kind::None) return 0;
+    emitColliderLines(registry, shapes, entity, kind, settings, palette);
     return linesSince(shapes, before);
 }
 

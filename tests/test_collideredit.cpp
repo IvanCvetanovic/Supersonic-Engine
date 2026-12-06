@@ -1,0 +1,1103 @@
+// The editor's Collider tool without any UI (card S22b): the world description of a collider, the handles on it, what a drag turns
+// into, the projection to the screen and its clipping at the camera, the outline, Fit to mesh bounds - and the one claim that matters
+// more than the rest, that the OUTLINE IS THE SHAPE THE SOLVER COLLIDES WITH, asked of the solver itself.
+//
+// A tool nobody can drive from a script is held by what is arithmetic in it: every case here puts a number on something the tool does
+// (a face moves by the distance the mouse moved and the opposite face does not move, in a rotated, non-uniformly scaled, parented
+// box, through a perspective and an orthographic camera) rather than by "it draws something". The ImGui layer's own cases are in the
+// second half of the file.
+
+#include "TestHarness.hpp"
+
+#include "core/ColliderGeometry.hpp"
+#include "core/Components.hpp"
+#include "core/DebugDraw.hpp"
+#include "core/PhysicsSettings.hpp"
+#include "core/PhysicsSystem.hpp"
+#include "core/Raycast.hpp"
+#include "core/TransformSystem.hpp"
+#include "core/WorldShapes.hpp"
+#include "editor/ColliderEdit.hpp"
+#include "editor/EditHistory.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <cstring>
+#include <memory>
+#include <string>
+#include <vector>
+
+using namespace Supersonic;
+using ColliderGeometry::Kind;
+
+namespace {
+
+// ---- A world to build things in ----
+
+const glm::vec2 kViewPos(100.0f, 50.0f);
+const glm::vec2 kViewSize(800.0f, 600.0f);
+
+float degrees(float radians) { return radians * 57.29577951308232f; }
+
+entt::entity addTransformed(entt::registry& registry, const glm::vec3& position, const glm::vec3& rotation = glm::vec3(0.0f),
+                            const glm::vec3& scale = glm::vec3(1.0f), entt::entity parent = entt::null) {
+    const entt::entity entity = registry.create();
+    TransformComponent& transform = registry.emplace<TransformComponent>(entity);
+    transform.position = position;
+    transform.rotation = rotation;
+    transform.scale = scale;
+    if (parent != entt::null) registry.emplace<HierarchyComponent>(entity).parent = parent;
+    return entity;
+}
+
+void freeSpace(entt::registry& registry) {
+    PhysicsSettings settings;
+    settings.gravity = glm::vec3(0.0f);
+    registry.ctx().insert_or_assign<PhysicsSettings>(std::move(settings));
+}
+
+// A camera at `position` looking at `target`, perspective or orthographic, for the viewport above.
+CameraComponent cameraAt(const glm::vec3& position, const glm::vec3& target, bool orthographic) {
+    CameraComponent camera;
+    camera.position = position;
+    const glm::vec3 front = glm::normalize(target - position);
+    camera.yaw = degrees(std::atan2(front.z, front.x));
+    camera.pitch = degrees(std::asin(front.y));
+    camera.aspect = kViewSize.x / kViewSize.y;
+    camera.fov = 50.0f;
+    camera.nearPlane = 0.1f;
+    camera.farPlane = 200.0f;
+    if (orthographic) {
+        camera.projection = CameraComponent::Projection::Orthographic;
+        camera.orthoHeight = 14.0f;
+    }
+    camera.updateCameraVectors();
+    return camera;
+}
+
+glm::mat4 viewProjOf(const CameraComponent& camera) { return camera.getProjectionMatrix() * camera.getViewMatrix(); }
+
+glm::vec2 screenOf(const CameraComponent& camera, const glm::vec3& point) {
+    glm::vec2 out(-1.0f);
+    const bool ok = ColliderEdit::ProjectPoint(viewProjOf(camera), kViewPos, kViewSize, point, out);
+    CHECK_MSG(ok, "a point in front of the camera projects");
+    return out;
+}
+
+Ray rayAtScreen(const CameraComponent& camera, const glm::vec2& screen) {
+    return Raycast::ScreenPointToRay(screen - kViewPos, kViewSize, camera);
+}
+
+// The ray the mouse makes when it is over `point`.
+Ray rayThrough(const CameraComponent& camera, const glm::vec3& point) { return rayAtScreen(camera, screenOf(camera, point)); }
+
+bool isFinite(const glm::vec3& v) { return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z); }
+bool near3(const glm::vec3& a, const glm::vec3& b, float eps = 1e-4f) { return glm::length(a - b) <= eps; }
+
+bool sameBits(float a, float b) { return std::memcmp(&a, &b, sizeof(float)) == 0; }
+
+ColliderGeometry::World describe(const entt::registry& registry, entt::entity entity) {
+    ColliderGeometry::World world;
+    const bool ok = ColliderGeometry::DescribeEffective(registry, entity, world);
+    CHECK_MSG(ok, "the entity has a collider the world description covers");
+    return world;
+}
+
+glm::vec3 facePoint(const ColliderGeometry::World& shape, int axis, int sign) {
+    return shape.centre + shape.axes[axis] * (static_cast<float>(sign) * shape.halfExtent[axis]);
+}
+
+const ColliderEdit::Handle* findHandle(const std::vector<ColliderEdit::Handle>& handles, ColliderEdit::Handle::Role role, int axis,
+                                       int sign) {
+    for (const ColliderEdit::Handle& handle : handles) {
+        if (handle.role == role && handle.axis == axis && handle.sign == sign) return &handle;
+    }
+    return nullptr;
+}
+
+const ColliderEdit::Handle* findRadius(const std::vector<ColliderEdit::Handle>& handles) {
+    for (const ColliderEdit::Handle& handle : handles) {
+        if (handle.role == ColliderEdit::Handle::Role::Radius) return &handle;
+    }
+    return nullptr;
+}
+
+// A deterministic stream of numbers (the suite must give the same answer on every machine).
+struct Lcg {
+    uint32_t state{12345u};
+    float next() {
+        state = state * 1664525u + 1013904223u;
+        return static_cast<float>((state >> 8) & 0xFFFFFFu) / 16777216.0f;
+    }
+    float range(float low, float high) { return low + (high - low) * next(); }
+};
+
+// ---- Asking the solver ----
+
+constexpr float kProbeRadius = 0.05f;
+
+// How many contacts of ONE real physics step involve `target`, with a small dynamic TRIGGER sphere at `centre`. The probe has a
+// rigid body (mass 1, no gravity in this world, not kinematic) because two immovable proxies are skipped by the broad phase and a
+// bodiless sphere would never report; and it is itself a trigger so that nothing is resolved. One Update, so nothing has time to
+// fall asleep, and at rest the pair margin is zero: an overlap of 0.01 is a contact and a gap of 0.01 is not.
+int probeContacts(entt::registry& registry, entt::entity target, const glm::vec3& centre) {
+    const entt::entity probe = registry.create();
+    registry.emplace<TransformComponent>(probe).position = centre;
+    registry.emplace<RigidBodyComponent>(probe).mass = 1.0f;
+    SphereColliderComponent& ball = registry.emplace<SphereColliderComponent>(probe);
+    ball.radius = kProbeRadius;
+    ball.isTrigger = true;
+
+    std::vector<PhysicsSystem::Contact> contacts;
+    PhysicsSystem::Update(registry, 1.0f / 60.0f, &contacts);
+    int touching = 0;
+    for (const PhysicsSystem::Contact& contact : contacts) {
+        if ((contact.a == probe && contact.b == target) || (contact.a == target && contact.b == probe)) ++touching;
+    }
+    registry.destroy(probe);
+    return touching;
+}
+
+// The outward normal of the shape at a point ON its surface (the sum of the faces' normals on an edge or a corner), or false when the
+// point is not on the surface: the check that the outline lies on the surface it claims to be the outline of.
+bool surfaceNormal(const ColliderGeometry::World& shape, const glm::vec3& x, glm::vec3& normal) {
+    constexpr float kOn = 2e-3f;
+    switch (shape.kind) {
+    case Kind::Box: {
+        glm::vec3 sum(0.0f);
+        bool any = false;
+        for (int axis = 0; axis < 3; ++axis) {
+            const float along = glm::dot(x - shape.centre, shape.axes[axis]);
+            if (std::fabs(along) > shape.halfExtent[axis] + kOn) return false;
+            if (std::fabs(std::fabs(along) - shape.halfExtent[axis]) <= kOn) {
+                sum += shape.axes[axis] * (along > 0.0f ? 1.0f : -1.0f);
+                any = true;
+            }
+        }
+        if (!any) return false;
+        normal = glm::normalize(sum);
+        return true;
+    }
+    case Kind::Sphere: {
+        if (std::fabs(glm::length(x - shape.centre) - shape.radius) > kOn) return false;
+        normal = glm::normalize(x - shape.centre);
+        return true;
+    }
+    case Kind::Capsule: {
+        const glm::vec3 low = shape.centre - shape.axes[1] * shape.halfSegment;
+        const float along = glm::clamp(glm::dot(x - low, shape.axes[1]), 0.0f, 2.0f * shape.halfSegment);
+        const glm::vec3 nearest = low + shape.axes[1] * along;
+        if (std::fabs(glm::length(x - nearest) - shape.radius) > kOn) return false;
+        normal = glm::normalize(x - nearest);
+        return true;
+    }
+    default:
+        return false;
+    }
+}
+
+// A probe 0.01 clear of a surface point whose outward normal is `normal` touches nothing, and one 0.01 into it touches.
+void holdSurfacePointToTheSolver(entt::registry& registry, entt::entity target, const glm::vec3& at, const glm::vec3& normal,
+                                 const std::string& what) {
+    const glm::vec3 n = glm::normalize(normal);
+    const int outside = probeContacts(registry, target, at + n * (kProbeRadius + 0.01f));
+    const int inside = probeContacts(registry, target, at + n * (kProbeRadius - 0.01f));
+    CHECK_MSG(outside == 0, what + ": a probe 0.01 outside the outline touches the collider (" + std::to_string(outside) + " contacts)");
+    CHECK_MSG(inside >= 1, what + ": a probe 0.01 inside the outline does not touch the collider");
+}
+
+// ---- Projection ----
+
+void testProjectionRoundTripsWithScreenPointToRay() {
+    // ProjectPoint followed by ScreenPointToRay: the ray passes through the point. It is the guard on the Y sign the comment in
+    // Raycast.cpp is about (a projection that took the OpenGL convention would mirror every handle about the horizontal centreline).
+    Lcg rng;
+    int perspectiveChecked = 0;
+    int orthographicChecked = 0;
+    for (const bool orthographic : {false, true}) {
+        // The tilted orthographic camera is the editor's 2D view with the yaw and pitch it was left at.
+        const CameraComponent camera = cameraAt(glm::vec3(3.0f, 4.0f, 11.0f), glm::vec3(0.5f, 0.0f, 0.0f), orthographic);
+        for (int i = 0; i < 200; ++i) {
+            const glm::vec3 point(rng.range(-4.0f, 4.0f), rng.range(-3.0f, 3.0f), rng.range(-4.0f, 4.0f));
+            glm::vec2 screen(0.0f);
+            if (!ColliderEdit::ProjectPoint(viewProjOf(camera), kViewPos, kViewSize, point, screen)) continue;
+            const Ray ray = rayAtScreen(camera, screen);
+            const glm::vec3 toPoint = point - ray.origin;
+            const float along = glm::dot(toPoint, ray.direction);
+            const float missBy = glm::length(toPoint - ray.direction * along);
+            CHECK_MSG(missBy < 1e-3f, std::string(orthographic ? "orthographic" : "perspective") + ": the ray through the projected point passes " +
+                                          std::to_string(missBy) + " from it");
+            (orthographic ? orthographicChecked : perspectiveChecked)++;
+        }
+    }
+    CHECK_MSG(perspectiveChecked > 150 && orthographicChecked > 150, "the cases were not vacuous");
+
+    // Up is up: a point above the view's centre lands nearer the top of the viewport (a smaller y), left is left.
+    const CameraComponent camera = cameraAt(glm::vec3(0.0f, 0.0f, 10.0f), glm::vec3(0.0f), false);
+    const glm::vec2 centre = screenOf(camera, glm::vec3(0.0f));
+    CHECK_MSG(near3(glm::vec3(centre, 0.0f), glm::vec3(kViewPos + kViewSize * 0.5f, 0.0f), 0.01f), "the target is the viewport's middle");
+    CHECK_MSG(screenOf(camera, glm::vec3(0.0f, 1.0f, 0.0f)).y < centre.y, "a point above projects above");
+    CHECK_MSG(screenOf(camera, glm::vec3(1.0f, 0.0f, 0.0f)).x > centre.x, "a point to the right projects to the right");
+}
+
+void testSegmentsAreClippedAtTheNearPlane() {
+    // A camera inside a large box (a trigger that contains the camera): every edge of the outline either projects to a segment
+    // whose endpoints are finite and are where the part of the edge in front of the eye projects to, or is not drawn.
+    entt::registry registry;
+    const entt::entity box = addTransformed(registry, glm::vec3(0.0f, 0.0f, 0.0f), glm::vec3(0.0f), glm::vec3(1.0f));
+    BoxColliderComponent& collider = registry.emplace<BoxColliderComponent>(box);
+    collider.size = glm::vec3(30.0f, 20.0f, 40.0f);
+    collider.isTrigger = true;
+    TransformSystem::UpdateWorldTransforms(registry);
+
+    const CameraComponent camera = cameraAt(glm::vec3(1.0f, 0.5f, 2.0f), glm::vec3(0.0f, 0.0f, -10.0f), false);
+    const glm::mat4 viewProj = viewProjOf(camera);
+    const glm::vec3 centre = camera.position;
+
+    std::vector<ColliderEdit::Segment> outline;
+    CHECK(ColliderEdit::Outline(registry, box, Kind::Box, outline));
+    CHECK_EQ(static_cast<int>(outline.size()), 12);
+
+    // The clip-space w of a point is its distance in front of the eye along the view direction.
+    const auto depthOf = [&](const glm::vec3& p) { return glm::dot(p - centre, camera.front); };
+    // The projection computed here, independently of ProjectPoint, for a point known to be in front.
+    const auto expectedScreen = [&](const glm::vec3& p) {
+        const glm::vec4 clip = viewProj * glm::vec4(p, 1.0f);
+        const glm::vec2 ndc(clip.x / clip.w, clip.y / clip.w);
+        return kViewPos + (ndc * 0.5f + 0.5f) * kViewSize;
+    };
+
+    // The ends are compared at a clip w of a quarter of a unit: at the default 1e-3 the world-space arithmetic done here and the clip-space
+    // interpolation ProjectSegment does differ by the float error of a sum of terms of size 20, which is 0.4 percent of that w.
+    constexpr float kClipAt = 0.25f;
+    int drawn = 0;
+    int straddling = 0;
+    int dropped = 0;
+    for (const ColliderEdit::Segment& edge : outline) {
+        glm::vec2 outA(0.0f);
+        glm::vec2 outB(0.0f);
+        const bool visible = ColliderEdit::ProjectSegment(viewProj, kViewPos, kViewSize, edge.a, edge.b, outA, outB, kClipAt);
+        const float depthA = depthOf(edge.a);
+        const float depthB = depthOf(edge.b);
+        const bool anyInFront = depthA > kClipAt || depthB > kClipAt;
+        CHECK_MSG(visible == anyInFront, "a segment is drawn exactly when part of it is in front of the clip plane");
+        if (!visible) {
+            ++dropped;
+            continue;
+        }
+        ++drawn;
+        CHECK_MSG(std::isfinite(outA.x) && std::isfinite(outA.y) && std::isfinite(outB.x) && std::isfinite(outB.y), "finite endpoints");
+
+        // Each end is the projection of the point of the segment at that end, or of the point where it crosses the clip plane.
+        const auto keptEnd = [&](const glm::vec3& own, float ownDepth, const glm::vec3& other, float otherDepth) {
+            if (ownDepth > kClipAt) return expectedScreen(own);
+            const float t = (kClipAt - ownDepth) / (otherDepth - ownDepth);
+            return expectedScreen(own + (other - own) * t);
+        };
+        const glm::vec2 wantA = keptEnd(edge.a, depthA, edge.b, depthB);
+        const glm::vec2 wantB = keptEnd(edge.b, depthB, edge.a, depthA);
+        const float scale = std::max({1.0f, std::fabs(wantA.x), std::fabs(wantA.y), std::fabs(wantB.x), std::fabs(wantB.y)});
+        CHECK_MSG(glm::length(outA - wantA) < 1e-3f * scale && glm::length(outB - wantB) < 1e-3f * scale,
+                  "the ends are where the part in front projects to, not a mirrored image");
+        if (depthA <= kClipAt || depthB <= kClipAt) ++straddling;
+    }
+    CHECK_MSG(drawn > 0 && straddling > 0 && dropped > 0, "the box has edges in front, edges that cross the eye's plane and edges wholly behind: " +
+                                                              std::to_string(drawn) + " drawn, " + std::to_string(straddling) + " straddling, " +
+                                                              std::to_string(dropped) + " dropped");
+
+    // At the default clip every edge is still either finite or not drawn, and it is drawn exactly when part of it is in front.
+    for (const ColliderEdit::Segment& edge : outline) {
+        glm::vec2 outA(0.0f);
+        glm::vec2 outB(0.0f);
+        const bool visible = ColliderEdit::ProjectSegment(viewProj, kViewPos, kViewSize, edge.a, edge.b, outA, outB);
+        CHECK_MSG(visible == (depthOf(edge.a) > ColliderEdit::kMinW || depthOf(edge.b) > ColliderEdit::kMinW), "the default clip decides the same way");
+        if (visible) CHECK_MSG(std::isfinite(outA.x) && std::isfinite(outA.y) && std::isfinite(outB.x) && std::isfinite(outB.y), "and is finite");
+    }
+
+    // A segment from in front of the eye to behind it is shortened to the part in front: the far end of what is kept is the clip
+    // point, not the endpoint (which would project mirrored).
+    glm::vec2 a(0.0f);
+    glm::vec2 b(0.0f);
+    const glm::vec3 inFront = centre + camera.front * 5.0f;
+    const glm::vec3 behind = centre - camera.front * 5.0f + camera.right * 2.0f;
+    CHECK(ColliderEdit::ProjectSegment(viewProj, kViewPos, kViewSize, inFront, behind, a, b));
+    CHECK_MSG(near3(glm::vec3(a, 0.0f), glm::vec3(screenOf(camera, inFront), 0.0f), 1e-2f), "the end that is in front is where it was");
+    glm::vec2 plain(0.0f);
+    CHECK_MSG(!ColliderEdit::ProjectPoint(viewProj, kViewPos, kViewSize, behind, plain), "the point behind the eye does not project");
+    CHECK_MSG(std::fabs(b.x) < 1e6f && std::fabs(b.y) < 1e6f, "and the clipped end is a finite place on the screen");
+
+    // A segment wholly behind the eye is not drawn.
+    CHECK_MSG(!ColliderEdit::ProjectSegment(viewProj, kViewPos, kViewSize, centre - camera.front * 2.0f, centre - camera.front * 7.0f + camera.right,
+                                            a, b),
+              "a segment wholly behind returns false");
+
+    // An orthographic view has no eye: the same point behind the camera projects (w = 1), and so does the segment.
+    const CameraComponent ortho = cameraAt(glm::vec3(1.0f, 0.5f, 2.0f), glm::vec3(0.0f, 0.0f, -10.0f), true);
+    glm::vec2 orthoOut(0.0f);
+    CHECK_MSG(ColliderEdit::ProjectPoint(viewProjOf(ortho), kViewPos, kViewSize, behind, orthoOut) && std::isfinite(orthoOut.x),
+              "orthographic: the point behind the camera projects");
+    CHECK_MSG(ColliderEdit::ProjectSegment(viewProjOf(ortho), kViewPos, kViewSize, inFront, behind, a, b), "orthographic: and so does the segment");
+}
+
+void testHandlesBehindTheCameraAreDropped() {
+    // A box behind the eye: every handle is behind it. The directions are not along the view, so it is the position that drops them.
+    entt::registry registry;
+    const entt::entity behind = addTransformed(registry, glm::vec3(0.0f, 0.0f, 6.0f));
+    registry.emplace<BoxColliderComponent>(behind).size = glm::vec3(2.0f);
+    // A box in front, the control: its faces seen from the side are all offered but the two that point down the view.
+    const entt::entity front = addTransformed(registry, glm::vec3(0.0f, 0.0f, -6.0f));
+    registry.emplace<BoxColliderComponent>(front).size = glm::vec3(2.0f);
+    TransformSystem::UpdateWorldTransforms(registry);
+
+    const CameraComponent camera = cameraAt(glm::vec3(0.0f, 0.0f, 0.0f), glm::vec3(0.0f, 0.0f, -1.0f), false);
+    CHECK_MSG(ColliderEdit::HandlesFor(registry, behind, camera, false).empty(), "a box behind the camera has no handles");
+    const std::vector<ColliderEdit::Handle> ahead = ColliderEdit::HandlesFor(registry, front, camera, false);
+    CHECK_MSG(ahead.size() == 4 && findHandle(ahead, ColliderEdit::Handle::Role::Face, 0, 1) != nullptr &&
+                  findHandle(ahead, ColliderEdit::Handle::Role::Face, 2, 1) == nullptr,
+              "the control: the box in front keeps its four side faces and drops the two along the view (" + std::to_string(ahead.size()) + ")");
+
+    // A box the camera is inside, big enough that a face is behind the eye: that face's handle is gone and the others stay.
+    const entt::entity around = addTransformed(registry, glm::vec3(0.0f, 0.0f, 0.0f));
+    registry.emplace<BoxColliderComponent>(around).size = glm::vec3(8.0f, 8.0f, 8.0f);
+    TransformSystem::UpdateWorldTransforms(registry);
+    const CameraComponent inside = cameraAt(glm::vec3(0.0f, 0.0f, 1.0f), glm::vec3(2.0f, 0.0f, -3.0f), false);
+    for (const ColliderEdit::Handle& handle : ColliderEdit::HandlesFor(registry, around, inside, false)) {
+        CHECK_MSG(glm::dot(handle.position - inside.position, inside.front) > inside.nearPlane, "every handle offered is in front of the near plane");
+    }
+}
+
+// ---- Which collider ----
+
+void testEffectiveColliderFollowsTheSolversPriority() {
+    entt::registry registry;
+    freeSpace(registry);
+
+    const auto make = [&](bool box, bool capsule, bool sphere, bool hull, bool field) {
+        const entt::entity entity = addTransformed(registry, glm::vec3(0.0f));
+        if (box) registry.emplace<BoxColliderComponent>(entity).size = glm::vec3(1.0f);
+        if (capsule) registry.emplace<CapsuleColliderComponent>(entity);
+        if (sphere) registry.emplace<SphereColliderComponent>(entity).radius = 3.0f;
+        if (hull) registry.emplace<ConvexHullColliderComponent>(entity).sourcePath = "assets/models/monument.gltf";
+        if (field) registry.emplace<HeightfieldColliderComponent>(entity);
+        return entity;
+    };
+
+    CHECK(ColliderEdit::Effective(registry, make(false, false, false, false, false)) == Kind::None);
+    CHECK(ColliderEdit::Effective(registry, make(true, true, true, true, true)) == Kind::Box);
+    CHECK(ColliderEdit::Effective(registry, make(false, true, true, true, true)) == Kind::Capsule);
+    CHECK(ColliderEdit::Effective(registry, make(false, false, true, true, true)) == Kind::Sphere);
+    // A hull is skipped by a heightfield (and by the three above), a heightfield by the three above only: with both, the field.
+    CHECK(ColliderEdit::Effective(registry, make(false, false, false, true, true)) == Kind::Heightfield);
+    CHECK(ColliderEdit::Effective(registry, make(false, false, false, true, false)) == Kind::Hull);
+    CHECK(ColliderEdit::Effective(registry, make(false, false, false, false, true)) == Kind::Heightfield);
+
+    CHECK(ColliderEdit::Editable(Kind::Box) && ColliderEdit::Editable(Kind::Capsule) && ColliderEdit::Editable(Kind::Sphere));
+    CHECK(!ColliderEdit::Editable(Kind::Hull) && !ColliderEdit::Editable(Kind::Heightfield) && !ColliderEdit::Editable(Kind::None));
+
+    // The shadowed ones, in the solver's order: every collider the entity carries that it does not collide as.
+    const entt::entity all = make(true, true, true, true, true);
+    const std::vector<Kind> shadowed = ColliderEdit::Shadowed(registry, all);
+    CHECK_MSG(shadowed.size() == 4 && shadowed[0] == Kind::Capsule && shadowed[1] == Kind::Sphere && shadowed[2] == Kind::Hull &&
+                  shadowed[3] == Kind::Heightfield,
+              "a box shadows the other four");
+    CHECK(ColliderEdit::Shadowed(registry, make(false, false, false, true, true)).size() == 1);   // the hull, under the field
+    CHECK(ColliderEdit::Shadowed(registry, make(true, false, false, false, false)).empty());
+    CHECK(ColliderEdit::Shadowed(registry, make(false, false, false, false, false)).empty());
+
+    // A hull or a field alone: a kind for the outline, no handles, and no world description.
+    const CameraComponent camera = cameraAt(glm::vec3(0.0f, 1.0f, 8.0f), glm::vec3(0.0f), false);
+    TransformSystem::UpdateWorldTransforms(registry);
+    const entt::entity hull = make(false, false, false, true, false);
+    const entt::entity field = make(false, false, false, false, true);
+    TransformSystem::UpdateWorldTransforms(registry);
+    CHECK(ColliderEdit::HandlesFor(registry, hull, camera, false).empty() && ColliderEdit::HandlesFor(registry, field, camera, false).empty());
+    ColliderGeometry::World unused;
+    CHECK(!ColliderGeometry::DescribeEffective(registry, hull, unused) && !ColliderGeometry::DescribeEffective(registry, field, unused));
+
+    // The solver agrees with the order: a box 1 across with a sphere of 3 beside it collides as the box. A probe 1.2 from the centre
+    // touches nothing (it is outside the box and inside the sphere that is not collided), and one 0.3 from the centre touches. A world
+    // of its own, so that the other entities above do not overlap it.
+    entt::registry alone;
+    freeSpace(alone);
+    const entt::entity both = addTransformed(alone, glm::vec3(0.0f));
+    alone.emplace<BoxColliderComponent>(both).size = glm::vec3(1.0f);
+    alone.emplace<SphereColliderComponent>(both).radius = 3.0f;
+    TransformSystem::UpdateWorldTransforms(alone);
+    CHECK_MSG(probeContacts(alone, both, glm::vec3(1.2f, 0.0f, 0.0f)) == 0, "the solver collides it as the box: a probe at 1.2 touches nothing");
+    CHECK_MSG(probeContacts(alone, both, glm::vec3(0.3f, 0.0f, 0.0f)) >= 1, "and one inside the box touches it");
+    const entt::entity pill = addTransformed(alone, glm::vec3(10.0f, 0.0f, 0.0f));
+    alone.emplace<CapsuleColliderComponent>(pill).radius = 0.25f;
+    alone.emplace<SphereColliderComponent>(pill).radius = 3.0f;
+    TransformSystem::UpdateWorldTransforms(alone);
+    CHECK_MSG(probeContacts(alone, pill, glm::vec3(11.5f, 0.0f, 0.0f)) == 0 && probeContacts(alone, pill, glm::vec3(10.2f, 0.0f, 0.0f)) >= 1,
+              "a capsule beats a sphere in the solver, as it does here");
+}
+
+void testTheWorldDescriptionIsTheSolversPlacement() {
+    // A parented, rotated, non-uniformly scaled entity with an offset centre: the description is what PlaceBox, PlaceSphere and
+    // PlaceCapsule (the debug view's own, moved to ColliderGeometry) give, in the terms the editing arithmetic needs.
+    entt::registry registry;
+    const entt::entity parent = addTransformed(registry, glm::vec3(1.0f, 2.0f, 3.0f), glm::vec3(0.2f, 0.5f, -0.3f), glm::vec3(1.5f));
+    const entt::entity entity = addTransformed(registry, glm::vec3(0.3f, 0.4f, -0.2f), glm::vec3(0.1f, 0.4f, -0.3f),
+                                               glm::vec3(1.0f, 2.0f, 0.5f), parent);
+    BoxColliderComponent& box = registry.emplace<BoxColliderComponent>(entity);
+    box.size = glm::vec3(1.0f, 1.5f, 2.0f);
+    box.center = glm::vec3(0.2f, -0.1f, 0.3f);
+    box.isTrigger = true;
+    TransformSystem::UpdateWorldTransforms(registry);
+    const glm::mat4& world = registry.get<WorldTransformComponent>(entity).matrix;
+
+    const ColliderGeometry::World shape = describe(registry, entity);
+    const ColliderGeometry::BoxPlacement placed = ColliderGeometry::PlaceBox(world, box);
+    CHECK(shape.kind == Kind::Box && shape.isTrigger);
+    CHECK_MSG(near3(shape.centre, placed.centre, 1e-5f), "the centre carries the offset through the whole matrix");
+    for (int axis = 0; axis < 3; ++axis) {
+        CHECK_NEAR(glm::length(shape.axes[axis]), 1.0f);
+        CHECK_NEAR(shape.scale[axis], glm::length(glm::vec3(world[axis])));
+        CHECK_MSG(near3(shape.axes[axis] * shape.halfExtent[axis], placed.halfAxes[axis], 1e-5f), "axis " + std::to_string(axis) + " x its half extent is the column x half the size");
+    }
+
+    // Each kind the entity carries has a description of its own, the shadowed ones included.
+    registry.emplace<SphereColliderComponent>(entity).radius = 0.5f;
+    registry.emplace<CapsuleColliderComponent>(entity);
+    ColliderGeometry::World other;
+    CHECK(ColliderGeometry::Describe(registry, entity, Kind::Sphere, other) && other.kind == Kind::Sphere);
+    CHECK_NEAR(other.radius, 0.5f * std::max({shape.scale.x, shape.scale.y, shape.scale.z}));
+    CHECK_MSG(ColliderGeometry::Describe(registry, entity, Kind::Capsule, other) && other.kind == Kind::Capsule, "and the capsule");
+    CHECK_NEAR(other.radius, 0.5f * std::max(shape.scale.x, shape.scale.z));
+    CHECK(!ColliderGeometry::Describe(registry, entity, Kind::Hull, other));
+    CHECK(!ColliderGeometry::Describe(registry, entity, Kind::None, other));
+
+    // A zero-length column has the identity axis, as the solver has it, and a scale of zero.
+    registry.get<TransformComponent>(entity).scale = glm::vec3(1.0f, 0.0f, 1.0f);
+    TransformSystem::UpdateWorldTransforms(registry);
+    const ColliderGeometry::World flat = describe(registry, entity);
+    CHECK_MSG(near3(flat.axes[1], glm::vec3(0.0f, 1.0f, 0.0f), 1e-6f), "a flattened axis has the identity direction, as the solver gives it");
+    CHECK_NEAR(flat.halfExtent.y, 0.0f);
+
+    // No world transform, no description.
+    const entt::entity bare = registry.create();
+    registry.emplace<BoxColliderComponent>(bare);
+    ColliderGeometry::World none;
+    CHECK(!ColliderGeometry::DescribeEffective(registry, bare, none));
+}
+
+// ---- Dragging ----
+
+void testFaceDragMovesOneFaceAndKeepsTheOppositeFixed() {
+    for (const bool orthographic : {false, true}) {
+        const std::string view = orthographic ? "orthographic: " : "perspective: ";
+        entt::registry registry;
+        const entt::entity parent = addTransformed(registry, glm::vec3(1.0f, 2.0f, -1.0f), glm::vec3(0.0f), glm::vec3(1.5f));
+        const entt::entity box = addTransformed(registry, glm::vec3(0.4f, -0.3f, 0.2f), glm::vec3(0.0f, 0.0f, glm::radians(30.0f)),
+                                                glm::vec3(2.0f, 1.0f, 1.0f), parent);
+        BoxColliderComponent& collider = registry.emplace<BoxColliderComponent>(box);
+        collider.size = glm::vec3(1.0f, 1.4f, 0.8f);
+        collider.center = glm::vec3(0.15f, -0.1f, 0.2f);
+        TransformSystem::UpdateWorldTransforms(registry);
+
+        const CameraComponent camera = cameraAt(glm::vec3(1.5f, 2.2f, 14.0f), glm::vec3(1.5f, 2.2f, 0.0f), orthographic);
+        const std::vector<ColliderEdit::Handle> handles = ColliderEdit::HandlesFor(registry, box, camera, false);
+        const ColliderEdit::Handle* plus = findHandle(handles, ColliderEdit::Handle::Role::Face, 0, 1);
+        CHECK_MSG(plus != nullptr && findHandle(handles, ColliderEdit::Handle::Role::Face, 0, -1) != nullptr, view + "the X faces have handles");
+        if (plus == nullptr) continue;
+
+        const ColliderGeometry::World before = describe(registry, box);
+        const glm::vec3 plusBefore = facePoint(before, 0, 1);
+        const glm::vec3 minusBefore = facePoint(before, 0, -1);
+        CHECK_MSG(near3(plus->position, plusBefore, 1e-4f), view + "the handle is on the +X face, in the world");
+
+        const ColliderEdit::DragState state = ColliderEdit::BeginDrag(registry, box, *plus, rayThrough(camera, plus->position));
+        CHECK_MSG(state.valid, view + "the drag begins");
+        const glm::vec3 target = plus->position + plus->direction * 0.5f;
+        CHECK_MSG(ColliderEdit::ApplyDrag(registry, box, state, rayThrough(camera, target)), view + "the drag writes");
+
+        const ColliderGeometry::World after = describe(registry, box);
+        const glm::vec3 plusAfter = facePoint(after, 0, 1);
+        const glm::vec3 minusAfter = facePoint(after, 0, -1);
+        CHECK_MSG(std::fabs(glm::length(plusAfter - plusBefore) - 0.5f) < 1e-4f && glm::dot(plusAfter - plusBefore, plus->direction) > 0.4999f,
+                  view + "the +X face moved by 0.5 outward (" + std::to_string(glm::length(plusAfter - plusBefore)) + ")");
+        CHECK_MSG(glm::length(minusAfter - minusBefore) < 1e-4f,
+                  view + "and the -X face did not (" + std::to_string(glm::length(minusAfter - minusBefore)) + ")");
+
+        // Nothing else moved: the other sizes and centres are the same, the entity's transform is untouched.
+        CHECK_MSG(sameBits(collider.size.y, 1.4f) && sameBits(collider.size.z, 0.8f) && sameBits(collider.center.y, -0.1f) &&
+                      sameBits(collider.center.z, 0.2f),
+                  view + "the other two axes are bit for bit what they were");
+        // The numbers are the card's: size += delta / axisScale, centre += delta / (2 axisScale), axisScale the column length.
+        const float axisScale = before.scale.x;
+        CHECK_NEAR(collider.size.x, 1.0f + 0.5f / axisScale);
+        CHECK_NEAR(collider.center.x, 0.15f + 0.25f / axisScale);
+
+        // The -X face the other way, and inward past the opposite face: a clamp, with the opposite face still where it was.
+        const ColliderEdit::Handle* minus = findHandle(handles, ColliderEdit::Handle::Role::Face, 0, -1);
+        const ColliderEdit::DragState inward = ColliderEdit::BeginDrag(registry, box, *minus, rayThrough(camera, minus->position));
+        const ColliderGeometry::World start = describe(registry, box);
+        const glm::vec3 plusStart = facePoint(start, 0, 1);
+        CHECK(ColliderEdit::ApplyDrag(registry, box, inward, rayThrough(camera, minus->position - minus->direction * 50.0f)));
+        const ColliderGeometry::World clamped = describe(registry, box);
+        CHECK_NEAR(collider.size.x, ColliderEdit::kMinSize);
+        CHECK_MSG(glm::length(facePoint(clamped, 0, 1) - plusStart) < 1e-4f, view + "a drag past the other face clamps at 0.01 and the other face stays");
+    }
+}
+
+void testDragIsIgnoredWhenTheAxisPointsAlongTheView() {
+    // The editor's 2D view, axis aligned: the Z faces point down the view and have no handle; the four corners of the section the
+    // view shows do.
+    entt::registry registry;
+    const entt::entity box = addTransformed(registry, glm::vec3(0.0f));
+    registry.emplace<BoxColliderComponent>(box).size = glm::vec3(3.0f, 2.0f, 1.0f);
+    TransformSystem::UpdateWorldTransforms(registry);
+
+    const CameraComponent flat = cameraAt(glm::vec3(0.0f, 0.0f, 10.0f), glm::vec3(0.0f), true);
+    const std::vector<ColliderEdit::Handle> twoD = ColliderEdit::HandlesFor(registry, box, flat, true);
+    int faces = 0;
+    int corners = 0;
+    int zFaces = 0;
+    for (const ColliderEdit::Handle& handle : twoD) {
+        if (handle.role == ColliderEdit::Handle::Role::Face) {
+            ++faces;
+            if (handle.axis == 2) ++zFaces;
+        }
+        if (handle.role == ColliderEdit::Handle::Role::Corner) ++corners;
+    }
+    CHECK_MSG(zFaces == 0, "an axis-aligned 2D view drops the Z handles");
+    CHECK_MSG(faces == 4 && corners == 4, "and keeps four faces and the four corners (" + std::to_string(faces) + " faces, " + std::to_string(corners) + " corners)");
+    CHECK_MSG(ColliderEdit::HandlesFor(registry, box, flat, false).size() == 4, "without the 2D flag an orthographic camera shows the four faces and no corners");
+
+    // A tilted view of the same box has no axis along it: no corners (the section it shows is not a face of the box).
+    const CameraComponent tilted = cameraAt(glm::vec3(6.0f, 5.0f, 8.0f), glm::vec3(0.0f), true);
+    for (const ColliderEdit::Handle& handle : ColliderEdit::HandlesFor(registry, box, tilted, true)) {
+        CHECK_MSG(handle.role != ColliderEdit::Handle::Role::Corner, "a tilted 2D view offers no corner");
+    }
+
+    // A drag whose mouse ray is parallel to the handle's axis changes nothing and makes no NaN.
+    const CameraComponent camera = cameraAt(glm::vec3(5.0f, 1.0f, 9.0f), glm::vec3(0.0f), false);
+    const std::vector<ColliderEdit::Handle> handles = ColliderEdit::HandlesFor(registry, box, camera, false);
+    const ColliderEdit::Handle* zFace = findHandle(handles, ColliderEdit::Handle::Role::Face, 2, 1);
+    CHECK_MSG(zFace != nullptr, "the +Z face is offered from an angle");
+    if (zFace == nullptr) return;
+    const ColliderEdit::DragState state = ColliderEdit::BeginDrag(registry, box, *zFace, rayThrough(camera, zFace->position));
+    CHECK(state.valid);
+    const BoxColliderComponent before = registry.get<BoxColliderComponent>(box);
+
+    const Ray parallel{zFace->position + glm::vec3(0.3f, 0.2f, 0.0f) + zFace->direction * 4.0f, zFace->direction};
+    CHECK_MSG(!ColliderEdit::ApplyDrag(registry, box, state, parallel), "a ray parallel to the axis writes nothing");
+    const Ray nearlyParallel{parallel.origin, glm::normalize(zFace->direction + glm::vec3(0.004f, 0.0f, 0.0f))};
+    CHECK_MSG(!ColliderEdit::ApplyDrag(registry, box, state, nearlyParallel), "and neither does one a quarter of a degree off it");
+    const BoxColliderComponent& after = registry.get<BoxColliderComponent>(box);
+    CHECK_MSG(std::memcmp(&before, &after, sizeof(before)) == 0, "the component is bit for bit what it was");
+    CHECK_MSG(isFinite(after.size) && isFinite(after.center), "and finite");
+
+    const ColliderEdit::DragState refused = ColliderEdit::BeginDrag(registry, box, *zFace, parallel);
+    CHECK_MSG(!refused.valid, "a drag cannot begin on a parallel ray");
+    CHECK_MSG(!ColliderEdit::ApplyDrag(registry, box, refused, rayThrough(camera, zFace->position)), "and an invalid state writes nothing");
+}
+
+void testCornerDragMovesTwoFacesAndKeepsTheOppositeCornerFixed() {
+    entt::registry registry;
+    const entt::entity box = addTransformed(registry, glm::vec3(1.0f, -1.0f, 0.0f), glm::vec3(0.0f), glm::vec3(2.0f, 0.5f, 1.0f));
+    BoxColliderComponent& collider = registry.emplace<BoxColliderComponent>(box);
+    collider.size = glm::vec3(2.0f, 3.0f, 1.0f);
+    collider.center = glm::vec3(0.25f, 0.0f, 0.5f);
+    TransformSystem::UpdateWorldTransforms(registry);
+
+    const CameraComponent camera = cameraAt(glm::vec3(1.0f, -1.0f, 12.0f), glm::vec3(1.0f, -1.0f, 0.0f), true);
+    const std::vector<ColliderEdit::Handle> handles = ColliderEdit::HandlesFor(registry, box, camera, true);
+    const ColliderEdit::Handle* corner = nullptr;
+    for (const ColliderEdit::Handle& handle : handles) {
+        if (handle.role == ColliderEdit::Handle::Role::Corner && handle.sign == 1 && handle.signB == 1) corner = &handle;
+    }
+    CHECK_MSG(corner != nullptr, "the (+X, +Y) corner has a handle");
+    if (corner == nullptr) return;
+
+    const ColliderGeometry::World before = describe(registry, box);
+    const glm::vec3 oppositeBefore = before.centre - before.axes[corner->axis] * before.halfExtent[corner->axis] -
+                                     before.axes[corner->axisB] * before.halfExtent[corner->axisB];
+    const ColliderEdit::DragState state = ColliderEdit::BeginDrag(registry, box, *corner, rayThrough(camera, corner->position));
+    CHECK(state.valid);
+    const glm::vec3 move = before.axes[corner->axis] * 0.6f - before.axes[corner->axisB] * 0.3f;   // right 0.6, down 0.3
+    CHECK(ColliderEdit::ApplyDrag(registry, box, state, rayThrough(camera, corner->position + move)));
+
+    const ColliderGeometry::World after = describe(registry, box);
+    const glm::vec3 oppositeAfter = after.centre - after.axes[corner->axis] * after.halfExtent[corner->axis] -
+                                    after.axes[corner->axisB] * after.halfExtent[corner->axisB];
+    const glm::vec3 cornerAfter = after.centre + after.axes[corner->axis] * after.halfExtent[corner->axis] +
+                                  after.axes[corner->axisB] * after.halfExtent[corner->axisB];
+    CHECK_MSG(glm::length(oppositeAfter - oppositeBefore) < 1e-4f, "the opposite corner did not move");
+    CHECK_MSG(near3(cornerAfter, corner->position + move, 1e-4f), "and the corner is where the mouse took it");
+    CHECK_MSG(sameBits(collider.size.z, 1.0f) && sameBits(collider.center.z, 0.5f), "the depth is untouched");
+}
+
+void testSphereRadiusDragUsesTheSolversScaleRule() {
+    // Scale (2, 1, 1): the solver's radius is the component's times the LARGEST column, 2, so a handle taken to world distance d from
+    // the centre is the radius d / 2; the Y-largest case is the same rule with another column.
+    for (const glm::vec3 scale : {glm::vec3(2.0f, 1.0f, 1.0f), glm::vec3(1.0f, 3.0f, 2.0f)}) {
+        entt::registry registry;
+        const entt::entity sphere = addTransformed(registry, glm::vec3(0.5f, 0.2f, -0.3f), glm::vec3(0.3f, 0.5f, 0.2f), scale);
+        SphereColliderComponent& collider = registry.emplace<SphereColliderComponent>(sphere);
+        collider.radius = 0.5f;
+        collider.center = glm::vec3(0.1f, 0.0f, 0.0f);
+        TransformSystem::UpdateWorldTransforms(registry);
+        const float largest = std::max({scale.x, scale.y, scale.z});
+
+        for (const bool orthographic : {false, true}) {
+            collider.radius = 0.5f;
+            const CameraComponent camera = cameraAt(glm::vec3(2.0f, 1.0f, 12.0f), glm::vec3(0.5f, 0.2f, -0.3f), orthographic);
+            const std::vector<ColliderEdit::Handle> handles = ColliderEdit::HandlesFor(registry, sphere, camera, orthographic);
+            CHECK_MSG(handles.size() == 1 && handles[0].role == ColliderEdit::Handle::Role::Radius, "a sphere has one radius handle");
+            if (handles.empty()) continue;
+            const ColliderGeometry::World before = describe(registry, sphere);
+            CHECK_NEAR(before.radius, 0.5f * largest);
+            CHECK_MSG(near3(handles[0].position, before.centre + handles[0].direction * before.radius, 1e-4f), "the handle is on the sphere");
+            CHECK_MSG(std::fabs(glm::dot(handles[0].direction, camera.front)) < 1e-4f, "on the side the camera sees");
+
+            const ColliderEdit::DragState state = ColliderEdit::BeginDrag(registry, sphere, handles[0], rayThrough(camera, handles[0].position));
+            CHECK(state.valid);
+            const float wantWorld = 2.0f * largest;   // twice what it was, in the world
+            const glm::vec3 target = before.centre + handles[0].direction * wantWorld;
+            CHECK(ColliderEdit::ApplyDrag(registry, sphere, state, rayThrough(camera, target)));
+            CHECK_MSG(std::fabs(collider.radius - wantWorld / largest) < 1e-4f,
+                      "radius = distance / the largest scale: " + std::to_string(collider.radius) + " for distance " + std::to_string(wantWorld));
+            CHECK_NEAR(describe(registry, sphere).radius, wantWorld);
+
+            // Taken to the centre, the minimum.
+            CHECK(ColliderEdit::ApplyDrag(registry, sphere, state, rayThrough(camera, before.centre)));
+            CHECK_NEAR(collider.radius, ColliderEdit::kMinSize);
+            CHECK_MSG(sameBits(collider.center.x, 0.1f), "the centre did not move");
+        }
+    }
+}
+
+void testCapsuleHeightIsTotalAndTheOtherCapStaysPut() {
+    // Both ways round: the larger lateral scale is X in one and Z in the other.
+    for (const glm::vec3 scale : {glm::vec3(1.5f, 2.0f, 1.0f), glm::vec3(1.0f, 2.0f, 1.5f)}) {
+        entt::registry registry;
+        const entt::entity capsule = addTransformed(registry, glm::vec3(-1.0f, 0.5f, 0.0f), glm::vec3(0.3f, 0.1f, 0.6f), scale);
+        CapsuleColliderComponent& collider = registry.emplace<CapsuleColliderComponent>(capsule);
+        collider.radius = 0.4f;
+        collider.height = 2.0f;
+        collider.center = glm::vec3(0.1f, 0.2f, 0.0f);
+        TransformSystem::UpdateWorldTransforms(registry);
+
+        const CameraComponent camera = cameraAt(glm::vec3(2.0f, 0.0f, 12.0f), glm::vec3(-1.0f, 0.5f, 0.0f), false);
+        const std::vector<ColliderEdit::Handle> handles = ColliderEdit::HandlesFor(registry, capsule, camera, false);
+        const ColliderEdit::Handle* top = findHandle(handles, ColliderEdit::Handle::Role::CapEnd, 1, 1);
+        const ColliderEdit::Handle* bottom = findHandle(handles, ColliderEdit::Handle::Role::CapEnd, 1, -1);
+        const ColliderEdit::Handle* radius = findRadius(handles);
+        CHECK_MSG(top != nullptr && bottom != nullptr && radius != nullptr && handles.size() == 3, "a capsule has a radius handle and two ends");
+        if (top == nullptr || bottom == nullptr || radius == nullptr) continue;
+
+        const ColliderGeometry::World before = describe(registry, capsule);
+        const float lengthY = before.scale.y;
+        const float lateral = std::max(before.scale.x, before.scale.z);
+        CHECK_NEAR(before.radius, 0.4f * lateral);
+        CHECK_MSG(near3(top->position, before.centre + before.axes[1] * before.halfHeight, 1e-4f), "the top handle is the top of the cap");
+        const glm::vec3 bottomBefore = before.centre - before.axes[1] * before.halfHeight;
+
+        // The top, by d = 0.3 along the axis.
+        const ColliderEdit::DragState state = ColliderEdit::BeginDrag(registry, capsule, *top, rayThrough(camera, top->position));
+        CHECK(state.valid);
+        CHECK(ColliderEdit::ApplyDrag(registry, capsule, state, rayThrough(camera, top->position + top->direction * 0.3f)));
+        CHECK_MSG(std::fabs(collider.height - (2.0f + 0.3f / lengthY)) < 1e-4f,
+                  "the TOTAL height changes by d / scaleY: " + std::to_string(collider.height));
+        CHECK_MSG(std::fabs(collider.center.y - (0.2f + 0.3f / (2.0f * lengthY))) < 1e-4f, "and the centre by d / (2 scaleY)");
+        CHECK_MSG(sameBits(collider.center.x, 0.1f) && sameBits(collider.center.z, 0.0f) && sameBits(collider.radius, 0.4f), "nothing else moved");
+        const ColliderGeometry::World after = describe(registry, capsule);
+        CHECK_MSG(glm::length((after.centre - after.axes[1] * after.halfHeight) - bottomBefore) < 1e-4f, "the bottom cap did not move");
+        CHECK_MSG(near3(after.centre + after.axes[1] * after.halfHeight, top->position + top->direction * 0.3f, 1e-4f), "the top is where the mouse took it");
+
+        // The bottom, by 0.5 out, from the original shape.
+        collider.height = 2.0f;
+        collider.center = glm::vec3(0.1f, 0.2f, 0.0f);
+        const glm::vec3 topBefore = before.centre + before.axes[1] * before.halfHeight;
+        const ColliderEdit::DragState lower = ColliderEdit::BeginDrag(registry, capsule, *bottom, rayThrough(camera, bottom->position));
+        CHECK(ColliderEdit::ApplyDrag(registry, capsule, lower, rayThrough(camera, bottom->position + bottom->direction * 0.5f)));
+        const ColliderGeometry::World lowered = describe(registry, capsule);
+        CHECK_MSG(glm::length((lowered.centre + lowered.axes[1] * lowered.halfHeight) - topBefore) < 1e-4f, "dragging the bottom leaves the top where it was");
+        CHECK_MSG(std::fabs(collider.height - (2.0f + 0.5f / lengthY)) < 1e-4f, "and grows the total height by d / scaleY");
+
+        // The radius, by 0.3 more world units: radius += 0.3 / the larger lateral scale.
+        collider.height = 2.0f;
+        collider.center = glm::vec3(0.1f, 0.2f, 0.0f);
+        const ColliderEdit::DragState wide = ColliderEdit::BeginDrag(registry, capsule, *radius, rayThrough(camera, radius->position));
+        CHECK(wide.valid);
+        CHECK(ColliderEdit::ApplyDrag(registry, capsule, wide, rayThrough(camera, radius->position + radius->direction * 0.3f)));
+        CHECK_MSG(std::fabs(collider.radius - (0.4f + 0.3f / lateral)) < 1e-4f,
+                  "the radius respects the larger lateral scale: " + std::to_string(collider.radius));
+        CHECK_MSG(sameBits(collider.height, 2.0f), "and the height is left alone");
+    }
+
+    // A capsule shorter than twice its radius is a sphere: its ends sit on the radius, and a drag from there takes the TOTAL height
+    // from what the solver sees (never below the caps), so the handle follows the mouse.
+    entt::registry registry;
+    const entt::entity ball = addTransformed(registry, glm::vec3(0.0f));
+    CapsuleColliderComponent& stub = registry.emplace<CapsuleColliderComponent>(ball);
+    stub.radius = 0.5f;
+    stub.height = 0.2f;
+    TransformSystem::UpdateWorldTransforms(registry);
+    const CameraComponent camera = cameraAt(glm::vec3(3.0f, 0.0f, 10.0f), glm::vec3(0.0f), false);
+    const std::vector<ColliderEdit::Handle> handles = ColliderEdit::HandlesFor(registry, ball, camera, false);
+    const ColliderEdit::Handle* top = findHandle(handles, ColliderEdit::Handle::Role::CapEnd, 1, 1);
+    CHECK(top != nullptr);
+    if (top == nullptr) return;
+    CHECK_MSG(near3(top->position, glm::vec3(0.0f, 0.5f, 0.0f), 1e-4f), "the top of a capsule that is a ball is its radius up");
+    const ColliderEdit::DragState state = ColliderEdit::BeginDrag(registry, ball, *top, rayThrough(camera, top->position));
+    CHECK(ColliderEdit::ApplyDrag(registry, ball, state, rayThrough(camera, top->position + top->direction * 0.5f)));
+    CHECK_MSG(near3(describe(registry, ball).centre + describe(registry, ball).axes[1] * describe(registry, ball).halfHeight,
+                    glm::vec3(0.0f, 1.0f, 0.0f), 1e-4f),
+              "dragged 0.5 up, the top is 1 up");
+    CHECK_MSG(near3(describe(registry, ball).centre - describe(registry, ball).axes[1] * describe(registry, ball).halfHeight,
+                    glm::vec3(0.0f, -0.5f, 0.0f), 1e-4f),
+              "and the bottom has not moved");
+}
+
+void testSnapRoundsTheDistanceTheHandleMoved() {
+    entt::registry registry;
+    const entt::entity box = addTransformed(registry, glm::vec3(0.0f), glm::vec3(0.0f), glm::vec3(2.0f, 1.0f, 1.0f));
+    BoxColliderComponent& collider = registry.emplace<BoxColliderComponent>(box);
+    collider.size = glm::vec3(1.0f);
+    TransformSystem::UpdateWorldTransforms(registry);
+    const CameraComponent camera = cameraAt(glm::vec3(1.0f, 0.0f, 12.0f), glm::vec3(0.0f), true);
+    const std::vector<ColliderEdit::Handle> handles = ColliderEdit::HandlesFor(registry, box, camera, false);
+    const ColliderEdit::Handle* plus = findHandle(handles, ColliderEdit::Handle::Role::Face, 0, 1);
+    CHECK(plus != nullptr);
+    if (plus == nullptr) return;
+    const ColliderEdit::DragState state = ColliderEdit::BeginDrag(registry, box, *plus, rayThrough(camera, plus->position));
+
+    // 0.37 world units rounds to 0.25 at a step of 0.25 (1.48 steps), 0.40 to 0.5 (1.6 steps); the scale is 2, so the size gains half of it.
+    CHECK(ColliderEdit::ApplyDrag(registry, box, state, rayThrough(camera, plus->position + plus->direction * 0.37f), 0.25f));
+    CHECK_NEAR(collider.size.x, 1.0f + 0.25f / 2.0f);
+    CHECK(ColliderEdit::ApplyDrag(registry, box, state, rayThrough(camera, plus->position + plus->direction * 0.40f), 0.25f));
+    CHECK_NEAR(collider.size.x, 1.0f + 0.5f / 2.0f);
+    CHECK(ColliderEdit::ApplyDrag(registry, box, state, rayThrough(camera, plus->position + plus->direction * 0.37f), 0.0f));
+    CHECK_NEAR(collider.size.x, 1.0f + 0.37f / 2.0f);
+    // A negative distance snaps the same way.
+    CHECK(ColliderEdit::ApplyDrag(registry, box, state, rayThrough(camera, plus->position - plus->direction * 0.4f), 0.25f));
+    CHECK_NEAR(collider.size.x, 1.0f - 0.5f / 2.0f);
+}
+
+void testHandlesAreOnTheFacesTheSolverCollidesWith() {
+    // Every Face handle of a rotated, non-uniformly scaled, parented box with an offset centre sits on a face the solver collides with:
+    // a probe 0.01 outside it, along the handle's direction, touches nothing and one 0.01 inside does.
+    entt::registry registry;
+    freeSpace(registry);
+    const entt::entity parent = addTransformed(registry, glm::vec3(1.0f, 2.0f, 3.0f), glm::vec3(0.2f, 0.5f, -0.3f), glm::vec3(1.5f));
+    const entt::entity box = addTransformed(registry, glm::vec3(0.3f, 0.4f, -0.2f), glm::vec3(0.1f, 0.4f, -0.3f), glm::vec3(1.0f, 2.0f, 0.5f), parent);
+    BoxColliderComponent& collider = registry.emplace<BoxColliderComponent>(box);
+    collider.size = glm::vec3(1.0f, 1.5f, 2.0f);
+    collider.center = glm::vec3(0.2f, -0.1f, 0.3f);
+    TransformSystem::UpdateWorldTransforms(registry);
+
+    const CameraComponent camera = cameraAt(glm::vec3(8.0f, 9.0f, 14.0f), glm::vec3(1.0f, 2.0f, 3.0f), false);
+    const std::vector<ColliderEdit::Handle> handles = ColliderEdit::HandlesFor(registry, box, camera, false);
+    CHECK_MSG(handles.size() >= 3, "the camera sees at least three faces' handles (" + std::to_string(handles.size()) + ")");
+    for (const ColliderEdit::Handle& handle : handles) {
+        CHECK(handle.role == ColliderEdit::Handle::Role::Face);
+        CHECK_NEAR(glm::length(handle.direction), 1.0f);
+        holdSurfacePointToTheSolver(registry, box, handle.position, handle.direction,
+                                    "face " + std::to_string(handle.axis) + (handle.sign > 0 ? "+" : "-"));
+    }
+}
+
+// ---- The outline is the shape the solver collides with ----
+
+struct Shape {
+    Kind kind;
+    bool trigger;
+};
+
+void testTheDrawnShapeIsTheShapeTheSolverCollides() {
+    // For random transforms and parents, in a world with no gravity, with the shape solid and as a trigger: every point of the outline the
+    // editor draws (the midpoint and both ends of every line) is on the surface of the shape the description gives, and a small dynamic
+    // probe 0.01 outside it touches nothing in one real physics step and one 0.01 inside touches the collider. The probe is the contact
+    // list's witness: PhysicsSystem::Raycast is only a box and would not prove the narrow phase.
+    Lcg rng;
+    int pointsChecked = 0;
+    for (const Shape shapeUnderTest : {Shape{Kind::Box, false}, Shape{Kind::Box, true}, Shape{Kind::Sphere, false}, Shape{Kind::Sphere, true},
+                                       Shape{Kind::Capsule, false}, Shape{Kind::Capsule, true}}) {
+        for (int trial = 0; trial < 4; ++trial) {
+            entt::registry registry;
+            freeSpace(registry);
+            const entt::entity parent = addTransformed(registry, glm::vec3(rng.range(-3, 3), rng.range(-3, 3), rng.range(-3, 3)),
+                                                       glm::vec3(rng.range(-1, 1), rng.range(-1, 1), rng.range(-1, 1)), glm::vec3(rng.range(0.7f, 1.6f)));
+            const entt::entity entity = addTransformed(registry, glm::vec3(rng.range(-1, 1), rng.range(-1, 1), rng.range(-1, 1)),
+                                                       glm::vec3(rng.range(-1.5f, 1.5f), rng.range(-1.5f, 1.5f), rng.range(-1.5f, 1.5f)),
+                                                       glm::vec3(rng.range(0.6f, 2.0f), rng.range(0.6f, 2.0f), rng.range(0.6f, 2.0f)), parent);
+            const glm::vec3 center(rng.range(-0.3f, 0.3f), rng.range(-0.3f, 0.3f), rng.range(-0.3f, 0.3f));
+            switch (shapeUnderTest.kind) {
+            case Kind::Box: {
+                BoxColliderComponent& c = registry.emplace<BoxColliderComponent>(entity);
+                c.size = glm::vec3(rng.range(0.5f, 2.0f), rng.range(0.5f, 2.0f), rng.range(0.5f, 2.0f));
+                c.center = center;
+                c.isTrigger = shapeUnderTest.trigger;
+                break;
+            }
+            case Kind::Sphere: {
+                SphereColliderComponent& c = registry.emplace<SphereColliderComponent>(entity);
+                c.radius = rng.range(0.4f, 1.2f);
+                c.center = center;
+                c.isTrigger = shapeUnderTest.trigger;
+                break;
+            }
+            default: {
+                CapsuleColliderComponent& c = registry.emplace<CapsuleColliderComponent>(entity);
+                c.radius = rng.range(0.3f, 0.7f);
+                c.height = rng.range(1.5f, 3.0f);
+                c.center = center;
+                c.isTrigger = shapeUnderTest.trigger;
+                break;
+            }
+            }
+            TransformSystem::UpdateWorldTransforms(registry);
+
+            const ColliderGeometry::World shape = describe(registry, entity);
+            CHECK_MSG(shape.kind == shapeUnderTest.kind && shape.isTrigger == shapeUnderTest.trigger, "the description is of the shape and says whether it is a trigger");
+            std::vector<ColliderEdit::Segment> outline;
+            CHECK(ColliderEdit::Outline(registry, entity, shape.kind, outline));
+            CHECK_MSG(outline.size() >= 12, "an outline of at least a box's twelve lines");
+
+            // The control that the probe can tell: at the centre it touches, far away it does not, whichever way the shape is.
+            CHECK_MSG(probeContacts(registry, entity, shape.centre) >= 1, "a probe at the centre touches the collider");
+            CHECK_MSG(probeContacts(registry, entity, shape.centre + glm::vec3(40.0f, 0.0f, 0.0f)) == 0, "and one far away does not");
+
+            const std::string name = std::string(shapeUnderTest.kind == Kind::Box ? "box" : shapeUnderTest.kind == Kind::Sphere ? "sphere" : "capsule") +
+                                     (shapeUnderTest.trigger ? " trigger" : " solid") + " trial " + std::to_string(trial);
+            // The ends of every line are vertices of the outline and lie on the surface. A line that is straight ON the surface (a box's edge,
+            // a capsule's side line) has its midpoint on it too; the chord of a polygonal circle does not (it is inside the circle by a
+            // fraction of a percent of the radius), so a round line's midpoint is not a sample.
+            for (const ColliderEdit::Segment& line : outline) {
+                std::vector<glm::vec3> samples{line.a, line.b};
+                const bool straightOnTheSurface =
+                    shapeUnderTest.kind == Kind::Box ||
+                    (shapeUnderTest.kind == Kind::Capsule && std::fabs(glm::dot(glm::normalize(line.b - line.a), shape.axes[1])) > 0.9999f);
+                if (straightOnTheSurface) samples.push_back((line.a + line.b) * 0.5f);
+                for (const glm::vec3& point : samples) {
+                    glm::vec3 normal(0.0f);
+                    const bool on = surfaceNormal(shape, point, normal);
+                    CHECK_MSG(on, name + ": a point of the outline is not on the shape's surface");
+                    if (!on) continue;
+                    holdSurfacePointToTheSolver(registry, entity, point, normal, name);
+                    ++pointsChecked;
+                }
+            }
+        }
+    }
+    CHECK_MSG(pointsChecked > 1200, "the equivalence was asked over " + std::to_string(pointsChecked) + " points");
+}
+
+void testTheOutlinesLieOnTheSameSurfaceAsTheDebugView() {
+    // Two outlines of one shape - this tool's and the physics debug view's (S22a) - must lie on one surface, or one of them lies. The
+    // debug view's lines are held to the solver by test_debugdraw, this tool's by the case above; this one holds them to EACH OTHER, so
+    // that the three twins (the solver, DebugDraw, ColliderGeometry) cannot drift apart one at a time.
+    entt::registry registry;
+    const entt::entity parent = addTransformed(registry, glm::vec3(1.0f, 2.0f, 3.0f), glm::vec3(0.2f, 0.5f, -0.3f), glm::vec3(1.5f));
+    std::vector<entt::entity> shapes;
+    {
+        const entt::entity e = addTransformed(registry, glm::vec3(0.3f, 0.4f, -0.2f), glm::vec3(0.1f, 0.4f, -0.3f), glm::vec3(1.0f, 2.0f, 0.5f), parent);
+        BoxColliderComponent& c = registry.emplace<BoxColliderComponent>(e);
+        c.size = glm::vec3(1.0f, 1.5f, 2.0f);
+        c.center = glm::vec3(0.2f, -0.1f, 0.3f);
+        shapes.push_back(e);
+    }
+    {
+        const entt::entity e = addTransformed(registry, glm::vec3(-1.0f, 0.0f, 1.0f), glm::vec3(0.3f, 0.2f, 0.1f), glm::vec3(1.0f, 3.0f, 2.0f));
+        SphereColliderComponent& c = registry.emplace<SphereColliderComponent>(e);
+        c.radius = 0.5f;
+        c.center = glm::vec3(0.1f, 0.2f, -0.1f);
+        shapes.push_back(e);
+    }
+    {
+        const entt::entity e = addTransformed(registry, glm::vec3(-1.0f, 0.5f, 0.0f), glm::vec3(0.3f, 0.1f, 0.6f), glm::vec3(1.5f, 2.0f, 1.0f));
+        CapsuleColliderComponent& c = registry.emplace<CapsuleColliderComponent>(e);
+        c.radius = 0.4f;
+        c.height = 2.0f;
+        c.center = glm::vec3(0.1f, 0.2f, 0.0f);
+        shapes.push_back(e);
+    }
+    TransformSystem::UpdateWorldTransforms(registry);
+
+    for (const entt::entity entity : shapes) {
+        const ColliderGeometry::World shape = describe(registry, entity);
+        WorldShapes drawn;
+        DebugDrawSettings settings;
+        settings.colliders = true;
+        DebugDraw::EmitColliderOf(registry, drawn, entity, settings);
+        CHECK_MSG(!drawn.OverlayVertices().empty(), "the debug view drew the shape");
+        for (const WorldShapes::Vertex& vertex : drawn.OverlayVertices()) {
+            glm::vec3 normal(0.0f);
+            CHECK_MSG(surfaceNormal(shape, vertex.position, normal), "a vertex the debug view drew is on the surface the editor's description gives");
+        }
+        std::vector<ColliderEdit::Segment> mine;
+        CHECK(ColliderEdit::Outline(registry, entity, shape.kind, mine));
+        for (const ColliderEdit::Segment& line : mine) {
+            glm::vec3 normal(0.0f);
+            CHECK_MSG(surfaceNormal(shape, line.a, normal) && surfaceNormal(shape, line.b, normal), "and this tool's outline is on it too");
+        }
+    }
+}
+
+// ---- Hull and heightfield: outline only ----
+
+void testAHullAndAFieldHaveAnOutlineAndNoHandles() {
+    entt::registry registry;
+    freeSpace(registry);
+    const entt::entity hull = addTransformed(registry, glm::vec3(2.0f, 1.0f, -1.0f), glm::vec3(0.3f, -0.5f, 0.2f), glm::vec3(1.2f, 0.8f, 1.5f));
+    registry.emplace<ConvexHullColliderComponent>(hull).sourcePath = "assets/models/monument.gltf";
+    const entt::entity field = addTransformed(registry, glm::vec3(-6.0f, 0.0f, 0.0f));
+    HeightfieldColliderComponent& terrain = registry.emplace<HeightfieldColliderComponent>(field);
+    terrain.width = 17;
+    terrain.depth = 17;
+    TransformSystem::UpdateWorldTransforms(registry);
+
+    // The outline is the debug view's own for that entity.
+    for (const entt::entity entity : {hull, field}) {
+        std::vector<ColliderEdit::Segment> outline;
+        const Kind kind = ColliderEdit::Effective(registry, entity);
+        CHECK_MSG(ColliderEdit::Outline(registry, entity, kind, outline) && !outline.empty(), "an outline for a hull and for a field");
+        WorldShapes drawn;
+        DebugDrawSettings settings;
+        settings.colliders = true;
+        const uint32_t lines = DebugDraw::EmitColliderOf(registry, drawn, entity, settings);
+        CHECK_MSG(lines == outline.size(), "the same lines the debug view draws for the entity (" + std::to_string(lines) + " against " + std::to_string(outline.size()) + ")");
+        CHECK_MSG(ColliderEdit::HandlesFor(registry, entity, cameraAt(glm::vec3(0.0f, 3.0f, 10.0f), glm::vec3(0.0f), false), false).empty(), "and no handles");
+    }
+    std::vector<ColliderEdit::Segment> nothing;
+    CHECK_MSG(!ColliderEdit::Outline(registry, hull, Kind::Box, nothing) && nothing.empty(), "an entity that has no collider of that kind has no outline of it");
+    CHECK_MSG(!ColliderEdit::Outline(registry, hull, Kind::None, nothing), "and None has none");
+    CHECK_MSG(DebugDraw::EmitColliderOf(registry, *std::make_unique<WorldShapes>(), entt::null) == 0, "no entity, no lines");
+}
+
+// ---- Fit and reset ----
+
+void testFitToBoundsClampsThinAxesAndKeepsDepthIn2D() {
+    entt::registry registry;
+    const entt::entity entity = addTransformed(registry, glm::vec3(0.0f));
+    BoxColliderComponent& box = registry.emplace<BoxColliderComponent>(entity);
+    box.size = glm::vec3(5.0f);
+    box.center = glm::vec3(0.0f, 0.0f, 0.7f);
+
+    // A Quad: two units across, one tall, no depth, centred half a unit up and left.
+    const glm::vec3 low(-1.5f, 0.0f, 0.0f);
+    const glm::vec3 high(0.5f, 1.0f, 0.0f);
+    CHECK(ColliderEdit::FitToBounds(registry, entity, low, high, false));
+    CHECK_NEAR(box.size.x, 2.0f);
+    CHECK_NEAR(box.size.y, 1.0f);
+    CHECK_MSG(box.size.z == ColliderEdit::kMinSize, "a Quad's zero depth becomes 0.01 in 3D");
+    CHECK_NEAR(box.center.x, -0.5f);
+    CHECK_NEAR(box.center.y, 0.5f);
+    CHECK_NEAR(box.center.z, 0.0f);
+
+    // The 2D view leaves the depth, size and centre both, alone.
+    box.size = glm::vec3(5.0f, 5.0f, 3.0f);
+    box.center = glm::vec3(0.0f, 0.0f, 0.7f);
+    CHECK(ColliderEdit::FitToBounds(registry, entity, low, high, true));
+    CHECK_NEAR(box.size.x, 2.0f);
+    CHECK_NEAR(box.size.y, 1.0f);
+    CHECK_MSG(sameBits(box.size.z, 3.0f) && sameBits(box.center.z, 0.7f), "keepDepth leaves the z size and centre exactly as they were");
+    CHECK_NEAR(box.center.x, -0.5f);
+
+    // A sphere takes half the largest extent (not counting Z when the depth is kept), a capsule half the larger of X and Z and the Y extent.
+    entt::registry other;
+    const entt::entity ball = addTransformed(other, glm::vec3(0.0f));
+    SphereColliderComponent& sphere = other.emplace<SphereColliderComponent>(ball);
+    CHECK(ColliderEdit::FitToBounds(other, ball, glm::vec3(-1.0f, -0.5f, -3.0f), glm::vec3(1.0f, 0.5f, 3.0f), false));
+    CHECK_NEAR(sphere.radius, 3.0f);
+    CHECK(ColliderEdit::FitToBounds(other, ball, glm::vec3(-1.0f, -0.5f, -3.0f), glm::vec3(1.0f, 0.5f, 3.0f), true));
+    CHECK_NEAR(sphere.radius, 1.0f);
+    CHECK(ColliderEdit::FitToBounds(other, ball, glm::vec3(0.0f), glm::vec3(0.0f), false));
+    CHECK_MSG(sphere.radius == ColliderEdit::kMinSize, "an empty bounds clamps to 0.01");
+
+    const entt::entity pill = addTransformed(other, glm::vec3(0.0f));
+    CapsuleColliderComponent& capsule = other.emplace<CapsuleColliderComponent>(pill);
+    CHECK(ColliderEdit::FitToBounds(other, pill, glm::vec3(-0.4f, 0.0f, -0.6f), glm::vec3(0.4f, 1.8f, 0.6f), false));
+    CHECK_NEAR(capsule.radius, 0.6f);
+    CHECK_NEAR(capsule.height, 1.8f);
+    CHECK_NEAR(capsule.center.y, 0.9f);
+
+    // The explicit kind fits a SHADOWED collider, and an entity without the kind is refused.
+    other.emplace<BoxColliderComponent>(pill);
+    CHECK(ColliderEdit::Effective(other, pill) == Kind::Box);
+    CHECK(ColliderEdit::FitToBounds(other, pill, Kind::Capsule, glm::vec3(-1.0f, 0.0f, -1.0f), glm::vec3(1.0f, 4.0f, 1.0f), false));
+    CHECK_NEAR(capsule.radius, 1.0f);
+    CHECK(!ColliderEdit::FitToBounds(other, pill, Kind::Sphere, low, high, false));
+    CHECK(!ColliderEdit::FitToBounds(other, other.create(), low, high, false));
+
+    // Reset center.
+    box.center = glm::vec3(1.0f, 2.0f, 3.0f);
+    CHECK(ColliderEdit::ResetCenter(registry, entity, Kind::Box));
+    CHECK_MSG(box.center == glm::vec3(0.0f), "the centre is back at the origin");
+    CHECK(!ColliderEdit::ResetCenter(registry, entity, Kind::Sphere));
+}
+
+// ---- Undo ----
+
+void testAHandleDragIsOneUndoStep() {
+    entt::registry registry;
+    const entt::entity box = addTransformed(registry, glm::vec3(0.5f, 0.0f, 0.0f), glm::vec3(0.0f, 0.0f, 0.4f), glm::vec3(2.0f, 1.0f, 1.0f));
+    registry.emplace<TagComponent>(box, "Crate");
+    BoxColliderComponent& collider = registry.emplace<BoxColliderComponent>(box);
+    collider.size = glm::vec3(1.1f, 1.3f, 0.9f);
+    collider.center = glm::vec3(0.17f, -0.31f, 0.05f);
+    TransformSystem::UpdateWorldTransforms(registry);
+
+    EditHistory history;
+    history.Reset(registry);
+    const glm::vec3 originalSize = collider.size;
+    const glm::vec3 originalCenter = collider.center;
+
+    const CameraComponent camera = cameraAt(glm::vec3(1.0f, 0.5f, 12.0f), glm::vec3(0.5f, 0.0f, 0.0f), false);
+    const std::vector<ColliderEdit::Handle> handles = ColliderEdit::HandlesFor(registry, box, camera, false);
+    const ColliderEdit::Handle* plus = findHandle(handles, ColliderEdit::Handle::Role::Face, 0, 1);
+    CHECK(plus != nullptr);
+    if (plus == nullptr) return;
+    const ColliderEdit::DragState state = ColliderEdit::BeginDrag(registry, box, *plus, rayThrough(camera, plus->position));
+    int written = 0;
+    for (int frame = 1; frame <= 60; ++frame) {
+        // Sixty mouse positions along a wobbling path out to 0.9 and back to 0.6.
+        const float distance = 0.9f * static_cast<float>(frame) / 60.0f + 0.05f * std::sin(static_cast<float>(frame));
+        if (ColliderEdit::ApplyDrag(registry, box, state, rayThrough(camera, plus->position + plus->direction * distance))) ++written;
+    }
+    CHECK_EQ(written, 60);
+    CHECK_MSG(!sameBits(collider.size.x, originalSize.x), "the drag changed the size");
+
+    CHECK_MSG(history.CommitIfChanged(registry), "the release is one change");
+    CHECK_EQ(history.UndoDepth(), size_t{1});
+    CHECK_MSG(!history.CommitIfChanged(registry), "and a second commit finds nothing more");
+
+    CHECK(history.Undo(registry));
+    entt::entity restored = entt::null;
+    for (const entt::entity e : registry.view<BoxColliderComponent>()) restored = e;
+    CHECK(restored != entt::null);
+    if (restored == entt::null) return;
+    const BoxColliderComponent& back = registry.get<BoxColliderComponent>(restored);
+    CHECK_MSG(sameBits(back.size.x, originalSize.x) && sameBits(back.size.y, originalSize.y) && sameBits(back.size.z, originalSize.z) &&
+                  sameBits(back.center.x, originalCenter.x) && sameBits(back.center.y, originalCenter.y) && sameBits(back.center.z, originalCenter.z),
+              "undo gives back the original size and centre to the bit");
+    CHECK_EQ(history.UndoDepth(), size_t{0});
+}
+
+void runTests() {
+    testProjectionRoundTripsWithScreenPointToRay();
+    testSegmentsAreClippedAtTheNearPlane();
+    testHandlesBehindTheCameraAreDropped();
+    testEffectiveColliderFollowsTheSolversPriority();
+    testTheWorldDescriptionIsTheSolversPlacement();
+    testFaceDragMovesOneFaceAndKeepsTheOppositeFixed();
+    testDragIsIgnoredWhenTheAxisPointsAlongTheView();
+    testCornerDragMovesTwoFacesAndKeepsTheOppositeCornerFixed();
+    testSphereRadiusDragUsesTheSolversScaleRule();
+    testCapsuleHeightIsTotalAndTheOtherCapStaysPut();
+    testSnapRoundsTheDistanceTheHandleMoved();
+    testHandlesAreOnTheFacesTheSolverCollidesWith();
+    testTheDrawnShapeIsTheShapeTheSolverCollides();
+    testTheOutlinesLieOnTheSameSurfaceAsTheDebugView();
+    testAHullAndAFieldHaveAnOutlineAndNoHandles();
+    testFitToBoundsClampsThinAxesAndKeepsDepthIn2D();
+    testAHandleDragIsOneUndoStep();
+}
+
+} // namespace
+
+TEST_MAIN("test_collideredit", 5000)
