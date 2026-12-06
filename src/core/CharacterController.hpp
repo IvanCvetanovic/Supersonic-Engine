@@ -16,7 +16,8 @@ namespace Supersonic {
 // never moves it (a kinematic body is nobody's to push); it only reads the velocity Move writes, so crates and riders feel the character as they feel MoveKinematic.
 //
 // WHAT Move DOES, in order (ARCHITECTURE.md 7p has the long form):
-//   1. the carry: if the character stood on an unparented floor last tick and the floor has moved or turned since, the floor point it stood on is where it starts from;
+//   1. the carry: if the character stood on an unparented floor last tick and the floor has moved or turned since, the floor point it stood on is where it starts from (a motion of its own,
+//      cast without that floor and against everything else, so a platform rising into its rider is followed exactly and a carry meeting a wall stops at it);
 //   2. the wanted motion = velocity x dt, with the locked axes taken out, along the floor if it is on one (constantSpeedOnSlope), held where it is if it is idle on a slope;
 //   3. the slide loop: cast the collider, fattened by skinWidth, along the motion; advance to the contact; take the into-surface part of the motion and of the velocity out; at
 //      most maxSlides times. A wall hit while grounded tries a step (stepHeight); a dynamic body hit is pushed (pushImpulse); a start inside something is pushed out, bounded;

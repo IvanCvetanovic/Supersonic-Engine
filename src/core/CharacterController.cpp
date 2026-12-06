@@ -119,6 +119,7 @@ PhysicsShape fattened(PhysicsShape shape, float skin) {
 // The hook the casts are given: a partner the solver does not pair the character with is no obstacle, then the caller's own hook.
 struct AcceptState {
     const std::vector<entt::entity>* partners{nullptr};
+    entt::entity ignored{entt::null};   // the floor the carry is being cast without (see the carry stage of Move); null otherwise
     bool (*chained)(void*, const ShapeCastHit&){nullptr};
     void* chainedUser{nullptr};
 };
@@ -126,6 +127,7 @@ struct AcceptState {
 bool acceptHit(void* user, const ShapeCastHit& candidate) {
     const auto* state = static_cast<const AcceptState*>(user);
     if (state->partners != nullptr && std::binary_search(state->partners->begin(), state->partners->end(), candidate.entity)) return false;
+    if (state->ignored != entt::null && candidate.entity == state->ignored) return false;
     return state->chained == nullptr || state->chained(state->chainedUser, candidate);
 }
 
@@ -284,10 +286,8 @@ CharacterMoveResult CharacterController::Move(entt::registry& registry, entt::en
     caster.accept.partners = caster.partners.empty() ? nullptr : &caster.partners;
     caster.accept.chained = options.accept;
     caster.accept.chainedUser = options.acceptUser;
-    if (caster.accept.partners != nullptr || caster.accept.chained != nullptr) {
-        caster.options.accept = &acceptHit;
-        caster.options.acceptUser = &caster.accept;
-    }
+    caster.options.accept = &acceptHit;
+    caster.options.acceptUser = &caster.accept;
 
     // ---- 1. The carry: where the floor point the character stood on is now ----
     glm::vec3 carry(0.0f);
@@ -327,10 +327,11 @@ CharacterMoveResult CharacterController::Move(entt::registry& registry, entt::en
         }
     }
 
-    glm::vec3 remaining = wanted * dt + carry;   // both terms are already free of the locked axes
+    // The character's own motion; the carry (already free of the locked axes, like the wanted motion) is a motion of its own, cast first (stage 3a).
+    glm::vec3 remaining = wanted * dt;
     // What the velocity and the tick MAKE has to be a number too: 1e20 m/s over a tick is finite and its length (the square inside it) is not, and the cast got a NaN out of it. A start or
     // a collider that is not a number is no place to cast from. Refused before anything is written, said once.
-    if (!std::isfinite(glm::length(wanted)) || !std::isfinite(glm::length(remaining)) || !std::isfinite(glm::length(start)) || !finiteShape(shape)) {
+    if (!std::isfinite(glm::length(wanted)) || !std::isfinite(glm::length(remaining)) || !std::isfinite(glm::length(carry)) || !std::isfinite(glm::length(start)) || !finiteShape(shape)) {
         warnOnce(registry, entity, 5, "A character's velocity, tick, position or collider overflows or is not a number: it is not moved.");
         return refuse();
     }
@@ -364,6 +365,23 @@ CharacterMoveResult CharacterController::Move(entt::registry& registry, entt::en
         touched.note(ContactSurface::KindOf(inside.normal, up, cosSlope), inside.normal, inside.entity, up);
         return true;
     };
+
+    // 3a. THE CARRY, as a motion of its own and cast WITHOUT the floor it comes from. The carried pose is where the floor point the character stood on is now, a rest pose on that floor by
+    // construction, so the floor is not an obstacle to it: folded into the character's own motion (as it was) a platform that rose into its rider by more than the skin made the start an
+    // overlap, the push-out took the whole penetration and the carry then added the platform's rise on top of it, so the rider overshot by a tick of the platform's rise and was snapped back
+    // the next (0.1 m peak to peak at 6 m/s, lost altogether at 20 Hz). Everything else is still an obstacle: a carry that meets a wall stops at it, a skin away, and the platform goes on
+    // under the rider. A carry that starts INSIDE something else is left to the push-out below.
+    if (glm::length(carry) >= kMinMotion) {
+        caster.accept.ignored = state.floorEntity;
+        const ShapeCastHit blocked = caster.cast(position, carry);
+        caster.accept.ignored = entt::null;
+        if (!blocked.hit) {
+            position += carry;
+        } else if (!blocked.startsOverlapping) {
+            position += carry * (std::min(blocked.distance, glm::length(carry)) / glm::length(carry));
+            touched.note(ContactSurface::KindOf(blocked.normal, up, cosSlope), blocked.normal, blocked.entity, up);
+        }
+    }
 
     // A character that is asked to move nowhere is still pushed out of what it was put inside: a cast of a hair's length says whether it starts inside anything.
     if (!(glm::length(remaining) >= kMinMotion)) {
@@ -514,7 +532,9 @@ CharacterMoveResult CharacterController::Move(entt::registry& registry, entt::en
 
     // What it stands on, in the floor's own frame: the next Move starts from where this point is then.
     state.floorEntity = entt::null;
-    state.floorVelocity = glm::vec3(0.0f);
+    // How the floor it stood on moved under it over this Move, whether it still stands on it or has just left (a jump, a walk off the edge): the tick a game that gives a jump the platform's
+    // speed reads it. Zero for a character that had no floor to carry it.
+    state.floorVelocity = carry / dt;
     if (grounded && floorEntity != entt::null && registry.valid(floorEntity)) {
         if (const auto* floor = registry.try_get<TransformComponent>(floorEntity)) {
             if (hasParent(registry, floorEntity)) {
@@ -527,7 +547,6 @@ CharacterMoveResult CharacterController::Move(entt::registry& registry, entt::en
                     state.floorPosition = floor->position;
                     state.floorRotation = floor->rotation;
                     state.floorScale = floor->scale;
-                    state.floorVelocity = carry / dt;
                 }
             }
         }

@@ -3340,8 +3340,12 @@ tie of more than eight is asked for again in full.
    floor's WHOLE matrix is used (`getModelMatrix`, live, never the per-frame world-matrix cache, which a tick-time move does not update), so a turning platform carries exactly and no angular
    velocity or `RotateKinematic` is needed. A floor whose position, rotation and scale are bit for bit what they were carries nothing, exactly (a round trip through its inverse matrix would
    give other bits back, and an idle character on a standing platform must be bit-stable). A character found anywhere but where the last Move left it (a teleport, an edit) is not carried.
-2. *The wanted motion* = velocity x dt with the locked axes of the body taken out (a kinematic body reads none, so the controller applies them), plus the carry, so a platform cannot carry a
-   walker through a wall. A grounded character that is not jumping and has no horizontal input is **idle**: with `stopOnSlope` it gets no downhill component and is held where it stands (it
+2. *The wanted motion* = velocity x dt with the locked axes of the body taken out (a kinematic body reads none, so the controller applies them). **The carry is cast first, as a motion of its own and
+   WITHOUT the floor it comes from** (the carried pose is a rest pose on that floor by construction), against everything else: a platform cannot carry a walker through a wall (the carry stops at
+   it, a skin away, and the platform goes on under the rider). Folded into the character's own motion, a platform that rose into its rider by more than the skin made the start an overlap, the
+   push-out took the whole penetration and the carry then added the platform's rise on top of it: the rider overshot by a tick of the platform's rise and was snapped back the next (0.1 m peak to
+   peak at 6 m/s, lost at 20 Hz and 3.6 m/s; the review pass of S2 measured it). `floorVelocity` is that carry over the tick, reported on the tick the character leaves the floor as well. A rider
+   squeezed between a rising platform and a ceiling is a crush and has no answer: the platform's push-out takes it into the ceiling, bounded by what the platform rose. A grounded character that is not jumping and has no horizontal input is **idle**: with `stopOnSlope` it gets no downhill component and is held where it stands (it
    cannot creep on a slope; 1000 idle ticks on 30 degrees are bit-stable, where the same character with the flag off slides). One that walks, with `constantSpeedOnSlope`, has its horizontal
    input carried into the floor's plane along `up` and rescaled to its own length, so it climbs at the speed it walks on the flat.
 3. *The slide loop.* The collider is cast FATTER by `skinWidth` (the radius and the capsule's height, a box's half extents, a sphere's radius), so the character floats a skin above its floor and

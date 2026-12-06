@@ -2231,7 +2231,97 @@ void testTheWarningsAreOncePerSceneAndTheMemoryOfThemIsBounded() {
     CHECK_MSG(CharacterController::LoggedWarnings() - crowded == 71, "the oldest was forgotten when the memory was full, and says it again (the memory does not grow without limit)");
 }
 
+// THE CARRY IS A MOTION OF ITS OWN. A platform that RISES into its rider by more than the skin and a millimetre in a tick had that rider's start reported as an overlap, pushed out by the full
+// penetration, and THEN carried by the platform's move on top of it: the rider overshot by one tick of the platform's rise and was snapped back the next, so its height above the platform
+// alternated by the platform's rise per tick (0.025 m at 1.5 m/s, 0.06 at 3.6, 0.1 at 6; lost altogether at 20 Hz and 3.6 m/s). The carry is now cast on its own, ignoring the floor it is
+// carried by (the carried pose is a rest pose on it, by construction), and the character's own motion is cast from there against everything.
+void testARiderOnALiftThatRisesOrFallsIsCarriedExactlyAtAnySpeed() {
+    struct Case {
+        float speed;
+        float tick;
+    };
+    const Case cases[] = {{0.5f, 1.0f / 60.0f}, {1.2f, 1.0f / 60.0f}, {1.5f, 1.0f / 60.0f}, {3.6f, 1.0f / 60.0f}, {6.0f, 1.0f / 60.0f}, {-1.5f, 1.0f / 60.0f}, {-6.0f, 1.0f / 60.0f},
+                          {1.5f, 1.0f / 20.0f}, {3.6f, 1.0f / 20.0f}, {-3.6f, 1.0f / 20.0f}};
+    for (const Case& c : cases) {
+        entt::registry registry;
+        Lift lift = makeLift(registry);
+        registry.get<TransformComponent>(lift.entity).position.y = 100.0f - 0.25f;   // far from the ground, so a fall is a fall (the rider lands and the lift then rises or falls from y = 100)
+        Pilot pilot;
+        pilot.entity = hero(registry, glm::vec3(0.0f, 100.92f, 0.0f));
+        for (int i = 0; i < 20; ++i) step(registry, pilot, glm::vec3(0.0f), c.tick);
+        const float top0 = registry.get<TransformComponent>(lift.entity).position.y + 0.25f;
+        const float above0 = positionOf(registry, pilot.entity).y - top0;
+        float lowest = 1.0e9f, highest = -1.0e9f;
+        int lost = 0;
+        for (int t = 0; t < 100; ++t) {
+            const glm::vec3 at = registry.get<TransformComponent>(lift.entity).position;
+            PhysicsSystem::MoveKinematic(registry, lift.entity, at + glm::vec3(0.0f, c.speed * c.tick, 0.0f), c.tick);
+            step(registry, pilot, glm::vec3(0.0f), c.tick);
+            const float above = positionOf(registry, pilot.entity).y - (registry.get<TransformComponent>(lift.entity).position.y + 0.25f);
+            lowest = std::min(lowest, above);
+            highest = std::max(highest, above);
+            if (!groundedOf(registry, pilot.entity)) ++lost;
+        }
+        const std::string name = "a lift at " + std::to_string(c.speed) + " m/s, tick " + std::to_string(c.tick);
+        CHECK_MSG(lost == 0, name + ": the rider is on it on every tick (" + std::to_string(lost) + " ticks not)");
+        CHECK_MSG(highest - lowest < 1.0e-3f && closeTo(lowest, above0, 1.0e-3f), name + ": and its height above the platform does not move: " + std::to_string(lowest) + " to " + std::to_string(highest) + " from " + std::to_string(above0));
+    }
+}
+
+// What the carry may not do: carry a rider THROUGH something. The carry is cast against everything but the floor it comes from, and stops at a contact. (A rider squeezed between a rising
+// platform and a ceiling is a crush, which has no answer: the platform's push-out takes it into the ceiling, bounded to what the platform rose, and the game decides what a crush is.)
+void testAPlatformCannotCarryItsRiderThroughAWall() {
+    {
+        entt::registry registry;
+        Lift lift = makeLift(registry);
+        registry.get<BoxColliderComponent>(lift.entity).size = glm::vec3(60.0f, 0.5f, 8.0f);
+        slab(registry, glm::vec3(5.0f, 3.0f, 0.0f), glm::vec3(1.0f, 6.0f, 20.0f));   // a wall, its face at x = 4.5, above the platform
+        Pilot pilot;
+        pilot.entity = hero(registry, glm::vec3(0.0f, 0.92f, 0.0f));
+        for (int i = 0; i < 10; ++i) step(registry, pilot, glm::vec3(0.0f));
+        bool crossed = false;
+        float deepest = 0.0f;
+        for (int t = 0; t < 240; ++t) {
+            movePlatform(registry, lift, Motion::Constant, t, kTick);
+            step(registry, pilot, glm::vec3(0.0f));
+            crossed = crossed || positionOf(registry, pilot.entity).x > 4.5f - 0.4f + 0.005f;
+            deepest = std::max(deepest, penetrationOf(registry, pilot.entity));
+        }
+        CHECK_MSG(!crossed && positionOf(registry, pilot.entity).x > 3.9f, "a platform moving into a wall stops its rider at the wall's face, a skin away (x " + std::to_string(positionOf(registry, pilot.entity).x) + ")");
+        CHECK_MSG(deepest < 2.0e-3f, "and never puts it into the wall (deepest " + std::to_string(deepest) + ")");
+        CHECK_MSG(controllerOf(registry, pilot.entity).state.onWall, "and it reports the wall");
+    }
+}
+
+// THE TICK IT LEAVES THE FLOOR: the carry of that tick has been applied, so floorVelocity says how the floor moved (it was zero, and that is the tick a game that gives a jump the platform's
+// speed reads it), while floorEntity is already null.
+void testFloorVelocityIsTheCarryOnTheTickTheCharacterLeavesTheFloor() {
+    entt::registry registry;
+    Lift lift = makeLift(registry);
+    Pilot pilot;
+    pilot.entity = hero(registry, glm::vec3(0.0f, 0.92f, 0.0f));
+    for (int i = 0; i < 10; ++i) step(registry, pilot, glm::vec3(0.0f));
+    for (int t = 0; t < 6; ++t) {
+        movePlatform(registry, lift, Motion::Constant, t, kTick);
+        step(registry, pilot, glm::vec3(0.0f));
+    }
+    CHECK_MSG(nearVec(controllerOf(registry, pilot.entity).state.floorVelocity, glm::vec3(2.0f, 0.0f, 0.0f), 1.0e-3f), "riding: floorVelocity is the platform's 2 m/s");
+    movePlatform(registry, lift, Motion::Constant, 6, kTick);
+    pilot.velocity.y = 8.0f;   // a jump
+    const CharacterMoveResult jump = step(registry, pilot, glm::vec3(0.0f));
+    const auto& state = controllerOf(registry, pilot.entity).state;
+    CHECK_MSG(!state.grounded && state.floorEntity == entt::null, "the tick it jumps it is off the floor and tracks none");
+    CHECK_MSG(jump.moved.x > 2.0f * kTick - 1.0e-3f, "it was carried by the platform's move of the tick (" + std::to_string(jump.moved.x) + ")");
+    CHECK_MSG(nearVec(state.floorVelocity, glm::vec3(2.0f, 0.0f, 0.0f), 1.0e-3f), "and floorVelocity says the floor moved 2 m/s under it on that tick: " + str(state.floorVelocity));
+    movePlatform(registry, lift, Motion::Constant, 7, kTick);
+    step(registry, pilot, glm::vec3(0.0f));
+    CHECK_MSG(state.floorVelocity == glm::vec3(0.0f), "and the tick after, in the air, it is zero again");
+}
+
 void runTests() {
+    testARiderOnALiftThatRisesOrFallsIsCarriedExactlyAtAnySpeed();
+    testAPlatformCannotCarryItsRiderThroughAWall();
+    testFloorVelocityIsTheCarryOnTheTickTheCharacterLeavesTheFloor();
     testAnOverflowingOrNonFiniteMoveIsRefusedAndChangesNothing();
     testTheWarningsAreOncePerSceneAndTheMemoryOfThemIsBounded();
     testTrySetHeightKeepsTheFeetUnderAScaleAndATilt();
