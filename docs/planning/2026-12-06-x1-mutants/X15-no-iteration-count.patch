@@ -1,6 +1,6 @@
 --- a/src/core/ShapeSweep.cpp
 +++ b/src/core/ShapeSweep.cpp
-@@ -98,7 +98,6 @@
+@@ -101,7 +101,6 @@
      Pose safePose;
      bool haveSafe = false;
      for (int step = 0; step < kMaxIterations; ++step) {

@@ -5,6 +5,6 @@
          out.fraction = 0.0f;
          out.distance = 0.0f;
 -        out.penetration = overlap.depth;
-         out.normal = overlap.normal;
-         out.point = ShapeSweep::ContactPoint(caster, glm::vec3(0.0f), overlap.normal, -overlap.depth, tolerance);
+         out.normal = ShapeSweep::UnitNormal(overlap.normal);
+         out.point = ShapeSweep::ContactPoint(caster, glm::vec3(0.0f), out.normal, -overlap.depth, tolerance);
          return true;

@@ -1,11 +1,11 @@
 --- a/src/core/ShapeSweep.cpp
 +++ b/src/core/ShapeSweep.cpp
-@@ -590,7 +590,7 @@
-     };
-     const auto consider = [&](const Outcome& candidate, const Feature* feature) {
-         if (!candidate.hit) return;
--        if (feature != nullptr && !candidate.pose.face && faceContactAt(*feature, candidate.t)) return;
-+
-         if (!best.hit || candidate.t < best.t) best = candidate;
-     };
-     // Once something is found, a pair has only to beat it to matter.
+@@ -532,7 +532,7 @@
+             return outcome;
+         }
+         const glm::vec3 point = feature.point + motion * outcome.t;
+-        if (outcome.pose.face || !dropped(point)) return outcome;
++        return outcome;
+ 
+         // Dropped: resume where the foot reaches the triangle.
+         const float along = glm::dot(point - outcome.pose.contact, normal);

@@ -1,6 +1,6 @@
 --- a/src/core/ShapeSweep.cpp
 +++ b/src/core/ShapeSweep.cpp
-@@ -110,7 +110,7 @@
+@@ -113,7 +113,7 @@
  
          const float approach = glm::dot(direction, pose.normal);
          if (!(approach > kGrazingCos)) return out;   // sliding along it, or leaving it: this axis says the pair never meets

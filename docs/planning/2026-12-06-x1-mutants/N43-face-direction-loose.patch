@@ -1,0 +1,11 @@
+--- a/src/core/ShapeSweep.cpp
++++ b/src/core/ShapeSweep.cpp
+@@ -643,7 +643,7 @@
+             const float along = glm::dot(offset, normal);
+             if (!(along > 0.0f || distanceSquared <= kEpsilon)) return;
+             if (std::sqrt(distanceSquared) - feature.radius > tolerance) return;
+-            if (along * along >= distanceSquared * (1.0f - 1.0e-4f)) found = true;
++            if (along * along >= distanceSquared * 0.5f) found = true;
+         });
+         return found;
+     };

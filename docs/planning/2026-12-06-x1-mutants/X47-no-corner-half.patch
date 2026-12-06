@@ -1,6 +1,6 @@
 --- a/src/core/ShapeSweep.cpp
 +++ b/src/core/ShapeSweep.cpp
-@@ -539,7 +539,7 @@
+@@ -598,7 +598,7 @@
      Feature features[8];
      int featureCount = 0;
      if (caster.box) {

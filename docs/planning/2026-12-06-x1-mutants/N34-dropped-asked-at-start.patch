@@ -1,0 +1,11 @@
+--- a/src/core/ShapeSweep.cpp
++++ b/src/core/ShapeSweep.cpp
+@@ -532,7 +532,7 @@
+             return outcome;
+         }
+         const glm::vec3 point = feature.point + motion * outcome.t;
+-        if (outcome.pose.face || !dropped(point)) return outcome;
++        if (outcome.pose.face || !dropped(feature.point)) return outcome;
+ 
+         // Dropped: resume where the foot reaches the triangle.
+         const float along = glm::dot(point - outcome.pose.contact, normal);

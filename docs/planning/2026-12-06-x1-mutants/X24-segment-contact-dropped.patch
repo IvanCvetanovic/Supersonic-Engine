@@ -1,6 +1,6 @@
 --- a/src/core/ShapeSweep.cpp
 +++ b/src/core/ShapeSweep.cpp
-@@ -273,8 +273,6 @@
+@@ -276,8 +276,6 @@
      }
      pose.gap = gap;
      pose.normal = nearest.distance > 1.0e-9f ? (nearest.onSolid.point - nearest.onSegment) / nearest.distance : glm::vec3(0.0f, 1.0f, 0.0f);

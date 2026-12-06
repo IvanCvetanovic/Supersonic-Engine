@@ -1,0 +1,11 @@
+--- a/src/core/ShapeSweep.cpp
++++ b/src/core/ShapeSweep.cpp
+@@ -289,7 +289,7 @@
+ 
+ glm::vec3 UnitNormal(const glm::vec3& normal) {
+     const float lengthSquared = glm::dot(normal, normal);
+-    if (std::fabs(lengthSquared - 1.0f) <= 1.0e-5f) return normal;
++    if (std::fabs(lengthSquared - 1.0f) <= 1.0e-1f) return normal;
+     if (std::isfinite(lengthSquared) && lengthSquared > 1.0e-12f) return normal / std::sqrt(lengthSquared);
+     return glm::vec3(0.0f, 1.0f, 0.0f);
+ }

@@ -1,0 +1,11 @@
+--- a/src/core/CollisionHull.cpp
++++ b/src/core/CollisionHull.cpp
+@@ -437,7 +437,7 @@
+ glm::vec3 ClosestPointOnHull(const Instance& hull, const glm::vec3& point, bool& outInside) {
+     outInside = false;
+     if (!hull.hull || !hull.hull->valid()) return point;
+-    const bool mirrored = glm::determinant(hull.basis) < 0.0f;
++    const bool mirrored = glm::determinant(hull.basis) > 0.0f;
+ 
+     // Inside when it is behind every face. The face it is LEAST behind is the
+     // one it is nearest to leaving through, which is the way out.

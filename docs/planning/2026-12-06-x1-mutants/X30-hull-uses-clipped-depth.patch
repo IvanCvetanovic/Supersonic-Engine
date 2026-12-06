@@ -1,6 +1,6 @@
 --- a/src/core/ShapeSweep.cpp
 +++ b/src/core/ShapeSweep.cpp
-@@ -425,7 +425,7 @@
+@@ -435,7 +435,7 @@
              if (!manifold.colliding) return pose;
              pose.found = true;
              pose.normal = manifold.normal;

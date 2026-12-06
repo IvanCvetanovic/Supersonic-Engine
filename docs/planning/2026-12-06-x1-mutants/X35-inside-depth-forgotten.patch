@@ -1,6 +1,6 @@
 --- a/src/core/ShapeSweep.cpp
 +++ b/src/core/ShapeSweep.cpp
-@@ -259,7 +259,7 @@
+@@ -262,7 +262,7 @@
      const SegmentNearest nearest = nearestOnSegment(a, b, closest);
      pose.found = true;
      if (nearest.onSolid.inside) {

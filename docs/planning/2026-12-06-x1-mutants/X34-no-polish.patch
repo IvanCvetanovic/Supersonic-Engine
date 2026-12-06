@@ -1,6 +1,6 @@
 --- a/src/core/ShapeSweep.cpp
 +++ b/src/core/ShapeSweep.cpp
-@@ -236,7 +236,7 @@
+@@ -239,7 +239,7 @@
      // Polish: where the distance is the same along a stretch of the segment (a capsule lying along a face) the search stops anywhere on it, and a
      // float cannot tell the points apart to a millimetre, so the normal it implies leans by that much. Projecting the solid's nearest point back onto
      // the segment (which never makes them further apart) lands on the end of the stretch and the normal is the face's, exactly.

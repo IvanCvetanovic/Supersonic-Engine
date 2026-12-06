@@ -1,6 +1,6 @@
 --- a/src/core/ShapeSweep.cpp
 +++ b/src/core/ShapeSweep.cpp
-@@ -291,7 +291,7 @@
+@@ -301,7 +301,7 @@
          const glm::vec3 b = caster.endB + delta;
          const float da = glm::dot(a, -normal);
          const float db = glm::dot(b, -normal);

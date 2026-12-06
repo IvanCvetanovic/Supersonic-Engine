@@ -1,6 +1,6 @@
 --- a/src/core/ShapeSweep.cpp
 +++ b/src/core/ShapeSweep.cpp
-@@ -118,7 +118,7 @@
+@@ -121,7 +121,7 @@
          }
  
          // Apart: the support point along the normal has to travel `gap` before they can touch, at `approach * length` a unit of fraction.

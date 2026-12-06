@@ -1,6 +1,6 @@
 --- a/src/core/CollisionHull.cpp
 +++ b/src/core/CollisionHull.cpp
-@@ -325,7 +325,6 @@
+@@ -330,7 +330,6 @@
  
      manifold.colliding = true;
      manifold.normal = best.normal;

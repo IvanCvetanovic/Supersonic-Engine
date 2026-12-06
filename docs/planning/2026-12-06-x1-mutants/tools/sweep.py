@@ -93,6 +93,13 @@ def main():
     ranges = parse_ranges(ranges)
     lines = open(source).read().split('\n')
     stmts = statements(lines, ranges)
+    # SWEEP_FORCE="a-b,c-d": statements (1-based, inclusive lines) added by hand. The splitter above reads a call that opens a lambda ("ForEachTriangle(..., [&](...) {")
+    # as one statement that holds a brace and so as no statement at all, and the bodies of such lambdas are code of its own; a forced statement is deleted as it stands
+    # (one that does not compile is NOFIT, as any other).
+    for a, b in (parse_ranges(os.environ['SWEEP_FORCE']) if os.environ.get('SWEEP_FORCE') else []):
+        if (a - 1, b - 1) not in stmts:
+            stmts.append((a - 1, b - 1))
+    stmts.sort()
     only = os.environ.get('SWEEP_ONLY')
     if only:
         wanted = set(int(x) for x in only.split(','))

@@ -1,6 +1,6 @@
 --- a/src/core/ShapeSweep.cpp
 +++ b/src/core/ShapeSweep.cpp
-@@ -134,7 +134,7 @@
+@@ -137,7 +137,7 @@
          out.hit = true;
          out.t = safeT;
          out.pose = safePose;

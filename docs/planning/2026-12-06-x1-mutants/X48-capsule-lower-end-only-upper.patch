@@ -1,6 +1,6 @@
 --- a/src/core/ShapeSweep.cpp
 +++ b/src/core/ShapeSweep.cpp
-@@ -548,9 +548,7 @@
+@@ -607,9 +607,7 @@
              ++featureCount;
          }
      } else {

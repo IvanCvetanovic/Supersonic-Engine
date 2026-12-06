@@ -1,0 +1,11 @@
+--- a/src/core/ShapeSweep.cpp
++++ b/src/core/ShapeSweep.cpp
+@@ -542,7 +542,7 @@
+         if (!(inPlane > 0.0f) || !(outcome.t < maxFraction)) return outcome;
+         const float approach = glm::dot(direction, toTriangle / inPlane);
+         if (!(approach > kGrazingCos)) return outcome;
+-        const float next = std::min(outcome.t + std::max(inPlane, tolerance) / (approach * length), maxFraction);
++        const float next = std::min(outcome.t + std::max(inPlane, tolerance) / length, maxFraction);
+         if (!(next > outcome.t)) return outcome;
+         from = next;
+     }

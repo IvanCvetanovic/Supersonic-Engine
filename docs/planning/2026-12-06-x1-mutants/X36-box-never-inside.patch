@@ -1,6 +1,6 @@
 --- a/src/core/ShapeSweep.cpp
 +++ b/src/core/ShapeSweep.cpp
-@@ -155,7 +155,7 @@
+@@ -158,7 +158,7 @@
      const glm::vec3 clamped = glm::clamp(local, -box.halfExtent, box.halfExtent);
      Nearest nearest;
      nearest.point = box.centre + box.axes * clamped;

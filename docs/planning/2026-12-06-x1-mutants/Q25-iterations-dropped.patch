@@ -2,7 +2,7 @@
 +++ b/src/core/PhysicsQueries.cpp
 @@ -1455,7 +1455,6 @@
      out.point = result.point;
-     out.normal = result.normal;
+     out.normal = ShapeSweep::UnitNormal(result.normal);
      out.converged = result.converged;
 -    out.iterations = result.iterations;
      return true;

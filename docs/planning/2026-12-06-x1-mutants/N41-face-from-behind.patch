@@ -1,0 +1,10 @@
+--- a/src/core/ShapeSweep.cpp
++++ b/src/core/ShapeSweep.cpp
+@@ -641,7 +641,6 @@
+             const glm::vec3 offset = at - CollisionSAT::ClosestPointOnTriangle(triangle[0], triangle[1], triangle[2], at);
+             const float distanceSquared = glm::dot(offset, offset);
+             const float along = glm::dot(offset, normal);
+-            if (!(along > 0.0f || distanceSquared <= kEpsilon)) return;
+             if (std::sqrt(distanceSquared) - feature.radius > tolerance) return;
+             if (along * along >= distanceSquared * (1.0f - 1.0e-4f)) found = true;
+         });

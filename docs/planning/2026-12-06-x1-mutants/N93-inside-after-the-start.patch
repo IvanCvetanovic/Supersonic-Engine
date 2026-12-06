@@ -1,0 +1,11 @@
+--- a/src/core/ShapeSweep.cpp
++++ b/src/core/ShapeSweep.cpp
+@@ -674,7 +674,7 @@
+             if (!(glm::dot(direction, -up) > kGrazingCos)) continue;
+             Outcome inside;
+             inside.hit = true;
+-            inside.t = 0.0f;
++            inside.t = 1.0e-3f;
+             inside.iterations = 1;
+             inside.pose.gap = -(features[i].radius + below * up.y);
+             inside.pose.normal = -up;

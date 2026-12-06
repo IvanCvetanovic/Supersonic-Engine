@@ -1,0 +1,11 @@
+--- a/src/core/CollisionHull.cpp
++++ b/src/core/CollisionHull.cpp
+@@ -465,7 +465,7 @@
+ 
+     if (inside) {
+         outInside = true;
+-        return closestPointOnFace(hull, exitFace, point, mirrored);
++        return closestPointOnFace(hull, exitFace, point, false);
+     }
+ 
+     glm::vec3 best = point;

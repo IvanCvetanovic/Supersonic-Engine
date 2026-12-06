@@ -1,6 +1,6 @@
 --- a/src/core/ShapeSweep.cpp
 +++ b/src/core/ShapeSweep.cpp
-@@ -382,7 +382,7 @@
+@@ -392,7 +392,7 @@
              CollisionSAT::Obb moved = caster.obb;
              moved.centre += delta;
              Pose pose = segmentSolidPose(a, b, radius, margin, [&](const glm::vec3& p) { return nearestOnObb(moved, p); });

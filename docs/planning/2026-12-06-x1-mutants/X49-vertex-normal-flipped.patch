@@ -1,6 +1,6 @@
 --- a/src/core/ShapeSweep.cpp
 +++ b/src/core/ShapeSweep.cpp
-@@ -510,7 +510,7 @@
+@@ -569,7 +569,7 @@
              pose.found = true;
              pose.gap = distance;
              // From the box toward the vertex.

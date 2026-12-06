@@ -3,7 +3,7 @@
 @@ -1454,7 +1454,6 @@
      out.distance = result.t * length;
      out.point = result.point;
-     out.normal = result.normal;
+     out.normal = ShapeSweep::UnitNormal(result.normal);
 -    out.converged = result.converged;
      out.iterations = result.iterations;
      return true;

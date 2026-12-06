@@ -1,6 +1,6 @@
 --- a/src/core/ShapeSweep.cpp
 +++ b/src/core/ShapeSweep.cpp
-@@ -99,7 +99,7 @@
+@@ -102,7 +102,7 @@
      bool haveSafe = false;
      for (int step = 0; step < kMaxIterations; ++step) {
          ++out.iterations;

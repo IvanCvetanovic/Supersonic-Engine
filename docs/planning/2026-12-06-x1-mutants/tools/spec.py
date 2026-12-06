@@ -337,6 +337,43 @@ m('N63-band-edge-inclusive-of-nothing', UN, [('overlap.depth > options.initialOv
 m('N70-not-converged-bit-dropped', 'ScriptEngine.cpp', [('(hit.converged ? 0u : SUPERSONIC_SHAPE_HIT_NOT_CONVERGED);', '0u;')],
   'a cast that stopped at a cap does not say so through the script ABI (no cast the registry can build stops at one: a survivor, and why)', ['test_scriptabi'])
 
+# The sweep's survivor `if (!candidate.hit) return;` (the first pass called it redundant; 2312 of 3 million random casts change their answer without it), and the
+# inside-the-solid start of the terrain sweep (the review pass's own addition: a feature that starts behind the surface, within the slab, is a contact of the solver's)
+m('N79-candidate-miss-considered', SS, [('        if (!candidate.hit) return;\n', '')],
+  'a pair that ended without a hit still carries its fraction, and replaces a hit another pair found if it is earlier')
+_IN = '            if (!(below > 0.0f && below <= field.thickness())) continue;'
+m('N80-inside-never', SS, [(_IN, '            continue;')],
+  'a feature that starts behind the surface is never in contact: a box resting in the ground is cast down through it')
+m('N81-inside-slab-unbounded', SS, [(_IN, '            if (!(below > 0.0f)) continue;')],
+  'a feature below the bottom of the slab is still in contact (the solver lets it fall)')
+m('N82-inside-slab-exclusive', SS, [(_IN, '            if (!(below > 0.0f && below < field.thickness())) continue;')],
+  'a feature exactly at the bottom of the slab has left it')
+m('N83-inside-on-the-surface', SS, [(_IN, '            if (!(below >= 0.0f && below <= field.thickness())) continue;')],
+  'a feature exactly on the surface is behind it (the front side has the answer for it already)')
+_AP = '            if (!(glm::dot(direction, -up) > kGrazingCos)) continue;'
+m('N84-inside-no-grazing-cut', SS, [(_AP, '            if (!(glm::dot(direction, -up) > 0.0f)) continue;')],
+  'a shape sunk into the ground and sliding along it at 1e-5 is a hit')
+m('N85-inside-moving-out-hits', SS, [(_AP, '            if (!(glm::dot(direction, up) > kGrazingCos)) continue;')],
+  'a shape sunk into the ground is hit when it moves out of it and not when it moves in')
+m('N86-inside-always-hits', SS, [(_AP, '')],
+  'a shape sunk into the ground is hit whatever it does: sliding along it and lifting off it too')
+m('N87-inside-gap-vertical', SS, [('inside.pose.gap = -(features[i].radius + below * up.y);', 'inside.pose.gap = -(features[i].radius + below);')],
+  'the depth under a sloped face is the vertical one (the solver\'s) and not the one along the normal')
+m('N88-inside-gap-no-radius', SS, [('inside.pose.gap = -(features[i].radius + below * up.y);', 'inside.pose.gap = -(below * up.y);')],
+  'the radius of a sunk sphere is not part of its depth')
+m('N89-inside-normal-down', SS, [('            inside.pose.normal = -up;', '            inside.pose.normal = up;')],
+  'the hit says the ground is above the shape (the normal comes out pointing down)')
+m('N90-inside-contact-at-the-feature', SS, [('inside.pose.contact = glm::vec3(where.x, surface, where.z);', 'inside.pose.contact = where;')],
+  'the contact point is the sunk feature itself and not the surface straight above it')
+m('N91-inside-not-a-face', SS, [('            inside.pose.face = true;', '            inside.pose.face = false;')],
+  'the contact is reported as an edge')
+m('N92-inside-up-for-every-slope', SS, [('            if (!field.TriangleAt(where.x, where.z, corners, up)) continue;\n', '            if (!field.TriangleAt(where.x, where.z, corners, up)) continue;\n            up = glm::vec3(0.0f, 1.0f, 0.0f);\n')],
+  'the contact normal is straight up on a slope')
+m('N93-inside-after-the-start', SS, [('            inside.t = 0.0f;', '            inside.t = 1.0e-3f;')],
+  'the contact is found a millimetre of the motion late')
+m('N94-inside-counts-a-search', SS, [('            inside.iterations = 1;', '            inside.iterations = 0;')],
+  'the answer says no oracle evaluation was made')
+
 # ---- The red run, again, for the cases written after the code ------------------------------------------------------
 # The first red run (the whole suite against a stub with the final signatures) is in the evidence folder. These put the SAME stubs back, one
 # translation unit at a time, under the final tests: the cases that were written after the implementation are shown to FAIL on an assertion.

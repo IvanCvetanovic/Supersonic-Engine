@@ -1,6 +1,6 @@
 --- a/src/core/ShapeSweep.cpp
 +++ b/src/core/ShapeSweep.cpp
-@@ -124,8 +124,7 @@
+@@ -127,8 +127,7 @@
          safePose = pose;
          haveSafe = true;
          if (!(next < maxFraction)) {

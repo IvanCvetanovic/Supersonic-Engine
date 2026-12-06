@@ -1,0 +1,11 @@
+--- a/src/core/ShapeSweep.cpp
++++ b/src/core/ShapeSweep.cpp
+@@ -675,7 +675,7 @@
+             Outcome inside;
+             inside.hit = true;
+             inside.t = 0.0f;
+-            inside.iterations = 1;
++            inside.iterations = 0;
+             inside.pose.gap = -(features[i].radius + below * up.y);
+             inside.pose.normal = -up;
+             inside.pose.contact = glm::vec3(where.x, surface, where.z);

@@ -1,6 +1,6 @@
 --- a/src/core/ShapeSweep.cpp
 +++ b/src/core/ShapeSweep.cpp
-@@ -400,7 +400,7 @@
+@@ -410,7 +410,7 @@
              return pose;
          }
          pose.found = true;

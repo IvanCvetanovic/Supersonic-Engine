@@ -1,0 +1,11 @@
+--- a/src/core/ShapeSweep.cpp
++++ b/src/core/ShapeSweep.cpp
+@@ -667,7 +667,7 @@
+             float surface = 0.0f;
+             if (!field.HeightAt(where.x, where.z, surface)) continue;
+             const float below = surface - where.y;
+-            if (!(below > 0.0f && below <= field.thickness())) continue;
++            if (!(below >= 0.0f && below <= field.thickness())) continue;
+             glm::vec3 corners[3];
+             glm::vec3 up(0.0f, 1.0f, 0.0f);
+             if (!field.TriangleAt(where.x, where.z, corners, up)) continue;

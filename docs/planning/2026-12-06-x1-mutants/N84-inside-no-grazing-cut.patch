@@ -1,0 +1,11 @@
+--- a/src/core/ShapeSweep.cpp
++++ b/src/core/ShapeSweep.cpp
+@@ -671,7 +671,7 @@
+             glm::vec3 corners[3];
+             glm::vec3 up(0.0f, 1.0f, 0.0f);
+             if (!field.TriangleAt(where.x, where.z, corners, up)) continue;
+-            if (!(glm::dot(direction, -up) > kGrazingCos)) continue;
++            if (!(glm::dot(direction, -up) > 0.0f)) continue;
+             Outcome inside;
+             inside.hit = true;
+             inside.t = 0.0f;

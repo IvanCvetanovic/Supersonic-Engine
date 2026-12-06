@@ -1,0 +1,11 @@
+--- a/src/core/CollisionHull.cpp
++++ b/src/core/CollisionHull.cpp
+@@ -471,7 +471,7 @@
+     glm::vec3 best = point;
+     float nearest = std::numeric_limits<float>::max();
+     for (uint32_t i = 0; i < hull.hull->faces().size(); ++i) {
+-        const glm::vec3 candidate = closestPointOnFace(hull, i, point, mirrored);
++        const glm::vec3 candidate = closestPointOnFace(hull, i, point, false);
+         const float distance = glm::dot(candidate - point, candidate - point);
+         if (distance < nearest) {
+             nearest = distance;

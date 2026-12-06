@@ -1,6 +1,6 @@
 --- a/src/core/ShapeSweep.cpp
 +++ b/src/core/ShapeSweep.cpp
-@@ -352,7 +352,7 @@
+@@ -362,7 +362,7 @@
              const CollisionSAT::Manifold manifold = CollisionSAT::CollideObbObb(moved, target, margin);
              if (!manifold.colliding) return pose;
              pose.found = true;

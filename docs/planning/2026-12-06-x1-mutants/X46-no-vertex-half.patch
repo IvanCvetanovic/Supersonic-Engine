@@ -1,6 +1,6 @@
 --- a/src/core/ShapeSweep.cpp
 +++ b/src/core/ShapeSweep.cpp
-@@ -616,7 +616,7 @@
+@@ -706,7 +706,7 @@
          }
      });
  
