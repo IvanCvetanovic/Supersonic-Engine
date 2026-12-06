@@ -545,8 +545,8 @@ tools/verify-tick-steps.sh              # ARCHITECTURE.md 8f's table against src
 tools/verify-tick-steps.sh --selftest   # its seventeen controls: no table or section, a missing row, two rows swapped, a statement that is not there, on two lines, only in a comment (of four kinds), a source that moved, an unknown step, a statement no row quotes, and three that must not fail
 ```
 
-The tick (`SimulationDriver::Simulate`) is twenty named steps in a fixed order: `contacts-clear`, `interp-begin`, `input-latch`, `input-phase`, `plan`, `events-begin`, `physics`, `clock`, `sprites`, `layers`,
-`contacts-fold`, `debug-contacts`, `tracker`, `scripts`, `commands`, `events-end`, `interp-end`, `input-end`, `pace`, `load-break`. **They are the hook points a card or a change cites instead of a line of
+The tick (`SimulationDriver::Simulate`) is twenty named steps in a fixed order: `contacts-clear`, `interp-begin`, `input-latch`, `input-phase`, `plan`, `events-begin`, `physics`, `clock`, `sprites`,
+`contacts-fold`, `debug-contacts`, `tracker`, `layers`, `scripts`, `commands`, `events-end`, `interp-end`, `input-end`, `pace`, `load-break`. **They are the hook points a card or a change cites instead of a line of
 `SupersonicApp.cpp`** (the tick is not there any more, and a line number is true for one commit): S1's "tracker before layers" moved `tracker` above `layers` and `contacts-fold` with it (the tracker is fed the list that step completes), so a layer reads THIS tick's contact events, S19's replay lines and S26's other input source
 edit `input-phase`, S6's events are `events-begin` and `events-end`, S7's dial is `plan` and `pace`. ARCHITECTURE.md 8f gives each name its function, what it is for and the statement that anchors it, plus the
 frame's phases as one table (`Run` against `RunFrame`) and the three cadence findings (H1, H3, H7). The check holds that table to the source: one row a name IN THAT SECTION (a table-shaped row elsewhere in the document is not read), in the tick's order, each quoted statement on
@@ -629,7 +629,7 @@ its last checkpoint rewritten must fail at that tick in each direction.
 **Measured on this box** (GCC 13.3, lavapipe under Xvfb, `--window 320x180`, packaged): 24 lines compared and 5 anchors refused; **every column equal on every line, `vp` and `asp` included** (the windowed window
 publishes 320x180, which is what `--window` gives the host); the recordings of the two modes are byte-identical, per-tick view lines included (the editor's panel rectangle, where the two differed in C6's by-hand
 runs, is not in a packaged game); all twelve recordings reproduced across the modes both ways with both corrupted controls caught; the headless set is also identical to the OLD binary's traces on trace,
-recording and exit, and the windowed one on every file of all 29 lines. A column that differs other than `vp` and `asp` is a FINDING with its first differing line, never a value to adjust, and neither host nor any
+recording and exit, and the windowed one on every file of all 29 lines (**measured at the HU17 tip; since S1 both differ from that base in the `trk` column of the T rows, by design: 382 rows on the windowed set and 352 on the headless one, each the old trace's NEXT tick, because the tracker moved above the layers. `docs/planning/2026-12-06-s1-local-handoff-scripts/` compares them (`columndiff.py`, which allows `trk` and fails on anything else, and `shiftcheck.py`), so `compare` against that base reads DIFFERENT until the base is re-recorded**). A column that differs other than `vp` and `asp` is a FINDING with its first differing line, never a value to adjust, and neither host nor any
 frozen file is edited to make it go away. `vp` and `asp` are held equal on Linux (`--view-must-match`; the window is the size it was asked for) and reported only elsewhere, because a real desktop's display scaling
 can make the framebuffer larger than `--window`: `SUPERSONIC_CORPUS_VIEW=report` or `equal` overrides either way.
 
@@ -641,7 +641,7 @@ set with the old binary's traces on EVERY file, stdout and stderr included, whic
 
 The headless half needs no display and runs first (twice, byte-identical, and every line's pin); the windowed half is NOT CHECKED without a display or `xvfb-run` (the tool exits 77 after the headless half, and
 `tools/check.sh` prints it and, under `SUPERSONIC_REQUIRE_DISPLAY=1`, fails like every other step). `SUPERSONIC_CORPUS_BASE` is for HU17's own commits: the old binary's traces go stale the first time a card changes
-the tick on purpose, and that card deletes the base directory, not this gate.
+the tick on purpose, and that card deletes the base directory, not this gate. (S1 is the first such card, and it did NOT delete the base: the shift of one tick between the old traces and the new is the proof of what moved, and `shiftcheck.py` reads it. The next card that changes the tick re-records the base from the old tree built with the new frozen files, as the HU17 handoff's step 14 says, and the scripts' `--allow` is then `none`.)
 
 #### `speed`: counted exactly, timed per machine, never failed on time
 

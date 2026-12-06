@@ -1219,8 +1219,10 @@ compiled to nothing, while this file said they made a change impossible to forge
 version or the minor (in whatever spelling), or if a pin stands inside a conditional other
 than the include guard; it is held against a dozen spellings of the mistake, so the guard
 is known to be able to fail. 14.1, 14.2, 14.3 and 14.4 have landed (the lookup and events blocks, the
-time block and the random block, below); the minors that are planned after them, by owning card, are
-the table in the header's history comment (14.5 S1, S3, X1 and S2 through 14.9 S19 and S20, each
+time block and the random block, below), and 14.5 has landed in part (S1's slots: `raycastEx`,
+`isGroundedEx`, `layerMask` and `ignoreCollision` on the physics block and `contactAtEx` on the world
+block; S3, X1 and S2 append theirs after them); the minors that are planned after them, by owning card, are
+the table in the header's history comment (14.5 S3, X1 and S2 through 14.9 S19 and S20, each
 renumbered as the one before it lands). 14.4 is S9's, which the plan's table gave no minor: the Confined
 cursor constant, `SUPERSONIC_CURSOR_CONFINED` (3), no slot and no struct, only a number a mode call may carry.
 
@@ -3032,8 +3034,9 @@ held (`ContactTracker::HoldTick`): every pair that was touching reads as a Stay,
 delivered a second time to a layer that reads it on every held tick, and the first real tick after
 diffs against the pairs the hold began with. The order inside a tick is then: `RecordingSession::Step`, the
 dial's `BeginTick` (what the tick runs, and `inTick`), the event queue's `BeginTick`, physics, the
-clock (which counts a held tick and counts it as held), flipbooks, the layers' `OnFixedUpdate`, the
-contact tracker, scripts, the queued commands, the event queue's `EndTick`, interpolation's
+clock (which counts a held tick and counts it as held), flipbooks, the contact fold, the debug view's
+copy and the contact tracker (above the layers since S1: a layer reads THIS tick's events), the layers'
+`OnFixedUpdate`, scripts, the queued commands, the event queue's `EndTick`, interpolation's
 `EndTick`, and the dial's `EndTick`. A hold asked for in tick k takes effect on tick k+1.
 
 **Names, groups and events.** Three things a game needs to say "every enemy" and "the door was
@@ -3095,10 +3098,11 @@ display string, and the only event source was the per-entity contact list).
   `SCENE_LOADED` - the first tick after any scene replacement is told, once, by an event derived
   from `SceneGeneration` - is in neither the queue nor the hash. A scene replacement (a load, an
   undo restore, Stop) clears what is pending.
-- *Ordering note.* Native layers run before `ContactTracker::Update` in a tick and scripts
-  after, so a layer reading the tracker sees the previous tick's contacts and a script the
-  current one. Events do not change that: a layer and a script read the same list. The order of
-  the tracker is S1's to move.
+- *Ordering note.* Since S1 `ContactTracker::Update` runs BEFORE the native layers in a tick (the
+  `tracker` step stands above `layers` in 8f, with the contact fold and the debug view's copy),
+  so a layer reading the tracker and a script, which runs after the layers, read the SAME tick's
+  contacts; before S1 the layer read the previous tick's and the script the current one. Events do
+  not change that: a layer and a script read the same list.
 
 What a layer can read from the registry's context, besides the registry itself, is listed
 on `EngineLayer`: `ContactTracker*`, `SceneManager*`, `WindowControl*`,
