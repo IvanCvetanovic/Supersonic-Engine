@@ -208,14 +208,6 @@ void SimulationDriver::Simulate(const FrameInput& in) {
             SpriteAnimationSystem::Update(m_p.registry, gameTick);
         }
 
-        // A game's simulation, on the game's tick. AFTER physics, so a
-        // tick reads the positions this step just produced rather than
-        // the previous one's.
-        {
-            SUPERSONIC_PROFILE(GameLayers);
-            m_p.layers.FixedUpdate(m_p.registry, gameTick);
-        }
-
         m_contacts.insert(m_contacts.end(), m_stepContacts.begin(), m_stepContacts.end());
 
         // The tick is complete, so fold the whole of it into the
@@ -263,6 +255,26 @@ void SimulationDriver::Simulate(const FrameInput& in) {
             m_p.contactTracker.Update(m_contacts, m_approaching);
         } else {
             m_p.contactTracker.HoldTick();
+        }
+
+        // A game's simulation, on the game's tick. AFTER physics, so a
+        // tick reads the positions this step just produced rather than
+        // the previous one's - and, since S1, AFTER the contact tracker
+        // as well: what a layer reads of "what touched me" is THIS tick's
+        // Enter, Stay and Exit, as a script's always was. The tracker (and
+        // the contact fold it is fed from, and the debug view's copy of the
+        // list) used to stand below the layers, so a layer read the tick
+        // before's and a script, later in the same tick, read this one's:
+        // two readers of one fact, a tick apart. The tracker is fed by the
+        // physics step alone, so the move changes WHEN a layer sees an event
+        // and nothing the engine computes: a layer that reads the tracker
+        // reacts a tick sooner, and whatever that reaction writes (a game's
+        // own state, hashed through a contributor) moves with it. No scene,
+        // script or recording of the engine's own reads the tracker from a
+        // layer, so none of their hashes moves.
+        {
+            SUPERSONIC_PROFILE(GameLayers);
+            m_p.layers.FixedUpdate(m_p.registry, gameTick);
         }
 
         if (tickPlan.runScripts) { SUPERSONIC_PROFILE(Scripts); ScriptEngine::Update(m_p.registry, gameTick); }

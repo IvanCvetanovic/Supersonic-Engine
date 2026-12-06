@@ -21,8 +21,8 @@
 #
 # What it does NOT read, and says: MEANING. `if (false)` over a statement, a statement behind a condition that never holds, a nested statement added to a step's block,
 # and a step whose function changed while its statement did not all pass; `tests/test_simdriver.cpp` (`driverPhases`, with mutants) and the frozen `LegacyFrame` are what
-# hold the order by source text and by behaviour. Nor does it check that two rows that are coupled in the data flow move together (S1's edit moves `tracker` above
-# `layers` and so has to move `contacts-fold` too, since the tracker is fed the list that step completes: the `tracker` row says so, and no gate can).
+# hold the order by source text and by behaviour. Nor does it check that two rows that are coupled in the data flow move together (S1's edit moved `tracker` above
+# `layers` and so had to move `contacts-fold` too, since the tracker is fed the list that step completes: the `tracker` row says so, and no gate can).
 #
 # This is the TEXT of the order, which tests/test_simdriver.cpp already pins as markers; what this adds is that the DOCUMENT that other cards read says the same thing,
 # so a card citing "tracker" and a card citing "layers" are talking about the order the code has. It reads no binary.
@@ -54,7 +54,7 @@ while [ "$#" -gt 0 ]; do
 done
 
 # The names, in the tick's order. They are the contract: a card that cites one is citing this list.
-NAMES=(contacts-clear interp-begin input-latch input-phase plan events-begin physics clock sprites layers contacts-fold debug-contacts tracker scripts commands events-end interp-end input-end pace load-break)
+NAMES=(contacts-clear interp-begin input-latch input-phase plan events-begin physics clock sprites contacts-fold debug-contacts tracker layers scripts commands events-end interp-end input-end pace load-break)
 
 # check <architecture file> <source file>: prints one line per problem and returns 1 if there is any.
 check() {
@@ -334,7 +334,7 @@ expect_fail "no table" "$T/no-table.md" "$SRC" "has 0 row(s)"
 grep -v -E '^\| *`tracker` *\|' "$ARCH" > "$T/no-tracker.md"
 expect_fail "a missing row" "$T/no-tracker.md" "$SRC" "step 'tracker' has 0 row(s)"
 
-# (3) two rows swapped (the layers and the tracker: the edit S1 makes on purpose, made here without the source).
+# (3) two rows swapped (the layers and the tracker: the order before S1's edit, put back in the table without the source).
 # Put the tracker row where the layers row was and the layers row where the tracker was.
 awk -v layers="$(grep -E '^\| *`layers` *\|' "$ARCH")" -v tracker="$(grep -E '^\| *`tracker` *\|' "$ARCH")" '
     /^\| *`layers` *\|/  { print tracker; next }
@@ -355,7 +355,7 @@ expect_fail "a statement on two lines" "$T/ambiguous.md" "$SRC" "lines ("
 sed -E 's/`m_contacts\.clear\(\);`/`THE GAME TICK IS THE OUTER LOOP`/' "$ARCH" > "$T/comment.md"
 expect_fail "a statement that is only in a comment" "$T/comment.md" "$SRC" "is not in SimulationDriver::Simulate"
 
-# (7) the SOURCE moved: the tracker's statement placed above the layers' (S1's edit, made in the code and not in the table).
+# (7) the SOURCE moved: the layers' statement placed above the tracker's (S1's edit undone in the code and not in the table).
 awk '
     /m_p\.layers\.FixedUpdate\(m_p\.registry, gameTick\);/ { hold_layers = NR }
     { lines[NR] = $0 }
@@ -363,7 +363,7 @@ awk '
         # Find the tracker statement and the layers statement, swap the two LINES (single-statement lines).
         for (i = 1; i <= NR; i++) {
             if (lines[i] ~ /m_p\.layers\.FixedUpdate\(m_p\.registry, gameTick\);/) a = i
-            if (lines[i] ~ /m_p\.contactTracker\.Update\(m_contacts\);/) b = i
+            if (lines[i] ~ /m_p\.contactTracker\.Update\(m_contacts, m_approaching\);/) b = i
         }
         t = lines[a]; lines[a] = lines[b]; lines[b] = t
         for (i = 1; i <= NR; i++) print lines[i]

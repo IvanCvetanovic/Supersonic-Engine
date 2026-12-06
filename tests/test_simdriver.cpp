@@ -1887,10 +1887,102 @@ size_t g_worldsCompared = 0;
 size_t g_worldsComparedViaRunFrame = 0;
 size_t g_worldsRunFrameCannotTake = 0;
 
+// THE ONE NAMED EXCEPTION TO "THE DRIVER EQUALS THE ORACLE" (S1): the contact tracker, and the contact fold and the debug view's copy it is fed from, stand ABOVE the layers in
+// the driver's tick and below them in the frozen transcription (`LegacyFrame`, which is the OLD behaviour and is not edited). A layer's FixedUpdate therefore reads THIS
+// tick's Enter, Stay and Exit where the oracle's read the tick before's, and the trace layer writes what it reads into the `trk` column of every T row. That column is the
+// ONLY thing the move can change in a trace (the tracker is outside the state hash, the scripts that read it stand after it either way, and every other column, every
+// frame's state, the run's end and the recording are compared exactly as before). So:
+//   * in a world with nothing but its scene and its layers (no editor operand, no live input, no scene replacement: the tracker is only ever fed by a tick), the driver's
+//     `trk` of a tick must be the oracle's of the NEXT tick of its frame, and for the last tick of a frame what the frame left in the tracker (the frame's own `tracker`
+//     text, which both programs write): the moved behaviour, to the digit;
+//   * in any other world (a frame that clears the tracker, a scene replaced between ticks) the column is not compared, and every other column is.
+std::vector<std::string> splitFields(const std::string& line) {
+    std::vector<std::string> fields;
+    std::istringstream in(line);
+    for (std::string field; in >> field;) fields.push_back(field);
+    return fields;
+}
+
+std::vector<std::string> splitLines(const std::string& text) {
+    std::vector<std::string> lines;
+    std::istringstream in(text);
+    for (std::string line; std::getline(in, line);) lines.push_back(line);
+    return lines;
+}
+
+std::string trackerOfFrameText(const std::string& frameText) {
+    const size_t at = frameText.find(" | tracker ");
+    const size_t end = frameText.find(" exits ", at == std::string::npos ? 0 : at);
+    if (at == std::string::npos || end == std::string::npos) return "?";
+    return frameText.substr(at + std::string(" | tracker ").size(), end - at - std::string(" | tracker ").size());
+}
+
+// `trace` with the `trk` field of each T row replaced: by `*` where nothing is compared, or by the expected one.
+std::string withTrackerColumn(const std::string& trace, const std::vector<std::string>& column) {
+    std::vector<std::string> lines = splitLines(trace);
+    size_t row = 0;
+    for (std::string& line : lines) {
+        if (line.rfind("T ", 0) != 0) continue;
+        std::vector<std::string> fields = splitFields(line);
+        if (fields.size() >= 7 && row < column.size()) fields[6] = column[row];
+        ++row;
+        std::string joined;
+        for (const std::string& field : fields) joined += (joined.empty() ? "" : " ") + field;
+        line = joined;
+    }
+    std::string text;
+    for (const std::string& line : lines) text += line + "\n";
+    return text;
+}
+
+// What the driver's `trk` column must read in this world, row by row, or empty for a world where it is not compared.
+std::vector<std::string> movedTrackerColumn(const Plan& plan, const Ran& oracle) {
+    if (plan.beforeFrame || plan.rigLayers || plan.stagesLiveInput || plan.blindnessGuard) return {};
+    const std::vector<std::string> lines = splitLines(oracle.trace);
+    std::vector<std::vector<std::string>> rows;
+    for (const std::string& line : lines) {
+        if (line.rfind("S ", 0) == 0) return {};   // a scene was replaced mid-run: the tracker was cleared between ticks
+        if (line.rfind("T ", 0) != 0) continue;
+        std::vector<std::string> fields = splitFields(line);
+        if (fields.size() < 7) return {};
+        rows.push_back(std::move(fields));
+    }
+    std::vector<std::string> column;
+    for (size_t i = 0; i < rows.size(); ++i) {
+        if (i + 1 < rows.size() && rows[i + 1][1] == rows[i][1]) {
+            column.push_back(rows[i + 1][6]);   // the next tick of the same frame read what this tick's fold left
+        } else {
+            const size_t frame = static_cast<size_t>(std::strtoull(rows[i][1].c_str(), nullptr, 10));
+            if (frame >= oracle.frames.size()) return {};
+            column.push_back(trackerOfFrameText(oracle.frames[frame]));
+        }
+    }
+    return column;
+}
+
+// How many comparisons held the moved tracker column to the shifted expectation (and how many of its rows said something was touching), and how many could not: floors,
+// checked after the worlds ran, so that an exception that quietly became "never compared" (a blanket mask) fails by count.
+size_t g_trackerColumnsCompared = 0;
+size_t g_trackerColumnsNotCompared = 0;
+size_t g_trackerRowsWithContacts = 0;
+
 // One run of the driver against the oracle's.
 void compareRuns(const Plan& plan, const Ran& oracle, const Ran& other, const char* who) {
     const std::string label = plan.name + " [" + who + "]";
-    CHECK_MSG(oracle.trace == other.trace, label + ": the trace (H, S, T, F and K lines) is the oracle's, first difference at " + firstDifference(oracle.trace, other.trace));
+    const std::vector<std::string> moved = movedTrackerColumn(plan, oracle);
+    if (moved.empty()) {
+        ++g_trackerColumnsNotCompared;
+    } else {
+        ++g_trackerColumnsCompared;
+        for (const std::string& column : moved) g_trackerRowsWithContacts += column.rfind("0/0/0/", 0) == 0 ? 0 : 1;
+    }
+    size_t tRows = 0;
+    for (const std::string& line : splitLines(oracle.trace)) tRows += line.rfind("T ", 0) == 0 ? 1 : 0;
+    const std::vector<std::string> masked(tRows, "*");
+    const std::string oracleTrace = withTrackerColumn(oracle.trace, moved.empty() ? masked : moved);
+    const std::string driverTrace = withTrackerColumn(other.trace, moved.empty() ? masked : std::vector<std::string>());
+    CHECK_MSG(oracleTrace == driverTrace, label + ": the trace (H, S, T, F and K lines) is the oracle's, with the tracker column of the T rows moved as S1 moved it" +
+                                              (moved.empty() ? " (not compared in this world)" : " (compared, one tick earlier)") + ", first difference at " + firstDifference(oracleTrace, driverTrace));
     CHECK_MSG(oracle.frames == other.frames, label + ": what every frame left in the owners is the oracle's, first difference at " + firstDifference(oracle.frames, other.frames));
     CHECK_MSG(oracle.end == other.end, label + ": the run's end is the oracle's\n    oracle: " + oracle.end + "\n    driver: " + other.end);
     CHECK_MSG(oracle.file == other.file, label + ": the recording the run wrote is the oracle's, byte for byte, first difference at " + firstDifference(oracle.file, other.file));
@@ -2437,6 +2529,15 @@ void testRunFrameWasComparedInEveryWorldItCouldTake() {
     CHECK_MSG(g_worldsRunFrameCannotTake >= 9, "worlds RunFrame could not take (an editor operand): " + std::to_string(g_worldsRunFrameCannotTake) + " (at least 9 are expected)");
 }
 
+void testTheMovedTrackerColumnWasHeldToTheShiftedExpectation() {
+    // Read after the cases above (S1). compareRuns holds the `trk` column of the T rows to what the oracle's NEXT tick read (the moved behaviour, to the digit) in every
+    // world that has only a scene and layers, and does not compare it in the others; both counts are floors, and the rows that said something was touching are too, so
+    // that a world set that never touches anything, or a predicate that stopped being met, fails here by name.
+    CHECK_MSG(g_trackerColumnsCompared >= 70, "comparisons that held the tracker column to the shifted expectation: " + std::to_string(g_trackerColumnsCompared) + " (at least 70 are expected)");
+    CHECK_MSG(g_trackerRowsWithContacts >= 6000, "of whose rows some said something was touching: " + std::to_string(g_trackerRowsWithContacts) + " (at least 6000 are expected)");
+    CHECK_MSG(g_trackerColumnsNotCompared >= 20, "and the worlds that clear the tracker or replace the scene between ticks are the ones that do not: " + std::to_string(g_trackerColumnsNotCompared));
+}
+
 void testTheDriverWasComparedInEveryWorld() {
     // Read after the cases above. The count is the number of worlds that were run through the transcription AND the driver; it is a
     // floor, so a world added later raises it, and a case that stops running its worlds fails here by name.
@@ -2581,7 +2682,7 @@ struct OrderProbe final : EngineLayer {
 void testATickRunsItsStepsInTheAppsOrder() {
     // The tick's order, as the layer and a script read it. Physics comes first: the layer sees the ball where k solver steps put
     // it (a reference registry stepped by the solver alone), and the clock has already counted the tick. The layer reads the
-    // tracker as of the PREVIOUS tick (the fold of the contacts into it comes after the layers), the script as of THIS one. Events
+    // tracker as of THIS tick, as the script does (S1: the fold of the contacts into it comes before the layers). Events
     // emitted in tick k are delivered in tick k+1, and the layer may emit (the queue is open). A script's queued destroy is applied
     // inside the tick that asked and its ENTITY_DESTROYED reaches the NEXT tick's layer. After the tick, the queue is closed: Emit
     // from OnUpdate is refused and the dial is not in a tick. (S6 recorded that "EndTick removed" was caught by no gate; the K
@@ -2651,19 +2752,20 @@ void testATickRunsItsStepsInTheAppsOrder() {
     CHECK_MSG(spritesFirst, "the sprite flipbooks run BEFORE the layer too (a game that reads a sprite's frame in its own FixedUpdate reads this tick's): the layer sees the frame and the carried time k updates give, bit for bit (M1)");
     CHECK_MSG(scriptSawTheLayersWorld, "and the script, later in the same tick, reads the same position");
 
-    // The tracker: the layer reads what the PREVIOUS tick's fold left, the script what THIS tick's did.
+    // The tracker: since S1 the layer and the script read the SAME tick's fold. The contact fold, the debug view's copy and the tracker stand above the layers; before it
+    // the layer read what the PREVIOUS tick's fold left (a tick behind the script of its own tick), which the frozen transcription still does (see compareRuns).
     size_t firstContact = 0;
     for (size_t k = 0; k < 40 && firstContact == 0; ++k) {
         if (g_scriptRows[k].contacts > 0) firstContact = k + 1;
     }
     CHECK_MSG(firstContact > 1, "the ball reaches the volume during the run (the script sees its first contact at tick " + std::to_string(firstContact) + ")");
     if (firstContact > 1) {
-        CHECK_MSG(probe->rows[firstContact - 1].tracked == 0,
-                  "the layer does NOT see this tick's contact: the tracker is updated after the layers (the fold)");
-        CHECK_MSG(probe->rows[firstContact].tracked > 0, "it sees it one tick later");
-        bool lag = true;
-        for (size_t k = 1; k < 40; ++k) lag = lag && probe->rows[k].tracked == static_cast<size_t>(g_scriptRows[k - 1].contacts);
-        CHECK_MSG(lag, "for every tick, the layer's tracker is the script's of the tick before");
+        CHECK_MSG(probe->rows[firstContact - 2].tracked == 0, "the layer sees nothing the tick before the first contact");
+        CHECK_MSG(probe->rows[firstContact - 1].tracked > 0,
+                  "the layer SEES this tick's contact: the tracker is updated before the layers (S1: it was a tick later, after them, by the fold)");
+        bool sameTick = true;
+        for (size_t k = 0; k < 40; ++k) sameTick = sameTick && probe->rows[k].tracked == static_cast<size_t>(g_scriptRows[k].contacts);
+        CHECK_MSG(sameTick, "for every tick, the layer's tracker is the script's of the same tick");
     }
 
     // The event queue: opened before the layers, closed after the commands.
@@ -2936,7 +3038,7 @@ void testTheTrackerSeesOneTicksContactsWhateverTheFrameRan() {
     }
 }
 
-// A layer that reads the ball's tracker events at the start of every tick (the fold of the tick before it: the layers run first) and asks
+// A layer that reads the ball's tracker events in every tick (THIS tick's fold since S1: the tracker stands above the layers) and asks
 // for one world hold: the tick `holdFrom` asks (so the next one is the first held tick), the tick `holdTo` releases it (and is held itself).
 struct HoldingTrackerProbe final : EngineLayer {
     entt::entity ball{entt::null};
@@ -2956,11 +3058,12 @@ void testAHeldTickTellsTheTrackerNothingStartedAndNothingStopped() {
     // The tracker is fed a tick's contacts; a HELD tick (a world hold) ran no physics, and an empty list handed to it would report an Exit
     // for every pair that is merely held (the statement's own comment). It is told it is held instead (HoldTick): every pair that was touching
     // is a Stay, an Exit already delivered is not delivered again, and an Enter is not either. The ball passes through a trigger volume
-    // (one Enter, a run of Stays, one Exit); the same run is made three times, with no hold, with one that covers the tick the Enter is
-    // READ at, and with one that covers the tick the Exit is read at. A layer reads the tracker at the top of each tick, so what it reads
-    // in a held tick is what the tick before it left, and the tick after a held one reads what the HELD tick left. (X53: the tracker is
-    // fed the empty list of a held tick; X55: it is told nothing.) The hold is asked for by the tick before the first held one, so the
-    // world's history up to there is the unheld run's, and the ticks read below are numbered as that run numbers them.
+    // (one Enter, a run of Stays, one Exit); the same run is made three times, with no hold, with one that starts the tick AFTER the layer reads the Enter
+    // and with one that starts the tick after it reads the Exit. A layer reads the tracker in each tick, after that tick's fold (S1: before it the
+    // fold came after the layers and a layer read the tick before's), so it reads the Enter in the tick that found it, and a held tick tells the
+    // tracker before the layers run: it reads the Stay a held Enter became, or nothing where an Exit was. (X53: the tracker is fed the empty list
+    // of a held tick; X55: it is told nothing.) The hold is asked for by the tick that reads the edge, so the world's history up to there is the
+    // unheld run's, and the ticks read below are numbered as that run numbers them.
     constexpr size_t kTicks = 160;
     const auto run = [](uint64_t holdFrom, uint64_t holdTo) {
         restInput();
@@ -3001,14 +3104,14 @@ void testAHeldTickTellsTheTrackerNothingStartedAndNothingStopped() {
                   std::to_string(exitRead) + ")");
     if (enterRead < 3 || exitRead <= enterRead + 20) return;
 
-    // A hold over the two ticks that read the Enter and the one after it: asked for by the tick before, released in the second held tick.
-    const std::vector<std::array<int, 3>> overTheEnter = run(enterRead - 1, enterRead + 1);
+    // A hold asked for by the tick that reads the Enter: the two ticks after it are held, and the second releases it.
+    const std::vector<std::array<int, 3>> overTheEnter = run(enterRead, enterRead + 2);
     const std::array<int, 3> enter{1, 0, 0};
     const std::array<int, 3> stay{0, 1, 0};
     const std::array<int, 3> nothing{0, 0, 0};
-    CHECK_MSG(at(overTheEnter, enterRead) == enter, "the tick that reads the Enter is already held, and reads it: the Enter is the real tick's before it");
+    CHECK_MSG(at(overTheEnter, enterRead) == enter, "the tick that finds the Enter reads it, and asks for the hold (the held ticks are the two after it)");
     CHECK_MSG(at(overTheEnter, enterRead + 1) == stay,
-              "a held tick turns a pair that is touching into a Stay: the layer of the next tick reads a Stay, not the Enter again (X55) and not an Exit (X53)");
+              "a held tick turns a pair that is touching into a Stay, before the layer runs: it reads a Stay, not the Enter again (X55) and not an Exit (X53)");
     CHECK_MSG(at(overTheEnter, enterRead + 2) == stay, "and the second held tick leaves the same (X53: nothing, the empty list wiped the pair)");
     CHECK_MSG(at(overTheEnter, enterRead + 3) == stay,
               "the first real tick after the hold diffs against the pairs the hold began with: still touching, so a Stay and not a second Enter (X53)");
@@ -3016,10 +3119,10 @@ void testAHeldTickTellsTheTrackerNothingStartedAndNothingStopped() {
               "across the hold the pair enters once and leaves once: an edge is delivered by the tick that found it and by no held one (" +
                   std::to_string(total(overTheEnter, 0)) + " enter(s), " + std::to_string(total(overTheEnter, 2)) + " exit(s))");
 
-    // A hold over the tick that reads the Exit and the one after it.
-    const std::vector<std::array<int, 3>> overTheExit = run(exitRead - 1, exitRead + 1);
+    // A hold asked for by the tick that reads the Exit.
+    const std::vector<std::array<int, 3>> overTheExit = run(exitRead, exitRead + 2);
     const std::array<int, 3> exitOnly{0, 0, 1};
-    CHECK_MSG(at(overTheExit, exitRead) == exitOnly, "the tick that reads the Exit is already held, and reads it");
+    CHECK_MSG(at(overTheExit, exitRead) == exitOnly, "the tick that finds the Exit reads it, and asks for the hold");
     CHECK_MSG(at(overTheExit, exitRead + 1) == nothing, "a held tick does not deliver an Exit again: the pair is gone and nothing says so twice (X55)");
     CHECK_MSG(at(overTheExit, exitRead + 2) == nothing, "nor does the second one");
     CHECK_MSG(total(overTheExit, 0) == 1 && total(overTheExit, 2) == 1,
@@ -5311,10 +5414,10 @@ const std::vector<Phase>& driverPhases() {
         {"PhysicsSystem::Update(m_p.registry, physicsStep, &m_stepContacts, &m_stepApproaching);", "tick: physics"},
         {"++clock.tick;", "tick: clock"},
         {"SpriteAnimationSystem::Update(m_p.registry, gameTick);", "tick: sprites"},
-        {"m_p.layers.FixedUpdate(m_p.registry, gameTick);", "tick: layers"},
         {"m_frameContacts.insert(", "tick: contacts-fold"},
         {"m_debugContacts.OnTick(m_contacts);", "tick: debug-contacts"},
         {"m_p.contactTracker.Update(m_contacts, m_approaching);", "tick: tracker"},
+        {"m_p.layers.FixedUpdate(m_p.registry, gameTick);", "tick: layers"},
         {"ScriptEngine::Update(m_p.registry, gameTick);", "tick: scripts"},
         {"ScriptEngine::ApplyPendingCommands(m_p.registry);", "tick: commands"},
         {"EventQueue::EndTick(m_p.registry);", "tick: events-end"},
@@ -7173,6 +7276,7 @@ static void runTests() {
     testTheDriverEqualsTheFrozenLegacyFrameWhenAViewHoldsContacts();
     testTheDriverEqualsTheFrozenLegacyFrameOnTheHullAndALoad();
     testTheDriverEqualsTheFrozenLegacyFrameOnAReplay();
+    testTheMovedTrackerColumnWasHeldToTheShiftedExpectation();
     testTheDriverWasComparedInEveryWorld();
     testRunFrameWasComparedInEveryWorldItCouldTake();
     testHeadlessReproducesThePinsOfTheScenesThatNeedThePlugin();
