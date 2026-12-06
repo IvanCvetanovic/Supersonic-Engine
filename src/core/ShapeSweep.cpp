@@ -654,6 +654,38 @@ Result SweepTerrain(const Caster& caster, const glm::vec3& motion, const Heightf
     // Once something is found, a pair has only to beat it to matter.
     const auto limit = [&]() { return best.hit ? std::min(maxFraction, best.t) : maxFraction; };
 
+    // A feature that STARTS behind the surface, within the slab, is in the solver's first branch ("inside the solid", CollectSphere): answered first and alone,
+    // by a contact straight up through the top, with the depth the feature is under it. No triangle sees it from the front, so the pairs below cannot hit it,
+    // and it is the ordinary state of a shape at rest: the solver settles a body 5.7 mm into the ground, and a box's corners and a thin capsule's ends are
+    // points of (almost) no radius, so they are under the surface by all of it. A cast INTO the ground from there hits at fraction 0 (the contract of a shape
+    // within the resting band); one along it or away from it does not, as for a shape on top of the surface. Only the start is answered: a feature that
+    // enters the ground's column in the middle of the motion (a shape sunk into the ground and sliding into a ramp) is not swept (ARCHITECTURE.md 7l).
+    {
+        const glm::vec3 direction = motion / length;
+        for (int i = 0; i < featureCount; ++i) {
+            const glm::vec3 where = features[i].point;
+            float surface = 0.0f;
+            if (!field.HeightAt(where.x, where.z, surface)) continue;
+            const float below = surface - where.y;
+            if (!(below > 0.0f && below <= field.thickness())) continue;
+            glm::vec3 corners[3];
+            glm::vec3 up(0.0f, 1.0f, 0.0f);
+            if (!field.TriangleAt(where.x, where.z, corners, up)) continue;
+            if (!(glm::dot(direction, -up) > kGrazingCos)) continue;
+            Outcome inside;
+            inside.hit = true;
+            inside.t = 0.0f;
+            inside.iterations = 1;
+            inside.pose.found = true;
+            inside.pose.gap = -(features[i].radius + below * up.y);
+            inside.pose.normal = -up;
+            inside.pose.contact = glm::vec3(where.x, surface, where.z);
+            inside.pose.front = true;
+            inside.pose.face = true;
+            consider(inside);
+        }
+    }
+
     field.ForEachTriangle(low, high, [&](const glm::vec3* triangle, uint32_t, uint32_t, int) {
         glm::vec3 normal = glm::cross(triangle[1] - triangle[0], triangle[2] - triangle[0]);
         const float normalLength = glm::length(normal);

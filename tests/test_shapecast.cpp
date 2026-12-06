@@ -1728,6 +1728,200 @@ void testTheRestingBandEndsWhereItSays() {
     }
 }
 
+// A sphere that falls on flat ground beside a ridge hits the ground, whichever order the grid hands the triangles over in. Every (feature, triangle) pair is a target of its
+// own and the answer is the earliest hit, and a pair that ends without one (an edge the face-over-edge rule dropped, a contact from behind) still carries the fraction it ended
+// at: taking it for a candidate loses a hit that another pair, visited earlier, found. The statement-deletion sweep's survivor `if (!candidate.hit) return;` was killed by no
+// case, and 2312 of 3 million random casts changed their answer without it (a hit became a miss), so this is the sweep's own: spheres on the flat of ridged grids, each held to
+// the closed form of a fall onto a plane. The first three scenes are the ones the random battery printed.
+void testAHitIsNotLostToAPairThatEndedWithoutOne() {
+    struct Scene {
+        uint32_t width;
+        uint32_t depth;
+        float ridge;
+        glm::vec3 centre;
+        float radius;
+        glm::vec3 motion;
+        float maxFraction;
+        float tolerance;
+    };
+    std::vector<Scene> scenes = {
+        {7, 10, 0.0718171149f, glm::vec3(1.4590044f, 0.312558115f, 3.09573555f), 0.236917064f, glm::vec3(-0.703606784f, -1.40776408f, -0.416857213f), 0.483305365f, 1.0e-4f},
+        {10, 8, 0.397388458f, glm::vec3(-1.51656246f, 0.51795733f, 0.673037052f), 0.497957319f, glm::vec3(-0.405370772f, -0.293371737f, -2.07050586f), 0.869322181f, 1.0e-4f},
+        {11, 5, 0.269183844f, glm::vec3(-2.42715383f, 1.27895808f, 0.916320324f), 0.278958112f, glm::vec3(-0.838669002f, -2.2231195f, -0.96480149f), 0.8042292f, 0.00289141876f},
+    };
+    Lcg rng(0x51de7);
+    for (int i = 0; i < 1200; ++i) {
+        Scene s;
+        s.width = static_cast<uint32_t>(rng.integer(5, 11));
+        s.depth = static_cast<uint32_t>(rng.integer(5, 11));
+        s.ridge = static_cast<float>(rng.range(0.03, 0.45));
+        s.radius = static_cast<float>(rng.range(0.03, 0.5));
+        const float side = rng.chance(0.5) ? 1.0f : -1.0f;
+        const float ridgeX = static_cast<float>(s.width / 2) - 0.5f * static_cast<float>(s.width);
+        const float x = static_cast<float>(rng.range(1.0 + s.radius + 0.3, 0.5 * static_cast<double>(s.width) - 1.0 - s.radius - 0.3));
+        const float z = static_cast<float>(rng.range(-0.5 * static_cast<double>(s.depth) + s.radius + 0.3, 0.5 * static_cast<double>(s.depth) - 1.0 - s.radius - 0.3));
+        const float height = static_cast<float>(rng.range(0.02, 1.2));
+        s.centre = glm::vec3(ridgeX + side * x, s.radius + height, z);
+        const float fall = static_cast<float>(rng.range(0.3, 3.0));
+        const float toward = static_cast<float>(rng.range(-0.5, 0.5));
+        const float along = static_cast<float>(rng.range(-1.0, 1.0));
+        s.motion = glm::vec3(-side * toward, -fall, along);
+        s.maxFraction = rng.chance(0.5) ? 1.0f : static_cast<float>(rng.range(0.4, 1.0));
+        s.tolerance = rng.chance(0.8) ? ShapeSweep::Tolerance(8.0f) : static_cast<float>(rng.range(1.0e-4, 3.0e-3));
+        scenes.push_back(s);
+    }
+    int checked = 0;
+    for (const Scene& s : scenes) {
+        std::vector<float> heights(static_cast<size_t>(s.width) * s.depth, 0.0f);
+        for (uint32_t z = 0; z < s.depth; ++z) heights[static_cast<size_t>(z) * s.width + s.width / 2] = s.ridge;
+        Heightfield field;
+        CHECK(field.Build(s.width, s.depth, 4.0f, std::move(heights)));
+        const float expected = (s.centre.y - s.radius) / -s.motion.y;
+        const float length = glm::length(s.motion);
+        // The foot of the sphere stays on the flat part: it is over the ridge's flank (and the answer is not the floor's) only if it ends near it.
+        const float ridgeX = static_cast<float>(s.width / 2) - 0.5f * static_cast<float>(s.width);
+        const float endX = s.centre.x + s.motion.x * expected;
+        const float endZ = s.centre.z + s.motion.z * expected;
+        // The grid's vertices are at i - width / 2: from -width / 2 to width / 2 - 1, so it is not centred on the origin for an even width.
+        const float edge = s.radius + 0.3f;
+        const bool onTheGrid = endX > -0.5f * static_cast<float>(s.width) + edge && endX < 0.5f * static_cast<float>(s.width) - 1.0f - edge &&
+                               endZ > -0.5f * static_cast<float>(s.depth) + edge && endZ < 0.5f * static_cast<float>(s.depth) - 1.0f - edge;
+        if (!(expected < s.maxFraction) || !onTheGrid || std::fabs(endX - ridgeX) < 1.0f + s.radius + 0.1f) continue;
+        ShapeSweep::Caster caster;
+        caster.endA = caster.endB = s.centre;
+        caster.radius = s.radius;
+        const ShapeSweep::Result hit = ShapeSweep::SweepTerrain(caster, s.motion, field, s.tolerance, s.maxFraction);
+        CHECK_MSG(hit.hit && std::fabs(hit.t - expected) < 2.0f * s.tolerance / length + 1.0e-5f, "a sphere falling on flat ground is hit where it reaches it");
+        CHECK_MSG(hit.hit && hit.normal.y > 0.9999f, "by the ground's face, which is up");
+        ++checked;
+    }
+    CHECK_MSG(checked >= 600, "enough of the scenes are the ones the case is about");
+}
+
+// A feature that starts BEHIND the surface within the slab is in the solver's first branch (CollectSphere, "inside the solid"): a contact straight up through the top, with
+// the depth it is under. A box's corners and a thin capsule's ends are points of (almost) no radius, and a body at rest has settled 5.7 mm into the ground, so every one of them
+// is behind the triangle it rests on, and no triangle sees them from the front. Before this case a box that rested on terrain and was cast down fell through it (found by a
+// random battery that held the cast against the solver's own CollideObb along the motion: 34 of 1804 starts in the band, every one of them a box, tunnelled; the statement-deletion
+// sweep's survivors were what sent it there). The only starts whose answer is changed are those with a feature in the slab: the cases above and the corpus have none.
+void testAFeatureSunkIntoTheGroundIsHitWhereTheSolverFeelsIt() {
+    const float tolerance = ShapeSweep::Tolerance(4.0f);
+    // Vertices at the integers, so the centre of the cell (0.5, 0.5) has none within 0.3: the vertex half of a box's sweep has nothing to say here.
+    const auto flatField = [](float thickness, float slopeAlongX) {
+        std::vector<float> heights(64, 0.0f);
+        for (int z = 0; z < 8; ++z) {
+            for (int x = 0; x < 8; ++x) heights[static_cast<size_t>(z) * 8 + static_cast<size_t>(x)] = slopeAlongX * static_cast<float>(x);
+        }
+        Heightfield field;
+        CHECK(field.Build(8, 8, thickness, std::move(heights)));
+        return field;
+    };
+    const auto sunkBox = [](float surface, float sink) {
+        // A box turned about y, its bottom face `sink` below the surface: four corners behind the plane.
+        const glm::mat3 yaw(glm::vec3(std::cos(0.3f), 0.0f, std::sin(0.3f)), glm::vec3(0.0f, 1.0f, 0.0f), glm::vec3(-std::sin(0.3f), 0.0f, std::cos(0.3f)));
+        return box(glm::vec3(0.5f, surface - sink + 0.2f, 0.5f), glm::vec3(0.18f, 0.2f, 0.17f), yaw);
+    };
+
+    const Heightfield flat = flatField(4.0f, 0.0f);
+    for (const float sink : {0.0005f, 0.004f, 0.0057f, 0.0115f}) {
+        const std::string what = "a box with its bottom " + std::to_string(sink * 1000.0f) + " mm into flat ground";
+        for (const glm::vec3 motion : {glm::vec3(0.0f, -1.0f, 0.0f), glm::vec3(0.3f, -0.03f, 0.9f), glm::vec3(0.2f, -0.002f, 0.0f)}) {
+            const ShapeSweep::Result hit = ShapeSweep::SweepTerrain(casterOf(sunkBox(0.0f, sink)), motion, flat, tolerance);
+            CHECK_MSG(hit.hit && hit.t == 0.0f, what + ", moving into the ground: a hit at fraction 0, where the solver already pushes it up");
+            CHECK_MSG(nearVec(hit.normal, glm::vec3(0.0f, 1.0f, 0.0f), 1.0e-6f), what + ": out through the top");
+            CHECK_MSG(std::fabs(hit.gap + sink) < 1.0e-6f, what + ": the gap is minus the depth it is under");
+            CHECK_MSG(hit.faceContact, what + ": a face contact");
+            CHECK_MSG(hit.converged && hit.iterations == 1 && hit.bisections == 0, what + ": answered without a search");
+        }
+        // Along the surface, or away from it, is not a hit: the contact is there and the shape does not close on it.
+        CHECK_MSG(!ShapeSweep::SweepTerrain(casterOf(sunkBox(0.0f, sink)), glm::vec3(0.2f, 0.0f, 0.0f), flat, tolerance).hit, what + ", sliding along it: nothing");
+        CHECK_MSG(!ShapeSweep::SweepTerrain(casterOf(sunkBox(0.0f, sink)), glm::vec3(0.2f, -1.0e-5f, 0.0f), flat, tolerance).hit, what + ", closing on it at an angle under the grazing cut: nothing");
+        CHECK_MSG(!ShapeSweep::SweepTerrain(casterOf(sunkBox(0.0f, sink)), glm::vec3(0.0f, 1.0f, 0.0f), flat, tolerance).hit, what + ", moving up and out: nothing");
+        // Just over the grazing cut it is closing on the surface, and says so.
+        CHECK_MSG(ShapeSweep::SweepTerrain(casterOf(sunkBox(0.0f, sink)), glm::vec3(0.2f, -4.0e-5f, 0.0f), flat, tolerance).hit, what + ", at 2e-4 under it: a hit");
+    }
+
+    // Where the contact is: on the surface straight above the feature, and the point of a hit that is a sphere's.
+    {
+        const ShapeSweep::Result hit = ShapeSweep::SweepTerrain(casterOf(sunkBox(0.0f, 0.004f)), glm::vec3(0.0f, -1.0f, 0.0f), flat, tolerance);
+        CHECK_MSG(hit.hit && std::fabs(hit.point.y) < 1.0e-6f, "the contact is on the surface");
+        CHECK_MSG(std::fabs(hit.point.x - 0.5f) < 0.3f && std::fabs(hit.point.z - 0.5f) < 0.3f, "and straight above one of the corners that is behind it");
+    }
+
+    // The slab: a feature below the bottom of it has left the terrain, and one exactly at the bottom has not (the solver's `below <= thickness`).
+    {
+        const Heightfield thin = flatField(0.01f, 0.0f);
+        const glm::vec3 down(0.0f, -0.5f, 0.0f);
+        const auto tiny = [](float y) {
+            ShapeSweep::Caster c;
+            c.endA = c.endB = glm::vec3(0.5f, y, 0.5f);
+            c.radius = 0.003f;
+            return c;
+        };
+        CHECK_MSG(ShapeSweep::SweepTerrain(tiny(-0.0099f), down, thin, tolerance).hit, "a sphere of 3 mm 9.9 mm down in a slab of 10: inside it");
+        CHECK_MSG(ShapeSweep::SweepTerrain(tiny(-0.01f), down, thin, tolerance).hit, "and exactly at the bottom of the slab: still in it");
+        CHECK_MSG(!ShapeSweep::SweepTerrain(tiny(-0.0101f), down, thin, tolerance).hit, "10.1 mm down: it has left the terrain and falls");
+        CHECK_MSG(!ShapeSweep::SweepTerrain(tiny(-0.3f), glm::vec3(0.0f, 0.5f, 0.0f), thin, tolerance).hit, "and moving up from below, passes through it");
+        // Not behind the surface at all: the centre on it or above it is the front side's business and unchanged.
+        CHECK_MSG(ShapeSweep::SweepTerrain(tiny(0.0f), down, thin, tolerance).hit, "a sphere with its centre on the surface is hit moving into it");
+        CHECK_MSG(ShapeSweep::SweepTerrain(tiny(0.0f), down, thin, tolerance).t == 0.0f, "at fraction 0");
+    }
+
+    // Off the grid there is no column to be in.
+    {
+        ShapeSweep::Caster c;
+        c.endA = c.endB = glm::vec3(100.0f, -0.004f, 0.5f);
+        c.radius = 0.003f;
+        CHECK_MSG(!ShapeSweep::SweepTerrain(c, glm::vec3(0.0f, -0.5f, 0.0f), flat, tolerance).hit, "a point beside the grid is under nothing");
+    }
+
+    // A slope: the contact is along the triangle's normal and the depth is measured along it (the solver's is the vertical one; the cast reports a separation).
+    {
+        const Heightfield slope = flatField(4.0f, 0.25f);
+        float surface = 0.0f;
+        glm::vec3 corners[3];
+        glm::vec3 normal(0.0f);
+        CHECK(slope.HeightAt(0.5f, 0.5f, surface) && slope.TriangleAt(0.5f, 0.5f, corners, normal));
+        ShapeSweep::Caster c;
+        c.endA = c.endB = glm::vec3(0.5f, surface - 0.004f, 0.5f);
+        c.radius = 0.003f;
+        const ShapeSweep::Result hit = ShapeSweep::SweepTerrain(c, glm::vec3(0.0f, -1.0f, 0.0f), slope, tolerance);
+        CHECK(hit.hit && hit.t == 0.0f);
+        CHECK_MSG(nearVec(hit.normal, normal, 1.0e-5f) && normal.x < -0.15f, "the face's own normal, which leans downhill");
+        CHECK_MSG(std::fabs(hit.gap + (0.003f + 0.004f * normal.y)) < 1.0e-6f, "the depth along the normal: the radius and the vertical depth times its cosine");
+        CHECK_MSG(std::fabs(hit.point.y - surface) < 1.0e-6f && std::fabs(hit.point.x - 0.5f) < 1.0e-6f, "the contact is on the surface straight above the centre");
+        // Uphill-facing motion that does not close on the face is not a hit: the same sphere moving along the slope's own tangent (up it) leaves it.
+        const glm::vec3 tangent = glm::normalize(glm::vec3(normal.y, -normal.x, 0.0f));
+        CHECK_MSG(!ShapeSweep::SweepTerrain(c, tangent * 0.2f, slope, tolerance).hit, "along the face: nothing");
+    }
+
+    // A thin capsule stands with its lower end in the ground and the other in the air: the end in the ground is the contact.
+    {
+        ShapeSweep::Caster c;
+        c.endA = glm::vec3(0.5f, -0.004f, 0.5f);
+        c.endB = glm::vec3(0.5f, 0.8f, 0.5f);
+        c.radius = 0.005f;
+        const ShapeSweep::Result hit = ShapeSweep::SweepTerrain(c, glm::vec3(0.0f, -1.0f, 0.0f), flat, tolerance);
+        CHECK_MSG(hit.hit && hit.t == 0.0f && std::fabs(hit.gap + 0.009f) < 1.0e-6f, "a capsule standing 4 mm into the ground by the centre of its lower end: 9 mm deep, a hit at 0");
+    }
+
+    // Through the registry, with the terrain component's own grid (flat, heightScale 0): the contract is the one the other shapes keep in the band.
+    {
+        entt::registry registry;
+        const entt::entity ground = registry.create();
+        registry.emplace<TransformComponent>(ground);
+        auto& collider = registry.emplace<HeightfieldColliderComponent>(ground);
+        collider.heightScale = 0.0f;
+        const PhysicsShape resting = sunkBox(0.0f, 0.0057f);
+        const ShapeCastHit down = cast(registry, resting, glm::vec3(0.0f, -0.5f, 0.0f));
+        CHECK_MSG(down.hit && down.entity == ground && !down.startsOverlapping && down.distance < 1.0e-6f, "a box resting 5.7 mm into terrain, cast down: a hit at distance 0, not an overlap and not a fall through the floor");
+        CHECK_MSG(nearVec(down.normal, glm::vec3(0.0f, 1.0f, 0.0f), 1.0e-5f), "with the ground's normal");
+        CHECK_MSG(!cast(registry, resting, glm::vec3(0.2f, 0.0f, 0.0f)).hit, "sliding along it: nothing");
+        CHECK_MSG(!cast(registry, resting, glm::vec3(0.0f, 0.5f, 0.0f)).hit, "lifting off it: nothing");
+        const ShapeCastHit buried = cast(registry, sunkBox(0.0f, 0.0125f), glm::vec3(0.0f, -0.5f, 0.0f));
+        CHECK_MSG(buried.hit && buried.startsOverlapping, "and past the band it is an overlap, as before");
+    }
+}
+
 // ================================================================================================
 // 3. The oracle: an independent first-contact time for a translating convex shape
 // ================================================================================================
@@ -3884,6 +4078,8 @@ static void runTests() {
     testASettledBodyIsAtRestNotInsideWhatItStandsOn();
     testALoadedBodyRestsDeeperThanTheBandAndTheOptionMovesIt();
     testTheRestingBandEndsWhereItSays();
+    testAFeatureSunkIntoTheGroundIsHitWhereTheSolverFeelsIt();
+    testAHitIsNotLostToAPairThatEndedWithoutOne();
     testAxisOverlapIsAValidSeparationWherePointDepthIsNot();
     testTheAdvanceBisectsBackWhenAnOracleOverestimates();
     testAResultCarriesTheOraclesPoseAtTheFractionItReports();
