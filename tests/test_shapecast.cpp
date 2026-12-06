@@ -3722,7 +3722,7 @@ void testAGentleRampIsMetWhereTheFootReachesIt() {
         // The same cast cut to end 2 mm before the foot reaches the ramp.
         const glm::vec3 shorter(hit.t * 8.0f - 0.002f, 0.0f, 0.0f);
         const ShapeSweep::Result atTheEnd = ShapeSweep::SweepTerrain(caster, shorter, ramp, tolerance);
-        CHECK_MSG(atTheEnd.hit && atTheEnd.t > 0.9999f, what + ", cut 2 mm short of it: still touching the ramp at its end");
+        CHECK_MSG(atTheEnd.hit && atTheEnd.t > 0.9999f && atTheEnd.t <= 1.0f, what + ", cut 2 mm short of it: still touching the ramp at its end, and not past it");
         CHECK_MSG(meetsTheRamp(solverManifoldAt(ramp, caster, shorter, 1.0f), 0.05f), what + ": which the solver agrees with");
         CHECK_MSG(!ShapeSweep::SweepTerrain(caster, glm::vec3(hit.t * 8.0f - 0.15f, 0.0f, 0.0f), ramp, tolerance).hit,
                   what + ", cut 15 cm short: nothing is touched");
