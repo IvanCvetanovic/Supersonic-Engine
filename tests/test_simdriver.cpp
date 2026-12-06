@@ -7568,6 +7568,9 @@ namespace {
 // statements are three `has` lines where they were two, and one check that the driver no longer divides by the constant), and the suite's own floor from 1774 to 1794: the count in a tree with no plugin
 // beside the binary (1808 where there is one).
 // The S32 review raises the driver-only floor from 831 to 845 (the case of a solver rate written from inside a tick: 14 checks) and the suite's own from 1794 to 1808 (1822 where there is a plugin).
+// S1 (the tracker above the layers, the approaching list, the pair rule's driver cases) took the suite to 1818 checks with no plugin beside the binary (1832 with one) and left its floor at 1808; its review pass
+// (the approach memory's tick length, the load boundary, the world whose hash reads every field of every event) makes it 1859 with none (1873 with one) and the floor is that: 1808 to 1859. The driver-only and source-text floors
+// are unmoved (the new cases stand before the driver-only ones in runTests, and the one marker that changed is a changed string, not a new check).
 void testTheDriverOnlyCasesWereRun(int checks) {
     constexpr int kDriverOnlyChecks = 845;
     CHECK_MSG(checks >= kDriverOnlyChecks, "the driver-only cases made " + std::to_string(checks) + " checks (at least " + std::to_string(kDriverOnlyChecks) +
@@ -7689,4 +7692,4 @@ static void runTests() {
 
 // The floor is the harness's guard against a suite that quietly ran less. It was 40 while the suite was 163 checks, 650 of 685 after C3, 870 of 919 after the phases, 1310 of 1389 after RunFrame, 1330 of 1400 after the stage's mutants, 1370 of 1453 after C4's fix pass, and was 1440 of 1526 after C5 (the startup cases; the same number in every tree since the fix pass, where it was 1529 in a tree with no plugin beside the test binary), was 1660 of 1746 after C6 (the headless cases and the cases its statement sweep asked for; 1732 in a tree with no plugin beside the test binary, where the two plugin cases and the guard's expectation of them are the difference), and is 1774 after C6's fix pass: the count in a tree with NO plugin beside the binary (1788 where there is one), the number every tree makes at least, with the five cases of the pass (a throwing OnDetach, the hash before the detach, a disabled script, a step the parser would refuse, a latched quit) in it: the
 // worlds, the driver-only cases and the source-text cases each have a count of their own above, and this one catches the rest.
-TEST_MAIN("test_simdriver", 1845)
+TEST_MAIN("test_simdriver", 1859)
