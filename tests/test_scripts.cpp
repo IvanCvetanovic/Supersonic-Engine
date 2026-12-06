@@ -711,6 +711,8 @@ void abiFiveProbe(SupersonicScriptContext* ctx) {
     seen.allHit = physics->raycastEx(physics->opaque, origin, down, 50.0f, ctx->entityId, 0xFFFFFFFFu, 0, point, normal, &distance, &seen.allEntity);
     seen.maskedHit = physics->raycastEx(physics->opaque, origin, down, 50.0f, ctx->entityId, ~4u, 0, point, normal, &distance, &seen.maskedEntity);
     seen.noneHit = physics->raycastEx(physics->opaque, origin, down, 50.0f, ctx->entityId, 0u, 1, point, normal, &distance, nullptr);
+    // The normal is read from a sentinel, so a slot that forgot to write it cannot borrow the value an earlier call left in the array.
+    normal[0] = normal[1] = normal[2] = 9.0f;
     seen.triggerHit = physics->raycastEx(physics->opaque, origin, down, 50.0f, ctx->entityId, 0xFFFFFFFFu, 1, point, normal, &seen.triggerDistance, &seen.triggerEntity);
 
     const float feet[3] = {0.0f, 3.6f, 0.0f};   // 0.1 above the solid box's top face
@@ -843,8 +845,8 @@ static void testAScriptReadsContactDetailAndFiltersRays() {
     CHECK_MSG(seen.triggerHit == 1 && seen.triggerEntity == ScriptEngine::TokenOf(registry, zone) && std::fabs(seen.triggerDistance - viaCppTriggers.distance) < 1e-5f,
               "includeTriggers 1 hits the volume first, at the distance the C++ query says");
 
-    CHECK_MSG(seen.hitNormal[0] == viaCpp.normal.x && seen.hitNormal[1] == viaCpp.normal.y && seen.hitNormal[2] == viaCpp.normal.z && seen.hitNormal[1] == 1.0f,
-              "the ray's normal is the C++ query's (the crate's top face, straight up)");
+    CHECK_MSG(seen.hitNormal[0] == viaCppTriggers.normal.x && seen.hitNormal[1] == viaCppTriggers.normal.y && seen.hitNormal[2] == viaCppTriggers.normal.z && seen.hitNormal[1] == 1.0f,
+              "the ray's normal is the C++ query's (the zone's top face, straight up)");
     CHECK_MSG(seen.nullOriginHit == 0 && seen.nullDirectionHit == 0 && seen.nullPositionGrounded == 0, "a null origin, direction or position is a miss and not a crash");
     CHECK_MSG(seen.pastTheEnd == 0 && seen.negativeIndex == 0 && seen.noEntity == 0 && seen.staleEntity == 0, "contactAtEx answers 0 for an index past the events, a negative one, the token 0 and a stale token");
 
