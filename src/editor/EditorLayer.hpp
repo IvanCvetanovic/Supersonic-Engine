@@ -18,6 +18,7 @@
 #include "editor/EditorCamera.hpp"
 #include "editor/EditHistory.hpp"
 #include "editor/ColliderGizmo.hpp"
+#include "editor/ViewportTool.hpp"
 #include "core/RenderSystem.hpp"
 #include "core/PhysicsSystem.hpp"
 #include "core/GpuTimings.hpp"
@@ -134,7 +135,7 @@ public:
     // What the viewport's tool is drawing and dragging: the transform gizmo (ImGuizmo, W / E / R) or the collider tool (C: the selected
     // entity's collider and its handles, editor/ColliderGizmo.hpp). Separate modes, and not two sets of handles under one pointer, at the
     // price of a key press. Like the gizmo's operation it is not saved between sessions.
-    enum class ViewportTool { Transform, Collider };
+    using ViewportTool = ::Supersonic::ViewportTool;   // editor/ViewportTool.hpp, with the rules the editor decides by
     ViewportTool GetViewportTool() const { return m_tool; }
     void SetViewportTool(ViewportTool tool) { m_tool = tool; }
 

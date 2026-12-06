@@ -846,11 +846,14 @@ void EditorLayer::BuildUI(entt::registry& registry, Window& window) {
         // purpose and the play camera's own W/A/S/D re-forced TRANSLATE on every
         // frame the key was held.
         if (editing && !io.KeyCtrl) {
-            if (ImGui::IsKeyPressed(ImGuiKey_W)) { m_inspectorPanel.SetGizmoOperation(ImGuizmo::TRANSLATE); m_tool = ViewportTool::Transform; }
-            if (ImGui::IsKeyPressed(ImGuiKey_E)) { m_inspectorPanel.SetGizmoOperation(ImGuizmo::ROTATE); m_tool = ViewportTool::Transform; }
-            if (ImGui::IsKeyPressed(ImGuiKey_R)) { m_inspectorPanel.SetGizmoOperation(ImGuizmo::SCALE); m_tool = ViewportTool::Transform; }
+            const bool keyW = ImGui::IsKeyPressed(ImGuiKey_W);
+            const bool keyE = ImGui::IsKeyPressed(ImGuiKey_E);
+            const bool keyR = ImGui::IsKeyPressed(ImGuiKey_R);
+            if (keyW) m_inspectorPanel.SetGizmoOperation(ImGuizmo::TRANSLATE);
+            if (keyE) m_inspectorPanel.SetGizmoOperation(ImGuizmo::ROTATE);
+            if (keyR) m_inspectorPanel.SetGizmoOperation(ImGuizmo::SCALE);
             // C: the collider tool (card S22b). W, E and R take the viewport back to the transform gizmo, as they always switched it.
-            if (ImGui::IsKeyPressed(ImGuiKey_C)) m_tool = ViewportTool::Collider;
+            m_tool = ViewportToolRules::AfterKeys(m_tool, keyW, keyE, keyR, ImGui::IsKeyPressed(ImGuiKey_C));
 
             // F frames the selection, Delete deletes it. Both existed as code
             // - EditorCamera::FocusOn, the hierarchy's deferred delete - and
@@ -1090,10 +1093,9 @@ void EditorLayer::BuildUI(entt::registry& registry, Window& window) {
         const bool brushOwnsClick =
             !colliderOwnsClick && paintTiles(registry, selectedEntity, imageHovered, viewportPos, viewportPanelSize);
 
-        // ImGuizmo's "over" is the transform gizmo's, and is only meaningful while that is the tool (it keeps its last answer when it is
-        // not called).
-        const bool transformGizmoOver = m_tool == ViewportTool::Transform && ImGuizmo::IsOver();
-        if (!brushOwnsClick && !colliderOwnsClick && ImGui::IsItemClicked(ImGuiMouseButton_Left) && !transformGizmoOver) {
+        // ImGuizmo's "over" is the transform gizmo's, and is only meaningful while that is the tool (it keeps its last answer when it is not
+        // called): ViewportToolRules::ClickPicks says whether this click picks.
+        if (ViewportToolRules::ClickPicks(brushOwnsClick, colliderOwnsClick, ImGui::IsItemClicked(ImGuiMouseButton_Left), m_tool, ImGuizmo::IsOver())) {
             const ImVec2 mousePos = ImGui::GetMousePos();
             const glm::vec2 localMouse(mousePos.x - viewportPos.x, mousePos.y - viewportPos.y);
 
@@ -1102,9 +1104,7 @@ void EditorLayer::BuildUI(entt::registry& registry, Window& window) {
                 const Ray ray = Raycast::ScreenPointToRay(
                     localMouse, glm::vec2(viewportPanelSize.x, viewportPanelSize.y), camera);
                 // An invisible trigger volume is selectable exactly when it is visible: while Debug Draw > Colliders is on.
-                PickOptions options;
-                if (const auto* debugView = registry.ctx().find<DebugDrawSettings>()) options.includeColliderOnly = debugView->colliders;
-                const entt::entity picked = Raycast::PickEntity(registry, ray, options);
+                const entt::entity picked = Raycast::PickEntity(registry, ray, ViewportToolRules::PickOptionsFor(registry));
                 m_hierarchyPanel.SetSelectedEntity(picked);
                 selectedEntity = picked;
             }
@@ -1115,7 +1115,7 @@ void EditorLayer::BuildUI(entt::registry& registry, Window& window) {
         // buttons pinned to the image with a hardcoded cursor position.
 
         // The transform gizmo, unless the collider tool is the tool: that removes any arbitration between two sets of handles.
-        if (m_tool == ViewportTool::Transform) {
+        if (ViewportToolRules::DrawsTransformGizmo(m_tool)) {
             const CameraComponent& camera = viewportCamera(registry);
             m_inspectorPanel.RenderGizmo(registry, selectedEntity, camera, viewportPos, viewportPanelSize);
         }

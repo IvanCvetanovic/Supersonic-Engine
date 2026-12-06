@@ -23,6 +23,7 @@
 #include "editor/ColliderGizmo.hpp"
 #include "editor/EditHistory.hpp"
 #include "editor/Theme.hpp"
+#include "editor/ViewportTool.hpp"
 
 #include <imgui.h>
 
@@ -1849,6 +1850,45 @@ void writeOverlay(const Frame& frame, const std::string& path) {
     for (const float value : rgba) file.put(static_cast<char>(static_cast<int>(std::lround(std::clamp(value, 0.0f, 1.0f) * 255.0f))));
 }
 
+void testTheEditorsDecisionsAboutTheTool() {
+    // The keys: W, E and R are the transform gizmo (whatever tool it was), C is the collider tool, nothing changes nothing, and C wins in a frame that has both.
+    using ViewportToolRules::AfterKeys;
+    for (const ViewportTool from : {ViewportTool::Transform, ViewportTool::Collider}) {
+        CHECK(AfterKeys(from, false, false, false, false) == from);
+        CHECK(AfterKeys(from, true, false, false, false) == ViewportTool::Transform);
+        CHECK(AfterKeys(from, false, true, false, false) == ViewportTool::Transform);
+        CHECK(AfterKeys(from, false, false, true, false) == ViewportTool::Transform);
+        CHECK(AfterKeys(from, false, false, false, true) == ViewportTool::Collider);
+        CHECK(AfterKeys(from, true, true, true, true) == ViewportTool::Collider);
+    }
+
+    // A click picks unless the brush, the collider tool's pointer or (only while it is the tool) the transform gizmo has it.
+    using ViewportToolRules::ClickPicks;
+    CHECK(ClickPicks(false, false, true, ViewportTool::Transform, false));
+    CHECK(ClickPicks(false, false, true, ViewportTool::Collider, false));
+    CHECK_MSG(!ClickPicks(false, false, false, ViewportTool::Transform, false), "no click, no pick");
+    CHECK_MSG(!ClickPicks(true, false, true, ViewportTool::Transform, false), "the tile brush has the click");
+    CHECK_MSG(!ClickPicks(false, true, true, ViewportTool::Collider, false), "a click on a collider handle is a drag, not a pick");
+    CHECK_MSG(!ClickPicks(false, true, true, ViewportTool::Transform, false), "the tool's pointer is the tool's whichever tool is asked");
+    CHECK_MSG(!ClickPicks(false, false, true, ViewportTool::Transform, true), "the transform gizmo under the pointer has the click");
+    CHECK_MSG(ClickPicks(false, false, true, ViewportTool::Collider, true), "ImGuizmo's stale answer means nothing while the collider tool is the tool");
+
+    CHECK(ViewportToolRules::DrawsTransformGizmo(ViewportTool::Transform) && !ViewportToolRules::DrawsTransformGizmo(ViewportTool::Collider));
+
+    // What a pick may look at: collider-only volumes exactly while Debug Draw > Colliders is on, and not when there is no debug view at all.
+    entt::registry registry;
+    CHECK_MSG(!ViewportToolRules::PickOptionsFor(registry).includeColliderOnly, "no debug view in the context: the default");
+    registry.ctx().emplace<DebugDrawSettings>();
+    CHECK(!ViewportToolRules::PickOptionsFor(registry).includeColliderOnly);
+    registry.ctx().get<DebugDrawSettings>().joints = true;
+    registry.ctx().get<DebugDrawSettings>().contacts = true;
+    CHECK_MSG(!ViewportToolRules::PickOptionsFor(registry).includeColliderOnly, "joints and contacts are not colliders");
+    registry.ctx().get<DebugDrawSettings>().colliders = true;
+    CHECK_MSG(ViewportToolRules::PickOptionsFor(registry).includeColliderOnly, "colliders on: volumes are selectable");
+    registry.ctx().get<DebugDrawSettings>().colliders = false;
+    CHECK(!ViewportToolRules::PickOptionsFor(registry).includeColliderOnly);
+}
+
 void testAPictureOfTheGizmoIfAskedFor() {
     // Not a check: with SUPERSONIC_S22B_PICTURE_DIR set, writes the overlay of the gizmo over a transparent viewport (a PAM file per case) for a
     // person to composite over an engine screenshot of the same camera and look at. Without it the case does nothing. With
@@ -1941,6 +1981,7 @@ void runTests() {
     testTheGizmoDragsAHandleAndOwnsThePointer();
     testAGizmoDragIsOneUndoStepOnTheRealStack();
     testTheGizmoOffersCornersInA2DViewAndDragsThem();
+    testTheEditorsDecisionsAboutTheTool();
     testAPictureOfTheGizmoIfAskedFor();
 }
 
