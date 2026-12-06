@@ -246,6 +246,12 @@ glm::mat3 aboutZ(float angle) {
     return glm::mat3(glm::vec3(c, s, 0.0f), glm::vec3(-s, c, 0.0f), glm::vec3(0.0f, 0.0f, 1.0f));
 }
 
+glm::mat3 aboutX(float angle) {
+    const float c = std::cos(angle);
+    const float s = std::sin(angle);
+    return glm::mat3(glm::vec3(1.0f, 0.0f, 0.0f), glm::vec3(0.0f, c, s), glm::vec3(0.0f, -s, c));
+}
+
 ShapeCastHit cast(entt::registry& registry, const PhysicsShape& shape, const glm::vec3& motion,
                   const QueryFilter& filter = QueryFilter{}) {
     return PhysicsSystem::ShapeCast(registry, shape, motion, filter);
@@ -3231,6 +3237,132 @@ void testAMirroredHullIsCastAsItsMirrorImage() {
     CHECK_MSG(hits > 250, "the fan crosses the slab, so a good share hit it (a fan that missed would hold nothing)");
 }
 
+// A shape that rests in the solver's band (sunk 5.7 mm, kSlop is 5 mm) and slides toward a crease where the ground starts to rise MEETS the rise. (Found
+// by review: the sphere's first contact with the ramp is its lower EDGE, 5 cm before the sphere's foot is over the ramp, and an edge contact is dropped where
+// the shape has a face contact at that pose - here the floor it rests on. The drop was the end of that triangle's sweep, and the ramp's own face contact,
+// which the solver does see once the foot is over it, was never looked for: 78 of 3000 resting casts of 3 m over the default terrain reported no hit and ended
+// 4 to 13 cm inside it. The floor's own face contact is a graze for a horizontal motion, so nothing else was left to hit.) The control is flat ground, where the
+// same rule is what keeps a neighbouring triangle's edge from stopping a sunk shape 5 cm before a seam that is not there.
+void testAShapeRestingInTheBandMeetsACrease() {
+    const float tolerance = ShapeSweep::Tolerance(8.0f);
+    {
+        // The ground is flat to x = -1 and rises 0.2 over the next metre, then stays: an eleven degree ramp (its normal is (-0.196, 0.981)).
+        const uint32_t w = 24;
+        const uint32_t d = 8;
+        std::vector<float> heights(w * d, 0.0f);
+        for (uint32_t z = 0; z < d; ++z) {
+            for (uint32_t x = 12; x < w; ++x) heights[z * w + x] = 0.2f;
+        }
+        Heightfield ramp;
+        CHECK(ramp.Build(w, d, 4.0f, std::move(heights)));
+        for (const float r : {0.5f, 0.25f}) {
+            for (const float sink : {0.0057f, 0.0f, -0.01f}) {
+                for (int kind = 0; kind < 2; ++kind) {
+                    const glm::vec3 from(-5.0f, r - sink, 0.0f);
+                    // The capsule lies along z with its two end spheres at the sphere's height: the same contact, twice.
+                    const ShapeSweep::Caster caster = kind == 0 ? casterOf(sphere(from, r))
+                                                                : casterOf(capsule(from, r, 0.6f + 2.0f * r, aboutX(glm::half_pi<float>())));
+                    const glm::vec3 motion(8.0f, 0.0f, 0.0f);
+                    const ShapeSweep::Result hit = ShapeSweep::SweepTerrain(caster, motion, ramp, tolerance);
+                    const std::string what = std::string(kind == 0 ? "a sphere" : "a capsule") + " of radius " + std::to_string(r) + " sunk " + std::to_string(sink * 1000.0f) + " mm";
+                    CHECK_MSG(hit.hit, what + " meets the ramp");
+                    if (!hit.hit) continue;
+                    // The solver's own contact functions along the motion: the first sample where it is deeper than the resting band's twice.
+                    float firstDeep = -1.0f;
+                    for (int i = 0; i <= 4096 && firstDeep < 0.0f; ++i) {
+                        const float f = static_cast<float>(i) / 4096.0f;
+                        const glm::vec3 offset = motion * f;
+                        const Heightfield::Manifold m = kind == 0 ? ramp.CollideSphere(from + offset, r, 0.0f)
+                                                                  : ramp.CollideCapsule(caster.endA + offset, caster.endB + offset, r, 0.0f);
+                        float deepest = 0.0f;
+                        for (int k = 0; k < m.count; ++k) deepest = std::max(deepest, m.points[k].penetration);
+                        if (deepest > 0.0125f) firstDeep = f;
+                    }
+                    CHECK_MSG(firstDeep > 0.0f, what + ": the solver does reach the ramp");
+                    CHECK_MSG(hit.t <= firstDeep + 1.0e-3f, what + ": no later than the solver is 12.5 mm into the ramp");
+                    CHECK_MSG(hit.t >= firstDeep - 0.03f, what + ": and not early (a ramp's lower edge is 5 cm before the foot is over it)");
+                    CHECK_MSG(hit.normal.x < -0.15f && hit.normal.y > 0.9f, what + ": the ramp's normal leans back, toward -x");
+                    CHECK_MSG(hit.converged, what);
+                }
+            }
+        }
+    }
+    {
+        // The same through the registry, over the default sine terrain (a 64 x 64 grid at the origin), from a pose review found by fuzzing: a sphere resting 5.7 mm
+        // into the ground, moved 3 m across it. It ended 129 mm inside the terrain with no hit.
+        entt::registry registry;
+        const entt::entity ground = registry.create();
+        registry.emplace<TransformComponent>(ground);
+        registry.emplace<HeightfieldColliderComponent>(ground);
+        const PhysicsShape ball = sphere(glm::vec3(-8.93179226f, -0.632238388f, 13.5419922f), 0.5f);
+        const glm::vec3 motion(-2.83213139f, 0.0f, 0.989460647f);
+        std::vector<PhysicsSystem::OverlapHit> atStart;
+        PhysicsSystem::OverlapShapeHits(registry, ball, atStart, everything());
+        CHECK_MSG(!atStart.empty() && atStart.front().depth > 0.004f && atStart.front().depth < 0.012f, "it starts in the resting band");
+        const ShapeCastHit hit = cast(registry, ball, motion);
+        CHECK_MSG(hit.hit && !hit.startsOverlapping, "and the cast finds the rise ahead of it");
+        float firstDeep = -1.0f;
+        for (int i = 0; i <= 2048 && firstDeep < 0.0f; ++i) {
+            const float f = static_cast<float>(i) / 2048.0f;
+            std::vector<PhysicsSystem::OverlapHit> overlaps;
+            PhysicsSystem::OverlapShapeHits(registry, movedTo(ball, ball.centre + motion * f), overlaps, everything());
+            if (!overlaps.empty() && overlaps.front().depth > 0.0125f) firstDeep = f;
+        }
+        CHECK_MSG(firstDeep > 0.0f, "the solver is in the terrain before the end of the motion");
+        CHECK_MSG(hit.hit && hit.fraction <= firstDeep + 2.0e-3f, "no later than the solver is 12.5 mm into the terrain");
+        // (Not early either, in the one way the solver can say: at the reported pose it is still in the band. The ground rises 1.8 percent along this motion,
+        // so the cast is touching what it is moving into from the first centimetres, as a shape resting on a floor is when it moves into it.)
+        std::vector<PhysicsSystem::OverlapHit> atHit;
+        PhysicsSystem::OverlapShapeHits(registry, movedTo(ball, ball.centre + motion * hit.fraction), atHit, everything());
+        CHECK_MSG(atHit.empty() || atHit.front().depth <= 0.0125f, "and at the pose it reports the solver has it no deeper than the band");
+    }
+    {
+        // The control: flat ground with its seam, a sunk sphere moving along it and across a diagonal does not stop 5 cm before the seam.
+        std::vector<float> heights(64, 0.0f);
+        Heightfield flat;
+        CHECK(flat.Build(8, 8, 4.0f, std::move(heights)));
+        for (const glm::vec3& motion : {glm::vec3(5.0f, 0.0f, 0.0f), glm::vec3(4.0f, 0.0f, 2.5f), glm::vec3(-0.9f, 0.0f, 2.8f), glm::vec3(0.0f, 0.0f, -3.9f)}) {
+            const ShapeSweep::Result slide = ShapeSweep::SweepTerrain(casterOf(sphere(glm::vec3(-2.9f, 0.3f - 0.0057f, 0.1f), 0.3f)), motion, flat, tolerance);
+            CHECK_MSG(!slide.hit, "a sphere resting on flat ground slides over its seams: nothing is there to stop it");
+        }
+    }
+}
+
+// A point that lands head-on on a face has no direction from the surface to itself (its distance is rounding), so its contact normal must come from the
+// triangle and not from that noise, or the approach test throws the contact away as a graze. (Found by review, seeded: a rotated box of half extents
+// (0.257, 0.568, 0.854) moving (0.281, -1.012, -1.989) over a 10 x 9 grid; its corner 2 lands on the middle of a face at fraction 0.8371, where the solver
+// is penetrating from 0.838 on, and the sweep found NO hit because the normal it took from an offset of 1e-17 pointed anywhere. 21 of 13323 registry casts of
+// a box over random terrain were late or missed for the same reason.)
+void testACornerThatLandsHeadOnIsAHit() {
+    const std::vector<float> heights = {
+        0, 0.193265304f, 0.295634925f, 0.25896281f, 0.100496449f, -0.753240764f, -0.261472732f, -0.294735789f, -0.18937999f, 0.00504417019f,
+        0, 0.120135643f, 0.183769614f, 0.160973862f, 0.0624695905f, -0.0654151067f, -0.162534058f, -0.183210701f, -0.117720492f, 0.00313550653f,
+        0, -0.0439102836f, -0.0671688765f, -0.0588368922f, 0.879130244f, 0.023909606f, 0.0594071522f, 0.0669645891f, 0.0430275314f, -0.00114604598f,
+        0, -0.174725786f, -0.267275304f, -0.431250066f, -0.090856038f, 0.0951400027f, 0.236390218f, 0.266462415f, 0.17121318f, -0.00456029363f,
+        0, -0.173312292f, -0.265113115f, -0.232227072f, -0.0901210308f, 1.01026356f, 0.234477878f, 0.264306784f, 0.840031266f, -0.00452340208f,
+        -0.692310512f, -0.0407395139f, -0.0623186007f, -0.0545882732f, -0.0211842284f, 0.0221830886f, 0.0551173538f, 0.0621290654f, 0.0399205051f, -0.00106328994f,
+        0, 0.122664116f, 0.187637374f, 0.164361849f, 0.0637843758f, 0.107416309f, -0.165954873f, -0.187066704f, -0.120198131f, 0.00320149888f,
+        0, 0.19323799f, 0.295593113f, 0.258926213f, 0.10048224f, 0.834183276f, -0.261435777f, -0.294694126f, -0.189353213f, 0.00504345726f,
+        0, 0.117573202f, 0.179849893f, 0.157540366f, 0.0611371435f, -0.064019829f, -0.159067273f, -0.179302901f, -0.115209565f, 0.707452476f};
+    Heightfield field;
+    CHECK(field.Build(10, 9, 4.0f, heights));
+    ShapeSweep::Caster caster;
+    caster.box = true;
+    caster.obb.centre = glm::vec3(0.322418779f, 1.68341362f, -1.58793712f);
+    caster.obb.axes = glm::mat3(glm::vec3(-0.363521099f, 0.794548154f, -0.486359417f), glm::vec3(-0.659056187f, 0.149637163f, 0.737057388f),
+                                glm::vec3(0.658405006f, 0.588474214f, 0.469255686f));
+    caster.obb.halfExtent = glm::vec3(0.257407039f, 0.567780852f, 0.854487717f);
+    const glm::vec3 motion(0.280789644f, -1.01207137f, -1.98882902f);
+    const ShapeSweep::Result hit = ShapeSweep::SweepTerrain(caster, motion, field, ShapeSweep::Tolerance(60.0f));
+    CHECK_MSG(hit.hit, "a corner lands on the middle of a face and the box meets the terrain");
+    if (hit.hit) {
+        // The solver's own contact functions along the motion say the corner is on the face at 0.8371 (the first sample with a contact is 0.8375).
+        CHECK_MSG(hit.t > 0.834f && hit.t < 0.8385f, "at the fraction the solver first touches it (0.8375)");
+        CHECK_MSG(hit.normal.y > 0.7f && hit.normal.x > 0.6f, "the face's normal (0.648, 0.758, -0.068), not a noise direction");
+        CHECK(hit.converged);
+    }
+}
+
 static void runTests() {
     testSphereCastClosedForms();
     testTouchingGrazingAndSeparatingAreNotHits();
@@ -3267,6 +3399,8 @@ static void runTests() {
     testEveryKindOfTargetReportsAnInitialOverlap();
     testAConcaveHullIsCastAsTheDecompositionTheSolverCollides();
     testAMirroredHullIsCastAsItsMirrorImage();
+    testAShapeRestingInTheBandMeetsACrease();
+    testACornerThatLandsHeadOnIsAHit();
     testCastAgreesWithOraclesOnACorpus();
     testTerrainSweepsAgreeWithAnIndependentOracleOnRandomGrids();
 

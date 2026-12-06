@@ -89,12 +89,15 @@ void bisectBack(Outcome& out, const glm::vec3& motion, float length, float toler
 
 // Conservative advancement of one pair. `oracle(delta, margin)` answers a Pose for the cast shape translated by `delta`, asked with `margin`:
 // the travel that is left plus the tolerance. A hit is at most `maxFraction`.
+//
+// `startT` is where the advance begins: 0 for a sweep, and for the terrain's resumed pairs (sweepFeatureTriangle) the fraction its caller has
+// moved to, a pose the pair has no safe pose before.
 template <typename Oracle>
-Outcome advance(const glm::vec3& motion, float length, float tolerance, float maxFraction, Oracle&& oracle) {
+Outcome advance(const glm::vec3& motion, float length, float tolerance, float maxFraction, Oracle&& oracle, float startT = 0.0f) {
     Outcome out;
     const glm::vec3 direction = motion / length;
-    float t = 0.0f;
-    float safeT = 0.0f;
+    float t = startT;
+    float safeT = startT;
     Pose safePose;
     bool haveSafe = false;
     for (int step = 0; step < kMaxIterations; ++step) {
@@ -464,9 +467,23 @@ struct Feature {
     float radius{0.0f};
 };
 
-// One feature (a point and a radius) against one triangle, from its front.
+// How many times one (feature, triangle) pair may have its first contact dropped by the face-over-edge rule and be resumed before it is given up. Each
+// resume lands the feature's foot on the triangle (or on the line it is moving along), so two or three is what a real crease takes; this is the net.
+constexpr int kMaxEdgeResumes = 16;
+
+// One feature (a point and a radius) against one triangle, from its front. `dropped(point)` says whether an EDGE or VERTEX contact of this feature at
+// `point` is one the solver would not keep, because the feature has a face contact on some triangle there (CollectSphere's rule, per query point).
+//
+// A pair whose contact is dropped is not over: the rule says only that the edge is not what the solver feels while the shape rests on a face, and the
+// shape goes on moving. Its next contact is the triangle's own FACE, which begins when the feature's foot (the point moved along the normal onto the
+// triangle's plane) enters the triangle, so the sweep resumes from the fraction at which the foot, moving in the plane toward the point the edge contact
+// had found, has covered its distance to it. That step cannot skip a face contact (the foot cannot enter the triangle sooner than it covers the distance to
+// the nearest point of it, at most as fast as the motion's component in the plane), and it cannot stall, because it is at least a tolerance. A foot that
+// is not approaching the triangle in the plane (a seam beside the shape's path) ends the pair: its edge is there for as long as the face it is dropped
+// for, and nothing else of it will be met.
+template <typename Dropped>
 Outcome sweepFeatureTriangle(const Feature& feature, const glm::vec3& motion, float length, float tolerance, float maxFraction,
-                             const glm::vec3* triangle, const glm::vec3& normal) {
+                             const glm::vec3* triangle, const glm::vec3& normal, Dropped&& dropped) {
     const auto oracle = [&](const glm::vec3& delta, float margin) {
         Pose pose;
         const glm::vec3 point = feature.point + delta;
@@ -479,18 +496,53 @@ Outcome sweepFeatureTriangle(const Feature& feature, const glm::vec3& motion, fl
         pose.found = true;
         pose.gap = gap;
         pose.contact = closest;
-        // From the shape toward the surface (the solver's contact normal points the other way, from the surface toward the shape).
-        pose.normal = distance > kEpsilon ? -(offset / distance) : -normal;
+        // From the shape toward the surface (the solver's contact normal points the other way, from the surface toward the shape). A feature within the
+        // tolerance of the triangle has no direction to it that rounding has not chosen: a point of no radius that lands on a face has advanced its whole
+        // gap, and what is left is an offset of a few ulps of the coordinates, which can point anywhere and fail the approach test as a graze. There the
+        // triangle's own normal is the direction (the solver's is the same below a micrometre, Heightfield.cpp; the tolerance is how far this sweep's
+        // own positions can be trusted), and a point that close to the triangle is on its face for the purposes of the face-over-edge rule.
+        const bool onSurface = distance <= tolerance;
+        pose.normal = !onSurface ? -(offset / distance) : -normal;
         const float along = glm::dot(offset, normal);
         pose.front = along > 0.0f || distanceSquared <= kEpsilon;
-        pose.face = along * along >= distanceSquared * (1.0f - 1.0e-4f);
+        pose.face = onSurface || along * along >= distanceSquared * (1.0f - 1.0e-4f);
         return pose;
     };
-    Outcome outcome = advance(motion, length, tolerance, maxFraction, oracle);
-    // Behind a triangle is the inside of the solid, which the solver answers another way (and a cast reports as an initial overlap): a back contact
-    // is no hit.
-    if (outcome.hit && !outcome.pose.front) outcome.hit = false;
-    return outcome;
+    const glm::vec3 direction = motion / length;
+    int iterations = 0;
+    int bisections = 0;
+    float from = 0.0f;
+    for (int attempt = 0; attempt < kMaxEdgeResumes; ++attempt) {
+        Outcome outcome = advance(motion, length, tolerance, maxFraction, oracle, from);
+        iterations += outcome.iterations;
+        bisections += outcome.bisections;
+        outcome.iterations = iterations;
+        outcome.bisections = bisections;
+        // Behind a triangle is the inside of the solid, which the solver answers another way (and a cast reports as an initial overlap): a back contact
+        // is no hit.
+        if (!outcome.hit || !outcome.pose.front) {
+            outcome.hit = false;
+            return outcome;
+        }
+        const glm::vec3 point = feature.point + motion * outcome.t;
+        if (outcome.pose.face || !dropped(point)) return outcome;
+
+        // Dropped: resume where the foot reaches the triangle.
+        const float along = glm::dot(point - outcome.pose.contact, normal);
+        const glm::vec3 toTriangle = outcome.pose.contact - (point - normal * along);   // in the triangle's plane, from the foot to the edge's point
+        const float inPlane = glm::length(toTriangle);
+        outcome.hit = false;
+        if (!(inPlane > 0.0f) || !(outcome.t < maxFraction)) return outcome;
+        const float approach = glm::dot(direction, toTriangle / inPlane);
+        if (!(approach > kGrazingCos)) return outcome;
+        const float next = std::min(outcome.t + std::max(inPlane, tolerance) / (approach * length), maxFraction);
+        if (!(next > outcome.t)) return outcome;
+        from = next;
+    }
+    Outcome none;
+    none.iterations = iterations;
+    none.bisections = bisections;
+    return none;
 }
 
 // A surface vertex against the box that moves: the dual half of the solver's CollideObb. The vertex touches the box when it is on it or inside it.
@@ -567,11 +619,11 @@ Result SweepTerrain(const Caster& caster, const glm::vec3& motion, const Heightf
     // answer is the minimum over all of them, the earlier in the walk on an exact tie.
     Outcome best;
     // An EDGE contact is dropped wherever the same feature has a FACE contact at that pose (CollectSphere's rule, per query point: on flat ground a
-    // sphere over one triangle is also within reach of its neighbour's shared edge, whose normal leans sideways out of a surface that is not bent). Looking
-    // at the pose of the candidate rather than at every pose of the pair is the price of treating each pair as a target of its own: a pair whose first
-    // contact is such an edge is dropped, and the face contact that dropped it is its own pair's.
-    const auto faceContactAt = [&](const Feature& feature, float t) {
-        const glm::vec3 at = feature.point + motion * t;
+    // sphere over one triangle is also within reach of its neighbour's shared edge, whose normal leans sideways out of a surface that is not bent).
+    // The rule is applied by each pair as it sweeps (sweepFeatureTriangle): a pair whose first contact is such an edge is not over, and goes on to the
+    // face contact it has when the shape's foot is over it, which the solver does feel (a shape resting 5.7 mm into the floor and sliding toward a ramp
+    // meets the ramp's edge first, with the floor's face contact there to drop it).
+    const auto faceContactAt = [&](const Feature& feature, const glm::vec3& at) {
         const glm::vec3 reach(feature.radius + tolerance * 2.0f);
         bool found = false;
         field.ForEachTriangle(at - reach, at + reach, [&](const glm::vec3* triangle, uint32_t, uint32_t, int) {
@@ -588,9 +640,8 @@ Result SweepTerrain(const Caster& caster, const glm::vec3& motion, const Heightf
         });
         return found;
     };
-    const auto consider = [&](const Outcome& candidate, const Feature* feature) {
+    const auto consider = [&](const Outcome& candidate) {
         if (!candidate.hit) return;
-        if (feature != nullptr && !candidate.pose.face && faceContactAt(*feature, candidate.t)) return;
         if (!best.hit || candidate.t < best.t) best = candidate;
     };
     // Once something is found, a pair has only to beat it to matter.
@@ -612,7 +663,9 @@ Result SweepTerrain(const Caster& caster, const glm::vec3& motion, const Heightf
                   triHigh.z >= fLow.z)) {
                 continue;
             }
-            consider(sweepFeatureTriangle(features[i], motion, length, tolerance, limit(), triangle, normal), &features[i]);
+            const Feature& feature = features[i];
+            consider(sweepFeatureTriangle(feature, motion, length, tolerance, limit(), triangle, normal,
+                                          [&](const glm::vec3& at) { return faceContactAt(feature, at); }));
         }
     });
 
@@ -620,7 +673,7 @@ Result SweepTerrain(const Caster& caster, const glm::vec3& motion, const Heightf
         // The surface's vertices inside the swept footprint of the box, against the box.
         field.ForEachVertex(low, high, [&](uint32_t, uint32_t, const glm::vec3& vertex) {
             if (!(vertex.y >= low.y && vertex.y <= high.y)) return;
-            consider(sweepVertexBox(caster.obb, vertex, motion, length, tolerance, limit()), nullptr);
+            consider(sweepVertexBox(caster.obb, vertex, motion, length, tolerance, limit()));
         });
     }
 
