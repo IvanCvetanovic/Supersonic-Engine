@@ -52,7 +52,7 @@ Like the other records in this directory this is a dated snapshot: append your r
 
 GCC 13.3, Release, `-Werror`, Mesa lavapipe 25.2.8 under Xvfb, one box (no MSVC, no real GPU, nobody at the mouse):
 
-- **`test_collideredit`** (a new suite; 11 433 checks, the same on GCC and on Clang 18) holds everything the tool does
+- **`test_collideredit`** (a new suite; 11 437 checks, the same on GCC and on Clang 18) holds everything the tool does
   that is arithmetic, under rotation, non-uniform scale and parenting, in perspective and orthographic: a face drag moves ONE face by the distance the mouse
   moved and the opposite face stays (within 1e-4), a sphere's radius follows the solver's largest-column rule, a capsule's height is the TOTAL and its other cap
   stays, a drag whose ray is parallel to the axis writes nothing and makes no NaN, the projection round-trips with `Raycast::ScreenPointToRay` and clips at the camera
@@ -95,7 +95,7 @@ foreach ($t in "test_collideredit","test_raycast","test_debugdraw") { Push-Locat
 (Git Bash: the same commands with `/` and `./build-msvc/tests/Release/$t.exe`, run from the repository root: `test_collideredit` and `test_debugdraw` read assets from the working directory.)
 
 **Expect:** both builds with 0 warnings; 82 ctest entries (80 suites, `test_reporttext` and `test_shaderlock`), the device ones running and not Skipped on a machine with a GPU;
-the three lines `test_collideredit: <N> checks, 0 failures` (**N = 11433 on GCC and on Clang; a lower count is the suite having skipped work, and a different count is a data-dependent branch in a case, which is a finding**), `test_raycast: 547 checks, 0 failures`
+the three lines `test_collideredit: <N> checks, 0 failures` (**N = 11437 on GCC and on Clang; a lower count is the suite having skipped work, and a different count is a data-dependent branch in a case, which is a finding**), `test_raycast: 547 checks, 0 failures`
 (it was 28 before S22b), `test_debugdraw: 346 checks, 0 failures` (**unchanged by S22b**: the debug view's placement code moved to `core/ColliderGeometry.cpp` without a change; a failure there on
 MSVC and not on the cloud is the first measurement of whether the three copies of the solver's rules, the solver's, `ColliderGeometry`'s and the debug view's, agree across compilers: stop and report it).
 **If `test_collideredit`'s equivalence case fails on MSVC and passes on the cloud** (a probe 0.01 outside an outline touching, or 0.01 inside not touching), that is the same finding: report the shape, the trial and the numbers; do not loosen the 0.01.
