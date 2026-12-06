@@ -1278,6 +1278,173 @@ static void testTiledTileClassesFillTheCollisionTableAndLayersSplitPerTilesetAnd
 }
 
 
+// ---- What the statement-deletion sweep found unobserved in the importer: each refusal says its OWN reason, and what is read is read ---------------------------------------------------------------
+
+static void testTiledEveryRefusalSaysItsOwnReason() {
+    namespace fs = std::filesystem;
+    const fs::path dir = fs::temp_directory_path() / ("supersonic_test_tiled_reasons_" + std::to_string(reinterpret_cast<std::uintptr_t>(&dir)));
+    fs::create_directories(dir);
+    const std::string imageFields = "\"image\":\"t.png\",\"imagewidth\":64,\"imageheight\":32,\"tilewidth\":16,\"tileheight\":16,\"tilecount\":8,\"columns\":4";
+    std::ofstream(dir / "array.tsj") << "[1,2]";
+    std::ofstream(dir / "broken.tsj") << "{not json";
+    std::ofstream(dir / "text.txt") << "{" << imageFields << "}";
+    // A VALID tileset padded past the cap of an external file: refused for its size, and not for being nothing.
+    std::ofstream(dir / "padded.tsj") << "{" << imageFields << "}" << std::string(9u * 1024u * 1024u, ' ');
+    const std::string layer = layerJson("L", 4, 2, csvData(kGids));
+    const std::string tileset = tilesetJson(1, "tiles");
+    const auto ts = [](const std::string& fields) { return "{\"firstgid\":1,\"name\":\"T\"," + fields + "}"; };
+    const auto withTiles = [&](const std::string& layerText) { return mapJson(layerText, tileset, 4, 2); };
+    std::string deepGroups = layer;
+    for (int i = 0; i < 10; ++i) deepGroups = "{\"type\":\"group\",\"name\":\"G\",\"layers\":[" + deepGroups + "]}";
+    std::string manyLayers;
+    for (int i = 0; i < 1025; ++i) manyLayers += (i == 0 ? "" : ",") + layerJson("m" + std::to_string(i), 4, 2, csvData(kGids));
+    std::string manyTilesets;
+    for (int i = 0; i < 257; ++i) manyTilesets += (i == 0 ? "" : ",") + tilesetJson(1 + i * 8, "m" + std::to_string(i));
+    const std::string zlibHeader = "\"encoding\":\"base64\",\"compression\":\"zlib\",\"data\":\"";
+
+    struct Refusal {
+        const char* what;
+        std::string json;
+        const char* phrase;   // a word of the reason, which no other refusal of the importer says
+    };
+    const std::vector<Refusal> refusals = {
+        {"a text past the cap", std::string(TiledImport::kMaxJsonBytes + 1, ' '), "over the cap"},
+        {"text that is not a map's object", "{}", "not a Tiled map"},
+        {"another Tiled object", "{\"type\":\"tileset\",\"width\":1,\"height\":1,\"layers\":[]}", "not a map"},
+        {"an isometric map", mapJson(layer, tileset, 4, 2, ",\"orientation\":\"isometric\""), "orientation"},
+        {"an infinite map", mapJson(layer, tileset, 4, 2, ",\"infinite\":true"), "infinite"},
+        {"a map of no width", mapJson(layer, tileset, 0, 2), "whole numbers of tiles"},
+        {"a map over the cell cap", mapJson(layer, tileset, 100000, 100000), "size cap"},
+        {"a map whose tiles have no size", "{\"type\":\"map\",\"width\":4,\"height\":2,\"tilewidth\":0,\"tileheight\":16,\"layers\":[],\"tilesets\":[]}", "tile size"},
+        {"more tilesets than the cap", mapJson(layer, manyTilesets, 4, 2), "over the cap of 256"},
+        {"a tileset that is a number", mapJson(layer, "5", 4, 2), "first gid"},
+        {"a tileset with no first gid", mapJson(layer, "{\"name\":\"x\"}", 4, 2), "first gid"},
+        {"an XML tileset", mapJson(layer, "{\"firstgid\":1,\"source\":\"t.tsx\"}", 4, 2), "XML"},
+        {"a source that is not a tileset file", mapJson(layer, "{\"firstgid\":1,\"source\":\"text.txt\"}", 4, 2), "not a .tsj"},
+        {"a source of one letter", mapJson(layer, "{\"firstgid\":1,\"source\":\"j\"}", 4, 2), "not a .tsj"},
+        {"a source that is not there", mapJson(layer, "{\"firstgid\":1,\"source\":\"gone.tsj\"}", 4, 2), "could not be read"},
+        {"a valid tileset past the cap of an external file", mapJson(layer, "{\"firstgid\":1,\"source\":\"padded.tsj\"}", 4, 2), "could not be read"},
+        {"an external tileset that is not JSON", mapJson(layer, "{\"firstgid\":1,\"source\":\"broken.tsj\"}", 4, 2), "not JSON"},
+        {"an external tileset that is an array", mapJson(layer, "{\"firstgid\":1,\"source\":\"array.tsj\"}", 4, 2), "not an object"},
+        {"a tileset with no image", mapJson(layer, ts("\"tilewidth\":16,\"tileheight\":16,\"tilecount\":8,\"columns\":4"), 4, 2), "no single image"},
+        {"a tileset whose image is outside", mapJson(layer, ts("\"image\":\"../x.png\",\"tilewidth\":16,\"tileheight\":16,\"tilecount\":8,\"columns\":4"), 4, 2), "leaves the map's folder"},
+        {"a margin", mapJson(layer, ts(imageFields + ",\"margin\":2"), 4, 2), "margin"},
+        {"a margin that is a word", mapJson(layer, ts(imageFields + ",\"margin\":\"wide\""), 4, 2), "margin"},
+        {"a spacing that is a word", mapJson(layer, ts(imageFields + ",\"spacing\":\"wide\""), 4, 2), "spacing"},
+        {"a tile size that is a string", mapJson(layer, ts("\"image\":\"t.png\",\"tilewidth\":\"16\",\"tileheight\":16,\"tilecount\":8,\"columns\":4"), 4, 2), "whole number of pixels"},
+        {"a tile size that is not the map's", mapJson(layer, ts("\"image\":\"t.png\",\"tilewidth\":8,\"tileheight\":16,\"tilecount\":8,\"columns\":4"), 4, 2), "one size"},
+        {"no column count and no image size", mapJson(layer, ts("\"image\":\"t.png\",\"tilewidth\":16,\"tileheight\":16,\"tilecount\":8"), 4, 2), "no column count"},
+        {"an image narrower than a tile, and no column count", mapJson(layer, ts("\"image\":\"t.png\",\"imagewidth\":8,\"imageheight\":32,\"tilewidth\":16,\"tileheight\":16,\"tilecount\":8"), 4, 2), "column count is out of range"},
+        {"no tile count and no image size", mapJson(layer, ts("\"image\":\"t.png\",\"tilewidth\":16,\"tileheight\":16,\"columns\":4"), 4, 2), "no tile count"},
+        {"an image shorter than a tile, and no tile count", mapJson(layer, ts("\"image\":\"t.png\",\"imagewidth\":64,\"imageheight\":8,\"tilewidth\":16,\"tileheight\":16,\"columns\":4"), 4, 2), "tile count is out of range"},
+        {"a layer with no data", withTiles(layerJson("L", 4, 2, "\"other\":1")), "no data"},
+        {"a layer whose data is a number", withTiles(layerJson("L", 4, 2, "\"data\":5")), "no data"},
+        {"string data with no encoding", withTiles(layerJson("L", 4, 2, "\"data\":\"AAAA\"")), "not base64"},
+        {"gzip", withTiles(layerJson("L", 4, 2, "\"encoding\":\"base64\",\"compression\":\"gzip\",\"data\":\"AAAA\"")), "gzip-compressed"},
+        {"zstd", withTiles(layerJson("L", 4, 2, "\"encoding\":\"base64\",\"compression\":\"zstd\",\"data\":\"AAAA\"")), "zstd-compressed"},
+        {"a compression nobody reads", withTiles(layerJson("L", 4, 2, "\"encoding\":\"base64\",\"compression\":\"lz4\",\"data\":\"AAAA\"")), "is not one that is read"},
+        {"zlib that is not a stream", withTiles(layerJson("L", 4, 2, zlibHeader + "AAAAAAAAAAAA\"")), "not a valid stream"},
+        {"zlib that is a short stream", withTiles(layerJson("L", 4, 2, zlibHeader + base64Encode(zlibStored(tileBytes({1, 2, 3}))) + "\"")), "inflates to"},
+        {"plain data of the wrong size", withTiles(layerJson("L", 4, 2, "\"encoding\":\"base64\",\"data\":\"" + base64Encode(tileBytes({1, 2, 3})) + "\"")), "the layer needs"},
+        {"base64 that is not base64", withTiles(layerJson("L", 4, 2, "\"encoding\":\"base64\",\"data\":\"A*AA\"")), "not base64"},
+        {"a layer with chunks", withTiles(layerJson("L", 4, 2, csvData(kGids), ",\"chunks\":[]")), "chunks"},
+        {"a layer of no width", withTiles(layerJson("L", 0, 2, "\"data\":[]")), "whole numbers of tiles from 1"},
+        {"a layer over the cell cap", withTiles(layerJson("L", 100000, 100000, "\"data\":[]")), "size cap"},
+        {"an offset that is infinite", withTiles(layerJson("L", 4, 2, csvData(kGids), ",\"offsetx\":1e999")), "offset"},
+        {"a rotated tile", withTiles(layerJson("L", 4, 2, "\"data\":[1,2,3,4,5,6,7,536870913]")), "diagonal"},
+        {"a hexagonal rotation", withTiles(layerJson("L", 4, 2, "\"data\":[1,2,3,4,5,6,7,268435457]")), "hexagonal"},
+        {"a gid no tileset has", withTiles(layerJson("L", 4, 2, "\"data\":[1,2,3,4,5,6,7,99]")), "no tileset has"},
+        {"groups nested too deep", withTiles(deepGroups), "nested"},
+        {"more tile layers than the cap", withTiles(manyLayers), "more than 1024"},
+    };
+    for (const Refusal& refusal : refusals) {
+        TiledImport::Map map;
+        std::string error;
+        const bool refused = !TiledImport::Parse(refusal.json, dir.string(), map, error);
+        CHECK_MSG(refused && mentions(error, refusal.phrase), std::string(refusal.what) + " is refused saying '" + refusal.phrase + "': " + (refused ? error : std::string("it was accepted")));
+        CHECK_MSG(map.layers.empty() && map.tilesets.empty(), std::string(refusal.what) + " leaves nothing behind");
+    }
+    std::error_code ignored;
+    fs::remove_all(dir, ignored);
+}
+
+static void testTiledWhatIsReadIsRead() {
+    const std::string tileset = tilesetJson(1, "tiles");
+    // A tileset that gives no column or tile count has them worked out from its image (64 x 32 of 16 pixel tiles: 4 columns, 8 tiles), and says its tile size.
+    {
+        const std::string worked = "{\"firstgid\":1,\"name\":\"T\",\"image\":\"t.png\",\"imagewidth\":64,\"imageheight\":32,\"tilewidth\":16,\"tileheight\":16}";
+        const TiledImport::Map map = parseOk(mapJson(layerJson("L", 4, 2, csvData(kGids)), worked, 4, 2));
+        CHECK_MSG(map.tilesets.size() == 1 && map.tilesets[0].columns == 4u && map.tilesets[0].tileCount == 8u && map.tilesets[0].tileWidth == 16u && map.tilesets[0].tileHeight == 16u,
+                  "columns and the count come from the image, and the tile size is kept");
+    }
+    // A tile whose class is not one the engine knows is decoration: no table (and so no collider) from a tileset whose only class is "foo".
+    {
+        const TiledImport::Map map = parseOk(mapJson(layerJson("L", 4, 2, csvData(kGids)), tilesetJson(1, "tiles", "[{\"id\":0,\"class\":\"foo\"}]"), 4, 2));
+        CHECK_MSG(map.tilesets.size() == 1 && map.tilesets[0].shapes.empty(), "a class the engine does not know classifies nothing");
+    }
+    // A layer's own visibility and offset are read; entries of "layers" that are not objects are skipped; a layer inside a group is read in file order.
+    {
+        const std::string hidden = layerJson("Hidden", 4, 2, csvData(kGids), ",\"visible\":false,\"offsetx\":32,\"offsety\":16");
+        const TiledImport::Map map = parseOk(mapJson("5,\"junk\"," + hidden + ",{\"type\":\"group\",\"layers\":[" + layerJson("Inside", 4, 2, csvData(kGids)) + "]}", tileset, 4, 2));
+        CHECK_MSG(map.layers.size() == 2 && map.layers[0].name == "Hidden" && map.layers[1].name == "Inside" && map.layers[1].sortKey == 1, "two tile layers, the one in the group second");
+        CHECK_MSG(!map.layers[0].visible && map.layers[0].offsetX == 32.0f && map.layers[0].offsetY == 16.0f && map.layers[1].visible, "visibility and offsets are read");
+        entt::registry registry;
+        const auto made = TiledImport::Instantiate(registry, map);
+        CHECK_MSG(made.size() == 2 && !registry.get<RenderableComponent>(made[0]).isVisible && registry.get<RenderableComponent>(made[1]).isVisible, "and a hidden layer makes a hidden entity");
+    }
+    // Tilesets and chunks that have no cells make no entity; one that does is named by its tileset when a layer has more than one, and by its place when a layer is chunked.
+    {
+        std::vector<uint32_t> gids(600u * 2u, 0);
+        for (uint32_t column = 0; column < 600; ++column) gids[column] = 1;                  // tileset one along row 0, the whole width
+        for (uint32_t column = 0; column < 10; ++column) gids[600u + column] = 9;            // tileset two, only in the first ten columns of row 1
+        const TiledImport::Map map = parseOk(mapJson(layerJson("Wide", 600, 2, csvData(gids)), tilesetJson(1, "a") + "," + tilesetJson(9, "b"), 600, 2));
+        entt::registry registry;
+        const auto made = TiledImport::Instantiate(registry, map);
+        size_t aChunks = 0, bChunks = 0;
+        bool named = true;
+        for (const entt::entity entity : made) {
+            const std::string& name = registry.get<TagComponent>(entity).tag;
+            if (name.find("[a]") != std::string::npos) ++aChunks;
+            if (name.find("[b]") != std::string::npos) ++bChunks;
+            named = named && name.find("Wide") == 0 && name.find("[") != std::string::npos && name.find("(") != std::string::npos;
+        }
+        CHECK_MSG(aChunks == 3u && bChunks == 1u && made.size() == 4u, "three chunks of the first tileset and ONE of the second (the other two chunks of it have no cell): " + std::to_string(aChunks) + " and " + std::to_string(bChunks));
+        CHECK_MSG(named, "each named by its layer, its tileset and its chunk");
+        // A layer that uses only the second of two tilesets makes entities for it alone, named for the layer only.
+        std::vector<uint32_t> onlyB(8, 9);
+        const TiledImport::Map second = parseOk(mapJson(layerJson("Only", 4, 2, csvData(onlyB)), tilesetJson(1, "a") + "," + tilesetJson(9, "b"), 4, 2));
+        entt::registry registry2;
+        const auto madeTwo = TiledImport::Instantiate(registry2, second);
+        CHECK_MSG(madeTwo.size() == 1 && registry2.get<TagComponent>(madeTwo[0]).tag == "Only", "a layer of one tileset's tiles makes one entity named for the layer: " + (madeTwo.empty() ? std::string("none") : registry2.get<TagComponent>(madeTwo[0]).tag));
+        // And a layer with no tile at all makes none.
+        const TiledImport::Map empty = parseOk(mapJson(layerJson("Nothing", 4, 2, csvData(std::vector<uint32_t>(8, 0))), tileset, 4, 2));
+        entt::registry registry3;
+        CHECK_MSG(TiledImport::Instantiate(registry3, empty).empty(), "a layer of no tiles makes no entity");
+    }
+    // Text left in the result of an earlier call is not the answer to this one.
+    {
+        TiledImport::Map map = parseOk(mapJson(layerJson("L", 4, 2, csvData(kGids)), tileset, 4, 2));
+        std::string error = "stale reason";
+        CHECK(TiledImport::Parse(mapJson(layerJson("Again", 4, 2, csvData(kGids)), tileset, 4, 2), "assets/maps", map, error));
+        CHECK_MSG(error.empty() && map.layers.size() == 1 && map.layers[0].name == "Again", "a call that works clears the reason of the one before and replaces its map");
+        CHECK(!TiledImport::Parse("{not json", "assets/maps", map, error));
+        CHECK_MSG(!error.empty() && map.layers.empty(), "and one that does not leaves no map");
+    }
+}
+
+static void testBase64IsDecodedAsTheAlphabetSaysAndNothingElse() {
+    std::vector<uint8_t> out = {9, 9, 9, 9, 9};
+    CHECK_MSG(TiledImport::DecodeBase64("AAAA", out) && out == std::vector<uint8_t>({0, 0, 0}), "what was in the result is replaced");
+    CHECK_MSG(TiledImport::DecodeBase64("AA AA\n\t\r", out) && out.size() == 3, "white space between the characters is skipped");
+    CHECK_MSG(TiledImport::DecodeBase64("TWFu", out) && out == std::vector<uint8_t>({'M', 'a', 'n'}), "the alphabet is the standard one");
+    CHECK_MSG(TiledImport::DecodeBase64("TWE=", out) && out == std::vector<uint8_t>({'M', 'a'}) && TiledImport::DecodeBase64("TQ==", out) && out == std::vector<uint8_t>({'M'}), "and padding takes its bytes");
+    CHECK_MSG(!TiledImport::DecodeBase64("A*AA", out) && out.empty(), "a character outside the alphabet is refused, whatever was in the result");
+    CHECK_MSG(!TiledImport::DecodeBase64("AA=A", out), "padding in the middle is refused");
+    CHECK_MSG(!TiledImport::DecodeBase64("A===", out), "three of padding is refused");
+    CHECK_MSG(!TiledImport::DecodeBase64("AAA", out) && !TiledImport::DecodeBase64("AAAAA", out), "a length that is not a whole number of groups is refused");
+    CHECK_MSG(!TiledImport::DecodeBase64("AAAA", out, 2) && TiledImport::DecodeBase64("AAAA", out, 3), "and a result over the bound is refused before it is made");
+}
+
 int main() {
     testAFreshMapIsEmptyEverywhereAndDrawsNothing();
     testSetGrowsTheVectorAndRefusesTheOutside();
@@ -1322,6 +1489,9 @@ int main() {
     testTiledExternalTilesetsAreLoadedFromJsonAndRefusedFromXml();
     testTiledLayerOrderBecomesSortKey();
     testTiledTileClassesFillTheCollisionTableAndLayersSplitPerTilesetAndChunk();
+    testTiledEveryRefusalSaysItsOwnReason();
+    testTiledWhatIsReadIsRead();
+    testBase64IsDecodedAsTheAlphabetSaysAndNothingElse();
 
     return test::summary("test_tilemap", 200);
 }
