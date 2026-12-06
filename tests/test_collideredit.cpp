@@ -787,6 +787,91 @@ void testSnapRoundsTheDistanceTheHandleMoved() {
     CHECK_NEAR(collider.size.x, 1.0f - 0.5f / 2.0f);
 }
 
+void testADragWritesNothingOnceTheEntityCollidesAsSomethingElse() {
+    // A drag begun on a capsule's end, and then a Box is added to the entity: the solver now collides it as the Box and never as the
+    // capsule, so the capsule is no longer what the handle was on. ApplyDrag writes nothing (and not into the capsule behind the box).
+    entt::registry registry;
+    const entt::entity entity = addTransformed(registry, glm::vec3(0.0f));
+    CapsuleColliderComponent& capsule = registry.emplace<CapsuleColliderComponent>(entity);
+    TransformSystem::UpdateWorldTransforms(registry);
+    const CameraComponent camera = cameraAt(glm::vec3(4.0f, 0.0f, 10.0f), glm::vec3(0.0f), false);
+    const std::vector<ColliderEdit::Handle> handles = ColliderEdit::HandlesFor(registry, entity, camera, false);
+    const ColliderEdit::Handle* top = findHandle(handles, ColliderEdit::Handle::Role::CapEnd, 1, 1);
+    CHECK(top != nullptr);
+    if (top == nullptr) return;
+    const ColliderEdit::DragState state = ColliderEdit::BeginDrag(registry, entity, *top, rayThrough(camera, top->position));
+    CHECK(state.valid);
+    const Ray moved = rayThrough(camera, top->position + top->direction * 0.5f);
+    registry.emplace<BoxColliderComponent>(entity);
+    const float before = capsule.height;
+    CHECK_MSG(!ColliderEdit::ApplyDrag(registry, entity, state, moved) && sameBits(capsule.height, before),
+              "the capsule is shadowed by the box now: nothing is written to it");
+    // And a state for another kind of handle than the collider has is not valid to begin with.
+    registry.remove<BoxColliderComponent>(entity);
+    ColliderEdit::Handle face;
+    face.role = ColliderEdit::Handle::Role::Face;
+    CHECK_MSG(!ColliderEdit::BeginDrag(registry, entity, face, rayThrough(camera, top->position)).valid, "a face handle is not a capsule's");
+    ColliderEdit::Handle crazy = *top;
+    crazy.role = ColliderEdit::Handle::Role::Corner;
+    CHECK_MSG(!ColliderEdit::BeginDrag(registry, entity, crazy, rayThrough(camera, top->position)).valid, "nor is a corner");
+}
+
+void testTheOutlineHasTheLinesItIsDescribedAs() {
+    // A box is twelve lines; a sphere three great circles of 24; a capsule two rings, four side lines and two half circles on each end;
+    // a capsule with no straight section is a ball's rings once and its caps. A tool that dropped a ring or a side would still lie on
+    // the surface, which the equivalence case cannot see.
+    ColliderGeometry::World shape;
+    shape.centre = glm::vec3(1.0f, 2.0f, 3.0f);
+    shape.axes[0] = glm::vec3(0.0f, 0.0f, 1.0f);
+    shape.axes[1] = glm::vec3(1.0f, 0.0f, 0.0f);
+    shape.axes[2] = glm::vec3(0.0f, 1.0f, 0.0f);
+    shape.halfExtent = glm::vec3(1.0f, 2.0f, 3.0f);
+    shape.radius = 0.5f;
+    shape.halfHeight = 1.5f;
+    shape.halfSegment = 1.0f;
+
+    std::vector<ColliderEdit::Segment> lines;
+    shape.kind = Kind::Box;
+    ColliderEdit::OutlineOf(shape, lines);
+    CHECK_EQ(static_cast<int>(lines.size()), 12);
+    // Every corner of the box is the end of exactly three of its twelve edges.
+    std::vector<glm::vec3> corners;
+    for (const ColliderEdit::Segment& line : lines) {
+        for (const glm::vec3& end : {line.a, line.b}) {
+            int seen = 0;
+            for (const ColliderEdit::Segment& other : lines) {
+                if (near3(other.a, end, 1e-4f) || near3(other.b, end, 1e-4f)) ++seen;
+            }
+            CHECK_MSG(seen == 3, "each corner meets three edges");
+        }
+    }
+
+    lines.clear();
+    shape.kind = Kind::Sphere;
+    ColliderEdit::OutlineOf(shape, lines);
+    CHECK_EQ(static_cast<int>(lines.size()), 72);
+    lines.clear();
+    ColliderEdit::OutlineOf(shape, lines, 12);
+    CHECK_MSG(lines.size() == 36, "the circle's segment count is the caller's");
+
+    lines.clear();
+    shape.kind = Kind::Capsule;
+    ColliderEdit::OutlineOf(shape, lines);
+    CHECK_EQ(static_cast<int>(lines.size()), 2 * 24 + 4 + 4 * 12);
+    int sides = 0;
+    for (const ColliderEdit::Segment& line : lines) {
+        if (std::fabs(glm::length(line.b - line.a) - 2.0f * shape.halfSegment) < 1e-4f) ++sides;
+    }
+    CHECK_MSG(sides == 4, "four side lines, each the length of the straight section");
+
+    lines.clear();
+    shape.halfSegment = 0.0f;
+    shape.halfHeight = shape.radius;
+    ColliderEdit::OutlineOf(shape, lines);
+    CHECK_MSG(lines.size() == 24 + 4 * 12, "a capsule with no straight section is a ring and four half circles, with no sides and no second ring (" +
+                                               std::to_string(lines.size()) + ")");
+}
+
 void testHandlesAreOnTheFacesTheSolverCollidesWith() {
     // Every Face handle of a rotated, non-uniformly scaled, parented box with an offset centre sits on a face the solver collides with:
     // a probe 0.01 outside it, along the handle's direction, touches nothing and one 0.01 inside does.
@@ -1334,6 +1419,24 @@ void testTheGizmoDragsAHandleAndOwnsThePointer() {
     runFrame(gizmo, registry, box, camera, true, true);
     CHECK_MSG(sameBits(collider.size.x, afterRelease), "no write without a drag");
 
+    // The button already down when the pointer comes onto a handle (a drag that began elsewhere, or a pan) does not begin a drag: only a
+    // press ON the handle does.
+    moveTo(glm::vec2(5.0f, 5.0f));
+    io.AddMouseButtonEvent(0, true);
+    runFrame(gizmo, registry, box, camera, true, true);
+    runFrame(gizmo, registry, box, camera, true, true);
+    ColliderEdit::Handle held;
+    for (const ColliderEdit::Handle& handle : gizmo.Handles()) {
+        if (handle.role == ColliderEdit::Handle::Role::Face && handle.axis == 1 && handle.sign == 1) held = handle;
+    }
+    moveTo(screenOf(camera, held.position));
+    runFrame(gizmo, registry, box, camera, true, true);
+    runFrame(gizmo, registry, box, camera, true, true);
+    CHECK_MSG(!gizmo.Dragging(), "a button held down as the pointer arrives on a handle does not grab it");
+    CHECK_MSG(gizmo.OwnsPointer(), "though the handle is under the pointer");
+    io.AddMouseButtonEvent(0, false);
+    runFrame(gizmo, registry, box, camera, true, true);
+
     // Ctrl rounds the distance to 0.25: a drag of 0.37 is 0.25.
     const ColliderGeometry::World start = describe(registry, box);
     const glm::vec3 plusStart = facePoint(start, 0, 1);
@@ -1592,6 +1695,8 @@ void runTests() {
     testSphereRadiusDragUsesTheSolversScaleRule();
     testCapsuleHeightIsTotalAndTheOtherCapStaysPut();
     testSnapRoundsTheDistanceTheHandleMoved();
+    testADragWritesNothingOnceTheEntityCollidesAsSomethingElse();
+    testTheOutlineHasTheLinesItIsDescribedAs();
     testHandlesAreOnTheFacesTheSolverCollidesWith();
     testTheDrawnShapeIsTheShapeTheSolverCollides();
     testTheOutlinesLieOnTheSameSurfaceAsTheDebugView();

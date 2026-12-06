@@ -448,6 +448,25 @@ static void testColliderOnlyCompetesByDistanceAndSkipsWhatIsSwitchedOff() {
     CHECK(Raycast::PickEntity(hidden, downZAt(0.0f), withVolumes) == entt::null);
 }
 
+static void testTheNearestEntryWinsWhenOneVolumeContainsAnother() {
+    // A big trigger with a small crate inside it, on one line of sight: the ray enters the big volume first, so it is what is under the
+    // cursor; by the far surface the crate would win (it is left first). The distance is where the ray ENTERS, as for a drawable.
+    entt::registry registry;
+    const auto zone = registry.create();
+    registry.emplace<TransformComponent>(zone);
+    registry.emplace<BoxColliderComponent>(zone).size = glm::vec3(10.0f);
+    const auto crate = registry.create();
+    registry.emplace<TransformComponent>(crate);
+    registry.emplace<RenderableComponent>(crate);
+    TransformSystem::UpdateWorldTransforms(registry);
+    PickOptions withVolumes;
+    withVolumes.includeColliderOnly = true;
+    CHECK_MSG(Raycast::PickEntity(registry, downZAt(0.0f), withVolumes) == zone, "entered first: the big volume");
+    // From inside the volume, the first surface AHEAD is what counts: the crate's, 2.5 ahead, against the volume's exit, 8 ahead.
+    const Ray inside{glm::vec3(0.0f, 0.0f, 3.0f), glm::vec3(0.0f, 0.0f, -1.0f)};
+    CHECK_MSG(Raycast::PickEntity(registry, inside, withVolumes) == crate, "from inside the volume the first surface ahead is the crate's");
+}
+
 static float markSdfCapsule(const glm::vec3& p, const glm::vec3& a, const glm::vec3& b, float radius) {
     const glm::vec3 ab = b - a;
     const float len2 = glm::dot(ab, ab);
@@ -561,6 +580,7 @@ static void runTests() {
     testPickCoversCapsuleColliders();
     testPickCanSeeAColliderOnlyTrigger();
     testColliderOnlyCompetesByDistanceAndSkipsWhatIsSwitchedOff();
+    testTheNearestEntryWinsWhenOneVolumeContainsAnother();
     testRaySphereAndCapsuleAreExact();
 }
 
