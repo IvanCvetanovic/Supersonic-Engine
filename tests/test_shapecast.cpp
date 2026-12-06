@@ -3171,6 +3171,66 @@ void testAConcaveHullIsCastAsTheDecompositionTheSolverCollides() {
     CHECK_CLOSE(down.distance, 5.0f - 1.0f - 0.2f, 2.0e-3f);
 }
 
+// A hull whose collider is scaled by a NEGATIVE amount on one axis, or on three, is its own mirror image, and a cast against it is the mirror image of
+// the cast against the unmirrored hull: the same fraction, and the normal and the point mirrored. (Found by review: the nearest point of a mirrored
+// face was always on an edge, because the polygon's corners wind the other way round the normal that the inverse transpose keeps pointing out, so a sphere
+// or a capsule cast at a slab with scale (-5, 5, 5) found NO hit for the whole of a 60 m motion while the solver's own narrowphase was overlapping it
+// from 0.417. A box caster uses the separating-axis test and was never affected; it is in the loop so that it stays that way.)
+void testAMirroredHullIsCastAsItsMirrorImage() {
+    const std::string path = writePrism("mirrored_triangle", kTriangle, 1.0f);
+    const glm::vec3 scales[] = {glm::vec3(5.0f), glm::vec3(-5.0f, 5.0f, 5.0f), glm::vec3(5.0f, -5.0f, 5.0f), glm::vec3(5.0f, 5.0f, -5.0f),
+                                glm::vec3(-5.0f), glm::vec3(-5.0f, -5.0f, 5.0f)};
+    // The reference: the unmirrored hull.
+    entt::registry plainWorld;
+    const entt::entity plainHull = makeHull(plainWorld, path, glm::vec3(0.0f), glm::vec3(0.0f), scales[0]);
+    (void)plainHull;
+
+    Lcg rng(77);
+    int compared = 0;
+    int hits = 0;
+    for (int which = 1; which < 6; ++which) {
+        const glm::vec3 signs(scales[which].x < 0.0f ? -1.0f : 1.0f, scales[which].y < 0.0f ? -1.0f : 1.0f, scales[which].z < 0.0f ? -1.0f : 1.0f);
+        const glm::mat3 mirror(glm::vec3(signs.x, 0.0f, 0.0f), glm::vec3(0.0f, signs.y, 0.0f), glm::vec3(0.0f, 0.0f, signs.z));
+        entt::registry mirroredWorld;
+        makeHull(mirroredWorld, path, glm::vec3(0.0f), glm::vec3(0.0f), scales[which]);
+        CHECK_EQ(scales[which].x * scales[which].y * scales[which].z < 0.0f, which != 5);   // the last is two mirrors, a rotation: the control
+        for (int i = 0; i < 40; ++i) {
+            // A start outside the slab (it is 10 by 10 by 5 or so about the origin), a motion that crosses it.
+            const glm::vec3 from = rng.vec3(-9.0, 9.0, 8.0, 14.0, -9.0, 9.0);
+            const glm::vec3 to = rng.vec3(-9.0, 9.0, -14.0, -8.0, -9.0, 9.0);
+            const glm::vec3 motion = to - from;
+            const float tilt = static_cast<float>(rng.range(-0.8, 0.8));
+            for (int kind = 0; kind < 3; ++kind) {
+                const glm::mat3 upright = aboutZ(tilt);
+                // The caster's mirror image: a sphere is its centre, a capsule its tilted axis (flip a column back if the mirror made it left-handed, which
+                // a capsule cannot tell), a box its mirrored orientation.
+                glm::mat3 mirroredOrientation = mirror * upright;
+                if (glm::determinant(mirroredOrientation) < 0.0f) mirroredOrientation[0] = -mirroredOrientation[0];
+                const PhysicsShape plainShape = kind == 0   ? sphere(from, 0.5f)
+                                                : kind == 1 ? capsule(from, 0.4f, 2.0f, upright)
+                                                            : box(from, glm::vec3(0.4f, 0.6f, 0.5f), upright);
+                const PhysicsShape mirroredShape = kind == 0   ? sphere(mirror * from, 0.5f)
+                                                   : kind == 1 ? capsule(mirror * from, 0.4f, 2.0f, mirroredOrientation)
+                                                               : box(mirror * from, glm::vec3(0.4f, 0.6f, 0.5f), mirroredOrientation);
+                const ShapeCastHit plain = cast(plainWorld, plainShape, motion);
+                const ShapeCastHit mirrored = cast(mirroredWorld, mirroredShape, mirror * motion);
+                const std::string what = std::string(kind == 0 ? "a sphere" : kind == 1 ? "a capsule" : "a box") + " against a hull of scale (" +
+                                         std::to_string(scales[which].x) + " " + std::to_string(scales[which].y) + " " + std::to_string(scales[which].z) + "), cast " + std::to_string(i);
+                CHECK_MSG(plain.hit == mirrored.hit, what + ": a hit in one and not in its mirror image");
+                ++compared;
+                if (!plain.hit || !mirrored.hit) continue;
+                ++hits;
+                CHECK_MSG(std::fabs(plain.fraction - mirrored.fraction) < 2.0e-4f, what + ": the same fraction");
+                CHECK_MSG(nearVec(mirror * plain.normal, mirrored.normal, 2.0e-3f), what + ": the normal, mirrored");
+                CHECK_MSG(nearVec(mirror * plain.point, mirrored.point, 2.0e-3f), what + ": the point, mirrored");
+            }
+        }
+    }
+    CHECK_EQ(compared, 600);
+    std::printf("  mirrored hulls: %d casts of a sphere, a capsule and a box against five placements, %d of them hit\n", compared, hits);
+    CHECK_MSG(hits > 250, "the fan crosses the slab, so a good share hit it (a fan that missed would hold nothing)");
+}
+
 static void runTests() {
     testSphereCastClosedForms();
     testTouchingGrazingAndSeparatingAreNotHits();
@@ -3206,6 +3266,7 @@ static void runTests() {
     testTheContactOnARoundTargetIsItsOwnSurfaceEvenWhenDeep();
     testEveryKindOfTargetReportsAnInitialOverlap();
     testAConcaveHullIsCastAsTheDecompositionTheSolverCollides();
+    testAMirroredHullIsCastAsItsMirrorImage();
     testCastAgreesWithOraclesOnACorpus();
     testTerrainSweepsAgreeWithAnIndependentOracleOnRandomGrids();
 

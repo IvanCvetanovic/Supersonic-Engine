@@ -92,6 +92,18 @@ cover, not the merge commit, because a commit cannot name its own hash; the foll
 the pin move and the verification moves them under that hash (rule 5). Entries above them are the plan's
 cards landing on the joined engine, newest group first.
 
+### X1 review fix pass: `CollisionHull::ClosestPointOnHull` is right for a hull scaled by an odd number of negative axes (a mirrored hull); sphere and capsule contact with such a hull, and the shape cast against it, change    X1 review fix pass, commits recorded in the tracker row, 6 December 2026
+Level:      Behaviour (the solver, for mirrored hulls ONLY), found through X1's shape casts. Nothing else moves.
+Changed:    In the order a game meets it.
+            (1) A `ConvexHullColliderComponent` whose `TransformComponent::scale` has one or three negative axes (a mirrored prop, `scale = (-1, 1, 1)`) is its own mirror image: its corners wind the other way round its face normals. `CollisionHull::ClosestPointOnHull`'s polygon test read that winding to say which side of an edge is the inside, so a mirrored face had no interior: every point over a face read as outside it, the nearest point was on an edge, and the gap to a sphere or a capsule was too large (a sphere found a mirrored hull LATE: measured 0.4167 of a 60 m fall for a slab whose surface is met at 0.4083) and a body buried in one was pushed out along an edge. It now flips the edge test when the basis has a negative determinant. A hull with an even number of negative axes (including none) takes the old arithmetic bit for bit.
+            (2) `PhysicsSystem::ShapeCast` against a mirrored hull (X1, same release) reported NO hit for a sphere or capsule moving straight through one; it now hits where the unmirrored hull does, mirrored. A box caster was never affected (it uses the separating-axis test).
+Affects:    Any game with a hull collider under a scale of odd negative parity. The two games' repositories are not on this machine, so they were not searched; the engine's own scenes, the eleven pinned replays and the HU17 corpus have no such collider (the gates of the review pass show every pin and every corpus line unchanged).
+To do:      Nothing. A game that put a negative scale on a hull collider and tuned around the late contact (a positive skin, an offset) will find the contact where the geometry is.
+Fallout:    A game's own physics test that stands a sphere, a ball or a capsule on or against a mirrored hull, or buries one in it, may move (more correct, never less). The engine's suites did not move: `test_convexhull` gains a case (257 checks), `test_shapecast` gains one (15112 checks).
+Migrator:   none.
+Switch:     none.
+Verified:   Cloud only, GCC 13.3 and Clang 18.1.3: `test_convexhull` and `test_shapecast` (each new case failed first on its assertions: 16 and 278 failures, kept in the evidence folder), then every pin and the corpus, recorded in the closing commit of the pass.
+
 ### X1: shape casts; `PhysicsSystem::ShapeCast` and `ShapeCastAll`, `ShapeCastHit`, `ShapeCastOptions`, `kShapeCastTolerance`, `kShapeCastRestDepth`; `CollisionSAT::Manifold::axisOverlap`; `Heightfield::ForEachTriangle` and `ForEachVertex`; script ABI 14.5 `shapeCast`; the new files `core/ShapeSweep`    X1 commits recorded in the tracker row, 6 December 2026
 Level:      Compile and Build, additive: new API, new files, one new suite, one new script slot. No existing call, hash, replay, picture, scene key or file format changes. The script API MINOR does not move (see (5)).
 Changed:    In the order a game meets it.
