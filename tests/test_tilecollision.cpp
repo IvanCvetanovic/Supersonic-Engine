@@ -700,6 +700,88 @@ static void testAMovedRotatedScaledMapStillHoldsThings() {
     CHECK_MSG(at(registry, beyond).x > 12.0f, "a ball past the strip's end flies on: x = " + std::to_string(at(registry, beyond).x));
 }
 
+// What the first tile tests did not hold (the mutants of docs/planning/2026-12-06-s35-mutants): a map's queries carry the map's SCALE and ROTATION (a ray's normal, a point's cell), a map is
+// one collider to the filters of a query (its layer, its trigger flag, its ignore), and a scaled map is where it is to the broadphase far from its origin (a box of half the map's size
+// would pair only the near end).
+static void testTheQueriesCarryTheMapsFrameAndHonourTheFilters() {
+    // A strip of four cells scaled to 2 (8 m long, cells 2 m) at the origin: the far end is at x = 7.
+    {
+        entt::registry registry;
+        MapOptions options;
+        options.scale = 2.0f;
+        const auto map = makeMap(registry, {"####"}, options);
+        const auto ball = makeBall(registry, glm::vec3(7.0f, 1.0f, 0.0f), 0.3f);
+        step(registry, 180);
+        CHECK_MSG(at(registry, ball).y > 0.27f && at(registry, ball).y < 0.33f, "a ball at the FAR end of a map scaled by 2 rests on it: y = " + std::to_string(at(registry, ball).y));
+        std::vector<entt::entity> found;
+        PhysicsSystem::OverlapPoint(registry, glm::vec3(7.0f, -1.0f, 0.0f), found, QueryFilter{});
+        CHECK_MSG(found.size() == 1 && found[0] == map, "a point in the far cell of a map scaled by 2 is inside it");
+        found.clear();
+        PhysicsSystem::OverlapPoint(registry, glm::vec3(9.0f, -1.0f, 0.0f), found, QueryFilter{});
+        CHECK_MSG(found.empty(), "and one past its end is not");
+        const auto ray = PhysicsSystem::Raycast(registry, glm::vec3(7.0f, 5.0f, 0.0f), glm::vec3(0.0f, -1.0f, 0.0f), 100.0f, QueryFilter{.ignore = ball});
+        CHECK(ray.hit && ray.entity == map);
+        CHECK_CLOSE(ray.distance, 5.0f, 1.0e-4f);
+    }
+    // A map turned a quarter turn about z: the normal of a ray's hit is the turned one (local up is the world's -x).
+    {
+        entt::registry registry;
+        MapOptions options;
+        options.rotation = glm::vec3(0.0f, 0.0f, glm::half_pi<float>());
+        options.position = glm::vec3(10.0f, 5.0f, 0.0f);
+        makeMap(registry, {"####"}, options);
+        const auto hit = PhysicsSystem::Raycast(registry, glm::vec3(8.0f, 5.5f, 0.0f), glm::vec3(1.0f, 0.0f, 0.0f), 100.0f);
+        CHECK(hit.hit);
+        CHECK_CLOSE(hit.distance, 2.0f, 1.0e-3f);
+        CHECK_CLOSE(hit.normal.x, -1.0f, 1.0e-4f);
+        CHECK_CLOSE(hit.normal.y, 0.0f, 1.0e-4f);
+    }
+    // The filters: the layer mask of the query, a trigger map, the ignore.
+    {
+        entt::registry registry;
+        const auto map = makeMap(registry, {"####"});
+        registry.get<TilemapColliderComponent>(map).layer = 4u;
+        const glm::vec3 from(1.5f, 5.0f, 0.0f), down(0.0f, -1.0f, 0.0f);
+        QueryFilter filter;
+        filter.layerMask = 2u;
+        CHECK_MSG(!PhysicsSystem::Raycast(registry, from, down, 100.0f, filter).hit, "a ray that asks for another layer does not see the map");
+        filter.layerMask = 4u;
+        CHECK_MSG(PhysicsSystem::Raycast(registry, from, down, 100.0f, filter).hit, "and one that asks for its layer does");
+        filter.ignore = map;
+        CHECK_MSG(!PhysicsSystem::Raycast(registry, from, down, 100.0f, filter).hit, "unless it ignores the map itself");
+        std::vector<entt::entity> found;
+        PhysicsSystem::OverlapPoint(registry, glm::vec3(1.5f, -0.5f, 0.0f), found, filter);
+        CHECK_MSG(found.empty(), "a point query honours the ignore too");
+        registry.get<TilemapColliderComponent>(map).isTrigger = true;
+        QueryFilter plain;
+        CHECK_MSG(!PhysicsSystem::Raycast(registry, from, down, 100.0f, plain).hit, "a trigger map is not seen by a filter that leaves triggers out");
+        plain.includeTriggers = true;
+        CHECK_MSG(PhysicsSystem::Raycast(registry, from, down, 100.0f, plain).hit, "and is by one that asks for them");
+    }
+}
+
+// A ray through the exact corner of four cells reaches the corner's two neighbours in a fixed order: the one across the VERTICAL boundary first (TileGrid::Raycast's tie rule, which
+// ARCHITECTURE.md 7q states), so a solid cell to the right of the corner is hit there and one below it, which the ray only touches at the same point, is passed. That is asymmetric and
+// it is a rule, not a promise of fairness: what is held is that the answer is the same every time and is the one written down (a mutant that took the other boundary first reads as a
+// miss and a hit swapped).
+static void testARayThroughACellCornerTakesTheTieTheWayItIsDocumented() {
+    const float d = 1.0f / kRoot2;   // (d, -d): the same float for both, so the two boundaries are crossed at exactly the same distance
+    {
+        entt::registry registry;
+        makeMap(registry, {".#", ".."});   // solid right of the corner at (1, -1)
+        const auto hit = PhysicsSystem::Raycast(registry, glm::vec3(0.5f, -0.5f, 0.0f), glm::vec3(d, -d, 0.0f), 100.0f);
+        CHECK_MSG(hit.hit, "the cell across the vertical boundary is visited at the corner and the ray touches it there");
+        CHECK_CLOSE(hit.distance, 0.70711f, 1.0e-4f);
+        CHECK_CLOSE(hit.normal.x, -1.0f, 1.0e-4f);
+    }
+    {
+        entt::registry registry;
+        makeMap(registry, {"..", "#."});   // solid below the corner
+        const auto hit = PhysicsSystem::Raycast(registry, glm::vec3(0.5f, -0.5f, 0.0f), glm::vec3(d, -d, 0.0f), 100.0f);
+        CHECK_MSG(!hit.hit, "the cell across the horizontal boundary is not (the ray leaves the corner into the diagonal cell)");
+    }
+}
+
 static void testQueriesSeeTheGrid() {
     entt::registry registry;
     const auto floor = makeMap(registry, {"##.##"});
@@ -1012,6 +1094,10 @@ static void testTheCellsTestedAreTheCellsUnderTheBody() {
     // On cell edges the box belongs to the cells it touches.
     CHECK(TileGrid::CellRange(map, glm::vec2(10.0f, -30.0f), glm::vec2(11.0f, -28.0f), c0, r0, c1, r1));
     CHECK_MSG((c1 - c0 + 1) * (r1 - r0 + 1) <= 4u * 4u, "a box on cell edges reaches at most a cell more on each side");
+    // Exactly: a box ending on an edge touches the cell beyond it (the edge belongs to both cells), on every side.
+    CHECK_MSG(c0 == 10u && c1 == 11u && r0 == 28u && r1 == 30u, "(10, -30) to (11, -28) touches columns 10 to 11 and rows 28 to 30, edges included");
+    CHECK(TileGrid::CellRange(map, glm::vec2(0.0f, -1.0f), glm::vec2(3.0f, 0.0f), c0, r0, c1, r1));
+    CHECK_MSG(c0 == 0u && c1 == 3u && r0 == 0u && r1 == 1u, "a box from the map's corner to (3, 0) touches columns 0 to 3 and rows 0 to 1");
 
     size_t visited = 0;
     size_t bodies = 0;
@@ -1173,11 +1259,14 @@ static void testTheManifoldKeepsTheCornersOfAFlatRunAndTheDeepestOfAMixedOne() {
         TileGrid::Manifold manifold;
         for (int i = 0; i < 40; ++i) manifold.Add(contactAt(static_cast<float>(i), 0.0f, 0.0f, 0.01f));
         CHECK_EQ(manifold.candidates(), 32);
-        manifold.Add(contactAt(100.0f, 0.0f, 0.0f, 0.01f));
+        manifold.Add(contactAt(-100.0f, 0.0f, 0.0f, 0.01f));
         manifold.Add(contactAt(101.0f, 0.0f, 0.0f, 0.02f));
         manifold.Finish();
         CHECK_MSG(manifold.count == 4 && hasPoint(manifold, 101.0f, 0.0f), "a deeper point displaces a shallower one in a full list");
-        CHECK_MSG(!hasPoint(manifold, 100.0f, 0.0f) && !hasPoint(manifold, 39.0f, 0.0f), "and an equal one, or one past the first thirty-two, does not");
+        // The equal point is the FARTHEST from the deepest one, so the spread would take it for its second point if the list had admitted it (an equal point that displaced
+        // the shallowest, which is the earliest, is the mutant this holds: it passed when the equal point was on the near side, where the spread never picks it).
+        CHECK_MSG(!hasPoint(manifold, -100.0f, 0.0f) && !hasPoint(manifold, 39.0f, 0.0f), "and an equal one, or one past the first thirty-two, does not");
+        CHECK_MSG(manifold.candidates() == 32, "the list stays at thirty-two");
     }
 }
 
@@ -1221,6 +1310,13 @@ static void testThePathOfAMovingPlatform() {
     const glm::vec3 where = MovingPlatformSystem::PositionAt(path, true, 1, 1.5f);
     CHECK_CLOSE(where.x, 4.0f, 1.0e-6f);
     CHECK_CLOSE(where.y, 1.5f, 1.0e-6f);
+    // A state written by hand that is past the end of its segment is AT the end, and one before its start at the start (the distance is clamped, not extrapolated).
+    const glm::vec3 past = MovingPlatformSystem::PositionAt(path, true, 0, 9.0f);
+    CHECK_CLOSE(past.x, 4.0f, 0.0f);
+    CHECK_CLOSE(past.y, 0.0f, 0.0f);
+    const glm::vec3 before = MovingPlatformSystem::PositionAt(path, true, 1, -2.0f);
+    CHECK_CLOSE(before.x, 4.0f, 0.0f);
+    CHECK_CLOSE(before.y, 0.0f, 0.0f);
 
     // Advance, by hand: 1 m a tick on a 4 + 3 path.
     MovingPlatformComponent platform;
@@ -1259,6 +1355,18 @@ static void testThePathOfAMovingPlatform() {
     CHECK_EQ(paused.pauseLeft, 0);
     MovingPlatformSystem::Advance(paused, 1.0f);
     CHECK_CLOSE(paused.along, 1.0f, 1.0e-5f);
+
+    // A zero-length segment is passed over and the segment index WRAPS past the last one: a loop out and back to its first point, (0, 0, 0) (1, 0, 0) (0, 0, 0), has a last segment from
+    // the third point to the first that is no length at all. A platform that finishes the way back with distance to spare goes on into the first segment: its state is segment 0, and not
+    // the segment count (which the position function would wrap to the same place and the hash would not).
+    MovingPlatformComponent loop;
+    loop.waypoints = {glm::vec3(0.0f), glm::vec3(1.0f, 0.0f, 0.0f), glm::vec3(0.0f)};
+    loop.pingPong = false;
+    loop.speed = 1.5f;
+    loop.segment = 1;
+    MovingPlatformSystem::Advance(loop, 1.0f);   // 1 m back to the start, the empty segment, then half a metre along the first
+    CHECK_EQ(loop.segment, 0u);
+    CHECK_CLOSE(loop.along, 0.5f, 1.0e-5f);
 
     // Degenerate paths do not move and do not hang: one point, no points, a speed that is not positive, coincident points.
     MovingPlatformComponent still;
@@ -1479,6 +1587,8 @@ static void runTests() {
     testASlope45HoldsAndRollsAndFlipsMirrorIt();
     testAMovedRotatedScaledMapStillHoldsThings();
     testQueriesSeeTheGrid();
+    testARayThroughACellCornerTakesTheTieTheWayItIsDocumented();
+    testTheQueriesCarryTheMapsFrameAndHonourTheFilters();
     testAShapeCastSeesTheGridAndNotItsSeams();
     testATriggerLayerReportsAndLayersFilter();
     testTheOneWayPredicate();
@@ -1495,4 +1605,4 @@ static void runTests() {
     testAMapIsAMoverToTheQueriesToo();
 }
 
-TEST_MAIN("test_tilecollision", 300)
+TEST_MAIN("test_tilecollision", 500)

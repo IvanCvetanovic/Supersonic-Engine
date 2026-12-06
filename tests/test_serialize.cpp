@@ -3598,6 +3598,19 @@ static void testTheTileColliderTheOneWayPlatformAndTheMovingPlatformRoundTrip() 
         CHECK_MSG(odd.get<MovingPlatformComponent>(e).waypoints.size() == 4096u, "a path is cut at 4096 waypoints");
         CHECK_MSG(odd.get<MovingPlatformComponent>(e).pauseTicks == 2147483647, "and a pause that does not fit saturates");
     }
+
+    // A file that says nothing about a key gets the component's default for it (a hand-written scene, an older file): an EMPTY collider object is thickness 2, the default layer and mask and no
+    // table, which is not what writing the keys of a default would have to agree with by luck.
+    entt::registry sparse;
+    CHECK(SceneSerializer::DeserializeFromString(sparse, "{\"Entities\": [{\"Tag\": \"Sparse\", \"Transform\": {}, \"TilemapCollider\": {}}]}").ok);
+    size_t sparseSeen = 0;
+    for (auto e : sparse.view<TilemapColliderComponent>()) {
+        ++sparseSeen;
+        const auto& collider = sparse.get<TilemapColliderComponent>(e);
+        CHECK_MSG(collider.thickness == 2.0f && !collider.isTrigger && collider.layer == CollisionLayer::kDefault && collider.collidesWith == CollisionLayer::kAll && collider.shapes.empty(),
+                  "an empty collider object is the defaults: thickness " + std::to_string(collider.thickness));
+    }
+    CHECK_EQ(sparseSeen, 1u);
 }
 
 static void runTests() {
@@ -3670,4 +3683,4 @@ static void runTests() {
     testFlatPrefabFileBytesAreUnchangedByTreePrefabs();
 }
 
-TEST_MAIN("test_serialize", 895)
+TEST_MAIN("test_serialize", 940)

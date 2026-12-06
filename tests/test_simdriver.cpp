@@ -2667,6 +2667,12 @@ void testAMovingPlatformIsMovedOncePerTickBeforeThePhysicsStepsAndNotInAHeldTick
     w.registry.emplace<TransformComponent>(crate).position = glm::vec3(0.0f, 0.77f, 0.0f);
     w.registry.emplace<RigidBodyComponent>(crate).restitution = 0.0f;
     w.registry.emplace<BoxColliderComponent>(crate);
+    // A second crate that is ALREADY resting on the platform (its half-height 0.5 on a top at 0.25): in the first tick the solver finds it touching, so what the platform's surface is doing in that
+    // tick is what friction hands it. A platform moved AFTER the solver's steps instead of before them has not been given its velocity yet in tick 1 and hands it nothing.
+    const entt::entity sitter = w.registry.create();
+    w.registry.emplace<TransformComponent>(sitter).position = glm::vec3(1.5f, 0.75f, 0.0f);
+    w.registry.emplace<RigidBodyComponent>(sitter).restitution = 0.0f;
+    w.registry.emplace<BoxColliderComponent>(sitter);
     auto holder = std::make_unique<HoldAsker>();
     holder->atTick = 30;
     holder->ticks = 20;
@@ -2675,11 +2681,14 @@ void testAMovingPlatformIsMovedOncePerTickBeforeThePhysicsStepsAndNotInAHeldTick
     legacy::FrameIn in;
     in.deltaTime = 1.0f / 60.0f;
     std::vector<float> platformX;
+    float sitterSpeedAfterTickOne = 0.0f;
     for (int frame = 0; frame < 80; ++frame) {
         appFrame(w, in);
         platformX.push_back(w.registry.get<TransformComponent>(platform).position.x);
+        if (frame == 0) sitterSpeedAfterTickOne = w.registry.get<RigidBodyComponent>(sitter).velocity.x;
     }
     restInput();
+    CHECK_MSG(sitterSpeedAfterTickOne > 0.01f, "the solver of the FIRST tick already sees the platform's surface moving (the platform is moved before the substeps): the crate resting on it has " + std::to_string(sitterSpeedAfterTickOne) + " m/s");
     // The first 30 ticks: 1/60 m each, to float arithmetic, once a tick and not once a solver step (a tick here is one step: the 20 Hz case is test_tilecollision's, through tick()).
     CHECK_MSG(std::fabs(platformX[9] - 10.0f / 60.0f) < 1.0e-4f && std::fabs(platformX[29] - 0.5f) < 2.0e-4f, "the platform is 1/60 m further each tick: x after 10 ticks " + std::to_string(platformX[9]) + ", after 30 " + std::to_string(platformX[29]));
     // The hold was asked for in tick 30 and takes effect on tick 31: twenty ticks in which the platform does not move.
@@ -7669,9 +7678,9 @@ namespace {
 // At the integration of Wave 1's first lanes the driver-only count was MEASURED: 893 in lane A's tree (S32 and S1) against a floor of 845, and 899 in the tree with S5's six on top; the floor is that, 851 to 899.
 // S1's note said its new cases stand before the driver-only ones in runTests; they stand after the marker, inside the window, and its floor was left 48 under the work it holds. A floor that is raised is stricter;
 // nothing was lowered to get here.
-// S35's case of a moving platform in the tick (HoldAsker, four checks) makes it 903, and the suite 1883 with no plugin beside the binary: both floors are that.
+// S35's case of a moving platform in the tick (HoldAsker, five checks: the fifth is the mutant that moves the platform after the solver) makes it 904, and the suite 1884 with no plugin beside the binary: both floors are that.
 void testTheDriverOnlyCasesWereRun(int checks) {
-    constexpr int kDriverOnlyChecks = 903;
+    constexpr int kDriverOnlyChecks = 904;
     CHECK_MSG(checks >= kDriverOnlyChecks, "the driver-only cases made " + std::to_string(checks) + " checks (at least " + std::to_string(kDriverOnlyChecks) +
                                                " are expected: a case was dropped from the list, or lost checks)");
 }
@@ -7795,4 +7804,4 @@ static void runTests() {
 // worlds, the driver-only cases and the source-text cases each have a count of their own above, and this one catches the rest.
 // S5's fix pass: 1780, the six checks above (the count in a tree with NO plugin beside the binary; 1794 where there is one).
 // At the integrated line (S32, S1 and S5 together, measured): 1865 with no plugin beside the binary, 1879 where there is one; S1's 1859 plus S5's six.
-TEST_MAIN("test_simdriver", 1883)
+TEST_MAIN("test_simdriver", 1884)

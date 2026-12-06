@@ -1172,6 +1172,17 @@ static void testTiledExternalTilesetsAreLoadedFromJsonAndRefusedFromXml() {
         CHECK(!TiledImport::Parse(mapJson(layer, "{\"firstgid\":1,\"source\":\"C:\\\\x.tsj\"}", 4, 2), dir.string(), map, error));
         CHECK(!TiledImport::Parse(mapJson(layer, "{\"firstgid\":1,\"source\":\"\"}", 4, 2), dir.string(), map, error));
     }
+    // A source that reaches out of the map's folder to a tileset that EXISTS and is valid is refused all the same: the refusal is the confinement and not the file's absence (the same file,
+    // named from the folder it is in, loads). `inner` is the map's folder here and terrain.tsj is one level up.
+    {
+        fs::create_directories(dir / "inner");
+        TiledImport::Map map;
+        CHECK_MSG(TiledImport::Parse(mapJson(layer, "{\"firstgid\":1,\"source\":\"terrain.tsj\"}", 4, 2), dir.string(), map, error), "the control: that file loads from the folder it is in: " + error);
+        TiledImport::Map outside;
+        CHECK_MSG(!TiledImport::Parse(mapJson(layer, "{\"firstgid\":1,\"source\":\"../terrain.tsj\"}", 4, 2), (dir / "inner").string(), outside, error) && mentions(error, "../terrain.tsj"),
+                  "and from the folder below it, as ../terrain.tsj, a file that exists is refused: " + error);
+        CHECK_MSG(!TiledImport::Parse(mapJson(layer, "{\"firstgid\":1,\"source\":\"sub/../../terrain.tsj\"}", 4, 2), (dir / "inner").string(), outside, error), "a .. in the middle of the path is refused too");
+    }
     std::error_code ignored;
     fs::remove_all(dir, ignored);
 }
@@ -1255,6 +1266,14 @@ static void testTiledTileClassesFillTheCollisionTableAndLayersSplitPerTilesetAnd
             }
         }
         CHECK_MSG(same, "the union of the chunks is the source, cell for cell, at the offsets they were placed at");
+
+        // A chunk the caller asks to be bigger than the cap of a tilemap (a side of 1000 cells is a million) is 256: still three chunks, none past it.
+        entt::registry registry4;
+        TiledImport::Options huge;
+        huge.chunk = 1000;
+        const auto clamped = TiledImport::Instantiate(registry4, wide, huge);
+        CHECK_MSG(clamped.size() == 3u, "a chunk size of 1000 is clamped to 256: " + std::to_string(clamped.size()) + " chunks");
+        for (const entt::entity chunk : clamped) CHECK(registry4.get<TilemapComponent>(chunk).width <= 256u);
     }
 }
 
