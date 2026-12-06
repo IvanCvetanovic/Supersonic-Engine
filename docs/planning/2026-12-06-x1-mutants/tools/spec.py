@@ -128,7 +128,7 @@ m('Q02-resting-is-overlapping', PQ, [('overlap.depth > options.initialOverlapDep
   'any depth is an overlap: the resting band is ignored')
 m('Q03-initial-overlap-always-reported', PQ, [('        if (!options.reportInitialOverlap) return false;\n', '')],
   'reportInitialOverlap = false does not skip the target')
-m('Q04-initial-overlap-normal-flipped', PQ, [('        out.normal = unitNormal(overlap.normal);\n', '        out.normal = -unitNormal(overlap.normal);\n')],
+m('Q04-initial-overlap-normal-flipped', PQ, [('        out.normal = ShapeSweep::UnitNormal(overlap.normal);\n', '        out.normal = -ShapeSweep::UnitNormal(overlap.normal);\n')],
   'a buried shape\'s normal points into the target')
 m('Q05-initial-overlap-no-depth', PQ, [('        out.penetration = overlap.depth;\n', '')],
   'a buried shape reports no depth')
@@ -253,7 +253,7 @@ m('N10-surface-normal-from-rounding', SS, [(_POSE_N, 'pose.normal = distance > 0
 m('N11-surface-never', SS, [('        const bool onSurface = distance <= tolerance;', '        const bool onSurface = false;')],
   'no feature is ever on the surface: the offset decides the normal and the face flag whatever the distance')
 m('N12-surface-is-zero', SS, [('        const bool onSurface = distance <= tolerance;', '        const bool onSurface = distanceSquared <= kEpsilon;')],
-  'on the surface means no distance at all, not within the tolerance')
+  'on the surface is within a millimetre of the triangle (kEpsilon squared) and not within the tolerance (a tenth of one)')
 m('N13-face-ignores-surface', SS, [('        pose.face = onSurface || along * along >= distanceSquared * (1.0f - 1.0e-4f);', '        pose.face = along * along >= distanceSquared * (1.0f - 1.0e-4f);')],
   'a feature on the triangle is a face contact only if its rounding offset is along the normal')
 m('N14-face-only-on-surface', SS, [('        pose.face = onSurface || along * along >= distanceSquared * (1.0f - 1.0e-4f);', '        pose.face = onSurface;')],
@@ -307,23 +307,23 @@ m('N42-face-reach-zero', SS, [('            if (std::sqrt(distanceSquared) - fea
 m('N43-face-direction-loose', SS, [('            if (along * along >= distanceSquared * (1.0f - 1.0e-4f)) found = true;', '            if (along * along >= distanceSquared * 0.5f) found = true;')],
   'a contact 45 degrees off the normal is a face contact')
 
-# PhysicsQueries.cpp: the unit normal and the resting band
+# ShapeSweep::UnitNormal (it lived in PhysicsQueries.cpp until the review pass made it public, to be held directly) and PhysicsQueries.cpp's resting band
 UN = 'PhysicsQueries.cpp'
-m('N50-normal-never-restored', UN, [('    if (std::fabs(lengthSquared - 1.0f) <= 1.0e-5f) return normal;\n    if (std::isfinite', '    return normal;\n    if (std::isfinite')],
+m('N50-normal-never-restored', SS, [('    if (std::fabs(lengthSquared - 1.0f) <= 1.0e-5f) return normal;\n    if (std::isfinite', '    return normal;\n    if (std::isfinite')],
   'the normal of a collapsed placement is returned as it came (0 to 2 long)')
-m('N51-normal-always-normalised', UN, [('    if (std::fabs(lengthSquared - 1.0f) <= 1.0e-5f) return normal;\n', '')],
+m('N51-normal-always-normalised', SS, [('    if (std::fabs(lengthSquared - 1.0f) <= 1.0e-5f) return normal;\n', '')],
   'every normal is divided by its length, a unit one included (a different last bit)')
-m('N52-normal-no-fallback', UN, [('    return glm::vec3(0.0f, 1.0f, 0.0f);\n}\n\nfloat largestAbsolute', '    return normal;\n}\n\nfloat largestAbsolute')],
+m('N52-normal-no-fallback', SS, [('    return glm::vec3(0.0f, 1.0f, 0.0f);\n}\n\nglm::vec3 SupportPoint', '    return normal;\n}\n\nglm::vec3 SupportPoint')],
   'a normal with no length left is returned as it is (zero)')
-m('N53-normal-tolerance-wide', UN, [('if (std::fabs(lengthSquared - 1.0f) <= 1.0e-5f) return normal;', 'if (std::fabs(lengthSquared - 1.0f) <= 1.0e-1f) return normal;')],
+m('N53-normal-tolerance-wide', SS, [('if (std::fabs(lengthSquared - 1.0f) <= 1.0e-5f) return normal;', 'if (std::fabs(lengthSquared - 1.0f) <= 1.0e-1f) return normal;')],
   'a normal 0.95 long is taken for unit')
-m('N54-normal-finite-guard-dropped', UN, [('    if (std::isfinite(lengthSquared) && lengthSquared > 1.0e-12f) return', '    if (lengthSquared > 1.0e-12f) return')],
+m('N54-normal-finite-guard-dropped', SS, [('    if (std::isfinite(lengthSquared) && lengthSquared > 1.0e-12f) return', '    if (lengthSquared > 1.0e-12f) return')],
   'an infinite normal is divided by its length')
-m('N55-normal-min-length-zero', UN, [('lengthSquared > 1.0e-12f', 'lengthSquared > 0.0f')],
+m('N55-normal-min-length-zero', SS, [('lengthSquared > 1.0e-12f', 'lengthSquared > 0.0f')],
   'a normal of 1e-7 is stretched to unit instead of falling back to up')
-m('N56-overlap-normal-not-restored', UN, [('        out.normal = unitNormal(overlap.normal);', '        out.normal = overlap.normal;')],
+m('N56-overlap-normal-not-restored', UN, [('        out.normal = ShapeSweep::UnitNormal(overlap.normal);', '        out.normal = overlap.normal;')],
   'the push-out normal of a start inside a collapsed box is not normalised')
-m('N57-swept-normal-not-restored', UN, [('    out.normal = unitNormal(result.normal);', '    out.normal = result.normal;')],
+m('N57-swept-normal-not-restored', UN, [('    out.normal = ShapeSweep::UnitNormal(result.normal);', '    out.normal = result.normal;')],
   'the normal of a swept hit on a collapsed placement is not normalised')
 m('N60-band-two-and-a-half', UN, [('overlap.depth > options.initialOverlapDepth) {', 'overlap.depth > options.initialOverlapDepth * 2.5f) {')],
   'the resting band is 3 cm: a start 1.25 or 3 cm deep is touching')
@@ -332,7 +332,7 @@ m('N61-band-half', UN, [('overlap.depth > options.initialOverlapDepth) {', 'over
 m('N62-band-option-ignored', UN, [('overlap.depth > options.initialOverlapDepth) {', 'overlap.depth > kShapeCastRestDepth) {')],
   'the caller\'s own skin is ignored: the default band decides')
 m('N63-band-edge-inclusive-of-nothing', UN, [('overlap.depth > options.initialOverlapDepth) {', 'overlap.depth >= options.initialOverlapDepth) {')],
-  'a depth exactly the band is an overlap (an equivalent of float rounding for every depth the suite builds)')
+  'a depth exactly the band is an overlap and not resting')
 # the script glue, reached from the ABI: a non-converged cast cannot be built through the registry (README: Q24), so its bit is not held
 m('N70-not-converged-bit-dropped', 'ScriptEngine.cpp', [('(hit.converged ? 0u : SUPERSONIC_SHAPE_HIT_NOT_CONVERGED);', '0u;')],
   'a cast that stopped at a cap does not say so through the script ABI (no cast the registry can build stops at one: a survivor, and why)', ['test_scriptabi'])

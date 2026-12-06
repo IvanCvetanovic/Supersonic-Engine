@@ -287,6 +287,13 @@ float Tolerance(float largestCoordinate) {
     return std::max(kToleranceFloor, 16.0f * FLT_EPSILON * largestCoordinate);
 }
 
+glm::vec3 UnitNormal(const glm::vec3& normal) {
+    const float lengthSquared = glm::dot(normal, normal);
+    if (std::fabs(lengthSquared - 1.0f) <= 1.0e-5f) return normal;
+    if (std::isfinite(lengthSquared) && lengthSquared > 1.0e-12f) return normal / std::sqrt(lengthSquared);
+    return glm::vec3(0.0f, 1.0f, 0.0f);
+}
+
 glm::vec3 SupportPoint(const Caster& caster, const glm::vec3& delta, const glm::vec3& normal, float tolerance) {
     // The support point of the shape along -normal (toward the target), the centroid of the set of points that tie for it within the tolerance.
     if (!caster.box) {

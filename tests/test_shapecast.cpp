@@ -3446,6 +3446,7 @@ void testACornerThatLandsHeadOnIsAHit() {
         // The solver's own contact functions along the motion say the corner is on the face at 0.8371 (the first sample with a contact is 0.8375).
         CHECK_MSG(hit.t > 0.834f && hit.t < 0.8385f, "at the fraction the solver first touches it (0.8375)");
         CHECK_MSG(hit.normal.y > 0.7f && hit.normal.x > 0.6f, "the face's normal (0.648, 0.758, -0.068), not a noise direction");
+        CHECK_MSG(hit.faceContact, "and it is a face contact: a corner on the triangle is on its face whatever its rounding offset points at");
         CHECK(hit.converged);
     }
 }
@@ -3500,6 +3501,363 @@ void testANormalIsAUnitVectorEvenForACollapsedPlacement() {
     }
 }
 
+// ================================================================================================
+// The face-over-edge rule's resumes, the unit normal, and the edge of the band (review fix pass)
+// ================================================================================================
+//
+// A pair of the terrain sweep (one feature of the shape, one triangle) whose first contact is an EDGE that the solver would drop, because the same feature
+// has a FACE contact on the ground beside it, is not over: it resumes where the feature's foot reaches the triangle (sweepFeatureTriangle). The cases below
+// are the ones the review pass's mutation run found no test for. Each states what the solver itself does, through its own contact functions, or a number
+// that follows from the geometry; none holds a number the sweep merely happened to print.
+
+namespace {
+
+// The solver's manifold for the terrain at a fraction of the motion: the contact functions the cast stands in for.
+Heightfield::Manifold solverManifoldAt(const Heightfield& field, const ShapeSweep::Caster& caster, const glm::vec3& motion, float fraction) {
+    const glm::vec3 offset = motion * fraction;
+    if (caster.box) {
+        CollisionSAT::Obb obb = caster.obb;
+        obb.centre += offset;
+        return field.CollideObb(obb, 0.0f);
+    }
+    if (caster.endA == caster.endB) return field.CollideSphere(caster.endA + offset, caster.radius, 0.0f);
+    return field.CollideCapsule(caster.endA + offset, caster.endB + offset, caster.radius, 0.0f);
+}
+
+float solverDeepestAt(const Heightfield& field, const ShapeSweep::Caster& caster, const glm::vec3& motion, float fraction) {
+    const Heightfield::Manifold manifold = solverManifoldAt(field, caster, motion, fraction);
+    float deepest = 0.0f;
+    for (int i = 0; i < manifold.count; ++i) deepest = std::max(deepest, manifold.points[i].penetration);
+    return deepest;
+}
+
+// The first fraction at which `holds(manifold)` is true, to about a millionth of the motion: 8192 samples, then bisected. -1 when it never is.
+template <typename Predicate>
+float solverFirstFraction(const Heightfield& field, const ShapeSweep::Caster& caster, const glm::vec3& motion, Predicate&& holds) {
+    float before = 0.0f;
+    for (int i = 0; i <= 8192; ++i) {
+        const float f = static_cast<float>(i) / 8192.0f;
+        if (!holds(solverManifoldAt(field, caster, motion, f))) {
+            before = f;
+            continue;
+        }
+        if (i == 0) return 0.0f;
+        float after = f;
+        for (int refine = 0; refine < 17; ++refine) {
+            const float middle = 0.5f * (before + after);
+            (holds(solverManifoldAt(field, caster, motion, middle)) ? after : before) = middle;
+        }
+        return after;
+    }
+    return -1.0f;
+}
+
+// A contact of the ramp: its normal leans back, toward -x, by more than `lean`, and it is touching.
+bool meetsTheRamp(const Heightfield::Manifold& manifold, float lean) {
+    for (int i = 0; i < manifold.count; ++i) {
+        if (manifold.points[i].normal.x < -lean && manifold.points[i].penetration >= 0.0f) return true;
+    }
+    return false;
+}
+
+ShapeSweep::Caster sphereCaster(const glm::vec3& centre, float radius) {
+    ShapeSweep::Caster caster;
+    caster.endA = caster.endB = centre;
+    caster.radius = radius;
+    return caster;
+}
+
+// Flat ground of 8 x 8 vertices: x and z from -4 to 3, a seam at every whole number and one diagonal in each cell.
+Heightfield flatGround() {
+    Heightfield field;
+    CHECK(field.Build(8, 8, 4.0f, std::vector<float>(64, 0.0f)));
+    return field;
+}
+
+} // namespace
+
+// A shape that rests in the band on flat ground is over one triangle and within reach of the next: the neighbour's nearest point is the seam between them,
+// whose normal leans sideways out of a surface that is not bent. The rule drops it where the shape has a face contact, and the sweep has to as well, whatever
+// way the seam lies beside the path. A sphere and a capsule, 5.7 mm into the ground (the settled rest, ARCHITECTURE.md 7l), up to 5.5 cm from a seam, five
+// headings, two lengths:
+//   along the ground:   nothing to hit, it slides;
+//   into the ground:    the floor's face at once, with the floor's normal (0, 1, 0) and not the seam's, which leans up to 11 degrees.
+void testAShapeInTheBandSlidesOverTheSeamsOfFlatGround() {
+    const Heightfield field = flatGround();
+    const float tolerance = ShapeSweep::Tolerance(8.0f);
+    const float angles[] = {0.0f, 1.5707963f, 0.7853982f, 3.14159265f, 2.3561945f};
+    int slides = 0;
+    int landings = 0;
+    for (int kind = 0; kind < 2; ++kind) {
+        for (const float lateral : {0.0f, 0.01f, 0.03f, 0.055f}) {
+            ShapeSweep::Caster caster = sphereCaster(glm::vec3(-2.0f + lateral, 0.3f - 0.0057f, -1.1f), 0.3f);
+            if (kind == 1) {
+                caster.endA -= glm::vec3(0.0f, 0.0f, 0.5f);
+                caster.endB += glm::vec3(0.0f, 0.0f, 0.5f);
+            }
+            for (const float angle : angles) {
+                for (const float length : {0.4f, 2.5f}) {
+                    const std::string where = std::string(kind == 0 ? "a sphere " : "a capsule ") + std::to_string(lateral * 1000.0f) +
+                                              " mm from a seam, heading " + std::to_string(angle) + ", " + std::to_string(length) + " m";
+                    const glm::vec3 along = glm::normalize(glm::vec3(std::cos(angle), 0.0f, std::sin(angle))) * length;
+                    CHECK_MSG(!ShapeSweep::SweepTerrain(caster, along, field, tolerance).hit, where + ": slides over flat ground");
+                    ++slides;
+                    for (const float dip : {-0.01f, -0.1f, -1.0f}) {
+                        const glm::vec3 into = glm::normalize(glm::vec3(std::cos(angle), dip, std::sin(angle))) * length;
+                        const ShapeSweep::Result hit = ShapeSweep::SweepTerrain(caster, into, field, tolerance);
+                        CHECK_MSG(hit.hit && hit.t < 1.0e-3f, where + ", dipping " + std::to_string(dip) + ": lands on the floor at once");
+                        CHECK_MSG(std::fabs(hit.normal.x) < 1.0e-3f && std::fabs(hit.normal.z) < 1.0e-3f && hit.normal.y > 0.9999f,
+                                  where + ", dipping " + std::to_string(dip) + ": with the floor's normal and not a seam's");
+                        CHECK_MSG(hit.faceContact, where + ": a face contact");
+                        CHECK_MSG(hit.iterations >= 1, where + ": counts the oracle evaluations it made");
+                        ++landings;
+                    }
+                }
+            }
+        }
+    }
+    CHECK_MSG(slides == 80 && landings == 240, "every case was run");
+}
+
+// The same ground with the shape FLOATING 50 microns above it, inside the tolerance (a body carried a hair above what it stands on): touching, and the
+// floor's face contact is within reach of the feature, so the seam beside the path is dropped all the same. (Eight motions out of a sweep of 240 such: of
+// the rest, 96 are stopped by a seam whose offset leans less than 0.6 degrees, which CollectSphere's own test counts as a face too, so the solver is stopped
+// by them alike; they are asserted neither way.)
+void testAShapeFloatingWithinTheToleranceSlidesOverTheSeamsToo() {
+    const Heightfield field = flatGround();
+    const float tolerance = ShapeSweep::Tolerance(8.0f);
+    struct Motion {
+        float lateral;
+        float angle;
+    };
+    const Motion motions[] = {{0.01f, 3.14159265f}, {0.01f, 2.3561945f}, {0.03f, 0.0f},         {0.03f, 1.5707963f},
+                              {0.03f, 0.7853982f},  {0.055f, 3.14159265f}, {0.3f, 1.5707963f}, {0.3f, 0.7853982f}};
+    for (const Motion& m : motions) {
+        const ShapeSweep::Caster caster = sphereCaster(glm::vec3(-2.0f + m.lateral, 0.3f + 0.00005f, -1.1f), 0.3f);
+        const glm::vec3 along = glm::normalize(glm::vec3(std::cos(m.angle), 0.0f, std::sin(m.angle))) * 0.4f;
+        CHECK_MSG(!ShapeSweep::SweepTerrain(caster, along, field, tolerance).hit,
+                  "a sphere 50 microns above flat ground, " + std::to_string(m.lateral * 1000.0f) + " mm from a seam, slides");
+    }
+}
+
+// A face contact is a contact from the FRONT of a triangle. A sphere of 5 mm radius resting 7 mm into flat ground has its centre 2 mm BEHIND the floor's
+// plane: the floor is no face contact of its, and the foot of a step ahead, whose lower edge it touches from below, is real and not the artefact of one.
+// (A bullet, a pea: the band is 12 mm deep, so a radius under 12 mm can have its centre under the surface and still be resting and not overlapping.)
+// Where it meets the edge follows from the geometry: the sphere is `r + tolerance` from the edge point (0, 0) when its centre is sqrt((r + tol)^2 - cy^2)
+// before it, and not closer than sqrt(r^2 - cy^2).
+void testASmallSphereWhoseCentreIsBelowTheGroundMeetsAStep() {
+    const float tolerance = ShapeSweep::Tolerance(8.0f);
+    for (const float stepHeight : {0.5f, 5.0f}) {
+        std::vector<float> heights(64, 0.0f);
+        for (uint32_t z = 0; z < 8; ++z) {
+            for (uint32_t x = 5; x < 8; ++x) heights[z * 8 + x] = stepHeight;   // the ground rises over the metre from x = 0 to x = 1, then stays
+        }
+        Heightfield step;
+        CHECK(step.Build(8, 8, 4.0f, std::move(heights)));
+        struct Ball {
+            float radius;
+            float centreY;
+        };
+        // The centre has to be in FRONT of the step's own plane at the edge: under a gentle step's plane (which runs below the floor behind its foot) it would be
+        // behind that as well, and nothing is touched from the front.
+        const std::vector<Ball> balls = stepHeight < 1.0f ? std::vector<Ball>{Ball{0.005f, -0.002f}, Ball{0.0095f, -0.002f}}
+                                                          : std::vector<Ball>{Ball{0.005f, -0.002f}, Ball{0.003f, -0.002f}, Ball{0.005f, -0.004f}, Ball{0.0095f, -0.002f}};
+        for (const Ball ball : balls) {
+            const float nearest = std::sqrt(ball.radius * ball.radius - ball.centreY * ball.centreY);
+            const float farthest = std::sqrt((ball.radius + tolerance) * (ball.radius + tolerance) - ball.centreY * ball.centreY);
+            for (const float from : {-1.0f, -0.3f, -0.05f}) {
+                for (const float z : {-1.5f, -1.0f}) {
+                    const std::string where = "a sphere of " + std::to_string(ball.radius * 1000.0f) + " mm, its centre " + std::to_string(-ball.centreY * 1000.0f) +
+                                              " mm under the ground, from x = " + std::to_string(from) + ", at a step " + std::to_string(stepHeight) + " m high";
+                    const ShapeSweep::Result hit = ShapeSweep::SweepTerrain(sphereCaster(glm::vec3(from, ball.centreY, z), ball.radius),
+                                                                            glm::vec3(2.0f, 0.0f, 0.0f), step, tolerance);
+                    CHECK_MSG(hit.hit, where + " meets the foot of the step");
+                    if (!hit.hit) continue;
+                    const float x = from + 2.0f * hit.t;
+                    CHECK_MSG(x <= -nearest + 1.0e-4f && x >= -farthest - 1.0e-4f, where + ": at the edge, " + std::to_string(-x * 1000.0f) + " mm short of it");
+                    // From the edge point (0, 0) to the centre.
+                    const glm::vec3 toCentre = glm::normalize(glm::vec3(x, ball.centreY, 0.0f));
+                    CHECK_MSG(nearVec(hit.normal, toCentre, 2.0e-3f), where + ": from the edge to the centre, below and behind it");
+                }
+            }
+        }
+    }
+}
+
+// A dropped edge resumes where the FOOT reaches the triangle. A 5 degree ramp (0.0875 over a metre, from x = -1) meets a sphere of radius 0.5 resting 5.7 mm into
+// the flat ground before it by its lower edge, 7.6 cm ahead of the centre, while the foot of the sphere on the ramp's plane is 3.3 cm short of the edge: the
+// edge is dropped for the floor's face, and the ramp's own face contact begins when the foot is over it, which the solver feels from the first millimetre.
+//   * the cast finds it there (not three times as far on, which is where a step of three times the foot's distance would land: 6.6 cm inside the ramp);
+//   * a cast that ends 2 mm short of the foot reaching the ramp still touches it at its end (the solver has the ramp's contact there, leaning 0.4 percent
+//     but a face by its own test), and says so: a resume is held to the fraction the sweep may reach, and the pose AT the end is asked;
+//   * its oracle evaluations are those of all of its attempts, and not the last one's.
+void testAGentleRampIsMetWhereTheFootReachesIt() {
+    const uint32_t w = 24;
+    const uint32_t d = 8;
+    std::vector<float> heights(w * d, 0.0f);
+    for (uint32_t z = 0; z < d; ++z) {
+        for (uint32_t x = 12; x < w; ++x) heights[z * w + x] = 0.0875f;
+    }
+    Heightfield ramp;
+    CHECK(ramp.Build(w, d, 4.0f, std::move(heights)));
+    const float tolerance = ShapeSweep::Tolerance(8.0f);
+    for (const float radius : {0.5f, 0.4f}) {
+        const std::string what = "a sphere of radius " + std::to_string(radius);
+        const ShapeSweep::Caster caster = sphereCaster(glm::vec3(-5.0f, radius - 0.0057f, 0.0f), radius);
+        const glm::vec3 motion(8.0f, 0.0f, 0.0f);
+        const float touching = solverFirstFraction(ramp, caster, motion, [](const Heightfield::Manifold& m) { return meetsTheRamp(m, 0.05f); });
+        CHECK_MSG(touching > 0.4f && touching < 0.6f, what + ": the solver meets the ramp");
+        const ShapeSweep::Result hit = ShapeSweep::SweepTerrain(caster, motion, ramp, tolerance);
+        CHECK_MSG(hit.hit, what + " meets the ramp");
+        if (hit.hit) {
+            // The solver keeps a neighbour whose offset leans under 1 percent of its distance as a face (CollectSphere), so it has the ramp's contact up to 1 percent
+            // of the radius before the foot is over it; the sweep has it where the foot is over it (5 mm for the first sphere), never earlier and never later.
+            const float late = (hit.t - touching) * 8.0f;
+            CHECK_MSG(late > -0.002f && late < 0.01f * radius + 0.002f, what + ": where the solver does, " + std::to_string(late * 1000.0f) + " mm late");
+            CHECK_MSG(hit.normal.x < -0.05f && hit.normal.x > -0.12f && hit.faceContact, what + ": by the ramp's face, whose normal leans 5 degrees");
+            CHECK_MSG(hit.iterations >= 4, what + ": after the attempts the dropped edge cost (" + std::to_string(static_cast<int>(hit.iterations)) + " evaluations)");
+            CHECK(hit.converged);
+        }
+
+        // The same cast cut to end 2 mm before the foot reaches the ramp.
+        const glm::vec3 shorter(hit.t * 8.0f - 0.002f, 0.0f, 0.0f);
+        const ShapeSweep::Result atTheEnd = ShapeSweep::SweepTerrain(caster, shorter, ramp, tolerance);
+        CHECK_MSG(atTheEnd.hit && atTheEnd.t > 0.9999f, what + ", cut 2 mm short of it: still touching the ramp at its end");
+        CHECK_MSG(meetsTheRamp(solverManifoldAt(ramp, caster, shorter, 1.0f), 0.05f), what + ": which the solver agrees with");
+        CHECK_MSG(!ShapeSweep::SweepTerrain(caster, glm::vec3(hit.t * 8.0f - 0.15f, 0.0f, 0.0f), ramp, tolerance).hit,
+                  what + ", cut 15 cm short: nothing is touched");
+    }
+}
+
+// Two bumpy grids, each with a sphere that rests on them and moves on, found by sweeping random terrain and keeping the casts in which a wrong resume or a
+// wrong place to ask the face rule ends the sweep late. The solver's contact functions along the motion hold each: the cast is no later than the solver being
+// 12.5 mm into the ground (the cast must not tunnel), and at the pose it reports the solver has the sphere no deeper than the band (nor early).
+void testASphereRestingOnBumpyGroundIsStoppedWhereTheSolverFeelsIt() {
+    struct Case {
+        const char* name;
+        uint32_t width;
+        uint32_t depth;
+        std::vector<float> heights;
+        glm::vec3 centre;
+        float radius;
+        glm::vec3 motion;
+        float restsAt;   // how deep the sphere starts, as the solver sees it, in metres (held)
+    };
+    const Case cases[] = {
+        {"a sphere 11.6 mm into the near side of a rise", 8, 7,
+         {
+        0.0f, 0.0f, 0.0f, 0.0f, 0.305107474f, 0.119911999f, 0.264386952f, 0.157536551f,
+        0.0f, 0.0f, 0.0f, 0.0f, 0.155512214f, 0.37755993f, 0.172899649f, 0.0951070935f,
+        0.0f, 0.0f, 0.0f, 0.0f, 0.0838819295f, 0.24596338f, 0.178939715f, 0.298664987f,
+        0.0f, 0.0f, 0.0f, 0.0f, 0.174644038f, 0.161898613f, 0.0953149348f, 0.085624963f,
+        0.0f, 0.0f, 0.0f, 0.0f, 0.11260213f, 0.0687753782f, 0.145343944f, 0.0981183425f,
+        0.0f, 0.0f, 0.0f, 0.0f, 0.122212976f, 0.160059571f, 0.0940837637f, 0.217221692f,
+        0.0f, 0.0f, 0.0f, 0.0f, 0.0525708422f, 0.119010612f, 0.159615576f, 0.350451171f,
+         },
+         glm::vec3(-1.50786424f, 0.114187762f, -1.56084394f), 0.125787765f, glm::vec3(0.908591866f, 0.0f, -1.53647292f), 0.0116f},
+        {"a sphere touching bumpy ground exactly", 7, 7,
+         {
+        0.228464395f, -0.0642920136f, 0.211073011f, -0.130363882f, -0.2338126f, -0.202062845f, -0.21082294f, 0.067022413f,
+        0.098469317f, 0.172242463f, 0.0439956784f, -0.123636842f, -0.172878265f, 0.0549276173f, 0.0889445543f, -0.0208275318f,
+        0.0364114344f, -0.168510616f, -0.195826858f, -0.202809602f, 0.0853336751f, 0.101303011f, 0.129013568f, -0.237311125f,
+        0.161759973f, -0.0989146233f, 0.0922496319f, 0.244203329f, -0.154038161f, -0.157989085f, -0.0431320667f, -0.183848053f,
+        -0.0133134425f, 0.133369416f, 0.122885138f, -0.139515013f, 0.211746544f, -0.110289812f, -0.0492269993f, -0.218795478f,
+        0.208539128f, 0.000751078129f, 0.22525081f, 0.215408325f, -0.172366291f, 0.167451322f, 0.198887557f, -0.0934588015f,
+        0.00983294845f,
+         },
+         glm::vec3(0.346664011f, 0.468494773f, -1.08699322f), 0.562960267f, glm::vec3(1.07921398f, 0.0f, 2.20030808f), 0.0f},
+    };
+    const float tolerance = ShapeSweep::Tolerance(8.0f);
+    for (const Case& c : cases) {
+        const std::string what = c.name;
+        Heightfield field;
+        CHECK(field.Build(c.width, c.depth, 4.0f, c.heights));
+        const ShapeSweep::Caster caster = sphereCaster(c.centre, c.radius);
+        CHECK_CLOSE(solverDeepestAt(field, caster, c.motion, 0.0f), c.restsAt, 2.0e-4f);
+        const float deep = solverFirstFraction(field, caster, c.motion, [](const Heightfield::Manifold& m) {
+            for (int i = 0; i < m.count; ++i) {
+                if (m.points[i].penetration > 0.0125f) return true;
+            }
+            return false;
+        });
+        CHECK_MSG(deep > 0.0f, what + ": the solver is 12.5 mm into the ground before the end of the motion");
+        const ShapeSweep::Result hit = ShapeSweep::SweepTerrain(caster, c.motion, field, tolerance);
+        CHECK_MSG(hit.hit, what + ": is stopped");
+        if (hit.hit) {
+            CHECK_MSG(hit.t <= deep + 2.0e-3f, what + ": no later than the solver is 12.5 mm in (" + std::to_string(hit.t) + " against " + std::to_string(deep) + ")");
+            CHECK_MSG(solverDeepestAt(field, caster, c.motion, hit.t) <= 0.0125f + 2.0f * tolerance, what + ": and at the pose it reports, no deeper than the band");
+        }
+    }
+}
+
+// The terrain's face contact for a feature that is ON the triangle: a box corner that lands head-on (testACornerThatLandsHeadOnIsAHit) is a face contact
+// whatever noise its offset has, and a sphere of half a millimetre dropped on a ridge's crest is not: its normal is the direction from the crest to its
+// centre, which is up, and not the slope's.
+void testASphereOfHalfAMillimetreOnACrestHasTheCrestsDirection() {
+    std::vector<float> heights(64, 0.0f);
+    for (uint32_t z = 0; z < 8; ++z) heights[z * 8 + 4] = 0.3f;   // a ridge along z at x = 0
+    Heightfield ridge;
+    CHECK(ridge.Build(8, 8, 4.0f, std::move(heights)));
+    const float tolerance = ShapeSweep::Tolerance(8.0f);
+    for (const float z : {-1.5f, 0.5f}) {
+        const ShapeSweep::Result hit = ShapeSweep::SweepTerrain(sphereCaster(glm::vec3(0.0f, 0.5f, z), 0.0005f), glm::vec3(0.0f, -1.0f, 0.0f), ridge, tolerance);
+        CHECK_MSG(hit.hit && std::fabs(hit.t - (0.5f - 0.3f - 0.0005f)) < 0.0005f, "a bead dropped on the crest lands on it");
+        CHECK_MSG(hit.normal.y > 0.9999f && std::fabs(hit.normal.x) < 1.0e-3f, "and the crest's direction is up, not a slope's lean");
+        CHECK_MSG(!hit.faceContact, "an edge contact, the crest being no face");
+    }
+}
+
+// ---- The normal, and the edge of the band -------------------------------------------------------------
+
+// ShapeSweep::UnitNormal, each branch with the number that takes it: an ordinary normal comes back bit for bit (no cast against an ordinary placement changes
+// by a bit), a normal that is far from unit is restored, and one with no length to restore is up.
+void testUnitNormalKeepsOrdinaryNormalsAndRestoresTheRest() {
+    Lcg rng(77);
+    int different = 0;
+    for (int i = 0; i < 400; ++i) {
+        const glm::vec3 raw = rng.vec3(-1.0, 1.0, -1.0, 1.0, -1.0, 1.0);
+        if (glm::dot(raw, raw) < 0.01f) continue;
+        const glm::vec3 unit = glm::normalize(raw);
+        CHECK_MSG(sameBits(ShapeSweep::UnitNormal(unit), unit), "a normal that is a few ulps from unit comes back as it is");
+        const glm::vec3 divided = unit / std::sqrt(glm::dot(unit, unit));
+        if (!sameBits(divided, unit)) ++different;
+    }
+    CHECK_MSG(different > 20, "(and dividing it by its length would have moved bits, so that the line above holds something)");
+
+    const glm::vec3 shorter = ShapeSweep::UnitNormal(glm::vec3(0.95f, 0.0f, 0.0f));
+    CHECK_MSG(sameBits(shorter, glm::vec3(1.0f, 0.0f, 0.0f)), "0.95 long is stretched to 1");
+    CHECK_MSG(sameBits(ShapeSweep::UnitNormal(glm::vec3(0.0f, 2.0f, 0.0f)), glm::vec3(0.0f, 1.0f, 0.0f)), "2 long is shrunk to 1");
+    CHECK_MSG(sameBits(ShapeSweep::UnitNormal(glm::vec3(1.00001f, 0.0f, 0.0f)), glm::vec3(1.0f, 0.0f, 0.0f)), "just outside the 1e-5 band of the squared length is divided");
+    CHECK_MSG(sameBits(ShapeSweep::UnitNormal(glm::vec3(1.000004f, 0.0f, 0.0f)), glm::vec3(1.000004f, 0.0f, 0.0f)), "and just inside it is left");
+    CHECK_MSG(sameBits(ShapeSweep::UnitNormal(glm::vec3(1.0e-5f, 0.0f, 0.0f)), glm::vec3(1.0f, 0.0f, 0.0f)), "10 micrometres long still has a direction");
+    const glm::vec3 up(0.0f, 1.0f, 0.0f);
+    CHECK_MSG(sameBits(ShapeSweep::UnitNormal(glm::vec3(0.0f)), up), "no length: up");
+    CHECK_MSG(sameBits(ShapeSweep::UnitNormal(glm::vec3(1.0e-7f, 0.0f, 0.0f)), up), "a tenth of a micrometre has no direction left to restore: up");
+    CHECK_MSG(sameBits(ShapeSweep::UnitNormal(glm::vec3(std::numeric_limits<float>::quiet_NaN(), 0.0f, 0.0f)), up), "not a number: up");
+    CHECK_MSG(sameBits(ShapeSweep::UnitNormal(glm::vec3(std::numeric_limits<float>::infinity(), 0.0f, 0.0f)), up), "infinite: up");
+    CHECK_MSG(sameBits(ShapeSweep::UnitNormal(glm::vec3(1.0e30f, 0.0f, 0.0f)), up), "so long that its square overflows: up");
+}
+
+// The band is `depth > initialOverlapDepth`: a start exactly that deep is resting and not an overlap. The depth to ask is the one the engine measures, got by
+// a cast with a band of 0; then the same cast with the band set to that very float must sweep.
+void testAnOverlapExactlyAsDeepAsTheBandIsResting() {
+    entt::registry registry;
+    makeBox(registry, glm::vec3(0.0f, -0.5f, 0.0f), glm::vec3(20.0f, 1.0f, 20.0f));
+    for (const float bury : {0.0037f, 0.0091f}) {
+        const PhysicsShape ball = sphere(glm::vec3(0.0f, 0.5f - bury, 0.0f), 0.5f);
+        ShapeCastOptions measuring;
+        measuring.initialOverlapDepth = 0.0f;
+        const ShapeCastHit overlap = PhysicsSystem::ShapeCast(registry, ball, glm::vec3(0.0f, 1.0f, 0.0f), QueryFilter{}, measuring);
+        CHECK_MSG(overlap.hit && overlap.startsOverlapping && overlap.penetration > 0.0f, "a band of nothing makes every start an overlap");
+        ShapeCastOptions exactly;
+        exactly.initialOverlapDepth = overlap.penetration;
+        const ShapeCastHit resting = PhysicsSystem::ShapeCast(registry, ball, glm::vec3(0.0f, 1.0f, 0.0f), QueryFilter{}, exactly);
+        CHECK_MSG(!resting.hit, "a start exactly as deep as the band, moving away, is resting and finds nothing");
+        const ShapeCastHit into = PhysicsSystem::ShapeCast(registry, ball, glm::vec3(0.0f, -1.0f, 0.0f), QueryFilter{}, exactly);
+        CHECK_MSG(into.hit && !into.startsOverlapping, "and moving into the floor it is a hit at distance 0 and not an overlap");
+    }
+}
+
 static void runTests() {
     testSphereCastClosedForms();
     testTouchingGrazingAndSeparatingAreNotHits();
@@ -3541,6 +3899,14 @@ static void runTests() {
     testAShapeRestingInTheBandMeetsACrease();
     testACornerThatLandsHeadOnIsAHit();
     testANormalIsAUnitVectorEvenForACollapsedPlacement();
+    testAShapeInTheBandSlidesOverTheSeamsOfFlatGround();
+    testAShapeFloatingWithinTheToleranceSlidesOverTheSeamsToo();
+    testASmallSphereWhoseCentreIsBelowTheGroundMeetsAStep();
+    testAGentleRampIsMetWhereTheFootReachesIt();
+    testASphereRestingOnBumpyGroundIsStoppedWhereTheSolverFeelsIt();
+    testASphereOfHalfAMillimetreOnACrestHasTheCrestsDirection();
+    testUnitNormalKeepsOrdinaryNormalsAndRestoresTheRest();
+    testAnOverlapExactlyAsDeepAsTheBandIsResting();
     testCastAgreesWithOraclesOnACorpus();
     testTerrainSweepsAgreeWithAnIndependentOracleOnRandomGrids();
 

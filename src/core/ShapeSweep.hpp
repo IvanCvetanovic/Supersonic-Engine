@@ -45,7 +45,7 @@ class Heightfield;
 // stop, short of a contact it did not reach. The SAT oracles report the gap of the winning axis as MEASURED (CollisionSAT::Manifold::axisOverlap),
 // never the clipped contact depth, which can be smaller than the true separation and would let the advance tunnel.
 //
-// ARITHMETIC is + - * / and sqrt, fabs, min and max only, and nothing here reads a clock, a thread-local of its own or an unordered
+// ARITHMETIC is + - * / and sqrt, fabs, min and max only (and isfinite, which is a test and not a computation), and nothing here reads a clock, a thread-local of its own or an unordered
 // container: the same inputs give the same bits on every machine.
 namespace ShapeSweep {
 
@@ -64,6 +64,13 @@ inline constexpr int kMaxBisections = 10;
 // `largestCoordinate`: max(kToleranceFloor, 16 * FLT_EPSILON * largestCoordinate). About 1 mm at 500 m, where a float step is
 // 6e-5 m and an absolute 1e-4 would stop converging; about 2 mm at 1000 m, the limit of the supported world.
 float Tolerance(float largestCoordinate);
+
+// A normal that is a unit vector whatever the placement did to it (ShapeCastHit::normal's contract). A collider whose scale has collapsed an axis
+// has an axis frame that is not orthonormal (the terrain's falls back to the world axis), and a normal taken through it comes out 0 to 2 long; a
+// box's push-out normal from the overlap layer is 0.95 long. The normal of an ordinary placement is within a few ulps of unit and is returned as it
+// is, so a cast against one is bit for bit what it was; a normal with no length to restore (a placement with nothing left of it, or one that is not
+// a number) is up. Public so that each of its four branches is held by a test that hands it the number.
+glm::vec3 UnitNormal(const glm::vec3& normal);
 
 // The cast shape at fraction 0: a sphere or a capsule (a segment with a radius; equal ends are a sphere) or a box.
 struct Caster {
