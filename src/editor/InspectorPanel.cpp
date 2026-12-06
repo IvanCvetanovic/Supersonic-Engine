@@ -250,6 +250,17 @@ namespace {
 // (the ones a collider's checkboxes always show), then as many more as the scene has named plus one empty one, so a ninth name can be typed and the 32 are not a wall of
 // fields. An empty field is a layer with no name. Edited in place in the scene's own PhysicsSettings, which is what puts a rename inside undo, redo and the snapshot Play
 // restores on Stop (all of which serialise the registry): the writer drops the empty names after the last one.
+// The field grows with the text (ImGui's CallbackResize, as the field visitor's String does): a fixed buffer cut a name at 63 bytes the moment its field was edited, and
+// the cut version was written back for good (a scene file may carry a name of any length, which the reader accepts), and could split a UTF-8 character.
+int resizeLayerName(ImGuiInputTextCallbackData* data) {
+    if (data->EventFlag == ImGuiInputTextFlags_CallbackResize) {
+        auto* text = static_cast<std::string*>(data->UserData);
+        text->resize(static_cast<size_t>(data->BufTextLen));
+        data->Buf = text->data();
+    }
+    return 0;
+}
+
 void drawLayerNamesGroup(PhysicsSettings& physics) {
     int named = 0;
     for (int bit = 0; bit < 32; ++bit) named += physics.LayerName(bit).empty() ? 0 : 1;
@@ -265,11 +276,10 @@ void drawLayerNamesGroup(PhysicsSettings& physics) {
     if (physics.layerNames.size() < static_cast<size_t>(rows)) physics.layerNames.resize(static_cast<size_t>(rows));
 
     for (int bit = 0; bit < rows; ++bit) {
-        char text[64];
-        std::snprintf(text, sizeof(text), "%s", physics.layerNames[static_cast<size_t>(bit)].c_str());
+        std::string& name = physics.layerNames[static_cast<size_t>(bit)];
         ImGui::PushID(bit);
         ImGui::SetNextItemWidth(-60.0f);
-        if (ImGui::InputText(std::to_string(bit).c_str(), text, sizeof(text))) physics.layerNames[static_cast<size_t>(bit)] = text;
+        ImGui::InputText(std::to_string(bit).c_str(), name.data(), name.capacity() + 1, ImGuiInputTextFlags_CallbackResize, &resizeLayerName, &name);
         ImGui::PopID();
     }
     ImGui::TextDisabled("Labels for the 32 collision layers: the Collision Layers boxes of a collider show them, and a script finds a layer by name "
