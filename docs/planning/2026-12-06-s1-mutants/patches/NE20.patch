@@ -1,5 +1,5 @@
 diff --git a/src/core/PhysicsSystem.cpp b/src/core/PhysicsSystem.cpp
-index 38f0f68..4bf42eb 100644
+index 2f297f5..0b79402 100644
 --- a/src/core/PhysicsSystem.cpp
 +++ b/src/core/PhysicsSystem.cpp
 @@ -478,7 +478,7 @@ bool PhysicsSystem::IgnoreCollision(entt::registry& registry, entt::entity a, en
@@ -9,5 +9,5 @@ index 38f0f68..4bf42eb 100644
 -    if (ignore && !present) pairs.insert(at, key);
 +    if (ignore && !present) pairs.push_back(key);
      if (!ignore && present) pairs.erase(at);
-     return true;
- }
+     if (ignore == present) return true;   // already as asked: nothing changed, so nothing is woken (a script may ask every tick)
+ 

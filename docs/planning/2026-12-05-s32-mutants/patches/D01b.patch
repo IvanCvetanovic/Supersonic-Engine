@@ -1,5 +1,5 @@
 diff --git a/src/core/SimulationDriver.cpp b/src/core/SimulationDriver.cpp
-index 8030c76..dc24f21 100644
+index 9769fe1..6c1a653 100644
 --- a/src/core/SimulationDriver.cpp
 +++ b/src/core/SimulationDriver.cpp
 @@ -160,7 +160,7 @@ void SimulationDriver::Simulate(const FrameInput& in) {
@@ -10,4 +10,4 @@ index 8030c76..dc24f21 100644
 +            const SolverSettings::Substep solverPlan = (physicsSettings != nullptr ? SolverSettings{} : SolverSettings{}).Substeps(gameTick);
              const int physicsSubsteps = solverPlan.count;
              const float physicsStep = solverPlan.step;
-             for (int sub = 0; sub < physicsSubsteps; ++sub) {
+             // The approaching pairs of every substep, the last included (the contacts' last substep waits for the fold below; nothing needs that of these), cleared

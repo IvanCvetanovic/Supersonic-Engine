@@ -1,0 +1,13 @@
+diff --git a/src/core/ContactTracker.hpp b/src/core/ContactTracker.hpp
+index d70b083..f42c267 100644
+--- a/src/core/ContactTracker.hpp
++++ b/src/core/ContactTracker.hpp
+@@ -75,7 +75,7 @@ public:
+     // overlap over 700 drops of 0.3 to 26 m (speeds to 22 m/s, 60 Hz) is 15 ticks, and the bound it follows is sqrt(2 v / (g dt)) ticks (the gap a stopped body is left at
+     // is at most its speed x dt, and gravity closes it as a fall from rest), 19 ticks at 30 m/s and 31 at 80 m/s. 32 covers those with room and is half a second at 64 Hz.
+     // test_physics holds it from both sides (a ball shot down at 70 m/s sits out more than 20 ticks and the window must bridge it).
+-    static constexpr int kApproachMemoryTicks = 32;
++    static constexpr int kApproachMemoryTicks = 16;
+ 
+     // A tick is shorter than 1/60 s on a scene that sets a TickRate (held to 1..480), and the silence is NOT a number of ticks: it is about sqrt(2 v dt / g) SECONDS, which
+     // shrinks as the tick does, so as a count of ticks it grows (a 20 m drop is silent for 21 ticks at 60 Hz and 44 at 480; the review's probe: the 32-tick memory read the

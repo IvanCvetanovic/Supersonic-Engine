@@ -4,9 +4,9 @@ Run on 5 and 6 December 2026 by `/home/user/w1-evidence/S1/mut/run.py` (outside 
 
 **Batch 1** is the 107 named defects against `9d3af3d` (the nine code commits): 82 were caught, 6 did not compile under `-Werror` (each has a variant, `b`, that does and is caught) and **19 were missed by every gate**. Each miss was read. Fourteen were behaviours the suites did not hold, and `S1 10` and `S1 12` add the cases (the hull proxy, the early skip for the approaching list alone, a kinematic body's own velocity, a spinning body's point, the peak of a pair's records, a held Stay's impulse, the writer's cap of 32, the exception list's order, a destroyed entity asked about, a hand-written unsorted list, the stable-id seed of the hash fold and its bytes, the tick's clearing of the approaching list, the old `contactAt` after the shared function, a lifted pair); **batch 2** re-ran them against `ffd1cb7` and its successors and every one of those is now caught. The rest are equivalent or unobservable, and the rows say why (CT13 was a DEAD condition and was removed from the code).
 
-Patches: `patches/<id>.patch`, made with `git diff` against the commit of the batch that ran the defect (`9d3af3d` for batch 1, `ffd1cb7` and later for batch 2); the two sets differ only in what the tests were. A statement-deletion row of the sweep has a patch only where it was not caught. **All of them apply to the tip (`git apply --check` in a scratch worktree) except CT12 to CT15**: they were made against `9d3af3d`, whose approach-memory walk had a condition (`approachNow.count(key)`) that `S1 10` removed as dead (CT13 is that condition), so their `old` lines are gone.
+Patches: `patches/<id>.patch`, made with `git diff` against the commit of the batch that ran the defect (`9d3af3d` for batch 1, `ffd1cb7` and later for batch 2); the two sets differ only in what the tests were. A statement-deletion row of the sweep has a patch only where it was not caught. **All of them apply to the tip (`git apply --check` in a scratch worktree) except CT12 and CT13** (batch 3 below regenerated `CT14`, `CT15` and eleven others whose context the review pass moved): CT12 and CT13 were made against `9d3af3d`, whose approach-memory walk had a condition (`approachNow.count(key)`) that `S1 10` removed as dead (CT13 is that condition), so their `old` lines are gone.
 
-**Totals over the final row of each id** (113 ids): 102 caught by a test, 6 do not compile under `-Werror` (each has a caught variant), 5 equivalent or unobservable (with the reason), 0 missed by every gate and not equivalent.
+**Totals over the final row of each id** (113 ids): 102 caught by a test, 6 do not compile under `-Werror` (each has a caught variant), 5 equivalent or unobservable (with the reason), 0 missed by every gate and not equivalent. Batch 3 (below) adds 29 ids, 28 caught and 1 that does not compile (with a caught variant): **142 ids, 130 caught, 7 that do not compile (each has a caught variant), 5 equivalent, none missed** (CT14, regenerated, no longer compiles as it was, because the window it deleted the use of is then unused; its variant `CT14b` is caught).
 
 **The statement-deletion sweep** (rows `D001` onward): one statement at a time deleted from every function S1 created or changed (`closingSpeed`, `IgnoreCollision`, `IsCollisionIgnored`, the new blocks of `Update`, `ContactTracker::Update`, `HoldTick` and `Clear`, `LayerMask` and `LayerName`, the scene writer and reader, the hash fold, the ABI glue, the driver's approaching list): 133 candidate statements run, 86 caught, 33 does not compile, 14 equivalent or unobservable. **The 33 statements whose deletion does not compile under `-Werror` (a variable left unused, a return left out) are NOT tested by the sweep**: each would need a variant with a `(void)` in the statement's place, and none was written. The rows the first run missed and that were caught after `S1 14` and `S1 15` say so.
 
@@ -265,3 +265,97 @@ Not covered, and why: the Inspector code (`drawLayerBits`, `drawLayerNamesGroup`
 | D131 | [driver: clear]: m_approaching.clear(); | `src/core/SimulationDriver.cpp` | caught: test_simdriver (1832 checks, 1 failures) |
 | D132 | [driver: accumulate]: m_approaching.insert(m_approaching.end(), m_stepApproaching.begin(), m_stepApproaching.end | `src/core/SimulationDriver.cpp` | caught: test_simdriver (1832 checks, 2 failures) |
 | D133 | [driver: held clear (step)]: m_stepApproaching.clear(); | `src/core/SimulationDriver.cpp` | dead: a held tick feeds the tracker nothing (TK5) |
+
+## Batch 3: the review pass of S1 (6 December 2026)
+
+Run by `/home/user/w1-evidence/S1/review/mut/run.py` (outside git) in the same scratch worktree and with the same gates as batch 2, against the review pass's tip (`S1 review 11`; the commits that follow it move comments and docs only). The ids are the review's own defects (`RV`), the two that exercise the tick's order and the events' values (`TL1`, `ED1`, `ED2`), and the variants of the ones that did not compile. **29 ids: 28 caught, 1 does not compile (`RV16`, which has the caught variant `RV16b`), none missed.** The gates are `test_physics`, `test_contacts`, `test_determinism`, `test_serialize`, `test_scenemanager`, `test_undo`, `test_scripts`, `test_scriptabi`, `physics_bench`'s four checksums, `tools/verify-tick-steps.sh` and `test_simdriver`, stopping at the first that fails, in the order that fits the file edited, so the "caught" column names the FIRST gate: `ED1` and `ED2` are caught by `test_contacts` before `test_simdriver`'s new pins are reached (the run of `ED1` against `test_simdriver` alone, `08-event-digest-mutant-ED1.txt`, fails on both pins).
+
+| Id | What it breaks | File | Result |
+|---|---|---|---|
+| RV1 | IgnoreCollision wakes nobody (the wake loop deleted) | `src/core/PhysicsSystem.cpp` | caught: test_physics (1351 checks, 7 failures) |
+| RV2 | IgnoreCollision wakes on a call that changed nothing too | `src/core/PhysicsSystem.cpp` | caught: test_physics (1351 checks, 2 failures) |
+| RV3 | IgnoreCollision wakes only the first entity of the pair | `src/core/PhysicsSystem.cpp` | caught: test_physics (1351 checks, 2 failures) |
+| RV4 | IgnoreCollision wakes on ignore only (a lifted exception wakes nobody) | `src/core/PhysicsSystem.cpp` | caught: test_physics (1351 checks, 2 failures) |
+| RV5 | IgnoreCollision clears the sleep flag and leaves the sleep timer (the body falls back to sleep on the next step) | `src/core/PhysicsSystem.cpp` | caught: test_physics (1351 checks, 4 failures) |
+| RV6 | IgnoreCollision resets the timer and leaves the sleep flag | `src/core/PhysicsSystem.cpp` | caught: test_physics (1351 checks, 7 failures) |
+| RV7 | Update keeps a self-pair of the exceptions vector | `src/core/PhysicsSystem.cpp` | caught: test_physics (1351 checks, 1 failures) |
+| RV8 | the hash folds a self-pair of the exceptions vector | `src/core/StateHash.cpp` | caught: test_determinism (368 checks, 2 failures) |
+| RV9 | the approach window has no floor of 32 ticks (the time alone) | `src/core/ContactTracker.cpp` | caught: test_physics (1351 checks, 4 failures) |
+| RV10 | the approach window has no cap (an int that overflows for a nonsense tick) | `src/core/ContactTracker.cpp` | caught: test_physics (1351 checks, 1 failures) |
+| RV11 | a tick that is not a length is not the default window (zero, a negative, a NaN) | `src/core/ContactTracker.cpp` | caught: test_contacts (225 checks, 2 failures) |
+| RV12 | SetTickSeconds forgets the tick | `src/core/ContactTracker.hpp` | caught: test_physics (1351 checks, 28 failures) |
+| RV13 | the floor of the window is 16 ticks | `src/core/ContactTracker.hpp` | caught: test_contacts (193 checks, 0 failures) (first run: test_contacts, by the floor of its checks; alone, `test_physics` catches it on the window arithmetic: 3 failures, `rv13-rv14-test_physics-alone.txt`) |
+| RV14 | the floor of the window is 8 ticks | `src/core/ContactTracker.hpp` | caught: test_contacts (177 checks, 0 failures) (first run: test_contacts, by the floor of its checks; alone, `test_physics` catches it on the window arithmetic: 3 failures, `rv13-rv14-test_physics-alone.txt`) |
+| RV15 | the window is a twentieth of a second, not half | `src/core/ContactTracker.hpp` | caught: test_physics (1351 checks, 27 failures) |
+| RV16 | the memory ages against the constant and not the window | `src/core/ContactTracker.cpp` | does not compile under -Werror (variant RV16b) |
+| RV16b | the memory ages against the constant and not the window (the window kept used) | `src/core/ContactTracker.cpp` | caught: test_physics (1351 checks, 23 failures) |
+| RV17 | the tick does not tell the tracker its length | `src/core/SimulationDriver.cpp` | caught: test_simdriver (1873 checks, 7 failures) |
+| RV18 | the tick tells the tracker twice its length | `src/core/SimulationDriver.cpp` | caught: test_simdriver (1873 checks, 4 failures) |
+| RV19 | layerMask warns on every call (the set is only asked) | `src/core/ScriptEngine.cpp` | caught: test_scripts (133 checks, 3 failures) |
+| RV20 | layerMask never warns | `src/core/ScriptEngine.cpp` | caught: test_scripts (133 checks, 2 failures) |
+| RV21 | layerMask remembers a hundred thousand names, not 64 | `src/core/ScriptEngine.cpp` | caught: test_scripts (133 checks, 2 failures) |
+| RV22 | layerMask remembers eight names | `src/core/ScriptEngine.cpp` | caught: test_scripts (133 checks, 1 failures) |
+| RV23 | the ground plane honours the mask (a mask of 0 is never grounded on it) | `src/core/PhysicsSystem.cpp` | caught: test_physics (1351 checks, 1 failures) |
+| RV24 | the window is 0.3 s (18 ticks at 60 Hz: shorter than the silence of a ball shot down at 70 m/s) | `src/core/ContactTracker.hpp` | caught: test_physics (1351 checks, 4 failures) |
+| RV25 | the window is 0.7 s (more than needed: nothing may notice a longer memory, which is the limit stated, so this is equivalent unless an arithmetic row pins it) | `src/core/ContactTracker.hpp` | caught: test_physics (1351 checks, 6 failures) (a LONGER memory is the limit stated, so only the arithmetic rows that pin the seconds can see it) |
+| TL1 | a scene load does not clear the tracker | `src/core/SimulationDriver.cpp` | caught: test_simdriver (1873 checks, 8 failures) |
+| ED1 | an event carries 0.999 of its impulse | `src/core/ContactTracker.cpp` | caught: test_contacts (225 checks, 4 failures) |
+| ED2 | an event carries 0.999 of its closing speed | `src/core/ContactTracker.cpp` | caught: test_contacts (220 checks, 17 failures) |
+
+**The statement-deletion sweep of the review's new code** is the rows above: the functions the pass added or changed hold few statements (`IgnoreCollision`'s wake is a guard and two writes, `ApproachMemoryTicks` four returns and a division, the prune lambda one condition), and each is a row (`RV1` to `RV12`, `RV17`, `RV7`, `RV8`); a deletion of a declaration does not compile and is not tested, as in batch 2.
+
+### Patches that S1 left unable to apply, regenerated and re-run
+
+`git apply --check` at the S1 tip found **eighteen of S32's patches** (the card said two), **eleven of this directory's own** (my review commits moved the lines around the exceptions' prune, the hash fold and the tracker's ageing) and eighteen of HU17's. Each was regenerated from its definition (S32's and S1's from their evidence folders, with the anchors that moved re-written on what is there now and the same defect), applied with `git apply --check` and run once more under the same gates. S32's and this directory's now apply to the tip again (the exceptions: `F03`, stale since before S1, and `CT12` and `CT13`, whose condition `S1 10` removed as dead code). **HU17's patches are NOT replaced**: its README pins each to the stage commit it is made against (`c3-` patches apply to "HU17 C3: SimulationDriver::Simulate" and the one after), so they are not expected to apply to a later tip (21 of its 314 did not at S32's tip, before S1); the fifteen that S1's tick moved were regenerated by fuzzy application (the same changed lines, checked), one (`M13`) and one (`D2`) by hand and one (`M2`, the tracker above the layers) retired, because that mutant IS S1's change now, and all were re-run in the evidence folder for the record: caught, except `X70` to `X72` (a driver that hands the layers the solver's step: the variable they use is gone since S32 moved the plan into the tick, so they do not compile).
+
+| Id | Set | Result at the review pass's tip |
+|---|---|---|
+| NE18 | S1 batch 1 and 2 | caught: test_physics (1351 checks, 7 failures) |
+| NE19 | S1 batch 1 and 2 | caught: test_physics (1351 checks, 3 failures) |
+| NE20 | S1 batch 1 and 2 | caught: test_physics (1351 checks, 1 failures) |
+| NE23 | S1 batch 1 and 2 | caught: test_physics (1351 checks, 2 failures) |
+| NE24 | S1 batch 1 and 2 | caught: test_physics (1351 checks, 1 failures) |
+| NE25 | S1 batch 1 and 2 | caught: test_physics (1351 checks, 18 failures) |
+| NE26 | S1 batch 1 and 2 | caught: test_physics (1351 checks, 1 failures) |
+| NE27 | S1 batch 1 and 2 | caught: test_determinism (368 checks, 2 failures) |
+| NE28 | S1 batch 1 and 2 | caught: test_determinism (368 checks, 3 failures) |
+| NE29 | S1 batch 1 and 2 | caught: test_determinism (368 checks, 3 failures) |
+| TK4 | S1 batch 1 and 2 | caught: test_simdriver (1873 checks, 9 failures) |
+| CT14 | S1 batch 1 and 2 | does not compile under -Werror |
+| CT15 | S1 batch 1 and 2 | caught: test_contacts (225 checks, 2 failures) |
+| CT14b | S1 batch 1 and 2 | caught: test_contacts (225 checks, 2 failures) |
+| D01 | S32 | does not compile under -Werror |
+| D01b | S32 | caught: test_simdriver (1873 checks, 15 failures) |
+| D03 | S32 | caught: test_simdriver (1873 checks, 40 failures) |
+| D04 | S32 | caught: test_simdriver (1873 checks, 45 failures) |
+| F05 | S32 | caught: test_serialize (877 checks, 5 failures) |
+| F07 | S32 | does not compile under -Werror |
+| F07b | S32 | caught: test_serialize (877 checks, 57 failures) |
+| F14 | S32 | does not compile under -Werror |
+| F14b | S32 | caught: test_serialize (876 checks, 42 failures) |
+| F15 | S32 | caught: test_serialize (877 checks, 1 failures) |
+| R01 | S32 | caught: test_simdriver (1873 checks, 4 failures) |
+| R02 | S32 | caught: test_simdriver (1873 checks, 15 failures) |
+| R03 | S32 | caught: test_simdriver (1873 checks, 40 failures) |
+| R04 | S32 | caught: test_simdriver (1873 checks, 45 failures) |
+| R05 | S32 | caught: test_determinism (368 checks, 3 failures) |
+| S29 | S32 | caught: test_physics (1351 checks, 16 failures) |
+| S30 | S32 | caught: test_physics (1351 checks, 14 failures) |
+| X-Writer-precision-restore | S32 | caught: test_serialize (877 checks, 5 failures) |
+| c3-M1-sprites-after-layers | HU17 (evidence folder only) | caught by: tools/verify-tick-steps.sh |
+| c3-M13-held-tick-keeps-step-contacts | HU17 (evidence folder only) | caught: test_simdriver (1873 checks, 2 failures) |
+| c3-M3-interp-end-before-scripts | HU17 (evidence folder only) | caught: test_simdriver (1873 checks, 55 failures) |
+| c3-M9-tick-length-read-per-tick | HU17 (evidence folder only) | caught: test_simdriver (1873 checks, 9 failures) |
+| c3-X53-held-tick-feeds-the-tracker | HU17 (evidence folder only) | caught: test_simdriver (1873 checks, 5 failures) |
+| c3-X54-sorted-exits-never-applied | HU17 (evidence folder only) | caught: test_simdriver (1873 checks, 5 failures) |
+| c3-X55-held-tick-leaves-the-tracker-alone | HU17 (evidence folder only) | caught: test_simdriver (1873 checks, 7 failures) |
+| c3-X61-no-game-layers-scope | HU17 (evidence folder only) | caught: test_simdriver (1873 checks, 2 failures) |
+| c3-X62-scripts-in-the-layers-zone | HU17 (evidence folder only) | caught: test_simdriver (1873 checks, 1 failures) |
+| c3-X67-held-tick-runs-scripts | HU17 (evidence folder only) | caught: test_simdriver (1873 checks, 27 failures) |
+| c3-X68-last-substeps-contacts-twice | HU17 (evidence folder only) | caught: test_simdriver (1873 checks, 111 failures) |
+| c3-X69-earlier-substeps-contacts-dropped | HU17 (evidence folder only) | caught: test_simdriver (1873 checks, 17 failures) |
+| c3-X70-layers-handed-the-solver-step | HU17 (evidence folder only) | does not compile under -Werror |
+| c3-X71-sprites-handed-the-solver-step | HU17 (evidence folder only) | does not compile under -Werror |
+| c3-X72-scripts-handed-the-solver-step | HU17 (evidence folder only) | does not compile under -Werror |
+| c8-D1-the-source-moves-scripts-above-layers | HU17 (evidence folder only) | caught: test_simdriver (1873 checks, 118 failures) |
+| c8-D2-the-table-loses-the-tracker-row | HU17 (evidence folder only) | caught by: tools/verify-tick-steps.sh |

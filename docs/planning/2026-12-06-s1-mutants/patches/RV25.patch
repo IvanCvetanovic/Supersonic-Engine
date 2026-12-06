@@ -1,0 +1,13 @@
+diff --git a/src/core/ContactTracker.hpp b/src/core/ContactTracker.hpp
+index d70b083..7f28c72 100644
+--- a/src/core/ContactTracker.hpp
++++ b/src/core/ContactTracker.hpp
+@@ -82,7 +82,7 @@ public:
+     // braked speed on 4 of 119 drops at 240 Hz and 43 of 119 at 480). The window is therefore the larger of kApproachMemoryTicks and this many seconds (half a second:
+     // 80 m/s is 0.52 s at 60 Hz, which the 32 ticks cover, and 0.18 s at 480 Hz), held to kMaxApproachMemoryTicks so that a nonsense tick cannot make it an int that
+     // overflows. A tracker nobody told the tick's length (SetTickSeconds) has the 32.
+-    static constexpr float kApproachMemorySeconds = 0.5f;
++    static constexpr float kApproachMemorySeconds = 0.7f;
+     static constexpr int kMaxApproachMemoryTicks = 1024;
+ 
+     // The length of the tick, in seconds, as the driver applies it before each Update (the same statement that applies SetSortedExits). A value that is not a length

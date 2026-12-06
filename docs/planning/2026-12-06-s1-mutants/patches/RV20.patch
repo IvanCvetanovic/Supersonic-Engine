@@ -1,0 +1,13 @@
+diff --git a/src/core/ScriptEngine.cpp b/src/core/ScriptEngine.cpp
+index b20af3e..b218ee6 100644
+--- a/src/core/ScriptEngine.cpp
++++ b/src/core/ScriptEngine.cpp
+@@ -202,7 +202,7 @@ unsigned int scriptLayerMask(void* opaque, const char* name) {
+ 
+     constexpr size_t kMaxWarnedNames = 64;
+     static std::unordered_set<std::string> warned;
+-    if (warned.size() < kMaxWarnedNames && warned.insert(name).second) {
++    if (false && warned.size() < kMaxWarnedNames && warned.insert(name).second) {
+         SUPERSONIC_LOG_WARN("ScriptEngine") << "layerMask: no collision layer is called '" << name
+                                             << "' in this scene (Physics.LayerNames); the mask is 0, which matches nothing. Said once for this name." << std::endl;
+     }

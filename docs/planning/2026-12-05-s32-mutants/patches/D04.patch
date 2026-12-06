@@ -1,5 +1,5 @@
 diff --git a/src/core/SimulationDriver.cpp b/src/core/SimulationDriver.cpp
-index 8030c76..28968cf 100644
+index 9769fe1..6e2607e 100644
 --- a/src/core/SimulationDriver.cpp
 +++ b/src/core/SimulationDriver.cpp
 @@ -161,7 +161,7 @@ void SimulationDriver::Simulate(const FrameInput& in) {
@@ -9,5 +9,5 @@ index 8030c76..28968cf 100644
 -            const int physicsSubsteps = solverPlan.count;
 +            const int physicsSubsteps = 1;
              const float physicsStep = solverPlan.step;
-             for (int sub = 0; sub < physicsSubsteps; ++sub) {
-                 SUPERSONIC_PROFILE(Physics);
+             // The approaching pairs of every substep, the last included (the contacts' last substep waits for the fold below; nothing needs that of these), cleared
+             // here and not at the top of the tick: every tick passes through one branch of this block, and a statement of its own up there would be a step of its own.

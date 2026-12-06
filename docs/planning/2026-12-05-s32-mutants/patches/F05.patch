@@ -1,8 +1,8 @@
 diff --git a/src/core/SceneSerializer.cpp b/src/core/SceneSerializer.cpp
-index 3c4ca08..a8de024 100644
+index e56988c..367f3bb 100644
 --- a/src/core/SceneSerializer.cpp
 +++ b/src/core/SceneSerializer.cpp
-@@ -52,7 +52,7 @@ void writeSolverSettings(std::ostream& file, const SolverSettings& solver) {
+@@ -53,7 +53,7 @@ void writeSolverSettings(std::ostream& file, const SolverSettings& solver) {
              file << used.*field.real;
          }
      }
@@ -10,4 +10,4 @@ index 3c4ca08..a8de024 100644
 +    (void)precision;
  }
  
- // The solver keys of a Physics object, each read with its default as the fallback (an absent key, a key that is not a number) and then
+ // The collision layers' names (PhysicsSettings::layerNames) as `"LayerNames": [...]` in the scene's Physics object, written ONLY when any name is not empty, so a scene

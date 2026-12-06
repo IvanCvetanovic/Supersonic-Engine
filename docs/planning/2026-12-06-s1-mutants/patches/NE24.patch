@@ -1,13 +1,13 @@
 diff --git a/src/core/PhysicsSystem.cpp b/src/core/PhysicsSystem.cpp
-index 38f0f68..91b9e63 100644
+index 2f297f5..71a283e 100644
 --- a/src/core/PhysicsSystem.cpp
 +++ b/src/core/PhysicsSystem.cpp
-@@ -1221,7 +1221,7 @@ void PhysicsSystem::Update(entt::registry& registry, float deltaTime,
-     if (auto* exceptions = registry.ctx().find<CollisionExceptions>(); exceptions != nullptr && !exceptions->pairs.empty()) {
-         auto& pairs = exceptions->pairs;
-         pairs.erase(std::remove_if(pairs.begin(), pairs.end(), [&registry](uint64_t key) {
--                        return !registry.valid(static_cast<entt::entity>(static_cast<uint32_t>(key >> 32))) ||
-+                        return !registry.valid(static_cast<entt::entity>(static_cast<uint32_t>(key >> 32))) &&
-                                !registry.valid(static_cast<entt::entity>(static_cast<uint32_t>(key & 0xFFFFFFFFull)));
-                     }),
-                     pairs.end());
+@@ -1237,7 +1237,7 @@ void PhysicsSystem::Update(entt::registry& registry, float deltaTime,
+         ignored.erase(std::remove_if(ignored.begin(), ignored.end(), [&registry](uint64_t key) {
+                           const auto low = static_cast<uint32_t>(key & 0xFFFFFFFFull);
+                           const auto high = static_cast<uint32_t>(key >> 32);
+-                          return low == high || !registry.valid(static_cast<entt::entity>(high)) || !registry.valid(static_cast<entt::entity>(low));
++                          return low == high || (!registry.valid(static_cast<entt::entity>(high)) && !registry.valid(static_cast<entt::entity>(low)));
+                       }),
+                       ignored.end());
+         if (!std::is_sorted(ignored.begin(), ignored.end()) || std::adjacent_find(ignored.begin(), ignored.end()) != ignored.end()) {

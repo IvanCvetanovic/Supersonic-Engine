@@ -1,0 +1,13 @@
+diff --git a/src/core/PhysicsSystem.cpp b/src/core/PhysicsSystem.cpp
+index 2f297f5..fb87f1b 100644
+--- a/src/core/PhysicsSystem.cpp
++++ b/src/core/PhysicsSystem.cpp
+@@ -1237,7 +1237,7 @@ void PhysicsSystem::Update(entt::registry& registry, float deltaTime,
+         ignored.erase(std::remove_if(ignored.begin(), ignored.end(), [&registry](uint64_t key) {
+                           const auto low = static_cast<uint32_t>(key & 0xFFFFFFFFull);
+                           const auto high = static_cast<uint32_t>(key >> 32);
+-                          return low == high || !registry.valid(static_cast<entt::entity>(high)) || !registry.valid(static_cast<entt::entity>(low));
++                          return !registry.valid(static_cast<entt::entity>(high)) || !registry.valid(static_cast<entt::entity>(low));
+                       }),
+                       ignored.end());
+         if (!std::is_sorted(ignored.begin(), ignored.end()) || std::adjacent_find(ignored.begin(), ignored.end()) != ignored.end()) {

@@ -1,12 +1,12 @@
 diff --git a/src/core/SceneSerializer.cpp b/src/core/SceneSerializer.cpp
-index 3c4ca08..00a3730 100644
+index e56988c..f7ff9a1 100644
 --- a/src/core/SceneSerializer.cpp
 +++ b/src/core/SceneSerializer.cpp
-@@ -157,7 +157,6 @@ size_t writeScene(entt::registry& registry, std::ostream& file) {
+@@ -189,7 +189,6 @@ size_t writeScene(entt::registry& registry, std::ostream& file) {
          // committed scene file do not move; a reader treats an absent key as off.
          if (physics.stableContactOrder) file << ", \"StableContactOrder\": true";
          if (physics.sortedContactExits) file << ", \"SortedContactExits\": true";
 -        writeSolverSettings(file, physics.solver);
+         writeLayerNames(file, physics.layerNames);
          file << " },\n";
      }
- 

@@ -1,0 +1,12 @@
+diff --git a/src/core/SimulationDriver.cpp b/src/core/SimulationDriver.cpp
+index 9769fe1..9ae1588 100644
+--- a/src/core/SimulationDriver.cpp
++++ b/src/core/SimulationDriver.cpp
+@@ -430,7 +430,6 @@ void SimulationDriver::ApplyPendingSceneLoad() {
+         // one - to handles the clear had retired, which is why no script ever
+         // saw them. Said here so the next reader of the tracker does not have
+         // to work out that the stale events were invisible by luck.
+-        m_p.contactTracker.Clear();
+         // And the contacts the debug view holds: they name entities of the level just left.
+         ClearDebugContacts();
+     } else {

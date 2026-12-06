@@ -1,5 +1,5 @@
 diff --git a/src/core/PhysicsSettings.cpp b/src/core/PhysicsSettings.cpp
-index 2acc888..4befa4a 100644
+index 9cd16a6..c9d9783 100644
 --- a/src/core/PhysicsSettings.cpp
 +++ b/src/core/PhysicsSettings.cpp
 @@ -55,7 +55,7 @@ SolverSettings::Substep SolverSettings::Substeps(float gameTick) const {
@@ -10,4 +10,4 @@ index 2acc888..4befa4a 100644
 +    return {count, tick};
  }
  
- } // namespace Supersonic
+ uint32_t PhysicsSettings::LayerMask(std::string_view name) const {

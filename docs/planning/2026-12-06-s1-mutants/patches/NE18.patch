@@ -1,5 +1,5 @@
 diff --git a/src/core/PhysicsSystem.cpp b/src/core/PhysicsSystem.cpp
-index 38f0f68..1b07753 100644
+index 2f297f5..a711a0b 100644
 --- a/src/core/PhysicsSystem.cpp
 +++ b/src/core/PhysicsSystem.cpp
 @@ -479,7 +479,6 @@ bool PhysicsSystem::IgnoreCollision(entt::registry& registry, entt::entity a, en
@@ -7,6 +7,6 @@ index 38f0f68..1b07753 100644
      const bool present = at != pairs.end() && *at == key;
      if (ignore && !present) pairs.insert(at, key);
 -    if (!ignore && present) pairs.erase(at);
-     return true;
- }
+     if (ignore == present) return true;   // already as asked: nothing changed, so nothing is woken (a script may ask every tick)
  
+     // The pair's rule just changed, and a sleeper is woken only by pair processing: an ignored pair is dropped before the pair loop, so a body asleep on its ignored support

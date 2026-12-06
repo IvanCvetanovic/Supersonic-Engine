@@ -1,11 +1,11 @@
 diff --git a/src/core/ContactTracker.cpp b/src/core/ContactTracker.cpp
-index 5e407bb..9c16b11 100644
+index e75dacd..3077509 100644
 --- a/src/core/ContactTracker.cpp
 +++ b/src/core/ContactTracker.cpp
-@@ -136,7 +136,7 @@ void ContactTracker::Update(const std::vector<PhysicsSystem::Contact>& contacts,
+@@ -147,7 +147,7 @@ void ContactTracker::Update(const std::vector<PhysicsSystem::Contact>& contacts,
      for (const auto& [key, remembered] : m_pending) {
-         if (m_current.count(key) || approachNow.count(key)) continue;
-         if (remembered.silentTicks + 1 > kApproachMemoryTicks) continue;
+         if (m_current.count(key)) continue;   // spent by its Enter. (A pair that is on this tick's list is renewed by the walk below, which overwrites this entry.)
+         if (remembered.silentTicks + 1 > window) continue;
 -        next[key] = Approach{remembered.speed, remembered.silentTicks + 1};
 +        next[key] = Approach{remembered.speed, remembered.silentTicks + 2};
      }

@@ -1,0 +1,12 @@
+diff --git a/src/core/PhysicsSystem.cpp b/src/core/PhysicsSystem.cpp
+index 2f297f5..b0d358f 100644
+--- a/src/core/PhysicsSystem.cpp
++++ b/src/core/PhysicsSystem.cpp
+@@ -488,7 +488,6 @@ bool PhysicsSystem::IgnoreCollision(entt::registry& registry, entt::entity a, en
+     // is woken by the pair that is still there, a step or two later, as in any stack.
+     for (const entt::entity entity : {a, b}) {
+         if (auto* rigid = registry.try_get<RigidBodyComponent>(entity)) {
+-            rigid->isSleeping = false;
+             rigid->sleepTimer = 0.0f;
+         }
+     }

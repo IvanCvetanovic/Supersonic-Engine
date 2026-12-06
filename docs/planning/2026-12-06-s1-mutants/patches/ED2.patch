@@ -1,0 +1,13 @@
+diff --git a/src/core/ContactTracker.cpp b/src/core/ContactTracker.cpp
+index e75dacd..48720a6 100644
+--- a/src/core/ContactTracker.cpp
++++ b/src/core/ContactTracker.cpp
+@@ -36,7 +36,7 @@ void ContactTracker::Update(const std::vector<PhysicsSystem::Contact>& contacts,
+     const auto record = [this](entt::entity self, entt::entity other, const glm::vec3& normal, bool isTrigger, Phase phase,
+                                const glm::vec3& point, float impulse, float approachSpeed) {
+         if (self == entt::null) return;
+-        m_events[self].push_back(Event{other, normal, isTrigger, phase, point, impulse, approachSpeed});
++        m_events[self].push_back(Event{other, normal, isTrigger, phase, point, impulse, approachSpeed * 0.999f});
+     };
+ 
+     // (a) How fast each pair that the solver saw coming was closing, by pair: the largest of this tick's records, then the larger of that and last tick's memory. Looked
