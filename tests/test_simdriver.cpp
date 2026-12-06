@@ -3070,6 +3070,90 @@ void testTheApproachingListBelongsToTheTickThatMadeIt() {
     CHECK_MSG(enters[1] < 5.0f, "the second reads its own slow approach, not the first's memory: " + std::to_string(enters[1]));
 }
 
+// A layer that records, every tick, what the tracker says of one entity and how many Stay and Exit events it holds for ANY entity, and asks for another scene on one tick.
+struct LoadOnATick final : EngineLayer {
+    struct Row {
+        uint64_t tick{0};
+        std::array<int, 3> ball{0, 0, 0};
+        int stayOrExitAnywhere{0};
+        size_t trackedEntities{0};
+    };
+    entt::entity ball{entt::null};
+    uint64_t at{0};
+    std::string scene;
+    std::vector<Row> rows;
+    const char* Name() const override { return "LoadOnATick"; }
+    void OnFixedUpdate(entt::registry& registry, float) override {
+        Row row;
+        row.tick = clockTick(registry);
+        row.ball = trackerPhases(registry, ball);
+        if (const auto* tracker = registry.ctx().find<ContactTracker*>(); tracker != nullptr && *tracker != nullptr) {
+            row.trackedEntities = (*tracker)->TrackedEntityCount();
+            for (const entt::entity entity : registry.view<TransformComponent>()) {
+                if (const auto* events = (*tracker)->For(entity)) {
+                    for (const ContactTracker::Event& event : *events) row.stayOrExitAnywhere += event.phase == ContactTracker::Phase::Enter ? 0 : 1;
+                }
+            }
+        }
+        rows.push_back(row);
+        if (row.tick == at) registry.ctx().get<SceneManager*>()->RequestLoad(scene);
+    }
+};
+
+// S1 (review): the tracker moved above the layers, and a load is applied at the end of the frame the tick asked for it in. The boundary between the two was held only by worlds
+// in which nothing touched at the load (the corpus's K13 and K22 read 0/0/0/0 on the last tick before theirs, and compareRuns does not compare the tracker column in a world
+// that replaces its scene). Here a pair IS touching on the tick that asks for the load: the layer that asks reads that tick's events (a Stay, the pair having entered three
+// ticks before), the load clears the tracker after the frame, and the first tick of the new scene delivers no Stay and no Exit for anything the old scene had: what was
+// touching in the level just left is not touching in this one.
+void testALoadAskedForOnATickWithAPairTouchingKeepsThatTicksEventsAndClearsTheRestAfter() {
+    restInput();
+    DriverWorld w;
+    w.registry.ctx().insert_or_assign<ContactTracker*>(&w.contactTracker);
+    w.registry.ctx().insert_or_assign<SceneManager*>(&w.sceneManager);
+    EntityIds::Attach(w.registry);
+    const entt::entity floor = w.registry.create();
+    w.registry.emplace<TransformComponent>(floor).position = glm::vec3(0.0f, -0.5f, 0.0f);
+    w.registry.get<TransformComponent>(floor).scale = glm::vec3(40.0f, 1.0f, 40.0f);
+    w.registry.emplace<BoxColliderComponent>(floor);
+    const entt::entity ball = w.registry.create();
+    w.registry.emplace<TransformComponent>(ball).position = glm::vec3(0.0f, 0.48f, 0.0f);   // 0.02 into the floor: touching from the first step
+    w.registry.emplace<RigidBodyComponent>(ball).allowSleep = false;
+    w.registry.emplace<SphereColliderComponent>(ball).radius = 0.5f;
+    EntityIds::Assign(w.registry, floor);
+    EntityIds::Assign(w.registry, ball);
+    auto probeOwner = std::make_unique<LoadOnATick>();
+    LoadOnATick* probe = probeOwner.get();
+    probe->ball = ball;
+    probe->at = 4;
+    probe->scene = kParented;
+    w.layers.Push(std::move(probeOwner), w.registry);
+
+    legacy::FrameIn in;
+    in.deltaTime = 1.0f / 60.0f;
+    for (int frame = 0; frame < 4; ++frame) appFrame(w, in);
+    CHECK_MSG(probe->rows.size() == 4, "the premise: four ticks ran, one a frame: " + std::to_string(probe->rows.size()));
+    if (probe->rows.size() != 4) {
+        restInput();
+        return;
+    }
+    const std::array<int, 3> kEnterOnly{1, 0, 0};
+    const std::array<int, 3> kStayOnly{0, 1, 0};
+    const std::array<int, 3> kNothing{0, 0, 0};
+    CHECK_MSG(probe->rows[0].ball == kEnterOnly, "the pair enters on the first tick");
+    CHECK_MSG(probe->rows[3].tick == 4 && probe->rows[3].ball == kStayOnly,
+              "and on the tick that asks for the load, the layer that asks reads THAT tick's events: a Stay (the tracker is above the layers)");
+    CHECK_MSG(!w.sceneManager.HasPending() && findByTag(w.registry, "parent") != entt::null,
+              "the load was applied at the end of that frame: the new scene is in and nothing is pending");
+    CHECK_MSG(w.contactTracker.TrackedEntityCount() == 0, "and the tracker was cleared by it, after the layer had read: " + std::to_string(w.contactTracker.TrackedEntityCount()) + " entities tracked");
+    appFrame(w, in);
+    CHECK_MSG(probe->rows.size() == 5, "the new scene's first tick ran");
+    if (probe->rows.size() == 5) {
+        CHECK_MSG(probe->rows[4].ball == kNothing, "the first tick of the new scene says nothing of the old scene's pair (not an Exit for the ball that was touching)");
+        CHECK_MSG(probe->rows[4].stayOrExitAnywhere == 0, "and no entity of the new scene reads a Stay or an Exit: nothing was touching before this tick (" + std::to_string(probe->rows[4].stayOrExitAnywhere) + ")");
+    }
+    restInput();
+}
+
 void testTheTrackerSeesOneTicksContactsWhateverTheFrameRan() {
     // The comment above the tick's first statement records the bug: the contact list was cleared per FRAME while the tracker ran per
     // tick, so the second tick of a frame was handed the first one's contacts as well, and a pair that touched on one tick and came
@@ -7374,6 +7458,7 @@ static void runTests() {
     testTheTrackerSeesOneTicksContactsWhateverTheFrameRan();
     testTheTickHandsTheTrackerThePairsTheSolverSawComing();
     testTheApproachingListBelongsToTheTickThatMadeIt();
+    testALoadAskedForOnATickWithAPairTouchingKeepsThatTicksEventsAndClearsTheRestAfter();
     testAHeldTickTellsTheTrackerNothingStartedAndNothingStopped();
     testTheScenesChoiceOfExitOrderReachesTheTrackerEveryTick();
     testAReplayThatRunsOutAbandonsTheTickCleanly();
@@ -7430,4 +7515,4 @@ static void runTests() {
 
 // The floor is the harness's guard against a suite that quietly ran less. It was 40 while the suite was 163 checks, 650 of 685 after C3, 870 of 919 after the phases, 1310 of 1389 after RunFrame, 1330 of 1400 after the stage's mutants, 1370 of 1453 after C4's fix pass, and was 1440 of 1526 after C5 (the startup cases; the same number in every tree since the fix pass, where it was 1529 in a tree with no plugin beside the test binary), was 1660 of 1746 after C6 (the headless cases and the cases its statement sweep asked for; 1732 in a tree with no plugin beside the test binary, where the two plugin cases and the guard's expectation of them are the difference), and is 1774 after C6's fix pass: the count in a tree with NO plugin beside the binary (1788 where there is one), the number every tree makes at least, with the five cases of the pass (a throwing OnDetach, the hash before the detach, a disabled script, a step the parser would refuse, a latched quit) in it: the
 // worlds, the driver-only cases and the source-text cases each have a count of their own above, and this one catches the rest.
-TEST_MAIN("test_simdriver", 1808)
+TEST_MAIN("test_simdriver", 1826)

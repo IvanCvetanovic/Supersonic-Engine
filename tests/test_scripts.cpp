@@ -1001,4 +1001,4 @@ static void runTests() {
     testLoadSceneWithoutAManagerIsHarmless();
 }
 
-TEST_MAIN("test_scripts", 118)
+TEST_MAIN("test_scripts", 125)

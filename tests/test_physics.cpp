@@ -5714,4 +5714,4 @@ static void runTests() {
     runS1PhysicsCases();
 }
 
-TEST_MAIN("test_physics", 1020)
+TEST_MAIN("test_physics", 1330)

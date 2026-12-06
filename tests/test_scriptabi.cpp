@@ -1547,4 +1547,4 @@ static void runTests() {
     testAPerEntityDrawIsKeyedByTheEntitysIdentityAndNotByTheTokenOrTheHandle();
 }
 
-TEST_MAIN("test_scriptabi", 150)
+TEST_MAIN("test_scriptabi", 490)

@@ -2699,4 +2699,4 @@ static void runTests() {
     testIgnoredPairsAreInTheHashOnlyWhenPresent();
 }
 
-TEST_MAIN("test_determinism", 350)
+TEST_MAIN("test_determinism", 355)
