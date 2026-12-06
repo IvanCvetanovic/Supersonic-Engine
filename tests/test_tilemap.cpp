@@ -20,11 +20,14 @@
 #include "core/Components.hpp"
 #include "core/Json.hpp"
 #include "core/StateHash.hpp"
+#include "core/TiledImport.hpp"
 #include "core/TilemapSystem.hpp"
 
 #include <glm/gtc/matrix_transform.hpp>
 
 #include <cmath>
+#include <filesystem>
+#include <fstream>
 #include <map>
 #include <sstream>
 #include <string>
@@ -848,6 +851,409 @@ static void testANeverWrittenMapAndOneFilledWithEmptiesHashAlike() {
     CHECK(TilemapSystem::ContentHash(never) != TilemapSystem::ContentHash(filled));
 }
 
+// ---- The Tiled JSON importer (card S35) --------------------------------------------------------------------------------------------------------------------------
+//
+// Pinned against hand-written inline JSON: every Tiled field name, the flip bit positions, the little-endian byte order and the `source` reference of an external tileset
+// are RECALLED, not checked against Tiled's own documentation (the planning session could not reach it), so a real export may still differ. The first map a person exports
+// is the test that matters (docs/planning/2026-12-06-s35-local-handoff.md).
+
+namespace {
+
+// A tileset of 8 tiles in a 4 x 2 image of 16 pixel tiles, embedded, first gid 1. `tiles` is extra JSON for its "tiles" member (classes).
+std::string tilesetJson(int firstGid, const std::string& name, const std::string& tiles = "", const std::string& extra = "") {
+    return "{\"firstgid\":" + std::to_string(firstGid) + ",\"name\":\"" + name + "\",\"image\":\"" + name + ".png\",\"imagewidth\":64,\"imageheight\":32,\"tilewidth\":16,\"tileheight\":16,"
+           "\"tilecount\":8,\"columns\":4,\"margin\":0,\"spacing\":0" + extra + (tiles.empty() ? "" : ",\"tiles\":" + tiles) + "}";
+}
+
+std::string layerJson(const std::string& name, int width, int height, const std::string& dataMember, const std::string& extra = "") {
+    return "{\"type\":\"tilelayer\",\"name\":\"" + name + "\",\"width\":" + std::to_string(width) + ",\"height\":" + std::to_string(height) + "," + dataMember + extra + "}";
+}
+
+std::string mapJson(const std::string& layers, const std::string& tilesets, int width, int height, const std::string& extra = "") {
+    return "{\"type\":\"map\",\"version\":\"1.10\",\"orientation\":\"orthogonal\",\"renderorder\":\"right-down\",\"width\":" + std::to_string(width) + ",\"height\":" + std::to_string(height) +
+           ",\"tilewidth\":16,\"tileheight\":16,\"infinite\":false,\"layers\":[" + layers + "],\"tilesets\":[" + tilesets + "]" + extra + "}";
+}
+
+// Little-endian uint32 per tile, as Tiled writes them, built here and not by the code under test.
+std::vector<uint8_t> tileBytes(const std::vector<uint32_t>& gids) {
+    std::vector<uint8_t> bytes;
+    for (const uint32_t gid : gids) {
+        for (int shift = 0; shift < 32; shift += 8) bytes.push_back(static_cast<uint8_t>((gid >> shift) & 0xFFu));
+    }
+    return bytes;
+}
+
+std::string base64Encode(const std::vector<uint8_t>& bytes) {
+    static const char* const kAlphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    std::string out;
+    for (size_t i = 0; i < bytes.size(); i += 3) {
+        const uint32_t a = bytes[i], b = i + 1 < bytes.size() ? bytes[i + 1] : 0u, c = i + 2 < bytes.size() ? bytes[i + 2] : 0u;
+        const uint32_t triple = (a << 16) | (b << 8) | c;
+        out += kAlphabet[(triple >> 18) & 63u];
+        out += kAlphabet[(triple >> 12) & 63u];
+        out += i + 1 < bytes.size() ? kAlphabet[(triple >> 6) & 63u] : '=';
+        out += i + 2 < bytes.size() ? kAlphabet[triple & 63u] : '=';
+    }
+    return out;
+}
+
+uint32_t adler32(const std::vector<uint8_t>& bytes) {
+    uint32_t a = 1, b = 0;
+    for (const uint8_t byte : bytes) {
+        a = (a + byte) % 65521u;
+        b = (b + a) % 65521u;
+    }
+    return (b << 16) | a;
+}
+
+// A zlib stream of ONE STORED block (no compression, which is a valid zlib stream): built here from the format's own definition.
+std::vector<uint8_t> zlibStored(const std::vector<uint8_t>& raw) {
+    std::vector<uint8_t> out = {0x78, 0x01, 0x01};
+    const auto length = static_cast<uint16_t>(raw.size());
+    out.push_back(static_cast<uint8_t>(length & 0xFFu));
+    out.push_back(static_cast<uint8_t>(length >> 8));
+    out.push_back(static_cast<uint8_t>(~length & 0xFFu));
+    out.push_back(static_cast<uint8_t>((~length >> 8) & 0xFFu));
+    out.insert(out.end(), raw.begin(), raw.end());
+    const uint32_t sum = adler32(raw);
+    for (int shift = 24; shift >= 0; shift -= 8) out.push_back(static_cast<uint8_t>((sum >> shift) & 0xFFu));
+    return out;
+}
+
+// The map the cases share: 4 x 2, tile 0 on the left of row 0.
+const std::vector<uint32_t> kGids = {1, 2, 3, 0, 0x80000001u, 0x40000002u, 5, 6};
+const char* const kGidsCsv = "2147483649,1073741826";   // (documentation of the two flipped gids below)
+
+// 4 MiB of zeros as a zlib stream (4,086 bytes), made by Python's zlib at level 9, as base64: a stream that expands a thousandfold.
+const char* const kBomb = "eNrtwQEBAAAAgiD/r25IQAEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAfBsDwAAB";
+
+std::string csvData(const std::vector<uint32_t>& gids) {
+    std::string text = "\"data\":[";
+    for (size_t i = 0; i < gids.size(); ++i) text += (i == 0 ? "" : ",") + std::to_string(gids[i]);
+    return text + "]";
+}
+
+TiledImport::Map parseOk(const std::string& json, const std::string& baseDir = "assets/maps") {
+    TiledImport::Map map;
+    std::string error;
+    const bool ok = TiledImport::Parse(json, baseDir, map, error);
+    CHECK_MSG(ok, "the map parses: " + error);
+    return map;
+}
+
+std::string parseError(const std::string& json, const std::string& baseDir = "assets/maps") {
+    TiledImport::Map map;
+    std::string error;
+    CHECK_MSG(!TiledImport::Parse(json, baseDir, map, error), "the map is refused");
+    CHECK_MSG(map.layers.empty() && map.tilesets.empty(), "and what it left is nothing");
+    return error;
+}
+
+bool mentions(const std::string& text, const char* word) { return text.find(word) != std::string::npos; }
+
+// Every cell of an instantiated layer, by (column, row) of the whole layer, summed over its chunks.
+int32_t cellOf(entt::registry& registry, const std::vector<entt::entity>& entities, uint32_t column, uint32_t row, const TiledImport::Options& options = {}) {
+    for (const entt::entity entity : entities) {
+        const auto& transform = registry.get<TransformComponent>(entity);
+        const auto& map = registry.get<TilemapComponent>(entity);
+        const float unit = transform.scale.x;
+        const auto c0 = static_cast<uint32_t>(std::lround(transform.position.x / unit));
+        const auto r0 = static_cast<uint32_t>(std::lround(-transform.position.y / unit));
+        if (column >= c0 && column < c0 + map.width && row >= r0 && row < r0 + map.height) {
+            const int32_t cell = map.At(column - c0, row - r0);
+            if (!TilemapComponent::IsEmpty(cell)) return cell;
+        }
+    }
+    (void)options;
+    return TilemapComponent::kEmpty;
+}
+
+} // namespace
+
+static void testTiledJsonCsvLayerBecomesCellsWithFlipsAndGids() {
+    const std::string json = mapJson(layerJson("Ground", 4, 2, csvData(kGids)), tilesetJson(1, "tiles"), 4, 2);
+    const TiledImport::Map map = parseOk(json);
+    CHECK_EQ(map.width, 4u);
+    CHECK_EQ(map.height, 2u);
+    CHECK_EQ(map.layers.size(), 1u);
+    CHECK_EQ(map.tilesets.size(), 1u);
+    if (map.layers.size() != 1 || map.tilesets.size() != 1) return;
+    CHECK(map.layers[0].name == "Ground");
+    CHECK(map.layers[0].gids == kGids);
+    CHECK_EQ(map.tilesets[0].columns, 4u);
+    CHECK_EQ(map.tilesets[0].tileCount, 8u);
+    CHECK_MSG(map.tilesets[0].image == "assets/maps/tiles.png", "the image is made relative to the map's folder: " + map.tilesets[0].image);
+
+    entt::registry registry;
+    const auto entities = TiledImport::Instantiate(registry, map);
+    CHECK_EQ(entities.size(), 1u);
+    if (entities.empty()) return;
+    const auto& tilemap = registry.get<TilemapComponent>(entities[0]);
+    // gid minus firstgid is the atlas index; bit 31 is the horizontal flip and bit 30 the vertical (the engine's own are 29 and 30); gid 0 is empty; row 0 is row 0.
+    CHECK_EQ(tilemap.width, 4u);
+    CHECK_EQ(tilemap.height, 2u);
+    CHECK_EQ(tilemap.atlasColumns, 4u);
+    CHECK_EQ(tilemap.atlasRows, 2u);
+    CHECK_EQ(tilemap.At(0, 0), TilemapComponent::MakeCell(0));
+    CHECK_EQ(tilemap.At(1, 0), TilemapComponent::MakeCell(1));
+    CHECK_EQ(tilemap.At(2, 0), TilemapComponent::MakeCell(2));
+    CHECK_EQ(tilemap.At(3, 0), TilemapComponent::kEmpty);
+    CHECK_EQ(tilemap.At(0, 1), TilemapComponent::MakeCell(0, true, false));
+    CHECK_EQ(tilemap.At(1, 1), TilemapComponent::MakeCell(1, false, true));
+    CHECK_EQ(tilemap.At(2, 1), TilemapComponent::MakeCell(4));
+    CHECK_EQ(tilemap.At(3, 1), TilemapComponent::MakeCell(5));
+    CHECK_MSG(std::string(kGidsCsv).size() > 0, "(the flipped gids are 2147483649 and 1073741826)");
+
+    // The entity is a drawn map: placed at the origin, one tile 16 pixels is one unit, the tileset's image its albedo, and no collider (the tileset has no classes).
+    const auto& transform = registry.get<TransformComponent>(entities[0]);
+    CHECK(transform.position == glm::vec3(0.0f) && transform.scale == glm::vec3(1.0f, 1.0f, 1.0f));
+    CHECK(registry.get<MaterialComponent>(entities[0]).albedoTexturePath == "assets/maps/tiles.png");
+    CHECK(registry.all_of<RenderableComponent>(entities[0]) && !registry.all_of<TilemapColliderComponent>(entities[0]));
+    CHECK_MSG(registry.get<TagComponent>(entities[0]).tag == "Ground", "named for its layer");
+
+    // A tile of 32 pixels at 16 pixels a unit is two units, and the map hangs from the origin as the engine's maps do (down along -y).
+    TiledImport::Options bigger;
+    bigger.pixelsPerUnit = 8.0f;
+    entt::registry scaled;
+    const auto big = TiledImport::Instantiate(scaled, map, bigger);
+    CHECK(!big.empty() && scaled.get<TransformComponent>(big[0]).scale == glm::vec3(2.0f, 2.0f, 1.0f));
+}
+
+static void testTiledBase64ZlibLayerDecodesToTheSameCells() {
+    const std::vector<uint8_t> bytes = tileBytes(kGids);
+    const std::string tilesets = tilesetJson(1, "tiles");
+    const TiledImport::Map csv = parseOk(mapJson(layerJson("L", 4, 2, csvData(kGids)), tilesets, 4, 2));
+
+    // Plain base64, built here from the byte layout (little-endian) and held against a string made independently (Python's struct.pack('<I') and base64).
+    const std::string plain = base64Encode(bytes);
+    CHECK_MSG(plain == "AQAAAAIAAAADAAAAAAAAAAEAAIACAABABQAAAAYAAAA=", "the test's own bytes are the little-endian layout: " + plain);
+    const TiledImport::Map one = parseOk(mapJson(layerJson("L", 4, 2, "\"encoding\":\"base64\",\"data\":\"" + plain + "\""), tilesets, 4, 2));
+    CHECK_MSG(one.layers.size() == 1 && one.layers[0].gids == csv.layers[0].gids, "base64 reads to the cells the CSV reads to");
+
+    // A zlib stream of one stored block (built here), and one that is really compressed (made independently, by Python's zlib at level 9).
+    const std::string stored = base64Encode(zlibStored(bytes));
+    const TiledImport::Map two = parseOk(mapJson(layerJson("L", 4, 2, "\"encoding\":\"base64\",\"compression\":\"zlib\",\"data\":\"" + stored + "\""), tilesets, 4, 2));
+    CHECK_MSG(two.layers.size() == 1 && two.layers[0].gids == csv.layers[0].gids, "a stored zlib stream reads to the same cells");
+    const std::string packed = "eNpjZGBgYAJiZgYIYGRgaADyHViBbDYgBgAJ6ADV";
+    const TiledImport::Map three = parseOk(mapJson(layerJson("L", 4, 2, "\"encoding\":\"base64\",\"compression\":\"zlib\",\"data\":\"" + packed + "\""), tilesets, 4, 2));
+    CHECK_MSG(three.layers.size() == 1 && three.layers[0].gids == csv.layers[0].gids, "and so does a compressed one");
+
+    // gzip and zstd are refused, naming the layer.
+    for (const char* compression : {"gzip", "zstd"}) {
+        const std::string error = parseError(mapJson(layerJson("Sky Layer", 4, 2, std::string("\"encoding\":\"base64\",\"compression\":\"") + compression + "\",\"data\":\"AAAA\""), tilesets, 4, 2));
+        CHECK_MSG(mentions(error, "Sky Layer") && mentions(error, compression), std::string("a ") + compression + " layer is refused, naming it: " + error);
+    }
+
+    // Hostile data: a stream that would expand past what the map's size calls for is refused (this one is 4 MiB of zeros in 4 KB, in a 2 x 2 map that needs 16 bytes), and
+    // so are a short stream, a long one, bad base64, a CSV array of the wrong length, a number that is not a gid.
+    const std::string small = tilesetJson(1, "tiles");
+    const std::string bombError = parseError(mapJson(layerJson("Bomb", 2, 2, std::string("\"encoding\":\"base64\",\"compression\":\"zlib\",\"data\":\"") + kBomb + "\""), small, 2, 2));
+    CHECK_MSG(mentions(bombError, "Bomb"), "a zlib bomb is refused, naming its layer: " + bombError);
+    CHECK_MSG(mentions(parseError(mapJson(layerJson("Short", 4, 2, "\"encoding\":\"base64\",\"data\":\"" + base64Encode(tileBytes({1, 2, 3})) + "\""), small, 4, 2)), "Short"), "too few bytes");
+    CHECK_MSG(mentions(parseError(mapJson(layerJson("Long", 4, 2, "\"encoding\":\"base64\",\"data\":\"" + base64Encode(tileBytes({1, 2, 3, 4, 5, 6, 7, 8, 9})) + "\""), small, 4, 2)), "Long"), "too many");
+    CHECK_MSG(mentions(parseError(mapJson(layerJson("Garbled", 4, 2, "\"encoding\":\"base64\",\"data\":\"AQ*AAAIA\""), small, 4, 2)), "Garbled"), "a character that is not base64");
+    CHECK_MSG(mentions(parseError(mapJson(layerJson("Count", 4, 2, csvData({1, 2, 3})), small, 4, 2)), "Count"), "a CSV array of the wrong length");
+    CHECK_MSG(mentions(parseError(mapJson(layerJson("Odd", 4, 2, "\"data\":[1,2,3,4,5,6,7,-1]"), small, 4, 2)), "Odd"), "a negative gid");
+    CHECK_MSG(mentions(parseError(mapJson(layerJson("Odd2", 4, 2, "\"data\":[1,2,3,4,5,6,7,4294967296]"), small, 4, 2)), "Odd2"), "a gid past 32 bits");
+    CHECK_MSG(mentions(parseError(mapJson(layerJson("Odd3", 4, 2, "\"data\":[1,2,3,4,5,6,7,1.5]"), small, 4, 2)), "Odd3"), "a gid that is not an integer");
+    CHECK_MSG(mentions(parseError(mapJson(layerJson("Beyond", 4, 2, "\"data\":[1,2,3,4,5,6,7,99]"), small, 4, 2)), "Beyond"), "a gid that no tileset has");
+    CHECK_MSG(mentions(parseError(mapJson(layerJson("Beyond2", 4, 2, "\"data\":[1,2,3,4,5,6,7,9]"), small, 4, 2)), "Beyond2"), "a gid one past the end of the only tileset (8 tiles)");
+
+    // Dimensions are held to a cap before anything is allocated from them.
+    CHECK_MSG(mentions(parseError(mapJson(layerJson("Huge", 2000000000, 2000000000, "\"data\":[]"), small, 4, 2)), "Huge"), "a layer of four quintillion cells is refused naming it, and nothing is allocated for it");
+    CHECK_MSG(mentions(parseError(mapJson(layerJson("Big", 100000, 100000, "\"data\":[]"), small, 4, 2)), "Big"), "so is one of ten billion cells, which each side alone allows");
+    CHECK_MSG(mentions(parseError(mapJson(layerJson("Huge", 2000000000, 2000000000, "\"data\":[]"), small, 2000000000, 2000000000)), "width"), "and a map that says it is as wide");
+    CHECK_MSG(!parseError(std::string(TiledImport::kMaxJsonBytes + 1, ' ')).empty(), "a text over the cap is refused");
+    CHECK_MSG(!parseError("{not json").empty() && !parseError("[1,2]").empty() && !parseError("{}").empty(), "text that is not a map is refused");
+}
+
+static void testTiledThingsTheAtlasCannotHoldAreRefusedByName() {
+    const std::string good = layerJson("Ground", 4, 2, csvData(kGids));
+    const std::string tileset = tilesetJson(1, "tiles");
+
+    // The diagonal flip (bit 29), naming the layer.
+    {
+        std::vector<uint32_t> gids = kGids;
+        gids[2] = 0x20000003u;
+        const std::string error = parseError(mapJson(layerJson("Walls", 4, 2, csvData(gids)), tileset, 4, 2));
+        CHECK_MSG(mentions(error, "Walls") && mentions(error, "diagonal"), "a diagonal flip is refused, naming the layer: " + error);
+    }
+    // An infinite map (chunks).
+    {
+        const std::string error = parseError("{\"type\":\"map\",\"orientation\":\"orthogonal\",\"width\":4,\"height\":2,\"tilewidth\":16,\"tileheight\":16,\"infinite\":true,\"layers\":[{\"type\":\"tilelayer\",\"name\":\"Endless\",\"chunks\":[]}],\"tilesets\":[" + tileset + "]}");
+        CHECK_MSG(mentions(error, "infinite"), "an infinite map is refused: " + error);
+    }
+    // Hexagonal, isometric and staggered orientation.
+    for (const char* orientation : {"hexagonal", "isometric", "staggered"}) {
+        std::string json = mapJson(good, tileset, 4, 2);
+        const size_t at = json.find("orthogonal");
+        json.replace(at, 10, orientation);
+        const std::string error = parseError(json);
+        CHECK_MSG(mentions(error, orientation), std::string("orientation ") + orientation + " is refused, naming it: " + error);
+    }
+    // Margin and spacing, an image collection, a tile of another size.
+    {
+        std::string margined = tilesetJson(1, "Margins");
+        margined.replace(margined.find("\"margin\":0"), 10, "\"margin\":2");
+        const std::string error = parseError(mapJson(good, margined, 4, 2));
+        CHECK_MSG(mentions(error, "Margins") && mentions(error, "margin"), "a tileset with a margin is refused, naming it: " + error);
+    }
+    {
+        std::string spaced = tilesetJson(1, "Spaced");
+        spaced.replace(spaced.find("\"spacing\":0"), 11, "\"spacing\":1");
+        const std::string error = parseError(mapJson(good, spaced, 4, 2));
+        CHECK_MSG(mentions(error, "Spaced") && mentions(error, "spacing"), "a tileset with spacing is refused, naming it: " + error);
+    }
+    {
+        const std::string collection = "{\"firstgid\":1,\"name\":\"Pile\",\"tilewidth\":16,\"tileheight\":16,\"tilecount\":2,\"columns\":0,\"tiles\":[{\"id\":0,\"image\":\"a.png\",\"imagewidth\":16,\"imageheight\":16},{\"id\":1,\"image\":\"b.png\",\"imagewidth\":16,\"imageheight\":16}]}";
+        const std::string error = parseError(mapJson(good, collection, 4, 2));
+        CHECK_MSG(mentions(error, "Pile") && mentions(error, "image"), "an image-collection tileset is refused, naming it: " + error);
+    }
+    {
+        std::string sized = tilesetJson(1, "Sized");
+        sized.replace(sized.find("\"tilewidth\":16"), 14, "\"tilewidth\":32");
+        const std::string error = parseError(mapJson(good, sized, 4, 2));
+        CHECK_MSG(mentions(error, "Sized"), "a tileset whose tiles are not the map's size is refused, naming it: " + error);
+    }
+    // A refused map creates no entity: Parse leaves nothing for Instantiate to make.
+    {
+        TiledImport::Map map;
+        std::string error;
+        std::vector<uint32_t> gids = kGids;
+        gids[0] = 0x20000001u;
+        CHECK(!TiledImport::Parse(mapJson(layerJson("Walls", 4, 2, csvData(gids)), tileset, 4, 2), "", map, error));
+        entt::registry registry;
+        CHECK_MSG(TiledImport::Instantiate(registry, map).empty() && registry.storage<entt::entity>().size() == 0, "and the entities it would have made are none");
+    }
+}
+
+static void testTiledExternalTilesetsAreLoadedFromJsonAndRefusedFromXml() {
+    namespace fs = std::filesystem;
+    const fs::path dir = fs::temp_directory_path() / ("supersonic_test_tiled_" + std::to_string(reinterpret_cast<std::uintptr_t>(&dir)));
+    fs::create_directories(dir);
+    std::ofstream(dir / "terrain.tsj") << "{\"name\":\"terrain\",\"image\":\"terrain.png\",\"imagewidth\":64,\"imageheight\":32,\"tilewidth\":16,\"tileheight\":16,\"tilecount\":8,\"columns\":4,\"margin\":0,\"spacing\":0,"
+                                          "\"tiles\":[{\"id\":0,\"class\":\"solid\"}]}";
+    std::ofstream(dir / "terrain.tsx") << "<tileset name=\"terrain\"/>";
+    std::ofstream(dir / "huge.tsj") << std::string(9u * 1024u * 1024u, ' ');
+    const std::string layer = layerJson("Ground", 4, 2, csvData(kGids));
+
+    // A {firstgid, source} reference to a .tsj imports as if the tileset were embedded, its image beside it and its classes read.
+    TiledImport::Map external;
+    std::string error;
+    CHECK_MSG(TiledImport::Parse(mapJson(layer, "{\"firstgid\":1,\"source\":\"terrain.tsj\"}", 4, 2), dir.string(), external, error), "an external .tsj tileset loads: " + error);
+    TiledImport::Map embedded = parseOk(mapJson(layer, tilesetJson(1, "terrain", "[{\"id\":0,\"class\":\"solid\"}]"), 4, 2), dir.string());
+    CHECK_MSG(external.layers.size() == 1 && external.tilesets.size() == 1 && external.layers[0].gids == embedded.layers[0].gids, "the same cells");
+    if (external.tilesets.size() == 1 && embedded.tilesets.size() == 1) {
+        CHECK_MSG(external.tilesets[0].columns == embedded.tilesets[0].columns && external.tilesets[0].tileCount == embedded.tilesets[0].tileCount &&
+                      external.tilesets[0].image == embedded.tilesets[0].image && external.tilesets[0].shapes == embedded.tilesets[0].shapes && external.tilesets[0].firstGid == 1u,
+                  "the same tileset: " + external.tilesets[0].image + " against " + embedded.tilesets[0].image);
+    }
+
+    // A .tsx source is refused BY NAME, and no entity is made.
+    {
+        TiledImport::Map map;
+        CHECK(!TiledImport::Parse(mapJson(layer, "{\"firstgid\":1,\"source\":\"terrain.tsx\"}", 4, 2), dir.string(), map, error));
+        CHECK_MSG(mentions(error, "terrain.tsx"), "a .tsx source is refused, naming the file: " + error);
+        entt::registry registry;
+        CHECK(TiledImport::Instantiate(registry, map).empty());
+    }
+    // A source that is missing, that is too big, or that reaches out of the map's folder is refused.
+    {
+        TiledImport::Map map;
+        CHECK(!TiledImport::Parse(mapJson(layer, "{\"firstgid\":1,\"source\":\"missing.tsj\"}", 4, 2), dir.string(), map, error) && mentions(error, "missing.tsj"));
+        CHECK(!TiledImport::Parse(mapJson(layer, "{\"firstgid\":1,\"source\":\"huge.tsj\"}", 4, 2), dir.string(), map, error) && mentions(error, "huge.tsj"));
+        CHECK_MSG(!TiledImport::Parse(mapJson(layer, "{\"firstgid\":1,\"source\":\"../terrain.tsj\"}", 4, 2), dir.string(), map, error) && mentions(error, "../terrain.tsj"), "a source with .. is refused: " + error);
+        CHECK(!TiledImport::Parse(mapJson(layer, "{\"firstgid\":1,\"source\":\"/etc/passwd\"}", 4, 2), dir.string(), map, error) && mentions(error, "/etc/passwd"));
+        CHECK(!TiledImport::Parse(mapJson(layer, "{\"firstgid\":1,\"source\":\"C:\\\\x.tsj\"}", 4, 2), dir.string(), map, error));
+        CHECK(!TiledImport::Parse(mapJson(layer, "{\"firstgid\":1,\"source\":\"\"}", 4, 2), dir.string(), map, error));
+    }
+    std::error_code ignored;
+    fs::remove_all(dir, ignored);
+}
+
+static void testTiledLayerOrderBecomesSortKey() {
+    const std::string tileset = tilesetJson(1, "tiles");
+    const std::string one = layerJson("Back", 4, 2, csvData(kGids));
+    const std::string objects = "{\"type\":\"objectgroup\",\"name\":\"Spawns\",\"objects\":[]}";
+    const std::string image = "{\"type\":\"imagelayer\",\"name\":\"Sky\",\"image\":\"sky.png\"}";
+    const std::string two = layerJson("Front", 4, 2, csvData(kGids));
+    const std::string group = "{\"type\":\"group\",\"name\":\"Props\",\"layers\":[" + layerJson("Inner", 4, 2, csvData(kGids)) + "]}";
+    const TiledImport::Map map = parseOk(mapJson(one + "," + objects + "," + image + "," + two + "," + group, tileset, 4, 2));
+    CHECK_EQ(map.layers.size(), 3u);
+    if (map.layers.size() != 3) return;
+    CHECK_MSG(map.layers[0].name == "Back" && map.layers[0].sortKey == 0, "the first tile layer is the lowest");
+    CHECK_MSG(map.layers[1].name == "Front" && map.layers[1].sortKey == 1, "the next is one higher: object and image layers do not take an index");
+    CHECK_MSG(map.layers[2].name == "Inner" && map.layers[2].sortKey == 2, "and a group is walked into, in file order");
+
+    entt::registry registry;
+    const auto entities = TiledImport::Instantiate(registry, map);
+    CHECK_EQ(entities.size(), 3u);
+    for (size_t i = 0; i < entities.size() && i < 3; ++i) CHECK_EQ(registry.get<RenderableComponent>(entities[i]).sortKey, static_cast<int>(i));
+}
+
+static void testTiledTileClassesFillTheCollisionTableAndLayersSplitPerTilesetAndChunk() {
+    // Classes, by `class`, by `type` and by a `collision` property; a tile with no class is Empty in the table once the tileset classifies any.
+    const std::string classes = "[{\"id\":0,\"class\":\"solid\"},{\"id\":1,\"type\":\"oneway\"},{\"id\":2,\"properties\":[{\"name\":\"collision\",\"type\":\"string\",\"value\":\"slope45\"}]},"
+                                "{\"id\":3,\"class\":\"decoration\"}]";
+    const TiledImport::Map map = parseOk(mapJson(layerJson("Ground", 4, 2, csvData(kGids)), tilesetJson(1, "tiles", classes), 4, 2));
+    CHECK_EQ(map.tilesets.size(), 1u);
+    if (map.tilesets.size() != 1) return;
+    const std::vector<uint8_t> expected = {1, 2, 3, 0, 0, 0, 0, 0};
+    CHECK_MSG(map.tilesets[0].shapes == expected, "the classes are the table: solid, oneway, slope45, and Empty for the rest");
+    entt::registry registry;
+    const auto entities = TiledImport::Instantiate(registry, map);
+    CHECK_EQ(entities.size(), 1u);
+    if (entities.empty()) return;
+    const auto* collider = registry.try_get<TilemapColliderComponent>(entities[0]);
+    CHECK_MSG(collider != nullptr && collider->shapes == expected, "and the entity's collider carries it");
+
+    // A layer that mixes two tilesets becomes two entities, each holding only its own tileset's cells.
+    {
+        // Tileset one is gids 1..8, tileset two 9..16.
+        const std::vector<uint32_t> gids = {1, 9, 3, 0, 10, 2, 0x80000010u, 6};
+        const TiledImport::Map mixed = parseOk(mapJson(layerJson("Mixed", 4, 2, csvData(gids)), tilesetJson(1, "first") + "," + tilesetJson(9, "second"), 4, 2));
+        entt::registry registry2;
+        const auto split = TiledImport::Instantiate(registry2, mixed);
+        CHECK_EQ(split.size(), 2u);
+        if (split.size() != 2) return;
+        CHECK(registry2.get<MaterialComponent>(split[0]).albedoTexturePath == "assets/maps/first.png" && registry2.get<MaterialComponent>(split[1]).albedoTexturePath == "assets/maps/second.png");
+        CHECK_MSG(registry2.get<RenderableComponent>(split[0]).sortKey == registry2.get<RenderableComponent>(split[1]).sortKey, "both share their layer's draw order");
+        const auto& a = registry2.get<TilemapComponent>(split[0]);
+        const auto& b = registry2.get<TilemapComponent>(split[1]);
+        CHECK(a.At(0, 0) == TilemapComponent::MakeCell(0) && a.At(1, 0) == TilemapComponent::kEmpty && a.At(2, 0) == TilemapComponent::MakeCell(2) && a.At(1, 1) == TilemapComponent::MakeCell(1));
+        CHECK(b.At(1, 0) == TilemapComponent::MakeCell(0) && b.At(0, 0) == TilemapComponent::kEmpty && b.At(0, 1) == TilemapComponent::MakeCell(1) && b.At(2, 1) == TilemapComponent::MakeCell(7, true, false));
+    }
+
+    // A 600 x 40 layer becomes chunks of at most 256 x 256 whose union is the source and whose offsets line up: 3 chunks of a tileset in this layer.
+    {
+        std::vector<uint32_t> gids(600u * 40u, 0);
+        for (uint32_t row = 0; row < 40; ++row) {
+            for (uint32_t column = 0; column < 600; ++column) gids[static_cast<size_t>(row) * 600 + column] = ((column + row) % 7 == 0) ? 0u : 1u + (column * 3 + row) % 8u;
+        }
+        const TiledImport::Map wide = parseOk(mapJson(layerJson("Wide", 600, 40, csvData(gids)), tilesetJson(1, "tiles"), 600, 40));
+        entt::registry registry3;
+        const auto chunks = TiledImport::Instantiate(registry3, wide);
+        CHECK_EQ(chunks.size(), 3u);
+        uint32_t widest = 0;
+        for (const entt::entity chunk : chunks) {
+            const auto& tilemap = registry3.get<TilemapComponent>(chunk);
+            widest = std::max(widest, std::max(tilemap.width, tilemap.height));
+            CHECK_MSG(tilemap.cellCount() <= TilemapComponent::kMaxCells, "each chunk fits the cap of a tilemap");
+        }
+        CHECK_MSG(widest <= 256u, "of at most 256 cells a side: " + std::to_string(widest));
+        bool same = true;
+        for (uint32_t row = 0; row < 40 && same; ++row) {
+            for (uint32_t column = 0; column < 600 && same; ++column) {
+                const uint32_t gid = gids[static_cast<size_t>(row) * 600 + column];
+                const int32_t expectedCell = gid == 0 ? TilemapComponent::kEmpty : TilemapComponent::MakeCell(gid - 1);
+                same = cellOf(registry3, chunks, column, row) == expectedCell;
+            }
+        }
+        CHECK_MSG(same, "the union of the chunks is the source, cell for cell, at the offsets they were placed at");
+    }
+}
+
+
 int main() {
     testAFreshMapIsEmptyEverywhereAndDrawsNothing();
     testSetGrowsTheVectorAndRefusesTheOutside();
@@ -886,5 +1292,12 @@ int main() {
     testANeverWrittenMapAndOneFilledWithEmptiesHashAlike();
     testAnInactiveMapIsNeitherBakedNorUploaded();
 
-    return test::summary("test_tilemap", 100);
+    testTiledJsonCsvLayerBecomesCellsWithFlipsAndGids();
+    testTiledBase64ZlibLayerDecodesToTheSameCells();
+    testTiledThingsTheAtlasCannotHoldAreRefusedByName();
+    testTiledExternalTilesetsAreLoadedFromJsonAndRefusedFromXml();
+    testTiledLayerOrderBecomesSortKey();
+    testTiledTileClassesFillTheCollisionTableAndLayersSplitPerTilesetAndChunk();
+
+    return test::summary("test_tilemap", 200);
 }

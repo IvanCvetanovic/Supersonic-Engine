@@ -31,6 +31,11 @@
 // prisms), each a few metres long, the world not stepped. Its checksum is over every bit the casts return (fraction, point, normal,
 // entity, flags). It has its own generator and its own scene, so that it and scene D never share a line.
 //
+// Scene F (S35, printed as `tiles`) is a tile map: 256 x 64 cells (platforms of solid cells with gaps, a floor two cells deep) with 200 dynamic crates dropped onto it, so that
+// every crate is one pair with the map's single proxy and what a step costs is the cells under each. Its checksum is over the crates' bodies, as scenes A to C are. It is
+// printed and PINNED NOWHERE: tools/verify-bench-checksums.sh holds the four of the older scenes, and this one waits until the owner's two laptops agree on it (the handoff says how).
+// No existing scene has a TilemapColliderComponent, so none of the four held checksums can move because of it.
+//
 // Release only: a Debug timing measures the checks, not the engine.
 #include "core/PhysicsSystem.hpp"
 #include "core/PhysicsSettings.hpp"
@@ -364,6 +369,34 @@ int main() {
         const double ms = timeSteps(5, 40, [&] { uint64_t ignored = 0; casts(false, ignored); });
         std::printf("casts    %7.3f ms/iter  checksum %016llx  hits %zu  (100 capsule casts and 100 box casts, 120 colliders)\n", ms, (unsigned long long)sum, oneIteration);
         std::remove((std::filesystem::temp_directory_path() / "supersonic_bench_prism_e.obj").string().c_str());
+    }
+    // F (S35): 200 crates on a 256 x 64 tile map.
+    {
+        entt::registry r;
+        const auto map = r.create();
+        r.emplace<TransformComponent>(map).position = glm::vec3(0.0f, 64.0f, 0.0f);
+        auto& tiles = r.emplace<TilemapComponent>(map);
+        tiles.atlasColumns = 1;
+        tiles.Resize(256, 64);
+        for (uint32_t row = 0; row < 64; ++row) {
+            const bool floor = row >= 62;
+            const bool platformRow = row == 20 || row == 32 || row == 44 || row == 56;
+            for (uint32_t column = 0; column < 256; ++column) {
+                // Platforms of sixteen cells with sixteen of gap, each row shifted a little so that the gaps do not line up.
+                const bool platform = platformRow && ((column + row * 3) / 16) % 2 == 0;
+                if (floor || platform) tiles.Set(column, row, TilemapComponent::MakeCell(0));
+            }
+        }
+        r.emplace<TilemapColliderComponent>(map);
+        // Integer arithmetic only: mt19937 is specified, the distributions are not.
+        std::mt19937 rng(11);
+        for (int i = 0; i < 200; ++i) {
+            const float x = 1.0f + static_cast<float>(rng() % 2500u) * 0.1f;
+            const float y = 46.0f + static_cast<float>(rng() % 170u) * 0.1f;
+            box(r, glm::vec3(x, y, 0.0f), 1.0f, glm::vec3(0.8f));
+        }
+        const double ms = timeSteps(60, 600, [&] { PhysicsSystem::Update(r, dt); });
+        std::printf("tiles    %7.3f ms/step  checksum %016llx\n", ms, (unsigned long long)checksum(r));
     }
     return 0;
 }

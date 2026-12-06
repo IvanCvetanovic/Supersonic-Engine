@@ -1684,6 +1684,59 @@ static void testAnInactiveColliderAndJointAreNotDrawn() {
     CHECK_EQ(off.jointLines, 0u);
 }
 
+// S35: a tile map is drawn as what the solver collides, its EXPOSED edges: the outline of a block, not the grid; a slope as its hypotenuse and its uncovered legs; a one-way
+// slab as its four edges; a map that another collider on its entity overrules not at all; and it is drawn where its entity's matrix puts it.
+static void testATileMapIsDrawnAsItsExposedEdges() {
+    entt::registry registry;
+    const auto map = registry.create();
+    registry.emplace<TransformComponent>(map).position = glm::vec3(10.0f, 5.0f, 0.0f);
+    auto& tiles = registry.emplace<TilemapComponent>(map);
+    tiles.atlasColumns = 3;
+    tiles.Resize(6, 3);
+    // A 2 x 2 block at columns 0 and 1 (rows 0 and 1), a one-way slab at column 3 row 0, a slope (rises to the right) at column 4 row 0 and another on top of nothing at column 5 row 2.
+    for (uint32_t row = 0; row < 2; ++row) {
+        for (uint32_t column = 0; column < 2; ++column) tiles.Set(column, row, TilemapComponent::MakeCell(0));
+    }
+    tiles.Set(3, 0, TilemapComponent::MakeCell(1));
+    tiles.Set(4, 0, TilemapComponent::MakeCell(2));
+    tiles.Set(5, 0, TilemapComponent::MakeCell(0));
+    auto& collider = registry.emplace<TilemapColliderComponent>(map);
+    collider.shapes = {static_cast<uint8_t>(TileShape::Solid), static_cast<uint8_t>(TileShape::OneWayTop), static_cast<uint8_t>(TileShape::Slope45)};
+    TransformSystem::UpdateWorldTransforms(registry);
+
+    WorldShapes shapes;
+    const DebugDrawStats stats = DebugDraw::Emit(registry, shapes, collidersOnly(), nullptr);
+    // The block: its perimeter, 8 unit edges (not 16: the four it shares are not surfaces). The slab: 4. The slope: the hypotenuse, the bottom leg, and its right leg is covered by
+    // the solid cell beside it, so 2. The solid cell at column 5: its left face is covered by the slope's leg, so 3.
+    CHECK_MSG(static_cast<int>(stats.colliderLines) == 8 + 4 + 2 + 3, "the exposed edges of the cells: " + std::to_string(stats.colliderLines));
+    // Where the entity's matrix puts it: the block's corner at the map's origin is at (10, 5), and its far corner two cells away along +x and down -y.
+    bool sawOrigin = false, sawFar = false;
+    for (const glm::vec3& p : pointsOf(shapes)) {
+        if (glm::length(p - glm::vec3(10.0f, 5.0f, 0.0f)) < 1e-4f) sawOrigin = true;
+        if (glm::length(p - glm::vec3(12.0f, 3.0f, 0.0f)) < 1e-4f) sawFar = true;
+    }
+    CHECK_MSG(sawOrigin && sawFar, "through the entity's matrix");
+
+    // A box on the same entity overrules the map: only the box is drawn.
+    registry.emplace<BoxColliderComponent>(map);
+    WorldShapes boxOnly;
+    const DebugDrawStats withBox = DebugDraw::Emit(registry, boxOnly, collidersOnly(), nullptr);
+    CHECK_EQ(static_cast<int>(withBox.colliderLines), 12);
+    registry.remove<BoxColliderComponent>(map);
+
+    // And the contact arrow of a body on the map has a place to start: the map's bounds are known.
+    const auto crate = registry.create();
+    registry.emplace<TransformComponent>(crate).position = glm::vec3(10.5f, 5.5f, 0.0f);
+    registry.emplace<BoxColliderComponent>(crate);
+    registry.emplace<RigidBodyComponent>(crate);
+    TransformSystem::UpdateWorldTransforms(registry);
+    PhysicsSystem::Contact contact;
+    contact.a = map;
+    contact.b = crate;
+    glm::vec3 where(0.0f);
+    CHECK_MSG(DebugDraw::ContactPoint(registry, contact, where), "a contact with a tile map is drawn from the middle of where the bounds overlap");
+}
+
 static void runTests() {
     testTheTwoShapePipelinesDifferInTheDepthTestAlone();
     testEveryOtherPipelineKeepsTheDepthTestItHad();
@@ -1693,6 +1746,7 @@ static void runTests() {
     testAHullIsDrawnWhereTheSolverCollidesWithIt();
     testAHeightfieldIsDrawnWithOneUniformScale();
     testAHeightfieldIsHeldToTheSolverInExtentAndInHeight();
+    testATileMapIsDrawnAsItsExposedEdges();
     testOnlyTheColliderThatCollidesIsDrawn();
     testTheClassColoursAndThePass();
     testJointAnchorsAreWhereTheSolverHoldsThem();

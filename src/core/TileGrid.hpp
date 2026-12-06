@@ -110,6 +110,9 @@ public:
     static bool ApplySeamRule(const TilemapComponent& map, const TilemapColliderComponent& collider, uint32_t column, uint32_t row, const ShapeInfo& info,
                               const glm::vec3& position, glm::vec3& normal);
 
+    // Which of a cell's faces a neighbour covers, as a mask (bit 0 left, 1 right, 2 top, 3 bottom): what the debug view leaves undrawn, because a face that is covered is not a surface.
+    static unsigned CoveredFaces(const TilemapComponent& map, const TilemapColliderComponent& collider, uint32_t column, uint32_t row, const ShapeInfo& info);
+
     // Whether a local point is inside a cell's solid, and which cell. The edge counts.
     static bool ContainsPoint(const TilemapComponent& map, const TilemapColliderComponent& collider, const glm::vec3& point,
                               uint32_t* cell = nullptr);

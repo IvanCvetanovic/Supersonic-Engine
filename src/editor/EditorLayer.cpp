@@ -24,6 +24,7 @@
 #include "core/TransformSystem.hpp"
 #include "renderer/Frustum.hpp"
 #include "core/Raycast.hpp"
+#include "core/TiledImport.hpp"
 #include "core/TilemapSystem.hpp"
 #include "core/TimeControl.hpp"
 #include "core/TimeTravelDebugger.hpp"
@@ -37,6 +38,7 @@
 #include <cmath>
 #include <cstring>
 #include <filesystem>
+#include <fstream>
 #include <iostream>
 #include <sstream>
 
@@ -550,6 +552,9 @@ void EditorLayer::BuildUI(entt::registry& registry, Window& window) {
                 requestGuarded(registry, window, GuardedAction::NewScene);
             }
             ImGui::Separator();
+            if (ImGui::MenuItem("Import Tiled Map...", nullptr, false, canEdit)) {
+                m_showImportTiled = true;
+            }
             if (ImGui::MenuItem("Import Assets")) {
                 // Mints an identity for anything under assets/ that has none,
                 // and recovers the identity of anything that was renamed
@@ -1424,6 +1429,55 @@ void EditorLayer::BuildUI(entt::registry& registry, Window& window) {
             pathBuffer[0] = '\0';
             ImGui::CloseCurrentPopup();
         }
+        ImGui::EndPopup();
+    }
+
+    // Import Tiled Map (S35). A path to a Tiled JSON map, relative to the project root; the tilesets and images it names are looked for beside it. The importer is the only
+    // place a file is read and it treats the file as hostile (core/TiledImport.hpp): what it refuses is said in the status line, naming the layer or tileset, and nothing is
+    // made. What it makes is ordinary entities, one per layer and tileset and chunk, and it is one undo step like any other edit of the scene.
+    if (m_showImportTiled) {
+        ImGui::OpenPopup("Import Tiled Map");
+        m_showImportTiled = false;
+    }
+    if (ImGui::BeginPopupModal("Import Tiled Map", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+        static char mapPath[512] = {};
+        static float pixelsPerUnit = 16.0f;
+        ImGui::TextDisabled("A Tiled map saved as JSON (.tmj or .json), relative to the project root.");
+        ImGui::TextDisabled("Orthogonal and finite; tilesets embedded or .tsj files beside it; zlib or plain base64 or CSV layers.");
+        ImGui::SetNextItemWidth(420.0f);
+        ImGui::InputText("##tiledpath", mapPath, sizeof(mapPath));
+        ImGui::DragFloat("Pixels per unit", &pixelsPerUnit, 0.5f, 1.0f, 1024.0f);
+        if (ImGui::Button("Import", ImVec2(120, 0))) {
+            std::string text;
+            {
+                std::ifstream in(mapPath, std::ios::binary | std::ios::ate);
+                const std::streamoff size = in ? static_cast<std::streamoff>(in.tellg()) : -1;
+                if (size >= 0 && static_cast<uint64_t>(size) <= TiledImport::kMaxJsonBytes) {
+                    text.resize(static_cast<size_t>(size));
+                    in.seekg(0);
+                    in.read(text.data(), size);
+                }
+            }
+            if (text.empty()) {
+                SetStatus(std::string("Import Tiled Map: '") + mapPath + "' could not be read (missing, empty or over the size cap).", true);
+            } else {
+                TiledImport::Map imported;
+                std::string error;
+                const std::string directory = std::filesystem::path(mapPath).parent_path().generic_string();
+                if (!TiledImport::Parse(text, directory, imported, error)) {
+                    SetStatus("Import Tiled Map: " + error, true);
+                } else {
+                    TiledImport::Options options;
+                    options.pixelsPerUnit = pixelsPerUnit;
+                    const auto made = TiledImport::Instantiate(registry, imported, options);
+                    if (!made.empty()) m_hierarchyPanel.SetSelectedEntity(made.front());
+                    SetStatus("Imported " + std::to_string(imported.layers.size()) + " tile layer(s) as " + std::to_string(made.size()) + " tilemap entit" + (made.size() == 1 ? "y" : "ies") + ".");
+                }
+            }
+            ImGui::CloseCurrentPopup();
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Cancel", ImVec2(120, 0))) ImGui::CloseCurrentPopup();
         ImGui::EndPopup();
     }
 

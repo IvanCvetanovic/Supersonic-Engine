@@ -309,6 +309,7 @@ private:
 
     SceneManager* m_sceneManager{nullptr};
     bool m_showSaveAs{false};
+    bool m_showImportTiled{false};   // File > Import Tiled Map...: a path, read by TiledImport (S35)
 
     bool m_consoleShowInfo{true};
     bool m_consoleShowWarnings{true};

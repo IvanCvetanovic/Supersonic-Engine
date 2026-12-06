@@ -11,6 +11,7 @@
 #include "core/ConvexDecomposition.hpp"
 #include "core/ConvexHullCache.hpp"
 #include "core/Heightfield.hpp"
+#include "core/TileGrid.hpp"
 #include "core/HeightfieldCache.hpp"
 #include "core/Joints.hpp"
 
@@ -48,6 +49,65 @@ glm::vec4 classColour(const entt::registry& registry, entt::entity entity, bool 
     if (rigid->isKinematic) return palette.kinematic;
     if (rigid->isSleeping) return palette.sleeping;
     return palette.dynamicBody;
+}
+
+// A TILE MAP (S35) is a collider that has no Kind: the Kind enum is the collider tool's, which has handles for each, and a map has none to drag. What the solver collides is its
+// cells' EXPOSED edges (a face that a solid neighbour covers is not a surface: core/TileGrid.hpp), drawn in the map's plane, in the world through the entity's matrix. A map is a
+// map only when nothing else on its entity is solid, which is what kindOf == None says.
+bool isTileMapCollider(const entt::registry& registry, entt::entity entity) {
+    return registry.all_of<TilemapColliderComponent, TilemapComponent>(entity) && kindOf(registry, entity) == Kind::None;
+}
+
+// Every segment of the outline, in the map's own space, as visit(from, to): a Solid cell's four edges, a OneWayTop's quarter-slab, a slope's hypotenuse and legs, each edge only
+// where nothing covers it. Row-major, the order the solver walks the cells in.
+template <typename Visitor>
+void forEachTileSegment(const TilemapComponent& tiles, const TilemapColliderComponent& collider, Visitor&& visit) {
+    TileGrid::ForEachCandidate(tiles, collider, TileGrid::LocalMin(tiles, collider), TileGrid::LocalMax(tiles, collider),
+                               [&](uint32_t column, uint32_t row, const TileGrid::ShapeInfo& info) {
+        const unsigned covered = TileGrid::CoveredFaces(tiles, collider, column, row, info);
+        const float left = static_cast<float>(column), right = left + 1.0f;
+        const float top = -static_cast<float>(row), bottom = top - 1.0f;
+        const auto edge = [&](bool drawn, float x0, float y0, float x1, float y1) {
+            if (drawn) visit(glm::vec3(x0, y0, 0.0f), glm::vec3(x1, y1, 0.0f));
+        };
+        switch (info.shape) {
+        case TileShape::Solid:
+            edge((covered & 1u) == 0u, left, bottom, left, top);
+            edge((covered & 2u) == 0u, right, bottom, right, top);
+            edge((covered & 4u) == 0u, left, top, right, top);
+            edge((covered & 8u) == 0u, left, bottom, right, bottom);
+            break;
+        case TileShape::OneWayTop: {
+            const float under = top - 0.25f;
+            edge((covered & 1u) == 0u, left, under, left, top);
+            edge((covered & 2u) == 0u, right, under, right, top);
+            edge((covered & 4u) == 0u, left, top, right, top);
+            edge(true, left, under, right, under);
+            break;
+        }
+        case TileShape::Slope45: {
+            // The right angle's corner is at the bottom (or the top, for a ceiling) on the side the flip names; the legs run from it along the cell's edges.
+            const float cornerX = info.flipH ? left : right, farX = info.flipH ? right : left;
+            const float cornerY = info.flipV ? top : bottom, farY = info.flipV ? bottom : top;
+            edge((covered & (info.flipH ? 1u : 2u)) == 0u, cornerX, cornerY, cornerX, farY);
+            edge((covered & (info.flipV ? 4u : 8u)) == 0u, cornerX, cornerY, farX, cornerY);
+            edge(true, farX, cornerY, cornerX, farY);
+            break;
+        }
+        case TileShape::Empty:
+            break;
+        }
+    });
+}
+
+void drawTileMap(WorldShapes& shapes, const TilemapComponent& tiles, const TilemapColliderComponent& collider, const glm::mat4& world, const glm::vec4& colour, WorldShapePass pass) {
+    // WHOLE OR NOT AT ALL, as a hull is: the room for every line is asked for first.
+    size_t lines = 0;
+    forEachTileSegment(tiles, collider, [&](const glm::vec3&, const glm::vec3&) { ++lines; });
+    if (lines == 0 || !shapes.ReserveLines(lines)) return;
+    forEachTileSegment(tiles, collider, [&](const glm::vec3& a, const glm::vec3& b) {
+        shapes.AddLine(glm::vec3(world * glm::vec4(a, 1.0f)), glm::vec3(world * glm::vec4(b, 1.0f)), colour, pass);
+    });
 }
 
 WorldShapePass passOf(const DebugDrawSettings& settings) {
@@ -209,6 +269,19 @@ bool boundsOf(entt::registry& registry, entt::entity entity, Bounds& out) {
     }
     case Kind::None:
         break;
+    }
+    // A tile map has no Kind: its bounds are the grid's own box through the matrix, which is what a contact arrow's "middle of where the bounds overlap" needs of it.
+    if (isTileMapCollider(registry, entity)) {
+        const auto& tiles = registry.get<TilemapComponent>(entity);
+        const auto& collider = registry.get<TilemapColliderComponent>(entity);
+        if (!TileGrid::Valid(tiles, collider)) return false;
+        const glm::vec3 low = TileGrid::LocalMin(tiles, collider);
+        const glm::vec3 high = TileGrid::LocalMax(tiles, collider);
+        for (int corner = 0; corner < 8; ++corner) {
+            const glm::vec3 local((corner & 1) ? high.x : low.x, (corner & 2) ? high.y : low.y, (corner & 4) ? high.z : low.z);
+            growBy(out, glm::vec3(*world * glm::vec4(local, 1.0f)), first);
+        }
+        return true;
     }
     return false;
 }
@@ -403,6 +476,14 @@ uint32_t EmitColliders(entt::registry& registry, WorldShapes& shapes, const Debu
         if (anyInactive && !Activation::IsActive(registry, entity)) continue;
         emitColliderLines(registry, shapes, entity, kind, settings, palette);
     }
+    // The tile maps (S35), which have no Kind: the entities that carry a map's collider and no other.
+    for (const entt::entity entity : registry.view<TilemapColliderComponent, WorldTransformComponent>()) {
+        if (!isTileMapCollider(registry, entity)) continue;
+        if (anyInactive && !Activation::IsActive(registry, entity)) continue;
+        const auto& collider = registry.get<TilemapColliderComponent>(entity);
+        drawTileMap(shapes, registry.get<TilemapComponent>(entity), collider, registry.get<WorldTransformComponent>(entity).matrix,
+                    classColour(registry, entity, collider.isTrigger, palette), passOf(settings));
+    }
     return linesSince(shapes, before);
 }
 
@@ -411,7 +492,13 @@ uint32_t EmitColliderOf(entt::registry& registry, WorldShapes& shapes, entt::ent
     const size_t before = shapes.LineCount();
     if (entity == entt::null || !registry.valid(entity) || !registry.all_of<WorldTransformComponent>(entity)) return 0;
     const Kind kind = kindOf(registry, entity);
-    if (kind == Kind::None) return 0;
+    if (kind == Kind::None) {
+        if (!isTileMapCollider(registry, entity)) return 0;
+        const auto& collider = registry.get<TilemapColliderComponent>(entity);
+        drawTileMap(shapes, registry.get<TilemapComponent>(entity), collider, registry.get<WorldTransformComponent>(entity).matrix,
+                    classColour(registry, entity, collider.isTrigger, palette), passOf(settings));
+        return linesSince(shapes, before);
+    }
     // As EmitColliders does, and for the same reason: the terrain cache is keyed by descriptor, so a tool that draws the selected field every
     // frame while a height slider is dragged would otherwise grow it without a bound in edit mode, where no solver step trims it.
     HeightfieldCache::For(registry).Trim();

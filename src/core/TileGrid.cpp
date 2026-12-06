@@ -242,6 +242,10 @@ bool TileGrid::IsSeamNormal(const TilemapComponent& map, const TilemapColliderCo
     return false;
 }
 
+unsigned TileGrid::CoveredFaces(const TilemapComponent& map, const TilemapColliderComponent& collider, uint32_t column, uint32_t row, const ShapeInfo& info) {
+    return coveredFaces(map, collider, column, row, info);
+}
+
 bool TileGrid::ApplySeamRule(const TilemapComponent& map, const TilemapColliderComponent& collider, uint32_t column, uint32_t row, const ShapeInfo& info,
                              const glm::vec3& position, glm::vec3& normal) {
     return seamRule(coveredFaces(map, collider, column, row, info), column, row, position, normal);
