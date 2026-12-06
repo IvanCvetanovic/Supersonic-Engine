@@ -2759,7 +2759,15 @@ a capsule lying along a face has the face's normal and not one a millimetre off 
 the solver's functions approximate, so a cast agrees with the solver wherever the solver is right and does
 not inherit its holes (OverlapShape's header says about one overlapping pair in a thousand; `test_shapecast`'s
 corpus finds none of them in a cast). The solver's functions are still what asks whether a shape STARTS
-overlapping.
+overlapping, and **that hole is the cast's**: the review pass's independent double-precision oracle (3000
+random scenes, a shape started deeper than 16 mm inside its target) found the start not reported as an overlap
+in 12 of 279 for a capsule inside a box (8 as no hit at all, 4 as a hit at fraction 0 with no flag because the
+solver put its depth inside the band), 4 of 267 for a capsule inside a hull piece, and 1 of 247 for a box started
+inside a capsule, and in none of the other nine pairs (2138 starts). It is not a thin-shape problem (a capsule
+whose axis crosses a plate 1 cm to 1 m thick was found in every one of 9835). The exact segment-to-solid
+distance the sweep owns would answer these starts too, and is not used for them, because the cast would then
+disagree with `OverlapShapeHits` and with what the solver pushes apart; closing it is a decision for whoever
+changes the solver's capsule functions.
 
 **Touching, resting, overlapping.** The solver lets a resting body sink up to `kSlop`
 (5 mm) into what it stands on before it pushes anything apart, so a cast from a body at rest has to
@@ -2794,6 +2802,22 @@ swept collision (§7m). **Concave level geometry is not exact until the triangle
 `ConvexHullColliderComponent` is cast as the pieces the solver collides (its convex decomposition, at most eight), which is the
 shape the solver stands on and not the mesh it was made from, and there is no collider kind that is a concave mesh to refuse; when HP11 lands the cast needs
 a path for it (the four-place change below). Not thread-safe, and not re-entrant (below).
+
+**Measured limits (the review pass's independent oracle: double precision, GJK distances, nothing shared with the engine; 3000 random scenes, 58285 targets, and
+terrain fuzzes of 40000 scenes per seed).** None is a defect that was left: each is the stated model, with the size it was measured at.
+
+- *The grazing cut is an angle and not a distance.* A motion within `kGrazingCos` (1e-4 rad) of a surface's tangent is sliding, so a shape that flies 40 m along a floor 2 mm above it with a
+  downward slope of 9e-5 rad is not stopped (the truth is a touch at 22 m); at 1.1e-4 it is, at fraction 0.45454. The most a cast can pass into a surface this way is `|motion| * 1e-4`: 4 mm over 40 m,
+  0.1 m over 1000 m. A cut by distance instead (a hit whenever the gap is within the tolerance, however grazing) was considered and refused: a character that rests on a floor and walks along it is
+  always within the tolerance of it, and `testTouchingGrazingAndSeparatingAreNotHits` holds that it is not stopped.
+- *The tolerance grows with the coordinates, and beyond the supported world it is large.* It is `max(1e-4, 16 * FLT_EPSILON * M)` with M the largest coordinate in the cast: 2 mm at the 1000 m limit, 0.2 m at 1e5 m, 1.9 m at 1e6 m, where
+  a sphere 1.5 m from a wall is already within it and is reported touching at distance 0. A cast of that size is outside the documented world (a game with one recentres) and is not refused or clamped.
+- *A normal is as exact as the coordinates it comes from.* For a shape a few millimetres thick at 500 to 900 m (a float step there is 6e-5 m) the oracle measured a normal off by up to 9.5 degrees; for shapes of
+  ordinary size at ordinary coordinates the worst was 0.6 degrees. The fraction is held to the tolerance either way.
+- *The slab under a terrain's surface is not swept from any side*: the one terrain case left in the fuzz (the seed 2 capsule, scene 35260) is a capsule that enters the slab from the side at the edge of the grid.
+- *A hull is cast as the solver builds it.* `ConvexHull` merges near-coplanar triangles into one face, and in 18 of the oracle's random hulls a merged face's vertices lie off one plane by more than 2e-5 m. The cast (like
+  the solver) uses the merged polygon's plane, the oracle skips those 25 targets (it cannot hold a non-planar face to anything), and nothing here repairs the builder.
+- *Start-overlap holes are the solver's* (above): 12 of 279 for a capsule inside a box, 4 of 267 inside a hull piece, 1 of 247 for a box inside a capsule; none in the other nine pairs.
 
 Every query walks every collider in the registry, in the solver's gather order.
 There is no acceleration structure, so a script that raycasts once per entity

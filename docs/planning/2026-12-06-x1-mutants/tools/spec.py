@@ -96,11 +96,11 @@ m('X39-box-vs-capsule-not-flipped', SS, [('            if (pose.found) {\n      
   'box against a capsule target: the segment-to-solid pose is not turned around')
 
 # ---- ShapeSweep.cpp: terrain --------------------------------------------------------------------------------
-m('X40-back-faces-hit', SS, [('    if (outcome.hit && !outcome.pose.front) outcome.hit = false;', '')],
+m('X40-back-faces-hit', SS, [('        if (!outcome.hit || !outcome.pose.front) {', '        if (!outcome.hit) {')],
   'a triangle is hit from behind')
 m('X41-front-always', SS, [('        pose.front = along > 0.0f || distanceSquared <= kEpsilon;', '        pose.front = true;')],
   'the front-side test is always true')
-m('X42-edge-contacts-kept', SS, [('        if (feature != nullptr && !candidate.pose.face && faceContactAt(*feature, candidate.t)) return;', '')],
+m('X42-edge-contacts-kept', SS, [('        if (outcome.pose.face || !dropped(point)) return outcome;', '        return outcome;')],
   'an edge contact is not dropped where the shape has a face contact (flat ground leans at every seam)')
 m('X43-farthest-pair-wins', SS, [('        if (!best.hit || candidate.t < best.t) best = candidate;', '        if (!best.hit || candidate.t > best.t) best = candidate;')],
   'the answer is the farthest terrain pair that was hit, not the nearest')
@@ -128,7 +128,7 @@ m('Q02-resting-is-overlapping', PQ, [('overlap.depth > options.initialOverlapDep
   'any depth is an overlap: the resting band is ignored')
 m('Q03-initial-overlap-always-reported', PQ, [('        if (!options.reportInitialOverlap) return false;\n', '')],
   'reportInitialOverlap = false does not skip the target')
-m('Q04-initial-overlap-normal-flipped', PQ, [('        out.normal = overlap.normal;\n', '        out.normal = -overlap.normal;\n')],
+m('Q04-initial-overlap-normal-flipped', PQ, [('        out.normal = unitNormal(overlap.normal);\n', '        out.normal = -unitNormal(overlap.normal);\n')],
   'a buried shape\'s normal points into the target')
 m('Q05-initial-overlap-no-depth', PQ, [('        out.penetration = overlap.depth;\n', '')],
   'a buried shape reports no depth')
@@ -225,6 +225,117 @@ m('A03-axis-overlap-is-the-score', 'CollisionSAT.cpp', [('    manifold.axisOverl
   'CollideObbObb reports the handicapped score the contest used and not the overlap measured', AX)
 m('A04-axis-overlap-is-point-depth', 'CollisionHull.cpp', [('    manifold.axisOverlap = best.overlap;\n    manifold.speculative = best.overlap < 0.0f;', '    manifold.speculative = best.overlap < 0.0f;')],
   'CollideHullHull leaves axisOverlap for the clipped depth to stand in for (it is set after the clip, from the first point)', AX)
+
+# ---- The review pass (6 December 2026): the mirrored hull, the terrain pair's resume, the unit normal, the resting band --------------------------------
+# One deliberate defect each in the code the review pass added or changed. Gates are named: the hull ones go through test_convexhull as well as test_shapecast.
+CH = 'CollisionHull.cpp'
+HULLG = ['test_convexhull', 'test_shapecast']
+_FACE = 'if (mirrored ? side < 0.0f : side > 0.0f) {'
+m('N01-mirrored-never', CH, [('    const bool mirrored = glm::determinant(hull.basis) < 0.0f;', '    const bool mirrored = false;')],
+  'a hull scaled by an odd number of negative axes is not recognised as mirrored: its faces have no interior again (the original defect)', HULLG)
+m('N02-mirrored-always', CH, [('    const bool mirrored = glm::determinant(hull.basis) < 0.0f;', '    const bool mirrored = true;')],
+  'every hull is taken for mirrored: an ordinary hull then has no interior to its faces', HULLG)
+m('N03-mirrored-wrong-sign', CH, [('    const bool mirrored = glm::determinant(hull.basis) < 0.0f;', '    const bool mirrored = glm::determinant(hull.basis) > 0.0f;')],
+  'the determinant\'s sign is read backwards', HULLG)
+m('N04-mirrored-lost-inside', CH, [('        return closestPointOnFace(hull, exitFace, point, mirrored);', '        return closestPointOnFace(hull, exitFace, point, false);')],
+  'the way out of a mirrored hull (a point inside it) is computed without the mirror', HULLG)
+m('N05-mirrored-lost-outside', CH, [('        const glm::vec3 candidate = closestPointOnFace(hull, i, point, mirrored);', '        const glm::vec3 candidate = closestPointOnFace(hull, i, point, false);')],
+  'the nearest point of a point outside a mirrored hull is computed without the mirror', HULLG)
+m('N06-mirrored-edge-test-ignored', CH, [(_FACE, 'if (side > 0.0f) {')],
+  'the polygon test reads the winding and never asks whether the basis is mirrored', HULLG)
+m('N07-mirrored-edge-test-swapped', CH, [(_FACE, 'if (mirrored ? side > 0.0f : side < 0.0f) {')],
+  'the two senses of the polygon test are exchanged', HULLG)
+
+# ShapeSweep.cpp: the terrain pair (sweepFeatureTriangle)
+_POSE_N = 'pose.normal = !onSurface ? -(offset / distance) : -normal;'
+m('N10-surface-normal-from-rounding', SS, [(_POSE_N, 'pose.normal = distance > 0.0f ? -(offset / distance) : -normal;')],
+  'a feature on the triangle takes its normal from the offset of a few ulps (the radius-0 corner that lands on a face reads as a graze)')
+m('N11-surface-never', SS, [('        const bool onSurface = distance <= tolerance;', '        const bool onSurface = false;')],
+  'no feature is ever on the surface: the offset decides the normal and the face flag whatever the distance')
+m('N12-surface-is-zero', SS, [('        const bool onSurface = distance <= tolerance;', '        const bool onSurface = distanceSquared <= kEpsilon;')],
+  'on the surface means no distance at all, not within the tolerance')
+m('N13-face-ignores-surface', SS, [('        pose.face = onSurface || along * along >= distanceSquared * (1.0f - 1.0e-4f);', '        pose.face = along * along >= distanceSquared * (1.0f - 1.0e-4f);')],
+  'a feature on the triangle is a face contact only if its rounding offset is along the normal')
+m('N14-face-only-on-surface', SS, [('        pose.face = onSurface || along * along >= distanceSquared * (1.0f - 1.0e-4f);', '        pose.face = onSurface;')],
+  'a face contact is only one within the tolerance (a sphere meets a face from outside with an edge\'s fate)')
+m('N15-face-always', SS, [('        pose.face = onSurface || along * along >= distanceSquared * (1.0f - 1.0e-4f);', '        pose.face = true;')],
+  'every contact is a face contact, so the face-over-edge rule never drops an edge (flat ground has seams)')
+m('N16-front-without-epsilon', SS, [('        pose.front = along > 0.0f || distanceSquared <= kEpsilon;', '        pose.front = along > 0.0f;')],
+  'a feature exactly on the triangle is behind it')
+m('N20-drop-ends-the-pair', SS, [('        const float next = std::min(outcome.t + std::max(inPlane, tolerance) / (approach * length), maxFraction);', '        const float next = outcome.t;')],
+  'a dropped edge ends the pair (the behaviour before the pass: a resting shape tunnels a crease)')
+m('N21-resume-ignores-approach', SS, [('std::max(inPlane, tolerance) / (approach * length)', 'std::max(inPlane, tolerance) / length')],
+  'the resume step forgets the cosine of the foot\'s approach (it stops short: still safe, more resumes)')
+m('N22-resume-tolerance-steps', SS, [('std::max(inPlane, tolerance) / (approach * length)', 'tolerance / (approach * length)')],
+  'the resume steps by a tolerance each time, not the foot\'s distance to the triangle (the net of resumes runs out)')
+m('N23-resume-no-floor', SS, [('std::max(inPlane, tolerance) / (approach * length)', 'inPlane / (approach * length)')],
+  'the resume step has no floor of a tolerance')
+m('N24-resume-overshoots', SS, [('std::max(inPlane, tolerance) / (approach * length)', 'std::max(inPlane, tolerance) * 3.0f / (approach * length)')],
+  'the resume step is three times the foot\'s distance: it can skip the face contact it is looking for')
+m('N25-resume-once', SS, [('constexpr int kMaxEdgeResumes = 16;', 'constexpr int kMaxEdgeResumes = 1;')],
+  'a pair is resumed at most once')
+m('N26-resume-never-attempts', SS, [('constexpr int kMaxEdgeResumes = 16;', 'constexpr int kMaxEdgeResumes = 0;')],
+  'a pair is never swept at all')
+m('N27-resume-net-huge', SS, [('constexpr int kMaxEdgeResumes = 16;', 'constexpr int kMaxEdgeResumes = 100000;')],
+  'the net of resumes is a hundred thousand: no real crease takes two or three, so nothing reaches either number')
+m('N28-resume-no-approach-guard', SS, [('        const float approach = glm::dot(direction, toTriangle / inPlane);\n        if (!(approach > kGrazingCos)) return outcome;', '        const float approach = glm::dot(direction, toTriangle / inPlane);')],
+  'a foot that is not approaching the triangle in the plane is resumed anyway')
+m('N29-resume-past-the-end', SS, [('const float next = std::min(outcome.t + std::max(inPlane, tolerance) / (approach * length), maxFraction);', 'const float next = outcome.t + std::max(inPlane, tolerance) / (approach * length);')],
+  'a resume is not held to the fraction the sweep may reach')
+m('N30-dropped-contact-stays-a-hit', SS, [('        outcome.hit = false;\n        if (!(inPlane > 0.0f) || !(outcome.t < maxFraction)) return outcome;', '        if (!(inPlane > 0.0f) || !(outcome.t < maxFraction)) return outcome;')],
+  'a pair that ends after a dropped edge still reports that edge as a hit')
+m('N31-resume-no-length-guard', SS, [('        if (!(inPlane > 0.0f) || !(outcome.t < maxFraction)) return outcome;', '        if (!(outcome.t < maxFraction)) return outcome;')],
+  'a dropped contact whose foot is already on the edge divides by nothing')
+m('N32-iterations-not-summed', SS, [('        iterations += outcome.iterations;\n', '')],
+  'the oracle evaluations of the earlier resumes are not counted')
+m('N33-bisections-not-summed', SS, [('        bisections += outcome.bisections;\n', '')],
+  'the refinement steps of the earlier resumes are not counted')
+m('N34-dropped-asked-at-start', SS, [('        if (outcome.pose.face || !dropped(point)) return outcome;', '        if (outcome.pose.face || !dropped(feature.point)) return outcome;')],
+  'whether the feature has a face contact is asked where it started and not where the contact is')
+m('N36-faces-are-asked', SS, [('        if (outcome.pose.face || !dropped(point)) return outcome;', '        if (!dropped(point)) return outcome;')],
+  'a face contact is also asked whether it is dropped (it is, by itself)')
+m('N37-resume-start-ignored', SS, [('    float t = startT;\n    float safeT = startT;', '    float t = 0.0f;\n    float safeT = 0.0f;')],
+  'a resumed advance begins again from fraction 0 (the same first contact, forever)')
+# the face contact asked at a point
+_FC = '        field.ForEachTriangle(at - reach, at + reach, [&](const glm::vec3* triangle, uint32_t, uint32_t, int) {'
+m('N40-face-asked-near-the-start', SS, [(_FC, '        field.ForEachTriangle(feature.point - reach, feature.point + reach, [&](const glm::vec3* triangle, uint32_t, uint32_t, int) {')],
+  'the triangles asked about for a face contact are those around where the feature started, not around the contact')
+m('N41-face-from-behind', SS, [('            if (!(along > 0.0f || distanceSquared <= kEpsilon)) return;\n            if (std::sqrt(distanceSquared) - feature.radius > tolerance) return;', '            if (std::sqrt(distanceSquared) - feature.radius > tolerance) return;')],
+  'a triangle behind the feature counts as a face contact for the rule')
+m('N42-face-reach-zero', SS, [('            if (std::sqrt(distanceSquared) - feature.radius > tolerance) return;\n            if (along * along', '            if (std::sqrt(distanceSquared) - feature.radius > 0.0f) return;\n            if (along * along')],
+  'a face contact needs the feature to be on the triangle, not within the tolerance of it')
+m('N43-face-direction-loose', SS, [('            if (along * along >= distanceSquared * (1.0f - 1.0e-4f)) found = true;', '            if (along * along >= distanceSquared * 0.5f) found = true;')],
+  'a contact 45 degrees off the normal is a face contact')
+
+# PhysicsQueries.cpp: the unit normal and the resting band
+UN = 'PhysicsQueries.cpp'
+m('N50-normal-never-restored', UN, [('    if (std::fabs(lengthSquared - 1.0f) <= 1.0e-5f) return normal;\n    if (std::isfinite', '    return normal;\n    if (std::isfinite')],
+  'the normal of a collapsed placement is returned as it came (0 to 2 long)')
+m('N51-normal-always-normalised', UN, [('    if (std::fabs(lengthSquared - 1.0f) <= 1.0e-5f) return normal;\n', '')],
+  'every normal is divided by its length, a unit one included (a different last bit)')
+m('N52-normal-no-fallback', UN, [('    return glm::vec3(0.0f, 1.0f, 0.0f);\n}\n\nfloat largestAbsolute', '    return normal;\n}\n\nfloat largestAbsolute')],
+  'a normal with no length left is returned as it is (zero)')
+m('N53-normal-tolerance-wide', UN, [('if (std::fabs(lengthSquared - 1.0f) <= 1.0e-5f) return normal;', 'if (std::fabs(lengthSquared - 1.0f) <= 1.0e-1f) return normal;')],
+  'a normal 0.95 long is taken for unit')
+m('N54-normal-finite-guard-dropped', UN, [('    if (std::isfinite(lengthSquared) && lengthSquared > 1.0e-12f) return', '    if (lengthSquared > 1.0e-12f) return')],
+  'an infinite normal is divided by its length')
+m('N55-normal-min-length-zero', UN, [('lengthSquared > 1.0e-12f', 'lengthSquared > 0.0f')],
+  'a normal of 1e-7 is stretched to unit instead of falling back to up')
+m('N56-overlap-normal-not-restored', UN, [('        out.normal = unitNormal(overlap.normal);', '        out.normal = overlap.normal;')],
+  'the push-out normal of a start inside a collapsed box is not normalised')
+m('N57-swept-normal-not-restored', UN, [('    out.normal = unitNormal(result.normal);', '    out.normal = result.normal;')],
+  'the normal of a swept hit on a collapsed placement is not normalised')
+m('N60-band-two-and-a-half', UN, [('overlap.depth > options.initialOverlapDepth) {', 'overlap.depth > options.initialOverlapDepth * 2.5f) {')],
+  'the resting band is 3 cm: a start 1.25 or 3 cm deep is touching')
+m('N61-band-half', UN, [('overlap.depth > options.initialOverlapDepth) {', 'overlap.depth > options.initialOverlapDepth * 0.5f) {')],
+  'the resting band is 6 mm: a stack of two (9 mm) is an overlap')
+m('N62-band-option-ignored', UN, [('overlap.depth > options.initialOverlapDepth) {', 'overlap.depth > kShapeCastRestDepth) {')],
+  'the caller\'s own skin is ignored: the default band decides')
+m('N63-band-edge-inclusive-of-nothing', UN, [('overlap.depth > options.initialOverlapDepth) {', 'overlap.depth >= options.initialOverlapDepth) {')],
+  'a depth exactly the band is an overlap (an equivalent of float rounding for every depth the suite builds)')
+# the script glue, reached from the ABI: a non-converged cast cannot be built through the registry (README: Q24), so its bit is not held
+m('N70-not-converged-bit-dropped', 'ScriptEngine.cpp', [('(hit.converged ? 0u : SUPERSONIC_SHAPE_HIT_NOT_CONVERGED);', '0u;')],
+  'a cast that stopped at a cap does not say so through the script ABI (no cast the registry can build stops at one: a survivor, and why)', ['test_scriptabi'])
 
 # ---- The red run, again, for the cases written after the code ------------------------------------------------------
 # The first red run (the whole suite against a stub with the final signatures) is in the evidence folder. These put the SAME stubs back, one

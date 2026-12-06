@@ -101,7 +101,9 @@ struct PhysicsShape {
 // at most it, apart by at most a few times it). The tolerance a cast actually uses is SCALE-AWARE:
 // max(kShapeCastTolerance, 16 * FLT_EPSILON * M) with M the largest absolute coordinate among the cast shape, the end of its
 // motion and the target's bounds, so it is about 1 mm at 500 m (where one float step is 6e-5 m and an absolute 1e-4 would
-// stop converging) and about 2 mm at 1000 m, the documented limit of the supported world. A game with a larger world recentres.
+// stop converging) and about 2 mm at 1000 m, the documented limit of the supported world. A game with a larger world recentres: the
+// tolerance is 0.2 m at 1e5 m and 1.9 m at 1e6 m, where a target that near the start is touching at distance 0 (not refused, not clamped;
+// ARCHITECTURE.md 7l, "Measured limits", has this and the other sizes the review pass's oracle found).
 inline constexpr float kShapeCastTolerance = 1.0e-4f;
 
 // How deep a shape may sit in what it stands on and still be RESTING on it rather than overlapping it, in metres. The solver lets
@@ -407,7 +409,13 @@ public:
     // WHAT IT INHERITS. Whether a shape STARTS overlapping a target is the solver's own question (the function OverlapShapeHits asks), and a hole of
     // the solver's narrowphase there (OverlapShape's header: a capsule against a box or a hull misses about one overlapping pair in a thousand, where
     // its eight-pass projection has not converged) is a hole of the cast's: a shape buried in such a pair is not reported as overlapping, and its motion is swept from
-    // inside it (a motion into the target hits at fraction 0, one away from it finds nothing). The SWEEP itself does not inherit them: capsule against box, capsule
+    // inside it (a motion into the target hits at fraction 0, one away from it finds nothing). How often, for a cast: the X1 review pass's independent oracle
+    // (3000 random scenes, a capsule started deeper than 16 mm inside its target) found the solver's function not reporting it in 12 of 279 starts inside a box (8 as no
+    // hit at all, 4 as a hit at fraction 0 whose depth the solver put within the band) and 4 of 267 inside a hull piece, and a box started inside a capsule in 1 of 247
+    // (a hit at 0 with no flag); the other nine pairs (2138 starts) had none. The thousandth of OverlapShape's header is for a random placement, and a capsule that
+    // starts DEEP in a box is likelier to be one. A capsule whose axis crosses a plate 1 cm to 1 m thick was found in every one of 9835. It is the solver's hole and is
+    // left as it is: the exact test the sweep owns could answer it, and would make a cast disagree with OverlapShapeHits and with what the solver pushes apart.
+    // The SWEEP itself does not inherit them: capsule against box, capsule
     // against hull and box against capsule use an exact segment-to-solid distance, because the solver's functions report too large a gap for a capsule lying along a
     // face (ARCHITECTURE.md 7l). TERRAIN is swept in the solver's model: a sphere by its centre, a capsule by its TWO END SPHERES (a capsule lying across a ridge
     // touching neither end is not hit), a box by its eight corners as points against the triangles AND the surface's vertices against the box (a box sliding
