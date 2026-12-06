@@ -46,7 +46,7 @@ lines.append("## The mutants\n")
 lines.append("Ids: G `ColliderGeometry`, E `ColliderEdit`, R `Raycast`, Z `ColliderGizmo`, L `EditorLayer` and `InspectorPanel`.\n")
 lines.append("| Id | Defect | First pass | Final | Held by |\n|---|---|---|---|---|")
 for mid, m in spec.items():
-    f = first.get(mid, ["", "", "?", ""])
+    f = first.get(mid, ["", "", "(added after the first pass)", ""])
     g = final.get(mid, f)
     held = g[3].replace("|", "/")[:150]
     verdict_first = f[2]

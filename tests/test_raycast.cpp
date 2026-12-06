@@ -524,15 +524,23 @@ static void testRaySphereAndCapsuleAreExact() {
         state = state * 1664525u + 1013904223u;
         return low + (high - low) * (static_cast<float>((state >> 8) & 0xFFFFFFu) / 16777216.0f);
     };
+    // Each draw in its own statement, in order: C++ leaves the order of a call's arguments unspecified (GCC right to left, Clang left to right), so
+    // a vec3 built from three calls would be a different stream on each compiler.
+    const auto random3 = [&random](float lowX, float highX, float lowY, float highY, float lowZ, float highZ) {
+        const float x = random(lowX, highX);
+        const float y = random(lowY, highY);
+        const float z = random(lowZ, highZ);
+        return glm::vec3(x, y, z);
+    };
     int hits = 0;
     int misses = 0;
     for (int i = 0; i < 300; ++i) {
-        const glm::vec3 p(random(-1.0f, 1.0f), random(-2.0f, 2.0f), random(-1.0f, 1.0f));
-        const glm::vec3 q(random(-1.0f, 1.0f), random(-2.0f, 2.0f), random(-1.0f, 1.0f));
+        const glm::vec3 p = random3(-1.0f, 1.0f, -2.0f, 2.0f, -1.0f, 1.0f);
+        const glm::vec3 q = random3(-1.0f, 1.0f, -2.0f, 2.0f, -1.0f, 1.0f);
         const float radius = random(0.2f, 0.8f);
-        const glm::vec3 origin(random(-4.0f, 4.0f), random(-4.0f, 4.0f), random(-4.0f, 4.0f));
+        const glm::vec3 origin = random3(-4.0f, 4.0f, -4.0f, 4.0f, -4.0f, 4.0f);
         // Aimed at a point near the capsule, so that about half of the rays meet it and the other half graze or miss.
-        const glm::vec3 aim = (p + q) * 0.5f + glm::vec3(random(-1.0f, 1.0f), random(-1.0f, 1.0f), random(-1.0f, 1.0f));
+        const glm::vec3 aim = (p + q) * 0.5f + random3(-1.0f, 1.0f, -1.0f, 1.0f, -1.0f, 1.0f);
         const glm::vec3 direction = glm::normalize(aim - origin);
         float first = 1e30f;
         float last = -1e30f;

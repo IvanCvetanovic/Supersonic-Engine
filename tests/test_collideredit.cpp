@@ -141,6 +141,15 @@ struct Lcg {
         return static_cast<float>((state >> 8) & 0xFFFFFFu) / 16777216.0f;
     }
     float range(float low, float high) { return low + (high - low) * next(); }
+    // Three draws IN ORDER, x then y then z: C++ leaves the order of a call's arguments unspecified (GCC takes them right to left and Clang left to
+    // right), so `glm::vec3(rng.range(..), rng.range(..), rng.range(..))` is a different stream on each compiler.
+    glm::vec3 vec3(float lowX, float highX, float lowY, float highY, float lowZ, float highZ) {
+        const float x = range(lowX, highX);
+        const float y = range(lowY, highY);
+        const float z = range(lowZ, highZ);
+        return glm::vec3(x, y, z);
+    }
+    glm::vec3 vec3(float low, float high) { return vec3(low, high, low, high, low, high); }
 };
 
 // ---- Asking the solver ----
@@ -229,7 +238,7 @@ void testProjectionRoundTripsWithScreenPointToRay() {
         // The tilted orthographic camera is the editor's 2D view with the yaw and pitch it was left at.
         const CameraComponent camera = cameraAt(glm::vec3(3.0f, 4.0f, 11.0f), glm::vec3(0.5f, 0.0f, 0.0f), orthographic);
         for (int i = 0; i < 200; ++i) {
-            const glm::vec3 point(rng.range(-4.0f, 4.0f), rng.range(-3.0f, 3.0f), rng.range(-4.0f, 4.0f));
+            const glm::vec3 point = rng.vec3(-4.0f, 4.0f, -3.0f, 3.0f, -4.0f, 4.0f);
             glm::vec2 screen(0.0f);
             if (!ColliderEdit::ProjectPoint(viewProjOf(camera), kViewPos, kViewSize, point, screen)) continue;
             const Ray ray = rayAtScreen(camera, screen);
@@ -1034,16 +1043,20 @@ void testTheDrawnShapeIsTheShapeTheSolverCollides() {
         for (int trial = 0; trial < 4; ++trial) {
             entt::registry registry;
             freeSpace(registry);
-            const entt::entity parent = addTransformed(registry, glm::vec3(rng.range(-3, 3), rng.range(-3, 3), rng.range(-3, 3)),
-                                                       glm::vec3(rng.range(-1, 1), rng.range(-1, 1), rng.range(-1, 1)), glm::vec3(rng.range(0.7f, 1.6f)));
-            const entt::entity entity = addTransformed(registry, glm::vec3(rng.range(-1, 1), rng.range(-1, 1), rng.range(-1, 1)),
-                                                       glm::vec3(rng.range(-1.5f, 1.5f), rng.range(-1.5f, 1.5f), rng.range(-1.5f, 1.5f)),
-                                                       glm::vec3(rng.range(0.6f, 2.0f), rng.range(0.6f, 2.0f), rng.range(0.6f, 2.0f)), parent);
-            const glm::vec3 center(rng.range(-0.3f, 0.3f), rng.range(-0.3f, 0.3f), rng.range(-0.3f, 0.3f));
+            // Every draw in a statement of its own and in order: the stream is the same on every compiler.
+            const glm::vec3 parentPosition = rng.vec3(-3.0f, 3.0f);
+            const glm::vec3 parentRotation = rng.vec3(-1.0f, 1.0f);
+            const glm::vec3 parentScale(rng.range(0.7f, 1.6f));
+            const entt::entity parent = addTransformed(registry, parentPosition, parentRotation, parentScale);
+            const glm::vec3 position = rng.vec3(-1.0f, 1.0f);
+            const glm::vec3 rotation = rng.vec3(-1.5f, 1.5f);
+            const glm::vec3 scale = rng.vec3(0.6f, 2.0f);
+            const entt::entity entity = addTransformed(registry, position, rotation, scale, parent);
+            const glm::vec3 center = rng.vec3(-0.3f, 0.3f);
             switch (shapeUnderTest.kind) {
             case Kind::Box: {
                 BoxColliderComponent& c = registry.emplace<BoxColliderComponent>(entity);
-                c.size = glm::vec3(rng.range(0.5f, 2.0f), rng.range(0.5f, 2.0f), rng.range(0.5f, 2.0f));
+                c.size = rng.vec3(0.5f, 2.0f);
                 c.center = center;
                 c.isTrigger = shapeUnderTest.trigger;
                 break;
