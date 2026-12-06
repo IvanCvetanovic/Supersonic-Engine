@@ -1344,6 +1344,17 @@ ShapeSweep::Caster casterOf(const Probe& probe) {
     return caster;
 }
 
+// A normal that is a unit vector whatever the placement did to it. A collider whose scale has collapsed an axis has an axis frame that is not orthonormal
+// (the terrain's falls back to the world axis), and a normal taken through it comes out 0 to 2 long; a box's push-out normal from the overlap layer is
+// 0.95 long. The normal of an ordinary placement is within a few ulps of unit and is returned as it is, so a cast against one is bit for bit what it was; a
+// normal with no length to restore (a placement with nothing left of it) is up.
+glm::vec3 unitNormal(const glm::vec3& normal) {
+    const float lengthSquared = glm::dot(normal, normal);
+    if (std::fabs(lengthSquared - 1.0f) <= 1.0e-5f) return normal;
+    if (std::isfinite(lengthSquared) && lengthSquared > 1.0e-12f) return normal / std::sqrt(lengthSquared);
+    return glm::vec3(0.0f, 1.0f, 0.0f);
+}
+
 float largestAbsolute(const glm::vec3& v) {
     return std::max(std::fabs(v.x), std::max(std::fabs(v.y), std::fabs(v.z)));
 }
@@ -1387,8 +1398,8 @@ bool castAgainst(const QueryShape& target, const Probe& probe, const ShapeSweep:
         out.fraction = 0.0f;
         out.distance = 0.0f;
         out.penetration = overlap.depth;
-        out.normal = overlap.normal;
-        out.point = ShapeSweep::ContactPoint(caster, glm::vec3(0.0f), overlap.normal, -overlap.depth, tolerance);
+        out.normal = unitNormal(overlap.normal);
+        out.point = ShapeSweep::ContactPoint(caster, glm::vec3(0.0f), out.normal, -overlap.depth, tolerance);
         return true;
     }
 
@@ -1453,7 +1464,7 @@ bool castAgainst(const QueryShape& target, const Probe& probe, const ShapeSweep:
     out.fraction = result.t;
     out.distance = result.t * length;
     out.point = result.point;
-    out.normal = result.normal;
+    out.normal = unitNormal(result.normal);
     out.converged = result.converged;
     out.iterations = result.iterations;
     return true;

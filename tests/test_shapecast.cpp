@@ -3363,6 +3363,56 @@ void testACornerThatLandsHeadOnIsAHit() {
     }
 }
 
+// ShapeCastHit::normal is a unit vector, whatever the placement did to it. A collider whose scale has collapsed an axis (0 on x) has an axis frame that is
+// not orthonormal, and a normal taken through it is not: review found terrain normals of length 0 to 2 and a collapsed box's push-out normal 0.95 long. A
+// normal of an ordinary placement is within a few ulps of unit and is returned as the sweep made it, so no cast against one changes by a bit.
+void testANormalIsAUnitVectorEvenForACollapsedPlacement() {
+    {
+        // A box with no thickness on x, rotated, with a sphere buried in it (found by fuzzing: its push-out normal had length 0.945).
+        entt::registry registry;
+        const entt::entity flat = registry.create();
+        auto& transform = registry.emplace<TransformComponent>(flat);
+        transform.position = glm::vec3(0.518463612f, 0.661688566f, -0.540503442f);
+        transform.rotation = glm::vec3(-2.89314747f, -0.0667080879f, 3.07394671f);
+        transform.scale = glm::vec3(0.0f, 0.580402255f, 0.621940494f);
+        registry.emplace<BoxColliderComponent>(flat).size = glm::vec3(2.77828193f, 4.90043497f, 2.16178083f);
+        const ShapeCastHit hit = cast(registry, sphere(glm::vec3(0.280556917f, -1.10346913f, -0.834276915f), 0.5f), glm::vec3(1.0f, 2.0f, 3.0f));
+        CHECK_MSG(hit.hit && hit.startsOverlapping, "the sphere starts inside the collapsed box");
+        CHECK_CLOSE(glm::length(hit.normal), 1.0f, 1.0e-4f);
+    }
+    {
+        // Terrain with scale 0 on x, rotated about every axis: swept hits and buried starts alike.
+        int hits = 0;
+        for (int i = 0; i < 24; ++i) {
+            entt::registry registry;
+            const entt::entity ground = registry.create();
+            auto& transform = registry.emplace<TransformComponent>(ground);
+            transform.rotation = glm::vec3(0.1f * static_cast<float>(i) - 1.0f, 0.3f, 0.07f * static_cast<float>(i));
+            transform.scale = glm::vec3(0.0f, 1.0f, 1.0f);
+            registry.emplace<HeightfieldColliderComponent>(ground);
+            for (int kind = 0; kind < 3; ++kind) {
+                const glm::vec3 from(0.5f * static_cast<float>(i % 5) - 1.0f, 3.0f, 0.4f * static_cast<float>(i % 7) - 1.0f);
+                const PhysicsShape shape = kind == 0 ? sphere(from, 0.5f) : kind == 1 ? capsule(from, 0.4f, 2.0f) : box(from, glm::vec3(0.4f));
+                for (const glm::vec3& motion : {glm::vec3(0.0f, -8.0f, 0.0f), glm::vec3(2.0f, -6.0f, 1.0f)}) {
+                    const ShapeCastHit hit = cast(registry, shape, motion);
+                    if (!hit.hit) continue;
+                    ++hits;
+                    CHECK_MSG(std::fabs(glm::length(hit.normal) - 1.0f) < 1.0e-4f, "the normal of a hit on terrain with a collapsed axis is a unit vector");
+                }
+            }
+        }
+        CHECK_MSG(hits > 20, "and enough of them hit for that to hold something");
+    }
+    {
+        // The control: an ordinary placement's normal is what the sweep made it, to the bit (no renormalising of a unit vector).
+        entt::registry registry;
+        makeBox(registry, glm::vec3(0.0f, 0.0f, 0.0f), glm::vec3(2.0f), glm::vec3(0.3f, 0.2f, 0.1f));
+        const ShapeCastHit hit = cast(registry, sphere(glm::vec3(0.2f, 5.0f, 0.1f), 0.5f), glm::vec3(0.0f, -10.0f, 0.0f));
+        CHECK(hit.hit);
+        CHECK_CLOSE(glm::length(hit.normal), 1.0f, 1.0e-6f);
+    }
+}
+
 static void runTests() {
     testSphereCastClosedForms();
     testTouchingGrazingAndSeparatingAreNotHits();
@@ -3401,6 +3451,7 @@ static void runTests() {
     testAMirroredHullIsCastAsItsMirrorImage();
     testAShapeRestingInTheBandMeetsACrease();
     testACornerThatLandsHeadOnIsAHit();
+    testANormalIsAUnitVectorEvenForACollapsedPlacement();
     testCastAgreesWithOraclesOnACorpus();
     testTerrainSweepsAgreeWithAnIndependentOracleOnRandomGrids();
 
