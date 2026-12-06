@@ -31,11 +31,13 @@
 //                                  `[Probe] FAIL ...` and the host exits non-zero on a FAIL:
 //                                    - no event is delivered on the 5 held ticks, the one emitted at T is delivered on
 //                                      the first tick after them, and it is not delivered again;
-//                                    - no Enter or Exit edge reaches the layer on the held ticks after the first (which
-//                                      reads what the real tick T produced, exactly as it would without a hold);
-//                                    - the check was not vacuous: the first held tick DID read an edge. If it did not,
-//                                      the probe says NOTHING TO CHECK and fails: pick another T (0 prints every tick's
-//                                      edges and events and holds nothing, to choose one).
+//                                    - no Enter or Exit edge reaches the layer on any held tick (the tracker is told the
+//                                      tick is held BEFORE the layers run since S1, so the first held tick reads a Stay
+//                                      where it used to read the real tick T's edge);
+//                                    - the check was not vacuous: the tick that asked for the hold, T, DID read an edge (the
+//                                      tracker stands above the layers since S1, so the layer reads the real tick's own Enter or
+//                                      Exit in that very tick). If it did not, the probe says NOTHING TO CHECK and fails: pick
+//                                      another T (0 prints every tick's edges and events and holds nothing, to choose one).
 //                                  Run: --hidden --frames 200 --fixed-step --scene assets/scenes/MainScene.scene. MainScene
 //                                  has boxes landing on a floor, so edges exist on some ticks.
 //
@@ -170,6 +172,7 @@ public:
         }
 
         if (tick == m_at) {
+            m_edgesWhenAsked = enters + exits;                     // THIS tick's edge: the tracker stands above the layers (S1)
             Supersonic::EventQueue::Event probe;
             probe.kind = Supersonic::EventQueue::kUser;
             probe.name = Supersonic::EventQueue::NameId("host_probe");
@@ -184,14 +187,13 @@ public:
         const bool held = after <= kHoldTicks;
         std::cout << "[Probe] tick " << tick << (held ? " (held)" : "       ") << ": " << events << " event(s), contacts enter "
                   << enters << " stay " << stays << " exit " << exits << std::endl;
-        if (after == 1) m_firstHeldEdges = enters + exits;
         if (held && events != 0) fail("a held tick delivered an event to a layer: the queue's tick ran on a held tick");
-        if (held && after > 1 && enters + exits != 0) fail("a held tick after the first read an Enter or an Exit: the tracker was not told the tick is held");
+        if (held && enters + exits != 0) fail("a held tick read an Enter or an Exit: the tracker was not told the tick is held");
         if (after == kHoldTicks + 1 && events != 1) fail("the tick after the hold did not deliver the one event emitted when it was asked for");
         if (after == kHoldTicks + 2) {
             if (events != 0) fail("the event was delivered a second time");
             if (!m_emitted) fail("the event was refused when the layer emitted it");
-            if (m_firstHeldEdges == 0) fail("NOTHING TO CHECK: the first held tick read no contact edge, so a tracker that repeated one would pass; "
+            if (m_edgesWhenAsked == 0) fail("NOTHING TO CHECK: the tick that asked for the hold read no contact edge, so a tracker that repeated one would pass; "
                                             "pick another SUPERSONIC_HOLD_PROBE_AT (0 lists the ticks that have edges)");
             if (!m_failed) std::cout << "[Probe] PASS: nothing was delivered under the hold, the event arrived once on the first tick after it, and no contact edge repeated" << std::endl;
         }
@@ -205,7 +207,7 @@ private:
     unsigned long long m_at;
     bool m_emitted{false};
     bool m_failed{false};
-    std::size_t m_firstHeldEdges{0};
+    std::size_t m_edgesWhenAsked{0};
 };
 
 // WHAT A GAME THAT WANTS A DIFFERENT RUN EACH TIME DOES (SUPERSONIC_SEED_PROBE): claims a seed from entropy in OnAttach and

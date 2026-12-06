@@ -858,7 +858,7 @@ minutes on lavapipe, and `tools/check.sh replay` runs it after the round trip. T
 only through its diverged half, by the corrupted-checkpoint step above. The host also has a pause menu for a
 person (`SUPERSONIC_STALL_RESUME_KEY=1`, see the S7 handoff, T5) that no script uses, and a probe of what a layer is delivered under a
 world hold (`SUPERSONIC_HOLD_PROBE_AT`, run by `tools/verify-hold-probe.sh` and so by `tools/check.sh replay`): no event, and no contact
-edge that was already delivered, through the real `SupersonicApp::Run`, with the vacuity guard that the first held tick did read an edge.
+edge that was already delivered, through the real `SupersonicApp::Run`, with the vacuity guard that the tick that asked for the hold did read an edge (the tracker stands above the layers since S1, so that is the tick the real edge is read in; it used to be the first held one).
 
 `MainScene` runs only the engine's built-in scripts, so it never emits an event and has no group.
 To put the event queue and the groups in the replay, run it on the scene made for that, with the
