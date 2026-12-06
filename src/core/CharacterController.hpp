@@ -69,7 +69,7 @@ public:
     static CharacterMoveResult Move(entt::registry& registry, entt::entity entity, const glm::vec3& desiredVelocity, float dt,
                                     const CharacterMoveOptions& options = CharacterMoveOptions{});
 
-    // Changes the capsule's total height keeping its feet where they are (along the controller's up). Growing is refused, and nothing changes, if the taller capsule would overlap anything
+    // Changes the capsule's total height, in the collider's own units (CapsuleColliderComponent::height, under the entity's scale as it always is), keeping its feet where they are (along the controller's up). Growing is refused, and nothing changes, if the taller capsule would overlap anything
     // that is not a trigger, an ignored partner or the character itself (a crouching character that stands up under a low ceiling). Shrinking always succeeds. False for an entity
     // that is not a capsule character, a height that is not finite or is less than twice the radius.
     static bool TrySetHeight(entt::registry& registry, entt::entity entity, float newHeight);

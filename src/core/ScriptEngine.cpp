@@ -1202,8 +1202,6 @@ entt::entity characterTarget(const CharacterBinding* binding, SupersonicEntity t
     return ScriptEngine::EntityOf(*binding->registry, token);
 }
 
-bool finite3(const float v[3]) { return std::isfinite(v[0]) && std::isfinite(v[1]) && std::isfinite(v[2]); }
-
 int scriptCharacterMove(void* opaque, SupersonicEntity token, const float velocity[3], float deltaTime, SupersonicCharacterState* out) {
     auto* binding = static_cast<CharacterBinding*>(opaque);
     const entt::entity entity = characterTarget(binding, token);
@@ -1231,7 +1229,7 @@ int scriptCharacterMove(void* opaque, SupersonicEntity token, const float veloci
 int scriptCharacterMoveKinematic(void* opaque, SupersonicEntity token, const float target[3], float deltaTime) {
     auto* binding = static_cast<CharacterBinding*>(opaque);
     const entt::entity entity = characterTarget(binding, token);
-    if (entity == entt::null || target == nullptr || !finite3(target)) return 0;
+    if (entity == entt::null || target == nullptr) return 0;   // a target that is not finite is MoveKinematic's refusal
     const bool own = isOwn(binding, entity);
     if (own) pushContext(binding);
     const bool moved = PhysicsSystem::MoveKinematic(*binding->registry, entity, glm::vec3(target[0], target[1], target[2]), deltaTime);

@@ -570,6 +570,61 @@ void testACharacterWithinItsSkinOfTheFloorIsLeftWhereItIsPut() {
     CHECK_MSG(groundedOf(registry, pilot.entity), "and grounded on it");
 }
 
+// The floor snap has a dead band: a standing character whose fattened collider is a fraction of a millimetre off the floor (not at the contact exactly) is left where it is, bit for bit, and not
+// moved by what is left of a cast's tolerance; one that is a centimetre off (a lip it walked off) is dropped onto it.
+void testTheFloorSnapLeavesAFractionOfAMillimetreAlone() {
+    {
+        entt::registry registry;
+        ground(registry);
+        Pilot pilot;
+        pilot.entity = hero(registry, glm::vec3(0.0f, 0.9f + 0.02f + 0.0005f, 0.0f));   // the fattened collider is 0.5 mm above the floor
+        pilot.gravity = 0.0f;
+        for (int i = 0; i < 3; ++i) step(registry, pilot, glm::vec3(0.0f));
+        const glm::vec3 settled = positionOf(registry, pilot.entity);
+        CHECK_MSG(groundedOf(registry, pilot.entity) && closeTo(settled.y, 0.9f + 0.02f + 0.0005f, 1.0e-7f), "half a millimetre off the contact: grounded, and left where it is (y " + std::to_string(settled.y) + ")");
+    }
+    {
+        entt::registry registry;
+        ground(registry);
+        Pilot pilot;
+        pilot.entity = hero(registry, glm::vec3(0.0f, 0.9f + 0.02f, 0.0f));
+        pilot.gravity = 0.0f;
+        settle(registry, pilot, 3);
+        registry.get<TransformComponent>(pilot.entity).position.y += 0.05f;   // lifted 5 cm by something else (an edit) and then asked to stand
+        step(registry, pilot, glm::vec3(0.0f));
+        step(registry, pilot, glm::vec3(0.0f));
+        CHECK_MSG(closeTo(positionOf(registry, pilot.entity).y, 0.92f, 2.0e-3f), "5 cm up, grounded the tick before, within the snap distance: dropped back onto the floor (y " + std::to_string(positionOf(registry, pilot.entity).y) + ")");
+    }
+}
+
+// Pushed out of a wall, the character touches it: onWall for the tick; and with its position locked to a plane, the way out is along the plane (a wall turned about y has a normal with a z part).
+void testThePushOutIsASurfaceItTouchesAndKeepsThePlane() {
+    {
+        entt::registry registry;
+        ground(registry);
+        slab(registry, glm::vec3(2.5f, 2.0f, 0.0f), glm::vec3(1.0f, 4.0f, 20.0f));
+        Pilot pilot;
+        pilot.entity = hero(registry, glm::vec3(1.7f, 0.92f, 0.0f));
+        pilot.gravity = 0.0f;
+        step(registry, pilot, glm::vec3(0.0f));
+        CHECK_MSG(controllerOf(registry, pilot.entity).state.onWall && glm::length(controllerOf(registry, pilot.entity).state.wallNormal - glm::vec3(-1.0f, 0.0f, 0.0f)) < 1.0e-4f, "the wall it was pushed out of is a wall it touched");
+    }
+    {
+        entt::registry registry;
+        ground(registry);
+        slab(registry, glm::vec3(2.5f, 2.0f, 0.0f), glm::vec3(1.0f, 4.0f, 20.0f), glm::vec3(0.0f, 0.5f, 0.0f));   // turned about y: its face has a z part
+        Pilot pilot;
+        pilot.entity = hero(registry, glm::vec3(1.8f, 0.92f, 0.0f));
+        RigidBodyComponent::LockToPlane(registry.get<RigidBodyComponent>(pilot.entity));
+        pilot.gravity = 0.0f;
+        const float before = penetrationOf(registry, pilot.entity);
+        for (int i = 0; i < 4; ++i) step(registry, pilot, glm::vec3(0.0f));
+        CHECK_MSG(before > 0.01f, "the control: it starts inside the turned wall (" + std::to_string(before) + ")");
+        CHECK_MSG(positionOf(registry, pilot.entity).z == 0.0f && !std::signbit(positionOf(registry, pilot.entity).z), "and is pushed out along its plane: z is +0");
+        CHECK_MSG(penetrationOf(registry, pilot.entity) < before, "(out of it, or on the way)");
+    }
+}
+
 // ================================================================================================
 // 2. The platform
 // ================================================================================================
@@ -1456,7 +1511,7 @@ void testTwoRunsOfTheDemoSceneAgreeToTheBit() {
     const DemoRun tampered = runDemo(true);
     CHECK_MSG(tampered.hashAtTamper != first.hashAtTamper, "and a change of the controller's state alone (ticksSinceGrounded, at tick 300) is another hash in that tick: the hash is not blind to it");
     // The number to compare on another machine, printed, and held to on this one.
-    constexpr uint64_t kDemoRunHash = 0xa1f4cc8c81ad52a3ull;
+    constexpr uint64_t kDemoRunHash = 0xfc66785622e987b2ull;
     std::printf("    the demo scene's hash after 600 ticks: %016llx (hero %s, lift %s, crate x %.4f)\n", static_cast<unsigned long long>(first.hash), str(first.heroAt).c_str(), str(first.liftAt).c_str(), first.crateAt);
     CHECK_MSG(first.hash == kDemoRunHash, "and it is the number this build recorded");
 }
@@ -1471,6 +1526,8 @@ void runTests() {
     testAPlaneLockedWalkerNeverLeavesItsPlane();
     testStartingInsideAWallIsDepenetrated();
     testACharacterWithinItsSkinOfTheFloorIsLeftWhereItIsPut();
+    testTheFloorSnapLeavesAFractionOfAMillimetreAlone();
+    testThePushOutIsASurfaceItTouchesAndKeepsThePlane();
     testAWalkerPutInsideAWallIsPushedOutWhileItWalks();
     testAFallingCharacterIsNotSnappedToTheFloorBelowIt();
     testAWalkerPushesACrateOnlyWhenAsked();

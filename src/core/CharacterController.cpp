@@ -419,24 +419,13 @@ CharacterMoveResult CharacterController::Move(entt::registry& registry, entt::en
                             const glm::vec3 landed = (land.hit && !land.startsOverlapping) ? moved - up * land.distance : moved;
                             const float climbed = glm::dot(landed - position, up);
                             if (climbed >= 1.0e-3f && climbed <= stepHeight + 1.0e-3f) {
-                                // The real collider must fit where it lands (the fattened one was cast, and a ceiling the skin misses is not a ceiling it fits under).
-                                PhysicsShape there = shape;
-                                there.centre = shape.centre + (landed - start);
-                                std::vector<PhysicsSystem::OverlapHit> inside;
-                                PhysicsSystem::OverlapShapeHits(registry, there, inside, caster.filter);
-                                bool fits = true;
-                                for (const auto& overlap : inside) {
-                                    if (overlap.depth > kRestSlack && !std::binary_search(caster.partners.begin(), caster.partners.end(), overlap.entity)) fits = false;
-                                }
-                                if (fits) {
-                                    position = landed;
-                                    remaining -= forwardDirection * forward;
-                                    // It stands on the floor it is climbing onto, though it rests on the edge for now.
-                                    touched.note(ContactSurface::Kind::Floor, top.normal, top.entity, up);
-                                    ++slides;
-                                    if (slides >= maxSlides) break;
-                                    continue;
-                                }
+                                position = landed;
+                                remaining -= forwardDirection * forward;
+                                // It stands on the floor it is climbing onto, though it rests on the edge for now.
+                                touched.note(ContactSurface::Kind::Floor, top.normal, top.entity, up);
+                                ++slides;
+                                if (slides >= maxSlides) break;
+                                continue;
                             }
                         }
                     }

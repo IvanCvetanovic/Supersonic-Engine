@@ -1060,11 +1060,11 @@
     },
     {
       "Id": 14,
-      "Tag": "Low Roof",
+      "Tag": "Head Bump",
       "Transform": {
         "Position": [
           -8.0,
-          1.5,
+          3.45,
           0
         ],
         "Rotation": [
