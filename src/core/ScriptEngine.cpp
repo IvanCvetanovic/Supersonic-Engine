@@ -558,7 +558,7 @@ void scriptSpawnPrefab(void* opaque, const char* prefabPath, const float positio
     queue.spawns.push_back(std::move(spawn));
 }
 
-// 14.5. The same queue, the same cap, the same id reserved when the spawn is queued, and the token for that id handed back: a
+// 14.6. The same queue, the same cap, the same id reserved when the spawn is queued, and the token for that id handed back: a
 // script can name the thing it spawned before it exists (setActive it, setPosition it). The token names nothing until the
 // boundary - EntityOf finds no entity with that id yet - and the entity that is created there takes exactly that id
 // (InstantiatePrefab's reservedId). A refusal is 0: no path, the cap, or ids that have run out; a spawn that is accepted and
@@ -585,7 +585,7 @@ SupersonicEntity scriptSpawnPrefabEx(void* opaque, const char* prefabPath, const
     return ScriptEngine::TokenFromId(*registry, reserved);
 }
 
-// 14.5. Queued, for the reason spawn, destroy and setPosition are: applied the moment it was asked, the first switch-off of a pass
+// 14.6. Queued, for the reason spawn, destroy and setPosition are: applied the moment it was asked, the first switch-off of a pass
 // would be invisible to the systems that have already looked and visible to the scripts that run after it. The target is kept as
 // an ID, not a handle, so a token returned by spawnPrefabEx in this very pass reaches the entity the same boundary creates; the
 // scene the token belongs to is checked now (IdFromToken refuses another scene's) and the id is resolved when the op is applied.
@@ -600,7 +600,7 @@ void scriptSetActive(void* opaque, SupersonicEntity entity, int active) {
     commandsFor(*registry).activations.push_back(op);
 }
 
-// 14.5. What the pass began with: nothing a script of this pass queued has been applied.
+// 14.6. What the pass began with: nothing a script of this pass queued has been applied.
 int scriptIsActive(void* opaque, SupersonicEntity entity) {
     auto* registry = static_cast<entt::registry*>(opaque);
     if (!registry) return 0;
@@ -1456,7 +1456,7 @@ void ScriptEngine::ApplyPendingCommands(entt::registry& registry, size_t* outSpa
         }
     }
 
-    // The activation changes the scripts of this tick asked for (14.5): after the spawns, so a token a script was handed for a spawn
+    // The activation changes the scripts of this tick asked for (14.6): after the spawns, so a token a script was handed for a spawn
     // names an entity by now, and after setPosition, so a script that places an entity and switches it on is placed first (and
     // SetActive(true) then forgets that the entity was drawn where it was, so it appears where it was put); before the destroys, so
     // an entity that is about to go is still there to be skipped for the right reason.
@@ -1479,7 +1479,7 @@ void ScriptEngine::ApplyPendingCommands(entt::registry& registry, size_t* outSpa
         }
     }
 
-    // A destroy takes the SUBTREE (14.5): the entity and everything under it, children first, each entity once however the roots
+    // A destroy takes the SUBTREE (14.6): the entity and everything under it, children first, each entity once however the roots
     // are listed - a child and its parent, the same entity twice, a descendant queued before its root. It used to promote the
     // children to roots where they stood (the editor still does, as "Delete (keep children)"). One walk of the hierarchy for every
     // destroy of the tick, as the per-destroy walk it replaced was, and none at all when nothing in the registry has a parent.

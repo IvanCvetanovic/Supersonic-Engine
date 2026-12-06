@@ -315,7 +315,7 @@ std::vector<std::string> pinGuardProblems(std::string text) {
 
 static void testThePinsAreUnconditionalAndHoldForEveryMinor() {
     CHECK_EQ(SUPERSONIC_SCRIPT_API_VERSION, 14);
-    CHECK_EQ(SUPERSONIC_SCRIPT_API_MINOR, 5);
+    CHECK_EQ(SUPERSONIC_SCRIPT_API_MINOR, 6);
 
     constexpr size_t kPointer = sizeof(void*);
     constexpr size_t kRows = sizeof(kSlotsByMinor) / sizeof(kSlotsByMinor[0]);
@@ -495,7 +495,7 @@ static void testTheGuardAgainstConditionalPinsCatchesEverySpellingOfOne() {
     // A conditional on the version that does not wrap a pin is still refused: it may wrap whatever
     // the pins depend on.
     std::string elsewhere = header;
-    const size_t marker = elsewhere.find("#define SUPERSONIC_SCRIPT_API_MINOR 5");
+    const size_t marker = elsewhere.find("#define SUPERSONIC_SCRIPT_API_MINOR 6");
     CHECK(marker != std::string::npos);
     elsewhere.insert(marker, "#elif SUPERSONIC_SCRIPT_API_VERSION == 10\n#endif\n");
     CHECK(!pinGuardProblems(elsewhere).empty());

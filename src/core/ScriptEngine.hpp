@@ -125,7 +125,7 @@ public:
             bool add{true};
         };
 
-        // A setActive, queued (14.5). Applied in a canonical order (see ApplyPendingCommands): every switch-on before every
+        // A setActive, queued (14.6). Applied in a canonical order (see ApplyPendingCommands): every switch-on before every
         // switch-off, then by the target's id, so two scripts that disagree about one entity leave it inactive in every run.
         struct ActivationOp {
             // The target's stable id, from the token, and RESOLVED WHEN THE OP IS APPLIED rather than held as a handle: the sort

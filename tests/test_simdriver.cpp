@@ -7607,8 +7607,11 @@ namespace {
 // are unmoved (the new cases stand before the driver-only ones in runTests, and the one marker that changed is a changed string, not a new check).
 // S5's fix pass raised the driver-only floor from 813 to 819 on its own branch (and so the integrated one from 845 to 851): the case of a script on a switched-off entity that nobody registered (three scenes written, three
 // outcomes read) adds six, and the source-text floor stays 226 (its row joins the constructor's order list, which is one case).
+// At the integration of Wave 1's first lanes the driver-only count was MEASURED: 893 in lane A's tree (S32 and S1) against a floor of 845, and 899 in the tree with S5's six on top; the floor is that, 851 to 899.
+// S1's note said its new cases stand before the driver-only ones in runTests; they stand after the marker, inside the window, and its floor was left 48 under the work it holds. A floor that is raised is stricter;
+// nothing was lowered to get here.
 void testTheDriverOnlyCasesWereRun(int checks) {
-    constexpr int kDriverOnlyChecks = 851;
+    constexpr int kDriverOnlyChecks = 899;
     CHECK_MSG(checks >= kDriverOnlyChecks, "the driver-only cases made " + std::to_string(checks) + " checks (at least " + std::to_string(kDriverOnlyChecks) +
                                                " are expected: a case was dropped from the list, or lost checks)");
 }
