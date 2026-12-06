@@ -799,6 +799,28 @@ static void testEveryQueryAndTheShapeCastSeeNothingThatIsSwitchedOff() {
     }
 }
 
+// `PhysicsShape::OfEntity` and `QueryFilter::ForMover` read ONE named entity's own collider and layers, which is not a gather: a switched-off entity
+// still yields its shape, so a pooled bullet's spawn point can be cast before it is switched on (ARCHITECTURE.md, the audit table's "Read and left alone").
+static void testANamedEntitysOwnShapeIsReadWhetherOrNotItIsSwitchedOn() {
+    entt::registry registry;
+    const entt::entity mover = makeEntity(registry, "Mover", glm::vec3(1.0f, 2.0f, 3.0f));
+    registry.emplace<SphereColliderComponent>(mover).radius = 0.75f;
+    Activation::SetActive(registry, mover, false);
+
+    PhysicsShape shape;
+    CHECK_MSG(PhysicsShape::OfEntity(registry, mover, shape), "a switched-off entity still yields its shape");
+    CHECK(shape.kind == PhysicsShape::Kind::Sphere);
+    CHECK(shape.centre == glm::vec3(1.0f, 2.0f, 3.0f));
+    CHECK(shape.radius == 0.75f);
+    const QueryFilter filter = QueryFilter::ForMover(registry, mover);
+    CHECK_MSG(filter.ignore == mover, "and a filter for it still ignores it");
+
+    Activation::SetActive(registry, mover, true);
+    PhysicsShape again;
+    CHECK(PhysicsShape::OfEntity(registry, mover, again));
+    CHECK_MSG(again.centre == shape.centre && again.radius == shape.radius, "switching it on changes nothing about the read");
+}
+
 static void testDeactivatingABodyInsideATriggerEndsItsContact() {
     // "An inactive body is not in the world, so its contacts end and ContactTracker reports Exit on the next tick."
     entt::registry registry;
@@ -1442,6 +1464,7 @@ static void runTests() {
     testInactiveBodyIsAbsentToThePhysicsStep();
     testInactiveHullsAndTerrainAreAbsentToTheSolverAndTheQueries();
     testEveryQueryAndTheShapeCastSeeNothingThatIsSwitchedOff();
+    testANamedEntitysOwnShapeIsReadWhetherOrNotItIsSwitchedOn();
     testDeactivatingABodyInsideATriggerEndsItsContact();
     testGatherUvTransformsSkipsHiddenAndInactiveRenderables();
     testGatherPalettesSkipsInactiveSkins();
@@ -1459,4 +1482,4 @@ static void runTests() {
     testATextFieldThatIsSwitchedOffGivesUpTheKeyboardOnTheNextUiUpdate();
 }
 
-TEST_MAIN("test_activation", 60)
+TEST_MAIN("test_activation", 230)

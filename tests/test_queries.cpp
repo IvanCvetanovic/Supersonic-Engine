@@ -4018,4 +4018,4 @@ static void runTests() {
     for (const std::string& path : g_tempFiles) std::remove(path.c_str());
 }
 
-TEST_MAIN("test_queries", 2000)
+TEST_MAIN("test_queries", 3050)

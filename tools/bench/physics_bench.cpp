@@ -1,5 +1,5 @@
 // Physics step timings on four synthetic scenes, with a bitwise checksum of the
-// result.
+// result, and two more lines (`exact` and `casts`) for the query layer and the shape casts.
 //
 // The checksum is the point of the file as much as the timing: a speed-up is only
 // an improvement here if it changes nothing, and "changes nothing" is a claim about

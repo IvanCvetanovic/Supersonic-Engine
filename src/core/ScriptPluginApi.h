@@ -30,11 +30,15 @@
  *   - a member is only ever appended to the END of a block, and a new block only
  *     after the last pointer of the context;
  *   - no slot ever changes signature or meaning (a meaning change is a new
- *     major) - with THREE deliberate exceptions so far, each taken as a minor and
+ *     major) - with FOUR deliberate exceptions so far, each taken as a minor and
  *     not a major, and each the owner's decision to confirm, and open:
  *       14.4 (card S9): a new number (SUPERSONIC_CURSOR_CONFINED, 3) that an
  *       existing call may answer; the alternative is that the engine answers
  *       NORMAL for it to a plugin built against an older minor;
+ *       14.5 (card S1): two numbers a script reads changed without a slot changing,
+ *       a trigger's Exit event reports isTrigger = 1 where it said 0, and the contacts
+ *       a script reads include a kinematic body against a static trigger (the 14.5
+ *       entry below; engine behaviour, which a plugin cannot tell from a signature);
  *       14.6 (card S5): destroyEntity destroys the entity AND EVERYTHING UNDER IT
  *       where it used to promote the children to roots (the 14.6 entry below);
  *       14.7 (card S3): raycast and isGrounded answer about the shapes the
@@ -94,7 +98,7 @@
  *       collider a ray meets, ONE hit per entity, nearest first (ties in the engine's gather order), cut to the nearest
  *       `capacity`; overlap is the entities a sphere, a capsule or a box overlaps, in the gather order, cut to `capacity`.
  *       Both take a layer mask, an entity to ignore and SUPERSONIC_QUERY_* flags, and write into arrays the plugin owns. Nothing
- *       that 14.4 declares moved. WHAT TWO EXISTING CALLS ANSWER MOVED, and this entry says so rather than leave it to be
+ *       that 14.6 declares moved. WHAT TWO EXISTING CALLS ANSWER MOVED, and this entry says so rather than leave it to be
  *       found: raycast and isGrounded answer about the shapes the SOLVER collides (an oriented box, a true capsule, a hull's
  *       faces) where they answered about the world bounding box of each, so a ray that passes the empty corner of a rotated
  *       box or the chamfer of a hull no longer hits it; a ray that begins INSIDE a solid reports distance 0 with the normal
@@ -106,8 +110,8 @@
  *       14.6 or earlier loads in an engine of 14.7 and sees the exact answers; one built against 14.7 is refused by an older engine.
  *       X1 (shape casts) appends the third, shapeCast, and its record SupersonicScriptShapeHit (48 bytes, the 64-bit token at offset 40):
  *       translate a sphere, a capsule or a box along a motion and get the first thing it touches - the fraction, the point ON the target, the
- *       normal toward the shape, and whether it began inside. It uses the engine's default resting band (a start within the solver's slop is
- *       touching, not overlapping; SUPERSONIC_QUERY_SKIP_INITIAL_OVERLAP skips the targets it began inside) and takes no accept hook.
+ *       normal toward the shape, and whether it began inside. It uses the engine's default resting band (a start within a FIXED 12 mm, measured at the default solver settings, is
+ *       touching, not overlapping - the band does not follow a scene's slop, which S32 made a setting; SUPERSONIC_QUERY_SKIP_INITIAL_OVERLAP skips the targets it began inside) and takes no accept hook.
  *       S3 and X1 were written on one branch as 14.5 with the sixth pointer added after the fifth without a bump, which left a window in which
  *       an engine with five physics slots and one with six both answered "14.5" and the gate could not tell them apart. They landed here together
  *       and behind S1's and S5's numbers, so the window is closed: an engine of 14.7 has all ten physics slots, and one of 14.6 or earlier is the
@@ -218,7 +222,7 @@
  *                       moved down by one, as each does when the one before it lands.
  *  14.5 [S1]  LANDED    physics and world appends: new slots raycastEx, isGroundedEx, layerMask, ignoreCollision and
  *                       contactAtEx (raycast, isGrounded and contactAt stay as they are). The plan filed S1, S3, X1
- *                       and S2 under one minor; each took its own number as it merged, S1 first.
+ *                       and S2 under one minor; S1 took 14.5, S3 and X1 together took 14.7, and S2 will take 14.8.
  *  14.6 [S5]  LANDED    the world block's spawnPrefabEx (the token of the spawned root), setActive (queued) and isActive,
  *                       and destroyEntity taking the subtree (a meaning change taken as a minor, see its entry). The
  *                       table assigned S5 and S6 one minor for these and for setParent, parentOf and childrenOf; S5
@@ -228,16 +232,16 @@
  *                       after S1's four (slots 7, 8 and 9), and what raycast and isGrounded answer (a meaning change taken as a
  *                       minor, see its entry). S3 and X1 landed together, so they share the number; both wrote their entries as
  *                       14.5 on their own branch and became 14.7 when they were merged after S1's and S5's.
- *  14.8 [S2]            the character block. Corrects README.md's sphere-overlap claim when it lands.
+ *  14.8 [S2]            the character block.
  *  14.9 [S6]            world append setParent (queued); lookup appends parentOf and childrenOf.
  *  14.10 [S10, S11]     the audio block, owned by S11 (handles come from the AudioLedger, never a
  *                       device voice id; wasFinished is a one-tick edge), and the AUDIO_FINISHED
  *                       event kind.
- *  14.10 [S12, S13, S14] input appends (padConnected; rumble and vibrate, outputs that return
+ *  14.11 [S12, S13, S14] input appends (padConnected; rumble and vibrate, outputs that return
  *                       nothing) and ui appends (value widgets, setImage); no hasFocus or
  *                       isFocused, because focus is live state that is not recorded;
  *                       UI_VALUE_CHANGED event kind.
- *  14.11 [S19, S20]     the globals block, a last-load-failed flag, and queued save and load
+ *  14.12 [S19, S20]     the globals block, a last-load-failed flag, and queued save and load
  *                       requests.
  * Later still, as further minors and in no wave of the plan yet: S16 camera shake and follow;
  * S18 animation events (event kinds), sockets and tween; S27 emitter control; S22a debug draw;
@@ -1238,6 +1242,8 @@ SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptTime, requestWorldHold) == 3 * si
 
 /* 14.3, frozen: the last member of the block the minor added. */
 SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptRandom, chance) == 4 * sizeof(void*), "14.3 random layout changed");
+
+/* 14.5, frozen: S1's four physics slots (3 to 6, after isGrounded) and the world block's contactAtEx (13, after setPosition). */
 SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptPhysics, raycastEx) == 3 * sizeof(void*), "14.5 physics layout changed");
 SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptPhysics, isGroundedEx) == 4 * sizeof(void*), "14.5 physics layout changed");
 SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptPhysics, layerMask) == 5 * sizeof(void*), "14.5 physics layout changed");

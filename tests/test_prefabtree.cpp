@@ -976,4 +976,4 @@ static void runTests() {
     testValidateRefusesWhatTheSceneLoaderRefused();
 }
 
-TEST_MAIN("test_prefabtree", 150)
+TEST_MAIN("test_prefabtree", 260)

@@ -1,5 +1,7 @@
 # Local verification handoff: the query layer (S3), 5 December 2026
 
+> **At the merged line (6 December 2026, `wave1/int3`) three numbers in this document moved, and the rest of it is as its lane wrote it.** The script ABI minors are S1 14.5, S5 14.6 and S3 with X1 together 14.7 (this document calls its own slots 14.5 and a physics block of five or six pointers: at the merged line the block is TEN pointers, S1's four at 3 to 6, then `raycastAll` 7, `overlap` 8 and `shapeCast` 9; the world block is 17 pointers); the repository has 82 registered suites and 84 `ctest` entries (this document counts its lane's 78 or 79 and 80 or 81); and `physics_bench` prints six lines, `stacks`, `queries`, `chains` and `triggers` held by `tools/check.sh bench` and `exact` and `casts` printed and pinned nowhere, with `queries` equal to `cbcced82187a528c` on GCC and on Clang (S1's review pass made the bench draw into locals, so the Clang value this document quotes no longer exists). Where a step below says 14.5, six pointers or offset 3, 4 or 5 for these slots, read 14.7, ten and 7, 8 or 9.
+
 **Read this first if you are the agent asked to verify S3 on the owner's PC and laptops.** It says what S3 changed, what the cloud
 session has and has not checked, and what to run, in order, with the result each step should give written down *before* the run. It is
 the next of the documents of this kind (the shape is [2026-11-28-s7-local-handoff.md](2026-11-28-s7-local-handoff.md) and
@@ -50,7 +52,7 @@ Release, `SUPERSONIC_WERROR=ON`, Mesa lavapipe under Xvfb, the box being a share
 | `SUPERSONIC_WERROR=ON` Release build of every target, GCC 13.3 | no warning; a second ninja finds nothing to do |
 | The same on Clang 18.1.3 (`-DCMAKE_CXX_COMPILER=clang++-18`) | every one of the 179 build steps of the tree, no warning; all 80 ctest entries pass (the two device suites under Xvfb); `test_queries` prints the same oracle line, the same 21 differential lines and the same trail as GCC |
 | `ctest` over the whole tree, GCC (`SUPERSONIC_REQUIRE_DEVICE=1` under `xvfb-run` for the two device suites) | 80 of 80 entries pass; `test_hotreload` Skipped (the cloud runs as root: its read-only-folder leg cannot run), `test_device` and `test_gpupass` ran on lavapipe |
-| `test_queries` (new) | 813 checks, 0 failures; the oracle line, the differential and the trail below, the same on GCC and on Clang |
+| `test_queries` (new) | 3405 checks at the tip of the fix pass (813 at the first close), 0 failures; the oracle line, the differential and the trail below, the same on GCC and on Clang |
 | `test_scriptabi` 588 checks, `test_scripts` 96, `test_physics` 390, `test_determinism` 242 (`kCanonical`, both trails unchanged), `test_replay` 1469, `test_simdriver` 1788 | 0 failures each |
 | `git diff c877307 --numstat -- src/core/PhysicsSystem.cpp` | `0 464`: the solver lost the query block and gained nothing |
 | `tools/check.sh docs` | the documented counts (78 suites), the badge, the table, the registrations, every path a document names, the tick's step names, the shader pin and the golden tables agree; every control held |

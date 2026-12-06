@@ -236,7 +236,7 @@ What each system does with an inactive entity - it is the audit of card S5, ever
 
 | | Systems | Why |
 |---|---|---|
-| **Skip** | the physics integrate loop, the solver's collider gather and the query gather (a ray, an overlap, a grounding check), the wake-by-joint pass, joint building; the draw gather, the shadow casters, the scene bounds, `SyncResources`, the particle draw, the viewport pick (both passes of `Raycast::PickEntity`, the collider-only one included); `ParticleSystem`, the skeletal animation sync, clock and poses, `GatherPalettes`, `SpriteAnimationSystem` (clock and write), `ScriptEngine::Update`, `SelectLights`, `GatherLights2D`, `NavSystem::StampColliders`, `TilemapSystem::Sync`, the debug draw | absent: a deleted entity does none of it. A body's contacts end and `ContactTracker` reports Exit on the next tick (in an unordered container's order, which differs between standard libraries and which a replay cannot see, unless `PhysicsSettings::sortedContactExits` is set: a game that reads contact events by index while it deactivates bodies that touch something should set it; that opt-in is the existing one, not a new hazard). A flipbook's clock is hashed state and stops, resuming where it was; a script's clock keeps running as for `isEnabled == false` |
+| **Skip** | the physics integrate loop, the solver's collider gather and the query gather (a ray, `RaycastAll`, an overlap, a point query, a shape cast, a grounding check: one walk, `forEachShape`), the wake-by-joint pass, joint building; the draw gather, the shadow casters, the scene bounds, `SyncResources`, the particle draw, the viewport pick (both passes of `Raycast::PickEntity`, the collider-only one included); `ParticleSystem`, the skeletal animation sync, clock and poses, `GatherPalettes`, `SpriteAnimationSystem` (clock and write), `ScriptEngine::Update`, `SelectLights`, `GatherLights2D`, `NavSystem::StampColliders`, `TilemapSystem::Sync`, the debug draw | absent: a deleted entity does none of it. A body's contacts end and `ContactTracker` reports Exit on the next tick (in an unordered container's order, which differs between standard libraries and which a replay cannot see, unless `PhysicsSettings::sortedContactExits` is set: a game that reads contact events by index while it deactivates bodies that touch something should set it; that opt-in is the existing one, not a new hazard). A flipbook's clock is hashed state and stops, resuming where it was; a script's clock keeps running as for `isEnabled == false` |
 | **Either end** | a joint | ignored when its own entity OR its `connectedBody` is inactive, as the existing "destroyed partner" branch ignores one: a body hung from an inactive partner falls |
 | **React** | the editor's collider tool | the outline of an inactive selection is drawn dimmed (Brand::TextDim) and its handles still work: the entity stays selectable in the hierarchy and an author may be placing a collider on something that is not switched on yet (card S22b) |
 | **React** | audio | an inactive source is treated as not playing (`AudioSystem::ShouldSound`), so the branch that already stops a voice and forgets it runs; a plain skip would leave it sounding |
@@ -244,7 +244,7 @@ What each system does with an inactive entity - it is the audit of card S5, ever
 | **Choose** | `FindPrimaryCamera`, `FindAmbientLight`, the audio listener | only active entities are candidates; a scene whose only camera or only sun is off is a scene without one |
 | **Slots** | `MaterialSystem::GatherUvTransforms`, `AnimationSystem::GatherPalettes` | a material nothing draws (an inactive entity, or a renderable with `isVisible == false`, which every pass already skips) spends no UV slot and has its slot reset to 0, so a hidden pooled quad no longer holds one of the 4095; an inactive skin spends none of the palette |
 | **Not touched** | the transform pass, `StateHash`'s walk, the scene writer, the asset repointer, material sync, the audio unload walk, the time-travel debugger, the warm-up and asset-watch registrations, the by-name and by-group lookups, `InterpolationSystem` | they must see inactive entities (an inactive entity keeps a world matrix, so the gizmo and reactivation work; a script finds a pooled entity in order to switch it on) |
-| **Read and left alone** | `UIInput::AnyTextFieldFocused`, the size reserve in `RenderSystem::GatherParticleDraws`, the editor-demo self-check in `SupersonicApp` | the first reads the field's own `focused` flag and asks nothing about activation: the next UI update clears `focused` on a field in the hidden set (a switched-off one included), so the keyboard is released one frame after, as for `visible = false` (`test_activation` holds it); the second sums the pools of every emitter, a switched-off one's too, which only over-reserves (capacity, nothing drawn); the third is the engine's own `--frames` run marking the first materials of whatever scene it was given transparent and emissive to drive both pipelines, and may pick a switched-off one: it exercises code, not content, and a packaged game never runs it |
+| **Read and left alone** | `UIInput::AnyTextFieldFocused`, the size reserve in `RenderSystem::GatherParticleDraws`, the editor-demo self-check in `SupersonicApp`, `PhysicsShape::OfEntity` and `QueryFilter::ForMover` | `OfEntity` and `ForMover` read ONE named entity's own collider and layers, not a gather: a switched-off entity still yields its shape (a pooled bullet's spawn point can be cast before it is switched on; `test_activation` holds it). The first reads the field's own `focused` flag and asks nothing about activation: the next UI update clears `focused` on a field in the hidden set (a switched-off one included), so the keyboard is released one frame after, as for `visible = false` (`test_activation` holds it); the second sums the pools of every emitter, a switched-off one's too, which only over-reserves (capacity, nothing drawn); the third is the engine's own `--frames` run marking the first materials of whatever scene it was given transparent and emissive to drive both pipelines, and may pick a switched-off one: it exercises code, not content, and a packaged game never runs it |
 
 **Interpolation keeps running for an inactive entity, and the reason is determinism.** `TransformComponent` holds the DRAWN value
 between ticks (`Apply` writes the lerp every frame) and the simulated one only while a tick runs (`BeginTick` puts it back, before
@@ -2749,6 +2749,16 @@ the solver's two-sided mask, which `QueryFilter::ForMover` fills) and how
 (`approximateShapes`, `hitFromInside`); every old signature is a wrapper that
 builds one.
 
+**What the queries do NOT read: the pair exceptions and the joints.** The solver drops a pair before the narrowphase when S1's per-pair
+exception names it (`PhysicsSystem::IgnoreCollision`, §7k) and when a joint holds the two apart. No query reads either: `Wanted`
+sees the entity, its trigger flag, its layer and its mask, the filter's ignored entity and the switched-off rule of S5, and nothing else. So
+after `ignoreCollision(player, platform)` a ray, `IsGrounded`, an overlap or a shape cast cast by or for the player still finds the platform,
+while the solver lets the player through it, and `QueryFilter::ForMover` ("what would this body run into") is a statement about layers and masks only.
+That is blind on purpose for a kinematic character, which the solver never pairs with anything it is not asked to, and it is a
+decision for the card that builds the character controller on these queries (S2) whether a query asked for a mover should skip the mover's
+excepted partners; the script ABI has neither an accept hook nor a second ignored entity to say it with. Until then a game that passes through a
+platform with `ignoreCollision` and asks whether it is grounded on it has the answer above.
+
 **Rays.** `RayGeometry` is registry-free like `CollisionSAT`: `RayObb` is the
 slab test in the box's own frame, `RayCapsule` a cylinder and two end spheres
 (a sphere is a capsule of no length), `RayConvexPiece` Cyrus-Beck over a hull
@@ -2994,15 +3004,18 @@ distance the sweep owns would answer these starts too, and is not used for them,
 disagree with `OverlapShapeHits` and with what the solver pushes apart; closing it is a decision for whoever
 changes the solver's capsule functions.
 
-**Touching, resting, overlapping.** The solver lets a resting body sink up to `kSlop`
-(5 mm) into what it stands on before it pushes anything apart, so a cast from a body at rest has to
+**Touching, resting, overlapping.** The solver lets a resting body sink up to its slop
+(`PhysicsSettings::solver.slop`, 5 mm by default) into what it stands on before it pushes anything apart, so a cast from a body at rest has to
 call that touching: a start whose depth (S3's `overlapAgainstPlaced`, the solver's own function)
 is within `initialOverlapDepth` (default `kShapeCastRestDepth`, 0.012 m, twice the 5.68 mm the
 settled-body test measures, rounded up) is *resting*: the motion is swept, a cast into the surface hits at
 distance 0 without `startsOverlapping`, and one along it or away does not hit it. A start deeper
 is reported at fraction 0 with `startsOverlapping`, the depth and the push-out normal, or skipped
 (`reportInitialOverlap = false`) and the cast goes on to the next collider. S2 passes its own skin through the
-same option. A motion within `kGrazingCos` of the surface's tangent is sliding, not approaching, which is what stops
+same option. **The band is a constant and does not follow the scene's settings**: 0.012 m was measured at the default slop, step rate and
+gravity, S32 made all three scene settings, and a scene whose slop is above about 11 mm rests deeper than the band, so a cast with the default
+options from a body at rest there reports an overlap at fraction 0. A C++ caller passes its own `initialOverlapDepth`; the script ABI's `shapeCast`
+cannot, and takes the default. Making the default follow the scene is open (S2's controller stands on it). A motion within `kGrazingCos` of the surface's tangent is sliding, not approaching, which is what stops
 a character walking along a tilted floor from being blocked by float noise.
 
 **Terrain is swept in the solver's own model**, so that a cast can never report contact the solver and

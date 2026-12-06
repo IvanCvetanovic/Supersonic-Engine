@@ -7364,10 +7364,17 @@ void testTheHostWritesNothingBesideThePlugin() {
     ++g_pluginCasesRun;
     const fs::path plugin = ScriptPluginPath();
     const fs::path folder = plugin.parent_path().empty() ? fs::path(".") : plugin.parent_path();
+    // Only the names that begin with the plugin's own stem are listed: a copy the host would make is `<stem>.loaded<serial><ext>` or `<stem>...staged`, and the folder is
+    // the test binaries' folder, where the suites that run beside this one under `ctest -j` keep temporary files of their own (a tree-prefab or a query suite writing and
+    // removing an OBJ) which would otherwise change the listing between its two reads and fail this case for a reason that is not the host's.
+    const std::string stem = plugin.stem().string();
     const auto listing = [&]() {
         std::vector<std::string> names;
         std::error_code ec;
-        for (const auto& entry : fs::directory_iterator(folder, ec)) names.push_back(entry.path().filename().string());
+        for (const auto& entry : fs::directory_iterator(folder, ec)) {
+            const std::string name = entry.path().filename().string();
+            if (name.compare(0, stem.size(), stem) == 0) names.push_back(name);
+        }
         std::sort(names.begin(), names.end());
         return names;
     };
@@ -7733,4 +7740,5 @@ static void runTests() {
 // The floor is the harness's guard against a suite that quietly ran less. It was 40 while the suite was 163 checks, 650 of 685 after C3, 870 of 919 after the phases, 1310 of 1389 after RunFrame, 1330 of 1400 after the stage's mutants, 1370 of 1453 after C4's fix pass, and was 1440 of 1526 after C5 (the startup cases; the same number in every tree since the fix pass, where it was 1529 in a tree with no plugin beside the test binary), was 1660 of 1746 after C6 (the headless cases and the cases its statement sweep asked for; 1732 in a tree with no plugin beside the test binary, where the two plugin cases and the guard's expectation of them are the difference), and is 1774 after C6's fix pass: the count in a tree with NO plugin beside the binary (1788 where there is one), the number every tree makes at least, with the five cases of the pass (a throwing OnDetach, the hash before the detach, a disabled script, a step the parser would refuse, a latched quit) in it: the
 // worlds, the driver-only cases and the source-text cases each have a count of their own above, and this one catches the rest.
 // S5's fix pass: 1780, the six checks above (the count in a tree with NO plugin beside the binary; 1794 where there is one).
+// At the integrated line (S32, S1 and S5 together, measured): 1865 with no plugin beside the binary, 1879 where there is one; S1's 1859 plus S5's six.
 TEST_MAIN("test_simdriver", 1865)

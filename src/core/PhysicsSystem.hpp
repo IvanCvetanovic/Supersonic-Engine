@@ -58,7 +58,10 @@ struct QueryFilter {
     bool hitFromInside{true};
 
     // layerMask = what the mover collides with, moverLayer = the layer it is on, ignore = the
-    // mover itself: the filter for "what would this body run into". A mover with no collider
+    // mover itself: the filter for "what would this body run into" BY LAYERS AND MASKS. It does not
+    // read S1's per-pair exceptions (PhysicsSystem::IgnoreCollision) or the pairs a joint holds apart,
+    // which the solver honours: a query for a pair the solver was told to ignore still finds it
+    // (ARCHITECTURE.md 7l says so and why; the character controller of S2 decides what it does). A mover with no collider
     // sees every layer (and ignores itself). A mover on layer 0 collides with nothing (the solver
     // pairs two bodies only when each one's collidesWith meets the other's layer, and nothing
     // meets 0), so its filter sees nothing.
@@ -88,7 +91,10 @@ struct PhysicsShape {
     // The entity's own collider in its current world pose, placed exactly as the solver and
     // the queries place it (parent included): Box, else Capsule, else Sphere, the precedence
     // the solver's gather has. False for an entity with none of those (a hull and a terrain
-    // are not a PhysicsShape) or with no transform.
+    // are not a PhysicsShape) or with no transform. It reads the NAMED entity's own collider
+    // whether or not the entity is switched on (S5: a read of one entity by name, not a gather,
+    // so the walk's switched-off rule does not apply; a pooled entity's spawn point can be cast
+    // before it is switched on).
     static bool OfEntity(const entt::registry& registry, entt::entity entity, PhysicsShape& out);
 };
 
@@ -107,12 +113,18 @@ struct PhysicsShape {
 inline constexpr float kShapeCastTolerance = 1.0e-4f;
 
 // How deep a shape may sit in what it stands on and still be RESTING on it rather than overlapping it, in metres. The solver lets
-// a resting body sink up to kSlop (5 mm) before it pushes anything apart (PhysicsSystem.cpp), so a cast from a body at rest has to
+// a resting body sink up to the solver's slop (5 mm by default: PhysicsSettings::solver.slop, a scene setting since S32) before it pushes anything apart (PhysicsSystem.cpp), so a cast from a body at rest has to
 // call a start inside that band touching: a cast that does not would report a fraction-0 "overlap" on every call from a character
 // that is standing on the floor. Fixed by tests/test_shapecast.cpp's settled-body case, which settles a box, a capsule and a
 // sphere on a box, a rotated box, a hull and terrain, measures the deepest depth of the last 100 of 300 ticks and prints it;
-// the deepest it measured is 5.68 mm (the solver works off only what is past kSlop, 5 mm, and a body rests a step's sinking beyond it), and this is
+// the deepest it measured is 5.68 mm (the solver works off only what is past the slop, 5 mm, and a body rests a step's sinking beyond it), and this is
 // the smallest round number at or above twice that.
+//
+// THE BAND IS FIXED, AND DOES NOT FOLLOW THE SCENE'S SETTINGS. 0.012 m was measured at the DEFAULT solver settings (slop 5 mm, 60 steps a second,
+// the default gravity); S32 made all three scene settings and nothing here reads them. A scene whose slop is above about 11 mm rests deeper than
+// the band, and a cast with the default options from a body at rest then reports an overlap at fraction 0 on every call. A C++ caller says what it counts
+// as resting through ShapeCastOptions::initialOverlapDepth; the script ABI's shapeCast takes the default options and has no argument for it.
+// Making the default follow the scene's settings is open and belongs to S2's character controller, which stands on exactly this.
 //
 // THE BAND IS A LONE BODY'S. A body that carries a load rests deeper: tests/test_shapecast.cpp's loaded-stack case settles stacks of one to
 // five unit boxes of mass 1 and measures the lowest at 5.7, 9.0, 14.1, 5.7 and 9.6 mm, so the stack of three is past the band and a default cast from
@@ -416,7 +428,8 @@ public:
     // (and so a capsule probe against a box or a hull, and a box probe against a capsule) miss about
     // one overlapping pair in a thousand on random placements - a capsule through a box at a shallow
     // angle, where its eight-step alternating projection has not converged - and the solver misses
-    // the same contacts. A probe finds what the solver would collide with; for a pair where the
+    // the same contacts. A probe finds what the solver would collide with by shape, layer and mask
+    // (not by S1's per-pair exceptions or joints, which no query reads); for a pair where the
     // narrowphase has no answer and the shapes truly overlap, it finds nothing. (A box probe against
     // a hull whose faces are exactly parallel to it, which the narrowphase answers with no contact
     // points, is found: the pair is asked the other way round.) A collider with a negative size is

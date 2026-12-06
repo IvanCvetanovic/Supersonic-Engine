@@ -576,8 +576,7 @@ static void testThePluginGate() {
               "a 14.6 plugin is refused by a 14.5 engine, naming both: " + needsActivation.message);
 
     // And S3's and X1's: 14.7 appended three slots to the physics block (raycastAll, overlap, shapeCast), so a plugin of 14.6 loads in an engine of 14.7 (it reads a prefix of
-    // the block) and one of 14.7 is refused by an engine that is still 14.6, whose physics block ends before the first of them. The two cards were written as one minor
-    // each on their own branch, and the window that left (an engine with five slots and one with six, both "14.5") does not exist at the line they landed on.
+    // the block) and one of 14.7 is refused by an engine that is still 14.6, whose physics block ends before the first of them. The two cards were written on one branch as one shared minor (14.5), and the window that left (an engine with five slots and one with six, both "14.5") does not exist at the line they landed on.
     CHECK_MSG(gate(14, 6, true, 14, 7).accepted, "a 14.6 plugin loads in a 14.7 engine");
     const V needsQueries = gate(14, 7, true, 14, 6);
     CHECK_MSG(!needsQueries.accepted && needsQueries.message.find("14.7") != std::string::npos &&
@@ -2376,7 +2375,7 @@ static void testRaycastAllAndOverlapThroughTheScriptAbi() {
     CHECK_EQ(SUPERSONIC_SHAPE_CAPSULE, 1);
     CHECK_EQ(SUPERSONIC_SHAPE_BOX, 2);
 
-    // A zero-initialised block is inert: its two new pointers are null, as the old ones are.
+    // A zero-initialised block is inert: its three new pointers are null, as the old ones are.
     SupersonicScriptPhysics inert{};
     CHECK(inert.raycastAll == nullptr && inert.overlap == nullptr && inert.shapeCast == nullptr);
 

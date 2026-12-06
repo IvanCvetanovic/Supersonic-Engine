@@ -1,5 +1,7 @@
 # Local verification handoff: entity lifecycle (S5), 5 December 2026
 
+> **At the merged line (6 December 2026, `wave1/int3`) three numbers in this document moved, and the rest of it is as its lane wrote it.** The script ABI minors are S1 14.5, S5 14.6 and S3 with X1 together 14.7 (this document calls its own slots 14.5 and a physics block of five or six pointers: at the merged line the block is TEN pointers, S1's four at 3 to 6, then `raycastAll` 7, `overlap` 8 and `shapeCast` 9; the world block is 17 pointers); the repository has 82 registered suites and 84 `ctest` entries (this document counts its lane's 78 or 79 and 80 or 81); and `physics_bench` prints six lines, `stacks`, `queries`, `chains` and `triggers` held by `tools/check.sh bench` and `exact` and `casts` printed and pinned nowhere, with `queries` equal to `cbcced82187a528c` on GCC and on Clang (S1's review pass made the bench draw into locals, so the Clang value this document quotes no longer exists). Where a step below says 14.5, six pointers or offset 3, 4 or 5 for these slots, read 14.7, ten and 7, 8 or 9.
+
 **Read this first if you are the agent asked to verify S5 on the owner's PC and laptops.**
 It says what S5 changed, what the cloud session has and has not checked, and what to run, in order, with the
 result each step should give written down *before* the run. It is the thirteenth document of this kind, and it

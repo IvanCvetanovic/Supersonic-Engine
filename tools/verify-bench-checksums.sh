@@ -6,7 +6,8 @@
 #   tools/verify-bench-checksums.sh --selftest --exe build-check/speed/tools/bench/physics_bench
 #
 # `tools/bench/physics_bench` steps four synthetic worlds (a stack of boxes, spheres under rays and overlaps, chains on distance joints,
-# kinematic platforms across static triggers over dynamic boxes) and prints a bitwise checksum of what the solver left. The timings may
+# kinematic platforms across static triggers over dynamic boxes) and prints a bitwise checksum of what the solver left (it prints two more
+# lines, `exact` and `casts`, for the query layer and the shape casts: their checksums are of what a query returned, and are held by nothing here). The timings may
 # move with a change; the CHECKSUMS may not unless the change is meant to move the solver, and then the old and the new value go in
 # UPGRADING.md in the same commit. Until S1's review pass they lived only in prose (the card, the handoff, UPGRADING), so nothing
 # but a person with the numbers in hand noticed a later change that moved one: the only automated before/after oracle for a kinematic
