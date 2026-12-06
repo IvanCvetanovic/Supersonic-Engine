@@ -2438,9 +2438,9 @@ static void testIgnoredPairsAreInTheHashOnlyWhenPresent() {
     // the per-pair hash seeded and domain-tagged, their SUM, then the marker and the sum). One pair of buildScene's world (the entities at slots 1 and 2), and four pairs,
     // given by slot so that the view's order does not matter. A moved byte of the marker, the domain, the seeds or the sum moves these.
     {
-        auto one = base();
-        CHECK(PhysicsSystem::IgnoreCollision(*one, entt::entity{1}, entt::entity{2}));
-        CHECK_MSG(StateHash::Compute(*one) == 9638767098357283481ull, "one exception hashes as an independent FNV-1a over the documented layout says: " + std::to_string(StateHash::Compute(*one)));
+        auto single = base();
+        CHECK(PhysicsSystem::IgnoreCollision(*single, entt::entity{1}, entt::entity{2}));
+        CHECK_MSG(StateHash::Compute(*single) == 9638767098357283481ull, "one exception hashes as an independent FNV-1a over the documented layout says: " + std::to_string(StateHash::Compute(*single)));
         auto four = base();
         for (const auto& [x, y] : std::vector<std::pair<uint32_t, uint32_t>>{{1, 2}, {3, 5}, {2, 7}, {6, 4}}) {
             CHECK(PhysicsSystem::IgnoreCollision(*four, entt::entity{x}, entt::entity{y}));
@@ -2517,6 +2517,18 @@ static void testIgnoredPairsAreInTheHashOnlyWhenPresent() {
             held->pairs.push_back(held->pairs.front());
             CHECK_MSG(StateHash::Compute(*registry) == once, "a duplicate is not a second exception");
         }
+    }
+
+    // An entity paired with ITSELF is no exception (IgnoreCollision refuses it, and the solver can never meet a body with itself), but a vector written by hand can hold
+    // one: it must not be state either, alone or beside a real pair.
+    {
+        auto registry = base();
+        const auto all = entitiesOf(*registry);
+        registry->ctx().insert_or_assign<CollisionExceptions>(CollisionExceptions{{CollisionExceptions::KeyFor(all[1], all[1])}});
+        CHECK_MSG(StateHash::Compute(*registry) == kDefaultSettingsHash, "a hand-written self-pair alone is the old hash: it is not an exception");
+        CHECK(PhysicsSystem::IgnoreCollision(*registry, all[1], all[2]));
+        CHECK_MSG(registry->ctx().get<CollisionExceptions>().pairs.size() == 2, "the premise: the self-pair is still in the vector beside the real one");
+        CHECK_MSG(StateHash::Compute(*registry) == one, "and beside a real pair the hash is the real pair's alone");
     }
 
     // Layer names are labels: they are not in the hash.

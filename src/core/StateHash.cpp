@@ -477,7 +477,8 @@ uint64_t Compute(const entt::registry& registry) {
         for (const uint64_t key : exceptions->pairs) {
             const auto low = static_cast<entt::entity>(static_cast<uint32_t>(key & 0xFFFFFFFFull));
             const auto high = static_cast<entt::entity>(static_cast<uint32_t>(key >> 32));
-            if (!registry.valid(low) || !registry.valid(high)) continue;
+            // An entity paired with itself is no exception (IgnoreCollision refuses it; a vector written by hand can hold one) and is not state.
+            if (low == high || !registry.valid(low) || !registry.valid(high)) continue;
             uint64_t first = seedFor(registry, low);
             uint64_t second = seedFor(registry, high);
             if (first > second) std::swap(first, second);

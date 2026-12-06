@@ -841,7 +841,9 @@ static void testTheExceptionsListIsSortedUniqueAndSurvivesHandWrittenState() {
         }
     }
     auto& held = written.ctx().emplace<CollisionExceptions>();
-    held.pairs = {CollisionExceptions::KeyFor(bodies[2], bodies[3]), CollisionExceptions::KeyFor(bodies[0], bodies[1]), CollisionExceptions::KeyFor(bodies[2], bodies[3])};
+    // (and one entity paired with ITSELF, which IgnoreCollision refuses and a hand-written vector can hold: it is no exception and is dropped, not kept as junk state)
+    held.pairs = {CollisionExceptions::KeyFor(bodies[2], bodies[3]), CollisionExceptions::KeyFor(bodies[0], bodies[1]), CollisionExceptions::KeyFor(bodies[2], bodies[3]),
+                  CollisionExceptions::KeyFor(bodies[1], bodies[1])};
     CHECK_MSG(!std::is_sorted(held.pairs.begin(), held.pairs.end()) || held.pairs.size() == 3, "the premise: a vector that is not what IgnoreCollision keeps");
     std::vector<PhysicsSystem::Contact> contacts;
     for (int i = 0; i < 30; ++i) PhysicsSystem::Update(written, s1::kStep, &contacts);

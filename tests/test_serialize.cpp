@@ -2903,9 +2903,9 @@ static void testLayerNamesRoundTripAndDefaultsWriteNothing() {
     const std::string kTail = "\"GroundPlaneY\": 0 },\n";
     CHECK_MSG(base.find(kTail) != std::string::npos, "the premise: the default scene text ends its Physics block here");
     const auto withKeys = [&](const std::string& keys) {
-        std::string text = base;
-        text.replace(text.find(kTail), kTail.size(), "\"GroundPlaneY\": 0, " + keys + " },\n");
-        return text;
+        std::string edited = base;
+        edited.replace(edited.find(kTail), kTail.size(), "\"GroundPlaneY\": 0, " + keys + " },\n");
+        return edited;
     };
     {
         std::string names;

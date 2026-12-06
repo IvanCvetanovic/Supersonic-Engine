@@ -1231,17 +1231,20 @@ void PhysicsSystem::Update(entt::registry& registry, float deltaTime,
     // the entity that recycles its slot has another version and is not in it. What is left keeps its sorted, unique order (a game that wrote the vector by hand is
     // sorted here rather than trusted: this is what makes the binary search below sound).
     if (auto* exceptions = registry.ctx().find<CollisionExceptions>(); exceptions != nullptr && !exceptions->pairs.empty()) {
-        auto& pairs = exceptions->pairs;
-        pairs.erase(std::remove_if(pairs.begin(), pairs.end(), [&registry](uint64_t key) {
-                        return !registry.valid(static_cast<entt::entity>(static_cast<uint32_t>(key >> 32))) ||
-                               !registry.valid(static_cast<entt::entity>(static_cast<uint32_t>(key & 0xFFFFFFFFull)));
-                    }),
-                    pairs.end());
-        if (!std::is_sorted(pairs.begin(), pairs.end()) || std::adjacent_find(pairs.begin(), pairs.end()) != pairs.end()) {
-            std::sort(pairs.begin(), pairs.end());
-            pairs.erase(std::unique(pairs.begin(), pairs.end()), pairs.end());
+        auto& ignored = exceptions->pairs;   // not `pairs`: the broad phase's list of that name is in scope here, and a name that hides another is a warning on MSVC (C4456)
+        // A pair of an entity with ITSELF is dropped with the stale ones: IgnoreCollision refuses it and the solver can never meet a body with itself, but a game that wrote
+        // the vector by hand can leave one, and it would otherwise be kept (and hashed) as state that means nothing.
+        ignored.erase(std::remove_if(ignored.begin(), ignored.end(), [&registry](uint64_t key) {
+                          const auto low = static_cast<uint32_t>(key & 0xFFFFFFFFull);
+                          const auto high = static_cast<uint32_t>(key >> 32);
+                          return low == high || !registry.valid(static_cast<entt::entity>(high)) || !registry.valid(static_cast<entt::entity>(low));
+                      }),
+                      ignored.end());
+        if (!std::is_sorted(ignored.begin(), ignored.end()) || std::adjacent_find(ignored.begin(), ignored.end()) != ignored.end()) {
+            std::sort(ignored.begin(), ignored.end());
+            ignored.erase(std::unique(ignored.begin(), ignored.end()), ignored.end());
         }
-        jointedApart.insert(jointedApart.end(), pairs.begin(), pairs.end());
+        jointedApart.insert(jointedApart.end(), ignored.begin(), ignored.end());
     }
     std::sort(jointedApart.begin(), jointedApart.end());
 
