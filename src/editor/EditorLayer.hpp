@@ -17,6 +17,7 @@
 #include "editor/ThumbnailCache.hpp"
 #include "editor/EditorCamera.hpp"
 #include "editor/EditHistory.hpp"
+#include "editor/ColliderGizmo.hpp"
 #include "core/RenderSystem.hpp"
 #include "core/PhysicsSystem.hpp"
 #include "core/GpuTimings.hpp"
@@ -129,6 +130,13 @@ public:
     // The viewport's own fly camera, used in edit mode so flying around does
     // not move the scene's game camera.
     EditorCamera& GetEditorCamera() { return m_editorCamera; }
+
+    // What the viewport's tool is drawing and dragging: the transform gizmo (ImGuizmo, W / E / R) or the collider tool (C: the selected
+    // entity's collider and its handles, editor/ColliderGizmo.hpp). Separate modes, and not two sets of handles under one pointer, at the
+    // price of a key press. Like the gizmo's operation it is not saved between sessions.
+    enum class ViewportTool { Transform, Collider };
+    ViewportTool GetViewportTool() const { return m_tool; }
+    void SetViewportTool(ViewportTool tool) { m_tool = tool; }
 
     // Whether the viewport panel currently owns the pointer / the keyboard.
     // The camera used to be gated on ImGui's WantCaptureMouse, which is true
@@ -252,6 +260,8 @@ private:
     void buildGameView(entt::registry& registry);
 
     PlayMode* m_playMode{nullptr};
+    ViewportTool m_tool{ViewportTool::Transform};
+    ColliderGizmo m_colliderGizmo;
     EditorCamera m_editorCamera;
     EditHistory m_history;
     MaterialLibrary* m_materialLibrary{nullptr};

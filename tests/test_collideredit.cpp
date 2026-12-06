@@ -9,21 +9,30 @@
 
 #include "TestHarness.hpp"
 
+#include "core/Activation.hpp"
 #include "core/ColliderGeometry.hpp"
 #include "core/Components.hpp"
 #include "core/DebugDraw.hpp"
 #include "core/PhysicsSettings.hpp"
 #include "core/PhysicsSystem.hpp"
+#include "core/SceneSerializer.hpp"
 #include "core/Raycast.hpp"
 #include "core/TransformSystem.hpp"
 #include "core/WorldShapes.hpp"
 #include "editor/ColliderEdit.hpp"
+#include "editor/ColliderGizmo.hpp"
 #include "editor/EditHistory.hpp"
+#include "editor/Theme.hpp"
+
+#include <imgui.h>
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
+#include <fstream>
 #include <memory>
 #include <string>
 #include <vector>
@@ -1078,6 +1087,499 @@ void testAHandleDragIsOneUndoStep() {
     CHECK_EQ(history.UndoDepth(), size_t{0});
 }
 
+// ---- The ImGui layer, through a headless context ----
+//
+// ColliderGizmo submits no ImGui item and writes into the window's draw list, so what it drew is what is in ImDrawData after the frame,
+// and the mouse it reads is the one the context was fed. The checks are on that: the colours of what was drawn (the card's: Good for a
+// solid collider, Warn for a trigger, TextDim for one that is switched off, the shadowed ones dim), where the vertices are (inside the
+// viewport, finite, whatever the camera is doing), and the drag the events make - which component moved by how much, who owns the
+// pointer, and that the real undo stack takes one step.
+
+struct HeadlessImGui {
+    HeadlessImGui() {
+        ImGui::CreateContext();
+        ImGuiIO& io = ImGui::GetIO();
+        io.DisplaySize = ImVec2(1280.0f, 720.0f);
+        io.DeltaTime = 1.0f / 60.0f;
+        io.BackendFlags |= ImGuiBackendFlags_RendererHasTextures;
+        io.IniFilename = nullptr;
+        // Every queued event in the next frame, and not one change per frame: a press and the move before it are one frame's input.
+        io.ConfigInputTrickleEventQueue = false;
+        io.AddFocusEvent(true);
+    }
+    ~HeadlessImGui() { ImGui::DestroyContext(); }
+    HeadlessImGui(const HeadlessImGui&) = delete;
+    HeadlessImGui& operator=(const HeadlessImGui&) = delete;
+};
+
+struct Frame {
+    std::vector<ImDrawVert> vertices;
+    std::vector<uint32_t> indices;   // into `vertices`, three to a triangle
+};
+
+// One frame with the gizmo drawing into a window that covers the viewport rectangle, as the editor's Viewport window does.
+Frame runFrame(ColliderGizmo& gizmo, entt::registry& registry, entt::entity selected, const CameraComponent& camera, bool editing, bool hovered) {
+    ImGui::NewFrame();
+    ImGui::SetNextWindowPos(ImVec2(kViewPos.x, kViewPos.y));
+    ImGui::SetNextWindowSize(ImVec2(kViewSize.x, kViewSize.y));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
+    ImGui::Begin("Viewport", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoMove |
+                     ImGuiWindowFlags_NoBackground);   // the editor's viewport is covered by the image: no window colour is seen
+    gizmo.Draw(registry, selected, camera, ImVec2(kViewPos.x, kViewPos.y), ImVec2(kViewSize.x, kViewSize.y), editing, hovered);
+    ImGui::End();
+    ImGui::PopStyleVar();
+    ImGui::Render();
+
+    Frame frame;
+    const ImDrawData* data = ImGui::GetDrawData();
+    for (int n = 0; n < data->CmdListsCount; ++n) {
+        const ImDrawList* list = data->CmdLists[n];
+        const uint32_t base = static_cast<uint32_t>(frame.vertices.size());
+        frame.vertices.insert(frame.vertices.end(), list->VtxBuffer.Data, list->VtxBuffer.Data + list->VtxBuffer.Size);
+        for (int i = 0; i < list->IdxBuffer.Size; ++i) frame.indices.push_back(base + list->IdxBuffer.Data[i]);
+    }
+    return frame;
+}
+
+// Vertices of `colour`'s RGB whose alpha is in [low, high]. The anti-aliased fringe of a line is the same RGB at alpha 0, and a dim
+// line is the same RGB at a quarter of the alpha, which is what separates them from a bright one.
+size_t countColour(const Frame& frame, const ImVec4& colour, int low = 200, int high = 255) {
+    const ImU32 want = ImGui::ColorConvertFloat4ToU32(colour) & 0x00FFFFFFu;
+    size_t count = 0;
+    for (const ImDrawVert& vertex : frame.vertices) {
+        const int alpha = static_cast<int>(vertex.col >> IM_COL32_A_SHIFT) & 0xFF;
+        if ((vertex.col & 0x00FFFFFFu) == want && alpha >= low && alpha <= high) ++count;
+    }
+    return count;
+}
+
+entt::entity addGizmoBox(entt::registry& registry, const std::string& name = "Crate") {
+    const entt::entity parent = addTransformed(registry, glm::vec3(1.0f, 2.0f, -1.0f), glm::vec3(0.0f), glm::vec3(1.5f));
+    const entt::entity box = addTransformed(registry, glm::vec3(0.4f, -0.3f, 0.2f), glm::vec3(0.0f, 0.0f, glm::radians(30.0f)),
+                                            glm::vec3(2.0f, 1.0f, 1.0f), parent);
+    registry.emplace<TagComponent>(box, name);
+    BoxColliderComponent& collider = registry.emplace<BoxColliderComponent>(box);
+    collider.size = glm::vec3(1.0f, 1.4f, 0.8f);
+    collider.center = glm::vec3(0.15f, -0.1f, 0.2f);
+    TransformSystem::UpdateWorldTransforms(registry);
+    return box;
+}
+
+void testTheGizmoDrawsTheOutlineInTheCollidersColour() {
+    HeadlessImGui imgui;
+    entt::registry registry;
+    const entt::entity box = addGizmoBox(registry);
+    const CameraComponent camera = cameraAt(glm::vec3(1.5f, 2.2f, 14.0f), glm::vec3(1.5f, 2.2f, 0.0f), false);
+    ColliderGizmo gizmo;
+
+    Frame frame = runFrame(gizmo, registry, box, camera, true, false);
+    CHECK_MSG(countColour(frame, Brand::Good) > 0, "a solid collider is drawn in Brand::Good");
+    CHECK_MSG(countColour(frame, Brand::Warn) == 0 && countColour(frame, Brand::TextDim) == 0, "and in no other outline colour");
+    CHECK_MSG(countColour(frame, Brand::Amber) == 0, "nothing is lit with the pointer away");
+    CHECK_MSG(gizmo.Handles().size() >= 3, "and the faces the camera sees have handles (" + std::to_string(gizmo.Handles().size()) + ")");
+    CHECK_MSG(countColour(frame, Brand::Text) > 0, "drawn as squares in Brand::Text");
+    CHECK_MSG(!gizmo.OwnsPointer() && !gizmo.Dragging() && gizmo.HoveredHandle() == -1, "the tool owns nothing until a handle is under the pointer");
+
+    registry.get<BoxColliderComponent>(box).isTrigger = true;
+    frame = runFrame(gizmo, registry, box, camera, true, false);
+    CHECK_MSG(countColour(frame, Brand::Warn) > 0 && countColour(frame, Brand::Good) == 0, "a trigger is Brand::Warn and not Good");
+    registry.get<BoxColliderComponent>(box).isTrigger = false;
+
+    // Switched off (card S5): the collider is not in the world, and its outline is dim.
+    Activation::SetActive(registry, box, false);
+    frame = runFrame(gizmo, registry, box, camera, true, false);
+    CHECK_MSG(countColour(frame, Brand::TextDim) > 0 && countColour(frame, Brand::Good) == 0, "an inactive entity's collider is Brand::TextDim");
+    Activation::SetActive(registry, box, true);
+
+    // A collider the solver ignores is drawn, dimmed: the sphere under the box is Warn at a third of the alpha; the box is Good at full.
+    SphereColliderComponent& shadowed = registry.emplace<SphereColliderComponent>(box);
+    shadowed.radius = 0.6f;
+    shadowed.isTrigger = true;
+    frame = runFrame(gizmo, registry, box, camera, true, false);
+    CHECK_MSG(countColour(frame, Brand::Good) > 0, "the collider that collides is bright");
+    CHECK_MSG(countColour(frame, Brand::Warn, 40, 120) > 0 && countColour(frame, Brand::Warn, 200, 255) == 0,
+              "and the one the solver ignores is the same colour dimmed, not bright");
+    registry.remove<SphereColliderComponent>(box);
+
+    // Nothing selected, and a selection that no longer exists: nothing drawn, nothing owned, no crash.
+    frame = runFrame(gizmo, registry, entt::null, camera, true, true);
+    CHECK_MSG(countColour(frame, Brand::Good) == 0 && gizmo.Handles().empty() && !gizmo.OwnsPointer(), "nothing selected draws nothing");
+    const entt::entity gone = registry.create();
+    registry.destroy(gone);
+    frame = runFrame(gizmo, registry, gone, camera, true, true);
+    CHECK_MSG(countColour(frame, Brand::Good) == 0 && !gizmo.OwnsPointer(), "and neither does a destroyed one");
+    const entt::entity plain = addTransformed(registry, glm::vec3(0.0f));
+    frame = runFrame(gizmo, registry, plain, camera, true, true);
+    CHECK_MSG(countColour(frame, Brand::Good) == 0 && countColour(frame, Brand::Warn) == 0, "an entity with no collider draws nothing");
+
+    // Play: the outline and no handles.
+    frame = runFrame(gizmo, registry, box, camera, false, true);
+    CHECK_MSG(countColour(frame, Brand::Good) > 0 && gizmo.Handles().empty() && countColour(frame, Brand::Text) == 0, "Play draws the outline and no handle");
+
+    // A hull is outline-only: its outline is the debug view's, and nothing is offered to grab.
+    const entt::entity hull = addTransformed(registry, glm::vec3(1.0f, 2.0f, 3.0f));
+    registry.emplace<ConvexHullColliderComponent>(hull).sourcePath = "assets/models/monument.gltf";
+    TransformSystem::UpdateWorldTransforms(registry);
+    frame = runFrame(gizmo, registry, hull, cameraAt(glm::vec3(1.0f, 4.0f, 14.0f), glm::vec3(1.0f, 2.0f, 3.0f), false), true, true);
+    CHECK_MSG(countColour(frame, Brand::Good) > 0 && gizmo.Handles().empty(), "a hull is outlined and has no handles");
+}
+
+void testTheGizmoNeverDrawsMirroredGarbageOrOffTheViewport() {
+    // The camera is inside a large trigger: some of the outline is in front and some behind. Every vertex of it is finite and inside the
+    // viewport (with the line's own width and fringe), and there is some of it.
+    HeadlessImGui imgui;
+    entt::registry registry;
+    const entt::entity box = addTransformed(registry, glm::vec3(0.0f));
+    BoxColliderComponent& collider = registry.emplace<BoxColliderComponent>(box);
+    collider.size = glm::vec3(12.0f, 8.0f, 40.0f);   // narrower than the orthographic view is tall, so that its edges are in it
+    collider.isTrigger = true;
+    TransformSystem::UpdateWorldTransforms(registry);
+    ColliderGizmo gizmo;
+
+    for (const bool orthographic : {false, true}) {
+        const CameraComponent camera = cameraAt(glm::vec3(1.0f, 0.5f, 2.0f), glm::vec3(0.0f, 0.0f, -10.0f), orthographic);
+        const Frame frame = runFrame(gizmo, registry, box, camera, true, false);
+        const ImU32 want = ImGui::ColorConvertFloat4ToU32(Brand::Warn) & 0x00FFFFFFu;
+        size_t drawn = 0;
+        size_t outside = 0;
+        for (const ImDrawVert& vertex : frame.vertices) {
+            if ((vertex.col & 0x00FFFFFFu) != want) continue;
+            ++drawn;
+            const bool finite = std::isfinite(vertex.pos.x) && std::isfinite(vertex.pos.y);
+            const float margin = 4.0f;
+            if (!finite || vertex.pos.x < kViewPos.x - margin || vertex.pos.x > kViewPos.x + kViewSize.x + margin ||
+                vertex.pos.y < kViewPos.y - margin || vertex.pos.y > kViewPos.y + kViewSize.y + margin) {
+                ++outside;
+            }
+        }
+        CHECK_MSG(drawn > 0, std::string(orthographic ? "orthographic" : "perspective") + ": the part of the outline in front is drawn");
+        CHECK_MSG(outside == 0, std::string(orthographic ? "orthographic" : "perspective") + ": and nothing of it is off the viewport or not a number (" +
+                                    std::to_string(outside) + " vertices)");
+    }
+}
+
+void testTheGizmoDragsAHandleAndOwnsThePointer() {
+    HeadlessImGui imgui;
+    ImGuiIO& io = ImGui::GetIO();
+    entt::registry registry;
+    const entt::entity box = addGizmoBox(registry);
+    BoxColliderComponent& collider = registry.get<BoxColliderComponent>(box);
+    const CameraComponent camera = cameraAt(glm::vec3(1.5f, 2.2f, 14.0f), glm::vec3(1.5f, 2.2f, 0.0f), false);
+    ColliderGizmo gizmo;
+
+    const auto moveTo = [&](const glm::vec2& at) { io.AddMousePosEvent(at.x, at.y); };
+    moveTo(glm::vec2(5.0f, 5.0f));
+    runFrame(gizmo, registry, box, camera, true, false);
+    const ColliderEdit::Handle* found = nullptr;
+    for (const ColliderEdit::Handle& handle : gizmo.Handles()) {
+        if (handle.role == ColliderEdit::Handle::Role::Face && handle.axis == 0 && handle.sign == 1) found = &handle;
+    }
+    CHECK(found != nullptr);
+    if (found == nullptr) return;
+    const ColliderEdit::Handle plus = *found;
+    const ColliderGeometry::World before = describe(registry, box);
+    const glm::vec3 plusBefore = facePoint(before, 0, 1);
+    const glm::vec3 minusBefore = facePoint(before, 0, -1);
+
+    // The pointer over the handle, but the viewport not hovered (a floating panel is over it): the tool owns nothing and a press grabs nothing.
+    moveTo(screenOf(camera, plus.position));
+    runFrame(gizmo, registry, box, camera, true, false);
+    CHECK_MSG(!gizmo.OwnsPointer(), "a pointer the viewport does not have is not the tool's");
+    io.AddMouseButtonEvent(0, true);
+    runFrame(gizmo, registry, box, camera, true, false);
+    CHECK_MSG(!gizmo.Dragging(), "and a press there starts nothing");
+    io.AddMouseButtonEvent(0, false);
+    runFrame(gizmo, registry, box, camera, true, false);
+
+    // Hover: the tool has the pointer, the handle is lit.
+    Frame frame = runFrame(gizmo, registry, box, camera, true, true);
+    CHECK_MSG(gizmo.OwnsPointer() && !gizmo.Dragging() && gizmo.HoveredHandle() >= 0, "over a handle, the tool owns the pointer");
+    CHECK_MSG(countColour(frame, Brand::Amber) > 0, "and the handle is lit");
+
+    // Press: a drag begins, the click is the tool's.
+    io.AddMouseButtonEvent(0, true);
+    runFrame(gizmo, registry, box, camera, true, true);
+    CHECK_MSG(gizmo.Dragging() && gizmo.OwnsPointer(), "a press on a handle begins a drag");
+
+    // Move 0.5 outward and hold for a few frames: the face moved by 0.5, the opposite one did not.
+    const glm::vec2 target = screenOf(camera, plus.position + plus.direction * 0.5f);
+    moveTo(target);
+    for (int i = 0; i < 4; ++i) frame = runFrame(gizmo, registry, box, camera, true, true);
+    CHECK(gizmo.Dragging());
+    const ColliderGeometry::World during = describe(registry, box);
+    // ImGui floors a mouse position to a whole pixel (ImGuiIO::AddMousePosEvent), which here is 0.022 world units, so a drag driven through
+    // its events lands within a pixel of where it was aimed: the tolerance is one pixel, and the exact arithmetic is the cases above's.
+    constexpr float kPixel = 0.03f;
+    CHECK_MSG(std::fabs(glm::length(facePoint(during, 0, 1) - plusBefore) - 0.5f) < kPixel,
+              "the dragged face moved by 0.5, to a pixel (moved " + std::to_string(glm::length(facePoint(during, 0, 1) - plusBefore)) + ")");
+    CHECK_MSG(glm::length(facePoint(during, 0, -1) - minusBefore) < 1e-4f, "and the opposite face did not move at all");
+    CHECK_MSG(countColour(frame, Brand::Amber) > 0, "the dragged handle stays lit");
+
+    // Even with the pointer taken far off the handle the drag follows it, and the tool still owns the click.
+    moveTo(glm::vec2(5.0f, 5.0f));
+    runFrame(gizmo, registry, box, camera, true, false);
+    CHECK_MSG(gizmo.Dragging() && gizmo.OwnsPointer(), "a drag is held while the button is down, wherever the pointer is");
+    moveTo(target);
+    runFrame(gizmo, registry, box, camera, true, true);
+
+    // Release: the drag ends. The handle is under the pointer where it was dragged to, so the tool still has the pointer for hover.
+    io.AddMouseButtonEvent(0, false);
+    runFrame(gizmo, registry, box, camera, true, true);
+    CHECK_MSG(!gizmo.Dragging(), "the release ends the drag");
+    CHECK_MSG(gizmo.OwnsPointer(), "the pointer is still over the handle");
+    moveTo(glm::vec2(5.0f, 5.0f));
+    runFrame(gizmo, registry, box, camera, true, true);
+    CHECK_MSG(!gizmo.OwnsPointer(), "and nothing once it leaves");
+    const float afterRelease = collider.size.x;
+    runFrame(gizmo, registry, box, camera, true, true);
+    CHECK_MSG(sameBits(collider.size.x, afterRelease), "no write without a drag");
+
+    // Ctrl rounds the distance to 0.25: a drag of 0.37 is 0.25.
+    const ColliderGeometry::World start = describe(registry, box);
+    const glm::vec3 plusStart = facePoint(start, 0, 1);
+    ColliderEdit::Handle again;
+    runFrame(gizmo, registry, box, camera, true, false);
+    for (const ColliderEdit::Handle& handle : gizmo.Handles()) {
+        if (handle.role == ColliderEdit::Handle::Role::Face && handle.axis == 0 && handle.sign == 1) again = handle;
+    }
+    io.AddKeyEvent(ImGuiMod_Ctrl, true);
+    moveTo(screenOf(camera, again.position));
+    runFrame(gizmo, registry, box, camera, true, true);
+    io.AddMouseButtonEvent(0, true);
+    runFrame(gizmo, registry, box, camera, true, true);
+    moveTo(screenOf(camera, again.position + again.direction * 0.37f));
+    runFrame(gizmo, registry, box, camera, true, true);
+    CHECK_MSG(std::fabs(glm::length(facePoint(describe(registry, box), 0, 1) - plusStart) - ColliderGizmo::kCtrlSnap) < 1e-4f,
+              "held Ctrl, a drag of 0.37 (to a pixel) moves the face exactly 0.25");
+    io.AddMouseButtonEvent(0, false);
+    io.AddKeyEvent(ImGuiMod_Ctrl, false);
+    runFrame(gizmo, registry, box, camera, true, true);
+    CHECK(!gizmo.Dragging());
+
+    // A press begun, then the selection moves on, or Play starts, or the entity is destroyed: the drag ends and writes no more.
+    const entt::entity other = addGizmoBox(registry, "Other");
+    for (const int ending : {0, 1, 2}) {
+        const entt::entity subject = addGizmoBox(registry, "Subject");
+        moveTo(glm::vec2(5.0f, 5.0f));
+        runFrame(gizmo, registry, subject, camera, true, true);
+        ColliderEdit::Handle grab;
+        for (const ColliderEdit::Handle& handle : gizmo.Handles()) {
+            if (handle.role == ColliderEdit::Handle::Role::Face && handle.axis == 0 && handle.sign == -1) grab = handle;
+        }
+        moveTo(screenOf(camera, grab.position));
+        runFrame(gizmo, registry, subject, camera, true, true);
+        io.AddMouseButtonEvent(0, true);
+        runFrame(gizmo, registry, subject, camera, true, true);
+        CHECK_MSG(gizmo.Dragging(), "a drag is in progress before it is ended (" + std::to_string(ending) + ")");
+        if (ending == 0) runFrame(gizmo, registry, other, camera, true, true);        // another entity became the selection
+        if (ending == 1) runFrame(gizmo, registry, subject, camera, false, true);     // Play began
+        if (ending == 2) {
+            registry.destroy(subject);                                                // the entity is gone
+            runFrame(gizmo, registry, subject, camera, true, true);
+        }
+        CHECK_MSG(!gizmo.Dragging(), "the drag ends when its entity is no longer the selection, when Play starts, or when the entity is gone (" +
+                                         std::to_string(ending) + ")");
+        io.AddMouseButtonEvent(0, false);
+        runFrame(gizmo, registry, other, camera, true, true);
+        if (registry.valid(subject)) registry.destroy(subject);
+    }
+}
+
+void testAGizmoDragIsOneUndoStepOnTheRealStack() {
+    HeadlessImGui imgui;
+    ImGuiIO& io = ImGui::GetIO();
+    entt::registry registry;
+    const entt::entity box = addGizmoBox(registry);
+    const BoxColliderComponent original = registry.get<BoxColliderComponent>(box);
+    const CameraComponent camera = cameraAt(glm::vec3(1.5f, 2.2f, 14.0f), glm::vec3(1.5f, 2.2f, 0.0f), false);
+    ColliderGizmo gizmo;
+    EditHistory history;
+    history.Reset(registry);
+
+    io.AddMousePosEvent(5.0f, 5.0f);
+    runFrame(gizmo, registry, box, camera, true, true);
+    ColliderEdit::Handle plus;
+    for (const ColliderEdit::Handle& handle : gizmo.Handles()) {
+        if (handle.role == ColliderEdit::Handle::Role::Face && handle.axis == 0 && handle.sign == 1) plus = handle;
+    }
+    const glm::vec2 from = screenOf(camera, plus.position);
+    io.AddMousePosEvent(from.x, from.y);
+    runFrame(gizmo, registry, box, camera, true, true);
+    io.AddMouseButtonEvent(0, true);
+    runFrame(gizmo, registry, box, camera, true, true);
+    for (int frame = 1; frame <= 60; ++frame) {
+        const glm::vec2 at = screenOf(camera, plus.position + plus.direction * (0.9f * static_cast<float>(frame) / 60.0f));
+        io.AddMousePosEvent(at.x, at.y);
+        runFrame(gizmo, registry, box, camera, true, true);
+        // The editor does not commit while the button is down; the history sees nothing mid-drag.
+        if (frame % 20 == 0) CHECK_MSG(ImGui::IsMouseDown(ImGuiMouseButton_Left), "the button is down for the whole drag");
+    }
+    io.AddMouseButtonEvent(0, false);
+    runFrame(gizmo, registry, box, camera, true, true);
+    CHECK_MSG(!sameBits(registry.get<BoxColliderComponent>(box).size.x, original.size.x), "the sixty frames changed the size");
+
+    CHECK_MSG(history.CommitIfChanged(registry), "the release is one change");
+    CHECK_EQ(history.UndoDepth(), size_t{1});
+    CHECK(history.Undo(registry));
+    entt::entity restored = entt::null;
+    for (const entt::entity e : registry.view<BoxColliderComponent>()) restored = e;
+    CHECK(restored != entt::null);
+    if (restored == entt::null) return;
+    const BoxColliderComponent& back = registry.get<BoxColliderComponent>(restored);
+    CHECK_MSG(std::memcmp(&back, &original, sizeof(original)) == 0, "undo restores the whole component to the bit");
+}
+
+void testTheGizmoOffersCornersInA2DViewAndDragsThem() {
+    HeadlessImGui imgui;
+    ImGuiIO& io = ImGui::GetIO();
+    entt::registry registry;
+    const entt::entity box = addTransformed(registry, glm::vec3(1.0f, -1.0f, 0.0f), glm::vec3(0.0f), glm::vec3(2.0f, 0.5f, 1.0f));
+    BoxColliderComponent& collider = registry.emplace<BoxColliderComponent>(box);
+    collider.size = glm::vec3(2.0f, 3.0f, 1.0f);
+    TransformSystem::UpdateWorldTransforms(registry);
+    const CameraComponent camera = cameraAt(glm::vec3(1.0f, -1.0f, 12.0f), glm::vec3(1.0f, -1.0f, 0.0f), true);
+    ColliderGizmo gizmo;
+
+    io.AddMousePosEvent(5.0f, 5.0f);
+    runFrame(gizmo, registry, box, camera, true, true);
+    int faces = 0;
+    int corners = 0;
+    ColliderEdit::Handle corner;
+    for (const ColliderEdit::Handle& handle : gizmo.Handles()) {
+        if (handle.role == ColliderEdit::Handle::Role::Face) ++faces;
+        if (handle.role == ColliderEdit::Handle::Role::Corner) {
+            ++corners;
+            if (handle.sign == 1 && handle.signB == 1) corner = handle;
+        }
+    }
+    CHECK_MSG(faces == 4 && corners == 4, "the 2D view of a box: four faces and four corners (" + std::to_string(faces) + " and " + std::to_string(corners) + ")");
+
+    const ColliderGeometry::World before = describe(registry, box);
+    const glm::vec3 oppositeBefore = before.centre - before.axes[corner.axis] * before.halfExtent[corner.axis] -
+                                     before.axes[corner.axisB] * before.halfExtent[corner.axisB];
+    const glm::vec2 from = screenOf(camera, corner.position);
+    io.AddMousePosEvent(from.x, from.y);
+    runFrame(gizmo, registry, box, camera, true, true);
+    io.AddMouseButtonEvent(0, true);
+    runFrame(gizmo, registry, box, camera, true, true);
+    CHECK(gizmo.Dragging());
+    const glm::vec3 move = before.axes[corner.axis] * 0.6f - before.axes[corner.axisB] * 0.3f;
+    const glm::vec2 to = screenOf(camera, corner.position + move);
+    io.AddMousePosEvent(to.x, to.y);
+    runFrame(gizmo, registry, box, camera, true, true);
+    io.AddMouseButtonEvent(0, false);
+    runFrame(gizmo, registry, box, camera, true, true);
+
+    const ColliderGeometry::World after = describe(registry, box);
+    const glm::vec3 oppositeAfter = after.centre - after.axes[corner.axis] * after.halfExtent[corner.axis] -
+                                    after.axes[corner.axisB] * after.halfExtent[corner.axisB];
+    CHECK_MSG(glm::length(oppositeAfter - oppositeBefore) < 1e-4f, "the opposite corner did not move at all");
+    CHECK_MSG(near3(after.centre + after.axes[corner.axis] * after.halfExtent[corner.axis] + after.axes[corner.axisB] * after.halfExtent[corner.axisB],
+                    corner.position + move, 0.05f),
+              "and the corner went where the mouse took it, to a pixel (ImGui floors the pointer to whole pixels)");
+}
+
+// The overlay of a frame as a picture: every triangle of the draw data filled with its interpolated vertex colours, over a transparent
+// background, as RGBA (a PAM file). A software stand-in for the ImGui Vulkan backend that is exact for what this layer draws (flat
+// and anti-aliased lines, filled squares, circles: every vertex samples the font atlas's white texel, so the texture does nothing).
+void writeOverlay(const Frame& frame, const std::string& path) {
+    const int width = static_cast<int>(kViewSize.x);
+    const int height = static_cast<int>(kViewSize.y);
+    std::vector<float> rgba(static_cast<size_t>(width) * static_cast<size_t>(height) * 4u, 0.0f);
+    const auto channel = [](ImU32 colour, int shift) { return static_cast<float>((colour >> shift) & 0xFFu) / 255.0f; };
+    for (size_t t = 0; t + 2 < frame.indices.size(); t += 3) {
+        const ImDrawVert v[3] = {frame.vertices[frame.indices[t]], frame.vertices[frame.indices[t + 1]], frame.vertices[frame.indices[t + 2]]};
+        const glm::vec2 p[3] = {glm::vec2(v[0].pos.x - kViewPos.x, v[0].pos.y - kViewPos.y), glm::vec2(v[1].pos.x - kViewPos.x, v[1].pos.y - kViewPos.y),
+                                glm::vec2(v[2].pos.x - kViewPos.x, v[2].pos.y - kViewPos.y)};
+        const float area = (p[1].x - p[0].x) * (p[2].y - p[0].y) - (p[2].x - p[0].x) * (p[1].y - p[0].y);
+        if (std::fabs(area) < 1e-6f) continue;
+        const int x0 = std::max(0, static_cast<int>(std::floor(std::min({p[0].x, p[1].x, p[2].x}))));
+        const int x1 = std::min(width - 1, static_cast<int>(std::ceil(std::max({p[0].x, p[1].x, p[2].x}))));
+        const int y0 = std::max(0, static_cast<int>(std::floor(std::min({p[0].y, p[1].y, p[2].y}))));
+        const int y1 = std::min(height - 1, static_cast<int>(std::ceil(std::max({p[0].y, p[1].y, p[2].y}))));
+        for (int y = y0; y <= y1; ++y) {
+            for (int x = x0; x <= x1; ++x) {
+                const glm::vec2 q(static_cast<float>(x) + 0.5f, static_cast<float>(y) + 0.5f);
+                const float w0 = ((p[1].x - q.x) * (p[2].y - q.y) - (p[2].x - q.x) * (p[1].y - q.y)) / area;
+                const float w1 = ((p[2].x - q.x) * (p[0].y - q.y) - (p[0].x - q.x) * (p[2].y - q.y)) / area;
+                const float w2 = 1.0f - w0 - w1;
+                if (w0 < 0.0f || w1 < 0.0f || w2 < 0.0f) continue;
+                float source[4];
+                for (int c = 0; c < 4; ++c) source[c] = w0 * channel(v[0].col, 8 * c) + w1 * channel(v[1].col, 8 * c) + w2 * channel(v[2].col, 8 * c);
+                float* out = &rgba[(static_cast<size_t>(y) * static_cast<size_t>(width) + static_cast<size_t>(x)) * 4u];
+                // Source over, on non-premultiplied colour.
+                const float outAlpha = source[3] + out[3] * (1.0f - source[3]);
+                for (int c = 0; c < 3; ++c) out[c] = outAlpha > 0.0f ? (source[c] * source[3] + out[c] * out[3] * (1.0f - source[3])) / outAlpha : 0.0f;
+                out[3] = outAlpha;
+            }
+        }
+    }
+    std::ofstream file(path, std::ios::binary);
+    file << "P7\nWIDTH " << width << "\nHEIGHT " << height << "\nDEPTH 4\nMAXVAL 255\nTUPLTYPE RGB_ALPHA\nENDHDR\n";
+    for (const float value : rgba) file.put(static_cast<char>(static_cast<int>(std::lround(std::clamp(value, 0.0f, 1.0f) * 255.0f))));
+}
+
+void testAPictureOfTheGizmoIfAskedFor() {
+    // Not a check: with SUPERSONIC_S22B_PICTURE_DIR set, writes the overlay of the gizmo over a transparent viewport (a PAM file per case) for a
+    // person to composite over an engine screenshot of the same camera and look at. Without it the case does nothing. With
+    // SUPERSONIC_S22B_PICTURE_SCENE (a scene file) and SUPERSONIC_S22B_PICTURE_ENTITIES (tags, comma separated) the overlays are of those
+    // entities of that scene, through the scene's own primary camera at the viewport's aspect, which is the picture a packaged run of the
+    // scene at 800 x 600 makes; otherwise of three made-up shapes.
+    const char* directory = std::getenv("SUPERSONIC_S22B_PICTURE_DIR");
+    if (directory == nullptr || *directory == '\0') return;
+    HeadlessImGui imgui;
+    ImGui::GetIO().AddMousePosEvent(5.0f, 5.0f);
+    const std::string base(directory);
+    ColliderGizmo gizmo;
+
+    const char* scenePath = std::getenv("SUPERSONIC_S22B_PICTURE_SCENE");
+    if (scenePath != nullptr && *scenePath != '\0') {
+        entt::registry registry;
+        const SerializationResult loaded = SceneSerializer::Deserialize(registry, scenePath);
+        CHECK_MSG(loaded.ok, std::string("the scene loads: ") + loaded.message);
+        TransformSystem::UpdateWorldTransforms(registry);
+        CameraComponent camera;
+        for (const entt::entity e : registry.view<CameraComponent>()) {
+            if (registry.get<CameraComponent>(e).isPrimary) camera = registry.get<CameraComponent>(e);
+        }
+        camera.aspect = kViewSize.x / kViewSize.y;
+        camera.updateCameraVectors();
+        const char* names = std::getenv("SUPERSONIC_S22B_PICTURE_ENTITIES");
+        std::string list = names != nullptr ? names : "";
+        size_t from = 0;
+        while (from <= list.size() && !list.empty()) {
+            const size_t comma = list.find(',', from);
+            const std::string tag = list.substr(from, comma == std::string::npos ? std::string::npos : comma - from);
+            for (const entt::entity e : registry.view<TagComponent>()) {
+                if (registry.get<TagComponent>(e).tag != tag) continue;
+                const Frame frame = runFrame(gizmo, registry, e, camera, true, false);
+                std::string file = tag;
+                for (char& c : file) if (!std::isalnum(static_cast<unsigned char>(c))) c = '_';
+                writeOverlay(frame, base + "/gizmo-scene-" + file + ".pam");
+            }
+            if (comma == std::string::npos) break;
+            from = comma + 1;
+        }
+        return;
+    }
+
+    entt::registry registry;
+    const entt::entity box = addGizmoBox(registry);
+    const entt::entity ball = addTransformed(registry, glm::vec3(-3.0f, 2.0f, 0.0f), glm::vec3(0.3f, 0.2f, 0.1f), glm::vec3(1.0f, 1.0f, 1.0f));
+    registry.emplace<SphereColliderComponent>(ball).radius = 0.8f;
+    const entt::entity pill = addTransformed(registry, glm::vec3(-1.0f, 2.0f, 0.0f), glm::vec3(0.0f, 0.0f, 0.4f), glm::vec3(1.0f, 1.0f, 1.0f));
+    CapsuleColliderComponent& capsule = registry.emplace<CapsuleColliderComponent>(pill);
+    capsule.radius = 0.4f;
+    capsule.height = 2.2f;
+    capsule.isTrigger = true;
+    TransformSystem::UpdateWorldTransforms(registry);
+    const CameraComponent camera = cameraAt(glm::vec3(0.0f, 3.0f, 12.0f), glm::vec3(0.0f, 1.5f, 0.0f), false);
+    for (const auto& [entity, name] : {std::pair<entt::entity, const char*>{box, "box"}, {ball, "sphere"}, {pill, "capsule"}}) {
+        const Frame frame = runFrame(gizmo, registry, entity, camera, true, false);
+        writeOverlay(frame, base + "/gizmo-" + name + ".pam");
+    }
+}
+
 void runTests() {
     testProjectionRoundTripsWithScreenPointToRay();
     testSegmentsAreClippedAtTheNearPlane();
@@ -1096,6 +1598,12 @@ void runTests() {
     testAHullAndAFieldHaveAnOutlineAndNoHandles();
     testFitToBoundsClampsThinAxesAndKeepsDepthIn2D();
     testAHandleDragIsOneUndoStep();
+    testTheGizmoDrawsTheOutlineInTheCollidersColour();
+    testTheGizmoNeverDrawsMirroredGarbageOrOffTheViewport();
+    testTheGizmoDragsAHandleAndOwnsThePointer();
+    testAGizmoDragIsOneUndoStepOnTheRealStack();
+    testTheGizmoOffersCornersInA2DViewAndDragsThem();
+    testAPictureOfTheGizmoIfAskedFor();
 }
 
 } // namespace

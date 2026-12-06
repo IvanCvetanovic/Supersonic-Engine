@@ -151,6 +151,10 @@ bool ProjectPoint(const glm::mat4& viewProj, const glm::vec2& viewportPos, const
 bool ProjectSegment(const glm::mat4& viewProj, const glm::vec2& viewportPos, const glm::vec2& viewportSize, const glm::vec3& a,
                     const glm::vec3& b, glm::vec2& outA, glm::vec2& outB, float minW = kMinW);
 
+// A screen segment cut to the rectangle [min, max] (Liang-Barsky); false when none of it is inside. For the gizmo, which hands the draw
+// list a segment that is clipped at the camera and may still run off the screen by a very long way.
+bool ClipSegmentToRect(glm::vec2& a, glm::vec2& b, const glm::vec2& min, const glm::vec2& max);
+
 // ---- The inspector's buttons ----
 
 // "Fit to mesh bounds": the collider takes the bounds' centre as its `center` and their extent as its size (a box, per axis), its radius (a

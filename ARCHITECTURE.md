@@ -2596,10 +2596,10 @@ because a character's visual mesh and its collider are routinely different sizes
 
 | | `Raycast::PickEntity` | `PhysicsSystem::Raycast` |
 |---|---|---|
-| Iterates | entities with a world transform and a visible `RenderableComponent` | entities with a collider |
-| Shape | local-space AABB — the collider if there is one, otherwise the mesh bounds | world-space AABB, or a sphere |
+| Iterates | entities with a world transform and a visible, switched-on `RenderableComponent`; with `PickOptions::includeColliderOnly` also the switched-on ones with a Box, Capsule or Sphere collider and NO `RenderableComponent` (an invisible trigger volume) | entities with a collider |
+| Shape | local-space AABB — the collider if there is one (Box, then Capsule, then Sphere, the solver's order; at its `center` offset, which the test used to leave at the origin; a capsule by its local bounding box, a sphere by its cube), otherwise the mesh bounds. A collider-only entity: the oriented box, the exact sphere (the longest scale's radius) and the exact capsule the solver collides as | world-space AABB, or a sphere |
 | Rotation | exact; the ray is transformed into local space | lost; a box is its world bounding box, and so is a capsule |
-| Triggers | no distinction | skipped unless asked for |
+| Triggers | no distinction (a collider-only trigger is picked only on request: the editor asks while Debug Draw > Colliders is on) | skipped unless asked for |
 | For | editor picking | gameplay |
 
 The queries do not share the solver's narrowphase. A rotated box is queried as
@@ -2741,7 +2741,7 @@ their lines (`WorldShapes::ReserveLines`) and are refused whole, and counted, wh
 they were emitted for: a `DrawFrame` that returns before drawing (the window was resized, the swapchain was out of date, the
 surface was lost) clears them too, where it used to leave them for the next frame to append its own on top of.
 
-**The picture is held to the solver, not to the component.** The emitter repeats the solver's placement rules (which collider an
+**The picture is held to the solver, not to the component.** The emitter repeats the solver's placement rules (they live in `core/ColliderGeometry.hpp`, one copy for the debug view, the editor's Collider tool (7o) and picking; which collider an
 entity collides as when it carries several; which columns of the world matrix are axes; the collider's `center` going through the
 whole matrix; a sphere taking the LONGEST scale; a capsule's radius from the larger lateral scale and its length along the rotated Y
 column; a hull at the world origin; a heightfield with ONE uniform scale and the normalised columns as axes) rather than sharing a
@@ -2784,6 +2784,55 @@ and `tools/check.sh validation` hold that the app draws contact lines on the fra
 Two defects found on the way: `WorldShapes::Clear()` never reset `DroppedVertices()`, and the editor's `Contacts: N` kept the last
 Play frame's number after Stop. The script plugin ABI's debug block (shapes drawn from a script, into a tick layer the app owns and
 appends to the frame) is designed and not built: it waits for the ABI minor that carries it.
+
+### 7o. Editing a collider: the Collider tool
+
+The editor could show a collider (7n) and edit it only through numbers in the inspector: a trigger volume with no mesh could not
+be clicked, a box's `size` and `center` had to be typed and checked by eye against the outline, and picking tested a collider at the
+entity's origin and ignored its `center`. The viewport's Collider tool (key `C`, the fourth button beside the transform gizmo's
+three, Gizmo Mode > Collider) draws the selected entity's collider and gives it handles.
+
+**What is arithmetic is not ImGui.** `core/ColliderGeometry.hpp` is the solver's placement (which collider an entity collides as,
+the columns of the world matrix as axes and their lengths as scales, the offset through the whole matrix, a sphere's longest-column
+radius, a capsule's larger lateral scale and Y length), written once outside the solver and shared by the debug view, the tool and
+picking; `editor/ColliderEdit.hpp` is everything the tool does that is a number (the handles, the drag, the projection and its
+clipping at the camera, Fit to mesh bounds, the outline); `editor/ColliderGizmo.cpp` only draws them into the viewport window's draw
+list, reads the mouse and the Ctrl key and keeps the one drag in progress. `tests/test_collideredit.cpp` holds the first two
+exhaustively and drives the third through a headless ImGui context, and `tests/collider_tool_host.cpp` runs the real editor with the
+tool on so that `--screenshot-ui` shows it through the Vulkan backend. Nothing in a scene, a hash or a replay changes: the tool edits the
+components the inspector edits.
+
+**The handles.** A box: six face handles (and, in the 2D view looking down one of its axes, the four corners of the section the view
+shows). A sphere: one radius handle. A capsule: its radius and its two ends. A face drag moves ONE face and keeps the opposite face
+fixed in the world: `size += delta / axisScale`, `center += delta / (2 axisScale)` along that local axis, `axisScale` being the world
+matrix's column length (the number the solver multiplies by), so it is exact under rotation, non-uniform scale and parenting. A sphere's
+radius is the distance from the centre over the LARGEST column length, a capsule's radius the distance from its axis over the larger of
+the X and Z lengths, its height the TOTAL (caps included) and an end drag keeps the other end where it is. A handle whose direction is
+within 15 degrees of the line of sight is not offered (its motion is depth, which a mouse cannot drag), nor is one behind the near
+plane; a mouse ray within a degree and a half of parallel to a handle's line writes nothing (no NaN). A drag is stateless between frames
+(a function of the mouse ray and the state taken at the press), so any number of `ApplyDrag` calls leave the component where the last
+leaves it, and the editor's history, which compares the scene's text once the left button is up, records ONE step; Ctrl rounds the
+distance moved to 0.25 until the editor has a snap setting. The outline is drawn with no depth test (a draw list over the finished
+picture), every segment through `ProjectSegment`, which clips at the camera in homogeneous coordinates before the divide: a trigger the
+camera is inside, or a circle that passes behind the eye, is drawn as the part in front and never as a mirrored image. Brand::Good is a
+solid collider, Warn a trigger, TextDim one that is switched off, and a collider the entity carries that the solver ignores (a Sphere
+under a Box) is the same colour dimmed, with a one-line note in its inspector section. Play shows the outline and no handles.
+
+**The outline is the shape the solver collides with, asked of the solver.** `test_collideredit` takes every vertex of the outline of a
+box, a sphere and a capsule (solid and as a trigger, over random transforms and parents), checks it is on the surface the description
+gives, and places a small dynamic trigger probe 0.01 outside it and 0.01 inside along the outward normal: in ONE real
+`PhysicsSystem::Update` (no time to fall asleep; two immovable proxies would be skipped by the broad phase, so the probe has a body)
+the first touches nothing and the second does. It also holds this tool's outline to the debug view's (both on one surface), so that the
+three twins (the solver, `DebugDraw`, `ColliderGeometry`) cannot drift one at a time. Known: a rotated parent with a non-uniform scale
+gives a sheared matrix; the solver takes unit axes from its columns and assumes they are orthogonal, and the handles follow the same
+columns, so they match the solver and not a sheared mesh.
+
+**Picking.** `Raycast::PickEntity` honours a collider's `center` and covers a capsule (a drawable is tested by the collider's local
+bounds, in the entity's space), and with `PickOptions::includeColliderOnly` also tests entities that have a collider and nothing to
+draw: the oriented box, the exact sphere and capsule, nearest first, a switched-off one never. A hull and a heightfield are outline-only
+(no handles, no collider-only pick). `PickOptions` is a struct of its own at namespace scope: a default argument `= {}` for a struct
+nested in its own class fails on GCC and Clang. The editor turns collider-only picking on while Debug Draw > Colliders is on, so that a
+volume is selectable exactly when it is visible.
 
 ### 8. Concurrency
 

@@ -228,6 +228,25 @@ if (SUPERSONIC_WERROR)
     endif()
 endif()
 
+# NOT a suite: a host that runs the real SupersonicApp in edit mode with the editor's COLLIDER TOOL on and one of four colliders it adds
+# selected (card S22b), so that a scripted run (--hidden --frames N --screenshot-ui) shows the tool through ImGui's own Vulkan backend. The
+# tool's arithmetic and its ImGui layer are held by test_collideredit; whether it draws on the real window is not something a suite can see.
+# Run by hand and by the handoff (docs/planning/*-s22b-local-handoff.md); needs a window and a device like the hosts above.
+add_executable(collider_tool_host collider_tool_host.cpp)
+target_link_libraries(collider_tool_host PRIVATE SupersonicCore)
+if (MSVC)
+    target_compile_options(collider_tool_host PRIVATE /W4)
+else()
+    target_compile_options(collider_tool_host PRIVATE -Wall -Wextra)
+endif()
+if (SUPERSONIC_WERROR)
+    if (MSVC)
+        target_compile_options(collider_tool_host PRIVATE /WX)
+    else()
+        target_compile_options(collider_tool_host PRIVATE -Werror)
+    endif()
+endif()
+
 # NOT a suite: THE TRACE HOST of the simulation corpus (HU17, C0, FROZEN once it landed). The real SupersonicApp with
 # the observer tests/trace/TraceLayer.hpp and the corpus's extras (tests/trace/Extras.hpp) pushed, writing one text line per
 # tick and per frame to the file named by SUPERSONIC_TRACE, so that tools/verify-sim-corpus.sh can compare two builds of

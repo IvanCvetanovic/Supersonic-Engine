@@ -430,6 +430,33 @@ bool ProjectSegment(const glm::mat4& viewProj, const glm::vec2& viewportPos, con
     return true;
 }
 
+bool ClipSegmentToRect(glm::vec2& a, glm::vec2& b, const glm::vec2& min, const glm::vec2& max) {
+    const glm::vec2 delta = b - a;
+    float t0 = 0.0f;
+    float t1 = 1.0f;
+    // For each of the four edges: p is the direction of travel across it (negative entering), q the distance to it from the start.
+    const float p[4] = {-delta.x, delta.x, -delta.y, delta.y};
+    const float q[4] = {a.x - min.x, max.x - a.x, a.y - min.y, max.y - a.y};
+    for (int edge = 0; edge < 4; ++edge) {
+        if (p[edge] == 0.0f) {
+            if (q[edge] < 0.0f) return false;   // parallel to this edge and outside it
+            continue;
+        }
+        const float t = q[edge] / p[edge];
+        if (p[edge] < 0.0f) {
+            if (t > t1) return false;
+            t0 = std::max(t0, t);
+        } else {
+            if (t < t0) return false;
+            t1 = std::min(t1, t);
+        }
+    }
+    const glm::vec2 start = a;
+    a = start + delta * t0;
+    b = start + delta * t1;
+    return true;
+}
+
 // ---- Fit and reset ----
 
 bool FitToBounds(entt::registry& registry, entt::entity entity, const glm::vec3& boundsMin, const glm::vec3& boundsMax, bool keepDepth) {
