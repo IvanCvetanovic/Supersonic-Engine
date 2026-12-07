@@ -1,0 +1,11 @@
+--- a/src/core/ComponentCodec.cpp
++++ b/src/core/ComponentCodec.cpp
+@@ -411,7 +411,7 @@
+             out << ",\n" << indent << "  \"IntegrateAfterSolve\": true";
+         }
+         // The three opt-in fields of S2, each only when it is not its default: a body that sets none writes the block it always did, byte for byte.
+-        if (body->gravityScale != 1.0f) out << ",\n" << indent << "  \"GravityScale\": " << jsonSafe(body->gravityScale, "RigidBody GravityScale");
++        if (true) out << ",\n" << indent << "  \"GravityScale\": " << jsonSafe(body->gravityScale, "RigidBody GravityScale");
+         if (body->maxLinearSpeed != 0.0f) out << ",\n" << indent << "  \"MaxLinearSpeed\": " << jsonSafe(body->maxLinearSpeed, "RigidBody MaxLinearSpeed");
+         if (body->maxFallSpeed != 0.0f) out << ",\n" << indent << "  \"MaxFallSpeed\": " << jsonSafe(body->maxFallSpeed, "RigidBody MaxFallSpeed");
+         out << "\n";

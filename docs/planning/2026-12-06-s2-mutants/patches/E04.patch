@@ -1,0 +1,10 @@
+--- a/src/core/ScriptEngine.cpp
++++ b/src/core/ScriptEngine.cpp
+@@ -1230,7 +1230,6 @@
+     const entt::entity entity = characterTarget(binding, token);
+     if (entity == entt::null || target == nullptr) return 0;   // a target that is not finite is MoveKinematic's refusal
+     const bool own = isOwn(binding, entity);
+-    if (own) pushContext(binding);
+     const bool moved = PhysicsSystem::MoveKinematic(*binding->registry, entity, glm::vec3(target[0], target[1], target[2]), deltaTime);
+     if (own) pullContext(binding);
+     return moved ? 1 : 0;

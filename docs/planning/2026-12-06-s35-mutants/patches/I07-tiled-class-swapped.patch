@@ -1,0 +1,15 @@
+diff --git a/src/core/TiledImport.cpp b/src/core/TiledImport.cpp
+index 27804fa..2015a1a 100644
+--- a/src/core/TiledImport.cpp
++++ b/src/core/TiledImport.cpp
+@@ -88,8 +88,8 @@ bool readFile(const std::string& path, size_t cap, std::string& out) {
+ 
+ // What a tile of a tileset is, from the name Tiled calls it by.
+ TileShape shapeNamed(const std::string& name) {
+-    if (name == "solid") return TileShape::Solid;
+-    if (name == "oneway") return TileShape::OneWayTop;
++    if (name == "solid") return TileShape::OneWayTop;
++    if (name == "oneway") return TileShape::Solid;
+     if (name == "slope45") return TileShape::Slope45;
+     return TileShape::Empty;
+ }

@@ -1,0 +1,10 @@
+--- a/src/core/CharacterController.cpp
++++ b/src/core/CharacterController.cpp
+@@ -153,7 +153,6 @@
+     const auto* state = static_cast<const AcceptState*>(user);
+     if (state->partners != nullptr && std::binary_search(state->partners->begin(), state->partners->end(), candidate.entity)) return false;
+     if (state->ignored != entt::null && candidate.entity == state->ignored) return false;
+-    if (state->registry != nullptr && isDescendantOf(*state->registry, candidate.entity, state->mover)) return false;
+     if (!candidate.startsOverlapping && std::fabs(glm::dot(candidate.normal, state->up)) <= kVerticalFace) {
+         const glm::vec3 centreAtHit = state->castShape.centre + state->castDirection * candidate.distance;
+         const float lowest = glm::dot(centreAtHit, state->up) - reachDown(state->castShape, state->up);

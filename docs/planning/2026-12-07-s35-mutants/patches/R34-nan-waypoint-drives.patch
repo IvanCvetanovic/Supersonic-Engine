@@ -1,0 +1,12 @@
+diff --git a/src/core/MovingPlatformSystem.cpp b/src/core/MovingPlatformSystem.cpp
+index d5bd190..c753a5c 100644
+--- a/src/core/MovingPlatformSystem.cpp
++++ b/src/core/MovingPlatformSystem.cpp
+@@ -159,7 +159,6 @@ void MovingPlatformSystem::Update(entt::registry& registry, float gameTick) {
+         // A platform with no path to follow (fewer than two waypoints, or one that is not a number) is not driven, and a kinematic body that nobody moves stands still: the
+         // velocity its last move left is what the contact solve carries a rider by, and it would go on carrying them at that speed from a platform that does not move.
+         bool drivable = platform.waypoints.size() >= 2;
+-        for (size_t i = 0; drivable && i < platform.waypoints.size(); ++i) drivable = finite3(platform.waypoints[i]);
+         if (!drivable) {
+             Halt(registry, entity);
+             continue;

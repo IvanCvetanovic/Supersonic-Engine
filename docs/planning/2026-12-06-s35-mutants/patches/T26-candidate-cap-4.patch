@@ -1,0 +1,13 @@
+diff --git a/src/core/TileGrid.hpp b/src/core/TileGrid.hpp
+index 827fe56..ca2f947 100644
+--- a/src/core/TileGrid.hpp
++++ b/src/core/TileGrid.hpp
+@@ -134,7 +134,7 @@ public:
+     // deeper kept; when full the shallowest is replaced by a strictly deeper one, so on a tie the earlier candidate stays); Finish decides what
+     // they MEAN and reduces them to at most four. `count`, `points` and `speculative` are meaningful only after Finish.
+     struct Manifold {
+-        static constexpr int kCandidates = 32;
++        static constexpr int kCandidates = 4;
+ 
+         int count{0};
+         Contact points[CollisionSAT::kMaxContactPoints];

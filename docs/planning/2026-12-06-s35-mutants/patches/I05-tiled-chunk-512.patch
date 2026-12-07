@@ -1,0 +1,13 @@
+diff --git a/src/core/TiledImport.cpp b/src/core/TiledImport.cpp
+index 27804fa..fc175fd 100644
+--- a/src/core/TiledImport.cpp
++++ b/src/core/TiledImport.cpp
+@@ -408,7 +408,7 @@ std::vector<entt::entity> Instantiate(entt::registry& registry, const Map& map,
+     std::vector<entt::entity> made;
+     const float pixelsPerUnit = std::isfinite(options.pixelsPerUnit) && options.pixelsPerUnit > 0.0f ? options.pixelsPerUnit : 16.0f;
+     // One entity holds at most one tilemap's worth (the cap), and a side of at most 256 keeps a chunk of 256 x 256 under it.
+-    const uint32_t chunk = std::max<uint32_t>(1u, std::min<uint32_t>(options.chunk, 256u));
++    const uint32_t chunk = std::max<uint32_t>(1u, std::min<uint32_t>(options.chunk, 512u));
+ 
+     for (const Layer& layer : map.layers) {
+         // Which tilesets this layer uses at all.

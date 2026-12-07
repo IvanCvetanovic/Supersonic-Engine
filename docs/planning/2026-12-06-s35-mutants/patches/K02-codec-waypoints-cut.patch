@@ -1,0 +1,13 @@
+diff --git a/src/core/ComponentCodec.cpp b/src/core/ComponentCodec.cpp
+index a9ec1a0..fd3d8fd 100644
+--- a/src/core/ComponentCodec.cpp
++++ b/src/core/ComponentCodec.cpp
+@@ -1551,7 +1551,7 @@ void Read(entt::registry& registry, entt::entity entity, const Json::Value& node
+         auto& platform = registry.emplace_or_replace<MovingPlatformComponent>(entity);
+         const auto& waypoints = m["Waypoints"].AsArray();
+         constexpr size_t kMaxWaypoints = 4096;
+-        const size_t count = std::min(waypoints.size(), kMaxWaypoints);
++        const size_t count = std::min(waypoints.size(), static_cast<size_t>(1));
+         if (waypoints.size() > count) {
+             SUPERSONIC_LOG_WARN("ComponentCodec") << "A moving platform has " << waypoints.size() << " waypoints; keeping the first " << count << "." << std::endl;
+         }

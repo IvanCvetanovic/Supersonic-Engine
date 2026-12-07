@@ -1,4 +1,5 @@
 #include "core/Activation.hpp"
+#include "core/CharacterController.hpp"
 #include "core/ScriptEngine.hpp"
 #include "core/EntityLookup.hpp"
 #include "core/EventQueue.hpp"
@@ -1162,6 +1163,104 @@ int scriptRngChance(void* opaque, const char* stream, int perEntity, float proba
     return (s != nullptr && s->Chance(probability)) ? 1 : 0;
 }
 
+// ---- The character block, appended in 14.8 ------------------------------------------------------------------------------------------
+//
+// move, moveKinematic, addImpulse, addImpulseAtPoint and trySetHeight act at once on the registry, on entities named by token. The `opaque` is a CharacterBinding (the world, the
+// script's own context and the entity it is running as), which lives on Update's stack for the call it was built for.
+//
+// THE OWN-ENTITY RULE. Update copies a script's transform into its context before the call and writes the context back over the transform after the LAST script of the pass, so a
+// move the engine makes to the script's OWN entity inside the call would be overwritten by the position the context still held. For the entity the script is running as, the call
+// therefore PUSHES the context's position, rotation and scale into the transform first (a script that just edited ctx->position, a teleport, is where the controller starts from) and
+// PULLS the position back into the context after (so the write-back at the end of the pass stores the moved value; the rotation and the scale are what the script left them, a call moves
+// only the position). For any other entity the registry is written and nothing else
+// is done; if that entity has a script of its own it copies its transform in at its own turn, which is pool order, and a script must not rely on it.
+
+using CharacterBinding = ScriptEngine::CharacterBinding;
+
+bool isOwn(const CharacterBinding* binding, entt::entity entity) {
+    return binding->context != nullptr && entity == binding->self && binding->registry->all_of<TransformComponent>(entity);
+}
+
+void pushContext(const CharacterBinding* binding) {
+    auto& transform = binding->registry->get<TransformComponent>(binding->self);
+    const SupersonicScriptContext& ctx = *binding->context;
+    transform.position = glm::vec3(ctx.position[0], ctx.position[1], ctx.position[2]);
+    transform.rotation = glm::vec3(ctx.rotation[0], ctx.rotation[1], ctx.rotation[2]);
+    transform.scale = glm::vec3(ctx.scale[0], ctx.scale[1], ctx.scale[2]);
+}
+
+void pullContext(const CharacterBinding* binding) {
+    const auto& transform = binding->registry->get<TransformComponent>(binding->self);
+    SupersonicScriptContext& ctx = *binding->context;
+    ctx.position[0] = transform.position.x; ctx.position[1] = transform.position.y; ctx.position[2] = transform.position.z;
+}
+
+// The entity a character call is about, or null: the binding is whole, and the token names a live entity of this scene.
+entt::entity characterTarget(const CharacterBinding* binding, SupersonicEntity token) {
+    if (binding == nullptr || binding->registry == nullptr) return entt::null;
+    return ScriptEngine::EntityOf(*binding->registry, token);
+}
+
+int scriptCharacterMove(void* opaque, SupersonicEntity token, const float velocity[3], float deltaTime, SupersonicCharacterState* out) {
+    auto* binding = static_cast<CharacterBinding*>(opaque);
+    const entt::entity entity = characterTarget(binding, token);
+    if (entity == entt::null || velocity == nullptr) return 0;
+    const bool own = isOwn(binding, entity);
+    if (own) pushContext(binding);
+    const CharacterMoveResult result = CharacterController::Move(*binding->registry, entity, glm::vec3(velocity[0], velocity[1], velocity[2]), deltaTime);
+    if (own) pullContext(binding);
+    if (result.refused) return 0;
+    if (out != nullptr) {
+        const auto& state = binding->registry->get<CharacterControllerComponent>(entity).state;
+        out->grounded = state.grounded ? 1 : 0;
+        out->onWall = state.onWall ? 1 : 0;
+        out->onCeiling = state.onCeiling ? 1 : 0;
+        out->ticksSinceGrounded = state.ticksSinceGrounded;
+        out->floorNormal[0] = state.floorNormal.x; out->floorNormal[1] = state.floorNormal.y; out->floorNormal[2] = state.floorNormal.z;
+        out->wallNormal[0] = state.wallNormal.x; out->wallNormal[1] = state.wallNormal.y; out->wallNormal[2] = state.wallNormal.z;
+        out->floorVelocity[0] = state.floorVelocity.x; out->floorVelocity[1] = state.floorVelocity.y; out->floorVelocity[2] = state.floorVelocity.z;
+        out->velocity[0] = result.velocity.x; out->velocity[1] = result.velocity.y; out->velocity[2] = result.velocity.z;
+        out->floorEntity = ScriptEngine::TokenOf(*binding->registry, state.floorEntity);
+    }
+    return 1;
+}
+
+int scriptCharacterMoveKinematic(void* opaque, SupersonicEntity token, const float target[3], float deltaTime) {
+    auto* binding = static_cast<CharacterBinding*>(opaque);
+    const entt::entity entity = characterTarget(binding, token);
+    if (entity == entt::null || target == nullptr) return 0;   // a target that is not finite is MoveKinematic's refusal
+    const bool own = isOwn(binding, entity);
+    if (own) pushContext(binding);
+    const bool moved = PhysicsSystem::MoveKinematic(*binding->registry, entity, glm::vec3(target[0], target[1], target[2]), deltaTime);
+    if (own) pullContext(binding);
+    return moved ? 1 : 0;
+}
+
+int scriptCharacterAddImpulse(void* opaque, SupersonicEntity token, const float impulse[3]) {
+    auto* binding = static_cast<CharacterBinding*>(opaque);
+    const entt::entity entity = characterTarget(binding, token);
+    if (entity == entt::null || impulse == nullptr) return 0;
+    return PhysicsSystem::AddImpulse(*binding->registry, entity, glm::vec3(impulse[0], impulse[1], impulse[2])) ? 1 : 0;
+}
+
+int scriptCharacterAddImpulseAtPoint(void* opaque, SupersonicEntity token, const float impulse[3], const float point[3]) {
+    auto* binding = static_cast<CharacterBinding*>(opaque);
+    const entt::entity entity = characterTarget(binding, token);
+    if (entity == entt::null || impulse == nullptr || point == nullptr) return 0;
+    return PhysicsSystem::AddImpulseAtPoint(*binding->registry, entity, glm::vec3(impulse[0], impulse[1], impulse[2]), glm::vec3(point[0], point[1], point[2])) ? 1 : 0;
+}
+
+int scriptCharacterTrySetHeight(void* opaque, SupersonicEntity token, float newHeight) {
+    auto* binding = static_cast<CharacterBinding*>(opaque);
+    const entt::entity entity = characterTarget(binding, token);
+    if (entity == entt::null) return 0;
+    const bool own = isOwn(binding, entity);
+    if (own) pushContext(binding);
+    const bool changed = CharacterController::TrySetHeight(*binding->registry, entity, newHeight);
+    if (own) pullContext(binding);
+    return changed ? 1 : 0;
+}
+
 } // namespace
 
 extern "C" void builtinRotator(SupersonicScriptContext* ctx) {
@@ -1201,7 +1300,7 @@ void ScriptEngine::RegisterBuiltInScripts() {
     registry.Register("PulseScript", &builtinPulse, ScriptRegistry::Origin::BuiltIn);
 }
 
-ScriptEngine::Blocks ScriptEngine::MakeBlocks(entt::registry& registry, RandomBinding* random) {
+ScriptEngine::Blocks ScriptEngine::MakeBlocks(entt::registry& registry, RandomBinding* random, CharacterBinding* character) {
     // Positional, as it always was, and every member written: the header's order is the order
     // here. A member the header gains and this does not is a missing initialiser (-Wextra on
     // GCC and Clang, an error under SUPERSONIC_WERROR) and a silent nullptr on MSVC, which
@@ -1234,6 +1333,8 @@ ScriptEngine::Blocks ScriptEngine::MakeBlocks(entt::registry& registry, RandomBi
                                scriptEventAt},
         SupersonicScriptTime{&registry, scriptSetTimeScale, scriptRequestHitStop, scriptRequestWorldHold},
         SupersonicScriptRandom{random, scriptRngUnit, scriptRngRange, scriptRngIntRange, scriptRngChance},
+        SupersonicScriptCharacter{character, scriptCharacterMove, scriptCharacterMoveKinematic, scriptCharacterAddImpulse,
+                                  scriptCharacterAddImpulseAtPoint, scriptCharacterTrySetHeight},
     };
 }
 
@@ -1327,7 +1428,8 @@ void ScriptEngine::Update(entt::registry& registry, float deltaTime) {
     // whether that entity's script ran first - and the order is pool order, which depends on
     // how components were added, so a world restored from a file could resolve a tick
     // differently from the live one it was saved from. Held and written together, every script
-    // in the pass sees the world as it stood when the pass began.
+    // in the pass sees the world as it stood when the pass began - except what the character
+    // block moves (14.8: move and moveKinematic act at once, on purpose: the rider reads the lift).
     struct Result {
         entt::entity entity;
         glm::vec3 position;
@@ -1408,7 +1510,9 @@ void ScriptEngine::Update(entt::registry& registry, float deltaTime) {
         // that changes - and that is a measurement for the speed suite, not a requirement.)
         // The random block's binding: this world and this entity, on the stack for the call.
         RandomBinding randomBinding{&registry, entity};
-        const Blocks blocks = MakeBlocks(registry, &randomBinding);
+        // The character block acts on this world, through THIS context for this entity (the own-entity rule of the 14.8 entry).
+        CharacterBinding characterBinding{&registry, &ctx, entity};
+        const Blocks blocks = MakeBlocks(registry, &randomBinding, &characterBinding);
         ctx.input = &blocks.input;
         ctx.physics = &blocks.physics;
         ctx.animation = &blocks.animation;
@@ -1420,6 +1524,7 @@ void ScriptEngine::Update(entt::registry& registry, float deltaTime) {
         ctx.events = &blocks.events;
         ctx.timeControl = &blocks.timeControl;
         ctx.rng = &blocks.rng;
+        ctx.character = &blocks.character;
         // A transform-less entity is handed an identity one, so a script that
         // only touches the UI does not have to care.
         if (transform) {

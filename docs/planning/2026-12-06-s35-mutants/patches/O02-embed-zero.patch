@@ -1,0 +1,13 @@
+diff --git a/src/core/OneWay.hpp b/src/core/OneWay.hpp
+index 94a77fb..246ffd9 100644
+--- a/src/core/OneWay.hpp
++++ b/src/core/OneWay.hpp
+@@ -50,7 +50,7 @@ inline bool AcceptsContact(const glm::vec3& platformNormal, const glm::vec3& con
+     if (!(along <= kRiseSpeed)) return false;
+     // `along` is at most a hair above zero here, so this is the depth the mover had BEFORE the step moved it into the platform.
+     const float depthAtStart = depth + along * dt;
+-    return depthAtStart <= embedLimit;
++    return depthAtStart <= 0.0f;
+ }
+ 
+ // THE CONTROLLER. A cast hit against a platform: `hitNormal` is the cast's (from the target toward the cast shape), `motion` the cast's

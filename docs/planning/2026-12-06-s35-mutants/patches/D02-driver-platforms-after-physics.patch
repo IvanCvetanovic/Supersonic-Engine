@@ -1,0 +1,21 @@
+diff --git a/src/core/SimulationDriver.cpp b/src/core/SimulationDriver.cpp
+index 44bcfd9..51ed77b 100644
+--- a/src/core/SimulationDriver.cpp
++++ b/src/core/SimulationDriver.cpp
+@@ -161,8 +161,6 @@ void SimulationDriver::Simulate(const FrameInput& in) {
+             // held tick (the world hold) runs no solver and moves no platform either, and the tick's names, ARCHITECTURE.md 8f's table, stay twenty. MoveKinematic's
+             // dt is the game tick (a rider takes the platform's velocity in each of the N steps below, so it is displacement over the TICK that carries it by exactly
+             // the move), and the layers and scripts that run after the solver see the platforms already moved, which is the order S2's carry needs.
+-            MovingPlatformSystem::Update(m_p.registry, gameTick);
+-
+             // THIS TICK'S SOLVER PLAN, from the settings as the tick finds them (see the note above on why not once a frame). Inside the
+             // physics step's own block: a held tick runs no solver and needs none. The settings are looked up afresh every tick and no pointer
+             // to them is kept across one: a layer or a script may have assigned a whole new PhysicsSettings since the last.
+@@ -182,6 +180,7 @@ void SimulationDriver::Simulate(const FrameInput& in) {
+                 }
+                 m_approaching.insert(m_approaching.end(), m_stepApproaching.begin(), m_stepApproaching.end());
+             }
++            MovingPlatformSystem::Update(m_p.registry, gameTick);
+         } else {
+             // HELD: the solver does not run, and it is the solver that clears this list, so the
+             // last step's contacts would be appended to this tick's below as if they had just

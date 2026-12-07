@@ -1,0 +1,10 @@
+--- a/src/core/ScriptEngine.cpp
++++ b/src/core/ScriptEngine.cpp
+@@ -1208,7 +1208,6 @@
+     const bool own = isOwn(binding, entity);
+     if (own) pushContext(binding);
+     const CharacterMoveResult result = CharacterController::Move(*binding->registry, entity, glm::vec3(velocity[0], velocity[1], velocity[2]), deltaTime);
+-    if (own) pullContext(binding);
+     if (result.refused) return 0;
+     if (out != nullptr) {
+         const auto& state = binding->registry->get<CharacterControllerComponent>(entity).state;

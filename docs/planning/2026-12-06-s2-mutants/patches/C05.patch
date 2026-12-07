@@ -1,0 +1,11 @@
+--- a/src/core/ContactSurface.cpp
++++ b/src/core/ContactSurface.cpp
+@@ -99,7 +99,7 @@
+     collector.up = unitUp(up);
+     collector.cosLimit = SlopeCosine(maxSlopeDegrees);
+     for (const ContactTracker::Event& event : events) {
+-        if (event.isTrigger || event.phase == ContactTracker::Phase::Exit) continue;
++        if (event.isTrigger) continue;
+         // An event's normal already points away from its reader, toward the obstacle: the surface normal is -normal for every event, whichever side the reader was.
+         collector.add({-event.normal, event.other});
+     }

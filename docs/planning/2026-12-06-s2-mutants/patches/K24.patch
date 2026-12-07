@@ -1,0 +1,11 @@
+--- a/src/core/CharacterController.cpp
++++ b/src/core/CharacterController.cpp
+@@ -268,7 +268,7 @@
+     // ---- 1. The carry: where the floor point the character stood on is now ----
+     glm::vec3 carry(0.0f);
+     const bool wasGrounded = state.grounded;
+-    if (controller->inheritPlatformVelocity && wasGrounded && state.floorEntity != entt::null && registry.valid(state.floorEntity) && start == state.lastPosition &&
++    if (controller->inheritPlatformVelocity && wasGrounded && state.floorEntity != entt::null && registry.valid(state.floorEntity) && 
+         !(Activation::Any(registry) && !Activation::IsActive(registry, state.floorEntity)) && !hasParent(registry, state.floorEntity)) {
+         if (const auto* floor = registry.try_get<TransformComponent>(state.floorEntity)) {
+             // A floor that has not moved since the end of the last Move carries nothing, EXACTLY: a round trip through its inverse matrix would not give the same bits back.

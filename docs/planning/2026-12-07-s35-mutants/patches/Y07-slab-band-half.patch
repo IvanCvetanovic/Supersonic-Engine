@@ -1,0 +1,13 @@
+diff --git a/src/core/TileGrid.cpp b/src/core/TileGrid.cpp
+index 46578d6..30324aa 100644
+--- a/src/core/TileGrid.cpp
++++ b/src/core/TileGrid.cpp
+@@ -362,7 +362,7 @@ bool TileGrid::ContainsPoint(const TilemapComponent& map, const TilemapColliderC
+             bool inside = false;
+             switch (info.shape) {
+             case TileShape::Solid: inside = true; break;
+-            case TileShape::OneWayTop: inside = v >= 0.75f; break;
++            case TileShape::OneWayTop: inside = v >= 0.5f; break;
+             case TileShape::Slope45: {
+                 const float x = info.flipH ? 1.0f - u : u;
+                 const float y = info.flipV ? 1.0f - v : v;

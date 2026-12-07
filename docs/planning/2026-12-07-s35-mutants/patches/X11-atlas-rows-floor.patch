@@ -1,0 +1,13 @@
+diff --git a/src/core/TiledImport.cpp b/src/core/TiledImport.cpp
+index e23f2bd..98f9d6a 100644
+--- a/src/core/TiledImport.cpp
++++ b/src/core/TiledImport.cpp
+@@ -536,7 +536,7 @@ void piecesOf(const Layer& layer, const Map& map, uint32_t chunk, bool make, std
+                         if (make) {
+                             const Tileset& tileset = map.tilesets[static_cast<size_t>(owner)];
+                             piece.tilemap.atlasColumns = tileset.columns;
+-                            piece.tilemap.atlasRows = (tileset.tileCount + tileset.columns - 1) / tileset.columns;
++                            piece.tilemap.atlasRows = tileset.tileCount / tileset.columns;
+                             piece.tilemap.Resize(cw, ch);
+                         }
+                         out.push_back(std::move(piece));

@@ -1,0 +1,13 @@
+diff --git a/src/core/TileGrid.cpp b/src/core/TileGrid.cpp
+index ca474b8..0e677fc 100644
+--- a/src/core/TileGrid.cpp
++++ b/src/core/TileGrid.cpp
+@@ -142,7 +142,7 @@ void addCell(Context& context, uint32_t column, uint32_t row, const TileGrid::Sh
+ 
+         if (info.shape == TileShape::OneWayTop && context.options.oneWay.active) {
+             const TileGrid::OneWayInput& one = context.options.oneWay;
+-            const glm::vec3 atContact = one.relativeVelocity + glm::cross(one.angularVelocity, contact.position - one.centre);
++            const glm::vec3 atContact = one.relativeVelocity;
+             if (!OneWay::AcceptsContact(glm::vec3(0.0f, 1.0f, 0.0f), contact.normal, atContact, contact.penetration, one.dt, one.embedLimit)) continue;
+         }
+         context.out.Add(contact);

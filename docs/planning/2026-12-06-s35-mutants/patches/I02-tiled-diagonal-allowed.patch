@@ -1,0 +1,13 @@
+diff --git a/src/core/TiledImport.cpp b/src/core/TiledImport.cpp
+index 27804fa..a974e30 100644
+--- a/src/core/TiledImport.cpp
++++ b/src/core/TiledImport.cpp
+@@ -227,7 +227,7 @@ bool validateGids(const Layer& layer, const Map& map, std::string& error) {
+         const uint32_t column = static_cast<uint32_t>(i % layer.width);
+         const uint32_t row = static_cast<uint32_t>(i / layer.width);
+         const std::string where = "tile at column " + std::to_string(column) + " row " + std::to_string(row);
+-        if ((raw & kFlipDiagonal) != 0u) {
++        if (false) {
+             error = "layer '" + layer.name + "': the " + where + " uses the diagonal flip (a rotated tile), which the engine's tile cells cannot hold";
+             return false;
+         }

@@ -1,0 +1,93 @@
+id	mutant	file	what it breaks	first run	final run	answered by
+T01	spread-never-flat	src/core/TileGrid.cpp	the spread: every run is reduced to its deepest four, the first cells' points on ties	killed by test_tilecollision	killed by test_tilecollision	
+T02	seam-rule-off	src/core/TileGrid.cpp	the seam rule: an internal face is a wall	killed by test_tilecollision	killed by test_tilecollision	
+T03	seam-no-projection	src/core/TileGrid.cpp	the seam rule at a covered face's corner: a round shape's contact leans	killed by test_tilecollision	killed by test_tilecollision	
+T04	seam-cos-wide	src/core/TileGrid.hpp	a contact 78 degrees off a covered face counts as on it	killed by test_tilecollision	killed by test_tilecollision	
+T05	slope-leg-covers-nothing	src/core/TileGrid.cpp	a slope's leg does not cover the face beside it	killed by test_debugdraw	killed by test_debugdraw, test_tilecollision	the corner of the solid at the top of a slope: its contact normal held by hand with the seam rule off as the control (`testTheCornerOfTheSolidAtTheTopOfASlopeLeansNoFurtherThanTheSlope`); a ball rolling up the slope only shows it as a small bump, and passes with and without it (`testABallRollsUpASlopeOntoTheFlatWithNoWallAtTheTop`, kept as a behaviour case)
+T06	speculative-at-nearest-cell	src/core/TileGrid.cpp	the speculative brake is applied at the nearest cell's point, off the body's centre	killed by test_tilecollision	killed by test_tilecollision	
+T07	flat-tolerance-1e-4	src/core/TileGrid.cpp	the flat-run tolerance of the card: a resting body is not flat	killed by test_tilecollision	killed by test_tilecollision	
+T08	merge-ignores-normal	src/core/TileGrid.cpp	two faces of a corner at one point are one contact	killed by test_tilecollision	killed by test_tilecollision	
+T09	merge-removed	src/core/TileGrid.cpp	the same point reported by two cells is two contacts	killed by test_tilecollision	killed by test_tilecollision	
+T10	depth-tie-exact	src/core/TileGrid.cpp	the spread starts at whichever point a float calls deepest	killed by test_tilecollision	killed by test_tilecollision	
+T11	cap-replaces-on-tie	src/core/TileGrid.cpp	a full candidate list takes an equal point (the later displaces the earlier)	SURVIVED	killed by test_tilecollision	the full list's equal point, which has to arrive AFTER the deep one (it was first written so that the deep one displaced it again and hid it)
+T12	table-past-end-empty	src/core/TileGrid.cpp	a table byte that is no shape is a hole	killed by test_tilecollision	killed by test_tilecollision	
+T13	no-table-empty	src/core/TileGrid.cpp	no table, or an index past it, is a hole	killed by test_tilecollision	killed by test_tilecollision	
+T14	flipH-ignored	src/core/TileGrid.cpp	a mirrored slope is not mirrored	killed by test_tilecollision	killed by test_tilecollision	
+T15	slope-variants-swapped	src/core/TileGrid.cpp	FlipH and FlipV pick each other's prism	killed by test_tilecollision	killed by test_tilecollision	
+T16	range-edge-not-touched	src/core/TileGrid.cpp	a box ending on a cell edge does not touch the cell beyond	SURVIVED	killed by test_tilecollision	`CellRange` at an exact edge, on every side (`testTheCellsTestedAreTheCellsUnderTheBody`)
+T17	oneway-slab-thick	src/core/TileGrid.cpp	the one-way slab is half a cell, standing above the cell	killed by test_tilecollision	killed by test_tilecollision	
+T18	thickness-ignored	src/core/TileGrid.cpp	the collider's thickness	killed by test_tilecollision	killed by test_tilecollision	
+T19	ray-tie-order	src/core/TileGrid.cpp	a ray through a cell corner visits the other neighbour first	SURVIVED	killed by test_tilecollision	`testARayThroughACellCornerTakesTheTieTheWayItIsDocumented`
+T20	contains-slope-inverted	src/core/TileGrid.cpp	a point in a slope tile is in the other half	killed by test_tilecollision	killed by test_tilecollision	
+T21	local-box-height	src/core/TileGrid.cpp	the map's box is a row short at the bottom	killed by test_tilecollision	killed by test_tilecollision	
+T22	hull-normal-unflipped	src/core/TileGrid.cpp	a hull is pushed into the cells, not out of them	killed by test_tilecollision	killed by test_tilecollision	
+T23	capsule-normal-flipped	src/core/TileGrid.cpp	a ball is pulled into the cells	killed by test_tilecollision	killed by test_tilecollision	
+T24	oneway-cells-solid	src/core/TileGrid.cpp	a OneWayTop cell is solid from every side	killed by test_tilecollision	killed by test_tilecollision	
+T25	oneway-no-spin	src/core/TileGrid.cpp	a one-way tile reads the centre's velocity and not the contact's	killed by test_tilecollision	killed by test_tilecollision	
+T26	candidate-cap-4	src/core/TileGrid.hpp	the candidate list is four, the spread has nothing to choose from	killed by test_tilecollision	killed by test_tilecollision	
+T27	p1-nearest-not-farthest	src/core/TileGrid.cpp	the second point of the spread is the nearest to the first	killed by test_tilecollision	killed by test_tilecollision	
+T28	order-not-perimeter	src/core/TileGrid.cpp	the four points are in the reverse order round the perimeter	killed by test_tilecollision	killed by test_tilecollision	
+P01	tile-branch-behind-hull	src/core/PhysicsSystem.cpp	the pair order of the card: a hull body against a map is collided as a default capsule	killed by test_tilecollision	killed by test_tilecollision	
+P02	tile-gather-ignores-precedence	src/core/PhysicsSystem.cpp	one collider per entity: a map beside a box is gathered too	killed by test_tilecollision	killed by test_tilecollision	
+P03	tile-bounds-unscaled	src/core/PhysicsSystem.cpp	the broadphase box of a scaled map	SURVIVED	killed by test_tilecollision	`testTheQueriesCarryTheMapsFrameAndHonourTheFilters`: a ball at the FAR end of a map scaled by 2 (the box was half the map's size, which a scale below 1 hides)
+P04	tile-facing-flipped	src/core/PhysicsSystem.cpp	the contact normal of a map points into it	killed by test_tilecollision	killed by test_tilecollision	
+P05	tile-no-reference	src/core/PhysicsSystem.cpp	the speculative brake is applied off the body's centre	killed by test_tilecollision	killed by test_tilecollision	
+P06	tile-oneway-inactive	src/core/PhysicsSystem.cpp	a OneWayTop tile is solid from every side	killed by test_tilecollision	killed by test_tilecollision	
+P07	tile-margin-zero	src/core/PhysicsSystem.cpp	no speculative contact against a map: a fast body tunnels	killed by test_tilecollision	killed by test_tilecollision	
+P08	oneway-component-off	src/core/PhysicsSystem.cpp	an OneWayPlatformComponent is solid from every side	killed by test_tilecollision	killed by test_tilecollision	
+P09	oneway-trigger-gate-removed	src/core/PhysicsSystem.cpp	a one-way trigger reports only what falls onto it	killed by test_tilecollision	killed by test_tilecollision	
+P10	oneway-no-spin	src/core/PhysicsSystem.cpp	a one-way component reads the centre's velocity and not the contact's	killed by test_tilecollision	killed by test_tilecollision	
+P11	oneway-embed-slop	src/core/PhysicsSystem.cpp	a loaded stack falls through a one-way component	killed by test_tilecollision	killed by test_tilecollision	
+P12	oneway-direction-flipped	src/core/PhysicsSystem.cpp	the side of a one-way platform that is solid is the other	killed by test_tilecollision	killed by test_tilecollision	
+Q01	ray-normal-unrotated	src/core/PhysicsQueries.cpp	the normal of a ray hit on a turned map	SURVIVED	killed by test_tilecollision	the same case: the normal of a ray's hit on a map turned a quarter turn
+Q02	tile-wanted-skipped	src/core/PhysicsQueries.cpp	a map is found whatever the layer, the trigger flag or the ignore	SURVIVED	killed by test_tilecollision	the same case: the query's layer mask, a trigger map and the ignore
+Q03	overlap-part-unset	src/core/PhysicsQueries.cpp	an overlap does not name its cell	killed by test_character, test_tilecollision	killed by test_character, test_tilecollision	
+Q04	cast-seam-rule-off	src/core/PhysicsQueries.cpp	a cast along a floor meets the next cell's near face	killed by test_tilecollision	killed by test_tilecollision	
+Q05	cast-graze-not-checked	src/core/PhysicsQueries.cpp	a cast along a floor meets the corner of the next cell	killed by test_character, test_tilecollision	killed by test_character, test_tilecollision	
+Q06	cast-part-zero	src/core/PhysicsQueries.cpp	a cast hit does not name its cell	killed by test_tilecollision	killed by test_tilecollision	
+Q07	point-unscaled	src/core/PhysicsQueries.cpp	a point query on a scaled map	SURVIVED	killed by test_tilecollision	the same case: a point in the far cell of a scaled map
+Q08	formover-ignores-map	src/core/PhysicsQueries.cpp	the mover filter of a map	killed by test_tilecollision	killed by test_tilecollision	
+O01	rise-not-rejected	src/core/OneWay.hpp	a body rising through a one-way platform is stopped by it	killed by test_tilecollision	killed by test_tilecollision	
+O02	embed-zero	src/core/OneWay.hpp	a body resting on a one-way platform sinks through it	killed by test_tilecollision	killed by test_tilecollision	
+O03	contact-facing-missing	src/core/OneWay.hpp	the side and the underside of a one-way platform are solid	killed by test_tilecollision	killed by test_tilecollision	
+O04	cast-facing-missing	src/core/OneWay.hpp	a character jumping from below is stopped by the underside (the card's own rule)	killed by test_character, test_tilecollision	killed by test_character, test_tilecollision	
+O05	dropthrough-ignored	src/core/OneWay.hpp	dropThrough does nothing	killed by test_character, test_tilecollision	killed by test_character, test_tilecollision	
+O06	cast-motion-sign	src/core/OneWay.hpp	a character is stopped by a platform it is leaving, and falls through one it lands on	killed by test_character, test_tilecollision	killed by test_character, test_tilecollision	
+O07	depth-at-start-sign	src/core/OneWay.hpp	the depth a body began the step at is deeper than it is	killed by test_tilecollision	killed by test_tilecollision	
+O08	cast-started-overlapping-ignored	src/core/OneWay.hpp	a character inside a one-way platform is pushed out of it	killed by test_character, test_tilecollision	killed by test_character, test_tilecollision	
+M01	dt-is-the-step	src/core/MovingPlatformSystem.cpp	the velocity is displacement over a third of the tick: a rider at 20 Hz goes three times too far	killed by test_simdriver, test_tilecollision	killed by test_simdriver, test_tilecollision	
+M02	pause-one-short	src/core/MovingPlatformSystem.cpp	a pause of n ticks is n - 1	killed by test_tilecollision	killed by test_tilecollision	
+M03	pingpong-back-wrong	src/core/MovingPlatformSystem.cpp	the way back of a ping-pong is the way out again	killed by test_tilecollision	killed by test_tilecollision	
+M04	inactive-moves	src/core/MovingPlatformSystem.cpp	a switched-off platform moves	killed by test_tilecollision	killed by test_tilecollision	
+M05	not-kinematic-advances	src/core/MovingPlatformSystem.cpp	a platform that is not kinematic advances along a path it is not on	killed by test_tilecollision	killed by test_tilecollision	
+M06	wraps-not	src/core/MovingPlatformSystem.cpp	a zero-length segment is passed over without wrapping	SURVIVED	killed by test_tilecollision	`testThePathOfAMovingPlatform`: a loop whose last segment has no length, which stores segment 0 and not 3
+M07	position-not-clamped	src/core/MovingPlatformSystem.cpp	a path state past the end of its segment is past the end of it	SURVIVED	killed by test_tilecollision	the same: a state past the end of its segment is at the end
+H01	hash-without-along	src/core/StateHash.cpp	the platform's distance along its segment is not in the state hash	killed by test_tilecollision	killed by test_tilecollision	
+H02	hash-without-segment	src/core/StateHash.cpp	the platform's segment is not in the state hash	killed by test_tilecollision	killed by test_tilecollision	
+D01	driver-no-platforms	src/core/SimulationDriver.cpp	the tick never moves a platform	killed by test_simdriver	killed by test_simdriver	
+D02	driver-platforms-after-physics	src/core/SimulationDriver.cpp	the platforms are moved after the solver (set below)	SURVIVED	killed by test_simdriver	`testAMovingPlatformIsMovedOncePerTick...`: a second crate already resting on the platform, which in the first tick is handed the platform's velocity only if the platform was moved BEFORE the solver
+D03	driver-platforms-in-held-tick	src/core/SimulationDriver.cpp	a held tick moves the platforms (set below)	killed by test_simdriver	killed by test_simdriver	
+C01	controller-oneway-solid	src/core/CharacterController.cpp	the character is stopped by every one-way platform	killed by test_character	killed by test_character	
+C02	controller-dropthrough-off	src/core/CharacterController.cpp	dropThrough is not passed to the cast	killed by test_character	killed by test_character	
+C03	controller-every-cell-oneway	src/core/CharacterController.cpp	every cell of a map is one-way to the character	killed by test_character	killed by test_character	
+C04	controller-local-normal	src/core/CharacterController.cpp	the controller reads a one-way normal in the entity's frame as the world's	killed by test_character	killed by test_character	
+K01	codec-pauseticks-lost	src/core/ComponentCodec.cpp	PauseTicks is not read	killed by test_serialize, test_undo	killed by test_serialize, test_undo	
+K02	codec-waypoints-cut	src/core/ComponentCodec.cpp	a path is cut to one waypoint	killed by test_serialize, test_undo	killed by test_serialize, test_tilecollision, test_undo	
+K03	codec-shape-wraps	src/core/ComponentCodec.cpp	a shape past a byte wraps into another shape	killed by test_serialize	killed by test_serialize	
+K04	codec-thickness-default	src/core/ComponentCodec.cpp	a collider with no Thickness key reads 1, not 2	SURVIVED	killed by test_serialize	`test_serialize`: an empty collider object is the defaults (thickness 2)
+K05	codec-empty-table-written	src/core/ComponentCodec.cpp	an empty table is written as a key	killed by test_serialize	killed by test_serialize	
+K06	codec-oneway-default	src/core/ComponentCodec.cpp	an empty one-way object has no side	killed by test_serialize	killed by test_serialize	
+I01	tiled-flips-swapped	src/core/TiledImport.cpp	Tiled's horizontal flip is the engine's vertical	killed by test_tilemap	killed by test_tilemap	
+I02	tiled-diagonal-allowed	src/core/TiledImport.cpp	a rotated tile imports as an unrotated one	killed by test_tilemap	killed by test_tilemap	
+I03	tiled-bytes-big-endian	src/core/TiledImport.cpp	the layout is big-endian	killed by test_tilemap	killed by test_tilemap	
+I04	tiled-objects-take-an-index	src/core/TiledImport.cpp	object and image layers take a draw order	killed by test_tilemap	killed by test_tilemap	
+I05	tiled-chunk-512	src/core/TiledImport.cpp	a chunk is 512 cells a side	SURVIVED	killed by test_tilemap	`test_tilemap`: a chunk size of 1000 is 256
+I06	tiled-dotdot-allowed	src/core/TiledImport.cpp	a tileset may be read from outside the map's folder	SURVIVED	killed by test_tilemap	`test_tilemap`: a tileset one folder up that EXISTS and is valid is refused, the same file loads from the folder it is in
+I07	tiled-class-swapped	src/core/TiledImport.cpp	solid and oneway classes are swapped	killed by test_tilemap	killed by test_tilemap	
+I08	tiled-gid-off-by-one	src/core/TiledImport.cpp	a gid one past the tileset is accepted	killed by test_tilemap	killed by test_tilemap	
+I09	tiled-layer-cap-removed	src/core/TiledImport.cpp	a layer of ten billion cells reaches the allocator	killed by test_tilemap	killed by test_tilemap	
+I10	tiled-zlib-unbounded	src/core/TiledImport.cpp	a zlib stream may expand eight megabytes past the layer's size	killed by test_tilemap	killed by test_tilemap	
+I11	tiled-orientation-unchecked	src/core/TiledImport.cpp	an isometric map imports as orthogonal	killed by test_tilemap	killed by test_tilemap	
+I12	tiled-margin-allowed	src/core/TiledImport.cpp	a tileset with a margin imports	killed by test_tilemap	killed by test_tilemap	
+G01	debug-covered-ignored	src/core/DebugDraw.cpp	the debug view draws the grid and not the outline	killed by test_debugdraw	killed by test_debugdraw	
+G02	debug-no-bounds	src/core/DebugDraw.cpp	a contact with a map has no arrow	killed by test_debugdraw	killed by test_debugdraw	

@@ -30,7 +30,7 @@
  *   - a member is only ever appended to the END of a block, and a new block only
  *     after the last pointer of the context;
  *   - no slot ever changes signature or meaning (a meaning change is a new
- *     major) - with FOUR deliberate exceptions so far, each taken as a minor and
+ *     major) - with FIVE deliberate exceptions so far, each taken as a minor and
  *     not a major, and each the owner's decision to confirm, and open:
  *       14.4 (card S9): a new number (SUPERSONIC_CURSOR_CONFINED, 3) that an
  *       existing call may answer; the alternative is that the engine answers
@@ -41,7 +41,11 @@
  *       entry below; engine behaviour, which a plugin cannot tell from a signature);
  *       14.6 (card S5): destroyEntity destroys the entity AND EVERYTHING UNDER IT
  *       where it used to promote the children to roots (the 14.6 entry below);
- *       14.7 (card S3): raycast and isGrounded answer about the shapes the
+ *       14.8 (card S2): shapeCast's resting band follows the scene's solver settings
+       where it was a constant measured at the defaults: the same number to the bit
+       at the defaults and wider where the settings rest a body deeper (the 14.8
+       entry below). No signature and no layout moved;
+       14.7 (card S3): raycast and isGrounded answer about the shapes the
  *       solver collides and no longer about the world box of each, so what an
  *       existing call answers moved for a ray near a rotated box, a capsule or a
  *       hull, for a ray that begins inside a solid, for a tie and for a collider
@@ -92,6 +96,25 @@
 
 /* Version history. A plugin built against a different MAJOR is refused; a plugin
  * built against a higher MINOR than the engine is refused.
+ *  14.8 - the character block (S2): one new BLOCK, SupersonicScriptCharacter, after the last pointer of the context (`character`, slot 12), and the
+ *       record it fills, SupersonicCharacterState (72 bytes, the 64-bit token at offset 64, no padding on any ABI). move walks a kinematic character
+ *       through the world by the controller of core/CharacterController.hpp (collide-and-slide on the shape casts, slopes, floor snap, step offset,
+ *       platform carry, push) and answers what it touched; moveKinematic is PhysicsSystem::MoveKinematic (a platform), addImpulse and
+ *       addImpulseAtPoint are the engine's impulses (not addForce, which feeds a kinematic body a velocity nothing integrates and stays as it is),
+ *       trySetHeight is a crouch. `deltaTime` of move and moveKinematic is THE GAME TICK, the number ctx->deltaTime already is.
+ *       THE OWN-ENTITY RULE. ScriptEngine copies a script's transform into the context before the call and writes the context back over the transform
+ *       after the LAST script of the pass, so a move the engine made to the script's OWN entity inside the call would be overwritten by the stale
+ *       position. The engine therefore keeps the two coherent for the entity the script is running as: before move or moveKinematic acts on it, the
+ *       context's position, rotation and scale are pushed into the transform (so a teleport the script just made is where the controller starts), and
+ *       after it the transform is pulled back into the context. A script writes ctx->position and calls move in either order and the position it
+ *       sees afterwards is the moved one. No plugin-author step. A call on ANOTHER entity writes the registry at once (as setPosition does not: that
+ *       one is queued), and an entity that has a script of its own copies its transform in at its own turn, which is pool order: do not rely on it.
+ *       Calls are legal inside the pass (they change no structure).
+ *       ONE ANSWER MOVED AT NON-DEFAULT SETTINGS, the fifth deliberate exception to "no slot changes meaning" (see the list above): shapeCast's resting band
+ *       (a start within it is touching and not overlapping) was a constant, 12 mm, measured at the default solver settings; it follows the scene's settings now
+ *       (PhysicsSystem::RestingBand: slop, correction, step rate and gravity), and is that constant, to the bit, for a scene at its defaults and for one with a
+ *       smaller slop. A scene whose slop was 2 cm used to answer an OVERLAP at fraction 0 to every shapeCast from a body at rest; it answers touching.
+ *       A plugin built against 14.7 or earlier loads in an engine of 14.8 and has no character block; one built against 14.8 is refused by an older engine.
  *  14.7 - the query layer (S3) and the shape cast (X1): three calls appended to the physics block after S1's four (slots 7, 8 and 9),
  *       S3's raycastAll and overlap with the two POD records
  *       they fill (SupersonicScriptRayHit, 40 bytes, and SupersonicScriptShape, 48) and their constants. raycastAll is every
@@ -110,8 +133,7 @@
  *       14.6 or earlier loads in an engine of 14.7 and sees the exact answers; one built against 14.7 is refused by an older engine.
  *       X1 (shape casts) appends the third, shapeCast, and its record SupersonicScriptShapeHit (48 bytes, the 64-bit token at offset 40):
  *       translate a sphere, a capsule or a box along a motion and get the first thing it touches - the fraction, the point ON the target, the
- *       normal toward the shape, and whether it began inside. It uses the engine's default resting band (a start within a FIXED 12 mm, measured at the default solver settings, is
- *       touching, not overlapping - the band does not follow a scene's slop, which S32 made a setting; SUPERSONIC_QUERY_SKIP_INITIAL_OVERLAP skips the targets it began inside) and takes no accept hook.
+ *       normal toward the shape, and whether it began inside. It uses the engine's default resting band (a start within it is touching, not overlapping: a FIXED 12 mm at 14.7, which did not follow a scene's slop, and from 14.8 the band of the scene's own solver settings, never less than 12 mm; SUPERSONIC_QUERY_SKIP_INITIAL_OVERLAP skips the targets it began inside) and takes no accept hook.
  *       S3 and X1 were written on one branch as 14.5 with the sixth pointer added after the fifth without a bump, which left a window in which
  *       an engine with five physics slots and one with six both answered "14.5" and the gate could not tell them apart. They landed here together
  *       and behind S1's and S5's numbers, so the window is closed: an engine of 14.7 has all ten physics slots, and one of 14.6 or earlier is the
@@ -202,7 +224,7 @@
  */
 
 /* THE MINORS THAT FOLLOW 14.0, by owning card: the plan's contract for who appends what, and
- * in what order. 14.1 to 14.4 have landed, and 14.5 (S1's slots), 14.6 (S5's) and 14.7 (S3's and X1's); they are filed in the history above; the rest
+ * in what order. 14.1 to 14.4 have landed, and 14.5 (S1's slots), 14.6 (S5's), 14.7 (S3's and X1's) and 14.8 (S2's); they are filed in the history above; the rest
  * have not. The rules every one obeys are the ones at the top of this file: entity-valued parameters
  * are SupersonicEntity, no existing slot changes signature or meaning, members are only appended. The
  * final number of a minor is assigned when its card merges; the function names, signatures and
@@ -232,7 +254,8 @@
  *                       after S1's four (slots 7, 8 and 9), and what raycast and isGrounded answer (a meaning change taken as a
  *                       minor, see its entry). S3 and X1 landed together, so they share the number; both wrote their entries as
  *                       14.5 on their own branch and became 14.7 when they were merged after S1's and S5's.
- *  14.8 [S2]            the character block.
+ *  14.8 [S2]  LANDED    the character block: move, moveKinematic, addImpulse, addImpulseAtPoint and trySetHeight, a new block after the last pointer of the
+ *                       context (`character`), with the own-entity coherence rule (the 14.8 entry above). S2 took the number the table gave it.
  *  14.9 [S6]            world append setParent (queued); lookup appends parentOf and childrenOf.
  *  14.10 [S10, S11]     the audio block, owned by S11 (handles come from the AudioLedger, never a
  *                       device voice id; wasFinished is a one-tick edge), and the AUDIO_FINISHED
@@ -247,7 +270,7 @@
  * S18 animation events (event kinds), sockets and tween; S27 emitter control; S22a debug draw;
  * S9 window and fullscreen; S24 path queries. */
 #define SUPERSONIC_SCRIPT_API_VERSION 14
-#define SUPERSONIC_SCRIPT_API_MINOR 7
+#define SUPERSONIC_SCRIPT_API_MINOR 8
 
 /* An entity, as a script holds one: 64 bits, and OPAQUE. Bits 0-52 are the entity's
  * stable id (core/EntityIds.hpp), bits 53-62 are which scene it belongs to, and bit 63
@@ -662,7 +685,8 @@ typedef struct SupersonicScriptData {
  * AFTER THE LAST SCRIPT of the pass, not after each, so everything a script reads during
  * the pass - getPosition and getWorldPosition here, and what raycast and isGrounded see -
  * is the world as it stood when the pass began, whatever order the scripts ran in (which
- * is pool order and depends on how components were added). getPosition and
+ * is pool order and depends on how components were added), EXCEPT what the character block (14.8) moves: move and moveKinematic act at once, so a script that runs after
+ * a moved entity's script reads it where it moved to (a rider's carry is exact only then; of two scripts the one whose component was added LATER runs first). getPosition and
  * getWorldPosition are scope tick; setPosition is queued.
  *
  * ENTITIES. Every entity parameter is a SupersonicEntity; see its typedef. */
@@ -1057,6 +1081,54 @@ typedef struct SupersonicScriptRandom {
     int   (*chance)(void* opaque, const char* stream, int perEntity, float probability);
 } SupersonicScriptRandom;
 
+/* The character block (14.8, S2): the kinematic controller and the impulses, on entities named by token.
+ *
+ * move walks the character by `velocity` (metres per second, world space) for one game tick of `deltaTime` seconds: collide-and-slide against everything it may collide
+ * with (the layers and masks of its collider, the solver's per-pair exceptions and joints honoured, triggers not), slopes up to the controller's limit, floor snap, step
+ * offset, the carry of the unparented platform it stands on, and the push of a dynamic body when the controller asks for it. It writes the character's position (the
+ * velocity written to the body is the displacement over the tick, so riders feel it) and fills `out`, which may be null, with what it found. Returns 1 when the entity was
+ * moved and 0, changing nothing, when it is not a character (no kinematic body, no controller, no capsule, box or sphere collider, parented, switched off, or a token that
+ * names nothing) or `velocity` or `deltaTime` is not a finite number. A `deltaTime` of 0 or less moves nothing and zeroes the body's velocity.
+ *
+ * THE OWN-ENTITY RULE (see the 14.8 entry of the version history): for the entity the script is running as, the context's position, rotation and scale are pushed into
+ * the transform before the call and pulled back after it, so `ctx->position` is always where the character is; for any other entity the registry is written at once.
+ *
+ * `velocity` in `out` is the velocity asked for with every surface it ran into taken out of it, to carry to the next tick (a ceiling kills the upward part, a floor the downward
+ * one); it is NOT what was written to the body. floorEntity is a token, 0 when there is none. `grounded`, `onWall` and `onCeiling` are 0 or 1.
+ *
+ * moveKinematic moves a kinematic body to `target` (world space) and gives it the velocity that did it, (target - position) / deltaTime, for a moving platform: `deltaTime`
+ * is the tick, NOT a physics step (the engine runs several steps in a tick, and a body that is given its step's velocity carries a rider that many times too far). Returns 1
+ * on success, 0 for a body that is not kinematic, a target that is not finite, or a token that names nothing.
+ *
+ * addImpulse adds impulse / mass to a dynamic body's velocity (kilogram metres per second); addImpulseAtPoint also spins it by the point's arm about its centre, with the
+ * inertia the solver would give the body awake (a sleeper takes the spin the woken body would). Both return 1 on success and 0, changing nothing, for a kinematic body,
+ * a mass of 0, an entity with no body, a switched-off entity, a token that names nothing and any argument that is not finite. A locked axis takes none.
+ *
+ * trySetHeight changes a capsule character's total height (the collider's own units, CapsuleColliderComponent::height) keeping its feet where they are, under whatever scale and tilt the entity has: 1 on success, 0 if it is
+ * not a capsule character (or is parented), the height is not finite or would make the WORLD capsule shorter than it is wide (under twice the radius at unit scale), or growing would overlap something by more than a millimetre.
+ *
+ * Scope: tick (immediate: they act at once on state the next physics step reads; two calls on one entity in one pass are decided by the order the scripts ran in). */
+typedef struct SupersonicCharacterState {
+    int grounded;
+    int onWall;
+    int onCeiling;
+    unsigned int ticksSinceGrounded;   /* ticks since it last stood on a floor: 0 while grounded, counting up while not */
+    float floorNormal[3];              /* the floor it stands on, unit, or zero */
+    float wallNormal[3];               /* the most vertical wall it touched, unit, or zero */
+    float floorVelocity[3];            /* how the floor under it moved over the last move, as a velocity (an output: a launch that inherits it, a camera) */
+    float velocity[3];                 /* the velocity asked for with the surfaces it met taken out of it */
+    SupersonicEntity floorEntity;      /* what it stands on, 0 for nothing */
+} SupersonicCharacterState;
+
+typedef struct SupersonicScriptCharacter {
+    void* opaque;
+    int (*move)(void* opaque, SupersonicEntity entity, const float velocity[3], float deltaTime, SupersonicCharacterState* out);
+    int (*moveKinematic)(void* opaque, SupersonicEntity entity, const float target[3], float deltaTime);
+    int (*addImpulse)(void* opaque, SupersonicEntity entity, const float impulse[3]);
+    int (*addImpulseAtPoint)(void* opaque, SupersonicEntity entity, const float impulse[3], const float point[3]);
+    int (*trySetHeight)(void* opaque, SupersonicEntity entity, float newHeight);
+} SupersonicScriptCharacter;
+
 /* Per-entity state handed to a script each tick. The engine copies values in
  * before the call and copies them back out afterwards - after the LAST script of the
  * pass, from 14. */
@@ -1096,6 +1168,7 @@ typedef struct SupersonicScriptContext {
     const SupersonicScriptTime* timeControl;   /* appended in 14.2 */
     /* Named "rng" and not "random", which would shadow random() from <stdlib.h> in a plugin that includes it. */
     const SupersonicScriptRandom* rng;   /* appended in 14.3 */
+    const SupersonicScriptCharacter* character;   /* appended in 14.8 */
 } SupersonicScriptContext;
 
 typedef void (*SupersonicScriptUpdateFn)(SupersonicScriptContext* context);
@@ -1211,6 +1284,8 @@ SUPERSONIC_ABI_ASSERT(sizeof(SupersonicScriptTime) == 4 * sizeof(void*),
     "SupersonicScriptTime changed; bump SUPERSONIC_SCRIPT_API_VERSION, or the minor for an append");
 SUPERSONIC_ABI_ASSERT(sizeof(SupersonicScriptRandom) == 5 * sizeof(void*),
     "SupersonicScriptRandom changed; bump SUPERSONIC_SCRIPT_API_VERSION, or the minor for an append");
+SUPERSONIC_ABI_ASSERT(sizeof(SupersonicScriptCharacter) == 6 * sizeof(void*),
+    "SupersonicScriptCharacter changed; bump SUPERSONIC_SCRIPT_API_VERSION, or the minor for an append");
 SUPERSONIC_ABI_ASSERT(sizeof(SupersonicScriptHost) == 4 * sizeof(void*),
     "SupersonicScriptHost changed; bump SUPERSONIC_SCRIPT_API_VERSION, or the minor for an append");
 
@@ -1275,6 +1350,19 @@ SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptShape, kind) == 0 && offsetof(Sup
                       offsetof(SupersonicScriptShape, height) == 32 && offsetof(SupersonicScriptShape, halfExtent) == 36,
                       "14.7 shape layout changed");
 
+/* 14.8, frozen: the character block (S2) and its record, which a plugin reads by offset: 72 bytes on every ABI, the 64-bit token last at 64. */
+SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptCharacter, move) == 1 * sizeof(void*), "14.8 character layout changed");
+SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptCharacter, moveKinematic) == 2 * sizeof(void*), "14.8 character layout changed");
+SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptCharacter, addImpulse) == 3 * sizeof(void*), "14.8 character layout changed");
+SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptCharacter, addImpulseAtPoint) == 4 * sizeof(void*), "14.8 character layout changed");
+SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptCharacter, trySetHeight) == 5 * sizeof(void*), "14.8 character layout changed");
+SUPERSONIC_ABI_ASSERT(sizeof(SupersonicCharacterState) == 72, "SupersonicCharacterState changed size");
+SUPERSONIC_ABI_ASSERT(offsetof(SupersonicCharacterState, grounded) == 0 && offsetof(SupersonicCharacterState, onWall) == 4 &&
+                      offsetof(SupersonicCharacterState, onCeiling) == 8 && offsetof(SupersonicCharacterState, ticksSinceGrounded) == 12 &&
+                      offsetof(SupersonicCharacterState, floorNormal) == 16 && offsetof(SupersonicCharacterState, wallNormal) == 28 &&
+                      offsetof(SupersonicCharacterState, floorVelocity) == 40 && offsetof(SupersonicCharacterState, velocity) == 52 &&
+                      offsetof(SupersonicCharacterState, floorEntity) == 64, "14.8 character state layout changed");
+
 /* The context is pinned member by member, not just by total size: reordering
  * two float[3] fields leaves sizeof unchanged and swaps rotation with scale.
  * Offsets, not sizes, up to the first pointer: they are the same on every ABI. */
@@ -1296,11 +1384,12 @@ SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptContext, lookup)    == 56 + 7 * s
 SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptContext, events)    == 56 + 8 * sizeof(void*), "14.1 context layout changed");
 SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptContext, timeControl) == 56 + 9 * sizeof(void*), "14.2 context layout changed");
 SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptContext, rng)       == 56 + 10 * sizeof(void*), "14.3 context layout changed");
+SUPERSONIC_ABI_ASSERT(offsetof(SupersonicScriptContext, character) == 56 + 11 * sizeof(void*), "14.8 context layout changed");
 /* The total is the end of the last pointer, rounded up to the struct's own alignment (8 where
  * a 64-bit integer is 8-aligned, which is every ABI this builds for but some 32-bit ones). */
 SUPERSONIC_ABI_ASSERT(
     sizeof(SupersonicScriptContext) ==
-        SUPERSONIC_ABI_ROUNDUP(56 + 11 * sizeof(void*), SUPERSONIC_ABI_ALIGNOF(SupersonicScriptContext)),
+        SUPERSONIC_ABI_ROUNDUP(56 + 12 * sizeof(void*), SUPERSONIC_ABI_ALIGNOF(SupersonicScriptContext)),
     "SupersonicScriptContext changed; bump SUPERSONIC_SCRIPT_API_VERSION, or the minor for an append");
 
 #ifdef __cplusplus

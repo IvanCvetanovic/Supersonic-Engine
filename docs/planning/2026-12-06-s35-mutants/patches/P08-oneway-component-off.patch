@@ -1,0 +1,13 @@
+diff --git a/src/core/PhysicsSystem.cpp b/src/core/PhysicsSystem.cpp
+index d922d06..608cc81 100644
+--- a/src/core/PhysicsSystem.cpp
++++ b/src/core/PhysicsSystem.cpp
+@@ -771,7 +771,7 @@ void PhysicsSystem::Update(entt::registry& registry, float deltaTime,
+         return anyInactive && !Activation::IsActive(registry, entity);
+     };
+     // Whether any collider is a one-way platform (S35), read once: a scene with none pays this one lookup and nothing per pair.
+-    const bool anyOneWay = registry.storage<OneWayPlatformComponent>().size() > 0;
++    const bool anyOneWay = false;
+     const auto jointIsOff = [&registry, &inactive](entt::entity jointEntity, const JointComponent& joint) {
+         if (inactive(jointEntity)) return true;
+         return joint.connectedBody != entt::null && registry.valid(joint.connectedBody) && inactive(joint.connectedBody);

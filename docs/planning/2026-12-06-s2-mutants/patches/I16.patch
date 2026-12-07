@@ -1,0 +1,11 @@
+--- a/src/core/PhysicsSystem.cpp
++++ b/src/core/PhysicsSystem.cpp
+@@ -669,7 +669,7 @@
+ bool PhysicsSystem::MoveKinematic(entt::registry& registry, entt::entity entity, const glm::vec3& worldTarget, float dt) {
+     auto* transform = registry.try_get<TransformComponent>(entity);
+     auto* rigid = registry.try_get<RigidBodyComponent>(entity);
+-    if (transform == nullptr || rigid == nullptr || !rigid->isKinematic) return false;
++    if (transform == nullptr || rigid == nullptr) return false;
+     if (!finite3(worldTarget) || !std::isfinite(dt)) return false;
+ 
+     const auto* hierarchy = registry.try_get<HierarchyComponent>(entity);

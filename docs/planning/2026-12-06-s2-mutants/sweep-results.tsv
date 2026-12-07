@@ -1,0 +1,599 @@
+# The statement-deletion sweeps of S2, the verdict of each statement on the final sources and the final tests (the commit that carries this folder).
+# row = tag:line (the line is the one in the sources at that commit); verdict = KILLED (the suites named failed), SURVIVED, or NOT-A-MUTANT (the file does not compile without it: a declaration, a return);
+# then the statement, the first failing check of the first failing suite and the seconds the row took. The ranges are those of tools/sweeps.sh; a few neighbouring lines of the code the card did not write are in them.
+# CC:422 and CC:332 were re-run after the last tests of the card were added (the other rows of their file were run before them, and tests are only ever added to).
+CC:50	NOT-A-MUTANT (does not build)	static std::unordered_set<uint64_t> keys;
+CC:51	NOT-A-MUTANT (does not build)	return keys;
+CC:53	NOT-A-MUTANT (does not build)	int g_warnings = 0;
+CC:56	NOT-A-MUTANT (does not build)	const uint64_t key = (static_cast<uint64_t>(static_cast<uint32_t>(entity)) << 8) | static_cast<uint6
+CC:57	NOT-A-MUTANT (does not build)	if (!warned().insert(key).second) return;
+CC:58	KILLED	test_character	++g_warnings; | standing on a parented floor logs one line, when it is first found (0) | 2s
+CC:59	NOT-A-MUTANT (does not build)	SUPERSONIC_LOG_WARN("CharacterController") << text << std::endl;
+CC:65	NOT-A-MUTANT (does not build)	const float length = glm::length(up);
+CC:66	KILLED	test_character	if (!std::isfinite(length) || length < 1.0e-6f) return glm::vec3(0.0f, 1.0f, 0.0f); | and a crouch keeps its feet where they were along it ((0.00000, 0.92000, 0.00000)) | 2s
+CC:67	NOT-A-MUTANT (does not build)	return up / length;
+CC:71	NOT-A-MUTANT (does not build)	const auto* hierarchy = registry.try_get<HierarchyComponent>(entity);
+CC:72	NOT-A-MUTANT (does not build)	return hierarchy != nullptr && hierarchy->parent != entt::null && registry.valid(hierarchy->parent);
+CC:78	NOT-A-MUTANT (does not build)	case PhysicsShape::Kind::Sphere: return shape.radius;
+CC:80	NOT-A-MUTANT (does not build)	const float halfSegment = std::max(shape.height * 0.5f - shape.radius, 0.0f);
+CC:81	NOT-A-MUTANT (does not build)	return shape.radius + halfSegment * std::fabs(glm::dot(shape.orientation[1], up));
+CC:84	NOT-A-MUTANT (does not build)	float reach = 0.0f;
+CC:85	SURVIVED		for (int axis = 0; axis < 3; ++axis) reach += std::fabs(glm::dot(shape.orientation[axis], up)) * sha |  | 2s
+CC:86	SURVIVED		return reach; |  | 2s
+CC:89	NOT-A-MUTANT (does not build)	return 0.0f;
+CC:94	NOT-A-MUTANT (does not build)	case PhysicsShape::Kind::Sphere: shape.radius += skin; break;
+CC:95	NOT-A-MUTANT (does not build)	case PhysicsShape::Kind::Capsule: shape.radius += skin; shape.height += 2.0f * skin; break;
+CC:96	NOT-A-MUTANT (does not build)	case PhysicsShape::Kind::Box: shape.halfExtent += glm::vec3(skin); break;
+CC:98	NOT-A-MUTANT (does not build)	return shape;
+CC:103	NOT-A-MUTANT (does not build)	const std::vector<entt::entity>* partners{nullptr};
+CC:104	NOT-A-MUTANT (does not build)	bool (*chained)(void*, const ShapeCastHit&){nullptr};
+CC:105	NOT-A-MUTANT (does not build)	void* chainedUser{nullptr};
+CC:109	NOT-A-MUTANT (does not build)	const auto* state = static_cast<const AcceptState*>(user);
+CC:110	KILLED	test_character	if (state->partners != nullptr && std::binary_search(state->partners->begin(), state->partners->end( | a crate the game told the solver to ignore is walked through | 2s
+CC:111	NOT-A-MUTANT (does not build)	return state->chained == nullptr || state->chained(state->chainedUser, candidate);
+CC:116	NOT-A-MUTANT (does not build)	entt::registry& registry;
+CC:120	NOT-A-MUTANT (does not build)	QueryFilter filter;
+CC:121	NOT-A-MUTANT (does not build)	ShapeCastOptions options;
+CC:122	NOT-A-MUTANT (does not build)	AcceptState accept;
+CC:123	NOT-A-MUTANT (does not build)	std::vector<entt::entity> partners;
+CC:124	NOT-A-MUTANT (does not build)	std::vector<ShapeCastHit> scratch;
+CC:128	NOT-A-MUTANT (does not build)	PhysicsShape at = fat;
+CC:129	NOT-A-MUTANT (does not build)	at.centre = fat.centre + (position - anchor);
+CC:130	KILLED	test_character,test_scripts	scratch.clear(); | stopped a skin's width from the wall: x 0.000000 | 2s
+CC:131	NOT-A-MUTANT (does not build)	PhysicsSystem::ShapeCastAll(registry, at, motion, filter, options, scratch, kTieCandidates);
+CC:132	KILLED	test_character,test_scripts	if (scratch.empty()) return ShapeCastHit{}; | exit 139 | 2s
+CC:135	NOT-A-MUTANT (does not build)	size_t best = 0;
+CC:138	NOT-A-MUTANT (does not build)	const ShapeCastHit& a = scratch[i];
+CC:139	NOT-A-MUTANT (does not build)	const ShapeCastHit& b = scratch[best];
+CC:141	KILLED	test_character	if (a.startsOverlapping) best = i; | idle, standing on the floor, it is pushed out of the wall it is in: x 0.000000 | 2s
+CC:143	KILLED	test_character	if (a.penetration > b.penetration) best = i; | pushed out of the deepest of them (14 cm), which is out of all six: x -0.120000 | 2s
+CC:145	KILLED	test_character	best = i; | stepHeight 0.2 meets a step of 0.25 as a wall, at its edge: at (5.80734, 1.17000, 0.00000) | 2s
+CC:148	NOT-A-MUTANT (does not build)	return scratch[best];
+CC:154	NOT-A-MUTANT (does not build)	bool floor{false};
+CC:155	NOT-A-MUTANT (does not build)	bool wall{false};
+CC:156	NOT-A-MUTANT (does not build)	bool ceiling{false};
+CC:157	NOT-A-MUTANT (does not build)	float floorDot{-2.0f};
+CC:158	NOT-A-MUTANT (does not build)	float wallDot{2.0f};
+CC:159	NOT-A-MUTANT (does not build)	glm::vec3 floorNormal{0.0f};
+CC:160	NOT-A-MUTANT (does not build)	glm::vec3 wallNormal{0.0f};
+CC:161	NOT-A-MUTANT (does not build)	entt::entity floorEntity{entt::null};
+CC:162	NOT-A-MUTANT (does not build)	entt::entity wallEntity{entt::null};
+CC:168	NOT-A-MUTANT (does not build)	const float along = glm::dot(normal, up);
+CC:172	KILLED	test_character	floorDot = along; | and it is the number this build recorded | 2s
+CC:173	KILLED	test_character,test_scripts	floorNormal = normal; | with constantSpeedOnSlope it climbs at the speed it walks on the flat, 4 m/s along the slope: 2.7128 | 2s
+CC:174	KILLED	test_character,test_scripts	floorEntity = entity; | and it is the number this build recorded | 2s
+CC:176	KILLED	test_character	floor = true; | scene 174: the controller ends within 4 mm of the reference (it is 0.084486 away; reference hits 3) | 2s
+CC:177	NOT-A-MUTANT (does not build)	break;
+CC:178	NOT-A-MUTANT (does not build)	case ContactSurface::Kind::Ceiling: ceiling = true; break;
+CC:180	NOT-A-MUTANT (does not build)	const float vertical = std::fabs(along);
+CC:182	KILLED	test_character	wallDot = vertical; | the lower entity is the one met first: the wall it reports is the lower one's, (-1.00000, 0.00000, 0 | 2s
+CC:183	KILLED	test_character,test_scripts	wallNormal = normal; | with the wall's normal (0.00000, 0.00000, 0.00000) | 2s
+CC:184	KILLED	test_character	wallEntity = entity; | the lower entity is the one met first: the wall it reports is the lower one's, (-1.00000, 0.00000, 0 | 2s
+CC:186	KILLED	test_character,test_scripts	wall = true; | onWall | 2s
+CC:187	SURVIVED		break; |  | 2s
+CC:198	NOT-A-MUTANT (does not build)	CharacterMoveResult result;
+CC:200	KILLED	test_character,test_scripts	result.refused = true; | a parented character is refused | 2s
+CC:201	NOT-A-MUTANT (does not build)	return result;
+CC:204	KILLED	test_character	if (entity == entt::null || !registry.valid(entity)) return refuse(); | and neither is a line in the log | 2s
+CC:205	KILLED	test_character,test_scripts	if (!finite3(desiredVelocity) || !std::isfinite(dt)) return refuse(); | a NaN velocity: refused | 2s
+CC:206	NOT-A-MUTANT (does not build)	auto* transform = registry.try_get<TransformComponent>(entity);
+CC:207	NOT-A-MUTANT (does not build)	auto* rigid = registry.try_get<RigidBodyComponent>(entity);
+CC:208	NOT-A-MUTANT (does not build)	auto* controller = registry.try_get<CharacterControllerComponent>(entity);
+CC:210	KILLED	test_character	warnOnce(entity, 1, "Move was called on an entity that is not a character: it needs a TransformCompo | and says so once (0 lines) | 2s
+CC:211	KILLED	test_character	return refuse(); | exit 139 | 2s
+CC:214	KILLED	test_character	if (Activation::Any(registry) && !Activation::IsActive(registry, entity)) return refuse(); | a switched-off entity: refused | 2s
+CC:216	KILLED	test_character	warnOnce(entity, 2, "A parented character is not supported (v1): it is not moved. Unparent it, or mo | and a second reason for the same entity is a second line (the reason is part of what is remembered) | 2s
+CC:217	KILLED	test_character	return refuse(); | a parented character is refused | 2s
+CC:219	NOT-A-MUTANT (does not build)	PhysicsShape shape;
+CC:221	KILLED	test_character	warnOnce(entity, 3, "A character needs a capsule, box or sphere collider: it is not moved."); | twenty refusals of one entity, for having no collider, log one line | 2s
+CC:222	KILLED	test_character	return refuse(); | no collider: refused | 2s
+CC:225	NOT-A-MUTANT (does not build)	CharacterControllerComponent::State& state = controller->state;
+CC:226	NOT-A-MUTANT (does not build)	const glm::vec3 start = transform->position;
+CC:230	KILLED	test_character	rigid->velocity = glm::vec3(0.0f); | a tick of 0 moves nothing and writes a zero velocity | 2s
+CC:231	KILLED	test_character	result.velocity = desiredVelocity; | and hands the velocity back exactly as it was asked (the wall and the floor take none of it out) | 2s
+CC:232	KILLED	test_character	return result; | and what it knew of the world is what it was | 2s
+CC:236	NOT-A-MUTANT (does not build)	const glm::vec3 up = unitUp(controller->up);
+CC:237	NOT-A-MUTANT (does not build)	const float cosSlope = ContactSurface::SlopeCosine(controller->maxSlopeDegrees);
+CC:238	NOT-A-MUTANT (does not build)	const float skin = std::isfinite(controller->skinWidth) ? std::min(std::max(controller->skinWidth, 0
+CC:239	NOT-A-MUTANT (does not build)	const int maxSlides = std::min(std::max(controller->maxSlides, 1), 16);
+CC:240	NOT-A-MUTANT (does not build)	const float snap = std::isfinite(controller->snapDistance) ? std::min(std::max(controller->snapDista
+CC:241	NOT-A-MUTANT (does not build)	const float stepHeight = std::isfinite(controller->stepHeight) ? std::min(std::max(controller->stepH
+CC:242	NOT-A-MUTANT (does not build)	const float pushImpulse = std::isfinite(controller->pushImpulse) ? std::max(controller->pushImpulse,
+CC:243	NOT-A-MUTANT (does not build)	const bool lockX = rigid->lockPosition.x, lockY = rigid->lockPosition.y, lockZ = rigid->lockPosition
+CC:245	KILLED	test_character	if (lockX) v.x = 0.0f; | lock on x: that axis is where it was, to the bit ((0.60000, 10.40001, 0.20000)) | 2s
+CC:246	KILLED	test_character	if (lockY) v.y = 0.0f; | lock on y: that axis is where it was, to the bit ((0.60000, 10.40001, 0.20000)) | 2s
+CC:247	KILLED	test_character	if (lockZ) v.z = 0.0f; | z is +0.0f on every one of 600 ticks of diagonal input (it was -1.349314) | 2s
+CC:248	NOT-A-MUTANT (does not build)	return v;
+CC:251	NOT-A-MUTANT (does not build)	const float coordinate = std::max(std::fabs(start.x), std::max(std::fabs(start.y), std::fabs(start.z
+CC:252	NOT-A-MUTANT (does not build)	const float deadband = std::max(1.0e-3f, 32.0f * FLT_EPSILON * coordinate);
+CC:254	NOT-A-MUTANT (does not build)	Caster caster{registry, fattened(shape, skin), start, 0.0f, QueryFilter::ForMover(registry, entity),
+CC:255	KILLED	test_character	caster.reach = caster.fat.kind == PhysicsShape::Kind::Box ? std::max(caster.fat.halfExtent.x, std::m | stepHeight 0.3 climbs a step of 0.25: at (2.61589, 0.92000, 0.00000) | 2s
+CC:256	KILLED	test_character	PhysicsSystem::CollectIgnoredPartners(registry, entity, caster.partners); | a crate the game told the solver to ignore is walked through | 2s
+CC:257	SURVIVED		caster.options.reportInitialOverlap = true; |  | 2s
+CC:259	KILLED	test_character	caster.options.initialOverlapDepth = skin + kRestSlack; | a gap of 5.000000 mm: idle, it is left where it is ((0.00000, 0.92000, 0.00000)) | 2s
+CC:260	KILLED	test_character	caster.accept.partners = caster.partners.empty() ? nullptr : &caster.partners; | a crate the game told the solver to ignore is walked through | 2s
+CC:261	KILLED	test_character	caster.accept.chained = options.accept; | the hook was asked | 2s
+CC:262	KILLED	test_character	caster.accept.chainedUser = options.acceptUser; | exit 139 | 2s
+CC:264	NOT-A-MUTANT (does not build)	caster.options.accept = &acceptHit;
+CC:265	KILLED	test_character	caster.options.acceptUser = &caster.accept; | exit 139 | 2s
+CC:269	NOT-A-MUTANT (does not build)	glm::vec3 carry(0.0f);
+CC:270	NOT-A-MUTANT (does not build)	const bool wasGrounded = state.grounded;
+CC:275	NOT-A-MUTANT (does not build)	const bool unchanged = floor->position == state.floorPosition && floor->rotation == state.floorRotat
+CC:277	NOT-A-MUTANT (does not build)	const glm::vec3 now = glm::vec3(floor->getModelMatrix() * glm::vec4(state.floorLocalPoint, 1.0f));
+CC:278	NOT-A-MUTANT (does not build)	if (finite3(now)) carry = lockOut(now - start);
+CC:284	NOT-A-MUTANT (does not build)	glm::vec3 wanted = lockOut(desiredVelocity);
+CC:285	NOT-A-MUTANT (does not build)	const float rise = glm::dot(wanted, up);
+CC:286	NOT-A-MUTANT (does not build)	const bool jumping = rise > kRiseSpeed;
+CC:287	NOT-A-MUTANT (does not build)	const glm::vec3 horizontal = wanted - up * rise;
+CC:288	NOT-A-MUTANT (does not build)	const float walking = glm::length(horizontal);
+CC:292	KILLED	test_character	if (controller->stopOnSlope) wanted = lockOut(horizontal); | 1000 idle ticks on 30 degrees: the position is bit-for-bit what it was, grounded on every one | 2s
+CC:296	NOT-A-MUTANT (does not build)	const float facing = glm::dot(up, normal);
+CC:298	NOT-A-MUTANT (does not build)	glm::vec3 along = horizontal - up * (glm::dot(horizontal, normal) / facing);
+CC:299	NOT-A-MUTANT (does not build)	const float alongLength = glm::length(along);
+CC:300	NOT-A-MUTANT (does not build)	if (alongLength > 1.0e-6f) along *= walking / alongLength;
+CC:301	KILLED	test_character	wanted = lockOut(along + up * rise); | with constantSpeedOnSlope it climbs at the speed it walks on the flat, 4 m/s along the slope: 2.7128 | 2s
+CC:307	NOT-A-MUTANT (does not build)	const glm::vec3 original = remaining;
+CC:309	NOT-A-MUTANT (does not build)	glm::vec3 position = start;
+CC:312	NOT-A-MUTANT (does not build)	Touched touched;
+CC:313	NOT-A-MUTANT (does not build)	std::vector<entt::entity> pushed;
+CC:314	NOT-A-MUTANT (does not build)	int depenetrations = 0;
+CC:315	NOT-A-MUTANT (does not build)	float depenetrated = 0.0f;
+CC:316	NOT-A-MUTANT (does not build)	int slides = 0;
+CC:317	NOT-A-MUTANT (does not build)	int casts = 0;
+CC:321	NOT-A-MUTANT (does not build)	const float into = glm::dot(vector, normal);
+CC:322	NOT-A-MUTANT (does not build)	if (into < 0.0f) vector -= normal * into;
+CC:328	KILLED	test_character	if (depenetrations >= kMaxDepenetrationPasses || depenetrated >= kMaxDepenetration) return false; | and what is left of it is a surface it is against, not a silent giving up | 2s
+CC:329	NOT-A-MUTANT (does not build)	const float push = std::min(inside.penetration, kMaxDepenetration - depenetrated);
+CC:330	KILLED	test_character,test_scripts	position += lockOut(inside.normal * push); | put on a 60 degree face it slides down (y 2.350000) | 2s
+CC:331	KILLED	test_character	depenetrated += push; | and by no more than the bound in a tick (0.720000) | 2s
+CC:332	KILLED	test_character	++depenetrations; | scene 305: four passes and no more leave it at (-0.12475, -0.12101, -0.03049) ((-0.08770, -0.10404, | 2s
+CC:333	KILLED	test_character	touched.note(ContactSurface::KindOf(inside.normal, up, cosSlope), inside.normal, inside.entity, up); | the wall it was pushed out of is a wall it touched | 2s
+CC:334	NOT-A-MUTANT (does not build)	return true;
+CC:340	SURVIVED		++casts; |  | 2s
+CC:341	NOT-A-MUTANT (does not build)	const ShapeCastHit inside = caster.cast(position, -up * 1.0e-3f);
+CC:342	NOT-A-MUTANT (does not build)	if (!(inside.hit && inside.startsOverlapping) || !pushOut(inside)) break;
+CC:347	NOT-A-MUTANT (does not build)	const float length = glm::length(remaining);
+CC:348	SURVIVED		if (!(length >= kMinMotion)) break; |  | 2s
+CC:349	SURVIVED		++casts; |  | 2s
+CC:350	NOT-A-MUTANT (does not build)	const ShapeCastHit hit = caster.cast(position, remaining);
+CC:352	KILLED	test_character,test_scripts	position += remaining; | standing on the floor: grounded | 2s
+CC:353	KILLED	test_character,test_scripts	break; | walking diagonally into it, the along-wall part is kept: 3 m in a second | 2s
+CC:356	NOT-A-MUTANT (does not build)	const glm::vec3 raw = hit.normal;
+CC:359	NOT-A-MUTANT (does not build)	glm::vec3 normal = lockOut(raw);
+CC:360	NOT-A-MUTANT (does not build)	const float normalLength = glm::length(normal);
+CC:361	NOT-A-MUTANT (does not build)	normal = normalLength > 1.0e-3f ? normal / normalLength : glm::vec3(0.0f);
+CC:365	KILLED	test_character	if (pushOut(hit)) continue; | put on a 60 degree face it slides down (y 2.350000) | 2s
+CC:368	NOT-A-MUTANT (does not build)	const float travel = hit.startsOverlapping ? 0.0f : std::min(hit.distance, length);
+CC:369	NOT-A-MUTANT (does not build)	const glm::vec3 direction = remaining / length;
+CC:370	KILLED	test_character,test_scripts	position += direction * travel; | stopped a skin's width from the wall: x 4.066666 | 2s
+CC:371	KILLED	test_character	remaining = direction * (length - travel); | scene 2: the controller ends within 4 mm of the reference (it is 1.094113 away; reference hits 1) | 2s
+CC:373	NOT-A-MUTANT (does not build)	const ContactSurface::Kind kind = ContactSurface::KindOf(raw, up, cosSlope);
+CC:374	KILLED	test_character,test_scripts	touched.note(kind, raw, hit.entity, up); | onWall | 2s
+CC:378	NOT-A-MUTANT (does not build)	const auto* body = registry.try_get<RigidBodyComponent>(hit.entity);
+CC:380	NOT-A-MUTANT (does not build)	const float approach = -glm::dot(velocity, raw);
+CC:382	KILLED	test_character	pushed.push_back(hit.entity); | the crate took one push: (-1.78062, 0.00000, -4.21156) | 2s
+CC:383	KILLED	test_character	PhysicsSystem::AddImpulseAtPoint(registry, hit.entity, -raw * (pushImpulse * approach), hit.point); | pushImpulse 2: the crate's first velocity is 2 kg x 3 m/s / its 2 kg mass = 3 m/s (-0.000014) | 2s
+CC:395	NOT-A-MUTANT (does not build)	const glm::vec3 across = remaining - up * glm::dot(remaining, up);
+CC:396	NOT-A-MUTANT (does not build)	const float acrossLength = glm::length(across);
+CC:398	NOT-A-MUTANT (does not build)	const glm::vec3 forwardDirection = across / acrossLength;
+CC:399	NOT-A-MUTANT (does not build)	const ShapeCastHit overhead = caster.cast(position, up * stepHeight);
+CC:400	NOT-A-MUTANT (does not build)	const float lift = overhead.hit ? (overhead.startsOverlapping ? 0.0f : overhead.distance) : stepHeig
+CC:402	NOT-A-MUTANT (does not build)	const glm::vec3 raised = position + up * lift;
+CC:403	NOT-A-MUTANT (does not build)	const float look = std::max(acrossLength, caster.reach);
+CC:404	NOT-A-MUTANT (does not build)	const ShapeCastHit ahead = caster.cast(raised, forwardDirection * look);
+CC:405	NOT-A-MUTANT (does not build)	const float room = ahead.hit ? (ahead.startsOverlapping ? 0.0f : std::min(ahead.distance, look)) : l
+CC:406	NOT-A-MUTANT (does not build)	const float forward = std::min(room, acrossLength);
+CC:408	NOT-A-MUTANT (does not build)	const glm::vec3 beyond = raised + forwardDirection * room;
+CC:409	NOT-A-MUTANT (does not build)	const ShapeCastHit top = caster.cast(beyond, -up * (lift + 0.005f));
+CC:411	NOT-A-MUTANT (does not build)	const glm::vec3 moved = raised + forwardDirection * forward;
+CC:412	NOT-A-MUTANT (does not build)	const ShapeCastHit land = caster.cast(moved, -up * (lift + 0.005f));
+CC:413	NOT-A-MUTANT (does not build)	const glm::vec3 landed = (land.hit && !land.startsOverlapping) ? moved - up * land.distance : moved;
+CC:414	NOT-A-MUTANT (does not build)	const float climbed = glm::dot(landed - position, up);
+CC:416	KILLED	test_character	position = landed; | stepHeight 0.3 climbs a step of 0.25: at (2.61589, 0.92000, 0.00000) | 2s
+CC:417	KILLED	test_character	remaining -= forwardDirection * forward; | and it is the number this build recorded | 2s
+CC:419	KILLED	test_character	touched.note(ContactSurface::Kind::Floor, top.normal, top.entity, up); | and it is the number this build recorded | 2s
+CC:420	KILLED	test_character	++slides; | with 4 slides allowed: the Move that climbed the step re-aimed its motion (1 climbs, 1 without a sli | 2s
+CC:421	KILLED	test_character	if (slides >= maxSlides) break; | with one slide allowed and a wall behind the step it climbs once and no Move slides twice (1 climbs, | 2s
+CC:422	KILLED	test_character	continue; | with 4 slides allowed: the climb is one slide and nothing else slid (2), and it is up on the step | 2s
+CC:432	KILLED	test_character,test_scripts	slideAlong(remaining, normal); | stopped a skin's width from the wall: x 0.000000 | 2s
+CC:433	KILLED	test_character,test_scripts	slideAlong(velocity, normal); | the velocity it gives back has lost the part that went into the wall | 2s
+CC:436	NOT-A-MUTANT (does not build)	const float upward = glm::dot(remaining, up);
+CC:437	NOT-A-MUTANT (does not build)	if (upward > 0.0f) remaining -= up * upward;
+CC:438	NOT-A-MUTANT (does not build)	const float upwardVelocity = glm::dot(velocity, up);
+CC:439	NOT-A-MUTANT (does not build)	if (upwardVelocity > 0.0f) velocity -= up * upwardVelocity;
+CC:443	NOT-A-MUTANT (does not build)	if (glm::dot(remaining, original) <= 0.0f) remaining = glm::vec3(0.0f);
+CC:444	KILLED	test_character	++slides; | the lower entity is the one met first: it slid twice (0) | 2s
+CC:445	KILLED	test_character	if (slides >= maxSlides) break; | scene 109: the controller ends within 4 mm of the reference (it is 0.383848 away; reference hits 4) | 2s
+CC:449	NOT-A-MUTANT (does not build)	bool grounded = touched.floor;
+CC:450	NOT-A-MUTANT (does not build)	glm::vec3 floorNormal = touched.floorNormal;
+CC:451	NOT-A-MUTANT (does not build)	entt::entity floorEntity = touched.floorEntity;
+CC:453	NOT-A-MUTANT (does not build)	const float reach = (wasGrounded && snap > 0.0f) ? snap : kGroundProbe;
+CC:454	NOT-A-MUTANT (does not build)	const ShapeCastHit below = caster.cast(position, -up * reach);
+CC:456	KILLED	test_character,test_scripts	grounded = true; | standing on the floor: grounded | 2s
+CC:457	KILLED	test_character	floorNormal = below.normal; | with the floor's normal (0.00000, 0.00000, 0.00000) | 2s
+CC:458	KILLED	test_character,test_scripts	floorEntity = below.entity; | on the floor it stands on | 2s
+CC:460	NOT-A-MUTANT (does not build)	if (wasGrounded && !below.startsOverlapping && below.distance > deadband) position -= lockOut(up * b
+CC:466	NOT-A-MUTANT (does not build)	const float upward = glm::dot(velocity, up);
+CC:467	NOT-A-MUTANT (does not build)	if (upward > 0.0f) velocity -= up * upward;
+CC:471	KILLED	test_character,test_scripts	state.grounded = grounded; | standing on the floor: grounded | 2s
+CC:472	KILLED	test_character,test_scripts	state.onWall = touched.wall; | onWall | 2s
+CC:473	KILLED	test_character,test_scripts	state.onCeiling = touched.ceiling; | onCeiling was set | 2s
+CC:474	KILLED	test_character,test_scripts	state.floorNormal = grounded ? floorNormal : glm::vec3(0.0f); | with the floor's normal (0.00000, 0.00000, 0.00000) | 2s
+CC:475	KILLED	test_character,test_scripts	state.wallNormal = touched.wall ? touched.wallNormal : glm::vec3(0.0f); | with the wall's normal (0.00000, 0.00000, 0.00000) | 2s
+CC:476	KILLED	test_character,test_scripts	state.ticksSinceGrounded = grounded ? 0u : (state.ticksSinceGrounded < 0xFFFFFFFFu ? state.ticksSinc | a jump is not snapped back to the floor: eight airborne ticks, ticksSinceGrounded counts them | 2s
+CC:479	KILLED	test_character	state.floorEntity = entt::null; | and in the air there is no floor and no velocity of one | 2s
+CC:480	KILLED	test_character	state.floorVelocity = glm::vec3(0.0f); | and in the air there is no floor and no velocity of one | 2s
+CC:484	KILLED	test_character	warnOnce(floorEntity, 4, "The floor a character stands on is parented: it is not carried (v1). Move  | standing on a parented floor logs one line, when it is first found (0) | 2s
+CC:486	NOT-A-MUTANT (does not build)	const glm::vec3 local = glm::vec3(glm::inverse(floor->getModelMatrix()) * glm::vec4(position, 1.0f))
+CC:488	KILLED	test_character,test_scripts	state.floorEntity = floorEntity; | on the floor it stands on | 2s
+CC:489	KILLED	test_character	state.floorLocalPoint = local; | a platform at 2 m/s, 60 Hz: floorVelocity is the platform's displacement over the tick / the tick (w | 2s
+CC:490	KILLED	test_character	state.floorPosition = floor->position; | and floorVelocity is zero | 2s
+CC:491	KILLED	test_character	state.floorRotation = floor->rotation; | and 120 ticks later it is exactly where it was: a floor that does not move carries nothing, a turn o | 2s
+CC:492	KILLED	test_character	state.floorScale = floor->scale; | and it is the number this build recorded | 2s
+CC:493	KILLED	test_character,test_scripts	state.floorVelocity = carry / dt; | a platform at 2 m/s, 60 Hz: floorVelocity is the platform's displacement over the tick / the tick (w | 2s
+CC:498	KILLED	test_character,test_scripts	state.lastPosition = position; | a platform at 2 m/s, 60 Hz: its offset in the platform's frame stays within 1e-3 over 300 ticks (wor | 2s
+CC:501	KILLED	test_character,test_scripts	PhysicsSystem::MoveKinematic(registry, entity, position, dt); | standing on the floor: grounded | 2s
+CC:503	KILLED	test_character	result.moved = position - start; | the lower entity is the one met first: and moved is what the position moved by | 2s
+CC:504	KILLED	test_character,test_scripts	result.velocity = velocity; | standing on the floor: grounded | 2s
+CC:505	KILLED	test_character	result.slides = slides; | the lower entity is the one met first: it slid twice (0) | 2s
+CC:506	NOT-A-MUTANT (does not build)	return result;
+CC:510	NOT-A-MUTANT (does not build)	auto* capsule = registry.try_get<CapsuleColliderComponent>(entity);
+CC:511	NOT-A-MUTANT (does not build)	auto* controller = registry.try_get<CharacterControllerComponent>(entity);
+CC:512	NOT-A-MUTANT (does not build)	auto* transform = registry.try_get<TransformComponent>(entity);
+CC:513	KILLED	test_character	if (capsule == nullptr || controller == nullptr || transform == nullptr || registry.any_of<BoxCollid | exit 139 | 2s
+CC:514	KILLED	test_character,test_scripts	if (!std::isfinite(newHeight) || newHeight < 2.0f * capsule->radius) return false; | NaN and a height under twice the radius are refused | 2s
+CC:515	NOT-A-MUTANT (does not build)	const float old = capsule->height;
+CC:516	KILLED	test_character	if (newHeight == old) return true; | and it changes nothing, to the bit (a hash folds the sign of a zero) | 2s
+CC:519	NOT-A-MUTANT (does not build)	const glm::vec3 up = unitUp(controller->up);
+CC:520	NOT-A-MUTANT (does not build)	const glm::vec3 oldPosition = transform->position;
+CC:521	KILLED	test_character,test_scripts	capsule->height = newHeight; | the capsule is 1.0 tall | 2s
+CC:522	NOT-A-MUTANT (does not build)	transform->position = oldPosition + up * ((newHeight - old) * 0.5f);
+CC:524	NOT-A-MUTANT (does not build)	PhysicsShape grown;
+CC:525	NOT-A-MUTANT (does not build)	std::vector<entt::entity> partners;
+CC:526	KILLED	test_character	PhysicsSystem::CollectIgnoredPartners(registry, entity, partners); | a roof the game told the solver to ignore is not in the way | 2s
+CC:527	NOT-A-MUTANT (does not build)	std::vector<entt::entity> found;
+CC:528	KILLED	test_character	if (PhysicsShape::OfEntity(registry, entity, grown)) PhysicsSystem::OverlapShape(registry, grown, fo | standing up under a roof 1.7 above the floor, with a body 1.8 tall, is refused | 2s
+CC:531	KILLED	test_character	capsule->height = old; | and nothing changed | 2s
+CC:532	KILLED	test_character	transform->position = oldPosition; | and the refusal left the position and the height as they were, to the bit | 2s
+CC:533	KILLED	test_character	return false; | standing up under a roof 1.7 above the floor, with a body 1.8 tall, is refused | 2s
+CC:537	NOT-A-MUTANT (does not build)	return true;
+CS:14	NOT-A-MUTANT (does not build)	const float length = glm::length(up);
+CS:15	KILLED	test_contacts	if (!std::isfinite(length) || length < 1.0e-6f) return glm::vec3(0.0f, 1.0f, 0.0f); | a zero up is +y | 1s
+CS:16	NOT-A-MUTANT (does not build)	return up / length;
+CS:21	NOT-A-MUTANT (does not build)	glm::vec3 normal;
+CS:22	NOT-A-MUTANT (does not build)	entt::entity entity;
+CS:28	NOT-A-MUTANT (does not build)	glm::vec3 up;
+CS:29	NOT-A-MUTANT (does not build)	float cosLimit;
+CS:30	NOT-A-MUTANT (does not build)	ContactSurface::Surfaces out;
+CS:31	NOT-A-MUTANT (does not build)	float floorDot{-2.0f};
+CS:32	NOT-A-MUTANT (does not build)	float wallDot{2.0f};
+CS:33	NOT-A-MUTANT (does not build)	entt::entity wallEntity{entt::null};
+CS:39	NOT-A-MUTANT (does not build)	const glm::vec3& n = candidate.normal;
+CS:40	NOT-A-MUTANT (does not build)	const float length = glm::length(n);
+CS:42	NOT-A-MUTANT (does not build)	const glm::vec3 unit = n / length;
+CS:43	NOT-A-MUTANT (does not build)	const float along = glm::dot(unit, up);
+CS:47	KILLED	test_contacts	floorDot = along; | the answer is the same for all 120 orders of the list | 1s
+CS:48	KILLED	test_contacts	out.floorNormal = unit; | its normal points up, from the floor toward self, and it names the floor | 1s
+CS:49	KILLED	test_contacts	out.floorEntity = candidate.entity; | its normal points up, from the floor toward self, and it names the floor | 1s
+CS:51	KILLED	test_contacts	out.floor = true; | a floor under self as a: floor only | 1s
+CS:52	NOT-A-MUTANT (does not build)	break;
+CS:54	KILLED	test_contacts	out.ceiling = true; | a ceiling over self: ceiling only | 1s
+CS:55	NOT-A-MUTANT (does not build)	break;
+CS:57	NOT-A-MUTANT (does not build)	const float vertical = std::fabs(along);
+CS:59	KILLED	test_contacts	wallDot = vertical; | and the most vertical wall is the wall | 1s
+CS:60	KILLED	test_contacts	out.wallNormal = unit; | its normal points back at self (-x) | 1s
+CS:61	KILLED	test_contacts	wallEntity = candidate.entity; | two equally vertical walls: the lower entity's normal | 1s
+CS:63	KILLED	test_contacts	out.wall = true; | a wall on the right: wall only | 1s
+CS:64	SURVIVED		break; |  | 1s
+CS:73	NOT-A-MUTANT (does not build)	const float degrees = std::isfinite(maxSlopeDegrees) ? std::min(std::max(maxSlopeDegrees, 0.0f), 89.
+CS:74	NOT-A-MUTANT (does not build)	return DetMath::cos(glm::radians(degrees));
+CS:78	NOT-A-MUTANT (does not build)	const float along = glm::dot(normal, unitUp(up));
+CS:79	KILLED	test_contacts,test_character	if (along >= cosLimit) return Kind::Floor; | a floor under self as a: floor only | 1s
+CS:80	KILLED	test_contacts,test_character	if (along <= -cosLimit) return Kind::Ceiling; | a ceiling over self: ceiling only | 1s
+CS:81	NOT-A-MUTANT (does not build)	return Kind::Wall;
+CS:85	NOT-A-MUTANT (does not build)	Collector collector;
+CS:86	NOT-A-MUTANT (does not build)	collector.up = unitUp(up);
+CS:87	NOT-A-MUTANT (does not build)	collector.cosLimit = SlopeCosine(maxSlopeDegrees);
+CS:89	KILLED	test_contacts	if (contact.isTrigger) continue; | a trigger is not a surface | 1s
+CS:91	KILLED	test_contacts	if (contact.a == self && contact.b != self) collector.add({-contact.normal, contact.b}); | a floor under self as a: floor only | 1s
+CS:92	KILLED	test_contacts	else if (contact.b == self && contact.a != self) collector.add({contact.normal, contact.a}); | the same floor with self as b: the same answer | 1s
+CS:94	NOT-A-MUTANT (does not build)	return collector.out;
+CS:98	NOT-A-MUTANT (does not build)	Collector collector;
+CS:99	NOT-A-MUTANT (does not build)	collector.up = unitUp(up);
+CS:100	NOT-A-MUTANT (does not build)	collector.cosLimit = SlopeCosine(maxSlopeDegrees);
+CS:102	KILLED	test_contacts	if (event.isTrigger || event.phase == ContactTracker::Phase::Exit) continue; | scene 8: the events built from the same contacts give the same flags, normals and floor | 1s
+CS:104	KILLED	test_contacts	collector.add({-event.normal, event.other}); | scene 0: the events built from the same contacts give the same flags, normals and floor | 1s
+CS:106	NOT-A-MUTANT (does not build)	return collector.out;
+UF:192	NOT-A-MUTANT (does not build)	const float pull = glm::length(gravity);
+UF:194	NOT-A-MUTANT (does not build)	const glm::vec3 down = gravity / pull;
+UF:195	NOT-A-MUTANT (does not build)	const float along = glm::dot(body.velocity, down);
+UF:196	NOT-A-MUTANT (does not build)	if (along > body.maxFallSpeed) body.velocity -= down * (along - body.maxFallSpeed);
+UF:200	NOT-A-MUTANT (does not build)	const float squared = glm::dot(body.velocity, body.velocity);
+UF:201	NOT-A-MUTANT (does not build)	if (squared > body.maxLinearSpeed * body.maxLinearSpeed) body.velocity *= body.maxLinearSpeed / std:
+PB:539	KILLED	test_physics	if (!registry.all_of<TransformComponent>(entity)) return nullptr; | and it is not pushed | 9s
+PB:540	NOT-A-MUTANT (does not build)	auto* body = registry.try_get<RigidBodyComponent>(entity);
+PB:541	KILLED	test_physics,test_scripts	if (body == nullptr || body->isKinematic || !(body->mass > 0.0f)) return nullptr; | a kinematic body is refused (unlike scriptAddForce, which feeds it a velocity nothing integrates) | 9s
+PB:542	KILLED	test_physics	if (Activation::Any(registry) && !Activation::IsActive(registry, entity)) return nullptr; | a switched-off entity is not in the world: refused | 10s
+PB:543	NOT-A-MUTANT (does not build)	return body;
+PB:549	KILLED	test_physics	outInverseInertia = glm::mat3(0.0f); | and the outputs say so, whatever they held | 9s
+PB:550	KILLED	test_physics	outCentre = glm::vec3(0.0f); | and the outputs say so, whatever they held | 9s
+PB:551	NOT-A-MUTANT (does not build)	auto* transform = registry.try_get<TransformComponent>(entity);
+PB:552	NOT-A-MUTANT (does not build)	auto* rigid = registry.try_get<RigidBodyComponent>(entity);
+PB:553	KILLED	test_physics	if (transform == nullptr || rigid == nullptr) return false; | exit 139 | 9s
+PB:556	NOT-A-MUTANT (does not build)	Shape shape = Shape::Box;
+PB:557	NOT-A-MUTANT (does not build)	glm::vec3 half(0.5f);
+PB:558	NOT-A-MUTANT (does not build)	glm::vec3 localCenter(0.0f);
+PB:559	NOT-A-MUTANT (does not build)	const ConvexDecomposition* hull = nullptr;
+PB:561	KILLED	test_physics	half = box->size * 0.5f; | a box: the spin the solver gave equals inverseInertia x (r x J) (solver 0.000000 14.031055 -13.60443 | 8s
+PB:562	KILLED	test_physics	localCenter = box->center; | the arm of a collider with an offset starts at the collider's centre: spin (0, -1.5, 0), not (0, -3, | 9s
+PB:564	KILLED	test_physics	shape = Shape::Capsule; | a capsule: the spin the solver gave equals inverseInertia x (r x J) (solver -1.257591 0.000001 -12.5 | 9s
+PB:565	KILLED	test_physics	half = glm::vec3(capsule->radius, capsule->height * 0.5f, capsule->radius); | a capsule: the spin the solver gave equals inverseInertia x (r x J) (solver -1.257591 0.000001 -12.5 | 10s
+PB:566	KILLED	test_physics	localCenter = capsule->center; | a capsule with an offset collider: the arm starts at the collider (spin -6.25 about y, not -9.375) | 9s
+PB:568	KILLED	test_physics	shape = Shape::Sphere; | a sphere: spin = 5 x (r x J) = (0, 0, 2.5) | 9s
+PB:569	KILLED	test_physics	half = glm::vec3(sphere->radius); | a sphere of radius 0.7 with an offset collider: 1 / (0.4 m r^2) = 2.551 about z (not 5, not 3.83) | 9s
+PB:570	KILLED	test_physics	localCenter = sphere->center; | a sphere of radius 0.7 with an offset collider: 1 / (0.4 m r^2) = 2.551 about z (not 5, not 3.83) | 9s
+PB:572	KILLED	test_physics	hull = ConvexHullCache::For(registry).Get(registry, entity, *authored); | a hull: the inertia helper answers for it | 9s
+PB:573	KILLED	test_physics	if (hull == nullptr) return false; | exit 139 | 8s
+PB:574	KILLED	test_physics	shape = Shape::Hull; | and its centre is the centre of the hull's bounds, (101, 0.5, 0) | 9s
+PB:576	KILLED	test_physics	return false; | no collider: no inertia, the push only | 9s
+PB:579	NOT-A-MUTANT (does not build)	const glm::mat4 parentWorld = parentWorldMatrix(registry, entity);
+PB:580	NOT-A-MUTANT (does not build)	const glm::mat4 world = parentWorld * transform->getModelMatrix();
+PB:582	NOT-A-MUTANT (does not build)	glm::vec3 axes[3];
+PB:583	NOT-A-MUTANT (does not build)	glm::vec3 localHalfExtent(0.5f);
+PB:584	NOT-A-MUTANT (does not build)	float radius = 0.5f;
+PB:585	NOT-A-MUTANT (does not build)	glm::vec3 centre(world[3]);
+PB:586	NOT-A-MUTANT (does not build)	glm::mat3 basis(1.0f);
+PB:588	NOT-A-MUTANT (does not build)	const glm::vec3 column = glm::vec3(world[axis]);
+PB:589	NOT-A-MUTANT (does not build)	const float length = glm::length(column);
+PB:590	NOT-A-MUTANT (does not build)	axes[axis] = length > 1e-6f ? column / length : glm::vec3(axis == 0, axis == 1, axis == 2);
+PB:591	KILLED	test_physics	basis[axis] = axes[axis]; | a box turned about two axes: the spin the solver gave equals inverseInertia x (r x J) (solver -7.336 | 9s
+PB:592	KILLED	test_physics	if (shape != Shape::Hull) localHalfExtent[axis] = half[axis] * length; | a box: the spin the solver gave equals inverseInertia x (r x J) (solver 0.000000 14.031055 -13.60443 | 9s
+PB:595	NOT-A-MUTANT (does not build)	const glm::vec3 localMin = hull->boundsMin();
+PB:596	NOT-A-MUTANT (does not build)	const glm::vec3 localMax = hull->boundsMax();
+PB:597	KILLED	test_physics	for (int axis = 0; axis < 3; ++axis) localHalfExtent[axis] = (localMax[axis] - localMin[axis]) * 0.5 | with the tensor of the box of its bounds (1.2 about y, 3 about x) | 9s
+PB:598	KILLED	test_physics	centre = glm::vec3(world[3]) + glm::vec3(world * glm::vec4((localMin + localMax) * 0.5f, 0.0f)); | and its centre is the centre of the hull's bounds, (101, 0.5, 0) | 9s
+PB:600	KILLED	test_physics	centre += glm::vec3(world * glm::vec4(localCenter, 0.0f)); | the arm of a collider with an offset starts at the collider's centre: spin (0, -1.5, 0), not (0, -3, | 9s
+PB:603	KILLED	test_physics	radius = std::max({localHalfExtent.x, localHalfExtent.y, localHalfExtent.z}); | a sphere of radius 0.7 with an offset collider: 1 / (0.4 m r^2) = 2.551 about z (not 5, not 3.83) | 9s
+PB:609	NOT-A-MUTANT (does not build)	RigidBodyComponent awake = *rigid;
+PB:610	KILLED	test_physics	awake.isSleeping = false; | the sleeper took the same spin as the awake twin and the closed form I^-1 (r x J) = (0.3, -1.2, 0),  | 9s
+PB:611	NOT-A-MUTANT (does not build)	Body locks;
+PB:612	KILLED	test_physics	setLocks(locks, rigid); | a box with a rotation lock about z: the spin the solver gave equals inverseInertia x (r x J) (solver | 9s
+PB:613	NOT-A-MUTANT (does not build)	outInverseInertia = withLocks(locks, worldInverseInertia(inverseInertiaLocal(&awake, shape == Shape:
+PB:614	KILLED	test_physics,test_character,test_scripts	outCentre = centre; | a sphere: spin = 5 x (r x J) = (0, 0, 2.5) | 9s
+PB:615	NOT-A-MUTANT (does not build)	return true;
+PB:619	NOT-A-MUTANT (does not build)	RigidBodyComponent* body = dynamicBodyOf(registry, entity);
+PB:620	KILLED	test_physics,test_scripts	if (body == nullptr || !finite3(impulse)) return false; | exit 139 | 9s
+PB:621	KILLED	test_physics,test_scripts	body->velocity += impulse * inverseMassOf(body) * linearFactorOf(body); | dv = J / m, to the bit | 9s
+PB:622	NOT-A-MUTANT (does not build)	return true;
+PB:626	NOT-A-MUTANT (does not build)	RigidBodyComponent* body = dynamicBodyOf(registry, entity);
+PB:627	KILLED	test_physics	if (body == nullptr || !finite3(impulse) || !finite3(worldPoint)) return false; | exit 139 | 9s
+PB:628	NOT-A-MUTANT (does not build)	glm::mat3 inverseInertia(0.0f);
+PB:629	NOT-A-MUTANT (does not build)	glm::vec3 centre(0.0f);
+PB:630	NOT-A-MUTANT (does not build)	const bool hasInertia = WorldInverseInertia(registry, entity, inverseInertia, centre);
+PB:631	KILLED	test_physics,test_character,test_scripts	body->velocity += impulse * inverseMassOf(body) * linearFactorOf(body); | and the linear part is J / m, to the bit | 9s
+PB:632	NOT-A-MUTANT (does not build)	if (hasInertia) body->angularVelocity += inverseInertia * glm::cross(worldPoint - centre, impulse);
+PB:633	NOT-A-MUTANT (does not build)	return true;
+PB:637	NOT-A-MUTANT (does not build)	RigidBodyComponent* body = dynamicBodyOf(registry, entity);
+PB:638	KILLED	test_physics	if (body == nullptr || !finite3(impulse)) return false; | exit 139 | 9s
+PB:639	NOT-A-MUTANT (does not build)	glm::mat3 inverseInertia(0.0f);
+PB:640	NOT-A-MUTANT (does not build)	glm::vec3 centre(0.0f);
+PB:641	KILLED	test_physics	if (WorldInverseInertia(registry, entity, inverseInertia, centre)) body->angularVelocity += inverseI | a capsule: across the axis 1 / 0.50667, about it 6.25 | 9s
+PB:642	NOT-A-MUTANT (does not build)	return true;
+PB:646	KILLED	test_physics	if (!finite3(centre) || !std::isfinite(radius) || !(radius > 0.0f) || !std::isfinite(impulseAtCentre | a radius that is not finite pushes nothing (it would be everything in the scene) | 9s
+PB:647	NOT-A-MUTANT (does not build)	const float fall = std::isfinite(falloff) ? std::min(std::max(falloff, 0.0f), 1.0f) : 0.0f;
+PB:648	NOT-A-MUTANT (does not build)	QueryFilter filter;
+PB:649	NOT-A-MUTANT (does not build)	filter.layerMask = layerMask;
+PB:650	SURVIVED		filter.includeTriggers = false; |  | 10s
+PB:651	NOT-A-MUTANT (does not build)	std::vector<entt::entity> found;
+PB:652	KILLED	test_physics	OverlapSphere(registry, centre, radius, found, filter); | four dynamic bodies on the default layer overlap the sphere: near, mid, edge and the one at the cent | 10s
+PB:653	NOT-A-MUTANT (does not build)	int pushed = 0;
+PB:655	NOT-A-MUTANT (does not build)	PhysicsShape shape;
+PB:658	NOT-A-MUTANT (does not build)	: glm::vec3((parentWorldMatrix(registry, entity) * registry.get<TransformComponent>(entity).getModel
+PB:659	NOT-A-MUTANT (does not build)	const glm::vec3 offset = where - centre;
+PB:660	NOT-A-MUTANT (does not build)	const float distance = glm::length(offset);
+PB:661	NOT-A-MUTANT (does not build)	const glm::vec3 direction = distance > 1.0e-6f ? offset / distance : glm::vec3(0.0f, 1.0f, 0.0f);
+PB:662	NOT-A-MUTANT (does not build)	const float weight = std::min(std::max(1.0f - fall * (distance / radius), 0.0f), 1.0f);
+PB:663	KILLED	test_physics	if (!(weight > 0.0f)) continue; | the body past the radius has no weight and is not counted (got 4) | 9s
+PB:664	NOT-A-MUTANT (does not build)	if (AddImpulse(registry, entity, direction * (impulseAtCentre * weight))) ++pushed;
+PB:666	NOT-A-MUTANT (does not build)	return pushed;
+PB:670	NOT-A-MUTANT (does not build)	auto* transform = registry.try_get<TransformComponent>(entity);
+PB:671	NOT-A-MUTANT (does not build)	auto* rigid = registry.try_get<RigidBodyComponent>(entity);
+PB:672	KILLED	test_physics,test_scripts	if (transform == nullptr || rigid == nullptr || !rigid->isKinematic) return false; | exit 139 | 9s
+PB:673	KILLED	test_physics	if (!finite3(worldTarget) || !std::isfinite(dt)) return false; | a NaN target is refused | 9s
+PB:675	NOT-A-MUTANT (does not build)	const auto* hierarchy = registry.try_get<HierarchyComponent>(entity);
+PB:678	KILLED	test_physics,test_character,test_scripts	rigid->velocity = dt > 0.0f ? (worldTarget - transform->position) / dt : glm::vec3(0.0f); | velocity = (target - position) / dt, bit for bit | 9s
+PB:679	KILLED	test_physics,test_character,test_scripts	transform->position = worldTarget; | and the position is the target, bit for bit | 9s
+PB:680	KILLED	test_physics,test_character,test_scripts	return true; | velocity = (target - position) / dt, bit for bit | 9s
+PB:683	NOT-A-MUTANT (does not build)	const glm::mat4 parentWorld = parentWorldMatrix(registry, entity);
+PB:684	NOT-A-MUTANT (does not build)	const glm::vec3 worldPosition = glm::vec3(parentWorld * glm::vec4(transform->position, 1.0f));
+PB:685	NOT-A-MUTANT (does not build)	const glm::vec3 delta = worldTarget - worldPosition;
+PB:686	KILLED	test_physics	rigid->velocity = dt > 0.0f ? delta / dt : glm::vec3(0.0f); | a parented body has the WORLD velocity (-2 along z) | 9s
+PB:687	KILLED	test_physics	transform->position += glm::inverse(glm::mat3(parentWorld)) * delta; | and its local position moved by the world delta carried through the parent (+1 along its own x) | 9s
+PB:688	NOT-A-MUTANT (does not build)	return true;
+PB:692	KILLED	test_physics	if (entity == entt::null || !registry.valid(entity)) return; | a destroyed entity has no partners, though an exception still names its handle | 9s
+PB:693	NOT-A-MUTANT (does not build)	const size_t first = out.size();
+PB:696	NOT-A-MUTANT (does not build)	const auto low = static_cast<entt::entity>(static_cast<uint32_t>(key & 0xFFFFFFFFull));
+PB:697	NOT-A-MUTANT (does not build)	const auto high = static_cast<entt::entity>(static_cast<uint32_t>(key >> 32));
+PB:698	KILLED	test_physics	if (low == high) continue; | an entity is not its own partner | 9s
+PB:699	NOT-A-MUTANT (does not build)	const entt::entity other = low == entity ? high : (high == entity ? low : static_cast<entt::entity>(
+PB:700	NOT-A-MUTANT (does not build)	if (other != entt::null && registry.valid(other)) out.push_back(other);
+PB:704	NOT-A-MUTANT (does not build)	const bool anyInactive = Activation::Any(registry);
+PB:706	NOT-A-MUTANT (does not build)	const auto& joint = registry.get<const JointComponent>(jointEntity);
+PB:707	KILLED	test_physics,test_character	if (!joint.enabled || joint.broken || joint.collideConnected) continue; | collideConnected lets them meet | 9s
+PB:708	KILLED	test_physics	if (joint.connectedBody == entt::null || !registry.valid(joint.connectedBody)) continue; | a joint with no other end holds nothing apart (and the null entity is not a partner) | 9s
+PB:709	NOT-A-MUTANT (does not build)	if (anyInactive && (!Activation::IsActive(registry, jointEntity) || !Activation::IsActive(registry, 
+PB:710	KILLED	test_physics	if (jointEntity == entity) out.push_back(joint.connectedBody); | a joint holds its two bodies apart, from either end | 9s
+PB:711	KILLED	test_physics,test_character	else if (joint.connectedBody == entity) out.push_back(jointEntity); | a joint holds its two bodies apart, from either end | 9s
+PB:713	KILLED	test_physics	std::sort(out.begin() + static_cast<std::ptrdiff_t>(first), out.end()); | appended after what was there | 9s
+PB:714	KILLED	test_physics	out.erase(std::unique(out.begin() + static_cast<std::ptrdiff_t>(first), out.end()), out.end()); | appended after what was there | 9s
+UA:835	KILLED	test_physics	if (rigidBody->maxLinearSpeed > 0.0f || rigidBody->maxFallSpeed > 0.0f) clampSpeeds(*rigidBody, sett | a flagged body leaves every step at or under the limit (peak speed 25.000000) | 9s
+UA:836	KILLED	test_physics	if (!rigidBody->freezeRotation) advanceRotation(*transform, *rigidBody, deltaTime); | scene 0: a body nothing touches must be moved identically; first difference on step 0 | 9s
+UB:909	NOT-A-MUTANT (does not build)	const float scale = std::isfinite(rigidBody.gravityScale) ? rigidBody.gravityScale : 1.0f;
+UB:910	NOT-A-MUTANT (does not build)	rigidBody.velocity += settings.gravity * deltaTime * scale;
+UB:912	KILLED	test_physics,test_character	rigidBody.velocity += settings.gravity * deltaTime; | scene 0: and it must have been moved at all | 9s
+UC:940	KILLED	test_physics	if (!moveAfterSolve && (rigidBody.maxLinearSpeed > 0.0f || rigidBody.maxFallSpeed > 0.0f)) clampSpee | maxFallSpeed 12: never above 12 m/s along gravity in five seconds of fall | 9s
+UD:1016	NOT-A-MUTANT (does not build)	const float restSpeed = rigidBody.gravityScale > 1.0f ? solver.restVelocity * rigidBody.gravityScale
+UD:1018	KILLED	test_physics	rigidBody.velocity.y = 0.0f; | and is stopped dead by a rest velocity of 3: 1.765800 | 9s
+UE:2109	NOT-A-MUTANT (does not build)	float restThreshold = std::max(solver.restVelocity, 2.0f * glm::length(settings.gravity) * deltaTime
+UE:2113	NOT-A-MUTANT (does not build)	float pull = 1.0f;
+UE:2114	KILLED	test_physics	if (rigidA && rigidA->gravityScale > pull) pull = rigidA->gravityScale; | gravityScale 3, the body first in the pair: rests and sleeps too (hop 0.147359, asleep at -1) | 9s
+UE:2115	KILLED	test_physics	if (rigidB && rigidB->gravityScale > pull) pull = rigidB->gravityScale; | gravityScale 3 on a floor: no upward velocity above 0.05 m/s once it is at rest (it hopped at 0.1471 | 9s
+UE:2116	KILLED	test_physics	if (pull > 1.0f) restThreshold *= pull; | gravityScale 3 on a floor: no upward velocity above 0.05 m/s once it is at rest (it hopped at 0.1471 | 9s
+SE:1181	NOT-A-MUTANT (does not build)	return binding->context != nullptr && entity == binding->self && binding->registry->all_of<Transform
+SE:1185	NOT-A-MUTANT (does not build)	auto& transform = binding->registry->get<TransformComponent>(binding->self);
+SE:1186	NOT-A-MUTANT (does not build)	const SupersonicScriptContext& ctx = *binding->context;
+SE:1187	KILLED	test_scripts	transform.position = glm::vec3(ctx.position[0], ctx.position[1], ctx.position[2]); | got 0.100000, expected 10.050000 | 6s
+SE:1188	KILLED	test_scripts	transform.rotation = glm::vec3(ctx.rotation[0], ctx.rotation[1], ctx.rotation[2]); | turned on its side before the call it stops 0.9 short of the wall: x 0.780000 | 5s
+SE:1189	KILLED	test_scripts	transform.scale = glm::vec3(ctx.scale[0], ctx.scale[1], ctx.scale[2]); | made half as big again before the call, the collider is the bigger one: y 0.920000 | 6s
+SE:1193	NOT-A-MUTANT (does not build)	const auto& transform = binding->registry->get<TransformComponent>(binding->self);
+SE:1194	NOT-A-MUTANT (does not build)	SupersonicScriptContext& ctx = *binding->context;
+SE:1195	NOT-A-MUTANT (does not build)	ctx.position[0] = transform.position.x; ctx.position[1] = transform.position.y; ctx.position[2] = tr
+SE:1200	KILLED	test_scripts	if (binding == nullptr || binding->registry == nullptr) return entt::null; | exit 139 | 6s
+SE:1201	NOT-A-MUTANT (does not build)	return ScriptEngine::EntityOf(*binding->registry, token);
+SE:1205	NOT-A-MUTANT (does not build)	auto* binding = static_cast<CharacterBinding*>(opaque);
+SE:1206	NOT-A-MUTANT (does not build)	const entt::entity entity = characterTarget(binding, token);
+SE:1207	KILLED	test_scripts	if (entity == entt::null || velocity == nullptr) return 0; | exit 139 | 6s
+SE:1208	NOT-A-MUTANT (does not build)	const bool own = isOwn(binding, entity);
+SE:1209	KILLED	test_scripts	if (own) pushContext(binding); | got 0.100000, expected 10.050000 | 6s
+SE:1210	NOT-A-MUTANT (does not build)	const CharacterMoveResult result = CharacterController::Move(*binding->registry, entity, glm::vec3(v
+SE:1211	KILLED	test_scripts,test_character	if (own) pullContext(binding); | got 0.000000, expected 0.050000 | 6s
+SE:1212	KILLED	test_scripts	if (result.refused) return 0; | bad call 1 is refused | 6s
+SE:1214	NOT-A-MUTANT (does not build)	const auto& state = binding->registry->get<CharacterControllerComponent>(entity).state;
+SE:1215	KILLED	test_scripts,test_character	out->grounded = state.grounded ? 1 : 0; | and the state came back: standing on the floor | 6s
+SE:1216	KILLED	test_scripts	out->onWall = state.onWall ? 1 : 0; | the three flags are the controller's | 6s
+SE:1217	KILLED	test_scripts	out->onCeiling = state.onCeiling ? 1 : 0; | the three flags are the controller's | 6s
+SE:1218	KILLED	test_scripts	out->ticksSinceGrounded = state.ticksSinceGrounded; | ticksSinceGrounded is the controller's | 6s
+SE:1219	KILLED	test_scripts	out->floorNormal[0] = state.floorNormal.x; out->floorNormal[1] = state.floorNormal.y; out->floorNorm | with its normal | 5s
+SE:1220	KILLED	test_scripts	out->wallNormal[0] = state.wallNormal.x; out->wallNormal[1] = state.wallNormal.y; out->wallNormal[2] | and so are the two normals and the floor's velocity | 5s
+SE:1221	KILLED	test_scripts	out->floorVelocity[0] = state.floorVelocity.x; out->floorVelocity[1] = state.floorVelocity.y; out->f | and so are the two normals and the floor's velocity | 5s
+SE:1222	KILLED	test_scripts,test_character	out->velocity[0] = result.velocity.x; out->velocity[1] = result.velocity.y; out->velocity[2] = resul | and the velocity to carry (the walk kept, the fall taken out by the floor) | 5s
+SE:1223	KILLED	test_scripts	out->floorEntity = ScriptEngine::TokenOf(*binding->registry, state.floorEntity); | and the floor it stands on, as a token | 6s
+SE:1225	NOT-A-MUTANT (does not build)	return 1;
+SE:1229	NOT-A-MUTANT (does not build)	auto* binding = static_cast<CharacterBinding*>(opaque);
+SE:1230	NOT-A-MUTANT (does not build)	const entt::entity entity = characterTarget(binding, token);
+SE:1232	NOT-A-MUTANT (does not build)	const bool own = isOwn(binding, entity);
+SE:1233	KILLED	test_scripts	if (own) pushContext(binding); | got 100.000000, expected 40.000000 | 5s
+SE:1234	NOT-A-MUTANT (does not build)	const bool moved = PhysicsSystem::MoveKinematic(*binding->registry, entity, glm::vec3(target[0], tar
+SE:1235	KILLED	test_scripts,test_character	if (own) pullContext(binding); | got 0.000000, expected 2.000000 | 5s
+SE:1236	NOT-A-MUTANT (does not build)	return moved ? 1 : 0;
+SE:1240	NOT-A-MUTANT (does not build)	auto* binding = static_cast<CharacterBinding*>(opaque);
+SE:1241	NOT-A-MUTANT (does not build)	const entt::entity entity = characterTarget(binding, token);
+SE:1242	KILLED	test_scripts	if (entity == entt::null || impulse == nullptr) return 0; | exit 139 | 6s
+SE:1243	NOT-A-MUTANT (does not build)	return PhysicsSystem::AddImpulse(*binding->registry, entity, glm::vec3(impulse[0], impulse[1], impul
+SE:1247	NOT-A-MUTANT (does not build)	auto* binding = static_cast<CharacterBinding*>(opaque);
+SE:1248	NOT-A-MUTANT (does not build)	const entt::entity entity = characterTarget(binding, token);
+SE:1249	KILLED	test_scripts	if (entity == entt::null || impulse == nullptr || point == nullptr) return 0; | exit 139 | 6s
+SE:1250	NOT-A-MUTANT (does not build)	return PhysicsSystem::AddImpulseAtPoint(*binding->registry, entity, glm::vec3(impulse[0], impulse[1]
+SE:1254	NOT-A-MUTANT (does not build)	auto* binding = static_cast<CharacterBinding*>(opaque);
+SE:1255	NOT-A-MUTANT (does not build)	const entt::entity entity = characterTarget(binding, token);
+SE:1256	KILLED	test_scripts	if (entity == entt::null) return 0; | exit 139 | 6s
+SE:1257	NOT-A-MUTANT (does not build)	const bool own = isOwn(binding, entity);
+SE:1258	KILLED	test_scripts	if (own) pushContext(binding); | a crouch after a teleport is made where the script was: 0.000000, 0.520000 | 6s
+SE:1259	NOT-A-MUTANT (does not build)	const bool changed = CharacterController::TrySetHeight(*binding->registry, entity, newHeight);
+SE:1260	KILLED	test_scripts	if (own) pullContext(binding); | got 0.920000, expected 0.520000 | 6s
+SE:1261	NOT-A-MUTANT (does not build)	return changed ? 1 : 0;
+SG:1513	NOT-A-MUTANT (does not build)	CharacterBinding characterBinding{&registry, &ctx, entity};
+SH:1526	KILLED	test_scripts,test_scriptabi,test_character	ctx.character = &blocks.character; | exit 139 | 6s
+SH1:295	NOT-A-MUTANT (does not build)	const unsigned char sleeping = body->isSleeping ? 1u : 0u;
+SH1:296	NOT-A-MUTANT (does not build)	hash = mix(hash, &sleeping, 1);
+SH1:297	KILLED	test_determinism,test_character	hash = mixFloat(hash, body->sleepTimer); | the canonical scene hashed to 5355544655797926856, and this build expects 9336017844395371136 | 3s
+SH1:302	KILLED	test_determinism	hash = mix(hash, &kBodyLimitsDomain, sizeof(kBodyLimitsDomain)); | the one-body world with a gravity scale of 2.5, a speed limit of 7 and a fall limit of 3 is the numb | 3s
+SH1:303	KILLED	test_determinism	hash = mixFloat(hash, body->gravityScale); | and a gravity scale of 3 is another state, not the same flag | 3s
+SH1:304	KILLED	test_determinism	hash = mixFloat(hash, body->maxLinearSpeed); | a speed limit of 21 is another state than 20 | 3s
+SH1:305	KILLED	test_determinism	hash = mixFloat(hash, body->maxFallSpeed); | a fall limit of 13 is another state than 12: the value is folded | 3s
+SH1:313	NOT-A-MUTANT (does not build)	const auto& state = controller->state;
+SH1:314	KILLED	test_character	hash = mix(hash, &kCharacterDomain, sizeof(kCharacterDomain)); | and it is the number this build recorded | 3s
+SH1:315	NOT-A-MUTANT (does not build)	const unsigned char flags[3] = {static_cast<unsigned char>(state.grounded ? 1 : 0), static_cast<unsi
+SH1:316	NOT-A-MUTANT (does not build)	hash = mix(hash, flags, sizeof(flags));
+SH1:317	KILLED	test_character	hash = mixVec3(hash, state.floorNormal); | floorNormal moves the hash | 3s
+SH1:318	KILLED	test_character	hash = mixVec3(hash, state.wallNormal); | wallNormal moves the hash | 3s
+SH1:319	KILLED	test_character	hash = mixVec3(hash, state.floorVelocity); | floorVelocity moves the hash | 3s
+SH1:320	KILLED	test_character	hash = mixVec3(hash, state.floorLocalPoint); | floorLocalPoint moves the hash | 3s
+CD1:414	KILLED	test_serialize,test_undo	if (body->gravityScale != 1.0f) out << ",\n" << indent << "  \"GravityScale\": " << jsonSafe(body->g | one non-default field writes that key and not the other two | 16s
+CD1:415	KILLED	test_serialize,test_undo	if (body->maxLinearSpeed != 0.0f) out << ",\n" << indent << "  \"MaxLinearSpeed\": " << jsonSafe(bod | the three keys read back to the bit | 16s
+CD1:416	KILLED	test_serialize,test_undo	if (body->maxFallSpeed != 0.0f) out << ",\n" << indent << "  \"MaxFallSpeed\": " << jsonSafe(body->m | the three keys read back to the bit | 17s
+CD1:417	KILLED	test_serialize	out << "\n"; | the text is what the engine wrote before ids existed, apart from the version number | 16s
+CD1:424	KILLED	test_serialize,test_undo	out << indent << "  \"Up\": "; writeVec3(out, controller->up, "CharacterController Up"); out << ",\n | every authored field reads back to the bit | 17s
+CD1:425	KILLED	test_serialize,test_undo	out << indent << "  \"MaxSlopeDegrees\": " << jsonSafe(controller->maxSlopeDegrees, "CharacterContro | every authored field reads back to the bit | 17s
+CD1:426	KILLED	test_serialize,test_undo	out << indent << "  \"StepHeight\": " << jsonSafe(controller->stepHeight, "CharacterController StepH | every authored field reads back to the bit | 17s
+CD1:427	KILLED	test_serialize,test_undo	out << indent << "  \"SkinWidth\": " << jsonSafe(controller->skinWidth, "CharacterController SkinWid | every authored field reads back to the bit | 16s
+CD1:428	KILLED	test_serialize,test_undo	out << indent << "  \"SnapDistance\": " << jsonSafe(controller->snapDistance, "CharacterController S | every authored field reads back to the bit | 17s
+CD1:429	KILLED	test_serialize,test_undo	out << indent << "  \"MaxSlides\": " << controller->maxSlides << ",\n"; | every authored field reads back to the bit | 17s
+CD1:430	KILLED	test_serialize,test_undo	out << indent << "  \"StopOnSlope\": " << (controller->stopOnSlope ? "true" : "false") << ",\n"; | every authored field reads back to the bit | 17s
+CD2:1095	KILLED	test_serialize,test_undo	body.gravityScale = r["GravityScale"].AsFloat(1.0f); | the three keys read back to the bit | 16s
+CD2:1096	KILLED	test_serialize,test_undo	body.maxLinearSpeed = r["MaxLinearSpeed"].AsFloat(0.0f); | the three keys read back to the bit | 16s
+CD2:1097	KILLED	test_serialize,test_undo	body.maxFallSpeed = r["MaxFallSpeed"].AsFloat(0.0f); | the three keys read back to the bit | 16s
+CD2:1101	NOT-A-MUTANT (does not build)	const auto& c = node["CharacterController"];
+CD2:1102	NOT-A-MUTANT (does not build)	auto& controller = registry.emplace_or_replace<CharacterControllerComponent>(entity);
+CD2:1103	KILLED	test_serialize,test_undo	controller.up = readVec3(c["Up"], glm::vec3(0.0f, 1.0f, 0.0f)); | every authored field reads back to the bit | 17s
+CD2:1104	KILLED	test_serialize,test_undo	controller.maxSlopeDegrees = c["MaxSlopeDegrees"].AsFloat(46.0f); | every authored field reads back to the bit | 16s
+CD2:1105	KILLED	test_serialize,test_undo,test_character	controller.stepHeight = c["StepHeight"].AsFloat(0.0f); | every authored field reads back to the bit | 16s
+CD2:1106	KILLED	test_serialize,test_undo	controller.skinWidth = c["SkinWidth"].AsFloat(0.02f); | every authored field reads back to the bit | 16s
+CD2:1107	KILLED	test_serialize,test_undo	controller.snapDistance = c["SnapDistance"].AsFloat(0.1f); | every authored field reads back to the bit | 16s
+CD2:1108	KILLED	test_serialize,test_undo	controller.maxSlides = static_cast<int>(c["MaxSlides"].AsFloat(4.0f)); | every authored field reads back to the bit | 16s
+CD2:1109	KILLED	test_serialize,test_undo	controller.stopOnSlope = c["StopOnSlope"].AsBool(true); | every authored field reads back to the bit | 17s
+CD2:1110	KILLED	test_serialize,test_undo	controller.constantSpeedOnSlope = c["ConstantSpeedOnSlope"].AsBool(true); | every authored field reads back to the bit | 16s
+CD2:1111	KILLED	test_serialize,test_undo	controller.inheritPlatformVelocity = c["InheritPlatformVelocity"].AsBool(true); | every authored field reads back to the bit | 16s
+CD2:1112	KILLED	test_serialize,test_undo,test_character	controller.pushImpulse = c["PushImpulse"].AsFloat(0.0f); | every authored field reads back to the bit | 16s
+CD2:1116	NOT-A-MUTANT (does not build)	const auto& m = node["PhysicsMaterial"];
+CD2:1117	NOT-A-MUTANT (does not build)	auto& surface = registry.emplace_or_replace<PhysicsMaterialComponent>(entity);
+CD2:1118	KILLED	test_serialize	surface.friction = m["Friction"].AsFloat(0.4f); | got 0.400000, expected 0.900000 | 16s
+CD2:1119	KILLED	test_serialize	surface.restitution = m["Restitution"].AsFloat(0.3f); | got 0.300000, expected 0.050000 | 16s
+RB:1525	NOT-A-MUTANT (does not build)	const PhysicsSettings* stored = registry.ctx().find<const PhysicsSettings>();
+RB:1526	KILLED	test_shapecast	if (stored == nullptr) return kShapeCastRestDepth; | exit 139 | 5s
+RB:1528	NOT-A-MUTANT (does not build)	const SolverSettings solver = stored->solver.Sanitised();
+RB:1531	NOT-A-MUTANT (does not build)	const float gravity = std::isfinite(glm::length(stored->gravity)) ? glm::length(stored->gravity) : 9
+RB:1532	NOT-A-MUTANT (does not build)	const float step = 1.0f / solver.stepHz;
+RB:1534	NOT-A-MUTANT (does not build)	const float correction = std::max(solver.correction, 0.05f);
+RB:1535	NOT-A-MUTANT (does not build)	const float resting = solver.slop + ((1.0f - correction) / correction) * gravity * step * step;
+RB:1537	NOT-A-MUTANT (does not build)	return std::min(std::max(kShapeCastRestDepth, band), 1.0f);
+PL:509	SURVIVED		if (!ctx->input || !ctx->character || !ctx->data) return; |  | 5s
+PL:510	NOT-A-MUTANT (does not build)	const SupersonicScriptInput* input = ctx->input;
+PL:511	NOT-A-MUTANT (does not build)	const SupersonicScriptData* data = ctx->data;
+PL:512	NOT-A-MUTANT (does not build)	const SupersonicEntity self = ctx->entityId;
+PL:514	NOT-A-MUTANT (does not build)	const float speed = data->param(data->opaque, self, "speed", 6.0f);
+PL:515	NOT-A-MUTANT (does not build)	const float jumpSpeed = data->param(data->opaque, self, "jumpSpeed", 11.0f);
+PL:516	NOT-A-MUTANT (does not build)	const float gravity = data->param(data->opaque, self, "gravity", 30.0f);
+PL:517	NOT-A-MUTANT (does not build)	const float maxFall = data->param(data->opaque, self, "maxFall", 24.0f);
+PL:518	NOT-A-MUTANT (does not build)	const float coyoteTicks = data->param(data->opaque, self, "coyoteTicks", 6.0f);
+PL:519	NOT-A-MUTANT (does not build)	const float bufferTicks = data->param(data->opaque, self, "bufferTicks", 6.0f);
+PL:520	NOT-A-MUTANT (does not build)	const float cut = data->param(data->opaque, self, "cut", 0.5f);
+PL:522	NOT-A-MUTANT (does not build)	float vy = data->getState(data->opaque, self, "vy", 0.0f);
+PL:523	NOT-A-MUTANT (does not build)	float coyote = data->getState(data->opaque, self, "coyote", 0.0f);
+PL:524	NOT-A-MUTANT (does not build)	float buffer = data->getState(data->opaque, self, "buffer", 0.0f);
+PL:525	NOT-A-MUTANT (does not build)	const bool grounded = data->getState(data->opaque, self, "grounded", 0.0f) > 0.5f;
+PL:528	NOT-A-MUTANT (does not build)	if (input->wasPressed(input->opaque, "Jump")) buffer = bufferTicks;
+PL:529	KILLED	test_scripts	else if (buffer > 0.0f) buffer -= 1.0f; | buffer: five before is too early (six ticks of buffer, the press itself the first) | 0s
+PL:530	KILLED	test_scripts	if (grounded) coyote = coyoteTicks; | pressing Jump it jumps (apex 0.000000 m) | 0s
+PL:531	KILLED	test_scripts	else if (coyote > 0.0f) coyote -= 1.0f; | coyote: the sixth does not | 0s
+PL:534	KILLED	test_scripts	vy = jumpSpeed; | pressing Jump it jumps (apex 0.000000 m) | 0s
+PL:535	KILLED	test_scripts	buffer = 0.0f; | a hop shorter than the buffer is one hop, not a run of them: a press is used up by the jump it makes | 0s
+PL:536	KILLED	test_scripts	coyote = 0.0f; | a jump uses the window up: a second press three ticks later does not jump again (apexes 1.925000 and | 0s
+PL:539	KILLED	test_scripts	if (input->wasReleased(input->opaque, "Jump") && vy > 0.0f) vy *= cut; | a tap is a lower jump than a held press (tap 1.925000, held 1.925000) | 0s
+PL:541	KILLED	test_scripts	vy -= gravity * ctx->deltaTime; | and lands | 0s
+PL:542	KILLED	test_scripts	if (vy < -maxFall) vy = -maxFall; | a long fall is held at maxFall 24 m/s (-69.441055) | 0s
+PL:544	NOT-A-MUTANT (does not build)	const float velocity[3] = {input->axis(input->opaque, "MoveX") * speed, vy, 0.0f};
+PL:545	NOT-A-MUTANT (does not build)	SupersonicCharacterState state;
+PL:548	KILLED	test_scripts	data->setState(data->opaque, self, "grounded", state.grounded ? 1.0f : 0.0f); | pressing Jump it jumps (apex 0.000000 m) | 0s
+PL:550	KILLED	test_scripts	data->setState(data->opaque, self, "vy", vy); | pressing Jump it jumps (apex 0.175000 m) | 0s
+PL:551	KILLED	test_scripts	data->setState(data->opaque, self, "coyote", coyote); | coyote: three ticks after the ledge Jump still jumps | 0s
+PL:552	KILLED	test_scripts	data->setState(data->opaque, self, "buffer", buffer); | buffer: pressed three ticks before landing, it jumps on landing | 0s
+PL:561	SURVIVED		if (!ctx->character || !ctx->data) return; |  | 0s
+PL:562	NOT-A-MUTANT (does not build)	const SupersonicScriptData* data = ctx->data;
+PL:563	NOT-A-MUTANT (does not build)	const SupersonicEntity self = ctx->entityId;
+PL:565	KILLED	test_scripts	data->setState(data->opaque, self, "started", 1.0f); | the lift rises from where the scene put it, 1.2 m in the first second at 1.2 m/s (y 41.600002, 72.00 | 0s
+PL:566	KILLED	test_scripts	data->setState(data->opaque, self, "homeX", ctx->position[0]); | the other two axes are never touched (the scene's x and z, to the bit) | 0s
+PL:567	KILLED	test_scripts	data->setState(data->opaque, self, "homeY", ctx->position[1]); | the lift rises from where the scene put it, 1.2 m in the first second at 1.2 m/s (y 1.200000, 1.1999 | 0s
+PL:568	KILLED	test_scripts	data->setState(data->opaque, self, "homeZ", ctx->position[2]); | the other two axes are never touched (the scene's x and z, to the bit) | 0s
+PL:570	NOT-A-MUTANT (does not build)	const float amplitude = data->param(data->opaque, self, "amplitude", 3.0f);
+PL:571	NOT-A-MUTANT (does not build)	const int axis = static_cast<int>(data->param(data->opaque, self, "axis", 1.0f));
+PL:572	NOT-A-MUTANT (does not build)	const float speed = data->param(data->opaque, self, "speed", 1.2f);
+PL:573	NOT-A-MUTANT (does not build)	const float travelled = std::fmod(speed * ctx->elapsed, 2.0f * amplitude);
+PL:574	NOT-A-MUTANT (does not build)	const float offset = travelled < amplitude ? travelled : 2.0f * amplitude - travelled;
+PL:575	NOT-A-MUTANT (does not build)	float target[3] = {data->getState(data->opaque, self, "homeX", 0.0f), data->getState(data->opaque, s
+PL:576	KILLED	test_scripts	if (axis >= 0 && axis < 3) target[axis] += offset; | the lift rises from where the scene put it, 1.2 m in the first second at 1.2 m/s (y 5.000000, 0.0000 | 0s
+PL:577	KILLED	test_scripts	ctx->character->moveKinematic(ctx->character->opaque, self, target, ctx->deltaTime); | the lift rises from where the scene put it, 1.2 m in the first second at 1.2 m/s (y 5.000000, 0.0000 | 0s
+CH:1432	KILLED	test_physics	if (axis < 0 || axis > 2) return false; | an axis outside 0..2 is refused | 159s
+CH:1434	KILLED	test_character,test_physics	body.lockPosition[i] = (i == axis); | z is +0.0f on every one of 600 ticks of diagonal input (it was -1.349314) | 161s
+CH:1435	KILLED	test_physics	body.lockRotation[i] = (i != axis); | a body locked to a plane turns only about the plane's axis | 163s
+CH:1437	NOT-A-MUTANT (does not build)	return true;

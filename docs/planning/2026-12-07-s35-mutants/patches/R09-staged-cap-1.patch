@@ -1,0 +1,13 @@
+diff --git a/src/core/TileGrid.cpp b/src/core/TileGrid.cpp
+index 46578d6..2f980b2 100644
+--- a/src/core/TileGrid.cpp
++++ b/src/core/TileGrid.cpp
+@@ -92,7 +92,7 @@ struct Context {
+ 
+     // What this call (one shape, or one piece of a hull) has handed to `out` that is not a gap, and the answers it would give if it had none (see collideCell).
+     int touching{0};
+-    static constexpr int kStaged = 32;
++    static constexpr int kStaged = 1;
+     TileGrid::Contact staged[kStaged];
+     int stagedCount{0};
+ 

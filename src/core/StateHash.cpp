@@ -82,6 +82,9 @@ constexpr uint64_t kWorldHoldDomain = 0x484f4c44574c44ull;   // "HOLDWLD"
 constexpr uint64_t kInactiveDomain = 0x494e414354495645ull;   // "INACTIVE"
 constexpr uint64_t kRandomDomain = 0x52414e444f4dull;         // "RANDOM"
 constexpr uint64_t kExceptionsDomain = 0x49474e4f5245ull;     // "IGNORE"
+constexpr uint64_t kBodyLimitsDomain = 0x4c494d4954534247ull;   // "LIMITSBG": a body's gravity scale and speed limits, when any is set (S2)
+constexpr uint64_t kCharacterDomain = 0x4348415241435452ull;   // "CHARACTR": a character controller's state (S2)
+constexpr uint64_t kPlatformDomain = 0x504c4154464f524dull;    // "PLATFORM": a moving platform's place on its path (S35)
 
 // The entity's group names folded as the names SORTED AND UNIQUE, whatever order the component holds
 // them in. GroupsComponent keeps that invariant in every mutator and the codec's reader restores it,
@@ -293,6 +296,53 @@ uint64_t Compute(const entt::registry& registry) {
             const unsigned char sleeping = body->isSleeping ? 1u : 0u;
             hash = mix(hash, &sleeping, 1);
             hash = mixFloat(hash, body->sleepTimer);
+
+            // THE THREE OPT-IN FIELDS (S2), folded ONLY when one is not its default, so a body that never set one hashes to the number it always did (kCanonical, every recording).
+            // They are state by the rule at the top of StateHash.hpp: game code writes them at run time (a fall multiplier switched on at the apex) and a later tick reads them.
+            if (body->gravityScale != 1.0f || body->maxLinearSpeed != 0.0f || body->maxFallSpeed != 0.0f) {
+                hash = mix(hash, &kBodyLimitsDomain, sizeof(kBodyLimitsDomain));
+                hash = mixFloat(hash, body->gravityScale);
+                hash = mixFloat(hash, body->maxLinearSpeed);
+                hash = mixFloat(hash, body->maxFallSpeed);
+            }
+        }
+
+        // A CHARACTER CONTROLLER'S STATE (S2), only for an entity that has the component. Everything of State is hashed, not only what the next Move reads, because game code reads
+        // grounded and floorVelocity on a later tick (the rule at the top of StateHash.hpp). The authored half (slope limit, skin, step height) is not state. The floor is named by the
+        // entity's stable id when it has one and its index otherwise, as an entity's own seed is (an index alone is a slot, and slots are reused); all ones when there is none.
+        if (const auto* controller = registry.try_get<const CharacterControllerComponent>(entity)) {
+            const auto& state = controller->state;
+            hash = mix(hash, &kCharacterDomain, sizeof(kCharacterDomain));
+            const unsigned char flags[3] = {static_cast<unsigned char>(state.grounded ? 1 : 0), static_cast<unsigned char>(state.onWall ? 1 : 0), static_cast<unsigned char>(state.onCeiling ? 1 : 0)};
+            hash = mix(hash, flags, sizeof(flags));
+            hash = mixVec3(hash, state.floorNormal);
+            hash = mixVec3(hash, state.wallNormal);
+            hash = mixVec3(hash, state.floorVelocity);
+            hash = mixVec3(hash, state.floorLocalPoint);
+            hash = mixVec3(hash, state.floorPosition);
+            hash = mixVec3(hash, state.floorRotation);
+            hash = mixVec3(hash, state.floorScale);
+            hash = mixVec3(hash, state.lastPosition);
+            uint64_t floor = ~0ull;
+            if (state.floorEntity != entt::null && registry.valid(state.floorEntity)) {
+                const uint64_t stable = stableIdOf(registry, state.floorEntity);
+                floor = stable != 0 ? (kIdSeedDomain ^ stable) : static_cast<uint64_t>(entt::to_entity(state.floorEntity));
+            }
+            hash = mix(hash, &floor, sizeof(floor));
+            const uint32_t since = state.ticksSinceGrounded;
+            hash = mix(hash, &since, sizeof(since));
+        }
+
+        // WHERE A MOVING PLATFORM IS ON ITS PATH (S35), only for an entity that has the component: a tick writes the segment, the distance along it and the wait that is
+        // left, and the next tick reads them, so they are state by the rule at the top of StateHash.hpp. The path, the speed and the pause are authored and are not
+        // (the table of a tile collider and a character controller's slope limit are not either); the platform's transform and velocity are hashed above, as any
+        // body's. A scene with none contributes nothing, so no pinned value moves.
+        if (const auto* platform = registry.try_get<const MovingPlatformComponent>(entity)) {
+            hash = mix(hash, &kPlatformDomain, sizeof(kPlatformDomain));
+            hash = mix(hash, &platform->segment, sizeof(platform->segment));
+            hash = mixFloat(hash, platform->along);
+            const int32_t waiting = platform->pauseLeft;
+            hash = mix(hash, &waiting, sizeof(waiting));
         }
 
         // WHERE A SCRIPT IS, which is the rule at the top of the header applied

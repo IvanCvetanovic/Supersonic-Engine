@@ -1,0 +1,11 @@
+--- a/src/core/CharacterController.cpp
++++ b/src/core/CharacterController.cpp
+@@ -495,7 +495,7 @@
+             }
+         }
+     }
+-    state.lastPosition = position;
++    
+ 
+     // The position and the velocity that carries a rider the same way: displacement over the tick, written by the call every kinematic body is moved by.
+     PhysicsSystem::MoveKinematic(registry, entity, position, dt);

@@ -1,0 +1,11 @@
+--- a/src/core/ContactSurface.cpp
++++ b/src/core/ContactSurface.cpp
+@@ -55,7 +55,7 @@
+             break;
+         case ContactSurface::Kind::Wall: {
+             const float vertical = std::fabs(along);
+-            if (vertical < wallDot || (vertical == wallDot && lower(candidate.entity, wallEntity))) {
++            if (vertical > wallDot || (vertical == wallDot && lower(candidate.entity, wallEntity))) {
+                 wallDot = vertical;
+                 out.wallNormal = unit;
+                 wallEntity = candidate.entity;

@@ -1,0 +1,12 @@
+diff --git a/src/core/PhysicsSystem.cpp b/src/core/PhysicsSystem.cpp
+index 98ae1a1..9b39503 100644
+--- a/src/core/PhysicsSystem.cpp
++++ b/src/core/PhysicsSystem.cpp
+@@ -1707,7 +1707,6 @@ void PhysicsSystem::Update(entt::registry& registry, float deltaTime,
+ 
+             TileGrid::Options tileOptions;
+             tileOptions.margin = pairMargin * inverseScale;
+-            tileOptions.stableContactOrder = settings.stableContactOrder;
+             // What a OneWayTop cell asks of the mover (core/OneWay.hpp): its velocity RELATIVE to the map, which for a map that moves (a kinematic lift of one-way cells) is
+             // the mover's less the map's, each at the contact as the constraints take it (the component form of the rule does exactly this: velocityAt(mover) -
+             // velocityAt(platform)); in the map's own units; and how deep it may begin the step. A map that is not moved presents no velocity, and the arithmetic is the one

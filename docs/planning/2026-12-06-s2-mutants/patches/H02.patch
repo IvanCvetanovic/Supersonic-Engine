@@ -1,0 +1,11 @@
+--- a/src/core/StateHash.cpp
++++ b/src/core/StateHash.cpp
+@@ -298,7 +298,7 @@
+ 
+             // THE THREE OPT-IN FIELDS (S2), folded ONLY when one is not its default, so a body that never set one hashes to the number it always did (kCanonical, every recording).
+             // They are state by the rule at the top of StateHash.hpp: game code writes them at run time (a fall multiplier switched on at the apex) and a later tick reads them.
+-            if (body->gravityScale != 1.0f || body->maxLinearSpeed != 0.0f || body->maxFallSpeed != 0.0f) {
++            if (true) {
+                 hash = mix(hash, &kBodyLimitsDomain, sizeof(kBodyLimitsDomain));
+                 hash = mixFloat(hash, body->gravityScale);
+                 hash = mixFloat(hash, body->maxLinearSpeed);

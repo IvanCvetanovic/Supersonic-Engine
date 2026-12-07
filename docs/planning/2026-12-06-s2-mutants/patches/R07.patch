@@ -1,0 +1,11 @@
+--- a/src/core/CharacterController.cpp
++++ b/src/core/CharacterController.cpp
+@@ -222,7 +222,7 @@
+     entt::entity wallEntity{entt::null};
+ 
+     // The null entity's index is the largest there is, so anything real is lower than it (a surface with no entity yet) and it is lower than nothing; an id is lower than none.
+-    bool lower(entt::entity a, entt::entity b) const { return EntityIds::Before(*registry, a, b); }
++    bool lower(entt::entity a, entt::entity b) const { return entt::to_entity(a) < entt::to_entity(b); }
+ 
+     void note(ContactSurface::Kind kind, const glm::vec3& normal, entt::entity entity, const glm::vec3& up) {
+         const float along = glm::dot(normal, up);

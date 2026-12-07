@@ -1,0 +1,13 @@
+diff --git a/src/core/ComponentCodec.cpp b/src/core/ComponentCodec.cpp
+index a9ec1a0..395e91b 100644
+--- a/src/core/ComponentCodec.cpp
++++ b/src/core/ComponentCodec.cpp
+@@ -1542,7 +1542,7 @@ void Read(entt::registry& registry, entt::entity entity, const Json::Value& node
+     }
+ 
+     if (node.Has("OneWayPlatform")) {
+-        registry.emplace_or_replace<OneWayPlatformComponent>(entity).normal = readVec3(node["OneWayPlatform"]["Normal"], glm::vec3(0.0f, 1.0f, 0.0f));
++        registry.emplace_or_replace<OneWayPlatformComponent>(entity).normal = readVec3(node["OneWayPlatform"]["Normal"], glm::vec3(0.0f));
+     }
+ 
+     // A moving platform's path is a list a file can make as long as it likes, and each waypoint is a point the platform is moved to: bounded, as the tile collider's table.

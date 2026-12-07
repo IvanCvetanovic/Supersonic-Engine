@@ -1,0 +1,11 @@
+--- a/src/core/CharacterController.cpp
++++ b/src/core/CharacterController.cpp
+@@ -335,7 +335,7 @@
+     };
+ 
+     // A character that is asked to move nowhere is still pushed out of what it was put inside: a cast of a hair's length says whether it starts inside anything.
+-    if (!(glm::length(remaining) >= kMinMotion)) {
++    if (false) {
+         while (casts < kMaxCasts) {
+             ++casts;
+             const ShapeCastHit inside = caster.cast(position, -up * 1.0e-3f);

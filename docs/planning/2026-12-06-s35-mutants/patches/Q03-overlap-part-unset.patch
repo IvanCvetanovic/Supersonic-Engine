@@ -1,0 +1,12 @@
+diff --git a/src/core/PhysicsQueries.cpp b/src/core/PhysicsQueries.cpp
+index 2400e9d..b89811c 100644
+--- a/src/core/PhysicsQueries.cpp
++++ b/src/core/PhysicsQueries.cpp
+@@ -1031,7 +1031,6 @@ bool overlapAgainstPlaced(const QueryShape& target, const Probe& probe, PhysicsS
+         }
+         out.normal = target.fieldAxes * local.points[deepest].normal;
+         out.depth = std::max(local.points[deepest].penetration * target.fieldScale, 0.0f);
+-        out.part = local.points[deepest].cell;
+         return true;
+     }
+     }

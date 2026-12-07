@@ -1,0 +1,13 @@
+diff --git a/src/core/CharacterController.cpp b/src/core/CharacterController.cpp
+index bba0a24..72e9c93 100644
+--- a/src/core/CharacterController.cpp
++++ b/src/core/CharacterController.cpp
+@@ -180,7 +180,7 @@ bool passesOneWay(const AcceptState& state, const ShapeCastHit& candidate) {
+         const auto* collider = registry.try_get<TilemapColliderComponent>(candidate.entity);
+         if (map == nullptr || collider == nullptr || map->width == 0) return false;
+         if (TileGrid::ShapeAt(*map, *collider, candidate.part % map->width, candidate.part / map->width).shape != TileShape::OneWayTop) return false;
+-        platformNormal = worldDirectionOf(registry, candidate.entity, glm::vec3(0.0f, 1.0f, 0.0f));
++        platformNormal = glm::vec3(0.0f, 1.0f, 0.0f);
+     } else {
+         return false;
+     }

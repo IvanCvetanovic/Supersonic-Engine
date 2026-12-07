@@ -1,0 +1,13 @@
+diff --git a/src/core/TiledImport.cpp b/src/core/TiledImport.cpp
+index e23f2bd..9bd5173 100644
+--- a/src/core/TiledImport.cpp
++++ b/src/core/TiledImport.cpp
+@@ -220,7 +220,7 @@ bool readTileset(const Json::Value& ts, uint64_t firstGid, const std::string& di
+         SUPERSONIC_LOG_WARN("TiledImport") << "Tileset '" << displayName << "': the tile class(es) " << list(unknown) << " are not ones the importer knows (solid, oneway, slope45, in any case): those tiles are not solid"
+                                            << (classified ? "." : ", and nothing else of this tileset is classified, so it has no collider.");
+     }
+-    if (!pastTheEnd.empty()) {
++    if (false) {
+         SUPERSONIC_LOG_WARN("TiledImport") << "Tileset '" << displayName << "': its 'tiles' name tile id(s) " << list(pastTheEnd) << ", which the tileset's " << out.tileCount << " tiles do not have: ignored.";
+     }
+     if (classified) out.shapes = std::move(shapes);

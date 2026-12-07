@@ -1,0 +1,10 @@
+--- a/src/core/PhysicsSystem.cpp
++++ b/src/core/PhysicsSystem.cpp
+@@ -539,7 +539,6 @@
+     if (!registry.all_of<TransformComponent>(entity)) return nullptr;
+     auto* body = registry.try_get<RigidBodyComponent>(entity);
+     if (body == nullptr || body->isKinematic || !(body->mass > 0.0f)) return nullptr;
+-    if (Activation::Any(registry) && !Activation::IsActive(registry, entity)) return nullptr;
+     return body;
+ }
+ 

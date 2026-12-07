@@ -1,0 +1,11 @@
+--- a/src/core/CharacterController.cpp
++++ b/src/core/CharacterController.cpp
+@@ -289,7 +289,7 @@
+     if (wasGrounded && !jumping) {
+         if (walking <= kIdleSpeed) {
+             // Idle on a floor within the limit: no downhill component, held where it stands (the floor snap keeps it on the floor if the floor moves).
+-            if (controller->stopOnSlope) wanted = lockOut(horizontal);
++            
+         } else if (controller->constantSpeedOnSlope) {
+             // Along the floor, at the speed it walks on the flat: the horizontal wish carried into the floor's plane along `up`, then rescaled to its own length.
+             const glm::vec3 normal = state.floorNormal;   // zero where there was no floor: `facing` is then 0 and the wish is left as it is

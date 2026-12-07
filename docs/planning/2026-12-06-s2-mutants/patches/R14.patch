@@ -1,0 +1,11 @@
+--- a/src/core/CharacterController.cpp
++++ b/src/core/CharacterController.cpp
+@@ -614,7 +614,7 @@
+     const float scaleLateral = std::max(glm::length(glm::vec3(model[0])), glm::length(glm::vec3(model[2])));
+     const float scaleUp = glm::length(glm::vec3(model[1]));
+     if (!std::isfinite(scaleLateral) || !std::isfinite(scaleUp)) return false;
+-    if (newHeight * scaleUp < 2.0f * capsule->radius * scaleLateral) return false;
++    if (newHeight < 2.0f * capsule->radius) return false;
+     const float old = capsule->height;
+     if (newHeight == old) return true;
+ 

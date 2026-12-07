@@ -1,0 +1,11 @@
+--- a/src/core/PhysicsSystem.cpp
++++ b/src/core/PhysicsSystem.cpp
+@@ -588,7 +588,7 @@
+         const glm::vec3 column = glm::vec3(world[axis]);
+         const float length = glm::length(column);
+         axes[axis] = length > 1e-6f ? column / length : glm::vec3(axis == 0, axis == 1, axis == 2);
+-        basis[axis] = axes[axis];
++        basis[axis] = glm::vec3(axis == 0, axis == 1, axis == 2);
+         if (shape != Shape::Hull) localHalfExtent[axis] = half[axis] * length;
+     }
+     if (shape == Shape::Hull) {

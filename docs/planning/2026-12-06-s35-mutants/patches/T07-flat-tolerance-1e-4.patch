@@ -1,0 +1,13 @@
+diff --git a/src/core/TileGrid.cpp b/src/core/TileGrid.cpp
+index ca474b8..9510804 100644
+--- a/src/core/TileGrid.cpp
++++ b/src/core/TileGrid.cpp
+@@ -22,7 +22,7 @@ constexpr float kSameNormalCos = 1.0f - 1.0e-6f;
+ // milliradians), and the narrowphase answers with the body's own face axis for some cells and the cell's for others, so the normals of one resting face differ by the
+ // body's tilt. At 1e-4 that resting crate was "not flat" on and off, was reduced to its deepest four instead of a spread, and was kicked awake every few seconds.
+ // A slope meeting a flat cell differs by 45 degrees, far past it.
+-constexpr float kFlatRun = 0.02f;
++constexpr float kFlatRun = 1.0e-4f;
+ 
+ // Two depths this close (in cell units: a tenth of a millimetre of a cell a metre across) are equally deep, for choosing where the spread of a flat run starts.
+ constexpr float kDepthTie = 1.0e-4f;

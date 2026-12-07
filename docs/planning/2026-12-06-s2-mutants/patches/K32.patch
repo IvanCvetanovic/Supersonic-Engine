@@ -1,0 +1,11 @@
+--- a/src/core/CharacterController.cpp
++++ b/src/core/CharacterController.cpp
+@@ -339,7 +339,7 @@
+         while (casts < kMaxCasts) {
+             ++casts;
+             const ShapeCastHit inside = caster.cast(position, -up * 1.0e-3f);
+-            if (!(inside.hit && inside.startsOverlapping) || !pushOut(inside)) break;
++            if (!inside.hit || !pushOut(inside)) break;
+         }
+     }
+ 

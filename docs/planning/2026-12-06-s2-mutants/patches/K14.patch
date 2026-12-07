@@ -1,0 +1,11 @@
+--- a/src/core/CharacterController.cpp
++++ b/src/core/CharacterController.cpp
+@@ -397,7 +397,7 @@
+             if (acrossLength >= 1.0e-4f) {
+                 const glm::vec3 forwardDirection = across / acrossLength;
+                 const ShapeCastHit overhead = caster.cast(position, up * stepHeight);
+-                const float lift = overhead.hit ? (overhead.startsOverlapping ? 0.0f : overhead.distance) : stepHeight;
++                (void)overhead; const float lift = stepHeight;
+                 if (lift >= 1.0e-3f) {
+                     const glm::vec3 raised = position + up * lift;
+                     const float look = std::max(acrossLength, caster.reach);

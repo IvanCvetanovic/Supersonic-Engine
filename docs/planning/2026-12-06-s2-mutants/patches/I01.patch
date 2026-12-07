@@ -1,0 +1,11 @@
+--- a/src/core/PhysicsSystem.cpp
++++ b/src/core/PhysicsSystem.cpp
+@@ -618,7 +618,7 @@
+ bool PhysicsSystem::AddImpulse(entt::registry& registry, entt::entity entity, const glm::vec3& impulse) {
+     RigidBodyComponent* body = dynamicBodyOf(registry, entity);
+     if (body == nullptr || !finite3(impulse)) return false;
+-    body->velocity += impulse * inverseMassOf(body) * linearFactorOf(body);
++    body->velocity += impulse * linearFactorOf(body);
+     return true;
+ }
+ 

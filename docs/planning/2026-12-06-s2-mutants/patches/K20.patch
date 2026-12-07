@@ -1,0 +1,11 @@
+--- a/src/core/CharacterController.cpp
++++ b/src/core/CharacterController.cpp
+@@ -141,8 +141,6 @@
+                 if (a.startsOverlapping) best = i;
+             } else if (a.startsOverlapping && a.penetration != b.penetration) {
+                 if (a.penetration > b.penetration) best = i;
+-            } else if (entt::to_entity(a.entity) < entt::to_entity(b.entity)) {
+-                best = i;
+             }
+         }
+         return scratch[best];

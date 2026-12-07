@@ -2652,6 +2652,153 @@ static void testATextLabelsAlignmentIsWrittenOnlyWhenChosen() {
               "an unknown alignment loads as Center");
 }
 
+// S2: the three opt-in RigidBody keys are written only when one is not its default (a body that sets none writes the block it always did, byte for byte, which the case above compares), a body that
+// sets them writes exactly the ones that are not default, and every one reads back to the bit; a scene written before the keys existed reads as the defaults. And the controller: its authored fields
+// under "CharacterController", none of its state, a default controller writes a block of defaults, and a scene with no such object has no component.
+static void testTheOptInBodyKeysAndTheControllerBlockRoundTrip() {
+    entt::registry registry;
+    const auto plainEntity = registry.create();
+    registry.emplace<TagComponent>(plainEntity, "Plain");
+    registry.emplace<TransformComponent>(plainEntity);
+    registry.emplace<RigidBodyComponent>(plainEntity);
+    const std::string plain = SceneSerializer::SerializeToString(registry);
+    CHECK_MSG(plain.find("GravityScale") == std::string::npos && plain.find("MaxLinearSpeed") == std::string::npos && plain.find("MaxFallSpeed") == std::string::npos,
+              "a body at the defaults writes none of the three keys");
+    CHECK_MSG(plain.find("CharacterController") == std::string::npos, "and a scene with no controller writes none");
+
+    registry.get<RigidBodyComponent>(plainEntity).gravityScale = 2.25f;
+    const std::string onlyScale = SceneSerializer::SerializeToString(registry);
+    CHECK_MSG(onlyScale.find("\"GravityScale\": 2.25") != std::string::npos && onlyScale.find("MaxLinearSpeed") == std::string::npos && onlyScale.find("MaxFallSpeed") == std::string::npos,
+              "one non-default field writes that key and not the other two");
+    registry.get<RigidBodyComponent>(plainEntity).maxLinearSpeed = 40.5f;
+    registry.get<RigidBodyComponent>(plainEntity).maxFallSpeed = 0.3f;
+
+    const auto hero = registry.create();
+    registry.emplace<TagComponent>(hero, "Hero");
+    registry.emplace<TransformComponent>(hero);
+    registry.emplace<RigidBodyComponent>(hero).isKinematic = true;
+    {
+        auto& controller = registry.emplace<CharacterControllerComponent>(hero);
+        controller.up = glm::vec3(0.0f, 0.0f, -1.0f);
+        controller.maxSlopeDegrees = 33.25f;
+        controller.stepHeight = 0.35f;
+        controller.skinWidth = 0.0123f;
+        controller.snapDistance = 0.4f;
+        controller.maxSlides = 9;
+        controller.stopOnSlope = false;
+        controller.constantSpeedOnSlope = false;
+        controller.inheritPlatformVelocity = false;
+        controller.pushImpulse = 12.5f;
+        controller.state.grounded = true;
+        controller.state.ticksSinceGrounded = 5;
+    }
+    const auto defaultsOnly = registry.create();
+    registry.emplace<TagComponent>(defaultsOnly, "Defaults");
+    registry.emplace<CharacterControllerComponent>(defaultsOnly);
+
+    const std::string text = SceneSerializer::SerializeToString(registry);
+    CHECK_MSG(text.find("\"CharacterController\"") != std::string::npos, "the controller is written");
+    CHECK_MSG(text.find("Grounded") == std::string::npos && text.find("FloorNormal") == std::string::npos && text.find("TicksSinceGrounded") == std::string::npos,
+              "and none of its runtime state");
+
+    entt::registry loaded;
+    CHECK(SceneSerializer::DeserializeFromString(loaded, text).ok);
+    bool sawPlain = false, sawHero = false, sawDefaults = false;
+    for (auto e : loaded.view<TagComponent>()) {
+        const std::string& name = loaded.get<TagComponent>(e).tag;
+        if (name == "Plain") {
+            sawPlain = true;
+            const auto& body = loaded.get<RigidBodyComponent>(e);
+            CHECK_MSG(body.gravityScale == 2.25f && body.maxLinearSpeed == 40.5f && body.maxFallSpeed == 0.3f, "the three keys read back to the bit");
+            CHECK_MSG(!loaded.all_of<CharacterControllerComponent>(e), "a body with no controller object has no controller");
+        } else if (name == "Hero") {
+            sawHero = true;
+            const auto* controller = loaded.try_get<CharacterControllerComponent>(e);
+            CHECK_MSG(controller != nullptr, "the controller is read");
+            if (controller != nullptr) {
+                CHECK_MSG(controller->up == glm::vec3(0.0f, 0.0f, -1.0f) && controller->maxSlopeDegrees == 33.25f && controller->stepHeight == 0.35f && controller->skinWidth == 0.0123f &&
+                              controller->snapDistance == 0.4f && controller->maxSlides == 9 && !controller->stopOnSlope && !controller->constantSpeedOnSlope &&
+                              !controller->inheritPlatformVelocity && controller->pushImpulse == 12.5f,
+                          "every authored field reads back to the bit");
+                CHECK_MSG(!controller->state.grounded && controller->state.ticksSinceGrounded == 0u && controller->state.floorEntity == entt::null, "and the state is the reset one");
+            }
+        } else if (name == "Defaults") {
+            sawDefaults = true;
+            const auto* controller = loaded.try_get<CharacterControllerComponent>(e);
+            CHECK_MSG(controller != nullptr && controller->maxSlopeDegrees == 46.0f && controller->skinWidth == 0.02f && controller->maxSlides == 4 && controller->stopOnSlope &&
+                          controller->constantSpeedOnSlope && controller->inheritPlatformVelocity && controller->up == glm::vec3(0.0f, 1.0f, 0.0f),
+                      "a default controller comes back as the defaults");
+        }
+    }
+    CHECK_MSG(sawPlain && sawHero && sawDefaults, "all three entities came back");
+
+    // A scene from before the keys reads the defaults; a controller object with a wrong value reads the default for that key and keeps the rest.
+    entt::registry older;
+    CHECK(SceneSerializer::DeserializeFromString(older, plain).ok);
+    int olderBodies = 0;
+    for (auto e : older.view<RigidBodyComponent>()) {
+        ++olderBodies;
+        CHECK_MSG(older.get<RigidBodyComponent>(e).gravityScale == 1.0f && older.get<RigidBodyComponent>(e).maxLinearSpeed == 0.0f && older.get<RigidBodyComponent>(e).maxFallSpeed == 0.0f,
+                  "a body with no new keys reads the defaults");
+    }
+    CHECK_MSG(olderBodies > 0, "and the scene without the keys had bodies to read them from (the loop above ran)");
+    // A controller object with NO keys reads every field as its default: the hero's block emptied.
+    {
+        std::string emptied = text;
+        const size_t heroAt = emptied.find("\"Tag\": \"Hero\"");
+        const size_t open = heroAt == std::string::npos ? std::string::npos : emptied.find("\"CharacterController\": {", heroAt);
+        const size_t close = open == std::string::npos ? std::string::npos : emptied.find("}", open);
+        CHECK_MSG(close != std::string::npos, "the hero's controller block is in the text");
+        if (close != std::string::npos) {
+            emptied.replace(open, close - open + 1, "\"CharacterController\": { }");
+            entt::registry empty;
+            CHECK(SceneSerializer::DeserializeFromString(empty, emptied).ok);
+            bool sawEmptyHero = false;
+            for (auto e : empty.view<CharacterControllerComponent>()) {
+                if (empty.get<TagComponent>(e).tag != "Hero") continue;
+                sawEmptyHero = true;
+                const auto& c = empty.get<CharacterControllerComponent>(e);
+                CHECK_MSG(c.up == glm::vec3(0.0f, 1.0f, 0.0f) && c.maxSlopeDegrees == 46.0f && c.stepHeight == 0.0f && c.skinWidth == 0.02f && c.snapDistance == 0.1f && c.maxSlides == 4 &&
+                              c.stopOnSlope && c.constantSpeedOnSlope && c.inheritPlatformVelocity && c.pushImpulse == 0.0f,
+                          "an empty controller object reads every field as its default");
+            }
+            CHECK_MSG(sawEmptyHero, "the hero came back with an empty controller object (a lost entity checks nothing)");
+        }
+    }
+    std::string wrong = text;
+    const size_t at = wrong.find("\"MaxSlides\": 9");
+    CHECK_MSG(at != std::string::npos, "the key the next check spells wrongly is written");
+    if (at != std::string::npos) wrong.replace(at, std::string("\"MaxSlides\": 9").size(), "\"MaxSlides\": \"many\"");
+    entt::registry bad;
+    CHECK(SceneSerializer::DeserializeFromString(bad, wrong).ok);
+    bool sawBadHero = false;
+    for (auto e : bad.view<CharacterControllerComponent>()) {
+        if (bad.get<TagComponent>(e).tag != "Hero") continue;
+        sawBadHero = true;
+        CHECK_MSG(bad.get<CharacterControllerComponent>(e).maxSlides == 4 && bad.get<CharacterControllerComponent>(e).stepHeight == 0.35f, "a value of the wrong kind is the default for that key, and the others are read");
+    }
+    CHECK_MSG(sawBadHero, "the hero came back with its wrong-kinded key (a lost entity checks nothing)");
+
+    // A number that no int holds is converted by the defined rule of core/JsonInts.hpp (saturate), never by a cast that is undefined behaviour and gives -2147483648 on one machine and
+    // 2147483647 on another: "MaxSlides": 1e10 means "a lot" and is read as a lot.
+    const auto maxSlidesOf = [&](const char* number) {
+        std::string edited = text;
+        const size_t where = edited.find("\"MaxSlides\": 9");
+        if (where != std::string::npos) edited.replace(where, std::string("\"MaxSlides\": 9").size(), std::string("\"MaxSlides\": ") + number);
+        entt::registry registry2;
+        CHECK(SceneSerializer::DeserializeFromString(registry2, edited).ok);
+        for (auto e : registry2.view<CharacterControllerComponent>()) {
+            if (registry2.get<TagComponent>(e).tag == "Hero") return registry2.get<CharacterControllerComponent>(e).maxSlides;
+        }
+        return -1;
+    };
+    CHECK_MSG(maxSlidesOf("1e10") == std::numeric_limits<int>::max() && maxSlidesOf("3000000000") == std::numeric_limits<int>::max() && maxSlidesOf("2147483648") == std::numeric_limits<int>::max(),
+              "a MaxSlides past the int range saturates high on every machine (1e10, 3e9 and 2^31)");
+    CHECK_MSG(maxSlidesOf("-1e10") == std::numeric_limits<int>::min() && maxSlidesOf("-2147483649") == std::numeric_limits<int>::min(), "and low");
+    CHECK_MSG(maxSlidesOf("5.9") == 5 && maxSlidesOf("0") == 0 && maxSlidesOf("-3") == -3, "an in-range number truncates toward zero as it always did");
+    // What Move makes of a saturated one: held to 1..16 (a scene that says 1e10 walks, a scene that says -1e10 gets one slide), checked in test_character.
+}
+
 static void testIntegrateAfterSolveIsWrittenOnlyWhenSet() {
     // RigidBodyComponent::integrateAfterSolve is Box2D's order of a step for one
     // body, and a body that never asks for it has nothing to say. A scene saved
@@ -3341,9 +3488,147 @@ static void testFlatPrefabFileBytesAreUnchangedByTreePrefabs() {
     CHECK_MSG(text.str() == expected, "the flat prefab's bytes moved:\n" + text.str());
 }
 
+// S35: the three components of tile collision round trip with their authored fields, write nothing when absent, write only what they hold (an empty shape table is no
+// key), keep their runtime state out of the file, and a file can say anything: a table or a path longer than any a game wants is cut, a shape that is not a byte is Solid,
+// and a platform with no waypoints is a platform that goes nowhere.
+static void testTheTileColliderTheOneWayPlatformAndTheMovingPlatformRoundTrip() {
+    entt::registry registry;
+    const auto plain = registry.create();
+    registry.emplace<TagComponent>(plain, "Plain");
+    registry.emplace<TransformComponent>(plain);
+    registry.emplace<TilemapComponent>(plain);
+    const std::string before = SceneSerializer::SerializeToString(registry);
+    CHECK_MSG(before.find("TilemapCollider") == std::string::npos && before.find("OneWayPlatform") == std::string::npos && before.find("MovingPlatform") == std::string::npos,
+              "a scene with none of them writes none of the three keys");
+
+    const auto grid = registry.create();
+    registry.emplace<TagComponent>(grid, "Grid");
+    registry.emplace<TransformComponent>(grid);
+    registry.emplace<TilemapComponent>(grid).Resize(3, 2);
+    {
+        auto& collider = registry.emplace<TilemapColliderComponent>(grid);
+        collider.isTrigger = true;
+        collider.layer = 4u;
+        collider.collidesWith = 0xF0u;
+        collider.thickness = 3.5f;
+        collider.shapes = {1, 0, 3, 2, 1};
+    }
+    const auto bare = registry.create();
+    registry.emplace<TagComponent>(bare, "Bare");
+    registry.emplace<TransformComponent>(bare);
+    registry.emplace<TilemapComponent>(bare);
+    registry.emplace<TilemapColliderComponent>(bare);
+    const auto ledge = registry.create();
+    registry.emplace<TagComponent>(ledge, "Ledge");
+    registry.emplace<TransformComponent>(ledge);
+    registry.emplace<OneWayPlatformComponent>(ledge).normal = glm::vec3(0.0f, 0.0f, -1.0f);
+    const auto lift = registry.create();
+    registry.emplace<TagComponent>(lift, "Lift");
+    registry.emplace<TransformComponent>(lift);
+    {
+        auto& platform = registry.emplace<MovingPlatformComponent>(lift);
+        platform.waypoints = {glm::vec3(0.0f, 1.0f, 0.0f), glm::vec3(4.5f, 1.0f, -2.0f), glm::vec3(4.5f, 6.0f, 0.125f)};
+        platform.speed = 3.25f;
+        platform.pingPong = false;
+        platform.pauseTicks = 45;
+        platform.segment = 2;
+        platform.along = 1.5f;
+        platform.pauseLeft = 7;
+    }
+    const auto still = registry.create();
+    registry.emplace<TagComponent>(still, "Still");
+    registry.emplace<TransformComponent>(still);
+    registry.emplace<MovingPlatformComponent>(still);
+
+    const std::string text = SceneSerializer::SerializeToString(registry);
+    CHECK_MSG(text.find("\"TilemapCollider\"") != std::string::npos && text.find("\"OneWayPlatform\"") != std::string::npos && text.find("\"MovingPlatform\"") != std::string::npos,
+              "the three keys are written");
+    CHECK_MSG(text.find("Segment") == std::string::npos && text.find("Along") == std::string::npos && text.find("PauseLeft") == std::string::npos, "and none of the platform's runtime state");
+    CHECK_MSG(text.find("\"Shapes\": [1, 0, 3, 2, 1]") != std::string::npos, "the table is an integer array");
+    const size_t bareAt = text.find("\"Bare\"");
+    const size_t bareCollider = bareAt == std::string::npos ? std::string::npos : text.find("\"TilemapCollider\"", bareAt);
+    CHECK_MSG(bareCollider != std::string::npos && text.find("\"Shapes\"", bareCollider) > text.find("}", bareCollider) , "an empty table writes no Shapes key");
+
+    entt::registry loaded;
+    CHECK(SceneSerializer::DeserializeFromString(loaded, text).ok);
+    const auto named = [&](const char* name) {
+        for (auto e : loaded.view<TagComponent>()) {
+            if (loaded.get<TagComponent>(e).tag == name) return e;
+        }
+        return entt::entity{entt::null};
+    };
+    const auto* g = loaded.try_get<TilemapColliderComponent>(named("Grid"));
+    CHECK_MSG(g != nullptr && g->isTrigger && g->layer == 4u && g->collidesWith == 0xF0u && g->thickness == 3.5f && g->shapes == std::vector<uint8_t>({1, 0, 3, 2, 1}),
+              "the collider reads back to the bit");
+    const auto* b = loaded.try_get<TilemapColliderComponent>(named("Bare"));
+    CHECK_MSG(b != nullptr && !b->isTrigger && b->layer == CollisionLayer::kDefault && b->collidesWith == CollisionLayer::kAll && b->thickness == 2.0f && b->shapes.empty(),
+              "a default collider comes back as the defaults");
+    CHECK_MSG(!loaded.all_of<TilemapColliderComponent>(named("Plain")), "a map with no collider object has none");
+    const auto* o = loaded.try_get<OneWayPlatformComponent>(named("Ledge"));
+    CHECK_MSG(o != nullptr && o->normal == glm::vec3(0.0f, 0.0f, -1.0f), "the one-way normal reads back");
+    const auto* m = loaded.try_get<MovingPlatformComponent>(named("Lift"));
+    CHECK_MSG(m != nullptr && m->waypoints.size() == 3 && m->waypoints[1] == glm::vec3(4.5f, 1.0f, -2.0f) && m->waypoints[2] == glm::vec3(4.5f, 6.0f, 0.125f) && m->speed == 3.25f &&
+                  !m->pingPong && m->pauseTicks == 45,
+              "the platform's path and its authored fields read back to the bit");
+    CHECK_MSG(m != nullptr && m->segment == 0u && m->along == 0.0f && m->pauseLeft == 0, "and the runtime state is the reset one");
+    const auto* s = loaded.try_get<MovingPlatformComponent>(named("Still"));
+    CHECK_MSG(s != nullptr && s->waypoints.empty() && s->speed == 2.0f && s->pingPong && s->pauseTicks == 0, "a default platform comes back as the defaults");
+
+    // Written again, the same bytes.
+    CHECK_MSG(SceneSerializer::SerializeToString(loaded) == text, "a second write of what was read is the same text");
+
+    // A file can say anything: a value past a byte is Solid (255, not a wrap into another shape), an object with no keys is the defaults, and a path or a table longer
+    // than any game wants is cut.
+    std::string many = "[";
+    for (int i = 0; i < 70000; ++i) many += (i == 0 ? "" : ",") + std::string(i == 0 ? "300" : "2");
+    many += "]";
+    std::string points = "[";
+    for (int i = 0; i < 5000; ++i) points += (i == 0 ? "" : ",") + std::string("[0,0,0]");
+    points += "]";
+    const std::string hostile = std::string("{\"Entities\": [{\"Tag\": \"A\", \"Transform\": {}, \"TilemapCollider\": {\"Thickness\": 1.0, \"Shapes\": ") + many +
+                                "}, \"OneWayPlatform\": {}, \"MovingPlatform\": {\"Waypoints\": " + points + ", \"PauseTicks\": 1e30}}]}";
+    entt::registry odd;
+    Log::Clear();
+    const auto result = SceneSerializer::DeserializeFromString(odd, hostile);
+    // The cut says so, once for each: a game that loses half its table is told how many entries there were and how many it kept.
+    {
+        int tableSaid = 0, pathSaid = 0;
+        for (const Log::Entry& entry : Log::Snapshot()) {
+            if (entry.level != Log::Level::Warning || entry.category != "ComponentCodec") continue;
+            tableSaid += entry.message.find("shape table has 70000 entries; keeping the first 65536") != std::string::npos ? 1 : 0;
+            pathSaid += entry.message.find("moving platform has 5000 waypoints; keeping the first 4096") != std::string::npos ? 1 : 0;
+        }
+        CHECK_MSG(tableSaid == 1 && pathSaid == 1, "the cut of a table and of a path is a warning that says the sizes: " + std::to_string(tableSaid) + ", " + std::to_string(pathSaid));
+    }
+    CHECK_MSG(result.ok, "a scene with an oversized table and path loads: " + result.message);
+    for (auto e : odd.view<TilemapColliderComponent>()) {
+        const auto& collider = odd.get<TilemapColliderComponent>(e);
+        CHECK_MSG(collider.shapes.size() == TilemapComponent::kMaxCells, "the table is cut at the most cells a map has: " + std::to_string(collider.shapes.size()));
+        CHECK_MSG(collider.shapes[0] == 255u && collider.shapes[1] == 2u, "a shape past a byte is 255 (Solid), and the rest are as written");
+        CHECK_MSG(odd.get<OneWayPlatformComponent>(e).normal == glm::vec3(0.0f, 1.0f, 0.0f), "an empty one-way object has the default normal");
+        CHECK_MSG(odd.get<MovingPlatformComponent>(e).waypoints.size() == 4096u, "a path is cut at 4096 waypoints");
+        CHECK_MSG(odd.get<MovingPlatformComponent>(e).pauseTicks == 2147483647, "and a pause that does not fit saturates");
+    }
+
+    // A file that says nothing about a key gets the component's default for it (a hand-written scene, an older file): an EMPTY collider object is thickness 2, the default layer and mask and no
+    // table, which is not what writing the keys of a default would have to agree with by luck.
+    entt::registry sparse;
+    CHECK(SceneSerializer::DeserializeFromString(sparse, "{\"Entities\": [{\"Tag\": \"Sparse\", \"Transform\": {}, \"TilemapCollider\": {}}]}").ok);
+    size_t sparseSeen = 0;
+    for (auto e : sparse.view<TilemapColliderComponent>()) {
+        ++sparseSeen;
+        const auto& collider = sparse.get<TilemapColliderComponent>(e);
+        CHECK_MSG(collider.thickness == 2.0f && !collider.isTrigger && collider.layer == CollisionLayer::kDefault && collider.collidesWith == CollisionLayer::kAll && collider.shapes.empty(),
+                  "an empty collider object is the defaults: thickness " + std::to_string(collider.thickness));
+    }
+    CHECK_EQ(sparseSeen, 1u);
+}
+
 static void runTests() {
     testGroupsAreWrittenSortedAfterTheTagAndOnlyWhenThereAreAny();
     testIntegrateAfterSolveIsWrittenOnlyWhenSet();
+    testTheOptInBodyKeysAndTheControllerBlockRoundTrip();
+    testTheTileColliderTheOneWayPlatformAndTheMovingPlatformRoundTrip();
     testInstantiatingAPrefabTwiceParsesItOnce();
     testSavingAPrefabInvalidatesWhatWasParsedFromIt();
     testABrokenPrefabIsNotCached();
@@ -3409,4 +3694,4 @@ static void runTests() {
     testFlatPrefabFileBytesAreUnchangedByTreePrefabs();
 }
 
-TEST_MAIN("test_serialize", 860)
+TEST_MAIN("test_serialize", 940)

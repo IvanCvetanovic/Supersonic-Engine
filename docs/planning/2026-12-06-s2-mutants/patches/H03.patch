@@ -1,0 +1,11 @@
+--- a/src/core/StateHash.cpp
++++ b/src/core/StateHash.cpp
+@@ -317,7 +317,7 @@
+             hash = mixVec3(hash, state.floorNormal);
+             hash = mixVec3(hash, state.wallNormal);
+             hash = mixVec3(hash, state.floorVelocity);
+-            hash = mixVec3(hash, state.floorLocalPoint);
++            
+             hash = mixVec3(hash, state.floorPosition);
+             hash = mixVec3(hash, state.floorRotation);
+             hash = mixVec3(hash, state.floorScale);

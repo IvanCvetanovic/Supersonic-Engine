@@ -1,0 +1,11 @@
+--- a/src/core/ComponentCodec.cpp
++++ b/src/core/ComponentCodec.cpp
+@@ -1102,7 +1102,7 @@
+         auto& controller = registry.emplace_or_replace<CharacterControllerComponent>(entity);
+         controller.up = readVec3(c["Up"], glm::vec3(0.0f, 1.0f, 0.0f));
+         controller.maxSlopeDegrees = c["MaxSlopeDegrees"].AsFloat(46.0f);
+-        controller.stepHeight = c["StepHeight"].AsFloat(0.0f);
++        controller.stepHeight = c["StepHeight"].AsFloat(0.3f);
+         controller.skinWidth = c["SkinWidth"].AsFloat(0.02f);
+         controller.snapDistance = c["SnapDistance"].AsFloat(0.1f);
+         controller.maxSlides = static_cast<int>(c["MaxSlides"].AsFloat(4.0f));

@@ -1,0 +1,15 @@
+diff --git a/src/core/CharacterController.cpp b/src/core/CharacterController.cpp
+index bba0a24..3929571 100644
+--- a/src/core/CharacterController.cpp
++++ b/src/core/CharacterController.cpp
+@@ -191,7 +191,9 @@ bool passesOneWay(const AcceptState& state, const ShapeCastHit& candidate) {
+ // cast are still obstacles. The decision is passesOneWay's; the rest of acceptHit is about whole entities.
+ bool acceptPartHit(void* user, const ShapeCastHit& candidate) {
+     const auto* state = static_cast<const AcceptState*>(user);
+-    return state->registry == nullptr || !passesOneWay(*state, candidate);
++    (void)state;
++    (void)candidate;
++    return true;
+ }
+ 
+ bool acceptHit(void* user, const ShapeCastHit& candidate) {

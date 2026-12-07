@@ -1,0 +1,13 @@
+diff --git a/src/core/PhysicsSystem.cpp b/src/core/PhysicsSystem.cpp
+index d922d06..4d4645f 100644
+--- a/src/core/PhysicsSystem.cpp
++++ b/src/core/PhysicsSystem.cpp
+@@ -1398,7 +1398,7 @@ void PhysicsSystem::Update(entt::registry& registry, float deltaTime,
+     // map is where it collides and the broadphase does not lose a pair at one edge.
+     for (auto entity : registry.view<TilemapColliderComponent>()) {
+         if (registry.any_of<BoxColliderComponent, CapsuleColliderComponent, SphereColliderComponent, ConvexHullColliderComponent,
+-                            HeightfieldColliderComponent>(entity)) continue;
++                            HeightfieldColliderComponent>(entity) && false) continue;
+         if (inactive(entity)) continue;
+ 
+         auto* transform = registry.try_get<TransformComponent>(entity);

@@ -2657,6 +2657,74 @@ static void testNonDefaultSolverSettingsAreInTheHashOnlyWhenSet() {
 // transform, then SetActive(true) in the same step - exists because of the first half. Pinned here first, on an entity
 // that is simply active, so that the later cases can say "exactly as for an active entity".
 
+// S2: the three opt-in RigidBody fields reach the hash only when one of them is not its default. A body at the defaults hashes exactly as it did before the fields existed (the
+// canonical scene's pin above is the proof for a whole world; this is the statement for one body), setting any one of them moves the hash, setting it back restores the number, and the
+// value is folded and not only the fact that it is set (two different gravity scales are two different states). They are state by the rule at the top of StateHash.hpp: game code
+// writes them at run time (a fall multiplier switched on at the apex) and a later tick reads them.
+static void testTheOptInBodyFieldsAreInTheHashOnlyWhenSet() {
+    entt::registry registry;
+    const entt::entity body = registry.create();
+    registry.emplace<TransformComponent>(body).position = glm::vec3(1.0f, 2.0f, 3.0f);
+    registry.emplace<RigidBodyComponent>(body).velocity = glm::vec3(0.5f, 0.0f, 0.0f);
+    const uint64_t plain = StateHash::Compute(registry);
+
+    // The fields exist and are at their defaults: no change from a registry whose body never heard of them (the hash reads only what a tick writes).
+    auto& rigid = registry.get<RigidBodyComponent>(body);
+    CHECK_MSG(rigid.gravityScale == 1.0f && rigid.maxLinearSpeed == 0.0f && rigid.maxFallSpeed == 0.0f, "the defaults are 1, 0 and 0");
+    CHECK_MSG(StateHash::Compute(registry) == plain, "a body at the defaults hashes as it did");
+
+    rigid.gravityScale = 2.0f;
+    const uint64_t scaled = StateHash::Compute(registry);
+    CHECK_MSG(scaled != plain, "a gravity scale of 2 moves the hash");
+    rigid.gravityScale = 3.0f;
+    CHECK_MSG(StateHash::Compute(registry) != scaled, "and a gravity scale of 3 is another state, not the same flag");
+    rigid.gravityScale = 1.0f;
+    CHECK_MSG(StateHash::Compute(registry) == plain, "set back to 1, the hash is the old number");
+
+    rigid.maxLinearSpeed = 20.0f;
+    const uint64_t limited = StateHash::Compute(registry);
+    CHECK_MSG(limited != plain, "a speed limit moves the hash");
+    rigid.maxLinearSpeed = 0.0f;
+    CHECK_MSG(StateHash::Compute(registry) == plain, "and set back to 0 restores it");
+
+    rigid.maxFallSpeed = 12.0f;
+    const uint64_t falling = StateHash::Compute(registry);
+    CHECK_MSG(falling != plain && falling != limited, "a fall limit moves it too, to another number than the speed limit does");
+    rigid.maxFallSpeed = 13.0f;
+    CHECK_MSG(StateHash::Compute(registry) != falling, "a fall limit of 13 is another state than 12: the value is folded");
+    rigid.maxFallSpeed = 0.0f;
+    CHECK_MSG(StateHash::Compute(registry) == plain, "and set back to 0 restores it");
+    rigid.maxLinearSpeed = 21.0f;
+    CHECK_MSG(StateHash::Compute(registry) != limited, "a speed limit of 21 is another state than 20");
+    rigid.maxLinearSpeed = 0.0f;
+
+    // The three are three terms: the same number in another field is another state.
+    rigid.maxLinearSpeed = 12.0f;
+    CHECK_MSG(StateHash::Compute(registry) != falling, "12 as a speed limit is not 12 as a fall limit");
+    rigid.maxLinearSpeed = 0.0f;
+
+    // A pin, because "moves the hash" cannot see the framing: this world of one body, with all three set, hashes to this number on every machine. It holds the domain tag, the order of the
+    // three and the width of each (a block that kept the numbers and lost its tag would still move the hash, and would not be this one). Made by this card, with GCC 13.3 and Clang 18.
+    rigid.gravityScale = 2.5f;
+    rigid.maxLinearSpeed = 7.0f;
+    rigid.maxFallSpeed = 3.0f;
+    const uint64_t pinned = StateHash::Compute(registry);
+    std::printf("    the one-body world with all three limits set: %016llx\n", static_cast<unsigned long long>(pinned));
+    CHECK_MSG(pinned == 0xe2f0307762ac5271ull, "the one-body world with a gravity scale of 2.5, a speed limit of 7 and a fall limit of 3 is the number this build recorded");
+    rigid.gravityScale = 1.0f;
+    rigid.maxLinearSpeed = 0.0f;
+    rigid.maxFallSpeed = 0.0f;
+    CHECK_MSG(StateHash::Compute(registry) == plain, "and unset again it is the plain world's");
+
+    // Another body is not the one that was set (the seed carries the entity).
+    const entt::entity other = registry.create();
+    registry.emplace<TransformComponent>(other).position = glm::vec3(1.0f, 2.0f, 3.0f);
+    registry.emplace<RigidBodyComponent>(other).velocity = glm::vec3(0.5f, 0.0f, 0.0f);
+    const uint64_t two = StateHash::Compute(registry);
+    registry.get<RigidBodyComponent>(other).gravityScale = 0.0f;
+    CHECK_MSG(StateHash::Compute(registry) != two, "a hover on the second body moves the hash of the pair");
+}
+
 static void testInterpolationRuleIsPinnedBeforeActivation() {
     entt::registry registry;
     const entt::entity entity = registry.create();
@@ -2738,7 +2806,8 @@ static void runTests() {
     testTheClockIsDerivedRatherThanAccumulated();
     testNonDefaultSolverSettingsAreInTheHashOnlyWhenSet();
     testIgnoredPairsAreInTheHashOnlyWhenPresent();
+    testTheOptInBodyFieldsAreInTheHashOnlyWhenSet();
     testInterpolationRuleIsPinnedBeforeActivation();
 }
 
-TEST_MAIN("test_determinism", 355)
+TEST_MAIN("test_determinism", 380)

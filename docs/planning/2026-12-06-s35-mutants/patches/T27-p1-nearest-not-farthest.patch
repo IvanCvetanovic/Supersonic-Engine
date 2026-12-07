@@ -1,0 +1,13 @@
+diff --git a/src/core/TileGrid.cpp b/src/core/TileGrid.cpp
+index ca474b8..865b1b8 100644
+--- a/src/core/TileGrid.cpp
++++ b/src/core/TileGrid.cpp
+@@ -443,7 +443,7 @@ void TileGrid::Manifold::Finish() {
+         if (used[i]) continue;
+         const glm::vec3 d = m_candidates[i].position - p0;
+         const float squared = glm::dot(d, d);
+-        if (squared > farthest) { farthest = squared; pick[1] = i; }
++        if (squared < farthest || farthest < 0.0f) { farthest = squared; pick[1] = i; }
+     }
+     used[pick[1]] = true;
+     const glm::vec3 p1 = m_candidates[pick[1]].position;

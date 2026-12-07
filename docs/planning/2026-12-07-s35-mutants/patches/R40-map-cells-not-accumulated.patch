@@ -1,0 +1,12 @@
+diff --git a/src/core/TiledImport.cpp b/src/core/TiledImport.cpp
+index e23f2bd..cd08d70 100644
+--- a/src/core/TiledImport.cpp
++++ b/src/core/TiledImport.cpp
+@@ -353,7 +353,6 @@ bool readLayers(const Json::Array& layers, int depth, Map& map, int& sortKey, ui
+         }
+         // All the layers together, decided from the sizes the layers name and before any of this layer is decoded: a map may have a thousand layers, and a zlib layer of millions
+         // of cells is a few thousand characters of text.
+-        totalCells += width * height;
+         if (totalCells > kMaxMapCells) {
+             error = "layer '" + out.name + "': the layers of the map hold more than " + std::to_string(kMaxMapCells) + " cells in all (this one brings it to " + std::to_string(totalCells) + ")";
+             return false;

@@ -1,0 +1,13 @@
+diff --git a/src/core/TiledImport.cpp b/src/core/TiledImport.cpp
+index e23f2bd..12707c3 100644
+--- a/src/core/TiledImport.cpp
++++ b/src/core/TiledImport.cpp
+@@ -582,7 +582,7 @@ std::vector<entt::entity> Instantiate(entt::registry& registry, const Map& map,
+ 
+     // The same limits as Parse, for the options the caller chose (smaller chunks are more entities), BEFORE anything is allocated or made: a map past them makes nothing.
+     const Cost cost = Measure(map, options);
+-    if (cost.entities > kMaxInstancedEntities || cost.cells > kMaxInstancedCells) {
++    if (cost.entities >= kMaxInstancedEntities || cost.cells > kMaxInstancedCells) {
+         SUPERSONIC_LOG_ERROR("TiledImport") << "The map would make " << cost.entities << " entities holding " << cost.cells << " cells of tilemap, over what an import may make ("
+                                             << kMaxInstancedEntities << " entities, " << kMaxInstancedCells << " cells): nothing was made.";
+         return made;

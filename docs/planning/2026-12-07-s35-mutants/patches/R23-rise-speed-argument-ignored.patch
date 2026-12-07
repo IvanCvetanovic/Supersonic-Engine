@@ -1,0 +1,14 @@
+diff --git a/src/core/OneWay.hpp b/src/core/OneWay.hpp
+index 187665e..36de304 100644
+--- a/src/core/OneWay.hpp
++++ b/src/core/OneWay.hpp
+@@ -49,7 +49,8 @@ inline bool AcceptsContact(const glm::vec3& platformNormal, const glm::vec3& con
+                            float dt, float embedLimit, float riseSpeed = kRiseSpeed) {
+     if (!(glm::dot(contactNormal, platformNormal) >= kFacesCos)) return false;
+     const float along = glm::dot(relativeVelocity, platformNormal);
+-    if (!(along <= riseSpeed)) return false;
++    (void)riseSpeed;
++    if (!(along <= kRiseSpeed)) return false;
+     // `along` is at most a hair above zero here, so this is the depth the mover had BEFORE the step moved it into the platform.
+     const float depthAtStart = depth + along * dt;
+     return depthAtStart <= embedLimit;

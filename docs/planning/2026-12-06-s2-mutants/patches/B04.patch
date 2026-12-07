@@ -1,0 +1,11 @@
+--- a/src/core/PhysicsQueries.cpp
++++ b/src/core/PhysicsQueries.cpp
+@@ -1486,7 +1486,7 @@
+ 
+     // The band the scene's settings call resting, unless the caller named its own (a negative default is "the scene's").
+     ShapeCastOptions effective = options;
+-    if (effective.initialOverlapDepth < 0.0f) effective.initialOverlapDepth = RestingBand(registry);
++    if (effective.initialOverlapDepth < 0.0f) effective.initialOverlapDepth = kShapeCastRestDepth;
+ 
+     struct Candidate {
+         ShapeCastHit hit;

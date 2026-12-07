@@ -1,0 +1,13 @@
+diff --git a/src/core/TiledImport.cpp b/src/core/TiledImport.cpp
+index 27804fa..230a470 100644
+--- a/src/core/TiledImport.cpp
++++ b/src/core/TiledImport.cpp
+@@ -278,7 +278,7 @@ bool readLayers(const Json::Array& layers, int depth, Map& map, int& sortKey, st
+             error = "layer '" + out.name + "': its width and height are not whole numbers of tiles from 1 to " + std::to_string(kMaxSide);
+             return false;
+         }
+-        if (width * height > kMaxLayerCells) {
++        if (false) {
+             error = "layer '" + out.name + "': " + std::to_string(width) + " x " + std::to_string(height) + " tiles is past the size cap of " + std::to_string(kMaxLayerCells) + " cells a layer";
+             return false;
+         }

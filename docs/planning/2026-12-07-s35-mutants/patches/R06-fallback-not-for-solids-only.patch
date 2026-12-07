@@ -1,0 +1,13 @@
+diff --git a/src/core/TileGrid.cpp b/src/core/TileGrid.cpp
+index 46578d6..15c737c 100644
+--- a/src/core/TileGrid.cpp
++++ b/src/core/TileGrid.cpp
+@@ -220,7 +220,7 @@ void collideCell(Context& context, uint32_t column, uint32_t row, const TileGrid
+     if (!found.colliding || found.pointCount == 0) return;
+     const unsigned covered = context.options.seamRule ? coveredFaces(context.map, context.collider, column, row, info) : 0u;
+     if (addCell(context, column, row, info, found, flip, covered) > 0) return;
+-    if (covered == 0u || info.shape != TileShape::Solid) return;
++    if (covered == 0u) return;
+     bool overlapping = false;
+     for (int i = 0; i < found.pointCount; ++i) overlapping = overlapping || found.points[i].penetration >= 0.0f;
+     if (!overlapping) return;

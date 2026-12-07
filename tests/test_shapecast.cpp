@@ -1728,6 +1728,168 @@ void testTheRestingBandEndsWhereItSays() {
     }
 }
 
+// ================================================================================================
+// The band follows the scene (S2, step 0)
+// ================================================================================================
+
+// What one settled body measured: the deepest OverlapShapeHits depth over the last 1.5 s of 5, the pose it ended in, and the default cast (the options a
+// script's shapeCast is given) from that pose straight down.
+struct SettledMeasure {
+    float deepest{0.0f};
+    ShapeCastHit down;
+    ShapeCastHit along;
+    entt::entity floor{entt::null};
+};
+
+// `bodyKind` 0 a box, 1 a capsule, 2 a sphere; `floorKind` 0 a box, 1 flat terrain. The settings are the scene's: they are set in the registry's context
+// and the registry is stepped at the rate they ask for, which is how the app steps a scene that carries them.
+SettledMeasure settleUnderSettings(const PhysicsSettings& settings, int bodyKind, int floorKind) {
+    SettledMeasure measured;
+    entt::registry registry;
+    registry.ctx().emplace<PhysicsSettings>(settings);
+    entt::entity floor = entt::null;
+    if (floorKind == 0) {
+        floor = makeBox(registry, glm::vec3(0.0f, -0.5f, 0.0f), glm::vec3(20.0f, 1.0f, 20.0f));
+    } else {
+        floor = registry.create();
+        registry.emplace<TransformComponent>(floor);
+        registry.emplace<HeightfieldColliderComponent>(floor).heightScale = 0.0f;
+    }
+    entt::entity body = entt::null;
+    switch (bodyKind) {
+    case 0: body = makeBox(registry, glm::vec3(0.3f, 0.8f, -0.2f), glm::vec3(1.0f)); break;
+    case 1: body = makeCapsule(registry, glm::vec3(0.3f, 1.2f, -0.2f), 0.4f, 1.6f); break;
+    default: body = makeSphere(registry, glm::vec3(0.3f, 1.0f, -0.2f), 0.5f); break;
+    }
+    registry.emplace<RigidBodyComponent>(body);
+
+    const float step = 1.0f / settings.solver.stepHz;
+    const int ticks = static_cast<int>(std::lround(5.0f / step));
+    const int measuredFrom = static_cast<int>(std::lround(3.5f / step));
+    QueryFilter self;
+    self.ignore = body;
+    for (int tick = 0; tick < ticks; ++tick) {
+        PhysicsSystem::Update(registry, step);
+        if (tick < measuredFrom) continue;
+        PhysicsShape shape;
+        CHECK(PhysicsShape::OfEntity(registry, body, shape));
+        std::vector<PhysicsSystem::OverlapHit> overlaps;
+        PhysicsSystem::OverlapShapeHits(registry, shape, overlaps, self);
+        for (const PhysicsSystem::OverlapHit& overlap : overlaps) {
+            if (overlap.entity == floor) measured.deepest = std::max(measured.deepest, overlap.depth);
+        }
+    }
+    PhysicsShape settled;
+    CHECK(PhysicsShape::OfEntity(registry, body, settled));
+    measured.down = cast(registry, settled, glm::vec3(0.0f, -1.0f, 0.0f), self);
+    measured.along = cast(registry, settled, glm::vec3(1.0f, 0.0f, 0.5f), self);
+    measured.floor = floor;
+    return measured;
+}
+
+// THE BAND IS THE SCENE'S, NOT A CONSTANT OF THE DEFAULT SETTINGS. kShapeCastRestDepth was measured at the defaults (slop 5 mm, 60 steps a second,
+// 9.81 m/s^2), and S32 made all three of those scene settings: a scene whose slop is 2 cm lets a body rest 2 cm in what it stands on, which is past the
+// 12 mm band, and the cast with its default options (the script ABI's shapeCast, which has no argument for another) then reports an OVERLAP at fraction
+// 0 on every call from a body at rest. This measures the resting depth at slop 0.02, at 30 and 120 steps a second and at three times the gravity, and
+// holds the default cast from each settled pose to be touching and not overlapping, floor and terrain, three body kinds. The numbers it prints are the
+// ones the formula in PhysicsSystem::RestingBand was fitted to.
+void testTheRestingBandFollowsTheScenesSettings() {
+    struct Row {
+        const char* name;
+        float slop;
+        float hz;
+        float gravity;
+    };
+    const Row rows[] = {
+        {"the defaults", 0.005f, 60.0f, 9.81f},
+        {"slop 2 cm", 0.02f, 60.0f, 9.81f},
+        {"slop 5 cm", 0.05f, 60.0f, 9.81f},
+        {"slop 1 mm", 0.001f, 60.0f, 9.81f},
+        {"30 steps a second", 0.005f, 30.0f, 9.81f},
+        {"120 steps a second", 0.005f, 120.0f, 9.81f},
+        {"240 steps a second", 0.005f, 240.0f, 9.81f},
+        {"three times the gravity", 0.005f, 60.0f, 29.43f},
+        {"slop 2 cm, 30 steps a second, three times the gravity", 0.02f, 30.0f, 29.43f},
+        {"slop 1 mm, 120 steps a second, half the gravity", 0.001f, 120.0f, 4.905f},
+    };
+    for (const Row& row : rows) {
+        PhysicsSettings settings;
+        settings.gravity = glm::vec3(0.0f, -row.gravity, 0.0f);
+        settings.solver.slop = row.slop;
+        settings.solver.stepHz = row.hz;
+        float deepestOfRow = 0.0f;
+        for (int floorKind = 0; floorKind < 2; ++floorKind) {
+            for (int bodyKind = 0; bodyKind < 3; ++bodyKind) {
+                const SettledMeasure measured = settleUnderSettings(settings, bodyKind, floorKind);
+                deepestOfRow = std::max(deepestOfRow, measured.deepest);
+                const std::string what = std::string(row.name) + ", " + (bodyKind == 0 ? "a box" : bodyKind == 1 ? "a capsule" : "a sphere") + " on " +
+                                         (floorKind == 0 ? "a box" : "terrain");
+                CHECK_MSG(measured.deepest > 0.0005f, what + ": the settled body was measured inside the floor (the case is not vacuous)");
+                CHECK_MSG(measured.down.hit && measured.down.entity == measured.floor, what + ": cast down, it meets the floor");
+                CHECK_MSG(!measured.down.startsOverlapping, what + ": as touching, not as overlapping (the default options)");
+                CHECK_MSG(measured.down.distance < 2.0e-3f, what + ": at distance 0 (to a tolerance and a hair)");
+                if (!(floorKind == 1 && bodyKind == 0)) CHECK_MSG(!measured.along.hit, what + ": along the floor it rests on: nothing");
+            }
+        }
+        std::printf("    %-58s deepest resting depth %.6f m\n", row.name, deepestOfRow);
+
+        // The number itself, which the touching test cannot pin where the 12 mm floor covers the depth: twice what was measured, and never less than the constant, to a tenth of a millimetre
+        // (the closed form is the measured depth to a few micrometres).
+        entt::registry scene;
+        scene.ctx().emplace<PhysicsSettings>(settings);
+        const float band = PhysicsSystem::RestingBand(scene);
+        const float expected = std::max(kShapeCastRestDepth, 2.0f * deepestOfRow);
+        CHECK_MSG(std::fabs(band - expected) < 1.0e-4f, std::string(row.name) + ": the band is twice the deepest rest, never less than the constant (" + std::to_string(band) + " against " + std::to_string(expected) + ")");
+        CHECK_MSG(band >= 1.99f * deepestOfRow, std::string(row.name) + ": and it covers (all but a few micrometres of) twice what was measured");
+    }
+
+    // At the defaults, in a registry with no settings at all, and with a SMALLER slop (a body rests shallower than the constant): the constant, to the bit.
+    entt::registry none;
+    CHECK_MSG(PhysicsSystem::RestingBand(none) == kShapeCastRestDepth, "a registry with no settings: the constant, to the bit");
+    entt::registry defaults;
+    defaults.ctx().emplace<PhysicsSettings>();
+    CHECK_MSG(PhysicsSystem::RestingBand(defaults) == kShapeCastRestDepth, "the default settings: the constant, to the bit");
+    entt::registry tight;
+    PhysicsSettings smaller;
+    smaller.solver.slop = 0.001f;
+    tight.ctx().emplace<PhysicsSettings>(smaller);
+    CHECK_MSG(PhysicsSystem::RestingBand(tight) == kShapeCastRestDepth, "a smaller slop does not narrow it below the constant");
+
+    // Unsafe numbers: a NaN gravity is the default's, a correction of 0 is held (the depth has no limit there), a huge slop is capped at a metre, and a NaN slop is the default slop.
+    entt::registry odd;
+    PhysicsSettings strange;
+    strange.gravity = glm::vec3(std::numeric_limits<float>::quiet_NaN(), 0.0f, 0.0f);
+    odd.ctx().emplace<PhysicsSettings>(strange);
+    CHECK_MSG(PhysicsSystem::RestingBand(odd) == kShapeCastRestDepth, "a gravity that is not a number reads as the default");
+    PhysicsSettings noCorrection;
+    noCorrection.solver.correction = 0.0f;
+    odd.ctx().insert_or_assign<PhysicsSettings>(PhysicsSettings(noCorrection));
+    CHECK_MSG(PhysicsSystem::RestingBand(odd) > kShapeCastRestDepth && std::isfinite(PhysicsSystem::RestingBand(odd)), "a correction of 0 widens the band by a bounded factor");
+    PhysicsSettings huge;
+    huge.solver.slop = 50.0f;
+    odd.ctx().insert_or_assign<PhysicsSettings>(PhysicsSettings(huge));
+    CHECK_MSG(PhysicsSystem::RestingBand(odd) == 1.0f, "a slop of 50 m is a band of 1 m");
+    PhysicsSettings notANumber;
+    notANumber.solver.slop = std::numeric_limits<float>::quiet_NaN();
+    odd.ctx().insert_or_assign<PhysicsSettings>(PhysicsSettings(notANumber));
+    CHECK_MSG(PhysicsSystem::RestingBand(odd) == kShapeCastRestDepth, "a slop that is not a number is the default slop");
+
+    // A band of the caller's own is used as it is, at any settings: 0 is a band of nothing (every start is an overlap) and 0.012 is the old constant.
+    entt::registry wide;
+    PhysicsSettings twoCentimetres;
+    twoCentimetres.solver.slop = 0.02f;
+    wide.ctx().emplace<PhysicsSettings>(twoCentimetres);
+    makeBox(wide, glm::vec3(0.0f, -0.5f, 0.0f), glm::vec3(20.0f, 1.0f, 20.0f));
+    const PhysicsShape buried = sphere(glm::vec3(0.0f, 0.5f - 0.015f, 0.0f), 0.5f);
+    ShapeCastOptions own;
+    own.initialOverlapDepth = 0.012f;
+    CHECK_MSG(PhysicsSystem::ShapeCast(wide, buried, glm::vec3(0.0f, -1.0f, 0.0f), QueryFilter{}, own).startsOverlapping, "a band of 0.012 of the caller's own: 15 mm deep is an overlap at a slop of 2 cm, as it always was");
+    CHECK_MSG(!PhysicsSystem::ShapeCast(wide, buried, glm::vec3(0.0f, -1.0f, 0.0f), QueryFilter{}).startsOverlapping, "and the default, which is the scene's, calls it touching");
+    ShapeCastOptions nothing;
+    nothing.initialOverlapDepth = 0.0f;
+    CHECK_MSG(PhysicsSystem::ShapeCast(wide, buried, glm::vec3(0.0f, -1.0f, 0.0f), QueryFilter{}, nothing).startsOverlapping, "and a band of 0 is the caller's: every start deeper than nothing is an overlap");
+}
+
 // A sphere that falls on flat ground beside a ridge hits the ground, whichever order the grid hands the triangles over in. Every (feature, triangle) pair is a target of its
 // own and the answer is the earliest hit, and a pair that ends without one (an edge the face-over-edge rule dropped, a contact from behind) still carries the fraction it ended
 // at: taking it for a candidate loses a hit that another pair, visited earlier, found. The statement-deletion sweep's survivor `if (!candidate.hit) return;` was killed by no
@@ -4078,6 +4240,7 @@ static void runTests() {
     testASettledBodyIsAtRestNotInsideWhatItStandsOn();
     testALoadedBodyRestsDeeperThanTheBandAndTheOptionMovesIt();
     testTheRestingBandEndsWhereItSays();
+    testTheRestingBandFollowsTheScenesSettings();
     testAFeatureSunkIntoTheGroundIsHitWhereTheSolverFeelsIt();
     testAHitIsNotLostToAPairThatEndedWithoutOne();
     testAxisOverlapIsAValidSeparationWherePointDepthIsNot();
@@ -4109,4 +4272,4 @@ static void runTests() {
     for (const std::string& path : g_tempFiles) std::remove(path.c_str());
 }
 
-TEST_MAIN("test_shapecast", 17900)
+TEST_MAIN("test_shapecast", 25000)

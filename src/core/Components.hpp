@@ -1401,6 +1401,118 @@ struct RigidBodyComponent {
     // gravity (0.16 m/s at 60 Hz, over the 0.05 m/s threshold) is in the velocity, so a body at rest looked like a moving one, and two
     // bodies in contact - a stack, two crates side by side - held each other awake for ever. Runtime state, not serialised, not hashed.
     bool stirringAtStepStart{false};
+
+    // ---- Gravity scale and speed limits (S2) ----
+    //
+    // OPT-IN, all three at the value that does nothing, and a scene that never sets one steps, saves and hashes exactly as it did: the arithmetic
+    // is guarded by the default (`!= 1.0f`, `> 0`), so a body at the defaults executes no multiply and no clamp, and the three are folded into
+    // the state hash, and written to a scene file, only when one of them is not the default.
+    //
+    // gravityScale multiplies the scene's gravity for THIS body: 0.5 floats, 0 hovers, negative rises, 3 is a fast fall. It is the whole of a
+    // "fall multiplier": game code that switches it at the apex writes it at run time, which is why it is hashed. A body whose scale is above 1 is
+    // also given the larger rest thresholds a stronger pull needs (the bounce threshold and the ground plane's rest speed are scaled by the
+    // larger of the pair's scales when it is above 1), or it would hop in place for ever: its own approach per step, s |g| dt, passes the
+    // threshold, 2 |g| dt, for s above 2 (PhysicsSystem.cpp, and ARCHITECTURE.md 7b). A scale of 0 or below leaves the thresholds as they are.
+    float gravityScale{1.0f};
+
+    // Metres per second, 0 = off. The length of the velocity vector is held to this after gravity and the axis locks and before the body is
+    // moved (and, for a body that integrates after the solve, on the velocity the solve left it, Box2D's order). Not a physical law, a game's
+    // tuning: terminal speed of a bullet, of a thrown crate.
+    float maxLinearSpeed{0.0f};
+
+    // Metres per second, 0 = off. The component of the velocity ALONG the scene's gravity (towards where it pulls) is held to this: a terminal
+    // velocity that leaves the sideways speed alone, and does not touch a body that is rising (a negative gravityScale, or thrown up). Measured
+    // along the normalised scene gravity; with no gravity there is no fall and no clamp.
+    float maxFallSpeed{0.0f};
+
+    // The preset a 2D game on this 3D solver wants (Magic Portals' kPlaneLockPosition and kPlaneLockRotation): the body neither moves along `axis`
+    // nor turns about the other two. axis 2 (z, the default) is the usual side-on plane, axis 1 a top-down one. An axis outside 0..2 changes nothing and
+    // returns false. A lock holds a body where it IS: it does not return a body to the plane it has left, so apply it at creation.
+    static bool LockToPlane(RigidBodyComponent& body, int axis = 2) {
+        if (axis < 0 || axis > 2) return false;
+        for (int i = 0; i < 3; ++i) {
+            body.lockPosition[i] = (i == axis);
+            body.lockRotation[i] = (i != axis);
+        }
+        return true;
+    }
+};
+
+// ---- The kinematic character controller (S2) ----
+//
+// The authored half of a character that is MOVED, not simulated: an unparented entity with a kinematic RigidBodyComponent and a capsule, box or sphere
+// collider, moved once per game tick by CharacterController::Move (core/CharacterController.hpp), which collides and slides it against the world through
+// the shape-cast layer (X1) and writes its velocity as displacement over the tick so riders and crates feel it as they feel MoveKinematic. The fields
+// below are scene data (the codec's "CharacterController" object); `state` is runtime, never serialised, and reset by Stop, load and undo like a
+// sleeping flag, and it IS hashed (core/StateHash.cpp, only for an entity that carries the component) because game code reads it on a later tick.
+struct CharacterControllerComponent {
+    // The direction "up" is, unit-ish (normalised where it is used; a zero or non-finite vector is +Y). A 2D side-on game leaves it +Y.
+    glm::vec3 up{0.0f, 1.0f, 0.0f};
+
+    // A surface whose normal is within this angle of up is a FLOOR (walkable); steeper is a wall, and a normal facing down within it is a ceiling.
+    // 46 and not 45: a 45 degree tile's normal has dot 0.7071 and cos(45) is the same number to the last bit or not, so a limit of exactly 45 lets
+    // rounding decide whether a 45 degree tile is walkable. Held to 0..89 where it is used (the inspector clamps it too).
+    float maxSlopeDegrees{46.0f};
+
+    // The tallest step it walks up, metres. 0 = off (the 2D default); the 3D creation preset sets 0.3.
+    float stepHeight{0.0f};
+
+    // The gap kept between the collider and what it touches, metres: the shape is cast `skinWidth` fatter than it is, so the character floats this far
+    // above its floor and from its walls and the cast never starts in contact. Also the band the controller calls resting (its own, not the scene's).
+    float skinWidth{0.02f};
+
+    // How far below the feet a grounded character looks for floor to stay on when it walks off a slope or a lip: it is dropped onto a floor within it (and
+    // within the slope limit) instead of leaving the ground for a tick. Not applied while the character is moving up (a jump).
+    float snapDistance{0.1f};
+
+    // The most times one Move re-aims its motion along a surface it has hit (1..16). The floor is one of them: a walker whose velocity presses it into the floor every tick (gravity added by
+    // the game) spends a slide on the floor each Move, so 1 leaves it none for a wall and 2 is the least that walks (with constantSpeedOnSlope off; with it on, the default, a grounded walker
+    // is not pressed into the floor by its walk and 1 walks, a tick late); the default 4 leaves room for a wall, a corner and a step.
+    int maxSlides{4};
+
+    // An idle walker (no horizontal input) on a floor within the limit is held where it stands and gets no downhill component.
+    bool stopOnSlope{true};
+
+    // On a floor within the limit the horizontal input is carried along the floor, at the same speed as on the flat, up a slope and down it. A downward vertical wish (the game's gravity,
+    // pressing the character into the floor) is taken out of the walk and not added to it: the floor takes it out, and the fall along a downhill slope comes back in the velocity a game
+    // carries as its vertical speed, so adding it counted it twice.
+    bool constantSpeedOnSlope{true};
+
+    // A rider is carried by the unparented floor it stands on (a moving or turning platform), tracked in the floor's own frame.
+    bool inheritPlatformVelocity{true};
+
+    // > 0: a dynamic body the walker runs into receives an impulse of pushImpulse x (the speed it closes at) along minus the hit normal, once per hit, at the
+    // contact point. The unit is a mass, kilograms: the weight of the shove. 0 = crates are plain obstacles.
+    float pushImpulse{0.0f};
+
+    struct State {
+        bool grounded{false};
+        bool onWall{false};
+        bool onCeiling{false};
+
+        // The surface normals of the last Move (a floor's within the slope limit, the most vertical wall touched), zero where there was none.
+        glm::vec3 floorNormal{0.0f};
+        glm::vec3 wallNormal{0.0f};
+
+        // OUTPUT: how the floor moved under the character over the last Move, as a velocity (the carry / the tick). For a launch that inherits it, a camera.
+        glm::vec3 floorVelocity{0.0f};
+
+        // What it stands on, and where: the character's position in the unparented floor's own frame at the end of the last Move, and the floor's pose (position,
+        // rotation, scale) at that time, so that a floor that did not move carries nothing, exactly. entt::null when not grounded on something that can carry.
+        entt::entity floorEntity{entt::null};
+        glm::vec3 floorLocalPoint{0.0f};
+        glm::vec3 floorPosition{0.0f};
+        glm::vec3 floorRotation{0.0f};
+        glm::vec3 floorScale{1.0f};
+
+        // Where the character was at the end of the last Move: a character found anywhere else at the start of the next (a teleport, an edit) is not carried to where the floor point
+        // it remembers has gone.
+        glm::vec3 lastPosition{0.0f};
+
+        // Moves since it last stood on a floor: 0 while grounded, counting up while it is not (saturating), for coyote time.
+        uint32_t ticksSinceGrounded{0};
+    };
+    State state;
 };
 
 // The surface a collider presents when it has no rigid body: level geometry.
@@ -2156,6 +2268,71 @@ struct TilemapComponent {
     // which this header does not include; the system asserts it.
     static constexpr uint32_t kNoMesh = 0xFFFFFFFFu;
     uint32_t meshID{kNoMesh};
+};
+
+// ---------------------------------------------------------------------------
+// Tile collision, one-way platforms and moving platforms (card S35).
+// ---------------------------------------------------------------------------
+
+// What a cell of a tilemap is to the solver. The collider's table is indexed by the cell's ATLAS INDEX (not by position), so the picture
+// that is drawn and the shape that is solid are one authored fact per tile type and need no tileset asset.
+//   Empty      passes everything.
+//   Solid      a full unit cube, thickness deep along z, centred on the map's plane.
+//   OneWayTop  a slab of a quarter of a cell at the top of the cell, solid from above only (core/OneWay.hpp).
+//   Slope45    a triangular prism with its legs on two sides of the cell: unflipped it is the lower-right half of the cell (it rises to
+//              the right), FlipH mirrors it to the lower-left, FlipV to the upper-right (a ceiling), both to the upper-left. The cell's flip
+//              bits (TilemapComponent::kFlipH, kFlipV) are the same bits that mirror its picture, so a mirrored slope tile is a mirrored slope.
+enum class TileShape : uint8_t { Empty = 0, Solid = 1, OneWayTop = 2, Slope45 = 3 };
+
+// Makes a TilemapComponent solid: ONE static collider, whose narrowphase asks only the cells under a body (core/TileGrid.hpp). A tilemap
+// entity with no TilemapColliderComponent stays what it was, decoration. A collider on an entity that also has a box, capsule, sphere,
+// hull or heightfield collider is not gathered (one collider per entity, in the solver's precedence: this is the last of them).
+//
+// The table is AUTHORED and not hashed, as the atlas grid is: a game that changes what is solid at run time writes cells, which are.
+struct TilemapColliderComponent {
+    bool isTrigger{false};
+    uint32_t layer{CollisionLayer::kDefault};
+    uint32_t collidesWith{CollisionLayer::kAll};
+
+    // How deep the cells are along the map plane's normal (z), centred on the plane, in the map's own units (the entity's scale multiplies
+    // it, as it multiplies a cell's width). A body is held within +-thickness / 2 of the plane.
+    float thickness{2.0f};
+
+    // The shape of each atlas index (TileShape as a byte). EMPTY means every non-empty cell is Solid; an index past the end of the table is
+    // Solid too, so a table that was cut short never makes a painted cell something a body falls through by accident.
+    std::vector<uint8_t> shapes;
+};
+
+// A collider, ANY collider, that a mover may pass through from one side: it is solid when the mover is on the `normal` side and moving
+// towards it, and not when the mover is below it, rising through it, or inside it by more than the solver's embed limit (core/OneWay.hpp is
+// the one predicate, used by the solver and by the character controller). A tile's OneWayTop shape needs no component.
+struct OneWayPlatformComponent {
+    // The local direction a mover may stand on the platform from, carried to the world by the entity's rotation.
+    glm::vec3 normal{0.0f, 1.0f, 0.0f};
+};
+
+// A kinematic body that follows a path, once per game tick, before physics (core/MovingPlatformSystem.hpp). A MINIMAL stand-in for a
+// general path-following item: it is the first thing to cut when one exists.
+struct MovingPlatformComponent {
+    // The path, in the entity's PARENT frame (the world frame when it has no parent). The entity is expected to start at waypoint 0: the
+    // first tick moves it onto the path, and a body riding it feels that jump. A parent must not move (its world matrix is a per-frame cache).
+    std::vector<glm::vec3> waypoints;
+
+    // Metres per second along the path, in the parent frame. A speed that is not positive holds the platform where it is.
+    float speed{2.0f};
+
+    // True turns round at each end (0, 1, 2, 1, 0, ...); false goes round (0, 1, 2, 0, 1, ...).
+    bool pingPong{true};
+
+    // How many ticks it waits at each waypoint.
+    int pauseTicks{0};
+
+    // RUNTIME, written by the system. Hashed for an entity that has the component and never serialised: Stop and a scene load reset them.
+    // `segment` indexes the path's unrolled segments (a ping-pong over n points has 2 (n - 1) of them, a loop has n), `along` is how far
+    // along it the platform is, in metres, and `pauseLeft` the ticks of its wait that remain.
+    uint32_t segment{0};
+    float along{0.0f};
+    int pauseLeft{0};
 };
 
 // ---------------------------------------------------------------------------

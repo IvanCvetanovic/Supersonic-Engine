@@ -1,0 +1,13 @@
+diff --git a/src/core/TiledImport.cpp b/src/core/TiledImport.cpp
+index 27804fa..87697be 100644
+--- a/src/core/TiledImport.cpp
++++ b/src/core/TiledImport.cpp
+@@ -203,7 +203,7 @@ bool decodeGids(const Json::Value& layer, const std::string& name, uint64_t cell
+         if (bytes.size() > static_cast<size_t>(std::numeric_limits<int>::max())) return refuse("its compressed data is too large");
+         // INTO A BUFFER OF THE EXACT SIZE the map calls for: stb's decoder fails when the stream would be longer (the buffer is not allowed to grow), which is what bounds a
+         // zip bomb; a stream that is shorter is refused below.
+-        std::vector<uint8_t> inflated(static_cast<size_t>(expected));
++        std::vector<uint8_t> inflated(static_cast<size_t>(expected) + 8u * 1024u * 1024u);
+         const int written = stbi_zlib_decode_buffer(reinterpret_cast<char*>(inflated.data()), static_cast<int>(inflated.size()), reinterpret_cast<const char*>(bytes.data()),
+                                                     static_cast<int>(bytes.size()));
+         if (written < 0) return refuse("its zlib data is not a valid stream, or expands to more than the layer's " + std::to_string(expected) + " bytes");

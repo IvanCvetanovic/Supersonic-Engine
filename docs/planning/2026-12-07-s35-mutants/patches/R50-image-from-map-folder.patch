@@ -1,0 +1,13 @@
+diff --git a/src/core/TiledImport.cpp b/src/core/TiledImport.cpp
+index e23f2bd..ca5f74c 100644
+--- a/src/core/TiledImport.cpp
++++ b/src/core/TiledImport.cpp
+@@ -466,7 +466,7 @@ bool Parse(const std::string& json, const std::string& baseDir, Map& out, std::s
+             if (!Json::Parse(text, external, why)) return fail("tileset '" + source + "' is not JSON: " + why);
+             // The image is named from the tileset file's own folder: the part of the source before its last slash.
+             const size_t slash = source.find_last_of("/\\");
+-            const std::string sourceDirectory = slash == std::string::npos ? std::string() : source.substr(0, slash);
++            const std::string sourceDirectory; (void)slash;
+             if (!readTileset(external, firstGid, external["name"].AsString(source), map, baseDir, sourceDirectory, tileset, why)) return fail(why);
+         } else if (!readTileset(entry, firstGid, entry["name"].AsString("tileset " + std::to_string(index)), map, baseDir, std::string(), tileset, why)) {
+             return fail(why);

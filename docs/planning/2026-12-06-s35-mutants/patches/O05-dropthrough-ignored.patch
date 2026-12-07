@@ -1,0 +1,13 @@
+diff --git a/src/core/OneWay.hpp b/src/core/OneWay.hpp
+index 94a77fb..3f8ce52 100644
+--- a/src/core/OneWay.hpp
++++ b/src/core/OneWay.hpp
+@@ -61,7 +61,7 @@ inline bool AcceptsContact(const glm::vec3& platformNormal, const glm::vec3& con
+ // character jumping from below would be STOPPED by the underside (a normal pointing down and a motion pointing up are opposite).
+ inline bool AcceptsCast(const glm::vec3& platformNormal, const glm::vec3& hitNormal, const glm::vec3& motion, bool startedOverlapping,
+                         bool dropThrough) {
+-    if (dropThrough || startedOverlapping) return false;
++    if (startedOverlapping) return false;
+     if (!(glm::dot(hitNormal, platformNormal) >= kFacesCos)) return false;
+     return glm::dot(motion, hitNormal) < 0.0f;
+ }

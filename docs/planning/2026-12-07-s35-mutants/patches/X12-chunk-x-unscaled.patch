@@ -1,0 +1,13 @@
+diff --git a/src/core/TiledImport.cpp b/src/core/TiledImport.cpp
+index e23f2bd..cabc16f 100644
+--- a/src/core/TiledImport.cpp
++++ b/src/core/TiledImport.cpp
+@@ -608,7 +608,7 @@ std::vector<entt::entity> Instantiate(entt::registry& registry, const Map& map,
+             const float unitY = static_cast<float>(map.tileHeight) / pixelsPerUnit;
+             auto& transform = registry.emplace<TransformComponent>(entity);
+             // The map hangs from its origin (row 0 at the top, rows running down -y), and Tiled's layer offsets run down too.
+-            transform.position = glm::vec3(static_cast<float>(piece.columnStart) * unitX + layer.offsetX / pixelsPerUnit,
++            transform.position = glm::vec3(static_cast<float>(piece.columnStart) + layer.offsetX / pixelsPerUnit,
+                                            -static_cast<float>(piece.rowStart) * unitY - layer.offsetY / pixelsPerUnit, 0.0f);
+             // The collider collides a map at its LARGEST axis scale (a cell stays a unit square: PhysicsSystem's tile gather), z included, so z carries the tile's size too:
+             // with z left at 1 a tile smaller than a unit (8 pixels at 16 a unit, 16 at 32) was drawn at its size and collided as a whole unit. A tile that is not square

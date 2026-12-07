@@ -1,0 +1,11 @@
+--- a/src/core/PhysicsSystem.cpp
++++ b/src/core/PhysicsSystem.cpp
+@@ -2113,7 +2113,7 @@
+             float pull = 1.0f;
+             if (rigidA && rigidA->gravityScale > pull) pull = rigidA->gravityScale;
+             if (rigidB && rigidB->gravityScale > pull) pull = rigidB->gravityScale;
+-            if (pull > 1.0f) restThreshold *= pull;
++            if (pull > 1.0f) restThreshold *= 1.0f;
+             const float restitution = (std::abs(alongNormal) < restThreshold)
+                                     ? 0.0f
+                                     : combineRestitution(bounceA, bounceB);

@@ -1,0 +1,11 @@
+--- a/plugins/sample_scripts/SampleScripts.cpp
++++ b/plugins/sample_scripts/SampleScripts.cpp
+@@ -518,7 +518,7 @@
+     const float maxFall = data->param(data->opaque, self, "maxFall", 24.0f);
+     const float coyoteTicks = data->param(data->opaque, self, "coyoteTicks", 6.0f);
+     const float bufferTicks = data->param(data->opaque, self, "bufferTicks", 6.0f);
+-    const float cut = data->param(data->opaque, self, "cut", 0.5f);
++    const float cut = data->param(data->opaque, self, "cut", 0.6f);
+ 
+     float vy = data->getState(data->opaque, self, "vy", 0.0f);
+     float coyote = data->getState(data->opaque, self, "coyote", 0.0f);

@@ -1,0 +1,13 @@
+diff --git a/src/core/TiledImport.cpp b/src/core/TiledImport.cpp
+index 27804fa..6cc0628 100644
+--- a/src/core/TiledImport.cpp
++++ b/src/core/TiledImport.cpp
+@@ -357,7 +357,7 @@ bool Parse(const std::string& json, const std::string& baseDir, Map& out, std::s
+     if (root.Has("type") && root["type"].AsString("") != "map") return fail("the text is a Tiled '" + root["type"].AsString("") + "', not a map");
+ 
+     const std::string orientation = root["orientation"].AsString("orthogonal");
+-    if (orientation != "orthogonal") return fail("the map's orientation is '" + orientation + "': only orthogonal maps can be imported");
++    if (false) return fail("the map's orientation is '" + orientation + "': only orthogonal maps can be imported");
+     if (root["infinite"].AsBool(false)) return fail("the map is infinite (its layers are chunks): only finite maps can be imported");
+ 
+     uint64_t width = 0, height = 0, tileWidth = 0, tileHeight = 0;

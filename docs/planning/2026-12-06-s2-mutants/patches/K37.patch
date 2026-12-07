@@ -1,0 +1,14 @@
+--- a/src/core/CharacterController.cpp
++++ b/src/core/CharacterController.cpp
+@@ -360,10 +360,7 @@
+         const float normalLength = glm::length(normal);
+         normal = normalLength > 1.0e-3f ? normal / normalLength : glm::vec3(0.0f);
+ 
+-        if (hit.startsOverlapping) {
+-            // Started inside: the way out. Out of passes and still inside, it cannot be moved out this tick, and what it is inside blocks the motion that goes into it, as a hit at distance 0.
+-            if (pushOut(hit)) continue;
+-        }
++        
+ 
+         const float travel = hit.startsOverlapping ? 0.0f : std::min(hit.distance, length);
+         const glm::vec3 direction = remaining / length;

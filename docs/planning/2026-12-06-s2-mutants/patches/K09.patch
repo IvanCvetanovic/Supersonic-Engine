@@ -1,0 +1,11 @@
+--- a/src/core/CharacterController.cpp
++++ b/src/core/CharacterController.cpp
+@@ -272,7 +272,7 @@
+         !(Activation::Any(registry) && !Activation::IsActive(registry, state.floorEntity)) && !hasParent(registry, state.floorEntity)) {
+         if (const auto* floor = registry.try_get<TransformComponent>(state.floorEntity)) {
+             // A floor that has not moved since the end of the last Move carries nothing, EXACTLY: a round trip through its inverse matrix would not give the same bits back.
+-            const bool unchanged = floor->position == state.floorPosition && floor->rotation == state.floorRotation && floor->scale == state.floorScale;
++            const bool unchanged = false;
+             if (!unchanged) {
+                 const glm::vec3 now = glm::vec3(floor->getModelMatrix() * glm::vec4(state.floorLocalPoint, 1.0f));
+                 if (finite3(now)) carry = lockOut(now - start);

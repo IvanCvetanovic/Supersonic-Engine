@@ -1,0 +1,14 @@
+diff --git a/src/core/TiledImport.cpp b/src/core/TiledImport.cpp
+index e23f2bd..3c7374b 100644
+--- a/src/core/TiledImport.cpp
++++ b/src/core/TiledImport.cpp
+@@ -83,8 +83,7 @@ bool resolveInside(const std::string& directory, const std::string& relative, st
+             if (end == std::string::npos) end = text->size();
+             const std::string part = text->substr(start, end - start);
+             if (part == "..") {
+-                if (parts.empty()) return false;
+-                parts.pop_back();
++                if (!parts.empty()) parts.pop_back();
+             } else if (!part.empty() && part != ".") {
+                 parts.push_back(part);
+             }

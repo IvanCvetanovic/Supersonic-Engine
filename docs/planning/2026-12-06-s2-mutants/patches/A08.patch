@@ -1,0 +1,10 @@
+--- a/src/core/PhysicsSystem.cpp
++++ b/src/core/PhysicsSystem.cpp
+@@ -832,7 +832,6 @@
+             auto* rigidBody = registry.try_get<RigidBodyComponent>(move.entity);
+             if (!transform || !rigidBody) continue;
+             // The speed limits of a body moved after the solve act on the velocity the solve left it (Box2D's order); the integrate loop leaves them to here.
+-            if (rigidBody->maxLinearSpeed > 0.0f || rigidBody->maxFallSpeed > 0.0f) clampSpeeds(*rigidBody, settings.gravity);
+             if (!rigidBody->freezeRotation) advanceRotation(*transform, *rigidBody, deltaTime);
+             transform->position += move.worldToLocal * (rigidBody->velocity * deltaTime);
+         }

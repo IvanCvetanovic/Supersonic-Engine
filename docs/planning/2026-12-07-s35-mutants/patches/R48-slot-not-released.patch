@@ -1,0 +1,12 @@
+diff --git a/src/core/TiledImport.cpp b/src/core/TiledImport.cpp
+index e23f2bd..999c8bc 100644
+--- a/src/core/TiledImport.cpp
++++ b/src/core/TiledImport.cpp
+@@ -547,7 +547,6 @@ void piecesOf(const Layer& layer, const Map& map, uint32_t chunk, bool make, std
+                     }
+                 }
+             }
+-            for (const size_t slot : slots) slotOf[out[slot].tileset] = -1;
+         }
+     }
+ }

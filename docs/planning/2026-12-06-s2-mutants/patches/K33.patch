@@ -1,0 +1,11 @@
+--- a/src/core/CharacterController.cpp
++++ b/src/core/CharacterController.cpp
+@@ -389,7 +389,7 @@
+         // a round bottom (a capsule, a sphere) meets the EDGE of a step first, a contact whose normal leans over the slope limit however low the step is, so the floor beyond the edge is looked for
+         // by a reach ahead (how far the collider reaches sideways), and only then is the motion made, as far as the tick's own motion goes: a step is climbed over the ticks it takes the
+         // collider's centre to pass the edge, riding on it, and a ramp too steep to walk (whose plane has no flat top beyond it) is not.
+-        if (kind == ContactSurface::Kind::Wall && stepHeight > 0.0f && (wasGrounded || touched.floor) && !hit.startsOverlapping &&
++        if (kind != ContactSurface::Kind::Floor && stepHeight > 0.0f && (wasGrounded || touched.floor) && !hit.startsOverlapping &&
+             // The thing it ran into is no higher above its feet than it can step (a round bottom would otherwise ride a step a little taller than the height asked for).
+             glm::dot(hit.point - (caster.fat.centre + (position - caster.anchor)), up) + reachDown(caster.fat, up) <= stepHeight + 1.0e-3f) {
+             const glm::vec3 across = remaining - up * glm::dot(remaining, up);

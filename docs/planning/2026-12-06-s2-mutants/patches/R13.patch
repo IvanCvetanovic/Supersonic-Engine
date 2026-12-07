@@ -1,0 +1,11 @@
+--- a/src/core/CharacterController.cpp
++++ b/src/core/CharacterController.cpp
+@@ -639,7 +639,7 @@
+         if (PhysicsShape::OfEntity(registry, entity, taller)) PhysicsSystem::OverlapShapeHits(registry, taller, found, QueryFilter::ForMover(registry, entity));
+         for (const PhysicsSystem::OverlapHit& hit : found) {
+             // A touch is not an overlap: a character that stands with its feet ON the floor (put there, within its skin, which Move leaves alone) would otherwise never stand up.
+-            if (hit.depth <= kRestSlack || std::binary_search(partners.begin(), partners.end(), hit.entity) || isDescendantOf(registry, hit.entity, entity)) continue;
++            if (std::binary_search(partners.begin(), partners.end(), hit.entity) || isDescendantOf(registry, hit.entity, entity)) continue;
+             capsule->height = old;
+             transform->position = oldPosition;
+             return false;

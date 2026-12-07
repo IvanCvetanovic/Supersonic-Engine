@@ -6,6 +6,7 @@
 #include "core/Input.hpp"
 #include "core/InterpolationSystem.hpp"
 #include "core/LayerStack.hpp"
+#include "core/MovingPlatformSystem.hpp"
 #include "core/Log.hpp"
 #include "core/PhysicsSettings.hpp"
 #include "core/PhysicsSystem.hpp"
@@ -156,6 +157,12 @@ void SimulationDriver::Simulate(const FrameInput& in) {
         EventQueue::BeginTick(m_p.registry, tickPlan.held);
 
         if (tickPlan.runPhysics) {
+            // THE MOVING PLATFORMS' TICK (S35), once, before the solver's steps and inside this step's own block, which is the place and not a step of its own: a
+            // held tick (the world hold) runs no solver and moves no platform either, and the tick's names, ARCHITECTURE.md 8f's table, stay twenty. MoveKinematic's
+            // dt is the game tick (a rider takes the platform's velocity in each of the N steps below, so it is displacement over the TICK that carries it by exactly
+            // the move), and the layers and scripts that run after the solver see the platforms already moved, which is the order S2's carry needs.
+            MovingPlatformSystem::Update(m_p.registry, gameTick);
+
             // THIS TICK'S SOLVER PLAN, from the settings as the tick finds them (see the note above on why not once a frame). Inside the
             // physics step's own block: a held tick runs no solver and needs none. The settings are looked up afresh every tick and no pointer
             // to them is kept across one: a layer or a script may have assigned a whole new PhysicsSettings since the last.

@@ -1,0 +1,11 @@
+--- a/src/core/PhysicsSystem.cpp
++++ b/src/core/PhysicsSystem.cpp
+@@ -907,7 +907,7 @@
+             if (rigidBody.gravityScale != 1.0f) {
+                 // This body's own pull (S2): the scene's gravity times its scale. A scale that is not a number is the default, and the default runs the line below.
+                 const float scale = std::isfinite(rigidBody.gravityScale) ? rigidBody.gravityScale : 1.0f;
+-                rigidBody.velocity += settings.gravity * deltaTime * scale;
++                rigidBody.velocity += settings.gravity * deltaTime * (scale * 0.0f + 1.0f);
+             } else {
+                 rigidBody.velocity += settings.gravity * deltaTime;
+             }

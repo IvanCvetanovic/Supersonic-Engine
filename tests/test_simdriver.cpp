@@ -83,6 +83,7 @@
 #include "core/InterpolationSystem.hpp"
 #include "core/LayerStack.hpp"
 #include "core/PhysicsSettings.hpp"
+#include "core/MovingPlatformSystem.hpp"
 #include "core/PhysicsSystem.hpp"
 #include "core/Log.hpp"
 #include "core/PlayMode.hpp"
@@ -2638,6 +2639,66 @@ void orderScript(SupersonicScriptContext* context) {
     g_scriptRows.push_back(row);
     // The script asks for the victim's destruction in its fifth run: queued, applied by ApplyPendingCommands inside this tick.
     if (g_scriptRows.size() == 5) context->world->destroyEntity(context->world->opaque, g_orderVictim);
+}
+
+// S35: a MovingPlatformComponent is moved ONCE per game tick, BEFORE the solver's steps and inside the tick's physics step: a platform at 1 m/s is 1/60 m further each tick; a crate on
+// it, which the solver steps after the platform moved, rides it; and a held tick (the world hold) moves neither. The tick's twenty step names are unchanged (the check of ARCHITECTURE.md 8f
+// is `tools/check.sh docs`): the call is a statement inside the physics step's own block.
+struct HoldAsker final : EngineLayer {
+    uint32_t atTick{0};
+    uint32_t ticks{0};
+    const char* Name() const override { return "HoldAsker"; }
+    void OnFixedUpdate(entt::registry& registry, float) override {
+        if (clockTick(registry) == atTick) TimeControl::Get(registry).RequestWorldHold(ticks);
+    }
+};
+
+void testAMovingPlatformIsMovedOncePerTickBeforeThePhysicsStepsAndNotInAHeldTick() {
+    restInput();
+    DriverWorld w;
+    const entt::entity platform = w.registry.create();
+    w.registry.emplace<TransformComponent>(platform);
+    w.registry.emplace<RigidBodyComponent>(platform).isKinematic = true;
+    w.registry.emplace<BoxColliderComponent>(platform).size = glm::vec3(4.0f, 0.5f, 4.0f);
+    auto& path = w.registry.emplace<MovingPlatformComponent>(platform);
+    path.waypoints = {glm::vec3(0.0f), glm::vec3(100.0f, 0.0f, 0.0f)};
+    path.speed = 1.0f;
+    const entt::entity crate = w.registry.create();
+    w.registry.emplace<TransformComponent>(crate).position = glm::vec3(0.0f, 0.77f, 0.0f);
+    w.registry.emplace<RigidBodyComponent>(crate).restitution = 0.0f;
+    w.registry.emplace<BoxColliderComponent>(crate);
+    // A second crate that is ALREADY resting on the platform (its half-height 0.5 on a top at 0.25): in the first tick the solver finds it touching, so what the platform's surface is doing in that
+    // tick is what friction hands it. A platform moved AFTER the solver's steps instead of before them has not been given its velocity yet in tick 1 and hands it nothing.
+    const entt::entity sitter = w.registry.create();
+    w.registry.emplace<TransformComponent>(sitter).position = glm::vec3(1.5f, 0.75f, 0.0f);
+    w.registry.emplace<RigidBodyComponent>(sitter).restitution = 0.0f;
+    w.registry.emplace<BoxColliderComponent>(sitter);
+    auto holder = std::make_unique<HoldAsker>();
+    holder->atTick = 30;
+    holder->ticks = 20;
+    w.layers.Push(std::move(holder), w.registry);
+
+    legacy::FrameIn in;
+    in.deltaTime = 1.0f / 60.0f;
+    std::vector<float> platformX;
+    float sitterSpeedAfterTickOne = 0.0f;
+    for (int frame = 0; frame < 80; ++frame) {
+        appFrame(w, in);
+        platformX.push_back(w.registry.get<TransformComponent>(platform).position.x);
+        if (frame == 0) sitterSpeedAfterTickOne = w.registry.get<RigidBodyComponent>(sitter).velocity.x;
+    }
+    restInput();
+    CHECK_MSG(sitterSpeedAfterTickOne > 0.01f, "the solver of the FIRST tick already sees the platform's surface moving (the platform is moved before the substeps): the crate resting on it has " + std::to_string(sitterSpeedAfterTickOne) + " m/s");
+    // The first 30 ticks: 1/60 m each, to float arithmetic, once a tick and not once a solver step (a tick here is one step: the 20 Hz case is test_tilecollision's, through tick()).
+    CHECK_MSG(std::fabs(platformX[9] - 10.0f / 60.0f) < 1.0e-4f && std::fabs(platformX[29] - 0.5f) < 2.0e-4f, "the platform is 1/60 m further each tick: x after 10 ticks " + std::to_string(platformX[9]) + ", after 30 " + std::to_string(platformX[29]));
+    // The hold was asked for in tick 30 and takes effect on tick 31: twenty ticks in which the platform does not move.
+    bool still = true;
+    for (int i = 30; i < 50; ++i) still = still && platformX[static_cast<size_t>(i)] == platformX[29];
+    CHECK_MSG(still, "a held tick moves no platform: x stays " + std::to_string(platformX[29]) + " for the twenty ticks of the hold");
+    CHECK_MSG(platformX[79] > platformX[49] + 0.45f, "and it goes on after: x " + std::to_string(platformX[79]));
+    // The crate was stepped after the platform moved: it rode along (within the offset a rider settles into) and did not fall off the back.
+    const float offset = w.registry.get<TransformComponent>(crate).position.x - platformX[79];
+    CHECK_MSG(std::fabs(offset) < 0.5f && w.registry.get<TransformComponent>(crate).position.y > 0.4f, "the crate rides it: offset " + std::to_string(offset));
 }
 
 struct OrderProbe final : EngineLayer {
@@ -7617,8 +7678,11 @@ namespace {
 // At the integration of Wave 1's first lanes the driver-only count was MEASURED: 893 in lane A's tree (S32 and S1) against a floor of 845, and 899 in the tree with S5's six on top; the floor is that, 851 to 899.
 // S1's note said its new cases stand before the driver-only ones in runTests; they stand after the marker, inside the window, and its floor was left 48 under the work it holds. A floor that is raised is stricter;
 // nothing was lowered to get here.
+// S35's case of a moving platform in the tick (HoldAsker, five checks: the fifth is the mutant that moves the platform after the solver) makes it 904, and the suite 1870 with no plugin beside the binary
+// (1884 where there is one): both floors are that. (The first version of S35 wrote 1884 as the floor and called it the no-plugin count; a tests-on tree built with SUPERSONIC_BUILD_SCRIPT_PLUGIN=OFF makes 1870 and
+// failed where it used to end Skipped. The review pass measured it, copying the binary to a folder of its own.)
 void testTheDriverOnlyCasesWereRun(int checks) {
-    constexpr int kDriverOnlyChecks = 899;
+    constexpr int kDriverOnlyChecks = 904;
     CHECK_MSG(checks >= kDriverOnlyChecks, "the driver-only cases made " + std::to_string(checks) + " checks (at least " + std::to_string(kDriverOnlyChecks) +
                                                " are expected: a case was dropped from the list, or lost checks)");
 }
@@ -7661,6 +7725,7 @@ static void runTests() {
     const int checksBeforeTheDriverOnlyCases = ::test::g_checks;
     testScriptPluginPathLooksBesideTheExecutableThenTheBuildTreesThenGivesTheName();
     testATickRunsItsStepsInTheAppsOrder();
+    testAMovingPlatformIsMovedOncePerTickBeforeThePhysicsStepsAndNotInAHeldTick();
     testTheInputLatchesHandOneTickEachEdge();
     testAPausedFrameDiscardsWhatNothingWillConsume();
     testASceneReplacedLastFrameIsAnnouncedBeforeTheFirstTick();
@@ -7741,4 +7806,5 @@ static void runTests() {
 // worlds, the driver-only cases and the source-text cases each have a count of their own above, and this one catches the rest.
 // S5's fix pass: 1780, the six checks above (the count in a tree with NO plugin beside the binary; 1794 where there is one).
 // At the integrated line (S32, S1 and S5 together, measured): 1865 with no plugin beside the binary, 1879 where there is one; S1's 1859 plus S5's six.
-TEST_MAIN("test_simdriver", 1865)
+// With S35's five: 1870 with no plugin beside the binary, 1884 where there is one (measured both ways at the review pass); the floor is the first.
+TEST_MAIN("test_simdriver", 1870)

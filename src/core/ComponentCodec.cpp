@@ -410,7 +410,27 @@ void Write(entt::registry& registry, entt::entity entity, std::ostream& out,
         if (body->integrateAfterSolve) {
             out << ",\n" << indent << "  \"IntegrateAfterSolve\": true";
         }
+        // The three opt-in fields of S2, each only when it is not its default: a body that sets none writes the block it always did, byte for byte.
+        if (body->gravityScale != 1.0f) out << ",\n" << indent << "  \"GravityScale\": " << jsonSafe(body->gravityScale, "RigidBody GravityScale");
+        if (body->maxLinearSpeed != 0.0f) out << ",\n" << indent << "  \"MaxLinearSpeed\": " << jsonSafe(body->maxLinearSpeed, "RigidBody MaxLinearSpeed");
+        if (body->maxFallSpeed != 0.0f) out << ",\n" << indent << "  \"MaxFallSpeed\": " << jsonSafe(body->maxFallSpeed, "RigidBody MaxFallSpeed");
         out << "\n";
+        out << indent << "},\n";
+    }
+
+    // The character controller's AUTHORED fields (S2). Its runtime state is not scene data: Stop, load and undo reset it, like a sleeping flag.
+    if (const auto* controller = registry.try_get<CharacterControllerComponent>(entity)) {
+        out << indent << "\"CharacterController\": {\n";
+        out << indent << "  \"Up\": "; writeVec3(out, controller->up, "CharacterController Up"); out << ",\n";
+        out << indent << "  \"MaxSlopeDegrees\": " << jsonSafe(controller->maxSlopeDegrees, "CharacterController MaxSlopeDegrees") << ",\n";
+        out << indent << "  \"StepHeight\": " << jsonSafe(controller->stepHeight, "CharacterController StepHeight") << ",\n";
+        out << indent << "  \"SkinWidth\": " << jsonSafe(controller->skinWidth, "CharacterController SkinWidth") << ",\n";
+        out << indent << "  \"SnapDistance\": " << jsonSafe(controller->snapDistance, "CharacterController SnapDistance") << ",\n";
+        out << indent << "  \"MaxSlides\": " << controller->maxSlides << ",\n";
+        out << indent << "  \"StopOnSlope\": " << (controller->stopOnSlope ? "true" : "false") << ",\n";
+        out << indent << "  \"ConstantSpeedOnSlope\": " << (controller->constantSpeedOnSlope ? "true" : "false") << ",\n";
+        out << indent << "  \"InheritPlatformVelocity\": " << (controller->inheritPlatformVelocity ? "true" : "false") << ",\n";
+        out << indent << "  \"PushImpulse\": " << jsonSafe(controller->pushImpulse, "CharacterController PushImpulse") << "\n";
         out << indent << "},\n";
     }
 
@@ -781,6 +801,47 @@ void Write(entt::registry& registry, entt::entity entity, std::ostream& out,
         out << indent << "},\n";
     }
 
+    // The tile collider's AUTHORED fields (S35), written only when the entity has one: a tilemap that is decoration writes what it always did, byte for byte. The
+    // shape table is written only when it has entries (an empty table means every painted cell is Solid, which is also what a missing key reads as).
+    if (const auto* grid = registry.try_get<TilemapColliderComponent>(entity)) {
+        out << indent << "\"TilemapCollider\": {\n";
+        out << indent << "  \"Layer\": " << grid->layer << ",\n";
+        out << indent << "  \"CollidesWith\": " << grid->collidesWith << ",\n";
+        out << indent << "  \"IsTrigger\": " << (grid->isTrigger ? "true" : "false") << ",\n";
+        if (!grid->shapes.empty()) {
+            out << indent << "  \"Thickness\": " << jsonSafe(grid->thickness, "TilemapCollider Thickness") << ",\n";
+            out << indent << "  \"Shapes\": [";
+            for (size_t i = 0; i < grid->shapes.size(); ++i) out << (i == 0 ? "" : ", ") << static_cast<unsigned>(grid->shapes[i]);
+            out << "]\n";
+        } else {
+            out << indent << "  \"Thickness\": " << jsonSafe(grid->thickness, "TilemapCollider Thickness") << "\n";
+        }
+        out << indent << "},\n";
+    }
+
+    // A one-way platform (S35): the side a mover may stand on, in the entity's own frame.
+    if (const auto* oneWay = registry.try_get<OneWayPlatformComponent>(entity)) {
+        out << indent << "\"OneWayPlatform\": { \"Normal\": ";
+        writeVec3(out, oneWay->normal, "OneWayPlatform Normal");
+        out << " },\n";
+    }
+
+    // A moving platform's AUTHORED fields (S35). Its runtime state (the segment, the distance along it, the wait that is left) is not scene data: Stop, load and undo
+    // reset it, like a sleeping flag and a character's state.
+    if (const auto* platform = registry.try_get<MovingPlatformComponent>(entity)) {
+        out << indent << "\"MovingPlatform\": {\n";
+        out << indent << "  \"Waypoints\": [";
+        for (size_t i = 0; i < platform->waypoints.size(); ++i) {
+            out << (i == 0 ? "" : ", ");
+            writeVec3(out, platform->waypoints[i], "MovingPlatform Waypoints");
+        }
+        out << "],\n";
+        out << indent << "  \"Speed\": " << jsonSafe(platform->speed, "MovingPlatform Speed") << ",\n";
+        out << indent << "  \"PingPong\": " << (platform->pingPong ? "true" : "false") << ",\n";
+        out << indent << "  \"PauseTicks\": " << platform->pauseTicks << "\n";
+        out << indent << "},\n";
+    }
+
     if (const auto* animator = registry.try_get<AnimatorComponent>(entity)) {
         // SkinnedMeshComponent is deliberately NOT persisted: it is entirely
         // derived from the mesh path and rebuilt every frame, so persisting
@@ -1071,6 +1132,25 @@ void Read(entt::registry& registry, entt::entity entity, const Json::Value& node
         body.allowSleep = r["AllowSleep"].AsBool(true);
         // Absent is false: the order every scene on disk was written against.
         body.integrateAfterSolve = r["IntegrateAfterSolve"].AsBool(false);
+        // S2's three, absent in every scene written before them and in every body that leaves them alone.
+        body.gravityScale = r["GravityScale"].AsFloat(1.0f);
+        body.maxLinearSpeed = r["MaxLinearSpeed"].AsFloat(0.0f);
+        body.maxFallSpeed = r["MaxFallSpeed"].AsFloat(0.0f);
+    }
+
+    if (node.Has("CharacterController")) {
+        const auto& c = node["CharacterController"];
+        auto& controller = registry.emplace_or_replace<CharacterControllerComponent>(entity);
+        controller.up = readVec3(c["Up"], glm::vec3(0.0f, 1.0f, 0.0f));
+        controller.maxSlopeDegrees = c["MaxSlopeDegrees"].AsFloat(46.0f);
+        controller.stepHeight = c["StepHeight"].AsFloat(0.0f);
+        controller.skinWidth = c["SkinWidth"].AsFloat(0.02f);
+        controller.snapDistance = c["SnapDistance"].AsFloat(0.1f);
+        controller.maxSlides = asI32(c["MaxSlides"].AsNumber(4.0));   // saturates and maps NaN to 0, as every other integer of this file (core/JsonInts.hpp); Move holds it to 1..16
+        controller.stopOnSlope = c["StopOnSlope"].AsBool(true);
+        controller.constantSpeedOnSlope = c["ConstantSpeedOnSlope"].AsBool(true);
+        controller.inheritPlatformVelocity = c["InheritPlatformVelocity"].AsBool(true);
+        controller.pushImpulse = c["PushImpulse"].AsFloat(0.0f);
     }
 
     if (node.Has("PhysicsMaterial")) {
@@ -1436,6 +1516,50 @@ void Read(entt::registry& registry, entt::entity entity, const Json::Value& node
                 }
             }
         }
+    }
+
+    // The tile collider (S35). Every key has the default a scene written without it means: a collider with no table makes every painted cell Solid. A table longer than
+    // any atlas a map can have is cut (a file can say anything, and the cells that name an index past it are Solid anyway).
+    if (node.Has("TilemapCollider")) {
+        const auto& g = node["TilemapCollider"];
+        auto& grid = registry.emplace_or_replace<TilemapColliderComponent>(entity);
+        const TilemapColliderComponent defaults;
+        grid.isTrigger = g["IsTrigger"].AsBool(false);
+        grid.layer = asU32(g["Layer"].AsNumber(CollisionLayer::kDefault));
+        grid.collidesWith = asU32(g["CollidesWith"].AsNumber(CollisionLayer::kAll));
+        grid.thickness = g["Thickness"].AsFloat(defaults.thickness);
+        const auto& shapes = g["Shapes"].AsArray();
+        const size_t count = std::min(shapes.size(), TilemapComponent::kMaxCells);
+        if (shapes.size() > count) {
+            SUPERSONIC_LOG_WARN("ComponentCodec") << "A tile collider's shape table has " << shapes.size() << " entries; keeping the first " << count << "." << std::endl;
+        }
+        grid.shapes.reserve(count);
+        for (size_t i = 0; i < count; ++i) {
+            // A value past a byte is not one of the four shapes, which reads as Solid (TileGrid::ShapeAt); 255 says so without wrapping into a valid one.
+            const uint32_t value = asU32(shapes[i].AsNumber(1.0));
+            grid.shapes.push_back(static_cast<uint8_t>(value > 255u ? 255u : value));
+        }
+    }
+
+    if (node.Has("OneWayPlatform")) {
+        registry.emplace_or_replace<OneWayPlatformComponent>(entity).normal = readVec3(node["OneWayPlatform"]["Normal"], glm::vec3(0.0f, 1.0f, 0.0f));
+    }
+
+    // A moving platform's path is a list a file can make as long as it likes, and each waypoint is a point the platform is moved to: bounded, as the tile collider's table.
+    if (node.Has("MovingPlatform")) {
+        const auto& m = node["MovingPlatform"];
+        auto& platform = registry.emplace_or_replace<MovingPlatformComponent>(entity);
+        const auto& waypoints = m["Waypoints"].AsArray();
+        constexpr size_t kMaxWaypoints = 4096;
+        const size_t count = std::min(waypoints.size(), kMaxWaypoints);
+        if (waypoints.size() > count) {
+            SUPERSONIC_LOG_WARN("ComponentCodec") << "A moving platform has " << waypoints.size() << " waypoints; keeping the first " << count << "." << std::endl;
+        }
+        platform.waypoints.reserve(count);
+        for (size_t i = 0; i < count; ++i) platform.waypoints.push_back(readVec3(waypoints[i], glm::vec3(0.0f)));
+        platform.speed = m["Speed"].AsFloat(2.0f);
+        platform.pingPong = m["PingPong"].AsBool(true);
+        platform.pauseTicks = asI32(m["PauseTicks"].AsNumber(0.0));
     }
 
     if (node.Has("Animator")) {

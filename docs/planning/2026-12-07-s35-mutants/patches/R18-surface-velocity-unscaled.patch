@@ -1,0 +1,13 @@
+diff --git a/src/core/PhysicsSystem.cpp b/src/core/PhysicsSystem.cpp
+index 98ae1a1..f0e509c 100644
+--- a/src/core/PhysicsSystem.cpp
++++ b/src/core/PhysicsSystem.cpp
+@@ -1718,7 +1718,7 @@ void PhysicsSystem::Update(entt::registry& registry, float deltaTime,
+             tileOptions.oneWay.moverVelocity = moverMoves ? intoGrid * shape.rigid->velocity * inverseScale : glm::vec3(0.0f);
+             tileOptions.oneWay.moverSpin = moverMoves ? intoGrid * shape.rigid->angularVelocity : glm::vec3(0.0f);
+             tileOptions.oneWay.moverCentre = toGrid(shape.centre);
+-            tileOptions.oneWay.surfaceVelocity = mapMoves ? intoGrid * grid.rigid->velocity * inverseScale : glm::vec3(0.0f);
++            tileOptions.oneWay.surfaceVelocity = mapMoves ? intoGrid * grid.rigid->velocity : glm::vec3(0.0f);
+             tileOptions.oneWay.surfaceSpin = mapMoves ? intoGrid * grid.rigid->angularVelocity : glm::vec3(0.0f);
+             tileOptions.oneWay.surfaceCentre = toGrid(grid.centre);
+             tileOptions.oneWay.dt = deltaTime;

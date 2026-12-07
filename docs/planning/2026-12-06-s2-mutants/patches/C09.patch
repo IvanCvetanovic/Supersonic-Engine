@@ -1,0 +1,11 @@
+--- a/src/core/ContactSurface.cpp
++++ b/src/core/ContactSurface.cpp
+@@ -70,7 +70,7 @@
+ } // namespace
+ 
+ float ContactSurface::SlopeCosine(float maxSlopeDegrees) {
+-    const float degrees = std::isfinite(maxSlopeDegrees) ? std::min(std::max(maxSlopeDegrees, 0.0f), 89.0f) : 46.0f;
++    const float degrees = std::isfinite(maxSlopeDegrees) ? maxSlopeDegrees : 46.0f;
+     return DetMath::cos(glm::radians(degrees));
+ }
+ 

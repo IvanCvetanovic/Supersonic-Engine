@@ -1,0 +1,11 @@
+--- a/src/core/PhysicsSystem.cpp
++++ b/src/core/PhysicsSystem.cpp
+@@ -2112,7 +2112,7 @@
+             // of bodies at the default scale executes no multiply: the number is the one it always was.
+             float pull = 1.0f;
+             if (rigidA && rigidA->gravityScale > pull) pull = rigidA->gravityScale;
+-            if (rigidB && rigidB->gravityScale > pull) pull = rigidB->gravityScale;
++            
+             if (pull > 1.0f) restThreshold *= pull;
+             const float restitution = (std::abs(alongNormal) < restThreshold)
+                                     ? 0.0f

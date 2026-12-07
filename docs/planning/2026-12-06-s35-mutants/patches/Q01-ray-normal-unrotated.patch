@@ -1,0 +1,13 @@
+diff --git a/src/core/PhysicsQueries.cpp b/src/core/PhysicsQueries.cpp
+index 2400e9d..495d88d 100644
+--- a/src/core/PhysicsQueries.cpp
++++ b/src/core/PhysicsQueries.cpp
+@@ -412,7 +412,7 @@ bool rayHitsTileGrid(const QueryShape& shape, const glm::vec3& origin, const glm
+     glm::vec3 localNormal(0.0f, 1.0f, 0.0f);
+     if (!TileGrid::Raycast(*shape.tiles, *shape.tileCollider, localOrigin, localRay, maxDistance * inverseScale, localDistance, localNormal, outStartsInside)) return false;
+     outDistance = localDistance * shape.fieldScale;
+-    outNormal = shape.fieldAxes * localNormal;
++    outNormal = localNormal;
+     return true;
+ }
+ 

@@ -1,0 +1,13 @@
+diff --git a/src/core/PhysicsQueries.cpp b/src/core/PhysicsQueries.cpp
+index 2400e9d..1baea73 100644
+--- a/src/core/PhysicsQueries.cpp
++++ b/src/core/PhysicsQueries.cpp
+@@ -1085,7 +1085,7 @@ bool pointInPlaced(const QueryShape& target, const glm::vec3& point) {
+         if (!target.tiles || !target.tileCollider) return false;
+         const glm::mat3 intoField = glm::transpose(target.fieldAxes);
+         const float inverseScale = 1.0f / target.fieldScale;
+-        return TileGrid::ContainsPoint(*target.tiles, *target.tileCollider, intoField * (point - target.fieldOrigin) * inverseScale);
++        return TileGrid::ContainsPoint(*target.tiles, *target.tileCollider, intoField * (point - target.fieldOrigin));
+     }
+     }
+     return false;

@@ -1,0 +1,13 @@
+diff --git a/src/core/MovingPlatformSystem.cpp b/src/core/MovingPlatformSystem.cpp
+index 113cddf..695967f 100644
+--- a/src/core/MovingPlatformSystem.cpp
++++ b/src/core/MovingPlatformSystem.cpp
+@@ -80,7 +80,7 @@ glm::vec3 MovingPlatformSystem::PositionAt(const std::vector<glm::vec3>& waypoin
+     const float length = std::sqrt(glm::dot(span, span));
+     if (!(length > 0.0f)) return from;
+     // From the segment's own start by the distance along it, clamped to the segment: a state written by hand that is past the end is at the end.
+-    const float t = along <= 0.0f ? 0.0f : (along >= length ? 1.0f : along / length);
++    const float t = along / length;
+     return t >= 1.0f ? to : from + span * t;
+ }
+ 

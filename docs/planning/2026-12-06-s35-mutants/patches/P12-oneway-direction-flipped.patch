@@ -1,0 +1,13 @@
+diff --git a/src/core/PhysicsSystem.cpp b/src/core/PhysicsSystem.cpp
+index d922d06..6cd76f6 100644
+--- a/src/core/PhysicsSystem.cpp
++++ b/src/core/PhysicsSystem.cpp
+@@ -2148,7 +2148,7 @@ void PhysicsSystem::Update(entt::registry& registry, float deltaTime,
+                 return !OneWay::AcceptsContact(side / sideLength, towardMover, velocityAt(mover) - velocityAt(platform), penetration, deltaTime,
+                                                std::max(solver.slop, OneWay::kEmbedLimit));
+             };
+-            if (rejects(a, b, normal) || rejects(b, a, -normal)) continue;
++            if (rejects(a, b, -normal) || rejects(b, a, normal)) continue;
+         }
+ 
+         // Only real overlaps are reported. A speculative pair has not touched,

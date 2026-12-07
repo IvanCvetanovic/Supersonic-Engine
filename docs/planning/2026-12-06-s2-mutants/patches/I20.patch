@@ -1,0 +1,10 @@
+--- a/src/core/PhysicsSystem.cpp
++++ b/src/core/PhysicsSystem.cpp
+@@ -708,7 +708,6 @@
+         if (joint.connectedBody == entt::null || !registry.valid(joint.connectedBody)) continue;
+         if (anyInactive && (!Activation::IsActive(registry, jointEntity) || !Activation::IsActive(registry, joint.connectedBody))) continue;
+         if (jointEntity == entity) out.push_back(joint.connectedBody);
+-        else if (joint.connectedBody == entity) out.push_back(jointEntity);
+     }
+     std::sort(out.begin() + static_cast<std::ptrdiff_t>(first), out.end());
+     out.erase(std::unique(out.begin() + static_cast<std::ptrdiff_t>(first), out.end()), out.end());

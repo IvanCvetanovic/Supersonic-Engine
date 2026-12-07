@@ -1,0 +1,11 @@
+--- a/src/core/StateHash.cpp
++++ b/src/core/StateHash.cpp
+@@ -321,7 +321,7 @@
+             hash = mixVec3(hash, state.floorPosition);
+             hash = mixVec3(hash, state.floorRotation);
+             hash = mixVec3(hash, state.floorScale);
+-            hash = mixVec3(hash, state.lastPosition);
++            
+             uint64_t floor = ~0ull;
+             if (state.floorEntity != entt::null && registry.valid(state.floorEntity)) {
+                 const uint64_t stable = stableIdOf(registry, state.floorEntity);

@@ -200,6 +200,14 @@ Id Of(const entt::registry& registry, entt::entity entity) {
     return component != nullptr ? component->value : kNone;
 }
 
+bool Before(const entt::registry& registry, entt::entity a, entt::entity b) {
+    const Id first = Of(registry, a);
+    const Id second = Of(registry, b);
+    if (first != kNone && second != kNone) return first < second;
+    if (first != kNone || second != kNone) return first != kNone;   // an id comes before none
+    return entt::to_entity(a) < entt::to_entity(b);
+}
+
 entt::entity Find(const entt::registry& registry, Id id) {
     const AllocatorState* state = stateOf(registry);
     if (state == nullptr) return entt::null;

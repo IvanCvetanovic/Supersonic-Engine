@@ -1,0 +1,13 @@
+diff --git a/src/core/TileGrid.cpp b/src/core/TileGrid.cpp
+index ca474b8..dcfb8c4 100644
+--- a/src/core/TileGrid.cpp
++++ b/src/core/TileGrid.cpp
+@@ -202,7 +202,7 @@ bool TileGrid::CellRange(const TilemapComponent& map, glm::vec2 localMin, glm::v
+     const float lastRow = height - 1.0f;
+     // A box that ends exactly on a cell's edge touches the cell beyond it, which is in the range: the edges belong to the cells they touch.
+     column0 = static_cast<uint32_t>(std::min(std::max(std::floor(localMin.x), 0.0f), lastColumn));
+-    column1 = static_cast<uint32_t>(std::min(std::max(std::floor(localMax.x), 0.0f), lastColumn));
++    column1 = static_cast<uint32_t>(std::min(std::max(std::ceil(localMax.x) - 1.0f, 0.0f), lastColumn));
+     row0 = static_cast<uint32_t>(std::min(std::max(std::floor(-localMax.y), 0.0f), lastRow));
+     row1 = static_cast<uint32_t>(std::min(std::max(std::floor(-localMin.y), 0.0f), lastRow));
+     return true;

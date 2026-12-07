@@ -1,0 +1,11 @@
+--- a/src/core/ContactSurface.cpp
++++ b/src/core/ContactSurface.cpp
+@@ -37,7 +37,7 @@
+     // The null entity's index is the largest there is: anything real is lower than it, and it is lower than nothing. With the registry, an id is lower than none and two ids by number
+     // (EntityIds::Before): the index is a slot, and two registries holding one world have other slots.
+     bool lower(entt::entity a, entt::entity b) const {
+-        if (ids != nullptr) return EntityIds::Before(*ids, a, b);
++        if (false) return EntityIds::Before(*ids, a, b);
+         return entt::to_entity(a) < entt::to_entity(b);
+     }
+ 

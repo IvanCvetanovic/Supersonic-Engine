@@ -120,18 +120,32 @@ inline constexpr float kShapeCastTolerance = 1.0e-4f;
 // the deepest it measured is 5.68 mm (the solver works off only what is past the slop, 5 mm, and a body rests a step's sinking beyond it), and this is
 // the smallest round number at or above twice that.
 //
-// THE BAND IS FIXED, AND DOES NOT FOLLOW THE SCENE'S SETTINGS. 0.012 m was measured at the DEFAULT solver settings (slop 5 mm, 60 steps a second,
-// the default gravity); S32 made all three scene settings and nothing here reads them. A scene whose slop is above about 11 mm rests deeper than
-// the band, and a cast with the default options from a body at rest then reports an overlap at fraction 0 on every call. A C++ caller says what it counts
-// as resting through ShapeCastOptions::initialOverlapDepth; the script ABI's shapeCast takes the default options and has no argument for it.
-// Making the default follow the scene's settings is open and belongs to S2's character controller, which stands on exactly this.
+// THE BAND FOLLOWS THE SCENE'S SETTINGS (S2, step 0). 0.012 m was measured at the DEFAULT solver settings (slop 5 mm, 60 steps a second, the
+// default gravity), and S32 made all three of those scene settings, so a constant would call a body resting 2 cm deep in a scene with a slop of 2 cm an
+// overlap on every call. What the solver leaves is a closed form: a resting body sinks g dt^2 into its support in a step's integration, the correction
+// takes back `correction` of what is past the slop, and the depth it settles at is slop + ((1 - correction) / correction) g dt^2 (5.681 mm at the defaults,
+// the 5.68 mm the settled-body case measured, and 7.04 mm at three times the gravity). RestingBand() is twice that, as the constant was, and NEVER LESS than
+// kShapeCastRestDepth: a scene at its defaults, or with a smaller slop, gets the constant to the bit, and only a scene whose settings rest a body deeper
+// widens it. ShapeCastOptions::initialOverlapDepth says "the scene's" by being negative, which is its default; the script ABI's shapeCast takes the default
+// options and follows the scene with no change of signature. A caller who wants a band of its own sets a number >= 0 (the character controller does:
+// its band is its skin, which is the controller's and not the scene's).
 //
+// What the formula does not know: a body with a gravityScale above 1 (RigidBodyComponent) rests deeper by that factor on the second term, a loaded body deeper
+// still (below), and a tick that does not divide into the step rate runs a step other than 1 / stepHz (SolverSettings::Substeps): the band is for the lone body
+// at the rate the scene names, which is what the test holds it to at 30, 60, 120 and 240 steps a second, and a caller who stands such a body passes its own.
+inline constexpr float kShapeCastSceneRestDepth = -1.0f;
+
 // THE BAND IS A LONE BODY'S. A body that carries a load rests deeper: tests/test_shapecast.cpp's loaded-stack case settles stacks of one to
 // five unit boxes of mass 1 and measures the lowest at 5.7, 9.0, 14.1, 5.7 and 9.6 mm, so the stack of three is past the band and a default cast from
 // it reports an overlap at fraction 0 (penetration 14 mm, the way out up), exactly as for any depth the band does not cover. It is not a hole of the cast:
 // the depth is what the solver left, and it is the caller's to say what it counts as resting. S2's character controller, and anything that stands a
 // body under load, passes its own skin through ShapeCastOptions::initialOverlapDepth (3 cm holds every stack measured).
 inline constexpr float kShapeCastRestDepth = 0.012f;
+
+// Which PART of a collider a hit or an overlap was with, for a collider that is made of parts: the cell of a tilemap collider (row * width + column,
+// TileGrid::kNoCell), kNoPart for every collider that is one shape. Added in S35 so that a controller can tell a one-way cell of a map from its
+// solid ones; every reader that existed ignores it.
+inline constexpr uint32_t kNoPart = 0xFFFFFFFFu;
 
 // What a cast reports. Defined before ShapeCastOptions, whose accept hook is handed one.
 struct ShapeCastHit {
@@ -171,6 +185,9 @@ struct ShapeCastHit {
 
     // Advance steps the winning sweep took (for the tests and the speed suite's counts).
     uint8_t iterations{0};
+
+    // The part of the target the hit is with (S35): a tilemap's cell, as row * width + column; kNoPart for a target that is one shape.
+    uint32_t part{kNoPart};
 };
 
 struct ShapeCastOptions {
@@ -179,8 +196,10 @@ struct ShapeCastOptions {
     bool reportInitialOverlap{true};
 
     // Depths up to this are RESTING contact: not an overlap, the motion is swept. A cast that moves into the surface it rests on
-    // hits at distance 0 with startsOverlapping false; one that moves along it or away does not hit it. S2 passes its own skin here.
-    float initialOverlapDepth{kShapeCastRestDepth};
+    // hits at distance 0 with startsOverlapping false; one that moves along it or away does not hit it. NEGATIVE, the default
+    // (kShapeCastSceneRestDepth), means the band of the registry's scene settings (PhysicsSystem::RestingBand: kShapeCastRestDepth at the
+    // defaults, wider where the settings rest a body deeper); a number >= 0 is the caller's own, and S2's character controller passes its skin.
+    float initialOverlapDepth{kShapeCastSceneRestDepth};
 
     // Asked about every candidate hit, nearest first (ascending fraction, then gather order). Returning false rejects that hit
     // and the cast goes on to the next candidate: a one-way platform, a trigger the caller wants to walk through, the first of two
@@ -189,6 +208,16 @@ struct ShapeCastOptions {
     // Not exposed to scripts.
     bool (*accept)(void* user, const ShapeCastHit& candidate){nullptr};
     void* acceptUser{nullptr};
+
+    // ONE PART of a map (S35, the review pass). A tile map is many surfaces and a cast reports ONE hit per target, its nearest cell, so a hook that refuses a CELL
+    // (a one-way slab the caller is passing: its side, its underside, the one it starts inside) refused the whole map through `accept`, and every solid cell behind
+    // the slab along the cast with it. The nearest cell of a tile map is therefore first handed to acceptPart (with the user pointer above), the hit as it would be
+    // reported (`part` the cell); false leaves that cell out of the map and the map is cast again, so that what lies behind the slab is still an obstacle; the first
+    // cell that is accepted is the map's hit, which `accept` is then asked about as ever. At most kMaxRefusedParts cells of one map are refused in one cast (the
+    // cast then reports nothing of that map). Not asked of any other kind of target. The same rules as `accept`: pure, no registry, no query. Not exposed to scripts.
+    bool (*acceptPart)(void* user, const ShapeCastHit& candidate){nullptr};
+
+    static constexpr int kMaxRefusedParts = 16;
 };
 
 class PhysicsSystem {
@@ -332,6 +361,9 @@ public:
         // that needs a true separation has to iterate.)
         float depth{0.0f};
         bool isTrigger{false};
+
+        // The part of the collider the deepest point is on (S35): a tilemap's cell, as row * width + column; kNoPart for a collider that is one shape.
+        uint32_t part{kNoPart};
     };
 
     // ---- The three queries every game has had, and how exact they are -----------------
@@ -440,7 +472,9 @@ public:
                                  std::vector<OverlapHit>& out, const QueryFilter& filter);
 
     // The colliders that contain a point (on the surface counts), in gather order, appended.
-    // Terrain contains the points under its surface and within its thickness.
+    // Terrain contains the points under its surface and within its thickness. A TILE MAP (S35) is the exception to "on the surface counts" along its cells' shared edges: a point
+    // exactly on the line between two cells belongs to the cell on its RIGHT and BELOW, so the right face and the underside of a solid cell (and its bottom-right corner) are not in
+    // it when the cell beside or below is empty (ARCHITECTURE.md 7q, limit 10).
     static void OverlapPoint(entt::registry& registry, const glm::vec3& point,
                              std::vector<entt::entity>& outEntities, const QueryFilter& filter);
 
@@ -463,7 +497,7 @@ public:
     //
     // WHAT IS A HIT. The shape's pose at the returned fraction is inside the target by at most the tolerance and apart by at most a few
     // times it (kShapeCastTolerance, scale-aware). A shape that starts within the solver's resting band (ShapeCastOptions::
-    // initialOverlapDepth, default kShapeCastRestDepth) is TOUCHING, not overlapping: moving into the surface hits at fraction 0, moving
+    // initialOverlapDepth, default: the scene's band, kShapeCastSceneRestDepth, which RestingBand makes kShapeCastRestDepth at the default settings) is TOUCHING, not overlapping: moving into the surface hits at fraction 0, moving
     // along it or away does not hit it. A motion within kGrazingCos (1e-4) of the surface's tangent is sliding, not approaching. A shape that
     // starts deeper is reported at fraction 0 with startsOverlapping, its depth and the push-out normal (or skipped). A hit exactly
     // at the end of the motion counts (fraction 1). Zero, non-finite or sub-1e-8 motion, and a shape OverlapShape cannot ask about
@@ -494,6 +528,13 @@ public:
     // live in the registry's context, as for the other queries), and not re-entrant: ShapeCastOptions::accept must not call a query.
     static ShapeCastHit ShapeCast(entt::registry& registry, const PhysicsShape& shape, const glm::vec3& motion,
                                   const QueryFilter& filter, const ShapeCastOptions& options);
+
+    // The depth a cast with the default options calls resting for THIS scene (S2, step 0): the larger of kShapeCastRestDepth and twice the depth the
+    // solver's settings (PhysicsSettings in the registry's context: slop, correction, stepHz and the gravity) settle a lone body at, which is
+    // slop + ((1 - correction) / correction) |g| dt^2 with dt = 1 / stepHz. A registry with no settings, and every scene at the defaults, is
+    // kShapeCastRestDepth to the bit. Sanitised as the solver does (a NaN is the default), the correction held to at least 0.05 (a correction of 0
+    // never works a sunk body out, and its depth has no limit) and the result to at most 1 m. A read: it changes nothing.
+    static float RestingBand(const entt::registry& registry);
     static ShapeCastHit ShapeCast(entt::registry& registry, const PhysicsShape& shape, const glm::vec3& motion,
                                   const QueryFilter& filter) {
         return ShapeCast(registry, shape, motion, filter, ShapeCastOptions{});
@@ -501,6 +542,53 @@ public:
     static void ShapeCastAll(entt::registry& registry, const PhysicsShape& shape, const glm::vec3& motion,
                              const QueryFilter& filter, const ShapeCastOptions& options,
                              std::vector<ShapeCastHit>& out, size_t maxHits = 0);
+
+    // ---- Impulses and kinematic moves (S2) ----------------------------------------------------------
+    //
+    // The first way to push a body that is not a script's addForce (which divides by mass and feeds even a kinematic body a velocity nothing integrates, and is
+    // left as it is). An impulse is a change of momentum, in kilogram metres per second: velocity += impulse / mass. All of them are refused (false, or 0) for an
+    // entity that is not a live, switched-on entity with a transform and a RigidBodyComponent that is dynamic (not kinematic, mass above 0), and for an argument that
+    // is not a finite number; a refusal changes nothing. The per-axis locks apply (a locked axis takes none), and a sleeping body is woken by the next Update through
+    // the rule that already woke a body whose velocity was written from outside, with no new wake code.
+    static bool AddImpulse(entt::registry& registry, entt::entity entity, const glm::vec3& impulse);
+
+    // An impulse at a world point: the linear part of AddImpulse, and the spin inverseInertia * cross(point - centre, impulse), with the inverse inertia of the
+    // body AS THE SOLVER WOULD HAVE IT AWAKE (a sleeping body's tensor is stored as zero while it sleeps, and the solver recomputes it on the step that wakes it, so
+    // a sleeper's spin is what the woken body gets and not nothing), the angular lock mask, and `centre` the collider's world centre, which is where the solver's
+    // arms start. A body with no collider has no inertia to turn it: the linear part only.
+    static bool AddImpulseAtPoint(entt::registry& registry, entt::entity entity, const glm::vec3& impulse, const glm::vec3& worldPoint);
+
+    // A change of angular momentum: spin += inverseInertia * impulse, the same tensor. A frozen or locked rotation takes none.
+    static bool AddAngularImpulse(entt::registry& registry, entt::entity entity, const glm::vec3& impulse);
+
+    // An impulse of `impulseAtCentre` along the direction from `centre` to each dynamic body whose collider overlaps the sphere (OverlapSphere's rules: the layer
+    // mask, no triggers), scaled by 1 - falloff * (distance / radius): falloff 0 is the same push everywhere inside, 1 is none at the edge, and a value between
+    // blends (held to 0..1). Distance is from `centre` to the body's collider centre; a body at the centre is pushed along +Y. Returns how many bodies were pushed.
+    // Each is a plain AddImpulse (the centre of mass, no spin), so the order the bodies are visited in cannot matter. A radius or an impulse that is not a finite
+    // number, or a radius that is not positive, pushes nothing.
+    static int AddRadialImpulse(entt::registry& registry, const glm::vec3& centre, float radius, float impulseAtCentre, float falloff,
+                                uint32_t layerMask = kQueryAllLayers);
+
+    // THE WORLD INVERSE INERTIA the three calls above use, exposed so a test can hold it against the solver's: false for an entity with no collider or no body.
+    // Computed from the same extents the solver's gather uses and the same functions, but as if the body were awake. `outCentre` is the collider's world centre. (Not const: a hull's decomposition is built on demand into the registry's cache.)
+    static bool WorldInverseInertia(entt::registry& registry, entt::entity entity, glm::mat3& outInverseInertia, glm::vec3& outCentre);
+
+    // Moves a KINEMATIC body to `worldTarget` and gives it the velocity that did it: velocity = (target - position) / dt, then position = target, for an
+    // unparented body exactly the expression a game that moves its platforms by hand writes (Magic Portals' Mover: the same float arithmetic in the same order, and
+    // `dt <= 0` writes the zero vector), so adopting it moves no bit. A parented body is moved by the world delta carried through its parent's matrix the way the solver
+    // carries a velocity, and its velocity is the world one.
+    //
+    // `dt` IS THE TIME UNTIL THIS BODY'S NEXT MOVE, WHICH IS THE GAME TICK (EngineLayer::OnFixedUpdate's fixedDelta, a script's ctx->deltaTime), NOT THE PHYSICS STEP.
+    // A tick runs N = lround(tick / step) solver steps of tick / N, and a rider on the body takes its velocity in every one of them and travels velocity x step x N =
+    // velocity x tick, so a velocity of displacement / tick carries it by exactly the displacement. Passing the step at a 20 Hz tick (three steps) carries a rider three
+    // times too far. Returns false, changing nothing, for an entity that is not kinematic or a target that is not a finite number; true otherwise.
+    static bool MoveKinematic(entt::registry& registry, entt::entity entity, const glm::vec3& worldTarget, float dt);
+
+    // The entities the solver will not pair `entity` with, which no query reads: the partners S1's IgnoreCollision named and the bodies a joint holds apart
+    // (an enabled, unbroken joint whose collideConnected is false, to or from `entity`; a joint is ignored when either end is switched off, as the solver does).
+    // APPENDED to `out`, sorted and without repeats. The character controller casts around them (core/CharacterController.cpp): the solver would let it through, and a
+    // controller that stopped at a crate the game said to ignore would be the one thing in the scene that did not.
+    static void CollectIgnoredPartners(const entt::registry& registry, entt::entity entity, std::vector<entt::entity>& out);
 };
 
 } // namespace Supersonic

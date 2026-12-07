@@ -1,0 +1,13 @@
+diff --git a/src/core/PhysicsQueries.cpp b/src/core/PhysicsQueries.cpp
+index 9747f44..4d35640 100644
+--- a/src/core/PhysicsQueries.cpp
++++ b/src/core/PhysicsQueries.cpp
+@@ -1661,7 +1661,7 @@ bool castAgainstOnce(const QueryShape& target, const Probe& probe, const ShapeSw
+ // cell behind it. Every other target, and a map with no such hook, is the one cast.
+ bool castAgainst(const QueryShape& target, const Probe& probe, const ShapeSweep::Caster& caster, const glm::vec3& motion, float length,
+                  const ShapeCastOptions& options, ShapeCastHit& out) {
+-    if (target.kind != QueryShape::Kind::TileGrid || options.acceptPart == nullptr) return castAgainstOnce(target, probe, caster, motion, length, options, out, nullptr, 0);
++    if (true || target.kind != QueryShape::Kind::TileGrid || options.acceptPart == nullptr) return castAgainstOnce(target, probe, caster, motion, length, options, out, nullptr, 0);
+     uint32_t refused[ShapeCastOptions::kMaxRefusedParts];
+     int refusedCount = 0;
+     for (;;) {

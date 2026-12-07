@@ -1,0 +1,11 @@
+--- a/src/core/PhysicsSystem.cpp
++++ b/src/core/PhysicsSystem.cpp
+@@ -629,7 +629,7 @@
+     glm::vec3 centre(0.0f);
+     const bool hasInertia = WorldInverseInertia(registry, entity, inverseInertia, centre);
+     body->velocity += impulse * inverseMassOf(body) * linearFactorOf(body);
+-    if (hasInertia) body->angularVelocity += inverseInertia * glm::cross(worldPoint - centre, impulse);
++    if (hasInertia) body->angularVelocity += inverseInertia * glm::cross(worldPoint - registry.get<TransformComponent>(entity).position, impulse);
+     return true;
+ }
+ 

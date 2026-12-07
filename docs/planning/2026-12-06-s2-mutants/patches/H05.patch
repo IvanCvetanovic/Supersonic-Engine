@@ -1,0 +1,11 @@
+--- a/src/core/StateHash.cpp
++++ b/src/core/StateHash.cpp
+@@ -329,7 +329,7 @@
+             }
+             hash = mix(hash, &floor, sizeof(floor));
+             const uint32_t since = state.ticksSinceGrounded;
+-            hash = mix(hash, &since, sizeof(since));
++            (void)since;
+         }
+ 
+         // WHERE A SCRIPT IS, which is the rule at the top of the header applied

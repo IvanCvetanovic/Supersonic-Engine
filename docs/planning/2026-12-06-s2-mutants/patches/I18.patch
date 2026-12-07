@@ -1,0 +1,11 @@
+--- a/src/core/PhysicsSystem.cpp
++++ b/src/core/PhysicsSystem.cpp
+@@ -704,7 +704,7 @@
+     const bool anyInactive = Activation::Any(registry);
+     for (const entt::entity jointEntity : registry.view<const JointComponent>()) {
+         const auto& joint = registry.get<const JointComponent>(jointEntity);
+-        if (!joint.enabled || joint.broken || joint.collideConnected) continue;
++        if (!joint.enabled || joint.collideConnected) continue;
+         if (joint.connectedBody == entt::null || !registry.valid(joint.connectedBody)) continue;
+         if (anyInactive && (!Activation::IsActive(registry, jointEntity) || !Activation::IsActive(registry, joint.connectedBody))) continue;
+         if (jointEntity == entity) out.push_back(joint.connectedBody);

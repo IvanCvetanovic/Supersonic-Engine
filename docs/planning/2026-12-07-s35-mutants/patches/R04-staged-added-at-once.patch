@@ -1,0 +1,13 @@
+diff --git a/src/core/TileGrid.cpp b/src/core/TileGrid.cpp
+index 46578d6..a8f26fd 100644
+--- a/src/core/TileGrid.cpp
++++ b/src/core/TileGrid.cpp
+@@ -227,7 +227,7 @@ void collideCell(Context& context, uint32_t column, uint32_t row, const TileGrid
+     TileGrid::CellShape wider;
+     wider.box = true;
+     if (!seamlessCell(context.map, context.collider, column, row, covered, wider.obb)) return;
+-    addCell(context, column, row, info, collide(wider), flip, covered, true);
++    addCell(context, column, row, info, collide(wider), flip, covered, false);
+ }
+ 
+ // The held-back answers of collideCell, handed to the manifold when this call found nothing that touches.

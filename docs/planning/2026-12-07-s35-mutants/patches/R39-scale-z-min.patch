@@ -1,0 +1,13 @@
+diff --git a/src/core/TiledImport.cpp b/src/core/TiledImport.cpp
+index e23f2bd..c69243f 100644
+--- a/src/core/TiledImport.cpp
++++ b/src/core/TiledImport.cpp
+@@ -613,7 +613,7 @@ std::vector<entt::entity> Instantiate(entt::registry& registry, const Map& map,
+             // The collider collides a map at its LARGEST axis scale (a cell stays a unit square: PhysicsSystem's tile gather), z included, so z carries the tile's size too:
+             // with z left at 1 a tile smaller than a unit (8 pixels at 16 a unit, 16 at 32) was drawn at its size and collided as a whole unit. A tile that is not square
+             // is drawn as the rectangle it is and collided as a square of its longer side; a tileset that classifies its tiles says so, once.
+-            transform.scale = glm::vec3(unitX, unitY, std::max(unitX, unitY));
++            transform.scale = glm::vec3(unitX, unitY, std::min(unitX, unitY));
+             if (unitX != unitY && !tileset.shapes.empty() && !warnedNonSquare) {
+                 warnedNonSquare = true;
+                 SUPERSONIC_LOG_WARN("TiledImport") << "The map's tiles are " << map.tileWidth << " x " << map.tileHeight << " pixels, not square: they are drawn as they are and collide as squares of the longer side (" << std::max(unitX, unitY) << " units).";

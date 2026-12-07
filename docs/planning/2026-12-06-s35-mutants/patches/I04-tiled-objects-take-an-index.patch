@@ -1,0 +1,13 @@
+diff --git a/src/core/TiledImport.cpp b/src/core/TiledImport.cpp
+index 27804fa..f7dc081 100644
+--- a/src/core/TiledImport.cpp
++++ b/src/core/TiledImport.cpp
+@@ -261,7 +261,7 @@ bool readLayers(const Json::Array& layers, int depth, Map& map, int& sortKey, st
+             if (!readLayers(layer["layers"].AsArray(), depth + 1, map, sortKey, error)) return false;
+             continue;
+         }
+-        if (type != "tilelayer") continue;   // an object layer, an image layer: not tiles, and no draw order of ours
++        if (type != "tilelayer") { ++sortKey; continue; }   // an object layer, an image layer: not tiles, and no draw order of ours
+ 
+         if (map.layers.size() >= kMaxLayers) {
+             error = "the map has more than " + std::to_string(kMaxLayers) + " tile layers";

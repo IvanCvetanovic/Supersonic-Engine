@@ -1,0 +1,10 @@
+--- a/src/core/StateHash.cpp
++++ b/src/core/StateHash.cpp
+@@ -302,7 +302,6 @@
+                 hash = mix(hash, &kBodyLimitsDomain, sizeof(kBodyLimitsDomain));
+                 hash = mixFloat(hash, body->gravityScale);
+                 hash = mixFloat(hash, body->maxLinearSpeed);
+-                hash = mixFloat(hash, body->maxFallSpeed);
+             }
+         }
+ 

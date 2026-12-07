@@ -1,0 +1,11 @@
+--- a/src/core/PhysicsSystem.cpp
++++ b/src/core/PhysicsSystem.cpp
+@@ -2111,7 +2111,7 @@
+             // much faster: the larger scale of the pair multiplies the threshold, or the body hops in place for ever (0.3 of an approach of 0.49 m/s is over the 0.05 sleep speed). A pair
+             // of bodies at the default scale executes no multiply: the number is the one it always was.
+             float pull = 1.0f;
+-            if (rigidA && rigidA->gravityScale > pull) pull = rigidA->gravityScale;
++            
+             if (rigidB && rigidB->gravityScale > pull) pull = rigidB->gravityScale;
+             if (pull > 1.0f) restThreshold *= pull;
+             const float restitution = (std::abs(alongNormal) < restThreshold)

@@ -1,0 +1,13 @@
+diff --git a/src/core/TiledImport.cpp b/src/core/TiledImport.cpp
+index 27804fa..8528859 100644
+--- a/src/core/TiledImport.cpp
++++ b/src/core/TiledImport.cpp
+@@ -446,7 +446,7 @@ std::vector<entt::entity> Instantiate(entt::registry& registry, const Map& map,
+                             const uint32_t raw = layer.gids[static_cast<size_t>(rowStart + row) * layer.width + columnStart + column];
+                             const uint32_t gid = raw & kGidMask;
+                             if (gid == 0u || tilesetOf(gid) != static_cast<int>(t)) continue;
+-                            tilemap.Set(column, row, TilemapComponent::MakeCell(gid - tileset.firstGid, (raw & kFlipHorizontal) != 0u, (raw & kFlipVertical) != 0u));
++                            tilemap.Set(column, row, TilemapComponent::MakeCell(gid - tileset.firstGid, (raw & kFlipVertical) != 0u, (raw & kFlipHorizontal) != 0u));
+                             any = true;
+                         }
+                     }

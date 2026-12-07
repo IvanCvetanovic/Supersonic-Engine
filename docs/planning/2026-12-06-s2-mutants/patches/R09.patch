@@ -1,0 +1,11 @@
+--- a/src/core/ComponentCodec.cpp
++++ b/src/core/ComponentCodec.cpp
+@@ -1105,7 +1105,7 @@
+         controller.stepHeight = c["StepHeight"].AsFloat(0.0f);
+         controller.skinWidth = c["SkinWidth"].AsFloat(0.02f);
+         controller.snapDistance = c["SnapDistance"].AsFloat(0.1f);
+-        controller.maxSlides = asI32(c["MaxSlides"].AsNumber(4.0));   // saturates and maps NaN to 0, as every other integer of this file (core/JsonInts.hpp); Move holds it to 1..16
++        controller.maxSlides = static_cast<int>(c["MaxSlides"].AsFloat(4.0f));   // saturates and maps NaN to 0, as every other integer of this file (core/JsonInts.hpp); Move holds it to 1..16
+         controller.stopOnSlope = c["StopOnSlope"].AsBool(true);
+         controller.constantSpeedOnSlope = c["ConstantSpeedOnSlope"].AsBool(true);
+         controller.inheritPlatformVelocity = c["InheritPlatformVelocity"].AsBool(true);

@@ -1,0 +1,12 @@
+diff --git a/src/core/TiledImport.cpp b/src/core/TiledImport.cpp
+index e23f2bd..40c6550 100644
+--- a/src/core/TiledImport.cpp
++++ b/src/core/TiledImport.cpp
+@@ -593,7 +593,6 @@ std::vector<entt::entity> Instantiate(entt::registry& registry, const Map& map,
+         pieces.clear();
+         piecesOf(layer, map, chunk, true, pieces);
+         // The order the entities are made in: by tileset, then by chunk, row-major.
+-        std::stable_sort(pieces.begin(), pieces.end(), [](const Piece& a, const Piece& b) { return a.tileset != b.tileset ? a.tileset < b.tileset : a.chunkIndex < b.chunkIndex; });
+         size_t usedCount = 0;
+         for (size_t i = 0; i < pieces.size(); ++i) usedCount += (i == 0 || pieces[i].tileset != pieces[i - 1].tileset) ? 1u : 0u;
+ 

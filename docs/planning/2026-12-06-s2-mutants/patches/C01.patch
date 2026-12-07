@@ -1,0 +1,11 @@
+--- a/src/core/ContactSurface.cpp
++++ b/src/core/ContactSurface.cpp
+@@ -101,7 +101,7 @@
+     for (const ContactTracker::Event& event : events) {
+         if (event.isTrigger || event.phase == ContactTracker::Phase::Exit) continue;
+         // An event's normal already points away from its reader, toward the obstacle: the surface normal is -normal for every event, whichever side the reader was.
+-        collector.add({-event.normal, event.other});
++        collector.add({event.normal, event.other});
+     }
+     return collector.out;
+ }

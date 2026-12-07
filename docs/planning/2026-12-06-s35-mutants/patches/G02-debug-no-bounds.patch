@@ -1,0 +1,13 @@
+diff --git a/src/core/DebugDraw.cpp b/src/core/DebugDraw.cpp
+index 4df0ea4..c559650 100644
+--- a/src/core/DebugDraw.cpp
++++ b/src/core/DebugDraw.cpp
+@@ -271,7 +271,7 @@ bool boundsOf(entt::registry& registry, entt::entity entity, Bounds& out) {
+         break;
+     }
+     // A tile map has no Kind: its bounds are the grid's own box through the matrix, which is what a contact arrow's "middle of where the bounds overlap" needs of it.
+-    if (isTileMapCollider(registry, entity)) {
++    if (false) {
+         const auto& tiles = registry.get<TilemapComponent>(entity);
+         const auto& collider = registry.get<TilemapColliderComponent>(entity);
+         if (!TileGrid::Valid(tiles, collider)) return false;

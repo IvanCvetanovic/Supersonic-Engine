@@ -1,0 +1,11 @@
+--- a/src/core/CharacterController.cpp
++++ b/src/core/CharacterController.cpp
+@@ -480,7 +480,7 @@
+     state.floorVelocity = glm::vec3(0.0f);
+     if (grounded && floorEntity != entt::null && registry.valid(floorEntity)) {
+         if (const auto* floor = registry.try_get<TransformComponent>(floorEntity)) {
+-            if (hasParent(registry, floorEntity)) {
++            if (false) {
+                 warnOnce(floorEntity, 4, "The floor a character stands on is parented: it is not carried (v1). Move a floor that is not under a parent to carry a character.");
+             } else {
+                 const glm::vec3 local = glm::vec3(glm::inverse(floor->getModelMatrix()) * glm::vec4(position, 1.0f));

@@ -1,0 +1,11 @@
+--- a/src/core/PhysicsSystem.cpp
++++ b/src/core/PhysicsSystem.cpp
+@@ -610,7 +610,7 @@
+     awake.isSleeping = false;
+     Body locks;
+     setLocks(locks, rigid);
+-    outInverseInertia = withLocks(locks, worldInverseInertia(inverseInertiaLocal(&awake, shape == Shape::Hull ? Shape::Box : shape, localHalfExtent, radius), basis));
++    outInverseInertia = (worldInverseInertia(inverseInertiaLocal(&awake, shape == Shape::Hull ? Shape::Box : shape, localHalfExtent, radius), basis));
+     outCentre = centre;
+     return true;
+ }

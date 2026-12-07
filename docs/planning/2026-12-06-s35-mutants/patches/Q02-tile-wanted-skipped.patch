@@ -1,0 +1,13 @@
+diff --git a/src/core/PhysicsQueries.cpp b/src/core/PhysicsQueries.cpp
+index 2400e9d..2a0ae9e 100644
+--- a/src/core/PhysicsQueries.cpp
++++ b/src/core/PhysicsQueries.cpp
+@@ -593,8 +593,6 @@ void forEachShape(entt::registry& registry, Wanted&& wanted, Visit&& visit) {
+ 
+         const auto& collider = registry.get<TilemapColliderComponent>(entity);
+         if (!TileGrid::Valid(*tiles, collider)) continue;
+-        if (!wanted(entity, collider.isTrigger, collider.layer, collider.collidesWith)) continue;
+-
+         const glm::mat4 world = parentWorldMatrix(registry, entity) * transform->getModelMatrix();
+ 
+         QueryShape shape;
