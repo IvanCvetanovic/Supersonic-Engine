@@ -778,6 +778,8 @@ static void testTheOverlapsAndCastsOfAScaledAndTurnedMapAndTheMapsThatAreSkipped
         // Tilted by 10 degrees: two bottom corners at different depths (0.1635 and 0.0246); the one reported is the DEEPEST.
         const glm::mat3 tilted = glm::mat3(glm::rotate(glm::mat4(1.0f), 0.1745329f, glm::vec3(0.0f, 0.0f, 1.0f)));
         CHECK_CLOSE(depthOf(tilted, glm::vec3(0.4f), 0.3f), 0.1635f, 0.015f);
+        const glm::mat3 tiltedBack = glm::mat3(glm::rotate(glm::mat4(1.0f), -0.1745329f, glm::vec3(0.0f, 0.0f, 1.0f)));
+        CHECK_CLOSE(depthOf(tiltedBack, glm::vec3(0.4f), 0.3f), 0.1635f, 0.015f);   // the other way: the deepest corner is the other one of the two
         // A box cast down onto it: from 3 m up with a half-extent of 0.5, the bottom is 2.5 above the floor.
         const auto cast = PhysicsSystem::ShapeCast(registry, PhysicsShape::MakeBox(glm::vec3(3.0f, 3.0f, 0.0f), glm::mat3(1.0f), glm::vec3(0.5f)), glm::vec3(0.0f, -5.0f, 0.0f), QueryFilter{});
         CHECK_MSG(cast.hit, "a box cast onto a scaled map hits it");
@@ -794,7 +796,8 @@ static void testTheOverlapsAndCastsOfAScaledAndTurnedMapAndTheMapsThatAreSkipped
         options.scale = 2.0f;
         makeMap(registry, {"####"}, options);
         for (const bool box : {false, true}) {
-            const PhysicsShape shape = box ? PhysicsShape::MakeBox(glm::vec3(5.0f, 3.0f, 0.0f), glm::mat3(1.0f), glm::vec3(0.5f)) : PhysicsShape::MakeSphere(glm::vec3(5.0f, 3.0f, 0.0f), 0.5f);
+            // The box is not a cube (0.5 along x, 0.2 along y): which of its faces meets the turned map's face is a question of its axes in the map's frame.
+            const PhysicsShape shape = box ? PhysicsShape::MakeBox(glm::vec3(5.0f, 3.0f, 0.0f), glm::mat3(1.0f), glm::vec3(0.5f, 0.2f, 0.5f)) : PhysicsShape::MakeSphere(glm::vec3(5.0f, 3.0f, 0.0f), 0.5f);
             const auto cast = PhysicsSystem::ShapeCast(registry, shape, glm::vec3(10.0f, 0.0f, 0.0f), QueryFilter{});
             CHECK_MSG(cast.hit && std::fabs(cast.normal.x + 1.0f) < 1.0e-3f && std::fabs(cast.normal.y) < 1.0e-3f, std::string("a ") + (box ? "box" : "ball") + " cast at a turned map is stopped by the face that faces it, and its normal is that face's: " + std::to_string(cast.normal.x) + ", " + std::to_string(cast.normal.y));
             CHECK_MSG(cast.hit && std::fabs(cast.distance - 4.5f) < 0.02f, "at the distance the scaled, turned face is: " + std::to_string(cast.distance));

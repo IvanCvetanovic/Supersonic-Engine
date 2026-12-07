@@ -1817,6 +1817,9 @@ static void testATileMapIsDrawnAsItsExposedEdges() {
     contact.b = crate;
     glm::vec3 where(0.0f);
     CHECK_MSG(DebugDraw::ContactPoint(registry, contact, where), "a contact with a tile map is drawn from the middle of where the bounds overlap");
+    // The map's bounds are x 10 to 16, y 2 to 5 and z -1 to 1 (6 x 3 cells, the collider's thickness of 2 about the plane), the crate's x 10 to 11, y 5 to 6 and z -0.5 to 0.5: they overlap on the
+    // edge y = 5, between x 10 and 11, and between z -0.5 and 0.5; the middle of that is (10.5, 5, 0).
+    CHECK_MSG(glm::length(where - glm::vec3(10.5f, 5.0f, 0.0f)) < 0.02f, "from the middle of the overlap, which is (10.5, 5, 0): (" + std::to_string(where.x) + ", " + std::to_string(where.y) + ", " + std::to_string(where.z) + ")");
 }
 
 static void runTests() {
