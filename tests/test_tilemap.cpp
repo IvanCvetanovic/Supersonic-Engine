@@ -1148,6 +1148,11 @@ static void testAMapIsHeldToATotalOfCellsAndToWhatItWouldInstance() {
         // A layer of nothing is no entity.
         const TiledImport::Map nothing = parseOk(mapJson(layerJson("Nothing", 4, 2, csvData({0, 0, 0, 0, 0, 0, 0, 0})), tileset, 4, 2));
         CHECK_MSG(TiledImport::Measure(nothing).entities == 0u && TiledImport::Measure(nothing).cells == 0u, "a layer of nothing is nothing to make");
+        // Two layers are two sums, each counted once: the pieces of the first layer are not carried into the count of the second (the sweep of the review pass: the list was not
+        // cleared between layers and nothing in the suite had two layers to count).
+        const TiledImport::Map layers = parseOk(mapJson(layerJson("L1", 4, 2, csvData(kGids)) + "," + layerJson("L2", 4, 2, csvData(kGids)), tileset, 4, 2));
+        const TiledImport::Cost layersCost = TiledImport::Measure(layers);
+        CHECK_MSG(layersCost.entities == 2u && layersCost.cells == 16u, "two layers of one tileset are two entities of 8 cells: " + std::to_string(layersCost.entities) + " entities, " + std::to_string(layersCost.cells) + " cells");
     }
 
     // Instantiate holds itself to the same: a map that Parse took (at chunks of 256) but a caller asks to make in chunks of one cell, 4225 entities, makes nothing; 4096 are allowed.
@@ -1157,9 +1162,21 @@ static void testAMapIsHeldToATotalOfCellsAndToWhatItWouldInstance() {
         TiledImport::Options single;
         single.chunk = 1;
         entt::registry registry;
+        Log::Clear();
         const auto made = TiledImport::Instantiate(registry, grid, single);
-        if (side == 64u) CHECK_MSG(made.size() == 4096u, "4096 entities are the most an import may make, and are made: " + std::to_string(made.size()));
-        else CHECK_MSG(made.empty() && registry.storage<entt::entity>().size() == 0, "one more is none at all: " + std::to_string(made.size()));
+        size_t refusals = 0;
+        for (const Log::Entry& entry : Log::Snapshot()) refusals += (entry.level == Log::Level::Error && entry.category == "TiledImport" && entry.message.find("nothing was made") != std::string::npos) ? 1u : 0u;
+        if (side == 64u) CHECK_MSG(made.size() == 4096u && refusals == 0u, "4096 entities are the most an import may make, and are made: " + std::to_string(made.size()));
+        else CHECK_MSG(made.empty() && registry.storage<entt::entity>().size() == 0 && refusals == 1u, "one more is none at all, and the log says what was refused: " + std::to_string(made.size()) + ", " + std::to_string(refusals) + " line(s)");
+    }
+    // The same count over two layers: each layer's pieces are counted once (a count that carried the first layer's into the second's would call 2048 + 2048 more than 4096).
+    {
+        std::vector<uint32_t> gids(64u * 32u, 1u);
+        const TiledImport::Map twoLayers = parseOk(mapJson(layerJson("A", 64, 32, csvData(gids)) + "," + layerJson("B", 64, 32, csvData(gids)), tileset, 64, 32));
+        TiledImport::Options single;
+        single.chunk = 1;
+        entt::registry registry;
+        CHECK_MSG(TiledImport::Instantiate(registry, twoLayers, single).size() == 4096u, "two layers of 2048 one-cell entities are 4096 in all, the most an import may make, and are made");
     }
 }
 
@@ -1241,6 +1258,15 @@ static void testATileThatIsNotSquareCollidesAsASquareOfItsLongerSide() {
     size_t said = 0;
     for (const Log::Entry& entry : Log::Snapshot()) said += (entry.level == Log::Level::Warning && entry.category == "TiledImport" && entry.message.find("not square") != std::string::npos) ? 1u : 0u;
     CHECK_MSG(said == 1u, "and the importer says so once: " + std::to_string(said));
+
+    // Once a MAP, not once an entity: two layers are two entities and one line (the sweep of the review pass: the flag that makes it once could be dropped and the one entity above said it once).
+    Log::Clear();
+    const TiledImport::Map two = parseOk(widen(mapJson(layerJson("Ground", 4, 2, csvData(gids)) + "," + layerJson("Top", 4, 2, csvData(gids)), widen(tilesetJson(1, "tiles", classes)), 4, 2)));
+    entt::registry second;
+    CHECK_EQ(TiledImport::Instantiate(second, two).size(), 2u);
+    said = 0;
+    for (const Log::Entry& entry : Log::Snapshot()) said += (entry.level == Log::Level::Warning && entry.category == "TiledImport" && entry.message.find("not square") != std::string::npos) ? 1u : 0u;
+    CHECK_MSG(said == 1u, "and over two entities still once: " + std::to_string(said));
 }
 
 // The entities of a layer are made by TILESET and then by chunk, whatever order the cells were walked in: a layer whose first chunk holds only the SECOND tileset's tiles and whose second
@@ -1409,6 +1435,24 @@ static void testATilesetFilesImageIsRelativeToTheTilesetFile() {
     CHECK_MSG(mentions(parseError(mapJson(layer, tilesetJson(1, "t", "", ",\"image\":\"../x.png\""), 4, 2)), "leaves the map's folder"), "an embedded tileset's image may not climb out of the map's folder");
     std::error_code ignored;
     fs::remove_all(dir, ignored);
+}
+
+// An image path is a path to a file INSIDE the map's folder or it is refused, by name, and "inside" means one that works out to a file: a root or a drive makes no path relative to the
+// folder, a NUL ends a C string where another file's name begins (the engine opens the path as one), and a path that cancels itself out ("." or "a/..") names the folder and no file.
+// (The sweep of the review pass: each of the three guards could be deleted and no suite said so.)
+static void testAnImagePathThatNamesNoFileInsideTheFolderIsRefused() {
+    const std::string layer = layerJson("Ground", 4, 2, csvData(kGids));
+    const struct { const char* image; const char* what; } refused[] = {
+        {"/x.png", "a root"}, {"\\\\x.png", "a root of the other kind"}, {"C:/x.png", "a drive"}, {"a\\u0000.png", "a NUL"}, {".", "the folder itself"}, {"a/..", "a path that cancels itself out"},
+    };
+    for (const auto& bad : refused) {
+        const std::string error = parseError(mapJson(layer, tilesetJson(1, "t", "", std::string(",\"image\":\"") + bad.image + "\""), 4, 2));
+        CHECK_MSG(mentions(error, "leaves the map's folder"), std::string("an image path that is ") + bad.what + " is refused, as one that is outside the folder: " + error);
+    }
+    // The control: a path that goes down and comes back up is a file inside, and is the one that is named.
+    const TiledImport::Map map = parseOk(mapJson(layer, tilesetJson(1, "t", "", ",\"image\":\"a/../b.png\""), 4, 2));
+    CHECK_MSG(map.tilesets.size() == 1u && map.tilesets[0].image.size() >= 5u && map.tilesets[0].image.compare(map.tilesets[0].image.size() - 5, 5, "b.png") == 0 && map.tilesets[0].image.find("..") == std::string::npos,
+              "a/../b.png is b.png in the map's folder: " + (map.tilesets.empty() ? std::string("(no tileset)") : map.tilesets[0].image));
 }
 
 // A class is what a person typed into Tiled, so "Solid", "SOLID" and "one-way" are what they meant; one the importer does not know is no silent hole in the floor but a line in
@@ -1821,6 +1865,7 @@ int main() {
     testTheImporterPlacesAndSizesWhatTheFileSays();
     testTheEntitiesOfALayerAreMadeByTilesetThenChunk();
     testATilesetFilesImageIsRelativeToTheTilesetFile();
+    testAnImagePathThatNamesNoFileInsideTheFolderIsRefused();
     testTilesetClassesAreMatchedLikeAPersonTypesThemAndWhatIsNotKnownIsSaid();
     testTiledBase64ZlibLayerDecodesToTheSameCells();
     testTiledThingsTheAtlasCannotHoldAreRefusedByName();
@@ -1831,5 +1876,5 @@ int main() {
     testTiledWhatIsReadIsRead();
     testBase64IsDecodedAsTheAlphabetSaysAndNothingElse();
 
-    return test::summary("test_tilemap", 593);
+    return test::summary("test_tilemap", 640);
 }
