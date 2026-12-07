@@ -544,10 +544,10 @@ static void testABodySunkPastTheSurfaceAtASeamIsPushedOutThroughWhatIsExposed() 
         CHECK_MSG(up(hull), "and so is a hull body of the same shape (x = " + std::to_string(x) + ")");
     }
 
-    // A GAP of another cell is no touch: a ball sunk at the seam with a block a little way off (within the margin, so that the block gives a speculative contact of its own) is still
-    // pushed out of the floor, and is not left with the block's gap as its only contact.
+    // A GAP of another cell is no touch: a ball sunk at the seam with a block a little way off (within the margin, so that the block gives a speculative contact of its own: its
+    // underside, straight down at the ball, 0.95 away) is still pushed out of the floor, and is not left with the block's gap as its only contact.
     {
-        const TilemapComponent block = mapFrom({"........", "....#...", "########", "########"});
+        const TilemapComponent block = mapFrom({"..#.....", "........", "########", "########"});   // a block hanging two cells above the ball, within the margin
         TileGrid::Options margin;
         margin.margin = 1.0f;
         TileGrid::Manifold ball;
@@ -1784,17 +1784,29 @@ static void testACrateRidesADescendingOneWayMapAtAnyScale() {
 }
 
 // And in the solver: the spin of a kinematic one-way map is taken about the centre of the map's bounds, the point the solver takes every contact's arm from (not about the map's
-// origin, which is the left end of its top): a crate on the right half of a map four cells wide, whose surface is moving DOWN at the contact by 6 mm a second (a spin of 4 mrad a
-// second, an arm of 1.5), is held by it; about the origin the arm would be 3.5 and the surface 14 mm a second down, over the 10 mm of the rise speed, and the crate would fall through.
+// origin, which is the left end of its top). A crate dead in the middle of a map four cells wide, the map turning at half a radian a second: the half of the crate's footprint over the
+// part of the surface that moves UP is held, and the half over the part that moves DOWN (the crate is rising relative to it, at 0.25 m/s) is let through, so the contact is at the
+// middle of the half that holds: x = 2.25 for a spin one way and 1.75 for the other, and 2.0 for none. About the origin the whole footprint would be on one side of the turn. (A
+// first version of this case used a spin of 4 mrad a second, which is under the solver's sleep threshold: a kinematic body that turns that slowly goes to sleep and its spin is
+// zeroed, so the case could not fail.)
 static void testAOneWayMapTurnsAboutTheCentreOfItsBounds() {
-    entt::registry registry;
-    const auto map = makeMap(registry, {"===="});
-    auto& rigid = registry.emplace<RigidBodyComponent>(map);
-    rigid.isKinematic = true;
-    rigid.angularVelocity = glm::vec3(0.0f, 0.0f, -0.004f);
-    const auto crate = makeCrate(registry, glm::vec3(3.5f, 0.52f, 0.0f));
-    step(registry, 120);
-    CHECK_MSG(std::fabs(at(registry, crate).y - 0.5f) < 0.05f, "the crate stays on a one-way map that turns slowly about the centre of its bounds: y = " + std::to_string(at(registry, crate).y));
+    for (const float spin : {0.0f, 0.5f, -0.5f}) {
+        entt::registry registry;
+        const auto map = makeMap(registry, {"===="});
+        auto& rigid = registry.emplace<RigidBodyComponent>(map);
+        rigid.isKinematic = true;
+        rigid.angularVelocity = glm::vec3(0.0f, 0.0f, spin);
+        makeCrate(registry, glm::vec3(2.0f, 0.5f, 0.0f));
+        std::vector<PhysicsSystem::Contact> contacts;
+        step(registry, 1, &contacts);
+        bool found = false;
+        for (const auto& contact : contacts) {
+            if (contact.a != map && contact.b != map) continue;
+            found = true;
+            CHECK_MSG(std::fabs(contact.point.x - (2.0f + 0.5f * spin)) < 0.02f, "the crate in the middle of a one-way map turning at " + std::to_string(spin) + " rad/s is held by the half that moves up: the contact is at x = " + std::to_string(contact.point.x));
+        }
+        CHECK_MSG(found, "and is held (spin " + std::to_string(spin) + ")");
+    }
 }
 
 // The SPIN of a one-way map is in the rule too: a contact on the side of a map that turns is moving, at the speed of the turn times the arm from the map's centre. A ball at rest on a
