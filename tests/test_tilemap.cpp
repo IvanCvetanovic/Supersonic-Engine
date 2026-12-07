@@ -19,6 +19,7 @@
 #include "core/ComponentCodec.hpp"
 #include "core/Components.hpp"
 #include "core/Json.hpp"
+#include "core/PhysicsSystem.hpp"
 #include "core/StateHash.hpp"
 #include "core/TiledImport.hpp"
 #include "core/TilemapSystem.hpp"
@@ -1016,7 +1017,38 @@ static void testTiledJsonCsvLayerBecomesCellsWithFlipsAndGids() {
     bigger.pixelsPerUnit = 8.0f;
     entt::registry scaled;
     const auto big = TiledImport::Instantiate(scaled, map, bigger);
-    CHECK(!big.empty() && scaled.get<TransformComponent>(big[0]).scale == glm::vec3(2.0f, 2.0f, 1.0f));
+    CHECK(!big.empty() && scaled.get<TransformComponent>(big[0]).scale == glm::vec3(2.0f, 2.0f, 2.0f));
+}
+
+// A map is SOLID WHERE IT IS DRAWN. The importer sets the entity's scale to the tile's size in world units and the collider collides a map at the LARGEST axis scale (a cell
+// stays a unit square), so z, which was left at 1, outvoted a tile smaller than a unit: 16 pixel tiles at 32 pixels a unit are half a metre, were drawn at that and
+// collided as whole metres (a ray down over a cell that is empty hit a floor that is not there). The review pass: z carries the tile's size too.
+static void testAnImportedMapIsSolidWhereItIsDrawn() {
+    const std::string classes = "[{\"id\":0,\"class\":\"solid\"}]";
+    // Row 0 empty; row 1: a solid tile (gid 1) in columns 0 and 3.
+    const std::vector<uint32_t> gids = {0, 0, 0, 0, 1, 0, 0, 1};
+    const TiledImport::Map map = parseOk(mapJson(layerJson("Ground", 4, 2, csvData(gids)), tilesetJson(1, "tiles", classes), 4, 2));
+    for (const float pixelsPerUnit : {16.0f, 32.0f, 64.0f, 8.0f}) {
+        TiledImport::Options options;
+        options.pixelsPerUnit = pixelsPerUnit;
+        entt::registry registry;
+        const auto entities = TiledImport::Instantiate(registry, map, options);
+        CHECK_EQ(entities.size(), 1u);
+        if (entities.empty()) return;
+        const float unit = 16.0f / pixelsPerUnit;   // the tile's size in metres
+        const auto& transform = registry.get<TransformComponent>(entities[0]);
+        CHECK_MSG(transform.scale == glm::vec3(unit, unit, unit), "a square tile's size is the entity's scale on all three axes, so that the collider's largest axis is the drawn one: " + std::to_string(transform.scale.z));
+        const std::string where = " (" + std::to_string(pixelsPerUnit) + " pixels a unit)";
+        // Down over the middle of the empty cell (column 1) of the solid row: nothing is there. Down over the solid cell (column 0): its top is the bottom of row 0, y = -unit.
+        const auto over = PhysicsSystem::Raycast(registry, glm::vec3(1.5f * unit, 20.0f, 0.0f), glm::vec3(0.0f, -1.0f, 0.0f), 100.0f);
+        CHECK_MSG(!over.hit, "a ray over an empty cell hits nothing" + where);
+        const auto onto = PhysicsSystem::Raycast(registry, glm::vec3(0.5f * unit, 20.0f, 0.0f), glm::vec3(0.0f, -1.0f, 0.0f), 100.0f);
+        CHECK_MSG(onto.hit && std::fabs(onto.distance - (20.0f + unit)) < 1.0e-3f * (1.0f + unit), "a ray over a solid cell hits its top, where it is drawn: " + std::to_string(onto.distance) + where);
+        const auto far = PhysicsSystem::Raycast(registry, glm::vec3(3.5f * unit, 20.0f, 0.0f), glm::vec3(0.0f, -1.0f, 0.0f), 100.0f);
+        CHECK_MSG(far.hit && std::fabs(far.distance - (20.0f + unit)) < 1.0e-3f * (1.0f + unit), "and so does the last column's: " + std::to_string(far.distance) + where);
+        const auto beyond = PhysicsSystem::Raycast(registry, glm::vec3(4.5f * unit, 20.0f, 0.0f), glm::vec3(0.0f, -1.0f, 0.0f), 100.0f);
+        CHECK_MSG(!beyond.hit, "and the map ends where it is drawn to end" + where);
+    }
 }
 
 static void testTiledBase64ZlibLayerDecodesToTheSameCells() {
@@ -1504,6 +1536,7 @@ int main() {
     testAnInactiveMapIsNeitherBakedNorUploaded();
 
     testTiledJsonCsvLayerBecomesCellsWithFlipsAndGids();
+    testAnImportedMapIsSolidWhereItIsDrawn();
     testTiledBase64ZlibLayerDecodesToTheSameCells();
     testTiledThingsTheAtlasCannotHoldAreRefusedByName();
     testTiledExternalTilesetsAreLoadedFromJsonAndRefusedFromXml();

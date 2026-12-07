@@ -28,7 +28,8 @@ namespace Supersonic {
 namespace TiledImport {
 
 struct Options {
-    // Pixels a world unit is: a 16 pixel tile is one unit at 16. The entity's scale is the tile's size in world units.
+    // Pixels a world unit is: a 16 pixel tile is one unit at 16. The entity's scale is the tile's size in world units, on all three axes for a square tile (the collider
+    // takes the largest axis, so that it collides the map where it is drawn); a tile that is not square is drawn as it is and collides as a square of its longer side.
     float pixelsPerUnit{16.0f};
 
     // The most cells along a side of one entity. 256 x 256 is 65,536, the cap of one tilemap (TilemapComponent::kMaxCells): a bigger layer is several entities side by side.

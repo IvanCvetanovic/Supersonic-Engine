@@ -409,6 +409,7 @@ std::vector<entt::entity> Instantiate(entt::registry& registry, const Map& map, 
     const float pixelsPerUnit = std::isfinite(options.pixelsPerUnit) && options.pixelsPerUnit > 0.0f ? options.pixelsPerUnit : 16.0f;
     // One entity holds at most one tilemap's worth (the cap), and a side of at most 256 keeps a chunk of 256 x 256 under it.
     const uint32_t chunk = std::max<uint32_t>(1u, std::min<uint32_t>(options.chunk, 256u));
+    bool warnedNonSquare = false;
 
     for (const Layer& layer : map.layers) {
         // Which tilesets this layer uses at all.
@@ -463,7 +464,14 @@ std::vector<entt::entity> Instantiate(entt::registry& registry, const Map& map, 
                     // The map hangs from its origin (row 0 at the top, rows running down -y), and Tiled's layer offsets run down too.
                     transform.position = glm::vec3(static_cast<float>(columnStart) * unitX + layer.offsetX / pixelsPerUnit,
                                                    -static_cast<float>(rowStart) * unitY - layer.offsetY / pixelsPerUnit, 0.0f);
-                    transform.scale = glm::vec3(unitX, unitY, 1.0f);
+                    // The collider collides a map at its LARGEST axis scale (a cell stays a unit square: PhysicsSystem's tile gather), z included, so z carries the tile's size too:
+                    // with z left at 1 a tile smaller than a unit (8 pixels at 16 a unit, 16 at 32) was drawn at its size and collided as a whole unit. A tile that is not square
+                    // is drawn as the rectangle it is and collided as a square of its longer side; a tileset that classifies its tiles says so, once.
+                    transform.scale = glm::vec3(unitX, unitY, std::max(unitX, unitY));
+                    if (unitX != unitY && !tileset.shapes.empty() && !warnedNonSquare) {
+                        warnedNonSquare = true;
+                        SUPERSONIC_LOG_WARN("TiledImport") << "The map's tiles are " << map.tileWidth << " x " << map.tileHeight << " pixels, not square: they are drawn as they are and collide as squares of the longer side (" << std::max(unitX, unitY) << " units).";
+                    }
                     registry.emplace<TilemapComponent>(entity, std::move(tilemap));
                     registry.emplace<MaterialComponent>(entity).albedoTexturePath = tileset.image;
                     auto& renderable = registry.emplace<RenderableComponent>(entity);
