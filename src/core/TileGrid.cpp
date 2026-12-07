@@ -89,6 +89,15 @@ struct Context {
     const TilemapColliderComponent& collider;
     const TileGrid::Options& options;
     TileGrid::Manifold& out;
+
+    // What this call (one shape, or one piece of a hull) has handed to `out` that is not a gap, and the answers it would give if it had none (see collideCell).
+    int touching{0};
+    static constexpr int kStaged = 32;
+    TileGrid::Contact staged[kStaged];
+    int stagedCount{0};
+
+    Context(const TilemapComponent& mapIn, const TilemapColliderComponent& colliderIn, const TileGrid::Options& optionsIn, TileGrid::Manifold& outIn)
+        : map(mapIn), collider(colliderIn), options(optionsIn), out(outIn) {}
 };
 
 // THE SEAM RULE for one contact, given the faces of its cell that a neighbour covers (a mask). False: the normal points out of a covered face, so the contact is on
@@ -125,13 +134,15 @@ bool seamRule(unsigned covered, uint32_t column, uint32_t row, const glm::vec3& 
 }
 
 // One cell's manifold, as contacts: the normal turned to point out of the cell (the narrowphase speaks from the first shape toward the second), the seam rule
-// applied, a OneWayTop cell asked whether the mover may be stopped by it, and each point handed to the manifold.
-void addCell(Context& context, uint32_t column, uint32_t row, const TileGrid::ShapeInfo& info, const CollisionSAT::Manifold& found, bool flip) {
-    if (!found.colliding || found.pointCount == 0) return;
+// applied, a OneWayTop cell asked whether the mover may be stopped by it, and each point handed to the manifold (or, for `stage`, held back: see collideCell).
+// Returns how many points were kept.
+int addCell(Context& context, uint32_t column, uint32_t row, const TileGrid::ShapeInfo& info, const CollisionSAT::Manifold& found, bool flip, unsigned covered,
+            bool stage = false) {
+    if (!found.colliding || found.pointCount == 0) return 0;
     const glm::vec3 normal = flip ? -found.normal : found.normal;
-    if (!finite3(normal)) return;
+    if (!finite3(normal)) return 0;
 
-    const unsigned covered = context.options.seamRule ? coveredFaces(context.map, context.collider, column, row, info) : 0u;
+    int added = 0;
     for (int i = 0; i < found.pointCount; ++i) {
         TileGrid::Contact contact;
         contact.position = found.points[i].position;
@@ -145,8 +156,76 @@ void addCell(Context& context, uint32_t column, uint32_t row, const TileGrid::Sh
             const glm::vec3 atContact = one.relativeVelocity + glm::cross(one.angularVelocity, contact.position - one.centre);
             if (!OneWay::AcceptsContact(glm::vec3(0.0f, 1.0f, 0.0f), contact.normal, atContact, contact.penetration, one.dt, one.embedLimit)) continue;
         }
-        context.out.Add(contact);
+        if (stage) {
+            if (context.stagedCount < Context::kStaged) context.staged[context.stagedCount++] = contact;
+        } else {
+            context.out.Add(contact);
+            if (contact.penetration >= 0.0f) ++context.touching;
+        }
+        ++added;
     }
+    return added;
+}
+
+// A Solid cell with each side that a SOLID neighbour covers pushed out by that neighbour's own square: the cell with its seams taken out, which has no covered
+// face to be the cheapest way out of it. False when no side is covered by a Solid (a slope's leg covers a face too, but a slope is not a square, and pushing the
+// cell into its triangle's empty half would be a wall that is not there).
+bool seamlessCell(const TilemapComponent& map, const TilemapColliderComponent& collider, uint32_t column, uint32_t row, unsigned covered, CollisionSAT::Obb& out) {
+    float low[2] = {static_cast<float>(column), -static_cast<float>(row) - 1.0f};
+    float high[2] = {static_cast<float>(column) + 1.0f, -static_cast<float>(row)};
+    bool any = false;
+    for (int face = 0; face < 4; ++face) {
+        if ((covered & (1u << face)) == 0u) continue;
+        const int neighbourColumn = static_cast<int>(column) + kFaceColumn[face];
+        const int neighbourRow = static_cast<int>(row) + kFaceRow[face];
+        if (neighbourColumn < 0 || neighbourRow < 0 || neighbourColumn >= static_cast<int>(map.width) || neighbourRow >= static_cast<int>(map.height)) continue;
+        if (TileGrid::ShapeAt(map, collider, static_cast<uint32_t>(neighbourColumn), static_cast<uint32_t>(neighbourRow)).shape != TileShape::Solid) continue;
+        any = true;
+        switch (face) {
+        case kLeft: low[0] -= 1.0f; break;
+        case kRight: high[0] += 1.0f; break;
+        case kTop: high[1] += 1.0f; break;
+        default: low[1] -= 1.0f; break;
+        }
+    }
+    if (!any) return false;
+    out = CollisionSAT::Obb{};
+    out.centre = glm::vec3((low[0] + high[0]) * 0.5f, (low[1] + high[1]) * 0.5f, 0.0f);
+    out.halfExtent = glm::vec3((high[0] - low[0]) * 0.5f, (high[1] - low[1]) * 0.5f, collider.thickness * 0.5f);
+    return true;
+}
+
+// One cell against the shape: `collide(cellShape)` is the narrowphase (it speaks for the shape and the margin), the contacts go through the seam rule and into the
+// manifold.
+//
+// THE WAY OUT. The narrowphase of one cell takes the cheapest way out of THAT cell, and for a shape that is sunk past the surface near a seam (a small body that is fast
+// for its size ends a step with its centre under the floor, because the step integrates before it collides) the cheapest way out of the cell is the face it shares with
+// its neighbour. The seam rule refuses that face, rightly, and with every cell refusing the shape had NO contact and fell through a solid floor, where a single box has
+// its top. So a Solid cell that answered with a real overlap and was refused entirely is asked once more as the cell with its covered sides pushed out (seamlessCell):
+// the faces left are the ones that are exposed, and the way out is the nearest of those. That answer is HELD BACK (staged) and used only if nothing else of this call
+// touches (flushStaged): where another cell holds the shape, the answer the refusal left is the one the tests have always pinned, and it is not changed by a second
+// opinion that only agrees with it at more points. The seam rule is applied to the second answer too (the pushed-out sides lie along covered faces, so a way out
+// through one of them is refused again, and a contact that is the same as one already there is merged by the manifold).
+template <typename Collide>
+void collideCell(Context& context, uint32_t column, uint32_t row, const TileGrid::ShapeInfo& info, const TileGrid::CellShape& cell, bool flip, Collide&& collide) {
+    const CollisionSAT::Manifold found = collide(cell);
+    if (!found.colliding || found.pointCount == 0) return;
+    const unsigned covered = context.options.seamRule ? coveredFaces(context.map, context.collider, column, row, info) : 0u;
+    if (addCell(context, column, row, info, found, flip, covered) > 0) return;
+    if (covered == 0u || info.shape != TileShape::Solid) return;
+    bool overlapping = false;
+    for (int i = 0; i < found.pointCount; ++i) overlapping = overlapping || found.points[i].penetration >= 0.0f;
+    if (!overlapping) return;
+    TileGrid::CellShape wider;
+    wider.box = true;
+    if (!seamlessCell(context.map, context.collider, column, row, covered, wider.obb)) return;
+    addCell(context, column, row, info, collide(wider), flip, covered, true);
+}
+
+// The held-back answers of collideCell, handed to the manifold when this call found nothing that touches.
+void flushStaged(Context& context) {
+    if (context.touching > 0) return;
+    for (int i = 0; i < context.stagedCount; ++i) context.out.Add(context.staged[i]);
 }
 
 // The cells a world-axis box reaches, expanded by the margin, then each non-empty one handed to `perCell`.
@@ -495,33 +574,37 @@ void TileGrid::Manifold::Finish() {
 void TileGrid::CollideObb(const TilemapComponent& map, const TilemapColliderComponent& collider, const CollisionSAT::Obb& box, const Options& options, Manifold& out) {
     if (!Valid(map, collider)) return;
     const glm::vec3 reach = glm::abs(box.axes[0]) * box.halfExtent.x + glm::abs(box.axes[1]) * box.halfExtent.y + glm::abs(box.axes[2]) * box.halfExtent.z;
-    Context context{map, collider, options, out};
+    Context context(map, collider, options, out);
     if (!out.hasReference) { out.reference = box.centre; out.hasReference = true; }
     const CollisionHull::Instance probeHull = CollisionHull::InstanceFromObb(box);
     walkCells(map, collider, box.centre - reach, box.centre + reach, options.margin, [&](uint32_t column, uint32_t row, const ShapeInfo& info) {
         CellShape cell;
         if (!CellShapeOf(collider, column, row, info, cell)) return;
         // The narrowphase speaks from the probe (a) toward the cell (b): the contact's normal comes out of the cell, so it is turned round.
-        const CollisionSAT::Manifold found = cell.box ? CollisionSAT::CollideObbObb(box, cell.obb, options.margin)
-                                                      : (probeHull.hull != nullptr ? CollisionHull::CollideHullHull(probeHull, cell.hull, options.margin, options.stableContactOrder)
-                                                                                   : CollisionSAT::Manifold{});
-        addCell(context, column, row, info, found, true);
+        collideCell(context, column, row, info, cell, true, [&](const CellShape& target) {
+            return target.box ? CollisionSAT::CollideObbObb(box, target.obb, options.margin)
+                              : (probeHull.hull != nullptr ? CollisionHull::CollideHullHull(probeHull, target.hull, options.margin, options.stableContactOrder)
+                                                           : CollisionSAT::Manifold{});
+        });
     });
+    flushStaged(context);
 }
 
 void TileGrid::CollideCapsule(const TilemapComponent& map, const TilemapColliderComponent& collider, const glm::vec3& a, const glm::vec3& b, float radius, const Options& options,
                               Manifold& out) {
     if (!Valid(map, collider) || !finite3(a) || !finite3(b) || !(radius >= 0.0f) || !std::isfinite(radius)) return;
-    Context context{map, collider, options, out};
+    Context context(map, collider, options, out);
     if (!out.hasReference) { out.reference = (a + b) * 0.5f; out.hasReference = true; }
     walkCells(map, collider, glm::min(a, b) - glm::vec3(radius), glm::max(a, b) + glm::vec3(radius), options.margin, [&](uint32_t column, uint32_t row, const ShapeInfo& info) {
         CellShape cell;
         if (!CellShapeOf(collider, column, row, info, cell)) return;
         // Both functions speak from the cell toward the capsule, which is the way a contact's normal points.
-        const CollisionSAT::Manifold found = cell.box ? CollisionSAT::CollideCapsuleObb(a, b, radius, cell.obb, options.margin)
-                                                      : CollisionHull::CollideCapsuleHull(a, b, radius, cell.hull, options.margin);
-        addCell(context, column, row, info, found, false);
+        collideCell(context, column, row, info, cell, false, [&](const CellShape& target) {
+            return target.box ? CollisionSAT::CollideCapsuleObb(a, b, radius, target.obb, options.margin)
+                              : CollisionHull::CollideCapsuleHull(a, b, radius, target.hull, options.margin);
+        });
     });
+    flushStaged(context);
 }
 
 void TileGrid::CollideHull(const TilemapComponent& map, const TilemapColliderComponent& collider, const CollisionHull::Instance& hull, const Options& options, Manifold& out) {
@@ -537,16 +620,19 @@ void TileGrid::CollideHull(const TilemapComponent& map, const TilemapColliderCom
         low = glm::min(low, world);
         high = glm::max(high, world);
     }
-    Context context{map, collider, options, out};
+    Context context(map, collider, options, out);
     if (!out.hasReference) { out.reference = (low + high) * 0.5f; out.hasReference = true; }
     walkCells(map, collider, low, high, options.margin, [&](uint32_t column, uint32_t row, const ShapeInfo& info) {
         CellShape cell;
         if (!CellShapeOf(collider, column, row, info, cell)) return;
-        const CollisionHull::Instance target = cell.box ? CollisionHull::InstanceFromObb(cell.obb) : cell.hull;
-        if (target.hull == nullptr) return;
+        if ((cell.box ? CollisionHull::InstanceFromObb(cell.obb) : cell.hull).hull == nullptr) return;
         // From the probe (a) toward the cell (b): turned round, as a box's.
-        addCell(context, column, row, info, CollisionHull::CollideHullHull(hull, target, options.margin, options.stableContactOrder), true);
+        collideCell(context, column, row, info, cell, true, [&](const CellShape& piece) {
+            const CollisionHull::Instance target = piece.box ? CollisionHull::InstanceFromObb(piece.obb) : piece.hull;
+            return CollisionHull::CollideHullHull(hull, target, options.margin, options.stableContactOrder);
+        });
     });
+    flushStaged(context);
 }
 
 // ---- The ray ---------------------------------------------------------------------------------------------------------------------------------------

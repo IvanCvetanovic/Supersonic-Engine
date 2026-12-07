@@ -338,9 +338,17 @@ static void testAnInternalFaceReportsNoContactAndAnExposedOneDoes() {
     };
 
     // On the face the two top cells share (x = 2, between y = -1 and -2), and on the one the two columns share (y = -2): the sphere is inside the block, and the
-    // way out the narrowphase picks is through the shared face. No contact: it is not a surface.
-    CHECK_EQ(probe(glm::vec3(2.0f, -1.5f, 0.0f), true).count, 0);
-    CHECK_EQ(probe(glm::vec3(1.5f, -2.0f, 0.0f), true).count, 0);
+    // cheapest way out of each CELL is through the shared face, which is not a surface. So it is not the way out: the way out is the nearest EXPOSED face (the
+    // block's top, half a cell above the first probe; its left face, half a cell from the second), which is what one box has, and never along the shared face
+    // (these two probes had NO contact before the review pass, and a body that was in the block fell through it).
+    const TileGrid::Manifold buriedOnTheColumnSeam = probe(glm::vec3(2.0f, -1.5f, 0.0f), true);
+    CHECK_EQ(buriedOnTheColumnSeam.count, 1);
+    CHECK_CLOSE(buriedOnTheColumnSeam.points[0].normal.y, 1.0f, 1.0e-4f);
+    CHECK_CLOSE(buriedOnTheColumnSeam.points[0].penetration, 0.6f, 1.0e-4f);
+    const TileGrid::Manifold buriedOnTheRowSeam = probe(glm::vec3(1.5f, -2.0f, 0.0f), true);
+    CHECK_EQ(buriedOnTheRowSeam.count, 1);
+    CHECK_CLOSE(buriedOnTheRowSeam.points[0].normal.x, -1.0f, 1.0e-4f);
+    CHECK_CLOSE(buriedOnTheRowSeam.points[0].penetration, 0.6f, 1.0e-4f);
     // The control: with the rule off the same probe is pushed along the shared face's normal.
     const TileGrid::Manifold ghost = probe(glm::vec3(2.0f, -1.5f, 0.0f), false);
     CHECK_MSG(ghost.count >= 1 && std::fabs(ghost.points[0].normal.x) > 0.99f, "without the seam rule the shared face is a wall");
@@ -397,6 +405,8 @@ static void testASeamIsNotAWallToABoxThatJustCrossesIt() {
 
     TileGrid::Manifold held;
     TileGrid::CollideObb(map, collider, box, TileGrid::Options{}, held);
+    // With it cell 1's answer, which is its near face, is dropped; cell 0 holds the box, so the second opinion a cell with no seam would give (the review pass) is not
+    // asked for: only a call that found nothing touching stages it.
     CHECK_MSG(held.candidates() == 4, "with it cell 1's answer, which is its near face, is dropped: " + std::to_string(held.candidates()));
     held.Finish();
     CHECK_EQ(held.count, 4);
@@ -447,6 +457,127 @@ static void slideAcross(bool capsule) {
 static void testABodySlidingOverAFlatTopNeverCatchesASeam() {
     slideAcross(false);
     slideAcross(true);
+}
+
+// ---- A BODY SUNK PAST THE SURFACE AT A SEAM (the review pass) -----------------------------------------------------------------------------------
+
+// The step integrates BEFORE it collides, so a body that is fast for its size ends a step with its centre BELOW the surface: a ball of radius 0.1 at 9 m/s moves 0.15
+// in a step. Against a cell near a seam the cheapest way out of that cell is then the face it shares with its neighbour, which the seam rule rightly refuses, and
+// with every cell refusing there was no contact at all: the body fell through a solid floor. One static box keeps a way out (its top), and so must a row of cells.
+static void testABodySunkPastTheSurfaceAtASeamIsPushedOutThroughWhatIsExposed() {
+    const TilemapComponent floor = mapFrom({"........", "........", "########", "########"});   // its top is y = -2
+    const TilemapColliderComponent collider = colliderFor(false);
+    const auto up = [](const TileGrid::Manifold& manifold) {
+        for (int i = 0; i < manifold.count; ++i) {
+            if (!(manifold.points[i].normal.y >= 0.99f)) return false;
+        }
+        return manifold.count > 0;
+    };
+    const auto deepest = [](const TileGrid::Manifold& manifold) {
+        float most = -1.0f;
+        for (int i = 0; i < manifold.count; ++i) most = std::max(most, manifold.points[i].penetration);
+        return most;
+    };
+
+    // A ball of radius 0.1 with its centre 0.0466 under the top, on the seam between two cells, near it, and in the middle of one (the control).
+    for (const float x : {2.0f, 2.004f, 2.03f, 2.5f, 3.5f}) {
+        TileGrid::Manifold ball;
+        const glm::vec3 centre(x, -2.0466f, 0.0f);
+        TileGrid::CollideCapsule(floor, collider, centre, centre, 0.1f, TileGrid::Options{}, ball);
+        ball.Finish();
+        const std::string where = " (a ball at x = " + std::to_string(x) + ")";
+        CHECK_MSG(ball.count >= 1, "a body under the surface has a contact: " + std::to_string(ball.count) + where);
+        CHECK_MSG(up(ball), "and it pushes the way out of the floor, not along a seam" + where);
+        CHECK_CLOSE(deepest(ball), 0.1466f, 1.0e-3f);
+    }
+    // The same for a capsule standing in the floor and for a box (a 0.3 cube, 0.05 under the top) and a hull body of that cube.
+    for (const float x : {2.0f, 2.02f, 2.05f}) {
+        TileGrid::Manifold capsule;
+        TileGrid::CollideCapsule(floor, collider, glm::vec3(x, -2.0f, 0.0f), glm::vec3(x, -0.4f, 0.0f), 0.1f, TileGrid::Options{}, capsule);
+        capsule.Finish();
+        CHECK_MSG(up(capsule), "a capsule with its foot below the top is pushed out through it (x = " + std::to_string(x) + ")");
+
+        CollisionSAT::Obb cube;
+        cube.centre = glm::vec3(x, -2.05f, 0.0f);
+        cube.halfExtent = glm::vec3(0.15f);
+        TileGrid::Manifold box;
+        TileGrid::CollideObb(floor, collider, cube, TileGrid::Options{}, box);
+        box.Finish();
+        CHECK_MSG(up(box), "a box sunk 0.05 is pushed out through the top, not along a seam (x = " + std::to_string(x) + ")");
+        CHECK_CLOSE(deepest(box), 0.2f, 2.0e-3f);
+
+        TileGrid::Manifold hull;
+        TileGrid::CollideHull(floor, collider, CollisionHull::InstanceFromObb(cube), TileGrid::Options{}, hull);
+        hull.Finish();
+        CHECK_MSG(up(hull), "and so is a hull body of the same shape (x = " + std::to_string(x) + ")");
+    }
+
+    // A wall of cells (columns 4 to 7) and a ball 0.1 inside its face on a ROW seam (y = -2, between rows 1 and 2): the way out is the wall's face, not the seam.
+    {
+        const TilemapComponent wall = mapFrom({"....####", "....####", "....####", "....####"});
+        TileGrid::Manifold ball;
+        const glm::vec3 centre(4.1f, -2.0f, 0.0f);
+        TileGrid::CollideCapsule(wall, collider, centre, centre, 0.1f, TileGrid::Options{}, ball);
+        ball.Finish();
+        CHECK_MSG(ball.count >= 1, "a ball sunk into a wall on a row seam has a contact: " + std::to_string(ball.count));
+        for (int i = 0; i < ball.count; ++i) CHECK_MSG(ball.points[i].normal.x <= -0.99f, "pushing out of the wall's face");
+        CHECK_CLOSE(deepest(ball), 0.2f, 1.0e-3f);
+    }
+
+    // And in the world: small balls dropped from 0.5 to 6 m (3 to 11 m/s at the floor, so that every phase of a 15 cm step is met) over a seam never get through it, and
+    // rest on it where a ball rests. With the DEFAULT restitution of 0.3 (a body and a material that ask for no bounce brake the landing at the first gap, and a
+    // body that does bounce is let sink up to the solver's bounceBurial, 0.15 m, which is more than a small ball's radius). Measured before the fix: 21 of 110 fell
+    // through at x = 2.0, 19 at 2.01, none at 2.05.
+    for (const float x : {2.0f, 2.01f, 2.03f}) {
+        int through = 0;
+        float worst = 0.0f;
+        for (int i = 0; i < 110; ++i) {
+            entt::registry registry;
+            MapOptions bouncy;
+            bouncy.restitution = 0.3f;
+            makeMap(registry, {"........", "........", "########", "########"}, bouncy);
+            const auto ball = makeBall(registry, glm::vec3(x, -2.0f + 0.5f + 5.5f * static_cast<float>(i) / 109.0f, 0.0f), 0.1f, 0.4f, 0.3f);
+            step(registry, 360);
+            const float y = at(registry, ball).y;
+            if (y < -2.0f) ++through;
+            worst = std::max(worst, std::fabs(y - (-2.0f + 0.1f)));
+        }
+        CHECK_MSG(through == 0, std::to_string(through) + " of 110 balls fell through the floor at x = " + std::to_string(x));
+        CHECK_MSG(worst < 0.02f, "the others rest on it, within 2 cm of a ball's height: " + std::to_string(worst) + " (x = " + std::to_string(x) + ")");
+    }
+
+    // A ball shot at 9 m/s into a wall along a ROW SEAM stays on this side of it, whatever phase of its 15 cm step meets the wall (gravity off for the ball, so that it
+    // keeps the row; the starts are spread over one step).
+    {
+        int through = 0;
+        for (int i = 0; i < 30; ++i) {
+            entt::registry registry;
+            makeMap(registry, {"....####", "....####", "....####", "....####"});
+            const auto ball = makeBall(registry, glm::vec3(3.0f + 0.15f * static_cast<float>(i) / 30.0f, -2.0f, 0.0f), 0.1f, 0.0f, 0.5f);
+            body(registry, ball).gravityScale = 0.0f;
+            body(registry, ball).velocity = glm::vec3(9.0f, 0.0f, 0.0f);
+            float farthest = 0.0f;
+            for (int tick = 0; tick < 90; ++tick) {
+                step(registry, 1);
+                farthest = std::max(farthest, at(registry, ball).x);
+            }
+            if (farthest >= 4.0f) ++through;
+        }
+        CHECK_MSG(through == 0, std::to_string(through) + " of 30 balls shot at a wall along a row seam got into it");
+    }
+
+    // The queries ask the same narrowphase: a probe sunk at a seam overlaps the floor (it reported nothing before).
+    {
+        entt::registry registry;
+        makeMap(registry, {"........", "........", "########", "########"});
+        std::vector<PhysicsSystem::OverlapHit> hits;
+        PhysicsSystem::OverlapShapeHits(registry, PhysicsShape::MakeSphere(glm::vec3(2.0f, -2.0466f, 0.0f), 0.1f), hits, QueryFilter{});
+        CHECK_MSG(hits.size() == 1, "OverlapShapeHits finds the floor under a ball sunk on a seam: " + std::to_string(hits.size()));
+        const glm::mat3 axes(1.0f);
+        std::vector<PhysicsSystem::OverlapHit> inside;
+        PhysicsSystem::OverlapShapeHits(registry, PhysicsShape::MakeBox(glm::vec3(2.0f, -2.5f, 0.0f), axes, glm::vec3(0.2f)), inside, QueryFilter{});
+        CHECK_MSG(inside.size() == 1, "and a box wholly inside the floor ON a seam: " + std::to_string(inside.size()));
+    }
 }
 
 // ---- HULLS, SLOPES, WALLS ----------------------------------------------------------------------------------------------------------------------
@@ -2398,6 +2529,7 @@ static void runTests() {
     testAnInternalFaceReportsNoContactAndAnExposedOneDoes();
     testASeamIsNotAWallToABoxThatJustCrossesIt();
     testABodySlidingOverAFlatTopNeverCatchesASeam();
+    testABodySunkPastTheSurfaceAtASeamIsPushedOutThroughWhatIsExposed();
     testAHullBodyRestsOnTilesAndOnASlope45();
     testWallsAndPocketsHoldABody();
     testASlope45HoldsAndRollsAndFlipsMirrorIt();

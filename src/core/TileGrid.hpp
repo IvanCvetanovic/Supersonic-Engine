@@ -20,7 +20,11 @@ namespace Supersonic {
 //   * THE SEAM RULE. A contact on a face that a solid neighbour covers is not a contact (a box sliding over two flat cells picks the second
 //     cell's near vertical face as its smallest axis and stops dead, which is the ghost collision a row of separate box colliders has). A
 //     contact AT such a face (a round shape's contact with the corner of the next cell) keeps its place and loses the part of its normal that
-//     points out of the covered face, so that a ball rolls across a seam as it rolls across a floor.
+//     points out of the covered face, so that a ball rolls across a seam as it rolls across a floor. A shape that is SUNK past the surface near
+//     a seam (its centre under the floor: a fast small body ends a step there, the step integrating before it collides) has the shared face as
+//     its cheapest way out of every cell, and with every cell refusing it would have no contact at all and fall through; a call that touches
+//     nothing therefore asks the refused Solid cells again as cells with their covered sides pushed out (collideCell), and gets the way out
+//     through what is exposed, as one static box would give.
 //   * THE SPREAD. Cells are never merged, so a body that straddles several of them gets up to four contacts from EACH. They are reduced to four
 //     that SPREAD across the run (Manifold::Finish), and not to the four that were met first, which would hold a box by one end of it with its
 //     centre of mass outside them.
