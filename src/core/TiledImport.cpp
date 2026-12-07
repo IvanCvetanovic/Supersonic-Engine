@@ -220,6 +220,18 @@ bool decodeGids(const Json::Value& layer, const std::string& name, uint64_t cell
     return true;
 }
 
+// The tileset a gid belongs to: the last whose first gid is not above it (the tilesets are in ascending first gid, which Parse holds them to), or -1 below the first. A binary
+// search, because a layer of millions of cells asks it of every one of them and a map may have 256 tilesets.
+int ownerOf(const Map& map, uint32_t gid) {
+    size_t low = 0, high = map.tilesets.size();
+    while (low < high) {
+        const size_t middle = low + (high - low) / 2;
+        if (map.tilesets[middle].firstGid <= gid) low = middle + 1;
+        else high = middle;
+    }
+    return low == 0 ? -1 : static_cast<int>(low - 1);
+}
+
 // Every gid of a layer is a tile some tileset has, with no flip the atlas cannot hold.
 bool validateGids(const Layer& layer, const Map& map, std::string& error) {
     for (size_t i = 0; i < layer.gids.size(); ++i) {
@@ -237,10 +249,8 @@ bool validateGids(const Layer& layer, const Map& map, std::string& error) {
         }
         const uint32_t gid = raw & kGidMask;
         if (gid == 0u) continue;
-        const Tileset* owner = nullptr;
-        for (const Tileset& tileset : map.tilesets) {
-            if (tileset.firstGid <= gid) owner = &tileset;
-        }
+        const int found = ownerOf(map, gid);
+        const Tileset* owner = found < 0 ? nullptr : &map.tilesets[static_cast<size_t>(found)];
         if (owner == nullptr || gid - owner->firstGid >= owner->tileCount) {
             error = "layer '" + layer.name + "': the " + where + " is gid " + std::to_string(gid) + ", which no tileset has";
             return false;
@@ -249,7 +259,7 @@ bool validateGids(const Layer& layer, const Map& map, std::string& error) {
     return true;
 }
 
-bool readLayers(const Json::Array& layers, int depth, Map& map, int& sortKey, std::string& error) {
+bool readLayers(const Json::Array& layers, int depth, Map& map, int& sortKey, uint64_t& totalCells, std::string& error) {
     if (depth > kMaxGroupDepth) {
         error = "layer groups are nested more than " + std::to_string(kMaxGroupDepth) + " deep";
         return false;
@@ -258,7 +268,7 @@ bool readLayers(const Json::Array& layers, int depth, Map& map, int& sortKey, st
         if (!layer.IsObject()) continue;
         const std::string type = layer["type"].AsString("");
         if (type == "group") {
-            if (!readLayers(layer["layers"].AsArray(), depth + 1, map, sortKey, error)) return false;
+            if (!readLayers(layer["layers"].AsArray(), depth + 1, map, sortKey, totalCells, error)) return false;
             continue;
         }
         if (type != "tilelayer") continue;   // an object layer, an image layer: not tiles, and no draw order of ours
@@ -280,6 +290,13 @@ bool readLayers(const Json::Array& layers, int depth, Map& map, int& sortKey, st
         }
         if (width * height > kMaxLayerCells) {
             error = "layer '" + out.name + "': " + std::to_string(width) + " x " + std::to_string(height) + " tiles is past the size cap of " + std::to_string(kMaxLayerCells) + " cells a layer";
+            return false;
+        }
+        // All the layers together, decided from the sizes the layers name and before any of this layer is decoded: a map may have a thousand layers, and a zlib layer of millions
+        // of cells is a few thousand characters of text.
+        totalCells += width * height;
+        if (totalCells > kMaxMapCells) {
+            error = "layer '" + out.name + "': the layers of the map hold more than " + std::to_string(kMaxMapCells) + " cells in all (this one brings it to " + std::to_string(totalCells) + ")";
             return false;
         }
         out.width = static_cast<uint32_t>(width);
@@ -399,88 +416,153 @@ bool Parse(const std::string& json, const std::string& baseDir, Map& out, std::s
     }
 
     int sortKey = 0;
-    if (!readLayers(root["layers"].AsArray(), 0, map, sortKey, error)) return fail(error);
+    uint64_t totalCells = 0;
+    if (!readLayers(root["layers"].AsArray(), 0, map, sortKey, totalCells, error)) return fail(error);
+
+    // What it would make, at the largest chunk: refused here, so that the person who chose the file is told before anything is made.
+    const Cost cost = Measure(map);
+    if (cost.entities > kMaxInstancedEntities || cost.cells > kMaxInstancedCells) {
+        return fail("the map would make " + std::to_string(cost.entities) + " entities holding " + std::to_string(cost.cells) + " cells of tilemap, over what an import may make (" +
+                    std::to_string(kMaxInstancedEntities) + " entities, " + std::to_string(kMaxInstancedCells) + " cells): a layer that spreads many tilesets thinly over a large area is that");
+    }
     out = std::move(map);
     return true;
+}
+
+namespace {
+
+// One tilemap an import makes: the cells of ONE tileset in ONE chunk of one layer.
+struct Piece {
+    size_t tileset{0};
+    size_t chunkIndex{0};      // the chunk's place in the layer, row-major
+    uint32_t columnStart{0};
+    uint32_t rowStart{0};
+    uint32_t width{0};
+    uint32_t height{0};
+    TilemapComponent tilemap;  // empty unless the pieces are being made (and not only counted)
+};
+
+// The pieces of one layer, in no order but the chunks' (the caller puts them in the order the entities are made in): one pass over the cells, each cell's tileset found by a binary
+// search and its place in its chunk's tilemap for that tileset set at once (the first version asked every tileset of every cell, and read the layer once for each).
+// `make` false counts them only: no tilemap is allocated.
+void piecesOf(const Layer& layer, const Map& map, uint32_t chunk, bool make, std::vector<Piece>& out) {
+    std::vector<int> slotOf(map.tilesets.size(), -1);
+    std::vector<size_t> slots;   // indices into `out` of the pieces of the chunk being walked
+    const uint32_t across = (layer.width + chunk - 1) / chunk;
+    for (uint32_t rowStart = 0; rowStart < layer.height; rowStart += chunk) {
+        for (uint32_t columnStart = 0; columnStart < layer.width; columnStart += chunk) {
+            const uint32_t cw = std::min(chunk, layer.width - columnStart);
+            const uint32_t ch = std::min(chunk, layer.height - rowStart);
+            slots.clear();
+            for (uint32_t row = 0; row < ch; ++row) {
+                for (uint32_t column = 0; column < cw; ++column) {
+                    const uint32_t raw = layer.gids[static_cast<size_t>(rowStart + row) * layer.width + columnStart + column];
+                    const uint32_t gid = raw & kGidMask;
+                    if (gid == 0u) continue;
+                    const int owner = ownerOf(map, gid);
+                    if (owner < 0) continue;
+                    if (slotOf[static_cast<size_t>(owner)] < 0) {
+                        slotOf[static_cast<size_t>(owner)] = static_cast<int>(out.size());
+                        slots.push_back(out.size());
+                        Piece piece;
+                        piece.tileset = static_cast<size_t>(owner);
+                        piece.chunkIndex = static_cast<size_t>(rowStart / chunk) * across + columnStart / chunk;
+                        piece.columnStart = columnStart;
+                        piece.rowStart = rowStart;
+                        piece.width = cw;
+                        piece.height = ch;
+                        if (make) {
+                            const Tileset& tileset = map.tilesets[static_cast<size_t>(owner)];
+                            piece.tilemap.atlasColumns = tileset.columns;
+                            piece.tilemap.atlasRows = (tileset.tileCount + tileset.columns - 1) / tileset.columns;
+                            piece.tilemap.Resize(cw, ch);
+                        }
+                        out.push_back(std::move(piece));
+                    }
+                    if (make) {
+                        const Tileset& tileset = map.tilesets[static_cast<size_t>(owner)];
+                        out[static_cast<size_t>(slotOf[static_cast<size_t>(owner)])].tilemap.Set(column, row, TilemapComponent::MakeCell(gid - tileset.firstGid, (raw & kFlipHorizontal) != 0u, (raw & kFlipVertical) != 0u));
+                    }
+                }
+            }
+            for (const size_t slot : slots) slotOf[out[slot].tileset] = -1;
+        }
+    }
+}
+
+uint32_t chunkOf(const Options& options) {
+    // One entity holds at most one tilemap's worth (the cap), and a side of at most 256 keeps a chunk of 256 x 256 under it.
+    return std::max<uint32_t>(1u, std::min<uint32_t>(options.chunk, 256u));
+}
+
+} // namespace
+
+Cost Measure(const Map& map, const Options& options) {
+    Cost cost;
+    const uint32_t chunk = chunkOf(options);
+    std::vector<Piece> pieces;
+    for (const Layer& layer : map.layers) {
+        pieces.clear();
+        piecesOf(layer, map, chunk, false, pieces);
+        for (const Piece& piece : pieces) {
+            ++cost.entities;
+            cost.cells += static_cast<uint64_t>(piece.width) * piece.height;
+        }
+    }
+    return cost;
 }
 
 std::vector<entt::entity> Instantiate(entt::registry& registry, const Map& map, const Options& options) {
     std::vector<entt::entity> made;
     const float pixelsPerUnit = std::isfinite(options.pixelsPerUnit) && options.pixelsPerUnit > 0.0f ? options.pixelsPerUnit : 16.0f;
-    // One entity holds at most one tilemap's worth (the cap), and a side of at most 256 keeps a chunk of 256 x 256 under it.
-    const uint32_t chunk = std::max<uint32_t>(1u, std::min<uint32_t>(options.chunk, 256u));
+    const uint32_t chunk = chunkOf(options);
     bool warnedNonSquare = false;
 
+    // The same limits as Parse, for the options the caller chose (smaller chunks are more entities), BEFORE anything is allocated or made: a map past them makes nothing.
+    const Cost cost = Measure(map, options);
+    if (cost.entities > kMaxInstancedEntities || cost.cells > kMaxInstancedCells) {
+        SUPERSONIC_LOG_ERROR("TiledImport") << "The map would make " << cost.entities << " entities holding " << cost.cells << " cells of tilemap, over what an import may make ("
+                                            << kMaxInstancedEntities << " entities, " << kMaxInstancedCells << " cells): nothing was made.";
+        return made;
+    }
+
+    std::vector<Piece> pieces;
     for (const Layer& layer : map.layers) {
-        // Which tilesets this layer uses at all.
-        std::vector<bool> uses(map.tilesets.size(), false);
-        const auto tilesetOf = [&map](uint32_t gid) -> int {
-            int owner = -1;
-            for (size_t i = 0; i < map.tilesets.size(); ++i) {
-                if (map.tilesets[i].firstGid <= gid) owner = static_cast<int>(i);
-            }
-            return owner;
-        };
-        for (const uint32_t raw : layer.gids) {
-            const uint32_t gid = raw & kGidMask;
-            if (gid == 0u) continue;
-            const int owner = tilesetOf(gid);
-            if (owner >= 0) uses[static_cast<size_t>(owner)] = true;
-        }
+        pieces.clear();
+        piecesOf(layer, map, chunk, true, pieces);
+        // The order the entities are made in: by tileset, then by chunk, row-major.
+        std::stable_sort(pieces.begin(), pieces.end(), [](const Piece& a, const Piece& b) { return a.tileset != b.tileset ? a.tileset < b.tileset : a.chunkIndex < b.chunkIndex; });
         size_t usedCount = 0;
-        for (const bool used : uses) usedCount += used ? 1u : 0u;
+        for (size_t i = 0; i < pieces.size(); ++i) usedCount += (i == 0 || pieces[i].tileset != pieces[i - 1].tileset) ? 1u : 0u;
 
-        for (size_t t = 0; t < map.tilesets.size(); ++t) {
-            if (!uses[t]) continue;
-            const Tileset& tileset = map.tilesets[t];
-            for (uint32_t rowStart = 0; rowStart < layer.height; rowStart += chunk) {
-                for (uint32_t columnStart = 0; columnStart < layer.width; columnStart += chunk) {
-                    const uint32_t cw = std::min(chunk, layer.width - columnStart);
-                    const uint32_t ch = std::min(chunk, layer.height - rowStart);
-                    TilemapComponent tilemap;
-                    tilemap.atlasColumns = tileset.columns;
-                    tilemap.atlasRows = (tileset.tileCount + tileset.columns - 1) / tileset.columns;
-                    tilemap.Resize(cw, ch);
-                    bool any = false;
-                    for (uint32_t row = 0; row < ch; ++row) {
-                        for (uint32_t column = 0; column < cw; ++column) {
-                            const uint32_t raw = layer.gids[static_cast<size_t>(rowStart + row) * layer.width + columnStart + column];
-                            const uint32_t gid = raw & kGidMask;
-                            if (gid == 0u || tilesetOf(gid) != static_cast<int>(t)) continue;
-                            tilemap.Set(column, row, TilemapComponent::MakeCell(gid - tileset.firstGid, (raw & kFlipHorizontal) != 0u, (raw & kFlipVertical) != 0u));
-                            any = true;
-                        }
-                    }
-                    if (!any) continue;
-
-                    const entt::entity entity = registry.create();
-                    std::string name = layer.name;
-                    if (usedCount > 1) name += " [" + tileset.name + "]";
-                    if (layer.width > chunk || layer.height > chunk) name += " (" + std::to_string(columnStart / chunk) + "," + std::to_string(rowStart / chunk) + ")";
-                    registry.emplace<TagComponent>(entity, name);
-                    const float unitX = static_cast<float>(map.tileWidth) / pixelsPerUnit;
-                    const float unitY = static_cast<float>(map.tileHeight) / pixelsPerUnit;
-                    auto& transform = registry.emplace<TransformComponent>(entity);
-                    // The map hangs from its origin (row 0 at the top, rows running down -y), and Tiled's layer offsets run down too.
-                    transform.position = glm::vec3(static_cast<float>(columnStart) * unitX + layer.offsetX / pixelsPerUnit,
-                                                   -static_cast<float>(rowStart) * unitY - layer.offsetY / pixelsPerUnit, 0.0f);
-                    // The collider collides a map at its LARGEST axis scale (a cell stays a unit square: PhysicsSystem's tile gather), z included, so z carries the tile's size too:
-                    // with z left at 1 a tile smaller than a unit (8 pixels at 16 a unit, 16 at 32) was drawn at its size and collided as a whole unit. A tile that is not square
-                    // is drawn as the rectangle it is and collided as a square of its longer side; a tileset that classifies its tiles says so, once.
-                    transform.scale = glm::vec3(unitX, unitY, std::max(unitX, unitY));
-                    if (unitX != unitY && !tileset.shapes.empty() && !warnedNonSquare) {
-                        warnedNonSquare = true;
-                        SUPERSONIC_LOG_WARN("TiledImport") << "The map's tiles are " << map.tileWidth << " x " << map.tileHeight << " pixels, not square: they are drawn as they are and collide as squares of the longer side (" << std::max(unitX, unitY) << " units).";
-                    }
-                    registry.emplace<TilemapComponent>(entity, std::move(tilemap));
-                    registry.emplace<MaterialComponent>(entity).albedoTexturePath = tileset.image;
-                    auto& renderable = registry.emplace<RenderableComponent>(entity);
-                    renderable.sortKey = layer.sortKey;
-                    renderable.isVisible = layer.visible;
-                    if (!tileset.shapes.empty()) registry.emplace<TilemapColliderComponent>(entity).shapes = tileset.shapes;
-                    made.push_back(entity);
-                }
+        for (Piece& piece : pieces) {
+            const Tileset& tileset = map.tilesets[piece.tileset];
+            const entt::entity entity = registry.create();
+            std::string name = layer.name;
+            if (usedCount > 1) name += " [" + tileset.name + "]";
+            if (layer.width > chunk || layer.height > chunk) name += " (" + std::to_string(piece.columnStart / chunk) + "," + std::to_string(piece.rowStart / chunk) + ")";
+            registry.emplace<TagComponent>(entity, name);
+            const float unitX = static_cast<float>(map.tileWidth) / pixelsPerUnit;
+            const float unitY = static_cast<float>(map.tileHeight) / pixelsPerUnit;
+            auto& transform = registry.emplace<TransformComponent>(entity);
+            // The map hangs from its origin (row 0 at the top, rows running down -y), and Tiled's layer offsets run down too.
+            transform.position = glm::vec3(static_cast<float>(piece.columnStart) * unitX + layer.offsetX / pixelsPerUnit,
+                                           -static_cast<float>(piece.rowStart) * unitY - layer.offsetY / pixelsPerUnit, 0.0f);
+            // The collider collides a map at its LARGEST axis scale (a cell stays a unit square: PhysicsSystem's tile gather), z included, so z carries the tile's size too:
+            // with z left at 1 a tile smaller than a unit (8 pixels at 16 a unit, 16 at 32) was drawn at its size and collided as a whole unit. A tile that is not square
+            // is drawn as the rectangle it is and collided as a square of its longer side; a tileset that classifies its tiles says so, once.
+            transform.scale = glm::vec3(unitX, unitY, std::max(unitX, unitY));
+            if (unitX != unitY && !tileset.shapes.empty() && !warnedNonSquare) {
+                warnedNonSquare = true;
+                SUPERSONIC_LOG_WARN("TiledImport") << "The map's tiles are " << map.tileWidth << " x " << map.tileHeight << " pixels, not square: they are drawn as they are and collide as squares of the longer side (" << std::max(unitX, unitY) << " units).";
             }
+            registry.emplace<TilemapComponent>(entity, std::move(piece.tilemap));
+            registry.emplace<MaterialComponent>(entity).albedoTexturePath = tileset.image;
+            auto& renderable = registry.emplace<RenderableComponent>(entity);
+            renderable.sortKey = layer.sortKey;
+            renderable.isVisible = layer.visible;
+            if (!tileset.shapes.empty()) registry.emplace<TilemapColliderComponent>(entity).shapes = tileset.shapes;
+            made.push_back(entity);
         }
     }
     return made;

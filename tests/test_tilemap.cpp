@@ -921,6 +921,50 @@ std::vector<uint8_t> zlibStored(const std::vector<uint8_t>& raw) {
     return out;
 }
 
+// A zlib stream of `zeros` zero bytes, made here from the format's own definition: one FIXED-HUFFMAN block, a literal 0 and then matches of 258 bytes at distance 1 (and one
+// shorter, or literals, for the rest). A layer of millions of cells in a few thousand characters, with no library to make it.
+std::vector<uint8_t> zlibOfZeros(uint64_t zeros) {
+    std::vector<uint8_t> out = {0x78, 0x01};
+    uint32_t buffer = 0;
+    int bits = 0;
+    const auto put = [&](uint32_t value, int count) {   // LSB first
+        for (int i = 0; i < count; ++i) {
+            buffer |= ((value >> i) & 1u) << bits;
+            if (++bits == 8) { out.push_back(static_cast<uint8_t>(buffer)); buffer = 0; bits = 0; }
+        }
+    };
+    const auto huffman = [&](uint32_t code, int length) {   // a Huffman code goes MSB first
+        for (int i = length - 1; i >= 0; --i) put((code >> i) & 1u, 1);
+    };
+    const auto symbol = [&](uint32_t value) {   // the fixed code of a literal or length symbol
+        if (value < 144) huffman(0x30u + value, 8);
+        else if (value < 256) huffman(0x190u + (value - 144), 9);
+        else if (value < 280) huffman(value - 256, 7);
+        else huffman(0xC0u + (value - 280), 8);
+    };
+    static const uint16_t base[29] = {3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31, 35, 43, 51, 59, 67, 83, 99, 115, 131, 163, 195, 227, 258};
+    static const uint8_t extra[29] = {0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 0};
+    put(1, 1);   // the last block
+    put(1, 2);   // fixed Huffman
+    uint64_t left = zeros;
+    if (left > 0) { symbol(0); --left; }
+    while (left > 0) {
+        if (left < 3) { symbol(0); --left; continue; }
+        const uint32_t length = static_cast<uint32_t>(std::min<uint64_t>(left, 258));
+        int code = 28;
+        while (base[code] > length) --code;
+        symbol(257u + static_cast<uint32_t>(code));
+        put(length - base[code], extra[code]);
+        put(0, 5);   // distance code 0: one back
+        left -= length;
+    }
+    symbol(256);   // the end of the block
+    if (bits > 0) out.push_back(static_cast<uint8_t>(buffer));
+    const uint32_t sum = static_cast<uint32_t>(((zeros % 65521u) << 16) | 1u);   // adler32 of zeros: a stays 1, b is the count
+    for (int shift = 24; shift >= 0; shift -= 8) out.push_back(static_cast<uint8_t>((sum >> shift) & 0xFFu));
+    return out;
+}
+
 // The map the cases share: 4 x 2, tile 0 on the left of row 0.
 const std::vector<uint32_t> kGids = {1, 2, 3, 0, 0x80000001u, 0x40000002u, 5, 6};
 const char* const kGidsCsv = "2147483649,1073741826";   // (documentation of the two flipped gids below)
@@ -1048,6 +1092,73 @@ static void testAnImportedMapIsSolidWhereItIsDrawn() {
         CHECK_MSG(far.hit && std::fabs(far.distance - (20.0f + unit)) < 1.0e-3f * (1.0f + unit), "and so does the last column's: " + std::to_string(far.distance) + where);
         const auto beyond = PhysicsSystem::Raycast(registry, glm::vec3(4.5f * unit, 20.0f, 0.0f), glm::vec3(0.0f, -1.0f, 0.0f), 100.0f);
         CHECK_MSG(!beyond.hit, "and the map ends where it is drawn to end" + where);
+    }
+}
+
+// A hostile map is held to what it may cost, not only layer by layer. A zlib layer of 16 million zeros is a few thousand characters of JSON and costs 128 MB, and a map may have
+// a thousand layers; a layer that has one cell of each of 256 tilesets in every chunk is 256 chunk-sized tilemaps for its 256 cells. (The review pass: 20 such layers were
+// 1.7 MB of text, 26 seconds and 1.3 GB, and nothing stopped them.)
+static void testAMapIsHeldToATotalOfCellsAndToWhatItWouldInstance() {
+    const std::string tileset = tilesetJson(1, "tiles");
+    // The helper itself: a stream of zeros that is the size it says (checked against stb's decoder through the importer).
+    {
+        const TiledImport::Map zeros = parseOk(mapJson(layerJson("Z", 7, 5, "\"encoding\":\"base64\",\"compression\":\"zlib\",\"data\":\"" + base64Encode(zlibOfZeros(7u * 5u * 4u)) + "\""), tileset, 7, 5));
+        CHECK_MSG(zeros.layers.size() == 1 && zeros.layers[0].gids == std::vector<uint32_t>(35, 0u), "the test's own stream of zeros is a layer of 35 empty cells");
+    }
+
+    // Layers of 2048 x 2048 (4 Mi cells of nothing): four are the cap, the fifth is refused, naming the layer and what it was about.
+    const auto bigLayer = [&](int index) {
+        return layerJson("big" + std::to_string(index), 2048, 2048, "\"encoding\":\"base64\",\"compression\":\"zlib\",\"data\":\"" + base64Encode(zlibOfZeros(2048ull * 2048ull * 4ull)) + "\"");
+    };
+    {
+        std::string four;
+        for (int i = 0; i < 4; ++i) four += (i == 0 ? "" : ",") + bigLayer(i);
+        TiledImport::Map map;
+        std::string error;
+        CHECK_MSG(TiledImport::Parse(mapJson(four, tileset, 2048, 2048), "assets/maps", map, error) && map.layers.size() == 4u, "four layers of 4 Mi cells are 16 Mi, the cap of a map: " + error);
+        const std::string five = four + "," + bigLayer(4);
+        const std::string refused = parseError(mapJson(five, tileset, 2048, 2048));
+        CHECK_MSG(mentions(refused, "big4") && mentions(refused, "in all"), "a fifth is refused, naming the layer and saying the layers hold too many cells in all: " + refused);
+    }
+
+    // 256 tilesets, one cell of each in every chunk of a 1024 x 1024 layer: sixteen chunks of 256 tilesets are 4096 entities of 65,536 cells, 268 Mi cells, past what an import may make.
+    {
+        std::string tilesets;
+        for (int i = 0; i < 256; ++i) tilesets += (i == 0 ? "" : ",") + tilesetJson(1 + i * 8, "t" + std::to_string(i));
+        std::vector<uint32_t> gids(1024u * 1024u);
+        for (size_t i = 0; i < gids.size(); ++i) gids[i] = 1u + 8u * static_cast<uint32_t>(i % 256u);
+        const std::string layer = layerJson("Confetti", 1024, 1024, "\"encoding\":\"base64\",\"data\":\"" + base64Encode(tileBytes(gids)) + "\"");
+        const std::string refused = parseError(mapJson(layer, tilesets, 1024, 1024));
+        CHECK_MSG(mentions(refused, "entities") && mentions(refused, "cells"), "a map that would make 4096 chunk-sized tilemaps is refused, saying what it would make: " + refused);
+    }
+
+    // Measure is what Instantiate makes: 600 x 40 of one tileset is three chunks (256, 256 and 88 across) and 24,000 cells.
+    {
+        std::vector<uint32_t> gids(600u * 40u, 1u);
+        const TiledImport::Map wide = parseOk(mapJson(layerJson("Wide", 600, 40, csvData(gids)), tileset, 600, 40));
+        const TiledImport::Cost cost = TiledImport::Measure(wide);
+        CHECK_MSG(cost.entities == 3u && cost.cells == 600u * 40u, "three chunks holding 24,000 cells: " + std::to_string(cost.entities) + " entities, " + std::to_string(cost.cells) + " cells");
+        entt::registry registry;
+        CHECK_EQ(TiledImport::Instantiate(registry, wide).size(), 3u);
+        // Two tilesets in a layer: a chunk for each that has a cell in it.
+        const TiledImport::Map two = parseOk(mapJson(layerJson("Two", 4, 2, csvData({1, 9, 1, 9, 1, 9, 1, 9})), tilesetJson(1, "a") + "," + tilesetJson(9, "b"), 4, 2));
+        const TiledImport::Cost twoCost = TiledImport::Measure(two);
+        CHECK_MSG(twoCost.entities == 2u && twoCost.cells == 16u, "one chunk for each tileset, each of the whole 4 x 2: " + std::to_string(twoCost.entities) + " entities, " + std::to_string(twoCost.cells) + " cells");
+        // A layer of nothing is no entity.
+        const TiledImport::Map nothing = parseOk(mapJson(layerJson("Nothing", 4, 2, csvData({0, 0, 0, 0, 0, 0, 0, 0})), tileset, 4, 2));
+        CHECK_MSG(TiledImport::Measure(nothing).entities == 0u && TiledImport::Measure(nothing).cells == 0u, "a layer of nothing is nothing to make");
+    }
+
+    // Instantiate holds itself to the same: a map that Parse took (at chunks of 256) but a caller asks to make in chunks of one cell, 4225 entities, makes nothing; 4096 are allowed.
+    for (const uint32_t side : {64u, 65u}) {
+        std::vector<uint32_t> gids(static_cast<size_t>(side) * side, 1u);
+        const TiledImport::Map grid = parseOk(mapJson(layerJson("Grid", static_cast<int>(side), static_cast<int>(side), csvData(gids)), tileset, static_cast<int>(side), static_cast<int>(side)));
+        TiledImport::Options single;
+        single.chunk = 1;
+        entt::registry registry;
+        const auto made = TiledImport::Instantiate(registry, grid, single);
+        if (side == 64u) CHECK_MSG(made.size() == 4096u, "4096 entities are the most an import may make, and are made: " + std::to_string(made.size()));
+        else CHECK_MSG(made.empty() && registry.storage<entt::entity>().size() == 0, "one more is none at all: " + std::to_string(made.size()));
     }
 }
 
@@ -1537,6 +1648,7 @@ int main() {
 
     testTiledJsonCsvLayerBecomesCellsWithFlipsAndGids();
     testAnImportedMapIsSolidWhereItIsDrawn();
+    testAMapIsHeldToATotalOfCellsAndToWhatItWouldInstance();
     testTiledBase64ZlibLayerDecodesToTheSameCells();
     testTiledThingsTheAtlasCannotHoldAreRefusedByName();
     testTiledExternalTilesetsAreLoadedFromJsonAndRefusedFromXml();
