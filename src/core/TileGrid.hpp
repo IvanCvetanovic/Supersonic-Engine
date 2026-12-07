@@ -19,8 +19,9 @@ namespace Supersonic {
 // collided as one, so there is no tile-specific contact geometry to be wrong. What this module adds is what a ROW of boxes cannot have:
 //   * THE SEAM RULE. A contact on a face that a solid neighbour covers is not a contact (a box sliding over two flat cells picks the second
 //     cell's near vertical face as its smallest axis and stops dead, which is the ghost collision a row of separate box colliders has). A
-//     contact AT such a face (a round shape's contact with the corner of the next cell) keeps its place and loses the part of its normal that
-//     points out of the covered face, so that a ball rolls across a seam as it rolls across a floor. A shape that is SUNK past the surface near
+//     contact AT such a face that leans out of it (a round shape's contact with the corner of the next cell, which is that cell's closest point
+//     to a shape that is over the neighbour) is not kept either: the neighbour has the shape's own foot, and the corner as a second, off-centre
+//     support turned a ball that landed past a seam (ApplySeamRule still projects such a hit, for the shape cast). A shape that is SUNK past the surface near
 //     a seam (its centre under the floor: a fast small body ends a step there, the step integrating before it collides) has the shared face as
 //     its cheapest way out of every cell, and with every cell refusing it would have no contact at all and fall through; a call that touches
 //     nothing therefore asks the refused Solid cells again as cells with their covered sides pushed out (collideCell), and gets the way out

@@ -580,6 +580,53 @@ static void testABodySunkPastTheSurfaceAtASeamIsPushedOutThroughWhatIsExposed() 
     }
 }
 
+// ---- THE CORNER OF THE NEXT CELL IS NOT A SECOND SUPPORT (the review pass) --------------------------------------------------------------------------
+
+// A ball over a flat floor, a few centimetres past a seam, touches the cell it is over at one point, straight below it. The cell BEHIND the seam answers with the
+// corner of its top face, which is the closest point of THAT cell to the ball: the seam rule used to keep it, leaning no way, and so the ball had two supports, one of
+// them off-centre and shallower, and the pair turned it. One static box has no corner there. A contact that is on a covered face and points out of it is the
+// neighbour's to answer, so the narrowphase does not keep it.
+static void testABallPastASeamHasOneSupportAsItWouldOnOneBox() {
+    const TilemapComponent floor = mapFrom({std::string(40, '#'), std::string(40, '#')});
+    const TilemapColliderComponent collider = colliderFor(false);
+    for (const float past : {0.01f, 0.05f, 0.11f}) {
+        for (const float side : {1.0f, -1.0f}) {
+            // The seam at x = 20; the ball (radius 0.5) sunk 0.02 into the floor, `past` to one side of it.
+            const glm::vec3 centre(20.0f + side * past, -0.0f + 0.5f - 0.02f, 0.0f);
+            TileGrid::Manifold ball;
+            TileGrid::CollideCapsule(floor, collider, centre, centre, 0.5f, TileGrid::Options{}, ball);
+            ball.Finish();
+            const std::string where = " (a ball " + std::to_string(past) + " " + (side > 0.0f ? "right" : "left") + " of the seam)";
+            CHECK_MSG(ball.count == 1, "one support, as a box has: " + std::to_string(ball.count) + where);
+            if (ball.count >= 1) {
+                CHECK_CLOSE(ball.points[0].position.x, centre.x, 1.0e-4f);
+                CHECK_CLOSE(ball.points[0].penetration, 0.02f, 1.0e-4f);
+                CHECK_CLOSE(ball.points[0].normal.y, 1.0f, 1.0e-4f);
+            }
+        }
+    }
+
+    // And in the world: a ball dropped at 10 m/s a few centimetres past a seam lands with no sideways kick and no spin, where one static box gives it none.
+    for (const float x : {20.01f, 20.05f, 19.95f}) {
+        float kick[2] = {0.0f, 0.0f};
+        float spin[2] = {0.0f, 0.0f};
+        for (int which = 0; which < 2; ++which) {
+            entt::registry registry;
+            if (which == 0) makeMap(registry, {std::string(40, '#'), std::string(40, '#')});
+            else makeStaticFloor(registry, 0.0f, 40.0f, 0.0f);
+            const auto ball = makeBall(registry, glm::vec3(x, 5.1f + 0.5f, 0.0f), 0.5f);
+            for (int tick = 0; tick < 150; ++tick) {
+                step(registry, 1);
+                kick[which] = std::max(kick[which], std::fabs(body(registry, ball).velocity.x));
+                spin[which] = std::max(spin[which], glm::length(body(registry, ball).angularVelocity));
+            }
+        }
+        CHECK_MSG(kick[1] < 1.0e-3f && spin[1] < 1.0e-3f, "the control, one static box, lands the ball with no kick and no spin: " + std::to_string(kick[1]) + ", " + std::to_string(spin[1]));
+        CHECK_MSG(kick[0] < 1.0e-3f, "tiles land it with no sideways kick either (x = " + std::to_string(x) + "): " + std::to_string(kick[0]) + " m/s (measured before: 0.12 to 0.15)");
+        CHECK_MSG(spin[0] < 1.0e-3f, "and no spin: " + std::to_string(spin[0]) + " rad/s (measured before: 0.25 to 0.30)");
+    }
+}
+
 // ---- HULLS, SLOPES, WALLS ----------------------------------------------------------------------------------------------------------------------
 
 std::string prismObj(const std::vector<glm::vec2>& outline, float depth) {
@@ -2530,6 +2577,7 @@ static void runTests() {
     testASeamIsNotAWallToABoxThatJustCrossesIt();
     testABodySlidingOverAFlatTopNeverCatchesASeam();
     testABodySunkPastTheSurfaceAtASeamIsPushedOutThroughWhatIsExposed();
+    testABallPastASeamHasOneSupportAsItWouldOnOneBox();
     testAHullBodyRestsOnTilesAndOnASlope45();
     testWallsAndPocketsHoldABody();
     testASlope45HoldsAndRollsAndFlipsMirrorIt();

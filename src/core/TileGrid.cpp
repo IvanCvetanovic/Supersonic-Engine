@@ -102,8 +102,10 @@ struct Context {
 
 // THE SEAM RULE for one contact, given the faces of its cell that a neighbour covers (a mask). False: the normal points out of a covered face, so the contact is on
 // an internal face and is not a contact. True: the normal is corrected where the contact lies ON a covered face (a round shape's contact with the corner of the next
-// cell leans toward the shape's centre; it keeps its place and loses the part of its normal that points out of the face, so that a ball crosses a seam as it crosses a floor).
-bool seamRule(unsigned covered, uint32_t column, uint32_t row, const glm::vec3& position, glm::vec3& normal) {
+// cell leans toward the shape's centre; it keeps its place and loses the part of its normal that points out of the face, so that a ball crosses a seam as it crosses a
+// floor), and `corrected` says so. The shape cast keeps a corrected hit (the corner is where the nearest of its hits can be); the narrowphase does not keep a
+// corrected CONTACT (addCell).
+bool seamRule(unsigned covered, uint32_t column, uint32_t row, const glm::vec3& position, glm::vec3& normal, bool* corrected = nullptr) {
     if (covered == 0u) return true;
     for (int face = 0; face < 4; ++face) {
         if ((covered & (1u << face)) != 0u && normal.x * kFaceNormalX[face] + normal.y * kFaceNormalY[face] >= TileGrid::kSeamCos) return false;
@@ -126,6 +128,7 @@ bool seamRule(unsigned covered, uint32_t column, uint32_t row, const glm::vec3& 
         if (!onFace) continue;
         normal.x -= outward * kFaceNormalX[face];
         normal.y -= outward * kFaceNormalY[face];
+        if (corrected != nullptr) *corrected = true;
         const float length = glm::length(normal);
         if (!(length > 1.0e-3f)) return false;
         normal /= length;
@@ -149,7 +152,11 @@ int addCell(Context& context, uint32_t column, uint32_t row, const TileGrid::Sha
         contact.normal = normal;
         contact.penetration = found.points[i].penetration;
         contact.cell = row * context.map.width + column;
-        if (!seamRule(covered, column, row, contact.position, contact.normal)) continue;
+        // A contact that the rule had to CORRECT is the corner of this cell as the next cell's shape sees it: the closest point of THIS cell to a shape that is over the
+        // neighbour, on the face they share. It is the neighbour's to answer (it has the shape's own foot, straight below it), and a ball that was given the corner as a
+        // second support, off-centre and shallower, was turned by the pair of them and kicked sideways, where one static box does neither. So it is not kept.
+        bool corrected = false;
+        if (!seamRule(covered, column, row, contact.position, contact.normal, &corrected) || corrected) continue;
 
         if (info.shape == TileShape::OneWayTop && context.options.oneWay.active) {
             const TileGrid::OneWayInput& one = context.options.oneWay;
