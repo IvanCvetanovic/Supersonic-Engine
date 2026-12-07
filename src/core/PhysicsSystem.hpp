@@ -208,6 +208,16 @@ struct ShapeCastOptions {
     // Not exposed to scripts.
     bool (*accept)(void* user, const ShapeCastHit& candidate){nullptr};
     void* acceptUser{nullptr};
+
+    // ONE PART of a map (S35, the review pass). A tile map is many surfaces and a cast reports ONE hit per target, its nearest cell, so a hook that refuses a CELL
+    // (a one-way slab the caller is passing: its side, its underside, the one it starts inside) refused the whole map through `accept`, and every solid cell behind
+    // the slab along the cast with it. The nearest cell of a tile map is therefore first handed to acceptPart (with the user pointer above), the hit as it would be
+    // reported (`part` the cell); false leaves that cell out of the map and the map is cast again, so that what lies behind the slab is still an obstacle; the first
+    // cell that is accepted is the map's hit, which `accept` is then asked about as ever. At most kMaxRefusedParts cells of one map are refused in one cast (the
+    // cast then reports nothing of that map). Not asked of any other kind of target. The same rules as `accept`: pure, no registry, no query. Not exposed to scripts.
+    bool (*acceptPart)(void* user, const ShapeCastHit& candidate){nullptr};
+
+    static constexpr int kMaxRefusedParts = 16;
 };
 
 class PhysicsSystem {

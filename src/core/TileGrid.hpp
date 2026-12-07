@@ -193,6 +193,12 @@ public:
         bool seamRule{true};
 
         OneWayInput oneWay;
+
+        // Cells (row * width + column) the narrowphase leaves out of its walk: what a cast asks when it has refused a cell of the map and goes on to the cells behind it
+        // (ShapeCastOptions::acceptPart). A left-out cell still counts as a neighbour to the seam rule (the cells that are refused are one-way slabs, which cover nothing).
+        // Null and 0 for every caller that is not that.
+        const uint32_t* skipCells{nullptr};
+        int skipCount{0};
     };
 
     // The shape against the cells under it, ADDED to `out` (a hull of several pieces calls CollideHull once per piece against one manifold).

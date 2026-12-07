@@ -1335,6 +1335,97 @@ static void testAShapeCastSeesTheGridAndNotItsSeams() {
     CHECK_CLOSE(wall.normal.x, -1.0f, 1.0e-4f);
 }
 
+// The hook for ONE CELL of a map (ShapeCastOptions::acceptPart): a cast reports the nearest cell of a map, and a cell the hook refuses is left out and the map is cast again.
+namespace {
+struct PartHook {
+    const TilemapComponent* map{nullptr};
+    int asked{0};
+    int acceptAsked{0};
+    bool refuseOneWay{true};
+};
+bool refuseOneWayCells(void* user, const ShapeCastHit& candidate) {
+    auto* hook = static_cast<PartHook*>(user);
+    ++hook->asked;
+    if (!hook->refuseOneWay || candidate.part == kNoPart) return true;
+    const uint32_t column = candidate.part % hook->map->width;
+    const uint32_t row = candidate.part / hook->map->width;
+    return !TilemapComponent::IsEmpty(hook->map->At(column, row)) && TilemapComponent::AtlasIndex(hook->map->At(column, row)) != 1u;   // index 1 is the table's OneWayTop
+}
+bool countAccepted(void* user, const ShapeCastHit&) {
+    ++static_cast<PartHook*>(user)->acceptAsked;
+    return true;
+}
+} // namespace
+
+static void testARefusedCellOfAMapIsLeftOutAndTheCellsBehindItAreStillHit() {
+    // One column: a one-way row on top of a solid row, on top of a one-way row, on a solid floor. Cast down from above the column.
+    entt::registry registry;
+    const auto map = makeMap(registry, {"=", "#", "=", "#"}, MapOptions{.position = glm::vec3(0.0f, 4.0f, 0.0f)});   // the tops are at y = 4, 3, 2, 1 (and the slabs' tops with them)
+    const PhysicsShape ball = PhysicsShape::MakeSphere(glm::vec3(0.5f, 8.0f, 0.0f), 0.2f);
+    const glm::vec3 motion(0.0f, -10.0f, 0.0f);
+    PartHook hook;
+    hook.map = &registry.get<TilemapComponent>(map);
+    ShapeCastOptions options;
+    options.acceptPart = &refuseOneWayCells;
+    options.acceptUser = &hook;
+
+    // No hook for a part: the nearest cell is the top slab, y = 4 (the ball's bottom at 7.8 meets it after 3.8).
+    const ShapeCastHit plain = PhysicsSystem::ShapeCast(registry, ball, motion, QueryFilter{});
+    CHECK_MSG(plain.hit && plain.part == 0u && std::fabs(plain.distance - 3.8f) < 2.0e-3f, "without the hook the nearest cell is the top one-way slab: part " + std::to_string(plain.part) + " at " + std::to_string(plain.distance));
+
+    // The hook refuses a one-way cell: the first solid cell below it is the map's hit (row 1, whose top is y = 3), and the hook was asked about the slab and then the solid cell.
+    const ShapeCastHit past = PhysicsSystem::ShapeCast(registry, ball, motion, QueryFilter{}, options);
+    CHECK_MSG(past.hit && past.entity == map && past.part == 1u, "with the hook the one-way slab is passed and the solid cell below it is hit: part " + std::to_string(past.part));
+    CHECK_MSG(std::fabs(past.distance - 4.8f) < 2.0e-3f, "at its own distance: " + std::to_string(past.distance));
+    CHECK_MSG(hook.asked == 2, "the hook was asked about the slab and about the cell it went on to: " + std::to_string(hook.asked));
+
+    // `accept` is asked about the map's winner only, after the hook has chosen it.
+    hook.asked = 0;
+    ShapeCastOptions both = options;
+    both.accept = &countAccepted;
+    const ShapeCastHit again = PhysicsSystem::ShapeCast(registry, ball, motion, QueryFilter{}, both);
+    CHECK_MSG(again.part == 1u && hook.acceptAsked == 1 && hook.asked == 2, "accept sees the winner once: asked " + std::to_string(hook.acceptAsked) + ", the part hook " + std::to_string(hook.asked));
+
+    // A hook that refuses nothing leaves the cast as it was; and a column of nothing but refused cells has no hit.
+    hook.refuseOneWay = false;
+    const ShapeCastHit unrefused = PhysicsSystem::ShapeCast(registry, ball, motion, QueryFilter{}, options);
+    CHECK_MSG(unrefused.part == plain.part && unrefused.distance == plain.distance, "a hook that refuses nothing is no hook");
+    entt::registry onlySlabs;
+    const auto slabs = makeMap(onlySlabs, {"=", "."}, MapOptions{.position = glm::vec3(0.0f, 2.0f, 0.0f)});
+    PartHook slabHook;
+    slabHook.map = &onlySlabs.get<TilemapComponent>(slabs);
+    ShapeCastOptions slabOptions;
+    slabOptions.acceptPart = &refuseOneWayCells;
+    slabOptions.acceptUser = &slabHook;
+    CHECK_MSG(!PhysicsSystem::ShapeCast(onlySlabs, ball, motion, QueryFilter{}, slabOptions).hit, "a map whose only cell is refused has no hit");
+
+    // The refusals are bounded: seventeen one-way cells in a row along the cast, each refused in turn, and the map is given up (it reports nothing), as the options say.
+    entt::registry many;
+    std::vector<std::string> rows(ShapeCastOptions::kMaxRefusedParts + 1, "=");
+    rows.push_back("#");
+    const auto tall = makeMap(many, rows, MapOptions{.position = glm::vec3(0.0f, static_cast<float>(rows.size()), 0.0f)});
+    PartHook manyHook;
+    manyHook.map = &many.get<TilemapComponent>(tall);
+    ShapeCastOptions manyOptions;
+    manyOptions.acceptPart = &refuseOneWayCells;
+    manyOptions.acceptUser = &manyHook;
+    const PhysicsShape high = PhysicsShape::MakeSphere(glm::vec3(0.5f, static_cast<float>(rows.size()) + 4.0f, 0.0f), 0.2f);
+    const ShapeCastHit given = PhysicsSystem::ShapeCast(many, high, glm::vec3(0.0f, -40.0f, 0.0f), QueryFilter{}, manyOptions);
+    CHECK_MSG(!given.hit && manyHook.asked == ShapeCastOptions::kMaxRefusedParts + 1, "after sixteen refused cells the map is given up, with no hit: " + std::to_string(manyHook.asked) + " asked, hit " + (given.hit ? "yes" : "no"));
+    // One fewer refused cell is within the bound, and the solid row under them all is the hit.
+    entt::registry fewer;
+    std::vector<std::string> fewRows(ShapeCastOptions::kMaxRefusedParts, "=");
+    fewRows.push_back("#");
+    const auto some = makeMap(fewer, fewRows, MapOptions{.position = glm::vec3(0.0f, static_cast<float>(fewRows.size()), 0.0f)});
+    PartHook fewHook;
+    fewHook.map = &fewer.get<TilemapComponent>(some);
+    ShapeCastOptions fewOptions;
+    fewOptions.acceptPart = &refuseOneWayCells;
+    fewOptions.acceptUser = &fewHook;
+    const ShapeCastHit found = PhysicsSystem::ShapeCast(fewer, PhysicsShape::MakeSphere(glm::vec3(0.5f, static_cast<float>(fewRows.size()) + 4.0f, 0.0f), 0.2f), glm::vec3(0.0f, -40.0f, 0.0f), QueryFilter{}, fewOptions);
+    CHECK_MSG(found.hit && found.part == ShapeCastOptions::kMaxRefusedParts, "sixteen refused cells are within the bound, and the solid row below them is hit: part " + std::to_string(found.part));
+}
+
 static void testATriggerLayerReportsAndLayersFilter() {
     // A trigger map reports a contact and does not resolve it: the ball falls through and the map is in its contact list.
     {
@@ -2662,6 +2753,7 @@ static void runTests() {
     testABallRollsUpASlopeOntoTheFlatWithNoWallAtTheTop();
     testTheCornerOfTheSolidAtTheTopOfASlopeLeansNoFurtherThanTheSlope();
     testAShapeCastSeesTheGridAndNotItsSeams();
+    testARefusedCellOfAMapIsLeftOutAndTheCellsBehindItAreStillHit();
     testATriggerLayerReportsAndLayersFilter();
     testTheOneWayPredicate();
     testAnOneWayTileBlocksFromAboveAndNotFromBelow();

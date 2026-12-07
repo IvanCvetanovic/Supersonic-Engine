@@ -854,7 +854,7 @@ float depthOf(const CollisionSAT::Manifold& manifold) {
 //
 // This is the function a shape CAST calls (X1), directly and never through forEachShape: forEachShape Trims the
 // terrain cache, and a nested walk would free a grid the outer one holds.
-bool overlapAgainstPlaced(const QueryShape& target, const Probe& probe, PhysicsSystem::OverlapHit& out) {
+bool overlapAgainstPlaced(const QueryShape& target, const Probe& probe, PhysicsSystem::OverlapHit& out, const uint32_t* skipCells = nullptr, int skipCount = 0) {
     // Reject by the probe's AABB against the target's bounds (a superset of its shape, whatever the kind). The
     // narrowphase below is not free - a capsule against a hull is eight passes over every face - and most
     // colliders in a scene are nowhere near a probe. Written as the negation of the overlap so that a NaN
@@ -1012,7 +1012,9 @@ bool overlapAgainstPlaced(const QueryShape& target, const Probe& probe, PhysicsS
         };
 
         TileGrid::Manifold local;
-        const TileGrid::Options options;
+        TileGrid::Options options;
+        options.skipCells = skipCells;
+        options.skipCount = skipCount;
         if (probeIsBox) {
             CollisionSAT::Obb box;
             box.centre = toField(probe.centre);
@@ -1477,9 +1479,10 @@ float largestAbsolute(const glm::vec3& v) {
     return std::max(std::fabs(v.x), std::max(std::fabs(v.y), std::fabs(v.z)));
 }
 
-// What one target of a cast says: false for no hit (and for an overlapped target a caller asked not to see).
-bool castAgainst(const QueryShape& target, const Probe& probe, const ShapeSweep::Caster& caster, const glm::vec3& motion, float length,
-                 const ShapeCastOptions& options, ShapeCastHit& out) {
+// What one target of a cast says: false for no hit (and for an overlapped target a caller asked not to see). `skipCells` are the cells of a tile map that are left out of it
+// (ShapeCastOptions::acceptPart refused them).
+bool castAgainstOnce(const QueryShape& target, const Probe& probe, const ShapeSweep::Caster& caster, const glm::vec3& motion, float length,
+                     const ShapeCastOptions& options, ShapeCastHit& out, const uint32_t* skipCells, int skipCount) {
     // The scale-aware tolerance: the largest coordinate the pair can have, the shape's bounds at both ends of the motion and the target's.
     const glm::vec3 endMin = probe.boundsMin + motion;
     const glm::vec3 endMax = probe.boundsMax + motion;
@@ -1509,7 +1512,7 @@ bool castAgainst(const QueryShape& target, const Probe& probe, const ShapeSweep:
     // A shape that starts deeper in the target than the resting band is OVERLAPPING it: reported at fraction 0 with the way out, or skipped. A shape
     // within the band is resting on it, and its motion is swept (a cast into the surface hits at distance 0, along it or away from it does not).
     PhysicsSystem::OverlapHit overlap;
-    if (overlapAgainstPlaced(target, probe, overlap) && overlap.depth > options.initialOverlapDepth) {
+    if (overlapAgainstPlaced(target, probe, overlap, skipCells, skipCount) && overlap.depth > options.initialOverlapDepth) {
         if (!options.reportInitialOverlap) return false;
         out.hit = true;
         out.startsOverlapping = true;
@@ -1612,6 +1615,9 @@ bool castAgainst(const QueryShape& target, const Probe& probe, const ShapeSweep:
 
         ShapeSweep::Result nearest;
         TileGrid::ForEachCandidate(*target.tiles, *target.tileCollider, sweptLow, sweptHigh, [&](uint32_t column, uint32_t row, const TileGrid::ShapeInfo& info) {
+            for (int i = 0; i < skipCount; ++i) {
+                if (skipCells[i] == row * target.tiles->width + column) return;
+            }
             TileGrid::CellShape cell;
             if (!TileGrid::CellShapeOf(*target.tileCollider, column, row, info, cell)) return;
             ShapeSweep::Result swept = cell.box ? ShapeSweep::SweepObb(local, localMotion, cell.obb, localTolerance)
@@ -1648,6 +1654,26 @@ bool castAgainst(const QueryShape& target, const Probe& probe, const ShapeSweep:
     out.converged = result.converged;
     out.iterations = result.iterations;
     return true;
+}
+
+// One target of a cast. A TILE MAP is more than one surface, and the hit is its nearest cell: where the caller has a hook for ONE PART of a map (ShapeCastOptions::acceptPart)
+// that cell is asked first, and a cell it refuses is left out of the map, which is cast again, so that a one-way slab that is being passed does not take with it every solid
+// cell behind it. Every other target, and a map with no such hook, is the one cast.
+bool castAgainst(const QueryShape& target, const Probe& probe, const ShapeSweep::Caster& caster, const glm::vec3& motion, float length,
+                 const ShapeCastOptions& options, ShapeCastHit& out) {
+    if (target.kind != QueryShape::Kind::TileGrid || options.acceptPart == nullptr) return castAgainstOnce(target, probe, caster, motion, length, options, out, nullptr, 0);
+    uint32_t refused[ShapeCastOptions::kMaxRefusedParts];
+    int refusedCount = 0;
+    for (;;) {
+        ShapeCastHit hit;
+        if (!castAgainstOnce(target, probe, caster, motion, length, options, hit, refused, refusedCount)) return false;
+        if (hit.part == kNoPart || options.acceptPart(options.acceptUser, hit)) {
+            out = hit;
+            return true;
+        }
+        if (refusedCount >= ShapeCastOptions::kMaxRefusedParts) return false;
+        refused[refusedCount++] = hit.part;
+    }
 }
 
 } // namespace

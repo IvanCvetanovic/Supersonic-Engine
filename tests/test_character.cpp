@@ -3021,6 +3021,61 @@ void testATurnedOneWayPlatformIsSolidFromItsOwnSideOnly() {
     }
 }
 
+// A one-way cell is a part of a MAP, and the map is what a cast reports: ONE hit per target, its nearest cell. A cast whose nearest cell was a one-way slab the walker
+// passes (a ledge's side, an underside it rises into) was refused as a whole, and every other cell of the map along the cast with it: a level of one map (the way a Tiled
+// import makes one) with a one-way platform and solid cells let a walker through the walls and ceilings that were behind the platform (the review pass: a jump through a
+// one-way row directly under a solid ceiling of the same map went on to head y = 12.06; the ceiling as a map of its own stops it at 8.98).
+void testAOneWayCellDoesNotHideTheSolidCellsOfItsMap() {
+    // 1. RISING THROUGH a one-way row into a ceiling, the two as one map and as two maps (the control).
+    for (const bool oneMap : {true, false}) {
+        entt::registry registry;
+        slab(registry, glm::vec3(0.0f, -0.5f, 0.0f), glm::vec3(40.0f, 1.0f, 40.0f));
+        if (oneMap) {
+            // Row 0 solid (underside at y = 9), a one-way row two rows below it (its top at y = 8).
+            tileMap(registry, {"########", "........", "========"}, glm::vec3(-4.0f, 10.0f, 0.0f));
+        } else {
+            tileMap(registry, {"########"}, glm::vec3(-4.0f, 10.0f, 0.0f));
+            tileMap(registry, {"........", "........", "========"}, glm::vec3(-4.0f, 10.0f, 0.0f));
+        }
+        Pilot pilot;
+        pilot.entity = hero(registry, glm::vec3(0.0f, 0.92f, 0.0f));
+        settle(registry, pilot, 30);
+        pilot.velocity.y = 14.0f;
+        float highest = 0.0f;
+        for (int i = 0; i < 120; ++i) {
+            step(registry, pilot, glm::vec3(0.0f));
+            highest = std::max(highest, positionOf(registry, pilot.entity).y);
+        }
+        const std::string which = oneMap ? " (one map)" : " (two maps)";
+        CHECK_MSG(highest > 7.0f, "the walker rose through the one-way row" + which + ": highest y = " + std::to_string(highest));
+        CHECK_MSG(highest < 9.0f - 0.9f + 0.05f, "and its head was stopped by the solid ceiling above it" + which + ": highest y = " + std::to_string(highest));
+    }
+
+    // 2. WALKING along a floor past the side of a one-way ledge into a wall of the same map: the ledge's side is no obstacle, and the wall behind it is.
+    for (const bool oneMap : {true, false}) {
+        entt::registry registry;
+        if (oneMap) {
+            // The floor's top is y = 0 (row 3 hangs from y = 3). A one-way cell in row 2 at column 7, whose slab is at the height of the walker's body and right against the
+            // wall of three cells at column 8: the walker is inside the slab (an overlap, which the slab is passed through) when the wall comes within its reach.
+            tileMap(registry, {"........#", "........#", ".......=#", "#########"}, glm::vec3(0.0f, 3.0f, 0.0f));
+        } else {
+            tileMap(registry, {"........#", "........#", "........#", "#########"}, glm::vec3(0.0f, 3.0f, 0.0f));
+            tileMap(registry, {".........", ".........", ".......=.", "........."}, glm::vec3(0.0f, 3.0f, 0.0f));
+        }
+        Pilot pilot;
+        pilot.entity = hero(registry, glm::vec3(0.5f, 0.92f, 0.0f));
+        settle(registry, pilot, 30);
+        float farthest = 0.0f;
+        for (int i = 0; i < 240; ++i) {
+            step(registry, pilot, glm::vec3(3.0f, 0.0f, 0.0f));
+            farthest = std::max(farthest, positionOf(registry, pilot.entity).x);
+        }
+        const std::string which = oneMap ? " (one map)" : " (two maps)";
+        CHECK_MSG(farthest > 7.0f, "the walker went past the one-way ledge" + which + ": x = " + std::to_string(farthest));
+        CHECK_MSG(farthest < 8.0f - 0.4f + 0.01f, "and is stopped by the wall behind it, a skin from it" + which + ": x = " + std::to_string(farthest));
+    }
+}
+
 void runTests() {
     testACrouchOnATurnedAndScaledPlatformKeepsTheRidersPlaceAndANaNScaleIsRefused();
     testABoxInAZUpWorldCrossesTheSeamsOfTiles();
@@ -3032,6 +3087,7 @@ void runTests() {
     testTheControllerWalksThroughATileMapTheSolverIsToldToIgnore();
     testATurnedOneWayPlatformIsSolidFromItsOwnSideOnly();
     testAOneWayPlatformUnderATurnedParentIsSolidFromItsWorldSideOnly();
+    testAOneWayCellDoesNotHideTheSolidCellsOfItsMap();
     testMaxSlidesIsHeldToOneToSixteenAndTheFloorTakesOneOfThem();
     testTheDemoScenesLiftScriptRunsBeforeTheCharactersScript();
     testAFlushRampIsWalkedByACapsuleAtEveryAngleAndByABoxWithAStepHeight();

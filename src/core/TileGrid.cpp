@@ -236,13 +236,21 @@ void flushStaged(Context& context) {
     for (int i = 0; i < context.stagedCount; ++i) context.out.Add(context.staged[i]);
 }
 
-// The cells a world-axis box reaches, expanded by the margin, then each non-empty one handed to `perCell`.
+// The cells a world-axis box reaches, expanded by the margin, then each non-empty one that the options do not skip handed to `perCell`.
 template <typename PerCell>
-void walkCells(const TilemapComponent& map, const TilemapColliderComponent& collider, glm::vec3 low, glm::vec3 high, float margin, PerCell&& perCell) {
+void walkCells(const TilemapComponent& map, const TilemapColliderComponent& collider, const TileGrid::Options& options, glm::vec3 low, glm::vec3 high, float margin, PerCell&& perCell) {
     if (!(margin >= 0.0f)) margin = 0.0f;
     low -= glm::vec3(margin);
     high += glm::vec3(margin);
-    TileGrid::ForEachCandidate(map, collider, low, high, perCell);
+    TileGrid::ForEachCandidate(map, collider, low, high, [&](uint32_t column, uint32_t row, const TileGrid::ShapeInfo& info) {
+        if (options.skipCount > 0) {
+            const uint32_t cell = row * map.width + column;
+            for (int i = 0; i < options.skipCount; ++i) {
+                if (options.skipCells[i] == cell) return;
+            }
+        }
+        perCell(column, row, info);
+    });
 }
 
 } // namespace
@@ -585,7 +593,7 @@ void TileGrid::CollideObb(const TilemapComponent& map, const TilemapColliderComp
     Context context(map, collider, options, out);
     if (!out.hasReference) { out.reference = box.centre; out.hasReference = true; }
     const CollisionHull::Instance probeHull = CollisionHull::InstanceFromObb(box);
-    walkCells(map, collider, box.centre - reach, box.centre + reach, options.margin, [&](uint32_t column, uint32_t row, const ShapeInfo& info) {
+    walkCells(map, collider, options, box.centre - reach, box.centre + reach, options.margin, [&](uint32_t column, uint32_t row, const ShapeInfo& info) {
         CellShape cell;
         if (!CellShapeOf(collider, column, row, info, cell)) return;
         // The narrowphase speaks from the probe (a) toward the cell (b): the contact's normal comes out of the cell, so it is turned round.
@@ -603,7 +611,7 @@ void TileGrid::CollideCapsule(const TilemapComponent& map, const TilemapCollider
     if (!Valid(map, collider) || !finite3(a) || !finite3(b) || !(radius >= 0.0f) || !std::isfinite(radius)) return;
     Context context(map, collider, options, out);
     if (!out.hasReference) { out.reference = (a + b) * 0.5f; out.hasReference = true; }
-    walkCells(map, collider, glm::min(a, b) - glm::vec3(radius), glm::max(a, b) + glm::vec3(radius), options.margin, [&](uint32_t column, uint32_t row, const ShapeInfo& info) {
+    walkCells(map, collider, options, glm::min(a, b) - glm::vec3(radius), glm::max(a, b) + glm::vec3(radius), options.margin, [&](uint32_t column, uint32_t row, const ShapeInfo& info) {
         CellShape cell;
         if (!CellShapeOf(collider, column, row, info, cell)) return;
         // Both functions speak from the cell toward the capsule, which is the way a contact's normal points.
@@ -630,7 +638,7 @@ void TileGrid::CollideHull(const TilemapComponent& map, const TilemapColliderCom
     }
     Context context(map, collider, options, out);
     if (!out.hasReference) { out.reference = (low + high) * 0.5f; out.hasReference = true; }
-    walkCells(map, collider, low, high, options.margin, [&](uint32_t column, uint32_t row, const ShapeInfo& info) {
+    walkCells(map, collider, options, low, high, options.margin, [&](uint32_t column, uint32_t row, const ShapeInfo& info) {
         CellShape cell;
         if (!CellShapeOf(collider, column, row, info, cell)) return;
         if ((cell.box ? CollisionHull::InstanceFromObb(cell.obb) : cell.hull).hull == nullptr) return;

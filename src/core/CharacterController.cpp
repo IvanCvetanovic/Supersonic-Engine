@@ -187,6 +187,13 @@ bool passesOneWay(const AcceptState& state, const ShapeCastHit& candidate) {
     return !OneWay::AcceptsCast(platformNormal, candidate.normal, state.castDirection, candidate.startsOverlapping, state.dropThrough);
 }
 
+// The hook for ONE CELL of a map (ShapeCastOptions::acceptPart): a one-way cell that is being passed is refused alone, so that the solid cells of its map that lie behind it along the
+// cast are still obstacles. The decision is passesOneWay's; the rest of acceptHit is about whole entities.
+bool acceptPartHit(void* user, const ShapeCastHit& candidate) {
+    const auto* state = static_cast<const AcceptState*>(user);
+    return state->registry == nullptr || !passesOneWay(*state, candidate);
+}
+
 bool acceptHit(void* user, const ShapeCastHit& candidate) {
     const auto* state = static_cast<const AcceptState*>(user);
     if (state->partners != nullptr && std::binary_search(state->partners->begin(), state->partners->end(), candidate.entity)) return false;
@@ -368,6 +375,7 @@ CharacterMoveResult CharacterController::Move(entt::registry& registry, entt::en
     caster.accept.chained = options.accept;
     caster.accept.chainedUser = options.acceptUser;
     caster.options.accept = &acceptHit;
+    caster.options.acceptPart = &acceptPartHit;
     caster.options.acceptUser = &caster.accept;
 
     // ---- 1. The carry: where the floor point the character stood on is now ----
