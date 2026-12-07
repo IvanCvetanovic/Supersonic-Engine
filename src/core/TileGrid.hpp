@@ -118,7 +118,9 @@ public:
     // Which of a cell's faces a neighbour covers, as a mask (bit 0 left, 1 right, 2 top, 3 bottom): what the debug view leaves undrawn, because a face that is covered is not a surface.
     static unsigned CoveredFaces(const TilemapComponent& map, const TilemapColliderComponent& collider, uint32_t column, uint32_t row, const ShapeInfo& info);
 
-    // Whether a local point is inside a cell's solid, and which cell. The edge counts.
+    // Whether a local point is inside a cell's solid, and which cell. A point exactly on the line between two cells belongs to the cell on its RIGHT and BELOW (the left face and the top
+    // of a solid cell are in it; its right face, its underside and its bottom-right corner are not, unless the cell beside or below is solid too): the range of cells for a point is the
+    // one cell its floor falls in.
     static bool ContainsPoint(const TilemapComponent& map, const TilemapColliderComponent& collider, const glm::vec3& point,
                               uint32_t* cell = nullptr);
 

@@ -3459,17 +3459,29 @@ partner that is not a box for a default capsule, so a hull body against a map wo
 
 **The seam rule** (the ghost collision a row of separate box colliders has). A box sliding over two flat cells picks the near vertical face of the second cell as its smallest axis and stops
 dead. So a contact whose normal points out of a face that a solid neighbour **covers** (within `kSeamCos`, 0.99, about 8 degrees) is not a contact; a contact that lies ON such a face
-(within `kSeamReach`, 0.02 cells) and leans (a ball against the corner of the next cell) keeps its place and loses the part of its normal that points out of the covered face, so a ball
-rolls across a seam as it rolls across a floor. A `Solid` neighbour covers the face it shares, and so does a `Slope45` whose leg lies on it (the leg on the side the flip names, and the horizontal one at the bottom, at the top for a
+(within `kSeamReach`, 0.02 cells) and leans out of it (a ball over one cell against the corner of the NEXT: the closest point of that cell to it, with the neighbour's own foot straight under the
+ball) is not kept either (the review pass: it used to be kept with the leaning part of its normal removed, and a ball that landed a few centimetres past a seam then had that second support,
+off-centre and shallow, besides its own, and was turned and kicked sideways, 0.12 to 0.15 m/s and 0.25 to 0.30 rad/s from a 10 m/s drop, where one static box gives it none; `ApplySeamRule`,
+which a shape cast's single hit goes through, still projects it, and the foot always touches the floor's plane before the corner does, so the cast never lost anything to it). A `Solid` neighbour covers the face it shares, and so does a `Slope45` whose leg lies on it (the leg on the side the flip names, and the horizontal one at the bottom, at the top for a
 ceiling). The faces a cell can have covered are its four (a `Solid`), its left, right and top (a `OneWayTop`: its underside faces the air of its own cell, which is a one-way platform's whole point,
 and a `OneWayTop` neighbour covers nothing, being a quarter of a face) and a slope's two legs. The same function
 (`ApplySeamRule`) is applied to every narrowphase contact and to a shape cast's hit, and `CoveredFaces` is the same data the debug view leaves undrawn. **Cells are never merged**, which keeps
 the table, the hash and the cell index (`part`) honest; the rule is what merging would have been for.
 
+**The way out of a shape that is sunk** (the review pass's blocker). The step integrates BEFORE it collides, so a body that is fast for its size ends a step with its centre UNDER the surface (a ball of radius
+0.1 at 9 m/s moves 0.15 a step; and a default restitution lets a landing body sink to the solver's `bounceBurial`, 0.15 m, before it is pushed out). Near a seam the cheapest way out of each cell is then the
+face it shares with its neighbour, which the seam rule rightly refuses, and with every cell refusing there was **no contact at all**: the body fell through a solid floor, from 19 to 21 of 110 drop heights
+over a seam (the same ball over a box has its top). So a `Solid` cell that answered with a real overlap and was refused entirely is asked once more as the cell with its covered sides pushed out by the
+neighbours' own squares (`seamlessCell`: the faces that are left are the exposed ones, and the way out is the nearest of those), and that second answer is **staged and used only when nothing else of the
+call touches** (`flushStaged`): where another cell holds the shape the answers are what they always were (the tile world's and the tile scene's checkpoints are the evidence). A ball buried in the middle
+of a 2 x 2 block is pushed out of its nearest exposed face, which it has no seam to be refused.
+
 **The spread.** A body that straddles several cells gets up to four contacts from each, and keeping the first four met would hold a box by one end of it with its centre of mass outside the
 support. `Manifold::Finish` first decides what the candidates MEAN (the heightfield's rule: a shape touching one cell and merely near another is touching, and only candidates that touch survive; when
 nothing touches there is exactly ONE speculative contact, the nearest, because the solver removes just enough approach velocity to land on the surface and four would brake four times as hard), then
-reduces the candidates (32 at most; the same point with the same normal is one, the deeper kept; when full the shallowest is replaced by a strictly deeper one, so on a tie the earlier stays) to **four
+reduces the candidates (the same point with the same normal is one, the deeper kept; 32 at a time, and **a list that is full is reduced to what Finish would keep of it and goes on**: the gaps dropped where
+something touches, the nearest gap where nothing does, four points that hold the run otherwise, left in the order they were added in; the first version kept the first 32 in row-major order, and a 1 m crate over
+cells of 1/32 m was held by the left half of its footprint, tipped and fell through the map) to **four
 that spread**: when every candidate has the same normal (within `kFlatRun` = 0.02, the tolerance a resting body's slop needs: a flat run) the four are the deepest (depths within `kDepthTie` = 1e-4 are a
 tie, which goes to the lowest position), the one farthest from it, the one farthest from their line and the one that makes the biggest quadrilateral, handed out in the order a face's clip polygon
 is walked; otherwise (a slope meeting a flat cell: no plane to be wide in) the four deepest. Ties break by the order the cells were walked, never by anything else.
@@ -3486,10 +3498,14 @@ is not in the world (S5). The queries, as before, do not read S1's per-pair exce
 **One-way platforms: the predicate lives in one place** (`core/OneWay.hpp`), asked by the solver and by the character controller of 7p with the same numbers. A one-way platform is solid from one
 side, its `normal` (a platform's up; a tile's `OneWayTop` is up in the map's frame, an `OneWayPlatformComponent` on ANY collider carries its own local normal, turned to the world by the
 entity's rotation). `OneWay::AcceptsContact` (the solver) keeps a contact only when **all** of: it is the platform's surface (its normal within `kFacesCos` = 0.7 of the platform's, so a side
-and an underside are not); the mover is not rising through it (its velocity relative to the platform, **at the contact point, spin included**, is at most `kRiseSpeed` = 0.01 m/s along the
-platform's normal); and the mover did not begin the step deeper in than `max(slop, kEmbedLimit)` (0.03 m: depth now, less what the step moved it in; a loaded stack sinks 5.7 to 14.1 mm and
+and an underside are not); the mover is not rising through it (its velocity relative to the platform, **each body's at the contact point, spin included: the mover's less the surface's, so a one-way map that is
+KINEMATIC and moves (a lift of one-way cells) carries what stands on it as the component form does**, is at most `kRiseSpeed` = 0.01 **metres** a second along the platform's normal, whatever
+the map's scale: the tile branch works in the map's own units and passes the rise speed and the embed limit in them); and the mover did not begin the step deeper in than `max(slop, kEmbedLimit)` (0.03 m: depth now, less what the step moved it in; a loaded stack sinks 5.7 to 14.1 mm and
 must not fall through its floor, a body further in than that was already through). `OneWay::AcceptsCast` (the controller) skips a hit when the cast began overlapping the platform, when
-`dropThrough` is set, when the hit is not the platform's surface, or when the motion is not into it. **The solver's half is a heuristic** (it knows a velocity and a depth, not a history: a body that began
+`dropThrough` is set, when the hit is not the platform's surface, or when the motion is not into it. **A cast reports one hit per target, and for a map that is its nearest cell**, so a hook that refuses
+a one-way CELL refused every solid cell of the same map behind it along the cast (a walker went through the ceiling above a one-way row and the wall beside a ledge of one map, and not of two maps):
+`ShapeCastOptions::acceptPart` is asked about the map's nearest cell first; a cell it refuses is left out of the map (`TileGrid::Options::skipCells`) and the map is cast again, at most
+`kMaxRefusedParts` = 16 cells, and the controller sets it to its one-way decision. Nothing but a map is asked, and a cast with no such hook is the one cast it was. **The solver's half is a heuristic** (it knows a velocity and a depth, not a history: a body that began
 the step deeper in than the limit is taken as already through, and one that began shallower is taken as standing on it, whatever it did the step before) and is flagged for a person to look at, with
 the three constants a person would tune; the controller's half is exact (it knows the whole motion).
 A one-way **trigger** reports only what falls onto it. `CharacterMoveOptions::dropThrough` is no longer reserved: a character holding it passes through every one-way platform it meets for that
@@ -3500,7 +3516,9 @@ fields (the segment, the distance along it, the pause left). **It runs once per 
 `PhysicsSystem::MoveKinematic(registry, entity, target, gameTick)`: **`dt` is the game tick** (7m), the velocity is the displacement over the tick, and a rider is carried by it in every substep, so a
 20 Hz tick over 60 Hz steps carries it exactly and not three times too far. A held tick (the world hold of the time dial) runs no solver and moves no platform; scripts and layers, which run after
 physics, see the platforms already moved, which is the order the character controller's carry needs. The entity must be kinematic (a platform that is not is skipped, with one warning per entity and scene) and
-should start at waypoint 0 (the first tick moves it onto the path); a parent must not move (its world matrix is a per-frame cache). The advance is `+ - * /` and `sqrt` in a fixed order, bounded
+should start at waypoint 0 (the first tick moves it onto the path); a parent must not move (its world matrix is a per-frame cache). **A platform with no path to follow (fewer than two waypoints, or one that
+is not a number) stands still**: its kinematic velocity is zeroed each tick (`Halt`), because the velocity of its last move is what the solver carries a rider by; a component that is REMOVED is not seen, so the
+Inspector's Remove calls `Halt` first and a game does the same. Add Component > Moving Platform is `MovingPlatformSystem::Attach`: a body made kinematic only where there is none, a dynamic one left as it is. The advance is `+ - * /` and `sqrt` in a fixed order, bounded
 (1024 segments a tick, so a path of coincident points ends), and **the three runtime fields are in the state hash only for an entity that has the component**, so every existing scene, recording and
 checkpoint is as it was. They are not serialised: Stop and a scene load put the platform back at the start.
 
@@ -3508,9 +3526,13 @@ checkpoint is as it was. They are not serialised: Stop and a scene load put the 
 little-endian uint32 a tile), tilesets cut from one image in a uniform grid (embedded, or a `.tsj` in the map's folder), the horizontal and vertical flip bits, groups walked in file order. It makes one
 entity per (layer, tileset), chunked at 256 cells a side (the 65,536 cap), a `MaterialComponent` with the tileset's image, a `RenderableComponent` whose sort key is the layer's, and a
 `TilemapColliderComponent` for a tileset whose tiles carry a Tiled **class** (or `type`, or a `collision` property) of `solid`, `oneway` or `slope45`. **The file is hostile input.** Nothing is allocated
-from a number the file says before it has been held to a cap (64 MiB of text, 16 Mi cells a layer, 1 Mi tiles a tileset), every index is checked, a zlib layer is inflated into a buffer of exactly
+from a number the file says before it has been held to a cap (16 MiB of text, which a layer written as an array of numbers multiplies by about eighty once parsed; 16 Mi cells a layer **and 16 Mi in all the
+layers**; 1 Mi tiles a tileset; and what `Instantiate` would make, `Measure`: 4096 entities and 16 Mi cells of tilemap, a chunk being allocated whole), every index is checked, a zlib layer is inflated into a buffer of exactly
 the size the map's own dimensions call for (a stream that would be longer is refused, never grown: `kBomb` in `test_tilemap`), a `.tsj` is read only from the map's folder (no `..`, no
-absolute path), and every refusal names the layer or the tileset and why. It refuses by name what it does not do: a rotated tile (the diagonal flip), infinite maps, hexagonal, isometric and staggered
+absolute path; its image is named from ITS folder and may climb to the map's own, not past it), and every refusal names the layer or the tileset and why. A class is matched by its letters and digits in
+any case (`Solid`, `one-way`, `Slope 45`), and a class it does not know, or a `tiles` entry for a tile the tileset does not have, is a line in the log, once a tileset. **The entity's scale is the tile's size
+on all three axes** (`(u, u, u)`: the collider takes the largest axis, so z outvoted a tile smaller than a unit and the grid collided larger than it was drawn); a tile that is not square is drawn as it is and
+collides as a square of its longer side, and says so once. It refuses by name what it does not do: a rotated tile (the diagonal flip), infinite maps, hexagonal, isometric and staggered
 orientations, gzip and zstd, a tileset with margin or spacing, an image collection, a tile size that is not the map's, a `.tsx` (there is no XML reader), a gid no tileset has. **The field names, bit
 positions and byte order were checked against hand-written JSON and the author's memory of Tiled's documentation; the first map a person exports from Tiled is the test that matters**
 (the local handoff says so).
@@ -3519,13 +3541,20 @@ positions and byte order were checked against hand-written JSON and the author's
 
 **What it does not do, and the limits found.** (1) **No half slopes** (22.5 degrees) and no slope steeper or shallower than 45: a game that needs them uses a hull. (2) **One scale**: a non-uniform
 scale is the largest axis, not a stretched grid. (3) **A slope that meets a flat floor can kick** a fast body (the leg-covering rule removes the ghost face and not the crease between the slope's plane and the floor's); seen while
-building and **not held by a test**, so it is a thing for a person to look at in a real level. (4) **A body over so many cells that they give it more than 32 candidate points keeps the first 32 in row-major order** (a box eight cells wide on a flat floor is about that), which a body that large
-over a dense map would notice; it is the cap that bounds the cost, and a game with such a body uses a heightfield or a hull. (5) **A contact names the map, not the cell** (the casts and overlaps do): a solver contact event cannot say which tile
+building and **not held by a test**, so it is a thing for a person to look at in a real level. (4) **The list of candidate points is 32 and is reduced when it fills**: a body over hundreds of cells (a 2 m crate over cells of 1/32 m) is held by the points that hold its run, as it should be, at a cost of
+the cells it covers; the first version's cap tunnelled it (above). (5) **A contact names the map, not the cell** (the casts and overlaps do): a solver contact event cannot say which tile
 was touched. (6) **The one-way rule of the solver is a heuristic** (above). (7) **A unit cube resting exactly at the toppling point of a 45 degree slope** is a coin the solver flips; the tests use
 flat bodies. (8) **Parallel faces in `CollideHullHull`**: a pre-existing hole of the hull narrowphase, which a slope prism against a flat-bottomed hull can reach; unchanged here. (9) **Queries ignore
 S1's exceptions and joints** as every query does. (10) **The edge between two cells belongs to the cell on its right and below**, for a point and for a ray: `OverlapPoint` on the edge between a
-solid cell and an empty one on its right answers about the empty one, and a ray through the exact corner of four cells visits the cell across the vertical boundary and not the one across the horizontal (21 of
-3200 seeded rays in `test_tilecollision`'s comparison with an exhaustive search touched a cell only at a lattice corner and did not hit it); both are held by a test as what they are.
+solid cell and an empty one on its right answers about the empty one, and a ray through the exact corner of four cells visits the cell across the vertical boundary and not the one across the horizontal (18 of
+3200 seeded rays in `test_tilecollision`'s comparison with an exhaustive search, 878 of which hit, touched a cell only at a lattice corner and did not hit it); both are held by a test as what they are.
+(11) **The way out of a sunk shape is asked only when nothing else of the call touches**, and only for `Solid` cells (a one-way slab and a slope that cover each other are refused as before): a ball sunk at a
+floor's seam AND touching a wall's face in the same call is held by the wall's contact and not the floor's, so it can keep sinking; and the cell is extended by one cell, so a shape buried more than about a cell
+in a thick region is pushed out of the nearest exposed face of that extension, which for a slab of the default thickness is its z face (a single box of the same size does that too), or, where two
+distances tie, by none (a probe: a ball 1.4 under a floor of four rows at a column seam, which no test holds). Not held by a test. (12) **A box that lands TILTED over a seam** (more than
+`kFlatRun` = 0.02 rad) is handed the four DEEPEST points and not the spread, which can all be at its low end; the review's oracle measured the centre of mass outside the four in most hand-made
+manifolds at 0.05 rad, and the dynamics are what matters: a crate dropped at 0.03, 0.05 and 0.1 rad over places that straddle two and three cells is level and asleep within 90 ticks on tiles as on one
+box (`testACrateThatLandsTiltedOverSeamsSettlesLevelAndAsleepAsOnOneBox`).
 
 **What is pinned and what moved.** Nothing that existed: no scene has a tilemap collider, a one-way component or a moving platform, the hash folds the platform's fields only for an entity that has
 the component, and the pair chain's new branch is entered only by a pair with a map. The new pins are a tile world's four checkpoints over 600 ticks (`test_tilecollision`, ending

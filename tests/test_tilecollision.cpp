@@ -291,11 +291,12 @@ static void testAFullCellHoldsABoxAtTheHeightAColliderRowWould() {
 }
 
 // A crate 1.5 cells wide, resting across two cells and across three, its centre of mass over a cell other than the first.
-static void settleStraddling(float left, bool tiles, float& tilt, float& spin, bool& asleep, float& y, int* asleepAt = nullptr) {
+static void settleStraddling(float left, bool tiles, float& tilt, float& spin, bool& asleep, float& y, int* asleepAt = nullptr, float initialTilt = 0.0f) {
     entt::registry registry;
     if (tiles) makeMap(registry, {"##########"});
     else makeStaticFloor(registry, 0.0f, 10.0f, 0.0f);
     const auto crate = makeCrate(registry, glm::vec3(left + 0.75f, 0.52f, 0.0f), glm::vec3(1.5f, 1.0f, 1.0f));
+    registry.get<TransformComponent>(crate).rotation = glm::vec3(0.0f, 0.0f, initialTilt);
     if (asleepAt != nullptr) *asleepAt = -1;
     for (int tick = 0; tick < 600; ++tick) {
         step(registry, 1);
@@ -326,6 +327,24 @@ static void testABoxStraddlingTwoOrThreeCellsRestsFlat() {
         CHECK_MSG(asleep && asleepAt >= 0 && asleepAt < 60, "and falls asleep inside a second: at tick " + std::to_string(asleepAt) + ", tilt " + std::to_string(tilt) + " spin " + std::to_string(spin) + " y " + std::to_string(y) + where);
         CHECK_MSG(std::fabs(y - 0.49432f) < 1.0e-3f, "at the height a flat crate rests at (half a crate less the solver's resting depth, 5.68 mm): " + std::to_string(y) + where);
         CHECK_MSG(std::fabs(y - controlY) < 5.0e-3f, "and within 5 mm of the control, whose own residual tilt (up to 5 mrad over 1.5 m) moves its centre by up to 4 mm: control " + std::to_string(controlY) + where);
+    }
+}
+
+// A box that lands TILTED over seams (more than kFlatRun, 0.02 rad) is handed the four DEEPEST points of its cells and not the spread, which can all be at its low end; that is the solver
+// leveling it, and it is level and asleep within about a second, on tiles as on one box (the review's oracle measured the spread lost for 10,504 of 19,370 hand-made manifolds at 0.05
+// rad: the dynamics are what matters, and are held here: 0.03, 0.05 and 0.1 rad over four places that straddle two and three cells).
+static void testACrateThatLandsTiltedOverSeamsSettlesLevelAndAsleepAsOnOneBox() {
+    for (const float initialTilt : {0.03f, 0.05f, 0.1f}) {
+        for (const float left : {0.3f, 0.7f, 1.55f, 4.2f}) {
+            float tilt = 1.0f, spin = 1.0f, y = 0.0f, controlTilt = 1.0f, controlSpin = 1.0f, controlY = 0.0f;
+            bool asleep = false, controlAsleep = false;
+            int asleepAt = -1, controlAsleepAt = -1;
+            settleStraddling(left, true, tilt, spin, asleep, y, &asleepAt, initialTilt);
+            settleStraddling(left, false, controlTilt, controlSpin, controlAsleep, controlY, &controlAsleepAt, initialTilt);
+            const std::string where = " (dropped at " + std::to_string(initialTilt) + " rad from x = " + std::to_string(left) + ")";
+            CHECK_MSG(controlAsleep && controlTilt < 0.01f, "the control, one static box, settles level and asleep" + where);
+            CHECK_MSG(asleep && asleepAt >= 0 && asleepAt < 90 && tilt < 0.01f && std::fabs(y - 0.49432f) < 0.01f, "and so does the crate over tiles: asleep at tick " + std::to_string(asleepAt) + ", tilt " + std::to_string(tilt) + ", y " + std::to_string(y) + where);
+        }
     }
 }
 
@@ -2954,6 +2973,7 @@ static void runTests() {
     testTheShapeTableDecidesWhatIsSolid();
     testAFullCellHoldsABoxAtTheHeightAColliderRowWould();
     testABoxStraddlingTwoOrThreeCellsRestsFlat();
+    testACrateThatLandsTiltedOverSeamsSettlesLevelAndAsleepAsOnOneBox();
     testAnInternalFaceReportsNoContactAndAnExposedOneDoes();
     testASeamIsNotAWallToABoxThatJustCrossesIt();
     testABodySlidingOverAFlatTopNeverCatchesASeam();

@@ -472,7 +472,9 @@ public:
                                  std::vector<OverlapHit>& out, const QueryFilter& filter);
 
     // The colliders that contain a point (on the surface counts), in gather order, appended.
-    // Terrain contains the points under its surface and within its thickness.
+    // Terrain contains the points under its surface and within its thickness. A TILE MAP (S35) is the exception to "on the surface counts" along its cells' shared edges: a point
+    // exactly on the line between two cells belongs to the cell on its RIGHT and BELOW, so the right face and the underside of a solid cell (and its bottom-right corner) are not in
+    // it when the cell beside or below is empty (ARCHITECTURE.md 7q, limit 10).
     static void OverlapPoint(entt::registry& registry, const glm::vec3& point,
                              std::vector<entt::entity>& outEntities, const QueryFilter& filter);
 
