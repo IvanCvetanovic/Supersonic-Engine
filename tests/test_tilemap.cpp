@@ -1163,6 +1163,62 @@ static void testAMapIsHeldToATotalOfCellsAndToWhatItWouldInstance() {
     }
 }
 
+// Where the chunks and layers are PLACED and how big the atlas is, which the file's numbers decide and the cases above (16 pixel tiles at 16 a unit, 8 tiles in 4 columns) could not
+// tell from a wrong formula: a layer offset runs DOWN in Tiled and in pixels, a chunk's place is its first cell times the tile's size, and an atlas of ten tiles in four columns has
+// three rows. (The review pass: a sign, a missing factor and a floor instead of a ceiling each passed every case.)
+static void testTheImporterPlacesAndSizesWhatTheFileSays() {
+    const auto thirtyTwo = [](std::string json) {
+        for (const char* key : {"\"tilewidth\":16", "\"tileheight\":16"}) {
+            for (size_t at = json.find(key); at != std::string::npos; at = json.find(key, at + 1)) json.replace(at + std::string(key).size() - 2, 2, "32");
+        }
+        return json;
+    };
+    // A layer offset of (8, 24) pixels at 16 a unit is half a unit along +x and one and a half DOWN.
+    {
+        const TiledImport::Map map = parseOk(mapJson(layerJson("Moved", 4, 2, csvData(kGids), ",\"offsetx\":8,\"offsety\":24"), tilesetJson(1, "tiles"), 4, 2));
+        entt::registry registry;
+        const auto entities = TiledImport::Instantiate(registry, map);
+        CHECK_EQ(entities.size(), 1u);
+        if (!entities.empty()) CHECK_MSG(registry.get<TransformComponent>(entities[0]).position == glm::vec3(0.5f, -1.5f, 0.0f), "an offset of 8 and 24 pixels is (0.5, -1.5): x " + std::to_string(registry.get<TransformComponent>(entities[0]).position.x) + ", y " + std::to_string(registry.get<TransformComponent>(entities[0]).position.y));
+    }
+    // 32 pixel tiles are two units, and the chunks of a 600 x 300 layer begin at column 256 and row 256: 512 units along +x and 512 down.
+    {
+        std::vector<uint32_t> gids(600u * 300u, 0u);
+        gids[0] = 1;                                     // the first chunk
+        gids[static_cast<size_t>(10) * 600 + 300] = 2;   // column 300 of row 10: the second across
+        gids[static_cast<size_t>(280) * 600 + 10] = 3;   // column 10 of row 280: the second down
+        gids[static_cast<size_t>(280) * 600 + 590] = 4;  // and the third across, second down
+        const std::string layer = layerJson("Big", 600, 300, "\"encoding\":\"base64\",\"data\":\"" + base64Encode(tileBytes(gids)) + "\"");
+        const TiledImport::Map map = parseOk(thirtyTwo(mapJson(layer, thirtyTwo(tilesetJson(1, "tiles")), 600, 300)));
+        entt::registry registry;
+        const auto chunks = TiledImport::Instantiate(registry, map);
+        CHECK_EQ(chunks.size(), 4u);
+        std::vector<glm::vec3> places;
+        for (const entt::entity chunk : chunks) places.push_back(registry.get<TransformComponent>(chunk).position);
+        const auto has = [&](float x, float y) {
+            for (const glm::vec3& place : places) {
+                if (place == glm::vec3(x, y, 0.0f)) return true;
+            }
+            return false;
+        };
+        CHECK_MSG(has(0.0f, 0.0f) && has(512.0f, 0.0f) && has(0.0f, -512.0f) && has(1024.0f, -512.0f), "the chunks begin at their first cell times the tile's size (2 units): 0, 512 and 1024 along, 0 and 512 down");
+        if (!chunks.empty()) CHECK_MSG(registry.get<TransformComponent>(chunks[0]).scale == glm::vec3(2.0f, 2.0f, 2.0f), "and each is scaled by the tile's size");
+    }
+    // Ten tiles in four columns: three rows of atlas (the last has two tiles), not two.
+    {
+        const std::string tileset = "{\"firstgid\":1,\"name\":\"ten\",\"image\":\"ten.png\",\"imagewidth\":64,\"imageheight\":48,\"tilewidth\":16,\"tileheight\":16,\"tilecount\":10,\"columns\":4,\"margin\":0,\"spacing\":0}";
+        const TiledImport::Map map = parseOk(mapJson(layerJson("Ten", 2, 1, csvData({10, 1})), tileset, 2, 1));
+        entt::registry registry;
+        const auto entities = TiledImport::Instantiate(registry, map);
+        CHECK_EQ(entities.size(), 1u);
+        if (!entities.empty()) {
+            const auto& tilemap = registry.get<TilemapComponent>(entities[0]);
+            CHECK_MSG(tilemap.atlasColumns == 4u && tilemap.atlasRows == 3u, "ten tiles in four columns are three rows: " + std::to_string(tilemap.atlasRows));
+            CHECK_MSG(tilemap.At(0, 0) == TilemapComponent::MakeCell(9) && tilemap.At(1, 0) == TilemapComponent::MakeCell(0), "and the tenth tile is index 9");
+        }
+    }
+}
+
 static void testTiledBase64ZlibLayerDecodesToTheSameCells() {
     const std::vector<uint8_t> bytes = tileBytes(kGids);
     const std::string tilesets = tilesetJson(1, "tiles");
@@ -1717,6 +1773,7 @@ int main() {
     testTiledJsonCsvLayerBecomesCellsWithFlipsAndGids();
     testAnImportedMapIsSolidWhereItIsDrawn();
     testAMapIsHeldToATotalOfCellsAndToWhatItWouldInstance();
+    testTheImporterPlacesAndSizesWhatTheFileSays();
     testATilesetFilesImageIsRelativeToTheTilesetFile();
     testTilesetClassesAreMatchedLikeAPersonTypesThemAndWhatIsNotKnownIsSaid();
     testTiledBase64ZlibLayerDecodesToTheSameCells();
@@ -1728,5 +1785,5 @@ int main() {
     testTiledWhatIsReadIsRead();
     testBase64IsDecodedAsTheAlphabetSaysAndNothingElse();
 
-    return test::summary("test_tilemap", 200);
+    return test::summary("test_tilemap", 593);
 }

@@ -2969,9 +2969,8 @@ void testTheControllerWalksThroughATileMapTheSolverIsToldToIgnore() {
     CHECK_MSG(found.size() == 1 && found[0] == map, "while the queries are not told, and still find it");
 }
 
-// A one-way platform turned upside down (its normal is a LOCAL direction, carried to the world by the entity's rotation): it is solid to a walker rising into it from below, as a ceiling, and a
-// walker falling onto it from above passes through.
-// The same, with the half turn on the PARENT: the platform's own transform is not turned, its world matrix is (a one-way platform's side is the world's, whatever put it there).
+// A one-way platform turned upside down by its PARENT (its normal is a LOCAL direction, carried to the world by the world matrix): the platform's own transform is not turned, its world matrix is (a
+// one-way platform's side is the world's, whatever put it there). It is solid to a walker rising into it from below, as a ceiling, and a walker falling onto it from above passes through.
 void testAOneWayPlatformUnderATurnedParentIsSolidFromItsWorldSideOnly() {
     for (const bool rising : {true, false}) {
         entt::registry registry;
@@ -2999,6 +2998,7 @@ void testAOneWayPlatformUnderATurnedParentIsSolidFromItsWorldSideOnly() {
     }
 }
 
+// A one-way platform turned upside down by its OWN rotation: solid to a walker rising into it from below (a ceiling), and a walker falling onto it from above passes through.
 void testATurnedOneWayPlatformIsSolidFromItsOwnSideOnly() {
     for (const bool rising : {true, false}) {
         entt::registry registry;
@@ -3076,6 +3076,31 @@ void testAOneWayCellDoesNotHideTheSolidCellsOfItsMap() {
     }
 }
 
+// The same for a ROW OF ONE-WAY TILES turned upside down by the map's own rotation: the tile's solid side is the map's local up, which the half turn makes the world's down, so a walker rising into
+// it from below is stopped by it and one falling onto it from above passes (the controller took the tile's side as the world's up whatever the map's rotation).
+void testATurnedOneWayTileMapIsSolidFromItsOwnSideOnly() {
+    for (const bool rising : {true, false}) {
+        entt::registry registry;
+        slab(registry, glm::vec3(0.0f, -0.5f, 0.0f), glm::vec3(40.0f, 1.0f, 40.0f));
+        // The map hangs from its origin along -y; turned a half turn about z it hangs up from y = 3 (row 0 is the slab at the top of the cell: y 3 to 3.25 in the world) and runs along -x.
+        const entt::entity map = tileMap(registry, {"========"}, glm::vec3(4.0f, 3.0f, 0.0f));
+        registry.get<TransformComponent>(map).rotation = glm::vec3(0.0f, 0.0f, glm::pi<float>());
+        Pilot pilot;
+        pilot.entity = hero(registry, rising ? glm::vec3(0.0f, 0.92f, 0.0f) : glm::vec3(0.0f, 6.0f, 0.0f));
+        if (rising) {
+            settle(registry, pilot, 20);
+            pilot.velocity.y = 12.0f;
+        }
+        float highest = -100.0f;
+        for (int i = 0; i < 60; ++i) {
+            step(registry, pilot, glm::vec3(0.0f));
+            highest = std::max(highest, positionOf(registry, pilot.entity).y);
+        }
+        if (rising) CHECK_MSG(highest < 3.0f - 0.9f + 0.05f, "rising into a turned one-way tile row from below, the walker's head is stopped by it: highest y = " + std::to_string(highest));
+        else CHECK_MSG(positionOf(registry, pilot.entity).y < 1.5f, "falling onto a turned one-way tile row from above, it passes and lands on the ground: y = " + std::to_string(positionOf(registry, pilot.entity).y));
+    }
+}
+
 void runTests() {
     testACrouchOnATurnedAndScaledPlatformKeepsTheRidersPlaceAndANaNScaleIsRefused();
     testABoxInAZUpWorldCrossesTheSeamsOfTiles();
@@ -3087,6 +3112,7 @@ void runTests() {
     testTheControllerWalksThroughATileMapTheSolverIsToldToIgnore();
     testATurnedOneWayPlatformIsSolidFromItsOwnSideOnly();
     testAOneWayPlatformUnderATurnedParentIsSolidFromItsWorldSideOnly();
+    testATurnedOneWayTileMapIsSolidFromItsOwnSideOnly();
     testAOneWayCellDoesNotHideTheSolidCellsOfItsMap();
     testMaxSlidesIsHeldToOneToSixteenAndTheFloorTakesOneOfThem();
     testTheDemoScenesLiftScriptRunsBeforeTheCharactersScript();
@@ -3153,4 +3179,4 @@ void runTests() {
 
 } // namespace
 
-TEST_MAIN("test_character", 2000)
+TEST_MAIN("test_character", 2152)

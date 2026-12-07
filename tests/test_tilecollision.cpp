@@ -32,6 +32,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <string>
@@ -290,12 +291,16 @@ static void testAFullCellHoldsABoxAtTheHeightAColliderRowWould() {
 }
 
 // A crate 1.5 cells wide, resting across two cells and across three, its centre of mass over a cell other than the first.
-static void settleStraddling(float left, bool tiles, float& tilt, float& spin, bool& asleep, float& y) {
+static void settleStraddling(float left, bool tiles, float& tilt, float& spin, bool& asleep, float& y, int* asleepAt = nullptr) {
     entt::registry registry;
     if (tiles) makeMap(registry, {"##########"});
     else makeStaticFloor(registry, 0.0f, 10.0f, 0.0f);
     const auto crate = makeCrate(registry, glm::vec3(left + 0.75f, 0.52f, 0.0f), glm::vec3(1.5f, 1.0f, 1.0f));
-    step(registry, 600);
+    if (asleepAt != nullptr) *asleepAt = -1;
+    for (int tick = 0; tick < 600; ++tick) {
+        step(registry, 1);
+        if (asleepAt != nullptr && *asleepAt < 0 && body(registry, crate).isSleeping) *asleepAt = tick;
+    }
     tilt = tiltOf(registry, crate);
     spin = glm::length(body(registry, crate).angularVelocity);
     asleep = body(registry, crate).isSleeping;
@@ -308,15 +313,17 @@ static void testABoxStraddlingTwoOrThreeCellsRestsFlat() {
     for (const float left : {0.3f, 0.7f, 1.55f, 4.2f}) {
         float tilt = 1.0f, spin = 1.0f, y = 0.0f, controlTilt = 1.0f, controlSpin = 1.0f, controlY = 0.0f;
         bool asleep = false, controlAsleep = false;
-        settleStraddling(left, true, tilt, spin, asleep, y);
+        int asleepAt = -1;
+        settleStraddling(left, true, tilt, spin, asleep, y, &asleepAt);
         settleStraddling(left, false, controlTilt, controlSpin, controlAsleep, controlY);
         const std::string where = " (crate from x = " + std::to_string(left) + ")";
         CHECK_MSG(controlTilt < 0.01f && controlSpin < 0.01f && controlAsleep, "the control, one static box, rests flat and asleep: tilt " + std::to_string(controlTilt) + ", spin " + std::to_string(controlSpin) + ", asleep " + std::to_string(controlAsleep) + where);
-        // The card's bound was 1e-3 rad and the tiles are measured at 1.6e-4 to 1.2e-3 (2e-3 here); the CONTROL, one static box, settles within 0.004 to 0.005 of level (the
-        // solver's own residual after a drop), so the control is held to 0.01 above. A box held by one end of its footprint tips by degrees.
-        CHECK_MSG(tilt < 2.0e-3f, "the crate straddling tiles rests level: tilt " + std::to_string(tilt) + " rad (the control's: " + std::to_string(controlTilt) + ")" + where);
+        // The card's bound was 1e-3 rad. The tiles are measured at 5.9e-5 to 6.2e-5 (the first version of this case said 1.6e-4 to 1.2e-3 and held 2e-3, which was thirty times what the
+        // engine does and twice the card's; the review pass tightened it to 2e-4); the CONTROL, one static box, settles within 0.004 to 0.005 of level (the solver's own residual after
+        // a drop), so the control is held to 0.01 above. A box held by one end of its footprint tips by degrees. And it is asleep inside a second (the README says so; measured 35 ticks).
+        CHECK_MSG(tilt < 2.0e-4f, "the crate straddling tiles rests level: tilt " + std::to_string(tilt) + " rad (the control's: " + std::to_string(controlTilt) + ")" + where);
         CHECK_MSG(spin < 0.01f, "with no spin: " + std::to_string(spin) + where);
-        CHECK_MSG(asleep, "and falls asleep: tilt " + std::to_string(tilt) + " spin " + std::to_string(spin) + " y " + std::to_string(y) + where);
+        CHECK_MSG(asleep && asleepAt >= 0 && asleepAt < 60, "and falls asleep inside a second: at tick " + std::to_string(asleepAt) + ", tilt " + std::to_string(tilt) + " spin " + std::to_string(spin) + " y " + std::to_string(y) + where);
         CHECK_MSG(std::fabs(y - 0.49432f) < 1.0e-3f, "at the height a flat crate rests at (half a crate less the solver's resting depth, 5.68 mm): " + std::to_string(y) + where);
         CHECK_MSG(std::fabs(y - controlY) < 5.0e-3f, "and within 5 mm of the control, whose own residual tilt (up to 5 mrad over 1.5 m) moves its centre by up to 4 mm: control " + std::to_string(controlY) + where);
     }
@@ -386,6 +393,11 @@ static void testAnInternalFaceReportsNoContactAndAnExposedOneDoes() {
     // A normal a few degrees off the face is still the face (a probe turned a little), and one at 30 degrees is not.
     CHECK(TileGrid::IsSeamNormal(map, collider, 1, 1, TileGrid::ShapeAt(map, collider, 1, 1), glm::normalize(glm::vec3(1.0f, 0.05f, 0.0f))));
     CHECK(!TileGrid::IsSeamNormal(map, collider, 1, 1, TileGrid::ShapeAt(map, collider, 1, 1), glm::normalize(glm::vec3(1.0f, 0.6f, 0.0f))));
+    // The edge of "a few degrees": kSeamCos is 0.99, 8.1 degrees. A normal at 7 degrees is the face, one at 9 is not, and one at 15 (a ball against a slightly tilted wall) is not: the
+    // review pass found a seam cosine of 0.9 (26 degrees) read no worse by any case, the first of these separated 3 degrees from 31.
+    CHECK(TileGrid::IsSeamNormal(map, collider, 1, 1, TileGrid::ShapeAt(map, collider, 1, 1), glm::normalize(glm::vec3(1.0f, std::tan(7.0f * glm::pi<float>() / 180.0f), 0.0f))));
+    CHECK(!TileGrid::IsSeamNormal(map, collider, 1, 1, TileGrid::ShapeAt(map, collider, 1, 1), glm::normalize(glm::vec3(1.0f, std::tan(9.0f * glm::pi<float>() / 180.0f), 0.0f))));
+    CHECK(!TileGrid::IsSeamNormal(map, collider, 1, 1, TileGrid::ShapeAt(map, collider, 1, 1), glm::normalize(glm::vec3(1.0f, std::tan(15.0f * glm::pi<float>() / 180.0f), 0.0f))));
 }
 
 static void testASeamIsNotAWallToABoxThatJustCrossesIt() {
@@ -712,8 +724,6 @@ static void restHull(bool tiles, bool stableContactOrder, const char* primitive,
 }
 
 static void testAHullBodyRestsOnTilesAndOnASlope45() {
-    const float cube = 0.0f;
-    (void)cube;
     // A flat hull (a cube scaled 2 x 0.5 x 1): half a hull high is 0.25. A body collided as the default capsule the hull branch makes of a non-box partner would
     // be a ball of radius 0.5 and rest at 0.5, which is what the pair order must not allow: the tile branch is entered BEFORE the hull branch.
     for (const bool stable : {false, true}) {
@@ -1126,24 +1136,77 @@ static void testWhatTheSolverIsAskedOfAMapThatTheFirstCasesDidNot() {
 
 // The order a hull's contacts are made in is a setting (stableContactOrder); a hull body on tiles gets it as it does on boxes. Measured, not assumed: the same wedge on the same tiles with
 // the setting off and on, to see whether the order changes what is kept.
-static void testTheStableContactOrderReachesAHullOnATileMap() {
-    uint64_t hashes[2] = {0, 0};
-    float heights[2] = {0.0f, 0.0f};
+// PhysicsSettings::stableContactOrder reaches CollideHullHull, where it decides the order of EQUALLY DEEP clipped points: only a manifold of more than sixteen of them (libstdc++'s
+// std::sort leaves the order of equal elements to its partitioning above sixteen) comes out differently. A wedge's never does, so this case uses a cylinder of 24 sides standing on its
+// cap: its cap clipped against a cell's top is some twenty points at one depth, and which four the solver is handed differs with the setting, and so does the wedge-less world after it.
+// What is compared is the POSE tick by tick (its bits), not StateHash, which folds the setting itself in and differs whether or not the setting reached anything (the review pass: the
+// first version of this case compared hashes and could not fail: deleting the line of the solver that passes the setting to the tile branch left it green).
+static std::string cylinderObj() {
+    // Round the y axis, one unit tall, built here: 24 points on a circle of 0.45 at the bottom and at the top (the hull is made from the points).
+    std::string obj;
+    char line[160];
+    for (const float y : {-0.5f, 0.5f}) {
+        for (int i = 0; i < 24; ++i) {
+            const float angle = glm::two_pi<float>() * static_cast<float>(i) / 24.0f;
+            std::snprintf(line, sizeof line, "v %.6f %.6f %.6f\n", 0.45f * std::cos(angle), y, 0.45f * std::sin(angle));
+            obj += line;
+        }
+    }
+    for (int i = 1; i + 1 < 24; ++i) {
+        std::snprintf(line, sizeof line, "f 1 %d %d\nf 25 %d %d\n", 1 + i, 2 + i, 26 + i, 25 + i);
+        obj += line;
+    }
+    for (int i = 0; i < 24; ++i) {
+        const int j = (i + 1) % 24;
+        std::snprintf(line, sizeof line, "f %d %d %d\nf %d %d %d\n", 1 + i, 25 + j, 1 + j, 1 + i, 25 + i, 25 + j);
+        obj += line;
+    }
+    return obj;
+}
+
+static bool poseTrailsDiffer(bool tiles, int* firstTick) {
+    const ScratchObj cylinder("cylinder", cylinderObj());
+    std::vector<uint64_t> trails[2];
     for (int on = 0; on < 2; ++on) {
         entt::registry registry;
         PhysicsSettings settings;
         settings.stableContactOrder = on != 0;
         registry.ctx().insert_or_assign<PhysicsSettings>(std::move(settings));
-        makeMap(registry, {"########"});
-        const ScratchObj wedge("wedge", prismObj({glm::vec2(-0.6f, -0.4f), glm::vec2(0.6f, -0.4f), glm::vec2(-0.6f, 0.8f)}, 1.0f));
-        const auto hull = makeHull(registry, glm::vec3(3.0f, 2.0f, 0.0f), "", glm::vec3(1.0f), 2.0f, wedge.path.string(), glm::vec3(0.3f, 0.2f, 0.4f));
-        step(registry, 240);
-        hashes[on] = StateHash::Compute(registry);
-        heights[on] = at(registry, hull).y;
+        if (tiles) makeMap(registry, {"########"});
+        else makeStaticFloor(registry, 0.0f, 8.0f, 0.0f);
+        // Standing on its cap, not turned at all (a turn is a float of sines, and the points of its cap would then differ in the last bits: ties are what the setting is for), a
+        // centimetre into the floor, so that the whole cap is a manifold of points at one depth.
+        const auto hull = makeHull(registry, glm::vec3(3.5f, 0.49f, 0.0f), "", glm::vec3(1.0f), 2.0f, cylinder.path.string());
+        for (int tick = 0; tick < 120; ++tick) {
+            step(registry, 1);
+            const auto& transform = registry.get<TransformComponent>(hull);
+            uint64_t digest = 1469598103934665603ull;
+            for (const float value : {transform.position.x, transform.position.y, transform.position.z, transform.rotation.x, transform.rotation.y, transform.rotation.z}) {
+                uint32_t bits = 0;
+                std::memcpy(&bits, &value, sizeof bits);
+                digest = (digest ^ bits) * 1099511628211ull;
+            }
+            trails[on].push_back(digest);
+        }
     }
-    std::printf("stableContactOrder on a tumbling wedge over tiles: off %016llx (y %.5f), on %016llx (y %.5f)\n", static_cast<unsigned long long>(hashes[0]), heights[0], static_cast<unsigned long long>(hashes[1]), heights[1]);
-    CHECK_MSG(heights[0] > 0.0f && heights[1] > 0.0f && std::fabs(heights[0] - heights[1]) < 0.01f, "the wedge came to rest on the tiles both ways, at the same height");
-    CHECK_MSG(hashes[0] != hashes[1], "and the setting REACHED the hull's contacts: the two worlds are not the same bits (the order of the contacts is the difference, measured here)");
+    if (firstTick != nullptr) {
+        *firstTick = -1;
+        for (size_t i = 0; i < trails[0].size() && *firstTick < 0; ++i) {
+            if (trails[0][i] != trails[1][i]) *firstTick = static_cast<int>(i);
+        }
+    }
+    return trails[0] != trails[1];
+}
+
+static void testTheStableContactOrderReachesAHullOnATileMap() {
+    // The control: over one static box the setting changes the cylinder's trajectory, which is what shows the case is sensitive to it at all.
+    int boxTick = -1, tileTick = -1;
+    const bool overBox = poseTrailsDiffer(false, &boxTick);
+    CHECK_MSG(overBox, "the control: a 24-sided cylinder standing on a static box takes another path when the contact order is stable");
+    // Over tiles it must too: the setting REACHED the hull's contacts in the tile branch.
+    const bool overTiles = poseTrailsDiffer(true, &tileTick);
+    std::printf("stableContactOrder on a cylinder of 24 sides: the pose trails first differ at tick %d over one box and at tick %d over tiles\n", boxTick, tileTick);
+    CHECK_MSG(overTiles, "and over tiles the same setting changes it too: the tile branch hands CollideHullHull the setting (tick " + std::to_string(tileTick) + ")");
 }
 
 // What the first tile tests did not hold (the mutants of docs/planning/2026-12-06-s35-mutants): a map's queries carry the map's SCALE and ROTATION (a ray's normal, a point's cell), a map is
@@ -1662,6 +1725,37 @@ static void testACrateRidesAMovingOneWayMapAsItRidesAMovingOneWayComponent() {
 // speed is the metres a second over the map's scale, and compared them to the bare 0.01: the threshold was 0.01 times the scale in metres a second (0.02 for a map
 // at scale 2, 0.005 at 0.5). A crate that rises at 0.015 m/s and is just under the surface of a map at scale 2 is rising through it, and one at 0.008 m/s under a map at
 // scale 0.5 is not.
+// How deep a mover may begin the step inside a one-way slab and still be standing on it is 3 cm (OneWay::kEmbedLimit), in metres, whatever the scale of the map: the solver gives
+// the tile branch that limit in the map's own units. A crate whose bottom is 4 cm into the slab began the step too deep (it was already through) on a map of any scale, and one that is
+// 2 cm in is standing on it. (The review pass: the limit left in metres on a map at scale 2 or 1/2 was twice and half what it said.)
+static void testTheEmbedLimitOfAOneWaySlabIsInMetresWhateverTheScaleOfTheMap() {
+    struct Case { float scale; float embedded; bool contact; };
+    for (const Case c : {Case{1.0f, 0.02f, true}, Case{1.0f, 0.04f, false}, Case{2.0f, 0.04f, false}, Case{2.0f, 0.02f, true}, Case{0.5f, 0.02f, true}, Case{0.5f, 0.04f, false}}) {
+        entt::registry registry;
+        MapOptions options;
+        options.scale = c.scale;
+        const auto map = makeMap(registry, {"===="}, options);
+        // A cube at rest, its bottom `embedded` metres below the slab's top (the top of the map's row 0, y = 0), above the middle of the slab.
+        const auto crate = makeCrate(registry, glm::vec3(1.5f * c.scale, 0.5f - c.embedded, 0.0f));
+        body(registry, crate).useGravity = false;
+        std::vector<PhysicsSystem::Contact> contacts;
+        step(registry, 1, &contacts);
+        bool touching = false;
+        for (const auto& contact : contacts) touching = touching || contact.a == map || contact.b == map;
+        CHECK_MSG(touching == c.contact, std::string("a crate ") + std::to_string(c.embedded) + " m into a one-way map at scale " + std::to_string(c.scale) + (c.contact ? " is standing on it" : " has gone through it") + ": contact " + (touching ? "yes" : "no"));
+    }
+}
+
+// ContainsPoint's slab is the top QUARTER of its cell: a point three quarters up is in it, half way up is not.
+static void testAPointIsInAOneWaySlabOnlyInTheTopQuarterOfItsCell() {
+    const TilemapComponent map = mapFrom({"="});
+    const TilemapColliderComponent collider = colliderFor(true);
+    CHECK_MSG(TileGrid::ContainsPoint(map, collider, glm::vec3(0.5f, -0.1f, 0.0f)), "a point a tenth under the top of the cell is in the slab");
+    CHECK_MSG(TileGrid::ContainsPoint(map, collider, glm::vec3(0.5f, -0.24f, 0.0f)), "and one a hair above the slab's underside");
+    CHECK_MSG(!TileGrid::ContainsPoint(map, collider, glm::vec3(0.5f, -0.3f, 0.0f)), "a point 0.3 under the top is below the slab");
+    CHECK_MSG(!TileGrid::ContainsPoint(map, collider, glm::vec3(0.5f, -0.6f, 0.0f)), "and so is the middle of the cell, which is where a slab of the half would end");
+}
+
 static void testTheRiseSpeedIsInMetresASecondWhateverTheScaleOfTheMap() {
     struct Case { float scale; float rise; bool contact; };
     for (const Case c : {Case{1.0f, 0.015f, false}, Case{1.0f, 0.005f, true}, Case{2.0f, 0.015f, false}, Case{2.0f, 0.005f, true}, Case{0.5f, 0.008f, true}, Case{0.5f, 0.015f, false}}) {
@@ -2062,8 +2156,9 @@ static void testThePathOfAMovingPlatform() {
     MovingPlatformComponent coincident;
     coincident.waypoints = {glm::vec3(1.0f), glm::vec3(1.0f), glm::vec3(1.0f)};
     coincident.speed = 5.0f;
-    MovingPlatformSystem::Advance(coincident, 1.0f);   // returns
-    CHECK(true);
+    MovingPlatformSystem::Advance(coincident, 1.0f);   // returns (a hang is the harness's 300 s timeout)
+    CHECK_MSG(coincident.along == 0.0f && coincident.segment < MovingPlatformSystem::SegmentCount(3, true) && MovingPlatformSystem::PositionAt(coincident.waypoints, true, coincident.segment, coincident.along) == glm::vec3(1.0f),
+              "a path of coincident points leaves the platform where it is, on a segment of the path: segment " + std::to_string(coincident.segment) + ", along " + std::to_string(coincident.along));
 }
 
 static void testAMovingPlatformPingPongsDeterministically() {
@@ -2883,6 +2978,8 @@ static void runTests() {
     testAnOneWayTileBlocksFromAboveAndNotFromBelow();
     testACrateRidesAMovingOneWayMapAsItRidesAMovingOneWayComponent();
     testTheRiseSpeedIsInMetresASecondWhateverTheScaleOfTheMap();
+    testTheEmbedLimitOfAOneWaySlabIsInMetresWhateverTheScaleOfTheMap();
+    testAPointIsInAOneWaySlabOnlyInTheTopQuarterOfItsCell();
     testTheCellsTestedAreTheCellsUnderTheBody();
     testTheColliderTableIsNotHashedAndTheCellsAre();
     testThePathOfAMovingPlatform();
@@ -2908,4 +3005,4 @@ static void runTests() {
     testAMapIsAMoverToTheQueriesToo();
 }
 
-TEST_MAIN("test_tilecollision", 675)
+TEST_MAIN("test_tilecollision", 830)

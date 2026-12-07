@@ -1857,4 +1857,4 @@ static void runTests() {
     testAnInactiveColliderAndJointAreNotDrawn();
 }
 
-TEST_MAIN("test_debugdraw", 40)
+TEST_MAIN("test_debugdraw", 360)

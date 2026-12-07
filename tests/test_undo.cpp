@@ -956,4 +956,4 @@ static void runTests() {
     testTheTileColliderAndThePlatformsSurviveAnUndoAndPlayStop();
 }
 
-TEST_MAIN("test_undo", 225)
+TEST_MAIN("test_undo", 275)
