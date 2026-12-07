@@ -849,6 +849,121 @@ static void testTheOverlapsAndCastsOfAScaledAndTurnedMapAndTheMapsThatAreSkipped
     }
 }
 
+// What the solver is asked of a map that the first cases did not ask (the statement-deletion sweep of the tile branch of PhysicsSystem.cpp): a map that is switched off, bare, without
+// a place or without thickness is not in the world; S1's per-pair exception holds against a map; a kinematic map carries what stands on it; a gap is a speculative contact and not an
+// event, a brake that lets the body arrive and not one that stops it mid-air; the point of a contact is where it is; a one-way component with no side is solid.
+static void testWhatTheSolverIsAskedOfAMapThatTheFirstCasesDidNot() {
+    // Not in the world: the ball falls through each.
+    for (const int which : {0, 1, 2, 3}) {
+        entt::registry registry;
+        const auto map = makeMap(registry, {"####"});
+        if (which == 0) Activation::SetActive(registry, map, false);
+        if (which == 1) registry.remove<TilemapComponent>(map);
+        if (which == 2) registry.get<TilemapColliderComponent>(map).thickness = 0.0f;
+        if (which == 3) registry.remove<TransformComponent>(map);
+        const auto ball = makeBall(registry, glm::vec3(1.5f, 2.0f, 0.0f), 0.4f);
+        step(registry, 120);
+        CHECK_MSG(at(registry, ball).y < -3.0f, "a map that is " + std::string(which == 0 ? "switched off" : which == 1 ? "bare of cells" : which == 2 ? "of no thickness" : "without a place") + " lets the ball through: y = " + std::to_string(at(registry, ball).y));
+    }
+    // S1's exception between one body and one map: that body falls through it and another does not.
+    {
+        entt::registry registry;
+        const auto map = makeMap(registry, {"########"});
+        const auto exempt = makeBall(registry, glm::vec3(1.5f, 2.0f, 0.0f), 0.4f);
+        const auto other = makeBall(registry, glm::vec3(5.5f, 2.0f, 0.0f), 0.4f);
+        CHECK(PhysicsSystem::IgnoreCollision(registry, exempt, map));
+        step(registry, 120);
+        CHECK_MSG(at(registry, exempt).y < -3.0f && std::fabs(at(registry, other).y - 0.4f) < 0.02f, "the ball the map was told to ignore falls through it, the other rests on it: " + std::to_string(at(registry, exempt).y) + ", " + std::to_string(at(registry, other).y));
+    }
+    // A kinematic map, moved along a path, carries a crate that rests on it (the map is the platform).
+    {
+        entt::registry registry;
+        const auto map = makeMap(registry, {"###"});
+        registry.emplace<RigidBodyComponent>(map).isKinematic = true;
+        auto& path = registry.emplace<MovingPlatformComponent>(map);
+        path.waypoints = {glm::vec3(0.0f), glm::vec3(20.0f, 0.0f, 0.0f)};
+        path.speed = 2.0f;
+        const auto crate = makeCrate(registry, glm::vec3(1.5f, 0.52f, 0.0f), glm::vec3(1.0f), 2.0f);
+        for (int i = 0; i < 180; ++i) {
+            MovingPlatformSystem::Update(registry, kStep);
+            PhysicsSystem::Update(registry, kStep);
+        }
+        const float mapX = registry.get<TransformComponent>(map).position.x;
+        CHECK_MSG(mapX > 5.0f && at(registry, crate).x > 1.5f + mapX * 0.8f && std::fabs(at(registry, crate).y - 0.5f) < 0.05f, "a crate on a map that moves is carried by it: the map is at x = " + std::to_string(mapX) + ", the crate at " + std::to_string(at(registry, crate).x));
+    }
+    // A gap is a speculative contact: a ball 0.3 m over the floor going down at 10 m/s is not a contact event (it has not touched) and is on the list of pairs coming together, and the
+    // brake lets it ARRIVE (it keeps most of its speed for this step and does not stop in the air).
+    {
+        entt::registry registry;
+        const auto map = makeMap(registry, {"####"});
+        const auto ball = makeBall(registry, glm::vec3(1.5f, 0.7f, 0.0f), 0.4f);
+        body(registry, ball).velocity = glm::vec3(0.0f, -10.0f, 0.0f);
+        body(registry, ball).useGravity = false;
+        std::vector<PhysicsSystem::Contact> contacts, approaching;
+        PhysicsSystem::Update(registry, kStep, &contacts, &approaching);
+        bool listedAsApproaching = false;
+        for (const auto& pair : approaching) listedAsApproaching = listedAsApproaching || ((pair.a == map && pair.b == ball) || (pair.a == ball && pair.b == map));
+        CHECK_MSG(contacts.empty() && listedAsApproaching, "a gap is no contact event and is a pair coming together: " + std::to_string(contacts.size()) + " contacts, listed " + (listedAsApproaching ? "yes" : "no"));
+        // And the step ends where it ends over a static box floor (the solver lands a body that is about to touch; its velocity is the solver's, not the map's).
+        entt::registry plain;
+        makeStaticFloor(plain, 0.0f, 4.0f, 0.0f);
+        const auto other = makeBall(plain, glm::vec3(1.5f, 0.7f, 0.0f), 0.4f);
+        body(plain, other).velocity = glm::vec3(0.0f, -10.0f, 0.0f);
+        body(plain, other).useGravity = false;
+        std::vector<PhysicsSystem::Contact> plainContacts, plainApproaching;
+        PhysicsSystem::Update(plain, kStep, &plainContacts, &plainApproaching);
+        CHECK_MSG(plainContacts.empty() && plainApproaching.size() == approaching.size() && std::fabs(at(plain, other).y - at(registry, ball).y) < 1.0e-5f &&
+                      std::fabs(body(plain, other).velocity.y - body(registry, ball).velocity.y) < 1.0e-4f,
+                  "the same step over a floor of one box: the same place and speed (" + std::to_string(at(registry, ball).y) + ", " + std::to_string(body(registry, ball).velocity.y) + ")");
+    }
+    // Where a contact is: a crate on the floor at x = 5.5, the point of its contact with the map is under it and on the surface.
+    {
+        entt::registry registry;
+        const auto map = makeMap(registry, {"##########"});
+        const auto crate = makeCrate(registry, glm::vec3(5.5f, 1.0f, 0.0f));
+        std::vector<PhysicsSystem::Contact> contacts;
+        for (int i = 0; i < 120; ++i) { contacts.clear(); PhysicsSystem::Update(registry, kStep, &contacts); }
+        bool found = false;
+        for (const auto& contact : contacts) {
+            if (!((contact.a == map && contact.b == crate) || (contact.a == crate && contact.b == map))) continue;
+            found = true;
+            CHECK_MSG(std::fabs(contact.point.x - 5.5f) < 0.6f && std::fabs(contact.point.y) < 0.1f, "the contact is at the crate's feet on the surface: (" + std::to_string(contact.point.x) + ", " + std::to_string(contact.point.y) + ")");
+        }
+        CHECK_MSG(found, "a resting crate reports its contact with the map");
+    }
+    // A one-way component with no side is no rule: the platform stays solid, and does not send the contact's arithmetic to NaN.
+    {
+        entt::registry registry;
+        const auto floor = makeStaticFloor(registry, 0.0f, 8.0f, 0.0f);
+        registry.emplace<OneWayPlatformComponent>(floor).normal = glm::vec3(0.0f);
+        const auto crate = makeCrate(registry, glm::vec3(4.0f, 1.0f, 0.0f));
+        step(registry, 120);
+        CHECK_MSG(std::fabs(at(registry, crate).y - 0.5f) < 0.03f, "a platform whose side has no length is solid: y = " + std::to_string(at(registry, crate).y));
+    }
+}
+
+// The order a hull's contacts are made in is a setting (stableContactOrder); a hull body on tiles gets it as it does on boxes. Measured, not assumed: the same wedge on the same tiles with
+// the setting off and on, to see whether the order changes what is kept.
+static void testTheStableContactOrderReachesAHullOnATileMap() {
+    uint64_t hashes[2] = {0, 0};
+    float heights[2] = {0.0f, 0.0f};
+    for (int on = 0; on < 2; ++on) {
+        entt::registry registry;
+        PhysicsSettings settings;
+        settings.stableContactOrder = on != 0;
+        registry.ctx().insert_or_assign<PhysicsSettings>(std::move(settings));
+        makeMap(registry, {"########"});
+        const ScratchObj wedge("wedge", prismObj({glm::vec2(-0.6f, -0.4f), glm::vec2(0.6f, -0.4f), glm::vec2(-0.6f, 0.8f)}, 1.0f));
+        const auto hull = makeHull(registry, glm::vec3(3.0f, 2.0f, 0.0f), "", glm::vec3(1.0f), 2.0f, wedge.path.string(), glm::vec3(0.3f, 0.2f, 0.4f));
+        step(registry, 240);
+        hashes[on] = StateHash::Compute(registry);
+        heights[on] = at(registry, hull).y;
+    }
+    std::printf("stableContactOrder on a tumbling wedge over tiles: off %016llx (y %.5f), on %016llx (y %.5f)\n", static_cast<unsigned long long>(hashes[0]), heights[0], static_cast<unsigned long long>(hashes[1]), heights[1]);
+    CHECK_MSG(heights[0] > 0.0f && heights[1] > 0.0f && std::fabs(heights[0] - heights[1]) < 0.01f, "the wedge came to rest on the tiles both ways, at the same height");
+    CHECK_MSG(hashes[0] != hashes[1], "and the setting REACHED the hull's contacts: the two worlds are not the same bits (the order of the contacts is the difference, measured here)");
+}
+
 // What the first tile tests did not hold (the mutants of docs/planning/2026-12-06-s35-mutants): a map's queries carry the map's SCALE and ROTATION (a ray's normal, a point's cell), a map is
 // one collider to the filters of a query (its layer, its trigger flag, its ignore), and a scaled map is where it is to the broadphase far from its origin (a box of half the map's size
 // would pair only the near end).
@@ -2280,6 +2395,8 @@ static void runTests() {
     testQueriesSeeTheGrid();
     testARayThroughACellCornerTakesTheTieTheWayItIsDocumented();
     testTheQueriesCarryTheMapsFrameAndHonourTheFilters();
+    testWhatTheSolverIsAskedOfAMapThatTheFirstCasesDidNot();
+    testTheStableContactOrderReachesAHullOnATileMap();
     testTheOverlapsAndCastsOfAScaledAndTurnedMapAndTheMapsThatAreSkipped();
     testABallRollsUpASlopeOntoTheFlatWithNoWallAtTheTop();
     testTheCornerOfTheSolidAtTheTopOfASlopeLeansNoFurtherThanTheSlope();
@@ -2308,4 +2425,4 @@ static void runTests() {
     testAMapIsAMoverToTheQueriesToo();
 }
 
-TEST_MAIN("test_tilecollision", 660)
+TEST_MAIN("test_tilecollision", 675)
