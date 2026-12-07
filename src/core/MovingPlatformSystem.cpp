@@ -127,6 +127,25 @@ void MovingPlatformSystem::Advance(MovingPlatformComponent& platform, float game
     }
 }
 
+void MovingPlatformSystem::Halt(entt::registry& registry, entt::entity entity) {
+    auto* rigid = registry.try_get<RigidBodyComponent>(entity);
+    if (rigid == nullptr || !rigid->isKinematic) return;
+    rigid->velocity = glm::vec3(0.0f);
+    rigid->angularVelocity = glm::vec3(0.0f);
+}
+
+bool MovingPlatformSystem::Attach(entt::registry& registry, entt::entity entity) {
+    if (!registry.all_of<MovingPlatformComponent>(entity)) {
+        auto& platform = registry.emplace<MovingPlatformComponent>(entity);
+        const auto* transform = registry.try_get<TransformComponent>(entity);
+        const glm::vec3 here = transform != nullptr ? transform->position : glm::vec3(0.0f);
+        platform.waypoints = {here, here + glm::vec3(4.0f, 0.0f, 0.0f)};
+    }
+    // A body that is not there is made, kinematic. One that is there is the author's: kinematic is what it has to be, and a DYNAMIC one is not turned into it without a word.
+    if (!registry.all_of<RigidBodyComponent>(entity)) registry.emplace<RigidBodyComponent>(entity).isKinematic = true;
+    return registry.get<RigidBodyComponent>(entity).isKinematic;
+}
+
 void MovingPlatformSystem::Update(entt::registry& registry, float gameTick) {
     auto view = registry.view<MovingPlatformComponent, TransformComponent>();
     if (view.begin() == view.end()) return;
@@ -137,7 +156,14 @@ void MovingPlatformSystem::Update(entt::registry& registry, float gameTick) {
         if (anyInactive && !Activation::IsActive(registry, entity)) continue;
 
         auto& platform = view.get<MovingPlatformComponent>(entity);
-        if (platform.waypoints.size() < 2) continue;
+        // A platform with no path to follow (fewer than two waypoints, or one that is not a number) is not driven, and a kinematic body that nobody moves stands still: the
+        // velocity its last move left is what the contact solve carries a rider by, and it would go on carrying them at that speed from a platform that does not move.
+        bool drivable = platform.waypoints.size() >= 2;
+        for (size_t i = 0; drivable && i < platform.waypoints.size(); ++i) drivable = finite3(platform.waypoints[i]);
+        if (!drivable) {
+            Halt(registry, entity);
+            continue;
+        }
 
         const auto* rigid = registry.try_get<RigidBodyComponent>(entity);
         if (rigid == nullptr || !rigid->isKinematic) {

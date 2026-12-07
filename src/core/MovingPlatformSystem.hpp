@@ -27,10 +27,23 @@ namespace Supersonic {
 // fields are hashed for an entity that carries the component (StateHash.cpp).
 //
 // THE LIMITS. The entity must be kinematic (a platform that is not is skipped, with a log line, once). A parent must not move (its world matrix is a
-// per-frame cache one step stale). The entity should start at waypoint 0: the first tick moves it onto the path.
+// per-frame cache one step stale). The entity should start at waypoint 0: the first tick moves it onto the path. A platform with no path (fewer than two waypoints, or a
+// waypoint that is not a number) is not driven and STANDS STILL: its kinematic velocity is zeroed each tick, so an entity that something else moves does not carry this
+// component. A component that is REMOVED is not seen at all: Halt it first (the Inspector's Remove does), or what stands on it is carried at its last speed.
 class MovingPlatformSystem {
 public:
     static void Update(entt::registry& registry, float gameTick);
+
+    // Zeroes the kinematic velocity of an entity that this system has been driving, which is what its last move left: a body that is no longer moved by anybody stands still, and
+    // does not go on carrying what rests on it at the speed it had. Update does it for a platform it skips (a path of fewer than two waypoints, a waypoint that is not a number);
+    // a game that REMOVES the component, and the Inspector's Remove, call this first.
+    static void Halt(entt::registry& registry, entt::entity entity);
+
+    // What the Inspector's Add Component > Moving Platform does, as a function the tests can run: gives the entity a MovingPlatformComponent with a path of two waypoints, from
+    // where it stands four metres along +x, unless it has one (then nothing changes). A platform is a kinematic body: an entity with NO body is given one, kinematic; one that is
+    // kinematic is left; one that is DYNAMIC is left dynamic (it is the author's body: a crate that is a platform stops falling and being pushed) and false is returned, so that the
+    // caller says the body has to be made kinematic (the Inspector's section has the button). True when the entity is a kinematic platform.
+    static bool Attach(entt::registry& registry, entt::entity entity);
 
     // ---- The path, as pure functions (what the tests hold by hand) ----------------------------------------------------------------
 

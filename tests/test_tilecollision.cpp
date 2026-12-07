@@ -2182,6 +2182,57 @@ static void testAMovingPlatformThatIsOffOrNotKinematicStaysWhereItIs() {
 // The card's determinism claim for a world with tiles in it: a map with a floor, a slope, a one-way ledge and a hull on it, crates, a ball and a platform that carries a
 // crate, stepped for 600 ticks of 1/60 (the platform first, as the driver runs a tick), hashes the same twice at every checkpoint, and to the number PINNED above (recorded on
 // GCC 13.3 and held on Clang 18.1.3, both Release with -ffp-contract=off: a same-machine value, printed for the laptops to compare, never re-pinned to get green).
+// A platform that STOPS being driven stands still: MoveKinematic's velocity is the one the contact solve carries a rider by, and a platform the system skips (a path shrunk to
+// one point, a waypoint that is not a number) kept the velocity of its last move and went on carrying its rider at it from a platform that did not move. (The review pass: a
+// crate on a platform at 2 m/s whose path was cut to one waypoint was at x = 5.6 two seconds later, on a platform that stood at x = 2.)
+static void testAPlatformThatIsNoLongerDrivenCarriesNothing() {
+    for (const int how : {0, 1, 2, 3}) {
+        entt::registry registry;
+        const auto platform = makePlatform(registry, {glm::vec3(0.0f, -0.25f, 0.0f), glm::vec3(40.0f, -0.25f, 0.0f)}, 2.0f, false, 0, glm::vec3(20.0f, 0.5f, 4.0f));
+        const auto crate = makeCrate(registry, glm::vec3(1.0f, 0.52f, 0.0f), glm::vec3(1.0f), 2.0f);
+        for (int i = 0; i < 60; ++i) tick(registry, kStep);
+        const float riding = registry.get<RigidBodyComponent>(platform).velocity.x;
+        CHECK_MSG(std::fabs(riding - 2.0f) < 1.0e-3f, "driven, the platform moves at its speed: " + std::to_string(riding));
+        auto& path = registry.get<MovingPlatformComponent>(platform);
+        const char* name = "";
+        if (how == 0) { path.waypoints.resize(1); name = "a path of one waypoint"; }
+        if (how == 1) { path.waypoints.clear(); name = "a path of none"; }
+        if (how == 2) { path.waypoints[1] = glm::vec3(std::nanf(""), 0.0f, 0.0f); name = "a waypoint that is not a number"; }
+        if (how == 3) { MovingPlatformSystem::Halt(registry, platform); registry.remove<MovingPlatformComponent>(platform); name = "the component taken away after Halt"; }
+        const float stoppedAt = at(registry, platform).x;
+        const float crateAt = at(registry, crate).x;
+        for (int i = 0; i < 120; ++i) tick(registry, kStep);
+        CHECK_MSG(std::fabs(at(registry, platform).x - stoppedAt) < 1.0e-4f, std::string("the platform stands still: ") + name);
+        CHECK_MSG(std::fabs(registry.get<RigidBodyComponent>(platform).velocity.x) < 1.0e-6f, std::string("with no velocity: ") + std::to_string(registry.get<RigidBodyComponent>(platform).velocity.x) + " (" + name + ")");
+        CHECK_MSG(std::fabs(at(registry, crate).x - crateAt) < 0.3f, std::string("and so does what stands on it, which was carried a moment ago: moved ") + std::to_string(at(registry, crate).x - crateAt) + " (" + name + ")");
+    }
+}
+
+// What Add Component > Moving Platform does (MovingPlatformSystem::Attach): a body that is not there is made, kinematic; a kinematic one is left; a DYNAMIC one is not turned
+// kinematic behind its author's back (a crate with a path is a crate that stops being pushed and falling: the review pass found the menu did that, with no word).
+static void testAddingAMovingPlatformDoesNotTakeADynamicBodyAway() {
+    entt::registry registry;
+    const auto bare = registry.create();
+    registry.emplace<TransformComponent>(bare).position = glm::vec3(3.0f, 1.0f, 0.0f);
+    CHECK_MSG(MovingPlatformSystem::Attach(registry, bare), "a bare entity becomes a platform");
+    CHECK_MSG(registry.all_of<RigidBodyComponent>(bare) && registry.get<RigidBodyComponent>(bare).isKinematic, "with a kinematic body made for it");
+    const auto& path = registry.get<MovingPlatformComponent>(bare);
+    CHECK_MSG(path.waypoints.size() == 2 && path.waypoints[0] == glm::vec3(3.0f, 1.0f, 0.0f) && path.waypoints[1] == glm::vec3(7.0f, 1.0f, 0.0f), "and a path from where it stands, four metres along x");
+
+    const auto crate = makeCrate(registry, glm::vec3(0.0f, 5.0f, 0.0f));
+    CHECK_MSG(!MovingPlatformSystem::Attach(registry, crate), "a dynamic crate is given the component and the caller is told its body is not kinematic");
+    CHECK_MSG(registry.all_of<MovingPlatformComponent>(crate) && !registry.get<RigidBodyComponent>(crate).isKinematic, "and it is still dynamic: the author's body is not changed");
+
+    const auto lift = registry.create();
+    registry.emplace<TransformComponent>(lift);
+    registry.emplace<RigidBodyComponent>(lift).isKinematic = true;
+    CHECK_MSG(MovingPlatformSystem::Attach(registry, lift) && registry.get<RigidBodyComponent>(lift).isKinematic, "a kinematic body is a platform as it is");
+    // Twice is no second component and no new path.
+    registry.get<MovingPlatformComponent>(lift).speed = 7.0f;
+    MovingPlatformSystem::Attach(registry, lift);
+    CHECK_MSG(registry.get<MovingPlatformComponent>(lift).speed == 7.0f, "attached to what already has the component, it changes nothing");
+}
+
 static uint64_t tileWorldHash(std::vector<uint64_t>* trail) {
     entt::registry registry;
     const auto build = [&](int which) {
@@ -2838,6 +2889,8 @@ static void runTests() {
     testAMovingPlatformPingPongsDeterministically();
     testASettledBodyOnTilesIsTouchingToACast();
     testAMovingPlatformThatIsOffOrNotKinematicStaysWhereItIs();
+    testAPlatformThatIsNoLongerDrivenCarriesNothing();
+    testAddingAMovingPlatformDoesNotTakeADynamicBodyAway();
     testTheSpreadRepeatsNoPointAndDoesNotDependOnTheOrderTheCellsWereWalkedIn();
     testTheManifoldKeepsTheDeeperOfOnePointAndReducesAFullListToWhatHoldsTheRun();
     testTheModuleRefusesAMapItCannotCollideAndTheInputsThatAreNotNumbers();

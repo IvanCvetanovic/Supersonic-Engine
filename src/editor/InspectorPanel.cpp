@@ -5,6 +5,7 @@
 #include "core/SimulationClock.hpp"
 #include "core/SolverSettingsFields.hpp"
 #include <string>
+#include <type_traits>
 
 #include "renderer/PointShadow.hpp"
 #include "renderer/SpotLight.hpp"
@@ -28,6 +29,7 @@
 #include "core/ConvexHullCache.hpp"
 #include "core/Joints.hpp"
 #include "core/Log.hpp"
+#include "core/MovingPlatformSystem.hpp"
 #include "core/TerrainGenerator.hpp"
 
 #include <algorithm>
@@ -479,7 +481,11 @@ bool InspectorPanel::removableHeader(const char* label, entt::registry& registry
     if (ImGui::BeginPopupContextItem()) {
         if (ImGui::MenuItem("Remove Component")) {
             m_pendingRemoval = [&registry, entity]() {
-                if (registry.valid(entity)) registry.remove<Component>(entity);
+                if (!registry.valid(entity)) return;
+                // A platform whose component is taken away is no longer driven, and a kinematic body that nobody moves stands still: its last move's velocity is zeroed first, or what
+                // stands on it is carried at that speed from a platform that does not move.
+                if constexpr (std::is_same_v<Component, MovingPlatformComponent>) MovingPlatformSystem::Halt(registry, entity);
+                registry.remove<Component>(entity);
             };
         }
         ImGui::EndPopup();
@@ -2470,12 +2476,11 @@ void InspectorPanel::drawComponents(entt::registry& registry, entt::entity entit
             ImGui::CloseCurrentPopup();
         }
         if (!registry.all_of<MovingPlatformComponent>(entity) && ImGui::MenuItem("Moving Platform")) {
-            // A platform that is moved is a kinematic body: MoveKinematic refuses anything else, so the body is made here, and the collider it needs is said (not made:
-            // what shape the platform is, is the author's).
-            auto& platform = registry.emplace<MovingPlatformComponent>(entity);
-            const glm::vec3 here = registry.all_of<TransformComponent>(entity) ? registry.get<TransformComponent>(entity).position : glm::vec3(0.0f);
-            platform.waypoints = {here, here + glm::vec3(4.0f, 0.0f, 0.0f)};
-            registry.get_or_emplace<RigidBodyComponent>(entity).isKinematic = true;
+            // A platform that is moved is a kinematic body: MoveKinematic refuses anything else, so the body is made here when there is none, and the collider it needs is said
+            // (not made: what shape the platform is, is the author's). A body that is DYNAMIC is the author's, and is left so, with a word and the section's button.
+            if (!MovingPlatformSystem::Attach(registry, entity)) {
+                SUPERSONIC_LOG_WARN("Inspector") << "A Moving Platform was added to an entity whose Rigid Body is not Kinematic: the body is left as it is, and the platform does not move until it is made Kinematic (the Moving Platform section has the button)." << std::endl;
+            }
             if (!registry.any_of<BoxColliderComponent, CapsuleColliderComponent, SphereColliderComponent, ConvexHullColliderComponent, HeightfieldColliderComponent>(entity)) {
                 SUPERSONIC_LOG_WARN("Inspector") << "A Moving Platform was added to an entity with no collider: nothing can stand on it until it has one." << std::endl;
             }
