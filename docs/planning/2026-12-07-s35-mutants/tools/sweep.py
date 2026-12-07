@@ -137,7 +137,9 @@ def run(file, cands, tag):
     open(path, 'w').write(orig)
 
 def main():
-    mode = sys.argv[1]
+    mode = sys.argv[1] if len(sys.argv) > 1 else ''
+    if mode not in ('list', 'run'):
+        sys.exit('usage: sweep.py list|run [files...]   (an unknown word used to start a run, in the middle of another one)')
     files = sys.argv[2:] if len(sys.argv) > 2 else NEW_FILES + HEADERS_WITH_CODE + MODIFIED
     os.makedirs(OUT, exist_ok=True)
     for f in files:

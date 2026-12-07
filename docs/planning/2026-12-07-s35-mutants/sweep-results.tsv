@@ -1,0 +1,153 @@
+file	lines	statement	first run	final	the reason it stays (when it does)
+src/core/TileGrid.cpp	144-144	if (!found.colliding || found.pointCount == 0) return 0;	SURVIVED	stays	equivalent: collideCell returns on the same test before the call, and a manifold that does not collide is the default one with no points (CollisionSAT), so the loop below has nothing to do; each guard covers the other (220)
+src/core/TileGrid.cpp	146-146	if (!finite3(normal)) return 0;	SURVIVED	stays	stays: a guard against a normal that is not finite (a degenerate answer of the narrowphase); no input of any suite makes the narrowphase answer NaN, and a case would have to invent one
+src/core/TileGrid.cpp	168-168	if (context.stagedCount < Context::kStaged) context.staged[context.stagedCount++] = contact;	killed by test_tilecollision	killed by test_tilecollision	
+src/core/TileGrid.cpp	170-170	context.out.Add(contact);	killed by test_character, test_tilecollision	killed by test_character, test_tilecollision	
+src/core/TileGrid.cpp	171-171	if (contact.penetration >= 0.0f) ++context.touching;	killed by test_tilecollision	killed by test_tilecollision	
+src/core/TileGrid.cpp	173-173	++added;	SURVIVED	stays	equivalent for every shape found: `added` is read only by collideCell's `> 0`; without it the held-back way out is also asked of a cell whose contacts were KEPT, and it is used only when nothing touches (flushStaged), which needs the kept contacts to be gaps while a point of the same cell touched and was refused or dropped; a refused point lies on the covered face the cell's own box makes, and a dropped corner (`corrected`) is the neighbour's, which answers with a touching contact and shuts the list (the family of R05)
+src/core/TileGrid.cpp	191-191	any = true;	killed by test_tilecollision	killed by test_tilecollision	
+src/core/TileGrid.cpp	200-200	out = CollisionSAT::Obb{};	SURVIVED	stays	equivalent: `wider.obb` is a fresh default Obb, which is what the statement sets
+src/core/TileGrid.cpp	201-201	out.centre = glm::vec3((low[0] + high[0]) * 0.5f, (low[1] + high[1]) * 0.5f, 0.0f);	killed by test_tilecollision	killed by test_tilecollision	
+src/core/TileGrid.cpp	220-220	if (!found.colliding || found.pointCount == 0) return;	SURVIVED	stays	equivalent: addCell asks the same question first (144); each guard covers the other
+src/core/TileGrid.cpp	222-222	if (addCell(context, column, row, info, found, flip, covered) > 0) return;	killed by test_character, test_tilecollision	killed by test_character, test_tilecollision	
+src/core/TileGrid.cpp	223-223	if (covered == 0u || info.shape != TileShape::Solid) return;	SURVIVED	stays	equivalent: `covered == 0` is refused by seamlessCell itself (199) and `shape != Solid` is R06 of this folder's table (a refused slab or slope has a neighbour with its own exposed face, whose kept contact touches and shuts the held-back list)
+src/core/TileGrid.cpp	226-226	if (!overlapping) return;	SURVIVED	stays	equivalent: R05 of this folder's table (a refused gap is the neighbour's side of the seam, and the neighbour asks the same question itself)
+src/core/TileGrid.cpp	228-228	wider.box = true;	SURVIVED	stays	equivalent: CellShape::box is true by default
+src/core/TileGrid.cpp	230-230	addCell(context, column, row, info, collide(wider), flip, covered, true);	killed by test_tilecollision	killed by test_tilecollision	
+src/core/TileGrid.cpp	235-235	if (context.touching > 0) return;	killed by test_tilecollision	killed by test_tilecollision	
+src/core/TileGrid.cpp	404-404	m_candidates[m_count++] = contact;	killed by test_tilecollision	killed by test_tilecollision	
+src/core/TileGrid.cpp	464-464	if (best < 0 || candidates[i].penetration > candidates[best].penetration) best = i;	killed by test_tilecollision	killed by test_tilecollision	
+src/core/TileGrid.cpp	467-467	chosen[slot] = best;	killed by test_tilecollision	killed by test_tilecollision	
+src/core/TileGrid.cpp	480-480	if (candidates[i].penetration < deepest - kDepthTie) continue;	killed by test_tilecollision	killed by test_tilecollision	
+src/core/TileGrid.cpp	481-481	if (pick[0] < 0 || lexicographicallyLess(candidates[i].position, candidates[pick[0]].position)) pick[0] = i;	killed by test_tilecollision	killed by test_tilecollision	
+src/core/TileGrid.cpp	522-522	if (lexicographicallyLess(candidates[pick[slot]].position, candidates[pick[first]].position)) first = slot;	killed by test_tilecollision	killed by test_tilecollision	
+src/core/TileGrid.cpp	546-546	if (m_candidates[i].penetration >= 0.0f) ++touching;	killed by test_tilecollision	killed by test_tilecollision	
+src/core/TileGrid.cpp	551-551	if (m_candidates[i].penetration > m_candidates[nearest].penetration) nearest = i;	killed by test_tilecollision	killed by test_tilecollision	
+src/core/TileGrid.cpp	553-553	m_candidates[0] = m_candidates[nearest];	killed by test_tilecollision	killed by test_tilecollision	
+src/core/TileGrid.cpp	554-554	m_count = 1;	killed by test_tilecollision	killed by test_tilecollision	
+src/core/TileGrid.cpp	555-555	return;	killed by test_tilecollision	killed by test_tilecollision	
+src/core/TileGrid.cpp	559-559	if (m_candidates[i].penetration >= 0.0f) m_candidates[live++] = m_candidates[i];	killed by test_tilecollision	killed by test_tilecollision	
+src/core/TileGrid.cpp	561-561	m_count = live;	killed by test_tilecollision	killed by test_tilecollision	
+src/core/TileGrid.cpp	562-562	if (m_count < kCandidates) return;	killed by test_tilecollision	killed by test_tilecollision	
+src/core/TileGrid.cpp	572-572	m_count = kept;	killed by test_tilecollision	killed by test_tilecollision	
+src/core/TileGrid.cpp	576-576	count = 0;	SURVIVED	stays	equivalent: Finish runs once on a manifold whose `count` is its default 0; a second run would recompute it the same
+src/core/TileGrid.cpp	577-577	speculative = false;	killed by test_tilecollision	killed by test_tilecollision	
+src/core/TileGrid.cpp	578-578	if (m_count == 0) return;	killed by test_tilecollision	killed by test_tilecollision	
+src/core/TileGrid.cpp	585-585	if (m_candidates[i].penetration >= 0.0f) ++touching;	killed by test_character, test_tilecollision	killed by test_character, test_tilecollision	
+src/core/TileGrid.cpp	590-590	if (m_candidates[i].penetration > m_candidates[nearest].penetration) nearest = i;	killed by test_tilecollision	killed by test_tilecollision	
+src/core/TileGrid.cpp	592-592	points[0] = m_candidates[nearest];	killed by test_tilecollision	killed by test_tilecollision	
+src/core/TileGrid.cpp	601-601	if (m_candidates[i].penetration < m_candidates[nearest].penetration - kDepthTie) continue;	killed by test_tilecollision	killed by test_tilecollision	
+src/core/TileGrid.cpp	602-602	if (glm::length(m_candidates[i].normal - m_candidates[nearest].normal) > kFlatRun) continue;	killed by test_tilecollision	killed by test_tilecollision	
+src/core/TileGrid.cpp	603-603	sum += m_candidates[i].position;	killed by test_tilecollision	killed by test_tilecollision	
+src/core/TileGrid.cpp	604-604	++agreeing;	killed by test_tilecollision	killed by test_tilecollision	
+src/core/TileGrid.cpp	606-606	points[0].position = hasReference ? reference : sum / static_cast<float>(agreeing);	killed by test_tilecollision	killed by test_tilecollision	
+src/core/TileGrid.cpp	607-607	count = 1;	killed by test_tilecollision	killed by test_tilecollision	
+src/core/TileGrid.cpp	608-608	speculative = true;	killed by test_tilecollision	killed by test_tilecollision	
+src/core/TileGrid.cpp	609-609	return;	killed by test_tilecollision	killed by test_tilecollision	
+src/core/TileGrid.cpp	613-613	if (m_candidates[i].penetration >= 0.0f) m_candidates[live++] = m_candidates[i];	killed by test_character, test_tilecollision	killed by test_character, test_tilecollision	
+src/core/TileGrid.cpp	615-615	m_count = live;	killed by test_tilecollision	killed by test_tilecollision	
+src/core/TileGrid.cpp	619-619	count = m_count;	killed by test_character, test_tilecollision	killed by test_character, test_tilecollision	
+src/core/TileGrid.cpp	620-620	return;	killed by test_character, test_tilecollision	killed by test_character, test_tilecollision	
+src/core/TileGrid.cpp	626-626	count = kept;	killed by test_tilecollision	killed by test_tilecollision	
+src/core/TileGrid.cpp	647-647	flushStaged(context);	killed by test_tilecollision	killed by test_tilecollision	
+src/core/TileGrid.cpp	664-664	flushStaged(context);	killed by test_tilecollision	killed by test_tilecollision	
+src/core/TileGrid.cpp	692-692	flushStaged(context);	killed by test_tilecollision	killed by test_tilecollision	
+src/core/TileGrid.cpp	131-131	if (corrected != nullptr) *corrected = true;	killed by test_tilecollision	killed by test_tilecollision	
+src/core/TileGrid.cpp	159-159	if (!seamRule(covered, column, row, contact.position, contact.normal, &corrected) || corrected) continue;	killed by test_tilecollision	killed by test_tilecollision	
+src/core/TileGrid.cpp	165-165	if (!OneWay::AcceptsContact(glm::vec3(0.0f, 1.0f, 0.0f), contact.normal, moverThere - surfaceThere, contact.penetration, one.dt, one.embedLimit, one.riseSpeed)) continue;	killed by test_tilecollision	killed by test_tilecollision	
+src/core/TileGrid.cpp	187-187	if ((covered & (1u << face)) == 0u) continue;	killed by test_tilecollision	killed by test_tilecollision	
+src/core/TileGrid.cpp	190-190	if (neighbourColumn < 0 || neighbourRow < 0 || neighbourColumn >= static_cast<int>(map.width) || neighbourRow >= static_cast<int>(map.height)) continue;	SURVIVED	stays	equivalent: a covered face is one that a neighbour INSIDE the map covers (coveredFaces looks nowhere else), so the bounds test is never false for a face that reaches this loop
+src/core/TileGrid.cpp	199-199	if (!any) return false;	SURVIVED	stays	equivalent: collideCell's only call has `covered != 0` and every covered face has its neighbour in the map, so `any` is always true (the Solid-only filter that made it false for a slope's leg is what 990640e removed)
+src/core/TileGrid.cpp	202-202	out.halfExtent = glm::vec3((high[0] - low[0]) * 0.5f, (high[1] - low[1]) * 0.5f, collider.thickness * 0.5f);	killed by test_tilecollision	killed by test_tilecollision	
+src/core/TileGrid.cpp	229-229	if (!seamlessCell(context.map, context.collider, column, row, covered, wider.obb)) return;	killed by test_tilecollision	killed by test_tilecollision	
+src/core/TileGrid.cpp	245-253	TileGrid::ForEachCandidate(map, collider, low, high, [&](uint32_t column, uint32_t row, const TileGrid::ShapeInfo& info) { if (options.skipCount > 0) { const uint32_t cell = row * map.width + column; 	killed by test_character, test_tilecollision	killed by test_character, test_tilecollision	
+src/core/TileGrid.cpp	403-403	Compact();	killed by test_tilecollision	killed by test_tilecollision	
+src/core/MovingPlatformSystem.cpp	132-132	if (rigid == nullptr || !rigid->isKinematic) return;	killed by test_tilecollision	killed by test_tilecollision	
+src/core/MovingPlatformSystem.cpp	133-133	rigid->velocity = glm::vec3(0.0f);	killed by test_tilecollision	killed by test_tilecollision	
+src/core/MovingPlatformSystem.cpp	134-134	rigid->angularVelocity = glm::vec3(0.0f);	killed by test_tilecollision	killed by test_tilecollision	
+src/core/MovingPlatformSystem.cpp	145-145	if (!registry.all_of<RigidBodyComponent>(entity)) registry.emplace<RigidBodyComponent>(entity).isKinematic = true;	killed by test_tilecollision	killed by test_tilecollision	
+src/core/MovingPlatformSystem.cpp	164-164	Halt(registry, entity);	killed by test_tilecollision	killed by test_tilecollision	
+src/core/MovingPlatformSystem.cpp	165-165	continue;	killed by test_tilecollision	killed by test_tilecollision	
+src/core/MovingPlatformSystem.cpp	142-142	platform.waypoints = {here, here + glm::vec3(4.0f, 0.0f, 0.0f)};	killed by test_tilecollision	killed by test_tilecollision	
+src/core/TiledImport.cpp	76-76	if (relative.empty() || relative.find() != std::string::npos) return false;	SURVIVED	killed by test_tilemap (879c9f4)	
+src/core/TiledImport.cpp	77-77	if (relative[0] ==  || relative[0] ==  || relative.find() != std::string::npos) return false;	SURVIVED	killed by test_tilemap (879c9f4)	
+src/core/TiledImport.cpp	83-83	if (end == std::string::npos) end = text->size();	killed by test_tilemap	killed by test_tilemap	
+src/core/TiledImport.cpp	86-86	if (parts.empty()) return false;	killed by test_tilemap	killed by test_tilemap	
+src/core/TiledImport.cpp	87-87	parts.pop_back();	killed by test_tilemap	killed by test_tilemap	
+src/core/TiledImport.cpp	89-89	parts.push_back(part);	killed by test_tilemap	killed by test_tilemap	
+src/core/TiledImport.cpp	91-91	start = end + 1;	killed by test_tilemap	killed by test_tilemap	
+src/core/TiledImport.cpp	94-94	if (parts.empty()) return false;	SURVIVED	killed by test_tilemap (879c9f4)	
+src/core/TiledImport.cpp	95-95	out.clear();	SURVIVED	stays	equivalent: resolveInside's one caller passes a fresh, empty string
+src/core/TiledImport.cpp	122-122	if (c >=  && c <= ) letters += static_cast<char>(c -  + );	does not compile	does not compile (not a statement of the sweep: a dangling else)	
+src/core/TiledImport.cpp	125-125	if (letters == ) return TileShape::Solid;	killed by test_tilemap	killed by test_tilemap	
+src/core/TiledImport.cpp	126-126	if (letters == ) return TileShape::OneWayTop;	killed by test_tilemap	killed by test_tilemap	
+src/core/TiledImport.cpp	127-127	if (letters == ) return TileShape::Slope45;	killed by test_tilemap	killed by test_tilemap	
+src/core/TiledImport.cpp	161-161	if (!resolveInside(imageDirectory, image, inside)) return refuse( + image + );	killed by test_tilemap	killed by test_tilemap	
+src/core/TiledImport.cpp	162-162	out.image = join(baseDir, inside);	killed by test_tilemap	killed by test_tilemap	
+src/core/TiledImport.cpp	200-200	if (!wholeNumber(tile[], 0, kMaxTilesetTiles, id)) continue;	killed by test_tilemap	killed by test_tilemap	
+src/core/TiledImport.cpp	203-203	if (!name.empty() && pastTheEnd.size() < 8) pastTheEnd.push_back(std::to_string(id));	killed by test_tilemap	killed by test_tilemap	
+src/core/TiledImport.cpp	204-204	continue;	SURVIVED	stays	stays, and is the one with a consequence: this `continue` is the only guard of `shapes[id]` for an id past the tileset's tile count, a write past the end of a vector of tileCount bytes; a Release run does not see a write that small beyond a vector, and no suite of this tree runs the hardened operator[]: the asan step (-D_GLIBCXX_ASSERTIONS) aborts on it (not run here, the orchestrator's)
+src/core/TiledImport.cpp	208-208	if (!name.empty() && unknown.size() < 8 && std::find(unknown.begin(), unknown.end(), name) == unknown.end()) unknown.push_back(name);	killed by test_tilemap	killed by test_tilemap	
+src/core/TiledImport.cpp	209-209	continue;	killed by test_tilemap	killed by test_tilemap	
+src/core/TiledImport.cpp	220-221	SUPERSONIC_LOG_WARN() <<  << displayName <<  << list(unknown) << << (classified ?  : );	killed by test_tilemap	killed by test_tilemap	
+src/core/TiledImport.cpp	224-224	SUPERSONIC_LOG_WARN() <<  << displayName <<  << list(pastTheEnd) <<  << out.tileCount << ;	killed by test_tilemap	killed by test_tilemap	
+src/core/TiledImport.cpp	288-288	if (map.tilesets[middle].firstGid <= gid) low = middle + 1;	does not compile	does not compile (not a statement of the sweep: a dangling else)	
+src/core/TiledImport.cpp	330-330	if (!readLayers(layer[].AsArray(), depth + 1, map, sortKey, totalCells, error)) return false;	killed by test_tilemap	killed by test_tilemap	
+src/core/TiledImport.cpp	356-356	totalCells += width * height;	killed by test_tilemap	killed by test_tilemap	
+src/core/TiledImport.cpp	358-358	error =  + out.name +  + std::to_string(kMaxMapCells) +  + std::to_string(totalCells) + ;	killed by test_tilemap	killed by test_tilemap	
+src/core/TiledImport.cpp	470-470	if (!readTileset(external, firstGid, external[].AsString(source), map, baseDir, sourceDirectory, tileset, why)) return fail(why);	killed by test_tilemap	killed by test_tilemap	
+src/core/TiledImport.cpp	482-482	if (!readLayers(root[].AsArray(), 0, map, sortKey, totalCells, error)) return fail(error);	killed by test_tilemap	killed by test_tilemap	
+src/core/TiledImport.cpp	518-518	slots.clear();	SURVIVED	stays	equivalent: the reset loop at the end of a chunk walks the stale slots too and sets entries that are already -1; it costs time only
+src/core/TiledImport.cpp	523-523	if (gid == 0u) continue;	SURVIVED	stays	equivalent: `if (owner < 0)` covers a gid of 0 (no tileset has it), and validateGids has refused a gid under the first tileset's first gid before piecesOf sees one
+src/core/TiledImport.cpp	525-525	if (owner < 0) continue;	SURVIVED	stays	equivalent: validateGids has refused a gid no tileset owns before piecesOf runs, and a gid of 0 is the line above
+src/core/TiledImport.cpp	527-527	slotOf[static_cast<size_t>(owner)] = static_cast<int>(out.size());	killed by test_tilemap	killed by test_tilemap	
+src/core/TiledImport.cpp	528-528	slots.push_back(out.size());	killed by test_tilemap	killed by test_tilemap	
+src/core/TiledImport.cpp	530-530	piece.tileset = static_cast<size_t>(owner);	killed by test_tilemap	killed by test_tilemap	
+src/core/TiledImport.cpp	531-531	piece.chunkIndex = static_cast<size_t>(rowStart / chunk) * across + columnStart / chunk;	SURVIVED	stays	equivalent: the pieces are appended in the order the chunks are walked (row-major) and the sort is stable, so within a tileset the key repeats what the walk already gives (the order across tilesets is the other key, R47)
+src/core/TiledImport.cpp	532-532	piece.columnStart = columnStart;	killed by test_tilemap	killed by test_tilemap	
+src/core/TiledImport.cpp	533-533	piece.rowStart = rowStart;	killed by test_tilemap	killed by test_tilemap	
+src/core/TiledImport.cpp	534-534	piece.width = cw;	killed by test_tilemap	killed by test_tilemap	
+src/core/TiledImport.cpp	535-535	piece.height = ch;	killed by test_tilemap	killed by test_tilemap	
+src/core/TiledImport.cpp	538-538	piece.tilemap.atlasColumns = tileset.columns;	killed by test_tilemap	killed by test_tilemap	
+src/core/TiledImport.cpp	539-539	piece.tilemap.atlasRows = (tileset.tileCount + tileset.columns - 1) / tileset.columns;	killed by test_tilemap	killed by test_tilemap	
+src/core/TiledImport.cpp	540-540	piece.tilemap.Resize(cw, ch);	killed by test_tilemap	killed by test_tilemap	
+src/core/TiledImport.cpp	542-542	out.push_back(std::move(piece));	killed by test_tilemap	killed by test_tilemap	
+src/core/TiledImport.cpp	546-546	out[static_cast<size_t>(slotOf[static_cast<size_t>(owner)])].tilemap.Set(column, row, TilemapComponent::MakeCell(gid - tileset.firstGid, (raw & kFlipHorizontal) != 0u, (raw & kFlipVertical) != 0u));	killed by test_tilemap	killed by test_tilemap	
+src/core/TiledImport.cpp	567-567	pieces.clear();	SURVIVED	killed by test_tilemap (879c9f4)	
+src/core/TiledImport.cpp	568-568	piecesOf(layer, map, chunk, false, pieces);	killed by test_tilemap	killed by test_tilemap	
+src/core/TiledImport.cpp	570-570	++cost.entities;	killed by test_tilemap	killed by test_tilemap	
+src/core/TiledImport.cpp	571-571	cost.cells += static_cast<uint64_t>(piece.width) * piece.height;	killed by test_tilemap	killed by test_tilemap	
+src/core/TiledImport.cpp	586-587	SUPERSONIC_LOG_ERROR() <<  << cost.entities <<  << cost.cells << << kMaxInstancedEntities <<  << kMaxInstancedCells << ;	SURVIVED	killed by test_tilemap (879c9f4)	
+src/core/TiledImport.cpp	593-593	pieces.clear();	killed by test_tilemap	killed by test_tilemap	
+src/core/TiledImport.cpp	594-594	piecesOf(layer, map, chunk, true, pieces);	killed by test_tilemap	killed by test_tilemap	
+src/core/TiledImport.cpp	596-596	std::stable_sort(pieces.begin(), pieces.end(), [](const Piece& a, const Piece& b) { return a.tileset != b.tileset ? a.tileset < b.tileset : a.chunkIndex < b.chunkIndex; });	killed by test_tilemap	killed by test_tilemap	
+src/core/TiledImport.cpp	604-604	if (usedCount > 1) name +=  + tileset.name + ;	killed by test_tilemap	killed by test_tilemap	
+src/core/TiledImport.cpp	605-605	if (layer.width > chunk || layer.height > chunk) name +=  + std::to_string(piece.columnStart / chunk) +  + std::to_string(piece.rowStart / chunk) + ;	killed by test_tilemap	killed by test_tilemap	
+src/core/TiledImport.cpp	606-606	registry.emplace<TagComponent>(entity, name);	killed by test_tilemap	killed by test_tilemap	
+src/core/TiledImport.cpp	611-612	transform.position = glm::vec3(static_cast<float>(piece.columnStart) * unitX + layer.offsetX / pixelsPerUnit, -static_cast<float>(piece.rowStart) * unitY - layer.offsetY / pixelsPerUnit, 0.0f);	killed by test_tilemap	killed by test_tilemap	
+src/core/TiledImport.cpp	616-616	transform.scale = glm::vec3(unitX, unitY, std::max(unitX, unitY));	killed by test_tilemap	killed by test_tilemap	
+src/core/TiledImport.cpp	618-618	warnedNonSquare = true;	SURVIVED	killed by test_tilemap (879c9f4)	
+src/core/TiledImport.cpp	619-619	SUPERSONIC_LOG_WARN() <<  << map.tileWidth <<  << map.tileHeight <<  << std::max(unitX, unitY) << ;	killed by test_tilemap	killed by test_tilemap	
+src/core/TiledImport.cpp	621-621	registry.emplace<TilemapComponent>(entity, std::move(piece.tilemap));	killed by test_tilemap	killed by test_tilemap	
+src/core/TiledImport.cpp	622-622	registry.emplace<MaterialComponent>(entity).albedoTexturePath = tileset.image;	killed by test_tilemap	killed by test_tilemap	
+src/core/TiledImport.cpp	624-624	renderable.sortKey = layer.sortKey;	killed by test_tilemap	killed by test_tilemap	
+src/core/TiledImport.cpp	625-625	renderable.isVisible = layer.visible;	killed by test_tilemap	killed by test_tilemap	
+src/core/TiledImport.cpp	626-626	if (!tileset.shapes.empty()) registry.emplace<TilemapColliderComponent>(entity).shapes = tileset.shapes;	killed by test_tilemap	killed by test_tilemap	
+src/core/TiledImport.cpp	627-627	made.push_back(entity);	killed by test_tilemap	killed by test_tilemap	
+src/core/CharacterController.cpp	378-378	caster.options.acceptPart = &acceptPartHit;	killed by test_character	killed by test_character	
+src/core/PhysicsQueries.cpp	1016-1016	options.skipCells = skipCells;	killed by test_character	killed by test_character	
+src/core/PhysicsQueries.cpp	1017-1017	options.skipCount = skipCount;	killed by test_character	killed by test_character	
+src/core/PhysicsQueries.cpp	1619-1619	if (skipCells[i] == row * target.tiles->width + column) return;	killed by test_character, test_tilecollision	killed by test_character, test_tilecollision	
+src/core/PhysicsQueries.cpp	1664-1664	if (target.kind != QueryShape::Kind::TileGrid || options.acceptPart == nullptr) return castAgainstOnce(target, probe, caster, motion, length, options, out, nullptr, 0);	killed by test_tilecollision	killed by test_tilecollision	
+src/core/PhysicsQueries.cpp	1669-1669	if (!castAgainstOnce(target, probe, caster, motion, length, options, hit, refused, refusedCount)) return false;	killed by test_character, test_tilecollision	killed by test_character, test_tilecollision	
+src/core/PhysicsQueries.cpp	1671-1671	out = hit;	killed by test_character, test_tilecollision	killed by test_character, test_tilecollision	
+src/core/PhysicsQueries.cpp	1674-1674	if (refusedCount >= ShapeCastOptions::kMaxRefusedParts) return false;	killed by test_tilecollision	killed by test_tilecollision	
+src/core/PhysicsQueries.cpp	1675-1675	refused[refusedCount++] = hit.part;	killed by test_character, test_tilecollision	killed by test_character, test_tilecollision	
+src/core/PhysicsSystem.cpp	1718-1718	tileOptions.oneWay.moverVelocity = moverMoves ? intoGrid * shape.rigid->velocity * inverseScale : glm::vec3(0.0f);	killed by test_tilecollision	killed by test_tilecollision	
+src/core/PhysicsSystem.cpp	1719-1719	tileOptions.oneWay.moverSpin = moverMoves ? intoGrid * shape.rigid->angularVelocity : glm::vec3(0.0f);	killed by test_tilecollision	killed by test_tilecollision	
+src/core/PhysicsSystem.cpp	1720-1720	tileOptions.oneWay.moverCentre = toGrid(shape.centre);	killed by test_tilecollision	killed by test_tilecollision	
+src/core/PhysicsSystem.cpp	1721-1721	tileOptions.oneWay.surfaceVelocity = mapMoves ? intoGrid * grid.rigid->velocity * inverseScale : glm::vec3(0.0f);	killed by test_tilecollision	killed by test_tilecollision	
+src/core/PhysicsSystem.cpp	1722-1722	tileOptions.oneWay.surfaceSpin = mapMoves ? intoGrid * grid.rigid->angularVelocity : glm::vec3(0.0f);	killed by test_tilecollision	killed by test_tilecollision	
+src/core/PhysicsSystem.cpp	1723-1723	tileOptions.oneWay.surfaceCentre = toGrid(grid.centre);	killed by test_tilecollision	killed by test_tilecollision	
+src/core/PhysicsSystem.cpp	1726-1726	tileOptions.oneWay.riseSpeed = OneWay::kRiseSpeed * inverseScale;	killed by test_tilecollision	killed by test_tilecollision	
+src/core/TileGrid.cpp (at 8f2a52e, before 990640e)	190-190	if (TileGrid::ShapeAt(map, collider, ...).shape != TileShape::Solid) continue;	SURVIVED	fixed: a real hole, answered by 990640e (the statement is gone; the case is in testABodySunkPastTheSurfaceAtASeamIsPushedOutThroughWhatIsExposed)	

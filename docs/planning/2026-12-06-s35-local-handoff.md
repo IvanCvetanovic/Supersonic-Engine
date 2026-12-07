@@ -37,22 +37,25 @@ GCC 13.3 on glibc 2.39, x64, Release, `SUPERSONIC_WERROR=ON`, Mesa lavapipe unde
 |---|---|
 | `SUPERSONIC_WERROR=ON` Release build of every target, GCC 13.3 and Clang 18.1.3 | no warning on either |
 | `ctest` over the whole tree (`SUPERSONIC_REQUIRE_DEVICE=1` under `xvfb-run`) | 86 of 86 on both compilers; `test_hotreload` Skipped (root), `test_activation` Skipped (no audio voice) |
-| `test_tilecollision` (new) | 684 checks, 0 failures; prints the tile world's hash and a line about the ray walk (step 3), equal on GCC and Clang |
-| `test_tilemap` 529 (the importer), `test_serialize` 944, `test_undo` 275, `test_character` 2144, `test_debugdraw` 360, `test_simdriver` 1884 | 0 failures each |
+| `test_tilecollision` (new) | 893 checks (684 before the review pass), 0 failures; prints the tile world's hash and a line about the ray walk (step 3), equal on GCC and Clang |
+| `test_tilemap` 642 (the importer), `test_serialize` 944, `test_undo` 275, `test_character` 2154, `test_debugdraw` 360, `test_simdriver` 1870 with no plugin beside it (Skipped, 1884 with one) | 0 failures each |
 | `tools/check.sh docs` | the counts (84 suites), the badge, the table, the registrations, every path a document names, the tick's step names, the shader pin and the golden tables agree |
 | `SUPERSONIC_REQUIRE_DISPLAY=1 tools/check.sh replay` | exit 0: the eleven pinned recordings reproduce and a one-byte change in each is caught at the right tick; the seed, stall and hold probes pass |
-| `options`, `bench`, `frames`, `speed`, `validation`, `fixtures` | exit 0 (a game's view of the engine; the four held bench checksums; the startup paths; `[Counts]` and `[Sim]` of the four speed scenes exact; layers proven loaded and the controls failed; 11 of 11 pictures) |
+| `bench`, `speed` (after the review pass) | exit 0 (the four held bench checksums and the six old lines equal to the base, `tiles 69a943d4e66d9aeb`; `[Counts]` and `[Sim]` of the four speed scenes exact) |
+| `options`, `frames`, `validation`, `fixtures` (on the card's tip, not again after the review pass: it changed no CMake file, shader, renderer or tick step) | exit 0 (a game's view of the engine; the startup paths; layers proven loaded and the controls failed; 11 of 11 pictures) |
 | The corpus, 29 lines, against `/home/user/corpus-base-w1` | `trace`, `recording.replay` and `exit` identical on all 29 lines (70 files), twice; the full-file form differs only where S2's plugin registers its two new scripts |
 | `tools/verify-replay.sh --scene tests/smoke/tile_world.scene` | reproduces 180 of 180 ticks, windowed (packaged) and headless, with the same four checkpoints; the corrupted checkpoint is caught at tick 180 and at 60 |
-| `physics_bench`, seven lines | the six old lines equal to the base (`e51a56b`) built on this box; `tiles 9368f9c545ce3110` is new |
-| Mutants and statement-deletion sweep | `docs/planning/2026-12-06-s35-mutants/README.md` (92 named defects, 92 of 92 caught on the final run; 550 statements, 194 survived the first pass, 63 stay, each with a reason) |
+| `physics_bench`, seven lines | the six old lines equal to the base (`e51a56b`) built on this box; `tiles 69a943d4e66d9aeb` is new (the card's own scene; `9368f9c545ce3110` before the review pass) |
+| Mutants and statement-deletion sweep | `docs/planning/2026-12-06-s35-mutants/README.md` (92 named defects, 92 of 92 caught on the final run; 550 statements, 194 survived the first pass, 62 stay, each with a reason) and, for the review pass, `docs/planning/2026-12-07-s35-mutants/README.md` (62 named defects, 60 caught on the final run and 2 equivalent; the sweep of the pass's own statements) |
+| **The review pass (7 December 2026)** | the findings of four reviewers (28), each reproduced and fixed or rejected with evidence: the card's "As built" has the list. **It moved the tile scene's checkpoints** at ticks 60, 120 and 180 (step 3 and step 6 have the new values; tick 0 and the tile world of `test_tilecollision` did not move) |
 
 
 ## What the cloud could not check
 
 MSVC (no compiler here); a second CPU (every number below is the cloud's alone until the laptops agree); a real GPU (nothing here draws a map, and the Inspector sections and the Import popup are ImGui widgets nobody
 looked at); **a map exported by Tiled** (the importer was held against JSON written by hand); **the feel of a one-way platform, a slope and a platform ride, which only a person can judge**; the games (neither
-repository is on this machine); `libc++`, arm64, macOS, Android.
+repository is on this machine); `libc++`, arm64, macOS, Android; **`tools/check.sh asan`** (no AddressSanitizer tree was built by the cloud agent: the orchestrator's step; the review pass's sweep left one statement that only the hardened
+`operator[]` of that step sees, `TiledImport.cpp:204`, the guard of a write past a tileset's tile count: with the statement as it is in the tree the step must be clean).
 
 ## What to run, in order
 
@@ -110,10 +113,10 @@ cmake -S . -B build-bench -DSUPERSONIC_BUILD_BENCHMARKS=ON; cmake --build build-
 tile world hash after 600 ticks: 52b866576c32a77a (checkpoints 93d568b012a9e5f6 aa53501b0bc9c22f eae26c0974722665 52b866576c32a77a)
 ray walk against exhaustive search: 3200 rays, 878 hits, 867 compared cell by cell, 18 corner grazes the walk does not visit
 checkpoint 0 e74cb6683ec8acaf
-checkpoint 60 157229081688db1a
-checkpoint 120 0def2d1b51c3def9
-checkpoint 180 c277219b3249e50d
-tiles      <ms> ms/step  checksum 9368f9c545ce3110
+checkpoint 60 00c8bcfc6d9a22cc
+checkpoint 120 a137efa9511b2649
+checkpoint 180 b18ad28258537230
+tiles      <ms> ms/step  checksum 69a943d4e66d9aeb
 ```
 and `physics_bench`'s other six lines equal to the base's built on the same machine (`git worktree add ../base e51a56b`, the same commands there): the cloud's are `d4249878ec95c880 cbcced82187a528c 1742f35dae6322aa 3c82297a7731e98e`
 and the printed `exact 16b9f2fe6af13f97`, `casts 7ba98c5d509342f9`. **A failure means:** a different last bit somewhere in the tile narrowphase, the platform advance or the tick: **the finding the pins exist to make** (say
@@ -160,7 +163,7 @@ no physics body of their own (the map is static); a non-uniform scale is collide
 
 ```bash
 bash tools/verify-replay.sh --exe build/Release/SupersonicEngine.exe --packaged --scene tests/smoke/tile_world.scene --frames 180 \
-    --expect-checkpoints 0:e74cb6683ec8acaf,60:157229081688db1a,120:0def2d1b51c3def9,180:c277219b3249e50d
+    --expect-checkpoints 0:e74cb6683ec8acaf,60:00c8bcfc6d9a22cc,120:a137efa9511b2649,180:b18ad28258537230
 bash tools/verify-replay.sh --headless --exe build/Release/SupersonicHeadless.exe --scene tests/smoke/tile_world.scene --frames 180
 ```
 ```powershell
@@ -179,6 +182,24 @@ Magic Portals' suites on the laptop that holds `out/` (`test_mp_timebase`, `test
 
 [2026-12-05-local-testing-queue.md](2026-12-05-local-testing-queue.md) is the index. This file does NOT edit it: the rows for it are at the foot of this file ("Rows for the queue"), for whoever appends them.
 
+### 9. What the review pass changed, to look at (a person, once, ten minutes, in the editor)
+
+The review pass fixed things that tests hold and that a person can see go wrong; this is the look.
+
+1. **A small fast ball over a seam.** In `tests/smoke/tile_world.scene`'s floor (or any map with a solid collider and a table of solid), add a sphere of radius 0.1 with the default restitution and drop it from 3 to 6 m onto the floor
+   at a column seam (x = 3.00, 4.00...), a dozen times, moving it along the seam a little each time. **Expect:** every ball lands and rests on the floor (before the pass, about one in five fell through). Then drop one a few centimetres past a seam:
+   it lands with no sideways kick and no spin.
+2. **A map imported at a small tile size.** In Tiled, a map of 8 x 8 pixel tiles with a `solid` floor; File > Import Tiled Map... with 'Pixels per unit' 16 (the default), and drop a ball on it. **Expect:** it rests ON the drawn floor, not above it
+   (the collision grid used to be twice the size it was drawn at).
+3. **A one-way row and a solid ceiling in ONE map.** A level of one tilemap with a `oneway` row and a `solid` ceiling above it; press Play and jump a character (the controller's demo scene, or your own) up through the row into the ceiling. **Expect:** it
+   passes the one-way row and is stopped by the ceiling (before the pass, the whole map was ignored for that jump and the character went through the ceiling), and walks past a one-way ledge into a wall of the same map and is stopped by it.
+4. **A lift of one-way tiles.** A map of four `oneway` cells with a Rigid Body (Kinematic) and a Moving Platform going up, a crate on it. **Expect:** the crate rides it (before the pass it fell through).
+5. **Add Component > Moving Platform on a crate** (a body that is not Kinematic). **Expect:** the crate stays dynamic and the log says why; the Moving Platform section's 'Make it Kinematic' button does it on purpose. Remove Component on a platform that is
+   carrying something stops it carrying.
+6. **A tileset class typed as a person types it.** In Tiled give a tile the class `Solid` (capital) and another `Water`: **Expect:** the first is solid; the log says that `Water` is not a class the importer knows.
+
+**A failure means:** the item's own sentence; say which of the six and what you saw.
+
 ## Rows for the queue
 
 For whoever appends them to `docs/planning/2026-12-05-local-testing-queue.md` (its Section 3 format: row, what, where, who, expect); Section 8 of the queue says each wave appends its rows as W1.nn, so the numbers below are
@@ -188,11 +209,13 @@ S35's own and are renumbered there.
 |---|---|---|---|---|
 | S35.01 | Both games grepped for the new names | both | agent | nothing |
 | S35.02 | Build and run every suite, MSVC, Debug and Release | both | agent | 86 entries; zero warnings |
-| S35.03 | The numbers `test_tilecollision` prints, the tile scene's four checkpoints through `SupersonicHeadless`, and `physics_bench`'s `tiles` line and the six old ones against the base | both | agent | the cloud's lines in step 3 |
+| S35.03 | The numbers `test_tilecollision` prints, the tile scene's four checkpoints through `SupersonicHeadless` (the review pass's values), and `physics_bench`'s `tiles` line and the six old ones against the base | both | agent | the cloud's lines in step 3 |
 | S35.04 | **A map exported by Tiled** in four layer formats and an external `.tsj`, imported | one | person with Tiled | step 4's Expect |
 | S35.05 | The eyes session on `tile_world.scene`: one-way, slopes, seams, the lift, the outline, the Inspector, undo | one | eyes | the Outcome's lines |
 | S35.06 | `verify-replay.sh` on the tile scene with a GPU, packaged and headless | one | agent | reproduces; the corrupted checkpoint caught |
 | S35.07 | Both games' suites against this branch as the engine pin | both | agent | no golden moves |
+| S35.08 | The review pass's eyes items (step 9): a small fast ball over a seam, a map imported at 8 pixels, a one-way row under a solid ceiling of ONE map, a lift of one-way tiles, the Add Component menu on a crate | one | eyes | step 9's Expect |
+| S35.09 | `tools/check.sh asan` on this branch (the importer's hostile tilesets and the tile branch included) | cloud or any | orchestrator | clean; ONE statement is held by it alone (`TiledImport.cpp:204`, the sweep ledger) |
 
 ## Outcome
 

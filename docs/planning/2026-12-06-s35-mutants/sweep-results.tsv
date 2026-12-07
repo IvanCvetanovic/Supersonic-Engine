@@ -516,7 +516,7 @@ src/core/PhysicsSystem.cpp	1460-1460	proxies.push_back(proxy);	killed by test_ti
 src/core/PhysicsSystem.cpp	1694-1694	if (aSurface && bSurface) continue;	SURVIVED	survives (1 pass)	the guard of two surfaces: the broadphase has already dropped a pair of two immovable proxies
 src/core/PhysicsSystem.cpp	1698-1698	if (!grid.tiles || !grid.tileCollider) continue;	SURVIVED	survives (1 pass)	a body of this shape is made with its map and collider
 src/core/PhysicsSystem.cpp	1709-1709	tileOptions.margin = pairMargin * inverseScale;	killed by test_tilecollision	killed by test_tilecollision	
-src/core/PhysicsSystem.cpp	1710-1710	tileOptions.stableContactOrder = settings.stableContactOrder;	SURVIVED	survives (1 pass)	the setting is handed to the hull narrowphase, whose order of contacts the map's manifold does not depend on (the spread is held independent of the order cells and contacts arrive in); it is passed so that a hull narrowphase that does depend on it gets it
+src/core/PhysicsSystem.cpp	1710-1710	tileOptions.stableContactOrder = settings.stableContactOrder;	SURVIVED	killed by test_tilecollision (review pass)	
 src/core/PhysicsSystem.cpp	1712-1712	tileOptions.oneWay.active = true;	killed by test_tilecollision	killed by test_tilecollision	
 src/core/PhysicsSystem.cpp	1713-1713	tileOptions.oneWay.relativeVelocity = presentsVelocity(shape.rigid, shape) ? intoGrid * shape.rigid->velocity 	killed by test_tilecollision	killed by test_tilecollision	
 src/core/PhysicsSystem.cpp	1714-1714	tileOptions.oneWay.angularVelocity = presentsVelocity(shape.rigid, shape) ? intoGrid * shape.rigid->angularVel	killed by test_tilecollision	killed by test_tilecollision	

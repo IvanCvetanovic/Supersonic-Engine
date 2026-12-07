@@ -3548,7 +3548,8 @@ flat bodies. (8) **Parallel faces in `CollideHullHull`**: a pre-existing hole of
 S1's exceptions and joints** as every query does. (10) **The edge between two cells belongs to the cell on its right and below**, for a point and for a ray: `OverlapPoint` on the edge between a
 solid cell and an empty one on its right answers about the empty one, and a ray through the exact corner of four cells visits the cell across the vertical boundary and not the one across the horizontal (18 of
 3200 seeded rays in `test_tilecollision`'s comparison with an exhaustive search, 878 of which hit, touched a cell only at a lattice corner and did not hit it); both are held by a test as what they are.
-(11) **The way out of a sunk shape is asked only when nothing else of the call touches**, and only for `Solid` cells (a one-way slab and a slope that cover each other are refused as before): a ball sunk at a
+(11) **The way out of a sunk shape is asked only when nothing else of the call touches**, and only for `Solid` cells (a one-way slab and a slope that have their answer refused are not asked again; a `Solid` cell's covered side is extended through a slope's leg as through a solid: a ball sunk in a solid cell
+beside a slope's leg has the solid's exposed top as its way out): a ball sunk at a
 floor's seam AND touching a wall's face in the same call is held by the wall's contact and not the floor's, so it can keep sinking; and the cell is extended by one cell, so a shape buried more than about a cell
 in a thick region is pushed out of the nearest exposed face of that extension, which for a slab of the default thickness is its z face (a single box of the same size does that too), or, where two
 distances tie, by none (a probe: a ball 1.4 under a floor of four rows at a column seam, which no test holds). Not held by a test. (12) **A box that lands TILTED over a seam** (more than
@@ -3559,9 +3560,9 @@ box (`testACrateThatLandsTiltedOverSeamsSettlesLevelAndAsleepAsOnOneBox`).
 **What is pinned and what moved.** Nothing that existed: no scene has a tilemap collider, a one-way component or a moving platform, the hash folds the platform's fields only for an entity that has
 the component, and the pair chain's new branch is entered only by a pair with a map. The new pins are a tile world's four checkpoints over 600 ticks (`test_tilecollision`, ending
 `0x52b866576c32a77a`), and the scene `tests/smoke/tile_world.scene` (a floor, walls, a mound, a ramp, a one-way slab of four cells, a lift on a path and seven bodies), whose recording of 180
-ticks has the checkpoints `e74cb6683ec8acaf 157229081688db1a 0def2d1b51c3def9 c277219b3249e50d`, reproduced by `SupersonicHeadless` and by the windowed engine as a packaged game
+ticks has the checkpoints `e74cb6683ec8acaf 00c8bcfc6d9a22cc a137efa9511b2649 b18ad28258537230` (the last three moved once, inside the card, by its review pass: a body sunk at a seam now has a contact, and the one-way rule reads the map's own velocity; before it they were `157229081688db1a 0def2d1b51c3def9 c277219b3249e50d`, in `UPGRADING.md`), reproduced by `SupersonicHeadless` and by the windowed engine as a packaged game
 alike (`tools/verify-replay.sh --scene tests/smoke/tile_world.scene`, with `--headless` or `--packaged`; they are same-machine values until another CPU agrees, and `test_tilecollision` holds where
-each body of the scene ends). The `tiles` scene of `physics_bench` (a 256 x 64 map with 200 crates) prints its checksum (`9368f9c545ce3110`) and pins nothing: a timing has no pass or fail.
+each body of the scene ends). The `tiles` scene of `physics_bench` (a 256 x 64 map with 200 crates) prints its checksum (`69a943d4e66d9aeb`, `9368f9c545ce3110` before the review pass) and pins nothing: a timing has no pass or fail.
 
 ### 8. Concurrency
 
