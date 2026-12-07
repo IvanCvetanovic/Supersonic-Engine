@@ -41,11 +41,7 @@
  *       entry below; engine behaviour, which a plugin cannot tell from a signature);
  *       14.6 (card S5): destroyEntity destroys the entity AND EVERYTHING UNDER IT
  *       where it used to promote the children to roots (the 14.6 entry below);
- *       14.8 (card S2): shapeCast's resting band follows the scene's solver settings
-       where it was a constant measured at the defaults: the same number to the bit
-       at the defaults and wider where the settings rest a body deeper (the 14.8
-       entry below). No signature and no layout moved;
-       14.7 (card S3): raycast and isGrounded answer about the shapes the
+ *       14.7 (card S3): raycast and isGrounded answer about the shapes the
  *       solver collides and no longer about the world box of each, so what an
  *       existing call answers moved for a ray near a rotated box, a capsule or a
  *       hull, for a ray that begins inside a solid, for a tie and for a collider
@@ -53,6 +49,10 @@
  *       moved, and a plugin has no switch for the old answers. The alternative
  *       is a major bump, which refuses every plugin built before it; UPGRADING.md
  *       says what that would take;
+ *       14.8 (card S2): shapeCast's resting band follows the scene's solver settings
+ *       where it was a constant measured at the defaults: the same number to the bit
+ *       at the defaults and wider where the settings rest a body deeper (the 14.8
+ *       entry below). No signature and no layout moved;
  *   - every append bumps the minor and extends the pins at the foot of this
  *     file.
  * Every block is therefore a PREFIX of the engine's, which is what lets the
@@ -155,7 +155,7 @@
  *       destroy with destroyEntity left as it was. Neither game uses either call. A plugin built against 14.5 or earlier loads in an
  *       engine of 14.6 and reads a prefix of the world block; one built against 14.6 is refused by an older engine, which has
  *       not the three slots.
- *  14.5 - S1's physics and world appends (S3 and X1 took 14.7 and S2 will take 14.8; this minor is S1's alone). Physics gains FOUR slots:
+ *  14.5 - S1's physics and world appends (S3 and X1 took 14.7 and S2 took 14.8; this minor is S1's alone). Physics gains FOUR slots:
  *       raycastEx (raycast with a layer mask and a triggers flag), isGroundedEx (isGrounded with a layer mask), layerMask (a collision layer's mask by the name
  *       the scene gave it) and ignoreCollision (two entities pass through each other). World gains contactAtEx (contactAt with where the pair touched, how hard
  *       and how fast it was closing). The old raycast, isGrounded and contactAt keep their meaning exactly (every layer, triggers off for the two queries, no
@@ -244,7 +244,7 @@
  *                       moved down by one, as each does when the one before it lands.
  *  14.5 [S1]  LANDED    physics and world appends: new slots raycastEx, isGroundedEx, layerMask, ignoreCollision and
  *                       contactAtEx (raycast, isGrounded and contactAt stay as they are). The plan filed S1, S3, X1
- *                       and S2 under one minor; S1 took 14.5, S3 and X1 together took 14.7, and S2 will take 14.8.
+ *                       and S2 under one minor; S1 took 14.5, S3 and X1 together took 14.7, and S2 took 14.8.
  *  14.6 [S5]  LANDED    the world block's spawnPrefabEx (the token of the spawned root), setActive (queued) and isActive,
  *                       and destroyEntity taking the subtree (a meaning change taken as a minor, see its entry). The
  *                       table assigned S5 and S6 one minor for these and for setParent, parentOf and childrenOf; S5
