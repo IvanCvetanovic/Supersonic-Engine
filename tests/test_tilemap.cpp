@@ -1288,6 +1288,8 @@ static void testTiledEveryRefusalSaysItsOwnReason() {
     std::ofstream(dir / "array.tsj") << "[1,2]";
     std::ofstream(dir / "broken.tsj") << "{not json";
     std::ofstream(dir / "text.txt") << "{" << imageFields << "}";
+    std::ofstream(dir / "t.tsj") << "{" << imageFields << ",\"name\":\"T\"}";
+    std::ofstream(dir / "x:y.tsj") << "{" << imageFields << ",\"name\":\"T\"}";   // where a name may have a colon; a source that has one is refused whether or not it is there
     // A VALID tileset padded past the cap of an external file: refused for its size, and not for being nothing.
     std::ofstream(dir / "padded.tsj") << "{" << imageFields << "}" << std::string(9u * 1024u * 1024u, ' ');
     const std::string layer = layerJson("L", 4, 2, csvData(kGids));
@@ -1323,6 +1325,12 @@ static void testTiledEveryRefusalSaysItsOwnReason() {
         {"a source that is not a tileset file", mapJson(layer, "{\"firstgid\":1,\"source\":\"text.txt\"}", 4, 2), "not a .tsj"},
         {"a source of one letter", mapJson(layer, "{\"firstgid\":1,\"source\":\"j\"}", 4, 2), "not a .tsj"},
         {"a source that is not there", mapJson(layer, "{\"firstgid\":1,\"source\":\"gone.tsj\"}", 4, 2), "could not be read"},
+        {"an empty source", mapJson(layer, "{\"firstgid\":1,\"source\":\"\"}", 4, 2), "inside the map's folder"},
+        {"a source with a NUL in it", mapJson(layer, "{\"firstgid\":1,\"source\":\"t\\u0000.tsj\"}", 4, 2), "inside the map's folder"},
+        {"a source from the root", mapJson(layer, "{\"firstgid\":1,\"source\":\"/t.tsj\"}", 4, 2), "inside the map's folder"},
+        {"a source with a drive", mapJson(layer, "{\"firstgid\":1,\"source\":\"C:/t.tsj\"}", 4, 2), "inside the map's folder"},
+        {"a source with a colon in a file that is there", mapJson(layer, "{\"firstgid\":1,\"source\":\"x:y.tsj\"}", 4, 2), "inside the map's folder"},
+        {"a source that climbs out", mapJson(layer, "{\"firstgid\":1,\"source\":\"a/../../t.tsj\"}", 4, 2), "inside the map's folder"},
         {"a valid tileset past the cap of an external file", mapJson(layer, "{\"firstgid\":1,\"source\":\"padded.tsj\"}", 4, 2), "could not be read"},
         {"an external tileset that is not JSON", mapJson(layer, "{\"firstgid\":1,\"source\":\"broken.tsj\"}", 4, 2), "not JSON"},
         {"an external tileset that is an array", mapJson(layer, "{\"firstgid\":1,\"source\":\"array.tsj\"}", 4, 2), "not an object"},
@@ -1363,6 +1371,18 @@ static void testTiledEveryRefusalSaysItsOwnReason() {
         const bool refused = !TiledImport::Parse(refusal.json, dir.string(), map, error);
         CHECK_MSG(refused && mentions(error, refusal.phrase), std::string(refusal.what) + " is refused saying '" + refusal.phrase + "': " + (refused ? error : std::string("it was accepted")));
         CHECK_MSG(map.layers.empty() && map.tilesets.empty(), std::string(refusal.what) + " leaves nothing behind");
+    }
+    // With no folder named, the map's folder is the working directory: a relative source is read from it, and an ABSOLUTE source to a file that is there and valid is still refused.
+    {
+        TiledImport::Map map;
+        std::string error;
+        const std::string absolute = (dir / "t.tsj").generic_string();
+        CHECK_MSG(!TiledImport::Parse(mapJson(layer, "{\"firstgid\":1,\"source\":\"" + absolute + "\"}", 4, 2), "", map, error) && mentions(error, "inside the map's folder"), "an absolute path to a tileset that is there is refused even with no folder named: " + error);
+        const fs::path before = fs::current_path();
+        fs::current_path(dir);
+        const bool read = TiledImport::Parse(mapJson(layer, "{\"firstgid\":1,\"source\":\"t.tsj\"}", 4, 2), "", map, error);
+        fs::current_path(before);
+        CHECK_MSG(read && map.tilesets.size() == 1u, "and a relative one is read from the working directory: " + error);
     }
     std::error_code ignored;
     fs::remove_all(dir, ignored);
