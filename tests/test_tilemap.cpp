@@ -1219,6 +1219,50 @@ static void testTheImporterPlacesAndSizesWhatTheFileSays() {
     }
 }
 
+// A tile that is not square is drawn as the rectangle it is and collides as a SQUARE of its longer side (the collider has one scale), and the importer says so, once, in the log: 32 x 16
+// pixel tiles at 16 a unit are 2 x 1 units, the entity's scale is (2, 1, 2), and the solid cell in row 1 has its top where a square cell of 2 would, y = -2.
+static void testATileThatIsNotSquareCollidesAsASquareOfItsLongerSide() {
+    const std::string classes = "[{\"id\":0,\"class\":\"solid\"}]";
+    const std::vector<uint32_t> gids = {0, 0, 0, 0, 1, 0, 0, 1};
+    const auto widen = [](std::string json) {
+        const std::string key = "\"tilewidth\":16";
+        for (size_t at = json.find(key); at != std::string::npos; at = json.find(key, at + 1)) json.replace(at + key.size() - 2, 2, "32");
+        return json;
+    };
+    Log::Clear();
+    const TiledImport::Map map = parseOk(widen(mapJson(layerJson("Ground", 4, 2, csvData(gids)), widen(tilesetJson(1, "tiles", classes)), 4, 2)));
+    entt::registry registry;
+    const auto entities = TiledImport::Instantiate(registry, map);
+    CHECK_EQ(entities.size(), 1u);
+    if (entities.empty()) return;
+    CHECK_MSG(registry.get<TransformComponent>(entities[0]).scale == glm::vec3(2.0f, 1.0f, 2.0f), "the scale is the rectangle the tile is, and z the longer side: " + std::to_string(registry.get<TransformComponent>(entities[0]).scale.z));
+    const auto onto = PhysicsSystem::Raycast(registry, glm::vec3(1.0f, 20.0f, 0.0f), glm::vec3(0.0f, -1.0f, 0.0f), 100.0f);
+    CHECK_MSG(onto.hit && std::fabs(onto.distance - 22.0f) < 1.0e-3f, "and it collides as a square of 2: the top of the cell in row 1 is at y = -2: " + std::to_string(onto.distance));
+    size_t said = 0;
+    for (const Log::Entry& entry : Log::Snapshot()) said += (entry.level == Log::Level::Warning && entry.category == "TiledImport" && entry.message.find("not square") != std::string::npos) ? 1u : 0u;
+    CHECK_MSG(said == 1u, "and the importer says so once: " + std::to_string(said));
+}
+
+// The entities of a layer are made by TILESET and then by chunk, whatever order the cells were walked in: a layer whose first chunk holds only the SECOND tileset's tiles and whose second
+// chunk holds the first's makes the first tileset's entity first (the importer's order before the review pass's rewrite, and what a person who reads the hierarchy expects).
+static void testTheEntitiesOfALayerAreMadeByTilesetThenChunk() {
+    std::vector<uint32_t> gids(300u * 2u, 0u);
+    gids[0] = 9;                                 // column 0, row 0: the second tileset (first gid 9), in the first chunk
+    gids[1] = 9;
+    gids[static_cast<size_t>(280)] = 1;          // column 280, row 0: the first tileset, in the second chunk
+    gids[static_cast<size_t>(300) + 10] = 10;    // column 10, row 1: the second tileset again
+    gids[static_cast<size_t>(300) + 290] = 9;    // column 290, row 1: and the second tileset in the second chunk too
+    const TiledImport::Map map = parseOk(mapJson(layerJson("Mixed", 300, 2, csvData(gids)), tilesetJson(1, "first") + "," + tilesetJson(9, "second"), 300, 2));
+    entt::registry registry;
+    const auto made = TiledImport::Instantiate(registry, map);
+    CHECK_EQ(made.size(), 3u);
+    if (made.size() != 3u) return;
+    CHECK_MSG(registry.get<MaterialComponent>(made[0]).albedoTexturePath == "assets/maps/first.png" && registry.get<TransformComponent>(made[0]).position.x == 256.0f, "the first tileset's chunk (the second across) is made first: " + registry.get<MaterialComponent>(made[0]).albedoTexturePath);
+    CHECK_MSG(registry.get<MaterialComponent>(made[1]).albedoTexturePath == "assets/maps/second.png" && registry.get<TransformComponent>(made[1]).position.x == 0.0f, "then the second tileset's, the first chunk across");
+    CHECK_MSG(registry.get<MaterialComponent>(made[2]).albedoTexturePath == "assets/maps/second.png" && registry.get<TransformComponent>(made[2]).position.x == 256.0f, "and the second tileset's second chunk");
+    CHECK_MSG(registry.get<TagComponent>(made[0]).tag == "Mixed [first] (1,0)", "named by tileset and chunk: " + registry.get<TagComponent>(made[0]).tag);
+}
+
 static void testTiledBase64ZlibLayerDecodesToTheSameCells() {
     const std::vector<uint8_t> bytes = tileBytes(kGids);
     const std::string tilesets = tilesetJson(1, "tiles");
@@ -1772,8 +1816,10 @@ int main() {
 
     testTiledJsonCsvLayerBecomesCellsWithFlipsAndGids();
     testAnImportedMapIsSolidWhereItIsDrawn();
+    testATileThatIsNotSquareCollidesAsASquareOfItsLongerSide();
     testAMapIsHeldToATotalOfCellsAndToWhatItWouldInstance();
     testTheImporterPlacesAndSizesWhatTheFileSays();
+    testTheEntitiesOfALayerAreMadeByTilesetThenChunk();
     testATilesetFilesImageIsRelativeToTheTilesetFile();
     testTilesetClassesAreMatchedLikeAPersonTypesThemAndWhatIsNotKnownIsSaid();
     testTiledBase64ZlibLayerDecodesToTheSameCells();
