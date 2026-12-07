@@ -1434,8 +1434,8 @@ HUSK's nineteen animated models. What is left is here.
   collider keeps for the atlas indices. The same 3D solver serves it, locked to
   a plane for a 2D game, and what it does not do is written in ARCHITECTURE.md
   7q: a slope meeting a flat cell can leave a small bump, half slopes do not
-  exist, a map is one largest-axis scale, a body wider than about sixteen cells
-  keeps the first thirty-two candidate points, and the contact names the map,
+  exist, a map is one largest-axis scale, a body over so many cells that they give
+  more than thirty-two candidate points keeps the first thirty-two, and the contact names the map,
   not the cell. A map with no collider component is exactly what it was. And a
   map's mesh is
   keyed by its entity's index, so a mesh is left behind when the entity is

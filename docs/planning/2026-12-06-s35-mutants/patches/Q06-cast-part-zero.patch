@@ -1,0 +1,13 @@
+diff --git a/src/core/PhysicsQueries.cpp b/src/core/PhysicsQueries.cpp
+index 2400e9d..554d1ef 100644
+--- a/src/core/PhysicsQueries.cpp
++++ b/src/core/PhysicsQueries.cpp
+@@ -1626,7 +1626,7 @@ bool castAgainst(const QueryShape& target, const Probe& probe, const ShapeSweep:
+             // The nearest, the earlier cell on a tie (a strict compare, in row-major order).
+             if (!nearest.hit || swept.t < nearest.t) {
+                 nearest = swept;
+-                part = row * target.tiles->width + column;
++                part = 0;
+             }
+         });
+         if (nearest.hit) {

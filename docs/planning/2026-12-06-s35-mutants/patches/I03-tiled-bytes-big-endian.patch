@@ -1,0 +1,15 @@
+diff --git a/src/core/TiledImport.cpp b/src/core/TiledImport.cpp
+index 27804fa..bb3b5fd 100644
+--- a/src/core/TiledImport.cpp
++++ b/src/core/TiledImport.cpp
+@@ -214,8 +214,8 @@ bool decodeGids(const Json::Value& layer, const std::string& name, uint64_t cell
+ 
+     gids.resize(static_cast<size_t>(cells));
+     for (size_t i = 0; i < gids.size(); ++i) {
+-        gids[i] = static_cast<uint32_t>(bytes[i * 4]) | (static_cast<uint32_t>(bytes[i * 4 + 1]) << 8) | (static_cast<uint32_t>(bytes[i * 4 + 2]) << 16) |
+-                  (static_cast<uint32_t>(bytes[i * 4 + 3]) << 24);
++        gids[i] = static_cast<uint32_t>(bytes[i * 4 + 3]) | (static_cast<uint32_t>(bytes[i * 4 + 2]) << 8) | (static_cast<uint32_t>(bytes[i * 4 + 1]) << 16) |
++                  (static_cast<uint32_t>(bytes[i * 4]) << 24);
+     }
+     return true;
+ }

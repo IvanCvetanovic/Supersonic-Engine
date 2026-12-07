@@ -1,0 +1,13 @@
+diff --git a/src/core/TileGrid.cpp b/src/core/TileGrid.cpp
+index ca474b8..37b6d92 100644
+--- a/src/core/TileGrid.cpp
++++ b/src/core/TileGrid.cpp
+@@ -131,7 +131,7 @@ void addCell(Context& context, uint32_t column, uint32_t row, const TileGrid::Sh
+     const glm::vec3 normal = flip ? -found.normal : found.normal;
+     if (!finite3(normal)) return;
+ 
+-    const unsigned covered = context.options.seamRule ? coveredFaces(context.map, context.collider, column, row, info) : 0u;
++    const unsigned covered = 0u;
+     for (int i = 0; i < found.pointCount; ++i) {
+         TileGrid::Contact contact;
+         contact.position = found.points[i].position;

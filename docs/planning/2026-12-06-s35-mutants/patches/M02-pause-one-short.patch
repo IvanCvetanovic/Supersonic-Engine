@@ -1,0 +1,13 @@
+diff --git a/src/core/MovingPlatformSystem.cpp b/src/core/MovingPlatformSystem.cpp
+index 113cddf..802360f 100644
+--- a/src/core/MovingPlatformSystem.cpp
++++ b/src/core/MovingPlatformSystem.cpp
+@@ -121,7 +121,7 @@ void MovingPlatformSystem::Advance(MovingPlatformComponent& platform, float game
+         platform.along = 0.0f;
+         if (platform.pauseTicks > 0) {
+             // It stops exactly where it arrived, and the ticks that follow are the wait: this tick's move ends here.
+-            platform.pauseLeft = platform.pauseTicks;
++            platform.pauseLeft = platform.pauseTicks - 1;
+             return;
+         }
+     }

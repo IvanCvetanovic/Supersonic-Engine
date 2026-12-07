@@ -1,0 +1,13 @@
+diff --git a/src/core/TileGrid.cpp b/src/core/TileGrid.cpp
+index ca474b8..cbce35f 100644
+--- a/src/core/TileGrid.cpp
++++ b/src/core/TileGrid.cpp
+@@ -80,7 +80,7 @@ const ConvexHull& slopeHull(bool flipH, bool flipV) {
+         [] { ConvexHull h; h.Build(std::vector<glm::vec3>{{0, 1, -0.5f}, {1, 1, -0.5f}, {1, 0, -0.5f}, {0, 1, 0.5f}, {1, 1, 0.5f}, {1, 0, 0.5f}}); return h; }(),
+         [] { ConvexHull h; h.Build(std::vector<glm::vec3>{{1, 1, -0.5f}, {0, 1, -0.5f}, {0, 0, -0.5f}, {1, 1, 0.5f}, {0, 1, 0.5f}, {0, 0, 0.5f}}); return h; }(),
+     };
+-    return hulls[(flipH ? 1 : 0) + (flipV ? 2 : 0)];
++    return hulls[(flipH ? 2 : 0) + (flipV ? 1 : 0)];
+ }
+ 
+ // What the narrowphase of one pair needs to know once, and what a contact is checked against.

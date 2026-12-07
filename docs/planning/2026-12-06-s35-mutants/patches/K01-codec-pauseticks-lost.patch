@@ -1,0 +1,13 @@
+diff --git a/src/core/ComponentCodec.cpp b/src/core/ComponentCodec.cpp
+index a9ec1a0..b074749 100644
+--- a/src/core/ComponentCodec.cpp
++++ b/src/core/ComponentCodec.cpp
+@@ -1559,7 +1559,7 @@ void Read(entt::registry& registry, entt::entity entity, const Json::Value& node
+         for (size_t i = 0; i < count; ++i) platform.waypoints.push_back(readVec3(waypoints[i], glm::vec3(0.0f)));
+         platform.speed = m["Speed"].AsFloat(2.0f);
+         platform.pingPong = m["PingPong"].AsBool(true);
+-        platform.pauseTicks = asI32(m["PauseTicks"].AsNumber(0.0));
++        platform.pauseTicks = 0;
+     }
+ 
+     if (node.Has("Animator")) {

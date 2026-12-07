@@ -1,0 +1,13 @@
+diff --git a/src/core/CharacterController.cpp b/src/core/CharacterController.cpp
+index 59cebef..6c9bbe2 100644
+--- a/src/core/CharacterController.cpp
++++ b/src/core/CharacterController.cpp
+@@ -174,7 +174,7 @@ bool passesOneWay(const AcceptState& state, const ShapeCastHit& candidate) {
+     const entt::registry& registry = *state.registry;
+     glm::vec3 platformNormal(0.0f);
+     if (const auto* oneWay = registry.try_get<OneWayPlatformComponent>(candidate.entity)) {
+-        platformNormal = worldDirectionOf(registry, candidate.entity, oneWay->normal);
++        platformNormal = oneWay->normal;
+     } else if (candidate.part != kNoPart) {
+         const auto* map = registry.try_get<TilemapComponent>(candidate.entity);
+         const auto* collider = registry.try_get<TilemapColliderComponent>(candidate.entity);

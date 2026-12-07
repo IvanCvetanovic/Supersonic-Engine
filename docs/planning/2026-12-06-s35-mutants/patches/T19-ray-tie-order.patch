@@ -1,0 +1,13 @@
+diff --git a/src/core/TileGrid.cpp b/src/core/TileGrid.cpp
+index ca474b8..b9db797 100644
+--- a/src/core/TileGrid.cpp
++++ b/src/core/TileGrid.cpp
+@@ -608,7 +608,7 @@ bool TileGrid::Raycast(const TilemapComponent& map, const TilemapColliderCompone
+             }
+         }
+         // The next cell along the ray: the nearer boundary, the vertical one first on a tie (the cell the corner touches is visited, not skipped).
+-        if (untilX <= untilY) {
++        if (untilX < untilY) {
+             if (!(untilX <= leave)) break;
+             column += stepColumn;
+             untilX += deltaX;

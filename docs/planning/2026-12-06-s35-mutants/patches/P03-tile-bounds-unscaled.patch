@@ -1,0 +1,13 @@
+diff --git a/src/core/PhysicsSystem.cpp b/src/core/PhysicsSystem.cpp
+index d922d06..fdd1fbe 100644
+--- a/src/core/PhysicsSystem.cpp
++++ b/src/core/PhysicsSystem.cpp
+@@ -1438,7 +1438,7 @@ void PhysicsSystem::Update(entt::registry& registry, float deltaTime,
+         const glm::vec3 localMin = TileGrid::LocalMin(*tiles, tileCollider);
+         const glm::vec3 localMax = TileGrid::LocalMax(*tiles, tileCollider);
+         const glm::vec3 localCentre = (localMin + localMax) * 0.5f;
+-        const glm::vec3 localHalf = (localMax - localMin) * 0.5f * body.fieldScale;
++        const glm::vec3 localHalf = (localMax - localMin) * 0.5f;
+         body.centre = body.fieldOrigin + body.axes * (localCentre * body.fieldScale);
+         body.halfExtent = glm::abs(body.axes[0]) * localHalf.x + glm::abs(body.axes[1]) * localHalf.y + glm::abs(body.axes[2]) * localHalf.z;
+ 

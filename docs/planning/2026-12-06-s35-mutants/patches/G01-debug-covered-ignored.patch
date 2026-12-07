@@ -1,0 +1,13 @@
+diff --git a/src/core/DebugDraw.cpp b/src/core/DebugDraw.cpp
+index 4df0ea4..2c34ec3 100644
+--- a/src/core/DebugDraw.cpp
++++ b/src/core/DebugDraw.cpp
+@@ -64,7 +64,7 @@ template <typename Visitor>
+ void forEachTileSegment(const TilemapComponent& tiles, const TilemapColliderComponent& collider, Visitor&& visit) {
+     TileGrid::ForEachCandidate(tiles, collider, TileGrid::LocalMin(tiles, collider), TileGrid::LocalMax(tiles, collider),
+                                [&](uint32_t column, uint32_t row, const TileGrid::ShapeInfo& info) {
+-        const unsigned covered = TileGrid::CoveredFaces(tiles, collider, column, row, info);
++        const unsigned covered = 0u;
+         const float left = static_cast<float>(column), right = left + 1.0f;
+         const float top = -static_cast<float>(row), bottom = top - 1.0f;
+         const auto edge = [&](bool drawn, float x0, float y0, float x1, float y1) {

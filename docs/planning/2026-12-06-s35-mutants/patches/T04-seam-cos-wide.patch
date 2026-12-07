@@ -1,0 +1,13 @@
+diff --git a/src/core/TileGrid.hpp b/src/core/TileGrid.hpp
+index 827fe56..10df971 100644
+--- a/src/core/TileGrid.hpp
++++ b/src/core/TileGrid.hpp
+@@ -38,7 +38,7 @@ public:
+     static constexpr uint32_t kNoCell = 0xFFFFFFFFu;
+ 
+     // A contact whose normal is within this cosine (about 8 degrees) of a face that a solid neighbour covers is on an internal face.
+-    static constexpr float kSeamCos = 0.99f;
++    static constexpr float kSeamCos = 0.2f;
+ 
+     // How far from a covered face's plane (in cell units) a contact position still counts as being on it.
+     static constexpr float kSeamReach = 0.02f;

@@ -1,0 +1,13 @@
+diff --git a/src/core/TileGrid.cpp b/src/core/TileGrid.cpp
+index ca474b8..daec03d 100644
+--- a/src/core/TileGrid.cpp
++++ b/src/core/TileGrid.cpp
+@@ -166,7 +166,7 @@ TileGrid::ShapeInfo TileGrid::ShapeAt(const TilemapComponent& map, const Tilemap
+     ShapeInfo info;
+     const int32_t cell = map.At(column, row);
+     if (TilemapComponent::IsEmpty(cell)) return info;
+-    info.shape = TileShape::Solid;
++    info.shape = TileShape::Empty;
+     const uint32_t index = TilemapComponent::AtlasIndex(cell);
+     if (index < collider.shapes.size()) {
+         const uint8_t value = collider.shapes[index];

@@ -1,0 +1,13 @@
+diff --git a/src/core/ComponentCodec.cpp b/src/core/ComponentCodec.cpp
+index a9ec1a0..1bd4817 100644
+--- a/src/core/ComponentCodec.cpp
++++ b/src/core/ComponentCodec.cpp
+@@ -1527,7 +1527,7 @@ void Read(entt::registry& registry, entt::entity entity, const Json::Value& node
+         grid.isTrigger = g["IsTrigger"].AsBool(false);
+         grid.layer = asU32(g["Layer"].AsNumber(CollisionLayer::kDefault));
+         grid.collidesWith = asU32(g["CollidesWith"].AsNumber(CollisionLayer::kAll));
+-        grid.thickness = g["Thickness"].AsFloat(defaults.thickness);
++        grid.thickness = g["Thickness"].AsFloat(1.0f);
+         const auto& shapes = g["Shapes"].AsArray();
+         const size_t count = std::min(shapes.size(), TilemapComponent::kMaxCells);
+         if (shapes.size() > count) {

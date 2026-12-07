@@ -1,0 +1,13 @@
+diff --git a/src/core/TileGrid.cpp b/src/core/TileGrid.cpp
+index ca474b8..746e8ce 100644
+--- a/src/core/TileGrid.cpp
++++ b/src/core/TileGrid.cpp
+@@ -385,7 +385,7 @@ void TileGrid::Manifold::Finish() {
+             sum += m_candidates[i].position;
+             ++agreeing;
+         }
+-        points[0].position = hasReference ? reference : sum / static_cast<float>(agreeing);
++        points[0].position = points[0].position;
+         count = 1;
+         speculative = true;
+         return;

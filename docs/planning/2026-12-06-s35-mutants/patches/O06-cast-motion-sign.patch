@@ -1,0 +1,13 @@
+diff --git a/src/core/OneWay.hpp b/src/core/OneWay.hpp
+index 94a77fb..d7f48c1 100644
+--- a/src/core/OneWay.hpp
++++ b/src/core/OneWay.hpp
+@@ -63,7 +63,7 @@ inline bool AcceptsCast(const glm::vec3& platformNormal, const glm::vec3& hitNor
+                         bool dropThrough) {
+     if (dropThrough || startedOverlapping) return false;
+     if (!(glm::dot(hitNormal, platformNormal) >= kFacesCos)) return false;
+-    return glm::dot(motion, hitNormal) < 0.0f;
++    return glm::dot(motion, hitNormal) > 0.0f;
+ }
+ 
+ } // namespace OneWay

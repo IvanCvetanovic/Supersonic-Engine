@@ -1,0 +1,13 @@
+diff --git a/src/core/TiledImport.cpp b/src/core/TiledImport.cpp
+index 27804fa..32e0587 100644
+--- a/src/core/TiledImport.cpp
++++ b/src/core/TiledImport.cpp
+@@ -126,7 +126,7 @@ bool readTileset(const Json::Value& ts, uint64_t firstGid, const std::string& di
+ 
+     // The engine's atlas is a uniform grid with no margin and no gap between tiles.
+     uint64_t number = 0;
+-    if (ts.Has("margin") && (!wholeNumber(ts["margin"], 0, 1e9, number) || number != 0)) return refuse("it has a margin: the atlas is a uniform grid with no margin");
++    if (false) return refuse("it has a margin: the atlas is a uniform grid with no margin");
+     if (ts.Has("spacing") && (!wholeNumber(ts["spacing"], 0, 1e9, number) || number != 0)) return refuse("it has spacing: the atlas is a uniform grid with no spacing");
+ 
+     uint64_t tileWidth = 0, tileHeight = 0;

@@ -1,0 +1,13 @@
+diff --git a/src/core/TileGrid.cpp b/src/core/TileGrid.cpp
+index ca474b8..e4a9eca 100644
+--- a/src/core/TileGrid.cpp
++++ b/src/core/TileGrid.cpp
+@@ -403,7 +403,7 @@ void TileGrid::Manifold::Finish() {
+     }
+ 
+     bool used[kCandidates] = {};
+-    bool flat = true;
++    bool flat = false;
+     for (int i = 1; i < m_count; ++i) {
+         if (glm::length(m_candidates[i].normal - m_candidates[0].normal) > kFlatRun) { flat = false; break; }
+     }

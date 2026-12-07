@@ -1,0 +1,12 @@
+diff --git a/src/core/PhysicsQueries.cpp b/src/core/PhysicsQueries.cpp
+index 2400e9d..3093a10 100644
+--- a/src/core/PhysicsQueries.cpp
++++ b/src/core/PhysicsQueries.cpp
+@@ -1187,7 +1187,6 @@ QueryFilter QueryFilter::ForMover(const entt::registry& registry, entt::entity m
+     else if (const auto* sphere = registry.try_get<SphereColliderComponent>(mover)) { layer = sphere->layer; collidesWith = sphere->collidesWith; }
+     else if (const auto* terrain = registry.try_get<HeightfieldColliderComponent>(mover)) { layer = terrain->layer; collidesWith = terrain->collidesWith; }
+     else if (const auto* hull = registry.try_get<ConvexHullColliderComponent>(mover)) { layer = hull->layer; collidesWith = hull->collidesWith; }
+-    else if (const auto* grid = registry.try_get<TilemapColliderComponent>(mover)) { layer = grid->layer; collidesWith = grid->collidesWith; }
+     else found = false;
+ 
+     if (found) {

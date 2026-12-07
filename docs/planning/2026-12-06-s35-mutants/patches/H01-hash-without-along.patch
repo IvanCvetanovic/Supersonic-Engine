@@ -1,0 +1,12 @@
+diff --git a/src/core/StateHash.cpp b/src/core/StateHash.cpp
+index f20b174..465b9a4 100644
+--- a/src/core/StateHash.cpp
++++ b/src/core/StateHash.cpp
+@@ -340,7 +340,6 @@ uint64_t Compute(const entt::registry& registry) {
+         if (const auto* platform = registry.try_get<const MovingPlatformComponent>(entity)) {
+             hash = mix(hash, &kPlatformDomain, sizeof(kPlatformDomain));
+             hash = mix(hash, &platform->segment, sizeof(platform->segment));
+-            hash = mixFloat(hash, platform->along);
+             const int32_t waiting = platform->pauseLeft;
+             hash = mix(hash, &waiting, sizeof(waiting));
+         }

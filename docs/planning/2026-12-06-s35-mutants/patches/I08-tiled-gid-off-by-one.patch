@@ -1,0 +1,13 @@
+diff --git a/src/core/TiledImport.cpp b/src/core/TiledImport.cpp
+index 27804fa..ea9f1c5 100644
+--- a/src/core/TiledImport.cpp
++++ b/src/core/TiledImport.cpp
+@@ -241,7 +241,7 @@ bool validateGids(const Layer& layer, const Map& map, std::string& error) {
+         for (const Tileset& tileset : map.tilesets) {
+             if (tileset.firstGid <= gid) owner = &tileset;
+         }
+-        if (owner == nullptr || gid - owner->firstGid >= owner->tileCount) {
++        if (owner == nullptr || gid - owner->firstGid > owner->tileCount) {
+             error = "layer '" + layer.name + "': the " + where + " is gid " + std::to_string(gid) + ", which no tileset has";
+             return false;
+         }

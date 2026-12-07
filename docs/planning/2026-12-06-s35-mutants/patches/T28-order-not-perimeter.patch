@@ -1,0 +1,13 @@
+diff --git a/src/core/TileGrid.cpp b/src/core/TileGrid.cpp
+index ca474b8..581213b 100644
+--- a/src/core/TileGrid.cpp
++++ b/src/core/TileGrid.cpp
+@@ -483,7 +483,7 @@ void TileGrid::Manifold::Finish() {
+             const float turn = cross2(origin, m_candidates[pick[order[i]]].position, m_candidates[pick[order[j]]].position, drop);
+             // The sign that is counterclockwise depends on which axis was dropped (the plane's handedness), so the test is the signed area against the normal's sign.
+             const float handed = (drop == 1) ? -turn : turn;
+-            if (handed < 0.0f) std::swap(order[i], order[j]);
++            if (handed > 0.0f) std::swap(order[i], order[j]);
+         }
+     }
+     for (int slot = 0; slot < 4; ++slot) points[slot] = m_candidates[pick[order[slot]]];

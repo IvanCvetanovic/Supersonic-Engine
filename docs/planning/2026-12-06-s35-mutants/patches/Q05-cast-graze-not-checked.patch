@@ -1,0 +1,12 @@
+diff --git a/src/core/PhysicsQueries.cpp b/src/core/PhysicsQueries.cpp
+index 2400e9d..ead3fd1 100644
+--- a/src/core/PhysicsQueries.cpp
++++ b/src/core/PhysicsQueries.cpp
+@@ -1621,7 +1621,6 @@ bool castAgainst(const QueryShape& target, const Probe& probe, const ShapeSweep:
+             // one cell and cast along the floor touches the next cell's corner with a normal tilted by a sinking's worth of x). The motion then slides along what is left of it.
+             glm::vec3 hitNormal = swept.normal;
+             if (!TileGrid::ApplySeamRule(*target.tiles, *target.tileCollider, column, row, info, swept.point, hitNormal)) return;
+-            if (glm::dot(localMotion, hitNormal) >= -ShapeSweep::kGrazingCos * glm::length(localMotion)) return;
+             swept.normal = hitNormal;
+             // The nearest, the earlier cell on a tie (a strict compare, in row-major order).
+             if (!nearest.hit || swept.t < nearest.t) {

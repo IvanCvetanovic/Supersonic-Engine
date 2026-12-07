@@ -1,0 +1,13 @@
+diff --git a/src/core/TileGrid.cpp b/src/core/TileGrid.cpp
+index ca474b8..2417c64 100644
+--- a/src/core/TileGrid.cpp
++++ b/src/core/TileGrid.cpp
+@@ -184,7 +184,7 @@ bool TileGrid::Valid(const TilemapComponent& map, const TilemapColliderComponent
+ 
+ glm::vec3 TileGrid::LocalMin(const TilemapComponent& map, const TilemapColliderComponent& collider) {
+     if (!Valid(map, collider)) return glm::vec3(0.0f);
+-    return glm::vec3(0.0f, -static_cast<float>(map.height), -collider.thickness * 0.5f);
++    return glm::vec3(0.0f, -static_cast<float>(map.height) + 1.0f, -collider.thickness * 0.5f);
+ }
+ 
+ glm::vec3 TileGrid::LocalMax(const TilemapComponent& map, const TilemapColliderComponent& collider) {

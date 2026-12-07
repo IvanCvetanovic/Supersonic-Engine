@@ -1,0 +1,13 @@
+diff --git a/src/core/CharacterController.cpp b/src/core/CharacterController.cpp
+index 59cebef..5267c26 100644
+--- a/src/core/CharacterController.cpp
++++ b/src/core/CharacterController.cpp
+@@ -362,7 +362,7 @@ CharacterMoveResult CharacterController::Move(entt::registry& registry, entt::en
+     caster.options.initialOverlapDepth = skin + kRestSlack;
+     caster.accept.registry = &registry;
+     caster.accept.mover = entity;
+-    caster.accept.dropThrough = options.dropThrough;
++    caster.accept.dropThrough = false;
+     caster.accept.up = up;
+     caster.accept.partners = caster.partners.empty() ? nullptr : &caster.partners;
+     caster.accept.chained = options.accept;

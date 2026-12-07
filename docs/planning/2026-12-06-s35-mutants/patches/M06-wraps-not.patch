@@ -1,0 +1,13 @@
+diff --git a/src/core/MovingPlatformSystem.cpp b/src/core/MovingPlatformSystem.cpp
+index 113cddf..1a3a58e 100644
+--- a/src/core/MovingPlatformSystem.cpp
++++ b/src/core/MovingPlatformSystem.cpp
+@@ -106,7 +106,7 @@ void MovingPlatformSystem::Advance(MovingPlatformComponent& platform, float game
+         const float length = std::sqrt(glm::dot(span, span));
+         if (!(length > 0.0f) || !std::isfinite(length)) {
+             // A zero-length segment is passed over.
+-            platform.segment = (platform.segment + 1) % count;
++            platform.segment = platform.segment + 1;
+             platform.along = 0.0f;
+             continue;
+         }

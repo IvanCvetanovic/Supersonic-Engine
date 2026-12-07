@@ -1,0 +1,13 @@
+diff --git a/src/core/TileGrid.cpp b/src/core/TileGrid.cpp
+index ca474b8..868beac 100644
+--- a/src/core/TileGrid.cpp
++++ b/src/core/TileGrid.cpp
+@@ -545,7 +545,7 @@ void TileGrid::CollideHull(const TilemapComponent& map, const TilemapColliderCom
+         const CollisionHull::Instance target = cell.box ? CollisionHull::InstanceFromObb(cell.obb) : cell.hull;
+         if (target.hull == nullptr) return;
+         // From the probe (a) toward the cell (b): turned round, as a box's.
+-        addCell(context, column, row, info, CollisionHull::CollideHullHull(hull, target, options.margin, options.stableContactOrder), true);
++        addCell(context, column, row, info, CollisionHull::CollideHullHull(hull, target, options.margin, options.stableContactOrder), false);
+     });
+ }
+ 

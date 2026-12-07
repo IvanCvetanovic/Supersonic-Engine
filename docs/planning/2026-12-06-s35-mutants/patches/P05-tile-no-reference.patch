@@ -1,0 +1,13 @@
+diff --git a/src/core/PhysicsSystem.cpp b/src/core/PhysicsSystem.cpp
+index d922d06..3f9c34d 100644
+--- a/src/core/PhysicsSystem.cpp
++++ b/src/core/PhysicsSystem.cpp
+@@ -1719,7 +1719,7 @@ void PhysicsSystem::Update(entt::registry& registry, float deltaTime,
+             TileGrid::Manifold local;
+             // Where a speculative contact is placed: the shape's own centre, so that the brake of a body about to land on several cells passes through it.
+             local.reference = toGrid(shape.centre);
+-            local.hasReference = true;
++            local.hasReference = false;
+             if (shape.shape == Shape::Hull) {
+                 // Every piece of the hull against the cells, merged into one manifold, as the heightfield does it.
+                 const glm::vec3 worldOrigin = glm::vec3(shape.centre) - shape.hullBasis * ((shape.pieces->boundsMin() + shape.pieces->boundsMax()) * 0.5f);

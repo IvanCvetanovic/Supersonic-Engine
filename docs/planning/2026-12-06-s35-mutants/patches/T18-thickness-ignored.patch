@@ -1,0 +1,13 @@
+diff --git a/src/core/TileGrid.cpp b/src/core/TileGrid.cpp
+index ca474b8..4e3829c 100644
+--- a/src/core/TileGrid.cpp
++++ b/src/core/TileGrid.cpp
+@@ -217,7 +217,7 @@ bool TileGrid::CellShapeOf(const TilemapColliderComponent& collider, uint32_t co
+     case TileShape::Solid:
+         out.box = true;
+         out.obb.centre = glm::vec3(x + 0.5f, -(y + 0.5f), 0.0f);
+-        out.obb.halfExtent = glm::vec3(0.5f, 0.5f, half);
++        out.obb.halfExtent = glm::vec3(0.5f, 0.5f, 0.5f);
+         return true;
+     case TileShape::OneWayTop:
+         out.box = true;

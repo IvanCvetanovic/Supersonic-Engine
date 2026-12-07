@@ -1,0 +1,15 @@
+diff --git a/src/core/MovingPlatformSystem.cpp b/src/core/MovingPlatformSystem.cpp
+index 113cddf..562cb07 100644
+--- a/src/core/MovingPlatformSystem.cpp
++++ b/src/core/MovingPlatformSystem.cpp
+@@ -68,8 +68,8 @@ void MovingPlatformSystem::SegmentEnds(const std::vector<glm::vec3>& waypoints,
+     } else {
+         // The way back runs the first half in reverse: segment `forward` goes from the last point to the one before it.
+         const uint32_t back = segment - forward;
+-        from = waypoints[forward - back];
+-        to = waypoints[forward - back - 1];
++        from = waypoints[back];
++        to = waypoints[back + 1];
+     }
+ }
+ 

@@ -1,0 +1,13 @@
+diff --git a/src/core/PhysicsSystem.cpp b/src/core/PhysicsSystem.cpp
+index d922d06..c4db1c3 100644
+--- a/src/core/PhysicsSystem.cpp
++++ b/src/core/PhysicsSystem.cpp
+@@ -2132,7 +2132,7 @@ void PhysicsSystem::Update(entt::registry& registry, float deltaTime,
+         // contact it has just been found in, BEFORE it is reported or resolved, so that a body passing through it emits no contact. The predicate is
+         // core/OneWay.hpp's, the one the character controller asks of its casts. Not for a trigger: a trigger reports and resolves nothing, and which side a
+         // mover came from is no part of it. Read only when the scene has one.
+-        if (anyOneWay && !isTrigger) {
++        if (anyOneWay) {
+             const auto rejects = [&](const Body& platform, const Body& mover, const glm::vec3& towardMover) {
+                 const auto* one = registry.try_get<OneWayPlatformComponent>(platform.entity);
+                 if (one == nullptr) return false;

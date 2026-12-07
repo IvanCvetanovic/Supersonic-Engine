@@ -1,0 +1,13 @@
+diff --git a/src/core/TileGrid.cpp b/src/core/TileGrid.cpp
+index ca474b8..2e6cf6b 100644
+--- a/src/core/TileGrid.cpp
++++ b/src/core/TileGrid.cpp
+@@ -520,7 +520,7 @@ void TileGrid::CollideCapsule(const TilemapComponent& map, const TilemapCollider
+         // Both functions speak from the cell toward the capsule, which is the way a contact's normal points.
+         const CollisionSAT::Manifold found = cell.box ? CollisionSAT::CollideCapsuleObb(a, b, radius, cell.obb, options.margin)
+                                                       : CollisionHull::CollideCapsuleHull(a, b, radius, cell.hull, options.margin);
+-        addCell(context, column, row, info, found, false);
++        addCell(context, column, row, info, found, true);
+     });
+ }
+ 

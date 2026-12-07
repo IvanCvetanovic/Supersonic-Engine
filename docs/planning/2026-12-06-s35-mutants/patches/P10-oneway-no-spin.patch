@@ -1,0 +1,13 @@
+diff --git a/src/core/PhysicsSystem.cpp b/src/core/PhysicsSystem.cpp
+index d922d06..61d3890 100644
+--- a/src/core/PhysicsSystem.cpp
++++ b/src/core/PhysicsSystem.cpp
+@@ -2143,7 +2143,7 @@ void PhysicsSystem::Update(entt::registry& registry, float deltaTime,
+                 // the corner that is in the platform.
+                 const auto velocityAt = [&point](const Body& body) {
+                     if (!presentsVelocity(body.rigid, body)) return glm::vec3(0.0f);
+-                    return body.rigid->velocity + glm::cross(body.rigid->angularVelocity, point - body.centre);
++                    return body.rigid->velocity;
+                 };
+                 return !OneWay::AcceptsContact(side / sideLength, towardMover, velocityAt(mover) - velocityAt(platform), penetration, deltaTime,
+                                                std::max(solver.slop, OneWay::kEmbedLimit));

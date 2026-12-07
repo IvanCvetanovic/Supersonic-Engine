@@ -1,0 +1,13 @@
+diff --git a/src/core/PhysicsSystem.cpp b/src/core/PhysicsSystem.cpp
+index d922d06..549bc4b 100644
+--- a/src/core/PhysicsSystem.cpp
++++ b/src/core/PhysicsSystem.cpp
+@@ -1709,7 +1709,7 @@ void PhysicsSystem::Update(entt::registry& registry, float deltaTime,
+             tileOptions.margin = pairMargin * inverseScale;
+             tileOptions.stableContactOrder = settings.stableContactOrder;
+             // What a OneWayTop cell asks of the mover (core/OneWay.hpp): its velocity relative to the map, in the map's own units, and how deep it may begin the step.
+-            tileOptions.oneWay.active = true;
++            tileOptions.oneWay.active = false;
+             tileOptions.oneWay.relativeVelocity = presentsVelocity(shape.rigid, shape) ? intoGrid * shape.rigid->velocity * inverseScale : glm::vec3(0.0f);
+             tileOptions.oneWay.angularVelocity = presentsVelocity(shape.rigid, shape) ? intoGrid * shape.rigid->angularVelocity : glm::vec3(0.0f);
+             tileOptions.oneWay.centre = toGrid(shape.centre);

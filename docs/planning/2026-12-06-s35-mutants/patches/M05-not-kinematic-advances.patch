@@ -1,0 +1,14 @@
+diff --git a/src/core/MovingPlatformSystem.cpp b/src/core/MovingPlatformSystem.cpp
+index 113cddf..21a191c 100644
+--- a/src/core/MovingPlatformSystem.cpp
++++ b/src/core/MovingPlatformSystem.cpp
+@@ -140,8 +140,7 @@ void MovingPlatformSystem::Update(entt::registry& registry, float gameTick) {
+         if (platform.waypoints.size() < 2) continue;
+ 
+         const auto* rigid = registry.try_get<RigidBodyComponent>(entity);
+-        if (rigid == nullptr || !rigid->isKinematic) {
+-            warnNotKinematic(registry, entity);
++        if (rigid == nullptr) {
+             continue;
+         }
+ 

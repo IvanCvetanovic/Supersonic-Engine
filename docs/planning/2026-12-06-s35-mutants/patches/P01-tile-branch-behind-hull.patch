@@ -1,0 +1,13 @@
+diff --git a/src/core/PhysicsSystem.cpp b/src/core/PhysicsSystem.cpp
+index d922d06..8bcd8f8 100644
+--- a/src/core/PhysicsSystem.cpp
++++ b/src/core/PhysicsSystem.cpp
+@@ -1684,7 +1684,7 @@ void PhysicsSystem::Update(entt::registry& registry, float deltaTime,
+         // make the solver brake for something it will never reach.
+         const float pairMargin = glm::length(a.sweep) + glm::length(b.sweep);
+ 
+-        if (a.shape == Shape::TileGrid || b.shape == Shape::TileGrid) {
++        if ((a.shape == Shape::TileGrid || b.shape == Shape::TileGrid) && a.shape != Shape::Hull && b.shape != Shape::Hull) {
+             // A TILE GRID against anything (S35), and FIRST in the chain on purpose: the hull branch below is entered by any pair with a hull that is not a
+             // heightfield pair and takes every partner that is not a box for a default capsule, so a hull body against a map collided there would be a ball of
+             // radius 0.5. Here the hull is the hull. Two surfaces (a grid and a grid, or a grid and terrain) are both immovable and never collide: the broadphase

@@ -1,0 +1,13 @@
+diff --git a/src/core/TileGrid.cpp b/src/core/TileGrid.cpp
+index ca474b8..4c45ff4 100644
+--- a/src/core/TileGrid.cpp
++++ b/src/core/TileGrid.cpp
+@@ -56,7 +56,7 @@ bool covers(const TilemapComponent& map, const TilemapColliderComponent& collide
+     if (column < 0 || row < 0 || column >= static_cast<int>(map.width) || row >= static_cast<int>(map.height)) return false;
+     const TileGrid::ShapeInfo info = TileGrid::ShapeAt(map, collider, static_cast<uint32_t>(column), static_cast<uint32_t>(row));
+     if (info.shape == TileShape::Solid) return true;
+-    if (info.shape == TileShape::Slope45) return (coverable(info) & (1u << face)) != 0u;
++    if (info.shape == TileShape::Slope45) return false;
+     return false;
+ }
+ 

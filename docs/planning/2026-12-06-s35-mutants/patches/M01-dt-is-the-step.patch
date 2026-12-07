@@ -1,0 +1,13 @@
+diff --git a/src/core/MovingPlatformSystem.cpp b/src/core/MovingPlatformSystem.cpp
+index 113cddf..d356652 100644
+--- a/src/core/MovingPlatformSystem.cpp
++++ b/src/core/MovingPlatformSystem.cpp
+@@ -149,7 +149,7 @@ void MovingPlatformSystem::Update(entt::registry& registry, float gameTick) {
+         const glm::vec3 local = PositionAt(platform.waypoints, platform.pingPong, platform.segment, platform.along);
+         if (!finite3(local)) continue;
+         // dt IS THE GAME TICK, not the physics step: see the class comment and PhysicsSystem::MoveKinematic.
+-        PhysicsSystem::MoveKinematic(registry, entity, parentWorldPoint(registry, entity, local), gameTick);
++        PhysicsSystem::MoveKinematic(registry, entity, parentWorldPoint(registry, entity, local), gameTick / 3.0f);
+     }
+ }
+ 

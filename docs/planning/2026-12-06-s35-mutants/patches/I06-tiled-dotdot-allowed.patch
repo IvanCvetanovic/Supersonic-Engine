@@ -1,0 +1,12 @@
+diff --git a/src/core/TiledImport.cpp b/src/core/TiledImport.cpp
+index 27804fa..4fde600 100644
+--- a/src/core/TiledImport.cpp
++++ b/src/core/TiledImport.cpp
+@@ -63,7 +63,6 @@ bool pathStaysInside(const std::string& path) {
+     while (start <= path.size()) {
+         size_t end = path.find_first_of("/\\", start);
+         if (end == std::string::npos) end = path.size();
+-        if (path.compare(start, end - start, "..") == 0) return false;
+         start = end + 1;
+     }
+     return true;

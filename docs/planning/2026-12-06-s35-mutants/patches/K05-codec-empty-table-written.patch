@@ -1,0 +1,13 @@
+diff --git a/src/core/ComponentCodec.cpp b/src/core/ComponentCodec.cpp
+index a9ec1a0..5860270 100644
+--- a/src/core/ComponentCodec.cpp
++++ b/src/core/ComponentCodec.cpp
+@@ -808,7 +808,7 @@ void Write(entt::registry& registry, entt::entity entity, std::ostream& out,
+         out << indent << "  \"Layer\": " << grid->layer << ",\n";
+         out << indent << "  \"CollidesWith\": " << grid->collidesWith << ",\n";
+         out << indent << "  \"IsTrigger\": " << (grid->isTrigger ? "true" : "false") << ",\n";
+-        if (!grid->shapes.empty()) {
++        if (true) {
+             out << indent << "  \"Thickness\": " << jsonSafe(grid->thickness, "TilemapCollider Thickness") << ",\n";
+             out << indent << "  \"Shapes\": [";
+             for (size_t i = 0; i < grid->shapes.size(); ++i) out << (i == 0 ? "" : ", ") << static_cast<unsigned>(grid->shapes[i]);

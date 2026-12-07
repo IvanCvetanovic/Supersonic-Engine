@@ -1,0 +1,13 @@
+diff --git a/src/core/TileGrid.cpp b/src/core/TileGrid.cpp
+index ca474b8..61fb017 100644
+--- a/src/core/TileGrid.cpp
++++ b/src/core/TileGrid.cpp
+@@ -173,7 +173,7 @@ TileGrid::ShapeInfo TileGrid::ShapeAt(const TilemapComponent& map, const Tilemap
+         info.shape = value <= static_cast<uint8_t>(TileShape::Slope45) ? static_cast<TileShape>(value) : TileShape::Solid;
+     }
+     if (info.shape == TileShape::Empty) return info;
+-    info.flipH = TilemapComponent::FlipH(cell);
++    info.flipH = false;
+     info.flipV = TilemapComponent::FlipV(cell);
+     return info;
+ }

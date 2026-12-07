@@ -1,0 +1,13 @@
+diff --git a/src/core/PhysicsSystem.cpp b/src/core/PhysicsSystem.cpp
+index d922d06..7df213f 100644
+--- a/src/core/PhysicsSystem.cpp
++++ b/src/core/PhysicsSystem.cpp
+@@ -1748,7 +1748,7 @@ void PhysicsSystem::Update(entt::registry& registry, float deltaTime,
+                 perPointNormals = true;
+ 
+                 // The contact normal comes out of the SURFACE toward the shape: a-toward-b when the grid is a, and the reverse when it is b.
+-                const float facing = (a.shape == Shape::TileGrid) ? 1.0f : -1.0f;
++                const float facing = (a.shape == Shape::TileGrid) ? -1.0f : 1.0f;
+ 
+                 glm::vec3 centroid(0.0f);
+                 float deepest = -std::numeric_limits<float>::max();

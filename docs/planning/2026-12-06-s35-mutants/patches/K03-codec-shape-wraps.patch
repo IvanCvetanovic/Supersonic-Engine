@@ -1,0 +1,13 @@
+diff --git a/src/core/ComponentCodec.cpp b/src/core/ComponentCodec.cpp
+index a9ec1a0..7a79a0d 100644
+--- a/src/core/ComponentCodec.cpp
++++ b/src/core/ComponentCodec.cpp
+@@ -1537,7 +1537,7 @@ void Read(entt::registry& registry, entt::entity entity, const Json::Value& node
+         for (size_t i = 0; i < count; ++i) {
+             // A value past a byte is not one of the four shapes, which reads as Solid (TileGrid::ShapeAt); 255 says so without wrapping into a valid one.
+             const uint32_t value = asU32(shapes[i].AsNumber(1.0));
+-            grid.shapes.push_back(static_cast<uint8_t>(value > 255u ? 255u : value));
++            grid.shapes.push_back(static_cast<uint8_t>(value));
+         }
+     }
+ 

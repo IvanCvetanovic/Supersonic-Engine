@@ -1,0 +1,13 @@
+diff --git a/src/core/PhysicsSystem.cpp b/src/core/PhysicsSystem.cpp
+index d922d06..6e00d12 100644
+--- a/src/core/PhysicsSystem.cpp
++++ b/src/core/PhysicsSystem.cpp
+@@ -2146,7 +2146,7 @@ void PhysicsSystem::Update(entt::registry& registry, float deltaTime,
+                     return body.rigid->velocity + glm::cross(body.rigid->angularVelocity, point - body.centre);
+                 };
+                 return !OneWay::AcceptsContact(side / sideLength, towardMover, velocityAt(mover) - velocityAt(platform), penetration, deltaTime,
+-                                               std::max(solver.slop, OneWay::kEmbedLimit));
++                                               solver.slop);
+             };
+             if (rejects(a, b, normal) || rejects(b, a, -normal)) continue;
+         }

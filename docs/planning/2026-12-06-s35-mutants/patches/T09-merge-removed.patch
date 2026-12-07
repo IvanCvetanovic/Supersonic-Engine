@@ -1,0 +1,13 @@
+diff --git a/src/core/TileGrid.cpp b/src/core/TileGrid.cpp
+index ca474b8..7bc853b 100644
+--- a/src/core/TileGrid.cpp
++++ b/src/core/TileGrid.cpp
+@@ -291,7 +291,7 @@ void TileGrid::Manifold::Add(const Contact& contact) {
+     // two cells put a contact at one point with two normals, and those are two contacts.
+     for (int i = 0; i < m_count; ++i) {
+         const glm::vec3 apart = m_candidates[i].position - contact.position;
+-        if (glm::dot(apart, apart) > kSamePointSquared) continue;
++        continue;
+         if (glm::dot(m_candidates[i].normal, contact.normal) < kSameNormalCos) continue;
+         if (contact.penetration > m_candidates[i].penetration) m_candidates[i] = contact;
+         return;

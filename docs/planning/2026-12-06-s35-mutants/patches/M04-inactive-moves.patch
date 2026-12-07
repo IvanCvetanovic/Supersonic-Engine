@@ -1,0 +1,13 @@
+diff --git a/src/core/MovingPlatformSystem.cpp b/src/core/MovingPlatformSystem.cpp
+index 113cddf..f2d4838 100644
+--- a/src/core/MovingPlatformSystem.cpp
++++ b/src/core/MovingPlatformSystem.cpp
+@@ -134,8 +134,6 @@ void MovingPlatformSystem::Update(entt::registry& registry, float gameTick) {
+     const bool anyInactive = Activation::Any(registry);
+     for (const entt::entity entity : view) {
+         // A switched-off platform is not in the world (core/Activation.hpp): it does not move, and does not wait.
+-        if (anyInactive && !Activation::IsActive(registry, entity)) continue;
+-
+         auto& platform = view.get<MovingPlatformComponent>(entity);
+         if (platform.waypoints.size() < 2) continue;
+ 
