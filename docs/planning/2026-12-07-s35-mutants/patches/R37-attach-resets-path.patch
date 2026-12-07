@@ -1,0 +1,13 @@
+diff --git a/src/core/MovingPlatformSystem.cpp b/src/core/MovingPlatformSystem.cpp
+index d5bd190..94efb6e 100644
+--- a/src/core/MovingPlatformSystem.cpp
++++ b/src/core/MovingPlatformSystem.cpp
+@@ -135,7 +135,7 @@ void MovingPlatformSystem::Halt(entt::registry& registry, entt::entity entity) {
+ }
+ 
+ bool MovingPlatformSystem::Attach(entt::registry& registry, entt::entity entity) {
+-    if (!registry.all_of<MovingPlatformComponent>(entity)) {
++    {
+         auto& platform = registry.emplace<MovingPlatformComponent>(entity);
+         const auto* transform = registry.try_get<TransformComponent>(entity);
+         const glm::vec3 here = transform != nullptr ? transform->position : glm::vec3(0.0f);

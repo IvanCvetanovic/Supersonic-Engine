@@ -1,0 +1,13 @@
+diff --git a/src/core/TileGrid.cpp b/src/core/TileGrid.cpp
+index 46578d6..dfb7356 100644
+--- a/src/core/TileGrid.cpp
++++ b/src/core/TileGrid.cpp
+@@ -156,7 +156,7 @@ int addCell(Context& context, uint32_t column, uint32_t row, const TileGrid::Sha
+         // neighbour, on the face they share. It is the neighbour's to answer (it has the shape's own foot, straight below it), and a ball that was given the corner as a
+         // second support, off-centre and shallower, was turned by the pair of them and kicked sideways, where one static box does neither. So it is not kept.
+         bool corrected = false;
+-        if (!seamRule(covered, column, row, contact.position, contact.normal, &corrected) || corrected) continue;
++        if (!seamRule(covered, column, row, contact.position, contact.normal, &corrected)) continue;
+ 
+         if (info.shape == TileShape::OneWayTop && context.options.oneWay.active) {
+             const TileGrid::OneWayInput& one = context.options.oneWay;

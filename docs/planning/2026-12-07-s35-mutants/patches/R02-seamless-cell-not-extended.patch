@@ -1,0 +1,12 @@
+diff --git a/src/core/TileGrid.cpp b/src/core/TileGrid.cpp
+index 46578d6..a7128e3 100644
+--- a/src/core/TileGrid.cpp
++++ b/src/core/TileGrid.cpp
+@@ -189,6 +189,7 @@ bool seamlessCell(const TilemapComponent& map, const TilemapColliderComponent& c
+         if (neighbourColumn < 0 || neighbourRow < 0 || neighbourColumn >= static_cast<int>(map.width) || neighbourRow >= static_cast<int>(map.height)) continue;
+         if (TileGrid::ShapeAt(map, collider, static_cast<uint32_t>(neighbourColumn), static_cast<uint32_t>(neighbourRow)).shape != TileShape::Solid) continue;
+         any = true;
++        continue;
+         switch (face) {
+         case kLeft: low[0] -= 1.0f; break;
+         case kRight: high[0] += 1.0f; break;

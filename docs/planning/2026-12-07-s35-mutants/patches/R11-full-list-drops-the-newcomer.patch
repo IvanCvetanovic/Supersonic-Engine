@@ -1,0 +1,12 @@
+diff --git a/src/core/TileGrid.cpp b/src/core/TileGrid.cpp
+index 46578d6..8aeea8a 100644
+--- a/src/core/TileGrid.cpp
++++ b/src/core/TileGrid.cpp
+@@ -400,6 +400,7 @@ void TileGrid::Manifold::Add(const Contact& contact) {
+     // FULL. Dropping the later arrivals (the list's first version kept the first thirty-two) holds a body by the cells that were walked first, which are one end of its
+     // footprint: a 1 m crate over cells of 1/32 m was held by the left half of it, tipped about that and fell through the map. So a full list is REDUCED to the points
+     // that hold the run (what Finish keeps of it, which needs only the extremes of the points to come: Compact), and the newcomer takes a free place.
++    return;
+     Compact();
+     m_candidates[m_count++] = contact;
+ }

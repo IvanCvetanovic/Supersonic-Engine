@@ -1,0 +1,13 @@
+diff --git a/src/core/TiledImport.cpp b/src/core/TiledImport.cpp
+index e23f2bd..cfbc699 100644
+--- a/src/core/TiledImport.cpp
++++ b/src/core/TiledImport.cpp
+@@ -459,7 +459,7 @@ bool Parse(const std::string& json, const std::string& baseDir, Map& out, std::s
+             const std::string source = entry["source"].AsString("");
+             if (!pathStaysInside(source)) return fail("tileset " + std::to_string(index) + ": its source '" + source + "' is not a file inside the map's folder");
+             if (endsWith(source, ".tsx")) return fail("tileset '" + source + "' is an XML (.tsx) tileset, which cannot be read: export it as JSON (.tsj) and point the map at that");
+-            if (!endsWith(source, ".tsj") && !endsWith(source, ".json")) return fail("tileset '" + source + "' is not a .tsj (JSON) file");
++            if (!endsWith(source, ".tsj")) return fail("tileset '" + source + "' is not a .tsj (JSON) file");
+             std::string text;
+             if (!readFile(join(baseDir, source), kMaxExternalBytes, text)) return fail("tileset '" + source + "' could not be read from the map's folder (or is over " + std::to_string(kMaxExternalBytes) + " bytes)");
+             Json::Value external;

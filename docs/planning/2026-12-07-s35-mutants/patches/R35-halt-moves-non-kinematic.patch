@@ -1,0 +1,13 @@
+diff --git a/src/core/MovingPlatformSystem.cpp b/src/core/MovingPlatformSystem.cpp
+index d5bd190..e6f3507 100644
+--- a/src/core/MovingPlatformSystem.cpp
++++ b/src/core/MovingPlatformSystem.cpp
+@@ -129,7 +129,7 @@ void MovingPlatformSystem::Advance(MovingPlatformComponent& platform, float game
+ 
+ void MovingPlatformSystem::Halt(entt::registry& registry, entt::entity entity) {
+     auto* rigid = registry.try_get<RigidBodyComponent>(entity);
+-    if (rigid == nullptr || !rigid->isKinematic) return;
++    if (rigid == nullptr) return;
+     rigid->velocity = glm::vec3(0.0f);
+     rigid->angularVelocity = glm::vec3(0.0f);
+ }

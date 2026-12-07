@@ -1,0 +1,13 @@
+diff --git a/src/core/TileGrid.cpp b/src/core/TileGrid.cpp
+index 46578d6..1a82c17 100644
+--- a/src/core/TileGrid.cpp
++++ b/src/core/TileGrid.cpp
+@@ -548,7 +548,7 @@ void TileGrid::Manifold::Compact() {
+     if (touching == 0) {
+         int nearest = 0;
+         for (int i = 1; i < m_count; ++i) {
+-            if (m_candidates[i].penetration > m_candidates[nearest].penetration) nearest = i;
++            if (m_candidates[i].penetration >= m_candidates[nearest].penetration) nearest = i;
+         }
+         m_candidates[0] = m_candidates[nearest];
+         m_count = 1;

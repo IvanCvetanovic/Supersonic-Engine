@@ -1,0 +1,13 @@
+diff --git a/src/core/TileGrid.cpp b/src/core/TileGrid.cpp
+index 46578d6..26bfffb 100644
+--- a/src/core/TileGrid.cpp
++++ b/src/core/TileGrid.cpp
+@@ -246,7 +246,7 @@ void walkCells(const TilemapComponent& map, const TilemapColliderComponent& coll
+         if (options.skipCount > 0) {
+             const uint32_t cell = row * map.width + column;
+             for (int i = 0; i < options.skipCount; ++i) {
+-                if (options.skipCells[i] == cell) return;
++                if (options.skipCells[i] == cell && false) return;
+             }
+         }
+         perCell(column, row, info);

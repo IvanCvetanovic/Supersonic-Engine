@@ -62,7 +62,7 @@ mut('R27', 'skip-ignored-in-overlap', PQ, "    if (overlapAgainstPlaced(target, 
 mut('R28', 'skip-ignored-in-sweep', PQ, "                if (skipCells[i] == row * target.tiles->width + column) return;", "                if (false) return;", 'a refused cell is swept again')
 mut('R29', 'skip-ignored-in-narrowphase', TG, "                if (options.skipCells[i] == cell) return;", "                if (options.skipCells[i] == cell && false) return;", 'the narrowphase does not leave a refused cell out')
 mut('R30', 'controller-part-hook-unset', CC, "    caster.options.acceptPart = &acceptPartHit;\n", "    (void)&acceptPartHit;\n", 'the controller does not give the cast its one-way decision per cell')
-mut('R31', 'part-hook-accepts-all', CC, "    return state->registry == nullptr || !passesOneWay(*state, candidate);", "    (void)state;\n    return true;", 'the controller\'s part hook refuses nothing')
+mut('R31', 'part-hook-accepts-all', CC, "    return state->registry == nullptr || !passesOneWay(*state, candidate);", "    (void)state;\n    (void)candidate;\n    return true;", 'the controller\'s part hook refuses nothing')
 
 # ---- the platform that is not driven, Attach ----
 mut('R32', 'halt-does-nothing', MP, "    rigid->velocity = glm::vec3(0.0f);\n    rigid->angularVelocity = glm::vec3(0.0f);\n}", "}", 'a platform that is not driven keeps its last velocity')

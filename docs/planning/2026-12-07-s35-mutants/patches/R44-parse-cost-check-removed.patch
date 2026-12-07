@@ -1,0 +1,13 @@
+diff --git a/src/core/TiledImport.cpp b/src/core/TiledImport.cpp
+index e23f2bd..6d55b10 100644
+--- a/src/core/TiledImport.cpp
++++ b/src/core/TiledImport.cpp
+@@ -483,7 +483,7 @@ bool Parse(const std::string& json, const std::string& baseDir, Map& out, std::s
+ 
+     // What it would make, at the largest chunk: refused here, so that the person who chose the file is told before anything is made.
+     const Cost cost = Measure(map);
+-    if (cost.entities > kMaxInstancedEntities || cost.cells > kMaxInstancedCells) {
++    if (false) {
+         return fail("the map would make " + std::to_string(cost.entities) + " entities holding " + std::to_string(cost.cells) + " cells of tilemap, over what an import may make (" +
+                     std::to_string(kMaxInstancedEntities) + " entities, " + std::to_string(kMaxInstancedCells) + " cells): a layer that spreads many tilesets thinly over a large area is that");
+     }

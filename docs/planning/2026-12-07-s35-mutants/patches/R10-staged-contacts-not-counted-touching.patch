@@ -1,0 +1,13 @@
+diff --git a/src/core/TileGrid.cpp b/src/core/TileGrid.cpp
+index 46578d6..951ef87 100644
+--- a/src/core/TileGrid.cpp
++++ b/src/core/TileGrid.cpp
+@@ -168,7 +168,7 @@ int addCell(Context& context, uint32_t column, uint32_t row, const TileGrid::Sha
+             if (context.stagedCount < Context::kStaged) context.staged[context.stagedCount++] = contact;
+         } else {
+             context.out.Add(contact);
+-            if (contact.penetration >= 0.0f) ++context.touching;
++            ++context.touching;
+         }
+         ++added;
+     }

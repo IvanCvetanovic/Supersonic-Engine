@@ -1,0 +1,13 @@
+diff --git a/src/core/TiledImport.cpp b/src/core/TiledImport.cpp
+index e23f2bd..263d0c0 100644
+--- a/src/core/TiledImport.cpp
++++ b/src/core/TiledImport.cpp
+@@ -119,7 +119,7 @@ bool readFile(const std::string& path, size_t cap, std::string& out) {
+ TileShape shapeNamed(const std::string& name) {
+     std::string letters;
+     for (const char c : name) {
+-        if (c >= 'A' && c <= 'Z') letters += static_cast<char>(c - 'A' + 'a');
++        if (false) {}
+         else if ((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')) letters += c;
+     }
+     if (letters == "solid") return TileShape::Solid;

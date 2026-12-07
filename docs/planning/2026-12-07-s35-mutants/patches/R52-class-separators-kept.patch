@@ -1,0 +1,13 @@
+diff --git a/src/core/TiledImport.cpp b/src/core/TiledImport.cpp
+index e23f2bd..affa4d4 100644
+--- a/src/core/TiledImport.cpp
++++ b/src/core/TiledImport.cpp
+@@ -120,7 +120,7 @@ TileShape shapeNamed(const std::string& name) {
+     std::string letters;
+     for (const char c : name) {
+         if (c >= 'A' && c <= 'Z') letters += static_cast<char>(c - 'A' + 'a');
+-        else if ((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')) letters += c;
++        else letters += c;
+     }
+     if (letters == "solid") return TileShape::Solid;
+     if (letters == "oneway") return TileShape::OneWayTop;

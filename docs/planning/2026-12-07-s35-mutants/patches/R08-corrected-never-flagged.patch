@@ -1,0 +1,13 @@
+diff --git a/src/core/TileGrid.cpp b/src/core/TileGrid.cpp
+index 46578d6..ded61a8 100644
+--- a/src/core/TileGrid.cpp
++++ b/src/core/TileGrid.cpp
+@@ -128,7 +128,7 @@ bool seamRule(unsigned covered, uint32_t column, uint32_t row, const glm::vec3&
+         if (!onFace) continue;
+         normal.x -= outward * kFaceNormalX[face];
+         normal.y -= outward * kFaceNormalY[face];
+-        if (corrected != nullptr) *corrected = true;
++        (void)corrected;
+         const float length = glm::length(normal);
+         if (!(length > 1.0e-3f)) return false;
+         normal /= length;

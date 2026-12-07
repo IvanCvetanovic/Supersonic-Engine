@@ -175,9 +175,10 @@ int addCell(Context& context, uint32_t column, uint32_t row, const TileGrid::Sha
     return added;
 }
 
-// A Solid cell with each side that a SOLID neighbour covers pushed out by that neighbour's own square: the cell with its seams taken out, which has no covered
-// face to be the cheapest way out of it. False when no side is covered by a Solid (a slope's leg covers a face too, but a slope is not a square, and pushing the
-// cell into its triangle's empty half would be a wall that is not there).
+// A Solid cell with each side that a neighbour covers pushed out by that neighbour's own square: the cell with its seams taken out, which has no covered face to be the
+// cheapest way out of it. The neighbour is a Solid or a slope whose leg lies on the face (a slope is not a square, and the extension takes in its empty half too: but the shape
+// that asks is INSIDE this cell, near the face, and what the extension is for is the exits on the other sides, which the extension does not move; a probe with the slope left
+// out had a ball sunk in a solid cell beside a slope's leg fall through, with no contact, from 0.1 of the leg). False when no side is covered.
 bool seamlessCell(const TilemapComponent& map, const TilemapColliderComponent& collider, uint32_t column, uint32_t row, unsigned covered, CollisionSAT::Obb& out) {
     float low[2] = {static_cast<float>(column), -static_cast<float>(row) - 1.0f};
     float high[2] = {static_cast<float>(column) + 1.0f, -static_cast<float>(row)};
@@ -187,7 +188,6 @@ bool seamlessCell(const TilemapComponent& map, const TilemapColliderComponent& c
         const int neighbourColumn = static_cast<int>(column) + kFaceColumn[face];
         const int neighbourRow = static_cast<int>(row) + kFaceRow[face];
         if (neighbourColumn < 0 || neighbourRow < 0 || neighbourColumn >= static_cast<int>(map.width) || neighbourRow >= static_cast<int>(map.height)) continue;
-        if (TileGrid::ShapeAt(map, collider, static_cast<uint32_t>(neighbourColumn), static_cast<uint32_t>(neighbourRow)).shape != TileShape::Solid) continue;
         any = true;
         switch (face) {
         case kLeft: low[0] -= 1.0f; break;

@@ -557,6 +557,20 @@ static void testABodySunkPastTheSurfaceAtASeamIsPushedOutThroughWhatIsExposed() 
         CHECK_MSG(ball.count >= 1 && !ball.speculative && up(ball) && std::fabs(deepest(ball) - 0.1466f) < 1.0e-3f, "with a block's gap in the list the way out is still the floor's top: count " + std::to_string(ball.count) + ", speculative " + (ball.speculative ? "yes" : "no"));
     }
 
+    // A solid cell beside the vertical leg of a slope (the slope is flipped, so that its leg is on its left, against the solid's right face): a ball sunk in the solid near that leg has
+    // the leg's face, which the slope covers, as its cheapest way out of the solid cell, and the slope's own leg as its way out of the slope; with both refused it had no contact
+    // (found by the sweep: the extension asked again only through a SOLID neighbour). It is pushed out of the solid's top, which is exposed.
+    {
+        const TilemapComponent junction = mapFrom({"#\\", "##"});
+        for (const float x : {0.95f, 0.9f, 0.7f}) {
+            TileGrid::Manifold ball;
+            const glm::vec3 centre(x, -0.2f, 0.0f);
+            TileGrid::CollideCapsule(junction, colliderFor(true), centre, centre, 0.1f, TileGrid::Options{}, ball);
+            ball.Finish();
+            CHECK_MSG(up(ball) && std::fabs(deepest(ball) - 0.3f) < 1.0e-3f, "a ball sunk in a solid cell beside a slope's leg is pushed out through the solid's top: count " + std::to_string(ball.count) + " (x = " + std::to_string(x) + ")");
+        }
+    }
+
     // A wall of cells (columns 4 to 7) and a ball 0.1 inside its face on a ROW seam (y = -2, between rows 1 and 2): the way out is the wall's face, not the seam.
     {
         const TilemapComponent wall = mapFrom({"....####", "....####", "....####", "....####"});

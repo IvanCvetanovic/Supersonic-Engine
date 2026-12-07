@@ -1,0 +1,13 @@
+diff --git a/src/core/TileGrid.cpp b/src/core/TileGrid.cpp
+index 46578d6..e7fb985 100644
+--- a/src/core/TileGrid.cpp
++++ b/src/core/TileGrid.cpp
+@@ -569,7 +569,7 @@ void TileGrid::Manifold::Compact() {
+     Contact reduced[CollisionSAT::kMaxContactPoints];
+     for (int i = 0; i < kept; ++i) reduced[i] = m_candidates[chosen[i]];
+     for (int i = 0; i < kept; ++i) m_candidates[i] = reduced[i];
+-    m_count = kept;
++    m_count = kept - 1;
+ }
+ 
+ void TileGrid::Manifold::Finish() {

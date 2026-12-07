@@ -1,0 +1,12 @@
+diff --git a/src/core/TileGrid.cpp b/src/core/TileGrid.cpp
+index 46578d6..c99dd90 100644
+--- a/src/core/TileGrid.cpp
++++ b/src/core/TileGrid.cpp
+@@ -226,6 +226,7 @@ void collideCell(Context& context, uint32_t column, uint32_t row, const TileGrid
+     if (!overlapping) return;
+     TileGrid::CellShape wider;
+     wider.box = true;
++    return;
+     if (!seamlessCell(context.map, context.collider, column, row, covered, wider.obb)) return;
+     addCell(context, column, row, info, collide(wider), flip, covered, true);
+ }

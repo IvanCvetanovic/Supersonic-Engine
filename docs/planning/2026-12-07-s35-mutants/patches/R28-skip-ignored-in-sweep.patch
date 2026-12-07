@@ -1,0 +1,13 @@
+diff --git a/src/core/PhysicsQueries.cpp b/src/core/PhysicsQueries.cpp
+index 9747f44..034e39f 100644
+--- a/src/core/PhysicsQueries.cpp
++++ b/src/core/PhysicsQueries.cpp
+@@ -1616,7 +1616,7 @@ bool castAgainstOnce(const QueryShape& target, const Probe& probe, const ShapeSw
+         ShapeSweep::Result nearest;
+         TileGrid::ForEachCandidate(*target.tiles, *target.tileCollider, sweptLow, sweptHigh, [&](uint32_t column, uint32_t row, const TileGrid::ShapeInfo& info) {
+             for (int i = 0; i < skipCount; ++i) {
+-                if (skipCells[i] == row * target.tiles->width + column) return;
++                if (false) return;
+             }
+             TileGrid::CellShape cell;
+             if (!TileGrid::CellShapeOf(*target.tileCollider, column, row, info, cell)) return;

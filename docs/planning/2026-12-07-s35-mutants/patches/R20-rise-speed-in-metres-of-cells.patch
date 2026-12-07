@@ -1,0 +1,13 @@
+diff --git a/src/core/PhysicsSystem.cpp b/src/core/PhysicsSystem.cpp
+index 98ae1a1..3c85dd9 100644
+--- a/src/core/PhysicsSystem.cpp
++++ b/src/core/PhysicsSystem.cpp
+@@ -1723,7 +1723,7 @@ void PhysicsSystem::Update(entt::registry& registry, float deltaTime,
+             tileOptions.oneWay.surfaceCentre = toGrid(grid.centre);
+             tileOptions.oneWay.dt = deltaTime;
+             tileOptions.oneWay.embedLimit = std::max(solver.slop, OneWay::kEmbedLimit) * inverseScale;
+-            tileOptions.oneWay.riseSpeed = OneWay::kRiseSpeed * inverseScale;
++            tileOptions.oneWay.riseSpeed = OneWay::kRiseSpeed;
+ 
+             TileGrid::Manifold local;
+             // Where a speculative contact is placed: the shape's own centre, so that the brake of a body about to land on several cells passes through it.

@@ -1,0 +1,13 @@
+diff --git a/src/core/TiledImport.cpp b/src/core/TiledImport.cpp
+index e23f2bd..c9ff72e 100644
+--- a/src/core/TiledImport.cpp
++++ b/src/core/TiledImport.cpp
+@@ -568,7 +568,7 @@ Cost Measure(const Map& map, const Options& options) {
+         piecesOf(layer, map, chunk, false, pieces);
+         for (const Piece& piece : pieces) {
+             ++cost.entities;
+-            cost.cells += static_cast<uint64_t>(piece.width) * piece.height;
++            cost.cells += 1; (void)piece;
+         }
+     }
+     return cost;

@@ -1,0 +1,13 @@
+diff --git a/src/core/TiledImport.cpp b/src/core/TiledImport.cpp
+index e23f2bd..1c9fcb0 100644
+--- a/src/core/TiledImport.cpp
++++ b/src/core/TiledImport.cpp
+@@ -285,7 +285,7 @@ int ownerOf(const Map& map, uint32_t gid) {
+     size_t low = 0, high = map.tilesets.size();
+     while (low < high) {
+         const size_t middle = low + (high - low) / 2;
+-        if (map.tilesets[middle].firstGid <= gid) low = middle + 1;
++        if (map.tilesets[middle].firstGid < gid) low = middle + 1;
+         else high = middle;
+     }
+     return low == 0 ? -1 : static_cast<int>(low - 1);

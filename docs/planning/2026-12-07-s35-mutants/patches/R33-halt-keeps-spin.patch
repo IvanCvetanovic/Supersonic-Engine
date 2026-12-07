@@ -1,0 +1,12 @@
+diff --git a/src/core/MovingPlatformSystem.cpp b/src/core/MovingPlatformSystem.cpp
+index d5bd190..099d803 100644
+--- a/src/core/MovingPlatformSystem.cpp
++++ b/src/core/MovingPlatformSystem.cpp
+@@ -131,7 +131,6 @@ void MovingPlatformSystem::Halt(entt::registry& registry, entt::entity entity) {
+     auto* rigid = registry.try_get<RigidBodyComponent>(entity);
+     if (rigid == nullptr || !rigid->isKinematic) return;
+     rigid->velocity = glm::vec3(0.0f);
+-    rigid->angularVelocity = glm::vec3(0.0f);
+ }
+ 
+ bool MovingPlatformSystem::Attach(entt::registry& registry, entt::entity entity) {

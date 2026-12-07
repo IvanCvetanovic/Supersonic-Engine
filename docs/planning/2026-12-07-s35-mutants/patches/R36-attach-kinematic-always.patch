@@ -1,0 +1,14 @@
+diff --git a/src/core/MovingPlatformSystem.cpp b/src/core/MovingPlatformSystem.cpp
+index d5bd190..57fd797 100644
+--- a/src/core/MovingPlatformSystem.cpp
++++ b/src/core/MovingPlatformSystem.cpp
+@@ -143,7 +143,8 @@ bool MovingPlatformSystem::Attach(entt::registry& registry, entt::entity entity)
+     }
+     // A body that is not there is made, kinematic. One that is there is the author's: kinematic is what it has to be, and a DYNAMIC one is not turned into it without a word.
+     if (!registry.all_of<RigidBodyComponent>(entity)) registry.emplace<RigidBodyComponent>(entity).isKinematic = true;
+-    return registry.get<RigidBodyComponent>(entity).isKinematic;
++    registry.get<RigidBodyComponent>(entity).isKinematic = true;
++    return true;
+ }
+ 
+ void MovingPlatformSystem::Update(entt::registry& registry, float gameTick) {

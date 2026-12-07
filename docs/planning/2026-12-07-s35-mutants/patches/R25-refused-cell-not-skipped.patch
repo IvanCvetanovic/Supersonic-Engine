@@ -1,0 +1,13 @@
+diff --git a/src/core/PhysicsQueries.cpp b/src/core/PhysicsQueries.cpp
+index 9747f44..567d7a9 100644
+--- a/src/core/PhysicsQueries.cpp
++++ b/src/core/PhysicsQueries.cpp
+@@ -1672,7 +1672,7 @@ bool castAgainst(const QueryShape& target, const Probe& probe, const ShapeSweep:
+             return true;
+         }
+         if (refusedCount >= ShapeCastOptions::kMaxRefusedParts) return false;
+-        refused[refusedCount++] = hit.part;
++        refusedCount++;
+     }
+ }
+ 
