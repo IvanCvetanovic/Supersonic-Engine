@@ -1862,19 +1862,91 @@ static void testTheManifoldKeepsTheCornersOfAFlatRunAndTheDeepestOfAMixedOne() {
         CHECK_MSG(manifold.count == 3, "three contacts of two normals are all kept (three is under four)");
     }
 
-    // The cap: 32 candidates; a full list takes a STRICTLY deeper one in place of its shallowest, and an equal one is not taken.
+    // The list holds 32, and a full list is REDUCED to what Finish would keep of it (four) and goes on: a point that arrives after the list filled is as good as one that
+    // arrived first (the list's first version kept the first thirty-two, and exchanged the shallowest for a strictly deeper arrival).
     {
         TileGrid::Manifold manifold;
-        for (int i = 0; i < 40; ++i) manifold.Add(contactAt(static_cast<float>(i), 0.0f, 0.0f, 0.01f));
+        for (int i = 0; i < 32; ++i) manifold.Add(contactAt(static_cast<float>(i), 0.0f, 0.0f, 0.01f));
         CHECK_EQ(manifold.candidates(), 32);
+        manifold.Add(contactAt(32.0f, 0.0f, 0.0f, 0.01f));
+        CHECK_MSG(manifold.candidates() == 5, "the thirty-third reduces the list to the four that hold the run, and takes its place: " + std::to_string(manifold.candidates()));
+        for (int i = 33; i < 40; ++i) manifold.Add(contactAt(static_cast<float>(i), 0.0f, 0.0f, 0.01f));
         manifold.Add(contactAt(101.0f, 0.0f, 0.0f, 0.02f));
-        manifold.Add(contactAt(-100.0f, 0.0f, 0.0f, 0.01f));   // after the deep one: an equal point that displaced the shallowest would otherwise be displaced again by it
+        manifold.Add(contactAt(-100.0f, 0.0f, 0.0f, 0.01f));
         manifold.Finish();
-        CHECK_MSG(manifold.count == 4 && hasPoint(manifold, 101.0f, 0.0f), "a deeper point displaces a shallower one in a full list");
-        // The equal point is the FARTHEST from the deepest one, so the spread would take it for its second point if the list had admitted it (an equal point that displaced
-        // the shallowest, which is the earliest, is the mutant this holds: it passed when the equal point was on the near side, where the spread never picks it).
-        CHECK_MSG(!hasPoint(manifold, -100.0f, 0.0f) && !hasPoint(manifold, 39.0f, 0.0f), "and an equal one, or one past the first thirty-two, does not");
-        CHECK_MSG(manifold.candidates() == 32, "the list stays at thirty-two");
+        CHECK_MSG(manifold.count == 4 && hasPoint(manifold, 101.0f, 0.0f), "the deepest point is kept, however late it came");
+        CHECK_MSG(hasPoint(manifold, -100.0f, 0.0f), "and the one farthest from it, however late");
+    }
+}
+
+// ---- A MANIFOLD THAT OUTGROWS ITS LIST (the review pass) --------------------------------------------------------------------------------------------------
+
+// A body over a map of small cells meets hundreds of cells, each with its own points, and the list that collects them holds 32. A list that is FULL used to keep the first
+// thirty-two (and exchange the shallowest for a strictly deeper arrival), so a crate over cells of 1/32 of a metre was held by the left half of its footprint, tipped about
+// it and fell through the map (a 1 m crate at map scales 1/32 and 1/64, 2 m at 1/16: y = -300 after 600 ticks; with a list of 256 they hold). A full list is now reduced to
+// the points that hold the run, and goes on.
+static void testAManifoldThatOutgrowsItsListStillKeepsTheCornersOfTheRun() {
+    // A 40 x 40 run of equally deep points on one plane, 1600 of them, added in three orders: the four kept are its corners.
+    for (const int order : {0, 1, 2}) {
+        TileGrid::Manifold manifold;
+        for (int i = 0; i < 40 * 40; ++i) {
+            const int a = order == 0 ? i / 40 : order == 1 ? i % 40 : (i * 7) % 40;
+            const int b = order == 0 ? i % 40 : order == 1 ? i / 40 : (i / 40 + i * 3) % 40;
+            manifold.Add(contactAt(static_cast<float>(a), 0.0f, static_cast<float>(b), 0.01f));
+        }
+        CHECK_MSG(manifold.candidates() <= TileGrid::Manifold::kCandidates, "the list never holds more than its size: " + std::to_string(manifold.candidates()));
+        manifold.Finish();
+        CHECK_EQ(manifold.count, 4);
+        CHECK_MSG(hasPoint(manifold, 0.0f, 0.0f) && hasPoint(manifold, 39.0f, 0.0f) && hasPoint(manifold, 0.0f, 39.0f) && hasPoint(manifold, 39.0f, 39.0f),
+                  "the four kept are the corners of the run, whatever order the cells were walked in (order " + std::to_string(order) + ")");
+    }
+    // A run of gaps that outgrows the list is still ONE speculative contact, the nearest.
+    {
+        TileGrid::Manifold manifold;
+        for (int i = 0; i < 100; ++i) manifold.Add(contactAt(static_cast<float>(i), 0.0f, 0.0f, -0.5f + 0.001f * static_cast<float>(i == 77 ? 90 : i % 50)));
+        manifold.hasReference = true;
+        manifold.reference = glm::vec3(5.0f, 5.0f, 5.0f);
+        manifold.Finish();
+        CHECK_MSG(manifold.speculative && manifold.count == 1 && std::fabs(manifold.points[0].penetration - (-0.5f + 0.09f)) < 1.0e-6f, "a hundred gaps are one: the nearest, " + std::to_string(manifold.points[0].penetration));
+    }
+    // A touching point that arrives after a full list of gaps is the contact, and the gaps are not.
+    {
+        TileGrid::Manifold manifold;
+        for (int i = 0; i < 100; ++i) manifold.Add(contactAt(static_cast<float>(i), 0.0f, 0.0f, -0.2f));
+        manifold.Add(contactAt(500.0f, 0.0f, 0.0f, 0.01f));
+        manifold.Finish();
+        CHECK_MSG(!manifold.speculative && manifold.count == 1 && manifold.points[0].position.x == 500.0f, "a touch after many gaps is the whole contact");
+    }
+    // A run of mixed normals that outgrows the list keeps the DEEPEST four, wherever they come in it.
+    {
+        TileGrid::Manifold manifold;
+        for (int i = 0; i < 200; ++i) {
+            const bool slope = i % 2 == 0;
+            manifold.Add(contactAt(static_cast<float>(i), 0.0f, 0.0f, 0.01f + (i == 150 || i == 151 || i == 30 || i == 31 ? 0.5f : 0.0001f * static_cast<float>(i % 7)),
+                                   slope ? glm::vec3(0.0f, 1.0f, 0.0f) : glm::normalize(glm::vec3(0.7f, 0.7f, 0.0f))));
+        }
+        manifold.Finish();
+        CHECK_MSG(manifold.count == 4 && hasPoint(manifold, 150.0f, 0.0f) && hasPoint(manifold, 151.0f, 0.0f) && hasPoint(manifold, 30.0f, 0.0f) && hasPoint(manifold, 31.0f, 0.0f),
+                  "mixed normals over the list's size: the deepest four, early and late");
+    }
+}
+
+// A crate on a map of cells a fraction of its size holds, at every scale down to a sixty-fourth of a metre (a 1 m crate over 4096 cells) and for a crate of 2 m on a sixteenth.
+static void testACrateIsHeldByAMapOfTinyCells() {
+    struct Case { float scale; float size; };
+    for (const Case c : {Case{1.0f / 16.0f, 1.0f}, Case{1.0f / 16.0f, 2.0f}, Case{1.0f / 32.0f, 1.0f}, Case{1.0f / 32.0f, 2.0f}, Case{1.0f / 64.0f, 1.0f}}) {
+        for (const float drop : {1.5f, 4.0f}) {
+            entt::registry registry;
+            MapOptions options;
+            options.scale = c.scale;
+            options.restitution = 0.3f;   // the default: a surface that bounces lets a landing body sink up to the solver's bounceBurial (0.15 m) before it is pushed out
+            const uint32_t columns = static_cast<uint32_t>(std::lround(12.0f / c.scale));
+            const uint32_t rows = static_cast<uint32_t>(std::lround(1.0f / c.scale));
+            makeMap(registry, std::vector<std::string>(rows, std::string(columns, '#')), options);
+            const auto crate = makeCrate(registry, glm::vec3(6.0f, drop, 0.0f), glm::vec3(c.size));
+            step(registry, 600);
+            CHECK_MSG(std::fabs(at(registry, crate).y - (c.size * 0.5f - 0.006f)) < 0.02f, "a " + std::to_string(c.size) + " m crate dropped from " + std::to_string(drop) + " m onto cells of " + std::to_string(c.scale) + " m rests on them: y = " + std::to_string(at(registry, crate).y));
+        }
     }
 }
 
@@ -2213,7 +2285,7 @@ static void testTheSpreadRepeatsNoPointAndDoesNotDependOnTheOrderTheCellsWereWal
     CHECK_MSG(differing * 20 <= compared, std::to_string(differing) + " of " + std::to_string(compared) + " scatters kept other points when the cells were walked in another order (interior ties are 3 of 100)");
 }
 
-static void testTheManifoldKeepsTheDeeperOfOnePointAndLosesTheShallowestWhenFull() {
+static void testTheManifoldKeepsTheDeeperOfOnePointAndReducesAFullListToWhatHoldsTheRun() {
     // Two cells that report one point: the deeper depth is kept, whichever came first.
     for (const bool deepFirst : {true, false}) {
         TileGrid::Manifold manifold;
@@ -2222,7 +2294,8 @@ static void testTheManifoldKeepsTheDeeperOfOnePointAndLosesTheShallowestWhenFull
         manifold.Finish();
         CHECK_MSG(manifold.count == 1 && std::fabs(manifold.points[0].penetration - 0.05f) < 1.0e-6f, "the deeper of one point is the one kept: " + std::to_string(manifold.points[0].penetration));
     }
-    // A full list loses its SHALLOWEST, wherever that is: the first entry is the deepest of thirty-two, and a deeper one arrives, and takes the place of a shallow one, not the deep first.
+    // A full list keeps what holds the run, wherever that is: the first entry is the deepest of thirty-two, and a deeper one arrives; the reduction keeps the deep first entry
+    // (it is the lowest of the run) and the newcomer is added to it.
     {
         TileGrid::Manifold manifold;
         manifold.Add(contactAt(0.0f, 0.0f, 0.0f, 0.03f));
@@ -2230,7 +2303,7 @@ static void testTheManifoldKeepsTheDeeperOfOnePointAndLosesTheShallowestWhenFull
         manifold.Add(contactAt(100.0f, 0.0f, 0.0f, 0.04f));
         manifold.Finish();
         CHECK_MSG(hasPoint(manifold, 0.0f, 0.0f) || hasPoint(manifold, 100.0f, 0.0f), "the deep first point is among the kept (it is a hull vertex of the run: the lowest)");
-        CHECK_MSG(hasPoint(manifold, 0.0f, 0.0f) && hasPoint(manifold, 100.0f, 0.0f), "and so is the one that arrived: the shallowest was lost, not the first");
+        CHECK_MSG(hasPoint(manifold, 0.0f, 0.0f) && hasPoint(manifold, 100.0f, 0.0f), "and so is the one that arrived: the list was reduced, and the first was not what was lost");
     }
     // A manifold that is finished, added to and finished again is the second set, not a mixture: a speculative one that gains a touching candidate stops being speculative.
     {
@@ -2766,7 +2839,7 @@ static void runTests() {
     testASettledBodyOnTilesIsTouchingToACast();
     testAMovingPlatformThatIsOffOrNotKinematicStaysWhereItIs();
     testTheSpreadRepeatsNoPointAndDoesNotDependOnTheOrderTheCellsWereWalkedIn();
-    testTheManifoldKeepsTheDeeperOfOnePointAndLosesTheShallowestWhenFull();
+    testTheManifoldKeepsTheDeeperOfOnePointAndReducesAFullListToWhatHoldsTheRun();
     testTheModuleRefusesAMapItCannotCollideAndTheInputsThatAreNotNumbers();
     testACellCanOnlyHaveCoveredTheFacesItHas();
     testTheSeamRuleLeavesWhatIsNotOnTheFaceAndWhatPointsInward();
@@ -2777,6 +2850,8 @@ static void runTests() {
     testATileWorldHashesTheSameTwiceAndToThePinnedNumber();
     testAnEntityWithAnotherColliderIsThatColliderAndNotAMap();
     testTheManifoldKeepsTheCornersOfAFlatRunAndTheDeepestOfAMixedOne();
+    testAManifoldThatOutgrowsItsListStillKeepsTheCornersOfTheRun();
+    testACrateIsHeldByAMapOfTinyCells();
     testAMapIsAMoverToTheQueriesToo();
 }
 

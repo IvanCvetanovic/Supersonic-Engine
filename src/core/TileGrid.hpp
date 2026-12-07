@@ -136,8 +136,9 @@ public:
     };
 
     // The contacts of one pair, in two stages. Add collects candidates (up to kCandidates; the same point with the same normal is one, the
-    // deeper kept; when full the shallowest is replaced by a strictly deeper one, so on a tie the earlier candidate stays); Finish decides what
-    // they MEAN and reduces them to at most four. `count`, `points` and `speculative` are meaningful only after Finish.
+    // deeper kept; a list that is full is first REDUCED to what Finish would keep of it, so that no body is held by only the cells that were
+    // walked first); Finish decides what they MEAN and reduces them to at most four. `count`, `points` and `speculative` are meaningful only
+    // after Finish.
     struct Manifold {
         static constexpr int kCandidates = 32;
 
@@ -157,10 +158,12 @@ public:
         glm::vec3 reference{0.0f};
         bool hasReference{false};
 
-        // How many candidates have been added (before Finish: the merge and the cap are applied).
+        // How many candidates are held (before Finish: the merge is applied, and a full list has been reduced).
         int candidates() const { return m_count; }
 
     private:
+        void Compact();
+
         Contact m_candidates[kCandidates];
         int m_count{0};
     };

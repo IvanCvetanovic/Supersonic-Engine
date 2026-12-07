@@ -397,12 +397,11 @@ void TileGrid::Manifold::Add(const Contact& contact) {
         return;
     }
 
-    // Full: the shallowest is the one worth losing, and only to a strictly deeper one, so that on a tie the earlier candidate stays.
-    int shallowest = 0;
-    for (int i = 1; i < m_count; ++i) {
-        if (m_candidates[i].penetration < m_candidates[shallowest].penetration) shallowest = i;
-    }
-    if (contact.penetration > m_candidates[shallowest].penetration) m_candidates[shallowest] = contact;
+    // FULL. Dropping the later arrivals (the list's first version kept the first thirty-two) holds a body by the cells that were walked first, which are one end of its
+    // footprint: a 1 m crate over cells of 1/32 m was held by the left half of it, tipped about that and fell through the map. So a full list is REDUCED to the points
+    // that hold the run (what Finish keeps of it, which needs only the extremes of the points to come: Compact), and the newcomer takes a free place.
+    Compact();
+    m_candidates[m_count++] = contact;
 }
 
 namespace {
@@ -447,7 +446,131 @@ bool lexicographicallyLess(const glm::vec3& a, const glm::vec3& b) {
     return a.z < b.z;
 }
 
+// The four of `count` (more than four) candidates that all touch, which a manifold keeps, as their indices in the order the solver is handed them.
+int selectFour(const TileGrid::Contact* candidates, int count, int chosen[4]) {
+    bool used[TileGrid::Manifold::kCandidates] = {};
+    bool flat = true;
+    for (int i = 1; i < count; ++i) {
+        if (glm::length(candidates[i].normal - candidates[0].normal) > kFlatRun) { flat = false; break; }
+    }
+
+    if (!flat) {
+        // Normals differ (a slope meeting a flat cell): the DEEPEST four, the earlier candidate on a tie. A spread over faces that face different ways has
+        // no plane to be wide in.
+        for (int slot = 0; slot < CollisionSAT::kMaxContactPoints; ++slot) {
+            int best = -1;
+            for (int i = 0; i < count; ++i) {
+                if (used[i]) continue;
+                if (best < 0 || candidates[i].penetration > candidates[best].penetration) best = i;
+            }
+            used[best] = true;
+            chosen[slot] = best;
+        }
+        return CollisionSAT::kMaxContactPoints;
+    }
+
+    // A flat run: four points that SPREAD. The deepest first (a tie goes to the lowest position, x then y then z, then the earlier candidate), then the one
+    // farthest from it, the one farthest from their line, and the one that makes the biggest quadrilateral.
+    int pick[4] = {-1, -1, -1, -1};
+    float deepest = candidates[0].penetration;
+    for (int i = 1; i < count; ++i) deepest = std::max(deepest, candidates[i].penetration);
+    for (int i = 0; i < count; ++i) {
+        // Depths within kDepthTie of the deepest are a tie: a level face's points differ by the rounding of the clip, and "the deepest" of equal depths is whichever
+        // one a float happened to favour, which is as likely to be a point in the middle of an edge as a corner, and a start there can leave a corner out of the four.
+        if (candidates[i].penetration < deepest - kDepthTie) continue;
+        if (pick[0] < 0 || lexicographicallyLess(candidates[i].position, candidates[pick[0]].position)) pick[0] = i;
+    }
+    used[pick[0]] = true;
+    const glm::vec3 p0 = candidates[pick[0]].position;
+
+    float farthest = -1.0f;
+    for (int i = 0; i < count; ++i) {
+        if (used[i]) continue;
+        const glm::vec3 d = candidates[i].position - p0;
+        const float squared = glm::dot(d, d);
+        if (squared > farthest) { farthest = squared; pick[1] = i; }
+    }
+    used[pick[1]] = true;
+    const glm::vec3 p1 = candidates[pick[1]].position;
+
+    float wide = -1.0f;
+    for (int i = 0; i < count; ++i) {
+        if (used[i]) continue;
+        const glm::vec3 c = glm::cross(p1 - p0, candidates[i].position - p0);
+        const float squared = glm::dot(c, c);
+        if (squared > wide) { wide = squared; pick[2] = i; }
+    }
+    used[pick[2]] = true;
+    const glm::vec3 p2 = candidates[pick[2]].position;
+
+    // The plane the run is wide in: the one that drops the normal's largest component.
+    const glm::vec3 normal = glm::abs(candidates[0].normal);
+    const int drop = (normal.x >= normal.y && normal.x >= normal.z) ? 0 : (normal.y >= normal.z ? 1 : 2);
+    float area = -1.0f;
+    for (int i = 0; i < count; ++i) {
+        if (used[i]) continue;
+        const float quad = hullArea4(p0, p1, p2, candidates[i].position, drop);
+        if (quad > area) { area = quad; pick[3] = i; }
+    }
+    // In the order a face's clip polygon is walked (round the perimeter), not the order they were picked in: the solver applies a manifold's points one after the
+    // other, and a level face resolved corner to opposite corner settles with a different residual from the same face resolved round its edge, which is the order a
+    // box on a box reports. From the lowest point (a vertex of the quadrilateral, being the least), counterclockwise in the plane the run is wide in: three points
+    // in a half-plane are ordered by the sign of a cross product, which is a strict order and needs no angle.
+    int order[4] = {0, 1, 2, 3};
+    int first = 0;
+    for (int slot = 1; slot < 4; ++slot) {
+        if (lexicographicallyLess(candidates[pick[slot]].position, candidates[pick[first]].position)) first = slot;
+    }
+    std::swap(order[0], order[first]);
+    const glm::vec3 origin = candidates[pick[order[0]]].position;
+    for (int i = 1; i < 4; ++i) {
+        for (int j = i + 1; j < 4; ++j) {
+            const float turn = cross2(origin, candidates[pick[order[i]]].position, candidates[pick[order[j]]].position, drop);
+            // The sign that is counterclockwise depends on which axis was dropped (the plane's handedness), so the test is the signed area against the normal's sign.
+            const float handed = (drop == 1) ? -turn : turn;
+            if (handed < 0.0f) std::swap(order[i], order[j]);
+        }
+    }
+    for (int slot = 0; slot < 4; ++slot) chosen[slot] = pick[order[slot]];
+    return 4;
+}
+
 } // namespace
+
+// A FULL list, reduced to what Finish would keep of it, so that the list can take more. What the candidates mean is decided as Finish decides it: where something touches
+// the gaps are nothing (they are dropped); where nothing does there is exactly one gap that matters, the nearest (the earlier on a tie); and a list of touching points that
+// is still full is the four that hold the run, left in the order they were added in (so that "the earlier candidate" is still the earlier). A pure function of the list.
+void TileGrid::Manifold::Compact() {
+    int touching = 0;
+    for (int i = 0; i < m_count; ++i) {
+        if (m_candidates[i].penetration >= 0.0f) ++touching;
+    }
+    if (touching == 0) {
+        int nearest = 0;
+        for (int i = 1; i < m_count; ++i) {
+            if (m_candidates[i].penetration > m_candidates[nearest].penetration) nearest = i;
+        }
+        m_candidates[0] = m_candidates[nearest];
+        m_count = 1;
+        return;
+    }
+    int live = 0;
+    for (int i = 0; i < m_count; ++i) {
+        if (m_candidates[i].penetration >= 0.0f) m_candidates[live++] = m_candidates[i];
+    }
+    m_count = live;
+    if (m_count < kCandidates) return;
+
+    int chosen[4];
+    const int kept = selectFour(m_candidates, m_count, chosen);
+    for (int i = 1; i < 4; ++i) {   // by index: the order they were added in
+        for (int j = i; j > 0 && chosen[j] < chosen[j - 1]; --j) std::swap(chosen[j], chosen[j - 1]);
+    }
+    Contact reduced[CollisionSAT::kMaxContactPoints];
+    for (int i = 0; i < kept; ++i) reduced[i] = m_candidates[chosen[i]];
+    for (int i = 0; i < kept; ++i) m_candidates[i] = reduced[i];
+    m_count = kept;
+}
 
 void TileGrid::Manifold::Finish() {
     count = 0;
@@ -497,92 +620,10 @@ void TileGrid::Manifold::Finish() {
         return;
     }
 
-    bool used[kCandidates] = {};
-    bool flat = true;
-    for (int i = 1; i < m_count; ++i) {
-        if (glm::length(m_candidates[i].normal - m_candidates[0].normal) > kFlatRun) { flat = false; break; }
-    }
-
-    if (!flat) {
-        // Normals differ (a slope meeting a flat cell): the DEEPEST four, the earlier candidate on a tie. A spread over faces that face different ways has
-        // no plane to be wide in.
-        for (int slot = 0; slot < CollisionSAT::kMaxContactPoints; ++slot) {
-            int best = -1;
-            for (int i = 0; i < m_count; ++i) {
-                if (used[i]) continue;
-                if (best < 0 || m_candidates[i].penetration > m_candidates[best].penetration) best = i;
-            }
-            used[best] = true;
-            points[slot] = m_candidates[best];
-        }
-        count = CollisionSAT::kMaxContactPoints;
-        return;
-    }
-
-    // A flat run: four points that SPREAD. The deepest first (a tie goes to the lowest position, x then y then z, then the earlier candidate), then the one
-    // farthest from it, the one farthest from their line, and the one that makes the biggest quadrilateral.
-    int pick[4] = {-1, -1, -1, -1};
-    float deepest = m_candidates[0].penetration;
-    for (int i = 1; i < m_count; ++i) deepest = std::max(deepest, m_candidates[i].penetration);
-    for (int i = 0; i < m_count; ++i) {
-        // Depths within kDepthTie of the deepest are a tie: a level face's points differ by the rounding of the clip, and "the deepest" of equal depths is whichever
-        // one a float happened to favour, which is as likely to be a point in the middle of an edge as a corner, and a start there can leave a corner out of the four.
-        if (m_candidates[i].penetration < deepest - kDepthTie) continue;
-        if (pick[0] < 0 || lexicographicallyLess(m_candidates[i].position, m_candidates[pick[0]].position)) pick[0] = i;
-    }
-    used[pick[0]] = true;
-    const glm::vec3 p0 = m_candidates[pick[0]].position;
-
-    float farthest = -1.0f;
-    for (int i = 0; i < m_count; ++i) {
-        if (used[i]) continue;
-        const glm::vec3 d = m_candidates[i].position - p0;
-        const float squared = glm::dot(d, d);
-        if (squared > farthest) { farthest = squared; pick[1] = i; }
-    }
-    used[pick[1]] = true;
-    const glm::vec3 p1 = m_candidates[pick[1]].position;
-
-    float wide = -1.0f;
-    for (int i = 0; i < m_count; ++i) {
-        if (used[i]) continue;
-        const glm::vec3 c = glm::cross(p1 - p0, m_candidates[i].position - p0);
-        const float squared = glm::dot(c, c);
-        if (squared > wide) { wide = squared; pick[2] = i; }
-    }
-    used[pick[2]] = true;
-    const glm::vec3 p2 = m_candidates[pick[2]].position;
-
-    // The plane the run is wide in: the one that drops the normal's largest component.
-    const glm::vec3 normal = glm::abs(m_candidates[0].normal);
-    const int drop = (normal.x >= normal.y && normal.x >= normal.z) ? 0 : (normal.y >= normal.z ? 1 : 2);
-    float area = -1.0f;
-    for (int i = 0; i < m_count; ++i) {
-        if (used[i]) continue;
-        const float quad = hullArea4(p0, p1, p2, m_candidates[i].position, drop);
-        if (quad > area) { area = quad; pick[3] = i; }
-    }
-    // In the order a face's clip polygon is walked (round the perimeter), not the order they were picked in: the solver applies a manifold's points one after the
-    // other, and a level face resolved corner to opposite corner settles with a different residual from the same face resolved round its edge, which is the order a
-    // box on a box reports. From the lowest point (a vertex of the quadrilateral, being the least), counterclockwise in the plane the run is wide in: three points
-    // in a half-plane are ordered by the sign of a cross product, which is a strict order and needs no angle.
-    int order[4] = {0, 1, 2, 3};
-    int first = 0;
-    for (int slot = 1; slot < 4; ++slot) {
-        if (lexicographicallyLess(m_candidates[pick[slot]].position, m_candidates[pick[first]].position)) first = slot;
-    }
-    std::swap(order[0], order[first]);
-    const glm::vec3 origin = m_candidates[pick[order[0]]].position;
-    for (int i = 1; i < 4; ++i) {
-        for (int j = i + 1; j < 4; ++j) {
-            const float turn = cross2(origin, m_candidates[pick[order[i]]].position, m_candidates[pick[order[j]]].position, drop);
-            // The sign that is counterclockwise depends on which axis was dropped (the plane's handedness), so the test is the signed area against the normal's sign.
-            const float handed = (drop == 1) ? -turn : turn;
-            if (handed < 0.0f) std::swap(order[i], order[j]);
-        }
-    }
-    for (int slot = 0; slot < 4; ++slot) points[slot] = m_candidates[pick[order[slot]]];
-    count = 4;
+    int chosen[4];
+    const int kept = selectFour(m_candidates, m_count, chosen);
+    for (int slot = 0; slot < kept; ++slot) points[slot] = m_candidates[chosen[slot]];
+    count = kept;
 }
 
 // ---- The narrowphase -------------------------------------------------------------------------------------------------------------------------------
