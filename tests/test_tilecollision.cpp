@@ -3183,4 +3183,4 @@ static void runTests() {
     testAMapIsAMoverToTheQueriesToo();
 }
 
-TEST_MAIN("test_tilecollision", 830)
+TEST_MAIN("test_tilecollision", 893)

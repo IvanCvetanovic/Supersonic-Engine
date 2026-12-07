@@ -1876,5 +1876,5 @@ int main() {
     testTiledWhatIsReadIsRead();
     testBase64IsDecodedAsTheAlphabetSaysAndNothingElse();
 
-    return test::summary("test_tilemap", 640);
+    return test::summary("test_tilemap", 642);
 }
