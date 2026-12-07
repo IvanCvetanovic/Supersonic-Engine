@@ -919,18 +919,19 @@ static void testWhatTheSolverIsAskedOfAMapThatTheFirstCasesDidNot() {
                       std::fabs(body(plain, other).velocity.y - body(registry, ball).velocity.y) < 1.0e-4f,
                   "the same step over a floor of one box: the same place and speed (" + std::to_string(at(registry, ball).y) + ", " + std::to_string(body(registry, ball).velocity.y) + ")");
     }
-    // Where a contact is: a crate on the floor at x = 5.5, the point of its contact with the map is under it and on the surface.
+    // Where a contact is: a crate on the floor at x = 1.5 of a map ten cells wide (whose own centre is at x = 5, so that the midpoint of the two centres is a place nobody touches), the
+    // point of its contact with the map is under the crate and on the surface.
     {
         entt::registry registry;
         const auto map = makeMap(registry, {"##########"});
-        const auto crate = makeCrate(registry, glm::vec3(5.5f, 1.0f, 0.0f));
+        const auto crate = makeCrate(registry, glm::vec3(1.5f, 1.0f, 0.0f));
         std::vector<PhysicsSystem::Contact> contacts;
         for (int i = 0; i < 120; ++i) { contacts.clear(); PhysicsSystem::Update(registry, kStep, &contacts); }
         bool found = false;
         for (const auto& contact : contacts) {
             if (!((contact.a == map && contact.b == crate) || (contact.a == crate && contact.b == map))) continue;
             found = true;
-            CHECK_MSG(std::fabs(contact.point.x - 5.5f) < 0.6f && std::fabs(contact.point.y) < 0.1f, "the contact is at the crate's feet on the surface: (" + std::to_string(contact.point.x) + ", " + std::to_string(contact.point.y) + ")");
+            CHECK_MSG(std::fabs(contact.point.x - 1.5f) < 0.6f && std::fabs(contact.point.y) < 0.1f, "the contact is at the crate's feet on the surface: (" + std::to_string(contact.point.x) + ", " + std::to_string(contact.point.y) + ")");
         }
         CHECK_MSG(found, "a resting crate reports its contact with the map");
     }
