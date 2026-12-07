@@ -96,7 +96,7 @@ ctest --test-dir build-msvc -C Debug --output-on-failure; ctest --test-dir build
 
 ```bash
 ./build-msvc/tests/Release/test_tilecollision.exe | grep -E "tile world hash|ray walk|^test_tilecollision"
-./build-msvc/SupersonicHeadless.exe --scene tests/smoke/tile_world.scene --frames 180 --record tile.replay; grep checkpoint tile.replay
+./build-msvc/Release/SupersonicHeadless.exe --scene tests/smoke/tile_world.scene --frames 180 --record tile.replay; grep checkpoint tile.replay
 cmake -S . -B build-bench -DSUPERSONIC_BUILD_BENCHMARKS=ON; cmake --build build-bench --config Release --target physics_bench; ./build-bench/tools/bench/Release/physics_bench.exe
 ```
 ```powershell
@@ -161,7 +161,7 @@ no physics body of their own (the map is static); a non-uniform scale is collide
 ```bash
 bash tools/verify-replay.sh --exe build/Release/SupersonicEngine.exe --packaged --scene tests/smoke/tile_world.scene --frames 180 \
     --expect-checkpoints 0:e74cb6683ec8acaf,60:157229081688db1a,120:0def2d1b51c3def9,180:c277219b3249e50d
-bash tools/verify-replay.sh --headless --exe build/SupersonicHeadless.exe --scene tests/smoke/tile_world.scene --frames 180
+bash tools/verify-replay.sh --headless --exe build/Release/SupersonicHeadless.exe --scene tests/smoke/tile_world.scene --frames 180
 ```
 ```powershell
 pwsh tools/verify-replay.ps1 -Config Release -Scene tests/smoke/tile_world.scene

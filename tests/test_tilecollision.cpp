@@ -536,11 +536,25 @@ static void testABodySunkPastTheSurfaceAtASeamIsPushedOutThroughWhatIsExposed() 
         box.Finish();
         CHECK_MSG(up(box), "a box sunk 0.05 is pushed out through the top, not along a seam (x = " + std::to_string(x) + ")");
         CHECK_CLOSE(deepest(box), 0.2f, 2.0e-3f);
+        CHECK_MSG(box.count == 4, "by the four points of its footprint, as one static box gives, and not by the one the held-back answers' list would keep: " + std::to_string(box.count) + " (x = " + std::to_string(x) + ")");
 
         TileGrid::Manifold hull;
         TileGrid::CollideHull(floor, collider, CollisionHull::InstanceFromObb(cube), TileGrid::Options{}, hull);
         hull.Finish();
         CHECK_MSG(up(hull), "and so is a hull body of the same shape (x = " + std::to_string(x) + ")");
+    }
+
+    // A GAP of another cell is no touch: a ball sunk at the seam with a block a little way off (within the margin, so that the block gives a speculative contact of its own) is still
+    // pushed out of the floor, and is not left with the block's gap as its only contact.
+    {
+        const TilemapComponent block = mapFrom({"........", "....#...", "########", "########"});
+        TileGrid::Options margin;
+        margin.margin = 1.0f;
+        TileGrid::Manifold ball;
+        const glm::vec3 centre(2.0f, -2.0466f, 0.0f);
+        TileGrid::CollideCapsule(block, collider, centre, centre, 0.1f, margin, ball);
+        ball.Finish();
+        CHECK_MSG(ball.count >= 1 && !ball.speculative && up(ball) && std::fabs(deepest(ball) - 0.1466f) < 1.0e-3f, "with a block's gap in the list the way out is still the floor's top: count " + std::to_string(ball.count) + ", speculative " + (ball.speculative ? "yes" : "no"));
     }
 
     // A wall of cells (columns 4 to 7) and a ball 0.1 inside its face on a ROW seam (y = -2, between rows 1 and 2): the way out is the wall's face, not the seam.
@@ -1744,6 +1758,73 @@ static void testACrateRidesAMovingOneWayMapAsItRidesAMovingOneWayComponent() {
 // speed is the metres a second over the map's scale, and compared them to the bare 0.01: the threshold was 0.01 times the scale in metres a second (0.02 for a map
 // at scale 2, 0.005 at 0.5). A crate that rises at 0.015 m/s and is just under the surface of a map at scale 2 is rising through it, and one at 0.008 m/s under a map at
 // scale 0.5 is not.
+// A one-way map that DESCENDS at a map scale other than 1: the map's velocity is in the map's units too. A crate lands on a lift of one-way cells at scale 2 that goes down at 2 m/s
+// and rides it (its velocity relative to the lift is 0 once it has caught up); with the lift's velocity left in metres where the crate's is in cells, the crate that has caught up
+// is "rising through" the lift by a metre a second and falls through it.
+static void testACrateRidesADescendingOneWayMapAtAnyScale() {
+    for (const float scale : {0.5f, 1.0f, 2.0f}) {
+        entt::registry registry;
+        MapOptions options;
+        options.scale = scale;
+        options.friction = 0.8f;
+        options.position = glm::vec3(0.0f, 40.0f, 0.0f);
+        const auto lift = makeMap(registry, {"==========="}, options);
+        registry.emplace<RigidBodyComponent>(lift).isKinematic = true;
+        auto& path = registry.emplace<MovingPlatformComponent>(lift);
+        path.waypoints = {glm::vec3(0.0f, 40.0f, 0.0f), glm::vec3(0.0f, 0.0f, 0.0f)};
+        path.speed = 2.0f;
+        const auto crate = makeCrate(registry, glm::vec3(1.5f * scale, 40.52f, 0.0f), glm::vec3(1.0f), 0.8f);
+        for (int i = 0; i < 300; ++i) {
+            MovingPlatformSystem::Update(registry, kStep);
+            PhysicsSystem::Update(registry, kStep);
+        }
+        const float above = at(registry, crate).y - registry.get<TransformComponent>(lift).position.y;
+        CHECK_MSG(registry.get<TransformComponent>(lift).position.y < 40.0f - 8.0f && above > 0.4f && above < 0.7f, "the crate rides a one-way map going down at 2 m/s at scale " + std::to_string(scale) + ": half a crate above it, " + std::to_string(above) + " (the lift at " + std::to_string(registry.get<TransformComponent>(lift).position.y) + ")");
+    }
+}
+
+// And in the solver: the spin of a kinematic one-way map is taken about the centre of the map's bounds, the point the solver takes every contact's arm from (not about the map's
+// origin, which is the left end of its top): a crate on the right half of a map four cells wide, whose surface is moving DOWN at the contact by 6 mm a second (a spin of 4 mrad a
+// second, an arm of 1.5), is held by it; about the origin the arm would be 3.5 and the surface 14 mm a second down, over the 10 mm of the rise speed, and the crate would fall through.
+static void testAOneWayMapTurnsAboutTheCentreOfItsBounds() {
+    entt::registry registry;
+    const auto map = makeMap(registry, {"===="});
+    auto& rigid = registry.emplace<RigidBodyComponent>(map);
+    rigid.isKinematic = true;
+    rigid.angularVelocity = glm::vec3(0.0f, 0.0f, -0.004f);
+    const auto crate = makeCrate(registry, glm::vec3(3.5f, 0.52f, 0.0f));
+    step(registry, 120);
+    CHECK_MSG(std::fabs(at(registry, crate).y - 0.5f) < 0.05f, "the crate stays on a one-way map that turns slowly about the centre of its bounds: y = " + std::to_string(at(registry, crate).y));
+}
+
+// The SPIN of a one-way map is in the rule too: a contact on the side of a map that turns is moving, at the speed of the turn times the arm from the map's centre. A ball at rest on a
+// slab that is moving DOWN at the contact (the map turning, its centre to the left of the contact) is rising through it relative to it and the contact is not kept; the same
+// ball with the map not turning, or turning the other way (the surface moving UP at the contact), is.
+static void testTheSpinOfAOneWayMapIsInTheRule() {
+    const TilemapComponent map = mapFrom({"="});
+    const TilemapColliderComponent collider = colliderFor(true);
+    // The ball (radius 0.2) at x = 0.5 over the slab (top y = 0), its bottom 0.02 into it.
+    const glm::vec3 centre(0.5f, 0.18f, 0.0f);
+    int kept[3] = {0, 0, 0};
+    int which = 0;
+    for (const float spin : {0.0f, -0.1f, 0.1f}) {
+        TileGrid::Options options;
+        options.oneWay.active = true;
+        options.oneWay.dt = kStep;
+        options.oneWay.embedLimit = 0.03f;
+        options.oneWay.moverCentre = centre;
+        options.oneWay.surfaceCentre = glm::vec3(0.0f, -0.5f, 0.0f);   // the map's centre is half a cell to the LEFT of the contact (and below)
+        options.oneWay.surfaceSpin = glm::vec3(0.0f, 0.0f, spin);
+        TileGrid::Manifold manifold;
+        TileGrid::CollideCapsule(map, collider, centre, centre, 0.2f, options, manifold);
+        manifold.Finish();
+        kept[which++] = manifold.count;
+    }
+    CHECK_MSG(kept[0] >= 1, "the control: a ball standing on a one-way slab that does not turn is held by it");
+    CHECK_MSG(kept[1] == 0, "a slab whose surface moves DOWN at the contact lets the ball through (it is rising relative to it): " + std::to_string(kept[1]));
+    CHECK_MSG(kept[2] >= 1, "and one whose surface moves UP at the contact holds it: " + std::to_string(kept[2]));
+}
+
 // How deep a mover may begin the step inside a one-way slab and still be standing on it is 3 cm (OneWay::kEmbedLimit), in metres, whatever the scale of the map: the solver gives
 // the tile branch that limit in the map's own units. A crate whose bottom is 4 cm into the slab began the step too deep (it was already through) on a map of any scale, and one that is
 // 2 cm in is standing on it. (The review pass: the limit left in metres on a map at scale 2 or 1/2 was twice and half what it said.)
@@ -2021,6 +2102,32 @@ static void testAManifoldThatOutgrowsItsListStillKeepsTheCornersOfTheRun() {
         manifold.reference = glm::vec3(5.0f, 5.0f, 5.0f);
         manifold.Finish();
         CHECK_MSG(manifold.speculative && manifold.count == 1 && std::fabs(manifold.points[0].penetration - (-0.5f + 0.09f)) < 1.0e-6f, "a hundred gaps are one: the nearest, " + std::to_string(manifold.points[0].penetration));
+    }
+    // A list that fills with gaps and ONE touching point drops the gaps when it is reduced (it keeps nothing but the touch, and takes the newcomer: two), and on a tie of gaps keeps
+    // the EARLIER one (the speculative contact with no reference point is at the mean of the candidates that agree, so which one stayed shows).
+    {
+        TileGrid::Manifold manifold;
+        for (int i = 0; i < 31; ++i) manifold.Add(contactAt(static_cast<float>(i), 0.0f, 0.0f, -0.2f));
+        manifold.Add(contactAt(100.0f, 0.0f, 0.0f, 0.01f));
+        CHECK_EQ(manifold.candidates(), 32);
+        manifold.Add(contactAt(200.0f, 0.0f, 0.0f, -0.2f));
+        CHECK_MSG(manifold.candidates() == 2, "the thirty-third candidate reduces thirty-one gaps and a touch to the touch, and takes its place: " + std::to_string(manifold.candidates()));
+        TileGrid::Manifold ties;
+        for (int i = 0; i < 40; ++i) ties.Add(contactAt(static_cast<float>(i), 0.0f, 0.0f, -0.2f));
+        ties.Finish();
+        // x = 0 stays at the reduction (the earlier of equal gaps), then 32 to 39 arrive: the mean of those nine.
+        CHECK_MSG(ties.speculative && ties.count == 1 && std::fabs(ties.points[0].position.x - (0.0f + 284.0f) / 9.0f) < 1.0e-4f, "of equal gaps the earlier is the one kept: x = " + std::to_string(ties.points[0].position.x));
+    }
+    // The four a reduction keeps stay in the order they were ADDED in, so that "the earlier candidate" of a tie is still the earlier. Thirty-two collinear points of one depth at
+    // x = 0 to 31 reduce to x = 0, 31, 1 and 2 (the lowest, the farthest, and the first of the points no wider than the line, which here is all of them), and in the order added that is
+    // 0, 1, 2, 31; the thirty-third, x = 32, then makes the farthest from the lowest, and of the others the FIRST in the list is taken for the widest and the next for the fourth: 1 and 2.
+    // (Left in the order they were chosen in, 0, 31, 1, 2, it would be 31 and 1.)
+    {
+        TileGrid::Manifold manifold;
+        for (int i = 0; i <= 32; ++i) manifold.Add(contactAt(static_cast<float>(i), 0.0f, 0.0f, 0.01f));
+        manifold.Finish();
+        CHECK_MSG(manifold.count == 4 && hasPoint(manifold, 0.0f, 0.0f) && hasPoint(manifold, 32.0f, 0.0f) && hasPoint(manifold, 1.0f, 0.0f) && hasPoint(manifold, 2.0f, 0.0f),
+                  "the points kept at a reduction stay in the order they were added in: the earlier of a tie is the earlier");
     }
     // A touching point that arrives after a full list of gaps is the contact, and the gaps are not.
     {
@@ -2320,6 +2427,27 @@ static void testAPlatformThatIsNoLongerDrivenCarriesNothing() {
         CHECK_MSG(std::fabs(registry.get<RigidBodyComponent>(platform).velocity.x) < 1.0e-6f, std::string("with no velocity: ") + std::to_string(registry.get<RigidBodyComponent>(platform).velocity.x) + " (" + name + ")");
         CHECK_MSG(std::fabs(at(registry, crate).x - crateAt) < 0.3f, std::string("and so does what stands on it, which was carried a moment ago: moved ") + std::to_string(at(registry, crate).x - crateAt) + " (" + name + ")");
     }
+}
+
+// Halt by hand: a kinematic body's velocity AND spin are zeroed, a body that is not kinematic is not touched (it is not a platform's to stop), and an entity with no body is nothing.
+static void testHaltZeroesAKinematicBodyAndLeavesADynamicOneAlone() {
+    entt::registry registry;
+    const auto kinematic = registry.create();
+    registry.emplace<TransformComponent>(kinematic);
+    auto& lift = registry.emplace<RigidBodyComponent>(kinematic);
+    lift.isKinematic = true;
+    lift.velocity = glm::vec3(1.0f, 2.0f, 3.0f);
+    lift.angularVelocity = glm::vec3(4.0f, 5.0f, 6.0f);
+    MovingPlatformSystem::Halt(registry, kinematic);
+    CHECK_MSG(registry.get<RigidBodyComponent>(kinematic).velocity == glm::vec3(0.0f) && registry.get<RigidBodyComponent>(kinematic).angularVelocity == glm::vec3(0.0f), "a kinematic body's velocity and spin are zero");
+    const auto crate = makeCrate(registry, glm::vec3(0.0f, 5.0f, 0.0f));
+    body(registry, crate).velocity = glm::vec3(1.0f, 2.0f, 3.0f);
+    body(registry, crate).angularVelocity = glm::vec3(4.0f, 5.0f, 6.0f);
+    MovingPlatformSystem::Halt(registry, crate);
+    CHECK_MSG(body(registry, crate).velocity == glm::vec3(1.0f, 2.0f, 3.0f) && body(registry, crate).angularVelocity == glm::vec3(4.0f, 5.0f, 6.0f), "a dynamic body is not stopped by it");
+    const auto bare = registry.create();
+    MovingPlatformSystem::Halt(registry, bare);   // nothing to stop, and no crash
+    CHECK_MSG(!registry.all_of<RigidBodyComponent>(bare), "and an entity with no body is given none");
 }
 
 // What Add Component > Moving Platform does (MovingPlatformSystem::Attach): a body that is not there is made, kinematic; a kinematic one is left; a DYNAMIC one is not turned
@@ -2998,6 +3126,9 @@ static void runTests() {
     testAnOneWayTileBlocksFromAboveAndNotFromBelow();
     testACrateRidesAMovingOneWayMapAsItRidesAMovingOneWayComponent();
     testTheRiseSpeedIsInMetresASecondWhateverTheScaleOfTheMap();
+    testACrateRidesADescendingOneWayMapAtAnyScale();
+    testTheSpinOfAOneWayMapIsInTheRule();
+    testAOneWayMapTurnsAboutTheCentreOfItsBounds();
     testTheEmbedLimitOfAOneWaySlabIsInMetresWhateverTheScaleOfTheMap();
     testAPointIsInAOneWaySlabOnlyInTheTopQuarterOfItsCell();
     testTheCellsTestedAreTheCellsUnderTheBody();
@@ -3008,6 +3139,7 @@ static void runTests() {
     testAMovingPlatformThatIsOffOrNotKinematicStaysWhereItIs();
     testAPlatformThatIsNoLongerDrivenCarriesNothing();
     testAddingAMovingPlatformDoesNotTakeADynamicBodyAway();
+    testHaltZeroesAKinematicBodyAndLeavesADynamicOneAlone();
     testTheSpreadRepeatsNoPointAndDoesNotDependOnTheOrderTheCellsWereWalkedIn();
     testTheManifoldKeepsTheDeeperOfOnePointAndReducesAFullListToWhatHoldsTheRun();
     testTheModuleRefusesAMapItCannotCollideAndTheInputsThatAreNotNumbers();

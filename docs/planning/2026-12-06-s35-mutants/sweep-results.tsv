@@ -275,7 +275,7 @@ src/core/TiledImport.cpp	296-296	if (!validateGids(out, map, error)) return fals
 src/core/TiledImport.cpp	297-297	map.layers.push_back(std::move(out));	killed by test_tilemap	killed by test_tilemap	
 src/core/TiledImport.cpp	305-305	out.clear();	SURVIVED	killed by test_tilemap (pass 1)	
 src/core/TiledImport.cpp	309-309	values.fill(255);	SURVIVED	killed by test_tilemap (pass 1)	
-src/core/TiledImport.cpp	312-312	return values;	does not compile	killed by 	
+src/core/TiledImport.cpp	312-312	return values;	does not compile	not a mutant (the deletion does not compile: not a statement of the sweep)	
 src/core/TiledImport.cpp	319-319	if (c ==  || c ==  || c ==  || c == ) continue;	SURVIVED	killed by test_tilemap (pass 1)	
 src/core/TiledImport.cpp	321-321	if (padding != 0 || table[static_cast<uint8_t>(c)] == 255) return false;	SURVIVED	killed by test_tilemap (pass 1)	
 src/core/TiledImport.cpp	322-322	++characters;	killed by test_tilemap	killed by test_tilemap	
@@ -394,7 +394,7 @@ src/core/DebugDraw.cpp	92-92	edge((covered & (info.flipH ? 1u : 2u)) == 0u, corn
 src/core/DebugDraw.cpp	93-93	edge((covered & (info.flipV ? 4u : 8u)) == 0u, cornerX, cornerY, farX, cornerY);	killed by test_debugdraw	killed by test_debugdraw	
 src/core/DebugDraw.cpp	94-94	edge(true, farX, cornerY, cornerX, farY);	killed by test_debugdraw	killed by test_debugdraw	
 src/core/DebugDraw.cpp	95-95	break;	SURVIVED	survives (1 pass)	the `break` before `case TileShape::Empty: break;`: falling through to it changes nothing
-src/core/DebugDraw.cpp	98-98	break;	does not compile	killed by 	
+src/core/DebugDraw.cpp	98-98	break;	does not compile	not a mutant (the deletion does not compile: not a statement of the sweep)	
 src/core/DebugDraw.cpp	106-106	forEachTileSegment(tiles, collider, [&](const glm::vec3&, const glm::vec3&) { ++lines; });	killed by test_debugdraw	killed by test_debugdraw	
 src/core/DebugDraw.cpp	107-107	if (lines == 0 || !shapes.ReserveLines(lines)) return;	SURVIVED	killed by test_debugdraw (pass 1)	
 src/core/DebugDraw.cpp	108-110	forEachTileSegment(tiles, collider, [&](const glm::vec3& a, const glm::vec3& b) { shapes.AddLine(glm::vec3(wor	killed by test_debugdraw	killed by test_debugdraw	
@@ -480,7 +480,7 @@ src/core/PhysicsQueries.cpp	1634-1634	result.normal = target.fieldAxes * nearest
 src/core/PhysicsQueries.cpp	1635-1635	result.point = target.fieldOrigin + target.fieldAxes * (nearest.point * target.fieldScale);	killed by test_character	killed by test_character	
 src/core/PhysicsQueries.cpp	1637-1637	break;	SURVIVED	survives (1 pass)	the `break` that ends the tile case, before the end of the switch: falling out of it is the same
 src/core/PhysicsQueries.cpp	1643-1643	out.part = part;	killed by test_character, test_tilecollision	killed by test_character, test_tilecollision	
-src/core/PhysicsSystem.cpp	1054-1055	registry.storage<HeightfieldColliderComponent>().size() + registry.storage<TilemapColliderComponent>().size();	does not compile	killed by 	
+src/core/PhysicsSystem.cpp	1054-1055	registry.storage<HeightfieldColliderComponent>().size() + registry.storage<TilemapColliderComponent>().size();	does not compile	not a mutant (the deletion does not compile: not a statement of the sweep)	
 src/core/PhysicsSystem.cpp	1400-1401	if (registry.any_of<BoxColliderComponent, CapsuleColliderComponent, SphereColliderComponent, ConvexHullCollide	killed by test_tilecollision	killed by test_tilecollision	
 src/core/PhysicsSystem.cpp	1402-1402	if (inactive(entity)) continue;	SURVIVED	killed by test_tilecollision (pass 1)	
 src/core/PhysicsSystem.cpp	1406-1406	if (!transform || !tiles) continue;	SURVIVED	killed by test_tilecollision (pass 1)	
