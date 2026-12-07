@@ -1708,13 +1708,22 @@ void PhysicsSystem::Update(entt::registry& registry, float deltaTime,
             TileGrid::Options tileOptions;
             tileOptions.margin = pairMargin * inverseScale;
             tileOptions.stableContactOrder = settings.stableContactOrder;
-            // What a OneWayTop cell asks of the mover (core/OneWay.hpp): its velocity relative to the map, in the map's own units, and how deep it may begin the step.
+            // What a OneWayTop cell asks of the mover (core/OneWay.hpp): its velocity RELATIVE to the map, which for a map that moves (a kinematic lift of one-way cells) is
+            // the mover's less the map's, each at the contact as the constraints take it (the component form of the rule does exactly this: velocityAt(mover) -
+            // velocityAt(platform)); in the map's own units; and how deep it may begin the step. A map that is not moved presents no velocity, and the arithmetic is the one
+            // it was.
+            const bool moverMoves = presentsVelocity(shape.rigid, shape);
+            const bool mapMoves = presentsVelocity(grid.rigid, grid);
             tileOptions.oneWay.active = true;
-            tileOptions.oneWay.relativeVelocity = presentsVelocity(shape.rigid, shape) ? intoGrid * shape.rigid->velocity * inverseScale : glm::vec3(0.0f);
-            tileOptions.oneWay.angularVelocity = presentsVelocity(shape.rigid, shape) ? intoGrid * shape.rigid->angularVelocity : glm::vec3(0.0f);
-            tileOptions.oneWay.centre = toGrid(shape.centre);
+            tileOptions.oneWay.moverVelocity = moverMoves ? intoGrid * shape.rigid->velocity * inverseScale : glm::vec3(0.0f);
+            tileOptions.oneWay.moverSpin = moverMoves ? intoGrid * shape.rigid->angularVelocity : glm::vec3(0.0f);
+            tileOptions.oneWay.moverCentre = toGrid(shape.centre);
+            tileOptions.oneWay.surfaceVelocity = mapMoves ? intoGrid * grid.rigid->velocity * inverseScale : glm::vec3(0.0f);
+            tileOptions.oneWay.surfaceSpin = mapMoves ? intoGrid * grid.rigid->angularVelocity : glm::vec3(0.0f);
+            tileOptions.oneWay.surfaceCentre = toGrid(grid.centre);
             tileOptions.oneWay.dt = deltaTime;
             tileOptions.oneWay.embedLimit = std::max(solver.slop, OneWay::kEmbedLimit) * inverseScale;
+            tileOptions.oneWay.riseSpeed = OneWay::kRiseSpeed * inverseScale;
 
             TileGrid::Manifold local;
             // Where a speculative contact is placed: the shape's own centre, so that the brake of a body about to land on several cells passes through it.

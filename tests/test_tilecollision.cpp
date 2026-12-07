@@ -1523,6 +1523,77 @@ static void testAnOneWayTileBlocksFromAboveAndNotFromBelow() {
     }
 }
 
+// A one-way surface that MOVES is judged by the mover's velocity RELATIVE to it. A crate resting on a one-way platform that rises is rising too, in the world's frame,
+// and is not rising THROUGH it: the box with an OneWayPlatformComponent subtracts the platform's velocity (velocityAt(mover) - velocityAt(platform)); the tile map used
+// the mover's own, read the crate as rising through the slab, dropped the contact and let it fall through (the review pass: a lift of OneWayTop cells at 2 m/s, the crate at
+// y = -67 after 240 ticks, where the same lift as a box rides it).
+static void testACrateRidesAMovingOneWayMapAsItRidesAMovingOneWayComponent() {
+    for (const float speed : {2.0f, 6.0f}) {
+        for (const bool tiles : {true, false}) {
+            entt::registry registry;
+            entt::entity lift = entt::null;
+            if (tiles) {
+                MapOptions options;
+                options.friction = 0.8f;
+                lift = makeMap(registry, {"===="}, options);
+                registry.emplace<RigidBodyComponent>(lift).isKinematic = true;
+                auto& path = registry.emplace<MovingPlatformComponent>(lift);
+                path.waypoints = {glm::vec3(0.0f), glm::vec3(0.0f, 40.0f, 0.0f)};
+                path.speed = speed;
+            } else {
+                lift = makeStaticFloor(registry, 0.0f, 4.0f, 0.0f, 0.8f);
+                registry.emplace<OneWayPlatformComponent>(lift);
+                registry.emplace<RigidBodyComponent>(lift).isKinematic = true;
+                auto& path = registry.emplace<MovingPlatformComponent>(lift);
+                const glm::vec3 start = registry.get<TransformComponent>(lift).position;
+                path.waypoints = {start, start + glm::vec3(0.0f, 40.0f, 0.0f)};
+                path.speed = speed;
+            }
+            const auto crate = makeCrate(registry, glm::vec3(1.5f, 0.52f, 0.0f), glm::vec3(1.0f), 0.8f);
+            float lowest = 100.0f, highest = -100.0f;
+            for (int i = 0; i < 240; ++i) {
+                MovingPlatformSystem::Update(registry, kStep);
+                PhysicsSystem::Update(registry, kStep);
+                if (i >= 30) {
+                    const float above = at(registry, crate).y - registry.get<TransformComponent>(lift).position.y - (tiles ? 0.0f : 0.5f);
+                    lowest = std::min(lowest, above);
+                    highest = std::max(highest, above);
+                }
+            }
+            const std::string which = std::string(tiles ? " (a OneWayTop map" : " (a box with a OneWayPlatformComponent") + " rising at " + std::to_string(speed) + " m/s)";
+            CHECK_MSG(registry.get<TransformComponent>(lift).position.y > 6.0f, "the lift went up" + which);
+            CHECK_MSG(lowest > 0.45f && highest < 0.6f, "the crate rides it, half a crate above its surface throughout: from " + std::to_string(lowest) + " to " + std::to_string(highest) + which);
+        }
+    }
+}
+
+// The speed above which a mover is RISING through a one-way surface is 0.01 metres a second (OneWay::kRiseSpeed). The tile branch works in the map's own units, in which a
+// speed is the metres a second over the map's scale, and compared them to the bare 0.01: the threshold was 0.01 times the scale in metres a second (0.02 for a map
+// at scale 2, 0.005 at 0.5). A crate that rises at 0.015 m/s and is just under the surface of a map at scale 2 is rising through it, and one at 0.008 m/s under a map at
+// scale 0.5 is not.
+static void testTheRiseSpeedIsInMetresASecondWhateverTheScaleOfTheMap() {
+    struct Case { float scale; float rise; bool contact; };
+    for (const Case c : {Case{1.0f, 0.015f, false}, Case{1.0f, 0.005f, true}, Case{2.0f, 0.015f, false}, Case{2.0f, 0.005f, true}, Case{0.5f, 0.008f, true}, Case{0.5f, 0.015f, false}}) {
+        entt::registry registry;
+        MapOptions options;
+        options.scale = c.scale;
+        const auto map = makeMap(registry, {"===="}, options);
+        // A cube that has risen until its bottom is 0.02 m below the surface of the slab (the top of the map's row 0, y = 0).
+        const auto crate = makeCrate(registry, glm::vec3(1.5f * c.scale, 0.48f, 0.0f));
+        body(registry, crate).useGravity = false;
+        body(registry, crate).velocity = glm::vec3(0.0f, c.rise, 0.0f);
+        std::vector<PhysicsSystem::Contact> contacts;
+        step(registry, 1, &contacts);
+        bool touching = false;
+        for (const auto& contact : contacts) touching = touching || contact.a == map || contact.b == map;
+        CHECK_MSG(touching == c.contact, std::string("a crate rising at ") + std::to_string(c.rise) + " m/s into a one-way map at scale " + std::to_string(c.scale) + (c.contact ? " is standing on it" : " is passing up through it") +
+                                             ": contact " + (touching ? "yes" : "no"));
+    }
+    // The predicate's own: the speed a caller says is its own.
+    CHECK(OneWay::AcceptsContact(glm::vec3(0, 1, 0), glm::vec3(0, 1, 0), glm::vec3(0, 0.0075f, 0), 0.0f, kStep, 0.03f));
+    CHECK(!OneWay::AcceptsContact(glm::vec3(0, 1, 0), glm::vec3(0, 1, 0), glm::vec3(0, 0.0075f, 0), 0.0f, kStep, 0.03f, 0.005f));
+}
+
 // ---- BOUNDS, HASH ----------------------------------------------------------------------------------------------------------------------------------
 
 static void testTheCellsTestedAreTheCellsUnderTheBody() {
@@ -2594,6 +2665,8 @@ static void runTests() {
     testATriggerLayerReportsAndLayersFilter();
     testTheOneWayPredicate();
     testAnOneWayTileBlocksFromAboveAndNotFromBelow();
+    testACrateRidesAMovingOneWayMapAsItRidesAMovingOneWayComponent();
+    testTheRiseSpeedIsInMetresASecondWhateverTheScaleOfTheMap();
     testTheCellsTestedAreTheCellsUnderTheBody();
     testTheColliderTableIsNotHashedAndTheCellsAre();
     testThePathOfAMovingPlatform();

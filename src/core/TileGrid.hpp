@@ -165,15 +165,21 @@ public:
         int m_count{0};
     };
 
-    // What one body brings to a OneWayTop cell: the mover's velocity relative to the map in the map's own units (grid units a second), the step,
-    // and how deep it may begin the step inside the slab (OneWay::AcceptsContact). Inactive unless `active`.
+    // What one body brings to a OneWayTop cell, in the map's own units (cells, grid units a second): the mover's velocity and spin and where the spin is about, the
+    // map's own (a kinematic map that moves: a lift of one-way cells), the step, how deep the mover may begin the step inside the slab and the speed above which it is
+    // rising (OneWay::AcceptsContact). The rule asks about the mover's velocity RELATIVE to the surface at the contact, which is the mover's there less the map's
+    // there (each body's velocity at a point is its centre's plus its spin crossed with the arm). Inactive unless `active`.
     struct OneWayInput {
         bool active{false};
-        glm::vec3 relativeVelocity{0.0f};   // of the mover's centre
-        glm::vec3 angularVelocity{0.0f};    // its spin, in the map's axes, and `centre` where the spin is about: a contact's own velocity is the centre's plus spin x arm
-        glm::vec3 centre{0.0f};
+        glm::vec3 moverVelocity{0.0f};      // of the mover's centre
+        glm::vec3 moverSpin{0.0f};          // its spin, in the map's axes, about moverCentre
+        glm::vec3 moverCentre{0.0f};
+        glm::vec3 surfaceVelocity{0.0f};    // of the map's centre, as the solver takes it (zero for a map that nobody moves)
+        glm::vec3 surfaceSpin{0.0f};
+        glm::vec3 surfaceCentre{0.0f};
         float dt{0.0f};
         float embedLimit{0.0f};
+        float riseSpeed{0.01f};             // OneWay::kRiseSpeed, in the map's units
     };
 
     struct Options {

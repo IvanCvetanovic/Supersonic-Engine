@@ -160,8 +160,9 @@ int addCell(Context& context, uint32_t column, uint32_t row, const TileGrid::Sha
 
         if (info.shape == TileShape::OneWayTop && context.options.oneWay.active) {
             const TileGrid::OneWayInput& one = context.options.oneWay;
-            const glm::vec3 atContact = one.relativeVelocity + glm::cross(one.angularVelocity, contact.position - one.centre);
-            if (!OneWay::AcceptsContact(glm::vec3(0.0f, 1.0f, 0.0f), contact.normal, atContact, contact.penetration, one.dt, one.embedLimit)) continue;
+            const glm::vec3 moverThere = one.moverVelocity + glm::cross(one.moverSpin, contact.position - one.moverCentre);
+            const glm::vec3 surfaceThere = one.surfaceVelocity + glm::cross(one.surfaceSpin, contact.position - one.surfaceCentre);
+            if (!OneWay::AcceptsContact(glm::vec3(0.0f, 1.0f, 0.0f), contact.normal, moverThere - surfaceThere, contact.penetration, one.dt, one.embedLimit, one.riseSpeed)) continue;
         }
         if (stage) {
             if (context.stagedCount < Context::kStaged) context.staged[context.stagedCount++] = contact;

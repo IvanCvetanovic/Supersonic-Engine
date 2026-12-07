@@ -31,23 +31,25 @@ inline constexpr float kFacesCos = 0.7f;
 inline constexpr float kEmbedLimit = 0.03f;
 
 // A mover rising relative to the platform at more than this (metres a second) is passing up through it. A hair above 0: a body at rest on a
-// platform that rises under it, and the noise of a float, are not rising.
+// platform that rises under it, and the noise of a float, are not rising. A caller that works in other units than metres (a tile map's own, which
+// are its cells) hands AcceptsContact this number in those units: a speed is not the same size in a different ruler.
 inline constexpr float kRiseSpeed = 0.01f;
 
 // THE SOLVER. `platformNormal` and `contactNormal` are unit vectors; the contact normal points from the PLATFORM toward the MOVER (the
 // solver's a-toward-b with the platform as a, flipped when it is b). `relativeVelocity` is the mover's velocity minus the platform's, `depth`
 // the contact's penetration in metres (negative for a speculative contact: the gap), `dt` the step, `embedLimit` the deepest a mover may
-// begin the step inside the platform (max(solver slop, kEmbedLimit) in the solver).
+// begin the step inside the platform (max(solver slop, kEmbedLimit) in the solver), `riseSpeed` the speed above which a mover is rising (kRiseSpeed, in the
+// units the other numbers are in).
 //
 // False (ignore the contact: the mover passes) when:
 //   - the contact is not the platform's surface (its normal is not within kFacesCos of the platform's: a side, an underside);
 //   - the mover is moving up through it (relative speed along the platform's normal above kRiseSpeed);
 //   - the mover began the step further inside it than embedLimit: its depth now less what it travelled into it this step.
 inline bool AcceptsContact(const glm::vec3& platformNormal, const glm::vec3& contactNormal, const glm::vec3& relativeVelocity, float depth,
-                           float dt, float embedLimit) {
+                           float dt, float embedLimit, float riseSpeed = kRiseSpeed) {
     if (!(glm::dot(contactNormal, platformNormal) >= kFacesCos)) return false;
     const float along = glm::dot(relativeVelocity, platformNormal);
-    if (!(along <= kRiseSpeed)) return false;
+    if (!(along <= riseSpeed)) return false;
     // `along` is at most a hair above zero here, so this is the depth the mover had BEFORE the step moved it into the platform.
     const float depthAtStart = depth + along * dt;
     return depthAtStart <= embedLimit;
