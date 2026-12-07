@@ -19,6 +19,7 @@
 #include "core/ComponentCodec.hpp"
 #include "core/Components.hpp"
 #include "core/Json.hpp"
+#include "core/Log.hpp"
 #include "core/PhysicsSystem.hpp"
 #include "core/StateHash.hpp"
 #include "core/TiledImport.hpp"
@@ -1275,6 +1276,73 @@ static void testTiledThingsTheAtlasCannotHoldAreRefusedByName() {
     }
 }
 
+// A tileset file names its image relative to ITSELF (Tiled writes the path from the file it writes), so a .tsj in a folder below the map's has its image in that folder and not
+// in the map's; and a .tsj that is a plain .json is read as the same. The review pass: the image was joined to the MAP's folder whichever folder the tileset was in.
+static void testATilesetFilesImageIsRelativeToTheTilesetFile() {
+    namespace fs = std::filesystem;
+    const fs::path dir = fs::temp_directory_path() / ("supersonic_test_tiled_relative_" + std::to_string(reinterpret_cast<std::uintptr_t>(&dir)));
+    fs::create_directories(dir / "sub" / "deeper");
+    const auto tilesetText = [](const std::string& image) {
+        return "{\"name\":\"T\",\"image\":\"" + image + "\",\"imagewidth\":64,\"imageheight\":32,\"tilewidth\":16,\"tileheight\":16,\"tilecount\":8,\"columns\":4,\"margin\":0,\"spacing\":0}";
+    };
+    std::ofstream(dir / "sub" / "ts.tsj") << tilesetText("ts.png");
+    std::ofstream(dir / "sub" / "art.tsj") << tilesetText("art/ts.png");
+    std::ofstream(dir / "sub" / "up.tsj") << tilesetText("../up.png");
+    std::ofstream(dir / "sub" / "out.tsj") << tilesetText("../../out.png");
+    std::ofstream(dir / "sub" / "deeper" / "dd.tsj") << tilesetText("../ts.png");
+    std::ofstream(dir / "plain.json") << tilesetText("plain.png");
+    const std::string layer = layerJson("Ground", 4, 2, csvData(kGids));
+    const std::string base = dir.string();
+    const auto imageOf = [&](const std::string& source, std::string& error) {
+        TiledImport::Map map;
+        if (!TiledImport::Parse(mapJson(layer, "{\"firstgid\":1,\"source\":\"" + source + "\"}", 4, 2), base, map, error)) return std::string("(refused)");
+        return map.tilesets.size() == 1 ? map.tilesets[0].image : std::string("(none)");
+    };
+    std::string error;
+    CHECK_MSG(imageOf("sub/ts.tsj", error) == base + "/sub/ts.png", "a .tsj in a subfolder has its image in that subfolder: " + imageOf("sub/ts.tsj", error));
+    CHECK_MSG(imageOf("sub/art.tsj", error) == base + "/sub/art/ts.png", "and a path below it: " + imageOf("sub/art.tsj", error));
+    CHECK_MSG(imageOf("sub/up.tsj", error) == base + "/up.png", "an image one folder up from the tileset is in the map's folder, which is still inside it: " + imageOf("sub/up.tsj", error));
+    CHECK_MSG(imageOf("sub/deeper/dd.tsj", error) == base + "/sub/ts.png", "and a step up from a deeper folder: " + imageOf("sub/deeper/dd.tsj", error));
+    CHECK_MSG(imageOf("sub/out.tsj", error) == "(refused)" && mentions(error, "out.png") && mentions(error, "leaves the map's folder"), "but one that climbs out of the map's folder is refused: " + error);
+    CHECK_MSG(imageOf("plain.json", error) == base + "/plain.png", "a tileset that is a .json file is read: " + imageOf("plain.json", error));
+    // An image the map embeds is, as ever, relative to the map's own folder, and may not climb out of it.
+    CHECK_MSG(mentions(parseError(mapJson(layer, tilesetJson(1, "t", "", ",\"image\":\"../x.png\""), 4, 2)), "leaves the map's folder"), "an embedded tileset's image may not climb out of the map's folder");
+    std::error_code ignored;
+    fs::remove_all(dir, ignored);
+}
+
+// A class is what a person typed into Tiled, so "Solid", "SOLID" and "one-way" are what they meant; one the importer does not know is no silent hole in the floor but a line in
+// the log that names it, once a tileset. (The review pass: only the exact lower-case words counted, and a tileset whose tiles were all spelled otherwise got no collider and no word.)
+static void testTilesetClassesAreMatchedLikeAPersonTypesThemAndWhatIsNotKnownIsSaid() {
+    const std::string classes = "[{\"id\":0,\"class\":\"Solid\"},{\"id\":1,\"class\":\"ONEWAY\"},{\"id\":2,\"class\":\"Slope 45\"},{\"id\":3,\"type\":\"One-Way\"},"
+                                "{\"id\":4,\"class\":\" solid \"},{\"id\":5,\"class\":\"Water\"},{\"id\":6,\"class\":\"Lava\"},{\"id\":99,\"class\":\"solid\"}]";
+    Log::Clear();
+    const TiledImport::Map map = parseOk(mapJson(layerJson("Ground", 4, 2, csvData(kGids)), tilesetJson(1, "tiles", classes), 4, 2));
+    CHECK_EQ(map.tilesets.size(), 1u);
+    if (map.tilesets.size() != 1) return;
+    const std::vector<uint8_t> expected = {1, 2, 3, 2, 1, 0, 0, 0};
+    CHECK_MSG(map.tilesets[0].shapes == expected, "Solid, ONEWAY, 'Slope 45', One-Way and ' solid ' are the four shapes they mean");
+    std::string said;
+    for (const Log::Entry& entry : Log::Snapshot()) {
+        if (entry.level == Log::Level::Warning && entry.category == "TiledImport") said += entry.message + "\n";
+    }
+    CHECK_MSG(mentions(said.c_str(), "Water") && mentions(said.c_str(), "Lava") && mentions(said.c_str(), "tiles"), "the classes it does not know are named, with the tileset: " + said);
+    CHECK_MSG(mentions(said.c_str(), "99"), "and the entry for a tile the tileset does not have: " + said);
+    // A tileset that classifies nothing it knows still has no collider, and says why.
+    Log::Clear();
+    const TiledImport::Map none = parseOk(mapJson(layerJson("Ground", 4, 2, csvData(kGids)), tilesetJson(1, "tiles", "[{\"id\":0,\"class\":\"Wall\"}]"), 4, 2));
+    CHECK_MSG(none.tilesets.size() == 1 && none.tilesets[0].shapes.empty(), "a tileset whose only class is unknown has no collider");
+    bool named = false;
+    for (const Log::Entry& entry : Log::Snapshot()) named = named || (entry.level == Log::Level::Warning && entry.message.find("Wall") != std::string::npos);
+    CHECK_MSG(named, "and the word Wall is in the log");
+    // A tileset with no classes at all is decoration and says nothing.
+    Log::Clear();
+    parseOk(mapJson(layerJson("Ground", 4, 2, csvData(kGids)), tilesetJson(1, "tiles"), 4, 2));
+    size_t warnings = 0;
+    for (const Log::Entry& entry : Log::Snapshot()) warnings += entry.level == Log::Level::Warning ? 1u : 0u;
+    CHECK_MSG(warnings == 0u, "a tileset without classes is not warned about: " + std::to_string(warnings));
+}
+
 static void testTiledExternalTilesetsAreLoadedFromJsonAndRefusedFromXml() {
     namespace fs = std::filesystem;
     const fs::path dir = fs::temp_directory_path() / ("supersonic_test_tiled_" + std::to_string(reinterpret_cast<std::uintptr_t>(&dir)));
@@ -1649,6 +1717,8 @@ int main() {
     testTiledJsonCsvLayerBecomesCellsWithFlipsAndGids();
     testAnImportedMapIsSolidWhereItIsDrawn();
     testAMapIsHeldToATotalOfCellsAndToWhatItWouldInstance();
+    testATilesetFilesImageIsRelativeToTheTilesetFile();
+    testTilesetClassesAreMatchedLikeAPersonTypesThemAndWhatIsNotKnownIsSaid();
     testTiledBase64ZlibLayerDecodesToTheSameCells();
     testTiledThingsTheAtlasCannotHoldAreRefusedByName();
     testTiledExternalTilesetsAreLoadedFromJsonAndRefusedFromXml();

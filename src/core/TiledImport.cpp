@@ -69,6 +69,34 @@ bool pathStaysInside(const std::string& path) {
     return true;
 }
 
+// A path that a tileset file wrote, relative to THAT FILE's folder (`directory`, itself relative to the map's, empty for a tileset the map embeds), made relative to the map's
+// folder with its `.` and `..` worked out: false for a path that has a root, a drive, a NUL or nothing in it, and for one that climbs out of the map's folder (which is where
+// the engine will look for nothing of this file's).
+bool resolveInside(const std::string& directory, const std::string& relative, std::string& out) {
+    if (relative.empty() || relative.find('\0') != std::string::npos) return false;
+    if (relative[0] == '/' || relative[0] == '\\' || relative.find(':') != std::string::npos) return false;
+    std::vector<std::string> parts;
+    for (const std::string* text : {&directory, &relative}) {
+        size_t start = 0;
+        while (start <= text->size()) {
+            size_t end = text->find_first_of("/\\", start);
+            if (end == std::string::npos) end = text->size();
+            const std::string part = text->substr(start, end - start);
+            if (part == "..") {
+                if (parts.empty()) return false;
+                parts.pop_back();
+            } else if (!part.empty() && part != ".") {
+                parts.push_back(part);
+            }
+            start = end + 1;
+        }
+    }
+    if (parts.empty()) return false;
+    out.clear();
+    for (size_t i = 0; i < parts.size(); ++i) out += (i == 0 ? "" : "/") + parts[i];
+    return true;
+}
+
 std::string join(const std::string& directory, const std::string& file) {
     if (directory.empty()) return file;
     const char last = directory.back();
@@ -86,11 +114,17 @@ bool readFile(const std::string& path, size_t cap, std::string& out) {
     return static_cast<bool>(in);
 }
 
-// What a tile of a tileset is, from the name Tiled calls it by.
+// What a tile of a tileset is, from the name Tiled calls it by: matched as a person types a class into Tiled (any case, and without the spaces, dashes and underscores a name
+// may be broken with: "Solid", "one-way", "Slope 45"), by the letters and digits only.
 TileShape shapeNamed(const std::string& name) {
-    if (name == "solid") return TileShape::Solid;
-    if (name == "oneway") return TileShape::OneWayTop;
-    if (name == "slope45") return TileShape::Slope45;
+    std::string letters;
+    for (const char c : name) {
+        if (c >= 'A' && c <= 'Z') letters += static_cast<char>(c - 'A' + 'a');
+        else if ((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')) letters += c;
+    }
+    if (letters == "solid") return TileShape::Solid;
+    if (letters == "oneway") return TileShape::OneWayTop;
+    if (letters == "slope45") return TileShape::Slope45;
     return TileShape::Empty;
 }
 
@@ -107,7 +141,8 @@ std::string classOf(const Json::Value& tile) {
 }
 
 // One tileset, from its JSON (embedded in the map or the contents of a .tsj). Failures say the tileset's name.
-bool readTileset(const Json::Value& ts, uint64_t firstGid, const std::string& displayName, const Map& map, const std::string& baseDir, Tileset& out, std::string& error) {
+bool readTileset(const Json::Value& ts, uint64_t firstGid, const std::string& displayName, const Map& map, const std::string& baseDir, const std::string& imageDirectory, Tileset& out,
+                 std::string& error) {
     const auto refuse = [&](const std::string& why) {
         error = "tileset '" + displayName + "': " + why;
         return false;
@@ -121,8 +156,10 @@ bool readTileset(const Json::Value& ts, uint64_t firstGid, const std::string& di
         return refuse("it has no single image (an image-collection tileset cannot be a grid atlas)");
     }
     const std::string image = ts["image"].AsString("");
-    if (!pathStaysInside(image)) return refuse("its image path '" + image + "' leaves the map's folder");
-    out.image = join(baseDir, image);
+    // Relative to the file that names it (the map for an embedded tileset, the .tsj for an external one), and inside the map's folder either way.
+    std::string inside;
+    if (!resolveInside(imageDirectory, image, inside)) return refuse("its image path '" + image + "' leaves the map's folder");
+    out.image = join(baseDir, inside);
 
     // The engine's atlas is a uniform grid with no margin and no gap between tiles.
     uint64_t number = 0;
@@ -156,13 +193,35 @@ bool readTileset(const Json::Value& ts, uint64_t firstGid, const std::string& di
     // The classes: the table the collider is filled from. Tiles that are not classified are Empty (decoration), once any tile is.
     std::vector<uint8_t> shapes(out.tileCount, static_cast<uint8_t>(TileShape::Empty));
     bool classified = false;
+    std::vector<std::string> unknown;   // the classes that are none of the three, once each: said, and not silently a hole in the floor
+    std::vector<std::string> pastTheEnd;
     for (const Json::Value& tile : ts["tiles"].AsArray()) {
         uint64_t id = 0;
-        if (!wholeNumber(tile["id"], 0, kMaxTilesetTiles, id) || id >= out.tileCount) continue;
-        const TileShape shape = shapeNamed(classOf(tile));
-        if (shape == TileShape::Empty) continue;
+        if (!wholeNumber(tile["id"], 0, kMaxTilesetTiles, id)) continue;
+        const std::string name = classOf(tile);
+        if (id >= out.tileCount) {
+            if (!name.empty() && pastTheEnd.size() < 8) pastTheEnd.push_back(std::to_string(id));
+            continue;
+        }
+        const TileShape shape = shapeNamed(name);
+        if (shape == TileShape::Empty) {
+            if (!name.empty() && unknown.size() < 8 && std::find(unknown.begin(), unknown.end(), name) == unknown.end()) unknown.push_back(name);
+            continue;
+        }
         shapes[static_cast<size_t>(id)] = static_cast<uint8_t>(shape);
         classified = true;
+    }
+    const auto list = [](const std::vector<std::string>& names) {
+        std::string text;
+        for (size_t i = 0; i < names.size(); ++i) text += (i == 0 ? "'" : ", '") + names[i] + "'";
+        return text;
+    };
+    if (!unknown.empty()) {
+        SUPERSONIC_LOG_WARN("TiledImport") << "Tileset '" << displayName << "': the tile class(es) " << list(unknown) << " are not ones the importer knows (solid, oneway, slope45, in any case): those tiles are not solid"
+                                           << (classified ? "." : ", and nothing else of this tileset is classified, so it has no collider.");
+    }
+    if (!pastTheEnd.empty()) {
+        SUPERSONIC_LOG_WARN("TiledImport") << "Tileset '" << displayName << "': its 'tiles' name tile id(s) " << list(pastTheEnd) << ", which the tileset's " << out.tileCount << " tiles do not have: ignored.";
     }
     if (classified) out.shapes = std::move(shapes);
     return true;
@@ -405,8 +464,11 @@ bool Parse(const std::string& json, const std::string& baseDir, Map& out, std::s
             if (!readFile(join(baseDir, source), kMaxExternalBytes, text)) return fail("tileset '" + source + "' could not be read from the map's folder (or is over " + std::to_string(kMaxExternalBytes) + " bytes)");
             Json::Value external;
             if (!Json::Parse(text, external, why)) return fail("tileset '" + source + "' is not JSON: " + why);
-            if (!readTileset(external, firstGid, external["name"].AsString(source), map, baseDir, tileset, why)) return fail(why);
-        } else if (!readTileset(entry, firstGid, entry["name"].AsString("tileset " + std::to_string(index)), map, baseDir, tileset, why)) {
+            // The image is named from the tileset file's own folder: the part of the source before its last slash.
+            const size_t slash = source.find_last_of("/\\");
+            const std::string sourceDirectory = slash == std::string::npos ? std::string() : source.substr(0, slash);
+            if (!readTileset(external, firstGid, external["name"].AsString(source), map, baseDir, sourceDirectory, tileset, why)) return fail(why);
+        } else if (!readTileset(entry, firstGid, entry["name"].AsString("tileset " + std::to_string(index)), map, baseDir, std::string(), tileset, why)) {
             return fail(why);
         }
         if (!map.tilesets.empty() && tileset.firstGid < map.tilesets.back().firstGid + map.tilesets.back().tileCount) {
