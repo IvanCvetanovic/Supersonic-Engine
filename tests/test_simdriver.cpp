@@ -7678,7 +7678,9 @@ namespace {
 // At the integration of Wave 1's first lanes the driver-only count was MEASURED: 893 in lane A's tree (S32 and S1) against a floor of 845, and 899 in the tree with S5's six on top; the floor is that, 851 to 899.
 // S1's note said its new cases stand before the driver-only ones in runTests; they stand after the marker, inside the window, and its floor was left 48 under the work it holds. A floor that is raised is stricter;
 // nothing was lowered to get here.
-// S35's case of a moving platform in the tick (HoldAsker, five checks: the fifth is the mutant that moves the platform after the solver) makes it 904, and the suite 1884 with no plugin beside the binary: both floors are that.
+// S35's case of a moving platform in the tick (HoldAsker, five checks: the fifth is the mutant that moves the platform after the solver) makes it 904, and the suite 1870 with no plugin beside the binary
+// (1884 where there is one): both floors are that. (The first version of S35 wrote 1884 as the floor and called it the no-plugin count; a tests-on tree built with SUPERSONIC_BUILD_SCRIPT_PLUGIN=OFF makes 1870 and
+// failed where it used to end Skipped. The review pass measured it, copying the binary to a folder of its own.)
 void testTheDriverOnlyCasesWereRun(int checks) {
     constexpr int kDriverOnlyChecks = 904;
     CHECK_MSG(checks >= kDriverOnlyChecks, "the driver-only cases made " + std::to_string(checks) + " checks (at least " + std::to_string(kDriverOnlyChecks) +
@@ -7804,4 +7806,5 @@ static void runTests() {
 // worlds, the driver-only cases and the source-text cases each have a count of their own above, and this one catches the rest.
 // S5's fix pass: 1780, the six checks above (the count in a tree with NO plugin beside the binary; 1794 where there is one).
 // At the integrated line (S32, S1 and S5 together, measured): 1865 with no plugin beside the binary, 1879 where there is one; S1's 1859 plus S5's six.
-TEST_MAIN("test_simdriver", 1884)
+// With S35's five: 1870 with no plugin beside the binary, 1884 where there is one (measured both ways at the review pass); the floor is the first.
+TEST_MAIN("test_simdriver", 1870)
