@@ -1818,18 +1818,20 @@ static void testTheSpreadRepeatsNoPointAndDoesNotDependOnTheOrderTheCellsWereWal
         CHECK_MSG(distinctPoints(manifold) == 4, std::string("four different points of a line, walked ") + (ascending ? "up" : "down"));
         CHECK_MSG(hasPoint(manifold, 0.0f, 0.0f) && hasPoint(manifold, 5.0f, 0.0f), "with both ends");
     }
-    // A fourth point that makes the biggest area is found among the four-point hulls where one point is INSIDE the triangle of the others: p0 (the deepest) at the origin, p1 and p2 at
-    // 6 along each axis, then qA inside their triangle and qC beyond the origin, which has p0 inside ITS triangle with p1 and p2 and so the bigger area. qA is added first.
+    // The fourth point is the one that makes the biggest hull with the first three, and a hull of four points may be a TRIANGLE with the first point inside it: p0 (the deepest) at the origin, p1
+    // and p2 six along each axis, and three candidates. qA is inside their triangle (its hull is that triangle, 36). qF makes a convex quadrilateral of 45 (twice the area). qC, beyond the
+    // origin, has p0 inside ITS triangle with p1 and p2: that triangle is 48, which only the triangle route of the area finds (the one diagonal that separates the others gives 42).
     {
         TileGrid::Manifold manifold;
         manifold.Add(contactAt(0.0f, 0.0f, 0.0f, 0.02f));
         manifold.Add(contactAt(6.0f, 0.0f, 0.0f, 0.01f));
         manifold.Add(contactAt(0.0f, 0.0f, 6.0f, 0.01f));
         manifold.Add(contactAt(1.0f, 0.0f, 1.0f, 0.01f));      // qA
-        manifold.Add(contactAt(-3.0f, 0.0f, -3.0f, 0.01f));    // qC
+        manifold.Add(contactAt(3.75f, 0.0f, 3.75f, 0.01f));    // qF
+        manifold.Add(contactAt(-1.0f, 0.0f, -1.0f, 0.01f));    // qC
         manifold.Finish();
         CHECK_EQ(manifold.count, 4);
-        CHECK_MSG(hasPoint(manifold, -3.0f, -3.0f) && !hasPoint(manifold, 1.0f, 1.0f), "the fourth point is the one that makes the biggest hull, which here has the first point inside it");
+        CHECK_MSG(hasPoint(manifold, -1.0f, -1.0f) && !hasPoint(manifold, 1.0f, 1.0f) && !hasPoint(manifold, 3.75f, 3.75f), "the fourth point is the one that makes the biggest hull, which here has the first point inside it");
     }
     // The same set of equally deep points in any order gives the same four, when the points do not tie in a distance (a tie goes to the earlier candidate, which is the walk's order and
     // is the contract): a scatter whose x is one of four columns (so that the FIRST point, "the lowest position: x, then y, then z", is decided by y among several) and whose y is
@@ -2264,9 +2266,13 @@ static void testAPlatformSaysOnceWhyItDoesNotMoveAndTrustsNoState() {
         odd.speed = -2.0f;
         MovingPlatformSystem::Advance(odd, -1.0f);
         CHECK_MSG(odd.segment == 0u && odd.along == 0.0f, "a negative speed and a negative tick do not make a positive move");
-        odd.speed = 1.0e30f;
-        MovingPlatformSystem::Advance(odd, 1.0e30f);
-        CHECK_MSG(odd.segment == 0u && odd.along == 0.0f, "nor does a product that is not a number of metres");
+        // A loop of three points has three segments, which a thousand and twenty-four whole segments would leave at the second (1024 = 1 mod 3): a move that overflowed is no move.
+        MovingPlatformComponent overflow;
+        overflow.waypoints = {glm::vec3(0.0f), glm::vec3(1.0f, 0.0f, 0.0f), glm::vec3(1.0f, 1.0f, 0.0f)};
+        overflow.pingPong = false;
+        overflow.speed = 1.0e30f;
+        MovingPlatformSystem::Advance(overflow, 1.0e30f);
+        CHECK_MSG(overflow.segment == 0u && overflow.along == 0.0f, "nor does a product that is not a number of metres: " + std::to_string(overflow.segment));
         odd.speed = std::nanf("");
         MovingPlatformSystem::Advance(odd, 1.0f);
         CHECK_MSG(odd.segment == 0u && odd.along == 0.0f, "nor a speed that is NaN");
