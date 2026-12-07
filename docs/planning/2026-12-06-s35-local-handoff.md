@@ -87,7 +87,7 @@ cmake -B build-msvc -G "Visual Studio 17 2022" -A x64 -DSUPERSONIC_WERROR=ON
 cmake --build build-msvc --config Debug --parallel; cmake --build build-msvc --config Release --parallel
 ctest --test-dir build-msvc -C Debug --output-on-failure; ctest --test-dir build-msvc -C Release --output-on-failure
 ```
-**Expect:** no warning; `100% tests passed` of 86 entries in each configuration (85 suites... see the Outcome of the closing run in the tracker row for the exact count); `test_hotreload` Skipped only if the shell is elevated.
+**Expect:** no warning; `100% tests passed` of 86 entries in each configuration (84 suites, `test_shaderlock` and `test_reporttext`); `test_hotreload` Skipped only if the shell is elevated, and `test_reporttext` Skipped without a JDK.
 **A failure means:** the first compile error or warning is the finding. Likeliest: designated initialisers (`{.position = ...}`) and `QueryFilter{.ignore = ball}` in `tests/test_tilecollision.cpp` (C++20, which MSVC 2022 accepts with
 `/std:c++20`); `std::nanf`, `std::round` and `std::snprintf` (`<cmath>`, `<cstdio>`); the scratch OBJ files the tests write under `temp_directory_path()`; `stbi_zlib_decode_buffer` in `core/TiledImport.cpp`
 (declared there, defined in the vendored stb: a link error names it); `test_tilecollision` reads `tests/smoke/tile_world.scene` and needs the repository root as its working directory (the CMake sets it).
