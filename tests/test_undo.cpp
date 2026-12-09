@@ -885,6 +885,56 @@ static void testTheTileColliderAndThePlatformsSurviveAnUndoAndPlayStop() {
     check("after Play and Stop", false);
 }
 
+// S13: a world-space label is unchanged by an undo, a redo and a Play/Stop (all of which work by serialising the registry; CONTRIBUTING.md names this failure). The image with a path is
+// part of the same case from the commit that gives it a codec key: that half is added with the component.
+static void testUiComponentsSurviveUndoAndPlayStop() {
+    entt::registry registry;
+    {
+        const auto plate = addEntity(registry, "Plate", glm::vec3(1.0f, 2.0f, 3.0f));
+        auto& label = registry.emplace<UITextComponent>(plate);
+        label.text = "Town Hall";
+        label.worldSpace = true;
+        label.align = UITextComponent::Align::Left;
+        label.fontSize = 41.0f;
+    }
+
+    EditHistory history;
+    history.Reset(registry);
+    addEntity(registry, "Something Else");
+    CHECK(history.CommitIfChanged(registry));
+
+    const auto find = [&](const char* name) {
+        for (auto e : registry.view<TagComponent>()) {
+            if (registry.get<TagComponent>(e).tag == name) return e;
+        }
+        return entt::entity{entt::null};
+    };
+    const auto check = [&](const std::string& when) {
+        const auto* label = registry.try_get<UITextComponent>(find("Plate"));
+        CHECK_MSG(label != nullptr, when + ": the label is there");
+        if (label == nullptr) return;
+        CHECK_MSG(label->worldSpace, when + ": the label is still world-space");
+        CHECK_MSG(label->text == "Town Hall" && label->align == UITextComponent::Align::Left && label->fontSize == 41.0f, when + ": and the rest of it is as authored");
+    };
+    check("before the undo");
+    CHECK(history.Undo(registry));
+    check("after undo");
+    CHECK(history.Redo(registry));
+    check("after redo");
+
+    // Flipping the flag is an edit, so a step of its own.
+    registry.get<UITextComponent>(find("Plate")).worldSpace = false;
+    CHECK_MSG(history.CommitIfChanged(registry), "switching a label to screen space is a step");
+    CHECK(history.Undo(registry));
+    check("after undoing the flip");
+
+    PlayMode play;
+    CHECK(play.Play(registry).ok);
+    registry.get<UITextComponent>(find("Plate")).worldSpace = false;   // live tuning, discarded at Stop
+    CHECK(play.Stop(registry).ok);
+    check("after Play and Stop");
+}
+
 static void testALayerNameEditIsOneUndoStepAndSurvivesPlayAndStop() {
     // S1: the Inspector edits the layers' names in the scene's own PhysicsSettings, in place. They are a step of undo only if the scene text carries them (the Physics block
     // does), and Play and Stop restore them the same way.
@@ -954,6 +1004,8 @@ static void runTests() {
     testALayerNameEditIsOneUndoStepAndSurvivesPlayAndStop();
     testTheBodyFieldsAndTheControllerSurviveAnUndoAndPlayStop();
     testTheTileColliderAndThePlatformsSurviveAnUndoAndPlayStop();
+    // S13.
+    testUiComponentsSurviveUndoAndPlayStop();
 }
 
-TEST_MAIN("test_undo", 275)
+TEST_MAIN("test_undo", 297)

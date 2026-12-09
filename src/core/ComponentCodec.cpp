@@ -583,6 +583,11 @@ void Write(entt::registry& registry, entt::entity entity, std::ostream& out,
             out << indent << "  \"Align\": \""
                 << (text->align == UITextComponent::Align::Left ? "Left" : "Right") << "\",\n";
         }
+        // Only when set, so a screen-space label saves byte for byte as it did. It was never written at all (S13): every save, load, undo step and
+        // Play/Stop turned a world-space label into a screen-space one.
+        if (text->worldSpace) {
+            out << indent << "  \"WorldSpace\": true,\n";
+        }
         out << indent << "  \"Shadow\": " << (text->shadow ? "true" : "false") << ",\n";
         out << indent << "  \"Visible\": " << (text->visible ? "true" : "false") << "\n";
         out << indent << "},\n";
@@ -1313,6 +1318,8 @@ void Read(entt::registry& registry, entt::entity entity, const Json::Value& node
         text.align = alignWord == "Left"    ? UITextComponent::Align::Left
                    : alignWord == "Right" ? UITextComponent::Align::Right
                                           : UITextComponent::Align::Center;
+        // Absent is screen-space, which is what every scene written before the key existed was loaded as.
+        text.worldSpace = t["WorldSpace"].AsBool(false);
         text.shadow = t["Shadow"].AsBool(true);
         text.visible = t["Visible"].AsBool(true);
     }

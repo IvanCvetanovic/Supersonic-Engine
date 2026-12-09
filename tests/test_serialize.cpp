@@ -423,6 +423,7 @@ static entt::entity makeFullyLoadedEntity(entt::registry& registry) {
     hud.fontSize = 44.0f;
     hud.shadow = false;
     hud.align = UITextComponent::Align::Right;
+    hud.worldSpace = true;   // S13: a flag every save used to lose
 
     auto& bar = registry.emplace<UIPanelComponent>(entity);
     bar.anchor = UIAnchor::TopCenter;
@@ -965,6 +966,7 @@ static void testPrefabRoundTripsEveryField() {
             CHECK(!hud->shadow);
             CHECK_MSG(hud->align == UITextComponent::Align::Right,
                       "an alignment that resets to Center moves every world label");
+            CHECK_MSG(hud->worldSpace, "a world-space label comes back from a prefab world-space (S13)");
         }
 
         const auto* bar = registry.try_get<UIPanelComponent>(clone);
@@ -2652,6 +2654,73 @@ static void testATextLabelsAlignmentIsWrittenOnlyWhenChosen() {
               "an unknown alignment loads as Center");
 }
 
+// S13: a world-space label is still a world-space label after a save and a load. UITextComponent::worldSpace was neither written nor read, so every save, load,
+// undo step and Play/Stop turned a name plate into a screen-space label in the corner. A screen-space label writes no key, so a scene written before the fix is
+// written again byte for byte.
+static void testAWorldSpaceLabelSurvivesASaveAndALoad() {
+    entt::registry registry;
+    const auto plate = registry.create();
+    registry.emplace<TagComponent>(plate, "Plate");
+    {
+        auto& label = registry.emplace<UITextComponent>(plate);
+        label.text = "Town Hall";
+        label.worldSpace = true;
+        label.align = UITextComponent::Align::Left;
+    }
+    const auto corner = registry.create();
+    registry.emplace<TagComponent>(corner, "Corner");
+    registry.emplace<UITextComponent>(corner).text = "Score: 7";
+
+    const std::string saved = SceneSerializer::SerializeToString(registry);
+    CHECK_MSG(saved.find("\"WorldSpace\": true") != std::string::npos, "a world-space label writes the flag: " + saved);
+
+    entt::registry loaded;
+    const auto result = SceneSerializer::DeserializeFromString(loaded, saved);
+    CHECK_MSG(result.ok, result.message);
+    bool sawPlate = false, sawCorner = false;
+    for (auto [entity, label] : loaded.view<UITextComponent>().each()) {
+        if (label.text == "Town Hall") {
+            sawPlate = true;
+            CHECK_MSG(label.worldSpace, "the world-space label is still world-space after a load");
+            CHECK_MSG(label.align == UITextComponent::Align::Left, "and keeps its alignment beside it");
+        } else if (label.text == "Score: 7") {
+            sawCorner = true;
+            CHECK_MSG(!label.worldSpace, "a screen-space label stays screen-space");
+        }
+    }
+    CHECK_MSG(sawPlate && sawCorner, "both labels came back");
+
+    // A scene written before the key existed has no WorldSpace and loads screen-space, whatever else the label says.
+    const std::string old = R"({"Version": 2, "Entities": [{"Tag": "old", "UIText": {"Text": "Gold", "Anchor": 2, "Align": "Right"}}]})";
+    entt::registry legacy;
+    CHECK_MSG(SceneSerializer::DeserializeFromString(legacy, old).ok, "the old scene loads");
+    size_t labels = 0;
+    for (auto [entity, label] : legacy.view<UITextComponent>().each()) {
+        ++labels;
+        CHECK_MSG(!label.worldSpace, "a scene without the key loads screen-space");
+    }
+    CHECK_MSG(labels == 1, "one label");
+
+    // And a screen-space label writes no WorldSpace key at all, so a scene saved before this card saves again byte for byte: this block is what the code
+    // before the card wrote for the same label (recorded from that code, not derived from this one).
+    entt::registry plain;
+    plain.emplace<UITextComponent>(plain.create()).text = "Score: 7";
+    const std::string plainText = SceneSerializer::SerializeToString(plain);
+    CHECK_MSG(plainText.find("WorldSpace") == std::string::npos, "a screen-space label writes no WorldSpace key: " + plainText);
+    const std::string expectedBlock =
+        "      \"UIText\": {\n"
+        "        \"Text\": \"Score: 7\",\n"
+        "        \"Anchor\": 0,\n"
+        "        \"Offset\": [24, 24],\n"
+        "        \"FontSize\": 32,\n"
+        "        \"Color\": [1, 1, 1, 1],\n"
+        "        \"WrapWidth\": 0,\n"
+        "        \"Shadow\": true,\n"
+        "        \"Visible\": true\n"
+        "      }";
+    CHECK_MSG(plainText.find(expectedBlock) != std::string::npos, "the UIText block of a screen-space label is the bytes it always was: " + plainText);
+}
+
 // S2: the three opt-in RigidBody keys are written only when one is not its default (a body that sets none writes the block it always did, byte for byte, which the case above compares), a body that
 // sets them writes exactly the ones that are not default, and every one reads back to the bit; a scene written before the keys existed reads as the defaults. And the controller: its authored fields
 // under "CharacterController", none of its state, a default controller writes a block of defaults, and a scene with no such object has no component.
@@ -3692,6 +3761,8 @@ static void runTests() {
     testAHandEditedSolverBlockLoadsClampedOrDefaulted();
     testSceneTextIsUnchangedByTheEntityListCodec();
     testFlatPrefabFileBytesAreUnchangedByTreePrefabs();
+    // S13.
+    testAWorldSpaceLabelSurvivesASaveAndALoad();
 }
 
-TEST_MAIN("test_serialize", 940)
+TEST_MAIN("test_serialize", 956)
