@@ -87,6 +87,14 @@ void writeWav(const std::string& path, uint32_t frames, bool withExtraChunk) {
     for (uint32_t i = 0; i < frames; ++i) writeU16(f, static_cast<uint16_t>(i * 7));
 }
 
+// A headless engine (a mixer with no device, pumped by hand) at `rate`, which a test sets to its clip's so the step is exactly 1.0.
+AudioEngineOptions headlessEngine(uint32_t rate = 48000) {
+    AudioEngineOptions options;
+    options.headless = true;
+    options.sampleRate = rate;
+    return options;
+}
+
 } // namespace
 
 static void testLoadsValidWav() {
@@ -269,28 +277,29 @@ static void testReloadClipLetsASourceThatGaveUpTryAgain() {
 }
 
 static void testReloadClipStopsTheVoiceReadingTheOldSamples() {
-    // Needs a real output device, so the three checks inside are not counted in
-    // this suite's floor. Without one, Play returns kInvalidVoice and there is
-    // no voice to be dangling - which is the honest answer, not a skipped test.
+    // On a HEADLESS engine (a mixer with no device, pumped by hand), so the voice exists on every machine and the
+    // checks are counted. They used to be guarded by "if Play returned a voice", which on a machine with no sound
+    // card - every CI runner - was never: a clip dropped under a live voice was then not tested at all.
     const std::string path = "test_audio_voice_tmp.wav";
     writeWav(path, 22050, false);
 
-    AudioEngine engine;
+    AudioEngine engine(headlessEngine());
     entt::registry registry;
     const auto entity = registry.create();
     auto& source = registry.emplace<AudioSourceComponent>(entity);
     source.soundFile = path;
     source.voice = engine.Play(path, true, 1.0f, 1.0f);
 
-    if (source.voice != AudioEngine::kInvalidVoice) {
-        const size_t interrupted = AudioSystem::ReloadClip(registry, engine, path);
+    CHECK_MSG(source.voice != AudioEngine::kInvalidVoice, "a headless engine starts the voice");
+    const AudioEngine::VoiceId started = source.voice;
+    CHECK_MSG(engine.IsVoicePlaying(started), "and it is playing before the clip is reloaded");
 
-        CHECK_EQ(interrupted, size_t{1});
-        CHECK_MSG(registry.get<AudioSourceComponent>(entity).voice == AudioEngine::kInvalidVoice,
-                  "the handle must be cleared, or a looping source never restarts and goes silent");
-        CHECK_MSG(!engine.IsVoicePlaying(AudioEngine::kInvalidVoice),
-                  "and the stopped voice must really be gone");
-    }
+    const size_t interrupted = AudioSystem::ReloadClip(registry, engine, path);
+
+    CHECK_EQ(interrupted, size_t{1});
+    CHECK_MSG(registry.get<AudioSourceComponent>(entity).voice == AudioEngine::kInvalidVoice,
+              "the handle must be cleared, or a looping source never restarts and goes silent");
+    CHECK_MSG(!engine.IsVoicePlaying(started), "and the stopped voice must really be gone");
 
     std::remove(path.c_str());
 }
@@ -303,15 +312,14 @@ static void testAVoiceIsFoundByWhatItPlaysNotByWhatItsSourceNamesNow() {
     const std::string path = "test_audio_moved_tmp.wav";
     writeWav(path, 22050, false);
 
-    AudioEngine engine;
+    AudioEngine engine(headlessEngine());
     const AudioEngine::VoiceId voice = engine.Play(path, true, 1.0f, 1.0f);
 
-    if (voice != AudioEngine::kInvalidVoice) {
-        const auto stopped = engine.StopVoicesUsing(path);
-        CHECK_MSG(stopped.size() == 1 && stopped[0] == voice,
-                  "the engine must find a voice by the clip it is reading");
-        CHECK_MSG(engine.StopVoicesUsing(path).empty(), "and stopping it must be idempotent");
-    }
+    CHECK_MSG(voice != AudioEngine::kInvalidVoice, "a headless engine starts the voice");
+    const auto stopped = engine.StopVoicesUsing(path);
+    CHECK_MSG(stopped.size() == 1 && stopped[0] == voice,
+              "the engine must find a voice by the clip it is reading");
+    CHECK_MSG(engine.StopVoicesUsing(path).empty(), "and stopping it must be idempotent");
 
     std::remove(path.c_str());
 }
@@ -327,7 +335,7 @@ static void testALoopingSourceFollowsAChangedSoundFile() {
     writeWav(first, 22050, false);
     writeWav(second, 4410, false);
 
-    AudioEngine engine;
+    AudioEngine engine(headlessEngine());
     entt::registry registry;
     const auto entity = registry.create();
     registry.emplace<TransformComponent>(entity);
@@ -338,16 +346,16 @@ static void testALoopingSourceFollowsAChangedSoundFile() {
 
     AudioSystem::Update(registry, engine, 0.016f);
 
-    if (registry.get<AudioSourceComponent>(entity).voice != AudioEngine::kInvalidVoice) {
-        CHECK_MSG(engine.PathOf(registry.get<AudioSourceComponent>(entity).voice) == first,
-                  "the voice must start on the file the source names");
+    CHECK_MSG(registry.get<AudioSourceComponent>(entity).voice != AudioEngine::kInvalidVoice,
+              "the source starts a voice on a headless engine");
+    CHECK_MSG(engine.PathOf(registry.get<AudioSourceComponent>(entity).voice) == first,
+              "the voice must start on the file the source names");
 
-        registry.get<AudioSourceComponent>(entity).soundFile = second;
-        AudioSystem::Update(registry, engine, 0.016f);
+    registry.get<AudioSourceComponent>(entity).soundFile = second;
+    AudioSystem::Update(registry, engine, 0.016f);
 
-        CHECK_MSG(engine.PathOf(registry.get<AudioSourceComponent>(entity).voice) == second,
-                  "and must follow when that name changes, with no toggle of Playing");
-    }
+    CHECK_MSG(engine.PathOf(registry.get<AudioSourceComponent>(entity).voice) == second,
+              "and must follow when that name changes, with no toggle of Playing");
 
     // Device-free, and load-bearing: if a handle nothing started named some
     // file, the comparison above would differ every frame and restart the
@@ -468,18 +476,17 @@ static void testALoopingVoiceIsNeverFinishedAndIsNeverReaped() {
     const std::string path = "test_audio_reap_loop_tmp.wav";
     writeWav(path, 22050, false);
 
-    AudioEngine engine;
+    AudioEngine engine(headlessEngine());
     const AudioEngine::VoiceId voice = engine.Play(path, true, 1.0f, 1.0f);
 
-    if (voice != AudioEngine::kInvalidVoice) {
-        // Needs a real output device, so these are not counted in the floor -
-        // without one Play returns kInvalidVoice and there is no voice to keep.
-        CHECK_EQ(engine.ReapFinishedVoices(), size_t{0});
-        CHECK_MSG(engine.PathOf(voice) == path,
-                  "a looping voice keeps its place in the table");
-        CHECK_MSG(engine.IsVoicePlaying(voice), "and keeps playing");
-        engine.Stop(voice);
-    }
+    CHECK_MSG(voice != AudioEngine::kInvalidVoice, "a headless engine starts the voice");
+    // Many times round the clip first: a loop that was marked finished at its end would be reaped here.
+    engine.PumpHeadless(22050 * 3);
+    CHECK_EQ(engine.ReapFinishedVoices(), size_t{0});
+    CHECK_MSG(engine.PathOf(voice) == path,
+              "a looping voice keeps its place in the table");
+    CHECK_MSG(engine.IsVoicePlaying(voice), "and keeps playing");
+    engine.Stop(voice);
 
     std::remove(path.c_str());
 }
@@ -491,40 +498,33 @@ static void testAFinishedOneShotIsFreedRatherThanKept() {
     // sound design - therefore accumulated a live backend voice per sound for
     // the whole session.
     //
-    // A tiny clip so it finishes on its own within the window below. The wait
-    // is bounded and polled rather than slept, so on a machine where the sound
-    // finishes instantly this costs nothing.
+    // A tiny clip, and a headless engine at ITS rate so the step is exactly 1.0: the sound finishes when its 160
+    // frames have been pumped, and not after a wait that was polled and slept on a real device's clock.
     AudioClip clip;
     clip.sampleRate = 8000;
     clip.channels = 1;
     clip.bitsPerSample = 16;
     clip.pcm.assign(160 * sizeof(int16_t), 0);   // 20 ms of silence
 
-    AudioEngine engine;
+    AudioEngine engine(headlessEngine(8000));
     CHECK_MSG(engine.AddClip("generated:reap", std::move(clip)) != nullptr,
               "a generated clip registers");
 
     const AudioEngine::VoiceId voice = engine.Play("generated:reap", false, 1.0f, 1.0f);
 
-    if (voice != AudioEngine::kInvalidVoice) {
-        // Not counted in the floor: needs a real output device.
-        CHECK_MSG(engine.PathOf(voice) == "generated:reap",
-                  "the engine is tracking it while it plays");
+    CHECK_MSG(voice != AudioEngine::kInvalidVoice, "a headless engine starts the voice");
+    CHECK_MSG(engine.PathOf(voice) == "generated:reap",
+              "the engine is tracking it while it plays");
+    CHECK_MSG(engine.IsVoicePlaying(voice), "and it plays until its frames have been rendered");
 
-        bool finished = false;
-        for (int i = 0; i < 400 && !finished; ++i) {
-            finished = !engine.IsVoicePlaying(voice);
-            if (!finished) std::this_thread::sleep_for(std::chrono::milliseconds(5));
-        }
-        CHECK_MSG(finished, "twenty milliseconds of audio finishes within two seconds");
-
-        if (finished) {
-            CHECK_EQ(engine.ReapFinishedVoices(), size_t{1});
-            CHECK_MSG(engine.PathOf(voice).empty(),
-                      "and the engine has forgotten it, got \"" + engine.PathOf(voice) + "\"");
-            CHECK_EQ(engine.ReapFinishedVoices(), size_t{0});
-        }
-    }
+    // The old marking sets the flag when a frame BEYOND the clip is asked for (S10 step 3 moves it into the block that
+    // renders the last one), so 161 frames are pumped here and exactly 160 are held by test_audiospatial.
+    engine.PumpHeadless(161);
+    CHECK_MSG(!engine.IsVoicePlaying(voice), "twenty milliseconds of audio are over once they have been rendered");
+    CHECK_EQ(engine.ReapFinishedVoices(), size_t{1});
+    CHECK_MSG(engine.PathOf(voice).empty(),
+              "and the engine has forgotten it, got \"" + engine.PathOf(voice) + "\"");
+    CHECK_EQ(engine.ReapFinishedVoices(), size_t{0});
 }
 
 
@@ -2177,6 +2177,11 @@ static void runMp3Tests() {
 // figures each run, "N checks before the MP3 group, M in it": read them there, not
 // from this comment, which is only right until the next test is added.)
 //
+// Raised from 250 to 269 with S10's headless engine: the five voice-level cases above (reload stops the voice, a voice is
+// found by what it plays, a looping source follows a changed file, a looping voice is never reaped, a finished one-shot is
+// freed) were guarded by "if Play returned a voice" and counted nothing on a machine with no sound card; on a headless
+// engine they are counted, 19 more checks than the 295 this suite printed without a device.
+//
 // Written by hand rather than with TEST_MAIN so the executable takes an argument:
 // `--mp3-dir <folder>` is the manual mode above, and with no argument (how ctest
 // runs it) nothing extra happens.
@@ -2191,5 +2196,5 @@ int main(int argc, char** argv) {
     const int before = ::test::g_checks;
     runMp3Tests();
     std::printf("  %d checks before the MP3 group, %d in it\n", before, ::test::g_checks - before);
-    return ::test::summary("test_audio", 250);
+    return ::test::summary("test_audio", 269);
 }

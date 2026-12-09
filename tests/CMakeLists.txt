@@ -155,6 +155,8 @@ add_engine_test(test_character)
 # WORKING_DIRECTORY: it loads assets/scenes/PlatformerDemo.scene, which resolves against the repository root.
 set_tests_properties(test_character PROPERTIES WORKING_DIRECTORY "${SUPERSONIC_SRC}")
 add_engine_test(test_audio)
+# The audio engine's voice core, listener and spatial model (S10), on a HEADLESS engine: a mixer with no device, pumped by hand.
+add_engine_test(test_audiospatial)
 add_engine_test(test_scripts)
 set_tests_properties(test_scripts PROPERTIES SKIP_RETURN_CODE 77)
 # THE HARNESS THAT REALLY LOADS THE SAMPLE PLUGIN (S2): test_scripts loads GameScripts, in place, and runs its PlatformerCharacter script over a floor and a character. No other suite loaded

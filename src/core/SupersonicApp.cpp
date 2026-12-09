@@ -156,7 +156,10 @@ SupersonicApp::SupersonicApp(const LaunchOptions& options, const GameManifest* m
     // Before any system can ask for input, and before the first frame.
     Input::LoadDefaultBindings();
 
-    m_audioEngine = std::make_unique<AudioEngine>();
+    // `--no-audio` builds the engine headless: the same voices, a mixer with no device, pumped by the frame's delta.
+    AudioEngineOptions audioOptions;
+    audioOptions.headless = options.noAudio;
+    m_audioEngine = std::make_unique<AudioEngine>(audioOptions);
     m_animationLibrary = std::make_unique<AnimationLibrary>();
     m_materialLibrary = std::make_unique<MaterialLibrary>();
 

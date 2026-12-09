@@ -913,6 +913,21 @@ static void testHiddenComposesWithACaptureRun() {
     CHECK_MSG(parse({"--hidden", "--windowed", "--frames", "1"}).ok, "hidden beside windowed");
 }
 
+static void testNoAudioIsOffUnlessAskedForAndComposesWithTheOthers() {
+    // --no-audio builds the audio engine headless (S10): off unless asked for, and it takes no value.
+    CHECK_MSG(!parse({}).noAudio, "the engine plays aloud by default");
+    const auto asked = parse({"--no-audio"});
+    CHECK_MSG(asked.ok && asked.noAudio, "--no-audio is read");
+
+    // Beside a capture run, which is what it is for, and beside --headless, which has no audio at all and where it changes nothing.
+    const auto capture = parse({"--hidden", "--no-audio", "--frames", "30", "--fixed-step"});
+    CHECK_MSG(capture.ok && capture.noAudio && capture.hidden && capture.maxFrames == 30, "it composes with a hidden capture run");
+    const auto headless = parse({"--headless", "--frames", "30", "--no-audio"});
+    CHECK_MSG(headless.ok && headless.noAudio && headless.headless, "and with --headless, which refuses nothing of it");
+
+    CHECK_MSG(std::string(LaunchOptions::Usage()).find("--no-audio") != std::string::npos, "and the usage text names it");
+}
+
 static void testHiddenAndFullscreenTogetherAreRefused() {
     // A hidden window that went fullscreen would still switch the monitor it
     // is not shown on, which is the thing the flag exists to prevent.
@@ -1363,6 +1378,7 @@ static void runTests() {
     testTheCursorModeFlagNamesTheStartingRequest();
 
     testHiddenIsOffUnlessAskedFor();
+    testNoAudioIsOffUnlessAskedForAndComposesWithTheOthers();
     testHiddenComposesWithACaptureRun();
     testHiddenAndFullscreenTogetherAreRefused();
     testHiddenWithoutAFrameCountWarns();
@@ -1387,6 +1403,6 @@ static void runTests() {
     testTheLineAndTheNoteAreTheSameInEveryLocale();
 }
 
-// The floor is the count (6527 on Linux, one more under Windows, where the separator case runs): a suite whose floor sits two orders of magnitude under what it makes lets a whole
+// The floor is the count (6532 on Linux, one more under Windows, where the separator case runs): a suite whose floor sits two orders of magnitude under what it makes lets a whole
 // case fall out of runTests() and stay green, which is what a floor of 202 did for the ten headless cases of HU17's C6. Raised in step with the cases, never lowered.
-TEST_MAIN("test_launchoptions", 6527)
+TEST_MAIN("test_launchoptions", 6532)

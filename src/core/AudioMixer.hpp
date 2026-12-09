@@ -11,12 +11,14 @@ namespace Supersonic {
 
 // Software mixer: many voices in, one interleaved stereo stream out.
 //
-// XAudio2 does this itself - you hand it a source voice per sound and it mixes
-// them onto the master. ALSA and CoreAudio do not: they give you one output
-// stream and expect you to have already summed everything into it. So the
-// non-Windows backends need a mixer, and there is no reason for each of them to
-// have its own. This is that mixer, with no platform header in sight, which is
-// also what makes it testable without an audio device.
+// ALSA, AAudio and CoreAudio give you one output stream and expect you to have
+// already summed everything into it, so they need a mixer, and there is no reason
+// for each of them to have its own. This is that mixer, with no platform header in
+// sight, which is also what makes it testable without an audio device: an
+// AudioEngine OWNS one (S10), and a headless engine is nothing but one, pumped by
+// hand. (XAudio2 sums voices itself, and the Windows device engine still hands it
+// one source voice per sound until it too becomes an output device that pulls from
+// this.)
 //
 // Semantics deliberately match the XAudio2 path so a sound behaves the same on
 // every platform: volume clamped to [0, 1], pitch as a frequency ratio clamped
@@ -42,6 +44,8 @@ public:
     bool IsPlaying(VoiceId voice) const;
 
     size_t VoiceCount() const;
+
+    uint32_t SampleRate() const { return m_outputSampleRate; }
 
     // Writes `frames` interleaved output frames, overwriting whatever was in
     // the buffer. Called from the audio thread; every other method may be

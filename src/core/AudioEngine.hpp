@@ -10,20 +10,45 @@
 
 namespace Supersonic {
 
+class AudioMixer;
+
+// How an AudioEngine is built. Every field defaults to what the engine has always
+// done, so `AudioEngine engine;` is exactly what it was.
+struct AudioEngineOptions {
+    // A mixer with NO DEVICE and no thread, pumped by hand (AudioEngine::PumpHeadless). Every voice
+    // call works as it does on a machine with a sound card - Play returns a real voice, IsVoicePlaying
+    // turns false when a one-shot's last frame has been rendered - and nothing is heard. It is what
+    // makes a voice-level check runnable on a machine that has no audio device, and what a hidden
+    // capture on a desk somebody is using wants (`--no-audio`). On every platform, Windows included.
+    bool headless{false};
+
+    // The headless mixer's output rate. A test that asserts exact frame counts sets it to its clip's
+    // rate, so the step is exactly 1.0; a device engine's rate is the device's and this is ignored.
+    uint32_t sampleRate{48000};
+
+    // Whether AudioSystem::Update pumps a headless engine by the frame's delta (carrying the fraction
+    // of a frame, in a double, so sixty updates of 1/60 s render exactly 48000 frames). A test that
+    // wants exact control passes false and calls PumpHeadless itself. Ignored by a device engine.
+    bool autoPump{true};
+};
+
 // Minimal audio output device.
 //
 // AudioSystem used to compute a spatial volume and then discard it with
 // (void)attenuatedVolume, and CMakeLists linked no audio library at all, so no
 // sound was possible under any configuration. This provides a real backend
-// (XAudio2 on Windows) behind an interface that degrades to a documented no-op
-// elsewhere, so the rest of the engine does not need platform branches.
+// (XAudio2 on Windows, ALSA, AAudio, CoreAudio) behind an interface that degrades
+// to a documented no-op where there is none, so the rest of the engine does not
+// need platform branches. It owns the AudioMixer that sums the voices, and with
+// AudioEngineOptions::headless it is that mixer and nothing else.
 class AudioEngine {
 public:
     // Opaque handle to a playing voice.
     using VoiceId = uint32_t;
     static constexpr VoiceId kInvalidVoice = 0xFFFFFFFFu;
 
-    AudioEngine();
+    // Opens the platform's output device, or, with options.headless, builds the mixer with none.
+    explicit AudioEngine(const AudioEngineOptions& options = {});
     ~AudioEngine();
 
     AudioEngine(const AudioEngine&) = delete;
@@ -31,8 +56,30 @@ public:
 
     // True when a real output device was opened. When false every call below is
     // a safe no-op and the reason is available from GetStatus().
+    // A headless engine is available: it has a mixer and no device (GetStatus() says so).
     bool IsAvailable() const { return m_available; }
     const std::string& GetStatus() const { return m_status; }
+
+    bool IsHeadless() const { return m_headless; }
+    // True for a headless engine that AudioSystem::Update should pump by the frame's delta.
+    bool AutoPumps() const { return m_headless && m_autoPump; }
+    uint32_t SampleRate() const;
+
+    // Renders `frames` frames of interleaved stereo float by hand, as a device would pull them: voices
+    // advance, one-shots finish, ramps run. `interleavedOut` (frames * 2 floats) receives the output;
+    // null renders and discards it. Returns the frames rendered: `frames`, or 0 for an engine that is
+    // not headless (a device's thread owns its mixer). Single-threaded and clock-free, so the output
+    // is bit-reproducible, and it does not depend on how a run is split into calls.
+    size_t PumpHeadless(size_t frames, float* interleavedOut = nullptr);
+
+    // What AudioSystem::Update's auto-pump does: renders floor(carry + seconds * rate) frames and keeps
+    // the fraction (a double) for the next call. 0 for an engine that is not headless, for a delta
+    // that is not a positive number, and for one beyond ten seconds, which is clamped.
+    size_t PumpHeadlessFor(double seconds);
+
+    // Frames a headless engine has rendered since it was built, by PumpHeadless and the auto-pump alike
+    // (what a test reads to hold the carry); 0 for an engine that is not headless.
+    uint64_t HeadlessFramesPumped() const { return m_framesPumped; }
 
     // Loads and caches a clip. Returns nullptr if it could not be decoded.
     const AudioClip* LoadClip(const std::string& path);
@@ -142,9 +189,25 @@ private:
     std::unordered_map<VoiceId, std::string> m_voicePaths;
     std::string m_noPath;
 
+    // Builds the device-less mixer of a headless engine. Called first by every backend's constructor.
+    void initHeadless(const AudioEngineOptions& options);
+
     bool m_available{false};
     std::string m_status{"not initialised"};
     std::unordered_map<std::string, AudioClip> m_clips;
+
+    // THE ONE PLACE VOICES LIVE (on every platform but Windows until its output device lands: the Windows
+    // device engine still keeps a source voice per sound). Made once the device has said what rate it runs
+    // at, or at once for a headless engine; null for an engine with no device. Declared before m_impl so the
+    // device, whose thread or callback reads the mixer, is gone before the mixer is.
+    std::unique_ptr<AudioMixer> m_mixer;
+
+    bool m_headless{false};
+    bool m_autoPump{true};
+    double m_pumpCarry{0.0};
+    uint64_t m_framesPumped{0};
+    std::vector<float> m_pumpScratch;
+
     std::unique_ptr<Impl> m_impl;
 };
 

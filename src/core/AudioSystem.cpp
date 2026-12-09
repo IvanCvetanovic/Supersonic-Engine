@@ -87,7 +87,10 @@ bool AudioSystem::ShouldSound(const entt::registry& registry, entt::entity entit
 }
 
 void AudioSystem::Update(entt::registry& registry, AudioEngine& audio, float deltaTime) {
-    (void)deltaTime;
+    // A headless engine has no device to pull frames from it, so the frame's delta is how much sound goes by: the
+    // voices of the last frame are rendered before this frame touches them, as a device's thread would have done
+    // while the frame was being made (AudioEngine::PumpHeadlessFor carries the fraction of a frame).
+    if (audio.AutoPumps()) audio.PumpHeadlessFor(static_cast<double>(deltaTime));
 
     // Listener: the active camera. It carries a TransformComponent now, which
     // is why this query used to match nothing at all.

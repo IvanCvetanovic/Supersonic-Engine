@@ -132,7 +132,7 @@ The probe's suite runs with `ctest --no-tests=error`, so a suite that was no lon
 ctest --test-dir build -C Debug --output-on-failure
 ```
 
-Eighty-four suites. Rather than repeat the list here - the copy that used to
+Eighty-five suites. Rather than repeat the list here - the copy that used to
 live in this file had fallen thirteen entries behind - see the table in
 [README.md](README.md#testing), or read it from the build, which is where CI
 gets it:
@@ -409,6 +409,16 @@ shape (ImGui is told not to write it), and a run in which something else changed
 changed behind the engine's back` once and its total at the end. A hidden window has no focus, so under `--hidden` the cursor mode never takes hold (the present mode and the limit do);
 a windowed packaged game under Xvfb does have focus, and `tools/check.sh validation` runs one that way with `--cursor-mode hidden` and
 `confined` and fails unless each logs its request, takes hold and is never changed behind the engine's back.
+
+```bash
+# No sound at all: the audio engine runs headless (a mixer with no device, pumped by the frame's delta). Voices still start and finish.
+./build/Debug/SupersonicEngine.exe --hidden --no-audio --frames 300 --fixed-step --screenshot shot.png
+```
+
+`--no-audio` (S10) is what keeps a capture on a desk in use silent: `--hidden` suppresses the window, the focus and the live input and
+never the sound. The engine is built with `AudioEngineOptions::headless`, so every voice call works exactly as with a device and nothing
+is heard; audio is outside the state hash and the replay format, so it changes nothing a run computes. It is accepted beside
+`--headless`, which has no audio at all and where it changes nothing.
 
 `--hidden` is for a capture on a desk somebody is using. Nothing in it shows,
 focuses or resizes the window: the manifest's `Fullscreen` key and its fitted

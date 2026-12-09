@@ -4848,6 +4848,18 @@ nothing above `AudioEngine` carries a platform branch.
 | macOS, iOS | CoreAudio | `AudioMixer`, pulled from an output audio unit's render callback (the default output unit on macOS, RemoteIO on iOS), which converts the mixer's 48 kHz 16-bit stereo to the device's format; on iOS stopped when the app leaves the screen or its audio session is interrupted. Measured on GitHub's macOS runners: 384000 frames pulled in 750 callbacks by the macOS game's virtual sound device, and RemoteIO pulling in the iOS simulator; the stop and restart are unexercised | `SUPERSONIC_AUDIO_COREAUDIO=1`, unconditional under `APPLE` |
 | anything else | none | — | falls through to the `#else` no-op |
 
+**The mixer belongs to the engine, and the engine can have no device (S10).** `AudioEngine` owns the `AudioMixer` (a
+`std::unique_ptr`, declared before the backend's `Impl` so the device, whose thread or callback reads the mixer, goes first).
+ALSA, AAudio and CoreAudio keep only open, close, suspend, resume and the thread or callback that calls `MixInt16`; the four voice
+calls (`playImpl`, `stopImpl`, `SetVoiceParameters`, `IsVoicePlaying`) are written once, in the shared section at the foot of
+`AudioEngine.cpp`. (Windows still keeps its per-voice XAudio2 path until its output device lands; the shared calls reach it only
+for an engine that has no mixer.) `AudioEngineOptions::headless` builds the mixer with NO device and NO thread, on every platform:
+`PumpHeadless(frames, out)` renders by hand, `AudioSystem::Update` pumps a headless engine by the frame's delta (`PumpHeadlessFor`:
+a double carries the fraction of a frame, so sixty updates of 1/60 s render exactly 48000 frames), and everything above it behaves
+as with a device: `Play` returns a real voice, `IsVoicePlaying` turns false, `ReapFinishedVoices` frees it. It is single-threaded
+and reads no clock, so what it renders is bit-reproducible; it is how `test_audio` and `test_audiospatial` hold voice-level
+behaviour on a machine with no sound card, and what `--no-audio` gives a hidden capture on a desk somebody is using.
+
 **The Android sound across a minimise.** Reported on 2026-11-08 (an Android 17
 phone): "when I minimize the app and come back to it, it loses the sound". The
 cause is NOT CONFIRMED; the pause and the restart of the stream were only ever

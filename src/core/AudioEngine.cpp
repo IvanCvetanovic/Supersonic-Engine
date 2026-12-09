@@ -1,9 +1,11 @@
 #include "core/AudioEngine.hpp"
+#include "core/AudioMixer.hpp"
 #include "core/Log.hpp"
 
 #include <algorithm>
 #include <cmath>
 #include <iostream>
+#include <vector>
 
 #if defined(_WIN32)
 #define WIN32_LEAN_AND_MEAN
@@ -14,9 +16,6 @@
 
 #include <atomic>
 #include <thread>
-#include <vector>
-
-#include "core/AudioMixer.hpp"
 #elif defined(SUPERSONIC_AUDIO_AAUDIO)
 #include <aaudio/AAudio.h>
 
@@ -25,7 +24,6 @@
 #include <mutex>
 #include <thread>
 
-#include "core/AudioMixer.hpp"
 #include "core/AudioStreamKeeper.hpp"
 #include "platform/android/AndroidApp.hpp"
 #elif defined(SUPERSONIC_AUDIO_COREAUDIO)
@@ -39,7 +37,6 @@
 #include <mutex>
 #include <string>
 
-#include "core/AudioMixer.hpp"
 #if defined(SUPERSONIC_PLATFORM_IOS)
 #include "platform/ios/IOSApp.hpp"
 #endif
@@ -77,9 +74,106 @@ struct AudioEngine::Impl {
         if (xaudio) xaudio->Release();
         if (comInitialised) CoUninitialize();
     }
+
+    // THE PER-VOICE PATH, until the mixer becomes the one place voices live on Windows too (S10 step 5):
+    // one XAudio2 source voice per sound, summed by XAudio2. The engine reaches it only when it has no
+    // mixer, which is a device engine; a headless engine has a mixer on every platform and never does.
+    VoiceId play(const AudioClip& clip, const std::string& path, bool loop, float volume, float pitch) {
+        WAVEFORMATEX format{};
+        format.wFormatTag = clip.bitsPerSample == 32 ? WAVE_FORMAT_IEEE_FLOAT : WAVE_FORMAT_PCM;
+        format.nChannels = clip.channels;
+        format.nSamplesPerSec = clip.sampleRate;
+        format.wBitsPerSample = clip.bitsPerSample;
+        format.nBlockAlign = static_cast<WORD>(clip.channels * (clip.bitsPerSample / 8));
+        format.nAvgBytesPerSec = clip.sampleRate * format.nBlockAlign;
+        format.cbSize = 0;
+
+        IXAudio2SourceVoice* source = nullptr;
+        if (FAILED(xaudio->CreateSourceVoice(&source, &format))) {
+            SUPERSONIC_LOG_ERROR("AudioEngine") << "CreateSourceVoice failed for " << path << std::endl;
+            return kInvalidVoice;
+        }
+
+        XAUDIO2_BUFFER buffer{};
+        buffer.AudioBytes = static_cast<UINT32>(clip.pcm.size());
+        buffer.pAudioData = clip.pcm.data();
+        buffer.Flags = XAUDIO2_END_OF_STREAM;
+        buffer.LoopCount = loop ? XAUDIO2_LOOP_INFINITE : 0;
+
+        if (FAILED(source->SubmitSourceBuffer(&buffer))) {
+            source->DestroyVoice();
+            SUPERSONIC_LOG_ERROR("AudioEngine") << "SubmitSourceBuffer failed for " << path << std::endl;
+            return kInvalidVoice;
+        }
+
+        source->SetVolume(std::clamp(volume, 0.0f, 1.0f));
+        source->SetFrequencyRatio(std::clamp(pitch, 0.5f, 2.0f));
+
+        if (FAILED(source->Start(0))) {
+            source->DestroyVoice();
+            return kInvalidVoice;
+        }
+
+        const VoiceId id = nextId++;
+        voices[id] = Voice{ source, clip.channels };
+        return id;
+    }
+
+    void stop(VoiceId voice) {
+        auto it = voices.find(voice);
+        if (it == voices.end()) return;
+
+        if (it->second.source) {
+            it->second.source->Stop(0);
+            it->second.source->FlushSourceBuffers();
+            it->second.source->DestroyVoice();
+        }
+        voices.erase(it);
+    }
+
+    void setParameters(VoiceId voice, float volume, float pitch, float pan) {
+        auto it = voices.find(voice);
+        if (it == voices.end() || !it->second.source) return;
+
+        it->second.source->SetVolume(std::clamp(volume, 0.0f, 1.0f));
+        it->second.source->SetFrequencyRatio(std::clamp(pitch, 0.5f, 2.0f));
+
+        // Constant-power pan across a stereo master. Mono sources feed both output
+        // channels; stereo sources are attenuated per side.
+        XAUDIO2_VOICE_DETAILS masterDetails{};
+        master->GetVoiceDetails(&masterDetails);
+        if (masterDetails.InputChannels < 2) return;
+
+        const float clamped = std::clamp(pan, -1.0f, 1.0f);
+        const float left = std::sqrt(0.5f * (1.0f - clamped));
+        const float right = std::sqrt(0.5f * (1.0f + clamped));
+
+        if (it->second.channels == 1) {
+            float matrix[2] = { left, right };
+            it->second.source->SetOutputMatrix(nullptr, 1, 2, matrix);
+        } else {
+            // 2 in, 2 out: keep the stereo image but weight each side.
+            float matrix[4] = { left, 0.0f, 0.0f, right };
+            it->second.source->SetOutputMatrix(nullptr, 2, 2, matrix);
+        }
+    }
+
+    bool isPlaying(VoiceId voice) const {
+        auto it = voices.find(voice);
+        if (it == voices.end() || !it->second.source) return false;
+
+        XAUDIO2_VOICE_STATE state{};
+        it->second.source->GetState(&state);
+        return state.BuffersQueued > 0;
+    }
 };
 
-AudioEngine::AudioEngine() : m_impl(std::make_unique<Impl>()) {
+AudioEngine::AudioEngine(const AudioEngineOptions& options) : m_impl(std::make_unique<Impl>()) {
+    if (options.headless) {
+        initHeadless(options);
+        return;
+    }
+
     const HRESULT co = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
     // S_FALSE means COM was already initialised on this thread by someone else;
     // that is fine, but we must not balance it with CoUninitialize.
@@ -106,103 +200,6 @@ AudioEngine::AudioEngine() : m_impl(std::make_unique<Impl>()) {
 
 AudioEngine::~AudioEngine() = default;
 
-AudioEngine::VoiceId AudioEngine::playImpl(const std::string& path, bool loop, float volume, float pitch) {
-    if (!m_available) return kInvalidVoice;
-
-    const AudioClip* clip = LoadClip(path);
-    if (!clip) return kInvalidVoice;
-
-    WAVEFORMATEX format{};
-    format.wFormatTag = clip->bitsPerSample == 32 ? WAVE_FORMAT_IEEE_FLOAT : WAVE_FORMAT_PCM;
-    format.nChannels = clip->channels;
-    format.nSamplesPerSec = clip->sampleRate;
-    format.wBitsPerSample = clip->bitsPerSample;
-    format.nBlockAlign = static_cast<WORD>(clip->channels * (clip->bitsPerSample / 8));
-    format.nAvgBytesPerSec = clip->sampleRate * format.nBlockAlign;
-    format.cbSize = 0;
-
-    IXAudio2SourceVoice* source = nullptr;
-    if (FAILED(m_impl->xaudio->CreateSourceVoice(&source, &format))) {
-        SUPERSONIC_LOG_ERROR("AudioEngine") << "CreateSourceVoice failed for " << path << std::endl;
-        return kInvalidVoice;
-    }
-
-    XAUDIO2_BUFFER buffer{};
-    buffer.AudioBytes = static_cast<UINT32>(clip->pcm.size());
-    buffer.pAudioData = clip->pcm.data();
-    buffer.Flags = XAUDIO2_END_OF_STREAM;
-    buffer.LoopCount = loop ? XAUDIO2_LOOP_INFINITE : 0;
-
-    if (FAILED(source->SubmitSourceBuffer(&buffer))) {
-        source->DestroyVoice();
-        SUPERSONIC_LOG_ERROR("AudioEngine") << "SubmitSourceBuffer failed for " << path << std::endl;
-        return kInvalidVoice;
-    }
-
-    source->SetVolume(std::clamp(volume, 0.0f, 1.0f));
-    source->SetFrequencyRatio(std::clamp(pitch, 0.5f, 2.0f));
-
-    if (FAILED(source->Start(0))) {
-        source->DestroyVoice();
-        return kInvalidVoice;
-    }
-
-    const VoiceId id = m_impl->nextId++;
-    m_impl->voices[id] = Impl::Voice{ source, clip->channels };
-    return id;
-}
-
-void AudioEngine::stopImpl(VoiceId voice) {
-    if (!m_available) return;
-    auto it = m_impl->voices.find(voice);
-    if (it == m_impl->voices.end()) return;
-
-    if (it->second.source) {
-        it->second.source->Stop(0);
-        it->second.source->FlushSourceBuffers();
-        it->second.source->DestroyVoice();
-    }
-    m_impl->voices.erase(it);
-}
-
-void AudioEngine::SetVoiceParameters(VoiceId voice, float volume, float pitch, float pan) {
-    if (!m_available) return;
-    auto it = m_impl->voices.find(voice);
-    if (it == m_impl->voices.end() || !it->second.source) return;
-
-    it->second.source->SetVolume(std::clamp(volume, 0.0f, 1.0f));
-    it->second.source->SetFrequencyRatio(std::clamp(pitch, 0.5f, 2.0f));
-
-    // Constant-power pan across a stereo master. Mono sources feed both output
-    // channels; stereo sources are attenuated per side.
-    XAUDIO2_VOICE_DETAILS masterDetails{};
-    m_impl->master->GetVoiceDetails(&masterDetails);
-    if (masterDetails.InputChannels < 2) return;
-
-    const float clamped = std::clamp(pan, -1.0f, 1.0f);
-    const float left = std::sqrt(0.5f * (1.0f - clamped));
-    const float right = std::sqrt(0.5f * (1.0f + clamped));
-
-    if (it->second.channels == 1) {
-        float matrix[2] = { left, right };
-        it->second.source->SetOutputMatrix(nullptr, 1, 2, matrix);
-    } else {
-        // 2 in, 2 out: keep the stereo image but weight each side.
-        float matrix[4] = { left, 0.0f, 0.0f, right };
-        it->second.source->SetOutputMatrix(nullptr, 2, 2, matrix);
-    }
-}
-
-bool AudioEngine::IsVoicePlaying(VoiceId voice) const {
-    if (!m_available) return false;
-    auto it = m_impl->voices.find(voice);
-    if (it == m_impl->voices.end() || !it->second.source) return false;
-
-    XAUDIO2_VOICE_STATE state{};
-    it->second.source->GetState(&state);
-    return state.BuffersQueued > 0;
-}
-
 #elif defined(SUPERSONIC_AUDIO_ALSA)
 
 // ---------------------------------------------------------------------------
@@ -226,7 +223,7 @@ constexpr snd_pcm_uframes_t kPeriodFrames = 1024;
 
 struct AudioEngine::Impl {
     snd_pcm_t* pcm{nullptr};
-    AudioMixer mixer{kOutputRate, kOutputChannels};
+    AudioMixer* mixer{nullptr};   // the engine's, made once the device is open; set before the thread starts
     std::thread thread;
     std::atomic<bool> running{false};
 
@@ -234,7 +231,7 @@ struct AudioEngine::Impl {
         std::vector<int16_t> buffer(kPeriodFrames * kOutputChannels);
 
         while (running.load(std::memory_order_relaxed)) {
-            mixer.MixInt16(buffer.data(), kPeriodFrames);
+            mixer->MixInt16(buffer.data(), kPeriodFrames);
 
             snd_pcm_sframes_t written = snd_pcm_writei(pcm, buffer.data(), kPeriodFrames);
             if (written < 0) {
@@ -252,7 +249,12 @@ struct AudioEngine::Impl {
     }
 };
 
-AudioEngine::AudioEngine() : m_impl(std::make_unique<Impl>()) {
+AudioEngine::AudioEngine(const AudioEngineOptions& options) : m_impl(std::make_unique<Impl>()) {
+    if (options.headless) {
+        initHeadless(options);
+        return;
+    }
+
     int err = snd_pcm_open(&m_impl->pcm, "default", SND_PCM_STREAM_PLAYBACK, 0);
     if (err < 0) {
         m_status = std::string("snd_pcm_open failed: ") + snd_strerror(err);
@@ -278,6 +280,9 @@ AudioEngine::AudioEngine() : m_impl(std::make_unique<Impl>()) {
         return;
     }
 
+    // The engine's mixer, at the rate the device was asked for, before the thread that pulls from it.
+    m_mixer = std::make_unique<AudioMixer>(kOutputRate, kOutputChannels);
+    m_impl->mixer = m_mixer.get();
     m_impl->running.store(true, std::memory_order_relaxed);
     m_impl->thread = std::thread([this] { m_impl->run(); });
 
@@ -296,33 +301,6 @@ AudioEngine::~AudioEngine() {
         snd_pcm_drain(m_impl->pcm);
         snd_pcm_close(m_impl->pcm);
     }
-}
-
-AudioEngine::VoiceId AudioEngine::playImpl(const std::string& path, bool loop, float volume, float pitch) {
-    if (!m_available) return kInvalidVoice;
-
-    const AudioClip* clip = LoadClip(path);
-    if (!clip) return kInvalidVoice;
-
-    // m_clips is an unordered_map, whose nodes keep their addresses when other
-    // entries are inserted, so this pointer stays valid for the audio thread
-    // even as more clips are loaded.
-    return m_impl->mixer.Add(*clip, loop, volume, pitch);
-}
-
-void AudioEngine::stopImpl(VoiceId voice) {
-    if (!m_available) return;
-    m_impl->mixer.Remove(voice);
-}
-
-void AudioEngine::SetVoiceParameters(VoiceId voice, float volume, float pitch, float pan) {
-    if (!m_available) return;
-    m_impl->mixer.SetParameters(voice, volume, pitch, pan);
-}
-
-bool AudioEngine::IsVoicePlaying(VoiceId voice) const {
-    if (!m_available) return false;
-    return m_impl->mixer.IsPlaying(voice);
 }
 
 #elif defined(SUPERSONIC_AUDIO_AAUDIO)
@@ -362,7 +340,9 @@ constexpr int32_t kAAudioChannels = 2;
 } // namespace
 
 struct AudioEngine::Impl : AudioStreamKeeper::Ops {
-    std::unique_ptr<AudioMixer> mixer;
+    // The engine's mixer, which this stream's callback pulls from. It is made here, once the stream is open,
+    // because it adopts the rate the device gave; the slot is the engine's, set before the first open.
+    std::unique_ptr<AudioMixer>* mixerSlot{nullptr};
 
     std::mutex streamMutex;   // open, close, and the keeper's state
     AAudioStream* stream{nullptr};
@@ -389,7 +369,7 @@ struct AudioEngine::Impl : AudioStreamKeeper::Ops {
 
     static aaudio_data_callback_result_t onData(AAudioStream*, void* user, void* audioData, int32_t frames) {
         auto* impl = static_cast<Impl*>(user);
-        impl->mixer->MixInt16(static_cast<int16_t*>(audioData), static_cast<size_t>(frames));
+        impl->mixerSlot->get()->MixInt16(static_cast<int16_t*>(audioData), static_cast<size_t>(frames));
         impl->framesPulled.fetch_add(static_cast<uint64_t>(frames), std::memory_order_relaxed);
         impl->callbacks.fetch_add(1, std::memory_order_relaxed);
         return AAUDIO_CALLBACK_RESULT_CONTINUE;
@@ -453,10 +433,10 @@ struct AudioEngine::Impl : AudioStreamKeeper::Ops {
         // The mixer's rate is fixed when it is made; a device that would not
         // take the rate asked for gets a mixer at the rate it gave.
         const int32_t actualRate = AAudioStream_getSampleRate(stream);
-        if (!mixer) {
+        if (!*mixerSlot) {
             rate = actualRate;
-            mixer = std::make_unique<AudioMixer>(static_cast<uint32_t>(rate),
-                                                 static_cast<uint16_t>(kAAudioChannels));
+            *mixerSlot = std::make_unique<AudioMixer>(static_cast<uint32_t>(rate),
+                                                      static_cast<uint16_t>(kAAudioChannels));
         } else if (actualRate != rate) {
             SUPERSONIC_LOG_WARN("AudioEngine") << "The new AAudio stream runs at " << actualRate
                                                << " Hz, not " << rate << "; sounds play at the wrong pitch.";
@@ -554,7 +534,13 @@ struct AudioEngine::Impl : AudioStreamKeeper::Ops {
     }
 };
 
-AudioEngine::AudioEngine() : m_impl(std::make_unique<Impl>()) {
+AudioEngine::AudioEngine(const AudioEngineOptions& options) : m_impl(std::make_unique<Impl>()) {
+    if (options.headless) {
+        initHeadless(options);
+        return;
+    }
+
+    m_impl->mixerSlot = &m_mixer;
     std::string error;
     {
         std::lock_guard<std::mutex> lock(m_impl->streamMutex);
@@ -588,32 +574,6 @@ AudioEngine::~AudioEngine() {
     m_impl->closeLocked();
 }
 
-AudioEngine::VoiceId AudioEngine::playImpl(const std::string& path, bool loop, float volume, float pitch) {
-    if (!m_available) return kInvalidVoice;
-
-    const AudioClip* clip = LoadClip(path);
-    if (!clip) return kInvalidVoice;
-
-    // As on ALSA: m_clips' nodes keep their addresses, so the callback thread
-    // can keep reading this clip while more are loaded.
-    return m_impl->mixer->Add(*clip, loop, volume, pitch);
-}
-
-void AudioEngine::stopImpl(VoiceId voice) {
-    if (!m_available) return;
-    m_impl->mixer->Remove(voice);
-}
-
-void AudioEngine::SetVoiceParameters(VoiceId voice, float volume, float pitch, float pan) {
-    if (!m_available) return;
-    m_impl->mixer->SetParameters(voice, volume, pitch, pan);
-}
-
-bool AudioEngine::IsVoicePlaying(VoiceId voice) const {
-    if (!m_available) return false;
-    return m_impl->mixer->IsPlaying(voice);
-}
-
 #elif defined(SUPERSONIC_AUDIO_COREAUDIO)
 
 // ---------------------------------------------------------------------------
@@ -640,7 +600,7 @@ std::string coreAudioError(const char* what, OSStatus status) {
 } // namespace
 
 struct AudioEngine::Impl {
-    AudioMixer mixer{kCoreAudioRate, static_cast<uint16_t>(kCoreAudioChannels)};
+    AudioMixer* mixer{nullptr};   // the engine's, made before the unit is opened
     AudioComponentInstance unit{nullptr};
 
     std::mutex unitMutex;     // start and stop
@@ -659,7 +619,7 @@ struct AudioEngine::Impl {
         const UInt32 capacity =
             data->mBuffers[0].mDataByteSize / static_cast<UInt32>(sizeof(int16_t) * kCoreAudioChannels);
         const UInt32 count = frames < capacity ? frames : capacity;
-        impl->mixer.MixInt16(static_cast<int16_t*>(data->mBuffers[0].mData), static_cast<size_t>(count));
+        impl->mixer->MixInt16(static_cast<int16_t*>(data->mBuffers[0].mData), static_cast<size_t>(count));
         impl->framesPulled.fetch_add(count, std::memory_order_relaxed);
         impl->callbacks.fetch_add(1, std::memory_order_relaxed);
         return noErr;
@@ -752,13 +712,23 @@ struct AudioEngine::Impl {
     }
 };
 
-AudioEngine::AudioEngine() : m_impl(std::make_unique<Impl>()) {
+AudioEngine::AudioEngine(const AudioEngineOptions& options) : m_impl(std::make_unique<Impl>()) {
+    if (options.headless) {
+        initHeadless(options);
+        return;
+    }
+
+    // The engine's mixer, before the unit whose render callback pulls from it; null again if the unit never opens.
+    m_mixer = std::make_unique<AudioMixer>(kCoreAudioRate, static_cast<uint16_t>(kCoreAudioChannels));
+    m_impl->mixer = m_mixer.get();
     std::string error;
     {
         std::lock_guard<std::mutex> lock(m_impl->unitMutex);
         if (!m_impl->open(error)) {
             m_status = error;
             SUPERSONIC_LOG_ERROR("AudioEngine") << m_status << std::endl;
+            m_impl->mixer = nullptr;
+            m_mixer.reset();
             return;
         }
     }
@@ -788,32 +758,6 @@ AudioEngine::~AudioEngine() {
     }
 }
 
-AudioEngine::VoiceId AudioEngine::playImpl(const std::string& path, bool loop, float volume, float pitch) {
-    if (!m_available) return kInvalidVoice;
-
-    const AudioClip* clip = LoadClip(path);
-    if (!clip) return kInvalidVoice;
-
-    // As on ALSA and AAudio: m_clips' nodes keep their addresses, so the render
-    // callback can keep reading this clip while more are loaded.
-    return m_impl->mixer.Add(*clip, loop, volume, pitch);
-}
-
-void AudioEngine::stopImpl(VoiceId voice) {
-    if (!m_available) return;
-    m_impl->mixer.Remove(voice);
-}
-
-void AudioEngine::SetVoiceParameters(VoiceId voice, float volume, float pitch, float pan) {
-    if (!m_available) return;
-    m_impl->mixer.SetParameters(voice, volume, pitch, pan);
-}
-
-bool AudioEngine::IsVoicePlaying(VoiceId voice) const {
-    if (!m_available) return false;
-    return m_impl->mixer.IsPlaying(voice);
-}
-
 #else
 
 // ---------------------------------------------------------------------------
@@ -821,21 +765,113 @@ bool AudioEngine::IsVoicePlaying(VoiceId voice) const {
 // ---------------------------------------------------------------------------
 struct AudioEngine::Impl {};
 
-AudioEngine::AudioEngine() : m_impl(std::make_unique<Impl>()) {
+AudioEngine::AudioEngine(const AudioEngineOptions& options) : m_impl(std::make_unique<Impl>()) {
+    if (options.headless) {
+        initHeadless(options);
+        return;
+    }
     m_status = "no audio backend compiled for this platform";
     SUPERSONIC_LOG_INFO("AudioEngine") << m_status << "." << std::endl;
 }
 
 AudioEngine::~AudioEngine() = default;
 
-AudioEngine::VoiceId AudioEngine::playImpl(const std::string&, bool, float, float) { return kInvalidVoice; }
-void AudioEngine::stopImpl(VoiceId) {}
-void AudioEngine::SetVoiceParameters(VoiceId, float, float, float) {}
-bool AudioEngine::IsVoicePlaying(VoiceId) const { return false; }
-
 #endif
 
 // --- Shared across every backend ---------------------------------------------
+
+void AudioEngine::initHeadless(const AudioEngineOptions& options) {
+    // No device and no thread: the mixer is built at once, at the rate asked for, and the caller pumps it.
+    m_headless = true;
+    m_autoPump = options.autoPump;
+    m_mixer = std::make_unique<AudioMixer>(options.sampleRate ? options.sampleRate : 48000u, uint16_t{2});
+    m_available = true;
+    m_status = "headless (no device)";
+    SUPERSONIC_LOG_INFO("AudioEngine") << m_status << "." << std::endl;
+}
+
+uint32_t AudioEngine::SampleRate() const {
+    return m_mixer ? m_mixer->SampleRate() : 0u;
+}
+
+size_t AudioEngine::PumpHeadless(size_t frames, float* interleavedOut) {
+    if (!m_headless || !m_mixer) return 0;
+    if (frames == 0) return 0;
+
+    if (interleavedOut) {
+        m_mixer->Mix(interleavedOut, frames);
+    } else {
+        // Rendered and thrown away, in blocks, so a long pump does not allocate its whole length. A ramp runs
+        // on the frame index and not on the block, so the split changes nothing.
+        constexpr size_t kBlockFrames = 4096;
+        if (m_pumpScratch.size() < kBlockFrames * 2) m_pumpScratch.resize(kBlockFrames * 2);
+        for (size_t left = frames; left > 0;) {
+            const size_t block = std::min(left, kBlockFrames);
+            m_mixer->Mix(m_pumpScratch.data(), block);
+            left -= block;
+        }
+    }
+    m_framesPumped += frames;
+    return frames;
+}
+
+size_t AudioEngine::PumpHeadlessFor(double seconds) {
+    if (!m_headless || !m_mixer) return 0;
+    // `!(x > 0)` is also the NaN test. A stall of more than ten seconds is not rendered as one block.
+    if (!(seconds > 0.0)) return 0;
+    if (seconds > 10.0) seconds = 10.0;
+
+    // The fraction of a frame is carried in a double, so sixty updates of 1/60 s render the 48000 frames of the
+    // second they add up to, whatever the float delta rounds to.
+    //
+    // A float delta is rarely the number it was written as: 0.01f is 0.0099999998, which at 48 kHz is 479.99999 frames,
+    // and a plain floor would render 479 for a step that was meant to be 480. So a frame is counted a hair early,
+    // 1e-4 of a frame (two microseconds of sound), and the carry may be that much negative: what is rendered never
+    // drifts from what elapsed by more than a frame.
+    m_pumpCarry += seconds * static_cast<double>(m_mixer->SampleRate());
+    const double whole = std::floor(m_pumpCarry + 1e-4);
+    m_pumpCarry -= whole;
+    return PumpHeadless(static_cast<size_t>(whole));
+}
+
+AudioEngine::VoiceId AudioEngine::playImpl(const std::string& path, bool loop, float volume, float pitch) {
+    if (!m_available) return kInvalidVoice;
+
+    const AudioClip* clip = LoadClip(path);
+    if (!clip) return kInvalidVoice;
+
+#if defined(_WIN32)
+    // The device engine on Windows still keeps one XAudio2 source voice per sound; a headless engine has a mixer.
+    if (!m_mixer) return m_impl->play(*clip, path, loop, volume, pitch);
+#endif
+    // m_clips is an unordered_map, whose nodes keep their addresses when other entries are inserted, so this
+    // pointer stays valid for the audio thread even as more clips are loaded.
+    return m_mixer->Add(*clip, loop, volume, pitch);
+}
+
+void AudioEngine::stopImpl(VoiceId voice) {
+    if (!m_available) return;
+#if defined(_WIN32)
+    if (!m_mixer) { m_impl->stop(voice); return; }
+#endif
+    m_mixer->Remove(voice);
+}
+
+void AudioEngine::SetVoiceParameters(VoiceId voice, float volume, float pitch, float pan) {
+    if (!m_available) return;
+#if defined(_WIN32)
+    if (!m_mixer) { m_impl->setParameters(voice, volume, pitch, pan); return; }
+#endif
+    m_mixer->SetParameters(voice, volume, pitch, pan);
+}
+
+bool AudioEngine::IsVoicePlaying(VoiceId voice) const {
+    if (!m_available) return false;
+#if defined(_WIN32)
+    if (!m_mixer) return m_impl->isPlaying(voice);
+#endif
+    return m_mixer->IsPlaying(voice);
+}
 
 AudioEngine::VoiceId AudioEngine::Play(const std::string& path, bool loop, float volume, float pitch) {
     const VoiceId id = playImpl(path, loop, volume, pitch);
