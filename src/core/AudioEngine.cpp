@@ -834,23 +834,28 @@ size_t AudioEngine::PumpHeadlessFor(double seconds) {
     return PumpHeadless(static_cast<size_t>(whole));
 }
 
-AudioEngine::VoiceId AudioEngine::playImpl(const std::string& path, const AudioPlayParams& params) {
+AudioEngine::VoiceId AudioEngine::playImpl(const std::string& path, const AudioPlayParams& params, AudioPlayStatus& status) {
+    status = AudioPlayStatus::NoDevice;
     if (!m_available) return kInvalidVoice;
 
+    status = AudioPlayStatus::ClipUnavailable;
     const AudioClip* clip = LoadClip(path);
     if (!clip) return kInvalidVoice;
 
 #if defined(_WIN32)
     // The device engine on Windows still keeps one XAudio2 source voice per sound; a headless engine has a mixer.
     if (!m_mixer) {
+        status = AudioPlayStatus::Started;
         const VoiceId voice = m_impl->play(*clip, path, params.loop, params.volume, params.pitch);
         if (voice != kInvalidVoice && params.pan != 0.0f) m_impl->setParameters(voice, params.volume, params.pitch, params.pan);
+        if (voice == kInvalidVoice) status = AudioPlayStatus::ClipUnavailable;
         return voice;
     }
 #endif
     // m_clips is an unordered_map, whose nodes keep their addresses when other entries are inserted, so this
     // pointer stays valid for the audio thread even as more clips are loaded.
-    return m_mixer->Add(*clip, params);
+    status = AudioPlayStatus::Started;
+    return m_mixer->Add(*clip, params, &status);
 }
 
 void AudioEngine::stopImpl(VoiceId voice) {
@@ -882,19 +887,48 @@ AudioEngine::VoiceId AudioEngine::Play(const std::string& path, bool loop, float
     params.loop = loop;
     params.volume = volume;
     params.pitch = pitch;
-    return Play(path, params);
+    // A loop is music or ambience, which a listener misses far more than a footstep: it is kept at 192.
+    params.priority = loop ? 192 : 128;
+    return Play(path, params, nullptr);
 }
 
-AudioEngine::VoiceId AudioEngine::Play(const std::string& path, const AudioPlayParams& params) {
-    const VoiceId id = playImpl(path, params);
+AudioEngine::VoiceId AudioEngine::Play(const std::string& path, const AudioPlayParams& params, AudioPlayStatus* status) {
+    AudioPlayStatus ignored = AudioPlayStatus::Started;
+    AudioPlayStatus& said = status ? *status : ignored;
+    const VoiceId id = playImpl(path, params, said);
+    // The one-shots the cap took the place of are gone from the mixer: they are not what anything is reading any more.
+    if (m_mixer) {
+        for (const VoiceId taken : m_mixer->TakeStolen()) m_voicePaths.erase(taken);
+    }
     if (id != kInvalidVoice) m_voicePaths.emplace(id, path);
     return id;
+}
+
+void AudioEngine::SetMaxVoices(uint32_t maxAudible) {
+    if (m_mixer) m_mixer->SetMaxVoices(maxAudible);
+}
+
+AudioStats AudioEngine::GetStats() const {
+    return m_mixer ? m_mixer->Stats() : AudioStats{};
 }
 
 namespace {
 constexpr const char* kBuiltinGroups[] = {"Master", "Music", "Sfx", "Ui", "Voice", "Ambient"};
 constexpr size_t kBuiltinGroupCount = sizeof(kBuiltinGroups) / sizeof(kBuiltinGroups[0]);
 } // namespace
+
+std::string DescribeVoiceCapActivity(const AudioStats& stats) {
+    if (stats.stolen == 0 && stats.refused == 0 && stats.virtualised == 0) return {};
+    return "The voice cap acted: " + std::to_string(stats.stolen) + " one-shot(s) taken from, " + std::to_string(stats.refused) +
+           " refused, " + std::to_string(stats.virtualised) + " loop(s) silenced; at most " + std::to_string(stats.peakVoices) +
+           " voices at once (AudioEngine::SetMaxVoices raises the cap)";
+}
+
+AudioEngine::CapReporter::~CapReporter() {
+    if (!engine || !engine->m_mixer) return;
+    const std::string line = DescribeVoiceCapActivity(engine->m_mixer->Stats());
+    if (!line.empty()) SUPERSONIC_LOG_INFO("AudioEngine") << line << "." << std::endl;
+}
 
 uint8_t AudioEngine::GroupByName(const std::string& name) const {
     for (size_t i = 0; i < kBuiltinGroupCount; ++i) {

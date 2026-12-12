@@ -18,6 +18,12 @@ float attenuationFor(float distance, float referenceDistance, float maxDistance)
     return referenceDistance / distance;
 }
 
+// How long a LOOPING source the voice cap refused (only possible at the 256-voice ceiling, where nothing can be silenced
+// to make room) waits before it asks again.
+constexpr float kRefusedRetrySeconds = 0.25f;
+
+float numberOrZero(float value) { return std::isnan(value) ? 0.0f : value; }
+
 // Fired by EnTT just before the component is removed, so the handle is still
 // readable here. Covers both registry.destroy() and registry.clear().
 void onAudioSourceDestroyed(entt::registry& registry, entt::entity entity) {
@@ -123,42 +129,40 @@ void AudioSystem::Update(entt::registry& registry, AudioEngine& audio, float del
                 audio.Stop(source.voice);
                 source.voice = AudioEngine::kInvalidVoice;
             }
+            // Switched off (or told not to play) and on again, a source that had played through plays again.
+            source.finishedFile.clear();
+            source.retryAfter = 0.0f;
             continue;
         }
 
-        // Start, restart a finished non-looping voice, or replace one that is
-        // reading the wrong file.
-        //
-        // That last case used to be missing, and it was invisible in the only
-        // way that matters: this function STARTS a voice and then never looks
-        // at soundFile again, so changing the file on a LOOPING source did
-        // nothing at all - not an error, not a fallback, just the old sound
-        // continuing - until somebody toggled Playing off and on. A non-looping
-        // source hid it, because the voice ends and the next one reads the new
-        // name.
-        //
-        // Asked of the ENGINE, which records what each voice is reading,
-        // rather than of the component, which only records what it asks for.
-        const bool needsVoice = source.voice == AudioEngine::kInvalidVoice ||
-                                (!source.loop && !audio.IsVoicePlaying(source.voice)) ||
-                                audio.PathOf(source.voice) != source.soundFile;
-        if (needsVoice) {
-            if (source.voice != AudioEngine::kInvalidVoice) {
-                audio.Stop(source.voice);
-                source.voice = AudioEngine::kInvalidVoice;
-            }
-            if (!source.failedToLoad) {
-                source.voice = audio.Play(source.soundFile, source.loop, 0.0f, source.pitch);
-                if (source.voice == AudioEngine::kInvalidVoice) {
-                    // Remember the failure so a missing file is not retried
-                    // every single frame.
-                    source.failedToLoad = true;
-                    continue;
-                }
-            } else {
-                continue;
-            }
+        // A refused looping source counts its wait down on the frame's delta, whatever else this frame does with it.
+        if (source.retryAfter > 0.0f) source.retryAfter = std::max(0.0f, source.retryAfter - std::max(0.0f, numberOrZero(deltaTime)));
+
+        // A NON-LOOPING SOURCE PLAYS ONCE. Its voice is over when it has rendered its last frame, and also when the voice
+        // cap took its place (which reads the same: there is nothing left to hear). It used to restart for ever, because a
+        // finished voice made `needsVoice` true on the next frame.
+        if (!source.loop && source.voice != AudioEngine::kInvalidVoice && !audio.IsVoicePlaying(source.voice)) {
+            // The file the voice READ, if the engine still knows (it forgets a voice the cap took, and a reaped one), so a
+            // soundFile changed on the very frame the voice ended is not mistaken for the file that played.
+            const std::string& read = audio.PathOf(source.voice);
+            source.finishedFile = read.empty() ? source.soundFile : read;
+            audio.Stop(source.voice);
+            source.voice = AudioEngine::kInvalidVoice;
         }
+        if (source.loop || source.finishedFile != source.soundFile) source.finishedFile.clear();
+        if (!source.loop && !source.finishedFile.empty()) continue;   // played through, and the file is still the one it played
+
+        // Start, or replace a voice that is reading the wrong file.
+        //
+        // That last case used to be missing, and it was invisible in the only way that matters: this function STARTS a
+        // voice and then never looks at soundFile again, so changing the file on a LOOPING source did nothing at all - not
+        // an error, not a fallback, just the old sound continuing - until somebody toggled Playing off and on. A
+        // non-looping source hid it, because the voice ends and the next one reads the new name.
+        //
+        // Asked of the ENGINE, which records what each voice is reading, rather than of the component, which only records
+        // what it asks for.
+        const bool needsVoice = source.voice == AudioEngine::kInvalidVoice ||
+                                audio.PathOf(source.voice) != source.soundFile;
 
         const glm::vec3 toSource = transform.position - listenerPos;
         const float distance = glm::length(toSource);
@@ -171,6 +175,44 @@ void AudioSystem::Update(entt::registry& registry, AudioEngine& audio, float del
         float pan = 0.0f;
         if (distance > 0.0001f) {
             pan = glm::dot(toSource / distance, listenerRight);
+        }
+
+        if (needsVoice) {
+            if (source.voice != AudioEngine::kInvalidVoice) {
+                audio.Stop(source.voice);
+                source.voice = AudioEngine::kInvalidVoice;
+            }
+            // A looping source the cap refused is waiting out its quarter second.
+            if (source.failedToLoad || source.retryAfter > 0.0f) continue;
+
+            AudioPlayParams params;
+            params.loop = source.loop;
+            params.volume = volume;
+            params.pitch = source.pitch;
+            params.pan = pan;
+            const uint8_t group = audio.GroupByName(source.group);
+            params.group = group == AudioGroups::Invalid ? AudioGroups::Sfx : group;
+            params.priority = source.priority;
+            AudioPlayStatus status = AudioPlayStatus::Started;
+            source.voice = audio.Play(source.soundFile, params, &status);
+            if (source.voice == AudioEngine::kInvalidVoice) {
+                switch (status) {
+                case AudioPlayStatus::Refused:
+                    // The cap is full, which is true for a moment and says nothing about the file. A loop tries again soon;
+                    // a one-shot that could not be made room for is over, as one the cap took the place of is.
+                    if (source.loop) source.retryAfter = kRefusedRetrySeconds;
+                    else source.finishedFile = source.soundFile;
+                    break;
+                default:
+                    // No device, or a file that is missing or will not decode: remember it so it is not retried every
+                    // single frame (ReloadClip and the inspector's Retry clear it).
+                    source.failedToLoad = true;
+                    break;
+                }
+                continue;
+            }
+            // The voice has this frame's volume and pan from its first frame; there is nothing more to set.
+            continue;
         }
 
         audio.SetVoiceParameters(source.voice, volume, source.pitch, pan);

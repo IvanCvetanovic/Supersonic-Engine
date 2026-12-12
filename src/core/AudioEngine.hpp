@@ -13,6 +13,10 @@ namespace Supersonic {
 
 class AudioMixer;
 
+// One sentence for the log at the end of a run, naming what the voice cap did: empty when it did nothing (no one-shot
+// was taken from or refused and no loop was silenced), so a game that never meant to meet the cap says so only if it did.
+std::string DescribeVoiceCapActivity(const AudioStats& stats);
+
 // How an AudioEngine is built. Every field defaults to what the engine has always
 // done, so `AudioEngine engine;` is exactly what it was.
 struct AudioEngineOptions {
@@ -118,9 +122,23 @@ public:
     // Starts a voice for a clip. Returns kInvalidVoice on failure.
     VoiceId Play(const std::string& path, bool loop, float volume, float pitch);
 
-    // The same with everything a voice can be started with (pan from its first frame, and its group). The
-    // four-argument form above is this with the other fields at their defaults.
-    VoiceId Play(const std::string& path, const AudioPlayParams& params);
+    // The same with everything a voice can be started with (pan from its first frame, its group, its priority), and
+    // WHY it answered what it did: kInvalidVoice with ClipUnavailable is a fact about the file, with NoDevice a fact
+    // about the machine, with Refused a fact about the next few seconds (the voice cap is full). A caller that gives up
+    // on a sound reads `status`, never the id. The four-argument form above is this with the other fields at their
+    // defaults, except that a LOOPING one takes priority 192.
+    VoiceId Play(const std::string& path, const AudioPlayParams& params, AudioPlayStatus* status = nullptr);
+
+    // THE VOICE CAP. At most `maxAudible` voices are heard at once (default 64, clamped to 1..256), and no more than 256
+    // exist, silent ones included. A newcomer that finds the audible cap full takes the place of the lowest-ranked
+    // voice - lowest priority, then quietest (volume times group times Master), then oldest - if that voice ranks
+    // below it, and is otherwise the one left out. A one-shot that loses is gone (a stolen voice is removed; a refused
+    // newcomer gets kInvalidVoice and AudioPlayStatus::Refused). A LOOP never dies of it: it becomes a silent voice that
+    // keeps its place in the clip, and comes back, best first, when a slot frees. The cap is enforced when a voice is
+    // added, so a voice that was silent and is made audible later (a volume, a group) is not taken from, and the audible
+    // count can be over the cap for a while.
+    void SetMaxVoices(uint32_t maxAudible);
+    AudioStats GetStats() const;
 
     // VOLUME GROUPS (S10). Sixteen linear gains kept by the mixer; a voice is heard at its own volume times its
     // group's gain times Master's. Slots 0 to 5 are AudioGroups::Master, Music, Sfx, Ui, Voice and Ambient;
@@ -201,7 +219,7 @@ private:
     // maintained in ONE place - a backend that has to remember to do it itself
     // is a backend that will forget, and the symptom is a use-after-free on an
     // audio thread rather than anything that points at the omission.
-    VoiceId playImpl(const std::string& path, const AudioPlayParams& params);
+    VoiceId playImpl(const std::string& path, const AudioPlayParams& params, AudioPlayStatus& status);
     void stopImpl(VoiceId voice);
 
     // What each live voice is reading. Keyed by voice rather than by path
@@ -226,6 +244,13 @@ private:
     // at, or at once for a headless engine; null for an engine with no device. Declared before m_impl so the
     // device, whose thread or callback reads the mixer, is gone before the mixer is.
     std::unique_ptr<AudioMixer> m_mixer;
+
+    // At the end of a run, one line in the log if the voice cap did anything (declared after the mixer so it is
+    // destroyed first, while the mixer can still be asked).
+    struct CapReporter {
+        const AudioEngine* engine;
+        ~CapReporter();
+    } m_capReporter{this};
 
     bool m_headless{false};
     bool m_autoPump{true};

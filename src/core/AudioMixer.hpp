@@ -69,8 +69,22 @@ public:
     // while the audio thread is reading.
     VoiceId Add(const AudioClip& clip, bool loop, float volume, float pitch);
     VoiceId Add(const AudioClip& clip, const AudioPlayParams& params);
+    // The same, saying how it went: Started, Virtualised (a loop the voice cap silenced) or Refused (kInvalidVoice).
+    // An invalid clip is Refused here and ClipUnavailable one level up.
+    VoiceId Add(const AudioClip& clip, const AudioPlayParams& params, AudioPlayStatus* status);
 
+    // Takes a voice out at once (the caller's own stop: no fade, as a hard cut is what Stop is for). An id that is not
+    // there, or that the cap has already taken, is nothing.
     void Remove(VoiceId voice);
+
+    // THE VOICE CAP (S10). At most `maxAudible` voices (default 64, clamped to 1..256) are heard at once, and no more
+    // than AudioVoiceLimits::kCeiling (256) voices exist, silent ones counted. See the notes above the class.
+    void SetMaxVoices(uint32_t maxAudible);
+    uint32_t MaxVoices() const;
+    AudioStats Stats() const;
+    // The ids of the one-shots the cap took the slot of since the last call, oldest first: the voices that were
+    // removed behind their owner's back, whose owner (AudioEngine) forgets what they were reading.
+    std::vector<VoiceId> TakeStolen();
 
     // Pitch applies at once; volume and pan ramp (see above), except on a voice that has not been mixed yet.
     void SetParameters(VoiceId voice, float volume, float pitch, float pan);
@@ -148,10 +162,19 @@ private:
         Ramp left;
         Ramp right;
         uint8_t group{AudioGroups::Sfx};
+        uint8_t priority{128};
         bool loop{false};
         bool finished{false};
         // Whether a frame of this voice has been rendered: until then its parameters apply at once.
         bool mixed{false};
+
+        // THE CAP'S WORK ON THIS VOICE. `cap` is 1 for a voice that is heard and ramps to 0 for one the cap holds
+        // silent (and back), so neither the silencing nor the return is a step. `capHeld` is the decision (cap's target).
+        Ramp cap;
+        bool capHeld{false};
+        // A one-shot that was taken from: fading out under its replacement, gone when the fade is over, and not there
+        // for any call in the meantime.
+        bool dying{false};
     };
 
     // Reads one channel of one source frame as a normalised float, whatever the
@@ -172,6 +195,24 @@ private:
 
     void mixVoice(Voice& voice, float* out, size_t frames);
 
+    // --- the voice cap; every one of these is called with the mutex held ---
+    // Volume times group times Master, as targets (not where a ramp has got to): what the ranking is made of.
+    float targetGain(const Voice& voice) const;
+    // Not finished, not dying, not held, and at a gain above zero.
+    bool countsAsAudible(const Voice& voice) const;
+    size_t audibleCount() const;
+    // Voices that have not finished and are not dying: what the ceiling counts.
+    size_t liveCount() const;
+    // The audible voice with the lowest priority, then the lowest gain, then the smallest id; null if none.
+    Voice* lowestRankedAudible();
+    void demote(Voice& voice);
+    void promote(Voice& voice);
+    // Takes a one-shot's place: it fades out (or, never having been heard, is simply removed) and is recorded as stolen.
+    void takeFrom(VoiceId id);
+    // Fills free audible slots with the best-ranked held voices, and removes dying voices whose fade is over.
+    void rebalance();
+    void sweepDying();
+
     uint32_t m_outputSampleRate;
     uint16_t m_outputChannels;
 
@@ -181,6 +222,13 @@ private:
 
     Ramp m_groups[AudioGroups::kSlots];   // all 1.0, settled
     uint64_t m_framesRendered{0};
+
+    uint32_t m_maxAudible{AudioVoiceLimits::kDefaultAudible};
+    uint32_t m_peakVoices{0};
+    uint64_t m_stolenCount{0};
+    uint64_t m_refusedCount{0};
+    uint64_t m_virtualisedCount{0};
+    std::vector<VoiceId> m_stolenIds;
 
     std::vector<float> m_scratch;
 };

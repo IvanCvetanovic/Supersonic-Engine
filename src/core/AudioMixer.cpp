@@ -99,16 +99,17 @@ double AudioMixer::stepFor(const AudioClip& clip, float pitch) const {
 }
 
 AudioMixer::Voice* AudioMixer::find(VoiceId id) {
-    // Sorted by id, because ids only increase and Add appends.
+    // Sorted by id, because ids only increase and Add appends. A voice the cap has taken from is fading out and is not
+    // there for any caller: every public call reaches a voice through this.
     const auto it = std::lower_bound(m_voices.begin(), m_voices.end(), id,
                                      [](const Voice& voice, VoiceId wanted) { return voice.id < wanted; });
-    return (it != m_voices.end() && it->id == id) ? &*it : nullptr;
+    return (it != m_voices.end() && it->id == id && !it->dying) ? &*it : nullptr;
 }
 
 const AudioMixer::Voice* AudioMixer::find(VoiceId id) const {
     const auto it = std::lower_bound(m_voices.begin(), m_voices.end(), id,
                                      [](const Voice& voice, VoiceId wanted) { return voice.id < wanted; });
-    return (it != m_voices.end() && it->id == id) ? &*it : nullptr;
+    return (it != m_voices.end() && it->id == id && !it->dying) ? &*it : nullptr;
 }
 
 AudioMixer::VoiceId AudioMixer::Add(const AudioClip& clip, bool loop, float volume, float pitch) {
@@ -120,7 +121,15 @@ AudioMixer::VoiceId AudioMixer::Add(const AudioClip& clip, bool loop, float volu
 }
 
 AudioMixer::VoiceId AudioMixer::Add(const AudioClip& clip, const AudioPlayParams& params) {
-    if (!clip.valid() || frameCount(clip) == 0) return kInvalidVoice;
+    return Add(clip, params, nullptr);
+}
+
+AudioMixer::VoiceId AudioMixer::Add(const AudioClip& clip, const AudioPlayParams& params, AudioPlayStatus* status) {
+    if (status) *status = AudioPlayStatus::Started;
+    if (!clip.valid() || frameCount(clip) == 0) {
+        if (status) *status = AudioPlayStatus::Refused;
+        return kInvalidVoice;
+    }
 
     Voice voice;
     voice.clip = &clip;
@@ -133,19 +142,179 @@ AudioMixer::VoiceId AudioMixer::Add(const AudioClip& clip, const AudioPlayParams
     voice.right.setNow(rightSideOf(pan));
     // A group that is not one of the sixteen is the default's.
     voice.group = params.group < AudioGroups::kSlots ? params.group : AudioGroups::Sfx;
+    voice.priority = params.priority;
     voice.loop = params.loop;
+    voice.cap.setNow(1.0f);
 
     std::lock_guard<std::mutex> lock(m_mutex);
+
+    // The ceiling: every voice that has not finished, the silent and the held ones too.
+    if (liveCount() >= AudioVoiceLimits::kCeiling) {
+        ++m_refusedCount;
+        if (status) *status = AudioPlayStatus::Refused;
+        return kInvalidVoice;
+    }
+
+    // The audible cap, for a voice that would be heard: one that is silent needs no slot.
+    const float gain = targetGain(voice);
+    if (gain > 0.0f && audibleCount() >= m_maxAudible) {
+        Voice* victim = lowestRankedAudible();
+        const bool takesThePlace = victim != nullptr &&
+            (victim->priority < voice.priority || (victim->priority == voice.priority && targetGain(*victim) <= gain));
+        if (takesThePlace) {
+            if (victim->loop) {
+                demote(*victim);
+                ++m_virtualisedCount;
+            } else {
+                takeFrom(victim->id);   // the vector may move: `victim` is not read again
+                ++m_stolenCount;
+            }
+        } else if (voice.loop) {
+            voice.capHeld = true;
+            voice.cap.setNow(0.0f);
+            ++m_virtualisedCount;
+            if (status) *status = AudioPlayStatus::Virtualised;
+        } else {
+            ++m_refusedCount;
+            if (status) *status = AudioPlayStatus::Refused;
+            return kInvalidVoice;
+        }
+    }
+
     voice.id = m_nextId++;
     m_voices.push_back(voice);
+    m_peakVoices = std::max<uint32_t>(m_peakVoices, static_cast<uint32_t>(liveCount()));
     return voice.id;
+}
+
+float AudioMixer::targetGain(const Voice& voice) const {
+    const float master = m_groups[AudioGroups::Master].to;
+    const float group = voice.group == AudioGroups::Master ? 1.0f : m_groups[voice.group].to;
+    return voice.volume.to * group * master;
+}
+
+bool AudioMixer::countsAsAudible(const Voice& voice) const {
+    return !voice.finished && !voice.dying && !voice.capHeld && targetGain(voice) > 0.0f;
+}
+
+size_t AudioMixer::audibleCount() const {
+    size_t count = 0;
+    for (const Voice& voice : m_voices) count += countsAsAudible(voice) ? 1 : 0;
+    return count;
+}
+
+size_t AudioMixer::liveCount() const {
+    size_t count = 0;
+    for (const Voice& voice : m_voices) count += (!voice.finished && !voice.dying) ? 1 : 0;
+    return count;
+}
+
+AudioMixer::Voice* AudioMixer::lowestRankedAudible() {
+    Voice* lowest = nullptr;
+    float lowestGain = 0.0f;
+    for (Voice& voice : m_voices) {
+        if (!countsAsAudible(voice)) continue;
+        const float gain = targetGain(voice);
+        // The list is in id order, so on a tie the first (the oldest) is kept.
+        if (!lowest || voice.priority < lowest->priority || (voice.priority == lowest->priority && gain < lowestGain)) {
+            lowest = &voice;
+            lowestGain = gain;
+        }
+    }
+    return lowest;
+}
+
+void AudioMixer::demote(Voice& voice) {
+    voice.capHeld = true;
+    // A voice nobody has heard has nothing to fade from.
+    if (voice.mixed) voice.cap.retarget(0.0f); else voice.cap.setNow(0.0f);
+}
+
+void AudioMixer::promote(Voice& voice) {
+    voice.capHeld = false;
+    if (voice.mixed) voice.cap.retarget(1.0f); else voice.cap.setNow(1.0f);
+}
+
+void AudioMixer::takeFrom(VoiceId id) {
+    const auto it = std::lower_bound(m_voices.begin(), m_voices.end(), id,
+                                     [](const Voice& voice, VoiceId wanted) { return voice.id < wanted; });
+    if (it == m_voices.end() || it->id != id) return;
+    m_stolenIds.push_back(id);
+    if (it->mixed) {
+        // It was heard, so it is not cut: it fades out under whatever took its place, and is gone after kRampFrames.
+        it->dying = true;
+        it->volume.retarget(0.0f);
+    } else {
+        m_voices.erase(it);
+    }
+}
+
+void AudioMixer::sweepDying() {
+    m_voices.erase(std::remove_if(m_voices.begin(), m_voices.end(),
+                                  [](const Voice& voice) { return voice.dying && (voice.finished || voice.volume.settled()); }),
+                   m_voices.end());
+}
+
+void AudioMixer::rebalance() {
+    while (audibleCount() < m_maxAudible) {
+        // The best-ranked held voice that would be heard: highest priority, then loudest, then oldest.
+        Voice* best = nullptr;
+        float bestGain = 0.0f;
+        for (Voice& voice : m_voices) {
+            if (voice.finished || voice.dying || !voice.capHeld) continue;
+            const float gain = targetGain(voice);
+            if (gain <= 0.0f) continue;   // it would take a slot it could not use
+            if (!best || voice.priority > best->priority || (voice.priority == best->priority && gain > bestGain)) {
+                best = &voice;
+                bestGain = gain;
+            }
+        }
+        if (!best) return;
+        promote(*best);
+    }
+}
+
+void AudioMixer::SetMaxVoices(uint32_t maxAudible) {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    m_maxAudible = std::clamp<uint32_t>(maxAudible, 1u, AudioVoiceLimits::kMaxAudible);
+    // A larger cap has room the held voices can have; a smaller one takes nothing back (it acts when a voice is added).
+    rebalance();
+}
+
+uint32_t AudioMixer::MaxVoices() const {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    return m_maxAudible;
+}
+
+AudioStats AudioMixer::Stats() const {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    AudioStats stats;
+    for (const Voice& voice : m_voices) {
+        if (voice.finished || voice.dying) continue;
+        ++stats.voices;
+        if (voice.capHeld || targetGain(voice) <= 0.0f) ++stats.virtualVoices;
+    }
+    stats.peakVoices = m_peakVoices;
+    stats.stolen = m_stolenCount;
+    stats.refused = m_refusedCount;
+    stats.virtualised = m_virtualisedCount;
+    return stats;
+}
+
+std::vector<AudioMixer::VoiceId> AudioMixer::TakeStolen() {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    std::vector<VoiceId> taken;
+    taken.swap(m_stolenIds);
+    return taken;
 }
 
 void AudioMixer::Remove(VoiceId voice) {
     std::lock_guard<std::mutex> lock(m_mutex);
-    const auto it = std::lower_bound(m_voices.begin(), m_voices.end(), voice,
-                                     [](const Voice& v, VoiceId wanted) { return v.id < wanted; });
-    if (it != m_voices.end() && it->id == voice) m_voices.erase(it);
+    const Voice* found = find(voice);
+    if (!found) return;
+    m_voices.erase(m_voices.begin() + (found - m_voices.data()));
+    // The slot it held is free for a voice the cap was holding.
+    rebalance();
 }
 
 void AudioMixer::SetParameters(VoiceId voice, float volume, float pitch, float pan) {
@@ -168,6 +337,9 @@ void AudioMixer::SetParameters(VoiceId voice, float volume, float pitch, float p
     // Only the rate changes; the cursor stays where it is, so a pitch change
     // mid-playback bends the sound rather than restarting it.
     v->step = stepFor(*v->clip, pitch);
+    // A held voice whose gain just came back from zero may now have a slot to come back to, and one that went silent
+    // has freed one.
+    rebalance();
 }
 
 bool AudioMixer::IsPlaying(VoiceId voice) const {
@@ -184,7 +356,9 @@ double AudioMixer::PositionOf(VoiceId voice) const {
 
 size_t AudioMixer::VoiceCount() const {
     std::lock_guard<std::mutex> lock(m_mutex);
-    return m_voices.size();
+    size_t count = 0;
+    for (const Voice& voice : m_voices) count += voice.dying ? 0 : 1;
+    return count;
 }
 
 void AudioMixer::SetGroupGain(uint8_t group, float gain) {
@@ -195,6 +369,8 @@ void AudioMixer::SetGroupGain(uint8_t group, float gain) {
     // Before the first frame has been rendered there is nothing to be continuous with, as for a voice.
     if (m_framesRendered == 0) m_groups[group].setNow(target);
     else m_groups[group].retarget(target);
+    // A group taken to zero frees the slots of its voices, and one brought back may have held voices to return to.
+    rebalance();
 }
 
 float AudioMixer::GroupGain(uint8_t group) const {
@@ -221,9 +397,9 @@ void AudioMixer::mixVoice(Voice& voice, float* out, size_t frames) {
     const Ramp& master = m_groups[AudioGroups::Master];
     const Ramp& own = m_groups[voice.group];
     const bool groupsSettled = master.settled() && (voice.group == AudioGroups::Master || own.settled());
-    const bool voiceSettled = voice.volume.settled() && voice.left.settled() && voice.right.settled();
+    const bool voiceSettled = voice.volume.settled() && voice.left.settled() && voice.right.settled() && voice.cap.settled();
     const bool silent = groupsSettled && voiceSettled &&
-                        (voice.volume.to == 0.0f || chainAt(voice.group, kRampFrames) == 0.0f);
+                        (voice.cap.to == 0.0f || voice.volume.to == 0.0f || chainAt(voice.group, kRampFrames) == 0.0f);
     // With the groups settled the gain is one number for the whole block.
     const float groupGain = groupsSettled ? chainAt(voice.group, kRampFrames) : 1.0f;
 
@@ -239,8 +415,10 @@ void AudioMixer::mixVoice(Voice& voice, float* out, size_t frames) {
             const float volume = voice.volume.now();
             const float left = voice.left.now();
             const float right = voice.right.now();
-            const float gain = groupsSettled ? groupGain
-                                             : chainAt(voice.group, static_cast<uint32_t>(std::min<size_t>(frame, kRampFrames)));
+            // Times the cap's own ramp, which is exactly 1.0f for a voice the cap has never touched.
+            const float gain = (groupsSettled ? groupGain
+                                              : chainAt(voice.group, static_cast<uint32_t>(std::min<size_t>(frame, kRampFrames)))) *
+                               voice.cap.now();
 
             for (uint16_t channel = 0; channel < channels; ++channel) {
                 const float sample = sampleInterpolated(clip, voice.cursor, channel);
@@ -252,6 +430,7 @@ void AudioMixer::mixVoice(Voice& voice, float* out, size_t frames) {
             voice.volume.advance(1);
             voice.left.advance(1);
             voice.right.advance(1);
+            voice.cap.advance(1);
         }
 
         voice.cursor += voice.step;
@@ -277,6 +456,10 @@ void AudioMixer::Mix(float* out, size_t frames) {
         if (voice.finished) continue;
         mixVoice(voice, out, frames);
     }
+
+    // A block is where the cap's bookkeeping lands: a voice taken from has faded out, a one-shot has ended and left a slot.
+    sweepDying();
+    rebalance();
 
     // The groups' ramps move by the frames this call rendered, once, whatever the voices did.
     for (Ramp& group : m_groups) group.advance(frames);

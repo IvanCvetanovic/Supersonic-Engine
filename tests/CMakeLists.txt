@@ -179,8 +179,8 @@ add_engine_test(test_prefabtree)
 # the interpolation rule that makes pooling safe, and what physics, scripts, flipbooks, particles, lights, the camera, audio,
 # navigation, the UI and the slot gathers do with an inactive entity: the same as if it were deleted.
 add_engine_test(test_activation)
-# SKIP_RETURN_CODE 77: the audio leg needs a voice to start, and a machine with no audio device cannot start one, so it says NOT CHECKED (tests/TestHarness.hpp
-# notChecked) and the suite ends Skipped with everything else passed; the decision that leg observes (AudioSystem::ShouldSound) is held without a device.
+# SKIP_RETURN_CODE 77: kept for a leg that cannot run (tests/TestHarness.hpp notChecked). Its audio leg runs on a HEADLESS engine since S10 (a mixer with no
+# device), so it no longer says NOT CHECKED where there is no sound card; the decision that leg observes (AudioSystem::ShouldSound) is held without any engine.
 set_tests_properties(test_activation PROPERTIES SKIP_RETURN_CODE 77)
 add_engine_test(test_gltf)
 add_engine_test(test_blending)

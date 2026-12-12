@@ -1253,7 +1253,12 @@ static void testAnAudioSourceOnAnInactiveEntityFallsSilent() {
         for (uint32_t i = 0; i < frames; ++i) u16(static_cast<uint16_t>(i % 100 * 100));
     }
 
-    AudioEngine engine;
+    // A HEADLESS engine (S10): a mixer with no device, so a voice can be started and watched stop on any machine. This leg used
+    // to say NOT CHECKED wherever there was no sound card, which is every CI runner.
+    AudioEngineOptions options;
+    options.headless = true;
+    options.autoPump = false;
+    AudioEngine engine(options);
     entt::registry registry;
     const entt::entity entity = makeEntity(registry, "Speaker");
     auto& source = registry.emplace<AudioSourceComponent>(entity);
@@ -1262,19 +1267,18 @@ static void testAnAudioSourceOnAnInactiveEntityFallsSilent() {
     source.isPlaying = true;
 
     AudioSystem::Update(registry, engine, 0.016f);
-    if (registry.get<AudioSourceComponent>(entity).voice == AudioEngine::kInvalidVoice) {
-        test::notChecked("an audio voice could not be started on this machine (no device and no mixer), so the stop was not observed");
-    } else {
-        Activation::SetActive(registry, entity, false);
-        AudioSystem::Update(registry, engine, 0.016f);
-        CHECK_MSG(registry.get<AudioSourceComponent>(entity).voice == AudioEngine::kInvalidVoice,
-                  "switched off, the source's voice is stopped and forgotten");
-        CHECK_MSG(registry.get<AudioSourceComponent>(entity).isPlaying, "the AUTHORED flag is untouched: it plays again when switched on");
+    CHECK_MSG(registry.get<AudioSourceComponent>(entity).voice != AudioEngine::kInvalidVoice && engine.IsVoicePlaying(registry.get<AudioSourceComponent>(entity).voice),
+              "a source on an entity that is on starts a voice");
+    Activation::SetActive(registry, entity, false);
+    AudioSystem::Update(registry, engine, 0.016f);
+    CHECK_MSG(registry.get<AudioSourceComponent>(entity).voice == AudioEngine::kInvalidVoice,
+              "switched off, the source's voice is stopped and forgotten");
+    CHECK_MSG(registry.get<AudioSourceComponent>(entity).isPlaying, "the AUTHORED flag is untouched: it plays again when switched on");
+    CHECK_MSG(engine.GetStats().voices == 0, "and the engine has no voice left");
 
-        Activation::SetActive(registry, entity, true);
-        AudioSystem::Update(registry, engine, 0.016f);
-        CHECK_MSG(registry.get<AudioSourceComponent>(entity).voice != AudioEngine::kInvalidVoice, "and switched back on it starts again");
-    }
+    Activation::SetActive(registry, entity, true);
+    AudioSystem::Update(registry, engine, 0.016f);
+    CHECK_MSG(registry.get<AudioSourceComponent>(entity).voice != AudioEngine::kInvalidVoice, "and switched back on it starts again");
     std::remove(path.c_str());
 }
 

@@ -50,6 +50,26 @@ AudioEngineOptions headless(uint32_t rate = 48000, bool autoPump = false) {
     return options;
 }
 
+// A source on an entity at `position`, for AudioSystem::Update. It has a Transform (the system's view) and nothing else.
+entt::entity addSource(entt::registry& registry, const std::string& file, bool loop, glm::vec3 position = glm::vec3(0.0f)) {
+    const entt::entity entity = registry.create();
+    auto& transform = registry.emplace<TransformComponent>(entity);
+    transform.position = position;
+    auto& source = registry.emplace<AudioSourceComponent>(entity);
+    source.soundFile = file;
+    source.loop = loop;
+    source.isPlaying = true;
+    return entity;
+}
+
+AudioPlayParams loopParams(float volume = 0.5f, uint8_t priority = 128) {
+    AudioPlayParams params;
+    params.loop = true;
+    params.volume = volume;
+    params.priority = priority;
+    return params;
+}
+
 } // namespace
 
 static void testHeadlessEngineMixesAndFinishesWithoutADevice() {
@@ -200,10 +220,335 @@ static void testHeadlessAutoPumpCarriesTheFraction() {
     }
 }
 
+
+// ---- The voice cap, at the engine ---------------------------------------------------------------------------
+
+static void testPlayStatusSaysWhyItRefused() {
+    AudioEngine engine(headless(48000));
+    engine.AddClip("generated:saw", sawClip(4800));
+    AudioPlayStatus status = AudioPlayStatus::Refused;
+
+    CHECK(engine.Play("generated:saw", AudioPlayParams{}, &status) != AudioEngine::kInvalidVoice);
+    CHECK_MSG(status == AudioPlayStatus::Started, "a voice is Started");
+
+    status = AudioPlayStatus::Started;
+    CHECK(engine.Play("no/such/file.wav", AudioPlayParams{}, &status) == AudioEngine::kInvalidVoice);
+    CHECK_MSG(status == AudioPlayStatus::ClipUnavailable, "a file that is not there says so, which is not a refusal");
+    CHECK_MSG(engine.GetStats().refused == 0, "and is not counted as one");
+
+    // A machine with no device and no mixer says NoDevice, which a caller must not read as a broken file or a full cap.
+    {
+        AudioEngine device;
+        if (device.IsAvailable()) {
+            test::notChecked("this machine opened a real audio device, so the NoDevice answer could not be seen");
+        } else {
+            status = AudioPlayStatus::Started;
+            CHECK(device.Play("generated:saw", AudioPlayParams{}, &status) == AudioEngine::kInvalidVoice);
+            CHECK_MSG(status == AudioPlayStatus::NoDevice, "an engine with no output says NoDevice");
+        }
+    }
+
+    // The cap: one slot.
+    AudioEngine capped(headless(48000));
+    capped.AddClip("generated:saw", sawClip(4800));
+    capped.SetMaxVoices(1);
+    AudioPlayParams one;
+    one.priority = 128;
+    one.volume = 0.5f;
+    const AudioEngine::VoiceId held = capped.Play("generated:saw", one, &status);
+    CHECK(held != AudioEngine::kInvalidVoice && status == AudioPlayStatus::Started);
+    AudioPlayParams weaker = one;
+    weaker.volume = 0.25f;
+    CHECK(capped.Play("generated:saw", weaker, &status) == AudioEngine::kInvalidVoice);
+    CHECK_MSG(status == AudioPlayStatus::Refused, "a one-shot with no room says Refused");
+    CHECK_EQ(capped.GetStats().refused, uint64_t{1});
+    AudioPlayParams weakerLoop = weaker;
+    weakerLoop.loop = true;
+    const AudioEngine::VoiceId silenced = capped.Play("generated:saw", weakerLoop, &status);
+    CHECK_MSG(silenced != AudioEngine::kInvalidVoice && status == AudioPlayStatus::Virtualised,
+              "a loop with no room is a valid voice, and says Virtualised");
+    CHECK_MSG(capped.IsVoicePlaying(silenced) && capped.PathOf(silenced) == "generated:saw", "which the engine tracks like any other");
+    // The status is optional, and a stolen voice is forgotten by the engine at once.
+    AudioPlayParams stronger = one;
+    stronger.priority = 200;
+    const AudioEngine::VoiceId boss = capped.Play("generated:saw", stronger);
+    CHECK(boss != AudioEngine::kInvalidVoice);
+    CHECK_MSG(!capped.IsVoicePlaying(held) && capped.PathOf(held).empty(), "a stolen voice is not playing and names no file");
+    CHECK_EQ(capped.GetStats().stolen, uint64_t{1});
+}
+
+static void testTheLegacyPlayOfALoopTakesPriority192() {
+    AudioEngine engine(headless(48000));
+    engine.AddClip("generated:saw", sawClip(4800));
+    engine.SetMaxVoices(1);
+    AudioPlayStatus status = AudioPlayStatus::Started;
+
+    const AudioEngine::VoiceId music = engine.Play("generated:saw", true, 0.5f, 1.0f);   // the legacy form
+    CHECK(music != AudioEngine::kInvalidVoice);
+    AudioPlayParams sfx;
+    sfx.volume = 1.0f;
+    sfx.priority = 150;
+    CHECK_MSG(engine.Play("generated:saw", sfx, &status) == AudioEngine::kInvalidVoice && status == AudioPlayStatus::Refused,
+              "a priority-150 effect cannot take the slot of a legacy loop: it is at 192, not 128");
+    CHECK(engine.IsVoicePlaying(music));
+    sfx.priority = 192;
+    CHECK_MSG(engine.Play("generated:saw", sfx, &status) != AudioEngine::kInvalidVoice,
+              "an equal priority and a louder voice does take it");
+    CHECK_MSG(engine.IsVoicePlaying(music), "and the loop, which is never killed by the cap, is still a playing voice");
+    CHECK_EQ(engine.GetStats().virtualised, uint64_t{1});
+
+    // The legacy one-shot is 128: a priority-129 newcomer takes its slot.
+    AudioEngine other(headless(48000));
+    other.AddClip("generated:saw", sawClip(4800));
+    other.SetMaxVoices(1);
+    const AudioEngine::VoiceId blip = other.Play("generated:saw", false, 0.5f, 1.0f);
+    AudioPlayParams slightlyMore;
+    slightlyMore.priority = 129;
+    slightlyMore.volume = 0.1f;
+    CHECK(other.Play("generated:saw", slightlyMore) != AudioEngine::kInvalidVoice);
+    CHECK(!other.IsVoicePlaying(blip));
+}
+
+static void testLoopingMusicIsDemotedNotKilledByTheCap() {
+    // Magic Portals' shape: one music loop through the legacy Play (priority 192) and a stream of effects, at the default
+    // cap of 64.
+    AudioEngine engine(headless(48000));
+    engine.AddClip("generated:music", sawClip(48000));
+    engine.AddClip("generated:blip", sawClip(48000));
+    CHECK(engine.Play("generated:music", true, 0.7f, 1.0f) != AudioEngine::kInvalidVoice);
+    const AudioEngine::VoiceId music = 1;   // ids count from 1
+    std::vector<AudioEngine::VoiceId> blips;
+    bool everyEffectHeard = true;
+    for (int i = 0; i < 70; ++i) {
+        const AudioEngine::VoiceId blip = engine.Play("generated:blip", false, 0.7f, 1.0f);
+        everyEffectHeard = everyEffectHeard && blip != AudioEngine::kInvalidVoice;
+        blips.push_back(blip);
+    }
+    CHECK_MSG(everyEffectHeard, "an equal newcomer takes the place of the oldest effect, so every effect is heard");
+    CHECK_MSG(engine.PathOf(music) == "generated:music" && engine.IsVoicePlaying(music), "the music's id is valid and it is playing");
+    const AudioStats stats = engine.GetStats();
+    CHECK_MSG(stats.stolen == 7, "70 effects and music on 64 slots: seven effects were taken from, got " + std::to_string(stats.stolen));
+    CHECK_MSG(stats.voices == 64 && stats.virtualVoices == 0 && stats.virtualised == 0 && stats.refused == 0 && stats.peakVoices == 64,
+              "64 voices, all heard; the music was never silenced");
+    CHECK_MSG(!engine.IsVoicePlaying(blips[0]) && engine.PathOf(blips[0]).empty() && engine.IsVoicePlaying(blips[69]),
+              "the oldest effects went and the newest play");
+    std::vector<float> out(64, 0.0f);
+    engine.PumpHeadless(32, out.data());
+    CHECK_MSG(out[0] != 0.0f, "and the output is not silent");
+}
+
+static void testTheCapActivityHasOneSentence() {
+    AudioStats none;
+    CHECK_MSG(DescribeVoiceCapActivity(none).empty(), "a run that never met the cap says nothing");
+    AudioStats busy;
+    busy.peakVoices = 40;
+    CHECK_MSG(DescribeVoiceCapActivity(busy).empty(), "and a busy one that stayed under it says nothing either");
+    AudioStats met;
+    met.stolen = 3;
+    met.refused = 5;
+    met.virtualised = 2;
+    met.peakVoices = 64;
+    const std::string line = DescribeVoiceCapActivity(met);
+    CHECK_MSG(line.find("3 one-shot") != std::string::npos && line.find("5 refused") != std::string::npos &&
+                  line.find("2 loop") != std::string::npos && line.find("64") != std::string::npos,
+              "it names each count and the peak: " + line);
+    AudioStats onlyRefused;
+    onlyRefused.refused = 1;
+    CHECK_MSG(!DescribeVoiceCapActivity(onlyRefused).empty(), "any one of the three is enough to say it");
+}
+
+// ---- The voice cap, at the component ------------------------------------------------------------------------
+
+static void testANonLoopingSourcePlaysOnce() {
+    constexpr size_t N = 480;
+    AudioEngine engine(headless(48000));
+    engine.AddClip("generated:blip", sawClip(N));
+    engine.AddClip("generated:blip2", sawClip(N));
+    entt::registry registry;
+    const entt::entity entity = addSource(registry, "generated:blip", false);
+    const auto source = [&]() -> AudioSourceComponent& { return registry.get<AudioSourceComponent>(entity); };
+
+    AudioSystem::Update(registry, engine, 0.016f);
+    CHECK_MSG(source().voice != AudioEngine::kInvalidVoice && engine.IsVoicePlaying(source().voice), "it starts");
+    engine.PumpHeadless(N - 1);
+    AudioSystem::Update(registry, engine, 0.016f);
+    CHECK_MSG(source().voice != AudioEngine::kInvalidVoice && source().finishedFile.empty(), "one frame short of its end it is still playing");
+    engine.PumpHeadless(1);
+    AudioSystem::Update(registry, engine, 0.016f);
+    CHECK_MSG(source().voice == AudioEngine::kInvalidVoice && source().finishedFile == "generated:blip", "its last frame rendered, it is over, and says which file");
+    CHECK_MSG(source().isPlaying, "the AUTHORED flag is not written by audio");
+    CHECK_MSG(!source().failedToLoad, "and it did not fail");
+
+    for (int i = 0; i < 20; ++i) AudioSystem::Update(registry, engine, 0.016f);
+    CHECK_MSG(source().voice == AudioEngine::kInvalidVoice && engine.GetStats().peakVoices == 1,
+              "twenty more frames start nothing: it plays ONCE, where it used to restart every frame for ever");
+
+    // Toggling Playing off and on plays it again.
+    source().isPlaying = false;
+    AudioSystem::Update(registry, engine, 0.016f);
+    CHECK(source().finishedFile.empty());
+    source().isPlaying = true;
+    AudioSystem::Update(registry, engine, 0.016f);
+    CHECK_MSG(source().voice != AudioEngine::kInvalidVoice, "Playing off and on starts it again");
+    engine.PumpHeadless(N);
+    AudioSystem::Update(registry, engine, 0.016f);
+    CHECK(source().voice == AudioEngine::kInvalidVoice && source().finishedFile == "generated:blip");
+
+    // Another file on a finished source plays the other file.
+    source().soundFile = "generated:blip2";
+    AudioSystem::Update(registry, engine, 0.016f);
+    CHECK_MSG(source().voice != AudioEngine::kInvalidVoice && engine.PathOf(source().voice) == "generated:blip2",
+              "pointing a finished source at another file plays that file");
+    engine.PumpHeadless(N);
+    AudioSystem::Update(registry, engine, 0.016f);
+    CHECK(source().voice == AudioEngine::kInvalidVoice && source().finishedFile == "generated:blip2");
+
+    // Setting loop plays it, and it stays.
+    source().loop = true;
+    AudioSystem::Update(registry, engine, 0.016f);
+    CHECK_MSG(source().voice != AudioEngine::kInvalidVoice && source().finishedFile.empty(), "a source set to loop plays");
+    engine.PumpHeadless(N * 3);
+    AudioSystem::Update(registry, engine, 0.016f);
+    CHECK_MSG(source().voice != AudioEngine::kInvalidVoice && engine.IsVoicePlaying(source().voice), "and goes on");
+}
+
+static void testARefusedLoopingSourceRetriesAndIsNotMarkedFailedToLoad() {
+    AudioEngine engine(headless(48000));
+    engine.AddClip("generated:loop", sawClip(4800));
+    std::vector<AudioEngine::VoiceId> ids;
+    bool allMade = true;
+    for (int i = 0; i < 256; ++i) {
+        const AudioEngine::VoiceId id = engine.Play("generated:loop", loopParams(0.5f, 250));
+        allMade = allMade && id != AudioEngine::kInvalidVoice;
+        ids.push_back(id);
+    }
+    CHECK_MSG(allMade, "256 loops are 256 valid voices");
+    CHECK_EQ(engine.GetStats().voices, 256u);
+
+    entt::registry registry;
+    const entt::entity entity = addSource(registry, "generated:loop", true);
+    auto& source = registry.get<AudioSourceComponent>(entity);
+    AudioSystem::Update(registry, engine, 0.016f);
+    CHECK_MSG(source.voice == AudioEngine::kInvalidVoice, "at the 256-voice ceiling the source's Play is refused");
+    CHECK_MSG(!source.failedToLoad, "and that is NOT 'Clip failed to load': the file is fine, the inspector would say it is not");
+    CHECK_MSG(source.retryAfter > 0.0f, "it tries again in a moment");
+    CHECK_EQ(engine.GetStats().refused, uint64_t{1});
+
+    AudioSystem::Update(registry, engine, 0.1f);
+    AudioSystem::Update(registry, engine, 0.1f);
+    CHECK_MSG(source.voice == AudioEngine::kInvalidVoice && !source.failedToLoad, "it waits out its quarter second");
+    CHECK_MSG(engine.GetStats().refused == 1, "and does not ask every frame");
+
+    engine.Stop(ids[10]);   // a slot is freed
+    AudioSystem::Update(registry, engine, 0.1f);
+    CHECK_MSG(source.voice != AudioEngine::kInvalidVoice && engine.IsVoicePlaying(source.voice), "0.3 s on, with room, it plays");
+    CHECK(source.retryAfter == 0.0f);
+
+    // A one-shot that is refused is over: no retry for ever, and no failure either.
+    AudioEngine full(headless(48000));
+    full.AddClip("generated:loop", sawClip(4800));
+    for (int i = 0; i < 256; ++i) full.Play("generated:loop", loopParams(0.5f, 250));
+    entt::registry registry2;
+    const entt::entity oneShot = addSource(registry2, "generated:loop", false);
+    auto& s2 = registry2.get<AudioSourceComponent>(oneShot);
+    AudioSystem::Update(registry2, full, 0.016f);
+    CHECK_MSG(s2.voice == AudioEngine::kInvalidVoice && !s2.failedToLoad && s2.finishedFile == "generated:loop" && s2.retryAfter == 0.0f,
+              "a refused one-shot source is over, not failed, and does not retry");
+    CHECK_EQ(full.GetStats().refused, uint64_t{1});
+    for (int i = 0; i < 10; ++i) AudioSystem::Update(registry2, full, 0.5f);
+    CHECK_EQ(full.GetStats().refused, uint64_t{1});
+}
+
+static void testAStolenOneShotComponentIsOverNotRestarted() {
+    AudioEngine engine(headless(48000));
+    engine.AddClip("generated:blip", sawClip(48000));
+    engine.SetMaxVoices(1);
+    entt::registry registry;
+    const entt::entity a = addSource(registry, "generated:blip", false);
+    const entt::entity b = addSource(registry, "generated:blip", false);
+
+    // Whichever of the two the view reaches second takes the slot of the first (equal priority, equal loudness).
+    AudioSystem::Update(registry, engine, 0.016f);
+    CHECK_MSG(engine.GetStats().stolen == 1, "one source took the other's slot");
+    for (int i = 0; i < 10; ++i) AudioSystem::Update(registry, engine, 0.016f);
+    CHECK_MSG(engine.GetStats().stolen == 1 && engine.GetStats().refused == 0,
+              "ten frames on, nothing more was taken: the stolen source is OVER, and does not steal back");
+
+    auto& first = registry.get<AudioSourceComponent>(a);
+    auto& second = registry.get<AudioSourceComponent>(b);
+    const bool aHolds = first.voice != AudioEngine::kInvalidVoice;
+    AudioSourceComponent& holder = aHolds ? first : second;
+    AudioSourceComponent& loser = aHolds ? second : first;
+    CHECK_MSG(holder.voice != AudioEngine::kInvalidVoice && engine.IsVoicePlaying(holder.voice) && holder.finishedFile.empty(), "one plays on");
+    CHECK_MSG(loser.voice == AudioEngine::kInvalidVoice && loser.finishedFile == "generated:blip" && !loser.failedToLoad,
+              "the other is finished, not failed");
+}
+
+static void testAComponentSourcePlaysInItsGroupAtItsPriority() {
+    AudioEngine engine(headless(48000));
+    engine.AddClip("generated:saw", sawClip(4800));
+    engine.SetGroupGain(AudioGroups::Music, 0.5f);
+    entt::registry registry;
+    const entt::entity entity = addSource(registry, "generated:saw", true);
+    auto& source = registry.get<AudioSourceComponent>(entity);
+    source.volume = 1.0f;
+    source.group = "Music";
+    AudioSystem::Update(registry, engine, 0.016f);
+    std::vector<float> out(8, 0.0f);
+    engine.PumpHeadless(4, out.data());
+    const float expected = (static_cast<float>(sawSample(0)) / 32768.0f * std::sqrt(0.5f)) * 1.0f * 0.5f;
+    CHECK_MSG(std::abs(out[0] - expected) < 1e-7f, "a source in the Music group is heard at the Music gain: " + std::to_string(out[0]) + " vs " + std::to_string(expected));
+
+    // A name that is not a group is the default's.
+    AudioEngine other(headless(48000));
+    other.AddClip("generated:saw", sawClip(4800));
+    other.SetGroupGain(AudioGroups::Sfx, 0.25f);
+    entt::registry registry2;
+    const entt::entity e2 = addSource(registry2, "generated:saw", true);
+    registry2.get<AudioSourceComponent>(e2).volume = 1.0f;
+    registry2.get<AudioSourceComponent>(e2).group = "NoSuchGroup";
+    AudioSystem::Update(registry2, other, 0.016f);
+    other.PumpHeadless(4, out.data());
+    CHECK_MSG(std::abs(out[0] - (static_cast<float>(sawSample(0)) / 32768.0f * std::sqrt(0.5f)) * 0.25f) < 1e-7f, "an unknown group name is Sfx");
+
+    // The priority reaches the cap: at one slot a priority-200 source is not taken from by a priority-128 one, in either
+    // order of arrival (the view reaches the entities in the order EnTT chooses, so both are made).
+    for (const bool highFirst : {true, false}) {
+        AudioEngine capped(headless(48000));
+        capped.AddClip("generated:saw", sawClip(4800));
+        capped.SetMaxVoices(1);
+        entt::registry registry3;
+        entt::entity high = entt::null, low = entt::null;
+        if (highFirst) {
+            high = addSource(registry3, "generated:saw", true);
+            low = addSource(registry3, "generated:saw", false);
+        } else {
+            low = addSource(registry3, "generated:saw", false);
+            high = addSource(registry3, "generated:saw", true);
+        }
+        registry3.get<AudioSourceComponent>(high).priority = 200;
+        AudioSystem::Update(registry3, capped, 0.016f);
+        AudioSystem::Update(registry3, capped, 0.016f);
+        const auto& h = registry3.get<AudioSourceComponent>(high);
+        const auto& l = registry3.get<AudioSourceComponent>(low);
+        CHECK_MSG(h.voice != AudioEngine::kInvalidVoice && capped.IsVoicePlaying(h.voice), "the higher-priority source keeps the one voice");
+        CHECK_MSG(l.voice == AudioEngine::kInvalidVoice && l.finishedFile == "generated:saw" && !l.failedToLoad,
+                  "and the lower one is over, however it came to lose (taken from, or refused)");
+    }
+}
+
 static void runTests() {
     testHeadlessEngineMixesAndFinishesWithoutADevice();
     testPlayParamsStartAVoiceWithItsPanAndGroup();
     testHeadlessAutoPumpCarriesTheFraction();
+    testPlayStatusSaysWhyItRefused();
+    testTheLegacyPlayOfALoopTakesPriority192();
+    testLoopingMusicIsDemotedNotKilledByTheCap();
+    testTheCapActivityHasOneSentence();
+    testANonLoopingSourcePlaysOnce();
+    testARefusedLoopingSourceRetriesAndIsNotMarkedFailedToLoad();
+    testAStolenOneShotComponentIsOverNotRestarted();
+    testAComponentSourcePlaysInItsGroupAtItsPriority();
 }
 
-TEST_MAIN("test_audiospatial", 64)
+TEST_MAIN("test_audiospatial", 135)

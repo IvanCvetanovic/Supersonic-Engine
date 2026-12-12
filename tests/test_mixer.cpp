@@ -1077,6 +1077,345 @@ static void testMixerSurvivesConcurrentParameterChanges() {
     CHECK_MSG(blocksMixed.load() > 0 && operations > 0, "both threads ran");
 }
 
+// ---- S10: the voice cap -----------------------------------------------------------------------------------
+//
+// Voices here play a clip of one constant level, so what a voice contributes is read straight off the output, and an
+// audible voice is told from a silent one by what the mixer renders, never by asking it whom it kept.
+
+static AudioPlayParams capVoice(float volume, uint8_t priority, bool loop = false, uint8_t group = AudioGroups::Sfx) {
+    AudioPlayParams params;
+    params.volume = volume;
+    params.priority = priority;
+    params.loop = loop;
+    params.group = group;
+    return params;
+}
+
+static std::vector<float> oneBlock(AudioMixer& mixer, size_t frames = 4) {
+    std::vector<float> out(frames * 2, 0.0f);
+    mixer.Mix(out.data(), frames);
+    return out;
+}
+
+static void testVoiceCapStealsLowestPriorityThenQuietestThenOldest() {
+    const AudioClip clip = levelClip(8000, 100000);
+
+    CHECK_MSG(AudioVoiceLimits::kDefaultAudible == 64 && AudioVoiceLimits::kCeiling == 256, "the cap's defaults are 64 audible and 256 in all");
+
+    {   // The cap is 64 until it is set, and is clamped to 1..256.
+        AudioMixer mixer(48000, 2);
+        CHECK_EQ(mixer.MaxVoices(), 64u);
+        mixer.SetMaxVoices(0);
+        CHECK_EQ(mixer.MaxVoices(), 1u);
+        mixer.SetMaxVoices(1000);
+        CHECK_EQ(mixer.MaxVoices(), 256u);
+        mixer.SetMaxVoices(5);
+        CHECK_EQ(mixer.MaxVoices(), 5u);
+    }
+
+    // (a) The lowest PRIORITY goes first, whatever the others' loudness.
+    {
+        AudioMixer mixer(48000, 2);
+        mixer.SetMaxVoices(4);
+        const auto a = mixer.Add(clip, capVoice(0.2f, 130));
+        const auto b = mixer.Add(clip, capVoice(0.9f, 128));   // the loudest, and the lowest priority
+        const auto c = mixer.Add(clip, capVoice(0.2f, 129));
+        const auto d = mixer.Add(clip, capVoice(0.2f, 131));
+        oneBlock(mixer);   // all four have been heard: this is the steady state of a busy level
+        AudioPlayStatus status = AudioPlayStatus::Refused;
+        const auto n = mixer.Add(clip, capVoice(0.1f, 140), &status);
+        CHECK_MSG(n != AudioMixer::kInvalidVoice && status == AudioPlayStatus::Started, "a higher-priority newcomer gets a voice, however quiet");
+        CHECK_MSG(!mixer.IsPlaying(b), "and takes the place of the lowest priority, the loudest or not");
+        CHECK_MSG(mixer.IsPlaying(a) && mixer.IsPlaying(c) && mixer.IsPlaying(d) && mixer.IsPlaying(n), "the others play on");
+        const std::vector<AudioMixer::VoiceId> stolen = mixer.TakeStolen();
+        CHECK_MSG(stolen.size() == 1 && stolen[0] == b, "the owner is told which voice went");
+        CHECK_MSG(mixer.TakeStolen().empty(), "and told once");
+        const AudioStats stats = mixer.Stats();
+        CHECK_MSG(stats.stolen == 1 && stats.refused == 0 && stats.virtualised == 0, "the counts say one steal");
+        CHECK_MSG(stats.voices == 4 && stats.virtualVoices == 0, "four voices, all heard");
+    }
+
+    // (b) Among equal priorities the QUIETEST goes, and what a voice is heard at is its volume times its group times Master's.
+    {
+        AudioMixer mixer(48000, 2);
+        mixer.SetMaxVoices(4);
+        mixer.SetGroupGain(AudioGroups::Music, 0.1f);
+        mixer.SetGroupGain(AudioGroups::Master, 0.5f);
+        const auto loud = mixer.Add(clip, capVoice(0.8f, 128));                              // 0.8 * 0.5
+        const auto muted = mixer.Add(clip, capVoice(1.0f, 128, false, AudioGroups::Music));  // 1.0 * 0.1 * 0.5: quietest by its group
+        const auto mid = mixer.Add(clip, capVoice(0.4f, 128));                               // 0.4 * 0.5
+        const auto mid2 = mixer.Add(clip, capVoice(0.45f, 128));                             // 0.45 * 0.5
+        oneBlock(mixer);
+        const auto n = mixer.Add(clip, capVoice(0.3f, 128));                                 // 0.3 * 0.5: louder than the muted one
+        CHECK(n != AudioMixer::kInvalidVoice);
+        CHECK_MSG(!mixer.IsPlaying(muted), "the voice made quiet by its GROUP is the quietest, though its own volume is the highest");
+        CHECK(mixer.IsPlaying(loud) && mixer.IsPlaying(mid) && mixer.IsPlaying(mid2) && mixer.IsPlaying(n));
+    }
+
+    // (c) Among equal priority and equal loudness the OLDEST goes.
+    {
+        AudioMixer mixer(48000, 2);
+        mixer.SetMaxVoices(3);
+        const auto first = mixer.Add(clip, capVoice(0.5f, 128));
+        const auto second = mixer.Add(clip, capVoice(0.5f, 128));
+        const auto third = mixer.Add(clip, capVoice(0.5f, 128));
+        oneBlock(mixer);
+        const auto n = mixer.Add(clip, capVoice(0.5f, 128));
+        CHECK_MSG(n != AudioMixer::kInvalidVoice, "an equal newcomer takes the place: the victim is not louder than it");
+        CHECK_MSG(!mixer.IsPlaying(first) && mixer.IsPlaying(second) && mixer.IsPlaying(third), "the oldest of equals goes");
+        const auto n2 = mixer.Add(clip, capVoice(0.5f, 128));
+        CHECK(n2 != AudioMixer::kInvalidVoice);
+        CHECK_MSG(!mixer.IsPlaying(second) && mixer.IsPlaying(third) && mixer.IsPlaying(n), "and then the next oldest");
+        CHECK_EQ(mixer.Stats().stolen, uint64_t{2});
+    }
+
+    // (d) A newcomer of lower priority than every voice is the one left out, a quieter one than every equal-priority
+    // voice too, and a one-shot that is left out is refused with kInvalidVoice and a status that says why.
+    {
+        AudioMixer mixer(48000, 2);
+        mixer.SetMaxVoices(2);
+        const auto a = mixer.Add(clip, capVoice(0.5f, 128));
+        const auto b = mixer.Add(clip, capVoice(0.6f, 128));
+        oneBlock(mixer);
+
+        AudioPlayStatus status = AudioPlayStatus::Started;
+        CHECK_MSG(mixer.Add(clip, capVoice(1.0f, 127), &status) == AudioMixer::kInvalidVoice && status == AudioPlayStatus::Refused,
+                  "a lower-priority newcomer is refused, though it is the loudest");
+        CHECK_MSG(mixer.Add(clip, capVoice(0.4f, 128), &status) == AudioMixer::kInvalidVoice && status == AudioPlayStatus::Refused,
+                  "a newcomer quieter than every voice of its priority is refused, not allowed to cut a louder one");
+        CHECK_MSG(mixer.IsPlaying(a) && mixer.IsPlaying(b), "nothing was taken from");
+        CHECK_MSG(mixer.Stats().refused == 2 && mixer.Stats().stolen == 0, "two refusals counted");
+        CHECK_MSG(mixer.VoiceCount() == 2, "and no voice was made for a refused newcomer");
+
+        // The boundary: equal to the quietest voice takes its place.
+        CHECK_MSG(mixer.Add(clip, capVoice(0.5f, 128), &status) != AudioMixer::kInvalidVoice && status == AudioPlayStatus::Started,
+                  "equal to the quietest voice's loudness is enough");
+        CHECK_MSG(!mixer.IsPlaying(a) && mixer.IsPlaying(b), "and it took the quietest");
+    }
+
+    // (e) A voice that is SILENT when it is added needs no slot, and one made audible later is not taken from, so the
+    // audible count can be over the cap: stated, and held here.
+    {
+        AudioMixer mixer(48000, 2);
+        mixer.SetMaxVoices(2);
+        const auto a = mixer.Add(clip, capVoice(0.5f, 128));
+        const auto b = mixer.Add(clip, capVoice(0.5f, 128));
+        const auto silent = mixer.Add(clip, capVoice(0.0f, 128));
+        CHECK_MSG(silent != AudioMixer::kInvalidVoice, "a silent voice needs no slot");
+        oneBlock(mixer);
+        AudioStats stats = mixer.Stats();
+        CHECK_MSG(stats.voices == 3 && stats.virtualVoices == 1 && stats.stolen == 0, "three voices, one of them silent, nothing taken");
+
+        mixer.SetParameters(silent, 0.7f, 1.0f, 0.0f);
+        std::vector<float> out = oneBlock(mixer, 200);
+        stats = mixer.Stats();
+        CHECK_MSG(stats.voices == 3 && stats.virtualVoices == 0, "made audible, it is heard: three audible voices on a cap of two");
+        CHECK_MSG(mixer.IsPlaying(a) && mixer.IsPlaying(b) && mixer.IsPlaying(silent) && stats.stolen == 0, "and nobody was taken from for it");
+        CHECK_MSG(out[2 * 199] > levelOf(8000) * 0.5f * std::sqrt(0.5f) * 1.5f, "the output holds all three");
+
+        // A newcomer now finds the audible cap full (three on two) and takes the lowest-ranked of them.
+        const auto n = mixer.Add(clip, capVoice(0.6f, 128));
+        CHECK(n != AudioMixer::kInvalidVoice);
+        CHECK_MSG(!mixer.IsPlaying(a) && mixer.Stats().stolen == 1, "the next newcomer takes one, and the count is three again, not two");
+        CHECK_EQ(mixer.Stats().voices, 3u);
+    }
+
+    // (f) Priority 255 is taken from by nobody and a full cap of them refuses even the loudest equal one that is quieter.
+    {
+        AudioMixer mixer(48000, 2);
+        mixer.SetMaxVoices(1);
+        const auto keep = mixer.Add(clip, capVoice(0.5f, 255));
+        oneBlock(mixer);
+        CHECK(mixer.Add(clip, capVoice(1.0f, 254)) == AudioMixer::kInvalidVoice);
+        CHECK(mixer.IsPlaying(keep));
+    }
+}
+
+static void testALoopingVoiceIsDemotedNotKilledAndComesBack() {
+    const AudioClip clip = sawClip16(700, 1, 44100);
+    const AudioClip longClip = sawClip16(200000, 1, 44100);   // the boss outlasts the run: it ends only when removed
+    const std::vector<size_t> blocks = {1, 17, 128, 3, 250, 41, 99, 64, 5};
+
+    // `mixer` has a cap of two. `twin` is the same two loops with no cap to meet and no boss, so its loop is where the
+    // demoted one would be if it were being heard. `reference` never had the loop: it is what `mixer` must sound like
+    // while the loop is held.
+    AudioMixer mixer(48000, 2);
+    mixer.SetMaxVoices(2);
+    AudioMixer twin(48000, 2);
+    AudioMixer reference(48000, 2);
+    const auto loop = mixer.Add(clip, capVoice(0.6f, 128, true));
+    const auto twinLoop = twin.Add(clip, capVoice(0.6f, 128, true));
+    mixer.Add(clip, capVoice(0.6f, 128, true));
+    twin.Add(clip, capVoice(0.6f, 128, true));
+    reference.Add(clip, capVoice(0.6f, 128, true));
+    CHECK(loop == twinLoop);
+
+    struct Three { std::vector<float> mine, twin, reference; };
+    size_t b = 0;
+    const auto all = [&](size_t n) {
+        Three out{std::vector<float>(n * 2, 0.0f), std::vector<float>(n * 2, 0.0f), std::vector<float>(n * 2, 0.0f)};
+        mixer.Mix(out.mine.data(), n);
+        twin.Mix(out.twin.data(), n);
+        reference.Mix(out.reference.data(), n);
+        return out;
+    };
+    for (; b < 4; ++b) all(blocks[b]);
+    CHECK_MSG(mixer.PositionOf(loop) == twin.PositionOf(twinLoop), "before the cap acts they are the same");
+
+    // A higher-priority newcomer takes the slot of the oldest equal voice: the loop. A loop is demoted, not killed.
+    AudioPlayStatus status = AudioPlayStatus::Refused;
+    const auto boss = mixer.Add(longClip, capVoice(0.6f, 200, false), &status);
+    const auto referenceBoss = reference.Add(longClip, capVoice(0.6f, 200, false));
+    CHECK_MSG(boss != AudioMixer::kInvalidVoice && status == AudioPlayStatus::Started, "the newcomer is heard");
+    CHECK_MSG(mixer.IsPlaying(loop) && mixer.PositionOf(loop) >= 0.0, "the loop keeps its id and is still playing");
+    CHECK_MSG(mixer.TakeStolen().empty(), "a demoted loop is not a removed voice");
+    AudioStats stats = mixer.Stats();
+    CHECK_MSG(stats.virtualised == 1 && stats.stolen == 0, "it was virtualised, not stolen");
+    CHECK_MSG(stats.voices == 3 && stats.virtualVoices == 1, "three voices, one of them silent");
+
+    // It fades out over 128 frames (frame 0 still has it: no click) and is then silent.
+    {
+        const Three first = all(1);
+        CHECK_MSG(!sameBits(first.mine, first.reference), "frame 0 of the fade-out still has the loop in it");
+        all(127);
+    }
+    // And from then on the mixer renders exactly what a mixer that never had the loop renders, while the loop's cursor
+    // is where its audible twin's is, bit for bit, across wraps and odd blocks.
+    bool silentAsReference = true, cursorAsTwin = true, twinHearsIt = true;
+    for (int i = 0; i < 40; ++i, ++b) {
+        const Three out = all(blocks[b % blocks.size()]);
+        cursorAsTwin = cursorAsTwin && mixer.PositionOf(loop) == twin.PositionOf(twinLoop);
+        silentAsReference = silentAsReference && sameBits(out.mine, out.reference);
+        twinHearsIt = twinHearsIt && !sameBits(out.twin, out.mine);
+    }
+    CHECK_MSG(cursorAsTwin, "a demoted loop's cursor is its audible twin's, to the bit");
+    CHECK_MSG(silentAsReference, "and it adds nothing to the sound");
+    CHECK_MSG(twinHearsIt, "(control: the twin, which still has it, sounds different)");
+
+    // The boss goes: a slot frees, and the loop comes back.
+    mixer.Remove(boss);
+    reference.Remove(referenceBoss);
+    for (int i = 0; i < 6; ++i, ++b) all(blocks[b % blocks.size()]);
+    CHECK_MSG(mixer.PositionOf(loop) == twin.PositionOf(twinLoop), "the same cursor after it came back");
+    stats = mixer.Stats();
+    CHECK_MSG(stats.virtualVoices == 0 && stats.voices == 2, "both loops are heard again");
+    all(AudioMixer::kRampFrames + 1);
+    const Three settled = all(256);
+    CHECK_MSG(sameBits(settled.mine, settled.twin), "and once the ramp is over the mixer renders exactly what the uncapped twin does");
+    CHECK_MSG(!sameBits(settled.mine, settled.reference), "(control: not what the mixer that never had the loop does)");
+}
+
+static void testPromotionIsBestRankFirstAndOnlyIntoAFreeSlot() {
+    const AudioClip clip = levelClip(9000, 100000);
+    AudioMixer mixer(48000, 2);
+    mixer.SetMaxVoices(1);
+    const auto holder = mixer.Add(clip, capVoice(0.5f, 250, true));    // holds the one slot
+    // Three loops that lose the slot, of different ranks, added oldest first.
+    AudioPlayStatus status = AudioPlayStatus::Started;
+    const auto lowPriority = mixer.Add(clip, capVoice(0.9f, 100, true), &status);
+    CHECK_MSG(status == AudioPlayStatus::Virtualised && lowPriority != AudioMixer::kInvalidVoice, "a loop that loses is a valid voice, said to be Virtualised");
+    const auto quiet = mixer.Add(clip, capVoice(0.2f, 200, true));
+    const auto loud = mixer.Add(clip, capVoice(0.4f, 200, true));
+    const auto loudAndLater = mixer.Add(clip, capVoice(0.4f, 200, true));
+    oneBlock(mixer, 8);
+    AudioStats stats = mixer.Stats();
+    CHECK_MSG(stats.voices == 5 && stats.virtualVoices == 4 && stats.virtualised == 4, "one heard, four held");
+
+    mixer.Remove(holder);
+    oneBlock(mixer, 8);
+    stats = mixer.Stats();
+    CHECK_MSG(stats.voices == 4 && stats.virtualVoices == 3, "one slot freed: one voice comes back");
+    // The one that came back is the loudest of the highest priority, and of two equals the older.
+    std::vector<float> out = oneBlock(mixer, 300);
+    const float expected = (levelOf(9000) * std::sqrt(0.5f)) * 0.4f;
+    CHECK_MSG(std::abs(out[2 * 299] - expected) < 1e-6f, "exactly one voice of loudness 0.4 is heard: the best rank, the older of the two equals");
+    mixer.Remove(loud);
+    out = oneBlock(mixer, 300);
+    CHECK_MSG(std::abs(out[2 * 299] - expected) < 1e-6f, "removing it brings back the other equal, not a quieter or a lower-priority one");
+    mixer.Remove(loudAndLater);
+    out = oneBlock(mixer, 300);
+    CHECK_MSG(std::abs(out[2 * 299] - (levelOf(9000) * std::sqrt(0.5f)) * 0.2f) < 1e-6f, "then the quieter of priority 200, before the louder of priority 100");
+    CHECK(mixer.IsPlaying(quiet) && mixer.IsPlaying(lowPriority));
+    CHECK_MSG(mixer.Stats().virtualVoices == 1, "and the lowest priority is still held");
+}
+
+static void testTheCeilingRefusesEveryNewcomerAndFinishedVoicesDoNotCountTowardIt() {
+    const AudioClip clip = levelClip(1000, 50000);
+    const AudioClip tiny = levelClip(1000, 4);
+    AudioMixer mixer(48000, 2);
+    std::vector<AudioMixer::VoiceId> ids;
+    bool allMade = true, firstSixtyFourStarted = true;
+    for (int i = 0; i < 256; ++i) {
+        AudioPlayStatus status = AudioPlayStatus::Refused;
+        const auto id = mixer.Add(clip, capVoice(0.01f, 128, true), &status);
+        allMade = allMade && id != AudioMixer::kInvalidVoice;
+        if (i < 64) firstSixtyFourStarted = firstSixtyFourStarted && status == AudioPlayStatus::Started;
+        ids.push_back(id);
+    }
+    CHECK_MSG(allMade, "every loop up to the ceiling is a valid voice, the ones that did not fit silent");
+    CHECK_MSG(firstSixtyFourStarted, "and the first sixty-four are Started");
+    AudioStats stats = mixer.Stats();
+    CHECK_MSG(stats.voices == 256 && stats.virtualVoices == 192 && stats.peakVoices == 256, "256 voices, 64 heard");
+    CHECK_MSG(stats.virtualised == 192 && stats.stolen == 0, "the loops that did not fit were silenced, none killed");
+
+    AudioPlayStatus status = AudioPlayStatus::Started;
+    CHECK_MSG(mixer.Add(clip, capVoice(1.0f, 255, true), &status) == AudioMixer::kInvalidVoice && status == AudioPlayStatus::Refused,
+              "at the ceiling a newcomer is refused, a loop at the highest priority too");
+    CHECK(mixer.Add(clip, capVoice(1.0f, 255, false), &status) == AudioMixer::kInvalidVoice && status == AudioPlayStatus::Refused);
+    CHECK_EQ(mixer.Stats().refused, uint64_t{2});
+    CHECK_EQ(mixer.VoiceCount(), size_t{256});
+
+    mixer.Remove(ids[100]);
+    CHECK_MSG(mixer.Add(clip, capVoice(0.01f, 128, true)) != AudioMixer::kInvalidVoice, "a freed voice makes room");
+
+    // Voices that have finished are in the list until somebody reaps them, and are not voices for the ceiling.
+    AudioMixer other(48000, 2);
+    bool noneRefused = true;
+    for (int i = 0; i < 300; ++i) {
+        const auto id = other.Add(tiny, capVoice(0.5f, 128));
+        noneRefused = noneRefused && id != AudioMixer::kInvalidVoice;
+        oneBlock(other, 8);
+    }
+    CHECK_MSG(noneRefused, "a finished one-shot that was never reaped does not fill the ceiling");
+    CHECK_EQ(other.Stats().voices, 0u);
+    CHECK_EQ(other.Stats().refused, uint64_t{0});
+}
+
+static void testAStolenOneShotFadesOutInsteadOfClicking() {
+    const AudioClip clip = levelClip(12000, 100000);   // low enough that two of them do not reach the clamp
+    const float s = levelOf(12000);
+    AudioMixer mixer(48000, 1);
+    mixer.SetMaxVoices(1);
+    const auto victim = mixer.Add(clip, capVoice(1.0f, 128));
+    oneBlock(mixer, 32);
+    AudioPlayStatus status = AudioPlayStatus::Refused;
+    const auto n = mixer.Add(clip, capVoice(1.0f, 128, false, AudioGroups::Ui), &status);
+    CHECK(status == AudioPlayStatus::Started);
+    // The newcomer at once, at its own volume; the victim is not in the mixer's API any more, and fades out under it.
+    CHECK(n != AudioMixer::kInvalidVoice);
+    CHECK_MSG(!mixer.IsPlaying(victim) && mixer.PositionOf(victim) == -1.0, "the victim is gone as far as every call is concerned, at once");
+    CHECK_EQ(mixer.VoiceCount(), size_t{1});
+    std::vector<float> out(300, 0.0f);
+    mixer.Mix(out.data(), 300);
+    // Mono output: one frame is one float. The newcomer is a constant s; the victim adds a straight line from s to 0.
+    CHECK_MSG(out[0] == s + s, "frame 0 still has the victim at its old level: no click");
+    CHECK(std::abs(out[64] - (s + s * 0.5f)) < 1e-6f);
+    CHECK_MSG(out[128] == s && out[299] == s, "and 128 frames on it is gone");
+    float steepest = 0.0f;
+    for (size_t i = 1; i < out.size(); ++i) steepest = std::max(steepest, std::abs(out[i] - out[i - 1]));
+    CHECK_MSG(steepest <= s / 128.0f * 1.001f, "no step bigger than the ramp's slope");
+    CHECK_EQ(mixer.Stats().voices, 1u);
+
+    // A victim that was never heard has nothing to fade: it is simply gone.
+    AudioMixer fresh(48000, 1);
+    fresh.SetMaxVoices(1);
+    fresh.Add(clip, capVoice(1.0f, 128));
+    fresh.Add(clip, capVoice(1.0f, 128));
+    std::vector<float> first(4, 0.0f);
+    fresh.Mix(first.data(), 4);
+    CHECK_MSG(first[0] == s, "a stolen voice that had not been mixed leaves no trace");
+}
+
 static void runTests() {
     testSilenceWithNoVoices();
     testASingleVoiceReachesTheOutput();
@@ -1102,7 +1441,12 @@ static void runTests() {
     testTheSumIsInVoiceIdOrder();
     testAFreshSingleVoiceIsBitIdenticalToTheOldMixer();
     testMixerSurvivesConcurrentParameterChanges();
+    testVoiceCapStealsLowestPriorityThenQuietestThenOldest();
+    testALoopingVoiceIsDemotedNotKilledAndComesBack();
+    testPromotionIsBestRankFirstAndOnlyIntoAFreeSlot();
+    testTheCeilingRefusesEveryNewcomerAndFinishedVoicesDoNotCountTowardIt();
+    testAStolenOneShotFadesOutInsteadOfClicking();
 }
 
-// 190 as it was, plus the 108 checks S10's voice core added (the executable prints 407).
-TEST_MAIN("test_mixer", 298)
+// 190 as it was, plus the 108 checks S10's voice core added and the 82 its voice cap added (the executable prints 489).
+TEST_MAIN("test_mixer", 380)

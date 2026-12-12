@@ -5078,6 +5078,22 @@ last frame, so a clip of N frames at step 1.0 is over after exactly N. A voice w
 virtual for that block: not sampled, but its cursor advances every frame by the same step and the same wrap-or-finish test, so it is
 where an audible twin is. None of it is in the state hash or the replay: audio is presentation, and the headless engine is what
 makes every one of these a counted check.
+
+**The voice cap (S10).** At most `MaxVoices()` (64 by default, 1 to 256) voices are AUDIBLE, and no more than 256 exist, silent ones
+counted (a finished one-shot waiting for its reap is not a voice for the ceiling). "Audible" is not finished, not held by the
+cap, and a gain (volume times group times Master, as targets) above zero: a voice that is silent when added needs no slot, and
+one made audible later is not taken from, so the audible count can pass the cap for a while, on purpose (no rebalancing, so no
+thrash). A newcomer that finds the cap full competes with the LOWEST-RANKED audible voice (lowest priority, then quietest,
+then oldest): it takes the place only if that voice has a lower priority, or an equal one at a loudness not greater than its
+own; otherwise it is the one left out. A one-shot that loses is removed (a victim fades out over `kRampFrames` frames, under
+its replacement, and is invisible to every call from the moment it is taken) or refused (`kInvalidVoice`, status `Refused`);
+a LOOP never dies of it - it fades to silence and becomes a virtual voice that steps through its clip frame by frame like any
+silent voice, `AudioPlayStatus::Virtualised` for a newcomer - and comes back, best rank first, at the end of the block in which
+a slot frees (a finished one-shot, a `Remove`, a larger cap, a group taken to zero, a held voice whose own gain came back from
+zero). The decisions are made when a voice is added and at block boundaries, so they depend on the calls made and the blocks
+rendered and on nothing else (the mixer reads no clock). `AudioEngine::Play` reports why in an `AudioPlayStatus`; the legacy
+four-argument `Play` is priority 128, 192 for a loop. `AudioSystem::Update` reads the status: a refused looping source retries
+after 0.25 s, a refused or stolen one-shot source is over, and only `NoDevice` and `ClipUnavailable` set `failedToLoad`.
 ---
 
 ## Validation layers
