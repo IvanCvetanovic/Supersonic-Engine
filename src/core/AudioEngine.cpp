@@ -834,7 +834,7 @@ size_t AudioEngine::PumpHeadlessFor(double seconds) {
     return PumpHeadless(static_cast<size_t>(whole));
 }
 
-AudioEngine::VoiceId AudioEngine::playImpl(const std::string& path, bool loop, float volume, float pitch) {
+AudioEngine::VoiceId AudioEngine::playImpl(const std::string& path, const AudioPlayParams& params) {
     if (!m_available) return kInvalidVoice;
 
     const AudioClip* clip = LoadClip(path);
@@ -842,11 +842,15 @@ AudioEngine::VoiceId AudioEngine::playImpl(const std::string& path, bool loop, f
 
 #if defined(_WIN32)
     // The device engine on Windows still keeps one XAudio2 source voice per sound; a headless engine has a mixer.
-    if (!m_mixer) return m_impl->play(*clip, path, loop, volume, pitch);
+    if (!m_mixer) {
+        const VoiceId voice = m_impl->play(*clip, path, params.loop, params.volume, params.pitch);
+        if (voice != kInvalidVoice && params.pan != 0.0f) m_impl->setParameters(voice, params.volume, params.pitch, params.pan);
+        return voice;
+    }
 #endif
     // m_clips is an unordered_map, whose nodes keep their addresses when other entries are inserted, so this
     // pointer stays valid for the audio thread even as more clips are loaded.
-    return m_mixer->Add(*clip, loop, volume, pitch);
+    return m_mixer->Add(*clip, params);
 }
 
 void AudioEngine::stopImpl(VoiceId voice) {
@@ -874,9 +878,50 @@ bool AudioEngine::IsVoicePlaying(VoiceId voice) const {
 }
 
 AudioEngine::VoiceId AudioEngine::Play(const std::string& path, bool loop, float volume, float pitch) {
-    const VoiceId id = playImpl(path, loop, volume, pitch);
+    AudioPlayParams params;
+    params.loop = loop;
+    params.volume = volume;
+    params.pitch = pitch;
+    return Play(path, params);
+}
+
+AudioEngine::VoiceId AudioEngine::Play(const std::string& path, const AudioPlayParams& params) {
+    const VoiceId id = playImpl(path, params);
     if (id != kInvalidVoice) m_voicePaths.emplace(id, path);
     return id;
+}
+
+namespace {
+constexpr const char* kBuiltinGroups[] = {"Master", "Music", "Sfx", "Ui", "Voice", "Ambient"};
+constexpr size_t kBuiltinGroupCount = sizeof(kBuiltinGroups) / sizeof(kBuiltinGroups[0]);
+} // namespace
+
+uint8_t AudioEngine::GroupByName(const std::string& name) const {
+    for (size_t i = 0; i < kBuiltinGroupCount; ++i) {
+        if (name == kBuiltinGroups[i]) return static_cast<uint8_t>(i);
+    }
+    for (size_t i = 0; i < m_userGroups.size(); ++i) {
+        if (name == m_userGroups[i]) return static_cast<uint8_t>(kBuiltinGroupCount + i);
+    }
+    return AudioGroups::Invalid;
+}
+
+uint8_t AudioEngine::DefineGroup(const std::string& name) {
+    if (name.empty()) return AudioGroups::Invalid;
+    const uint8_t existing = GroupByName(name);
+    if (existing != AudioGroups::Invalid) return existing;
+    if (kBuiltinGroupCount + m_userGroups.size() >= AudioGroups::kSlots) return AudioGroups::Invalid;
+    m_userGroups.push_back(name);
+    return static_cast<uint8_t>(kBuiltinGroupCount + m_userGroups.size() - 1);
+}
+
+void AudioEngine::SetGroupGain(uint8_t group, float gain) {
+    if (m_mixer) m_mixer->SetGroupGain(group, gain);
+}
+
+float AudioEngine::GetGroupGain(uint8_t group) const {
+    if (m_mixer) return m_mixer->GroupGain(group);
+    return group < AudioGroups::kSlots ? 1.0f : 0.0f;
 }
 
 void AudioEngine::Stop(VoiceId voice) {

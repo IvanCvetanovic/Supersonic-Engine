@@ -5064,6 +5064,20 @@ on a dead device would peg a core forever. It is the only audio code the engine
 runs off the game thread, and the mixer's mutex is what makes that safe; the
 XAudio2 path holds no lock of its own, because every engine call into it
 arrives on the game thread.
+
+**The voice core (S10).** Voices live in a vector in id order (ids only increase, so the float sum of several voices is the same
+whichever order they came and went in). A parameter change does not step: volume and the two side gains of the pan move linearly to
+their new value over `AudioMixer::kRampFrames` = 128 OUTPUT frames, counted from the first frame rendered after the change and
+indexed by the frame and never by the block, so the output is the same bits whether a backend asks for 512 frames at once or in seven
+odd calls; a retarget in mid-ramp restarts from the value reached, pitch is not ramped, and a voice that has not been mixed yet (or a
+mixer that has rendered nothing, for a group) takes its first value at once. Sixteen linear group gains (`AudioGroups`: Master,
+Music, Sfx, Ui, Voice, Ambient, ten more named by `DefineGroup`) ramp the same way; a voice is heard at its volume times its
+group's gain times Master's, and with every gain 1.0 and nothing ramping a single voice is the old arithmetic operation for
+operation (`-ffp-contract=off` is what makes that a claim about bits). A one-shot is marked finished in the block that renders its
+last frame, so a clip of N frames at step 1.0 is over after exactly N. A voice whose gain is exactly zero with nothing ramping is
+virtual for that block: not sampled, but its cursor advances every frame by the same step and the same wrap-or-finish test, so it is
+where an audible twin is. None of it is in the state hash or the replay: audio is presentation, and the headless engine is what
+makes every one of these a counted check.
 ---
 
 ## Validation layers

@@ -517,9 +517,10 @@ static void testAFinishedOneShotIsFreedRatherThanKept() {
               "the engine is tracking it while it plays");
     CHECK_MSG(engine.IsVoicePlaying(voice), "and it plays until its frames have been rendered");
 
-    // The old marking sets the flag when a frame BEYOND the clip is asked for (S10 step 3 moves it into the block that
-    // renders the last one), so 161 frames are pumped here and exactly 160 are held by test_audiospatial.
-    engine.PumpHeadless(161);
+    // The mixer marks a one-shot finished in the block that renders its last frame (S10), so exactly 160 frames end it.
+    engine.PumpHeadless(159);
+    CHECK_MSG(engine.IsVoicePlaying(voice), "one frame short of the end it still plays");
+    engine.PumpHeadless(1);
     CHECK_MSG(!engine.IsVoicePlaying(voice), "twenty milliseconds of audio are over once they have been rendered");
     CHECK_EQ(engine.ReapFinishedVoices(), size_t{1});
     CHECK_MSG(engine.PathOf(voice).empty(),

@@ -2,12 +2,20 @@
 
 #include <cstdint>
 #include <mutex>
-#include <unordered_map>
 #include <vector>
 
 #include "core/AudioClip.hpp"
+#include "core/AudioTypes.hpp"
 
 namespace Supersonic {
+
+// A parameter that is NaN, replaced by a number.
+//
+// A game computes a volume from a distance and a pitch from a speed, and either is NaN on the frame something
+// upstream divided by zero. std::clamp(NaN, lo, hi) is NaN - both comparisons are false - so a NaN volume made the
+// whole bus NaN, and a NaN pitch made a voice's cursor NaN so that it never ended. Every float that reaches the mixer
+// goes through this first. ONLY a NaN: an infinity is a number the clamp already handles.
+float numberOr(float value, float fallback);
 
 // Software mixer: many voices in, one interleaved stereo stream out.
 //
@@ -23,10 +31,36 @@ namespace Supersonic {
 // Semantics deliberately match the XAudio2 path so a sound behaves the same on
 // every platform: volume clamped to [0, 1], pitch as a frequency ratio clamped
 // to [0.5, 2], and constant-power panning.
+//
+// THE VOICE CORE (S10)
+//  - Voices are summed in id order. Ids only increase, so appending keeps the list sorted, and the float sum of
+//    several voices is the same whichever order they were added and removed in.
+//  - A parameter change does not step. Volume and the two side gains of the pan move linearly to their new value
+//    over kRampFrames OUTPUT frames, counted from the first frame rendered after the change and indexed by the
+//    frame, never by the block: the same frames are rendered whether a backend asks for them in one call or in
+//    seven odd ones, bit for bit. A retarget in mid-ramp restarts from the value the ramp has reached. Pitch is
+//    not ramped (it bends, it does not click).
+//    THE ONE EXCEPTION is a voice that has not been mixed yet: there is nothing to be continuous with, so its
+//    first parameters apply at once, and so does the first SetGroupGain of a mixer that has rendered nothing.
+//    A caller that sets parameters after a block was mixed and reads frame 0 of the next gets the OLD value.
+//  - A group of sixteen linear gains, ramped the same way. A voice is heard at its volume times its group's gain
+//    times Master's (slot 0). With every gain 1.0 and nothing ramping, a single voice is the old mixer's arithmetic
+//    operation for operation, so what it renders is bit-identical to what it always was.
+//  - A one-shot is finished in the block that renders its LAST frame (not at the top of the next frame that is
+//    asked for), so a clip of N frames at a step of exactly 1.0 reads finished after exactly N frames.
+//  - A voice whose gain is exactly zero with nothing ramping is VIRTUAL for that block: it is not sampled, but its
+//    cursor advances every frame with the same step and the same wrap-or-finish test as an audible one, so it is
+//    exactly where an audible twin would be.
 class AudioMixer {
 public:
     using VoiceId = uint32_t;
     static constexpr VoiceId kInvalidVoice = 0xFFFFFFFFu;
+
+    // Frames a parameter takes to reach its new value: about 2.7 ms at 48 kHz, a count of output frames.
+    static constexpr uint32_t kRampFrames = 128;
+
+    static constexpr float kMinPitch = 0.5f;
+    static constexpr float kMaxPitch = 2.0f;
 
     AudioMixer(uint32_t outputSampleRate, uint16_t outputChannels);
 
@@ -34,18 +68,31 @@ public:
     // whose nodes are address-stable, which is what makes that safe to promise
     // while the audio thread is reading.
     VoiceId Add(const AudioClip& clip, bool loop, float volume, float pitch);
+    VoiceId Add(const AudioClip& clip, const AudioPlayParams& params);
 
     void Remove(VoiceId voice);
+
+    // Pitch applies at once; volume and pan ramp (see above), except on a voice that has not been mixed yet.
     void SetParameters(VoiceId voice, float volume, float pitch, float pan);
 
-    // False once a non-looping voice has run past its last frame. Matches
-    // XAudio2's BuffersQueued check, which is what AudioSystem uses to notice a
-    // one-shot has finished.
+    // False once a non-looping voice has rendered its last frame, and for an id that is not in the mixer.
+    // Matches XAudio2's BuffersQueued check, which is what AudioSystem uses to notice a one-shot has finished.
     bool IsPlaying(VoiceId voice) const;
+
+    // Where a voice's cursor is, in SOURCE frames (fractional: pitch and rate conversion are one operation),
+    // or -1 for an id that is not in the mixer. A finished voice stays where it stopped, at or past the clip's end.
+    double PositionOf(VoiceId voice) const;
 
     size_t VoiceCount() const;
 
     uint32_t SampleRate() const { return m_outputSampleRate; }
+
+    // A group's gain is linear, clamped to [0, 1], and ramps over kRampFrames frames like a voice's volume; the
+    // first call on a mixer that has rendered nothing applies at once. A NaN, and a group outside the sixteen
+    // slots, change nothing. Slot 0 is Master.
+    void SetGroupGain(uint8_t group, float gain);
+    // The gain a group has been set to (its target, not the point a ramp has reached); 1.0 for a slot not set, 0 for one outside the table.
+    float GroupGain(uint8_t group) const;
 
     // Writes `frames` interleaved output frames, overwriting whatever was in
     // the buffer. Called from the audio thread; every other method may be
@@ -60,7 +107,34 @@ public:
     void MixInt16(int16_t* out, size_t frames);
 
 private:
+    // A value that moves in a straight line to a target over kRampFrames frames. `pos` counts the frames of
+    // the ramp that have been rendered; kRampFrames is settled, and then the value is `to` exactly.
+    struct Ramp {
+        float from{0.0f};
+        float to{0.0f};
+        uint32_t pos{kRampFrames};
+
+        bool settled() const { return pos >= kRampFrames; }
+        // The value at frame `p` of the ramp. p / 128 is exact in a float, so no block size enters it.
+        float at(uint32_t p) const {
+            return p >= kRampFrames ? to : from + (to - from) * (static_cast<float>(p) * (1.0f / static_cast<float>(kRampFrames)));
+        }
+        float now() const { return at(pos); }
+        void setNow(float value) { from = value; to = value; pos = kRampFrames; }
+        void retarget(float value) {
+            if (settled() && to == value) return;   // already there: nothing to move, and nothing pending
+            from = now();
+            to = value;
+            pos = 0;
+        }
+        void advance(size_t frames) {
+            const size_t left = kRampFrames - (pos < kRampFrames ? pos : kRampFrames);
+            pos += static_cast<uint32_t>(frames < left ? frames : left);
+        }
+    };
+
     struct Voice {
+        VoiceId id{kInvalidVoice};
         const AudioClip* clip{nullptr};
 
         // In source frames. Fractional because pitch and sample-rate conversion
@@ -70,10 +144,14 @@ private:
         double cursor{0.0};
         double step{1.0};
 
-        float volume{1.0f};
-        float pan{0.0f};
+        Ramp volume;
+        Ramp left;
+        Ramp right;
+        uint8_t group{AudioGroups::Sfx};
         bool loop{false};
         bool finished{false};
+        // Whether a frame of this voice has been rendered: until then its parameters apply at once.
+        bool mixed{false};
     };
 
     // Reads one channel of one source frame as a normalised float, whatever the
@@ -85,12 +163,24 @@ private:
 
     double stepFor(const AudioClip& clip, float pitch) const;
 
+    // The voice with this id (the list is sorted by id), or null.
+    Voice* find(VoiceId id);
+    const Voice* find(VoiceId id) const;
+
+    // The gain a group slot contributes `p` frames into the block being rendered, times Master's.
+    float chainAt(uint8_t group, uint32_t p) const;
+
+    void mixVoice(Voice& voice, float* out, size_t frames);
+
     uint32_t m_outputSampleRate;
     uint16_t m_outputChannels;
 
     mutable std::mutex m_mutex;
-    std::unordered_map<VoiceId, Voice> m_voices;
+    std::vector<Voice> m_voices;   // in id order, always
     VoiceId m_nextId{1};
+
+    Ramp m_groups[AudioGroups::kSlots];   // all 1.0, settled
+    uint64_t m_framesRendered{0};
 
     std::vector<float> m_scratch;
 };

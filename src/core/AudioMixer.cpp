@@ -8,20 +8,24 @@ namespace Supersonic {
 
 namespace {
 
-constexpr float kMinPitch = 0.5f;
-constexpr float kMaxPitch = 2.0f;
-
 size_t frameCount(const AudioClip& clip) {
     const uint32_t bytesPerFrame = clip.channels * (clip.bitsPerSample / 8u);
     if (bytesPerFrame == 0) return 0;
     return clip.pcm.size() / bytesPerFrame;
 }
 
+// Constant-power pan, matching the XAudio2 output matrix. Centre gives both sides 1/sqrt(2), so panning does not
+// change perceived loudness.
+float leftSideOf(float pan) { return std::sqrt(0.5f * (1.0f - pan)); }
+float rightSideOf(float pan) { return std::sqrt(0.5f * (1.0f + pan)); }
+
 } // namespace
 
 AudioMixer::AudioMixer(uint32_t outputSampleRate, uint16_t outputChannels)
     : m_outputSampleRate(outputSampleRate ? outputSampleRate : 48000u),
-      m_outputChannels(outputChannels ? outputChannels : uint16_t{2}) {}
+      m_outputChannels(outputChannels ? outputChannels : uint16_t{2}) {
+    for (Ramp& group : m_groups) group.setNow(1.0f);
+}
 
 float AudioMixer::sampleAt(const AudioClip& clip, size_t frame, uint16_t channel) {
     const uint16_t bytesPerSample = clip.bitsPerSample / 8u;
@@ -83,20 +87,7 @@ float AudioMixer::sampleInterpolated(const AudioClip& clip, double cursor, uint1
     return a + (b - a) * t;
 }
 
-// A parameter that is NaN, replaced by a number.
-//
-// A game computes a volume from a distance and a pitch from a speed, and either
-// is NaN on the frame something upstream divided by zero. std::clamp(NaN, lo,
-// hi) is NaN - both comparisons are false - so a NaN volume made the whole bus
-// NaN, which the output clamp turns into silence for EVERY voice, and a NaN
-// pitch made the cursor NaN: it never reaches the end of the clip, so the voice
-// leaks, and it is cast to size_t on every sample, which is undefined. The
-// fallbacks are the harmless reading of each: silence for a volume, as a NaN
-// sample already is; the authored rate for a pitch; the centre for a pan.
-//
-// ONLY a NaN. An infinity is a number the clamp already handles - +inf is full
-// volume, the fastest pitch, hard right - and a volume of 1 / distance with the
-// listener exactly on the source is +inf and is meant to be heard.
+// A parameter that is NaN, replaced by a number. See the header: ONLY a NaN.
 float numberOr(float value, float fallback) {
     return std::isnan(value) ? fallback : value;
 }
@@ -107,49 +98,170 @@ double AudioMixer::stepFor(const AudioClip& clip, float pitch) const {
     return rateRatio * static_cast<double>(std::clamp(numberOr(pitch, 1.0f), kMinPitch, kMaxPitch));
 }
 
+AudioMixer::Voice* AudioMixer::find(VoiceId id) {
+    // Sorted by id, because ids only increase and Add appends.
+    const auto it = std::lower_bound(m_voices.begin(), m_voices.end(), id,
+                                     [](const Voice& voice, VoiceId wanted) { return voice.id < wanted; });
+    return (it != m_voices.end() && it->id == id) ? &*it : nullptr;
+}
+
+const AudioMixer::Voice* AudioMixer::find(VoiceId id) const {
+    const auto it = std::lower_bound(m_voices.begin(), m_voices.end(), id,
+                                     [](const Voice& voice, VoiceId wanted) { return voice.id < wanted; });
+    return (it != m_voices.end() && it->id == id) ? &*it : nullptr;
+}
+
 AudioMixer::VoiceId AudioMixer::Add(const AudioClip& clip, bool loop, float volume, float pitch) {
+    AudioPlayParams params;
+    params.loop = loop;
+    params.volume = volume;
+    params.pitch = pitch;
+    return Add(clip, params);
+}
+
+AudioMixer::VoiceId AudioMixer::Add(const AudioClip& clip, const AudioPlayParams& params) {
     if (!clip.valid() || frameCount(clip) == 0) return kInvalidVoice;
 
     Voice voice;
     voice.clip = &clip;
     voice.cursor = 0.0;
-    voice.step = stepFor(clip, pitch);
-    voice.volume = std::clamp(numberOr(volume, 0.0f), 0.0f, 1.0f);
-    voice.loop = loop;
+    voice.step = stepFor(clip, params.pitch);
+    // A first value is a value, not a ramp: there is nothing yet to be continuous with.
+    voice.volume.setNow(std::clamp(numberOr(params.volume, 0.0f), 0.0f, 1.0f));
+    const float pan = std::clamp(numberOr(params.pan, 0.0f), -1.0f, 1.0f);
+    voice.left.setNow(leftSideOf(pan));
+    voice.right.setNow(rightSideOf(pan));
+    // A group that is not one of the sixteen is the default's.
+    voice.group = params.group < AudioGroups::kSlots ? params.group : AudioGroups::Sfx;
+    voice.loop = params.loop;
 
     std::lock_guard<std::mutex> lock(m_mutex);
-    const VoiceId id = m_nextId++;
-    m_voices.emplace(id, voice);
-    return id;
+    voice.id = m_nextId++;
+    m_voices.push_back(voice);
+    return voice.id;
 }
 
 void AudioMixer::Remove(VoiceId voice) {
     std::lock_guard<std::mutex> lock(m_mutex);
-    m_voices.erase(voice);
+    const auto it = std::lower_bound(m_voices.begin(), m_voices.end(), voice,
+                                     [](const Voice& v, VoiceId wanted) { return v.id < wanted; });
+    if (it != m_voices.end() && it->id == voice) m_voices.erase(it);
 }
 
 void AudioMixer::SetParameters(VoiceId voice, float volume, float pitch, float pan) {
     std::lock_guard<std::mutex> lock(m_mutex);
-    auto it = m_voices.find(voice);
-    if (it == m_voices.end() || !it->second.clip) return;
+    Voice* v = find(voice);
+    if (!v || !v->clip) return;
 
-    it->second.volume = std::clamp(numberOr(volume, 0.0f), 0.0f, 1.0f);
-    it->second.pan = std::clamp(numberOr(pan, 0.0f), -1.0f, 1.0f);
+    const float targetVolume = std::clamp(numberOr(volume, 0.0f), 0.0f, 1.0f);
+    const float targetPan = std::clamp(numberOr(pan, 0.0f), -1.0f, 1.0f);
+    if (!v->mixed) {
+        // Nothing has been heard of this voice yet, so there is no value to move from.
+        v->volume.setNow(targetVolume);
+        v->left.setNow(leftSideOf(targetPan));
+        v->right.setNow(rightSideOf(targetPan));
+    } else {
+        v->volume.retarget(targetVolume);
+        v->left.retarget(leftSideOf(targetPan));
+        v->right.retarget(rightSideOf(targetPan));
+    }
     // Only the rate changes; the cursor stays where it is, so a pitch change
     // mid-playback bends the sound rather than restarting it.
-    it->second.step = stepFor(*it->second.clip, pitch);
+    v->step = stepFor(*v->clip, pitch);
 }
 
 bool AudioMixer::IsPlaying(VoiceId voice) const {
     std::lock_guard<std::mutex> lock(m_mutex);
-    auto it = m_voices.find(voice);
-    if (it == m_voices.end()) return false;
-    return !it->second.finished;
+    const Voice* v = find(voice);
+    return v && !v->finished;
+}
+
+double AudioMixer::PositionOf(VoiceId voice) const {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    const Voice* v = find(voice);
+    return v ? v->cursor : -1.0;
 }
 
 size_t AudioMixer::VoiceCount() const {
     std::lock_guard<std::mutex> lock(m_mutex);
     return m_voices.size();
+}
+
+void AudioMixer::SetGroupGain(uint8_t group, float gain) {
+    if (group >= AudioGroups::kSlots || std::isnan(gain)) return;
+    const float target = std::clamp(gain, 0.0f, 1.0f);
+
+    std::lock_guard<std::mutex> lock(m_mutex);
+    // Before the first frame has been rendered there is nothing to be continuous with, as for a voice.
+    if (m_framesRendered == 0) m_groups[group].setNow(target);
+    else m_groups[group].retarget(target);
+}
+
+float AudioMixer::GroupGain(uint8_t group) const {
+    if (group >= AudioGroups::kSlots) return 0.0f;
+    std::lock_guard<std::mutex> lock(m_mutex);
+    return m_groups[group].to;
+}
+
+float AudioMixer::chainAt(uint8_t group, uint32_t p) const {
+    const float master = m_groups[AudioGroups::Master].at(m_groups[AudioGroups::Master].pos + p);
+    // Master is a group like the others, and a voice in it is scaled by it once.
+    if (group == AudioGroups::Master) return master;
+    return m_groups[group].at(m_groups[group].pos + p) * master;
+}
+
+void AudioMixer::mixVoice(Voice& voice, float* out, size_t frames) {
+    const AudioClip& clip = *voice.clip;
+    const size_t sourceFrames = frameCount(clip);
+    const auto sourceEnd = static_cast<double>(sourceFrames);
+    const size_t channels = m_outputChannels;
+
+    // Whether this voice can be heard in this block. Nothing is ramping and the product of its gains is exactly
+    // zero: it is not sampled, but the cursor still moves as far as it would have, frame by frame.
+    const Ramp& master = m_groups[AudioGroups::Master];
+    const Ramp& own = m_groups[voice.group];
+    const bool groupsSettled = master.settled() && (voice.group == AudioGroups::Master || own.settled());
+    const bool voiceSettled = voice.volume.settled() && voice.left.settled() && voice.right.settled();
+    const bool silent = groupsSettled && voiceSettled &&
+                        (voice.volume.to == 0.0f || chainAt(voice.group, kRampFrames) == 0.0f);
+    // With the groups settled the gain is one number for the whole block.
+    const float groupGain = groupsSettled ? chainAt(voice.group, kRampFrames) : 1.0f;
+
+    for (size_t frame = 0; frame < frames; ++frame) {
+        if (voice.cursor >= sourceEnd) {
+            // Only a loop gets here: a one-shot is marked finished below, in the frame that carries it past the end.
+            // Wrap by the length rather than resetting to zero, so a loop does not lose the fractional remainder and
+            // drift out of time over a long session.
+            voice.cursor = std::fmod(voice.cursor, sourceEnd);
+        }
+
+        if (!silent) {
+            const float volume = voice.volume.now();
+            const float left = voice.left.now();
+            const float right = voice.right.now();
+            const float gain = groupsSettled ? groupGain
+                                             : chainAt(voice.group, static_cast<uint32_t>(std::min<size_t>(frame, kRampFrames)));
+
+            for (uint16_t channel = 0; channel < channels; ++channel) {
+                const float sample = sampleInterpolated(clip, voice.cursor, channel);
+                const float sided = (channels >= 2)
+                                  ? sample * (channel == 0 ? left : right)
+                                  : sample;
+                out[frame * channels + channel] += (sided * volume) * gain;
+            }
+            voice.volume.advance(1);
+            voice.left.advance(1);
+            voice.right.advance(1);
+        }
+
+        voice.cursor += voice.step;
+        if (!voice.loop && voice.cursor >= sourceEnd) {
+            // The block that renders the last frame is the one that ends the voice.
+            voice.finished = true;
+            break;
+        }
+    }
+    voice.mixed = true;
 }
 
 void AudioMixer::Mix(float* out, size_t frames) {
@@ -159,41 +271,18 @@ void AudioMixer::Mix(float* out, size_t frames) {
     std::fill(out, out + samples, 0.0f);
 
     std::lock_guard<std::mutex> lock(m_mutex);
-    if (m_voices.empty()) return;
 
-    for (auto& [id, voice] : m_voices) {
-        (void)id;
-        if (!voice.clip || voice.finished) continue;
-
-        const AudioClip& clip = *voice.clip;
-        const size_t sourceFrames = frameCount(clip);
-        if (sourceFrames == 0) { voice.finished = true; continue; }
-
-        // Constant-power pan, matching the XAudio2 output matrix. Centre gives
-        // both sides 1/sqrt(2), so panning does not change perceived loudness.
-        const float left  = std::sqrt(0.5f * (1.0f - voice.pan));
-        const float right = std::sqrt(0.5f * (1.0f + voice.pan));
-
-        for (size_t frame = 0; frame < frames; ++frame) {
-            if (voice.cursor >= static_cast<double>(sourceFrames)) {
-                if (!voice.loop) { voice.finished = true; break; }
-                // Wrap by the length rather than resetting to zero, so a loop
-                // does not lose the fractional remainder and drift out of time
-                // over a long session.
-                voice.cursor = std::fmod(voice.cursor, static_cast<double>(sourceFrames));
-            }
-
-            for (uint16_t channel = 0; channel < m_outputChannels; ++channel) {
-                const float sample = sampleInterpolated(clip, voice.cursor, channel);
-                const float sided = (m_outputChannels >= 2)
-                                  ? sample * (channel == 0 ? left : right)
-                                  : sample;
-                out[frame * m_outputChannels + channel] += sided * voice.volume;
-            }
-
-            voice.cursor += voice.step;
-        }
+    // In id order, so the float sum does not depend on the order voices came and went in.
+    for (Voice& voice : m_voices) {
+        if (voice.finished) continue;
+        mixVoice(voice, out, frames);
     }
+
+    // The groups' ramps move by the frames this call rendered, once, whatever the voices did.
+    for (Ramp& group : m_groups) group.advance(frames);
+    m_framesRendered += frames;
+
+    if (m_voices.empty()) return;
 
     // Clamp after summing, not per voice: two half-volume sounds must be able
     // to add up to full scale.

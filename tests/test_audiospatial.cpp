@@ -76,12 +76,91 @@ static void testHeadlessEngineMixesAndFinishesWithoutADevice() {
     }
     CHECK_MSG(worst < 1e-6, "every one of the 480 frames is the clip's sample at the centre: worst error " + std::to_string(worst));
 
-    // The mixer marks a one-shot over when a later frame is asked for (S10 step 3 moves it into the block that renders the last).
-    CHECK_EQ(engine.PumpHeadless(1), size_t{1});
-    CHECK_MSG(!engine.IsVoicePlaying(voice), "a one-shot is not playing once its frames are rendered");
+    // The block that rendered the last frame is the one that ended the voice: no further frame was needed to notice.
+    CHECK_MSG(!engine.IsVoicePlaying(voice), "a one-shot is not playing once its N frames are rendered, after exactly N");
     CHECK_EQ(engine.ReapFinishedVoices(), size_t{1});
     CHECK_MSG(engine.PathOf(voice).empty(), "and a reaped voice names no file");
     CHECK_EQ(engine.ReapFinishedVoices(), size_t{0});
+}
+
+static void testPlayParamsStartAVoiceWithItsPanAndGroup() {
+    constexpr size_t N = 256;
+    const auto firstFrame = [&](const AudioPlayParams& params, float* groupGain = nullptr, uint8_t group = 0) {
+        AudioEngine engine(headless(48000));
+        engine.AddClip("generated:saw", sawClip(N));
+        if (groupGain) engine.SetGroupGain(group, *groupGain);
+        const AudioEngine::VoiceId voice = engine.Play("generated:saw", params);
+        CHECK(voice != AudioEngine::kInvalidVoice);
+        std::vector<float> out(8, 0.0f);
+        engine.PumpHeadless(4, out.data());
+        return out;
+    };
+    // frame 1 of the saw is the first that is not zero in the middle of the cycle: sawSample(0) = -1000.
+    const float s0 = static_cast<float>(sawSample(0)) / 32768.0f;
+
+    // The pan is the voice's from its FIRST frame: hard right is silent on the left, with no ramp from the centre.
+    AudioPlayParams hardRight;
+    hardRight.pan = 1.0f;
+    hardRight.volume = 0.5f;
+    const std::vector<float> right = firstFrame(hardRight);
+    CHECK_MSG(right[0] == 0.0f && right[1] == (s0 * std::sqrt(0.5f * (1.0f + 1.0f))) * 0.5f, "Play(params) pans from frame 0");
+
+    // The legacy four-argument Play is these params with the rest at their defaults.
+    {
+        AudioEngine engine(headless(48000));
+        engine.AddClip("generated:saw", sawClip(N));
+        const AudioEngine::VoiceId voice = engine.Play("generated:saw", false, 0.5f, 1.0f);
+        CHECK(voice != AudioEngine::kInvalidVoice);
+        std::vector<float> out(8, 0.0f);
+        engine.PumpHeadless(4, out.data());
+        AudioPlayParams legacy;
+        legacy.volume = 0.5f;
+        const std::vector<float> same = firstFrame(legacy);
+        CHECK(out == same);
+    }
+
+    // Groups: named slots, user groups, the gain a voice is heard at.
+    {
+        AudioEngine engine(headless(48000));
+        CHECK_EQ(engine.GroupByName("Master"), AudioGroups::Master);
+        CHECK_EQ(engine.GroupByName("Music"), AudioGroups::Music);
+        CHECK_EQ(engine.GroupByName("Sfx"), AudioGroups::Sfx);
+        CHECK_EQ(engine.GroupByName("Ui"), AudioGroups::Ui);
+        CHECK_EQ(engine.GroupByName("Voice"), AudioGroups::Voice);
+        CHECK_EQ(engine.GroupByName("Ambient"), AudioGroups::Ambient);
+        CHECK_EQ(engine.GroupByName("Boss"), AudioGroups::Invalid);
+        CHECK_EQ(engine.GroupByName("music"), AudioGroups::Invalid);   // exact, case sensitive
+
+        const uint8_t boss = engine.DefineGroup("Boss");
+        CHECK_EQ(boss, uint8_t{6});
+        CHECK_MSG(engine.DefineGroup("Boss") == boss, "defining a name twice is the same slot");
+        CHECK(engine.DefineGroup("Music") == AudioGroups::Music);
+        CHECK(engine.DefineGroup("") == AudioGroups::Invalid);
+        CHECK_EQ(engine.GroupByName("Boss"), boss);
+        for (int i = 0; i < 9; ++i) CHECK(engine.DefineGroup("extra" + std::to_string(i)) != AudioGroups::Invalid);
+        CHECK_MSG(engine.DefineGroup("one too many") == AudioGroups::Invalid, "sixteen slots, and no seventeenth");
+        CHECK(engine.GroupByName("extra8") == uint8_t{15});
+
+        CHECK(engine.GetGroupGain(boss) == 1.0f);
+        engine.SetGroupGain(boss, 0.25f);
+        CHECK(engine.GetGroupGain(boss) == 0.25f);
+        engine.SetGroupGain(boss, std::nanf(""));
+        CHECK(engine.GetGroupGain(boss) == 0.25f);
+        CHECK(engine.GetGroupGain(16) == 0.0f);
+    }
+    {
+        AudioPlayParams music;
+        music.group = AudioGroups::Music;
+        const std::vector<float> whole = firstFrame(music);
+        float half = 0.5f;
+        const std::vector<float> halved = firstFrame(music, &half, AudioGroups::Music);
+        CHECK_MSG(halved[0] == whole[0] * 0.5f && halved[1] == whole[1] * 0.5f, "a group at a half is heard at a half, from the first frame");
+        AudioPlayParams sfx;
+        const std::vector<float> other = firstFrame(sfx, &half, AudioGroups::Music);
+        CHECK_MSG(other[0] == firstFrame(sfx)[0], "and a voice in another group is not touched");
+        const std::vector<float> master = firstFrame(sfx, &half, AudioGroups::Master);
+        CHECK_MSG(master[0] == firstFrame(sfx)[0] * 0.5f, "Master scales every voice");
+    }
 }
 
 static void testHeadlessAutoPumpCarriesTheFraction() {
@@ -123,7 +202,8 @@ static void testHeadlessAutoPumpCarriesTheFraction() {
 
 static void runTests() {
     testHeadlessEngineMixesAndFinishesWithoutADevice();
+    testPlayParamsStartAVoiceWithItsPanAndGroup();
     testHeadlessAutoPumpCarriesTheFraction();
 }
 
-TEST_MAIN("test_audiospatial", 23)
+TEST_MAIN("test_audiospatial", 64)

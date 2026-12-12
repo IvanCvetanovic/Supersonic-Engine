@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "core/AudioClip.hpp"
+#include "core/AudioTypes.hpp"
 
 namespace Supersonic {
 
@@ -117,6 +118,27 @@ public:
     // Starts a voice for a clip. Returns kInvalidVoice on failure.
     VoiceId Play(const std::string& path, bool loop, float volume, float pitch);
 
+    // The same with everything a voice can be started with (pan from its first frame, and its group). The
+    // four-argument form above is this with the other fields at their defaults.
+    VoiceId Play(const std::string& path, const AudioPlayParams& params);
+
+    // VOLUME GROUPS (S10). Sixteen linear gains kept by the mixer; a voice is heard at its own volume times its
+    // group's gain times Master's. Slots 0 to 5 are AudioGroups::Master, Music, Sfx, Ui, Voice and Ambient;
+    // DefineGroup names the other ten. Every gain starts at 1.0, so a game that never calls these hears what it
+    // always heard. A change ramps over AudioMixer::kRampFrames output frames (the first one an engine makes before
+    // anything has been rendered applies at once). The Windows device engine, until it too plays through the
+    // mixer, has no groups: SetGroupGain does nothing there and GetGroupGain says 1.
+    //
+    // The slot called `name` (exact, case sensitive), defining it in the first free one if it is new; AudioGroups::Invalid
+    // for an empty name or when all sixteen are taken.
+    uint8_t DefineGroup(const std::string& name);
+    // The slot called `name`, or AudioGroups::Invalid.
+    uint8_t GroupByName(const std::string& name) const;
+    // Linear, clamped to [0, 1]. A NaN and a slot that does not exist change nothing.
+    void SetGroupGain(uint8_t group, float gain);
+    // The gain a group was set to (not the point a ramp has reached): 1.0 until set, 0 for a slot that does not exist.
+    float GetGroupGain(uint8_t group) const;
+
     void Stop(VoiceId voice);
 
     // Frees every voice that has finished playing by itself. Returns how many.
@@ -179,7 +201,7 @@ private:
     // maintained in ONE place - a backend that has to remember to do it itself
     // is a backend that will forget, and the symptom is a use-after-free on an
     // audio thread rather than anything that points at the omission.
-    VoiceId playImpl(const std::string& path, bool loop, float volume, float pitch);
+    VoiceId playImpl(const std::string& path, const AudioPlayParams& params);
     void stopImpl(VoiceId voice);
 
     // What each live voice is reading. Keyed by voice rather than by path
@@ -188,6 +210,9 @@ private:
     // soundFile is not evidence of what the voice is actually reading.
     std::unordered_map<VoiceId, std::string> m_voicePaths;
     std::string m_noPath;
+
+    // The names of slots 6 and up; slots 0 to 5 are AudioGroups' own.
+    std::vector<std::string> m_userGroups;
 
     // Builds the device-less mixer of a headless engine. Called first by every backend's constructor.
     void initHeadless(const AudioEngineOptions& options);
