@@ -1172,6 +1172,65 @@ void testTheWindowOverlayIsRefusedWithoutABackendReset() {
 
 } // namespace
 
+// S13: the draw pass takes the scale from the same place the input pass does. A panel hung 24 in from the bottom-right corner of a 1280 x 800 window, as the
+// quad ImGui was given: the height rule draws it 148 x 44 and the width rule 133 x 40, at numbers worked out by hand.
+static void testTheDrawPassFollowsTheScaleSettings() {
+    const auto drawnRect = [](entt::registry& registry) {
+        ImGui::NewFrame();
+        ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f));
+        ImGui::SetNextWindowSize(ImVec2(1920.0f, 1080.0f));
+        ImGui::Begin("game", nullptr, ImGuiWindowFlags_NoDecoration);
+        UICanvas::UIPointer pointer;
+        pointer.position = glm::vec2(-4000.0f);
+        UISystem::Render(registry, UIRect{glm::vec2(0.0f), glm::vec2(1280.0f, 800.0f)}, pointer, UICanvas::UIKeyboard{}, glm::mat4(1.0f));
+        ImGui::End();
+        ImGui::Render();
+        glm::vec2 low(1e9f), high(-1e9f);
+        const ImDrawData* data = ImGui::GetDrawData();
+        for (int list = 0; data != nullptr && list < data->CmdListsCount; ++list) {
+            for (const ImDrawVert& vertex : data->CmdLists[list]->VtxBuffer) {
+                if (vertex.col != kHudPanel) continue;
+                low = glm::min(low, glm::vec2(vertex.pos.x, vertex.pos.y));
+                high = glm::max(high, glm::vec2(vertex.pos.x, vertex.pos.y));
+            }
+        }
+        return UIRect{low, high};
+    };
+    const auto build = [](entt::registry& registry) {
+        const auto entity = registry.create();
+        auto& panel = registry.emplace<UIPanelComponent>(entity);
+        panel.anchor = UIAnchor::BottomRight;
+        panel.offset = glm::vec2(24.0f, 24.0f);
+        panel.size = glm::vec2(200.0f, 60.0f);
+        panel.color = toVec4(kHudPanel);
+        panel.cornerRadius = 0.0f;
+    };
+
+    {
+        HeadlessImGui imgui;
+        entt::registry registry;
+        build(registry);
+        const UIRect rect = drawnRect(registry);
+        CHECK_MSG(test::nearly(rect.min.x, 1114.074f, 0.01f) && test::nearly(rect.min.y, 737.778f, 0.01f) && test::nearly(rect.max.x, 1262.222f, 0.01f) &&
+                      test::nearly(rect.max.y, 782.222f, 0.01f),
+                  "no settings: the height rule, 148 x 44 hung 17.8 in from the corner (got " + std::to_string(rect.min.x) + "," + std::to_string(rect.min.y) + " to " +
+                      std::to_string(rect.max.x) + "," + std::to_string(rect.max.y) + ")");
+    }
+    {
+        HeadlessImGui imgui;
+        entt::registry registry;
+        UICanvas::UIScaleSettings settings;
+        settings.mode = UICanvas::UIScaleSettings::Mode::Width;
+        registry.ctx().emplace<UICanvas::UIScaleSettings>(settings);
+        build(registry);
+        const UIRect rect = drawnRect(registry);
+        CHECK_MSG(test::nearly(rect.min.x, 1130.667f, 0.01f) && test::nearly(rect.min.y, 744.0f, 0.01f) && test::nearly(rect.max.x, 1264.0f, 0.01f) &&
+                      test::nearly(rect.max.y, 784.0f, 0.01f),
+                  "the width rule: 133 x 40 hung 16 in from the corner (got " + std::to_string(rect.min.x) + "," + std::to_string(rect.min.y) + " to " +
+                      std::to_string(rect.max.x) + "," + std::to_string(rect.max.y) + ")");
+    }
+}
+
 static void runTests() {
     testAnUnlayeredHudDrawsPanelsThenButtons();
     testALayeredOverlayDrawsOverEverythingBelowIt();
@@ -1201,6 +1260,9 @@ static void runTests() {
 
     testTheWindowOverlayIsPlacedRightAfterThePictureAndThenTheReset();
     testTheWindowOverlayIsRefusedWithoutABackendReset();
+
+    // S13.
+    testTheDrawPassFollowsTheScaleSettings();
 }
 
-TEST_MAIN("test_uilayer", 74)
+TEST_MAIN("test_uilayer", 76)

@@ -1,6 +1,7 @@
 #include "core/UICanvas.hpp"
 
 #include <algorithm>
+#include <cmath>
 
 namespace Supersonic {
 
@@ -23,6 +24,49 @@ glm::vec2 anchorFraction(UIAnchor anchor) {
 float ScaleFor(const glm::vec2& screenSize) {
     if (screenSize.y <= 0.0f) return 1.0f;
     return screenSize.y / kReferenceHeight;
+}
+
+float ScaleFor(const glm::vec2& screenSize, const UIScaleSettings& settings) {
+    // A reference that is not above zero (a hand-edited file, a NaN) is the default one and not a division by zero.
+    const float referenceHeight = settings.referenceHeight > 0.0f ? settings.referenceHeight : kReferenceHeight;
+    const float referenceWidth = settings.referenceWidth > 0.0f ? settings.referenceWidth : kReferenceWidth;
+
+    float scale = 1.0f;
+    switch (settings.mode) {
+    case UIScaleSettings::Mode::Width:
+        if (screenSize.x <= 0.0f) return 1.0f;
+        scale = screenSize.x / referenceWidth;
+        break;
+    case UIScaleSettings::Mode::Shrink:
+        if (screenSize.x <= 0.0f || screenSize.y <= 0.0f) return 1.0f;
+        scale = std::min(screenSize.x / referenceWidth, screenSize.y / referenceHeight);
+        break;
+    case UIScaleSettings::Mode::Match: {
+        if (screenSize.x <= 0.0f || screenSize.y <= 0.0f) return 1.0f;
+        // `!(x > 0)` and not `x < 0` so that a NaN is the width end, like every other value this function does not take at its word.
+        const float t = !(settings.match > 0.0f) ? 0.0f : std::min(settings.match, 1.0f);
+        const float logWidth = std::log(screenSize.x / referenceWidth);
+        const float logHeight = std::log(screenSize.y / referenceHeight);
+        scale = std::exp(logWidth + (logHeight - logWidth) * t);
+        break;
+    }
+    case UIScaleSettings::Mode::Height:
+    default:
+        // The old model, and the only line the default settings reach: the same division ScaleFor(screenSize) makes, then a multiplication by one.
+        if (screenSize.y <= 0.0f) return 1.0f;
+        scale = screenSize.y / referenceHeight;
+        break;
+    }
+
+    if (settings.userScale > 0.0f && std::isfinite(settings.userScale)) scale *= settings.userScale;
+    if (settings.minScale > 0.0f) scale = std::max(scale, settings.minScale);
+    if (settings.maxScale > 0.0f) scale = std::min(scale, settings.maxScale);   // after the minimum, so a pair given the wrong way round ends at the maximum
+    return scale;
+}
+
+float ScaleOf(const entt::registry& registry, const UIRect& gameRect) {
+    const UIScaleSettings* settings = registry.ctx().find<UIScaleSettings>();
+    return settings != nullptr ? ScaleFor(gameRect.size(), *settings) : ScaleFor(gameRect.size());
 }
 
 glm::vec2 MeasureStack(const std::vector<glm::vec2>& sizes, bool horizontal, float spacing) {

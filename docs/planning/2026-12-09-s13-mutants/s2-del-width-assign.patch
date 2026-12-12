@@ -1,0 +1,10 @@
+--- a/src/core/UICanvas.cpp
++++ b/src/core/UICanvas.cpp
+@@ -35,7 +35,6 @@
+     switch (settings.mode) {
+     case UIScaleSettings::Mode::Width:
+         if (screenSize.x <= 0.0f) return 1.0f;
+-        scale = screenSize.x / referenceWidth;
+         break;
+     case UIScaleSettings::Mode::Shrink:
+         if (screenSize.x <= 0.0f || screenSize.y <= 0.0f) return 1.0f;

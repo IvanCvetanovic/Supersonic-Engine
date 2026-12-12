@@ -13,6 +13,10 @@
 
 #include <entt/entt.hpp>
 
+#include <cmath>
+#include <cstdint>
+#include <cstring>
+#include <limits>
 #include <vector>
 
 #include <string>
@@ -44,6 +48,200 @@ static void testScaleSurvivesADegenerateScreen() {
     // and place every element at NaN.
     CHECK_NEAR(UICanvas::ScaleFor(glm::vec2(0.0f, 0.0f)), 1.0f);
     CHECK_NEAR(UICanvas::ScaleFor(glm::vec2(100.0f, -5.0f)), 1.0f);
+}
+
+namespace {
+
+uint32_t bitsOf(float value) {
+    uint32_t bits = 0;
+    std::memcpy(&bits, &value, sizeof(bits));
+    return bits;
+}
+
+} // namespace
+
+// S13: the scale model. THE DEFAULT IS THE OLD SCALE, bit for bit, at every size - including the ones a clamp of 0.25 to 8 would have moved (a panel under 270
+// pixels tall, one over 8640) and shapes far from 16:9 - because a game that sets nothing must draw what it drew.
+static void testScaleModesAndTheDefaultIsTheOldScale() {
+    const float heights[] = {1.0f, 2.0f, 100.0f, 269.0f, 270.0f, 540.0f, 719.0f, 720.0f, 1080.0f, 1081.0f, 1440.0f, 2160.0f, 8640.0f, 8641.0f, 10000.0f, 123456.0f};
+    const float widths[] = {1.0f, 300.0f, 1280.0f, 1920.0f, 3440.0f, 5120.0f, 99999.0f};
+    const UICanvas::UIScaleSettings defaults;
+    for (const float h : heights) {
+        for (const float w : widths) {
+            const glm::vec2 size(w, h);
+            CHECK_MSG(bitsOf(UICanvas::ScaleFor(size, defaults)) == bitsOf(UICanvas::ScaleFor(size)),
+                      "default settings give the old scale to the bit at " + std::to_string(w) + "x" + std::to_string(h));
+        }
+    }
+
+    // The stated values, worked out by hand (not by the formula): a landscape window that is wider than it is tall against 1920x1080 and a portrait one.
+    using Mode = UICanvas::UIScaleSettings::Mode;
+    const auto with = [](Mode mode, float match = 0.0f) {
+        UICanvas::UIScaleSettings settings;
+        settings.mode = mode;
+        settings.match = match;
+        return settings;
+    };
+    const glm::vec2 landscape(1280.0f, 800.0f);   // 0.6667 across, 0.7407 down
+    CHECK_NEAR(UICanvas::ScaleFor(landscape, with(Mode::Height)), 800.0f / 1080.0f);
+    CHECK_NEAR(UICanvas::ScaleFor(landscape, with(Mode::Width)), 2.0f / 3.0f);
+    CHECK_NEAR(UICanvas::ScaleFor(landscape, with(Mode::Shrink)), 2.0f / 3.0f);
+    CHECK_NEAR(UICanvas::ScaleFor(landscape, with(Mode::Match, 0.5f)), 0.70273f);
+    const glm::vec2 portrait(720.0f, 1280.0f);    // 0.375 across, 1.1852 down
+    CHECK_NEAR(UICanvas::ScaleFor(portrait, with(Mode::Height)), 1280.0f / 1080.0f);
+    CHECK_NEAR(UICanvas::ScaleFor(portrait, with(Mode::Width)), 0.375f);
+    CHECK_MSG(UICanvas::ScaleFor(portrait, with(Mode::Shrink)) < UICanvas::ScaleFor(portrait),
+              "a portrait phone no longer gets the 1.19x HUD the height rule gives it");
+    CHECK_NEAR(UICanvas::ScaleFor(portrait, with(Mode::Shrink)), 0.375f);
+    CHECK_NEAR(UICanvas::ScaleFor(portrait, with(Mode::Match, 0.5f)), 2.0f / 3.0f);
+
+    // Match runs from the width rule to the height rule, and a value outside 0..1 is held to the ends.
+    CHECK_NEAR(UICanvas::ScaleFor(landscape, with(Mode::Match, 0.0f)), UICanvas::ScaleFor(landscape, with(Mode::Width)));
+    CHECK_NEAR(UICanvas::ScaleFor(landscape, with(Mode::Match, 1.0f)), UICanvas::ScaleFor(landscape, with(Mode::Height)));
+    CHECK_NEAR(UICanvas::ScaleFor(landscape, with(Mode::Match, -3.0f)), UICanvas::ScaleFor(landscape, with(Mode::Width)));
+    CHECK_NEAR(UICanvas::ScaleFor(landscape, with(Mode::Match, 7.0f)), UICanvas::ScaleFor(landscape, with(Mode::Height)));
+    // And one that is not a number is taken as the width end, not passed through into every rectangle of the HUD.
+    CHECK_NEAR(UICanvas::ScaleFor(landscape, with(Mode::Match, std::numeric_limits<float>::quiet_NaN())), UICanvas::ScaleFor(landscape, with(Mode::Width)));
+
+    // The references are the game's: a HUD authored at 1280x720.
+    {
+        UICanvas::UIScaleSettings authored;
+        authored.referenceHeight = 720.0f;
+        authored.referenceWidth = 1280.0f;
+        CHECK_NEAR(UICanvas::ScaleFor(glm::vec2(1920.0f, 1080.0f), authored), 1.5f);
+        authored.mode = Mode::Width;
+        CHECK_NEAR(UICanvas::ScaleFor(glm::vec2(1920.0f, 1080.0f), authored), 1.5f);
+        CHECK_NEAR(UICanvas::ScaleFor(glm::vec2(640.0f, 360.0f), authored), 0.5f);
+        // A reference that is not above zero is the default one and not a division by zero.
+        authored.referenceWidth = 0.0f;
+        CHECK_NEAR(UICanvas::ScaleFor(glm::vec2(1920.0f, 1080.0f), authored), 1.0f);
+    }
+
+    // The player's own factor multiplies in last, in every mode; one that is not above zero is ignored.
+    {
+        UICanvas::UIScaleSettings user;
+        user.userScale = 1.5f;
+        CHECK_NEAR(UICanvas::ScaleFor(glm::vec2(1920.0f, 1080.0f), user), 1.5f);
+        user.mode = Mode::Shrink;
+        CHECK_NEAR(UICanvas::ScaleFor(portrait, user), 0.375f * 1.5f);
+        user.userScale = 0.0f;
+        CHECK_NEAR(UICanvas::ScaleFor(portrait, user), 0.375f);
+        user.userScale = -2.0f;
+        CHECK_NEAR(UICanvas::ScaleFor(portrait, user), 0.375f);
+        user.userScale = std::numeric_limits<float>::quiet_NaN();
+        CHECK_NEAR(UICanvas::ScaleFor(portrait, user), 0.375f);
+        user.userScale = std::numeric_limits<float>::infinity();
+        CHECK_NEAR(UICanvas::ScaleFor(portrait, user), 0.375f);
+    }
+
+    // An explicit limit clamps, after the player's factor; zero is no limit at either end.
+    {
+        UICanvas::UIScaleSettings limits;
+        limits.minScale = 0.5f;
+        CHECK_NEAR(UICanvas::ScaleFor(glm::vec2(200.0f, 100.0f), limits), 0.5f);
+        CHECK_NEAR(UICanvas::ScaleFor(glm::vec2(3840.0f, 2160.0f), limits), 2.0f);
+        limits = UICanvas::UIScaleSettings{};
+        limits.maxScale = 1.25f;
+        CHECK_NEAR(UICanvas::ScaleFor(glm::vec2(3840.0f, 2160.0f), limits), 1.25f);
+        CHECK_NEAR(UICanvas::ScaleFor(glm::vec2(1280.0f, 720.0f), limits), 720.0f / 1080.0f);
+        limits.userScale = 3.0f;
+        CHECK_NEAR(UICanvas::ScaleFor(glm::vec2(1920.0f, 1080.0f), limits), 1.25f);
+        CHECK_MSG(UICanvas::ScaleFor(glm::vec2(100.0f, 10000.0f), UICanvas::UIScaleSettings{}) > 9.0f, "no limit by default: 10000 high is 9.26x");
+        // A pair given the wrong way round is not an error and not a flip-flop: the minimum is applied first and the maximum last, so the maximum wins.
+        limits = UICanvas::UIScaleSettings{};
+        limits.minScale = 2.0f;
+        limits.maxScale = 1.0f;
+        CHECK_NEAR(UICanvas::ScaleFor(glm::vec2(1920.0f, 1080.0f), limits), 1.0f);
+        CHECK_NEAR(UICanvas::ScaleFor(glm::vec2(100.0f, 100.0f), limits), 1.0f);
+    }
+
+    // A dimension the mode reads that is not a size answers 1, like the one-argument form.
+    CHECK_NEAR(UICanvas::ScaleFor(glm::vec2(0.0f, 0.0f), defaults), 1.0f);
+    CHECK_NEAR(UICanvas::ScaleFor(glm::vec2(100.0f, -5.0f), defaults), 1.0f);
+    CHECK_NEAR(UICanvas::ScaleFor(glm::vec2(-5.0f, 100.0f), with(Mode::Width)), 1.0f);
+    CHECK_NEAR(UICanvas::ScaleFor(glm::vec2(-5.0f, 100.0f), with(Mode::Shrink)), 1.0f);
+    CHECK_NEAR(UICanvas::ScaleFor(glm::vec2(100.0f, 0.0f), with(Mode::Match, 0.5f)), 1.0f);
+    CHECK_NEAR(UICanvas::ScaleFor(glm::vec2(0.0f, 100.0f), with(Mode::Height)), 100.0f / 1080.0f);
+}
+
+// S13: ScaleOf is what the two passes call. With nothing published it is the old scale to the bit; with settings in the context it follows them.
+static void testScaleOfReadsTheRegistryContext() {
+    entt::registry registry;
+    const UIRect rect{glm::vec2(300.0f, 100.0f), glm::vec2(1300.0f, 700.0f)};   // 1000 x 600: nothing 16:9 about it
+    CHECK_MSG(bitsOf(UICanvas::ScaleOf(registry, rect)) == bitsOf(UICanvas::ScaleFor(rect.size())), "no settings published: the old scale, to the bit");
+
+    UICanvas::UIScaleSettings settings;
+    settings.mode = UICanvas::UIScaleSettings::Mode::Width;
+    registry.ctx().emplace<UICanvas::UIScaleSettings>(settings);
+    CHECK_NEAR(UICanvas::ScaleOf(registry, rect), 1000.0f / 1920.0f);
+
+    registry.ctx().get<UICanvas::UIScaleSettings>().mode = UICanvas::UIScaleSettings::Mode::Shrink;
+    registry.ctx().get<UICanvas::UIScaleSettings>().userScale = 2.0f;
+    CHECK_NEAR(UICanvas::ScaleOf(registry, rect), 2.0f * 1000.0f / 1920.0f);
+
+    // The rectangle's SIZE decides, not where it sits.
+    const UIRect moved{glm::vec2(0.0f), glm::vec2(1000.0f, 600.0f)};
+    CHECK_MSG(bitsOf(UICanvas::ScaleOf(registry, moved)) == bitsOf(UICanvas::ScaleOf(registry, rect)), "the same size gives the same scale wherever it sits");
+}
+
+// S13: a HUD laid out at two window shapes under each scale model, against numbers worked out by hand (the oracle is arithmetic done outside the engine, not a
+// second call of it): a row of two panels (200 and 100 wide, 60 tall, 10 apart) hung 24 in from the bottom-right corner.
+static void testALayoutIsPinnedAtTwoWindowShapesUnderEachScaleModel() {
+    using Mode = UICanvas::UIScaleSettings::Mode;
+    struct Row {
+        glm::vec2 window;
+        Mode mode;
+        float match;
+        float a[4];
+        float b[4];
+    };
+    const Row rows[] = {
+        {{1280.0f, 800.0f}, Mode::Height, 0.0f, {1032.593f, 737.778f, 1180.741f, 782.222f}, {1188.148f, 737.778f, 1262.222f, 782.222f}},
+        {{1280.0f, 800.0f}, Mode::Width, 0.0f, {1057.333f, 744.0f, 1190.667f, 784.0f}, {1197.333f, 744.0f, 1264.0f, 784.0f}},
+        {{1280.0f, 800.0f}, Mode::Shrink, 0.0f, {1057.333f, 744.0f, 1190.667f, 784.0f}, {1197.333f, 744.0f, 1264.0f, 784.0f}},
+        {{1280.0f, 800.0f}, Mode::Match, 0.5f, {1045.289f, 740.971f, 1185.834f, 783.135f}, {1192.862f, 740.971f, 1263.135f, 783.135f}},
+        {{720.0f, 1280.0f}, Mode::Height, 0.0f, {324.148f, 1180.444f, 561.185f, 1251.556f}, {573.037f, 1180.444f, 691.556f, 1251.556f}},
+        {{720.0f, 1280.0f}, Mode::Width, 0.0f, {594.75f, 1248.5f, 669.75f, 1271.0f}, {673.5f, 1248.5f, 711.0f, 1271.0f}},
+        {{720.0f, 1280.0f}, Mode::Shrink, 0.0f, {594.75f, 1248.5f, 669.75f, 1271.0f}, {673.5f, 1248.5f, 711.0f, 1271.0f}},
+        {{720.0f, 1280.0f}, Mode::Match, 0.5f, {497.333f, 1224.0f, 630.667f, 1264.0f}, {637.333f, 1224.0f, 704.0f, 1264.0f}},
+    };
+    for (const Row& row : rows) {
+        entt::registry registry;
+        UICanvas::UIScaleSettings settings;
+        settings.mode = row.mode;
+        settings.match = row.match;
+        registry.ctx().emplace<UICanvas::UIScaleSettings>(settings);
+
+        const auto stack = registry.create();
+        auto& group = registry.emplace<UIStackComponent>(stack);
+        group.horizontal = true;
+        group.anchor = UIAnchor::BottomRight;
+        group.offset = glm::vec2(24.0f, 24.0f);
+        group.spacing = 10.0f;
+        entt::entity panels[2];
+        const float widths[2] = {200.0f, 100.0f};
+        for (int i = 0; i < 2; ++i) {
+            panels[i] = registry.create();
+            registry.emplace<UIPanelComponent>(panels[i]).size = glm::vec2(widths[i], 60.0f);
+            registry.emplace<HierarchyComponent>(panels[i]).parent = stack;
+            registry.emplace<UIOrderComponent>(panels[i]).order = i;
+        }
+
+        const UIRect rect{glm::vec2(0.0f), row.window};
+        const UICanvas::StackedLayout layout = UISystem::LayoutStacks(registry, rect, nullptr, UICanvas::ScaleOf(registry, rect));
+        const std::string where = std::to_string(static_cast<int>(row.window.x)) + "x" + std::to_string(static_cast<int>(row.window.y)) + " mode " +
+                                  std::to_string(static_cast<int>(row.mode));
+        for (int i = 0; i < 2; ++i) {
+            CHECK_MSG(layout.rects.count(panels[i]) == 1, "both panels were placed at " + where);
+            if (layout.rects.count(panels[i]) == 0) continue;
+            const UIRect got = layout.rects.at(panels[i]);
+            const float* want = i == 0 ? row.a : row.b;
+            const bool same = test::nearly(got.min.x, want[0], 0.01f) && test::nearly(got.min.y, want[1], 0.01f) &&
+                              test::nearly(got.max.x, want[2], 0.01f) && test::nearly(got.max.y, want[3], 0.01f);
+            CHECK_MSG(same, "panel " + std::to_string(i) + " at " + where + ": got " + std::to_string(got.min.x) + "," + std::to_string(got.min.y) + " to " +
+                                std::to_string(got.max.x) + "," + std::to_string(got.max.y));
+        }
+    }
 }
 
 static void testTopLeftOffsetsInwardFromTheCorner() {
@@ -1593,6 +1791,10 @@ static void runTests() {
     testASceneWithNothingSwitchedOffLaysOutAStackUnderAHiddenStackAsItAlwaysDid();
     testScaleIsOneAtTheReferenceHeight();
     testScaleSurvivesADegenerateScreen();
+    // S13.
+    testScaleModesAndTheDefaultIsTheOldScale();
+    testScaleOfReadsTheRegistryContext();
+    testALayoutIsPinnedAtTwoWindowShapesUnderEachScaleModel();
     testTopLeftOffsetsInwardFromTheCorner();
     testBottomRightOffsetsInwardToo();
     testTopRightIsInwardHorizontallyAndDownwardVertically();
@@ -1648,4 +1850,4 @@ static void runTests() {
     testAnEdgeOnlyFrameSkipsThePatchesWithNoArea();
 }
 
-TEST_MAIN("test_uicanvas", 300)
+TEST_MAIN("test_uicanvas", 486)

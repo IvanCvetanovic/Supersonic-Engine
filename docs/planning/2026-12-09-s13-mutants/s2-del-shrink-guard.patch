@@ -1,0 +1,10 @@
+--- a/src/core/UICanvas.cpp
++++ b/src/core/UICanvas.cpp
+@@ -38,7 +38,6 @@
+         scale = screenSize.x / referenceWidth;
+         break;
+     case UIScaleSettings::Mode::Shrink:
+-        if (screenSize.x <= 0.0f || screenSize.y <= 0.0f) return 1.0f;
+         scale = std::min(screenSize.x / referenceWidth, screenSize.y / referenceHeight);
+         break;
+     case UIScaleSettings::Mode::Match: {

@@ -1,0 +1,11 @@
+--- a/src/core/UIInput.cpp
++++ b/src/core/UIInput.cpp
+@@ -239,7 +239,7 @@
+     const glm::vec2 screenSize = gameRect.size();
+     if (screenSize.x < 1.0f || screenSize.y < 1.0f) return;
+ 
+-    const float scale = UICanvas::ScaleOf(registry, gameRect);
++    const float scale = UICanvas::ScaleFor(screenSize);
+ 
+     // Who the pointer belongs to, decided once for the whole scene before any
+     // element is asked about itself - the same shape as focus below, and for

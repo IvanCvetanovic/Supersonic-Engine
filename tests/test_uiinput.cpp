@@ -1094,6 +1094,32 @@ static void testASubmitNoTickIsComingForIsDroppedAndAReplayedTickHearsNone() {
               "and does not leave the live one queued for the tick after it");
 }
 
+// S13: the input pass takes the scale from the same place the draw pass does (UICanvas::ScaleOf), so a click lands where the picture is under every scale model.
+// A portrait window, a button hung 24 in from the bottom-right corner: the height rule makes it 237 x 71 and the shrink rule 75 x 22.5, and the two rectangles
+// overlap only partly, so a point in one and not the other says which rule the pass used.
+static void testTheInputPassFollowsTheScaleSettings() {
+    const UIRect portrait{glm::vec2(0.0f), glm::vec2(720.0f, 1280.0f)};
+    const glm::vec2 inHeightOnly(500.0f, 1200.0f);   // height rule: x 454..692, y 1180..1252
+    const glm::vec2 inShrinkOnly(700.0f, 1260.0f);   // shrink rule: x 636..711, y 1248.5..1271
+    const auto hoverAt = [&](entt::registry& registry, entt::entity button, const glm::vec2& point) {
+        UIInput::Update(registry, portrait, pointerAt(point, false, false), noKeyboard(), kNoStacks);
+        return registry.get<UIButtonComponent>(button).hovered;
+    };
+
+    entt::registry plain;
+    const auto first = addButton(plain, "Go", UIAnchor::BottomRight, glm::vec2(24.0f, 24.0f));
+    CHECK_MSG(hoverAt(plain, first, inHeightOnly), "with no settings published the height rule places the button (the old scale)");
+    CHECK_MSG(!hoverAt(plain, first, inShrinkOnly), "and the point only the shrink rule covers misses it");
+
+    entt::registry shrunk;
+    UICanvas::UIScaleSettings settings;
+    settings.mode = UICanvas::UIScaleSettings::Mode::Shrink;
+    shrunk.ctx().emplace<UICanvas::UIScaleSettings>(settings);
+    const auto second = addButton(shrunk, "Go", UIAnchor::BottomRight, glm::vec2(24.0f, 24.0f));
+    CHECK_MSG(hoverAt(shrunk, second, inShrinkOnly), "under the shrink rule the button is where that rule puts it");
+    CHECK_MSG(!hoverAt(shrunk, second, inHeightOnly), "and no longer where the height rule put it");
+}
+
 static void runTests() {
     testASubmitIsHandedToOneTick();
     testASubmitNoTickIsComingForIsDroppedAndAReplayedTickHearsNone();
@@ -1140,6 +1166,9 @@ static void runTests() {
     testADisabledButtonStillCoversWhatIsBeneathIt();
     testAHiddenOverlayStopsBlocking();
     testAFieldUnderAnOverlayCannotBeFocused();
+
+    // S13.
+    testTheInputPassFollowsTheScaleSettings();
 }
 
-TEST_MAIN("test_uiinput", 75)
+TEST_MAIN("test_uiinput", 79)

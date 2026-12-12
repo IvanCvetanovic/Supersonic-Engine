@@ -1,0 +1,11 @@
+--- a/src/core/UICanvas.cpp
++++ b/src/core/UICanvas.cpp
+@@ -54,7 +54,7 @@
+     default:
+         // The old model, and the only line the default settings reach: the same division ScaleFor(screenSize) makes, then a multiplication by one.
+         if (screenSize.y <= 0.0f) return 1.0f;
+-        scale = screenSize.y / referenceHeight;
++        scale = screenSize.x / referenceWidth;
+         break;
+     }
+ 

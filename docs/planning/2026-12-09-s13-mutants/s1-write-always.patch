@@ -1,0 +1,15 @@
+diff --git a/src/core/ComponentCodec.cpp b/src/core/ComponentCodec.cpp
+index cfca8f9..9f856fc 100644
+--- a/src/core/ComponentCodec.cpp
++++ b/src/core/ComponentCodec.cpp
+@@ -585,8 +585,8 @@ void Write(entt::registry& registry, entt::entity entity, std::ostream& out,
+         }
+         // Only when set, so a screen-space label saves byte for byte as it did. It was never written at all (S13): every save, load, undo step and
+         // Play/Stop turned a world-space label into a screen-space one.
+-        if (text->worldSpace) {
+-            out << indent << "  \"WorldSpace\": true,\n";
++        if (true) {
++            out << indent << "  \"WorldSpace\": " << (text->worldSpace ? "true" : "false") << ",\n";
+         }
+         out << indent << "  \"Shadow\": " << (text->shadow ? "true" : "false") << ",\n";
+         out << indent << "  \"Visible\": " << (text->visible ? "true" : "false") << "\n";

@@ -1,0 +1,10 @@
+--- a/src/core/UICanvas.cpp
++++ b/src/core/UICanvas.cpp
+@@ -59,6 +59,7 @@
+     }
+ 
+     if (settings.userScale > 0.0f && std::isfinite(settings.userScale)) scale *= settings.userScale;
++    scale = std::clamp(scale, std::max(settings.minScale, 0.25f), 8.0f);
+     if (settings.minScale > 0.0f) scale = std::max(scale, settings.minScale);
+     if (settings.maxScale > 0.0f) scale = std::min(scale, settings.maxScale);   // after the minimum, so a pair given the wrong way round ends at the maximum
+     return scale;

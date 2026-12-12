@@ -1,0 +1,11 @@
+--- a/src/core/UICanvas.cpp
++++ b/src/core/UICanvas.cpp
+@@ -28,7 +28,7 @@
+ 
+ float ScaleFor(const glm::vec2& screenSize, const UIScaleSettings& settings) {
+     // A reference that is not above zero (a hand-edited file, a NaN) is the default one and not a division by zero.
+-    const float referenceHeight = settings.referenceHeight > 0.0f ? settings.referenceHeight : kReferenceHeight;
++    const float referenceHeight = kReferenceHeight;
+     const float referenceWidth = settings.referenceWidth > 0.0f ? settings.referenceWidth : kReferenceWidth;
+ 
+     float scale = 1.0f;

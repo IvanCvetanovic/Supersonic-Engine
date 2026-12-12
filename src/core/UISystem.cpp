@@ -507,7 +507,7 @@ void Render(entt::registry& registry, const UIRect& gameRect,
     // across the inspector below it.
     draw->PushClipRect(toVec(gameRect.min), toVec(gameRect.max), true);
 
-    const float scale = UICanvas::ScaleFor(screenSize);
+    const float scale = UICanvas::ScaleOf(registry, gameRect);
 
     ImFont* font = ImGui::GetFont();
 

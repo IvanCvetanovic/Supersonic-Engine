@@ -56,6 +56,9 @@ void Render(entt::registry& registry, const UIRect& gameRect,
 //
 // `scale` sizes and `gameRect` places, and they stay separate all the way
 // down: an authored unit is the same size at every depth.
+//
+// `scale` is UICanvas::ScaleOf(registry, gameRect) and nothing else (S13): the registry's UIScaleSettings decide it, and the input pass reads it from the same
+// call. A caller that hands in another number lays out a HUD that the input pass cannot hit.
 UICanvas::StackedLayout LayoutStacks(entt::registry& registry, const UIRect& gameRect,
                                      ImFont* font, float scale);
 

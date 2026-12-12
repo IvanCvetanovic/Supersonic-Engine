@@ -48,9 +48,43 @@ namespace UICanvas {
 // pixels tall at 1080p, and grows or shrinks proportionally elsewhere, so a
 // health bar is the same fraction of the screen on a laptop and a 4K monitor.
 inline constexpr float kReferenceHeight = 1080.0f;
+// The width a UIScaleSettings of the defaults is authored against (16:9 at the height above); only the Width, Shrink and Match modes read it.
+inline constexpr float kReferenceWidth = 1920.0f;
 
 // Multiplier taking authored units to pixels on a screen of this size.
 float ScaleFor(const glm::vec2& screenSize);
+
+// How a window's size becomes the UI scale (S13). The default is exactly the model above: the window's height over 1080, with no limit, times one.
+//
+// A game or S20 holds one of these in the registry context (like ViewportInfo) and not in a scene; absent means the defaults. Every pass that scales
+// reads it through ScaleOf below, so the input pass and the draw pass cannot disagree about it - which is the failure UISystem.hpp warns about.
+struct UIScaleSettings {
+    enum class Mode : uint8_t {
+        Height,   // height / referenceHeight: today's model, and the default
+        Width,    // width / referenceWidth
+        Shrink,   // the smaller of the two: a portrait phone no longer gets a 2.2x HUD
+        Match,    // exp(lerp(log(width / referenceWidth), log(height / referenceHeight), match)): Unity's CanvasScaler rule. 0 is Width, 1 is Height
+    };
+
+    Mode mode{Mode::Height};
+    float referenceHeight{1080.0f};
+    float referenceWidth{1920.0f};
+    float match{0.0f};      // Match only; clamped to 0..1
+    float userScale{1.0f};  // a player's own factor, multiplied in last (a value that is not above zero is taken as 1)
+
+    // Limits on the result, in scale. ZERO MEANS NO LIMIT, which is what keeps today's model unclamped: a default that clamped would have moved the
+    // answer for any panel under 270 pixels tall or over 8640.
+    float minScale{0.0f};
+    float maxScale{0.0f};
+};
+
+// ScaleFor under `settings`. A dimension the mode reads that is not above zero answers 1, like the one-argument form. Match uses std::exp and std::log:
+// that is the UI only (a rectangle may differ in the last bit between libms, clicks are recorded by entity, nothing in the simulation reads one).
+float ScaleFor(const glm::vec2& screenSize, const UIScaleSettings& settings);
+
+// The scale of a game rectangle: ScaleFor under the registry context's UIScaleSettings, or the defaults (which are the one-argument ScaleFor exactly) when
+// none is published. Lives here and not in UISystem because UIInput is free of ImGui and cannot call UISystem, and both passes need it.
+float ScaleOf(const entt::registry& registry, const UIRect& gameRect);
 
 // Where a stack put each of its children, for the one frame it is true.
 //
