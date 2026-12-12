@@ -10,6 +10,7 @@
 // only ever named by string would silently not be.
 
 #import <AVFoundation/AVFoundation.h>
+#import <CoreHaptics/CoreHaptics.h>
 #import <GameController/GameController.h>
 #import <Metal/Metal.h>
 #import <QuartzCore/CAMetalLayer.h>
@@ -531,6 +532,72 @@ uint32_t GamepadSlotMask() {
     uint32_t mask = 0;
     for (int slot = 0; slot < count && slot < Pad::kMaxPads; ++slot) mask |= 1u << slot;
     return mask;
+}
+
+// Rumble (S12, stage E): a pad's haptics through GameController and CoreHaptics (iOS 14 and later), one engine and one continuous pattern per slot,
+// held until the next command (the engine commands a pad until told otherwise; 0 and 0 stops the pattern). A pad has no separate heavy and light
+// motor here, so the stronger of the two is the intensity and the light motor's share of the total sets the sharpness. The phone's own vibrate is
+// not wired on iOS in this card (Gamepads::Vibrate does nothing there). NOT COMPILED by the cloud (no Apple SDK): read twice.
+namespace {
+struct PadHaptics {
+    GCController* controller{nil};
+    CHHapticEngine* engine{nil};
+    id<CHHapticPatternPlayer> player{nil};
+};
+PadHaptics g_haptics[Gamepads::kMaxGamepads];
+
+void stopHaptics(PadHaptics& haptics) {
+    if (haptics.player != nil) {
+        NSError* error = nil;
+        [haptics.player stopAtTime:CHHapticTimeImmediate error:&error];
+        haptics.player = nil;
+    }
+}
+} // namespace
+
+bool SetPadMotors(int slot, float low, float high) {
+    NSArray<GCController*>* pads = extendedGamepads();
+    if (slot < 0 || slot >= Gamepads::kMaxGamepads || static_cast<NSUInteger>(slot) >= pads.count) return false;
+    if (@available(iOS 14.0, *)) {
+        GCController* controller = pads[static_cast<NSUInteger>(slot)];
+        PadHaptics& haptics = g_haptics[slot];
+        const float intensity = std::min(1.0f, std::max(low, high));
+        if (!(intensity > 0.0f)) {
+            stopHaptics(haptics);
+            return true;
+        }
+        if (controller.haptics == nil) return false;
+
+        // A different controller in this slot than the engine was made for: start over.
+        if (haptics.controller != controller) {
+            stopHaptics(haptics);
+            haptics.engine = nil;
+            haptics.controller = controller;
+        }
+        NSError* error = nil;
+        if (haptics.engine == nil) {
+            haptics.engine = [controller.haptics createEngineWithLocality:GCHapticsLocalityDefault];
+            if (haptics.engine == nil || ![haptics.engine startAndReturnError:&error]) {
+                haptics.engine = nil;
+                return false;
+            }
+        }
+        stopHaptics(haptics);
+        const float total = std::max(low + high, 1.0e-6f);
+        CHHapticEventParameter* strength = [[CHHapticEventParameter alloc] initWithParameterID:CHHapticEventParameterIDHapticIntensity value:intensity];
+        CHHapticEventParameter* sharpness = [[CHHapticEventParameter alloc] initWithParameterID:CHHapticEventParameterIDHapticSharpness value:std::min(1.0f, high / total)];
+        // A continuous event is capped near 30 seconds; the longest request is 10 (PadRumble::kMaxSeconds), so one event covers it.
+        CHHapticEvent* event = [[CHHapticEvent alloc] initWithEventType:CHHapticEventTypeHapticContinuous
+                                                             parameters:@[strength, sharpness]
+                                                           relativeTime:0
+                                                               duration:11.0];
+        CHHapticPattern* pattern = [[CHHapticPattern alloc] initWithEvents:@[event] parameters:@[] error:&error];
+        if (pattern == nil) return false;
+        haptics.player = [haptics.engine createPlayerWithPattern:pattern error:&error];
+        if (haptics.player == nil) return false;
+        return [haptics.player startAtTime:CHHapticTimeImmediate error:&error];
+    }
+    return false;
 }
 
 double Now() {

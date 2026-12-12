@@ -623,7 +623,8 @@ if (IOS)
         ${CMAKE_CURRENT_SOURCE_DIR}/third_party/glfw-3.4/include)
     target_link_libraries(SupersonicCore PUBLIC
         "-framework UIKit" "-framework QuartzCore" "-framework Metal"
-        "-framework GameController" "-framework AVFoundation" "-framework Foundation")
+        "-framework GameController" "-framework AVFoundation" "-framework Foundation"
+        "-framework CoreHaptics")
 endif()
 
 # What stands where GLFW does on Android: the NDK's NativeActivity glue, its

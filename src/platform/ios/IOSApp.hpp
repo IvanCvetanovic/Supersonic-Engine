@@ -86,6 +86,10 @@ bool GetGamepad(int index, GamepadState& out);
 bool GetGamepadSlot(int slot, GamepadState& out, Gamepads::GamepadInfo* info);
 uint32_t GamepadSlotMask();
 
+// Rumble (S12, stage E): the pad in `slot` through GCController haptics (iOS 14 and later), held until the next call, 0 and 0 stops it. False when
+// there is no such pad or it has no haptics. The phone's own vibrate is not wired.
+bool SetPadMotors(int slot, float low, float high);
+
 // Monotonic seconds.
 double Now();
 
