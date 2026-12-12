@@ -452,11 +452,17 @@ void FillRawInput(RawInputState& state) {
     state.textCharacterCount = typed;
     g.typed.clear();
 
-    GamepadState first{};
-    if (GetGamepad(0, first)) {
-        state.padConnected = true;
-        for (int button = 0; button < Pad::ButtonCount; ++button) state.padButtons[button] = first.buttons[button];
-        for (int a = 0; a < Pad::AxisCount; ++a) state.padAxes[a] = first.axes[a];
+    // Every extended gamepad GameController lists, up to four: the slot is the index in that list (GCController's order,
+    // which Apple does not document as stable: unverified). The snapshot carries four (S12); before it, only the first.
+    // NOT COMPILED by the cloud (no Apple SDK here): read twice.
+    for (int slot = 0; slot < Pad::kMaxPads; ++slot) {
+        GamepadState pad{};
+        if (!GetGamepad(slot, pad)) break;
+        RawPadState& out = state.pads[slot];
+        out.connected = true;
+        out.deviceId = slot;
+        for (int button = 0; button < Pad::ButtonCount; ++button) out.buttons[button] = pad.buttons[button];
+        for (int a = 0; a < Pad::AxisCount; ++a) out.axes[a] = pad.axes[a];
     }
 }
 
@@ -507,6 +513,24 @@ bool GetGamepad(int index, GamepadState& out) {
     state.axes[Pad::RightTrigger] = pad.rightTrigger.value * 2.0f - 1.0f;
     out = state;
     return true;
+}
+
+// The slot view of the same list (S12): the slot is the index in GCController's list. NOT COMPILED by the cloud.
+bool GetGamepadSlot(int slot, GamepadState& out, Gamepads::GamepadInfo* info) {
+    if (!GetGamepad(slot, out)) return false;
+    if (info != nullptr) {
+        *info = Gamepads::GamepadInfo{};
+        info->deviceId = slot;
+        info->mapped = true;
+    }
+    return true;
+}
+
+uint32_t GamepadSlotMask() {
+    const int count = GamepadCount();
+    uint32_t mask = 0;
+    for (int slot = 0; slot < count && slot < Pad::kMaxPads; ++slot) mask |= 1u << slot;
+    return mask;
 }
 
 double Now() {

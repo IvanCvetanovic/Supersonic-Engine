@@ -11,4 +11,9 @@ int Count() { return IOS::GamepadCount(); }
 
 bool Get(int index, GamepadState& out) { return IOS::GetGamepad(index, out); }
 
+// S12: the same pads addressed by slot (the index in GameController's list). Not gated on Input::LiveDevicesIgnored(), as Count and Get are not.
+bool GetSlot(int slot, GamepadState& out, GamepadInfo* info) { return IOS::GetGamepadSlot(slot, out, info); }
+
+uint32_t SlotMask() { return IOS::GamepadSlotMask(); }
+
 } // namespace Supersonic::Gamepads

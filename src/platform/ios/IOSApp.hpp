@@ -74,13 +74,17 @@ void SetSurfaceLostCallback(std::function<void()> callback);
 void SetAudioSuspendHandler(std::function<void(bool suspended)> handler);
 
 // This frame's devices: a hardware keyboard's keys, the touch contacts, the
-// mouse the first finger stands in for, and the first gamepad. Everything that
+// mouse the first finger stands in for, and every gamepad, up to four. Everything that
 // went down since the last call is in it for at least this one frame.
 void FillRawInput(RawInputState& state);
 
 // The extended gamepads GameController reports, in the order it lists them.
 int GamepadCount();
 bool GetGamepad(int index, GamepadState& out);
+
+// The slot view (S12): a pad's slot is its index in that list.
+bool GetGamepadSlot(int slot, GamepadState& out, Gamepads::GamepadInfo* info);
+uint32_t GamepadSlotMask();
 
 // Monotonic seconds.
 double Now();
