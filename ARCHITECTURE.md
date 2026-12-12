@@ -5097,7 +5097,10 @@ a slot frees (a finished one-shot, a `Remove`, a larger cap, a group taken to ze
 zero). The decisions are made when a voice is added and at block boundaries, so they depend on the calls made and the blocks
 rendered and on nothing else (the mixer reads no clock). `AudioEngine::Play` reports why in an `AudioPlayStatus`; the legacy
 four-argument `Play` is priority 128, 192 for a loop. `AudioSystem::Update` reads the status: a refused looping source retries
-after 0.25 s, a refused or stolen one-shot source is over, and only `NoDevice` and `ClipUnavailable` set `failedToLoad`.
+after 0.25 s, a refused or stolen one-shot source is over, and only `NoDevice` and `ClipUnavailable` set `failedToLoad`. `GetStats()` says what the cap
+did: `voices` (not finished, not fading), `virtualVoices`, `peakVoices`, `stolen`, `refused`, `virtualised`, and `fading`, the stolen one-shots still in the mixer
+(out of reach of every other call, so this is the one place a stolen voice that was never swept out can be seen: it is 0 a block after the fade ends, and a
+number that does not fall back is a leak).
 ---
 
 ## Validation layers
