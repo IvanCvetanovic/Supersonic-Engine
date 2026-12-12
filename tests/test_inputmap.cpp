@@ -639,6 +639,381 @@ static void testThePackagerCopiesTheInputFolder() {
               "the packager's list of asset folders names input, where a manifest's InputMap lives");
 }
 
+// ---- Rebinding (stage C) ------------------------------------------------------------------------------------------
+
+namespace {
+
+// A pad in slot `slot` with its triggers at rest (-1 at the device, which reads 0 once processed) and its sticks centred.
+RawInputState restingPad(int slot) {
+    RawInputState state{};
+    state.pads[slot].connected = true;
+    state.pads[slot].axes[Pad::LeftTrigger] = -1.0f;
+    state.pads[slot].axes[Pad::RightTrigger] = -1.0f;
+    return state;
+}
+
+}
+
+static void testListeningIgnoresWhatWasHeldAndReturnsTheFirstNewPressOnce() {
+    reset();
+    frame(withKey(Key::Enter));   // the key that opened the screen is still down when it arms
+    Input::BeginListening();
+    CHECK(Input::Listening());
+    InputSource got;
+    CHECK_MSG(!Input::PollListened(got), "nothing new has been pressed");
+    frame(withKey(Key::Enter));
+    CHECK_MSG(!Input::PollListened(got), "the held key is not an answer, frame after frame");
+    RawInputState two = withKey(Key::Enter);
+    two.keys[Key::G] = true;
+    frame(two);
+    CHECK(Input::PollListened(got));
+    CHECK_MSG(got.kind == InputSource::Kind::Key && got.a == Key::G && got.pad == Pad::kAnyPad, "the first NEW press, as a key source");
+    CHECK_MSG(!Input::Listening(), "it disarmed itself");
+    CHECK_MSG(!Input::PollListened(got), "and answers once");
+
+    // What was held at arming counts again once it has been let go.
+    reset();
+    frame(withKey(Key::Enter));
+    Input::BeginListening();
+    frame(RawInputState{});
+    CHECK(!Input::PollListened(got));
+    frame(withKey(Key::Enter));
+    CHECK_MSG(Input::PollListened(got) && got.a == Key::Enter, "released and pressed again is a press");
+
+    // Two new presses in one frame: the lower key code wins, which is the order the frame reads them in.
+    reset();
+    Input::BeginListening();
+    RawInputState both = withKey(Key::W);
+    both.keys[Key::A] = true;
+    frame(both);
+    CHECK(Input::PollListened(got) && got.a == Key::A);
+
+    // A mouse button, a pad button and the filter.
+    reset();
+    Input::BeginListening();
+    RawInputState mouse{};
+    mouse.mouseButtons[MouseButton::Right] = true;
+    frame(mouse);
+    CHECK(Input::PollListened(got) && got.kind == InputSource::Kind::MouseButton && got.a == MouseButton::Right);
+
+    reset();
+    ListenFilter padOnly;
+    padOnly.keys = false;
+    padOnly.mouseButtons = false;
+    padOnly.padAxes = false;
+    Input::BeginListening(padOnly);
+    RawInputState pad = restingPad(2);
+    pad.keys[Key::G] = true;
+    pad.mouseButtons[MouseButton::Left] = true;
+    frame(pad);
+    CHECK_MSG(!Input::PollListened(got) && Input::Listening(), "a key and a mouse button are not heard by a pad-button prompt");
+    pad.pads[2].buttons[Pad::Y] = true;
+    frame(pad);
+    CHECK(Input::PollListened(got));
+    CHECK_MSG(got.kind == InputSource::Kind::PadButton && got.a == Pad::Y && got.pad == Pad::kAnyPad, "any pad, so the source names none");
+
+    // One slot only: the other pad's button is not heard, and the source names the slot.
+    reset();
+    ListenFilter slotOne;
+    slotOne.pad = 1;
+    Input::BeginListening(slotOne);
+    RawInputState two2 = restingPad(0);
+    two2.pads[1] = restingPad(1).pads[1];
+    two2.pads[0].buttons[Pad::A] = true;
+    frame(two2);
+    CHECK(!Input::PollListened(got));
+    two2.pads[1].buttons[Pad::B] = true;
+    frame(two2);
+    CHECK(Input::PollListened(got));
+    CHECK(got.kind == InputSource::Kind::PadButton && got.a == Pad::B && got.pad == 1);
+
+    // A slot that does not exist hears no pad at all (and not every pad).
+    reset();
+    ListenFilter nowhere;
+    nowhere.pad = 9;
+    Input::BeginListening(nowhere);
+    RawInputState any = restingPad(0);
+    any.pads[0].buttons[Pad::A] = true;
+    frame(any);
+    CHECK(!Input::PollListened(got));
+    frame(withKey(Key::T));
+    CHECK_MSG(Input::PollListened(got) && got.a == Key::T, "the keys still answer");
+    reset();
+}
+
+static void testAStickPastItsThresholdCountsAndADriftDoesNot() {
+    reset();
+    InputSource got;
+    Input::BeginListening();
+    RawInputState state = restingPad(0);
+    state.pads[0].axes[Pad::RightX] = 0.1f;     // inside the dead zone
+    state.pads[0].axes[Pad::LeftY] = 0.4f;      // outside it, but processed (0.4 - 0.18) / 0.82 is about 0.27
+    frame(state);
+    CHECK_MSG(!Input::PollListened(got), "a resting drift and a half-pushed stick are not an answer");
+    state.pads[0].axes[Pad::RightX] = -0.9f;
+    frame(state);
+    CHECK(Input::PollListened(got));
+    CHECK_MSG(got.kind == InputSource::Kind::PadAxis && got.a == Pad::RightX && got.value == -0.5f,
+              "the stick pushed left: the axis, and its direction as a negative threshold");
+
+    // A trigger is 0..1: part-pulled is not an answer, fully pulled is, and it is positive.
+    reset();
+    Input::BeginListening();
+    state = restingPad(0);
+    state.pads[0].axes[Pad::LeftTrigger] = -0.2f;   // reads 0.4
+    frame(state);
+    CHECK(!Input::PollListened(got));
+    state.pads[0].axes[Pad::LeftTrigger] = 1.0f;
+    frame(state);
+    CHECK(Input::PollListened(got) && got.kind == InputSource::Kind::PadAxis && got.a == Pad::LeftTrigger && got.value == 0.5f);
+
+    // A stick held past the threshold when it armed is not an answer until it has returned to the centre.
+    reset();
+    state = restingPad(0);
+    state.pads[0].axes[Pad::LeftX] = 1.0f;
+    frame(state);
+    Input::BeginListening();
+    frame(state);
+    CHECK(!Input::PollListened(got));
+    state.pads[0].axes[Pad::LeftX] = 0.0f;
+    frame(state);
+    CHECK(!Input::PollListened(got));
+    state.pads[0].axes[Pad::LeftX] = 1.0f;
+    frame(state);
+    CHECK(Input::PollListened(got) && got.a == Pad::LeftX && got.value == 0.5f);
+
+    // The stick's own processing is what is compared: a radial stick with a large dead zone needs a longer push.
+    reset();
+    StickProcessing wide;
+    wide.shape = StickProcessing::Shape::Radial;
+    wide.deadzone = 0.6f;
+    Input::SetStickProcessing(Stick::Left, wide);
+    Input::BeginListening();
+    state = restingPad(0);
+    state.pads[0].axes[Pad::LeftX] = 0.7f;   // past the default dead zone, inside this one's reach of half
+    frame(state);
+    CHECK_MSG(!Input::PollListened(got), "0.7 on a 0.6 dead zone processes to a quarter");
+    state.pads[0].axes[Pad::LeftX] = 1.0f;
+    frame(state);
+    CHECK(Input::PollListened(got) && got.a == Pad::LeftX);
+    reset();
+}
+
+static void testEscapeAndCancelDisarmAndAReplayIsNeverListenedTo() {
+    InputSource got;
+    reset();
+    Input::BeginListening();
+    frame(withKey(Key::Escape));
+    CHECK_MSG(!Input::PollListened(got), "Escape is not an answer");
+    CHECK_MSG(!Input::Listening(), "it disarms");
+
+    // Escape held when it armed is the key that opened the screen: it cancels only once pressed again.
+    reset();
+    frame(withKey(Key::Escape));
+    Input::BeginListening();
+    CHECK(!Input::PollListened(got) && Input::Listening());
+    frame(RawInputState{});
+    CHECK(!Input::PollListened(got) && Input::Listening());
+    frame(withKey(Key::Escape));
+    CHECK(!Input::PollListened(got) && !Input::Listening());
+
+    // With keys filtered out, Escape is nobody's business.
+    reset();
+    ListenFilter noKeys;
+    noKeys.keys = false;
+    Input::BeginListening(noKeys);
+    frame(withKey(Key::Escape));
+    CHECK(!Input::PollListened(got) && Input::Listening());
+
+    reset();
+    Input::BeginListening();
+    Input::CancelListening();
+    CHECK(!Input::Listening());
+    frame(withKey(Key::G));
+    CHECK_MSG(!Input::PollListened(got), "a disarmed listen answers nothing");
+
+    // Rebinding while listening wipes it: the table it was for is gone.
+    Input::BeginListening();
+    Input::ClearBindings();
+    CHECK(!Input::Listening());
+
+    // A replayed tick never reads the live devices: false, and still armed for the frame after.
+    reset();
+    Input::BeginListening();
+    frame(withKey(Key::G));
+    Input::BeginReplayedTick(Input::TickInput{});
+    CHECK_MSG(!Input::PollListened(got), "a replay does not listen");
+    Input::EndReplayedTick();
+    CHECK_MSG(Input::Listening() && Input::PollListened(got) && got.a == Key::G, "and the live frame after it does");
+
+    // A hidden run reads no live device, so it hears nothing.
+    reset();
+    Input::IgnoreLiveDevices(true);
+    Input::BeginListening();
+    frame(withKey(Key::G));
+    CHECK_MSG(!Input::PollListened(got), "with the devices ignored the snapshot is the away state");
+    Input::IgnoreLiveDevices(false);
+    reset();
+}
+
+static void testConflictsNameEveryOtherUserOfAnInput() {
+    reset();
+    Input::LoadDefaultBindings();
+    const auto key = [](int code) { return InputSource{InputSource::Kind::Key, code, -1, Pad::kAnyPad, 1.0f}; };
+    const auto names = [](const std::vector<std::string>& list) {
+        std::string out;
+        for (const std::string& name : list) out += (out.empty() ? "" : ",") + name;
+        return out;
+    };
+
+    CHECK_MSG(names(Input::Conflicts(key(Key::Space), "Fire")) == "Jump", "Space is Jump's");
+    CHECK_MSG(Input::Conflicts(key(Key::Space), "Jump").empty(), "the action being rebound is not its own conflict");
+    CHECK_MSG(names(Input::Conflicts(key(Key::D), "")) == "MoveX", "a key is found as a side of a key pair, in the axes");
+    CHECK_MSG(Input::Conflicts(key(Key::Z), "").empty(), "a free key conflicts with nothing");
+    CHECK_MSG(names(Input::Conflicts(InputSource{InputSource::Kind::KeyPair, Key::D, Key::Left, Pad::kAnyPad, 1.0f}, "")) == "MoveX,LookX",
+              "a pair is found by either side, once per name");
+    CHECK_MSG(names(Input::Conflicts(InputSource{InputSource::Kind::MouseButton, MouseButton::Left, -1, Pad::kAnyPad, 1.0f}, "")) == "Fire", "a mouse button");
+    CHECK_MSG(names(Input::Conflicts(InputSource{InputSource::Kind::PadAxis, Pad::LeftX, -1, Pad::kAnyPad, 0.5f}, "")) == "MoveX", "a pad axis, in either direction");
+    CHECK_MSG(Input::Conflicts(InputSource{InputSource::Kind::PadAxis, Pad::LeftX, -1, Pad::kAnyPad, -0.5f}, "MoveX").empty(), "except the name asked about");
+
+    // Slots: a binding on slot 1 does not conflict with one on slot 0, and a slotless one conflicts with both.
+    Input::BindActionPadButton("P1Jump", Pad::A, 0);
+    Input::BindActionPadButton("P2Jump", Pad::A, 1);
+    const InputSource a1{InputSource::Kind::PadButton, Pad::A, -1, 1, 1.0f};
+    CHECK_MSG(names(Input::Conflicts(a1, "")) == "Jump,P2Jump", "slot 1's A is the slotless Jump's and P2Jump's, not P1Jump's: " + names(Input::Conflicts(a1, "")));
+    const InputSource aAny{InputSource::Kind::PadButton, Pad::A, -1, Pad::kAnyPad, 1.0f};
+    CHECK_MSG(names(Input::Conflicts(aAny, "")) == "Jump,P1Jump,P2Jump", "a slotless A is everyone's");
+
+    // A d-pad pair on an axis is found by its buttons.
+    Input::BindAxisPadButtons("Dpad", Pad::DpadRight, Pad::DpadLeft);
+    CHECK(names(Input::Conflicts(InputSource{InputSource::Kind::PadButton, Pad::DpadLeft, -1, Pad::kAnyPad, 1.0f}, "")) == "Dpad");
+
+    // A name that is both an action and an axis is listed once; a source with nothing in it conflicts with nothing.
+    Input::BindActionKey("Dual", Key::U);
+    Input::BindAxisKeys("Dual", Key::U, Key::I);
+    CHECK(names(Input::Conflicts(key(Key::U), "")) == "Dual");
+    CHECK(Input::Conflicts(InputSource{InputSource::Kind::KeyPair, -1, -1, Pad::kAnyPad, 1.0f}, "").empty());
+    reset();
+}
+
+static void testDiffAgainstAndOverlayAreInversesOverTheNamesTheBaseHas() {
+    InputMap base;
+    std::string error;
+    CHECK(InputMap::Parse(kSampleMap, base, error));
+    CHECK(base.DiffAgainst(base).IsEmpty());
+    CHECK_MSG(InputMap{}.IsEmpty() && !base.IsEmpty(), "IsEmpty is no bindings and the default sticks");
+    CHECK_MSG(base.Overlay(InputMap{}) == base, "no changes is the base");
+
+    InputMap changed = base;
+    changed.actions[0].sources.push_back(InputSource{InputSource::Kind::Key, Key::Q, -1, Pad::kAnyPad, 1.0f});   // Jump
+    changed.actions.push_back({"Added", {InputSource{InputSource::Kind::Key, Key::Z, -1, Pad::kAnyPad, 1.0f}}});
+    changed.sticks[0].deadzone = 0.4f;
+
+    const InputMap diff = changed.DiffAgainst(base);
+    CHECK_EQ(static_cast<int>(diff.actions.size()), 2);
+    if (diff.actions.size() == 2) CHECK_MSG(diff.actions[0].name == "Jump" && diff.actions[1].name == "Added", "only the names that changed or are new, whole");
+    CHECK_MSG(diff.axes.empty(), "an axis nobody touched is not in it");
+    CHECK_MSG(diff.sticks[0].deadzone == 0.4f && diff.sticks[1] .deadzone == StickProcessing{}.deadzone, "the stick that changed, and the other at the default");
+    CHECK_MSG(base.Overlay(diff) == changed, "Overlay(base, Diff(x)) is x");
+
+    // Whole replacement: a name overlaid is replaced, not merged.
+    InputMap emptied = base;
+    emptied.actions[0].sources.clear();
+    CHECK_MSG(base.Overlay(emptied.DiffAgainst(base)).actions[0].sources.empty(), "a name's sources are replaced whole, an empty list included");
+
+    // A name the base has and the changes lack stays; a name only the changes have is added at the end.
+    InputMap extra;
+    extra.actions.push_back({"Brand", {}});
+    const InputMap overlaid = base.Overlay(extra);
+    CHECK(overlaid.actions.size() == base.actions.size() + 1 && overlaid.actions.back().name == "Brand");
+    CHECK(overlaid.actions[0] == base.actions[0]);
+
+    // Through the file: a diff survives Serialize and Parse.
+    InputMap reread;
+    CHECK(InputMap::Parse(InputMap::Serialize(diff), reread, error));
+    CHECK_MSG(reread == diff, "the diff is a map like any other: " + error);
+}
+
+static void testTheOverridesFileIsTheDifferenceFromTheAuthoredMapAndIsOptIn() {
+    const std::filesystem::path folder = scratchFolder("overrides");
+    const std::string authoredPath = (folder / "game.inputmap").string();
+    const std::string overridesPath = (folder / "user" / "controls.inputmap").string();
+    std::string error;
+    InputMap authored;
+    CHECK(InputMap::Parse(kSampleMap, authored, error));
+    CHECK(InputMap::Save(authored, authoredPath, error));
+
+    // Nothing to find yet: the authored map as it is.
+    Input::LoadDefaultBindings();
+    CHECK(ApplyStartupInputMap(authoredPath, true, "Test Game", overridesPath));
+    CHECK(Input::CurrentMap() == authored);
+    CHECK(AuthoredInputMap() == authored);
+
+    // The player rebinds Jump and the left stick; SaveControlOverrides writes only that.
+    InputMap player = Input::CurrentMap();
+    player.actions[0].sources.clear();
+    player.actions[0].sources.push_back(InputSource{InputSource::Kind::Key, Key::Q, -1, Pad::kAnyPad, 1.0f});
+    player.sticks[0].deadzone = 0.35f;
+    CHECK(Input::ApplyMap(player));
+    CHECK_MSG(SaveControlOverrides(overridesPath, error), error);
+    InputMap onDisk;
+    CHECK_MSG(InputMap::Load(overridesPath, onDisk, error), error);
+    CHECK_MSG(onDisk == player.DiffAgainst(authored) && onDisk.actions.size() == 1 && onDisk.axes.empty(), "the file holds the difference, not the whole map");
+
+    // The next start: the authored map, then the player's changes over it.
+    Input::LoadDefaultBindings();
+    CHECK(ApplyStartupInputMap(authoredPath, true, "Test Game", overridesPath));
+    CHECK_MSG(Input::CurrentMap() == player, "the player's controls come back");
+    CHECK_MSG(AuthoredInputMap() == authored, "and the authored map is still what a difference is taken from");
+
+    // A corrupt file is logged and ignored WHOLE: the authored map, not half of anything.
+    {
+        std::ofstream broken(overridesPath, std::ios::binary);
+        broken << "{ \"Version\": 1, \"Actions\": [ { \"Name\": \"Jump\", \"Sources\": [ { \"Type\": \"Key\", \"Key\": \"Spcae\" } ] } ] }";
+    }
+    Input::LoadDefaultBindings();
+    CHECK(ApplyStartupInputMap(authoredPath, true, "Test Game", overridesPath));
+    CHECK_MSG(Input::CurrentMap() == authored, "a refused overrides file changes nothing");
+
+    // Not opt-in unless the manifest names a map: a game with none reads no controls file, whatever is on disk.
+    CHECK(InputMap::Save(player.DiffAgainst(authored), overridesPath, error));
+    Input::LoadDefaultBindings();
+    const InputMap defaults = Input::CurrentMap();
+    CHECK(!ApplyStartupInputMap("", true, "Test Game", overridesPath));
+    CHECK_MSG(Input::CurrentMap() == defaults, "no map named, no controls file read");
+    CHECK_MSG(AuthoredInputMap().IsEmpty(), "and no authored map is kept");
+    CHECK_MSG(!SaveControlOverrides(overridesPath, error) && !error.empty(), "so there is nothing for a save to differ from, and it says so");
+
+    // Putting the controls back removes the file and applies the authored map.
+    Input::LoadDefaultBindings();
+    CHECK(ApplyStartupInputMap(authoredPath, true, "Test Game", overridesPath));
+    CHECK(Input::CurrentMap() == player);
+    CHECK_MSG(ResetControlOverrides(overridesPath, error), error);
+    CHECK(Input::CurrentMap() == authored);
+    CHECK_MSG(!std::filesystem::exists(overridesPath), "the player's file is gone");
+
+    // Saving when nothing differs removes a stale file too.
+    CHECK(InputMap::Save(player.DiffAgainst(authored), overridesPath, error));
+    CHECK(SaveControlOverrides(overridesPath, error));
+    CHECK_MSG(!std::filesystem::exists(overridesPath), "no difference, no file");
+
+    // A reset during a replay is refused and changes nothing.
+    Input::BeginReplayedTick(Input::TickInput{});
+    CHECK(!ResetControlOverrides(overridesPath, error));
+    Input::EndReplayedTick();
+
+    // Save will not write what would not read back.
+    InputMap huge;
+    for (std::size_t i = 0; i <= InputMap::kMaxBindings; ++i) huge.actions.push_back({"A" + std::to_string(i), {}});
+    const std::string hugePath = (folder / "huge.inputmap").string();
+    CHECK_MSG(!InputMap::Save(huge, hugePath, error) && contains(error, "read back") && !std::filesystem::exists(hugePath),
+              "a map past the limits is refused at Save, and no file is left: " + error);
+
+    reset();
+    std::error_code ec;
+    std::filesystem::remove_all(folder, ec);
+}
+
 static void runTests() {
     testTheNamesAreABijectionWithTheCodes();
     testAValidMapParses();
@@ -654,6 +1029,12 @@ static void runTests() {
     testTheStartupRuleAppliesAManifestsMapAndNothingElse();
     testAnAppliedMapDrivesTheAxesLikeTheBindCallsDo();
     testThePackagerCopiesTheInputFolder();
+    testListeningIgnoresWhatWasHeldAndReturnsTheFirstNewPressOnce();
+    testAStickPastItsThresholdCountsAndADriftDoesNot();
+    testEscapeAndCancelDisarmAndAReplayIsNeverListenedTo();
+    testConflictsNameEveryOtherUserOfAnInput();
+    testDiffAgainstAndOverlayAreInversesOverTheNamesTheBaseHas();
+    testTheOverridesFileIsTheDifferenceFromTheAuthoredMapAndIsOptIn();
 }
 
-TEST_MAIN("test_inputmap", 477)
+TEST_MAIN("test_inputmap", 574)

@@ -109,7 +109,7 @@ SimulationHost::SimulationHost(const LaunchOptions& options, const GameManifest*
 
     // The map the manifest names, or the editor's own default map, over those defaults (core/InputMap.hpp). Before any
     // layer attaches, so a game's own Bind* calls still add on top; a map that cannot be read leaves the defaults.
-    ApplyStartupInputMap(m_manifest.inputMap, m_manifest.isGame);
+    ApplyStartupInputMap(m_manifest.inputMap, m_manifest.isGame, m_manifest.title);
 
     // Scripts: built-ins first, then the plugin, IN PLACE: it is opened from its own path, written beside by nobody and never watched, so two headless
     // processes started together beside one plugin share nothing and a read-only plugin folder loads.

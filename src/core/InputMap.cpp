@@ -5,7 +5,9 @@
 #include "core/InputNames.hpp"
 #include "core/Json.hpp"
 #include "core/Log.hpp"
+#include "platform/ExecutablePath.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -462,12 +464,22 @@ bool InputMap::Save(const InputMap& map, const std::string& path, std::string& e
     const std::filesystem::path parent = std::filesystem::path(path).parent_path();
     if (!parent.empty()) std::filesystem::create_directories(parent, ec);
 
+    // What is written must read back: a map past the limits or with a name no reader accepts (made by hand, or by a panel
+    // that let one through) is refused HERE, rather than written as a file the next start would refuse.
+    const std::string text = Serialize(map);
+    InputMap reread;
+    std::string readError;
+    if (!Parse(text, reread, readError)) {
+        error = "refusing to write " + path + ", which would not read back: " + readError;
+        return false;
+    }
+
     AtomicFile file(path);
     if (!file.IsOpen()) {
         error = "cannot write " + path;
         return false;
     }
-    file.Stream() << Serialize(map);
+    file.Stream() << text;
     if (!file.Commit()) {
         error = "cannot finish writing " + path;
         return false;
@@ -475,8 +487,152 @@ bool InputMap::Save(const InputMap& map, const std::string& path, std::string& e
     return true;
 }
 
-bool ApplyStartupInputMap(const std::string& manifestMap, bool isGame) {
+namespace {
+
+// The map the game started with (what its manifest named, or empty): the player's changes are a difference from it.
+InputMap g_authored;
+bool g_haveAuthored = false;
+
+const InputBinding* find(const std::vector<InputBinding>& list, const std::string& name) {
+    for (const InputBinding& binding : list) {
+        if (binding.name == name) return &binding;
+    }
+    return nullptr;
+}
+
+// `list` with each of `changes` replacing its namesake whole, and the names it does not have added at the end.
+void overlayList(std::vector<InputBinding>& list, const std::vector<InputBinding>& changes) {
+    for (const InputBinding& change : changes) {
+        bool found = false;
+        for (InputBinding& binding : list) {
+            if (binding.name == change.name) {
+                binding.sources = change.sources;
+                found = true;
+                break;
+            }
+        }
+        if (!found) list.push_back(change);
+    }
+}
+
+void diffList(const std::vector<InputBinding>& mine, const std::vector<InputBinding>& base, std::vector<InputBinding>& out) {
+    for (const InputBinding& binding : mine) {
+        const InputBinding* was = find(base, binding.name);
+        if (!was || was->sources != binding.sources) out.push_back(binding);
+    }
+}
+
+} // namespace
+
+namespace {
+
+// What a physical input is, for asking whether two sources share one: a kind, an id and the slot it is read from.
+struct Atom {
+    int type;   // 0 key, 1 mouse button, 2 pad button, 3 pad axis
+    int id;
+    int pad;
+};
+
+void atomsOf(const InputSource& source, std::vector<Atom>& out) {
+    const auto add = [&](int type, int id, int pad) {
+        if (id >= 0) out.push_back({type, id, pad});
+    };
+    switch (source.kind) {
+        case InputSource::Kind::Key: add(0, source.a, Pad::kAnyPad); break;
+        case InputSource::Kind::MouseButton: add(1, source.a, Pad::kAnyPad); break;
+        case InputSource::Kind::PadButton: add(2, source.a, source.pad); break;
+        case InputSource::Kind::PadAxis: add(3, source.a, source.pad); break;
+        case InputSource::Kind::KeyPair: add(0, source.a, Pad::kAnyPad); add(0, source.b, Pad::kAnyPad); break;
+        case InputSource::Kind::PadButtonPair: add(2, source.a, source.pad); add(2, source.b, source.pad); break;
+    }
+}
+
+bool sharesAnInput(const std::vector<Atom>& wanted, const InputSource& source) {
+    std::vector<Atom> mine;
+    atomsOf(source, mine);
+    for (const Atom& a : wanted) {
+        for (const Atom& b : mine) {
+            const bool samePad = a.pad == Pad::kAnyPad || b.pad == Pad::kAnyPad || a.pad == b.pad;
+            if (a.type == b.type && a.id == b.id && samePad) return true;
+        }
+    }
+    return false;
+}
+
+void conflictsIn(const std::vector<InputBinding>& list, const std::vector<Atom>& wanted, const std::string& exceptName,
+                 std::vector<std::string>& out) {
+    for (const InputBinding& binding : list) {
+        if (binding.name == exceptName || std::find(out.begin(), out.end(), binding.name) != out.end()) continue;
+        for (const InputSource& other : binding.sources) {
+            if (sharesAnInput(wanted, other)) {
+                out.push_back(binding.name);
+                break;
+            }
+        }
+    }
+}
+
+} // namespace
+
+std::vector<std::string> InputMap::Conflicts(const InputSource& source, const std::string& exceptName) const {
+    std::vector<Atom> wanted;
+    atomsOf(source, wanted);
+    std::vector<std::string> out;
+    if (wanted.empty()) return out;
+    conflictsIn(actions, wanted, exceptName, out);
+    conflictsIn(axes, wanted, exceptName, out);
+    return out;
+}
+
+InputMap InputMap::Overlay(const InputMap& overrides) const {
+    InputMap result = *this;
+    overlayList(result.actions, overrides.actions);
+    overlayList(result.axes, overrides.axes);
+    // A stick differing from the engine's default is a stick the overrides CHANGED: the format has no "unset", so a
+    // player cannot put a stick back to the default over an authored map that moved it (DiffAgainst writes the same rule).
+    const StickProcessing defaults;
+    for (int i = 0; i < 2; ++i) {
+        const StickProcessing& s = overrides.sticks[i];
+        if (s.shape != defaults.shape || s.deadzone != defaults.deadzone || s.saturation != defaults.saturation || s.exponent != defaults.exponent) {
+            result.sticks[i] = s;
+        }
+    }
+    return result;
+}
+
+InputMap InputMap::DiffAgainst(const InputMap& base) const {
+    InputMap result;
+    diffList(actions, base.actions, result.actions);
+    diffList(axes, base.axes, result.axes);
+    for (int i = 0; i < 2; ++i) {
+        const StickProcessing& a = sticks[i];
+        const StickProcessing& b = base.sticks[i];
+        if (a.shape != b.shape || a.deadzone != b.deadzone || a.saturation != b.saturation || a.exponent != b.exponent) result.sticks[i] = a;
+    }
+    return result;
+}
+
+bool InputMap::IsEmpty() const {
+    const StickProcessing defaults;
+    for (int i = 0; i < 2; ++i) {
+        const StickProcessing& s = sticks[i];
+        if (s.shape != defaults.shape || s.deadzone != defaults.deadzone || s.saturation != defaults.saturation || s.exponent != defaults.exponent) return false;
+    }
+    return actions.empty() && axes.empty();
+}
+
+std::string ControlOverridesPath(const std::string& title) {
+    const std::filesystem::path folder = UserDataDirectory(title);
+    if (folder.empty()) return {};
+    return (folder / "controls.inputmap").string();
+}
+
+const InputMap& AuthoredInputMap() { return g_authored; }
+
+bool ApplyStartupInputMap(const std::string& manifestMap, bool isGame, const std::string& title, const std::string& overridesPath) {
     namespace fs = std::filesystem;
+    g_authored = InputMap{};
+    g_haveAuthored = false;
 
     std::string path = manifestMap;
     if (path.empty()) {
@@ -497,7 +653,59 @@ bool ApplyStartupInputMap(const std::string& manifestMap, bool isGame) {
         SUPERSONIC_LOG_ERROR("InputMap") << path << " could not be applied. The default bindings stay." << std::endl;
         return false;
     }
+    g_authored = map;
+    g_haveAuthored = true;
     SUPERSONIC_LOG_INFO("InputMap") << "Applied " << path << " (" << map.actions.size() << " actions, " << map.axes.size() << " axes)." << std::endl;
+
+    // The player's changes, over the authored map, and only for a game that named one (opt-in: a game with no map has no
+    // controls file to find). A file that does not read is logged and ignored whole, never half applied.
+    if (isGame && !manifestMap.empty()) {
+        const std::string overrides = overridesPath.empty() ? ControlOverridesPath(title) : overridesPath;
+        std::error_code ec;
+        if (!overrides.empty() && fs::is_regular_file(overrides, ec)) {
+            InputMap changes;
+            if (!InputMap::Load(overrides, changes, error)) {
+                SUPERSONIC_LOG_ERROR("InputMap") << overrides << ": " << error << " The authored map stays." << std::endl;
+            } else if (!Input::ApplyMap(map.Overlay(changes))) {
+                SUPERSONIC_LOG_ERROR("InputMap") << overrides << " could not be applied. The authored map stays." << std::endl;
+            } else {
+                SUPERSONIC_LOG_INFO("InputMap") << "Applied the player's controls " << overrides << " (" << changes.actions.size() << " actions, " << changes.axes.size() << " axes changed)." << std::endl;
+            }
+        }
+    }
+    return true;
+}
+
+bool SaveControlOverrides(const std::string& overridesPath, std::string& error) {
+    if (!g_haveAuthored) {
+        error = "no authored map was applied at startup, so there is nothing for the controls to differ from";
+        return false;
+    }
+    if (overridesPath.empty()) {
+        error = "there is nowhere to save the controls";
+        return false;
+    }
+    const InputMap diff = Input::CurrentMap().DiffAgainst(g_authored);
+    std::error_code ec;
+    if (diff.IsEmpty()) {
+        // Nothing differs from the authored map: the player's file, if there is one, is out of date, and a next start reads none.
+        std::filesystem::remove(overridesPath, ec);
+        return true;
+    }
+    return InputMap::Save(diff, overridesPath, error);
+}
+
+bool ResetControlOverrides(const std::string& overridesPath, std::string& error) {
+    if (!g_haveAuthored) {
+        error = "no authored map was applied at startup";
+        return false;
+    }
+    std::error_code ec;
+    if (!overridesPath.empty()) std::filesystem::remove(overridesPath, ec);
+    if (!Input::ApplyMap(g_authored)) {
+        error = "the authored map could not be applied (a replay is running)";
+        return false;
+    }
     return true;
 }
 

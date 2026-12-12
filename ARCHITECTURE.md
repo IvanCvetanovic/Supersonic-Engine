@@ -1670,6 +1670,19 @@ before any layer attaches, so a game's own `Bind*` calls still add on top. A fil
 a packaged game that names none gets none, and the editor and a headless run of a scene (not a packaged game) apply the shipped default
 map, which the test holds equal to the defaults. The packager copies `assets/input`.
 
+**Rebinding, and the player's file.** A controls screen listens for the control the player presses: `Input::BeginListening(filter)`
+arms, `PollListened(out)` returns the first key, mouse button, pad button or pad axis that goes down AFTER arming, once (whatever was
+held at arming is ignored until it is let go: the Enter that opened the screen is not the answer; a stick counts at half deflection on
+its PROCESSED value, so a resting drift does not and a pushed-left stick answers as an axis with a negative threshold; Escape disarms
+without an answer), and `Conflicts(source, exceptName)` lists the actions and axes already using a physical input (a pure function of
+a map: `InputMap::Conflicts`). These read the LIVE devices, so like the pad queries of 6d they are frame-level, not on the script
+table, and return false while a tick is replayed. The player's changes are a diff: `InputMap::DiffAgainst(base)` is the names whose
+sources changed (whole, never patched source by source) and `Overlay(overrides)` puts them back, in
+`UserDataDirectory(title) + controls.inputmap`, written with AtomicFile and read after the authored map ONLY by a packaged game whose
+manifest names a map (opt-in, so a game that names none reads no file whatever is on the disk). A file that does not read is logged and
+ignored whole; the authored map stays. One thing the format cannot say: a stick put back to the engine's default over an authored map
+that moved it (no "unset"); a game that needs that writes the value it wants. S20's settings service is where this file moves when it exists.
+
 ### 7. Physics
 
 `PhysicsSystem` is stateless — static functions over the registry, like every

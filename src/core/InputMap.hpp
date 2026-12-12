@@ -58,6 +58,26 @@ struct InputMap {
     bool operator==(const InputMap& other) const;
     bool operator!=(const InputMap& other) const { return !(*this == other); }
 
+    // The player's changes as a map. `DiffAgainst(base)` is this map's bindings whose name is new or whose sources differ
+    // from `base` (whole: a name is replaced, never patched source by source) and the sticks that differ; nothing that is
+    // the same as the base, and nothing for a name the base has and this does not (a change cannot remove a name).
+    // `Overlay(overrides)` is this map with each name of `overrides` replacing its namesake whole, a new name added at the end,
+    // and a stick that is not the engine's default taking over, so base.Overlay(x.DiffAgainst(base)) equals x for an x
+    // with the base's names in the base's order (a stick put back to the default over a base that moved it is the one change
+    // the format cannot say). Pure.
+    InputMap Overlay(const InputMap& overrides) const;
+    InputMap DiffAgainst(const InputMap& base) const;
+
+    // Every action and axis of this map other than `exceptName` that already listens to the physical input `source` names:
+    // the same key (alone or as a side of a key pair), the same mouse button, the same pad button (alone or in a d-pad
+    // pair) on an overlapping slot, the same pad axis on an overlapping slot (a pad axis is the same input in either
+    // direction). Binding order, actions first, each name once. Pure, so a panel can ask it of a map being edited and a
+    // game of the live bindings (Input::Conflicts is this over Input::CurrentMap).
+    std::vector<std::string> Conflicts(const InputSource& source, const std::string& exceptName) const;
+
+    // No bindings and both sticks at the engine's default: the diff of a map against itself.
+    bool IsEmpty() const;
+
     // Reads a map from text. False, with `error` naming the first bad element by its path ("Actions[2].Sources[0].Key:
     // 'Spcae' is not a key name"), and `out` is left exactly as it was: nothing is half applied. Reads untrusted text
     // (bounded depth, size and counts), so it is safe to point at a file somebody else made.
@@ -74,13 +94,31 @@ struct InputMap {
     static bool Save(const InputMap& map, const std::string& path, std::string& error);
 };
 
+// The file a player's changed controls live in: the game's user-data folder (UserDataDirectory(title), which makes it) and
+// controls.inputmap. Empty where the platform will not say. Only a game whose manifest names a map ever reads or writes it.
+std::string ControlOverridesPath(const std::string& title);
+
+// The map the game started with (what ApplyStartupInputMap applied before the player's changes), empty when none was applied.
+const InputMap& AuthoredInputMap();
+
 // The map a game starts with, applied right after Input::LoadDefaultBindings and before any layer attaches (so a
 // game's own Bind* calls still add on top). `manifestMap` is GameManifest::inputMap: a path relative to the game's
-// folder, empty for none. With a path the file is loaded and applied (and, for a game that is not the editor, the
-// player's overrides after it, stage C); a file that cannot be read or is refused is LOGGED and the default bindings
-// stay, which is the same as no map. With no path, a build that is not a packaged game (the editor, a headless run
-// of a scene) applies assets/input/default.inputmap when it exists, which a test holds equal to the default bindings,
-// so nothing moves until somebody edits that file. Returns whether a map was applied.
-bool ApplyStartupInputMap(const std::string& manifestMap, bool isGame);
+// folder, empty for none. With a path the file is loaded and applied, and then, for a packaged game, the player's
+// changes over it (`overridesPath`, by default ControlOverridesPath(title)): a changes file that cannot be read or is
+// refused is LOGGED and ignored whole, and the authored map stays. A map file that cannot be read or is refused is
+// LOGGED and the default bindings stay, which is the same as no map. With no path, a build that is not a packaged game (the
+// editor, a headless run of a scene) applies assets/input/default.inputmap when it exists, which a test holds equal to the
+// default bindings, so nothing moves until somebody edits that file, and a packaged game with no path applies nothing and
+// reads no controls file. Returns whether a map was applied.
+bool ApplyStartupInputMap(const std::string& manifestMap, bool isGame, const std::string& title = {}, const std::string& overridesPath = {});
+
+// For a game's controls screen, after the player rebinds (Input::BeginListening / PollListened / ApplyMap): writes the
+// live bindings' difference from the authored map to `overridesPath` through AtomicFile (and removes the file when nothing
+// differs). False, with `error`, where no authored map was applied (a game that names none keeps no controls file).
+bool SaveControlOverrides(const std::string& overridesPath, std::string& error);
+
+// "Restore defaults": applies the authored map again and removes the player's file. False, with `error`, with no
+// authored map or while a replay runs.
+bool ResetControlOverrides(const std::string& overridesPath, std::string& error);
 
 } // namespace Supersonic

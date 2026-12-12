@@ -158,6 +158,25 @@ CursorMode g_cursorAtLastUpdate = CursorMode::Normal;
 
 bool g_textCaptureActive = false;
 
+// What is pressed in a frame's snapshot, for the inputs a listen can hear, indexed like the arrays below. A pad axis
+// is pressed when its PROCESSED value is at or past half in either direction, and `axisSign` says which way.
+struct Pressed {
+    bool keys[Key::Last + 1]{};
+    bool mouse[MouseButton::Count]{};
+    bool padButtons[Pad::kMaxPads][Pad::ButtonCount]{};
+    bool padAxes[Pad::kMaxPads][Pad::AxisCount]{};
+    float axisSign[Pad::kMaxPads][Pad::AxisCount]{};
+};
+
+constexpr float kListenThreshold = 0.5f;
+
+struct ListenState {
+    bool armed = false;
+    ListenFilter filter;
+    Pressed held;   // what was down when it was armed, until it is let go
+};
+ListenState g_listen;
+
 
 bool keyInRange(int key) { return key >= 0 && key <= Key::Last; }
 
@@ -285,6 +304,7 @@ void Input::ClearBindings() {
     g_sticks[1] = StickProcessing{};
     g_actionNames.clear();
     g_axisNames.clear();
+    g_listen = ListenState{};
     g_actionCurrent.clear();
     g_actionPrevious.clear();
     g_pendingPress.clear();
@@ -518,6 +538,121 @@ std::vector<InputBinding> bindingsOf(const std::unordered_map<std::string, Sourc
 }
 
 } // namespace
+
+// --- Rebinding ------------------------------------------------------------------------------------------------------
+
+namespace {
+
+
+void readPressed(const RawInputState& state, const ListenFilter& filter, Pressed& out) {
+    if (filter.keys && !g_textCaptureActive) {
+        for (int key = 0; key <= Key::Last; ++key) out.keys[key] = state.keys[key];
+    }
+    if (filter.mouseButtons) {
+        for (int button = 0; button < MouseButton::Count; ++button) out.mouse[button] = state.mouseButtons[button];
+    }
+    const int first = filter.pad == Pad::kAnyPad ? 0 : filter.pad;
+    const int last = filter.pad == Pad::kAnyPad ? Pad::kMaxPads - 1 : filter.pad;
+    for (int slot = first; slot <= last; ++slot) {
+        const RawPadState& pad = state.pads[slot];
+        if (!pad.connected) continue;
+        if (filter.padButtons) {
+            for (int button = 0; button < Pad::ButtonCount; ++button) out.padButtons[slot][button] = pad.buttons[button];
+        }
+        if (filter.padAxes) {
+            for (int axis = 0; axis < Pad::AxisCount; ++axis) {
+                const float value = processedPadAxis(pad, axis);
+                if (std::fabs(value) >= kListenThreshold) {
+                    out.padAxes[slot][axis] = true;
+                    out.axisSign[slot][axis] = value < 0.0f ? -1.0f : 1.0f;
+                }
+            }
+        }
+    }
+}
+
+} // namespace
+
+void Input::BeginListening(const ListenFilter& filter) {
+    g_listen = ListenState{};
+    g_listen.armed = true;
+    g_listen.filter = filter;
+    if (!(filter.pad == Pad::kAnyPad || (filter.pad >= 0 && filter.pad < Pad::kMaxPads))) {
+        // A slot that does not exist hears nothing, rather than every pad.
+        g_listen.filter.padButtons = false;
+        g_listen.filter.padAxes = false;
+        g_listen.filter.pad = Pad::kAnyPad;
+    }
+    readPressed(g_current, g_listen.filter, g_listen.held);
+}
+
+void Input::CancelListening() { g_listen = ListenState{}; }
+
+bool Input::Listening() { return g_listen.armed; }
+
+bool Input::PollListened(InputSource& out) {
+    if (!g_listen.armed || g_replayingTick) return false;
+
+    Pressed now;
+    readPressed(g_current, g_listen.filter, now);
+
+    // What was held at arming counts again once it has been let go.
+    for (int key = 0; key <= Key::Last; ++key) g_listen.held.keys[key] = g_listen.held.keys[key] && now.keys[key];
+    for (int button = 0; button < MouseButton::Count; ++button) g_listen.held.mouse[button] = g_listen.held.mouse[button] && now.mouse[button];
+    for (int slot = 0; slot < Pad::kMaxPads; ++slot) {
+        for (int button = 0; button < Pad::ButtonCount; ++button) {
+            g_listen.held.padButtons[slot][button] = g_listen.held.padButtons[slot][button] && now.padButtons[slot][button];
+        }
+        for (int axis = 0; axis < Pad::AxisCount; ++axis) {
+            g_listen.held.padAxes[slot][axis] = g_listen.held.padAxes[slot][axis] && now.padAxes[slot][axis];
+        }
+    }
+
+    if (g_listen.filter.keys && now.keys[Key::Escape] && !g_listen.held.keys[Key::Escape]) {
+        g_listen = ListenState{};
+        return false;
+    }
+
+    const int pad = g_listen.filter.pad;
+    InputSource found;
+    bool have = false;
+    for (int key = 0; key <= Key::Last && !have; ++key) {
+        if (now.keys[key] && !g_listen.held.keys[key]) {
+            found = makeSource(InputSource::Kind::Key, key, -1, Pad::kAnyPad, 1.0f);
+            have = true;
+        }
+    }
+    for (int button = 0; button < MouseButton::Count && !have; ++button) {
+        if (now.mouse[button] && !g_listen.held.mouse[button]) {
+            found = makeSource(InputSource::Kind::MouseButton, button, -1, Pad::kAnyPad, 1.0f);
+            have = true;
+        }
+    }
+    for (int slot = 0; slot < Pad::kMaxPads && !have; ++slot) {
+        for (int button = 0; button < Pad::ButtonCount && !have; ++button) {
+            if (now.padButtons[slot][button] && !g_listen.held.padButtons[slot][button]) {
+                found = makeSource(InputSource::Kind::PadButton, button, -1, pad, 1.0f);
+                have = true;
+            }
+        }
+    }
+    for (int slot = 0; slot < Pad::kMaxPads && !have; ++slot) {
+        for (int axis = 0; axis < Pad::AxisCount && !have; ++axis) {
+            if (now.padAxes[slot][axis] && !g_listen.held.padAxes[slot][axis]) {
+                found = makeSource(InputSource::Kind::PadAxis, axis, -1, pad, now.axisSign[slot][axis] * kListenThreshold);
+                have = true;
+            }
+        }
+    }
+    if (!have) return false;
+    out = found;
+    g_listen = ListenState{};
+    return true;
+}
+
+std::vector<std::string> Input::Conflicts(const InputSource& source, const std::string& exceptName) {
+    return CurrentMap().Conflicts(source, exceptName);
+}
 
 bool Input::ApplyMap(const InputMap& map) {
     // A replay is feeding the actions from a recording: swapping the tables under it would answer the rest of

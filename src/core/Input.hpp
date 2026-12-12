@@ -287,6 +287,17 @@ struct StickProcessing {
 
 struct InputMap;   // core/InputMap.hpp: the bindings as data, which includes this header
 
+// What a rebinding screen is listening for (Input::BeginListening). All four on is "anything", which is what a
+// "press the control you want" prompt wants; a prompt for a pad button only turns the rest off. `pad` limits a
+// listen to one slot (and the source it returns names that slot); Pad::kAnyPad hears every connected pad and names none.
+struct ListenFilter {
+    bool keys{true};
+    bool mouseButtons{true};
+    bool padButtons{true};
+    bool padAxes{true};
+    int pad{Pad::kAnyPad};
+};
+
 class Input {
 public:
     // Installs a default set of bindings: WASD/arrows and the left stick for
@@ -359,6 +370,33 @@ public:
     // a hash.
     static bool ApplyMap(const InputMap& map);
     static InputMap CurrentMap();
+
+    // --- Rebinding: FRAME level, never for a tick ----------------------------
+    //
+    // "Press the control you want", for a controls screen in OnUpdate. They read the LIVE devices (the frame's
+    // snapshot), so, like the pad queries below, they are NOT for a tick and NOT on the script table, and both
+    // answer false while ReplayingTick(): a replay never reads the devices of the machine it plays on.
+    //
+    // BeginListening arms. What is held at that moment is IGNORED until it is let go (the Enter that opened the
+    // screen is not the answer), so PollListened returns the first key, mouse button, pad button or pad axis that
+    // crosses into pressed after arming, ONCE, and disarms. A key is pressed when down, a button likewise, and a pad
+    // axis when its PROCESSED value (the stick's dead zone, a trigger as 0..1) is at or past 0.5 either way (a resting
+    // drift is not): the source it returns carries the direction in `value` (+0.5 or -0.5, an action's threshold; an
+    // axis binding wants a scale, which the caller chooses from the sign) and names the filter's slot. Escape disarms
+    // without an answer (PollListened false, Listening false): a prompt that can be cancelled needs no other key for
+    // it, and if keys are filtered out Escape is not special. CancelListening disarms by hand. All four are live-device
+    // state in no scene, recording or hash.
+    static void BeginListening(const ListenFilter& filter = ListenFilter{});
+    static bool PollListened(InputSource& out);
+    static void CancelListening();
+    static bool Listening();
+
+    // Every action and axis other than `exceptName` that already listens to the physical input `source` names: the
+    // same key (alone or as a side of a key pair), the same mouse button, the same pad button (alone or in a d-pad
+    // pair) on an overlapping slot, the same pad axis on an overlapping slot (a pad axis is the same input in either
+    // direction). Binding order, actions first, each name once. A pure function of the binding tables, so a screen can
+    // warn before it applies a rebind.
+    static std::vector<std::string> Conflicts(const InputSource& source, const std::string& exceptName);
 
     static void ClearBindings();
 

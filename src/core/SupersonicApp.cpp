@@ -159,7 +159,7 @@ SupersonicApp::SupersonicApp(const LaunchOptions& options, const GameManifest* m
 
     // The map the manifest names, or the editor's own default map, over those defaults (core/InputMap.hpp). Before any
     // layer attaches, so a game's own Bind* calls still add on top; a map that cannot be read leaves the defaults.
-    ApplyStartupInputMap(m_manifest.inputMap, m_manifest.isGame);
+    ApplyStartupInputMap(m_manifest.inputMap, m_manifest.isGame, m_manifest.title);
 
     m_audioEngine = std::make_unique<AudioEngine>();
     m_animationLibrary = std::make_unique<AnimationLibrary>();
