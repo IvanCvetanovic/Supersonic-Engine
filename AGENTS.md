@@ -386,7 +386,8 @@ device; the host is for the one thing that suite cannot say, that the tool draws
 # --screenshot-ui shows it through ImGui's own Vulkan backend. A hidden window has no pointer, so this shows the panel at rest (and, with LISTEN=1, its prompt).
 SUPERSONIC_INPUTMAP_HOST_LISTEN=1 xvfb-run -a -s "-screen 0 1600x900x24" build/tests/inputmap_panel_host \
     --hidden --frames 12 --fixed-step --window 1600x900 --screenshot-ui shot_ui.png
-# SUPERSONIC_INPUTMAP_HOST_FILE=<map> (default assets/input/default.inputmap), SUPERSONIC_INPUTMAP_HOST_LISTEN=1
+# SUPERSONIC_INPUTMAP_HOST_FILE=<map> (default assets/input/default.inputmap), SUPERSONIC_INPUTMAP_HOST_LISTEN=1, SUPERSONIC_INPUTMAP_HOST_PADS=1 (the Pads section open),
+# SUPERSONIC_INPUTMAP_HOST_FAKE_PAD=1 (a pad of the host's own in the snapshot; not with --hidden, and with a --scene so that Play runs: that picture shows the monitor's sticks)
 ```
 
 `tests/inputmap_panel_host.cpp` is built with the suites and is not one. The panel's rules and its ImGui layer (one headless frame) are `tests/test_inputmap.cpp`;

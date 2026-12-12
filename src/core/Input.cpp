@@ -983,6 +983,12 @@ const RawPadState& Input::PadDevice(int slot) {
     return slot >= 0 && slot < Pad::kMaxPads ? g_current.pads[slot] : none;
 }
 
+float Input::PadAxisValue(int slot, int padAxis) {
+    if (slot < 0 || slot >= Pad::kMaxPads || padAxis < 0 || padAxis >= Pad::AxisCount) return 0.0f;
+    const RawPadState& pad = g_current.pads[slot];
+    return pad.connected ? processedPadAxis(pad, padAxis) : 0.0f;
+}
+
 bool Input::IsKeyDown(int key) {
     return keyInRange(key) && g_current.keys[key];
 }

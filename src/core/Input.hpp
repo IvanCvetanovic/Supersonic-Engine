@@ -668,6 +668,12 @@ public:
     // An out-of-range slot answers an empty, disconnected pad.
     static const RawPadState& PadDevice(int slot);
 
+    // What a binding reads from one pad's axis right now: a stick through its dead zone, saturation and curve, a trigger as 0 to 1
+    // (the number GetAxis would see from a source on that slot with a scale of 1). FRAME level like PadDevice: the live snapshot,
+    // not a recorded tick, for the editor's pad monitor and a controls screen; not on the script table. 0 for a slot with no pad
+    // and for a slot or an axis out of range.
+    static float PadAxisValue(int slot, int padAxis);
+
     // --- Pads: rumble and the phone's motor, OUTPUTS ------------------------
     //
     // A request to a motor, and nothing comes back. That is the whole determinism argument: Rumble, StopRumble and Vibrate

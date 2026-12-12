@@ -844,6 +844,58 @@ static void testAScriptThatRumblesHashesTheSameLiveAndReplayedOnAMachineWithNoPa
     freshInput();
 }
 
+static void testPadAxisValueIsWhatABindingWouldRead() {
+    freshInput();
+    Input::ClearBindings();
+    Input::BindAxisPad("Probe", Pad::LeftX, 1.0f, 1);
+    Input::BindAxisPad("ProbeTrigger", Pad::RightTrigger, 1.0f, 2);
+
+    RawInputState state = padsSnapshot();
+    state.pads[0].axes[Pad::LeftX] = 0.5f;
+    state.pads[0].axes[Pad::LeftY] = -1.0f;
+    state.pads[1].axes[Pad::LeftX] = 0.59f;        // past the 0.18 dead zone: (0.59 - 0.18) / 0.82 = 0.5
+    state.pads[2].axes[Pad::RightTrigger] = 1.0f;
+    state.pads[0].axes[Pad::LeftTrigger] = -1.0f;  // a trigger at rest
+    Input::Update(state);
+
+    CHECK_EQ(Input::PadAxisValue(0, Pad::LeftX), (0.5f - 0.18f) / (1.0f - 0.18f));
+    CHECK_EQ(Input::PadAxisValue(0, Pad::LeftY), -1.0f);
+    CHECK_EQ(Input::PadAxisValue(0, Pad::LeftTrigger), 0.0f);        // 0 to 1, +0.0 at rest
+    CHECK(!std::signbit(Input::PadAxisValue(0, Pad::LeftTrigger)));
+    CHECK_EQ(Input::PadAxisValue(2, Pad::RightTrigger), 1.0f);
+    CHECK_EQ(Input::PadAxisValue(1, Pad::LeftX), Input::GetAxis("Probe"));      // the number a binding on that slot reads
+    CHECK_EQ(Input::PadAxisValue(2, Pad::RightTrigger), Input::GetAxis("ProbeTrigger"));
+
+    // Nothing there, and nothing that exists.
+    CHECK_EQ(Input::PadAxisValue(3, Pad::LeftX), 0.0f);
+    CHECK_EQ(Input::PadAxisValue(-1, Pad::LeftX), 0.0f);
+    CHECK_EQ(Input::PadAxisValue(Pad::kMaxPads, Pad::LeftX), 0.0f);
+    CHECK_EQ(Input::PadAxisValue(0, -1), 0.0f);
+    CHECK_EQ(Input::PadAxisValue(0, Pad::AxisCount), 0.0f);
+
+    // The stick's own settings: a radial dead zone zeroes what an axial one lets through along one axis.
+    StickProcessing radial;
+    radial.shape = StickProcessing::Shape::Radial;
+    radial.deadzone = 0.6f;
+    Input::SetStickProcessing(Stick::Left, radial);
+    CHECK_EQ(Input::PadAxisValue(1, Pad::LeftX), 0.0f);              // length 0.59 is inside a circle of 0.6
+    Input::SetStickProcessing(Stick::Left, StickProcessing{});
+
+    // A pad that went away reads nothing, whatever its last values were; and a replayed tick does not change the answer (it is the device's).
+    RawInputState gone = state;
+    gone.pads[0].connected = false;
+    Input::Update(gone);
+    CHECK_EQ(Input::PadAxisValue(0, Pad::LeftY), 0.0f);
+    Input::Update(state);
+    Input::TickInput recorded;
+    recorded.padMask = 0;
+    Input::BeginReplayedTick(recorded);
+    CHECK_EQ(Input::PadAxisValue(0, Pad::LeftY), -1.0f);
+    Input::EndReplayedTick();
+    Input::LoadDefaultBindings();
+    freshInput();
+}
+
 static void testTheScriptTableCarriesTheThreePadCallsAndTheTwoOutputsReturnVoid() {
     entt::registry registry;
     ScriptEngine::RandomBinding binding{&registry, entt::null};
@@ -910,6 +962,7 @@ static void runTests() {
     testRumbleAndVibrateReturnNothingSoNoTickCanLearnWhetherAMotorRan();
     testAScriptThatRumblesHashesTheSameLiveAndReplayedOnAMachineWithNoPad();
     testTheScriptTableCarriesTheThreePadCallsAndTheTwoOutputsReturnVoid();
+    testPadAxisValueIsWhatABindingWouldRead();
 }
 
-TEST_MAIN("test_pads", 314)
+TEST_MAIN("test_pads", 329)

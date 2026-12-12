@@ -118,7 +118,77 @@ std::string InputMapPanel::Pump() {
     return {};
 }
 
+StickReading ReadStick(int slot, Stick stick) {
+    StickReading reading;
+    const RawPadState& pad = Input::PadDevice(slot);
+    if (!pad.connected) return reading;
+    const int x = stick == Stick::Left ? Pad::LeftX : Pad::RightX;
+    const StickProcessing settings = Input::GetStickProcessing(stick);
+    reading.connected = true;
+    reading.raw = glm::vec2(pad.axes[x], pad.axes[x + 1]);
+    reading.processed = glm::vec2(Input::PadAxisValue(slot, x), Input::PadAxisValue(slot, x + 1));
+    reading.deadzone = settings.deadzone;
+    reading.radial = settings.shape == StickProcessing::Shape::Radial;
+    reading.inDeadzone = reading.processed.x == 0.0f && reading.processed.y == 0.0f;
+    return reading;
+}
+
+std::string DescribePadButtonsDown(int slot) {
+    const RawPadState& pad = Input::PadDevice(slot);
+    if (!pad.connected) return "no pad";
+    std::string text;
+    for (int button = 0; button < Pad::ButtonCount; ++button) {
+        if (!pad.buttons[button]) continue;
+        const char* name = InputNames::PadButtonName(button);
+        if (!text.empty()) text += ", ";
+        text += name ? name : std::to_string(button);
+    }
+    return text.empty() ? "none" : text;
+}
+
 namespace {
+
+// One stick as a picture: the travel as a circle, the dead zone as a ring in its shape (a circle for Radial, a square for Axial) at its size,
+// a grey dot where the device is and a green one where a binding reads it (dim while that is nothing).
+void drawStick(const char* label, const StickReading& stick) {
+    constexpr float kRadius = 34.0f;
+    ImGui::BeginGroup();
+    ImGui::TextUnformatted(label);
+    const ImVec2 origin = ImGui::GetCursorScreenPos();
+    const ImVec2 centre(origin.x + kRadius + 3.0f, origin.y + kRadius + 3.0f);
+    ImGui::Dummy(ImVec2(kRadius * 2.0f + 6.0f, kRadius * 2.0f + 6.0f));
+    ImDrawList* draw = ImGui::GetWindowDrawList();
+    const ImU32 grey = IM_COL32(150, 150, 150, 255);
+    const ImU32 amber = IM_COL32(255, 200, 80, 255);
+    draw->AddCircle(centre, kRadius, grey);
+    const float zone = stick.deadzone * kRadius;
+    if (stick.radial) draw->AddCircle(centre, zone, amber);
+    else draw->AddRect(ImVec2(centre.x - zone, centre.y - zone), ImVec2(centre.x + zone, centre.y + zone), amber);
+    draw->AddCircleFilled(ImVec2(centre.x + stick.raw.x * kRadius, centre.y + stick.raw.y * kRadius), 3.0f, grey);
+    draw->AddCircleFilled(ImVec2(centre.x + stick.processed.x * kRadius, centre.y + stick.processed.y * kRadius), 4.0f,
+                          stick.inDeadzone ? IM_COL32(90, 140, 90, 255) : IM_COL32(80, 230, 100, 255));
+    ImGui::Text("%.2f %.2f", static_cast<double>(stick.processed.x), static_cast<double>(stick.processed.y));
+    ImGui::EndGroup();
+}
+
+void drawPad(int slot) {
+    const RawPadState& pad = Input::PadDevice(slot);
+    if (!pad.connected) {
+        ImGui::TextDisabled("Pad %d: free", slot + 1);
+        return;
+    }
+    ImGui::Text("Pad %d (slot %d)%s", slot + 1, slot, Input::PadCanRumble(slot) ? ", rumble" : "");
+    drawStick("Left", ReadStick(slot, Stick::Left));
+    ImGui::SameLine();
+    drawStick("Right", ReadStick(slot, Stick::Right));
+    ImGui::SameLine();
+    ImGui::BeginGroup();
+    ImGui::ProgressBar(Input::PadAxisValue(slot, Pad::LeftTrigger), ImVec2(110.0f, 0.0f), "LT");
+    ImGui::ProgressBar(Input::PadAxisValue(slot, Pad::RightTrigger), ImVec2(110.0f, 0.0f), "RT");
+    ImGui::EndGroup();
+    ImGui::TextWrapped("Down: %s", DescribePadButtonsDown(slot).c_str());
+}
+
 
 const char* kShapeNames[] = {"Axial (cross-shaped dead zone)", "Radial (circular dead zone)"};
 
@@ -204,6 +274,20 @@ std::string InputMapPanel::OnImGuiRender(bool& isError) {
     ImGui::Separator();
 
     bool changed = false;
+    // The input debugger: every slot's sticks (with their dead zone), triggers and buttons as the running game reads them.
+    {
+        int connected = 0;
+        for (int slot = 0; slot < Pad::kMaxPads; ++slot) connected += Input::PadDevice(slot).connected ? 1 : 0;
+        const std::string header = "Pads (" + std::to_string(connected) + " connected)###pads";
+        ImGui::SetNextItemOpen(m_padsOpen, ImGuiCond_Once);
+        if (ImGui::CollapsingHeader(header.c_str())) {
+            for (int slot = 0; slot < Pad::kMaxPads; ++slot) {
+                ImGui::PushID(slot);
+                drawPad(slot);
+                ImGui::PopID();
+            }
+        }
+    }
     if (ImGui::CollapsingHeader("Sticks")) {
         changed |= stickControls("Left stick", m_working.sticks[0]);
         changed |= stickControls("Right stick", m_working.sticks[1]);

@@ -33,18 +33,66 @@ scan (`platform/Gamepads.cpp`) by reading alone until step 4.
   pad was connected, so every pad-free recording is the file it always was).
 * On Android and iOS the snapshot edit the new struct forces (`FillRawInput`, `IOSApp.mm`, `GetSlot`, `SlotMask`): **written and not built.**
 
+### Stage B: the `.inputmap` asset
+
+* `assets/input/*.inputmap` is a strict JSON file (`core/InputMap.hpp`: `Parse`, `Serialize`, `Load`, `Save`; a refusal names the element's path; `kMaxBindings` 512, `kMaxSources` 32, `kMaxNameLength` 64) holding actions,
+  axes and the two sticks' processing. `core/InputNames.hpp` is the one table of key, mouse button, pad button and pad axis names. `Input::ApplyMap(map)` replaces the live tables (refused, changing nothing, while a
+  replayed tick is running) and `Input::CurrentMap()` reads them back.
+* A new optional manifest key, `"InputMap": "<path>"`, read and written only when set. A packaged game applies the map its manifest names and nothing else; **the editor and a headless run of a scene that is not a packaged
+  game apply `assets/input/default.inputmap`**, which a test holds equal to `LoadDefaultBindings`.
+* **A compile edge:** `Key::` gains thirty-odd constants that mirror GLFW (`Semicolon`, `Equal`, the brackets, `Backslash`, `GraveAccent`, `Insert`, `Delete`, `PageUp`, `PageDown`, `Home`, `End`, `CapsLock`,
+  `ScrollLock`, `NumLock`, `PrintScreen`, `Pause`, `F1` to `F25`, `Keypad0` to `KeypadEqual`, `LeftSuper`, `RightSuper`, `Menu`). A game that defines a constant of one of those names where the engine's `Key` is in scope clashes
+  (Magic Portals defines F11 itself at `game/MagicPortalsLayer.cpp:1338-1342` at its pin: whether that scope can clash is the one thing the cloud could not read).
+
+### Stage C: rebinding and the player's controls file
+
+* `Input::BeginListening(ListenFilter)`, `PollListened(InputSource&)`, `CancelListening`, `Listening` and `Conflicts(source, exceptName)`: arm a listen for a key, mouse button, pad button or pad axis (what is held at that moment
+  is ignored until it is let go; a pad axis counts at half deflection of its PROCESSED value; Escape disarms with no answer). Frame-level: they read live devices and answer nothing while a recorded tick is replayed.
+* `InputMap::DiffAgainst`, `Overlay`, `Conflicts` and `IsEmpty`; `ControlOverridesPath(title)`, `SaveControlOverrides`, `ResetControlOverrides`, `AuthoredInputMap`; `ApplyStartupInputMap` gains the title and the overrides
+  path. **Opt-in:** only a packaged game whose manifest names a map reads a `controls.inputmap` from the user-data folder, and none does today.
+
+### Stage D: the editor's Input Map panel
+
+* Window > Input Map (and a double click on a `.inputmap` tile of the content browser) opens a working copy of a map: rebind by listening, conflicts shown, both sticks' processing, add and remove actions, axes and sources,
+  Save, Apply (moves the running bindings) and a watched file (a clean copy follows an outside edit, an edited one says the disk moved on). Editor only: not in a packaged game.
+* Its "Pads" section is the **input debugger**: every slot's two sticks drawn with the live dead zone (a circle for Radial, a square for Axial), the raw dot beside the dot a binding reads, both trigger bars and the
+  buttons held. `Input::PadAxisValue(slot, axis)` is the new frame-level query behind it (what a binding on that slot reads).
+* `tests/inputmap_panel_host.cpp` runs the editor with the panel open on a real window for `--screenshot-ui` (`SUPERSONIC_INPUTMAP_HOST_FILE`, `SUPERSONIC_INPUTMAP_HOST_LISTEN=1`).
+
+### Stage E: rumble, the phone's vibrate and script ABI 14.10 (the number is PROVISIONAL)
+
+* `Input::Rumble(slot, low, high, seconds)`, `StopRumble(slot = -1)` and `Vibrate(seconds, strength)` **return nothing** (a tick cannot learn whether a motor exists or ran); a request for an empty slot, a pad with no motor,
+  NaN, no length or no strength is dropped, and so is every request made while a recorded tick is replayed or live devices are ignored (`--hidden`). A request is held to 0..1 and to ten seconds, its countdown runs only
+  while the window has focus, and pausing or stopping play in the editor stops every pad. `Input::PadCanRumble(slot)` is the frame-level question for a menu.
+* `Gamepads::SetMotors(slot, low, high)` and `Gamepads::Vibrate(seconds, strength)` are the two functions a backend defines. **Desktop Linux and macOS do nothing. Windows (`platform/GamepadsWin32.cpp`) rumbles through
+  XInput the one pad it can tell apart: exactly one GLFW joystick whose GUID says XInput and exactly one XInput user index answering; two XInput pads get none (the card's default; GLFW does not say which index is which).
+  Android: a pad's stronger motor through `SupersonicActivity.vibrateDevice`, and the phone's own vibrator; iOS: a pad's two motors through CoreHaptics (the phone's vibrate is a no-op there).** All three are WRITTEN AND NOT BUILT.
+* **Script ABI 14.10.** `SupersonicScriptInput` grows from 8 to 11 pointers (`padConnected`, `rumble`, `vibrate`), `SUPERSONIC_SCRIPT_API_MINOR` 8 to 10. **The number is provisional**: the plan's table gives the input
+  appends 14.11 beside S13 and S14, and 14.9 and 14.10 belong to S6 and S10/S11, which this branch does not have; the merge renumbers it (`test_scriptabi` has a placeholder 14.9 row that repeats 14.8). The sample plugin
+  gains `PadPresenceScript` and so registers **18 scripts** (the load line reads `with 18 script(s)`, it read 17).
+* `AndroidManifest.xml` of the scaffolding gains `<uses-permission android:name="android.permission.VIBRATE" />`; a game's own manifest must carry it, and its activity must be (or extend) `SupersonicActivity`.
+
 ## What the cloud checked, and how far that goes
 
-(Stage A.) GCC 13.3 and Clang 18.1.3, Release, `SUPERSONIC_WERROR`; lavapipe under Xvfb for the replay and corpus runs. Every new case failed first (the red output is in the card's "As built"): the three defect
-tests against the pre-change `Input.cpp` (8 failures), the rest against a legacy-mode copy of the new code and against stubs of `PadSlots` and of the recording writer. The default-processing guard passes against
-BOTH the old and the new code, which is what makes it a guard. The replay pins, the 29 corpus lines against `corpus-base-w1`, `physics_bench`'s checksums and the other gates are as they were (see the card's
-"As built" for the list and the commands).
+(Stages A to E.) GCC 13.3 and Clang 18.1.3, Release, `SUPERSONIC_WERROR`; lavapipe under Xvfb for the replay, corpus and panel-screenshot runs. Every new case failed first (the red output is in the card's "As
+built"). The default-processing guard passes against BOTH the old and the new code, which is what makes it a guard. The replay pins (MainScene, TimeStutter, RandomWalk, SignalDemo), the 29 corpus lines against
+`corpus-base-w1`, `physics_bench`'s four checksums, `check.sh headless` and the Clang suites are as they were at every stage; the pad-free recordings are the files they always were. A recording that carries a pad is
+the one place a replay file is a version 3 and it is written only then. `test_pads` (329 checks) holds the slot rule, the processing, the pad mask in the tick and the file, and the whole rumble policy through a
+recording sink, with a determinism case (a script that rumbles hashes the same live and replayed on a machine with no pad); `test_inputmap` (696) holds the asset, rebinding, the controls file and the panel's model;
+`test_input` (314), `test_replay` (1531), `test_scripts` (249) and `test_scriptabi` (796) are the changed suites. The Windows rumble backend was compile-checked with a MinGW cross compiler (`-fsyntax-only` against the
+real `xinput.h` and GLFW headers), and the Android `vibrateDevice` method with `javac` against hand-written stub classes: neither is a build.
 
 ## What the cloud could not check
 
-* A real controller: slot stability across an unplug and a replug, two pads, a pad of a model GLFW does not map, the logged first-scan time and the per-frame cost of the scan (step 4).
-* Anything that compiles `platform/android/` or `platform/ios/` (step 5).
-* Either game's own suites (step 6): they are not on the cloud box.
+* A real controller: slot stability across an unplug and a replug, two pads, a pad of a model GLFW does not map, the logged first-scan time and the per-frame cost of the scan, and a trigger's and a stick's feel
+  against the 0.5 threshold of a listen (step 4).
+* **Any motor.** XInput rumble on a real pad (the one-pad rule, the two-pad refusal, the stop on focus loss, on pause and at exit), Android's vibrator (a pad's and the phone's, the `VIBRATE` permission, a pad with one
+  vibrator), iOS CoreHaptics (steps 10 to 12).
+* Anything that compiles `platform/android/`, `platform/ios/` or `src/platform/GamepadsWin32.*` (steps 2, 5, 10 to 12). The MSVC build of the whole engine and its suites (step 2).
+* The Input Map panel with a mouse: a hidden window has no pointer, so the cloud drew the panel and ran its model, but nobody clicked, dragged a slider or pressed a key into a listen (step 8).
+* A second CPU's replay: the pad mask rides in the replay file, and every pinned recording is a pad-free version 2 file (step 13).
+* Either game's own suites and the `Key::` name clash grep (steps 1 and 6).
+* The ABI renumbering: 14.10 is a placeholder until the merge of Wave 2 (the integrator's, not the local agent's).
 
 ## What to run, in order
 
@@ -56,6 +104,20 @@ for repo in <the Magic Portals checkout> <the Penumbra checkout>; do
     --include='*.cpp' --include='*.hpp' --include='*.h' --include='*.mm' --include='CMakeLists.txt' | grep -v third_party
 done
 ```
+
+Then the names stage B added to `Key::` (a game's own constant of the same name, in a scope where the engine's `Key` is visible, would clash), and the two functions stage E asks of a game's own `Gamepads` backend:
+
+```bash
+for repo in <the Magic Portals checkout> <the Penumbra checkout>; do
+  grep -rnE "\b(Semicolon|Equal|LeftBracket|Backslash|RightBracket|GraveAccent|Insert|Delete|PageUp|PageDown|Home|End|CapsLock|ScrollLock|NumLock|PrintScreen|Pause|F[0-9]{1,2}|Keypad[0-9A-Za-z]*|LeftSuper|RightSuper|Menu)\b[^;]*=[^=]" "$repo" \
+    --include='*.cpp' --include='*.hpp' --include='*.h' | grep -v third_party | grep -E "constexpr|static const|enum|namespace Key|struct Key"
+  grep -rnE "Gamepads::(SetMotors|Vibrate)|namespace Gamepads|ScriptInput|SUPERSONIC_SCRIPT_API_MINOR" "$repo" --include='*.cpp' --include='*.hpp' --include='*.h' --include='*.mm' | grep -v third_party
+done
+```
+
+**Expect (the second grep):** nothing that defines a `Gamepads` backend of the game's own (neither game does: Penumbra's Android and iOS builds use the engine's), and the places a game pins the ABI (`SUPERSONIC_SCRIPT_API_MINOR` at 8,
+`sizeof(SupersonicScriptInput)` at 8 pointers) if it has any: those move to 10 and 11 pointers when the pin moves (and to the merged number after the Wave 2 merge). **A hit in the first grep** that defines `F11` (or another of
+the names) in a scope the engine's `Key` is also in is a compile error to fix in the game, not in the engine.
 
 **Expect:** the sites the UPGRADING entry names and no others: Penumbra's `InputMapper.cpp:351-359` (`Gamepads::Count/Get` under `#if !SUPERSONIC_WINDOW_GLFW`), Magic Portals' `MagicPortalsLayer.cpp:14374-14381`, and ten
 Magic Portals suites that build a `TickInput` or a `RawInputState`. **A hit on `padConnected`, `padButtons` or `padAxes` is a compile break to fix; a hit on `BindAxisKeys` or `BindAxisPad` is a place whose
@@ -74,7 +136,7 @@ compile error or warning is the finding. Likeliest: `RawPadState`'s array member
 
 ### 3. The numbers to compare on every machine
 
-`test_input` and `test_pads` print their check counts (314 and 119 on the cloud); the replay pins of `tools/check.sh replay` and `physics_bench`'s checksums are listed in the card's "As built" and are unchanged.
+`test_input`, `test_pads`, `test_inputmap`, `test_scripts` and `test_scriptabi` print their check counts (314, 329, 696, 249 and 796 on the cloud; `test_replay` 1531); the replay pins of `tools/check.sh replay` and `physics_bench`'s checksums are listed in the card's "As built" and are unchanged.
 
 ```bash
 bash tools/check.sh replay      # MainScene 4b4f6070b2b09b25 d6a63d7ced40b341 a2a03d74d31e2069 146038be260a03e0; TimeStutter 6b1ecbde79b924fa 2b227727a80e7ed2 ca98dbe68e95102f; and the other two scenes
@@ -87,7 +149,7 @@ could reach a pinned value.
 ### 4. A real controller on the desktop (a person with a pad, ten minutes)
 
 Build a Release `SupersonicEngine`, run it from the repository root with a pad connected, and watch the log. **First:** the log carries `[Input] Gamepad scan done in N ms; a gamepad is connected.` (or `no gamepad`) once, as it
-did. **Then, with the Input monitor of the editor or a game of your own that prints `Input::PadMask()`:** (a) one pad is slot 0; (b) plug a second, it is slot 1; (c) unplug the FIRST, the second stays slot 1 and `Count()`
+did. **Then, with the editor's pad monitor (Window > Input Map, open the "Pads" header: one block per connected slot, a line "Pad N: free" for the rest) or a game of your own that prints `Input::PadMask()`:** (a) one pad is slot 0; (b) plug a second, it is slot 1; (c) unplug the FIRST, the second stays slot 1 and `Count()`
 reports one pad; (d) plug a third (or the first again), it takes slot 0 (the first again takes it back); (e) a pad that is not in GLFW's mapping database is not listed at all, as before; (f) hold a stick off centre
 while a trigger is released and read `GetAxis` of a trigger binding: +0.0 at rest. Run `--hidden`: no pad, `PadMask()` 0.
 
@@ -102,6 +164,8 @@ scan prints for each slot change (`[Input] Pad slot 1: <name> (joystick 2).`, `[
 
 **Expect:** the engine's `platform/android/` and `platform/ios/` files compile with no new warning. **WRITTEN AND NOT BUILT** is the status of every line in them until this step runs; the edits are the mechanical ones the
 snapshot change forces (`AndroidApp.cpp` `FillRawInput` and `GetGamepadSlot` / `GamepadSlotMask`, `AndroidGamepads.cpp` `GetSlot` / `SlotMask`, the same three in `IOSApp.mm`, `IOSApp.hpp` and `IOSGamepads.cpp`).
+Stage E adds to the same files: `AndroidApp.cpp` (`askActivityToVibrate`, `Android::SetPadMotors`, `Android::Vibrate`), `SupersonicActivity.java` (`vibrateDevice`), `AndroidGamepads.cpp`, `IOSApp.mm` (CoreHaptics),
+`IOSGamepads.cpp` and the iOS link list; steps 11 and 12 run them.
 
 ### 6. Both games against the new engine pin
 
@@ -109,6 +173,84 @@ Run Penumbra `test_pn_render_input`, `test_pn_render_hud`, `test_pn_render_touch
 `test_mp_picker`, `test_mp_pictures`, `test_mp_restart`, `test_mp_routes`, `test_mp_startflow`, `test_mp_splashflow` and `test_mp_splash`.
 
 **Expect:** no golden moves and no compile error: neither game uses the changed fields, and a replayed tick now carries `padMask` 0, which no Magic Portals code reads. **A moved golden is a defect of S12.**
+
+### 7. The `.inputmap` asset and the default map (an agent, any machine, no pad needed, ten minutes)
+
+```bash
+ctest --test-dir build -C Release -R "test_inputmap|test_gameruntime|test_input|test_pads" --output-on-failure
+./build/Release/SupersonicEngine.exe --hidden --frames 120 --fixed-step --window 1280x720 --scene assets/scenes/MainScene.scene --screenshot map.png
+```
+
+```powershell
+ctest --test-dir build -C Release -R "test_inputmap|test_gameruntime|test_input|test_pads" --output-on-failure
+.\build\Release\SupersonicEngine.exe --hidden --frames 120 --fixed-step --window 1280x720 --scene assets/scenes/MainScene.scene --screenshot map.png
+```
+
+**Expect:** the four suites pass; the engine's log carries `[InputMap] Applied assets/input/default.inputmap (7 actions, 4 axes).` once and exits 0; the picture is the one a build before S12 draws (the map is the default
+bindings, held equal by a test). **A failure means:** if the log line is missing the editor path did not find `assets/input/default.inputmap` (the working directory is not the repository root); if `test_inputmap`'s
+Save and Load round trip fails on Windows, the finding is `AtomicFile`'s rename over an existing file (the cloud has never run it on Windows; `core/AtomicFile.cpp` is the place to read).
+
+Then a packaged game that names a map: copy `assets/input/default.inputmap` to `assets/input/mine.inputmap`, change `Jump`'s key to `J`, put `"InputMap": "assets/input/mine.inputmap"` in a copy of the game's
+`game.manifest`, run it, and in the log expect `[InputMap] Applied assets/input/mine.inputmap (7 actions, 4 axes).`; with a missing file expect `[InputMap] ... The default bindings stay.` and a run that still starts.
+
+### 8. The Input Map panel, with a mouse and a pad (a person, fifteen minutes)
+
+```bash
+./build/Release/SupersonicEngine.exe        # from the repository root; Window > Input Map (or a double click on assets/input/default.inputmap in the content browser)
+```
+
+Do each and write down what happened:
+(a) the panel lists 7 actions and 4 axes, with the file's path at the top; (b) **Rebind** on Jump's `Key Space` shows "Press the control you want... (Esc cancels)", a press of `J` replaces the source and "(unsaved)" appears;
+(c) the same, then Esc: nothing changes and the prompt goes; (d) **Add source** on `Fire`, then push a stick or a trigger past half way (with a pad): a `Pad ... at or above 0.5` source appears; (e) rebind `Interact` to
+`Space`: under the source `Also used by: Jump` appears in amber; (f) **Set +** and **Set -** on an axis's key pair take a key each; (g) the Left stick's dead zone slider moves and Saturation is held above it;
+(h) **Save** writes the file (`git diff assets/input/default.inputmap` shows the change; **put the file back** afterwards); (i) with the panel clean, edit the file in a text editor and save it: the panel follows; with it
+edited, the same outside edit leaves the copy and says "The file changed on disk while this copy has unsaved edits." with **Reload from disk**; (j) **Apply to running game** while in Play moves the live bindings (hold
+`J` and watch an input monitor, or a scene whose script reads `Jump`); during a `--replay` it says the bindings cannot change; (k) open the **Pads (n connected)** header with a pad connected: the sticks' grey dot follows the device and the green one follows what a binding reads (it stays at the centre while the grey one is inside the amber ring); the trigger bars read 0 at rest and 1 pulled; the "Down:" line names the buttons held; unplug the pad: its block turns into "Pad N: free"; change a stick's shape to Radial in Sticks and Apply: the ring becomes a circle.
+
+**Expect** (a) to (k) as written. **A failure means:** (b), (c) and (d) are the ones that need real devices: a listen that hears nothing means `Input::PollListened` is not seeing the live snapshot (check `--hidden`, which
+reads no live input, was not used); a stick that keeps being heard before it is touched means a drifting stick past half deflection: write the model of the pad down, it is the finding.
+
+### 9. Desktop rumble, Windows, one XInput pad (a person with an Xbox-style pad, ten minutes)
+
+Build the sample plugin (`GameScripts` is built beside the engine). Run the engine from the repository root, open `assets/scenes/MainScene.scene`, select any entity, add a Script component naming `PadPresenceScript`,
+press Play and press **X** on the pad (the default map's `Interact`; `E` on the keyboard does nothing to a pad).
+
+**Expect:** the log says `[Input] Rumble: joystick <n> is XInput user <m>.` once when the pad is found; pressing X shakes the pad for a quarter of a second (low motor strongly, high motor lightly); alt-tab away while it
+shakes: it stops; pause play in the editor while it shakes: it stops; pressing X in a replayed run (`--replay` of a recording you made with `--record`) shakes nothing. With **two** XInput pads the log says `2 XInput pads are
+connected, and GLFW does not say which XInput user index is which joystick: none will rumble.` and neither shakes: that is the rule and not a defect (the owner's open question is whether to read GLFW's private index
+instead). A pad of another make (DualShock, Switch Pro through GLFW) is not XInput: it does not shake and nothing is logged beyond the slot line. **A failure means:** a pad that shakes and does not stop at exit is the
+finding that decides whether XInput keeps the last vibration after a crash (the code zeroes it on focus loss, on pause and at shutdown, and not on a crash).
+
+### 10. Windows rumble backend compile (an agent, with step 2)
+
+`src/platform/GamepadsWin32.cpp` and `GamepadsWin32.hpp` and the `#if defined(_WIN32)` lines of `src/platform/Gamepads.cpp` are **written and compile-checked only with MinGW's `-fsyntax-only`**. They load
+`xinput1_4.dll` (then `xinput1_3.dll` and `xinput9_1_0.dll`) at run time and link nothing new. **Expect:** the MSVC build of step 2 has no warning from them under `/W4 /WX`. **A failure means:** the first error is the
+finding; likeliest is a `GetProcAddress` cast (`reinterpret_cast` of a `FARPROC` to the function pointer type) or an `int`/`DWORD` comparison under `/W4`.
+
+### 11. Android: the vibrator, a pad and the phone (an agent with the SDK and a person with an Android phone and a pad, thirty minutes)
+
+Build Penumbra's (or any game's) Android package against this engine, with `<uses-permission android:name="android.permission.VIBRATE" />` in its manifest and an activity that is or extends `SupersonicActivity`.
+**Expect:** it builds with no new warning (`SupersonicActivity.java`'s `vibrateDevice`, `AndroidApp.cpp`'s `askActivityToVibrate`, `Android::SetPadMotors` and `Android::Vibrate`); on the device, with a Bluetooth pad that
+has a motor, a script's `rumble` on pad 0 shakes the pad (one vibrator per Android input device, so the stronger of low and high is used), and `vibrate` shakes the phone itself; without the permission nothing shakes
+and nothing crashes (the Java method catches `SecurityException`); with a plain `NativeActivity` the log says `Vibration: the activity is not SupersonicActivity; no pad or phone will vibrate.` once. **A failure
+means:** a crash in the JNI call is the finding (the method signature `(IJF)Z` must match `vibrateDevice(int, long, float)`).
+
+### 12. iOS: CoreHaptics (an agent with a Mac and Xcode; a person with an iPhone and a MFi or DualSense pad)
+
+`src/platform/ios/IOSApp.mm` (`PadHaptics`, `IOS::SetPadMotors`), `IOSApp.hpp`, `IOSGamepads.cpp` and the iOS link list of `CMakeLists.txt` (`-framework CoreHaptics`) are **never compiled**. **Expect:** Magic Portals'
+Apple jobs build with no new warning; on a device with a pad that has haptics (`GCController.haptics`), `rumble` on pad 0 vibrates it; iOS 13 builds do not crash (the CoreHaptics path is behind `@available(iOS 14.0, *)`);
+the phone's `vibrate` does nothing on iOS (the card's default). **A failure means:** the first compile error; and a pad whose `haptics` is nil must leave `canRumble` false and shake nothing.
+
+### 13. The pad mask in a replay, on a second CPU (an agent, the laptop, ten minutes)
+
+```bash
+bash tools/check.sh replay
+```
+
+**Expect:** the pins of step 3, unchanged. The pad-free recordings are byte-for-byte version 2 files; a recording made with a pad connected is version 3 and carries `pads <hex>` on its first tick. To see one, record a
+run with a pad (`--record pads.replay`) and `grep -n "pads\|^SUPERSONICREPLAY" pads.replay`: **expect** the magic line to say version 3 and the first tick to carry `pads 1` (slot 0 only); replay it on a machine with no
+pad (`--replay pads.replay --frames 60 --fixed-step`): it must reproduce (`Replay reproduced N of N`). **A failure means:** a replay that diverges on the machine with no pad is the finding that matters most here
+(`PadMask()` must answer from the recording); report the tick number.
 
 ## Rows for the queue
 
@@ -123,6 +265,13 @@ below are S12's own and are renumbered there.
 | S12.04 | A real pad: slot stability across unplug and replug, a second pad, `--hidden` | one | person with a pad | step 4's Expect |
 | S12.05 | The Android and iOS files compile | one | agent with the SDK | no new warning (WRITTEN AND NOT BUILT until then) |
 | S12.06 | Both games' suites against this branch as the engine pin | both | agent | no golden moves |
+| S12.07 | The `.inputmap` asset and the default map: suites, the log line, a packaged game naming a map | both | agent | step 7's Expect |
+| S12.08 | The Input Map panel with a mouse and a pad (rebinding, conflicts, save, apply, the Pads monitor) | one | person | step 8's (a) to (k) |
+| S12.09 | XInput rumble: one pad shakes, two pads none, stops on focus loss, pause and exit; nothing in a replay | one | person with an Xbox-style pad | step 9's Expect |
+| S12.10 | `GamepadsWin32.*` builds under MSVC `/W4 /WX` | one | agent | no warning |
+| S12.11 | Android: the vibrator for a pad and the phone, the `VIBRATE` permission, a plain `NativeActivity` | one | agent with the SDK; person with a phone and a pad | step 11's Expect |
+| S12.12 | iOS: CoreHaptics builds and a pad with haptics vibrates | one | agent with a Mac; person with a device | step 12's Expect |
+| S12.13 | A recording with a pad replays on a machine with none; the pins unchanged on the second CPU | both | agent | step 13's Expect |
 
 ## Outcome
 

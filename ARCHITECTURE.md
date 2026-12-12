@@ -1689,7 +1689,9 @@ copy that would not read back is refused and the file is left whole). A listen b
 the panel puts what was heard into the copy in the form the list wants (`AdoptListenedSource`: an action takes a key, mouse button, pad
 button or pad axis as heard; an axis takes a key or a pad button as one SIDE of a pair, and a pad axis with a scale whose sign is the
 way the player pushed). Conflicts are drawn from `InputMap::Conflicts` over the copy. The file is watched (`AssetWatcher`): a clean copy
-follows an edit made in another program, an edited one is kept and the panel says the disk has moved on. The model is plain functions
+follows an edit made in another program, an edited one is kept and the panel says the disk has moved on. Its "Pads" section is the input debugger: each
+slot's two sticks drawn with the live dead zone's ring (a circle for Radial, a square for Axial), the raw dot beside the dot a binding reads, both trigger bars and the
+buttons held, all from the frame's snapshot (`ReadStick`, `DescribePadButtonsDown`, `Input::PadAxisValue`; frame level, so a replayed tick does not change them). The model is plain functions
 `test_inputmap` runs without a window, with one headless ImGui frame; whether it draws on the real window is `inputmap_panel_host`'s
 (`tests/inputmap_panel_host.cpp`, built with the suites and not one).
 

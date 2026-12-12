@@ -60,6 +60,10 @@ public:
     std::string Pump();
     void CancelListen();
 
+    // The "Pads" section of the window (the live monitor) starts closed; a host that wants it in a picture, and a test, open it before the first frame
+    // is drawn (ImGui keeps a header's state from then on).
+    void SetPadMonitorOpen(bool open) { m_padsOpen = open; }
+
     // The ImGui window. Returns a status sentence when something happened worth saying (a save, a refusal), else empty; `isError`
     // says whether it was a failure.
     std::string OnImGuiRender(bool& isError);
@@ -81,7 +85,30 @@ private:
     int m_listenSource{-1};
     SourcePart m_listenPart{SourcePart::Whole};
 
+    bool m_padsOpen{false};
+
     char m_newName[64]{};
 };
+
+// --- The pad monitor: the panel's "Pads" section, which is also the input debugger ---------------------------------------
+//
+// What the panel draws for each slot, as plain functions of the live snapshot (Input::PadDevice, PadAxisValue and GetStickProcessing: FRAME level,
+// so a replayed tick does not change them) so that what a picture would show is a number a suite can hold.
+
+// One stick of one pad. `raw` is what the device reports, up negative as GLFW has it (which is also up the screen); `processed` is what a binding reads
+// after the stick's dead zone, saturation and curve; `deadzone` and `radial` are the live stick's own settings, so that the ring is drawn at its size
+// and in its shape (a circle for Radial, a square for Axial); `inDeadzone` is true while nothing of the stick reaches a binding.
+struct StickReading {
+    bool connected{false};
+    glm::vec2 raw{0.0f};
+    glm::vec2 processed{0.0f};
+    float deadzone{0.0f};
+    bool radial{false};
+    bool inDeadzone{true};
+};
+StickReading ReadStick(int slot, Stick stick);
+
+// The names of the pad buttons held on a slot, "A, LeftBumper" in button order; "none" when nothing is held and "no pad" for an empty slot.
+std::string DescribePadButtonsDown(int slot);
 
 } // namespace Supersonic

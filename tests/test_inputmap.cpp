@@ -1239,6 +1239,72 @@ int drawnVertices() {
 
 }
 
+static void testThePadMonitorReadsTheLiveSticksAndButtons() {
+    reset();
+    RawInputState state;
+    state.pads[1].connected = true;
+    state.pads[1].axes[Pad::LeftX] = 0.59f;
+    state.pads[1].axes[Pad::LeftY] = -1.0f;
+    state.pads[1].axes[Pad::RightX] = 0.1f;                  // inside the default 0.18 dead zone
+    state.pads[1].buttons[Pad::A] = true;
+    state.pads[1].buttons[Pad::LeftBumper] = true;
+    frame(state);
+
+    const StickReading left = ReadStick(1, Stick::Left);
+    CHECK(left.connected);
+    CHECK_EQ(left.raw.x, 0.59f);
+    CHECK_EQ(left.raw.y, -1.0f);
+    CHECK_EQ(left.processed.x, Input::PadAxisValue(1, Pad::LeftX));
+    CHECK_EQ(left.processed.y, -1.0f);
+    CHECK(left.processed.x > 0.49f && left.processed.x < 0.51f);
+    CHECK_EQ(left.deadzone, StickProcessing{}.deadzone);
+    CHECK(!left.radial && !left.inDeadzone);
+
+    const StickReading right = ReadStick(1, Stick::Right);
+    CHECK(right.connected && right.inDeadzone);
+    CHECK_EQ(right.raw.x, 0.1f);
+    CHECK_EQ(right.processed.x, 0.0f);
+    CHECK_EQ(right.processed.y, 0.0f);
+
+    // The settings drawn are the live stick's: a ring in the shape and the size the running game has.
+    StickProcessing radial;
+    radial.shape = StickProcessing::Shape::Radial;
+    radial.deadzone = 0.3f;
+    Input::SetStickProcessing(Stick::Right, radial);
+    const StickReading changed = ReadStick(1, Stick::Right);
+    CHECK(changed.radial);
+    CHECK_EQ(changed.deadzone, 0.3f);
+    CHECK(!ReadStick(1, Stick::Left).radial);
+    Input::SetStickProcessing(Stick::Right, StickProcessing{});
+
+    // An empty slot and slots that do not exist read as a pad that is not there.
+    for (const int slot : {0, 3, -1, Pad::kMaxPads}) {
+        const StickReading nobody = ReadStick(slot, Stick::Left);
+        CHECK(!nobody.connected && nobody.inDeadzone);
+        CHECK_EQ(nobody.raw.x, 0.0f);
+        CHECK_EQ(nobody.processed.y, 0.0f);
+        CHECK(DescribePadButtonsDown(slot) == "no pad");
+    }
+
+    CHECK(DescribePadButtonsDown(1) == "A, LeftBumper");
+    state.pads[1].buttons[Pad::A] = false;
+    state.pads[1].buttons[Pad::LeftBumper] = false;
+    frame(state);
+    CHECK(DescribePadButtonsDown(1) == "none");
+    state.pads[1].buttons[Pad::DpadUp] = true;
+    state.pads[1].buttons[Pad::Start] = true;
+    frame(state);
+    CHECK(DescribePadButtonsDown(1) == "Start, DpadUp");
+
+    // Frame level: a replayed tick does not change what the monitor shows (it is the device's, not the tick's).
+    Input::TickInput recorded;
+    Input::BeginReplayedTick(recorded);
+    CHECK(DescribePadButtonsDown(1) == "Start, DpadUp");
+    CHECK(ReadStick(1, Stick::Left).connected);
+    Input::EndReplayedTick();
+    reset();
+}
+
 static void testThePanelDrawsAndSurvivesAFrameOfEverything() {
     InputMapPanel closed;
     bool isError = false;
@@ -1249,6 +1315,7 @@ static void testThePanelDrawsAndSurvivesAFrameOfEverything() {
     CHECK(panel.Open("assets/input/default.inputmap", error));
     panel.Working().axes.push_back({"Dpad", {InputSource{InputSource::Kind::PadButtonPair, Pad::DpadRight, Pad::DpadLeft, Pad::kAnyPad, 1.0f}}});
     HeadlessImGui imgui;
+    panel.SetPadMonitorOpen(true);   // before the first frame: ImGui keeps a header's state once it has drawn it
     for (int frames = 0; frames < 3; ++frames) {
         ImGui::NewFrame();
         const std::string said = panel.OnImGuiRender(isError);
@@ -1256,6 +1323,24 @@ static void testThePanelDrawsAndSurvivesAFrameOfEverything() {
         CHECK_MSG(said.empty() && !isError, "an idle frame says nothing: " + said);
         CHECK_MSG(drawnVertices() > 100, "the panel draws something: " + std::to_string(drawnVertices()));
     }
+    // The pad monitor, open: a free slot is a line of text, a connected pad adds its two sticks, its trigger bars and its buttons. A window as tall as
+    // the whole panel, so that what the monitor pushes down is still drawn and the two frames differ by what the pad added and nothing else.
+    ImGui::GetIO().DisplaySize = ImVec2(1280.0f, 4000.0f);
+    ImGui::SetWindowSize("Input Map", ImVec2(560.0f, 3500.0f));
+    ImGui::NewFrame();
+    panel.OnImGuiRender(isError);
+    ImGui::Render();
+    const int withNoPad = drawnVertices();
+    RawInputState pad;
+    pad.pads[0].connected = true;
+    pad.pads[0].axes[Pad::LeftX] = 0.7f;
+    pad.pads[0].buttons[Pad::B] = true;
+    frame(pad);
+    ImGui::NewFrame();
+    const std::string saidWithPad = panel.OnImGuiRender(isError);
+    ImGui::Render();
+    CHECK_MSG(saidWithPad.empty() && !isError, "a frame with a pad says nothing: " + saidWithPad);
+    CHECK_MSG(drawnVertices() > withNoPad + 100, "a connected pad draws its sticks: " + std::to_string(withNoPad) + " then " + std::to_string(drawnVertices()));
     // A listening panel draws its prompt, and a frame with the listen running does not disturb the copy.
     reset();
     panel.Listen(false, 0, 0, SourcePart::Whole);
@@ -1296,7 +1381,8 @@ static void runTests() {
     testAdoptingAHeardControlMakesTheKindTheListWants();
     testThePanelKeepsItsOwnCopyUntilSaved();
     testAListenFromThePanelRebindsTheSourceItWasAskedFor();
+    testThePadMonitorReadsTheLiveSticksAndButtons();
     testThePanelDrawsAndSurvivesAFrameOfEverything();
 }
 
-TEST_MAIN("test_inputmap", 658)
+TEST_MAIN("test_inputmap", 696)
