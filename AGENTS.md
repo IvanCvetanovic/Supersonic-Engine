@@ -382,6 +382,17 @@ SUPERSONIC_COLLIDER_HOST_SELECT=capsule xvfb-run -a -s "-screen 0 1600x900x24" b
 device; the host is for the one thing that suite cannot say, that the tool draws on the real window.
 
 ```bash
+# The editor's Input Map panel (S12, stage D) on the REAL window, with nobody at the mouse: a program that runs the editor with the panel open on a map, so that
+# --screenshot-ui shows it through ImGui's own Vulkan backend. A hidden window has no pointer, so this shows the panel at rest (and, with LISTEN=1, its prompt).
+SUPERSONIC_INPUTMAP_HOST_LISTEN=1 xvfb-run -a -s "-screen 0 1600x900x24" build/tests/inputmap_panel_host \
+    --hidden --frames 12 --fixed-step --window 1600x900 --screenshot-ui shot_ui.png
+# SUPERSONIC_INPUTMAP_HOST_FILE=<map> (default assets/input/default.inputmap), SUPERSONIC_INPUTMAP_HOST_LISTEN=1
+```
+
+`tests/inputmap_panel_host.cpp` is built with the suites and is not one. The panel's rules and its ImGui layer (one headless frame) are `tests/test_inputmap.cpp`;
+the host is for the one thing that suite cannot say, that the panel draws on the real window. Delete `imgui.ini` (git-ignored) first: a panel's first position is remembered there.
+
+```bash
 # How frames reach the screen, a ceiling on the frame rate, and the pointer a run starts asking for.
 ./build/Debug/SupersonicEngine.exe --hidden --fixed-step --frames 60 --present auto,vsync   # one switch mid-run
 ./build/Debug/SupersonicEngine.exe --hidden --window 640x360 --frames 601 --max-fps 60

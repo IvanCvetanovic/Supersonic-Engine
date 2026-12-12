@@ -19,6 +19,8 @@
 #include "core/Input.hpp"
 #include "core/InputMap.hpp"
 #include "core/InputNames.hpp"
+#include "editor/InputMapPanel.hpp"
+#include "imgui.h"
 
 #include <cmath>
 #include <cstdint>
@@ -1014,6 +1016,261 @@ static void testTheOverridesFileIsTheDifferenceFromTheAuthoredMapAndIsOptIn() {
     std::filesystem::remove_all(folder, ec);
 }
 
+// ---- The editor's Input Map panel (stage D) -------------------------------------------------------------------------------
+
+static void testDescribeReadsASourceTheWayAPersonWould() {
+    const auto key = [](int code) { return InputSource{InputSource::Kind::Key, code, -1, Pad::kAnyPad, 1.0f}; };
+    CHECK(DescribeInputSource(key(Key::Space), false) == "Key Space");
+    CHECK(DescribeInputSource(InputSource{InputSource::Kind::MouseButton, MouseButton::Right, -1, Pad::kAnyPad, 1.0f}, false) == "Mouse Right");
+    CHECK(DescribeInputSource(InputSource{InputSource::Kind::PadButton, Pad::A, -1, Pad::kAnyPad, 1.0f}, false) == "Pad A");
+    CHECK(DescribeInputSource(InputSource{InputSource::Kind::PadButton, Pad::B, -1, 1, 1.0f}, false) == "Pad B (pad 2)");
+    CHECK(DescribeInputSource(InputSource{InputSource::Kind::PadAxis, Pad::RightTrigger, -1, Pad::kAnyPad, 0.5f}, false) == "Pad RightTrigger at or above 0.5");
+    CHECK(DescribeInputSource(InputSource{InputSource::Kind::PadAxis, Pad::LeftX, -1, Pad::kAnyPad, -0.5f}, false) == "Pad LeftX at or below -0.5");
+    CHECK(DescribeInputSource(InputSource{InputSource::Kind::PadAxis, Pad::LeftY, -1, 0, -1.0f}, true) == "Pad LeftY x-1 (pad 1)");
+    CHECK(DescribeInputSource(InputSource{InputSource::Kind::KeyPair, Key::D, Key::A, Pad::kAnyPad, 1.0f}, true) == "Keys +D -A");
+    CHECK(DescribeInputSource(InputSource{InputSource::Kind::KeyPair, Key::D, -1, Pad::kAnyPad, 1.0f}, true) == "Keys +D -none");
+    CHECK(DescribeInputSource(InputSource{InputSource::Kind::PadButtonPair, Pad::DpadRight, Pad::DpadLeft, Pad::kAnyPad, 1.0f}, true) == "Pad buttons +DpadRight -DpadLeft");
+    CHECK(DescribeInputSource(key(1000), false) == "Key 1000");
+}
+
+static void testAdoptingAHeardControlMakesTheKindTheListWants() {
+    InputMap map;
+    map.actions.push_back({"Jump", {InputSource{InputSource::Kind::Key, Key::Space, -1, Pad::kAnyPad, 1.0f}}});
+    map.axes.push_back({"MoveX", {}});
+    std::string why;
+    const InputSource heardKey{InputSource::Kind::Key, Key::G, -1, Pad::kAnyPad, 1.0f};
+    const InputSource heardMouse{InputSource::Kind::MouseButton, MouseButton::Left, -1, Pad::kAnyPad, 1.0f};
+    const InputSource heardButton{InputSource::Kind::PadButton, Pad::X, -1, 1, 1.0f};
+    const InputSource heardLeft{InputSource::Kind::PadAxis, Pad::LeftX, -1, Pad::kAnyPad, -0.5f};
+    const InputSource heardRight{InputSource::Kind::PadAxis, Pad::LeftX, -1, Pad::kAnyPad, 0.5f};
+
+    // An action takes every kind as heard, replacing a source or adding one.
+    CHECK(AdoptListenedSource(map, false, 0, 0, SourcePart::Whole, heardMouse, why));
+    CHECK(map.actions[0].sources.size() == 1 && map.actions[0].sources[0] == heardMouse);
+    if (map.actions[0].sources.size() != 1) return;   // the rest indexes what the first step made
+    CHECK(AdoptListenedSource(map, false, 0, -1, SourcePart::Whole, heardLeft, why));
+    CHECK_MSG(map.actions[0].sources.size() == 2 && map.actions[0].sources[1] == heardLeft, "a pad axis keeps its direction as the threshold's sign");
+    if (map.actions[0].sources.size() != 2) return;
+
+    // An axis: a key is one side of a pair, and the other side completes it.
+    CHECK(AdoptListenedSource(map, true, 0, -1, SourcePart::Positive, heardKey, why));
+    CHECK(map.axes[0].sources.size() == 1 && map.axes[0].sources[0].kind == InputSource::Kind::KeyPair && map.axes[0].sources[0].a == Key::G && map.axes[0].sources[0].b == -1);
+    const InputSource heardH{InputSource::Kind::Key, Key::H, -1, Pad::kAnyPad, 1.0f};
+    CHECK(AdoptListenedSource(map, true, 0, 0, SourcePart::Negative, heardH, why));
+    CHECK_MSG(map.axes[0].sources.size() == 1 && map.axes[0].sources[0].a == Key::G && map.axes[0].sources[0].b == Key::H, "the second side completes the same pair");
+    if (map.axes[0].sources.size() != 1) return;
+
+    // The way the player pushed is the way the axis reads positive; a scale already there keeps its size.
+    CHECK(AdoptListenedSource(map, true, 0, -1, SourcePart::Whole, heardLeft, why));
+    if (map.axes[0].sources.size() != 2) return;
+    CHECK_MSG(map.axes[0].sources[1].kind == InputSource::Kind::PadAxis && map.axes[0].sources[1].value == -1.0f, "pushed left reads positive with a scale of -1");
+    map.axes[0].sources[1].value = 2.5f;
+    CHECK(AdoptListenedSource(map, true, 0, 1, SourcePart::Whole, heardLeft, why));
+    CHECK_MSG(map.axes[0].sources[1].value == -2.5f, "the size of an existing scale is kept, the direction is the new push's");
+    CHECK(AdoptListenedSource(map, true, 0, 1, SourcePart::Whole, heardRight, why));
+    CHECK(map.axes[0].sources[1].value == 2.5f);
+
+    // A pad button is one side of a d-pad pair, on the slot it was heard on.
+    CHECK(AdoptListenedSource(map, true, 0, -1, SourcePart::Positive, heardButton, why));
+    if (map.axes[0].sources.size() != 3) return;
+    CHECK(map.axes[0].sources[2].kind == InputSource::Kind::PadButtonPair && map.axes[0].sources[2].a == Pad::X && map.axes[0].sources[2].pad == 1);
+
+    // Refusals say why and change nothing.
+    const InputMap before = map;
+    CHECK_MSG(!AdoptListenedSource(map, true, 0, -1, SourcePart::Whole, heardMouse, why) && !why.empty(), "an axis has no use for a mouse button");
+    CHECK(!AdoptListenedSource(map, true, 0, -1, SourcePart::Whole, heardKey, why));
+    CHECK_MSG(!AdoptListenedSource(map, true, 0, 1, SourcePart::Positive, heardKey, why), "a pad axis is not a pair of keys");
+    CHECK(!AdoptListenedSource(map, true, 0, 0, SourcePart::Positive, heardButton, why));
+    CHECK(!AdoptListenedSource(map, true, 7, -1, SourcePart::Whole, heardLeft, why));
+    CHECK(!AdoptListenedSource(map, false, 0, 9, SourcePart::Whole, heardKey, why));
+    CHECK(!AdoptListenedSource(map, false, 0, -1, SourcePart::Whole, InputSource{InputSource::Kind::KeyPair, Key::A, Key::B, Pad::kAnyPad, 1.0f}, why));
+    CHECK_MSG(map == before, "none of them touched the map");
+}
+
+static void testThePanelKeepsItsOwnCopyUntilSaved() {
+    const std::filesystem::path folder = scratchFolder("panel");
+    const std::string path = (folder / "pad.inputmap").string();
+    std::string error;
+    InputMap map;
+    CHECK(InputMap::Parse(kSampleMap, map, error));
+    CHECK(InputMap::Save(map, path, error));
+
+    InputMapPanel panel;
+    CHECK(!panel.IsOpen());
+    CHECK_MSG(!panel.Open((folder / "missing.inputmap").string(), error) && !error.empty() && !panel.IsOpen(), "a file that is not there does not open");
+    CHECK_MSG(panel.Open(path, error), error);
+    CHECK(panel.IsOpen() && panel.Path() == path && !panel.Dirty() && panel.Working() == map);
+
+    // A refused file leaves the copy that was open.
+    {
+        std::ofstream broken((folder / "bad.inputmap").string(), std::ios::binary);
+        broken << sampleWith("\"Key\": \"Space\"", "\"Key\": \"Spcae\"");
+    }
+    CHECK(!panel.Open((folder / "bad.inputmap").string(), error) && contains(error, "Spcae"));
+    CHECK(panel.Path() == path && panel.Working() == map);
+
+    // Editing is the panel's own: the running bindings do not move until Apply.
+    Input::LoadDefaultBindings();
+    const InputMap running = Input::CurrentMap();
+    panel.Working().actions[0].sources.clear();
+    panel.MarkDirty();
+    CHECK(panel.Dirty() && Input::CurrentMap() == running);
+    CHECK(panel.ApplyToRunning(error));
+    CHECK_MSG(Input::CurrentMap() == panel.Working(), "Apply makes the copy the live bindings");
+    Input::BeginReplayedTick(Input::TickInput{});
+    CHECK_MSG(!panel.ApplyToRunning(error) && !error.empty(), "and is refused while a replay runs");
+    Input::EndReplayedTick();
+
+    // Save writes the file and the copy is clean; what is on disk is what the panel holds.
+    CHECK_MSG(panel.Save(error), error);
+    CHECK(!panel.Dirty());
+    InputMap onDisk;
+    CHECK(InputMap::Load(path, onDisk, error) && onDisk == panel.Working());
+
+    // A copy that will not read back is refused at Save, the file stays, and the panel stays dirty.
+    for (std::size_t i = 0; i <= InputMap::kMaxBindings; ++i) panel.Working().axes.push_back({"A" + std::to_string(i), {}});
+    panel.MarkDirty();
+    CHECK(!panel.Save(error) && contains(error, "read back") && panel.Dirty());
+    CHECK_MSG(InputMap::Load(path, onDisk, error) && onDisk.axes.size() == 1, "the file on disk is the last good one");
+    panel.Working().axes.resize(1);
+
+    // The file changed behind the panel's back: a clean copy follows it, an edited one is kept and says so.
+    InputMap theirs = onDisk;
+    theirs.actions.push_back({"Theirs", {}});
+    CHECK(panel.Save(error));
+    CHECK(InputMap::Save(theirs, path, error));
+    panel.OnFileChanged((folder / "elsewhere.inputmap").string());
+    CHECK_MSG(panel.Working() != theirs, "a change to another path is none of its business");
+    panel.OnFileChanged(path);
+    CHECK_MSG(panel.Working() == theirs && !panel.ChangedOnDisk(), "a clean copy reloads");
+    panel.Working().actions.push_back({"Mine", {}});
+    panel.MarkDirty();
+    InputMap other = theirs;
+    other.actions.push_back({"Other", {}});
+    CHECK(InputMap::Save(other, path, error));
+    panel.OnFileChanged(path);
+    CHECK_MSG(panel.ChangedOnDisk() && panel.Dirty() && panel.Working().actions.back().name == "Mine", "an edited copy is not replaced under the person's hands");
+    CHECK(panel.Reload(error) && panel.Working() == other && !panel.Dirty() && !panel.ChangedOnDisk());
+    {
+        std::ofstream broken(path, std::ios::binary);
+        broken << "{ not json";
+    }
+    panel.OnFileChanged(path);
+    CHECK_MSG(panel.Working() == other && panel.ChangedOnDisk(), "a file left half written is not taken over the copy");
+
+    // Close leaves nothing listening.
+    panel.Listen(false, 0, 0, SourcePart::Whole);
+    CHECK(panel.Listening() && Input::Listening());
+    panel.Close();
+    CHECK(!panel.IsOpen() && !panel.Listening() && !Input::Listening());
+
+    reset();
+    std::error_code ec;
+    std::filesystem::remove_all(folder, ec);
+}
+
+static void testAListenFromThePanelRebindsTheSourceItWasAskedFor() {
+    const std::filesystem::path folder = scratchFolder("panellisten");
+    const std::string path = (folder / "pad.inputmap").string();
+    std::string error;
+    InputMap map;
+    CHECK(InputMap::Parse(kSampleMap, map, error));
+    CHECK(InputMap::Save(map, path, error));
+    InputMapPanel panel;
+    CHECK(panel.Open(path, error));
+
+    reset();
+    panel.Listen(false, 0, 0, SourcePart::Whole);   // Jump's first source
+    CHECK(panel.Listening());
+    CHECK(panel.Pump().empty() && panel.Listening());
+    frame(withKey(Key::J));
+    CHECK(panel.Pump().empty());
+    CHECK_MSG(!panel.Listening() && panel.Dirty(), "it heard a key and stopped");
+    CHECK(!panel.Working().actions[0].sources.empty() && panel.Working().actions[0].sources[0] == (InputSource{InputSource::Kind::Key, Key::J, -1, Pad::kAnyPad, 1.0f}));
+    CHECK_MSG(panel.Working().actions[0].sources.size() == map.actions[0].sources.size(), "one source was replaced, none added");
+
+    // What does not suit says so, and the copy is as it was.
+    reset();
+    const InputMap before = panel.Working();
+    panel.Listen(true, 0, -1, SourcePart::Whole);   // an axis, which has no use for a mouse button (the panel does not listen for one)
+    RawInputState mouse{};
+    mouse.mouseButtons[MouseButton::Left] = true;
+    frame(mouse);
+    CHECK_MSG(panel.Pump().empty() && panel.Listening(), "the panel's listen on an axis does not hear a mouse button at all");
+    frame(withKey(Key::K));
+    const std::string why = panel.Pump();
+    CHECK_MSG(!why.empty() && panel.Working() == before, "a key with no side chosen is refused with a reason: " + why);
+
+    // Escape ends it with no answer and no change.
+    reset();
+    panel.Listen(false, 0, 0, SourcePart::Whole);
+    frame(withKey(Key::Escape));
+    CHECK(panel.Pump().empty() && !panel.Listening() && panel.Working() == before);
+
+    reset();
+    std::error_code ec;
+    std::filesystem::remove_all(folder, ec);
+}
+
+namespace {
+
+// ImGui with no backend, as test_collideredit makes it.
+struct HeadlessImGui {
+    HeadlessImGui() {
+        ImGui::CreateContext();
+        ImGuiIO& io = ImGui::GetIO();
+        io.DisplaySize = ImVec2(1280.0f, 720.0f);
+        io.DeltaTime = 1.0f / 60.0f;
+        io.BackendFlags |= ImGuiBackendFlags_RendererHasTextures;
+        io.IniFilename = nullptr;
+        io.AddFocusEvent(true);
+    }
+    ~HeadlessImGui() { ImGui::DestroyContext(); }
+    HeadlessImGui(const HeadlessImGui&) = delete;
+    HeadlessImGui& operator=(const HeadlessImGui&) = delete;
+};
+
+int drawnVertices() {
+    int total = 0;
+    const ImDrawData* data = ImGui::GetDrawData();
+    for (int n = 0; n < data->CmdListsCount; ++n) total += data->CmdLists[n]->VtxBuffer.Size;
+    return total;
+}
+
+}
+
+static void testThePanelDrawsAndSurvivesAFrameOfEverything() {
+    InputMapPanel closed;
+    bool isError = false;
+    CHECK_MSG(closed.OnImGuiRender(isError).empty() && !isError, "a closed panel draws nothing and says nothing");
+
+    std::string error;
+    InputMapPanel panel;
+    CHECK(panel.Open("assets/input/default.inputmap", error));
+    panel.Working().axes.push_back({"Dpad", {InputSource{InputSource::Kind::PadButtonPair, Pad::DpadRight, Pad::DpadLeft, Pad::kAnyPad, 1.0f}}});
+    HeadlessImGui imgui;
+    for (int frames = 0; frames < 3; ++frames) {
+        ImGui::NewFrame();
+        const std::string said = panel.OnImGuiRender(isError);
+        ImGui::Render();
+        CHECK_MSG(said.empty() && !isError, "an idle frame says nothing: " + said);
+        CHECK_MSG(drawnVertices() > 100, "the panel draws something: " + std::to_string(drawnVertices()));
+    }
+    // A listening panel draws its prompt, and a frame with the listen running does not disturb the copy.
+    reset();
+    panel.Listen(false, 0, 0, SourcePart::Whole);
+    const InputMap before = panel.Working();
+    ImGui::NewFrame();
+    panel.OnImGuiRender(isError);
+    ImGui::Render();
+    CHECK(panel.Listening() && panel.Working() == before);
+    panel.Close();
+    ImGui::NewFrame();
+    CHECK(panel.OnImGuiRender(isError).empty());
+    ImGui::Render();
+    reset();
+}
+
 static void runTests() {
     testTheNamesAreABijectionWithTheCodes();
     testAValidMapParses();
@@ -1035,6 +1292,11 @@ static void runTests() {
     testConflictsNameEveryOtherUserOfAnInput();
     testDiffAgainstAndOverlayAreInversesOverTheNamesTheBaseHas();
     testTheOverridesFileIsTheDifferenceFromTheAuthoredMapAndIsOptIn();
+    testDescribeReadsASourceTheWayAPersonWould();
+    testAdoptingAHeardControlMakesTheKindTheListWants();
+    testThePanelKeepsItsOwnCopyUntilSaved();
+    testAListenFromThePanelRebindsTheSourceItWasAskedFor();
+    testThePanelDrawsAndSurvivesAFrameOfEverything();
 }
 
-TEST_MAIN("test_inputmap", 574)
+TEST_MAIN("test_inputmap", 658)

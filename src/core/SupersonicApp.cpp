@@ -460,6 +460,7 @@ SupersonicApp::SupersonicApp(const LaunchOptions& options, const GameManifest* m
 
     m_editorLayer->SetGameMode(m_manifest.isGame);
     m_editorLayer->SetSceneManager(&m_sceneManager);
+    m_editorLayer->SetAssetWatcher(&m_assetWatcher);
 
     // The same answer, given to the renderer. Without it the scene pass drew
     // the editor's ground grid into a shipped game.
@@ -501,6 +502,8 @@ SupersonicApp::SupersonicApp(const LaunchOptions& options, const GameManifest* m
     // Art hot reload. The plugin has been watched since hot reload shipped;
     // textures and meshes could not be, because nothing could un-cache them.
     m_assetWatcher.SetCallback([this](const std::string& path) {
+        // An input map open in the editor's panel: the panel decides (a clean copy reloads, an edited one is kept and says so).
+        if (m_editorLayer) m_editorLayer->NotifyAssetChanged(path);
         bool reloaded = false;
         if (m_renderer) {
             reloaded |= m_renderer->GetTextureRegistry().Invalidate(path);

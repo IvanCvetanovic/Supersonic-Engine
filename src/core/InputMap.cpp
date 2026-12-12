@@ -621,6 +621,125 @@ bool InputMap::IsEmpty() const {
     return actions.empty() && axes.empty();
 }
 
+std::string DescribeInputSource(const InputSource& source, bool forAxis) {
+    const auto number = [](float value) {
+        char text[32];
+        std::snprintf(text, sizeof text, "%g", static_cast<double>(value));
+        return std::string(text);
+    };
+    const auto key = [](int code) -> std::string {
+        if (code < 0) return "none";
+        const char* name = InputNames::KeyName(code);
+        return name ? name : std::to_string(code);
+    };
+    const auto button = [](int code) -> std::string {
+        if (code < 0) return "none";
+        const char* name = InputNames::PadButtonName(code);
+        return name ? name : std::to_string(code);
+    };
+    const auto slot = [&](int pad) { return pad == Pad::kAnyPad ? std::string() : " (pad " + std::to_string(pad + 1) + ")"; };
+    switch (source.kind) {
+        case InputSource::Kind::Key: return "Key " + key(source.a);
+        case InputSource::Kind::MouseButton: {
+            const char* name = InputNames::MouseButtonName(source.a);
+            return std::string("Mouse ") + (name ? name : std::to_string(source.a));
+        }
+        case InputSource::Kind::PadButton: return "Pad " + button(source.a) + slot(source.pad);
+        case InputSource::Kind::PadAxis: {
+            const char* name = InputNames::PadAxisName(source.a);
+            const std::string axis = name ? name : std::to_string(source.a);
+            if (forAxis) return "Pad " + axis + " x" + number(source.value) + slot(source.pad);
+            return "Pad " + axis + (source.value < 0.0f ? " at or below " : " at or above ") + number(source.value) + slot(source.pad);
+        }
+        case InputSource::Kind::KeyPair: return "Keys +" + key(source.a) + " -" + key(source.b);
+        case InputSource::Kind::PadButtonPair: return "Pad buttons +" + button(source.a) + " -" + button(source.b) + slot(source.pad);
+    }
+    return "?";
+}
+
+bool AdoptListenedSource(InputMap& map, bool isAxis, std::size_t bindingIndex, int sourceIndex, SourcePart part,
+                         const InputSource& heard, std::string& why) {
+    std::vector<InputBinding>& list = isAxis ? map.axes : map.actions;
+    if (bindingIndex >= list.size()) {
+        why = "that binding does not exist";
+        return false;
+    }
+    InputBinding& binding = list[bindingIndex];
+    if (sourceIndex >= 0 && static_cast<std::size_t>(sourceIndex) >= binding.sources.size()) {
+        why = "that source does not exist";
+        return false;
+    }
+
+    InputSource made = heard;
+    if (!isAxis) {
+        // An action takes what was heard; a pad axis keeps its direction as the threshold's sign.
+        if (made.kind != InputSource::Kind::Key && made.kind != InputSource::Kind::MouseButton &&
+            made.kind != InputSource::Kind::PadButton && made.kind != InputSource::Kind::PadAxis) {
+            why = "an action listens to a key, a mouse button, a pad button or a pad axis";
+            return false;
+        }
+    } else {
+        const bool replacing = sourceIndex >= 0;
+        const InputSource* old = replacing ? &binding.sources[static_cast<std::size_t>(sourceIndex)] : nullptr;
+        switch (heard.kind) {
+            case InputSource::Kind::Key: {
+                if (part == SourcePart::Whole) {
+                    why = "a key on an axis is one side of a pair: choose the positive or the negative side";
+                    return false;
+                }
+                InputSource pair;
+                pair.kind = InputSource::Kind::KeyPair;
+                pair.a = -1;
+                pair.b = -1;
+                if (old && old->kind == InputSource::Kind::KeyPair) pair = *old;
+                else if (old) {
+                    why = "that source is not a pair of keys";
+                    return false;
+                }
+                (part == SourcePart::Positive ? pair.a : pair.b) = heard.a;
+                made = pair;
+                break;
+            }
+            case InputSource::Kind::PadAxis: {
+                if (old && old->kind != InputSource::Kind::PadAxis) {
+                    why = "that source is not a pad axis";
+                    return false;
+                }
+                // The way the player pushed is the way the axis reads positive; a scale already there keeps its size.
+                const float size = old && old->value != 0.0f ? std::fabs(old->value) : 1.0f;
+                made.value = heard.value < 0.0f ? -size : size;
+                break;
+            }
+            case InputSource::Kind::PadButton: {
+                if (part == SourcePart::Whole) {
+                    why = "a pad button on an axis is one side of a pair: choose the positive or the negative side";
+                    return false;
+                }
+                InputSource pair;
+                pair.kind = InputSource::Kind::PadButtonPair;
+                pair.a = -1;
+                pair.b = -1;
+                pair.pad = heard.pad;
+                if (old && old->kind == InputSource::Kind::PadButtonPair) pair = *old;
+                else if (old) {
+                    why = "that source is not a pair of pad buttons";
+                    return false;
+                }
+                (part == SourcePart::Positive ? pair.a : pair.b) = heard.a;
+                made = pair;
+                break;
+            }
+            default:
+                why = "an axis listens to keys, pad buttons and pad axes, not a mouse button";
+                return false;
+        }
+    }
+
+    if (sourceIndex >= 0) binding.sources[static_cast<std::size_t>(sourceIndex)] = made;
+    else binding.sources.push_back(made);
+    return true;
+}
+
 std::string ControlOverridesPath(const std::string& title) {
     const std::filesystem::path folder = UserDataDirectory(title);
     if (folder.empty()) return {};

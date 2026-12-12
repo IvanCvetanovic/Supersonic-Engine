@@ -62,6 +62,15 @@ void EditorLayer::SetMaterialLibrary(MaterialLibrary* library) {
     m_contentBrowserPanel.SetMaterialLibrary(library);
 }
 
+bool EditorLayer::OpenInputMap(const std::string& path) {
+    std::string error;
+    if (!m_inputMapPanel.Open(path, error)) {
+        SetStatus("Could not open " + path + ": " + error, true);
+        return false;
+    }
+    return true;
+}
+
 void EditorLayer::SetAnimationLibrary(AnimationLibrary* library) {
     m_inspectorPanel.SetAnimationLibrary(library);
 }
@@ -663,6 +672,10 @@ void EditorLayer::BuildUI(entt::registry& registry, Window& window) {
             ImGui::EndMenu();
         }
         if (ImGui::BeginMenu("Window")) {
+            if (ImGui::MenuItem("Input Map", nullptr, m_inputMapPanel.IsOpen())) {
+                if (m_inputMapPanel.IsOpen()) m_inputMapPanel.Close();
+                else OpenInputMap("assets/input/default.inputmap");
+            }
             ImGui::MenuItem("ImGui Demo Window", nullptr, &m_showDemoWindow);
             ImGui::EndMenu();
         }
@@ -912,6 +925,14 @@ void EditorLayer::BuildUI(entt::registry& registry, Window& window) {
 
     if (const auto browserStatus = m_contentBrowserPanel.OnImGuiRender(); !browserStatus.empty()) {
         SetStatus(browserStatus, true);
+    }
+
+    if (const std::string inputMap = m_contentBrowserPanel.ConsumeInputMapClick(); !inputMap.empty()) {
+        OpenInputMap(inputMap);
+    }
+    {
+        bool inputMapError = false;
+        if (const std::string said = m_inputMapPanel.OnImGuiRender(inputMapError); !said.empty()) SetStatus(said, inputMapError);
     }
 
     // Clicking a material in the browser assigns it to whatever is selected.

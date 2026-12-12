@@ -1683,6 +1683,16 @@ manifest names a map (opt-in, so a game that names none reads no file whatever i
 ignored whole; the authored map stays. One thing the format cannot say: a stick put back to the engine's default over an authored map
 that moved it (no "unset"); a game that needs that writes the value it wants. S20's settings service is where this file moves when it exists.
 
+**The editor's panel** (`src/editor/InputMapPanel.*`, Window > Input Map, or a double click on a `.inputmap` tile in the content
+browser) edits a WORKING COPY of one map file: the running bindings do not move until Apply, and Save goes through `InputMap::Save` (a
+copy that would not read back is refused and the file is left whole). A listen button arms `Input::BeginListening` for one source and
+the panel puts what was heard into the copy in the form the list wants (`AdoptListenedSource`: an action takes a key, mouse button, pad
+button or pad axis as heard; an axis takes a key or a pad button as one SIDE of a pair, and a pad axis with a scale whose sign is the
+way the player pushed). Conflicts are drawn from `InputMap::Conflicts` over the copy. The file is watched (`AssetWatcher`): a clean copy
+follows an edit made in another program, an edited one is kept and the panel says the disk has moved on. The model is plain functions
+`test_inputmap` runs without a window, with one headless ImGui frame; whether it draws on the real window is `inputmap_panel_host`'s
+(`tests/inputmap_panel_host.cpp`, built with the suites and not one).
+
 ### 7. Physics
 
 `PhysicsSystem` is stateless — static functions over the registry, like every

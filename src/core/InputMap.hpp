@@ -94,6 +94,27 @@ struct InputMap {
     static bool Save(const InputMap& map, const std::string& path, std::string& error);
 };
 
+// ---- What the editor's panel does with a map ------------------------------------------------------------------------
+
+// A source as a person reads it in a list: "Key Space", "Mouse Left", "Pad A (pad 2)", "Pad RightTrigger at or above 0.5",
+// "Keys +D -A", "Pad LeftX x-1". `forAxis` says which list the source is in (a pad axis reads as a threshold in an action
+// and as a scale in an axis). Pure; a code with no name is written as its number.
+std::string DescribeInputSource(const InputSource& source, bool forAxis);
+
+// Which part of a source a listen is for: the whole source, or one side of a pair.
+enum class SourcePart { Whole, Positive, Negative };
+
+// Puts what a listen heard (Input::PollListened: a key, mouse button, pad button or pad axis) into one binding of `map`, in the
+// form that list wants, or adds it when `sourceIndex` is -1:
+//   an action takes any of the four as it is (a pad axis keeps its direction as a threshold);
+//   an axis takes a key as one side of a KeyPair (Positive or Negative; a new pair has only that side), a pad axis as a PadAxis
+//   source whose scale is +1 or -1 by the direction heard (the way the player pushed is the way the axis reads positive), and a
+//   pad button as one side of a PadButtonPair. A mouse button is not an axis input.
+// False, with `why`, when the binding or source does not exist or the heard source does not suit the list; `map` is then
+// untouched.
+bool AdoptListenedSource(InputMap& map, bool isAxis, std::size_t bindingIndex, int sourceIndex, SourcePart part,
+                         const InputSource& heard, std::string& why);
+
 // The file a player's changed controls live in: the game's user-data folder (UserDataDirectory(title), which makes it) and
 // controls.inputmap. Empty where the platform will not say. Only a game whose manifest names a map ever reads or writes it.
 std::string ControlOverridesPath(const std::string& title);

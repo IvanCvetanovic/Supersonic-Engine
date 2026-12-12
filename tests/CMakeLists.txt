@@ -279,6 +279,25 @@ if (SUPERSONIC_WERROR)
     endif()
 endif()
 
+# NOT a suite: a host that runs the real SupersonicApp in edit mode with the editor's INPUT MAP PANEL open on a map (card S12, stage D), so that a
+# scripted run (--hidden --frames N --screenshot-ui) shows the panel through ImGui's own Vulkan backend. The panel's rules are held by
+# test_inputmap (its model and a headless ImGui frame); whether it draws on the real window is not something a suite can see. Run by hand and by the
+# handoff (docs/planning/2026-12-09-s12-local-handoff.md); needs a window and a device like the hosts above.
+add_executable(inputmap_panel_host inputmap_panel_host.cpp)
+target_link_libraries(inputmap_panel_host PRIVATE SupersonicCore)
+if (MSVC)
+    target_compile_options(inputmap_panel_host PRIVATE /W4)
+else()
+    target_compile_options(inputmap_panel_host PRIVATE -Wall -Wextra)
+endif()
+if (SUPERSONIC_WERROR)
+    if (MSVC)
+        target_compile_options(inputmap_panel_host PRIVATE /WX)
+    else()
+        target_compile_options(inputmap_panel_host PRIVATE -Werror)
+    endif()
+endif()
+
 # NOT a suite: THE TRACE HOST of the simulation corpus (HU17, C0, FROZEN once it landed). The real SupersonicApp with
 # the observer tests/trace/TraceLayer.hpp and the corpus's extras (tests/trace/Extras.hpp) pushed, writing one text line per
 # tick and per frame to the file named by SUPERSONIC_TRACE, so that tools/verify-sim-corpus.sh can compare two builds of

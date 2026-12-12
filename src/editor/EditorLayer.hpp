@@ -14,6 +14,7 @@
 #include "editor/SceneHierarchyPanel.hpp"
 #include "editor/InspectorPanel.hpp"
 #include "editor/ContentBrowserPanel.hpp"
+#include "editor/InputMapPanel.hpp"
 #include "editor/ThumbnailCache.hpp"
 #include "editor/EditorCamera.hpp"
 #include "editor/EditHistory.hpp"
@@ -148,6 +149,14 @@ public:
     // Shared material assets, for the inspector's editor and the browser's
     // create/assign actions. Non-owning.
     void SetMaterialLibrary(MaterialLibrary* library);
+
+    // The Input Map panel (S12): opens a .inputmap file for editing (the content browser's double click, and Window > Input Map). Returns
+    // false, and says why in the status line, for a file that does not read. The watcher is the app's: an edit made to the open
+    // file in another program reaches the panel through NotifyAssetChanged.
+    bool OpenInputMap(const std::string& path);
+    void SetAssetWatcher(AssetWatcher* watcher) { m_inputMapPanel.SetAssetWatcher(watcher); }
+    void NotifyAssetChanged(const std::string& path) { m_inputMapPanel.OnFileChanged(path); }
+    InputMapPanel& GetInputMapPanel() { return m_inputMapPanel; }
     void SetAnimationLibrary(AnimationLibrary* library);
 
     // Last frame's culling counters, shown in the statistics panel.
@@ -221,6 +230,7 @@ private:
     SceneHierarchyPanel m_hierarchyPanel;
     InspectorPanel m_inspectorPanel;
     ContentBrowserPanel m_contentBrowserPanel;
+    InputMapPanel m_inputMapPanel;
 
     bool m_gameMode{false};
     float m_renderScale{1.0f};

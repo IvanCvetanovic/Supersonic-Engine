@@ -54,6 +54,7 @@ const char* iconForFile(const std::filesystem::path& path) {
     if (ext == ".scene" || ext == ".prefab")                               return ICON_FA_LAYER_GROUP;
     if (ext == ".vert" || ext == ".frag" || ext == ".spv")                 return ICON_FA_CODE;
     if (ext == ".svg")                                                     return ICON_FA_IMAGE;
+    if (ext == ".inputmap")                                                return ICON_FA_GEAR;
     return ICON_FA_FILE;
 }
 
@@ -85,6 +86,12 @@ std::string ContentBrowserPanel::ConsumeSceneClick() {
     std::string clicked;
     clicked.swap(m_clickedScene);
     return clicked;
+}
+
+std::string ContentBrowserPanel::ConsumeInputMapClick() {
+    std::string out;
+    out.swap(m_clickedInputMap);
+    return out;
 }
 
 // Creates assets/materials/Material_N.material, picking the first N that is
@@ -273,6 +280,16 @@ std::string ContentBrowserPanel::OnImGuiRender() {
                         }
                         if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left) && ImGui::IsItemHovered()) {
                             m_clickedScene = path.string();
+                        }
+                    }
+
+                    // An input map opens in the Input Map panel, which the editor owns.
+                    if (path.extension() == ".inputmap") {
+                        if (ImGui::IsItemHovered()) {
+                            ImGui::SetTooltip("Double-click to edit this input map");
+                        }
+                        if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left) && ImGui::IsItemHovered()) {
+                            m_clickedInputMap = path.string();
                         }
                     }
 
