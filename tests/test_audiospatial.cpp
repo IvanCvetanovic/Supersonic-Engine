@@ -957,6 +957,179 @@ static void testPlanarListenerIgnoresDepth() {
     CHECK_MSG(std::isfinite(across.pan) && std::abs(across.pan - 1.0f) < 1e-5f && std::abs(across.volume - 0.45f) < 1e-5f, "an axis across the plane is the default axis: " + std::to_string(across.pan));
 }
 
+// ---- S10: the cases the mutation sweep asked for ---------------------------------------------------------------
+//
+// Each is a defect that no earlier case failed (docs/planning/2026-12-12-s10-mutants/README.md names it by id).
+
+// The default listener's pose is where it is, normalised, and faces -Z of ITS OWN frame: this reads the whole pose.
+static void testAListenersPoseIsItsWorldPositionAndNormalisedAxes() {
+    const float yaw = 0.5f;
+    entt::registry registry;
+    const entt::entity listener = addListener(registry, glm::vec3(1.0f, 2.0f, -3.0f), yaw);
+    registry.get<TransformComponent>(listener).scale = glm::vec3(3.0f);
+    registry.get<AudioListenerComponent>(listener).space = ListenerSpace::PlaneXZ;
+    TransformSystem::UpdateWorldTransforms(registry);
+    const AudioListenerPose pose = AudioSystem::FindListener(registry);
+    // A turn of `yaw` about +Y takes +X to (cos, 0, -sin) and -Z to (-sin, 0, -cos).
+    const glm::vec3 right(std::cos(yaw), 0.0f, -std::sin(yaw));
+    const glm::vec3 forward(-std::sin(yaw), 0.0f, -std::cos(yaw));
+    CHECK_MSG(glm::length(pose.position - glm::vec3(1.0f, 2.0f, -3.0f)) < 1e-6f && glm::length(pose.right - right) < 1e-5f &&
+                  glm::length(pose.forward - forward) < 1e-5f && pose.space == ListenerSpace::PlaneXZ,
+              "the pose is the listener's position, its right and its forward as unit axes (scale 3 does not stretch them), and its space");
+
+    // A listener that is a child of a moved parent is where its WORLD matrix puts it.
+    entt::registry nested;
+    const entt::entity parent = nested.create();
+    nested.emplace<TransformComponent>(parent).position = glm::vec3(20.0f, 0.0f, 0.0f);
+    const entt::entity child = addListener(nested, glm::vec3(3.0f, 0.0f, 0.0f));
+    nested.emplace<HierarchyComponent>(child, parent);
+    TransformSystem::UpdateWorldTransforms(nested);
+    CHECK_MSG(glm::length(AudioSystem::FindListener(nested).position - glm::vec3(23.0f, 0.0f, 0.0f)) < 1e-6f,
+              "a listener under a moved parent is heard from where it is in the world (23), not from its local position (3)");
+    AudioEngine engine(headless(48000));
+    engine.AddClip("generated:saw", sawClip(4800));
+    const entt::entity entity = addSource(nested, "generated:saw", true, glm::vec3(26.0f, 0.0f, 0.0f));
+    nested.get<AudioSourceComponent>(entity).volume = 0.9f;
+    const Heard heard = hear(nested, engine);
+    CHECK_MSG(std::abs(heard.volume - 0.45f) < 1e-5f && std::abs(heard.pan - 1.0f) < 1e-5f, "so a source 3 to its right is at 1.5 / 3 of its volume: " + std::to_string(heard.volume));
+}
+
+static void testTheModelsEdgesAreDefinedNumbers() {
+    const AudioListenerPose listener;
+    const float nan = std::nanf("");
+
+    // A factor above one drives the linear model below zero: the attenuation is clamped to silence BEFORE it is mixed with the
+    // source's own volume, so a half-positional source falls to its unattenuated half and not to a smaller number.
+    const AudioSpatialResult over = AudioSystem::ComputeSpatial(listener, glm::vec3(80.4f, 0.0f, 0.0f), 0.5f, AudioRolloff::Linear, 3.0f, 2.0f, 100.0f);
+    CHECK_MSG(std::abs(over.gain - 0.5f) < 1e-6f, "blend 0.5, linear at factor 3: 1 - 0.5 + 0.5 * 0, not below it: " + std::to_string(over.gain));
+
+    // Inside the reference distance a large factor does not attenuate (the inverse formula goes negative there).
+    bool inside = true;
+    for (const float d : {0.0f, 0.1f, 1.0f, 1.5f}) {
+        for (const AudioRolloff model : {AudioRolloff::Inverse, AudioRolloff::Linear, AudioRolloff::Logarithmic, AudioRolloff::None}) {
+            inside = inside && AudioSystem::ComputeSpatial(listener, glm::vec3(d, 0.0f, 0.0f), 1.0f, model, 10.0f, 1.5f, 40.0f).gain == 1.0f;
+        }
+    }
+    CHECK_MSG(inside, "inside the reference distance every model is at full volume, whatever the factor");
+
+    // A planar XZ listener whose right axis lies in the XY plane has none in the ground plane: the default axis is used; a
+    // tilted one is projected.
+    AudioListenerPose ground;
+    ground.space = ListenerSpace::PlaneXZ;
+    ground.right = glm::vec3(0.0f, 1.0f, 0.0f);
+    CHECK_MSG(std::abs(AudioSystem::ComputeSpatial(ground, glm::vec3(3.0f, 7.0f, 4.0f), 1.0f, AudioRolloff::None, 1.0f, 1.5f, 40.0f).pan - 0.6f) < 1e-6f,
+              "an XZ listener with no right axis in the ground plane pans by the default one");
+    ground.right = glm::vec3(0.6f, 0.8f, 0.0f);
+    CHECK_MSG(std::abs(AudioSystem::ComputeSpatial(ground, glm::vec3(3.0f, 7.0f, 4.0f), 1.0f, AudioRolloff::None, 1.0f, 1.5f, 40.0f).pan - 0.6f) < 1e-6f,
+              "and a tilted one is projected into the plane and normalised (0.6, 0.8, 0) -> (1, 0, 0)");
+
+    // A reference distance of zero (or less, or not a number) is a tiny one, not a division by zero.
+    bool finite = true;
+    for (const AudioRolloff model : {AudioRolloff::Inverse, AudioRolloff::Linear, AudioRolloff::Logarithmic, AudioRolloff::None}) {
+        for (const float reference : {0.0f, -5.0f, nan}) {
+            const AudioSpatialResult r = AudioSystem::ComputeSpatial(listener, glm::vec3(3.0f, 0.0f, 0.0f), 1.0f, model, 1.0f, reference, 100.0f);
+            finite = finite && std::isfinite(r.gain) && r.gain >= 0.0f && r.gain <= 1.0f;
+        }
+    }
+    CHECK_MSG(finite, "a reference distance of zero, below zero or NaN makes a gain that is a number between 0 and 1 for every model");
+
+    // A negative factor is no attenuation (a factor of zero), a NaN one is the default factor of one, a NaN maximum is silence
+    // beyond the reference distance.
+    const auto gain = [&](float d, float factor, float reference, float maximum) {
+        return AudioSystem::ComputeSpatial(listener, glm::vec3(d, 0.0f, 0.0f), 1.0f, AudioRolloff::Inverse, factor, reference, maximum).gain;
+    };
+    CHECK_MSG(gain(10.0f, -1.0f, 2.0f, 100.0f) == 1.0f, "a negative rolloff factor is zero: the source does not get quieter with distance");
+    CHECK_MSG(std::abs(gain(10.0f, nan, 2.0f, 100.0f) - 0.2f) < 1e-6f, "a NaN rolloff factor is the default factor, 2 / (2 + 8)");
+    CHECK_MSG(gain(10.0f, 1.0f, 2.0f, nan) == 0.0f && gain(1.0f, 1.0f, 2.0f, nan) == 1.0f, "a NaN maximum distance is silence beyond the reference distance and full volume inside it");
+}
+
+// The source component's own rolloff model and factor reach the model.
+static void testAComponentSourcesRolloffAndFactorAreUsed() {
+    const auto heardAt = [](float d, AudioRolloff rolloff, float factor) {
+        AudioEngine engine(headless(48000));
+        engine.AddClip("generated:saw", sawClip(4800));
+        entt::registry registry;
+        addListener(registry, glm::vec3(0.0f));
+        const entt::entity entity = addSource(registry, "generated:saw", true, glm::vec3(d, 0.0f, 0.0f));
+        auto& source = registry.get<AudioSourceComponent>(entity);
+        source.volume = 0.9f;
+        source.rolloff = rolloff;
+        source.rolloffFactor = factor;
+        return hear(registry, engine);
+    };
+    // The default reference distance is 1.5 and the maximum 40, so 20 is below the tail band (36).
+    CHECK_MSG(std::abs(heardAt(20.0f, AudioRolloff::Inverse, 1.0f).volume - 0.9f * 1.5f / 20.0f) < 1e-5f, "the default is the inverse model at factor 1");
+    CHECK_MSG(std::abs(heardAt(20.0f, AudioRolloff::None, 1.0f).volume - 0.9f) < 1e-5f, "a source with no rolloff is as loud 20 away as it is authored");
+    CHECK_MSG(std::abs(heardAt(20.0f, AudioRolloff::Linear, 1.0f).volume - 0.9f * (1.0f - 18.5f / 38.5f)) < 1e-5f, "a linear one falls on a straight line to the maximum");
+    CHECK_MSG(std::abs(heardAt(10.0f, AudioRolloff::Inverse, 3.0f).volume - 0.9f * 1.5f / (1.5f + 3.0f * 8.5f)) < 1e-5f, "and a factor of 3 triples the distance past the reference");
+}
+
+// The engine's edges: a headless engine asked for no rate, a stall, and a refusal that must leave nothing behind.
+static void testTheHeadlessEngineDefaultsAClampsAStallAndRemembersNoRefusal() {
+    {
+        AudioEngineOptions options;
+        options.headless = true;
+        options.sampleRate = 0;
+        AudioEngine engine(options);
+        CHECK_MSG(engine.SampleRate() == 48000u, "a headless engine asked for no rate runs at 48 kHz");
+    }
+    {
+        AudioEngine engine(headless(48000));
+        CHECK_MSG(engine.PumpHeadlessFor(100.0) == 480000u && engine.HeadlessFramesPumped() == 480000u,
+                  "a stall of 100 seconds renders ten (480000 frames at 48 kHz), not all of it");
+        CHECK_MSG(engine.PumpHeadlessFor(std::nan("")) == 0u && engine.PumpHeadlessFor(-1.0) == 0u && engine.PumpHeadlessFor(0.0) == 0u, "and a NaN, a negative and a zero delta render nothing");
+    }
+    {
+        AudioEngine engine(headless(48000));
+        engine.AddClip("generated:long", sawClip(48000));
+        engine.SetMaxVoices(1);
+        AudioPlayParams important;
+        important.priority = 200;
+        AudioPlayParams minor;
+        minor.priority = 10;
+        AudioPlayStatus status = AudioPlayStatus::Started;
+        const AudioEngine::VoiceId held = engine.Play("generated:long", important, &status);
+        const AudioEngine::VoiceId refused = engine.Play("generated:long", minor, &status);
+        CHECK_MSG(held != AudioEngine::kInvalidVoice && refused == AudioEngine::kInvalidVoice && status == AudioPlayStatus::Refused, "a one-shot that loses the cap is refused");
+        CHECK_MSG(engine.PathOf(AudioEngine::kInvalidVoice).empty() && engine.ReapFinishedVoices() == 0u,
+                  "and the refusal registered no voice: nothing is reaped, and the invalid id has no path");
+    }
+}
+
+// A one-shot source whose file was changed on the very frame its voice ended plays the new file.
+static void testASourcePointedAtAnotherFileAsItsVoiceEndsPlaysTheNewOne() {
+    constexpr size_t N = 480;
+    AudioEngine engine(headless(48000));
+    engine.AddClip("generated:one", sawClip(N));
+    engine.AddClip("generated:two", sawClip(N));
+    entt::registry registry;
+    const entt::entity entity = addSource(registry, "generated:one", false);
+    auto& source = registry.get<AudioSourceComponent>(entity);
+    AudioSystem::Update(registry, engine, 0.016f);
+    CHECK(source.voice != AudioEngine::kInvalidVoice);
+    engine.PumpHeadless(N);                      // the voice has rendered its last frame; nothing has reaped it
+    source.soundFile = "generated:two";          // and the file is changed before the frame in which it is noticed
+    AudioSystem::Update(registry, engine, 0.016f);
+    CHECK_MSG(source.voice != AudioEngine::kInvalidVoice && engine.PathOf(source.voice) == "generated:two",
+              "the file that played was the first one, so the second is not 'already played': it plays");
+}
+
+// The wait of a refused loop counts down by the frame's time and by nothing else.
+static void testTheRetryWaitOfARefusedLoopDoesNotGrowOnABackwardsFrame() {
+    AudioEngine engine(headless(48000));
+    engine.AddClip("generated:loop", sawClip(4800));
+    entt::registry registry;
+    const entt::entity entity = addSource(registry, "generated:loop", true);
+    auto& source = registry.get<AudioSourceComponent>(entity);
+    source.retryAfter = 0.25f;
+    AudioSystem::Update(registry, engine, -1.0f);
+    CHECK_MSG(source.retryAfter == 0.25f && source.voice == AudioEngine::kInvalidVoice, "a negative frame time does not lengthen the wait");
+    AudioSystem::Update(registry, engine, std::nanf(""));
+    CHECK_MSG(source.retryAfter == 0.25f, "and a NaN one does not shorten it");
+    AudioSystem::Update(registry, engine, 0.1f);
+    CHECK_MSG(std::abs(source.retryAfter - 0.15f) < 1e-6f, "a frame of 0.1 s takes 0.1 s off it");
+}
+
 static void runTests() {
     testHeadlessEngineMixesAndFinishesWithoutADevice();
     testPlayParamsStartAVoiceWithItsPanAndGroup();
@@ -978,6 +1151,12 @@ static void runTests() {
     testSpatialBlendZeroIsUnattenuatedAndCentred();
     testAttenuationIsContinuousAtMaxDistance();
     testPlanarListenerIgnoresDepth();
+    testAListenersPoseIsItsWorldPositionAndNormalisedAxes();
+    testTheModelsEdgesAreDefinedNumbers();
+    testAComponentSourcesRolloffAndFactorAreUsed();
+    testTheHeadlessEngineDefaultsAClampsAStallAndRemembersNoRefusal();
+    testASourcePointedAtAnotherFileAsItsVoiceEndsPlaysTheNewOne();
+    testTheRetryWaitOfARefusedLoopDoesNotGrowOnABackwardsFrame();
 }
 
-TEST_MAIN("test_audiospatial", 187)
+TEST_MAIN("test_audiospatial", 212)

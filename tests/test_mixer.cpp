@@ -1416,6 +1416,225 @@ static void testAStolenOneShotFadesOutInsteadOfClicking() {
     CHECK_MSG(first[0] == s, "a stolen voice that had not been mixed leaves no trace");
 }
 
+// ---- S10: the cases the mutation sweep asked for ---------------------------------------------------------------
+//
+// Each is a defect that no earlier case failed (docs/planning/2026-12-12-s10-mutants/README.md names it by id).
+
+static void testAPanOutOfRangeIsTheNearestEndAtAddAndAtSet() {
+    const AudioClip clip = levelClip(12000, 4000);
+    for (const float wild : {2.0f, 7.5f, -3.0f, -100.0f}) {
+        const float edge = wild > 0.0f ? 1.0f : -1.0f;
+        AudioMixer wildMixer(48000, 2);
+        AudioMixer edgeMixer(48000, 2);
+        AudioPlayParams a;
+        a.volume = 0.8f;
+        a.pan = wild;
+        AudioPlayParams b = a;
+        b.pan = edge;
+        wildMixer.Add(clip, a);
+        edgeMixer.Add(clip, b);
+        CHECK_MSG(sameBits(render(wildMixer, 200, {64, 136}), render(edgeMixer, 200, {64, 136})),
+                  "a pan of " + std::to_string(wild) + " at Add is a pan of " + std::to_string(edge) + ", to the bit (a square root of a negative number is not a side)");
+    }
+    // The same through SetParameters, after a block was heard, so that the sides ramp.
+    AudioMixer wildMixer(48000, 2);
+    AudioMixer edgeMixer(48000, 2);
+    AudioPlayParams params;
+    params.volume = 0.8f;
+    const auto w = wildMixer.Add(clip, params);
+    const auto e = edgeMixer.Add(clip, params);
+    render(wildMixer, 32, {32});
+    render(edgeMixer, 32, {32});
+    wildMixer.SetParameters(w, 0.8f, 1.0f, 5.0f);
+    edgeMixer.SetParameters(e, 0.8f, 1.0f, 1.0f);
+    CHECK_MSG(sameBits(render(wildMixer, 300, {100, 200}), render(edgeMixer, 300, {100, 200})), "and a pan of 5 given to SetParameters is a pan of 1");
+}
+
+static void testTheCapsFadesAreStraightRampsInBothDirections() {
+    const AudioClip clip = levelClip(12000, 200000);
+    const float s = levelOf(12000);
+    AudioMixer mixer(48000, 1);
+    mixer.SetMaxVoices(1);
+    const auto first = mixer.Add(clip, capVoice(1.0f, 128, true));
+    oneBlock(mixer, 32);
+    const auto second = mixer.Add(clip, capVoice(1.0f, 200, true));   // more important: it takes the slot, and the first loop is held
+    CHECK(second != AudioMixer::kInvalidVoice && mixer.Stats().virtualised == 1);
+    std::vector<float> out(300, 0.0f);
+    mixer.Mix(out.data(), 300);
+    bool down = true;
+    for (size_t i = 0; i < out.size(); ++i) down = down && std::abs(out[i] - (s + s * rampValue(1.0f, 0.0f, static_cast<uint32_t>(i)))) < 1e-6f;
+    CHECK_MSG(down, "a loop the cap silences fades out on a straight line over 128 frames under the voice that took its slot");
+
+    mixer.Remove(second);
+    std::vector<float> back(300, 0.0f);
+    mixer.Mix(back.data(), 300);
+    bool up = true;
+    for (size_t i = 0; i < back.size(); ++i) up = up && std::abs(back[i] - s * rampValue(0.0f, 1.0f, static_cast<uint32_t>(i))) < 1e-6f;
+    CHECK_MSG(up && mixer.IsPlaying(first), "and when a slot frees it comes back on a straight line over 128 frames, from silence: no step either way");
+}
+
+static void testOnlyVoicesThatCanBeHeardHoldASlotOfTheCap() {
+    const AudioClip clip = levelClip(1000, 50000);
+    const AudioClip tiny = levelClip(1000, 4);
+    AudioPlayStatus status = AudioPlayStatus::Refused;
+
+    // Voices at volume zero hold none: with a cap of two, two silent loops and a third that is heard take nothing from anyone.
+    {
+        AudioMixer mixer(48000, 2);
+        mixer.SetMaxVoices(2);
+        mixer.Add(clip, capVoice(0.0f, 128, true));
+        mixer.Add(clip, capVoice(0.0f, 128, true));
+        const auto heard = mixer.Add(clip, capVoice(0.5f, 128, true), &status);
+        const AudioStats stats = mixer.Stats();
+        CHECK_MSG(heard != AudioMixer::kInvalidVoice && status == AudioPlayStatus::Started && stats.virtualised == 0 && stats.stolen == 0,
+                  "two voices at volume zero hold no slot: the third is heard and nothing was silenced");
+    }
+    // Voices that have finished hold none, reaped or not.
+    {
+        AudioMixer mixer(48000, 2);
+        mixer.SetMaxVoices(2);
+        mixer.Add(tiny, capVoice(0.5f, 128));
+        mixer.Add(tiny, capVoice(0.5f, 128));
+        oneBlock(mixer, 8);   // both have rendered their last frame; nobody has removed them
+        const auto next = mixer.Add(clip, capVoice(0.5f, 128), &status);
+        const AudioStats stats = mixer.Stats();
+        CHECK_MSG(next != AudioMixer::kInvalidVoice && status == AudioPlayStatus::Started && stats.stolen == 0 && stats.refused == 0,
+                  "two finished one-shots that are still in the list hold no slot: nothing was taken from");
+    }
+    // A voice fading out under its replacement holds none.
+    {
+        AudioMixer mixer(48000, 2);
+        mixer.SetMaxVoices(3);
+        mixer.Add(clip, capVoice(0.5f, 128));
+        const auto b = mixer.Add(clip, capVoice(0.5f, 128));
+        mixer.Add(clip, capVoice(0.5f, 128));
+        oneBlock(mixer, 8);
+        mixer.Add(clip, capVoice(0.5f, 200));   // takes the first one's place; the first fades out
+        CHECK_EQ(mixer.Stats().stolen, uint64_t{1});
+        mixer.Remove(b);                        // so of the four, two are heard and one fades: there is a free slot
+        const auto next = mixer.Add(clip, capVoice(0.5f, 128), &status);
+        const AudioStats stats = mixer.Stats();
+        CHECK_MSG(next != AudioMixer::kInvalidVoice && status == AudioPlayStatus::Started && stats.stolen == 1 && stats.refused == 0,
+                  "the voice that is fading out holds no slot: the newcomer takes the free one and nothing more is taken");
+    }
+}
+
+static void testAVoiceTheCapTookIsOutOfReachAndItsFadeDoesNotDependOnTheBlocks() {
+    const AudioClip clip = levelClip(12000, 100000);
+    auto build = [&](AudioMixer& mixer, bool poke) {
+        mixer.SetMaxVoices(1);
+        const auto victim = mixer.Add(clip, capVoice(1.0f, 128));
+        oneBlock(mixer, 32);
+        mixer.Add(clip, capVoice(1.0f, 128, false, AudioGroups::Ui));
+        if (poke) {
+            // Every call a caller can make with the id it was given: none of them reaches the voice that is fading out.
+            mixer.SetParameters(victim, 1.0f, 2.0f, 1.0f);
+            mixer.Remove(victim);
+        }
+        return victim;
+    };
+    AudioMixer plain(48000, 2);
+    AudioMixer poked(48000, 2);
+    const auto victim = build(plain, false);
+    build(poked, true);
+    CHECK_MSG(!poked.IsPlaying(victim) && poked.PositionOf(victim) == -1.0 && poked.VoiceCount() == 1u, "the voice the cap took is gone as far as every call is concerned");
+    CHECK_MSG(sameBits(render(plain, 400, {400}), render(poked, 400, {400})),
+              "a SetParameters or a Remove with its id changes nothing: it fades out exactly as it would have");
+
+    // And the fade is the same frames whatever the blocks: a voice swept at the first block would be cut at frame 1.
+    AudioMixer whole(48000, 2);
+    AudioMixer pieces(48000, 2);
+    build(whole, false);
+    build(pieces, false);
+    CHECK_MSG(sameBits(render(whole, 400, {400}), render(pieces, 400, {1, 17, 3, 50, 64, 37, 128})), "a fade that straddles blocks is the same bits as one rendered in a single block");
+}
+
+static void testAFreedSlotGoesToTheBestRankedHeldLoopThatCanBeHeard() {
+    const AudioClip a = levelClip(9000, 100000);
+    const AudioClip b = levelClip(5000, 100000);
+    const AudioClip c = levelClip(7000, 100000);
+    AudioMixer mixer(48000, 2);
+    mixer.SetMaxVoices(1);
+    const auto holder = mixer.Add(a, capVoice(0.5f, 250, true));
+    mixer.Add(a, capVoice(0.4f, 200, true));   // the older of two equals: clip a
+    mixer.Add(b, capVoice(0.4f, 200, true));   // the newer: clip b, so that which of them is heard is in the number
+    const auto silent = mixer.Add(c, capVoice(0.5f, 220, true));   // the most important of the held, and then turned to nothing
+    oneBlock(mixer, 8);
+    mixer.SetParameters(silent, 0.0f, 1.0f, 0.0f);
+    oneBlock(mixer, 8);
+    mixer.Remove(holder);
+    const std::vector<float> out = oneBlock(mixer, 300);
+    CHECK_MSG(std::abs(out[2 * 299] - (levelOf(9000) * leftSide(0.0f)) * 0.4f) < 1e-6f,
+              "the freed slot goes to the older of two equal loops, and not to a more important one that has gone silent (it could not use it)");
+    // The silent one was not handed the slot either, so turning it up again does not make a second voice under a cap of one.
+    mixer.SetParameters(silent, 0.5f, 1.0f, 0.0f);
+    oneBlock(mixer, 8);
+    const std::vector<float> later = oneBlock(mixer, 300);
+    CHECK_MSG(std::abs(later[2 * 299] - (levelOf(9000) * leftSide(0.0f)) * 0.4f) < 1e-6f && mixer.Stats().virtualVoices == 2,
+              "and turning that loop up again does not take a second slot: it is still held, with the other equal");
+}
+
+static void testASlotAFreeingCallMakesIsGivenAtOnce() {
+    const AudioClip a = levelClip(9000, 100000);
+    const AudioClip b = levelClip(5000, 100000);
+    const float sa = levelOf(9000) * leftSide(0.0f);
+    const float sb = levelOf(5000) * leftSide(0.0f);
+    const auto within = [](float x, float y) { return std::abs(x - y) < 1e-6f; };
+
+    // (1) the loop that held the slot is turned to nothing: the held loop's ramp starts at the next frame, not one block later.
+    {
+        AudioMixer mixer(48000, 2);
+        mixer.SetMaxVoices(1);
+        const auto holder = mixer.Add(a, capVoice(0.5f, 128, true));
+        mixer.Add(b, capVoice(0.4f, 10, true));
+        oneBlock(mixer, 8);
+        mixer.SetParameters(holder, 0.0f, 1.0f, 0.0f);
+        const std::vector<float> out = oneBlock(mixer, 128);
+        bool ok = true;
+        for (uint32_t i = 0; i < 128; ++i) ok = ok && within(out[2 * i], sa * 0.5f * rampValue(1.0f, 0.0f, i) + sb * 0.4f * rampValue(0.0f, 1.0f, i));
+        CHECK_MSG(ok, "SetParameters to volume zero gives the slot to a held loop at once");
+    }
+    // (2) the slot's group is taken to zero.
+    {
+        AudioMixer mixer(48000, 2);
+        mixer.SetMaxVoices(1);
+        mixer.Add(a, capVoice(0.5f, 128, true, AudioGroups::Music));
+        mixer.Add(b, capVoice(0.4f, 10, true, AudioGroups::Sfx));
+        oneBlock(mixer, 8);
+        mixer.SetGroupGain(AudioGroups::Music, 0.0f);
+        const std::vector<float> out = oneBlock(mixer, 128);
+        bool ok = true;
+        for (uint32_t i = 0; i < 128; ++i) ok = ok && within(out[2 * i], sa * 0.5f * rampValue(1.0f, 0.0f, i) + sb * 0.4f * rampValue(0.0f, 1.0f, i));
+        CHECK_MSG(ok, "SetGroupGain to zero gives the slot to a held loop at once");
+    }
+    // (3) the cap is raised.
+    {
+        AudioMixer mixer(48000, 2);
+        mixer.SetMaxVoices(1);
+        mixer.Add(a, capVoice(0.5f, 128, true));
+        mixer.Add(b, capVoice(0.4f, 10, true));
+        oneBlock(mixer, 8);
+        mixer.SetMaxVoices(2);
+        const std::vector<float> out = oneBlock(mixer, 128);
+        bool ok = true;
+        for (uint32_t i = 0; i < 128; ++i) ok = ok && within(out[2 * i], sa * 0.5f + sb * 0.4f * rampValue(0.0f, 1.0f, i));
+        CHECK_MSG(ok, "SetMaxVoices gives the new slot to a held loop at once");
+    }
+    // (4) the one-shot that held the slot ends: the held loop comes back from the block after the one that ended it.
+    {
+        const AudioClip shortClip = levelClip(9000, 200);
+        AudioMixer mixer(48000, 2);
+        mixer.SetMaxVoices(1);
+        mixer.Add(shortClip, capVoice(0.5f, 128));
+        mixer.Add(b, capVoice(0.4f, 10, true));
+        oneBlock(mixer, 200);   // the last frame of the one-shot
+        const std::vector<float> out = oneBlock(mixer, 128);
+        bool ok = true;
+        for (uint32_t i = 0; i < 128; ++i) ok = ok && within(out[2 * i], sb * 0.4f * rampValue(0.0f, 1.0f, i));
+        CHECK_MSG(ok, "a one-shot that ends in a block gives its slot to a held loop at the end of that block");
+    }
+}
+
 static void runTests() {
     testSilenceWithNoVoices();
     testASingleVoiceReachesTheOutput();
@@ -1446,7 +1665,13 @@ static void runTests() {
     testPromotionIsBestRankFirstAndOnlyIntoAFreeSlot();
     testTheCeilingRefusesEveryNewcomerAndFinishedVoicesDoNotCountTowardIt();
     testAStolenOneShotFadesOutInsteadOfClicking();
+    testAPanOutOfRangeIsTheNearestEndAtAddAndAtSet();
+    testTheCapsFadesAreStraightRampsInBothDirections();
+    testOnlyVoicesThatCanBeHeardHoldASlotOfTheCap();
+    testAVoiceTheCapTookIsOutOfReachAndItsFadeDoesNotDependOnTheBlocks();
+    testAFreedSlotGoesToTheBestRankedHeldLoopThatCanBeHeard();
+    testASlotAFreeingCallMakesIsGivenAtOnce();
 }
 
-// 190 as it was, plus the 108 checks S10's voice core added and the 82 its voice cap added (the executable prints 489).
-TEST_MAIN("test_mixer", 380)
+// 190 before S10; the floor is what the executable prints now (510), S10's mutation pass included, so a case that stops running is seen.
+TEST_MAIN("test_mixer", 510)
