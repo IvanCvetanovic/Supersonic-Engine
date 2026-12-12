@@ -2157,6 +2157,67 @@ static void runMp3Tests() {
     testAnMp3IsRecognisedWhateverTheCaseOfItsName();
 }
 
+// The Windows A/B (S10 step 5), and any listening check of a backend: `--play <file> <seconds> [pan] [loop]` opens the REAL
+// output device, plays one file for that long, and says what happened. It is not a check and counts nothing. A
+// loopback capture of one run is what is compared with another: the old per-voice XAudio2 backend (build this file
+// against the commit before step 5's, whose engine API it uses unchanged) against the output device that pulls from the
+// mixer, for the RMS of an unpanned mono and stereo clip, the start latency and, with `loop` and 600 seconds, a ten
+// minute run in which the log must hold no "ran dry" line. Exit 0: a voice started and played; 1: the engine refused it;
+// 2: the command line; 77: there is no output device here (NOT CHECKED, never a pass).
+static int runPlay(const char* file, const char* secondsText, const char* panText, bool loop) {
+    char* end = nullptr;
+    const double seconds = std::strtod(secondsText, &end);
+    float pan = 0.0f;
+    bool panOk = true;
+    if (panText) {
+        char* panEnd = nullptr;
+        pan = std::strtof(panText, &panEnd);
+        panOk = panEnd != panText && *panEnd == '\0' && std::isfinite(pan) && pan >= -1.0f && pan <= 1.0f;
+    }
+    if (end == secondsText || *end != '\0' || !(seconds > 0.0) || seconds > 3600.0 || !panOk) {
+        std::printf("usage: test_audio --play <file> <seconds 0..3600> [pan -1..1] [loop]\n");
+        return 2;
+    }
+
+    AudioEngine engine;
+    std::printf("AudioEngine: %s\n", engine.GetStatus().c_str());
+    if (!engine.IsAvailable() || engine.IsHeadless()) {
+        std::printf("NOT CHECKED: there is no audio output device on this machine.\n");
+        return 77;
+    }
+
+    AudioPlayParams params;
+    params.loop = loop;
+    params.pan = pan;
+    AudioPlayStatus status = AudioPlayStatus::Started;
+    const AudioEngine::VoiceId voice = engine.Play(file, params, &status);
+    if (voice == AudioEngine::kInvalidVoice) {
+        std::printf("FAIL: Play(%s) was refused, status %d (0 Started, 1 Virtualised, 2 NoDevice, 3 ClipUnavailable, 4 Refused)\n", file,
+                    static_cast<int>(status));
+        return 1;
+    }
+    std::printf("playing %s for up to %.1f s, pan %.2f%s\n", file, seconds, static_cast<double>(pan), loop ? ", looping" : "");
+
+    const auto begin = std::chrono::steady_clock::now();
+    bool endedByItself = false;
+    while (std::chrono::duration<double>(std::chrono::steady_clock::now() - begin).count() < seconds) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        if (!engine.IsVoicePlaying(voice)) {
+            endedByItself = true;
+            break;
+        }
+    }
+    const double played = std::chrono::duration<double>(std::chrono::steady_clock::now() - begin).count();
+    // The mixer says a one-shot is over a device block before the device has played it out; the tail is let finish.
+    if (endedByItself) std::this_thread::sleep_for(std::chrono::milliseconds(250));
+
+    const AudioStats stats = engine.GetStats();
+    std::printf("%s after %.2f s: %u voice(s), peak %u, %llu stolen, %llu refused. Any 'ran dry' line above is an underrun.\n",
+                endedByItself ? "ended by itself" : "stopped", played, stats.voices, stats.peakVoices,
+                static_cast<unsigned long long>(stats.stolen), static_cast<unsigned long long>(stats.refused));
+    return 0;
+}
+
 // The floor is what runs WITHOUT an output device: 54 checks, where a machine
 // with one runs more. The voice cases above say they are not counted in it, and
 // until this number agreed with them a machine with no sound card - a Linux CI
@@ -2185,12 +2246,24 @@ static void runMp3Tests() {
 //
 // Written by hand rather than with TEST_MAIN so the executable takes an argument:
 // `--mp3-dir <folder>` is the manual mode above, and with no argument (how ctest
-// runs it) nothing extra happens.
+// runs it) nothing extra happens. `--play <file> <seconds> [pan] [loop]` is the second manual mode (S10 step 5): one
+// file on the real device, for a loopback capture.
 int main(int argc, char** argv) {
     if (argc >= 2) {
         if (argc == 3 && std::strcmp(argv[1], "--mp3-dir") == 0) return runMp3Directory(argv[2]);
+        if (argc >= 4 && argc <= 6 && std::strcmp(argv[1], "--play") == 0) {
+            // The optional words may come in either order after the seconds: a number is the pan, "loop" is the loop.
+            const char* pan = nullptr;
+            bool loop = false;
+            for (int i = 4; i < argc; ++i) {
+                if (std::strcmp(argv[i], "loop") == 0) loop = true;
+                else pan = argv[i];
+            }
+            return runPlay(argv[2], argv[3], pan, loop);
+        }
         std::printf("usage: test_audio                  run the suite\n"
-                    "       test_audio --mp3-dir <dir>  decode every .mp3 in <dir> and report\n");
+                    "       test_audio --mp3-dir <dir>  decode every .mp3 in <dir> and report\n"
+                    "       test_audio --play <file> <seconds> [pan] [loop]  play one file on the real device (the Windows A/B)\n");
         return 2;
     }
     runTests();

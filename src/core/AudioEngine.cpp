@@ -11,6 +11,10 @@
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <xaudio2.h>
+
+#include <atomic>
+#include <string>
+#include <thread>
 #elif defined(SUPERSONIC_AUDIO_ALSA)
 #include <alsa/asoundlib.h>
 
@@ -47,124 +51,153 @@ namespace Supersonic {
 #if defined(_WIN32)
 
 // ---------------------------------------------------------------------------
-// XAudio2 backend. Ships with Windows, so this adds no third-party dependency.
+// XAudio2 backend, as an OUTPUT DEVICE (S10). It used to keep one XAudio2 source voice per sound and let XAudio2
+// sum them, which made Windows the one platform whose voices did not live in AudioMixer: the ramps, the groups, the
+// voice cap and the virtual voices would each have had to be written twice, the second copy untestable anywhere but
+// on a Windows machine. Now it is what ALSA, AAudio and CoreAudio are: one stream that something else fills. XAudio2
+// ships with Windows, so this still adds no third-party dependency.
+//
+// THE SHAPE. One source voice (16-bit PCM at 48 kHz, stereo, or mono when the mastering voice has a single input
+// channel) is fed from the engine's mixer through three buffers of 480 frames, 10 ms each. A small FEEDER THREAD
+// waits on an event that IXAudio2VoiceCallback::OnBufferEnd sets (with a 20 ms timeout as a safety), asks the voice
+// how many buffers are still queued, and for each free one calls AudioMixer::MixInt16 into it and submits it. The
+// callback does nothing but signal, so nothing here depends on which XAudio2 calls are legal inside one. XAudio2
+// resamples 48 kHz to whatever rate the device runs at, and a mastering voice with more than two channels gets the
+// stereo image on its front pair by XAudio2's own default routing.
+//
+// WRITTEN FROM THE DOCUMENTATION AND NEVER BUILT OR RUN: the cloud that wrote it has no MSVC, no Windows SDK and no
+// sound card. docs/planning/2026-12-12-s10-local-handoff.md is the list of what has to be done with it on a Windows
+// machine (build it, then listen).
 // ---------------------------------------------------------------------------
-struct AudioEngine::Impl {
+namespace {
+constexpr uint32_t kOutputRate = 48000;
+// About 10 ms, which is also how much XAudio2 processes at a time, so a buffer is the unit of its own progress.
+constexpr UINT32 kPeriodFrames = 480;
+constexpr UINT32 kPeriodCount = 3;
+// The feeder wakes at least this often whether or not a buffer ended: a lost signal costs a late refill, not a hang.
+constexpr DWORD kFeederWaitMilliseconds = 20;
+} // namespace
+
+struct AudioEngine::Impl final : public IXAudio2VoiceCallback {
     IXAudio2* xaudio{nullptr};
     IXAudio2MasteringVoice* master{nullptr};
+    IXAudio2SourceVoice* source{nullptr};
+    HANDLE bufferEnded{nullptr};   // auto-reset: set by OnBufferEnd, waited on by the feeder
     bool comInitialised{false};
 
-    struct Voice {
-        IXAudio2SourceVoice* source{nullptr};
-        uint16_t channels{1};
-    };
-    std::unordered_map<VoiceId, Voice> voices;
-    VoiceId nextId{1};
+    AudioMixer* mixer{nullptr};    // the engine's, set before the feeder starts and never changed after
+    uint16_t channels{2};
+    std::vector<int16_t> periods;  // kPeriodCount blocks of kPeriodFrames * channels samples, submitted in turn
+    UINT32 nextPeriod{0};
+    std::thread thread;
+    std::atomic<bool> running{false};
+    std::atomic<uint32_t> ranDry{0};   // refills that found no buffer queued at all: the device heard silence
 
-    ~Impl() {
-        for (auto& [id, voice] : voices) {
-            if (voice.source) {
-                voice.source->Stop(0);
-                voice.source->DestroyVoice();
+    // --- IXAudio2VoiceCallback: only the end of a buffer matters, and all it does is wake the feeder. ---
+    void STDMETHODCALLTYPE OnBufferEnd(void*) override { SetEvent(bufferEnded); }
+    void STDMETHODCALLTYPE OnVoiceProcessingPassStart(UINT32) override {}
+    void STDMETHODCALLTYPE OnVoiceProcessingPassEnd() override {}
+    void STDMETHODCALLTYPE OnStreamEnd() override {}
+    void STDMETHODCALLTYPE OnBufferStart(void*) override {}
+    void STDMETHODCALLTYPE OnLoopEnd(void*) override {}
+    void STDMETHODCALLTYPE OnVoiceError(void*, HRESULT) override {}
+
+    // Fills the next block from the mixer and hands it to the voice. The block being overwritten was submitted
+    // kPeriodCount submissions ago, and buffers finish in the order they were submitted, so it is free whenever fewer
+    // than kPeriodCount are queued, which is the only time this is called.
+    bool submitNext() {
+        int16_t* block = periods.data() + static_cast<size_t>(nextPeriod) * kPeriodFrames * channels;
+        mixer->MixInt16(block, kPeriodFrames);
+
+        XAUDIO2_BUFFER buffer{};
+        buffer.AudioBytes = kPeriodFrames * channels * static_cast<UINT32>(sizeof(int16_t));
+        buffer.pAudioData = reinterpret_cast<const BYTE*>(block);
+        // No END_OF_STREAM: the voice is never meant to end, and one marked so would stop when it ran dry.
+        if (FAILED(source->SubmitSourceBuffer(&buffer))) return false;
+
+        nextPeriod = (nextPeriod + 1) % kPeriodCount;
+        return true;
+    }
+
+    void feed() {
+        // Thirty milliseconds of buffer is little on a busy desktop; a feeder that is run promptly when it wakes is what
+        // keeps it enough. (Not measured: the 10 minute run in the S10 handoff is what says whether this is needed.)
+        SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL);
+
+        while (running.load(std::memory_order_acquire)) {
+            WaitForSingleObject(bufferEnded, kFeederWaitMilliseconds);
+            if (!running.load(std::memory_order_acquire)) break;
+
+            XAUDIO2_VOICE_STATE state{};
+            source->GetState(&state, XAUDIO2_VOICE_NOSAMPLESPLAYED);
+            if (state.BuffersQueued == 0) ranDry.fetch_add(1, std::memory_order_relaxed);
+
+            // More than one may be free when this thread was late: refill them all before waiting again.
+            for (UINT32 queued = state.BuffersQueued; queued < kPeriodCount; ++queued) {
+                if (!submitNext()) {
+                    SUPERSONIC_LOG_ERROR("AudioEngine") << "SubmitSourceBuffer failed; the XAudio2 output has stopped." << std::endl;
+                    return;
+                }
             }
         }
-        voices.clear();
+    }
 
+    // Creates the source voice, queues the first three blocks and starts the feeder. False, with `why` saying what,
+    // when the device would not take it; whatever was made is released by the destructor.
+    bool start(AudioMixer* fed, uint16_t outputChannels, std::string& why) {
+        mixer = fed;
+        channels = outputChannels;
+        periods.assign(static_cast<size_t>(kPeriodCount) * kPeriodFrames * channels, int16_t{0});
+
+        bufferEnded = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+        if (!bufferEnded) { why = "CreateEvent failed"; return false; }
+
+        WAVEFORMATEX format{};
+        format.wFormatTag = WAVE_FORMAT_PCM;
+        format.nChannels = channels;
+        format.nSamplesPerSec = kOutputRate;
+        format.wBitsPerSample = 16;
+        format.nBlockAlign = static_cast<WORD>(channels * (format.wBitsPerSample / 8));
+        format.nAvgBytesPerSec = format.nSamplesPerSec * format.nBlockAlign;
+        format.cbSize = 0;
+
+        HRESULT hr = xaudio->CreateSourceVoice(&source, &format, 0, XAUDIO2_DEFAULT_FREQ_RATIO, this);
+        if (FAILED(hr)) { why = "CreateSourceVoice failed (hr=" + std::to_string(static_cast<long>(hr)) + ")"; return false; }
+
+        // Queued before Start, so the voice never begins on nothing; the mixer renders silence until a sound is added.
+        for (UINT32 i = 0; i < kPeriodCount; ++i) {
+            if (!submitNext()) { why = "SubmitSourceBuffer failed"; return false; }
+        }
+
+        hr = source->Start(0);
+        if (FAILED(hr)) { why = "Start failed (hr=" + std::to_string(static_cast<long>(hr)) + ")"; return false; }
+
+        running.store(true, std::memory_order_release);
+        thread = std::thread([this] { feed(); });
+        return true;
+    }
+
+    ~Impl() {
+        // The feeder first: it is the only thing that touches the source voice and the mixer from another thread.
+        running.store(false, std::memory_order_release);
+        if (bufferEnded) SetEvent(bufferEnded);
+        if (thread.joinable()) thread.join();
+
+        // DestroyVoice waits for a callback in flight, and this object is the callback, so it is destroyed after them.
+        if (source) {
+            source->Stop(0);
+            source->FlushSourceBuffers();
+            source->DestroyVoice();
+        }
         if (master) master->DestroyVoice();
         if (xaudio) xaudio->Release();
         if (comInitialised) CoUninitialize();
-    }
+        if (bufferEnded) CloseHandle(bufferEnded);
 
-    // THE PER-VOICE PATH, until the mixer becomes the one place voices live on Windows too (S10 step 5):
-    // one XAudio2 source voice per sound, summed by XAudio2. The engine reaches it only when it has no
-    // mixer, which is a device engine; a headless engine has a mixer on every platform and never does.
-    VoiceId play(const AudioClip& clip, const std::string& path, bool loop, float volume, float pitch) {
-        WAVEFORMATEX format{};
-        format.wFormatTag = clip.bitsPerSample == 32 ? WAVE_FORMAT_IEEE_FLOAT : WAVE_FORMAT_PCM;
-        format.nChannels = clip.channels;
-        format.nSamplesPerSec = clip.sampleRate;
-        format.wBitsPerSample = clip.bitsPerSample;
-        format.nBlockAlign = static_cast<WORD>(clip.channels * (clip.bitsPerSample / 8));
-        format.nAvgBytesPerSec = clip.sampleRate * format.nBlockAlign;
-        format.cbSize = 0;
-
-        IXAudio2SourceVoice* source = nullptr;
-        if (FAILED(xaudio->CreateSourceVoice(&source, &format))) {
-            SUPERSONIC_LOG_ERROR("AudioEngine") << "CreateSourceVoice failed for " << path << std::endl;
-            return kInvalidVoice;
+        if (const uint32_t dry = ranDry.load(std::memory_order_relaxed); dry > 0) {
+            SUPERSONIC_LOG_WARN("AudioEngine") << "The XAudio2 output ran dry " << dry << " time(s): the feeder was later than "
+                                               << (kPeriodCount * kPeriodFrames * 1000u / kOutputRate) << " ms." << std::endl;
         }
-
-        XAUDIO2_BUFFER buffer{};
-        buffer.AudioBytes = static_cast<UINT32>(clip.pcm.size());
-        buffer.pAudioData = clip.pcm.data();
-        buffer.Flags = XAUDIO2_END_OF_STREAM;
-        buffer.LoopCount = loop ? XAUDIO2_LOOP_INFINITE : 0;
-
-        if (FAILED(source->SubmitSourceBuffer(&buffer))) {
-            source->DestroyVoice();
-            SUPERSONIC_LOG_ERROR("AudioEngine") << "SubmitSourceBuffer failed for " << path << std::endl;
-            return kInvalidVoice;
-        }
-
-        source->SetVolume(std::clamp(volume, 0.0f, 1.0f));
-        source->SetFrequencyRatio(std::clamp(pitch, 0.5f, 2.0f));
-
-        if (FAILED(source->Start(0))) {
-            source->DestroyVoice();
-            return kInvalidVoice;
-        }
-
-        const VoiceId id = nextId++;
-        voices[id] = Voice{ source, clip.channels };
-        return id;
-    }
-
-    void stop(VoiceId voice) {
-        auto it = voices.find(voice);
-        if (it == voices.end()) return;
-
-        if (it->second.source) {
-            it->second.source->Stop(0);
-            it->second.source->FlushSourceBuffers();
-            it->second.source->DestroyVoice();
-        }
-        voices.erase(it);
-    }
-
-    void setParameters(VoiceId voice, float volume, float pitch, float pan) {
-        auto it = voices.find(voice);
-        if (it == voices.end() || !it->second.source) return;
-
-        it->second.source->SetVolume(std::clamp(volume, 0.0f, 1.0f));
-        it->second.source->SetFrequencyRatio(std::clamp(pitch, 0.5f, 2.0f));
-
-        // Constant-power pan across a stereo master. Mono sources feed both output
-        // channels; stereo sources are attenuated per side.
-        XAUDIO2_VOICE_DETAILS masterDetails{};
-        master->GetVoiceDetails(&masterDetails);
-        if (masterDetails.InputChannels < 2) return;
-
-        const float clamped = std::clamp(pan, -1.0f, 1.0f);
-        const float left = std::sqrt(0.5f * (1.0f - clamped));
-        const float right = std::sqrt(0.5f * (1.0f + clamped));
-
-        if (it->second.channels == 1) {
-            float matrix[2] = { left, right };
-            it->second.source->SetOutputMatrix(nullptr, 1, 2, matrix);
-        } else {
-            // 2 in, 2 out: keep the stereo image but weight each side.
-            float matrix[4] = { left, 0.0f, 0.0f, right };
-            it->second.source->SetOutputMatrix(nullptr, 2, 2, matrix);
-        }
-    }
-
-    bool isPlaying(VoiceId voice) const {
-        auto it = voices.find(voice);
-        if (it == voices.end() || !it->second.source) return false;
-
-        XAUDIO2_VOICE_STATE state{};
-        it->second.source->GetState(&state);
-        return state.BuffersQueued > 0;
     }
 };
 
@@ -193,9 +226,26 @@ AudioEngine::AudioEngine(const AudioEngineOptions& options) : m_impl(std::make_u
         return;
     }
 
+    // The mixer takes the device's channel count, which is why it is made here and not before the device: a mono
+    // device is fed mono, and anything with more channels is fed stereo and routed by XAudio2.
+    XAUDIO2_VOICE_DETAILS masterDetails{};
+    m_impl->master->GetVoiceDetails(&masterDetails);
+    const uint16_t channels = masterDetails.InputChannels == 1 ? uint16_t{1} : uint16_t{2};
+
+    m_mixer = std::make_unique<AudioMixer>(kOutputRate, channels);
+    std::string why;
+    if (!m_impl->start(m_mixer.get(), channels, why)) {
+        // Nothing has started a thread, so the mixer can go; the destructor of Impl releases what was made.
+        m_mixer.reset();
+        m_status = "XAudio2 output device failed: " + why;
+        SUPERSONIC_LOG_ERROR("AudioEngine") << m_status << std::endl;
+        return;
+    }
+
     m_available = true;
     m_status = "XAudio2 output device ready";
-    SUPERSONIC_LOG_INFO("AudioEngine") << m_status << "." << std::endl;
+    SUPERSONIC_LOG_INFO("AudioEngine") << m_status << " (" << kOutputRate << " Hz, " << channels << " channel(s), "
+                                       << kPeriodCount << " x " << kPeriodFrames << " frames)." << std::endl;
 }
 
 AudioEngine::~AudioEngine() = default;
@@ -842,16 +892,6 @@ AudioEngine::VoiceId AudioEngine::playImpl(const std::string& path, const AudioP
     const AudioClip* clip = LoadClip(path);
     if (!clip) return kInvalidVoice;
 
-#if defined(_WIN32)
-    // The device engine on Windows still keeps one XAudio2 source voice per sound; a headless engine has a mixer.
-    if (!m_mixer) {
-        status = AudioPlayStatus::Started;
-        const VoiceId voice = m_impl->play(*clip, path, params.loop, params.volume, params.pitch);
-        if (voice != kInvalidVoice && params.pan != 0.0f) m_impl->setParameters(voice, params.volume, params.pitch, params.pan);
-        if (voice == kInvalidVoice) status = AudioPlayStatus::ClipUnavailable;
-        return voice;
-    }
-#endif
     // m_clips is an unordered_map, whose nodes keep their addresses when other entries are inserted, so this
     // pointer stays valid for the audio thread even as more clips are loaded.
     status = AudioPlayStatus::Started;
@@ -860,25 +900,16 @@ AudioEngine::VoiceId AudioEngine::playImpl(const std::string& path, const AudioP
 
 void AudioEngine::stopImpl(VoiceId voice) {
     if (!m_available) return;
-#if defined(_WIN32)
-    if (!m_mixer) { m_impl->stop(voice); return; }
-#endif
     m_mixer->Remove(voice);
 }
 
 void AudioEngine::SetVoiceParameters(VoiceId voice, float volume, float pitch, float pan) {
     if (!m_available) return;
-#if defined(_WIN32)
-    if (!m_mixer) { m_impl->setParameters(voice, volume, pitch, pan); return; }
-#endif
     m_mixer->SetParameters(voice, volume, pitch, pan);
 }
 
 bool AudioEngine::IsVoicePlaying(VoiceId voice) const {
     if (!m_available) return false;
-#if defined(_WIN32)
-    if (!m_mixer) return m_impl->isPlaying(voice);
-#endif
     return m_mixer->IsPlaying(voice);
 }
 

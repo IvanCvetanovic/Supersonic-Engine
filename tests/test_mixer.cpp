@@ -1,7 +1,7 @@
 // Regression tests for the software mixer.
 //
-// The mixer is what makes audio possible off Windows: XAudio2 sums voices
-// itself, ALSA and CoreAudio hand you one stream and expect the summing to have
+// The mixer is where every voice lives, on every platform (S10): XAudio2, ALSA,
+// AAudio and CoreAudio hand you one stream and expect the summing to have
 // already happened. It has no platform header in it, so all of it is testable
 // without an output device - which is the whole reason it is a separate class
 // rather than code inside each backend.

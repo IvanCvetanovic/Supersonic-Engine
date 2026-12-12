@@ -19,18 +19,18 @@ float numberOr(float value, float fallback);
 
 // Software mixer: many voices in, one interleaved stereo stream out.
 //
-// ALSA, AAudio and CoreAudio give you one output stream and expect you to have
-// already summed everything into it, so they need a mixer, and there is no reason
-// for each of them to have its own. This is that mixer, with no platform header in
-// sight, which is also what makes it testable without an audio device: an
-// AudioEngine OWNS one (S10), and a headless engine is nothing but one, pumped by
-// hand. (XAudio2 sums voices itself, and the Windows device engine still hands it
-// one source voice per sound until it too becomes an output device that pulls from
-// this.)
+// ALSA, AAudio, CoreAudio and, since S10, XAudio2 give you one output stream and
+// expect you to have already summed everything into it, so they need a mixer, and
+// there is no reason for each of them to have its own. This is that mixer, with no
+// platform header in sight, which is also what makes it testable without an audio
+// device: an AudioEngine OWNS one on every platform, the backend is only the thing
+// that pulls from it, and a headless engine is nothing but one, pumped by hand.
+// (Windows used to hand XAudio2 one source voice per sound and let it do the
+// summing; that second implementation is gone.)
 //
-// Semantics deliberately match the XAudio2 path so a sound behaves the same on
-// every platform: volume clamped to [0, 1], pitch as a frequency ratio clamped
-// to [0.5, 2], and constant-power panning.
+// Semantics deliberately match what the XAudio2 per-voice path did, so a sound
+// behaves the same on every platform: volume clamped to [0, 1], pitch as a
+// frequency ratio clamped to [0.5, 2], and constant-power panning.
 //
 // THE VOICE CORE (S10)
 //  - Voices are summed in id order. Ids only increase, so appending keeps the list sorted, and the float sum of
@@ -90,7 +90,7 @@ public:
     void SetParameters(VoiceId voice, float volume, float pitch, float pan);
 
     // False once a non-looping voice has rendered its last frame, and for an id that is not in the mixer.
-    // Matches XAudio2's BuffersQueued check, which is what AudioSystem uses to notice a one-shot has finished.
+    // What AudioSystem uses to notice a one-shot has finished (it was XAudio2's BuffersQueued check on the old Windows path).
     bool IsPlaying(VoiceId voice) const;
 
     // Where a voice's cursor is, in SOURCE frames (fractional: pitch and rate conversion are one operation),

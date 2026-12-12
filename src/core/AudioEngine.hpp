@@ -166,8 +166,9 @@ public:
     // voices owned by an AudioSourceComponent. So a game that plays
     // fire-and-forget one-shots, which is what an event-driven sound design IS,
     // accumulated a live backend voice and a map entry per sound for the whole
-    // session. On Win32 that is an IXAudio2SourceVoice each, all of them in the
-    // mixer graph, all of them finished.
+    // session. On Win32, before the mixer hosted every voice, that was an
+    // IXAudio2SourceVoice each, all of them in the XAudio2 graph, all of them
+    // finished; now it is a mixer voice and a map entry each.
     //
     // It went unnoticed because nothing in the tree played a sound that way:
     // the engine's own path is components, and the one game in the tree had not
@@ -193,12 +194,12 @@ public:
     // holding those handles can forget them.
     //
     // This is the ONLY safe way to make a clip droppable. A voice reads the
-    // clip's sample buffer directly - XAudio2 was handed clip->pcm.data() and
-    // reads it from its own thread until the buffer ends, and the software
-    // mixer keeps a const AudioClip* whose contract is written down as "the
-    // clip must outlive the voice". Both mean an erase while something is
-    // playing is a read of freed memory on an audio thread, which is a crash
-    // with no stack anyone can read.
+    // clip's sample buffer directly: the mixer keeps a const AudioClip* whose
+    // contract is written down as "the clip must outlive the voice", and reads
+    // it from the audio thread. An erase while something is playing is a read
+    // of freed memory on that thread, which is a crash with no stack anyone can
+    // read. (Before S10 the Windows path handed XAudio2 clip->pcm.data() with
+    // the same hazard.)
     std::vector<VoiceId> StopVoicesUsing(const std::string& path);
 
     // Drops a cached clip so the next Play re-reads it from disk.
@@ -239,10 +240,10 @@ private:
     std::string m_status{"not initialised"};
     std::unordered_map<std::string, AudioClip> m_clips;
 
-    // THE ONE PLACE VOICES LIVE (on every platform but Windows until its output device lands: the Windows
-    // device engine still keeps a source voice per sound). Made once the device has said what rate it runs
-    // at, or at once for a headless engine; null for an engine with no device. Declared before m_impl so the
-    // device, whose thread or callback reads the mixer, is gone before the mixer is.
+    // THE ONE PLACE VOICES LIVE, on every platform. Made once the device has said what rate it runs at (or
+    // what channel count, on Windows), or at once for a headless engine; null for an engine with no device.
+    // Declared before m_impl so the device, whose thread or callback reads the mixer, is gone before the
+    // mixer is.
     std::unique_ptr<AudioMixer> m_mixer;
 
     // At the end of a run, one line in the log if the voice cap did anything (declared after the mixer so it is

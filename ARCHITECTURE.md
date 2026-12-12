@@ -341,9 +341,9 @@ problem whenever the count happens to match, which for a re-export is almost
 always.
 
 An **audio clip** cannot be dropped at all while it is playing. A voice reads its
-sample buffer directly — XAudio2 is handed `clip->pcm.data()` and reads it from
-its own thread, and the software mixer keeps a `const AudioClip*` whose contract
-is "the clip must outlive the voice". So `AudioSystem::ReloadClip` stops the
+sample buffer directly — the mixer keeps a `const AudioClip*` and reads it from
+the audio thread (before S10 the Windows path handed XAudio2 `clip->pcm.data()`
+with the same hazard), and its contract is "the clip must outlive the voice". So `AudioSystem::ReloadClip` stops the
 voices, then drops the clip, then clears the handles the components hold; every
 other order is either the use-after-free or a voice that can no longer be
 stopped. Which voices to stop is answered by `AudioEngine`, which records what
@@ -3679,9 +3679,12 @@ passes, because `RenderSystem::SyncResources` is what reaches
 
 **Threads that exist but are not the pool.** `AudioEngine`'s ALSA backend spawns
 its own writer thread, which pulls from `AudioMixer` while the main thread adds
-and stops voices — that is the entire reason `AudioMixer` is mutex-guarded. The
-Windows backend spawns no thread of its own and constructs no mixer; XAudio2 does
-that summing internally, behind per-sound source voices. `AudioMixer` itself is
+and stops voices — that is the entire reason `AudioMixer` is mutex-guarded. Since
+S10 the Windows backend does the same: it spawns a small feeder thread that tops
+up three 10 ms buffers of one XAudio2 source voice from `AudioMixer::MixInt16`
+(it used to spawn none and construct no mixer, with XAudio2 summing per-sound source
+voices internally; that second implementation is gone). AAudio and CoreAudio pull
+from their own callback threads. `AudioMixer` itself is
 compiled on every platform — it carries no platform header, which is what lets
 `test_mixer` exercise it without an audio device. `Log` is mutex-guarded too, and
 its state is a function-local static specifically because a namespace-scope one
@@ -4841,7 +4844,7 @@ nothing above `AudioEngine` carries a platform branch.
 
 | Platform | Backend | Where sounds are summed | Selected by |
 |---|---|---|---|
-| Windows | XAudio2 | XAudio2 itself — one source voice per sound onto the mastering voice | unconditional; `xaudio2` and `ole32` ship with the OS |
+| Windows | XAudio2 | `AudioMixer`, pulled by a feeder thread of the engine's into the three 10 ms buffers of ONE 16-bit 48 kHz source voice (mono only when the mastering voice has one input channel; XAudio2 resamples to the device rate). **Written from the documentation and never built or run (S10, step 5): the cloud has no MSVC and no sound card** | unconditional; `xaudio2` and `ole32` ship with the OS |
 | Linux, ALSA headers present | ALSA | `AudioMixer`, on a thread the engine owns | `SUPERSONIC_AUDIO_ALSA=1`, defined when `find_path` and `find_library` both succeed |
 | Linux, headers absent | none | — | CMake prints `Audio backend: none (install libasound2-dev for sound on Linux)` and carries on |
 | Android | AAudio | `AudioMixer`, pulled from AAudio's data callback on AAudio's own thread; the stream is closed with the activity and a NEW one opened when the app is certainly in front (below), reopened on a thread of the engine's when the device disconnects, and by `maintain()` once a frame when it is missing or disconnected. The policy is tested on the host; **nothing was ever heard on a device** and the AAudio calls and the reopen are unexercised (the emulator ran with `-no-audio`; only `dumpsys audio` was read) | `SUPERSONIC_AUDIO_AAUDIO=1`, unconditional under the NDK (API 26+) |
@@ -4852,8 +4855,8 @@ nothing above `AudioEngine` carries a platform branch.
 `std::unique_ptr`, declared before the backend's `Impl` so the device, whose thread or callback reads the mixer, goes first).
 ALSA, AAudio and CoreAudio keep only open, close, suspend, resume and the thread or callback that calls `MixInt16`; the four voice
 calls (`playImpl`, `stopImpl`, `SetVoiceParameters`, `IsVoicePlaying`) are written once, in the shared section at the foot of
-`AudioEngine.cpp`. (Windows still keeps its per-voice XAudio2 path until its output device lands; the shared calls reach it only
-for an engine that has no mixer.) `AudioEngineOptions::headless` builds the mixer with NO device and NO thread, on every platform:
+`AudioEngine.cpp`, with no platform branch in any of them. (Windows used to keep a source voice per sound beside this; since step 5
+it is an output device like the others, and the per-voice path is deleted.) `AudioEngineOptions::headless` builds the mixer with NO device and NO thread, on every platform:
 `PumpHeadless(frames, out)` renders by hand, `AudioSystem::Update` pumps a headless engine by the frame's delta (`PumpHeadlessFor`:
 a double carries the fraction of a frame, so sixty updates of 1/60 s render exactly 48000 frames), and everything above it behaves
 as with a device: `Play` returns a real voice, `IsVoicePlaying` turns false, `ReapFinishedVoices` frees it. It is single-threaded
@@ -4924,8 +4927,8 @@ the sub-format GUID; one or two channels; and 8, 16 or 32 bits. Anything else
 is rejected with a message naming the file and the reason rather than guessed
 at. Those checks are independent, though, and the clip does not keep the format
 tag, so a 32-bit integer PCM file passes and is then read as float everywhere
-downstream — by the mixer and by the `WAVEFORMATEX` the XAudio2 path builds
-from the bit depth alone. `AudioMixer`'s comment claiming the loader only
+downstream — by the mixer, which reads the bit depth alone (and, until S10, by
+the `WAVEFORMATEX` the per-voice XAudio2 path built from it). `AudioMixer`'s comment claiming the loader only
 accepts 32-bit as IEEE float states the assumption, not a check. The mixer can
 also decode 24-bit samples, which the loader will never hand it.
 
@@ -5053,17 +5056,16 @@ platform header in it, which is also what makes it testable without an audio
 device. A voice is little more than a pointer to a clip, a fractional cursor
 and a step — pitch and sample-rate conversion are the same operation, and a
 fractional cursor is what stops every pitch being quantised to a ratio the
-source rate happens to allow. Its semantics match the XAudio2 path on purpose:
+source rate happens to allow. Its semantics match the per-voice XAudio2 path the Windows backend had until S10, on purpose:
 volume clamped to [0, 1], pitch as a frequency ratio clamped to [0.5, 2],
 constant-power pan. Clamping happens after summing rather than per voice, so
 two half-volume sounds can still add up to full scale. The ALSA backend's
 thread is not a job-system user: it is a `std::thread` paced by
 `snd_pcm_writei` blocking until the device has room, and it recovers from
 underruns but exits on an error `snd_pcm_recover` cannot fix, because spinning
-on a dead device would peg a core forever. It is the only audio code the engine
-runs off the game thread, and the mixer's mutex is what makes that safe; the
-XAudio2 path holds no lock of its own, because every engine call into it
-arrives on the game thread.
+on a dead device would peg a core forever. It, and the Windows feeder thread that
+pulls from it the same way, are the only audio code the engine runs off the game thread
+(AAudio's and CoreAudio's callbacks are the other two), and the mixer's mutex is what makes that safe.
 
 **The voice core (S10).** Voices live in a vector in id order (ids only increase, so the float sum of several voices is the same
 whichever order they came and went in). A parameter change does not step: volume and the two side gains of the pan move linearly to
