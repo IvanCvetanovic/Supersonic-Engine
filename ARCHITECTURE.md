@@ -1693,6 +1693,23 @@ follows an edit made in another program, an edited one is kept and the panel say
 `test_inputmap` runs without a window, with one headless ImGui frame; whether it draws on the real window is `inputmap_panel_host`'s
 (`tests/inputmap_panel_host.cpp`, built with the suites and not one).
 
+**Rumble** (`core/PadRumble.*`, `Input::Rumble`, `StopRumble`, `Vibrate`, `PadCanRumble`, `PumpRumble`; `Gamepads::SetMotors` and
+`Vibrate`) is an OUTPUT, and that is the whole determinism argument: the calls return nothing, so no tick can learn whether a motor
+exists or ran, and a replayed tick that made the same request on a machine with no pad is the same tick (`test_pads` runs a script
+that rumbles and vibrates, live and replayed on a machine with no pad, to one `StateHash`). The policy is `PadRumble`, with no clock
+and no device of its own: a request replaces the slot's earlier one, is clamped (strength 0 to 1, length at most 10 seconds), counts
+its seconds on the FRAME clock from the first frame after it was made and only while the window has focus, and `Advance` reports
+only the slots whose command CHANGED, so a stop reaches a pad only if this process had commanded it something (a hidden capture, a
+run that never rumbled and the shutdown can never cancel the vibration another program is giving a pad). `Input` drops a request
+for an empty slot or a pad with no motor (`RawPadState::canRumble`), for NaN, while a recorded tick is replayed and while live
+devices are ignored. The app calls `Input::PumpRumble` once a frame directly after `InputPolling::Poll` (and once at shutdown, after a
+`StopRumble(-1)`), which is the one place the policy and the motors are both in view; the polling layers carry no rumble code and
+each backend supplies only `SetMotors` and `Vibrate`. Stopping or pausing play in the editor stops every pad. Which backends have a
+motor: Windows through XInput only when exactly one GLFW joystick is an XInput pad and exactly one XInput user index answers (GLFW's
+joystick-to-index map is private, so with two XInput pads the engine cannot say which is which and rumbles neither), Android through
+the activity's vibrator and the input device's, iOS through `GCController` haptics; Linux and macOS desktop have none.
+Frame-level queries (`PadCanRumble`, `PadDevice`) are for menus and tools and are NOT on the script table.
+
 ### 7. Physics
 
 `PhysicsSystem` is stateless — static functions over the registry, like every

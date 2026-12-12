@@ -220,7 +220,7 @@ static void testApiVersionIsPinned() {
     // went onto the tick (the mouse delta and a text field's submit). From here the version is a
     // major and a minor: appends are minors, and test_scriptabi holds the pins for each.
     CHECK_EQ(SUPERSONIC_SCRIPT_API_VERSION, 14);
-    CHECK_EQ(SUPERSONIC_SCRIPT_API_MINOR, 8);   // 14.8: S2's character block, after 14.7: S3's raycastAll and overlap and X1's shapeCast, after S5's three world slots (14.6), S1's physics and world slots (14.5), S9's cursor constant (14.4), S8's random block (14.3), S7's time block (14.2) and S6's lookup and events (14.1)
+    CHECK_EQ(SUPERSONIC_SCRIPT_API_MINOR, 10);   // 14.10 (S12, provisional number): padConnected, rumble and vibrate on the input block, after 14.8: S2's character block, after 14.7: S3's raycastAll and overlap and X1's shapeCast, after S5's three world slots (14.6), S1's physics and world slots (14.5), S9's cursor constant (14.4), S8's random block (14.3), S7's time block (14.2) and S6's lookup and events (14.1)
 
     // The world block grew, so its size is pinned here too. This is the struct
     // most likely to be widened next, and a plugin whose copy is shorter than
@@ -239,7 +239,7 @@ static void testApiVersionIsPinned() {
 
     // And the input and UI blocks, for the same reason and now for the same
     // history.
-    CHECK_EQ(sizeof(SupersonicScriptInput), 8 * sizeof(void*));
+    CHECK_EQ(sizeof(SupersonicScriptInput), 11 * sizeof(void*));   // 8 through 14.9; 14.10 appended padConnected, rumble and vibrate
     CHECK_EQ(sizeof(SupersonicScriptUI), 8 * sizeof(void*));
 
     // Context layout is part of the ABI. Offsets rather than a total size: the
@@ -261,6 +261,8 @@ static void testApiVersionIsPinned() {
     CHECK_MSG(api.mouseDelta == nullptr && api.setCursorMode == nullptr &&
                   api.cursorMode == nullptr,
               "including the accessors a mouse-look script needs");
+    CHECK_MSG(api.padConnected == nullptr && api.rumble == nullptr && api.vibrate == nullptr,
+              "and the three pad calls 14.10 appended");
 
     // The cursor constants are part of the ABI, not decoration: a plugin passes
     // one of these integers across and the engine switches on it, so a renumber
@@ -1631,6 +1633,62 @@ static void testTheLaterScriptRunsFirstAndASelfMovingLiftCarriesItsRiderExactlyO
     ScriptRegistry::Get().UnregisterPluginScripts();
 }
 
+// The sample plugin's PadPresenceScript (S12, ABI 14.10): a plugin-built script reading padConnected through the real table, and shaking pad 0 on the Interact action, on the real
+// engine's input. The count and the mask are per-entity state, which is hashed.
+static void testTheSamplePluginsPadPresenceScriptCountsThePadsAndShakesOnInteract() {
+    HotReloadEngine plugin;
+    if (!plugin.LoadInPlace(SUPERSONIC_TEST_SAMPLE_PLUGIN) || ScriptRegistry::Get().Find("PadPresenceScript") == nullptr) {
+        CHECK_MSG(false, "the sample plugin loads with PadPresenceScript");
+        return;
+    }
+    Input::LoadDefaultBindings();          // Interact is the E key and the X button
+    Input::IgnoreLiveDevices(false);
+    Input::SetWindowFocused(true);
+    RawInputState idle;
+    idle.pads[0].connected = true;
+    idle.pads[0].canRumble = true;
+    idle.pads[2].connected = true;
+    Input::Update(RawInputState{});
+    Input::StopRumble(-1);
+    RumbleCommand sink[Pad::kMaxPads];
+    Input::AdvanceRumble(50000.0, sink);   // forget any earlier suite's commands
+    Input::Update(idle);
+    Input::BeginTickInput();
+
+    entt::registry registry;
+    const entt::entity entity = registry.create();
+    registry.emplace<TransformComponent>(entity);
+    auto& script = registry.emplace<ScriptComponent>(entity);
+    script.scriptName = "PadPresenceScript";
+    script.isEnabled = true;
+
+    // A tick with nobody pressing anything: the pads are counted, and nothing shakes.
+    ScriptEngine::Update(registry, 1.0f / 60.0f);
+    CHECK_EQ(scriptStateOf(registry, entity, "padMask"), 5.0f);       // slots 0 and 2
+    CHECK_EQ(scriptStateOf(registry, entity, "pads"), 2.0f);
+    CHECK_EQ(Input::AdvanceRumble(50000.25, sink), 0u);
+
+    // Interact goes down in one frame and the next tick owns the edge: pad 0 is asked to shake, the script's defaults (0.8 heavy, 0.4 light).
+    RawInputState pressed = idle;
+    pressed.keys[Key::E] = true;
+    Input::Update(pressed);
+    Input::BeginTickInput();
+    ScriptEngine::Update(registry, 1.0f / 60.0f);
+    CHECK_EQ(Input::AdvanceRumble(50000.5, sink), 0b1u);
+    CHECK_EQ(sink[0].low, 0.8f);
+    CHECK_EQ(sink[0].high, 0.4f);
+
+    // The pads going away changes what the next tick counts.
+    Input::Update(RawInputState{});
+    Input::BeginTickInput();
+    ScriptEngine::Update(registry, 1.0f / 60.0f);
+    CHECK_EQ(scriptStateOf(registry, entity, "pads"), 0.0f);
+
+    Input::StopRumble(-1);
+    Input::AdvanceRumble(50001.0, sink);
+    ScriptRegistry::Get().UnregisterPluginScripts();
+}
+
 #else
 static void testTheSamplePluginLoadsAndItsCharacterScriptMovesACharacter() {
     ::test::notChecked("test_scripts's sample-plugin case needs GameScripts (SUPERSONIC_TEST_SAMPLE_PLUGIN: a build with SUPERSONIC_BUILD_SCRIPT_PLUGIN=OFF, or a game's subproject, has none)");
@@ -1638,6 +1696,7 @@ static void testTheSamplePluginLoadsAndItsCharacterScriptMovesACharacter() {
 static void testTheSamplePluginsCoyoteBufferFallLimitAndLift() {}
 static void testTheLaterScriptRunsFirstAndASelfMovingLiftCarriesItsRiderExactlyOnlyWhenItRunsFirst() {}
 static void testTheDefaultCutOfAReleasedJumpIsHalf() {}
+static void testTheSamplePluginsPadPresenceScriptCountsThePadsAndShakesOnInteract() {}
 #endif
 
 static void runTests() {
@@ -1649,6 +1708,7 @@ static void runTests() {
     testTheSamplePluginLoadsAndItsCharacterScriptMovesACharacter();
     testTheSamplePluginsCoyoteBufferFallLimitAndLift();
     testTheDefaultCutOfAReleasedJumpIsHalf();
+    testTheSamplePluginsPadPresenceScriptCountsThePadsAndShakesOnInteract();
     testParametersAreAuthoredPerEntityAndStateSurvives();
     testParametersRoundTripAndStateDoesNot();
     testRegisterAndFind();

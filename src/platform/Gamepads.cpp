@@ -169,4 +169,11 @@ uint32_t SlotMask() {
     return mask;
 }
 
+// Rumble (S12). Desktop has no portable motor API: GLFW exposes none. The one backend is XInput on Windows, added where it
+// can know which pad is meant (platform/GamepadsWin32.cpp); everywhere else a pad does not shake and the phone's motor is
+// not there, which the pump takes as "not taken" and goes on.
+bool SetMotors(int, float, float) { return false; }
+
+void Vibrate(float, float) {}
+
 } // namespace Supersonic::Gamepads

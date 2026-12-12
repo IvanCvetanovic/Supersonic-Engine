@@ -30,6 +30,7 @@
 #include "core/InputMap.hpp"
 #include "core/UIInput.hpp"
 #include "core/ViewportInfo.hpp"
+#include "platform/Gamepads.hpp"
 #include "platform/InputPolling.hpp"
 #include "core/RenderSystem.hpp"
 #include "core/TimeTravelDebugger.hpp"
@@ -64,6 +65,7 @@
 #include <algorithm>
 #include <cmath>
 #include <array>
+#include <chrono>
 #include <filesystem>
 #include <iostream>
 #include <stdexcept>
@@ -77,6 +79,19 @@ namespace Supersonic {
 // kFixedPhysicsStep and kDefaultGameTick are in core/SimulationClock.hpp: the recording session needs the second.
 
 // The script plugin's path is core/ScriptPluginPath.hpp (HU17, C5: it was a function of this file's anonymous namespace, and the headless host needs it too).
+
+namespace {
+
+// Rumble (S12): the one place the policy (Input) and the motors (Gamepads) are both in view. Once a frame, directly after the
+// devices are read, and once more at shutdown. The clock is the steady one, in seconds from its own origin: the rumble
+// countdown is frame-level and in no hash, so wall time is the right thing to count it on.
+void PumpRumble() {
+    static const Input::RumbleSink sink{&Gamepads::SetMotors, &Gamepads::Vibrate};
+    const double now = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+    Input::PumpRumble(now, sink);
+}
+
+} // namespace
 
 SupersonicApp::SupersonicApp(const LaunchOptions& options, const GameManifest* manifest)
     : m_options(options) {
@@ -743,6 +758,10 @@ SupersonicApp::~SupersonicApp() {
     // handles can still use them in OnDetach, and one detached afterwards
     // could not.
     m_layers.Clear(&m_registry);
+
+    // A pad this process set shaking is told to stop, once; one it never commanded is left to whoever is (S12).
+    Input::StopRumble(-1);
+    PumpRumble();
 
     SUPERSONIC_LOG_INFO("SupersonicApp") << "Shutting down Engine Subsystems in reverse order..." << std::endl;
 
@@ -1733,6 +1752,9 @@ void SupersonicApp::Run() {
         // Polling per-consumer would give two systems different answers within
         // the same frame, and edge detection would fire more than once.
         InputPolling::Poll(*m_window);
+
+        // What a tick asked of the motors last frame, sent now that this frame's pads are known (S12).
+        PumpRumble();
 
         const ImGuiIO& io = ImGui::GetIO();
 

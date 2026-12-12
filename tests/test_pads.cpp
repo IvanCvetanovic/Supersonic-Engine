@@ -8,12 +8,29 @@
 // What this suite does not do: read a real controller. The desktop backend's scan (platform/Gamepads.cpp)
 // needs GLFW and a device, and is run by hand on the owner's machine (docs/planning/2026-12-09-s12-local-handoff.md).
 // Here it is held to its one claim that needs neither: a hidden run's snapshot has no pad, and says so at every door.
+//
+// Stage E adds the OUTPUT side: PadRumble, the policy that decides which pad is asked to shake, how hard and until when, on an injected clock
+// (so a request lasts exactly its seconds and no device or wall time is involved); Input::Rumble, Vibrate and the pump (what is dropped, what
+// reaches a motor, what a lost window focus does); and the determinism claim they exist for: a script that rumbles hashes the same live as
+// replayed on a machine with no pad. No motor is driven here. The real ones (XInput, Android's vibrator) are the owner's, in the local handoff.
 
 #include "TestHarness.hpp"
 #include "core/Input.hpp"
+#include "core/PadRumble.hpp"
+#include "core/Components.hpp"
 #include "core/PadSlots.hpp"
+#include "core/PlayMode.hpp"
+#include "core/ScriptEngine.hpp"
+#include "core/ScriptPluginApi.h"
+#include "core/ScriptRegistry.hpp"
+#include "core/StateHash.hpp"
 #include "platform/Gamepads.hpp"
 
+#include <entt/entt.hpp>
+
+#include <cmath>
+#include <limits>
+#include <type_traits>
 #include <vector>
 
 using namespace Supersonic;
@@ -22,6 +39,103 @@ namespace {
 
 void update(PadSlots& slots, std::vector<int> present) {
     slots.Update(present.data(), static_cast<int>(present.size()));
+}
+
+// One Advance, with the commands it wrote.
+struct Step {
+    uint32_t changed{0};
+    RumbleCommand command[Pad::kMaxPads];
+};
+
+Step advance(PadRumble& rumble, double now, bool focused = true, uint32_t allowed = 0b1111u) {
+    Step step;
+    step.changed = rumble.Advance(now, focused, allowed, step.command);
+    return step;
+}
+
+// The same through Input, which reads who can rumble from the snapshot and whether the window has focus.
+Step inputAdvance(double now) {
+    Step step;
+    step.changed = Input::AdvanceRumble(now, step.command);
+    return step;
+}
+
+// A snapshot with pad slots 0 and 1 present, 0 able to rumble and 1 not, 2 present and able, 3 empty.
+RawInputState padsSnapshot() {
+    RawInputState state;
+    state.pads[0].connected = true;
+    state.pads[0].canRumble = true;
+    state.pads[0].deviceId = 10;
+    state.pads[1].connected = true;
+    state.pads[1].canRumble = false;
+    state.pads[1].deviceId = 11;
+    state.pads[2].connected = true;
+    state.pads[2].canRumble = true;
+    state.pads[2].deviceId = 12;
+    return state;
+}
+
+// Every slot empty, focus on, nothing ignored, and one advance so no earlier test's commands or "sent" memory survive.
+void freshInput() {
+    Input::IgnoreLiveDevices(false);
+    Input::EndReplayedTick();
+    Input::SetWindowFocused(true);
+    Input::Update(RawInputState{});
+    Input::StopRumble(-1);
+    float seconds = 0.0f, strength = 0.0f;
+    while (Input::TakeVibrate(seconds, strength)) {}
+    inputAdvance(1000.0);
+}
+
+struct Recorded {
+    int motorCalls{0};
+    int vibrateCalls{0};
+    int lastSlot{-1};
+    float lastLow{-1.0f};
+    float lastHigh{-1.0f};
+    float lastSeconds{-1.0f};
+    float lastStrength{-1.0f};
+    bool takes{true};
+};
+Recorded g_recorded;
+
+bool recordMotors(int slot, float low, float high) {
+    ++g_recorded.motorCalls;
+    g_recorded.lastSlot = slot;
+    g_recorded.lastLow = low;
+    g_recorded.lastHigh = high;
+    return g_recorded.takes;
+}
+
+void recordVibrate(float seconds, float strength) {
+    ++g_recorded.vibrateCalls;
+    g_recorded.lastSeconds = seconds;
+    g_recorded.lastStrength = strength;
+}
+
+// A plugin-origin script that rumbles pad 0, vibrates, and writes what padConnected says about slots 0 and 1 into its own position: the
+// one thing in it a hash can see. Registered by name the way test_scripts.cpp registers its SceneSwitcher.
+void rumblingScript(SupersonicScriptContext* ctx) {
+    const SupersonicScriptInput* input = ctx->input;
+    input->rumble(input->opaque, 0, 1.0f, 0.5f, 0.5f);
+    input->vibrate(input->opaque, 0.5f, 1.0f);
+    ctx->position[0] = static_cast<float>(input->padConnected(input->opaque, 0));
+    ctx->position[1] = static_cast<float>(input->padConnected(input->opaque, 1));
+    ctx->position[2] = static_cast<float>(input->padConnected(input->opaque, 2)) + 10.0f * static_cast<float>(input->padConnected(input->opaque, 7));
+}
+
+entt::entity makeScripted(entt::registry& registry) {
+    const entt::entity entity = registry.create();
+    registry.emplace<TransformComponent>(entity);
+    ScriptComponent& script = registry.emplace<ScriptComponent>(entity);
+    script.scriptName = "RumblingProbe";
+    script.isEnabled = true;
+    return entity;
+}
+
+bool sameTick(const Input::TickInput& a, const Input::TickInput& b) {
+    return a.down == b.down && a.pressed == b.pressed && a.released == b.released && a.axes == b.axes &&
+           a.mouseDelta == b.mouseDelta && a.padMask == b.padMask;
 }
 
 } // namespace
@@ -212,6 +326,551 @@ static void testAHiddenRunListsNoPadAtAnyDoor() {
     CHECK(!Gamepads::GetSlot(Gamepads::kMaxGamepads, state));
 }
 
+
+// --- Rumble (S12 stage E) ------------------------------------------------------------------------------------------
+
+static void testARequestLastsExactlyItsSecondsAndOnlyChangesAreReported() {
+    PadRumble rumble;
+    CHECK(!rumble.Active(0));
+    CHECK_EQ(advance(rumble, 10.0).changed, 0u);               // nothing asked, nothing reported
+
+    rumble.Request(0, 0.5f, 0.25f, 1.0f);
+    CHECK(rumble.Active(0));                                    // pending counts
+    Step first = advance(rumble, 10.0);                         // the countdown starts here
+    CHECK_EQ(first.changed, 0b1u);
+    CHECK_EQ(first.command[0].low, 0.5f);
+    CHECK_EQ(first.command[0].high, 0.25f);
+    CHECK(rumble.LastSent(0) == (RumbleCommand{0.5f, 0.25f}));
+
+    CHECK_EQ(advance(rumble, 10.5).changed, 0u);                // the same command is not sent again
+    CHECK_EQ(advance(rumble, 10.75).changed, 0u);
+    CHECK(rumble.Active(0));
+
+    Step last = advance(rumble, 11.0);                          // 1.0 s have gone by: one zero command
+    CHECK_EQ(last.changed, 0b1u);
+    CHECK(last.command[0].IsStop());
+    CHECK(!rumble.Active(0));
+    CHECK(rumble.LastSent(0).IsStop());
+    CHECK_EQ(advance(rumble, 11.25).changed, 0u);               // and nothing after it
+    CHECK_EQ(advance(rumble, 20.0).changed, 0u);
+}
+
+static void testTheCountdownStartsAtTheFirstAdvanceNotAtTheRequest() {
+    PadRumble rumble;
+    advance(rumble, 5.0);
+    rumble.Request(1, 1.0f, 1.0f, 0.5f);                        // made "at" 5.0, but nobody advanced until 100
+    Step first = advance(rumble, 100.0);
+    CHECK_EQ(first.changed, 0b10u);                              // it was not already over
+    CHECK_EQ(advance(rumble, 100.25).changed, 0u);
+    CHECK_EQ(advance(rumble, 100.5).changed, 0b10u);            // exactly its seconds after that first advance
+}
+
+static void testASecondRequestReplacesTheFirstAndStartsOver() {
+    PadRumble rumble;
+    rumble.Request(0, 1.0f, 0.0f, 1.0f);
+    advance(rumble, 0.0);
+    advance(rumble, 0.75);
+    rumble.Request(0, 0.25f, 0.5f, 1.0f);
+    Step again = advance(rumble, 1.0);                           // the new command, at once
+    CHECK_EQ(again.changed, 0b1u);
+    CHECK_EQ(again.command[0].low, 0.25f);
+    CHECK_EQ(again.command[0].high, 0.5f);
+    CHECK_EQ(advance(rumble, 1.75).changed, 0u);                 // 0.75 into the new one: the old one's second is not the limit
+    CHECK_EQ(advance(rumble, 2.0).changed, 0b1u);                // a full second after the replacing advance
+}
+
+static void testTwoSlotsAreIndependent() {
+    PadRumble rumble;
+    rumble.Request(0, 1.0f, 1.0f, 0.5f);
+    rumble.Request(2, 0.5f, 0.5f, 1.0f);
+    Step both = advance(rumble, 0.0);
+    CHECK_EQ(both.changed, 0b101u);
+    Step zero = advance(rumble, 0.5);
+    CHECK_EQ(zero.changed, 0b1u);                                // slot 0 only
+    CHECK(zero.command[0].IsStop());
+    CHECK(rumble.Active(2));
+    CHECK_EQ(advance(rumble, 1.0).changed, 0b100u);
+}
+
+static void testBadRequestsAreDroppedAndTheEarlierOneStands() {
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    const float inf = std::numeric_limits<float>::infinity();
+    PadRumble rumble;
+    rumble.Request(0, 0.5f, 0.5f, 1.0f);
+    rumble.Request(0, nan, 0.5f, 1.0f);
+    rumble.Request(0, 0.5f, nan, 1.0f);
+    rumble.Request(0, 0.5f, 0.5f, nan);
+    rumble.Request(0, inf, 0.5f, 1.0f);
+    rumble.Request(0, 0.5f, 0.5f, inf);
+    rumble.Request(0, 0.9f, 0.9f, 0.0f);
+    rumble.Request(0, 0.9f, 0.9f, -1.0f);
+    rumble.Request(-1, 0.9f, 0.9f, 1.0f);
+    rumble.Request(Pad::kMaxPads, 0.9f, 0.9f, 1.0f);
+    Step step = advance(rumble, 0.0);
+    CHECK_EQ(step.changed, 0b1u);                                // only the first, and unchanged by the rest
+    CHECK_EQ(step.command[0].low, 0.5f);
+    CHECK_EQ(step.command[0].high, 0.5f);
+    CHECK(!rumble.Active(1));
+    CHECK(!rumble.Active(-1));
+    CHECK(!rumble.Active(Pad::kMaxPads));
+    CHECK(rumble.LastSent(-1).IsStop());
+    CHECK(rumble.LastSent(Pad::kMaxPads).IsStop());
+}
+
+static void testStrengthsAreHeldToZeroToOneAndALengthToTheMaximum() {
+    PadRumble rumble;
+    rumble.Request(0, 7.0f, -3.0f, 100.0f);
+    Step step = advance(rumble, 0.0);
+    CHECK_EQ(step.command[0].low, 1.0f);
+    CHECK_EQ(step.command[0].high, 0.0f);
+    CHECK_EQ(advance(rumble, PadRumble::kMaxSeconds - 0.5).changed, 0u);   // a hundred seconds is ten
+    CHECK_EQ(advance(rumble, PadRumble::kMaxSeconds).changed, 0b1u);
+    CHECK_EQ(PadRumble::kMaxSeconds, 10.0f);
+}
+
+static void testNoStrengthIsAStopOfThatSlot() {
+    PadRumble rumble;
+    rumble.Request(0, 1.0f, 1.0f, 5.0f);
+    rumble.Request(1, 1.0f, 1.0f, 5.0f);
+    advance(rumble, 0.0);
+    rumble.Request(0, 0.0f, 0.0f, 5.0f);                         // "rumble 0": the game means stop
+    Step step = advance(rumble, 0.25);
+    CHECK_EQ(step.changed, 0b1u);
+    CHECK(step.command[0].IsStop());
+    CHECK(rumble.Active(1));
+    // A strength that clamps to nothing is nothing too.
+    rumble.Request(1, -1.0f, -2.0f, 5.0f);
+    CHECK_EQ(advance(rumble, 0.5).changed, 0b10u);
+}
+
+static void testAStopForASlotNeverCommandedSendsNothingAndAStopForACommandedOneSendsOneZero() {
+    PadRumble rumble;
+    rumble.Stop(0);
+    rumble.Stop(-1);
+    CHECK_EQ(advance(rumble, 0.0).changed, 0u);                  // a run that never rumbled cancels nobody's vibration
+    CHECK_EQ(advance(rumble, 1.0).changed, 0u);
+
+    rumble.Request(3, 0.5f, 0.5f, 5.0f);
+    advance(rumble, 1.0);
+    rumble.Stop(2);                                               // the wrong slot
+    CHECK_EQ(advance(rumble, 1.25).changed, 0u);
+    CHECK(rumble.Active(3));
+    rumble.Stop(3);
+    Step stop = advance(rumble, 1.5);
+    CHECK_EQ(stop.changed, 0b1000u);
+    CHECK(stop.command[3].IsStop());
+    CHECK_EQ(advance(rumble, 1.75).changed, 0u);                 // exactly one
+
+    // A request stopped before any advance saw it was never commanded: nothing to cancel.
+    rumble.Request(0, 1.0f, 1.0f, 5.0f);
+    rumble.Stop(0);
+    CHECK_EQ(advance(rumble, 2.0).changed, 0u);
+}
+
+static void testStopOfEverySlotAndOutOfRangeStops() {
+    PadRumble rumble;
+    for (int slot = 0; slot < Pad::kMaxPads; ++slot) rumble.Request(slot, 0.5f, 0.5f, 5.0f);
+    CHECK_EQ(advance(rumble, 0.0).changed, 0b1111u);
+    rumble.Stop(-2);                                              // not a slot and not "all"
+    rumble.Stop(Pad::kMaxPads);
+    CHECK_EQ(advance(rumble, 0.25).changed, 0u);
+    for (int slot = 0; slot < Pad::kMaxPads; ++slot) CHECK(rumble.Active(slot));
+    rumble.Stop();                                                // the default is every slot
+    Step all = advance(rumble, 0.5);
+    CHECK_EQ(all.changed, 0b1111u);
+    for (int slot = 0; slot < Pad::kMaxPads; ++slot) CHECK(all.command[slot].IsStop());
+}
+
+static void testLosingFocusZeroesCommandedSlotsAndTheRemainderResumes() {
+    PadRumble rumble;
+    rumble.Request(0, 0.5f, 0.5f, 1.0f);
+    advance(rumble, 0.0);
+    CHECK_EQ(advance(rumble, 0.5).changed, 0u);                  // half of it has run
+    Step lost = advance(rumble, 5.0, false);                     // focus gone: the pad is told to stop
+    CHECK_EQ(lost.changed, 0b1u);
+    CHECK(lost.command[0].IsStop());
+    CHECK(rumble.Active(0));                                      // the request is still there
+    CHECK_EQ(advance(rumble, 9.0, false).changed, 0u);           // and nothing more is sent while away
+    CHECK_EQ(advance(rumble, 100.0, false).changed, 0u);         // however long: the time away does not count
+    Step back = advance(rumble, 100.25, true);                   // refocus: the same command resumes
+    CHECK_EQ(back.changed, 0b1u);
+    CHECK_EQ(back.command[0].low, 0.5f);
+    CHECK_EQ(advance(rumble, 100.5).changed, 0b1u);              // 0.25 + 0.25 more used the other half second
+    CHECK(!rumble.Active(0));
+}
+
+static void testALostFocusSendsNothingToASlotThatWasNeverCommanded() {
+    PadRumble rumble;
+    CHECK_EQ(advance(rumble, 0.0, false).changed, 0u);
+    rumble.Request(0, 1.0f, 1.0f, 1.0f);
+    CHECK_EQ(advance(rumble, 1.0, false).changed, 0u);           // asked, and focus was never there: nothing was sent, nothing to stop
+    CHECK_EQ(advance(rumble, 1.5, true).changed, 0b1u);
+}
+
+static void testASlotThatCannotShakeLosesItsRequestAndItIsNotCarriedToTheNextPad() {
+    PadRumble rumble;
+    rumble.Request(1, 1.0f, 1.0f, 5.0f);
+    CHECK_EQ(advance(rumble, 0.0, true, 0b0101u).changed, 0u);   // slot 1 is not allowed: no command to a device that is not there
+    CHECK(!rumble.Active(1));                                      // the request went with the pad
+    CHECK_EQ(advance(rumble, 0.25, true, 0b1111u).changed, 0u);  // and a pad plugged in later does not get it
+    // A commanded slot whose pad goes: nothing to tell, and its memory goes too, so the next pad starts from nothing.
+    rumble.Request(0, 0.5f, 0.5f, 5.0f);
+    CHECK_EQ(advance(rumble, 0.5, true, 0b1111u).changed, 0b1u);
+    CHECK_EQ(advance(rumble, 0.75, true, 0b1110u).changed, 0u);
+    CHECK(rumble.LastSent(0).IsStop());
+    CHECK(!rumble.Active(0));
+    rumble.Request(0, 0.5f, 0.5f, 5.0f);
+    CHECK_EQ(advance(rumble, 1.0, true, 0b1111u).changed, 0b1u); // the new pad is told, as the first command
+}
+
+static void testAClockThatStepsBackCostsNothing() {
+    PadRumble rumble;
+    rumble.Request(0, 1.0f, 1.0f, 1.0f);
+    advance(rumble, 100.0);
+    advance(rumble, 100.5);
+    CHECK_EQ(advance(rumble, 50.0).changed, 0u);                 // the clock went back: no time passed
+    CHECK_EQ(advance(rumble, 50.25).changed, 0u);                // and it counts from there
+    CHECK_EQ(advance(rumble, 50.5).changed, 0b1u);               // 0.5 + 0 + 0.25 + 0.25 = 1.0
+}
+
+static void testVibrateKeepsTheNewestRequestAndHandsItOverOnce() {
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    PadRumble rumble;
+    float seconds = -1.0f, strength = -1.0f;
+    CHECK(!rumble.TakeVibrate(seconds, strength));
+    CHECK_EQ(seconds, -1.0f);                                      // untouched when there is none
+
+    rumble.RequestVibrate(0.5f, 0.25f);
+    rumble.RequestVibrate(2.0f, 0.75f);
+    CHECK(rumble.TakeVibrate(seconds, strength));
+    CHECK_EQ(seconds, 2.0f);
+    CHECK_EQ(strength, 0.75f);
+    CHECK(!rumble.TakeVibrate(seconds, strength));                 // once
+
+    rumble.RequestVibrate(nan, 0.5f);
+    rumble.RequestVibrate(1.0f, nan);
+    rumble.RequestVibrate(0.0f, 0.5f);
+    rumble.RequestVibrate(-1.0f, 0.5f);
+    CHECK(!rumble.TakeVibrate(seconds, strength));
+
+    rumble.RequestVibrate(100.0f, 9.0f);                          // held to the maximum length and to 1
+    CHECK(rumble.TakeVibrate(seconds, strength));
+    CHECK_EQ(seconds, PadRumble::kMaxSeconds);
+    CHECK_EQ(strength, 1.0f);
+
+    rumble.RequestVibrate(1.0f, 0.5f);
+    rumble.RequestVibrate(1.0f, 0.0f);                            // no strength takes the pending one away
+    CHECK(!rumble.TakeVibrate(seconds, strength));
+}
+
+static void testInputRumbleReachesOnlyAPadThatCanShake() {
+    freshInput();
+    Input::Update(padsSnapshot());
+    CHECK(Input::PadCanRumble(0));
+    CHECK(!Input::PadCanRumble(1));                                // connected, and no motor
+    CHECK(Input::PadCanRumble(2));
+    CHECK(!Input::PadCanRumble(3));                                // empty
+    CHECK(!Input::PadCanRumble(-1));
+    CHECK(!Input::PadCanRumble(Pad::kMaxPads));
+
+    Input::Rumble(0, 0.5f, 0.25f, 1.0f);
+    Input::Rumble(1, 1.0f, 1.0f, 1.0f);                            // cannot
+    Input::Rumble(3, 1.0f, 1.0f, 1.0f);                            // nobody there
+    Input::Rumble(-1, 1.0f, 1.0f, 1.0f);
+    Input::Rumble(Pad::kMaxPads, 1.0f, 1.0f, 1.0f);
+    Step step = inputAdvance(2000.0);
+    CHECK_EQ(step.changed, 0b1u);
+    CHECK_EQ(step.command[0].low, 0.5f);
+    CHECK_EQ(step.command[0].high, 0.25f);
+
+    // The dropped ones were dropped, not postponed: a pad that arrives (or learns to shake) later is not given them.
+    RawInputState later = padsSnapshot();
+    later.pads[1].canRumble = true;
+    later.pads[3].connected = true;
+    later.pads[3].canRumble = true;
+    Input::Update(later);
+    CHECK_EQ(inputAdvance(2000.25).changed, 0u);
+
+    Input::StopRumble(-1);
+    CHECK_EQ(inputAdvance(2000.5).changed, 0b1u);                   // exactly one zero, for the slot commanded
+    freshInput();
+}
+
+static void testInputRumbleCountsItsSecondsOnTheFrameClock() {
+    freshInput();
+    Input::Update(padsSnapshot());
+    Input::Rumble(0, 1.0f, 0.0f, 0.5f);
+    CHECK_EQ(inputAdvance(3000.0).changed, 0b1u);
+    CHECK_EQ(inputAdvance(3000.25).changed, 0u);
+    Step end = inputAdvance(3000.5);
+    CHECK_EQ(end.changed, 0b1u);
+    CHECK(end.command[0].IsStop());
+    CHECK_EQ(inputAdvance(3001.0).changed, 0u);
+    freshInput();
+}
+
+static void testInputDropsRumbleWhileATickIsReplayedAndWhileLiveDevicesAreIgnored() {
+    freshInput();
+    Input::Update(padsSnapshot());
+
+    // A replayed tick: the request is dropped, silently.
+    Input::TickInput recorded{};
+    Input::BeginReplayedTick(recorded);
+    CHECK(Input::ReplayingTick());
+    Input::Rumble(0, 1.0f, 1.0f, 1.0f);
+    Input::Vibrate(1.0f, 1.0f);
+    Input::EndReplayedTick();
+    CHECK_EQ(inputAdvance(4000.0).changed, 0u);
+    float seconds = 0.0f, strength = 0.0f;
+    CHECK(!Input::TakeVibrate(seconds, strength));
+
+    // A hidden run: dropped, and nothing is said to be able to rumble. The snapshot still holds the pads here (no Update
+    // between), so it is the flag that drops the request and answers the query, and not an empty slot.
+    CHECK(Input::PadCanRumble(0));
+    Input::IgnoreLiveDevices(true);
+    CHECK(!Input::PadCanRumble(0));
+    Input::Rumble(0, 1.0f, 1.0f, 1.0f);
+    Input::Vibrate(1.0f, 1.0f);
+    Input::IgnoreLiveDevices(false);
+    Input::Update(padsSnapshot());
+    CHECK(Input::PadCanRumble(0));
+    CHECK_EQ(inputAdvance(4001.0).changed, 0u);                     // it was dropped, not held until the devices came back
+    CHECK(!Input::TakeVibrate(seconds, strength));
+
+    // And the same request outside both is taken: the controls above are not vacuous.
+    Input::Rumble(0, 1.0f, 1.0f, 1.0f);
+    CHECK_EQ(inputAdvance(4002.0).changed, 0b1u);
+    freshInput();
+}
+
+static void testAdvancingInAHiddenRunSendsNothingEvenForARequestAlreadyMade() {
+    freshInput();
+    Input::Update(padsSnapshot());
+    Input::Rumble(0, 1.0f, 1.0f, 5.0f);
+    Input::IgnoreLiveDevices(true);                                 // the run turned hidden between the request and the frame
+    CHECK_EQ(inputAdvance(5000.0).changed, 0u);                     // the devices are not this run's player's
+    Input::IgnoreLiveDevices(false);
+    freshInput();
+}
+
+static void testInputLosingFocusStopsTheCommandedSlotsAndRefocusResumes() {
+    freshInput();
+    Input::Update(padsSnapshot());
+    Input::Rumble(0, 0.5f, 0.5f, 1.0f);
+    Input::Rumble(2, 0.25f, 0.75f, 1.0f);
+    CHECK_EQ(inputAdvance(6000.0).changed, 0b101u);
+    Input::SetWindowFocused(false);
+    Step lost = inputAdvance(6000.25);
+    CHECK_EQ(lost.changed, 0b101u);
+    CHECK(lost.command[0].IsStop());
+    CHECK(lost.command[2].IsStop());
+    CHECK_EQ(inputAdvance(6050.0).changed, 0u);
+    Input::SetWindowFocused(true);
+    Step back = inputAdvance(6050.25);
+    CHECK_EQ(back.changed, 0b101u);
+    CHECK_EQ(back.command[2].high, 0.75f);
+    freshInput();
+}
+
+static void testInputStopForANeverCommandedSlotSendsNothing() {
+    freshInput();
+    Input::Update(padsSnapshot());
+    Input::StopRumble(0);
+    Input::StopRumble(-1);
+    CHECK_EQ(inputAdvance(7000.0).changed, 0u);                     // a hidden capture or an exit cannot cancel another program's vibration
+    Input::Rumble(0, 1.0f, 1.0f, 5.0f);
+    inputAdvance(7000.25);
+    Input::StopRumble(2);                                            // some other slot
+    CHECK_EQ(inputAdvance(7000.5).changed, 0u);
+    Input::StopRumble(0);
+    CHECK_EQ(inputAdvance(7000.75).changed, 0b1u);
+    CHECK_EQ(inputAdvance(7001.0).changed, 0u);
+    freshInput();
+}
+
+static void testThePumpSendsOnlyChangedSlotsAndOnePendingVibrate() {
+    freshInput();
+    Input::Update(padsSnapshot());
+    g_recorded = Recorded{};
+    const Input::RumbleSink sink{&recordMotors, &recordVibrate};
+
+    Input::PumpRumble(8000.0, sink);                                // nothing asked
+    CHECK_EQ(g_recorded.motorCalls, 0);
+    CHECK_EQ(g_recorded.vibrateCalls, 0);
+
+    Input::Rumble(2, 0.5f, 0.75f, 1.0f);
+    Input::Vibrate(0.5f, 0.5f);
+    Input::PumpRumble(8000.25, sink);
+    CHECK_EQ(g_recorded.motorCalls, 1);
+    CHECK_EQ(g_recorded.lastSlot, 2);
+    CHECK_EQ(g_recorded.lastLow, 0.5f);
+    CHECK_EQ(g_recorded.lastHigh, 0.75f);
+    CHECK_EQ(g_recorded.vibrateCalls, 1);
+    CHECK_EQ(g_recorded.lastSeconds, 0.5f);
+    CHECK_EQ(g_recorded.lastStrength, 0.5f);
+
+    Input::PumpRumble(8000.5, sink);                                // the same command is not sent again, the vibrate was handed over
+    CHECK_EQ(g_recorded.motorCalls, 1);
+    CHECK_EQ(g_recorded.vibrateCalls, 1);
+
+    Input::PumpRumble(8001.25, sink);                               // one second later: one stop
+    CHECK_EQ(g_recorded.motorCalls, 2);
+    CHECK_EQ(g_recorded.lastSlot, 2);
+    CHECK_EQ(g_recorded.lastLow, 0.0f);
+    CHECK_EQ(g_recorded.lastHigh, 0.0f);
+
+    // A device that did not take the command does not make the pump ask again or throw.
+    g_recorded.takes = false;
+    Input::Rumble(0, 1.0f, 1.0f, 1.0f);
+    Input::PumpRumble(8002.0, sink);
+    CHECK_EQ(g_recorded.motorCalls, 3);
+    Input::PumpRumble(8002.25, sink);
+    CHECK_EQ(g_recorded.motorCalls, 3);
+
+    // A sink with nothing in it is a pump that does nothing, not a crash.
+    Input::Rumble(0, 1.0f, 1.0f, 1.0f);
+    Input::Vibrate(1.0f, 1.0f);
+    Input::PumpRumble(8003.0, Input::RumbleSink{});
+    freshInput();
+}
+
+static void testThePumpHoldsAVibrateWhileTheWindowIsNotFocused() {
+    freshInput();
+    g_recorded = Recorded{};
+    const Input::RumbleSink sink{&recordMotors, &recordVibrate};
+    Input::SetWindowFocused(false);
+    Input::Vibrate(0.5f, 1.0f);
+    Input::PumpRumble(9000.0, sink);
+    CHECK_EQ(g_recorded.vibrateCalls, 0);                           // a phone in a pocket is not shaken by what it left
+    Input::SetWindowFocused(true);
+    Input::PumpRumble(9000.25, sink);
+    CHECK_EQ(g_recorded.vibrateCalls, 0);                           // dropped, not postponed
+    Input::Vibrate(0.5f, 1.0f);
+    Input::PumpRumble(9000.5, sink);
+    CHECK_EQ(g_recorded.vibrateCalls, 1);
+    freshInput();
+}
+
+static void testRumbleAndVibrateReturnNothingSoNoTickCanLearnWhetherAMotorRan() {
+    static_assert(std::is_void_v<decltype(Input::Rumble(0, 0.0f, 0.0f, 0.0f))>);
+    static_assert(std::is_void_v<decltype(Input::StopRumble(0))>);
+    static_assert(std::is_void_v<decltype(Input::Vibrate(0.0f, 0.0f))>);
+    // The frame-level queries are not on a tick's side: they are the ones that answer a bool.
+    static_assert(std::is_same_v<decltype(Input::PadCanRumble(0)), bool>);
+    CHECK(true);
+}
+
+static void testPausingOrStoppingPlayInTheEditorSilencesTheShakingPads() {
+    for (int ending = 0; ending < 2; ++ending) {
+        freshInput();
+        Input::Update(padsSnapshot());
+        entt::registry registry;
+        PlayMode mode;
+        CHECK(mode.Play(registry).ok);
+        Input::Rumble(0, 1.0f, 1.0f, 5.0f);
+        CHECK_EQ(inputAdvance(10000.0).changed, 0b1u);
+        if (ending == 0) mode.Pause(); else CHECK(mode.Stop(registry).ok);
+        Step stop = inputAdvance(10000.25);
+        CHECK_EQ(stop.changed, 0b1u);
+        CHECK(stop.command[0].IsStop());
+    }
+    freshInput();
+
+    // Stopping a play that never rumbled sends nothing to a pad.
+    Input::Update(padsSnapshot());
+    entt::registry registry;
+    PlayMode mode;
+    CHECK(mode.Play(registry).ok);
+    CHECK(mode.Stop(registry).ok);
+    CHECK_EQ(inputAdvance(10001.0).changed, 0u);
+    freshInput();
+}
+
+static void testAScriptThatRumblesHashesTheSameLiveAndReplayedOnAMachineWithNoPad() {
+    ScriptRegistry::Get().Register("RumblingProbe", rumblingScript, ScriptRegistry::Origin::Plugin);
+
+    // LIVE: pad 0 can rumble, pad 1 is there and cannot, slot 2 holds a pad, and slot 7 is no slot.
+    freshInput();
+    Input::Update(padsSnapshot());
+    const Input::TickInput before = Input::CaptureTickInput();
+    CHECK_EQ(before.padMask, 0b111u);
+
+    entt::registry live;
+    const entt::entity liveEntity = makeScripted(live);
+    ScriptEngine::Update(live, 1.0f / 60.0f);
+
+    const TransformComponent& liveTransform = live.get<TransformComponent>(liveEntity);
+    CHECK_EQ(liveTransform.position.x, 1.0f);                    // slot 0 is there
+    CHECK_EQ(liveTransform.position.y, 1.0f);                    // so is slot 1, the pad with no motor
+    CHECK_EQ(liveTransform.position.z, 1.0f);                    // slot 2 is, and slot 7 answers 0 (an out-of-range slot is no pad)
+    CHECK_MSG(sameTick(before, Input::CaptureTickInput()), "the rumble and vibrate requests did not touch what a tick records");
+
+    // The requests of the live run were taken: they are the outputs the hash does not see.
+    Step shaken = inputAdvance(20000.0);
+    CHECK_EQ(shaken.changed, 0b1u);
+    CHECK_EQ(shaken.command[0].low, 1.0f);
+    CHECK_EQ(shaken.command[0].high, 0.5f);
+    float seconds = 0.0f, strength = 0.0f;
+    CHECK(Input::TakeVibrate(seconds, strength));
+    const uint64_t liveHash = StateHash::Compute(live);
+    freshInput();
+
+    // REPLAYED, on a machine that has no pad at all: Input::Update saw nothing, and the tick is fed the recorded one.
+    Input::Update(RawInputState{});
+    CHECK_EQ(Input::PadMask(), 0u);
+    entt::registry replayed;
+    const entt::entity replayedEntity = makeScripted(replayed);
+    Input::BeginReplayedTick(before);
+    CHECK(Input::ReplayingTick());
+    ScriptEngine::Update(replayed, 1.0f / 60.0f);
+    Input::EndReplayedTick();
+
+    CHECK_EQ(replayed.get<TransformComponent>(replayedEntity).position.x, 1.0f);
+    CHECK_EQ(StateHash::Compute(replayed), liveHash);             // the same tick, hash for hash
+    CHECK_MSG(inputAdvance(20001.0).changed == 0u, "a replayed tick shakes nothing");
+    CHECK(!Input::TakeVibrate(seconds, strength));
+
+    // The control: the hash does see what padConnected answered. A recording of one pad fewer is a different world.
+    Input::TickInput fewer = before;
+    fewer.padMask = 0b001u;
+    entt::registry other;
+    makeScripted(other);
+    Input::BeginReplayedTick(fewer);
+    ScriptEngine::Update(other, 1.0f / 60.0f);
+    Input::EndReplayedTick();
+    CHECK_MSG(StateHash::Compute(other) != liveHash, "a different recorded pad mask moves the hash, so the equality above is not vacuous");
+
+    ScriptRegistry::Get().UnregisterPluginScripts();
+    freshInput();
+}
+
+static void testTheScriptTableCarriesTheThreePadCallsAndTheTwoOutputsReturnVoid() {
+    entt::registry registry;
+    ScriptEngine::RandomBinding binding{&registry, entt::null};
+    ScriptEngine::CharacterBinding characterBinding{&registry, nullptr, entt::null};
+    const ScriptEngine::Blocks blocks = ScriptEngine::MakeBlocks(registry, &binding, &characterBinding);
+
+    static_assert(std::is_same_v<decltype(SupersonicScriptInput::padConnected), int (*)(void*, int)>);
+    static_assert(std::is_same_v<decltype(SupersonicScriptInput::rumble), void (*)(void*, int, float, float, float)>);
+    static_assert(std::is_same_v<decltype(SupersonicScriptInput::vibrate), void (*)(void*, float, float)>);
+    CHECK(blocks.input.padConnected != nullptr);
+    CHECK(blocks.input.rumble != nullptr);
+    CHECK(blocks.input.vibrate != nullptr);
+
+    freshInput();
+    Input::Update(padsSnapshot());
+    CHECK_EQ(blocks.input.padConnected(blocks.input.opaque, 0), 1);
+    CHECK_EQ(blocks.input.padConnected(blocks.input.opaque, 3), 0);
+    CHECK_EQ(blocks.input.padConnected(blocks.input.opaque, -1), 0);
+    CHECK_EQ(blocks.input.padConnected(blocks.input.opaque, 4), 0);
+    blocks.input.rumble(blocks.input.opaque, 0, 0.5f, 0.5f, 1.0f);
+    blocks.input.vibrate(blocks.input.opaque, 1.0f, 1.0f);
+    CHECK_EQ(inputAdvance(21000.0).changed, 0b1u);
+    float seconds = 0.0f, strength = 0.0f;
+    CHECK(Input::TakeVibrate(seconds, strength));
+    freshInput();
+}
+
 static void runTests() {
     testTheSlotsAreTheSizeTheSnapshotAndTheListShare();
     testTwoPadsTakeSlotsZeroAndOneInOrder();
@@ -225,6 +884,32 @@ static void runTests() {
     testTheMemoryIsBoundedAndForgetsTheOldestFirst();
     testTheSameSequenceGivesTheSameSlotsEveryTime();
     testAHiddenRunListsNoPadAtAnyDoor();
+    testARequestLastsExactlyItsSecondsAndOnlyChangesAreReported();
+    testTheCountdownStartsAtTheFirstAdvanceNotAtTheRequest();
+    testASecondRequestReplacesTheFirstAndStartsOver();
+    testTwoSlotsAreIndependent();
+    testBadRequestsAreDroppedAndTheEarlierOneStands();
+    testStrengthsAreHeldToZeroToOneAndALengthToTheMaximum();
+    testNoStrengthIsAStopOfThatSlot();
+    testAStopForASlotNeverCommandedSendsNothingAndAStopForACommandedOneSendsOneZero();
+    testStopOfEverySlotAndOutOfRangeStops();
+    testLosingFocusZeroesCommandedSlotsAndTheRemainderResumes();
+    testALostFocusSendsNothingToASlotThatWasNeverCommanded();
+    testASlotThatCannotShakeLosesItsRequestAndItIsNotCarriedToTheNextPad();
+    testAClockThatStepsBackCostsNothing();
+    testVibrateKeepsTheNewestRequestAndHandsItOverOnce();
+    testInputRumbleReachesOnlyAPadThatCanShake();
+    testInputRumbleCountsItsSecondsOnTheFrameClock();
+    testInputDropsRumbleWhileATickIsReplayedAndWhileLiveDevicesAreIgnored();
+    testAdvancingInAHiddenRunSendsNothingEvenForARequestAlreadyMade();
+    testInputLosingFocusStopsTheCommandedSlotsAndRefocusResumes();
+    testInputStopForANeverCommandedSlotSendsNothing();
+    testThePumpSendsOnlyChangedSlotsAndOnePendingVibrate();
+    testThePumpHoldsAVibrateWhileTheWindowIsNotFocused();
+    testPausingOrStoppingPlayInTheEditorSilencesTheShakingPads();
+    testRumbleAndVibrateReturnNothingSoNoTickCanLearnWhetherAMotorRan();
+    testAScriptThatRumblesHashesTheSameLiveAndReplayedOnAMachineWithNoPad();
+    testTheScriptTableCarriesTheThreePadCallsAndTheTwoOutputsReturnVoid();
 }
 
-TEST_MAIN("test_pads", 119)
+TEST_MAIN("test_pads", 314)

@@ -16,4 +16,9 @@ bool GetSlot(int slot, GamepadState& out, GamepadInfo* info) { return IOS::GetGa
 
 uint32_t SlotMask() { return IOS::GamepadSlotMask(); }
 
+// S12 stage E: rumble. Not wired yet in this commit; the iOS commit that follows replaces both.
+bool SetMotors(int, float, float) { return false; }
+
+void Vibrate(float, float) {}
+
 } // namespace Supersonic::Gamepads

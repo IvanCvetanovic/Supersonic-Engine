@@ -141,6 +141,9 @@ bool g_windowFocused = true;
 // IgnoreLiveDevices, and the snapshot Update takes in the devices' place.
 bool g_liveDevicesIgnored = false;
 
+// What the pads are asked to do with their motors, and the phone's (S12). Frame-level, outside any hash: see Rumble.
+PadRumble g_rumble;
+
 const RawInputState& awayFromTheDevices() {
     static const RawInputState away = [] {
         RawInputState state;
@@ -1091,6 +1094,53 @@ void Input::EndReplayedTick() {
 }
 
 bool Input::ReplayingTick() { return g_replayingTick; }
+
+// Rumble (S12). Outputs: the functions return nothing, and what a request does is decided here, from the frame's snapshot,
+// where a tick cannot see it. A replayed tick is dropped (a replay is not a player's hand) and so is a hidden run (the
+// pad the OS lists is not this run's player's); an empty slot and a pad with no motor are dropped at once and not held
+// for whatever is plugged in next.
+void Input::Rumble(int slot, float low, float high, float seconds) {
+    if (g_replayingTick || g_liveDevicesIgnored) return;
+    if (!PadCanRumble(slot)) return;
+    g_rumble.Request(slot, low, high, seconds);
+}
+
+void Input::StopRumble(int slot) { g_rumble.Stop(slot); }
+
+void Input::Vibrate(float seconds, float strength) {
+    if (g_replayingTick || g_liveDevicesIgnored) return;
+    g_rumble.RequestVibrate(seconds, strength);
+}
+
+bool Input::PadCanRumble(int slot) {
+    if (g_liveDevicesIgnored || slot < 0 || slot >= Pad::kMaxPads) return false;
+    const RawPadState& pad = g_current.pads[slot];
+    return pad.connected && pad.canRumble;
+}
+
+uint32_t Input::AdvanceRumble(double nowSeconds, RumbleCommand (&out)[Pad::kMaxPads]) {
+    uint32_t allowed = 0;
+    for (int slot = 0; slot < Pad::kMaxPads; ++slot) {
+        if (PadCanRumble(slot)) allowed |= 1u << slot;
+    }
+    return g_rumble.Advance(nowSeconds, g_windowFocused, allowed, out);
+}
+
+bool Input::TakeVibrate(float& seconds, float& strength) { return g_rumble.TakeVibrate(seconds, strength); }
+
+void Input::PumpRumble(double nowSeconds, const RumbleSink& sink) {
+    RumbleCommand commands[Pad::kMaxPads];
+    const uint32_t changed = AdvanceRumble(nowSeconds, commands);
+    for (int slot = 0; slot < Pad::kMaxPads; ++slot) {
+        if ((changed & (1u << slot)) == 0 || !sink.setMotors) continue;
+        sink.setMotors(slot, commands[slot].low, commands[slot].high);
+    }
+
+    // Always drained, so a request made while the window was away is dropped and not remembered until it came back.
+    float seconds = 0.0f;
+    float strength = 0.0f;
+    if (TakeVibrate(seconds, strength) && g_windowFocused && sink.vibrate) sink.vibrate(seconds, strength);
+}
 
 const std::vector<std::string>& Input::ActionNames() { return g_actionNames; }
 const std::vector<std::string>& Input::AxisNames() { return g_axisNames; }

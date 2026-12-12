@@ -9,6 +9,7 @@
 #include <glm/glm.hpp>
 
 #include "core/InputSource.hpp"
+#include "core/PadRumble.hpp"
 
 namespace Supersonic {
 
@@ -666,6 +667,53 @@ public:
     // call them (a replay would read the pad of the machine it plays on). Not on the script table.
     // An out-of-range slot answers an empty, disconnected pad.
     static const RawPadState& PadDevice(int slot);
+
+    // --- Pads: rumble and the phone's motor, OUTPUTS ------------------------
+    //
+    // A request to a motor, and nothing comes back. That is the whole determinism argument: Rumble, StopRumble and Vibrate
+    // return void, so no tick can branch on whether a motor exists or ran, and a replayed tick that made the same request on
+    // a machine with no motor is the same tick (tests/test_pads.cpp holds it with a script that rumbles, live and replayed,
+    // to one hash). Nothing here is recorded; nothing here reaches StateHash.
+    //
+    // Rumble asks the pad in `slot` to shake: `low` is its heavy motor and `high` its light one, 0 to 1 each, for `seconds`
+    // (held to PadRumble::kMaxSeconds; a game that wants longer asks again). A later request for the slot replaces the
+    // earlier. A request is DROPPED, silently, for a slot with no pad or a pad that cannot rumble, for NaN, for no length or
+    // no strength (no strength is a stop), while a recorded tick is being replayed (a replay is not a player's hand: nothing
+    // shakes while somebody watches one) and while live devices are ignored (a hidden run has no player).
+    // The seconds are counted on the FRAME clock, from the first frame after the request, and run only while the window has
+    // focus (core/PadRumble.hpp). A tick, a script or a layer may call it; so may a menu.
+    static void Rumble(int slot, float low, float high, float seconds);
+
+    // Stops one slot, or every slot for -1. A stop reaches a motor only if this process had commanded it something.
+    static void StopRumble(int slot = -1);
+
+    // The phone's own motor (Android; a no-op elsewhere), for `strength` 0 to 1 over `seconds`. The same rules as Rumble,
+    // with no slot to be empty. One pending request, the newest.
+    static void Vibrate(float seconds, float strength);
+
+    // Whether the pad in `slot` has a motor the backend can drive. FRAME level, for a menu that shows or hides a "vibration"
+    // option and for tools: read from the device snapshot, so it is not recorded, and a tick that asked would learn the
+    // machine it runs on. Not on the script table. False for an empty slot, an out-of-range one and a hidden run.
+    static bool PadCanRumble(int slot);
+
+    // The frame pump's two halves, called by the app once a frame directly after the devices were read (PumpRumble does both).
+    // AdvanceRumble moves the rumble clock to `nowSeconds` (a steady clock, any origin) and reports the slots whose command
+    // changed: bit i of the result is set when out[i] is to be sent to slot i. It does not reach a device itself. A slot
+    // that is not connected and able to rumble loses its request, nothing is commanded in a hidden run, and while the window
+    // is not focused every commanded slot is told to stop.
+    static uint32_t AdvanceRumble(double nowSeconds, RumbleCommand (&out)[Pad::kMaxPads]);
+    // The pending phone vibrate, once. False when there is none.
+    static bool TakeVibrate(float& seconds, float& strength);
+
+    // What a backend can do for the pump. Either may be null. `setMotors` returns whether the device took the command (it
+    // may not, and the pump goes on: rumble is best effort); `vibrate` is the phone's own motor.
+    struct RumbleSink {
+        bool (*setMotors)(int slot, float low, float high){nullptr};
+        void (*vibrate)(float seconds, float strength){nullptr};
+    };
+    // AdvanceRumble, then each changed slot to `sink.setMotors`, then a pending vibrate to `sink.vibrate` if the window has
+    // focus (a phone in a pocket that lost focus is not shaken by what the game it left asked for).
+    static void PumpRumble(double nowSeconds, const RumbleSink& sink);
 
     // ---- The pointer ------------------------------------------------------
     //

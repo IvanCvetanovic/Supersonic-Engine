@@ -259,6 +259,8 @@ constexpr SlotCounts kSlotsByMinor[] = {
     /* 14.6 */ {8, 7, 3, 8, 4, 17, 2, 8, 5, 4, 5, 0},   // S5: the world block grew by three after S1's contactAtEx: spawnPrefabEx, setActive and isActive
     /* 14.7 */ {8, 10, 3, 8, 4, 17, 2, 8, 5, 4, 5, 0},  // S3: raycastAll and overlap, X1: shapeCast, appended to the physics block after S1's four
     /* 14.8 */ {8, 10, 3, 8, 4, 17, 2, 8, 5, 4, 5, 6},  // S2: the character block, a new block after the random block: opaque and five calls
+    /* 14.9 */ {8, 10, 3, 8, 4, 17, 2, 8, 5, 4, 5, 6},  // S6's (setParent, parentOf, childrenOf), which this branch does not have: the row repeats 14.8 until that merges
+    /* 14.10 */ {11, 10, 3, 8, 4, 17, 2, 8, 5, 4, 5, 6}, // S12 (PROVISIONAL number): padConnected, rumble and vibrate appended to the input block after cursorMode
 };
 
 std::string readFile(const char* path) {
@@ -322,7 +324,7 @@ std::vector<std::string> pinGuardProblems(std::string text) {
 
 static void testThePinsAreUnconditionalAndHoldForEveryMinor() {
     CHECK_EQ(SUPERSONIC_SCRIPT_API_VERSION, 14);
-    CHECK_EQ(SUPERSONIC_SCRIPT_API_MINOR, 8);
+    CHECK_EQ(SUPERSONIC_SCRIPT_API_MINOR, 10);
 
     constexpr size_t kPointer = sizeof(void*);
     constexpr size_t kRows = sizeof(kSlotsByMinor) / sizeof(kSlotsByMinor[0]);
@@ -359,6 +361,10 @@ static void testThePinsAreUnconditionalAndHoldForEveryMinor() {
 
     // 14.0's last member of each block, frozen: these offsets never move, whatever is appended.
     CHECK_EQ(offsetof(SupersonicScriptInput, cursorMode), size_t{7} * kPointer);
+    // 14.10's (S12, provisional number): the three the input block gained, after cursorMode, in this order.
+    CHECK_EQ(offsetof(SupersonicScriptInput, padConnected), size_t{8} * kPointer);
+    CHECK_EQ(offsetof(SupersonicScriptInput, rumble), size_t{9} * kPointer);
+    CHECK_EQ(offsetof(SupersonicScriptInput, vibrate), size_t{10} * kPointer);
     CHECK_EQ(offsetof(SupersonicScriptPhysics, isGrounded), size_t{2} * kPointer);
     CHECK_EQ(offsetof(SupersonicScriptAnimation, isPlaying), size_t{2} * kPointer);
     CHECK_EQ(offsetof(SupersonicScriptUI, wasSubmitted), size_t{7} * kPointer);
@@ -528,7 +534,7 @@ static void testTheGuardAgainstConditionalPinsCatchesEverySpellingOfOne() {
     // A conditional on the version that does not wrap a pin is still refused: it may wrap whatever
     // the pins depend on.
     std::string elsewhere = header;
-    const size_t marker = elsewhere.find("#define SUPERSONIC_SCRIPT_API_MINOR 8");
+    const size_t marker = elsewhere.find("#define SUPERSONIC_SCRIPT_API_MINOR 10");
     CHECK(marker != std::string::npos);
     elsewhere.insert(marker, "#elif SUPERSONIC_SCRIPT_API_VERSION == 10\n#endif\n");
     CHECK(!pinGuardProblems(elsewhere).empty());

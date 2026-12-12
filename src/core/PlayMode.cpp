@@ -1,5 +1,6 @@
 #include "core/PlayMode.hpp"
 #include "core/EntityIds.hpp"
+#include "core/Input.hpp"
 #include "core/Log.hpp"
 #include "core/TimeTravelDebugger.hpp"
 
@@ -44,6 +45,8 @@ SerializationResult PlayMode::Play(entt::registry& registry) {
 void PlayMode::Pause() {
     if (m_state == State::Play) {
         m_state = State::Paused;
+        // A game held in the editor does not leave a pad shaking in somebody's hand (S12). Nothing is sent to a pad this process did not command.
+        Input::StopRumble(-1);
         SUPERSONIC_LOG_INFO("PlayMode") << "Paused." << std::endl;
     }
 }
@@ -62,6 +65,7 @@ SerializationResult PlayMode::Stop(entt::registry& registry) {
 
     m_state = State::Edit;
     m_singleStepRequested = false;
+    Input::StopRumble(-1);                      // as Pause does: the play that asked for it is over (S12)
 
     if (m_snapshot.empty()) {
         return { false, "No snapshot to restore; the scene is left as it is." };
