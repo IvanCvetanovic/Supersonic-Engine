@@ -925,6 +925,57 @@ static void testALayerNameEditIsOneUndoStepAndSurvivesPlayAndStop() {
     CHECK_MSG(namesNow() == std::vector<std::string>({"Default", "Hero"}), "Stop restores the names the scene had at Play");
 }
 
+
+static void testListenerSpaceSurvivesUndo() {
+    // S10: the listener's space and the audio source's new fields are authored data, so an undo that restores a scene from
+    // text must bring them back (CONTRIBUTING's rule: a component with authored data goes in the codec, or Play/Stop and undo
+    // destroy it).
+    entt::registry registry;
+
+    const auto ears = addEntity(registry, "Listener");
+    auto& listener = registry.emplace<AudioListenerComponent>(ears);
+    listener.space = ListenerSpace::PlaneXY;
+    listener.isPrimary = false;
+
+    const auto speaker = addEntity(registry, "Speaker");
+    auto& audio = registry.emplace<AudioSourceComponent>(speaker);
+    audio.spatialBlend = 0.25f;
+    audio.rolloff = AudioRolloff::Linear;
+    audio.rolloffFactor = 1.5f;
+    audio.group = "Music";
+    audio.priority = 220;
+
+    EditHistory history;
+    history.Reset(registry);
+    addEntity(registry, "Something Else");
+    CHECK(history.CommitIfChanged(registry));
+    CHECK(history.Undo(registry));
+
+    bool sawListener = false, sawSpeaker = false;
+    for (auto e : registry.view<TagComponent>()) {
+        const std::string& tag = registry.get<TagComponent>(e).tag;
+        if (tag == "Listener") {
+            const auto* restored = registry.try_get<AudioListenerComponent>(e);
+            CHECK_MSG(restored != nullptr, "the listener survives an undo");
+            if (restored) {
+                sawListener = true;
+                CHECK_MSG(restored->space == ListenerSpace::PlaneXY && !restored->isPrimary, "with its space and its primary flag");
+            }
+        }
+        if (tag == "Speaker") {
+            const auto* restored = registry.try_get<AudioSourceComponent>(e);
+            CHECK_MSG(restored != nullptr, "the source survives an undo");
+            if (restored) {
+                sawSpeaker = true;
+                CHECK_MSG(restored->spatialBlend == 0.25f && restored->rolloff == AudioRolloff::Linear && restored->rolloffFactor == 1.5f &&
+                              restored->group == "Music" && restored->priority == 220,
+                          "with its blend, rolloff, factor, group and priority");
+            }
+        }
+    }
+    CHECK_MSG(sawListener && sawSpeaker, "both entities are found after the undo");
+}
+
 static void runTests() {
     testCommitAfterUndoRecordsNothing();
     testUndoWalksBackSeveralStepsThroughFrameCommits();
@@ -937,6 +988,7 @@ static void runTests() {
     testEmitterSettingsSurviveAnUndo();
     testEmitterEditIsItselfUndoable();
     testColliderAndCameraFlagsSurviveAnUndo();
+    testListenerSpaceSurvivesUndo();
     testFreshHistoryHasNothingToUndo();
     testCommitWithoutChangeRecordsNothing();
     testUndoRestoresADeletedEntity();
@@ -956,4 +1008,4 @@ static void runTests() {
     testTheTileColliderAndThePlatformsSurviveAnUndoAndPlayStop();
 }
 
-TEST_MAIN("test_undo", 275)
+TEST_MAIN("test_undo", 282)
