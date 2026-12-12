@@ -9,6 +9,11 @@
 
 #if defined(_WIN32)
 #define WIN32_LEAN_AND_MEAN
+// Without this windows.h defines min and max as macros, and the std::min of the headless pump (below the platform part, in
+// this same file) is not a function call any more.
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
 #include <windows.h>
 #include <xaudio2.h>
 
