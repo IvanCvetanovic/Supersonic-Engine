@@ -1,0 +1,11 @@
+--- a/src/core/ComponentCodec.cpp
++++ b/src/core/ComponentCodec.cpp
+@@ -1462,7 +1462,7 @@
+             image.border.bottom = border[3].AsFloat(0.0f);
+         }
+         image.textureSize = readVec2(im["TextureSize"], glm::vec2(0.0f));   // absent is zero: the file's own size is asked of the store at draw time
+-        image.visible = im["Visible"].AsBool(true);
++        image.visible = true;
+     }
+ 
+     if (node.Has("UIOrder")) {

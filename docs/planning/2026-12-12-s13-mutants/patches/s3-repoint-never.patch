@@ -1,0 +1,11 @@
+--- a/src/core/AssetRepointer.cpp
++++ b/src/core/AssetRepointer.cpp
+@@ -65,7 +65,7 @@
+ 
+         // A HUD image's picture (S13). `texture` is a runtime handle and is not a path: only the path moves.
+         for (auto entity : registry.view<UIImageComponent>()) {
+-            if (repoint(registry.get<UIImageComponent>(entity).path, move)) {
++            if (false && repoint(registry.get<UIImageComponent>(entity).path, move)) {
+                 ++result.componentFields;
+             }
+         }

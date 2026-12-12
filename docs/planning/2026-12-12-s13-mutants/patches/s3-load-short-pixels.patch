@@ -1,0 +1,11 @@
+--- a/src/core/UIImageFiles.cpp
++++ b/src/core/UIImageFiles.cpp
+@@ -36,7 +36,7 @@
+     out.width = static_cast<uint32_t>(width);
+     out.height = static_cast<uint32_t>(height);
+     out.nearest = settings.filter == AssetDatabase::TextureFilter::Nearest;
+-    out.rgba.assign(decoded.get(), decoded.get() + static_cast<size_t>(width) * static_cast<size_t>(height) * 4u);
++    out.rgba.assign(decoded.get(), decoded.get() + static_cast<size_t>(width) * static_cast<size_t>(height) * 3u);
+     return true;
+ }
+ 

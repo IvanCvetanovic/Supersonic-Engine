@@ -1,0 +1,11 @@
+--- a/src/core/ComponentCodec.cpp
++++ b/src/core/ComponentCodec.cpp
+@@ -726,7 +726,7 @@
+         if (image->textureSize.x != 0.0f || image->textureSize.y != 0.0f) {
+             out << indent << "  \"TextureSize\": [" << jsonSafe(image->textureSize.x, "UIImage") << ", " << jsonSafe(image->textureSize.y, "UIImage") << "],\n";
+         }
+-        out << indent << "  \"Visible\": " << (image->visible ? "true" : "false") << "\n";
++        out << indent << "  \"Visible\": " << (image->visible ? "false" : "true") << "\n";
+         out << indent << "},\n";
+     }
+ 

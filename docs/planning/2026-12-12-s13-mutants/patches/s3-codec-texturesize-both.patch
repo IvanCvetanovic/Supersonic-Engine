@@ -1,0 +1,11 @@
+--- a/src/core/ComponentCodec.cpp
++++ b/src/core/ComponentCodec.cpp
+@@ -723,7 +723,7 @@
+         out << indent << "  \"Tint\": [" << jsonSafe(image->tint.x, "UIImage") << ", " << jsonSafe(image->tint.y, "UIImage") << ", " << jsonSafe(image->tint.z, "UIImage") << ", " << jsonSafe(image->tint.w, "UIImage") << "],\n";
+         out << indent << "  \"CornerRadius\": " << jsonSafe(image->cornerRadius, "UIImage") << ",\n";
+         out << indent << "  \"Border\": [" << jsonSafe(image->border.left, "UIImage") << ", " << jsonSafe(image->border.top, "UIImage") << ", " << jsonSafe(image->border.right, "UIImage") << ", " << jsonSafe(image->border.bottom, "UIImage") << "],\n";
+-        if (image->textureSize.x != 0.0f || image->textureSize.y != 0.0f) {
++        if (image->textureSize.x != 0.0f && image->textureSize.y != 0.0f) {
+             out << indent << "  \"TextureSize\": [" << jsonSafe(image->textureSize.x, "UIImage") << ", " << jsonSafe(image->textureSize.y, "UIImage") << "],\n";
+         }
+         out << indent << "  \"Visible\": " << (image->visible ? "true" : "false") << "\n";

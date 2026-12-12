@@ -2216,6 +2216,47 @@ void InspectorPanel::drawComponents(entt::registry& registry, entt::entity entit
 
     ImGui::Spacing();
 
+    // UIImageComponent (S13): a picture named by path.
+    if (registry.all_of<UIImageComponent>(entity)) {
+        if (removableHeader<UIImageComponent>("HUD Image", registry, entity)) {
+            auto& image = registry.get<UIImageComponent>(entity);
+
+            char pathBuffer[512] = {};
+            const size_t pathLength = std::min(image.path.size(), sizeof(pathBuffer) - 1);
+            std::memcpy(pathBuffer, image.path.data(), pathLength);
+            if (ImGui::InputText("Path##image", pathBuffer, sizeof(pathBuffer))) {
+                image.path = pathBuffer;
+            }
+            std::string droppedImage;
+            if (acceptAssetDrop("SUPERSONIC_TEXTURE", droppedImage)) {
+                image.path = droppedImage;
+            }
+            textDisabledWrapped(image.path.empty()
+                                    ? "Drop a texture from the content browser here. With no path the image draws its generated handle (a minimap a game builds), "
+                                      "which a saved scene cannot carry."
+                                    : "How it is sampled is the FILE's: put \"Filter\": \"Nearest\" in the PNG's .meta for pixel art. There is no filter box here, so "
+                                      "two users of one file cannot disagree.");
+
+            drawAnchorCombo("Anchor##image", image.anchor);
+            ImGui::DragFloat2("Offset##image", glm::value_ptr(image.offset), 1.0f, -4000.0f, 4000.0f);
+            ImGui::DragFloat2("Size##image", glm::value_ptr(image.size), 1.0f, 0.0f, 8000.0f);
+            ImGui::DragFloat2("UV Min##image", glm::value_ptr(image.uvMin), 0.005f, 0.0f, 1.0f);
+            ImGui::DragFloat2("UV Max##image", glm::value_ptr(image.uvMax), 0.005f, 0.0f, 1.0f);
+            ImGui::ColorEdit4("Tint##image", glm::value_ptr(image.tint));
+            ImGui::DragFloat("Corner Radius##image", &image.cornerRadius, 0.5f, 0.0f, 200.0f);
+            float border[4] = {image.border.left, image.border.top, image.border.right, image.border.bottom};
+            if (ImGui::DragFloat4("Border (L T R B)##image", border, 0.5f, 0.0f, 2000.0f)) {
+                image.border = UIImageComponent::Border{border[0], border[1], border[2], border[3]};
+            }
+            ImGui::DragFloat2("Texture Size##image", glm::value_ptr(image.textureSize), 1.0f, 0.0f, 16000.0f);
+            textDisabledWrapped("The border is in TEXTURE pixels and is cut against the file's own size. Texture Size is an override for a generated image or a "
+                                "file re-exported at another size; leave it at zero for a picture by path.");
+            ImGui::Checkbox("Visible##image", &image.visible);
+        }
+    }
+
+    ImGui::Spacing();
+
     // UIStackComponent
     if (registry.all_of<UIStackComponent>(entity)) {
         if (removableHeader<UIStackComponent>("HUD Stack", registry, entity)) {
@@ -2526,6 +2567,10 @@ void InspectorPanel::drawComponents(entt::registry& registry, entt::entity entit
         }
         if (!registry.all_of<UIShapeComponent>(entity) && ImGui::MenuItem("HUD Shape")) {
             registry.emplace<UIShapeComponent>(entity);
+            ImGui::CloseCurrentPopup();
+        }
+        if (!registry.all_of<UIImageComponent>(entity) && ImGui::MenuItem("HUD Image")) {
+            registry.emplace<UIImageComponent>(entity);
             ImGui::CloseCurrentPopup();
         }
         if (!registry.all_of<UIStackComponent>(entity) && ImGui::MenuItem("HUD Stack")) {

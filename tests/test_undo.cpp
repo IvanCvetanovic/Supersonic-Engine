@@ -885,8 +885,8 @@ static void testTheTileColliderAndThePlatformsSurviveAnUndoAndPlayStop() {
     check("after Play and Stop", false);
 }
 
-// S13: a world-space label is unchanged by an undo, a redo and a Play/Stop (all of which work by serialising the registry; CONTRIBUTING.md names this failure). The image with a path is
-// part of the same case from the commit that gives it a codec key: that half is added with the component.
+// S13: a world-space label and a HUD image with a path are unchanged by an undo, a redo and a Play/Stop (all of which work by serialising the registry; CONTRIBUTING.md names this
+// failure).
 static void testUiComponentsSurviveUndoAndPlayStop() {
     entt::registry registry;
     {
@@ -896,6 +896,14 @@ static void testUiComponentsSurviveUndoAndPlayStop() {
         label.worldSpace = true;
         label.align = UITextComponent::Align::Left;
         label.fontSize = 41.0f;
+        // And a HUD image by path (the second half of the case: an image used to be written by no codec at all).
+        auto& crest = registry.emplace<UIImageComponent>(plate);
+        crest.path = "assets/ui/crest.png";
+        crest.size = glm::vec2(96.0f, 48.0f);
+        crest.border = UIImageComponent::Border{4.0f, 4.0f, 4.0f, 4.0f};
+        crest.textureSize = glm::vec2(32.0f, 32.0f);
+        crest.tint = glm::vec4(1.0f, 0.5f, 0.25f, 1.0f);
+        crest.texture = 99;   // a runtime handle: not part of the entity's saved state
     }
 
     EditHistory history;
@@ -915,6 +923,12 @@ static void testUiComponentsSurviveUndoAndPlayStop() {
         if (label == nullptr) return;
         CHECK_MSG(label->worldSpace, when + ": the label is still world-space");
         CHECK_MSG(label->text == "Town Hall" && label->align == UITextComponent::Align::Left && label->fontSize == 41.0f, when + ": and the rest of it is as authored");
+        const auto* crest = registry.try_get<UIImageComponent>(find("Plate"));
+        CHECK_MSG(crest != nullptr, when + ": the image is there");
+        if (crest == nullptr) return;
+        CHECK_MSG(crest->path == "assets/ui/crest.png" && crest->size == glm::vec2(96.0f, 48.0f) && crest->border.left == 4.0f && crest->textureSize == glm::vec2(32.0f, 32.0f) &&
+                      crest->tint == glm::vec4(1.0f, 0.5f, 0.25f, 1.0f),
+                  when + ": the image keeps its path, size, border, texture size and tint");
     };
     check("before the undo");
     CHECK(history.Undo(registry));

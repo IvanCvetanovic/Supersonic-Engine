@@ -2569,7 +2569,22 @@ struct UIImageComponent {
     glm::vec2 size{128.0f, 128.0f};
 
     // An ImTextureID, carried as an integer. See the note above.
+    //
+    // FOR A GENERATED IMAGE (a minimap, fog of war, a portrait a game builds in memory): it is a runtime handle, never saved, and it is IGNORED when
+    // `path` is set.
     uint64_t texture{0};
+
+    // An image FILE, by asset path (S13): "assets/ui/crest.png". The UI image store reads it, caches it by path, and draws it; the component holds only
+    // the path, so a hot reload (the watcher invalidates the store's entry) and a scene load need no handle to survive. Saved, as a path and its
+    // identity (ComponentCodec writes it like every other asset reference), repointed when the file is moved (RepointAssets).
+    //
+    // HOW IT IS SAMPLED IS THE FILE'S, not the component's: the filter, and whether the transparent border is fixed, come from the .meta beside the
+    // PNG, exactly as for a texture on a mesh ("Filter": "Nearest" is pixel art for a HUD). There is deliberately no filter field here: two users of
+    // one file must not disagree about it, and a second place to say it would duplicate S15's import. Wrap and mip chain are ignored (a UI image is
+    // one level and clamped).
+    //
+    // An image that cannot be read draws nothing and says so once in the log. Empty means "use `texture`", which is what the component always did.
+    std::string path;
 
     // The sub-rectangle of the texture to show, 0..1. The whole thing by
     // default. An atlas is the reason this exists - one upload, many icons -
@@ -2620,6 +2635,10 @@ struct UIImageComponent {
     //
     // Zero disables slicing whatever the border says, because a border
     // measured against an unknown size is a division.
+    //
+    // FOR AN IMAGE BY `path` the file's own size is used when this is zero, asked of the store at draw time and NEVER written back here: the scene
+    // would otherwise keep a derived number that goes stale when the art is re-exported at another size. A non-zero value is an authored override
+    // and wins, for either kind of image.
     glm::vec2 textureSize{0.0f, 0.0f};
 
     bool visible{true};

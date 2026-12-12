@@ -1,0 +1,11 @@
+--- a/src/core/UISystem.cpp
++++ b/src/core/UISystem.cpp
+@@ -608,7 +608,7 @@
+         glm::vec2 textureSize = image.textureSize;
+         bool nearest = false;
+         if (!image.path.empty()) {
+-            UIImageInfo info;
++            UIImageInfo info{image.texture, image.textureSize};
+             if (const UIImageResolver* resolver = registry.ctx().find<UIImageResolver>(); resolver != nullptr && *resolver) info = (*resolver)(image.path);
+             texture = info.texture;
+             nearest = info.nearest;

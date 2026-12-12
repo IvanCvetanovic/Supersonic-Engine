@@ -1,0 +1,11 @@
+--- a/src/core/UISystem.cpp
++++ b/src/core/UISystem.cpp
+@@ -597,7 +597,7 @@
+     // read on top of it. The same reasoning the type order already follows.
+     for (auto [entity, image] : registry.view<UIImageComponent>().each()) {
+         if (!image.visible || stacked.Hidden(entity) || stacked.Clipped(entity)) continue;
+-        if (image.path.empty() && image.texture == 0) continue;   // still uploading, or never set
++        if (image.texture == 0 || !image.path.empty()) continue;   // still uploading, or never set
+         if (layerOf(registry, entity) != layer) continue;
+ 
+         // WHICH PICTURE (S13). A path is asked of the resolver in the registry context (the store's, in a running app) and its answer replaces the generated

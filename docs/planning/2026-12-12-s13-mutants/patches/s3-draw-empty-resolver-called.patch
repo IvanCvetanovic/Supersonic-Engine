@@ -1,0 +1,11 @@
+--- a/src/core/UISystem.cpp
++++ b/src/core/UISystem.cpp
+@@ -609,7 +609,7 @@
+         bool nearest = false;
+         if (!image.path.empty()) {
+             UIImageInfo info;
+-            if (const UIImageResolver* resolver = registry.ctx().find<UIImageResolver>(); resolver != nullptr && *resolver) info = (*resolver)(image.path);
++            if (const UIImageResolver* resolver = registry.ctx().find<UIImageResolver>(); resolver != nullptr) info = (*resolver)(image.path);
+             texture = info.texture;
+             nearest = info.nearest;
+             if (!(textureSize.x > 0.0f && textureSize.y > 0.0f)) textureSize = info.size;

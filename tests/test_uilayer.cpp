@@ -16,6 +16,7 @@
 #include "TestHarness.hpp"
 
 #include "core/Components.hpp"
+#include "core/UIImageFiles.hpp"
 #include "core/UIInput.hpp"
 #include "core/UISystem.hpp"
 #include "renderer/WindowOverlay.hpp"
@@ -29,6 +30,7 @@
 #include <cstring>
 #include <optional>
 #include <string>
+#include <vector>
 
 using namespace Supersonic;
 
@@ -1231,6 +1233,334 @@ static void testTheDrawPassFollowsTheScaleSettings() {
     }
 }
 
+// S13: an image NAMED BY A PATH is drawn through the resolver in the registry context, and a border is cut against the FILE's size when the component names none.
+// The fake resolver stands for the store (no device): it answers a handle and a size, and counts how it was asked.
+namespace {
+
+struct ImageDraw {
+    int quads{0};                 // six indices a quad
+    std::vector<ImDrawVert> vertices;   // every vertex an index named, in order
+};
+
+ImageDraw imageDrawnWith(ImTextureID id) {
+    ImageDraw out;
+    const ImDrawData* data = ImGui::GetDrawData();
+    for (int list = 0; data != nullptr && list < data->CmdListsCount; ++list) {
+        const ImDrawList* drawList = data->CmdLists[list];
+        for (const ImDrawCmd& command : drawList->CmdBuffer) {
+            if (command.GetTexID() != id) continue;
+            out.quads += static_cast<int>(command.ElemCount / 6);
+            for (unsigned int k = 0; k < command.ElemCount; ++k) {
+                out.vertices.push_back(drawList->VtxBuffer[command.VtxOffset + drawList->IdxBuffer[command.IdxOffset + k]]);
+            }
+        }
+    }
+    return out;
+}
+
+// Every quad of every command that draws a texture an APP named (an image), whatever its id, zero included: the commands that draw the font atlas (the
+// window's own background, text) name it by its ImTextureData and are not counted. So this is what was drawn as a picture at all.
+int everyImageQuadDrawn() {
+    int quads = 0;
+    const ImDrawData* data = ImGui::GetDrawData();
+    for (int list = 0; data != nullptr && list < data->CmdListsCount; ++list) {
+        for (const ImDrawCmd& command : data->CmdLists[list]->CmdBuffer) {
+            if (command.TexRef._TexData == nullptr) quads += static_cast<int>(command.ElemCount / 6);
+        }
+    }
+    return quads;
+}
+
+ImageDraw drawImages(entt::registry& registry) {
+    ImGui::NewFrame();
+    ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f));
+    ImGui::SetNextWindowSize(ImVec2(1920.0f, 1080.0f));
+    ImGui::Begin("game", nullptr, ImGuiWindowFlags_NoDecoration);
+    UICanvas::UIPointer pointer;
+    pointer.position = glm::vec2(-4000.0f);
+    UISystem::Render(registry, UIRect{glm::vec2(0.0f), glm::vec2(1920.0f, 1080.0f)}, pointer, UICanvas::UIKeyboard{}, glm::mat4(1.0f));
+    ImGui::End();
+    ImGui::Render();
+    return imageDrawnWith(static_cast<ImTextureID>(0x1234));
+}
+
+// Stand-ins for the two draw callbacks a rendering backend publishes (they differ in what they do, so that no linker folds them into one address).
+volatile int g_samplerSwitches = 0;
+void switchedToNearest(const ImDrawList*, const ImDrawCmd*) { g_samplerSwitches = g_samplerSwitches + 1; }
+void switchedToLinear(const ImDrawList*, const ImDrawCmd*) { g_samplerSwitches = g_samplerSwitches - 1; }
+
+bool hasUv(const ImageDraw& draw, float u, float v) {
+    for (const ImDrawVert& vertex : draw.vertices) {
+        if (std::fabs(vertex.uv.x - u) < 1e-4f && std::fabs(vertex.uv.y - v) < 1e-4f) return true;
+    }
+    return false;
+}
+
+} // namespace
+
+static void testAnImageByPathUsesTheResolverAndItsSize() {
+    HeadlessImGui imgui;
+    int asked = 0;
+    std::string lastPath;
+    const auto makeScene = [](entt::registry& registry) {
+        const auto frame = registry.create();
+        auto& image = registry.emplace<UIImageComponent>(frame);
+        image.path = "assets/ui/frame.png";
+        image.anchor = UIAnchor::TopLeft;
+        image.offset = glm::vec2(100.0f, 100.0f);
+        image.size = glm::vec2(200.0f, 100.0f);
+        image.border = UIImageComponent::Border{16.0f, 16.0f, 16.0f, 16.0f};
+        image.texture = 0x9999;   // a handle that must be ignored while a path is set
+        return frame;
+    };
+
+    // The file's size cuts the border: 16 pixels of a 64-pixel picture is a quarter, and nine patches are nine quads.
+    {
+        entt::registry registry;
+        const auto frame = makeScene(registry);
+        registry.ctx().emplace<UIImageResolver>([&](const std::string& path) {
+            ++asked;
+            lastPath = path;
+            return UIImageInfo{0x1234, glm::vec2(64.0f, 64.0f)};
+        });
+        const ImageDraw draw = drawImages(registry);
+        CHECK_MSG(asked >= 1 && lastPath == "assets/ui/frame.png", "the resolver was asked for the component's path");
+        CHECK_MSG(draw.quads == 9, "a bordered image whose size comes from the file is nine-sliced (got " + std::to_string(draw.quads) + " quads)");
+        CHECK_MSG(hasUv(draw, 0.25f, 0.25f) && hasUv(draw, 0.75f, 0.75f), "the cuts are at a quarter and three quarters of a 64-pixel file: 16 / 64");
+        CHECK_MSG(registry.get<UIImageComponent>(frame).textureSize == glm::vec2(0.0f), "and the size is NOT written back into the component");
+        CHECK_MSG(registry.get<UIImageComponent>(frame).texture == 0x9999, "nor does the generated handle change");
+        CHECK_MSG(imageDrawnWith(static_cast<ImTextureID>(0x9999)).quads == 0, "the handle in `texture` is ignored while a path is set");
+    }
+
+    // An authored textureSize is an override, and wins over the file's.
+    {
+        entt::registry registry;
+        const auto frame = makeScene(registry);
+        registry.get<UIImageComponent>(frame).textureSize = glm::vec2(40.0f, 40.0f);
+        registry.ctx().emplace<UIImageResolver>([](const std::string&) { return UIImageInfo{0x1234, glm::vec2(64.0f, 64.0f)}; });
+        const ImageDraw draw = drawImages(registry);
+        CHECK_MSG(draw.quads == 9 && hasUv(draw, 0.4f, 0.4f) && hasUv(draw, 0.6f, 0.6f) && !hasUv(draw, 0.25f, 0.25f), "an authored texture size cuts the border (16 / 40 is 0.4), not the file's");
+    }
+
+    // Half an authored size is not a size: one axis zero falls back to the file's, so the cut never divides by zero.
+    {
+        entt::registry registry;
+        const auto frame = makeScene(registry);
+        registry.get<UIImageComponent>(frame).textureSize = glm::vec2(0.0f, 40.0f);
+        registry.ctx().emplace<UIImageResolver>([](const std::string&) { return UIImageInfo{0x1234, glm::vec2(64.0f, 64.0f)}; });
+        const ImageDraw draw = drawImages(registry);
+        CHECK_MSG(draw.quads == 9 && hasUv(draw, 0.25f, 0.25f), "a texture size authored on one axis only is not used: the file's cuts the border");
+    }
+
+    // The ordinary path image has no handle at all (`texture` is zero): it is drawn all the same.
+    {
+        entt::registry registry;
+        const auto frame = makeScene(registry);
+        registry.get<UIImageComponent>(frame).texture = 0;
+        registry.ctx().emplace<UIImageResolver>([](const std::string&) { return UIImageInfo{0x1234, glm::vec2(64.0f, 64.0f)}; });
+        const ImageDraw draw = drawImages(registry);
+        CHECK_MSG(draw.quads == 9, "a path image whose own handle is zero is drawn from what the resolver answers (got " + std::to_string(draw.quads) + " quads)");
+    }
+
+    // Rounded corners and no border: the rounded draw takes the resolved picture too.
+    {
+        entt::registry registry;
+        const auto frame = makeScene(registry);
+        registry.get<UIImageComponent>(frame).border = UIImageComponent::Border{};
+        registry.get<UIImageComponent>(frame).cornerRadius = 12.0f;
+        registry.ctx().emplace<UIImageResolver>([](const std::string&) { return UIImageInfo{0x1234, glm::vec2(64.0f, 64.0f)}; });
+        const ImageDraw draw = drawImages(registry);
+        CHECK_MSG(draw.quads > 0 && imageDrawnWith(static_cast<ImTextureID>(0x9999)).quads == 0, "a rounded path image is drawn with the resolver's picture, not the component's handle");
+    }
+
+    // No border: one quad of the whole picture, the UV rectangle the component asked for.
+    {
+        entt::registry registry;
+        const auto frame = makeScene(registry);
+        registry.get<UIImageComponent>(frame).border = UIImageComponent::Border{};
+        registry.get<UIImageComponent>(frame).uvMin = glm::vec2(0.25f, 0.5f);
+        registry.get<UIImageComponent>(frame).uvMax = glm::vec2(0.75f, 1.0f);
+        registry.ctx().emplace<UIImageResolver>([](const std::string&) { return UIImageInfo{0x1234, glm::vec2(64.0f, 64.0f)}; });
+        const ImageDraw draw = drawImages(registry);
+        CHECK_MSG(draw.quads == 1 && hasUv(draw, 0.25f, 0.5f) && hasUv(draw, 0.75f, 1.0f), "without a border it is one quad of the UV rectangle");
+    }
+
+    // A path that does not resolve draws nothing and does not crash, and so does a path with no resolver published at all.
+    {
+        entt::registry registry;
+        makeScene(registry);
+        registry.ctx().emplace<UIImageResolver>([](const std::string&) { return UIImageInfo{}; });
+        drawImages(registry);
+        CHECK_MSG(everyImageQuadDrawn() == 0, "an unresolvable path draws nothing");
+    }
+    {
+        // An answer of handle zero with a size (a file that could not be read, as the store remembers it) is no picture either.
+        entt::registry registry;
+        makeScene(registry);
+        registry.ctx().emplace<UIImageResolver>([](const std::string&) { return UIImageInfo{0, glm::vec2(64.0f, 64.0f)}; });
+        drawImages(registry);
+        CHECK_MSG(everyImageQuadDrawn() == 0, "a handle of zero is not drawn, whatever size comes with it (nothing is sampled from texture zero)");
+    }
+    {
+        // A resolver that is in the context and is EMPTY (a std::function nobody filled) is no resolver.
+        entt::registry registry;
+        makeScene(registry);
+        registry.ctx().emplace<UIImageResolver>();
+        drawImages(registry);
+        CHECK_MSG(everyImageQuadDrawn() == 0, "an empty resolver in the context is not called, and nothing is drawn");
+        UISystem::PrefetchImages(registry);   // nor is it called by the prefetch
+    }
+    {
+        entt::registry registry;
+        makeScene(registry);
+        const ImageDraw draw = drawImages(registry);
+        CHECK_MSG(draw.quads == 0 && imageDrawnWith(static_cast<ImTextureID>(0x9999)).quads == 0, "with no resolver published a path draws nothing, and the handle stays ignored");
+    }
+
+    // An image with no path is what it always was: its own handle, no resolver asked.
+    {
+        entt::registry registry;
+        const auto plain = registry.create();
+        auto& image = registry.emplace<UIImageComponent>(plain);
+        image.texture = 0x1234;
+        image.size = glm::vec2(50.0f, 50.0f);
+        int calls = 0;
+        registry.ctx().emplace<UIImageResolver>([&](const std::string&) { ++calls; return UIImageInfo{0x4321, glm::vec2(8.0f)}; });
+        const ImageDraw draw = drawImages(registry);
+        CHECK_MSG(draw.quads == 1 && calls == 0, "an image with no path draws its handle and asks nobody");
+    }
+
+    // WHICH IMAGES ARE ASKED FOR. The resolver is asked after the cheap tests, so an image that is not drawn costs no read: an invisible one, one inside a hidden
+    // container, one scrolled out of its clipping parent's sight and one on another layer than the pass being drawn. And what is drawn is drawn once, in its own
+    // layer's pass, inside its own clip.
+    {
+        constexpr ImU32 kPathTint = IM_COL32(10, 230, 10, 255);
+        const auto place = [&](entt::registry& registry, glm::vec2 offset, glm::vec2 size) {
+            const auto entity = registry.create();
+            auto& image = registry.emplace<UIImageComponent>(entity);
+            image.path = "assets/ui/icon.png";
+            image.anchor = UIAnchor::TopLeft;
+            image.offset = offset;
+            image.size = size;
+            image.tint = toVec4(kPathTint);
+            return entity;
+        };
+        int calls = 0;
+        const auto resolverFor = [&calls](entt::registry& registry) {
+            registry.ctx().insert_or_assign<UIImageResolver>(UIImageResolver([&calls](const std::string&) {
+                ++calls;
+                return UIImageInfo{0x1234, glm::vec2(64.0f, 64.0f)};
+            }));
+        };
+
+        {   // an invisible image
+            entt::registry registry;
+            registry.get<UIImageComponent>(place(registry, glm::vec2(10.0f), glm::vec2(80.0f))).visible = false;
+            resolverFor(registry);
+            calls = 0;
+            const ImageDraw draw = drawImages(registry);
+            CHECK_MSG(draw.quads == 0 && calls == 0, "an invisible image draws nothing and is not asked for (asked " + std::to_string(calls) + " times)");
+        }
+        {   // under an entity that is switched off (core/Activation.hpp), which hides everything below it
+            entt::registry registry;
+            const auto container = registry.create();
+            auto& box = registry.emplace<UIPanelComponent>(container);
+            box.anchor = UIAnchor::TopLeft;
+            box.size = glm::vec2(400.0f, 400.0f);
+            registry.emplace<InactiveComponent>(container);
+            registry.emplace<HierarchyComponent>(place(registry, glm::vec2(10.0f), glm::vec2(80.0f))).parent = container;
+            resolverFor(registry);
+            calls = 0;
+            const ImageDraw draw = drawImages(registry);
+            CHECK_MSG(draw.quads == 0 && calls == 0, "an image under a switched-off entity draws nothing and is not asked for (asked " + std::to_string(calls) + " times)");
+        }
+        {   // two layers: each image is drawn once, by its own layer's pass, and asked for once
+            entt::registry registry;
+            place(registry, glm::vec2(10.0f), glm::vec2(80.0f));
+            const auto raised = place(registry, glm::vec2(200.0f, 10.0f), glm::vec2(80.0f));
+            registry.emplace<UIOrderComponent>(raised).layer = 3;
+            resolverFor(registry);
+            calls = 0;
+            const ImageDraw draw = drawImages(registry);
+            CHECK_MSG(draw.quads == 2 && calls == 2, "an image on each of two layers is drawn once each and asked for once each (drew " + std::to_string(draw.quads) +
+                                                         ", asked " + std::to_string(calls) + ")");
+        }
+        {   // a clipping parent: the picture inside it is drawn within the clip, the one scrolled out of it is not seen
+            entt::registry registry;
+            const auto viewport = registry.create();
+            auto& panel = registry.emplace<UIPanelComponent>(viewport);
+            panel.anchor = UIAnchor::TopLeft;
+            panel.offset = glm::vec2(100.0f, 100.0f);
+            panel.size = glm::vec2(400.0f, 200.0f);
+            panel.color = glm::vec4(0.0f);
+            panel.drawTrack = false;
+            panel.clipsChildren = true;
+            const auto inside = place(registry, glm::vec2(120.0f, 140.0f), glm::vec2(80.0f));
+            const auto outside = place(registry, glm::vec2(120.0f, 400.0f), glm::vec2(80.0f));
+            registry.emplace<HierarchyComponent>(inside).parent = viewport;
+            registry.emplace<HierarchyComponent>(outside).parent = viewport;
+            registry.get<UIImageComponent>(outside).tint = toVec4(IM_COL32(230, 10, 230, 255));
+            resolverFor(registry);
+            const Extent seen = measureDrawn(registry, kPathTint);
+            CHECK_MSG(seen.vertices > 0 && seen.minY >= 100.0f && seen.maxY <= 300.0f, "an image inside a clipping parent is drawn, within the parent's rectangle");
+            CHECK_MSG(measureDrawn(registry, IM_COL32(230, 10, 230, 255)).vertices == 0, "and one below the parent's rectangle survives nowhere: it is drawn inside the parent's clip");
+        }
+    }
+
+    // A picture whose file asks for Nearest is drawn between the backend's two sampler-switch callbacks, and one that does not is drawn with neither. The
+    // vendored ImGui Vulkan backend ignores the sampler a texture was registered with, so these callbacks are the only way a HUD picture is sampled crisp.
+    // No backend runs here: the platform interface's two entries are made-up functions, which is all the draw list needs to record them.
+    {
+        ImDrawCallback toNearest = &switchedToNearest;
+        ImDrawCallback toLinear = &switchedToLinear;
+        ImGuiPlatformIO& platform = ImGui::GetPlatformIO();
+        platform.DrawCallback_SetSamplerNearest = toNearest;
+        platform.DrawCallback_SetSamplerLinear = toLinear;
+        const auto order = [&](bool nearest, bool sliced) {
+            entt::registry registry;
+            const auto frame = makeScene(registry);
+            if (!sliced) registry.get<UIImageComponent>(frame).border = UIImageComponent::Border{};
+            registry.ctx().emplace<UIImageResolver>([nearest](const std::string&) { return UIImageInfo{0x1234, glm::vec2(64.0f, 64.0f), nearest}; });
+            drawImages(registry);
+            // The sequence of commands that matter: N for the switch to nearest, L for the switch back, I for a command that draws the picture, X for an empty one.
+            std::string sequence;
+            const ImDrawData* data = ImGui::GetDrawData();
+            for (int list = 0; data != nullptr && list < data->CmdListsCount; ++list) {
+                for (const ImDrawCmd& command : data->CmdLists[list]->CmdBuffer) {
+                    if (command.UserCallback == toNearest) sequence += 'N';
+                    else if (command.UserCallback == toLinear) sequence += 'L';
+                    else if (command.UserCallback == nullptr && command.TexRef._TexData == nullptr && command.ElemCount > 0) sequence += 'I';
+                    // X: an empty command that is no callback, which is what AddCallback(nullptr) leaves behind when a missing backend callback is added anyway.
+                    else if (command.UserCallback == nullptr && command.ElemCount == 0) sequence += 'X';
+                }
+            }
+            return sequence;
+        };
+        CHECK_MSG(order(true, true) == "NIL", "a Nearest picture, sliced into nine, is drawn between one switch to nearest and one back (got " + order(true, true) + ")");
+        CHECK_MSG(order(true, false) == "NIL", "and so is a plain one (got " + order(true, false) + ")");
+        CHECK_MSG(order(false, true) == "I" && order(false, false) == "I", "a picture that does not ask for Nearest is drawn with no switch at all");
+        platform.DrawCallback_SetSamplerNearest = nullptr;   // a backend that published none (a headless run): nothing to switch, nothing to crash
+        platform.DrawCallback_SetSamplerLinear = nullptr;
+        CHECK_MSG(order(true, true) == "I", "with no backend callbacks a Nearest picture is just drawn");
+    }
+
+    // PrefetchImages asks once for every image that names a path, so the first draw after a load does not read the file.
+    {
+        entt::registry registry;
+        makeScene(registry);
+        const auto second = registry.create();
+        registry.emplace<UIImageComponent>(second).path = "assets/ui/crest.png";
+        registry.emplace<UIImageComponent>(registry.create());   // no path: not asked about
+        std::vector<std::string> asks;
+        registry.ctx().emplace<UIImageResolver>([&](const std::string& path) { asks.push_back(path); return UIImageInfo{0x1234, glm::vec2(8.0f)}; });
+        UISystem::PrefetchImages(registry);
+        CHECK_MSG(asks.size() == 2, "one ask for each image that names a path (got " + std::to_string(asks.size()) + ")");
+        entt::registry bare;
+        makeScene(bare);
+        UISystem::PrefetchImages(bare);   // no resolver published: nothing to do and nothing to crash
+    }
+}
+
 static void runTests() {
     testAnUnlayeredHudDrawsPanelsThenButtons();
     testALayeredOverlayDrawsOverEverythingBelowIt();
@@ -1263,6 +1593,7 @@ static void runTests() {
 
     // S13.
     testTheDrawPassFollowsTheScaleSettings();
+    testAnImageByPathUsesTheResolverAndItsSize();
 }
 
 TEST_MAIN("test_uilayer", 76)

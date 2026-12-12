@@ -2,6 +2,7 @@
 #include "core/UISystem.hpp"
 
 #include "core/Components.hpp"
+#include "core/UIImageFiles.hpp"
 #include "core/UIInput.hpp"
 
 #include "imgui.h"
@@ -596,8 +597,25 @@ void Render(entt::registry& registry, const UIRect& gameRect,
     // read on top of it. The same reasoning the type order already follows.
     for (auto [entity, image] : registry.view<UIImageComponent>().each()) {
         if (!image.visible || stacked.Hidden(entity) || stacked.Clipped(entity)) continue;
-        if (image.texture == 0) continue;   // still uploading, or never set
+        if (image.path.empty() && image.texture == 0) continue;   // still uploading, or never set
         if (layerOf(registry, entity) != layer) continue;
+
+        // WHICH PICTURE (S13). A path is asked of the resolver in the registry context (the store's, in a running app) and its answer replaces the generated
+        // handle in `texture`, which is ignored while a path is set. The file's size stands in for an authored texture size of zero, for this draw only: it is
+        // never written back into the component (the scene would keep a number that goes stale when the art is re-exported at another size). Asked AFTER the
+        // cheap tests above, so a layer that does not draw this image does not ask for it.
+        uint64_t texture = image.texture;
+        glm::vec2 textureSize = image.textureSize;
+        bool nearest = false;
+        if (!image.path.empty()) {
+            UIImageInfo info;
+            if (const UIImageResolver* resolver = registry.ctx().find<UIImageResolver>(); resolver != nullptr && *resolver) info = (*resolver)(image.path);
+            texture = info.texture;
+            nearest = info.nearest;
+            if (!(textureSize.x > 0.0f && textureSize.y > 0.0f)) textureSize = info.size;
+        }
+        if (texture == 0) continue;   // unreadable, or no resolver, or still being read: nothing to draw
+
         const ClipScope clip(draw, stacked, entity);
 
         const UIRect rect = placedRect(stacked, entity, image.anchor, image.offset,
@@ -615,30 +633,40 @@ void Render(entt::registry& registry, const UIRect& gameRect,
         // Falls through to the ordinary paths when it declines - a zero
         // border, an unknown texture size, or a box too small to hold its own
         // corners - so an image that cannot be sliced is still drawn.
+        //
+        // NEAREST (S13). The vendored ImGui Vulkan backend ignores the sampler a texture was registered with (ImGui_ImplVulkan_AddTexture drops it since the
+        // 1.92.8 backend) and samples every texture with one of its own two samplers, linear by default, switched by two draw callbacks it publishes in the
+        // platform interface. So a picture whose .meta asks for Nearest is drawn between a switch to the nearest sampler and a switch back. Where no backend
+        // published them (a headless suite) nothing is switched and nothing is asked of ImGui that it cannot answer.
+        const ImGuiPlatformIO& platform = ImGui::GetPlatformIO();
+        const bool crisp = nearest && platform.DrawCallback_SetSamplerNearest != nullptr && platform.DrawCallback_SetSamplerLinear != nullptr;
+        if (crisp) draw->AddCallback(platform.DrawCallback_SetSamplerNearest, nullptr);
+
         UICanvas::UIPatch patches[9];
         const int sliced = image.border.any()
-                               ? UICanvas::SliceNine(rect, image.textureSize, image.border.left,
+                               ? UICanvas::SliceNine(rect, textureSize, image.border.left,
                                                      image.border.top, image.border.right,
                                                      image.border.bottom, scale, patches)
                                : 0;
         if (sliced > 0) {
             for (int i = 0; i < sliced; ++i) {
-                draw->AddImage(static_cast<ImTextureID>(image.texture),
+                draw->AddImage(static_cast<ImTextureID>(texture),
                                toVec(patches[i].rect.min), toVec(patches[i].rect.max),
                                toVec(patches[i].uvMin), toVec(patches[i].uvMax),
                                toColor(image.tint));
             }
         } else if (image.cornerRadius > 0.0f) {
-            draw->AddImageRounded(static_cast<ImTextureID>(image.texture),
+            draw->AddImageRounded(static_cast<ImTextureID>(texture),
                                   toVec(rect.min), toVec(rect.max),
                                   ImVec2(0.0f, 0.0f), ImVec2(1.0f, 1.0f),
                                   toColor(image.tint), image.cornerRadius * scale);
         } else {
-            draw->AddImage(static_cast<ImTextureID>(image.texture),
+            draw->AddImage(static_cast<ImTextureID>(texture),
                            toVec(rect.min), toVec(rect.max),
                            toVec(image.uvMin), toVec(image.uvMax),
                            toColor(image.tint));
         }
+        if (crisp) draw->AddCallback(platform.DrawCallback_SetSamplerLinear, nullptr);
     }
 
     for (auto [entity, panel] : registry.view<UIPanelComponent>().each()) {
@@ -847,6 +875,14 @@ void Render(entt::registry& registry, const UIRect& gameRect,
     }  // layer
 
     draw->PopClipRect();
+}
+
+void PrefetchImages(entt::registry& registry) {
+    const UIImageResolver* resolver = registry.ctx().find<UIImageResolver>();
+    if (resolver == nullptr || !*resolver) return;
+    for (const auto [entity, image] : registry.view<UIImageComponent>().each()) {
+        if (!image.path.empty()) (*resolver)(image.path);   // the answer is the store's to keep; this is only the ask
+    }
 }
 
 } // namespace UISystem

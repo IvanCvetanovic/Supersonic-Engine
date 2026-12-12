@@ -6,6 +6,7 @@
 #include "core/FrameTiming.hpp"
 #include "core/ScriptPluginPath.hpp"
 #include "core/StartupWorld.hpp"
+#include "core/UIImageFiles.hpp"
 
 #include "core/WorldShapes.hpp"
 #include "renderer/ScreenCapture.hpp"
@@ -500,6 +501,8 @@ SupersonicApp::SupersonicApp(const LaunchOptions& options, const GameManifest* m
         if (m_renderer) {
             reloaded |= m_renderer->GetTextureRegistry().Invalidate(path);
             reloaded |= m_renderer->GetMeshRegistry().Invalidate("file:" + path);
+            // A HUD image by path (S13): forget the picture and the failure alike, so the next draw reads the file and its .meta again.
+            reloaded |= m_renderer->GetUIImageStore().Invalidate(path);
         }
 
         // Materials re-read in place, keeping their id. MaterialSystem::Sync
@@ -608,6 +611,10 @@ SupersonicApp::SupersonicApp(const LaunchOptions& options, const GameManifest* m
     m_registry.ctx().insert_or_assign<ScreenOverlay*>(&m_screenOverlay);
 
     m_registry.ctx().insert_or_assign<UIImageStore*>(&m_renderer->GetUIImageStore());
+    // And the same store as a function, for UISystem: an image named by PATH (UIImageComponent::path) is asked of this, so UISystem never names the
+    // renderer's class (a headless program links UISystem and must not link a Vulkan object), and a suite can publish a fake. The store is the
+    // renderer's and outlives every scene load, like the pointer above.
+    m_registry.ctx().insert_or_assign<UIImageResolver>(m_renderer->GetUIImageStore().Resolver());
     m_registry.ctx().insert_or_assign<MeshRegistry*>(&m_renderer->GetMeshRegistry());
     m_registry.ctx().insert_or_assign<TextureRegistry*>(&m_renderer->GetTextureRegistry());
 
@@ -666,6 +673,7 @@ SupersonicApp::SupersonicApp(const LaunchOptions& options, const GameManifest* m
     // (core/StartupWorld.hpp: HU17, C5, moved word for word out of this constructor). What it returns is ignored, as it always was: a scene that
     // did not load is logged ("Falling back to the built-in scene") and the start goes on. EntityIds::Attach above is BEFORE it on purpose.
     LoadStartupWorld(m_registry, m_sceneManager, m_playMode, startupScene, m_manifest.isGame || !m_options.scenePath.empty());
+    UISystem::PrefetchImages(m_registry);   // S13: the first scene's pictures are read now and not on the first frame that draws them
 
     // False only for a replay file that did not load, which the session has logged and which leaves the run a plain one.
     m_recordingSession.SetUp(m_registry, {m_options.replayPath, m_options.recordPath}, startupScene);
@@ -1966,6 +1974,11 @@ void SupersonicApp::Run() {
             // for exactly the same reason a material did.
             for (auto [entity, source] : m_registry.view<AudioSourceComponent>().each()) {
                 if (!source.soundFile.empty()) m_assetWatcher.Watch(source.soundFile);
+            }
+
+            // A HUD image by path (S13), so an edited PNG reloads in the HUD like a texture on a mesh.
+            for (auto [entity, image] : m_registry.view<UIImageComponent>().each()) {
+                if (!image.path.empty()) m_assetWatcher.Watch(image.path);
             }
 
             // A hull collider that names its own source. When it names none it is

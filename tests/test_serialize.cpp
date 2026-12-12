@@ -425,6 +425,21 @@ static entt::entity makeFullyLoadedEntity(entt::registry& registry) {
     hud.align = UITextComponent::Align::Right;
     hud.worldSpace = true;   // S13: a flag every save used to lose
 
+    // S13: a picture named by path. The handle is runtime, set here on purpose: the round trip must NOT bring it back.
+    auto& icon = registry.emplace<UIImageComponent>(entity);
+    icon.path = "assets/ui/icon_sword.png";
+    icon.anchor = UIAnchor::TopRight;
+    icon.offset = glm::vec2(10.0f, 12.0f);
+    icon.size = glm::vec2(96.0f, 48.0f);
+    icon.uvMin = glm::vec2(0.25f, 0.5f);
+    icon.uvMax = glm::vec2(0.75f, 1.0f);
+    icon.tint = glm::vec4(1.0f, 0.5f, 0.25f, 0.75f);
+    icon.cornerRadius = 6.0f;
+    icon.border = UIImageComponent::Border{4.0f, 5.0f, 6.0f, 7.0f};
+    icon.textureSize = glm::vec2(64.0f, 32.0f);
+    icon.visible = false;
+    icon.texture = 123456;
+
     auto& bar = registry.emplace<UIPanelComponent>(entity);
     bar.anchor = UIAnchor::TopCenter;
     bar.size = glm::vec2(480.0f, 24.0f);
@@ -967,6 +982,14 @@ static void testPrefabRoundTripsEveryField() {
             CHECK_MSG(hud->align == UITextComponent::Align::Right,
                       "an alignment that resets to Center moves every world label");
             CHECK_MSG(hud->worldSpace, "a world-space label comes back from a prefab world-space (S13)");
+        }
+
+        const auto* icon = registry.try_get<UIImageComponent>(clone);
+        CHECK_MSG(icon != nullptr, "a prefab keeps the HUD image (S13)");
+        if (icon) {
+            CHECK_MSG(icon->path == "assets/ui/icon_sword.png" && icon->size == glm::vec2(96.0f, 48.0f) && icon->border.right == 6.0f && !icon->visible,
+                      "and its path, size, border and visibility");
+            CHECK_MSG(icon->texture == 0, "but never the runtime handle");
         }
 
         const auto* bar = registry.try_get<UIPanelComponent>(clone);
@@ -2721,6 +2744,115 @@ static void testAWorldSpaceLabelSurvivesASaveAndALoad() {
     CHECK_MSG(plainText.find(expectedBlock) != std::string::npos, "the UIText block of a screen-space label is the bytes it always was: " + plainText);
 }
 
+// S13: a HUD image is a saved component. Its path is written as an asset reference (path and identity), its authored fields as numbers, its derived size
+// never (a zero texture size is not written), and the runtime handle and any filter never: how the file is sampled is its .meta's.
+static void testAUiImageKeepsItsPathAndSlices() {
+    AssetDatabase::Instance().Clear();
+    entt::registry registry;
+    const auto entity = registry.create();
+    registry.emplace<TagComponent>(entity, "Frame");
+    {
+        auto& image = registry.emplace<UIImageComponent>(entity);
+        image.path = "assets/ui/frame.png";
+        image.anchor = UIAnchor::BottomRight;
+        image.offset = glm::vec2(12.0f, 34.0f);
+        image.size = glm::vec2(300.0f, 120.0f);
+        image.uvMin = glm::vec2(0.125f, 0.25f);
+        image.uvMax = glm::vec2(0.875f, 1.0f);
+        image.tint = glm::vec4(0.5f, 0.25f, 1.0f, 0.75f);
+        image.cornerRadius = 7.5f;
+        image.border = UIImageComponent::Border{4.0f, 5.0f, 6.0f, 7.0f};
+        image.textureSize = glm::vec2(64.0f, 48.0f);
+        image.visible = false;
+        image.texture = 3735928559ull;   // a runtime handle: it must not reach the file
+    }
+    const auto bare = registry.create();
+    registry.emplace<TagComponent>(bare, "Generated");
+    registry.emplace<UIImageComponent>(bare).texture = 4242;   // a generated image: a handle and no path
+    const auto halfSized = registry.create();
+    registry.emplace<TagComponent>(halfSized, "HalfSized");
+    registry.emplace<UIImageComponent>(halfSized).textureSize = glm::vec2(40.0f, 0.0f);   // authored on one axis only: still authored, still written
+
+    const std::string saved = SceneSerializer::SerializeToString(registry);
+    CHECK_MSG(saved.find("\"UIImage\"") != std::string::npos, "the component is written: " + saved);
+    CHECK_MSG(saved.find("\"Path\": \"assets/ui/frame.png\"") != std::string::npos, "with its path");
+    CHECK_MSG(saved.find("3735928559") == std::string::npos && saved.find("4242") == std::string::npos, "and never a runtime handle");
+    CHECK_MSG(saved.find("Filter") == std::string::npos, "and no filter: that is the .meta's");
+    CHECK_MSG(saved.find("\"TextureSize\"") != std::string::npos, "an authored texture size is written");
+    // The second image's block has no TextureSize: a size of zero is the derived case and writes nothing; the third has one axis authored, which is written.
+    // Count the keys over the whole scene: two.
+    size_t sizeKeys = 0;
+    for (size_t at = saved.find("\"TextureSize\""); at != std::string::npos; at = saved.find("\"TextureSize\"", at + 1)) ++sizeKeys;
+    CHECK_MSG(sizeKeys == 2, "a zero texture size is not written, one authored on a single axis is (found " + std::to_string(sizeKeys) + " keys over three images)");
+
+    entt::registry loaded;
+    const auto result = SceneSerializer::DeserializeFromString(loaded, saved);
+    CHECK_MSG(result.ok, result.message);
+    bool sawFrame = false, sawGenerated = false, sawHalf = false;
+    for (auto [e, image] : loaded.view<UIImageComponent>().each()) {
+        if (image.textureSize == glm::vec2(40.0f, 0.0f)) {
+            sawHalf = true;
+        } else if (image.path == "assets/ui/frame.png") {
+            sawFrame = true;
+            CHECK_MSG(image.anchor == UIAnchor::BottomRight && image.offset == glm::vec2(12.0f, 34.0f) && image.size == glm::vec2(300.0f, 120.0f), "the placement comes back");
+            CHECK_MSG(image.uvMin == glm::vec2(0.125f, 0.25f) && image.uvMax == glm::vec2(0.875f, 1.0f), "the UV rectangle comes back");
+            CHECK_MSG(image.tint == glm::vec4(0.5f, 0.25f, 1.0f, 0.75f) && image.cornerRadius == 7.5f, "the tint and the corner radius come back");
+            CHECK_MSG(image.border.left == 4.0f && image.border.top == 5.0f && image.border.right == 6.0f && image.border.bottom == 7.0f, "the four border widths come back, each in its place");
+            CHECK_MSG(image.textureSize == glm::vec2(64.0f, 48.0f), "the authored texture size comes back");
+            CHECK_MSG(!image.visible, "and so does the visibility");
+            CHECK_MSG(image.texture == 0, "the runtime handle does not");
+        } else {
+            sawGenerated = true;
+            CHECK_MSG(image.path.empty() && image.texture == 0 && image.textureSize == glm::vec2(0.0f) && image.visible, "a generated image comes back as the defaults: its handle was runtime");
+        }
+    }
+    CHECK_MSG(sawFrame && sawGenerated && sawHalf, "all three images came back, the half-sized one with its one authored axis");
+
+    // A scene without the key has no image, and a key with nothing in it is the defaults.
+    entt::registry none;
+    CHECK_MSG(SceneSerializer::DeserializeFromString(none, R"({"Version": 2, "Entities": [{"Tag": "x"}]})").ok, "a scene with no UIImage loads");
+    CHECK_MSG(none.view<UIImageComponent>().size() == 0, "and has no image");
+    entt::registry sparse;
+    CHECK_MSG(SceneSerializer::DeserializeFromString(sparse, R"({"Version": 2, "Entities": [{"Tag": "x", "UIImage": {}}]})").ok, "an empty UIImage block loads");
+    for (auto [e, image] : sparse.view<UIImageComponent>().each()) {
+        CHECK_MSG(image.path.empty() && image.size == glm::vec2(128.0f) && image.tint == glm::vec4(1.0f) && !image.border.any() && image.visible && image.cornerRadius == 0.0f && image.textureSize == glm::vec2(0.0f), "as the component's defaults (no corner rounding, no authored texture size)");
+    }
+
+    // The path travels with its identity, like a mesh's: a scene saved before a rename follows the file.
+    namespace fs = std::filesystem;
+    const fs::path root = fs::temp_directory_path() / "supersonic_uiimage_identity_test";
+    std::error_code ec;
+    fs::remove_all(root, ec);
+    fs::create_directories(root / "ui", ec);
+    {
+        std::ofstream file(root / "ui" / "crest.png", std::ios::binary);
+        file << "the same pixels either way";
+    }
+    auto& database = AssetDatabase::Instance();
+    database.Clear();
+    CHECK(database.Import(root.generic_string()).ok);
+    const std::string before = AssetDatabase::NormalisePath((root / "ui" / "crest.png").generic_string());
+    const std::string guid = database.GuidForPath(before);
+    CHECK_EQ(guid.size(), size_t{32});
+    entt::registry named;
+    named.emplace<UIImageComponent>(named.create()).path = before;
+    const std::string namedScene = SceneSerializer::SerializeToString(named);
+    CHECK_MSG(namedScene.find(guid) != std::string::npos && namedScene.find("\"PathGuid\"") != std::string::npos, "the saved image carries the file's identity beside its path: " + namedScene);
+    fs::rename(root / "ui" / "crest.png", root / "ui" / "emblem.png", ec);
+    CHECK_MSG(!ec, "the fixture renames the file");
+    CHECK_EQ(database.Import(root.generic_string()).adopted, size_t{1});
+    entt::registry followed;
+    CHECK(SceneSerializer::DeserializeFromString(followed, namedScene).ok);
+    size_t seen = 0;
+    for (auto [e, image] : followed.view<UIImageComponent>().each()) {
+        ++seen;
+        CHECK_MSG(image.path == AssetDatabase::NormalisePath((root / "ui" / "emblem.png").generic_string()), "a scene saved before the rename finds the picture at its new name: " + image.path);
+    }
+    CHECK_EQ(seen, size_t{1});
+    fs::remove_all(root, ec);
+    database.Clear();
+}
+
 // S2: the three opt-in RigidBody keys are written only when one is not its default (a body that sets none writes the block it always did, byte for byte, which the case above compares), a body that
 // sets them writes exactly the ones that are not default, and every one reads back to the bit; a scene written before the keys existed reads as the defaults. And the controller: its authored fields
 // under "CharacterController", none of its state, a default controller writes a block of defaults, and a scene with no such object has no component.
@@ -3763,6 +3895,7 @@ static void runTests() {
     testFlatPrefabFileBytesAreUnchangedByTreePrefabs();
     // S13.
     testAWorldSpaceLabelSurvivesASaveAndALoad();
+    testAUiImageKeepsItsPathAndSlices();
 }
 
 TEST_MAIN("test_serialize", 956)

@@ -1,0 +1,11 @@
+--- a/src/core/ComponentCodec.cpp
++++ b/src/core/ComponentCodec.cpp
+@@ -717,7 +717,7 @@
+         writeAssetRef(out, indent, "Path", image->path, ",\n");
+         out << indent << "  \"Anchor\": " << static_cast<int>(image->anchor) << ",\n";
+         out << indent << "  \"Offset\": [" << jsonSafe(image->offset.x, "UIImage") << ", " << jsonSafe(image->offset.y, "UIImage") << "],\n";
+-        out << indent << "  \"Size\": [" << jsonSafe(image->size.x, "UIImage") << ", " << jsonSafe(image->size.y, "UIImage") << "],\n";
++        out << indent << "  \"Size\": [" << jsonSafe(image->size.y, "UIImage") << ", " << jsonSafe(image->size.x, "UIImage") << "],\n";
+         out << indent << "  \"UvMin\": [" << jsonSafe(image->uvMin.x, "UIImage") << ", " << jsonSafe(image->uvMin.y, "UIImage") << "],\n";
+         out << indent << "  \"UvMax\": [" << jsonSafe(image->uvMax.x, "UIImage") << ", " << jsonSafe(image->uvMax.y, "UIImage") << "],\n";
+         out << indent << "  \"Tint\": [" << jsonSafe(image->tint.x, "UIImage") << ", " << jsonSafe(image->tint.y, "UIImage") << ", " << jsonSafe(image->tint.z, "UIImage") << ", " << jsonSafe(image->tint.w, "UIImage") << "],\n";

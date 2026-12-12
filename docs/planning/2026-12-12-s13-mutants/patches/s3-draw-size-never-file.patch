@@ -1,0 +1,11 @@
+--- a/src/core/UISystem.cpp
++++ b/src/core/UISystem.cpp
+@@ -612,7 +612,7 @@
+             if (const UIImageResolver* resolver = registry.ctx().find<UIImageResolver>(); resolver != nullptr && *resolver) info = (*resolver)(image.path);
+             texture = info.texture;
+             nearest = info.nearest;
+-            if (!(textureSize.x > 0.0f && textureSize.y > 0.0f)) textureSize = info.size;
++            
+         }
+         if (texture == 0) continue;   // unreadable, or no resolver, or still being read: nothing to draw
+ 

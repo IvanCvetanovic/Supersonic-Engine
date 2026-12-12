@@ -1,0 +1,11 @@
+--- a/src/core/UIImageFiles.cpp
++++ b/src/core/UIImageFiles.cpp
+@@ -29,7 +29,7 @@
+     // What the .meta beside the file asks, read once per load: a hot reload (the store's Invalidate, then the next Acquire) reads it again, so an edited .meta
+     // takes effect with the file. The filter is the asset's and so is the alpha border; the wrap and the mip chain are not read (a UI image is one level, clamped).
+     const AssetDatabase::TextureSettings settings = AssetDatabase::TextureSettingsForAsset(path);
+-    if (settings.fixAlphaBorder) {
++    if (settings.fixAlphaBorder && width < 0) {
+         ImagePixels::FixAlphaBorder(decoded.get(), static_cast<uint32_t>(width), static_cast<uint32_t>(height));
+     }
+ 

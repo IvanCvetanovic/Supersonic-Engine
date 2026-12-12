@@ -1,0 +1,11 @@
+--- a/src/renderer/UIImageStore.cpp
++++ b/src/renderer/UIImageStore.cpp
+@@ -104,7 +104,7 @@
+ }
+ 
+ bool UIImageStore::Invalidate(const std::string& path) {
+-    const auto it = m_paths.find(AssetDatabase::NormalisePath(path));
++    const auto it = m_paths.find(path);
+     if (it == m_paths.end()) return false;
+     const uint64_t handle = it->second.handle;
+     m_paths.erase(it);

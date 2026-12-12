@@ -63,6 +63,13 @@ RepointResult RepointAssets(entt::registry& registry, MaterialLibrary* materials
             }
         }
 
+        // A HUD image's picture (S13). `texture` is a runtime handle and is not a path: only the path moves.
+        for (auto entity : registry.view<UIImageComponent>()) {
+            if (repoint(registry.get<UIImageComponent>(entity).path, move)) {
+                ++result.componentFields;
+            }
+        }
+
         // Not a component, so it is missed by any sweep over the registry's
         // views - and it is the one asset path whose staleness is visible over
         // the entire scene rather than on one object.

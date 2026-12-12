@@ -1,0 +1,11 @@
+--- a/src/core/UISystem.cpp
++++ b/src/core/UISystem.cpp
+@@ -650,7 +650,7 @@
+                                : 0;
+         if (sliced > 0) {
+             for (int i = 0; i < sliced; ++i) {
+-                draw->AddImage(static_cast<ImTextureID>(texture),
++                draw->AddImage(static_cast<ImTextureID>(image.texture),
+                                toVec(patches[i].rect.min), toVec(patches[i].rect.max),
+                                toVec(patches[i].uvMin), toVec(patches[i].uvMax),
+                                toColor(image.tint));

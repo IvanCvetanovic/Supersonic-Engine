@@ -1,0 +1,11 @@
+--- a/src/renderer/UIImageStore.cpp
++++ b/src/renderer/UIImageStore.cpp
+@@ -160,7 +160,7 @@
+ 
+     // A path whose image this was must not keep answering with a handle that is gone: the next Acquire reads the file again.
+     for (auto path = m_paths.begin(); path != m_paths.end();) {
+-        path = path->second.handle == handle ? m_paths.erase(path) : std::next(path);
++        path = std::next(path);
+     }
+ 
+     // Out of the store now - Has() and Count() say it is gone, which is the

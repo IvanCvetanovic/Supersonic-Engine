@@ -1,0 +1,11 @@
+--- a/src/core/ComponentCodec.cpp
++++ b/src/core/ComponentCodec.cpp
+@@ -1446,7 +1446,7 @@
+     if (node.Has("UIImage")) {
+         const auto& im = node["UIImage"];
+         auto& image = registry.emplace_or_replace<UIImageComponent>(entity);
+-        image.path = readAssetRef(im, "Path");
++        image.path = im["Path"].AsString("");
+         image.anchor = readAnchor(im["Anchor"], image.anchor);
+         image.offset = readVec2(im["Offset"], image.offset);
+         image.size = readVec2(im["Size"], image.size);

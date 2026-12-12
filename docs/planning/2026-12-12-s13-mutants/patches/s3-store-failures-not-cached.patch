@@ -1,0 +1,11 @@
+--- a/src/renderer/UIImageStore.cpp
++++ b/src/renderer/UIImageStore.cpp
+@@ -94,7 +94,7 @@
+             }
+         }
+     }
+-    m_paths.emplace(key, answer);
++    if (answer.handle != 0) m_paths.emplace(key, answer);
+     return answer;
+ }
+ 

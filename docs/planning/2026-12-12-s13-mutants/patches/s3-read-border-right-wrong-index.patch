@@ -1,0 +1,11 @@
+--- a/src/core/ComponentCodec.cpp
++++ b/src/core/ComponentCodec.cpp
+@@ -1458,7 +1458,7 @@
+         if (border.size() == 4) {
+             image.border.left = border[0].AsFloat(0.0f);
+             image.border.top = border[1].AsFloat(0.0f);
+-            image.border.right = border[2].AsFloat(0.0f);
++            image.border.right = border[3].AsFloat(0.0f);
+             image.border.bottom = border[3].AsFloat(0.0f);
+         }
+         image.textureSize = readVec2(im["TextureSize"], glm::vec2(0.0f));   // absent is zero: the file's own size is asked of the store at draw time

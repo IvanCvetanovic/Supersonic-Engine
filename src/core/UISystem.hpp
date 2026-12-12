@@ -62,6 +62,11 @@ void Render(entt::registry& registry, const UIRect& gameRect,
 UICanvas::StackedLayout LayoutStacks(entt::registry& registry, const UIRect& gameRect,
                                      ImFont* font, float scale);
 
+// Asks the registry context's UIImageResolver (core/UIImageFiles.hpp) for every image that names a path, so the files are read and uploaded now and not on the
+// first frame that draws them (a new path costs one synchronous read and upload, which is a hitch where a player can see it). Called by the app after a
+// scene load. Does nothing with no resolver published, and an image with no path is not asked about.
+void PrefetchImages(entt::registry& registry);
+
 } // namespace UISystem
 
 } // namespace Supersonic

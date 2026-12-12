@@ -481,6 +481,14 @@ void SceneHierarchyPanel::drawCreateMenu() {
         m_registry->emplace<UIButtonComponent>(entity);
         m_selectedEntity = entity;
     }
+    if (ImGui::MenuItem("Create HUD Image")) {
+        const auto entity = m_registry->create();
+        EntityIds::AssignIfInUse(*m_registry, entity);
+        m_registry->emplace<TagComponent>(entity, "HUD Image");
+        // No path yet: it draws nothing until a texture is dropped on its Path in the Inspector.
+        m_registry->emplace<UIImageComponent>(entity);
+        m_selectedEntity = entity;
+    }
     if (ImGui::MenuItem("Create Spot Light")) {
         const auto entity = m_registry->create();
         EntityIds::AssignIfInUse(*m_registry, entity);

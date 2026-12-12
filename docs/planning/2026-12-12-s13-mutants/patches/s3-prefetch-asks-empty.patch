@@ -1,0 +1,11 @@
+--- a/src/core/UISystem.cpp
++++ b/src/core/UISystem.cpp
+@@ -881,7 +881,7 @@
+     const UIImageResolver* resolver = registry.ctx().find<UIImageResolver>();
+     if (resolver == nullptr || !*resolver) return;
+     for (const auto [entity, image] : registry.view<UIImageComponent>().each()) {
+-        if (!image.path.empty()) (*resolver)(image.path);   // the answer is the store's to keep; this is only the ask
++        (*resolver)(image.path);   // the answer is the store's to keep; this is only the ask
+     }
+ }
+ 

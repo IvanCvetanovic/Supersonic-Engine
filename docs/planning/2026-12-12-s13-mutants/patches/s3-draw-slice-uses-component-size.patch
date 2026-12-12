@@ -1,0 +1,11 @@
+--- a/src/core/UISystem.cpp
++++ b/src/core/UISystem.cpp
+@@ -644,7 +644,7 @@
+ 
+         UICanvas::UIPatch patches[9];
+         const int sliced = image.border.any()
+-                               ? UICanvas::SliceNine(rect, textureSize, image.border.left,
++                               ? UICanvas::SliceNine(rect, image.textureSize, image.border.left,
+                                                      image.border.top, image.border.right,
+                                                      image.border.bottom, scale, patches)
+                                : 0;

@@ -1,0 +1,11 @@
+--- a/src/core/ComponentCodec.cpp
++++ b/src/core/ComponentCodec.cpp
+@@ -1455,7 +1455,7 @@
+         image.tint = readVec4(im["Tint"], image.tint);
+         image.cornerRadius = im["CornerRadius"].AsFloat(0.0f);
+         const auto& border = im["Border"].AsArray();
+-        if (border.size() == 4) {
++        if (border.size() != 4) {
+             image.border.left = border[0].AsFloat(0.0f);
+             image.border.top = border[1].AsFloat(0.0f);
+             image.border.right = border[2].AsFloat(0.0f);

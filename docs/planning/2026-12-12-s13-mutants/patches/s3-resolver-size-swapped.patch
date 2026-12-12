@@ -1,0 +1,11 @@
+--- a/src/renderer/UIImageStore.cpp
++++ b/src/renderer/UIImageStore.cpp
+@@ -118,7 +118,7 @@
+ UIImageResolver UIImageStore::Resolver() {
+     return [this](const std::string& path) {
+         const PathImage image = Acquire(path);
+-        return UIImageInfo{image.handle, glm::vec2(static_cast<float>(image.width), static_cast<float>(image.height)), image.nearest};
++        return UIImageInfo{image.handle, glm::vec2(static_cast<float>(image.height), static_cast<float>(image.width)), image.nearest};
+     };
+ }
+ 

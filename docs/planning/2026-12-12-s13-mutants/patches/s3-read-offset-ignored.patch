@@ -1,0 +1,11 @@
+--- a/src/core/ComponentCodec.cpp
++++ b/src/core/ComponentCodec.cpp
+@@ -1448,7 +1448,7 @@
+         auto& image = registry.emplace_or_replace<UIImageComponent>(entity);
+         image.path = readAssetRef(im, "Path");
+         image.anchor = readAnchor(im["Anchor"], image.anchor);
+-        image.offset = readVec2(im["Offset"], image.offset);
++        
+         image.size = readVec2(im["Size"], image.size);
+         image.uvMin = readVec2(im["UvMin"], image.uvMin);
+         image.uvMax = readVec2(im["UvMax"], image.uvMax);

@@ -1,0 +1,11 @@
+--- a/src/core/ComponentCodec.cpp
++++ b/src/core/ComponentCodec.cpp
+@@ -715,7 +715,7 @@
+     if (const auto* image = registry.try_get<UIImageComponent>(entity)) {
+         out << indent << "\"UIImage\": {\n";
+         writeAssetRef(out, indent, "Path", image->path, ",\n");
+-        out << indent << "  \"Anchor\": " << static_cast<int>(image->anchor) << ",\n";
++        out << indent << "  \"Anchor\": " << 0 << ",\n";
+         out << indent << "  \"Offset\": [" << jsonSafe(image->offset.x, "UIImage") << ", " << jsonSafe(image->offset.y, "UIImage") << "],\n";
+         out << indent << "  \"Size\": [" << jsonSafe(image->size.x, "UIImage") << ", " << jsonSafe(image->size.y, "UIImage") << "],\n";
+         out << indent << "  \"UvMin\": [" << jsonSafe(image->uvMin.x, "UIImage") << ", " << jsonSafe(image->uvMin.y, "UIImage") << "],\n";

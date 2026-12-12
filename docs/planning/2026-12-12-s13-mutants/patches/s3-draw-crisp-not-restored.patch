@@ -1,0 +1,11 @@
+--- a/src/core/UISystem.cpp
++++ b/src/core/UISystem.cpp
+@@ -666,7 +666,7 @@
+                            toVec(image.uvMin), toVec(image.uvMax),
+                            toColor(image.tint));
+         }
+-        if (crisp) draw->AddCallback(platform.DrawCallback_SetSamplerLinear, nullptr);
++        
+     }
+ 
+     for (auto [entity, panel] : registry.view<UIPanelComponent>().each()) {

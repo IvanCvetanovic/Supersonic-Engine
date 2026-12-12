@@ -36,6 +36,8 @@
 #include "GpuHarness.hpp"
 
 #include "core/Components.hpp"
+#include "core/UICanvas.hpp"
+#include "core/UISystem.hpp"
 #include "core/EnvironmentSettings.hpp"
 #include "core/CursorShape.hpp"
 #include "core/Input.hpp"
@@ -48,6 +50,7 @@
 #include "renderer/DebugLabels.hpp"
 #include "renderer/MeshRegistry.hpp"
 #include "renderer/ScreenCapture.hpp"
+#include "renderer/UIImageStore.hpp"
 #include "renderer/VulkanBuffer.hpp"
 #include "renderer/VulkanImage.hpp"
 #include "renderer/VulkanPipeline.hpp"
@@ -56,6 +59,7 @@
 #include "platform/InputPolling.hpp"
 
 #include <stb_image.h>
+#include <stb_image_write.h>
 
 #include "imgui.h"
 
@@ -69,6 +73,7 @@
 #include <cstdio>
 #include <exception>
 #include <filesystem>
+#include <fstream>
 #include <functional>
 #include <limits>
 #include <memory>
@@ -705,6 +710,228 @@ void testResetSceneRestoresTheContextTheRendererReads(FrameHarness& h) {
 bool fileExists(const fs::path& path) {
     std::error_code ec;
     return fs::exists(path, ec);
+}
+
+// S13: the UI image store reads an image FILE by path, once, with the filter its .meta asks for, and forgets it on Invalidate. The picture on the screen
+// (that a Nearest .meta draws crisp) is the owner's to look at; what is held here is the store's own bookkeeping against a real device and ImGui's Vulkan
+// backend, which is the half the headless suites cannot reach (a descriptor made, destroyed through the deferred queue, made again).
+void testAnImageByPathIsReadOnceAndForgottenOnInvalidate(DeviceFixture& f, FrameHarness& h) {
+    UIImageStore& store = h.Renderer().GetUIImageStore();
+    const fs::path directory = scratchFile("uiimages", "");
+    std::error_code ec;
+    fs::create_directories(directory, ec);
+    const auto writePng = [&](const fs::path& path, int width, int height, uint8_t red) {
+        std::vector<uint8_t> pixels(static_cast<size_t>(width) * height * 4, 0);
+        for (size_t i = 0; i < pixels.size(); i += 4) { pixels[i] = red; pixels[i + 3] = 255; }
+        stbi_write_png(path.generic_string().c_str(), width, height, 4, pixels.data(), width * 4);
+    };
+    const fs::path crest = directory / "crest.png";
+    writePng(crest, 8, 4, 200);
+    const std::string key = crest.generic_string();
+
+    const size_t imagesBefore = store.Count();
+    CHECK_MSG(!store.HasPath(key) && store.PathCount() == 0, "nothing is read until it is asked for");
+    const UIImageStore::PathImage first = store.Acquire(key);
+    CHECK_MSG(first.handle != 0 && first.width == 8 && first.height == 4, "a PNG by path is read and uploaded at its own size");
+    CHECK_MSG(store.Has(first.handle) && store.Count() == imagesBefore + 1, "as one image of the store");
+    const UIImageStore::PathImage again = store.Acquire(key);
+    CHECK_MSG(again.handle == first.handle && store.Count() == imagesBefore + 1, "and asked for again it is the same image, not a second upload");
+    CHECK_MSG(store.SizeOf(key) == glm::vec2(8.0f, 4.0f), "SizeOf answers the file's size");
+    CHECK_MSG(store.Resolver()(key).size == glm::vec2(8.0f, 4.0f) && store.Resolver()(key).texture == first.handle,
+              "and so does the resolver the app publishes, width first (the file is not square)");
+    std::string spelled = key;   // the same file with Windows separators: AssetDatabase::NormalisePath is the one spelling of a path
+    std::replace(spelled.begin(), spelled.end(), '/', '\\');
+    CHECK_MSG(store.Acquire(spelled).handle == first.handle, "another spelling of the same file is the same image");
+    CHECK_MSG(store.HasPath(spelled), "and HasPath knows it under that spelling");
+
+    // A file that cannot be used is a failure, cached: it is not read again, and it is not an image.
+    const std::string missing = (directory / "absent.png").generic_string();
+    CHECK_MSG(store.Acquire(missing).handle == 0 && store.HasPath(missing), "a missing file answers no handle and is remembered as a failure");
+    CHECK_MSG(store.SizeOf(missing) == glm::vec2(0.0f), "with no size");
+    CHECK_MSG(store.Count() == imagesBefore + 1, "and no image was made for it");
+    CHECK_MSG(store.Acquire("").handle == 0 && !store.HasPath(""), "an empty path is not even a failure to remember");
+    CHECK_MSG(store.Acquire("./").handle == 0 && !store.HasPath("./"), "and neither is one that normalises to nothing");
+
+    // A failure is said once, in the log, and not again by every frame that asks.
+    {
+        const std::string neverMade = (directory / "never_made.png").generic_string();
+        Log::Clear();
+        store.Acquire(neverMade);
+        store.Acquire(neverMade);
+        store.Acquire(neverMade);
+        int said = 0;
+        for (const Log::Entry& entry : Log::Snapshot()) {
+            if (entry.level == Log::Level::Error && entry.category == "UIImageStore" && entry.message.find("Could not load the UI image '" + neverMade + "'") != std::string::npos) ++said;
+        }
+        CHECK_MSG(said == 1, "a file that cannot be read is logged once however often it is asked for (logged " + std::to_string(said) + " times)");
+        store.Invalidate(neverMade);
+    }
+
+    // A picture wider than the device can make an image of is a failure with its reason logged, never an upload: one texel high, so the file stays small.
+    {
+        const uint32_t limit = f.device->GetPhysicalDevice().getProperties().limits.maxImageDimension2D;
+        if (limit < 70000u) {
+            const fs::path tooWide = directory / "too_wide.png";
+            const int width = static_cast<int>(limit) + 1;
+            std::vector<uint8_t> row(static_cast<size_t>(width) * 4, 255);
+            stbi_write_png(tooWide.generic_string().c_str(), width, 1, 4, row.data(), width * 4);
+            const size_t before = store.Count();
+            CHECK_MSG(store.Acquire(tooWide.generic_string()).handle == 0 && store.Count() == before,
+                      "an image of " + std::to_string(width) + " texels across, one more than this device allows, is not uploaded");
+            CHECK_MSG(store.HasPath(tooWide.generic_string()), "and is remembered as a failure, so it is not decoded again");
+            store.Invalidate(tooWide.generic_string());
+        } else {
+            ::test::notChecked("an image wider than the device limit (the limit, " + std::to_string(limit) + ", is too large to write a file past it)");
+        }
+    }
+
+    // The file is rewritten at another size and the watcher invalidates it: the next ask reads the new file, and the old image is gone from the store.
+    writePng(crest, 16, 16, 40);
+    CHECK_MSG(store.Invalidate(spelled), "Invalidate finds the path under any spelling");
+    CHECK_MSG(!store.Has(first.handle) && store.Count() == imagesBefore, "the old image left the store");
+    CHECK_MSG(!store.Invalidate(spelled), "and a second Invalidate has nothing to forget");
+    const UIImageStore::PathImage reread = store.Acquire(key);
+    CHECK_MSG(reread.handle != 0 && reread.width == 16 && reread.height == 16, "the next ask reads the file as it is now");
+    CHECK_MSG(store.Invalidate(missing) && !store.HasPath(missing), "a failure is forgotten too, so a file that appears is read");
+    writePng(directory / "absent.png", 2, 2, 90);
+    CHECK_MSG(store.Acquire(missing).handle != 0, "and the file that appeared is read");
+
+    // A .meta asking for Nearest is read into the answer (UISystem switches the backend's sampler on it; the pixels of that are the next case's).
+    const fs::path pixel = directory / "pixel.png";
+    writePng(pixel, 8, 8, 255);
+    {
+        std::ofstream meta(directory / "pixel.png.meta");
+        meta << "{\n  \"Guid\": \"4a1b2c3d4e5f60718293a4b5c6d7e8f9\",\n  \"Hash\": \"0\",\n  \"Filter\": \"nearest\"\n}\n";
+    }
+    Log::Clear();
+    const UIImageStore::PathImage art = store.Acquire(pixel.generic_string());
+    bool saidNearest = false;
+    for (const Log::Entry& entry : Log::Snapshot()) {
+        if (entry.category == "UIImageStore" && entry.message.find("nearest filtering, as its .meta asks") != std::string::npos) saidNearest = true;
+    }
+    CHECK_MSG(saidNearest, "an image made Nearest says so in the log, so that a picture that comes out crisp or smooth can be traced to its .meta");
+    CHECK_MSG(art.handle != 0 && art.width == 8 && art.height == 8 && art.nearest, "an image whose .meta says Nearest is made as any other, and says so");
+    CHECK_MSG(!first.nearest && !reread.nearest, "one whose does not is not");
+    CHECK_MSG(store.Resolver()(pixel.generic_string()).nearest && store.Resolver()(pixel.generic_string()).texture == art.handle &&
+                  store.Resolver()(pixel.generic_string()).size == glm::vec2(8.0f, 8.0f),
+              "and the resolver the app publishes answers the same handle, size and filter");
+
+    // Destroying an image by its handle takes its path with it.
+    store.Destroy(art.handle);
+    CHECK_MSG(!store.HasPath(pixel.generic_string()), "a path whose image was destroyed is not remembered with a dead handle");
+
+    // Every image the test made leaves the store, then the device frees them once no frame can name them.
+    for (const char* name : {"crest.png", "absent.png"}) store.Invalidate((directory / name).generic_string());
+    CHECK_MSG(store.Count() == imagesBefore && store.PathCount() == 0, "the store is as it was found");
+    f.device->GetDevice().waitIdle();
+    f.device->FlushDeferredDestroys();
+    fs::remove_all(directory, ec);
+}
+
+// S13, on the real pass: the .meta's filter reaches the picture, through everything that stands between a scene and the pixels. A UIImage component names a
+// two-texel PNG (left red, right blue) and is drawn at 64 times its width by UISystem::Render, which asks the real store (the resolver the app publishes) for
+// it and draws it through ImGui's Vulkan backend into the window's swapchain, which is read back. Nearest keeps every pixel one of the two colours; linear
+// blends between the texel centres, so a pixel a quarter of the way across the pair is a mixture. It is the one place the .meta, UIImageFiles::Load, the
+// store, UISystem's switch of the backend's sampler and the backend meet, held against the pixels and not against any recorded picture. (It exists because
+// the first version of this card handed the filter to the image's own sampler, which the vendored backend ignores: both pictures came out linear.)
+void testAPathImageIsSampledAsItsMetaAsksOnTheRealPass(DeviceFixture& f) {
+    // Its own renderer, with a readable swapchain (the shared harness's is not), and gone before the next is built.
+    FrameHarness h(f, kSize, kSize, vk::SampleCountFlagBits::e1, true, 64, true);
+    VulkanRenderer& renderer = h.Renderer();
+    if (!renderer.CanCaptureSwapchain()) {
+        ::test::notChecked("a nearest image drawn on the real pass: this surface's swapchain cannot be read back");
+        return;
+    }
+    UIImageStore& store = renderer.GetUIImageStore();
+    const fs::path directory = scratchFile("uiimages-pass", "");
+    std::error_code ec;
+    fs::create_directories(directory, ec);
+    const std::vector<uint8_t> twoTexels = {255, 0, 0, 255, 0, 0, 255, 255};   // red, blue
+    const auto write = [&](const char* name, bool nearest) {
+        const fs::path png = directory / name;
+        stbi_write_png(png.generic_string().c_str(), 2, 1, 4, twoTexels.data(), 8);
+        if (nearest) {
+            std::ofstream meta(directory / (std::string(name) + ".meta"));
+            meta << "{\n  \"Guid\": \"5a1b2c3d4e5f60718293a4b5c6d7e8f9\",\n  \"Hash\": \"0\",\n  \"Filter\": \"nearest\"\n}\n";
+        }
+        return png.generic_string();
+    };
+    const std::string crispPath = write("crisp.png", true);
+    const std::string smoothPath = write("smooth.png", false);
+
+    // The registry the app would have: the store's own resolver, a scale of exactly one (the reference height is the rectangle's), and three pictures one above
+    // another, the Nearest one between two linear ones, so that the switch back to linear after it is held too.
+    entt::registry& registry = h.Registry();
+    registry.ctx().insert_or_assign<UIImageResolver>(store.Resolver());
+    UICanvas::UIScaleSettings scale;
+    scale.referenceHeight = 64.0f;
+    registry.ctx().insert_or_assign<UICanvas::UIScaleSettings>(UICanvas::UIScaleSettings(scale));
+    const auto addImage = [&](const std::string& path, float y) {
+        const auto entity = registry.create();
+        auto& image = registry.emplace<UIImageComponent>(entity);
+        image.path = path;
+        image.anchor = UIAnchor::TopLeft;
+        image.offset = glm::vec2(0.0f, y);
+        image.size = glm::vec2(64.0f, 16.0f);
+    };
+    addImage(smoothPath, 0.0f);
+    addImage(crispPath, 20.0f);
+    addImage(smoothPath, 40.0f);
+    const std::vector<int> rows = {8, 28, 48};   // the middle of each picture
+
+    const CameraComponent camera = sceneCamera();
+    struct Pixel { int r, g, b; };
+    std::vector<uint8_t> rgba;
+    uint32_t width = 0, height = 0;
+    const auto drawFrame = [&] {
+        h.Offscreen().ApplyPendingResize();
+        renderer.CaptureSwapchainThisFrame();
+        renderer.NewImGuiFrame();
+        ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f));
+        ImGui::SetNextWindowSize(ImVec2(64.0f, 64.0f));
+        ImGui::Begin("game", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoInputs);
+        UICanvas::UIPointer pointer;
+        pointer.position = glm::vec2(-4000.0f);
+        UISystem::Render(registry, UIRect{glm::vec2(0.0f), glm::vec2(64.0f, 64.0f)}, pointer, UICanvas::UIKeyboard{}, glm::mat4(1.0f));
+        ImGui::End();
+        ImGui::Render();
+        renderer.DrawFrame(registry, h.Offscreen(), ImGui::GetDrawData(), camera);
+        f.device->GetDevice().waitIdle();
+        std::string error;
+        if (!renderer.ReadSwapchainCapture(rgba, width, height, error)) CHECK_MSG(false, "the swapchain was read back: " + error);
+    };
+    const auto pixel = [&](int x, int y) -> Pixel {
+        if (rgba.empty() || static_cast<int>(width) <= x || static_cast<int>(height) <= y) return Pixel{-1, -1, -1};
+        const size_t at = (static_cast<size_t>(y) * width + static_cast<size_t>(x)) * 4;
+        return Pixel{rgba[at], rgba[at + 1], rgba[at + 2]};
+    };
+
+    // Twice: the first frame an image is used in is the one that records its descriptor.
+    drawFrame();
+    drawFrame();
+    const Pixel smoothLeft = pixel(24, rows[0]), smoothRight = pixel(40, rows[0]);
+    const Pixel nearLeft = pixel(24, rows[1]), nearRight = pixel(40, rows[1]);
+    const Pixel laterLeft = pixel(24, rows[2]), laterRight = pixel(40, rows[2]);
+    const Pixel edgeLeft = pixel(8, rows[0]), edgeRight = pixel(56, rows[0]);
+    const auto pure = [](const Pixel& p, int r, int b) { return p.r == r && p.g == 0 && p.b == b; };
+    const auto mixed = [](const Pixel& p) { return p.r > 0 && p.r < 255 && p.b > 0 && p.b < 255; };
+    const auto text = [](const Pixel& p) { return std::to_string(p.r) + "," + std::to_string(p.b); };
+    CHECK_MSG(pure(nearLeft, 255, 0) && pure(nearRight, 0, 255),
+              "Nearest: a quarter and three quarters of the way across are the left texel and the right texel, whole (got " + text(nearLeft) + " and " + text(nearRight) + ")");
+    CHECK_MSG(mixed(smoothLeft) && mixed(smoothRight),
+              "linear (no .meta): the same two pixels are mixtures of the two texels (got " + text(smoothLeft) + " and " + text(smoothRight) + ")");
+    CHECK_MSG(smoothLeft.r > smoothRight.r && smoothLeft.b < smoothRight.b, "and the mixture leans toward the nearer texel on each side");
+    CHECK_MSG(mixed(laterLeft) && mixed(laterRight), "a linear picture drawn AFTER the Nearest one is linear again (got " + text(laterLeft) + " and " + text(laterRight) + ")");
+    CHECK_MSG(pure(edgeLeft, 255, 0) && pure(edgeRight, 0, 255), "linear is clamped to the edge: beyond the outer texel centres the colour is the texel's, whole");
+
+    registry.ctx().erase<UIImageResolver>();
+    registry.ctx().erase<UICanvas::UIScaleSettings>();
+    registry.clear();
+    store.Invalidate(crispPath);
+    store.Invalidate(smoothPath);
+    f.device->GetDevice().waitIdle();
+    f.device->FlushDeferredDestroys();
+    fs::remove_all(directory, ec);
 }
 
 void testTheHarnessLeavesNoPipelineCacheFileBehind(DeviceFixture& f) {
@@ -1736,6 +1963,7 @@ int main() {
         {
             FrameHarness h(f, kSize, kSize, vk::SampleCountFlagBits::e1);
             guarded("reset", [&] { testResetSceneRestoresTheContextTheRendererReads(h); });
+            guarded("ui image by path", [&] { testAnImageByPathIsReadOnceAndForgottenOnInvalidate(f, h); });
             guarded("orientation", [&] { testTheScenePictureIsTheRightWayUp(h); });
             guarded("overlay", [&] { testTheScreenOverlayBlendsInDisplayValues(h); });
             guarded("shape overlay", [&] { testAnOverlayLineShowsThroughGeometryAndADepthTestedLineDoesNot(h); });
@@ -1749,6 +1977,7 @@ int main() {
             guarded("present mode", [&] { testAPresentRequestRebuildsTheSwapchainOnceAndTheShapePipelinesSurviveIt(h); });
             guarded("cursor shape", [&] { testTheEngineOwnedShapeStopsImGuiWritingTheCursorMode(f, h); });
         }
+        guarded("ui image on the pass", [&] { testAPathImageIsSampledAsItsMetaAsksOnTheRealPass(f); });
         guarded("hdr 1x", [&] { testAnHdrValueAboveWhiteReachesTheSceneTarget(f, vk::SampleCountFlagBits::e1); });
         guarded("hdr 4x", [&] { testAnHdrValueAboveWhiteReachesTheSceneTarget(f, vk::SampleCountFlagBits::e4); });
     });

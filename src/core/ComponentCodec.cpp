@@ -708,6 +708,28 @@ void Write(entt::registry& registry, entt::entity entity, std::ostream& out,
         out << indent << "},\n";
     }
 
+    // S13: a picture in the HUD, named by path. The path is an asset reference like a mesh's or a sound's (the path, and the file's identity beside it, so a
+    // scene follows a renamed PNG). Written: everything authored. NEVER written: the `texture` handle (a runtime handle of the UI image store, meaningless in a
+    // file), and a filter (how the file is sampled is its .meta's: two users of one file must not disagree). A zero `textureSize` is the derived case (the
+    // store knows the file's size) and writes no key, so the scene never keeps a number that goes stale when the art is re-exported.
+    if (const auto* image = registry.try_get<UIImageComponent>(entity)) {
+        out << indent << "\"UIImage\": {\n";
+        writeAssetRef(out, indent, "Path", image->path, ",\n");
+        out << indent << "  \"Anchor\": " << static_cast<int>(image->anchor) << ",\n";
+        out << indent << "  \"Offset\": [" << jsonSafe(image->offset.x, "UIImage") << ", " << jsonSafe(image->offset.y, "UIImage") << "],\n";
+        out << indent << "  \"Size\": [" << jsonSafe(image->size.x, "UIImage") << ", " << jsonSafe(image->size.y, "UIImage") << "],\n";
+        out << indent << "  \"UvMin\": [" << jsonSafe(image->uvMin.x, "UIImage") << ", " << jsonSafe(image->uvMin.y, "UIImage") << "],\n";
+        out << indent << "  \"UvMax\": [" << jsonSafe(image->uvMax.x, "UIImage") << ", " << jsonSafe(image->uvMax.y, "UIImage") << "],\n";
+        out << indent << "  \"Tint\": [" << jsonSafe(image->tint.x, "UIImage") << ", " << jsonSafe(image->tint.y, "UIImage") << ", " << jsonSafe(image->tint.z, "UIImage") << ", " << jsonSafe(image->tint.w, "UIImage") << "],\n";
+        out << indent << "  \"CornerRadius\": " << jsonSafe(image->cornerRadius, "UIImage") << ",\n";
+        out << indent << "  \"Border\": [" << jsonSafe(image->border.left, "UIImage") << ", " << jsonSafe(image->border.top, "UIImage") << ", " << jsonSafe(image->border.right, "UIImage") << ", " << jsonSafe(image->border.bottom, "UIImage") << "],\n";
+        if (image->textureSize.x != 0.0f || image->textureSize.y != 0.0f) {
+            out << indent << "  \"TextureSize\": [" << jsonSafe(image->textureSize.x, "UIImage") << ", " << jsonSafe(image->textureSize.y, "UIImage") << "],\n";
+        }
+        out << indent << "  \"Visible\": " << (image->visible ? "true" : "false") << "\n";
+        out << indent << "},\n";
+    }
+
     // Written whenever it is present, including at zero. Zero is the default,
     // but an author who set it back to zero on purpose meant that, and dropping
     // it would silently re-rank the element behind anything that kept its own.
@@ -1419,6 +1441,28 @@ void Read(entt::registry& registry, entt::entity entity, const Json::Value& node
         stack.offset = readVec2(st["Offset"], stack.offset);
         stack.spacing = st["Spacing"].AsFloat(8.0f);
         stack.visible = st["Visible"].AsBool(true);
+    }
+
+    if (node.Has("UIImage")) {
+        const auto& im = node["UIImage"];
+        auto& image = registry.emplace_or_replace<UIImageComponent>(entity);
+        image.path = readAssetRef(im, "Path");
+        image.anchor = readAnchor(im["Anchor"], image.anchor);
+        image.offset = readVec2(im["Offset"], image.offset);
+        image.size = readVec2(im["Size"], image.size);
+        image.uvMin = readVec2(im["UvMin"], image.uvMin);
+        image.uvMax = readVec2(im["UvMax"], image.uvMax);
+        image.tint = readVec4(im["Tint"], image.tint);
+        image.cornerRadius = im["CornerRadius"].AsFloat(0.0f);
+        const auto& border = im["Border"].AsArray();
+        if (border.size() == 4) {
+            image.border.left = border[0].AsFloat(0.0f);
+            image.border.top = border[1].AsFloat(0.0f);
+            image.border.right = border[2].AsFloat(0.0f);
+            image.border.bottom = border[3].AsFloat(0.0f);
+        }
+        image.textureSize = readVec2(im["TextureSize"], glm::vec2(0.0f));   // absent is zero: the file's own size is asked of the store at draw time
+        image.visible = im["Visible"].AsBool(true);
     }
 
     if (node.Has("UIOrder")) {

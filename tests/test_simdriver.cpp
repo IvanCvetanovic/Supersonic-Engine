@@ -5748,8 +5748,11 @@ void testRunHandsThePhasesWhatTheyAreMeantToGet() {
     // guard would turn that into silence (selection and undo stale after a load: no hash, trace or case shows it, the editor session does).
     const std::string header = withoutComments(readFile("src/core/SupersonicApp.hpp"));
     CHECK_MSG(!header.empty(), "src/core/SupersonicApp.hpp is read");
-    has(header, "[this](const SerializationResult& result) { if (m_editorLayer) { m_editorLayer->OnSceneLoaded(m_registry, result); } }",
-        "the scene-loaded hook is a lambda that captures this and reads m_editorLayer when it is called");
+    // S13 adds one statement ahead of the editor's: a loaded scene's HUD pictures are read through the registry's resolver at the load
+    // (UISystem::PrefetchImages), on a success only, in a game as well as in the editor. The editor's own half is as it was.
+    has(header,
+        "[this](const SerializationResult& result) { if (result.ok) UISystem::PrefetchImages(m_registry); if (m_editorLayer) { m_editorLayer->OnSceneLoaded(m_registry, result); } }",
+        "the scene-loaded hook is a lambda that captures this, prefetches the scene's HUD images on a success and reads m_editorLayer when it is called");
     CHECK_MSG(header.find("m_editorLayer.get()") == std::string::npos && header.find("[&") == std::string::npos && header.find("[=") == std::string::npos,
               "and captures nothing else: not the editor layer's pointer taken early, not by default");
     CHECK_MSG(header.find("applyPendingSceneLoad") == std::string::npos && all.find("applyPendingSceneLoad") == std::string::npos,

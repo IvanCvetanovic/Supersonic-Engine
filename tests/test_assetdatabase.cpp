@@ -15,13 +15,18 @@
 #include "core/AssetRepointer.hpp"
 #include "core/Components.hpp"
 #include "core/MaterialLibrary.hpp"
+#include "core/UIImageFiles.hpp"
 #include "TestHarness.hpp"
 
 #include <entt/entt.hpp>
 
 #include <filesystem>
 #include <fstream>
+#include <cstdint>
 #include <string>
+#include <vector>
+
+#include <stb_image_write.h>
 
 namespace fs = std::filesystem;
 using namespace Supersonic;
@@ -754,6 +759,100 @@ static void testAnImportSettingThisBuildCannotReadIsTheDefault() {
 }
 
 
+
+// --- S13: the UI image component's path, followed and loaded -----------------
+
+// A UIImage names its file by path, so a moved or re-imported PNG leaves a stale path in an open scene unless RepointAssets reaches it (the component was in
+// none of its loops). Counted as a component field, like a mesh's.
+static void testRepointAlsoMovesUiImagePaths() {
+    entt::registry registry;
+    const auto moved = registry.create();
+    auto& crest = registry.emplace<UIImageComponent>(moved);
+    crest.path = "assets/ui/crest.png";
+    crest.texture = 77;
+    const auto sameName = registry.create();
+    registry.emplace<UIImageComponent>(sameName).path = "assets/props/crest.png";
+    const auto generated = registry.create();
+    registry.emplace<UIImageComponent>(generated).texture = 5;   // a generated image: no path, nothing to move
+    const auto second = registry.create();
+    registry.emplace<UIImageComponent>(second).path = "assets/ui/crest.png";
+    const auto material = registry.create();
+    registry.emplace<MaterialComponent>(material).albedoTexturePath = "assets/ui/crest.png";
+
+    std::vector<AssetDatabase::Move> moves;
+    moves.push_back(AssetDatabase::Move{"abc", "assets/ui/crest.png", "assets/ui/emblem.png"});
+    const RepointResult repointed = RepointAssets(registry, nullptr, moves);
+
+    CHECK_MSG(registry.get<UIImageComponent>(moved).path == "assets/ui/emblem.png", "the image that named the moved file follows it");
+    CHECK_MSG(registry.get<UIImageComponent>(second).path == "assets/ui/emblem.png", "every image that named it does");
+    CHECK_MSG(registry.get<UIImageComponent>(sameName).path == "assets/props/crest.png", "a different file with the same name is left alone");
+    CHECK_MSG(registry.get<UIImageComponent>(generated).path.empty() && registry.get<UIImageComponent>(generated).texture == 5, "a generated image has no path to move and keeps its handle");
+    CHECK_MSG(registry.get<UIImageComponent>(moved).texture == 77, "the handle of a path image is not touched either");
+    CHECK_MSG(registry.get<MaterialComponent>(material).albedoTexturePath == "assets/ui/emblem.png", "the material is still followed");
+    CHECK_EQ(repointed.componentFields, size_t{3});
+}
+
+namespace {
+
+// A tiny PNG on disk: `pixels` is width * height RGBA.
+std::string writePng(const fs::path& path, int width, int height, const std::vector<uint8_t>& pixels) {
+    std::error_code ec;
+    fs::create_directories(path.parent_path(), ec);
+    stbi_write_png(path.generic_string().c_str(), width, height, 4, pixels.data(), width * 4);
+    return AssetDatabase::NormalisePath(path.generic_string());
+}
+
+} // namespace
+
+// UIImageFiles::Load is what the store uploads: the file as RGBA, and what the .meta beside it asks. The filter is the ASSET's (a UI image has no filter field);
+// the alpha border is the asset's too; the wrap and the mip chain are not read, because a UI image is one level and clamped.
+static void testAUiImageFileIsLoadedAsItsMetaAsks() {
+    const fs::path root = freshRoot();
+    // 2 x 2: an opaque red texel at the left and three fully transparent black ones (what a paint program leaves under alpha 0).
+    const std::vector<uint8_t> pixels = {255, 0, 0, 255, 0, 0, 0, 0,
+                                         0, 0, 0, 0,     0, 0, 0, 0};
+    const std::string plain = writePng(root / "ui/plain.png", 2, 2, pixels);
+
+    UIImageFiles::Decoded decoded;
+    std::string reason;
+    CHECK_MSG(UIImageFiles::Load(plain, decoded, &reason), "a PNG with no .meta loads: " + reason);
+    CHECK_MSG(decoded.width == 2 && decoded.height == 2 && decoded.rgba.size() == 16, "at its own size, four bytes a texel");
+    CHECK_MSG(decoded.rgba.size() == 16 && decoded.rgba[0] == 255 && decoded.rgba[3] == 255 && decoded.rgba[7] == 0, "with the pixels as they were written");
+    CHECK_MSG(!decoded.nearest, "and filtered linearly, as a texture with no .meta always was");
+    CHECK_MSG(decoded.rgba.size() == 16 && decoded.rgba[4] == 0 && decoded.rgba[5] == 0, "the colour under alpha zero is left alone unless the .meta asks");
+
+    const std::string pixelArt = writePng(root / "ui/pixel.png", 2, 2, pixels);
+    writeMetaWith(root / "ui/pixel.png.meta", "3a1b2c3d4e5f60718293a4b5c6d7e8f9",
+                  "\"Filter\": \"nearest\",\n  \"Wrap\": \"repeat\",\n  \"Mipmaps\": true,\n  \"FixAlphaBorder\": true");
+    UIImageFiles::Decoded art;
+    CHECK_MSG(UIImageFiles::Load(pixelArt, art, &reason), "a PNG with a .meta loads: " + reason);
+    CHECK_MSG(art.nearest, "Filter: Nearest in the .meta is the image's sampler: pixel art for a HUD, by the mechanism sprites use");
+    CHECK_MSG(art.rgba.size() == 16 && art.rgba[3] == 255 && art.rgba[7] == 0, "alpha is never touched");
+    CHECK_MSG(art.rgba.size() == 16 && art.rgba[4] == 255 && art.rgba[5] == 0 && art.rgba[6] == 0,
+              "FixAlphaBorder gives a transparent texel beside the opaque one its colour, so linear filtering at the edge blends toward the picture");
+
+    // What cannot be loaded says why, and leaves the output alone.
+    UIImageFiles::Decoded untouched;
+    untouched.width = 7;
+    std::string missingReason;
+    CHECK_MSG(!UIImageFiles::Load((root / "ui/absent.png").generic_string(), untouched, &missingReason), "a file that is not there does not load");
+    CHECK_MSG(!missingReason.empty() && untouched.width == 7 && untouched.rgba.empty(), "it says why, and the output is untouched");
+    const std::string notAnImage = write(root / "ui/text.png", "this is not a PNG");
+    std::string textReason;
+    CHECK_MSG(!UIImageFiles::Load(notAnImage, untouched, &textReason) && !textReason.empty(), "a file that is not an image does not load, and says why");
+    CHECK_MSG(!UIImageFiles::Load("", untouched, nullptr), "an empty path does not load, and a null reason is allowed");
+    std::string emptyReason;
+    CHECK_MSG(!UIImageFiles::Load("", untouched, &emptyReason) && emptyReason == "the path is empty", "an empty path is refused by name, before the decoder is asked: " + emptyReason);
+
+    // A picture that is not square says which side is which (the slice and the aspect of every image read it): 3 wide, 2 high.
+    const std::vector<uint8_t> wide(3 * 2 * 4, 200);
+    const std::string wideFile = writePng(root / "ui/wide.png", 3, 2, wide);
+    UIImageFiles::Decoded wideOut;
+    CHECK_MSG(UIImageFiles::Load(wideFile, wideOut, &reason), "a PNG that is not square loads: " + reason);
+    CHECK_MSG(wideOut.width == 3 && wideOut.height == 2, "its width is its width and its height is its height");
+    CHECK_MSG(wideOut.rgba.size() == 24 && wideOut.rgba[23] == 200, "and every texel of it arrives, the last one included");
+}
+
 void runTests() {
     testWhatCountsAsAnAsset();
     testPathsHaveOneSpelling();
@@ -793,6 +892,10 @@ void runTests() {
     testAReimportKeepsEveryImportSetting();
     testImportingWritesNoImportKeysItWasNotGiven();
     testAnImportSettingThisBuildCannotReadIsTheDefault();
+
+    // S13.
+    testRepointAlsoMovesUiImagePaths();
+    testAUiImageFileIsLoadedAsItsMetaAsks();
 }
 
 } // namespace

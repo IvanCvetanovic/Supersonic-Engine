@@ -1,0 +1,11 @@
+--- a/src/core/ComponentCodec.cpp
++++ b/src/core/ComponentCodec.cpp
+@@ -714,7 +714,7 @@
+     // store knows the file's size) and writes no key, so the scene never keeps a number that goes stale when the art is re-exported.
+     if (const auto* image = registry.try_get<UIImageComponent>(entity)) {
+         out << indent << "\"UIImage\": {\n";
+-        writeAssetRef(out, indent, "Path", image->path, ",\n");
++        out << indent << "  \"Path\": \"" << image->path << "\",\n";
+         out << indent << "  \"Anchor\": " << static_cast<int>(image->anchor) << ",\n";
+         out << indent << "  \"Offset\": [" << jsonSafe(image->offset.x, "UIImage") << ", " << jsonSafe(image->offset.y, "UIImage") << "],\n";
+         out << indent << "  \"Size\": [" << jsonSafe(image->size.x, "UIImage") << ", " << jsonSafe(image->size.y, "UIImage") << "],\n";
