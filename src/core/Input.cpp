@@ -1,5 +1,7 @@
 #include "core/Input.hpp"
 
+#include "core/DetMath.hpp"
+
 #include <algorithm>
 #include <cmath>
 #include <unordered_set>
@@ -8,21 +10,13 @@ namespace Supersonic {
 
 namespace {
 
-struct ActionBindingStorage {
-    std::vector<int> keys;
-    std::vector<int> mouseButtons;
-    std::vector<int> padButtons;
-};
+// One ordered list of sources per action and per axis (core/InputSource.hpp). The Bind* calls append
+// to it; the .inputmap asset is the same list written down.
+using SourceList = std::vector<InputSource>;
+std::unordered_map<std::string, SourceList> g_actions;
+std::unordered_map<std::string, SourceList> g_axes;
 
-struct AxisBindingStorage {
-    int positiveKey{-1};
-    int negativeKey{-1};
-    int padAxis{-1};
-    float padScale{1.0f};
-};
-
-std::unordered_map<std::string, ActionBindingStorage> g_actions;
-std::unordered_map<std::string, AxisBindingStorage> g_axes;
+StickProcessing g_sticks[2];
 
 std::vector<std::string> g_actionNames;
 std::vector<std::string> g_axisNames;
@@ -70,6 +64,7 @@ float g_replayScroll = 0.0f;
 glm::vec2 g_replayMouseDelta{0.0f};
 glm::vec2 g_replayMousePosition{0.0f};
 std::vector<Contact> g_replayContacts;
+uint32_t g_replayPadMask = 0;
 
 glm::vec2 g_mouseDelta{0.0f};
 
@@ -165,17 +160,80 @@ bool g_textCaptureActive = false;
 
 bool keyInRange(int key) { return key >= 0 && key <= Key::Last; }
 
-// Rescales the live region so a control leaving the deadzone starts at zero
-// rather than jumping to the deadzone value. Without this a stick feels like it
-// snaps into motion.
-float applyDeadzone(float value) {
-    const float magnitude = std::fabs(value);
-    if (magnitude <= Input::kStickDeadzone) return 0.0f;
-    const float scaled = (magnitude - Input::kStickDeadzone) / (1.0f - Input::kStickDeadzone);
-    return value < 0.0f ? -scaled : scaled;
+// A stick's settings brought into the ranges the maths is defined for. A NaN fails every comparison
+// below, so it lands on the default like any other nonsense: the processing never reads a value it
+// cannot reason about.
+StickProcessing sanitised(StickProcessing p) {
+    const StickProcessing defaults;
+    if (p.shape != StickProcessing::Shape::Axial && p.shape != StickProcessing::Shape::Radial) p.shape = defaults.shape;
+    if (!(p.deadzone >= 0.0f && p.deadzone <= 0.95f)) p.deadzone = defaults.deadzone;
+    if (!(p.saturation > p.deadzone && p.saturation <= 1.0f)) p.saturation = defaults.saturation;
+    if (!(p.exponent >= 0.25f && p.exponent <= 8.0f)) p.exponent = defaults.exponent;
+    return p;
 }
 
-bool evaluateBinding(const ActionBindingStorage& binding, const RawInputState& state) {
+// The response curve, on a magnitude already brought to 0..1. Exponent 1 is skipped (the default must
+// be the old numbers to the bit), 2 is a multiply, and anything else is the engine's own pow so the
+// value is the same on every machine (DetMath: a libm pow is not).
+float curved(float magnitude, float exponent) {
+    if (exponent == 1.0f) return magnitude;
+    if (exponent == 2.0f) return magnitude * magnitude;
+    return DetMath::pow(magnitude, exponent);
+}
+
+// Which stick a pad axis belongs to, or -1 for a trigger.
+int stickOf(int padAxis) { return padAxis >= Pad::LeftX && padAxis <= Pad::RightY ? (padAxis < Pad::RightX ? 0 : 1) : -1; }
+
+// What a binding reads from one pad's axis: the stick's dead zone, saturation and curve for a stick, and
+// 0..1 for a trigger. Rescales the live region so a control leaving the dead zone starts at zero rather
+// than jumping to the dead zone's value; without that a stick feels like it snaps into motion.
+//
+// The default (Axial, 0.18, 1, 1) is the expression this file always evaluated - the same operations in
+// the same order, so the same bits, the sign of a zero included (test_input holds it against a copy of the
+// old arithmetic over 2001 values).
+float processedPadAxis(const RawPadState& pad, int padAxis) {
+    const int stick = stickOf(padAxis);
+    if (stick < 0) {
+        // A trigger rests at -1 and travels to +1 at the device; a binding reads 0..1, +0.0f at rest.
+        return (pad.axes[padAxis] + 1.0f) * 0.5f;
+    }
+
+    const StickProcessing& settings = g_sticks[stick];
+    if (settings.shape == StickProcessing::Shape::Axial) {
+        const float value = pad.axes[padAxis];
+        const float magnitude = std::fabs(value);
+        if (magnitude <= settings.deadzone) return 0.0f;
+        float scaled = (magnitude - settings.deadzone) / (settings.saturation - settings.deadzone);
+        if (settings.saturation < 1.0f && scaled > 1.0f) scaled = 1.0f;
+        scaled = curved(scaled, settings.exponent);
+        return value < 0.0f ? -scaled : scaled;
+    }
+
+    // Radial: the pair together. A circular dead zone, the direction kept, and the length rescaled.
+    const int xIndex = padAxis - (padAxis & 1);
+    const float x = pad.axes[xIndex];
+    const float y = pad.axes[xIndex + 1];
+    const float length = std::sqrt(x * x + y * y);
+    if (!(length > settings.deadzone)) return 0.0f;
+    float scaled = (length - settings.deadzone) / (settings.saturation - settings.deadzone);
+    if (scaled > 1.0f) scaled = 1.0f;
+    scaled = curved(scaled, settings.exponent);
+    return (padAxis == xIndex ? x : y) / length * scaled;
+}
+
+bool slotInRange(int pad) { return pad == Pad::kAnyPad || (pad >= 0 && pad < Pad::kMaxPads); }
+
+// Calls `visit` for each connected pad a source listens to: its slot, or every connected slot in order.
+template <typename Visit>
+void forEachPad(const RawInputState& state, int pad, Visit&& visit) {
+    const int first = pad == Pad::kAnyPad ? 0 : pad;
+    const int last = pad == Pad::kAnyPad ? Pad::kMaxPads - 1 : pad;
+    for (int slot = first; slot <= last; ++slot) {
+        if (state.pads[slot].connected) visit(state.pads[slot]);
+    }
+}
+
+bool evaluateBinding(const SourceList& sources, const RawInputState& state) {
     // Any source satisfies the action, which is what lets a keyboard and a
     // gamepad drive the same game without either knowing about the other.
     //
@@ -183,17 +241,35 @@ bool evaluateBinding(const ActionBindingStorage& binding, const RawInputState& s
     // accepting the name, and the same letters would otherwise walk the player
     // across the level while they spell it. The pad and the mouse below are not
     // gated, because nobody types with a thumbstick.
-    if (!g_textCaptureActive) {
-        for (const int key : binding.keys) {
-            if (keyInRange(key) && state.keys[key]) return true;
-        }
-    }
-    for (const int button : binding.mouseButtons) {
-        if (button >= 0 && button < MouseButton::Count && state.mouseButtons[button]) return true;
-    }
-    if (state.padConnected) {
-        for (const int button : binding.padButtons) {
-            if (button >= 0 && button < Pad::ButtonCount && state.padButtons[button]) return true;
+    for (const InputSource& source : sources) {
+        switch (source.kind) {
+            case InputSource::Kind::Key:
+                if (!g_textCaptureActive && keyInRange(source.a) && state.keys[source.a]) return true;
+                break;
+            case InputSource::Kind::MouseButton:
+                if (source.a >= 0 && source.a < MouseButton::Count && state.mouseButtons[source.a]) return true;
+                break;
+            case InputSource::Kind::PadButton: {
+                bool down = false;
+                forEachPad(state, source.pad, [&](const RawPadState& pad) {
+                    if (source.a >= 0 && source.a < Pad::ButtonCount && pad.buttons[source.a]) down = true;
+                });
+                if (down) return true;
+                break;
+            }
+            case InputSource::Kind::PadAxis: {
+                bool down = false;
+                forEachPad(state, source.pad, [&](const RawPadState& pad) {
+                    if (source.a < 0 || source.a >= Pad::AxisCount) return;
+                    const float value = processedPadAxis(pad, source.a);
+                    if (source.value > 0.0f ? value >= source.value : value <= source.value) down = true;
+                });
+                if (down) return true;
+                break;
+            }
+            case InputSource::Kind::KeyPair:
+            case InputSource::Kind::PadButtonPair:
+                break;   // an axis's, not an action's
         }
     }
     return false;
@@ -204,6 +280,8 @@ bool evaluateBinding(const ActionBindingStorage& binding, const RawInputState& s
 void Input::ClearBindings() {
     g_actions.clear();
     g_axes.clear();
+    g_sticks[0] = StickProcessing{};
+    g_sticks[1] = StickProcessing{};
     g_actionNames.clear();
     g_axisNames.clear();
     g_actionCurrent.clear();
@@ -305,41 +383,77 @@ CursorMode Input::EffectiveCursorMode() {
 
 bool Input::CursorShapeIsEngineOwned() { return EffectiveCursorMode() != CursorMode::Normal; }
 
+namespace {
+
+// The list for a name, made (and the name recorded in binding order) the first time it is seen.
+SourceList& listFor(std::unordered_map<std::string, SourceList>& table, std::vector<std::string>& names,
+                    const std::string& name) {
+    auto [it, inserted] = table.try_emplace(name);
+    if (inserted) names.push_back(name);
+    return it->second;
+}
+
+InputSource makeSource(InputSource::Kind kind, int a, int b, int pad, float value) {
+    InputSource source;
+    source.kind = kind;
+    source.a = a;
+    source.b = b;
+    source.pad = pad;
+    source.value = value;
+    return source;
+}
+
+// A threshold a binding can use: 0 and NaN are the default, and past one is one (a trigger never reaches more).
+float sanitisedThreshold(float threshold) {
+    if (!(threshold == threshold) || threshold == 0.0f) return 0.5f;
+    return std::clamp(threshold, -1.0f, 1.0f);
+}
+
+} // namespace
+
 void Input::BindActionKey(const std::string& action, int key) {
     if (!keyInRange(key)) return;
-    auto [it, inserted] = g_actions.try_emplace(action);
-    if (inserted) g_actionNames.push_back(action);
-    it->second.keys.push_back(key);
+    listFor(g_actions, g_actionNames, action).push_back(makeSource(InputSource::Kind::Key, key, -1, Pad::kAnyPad, 1.0f));
 }
 
 void Input::BindActionMouseButton(const std::string& action, int button) {
     if (button < 0 || button >= MouseButton::Count) return;
-    auto [it, inserted] = g_actions.try_emplace(action);
-    if (inserted) g_actionNames.push_back(action);
-    it->second.mouseButtons.push_back(button);
+    listFor(g_actions, g_actionNames, action)
+        .push_back(makeSource(InputSource::Kind::MouseButton, button, -1, Pad::kAnyPad, 1.0f));
 }
 
-void Input::BindActionPadButton(const std::string& action, int button) {
-    if (button < 0 || button >= Pad::ButtonCount) return;
-    auto [it, inserted] = g_actions.try_emplace(action);
-    if (inserted) g_actionNames.push_back(action);
-    it->second.padButtons.push_back(button);
+void Input::BindActionPadButton(const std::string& action, int button, int pad) {
+    if (button < 0 || button >= Pad::ButtonCount || !slotInRange(pad)) return;
+    listFor(g_actions, g_actionNames, action).push_back(makeSource(InputSource::Kind::PadButton, button, -1, pad, 1.0f));
+}
+
+void Input::BindActionPadAxis(const std::string& action, int padAxis, float threshold, int pad) {
+    if (padAxis < 0 || padAxis >= Pad::AxisCount || !slotInRange(pad)) return;
+    listFor(g_actions, g_actionNames, action)
+        .push_back(makeSource(InputSource::Kind::PadAxis, padAxis, -1, pad, sanitisedThreshold(threshold)));
 }
 
 void Input::BindAxisKeys(const std::string& axis, int positiveKey, int negativeKey) {
-    auto [it, inserted] = g_axes.try_emplace(axis);
-    if (inserted) g_axisNames.push_back(axis);
-    it->second.positiveKey = positiveKey;
-    it->second.negativeKey = negativeKey;
+    listFor(g_axes, g_axisNames, axis)
+        .push_back(makeSource(InputSource::Kind::KeyPair, positiveKey, negativeKey, Pad::kAnyPad, 1.0f));
 }
 
-void Input::BindAxisPad(const std::string& axis, int padAxis, float scale) {
-    if (padAxis < 0 || padAxis >= Pad::AxisCount) return;
-    auto [it, inserted] = g_axes.try_emplace(axis);
-    if (inserted) g_axisNames.push_back(axis);
-    it->second.padAxis = padAxis;
-    it->second.padScale = scale;
+void Input::BindAxisPad(const std::string& axis, int padAxis, float scale, int pad) {
+    if (padAxis < 0 || padAxis >= Pad::AxisCount || !slotInRange(pad)) return;
+    listFor(g_axes, g_axisNames, axis).push_back(makeSource(InputSource::Kind::PadAxis, padAxis, -1, pad, scale));
 }
+
+void Input::BindAxisPadButtons(const std::string& axis, int positiveButton, int negativeButton, int pad) {
+    if (!slotInRange(pad)) return;
+    listFor(g_axes, g_axisNames, axis)
+        .push_back(makeSource(InputSource::Kind::PadButtonPair, positiveButton, negativeButton, pad, 1.0f));
+}
+
+void Input::SetStickProcessing(Stick stick, const StickProcessing& processing) {
+    g_sticks[stick == Stick::Left ? 0 : 1] = sanitised(processing);
+}
+
+StickProcessing Input::GetStickProcessing(Stick stick) { return g_sticks[stick == Stick::Left ? 0 : 1]; }
 
 void Input::LoadDefaultBindings() {
     ClearBindings();
@@ -536,25 +650,60 @@ float Input::GetAxis(const std::string& axis) {
 
     const auto it = g_axes.find(axis);
     if (it == g_axes.end()) return 0.0f;
-    const AxisBindingStorage& binding = it->second;
 
-    // Gated for the same reason the action bindings are: while a name is being
-    // typed, A and D are letters.
-    float keyboard = 0.0f;
-    if (!g_textCaptureActive) {
-        if (keyInRange(binding.positiveKey) && g_current.keys[binding.positiveKey]) keyboard += 1.0f;
-        if (keyInRange(binding.negativeKey) && g_current.keys[binding.negativeKey]) keyboard -= 1.0f;
+    // DIGITAL: every key pair and d-pad pair adds +1 for its positive input and -1 for its negative one,
+    // from +0.0f, and the sum is clamped. Gated for the same reason the action bindings are: while a name
+    // is being typed, A and D are letters (the d-pad is not a key, and is not gated).
+    float digital = 0.0f;
+    // ANALOG: the processed value times the scale of every pad axis source, on its slot or on each
+    // connected slot. The winner starts at +0.0f and is replaced only by a STRICTLY larger magnitude, so
+    // the earliest source and the lowest slot win a tie and a -0.0f (a resting stick at scale -1) never
+    // takes the baseline's place.
+    float analog = 0.0f;
+    for (const InputSource& source : it->second) {
+        switch (source.kind) {
+            case InputSource::Kind::KeyPair:
+                if (!g_textCaptureActive) {
+                    if (keyInRange(source.a) && g_current.keys[source.a]) digital += 1.0f;
+                    if (keyInRange(source.b) && g_current.keys[source.b]) digital -= 1.0f;
+                }
+                break;
+            case InputSource::Kind::PadButtonPair:
+                forEachPad(g_current, source.pad, [&](const RawPadState& pad) {
+                    if (source.a >= 0 && source.a < Pad::ButtonCount && pad.buttons[source.a]) digital += 1.0f;
+                    if (source.b >= 0 && source.b < Pad::ButtonCount && pad.buttons[source.b]) digital -= 1.0f;
+                });
+                break;
+            case InputSource::Kind::PadAxis:
+                forEachPad(g_current, source.pad, [&](const RawPadState& pad) {
+                    if (source.a < 0 || source.a >= Pad::AxisCount) return;
+                    const float value = processedPadAxis(pad, source.a) * source.value;
+                    if (std::fabs(value) > std::fabs(analog)) analog = value;
+                });
+                break;
+            case InputSource::Kind::Key:
+            case InputSource::Kind::MouseButton:
+            case InputSource::Kind::PadButton:
+                break;   // an action's, not an axis's
+        }
     }
-
-    float pad = 0.0f;
-    if (g_current.padConnected && binding.padAxis >= 0 && binding.padAxis < Pad::AxisCount) {
-        pad = applyDeadzone(g_current.padAxes[binding.padAxis]) * binding.padScale;
-    }
+    digital = std::clamp(digital, -1.0f, 1.0f);
 
     // Whichever is being pushed harder wins, rather than summing: holding a key
     // while a stick is half deflected should not produce 1.5.
-    const float result = std::fabs(pad) > std::fabs(keyboard) ? pad : keyboard;
+    const float result = std::fabs(analog) > std::fabs(digital) ? analog : digital;
     return std::clamp(result, -1.0f, 1.0f);
+}
+
+glm::vec2 Input::GetVector(const std::string& xAxis, const std::string& yAxis) {
+    glm::vec2 vector(GetAxis(xAxis), GetAxis(yAxis));
+    const float length = std::sqrt(vector.x * vector.x + vector.y * vector.y);
+    if (length > 1.0f) {
+        vector = vector / length;
+        // Dividing by the length can leave it one ulp over; one more step makes the bound exact.
+        if (std::sqrt(vector.x * vector.x + vector.y * vector.y) > 1.0f) vector = vector * 0.99999994f;
+    }
+    return vector;
 }
 
 // Replayed like the contacts and for the same reason: a game that asks where
@@ -570,7 +719,26 @@ glm::vec2 Input::MousePosition() {
 // handed, not one recomputed from positions that no longer exist.
 glm::vec2 Input::MouseDelta() { return g_replayingTick ? g_replayMouseDelta : g_mouseDelta; }
 float Input::Scroll() { return g_current.scroll; }
-bool Input::IsGamepadConnected() { return g_current.padConnected; }
+
+uint32_t Input::PadMask() {
+    if (g_replayingTick) return g_replayPadMask;
+    uint32_t mask = 0;
+    for (int slot = 0; slot < Pad::kMaxPads; ++slot) {
+        if (g_current.pads[slot].connected) mask |= 1u << slot;
+    }
+    return mask;
+}
+
+bool Input::PadConnected(int slot) {
+    return slot >= 0 && slot < Pad::kMaxPads && (PadMask() & (1u << slot)) != 0;
+}
+
+bool Input::IsGamepadConnected() { return PadMask() != 0; }
+
+const RawPadState& Input::PadDevice(int slot) {
+    static const RawPadState none{};
+    return slot >= 0 && slot < Pad::kMaxPads ? g_current.pads[slot] : none;
+}
 
 bool Input::IsKeyDown(int key) {
     return keyInRange(key) && g_current.keys[key];
@@ -599,7 +767,7 @@ bool Input::TickInput::operator==(const TickInput& other) const {
            mousePosition == other.mousePosition && contacts == other.contacts &&
            clicked == other.clicked && hasViewport == other.hasViewport &&
            viewportMin == other.viewportMin && viewportSize == other.viewportSize &&
-           pointerOverGame == other.pointerOverGame && scroll == other.scroll;
+           pointerOverGame == other.pointerOverGame && scroll == other.scroll && padMask == other.padMask;
 }
 
 Input::TickInput Input::CaptureTickInput() {
@@ -637,6 +805,9 @@ Input::TickInput Input::CaptureTickInput() {
     // the mouse reproduces the KEYS and none of the pointing, and the replay
     // diverges the moment anything is clicked.
     captured.contacts = g_contacts;
+
+    // Which pads were there, so a game that asks inside the tick is handed the same answer on replay.
+    captured.padMask = PadMask();
     return captured;
 }
 
@@ -654,6 +825,7 @@ void Input::BeginReplayedTick(const TickInput& input) {
     g_replayMousePosition = input.mousePosition;
     g_replayScroll = input.scroll;
     g_replayContacts = input.contacts;
+    g_replayPadMask = input.padMask & ((1u << Pad::kMaxPads) - 1u);
 
     // Raised last, so a query that somehow ran during the copy above would read
     // the live devices rather than a half-filled recording.
@@ -675,6 +847,7 @@ void Input::EndReplayedTick() {
     g_replayMousePosition = glm::vec2(0.0f);
     g_replayScroll = 0.0f;
     g_replayContacts.clear();
+    g_replayPadMask = 0;
 }
 
 bool Input::ReplayingTick() { return g_replayingTick; }

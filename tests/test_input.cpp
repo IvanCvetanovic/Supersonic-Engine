@@ -13,8 +13,12 @@
 #include "TestHarness.hpp"
 #include "core/Input.hpp"
 
+#include <algorithm>
 #include <cmath>
+#include <cstdint>
+#include <cstring>
 #include <initializer_list>
+#include <vector>
 #include <utility>
 #include <string>
 
@@ -112,8 +116,8 @@ static void testAnySourceSatisfiesAnAction() {
     CHECK_MSG(Input::IsDown("Fire"), "the mouse must satisfy it");
 
     RawInputState pad{};
-    pad.padConnected = true;
-    pad.padButtons[Pad::RightBumper] = true;
+    pad.pads[0].connected = true;
+    pad.pads[0].buttons[Pad::RightBumper] = true;
     frame(pad);
     CHECK_MSG(Input::IsDown("Fire"), "and so must the gamepad");
 
@@ -127,8 +131,8 @@ static void testDisconnectedPadIsIgnored() {
     Input::BindActionPadButton("Fire", Pad::A);
 
     RawInputState state{};
-    state.padConnected = false;
-    state.padButtons[Pad::A] = true;
+    state.pads[0].connected = false;
+    state.pads[0].buttons[Pad::A] = true;
     frame(state);
 
     CHECK_MSG(!Input::IsDown("Fire"), "a pad that is not connected cannot press anything");
@@ -159,14 +163,14 @@ static void testStickDeadzone() {
     Input::BindAxisPad("MoveX", Pad::LeftX);
 
     RawInputState resting{};
-    resting.padConnected = true;
-    resting.padAxes[Pad::LeftX] = 0.1f;   // inside the deadzone
+    resting.pads[0].connected = true;
+    resting.pads[0].axes[Pad::LeftX] = 0.1f;   // inside the deadzone
     frame(resting);
     CHECK_MSG(std::fabs(Input::GetAxis("MoveX")) < 1e-5f, "a resting stick must read zero");
 
     RawInputState pushed{};
-    pushed.padConnected = true;
-    pushed.padAxes[Pad::LeftX] = 1.0f;
+    pushed.pads[0].connected = true;
+    pushed.pads[0].axes[Pad::LeftX] = 1.0f;
     frame(pushed);
     CHECK_NEAR(Input::GetAxis("MoveX"), 1.0f);
 }
@@ -178,8 +182,8 @@ static void testDeadzoneRescalesRatherThanClipping() {
     Input::BindAxisPad("MoveX", Pad::LeftX);
 
     RawInputState state{};
-    state.padConnected = true;
-    state.padAxes[Pad::LeftX] = Input::kStickDeadzone + 0.001f;
+    state.pads[0].connected = true;
+    state.pads[0].axes[Pad::LeftX] = Input::kStickDeadzone + 0.001f;
     frame(state);
 
     const float value = Input::GetAxis("MoveX");
@@ -194,8 +198,8 @@ static void testPadAxisCanBeInverted() {
     Input::BindAxisPad("MoveY", Pad::LeftY, -1.0f);
 
     RawInputState state{};
-    state.padConnected = true;
-    state.padAxes[Pad::LeftY] = -1.0f;   // stick pushed up
+    state.pads[0].connected = true;
+    state.pads[0].axes[Pad::LeftY] = -1.0f;   // stick pushed up
     frame(state);
 
     CHECK_NEAR(Input::GetAxis("MoveY"), 1.0f);
@@ -208,8 +212,8 @@ static void testStrongestSourceWinsRatherThanSumming() {
 
     RawInputState both{};
     both.keys[Key::D] = true;        // full deflection from the keyboard
-    both.padConnected = true;
-    both.padAxes[Pad::LeftX] = 0.5f; // half from the stick
+    both.pads[0].connected = true;
+    both.pads[0].axes[Pad::LeftX] = 0.5f; // half from the stick
     frame(both);
 
     CHECK_MSG(Input::GetAxis("MoveX") <= 1.0f + 1e-5f,
@@ -581,8 +585,8 @@ static void testAPadStillDrivesTheGameWhileANameIsTyped() {
     Input::SetTextCaptureActive(true);
 
     RawInputState pad{};
-    pad.padConnected = true;
-    pad.padButtons[Pad::A] = true;
+    pad.pads[0].connected = true;
+    pad.pads[0].buttons[Pad::A] = true;
     frame(pad);
     CHECK_MSG(Input::IsDown("Fire"), "the gamepad keeps working while a name is typed");
 
@@ -1213,9 +1217,9 @@ static void testAHiddenRunIgnoresThePointerAndThePadItIsHanded() {
     RawInputState desk;
     desk.mousePosition = glm::vec2(500.0f, 300.0f);
     desk.mouseButtons[MouseButton::Left] = true;
-    desk.padConnected = true;
-    desk.padButtons[Pad::A] = true;
-    desk.padAxes[Pad::LeftX] = 1.0f;
+    desk.pads[0].connected = true;
+    desk.pads[0].buttons[Pad::A] = true;
+    desk.pads[0].axes[Pad::LeftX] = 1.0f;
     desk.keys[Key::Space] = true;
     desk.scroll = 1.0f;
     desk.textCharacters[0] = 'w';
@@ -1258,6 +1262,524 @@ static void testAHiddenRunIgnoresThePointerAndThePadItIsHanded() {
     CHECK(Input::IsGamepadConnected());
 
     reset();
+}
+
+// =============================================================================
+// S12: pads. Four slots, bindings that name a slot, stick and trigger processing.
+// =============================================================================
+
+static bool sameBits(float a, float b) {
+    std::uint32_t x = 0, y = 0;
+    std::memcpy(&x, &a, sizeof x);
+    std::memcpy(&y, &b, sizeof y);
+    return x == y;
+}
+
+// ---- begin oldapi
+// Everything between these markers compiles against the engine as it was before S12 (a scratch
+// build swaps the three RawInputState field names back), which is how the failing-first run and
+// the bit-for-bit guard were taken against the old Input.cpp.
+
+static RawInputState padOne() {
+    RawInputState state{};
+    state.pads[0].connected = true;
+    return state;
+}
+
+// A copy of the arithmetic Input.cpp evaluated before S12, written out here so that the guard
+// below compares the new code with the OLD numbers and not with itself.
+static float oldDeadzone(float value) {
+    const float magnitude = std::fabs(value);
+    if (magnitude <= Input::kStickDeadzone) return 0.0f;
+    const float scaled = (magnitude - Input::kStickDeadzone) / (1.0f - Input::kStickDeadzone);
+    return value < 0.0f ? -scaled : scaled;
+}
+
+static float oldAxis(float keyboard, bool connected, float rawPad, float scale) {
+    const float pad = connected ? oldDeadzone(rawPad) * scale : 0.0f;
+    const float result = std::fabs(pad) > std::fabs(keyboard) ? pad : keyboard;
+    return std::clamp(result, -1.0f, 1.0f);
+}
+
+static void testATriggerBoundToAnAxisRestsAtZero() {
+    // A trigger rests at -1 at the device and travels to +1. Read raw (which is what an axis binding
+    // did) a game that bound a trigger to an axis saw -1 on a controller nobody was touching.
+    reset();
+    Input::BindAxisPad("Throttle", Pad::RightTrigger);
+    Input::BindAxisPad("Brake", Pad::LeftTrigger);
+
+    RawInputState state = padOne();
+    state.pads[0].axes[Pad::LeftTrigger] = -1.0f;
+    state.pads[0].axes[Pad::RightTrigger] = -1.0f;
+    frame(state);
+    CHECK_MSG(sameBits(Input::GetAxis("Throttle"), 0.0f), "a trigger at rest reads +0.0, not -1");
+    CHECK_MSG(sameBits(Input::GetAxis("Brake"), 0.0f), "either trigger");
+
+    state.pads[0].axes[Pad::RightTrigger] = 0.0f;   // half pulled
+    frame(state);
+    CHECK_NEAR(Input::GetAxis("Throttle"), 0.5f);
+
+    state.pads[0].axes[Pad::RightTrigger] = 1.0f;   // all the way
+    frame(state);
+    CHECK_NEAR(Input::GetAxis("Throttle"), 1.0f);
+    CHECK_MSG(sameBits(Input::GetAxis("Brake"), 0.0f), "the other trigger stays at rest");
+}
+
+static void testTwoKeyPairsDriveOneAxis() {
+    // Arrows and WASD on one axis. Before S12 the second BindAxisKeys REPLACED the first, so a game
+    // had to choose between them.
+    reset();
+    Input::BindAxisKeys("MoveX", Key::D, Key::A);
+    Input::BindAxisKeys("MoveX", Key::Right, Key::Left);
+
+    frame(withKey(Key::D));
+    CHECK_NEAR(Input::GetAxis("MoveX"), 1.0f);
+    frame(withKey(Key::Right));
+    CHECK_NEAR(Input::GetAxis("MoveX"), 1.0f);
+    frame(withKey(Key::A));
+    CHECK_NEAR(Input::GetAxis("MoveX"), -1.0f);
+    frame(withKey(Key::Left));
+    CHECK_NEAR(Input::GetAxis("MoveX"), -1.0f);
+
+    RawInputState opposed{};
+    opposed.keys[Key::D] = true;
+    opposed.keys[Key::Left] = true;
+    frame(opposed);
+    CHECK_MSG(sameBits(Input::GetAxis("MoveX"), 0.0f), "D against Left cancels, to +0.0");
+
+    RawInputState same{};
+    same.keys[Key::D] = true;
+    same.keys[Key::Right] = true;
+    frame(same);
+    CHECK_NEAR(Input::GetAxis("MoveX"), 1.0f);   // clamped: two keys on one side are not 2
+}
+
+static void testGamepadConnectedFollowsTheReplayedTick() {
+    // A tick that asks whether a pad is plugged in must be told what the recording saw. Read live, a
+    // replay on a desk with a controller on it played a different game from the one recorded.
+    reset();
+    frame(padOne());
+    CHECK(Input::IsGamepadConnected());
+
+    Input::TickInput recordedWithNoPad;   // padMask 0
+    Input::BeginReplayedTick(recordedWithNoPad);
+    CHECK_MSG(!Input::IsGamepadConnected(), "the replayed tick says there was no pad");
+    Input::EndReplayedTick();
+    CHECK_MSG(Input::IsGamepadConnected(), "and the live answer is back after it");
+}
+
+static void testDefaultStickProcessingIsTodaysFloatsBitForBit() {
+    // The default processing must be the old arithmetic to the bit, the sign of a zero included:
+    // a replay, a golden and a game's own tests hold numbers made by it. 2001 stick values at both
+    // scales, with the pad alone, the keys alone and both, and a resting stick at scale -1 beside
+    // a key pair that reads +0.0.
+    std::vector<float> values;
+    for (int i = -1000; i <= 1000; ++i) values.push_back(static_cast<float>(i) * 0.001f);
+    const float dz = Input::kStickDeadzone;
+    for (float v : {dz, -dz, std::nextafter(dz, 1.0f), -std::nextafter(dz, 1.0f), std::nextafter(dz, 0.0f),
+                    -std::nextafter(dz, 0.0f), 0.0f, -0.0f, 1.0f, -1.0f}) values.push_back(v);
+
+    struct Keys { bool d, a; float expected; };
+    const Keys keyStates[] = {{false, false, 0.0f}, {true, false, 1.0f}, {false, true, -1.0f}, {true, true, 0.0f}};
+
+    int mismatches = 0;
+    int compared = 0;
+    for (const float scale : {1.0f, -1.0f}) {
+        for (const float value : values) {
+            // Pad alone.
+            reset();
+            Input::BindAxisPad("X", Pad::LeftX, scale);
+            RawInputState alone = padOne();
+            alone.pads[0].axes[Pad::LeftX] = value;
+            frame(alone);
+            ++compared;
+            if (!sameBits(Input::GetAxis("X"), oldAxis(0.0f, true, value, scale))) ++mismatches;
+
+            // Pad beside a key pair, in every state of the keys.
+            reset();
+            Input::BindAxisKeys("X", Key::D, Key::A);
+            Input::BindAxisPad("X", Pad::LeftX, scale);
+            for (const Keys& keys : keyStates) {
+                RawInputState both = padOne();
+                both.pads[0].axes[Pad::LeftX] = value;
+                both.keys[Key::D] = keys.d;
+                both.keys[Key::A] = keys.a;
+                frame(both);
+                ++compared;
+                if (!sameBits(Input::GetAxis("X"), oldAxis(keys.expected, true, value, scale))) ++mismatches;
+
+                // The same keys with no pad connected: the pad's stale value drives nothing.
+                RawInputState keysOnly = both;
+                keysOnly.pads[0].connected = false;
+                frame(keysOnly);
+                ++compared;
+                if (!sameBits(Input::GetAxis("X"), oldAxis(keys.expected, false, value, scale))) ++mismatches;
+            }
+        }
+    }
+    CHECK_EQ(mismatches, 0);
+    CHECK_MSG(compared > 20000, "the guard really compared the values it says it did");
+
+    // The case a naive rewrite breaks: a resting stick at scale -1 is -0.0, and must not take the
+    // +0.0 a key pair reads at rest.
+    reset();
+    Input::BindAxisKeys("X", Key::D, Key::A);
+    Input::BindAxisPad("X", Pad::LeftX, -1.0f);
+    RawInputState resting = padOne();
+    frame(resting);
+    CHECK_MSG(sameBits(Input::GetAxis("X"), 0.0f), "-0.0 does not replace the key pair's +0.0");
+}
+// ---- end oldapi
+
+static RawInputState padInSlot(int slot) {
+    RawInputState state{};
+    state.pads[slot].connected = true;
+    return state;
+}
+
+static void testAGamepadIsConnectedByTheMaskTheTickCarries() {
+    reset();
+    RawInputState two = padInSlot(1);
+    two.pads[3].connected = true;
+    frame(two);
+    CHECK_EQ(Input::PadMask(), 0b1010u);
+    CHECK(!Input::PadConnected(0));
+    CHECK(Input::PadConnected(1));
+    CHECK(!Input::PadConnected(2));
+    CHECK(Input::PadConnected(3));
+    CHECK_MSG(!Input::PadConnected(-1) && !Input::PadConnected(4) && !Input::PadConnected(99),
+              "a slot out of range is not connected");
+    CHECK(Input::IsGamepadConnected());
+
+    Input::BeginTickInput();
+    const Input::TickInput captured = Input::CaptureTickInput();
+    CHECK_EQ(captured.padMask, 0b1010u);
+
+    // Replayed, the recorded mask stands in for the devices - on a machine with no pad at all.
+    frame(RawInputState{});
+    CHECK_EQ(Input::PadMask(), 0u);
+    Input::BeginReplayedTick(captured);
+    CHECK_EQ(Input::PadMask(), 0b1010u);
+    CHECK(Input::PadConnected(1));
+    CHECK(!Input::PadConnected(0));
+    CHECK(Input::IsGamepadConnected());
+    Input::EndReplayedTick();
+    CHECK_EQ(Input::PadMask(), 0u);
+
+    // A mask past the four slots a file could carry is cut to them, not trusted.
+    Input::TickInput wide;
+    wide.padMask = 0xFFFFFFF3u;
+    Input::BeginReplayedTick(wide);
+    CHECK_EQ(Input::PadMask(), 0x3u);
+    Input::EndReplayedTick();
+
+    // The mask is part of what a tick is: two ticks that differ only in it are different ticks.
+    Input::TickInput a, b;
+    CHECK(a == b);
+    b.padMask = 1;
+    CHECK(!(a == b));
+}
+
+static void testABindingOnASlotHearsOnlyThatSlot() {
+    reset();
+    Input::BindActionPadButton("P1Jump", Pad::A, 0);
+    Input::BindActionPadButton("P2Jump", Pad::A, 1);
+    Input::BindActionPadButton("AnyJump", Pad::A);
+
+    RawInputState second = padInSlot(0);
+    second.pads[1].connected = true;
+    second.pads[1].buttons[Pad::A] = true;
+    frame(second);
+    CHECK_MSG(!Input::IsDown("P1Jump"), "slot 0 did not press it");
+    CHECK_MSG(Input::IsDown("P2Jump"), "slot 1 did");
+    CHECK_MSG(Input::IsDown("AnyJump"), "a binding with no slot hears every pad");
+
+    RawInputState first = padInSlot(0);
+    first.pads[0].buttons[Pad::A] = true;
+    first.pads[1].connected = true;
+    frame(first);
+    CHECK(Input::IsDown("P1Jump"));
+    CHECK(!Input::IsDown("P2Jump"));
+    CHECK(Input::IsDown("AnyJump"));
+}
+
+static void testADisconnectedSlotDrivesNothingWhateverItsButtonsSay() {
+    reset();
+    Input::BindActionPadButton("P2Jump", Pad::A, 1);
+    Input::BindActionPadButton("AnyJump", Pad::A);
+    Input::BindAxisPad("P2X", Pad::LeftX, 1.0f, 1);
+    Input::BindAxisPad("AnyX", Pad::LeftX);
+
+    RawInputState state = padInSlot(0);   // slot 1 is not connected and left stale values behind
+    state.pads[1].buttons[Pad::A] = true;
+    state.pads[1].axes[Pad::LeftX] = 1.0f;
+    frame(state);
+    CHECK(!Input::IsDown("P2Jump"));
+    CHECK(!Input::IsDown("AnyJump"));
+    CHECK_NEAR(Input::GetAxis("P2X"), 0.0f);
+    CHECK_NEAR(Input::GetAxis("AnyX"), 0.0f);
+}
+
+static void testASlotOutOfRangeBindsNothing() {
+    reset();
+    Input::BindActionPadButton("Nobody", Pad::A, 4);
+    Input::BindActionPadButton("Nobody2", Pad::A, -2);
+    Input::BindAxisPad("NobodyX", Pad::LeftX, 1.0f, 7);
+
+    RawInputState state{};
+    for (RawPadState& pad : state.pads) {
+        pad.connected = true;
+        pad.buttons[Pad::A] = true;
+        pad.axes[Pad::LeftX] = 1.0f;
+    }
+    frame(state);
+    CHECK(!Input::IsDown("Nobody"));
+    CHECK(!Input::IsDown("Nobody2"));
+    CHECK_NEAR(Input::GetAxis("NobodyX"), 0.0f);
+}
+
+static void testASlotlessAxisTakesTheStrongestPadAndTheLowerSlotWinsATie() {
+    reset();
+    Input::BindAxisPad("X", Pad::LeftX);
+
+    RawInputState state = padInSlot(0);
+    state.pads[1].connected = true;
+    state.pads[0].axes[Pad::LeftX] = 0.59f;   // processed 0.5
+    state.pads[1].axes[Pad::LeftX] = 1.0f;
+    frame(state);
+    CHECK_NEAR(Input::GetAxis("X"), 1.0f);
+
+    // Equal pushes in opposite directions: the lower slot, not the later one and not their sum.
+    state.pads[0].axes[Pad::LeftX] = 0.5f;
+    state.pads[1].axes[Pad::LeftX] = -0.5f;
+    frame(state);
+    CHECK_MSG(Input::GetAxis("X") > 0.0f, "the tie goes to slot 0");
+
+    // One pad's stick against the same stick of another is not a sum either.
+    state.pads[0].axes[Pad::LeftX] = 1.0f;
+    state.pads[1].axes[Pad::LeftX] = 1.0f;
+    frame(state);
+    CHECK_NEAR(Input::GetAxis("X"), 1.0f);
+}
+
+static void testATriggerThresholdMakesAnActionAndTheDpadMakesAnAxis() {
+    reset();
+    Input::BindActionPadAxis("Aim", Pad::LeftTrigger);              // the default threshold, 0.5
+    Input::BindActionPadAxis("Squeeze", Pad::RightTrigger, 0.9f, 0);
+    Input::BindActionPadAxis("StickLeft", Pad::LeftX, -0.5f);       // a negative threshold is "at or below"
+
+    RawInputState state = padInSlot(0);
+    state.pads[0].axes[Pad::LeftTrigger] = -1.0f;
+    state.pads[0].axes[Pad::RightTrigger] = -1.0f;
+    frame(state);
+    CHECK(!Input::IsDown("Aim"));
+    CHECK(!Input::IsDown("Squeeze"));
+
+    state.pads[0].axes[Pad::LeftTrigger] = 0.0f;                    // reads 0.5: down at the threshold
+    frame(state);
+    CHECK(Input::IsDown("Aim"));
+    CHECK_MSG(Input::WasPressed("Aim"), "a trigger pulled past its threshold is a press");
+
+    state.pads[0].axes[Pad::LeftTrigger] = -0.2f;                   // reads 0.4
+    frame(state);
+    CHECK(!Input::IsDown("Aim"));
+
+    state.pads[0].axes[Pad::RightTrigger] = 0.7f;                   // reads 0.85, under 0.9
+    frame(state);
+    CHECK(!Input::IsDown("Squeeze"));
+    state.pads[0].axes[Pad::RightTrigger] = 0.9f;                   // reads 0.95
+    frame(state);
+    CHECK(Input::IsDown("Squeeze"));
+
+    state.pads[0].axes[Pad::LeftX] = -1.0f;
+    frame(state);
+    CHECK_MSG(Input::IsDown("StickLeft"), "a stick pushed left satisfies a negative threshold");
+    state.pads[0].axes[Pad::LeftX] = 1.0f;
+    frame(state);
+    CHECK_MSG(!Input::IsDown("StickLeft"), "and pushed right does not");
+    state.pads[0].axes[Pad::LeftX] = -0.2f;                         // inside the dead zone after processing
+    frame(state);
+    CHECK(!Input::IsDown("StickLeft"));
+
+    // A threshold that is nonsense is the default; one beyond a trigger's reach is reachable.
+    reset();
+    Input::BindActionPadAxis("Zero", Pad::LeftTrigger, 0.0f);
+    Input::BindActionPadAxis("Nan", Pad::RightTrigger, std::nanf(""));
+    Input::BindActionPadAxis("Huge", Pad::LeftTrigger, 40.0f);
+    RawInputState pulled = padInSlot(0);
+    pulled.pads[0].axes[Pad::LeftTrigger] = 1.0f;
+    pulled.pads[0].axes[Pad::RightTrigger] = 0.0f;   // exactly 0.5
+    frame(pulled);
+    CHECK_MSG(Input::IsDown("Zero"), "0 means the default 0.5, which a full pull reaches");
+    CHECK_MSG(Input::IsDown("Nan"), "NaN means the default 0.5");
+    CHECK_MSG(Input::IsDown("Huge"), "a threshold above 1 is 1: a full pull reaches it");
+    pulled.pads[0].axes[Pad::LeftTrigger] = 0.99f;
+    frame(pulled);
+    CHECK(!Input::IsDown("Huge"));
+
+    // The d-pad as an axis: two buttons make -1, 0 or +1, cancel together and add to a key pair.
+    reset();
+    Input::BindAxisPadButtons("MoveX", Pad::DpadRight, Pad::DpadLeft);
+    Input::BindAxisKeys("MoveX", Key::D, Key::A);
+    RawInputState dpad = padInSlot(0);
+    dpad.pads[0].buttons[Pad::DpadRight] = true;
+    frame(dpad);
+    CHECK_NEAR(Input::GetAxis("MoveX"), 1.0f);
+    dpad.pads[0].buttons[Pad::DpadRight] = false;
+    dpad.pads[0].buttons[Pad::DpadLeft] = true;
+    frame(dpad);
+    CHECK_NEAR(Input::GetAxis("MoveX"), -1.0f);
+    dpad.pads[0].buttons[Pad::DpadRight] = true;
+    frame(dpad);
+    CHECK_MSG(sameBits(Input::GetAxis("MoveX"), 0.0f), "both d-pad buttons cancel to +0.0");
+    dpad.pads[0].buttons[Pad::DpadRight] = false;
+    dpad.keys[Key::D] = true;
+    frame(dpad);
+    CHECK_MSG(sameBits(Input::GetAxis("MoveX"), 0.0f), "D against the d-pad's left cancels too");
+    dpad.pads[0].connected = false;
+    frame(dpad);
+    CHECK_NEAR(Input::GetAxis("MoveX"), 1.0f);   // no pad: only the key is left
+}
+
+static void testRadialDeadzoneIsCircularAndSaturationAndExponentApply() {
+    reset();
+    Input::BindAxisPad("X", Pad::LeftX);
+    Input::BindAxisPad("Y", Pad::LeftY);
+
+    // The default Axial dead area is a cross: 0.15 on x with 0.9 on y still reads x as rest.
+    RawInputState state = padInSlot(0);
+    state.pads[0].axes[Pad::LeftX] = 0.15f;
+    state.pads[0].axes[Pad::LeftY] = 0.9f;
+    frame(state);
+    CHECK_NEAR(Input::GetAxis("X"), 0.0f);
+
+    StickProcessing radial;
+    radial.shape = StickProcessing::Shape::Radial;
+    Input::SetStickProcessing(Stick::Left, radial);
+    CHECK(Input::GetStickProcessing(Stick::Left).shape == StickProcessing::Shape::Radial);
+    CHECK_MSG(Input::GetStickProcessing(Stick::Right).shape == StickProcessing::Shape::Axial,
+              "the right stick is its own setting");
+
+    // Radial keeps the direction: the same push now reads on x as well.
+    frame(state);
+    CHECK_MSG(Input::GetAxis("X") > 0.0f, "radial reads the pair together, so x is live");
+    const float length = std::sqrt(0.15f * 0.15f + 0.9f * 0.9f);
+    const float scaled = (length - 0.18f) / (1.0f - 0.18f);
+    CHECK_NEAR(Input::GetAxis("X"), 0.15f / length * scaled);
+    CHECK_NEAR(Input::GetAxis("Y"), 0.9f / length * scaled);
+
+    // Inside the circle is rest, in either axis.
+    state.pads[0].axes[Pad::LeftX] = 0.12f;
+    state.pads[0].axes[Pad::LeftY] = 0.12f;   // length 0.17: inside 0.18
+    frame(state);
+    CHECK_NEAR(Input::GetAxis("X"), 0.0f);
+    CHECK_NEAR(Input::GetAxis("Y"), 0.0f);
+
+    // Saturation: full deflection is reached before the rim.
+    StickProcessing saturating;
+    saturating.saturation = 0.8f;
+    Input::SetStickProcessing(Stick::Left, saturating);
+    state.pads[0].axes[Pad::LeftX] = 0.8f;
+    state.pads[0].axes[Pad::LeftY] = 0.0f;
+    frame(state);
+    CHECK_NEAR(Input::GetAxis("X"), 1.0f);
+    state.pads[0].axes[Pad::LeftX] = 0.5f;
+    frame(state);
+    CHECK_NEAR(Input::GetAxis("X"), (0.5f - 0.18f) / (0.8f - 0.18f));
+
+    // Exponent 2 is a gentler start: the live part squared.
+    StickProcessing gentle;
+    gentle.exponent = 2.0f;
+    Input::SetStickProcessing(Stick::Left, gentle);
+    state.pads[0].axes[Pad::LeftX] = 0.59f;   // linear 0.5
+    frame(state);
+    CHECK_NEAR(Input::GetAxis("X"), 0.25f);
+    state.pads[0].axes[Pad::LeftX] = -0.59f;
+    frame(state);
+    CHECK_NEAR(Input::GetAxis("X"), -0.25f);
+
+    // A custom dead zone moves where rest ends.
+    StickProcessing wide;
+    wide.deadzone = 0.5f;
+    Input::SetStickProcessing(Stick::Left, wide);
+    state.pads[0].axes[Pad::LeftX] = 0.4f;
+    frame(state);
+    CHECK_NEAR(Input::GetAxis("X"), 0.0f);
+
+    // Nonsense is brought into range, never kept: NaN and out-of-range settings are the defaults.
+    StickProcessing nonsense;
+    nonsense.deadzone = std::nanf("");
+    nonsense.saturation = 7.0f;
+    nonsense.exponent = -3.0f;
+    nonsense.shape = static_cast<StickProcessing::Shape>(9);
+    Input::SetStickProcessing(Stick::Right, nonsense);
+    const StickProcessing kept = Input::GetStickProcessing(Stick::Right);
+    CHECK(kept.shape == StickProcessing::Shape::Axial);
+    CHECK_NEAR(kept.deadzone, 0.18f);
+    CHECK_NEAR(kept.saturation, 1.0f);
+    CHECK_NEAR(kept.exponent, 1.0f);
+
+    // ClearBindings puts both sticks back.
+    Input::ClearBindings();
+    CHECK(Input::GetStickProcessing(Stick::Left).shape == StickProcessing::Shape::Axial);
+    CHECK_NEAR(Input::GetStickProcessing(Stick::Left).deadzone, 0.18f);
+    CHECK_NEAR(Input::GetStickProcessing(Stick::Left).exponent, 1.0f);
+    reset();
+}
+
+static void testGetVectorIsHeldToLengthOne() {
+    reset();
+    Input::BindAxisKeys("X", Key::D, Key::A);
+    Input::BindAxisKeys("Y", Key::W, Key::S);
+
+    RawInputState diagonal{};
+    diagonal.keys[Key::D] = true;
+    diagonal.keys[Key::W] = true;
+    frame(diagonal);
+    const glm::vec2 v = Input::GetVector("X", "Y");
+    const float length = std::sqrt(v.x * v.x + v.y * v.y);
+    CHECK_MSG(length <= 1.0f, "a diagonal of two full keys is held to length 1");
+    CHECK_NEAR(length, 1.0f);
+    CHECK_NEAR(v.x, v.y);
+
+    frame(withKey(Key::D));
+    CHECK_NEAR(Input::GetVector("X", "Y").x, 1.0f);
+    CHECK_NEAR(Input::GetVector("X", "Y").y, 0.0f);
+
+    frame(RawInputState{});
+    CHECK_MSG(Input::GetVector("X", "Y") == glm::vec2(0.0f), "rest is the zero vector");
+    CHECK_MSG(Input::GetVector("NoSuch", "Axes") == glm::vec2(0.0f), "unbound names are rest");
+
+    // Pushed hard on an odd angle never exceeds 1 by an ulp.
+    reset();
+    Input::BindAxisPad("X", Pad::LeftX);
+    Input::BindAxisPad("Y", Pad::LeftY);
+    float worst = 0.0f;
+    for (int i = 0; i < 720; ++i) {
+        const float angle = static_cast<float>(i) * 0.5f * 0.01745329252f;
+        RawInputState state = padInSlot(0);
+        state.pads[0].axes[Pad::LeftX] = std::cos(angle);
+        state.pads[0].axes[Pad::LeftY] = std::sin(angle);
+        frame(state);
+        const glm::vec2 got = Input::GetVector("X", "Y");
+        worst = std::max(worst, std::sqrt(got.x * got.x + got.y * got.y));
+    }
+    CHECK_MSG(worst <= 1.0f, "no direction of a full stick reads longer than 1");
+}
+
+static void testABindingNamesTheSlotItWasGivenAndNothingElse() {
+    // The additive Bind* calls keep their order, and a second pad axis on the same axis is another source.
+    reset();
+    Input::BindAxisPad("Steer", Pad::LeftX, 1.0f, 0);
+    Input::BindAxisPad("Steer", Pad::LeftX, 1.0f, 1);
+
+    RawInputState state = padInSlot(1);
+    state.pads[1].axes[Pad::LeftX] = 1.0f;
+    frame(state);
+    CHECK_NEAR(Input::GetAxis("Steer"), 1.0f);   // slot 1's source reads slot 1
+    state.pads[1].connected = false;
+    frame(state);
+    CHECK_NEAR(Input::GetAxis("Steer"), 0.0f);
 }
 
 static void runTests() {
@@ -1316,6 +1838,20 @@ static void runTests() {
     testTheHostOwningThePointerMeansNoContacts();
 
     testAHiddenRunIgnoresThePointerAndThePadItIsHanded();
+
+    testATriggerBoundToAnAxisRestsAtZero();
+    testTwoKeyPairsDriveOneAxis();
+    testGamepadConnectedFollowsTheReplayedTick();
+    testDefaultStickProcessingIsTodaysFloatsBitForBit();
+    testAGamepadIsConnectedByTheMaskTheTickCarries();
+    testABindingOnASlotHearsOnlyThatSlot();
+    testADisconnectedSlotDrivesNothingWhateverItsButtonsSay();
+    testASlotOutOfRangeBindsNothing();
+    testASlotlessAxisTakesTheStrongestPadAndTheLowerSlotWinsATie();
+    testATriggerThresholdMakesAnActionAndTheDpadMakesAnAxis();
+    testRadialDeadzoneIsCircularAndSaturationAndExponentApply();
+    testGetVectorIsHeldToLengthOne();
+    testABindingNamesTheSlotItWasGivenAndNothingElse();
 }
 
-TEST_MAIN("test_input", 156)
+TEST_MAIN("test_input", 314)

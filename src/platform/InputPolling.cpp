@@ -5,6 +5,7 @@
 
 #include <GLFW/glfw3.h>
 
+#include "platform/GamepadScan.hpp"
 #include "platform/Window.hpp"
 #include "core/Log.hpp"
 
@@ -240,13 +241,14 @@ void InputPolling::Poll(Window& window) {
     }
     g_pendingCharacterCount = 0;
 
-    // The first gamepad only. Split-screen would want the rest, and the
-    // snapshot has room for it, but a single pad is what one player needs.
-    GLFWgamepadstate pad{};
-    // The first joystick call of the process: GLFW finds every game controller
-    // the system knows - DirectInput and XInput, each device opened - inside it,
-    // on this thread, with the window already shown. Timed and logged once, so
-    // a start that is slow or stalls there says so.
+    // Every gamepad GLFW has a mapping for, up to four, in SLOT order: one enumeration of the joystick ids
+    // here (Gamepads::PollSlots, which the Gamepads queries then answer from), a pad keeping its slot while
+    // it stays connected. Before S12 this read GLFW joystick 1 only, which is a different pad from the first
+    // MAPPED one whenever an unmapped device (a keyboard-with-a-stick, a wheel) sits at id 1.
+    //
+    // The first joystick call of the process: GLFW finds every game controller the system knows -
+    // DirectInput and XInput, each device opened - inside it, on this thread, with the window already shown.
+    // Timed and logged once, so a start that is slow or stalls there says so.
     const bool firstGamepadScan = !g_gamepadScanned;
     std::chrono::steady_clock::time_point scanStart;
     if (firstGamepadScan) {
@@ -254,21 +256,13 @@ void InputPolling::Poll(Window& window) {
         SUPERSONIC_LOG_INFO("Input") << "Looking for gamepads (the first poll)." << std::endl;
         scanStart = std::chrono::steady_clock::now();
     }
-    const bool isGamepad = glfwJoystickIsGamepad(GLFW_JOYSTICK_1) == GLFW_TRUE;
+    Gamepads::PollSlots(state);
     if (firstGamepadScan) {
         const auto took = std::chrono::duration_cast<std::chrono::milliseconds>(
             std::chrono::steady_clock::now() - scanStart);
+        const bool any = state.pads[0].connected || state.pads[1].connected || state.pads[2].connected || state.pads[3].connected;
         SUPERSONIC_LOG_INFO("Input") << "Gamepad scan done in " << took.count() << " ms; "
-                                     << (isGamepad ? "a gamepad is connected." : "no gamepad.") << std::endl;
-    }
-    if (isGamepad && glfwGetGamepadState(GLFW_JOYSTICK_1, &pad)) {
-        state.padConnected = true;
-        for (int button = 0; button < Pad::ButtonCount; ++button) {
-            state.padButtons[button] = pad.buttons[button] == GLFW_PRESS;
-        }
-        for (int axis = 0; axis < Pad::AxisCount; ++axis) {
-            state.padAxes[axis] = pad.axes[axis];
-        }
+                                     << (any ? "a gamepad is connected." : "no gamepad.") << std::endl;
     }
 
     Input::Update(state);

@@ -69,6 +69,8 @@ add_engine_test(test_assetdatabase)
 add_engine_test(test_serialize)
 add_engine_test(test_frustum)
 add_engine_test(test_input)
+# The four pad slots (S12): the rule that keeps player 2 player 2 when player 1 puts the pad down, and the hidden run's empty list.
+add_engine_test(test_pads)
 add_engine_test(test_spotlight)
 add_engine_test(test_lightselection)
 add_engine_test(test_clustergrid)

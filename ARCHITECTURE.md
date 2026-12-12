@@ -1597,6 +1597,53 @@ in `test_uiinput`, the round trip in `test_serialize`. What neither reaches is
 the character callback itself and the caret blinking, and those want a person
 and a keyboard.
 
+### 6d. Pads: four slots, bindings that name one, and what a tick may ask (S12)
+
+The snapshot (`RawInputState`) carries up to four pads, `pads[Pad::kMaxPads]`, in **slot** order, and a binding can name a
+slot: `BindActionPadButton("P2Jump", Pad::A, 1)` is down while the pad in slot 1 holds A and for nothing else, and a binding
+that names none (`Pad::kAnyPad`, what every call that predates S12 means) hears every connected pad. A slot that is not
+connected drives nothing whatever its buttons say (a backend leaves stale bytes there), and a slot out of range binds nothing.
+
+**A slot is the same pad for as long as that pad is there** (`core/PadSlots.hpp`, pure, one test per rule in `test_pads`). GLFW
+hands out the lowest free joystick id, so unplugging the first pad and plugging a third makes the third "joystick 1" and the
+second "joystick 2": the order of the list moved while nobody touched the second pad, and the player who picked up the second
+controller would have become player 1. The platform layer gives `PadSlots` an identity for each device (desktop: a hash of the GLFW
+GUID mixed with the ordinal among devices of the same GUID, since GLFW's ids are not stable and its XInput index is private), and
+`PadSlots` decides the slot: a device keeps its slot while present whatever order the list names it in; a slot frees the update its
+device is absent; a newcomer takes the slot it last had if that is free (a bounded memory of sixteen ids) and otherwise the lowest
+free one; a fifth device is ignored without moving anybody and looked at again next scan. Two pads of one model are told apart by
+their order only; that is as far as the platform's numbering goes and the card's risks say so.
+
+**What an axis is.** `BindAxisKeys` and `BindAxisPad` ADD a source (before S12 a second `BindAxisKeys` replaced the first, so arrows
+and WASD could not share an axis). `GetAxis` resolves two groups. The DIGITAL group sums +1 for every pressed positive key and
+-1 for every pressed negative one, across every key pair and every d-pad pair (`BindAxisPadButtons`), from +0.0f, and clamps:
+D against Left cancels, D with Right is 1 and not 2. The ANALOG group is every pad-axis source's processed value times its
+scale, and the one pushed strictly hardest wins, the earliest source and the lowest slot winning a tie and a -0.0f never
+displacing the +0.0f baseline (a resting stick at scale -1 is -0.0, and the old code read +0.0 there too). The axis is whichever group is pushed strictly
+harder, digital on a tie, clamped: a key held while a stick is half deflected is not 1.5. A trigger is converted to 0..1 on the way
+in, `(raw + 1) * 0.5`, which is +0.0f at rest (the device reports -1 at rest and a binding that read it raw read -1 on a pad nobody
+touched); as an action it is `BindActionPadAxis(action, axis, threshold)`, down at or above a positive threshold or at or below a
+negative one on the processed value, which is how a trigger or a stick direction becomes a button.
+
+**Stick processing** (`StickProcessing`, per stick, `SetStickProcessing`): `Axial` is each axis on its own (a cross-shaped dead
+area, what the engine always did) and `Radial` is the pair together (a circular dead area, the direction kept); `deadzone`
+(0.18), `saturation` (1.0: where full deflection is reached) and `exponent` (1.0: 2 is a gentler start) are brought into range on
+the way in, so a NaN is the default. **The defaults are today's arithmetic to the bit**, the sign of a zero included:
+`test_input` holds the default path against a copy of the old expression over 2,011 stick values at both scales (36,198 comparisons), because a recording writes floats as
+their bits and a flipped zero is an extra replay line. That equality needs the compiler not to contract the old
+`(a - b) / c` into something else, which `-ffp-contract=off` on `SupersonicCore` already gives every build. The exponent 1 is
+skipped, 2 is a multiply and anything else is `DetMath::pow`, so a curve is the same on every machine. `GetVector(x, y)` is two axes
+as one vector held to length 1.
+
+**What a tick may ask.** A recording stores resolved action and axis values by name, so a binding that names a slot needs no
+format change. What it does not store is whether a pad is there, and a game that reads that from inside a tick has to be handed the
+same answer on a machine with none: `PadConnected(slot)`, `PadMask()` and `IsGamepadConnected()` are TICK queries (live they read the
+frame's snapshot, replayed the recorded `TickInput::padMask`), and the replay file carries the mask as a `pads <hex>` level, written
+when it changes. The rule is the whole design: **a tick may call only queries that are recorded, and outputs that return
+nothing.** `PadDevice(slot)` (the buttons and sticks as the polling layer last read them), and every `Gamepads::` function, are
+FRAME-level, answered live even during a replayed tick, for a menu or a tool; none is on the script table, so a plugin cannot reach
+one. A game's own C++ layer can still call them from `OnFixedUpdate`, and the engine cannot stop that.
+
 ### 7. Physics
 
 `PhysicsSystem` is stateless — static functions over the registry, like every
@@ -4281,6 +4328,13 @@ the reader reads as the index keys they were. A key that is neither an id nor a
 flagged index is a corrupt file and refused, as is a version above 3. The same
 grammar is where every later key of the format lands, and the number is the
 newest the reader knows.
+
+**Which pads were connected travels with each tick (S12).** A tick carries `padMask` (bit i for slot i, 0 by default), written as a
+`pads <hex>` level like `down`: absent means unchanged and both sides start at none, so a run in which no pad was ever connected writes
+no such segment and is the version 2 file it always was, byte for byte (the corpus compare and the headless pins hold those bytes). A
+`pads` segment is a version 3 key: the writer says version 3 when some tick has a mask, `Parse` refuses a `pads` segment in a version 1
+or 2 file with its line number, and a mask with a bit past the four slots is a parse error that names the line. The card drafted "always
+write version 3"; the format was already at 3 (the seed line), and always writing it would have moved every recording's first line.
 
 **The run seed travels with the recording.** A game that wants a different run each time takes its seed from entropy
 (`RandomService::ClaimRunSeed`, 8c), and a replay has no entropy: the file is the only place the numbers the run drew can
