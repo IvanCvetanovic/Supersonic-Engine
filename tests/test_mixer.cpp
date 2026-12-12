@@ -1381,6 +1381,68 @@ static void testTheCeilingRefusesEveryNewcomerAndFinishedVoicesDoNotCountTowardI
     CHECK_EQ(other.Stats().refused, uint64_t{0});
 }
 
+// The stolen voice is out of reach of every call (VoiceCount, IsPlaying, Stats().voices all skip it), so the one place its removal can be seen is Stats().fading:
+// without the sweep at the end of a block, every steal would leave a dead voice in the mixer for good.
+static void testAStolenOneShotLeavesTheMixerAfterItsFade() {
+    const AudioClip clip = levelClip(12000, 100000);
+    AudioMixer mixer(48000, 1);
+    mixer.SetMaxVoices(1);
+    CHECK_EQ(mixer.Stats().fading, 0u);
+
+    // A voice that has not been heard is simply gone: there is nothing to fade.
+    const auto unheard = mixer.Add(clip, capVoice(1.0f, 128));
+    (void)unheard;
+    CHECK(mixer.Add(clip, capVoice(1.0f, 128)) != AudioMixer::kInvalidVoice);
+    CHECK_MSG(mixer.Stats().fading == 0u && mixer.Stats().voices == 1u, "taking the slot of a voice no block has rendered leaves nothing fading");
+
+    // A voice that has been heard fades: one fading while the fade runs, none a block after it ended.
+    oneBlock(mixer, 32);
+    CHECK(mixer.Add(clip, capVoice(1.0f, 128)) != AudioMixer::kInvalidVoice);
+    CHECK_MSG(mixer.Stats().fading == 1u && mixer.Stats().voices == 1u, "the stolen voice is fading, and is not a voice");
+    oneBlock(mixer, 64);
+    CHECK_MSG(mixer.Stats().fading == 1u, "halfway through its fade (64 of 128 frames) it is still there");
+    oneBlock(mixer, 200);
+    CHECK_MSG(mixer.Stats().fading == 0u && mixer.Stats().voices == 1u, "after the fade the block's sweep has removed it");
+
+    // A hundred steals in a row leave nothing behind.
+    bool allTaken = true;
+    for (int i = 0; i < 100; ++i) {
+        oneBlock(mixer, 16);
+        allTaken = allTaken && mixer.Add(clip, capVoice(1.0f, 128)) != AudioMixer::kInvalidVoice;
+        oneBlock(mixer, 200);
+    }
+    CHECK_MSG(allTaken, "every one of them took the slot");
+    CHECK_MSG(mixer.Stats().fading == 0u && mixer.Stats().voices == 1u && mixer.Stats().stolen == 102u,
+              "a hundred more steals, and no voice is left fading");
+
+    // A stolen voice whose clip ends before its fade does is swept too (the clip's last frame comes first).
+    AudioMixer shortLived(48000, 1);
+    shortLived.SetMaxVoices(1);
+    const AudioClip tiny = levelClip(12000, 40);
+    (void)shortLived.Add(tiny, capVoice(1.0f, 128));
+    oneBlock(shortLived, 8);
+    CHECK(shortLived.Add(clip, capVoice(1.0f, 128)) != AudioMixer::kInvalidVoice);
+    CHECK_EQ(shortLived.Stats().fading, 1u);
+    oneBlock(shortLived, 60);   // the clip's 40 frames are over (8 + 60 rendered), the fade's 128 are not
+    CHECK_MSG(shortLived.Stats().fading == 0u, "a stolen voice that ran out of clip before it ran out of fade is swept as well");
+}
+
+// An empty or invalid clip is refused by the mixer itself, and says so; a caller that passes no status pointer gets the same refusal.
+static void testAnInvalidOrEmptyClipIsRefusedAndSaysSo() {
+    AudioMixer mixer(48000, 2);
+    const AudioClip invalid;
+    AudioPlayStatus status = AudioPlayStatus::Started;
+    CHECK(mixer.Add(invalid, AudioPlayParams{}, &status) == AudioMixer::kInvalidVoice);
+    CHECK_MSG(status == AudioPlayStatus::Refused, "an invalid clip is Refused, not Started");
+    CHECK(mixer.Add(invalid, AudioPlayParams{}) == AudioMixer::kInvalidVoice);
+    CHECK_EQ(mixer.VoiceCount(), size_t{0});
+
+    const AudioClip good = levelClip(12000, 100);
+    status = AudioPlayStatus::Refused;
+    CHECK(mixer.Add(good, AudioPlayParams{}, &status) != AudioMixer::kInvalidVoice);
+    CHECK_MSG(status == AudioPlayStatus::Started, "and a good clip resets it to Started");
+}
+
 static void testAStolenOneShotFadesOutInsteadOfClicking() {
     const AudioClip clip = levelClip(12000, 100000);   // low enough that two of them do not reach the clamp
     const float s = levelOf(12000);
@@ -1671,7 +1733,9 @@ static void runTests() {
     testAVoiceTheCapTookIsOutOfReachAndItsFadeDoesNotDependOnTheBlocks();
     testAFreedSlotGoesToTheBestRankedHeldLoopThatCanBeHeard();
     testASlotAFreeingCallMakesIsGivenAtOnce();
+    testAStolenOneShotLeavesTheMixerAfterItsFade();
+    testAnInvalidOrEmptyClipIsRefusedAndSaysSo();
 }
 
-// 190 before S10; the floor is what the executable prints now (510), S10's mutation pass included, so a case that stops running is seen.
-TEST_MAIN("test_mixer", 510)
+// 190 before S10; the floor is what the executable prints now (528), S10's mutation pass included, so a case that stops running is seen.
+TEST_MAIN("test_mixer", 528)

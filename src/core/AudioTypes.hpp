@@ -53,6 +53,7 @@ struct AudioStats {
     uint32_t voices{0};         // voices that have not finished, audible or not (what the 256 ceiling counts)
     uint32_t virtualVoices{0};  // of those, the ones that are silent: held by the cap, or at a gain of exactly zero
     uint32_t peakVoices{0};     // the most `voices` has been, the number to read before trusting the default cap
+    uint32_t fading{0};         // one-shots the cap took the slot of that are still in the mixer: out of reach of every call, fading out over 128 frames and gone at the next block; a number that does not fall back to 0 is a leak
     uint64_t stolen{0};         // one-shots a louder or higher-priority newcomer took the slot of (removed)
     uint64_t refused{0};        // Plays that came back kInvalidVoice with AudioPlayStatus::Refused
     uint64_t virtualised{0};    // loops the cap silenced (a newcomer that lost, or a voice that was taken from)

@@ -961,6 +961,22 @@ static void testPlanarListenerIgnoresDepth() {
 //
 // Each is a defect that no earlier case failed (docs/planning/2026-12-12-s10-mutants/README.md names it by id).
 
+// With no listener the pose is the primary camera's, all three of position, right and forward (the model reads the first two; the pose says all three).
+static void testTheCameraFallbackPoseIsThePrimaryCamerasWholePose() {
+    entt::registry registry;
+    const AudioListenerPose nothing = AudioSystem::FindListener(registry);
+    CHECK_MSG(glm::length(nothing.position) < 1e-6f && nothing.space == ListenerSpace::Spatial3D, "no listener and no camera: the origin, in 3D");
+
+    const entt::entity other = addCamera(registry, glm::vec3(9.0f, 9.0f, 9.0f), glm::vec3(0.0f, 1.0f, 0.0f), false);
+    const entt::entity primary = addCamera(registry, glm::vec3(1.0f, 2.0f, 3.0f), glm::vec3(0.0f, 0.0f, 1.0f), true);
+    (void)other;
+    registry.get<CameraComponent>(primary).front = glm::vec3(1.0f, 0.0f, 0.0f);
+    const AudioListenerPose pose = AudioSystem::FindListener(registry);
+    CHECK_MSG(glm::length(pose.position - glm::vec3(1.0f, 2.0f, 3.0f)) < 1e-6f && glm::length(pose.right - glm::vec3(0.0f, 0.0f, 1.0f)) < 1e-6f &&
+                  glm::length(pose.forward - glm::vec3(1.0f, 0.0f, 0.0f)) < 1e-6f && pose.space == ListenerSpace::Spatial3D,
+              "the primary camera's position, right and front, and not the other camera's");
+}
+
 // The default listener's pose is where it is, normalised, and faces -Z of ITS OWN frame: this reads the whole pose.
 static void testAListenersPoseIsItsWorldPositionAndNormalisedAxes() {
     const float yaw = 0.5f;
@@ -1130,6 +1146,40 @@ static void testTheRetryWaitOfARefusedLoopDoesNotGrowOnABackwardsFrame() {
     CHECK_MSG(std::abs(source.retryAfter - 0.15f) < 1e-6f, "a frame of 0.1 s takes 0.1 s off it");
 }
 
+// A source that is switched off forgets that it was told to wait: switched on again it asks at once.
+static void testASourceSwitchedOffForgetsItsRetryWait() {
+    AudioEngine engine(headless(48000));
+    engine.AddClip("generated:loop", sawClip(4800));
+    entt::registry registry;
+    const entt::entity entity = addSource(registry, "generated:loop", true);
+    auto& source = registry.get<AudioSourceComponent>(entity);
+    source.retryAfter = 5.0f;
+    source.isPlaying = false;
+    AudioSystem::Update(registry, engine, 0.016f);
+    CHECK_MSG(source.retryAfter == 0.0f && source.voice == AudioEngine::kInvalidVoice, "a source told not to play has no wait left");
+    source.isPlaying = true;
+    AudioSystem::Update(registry, engine, 0.016f);
+    CHECK_MSG(source.voice != AudioEngine::kInvalidVoice && engine.IsVoicePlaying(source.voice), "and switched on again it starts on that frame, not five seconds later");
+}
+
+// The pitch a source authored is the pitch its voice STARTS with: read after one Update (no SetVoiceParameters has run yet), by how fast the clip is used up.
+static void testAComponentSourcesPitchIsStartedWith() {
+    const size_t frames = 4800;   // 0.1 s at 48 kHz
+    AudioEngine engine(headless(48000));
+    engine.AddClip("generated:short", sawClip(frames));
+    entt::registry registry;
+    const entt::entity fast = addSource(registry, "generated:short", false);
+    const entt::entity normal = addSource(registry, "generated:short", false);
+    registry.get<AudioSourceComponent>(fast).pitch = 2.0f;
+    AudioSystem::Update(registry, engine, 0.016f);
+    const AudioEngine::VoiceId fastVoice = registry.get<AudioSourceComponent>(fast).voice;
+    const AudioEngine::VoiceId normalVoice = registry.get<AudioSourceComponent>(normal).voice;
+    CHECK(fastVoice != AudioEngine::kInvalidVoice && normalVoice != AudioEngine::kInvalidVoice);
+    engine.PumpHeadless(2600);   // 2600 output frames use 5200 clip frames at pitch 2 (over the 4800), 2600 at pitch 1 (under)
+    CHECK_MSG(!engine.IsVoicePlaying(fastVoice), "at pitch 2 the clip is used up in half the time");
+    CHECK_MSG(engine.IsVoicePlaying(normalVoice), "and at pitch 1 it is not");
+}
+
 static void runTests() {
     testHeadlessEngineMixesAndFinishesWithoutADevice();
     testPlayParamsStartAVoiceWithItsPanAndGroup();
@@ -1157,6 +1207,9 @@ static void runTests() {
     testTheHeadlessEngineDefaultsAClampsAStallAndRemembersNoRefusal();
     testASourcePointedAtAnotherFileAsItsVoiceEndsPlaysTheNewOne();
     testTheRetryWaitOfARefusedLoopDoesNotGrowOnABackwardsFrame();
+    testTheCameraFallbackPoseIsThePrimaryCamerasWholePose();
+    testASourceSwitchedOffForgetsItsRetryWait();
+    testAComponentSourcesPitchIsStartedWith();
 }
 
-TEST_MAIN("test_audiospatial", 212)
+TEST_MAIN("test_audiospatial", 219)

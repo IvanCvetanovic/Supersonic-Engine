@@ -290,7 +290,11 @@ AudioStats AudioMixer::Stats() const {
     std::lock_guard<std::mutex> lock(m_mutex);
     AudioStats stats;
     for (const Voice& voice : m_voices) {
-        if (voice.finished || voice.dying) continue;
+        if (voice.dying) {
+            ++stats.fading;
+            continue;
+        }
+        if (voice.finished) continue;
         ++stats.voices;
         if (voice.capHeld || targetGain(voice) <= 0.0f) ++stats.virtualVoices;
     }
