@@ -77,10 +77,15 @@ scan (`platform/Gamepads.cpp`) by reading alone until step 4.
 (Stages A to E.) GCC 13.3 and Clang 18.1.3, Release, `SUPERSONIC_WERROR`; lavapipe under Xvfb for the replay, corpus and panel-screenshot runs. Every new case failed first (the red output is in the card's "As
 built"). The default-processing guard passes against BOTH the old and the new code, which is what makes it a guard. The replay pins (MainScene, TimeStutter, RandomWalk, SignalDemo), the 29 corpus lines against
 `corpus-base-w1`, `physics_bench`'s four checksums, `check.sh headless` and the Clang suites are as they were at every stage; the pad-free recordings are the files they always were. A recording that carries a pad is
-the one place a replay file is a version 3 and it is written only then. `test_pads` (329 checks) holds the slot rule, the processing, the pad mask in the tick and the file, and the whole rumble policy through a
-recording sink, with a determinism case (a script that rumbles hashes the same live and replayed on a machine with no pad); `test_inputmap` (696) holds the asset, rebinding, the controls file and the panel's model;
-`test_input` (314), `test_replay` (1531), `test_scripts` (249) and `test_scriptabi` (796) are the changed suites. The Windows rumble backend was compile-checked with a MinGW cross compiler (`-fsyntax-only` against the
+the one place a replay file is a version 3 and it is written only then. `test_pads` (373 checks) holds the slot rule, the processing, the pad mask in the tick and the file, and the whole rumble policy through a
+recording sink, with a determinism case (a script that rumbles hashes the same live and replayed on a machine with no pad); `test_inputmap` (941 on Linux, 940 on Windows and macOS, which skip the XDG check; two more under a comma-decimal locale, step 14) holds the asset, rebinding, the controls file and the panel's model;
+`test_input` (374), `test_replay` (1531), `test_scripts` (259; 216 without the sample plugin) and `test_scriptabi` (796) are the changed suites. The Windows rumble backend was compile-checked with a MinGW cross compiler (`-fsyntax-only` against the
 real `xinput.h` and GLFW headers), and the Android `vibrateDevice` method with `javac` against hand-written stub classes: neither is a build.
+
+**Mutation and sweep** ([2026-12-12-s12-mutants/](2026-12-12-s12-mutants/README.md)): 97 deliberate defects in the card's code, one at a time, each held against the suites that read the file, and a deletion of every
+statement the card added to nine files (491 of them, one at a time). What nothing noticed got a test or an argument that it cannot matter; the README lists both. Two things the passes found in the code itself are
+changed: a dead member of the panel (`m_onDisk`, written in five places and read in none) and an unreachable read-error branch of `InputMap::Load`, and a third dead statement of the panel's `reset()`. The sweep also
+found that the radial-stick test had been testing the axial path (its two settings were never made `Radial`): the test is fixed and now holds radial saturation and curve.
 
 ## What the cloud could not check
 
@@ -93,6 +98,14 @@ real `xinput.h` and GLFW headers), and the Android `vibrateDevice` method with `
 * A second CPU's replay: the pad mask rides in the replay file, and every pinned recording is a pad-free version 2 file (step 13).
 * Either game's own suites and the `Key::` name clash grep (steps 1 and 6).
 * The ABI renumbering: 14.10 is a placeholder until the merge of Wave 2 (the integrator's, not the local agent's).
+* **A decimal comma.** The `.inputmap` writer forces a point whatever the C locale says (`InputMap.cpp`, the `if (c == ',') c = '.'` loop of `formatFloat`); the default suite cannot see it on a machine with no comma locale
+  and says so in one line (`no locale with a decimal comma is installed here: the writer's forced point was NOT exercised by this run`). The cloud made a `de_DE.UTF-8` with `localedef` and ran the suite under `LOCPATH`:
+  943 checks, 0 failures, and the mutant without the loop fails it. Step 14 runs it on a machine with a real German or Serbian locale (Windows: `German_Germany.1252`).
+* **A sanitiser.** AddressSanitizer and UBSan over the new code were not run (no ASan tree on the cloud box; the orchestrator's `tools/check.sh asan` is the gate). Three statements the sweep could not see for that
+  reason are named in the mutants README (`PadRumble::Request(-1, ...)` writing `m_slots[-1]` before the object when its guard is deleted, `readPressed` reading `state.pads[slot]` for a slot that does not exist when
+  `BeginListening`'s `filter.pad = kAnyPad` is deleted, and `Request(4, ...)`, which the clock probe of `test_pads` sees only where the array's next member is the clock).
+* **Mobile hot-plug (card step 5c) is NOT built**: the Android `InputDeviceListener` and the iOS stable counter were not written (the card's own cut line). Android and iOS pads are scanned each frame like the desktop's;
+  a pad plugged in while a game runs is picked up at the next scan and a slot is remembered by the same sticky rule, but no device-added callback exists.
 
 ## What to run, in order
 
@@ -136,7 +149,7 @@ compile error or warning is the finding. Likeliest: `RawPadState`'s array member
 
 ### 3. The numbers to compare on every machine
 
-`test_input`, `test_pads`, `test_inputmap`, `test_scripts` and `test_scriptabi` print their check counts (314, 329, 696, 249 and 796 on the cloud; `test_replay` 1531); the replay pins of `tools/check.sh replay` and `physics_bench`'s checksums are listed in the card's "As built" and are unchanged.
+`test_input`, `test_pads`, `test_inputmap`, `test_scripts` and `test_scriptabi` print their check counts (374, 373, 941, 259 and 796 on the cloud; `test_replay` 1531; `test_inputmap` prints 940 on Windows and macOS and two more under a comma-decimal locale, and `test_scripts` 216 without the sample plugin); the replay pins of `tools/check.sh replay` and `physics_bench`'s checksums are listed in the card's "As built" and are unchanged.
 
 ```bash
 bash tools/check.sh replay      # MainScene 4b4f6070b2b09b25 d6a63d7ced40b341 a2a03d74d31e2069 146038be260a03e0; TimeStutter 6b1ecbde79b924fa 2b227727a80e7ed2 ca98dbe68e95102f; and the other two scenes
@@ -252,6 +265,23 @@ run with a pad (`--record pads.replay`) and `grep -n "pads\|^SUPERSONICREPLAY" p
 pad (`--replay pads.replay --frames 60 --fixed-step`): it must reproduce (`Replay reproduced N of N`). **A failure means:** a replay that diverges on the machine with no pad is the finding that matters most here
 (`PadMask()` must answer from the recording); report the tick number.
 
+### 14. The writer's point under a comma-decimal locale (an agent, any machine with a German, French or Serbian locale installed, five minutes)
+
+```bash
+# Linux: a locale must exist ("locale -a | grep -i de_DE"); if none does, make one in a scratch folder without installing anything:
+mkdir -p /tmp/loc && localedef -i de_DE -f UTF-8 /tmp/loc/de_DE.UTF-8
+LOCPATH=/tmp/loc ./build/tests/test_inputmap            # from the repository root
+```
+
+```powershell
+# Windows: the German (Germany) code page is present on every machine with the language pack; the suite tries "German_Germany.1252" itself.
+.\build\tests\Release\test_inputmap.exe                # from the repository root
+```
+
+**Expect:** the line `no locale with a decimal comma is installed here` does NOT appear, `test_inputmap` prints 943 checks on Linux (941 without the locale) and 0 failures. **A failure means:** a
+`.inputmap` or a controls file written under a comma locale would not read back (`0,25` in a JSON number): the finding is `formatFloat` in `src/core/InputMap.cpp`. If the line DOES appear, the machine has no comma locale
+and the step is NOT CHECKED, which is a skip and never a pass.
+
 ## Rows for the queue
 
 For whoever appends them to `docs/planning/2026-12-05-local-testing-queue.md` (its Section 3 format: row, what, where, who, expect); Section 8 of the queue says each wave appends its rows as W2.nn, so the numbers
@@ -272,6 +302,7 @@ below are S12's own and are renumbered there.
 | S12.11 | Android: the vibrator for a pad and the phone, the `VIBRATE` permission, a plain `NativeActivity` | one | agent with the SDK; person with a phone and a pad | step 11's Expect |
 | S12.12 | iOS: CoreHaptics builds and a pad with haptics vibrates | one | agent with a Mac; person with a device | step 12's Expect |
 | S12.13 | A recording with a pad replays on a machine with none; the pins unchanged on the second CPU | both | agent | step 13's Expect |
+| S12.14 | `test_inputmap` under a comma-decimal locale (the writer's forced point) | one | agent | step 14's Expect: two checks more than without the locale, no "NOT exercised" line |
 
 ## Outcome
 

@@ -1995,6 +1995,25 @@ static void testAnAxisReadsEachOfItsSourcesAsTheKindItIs() {
     reset();
 }
 
+static void testAKeyCodeThatIsNoRealKeyIsStillOnlyAKey() {
+    // Codes 0 to 31 are in the range a key may be bound to and name no key, which makes them the numbers of mouse buttons and pad buttons too: a source is read as the
+    // kind it is, and never as the next kind down the list when its own kind is not met.
+    reset();
+    Input::BindActionKey("Key0", 0);
+    Input::BindAxisKeys("Pair01", 0, 1);
+    RawInputState state = padInSlot(0);
+    state.mouseButtons[0] = true;
+    state.pads[0].buttons[0] = true;
+    state.pads[0].buttons[1] = false;
+    frame(state);
+    CHECK_MSG(!Input::IsDown("Key0"), "key 0 is not mouse button 0");
+    CHECK_MSG(Input::GetAxis("Pair01") == 0.0f, "keys 0 and 1 are not pad buttons 0 and 1");
+    state.keys[0] = true;
+    frame(state);
+    CHECK_MSG(Input::IsDown("Key0") && Input::GetAxis("Pair01") == 1.0f, "and they are keys when the keys are down");
+    reset();
+}
+
 static void testABindingNamesTheSlotItWasGivenAndNothingElse() {
     // The additive Bind* calls keep their order, and a second pad axis on the same axis is another source.
     reset();
@@ -2082,7 +2101,8 @@ static void runTests() {
     testStickSettingsAtTheEdgesOfTheirRanges();
     testGetVectorIsHeldToLengthOne();
     testAnAxisReadsEachOfItsSourcesAsTheKindItIs();
+    testAKeyCodeThatIsNoRealKeyIsStillOnlyAKey();
     testABindingNamesTheSlotItWasGivenAndNothingElse();
 }
 
-TEST_MAIN("test_input", 371)
+TEST_MAIN("test_input", 374)

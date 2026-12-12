@@ -27,6 +27,7 @@
 #include <clocale>
 #include <cmath>
 #include <cstdint>
+#include <cstdlib>
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
@@ -1233,11 +1234,30 @@ static void testARemovedNameLeavesNoEdgeInThePendingSetsOrTheTicksLatches() {
     frame(z);
     frame(z);                                  // held for two frames: the last frame's state is "down"
     CHECK(Input::ApplyMap(other));
+    CHECK_MSG(!Input::WasReleased("Old") && !Input::WasPressed("Old") && !Input::IsDown("Old"), "a name that is gone answers no edge before the next frame either (its last frame's state went with it)");
     frame(RawInputState{});                    // let go while the name is not there
     CHECK(Input::ApplyMap(back));
     frame(RawInputState{});
     CHECK_MSG(!Input::WasReleased("Old") && !Input::WasPressed("Old") && !Input::IsDown("Old"), "a returning name makes no release for a key let go while it was away");
     reset();
+}
+
+static void testTheControlsFileHasNoPlaceWhenTheGameHasNoUsableName() {
+    // A title with nothing usable in it has no user-data folder, and "no place" is the empty path: a file called controls.inputmap in whatever folder the game was
+    // started from is the answer this must never give.
+    CHECK_MSG(ControlOverridesPath("").empty(), "no title, no place");
+    CHECK_MSG(ControlOverridesPath(" .. ").empty(), "a title of dots and spaces is no title");
+#if defined(__linux__) && !defined(__ANDROID__)
+    // Where the folder is (XDG_DATA_HOME, when absolute, else under HOME), through a scratch one so that a run leaves nothing in the user's own data.
+    const char* old = std::getenv("XDG_DATA_HOME");
+    const std::string saved = old ? old : "";
+    const std::filesystem::path base = scratchFolder("userdata");
+    setenv("XDG_DATA_HOME", base.string().c_str(), 1);
+    const std::string path = ControlOverridesPath("S12 Controls Test");
+    if (old) setenv("XDG_DATA_HOME", saved.c_str(), 1);
+    else unsetenv("XDG_DATA_HOME");
+    CHECK_MSG(std::filesystem::path(path) == base / "S12 Controls Test" / "controls.inputmap", path);
+#endif
 }
 
 static void testTheOverridesFileIsTheDifferenceFromTheAuthoredMapAndIsOptIn() {
@@ -1856,6 +1876,7 @@ static void runTests() {
     testConflictsNameEveryOtherUserOfAnInput();
     testDiffAgainstAndOverlayAreInversesOverTheNamesTheBaseHas();
     testEachFieldOfAStickIsSeenByDiffAgainstAndOverlay();
+    testTheControlsFileHasNoPlaceWhenTheGameHasNoUsableName();
     testTheOverridesFileIsTheDifferenceFromTheAuthoredMapAndIsOptIn();
     testDescribeReadsASourceTheWayAPersonWould();
     testAdoptingAHeardControlMakesTheKindTheListWants();
@@ -1867,4 +1888,4 @@ static void runTests() {
     testThePanelDrawsAndSurvivesAFrameOfEverything();
 }
 
-TEST_MAIN("test_inputmap", 937)
+TEST_MAIN("test_inputmap", 940)
