@@ -131,7 +131,7 @@ void SetAudioSuspendHandler(std::function<void(bool suspended)> handler);
 void RequestRefreshRate(uint32_t refreshRate);
 
 // This frame's devices: keys, the touch contacts, the mouse they stand in for
-// and the first gamepad. Everything that went down since the last call is in
+// and every gamepad, up to four. Everything that went down since the last call is in
 // it for at least this one frame, even if it has already come up - a tap is a
 // down and an up in the same few milliseconds, and a snapshot taken on either
 // side of both would never see it.
@@ -139,6 +139,10 @@ void FillRawInput(RawInputState& state);
 
 int GamepadCount();
 bool GetGamepad(int index, GamepadState& out);
+
+// The slot view (S12): a pad's slot is its index in the order it was first heard, and is never freed.
+bool GetGamepadSlot(int slot, GamepadState& out, Gamepads::GamepadInfo* info);
+uint32_t GamepadSlotMask();
 
 // Monotonic seconds.
 double Now();

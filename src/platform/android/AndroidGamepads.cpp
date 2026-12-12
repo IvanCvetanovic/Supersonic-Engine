@@ -10,4 +10,10 @@ int Count() { return Android::GamepadCount(); }
 
 bool Get(int index, GamepadState& out) { return Android::GetGamepad(index, out); }
 
+// S12: the same pads addressed by slot. Neither gates on Input::LiveDevicesIgnored(), as Count and Get do not: it is never
+// raised on a phone (SupersonicApp.cpp raises it only on the desktop).
+bool GetSlot(int slot, GamepadState& out, GamepadInfo* info) { return Android::GetGamepadSlot(slot, out, info); }
+
+uint32_t SlotMask() { return Android::GamepadSlotMask(); }
+
 } // namespace Supersonic::Gamepads

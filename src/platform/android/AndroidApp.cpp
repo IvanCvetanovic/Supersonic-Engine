@@ -1018,11 +1018,17 @@ void FillRawInput(RawInputState& state) {
         std::fill(std::begin(pad.pressed), std::end(pad.pressed), false);
     }
 
-    GamepadState first{};
-    if (GetGamepad(0, first)) {
-        state.padConnected = true;
-        for (int button = 0; button < Pad::ButtonCount; ++button) state.padButtons[button] = first.buttons[button];
-        for (int a = 0; a < Pad::AxisCount; ++a) state.padAxes[a] = first.axes[a];
+    // Every pad heard from, in the order it was first heard: that index is the SLOT, and a pad is never dropped
+    // (the NDK reports no disconnect), so a slot means the same pad for the whole run. The snapshot carries
+    // four (S12); before it, only the first. NOT COMPILED by the cloud (no NDK here): read twice.
+    for (int slot = 0; slot < g.padCount && slot < Pad::kMaxPads; ++slot) {
+        GamepadState pad{};
+        if (!GetGamepad(slot, pad)) continue;
+        RawPadState& out = state.pads[slot];
+        out.connected = true;
+        out.deviceId = g.pads[static_cast<std::size_t>(slot)].deviceId;
+        for (int button = 0; button < Pad::ButtonCount; ++button) out.buttons[button] = pad.buttons[button];
+        for (int a = 0; a < Pad::AxisCount; ++a) out.axes[a] = pad.axes[a];
     }
 }
 
@@ -1062,6 +1068,23 @@ bool GetGamepad(int index, GamepadState& out) {
     out.buttons[Pad::DpadDown] = out.buttons[Pad::DpadDown] || pad.hat[2];
     out.buttons[Pad::DpadLeft] = out.buttons[Pad::DpadLeft] || pad.hat[3];
     return true;
+}
+
+// The slot view of the same list (S12): the slot is the index, so a pad keeps it for the run. NOT COMPILED by the cloud.
+bool GetGamepadSlot(int slot, GamepadState& out, Gamepads::GamepadInfo* info) {
+    if (!GetGamepad(slot, out)) return false;
+    if (info != nullptr) {
+        *info = Gamepads::GamepadInfo{};
+        info->deviceId = g.pads[static_cast<std::size_t>(slot)].deviceId;
+        info->mapped = true;
+    }
+    return true;
+}
+
+uint32_t GamepadSlotMask() {
+    uint32_t mask = 0;
+    for (int slot = 0; slot < g.padCount && slot < Pad::kMaxPads; ++slot) mask |= 1u << slot;
+    return mask;
 }
 
 double Now() {
